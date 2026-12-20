@@ -890,7 +890,7 @@ Future<List<Map<String, dynamic>>?> hostedChecks(
     '--paginate',
     'repos/$repo/commits/$sha/check-runs?per_page=100',
     '--jq',
-    '.check_runs[] | {name, status, head_sha, app: .app.slug} | @json',
+    '.check_runs[] | {name, status, conclusion, details_url, head_sha, app: .app.slug} | @json',
   ]);
   if (r.exitCode != 0) {
     stderr.writeln('  [units] could not list hosted checks: ${r.stderr}');
@@ -914,6 +914,67 @@ Future<List<Map<String, dynamic>>?> hostedChecks(
     return null;
   }
   return rows;
+}
+
+/// A timing label is scheduling input, never evidence of passing a unit.
+/// The plan resolves it before the matrix starts. The commit pin is not
+/// published until shard zero *finishes*, often after the queue is empty.
+typedef HostedUnitPlan = ({String run, String job});
+
+HostedUnitPlan? queuedUnitPlan(
+  List<Map<String, dynamic>> checks,
+  String repo,
+  String sha,
+  int total,
+) {
+  final Set<int> queued = queuedHostedUnits(checks, sha, total);
+  final Set<String> names = {for (final i in queued) 'unit-tests ($i/$total)'};
+  final Set<String> runs = {};
+  final Set<HostedUnitPlan> plans = {};
+  final url = RegExp(
+    '^https://github[.]com/${RegExp.escape(repo)}/actions/runs/'
+    r'([0-9]+)/job/([0-9]+)$',
+    caseSensitive: false,
+  );
+  for (final row in checks) {
+    if (row['app'] != 'github-actions' || row['head_sha'] != sha) continue;
+    final match = url.firstMatch('${row['details_url']}');
+    if (names.contains(row['name'])) {
+      if (match == null) return null;
+      runs.add(match[1]!);
+    } else if (match != null &&
+        row['name'] == 'plan' &&
+        row['status'] == 'completed' &&
+        row['conclusion'] == 'success') {
+      plans.add((run: match[1]!, job: match[2]!));
+    }
+  }
+  if (runs.length != 1) return null;
+  return plans.where((p) => p.run == runs.single).singleOrNull;
+}
+
+/// Read only the exact unit_status_ci.dart resolve record. Do not log the
+/// job's output, guess the newest artifact, or publish a pin from this read.
+Future<String?> hostedPlanTable(
+  String repo,
+  String sha,
+  HostedUnitPlan plan, {
+  GhRunner runner = runGh,
+}) async {
+  final r = await runner(['api', 'repos/$repo/actions/jobs/${plan.job}/logs']);
+  if (r.exitCode != 0) return null;
+  final record = RegExp(
+    r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z Units of '
+    '${RegExp.escape(sha)}: table '
+    r'(\S+)(?: \(pinned earlier; the newest pick was \S+\))?$',
+  );
+  final labels = const LineSplitter()
+      .convert(r.stdout.toString())
+      .map(record.firstMatch)
+      .whereType<RegExpMatch>()
+      .map((m) => m[1]!);
+  final label = labels.singleOrNull;
+  return label != null && tableArtifactId(label) != null ? label : null;
 }
 
 /// The order the local gate takes units in: from the highest index down --
@@ -1255,6 +1316,7 @@ Future<_Ran> _setUpWorktree({
   required String commit,
   required File log,
   required GateRunLock lock,
+  bool assistOnly = false,
 }) async {
   // A path that is there already is not this run's to remove (its run id
   // makes it new unless --workdir named an existing one).
@@ -1273,6 +1335,12 @@ Future<_Ran> _setUpWorktree({
     log: log,
   );
   if (setup.exitCode == 0) {
+    // The hosted queue can drain during setup. Do not prepare native
+    // binaries speculatively. dist_test verifies and prepares them on
+    // the executing node before any local or remote test batch.
+    final bootstrapEnv = assistOnly
+        ? const <String, String>{'FUSHI_BOOTSTRAP_SKIP_NATIVE_COMPUTE': '1'}
+        : null;
     setup = Platform.isWindows
         ? await _run(
             'powershell',
@@ -1284,12 +1352,14 @@ Future<_Ran> _setUpWorktree({
               'tool/setup_worktree.ps1',
             ],
             cwd: workdir,
+            environment: bootstrapEnv,
             log: log,
           )
         : await _run(
             resolveBash(),
             <String>['tool/bootstrap.sh'],
             cwd: workdir,
+            environment: bootstrapEnv,
             log: log,
           );
   }
@@ -1474,6 +1544,8 @@ Future<int> _gate(LocalGateOptions o) async {
         : '  tests: the fast selection (the hosted run is the fast gate)',
   );
 
+  HostedUnitPlan? assistPlan;
+  String? assistTable;
   if (o.assistHosted) {
     if (units == null) {
       stdout.writeln('LOCAL ASSIST: no shared full suite on $sha');
@@ -1485,7 +1557,24 @@ Future<int> _gate(LocalGateOptions o) async {
     stdout.writeln(
       'LOCAL ASSIST: ${queued.length} hosted units queued on $sha',
     );
-    if (queued.isEmpty || o.dryRun) return 0;
+    if (queued.isEmpty) return 0;
+    final plan = queuedUnitPlan(checks, o.repo, sha, units);
+    if (plan == null) {
+      stderr.writeln(
+        'LOCAL ASSIST: cannot identify one successful hosted plan',
+      );
+      return 70;
+    }
+    assistPlan = plan;
+    assistTable = await hostedPlanTable(o.repo, sha, plan);
+    if (assistTable == null) {
+      stderr.writeln(
+        'LOCAL ASSIST: no verified timing table for run ${plan.run}',
+      );
+      return 70;
+    }
+    stdout.writeln('LOCAL ASSIST: run ${plan.run}, table $assistTable');
+    if (o.dryRun) return 0;
   }
 
   // ---- what earlier runs answer ------------------------------------------
@@ -1739,6 +1828,7 @@ Future<int> _gate(LocalGateOptions o) async {
           root: root,
           workdir: workdir,
           commit: sha,
+          assistOnly: o.assistHosted,
           log: setupLog,
           lock: lock,
         );
@@ -2095,6 +2185,8 @@ Future<int> _gate(LocalGateOptions o) async {
           item('tests', (File log) async {
             if (units != null) {
               return _runUnits(
+                assistPlan: assistPlan,
+                assistTable: assistTable,
                 o: o,
                 sha: sha,
                 total: units,
@@ -2430,6 +2522,8 @@ List<CommitStatus>? _readStatuses(String repo, String sha) {
 /// shard skips on it, and the hosted gate asks for every unit green -- so a
 /// unit red here with pre-existing reds only counts for this gate's verdict.
 Future<GateVerdict> _runUnits({
+  required HostedUnitPlan? assistPlan,
+  required String? assistTable,
   required LocalGateOptions o,
   required String sha,
   required int total,
@@ -2486,10 +2580,29 @@ Future<GateVerdict> _runUnits({
   }
   final String table;
   final String? pinned = pinnedTable(first);
-  if (pinned != null) {
+  if (o.assistHosted) {
+    if (assistPlan == null ||
+        assistTable == null ||
+        (pinned != null && pinned != assistTable)) {
+      return const GateVerdict.fail(
+        'missing or conflicting hosted timing table',
+      );
+    }
+    final checks = await hostedChecks(o.repo, sha);
+    if (checks == null) {
+      return const GateVerdict.fail('could not refresh hosted queue');
+    }
+    if (queuedHostedUnits(checks, sha, total).isEmpty) {
+      return const GateVerdict.pass(
+        'hosted queue drained during setup; no units claimed',
+      );
+    }
+    if (queuedUnitPlan(checks, o.repo, sha, total) != assistPlan) {
+      return const GateVerdict.fail('hosted plan changed during setup');
+    }
+    table = assistTable;
+  } else if (pinned != null) {
     table = pinned;
-  } else if (o.assistHosted) {
-    return const GateVerdict.fail('no hosted timing table pinned');
   } else {
     final File out = File('${logs.path}/pick.out');
     if (out.existsSync()) out.deleteSync();
@@ -2614,7 +2727,9 @@ Future<GateVerdict> _runUnits({
           rows ?? const <Map<String, dynamic>>[];
       return (
         running: hostedRunningUnits(checks, total),
-        queued: o.assistHosted
+        queued:
+            o.assistHosted &&
+                queuedUnitPlan(checks, o.repo, sha, total) == assistPlan
             ? queuedHostedUnits(checks, sha, total)
             : <int>{},
       );
