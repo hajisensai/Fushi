@@ -29,16 +29,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 
-/// 页面测试用的 AppModel：「首次 v2 同步」视为已确认。
-///
-/// 偏好 getter 装载前读会抛，挂页面的 helper 先 `ensureMemoryPrefs` 接一份内存库偏好。
-/// 牌组列表首帧会问一次首次同步（`ensureSrsFirstSyncConfirmed`）：新偏好里它是 false，
-/// 有笔记就弹确认框挡住后续点按——与被测功能无关，在这里钉成已确认。
-/// 专门测这个确认框的用例用真 AppModel。
-///
-/// 快捷键注册表装出厂默认（真 app 在 `initialise` 里装）：复习页的键盘 / 手柄按
-/// `ShortcutScope.srsReview` 解析，未装载的注册表对每个动作都是空绑定。
-/// widget 测试里推进到 SRS 内核往返全部落地：每轮放一小段真实时间（[real]）让查询 / 写工作 isolate 回包，
+/// widget 测试里推进到 SRS 内核往返全部落地：每轮让出事件循环（显式给 [real] 时逐轮等足该时长），
 /// 再 pump 一帧（[frame]）让 fake zone 里的后续跑起来。至少 [minRounds] 轮；之后连续 3 轮既没有在途的内核操作
 /// （[SrsOpLedger.inflightCount]，读命令与写命令都记账）、也没有排着的帧（数据到了之后的切换动画还在走）就停，
 /// 最多 [maxRounds] 轮。
@@ -52,16 +43,26 @@ Future<void> srsSettle(
   WidgetTester tester, {
   int minRounds = 12,
   int maxRounds = 400,
-  Duration real = const Duration(milliseconds: 5),
+  Duration? real,
   Duration frame = const Duration(milliseconds: 60),
   bool untilFramesIdle = true,
 }) async {
   int quiet = 0;
   for (int i = 0; i < maxRounds; i++) {
-    await tester.runAsync(() => Future<void>.delayed(real));
+    // 只为推进虚拟时钟补帧时，让出一次事件循环即可。首轮、在途操作和
+    // 最后三轮仍按原间隔等回包，显式指定的真实等待也逐轮保留。
+    final fastFrame =
+        real == null &&
+        i > 0 &&
+        i < minRounds - 3 &&
+        SrsOpLedger.inflightCount == 0;
+    final delay =
+        real ?? (fastFrame ? Duration.zero : const Duration(milliseconds: 5));
+    await tester.runAsync(() => Future<void>.delayed(delay));
     await tester.pump(frame);
     quiet =
-        SrsOpLedger.inflightCount == 0 &&
+        !fastFrame &&
+            SrsOpLedger.inflightCount == 0 &&
             !(untilFramesIdle && tester.binding.hasScheduledFrame)
         ? quiet + 1
         : 0;
@@ -80,6 +81,15 @@ Future<void> srsSettle(
   );
 }
 
+/// 页面测试用的 AppModel：「首次 v2 同步」视为已确认。
+///
+/// 偏好 getter 装载前读会抛，挂页面的 helper 先 `ensureMemoryPrefs` 接一份内存库偏好。
+/// 牌组列表首帧会问一次首次同步（`ensureSrsFirstSyncConfirmed`）：新偏好里它是 false，
+/// 有笔记就弹确认框挡住后续点按——与被测功能无关，在这里钉成已确认。
+/// 专门测这个确认框的用例用真 AppModel。
+///
+/// 快捷键注册表装出厂默认（真 app 在 `initialise` 里装）：复习页的键盘 / 手柄按
+/// `ShortcutScope.srsReview` 解析，未装载的注册表对每个动作都是空绑定。
 class SrsTestAppModel extends AppModel {
   SrsTestAppModel() : super(testPlatformServices()) {
     wirePreferencesForTesting(fixedTestPrefs());
