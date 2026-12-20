@@ -29,16 +29,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/memory_prefs.dart';
 
-/// 页面测试用的 AppModel：「首次 v2 同步」视为已确认。
-///
-/// 偏好 getter 装载前读会抛，挂页面的 helper 先 `ensureMemoryPrefs` 接一份内存库偏好。
-/// 牌组列表首帧会问一次首次同步（`ensureSrsFirstSyncConfirmed`）：新偏好里它是 false，
-/// 有笔记就弹确认框挡住后续点按——与被测功能无关，在这里钉成已确认。
-/// 专门测这个确认框的用例用真 AppModel。
-///
-/// 快捷键注册表装出厂默认（真 app 在 `initialise` 里装）：复习页的键盘 / 手柄按
-/// `ShortcutScope.srsReview` 解析，未装载的注册表对每个动作都是空绑定。
-/// widget 测试里推进到 SRS 内核往返全部落地：每轮放一小段真实时间（[real]）让查询 / 写工作 isolate 回包，
+/// widget 测试里推进到 SRS 内核往返全部落地：每轮让出事件循环（显式给 [real] 时逐轮等足该时长），
 /// 再 pump 一帧（[frame]）让 fake zone 里的后续跑起来。至少 [minRounds] 轮；之后连续 3 轮既没有在途的内核操作
 /// （[SrsOpLedger.inflightCount]，读命令与写命令都记账）、也没有排着的帧（数据到了之后的切换动画还在走）就停，
 /// 最多 [maxRounds] 轮。
@@ -52,20 +43,33 @@ Future<void> srsSettle(
   WidgetTester tester, {
   int minRounds = 12,
   int maxRounds = 400,
-  Duration real = const Duration(milliseconds: 5),
+  Duration? real,
   Duration frame = const Duration(milliseconds: 60),
   bool untilFramesIdle = true,
 }) async {
+  final interval = real ?? const Duration(milliseconds: 5);
+  // 前面的帧只推进动画，不参与末尾连续三轮的静默判定。首轮、在途操作和
+  // 显式指定的真实等待仍等足间隔。两段共享同一个总轮数上限。
+  final lead = minRounds <= 3 ? 0 : minRounds - 3;
+  final warmup = lead < maxRounds ? lead : maxRounds;
+  for (int i = 0; i < warmup; i++) {
+    final idle = i > 0 && real == null && SrsOpLedger.inflightCount == 0;
+    await tester.runAsync(
+      () => Future<void>.delayed(idle ? Duration.zero : interval),
+    );
+    await tester.pump(frame);
+  }
+
   int quiet = 0;
-  for (int i = 0; i < maxRounds; i++) {
-    await tester.runAsync(() => Future<void>.delayed(real));
+  for (int i = warmup; i < maxRounds; i++) {
+    await tester.runAsync(() => Future<void>.delayed(interval));
     await tester.pump(frame);
     quiet =
         SrsOpLedger.inflightCount == 0 &&
             !(untilFramesIdle && tester.binding.hasScheduledFrame)
         ? quiet + 1
         : 0;
-    if (i + 1 >= minRounds && quiet >= 3) return;
+    if (quiet >= 3) return;
   }
   // 轮数用完还没静下来不能静默放过——那样每次等待都空转满 [maxRounds] 轮，用例照绿、只是慢几十倍。
   // 还有在途的内核操作：要么内核真没回包，要么账本里留着别处漏记的令牌（例如上一条用例停在已丢弃
@@ -80,6 +84,15 @@ Future<void> srsSettle(
   );
 }
 
+/// 页面测试用的 AppModel：「首次 v2 同步」视为已确认。
+///
+/// 偏好 getter 装载前读会抛，挂页面的 helper 先 `ensureMemoryPrefs` 接一份内存库偏好。
+/// 牌组列表首帧会问一次首次同步（`ensureSrsFirstSyncConfirmed`）：新偏好里它是 false，
+/// 有笔记就弹确认框挡住后续点按——与被测功能无关，在这里钉成已确认。
+/// 专门测这个确认框的用例用真 AppModel。
+///
+/// 快捷键注册表装出厂默认（真 app 在 `initialise` 里装）：复习页的键盘 / 手柄按
+/// `ShortcutScope.srsReview` 解析，未装载的注册表对每个动作都是空绑定。
 class SrsTestAppModel extends AppModel {
   SrsTestAppModel() : super(testPlatformServices()) {
     wirePreferencesForTesting(fixedTestPrefs());
