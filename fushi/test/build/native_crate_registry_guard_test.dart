@@ -793,6 +793,19 @@ void main() {
         contains('FUSHI_RELEASE_NATIVE=1 bash tool/bootstrap.sh'),
         reason: '出包走 bootstrap.sh 的发布模式（只编进包的 prebuilt、不带测试 feature）',
       );
+      // Only the bootstrap command may share intermediates. Cargo still
+      // stages each crate's library in its own target and prebuilt paths.
+      expect(sh, isNot(contains('CARGO_TARGET_DIR=')));
+      expect('CARGO_BUILD_BUILD_DIR='.allMatches(sh), hasLength(1));
+      expect(
+        sh,
+        contains(
+          r'CARGO_BUILD_BUILD_DIR="$PWD/fushi/build/linux-native-intermediates" \'
+          '\n'
+          r'FUSHI_VENDORED_GROUPS="${FUSHI_VENDORED_GROUPS:-mihon}" FUSHI_RELEASE_NATIVE=1 bash tool/bootstrap.sh',
+        ),
+      );
+      expect(sh, isNot(contains('export CARGO_BUILD_BUILD_DIR=')));
       final int bootstrap = sh.indexOf('bash tool/bootstrap.sh');
       final int build = sh.indexOf('flutter build linux --release');
       expect(bootstrap, greaterThanOrEqualTo(0));
