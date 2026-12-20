@@ -1,0 +1,14 @@
+## BUG-6250 · 库管家在跑时撤销另一趟，撤销记录被整份覆盖，撤掉的认领 / 归并被重新做回来
+- **报告**：2026-12-17（来源：最近一个月代码的静态审查，审查点 2503d1790d；引入提交 ba77400742（2026-11-18，库管家「整趟撤销与抑制」）。c0725a6e2a（2026-11-27）给 `resumeAuto` 补了同类保护，`undoRun` 没有跟上）
+- **真实性**：✅ 真 bug（静态审查沿代码路径走通，load / save 时序逐行读过；UI 上能并发的窗口没实测）。
+  - 触发：手动跑完第 N 趟，在结果框里点「撤销这一趟」，而这一趟的写入让库页重载触发了 `runAuto`，第 N+1 趟自动跑已经开始；或通过 ctl `POST /library/curate/runs/:id/undo` 在自动跑期间撤销。
+  - 根因：库管家状态有两个写者，且都是整份覆盖写。`packages/fushi_engine/lib/media/library_curate/library_curator.dart`：
+    - `:2417` `undoRun` 只拦「撤的正是在跑的这一趟」（`if (_current?.id == runId) throw LibraryCurateBusy(runId)`）；
+    - `:2446-2453` 撤销读一份新状态，加进 `suppressed`、给第 N 趟记 `undoneAt`，再 `store.save(state)`；
+    - 在跑的那一趟 `:491` 开跑时把整份状态读进内存，每个阶段结束（`:567`）和收尾（`:600`）都整份 `store.save`（`library_curate_run.dart:742` 是整份覆盖写），撤销写进去的 `suppressed` 和 `undoneAt` 被盖掉；
+    - 同文件 `:460-470` `resumeAuto` 的注释已点明这个危险，并用 `_resumePending` 合并，`undoRun` 没走这条路。
+  - 用户看到的结果：撤销本身执行了（`ai_agent_actions` 各条已标 undone），但运行记录上第 N 趟又变回「未撤销」，UI 继续提供撤销按钮；`suppressed` 丢失，第 N+1 趟及之后每一趟自动跑都把刚撤掉的电影认领、书 / 游戏刮削认领、推断连接原样再做一遍。用户看到的是撤销的 AI 误归并又回来了。
+  - 已排除的保护：`_busy` 只挡 run / runAuto / retryScrape 互相重入，不挡 `undoRun`；ctl 路由只在撤的正是在跑的那一趟时回 409；app 端 `fushi/lib/src/media/collections/library_organize_runner.dart:544` 直接调用，前面不判忙闲。
+- **[ ] ① 未修复** — 库管家状态只能有一个写者：`undoRun` 像 `resumeAuto` 一样，在有一趟在跑时把「要并入的抑制 + undoneAt」挂成待合并项，由在跑的那一趟在下一次 save 前并进内存状态（当趟即生效）；更彻底的做法是 `store.save` 对 `suppressed` / `runs[].undoneAt` 做按键合并的读-改-写，并在编排器内用同一把锁串行化。同类位置：所有在 `_runLocked` 之外 `store.load/save` 的入口（目前是 `undoRun`、`resumeAuto`）。
+- **[ ] ② 未加自动化测试** — `packages/fushi_engine/test/media/library_curate/` 加用例：用会挂起的阶段让第 N+1 趟停在中途，期间 `undoRun(N)`，然后放行；断言 `store.load()` 里第 N 趟有 `undoneAt`、`suppressed` 含被撤键，且第 N+1 趟没有重新认领那部作品。
+- **备注**：P2（状态错配）。审查报告 `docs/reviews/2026-12-17-project-review.md` HBK-AUDIT-255。

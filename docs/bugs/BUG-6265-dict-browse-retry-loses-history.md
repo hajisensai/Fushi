@@ -1,0 +1,12 @@
+## BUG-6265 · 词典翻阅打开词条失败后重试，后退记录丢失或残留
+- **报告**：2026-12-17（来源：最近一个月代码的静态审查，审查点 2503d1790d；引入提交 8a3a2c4174（2026-12-11，词典翻阅审查意见修复，引入 `_failedLocation` / `retryArticle`））
+- **真实性**：✅ 真 bug（静态审查沿代码路径走通，未在设备上复现；控制器单测的假引擎可直接构造）。
+  - 触发：A 词条正文里点 `entry://B` 链接（或检索结果点 B），读 B 的记录时引擎抛错（索引重建中、MDX 读失败等暂态）→ 阅读区显示错误态 → 点「重试」→ B 打开 → 按后退。
+  - 根因：失败时只记了位置，没记这次打开的历史意图，重试一律按「不动历史」重放。`fushi/lib/src/pages/implementations/dict_browse/dict_browse_controller.dart`
+    - `:973` `_open`：后退栈只在落定后按 `history` 改（`:1012` 起的 `switch (history)`），出错分支只记 `_failedLocation = location`（`:1004`），不记 `history`；
+    - `:889-893` `retryArticle()` 一律 `_open(location, history: _History.none)`。
+  - 用户看到的结果：原本是前进（点链接 / 打开词条）时，A 没被压进后退栈，B 打开后「后退」要么不可用，要么跳到 A 之前的那一条，A 丢了；原本是后退时，栈顶那条没被弹出，重试后再按后退原地重开同一条，要按两次才回到真正的上一条。
+  - 已排除的保护：`retryArticle` 注释写「重开出错的那一条（不压后退栈）」，但出错的那次本身也没压栈（压栈在落定时做），「不压」等于把这一步的历史整个丢掉，不是有意取舍；`fushi/test/pages/dict_browse/dict_browse_controller_test.dart` 现有用例只断言重试后打开的位置，没测后退栈。
+- **[ ] ① 未修复** — 失败时把这次打开的完整意图（location + history）一起记下（如 `_failedOpen = (location, history)`），`retryArticle` 按原 history 重放；落定时的压栈 / 弹栈规则不变，重放是幂等的。
+- **[ ] ② 未加自动化测试** — `dict_browse_controller_test.dart` 加两条：① 先开 A，令读 B 失败，`openHeadword(B)` → 失败 → 清掉失败 → `retryArticle()`，断言 `canGoBack` 为真且 `back()` 后回到 A；② A→B 成功后令读 A 失败，`back()` 失败 → 重试，断言后退栈已空。
+- **备注**：P3。审查报告 `docs/reviews/2026-12-17-project-review.md` HBK-AUDIT-270。

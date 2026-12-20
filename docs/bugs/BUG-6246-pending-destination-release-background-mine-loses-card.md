@@ -1,0 +1,13 @@
+## BUG-6246 · 待定去向的卡放行时开着后台制卡，落盘行先被删，写入失败或进程退出就丢卡
+- **报告**：2026-12-17（来源：最近一个月代码的静态审查，审查点 2503d1790d；引入提交 40bd7e28a1（2026-12-15））
+- **真实性**：✅ 真 bug（静态审查沿代码路径走通，未在设备上复现；进程被杀那一段没有实测）。
+  - 触发：互联 client 本机没装 Anki → 制卡时弹出去向选择，用户关掉（或悬浮窗 / 后台这类问不了的入口）→ 卡冻结成 `awaitingDestination` 行 → 之后选「Fushi 复习」，且设置里「后台制卡」（`srs_mining_background`）开着 → 回到前台 `_flushPendingMines`，或在待发页点「全部发送」。
+  - 根因：
+    - `fushi/lib/main.dart:1762` `repo.flush(chain: chain)` → `fushi/lib/src/anki/pending_mining/pending_mining_anki_repository.dart:253-258` `flush` → `:271-282` `releaseAwaitingDestination` → `:286` `_replayThrough` 逐张重放到复习链（`fushi/lib/src/anki/mining_chain.dart:151-156`，链上含复习层）。
+    - 复习层开着后台制卡时走 `fushi/lib/src/srs/srs_mining.dart:396` `_enqueueBackground`，返回 `MineOutcome.queued(landed: _runBackground(...))`（`:445-448`）；`_runBackground` 只是把任务排进静态的内存 `SerialJobQueue`（`:247`、`:461`）。
+    - `pending_mining_anki_repository.dart:305-310` 把 `MineResult.queued` 当成「链上别的队列已另存一份」，立即 `_store.remove(row.id)`，`landed` 没人 await。
+  - 用户看到的结果：落盘的待发行被删，卡只剩在内存队列里。此时 app 被杀或退出（放行恰好发生在回到前台时，一批卡在内存里串行写），或后台写入出错（`_onBackgroundOutcome` 只弹失败 toast），这张卡就彻底没了：待发卡片页里看不到，也没法重试。这个功能本来就是为「去向没定时不丢卡」做的。
+  - 已排除的保护：`SerialJobQueue` 不持久化；`MineOutcome.landed` 全仓只有查词弹窗与远端 API 两处读，待发层不读；后台出错提示只给重复卡配了「仍要添加」，出错的卡不回任何队列。普通（非放行）的后台制卡本来就是「入队即返回」，那是用户开开关时接受的取舍；放行的卡原本已安全落盘，这里被降级成内存态，是回退。
+- **[ ] ① 未修复** — `_replayThrough` 遇到带 `landed` 的 `MineResult.queued` 时先 await `landed`，按落地后的结局决定删行还是 `markAwaitingDestinationError`；或放行时绕开后台制卡直接同步写。按类看：凡是「持久化队列把行交给下一层、拿到 queued 就出队」的地方，都要区分下一层是持久的（Anki 待发队列）还是内存的（复习后台写入）；同文件 `:570` 的 `case MineResult.queued` 一并核对。
+- **[ ] ② 未加自动化测试** — `pending_mining_anki_repository` 单测：复习层返回 `MineOutcome.queued(landed: Future.value(MineOutcome.failure(...)))`，断言 `awaitingDestination` 行还在并记了错误；`landed` 永不完成时，断言放行之后行仍在。
+- **备注**：P2（数据损失，需开着「后台制卡」）。审查报告 `docs/reviews/2026-12-17-project-review.md` HBK-AUDIT-251。

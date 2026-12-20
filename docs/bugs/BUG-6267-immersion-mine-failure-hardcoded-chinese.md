@@ -1,0 +1,13 @@
+## BUG-6267 · app 内浏览器带媒体制卡失败的提示嵌着写死的中文句子，其他界面语言也照样显示
+- **报告**：2026-12-17（来源：最近一个月代码的静态审查，审查点 2503d1790d；引入提交 37a14c0ecb（2026-12-14，app 内浏览器弹窗带媒体制卡落本机制卡链）。这些中文原因原先只回给浏览器扩展，这次被接进了本机 UI 的提示）
+- **真实性**：✅ 真 bug（静态审查沿代码路径走通，未在设备上复现）。
+  - 触发：界面语言设成非中文（如英文），在 app 内浏览器里对 YouTube / bilibili / Netflix / 其他网页视频查词并带媒体制卡，遇到字幕时间窗为零、视频流解析失败、B 站 412、同步片段导出失败、引擎中止等任一情况。
+  - 根因：失败结局带的是给人看的中文句子，而不是失败分类。
+    - `fushi/lib/src/pages/implementations/dictionary_page_mixin.dart:911-923` `mineEntryWithImmersionPayload` → `ImmersionMineAborted() => attempt.toMineOutcome()`；
+    - `fushi/lib/src/mining/immersion_payload_mining.dart:115` `toMineOutcome` → `MineOutcome.failure(reason, …)`，`reason` 是写死的中文：`:161`、`:186`、`:281`、`:320-322`（含「bilibili 拒绝了匿名请求（HTTP 412 风控）…」）、`:382`、`:453`、`:483`；YouTube 中止走 `fushi/lib/src/sync/remote_mine_result.dart:79` `youtubeMineAbortMessage`，也是写死的中文；
+    - → `describeMineOutcome` → `fushi/lib/src/utils/misc/error_log_service.dart:849-861` `mineFailureMessage`：没有 errorCode 时返回 `t.card_export_failed_detail(reason: detail)`，把中文原样嵌进本地化外壳。
+  - 用户看到的结果：英文界面看到「Card export failed: YouTube 视频流解析失败，未制卡」这类中英混排提示。
+  - 已排除的保护：`mineFailureMessage` 只对带 `errorCode` 的失败本地化，这里构造失败结局时没给码；同文件 TODO-752a 的注释明说不把后端原文直接喂给用户；同一管线的 gal 版本（`gal_hook_mining_failure_text.dart`）已经走 `t.*`。
+- **[ ] ① 未修复** — `ImmersionMineAborted` 不再带给人看的句子，改带稳定的失败分类（时间窗无效 / 流解析失败 / 412 风控 / 同步片段导出失败 / 引擎中止 + 原因）；本机路径在 `toMineOutcome` 里映射成 `errorCode` 并经 `localizeAnkiMineError` 本地化，回给扩展的 wire 文案也从同一分类按请求语言生成。同类位置：上面列的中文字面量与 `youtubeMineAbortMessage`。加一条源码守卫：`fushi/lib/src/mining/` 下给用户看的失败原因不许出现 CJK 字面量。
+- **[ ] ② 未加自动化测试** — `mineImmersionPayload` 单测：传 `clipEndMs <= clipStartMs`，断言 `toMineOutcome().errorCode` 是约定的码；locale 设成 en，断言 `describeMineOutcome(...).message` 里没有 CJK 字符。
+- **备注**：P3（文案 / i18n，不影响数据）。审查报告 `docs/reviews/2026-12-17-project-review.md` HBK-AUDIT-272。

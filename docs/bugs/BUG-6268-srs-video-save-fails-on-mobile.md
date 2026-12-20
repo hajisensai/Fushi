@@ -1,0 +1,14 @@
+## BUG-6268 · 平板接鼠标时复习卡视频右键菜单的「保存视频」必然失败
+- **报告**：2026-12-17（来源：最近一个月代码的静态审查，审查点 2503d1790d；引入提交 40edec30e6（2026-12-12，新建 `srs_media_actions.dart`））
+- **真实性**：✅ 真 bug（静态审查沿代码路径走通，核对了 file_picker 8.3.7 源码；未在真机上点过）。
+  - 触发：在 Android 平板 / ChromeOS / iPad 上接鼠标或触控板，复习时对原生视频片段按右键（`ContextMenuTrigger` 只认鼠标按键、不限平台）→ 选「保存视频」。
+  - 根因：保存入口没有按平台分流。
+    - `fushi/lib/src/pages/implementations/srs/srs_card_video_clip.dart:805-821` `onInvoke` 没有平台判断，`file` 取自媒体库、非空；
+    - `fushi/lib/src/pages/implementations/srs/srs_media_actions.dart:199` `file != null` 就列出保存项，`:228` `FilePicker.platform.saveFile(dialogTitle:, fileName:)` 不传 `bytes`；
+    - file_picker 8.3.7 `lib/src/file_picker_io.dart` 的 `saveFile` 在 Android / iOS 上 `bytes == null` 时抛 `ArgumentError('Bytes are required on Android & iOS when saving a file.')`；
+    - 被同文件的 catch 接住，弹「操作失败」（`t.srs_action_failed`，`:270`）。
+  - 用户看到的结果：移动端带指针设备的用户看得到「保存视频」，点了只得到笼统的「操作失败」，视频存不下来。
+  - 已排除的保护：仓库没有给 file_picker 的这段打补丁（`ci/patches/hosted/file_picker-8.3.7` 只改了 Windows 实现）；同类调用点都有保护（`image_file_saver.dart` 在手机上改走相册，`feedback_dev_video_page.dart` 只在 `isDesktopPlatform` 时调 saveFile，`media_backup_dialog` 由 schema `visible: isDesktopPlatform` 挡住）；WebView 卡面那条入口（`srs_card_face.dart:3746` 有 `isDesktopPlatform` 门控）在手机上不出现，只有原生片段这一条能走到。
+- **[ ] ① 未修复** — 「保存媒体文件」收成一个按平台分流的公共入口（桌面走另存为，手机走 `saveFile(bytes:)` 或分享 / 相册，与 `ImageFileSaver` 同一个形态），复习卡视频菜单改用这个入口；拿不出实现的平台就不列这一项。加源码守卫：不带 `bytes:` 的 `FilePicker.platform.saveFile(` 调用必须在桌面门控之内。
+- **[ ] ② 未加自动化测试** — `showSrsVideoMenu` 的 widget 测试，把 `debugDefaultTargetPlatformOverride` 设成 android，断言菜单里没有保存项，或选了之后走的是移动端保存实现（替身断言调用参数带 bytes / 走了分享）。
+- **备注**：P3（入口可见但必然失败）。审查报告 `docs/reviews/2026-12-17-project-review.md` HBK-AUDIT-273。

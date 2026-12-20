@@ -1,0 +1,14 @@
+## BUG-6251 · 远端视频导入同名的主 / 副字幕互相覆盖受管副本，远端多集条目的各集也共用这份副本
+- **报告**：2026-12-17（来源：最近一个月代码的静态审查，审查点 2503d1790d；引入提交 3abf6732e9（2026-12-14，受管字幕按「视频 + 原名」发布，BUG-6069 收口））
+- **真实性**：✅ 真 bug（静态审查沿代码路径走通，未在设备上复现；「各集同名」那一支的触发频率没实测）。
+  - 触发：远端视频（互联 / 媒体服务器 / 在线源）播放页 → 导入主字幕 `A/ep01.srt`（日文）→ 再经「副字幕」导入另一份同名的 `B/ep01.srt`（英文）→ 退出后重开这一集。另一种：互联 host 的单条目多集（页内按集序号换流），第 1 集和第 2 集各自导入了同名字幕文件。
+  - 根因：受管副本的身份只是「视频键 + 原名」，远端视频键又不带集序号。
+    - 远端主 / 副字幕走同一个发布口：`fushi/lib/src/pages/implementations/video_fushi/subtitle.part.dart:2040`（主）、`:2595`（副）→ `:2608-2615` `_copyImportedSubtitleIntoLibrary` → `importVideoSubtitleCopy(path, _activeBookUid)`；
+    - `fushi/lib/src/media/video/video_subtitle_attach.dart:184-207`：目标路径 `p.join(videoSubtitleDirectoryFor(root.path, bookUid), name)`，同名即同一文件，`snapshot.rename(target.path)` 直接覆盖；
+    - 远端会话 `_activeBookUid` = `_discBookUid ?? _driver.episodeBookUid ?? widget.bookUid`（`fushi/lib/src/pages/implementations/video_fushi_page.dart:3329`），远端 driver 的 `episodeBookUid` 为 null，`widget.bookUid = info.id`；页内换集（`episode.part.dart:23` `_switchRemoteEpisodeInPage`）时 `info.id` 不变，各集共用一个受管目录；
+    - 远端主字幕按集记的是文件路径（`subtitle.part.dart` 约 `:2155-2205` `_rememberPrimarySubtitle`），重开时按路径重新读盘。
+  - 用户看到的结果：第 2 步后主字幕记住的路径与副字幕是同一个文件，重开这一集时主、副字幕都显示英文，日文副本没了。多集条目里第 1 集重开会显示第 2 集的台词，即 BUG-6069 描述的「另一视频显示错误台词」在远端多集条目上又出现。
+  - 已排除的保护：`replaceCurrentPath` 只在 `refetchCurrentTrack` 时传，播放页三个调用点都不传；`bind` 失败才回滚，副字幕导入不传 `bind`；本地视频的副字幕不走这个发布口，本地主字幕「同视频同名重导替换」是 3abf6732e9 写明的设计，不在本条内。BUG-6069（已修）修的是不同视频互相覆盖，不覆盖主副同名、远端多集共键这两种情况。
+- **[ ] ① 未修复** — 受管副本按内容寻址（`<视频键>/<内容摘要>/<原名>`，或原名加内容摘要后缀），相同内容复用、不同内容并存；原位替换只留给「重拉当前绑定的同一档案」（BUG-6069 第一版的口径）。远端视频键带集序号（`EpisodeProgressKey`），不只用 `info.id`。同类位置：`importVideoSubtitleCopy` 的全部调用点（`subtitle.part.dart:2040/2595/5196`、`web_source.part.dart:1637`、`video_subtitle_attach.dart:110`）。
+- **[ ] ② 未加自动化测试** — `fushi/test/media/video/video_subtitle_attach_test.dart` 加两条：① 同一 bookUid 先后发布两份同名、内容不同的字幕，断言路径不同、第一份内容不变；② 同一 `info.id`、不同集序号的发布路径互不相同。播放页侧加 widget 测试：远端会话先导入主字幕、再导入同名副字幕，断言主字幕记的那个文件内容没变。
+- **备注**：P2。审查报告 `docs/reviews/2026-12-17-project-review.md` HBK-AUDIT-256。
