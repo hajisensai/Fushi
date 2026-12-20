@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-20T16:19:35Z",
+ "generatedAt": "2026-12-20T16:25:47Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "75203300fb553bae41a44fe0259430aec18e2ff3",
@@ -12,8 +12,8 @@
    "version": "3.4.2",
    "sha": "75203300fb553bae41a44fe0259430aec18e2ff3",
    "unknown": false,
-   "publishedAt": "2026-12-20T16:19:21Z",
-   "testflight": false,
+   "publishedAt": "2026-12-20T16:25:32Z",
+   "testflight": true,
    "baseSeq": 38313,
    "prs": [
     5445
@@ -25,16 +25,13 @@
      "state": "ok"
     },
     "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50642640843"
+     "state": "ok"
     },
     "macos": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50642640843"
+     "state": "ok"
     },
     "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50642640843"
+     "state": "ok"
     }
    }
   },
@@ -106,48 +103,10 @@
      "state": "ok"
     }
    }
-  },
-  {
-   "seq": 38242,
-   "version": "3.4.2",
-   "sha": "2a290b77ba631fff01a20a640f5f4d2eb00e25b7",
-   "unknown": false,
-   "publishedAt": "2026-12-19T11:13:22Z",
-   "testflight": true,
-   "baseSeq": 38238,
-   "prs": [
-    5390
-   ],
-   "direct": [],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50473820646"
-    },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
   }
  ],
  "pending": null,
  "prs": {
-  "5390": {
-   "number": 5390,
-   "title": "fix(video, media_server): 媒体服务器剧集换 id 对账与封面自愈，修复慢流与远端断点丢失 (BUG-6245, BUG-6246)",
-   "author": "W1ght",
-   "mergedAt": "2026-12-19T10:01:26Z",
-   "additions": 1649,
-   "deletions": 185,
-   "labels": []
-  },
   "5430": {
    "number": 5430,
    "title": "integ: 集成 18 项 CI 调度、构建缓存及测试优化",
