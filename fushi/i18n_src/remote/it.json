@@ -2,6 +2,7 @@
   "remote_audio_source": "Audio remoto",
   "remote_book_audiobook_download": "Scarica l'audiolibro dal peer",
   "remote_book_audiobook_download_failed": "Impossibile scaricare l'audiolibro di questo libro",
+  "remote_book_audiobook_keep_local": "Mantieni la versione di questo dispositivo",
   "remote_book_audiobook_redownload": "Riscarica audiolibro dal dispositivo remoto",
   "remote_book_audiobook_redownloaded": "Audiolibro riscaricato dal dispositivo remoto",
   "remote_book_audiobook_update_available": "Aggiornamento sul dispositivo remoto",

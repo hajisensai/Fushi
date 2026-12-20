@@ -2,6 +2,7 @@
   "remote_audio_source": "远端音频",
   "remote_book_audiobook_download": "从互联对端下载有声书",
   "remote_book_audiobook_download_failed": "无法下载这本书的有声书",
+  "remote_book_audiobook_keep_local": "保留本机这份",
   "remote_book_audiobook_redownload": "从互联对端重新下载有声书",
   "remote_book_audiobook_redownloaded": "已从互联对端重新下载有声书",
   "remote_book_audiobook_update_available": "对端有更新",

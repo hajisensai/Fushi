@@ -2,6 +2,7 @@
   "remote_audio_source": "リモート音声",
   "remote_book_audiobook_download": "ピアからオーディオブックをダウンロード",
   "remote_book_audiobook_download_failed": "この本のオーディオブックをダウンロードできませんでした",
+  "remote_book_audiobook_keep_local": "このデバイスの版を残す",
   "remote_book_audiobook_redownload": "ピアからオーディオブックを再ダウンロード",
   "remote_book_audiobook_redownloaded": "ピアからオーディオブックを再ダウンロードしました",
   "remote_book_audiobook_update_available": "ピアに更新あり",

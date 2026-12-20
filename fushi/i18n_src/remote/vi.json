@@ -2,6 +2,7 @@
   "remote_audio_source": "Âm thanh từ xa",
   "remote_book_audiobook_download": "Tải sách nói từ đối tác",
   "remote_book_audiobook_download_failed": "Không thể tải sách nói cho cuốn sách này",
+  "remote_book_audiobook_keep_local": "Giữ phiên bản trên thiết bị này",
   "remote_book_audiobook_redownload": "Tải lại sách nói từ thiết bị ghép nối",
   "remote_book_audiobook_redownloaded": "Đã tải lại sách nói từ thiết bị ghép nối",
   "remote_book_audiobook_update_available": "Có cập nhật trên thiết bị ghép nối",

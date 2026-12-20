@@ -239,7 +239,7 @@
   "interconnect_unpair_forget_dictionaries": "Đồng thời quên cài đặt từ điển của nó",
   "interconnect_unpair_forget_dictionaries_desc": "Xóa thứ tự và trạng thái bật/tắt các từ điển của $name khỏi thiết bị này. Giữ lại để khôi phục mọi thứ nếu bạn ghép nối lại.",
   "interconnect_upload_audiobook_files": "Tải lên tệp sách nói",
-  "interconnect_upload_audiobook_files_hint": "Đồng bộ tệp âm thanh và gói phụ đề sách nói của thiết bị này lên thiết bị ghép nối (dung lượng lớn).",
+  "interconnect_upload_audiobook_files_hint": "Đồng bộ hai chiều âm thanh và phụ đề sách nói với thiết bị ghép nối: gửi sách nói mới hoặc đã thay đổi trên thiết bị này và tải về thay đổi cho những sách bạn đã có (dung lượng lớn). Bật trên mỗi thiết bị.",
   "interconnect_upload_content": "Tải lên tệp sách",
   "interconnect_upload_content_hint": "Đồng bộ sách và nội dung đọc của thiết bị này lên thiết bị ghép nối.",
   "interconnect_upload_manga_content": "Tải lên tệp manga",

@@ -542,6 +542,9 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
             bookKey,
             subtitlesOnly: false,
           ),
+          keepLocal: _remoteAudiobookInConflict(bookKey)
+              ? () => _keepLocalAudiobookVersion(bookKey)
+              : null,
         );
       case BookMenuAction.rename:
         // 三库页对称：视频卡 / 游戏卡的菜单里「重命名」都排在列表项首位。落的是显示名

@@ -239,7 +239,7 @@
   "interconnect_unpair_forget_dictionaries": "Also forget its dictionary settings",
   "interconnect_unpair_forget_dictionaries_desc": "Removes the order and on/off settings of $name's dictionaries from this device. Keep them to restore everything if you pair again.",
   "interconnect_upload_audiobook_files": "Upload audiobook files",
-  "interconnect_upload_audiobook_files_hint": "Sync this device's audiobook audio and subtitle packages up to the interconnect peer (large).",
+  "interconnect_upload_audiobook_files_hint": "Sync audiobook audio and subtitles with the interconnect peer both ways: send this device's new or changed audiobooks and download changes for books you already have (large). Turn it on on each device.",
   "interconnect_upload_content": "Upload book files",
   "interconnect_upload_content_hint": "Sync this device's books and reading content up to the interconnect peer.",
   "interconnect_upload_manga_content": "Upload manga files",

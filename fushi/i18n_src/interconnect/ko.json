@@ -239,7 +239,7 @@
   "interconnect_unpair_forget_dictionaries": "사전 설정도 함께 삭제",
   "interconnect_unpair_forget_dictionaries_desc": "이 기기에서 $name 사전의 순서와 켜기/끄기 설정을 삭제합니다. 남겨 두면 다시 페어링할 때 모두 복원됩니다.",
   "interconnect_upload_audiobook_files": "오디오북 파일 업로드",
-  "interconnect_upload_audiobook_files_hint": "이 기기의 오디오북 음성 및 자막 패키지를 인터커넥트 피어로 동기화합니다 (대용량).",
+  "interconnect_upload_audiobook_files_hint": "오디오북 음성과 자막을 인터커넥트 피어와 양방향으로 동기화합니다. 이 기기에서 새로 만들거나 바꾼 오디오북을 보내고, 이미 있는 책의 변경 사항을 내려받습니다 (대용량). 각 기기에서 켜세요.",
   "interconnect_upload_content": "도서 파일 업로드",
   "interconnect_upload_content_hint": "이 기기의 도서 및 읽기 콘텐츠를 인터커넥트 피어로 동기화합니다.",
   "interconnect_upload_manga_content": "만화 파일 업로드",

@@ -58,6 +58,16 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
         audiobook: rows.audiobooksRow,
         srtBook: srt,
       );
+      // 跨设备可比的内容指纹（BUG-6282），只有 EPUB 有声书有（自动 sweep 只管它们）。
+      final AudiobookRow? audiobookRow = rows.audiobooksRow;
+      final AudiobookContentFingerprint? fingerprint = audiobookRow == null
+          ? null
+          : await audiobookContentFingerprint(
+              _db,
+              audiobook: audiobookRow,
+              srtBook: srt,
+              revision: content.revision,
+            );
       result.add(
         RemoteAudiobookInfo(
           bookKey: bookKey,
@@ -65,6 +75,8 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
           title: srt.title,
           hasAudio: content.hasAudio,
           contentRevision: content.revision,
+          contentFingerprint: fingerprint?.fingerprint,
+          contentAudioSignatures: fingerprint?.audioSignatures,
           positionMs: positions[identity]?.positionMs ?? 0,
           positionUpdatedAtMs: positions[identity]?.updatedAtMs ?? 0,
           delayMs: delays[identity]?.delayMs ?? 0,

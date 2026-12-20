@@ -2,6 +2,7 @@
   "remote_audio_source": "Audio jarak jauh",
   "remote_book_audiobook_download": "Unduh buku audio dari peer",
   "remote_book_audiobook_download_failed": "Tidak dapat mengunduh buku audio untuk buku ini",
+  "remote_book_audiobook_keep_local": "Pertahankan versi perangkat ini",
   "remote_book_audiobook_redownload": "Unduh ulang buku audio dari perangkat pasangan",
   "remote_book_audiobook_redownloaded": "Buku audio diunduh ulang dari perangkat pasangan",
   "remote_book_audiobook_update_available": "Ada pembaruan di perangkat pasangan",

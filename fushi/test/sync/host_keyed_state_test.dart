@@ -97,6 +97,8 @@ void main() {
         e.key: RemoteAudiobookRevisionRecord(
           sourceId: '$kInterconnectRemoteLibrarySourceId|${e.value}',
           revision: 'r',
+          localRevision: 'l',
+          conflictRevision: 'c',
         ),
     }),
   );
@@ -147,6 +149,13 @@ void main() {
     expect(await revisionSources(), <String, String>{
       'book:1': '$kInterconnectRemoteLibrarySourceId|$key',
     });
+    // 换来源时整条记录原样保留（BUG-6282：本机版本、冲突一个都不能丢）。
+    final RemoteAudiobookRevisionRecord record = decodeRemoteAudiobookRevisions(
+      await db.getPref(kInterconnectAudiobookRevisionsPrefKey) ?? '',
+    )['book:1']!;
+    expect(record.revision, 'r');
+    expect(record.localRevision, 'l');
+    expect(record.conflictRevision, 'c');
   }
 
   /// 直接写库（模拟升级前的旧版本落下的配对列表），绕开写口的归并。

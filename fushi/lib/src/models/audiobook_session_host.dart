@@ -192,7 +192,9 @@ class AudiobookSessionHost extends ChangeNotifier {
         ..onFloatingLyricBoundsPersist = persistFloatingLyricWindowRect
         ..onToggleFloatingLyricFromNotification =
             toggleFloatingLyricFromControls
-        .._listenLookupEnds(_context);
+        .._listenLookupEnds(_context)
+        // 同步 sweep 覆盖有声书文件前问它这本书在不在播（BUG-6282）。
+        ..registerAsSyncPlayback();
 
   /// app 级（无 reader）悬浮窗样式：M3E 配色取当前 app 明暗下的配色方案。reader
   /// attach 时会用 reader 明暗的同一套构造覆盖（`_readerFloatingLyricStyle`）。音乐桌面歌词

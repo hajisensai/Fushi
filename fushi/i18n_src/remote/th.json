@@ -2,6 +2,7 @@
   "remote_audio_source": "เสียงระยะไกล",
   "remote_book_audiobook_download": "ดาวน์โหลดหนังสือเสียงจากเพียร์",
   "remote_book_audiobook_download_failed": "ไม่สามารถดาวน์โหลดหนังสือเสียงสำหรับหนังสือเล่มนี้",
+  "remote_book_audiobook_keep_local": "เก็บเวอร์ชันของอุปกรณ์นี้",
   "remote_book_audiobook_redownload": "ดาวน์โหลดหนังสือเสียงจากอุปกรณ์ที่จับคู่อีกครั้ง",
   "remote_book_audiobook_redownloaded": "ดาวน์โหลดหนังสือเสียงจากอุปกรณ์ที่จับคู่อีกครั้งแล้ว",
   "remote_book_audiobook_update_available": "มีอัปเดตบนอุปกรณ์ที่จับคู่",

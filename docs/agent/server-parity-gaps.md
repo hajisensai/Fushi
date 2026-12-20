@@ -237,6 +237,38 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
   differs, the shelf card shows "Update on peer" and the dialog offers "Download update
   from peer". A subtitles-only refetch does not touch the record, so the flag stays until
   the user downloads the full package.
+- The record is a pair (BUG-6282): the host's revision and this device's own revision
+  (`audiobookContentState` on local paths) at the moment the two copies matched. It is
+  written after a full package download and after each package the sync sweep pushes. The
+  host recomputes the revision on its own paths, so it returns it on the `PUT` reply
+  (header `X-Fushi-Content-Revision`); for an old host without the header the sweep reads
+  the list once for that book. For an EPUB audiobook both sides have, the interconnect
+  sweep ("Upload audiobook files" on) asks `decideRemoteAudiobookUpdate`
+  (`fushi/lib/src/sync/remote_audiobook_revision.dart`): only this device changed → push,
+  only the host changed → pull, both changed → conflict. Old hosts that send no revision
+  are not judged. Standalone subtitle books stay manual (shelf flag), as before. The cloud
+  channel still uploads an audiobook package only when the book folder has none.
+- The list also carries an optional `contentFingerprint` and `contentAudioSignatures`
+  (`packages/fushi_engine/lib/sync/audiobook_content_fingerprint.dart`). Each audio file's
+  signature hashes its cues (chapter, sentence index, duration, text); a file with no cues
+  falls back to its extension and byte size. The fingerprint adds the alignment, subtitle
+  and token file sizes. No paths, mtimes or audio container, so two devices holding the same
+  content compute the same value, and an AIFF book the receiver converted to FLAC still
+  matches. They are used only where the revisions cannot decide: with no aligned pair, with
+  a pre-BUG-6282 record, and when both sides changed. Same fingerprint → record the pair.
+  Different, and one side's signatures strictly contain the other's (chapters were added)
+  → take the larger copy (push or pull, nothing is lost). Otherwise → conflict.
+- A conflict is stored in the same record (`conflictRevision`, the host revision at the
+  time). The sweep reports it once, and the shelf menu offers "Keep this device's
+  version" next to "Download update". The first marks the record (`keepLocal`) and runs an
+  interconnect sync, which then pushes. A later host change voids the choice.
+- The sweep does not pull an update over an audiobook that is loaded in the player
+  (`SyncAudiobookPlayback`, registered by the app's audiobook session); it pulls it in a
+  later round. A user-started update (shelf, sync compare page) stops playback first.
+- Importing a package over an existing book (host receiving a push, client update /
+  re-download) hands the previous version's files that the new one no longer uses, inside
+  that book's managed folder, to the managed-file reclaimer (`_discardSupersededFiles` in
+  `sync_asset_package_service.dart`).
 
 ## App operations: server side
 

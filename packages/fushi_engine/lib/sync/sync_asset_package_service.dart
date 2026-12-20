@@ -5,6 +5,8 @@ import 'package:archive/archive_io.dart';
 import 'package:drift/drift.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/foundation/managed_file_keeper.dart'
+    show discardIntoManagedReclaim;
 import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart'
     show
         generatedSubtitleBodyRow,
@@ -501,6 +503,13 @@ class SyncAssetPackageService {
     //
     // 解压刻意留在事务外：它是文件操作、耗时长，包进去等于整段持锁；且解压残留不会
     // 让任何入口消失（资源目录里多几个文件无碍），真正致命的只有 DB 行。
+    //
+    // 本机已有这本书（host 收到更新推送、client 重新下载 / 拉更新）时，旧行登记的文件
+    // 先记下来：写库后新行不再指着的、又落在本书目录里的，交给回收（[_discardSupersededFiles]）。
+    final List<String> previousFiles = _registeredBookFiles(
+      audiobook: await _db.getAudiobookByBookKey(bookKey),
+      srtBook: await _pairedSrtRowFor(bookKey),
+    );
     await _db.transaction(() async {
       await _db.upsertAudiobook(
         AudiobooksCompanion.insert(
@@ -587,6 +596,17 @@ class SyncAssetPackageService {
         }).toList(),
       );
     });
+    await _discardSupersededFiles(
+      targetDir: targetDir,
+      previous: previousFiles,
+      current: <String>[
+        ...playableAudioPaths,
+        alignmentPath,
+        srtPath,
+        _tokenSidecarOf(srtPath),
+        ?coverPath,
+      ],
+    );
   }
 
   /// 导入纯 SRT（standalone）有声书包：无 Audiobooks 行，身份=uid。
@@ -663,6 +683,8 @@ class SyncAssetPackageService {
       for (final Object? raw in cues) _audioCueFromManifest(uid, raw),
     ];
     final SrtBookRow? priorSrt = await _db.getSrtBookByUid(uid);
+    // 同 srt-backed 分支：旧行登记的文件写库后对比新行再回收（[_discardSupersededFiles]）。
+    final List<String> previousFiles = _registeredBookFiles(srtBook: priorSrt);
     final EpubBookRow? priorBody = priorSrt == null
         ? null
         : await generatedSubtitleBodyRow(
@@ -764,6 +786,16 @@ class SyncAssetPackageService {
       if (createdBodyKey != null) await _deleteGeneratedBody(createdBodyKey);
       rethrow;
     }
+    await _discardSupersededFiles(
+      targetDir: targetDir,
+      previous: previousFiles,
+      current: <String>[
+        ...playableAudioPaths,
+        srtPath,
+        _tokenSidecarOf(srtPath),
+        ?coverPath,
+      ],
+    );
     if (priorBody != null) {
       await rebuildGeneratedSubtitleBody(
         db: _db,
@@ -800,6 +832,51 @@ class SyncAssetPackageService {
       await _db.deleteEpubBook(bookKey);
     } catch (e, stack) {
       engineLog.log('SyncAssetPackageService.deleteGeneratedBody', e, stack);
+    }
+  }
+
+  /// 新一版写库**之后**，把上一版登记过、新一版不再引用的文件交给回收（BUG-6282）。
+  ///
+  /// 解压是原位覆盖：host 收到这本书的更新、client 重新下载 / 拉更新时，章节音频改名或
+  /// 删掉、字幕 / 对齐文件换了名字、封面换了，上一版的文件仍躺在本书目录里，没有任何行再
+  /// 指着它们。[previous] 是写库前读出的旧行文件（[_registeredBookFiles]），[current] 是
+  /// 新行引用的全部文件；只处理**严格落在 [targetDir] 里**、且不在 [current] 里的旧文件——
+  /// 目录外的是「引用原文件」导入的用户原件或有声书制作台的产物，绝不能删。
+  ///
+  /// 受管区域里只有回收器一个删除者（BUG-5825）：落在账本区域里的交给
+  /// [discardIntoManagedReclaim]（已登记的旧路径写库时已被触发器释放，这里不动它；没登记的
+  /// 如旧字幕的 token sidecar 以待删入账），回收器删前还会对全库路径列做权威核对。宿主没把
+  /// 有声书目录登记成受管区域时它不归账本，就地删。
+  ///
+  /// 写库已经提交，清理失败不能让这次导入报失败：逐个文件捕获、记日志，留一个孤儿文件。
+  Future<void> _discardSupersededFiles({
+    required Directory targetDir,
+    required List<String> previous,
+    required List<String> current,
+  }) async {
+    final PathContainment bookDir = PathContainment.local(targetDir.path);
+    final Set<String> keep = <String>{
+      for (final String path in current)
+        if (path.isNotEmpty) p.canonicalize(path),
+    };
+    final Set<String> handled = <String>{};
+    for (final String path in previous) {
+      if (path.isEmpty) continue;
+      final String key = p.canonicalize(path);
+      if (keep.contains(key) || !handled.add(key)) continue;
+      if (!bookDir.contains(path)) continue;
+      try {
+        final File file = File(path);
+        if (!await file.exists()) continue;
+        if (await discardIntoManagedReclaim(_db, path, isDir: false)) continue;
+        await file.delete();
+      } catch (e, stack) {
+        engineLog.log(
+          'SyncAssetPackageService.discardSupersededFiles',
+          e,
+          stack,
+        );
+      }
     }
   }
 
@@ -1463,10 +1540,47 @@ Future<void> _dropStaleTokenSidecar(
   String srtPath,
   Map<String, Object?> resources,
 ) async {
-  final String sidecar = p.setExtension(srtPath, '.tokens.jsonl');
+  final String sidecar = _tokenSidecarOf(srtPath);
   if (resources.values.contains(p.basename(sidecar))) return;
   final File file = File(sidecar);
   if (await file.exists()) await file.delete();
+}
+
+/// 字幕 [srtPath] 的逐 token 时间 sidecar（同名不同扩展，消费端只认这个名字）。
+String _tokenSidecarOf(String srtPath) =>
+    p.setExtension(srtPath, '.tokens.jsonl');
+
+/// 一本书的行**登记过**的全部本机文件：音频（两行各自的 `audioPathsJson`）、对齐文件、
+/// 字幕及其 token sidecar、封面。解析不了的登记路径是空串，由调用方跳过。
+List<String> _registeredBookFiles({
+  AudiobookRow? audiobook,
+  required SrtBookRow? srtBook,
+}) {
+  final List<String> files = <String>[];
+  if (audiobook != null) {
+    files
+      ..addAll(
+        rootRegistry.localPathsOrEmpty(
+          audiobook.audioPathsJson ?? const <StoredPathElement>[],
+        ),
+      )
+      ..add(rootRegistry.localPathOrEmpty(audiobook.alignmentPath));
+  }
+  if (srtBook != null) {
+    final String srtPath = rootRegistry.localPathOrEmpty(srtBook.srtPath);
+    files
+      ..addAll(
+        rootRegistry.localPathsOrEmpty(
+          srtBook.audioPathsJson ?? const <StoredPathElement>[],
+        ),
+      )
+      ..add(srtPath);
+    if (srtPath.isNotEmpty) files.add(_tokenSidecarOf(srtPath));
+    if (srtBook.coverPath != null) {
+      files.add(rootRegistry.localPathOrEmpty(srtBook.coverPath!));
+    }
+  }
+  return files;
 }
 
 String _requiredResourcePath(
