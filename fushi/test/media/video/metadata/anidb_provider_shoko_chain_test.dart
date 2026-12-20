@@ -23,6 +23,8 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../sync/temp_dir_cleanup.dart';
+
 void main() {
   const VideoMetadataLookup lookup = VideoMetadataLookup(
     provider: VideoMetadataProviderKind.anidb,
@@ -49,7 +51,8 @@ void main() {
   });
   tearDown(() async {
     catalog.close();
-    await catalogDirectory.delete(recursive: true);
+    // Windows may briefly retain the newly written catalog during cleanup.
+    await cleanupTempDir(catalogDirectory);
   });
 
   AniDbVideoMetadataProvider provider({
@@ -454,7 +457,7 @@ void main() {
     setUp(() async {
       dir = await Directory.systemTemp.createTemp('fushi-anidb-xml-');
     });
-    tearDown(() => dir.delete(recursive: true));
+    tearDown(() => cleanupTempDir(dir));
 
     File cacheFile() => File(p.join(dir.path, 'AnimeDoc_42.xml'));
 
@@ -565,7 +568,7 @@ void main() {
       dir = await Directory.systemTemp.createTemp('fushi-anidb-xmlfirst-');
       video = await File(p.join(dir.path, 'show.mkv')).writeAsString('a');
     });
-    tearDown(() => dir.delete(recursive: true));
+    tearDown(() => cleanupTempDir(dir));
 
     const AnidbFileIdentity identity = AnidbFileIdentity(
       fileId: 200,
