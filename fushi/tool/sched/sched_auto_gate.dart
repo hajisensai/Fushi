@@ -86,7 +86,7 @@
 // Alternative: "autoAssist": {"enabled": true} instead of "autoGate".
 // This mode launches --assist-hosted at normal priority, one at a time,
 // only while idle and only after two observations of the same queued
-// shard. Its claim records cannot settle a whole gate.
+// shard or queued host library dependency. Its claim records cannot settle a whole gate.
 //
 // Known gap: a head that moves between the poll and local_gate.dart's own
 // `gh pr view` is gated at its newer commit under the older commit's claim;
@@ -100,6 +100,7 @@ import 'dart:io';
 
 import '../test_flow/bounded_log.dart' show BoundedLogLines;
 import '../test_flow/gh.dart';
+import '../test_flow/hosted_queue.dart';
 import '../test_flow/local_gate_lock.dart'
     show gateLocksDir, gateRecordsDir, gateRunLockHeld, kLocalGateStateDir;
 import '../test_flow/local_gate_conclusion.dart'
@@ -381,10 +382,22 @@ class AutoGatePr {
     bool uncertain = false;
     final Set<String> queued = <String>{};
     final Set<String> taken = <String>{};
+    final libraries = LibraryQueue();
+    bool planned = false;
     for (final Object? check in rollup) {
       if (check is! Map || check['__typename'] != 'CheckRun') continue;
       final Object? name = check['name'];
       if (name is! String) continue;
+      if (name == 'plan' &&
+          check['status'] == 'COMPLETED' &&
+          check['conclusion'] == 'SUCCESS') {
+        planned = true;
+      }
+      libraries.add(
+        name,
+        check['status']?.toString().toLowerCase(),
+        check['conclusion']?.toString().toLowerCase(),
+      );
       final RegExpMatch? match = _unit.firstMatch(name);
       if (match == null || int.parse(match[1]!) >= int.parse(match[2]!)) {
         continue;
@@ -398,6 +411,8 @@ class AutoGatePr {
       }
       (status == 'QUEUED' ? queued : taken).add(name);
     }
+    // local_gate checks the actual plan, head and timing record before setup.
+    if (planned) queued.addAll(libraries.jobs);
     // Truncated or mixed rollups say nothing about whether the cloud
     // caught up. Only stop our own speculative work on a complete matrix.
     return (

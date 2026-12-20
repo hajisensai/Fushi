@@ -36,6 +36,71 @@ void main() {
     };
     final queued = row('unit-tests (1/2)', '54');
     final ready = row('plan', '42', ok: true);
+    test(
+      'a queued dependency can offer only the last shard before matrix creation',
+      () {
+        final host = row('host-test-libs', '50');
+        final rows = [
+          ready,
+          host,
+          {
+            ...row('host-test-libs', '51', run: '710', ok: true),
+            'conclusion': 'skipped',
+          },
+          {
+            ...row(
+              r'unit-tests (${{ matrix.shard }})',
+              '52',
+              run: '710',
+              ok: true,
+            ),
+            'conclusion': 'skipped',
+          },
+        ];
+        expect(assistCandidates(rows, sha, 6), {5});
+        expect(queuedUnitPlan(rows, repo, sha, 6), plan);
+        expect(queuedUnitPlan([host], repo, sha, 6), isNull);
+        expect(
+          queuedUnitPlan(
+            [ready, row('host-test-libs', '51', run: '710')],
+            repo,
+            sha,
+            6,
+          ),
+          isNull,
+        );
+        for (final taken in [
+          row('unit-tests (1/6)', '12', ok: true),
+          row('unit-tests (0/9)', '12'),
+          row('affected-tests (0/3)', '13'),
+          {...host, 'status': 'in_progress'},
+          host,
+        ]) {
+          expect(assistCandidates([...rows, taken], sha, 6), isEmpty);
+        }
+        expect(assistCandidates([...rows, queued], sha, 2), {1});
+        final split = [
+          ready,
+          row('host-test-libs (rust)', '50'),
+          row('host-test-libs (audit-cpp)', '51'),
+        ];
+        expect(assistCandidates(split, sha, 9), {8});
+        expect(queuedUnitPlan(split, repo, sha, 9), plan);
+        expect(
+          queuedUnitPlan(
+            [
+              ...split,
+              {...split.last, 'details_url': null},
+            ],
+            repo,
+            sha,
+            9,
+          ),
+          isNull,
+        );
+      },
+    );
+
     test('only the unique successful plan that owns the queue is eligible', () {
       HostedUnitPlan? select(List<Map<String, dynamic>> rows) =>
           queuedUnitPlan(rows, repo, sha, 2);

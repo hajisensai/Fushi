@@ -460,7 +460,8 @@ const int kSchedProtocol = 1;
 /// their pub hashes apart. Wire unchanged. (The 12-16 integration recorded
 /// this as a hash-only change while develop took 48 and 49.)
 ///
-/// 51: opt-in idle assistance for persistently queued hosted units.
+/// 51: opt-in idle assistance for persistently queued hosted units
+/// or their host library prerequisite.
 /// The message table and delegate wire are unchanged.
 const int kSchedGeneration = 51;
 

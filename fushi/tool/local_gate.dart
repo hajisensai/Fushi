@@ -139,6 +139,7 @@ import 'sched/sched_model.dart' show kSchedPriorityEnv, localGatePriority;
 import 'sched/sched_suites.dart' show schedDiscoverSuites;
 import 'test_flow/gh.dart' show kLocalGateDefaultRepo;
 import 'test_flow/git_bash.dart';
+import 'test_flow/hosted_queue.dart';
 import 'test_flow/unit_status.dart';
 import 'test_flow/git_changed_paths.dart';
 import 'test_flow/local_gate_baseline.dart';
@@ -878,6 +879,34 @@ Set<int> queuedHostedUnits(
   return queued.difference(unavailable);
 }
 
+// GitHub creates no shard checks until host-test-libs finishes. While
+// that dependency queues, offer only the last shard to the idle worker.
+// The caller must verify the owning plan and its full-suite timing log.
+// Any matrix evidence (even from a different partition) ends speculation.
+Set<String> queuedLibraryJobs(List<Map<String, dynamic>> checks, String sha) {
+  final queue = LibraryQueue();
+  for (final row in checks) {
+    if (row['app'] != 'github-actions' || row['head_sha'] != sha) continue;
+    final name = row['name'];
+    if (name is String) queue.add(name, row['status'], row['conclusion']);
+  }
+  return queue.jobs;
+}
+
+Set<int> assistCandidates(
+  List<Map<String, dynamic>> checks,
+  String sha,
+  int total,
+) {
+  final queued = queuedHostedUnits(checks, sha, total);
+  if (queued.isNotEmpty ||
+      total < 1 ||
+      queuedLibraryJobs(checks, sha).isEmpty) {
+    return queued;
+  }
+  return {total - 1};
+}
+
 /// A failed request, including malformed or incomplete pagination, is
 /// different from a successful request that found no waiting work.
 Future<List<Map<String, dynamic>>?> hostedChecks(
@@ -928,7 +957,9 @@ HostedUnitPlan? queuedUnitPlan(
   int total,
 ) {
   final Set<int> queued = queuedHostedUnits(checks, sha, total);
-  final Set<String> names = {for (final i in queued) 'unit-tests ($i/$total)'};
+  final Set<String> names = queued.isEmpty
+      ? queuedLibraryJobs(checks, sha)
+      : {for (final i in queued) 'unit-tests ($i/$total)'};
   final Set<String> runs = {};
   final Set<HostedUnitPlan> plans = {};
   final url = RegExp(
@@ -939,7 +970,7 @@ HostedUnitPlan? queuedUnitPlan(
   for (final row in checks) {
     if (row['app'] != 'github-actions' || row['head_sha'] != sha) continue;
     final match = url.firstMatch('${row['details_url']}');
-    if (names.contains(row['name'])) {
+    if (names.contains(row['name']) && row['status'] == 'queued') {
       if (match == null) return null;
       runs.add(match[1]!);
     } else if (match != null &&
@@ -1553,10 +1584,8 @@ Future<int> _gate(LocalGateOptions o) async {
     }
     final List<Map<String, dynamic>>? checks = await hostedChecks(o.repo, sha);
     if (checks == null) return 70;
-    final Set<int> queued = queuedHostedUnits(checks, sha, units);
-    stdout.writeln(
-      'LOCAL ASSIST: ${queued.length} hosted units queued on $sha',
-    );
+    final Set<int> queued = assistCandidates(checks, sha, units);
+    stdout.writeln('LOCAL ASSIST: ${queued.length} eligible unit(s) on $sha');
     if (queued.isEmpty) return 0;
     final plan = queuedUnitPlan(checks, o.repo, sha, units);
     if (plan == null) {
@@ -2592,7 +2621,7 @@ Future<GateVerdict> _runUnits({
     if (checks == null) {
       return const GateVerdict.fail('could not refresh hosted queue');
     }
-    if (queuedHostedUnits(checks, sha, total).isEmpty) {
+    if (assistCandidates(checks, sha, total).isEmpty) {
       return const GateVerdict.pass(
         'hosted queue drained during setup; no units claimed',
       );
@@ -2730,7 +2759,7 @@ Future<GateVerdict> _runUnits({
         queued:
             o.assistHosted &&
                 queuedUnitPlan(checks, o.repo, sha, total) == assistPlan
-            ? queuedHostedUnits(checks, sha, total)
+            ? assistCandidates(checks, sha, total)
             : <int>{},
       );
     },

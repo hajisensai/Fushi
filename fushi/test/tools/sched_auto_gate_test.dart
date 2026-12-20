@@ -720,6 +720,37 @@ void main() {
       expect(stops(['IN_PROGRESS', 'COMPLETED'], full: true), isFalse);
     });
 
+    test(
+      'only a successful plan and queued dependency hint before matrix creation',
+      () {
+        final raw =
+            (jsonDecode(_listJson([_pr(1)])) as List).single
+                as Map<String, dynamic>;
+        const host = 'host-test-libs';
+        Map<String, String> check(
+          String name,
+          String status, [
+          String? conclusion,
+        ]) => {
+          '__typename': 'CheckRun',
+          'name': name,
+          'status': status,
+          if (conclusion != null) 'conclusion': conclusion,
+        };
+        final checks = [check(host, 'QUEUED')];
+        raw['statusCheckRollup'] = checks;
+        expect(AutoGatePr.fromJson(raw)!.queuedUnits, isEmpty);
+        checks.addAll([
+          check('plan', 'COMPLETED', 'SUCCESS'),
+          check(host, 'COMPLETED', 'SKIPPED'),
+          check(r'unit-tests (${{ matrix.shard }})', 'COMPLETED', 'SKIPPED'),
+        ]);
+        expect(AutoGatePr.fromJson(raw)!.queuedUnits, {host});
+        checks.add(check(unit, 'IN_PROGRESS'));
+        expect(AutoGatePr.fromJson(raw)!.queuedUnits, isEmpty);
+      },
+    );
+
     test('only unambiguous queued checks for a valid shard are hints', () {
       final Map<String, dynamic> raw =
           (jsonDecode(_listJson(<AutoGatePr>[_pr(1)])) as List).single
