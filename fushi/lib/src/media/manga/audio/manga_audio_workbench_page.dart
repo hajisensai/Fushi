@@ -432,6 +432,7 @@ class _MangaAudioWorkbenchPageState extends State<MangaAudioWorkbenchPage>
       title: t.manga_audio_remove,
       message: t.manga_audio_remove_confirm,
       icon: FushiIcons.delete,
+      destructive: true,
     );
     if (!confirmed || !mounted) return;
     try {
