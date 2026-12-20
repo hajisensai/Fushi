@@ -24,6 +24,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render_plan.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_renderer.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_unscripted.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart'
     show mangaPayloadOcrSignature;
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
@@ -74,6 +75,13 @@ class MangaAudioVolume {
 
   MangaScriptFreshness get freshness =>
       script.freshness(mangaPayloadOcrSignature(payload));
+
+  /// 有字却没进演出稿的页（0 起；生成时静音，[mangaUnscriptedPages]）。演出稿过期时
+  /// 整卷要重新标注（生成也会拒绝），不另报。
+  List<int> get unscriptedPages =>
+      freshness == MangaScriptFreshness.needsReannotation
+      ? const <int>[]
+      : mangaUnscriptedPages(script, pageBlocks);
 }
 
 /// 载入一卷；不是本地漫画卷 / `manga.json` 读不出 → null。

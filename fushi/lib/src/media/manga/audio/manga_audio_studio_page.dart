@@ -15,6 +15,8 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate.dart'
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render_plan.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_unscripted.dart'
+    show MangaHandFill;
 import 'package:fushi_engine/tts/manga_audio/manga_name_referents.dart';
 import 'package:fushi_engine/tts/cast/cast_name_referent_pass.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
@@ -39,6 +41,9 @@ import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_text.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart';
 import 'package:fushi/src/ai/ai_failure_text.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_annotate_flow.dart'
+    show mangaAudioErrorText;
+import 'package:fushi/src/media/manga/audio/manga_audio_hand_fill.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_line_editor.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_name_referents.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart';
@@ -449,10 +454,18 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
   String _title(MangaAudioVolume volume) =>
       volume.row.title.isEmpty ? volume.bookKey : volume.row.title;
 
+  /// 生成本卷。有字却没进演出稿的页（[MangaAudioVolume.unscriptedPages]）先问用户：
+  /// 用默认声音念它们再生成 / 照样生成（静音）/ 取消；不问就不补。
   Future<void> _generate() async {
     final MangaAudioVolume? volume = _volume;
     final String? base = _basePresetId;
     if (volume == null || base == null || _busy) return;
+    final bool proceed = await confirmMangaGenerateCoverage(
+      context,
+      unscriptedPages: volume.unscriptedPages.length,
+      fillByHand: () => _fillUnscripted(volume),
+    );
+    if (!proceed || !mounted || _busy) return;
     try {
       await _queue.enqueue(
         bookKey: volume.bookKey,
@@ -468,6 +481,33 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
       return;
     }
     if (mounted) setState(() {});
+  }
+
+  /// 「先用默认声音念这些页」：与演出稿页的手工标注同一个补法、同一条防覆盖存盘路径
+  /// （[fillMangaUnscriptedPagesByHand]）。返回是否补好了（补好才接着生成）。
+  Future<bool> _fillUnscripted(MangaAudioVolume volume) async {
+    final MangaHandFillOutcome outcome = await fillMangaUnscriptedPagesByHand(
+      widget.appModel,
+      volume.bookKey,
+    );
+    switch (outcome) {
+      case MangaHandFillDone(:final MangaHandFill fill):
+        announceMangaHandFill(fill);
+      case MangaHandFillBusy():
+        FushiToast.show(msg: t.manga_audio_annotate_busy);
+      case MangaHandFillConflict():
+        FushiToast.show(
+          msg: t.manga_audio_review_conflict,
+          severity: ToastSeverity.warning,
+        );
+      case MangaHandFillFailed(:final String code):
+        FushiToast.show(
+          msg: mangaAudioErrorText(code),
+          severity: ToastSeverity.error,
+        );
+    }
+    if (mounted) await _reload();
+    return outcome is MangaHandFillDone;
   }
 
   /// 按系列跑（与小说同一个 [TtsSeriesRun]）：逐卷看图标注没标过的页，再排整卷
@@ -524,19 +564,23 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
     setState(() => _seriesRun = run);
     unawaited(
       run.done.then((_) async {
-        // 按系列跑离开制作台照跑；结果是全局提示，页面不在也要弹。
+        // 按系列跑离开制作台照跑；结果是全局提示，页面不在也要弹。只排生成的按系列跑
+        // 不补稿：排进去的卷里有没进稿的页（这些页静音）就一并说一声。
         FushiToast.show(
-          msg:
-              run.failures.any(
-                (TtsSeriesRunFailure f) =>
-                    f.code == kTtsSeriesRunMangaIncomplete,
-              )
-              ? '${t.manga_audio_series_run_failed(queued: run.queued.length, failed: run.failures.length)}\n'
-                    '${t.manga_audio_series_run_annotate_incomplete}'
-              : t.manga_audio_series_run_failed(
-                  queued: run.queued.length,
-                  failed: run.failures.length,
-                ),
+          msg: <String>[
+            t.manga_audio_series_run_failed(
+              queued: run.queued.length,
+              failed: run.failures.length,
+            ),
+            if (run.failures.any(
+              (TtsSeriesRunFailure f) => f.code == kTtsSeriesRunMangaIncomplete,
+            ))
+              t.manga_audio_series_run_annotate_incomplete,
+            if (run.unscripted.isNotEmpty)
+              t.manga_audio_series_run_unscripted(
+                volumes: run.unscripted.length,
+              ),
+          ].join('\n'),
         );
         if (mounted) await _reload();
       }),

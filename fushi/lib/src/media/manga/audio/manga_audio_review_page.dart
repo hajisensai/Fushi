@@ -191,6 +191,7 @@ Future<void> openMangaAudioReviewPage(
   required AppModel appModel,
   required String bookKey,
   int startPage = 0,
+  bool allLines = false,
 }) => Navigator.of(context).push<void>(
   adaptivePageRoute<void>(
     context: context,
@@ -198,6 +199,7 @@ Future<void> openMangaAudioReviewPage(
       appModel: appModel,
       bookKey: bookKey,
       startPage: startPage,
+      allLines: allLines,
     ),
   ),
 );
@@ -207,12 +209,17 @@ class MangaAudioReviewPage extends StatefulWidget {
     required this.appModel,
     required this.bookKey,
     this.startPage = 0,
+    this.allLines = false,
     super.key,
   });
 
   final AppModel appModel;
   final String bookKey;
   final int startPage;
+
+  /// 一进来就看全部台词（不先筛待复核的行）：从手工标注跳过来时用，手工补的句子
+  /// 记为用户手改，不在待复核里。
+  final bool allLines;
 
   @override
   State<MangaAudioReviewPage> createState() => _MangaAudioReviewPageState();
@@ -283,9 +290,10 @@ class _MangaAudioReviewPageState extends State<MangaAudioReviewPage>
       if (!mounted || !_gate.isLatest(load)) return;
       setState(() {
         _gate.install(load);
-        // 首次进页：有待复核的行就只看它们，没有就看全部；重读时沿用用户选的筛选。
+        // 首次进页：有待复核的行就只看它们，没有就看全部（[MangaAudioReviewPage.allLines]
+        // 直接看全部）；重读时沿用用户选的筛选。
         final int pending = s.script.lines.where(mangaLineNeedsReview).length;
-        if (_session == null) _pendingOnly = pending > 0;
+        if (_session == null) _pendingOnly = !widget.allLines && pending > 0;
         _session = s;
         _pendingCount = pending;
         _loadError = null;
