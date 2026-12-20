@@ -13,7 +13,7 @@
   "status_monitor_frames_hint": "畫面有變化時才出幀，靜止時幀數低屬正常",
   "status_monitor_image_cache": "圖片快取",
   "status_monitor_image_cache_value": "$mb MB · 使用中 $live 張",
-  "status_monitor_mark_jank_hint": "Tap to mark the last stutter",
+  "status_monitor_mark_jank_hint": "點一下標記剛才卡了",
   "status_monitor_memory": "記憶體",
   "status_monitor_memory_notes": "子系統讀數",
   "status_monitor_native_heap": "原生堆（malloc）",
@@ -50,6 +50,6 @@
   "status_monitor_threads_waiting": "正在等待線程讀數…",
   "status_monitor_ui_lag": "UI 線程延遲",
   "status_monitor_ui_lag_hint": "1 秒計時器延遲觸發了多久。數值高說明 UI 線程被阻塞了",
-  "status_monitor_unavailable": "N/A",
+  "status_monitor_unavailable": "不可用",
   "status_monitor_waiting": "正在採集第一個樣本…"
 }

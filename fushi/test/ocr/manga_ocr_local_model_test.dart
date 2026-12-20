@@ -915,13 +915,13 @@ void main() {
       }
     });
 
-    test('model descriptions name the model and the licence', () {
+    test('model descriptions name the model and the license', () {
       final Map<String, Object?> en =
           jsonDecode(appI18nText('en')) as Map<String, Object?>;
       for (final String size in <String>['small', 'nano']) {
         final String desc = en['manga_ocr_charspot_${size}_desc']! as String;
         expect(desc, contains('Japanese only'));
-        expect(desc, contains('Non-commercial licence'));
+        expect(desc, contains('Non-commercial license'));
         expect(desc, contains('muscgab/manga-ocr-charspot-$size'));
         expect(en['manga_ocr_charspot_${size}_model'], isA<String>());
       }

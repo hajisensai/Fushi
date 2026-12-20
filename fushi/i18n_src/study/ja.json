@@ -8,7 +8,7 @@
   "study_goal_label_short_monthly": "$metric/月",
   "study_goal_label_short_weekly": "$metric/週",
   "study_goal_label_weekly": "今週の$metric",
-  "study_goal_language_script_only_hint": "この字体だけを数えます",
+  "study_goal_language_script_only_hint": "この文字だけを数えます",
   "study_goal_metric_short_chars": "文字",
   "study_goal_metric_short_mined": "カード",
   "study_goal_metric_short_total": "学習",

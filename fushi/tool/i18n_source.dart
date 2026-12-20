@@ -230,8 +230,12 @@ final class I18nSource {
   I18nWriteResult writeAll(
     Map<String, Map<String, dynamic>> tables, {
     bool dryRun = false,
+    Iterable<String> extraDomains = const <String>[],
   }) {
-    final List<String> domainList = domains();
+    final List<String> domainList = <String>{
+      ...domains(),
+      ...extraDomains,
+    }.toList()..sort();
     final List<String> written = <String>[];
     final List<String> deleted = <String>[];
     for (final MapEntry<String, Map<String, dynamic>> lt in tables.entries) {

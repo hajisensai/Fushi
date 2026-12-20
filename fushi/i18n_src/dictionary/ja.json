@@ -37,7 +37,7 @@
   "dictionary_popup_refine_field_hint": "検索語を編集",
   "dictionary_popup_refine_hint": "単語をタップするとその語だけを検索します。編集して再検索することもできます",
   "dictionary_popup_refine_search": "検索",
-  "dictionary_popup_refine_split_failed": "Couldn't split into words, retry",
+  "dictionary_popup_refine_split_failed": "単語に分割できませんでした。タップして再試行",
   "dictionary_popup_remote_source": "ペアリングしたサーバーから",
   "dictionary_remote_lookup_turn_on": "オンにする",
   "dictionary_section_frequency": "頻度辞書",

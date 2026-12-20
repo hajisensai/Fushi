@@ -45,7 +45,7 @@
   "floating_ball_show_labels": "Show button labels",
   "floating_ball_show_labels_hint": "Show text beside expanded buttons. Turn off to show icons only",
   "floating_ball_size": "Ball size",
-  "floating_ball_size_hint": "Size of the in-app floating ball. The off-app ball keeps its fixed size.",
+  "floating_ball_size_hint": "Size of the in-app floating ball. The floating ball outside the app keeps its fixed size.",
   "floating_ball_summary": "Show a floating ball in the app or over other apps and pick its buttons for each scene",
   "floating_ball_system": "Show over other apps",
   "floating_ball_system_hint": "Keep the ball on screen after switching to other apps. Needs the display-over-other-apps permission",
