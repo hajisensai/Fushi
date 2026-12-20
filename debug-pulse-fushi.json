@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-20T20:54:39Z",
+ "generatedAt": "2026-12-20T21:30:02Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "b0214f6857b24d2772a34225cd80e4d22ad5ab0c",
-  "seq": 38347
+  "sha": "d73d70f560bbeeaec9549c60cf7bce08ef6184b5",
+  "seq": 38349
  },
  "builds": [
   {
@@ -151,7 +151,30 @@
    }
   }
  ],
- "pending": null,
+ "pending": {
+  "headSha": "d73d70f560bbeeaec9549c60cf7bce08ef6184b5",
+  "headSeq": 38349,
+  "prs": [
+   5456
+  ],
+  "direct": [],
+  "truncated": false,
+  "platforms": {
+   "android": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50682379827"
+   },
+   "windows": {
+    "state": "none"
+   },
+   "macos": {
+    "state": "none"
+   },
+   "ios": {
+    "state": "none"
+   }
+  }
+ },
  "prs": {
   "5448": {
    "number": 5448,
@@ -205,6 +228,15 @@
    "mergedAt": "2026-12-20T20:11:38Z",
    "additions": 88,
    "deletions": 58,
+   "labels": []
+  },
+  "5456": {
+   "number": 5456,
+   "title": "ci: 专用执行机单独配置系统预留，统一调度与实际内存准入",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-20T21:29:06Z",
+   "additions": 163,
+   "deletions": 12,
    "labels": []
   }
  }
