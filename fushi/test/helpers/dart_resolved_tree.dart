@@ -290,25 +290,75 @@ class ResolvedDartTree {
       });
     }
     if (name == null || name == 'call') return reach.toList();
-    final Set<String> naming = _filesNaming[name] ?? const <String>{};
+    if (name.isEmpty || !name.codeUnits.every(_wordChar)) {
+      return const <String>[];
+    }
     return <String>[
       for (final String path in reach)
-        if (naming.contains(path)) path,
+        if (_mentions(text(path), name)) path,
     ];
   }
 
-  /// 词 → 原文里以整词出现它的树里文件（整词：前后都不接标识符字符）。全树只切一遍，
-  /// 粗筛候选时查表，不逐个元素逐个文件扫原文。
-  late final Map<String, Set<String>> _filesNaming = () {
-    final Map<String, Set<String>> out = <String, Set<String>>{};
-    final RegExp word = RegExp(r'[A-Za-z0-9_$]+');
-    for (final String path in _corpus) {
-      for (final Match m in word.allMatches(text(path))) {
-        (out[m[0]!] ??= <String>{}).add(path);
+  // 原判据按 [A-Za-z0-9_$]+ 切原文。只在可达文件上查找，保留
+  // 注释和字符串里的候选；引用是否成立仍由 analyzer 确认。
+  static bool _wordChar(int c) =>
+      (c >= 65 && c <= 90) ||
+      (c >= 97 && c <= 122) ||
+      (c >= 48 && c <= 57) ||
+      c == 95 ||
+      c == 36;
+
+  static bool _mentions(String source, String name) {
+    int start = 0;
+    while (true) {
+      final int at = source.indexOf(name, start);
+      if (at < 0) return false;
+      final int end = at + name.length;
+      if ((at == 0 || !_wordChar(source.codeUnitAt(at - 1))) &&
+          (end == source.length || !_wordChar(source.codeUnitAt(end)))) {
+        return true;
+      }
+      start = end;
+    }
+  }
+
+  /// Only read a prefix if the analyzer proves it ends with a complete
+  /// directive and no later directive keyword can exist. The substring
+  /// search is only a bound, never the source of import edges. Comments,
+  /// embedded semicolons and incomplete input may force the full parse.
+  Iterable<Directive> _readDirectives(String rel) {
+    final CompilationUnit? known = _parsed[rel];
+    if (known != null) return known.directives;
+    final String source = text(rel);
+    int last = -1;
+    for (final String word in const <String>[
+      'import',
+      'export',
+      'part',
+      'library',
+    ]) {
+      final int at = source.lastIndexOf(word);
+      if (at > last) last = at;
+    }
+    if (last < 0) return const <Directive>[];
+    final int end = source.indexOf(';', last) + 1;
+    if (end > 0 && end < source.length) {
+      final ParseStringResult header = parseString(
+        content: source.substring(0, end),
+        throwIfDiagnostics: false,
+      );
+      if (header.errors.isEmpty &&
+          header.unit.declarations.isEmpty &&
+          header.unit.directives.isNotEmpty &&
+          header.unit.directives.last.end == end) {
+        return header.unit.directives;
       }
     }
-    return out;
-  }();
+    return parseString(
+      content: source,
+      throwIfDiagnostics: false,
+    ).unit.directives;
+  }
 
   /// [rel] 的 import / export / part / part of 指向的树里的文件（只认相对 URI：树外是
   /// `package:` / `dart:`，树里的文件只经相对路径互相引用）。条件 import / export 的每个
@@ -319,10 +369,7 @@ class ResolvedDartTree {
       _parsedDirectives[rel] ??= () {
         final Set<String> all = <String>{};
         final Set<String> conditional = <String>{};
-        for (final Directive d in parseString(
-          content: text(rel),
-          throwIfDiagnostics: false,
-        ).unit.directives) {
+        for (final Directive d in _readDirectives(rel)) {
           final List<Configuration> configs = d is NamespaceDirective
               ? d.configurations
               : const <Configuration>[];
