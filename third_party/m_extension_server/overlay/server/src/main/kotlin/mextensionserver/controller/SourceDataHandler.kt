@@ -59,7 +59,7 @@ class SourceDataHandler {
                 if (source is HttpSource || source is AnimeHttpSource) {
                     Injekt.get<NetworkHelper>().cookieJar.clear()
                 }
-                if (source is Source) MihonMetadataCache.remove(source)
+                MihonMetadataCache.remove(source)
             }
             NanoHTTPD.newFixedLengthResponse(
                 NanoHTTPD.Response.Status.OK,

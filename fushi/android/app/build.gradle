@@ -9,8 +9,8 @@ plugins {
 // Mihon / Aniyomi 扩展 ABI 守卫：minSdk 下限 + release dex 里扩展可见签名不得带 j$/（见文件头）。
 apply from: "extension_abi_guard.gradle"
 
-def mihonSourceApiCommit = "fdb223d657cc60b2d7145c81b7ff690b8010d7aa"
-def mihonSourceArchiveSha256 = "645e84b2a9abbe0196057d6ba9e752abd6876b7e93bd8bee8a6cbcfe8abb154c"
+def mihonSourceApiCommit = "2e4a8e036cf08228d837c6276b45acd22b894ea3"
+def mihonSourceArchiveSha256 = "8e1c107ada250cf5286946b54ab15cc96e1369db6a3744afe99421a949ad292a"
 def mihonSourceArchive = layout.buildDirectory.file("downloads/mihon-${mihonSourceApiCommit}.zip")
 def mihonSourceOutput = layout.buildDirectory.dir("generated/mihonSourceApi")
 
@@ -115,6 +115,14 @@ def prepareAniyomiSourceApi = tasks.register("prepareAniyomiSourceApi", Sync) {
     // `**/*.kt` 取并集，整个 impl 目录（依赖 NanoHTTPD / jackson / 日志库的 sidecar 代码）
     // 都会被抄进来，app 编译失败。
     from(new File(aniyomiOverlayRoot, "mextensionserver/impl/HostPreferenceSnapshot.kt")) {
+        into "mextensionserver/impl"
+    }
+    // 同理逐个文件给：漫画 / 视频详情合并规则（BUG-6270，桌面 MihonInvoker 与 Android
+    // MihonChannelHandler 共用）与阅读器能显示的页图格式（AppInfo.getSupportedImageMimeTypes）。
+    from(new File(aniyomiOverlayRoot, "mextensionserver/impl/HostDetailsMerge.kt")) {
+        into "mextensionserver/impl"
+    }
+    from(new File(aniyomiOverlayRoot, "mextensionserver/impl/HostReaderImageFormats.kt")) {
         into "mextensionserver/impl"
     }
     include "**/*.kt", "**/*.java"

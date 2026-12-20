@@ -33,8 +33,8 @@ interface SEpisode : Serializable {
     var preview_url: String?
 
     /**
-     * Source-private metadata (extensions-lib 17). The host does not interpret it
-     * and does not carry it across bridge calls (see [SAnime.memo]).
+     * Source-private metadata (extensions-lib 17). The host does not interpret it;
+     * it is kept across bridge calls like [SAnime.memo].
      *
      * @since extensions-lib 17
      */
