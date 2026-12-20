@@ -118,6 +118,117 @@ void main() {
     });
   });
 
+  group('aiReasoningChoices / effectiveAiReasoningEffort（BUG-6285）', () {
+    List<AiReasoningEffort> choices(
+      String baseUrl,
+      String model, {
+      AiWireProtocol protocol = AiWireProtocol.openAiCompatible,
+    }) => aiReasoningChoices(
+      protocol: protocol,
+      baseUrl: Uri.parse(baseUrl),
+      model: model,
+    );
+
+    test('DeepSeek：默认、关闭与三档都有', () {
+      expect(
+        choices('https://api.deepseek.com', 'deepseek-flash'),
+        AiReasoningEffort.values,
+      );
+    });
+
+    test('其余兼容端点没有「关闭」', () {
+      expect(
+        choices('https://api.openai.com/v1', 'gpt-5-mini'),
+        <AiReasoningEffort>[
+          AiReasoningEffort.none,
+          AiReasoningEffort.low,
+          AiReasoningEffort.medium,
+          AiReasoningEffort.high,
+        ],
+      );
+      expect(
+        choices(
+          'http://127.0.0.1:8888/v1',
+          'local',
+        ).contains(AiReasoningEffort.off),
+        isFalse,
+      );
+    });
+
+    test('不收档位也关不掉：只剩「默认」（界面不显示这一行）', () {
+      expect(
+        choices('https://api.openai.com/v1', 'gpt-4o-mini'),
+        <AiReasoningEffort>[AiReasoningEffort.none],
+      );
+      expect(
+        choices(
+          'https://generativelanguage.googleapis.com',
+          'gemini-3-flash',
+          protocol: AiWireProtocol.geminiGenerateContent,
+        ),
+        <AiReasoningEffort>[AiReasoningEffort.none],
+      );
+    });
+
+    test('存着「关闭」：DeepSeek 上是 off，别处归 none', () {
+      expect(
+        effectiveAiReasoningEffort(
+          _provider(
+            model: 'deepseek-flash',
+            baseUrl: 'https://api.deepseek.com',
+            effort: AiReasoningEffort.off,
+          ),
+        ),
+        AiReasoningEffort.off,
+      );
+      expect(
+        effectiveAiReasoningEffort(
+          _provider(model: 'gpt-5-mini', effort: AiReasoningEffort.off),
+        ),
+        AiReasoningEffort.none,
+      );
+    });
+
+    test('旧数据缺档位字段（界面曾标「关闭」）→ 读回 off；新数据每档都写出', () {
+      final Map<String, Object?> legacy = <String, Object?>{
+        'id': 'p',
+        'name': 'DeepSeek',
+        'baseUrl': 'https://api.deepseek.com',
+        'model': 'deepseek-flash',
+        'protocol': AiWireProtocol.openAiCompatible.storageKey,
+      };
+      final AiProviderConfig read = AiProviderConfig.fromJson(legacy);
+      expect(read.reasoningEffort, AiReasoningEffort.off);
+      expect(effectiveAiReasoningEffort(read), AiReasoningEffort.off);
+
+      // 「默认」显式落盘，往返后仍是默认，不会被当成旧数据。
+      final AiProviderConfig byDefault = read.copyWith(
+        reasoningEffort: AiReasoningEffort.none,
+      );
+      expect(byDefault.toJson()['reasoningEffort'], 'none');
+      expect(
+        AiProviderConfig.fromJson(byDefault.toJson()).reasoningEffort,
+        AiReasoningEffort.none,
+      );
+
+      // 关不掉思考的端点：旧数据读成 off 也什么都不发。
+      final AiProviderConfig openAi = AiProviderConfig.fromJson(
+        <String, Object?>{
+          ...legacy,
+          'baseUrl': 'https://api.openai.com/v1',
+          'model': 'gpt-5-mini',
+        },
+      );
+      expect(effectiveAiReasoningEffort(openAi), AiReasoningEffort.none);
+    });
+
+    test('存储名：旧值 none 原样读回，未知值归 none', () {
+      expect(AiReasoningEffort.fromStorageKey('none'), AiReasoningEffort.none);
+      expect(AiReasoningEffort.fromStorageKey('off'), AiReasoningEffort.off);
+      expect(AiReasoningEffort.fromStorageKey('bogus'), AiReasoningEffort.none);
+    });
+  });
+
   group('请求载荷', () {
     late List<Map<String, Object?>> sent;
 
@@ -163,6 +274,49 @@ void main() {
         messages: const <AiChatMessage>[AiChatMessage.user('hi')],
       );
       expect(sent.single['reasoning_effort'], 'low');
+    });
+
+    // BUG-6285：DeepSeek 思考默认开、默认 high；界面「关闭」曾只是「不发字段」，
+    // 漫画演出标注每页把 8192 输出额度想光。
+    test('DeepSeek +「关闭」→ 发 thinking: disabled，不发 reasoning_effort', () async {
+      final AiChatClient client = clientReplying(ok);
+      addTearDown(client.close);
+      await client.complete(
+        provider: _provider(
+          model: 'deepseek-flash',
+          baseUrl: 'https://api.deepseek.com',
+          effort: AiReasoningEffort.off,
+        ),
+        messages: const <AiChatMessage>[AiChatMessage.user('hi')],
+      );
+      expect(sent.single['thinking'], <String, Object?>{'type': 'disabled'});
+      expect(sent.single.containsKey('reasoning_effort'), isFalse);
+    });
+
+    test('DeepSeek +「默认」→ 两个字段都不发（厂商默认）', () async {
+      final AiChatClient client = clientReplying(ok);
+      addTearDown(client.close);
+      await client.complete(
+        provider: _provider(
+          model: 'deepseek-flash',
+          baseUrl: 'https://api.deepseek.com',
+          effort: AiReasoningEffort.none,
+        ),
+        messages: const <AiChatMessage>[AiChatMessage.user('hi')],
+      );
+      expect(sent.single.containsKey('thinking'), isFalse);
+      expect(sent.single.containsKey('reasoning_effort'), isFalse);
+    });
+
+    test('不认得关闭开关的端点存着「关闭」→ 按默认处理，什么都不发', () async {
+      final AiChatClient client = clientReplying(ok);
+      addTearDown(client.close);
+      await client.complete(
+        provider: _provider(model: 'gpt-5-mini', effort: AiReasoningEffort.off),
+        messages: const <AiChatMessage>[AiChatMessage.user('hi')],
+      );
+      expect(sent.single.containsKey('thinking'), isFalse);
+      expect(sent.single.containsKey('reasoning_effort'), isFalse);
     });
 
     test('兼容端点不收：400 归成 reasoning_unsupported，只发一次、不重试', () async {

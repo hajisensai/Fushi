@@ -561,6 +561,38 @@ void main() {
       expect(prefs.aiProviders.single.model, 'gpt-4o-mini');
     });
 
+    // BUG-6285：「不发推理字段」曾标成「关闭」，DeepSeek 却按默认 high 思考。
+    testWidgets('不发推理字段的档位标「默认」；DeepSeek 存着的仍是 none', (
+      WidgetTester tester,
+    ) async {
+      await pumpSection(tester);
+      await tapKey(tester, 'ai-provider-add');
+      await tapKey(tester, 'ai-provider-preset-deepseek');
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pumpAndSettle();
+      final Finder reasoningRow = find.byKey(
+        const ValueKey<String>('ai-provider-0-reasoning'),
+      );
+      expect(reasoningRow, findsOneWidget);
+      expect(
+        find.descendant(
+          of: reasoningRow,
+          matching: find.text(t.ai_provider_reasoning_default),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: reasoningRow,
+          matching: find.text(t.ai_provider_reasoning_off),
+        ),
+        findsNothing,
+      );
+      expect(prefs.aiProviders.single.reasoningEffort, AiReasoningEffort.none);
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+    });
+
     const InterconnectHostTarget desk = InterconnectHostTarget(
       hostId: 'host-1',
       displayName: 'Desk',

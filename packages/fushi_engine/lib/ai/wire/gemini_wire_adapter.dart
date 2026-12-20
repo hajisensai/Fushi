@@ -281,6 +281,11 @@ class GeminiWireAdapter implements AiWireAdapter {
   bool acceptsReasoningEffort({required Uri baseUrl, required String model}) =>
       false;
 
+  /// 不提供「关闭」：Gemini 的 thinking budget 不在 Fushi 的推理档位里。
+  @override
+  bool canDisableReasoning({required Uri baseUrl, required String model}) =>
+      false;
+
   /// Gemini 协议没有语音转录端点。
   @override
   Uri? transcriptionUri(Uri baseUrl) => null;

@@ -235,7 +235,7 @@ ai:                           # 「AI 下视频」助手会话、补字幕前候
   # model: ""                 # 空 = 预设的起点模型
   # base_url: ""              # 空 = 预设地址（custom 必填）
   # protocol: ""              # 空 = 跟随预设：openAiCompatible / anthropicMessages / geminiGenerateContent
-  reasoning_effort: "none"    # none / low / medium / high
+  reasoning_effort: "none"    # none (provider default) / off / low / medium / high
   allow_insecure_http: false  # 本地推理服务（Ollama / LM Studio）走 http://localhost 时才需要
   images: false               # 模型能看图时打开：字幕校对（subgen / host 任务）会附上视频画面（subgen 可用 --no-frames 关）
   web_knowledge: true         # 联网资料（内置维基站）辅助识别作品 / 列系列
