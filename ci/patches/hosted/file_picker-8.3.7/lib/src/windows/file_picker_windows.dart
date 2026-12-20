@@ -1,4 +1,5 @@
 import 'dart:ffi';
+import 'dart:io' show Directory;
 import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
@@ -170,8 +171,9 @@ class FilePickerWindows extends FilePicker {
       free(title);
     }
 
-    if (initialDirectory != null) {
-      final folder = TEXT(initialDirectory);
+    final startFolder = dialogStartFolder(initialDirectory);
+    if (startFolder != null) {
+      final folder = TEXT(startFolder);
       final riid = convertToIID(IID_IShellItem);
       final ppv = calloc<COMObject>();
       try {
@@ -209,6 +211,30 @@ class FilePickerWindows extends FilePicker {
       }
     } finally {
       free(ppsi);
+    }
+  }
+
+  /// Fushi patch (BUG-6283): the folder the directory dialog opens in.
+  ///
+  /// `initialDirectory` is only where browsing starts, on every platform and in
+  /// `pickFiles()` / `saveFile()` here too (`lpstrInitialDir` silently falls
+  /// back). The folder dialog is the odd one out: `SHCreateItemFromParsingName`
+  /// fails with 0x80070002 for a path that does not exist, and that used to
+  /// throw before `Show()`, so no dialog appeared at all. Callers routinely
+  /// pass a folder that is created only after the pick (an install location
+  /// such as `<support>/irodori_tts`), so start in the nearest folder that
+  /// exists instead; null (no existing ancestor, or no request) = let Windows
+  /// choose.
+  static String? dialogStartFolder(String? initialDirectory) {
+    if (initialDirectory == null || initialDirectory.trim().isEmpty) {
+      return null;
+    }
+    String current = normalize(absolute(initialDirectory.trim()));
+    while (true) {
+      if (Directory(current).existsSync()) return current;
+      final String parent = dirname(current);
+      if (parent == current) return null;
+      current = parent;
     }
   }
 
