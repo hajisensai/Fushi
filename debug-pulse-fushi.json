@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-20T18:15:46Z",
+ "generatedAt": "2026-12-20T18:20:08Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "f24718950059a0caa76d9e714597664a360ecfe0",
-  "seq": 38339
+  "sha": "cf7f90b0c66cb0d00d7e997d78dac5e933f6dff9",
+  "seq": 38341
  },
  "builds": [
   {
@@ -13,7 +13,7 @@
    "sha": "f24718950059a0caa76d9e714597664a360ecfe0",
    "unknown": false,
    "publishedAt": "2026-12-20T18:15:27Z",
-   "testflight": false,
+   "testflight": true,
    "baseSeq": 38337,
    "prs": [
     5450
@@ -92,7 +92,30 @@
    }
   }
  ],
- "pending": null,
+ "pending": {
+  "headSha": "cf7f90b0c66cb0d00d7e997d78dac5e933f6dff9",
+  "headSeq": 38341,
+  "prs": [
+   5452
+  ],
+  "direct": [],
+  "truncated": false,
+  "platforms": {
+   "android": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50662257287"
+   },
+   "windows": {
+    "state": "none"
+   },
+   "macos": {
+    "state": "none"
+   },
+   "ios": {
+    "state": "none"
+   }
+  }
+ },
  "prs": {
   "5445": {
    "number": 5445,
@@ -119,6 +142,15 @@
    "mergedAt": "2026-12-20T17:31:25Z",
    "additions": 55,
    "deletions": 0,
+   "labels": []
+  },
+  "5452": {
+   "number": 5452,
+   "title": "ci: 重型测试内存不足时直接退避，保留普通批量",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-20T18:19:12Z",
+   "additions": 70,
+   "deletions": 10,
    "labels": []
   }
  }
