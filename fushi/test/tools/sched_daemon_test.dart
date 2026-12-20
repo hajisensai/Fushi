@@ -2621,6 +2621,68 @@ void main() {
       },
     );
 
+    test(
+      'dedicated reserve agrees across budget, placement and live heavy admission',
+      () async {
+        final r = _FakeRemote('dedicated')
+          ..memTotalMb = 16384
+          ..memIdleMb = 10778
+          ..memBudgetShare = (num: 15, den: 16)
+          ..dedicatedMemory = true;
+        final d = await startDaemon(place: schedPlace, remotes: [r]);
+        final c = await connect();
+        await _until(() => d.debugWorld().nodes.last.healthy);
+        final node = d.debugWorld().nodes.last;
+        expect(node.memBudgetMb, 15360);
+        expect(node.memRoomMb, 9754);
+        expect(
+          schedRemoteRoomMb(10778, memTotalMb: 16384, limitMb: 15360),
+          8730,
+        );
+        expect(schedRemoteReserveMb(null, dedicatedMemory: true), 1024);
+        expect(schedRemoteReserveMb(8192, dedicatedMemory: true), 1024);
+        expect(schedRemoteReserveMb(32768, dedicatedMemory: true), 2048);
+        expect(
+          schedRemoteRoomMb(
+            900,
+            memTotalMb: 16384,
+            limitMb: 15360,
+            dedicatedMemory: true,
+          ),
+          0,
+        );
+        final events = collect(
+          c.submit(
+            jobReq(
+              1,
+              localAllowed: false,
+              bookMb: 4096,
+              capMb: 16384,
+              unitList: [
+                SchedUnit(
+                  id: 0,
+                  path: 'test/guard_test.dart',
+                  weightMs: 1000,
+                  memHeavy: true,
+                ),
+              ],
+            ),
+          ),
+        );
+        await _until(() => r.running.isNotEmpty);
+        final asked = r.memoryAsked.single!;
+        expect(asked.capMb, 15360);
+        expect(asked.floorMb, 1024);
+        expect(asked.needMb, 9216);
+        expect(
+          d.statusLines().join(' '),
+          contains('dedicated memory, reserve 1024 MB'),
+        );
+        r.finish(0, exitCode: 0);
+        await _until(() => events.whereType<SchedJobDone>().isNotEmpty);
+      },
+    );
+
     test('a worker config\'s memBudgetShare sets that node\'s limit and '
         'ceiling', () async {
       final _FakeRemote r1 = _FakeRemote('r1')
@@ -4130,6 +4192,8 @@ class _FakeRemote implements SchedRemote {
   /// How many units every run() was given.
   final List<int> batchSizes = <int>[];
 
+  @override
+  bool dedicatedMemory = false;
   @override
   HeavyBudgetShare memBudgetShare = kHeavyBudgetShare;
 

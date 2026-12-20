@@ -461,17 +461,27 @@ int schedRemoteCapMb(
   int? memTotalMb, {
   HeavyBudgetShare share = kHeavyBudgetShare,
   int? pastCapMb,
+  bool dedicatedMemory = false,
 }) {
   if (memTotalMb == null) return capMb;
-  final int limit = schedRemoteLimitMb(memTotalMb, share: share);
+  final int limit = schedRemoteLimitMb(
+    memTotalMb,
+    share: share,
+    dedicatedMemory: dedicatedMemory,
+  );
   if (pastCapMb != null && pastCapMb >= capMb) return limit;
   return capMb < limit ? capMb : limit;
 }
 
 /// What a remote machine keeps free for its system (DIST_MEM_FLOOR_MB): an
-/// eighth of its RAM, at least 1 GB (RAM unknown: 1 GB).
-int schedRemoteReserveMb(int? memTotalMb) =>
-    memTotalMb == null || memTotalMb ~/ 8 < 1024 ? 1024 : memTotalMb ~/ 8;
+/// eighth of its RAM on shared machines, a sixteenth when explicitly
+/// dedicated. Always leave at least 1 GiB, including on unknown machines.
+/// Use this for both placement and live admission, independently of the
+/// configured aggregate budget and of the measured demand of each task.
+int schedRemoteReserveMb(int? memTotalMb, {bool dedicatedMemory = false}) {
+  final int reserve = (memTotalMb ?? 0) ~/ (dedicatedMemory ? 16 : 8);
+  return reserve < 1024 ? 1024 : reserve;
+}
 
 /// A remote node's limit and budget (SchedNode.memBudgetMb, sched_daemon
 /// _RemoteNode.memBudgetMb): [share] of its RAM (defaultHeavyBudgetMb,
@@ -494,9 +504,12 @@ int schedRemoteReserveMb(int? memTotalMb) =>
 int schedRemoteLimitMb(
   int memTotalMb, {
   HeavyBudgetShare share = kHeavyBudgetShare,
+  bool dedicatedMemory = false,
 }) {
   final int budget = defaultHeavyBudgetMb(memTotalMb, share: share);
-  final int admissible = memTotalMb - schedRemoteReserveMb(memTotalMb);
+  final int admissible =
+      memTotalMb -
+      schedRemoteReserveMb(memTotalMb, dedicatedMemory: dedicatedMemory);
   return budget < admissible ? budget : admissible;
 }
 
@@ -512,8 +525,11 @@ int schedRemoteRoomMb(
   int idleMb, {
   required int? memTotalMb,
   required int limitMb,
+  bool dedicatedMemory = false,
 }) {
-  final int room = idleMb - schedRemoteReserveMb(memTotalMb);
+  final int room =
+      idleMb -
+      schedRemoteReserveMb(memTotalMb, dedicatedMemory: dedicatedMemory);
   if (room < 0) return 0;
   return room < limitMb ? room : limitMb;
 }

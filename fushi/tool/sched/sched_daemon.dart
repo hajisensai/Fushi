@@ -622,7 +622,11 @@ class _RemoteNode {
     final int? total = memTotalMb;
     return total == null
         ? null
-        : schedRemoteLimitMb(total, share: remote.memBudgetShare);
+        : schedRemoteLimitMb(
+            total,
+            share: remote.memBudgetShare,
+            dedicatedMemory: remote.dedicatedMemory,
+          );
   }
 
   /// What its worker's admission could grant now with no fushi work on the
@@ -636,7 +640,12 @@ class _RemoteNode {
         nowUs - _state.memIdleUs > kSchedMemIdleFresh.inMicroseconds) {
       return null;
     }
-    return schedRemoteRoomMb(idle, memTotalMb: memTotalMb, limitMb: limit);
+    return schedRemoteRoomMb(
+      idle,
+      memTotalMb: memTotalMb,
+      limitMb: limit,
+      dedicatedMemory: remote.dedicatedMemory,
+    );
   }
 
   /// The host executables its last probe that asked for them found
@@ -2337,6 +2346,7 @@ class SchedDaemon {
       j.localCapMb,
       n.memTotalMb,
       share: n.remote.memBudgetShare,
+      dedicatedMemory: n.remote.dedicatedMemory,
       pastCapMb: _pastCap[n.name]?[j.memKey],
     );
     final int need = schedRemoteNeedMb(
@@ -2372,7 +2382,10 @@ class SchedDaemon {
     return SchedRemoteMemory(
       capMb: capMb,
       needMb: admission,
-      floorMb: schedRemoteReserveMb(n.memTotalMb),
+      floorMb: schedRemoteReserveMb(
+        n.memTotalMb,
+        dedicatedMemory: n.remote.dedicatedMemory,
+      ),
     );
   }
 
@@ -4445,6 +4458,7 @@ class SchedDaemon {
         '${warm.isEmpty ? '' : ', warm ${warm.join(' ')}'}'
         '${n.busyUntilUs.isEmpty ? '' : ', busy ${n.busyUntilUs.keys.map((int s) => schedSlotMark(s)).join(' ')}'}'
         '${n.elsewhere.isEmpty ? '' : ', in use here by ${n.elsewhere.entries.map((MapEntry<int, String> e) => '${schedSlotMark(e.key)} ${e.value}').join('; ')}'}'
+        "${n.remote.dedicatedMemory ? ', dedicated memory, reserve ${schedRemoteReserveMb(n.memTotalMb, dedicatedMemory: true)} MB, idle room ${n.memRoomMbAt(now) ?? '-'} MB' : ''}"
         '${_memShortText(n.name, now)}'
         '${n.healthy && n.quarantine != null ? ', ${n.quarantine!.why}' : ''}'
         '${scripts.isEmpty ? '' : ', $scripts'}',

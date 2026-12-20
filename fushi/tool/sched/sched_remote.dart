@@ -321,6 +321,8 @@ abstract class SchedRemote {
   /// (DistWorkerConfig.memBudgetShare).
   HeavyBudgetShare get memBudgetShare;
 
+  bool get dedicatedMemory;
+
   /// The config's `standby` (DistWorkerConfig.standby, SchedNode.standby).
   bool get standby;
 
