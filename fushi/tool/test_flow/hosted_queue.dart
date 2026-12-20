@@ -1,3 +1,12 @@
+// Scope the signal to the exact output directory. Older checkouts ignore
+// it, and nested dist_test invocations do not inherit an early stop.
+const kAssistOutputEnv = 'FUSHI_HOSTED_ASSIST_OUTPUT';
+
+bool isAssistedUnit(String? outputDir, Map<String, String> env) =>
+    outputDir != null &&
+    outputDir.isNotEmpty &&
+    env[kAssistOutputEnv] == outputDir;
+
 // The single job and its two matrix replacements in main.yml. A queue
 // hint never authorizes posting a result or choosing a timing table.
 const _hostedLibraryJobs = <String>{

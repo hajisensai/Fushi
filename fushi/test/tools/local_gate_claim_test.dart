@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 import '../../tool/local_gate.dart';
+import '../../tool/test_flow/hosted_queue.dart';
 import '../../tool/test_flow/unit_status.dart';
 
 void main() {
@@ -16,6 +17,15 @@ void main() {
         state: 'success',
         description: 'digest=$partition table=checked-in hosted',
       );
+
+  test('early stop is scoped to this assisted output only', () {
+    const env = {kAssistOutputEnv: 'logs/unit-5-of-6'};
+    expect(isAssistedUnit('logs/unit-5-of-6', env), isTrue);
+    expect(isAssistedUnit('logs/unit-4-of-6', env), isFalse);
+    expect(isAssistedUnit('logs/unit-5-of-6', {}), isFalse);
+    expect(isAssistedUnit(null, {}), isFalse);
+    expect(isAssistedUnit('', {kAssistOutputEnv: ''}), isFalse);
+  });
 
   group('hosted timing handoff before the first successful shard', () {
     const String repo = 'owner/name';

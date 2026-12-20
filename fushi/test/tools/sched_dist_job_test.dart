@@ -381,11 +381,13 @@ void makeRepo({bool linux = false}) {
 }
 
 SchedTestJobSpec spec({
+  bool assistHosted = false,
   bool remote = true,
   bool coverage = false,
   bool noLocal = false,
   Set<String>? nodes,
 }) => SchedTestJobSpec(
+  assistHosted: assistHosted,
   repoRoot: repo,
   package: 'packages/demo',
   remoteAllowed: remote,
@@ -697,6 +699,28 @@ void main() {
       );
       expect(runLog(), contains('stopped by the scheduler'));
     });
+
+    test(
+      'hosted assistance stops pending work without converting a failure to success',
+      () async {
+        makeRepo();
+        final client = FakeClient((FakeHandle h) {
+          h.remoteBatch(
+            'r1',
+            'self-mac',
+            [h.idOf('test/c_test.dart')],
+            red: {'test/c_test.dart'},
+          );
+          // No job-done event. Three suites are still queued.
+        });
+        expect(await runTest(client, spec(assistHosted: true)), 1);
+        expect(client.handles.single.cancelled, isTrue);
+        expect(client.handles.single.mores, isEmpty);
+        expect(batches().single['outcome'], 'failed');
+        expect(runLog(), contains('no unit credit'));
+        expect(printed.last, contains('FAILED'));
+      },
+    );
 
     test('remote lines become batch results; red suites are listed', () async {
       makeRepo();

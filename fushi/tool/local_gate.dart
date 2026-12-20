@@ -1147,6 +1147,10 @@ Future<_Ran> _runDistTest(
   log: log,
   environment: <String, String>{
     kSchedPriorityEnv: options.priority(Platform.environment).name,
+    if (options.assistHosted)
+      kAssistOutputEnv: args
+          .singleWhere((a) => a.startsWith('--output-dir='))
+          .substring('--output-dir='.length),
   },
 );
 

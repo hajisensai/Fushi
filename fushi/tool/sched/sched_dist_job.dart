@@ -91,6 +91,7 @@ class SchedTestJobSpec {
     this.flutterArgs = const <String>[],
     this.concurrency,
     this.coverage = false,
+    this.assistHosted = false,
     this.coverageOut,
     this.itest = false,
     this.nodes,
@@ -110,6 +111,10 @@ class SchedTestJobSpec {
 
   /// The checkout root (forward slashes).
   final String repoRoot;
+
+  /// Only a redundant local copy of an independently scheduled hosted unit.
+  /// Never shorten ordinary tests, classification or the actual hosted run.
+  final bool assistHosted;
 
   /// `fushi` or `packages/<name>`.
   final String package;
@@ -1402,6 +1407,14 @@ class _TestJob {
       '${failure == null ? 'ok' : 'FAILED'} in ${elapsed.inSeconds}s; '
       '${_pending.length} suites left',
     );
+    // Infrastructure retries above can still recover. Once a test failure
+    // is recorded, this unit can never be published by the helper. Preserve
+    // the original red and use normal cancellation and missing-suite reporting.
+    if (spec.assistHosted && failure != null && r.infraError == null) {
+      log.say('Hosted assistance stopped after a failed batch; no unit credit');
+      unawaited(_finish());
+      return;
+    }
     _advance();
   }
 
