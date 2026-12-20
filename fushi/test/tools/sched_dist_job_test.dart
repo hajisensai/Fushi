@@ -21,6 +21,7 @@ import '../../tool/test_flow/git_bash.dart';
 import '../../tool/test_flow/heavy_budget.dart';
 import '../../tool/test_flow/heavy_exit_codes.dart' show kHeavyRedExit;
 import '../../tool/test_flow/heavy_job.dart';
+import '../../tool/test_flow/hosted_queue.dart';
 import '../../tool/test_flow/local_gate_baseline.dart' show readGateDistRun;
 import '../helpers/real_until.dart';
 
@@ -698,6 +699,47 @@ void main() {
         containsAll(<String>['cancelled', 'ok']),
       );
       expect(runLog(), contains('stopped by the scheduler'));
+    });
+
+    test(
+      'only the helper yields when the matching hosted test step starts',
+      () async {
+        makeRepo();
+        final local = FakeLocal(hang: true);
+        local.onStart = (_) {
+          File('$repo/run/$kHostedStartedFile').writeAsStringSync('started');
+        };
+        final client = FakeClient((h) {
+          h.emit(
+            SchedRunLocal(
+              task: 't1',
+              units: h.unitIds,
+              slot: 0,
+              childEnvironment: const {},
+            ),
+          );
+        });
+        expect(
+          await runTest(client, spec(assistHosted: true), local: local),
+          kSchedSupersededExit,
+        );
+        expect(
+          printed.last,
+          'DIST TEST VERDICT: NOT RUN - $kHostedYieldReason',
+        );
+        expect(client.handles.single.cancelled, isTrue);
+        expect(batches().single['outcome'], 'cancelled');
+      },
+    );
+
+    test('normal runs ignore hosted copy signals', () async {
+      makeRepo();
+      final client = FakeClient((h) {
+        File('$repo/run/$kHostedStartedFile').writeAsStringSync('started');
+        h.remoteBatch('t1', 'self-linux', h.unitIds);
+        h.emit(const SchedJobDone());
+      });
+      expect(await runTest(client, spec()), 0);
     });
 
     test(

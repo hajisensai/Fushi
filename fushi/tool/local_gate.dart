@@ -990,6 +990,91 @@ HostedUnitPlan? queuedUnitPlan(
   return plans.where((p) => p.run == runs.single).singleOrNull;
 }
 
+/// The runner starting is too early: until its unit check finishes it can
+/// still reuse our result. Require the test step itself on the exact plan.
+Future<bool> hostedTestsStarted({
+  required String repo,
+  required String sha,
+  required HostedUnitPlan plan,
+  required int index,
+  required int total,
+  GhRunner runner = runGh,
+}) async {
+  try {
+    final response = await runner([
+      'api',
+      'repos/$repo/actions/runs/${plan.run}/jobs?filter=latest&per_page=100',
+    ]);
+    if (response.exitCode != 0) return false;
+    final data = jsonDecode(response.stdout.toString());
+    if (data is! Map || data['jobs'] is! List) return false;
+    final jobs = data['jobs'] as List;
+    if (jobs.length != data['total_count']) return false;
+    Map? job(String name) => jobs
+        .whereType<Map>()
+        .where(
+          (j) =>
+              j['name'] == name &&
+              j['head_sha'] == sha &&
+              j['run_id'].toString() == plan.run,
+        )
+        .singleOrNull;
+    final owner = job('plan');
+    if (owner == null ||
+        owner['id'].toString() != plan.job ||
+        owner['conclusion'] != 'success') {
+      return false;
+    }
+    final shard = job('unit-tests ($index/$total)');
+    final steps = shard?['steps'];
+    if (steps is! List) return false;
+    final test = steps
+        .whereType<Map>()
+        .where(
+          (s) =>
+              s['name'] ==
+              'Run unit tests (main app, file shard $index/$total)',
+        )
+        .singleOrNull;
+    return test?['status'] == 'in_progress' ||
+        (test?['status'] == 'completed' && test?['conclusion'] == 'success');
+  } on FormatException {
+    return false;
+  } on ProcessException {
+    return false;
+  }
+}
+
+/// Only the helper's own client consumes the signal. Never kill a process
+/// by PID or cancel an Actions run when the matrix catches up.
+Future<T> whileAssisting<T>({
+  required File signal,
+  required Future<bool> Function() started,
+  required Future<T> Function() run,
+  Duration interval = const Duration(minutes: 1),
+}) async {
+  bool checking = false;
+  final timer = Timer.periodic(interval, (timer) async {
+    if (checking) return;
+    checking = true;
+    try {
+      if (await started() && timer.isActive && signal.parent.existsSync()) {
+        signal.writeAsStringSync('started');
+        timer.cancel();
+      }
+    } on FileSystemException {
+      // The client may not have opened its directory yet.
+    } finally {
+      checking = false;
+    }
+  });
+  try {
+    return await run();
+  } finally {
+    timer.cancel();
+  }
+}
+
 /// Read only the exact unit_status_ci.dart resolve record. Do not log the
 /// job's output, guess the newest artifact, or publish a pin from this read.
 Future<String?> hostedPlanTable(
@@ -2799,11 +2884,29 @@ Future<GateVerdict> _runUnits({
         '  [units] ${unitContext(i, total)}: running ${shards[i].length} suites'
         '${claim.hosted ? ' (the hosted shard is running it too)' : ''}',
       );
-      final GateVerdict v = await runUnit(
-        'unit-$i-of-$total',
-        shards[i],
-        File('${logs.path}/unit-$i-of-$total.log'),
-      );
+      final tag = 'unit-$i-of-$total';
+      Future<GateVerdict> run() =>
+          runUnit(tag, shards[i], File('${logs.path}/$tag.log'));
+      final signal = File('${logs.path}/dist-$tag/$kHostedStartedFile');
+      final GateVerdict v = o.assistHosted && assistPlan != null
+          ? await whileAssisting(
+              signal: signal,
+              started: () => hostedTestsStarted(
+                repo: o.repo,
+                sha: sha,
+                plan: assistPlan,
+                index: i,
+                total: total,
+              ),
+              run: run,
+            )
+          : await run();
+      if (o.assistHosted &&
+          signal.existsSync() &&
+          v.summary.endsWith('NOT RUN - $kHostedYieldReason')) {
+        stdout.writeln('  [units] $tag: hosted tests started; no local credit');
+        continue;
+      }
       stdout.writeln('  [units] ${unitContext(i, total)}: $v');
       if (!v.ok) {
         // Never written to the unit's status: the hosted shard may green it.

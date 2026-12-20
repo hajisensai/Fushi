@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -44,6 +45,128 @@ void main() {
       'conclusion': ok ? 'success' : null,
       'details_url': 'https://github.com/$repo/actions/runs/$run/job/$job',
     };
+    test(
+      'yield only to the running tests of this run, plan, head and shard',
+      () async {
+        final owner = {
+          'name': 'plan',
+          'head_sha': sha,
+          'run_id': 725,
+          'id': 42,
+          'conclusion': 'success',
+        };
+        final step = {
+          'name': 'Run unit tests (main app, file shard 1/2)',
+          'status': 'in_progress',
+        };
+        final shard = {
+          'name': 'unit-tests (1/2)',
+          'head_sha': sha,
+          'run_id': 725,
+          'steps': [step],
+        };
+        Future<bool> check(List<Object> jobs, {int? count, int code = 0}) =>
+            hostedTestsStarted(
+              repo: repo,
+              sha: sha,
+              plan: plan,
+              index: 1,
+              total: 2,
+              runner: (args) async {
+                expect(args.last, contains('/runs/725/jobs?filter=latest'));
+                return ProcessResult(
+                  1,
+                  code,
+                  jsonEncode({
+                    'total_count': count ?? jobs.length,
+                    'jobs': jobs,
+                  }),
+                  '',
+                );
+              },
+            );
+        expect(await check([owner, shard]), isTrue);
+        expect(await check([owner, shard], count: 3), isFalse);
+        expect(await check([owner, shard], code: 1), isFalse);
+        expect(await check([owner, shard, shard]), isFalse);
+        expect(
+          await check([
+            {...owner, 'id': 43},
+            shard,
+          ]),
+          isFalse,
+        );
+        for (final bad in [
+          {...shard, 'run_id': 726},
+          {...shard, 'head_sha': 'stale'},
+          {...shard, 'name': 'unit-tests (1/3)'},
+          {
+            ...shard,
+            'steps': [
+              {...step, 'status': 'queued'},
+            ],
+          },
+          {
+            ...shard,
+            'steps': [
+              {...step, 'name': 'Prepare'},
+            ],
+          },
+          {
+            ...shard,
+            'steps': [
+              {...step, 'status': 'completed', 'conclusion': 'skipped'},
+            ],
+          },
+        ]) {
+          expect(await check([owner, bad]), isFalse);
+        }
+      },
+    );
+
+    test(
+      'a verified observation signals just the active output directory',
+      () async {
+        final dir = await Directory.systemTemp.createTemp('assist-queue-');
+        addTearDown(() => dir.delete(recursive: true));
+        final signal = File('${dir.path}/$kHostedStartedFile');
+        final observed = Completer<void>();
+        await whileAssisting(
+          interval: Duration.zero,
+          signal: signal,
+          started: () async {
+            observed.complete();
+            return true;
+          },
+          run: () async {
+            await observed.future;
+            await Future<void>.delayed(Duration.zero);
+            expect(signal.existsSync(), isTrue);
+          },
+        );
+      },
+    );
+
+    test('a late cloud observation cannot signal the next local run', () async {
+      final dir = await Directory.systemTemp.createTemp('assist-queue-');
+      addTearDown(() => dir.delete(recursive: true));
+      final signal = File('${dir.path}/$kHostedStartedFile');
+      final seen = Completer<void>();
+      final reply = Completer<bool>();
+      await whileAssisting(
+        signal: signal,
+        interval: Duration.zero,
+        started: () {
+          seen.complete();
+          return reply.future;
+        },
+        run: () => seen.future,
+      );
+      reply.complete(true);
+      await Future<void>.delayed(Duration.zero);
+      expect(signal.existsSync(), isFalse);
+    });
+
     final queued = row('unit-tests (1/2)', '54');
     final ready = row('plan', '42', ok: true);
     test(

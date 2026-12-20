@@ -30,6 +30,8 @@ import '../test_flow/heavy_job.dart'
     show heavyLocalJobCapMb, withHeavyWorktreeForRun;
 import '../test_flow/flutter_test_failure_filter.dart'
     show renderFlutterTestFailureSummary;
+import '../test_flow/hosted_queue.dart'
+    show kHostedStartedFile, kHostedYieldReason;
 import '../test_flow/suite_timings.dart';
 import '../test_flow/test_entry.dart' show TestRunner, testRunnerOfDir;
 import 'sched_client.dart';
@@ -954,7 +956,25 @@ class _TestJob {
         unawaited(_ended(SchedFailed('scheduler connection: $e')));
       },
     );
+    // A newer local_gate can stop just this redundant copy once the
+    // hosted test step is actually running. Ordinary jobs never poll.
+    void yieldIfHosted() {
+      if (_over || !File('${log.dir.path}/$kHostedStartedFile').existsSync()) {
+        return;
+      }
+      log.say('Hosted tests started; releasing this assisted unit');
+      unawaited(
+        _ended(const SchedSuperseded(), explanation: kHostedYieldReason),
+      );
+      _handle.cancel();
+    }
+
+    final Timer? watch = spec.assistHosted
+        ? Timer.periodic(const Duration(seconds: 3), (_) => yieldIfHosted())
+        : null;
+    if (spec.assistHosted) yieldIfHosted();
     final int code = await _end.future;
+    watch?.cancel();
     await sub.cancel();
     return code;
   }
@@ -1537,7 +1557,7 @@ class _TestJob {
     _remote.clear();
   }
 
-  Future<void> _ended(Exception reason) async {
+  Future<void> _ended(Exception reason, {String? explanation}) async {
     if (_over) return;
     _over = true;
     final ({int code, String text}) end = _endedOf(reason);
@@ -1546,7 +1566,7 @@ class _TestJob {
     log.say(
       end.code == kSchedTimedOutExit
           ? 'DIST TEST VERDICT: FAILED - ${end.text}'
-          : 'DIST TEST VERDICT: NOT RUN - ${end.text}',
+          : 'DIST TEST VERDICT: NOT RUN - ${explanation ?? end.text}',
     );
     _end.complete(end.code);
   }

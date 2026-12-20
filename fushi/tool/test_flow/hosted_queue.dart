@@ -1,5 +1,8 @@
 // Scope the signal to the exact output directory. Older checkouts ignore
 // it, and nested dist_test invocations do not inherit an early stop.
+// Scoped to the unit directory freshly created by dist_test.
+const kHostedYieldReason = 'hosted shard started its tests';
+const kHostedStartedFile = '.hosted-tests-started';
 const kAssistOutputEnv = 'FUSHI_HOSTED_ASSIST_OUTPUT';
 
 bool isAssistedUnit(String? outputDir, Map<String, String> env) =>
