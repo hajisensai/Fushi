@@ -1,12 +1,43 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-20T17:33:14Z",
+ "generatedAt": "2026-12-20T18:04:36Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "f24718950059a0caa76d9e714597664a360ecfe0",
   "seq": 38339
  },
  "builds": [
+  {
+   "seq": 38339,
+   "version": "3.4.2",
+   "sha": "f24718950059a0caa76d9e714597664a360ecfe0",
+   "unknown": false,
+   "publishedAt": "2026-12-20T18:04:23Z",
+   "testflight": false,
+   "baseSeq": 38337,
+   "prs": [
+    5450
+   ],
+   "direct": [],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "ok"
+    },
+    "windows": {
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/50657152347"
+    },
+    "macos": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/50657152347"
+    },
+    "ios": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/50657152347"
+    }
+   }
+  },
   {
    "seq": 38337,
    "version": "3.4.2",
@@ -78,7 +109,8 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/50620364058"
     },
     "windows": {
      "state": "ok"
@@ -92,33 +124,7 @@
    }
   }
  ],
- "pending": {
-  "headSha": "f24718950059a0caa76d9e714597664a360ecfe0",
-  "headSeq": 38339,
-  "prs": [
-   5450
-  ],
-  "direct": [],
-  "truncated": false,
-  "platforms": {
-   "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50657152375"
-   },
-   "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50657152347"
-   },
-   "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50657152347"
-   },
-   "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50657152347"
-   }
-  }
- },
+ "pending": null,
  "prs": {
   "5436": {
    "number": 5436,
