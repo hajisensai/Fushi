@@ -709,16 +709,23 @@ class GoogleDriveHandler with SyncFolderCache, SyncBackendFileTrioMixin {
 
   // ── Content file operations ────────────────────────────────────────
 
+  /// 小于该阈值的内容文件走单次 multipart 上传，省去 resumable 的建会话往返
+  /// （SRS 卡片音频 / 图片通常几 KB 到几百 KB）；大文件照旧走 8 MiB 分块可续传（BUG-087）。
+  static const int resumableUploadThresholdBytes = 1024 * 1024;
+
   Future<void> uploadContentFile({
     required String folderId,
     required String fileName,
     required File file,
     SyncTransferProgress? onProgress,
+    bool assumeNew = false,
   }) async {
     final length = await file.length();
     final contentType = _guessContentType(fileName);
 
-    final existingId = await _findFileId(folderId, fileName);
+    final String? existingId = assumeNew
+        ? null
+        : await _findFileId(folderId, fileName);
 
     await _call((api) async {
       int bytesUploaded = 0;
@@ -732,20 +739,18 @@ class GoogleDriveHandler with SyncFolderCache, SyncBackendFileTrioMixin {
       });
       final media = drive.Media(stream, length, contentType: contentType);
 
-      // Content assets (EPUBs, dictionary / audiobook / local-audio packages)
-      // can be hundreds of MB to multiple GB (a 5.8 GB local-audio DB was seen
-      // in the wild). The default upload is a SINGLE multipart POST of the whole
-      // file: on a flaky link any blip drops the connection (→ timeout) and the
-      // _call retry restarts the stream from byte 0, so a large upload never
-      // completes; a multi-GB upload can also outlive the ~1h access-token
-      // lifetime mid-request → 401. Resumable chunked upload fixes all three:
-      // each chunk is retried with backoff and the token is refreshed between
-      // chunks, so progress is never lost to a single hiccup (BUG-087).
-      final drive.ResumableUploadOptions uploadOptions =
-          drive.ResumableUploadOptions(
-            numberOfAttempts: 5,
-            chunkSize: 8 * 1024 * 1024,
-          );
+      // Large content assets (EPUBs, dictionary / audiobook / local-audio
+      // packages — multi-GB in the wild) use resumable chunked upload so each
+      // chunk retries with backoff and tokens refresh between chunks (BUG-087).
+      // Small files (< 1 MiB, e.g. SRS card audio/images) use single-request
+      // multipart upload to avoid an extra session-init HTTP round trip.
+      final drive.UploadOptions uploadOptions =
+          length >= resumableUploadThresholdBytes
+          ? drive.ResumableUploadOptions(
+              numberOfAttempts: 5,
+              chunkSize: 8 * 1024 * 1024,
+            )
+          : drive.UploadOptions.defaultOptions;
 
       if (existingId != null) {
         await api.files.update(
