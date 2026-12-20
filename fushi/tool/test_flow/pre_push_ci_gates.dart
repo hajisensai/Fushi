@@ -328,7 +328,7 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
 
 /// Jobs a local run reproduces nothing of: `<workflow>/<job>` -> why.
 const Map<String, String> kCiOnlyJobs = <String, String>{
-  'ci-config-gate.yml/rwkv-train':
+  'rwkv-train.yml/rwkv-train':
       'requires an isolated Windows Python 3.12 environment with CPU PyTorch, '
       'PyArrow and the pinned age CLI. The hosted job installs those dependencies '
       'and enforces --no-skips, including Windows-only identity checks.',
