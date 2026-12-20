@@ -52,6 +52,8 @@ class ReaderEngineConfig {
     required this.initialFragment,
     required this.chromeTopInset,
     required this.chromeBottomInset,
+    this.chromeLeftInset = 0,
+    this.chromeRightInset = 0,
     required this.dartPageWidth,
     required this.dartPageHeight,
     required this.marginTop,
@@ -149,6 +151,8 @@ class ReaderEngineConfig {
   // ── 版面几何 ──────────────────────────────────────────────────────
   final double chromeTopInset;
   final double chromeBottomInset;
+  final double chromeLeftInset;
+  final double chromeRightInset;
   final double? dartPageWidth;
   final double? dartPageHeight;
   final double marginTop;
@@ -236,8 +240,12 @@ class ReaderEngineConfig {
     'initialFragment': initialFragment,
     'chromeTopInset': chromeTopInset,
     'chromeBottomInset': chromeBottomInset,
-    'dartPageWidth': dartPageWidth?.round(),
-    'dartPageHeight': dartPageHeight?.round(),
+    'chromeLeftInset': chromeLeftInset,
+    'chromeRightInset': chromeRightInset,
+    // B4：向下取整（绝不向上 round）避免在非整数 DPR 屏幕上 --page-width /
+    // --reader-viewport-height 比真实视口多出 0.5px 导致末字被裁切。
+    'dartPageWidth': dartPageWidth?.floor(),
+    'dartPageHeight': dartPageHeight?.floor(),
     'marginTop': marginTop,
     'marginBottom': marginBottom,
     'marginLeft': marginLeft,

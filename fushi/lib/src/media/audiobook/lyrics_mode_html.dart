@@ -327,7 +327,7 @@ class LyricsModeHtml {
     // 一列一句右起排开；row 是行内方向（自上而下），会把所有句子塞进一屏高里竖着
     // 叠成一摞、每句被压成几行碎块（TODO-907 初版就是这样，竖排从来没正常显示过）。
     final String containerAxisCss = vertical
-        ? 'flex-direction: column; justify-content: flex-start; align-items: center;'
+        ? 'height: 100%; flex-direction: column; justify-content: flex-start; align-items: center;'
         : 'flex-direction: column; align-items: center;';
     // 主轴方向的「45vh/45vw 居中余量 + 用户边距」。横排=上下(vh)，竖排=左右(vw)。
     // 注意竖排 vertical-rl 视觉「先读」在右，但 padding 仍按物理 left/right 写，
@@ -367,6 +367,9 @@ class LyricsModeHtml {
 body.ly-themed .lyrics-container > .cue {
   padding: 14px 10px;
   margin: 0 2px;
+}
+body.ly-themed .lyrics-container > .cue.current {
+  margin-block: calc(2px + 0.35em);
 }
 .lyrics-container > .ly-gap {
   max-width: none;
@@ -531,6 +534,7 @@ body { font-family: $bodyFontFamily;$bodyFontVariationCss }
 .cue.current {
   opacity: 1.0;
   transform: scale(var(--cue-scale));
+  margin-block: 0.35em;
   font-weight: 700;
   color: var(--ly-current, $accentColor);
 }
@@ -588,6 +592,7 @@ body.ly-themed .cue {
       color 0.3s ease-out, background-color 0.18s ease-out, filter 0.3s ease-out;
 }
 body.ly-themed .cue.current {
+  margin-block: calc(2px + 0.35em);
   transition: opacity 0.3s ease-out, transform 0.42s cubic-bezier(0.34, 1.36, 0.64, 1),
       color 0.3s ease-out, background-color 0.18s ease-out, filter 0.3s ease-out;
 }
@@ -1226,11 +1231,15 @@ function __lyricsFitCues() {
   // 全程阻塞：就绪握手、resize、后续 loadData 全部排队）。
   var n = _cues.length, measured = new Array(n), i, el;
   for (i = 0; i < n; i++) { el = _cues[i]; el.style.fontSize = ''; }
-  // offsetHeight/offsetWidth are the layout-box extents and (unlike
-  // getBoundingClientRect) exclude the .current scale transform, so the
-  // measurement is scale-independent and the shared avail (already discounted
-  // by --cue-scale) applies uniformly to current and non-current cues alike.
-  for (i = 0; i < n; i++) { el = _cues[i]; measured[i] = __lyricsVertical ? el.offsetHeight : el.offsetWidth; }
+  // B8: measure Math.max(offset*, scroll*) so content clamped by max-width /
+  // max-inline-size (unbreakable runs or tall glyphs overflowing scroll box) is
+  // still detected and shrunk instead of silently clipped.
+  for (i = 0; i < n; i++) {
+    el = _cues[i];
+    measured[i] = __lyricsVertical
+      ? Math.max(el.offsetHeight, el.scrollHeight)
+      : Math.max(el.offsetWidth, el.scrollWidth);
+  }
   for (i = 0; i < n; i++) _lyricsFitCue(_cues[i], measured[i], avail, base);
   // 字号变了行就变了：按此刻进度重搭扫过层。
   _lySweepRelayout();
@@ -1344,7 +1353,9 @@ window.__lyricsSpliceCues = function(prependHtml, appendHtml, trimHead, trimTail
     var avail = _lyricsAvailExtent(lc);
     var measured = new Array(fresh.length);
     for (i = 0, n = fresh.length; i < n; i++) {
-      measured[i] = __lyricsVertical ? fresh[i].offsetHeight : fresh[i].offsetWidth;
+      measured[i] = __lyricsVertical
+        ? Math.max(fresh[i].offsetHeight, fresh[i].scrollHeight)
+        : Math.max(fresh[i].offsetWidth, fresh[i].scrollWidth);
     }
     for (i = 0; i < n; i++) _lyricsFitCue(fresh[i], measured[i], avail, base);
   }

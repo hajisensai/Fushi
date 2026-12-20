@@ -101,20 +101,42 @@ void main() {
       }
     }
 
+    // B4：Blink 在窄边距 / 高 chrome inset / 亚像素取整下同样可能落入部分末页裁切，
+    // 全引擎分页模式统一发 1px 强制分栏哨兵；连续与 VN 不经多列分页，依然不发。
     for (final TargetPlatform platform in <TargetPlatform>[
       TargetPlatform.android,
       TargetPlatform.windows,
     ]) {
-      test('${platform.name} paginated: Blink 滚动范围含末端 padding，不发', () async {
-        for (final String wm in <String>['horizontal-tb', 'vertical-rl']) {
+      for (final String wm in <String>['horizontal-tb', 'vertical-rl']) {
+        test('${platform.name} paginated $wm: 全引擎分页统一发 1px 强制分栏哨兵', () async {
           final String css = await _css(
             platform: platform,
             writingMode: wm,
             viewMode: 'paginated',
           );
-          expect(_columnBreakBodyAfter(css), isNull, reason: wm);
-        }
-      });
+          final String? block = _columnBreakBodyAfter(css);
+          expect(block, isNotNull, reason: 'Blink 分页同样需要 1px 末页分栏哨兵');
+          expect(block, matches(RegExp(r'display:\s*block')));
+          expect(block, matches(RegExp(r'content:\s*""')));
+          final RegExpMatch? size = RegExp(
+            r'block-size:\s*([\d.]+)px',
+          ).firstMatch(block!);
+          expect(size, isNotNull, reason: '要显式块尺寸');
+          expect(double.parse(size!.group(1)!), greaterThan(0));
+        });
+      }
+      for (final String vm in <String>['continuous', 'vn']) {
+        test('${platform.name} $vm: 不发强制分栏（不经多列分页）', () async {
+          for (final String wm in <String>['horizontal-tb', 'vertical-rl']) {
+            final String css = await _css(
+              platform: platform,
+              writingMode: wm,
+              viewMode: vm,
+            );
+            expect(_columnBreakBodyAfter(css), isNull, reason: '$wm $vm');
+          }
+        });
+      }
     }
   });
 }

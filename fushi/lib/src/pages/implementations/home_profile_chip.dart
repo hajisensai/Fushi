@@ -157,10 +157,10 @@ class _HomeProfileChipState extends State<HomeProfileChip>
     final _ProfileChipSkin skin = _ProfileChipSkin.of(context);
     final (:Color fill, :Color onFill) = skin.colors(context);
     final Color buttonFill = widget.bare ? const Color(0x00000000) : fill;
-    final Widget content = SizedBox(
-      height: extent,
+    final Widget content = ConstrainedBox(
+      constraints: BoxConstraints(minHeight: extent),
       child: Padding(
-        padding: const EdgeInsetsDirectional.only(start: 12, end: 8),
+        padding: const EdgeInsetsDirectional.fromSTEB(12, 4, 8, 4),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
@@ -274,7 +274,13 @@ class _HomeProfileChipState extends State<HomeProfileChip>
             children: <Widget>[
               const FushiIcon(FushiIcons.settings, size: 20),
               const SizedBox(width: 12),
-              Text(t.profile_management),
+              Flexible(
+                child: Text(
+                  t.profile_management,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
             ],
           ),
         ),

@@ -822,27 +822,48 @@ class _Painter {
       );
     }
     double grow(SrsHtmlNode n) => n is SrsHtmlBlock ? n.style.flexGrow : 0;
-    // 有伸展项时，不伸展的项按内容宽占位（CSS 的 flex 项不会被压到比内容还窄，伸展项吃掉
-    // 剩余空间）；没有伸展项时各项可收缩（长文字换行）。
+    // 有伸展项时，不伸展项仍受容器可用宽约束（避免自然宽超容器导致 RenderFlex 横向溢出），
+    // 同时保持按自身内容宽占位让伸展项吃掉剩余空间；没有伸展项时各项显式走
+    // Flexible(fit: FlexFit.loose) 允许收缩换行。
     final bool anyGrow = items.any((SrsHtmlNode n) => grow(n) > 0);
-    return Row(
-      mainAxisAlignment: main(),
-      crossAxisAlignment: cross(column: false),
-      textBaseline: TextBaseline.alphabetic,
-      children: <Widget>[
-        for (int i = 0; i < items.length; i++) ...<Widget>[
-          if (i > 0 && colGap > 0) SizedBox(width: colGap),
-          if (grow(items[i]) > 0)
-            Expanded(
-              flex: math.max(1, (grow(items[i]) * 100).round()),
-              child: _node(items[i], cw),
-            )
-          else if (anyGrow)
-            _node(items[i], cw, shrink: true)
-          else
-            Flexible(child: _node(items[i], cw, shrink: true)),
-        ],
-      ],
+    final int nonGrowCount = items
+        .where((SrsHtmlNode n) => grow(n) <= 0)
+        .length;
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints box) {
+        final double rowWidth = box.maxWidth.isFinite ? box.maxWidth : cw;
+        final double totalGap = items.length > 1
+            ? colGap * (items.length - 1)
+            : 0;
+        final double nonGrowCap = nonGrowCount > 0
+            ? math.max(0.0, (rowWidth - totalGap) / nonGrowCount)
+            : rowWidth;
+        return Row(
+          mainAxisAlignment: main(),
+          crossAxisAlignment: cross(column: false),
+          textBaseline: TextBaseline.alphabetic,
+          children: <Widget>[
+            for (int i = 0; i < items.length; i++) ...<Widget>[
+              if (i > 0 && colGap > 0) SizedBox(width: colGap),
+              if (grow(items[i]) > 0)
+                Expanded(
+                  flex: math.max(1, (grow(items[i]) * 100).round()),
+                  child: _node(items[i], rowWidth),
+                )
+              else if (anyGrow)
+                ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: nonGrowCap),
+                  child: _node(items[i], nonGrowCap, shrink: true),
+                )
+              else
+                Flexible(
+                  fit: FlexFit.loose,
+                  child: _node(items[i], rowWidth, shrink: true),
+                ),
+            ],
+          ],
+        );
+      },
     );
   }
 
@@ -1116,23 +1137,38 @@ class _FlowViewState extends State<_FlowView> {
       }
     }
     final SrsHtmlStyle s = flow.style;
+    final bool noWrap =
+        s.whiteSpace == SrsHtmlWhiteSpace.nowrap ||
+        s.whiteSpace == SrsHtmlWhiteSpace.pre;
     final Widget paragraph = Text.rich(
       TextSpan(children: spans),
       textAlign: p.textAlign(s.textAlign),
       style: p.textStyle(s),
-      softWrap:
-          s.whiteSpace != SrsHtmlWhiteSpace.nowrap &&
-          s.whiteSpace != SrsHtmlWhiteSpace.pre,
+      softWrap: !noWrap,
       textScaler: TextScaler.noScaling,
       locale: p.locale,
     );
+    final Widget content = noWrap
+        ? LayoutBuilder(
+            builder: (BuildContext context, BoxConstraints box) =>
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: box.maxWidth.isFinite
+                      ? ConstrainedBox(
+                          constraints: BoxConstraints(minWidth: box.maxWidth),
+                          child: paragraph,
+                        )
+                      : paragraph,
+                ),
+          )
+        : paragraph;
     return MetaData(
       metaData: SrsLookupTextData(
         full.toString(),
         segments: segments,
         rubySpans: rubySpans,
       ),
-      child: paragraph,
+      child: content,
     );
   }
 }

@@ -623,18 +623,146 @@ bool _isAlertButton(Widget w) =>
     w is ElevatedButton ||
     w is OutlinedButton;
 
-/// iOS 26 alert 的动作区：一个按钮撑满；两个按钮并排等宽；三个及以上竖排。
-/// 全部包在 [FushiAlertActionScope] 里，按钮自己画成 alert 胶囊。
+/// 从对话框按钮里提取纯文本（用于 iOS 26 2 按钮 alert 判断并排是否放得下）。
+String? _extractAlertPlainText(Widget? widget) {
+  if (widget == null) return null;
+  if (widget is Text) return widget.data ?? widget.textSpan?.toPlainText();
+  if (widget is RichText) return widget.text.toPlainText();
+  if (widget is SingleChildRenderObjectWidget) {
+    return _extractAlertPlainText(widget.child);
+  }
+  if (widget is ProxyWidget) return _extractAlertPlainText(widget.child);
+  if (widget is KeyedSubtree) return _extractAlertPlainText(widget.child);
+  if (widget is Tooltip) return _extractAlertPlainText(widget.child);
+  if (widget is FushiTooltip) return _extractAlertPlainText(widget.child);
+  if (widget is Flex) {
+    final List<String> parts = <String>[];
+    for (final Widget child in widget.children) {
+      final String? text = _extractAlertPlainText(child);
+      if (text != null && text.isNotEmpty) parts.add(text);
+    }
+    return parts.isEmpty ? null : parts.join(' ');
+  }
+  return null;
+}
+
+({String? text, bool hasIcon}) _extractAlertActionInfo(Widget widget) {
+  if (widget is FushiDialogAction) {
+    final String text = widget.countdown != null
+        ? '${widget.label} (${widget.countdown})'
+        : widget.label;
+    return (text: text, hasIcon: false);
+  }
+  if (widget is FushiTextButton) {
+    return (
+      text: _extractAlertPlainText(widget.label ?? widget.child),
+      hasIcon: widget.icon != null,
+    );
+  }
+  if (widget is FushiFilledButton) {
+    return (
+      text: _extractAlertPlainText(widget.label ?? widget.child),
+      hasIcon: widget.icon != null,
+    );
+  }
+  if (widget is FushiOutlinedButton) {
+    return (
+      text: _extractAlertPlainText(widget.label ?? widget.child),
+      hasIcon: widget.icon != null,
+    );
+  }
+  if (widget is ButtonStyleButton) {
+    return (text: _extractAlertPlainText(widget.child), hasIcon: false);
+  }
+  return (text: _extractAlertPlainText(widget), hasIcon: false);
+}
+
+double _alertActionNaturalWidth(
+  Widget action, {
+  required TextStyle style,
+  required TextScaler textScaler,
+  required TextDirection textDirection,
+  required double horizontalPadding,
+  required double iconWidth,
+}) {
+  final ({String? text, bool hasIcon}) info = _extractAlertActionInfo(action);
+  final String? text = info.text;
+  if (text == null || text.isEmpty) {
+    return horizontalPadding + (info.hasIcon ? iconWidth : 0);
+  }
+  final TextPainter painter = TextPainter(
+    text: TextSpan(text: text, style: style),
+    textDirection: textDirection,
+    textScaler: textScaler,
+    maxLines: 1,
+  )..layout();
+  final double width =
+      painter.width + horizontalPadding + (info.hasIcon ? iconWidth : 0);
+  painter.dispose();
+  return width;
+}
+
+/// iOS 26 alert 的动作区：一个按钮撑满；两个按钮先按真实文案与 [TextScaler]
+/// 量宽——放得下时并排等宽，任一按钮文案过长或大字号并排塞不下时照真机
+/// `UIAlertController` 自动改竖排（避免德 / 日 / 俄长标签被截断）；三个及以上
+/// 竖排。全部包在 [FushiAlertActionScope] 里，按钮自己画成 alert 胶囊。
 Widget _glassAlertActions(BuildContext context, List<Widget> actions) {
   const double gap = 10;
   Widget layout;
   if (actions.length == 2) {
-    layout = Row(
-      children: <Widget>[
-        Expanded(child: actions[0]),
-        const SizedBox(width: gap),
-        Expanded(child: actions[1]),
-      ],
+    final FushiAppleButtonMetrics metrics = FushiAppleButtonMetrics.of(context);
+    final TextStyle labelStyle = fushiAppleButtonTextStyle(
+      context,
+      prominent: true,
+    ).copyWith(fontSize: metrics.fontSize);
+    final TextScaler scaler = MediaQuery.textScalerOf(context);
+    final TextDirection direction = Directionality.of(context);
+    final double horizontalPadding = metrics.horizontalPadding * 2;
+    final double iconWidth = metrics.iconSize + metrics.iconGap;
+    final double firstWidth = _alertActionNaturalWidth(
+      actions[0],
+      style: labelStyle,
+      textScaler: scaler,
+      textDirection: direction,
+      horizontalPadding: horizontalPadding,
+      iconWidth: iconWidth,
+    );
+    final double secondWidth = _alertActionNaturalWidth(
+      actions[1],
+      style: labelStyle,
+      textScaler: scaler,
+      textDirection: direction,
+      horizontalPadding: horizontalPadding,
+      iconWidth: iconWidth,
+    );
+    layout = LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        final double maxWidth = constraints.maxWidth;
+        final double halfWidth = maxWidth.isFinite
+            ? (maxWidth - gap) / 2
+            : double.infinity;
+        final bool fitsSideBySide =
+            !maxWidth.isFinite ||
+            (firstWidth <= halfWidth && secondWidth <= halfWidth);
+        if (fitsSideBySide) {
+          return Row(
+            children: <Widget>[
+              Expanded(child: actions[0]),
+              const SizedBox(width: gap),
+              Expanded(child: actions[1]),
+            ],
+          );
+        }
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            actions[0],
+            const SizedBox(height: gap),
+            actions[1],
+          ],
+        );
+      },
     );
   } else {
     layout = Column(

@@ -69,10 +69,14 @@ void main() {
         );
         expect(stage, contains('inset: 0 !important'));
 
-        // absolute == fixed 的前提：文档本身不可滚动、占满视口。
+        // absolute == fixed 的前提：文档本身不可滚动、占满视口（B5：改用
+        // --page-width / --reader-viewport-height，缺省仍回落 100vw / 100vh）。
         final String root = _ruleBody(css, 'html, body');
-        expect(root, contains('width: 100vw !important'));
-        expect(root, contains('height: 100vh !important'));
+        expect(root, contains('width: var(--page-width, 100vw) !important'));
+        expect(
+          root,
+          contains('height: var(--reader-viewport-height, 100vh) !important'),
+        );
         expect(root, contains('overflow: hidden !important'));
       });
     }

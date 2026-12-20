@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 
@@ -123,14 +125,16 @@ class FushiApplePopUpButtonFace extends StatelessWidget {
     final Color chevronColor = enabled
         ? apple.secondaryLabel
         : apple.tertiaryLabel;
-    final TextStyle base =
-        (Theme.of(context).textTheme.bodyMedium ?? const TextStyle()).copyWith(
-          fontSize: desktop ? 13 * k : 15,
-          fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-          color: foreground,
-          height: 1.2,
-          leadingDistribution: TextLeadingDistribution.even,
-        );
+    final TextStyle themeBody =
+        Theme.of(context).textTheme.bodyMedium ?? const TextStyle();
+    final double lineHeight = math.max(1.2, themeBody.height ?? 1.2);
+    final TextStyle base = themeBody.copyWith(
+      fontSize: desktop ? 13 * k : 15,
+      fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+      color: foreground,
+      height: lineHeight,
+      leadingDistribution: TextLeadingDistribution.even,
+    );
     final TextStyle textStyle = base
         .merge(style)
         .copyWith(color: enabled ? style?.color ?? foreground : foreground);
@@ -145,7 +149,7 @@ class FushiApplePopUpButtonFace extends StatelessWidget {
             label!,
             maxLines: labelMaxLines,
             softWrap: labelMaxLines > 1,
-            overflow: labelMaxLines > 1 ? null : TextOverflow.ellipsis,
+            overflow: TextOverflow.ellipsis,
             style: textStyle,
           );
     if (expand) {
@@ -191,20 +195,19 @@ class FushiApplePopUpButtonFace extends StatelessWidget {
     return AnimatedContainer(
       duration: fushiMotionDuration(context, FushiMotion.short),
       curve: FushiMotion.standard,
-      height: multiline ? null : h,
-      constraints: multiline ? BoxConstraints(minHeight: h) : null,
+      constraints: BoxConstraints(minHeight: h),
       padding: EdgeInsetsDirectional.only(
         start: desktop ? 8 * k : 14,
         end: desktop ? 6 * k : 11,
-        top: multiline ? (desktop ? 3 * k : 6) : 0,
-        bottom: multiline ? (desktop ? 3 * k : 6) : 0,
+        top: multiline ? (desktop ? 3 * k : 6) : (desktop ? 1.5 * k : 2),
+        bottom: multiline ? (desktop ? 3 * k : 6) : (desktop ? 1.5 * k : 2),
       ),
       alignment: expand
           ? AlignmentDirectional.centerStart
           : AlignmentDirectional.center,
       decoration: BoxDecoration(
         color: paintFill ? fillOf(context, active: active) : null,
-        borderRadius: radiusOf(context, h),
+        borderRadius: BorderRadius.circular(999),
       ),
       child: row,
     );

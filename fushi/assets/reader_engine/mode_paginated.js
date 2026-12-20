@@ -629,8 +629,10 @@ window.fushiReader = Object.assign({
     var fullTurnBox = (scrollEl.getBoundingClientRect().width || scrollEl.clientWidth
         || this.pageWidth || window.innerWidth) - pl - pr;
     var gap = parseFloat(cs.rowGap) || 0;
+    var fontFloor = parseFloat(cs.fontSize) || 1;
     var pageBox = parseFloat(cs.columnHeight);
-    if (!(pageBox > 0)) pageBox = Math.max(1, (fullTurnBox - gap) / 2);
+    if (!(pageBox > 0)) pageBox = Math.max(fontFloor, (fullTurnBox - gap) / 2);
+    pageBox = Math.max(fontFloor, pageBox);
     var pages = Math.max(1, Math.round((fullTurnBox + gap) / (pageBox + gap)));
     var pageStep = pages * (pageBox + gap);
     var totalSize = scrollEl.scrollWidth;
@@ -1532,18 +1534,51 @@ window.fushiReader = Object.assign({
       if (self._geometryReanchorToken === token) self._settleGeometryReanchor();
     });
   },
-  setChromeInsets: function(topPx, bottomPx) {
+  // B4：多列分页（横排双栏 / 竖排对开）把 (可用宽 − (N−1)·gap) 除以 N 的 0..(N−1)px
+  // 余数吸收到尾侧页边距 `--reader-margin-right`，使每栏宽度成为精确整数，消除子列
+  // LayoutUnit 亚像素累积漂移；每次基于 __fushiReaderBaseMargins 重算，幂等无累积。
+  _snapMultiColumnMargin: function() {
+    var base = window.__fushiReaderBaseMargins;
+    if (!base || !(base.w > 0)) return;
+    var cs = getComputedStyle(document.body);
+    var vertical = this.isVertical();
+    var isSpread = vertical && cs.columnWrap === 'wrap';
+    var cols = isSpread ? 2 : parseInt(cs.columnCount, 10);
+    var root = document.documentElement;
+    if (!(cols >= 2)) {
+      root.style.setProperty('--reader-margin-right', base.mr + 'px');
+      return;
+    }
+    var gap = isSpread ? (parseFloat(cs.rowGap) || 0) : (parseFloat(cs.columnGap) || 0);
+    var cl = parseFloat(root.style.getPropertyValue('--chrome-left-inset')) || 0;
+    var cr = parseFloat(root.style.getPropertyValue('--chrome-right-inset')) || 0;
+    var avail = base.w - base.ml - base.mr - cl - cr - (cols - 1) * gap;
+    if (!(avail > cols)) {
+      root.style.setProperty('--reader-margin-right', base.mr + 'px');
+      return;
+    }
+    var rem = avail - Math.floor(avail / cols) * cols;
+    root.style.setProperty('--reader-margin-right', (base.mr + rem) + 'px');
+  },
+  setChromeInsets: function(topPx, bottomPx, leftPx, rightPx) {
     // 无几何变化时不采样、不重锚（BUG-2652）。已有回调负责串行重排，期间不读瞬态页首。
-    if (this._chromeInsetsUnchanged(topPx, bottomPx)) return;
+    if (this._chromeInsetsUnchanged(topPx, bottomPx, leftPx, rightPx)) return;
     var inFlight = this._reanchorPending === true;
     var anchor = inFlight ? null : this._captureGeometryReanchorAnchor();
     document.documentElement.style.setProperty('--chrome-top-inset', topPx + 'px');
     document.documentElement.style.setProperty('--chrome-bottom-inset', bottomPx + 'px');
+    if (leftPx !== undefined) {
+      document.documentElement.style.setProperty('--chrome-left-inset', leftPx + 'px');
+    }
+    if (rightPx !== undefined) {
+      document.documentElement.style.setProperty('--chrome-right-inset', rightPx + 'px');
+    }
     // Chrome insets participate in the paginated column-width/pageStep CSS.
     // Cached min/max bounds were built against the previous pitch; retaining
     // them can stop pagination before the final columns after the bottom bar
     // changes. Invalidate even when a re-anchor is already in flight.
     this.paginationMetrics = null;
+    this._snapMultiColumnMargin();
     // The image max box (--fushi-image-max-width/height) is the body content
     // box, which the chrome insets just shrank/grew. initialize() sized it
     // against the initial insets (before the bottom bar / header occupied
@@ -1576,6 +1611,7 @@ window.fushiReader = Object.assign({
     if (!this.didInitialize) { if (styleEl) styleEl.textContent = css; return -1; }
     if (this._reanchorPending === true) {
       if (styleEl) styleEl.textContent = css;
+      this._snapMultiColumnMargin();
       this._resetImageMaxVars();
       return -1;
     }
@@ -1585,6 +1621,7 @@ window.fushiReader = Object.assign({
     var hint = this.getPagePosition(this.getScrollContext());
     if (styleEl) styleEl.textContent = css;
     if (this.paginationMetrics !== undefined) this.paginationMetrics = null;
+    this._snapMultiColumnMargin();
     this._resetImageMaxVars();
     if (charOffset < 0) return -1;
     this._setReanchorPending(true);
@@ -1652,19 +1689,20 @@ window.fushiReader = Object.assign({
     this.perfMark('initStart');
     document.documentElement.style.setProperty('--chrome-top-inset', C.chromeTopInset + 'px');
     document.documentElement.style.setProperty('--chrome-bottom-inset', C.chromeBottomInset + 'px');
+    document.documentElement.style.setProperty('--chrome-left-inset', (Number(C.chromeLeftInset) || 0) + 'px');
+    document.documentElement.style.setProperty('--chrome-right-inset', (Number(C.chromeRightInset) || 0) + 'px');
     R.initViewport();
 
     // TODO-736 B-1：存图片宽比值供 _resetImageMaxVars 读（_sharedJs 不插值，见那里注释）。
     this._imageWidthRatio = K.imageWidthRatio;
     var dartW = C.dartPageWidth;
     var dartH = C.dartPageHeight;
-    var pageWidth = dartW || window.innerWidth;
-    // TODO-734：viewportHeight = 纯视口高 V（不加 bottomOverlap）。pageHeight = V + O
-    // 仍供图片虚高/scrollHeight 用。竖排列高几何（CSS column-width + JS contentBox）
-    // 成对只用 V，杜绝列底边漏出 (O−F) 进底栏。
-    var viewportHeight = dartH || window.innerHeight;
+    var pageWidth = Math.floor(dartW || window.innerWidth);
+    // TODO-734 + B4：viewportHeight = 纯视口高 V（向下取整，绝不向上 round 越过真实视口）。
+    var viewportHeight = Math.floor(dartH || window.innerHeight);
     var pageHeight = viewportHeight + K.bottomOverlapPx;
     window.__fushiApplyReaderMargins(pageWidth, viewportHeight);
+    this._snapMultiColumnMargin();
     console.log('[FushiInit] dartW=' + dartW + ' dartH=' + dartH
       + ' innerW=' + window.innerWidth + ' innerH=' + window.innerHeight
       + ' usedW=' + pageWidth + ' usedH=' + pageHeight + ' viewportH=' + viewportHeight);
@@ -1704,10 +1742,11 @@ window.fushiReader = Object.assign({
     });
   },
   updatePageSize: function(cssWidth, cssHeight) {
-    // TODO-734：newViewportHeight = 纯 V（Math.round(cssHeight)），newHeight = V + O。
-    var newViewportHeight = Math.round(cssHeight);
+    // TODO-734 + B4：newViewportHeight = 纯 V（向下取整 Math.floor，绝不向上舍入超出
+    // 非整数 DPR 设备的真实可视视口），newHeight = V + O。
+    var newViewportHeight = Math.floor(cssHeight);
     var newHeight = newViewportHeight + K.bottomOverlapPx;
-    var newWidth = Math.round(cssWidth);
+    var newWidth = Math.floor(cssWidth);
     if (newHeight === this.pageHeight && newWidth === this.pageWidth) return;
     // 与 inset 变化共用精确语义锚，不能退回节点粒度 progress（高度往返会再量化）。
     var inFlight = this._reanchorPending === true;
@@ -1716,6 +1755,7 @@ window.fushiReader = Object.assign({
     document.documentElement.style.setProperty('--reader-viewport-height', newViewportHeight + 'px');
     document.documentElement.style.setProperty('--page-width', newWidth + 'px');
     window.__fushiApplyReaderMargins(newWidth, newViewportHeight);
+    this._snapMultiColumnMargin();
     this._resetImageMaxVars();
     this.pageHeight = newHeight;
     this.viewportHeight = newViewportHeight;

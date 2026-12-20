@@ -508,52 +508,60 @@ class VideoLevelHudCard extends StatelessWidget {
               horizontal: 12 * scale,
               vertical: 10 * scale,
             ),
-            child: SizedBox(
-              width: 96 * scale,
-              height: 36 * scale,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  SizedBox(
-                    height: rowHeight,
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: <Widget>[
-                        FushiIcon(icon, color: textColor, size: 20 * scale),
-                        SizedBox(width: 8 * scale),
-                        Expanded(
-                          child: DefaultTextStyle.merge(
-                            style: TextStyle(
-                              color: textColor,
-                              fontSize: 15 * scale,
-                              fontWeight: FontWeight.w700,
-                            ),
-                            child: Text(
-                              '${clamped.round()}%',
-                              maxLines: 1,
-                              overflow: TextOverflow.clip,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                minWidth: 96 * scale,
+                minHeight: 36 * scale,
+              ),
+              child: IntrinsicWidth(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[
+                    ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: rowHeight),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: <Widget>[
+                          FushiIcon(icon, color: textColor, size: 20 * scale),
+                          SizedBox(width: 8 * scale),
+                          Flexible(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: AlignmentDirectional.centerStart,
+                              child: DefaultTextStyle.merge(
+                                style: TextStyle(
+                                  color: textColor,
+                                  fontSize: 15 * scale,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                                child: Text(
+                                  '${clamped.round()}%',
+                                  maxLines: 1,
+                                  softWrap: false,
+                                ),
+                              ),
                             ),
                           ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  SizedBox(height: 8 * scale),
-                  SizedBox(
-                    height: progressHeight,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(999),
-                      child: FushiLinearProgressIndicator(
-                        key: progressKey,
-                        value: clamped / max,
-                        minHeight: progressHeight,
-                        backgroundColor: textColor.withValues(alpha: 0.24),
-                        valueColor: AlwaysStoppedAnimation<Color>(textColor),
+                        ],
                       ),
                     ),
-                  ),
-                ],
+                    SizedBox(height: 8 * scale),
+                    SizedBox(
+                      height: progressHeight,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(999),
+                        child: FushiLinearProgressIndicator(
+                          key: progressKey,
+                          value: clamped / max,
+                          minHeight: progressHeight,
+                          backgroundColor: textColor.withValues(alpha: 0.24),
+                          valueColor: AlwaysStoppedAnimation<Color>(textColor),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ),

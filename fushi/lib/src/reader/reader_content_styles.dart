@@ -102,6 +102,16 @@ class ReaderContentStyles {
   }) =>
       'max(${fontSizePx}px, calc(var(--reader-viewport-height, 100vh) - var(--reader-margin-top, ${marginTopVh}vh) - var(--reader-margin-bottom, ${marginBottomVh}vh) - var(--chrome-top-inset, 0px) - var(--chrome-bottom-inset, 0px)))';
 
+  /// 横排分页单列宽度（content-box），镜像 [verticalColumnWidthCss]：扣掉左右用户边距与
+  /// 水平安全区（`--chrome-left-inset` / `--chrome-right-inset`），并夹同一字号地板
+  /// `max(${fontSizePx}px, ...)` 与 JS `getScrollContext` 对齐。
+  static String horizontalColumnWidthCss({
+    required double marginLeftVw,
+    required double marginRightVw,
+    required int fontSizePx,
+  }) =>
+      'max(${fontSizePx}px, calc(var(--page-width, 100vw) - var(--reader-margin-left, ${marginLeftVw}vw) - var(--reader-margin-right, ${marginRightVw}vw) - var(--chrome-left-inset, 0px) - var(--chrome-right-inset, 0px)))';
+
   /// TODO-1285：每页多列（pageColumns）的单个子列宽度。给定单列时的 content-box 基准
   /// 表达式 [baseContentBoxCss]（横排=宽、竖排=高，均为 CSS calc/max 串），当
   /// [pageColumns] ≥ 2 时返回 `(content-box − (N−1)·gap)/N`，浏览器据此在 content-box
@@ -112,16 +122,18 @@ class ReaderContentStyles {
   /// 每列真实周期 subW+gap，一页 N 列 → 页步 = N·(subW+gap) == content-box+gap，翻页网格
   /// 仍落在真实列边界，不引入 TODO-753/792 亚像素漂移。[columnGapPx] 必须与 body 的
   /// `column-gap` 常量（[ReaderLayoutDefaults.columnGapPx]）一致。
+  /// [minColumnWidthPx] 与 JS `getScrollContext` 的字号下限对齐（默认 1px 保持直接
+  /// 单测向后兼容，[css] 传入 `settings.fontSize.round()`）。
   static String columnWidthForColumns({
     required String baseContentBoxCss,
     required int pageColumns,
     required int columnGapPx,
+    int minColumnWidthPx = 1,
   }) {
     if (pageColumns <= 1) return baseContentBoxCss;
     final int totalGapPx = (pageColumns - 1) * columnGapPx;
-    // max(1px, ...) 兜底：坍塌视口 + 大 N 时裸 calc 可能 ≤0（非法列宽），钳到 1px；
-    // 正常视口远大于地板，max 取 calc，零行为变化。
-    return 'max(1px, calc(($baseContentBoxCss - ${totalGapPx}px) / $pageColumns))';
+    final int floorPx = math.max(1, minColumnWidthPx);
+    return 'max(${floorPx}px, calc(($baseContentBoxCss - ${totalGapPx}px) / $pageColumns))';
   }
 
   /// 窗口有竖向折痕（折叠屏书本姿态 / 完全展开的内屏）时两页之间的间隙（px）：
@@ -160,15 +172,34 @@ class ReaderContentStyles {
     required String marginLeftCss,
     required String marginRightCss,
     required int gapPx,
+    int minColumnHeightPx = 1,
   }) {
+    final int floorPx = math.max(1, minColumnHeightPx);
+    final int spreadBleedPx = math.min(8, gapPx ~/ 2);
+    final String spreadLeftInsetCss =
+        'calc($marginLeftCss + var(--chrome-left-inset, 0px))';
+    final String spreadRightInsetCss =
+        'calc($marginRightCss + var(--chrome-right-inset, 0px))';
+    final String spreadClipLeftCss =
+        'max(var(--chrome-left-inset, 0px), calc($spreadLeftInsetCss - ${spreadBleedPx}px))';
+    final String spreadClipRightCss =
+        'max(var(--chrome-right-inset, 0px), calc($spreadRightInsetCss - ${spreadBleedPx}px))';
     return '''
 /* 竖排对开（竖排双页）：一屏右页 + 左页，翻页轴 = 从右往左的 x 轴。 */
 @supports (column-wrap: wrap) {
   body {
     column-count: 1 !important;
-    column-height: max(1px, calc((var(--page-width, 100vw) - $marginLeftCss - $marginRightCss - ${gapPx}px) / 2)) !important;
+    column-height: max(${floorPx}px, calc((var(--page-width, 100vw) - $marginLeftCss - $marginRightCss - var(--chrome-left-inset, 0px) - var(--chrome-right-inset, 0px) - ${gapPx}px) / 2)) !important;
     column-wrap: wrap !important;
     row-gap: ${gapPx}px !important;
+    /* 对开翻页轴变为 X，Y 交叉轴无相邻页：释放上下用户页边距给注音/悬挂标点，左右保留相邻对开遮罩 + 小额字形溢出余量。 */
+    clip-path: inset(var(--chrome-top-inset, 0px) $spreadClipRightCss var(--chrome-bottom-inset, 0px) $spreadClipLeftCss) !important;
+  }
+  html::before {
+    border-top-width: var(--chrome-top-inset, 0px) !important;
+    border-right-width: $spreadClipRightCss !important;
+    border-bottom-width: var(--chrome-bottom-inset, 0px) !important;
+    border-left-width: $spreadClipLeftCss !important;
   }
   body::after {
     content: "" !important;
@@ -213,7 +244,7 @@ class ReaderContentStyles {
         : '''
   top: 0 !important; bottom: 0 !important;
   width: ${creaseWidthPx}px !important;
-  left: calc($marginLeftCss + (var(--page-width, 100vw) - $marginLeftCss - $marginRightCss) / 2 - ${creaseWidthPx / 2}px) !important;''';
+  left: calc($marginLeftCss + var(--chrome-left-inset, 0px) + (var(--page-width, 100vw) - $marginLeftCss - $marginRightCss - var(--chrome-left-inset, 0px) - var(--chrome-right-inset, 0px)) / 2 - ${creaseWidthPx / 2}px) !important;''';
     String gradient(String soft, String deep) =>
         'linear-gradient($direction, transparent 0%, $soft 30%, $deep 50%, '
         '$soft 70%, transparent 100%)';
@@ -407,9 +438,27 @@ ruby > rt, ruby > rtc {
     final String r = '${(reserveEm * 1000).round() / 1000}em';
     return '''
 /* BUG-2761 / BUG-2799: WebKit paginated only — see _webKitPaginatedRubyReserveCss. */
+h1,
+h2,
+h3,
+h4,
+h5,
+h6,
+li,
+blockquote,
+div:where(:not(.block-img-wrapper):not(#fushi-flow-lead):not(:has(> div, > p, > section, > article, > ul, > ol, > table, > blockquote))),
 p {
   padding-block-start: $r !important;
 }
+h1::after,
+h2::after,
+h3::after,
+h4::after,
+h5::after,
+h6::after,
+li::after,
+blockquote::after,
+div:where(:not(.block-img-wrapper):not(#fushi-flow-lead):not(:has(> div, > p, > section, > article, > ul, > ol, > table, > blockquote)))::after,
 p::after {
   content: "" !important;
   display: block !important;
@@ -418,33 +467,15 @@ p::after {
 ''';
   }
 
-  /// BUG-2819：Mac / iOS 分页每章**最后一页**整体错开一个页边距、满行末字被切掉。
+  /// BUG-2819 + B4：分页每章**最后一页**整体错开 / 末页被部分截断的通用修复。
   ///
-  /// 分页把整章排成一根多列 body、按页步长（列宽 + 列间距）滚动，第 k 页落在
-  /// `k × 页步长`。能滚到哪儿由 `scrollWidth − clientWidth`（竖排 `scrollHeight −
-  /// clientHeight`）决定。Blink 的滚动范围包含多列容器行内方向末端的 padding（横排右
-  /// 边距、竖排下边距 + 底部 chrome inset），恰好够到末页；**WebKit 不含这截 padding**，
-  /// 物理终点比末页对齐位置少一个末端边距。末页只能停在物理终点（`buildPaginationMetrics`
-  /// 的「部分末页」分支），整页往前错开这个边距：横排右移、行尾被 clip-path 切掉，
-  /// 竖排下移、列尾被切掉。
-  /// macOS 27 WKWebView 实测（生产 macOS 横排分页 CSS、真书章节、1145 宽、左右边距 55px）：
-  /// scrollWidth 25401，按 Blink 口径应为 25456；末页对齐位置 24311，物理终点 24256，
-  /// 差 55 = 右边距。竖排（上下边距 30 + chrome inset 40 / 30）差 60 = 下边距 + 底部 inset。
-  ///
-  /// 修法：正文末尾补一个强制另起一栏的 1px 空块，把滚动范围撑出一整栏，末页对齐位置
-  /// 就在物理范围之内了。它不含文字和媒体，`buildPaginationMetrics` 的末页由内容边界
-  /// （`lastContentScroll`）决定，这一栏不会变成可翻到的空白页。高度为 0 的块 WebKit
-  /// 不为它另开一栏（实测无效），所以是 1px；用逻辑属性 `block-size`，一条规则通吃
-  /// 横竖两种书写方向。只在 Apple 端的分页模式发：连续滚动与 VN 不经多列分页，Blink
-  /// 的滚动范围本就够到末页。
-  static String _webKitPaginatedScrollEndCss() {
-    switch (defaultTargetPlatform) {
-      case TargetPlatform.iOS:
-      case TargetPlatform.macOS:
-      // Linux 走 WPE WebKit（flutter_inappwebview_linux），与 Apple 同一引擎族。
-      case TargetPlatform.linux:
-        return '''
-/* BUG-2819: WebKit paginated only — see _webKitPaginatedScrollEndCss. */
+  /// 原本仅在 WebKit 端发出，但 Blink 在窄边距、高 chrome inset 或像素取整下同样可能让
+  /// 物理滚动终点略小于最后完整页网格，落入部分末页并切掉行尾/列尾。正文末尾补一个
+  /// 强制另起一栏的 1px 空块，把滚动范围撑出一整栏；`buildPaginationMetrics` 忽略伪元素、
+  /// 末页由最后真实内容边界决定，不会多出可翻到的空白页。只在分页模式发（连续与 VN 不经多列）。
+  static String _paginatedScrollEndCss() {
+    return '''
+/* BUG-2819 / B4: all paginated engines — see _paginatedScrollEndCss. */
 body::after {
   content: "" !important;
   display: block !important;
@@ -452,9 +483,6 @@ body::after {
   break-before: column !important;
 }
 ''';
-      default:
-        return '';
-    }
   }
 
   /// 触屏「压掉原生长按选区」的规则（TODO-1279），按渲染引擎分流。
@@ -680,31 +708,45 @@ body::after {
     final String marginRightCss = 'var(--reader-margin-right, ${mr}vw)';
     final String paddingCss =
         '$marginTopCss $marginRightCss $marginBottomCss $marginLeftCss';
-    // TODO-792 续（相邻页/列露出 bleed 修复）：分页模式视口比单列周期大（viewport > pageStep），
-    // 多出的部分在页边缘露出上/下页（竖排）或左/右页（横排）的相邻列。clip-path 以 body 边框盒
-    // （固定视口帧，margin/border=0 即视口）为基准、裁到**正文内容盒**（= 全 padding：四边各等于
-    // body 实际 padding），把滚进留白区的相邻列裁掉；正文在内容盒内侧不受影响，被裁的留白区显示
-    // html/body 背景（同色）= 页边距照常空白。四边都裁：竖排消上下露、横排消左右露。padding 四边
-    // 与 body 的 padding-top/right/bottom/left 逐项一致（上=mt vh+chromeTop，下=mb vh+chromeBottom，
-    // 左右=ml/mr vw），裁边恰在列边缘、不切正文。
-    // BUG-3518：开了悬挂标点（下面 gridCss，两端对齐关时）的行尾「、」「。」挂在栏尾之外，正好落在
-    // 被裁掉的页边距带里、看不见。栏尾之外紧接着只有一道列间距（下一栏要再隔一个 column-gap 才
-    // 开始），所以行尾那一侧（竖排下、横排右）的裁边往外放一个列间距：露出悬挂标点，相邻页仍被裁。
+    // TODO-792 续 + B1（翻页轴与交叉轴裁剪分离）：
+    //  - 翻页轴（横排 X=左/右、竖排单条 Y=上/下；竖排对开 X=左/右在 verticalSpreadCss 中覆写）：
+    //    相邻列物理落在 body 的 padding 带里，必须遮罩；同时在列间距 columnGapPx（默认 22px）
+    //    内释放安全字形余量，且永不侵入硬件安全区/chrome inset：
+    //      * 行尾（BUG-3518）：开悬挂标点时释放完整 columnGapPx（22px），否则释放对称小额
+    //        overhangBleedPx = min(8, columnGapPx ~/ 2)（斜体/宽字形/负侧距不被刀切）；
+    //      * 行首：释放对称 overhangBleedPx，远离相邻列 14px+，零相邻页泄露。
+    //  - 交叉轴（横排 Y=上/下、竖排单条 X=左/右）：此处**不存在**相邻列，仅裁剪硬件
+    //    `--chrome-*-inset`（保 TODO-810 notch 硬裁），完整释放用户页边距给 `<ruby><rt>`、
+    //    `text-emphasis`、上伸/下延字形与下划线自然呼吸。
     final bool hangingPunctuation = !settings.enableTextJustification;
-    String revealInlineEnd(String inset) => hangingPunctuation
-        ? 'max(0px, calc($inset - ${ReaderLayoutDefaults.columnGapPx}px))'
-        : inset;
-    final String bottomInsetCss =
-        'calc($marginBottomCss + var(--chrome-bottom-inset, 0px))';
+    final int overhangBleedPx = math.min(8, columnGapPx ~/ 2);
+    String revealTurnEdge(String inset, String chromeMin, int bleedPx) =>
+        'max($chromeMin, calc($inset - ${bleedPx}px))';
+    const String chromeTopCss = 'var(--chrome-top-inset, 0px)';
+    const String chromeBottomCss = 'var(--chrome-bottom-inset, 0px)';
+    const String chromeLeftCss = 'var(--chrome-left-inset, 0px)';
+    const String chromeRightCss = 'var(--chrome-right-inset, 0px)';
+    final String topInsetCss = 'calc($marginTopCss + $chromeTopCss)';
+    final String bottomInsetCss = 'calc($marginBottomCss + $chromeBottomCss)';
+    final String leftInsetCss = 'calc($marginLeftCss + $chromeLeftCss)';
+    final String rightInsetCss = 'calc($marginRightCss + $chromeRightCss)';
+    final int inlineEndBleedPx = hangingPunctuation
+        ? ReaderLayoutDefaults.columnGapPx
+        : overhangBleedPx;
+    final String clipTopCss = isVertical
+        ? revealTurnEdge(topInsetCss, chromeTopCss, overhangBleedPx)
+        : chromeTopCss;
     final String clipBottomCss = isVertical
-        ? revealInlineEnd(bottomInsetCss)
-        : bottomInsetCss;
+        ? revealTurnEdge(bottomInsetCss, chromeBottomCss, inlineEndBleedPx)
+        : chromeBottomCss;
+    final String clipLeftCss = isVertical
+        ? chromeLeftCss
+        : revealTurnEdge(leftInsetCss, chromeLeftCss, overhangBleedPx);
     final String clipRightCss = isVertical
-        ? marginRightCss
-        : revealInlineEnd(marginRightCss);
+        ? chromeRightCss
+        : revealTurnEdge(rightInsetCss, chromeRightCss, inlineEndBleedPx);
     final String contentClipCss =
-        'inset(calc($marginTopCss + var(--chrome-top-inset, 0px)) $clipRightCss '
-        '$clipBottomCss $marginLeftCss)';
+        'inset($clipTopCss $clipRightCss $clipBottomCss $clipLeftCss)';
     // TODO-729：column-gap 固定为常量（= 安卓 calc(0vh + 22px)）。它只是相邻列之间
     // 的恒定空隙，**不再**承载 margin / fontSize / chrome inset —— 那些 inset 全部由
     // padding 承载（横排在 padding 左右 + perpendicular 的 padding-top/bottom；竖排在
@@ -715,38 +757,27 @@ body::after {
     final String columnGapCss = '${columnGapPx}px';
 
     // TODO-729 必补(a)：column-width 必须等于 content-box（扣掉 turn 轴方向的 padding），
-    // 而非无条件整视口。只有 column-width == content-box 时，浏览器真实列周期
-    // (column-width + column-gap) 才恒等于 JS pageStep(content-box + gap)，maxScroll
-    // 与对齐量同源。两轴的 content-box 与下方 padding 表达式严格镜像：
-    //  - 横排：宽 = page-width − 左右 padding(${ml}vw + ${mr}vw)。perpendicular 的
-    //    padding-top/bottom(含 chrome inset)不影响横向列宽。
-    //  - 竖排：高 = reader-viewport-height(=纯 V) − 上下 padding(${mt}vh + ${mb}vh +
-    //    chrome top/bottom inset)，与 padding-top/padding-bottom 逐项对应（BUG-2469：
-    //    不再多扣一个字号）。
-    //    TODO-734：基准必须是纯视口高 V（--reader-viewport-height），不是含
-    //    +bottomOverlap 的 --page-height（那是图片虚高用），否则列底边比视口底高
-    //    (O−F)，字号 F<22 漏字进底栏。与 JS getScrollContext 的 viewportHeight 成对。
-    // content-box 单列基准（turn 轴扣 padding，横排=宽、竖排=高）。单列时 column-width
-    // 直接用它；每页多列时下面 columnWidthForColumns 把它按 N 均分成子列宽。
+    // 而非无条件整视口。两轴都夹 fontSizePx 地板并与 JS getScrollContext 成对一致：
+    //  - 横排：宽 = page-width − 左右 padding（margin + chrome-left/right-inset）。
+    //  - 竖排：高 = reader-viewport-height(=纯 V) − 上下 padding（margin + chrome-top/bottom-inset）。
+    final int fontSizeFloorPx = math.max(1, settings.fontSize.round());
     final String baseColumnWidthCss = isVertical
         ? ReaderContentStyles.verticalColumnWidthCss(
             marginTopVh: mt,
             marginBottomVh: mb,
-            fontSizePx: settings.fontSize.round(),
+            fontSizePx: fontSizeFloorPx,
           )
-        : 'calc(var(--page-width, 100vw) - $marginLeftCss - $marginRightCss)';
-    // TODO-1285：每页列数（pageColumns）根因修复。旧实现只发 `column-count:N` 却把
-    // column-width 钉死在整页 content-box —— CSS multicol 规范下并存时实际列数 =
-    // min(N, floor((content-box+gap)/(column-width+gap))) = min(N,1) = 1，N 被整页列宽
-    // 压成 1 列，「每页列数」永不生效。正解：column-width 必须 = 单个子列宽 =
-    // (content-box − (N−1)·gap)/N，浏览器才在 content-box 里正好排下 N 列。与 JS
-    // getScrollContext 的 pageStep = columnCount·(used column-width + gap) 成对（见
-    // reader_pagination_scripts.dart）。pageColumns≤1 时返回原整页 content-box，
-    // 与旧行为字节等价（零回归，保 TODO-729/753/792 单列几何不变式）。
+        : ReaderContentStyles.horizontalColumnWidthCss(
+            marginLeftVw: ml,
+            marginRightVw: mr,
+            fontSizePx: fontSizeFloorPx,
+          );
+    // TODO-1285：每页列数（pageColumns）根因修复，子列宽地板与 JS getScrollContext 对齐。
     final String columnWidthCss = ReaderContentStyles.columnWidthForColumns(
       baseContentBoxCss: baseColumnWidthCss,
       pageColumns: pageColumns,
       columnGapPx: columnGapPx,
+      minColumnWidthPx: fontSizeFloorPx,
     );
 
     // BUG-6213：内容语言已知且不是 CJK（英文书）时，请求东亚字符的比例宽度变体
@@ -798,9 +829,11 @@ text-align: start !important;
 hanging-punctuation: allow-end !important;
 line-break: normal !important;''';
 
-    // 段落默认不跨页（放不下就整段去下一页）。有声书「按行推进」（拍板 WAOxWX1qp3）要
-    // 正文按行填页——挪一行就得真有一行从下一页补进来——所以这种跟读方式下段落可以跨页，
-    // 孤行寡行也不控制（默认各 2 行：只挪一行时那一行会被扣在下一页）。
+    // B2：禁止对 `<p>` 无条件加 `break-inside: avoid`——长段落超过单列高度时，WebKit /
+    // Blink multicol 会把整段硬截断在单列内导致后半段文字彻底消失。允许 `<p>` 自然跨栏并
+    // 用 `orphans: 2; widows: 2;` 约束孤行寡行（原子媒体 `img` / `svg` / `figure` /
+    // `.block-img-wrapper` 仍保 `break-inside: avoid !important`）。有声书「按行推进」
+    // （拍板 WAOxWX1qp3）保持 `orphans: 1; widows: 1;` 让每一行都能顶格补进。
     final String pageBreakCss = paginatedLineFlow
         ? '''
 p {
@@ -813,8 +846,10 @@ body, body * {
 }'''
         : '''
 p {
-  break-inside: avoid !important;
-  -webkit-column-break-inside: avoid !important;
+  break-inside: auto !important;
+  -webkit-column-break-inside: auto !important;
+  orphans: 2;
+  widows: 2;
 }''';
 
     // TODO-861①（移植 Hoshi `ebf5423`）：段落间距。>0 时给 `<p>` 注入主轴方向的
@@ -913,7 +948,9 @@ svg.block-img.blurred {
             columnWidthCss: columnWidthCss,
             columnsCss: columnsCss,
             contentClipCss: contentClipCss,
+            clipTopCss: clipTopCss,
             clipBottomCss: clipBottomCss,
+            clipLeftCss: clipLeftCss,
             clipRightCss: clipRightCss,
           );
 
@@ -925,11 +962,11 @@ svg.block-img.blurred {
         settings.isVnMode || settings.isContinuousMode
         ? ''
         : _webKitPaginatedRubyReserveCss(settings.lineHeight);
-    // BUG-2819：末页够不着也只发生在多列分页。
+    // BUG-2819 / B4：分页末页滚不到完整网格的问题在全引擎统一补 1px 分栏哨兵。
     final String paginatedScrollEndCss =
         settings.isVnMode || settings.isContinuousMode
         ? ''
-        : _webKitPaginatedScrollEndCss();
+        : _paginatedScrollEndCss();
     // BUG-6035：插图页只有翻页模式有（连续没有「页」，VN 自己把独立插图排成一屏）。
     final String illustrationPageCss =
         settings.isVnMode || settings.isContinuousMode
@@ -946,6 +983,7 @@ svg.block-img.blurred {
             marginLeftCss: marginLeftCss,
             marginRightCss: marginRightCss,
             gapPx: columnGapPx,
+            minColumnHeightPx: fontSizeFloorPx,
           )
         : '';
     // 中缝折痕：只有翻页模式一屏两页（横排恰好两栏 / 竖排对开）时才有「两页之间」。
@@ -1075,6 +1113,10 @@ img.block-img {
      正文，closest 自然返回 null。一条不变量同时管住 tap / touch / contextmenu /
      右键四个命中点，不必给每个调用点补坐标参数。 */
   pointer-events: none !important;
+}
+figure {
+  break-inside: avoid !important;
+  -webkit-column-break-inside: avoid !important;
 }
 $illustrationPageCss
 img:not(.block-img) {
@@ -1459,11 +1501,11 @@ a {
     required String columnWidthCss,
     required String columnsCss,
     required String contentClipCss,
+    required String clipTopCss,
     required String clipBottomCss,
+    required String clipLeftCss,
     required String clipRightCss,
   }) {
-    // 公共参数解构自 _LayoutCssArgs（局部名 / 值与旧命名参数一致）；isVertical 本生成器不用，
-    // 故不解构（避免未使用局部告警）。下方 CSS 原始串一字未改。
     final ReaderSettings settings = a.settings;
     final _ThemeColors colors = a.colors;
     final String resolvedFontFamily = a.resolvedFontFamily;
@@ -1479,6 +1521,7 @@ a {
     final String marginTopCss = a.marginTopCss;
     final String marginBottomCss = a.marginBottomCss;
     final String marginLeftCss = a.marginLeftCss;
+    final String marginRightCss = a.marginRightCss;
     return '''
 html, body {
   overflow: hidden !important;
@@ -1531,13 +1574,12 @@ body {
   column-fill: auto !important;
   padding: $paddingCss !important;
   padding-top: calc($marginTopCss + var(--chrome-top-inset, 0px)) !important;
+  padding-right: calc($marginRightCss + var(--chrome-right-inset, 0px)) !important;
   padding-bottom: calc($marginBottomCss + var(--chrome-bottom-inset, 0px)) !important;
-  /* TODO-810 + TODO-792：clip-path 以 body 边框盒（border-box·margin/border=0 即固定视口帧）为
-     基准裁到**正文内容盒**（四边各 = body 实际 padding），一举两用：① 裁掉 notch/状态栏安全带里
-     滚入的上一页文字（原 TODO-810 只裁 chrome inset 那一截）；② 裁掉分页模式因 viewport > 单列
-     周期而在留白区露出的相邻页/列（竖排上下、横排左右）。正文在内容盒内侧不受影响；被裁的留白区
-     显示 html/body 背景（同色）= 页边距照常空白。不动 body 高度/pageStep/column-width/scrollTop
-     几何（防 TODO-753/792 回归）。contentClipCss 与上面 padding-top/right/bottom/left 逐项一致。 */
+  padding-left: calc($marginLeftCss + var(--chrome-left-inset, 0px)) !important;
+  /* TODO-810 + TODO-792 + B1：clip-path 区分翻页轴与交叉轴——翻页轴裁掉相邻列并留安全字形
+     余量（行尾悬挂标点让出列间距，另一端留对称小额余量且永不侵入 --chrome-*-inset）；交叉轴
+     无相邻列，仅在硬件 --chrome-*-inset 处硬裁，完整释放用户页边距给注音/着重号/上下伸字形。 */
   clip-path: $contentClipCss !important;
   $gridCss
   $textOrientCss
@@ -1546,20 +1588,9 @@ body {
   $vpalCss
   $columnsCss
 }
-/* TODO-1285（相邻页/列泄露根因修复其二·overflow 裁剪失效兜底）：分页把整条内容当
-   一根 multicol 横/竖向溢出、靠 scrollTop/Left 移动 body 看每页；相邻页的列几何上
-   落在 body 的 padding(页边距)带里。body{overflow:hidden} 只在 border-box(=padding-box
-   外沿=视口帧)裁剪，**裁不掉 padding 带内**滚过的相邻列——唯一遮住它的是 body 的
-   clip-path(paint 期裁剪)。clip-path 是绘制期特性，一旦目标 WebView 不支持/不解析
-   `inset(calc(vh+var()) vw ...)`/滚动不重绘，padding 带里的相邻列就露出来；单列时那
-   只是相邻页整列的一条细边(不易察觉)，多列时 padding 带能容下一整根窄子列 → 用户看到
-   「上一页/下一页内容全露出来」。根因是「只靠 clip-path 这一个 paint 期机制遮 padding
-   带泄露」。这里在**未被 body clip-path 裁剪的** html 上加一层 ::before 覆盖条：position:
-   fixed 贴视口帧、四边 border 宽 == body 四边 padding(与 contentClipCss/padding 逐项一致)、
-   border-color=页背景色 → 用背景色不透明覆盖 padding 泄露带；中间内容盒透明(border 只占
-   四边)不挡正文；pointer-events:none 不拦选词/点按；极大 z-index 压在正文之上。clip-path
-   仍在(Blink 下它已把 padding 带显示成背景、本覆盖条与其同色零视觉变化、可回归验证)，
-   但即使 clip-path 失效，本覆盖条独立(html 无 clip-path)遮住泄露 → 引擎无关的兜底。 */
+/* TODO-1285 + B1（相邻页/列泄露兜底）：在未被 body clip-path 裁剪的 html::before 上画与
+   contentClipCss 四边完全一致的背景色遮罩条（翻页轴遮相邻列、交叉轴仅遮 --chrome-*-inset），
+   引擎无关兜底且不刀切交叉轴注音/着重号。 */
 html::before {
   content: "" !important;
   position: fixed !important;
@@ -1569,11 +1600,10 @@ html::before {
   z-index: 2147483000 !important;
   border-style: solid !important;
   border-color: ${colors.backgroundColor} !important;
-  border-top-width: calc($marginTopCss + var(--chrome-top-inset, 0px)) !important;
-  /* BUG-3518：行尾一侧（竖排下、横排右）让出一个列间距给悬挂标点，与 contentClipCss 一致。 */
+  border-top-width: $clipTopCss !important;
   border-right-width: $clipRightCss !important;
   border-bottom-width: $clipBottomCss !important;
-  border-left-width: $marginLeftCss !important;
+  border-left-width: $clipLeftCss !important;
 }''';
   }
 
@@ -1630,7 +1660,6 @@ html::before {
   /// content. No multicol columns — text flows naturally within one screen, so
   /// this does NOT reuse the paginated column geometry.
   static String _vnLayoutCss(_LayoutCssArgs a) {
-    // 公共参数解构自 _LayoutCssArgs（局部名 / 值与旧命名参数一致）；下方 CSS 原始串一字未改。
     final ReaderSettings settings = a.settings;
     final bool isVertical = a.isVertical;
     final _ThemeColors colors = a.colors;
@@ -1644,8 +1673,6 @@ html::before {
     final String vertKerningCss = a.vertKerningCss;
     final String vpalCss = a.vpalCss;
     final String textOrientCss = a.textOrientCss;
-    final String marginTopCss = a.marginTopCss;
-    final String marginBottomCss = a.marginBottomCss;
     // TODO-958：VN 居中需区分主轴。flex 容器 `.fushi-vn-screen` 的物理主轴恒为水平
     // （flex-direction:row），但「沿主轴居中」的语义在两种写排下不同：竖排
     // vertical-rl 文字列沿水平主轴展开，水平居中即左右居中；横排文字行沿垂直交叉轴
@@ -1661,8 +1688,8 @@ html, body {
   background: ${colors.backgroundColor} !important;
   color: ${colors.textColor} !important;
   writing-mode: ${settings.writingMode} !important;
-  width: 100vw !important;
-  height: 100vh !important;
+  width: var(--page-width, 100vw) !important;
+  height: var(--reader-viewport-height, 100vh) !important;
   overflow: hidden !important;
 }
 body {
@@ -1689,16 +1716,19 @@ body {
      its own layer, and when a vertical-rl screen swap changes the content
      box size it only invalidates the OLD content rect — the new screen's
      columns outside it stay unpainted (glyphs sliced) until some unrelated
-     repaint. The VN document never scrolls (html/body are 100vw x 100vh with
+     repaint. The VN document never scrolls (html/body match viewport with
      overflow hidden and the chapter lives in a detached sourceRoot), so the
      initial containing block is the viewport and the geometry is identical. */
   position: absolute !important;
   inset: 0 !important;
   box-sizing: border-box !important;
-  /* Reserve the reader chrome (top/bottom bars) + the user's vertical margins
-     so the screen never sits under the notch or the bottom chrome. */
-  padding-top: calc($marginTopCss + var(--chrome-top-inset, 0px)) !important;
-  padding-bottom: calc($marginBottomCss + var(--chrome-bottom-inset, 0px)) !important;
+  /* B5 + B3: stage ONLY reserves chrome / hardware safe-area insets; user
+     margins belong solely to .fushi-vn-screen so vertical margins are never
+     applied twice. */
+  padding-top: var(--chrome-top-inset, 0px) !important;
+  padding-right: var(--chrome-right-inset, 0px) !important;
+  padding-bottom: var(--chrome-bottom-inset, 0px) !important;
+  padding-left: var(--chrome-left-inset, 0px) !important;
 }
 .fushi-vn-screen {
   box-sizing: border-box !important;
@@ -1710,15 +1740,22 @@ body {
   justify-content: center !important;
   overflow: hidden !important;
 }
+/* B5: non-splittable blocks (standalone media / table / figure) that still
+   exceed the screen's inner box get safe contained scrolling instead of hard
+   truncation. */
+.fushi-vn-screen.fushi-vn-scrollable {
+  overflow: auto !important;
+  align-items: flex-start !important;
+  justify-content: flex-start !important;
+  align-items: safe center !important;
+  justify-content: safe center !important;
+}
 .fushi-vn-content {
   $vnAxisComment
-  /* TODO-958：内容沿两轴**有上界但不强制占满**，再交给 `.fushi-vn-screen` 的
-     flex 居中（align-items + justify-content 都是 center）把单句台词放到屏幕正
-     中。旧代码硬写 `width: 100%`（物理宽度）：竖排 vertical-rl 下文字列从右边缘
-     向左排却占满全宽 → 主轴被填满 → justify-content:center 失效 → 台词贴最右。
-     改成 `max-*: 100%` 后内容少时沿主轴收缩由 flex 居中；内容多时撑到交叉轴上界
-     后向主轴溢出，仍被 fitScreensToViewport 的 scrollWidth/Height ≤ client 判据
-     正确捕获并拆屏（盒尺寸测量语义不变）。 */
+  /* TODO-958 + B5：min-width/min-height: 0 避免 flex 默认 min-content 阻止换行、撑破
+     max-*: 100% 上界；内容少时沿主轴收缩由 flex 居中，内容多时受上界约束并被拆屏捕获。 */
+  min-width: 0 !important;
+  min-height: 0 !important;
   max-width: 100% !important;
   max-height: 100% !important;
 }
@@ -1766,6 +1803,12 @@ body {
     final String textOrientCss = a.textOrientCss;
     final String marginTopCss = a.marginTopCss;
     final String marginBottomCss = a.marginBottomCss;
+    final String marginLeftCss = a.marginLeftCss;
+    final String marginRightCss = a.marginRightCss;
+    final bool hangingPunctuation = !settings.enableTextJustification;
+    final String continuousClipBottomCss = (isVertical && hangingPunctuation)
+        ? 'max(0px, calc(var(--chrome-bottom-inset, 0px) - max(0px, ${ReaderLayoutDefaults.columnGapPx}px - $marginBottomCss)))'
+        : 'var(--chrome-bottom-inset, 0px)';
     // TODO-788：连续模式无 multicol 翻页周期，padding-bottom 只用 marginBottom + chrome-bottom-inset，
     // 不再像分页模式 (_paginatedLayoutCss :507) 那样塞一份独立的 fontSize px 预留项——分页那份 F
     // 是承载几何项（镜像 verticalColumnWidthCss/JS contentBox 维持 pageStep==realPitch 不变式）必须保留，
@@ -1848,11 +1891,12 @@ body {
   $viewportConstraintCss
   padding: $paddingCss !important;
   padding-top: calc($marginTopCss + var(--chrome-top-inset, 0px)) !important;
+  padding-right: calc($marginRightCss + var(--chrome-right-inset, 0px)) !important;
   padding-bottom: calc($marginBottomCss + var(--chrome-bottom-inset, 0px)) !important;
-  /* TODO-810：连续模式与分页同理：竖排纵向滚动轴与顶部透明 padding 安全带同轴，需在 inset 带硬裁
-     防上一屏文字滚入 notch。clip-path 以 body 边框盒（border-box）为基准只裁顶/底 padding 透明带，
-     正文不受影响；不动高度/scrollTop 几何。 */
-  clip-path: inset(var(--chrome-top-inset, 0px) 0 var(--chrome-bottom-inset, 0px) 0) !important;
+  padding-left: calc($marginLeftCss + var(--chrome-left-inset, 0px)) !important;
+  /* TODO-810 + B3 + B6：连续模式在硬件安全区 / chrome inset 带硬裁防滚入 notch 与左右刘海；
+     竖排开悬挂标点时下边在 marginBottom 不足列间距时释放安全行尾余量。 */
+  clip-path: inset(var(--chrome-top-inset, 0px) var(--chrome-right-inset, 0px) $continuousClipBottomCss var(--chrome-left-inset, 0px)) !important;
   $gridCss
   $textOrientCss
   $textIndentCss
@@ -1951,6 +1995,9 @@ rtc {
 rtc > rt {
   display: inline !important;
   font-size: 1em;
+}
+rt, rtc {
+  line-height: 1 !important;
 }''';
 
   static _ThemeColors _themeColors(

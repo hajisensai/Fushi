@@ -1205,13 +1205,21 @@ class DictionaryPopupWebViewState
     });
   }
 
-  /// 文档竖向滚动条占掉的宽度（视口 px）：`innerWidth` 含滚动条、根元素 `clientWidth`
-  /// 不含，两者都按视口 px 报（WebKit / Blink 的 CSS zoom 都不折算这两个值，探针实测）。
-  /// overlay 滚动条为 0；BUG-1812 的 `innerWidth == 0` 态两边取不到值也按 0。
+  /// 文档竖向滚动条占掉的宽度（视口 px）：`innerWidth` 含滚动条，而根元素的
+  /// `clientWidth` 在 Chromium 128+ / Safari 26.4+ 标准化 CSS `zoom` 下返回未乘 z 的
+  /// layout px，直接 `innerWidth - clientWidth` 会把缩掉的宽度误算成巨型滚动条、把弹窗
+  /// 压碎。改取根元素渲染框宽（`getBoundingClientRect().width`；旧 WebKit 经
+  /// `fushiSelection.clientRectOf` 还原），与 `innerWidth` 恒同为视觉 px；取不到时才
+  /// 回落 `clientWidth`。overlay 滚动条为 0；BUG-1812 的 `innerWidth == 0` 态也按 0。
   static const String kPopupScrollbarGutterJsExpr =
       '(function(){var iw=window.innerWidth||0,'
-      'cw=document.documentElement.clientWidth||0;'
-      'return (iw>0&&cw>0)?Math.max(0,iw-cw):0;})()';
+      'de=document.documentElement;'
+      'if(!(iw>0)||!de)return 0;'
+      'var sel=window.fushiSelection,'
+      'r=(sel&&typeof sel.clientRectOf===\'function\')?sel.clientRectOf(de):'
+      '(typeof de.getBoundingClientRect===\'function\'?de.getBoundingClientRect():null);'
+      'var vw=(r&&r.width>0)?r.width:(de.clientWidth||0);'
+      'return vw>0?Math.max(0,iw-vw):0;})()';
 
   /// BUG-1812：iOS WKWebView 的 popup 文档可出现 `window.innerWidth == 0`，
   /// 即使 Flutter platform view 已有真实非零布局。把 Flutter 约束发布给弹窗 JS，

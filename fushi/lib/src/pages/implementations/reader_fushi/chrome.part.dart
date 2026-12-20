@@ -1232,18 +1232,26 @@ extension _ReaderChrome on _ReaderFushiPageState {
     // + 系统 inset），取代散落的 `_showChrome ? height+inset : inset` 三元式。
     final double top = _readerTopOffset;
     final double bottom = _readerBottomReserve;
-    // 下发给 WebView 的 chrome 预留是「正文顶部/底部空带」的唯一来源；用户报「悬浮态
+    final double left = _viewport.leftInset;
+    final double right = _viewport.rightInset;
+    // 下发给 WebView 的 chrome 预留是「正文四边空带」的唯一来源；用户报「悬浮态
     // 顶部空带依旧在」时，导出的诊断日志里能直接看到每次下发的分项，不必再猜。
     studyDiag(
       'chrome',
-      'insets top=$top bottom=$bottom '
+      'insets top=$top bottom=$bottom left=$left right=$right '
           'sysTop=${_viewport.topInset} sysBottom=${_viewport.bottomInset} '
           'header=$_desktopHeaderReserve progress=$_topProgressReserve '
+          'missingImages=$_missingImagesNoticeReserve '
           'bar=$_bottomChromeReserve footerBand=$_statusFooterBand '
           'floating=$_bottomBarFloating showChrome=$_showChrome',
     );
     await _controller!.evaluateJavascript(
-      source: ReaderPaginationScripts.setChromeInsetsInvocation(top, bottom),
+      source: ReaderPaginationScripts.setChromeInsetsInvocation(
+        top,
+        bottom,
+        left,
+        right,
+      ),
     );
     if (!mounted || _controller == null) return;
     // Keep the cursor's "is on the current page" viewport in sync with the chrome
@@ -1758,16 +1766,23 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 底部 chrome 的内容高（不含系统底 inset / 状态行带），挤压态据此预留。
   ///
   /// 贴边样式：有声书播放条或底栏槽位有按钮时一条 [_readerChromeHeight]。悬浮
-  /// 样式：迷你播放条（64）与底部悬浮工具栏（64）按需叠放，中间 8，再加离状态行
-  /// 的外边距 [kReaderFloatingBarMargin]。
+  /// 样式：迷你播放条（按实渲高与 textScaler 缩放）与底部悬浮工具栏（64）按需叠放，
+  /// 中间 8，再加离状态行与正文两侧的外边距 `2 * kReaderFloatingBarMargin`。
   double get _bottomChromeExtent {
     final bool audio = _audiobook.controller != null;
     final bool dock = _bottomSlotsHaveButtons;
     if (!audio && !dock) return 0;
     if (!_floatingToolbars) return _readerChromeHeight;
-    double extent = kReaderFloatingBarMargin;
+    final _ReaderFloatingChromeStyle style = _ReaderFloatingChromeStyle.of(
+      context,
+    );
+    double extent = 2 * kReaderFloatingBarMargin;
     if (audio) {
-      extent += _ReaderFloatingChromeStyle.of(context).miniPlayerExtent;
+      extent += audiobookMiniPlayerScaledExtent(
+        baseExtent: style.miniPlayerExtent,
+        textScaler: _chromeTextScaler,
+        expressive: style.miniPlayerExpressive,
+      );
     }
     if (dock) extent += kFushiFloatingToolbarExtent;
     if (audio && dock) extent += kFushiFloatingToolbarFabGap;
@@ -3370,31 +3385,36 @@ extension _ReaderChrome on _ReaderFushiPageState {
       // 焦点排除在 ReaderDesktopHeader 内部（纯指针面，TODO-700 不变式）；底栏的
       // ExcludeFocus 外壳仍唯一在 _wrapBottomChromeBar（守卫 reader_focus_chrome_excluded）。
       child: RepaintBoundary(
-        child: ReaderDesktopHeader(
-          key: const ValueKey<String>('fushi_desktop_header'),
-          title: layout.showsTitle ? (_session.book?.title ?? '') : '',
-          // 章名跟着书名这颗槽位开关一起开合（同一个标题槽），歌词模式下没有「当前
-          // 章」可言（文档换成了歌词）——那时只留书名。
-          chapter: layout.showsTitle && !_lyrics.mode
-              ? _currentChapterLabel()
-              : '',
-          textColor: fg,
-          backgroundColor: _chromeSurfaceColor(),
-          // 左 / 右两组按钮来自布局的 topLeft / topRight 槽（用户可在设置里拖动）；
-          // pinned = 窄窗紧凑形态仍保留的按钮，其余收进 ⋮ 溢出菜单。
-          leading: <ReaderHeaderAction>[
-            ..._readerControlActionsIn(ReaderControlSlot.topLeft),
-            if (_modeTogglePromoted)
-              _readerControlAction(ReaderControlItem.modeToggle),
-          ],
-          // 跳转记录的 ↶ / ↷ 排在右侧动作区最前（钉住，窄窗不收进 ⋮）。
-          trailing: <ReaderHeaderAction>[
-            ..._jumpHistoryHeaderActions(),
-            ..._readerControlActionsIn(ReaderControlSlot.topRight),
-          ],
-          // 布局的「更多」槽（2026-10 精简：中频按钮）恒在 ⋮ 菜单；「跳转记录」是
-          // 布局里的一颗按钮（[ReaderControlItem.jumpHistory]），不再另外追加。
-          overflowActions: _desktopHeaderOverflowActions(),
+        child: ReaderChromeScaler(
+          scale: _readerChromeScale,
+          baseHeight: _desktopHeaderBaseHeight,
+          child: ReaderDesktopHeader(
+            key: const ValueKey<String>('fushi_desktop_header'),
+            height: _desktopHeaderBaseHeight,
+            title: layout.showsTitle ? (_session.book?.title ?? '') : '',
+            // 章名跟着书名这颗槽位开关一起开合（同一个标题槽），歌词模式下没有「当前
+            // 章」可言（文档换成了歌词）——那时只留书名。
+            chapter: layout.showsTitle && !_lyrics.mode
+                ? _currentChapterLabel()
+                : '',
+            textColor: fg,
+            backgroundColor: _chromeSurfaceColor(),
+            // 左 / 右两组按钮来自布局的 topLeft / topRight 槽（用户可在设置里拖动）；
+            // pinned = 窄窗紧凑形态仍保留的按钮，其余收进 ⋮ 溢出菜单。
+            leading: <ReaderHeaderAction>[
+              ..._readerControlActionsIn(ReaderControlSlot.topLeft),
+              if (_modeTogglePromoted)
+                _readerControlAction(ReaderControlItem.modeToggle),
+            ],
+            // 跳转记录的 ↶ / ↷ 排在右侧动作区最前（钉住，窄窗不收进 ⋮）。
+            trailing: <ReaderHeaderAction>[
+              ..._jumpHistoryHeaderActions(),
+              ..._readerControlActionsIn(ReaderControlSlot.topRight),
+            ],
+            // 布局的「更多」槽（2026-10 精简：中频按钮）恒在 ⋮ 菜单；「跳转记录」是
+            // 布局里的一颗按钮（[ReaderControlItem.jumpHistory]），不再另外追加。
+            overflowActions: _desktopHeaderOverflowActions(),
+          ),
         ),
       ),
     );
@@ -3422,43 +3442,52 @@ extension _ReaderChrome on _ReaderFushiPageState {
       if (_modeTogglePromoted)
         _toolbarItem(_readerControlAction(ReaderControlItem.modeToggle)),
     ];
+    final double floatingMargin = ReaderChromeScaler.scaledHeight(
+      kReaderFloatingBarMargin,
+      _readerChromeScale,
+    );
     return Positioned(
       key: const ValueKey<String>('fushi_floating_header'),
-      top: _topChromeInset + kReaderFloatingBarMargin,
+      top: _topChromeInset + floatingMargin,
       left: viewPadding.left + kReaderFloatingBarMargin,
       right: viewPadding.right + kReaderFloatingBarMargin,
       child: RepaintBoundary(
         child: FushiChromeReveal(
           visible: _bottomBarShouldPaint,
           from: AxisDirection.up,
-          child: FushiFloatingTopBar(
-            excludeFocus: true,
-            // 标题压在正文上：Apple 也垫底（反馈 -JpWlEuH5N）。
-            titleBacking: true,
-            leading: leading,
-            title: layout.showsTitle ? (_session.book?.title ?? '') : '',
-            // 章名跟着书名这颗槽位开关一起开合；歌词模式下没有「当前章」可言。
-            subtitle: layout.showsTitle && !_lyrics.mode
-                ? _currentChapterLabel()
-                : '',
-            titleTooltip: t.section_navigation,
-            onTitleTap: () =>
-                unawaited(_showAppearanceSheet(initialSubPage: 'location')),
-            // 跳转记录的 ↶ / ↷ 单独成组排在最前（优先级最高，最后才收进 ⋯）。
-            actions: <List<FushiToolbarItem>>[
-              if (_jumpHistoryToolbarItems()
-                  case final List<FushiToolbarItem> jump when jump.isNotEmpty)
-                jump,
-              ..._groupedToolbarItems(
-                _renderableControlsIn(ReaderControlSlot.topRight),
-              ),
-            ],
-            overflow: <FushiToolbarItem>[
-              for (final ReaderHeaderAction a in _overflowControlActions())
-                _toolbarItem(a),
-            ],
-            menu: <FushiToolbarItem>[?_workComboMenuItem()],
-            colors: _floatingToolbarColors(),
+          child: ReaderChromeScaler(
+            scale: _readerChromeScale,
+            baseHeight:
+                kReaderFloatingHeaderExtent - 2 * kReaderFloatingBarMargin,
+            child: FushiFloatingTopBar(
+              excludeFocus: true,
+              // 标题压在正文上：Apple 也垫底（反馈 -JpWlEuH5N）。
+              titleBacking: true,
+              leading: leading,
+              title: layout.showsTitle ? (_session.book?.title ?? '') : '',
+              // 章名跟着书名这颗槽位开关一起开合；歌词模式下没有「当前章」可言。
+              subtitle: layout.showsTitle && !_lyrics.mode
+                  ? _currentChapterLabel()
+                  : '',
+              titleTooltip: t.section_navigation,
+              onTitleTap: () =>
+                  unawaited(_showAppearanceSheet(initialSubPage: 'location')),
+              // 跳转记录的 ↶ / ↷ 单独成组排在最前（优先级最高，最后才收进 ⋯）。
+              actions: <List<FushiToolbarItem>>[
+                if (_jumpHistoryToolbarItems()
+                    case final List<FushiToolbarItem> jump when jump.isNotEmpty)
+                  jump,
+                ..._groupedToolbarItems(
+                  _renderableControlsIn(ReaderControlSlot.topRight),
+                ),
+              ],
+              overflow: <FushiToolbarItem>[
+                for (final ReaderHeaderAction a in _overflowControlActions())
+                  _toolbarItem(a),
+              ],
+              menu: <FushiToolbarItem>[?_workComboMenuItem()],
+              colors: _floatingToolbarColors(),
+            ),
           ),
         ),
       ),
@@ -3810,8 +3839,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
     return Positioned(
       left: padding.left,
       right: padding.right,
-      top: _readerTopOffset - _statusHeaderReserve,
-      height: kReaderStatusHeaderHeight,
+      top:
+          _readerTopOffset - _missingImagesNoticeReserve - _statusHeaderReserve,
+      height: _statusHeaderHeight,
       child: RepaintBoundary(
         child: GestureDetector(
           key: const ValueKey<String>('fushi_status_header'),
@@ -5171,6 +5201,7 @@ enum _ReaderNavLanding {
 class _ReaderFloatingChromeStyle implements FushiSkinStyle {
   const _ReaderFloatingChromeStyle({
     required this.miniPlayerExtent,
+    required this.miniPlayerExpressive,
     required this.paperTintAlpha,
     required this.paletteContainer,
   });
@@ -5179,20 +5210,25 @@ class _ReaderFloatingChromeStyle implements FushiSkinStyle {
       fushiStyleBySkin<_ReaderFloatingChromeStyle>(
         context,
         material: () => _ReaderFloatingChromeStyle(
-          miniPlayerExtent: 72,
+          miniPlayerExtent: kAudiobookMiniPlayerExpressiveMinHeight,
+          miniPlayerExpressive: true,
           paperTintAlpha: 0.08,
           paletteContainer: (FushiReaderPalette palette) =>
               palette.chromeContainer,
         ),
         apple: () => _ReaderFloatingChromeStyle(
           miniPlayerExtent: kFushiFloatingToolbarExtent,
+          miniPlayerExpressive: false,
           paperTintAlpha: 0.05,
           paletteContainer: (FushiReaderPalette _) => null,
         ),
       );
 
-  /// 迷你播放条高度：M3E 72（胶囊 + 底边波浪进度），Apple 64。
+  /// 迷你播放条基础高度：M3E 74（8 + 52px FAB + 14px 波浪进度带），Apple 64。
   final double miniPlayerExtent;
+
+  /// M3E 迷你播放条为双行信息 + 底部波浪带，Apple / 紧凑版为单行信息。
+  final bool miniPlayerExpressive;
 
   /// 胶囊底色 = 纸色上叠这一层正文色（M3E 8% / Apple 5%）。
   final double paperTintAlpha;

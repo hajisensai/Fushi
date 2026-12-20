@@ -48,14 +48,23 @@ class AppleLyricsPlayerDesign extends LyricsPlayerDesign {
 
   @override
   Rect lyricsRect(BuildContext context, Size size, EdgeInsets padding) {
+    final TextScaler scaler = MediaQuery.textScalerOf(context);
+    final TextDirection direction = Directionality.of(context);
     if (lyricsPlayerIsWide(size)) {
       return LyricsShellAppleWideLayout(
         size,
         padding,
         mirror: mirrorProgress,
+        textScaler: scaler,
+        textDirection: direction,
       ).lyricsRect;
     }
-    return LyricsShellAppleNarrowLayout(size, padding).lyricsRect;
+    return LyricsShellAppleNarrowLayout(
+      size,
+      padding,
+      textScaler: scaler,
+      textDirection: direction,
+    ).lyricsRect;
   }
 
   @override
@@ -77,6 +86,8 @@ class AppleLyricsPlayerDesign extends LyricsPlayerDesign {
   }) {
     // 歌词页恒是深底（模糊封面 + 压暗渐变），即使 app 是浅色也要用深色档的
     // 白字 / 深色玻璃 / 悬停底，否则浅色档的黑字与玻璃压在黑底上直接看不见。
+    final TextScaler scaler = MediaQuery.textScalerOf(context);
+    final TextDirection direction = Directionality.of(context);
     return FushiAppleDarkTier(
       child: lyricsPlayerIsWide(size)
           ? _WideChrome(
@@ -86,13 +97,20 @@ class AppleLyricsPlayerDesign extends LyricsPlayerDesign {
                 size,
                 padding,
                 mirror: mirrorProgress,
+                textScaler: scaler,
+                textDirection: direction,
               ),
               padding: padding,
             )
           : _NarrowChrome(
               data: data,
               callbacks: callbacks,
-              layout: LyricsShellAppleNarrowLayout(size, padding),
+              layout: LyricsShellAppleNarrowLayout(
+                size,
+                padding,
+                textScaler: scaler,
+                textDirection: direction,
+              ),
               padding: padding,
             ),
     );
@@ -253,7 +271,7 @@ class _PlayerPanel extends StatelessWidget {
         ),
         gap,
         SizedBox(
-          height: kLyricsShellAppleScrubberHeight,
+          height: layout.scrubberHeight,
           child: _LyricsScrubber(
             clock: data.clock,
             onSeek: callbacks.onSeek,
@@ -626,8 +644,7 @@ class _NarrowChrome extends StatelessWidget {
     );
     // 标题下方的插图卡框：与宽屏封面位同一套弹出逻辑，贴标题行左缘往下展开，
     // 底边不压到播放卡（各留 12），高不超过 320。
-    final double popupTop =
-        layout.headerTop + kLyricsShellAppleNarrowHeaderHeight + 12;
+    final double popupTop = layout.headerTop + layout.headerHeight + 12;
     final double popupHeight = math.max(
       0,
       math.min(320, bar.top - 12 - popupTop),
@@ -658,7 +675,7 @@ class _NarrowChrome extends StatelessWidget {
           left: padding.left + 18,
           right: padding.right + 10,
           top: layout.headerTop,
-          height: kLyricsShellAppleNarrowHeaderHeight,
+          height: layout.headerHeight,
           child: _NarrowHeaderRow(data: data, callbacks: callbacks),
         ),
         Positioned.fromRect(
@@ -669,7 +686,7 @@ class _NarrowChrome extends StatelessWidget {
               child: Column(
                 children: <Widget>[
                   SizedBox(
-                    height: kLyricsShellAppleScrubberHeight,
+                    height: layout.scrubberHeight,
                     child: _LyricsScrubber(
                       clock: data.clock,
                       onSeek: callbacks.onSeek,

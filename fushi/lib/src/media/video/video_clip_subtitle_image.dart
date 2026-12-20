@@ -11,6 +11,7 @@
 /// 于是「字幕占画面的比例」在屏幕和导出件里完全一致——这正是「所见即所得」的定义。
 library;
 
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
@@ -188,10 +189,16 @@ Future<Uint8List?> renderClipSubtitlePng({
     final ui.PictureRecorder recorder = ui.PictureRecorder();
     final Canvas canvas = Canvas(recorder);
     // 锚定：底锚时整块文本的下沿离画面底 bottomPadding；顶锚（副字幕层）时上沿离
-    // 画面顶同样的距离。多行时 painter.height 已含全部行高，直接加减就对，不必逐行算。
+    // 画面顶同样的距离。多行时 painter.height 已含全部行高；底锚夹到 topMargin 以上，
+    // 避免多行字幕在 dy < 0 处裁掉顶行。
+    final double maxDy = math.max(0.0, frame.height - painter.height);
+    final double topMargin = math.min(frame.height * 0.05, maxDy);
     final double dy = anchorTop
-        ? layout.bottomPadding
-        : frame.height - layout.bottomPadding - painter.height;
+        ? layout.bottomPadding.clamp(0.0, maxDy).toDouble()
+        : math.max(
+            topMargin,
+            frame.height - layout.bottomPadding - painter.height,
+          );
     final double dx = (frame.width - painter.width) / 2;
     strokePainter?.paint(canvas, Offset(dx, dy));
     painter.paint(canvas, Offset(dx, dy));

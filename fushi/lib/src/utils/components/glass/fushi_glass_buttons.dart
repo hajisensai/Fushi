@@ -498,6 +498,7 @@ Widget _glassButton(
         horizontal: plain
             ? metrics.plainHorizontalPadding
             : metrics.horizontalPadding,
+        vertical: compact ? 1.5 * macScale : 3,
       );
   final Size? minimumSize = style?.minimumSize?.resolve(resolveStates);
   final Size? fixedSize = style?.fixedSize?.resolve(resolveStates);
@@ -526,7 +527,8 @@ Widget _glassButton(
     data: IconThemeData(color: fg, size: metrics.iconSize),
     child: DefaultTextStyle.merge(
       style: textStyle,
-      maxLines: 1,
+      maxLines: headerAction ? 1 : 2,
+      textAlign: TextAlign.center,
       overflow: TextOverflow.ellipsis,
       child: Padding(padding: padding, child: content),
     ),
@@ -702,14 +704,20 @@ Widget fushiAppleBorderedButton(
     context,
     prominent: prominent,
   ).copyWith(fontSize: metrics.fontSize, color: fg);
+  final bool compact = fushiAppleCompact(context);
+  final double macScale = fushiAppleMacScale(context);
   final Widget content = IconTheme.merge(
     data: IconThemeData(color: fg, size: metrics.iconSize),
     child: DefaultTextStyle.merge(
       style: textStyle,
-      maxLines: 1,
+      maxLines: 2,
+      textAlign: TextAlign.center,
       overflow: TextOverflow.ellipsis,
       child: Padding(
-        padding: EdgeInsets.symmetric(horizontal: metrics.horizontalPadding),
+        padding: EdgeInsets.symmetric(
+          horizontal: metrics.horizontalPadding,
+          vertical: compact ? 1.5 * macScale : 3,
+        ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[

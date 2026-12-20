@@ -1709,11 +1709,13 @@ class _DictionaryServerSourceCardView extends StatelessWidget {
     final Widget lookupSwitch = Row(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        Text(
-          t.dictionary_source_use_for_lookups,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: textTheme.bodyMedium,
+        Flexible(
+          child: Text(
+            t.dictionary_source_use_for_lookups,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: textTheme.bodyMedium,
+          ),
         ),
         SizedBox(width: gap),
         Semantics(
@@ -1759,7 +1761,12 @@ class _DictionaryServerSourceCardView extends StatelessWidget {
                       SizedBox(width: gap),
                       Expanded(child: metaLine),
                       SizedBox(width: gap),
-                      lookupSwitch,
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: constraints.maxWidth * 0.45,
+                        ),
+                        child: lookupSwitch,
+                      ),
                       ...refreshButton,
                     ],
                   );
@@ -1776,12 +1783,12 @@ class _DictionaryServerSourceCardView extends StatelessWidget {
                         ...refreshButton,
                       ],
                     ),
-                    Row(
-                      children: <Widget>[
-                        Expanded(child: metaLine),
-                        SizedBox(width: gap),
-                        lookupSwitch,
-                      ],
+                    Wrap(
+                      spacing: gap,
+                      runSpacing: gap / 2,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      alignment: WrapAlignment.spaceBetween,
+                      children: <Widget>[metaLine, lookupSwitch],
                     ),
                   ],
                 );

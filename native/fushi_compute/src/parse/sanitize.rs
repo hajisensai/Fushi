@@ -538,21 +538,101 @@ pub fn sanitize_chapter(
 // CSS
 // ---------------------------------------------------------------------------
 
-/// 位置 [p] 是否是多行 `^`：串首，或前一字符是 `\n` `\r` U+2028 U+2029。
-fn is_line_start(s: &[u8], p: usize) -> bool {
-    p == 0
-        || matches!(s[p - 1], b'\n' | b'\r')
-        || (p >= 3 && s[p - 3] == 0xE2 && s[p - 2] == 0x80 && matches!(s[p - 1], 0xA8 | 0xA9))
+/// 扫描器在声明起始位置（文件首 / 换行 / `{` / `;` / 注释后，且不在括号内）尝试匹配
+/// 需要改写或剥离的 CSS 属性声明：
+///  - `-epub-*` 前缀属性（含压缩单行样式表里的 `{` / `;` 之后、以及 `}` 前省略分号的末条声明）
+///  - 冲突的 `writing-mode` / `-webkit-writing-mode`（由阅读器统一接管排版方向）
+enum CssDeclKind<'a> {
+    StripWritingMode,
+    Epub(&'a [u8]),
 }
 
-/// 从 [from] 起下一个行终止符之后的位置（即下一个 `^` 候选）。
-fn next_line_start(s: &[u8], from: usize) -> Option<usize> {
-    let mut k = from;
-    while k < s.len() {
+struct MatchedCssDecl<'a> {
+    indent_end: usize,
+    kind: CssDeclKind<'a>,
+    value: (usize, usize),
+    end: usize,
+}
+
+fn match_sanitized_css_decl(s: &[u8], p: usize) -> Option<MatchedCssDecl<'_>> {
+    let len = s.len();
+    let mut j = p;
+    while j < len && matches!(s[j], b' ' | b'\t') {
+        j += 1;
+    }
+    let indent_end = j;
+    if j >= len {
+        return None;
+    }
+    let name_start = j;
+    let mut k = j;
+    while k < len && !matches!(s[k], b':' | b';' | b'{' | b'}' | b'\r' | b'\n') {
+        k += 1;
+    }
+    if k == name_start || s.get(k) != Some(&b':') {
+        return None;
+    }
+    let raw_name = dart_trim(&s[name_start..k]);
+    let kind = if raw_name.len() > 6 && raw_name[..6].eq_ignore_ascii_case(b"-epub-") {
+        let epub_prop = dart_trim(&raw_name[6..]);
+        if epub_prop.is_empty() {
+            return None;
+        }
+        CssDeclKind::Epub(epub_prop)
+    } else if raw_name.eq_ignore_ascii_case(b"writing-mode")
+        || raw_name.eq_ignore_ascii_case(b"-webkit-writing-mode")
+    {
+        CssDeclKind::StripWritingMode
+    } else {
+        return None;
+    };
+
+    k += 1;
+    while k < len && matches!(s[k], b' ' | b'\t') {
+        k += 1;
+    }
+    let v_start = k;
+    while k < len {
         match s[k] {
-            b'\n' | b'\r' => return Some(k + 1),
-            0xE2 if s.get(k + 1) == Some(&0x80) && matches!(s.get(k + 2), Some(0xA8 | 0xA9)) => {
-                return Some(k + 3);
+            b';' => {
+                return Some(MatchedCssDecl {
+                    indent_end,
+                    kind,
+                    value: (v_start, k),
+                    end: k + 1,
+                });
+            }
+            b'}' => {
+                // 压缩样式表常省略块尾最后一条声明的分号（如 `.tcy{-epub-text-combine:horizontal}`）：
+                // 保留 `}` 不消耗，只改写到 `}` 之前。
+                return Some(MatchedCssDecl {
+                    indent_end,
+                    kind,
+                    value: (v_start, k),
+                    end: k,
+                });
+            }
+            b'{' | b'\r' | b'\n' => return None,
+            b'"' | b'\'' => {
+                let q = s[k];
+                k += 1;
+                while k < len {
+                    if s[k] == b'\\' {
+                        k = (k + 2).min(len);
+                    } else if s[k] == q {
+                        k += 1;
+                        break;
+                    } else {
+                        k += 1;
+                    }
+                }
+            }
+            b'/' if s.get(k + 1) == Some(&b'*') => {
+                k += 2;
+                while k + 1 < len && !(s[k] == b'*' && s[k + 1] == b'/') {
+                    k += 1;
+                }
+                k = (k + 2).min(len);
             }
             _ => k += 1,
         }
@@ -560,63 +640,26 @@ fn next_line_start(s: &[u8], from: usize) -> Option<usize> {
     None
 }
 
-/// 旧正则 `^([ \t]*)-epub-([^:;{}\r\n]+)[ \t]*:[ \t]*([^;{}\r\n]*)[ \t]*;`（multiLine）在行首
-/// [p] 的匹配：返回 (缩进末尾, 属性名区间, 属性值区间, 匹配末尾)。
-///
-/// 回溯分析：属性名类排除 `:`，贪婪吃到第一个 `:;{}\r\n`；那里必须是 `:`（其后的 `[ \t]*`
-/// 已被名字吃光，取空）。缩短名字只会让下一字符变成名字里的非 `:` 字符，或只吐回尾部空格/制表
-/// 后再撞上同一个停止符，结果不变，所以捕获就是贪婪的最大段（含尾部空白，后面再 trim）。值同理：
-/// `:` 后 `[ \t]*` 贪婪吃掉前导空格/制表，值吃到第一个 `;{}\r\n`，那里必须是 `;`。
-#[allow(clippy::type_complexity)]
-fn match_epub_property(
-    s: &[u8],
-    p: usize,
-) -> Option<(usize, (usize, usize), (usize, usize), usize)> {
-    let len = s.len();
-    let mut j = p;
-    while j < len && matches!(s[j], b' ' | b'\t') {
-        j += 1;
-    }
-    let indent_end = j;
-    if !s[j..].starts_with(b"-epub-") {
-        return None;
-    }
-    j += 6;
-    let mut k = j;
-    while k < len && !matches!(s[k], b':' | b';' | b'{' | b'}' | b'\r' | b'\n') {
-        k += 1;
-    }
-    if k == j || s.get(k) != Some(&b':') {
-        return None;
-    }
-    let prop = (j, k);
-    k += 1;
-    while k < len && matches!(s[k], b' ' | b'\t') {
-        k += 1;
-    }
-    let v = k;
-    while k < len && !matches!(s[k], b';' | b'{' | b'}' | b'\r' | b'\n') {
-        k += 1;
-    }
-    if s.get(k) != Some(&b';') {
-        return None;
-    }
-    Some((indent_end, prop, (v, k), k + 1))
-}
-
-/// 旧 `sanitizeCss`：`-epub-*` 前缀属性换成标准 / `-webkit-` 写法（`writing-mode` 删掉，由阅读器
-/// 统一控制）。
+/// 书内 CSS 净化（B7）：
+///  - 识别任意声明起点（文件首 / 换行 / `{` / `;` / `*/` 之后，且跳过字符串与注释、
+///    不碰 `@supports (writing-mode: ...)` 括号内条件），修复压缩单行 EPUB 样式表漏洗问题；
+///  - `-epub-*` 前缀属性改写为标准 / `-webkit-` 写法；
+///  - 剥离 `-epub-writing-mode`、`writing-mode`、`-webkit-writing-mode`，避免容器级
+///    冲突书写方向把正文横竖混排截断。
 pub fn sanitize_css_text(s: &[u8]) -> Cow<'_, [u8]> {
+    let len = s.len();
     let mut out: Option<Vec<u8>> = None;
     let mut copied = 0;
     let mut p = 0;
-    while p < s.len() {
-        if is_line_start(s, p) {
-            if let Some((indent_end, (ps, pe), (vs, ve), end)) = match_epub_property(s, p) {
-                let indent = &s[p..indent_end];
-                let property = dart_trim(&s[ps..pe]);
-                let value = dart_trim(&s[vs..ve]);
-                let buf = out.get_or_insert_with(|| Vec::with_capacity(s.len() + 256));
+    let mut at_decl_start = true;
+    let mut paren_depth: usize = 0;
+
+    while p < len {
+        if at_decl_start && paren_depth == 0 {
+            if let Some(m) = match_sanitized_css_decl(s, p) {
+                let indent = &s[p..m.indent_end];
+                let value = dart_trim(&s[m.value.0..m.value.1]);
+                let buf = out.get_or_insert_with(|| Vec::with_capacity(len + 256));
                 buf.extend_from_slice(&s[copied..p]);
                 let decl = |buf: &mut Vec<u8>, prefix: &[u8], name: &[u8], value: &[u8]| {
                     buf.extend_from_slice(indent);
@@ -626,32 +669,94 @@ pub fn sanitize_css_text(s: &[u8]) -> Cow<'_, [u8]> {
                     buf.extend_from_slice(value);
                     buf.push(b';');
                 };
-                match property {
-                    b"writing-mode" => {}
-                    b"line-break"
-                    | b"word-break"
-                    | b"hyphens"
-                    | b"text-emphasis-style"
-                    | b"text-emphasis-color" => {
-                        decl(buf, b"-webkit-", property, value);
-                        buf.push(b'\n');
-                        decl(buf, b"", property, value);
+                match m.kind {
+                    CssDeclKind::StripWritingMode => {}
+                    CssDeclKind::Epub(property) => {
+                        let lower = property.to_ascii_lowercase();
+                        match lower.as_slice() {
+                            b"writing-mode" => {}
+                            b"line-break"
+                            | b"word-break"
+                            | b"hyphens"
+                            | b"text-emphasis-style"
+                            | b"text-emphasis-color" => {
+                                decl(buf, b"-webkit-", property, value);
+                                buf.push(b'\n');
+                                decl(buf, b"", property, value);
+                            }
+                            b"text-combine" => {
+                                decl(buf, b"", b"-webkit-text-combine", value);
+                                buf.push(b'\n');
+                                decl(buf, b"", b"text-combine-upright", b"all");
+                            }
+                            _ => decl(buf, b"", property, value),
+                        }
                     }
-                    b"text-combine" => {
-                        decl(buf, b"", b"-webkit-text-combine", value);
-                        buf.push(b'\n');
-                        decl(buf, b"", b"text-combine-upright", b"all");
-                    }
-                    _ => decl(buf, b"", property, value),
                 }
-                copied = end;
-                p = end;
+                let terminated_by_semicolon = m.end > 0 && s[m.end - 1] == b';';
+                copied = m.end;
+                p = m.end;
+                at_decl_start = terminated_by_semicolon;
                 continue;
             }
         }
-        match next_line_start(s, p) {
-            Some(next) => p = next,
-            None => break,
+
+        match s[p] {
+            b'"' | b'\'' => {
+                let q = s[p];
+                p += 1;
+                while p < len {
+                    if s[p] == b'\\' {
+                        p = (p + 2).min(len);
+                    } else if s[p] == q {
+                        p += 1;
+                        break;
+                    } else {
+                        p += 1;
+                    }
+                }
+                at_decl_start = false;
+            }
+            b'/' if s.get(p + 1) == Some(&b'*') => {
+                p += 2;
+                while p + 1 < len && !(s[p] == b'*' && s[p + 1] == b'/') {
+                    p += 1;
+                }
+                p = (p + 2).min(len);
+                // 注释结束后保持原先的 at_decl_start（如 `{/*c*/-epub-...}` / `/*c*/-epub-...`）。
+            }
+            b'(' => {
+                paren_depth += 1;
+                at_decl_start = false;
+                p += 1;
+            }
+            b')' => {
+                paren_depth = paren_depth.saturating_sub(1);
+                at_decl_start = false;
+                p += 1;
+            }
+            b'{' | b';' | b'\n' | b'\r' => {
+                at_decl_start = true;
+                p += 1;
+            }
+            0xE2 if s.get(p + 1) == Some(&0x80)
+                && matches!(s.get(p + 2), Some(0xA8 | 0xA9)) =>
+            {
+                at_decl_start = true;
+                p += 3;
+            }
+            b' ' | b'\t' if at_decl_start => {
+                // 上方 match_sanitized_css_decl 已越过这串空白仍未命中：直接跳到空白尾；
+                // 若紧接 `/*` 注释则保持 at_decl_start，避免 O(n^2) 重复试探。
+                while p < len && matches!(s[p], b' ' | b'\t') {
+                    p += 1;
+                }
+                at_decl_start = s[p..].starts_with(b"/*");
+            }
+            _ => {
+                at_decl_start = false;
+                p += 1;
+            }
         }
     }
     finish(s, out, copied)
@@ -853,13 +958,40 @@ mod tests {
             css("-epub-text-combine: horizontal;"),
             "-webkit-text-combine: horizontal;\ntext-combine-upright: all;"
         );
-        assert_eq!(css("-epub-a:b;-epub-c:d;"), "a: b;-epub-c:d;");
+        // B7：压缩单行样式表中分号之后的 `-epub-*` 同样必须被改写（旧按行首扫描会漏掉）。
+        assert_eq!(css("-epub-a:b;-epub-c:d;"), "a: b;c: d;");
         assert_eq!(css("x\u{2028}-epub-a:b;"), "x\u{2028}a: b;");
         // Dart trim 认 U+0085，JS `\s` 不认。
         assert_eq!(
             css("-epub-\u{85}hyphens\u{85}:x;"),
             "-webkit-hyphens: x;\nhyphens: x;"
         );
+    }
+
+    #[test]
+    fn css_rewrites_minified_and_writing_mode() {
+        // 压缩单行样式表：`{` 后、`;` 后、`/*...*/` 后、以及 `}` 前无分号的末条声明全部生效。
+        assert_eq!(
+            css(".tcy{-epub-text-combine:horizontal}.em{color:red;-epub-text-emphasis-style:dot;-epub-text-emphasis-color:blue}"),
+            ".tcy{-webkit-text-combine: horizontal;\ntext-combine-upright: all;}.em{color:red;-webkit-text-emphasis-style: dot;\ntext-emphasis-style: dot;-webkit-text-emphasis-color: blue;\ntext-emphasis-color: blue;}"
+        );
+        // 剥离 `-epub-writing-mode` / `writing-mode` / `-webkit-writing-mode`（含 !important 与无尾分号）。
+        assert_eq!(
+            css("html{-epub-writing-mode:vertical-rl;writing-mode:horizontal-tb !important;-webkit-writing-mode:vertical-rl;font-size:1em}"),
+            "html{font-size:1em}"
+        );
+        assert_eq!(
+            css("div.box{margin:0;writing-mode:horizontal-tb}"),
+            "div.box{margin:0;}"
+        );
+        // 注释之后、带前导空白的声明同样生效；注释内部与引号字符串内部不被误伤。
+        assert_eq!(
+            css("/* writing-mode: horizontal-tb; */p{/*c*/ -epub-writing-mode:vertical-rl;content:\"writing-mode: vertical-rl; -epub-a:b;\";-epub-line-break:strict}"),
+            "/* writing-mode: horizontal-tb; */p{/*c*/content:\"writing-mode: vertical-rl; -epub-a:b;\";-webkit-line-break: strict;\nline-break: strict;}"
+        );
+        // `@supports (writing-mode: ...)` 括号内特征查询与 `--writing-mode` 自定义属性必须保留。
+        let kept = "@supports (writing-mode: vertical-rl) { :root { --writing-mode: vertical-rl; } }";
+        assert_eq!(css(kept), kept);
     }
 
     #[test]

@@ -795,6 +795,11 @@ extension _VideoLayout on _VideoFushiPageState {
                                       // 主字幕位置滑杆不再把副字幕一起挪走。
                                       secondaryBottomPadding:
                                           style.secondaryBottomPadding,
+                                      surfaceScale:
+                                          videoSubtitleSurfaceFraction(
+                                            MediaQuery.sizeOf(context),
+                                            surfaceBox.biggest,
+                                          ),
                                       // TODO-2838：主/副字幕用户垂直锚定（底/顶）+ 拖拽调整模式。
                                       // 拖拽松手把落点锚定 + 距边距离写回 style 偏好并持久化。
                                       mainAnchor: style.mainAnchor,

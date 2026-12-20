@@ -1,3 +1,11 @@
+import 'dart:math' as math;
+
+import 'package:flutter/rendering.dart'
+    show
+        BoxHitTestResult,
+        ContainerBoxParentData,
+        ContainerRenderObjectMixin,
+        RenderBoxContainerDefaultsMixin;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
@@ -42,18 +50,30 @@ class FushiBottomActionBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final bool apple = isGlassDesign(context);
-    final List<Widget> trailing = <Widget>[];
-    for (int i = 0; i < actions.length; i++) {
-      if (i > 0) trailing.add(const SizedBox(width: 8));
-      trailing.add(actions[i]);
-    }
-    final Widget row = Row(
-      mainAxisAlignment: MainAxisAlignment.end,
-      children: <Widget>[
-        if (leading != null) Expanded(child: leading!) else const Spacer(),
-        ...trailing,
-      ],
+    final Widget trailingWrap = Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 8,
+      runSpacing: 8,
+      children: actions,
     );
+    final Widget? lead = leading;
+    final Widget row;
+    if (lead == null) {
+      row = Align(
+        alignment: AlignmentDirectional.centerEnd,
+        child: trailingWrap,
+      );
+    } else if (actions.isEmpty) {
+      row = lead;
+    } else {
+      row = _ResponsiveActionBarRow(
+        gap: 8,
+        textDirection: Directionality.of(context),
+        leading: lead,
+        trailing: trailingWrap,
+      );
+    }
     final Widget? note = message;
     Widget content = note == null
         ? row
@@ -123,5 +143,152 @@ class FushiBottomActionBar extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+class _ActionBarParentData extends ContainerBoxParentData<RenderBox> {}
+
+/// [FushiBottomActionBar] 的响应式行：放得下时 [leading] 与 [trailing] 同行
+/// （[leading] 吃满剩余宽，与旧 `Row(Expanded(leading), ...actions)` 等价）；
+/// 窄屏 / 长译文 / 大字号下 [trailing] 会把 [leading] 挤扁或溢出时，自动拆成
+/// 两行（上行 [leading] 整宽，下行 [trailing] 右对齐且内部 `Wrap` 换行），不调
+/// `getMaxIntrinsicWidth`（兼容含 `LayoutBuilder` 的子控件）。
+class _ResponsiveActionBarRow extends MultiChildRenderObjectWidget {
+  _ResponsiveActionBarRow({
+    required this.gap,
+    required this.textDirection,
+    required Widget leading,
+    required Widget trailing,
+  }) : super(children: <Widget>[leading, trailing]);
+
+  final double gap;
+  final TextDirection textDirection;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderResponsiveActionBarRow(gap: gap, textDirection: textDirection);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderResponsiveActionBarRow renderObject,
+  ) {
+    renderObject
+      ..gap = gap
+      ..textDirection = textDirection;
+  }
+}
+
+class _RenderResponsiveActionBarRow extends RenderBox
+    with
+        ContainerRenderObjectMixin<RenderBox, _ActionBarParentData>,
+        RenderBoxContainerDefaultsMixin<RenderBox, _ActionBarParentData> {
+  _RenderResponsiveActionBarRow({
+    required double gap,
+    required TextDirection textDirection,
+  }) : _gap = gap,
+       _textDirection = textDirection;
+
+  double _gap;
+  set gap(double value) {
+    if (_gap == value) return;
+    _gap = value;
+    markNeedsLayout();
+  }
+
+  TextDirection _textDirection;
+  set textDirection(TextDirection value) {
+    if (_textDirection == value) return;
+    _textDirection = value;
+    markNeedsLayout();
+  }
+
+  @override
+  void setupParentData(RenderBox child) {
+    if (child.parentData is! _ActionBarParentData) {
+      child.parentData = _ActionBarParentData();
+    }
+  }
+
+  @override
+  void performLayout() {
+    final RenderBox? leading = firstChild;
+    final RenderBox? trailing = leading != null ? childAfter(leading) : null;
+    if (leading == null || trailing == null) {
+      size = constraints.smallest;
+      return;
+    }
+    final _ActionBarParentData leadingData =
+        leading.parentData! as _ActionBarParentData;
+    final _ActionBarParentData trailingData =
+        trailing.parentData! as _ActionBarParentData;
+    final bool rtl = _textDirection == TextDirection.rtl;
+
+    if (!constraints.hasBoundedWidth) {
+      leading.layout(const BoxConstraints(), parentUsesSize: true);
+      trailing.layout(const BoxConstraints(), parentUsesSize: true);
+      final double totalWidth = leading.size.width + _gap + trailing.size.width;
+      final double totalHeight = math.max(
+        leading.size.height,
+        trailing.size.height,
+      );
+      leadingData.offset = Offset(
+        rtl ? totalWidth - leading.size.width : 0,
+        (totalHeight - leading.size.height) / 2,
+      );
+      trailingData.offset = Offset(
+        rtl ? 0 : totalWidth - trailing.size.width,
+        (totalHeight - trailing.size.height) / 2,
+      );
+      size = constraints.constrain(Size(totalWidth, totalHeight));
+      return;
+    }
+
+    final double maxWidth = constraints.maxWidth;
+    trailing.layout(BoxConstraints(maxWidth: maxWidth), parentUsesSize: true);
+
+    final double minLeadingRoom = math.min(maxWidth * 0.35, 140.0);
+    final double remaining = maxWidth - trailing.size.width - _gap;
+    if (remaining >= minLeadingRoom) {
+      leading.layout(
+        BoxConstraints(minWidth: remaining, maxWidth: remaining),
+        parentUsesSize: true,
+      );
+      final double rowHeight = math.max(
+        leading.size.height,
+        trailing.size.height,
+      );
+      leadingData.offset = Offset(
+        rtl ? maxWidth - leading.size.width : 0,
+        (rowHeight - leading.size.height) / 2,
+      );
+      trailingData.offset = Offset(
+        rtl ? 0 : maxWidth - trailing.size.width,
+        (rowHeight - trailing.size.height) / 2,
+      );
+      size = constraints.constrain(Size(maxWidth, rowHeight));
+      return;
+    }
+
+    // 同行会挤压 leading 或溢出：拆成两行（上行 leading 满宽、下行 trailing 靠尾）。
+    leading.layout(BoxConstraints(maxWidth: maxWidth), parentUsesSize: true);
+    leadingData.offset = Offset(rtl ? maxWidth - leading.size.width : 0, 0);
+    trailingData.offset = Offset(
+      rtl ? 0 : maxWidth - trailing.size.width,
+      leading.size.height + _gap,
+    );
+    size = constraints.constrain(
+      Size(maxWidth, leading.size.height + _gap + trailing.size.height),
+    );
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    defaultPaint(context, offset);
+  }
+
+  @override
+  bool hitTestChildren(BoxHitTestResult result, {required Offset position}) {
+    return defaultHitTestChildren(result, position: position);
   }
 }

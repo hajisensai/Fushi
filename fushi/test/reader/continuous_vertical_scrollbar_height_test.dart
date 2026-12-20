@@ -128,39 +128,43 @@ void main() {
       );
     });
 
-    test('每个失效源都重算：initialize / updatePageSize / 换样式重锚两条分支', () {
-      final String code = maskJsComments(continuous);
-      expect(
-        RegExp(r'_applyContinuousHeight\(').allMatches(code).length,
-        4,
-        reason:
-            '应有 4 处调用：initialize、updatePageSize，以及 beginStyleReanchor '
-            '的两条分支。改取可视高度后这个量从「视口相关」变成「**内容**相关」'
-            '（水平滚动条的有无由列数决定，而改字号就是改列数），换样式路径漏掉'
-            '的话，放大字号后滚动条新出现的书末行照旧被裁、要等 resize 才自愈。'
-            '数量变了必须回去复核失效源清单。',
-      );
+    test(
+      '每个失效源都重算：initialize / updatePageSize / 换样式重锚两条分支 / _syncContinuousHeight',
+      () {
+        final String code = maskJsComments(continuous);
+        expect(
+          RegExp(r'_applyContinuousHeight\(').allMatches(code).length,
+          5,
+          reason:
+              '应有 5 处调用：initialize、updatePageSize、beginStyleReanchor 两条分支，'
+              '以及 B6 的 _syncContinuousHeight（供 ResizeObserver / 图片解码 / 无缝章挂载刷新）。',
+        );
 
-      // 用 indexOf 切函数体，不用跨行正则：`\n  },` 这种锚点写进正则字面量太容易
-      // 被转义/格式化搞坏，切片语义也更直白。
-      final int rStart = code.indexOf('beginStyleReanchor: function');
-      expect(rStart, greaterThan(0), reason: 'beginStyleReanchor 锚点丢失，本守卫已失效');
-      final int rEnd = code.indexOf('\n  },', rStart);
-      expect(
-        rEnd,
-        greaterThan(rStart),
-        reason: 'beginStyleReanchor 函数体没有在预期缩进处闭合，本守卫已失效',
-      );
-      final String body = code.substring(rStart, rEnd);
-      expect(
-        RegExp(r'_applyContinuousHeight\(').allMatches(body).length,
-        2,
-        reason:
-            'beginStyleReanchor（改字号/换样式的唯一入口）的**两条**分支都要'
-            '重算该变量——提前 return -1 的那条同样已经换了 CSS。只靠上面的总数'
-            '断言会被「四次调用挤在 initialize 里」骗过。',
-      );
-    });
+        // 用 indexOf 切函数体，不用跨行正则：`\n  },` 这种锚点写进正则字面量太容易
+        // 被转义/格式化搞坏，切片语义也更直白。
+        final int rStart = code.indexOf('beginStyleReanchor: function');
+        expect(
+          rStart,
+          greaterThan(0),
+          reason: 'beginStyleReanchor 锚点丢失，本守卫已失效',
+        );
+        final int rEnd = code.indexOf('\n  },', rStart);
+        expect(
+          rEnd,
+          greaterThan(rStart),
+          reason: 'beginStyleReanchor 函数体没有在预期缩进处闭合，本守卫已失效',
+        );
+        final String body = code.substring(rStart, rEnd);
+        expect(
+          RegExp(r'_applyContinuousHeight\(').allMatches(body).length,
+          2,
+          reason:
+              'beginStyleReanchor（改字号/换样式的唯一入口）的**两条**分支都要'
+              '重算该变量——提前 return -1 的那条同样已经换了 CSS。只靠上面的总数'
+              '断言会被「四次调用挤在 initialize 里」骗过。',
+        );
+      },
+    );
 
     test('_visibleViewportHeight 读 clientHeight、能回退、并夹在外框高度以内', () {
       final String fn = _extractVisibleViewportHeightFn(continuous);

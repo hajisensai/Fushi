@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart'
     show defaultTargetPlatform, visibleForTesting;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_theme.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_transitions.dart';
 import 'package:fushi/src/utils/adaptive/fushi_page_transitions_themes.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart';
@@ -209,9 +210,17 @@ ThemeData buildFushiThemeData({
       tt.bodyMedium?.copyWith(fontSize: 14),
     ),
   );
+  final TextStyle? seedBody = textTheme.bodyMedium;
   return ThemeData(
     useMaterial3: true,
     colorScheme: cs,
+    cupertinoOverrideTheme: fushiCupertinoTheme(
+      cs,
+      fontFamily: seedBody?.fontFamily,
+      fontFamilyFallback: seedBody?.fontFamilyFallback,
+      locale: seedBody?.locale,
+      textBaseline: seedBody?.textBaseline,
+    ),
     // MD3 设计系统的图标按钮走官方 M3 Expressive 实现（尺寸 / 宽度 / 形状变体、
     // 按压与 toggle 形变）。Apple 设计系统的按钮自绘、不读它；墨水屏保持 M3 原件
     // （Expressive 的容器色与形变在灰阶慢刷屏上只添噪声）。

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
@@ -608,22 +609,45 @@ class _BookCoverScrapeDialogState extends State<BookCoverScrapeDialog>
         ..._volumes.where(isWanted),
         ..._volumes.where((BookVolumeCover v) => !isWanted(v)),
       ];
+      final TextStyle? footerStyle = theme.textTheme.bodySmall;
+      final double footerHeight =
+          (MediaQuery.textScalerOf(
+                    context,
+                  ).scale(footerStyle?.fontSize ?? 12.0) *
+                  (footerStyle?.height ?? 1.35))
+              .ceilToDouble();
       body = FushiEntranceScope(
-        child: GridView.builder(
-          gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-            maxCrossAxisExtent: 112,
-            childAspectRatio: 0.62,
-            mainAxisSpacing: 8,
-            crossAxisSpacing: 8,
-          ),
-          itemCount: ordered.length,
-          itemBuilder: fushiStaggeredItemBuilder(
-            (BuildContext context, int index) => _buildVolumeTile(
-              theme,
-              ordered[index],
-              selected: isWanted(ordered[index]),
-            ),
-          ),
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints constraints) {
+            const double spacing = 8;
+            const double maxExtent = 112;
+            final double width = constraints.maxWidth;
+            final int columns = math.max(
+              1,
+              ((width + spacing) / (maxExtent + spacing)).ceil(),
+            );
+            final double tileWidth = math.max(
+              48.0,
+              (width - (columns - 1) * spacing) / columns,
+            );
+            final double mainAxisExtent = tileWidth / 0.7 + 2 + footerHeight;
+            return GridView.builder(
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: columns,
+                mainAxisExtent: mainAxisExtent,
+                mainAxisSpacing: spacing,
+                crossAxisSpacing: spacing,
+              ),
+              itemCount: ordered.length,
+              itemBuilder: fushiStaggeredItemBuilder(
+                (BuildContext context, int index) => _buildVolumeTile(
+                  theme,
+                  ordered[index],
+                  selected: isWanted(ordered[index]),
+                ),
+              ),
+            );
+          },
         ),
       );
     }
@@ -704,6 +728,7 @@ class _BookCoverScrapeDialogState extends State<BookCoverScrapeDialog>
               t.book_scrape_volume_label(volume: cover.label),
               style: theme.textTheme.bodySmall,
               maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ],
         ),

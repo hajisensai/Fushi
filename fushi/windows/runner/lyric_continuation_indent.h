@@ -30,6 +30,8 @@
 #include <windows.h>
 #include <wrl/client.h>
 
+#include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <vector>
 
@@ -66,20 +68,57 @@ inline bool LineHasText(const DWRITE_LINE_METRICS& line) {
 // （SetCharacterSpacing 的 trailing 参数）：被缩进的字要保留它，不然那一个字的
 // 字距会被这次设置覆盖掉。|indent_px| == 0、layout 不支持 IDWriteTextLayout1 时
 // 什么都不做、返回空表（排版逐像素不变）。
+//
+// 可选参数（向后兼容 4 参调用方）：
+//   * |text|：UTF-16 源文本，用于识别代理对（高代理 + 低代理 → range length 2），
+//     避免把 CJK 扩展 B / Emoji 拆成半个码点；
+//   * |max_extent| / |min_remaining_px|：钳制 |indent_px| 不超过
+//     max(0, max_extent - min_remaining_px)，窄窗下至少给正文留出可读宽度。
 inline std::vector<IndentedPosition> Apply(IDWriteTextLayout* layout,
                                            UINT32 text_length,
                                            float indent_px,
-                                           float trailing_spacing) {
+                                           float trailing_spacing,
+                                           const wchar_t* text = nullptr,
+                                           float max_extent = 0.0f,
+                                           float min_remaining_px = 0.0f) {
   std::vector<IndentedPosition> applied;
   if (layout == nullptr || text_length == 0 || indent_px == 0.0f) {
     return applied;
+  }
+  const bool vertical =
+      layout->GetReadingDirection() == DWRITE_READING_DIRECTION_TOP_TO_BOTTOM;
+  const float layout_extent =
+      max_extent > 0.0f
+          ? max_extent
+          : (vertical ? layout->GetMaxHeight() : layout->GetMaxWidth());
+  if (std::isfinite(layout_extent) && layout_extent > 0.0f) {
+    const float reserve = min_remaining_px > 0.0f
+                              ? min_remaining_px
+                              : std::min(layout_extent * 0.25f, 24.0f);
+    const float max_indent = std::max(0.0f, layout_extent - reserve);
+    if (indent_px > 0.0f) {
+      indent_px = std::min(indent_px, max_indent);
+    } else {
+      indent_px = -std::min(-indent_px, max_indent);
+    }
+    if (indent_px == 0.0f) {
+      return applied;
+    }
   }
   Microsoft::WRL::ComPtr<IDWriteTextLayout1> layout1;
   if (FAILED(layout->QueryInterface(IID_PPV_ARGS(layout1.GetAddressOf())))) {
     return applied;
   }
+  auto range_length_at = [&](UINT32 position) -> UINT32 {
+    if (text != nullptr && position + 1 < text_length &&
+        text[position] >= 0xD800 && text[position] <= 0xDBFF &&
+        text[position + 1] >= 0xDC00 && text[position + 1] <= 0xDFFF) {
+      return 2;
+    }
+    return 1;
+  };
   auto indent_at = [&](UINT32 position, float leading) -> bool {
-    const DWRITE_TEXT_RANGE range = {position, 1};
+    const DWRITE_TEXT_RANGE range = {position, range_length_at(position)};
     if (FAILED(layout1->SetCharacterSpacing(leading, trailing_spacing, 0.0f,
                                             range))) {
       return false;
@@ -103,15 +142,18 @@ inline std::vector<IndentedPosition> Apply(IDWriteTextLayout* layout,
     return applied;
   }
 
-  // 正缩进：逐行推进，每缩进一行就重读行信息（后面的折行可能因此改变）。
-  UINT32 start = lines.empty() ? 0 : lines[0].length;
-  for (size_t k = 1; k < lines.size() && start < text_length; ++k) {
+  // 正缩进：逐行推进，每缩进一行就重读行信息；每轮从最新 lines[0..k-1] 重新累加
+  // start，避免重排后增量累加产生偏移。
+  for (size_t k = 1; k < lines.size(); ++k) {
+    UINT32 start = 0;
+    for (size_t j = 0; j < k; ++j) {
+      start += lines[j].length;
+    }
+    if (start >= text_length) break;
     if (lines[k - 1].newlineLength == 0 && detail::LineHasText(lines[k])) {
       if (!indent_at(start, indent_px)) break;
       lines = detail::ReadLines(layout);
-      if (k >= lines.size()) break;
     }
-    start += lines[k].length;
   }
   return applied;
 }

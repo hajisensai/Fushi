@@ -18,6 +18,8 @@
 /// reused by the reader chrome + its guards.
 library;
 
+import 'dart:math' as math;
+
 import 'package:flutter/painting.dart';
 
 /// Clamps a stored auto-hide duration (milliseconds) into a sane range. `0` is
@@ -57,6 +59,34 @@ const double kTopProgressPillVerticalPadding = 3;
 ///    that BUG-547 added but forgot to reserve for.
 const double kTopProgressStripHeight =
     kTopProgressFontSize * 1.5 + 2 * kTopProgressPillVerticalPadding;
+
+/// 顶部进度信息条在当前 [textScaler] 下的预留高度：1.0x 严格返回
+/// [kTopProgressStripHeight]，无障碍大字号下随文字行盒同步扩容防止遮字。
+double readerScaledTopProgressStripHeight(TextScaler textScaler) {
+  final double scaledLine = textScaler.scale(kTopProgressFontSize) * 1.5;
+  return math.max(
+    kTopProgressStripHeight,
+    (scaledLine + 2 * kTopProgressPillVerticalPadding).ceilToDouble(),
+  );
+}
+
+/// 在线书缺图提示胶囊（`OnlineNovelMissingImagesNoticeBar`）的顶部基础预留高：
+/// 上间距 8 + 胶囊高 56 + 下间距 8 = 72。
+const double kReaderMissingImagesNoticeExtent = 72;
+
+/// 在线书缺图提示胶囊可见时占用的顶部预留高度（不可见时为 0），随 [textScaler]
+/// 扩容防止大字号溢出压住正文首行。
+double readerMissingImagesNoticeReserve({
+  required bool visible,
+  TextScaler textScaler = TextScaler.noScaling,
+}) {
+  if (!visible) return 0;
+  final double scaledLine = textScaler.scale(14) * 1.45;
+  return math.max(
+    kReaderMissingImagesNoticeExtent,
+    (scaledLine + 44).ceilToDouble(),
+  );
+}
 
 /// Reserved height (logical px) for the top progress strip.
 ///

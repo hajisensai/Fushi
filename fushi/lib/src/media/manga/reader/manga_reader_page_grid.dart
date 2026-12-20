@@ -104,8 +104,17 @@ const double kMangaPageGridCellTargetWidth = 112;
 /// 格子宽高比（页图大致是 B6 / A5 的竖长方形）。
 const double kMangaPageGridCoverAspect = 0.7;
 
-/// 页码标签占的高度。
+/// 页码标签占的最小高度（系统字号放大时按 [TextScaler] 放宽，见 [_mangaPageGridLabelHeight]）。
 const double kMangaPageGridLabelHeight = 24;
+
+double _mangaPageGridLabelHeight(BuildContext context) {
+  final TextStyle? style = Theme.of(context).textTheme.labelMedium;
+  final double fontSize = style?.fontSize ?? 12.0;
+  final double lineHeight =
+      MediaQuery.textScalerOf(context).scale(fontSize) *
+      (style?.height ?? 1.35);
+  return math.max(kMangaPageGridLabelHeight, (lineHeight + 6).ceilToDouble());
+}
 
 const double _kGridSpacing = 12;
 const double _kGridPadding = 20;
@@ -229,8 +238,9 @@ class _MangaPageGridSheetState extends State<MangaPageGridSheet> {
           );
           final double cellWidth =
               (width - (columns - 1) * _kGridSpacing) / columns;
+          final double labelHeight = _mangaPageGridLabelHeight(context);
           final double cellHeight =
-              cellWidth / kMangaPageGridCoverAspect + kMangaPageGridLabelHeight;
+              cellWidth / kMangaPageGridCoverAspect + labelHeight;
           _rowExtent = cellHeight + _kGridSpacing;
           final ScrollController controller = _controllerFor(
             columns,
@@ -366,10 +376,12 @@ class _MangaPageGridCell extends StatelessWidget {
                 ),
               ),
               SizedBox(
-                height: kMangaPageGridLabelHeight,
+                height: _mangaPageGridLabelHeight(context),
                 child: Center(
                   child: Text(
                     '${index + 1}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.labelMedium?.copyWith(
                       color: current ? accent : muted,
                       fontWeight: current ? FontWeight.w700 : FontWeight.w500,

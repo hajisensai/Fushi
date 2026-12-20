@@ -228,7 +228,8 @@ class _ChapterIndexBadge extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme cs = colorScheme;
-    final double size = (fontSize * 2.3).clamp(28.0, 44.0).toDouble();
+    final double scaledFont = MediaQuery.textScalerOf(context).scale(fontSize);
+    final double size = (scaledFont * 2.3).clamp(28.0, 56.0).toDouble();
     return SizedBox.square(
       dimension: size,
       child: DecoratedBox(
@@ -239,14 +240,23 @@ class _ChapterIndexBadge extends StatelessWidget {
               : const CircleBorder(),
         ),
         child: Center(
-          child: Text(
-            '$number',
-            maxLines: 1,
-            style: TextStyle(
-              color: selected ? cs.onPrimary : cs.onSurfaceVariant,
-              fontSize: fontSize - 1,
-              fontWeight: FontWeight.w600,
-              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+          child: Padding(
+            padding: const EdgeInsets.all(2),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                '$number',
+                maxLines: 1,
+                softWrap: false,
+                style: TextStyle(
+                  color: selected ? cs.onPrimary : cs.onSurfaceVariant,
+                  fontSize: fontSize - 1,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: const <FontFeature>[
+                    FontFeature.tabularFigures(),
+                  ],
+                ),
+              ),
             ),
           ),
         ),

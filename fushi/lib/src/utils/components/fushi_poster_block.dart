@@ -455,7 +455,7 @@ class FushiPosterFigure extends StatelessWidget {
             style: base.copyWith(
               fontSize: fontSize,
               fontWeight: FontWeight.w900,
-              height: 0.86,
+              height: 1.0,
               letterSpacing: -0.06 * fontSize,
               color: colors.accent,
               fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
@@ -529,13 +529,16 @@ class FushiMastheadCtaButton extends StatelessWidget {
                     spacing: 6,
                     children: <Widget>[
                       icon,
-                      Text(
-                        label,
-                        maxLines: 1,
-                        style: fushiAppleButtonTextStyle(
-                          context,
-                          prominent: true,
-                        ).copyWith(color: fg),
+                      Flexible(
+                        child: Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: fushiAppleButtonTextStyle(
+                            context,
+                            prominent: true,
+                          ).copyWith(color: fg),
+                        ),
                       ),
                     ],
                   ),
@@ -574,12 +577,16 @@ class FushiMastheadCtaButton extends StatelessWidget {
                 child: InkWell(
                   customBorder: shape,
                   onTap: onPressed,
-                  child: SizedBox(
-                    height: extent,
-                    width: compact ? extent : null,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minHeight: extent,
+                      minWidth: compact ? extent : 0,
+                      maxWidth: compact ? extent : double.infinity,
+                    ),
                     child: Padding(
                       padding: EdgeInsets.symmetric(
                         horizontal: compact ? 0 : 24,
+                        vertical: compact ? 0 : 4,
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
@@ -588,14 +595,17 @@ class FushiMastheadCtaButton extends StatelessWidget {
                         children: <Widget>[
                           FushiIcon(icon, size: 22, color: palette.onIndicator),
                           if (!compact)
-                            Text(
-                              label,
-                              maxLines: 1,
-                              style: base.copyWith(
-                                fontSize:
-                                    context.fushiType.titleMedium.fontSize,
-                                fontWeight: FontWeight.w800,
-                                color: palette.onIndicator,
+                            Flexible(
+                              child: Text(
+                                label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: base.copyWith(
+                                  fontSize:
+                                      context.fushiType.titleMedium.fontSize,
+                                  fontWeight: FontWeight.w800,
+                                  color: palette.onIndicator,
+                                ),
                               ),
                             ),
                         ],

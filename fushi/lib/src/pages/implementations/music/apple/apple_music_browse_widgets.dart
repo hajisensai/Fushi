@@ -831,6 +831,10 @@ class AppleMusicCategoryGrid extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final double k = FushiAppleMetrics.of(context).scale;
+    final double textScale = math.max(
+      1.0,
+      MediaQuery.textScalerOf(context).scale(16.0) / 16.0,
+    );
     final double gap = 12 * k;
     final double pad = appleMusicPagePadding(context);
     final MediaQueryData mq = MediaQuery.of(context);
@@ -858,7 +862,7 @@ class AppleMusicCategoryGrid extends StatelessWidget {
                           ),
                           crossAxisSpacing: gap,
                           mainAxisSpacing: gap,
-                          mainAxisExtent: 96 * k,
+                          mainAxisExtent: 96 * k * textScale,
                         ),
                         delegate: SliverChildBuilderDelegate(
                           fushiStaggeredItemBuilder(itemBuilder),

@@ -613,6 +613,7 @@ class VideoSubtitleOverlay extends StatefulWidget {
     this.backgroundOpacity = 0,
     this.bottomPadding = 75,
     this.secondaryBottomPadding,
+    this.surfaceScale = 1.0,
     this.mainAnchor = SubtitleLayerVAnchor.bottom,
     this.secondaryAnchor,
     this.dragAdjustEnabled = false,
@@ -799,6 +800,11 @@ class VideoSubtitleOverlay extends StatefulWidget {
   /// 恒用 [bottomPadding]，两层不再互相牵动（此前共用一个字段，调主字幕位置会把副字幕
   /// 一起挪走）。控制条 / 顶栏避让照旧对各自基线取下限（max），语义不变。
   final double? secondaryBottomPadding;
+
+  /// 画面占视口的比例（0..1，见 `videoSubtitleSurfaceFraction`）：用于按同一比例缩放
+  /// [bottomPadding] / [secondaryBottomPadding]，避免竖屏视频条或缩略视口下未缩放的
+  /// 边距把字幕挤扁或推出可视区。默认 1.0（铺满视口，历史行为逐像素不变）。
+  final double surfaceScale;
 
   /// 主字幕层的用户垂直锚定（TODO-2838，[VideoSubtitleStyle.mainAnchor]）。
   /// [SubtitleLayerVAnchor.bottom]（默认）= 历史底部基线路径；[SubtitleLayerVAnchor.top]
@@ -1108,17 +1114,24 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
   /// 字间距。字幕字符集有限，进程内缓存足够小。
   final Map<String, Size> _charSizeCache = <String, Size>{};
 
-  /// 测量 [char] 在 [style] + 行盒 [strut] 下的布局尺寸（advance 宽 × 行盒高），带缓存。
-  Size _charSize(String char, TextStyle style, StrutStyle strut) {
+  /// 测量 [char] 在 [style] + 行盒 [strut] + [textScaler] 下的布局尺寸（advance 宽 × 行盒高），带缓存。
+  Size _charSize(
+    String char,
+    TextStyle style,
+    StrutStyle strut,
+    TextScaler textScaler,
+  ) {
     final String key =
         '$char|${style.fontSize}|${style.fontFamily}|'
         '${style.fontWeight?.index}|${style.letterSpacing}|'
-        '${strut.fontFamily}|${strut.fontSize}|${strut.fontWeight?.index}';
+        '${strut.fontFamily}|${strut.fontSize}|${strut.fontWeight?.index}|'
+        '$textScaler';
     return _charSizeCache.putIfAbsent(key, () {
       final TextPainter tp = TextPainter(
         text: TextSpan(text: char, style: style),
         strutStyle: strut,
         textDirection: TextDirection.ltr,
+        textScaler: textScaler,
       )..layout();
       final Size size = tp.size;
       tp.dispose();
@@ -2114,6 +2127,29 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
             cues,
             anchorBottom: effectiveV == SubtitleVAlign.bottom,
           );
+    final Offset? posScreen = _posScreen(posMarkup, container, cue: cues.first);
+    final bool isAbsolutePositioned =
+        posScreen != null ||
+        (posMarkup?.clip != null &&
+            _clipFrameAnchorScreen(posMarkup, container) != null);
+    final double? scaledMarginL = _scaledMarginX(
+      ownMarkup,
+      ownMarkup?.cueStyle?.marginL,
+    );
+    final double? scaledMarginR = _scaledMarginX(
+      ownMarkup,
+      ownMarkup?.cueStyle?.marginR,
+    );
+    final double sideBar = _pillarboxSideInset();
+    final double? maxTextWidth = isAbsolutePositioned
+        ? null
+        : math.max(
+            1.0,
+            container.width -
+                (sideBar + (scaledMarginL ?? 0)) -
+                (sideBar + (scaledMarginR ?? 0)) -
+                kVideoSubtitleBoxPadding.horizontal,
+          );
     final List<_GroupSlot> slots = _syncGroupSlots(slotKey, slotOrder);
     final Iterable<_GroupSlot> topToBottom = effectiveV == SubtitleVAlign.bottom
         ? slots.reversed
@@ -2140,6 +2176,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
                     isSecondary: isSecondary,
                     blurred: blurred,
                     registerHits: !hidden,
+                    maxTextWidth: maxTextWidth,
                   )
                 // 离场 cue 的隐形占位：保持原盒尺寸撑住远端在屏字幕的槽位（不登记查词
                 // 命中、不响应指针、无收藏角标）。libass「事件在屏期间位置不变」语义的
@@ -2153,6 +2190,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
                         isSecondary: isSecondary,
                         blurred: blurred,
                         registerHits: false,
+                        maxTextWidth: maxTextWidth,
                       ),
                     ),
                   ),
@@ -2168,7 +2206,6 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
       hidden: hidden,
     );
 
-    final Offset? posScreen = _posScreen(posMarkup, container, cue: cues.first);
     if (posScreen != null) {
       // \pos 绝对定位：把字幕盒的 \an 锚点精确落到映射坐标（\pos 覆盖 MarginV）。
       final SubtitleAnchor anchor =
@@ -2198,24 +2235,6 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     // ASS MarginV（同锚点内竖直边距）缩放到显示尺寸，作为该组距锚点边的偏移，使作者用
     // MarginV 放在不同高度的同锚点 cue（标题 + 多行歌词）各就其位（TODO-1341 后续）。
     final double? scaledMarginV = forceTop ? null : _scaledMarginV(posMarkup);
-    // ASS MarginL/MarginR（水平边距）缩放到显示尺寸：横移对白（说话人一侧）/ an7 左上
-    // 招牌的左缘偏移各就其位。
-    //
-    // 这里读 [ownMarkup] 而**不是** [posMarkup]（BUG-1730 续）：posMarkup 在
-    // `forcedAnchor != null` 时被整个置 null，那是**竖直**强制锚定，却把水平排版盒
-    // 一起丢掉了 —— 于是底锚（默认，forcedAnchor==null）扣掉双侧 MarginL/R（常见
-    // 26~80px），顶锚反而一点不扣、换行宽度更大。用户报的「底部锚定才断行、顶部不断」
-    // 就是这条不对称。竖直方向（scaledMarginV / rawMarginV）必须继续走 posMarkup，
-    // 否则用户选的锚定会被 ASS MarginV 顶回去。
-    // respectAssStyle=false 时 ownMarkup 恒 null，纯字幕路径零行为变化。
-    final double? scaledMarginL = _scaledMarginX(
-      ownMarkup,
-      ownMarkup?.cueStyle?.marginL,
-    );
-    final double? scaledMarginR = _scaledMarginX(
-      ownMarkup,
-      ownMarkup?.cueStyle?.marginR,
-    );
     // 原始 MarginV（PlayRes 像素）：底部基线真相源 [resolveBottomBaseline] 要用它判断
     // 本组是否落在基线桶——与 [_positionKey] 的分组判据同一个量（BUG-1335）。
     final double? rawMarginV = forceTop ? null : posMarkup?.cueStyle?.marginV;
@@ -2514,6 +2533,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     required bool isSecondary,
     required bool blurred,
     bool registerHits = true,
+    double? maxTextWidth,
   }) {
     final String text = cue.text;
     final SubtitleMarkup? markup = cue.markup;
@@ -2647,36 +2667,95 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     // 行与词内的方向都取自内容，不继承界面方向（BUG-6191）：行用
     // [ContentDirectionWrap]、词用 [ContentDirectionRow]，规则与已知限制见那两个类。
     // 两者都按传入顺序持有 children，charWidget 的调用顺序（= 登记序）不变。
+    final TextScaler textScaler = MediaQuery.textScalerOf(context);
+
+    double measureGroupWidth(List<int> group) {
+      double total = 0;
+      for (final int idx in group) {
+        final ({TextStyle style, StrutStyle? strut}) styled = _styleForGrapheme(
+          chars[idx],
+          idx,
+          markup,
+          lineText: text,
+        );
+        final StrutStyle strut =
+            styled.strut ?? subtitleGlyphStrut(styled.style);
+        final (double sx, double _) = widget.respectAssStyle && markup != null
+            ? _spanStaticScale(idx, markup)
+            : (1.0, 1.0);
+        total +=
+            _charSize(chars[idx], styled.style, strut, textScaler).width * sx;
+      }
+      return total;
+    }
+
+    List<List<int>> resolveRowGroups(List<int> row) {
+      final List<List<int>> rawGroups = groupSubtitleGraphemesForWrap(
+        chars,
+        row,
+      );
+      final double? limit = maxTextWidth;
+      if (limit == null || !limit.isFinite || limit <= 0) {
+        return rawGroups;
+      }
+      final List<List<int>> resolved = <List<int>>[];
+      for (final List<int> group in rawGroups) {
+        if (group.length <= 1 || measureGroupWidth(group) <= limit) {
+          resolved.add(group);
+          continue;
+        }
+        // 超宽不可断词组：先在连字符 / 破折号 / 斜杠处二次断词，仍超宽则退回逐字换行，
+        // 避免 ContentDirectionRow 撑破容器导致水平溢出裁切。
+        final List<List<int>> parts = <List<int>>[];
+        List<int> cur = <int>[];
+        for (final int idx in group) {
+          cur.add(idx);
+          if (_isAfterBreakPunctuation(chars[idx], includeHyphen: true)) {
+            parts.add(cur);
+            cur = <int>[];
+          }
+        }
+        if (cur.isNotEmpty) parts.add(cur);
+        for (final List<int> part in parts) {
+          if (part.length <= 1 || measureGroupWidth(part) <= limit) {
+            resolved.add(part);
+          } else {
+            for (final int idx in part) {
+              resolved.add(<int>[idx]);
+            }
+          }
+        }
+      }
+      return resolved;
+    }
+
+    final List<List<List<int>>> resolvedRows = <List<List<int>>>[
+      for (final List<int> row in rowIndices) resolveRowGroups(row),
+    ];
+
     String textOf(List<int> indices) => indices.map((int i) => chars[i]).join();
 
     Widget layoutRows(_GlyphPass pass) {
       final List<Widget> rows = <Widget>[
-        for (final List<int> row in rowIndices)
-          () {
-            final List<List<int>> groups = groupSubtitleGraphemesForWrap(
-              chars,
-              row,
-            );
-            return ContentDirectionWrap(
-              alignment: WrapAlignment.center,
-              texts: <String>[
-                for (final List<int> group in groups) textOf(group),
-              ],
-              children: <Widget>[
-                for (final List<int> group in groups)
-                  group.length == 1
-                      ? charWidget(group.single, pass: pass)
-                      : ContentDirectionRow(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          texts: <String>[for (final int i in group) chars[i]],
-                          children: <Widget>[
-                            for (final int i in group)
-                              charWidget(i, pass: pass),
-                          ],
-                        ),
-              ],
-            );
-          }(),
+        for (final List<List<int>> groups in resolvedRows)
+          ContentDirectionWrap(
+            alignment: WrapAlignment.center,
+            texts: <String>[
+              for (final List<int> group in groups) textOf(group),
+            ],
+            children: <Widget>[
+              for (final List<int> group in groups)
+                group.length == 1
+                    ? charWidget(group.single, pass: pass)
+                    : ContentDirectionRow(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        texts: <String>[for (final int i in group) chars[i]],
+                        children: <Widget>[
+                          for (final int i in group) charWidget(i, pass: pass),
+                        ],
+                      ),
+            ],
+          ),
       ];
       return rows.length == 1
           ? rows.single
@@ -3228,13 +3307,13 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     if (!widget.respectAssStyle || markup == null) return glyph;
     final (double sx, double sy) = _spanStaticScale(i, markup);
     if (sx == 1.0 && sy == 1.0) return glyph;
-    final Size cs = _charSize(char, style, strut);
-    // 布局盒：宽压成 advance×sx（行内排版真实变窄），高保持行盒高（行高不随 \fscy
-    // 改变，接受近似）。OverflowBox 固定尺寸让内层字形以原尺寸布局再被 Transform
-    // 缩放，底部中心锚≈基线缩放。
+    final TextScaler textScaler = MediaQuery.textScalerOf(context);
+    final Size cs = _charSize(char, style, strut, textScaler);
+    // 布局盒：宽压成 advance×sx（行内排版真实变窄），高在 sy > 1 时按 sy 放大，
+    // 避免 \fscy > 100 向上溢出裁切；sy <= 1 维持行盒高以保基线对齐。
     return SizedBox(
       width: cs.width * sx,
-      height: cs.height,
+      height: cs.height * math.max(1.0, sy),
       child: OverflowBox(
         minWidth: cs.width,
         maxWidth: cs.width,
@@ -3963,9 +4042,10 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     final ({SubtitleLayerVAnchor anchor, double padding})? preview =
         _dragPreviewFor(isSecondary);
     if (preview != null) return preview.padding;
-    return isSecondary && widget.secondaryBottomPadding != null
+    final double raw = isSecondary && widget.secondaryBottomPadding != null
         ? widget.secondaryBottomPadding!
         : widget.bottomPadding;
+    return raw * widget.surfaceScale;
   }
 
   /// 该层的拖拽预览态（TODO-2838）；null = 无预览（用 widget 持久化值）。
@@ -4054,13 +4134,28 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     final double sideBar = _pillarboxSideInset();
     final double left = sideBar + (scaledMarginL ?? 0);
     final double right = sideBar + (scaledMarginR ?? 0);
+    final double? layoutHeight = _lastLayoutHeight;
+    final double scaledFont = MediaQuery.textScalerOf(
+      context,
+    ).scale(widget.fontSize);
+    final double minSubtitleHeight =
+        scaledFont * kVideoSubtitleLineHeight +
+        kVideoSubtitleBoxPadding.vertical;
+    double clampVerticalInset(double inset) {
+      if (layoutHeight == null || layoutHeight <= 0) return inset;
+      final double maxInset = math.max(0.0, layoutHeight - minSubtitleHeight);
+      return math.min(inset, maxInset);
+    }
+
     return switch (v) {
       SubtitleVAlign.bottom => EdgeInsets.only(
         left: left,
         right: right,
-        bottom: controlsVisible
-            ? math.max(bottomBase, widget.controlsBottomReserve)
-            : bottomBase,
+        bottom: clampVerticalInset(
+          controlsVisible
+              ? math.max(bottomBase, widget.controlsBottomReserve)
+              : bottomBase,
+        ),
       ),
       // 顶部锚点：有 ASS MarginV 时用缩放 MarginV 作顶部偏移（标题 / 多行歌词各就其位），
       // 否则回退用户基线 bottomPadding（历史行为，像素级不变）。BUG-1069：控制条可见时对
@@ -4070,12 +4165,12 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
       SubtitleVAlign.top => EdgeInsets.only(
         left: left,
         right: right,
-        top: () {
+        top: clampVerticalInset(() {
           final double topBase = scaledMarginV ?? userBase;
           return controlsVisible
               ? math.max(topBase, widget.controlsTopReserve)
               : topBase;
-        }(),
+        }()),
       ),
       SubtitleVAlign.middle => EdgeInsets.only(left: left, right: right),
     };
@@ -5045,6 +5140,9 @@ List<List<int>> groupSubtitleGraphemesForWrap(
         word.add(i);
         flushWord();
       }
+    } else if (_isAfterBreakPunctuation(g, includeHyphen: false)) {
+      word.add(i);
+      flushWord();
     } else {
       word.add(i);
     }
@@ -5053,13 +5151,26 @@ List<List<int>> groupSubtitleGraphemesForWrap(
   return groups;
 }
 
-/// 该 grapheme 是否「逐字可断」（CJK 表意/假名/谚文/全角形式等——libass 对 CJK 同样
-/// 允许任意字间断行）。首码点判定即可：这些区段的 grapheme 簇几乎恒单码点；emoji
-/// 不在区段内，按词组累进也无害。
+/// 断行标点（在其后开放断行机会）：`/`、`—`、`–`，以及超宽回退时的 `-`。
+bool _isAfterBreakPunctuation(String grapheme, {required bool includeHyphen}) {
+  return grapheme == '/' ||
+      grapheme == '\u2014' ||
+      grapheme == '\u2013' ||
+      (includeHyphen && grapheme == '-');
+}
+
+/// 该 grapheme 是否「逐字可断」（CJK 表意/假名/谚文/全角形式，以及无空格分词的
+/// 东南亚/藏文脚本：泰文 / 老挝文 / 藏文 / 缅甸文 / 高棉文）。首码点判定即可：
+/// grapheme 簇的组合附加符号与基字成簇，首码点仍落在脚本区段内。
 bool _isCjkPerCharBreakable(String grapheme) {
   if (grapheme.isEmpty) return false;
   final int c = grapheme.runes.first;
-  return (c >= 0x1100 && c <= 0x11FF) || // 谚文字母
+  return (c >= 0x0E00 && c <= 0x0E7F) || // 泰文
+      (c >= 0x0E80 && c <= 0x0EFF) || // 老挝文
+      (c >= 0x0F00 && c <= 0x0FFF) || // 藏文
+      (c >= 0x1000 && c <= 0x109F) || // 缅甸文
+      (c >= 0x1100 && c <= 0x11FF) || // 谚文字母
+      (c >= 0x1780 && c <= 0x17FF) || // 高棉文
       (c >= 0x2E80 && c <= 0x303F) || // CJK 部首/康熙部首/符号标点（含全角空格）
       (c >= 0x3040 && c <= 0x30FF) || // 平/片假名
       (c >= 0x3130 && c <= 0x318F) || // 谚文兼容字母

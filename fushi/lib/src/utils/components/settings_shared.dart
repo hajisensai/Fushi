@@ -2110,12 +2110,34 @@ class AdaptiveSettingsSegmentedRow<T extends Object> extends StatelessWidget {
     ];
     final List<bool> hasIcon = segmentedStripIconFlags<T>(segments);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final double fontSize = tokens.type.controlLabel.fontSize ?? 14.0;
-    final double textScale = MediaQuery.textScalerOf(context).scale(1);
+    final ThemeData theme = Theme.of(context);
+    final TextScaler textScaler = MediaQuery.textScalerOf(context);
+    final TextDirection textDirection = Directionality.of(context);
+    final double textScale = textScaler.scale(1);
+    final bool appleCompact = apple && FushiAppleMetrics.of(context).desktop;
+    final double appleFontSize = appleCompact
+        ? 13.0 * fushiAppleMacScale(context)
+        : 15.0;
+    final TextStyle appleSelectedStyle =
+        (theme.textTheme.labelLarge ?? const TextStyle()).copyWith(
+          fontSize: appleFontSize,
+          fontWeight: FontWeight.w600,
+          letterSpacing: -0.1,
+        );
+    final double fontSize = apple
+        ? appleFontSize
+        : (tokens.type.controlLabel.fontSize ?? 14.0);
     // 行内形态的估宽与绘制同源：Apple 行内是 [AppleSettingsSegmentedControl]
-    // （等宽段），MD3 行内是胶囊分段（SegmentedStripMetrics.of，等宽段）。
+    // （等宽段，按真实字样与 textScaler 实测），MD3 行内是胶囊分段
+    // （SegmentedStripMetrics.of，等宽段）。
     final double inlineWidth = apple
-        ? appleSegmentedControlWidth(fitLabels)
+        ? appleSegmentedControlWidth(
+            fitLabels,
+            textStyle: appleSelectedStyle,
+            textScaler: textScaler,
+            textDirection: textDirection,
+            fontSize: appleFontSize,
+          )
         : estimateSegmentedStripWidth(
             segmentLabels: <String?>[
               for (final String l in fitLabels) l.isEmpty ? null : l,
@@ -2125,8 +2147,8 @@ class AdaptiveSettingsSegmentedRow<T extends Object> extends StatelessWidget {
             textScaleFactor: textScale,
             metrics: SegmentedStripMetrics.of(context),
           );
-    // 独占一行时控件撑满、各段按内容分宽（[fushiSegmentWidths] 的退让），只要
-    // 每段文字在最小内边距下单行放得下就不需要菜单。
+    // 独占一行时控件撑满、各段按内容分宽（[fushiSegmentWidths] 的退让，MD3 与
+    // Apple 均支持 2 行折行），只要每段文字在最小内边距下两行放得下就不需要菜单。
     final double minContentWidth = segmentedStripMinContentWidth(
       segmentLabels: fitLabels,
       segmentHasIcon: hasIcon,
@@ -2367,12 +2389,12 @@ double segmentedStripMinContentWidth({
       2 * FushiPillSegmentedButton.trackPadding;
 }
 
-/// 单选项文字的「视觉宽度」权重：CJK 等全角字记 2、其余记 1（≈ 4 个汉字 =
-/// 8 个拉丁字母）。
+/// 单选项文字的「视觉宽度」权重：CJK / 韩文谚文等全角字（`>= 0x1100`，与
+/// [segmentedStripMinContentWidth] 统一）记 2、其余记 1（≈ 4 个汉字 = 8 个拉丁字母）。
 int settingsChoiceLabelWeight(String label) {
   int weight = 0;
   for (final int rune in label.runes) {
-    weight += rune >= 0x2E80 ? 2 : 1;
+    weight += rune >= 0x1100 ? 2 : 1;
   }
   return weight;
 }
@@ -2400,15 +2422,46 @@ bool settingsChoiceUsesSegments({
   return controlWidth <= rowWidth * 0.55;
 }
 
-/// [AppleSettingsSegmentedControl] 的估宽（纯函数，供判据在布局前用）。与
+/// [AppleSettingsSegmentedControl] 的估宽（供判据在布局前用）。与
 /// [FushiSegmentedButton] 的 Apple 分支同一口径：等宽段，每段 = 最宽文字 + 28，
 /// 两侧轨道内边距共 4；纯图标段按 20 宽计。
-double appleSegmentedControlWidth(List<String> labels) {
+///
+/// 传入 [textStyle] 时使用 [TextPainter] 按真实字体与 [textScaler] 实测（覆盖
+/// iOS 15pt / macOS 13pt × [fushiAppleMacScale] 与系统字号缩放）；纯单元测试
+/// 省略 [textStyle] 时按 [fontSize] 与 [textScaler] 做保守估宽。
+double appleSegmentedControlWidth(
+  List<String> labels, {
+  TextStyle? textStyle,
+  TextScaler textScaler = TextScaler.noScaling,
+  TextDirection textDirection = TextDirection.ltr,
+  double? fontSize,
+}) {
   double widest = 0;
+  final TextStyle? measureStyle = textStyle?.copyWith(
+    fontSize: fontSize ?? textStyle.fontSize,
+  );
+  final double effectiveFontSize = fontSize ?? measureStyle?.fontSize ?? 14.0;
+  final double scale = textScaler.scale(1.0);
   for (final String label in labels) {
-    final double w = label.isEmpty
-        ? 20
-        : settingsChoiceLabelWeight(label) * 7.0;
+    final double w;
+    if (label.isEmpty) {
+      w = 20;
+    } else if (measureStyle != null) {
+      final TextPainter painter = TextPainter(
+        text: TextSpan(text: label, style: measureStyle),
+        textDirection: textDirection,
+        textScaler: textScaler,
+        maxLines: 1,
+      )..layout();
+      w = painter.width;
+      painter.dispose();
+    } else {
+      w = estimateLabelAdvanceWidth(
+        label: label,
+        fontSize: effectiveFontSize,
+        textScaleFactor: scale,
+      );
+    }
     if (w > widest) widest = w;
   }
   return labels.length * (widest + 28) + 4;
@@ -3203,12 +3256,29 @@ class AdaptiveSettingsPickerRow<T> extends StatelessWidget {
       for (final AdaptiveSettingsPickerOption<T> option in options)
         option.label,
     ];
+    final bool appleCompact = FushiAppleMetrics.of(context).desktop;
+    final double appleFontSize = appleCompact
+        ? 13.0 * fushiAppleMacScale(context)
+        : 15.0;
+    final TextStyle appleSelectedStyle =
+        (Theme.of(context).textTheme.labelLarge ?? const TextStyle()).copyWith(
+          fontSize: appleFontSize,
+          fontWeight: FontWeight.w600,
+          letterSpacing: -0.1,
+        );
+    final double controlWidth = appleSegmentedControlWidth(
+      labels,
+      textStyle: appleSelectedStyle,
+      textScaler: MediaQuery.textScalerOf(context),
+      textDirection: Directionality.of(context),
+      fontSize: appleFontSize,
+    );
     void pick(int index) => onChanged(options[index].value);
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final bool useSegments = settingsChoiceUsesSegments(
           labels: labels,
-          controlWidth: appleSegmentedControlWidth(labels),
+          controlWidth: controlWidth,
           rowWidth: constraints.maxWidth,
         );
         return AdaptiveSettingsRow(
@@ -3216,6 +3286,7 @@ class AdaptiveSettingsPickerRow<T> extends StatelessWidget {
           subtitle: subtitle,
           icon: icon,
           showIcon: showIcon,
+          trailingWidth: useSegments ? controlWidth : null,
           trailing: useSegments
               ? AppleSettingsSegmentedControl(
                   semanticLabel: title,
@@ -3862,18 +3933,16 @@ class _KeyboardStepper extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              SizedBox(
-                width: kSettingsStepperValueWidth,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.center,
-                  child: Text(
-                    format(value),
-                    textAlign: TextAlign.center,
-                    softWrap: false,
-                    maxLines: 1,
-                    style: Theme.of(context).textTheme.bodyLarge,
-                  ),
+              ConstrainedBox(
+                constraints: const BoxConstraints(
+                  minWidth: kSettingsStepperValueWidth,
+                ),
+                child: Text(
+                  format(value),
+                  textAlign: TextAlign.center,
+                  softWrap: false,
+                  maxLines: 1,
+                  style: Theme.of(context).textTheme.bodyLarge,
                 ),
               ),
               const SizedBox(width: 4),
@@ -3934,18 +4003,16 @@ class _KeyboardStepper extends StatelessWidget {
               onPressed: _decrement,
               tooltip: t.decrease,
             ),
-            SizedBox(
-              width: kSettingsStepperValueWidth,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.center,
-                child: Text(
-                  format(value),
-                  textAlign: TextAlign.center,
-                  softWrap: false,
-                  maxLines: 1,
-                  style: Theme.of(context).textTheme.bodyLarge,
-                ),
+            ConstrainedBox(
+              constraints: const BoxConstraints(
+                minWidth: kSettingsStepperValueWidth,
+              ),
+              child: Text(
+                format(value),
+                textAlign: TextAlign.center,
+                softWrap: false,
+                maxLines: 1,
+                style: Theme.of(context).textTheme.bodyLarge,
               ),
             ),
             _SettingsStepButton(
@@ -4338,14 +4405,12 @@ class AdaptiveSettingsSliderRow extends StatelessWidget {
             ),
           ),
           if (valueText != null && valueText.isNotEmpty)
-            // 读数槽定宽（不是 minWidth）：读数长短不一（「28」与「1.0x」），
-            // 槽宽随字变时同一页各行滑条的右端就参差不齐；超长读数在槽内
-            // 等比缩小而不是把滑条挤短。
-            SizedBox(
-              width: 56,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.centerRight,
+            // 读数槽保底 minWidth=56 对齐短读数，长本地化单位或大字号时自然放宽，
+            // 不再把文字缩成不可读的小字。
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 56),
+              child: Padding(
+                padding: const EdgeInsetsDirectional.only(start: 8),
                 child: Text(
                   valueText,
                   textAlign: TextAlign.end,

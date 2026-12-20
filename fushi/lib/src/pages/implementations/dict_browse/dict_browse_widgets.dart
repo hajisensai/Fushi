@@ -967,11 +967,18 @@ class _SectionCell extends StatelessWidget {
       builder: (BuildContext context, bool _) => FushiCard(
         borderRadius: FushiBorderRadius.card,
         onTap: onTap,
-        child: SizedBox(
-          width: width,
-          height: 44,
-          child: Center(
-            child: Text(label, style: Theme.of(context).textTheme.titleMedium),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minWidth: width, minHeight: 44),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Center(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: Text(
+                label,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+            ),
           ),
         ),
       ),

@@ -524,10 +524,12 @@ R.sharedMethods = function(C) {
   // 结构性重载）后，恢复滚动刚写下去的头几帧里原生侧会让 scrollX/scrollY 瞬时读成 0，
   // 此刻采到的锚就是章首，rAF 里 scrollToCharOffset(0) 便把用户钉回章首并落库。
   // 这里判「无变化」，调用方直接返回——不采样、不置旗、不动 metrics。
-  _chromeInsetsUnchanged: function(topPx, bottomPx) {
+  _chromeInsetsUnchanged: function(topPx, bottomPx, leftPx, rightPx) {
     var st = document.documentElement.style;
     if (st.getPropertyValue('--chrome-top-inset') !== topPx + 'px') return false;
     if (st.getPropertyValue('--chrome-bottom-inset') !== bottomPx + 'px') return false;
+    if (leftPx !== undefined && st.getPropertyValue('--chrome-left-inset') !== leftPx + 'px') return false;
+    if (rightPx !== undefined && st.getPropertyValue('--chrome-right-inset') !== rightPx + 'px') return false;
     var box = this._imageMaxBox();
     // 插图页块向尺寸只有翻页 shell 写（BUG-6035）；写过才比，连续 shell 不因它恒判「有变化」。
     var pageBlock = st.getPropertyValue('--fushi-page-block-size');

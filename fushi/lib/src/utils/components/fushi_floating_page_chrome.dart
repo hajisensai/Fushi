@@ -211,9 +211,12 @@ class FushiPageChromeTitle extends StatelessWidget {
     );
   }
 
-  /// 把一行文字的行盒钉死在 `fontSize × height`：[forceStrutHeight] 让调用方
-  /// Text 自带的 height / 字体度量都不再改变行盒高度。
+  /// 把一行文字的行盒稳定在 `fontSize × height` 起跳，同时允许泰文 / 越文等
+  /// 高音标文字按真实字体度量呼吸（不再 `forceStrutHeight: true` 硬切音标）；
+  /// 调用方显式传入的超大 `height` 仍在 [_StrutScope] 里封顶到 [style.height]，
+  /// 避免撑破定高胶囊（BUG-2977）。
   static Widget _fixedLine(Widget child, TextStyle style) {
+    final double lineHeight = style.height ?? _kTitleLineHeight;
     return DefaultTextStyle.merge(
       style: style,
       maxLines: 1,
@@ -225,10 +228,11 @@ class FushiPageChromeTitle extends StatelessWidget {
       child: _StrutScope(
         strut: StrutStyle.fromTextStyle(
           style,
-          height: style.height ?? _kTitleLineHeight,
+          height: lineHeight,
           leadingDistribution: TextLeadingDistribution.even,
-          forceStrutHeight: true,
+          forceStrutHeight: false,
         ),
+        maxLineHeight: lineHeight,
         child: child,
       ),
     );
@@ -245,27 +249,32 @@ class FushiPageChromeTitle extends StatelessWidget {
   /// HBK-AUDIT-007：两行都跟随系统字体缩放，默认约 41px，1.3 倍时约 54px，
   /// 超出 [kFushiPageChromeExtent]。胶囊不能长高（BUG-2977：页头槽位按定高排，
   /// 长高就被 ClipRect 截掉下半截），所以空间不足时副标题降级成标题的 tooltip /
-  /// 语义补充，而不是溢出。
+  /// 语义补充，而不是溢出。Apple 设计系统的容器高为 [fushiAppleFloatingExtent]
+  /// （macOS 36 / Win-Linux 41.4 / iOS 44），通过 [budget] 按实际容器高度判断。
   @visibleForTesting
   static bool subtitleFits({
     required TextScaler textScaler,
     required double titleFontSize,
     required double subtitleFontSize,
+    double budget = _kTextBudget,
   }) {
     final double needed =
         textScaler.scale(titleFontSize) * _kTitleLineHeight +
         textScaler.scale(subtitleFontSize) * _kSubtitleLineHeight;
-    return needed <= _kTextBudget;
+    return needed <= budget;
   }
 
   /// 标题单行在定高胶囊里能承受的最大缩放倍数。
   ///
   /// 与 Material [AppBar] 给标题夹紧字体缩放（`_kMaxTitleTextScaleFactor`）同一
-  /// 做法，但上限按胶囊实际空间算（titleLarge 约 1.8 倍），远高于 AppBar 的
-  /// 1.34；系统字体缩放照常生效，只是在定高页头里封顶到不溢出为止。
+  /// 做法，但上限按容器实际空间 [budget] 算（MD3 titleLarge 约 1.8 倍，Apple 按
+  /// [fushiAppleFloatingExtent] 算），远高于 AppBar 的 1.34；系统字体缩放照常
+  /// 生效，只是在定高页头里封顶到不溢出为止。
   @visibleForTesting
-  static double maxTitleScaleFactor(double titleFontSize) =>
-      _kTextBudget / (titleFontSize * _kTitleLineHeight);
+  static double maxTitleScaleFactor(
+    double titleFontSize, {
+    double budget = _kTextBudget,
+  }) => budget / (titleFontSize * _kTitleLineHeight);
 
   /// Apple 内联标题的字阶（iOS 26 bar title 17 / macOS 26 窗口标题 15，semibold），
   /// 叠上用户的页面标题样式（拍板台 DN2p82rNPg）。
@@ -297,6 +306,10 @@ class FushiPageChromeTitle extends StatelessWidget {
             height: _kSubtitleLineHeight,
             leadingDistribution: TextLeadingDistribution.even,
           );
+    final double extent = apple
+        ? fushiAppleFloatingExtent(context)
+        : kFushiPageChromeExtent;
+    final double budget = extent - 2;
     final TextStyle titleStyle = apple
         ? _appleTitleStyle(context)
         : titleStyleOf(context);
@@ -308,6 +321,7 @@ class FushiPageChromeTitle extends StatelessWidget {
           textScaler: scaler,
           titleFontSize: titleFontSize,
           subtitleFontSize: subtitleStyle.fontSize ?? 12,
+          budget: budget,
         );
     Widget content = Column(
       mainAxisSize: MainAxisSize.min,
@@ -330,12 +344,12 @@ class FushiPageChromeTitle extends StatelessWidget {
       );
     }
     final Widget scaled = MediaQuery.withClampedTextScaling(
-      maxScaleFactor: maxTitleScaleFactor(titleFontSize),
+      maxScaleFactor: maxTitleScaleFactor(titleFontSize, budget: budget),
       child: content,
     );
     if (apple) {
       return SizedBox(
-        height: fushiAppleFloatingExtent(context),
+        height: extent,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 4),
           child: Align(
@@ -357,20 +371,32 @@ class FushiPageChromeTitle extends StatelessWidget {
 /// strut，所以这里把子 [Text] 换成带 [strut] 的同一份 [Text]；其它 widget
 /// 原样返回（它们自己负责行高）。
 class _StrutScope extends StatelessWidget {
-  const _StrutScope({required this.strut, required this.child});
+  const _StrutScope({
+    required this.strut,
+    required this.maxLineHeight,
+    required this.child,
+  });
 
   final StrutStyle strut;
+  final double maxLineHeight;
   final Widget child;
+
+  TextStyle? _capHeight(TextStyle? style) {
+    final double? h = style?.height;
+    if (h == null || h <= maxLineHeight) return style;
+    return style!.copyWith(height: maxLineHeight);
+  }
 
   @override
   Widget build(BuildContext context) {
     final Widget current = child;
     if (current is! Text || current.strutStyle != null) return current;
+    final TextStyle? effectiveStyle = _capHeight(current.style);
     if (current.textSpan != null) {
       return Text.rich(
         current.textSpan!,
         key: current.key,
-        style: current.style,
+        style: effectiveStyle,
         strutStyle: strut,
         textAlign: current.textAlign,
         textDirection: current.textDirection,
@@ -389,7 +415,7 @@ class _StrutScope extends StatelessWidget {
     return Text(
       current.data!,
       key: current.key,
-      style: current.style,
+      style: effectiveStyle,
       strutStyle: strut,
       textAlign: current.textAlign,
       textDirection: current.textDirection,

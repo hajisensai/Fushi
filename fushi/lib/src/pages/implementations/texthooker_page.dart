@@ -3526,7 +3526,9 @@ class _SessionTool {
               label,
               style: dangerColor == null ? null : TextStyle(color: dangerColor),
             ),
-            subtitle: value == null ? null : Text(value!, maxLines: 1),
+            subtitle: value == null
+                ? null
+                : Text(value!, maxLines: 1, overflow: TextOverflow.ellipsis),
             trailing: selected == null
                 ? FushiIcon(
                     Icons.chevron_right,

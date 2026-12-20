@@ -34,10 +34,15 @@ install: function(C) {
       var n = Number(value);
       return Number.isFinite(n) ? Math.max(0, Math.min(50, n)) : 0;
     }
-    root.style.setProperty('--reader-margin-top', (h * pct(C.marginTop) / 100) + 'px');
-    root.style.setProperty('--reader-margin-bottom', (h * pct(C.marginBottom) / 100) + 'px');
-    root.style.setProperty('--reader-margin-left', (w * pct(C.marginLeft) / 100) + 'px');
-    root.style.setProperty('--reader-margin-right', (w * pct(C.marginRight) / 100) + 'px');
+    var mt = Math.round(h * pct(C.marginTop) / 100);
+    var mb = Math.round(h * pct(C.marginBottom) / 100);
+    var ml = Math.round(w * pct(C.marginLeft) / 100);
+    var mr = Math.round(w * pct(C.marginRight) / 100);
+    window.__fushiReaderBaseMargins = { w: w, h: h, mt: mt, mb: mb, ml: ml, mr: mr };
+    root.style.setProperty('--reader-margin-top', mt + 'px');
+    root.style.setProperty('--reader-margin-bottom', mb + 'px');
+    root.style.setProperty('--reader-margin-left', ml + 'px');
+    root.style.setProperty('--reader-margin-right', mr + 'px');
   };
   window.__fushiApplyReaderMargins(C.dartPageWidth, C.dartPageHeight);
   M.selection(C, K);
@@ -1157,6 +1162,9 @@ updateLive: function(patch) {
   var last = window.__fushiReaderMarginsLast;
   if (marginsChanged && last && window.__fushiApplyReaderMargins) {
     window.__fushiApplyReaderMargins(last.w, last.h);
+    if (window.fushiReader && window.fushiReader._snapMultiColumnMargin) {
+      window.fushiReader._snapMultiColumnMargin();
+    }
   }
   return marginsChanged;
 }

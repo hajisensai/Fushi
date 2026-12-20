@@ -371,6 +371,9 @@ class _SubtitleTranscriptTextState extends State<SubtitleTranscriptText> {
   }
 
   Widget _buildParagraph(BuildContext context) {
+    final TextStyle effectiveStyle = DefaultTextStyle.of(
+      context,
+    ).style.merge(widget.style);
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final bool showCaret = widget.caret != null || _focused;
@@ -382,7 +385,7 @@ class _SubtitleTranscriptTextState extends State<SubtitleTranscriptText> {
             : (widget.caret ?? _caret).clamp(0, graphemes.length - 1);
         final TextSpan textSpan = showCaret && graphemes.isNotEmpty
             ? TextSpan(
-                style: widget.style,
+                style: effectiveStyle,
                 children: <TextSpan>[
                   TextSpan(text: graphemes.take(caret).join()),
                   TextSpan(
@@ -396,7 +399,7 @@ class _SubtitleTranscriptTextState extends State<SubtitleTranscriptText> {
                   TextSpan(text: graphemes.skip(caret + 1).join()),
                 ],
               )
-            : _plainOrRichSpan();
+            : _plainOrRichSpan(effectiveStyle);
         final TextDirection textDirection = Directionality.of(context);
         final TextScaler textScaler = MediaQuery.textScalerOf(context);
         final double maxWidth = constraints.maxWidth;
@@ -506,14 +509,16 @@ class _SubtitleTranscriptTextState extends State<SubtitleTranscriptText> {
     );
   }
 
-  TextSpan _plainOrRichSpan() {
+  TextSpan _plainOrRichSpan(TextStyle effectiveStyle) {
     final InlineSpan? rich = widget.richSpan;
-    if (rich == null) return TextSpan(text: widget.text, style: widget.style);
+    if (rich == null) {
+      return TextSpan(text: widget.text, style: effectiveStyle);
+    }
     assert(
       rich.toPlainText(includeSemanticsLabels: false) == widget.text,
       'richSpan must flatten to text',
     );
-    return TextSpan(style: widget.style, children: <InlineSpan>[rich]);
+    return TextSpan(style: effectiveStyle, children: <InlineSpan>[rich]);
   }
 
   /// 没有高亮时原样返回 [child]（调用方的组件树零变化）；有高亮时在字形之下

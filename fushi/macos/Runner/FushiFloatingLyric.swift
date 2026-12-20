@@ -886,14 +886,38 @@ final class FloatingLyricController: NSObject {
     return kFloatingLyricButtonSize + kFloatingLyricControlsTop
   }
 
-  /// 正文区（视图翻转坐标）：顶部留工具条带，左右 textPadding、底部半个 padding
-  /// （Windows text_rect_ 同式）。
-  private func textRect(in bounds: CGRect) -> CGRect {
+  private var textBleed: CGFloat {
+    let outline = max(0, min(8, style.outlineWidth))
+    return outline > 0 && (style.outlineColor >> 24) != 0 ? ceil(outline) : 0
+  }
+
+  /// 绘制裁剪区：外框在正文区基础上外放描边 bleed，并夹在窗口范围与工具条带之下，
+  /// 避免四边描边被切平且不侵入顶部工具条。
+  private func textClipRect(in bounds: CGRect) -> CGRect {
     let pad = max(0, min(120, style.textPadding))
-    return CGRect(
+    let bleed = textBleed
+    let outer = CGRect(
       x: pad, y: controlsHeight,
       width: max(1, bounds.width - pad * 2),
       height: max(1, bounds.height - controlsHeight - pad * 0.5))
+    let allowed = CGRect(
+      x: 0, y: controlsHeight,
+      width: bounds.width, height: max(1, bounds.height - controlsHeight))
+    return outer.insetBy(dx: -bleed, dy: -bleed).intersection(allowed)
+  }
+
+  /// 正文区（视图翻转坐标）：顶部留工具条带，左右 textPadding、底部半个 padding，
+  /// 并额外内缩描边 bleed（Windows text_rect_ 同式），让描边落在裁剪区内。
+  private func textRect(in bounds: CGRect) -> CGRect {
+    let pad = max(0, min(120, style.textPadding))
+    let bleed = textBleed
+    let insetX = min(pad + bleed, max(0, bounds.width * 0.5 - 0.5))
+    let insetTop = min(controlsHeight + bleed, max(0, bounds.height - 1))
+    let insetBottom = max(pad * 0.5, bleed)
+    return CGRect(
+      x: insetX, y: insetTop,
+      width: max(1, bounds.width - insetX * 2),
+      height: max(1, bounds.height - insetTop - insetBottom))
   }
 
   // MARK: 排版
@@ -1025,10 +1049,11 @@ final class FloatingLyricController: NSObject {
     ctx.fillPath()
 
     let rect = textRect(in: bounds)
+    let clipRect = textClipRect(in: bounds)
     ensureLayout(width: rect.width)
     let origin = textOrigin(in: rect)
     ctx.saveGState()
-    ctx.clip(to: rect)
+    ctx.clip(to: clipRect)
     // 区间高亮（音节 / 句内区间；Dart 按音节边界下发，不逐帧）。
     let length = (text as NSString).length
     if highlightStart >= 0, highlightLength > 0, highlightStart < length {
