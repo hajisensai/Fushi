@@ -8,7 +8,8 @@ import 'package:fushi_engine/media/collections/collection_section_loader.dart';
 import 'package:fushi_engine/media/tracking/remote_anime_link.dart';
 import 'package:fushi_engine/media/video/media_server_video_path.dart';
 import 'package:fushi_engine/media/video/episode_near_end.dart';
-import 'package:fushi_engine/media/video/scraper/filename_parser.dart';
+import 'package:fushi_engine/media/video/video_filename_parser.dart'
+    show parseVideoFilename;
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_library_naming.dart'
     show videoSeasonToken;
@@ -376,9 +377,11 @@ final class MediaServerLibraryCoverage {
 /// The episode number [video] stands for by its title (`S01E46`,
 /// `Episode 46`, ` - 46`), the same parse automatic linking uses for a
 /// single file; null when the title names none. A hand link of the video
-/// starts there (its progress is the starting number).
+/// starts there (its progress is the starting number). A movie title
+/// (`Doraemon Movie 01 (1980)`) names no episode: its number is which movie
+/// it is (`parseVideoFilename`, BUG-6240).
 int? videoEpisodeNumberForTracking(VideoBookRow video) {
-  final int? episode = FilenameParser.parse(video.title).episode;
+  final int? episode = parseVideoFilename(video.title).episode;
   return episode != null && episode > 0 ? episode : null;
 }
 
