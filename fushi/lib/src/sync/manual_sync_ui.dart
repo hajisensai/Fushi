@@ -342,6 +342,19 @@ Future<ManualSyncOutcome> runPullToRefreshSync({
   announceBusy: false,
 );
 
+/// 显式仅跑互联通道的手动同步（例如有声书冲突选「保留本机这份」后当场推给互联对端）。
+/// 与下拉刷新分开命名，避免媒体页直调通用全通道同步外壳。
+Future<ManualSyncOutcome> runInterconnectSyncWithFeedback({
+  required BuildContext context,
+  required AppModel appModel,
+}) => runManualSyncWithFeedback(
+  context: context,
+  appModel: appModel,
+  onlyChannels: const <SyncAssetChannelScope>{
+    SyncAssetChannelScope.interconnect,
+  },
+);
+
 /// 设置页「词典 / 本地音频数据库」两行的显式上传 / 下载动作在 UI 层的入口。
 ///
 /// 与 [runManualSyncWithFeedback] 共用同一个反馈外壳 —— 它跑的是

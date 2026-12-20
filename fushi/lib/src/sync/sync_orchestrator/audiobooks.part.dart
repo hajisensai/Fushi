@@ -340,13 +340,34 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
           ),
         );
         report.audiobooksExported++;
+        // 旧 host 的 PUT 应答不带内容版本（[kAssetContentRevisionHeader]）：推完再读一次清单
+        // 取 [key] 此刻的版本，给 [recordRemoteAudiobookPush] 记对齐点（host 落盘后按它自己
+        // 的路径 / 修改时刻重算，本机算不出来）。清单读失败 → null（记录删掉，下一轮当成
+        // 没有记录重新对齐，不会误判成「host 改过」把刚推上去的再拉回来）。
+        String? resolvedHostRevision = hostRevision;
+        if (resolvedHostRevision == null) {
+          try {
+            for (final RemoteAudiobookInfo r
+                in await backend.listRemoteAudiobooks()) {
+              if (r.bookKey == key) {
+                resolvedHostRevision = r.contentRevision;
+                break;
+              }
+            }
+          } catch (e) {
+            _rethrowIfAbortsRound(e);
+            _noteDimensionError(
+              report,
+              'live audiobook revision after push',
+              e,
+            );
+          }
+        }
         await recordRemoteAudiobookPush(
           db: _db,
           client: backend,
           key: remoteAudiobookRevisionKeyForBook(key),
-          hostRevision:
-              hostRevision ??
-              await _hostAudiobookRevisionAfterPush(report, backend, key),
+          hostRevision: resolvedHostRevision,
           localRevision: localRevision,
         );
       } catch (e) {
@@ -556,28 +577,6 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
       }
     }
     return _AudiobookUpdatePlan(push: push, pull: pull);
-  }
-
-  /// 旧 host 的 PUT 应答不带内容版本（[kAssetContentRevisionHeader]）：推完再读一次清单
-  /// 取 [bookKey] 此刻的版本，给 [recordRemoteAudiobookPush] 记对齐点（host 落盘后按它
-  /// 自己的路径 / 修改时刻重算，本机算不出来）。清单读失败 → null（记录删掉，下一轮当成
-  /// 没有记录重新对齐，不会误判成「host 改过」把刚推上去的再拉回来）。
-  Future<String?> _hostAudiobookRevisionAfterPush(
-    SyncRunReport report,
-    InterconnectSyncBackend backend,
-    String bookKey,
-  ) async {
-    try {
-      for (final RemoteAudiobookInfo r
-          in await backend.listRemoteAudiobooks()) {
-        if (r.bookKey == bookKey) return r.contentRevision;
-      }
-      return null;
-    } catch (e) {
-      _rethrowIfAbortsRound(e);
-      _noteDimensionError(report, 'live audiobook revision after push', e);
-      return null;
-    }
   }
 }
 

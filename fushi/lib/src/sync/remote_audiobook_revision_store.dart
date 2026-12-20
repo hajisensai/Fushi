@@ -20,16 +20,14 @@ import 'package:fushi/src/sync/remote_audiobook_revision.dart';
 import 'package:fushi/src/sync/remote_book_client.dart';
 import 'package:fushi/src/sync/sync_repository.dart' show SyncRepository;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
-import 'package:fushi_audio/fushi_audio.dart'
-    show AudiobookIdentityRows, loadAudiobookIdentityRowsByWireIdentity;
-import 'package:fushi_core/fushi_core.dart'
-    show AudiobookRow, FushiDatabase, SrtBookRow;
-import 'package:fushi_engine/sync/audiobook_content_fingerprint.dart'
-    show AudiobookContentFingerprint, audiobookContentFingerprint;
-import 'package:fushi_engine/sync/audiobook_content_revision.dart'
-    show audiobookContentState;
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_engine/sync/local_library_host_service.dart'
+    show LocalAudiobookContent, localAudiobookContentForWireIdentity;
 import 'package:fushi_engine/sync/sync_asset_package_service.dart'
     show SyncAssetPackageService;
+
+export 'package:fushi_engine/sync/local_library_host_service.dart'
+    show LocalAudiobookContent;
 
 /// 设备本地偏好 [kInterconnectAudiobookRevisionsPrefKey] 的读写。
 ///
@@ -176,13 +174,6 @@ Future<String> remoteAudiobookRevisionSource(
 String remoteAudiobookRevisionSourceId(String librarySourceId, String? host) =>
     '$librarySourceId|${host ?? ''}';
 
-/// 本机一本有声书此刻的内容：版本（`audiobookContentState`，只跟本机自己比）与跨设备
-/// 可比的指纹（`audiobookContentFingerprint`，只有 EPUB 有声书有）。
-typedef LocalAudiobookContent = ({
-  String revision,
-  AudiobookContentFingerprint? fingerprint,
-});
-
 /// 本机这本有声书此刻的 [LocalAudiobookContent]，按记录键
 /// （[remoteAudiobookRevisionKeyForBook] / [remoteAudiobookRevisionKeyForSrt]）找本机的
 /// 行；查无此书（或身份没有配对字幕行）返回 null。[withFingerprint] 为 false 时不算指纹
@@ -194,25 +185,10 @@ Future<LocalAudiobookContent?> localAudiobookContent(
 }) async {
   final String? identity = remoteAudiobookWireIdentityOfKey(key);
   if (identity == null) return null;
-  final AudiobookIdentityRows? rows =
-      await loadAudiobookIdentityRowsByWireIdentity(db, identity);
-  final SrtBookRow? srt = rows?.srtBook;
-  if (rows == null || srt == null) return null;
-  final String revision = (await audiobookContentState(
-    audiobook: rows.audiobooksRow,
-    srtBook: srt,
-  )).revision;
-  final AudiobookRow? audiobook = rows.audiobooksRow;
-  return (
-    revision: revision,
-    fingerprint: withFingerprint && audiobook != null
-        ? await audiobookContentFingerprint(
-            db,
-            audiobook: audiobook,
-            srtBook: srt,
-            revision: revision,
-          )
-        : null,
+  return localAudiobookContentForWireIdentity(
+    db,
+    identity,
+    withFingerprint: withFingerprint,
   );
 }
 

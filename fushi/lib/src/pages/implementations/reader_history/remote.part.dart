@@ -1540,9 +1540,10 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         // （解包要覆盖 / 删掉它开着的文件，与删除书同一做法，BUG-6282）。首次下载时
         // 本机没有这本，空操作。
         if (localBookKey != null) {
-          await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(
-            <String>[localBookKey],
-          );
+          await ref
+              .read(audiobookHostProvider)
+              .audiobookSession
+              .stopIfPlayingAny(<String>[localBookKey]);
         }
         await SyncAssetPackageService(
           db: appModel.database,
@@ -1712,12 +1713,9 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     ).keepLocalForConflict(remoteAudiobookRevisionKeyForBook(bookKey));
     if (!mounted) return;
     if (marked) {
-      await runManualSyncWithFeedback(
+      await runInterconnectSyncWithFeedback(
         context: context,
         appModel: appModel,
-        onlyChannels: const <SyncAssetChannelScope>{
-          SyncAssetChannelScope.interconnect,
-        },
       );
     }
     if (!mounted) return;
@@ -2266,9 +2264,9 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         fresh: fresh,
       );
       // 重新下载覆盖本机这本：正在播就先停下（会话身份 = uid，BUG-6282）。
-      await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
-        book.identity,
-      ]);
+      await ref.read(audiobookHostProvider).audiobookSession.stopIfPlayingAny(
+        <String>[book.identity],
+      );
       await SyncAssetPackageService(
         db: appModel.database,
       ).importAudioDatabasePackage(

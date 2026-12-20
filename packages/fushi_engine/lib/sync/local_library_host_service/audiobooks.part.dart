@@ -365,3 +365,41 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
 
 /// [LocalAudiobookLibraryHost._exportSourceOf] 的结果。
 typedef _ExportSource = ({String srtBookUid, String? bookKey});
+
+/// 本机一本有声书此刻的内容：版本（`audiobookContentState`，只跟本机自己比）与跨设备
+/// 可比的指纹（`audiobookContentFingerprint`，只有 EPUB 有声书有）。
+typedef LocalAudiobookContent = ({
+  String revision,
+  AudiobookContentFingerprint? fingerprint,
+});
+
+/// 按 wire 身份（[AudiobookIdentity.progressKey]）读取本机有声书此刻的
+/// [LocalAudiobookContent]（行级版本 + 可选指纹，与 [LocalAudiobookLibraryHost.listAudiobooks]
+/// 同源）。查无此书（或身份没有配对字幕行）返回 null。[withFingerprint] 为 false 时不算指纹
+/// （要读全书 cue；只要版本的调用方不付这份钱）。
+Future<LocalAudiobookContent?> localAudiobookContentForWireIdentity(
+  FushiDatabase db,
+  String identity, {
+  bool withFingerprint = true,
+}) async {
+  final AudiobookIdentityRows? rows =
+      await loadAudiobookIdentityRowsByWireIdentity(db, identity);
+  final SrtBookRow? srt = rows?.srtBook;
+  if (rows == null || srt == null) return null;
+  final AudiobookRow? audiobook = rows.audiobooksRow;
+  final String revision = (await audiobookContentState(
+    audiobook: audiobook,
+    srtBook: srt,
+  )).revision;
+  return (
+    revision: revision,
+    fingerprint: withFingerprint && audiobook != null
+        ? await audiobookContentFingerprint(
+            db,
+            audiobook: audiobook,
+            srtBook: srt,
+            revision: revision,
+          )
+        : null,
+  );
+}
