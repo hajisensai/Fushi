@@ -7,6 +7,7 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:test/test.dart';
 
 import '../../../packages/fushi_core/test/support/legacy_ladder_fixture.dart';
+import '../sync/temp_dir_cleanup.dart';
 
 /// v161：`item_scrape_meta` / `item_images`——单本书 / 漫画 / 字幕书 / 游戏的刮削资料
 /// 与横版背景图（2026-11-16 所有者：刮削过的条目都走系列色块）。纯新增建表、幂等；
@@ -33,7 +34,7 @@ void main() {
     final Directory directory = Directory.systemTemp.createTempSync(
       'itemscrapev161',
     );
-    addTearDown(() => directory.deleteSync(recursive: true));
+    addTearDown(() => cleanupTempDir(directory));
     final String path = createV182In(directory);
 
     final sqlite.Database raw = sqlite.sqlite3.open(path);
@@ -70,7 +71,7 @@ void main() {
     final Directory directory = Directory.systemTemp.createTempSync(
       'itemscrapev161idem',
     );
-    addTearDown(() => directory.deleteSync(recursive: true));
+    addTearDown(() => cleanupTempDir(directory));
     final String path = createV182In(directory);
 
     final FushiDatabase seeded = openThroughV182(path);

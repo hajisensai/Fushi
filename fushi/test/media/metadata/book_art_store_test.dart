@@ -13,6 +13,7 @@ import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 
 import '../../helpers/managed_file_reclaim.dart';
+import '../../sync/temp_dir_cleanup.dart';
 
 /// 刮削层存储：写 / 读 / 快照撤销往返；横幅 = 书的背景图（item_images，BUG-6012）：
 /// 贴上 / 不覆盖别处来的背景图 / 清除只撤本层贴的 / 撤销贴回 / 旧版目录一次性搬家。
@@ -72,7 +73,7 @@ void main() {
   tearDown(() async {
     BookArtStore.resetForTesting();
     await db.close();
-    if (thumbs.existsSync()) await thumbs.delete(recursive: true);
+    await cleanupTempDir(thumbs);
   });
 
   Future<ItemScrapeKey> seed(String bookKey) async {
