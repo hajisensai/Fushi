@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-20T18:04:36Z",
+ "generatedAt": "2026-12-20T18:15:46Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "f24718950059a0caa76d9e714597664a360ecfe0",
@@ -12,7 +12,7 @@
    "version": "3.4.2",
    "sha": "f24718950059a0caa76d9e714597664a360ecfe0",
    "unknown": false,
-   "publishedAt": "2026-12-20T18:04:23Z",
+   "publishedAt": "2026-12-20T18:15:27Z",
    "testflight": false,
    "baseSeq": 38337,
    "prs": [
@@ -25,16 +25,13 @@
      "state": "ok"
     },
     "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50657152347"
+     "state": "ok"
     },
     "macos": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50657152347"
+     "state": "ok"
     },
     "ios": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50657152347"
+     "state": "ok"
     }
    }
   },
@@ -93,48 +90,10 @@
      "state": "ok"
     }
    }
-  },
-  {
-   "seq": 38313,
-   "version": "3.4.2",
-   "sha": "03a8f398810dd9519b4b21ce03012df38745bb91",
-   "unknown": false,
-   "publishedAt": "2026-12-20T12:38:07Z",
-   "testflight": true,
-   "baseSeq": 38304,
-   "prs": [
-    5436
-   ],
-   "direct": [],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50620364058"
-    },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
   }
  ],
  "pending": null,
  "prs": {
-  "5436": {
-   "number": 5436,
-   "title": "integ: 集成 Windows 格式检查、发布并行、测试清理与空闲协助优化",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-20T11:40:23Z",
-   "additions": 233,
-   "deletions": 43,
-   "labels": []
-  },
   "5445": {
    "number": 5445,
    "title": "integ: 7 项 CI 优化，桌面发布缓存、依赖下载和空闲调度",
