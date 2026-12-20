@@ -11,6 +11,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
 
+import '../../../sync/temp_dir_cleanup.dart';
 import 'tracking_plugin_test_support.dart';
 
 /// The built-in Bangumi token moves into the real bundled plugin (asset
@@ -49,7 +50,7 @@ void main() {
   tearDown(() async {
     await manager.dispose();
     await db.close();
-    if (root.existsSync()) root.deleteSync(recursive: true);
+    await cleanupTempDir(root);
   });
 
   Future<BangumiTokenMigration> migrate() => migrateBangumiTokenToPlugin(

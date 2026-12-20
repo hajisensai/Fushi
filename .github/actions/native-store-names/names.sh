@@ -203,12 +203,15 @@ case "$platform" in
         paths="$(crate_paths "$crate")"
         while IFS= read -r path; do linux_sources+=("$path"); done <<< "$paths"
       done
-      container=(tool/linux/Dockerfile tool/linux/build_image.sh tool/linux/build_bundle.sh .github/workflows/_build-linux.yml)
+      # Literal paths are hash inputs, not invocations of the bundle or
+      # bootstrap scripts. Keep them separate from shell command text.
+      container=('tool/linux/Dockerfile' 'tool/linux/build_image.sh' 'tool/linux/build_bundle.sh' '.github/workflows/_build-linux.yml')
+      build_scripts=('tool/native_libs.sh' 'tool/bootstrap.sh' 'tool/linux/release_cache.py')
       packages="dpkg=${LINUX_BUILD_PACKAGES:-}"
       names+=(
         "torrent=trixie-x64-torrent-v1-$(tree_hash "$packages vcpkg=${LINUX_BUILD_VCPKG:-}" "${container[@]}" "${TORRENT[@]}")"
         "anki_sync_release=trixie-x64-anki-v1-$(tree_hash "$packages" "${container[@]}" .cargo "${ANKI_SYNC[@]}")"
-        "packaged=trixie-x64-rust-v1-$(tree_hash "$packages" "${container[@]}" "${PACKAGED_INPUTS[@]}" "${linux_sources[@]}" tool/native_libs.sh tool/bootstrap.sh tool/linux/release_cache.py)"
+        "packaged=trixie-x64-rust-v1-$(tree_hash "$packages" "${container[@]}" "${PACKAGED_INPUTS[@]}" "${linux_sources[@]}" "${build_scripts[@]}")"
       )
     fi
     # Flatpak BaseApp (WebKit, mpv, ...; release-desktop.yml flatpak-baseapp job). It is
