@@ -1078,6 +1078,19 @@ List<File> _listFiles(String dir) {
 HttpClient _httpClient() =>
     HttpClient()..findProxy = HttpClient.findProxyFromEnvironment;
 
+class ArchiveHttpException extends PatchedPubException {
+  ArchiveHttpException(String url, this.statusCode)
+    : super('GET $url: HTTP $statusCode');
+  final int statusCode;
+}
+
+typedef ArchiveGet =
+    Future<Uint8List> Function(
+      String url, {
+      required Duration stall,
+      Map<String, String> headers,
+    });
+
 Future<Uint8List> _httpGet(
   String url, {
   required Duration stall,
@@ -1097,7 +1110,7 @@ Future<Uint8List> _httpGet(
       b.add(chunk);
     }
     if (res.statusCode != 200) {
-      throw PatchedPubException('GET $url: HTTP ${res.statusCode}');
+      throw ArchiveHttpException(url, res.statusCode);
     }
     return b.takeBytes();
   } on SocketException catch (e) {
@@ -1122,6 +1135,7 @@ Future<Uint8List> hostedArchive(
   String name,
   String version, {
   String? expectSha256,
+  ArchiveGet getBytes = _httpGet,
 }) async {
   final File cached = File('${env.store}/archives/$name-$version.tar.gz');
   if (cached.existsSync()) {
@@ -1129,28 +1143,38 @@ Future<Uint8List> hostedArchive(
     if (expectSha256 == null || sha256Hex(bytes) == expectSha256) return bytes;
     cached.deleteSync();
   }
-  final Map<String, Object?> info =
-      jsonDecode(
-            utf8.decode(
-              await _httpGet(
-                stall: env.httpStall,
-                '${env.hostedUrl}/api/packages/$name/versions/${Uri.encodeComponent(version)}',
-                headers: <String, String>{
-                  'accept': 'application/vnd.pub.v2+json',
-                },
-              ),
-            ),
-          )
-          as Map<String, Object?>;
-  final String? archiveUrl = info['archive_url'] as String?;
-  final String? want =
-      expectSha256 ?? (info['archive_sha256'] as String?)?.toLowerCase();
-  if (archiveUrl == null || want == null) {
-    throw PatchedPubException(
-      '${env.hostedUrl} gave no archive_url / archive_sha256 for $name $version',
-    );
+  // Only pub.dev has this known fast path. Mirrors and unpinned
+  // archives always use the registry's URL and (when needed) digest.
+  Uint8List? bytes;
+  String? want = expectSha256;
+  final String encoded = Uri.encodeComponent(version);
+  final String direct = 'https://pub.dev/api/archives/$name-$encoded.tar.gz';
+  ArchiveHttpException? missing;
+  if (env.hostedUrl == 'https://pub.dev' && want != null) {
+    try {
+      bytes = await getBytes(direct, stall: env.httpStall);
+    } on ArchiveHttpException catch (e) {
+      if (e.statusCode != 404 && e.statusCode != 410) rethrow;
+      missing = e;
+    }
   }
-  final Uint8List bytes = await _httpGet(archiveUrl, stall: env.httpStall);
+  if (bytes == null) {
+    final Uint8List metadata = await getBytes(
+      '${env.hostedUrl}/api/packages/$name/versions/$encoded',
+      stall: env.httpStall,
+      headers: const <String, String>{'accept': 'application/vnd.pub.v2+json'},
+    );
+    final info = jsonDecode(utf8.decode(metadata)) as Map<String, Object?>;
+    final String? archiveUrl = info['archive_url'] as String?;
+    want ??= (info['archive_sha256'] as String?)?.toLowerCase();
+    if (archiveUrl == null || want == null) {
+      throw PatchedPubException(
+        '${env.hostedUrl} gave no archive_url / archive_sha256 for $name $version',
+      );
+    }
+    if (missing != null && archiveUrl == direct) throw missing;
+    bytes = await getBytes(archiveUrl, stall: env.httpStall);
+  }
   final String got = sha256Hex(bytes);
   if (got != want) {
     throw PatchedPubException(

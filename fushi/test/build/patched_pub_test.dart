@@ -90,7 +90,21 @@ void main() {
 
   tearDown(() async {
     await server.close(force: true);
-    tmp.deleteSync(recursive: true);
+    // A just-written store/used marker can still be busy on Windows.
+    // Keep this standalone Dart suite independent of Flutter's backup service.
+    for (int attempt = 0; ; attempt++) {
+      try {
+        await tmp.delete(recursive: true);
+        break;
+      } on FileSystemException catch (e) {
+        if (!Platform.isWindows ||
+            attempt >= 4 ||
+            !const <int>{5, 32, 145}.contains(e.osError?.errorCode)) {
+          rethrow;
+        }
+        await Future<void>.delayed(Duration(milliseconds: 25 << attempt));
+      }
+    }
   });
 
   String sha(List<int> b) => crypto.sha256.convert(b).toString();
@@ -170,6 +184,92 @@ void main() {
     httpStall: stall,
     copyEntries: copy,
   );
+
+  group('pub.dev archive lookup', () {
+    const direct = 'https://pub.dev/api/archives/foo-1.0.0%2B4.tar.gz';
+    const metadata = 'https://pub.dev/api/packages/foo/versions/1.0.0%2B4';
+    const moved = 'https://cdn.example.org/foo.tar.gz';
+    final data = Uint8List.fromList([1, 2, 3]);
+    final pin = sha256Hex(data);
+    late PatchedPubEnv host;
+    late List<String> requests;
+    setUp(() {
+      requests = [];
+      host = PatchedPubEnv(
+        repoRoot: tmp.path,
+        pubCache: '${tmp.path}/cache',
+        store: '${tmp.path}/store',
+        hostedUrl: 'https://pub.dev',
+      );
+    });
+    Future<Uint8List> download({
+      String? digest,
+      int? status,
+      String url = moved,
+    }) => hostedArchive(
+      host,
+      'foo',
+      '1.0.0+4',
+      expectSha256: digest,
+      getBytes:
+          (path, {required stall, headers = const <String, String>{}}) async {
+            requests.add(path);
+            if (path == metadata) {
+              expect(headers['accept'], 'application/vnd.pub.v2+json');
+              return utf8.encode(
+                jsonEncode({'archive_url': url, 'archive_sha256': pin}),
+              );
+            }
+            if (path == direct && status != null) {
+              throw ArchiveHttpException(path, status);
+            }
+            return data;
+          },
+    );
+    test('pin downloads once, rechecks cache and repairs corruption', () async {
+      expect(await download(digest: pin), data);
+      expect(await download(digest: pin), data);
+      expect(requests, [direct]);
+      File('${host.store}/archives/foo-1.0.0+4.tar.gz').writeAsBytesSync([0]);
+      expect(await download(digest: pin), data);
+      expect(requests, [direct, direct]);
+    });
+    test('unlocked archive needs registry URL and digest', () async {
+      expect(await download(), data);
+      expect(requests, [metadata, moved]);
+    });
+    test('re-discover a moved archive on 404', () async {
+      expect(await download(digest: pin, status: 404), data);
+      expect(requests, [direct, metadata, moved]);
+    });
+    test('avoid repeating a gone URL', () async {
+      await expectLater(
+        download(digest: pin, status: 410, url: direct),
+        throwsA(isA<ArchiveHttpException>()),
+      );
+      expect(requests, [direct, metadata]);
+    });
+    test('no retry on server error', () async {
+      await expectLater(
+        download(digest: pin, status: 500),
+        throwsA(isA<ArchiveHttpException>()),
+      );
+      expect(requests, [direct]);
+    });
+    test('never accept a different digest even after discovery', () async {
+      for (final status in <int?>[null, 404]) {
+        await expectLater(
+          download(digest: sha256Hex(Uint8List(0)), status: status),
+          throwsA(isA<PatchedPubException>()),
+        );
+        expect(
+          File('${host.store}/archives/foo-1.0.0+4.tar.gz').existsSync(),
+          isFalse,
+        );
+      }
+      expect(requests, [direct, direct, metadata, moved]);
+    });
+  });
 
   String linkTarget(String repo) =>
       Link('$repo/$kLinkDir/foo').targetSync().replaceAll(r'\', '/');
