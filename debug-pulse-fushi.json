@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-20T18:43:40Z",
+ "generatedAt": "2026-12-20T19:03:19Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "cf7f90b0c66cb0d00d7e997d78dac5e933f6dff9",
-  "seq": 38341
+  "sha": "297ad42af8d83631c060e006157b2625b0599ec4",
+  "seq": 38343
  },
  "builds": [
   {
@@ -121,7 +121,33 @@
    }
   }
  ],
- "pending": null,
+ "pending": {
+  "headSha": "297ad42af8d83631c060e006157b2625b0599ec4",
+  "headSeq": 38343,
+  "prs": [
+   5453
+  ],
+  "direct": [],
+  "truncated": false,
+  "platforms": {
+   "android": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50666859980"
+   },
+   "windows": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50666860026"
+   },
+   "macos": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50666860026"
+   },
+   "ios": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50666860026"
+   }
+  }
+ },
  "prs": {
   "5445": {
    "number": 5445,
@@ -157,6 +183,15 @@
    "mergedAt": "2026-12-20T18:19:12Z",
    "additions": 70,
    "deletions": 10,
+   "labels": []
+  },
+  "5453": {
+   "number": 5453,
+   "title": "ci: 固定 Linux 发布 vcpkg 版本，避免无关更新触发 torrent 重编",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-20T19:02:12Z",
+   "additions": 65,
+   "deletions": 5,
    "labels": []
   }
  }
