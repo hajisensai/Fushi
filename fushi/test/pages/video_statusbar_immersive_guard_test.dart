@@ -41,7 +41,18 @@ void main() {
         expect(src, contains('_seekFromShortcut(controller, $sign$delta)'));
       }
     }
-    expect(src, contains('_showOsd(formatJumpHistoryTime(position))'));
+    final String shortcut = src.substring(
+      src.indexOf('Future<void> _seekFromShortcut('),
+      src.indexOf('Future<void> _seekRelative('),
+    );
+    expect(shortcut, contains('_videoJumpPositionLabel(controller)'));
+    expect(shortcut, contains('_showOsd(label)'));
+    expect(shortcut, isNot(contains('.sinkMs')));
+    final String history = File(
+      'lib/src/pages/implementations/video_fushi/jump_history.part.dart',
+    ).readAsStringSync();
+    expect(history, contains('_videoJumpPositionLabel(_controller)'));
+    expect(history, contains('formatJumpHistoryTime(position)'));
     expect(src, contains('_setShortcutSpeed(1.0)'));
   });
 
