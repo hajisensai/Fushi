@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_engine/sync/aggregate_wire_codec.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
@@ -102,6 +104,9 @@ class _FakeLibraryService implements FushiLibraryHostService {
   ];
   final List<String> deletedBooks = <String>[];
   final List<String> importedBooks = <String>[];
+  final List<({String? title, String tempBasename})> importedBookMeta =
+      <({String? title, String tempBasename})>[];
+  Error? importBookError;
 
   @override
   Future<List<RemoteBookInfo>> listBooks() async => books;
@@ -120,9 +125,17 @@ class _FakeLibraryService implements FushiLibraryHostService {
   @override
   Future<void> importBook(
     File epubFile, {
+    String? title,
     String? displayTitle,
     int displayTitleAt = 0,
   }) async {
+    if (importBookError != null) {
+      throw importBookError!;
+    }
+    importedBookMeta.add((
+      title: title,
+      tempBasename: p.basename(epubFile.path),
+    ));
     importedBooks.add(await epubFile.readAsString());
   }
 
@@ -772,4 +785,84 @@ void main() {
     expect(lib.bookProgress['三体']?.sectionIndex, 7);
     c.close();
   });
+
+  test(
+    'PUT /api/library/books/<title> 含 Windows 非法字符与保留名时使用安全临时名并透传原始书名',
+    () async {
+      final List<String> trickyTitles = <String>[
+        'ネトゲの嫁は女の子じゃないと思った?',
+        'ネトゲの嫁は女の子じゃないと思った? Lv.7',
+        'Title: Part*1 "Quoted" <Tag> | Pipe',
+        'CON',
+      ];
+      final List<Object> uncaught = <Object>[];
+      await runZonedGuarded(() async {
+        final HttpClient c = HttpClient();
+        try {
+          for (final String title in trickyTitles) {
+            final HttpClientRequest put = await c.putUrl(
+              Uri.parse(
+                '$base/api/library/books/${Uri.encodeComponent(title)}',
+              ),
+            );
+            put.headers.set('authorization', authHeader());
+            put.add(utf8.encode('EPUB:$title'));
+            final HttpClientResponse res = await put.close();
+            final String body = await res.transform(utf8.decoder).join();
+            expect(
+              res.statusCode,
+              200,
+              reason: 'title="$title" should succeed, body=$body',
+            );
+          }
+        } finally {
+          c.close();
+        }
+      }, (Object e, StackTrace _) => uncaught.add(e));
+      expect(uncaught, isEmpty, reason: '上传不应向 Zone 泄漏未捕获异常');
+      expect(
+        lib.importedBookMeta.map(
+          (({String? title, String tempBasename}) m) => m.title,
+        ),
+        trickyTitles,
+      );
+      expect(
+        lib.importedBookMeta
+            .map((({String? title, String tempBasename}) m) => m.tempBasename)
+            .toSet(),
+        <String>{'upload.epub'},
+      );
+      expect(lib.importedBooks, <String>[
+        for (final String t in trickyTitles) 'EPUB:$t',
+      ]);
+    },
+  );
+
+  test(
+    'PUT /api/library/books/<title> 导入抛错返回 500 含原因且不泄漏 UncaughtZone',
+    () async {
+      lib.importBookError = StateError('corrupt epub payload');
+      final List<Object> uncaught = <Object>[];
+      await runZonedGuarded(() async {
+        final HttpClient c = HttpClient();
+        try {
+          final HttpClientRequest put = await c.putUrl(
+            Uri.parse(
+              '$base/api/library/books/${Uri.encodeComponent('Broken? Book')}',
+            ),
+          );
+          put.headers.set('authorization', authHeader());
+          put.add(utf8.encode('BAD'));
+          final HttpClientResponse res = await put.close();
+          final String body = await res.transform(utf8.decoder).join();
+          expect(res.statusCode, 500);
+          expect(body, contains('Import failed:'));
+          expect(body, contains('corrupt epub payload'));
+        } finally {
+          c.close();
+        }
+      }, (Object e, StackTrace _) => uncaught.add(e));
+      expect(uncaught, isEmpty);
+    },
+  );
 }

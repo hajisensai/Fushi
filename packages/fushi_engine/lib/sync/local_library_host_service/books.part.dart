@@ -8,7 +8,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     implements BookLibraryHost, BookProgressBatchHost {
   LocalBookLibraryHost({
     required LibraryHostContext context,
-    required Future<String?> Function(File epubFile) importBookFromFile,
+    required LibraryBookImporter importBookFromFile,
     required LibraryOverrideTitleAdopter adoptOverrideTitle,
     required HostSlot<LibraryBookDiskCleanup> bookDiskCleanup,
     required HostSlot<OnlineMangaHostReader> onlineMangaReader,
@@ -22,7 +22,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
 
   /// 书籍导入回调。BUG-1503：返回落地后的真实 bookKey（重名加 `(2)` 后缀会改变派生键），
   /// 供 [importBook] 把推送方随行的显示名挂到正确的书上。
-  final Future<String?> Function(File epubFile) _importBookFromFile;
+  final LibraryBookImporter _importBookFromFile;
 
   /// 书不在库时的进度记录（progress-only，与有声书 / 视频模块共用一个）。
   final LocalProgressOnlyHost _progressOnly;
@@ -317,7 +317,9 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     // 不变，内容即真相）。
     if (format == BookFormat.manga) {
       final Directory tmpDir = await createScratchTemp('fushi_book_export');
-      final File out = File(p.join(tmpDir.path, '${row.bookKey}.epub'));
+      // 临时目录独占：固定安全文件名保留 `.epub` 扩展名（Content-Type 判定），
+      // 避免长 bookKey / 遗留特殊字符在 Windows 上写盘失败。
+      final File out = File(p.join(tmpDir.path, 'book.epub'));
       final bool ok = await repackageMangaBook(
         rootRegistry.localPathOrEmpty(row.extractDir),
         out.path,
@@ -337,7 +339,7 @@ final class LocalBookLibraryHost extends _LibraryHostModule
         throw StateError('pdf book has no file on disk: $title');
       }
       final Directory tmpDir = await createScratchTemp('fushi_book_export');
-      final File out = File(p.join(tmpDir.path, '${row.bookKey}.pdf'));
+      final File out = File(p.join(tmpDir.path, 'book.pdf'));
       await File(pdfBookFilePath(row)).copy(out.path);
       return out;
     }
@@ -348,9 +350,8 @@ final class LocalBookLibraryHost extends _LibraryHostModule
     }
 
     final Directory tmpDir = await createScratchTemp('fushi_book_export');
-    // 文件名用 title 但扩展名用 .epub，保证重导入时 fileName 是合法 epub 名。
-    final String safeBasename = '${row.bookKey}.epub';
-    final File out = File(p.join(tmpDir.path, safeBasename));
+    // 保留 `.epub` 扩展名（Content-Type 判定）；临时目录独占，用固定安全文件名。
+    final File out = File(p.join(tmpDir.path, 'book.epub'));
     // EPUB 根目录的判定与打包在同一个后台 isolate 里（repackageExtractedEpub）：
     // 找不到根 = 没有可导出的 EPUB 树，与旧行为一致抛 StateError → 404。
     final bool ok = await repackageExtractedEpub(
@@ -374,13 +375,14 @@ final class LocalBookLibraryHost extends _LibraryHostModule
   @override
   Future<void> importBook(
     File epubFile, {
+    String? title,
     String? displayTitle,
     int displayTitleAt = 0,
   }) async {
-    final Future<String?> Function(File) importer = _importBookFromFile;
+    final LibraryBookImporter importer = _importBookFromFile;
     String? bookKey;
     await _runExclusive(() async {
-      bookKey = await importer(epubFile);
+      bookKey = await importer(epubFile, title: title);
     });
     await _adoptPushedDisplayTitle(
       bookKey: bookKey,

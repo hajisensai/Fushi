@@ -103,10 +103,16 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
           return _peerPushVetoedResponse(request);
         }
         final Directory tmpDir = await createScratchTemp(tempPrefix);
-        final File tmp = File(p.join(tmpDir.path, '$id$tempExtension'));
+        // 临时目录已按本次请求独占，落盘用固定安全文件名、不把原始 URL id 拼进路径：
+        // 原始书名/词典名可含 Windows 非法字符（`?` `:` `*` `"` `<` `>` `|`）、保留设备名
+        // 或超长路径；逻辑身份通过参数显式透传给各域导入器（与 video.part.dart 同契约）。
+        final File tmp = File(p.join(tmpDir.path, 'upload$tempExtension'));
         final IOSink sink = tmp.openWrite();
+        // 提前挂上错误监听：文件打开或流写入失败时 `sink.done` 会异步 reject，未挂监听
+        // 会把同一错误额外漏进 Zone.handleUncaughtError；`await sink.close()` 仍照常抛给 catch。
+        unawaited(sink.done.catchError((Object _, StackTrace _) {}));
         try {
-          await request.read().forEach(sink.add);
+          await sink.addStream(request.read());
           await sink.close();
           final shelf.Response? refused = await refuseUploaded?.call(tmp);
           if (refused != null) return refused;
@@ -446,16 +452,17 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
             ) ??
             0;
         if (pdfBooks != null && await isPdfFile(bookFile)) {
-          // 标题 = URL 书名（去扩展名），host 端 bookKey 由它派生，与 EPUB / 漫画包同口径。
+          // 标题 = URL 原始书名（不从临时文件名反推），host 端 bookKey 由它派生，与 EPUB / 漫画包同口径。
           return pdfBooks.importPdfBook(
             bookFile,
-            title: p.basenameWithoutExtension(bookFile.path),
+            title: bookId,
             displayTitle: displayTitle,
             displayTitleAt: displayTitleAt,
           );
         }
         return svc.importBook(
           bookFile,
+          title: bookId,
           displayTitle: displayTitle,
           displayTitleAt: displayTitleAt,
         );

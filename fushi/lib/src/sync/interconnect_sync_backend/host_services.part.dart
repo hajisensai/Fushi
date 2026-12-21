@@ -434,7 +434,7 @@ mixin _HostServiceEndpoints on _InterconnectSession
       }),
     );
     final _HostReply res = await _sendUnbounded(req);
-    _checkStatus(res.statusCode, 'PUT /api/library/dictionaries/$name');
+    _checkReply(res, 'PUT /api/library/dictionaries/$name');
   }
 
   /// 通知对端 host 删除名为 [name] 的词典。

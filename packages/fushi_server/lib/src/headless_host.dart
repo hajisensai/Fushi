@@ -1108,18 +1108,21 @@ class HeadlessHost {
     refreshDictionaryCache: () async => _dictionaries?.refresh(),
     runExclusive: _mutex.run,
     runSyncStateExclusive: _syncStateMutex.run,
-    importBookFromFile: (File bookFile) async {
+    importBookFromFile: (File bookFile, {String? title}) async {
+      final String resolvedTitle = (title != null && title.isNotEmpty)
+          ? title
+          : p.basenameWithoutExtension(bookFile.path);
       if (await isMangaPackage(bookFile)) {
         return importMangaPackageFile(
           db: db,
           file: bookFile,
-          title: p.basenameWithoutExtension(bookFile.path),
+          title: resolvedTitle,
         );
       }
       return EpubImporter.importFromPath(
         db: db,
         filePath: bookFile.path,
-        fileName: p.basename(bookFile.path),
+        fileName: '$resolvedTitle.epub',
       );
     },
     localAudioStagingDir: paths.temp,

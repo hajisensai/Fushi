@@ -92,7 +92,27 @@ void main() {
       );
       expect(
         () => ops.checkStatus(500, 'GET /x'),
-        throwsA(isA<SyncBackendError>()),
+        throwsA(
+          isA<SyncBackendError>().having(
+            (SyncBackendError e) => e.message,
+            'message',
+            'GET /x failed: HTTP 500',
+          ),
+        ),
+      );
+      expect(
+        () => ops.checkStatus(
+          500,
+          'PUT /api/library/books/foo',
+          serverReason: const SyncErrorBody.text('Import failed: disk full'),
+        ),
+        throwsA(
+          isA<SyncBackendError>().having(
+            (SyncBackendError e) => e.message,
+            'message',
+            'PUT /api/library/books/foo failed: HTTP 500: Import failed: disk full',
+          ),
+        ),
       );
       expect(() => ops.checkStatus(207, 'PROPFIND /x'), returnsNormally);
     });

@@ -51,7 +51,7 @@ mixin _AudioEndpoints on _InterconnectSession {
       }),
     );
     final _HostReply res = await _sendUnbounded(req);
-    _checkStatus(res.statusCode, 'PUT /api/library/localaudio/$displayName');
+    _checkReply(res, 'PUT /api/library/localaudio/$displayName');
   }
 
   /// 通知对端 host 删除内容身份为 [contentId] 的本地音频来源（HBK-AUDIT-022：
@@ -139,7 +139,7 @@ mixin _AudioEndpoints on _InterconnectSession {
       }),
     );
     final _HostReply res = await _sendUnbounded(req);
-    _checkStatus(res.statusCode, 'PUT /api/library/audiobooks/$bookKey');
+    _checkReply(res, 'PUT /api/library/audiobooks/$bookKey');
   }
 
   /// 通知对端 host 删除 bookKey 为 [bookKey] 的有声书。
