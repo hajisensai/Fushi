@@ -667,32 +667,22 @@ mixin _FushiDbStatistics
               _isStudySegmentTombstonedIn(tombstones, row),
         );
     if (writable.isEmpty) return const <String>{};
-    // 已存戳一次读出（分块，避开 SQLite 变量上限）；同一批里重复的 uid 按顺序看前一条
-    // 落地后的戳，与逐条执行 upsert 的结果相同。
-    final Map<String, int> storedAt = <String, int>{};
-    final List<String> uids = <String>{
-      for (final StudySegmentsCompanion r in writable) r.uid.value,
-    }.toList();
-    const int chunk = 500;
-    for (int i = 0; i < uids.length; i += chunk) {
-      final List<String> part = uids.sublist(
-        i,
-        i + chunk < uids.length ? i + chunk : uids.length,
-      );
-      final List<TypedResult> found =
-          await (selectOnly(studySegments)
-                ..addColumns(<Expression<Object>>[
-                  studySegments.uid,
-                  studySegments.updatedAt,
-                ])
-                ..where(studySegments.uid.isIn(part)))
-              .get();
-      for (final TypedResult row in found) {
-        storedAt[row.read(studySegments.uid)!] = row.read(
-          studySegments.updatedAt,
-        )!;
-      }
-    }
+    // 通过集合绑定一次读出所有已存戳。同批重复的 uid 按输入顺序使用已落地的戳。
+    final Set<String> uids = <String>{
+      for (final StudySegmentsCompanion row in writable) row.uid.value,
+    };
+    final List<TypedResult> found =
+        await (selectOnly(studySegments)
+              ..addColumns(<Expression<Object>>[
+                studySegments.uid,
+                studySegments.updatedAt,
+              ])
+              ..where(studySegments.uid.isInKeys(uids)))
+            .get();
+    final Map<String, int> storedAt = <String, int>{
+      for (final TypedResult row in found)
+        row.read(studySegments.uid)!: row.read(studySegments.updatedAt)!,
+    };
     final Set<String> landed = <String>{};
     final List<(StudySegmentsCompanion, int)> toWrite =
         <(StudySegmentsCompanion, int)>[];
