@@ -32,6 +32,8 @@ import 'package:fushi/src/pages/implementations/music/music_server_pages.dart'
         musicAlbumDetailCover,
         musicBrowsePagePadding,
         musicBrowseScaffold;
+import 'package:fushi/src/pages/implementations/music/music_track_actions.dart'
+    show MusicMenuAction, MusicItemMenu, MusicMenuAnchor, showMusicActionMenu;
 import 'package:fushi/src/pages/implementations/music/music_track_list.dart';
 import 'package:fushi/src/pages/implementations/music/music_collection_view.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
@@ -136,49 +138,10 @@ class _MusicLocalPlaylistPageState extends ConsumerState<MusicLocalPlaylistPage>
         albums: const <String, MusicAlbumRow>{},
       );
     }
-    final FushiDatabase db = _app.database;
-    final String uid = widget.playlist.playlistUid;
-    final List<MusicPlaylistItem> items = await loadMusicPlaylistItems(
-      db,
-      uid,
-      hiddenTrack: mediaVisibility.hidesMusicTrack,
-    );
-    final Map<String, MusicAlbumRow> albums = <String, MusicAlbumRow>{};
-    for (final MusicPlaylistItem i in items) {
-      if (i.entry case MusicLocalEntry(:final MusicTrackRow track)) {
-        final String? a = track.albumUid;
-        if (a != null && !albums.containsKey(a)) {
-          final MusicAlbumRow? row = await db.getMusicAlbum(a);
-          if (row != null) albums[a] = row;
-        }
-      }
-    }
-    return (
-      playlist: await db.getMusicPlaylist(uid),
-      items: items,
-      albums: albums,
-    );
-  }
-
-  MusicPlaySource _source(MusicPlaylistRow p) =>
-      MusicPlaySource.playlist(p.playlistUid, title: p.name);
-
-  void _playAll(_PlaylistData d, {bool shuffle = false}) {
-    final MusicPlaylistRow p = d.playlist ?? widget.playlist;
-    final MusicTrackPathOf trackPathOf = musicTrackPathsOf(<MusicTrackRow>[
-      for (final MusicPlaylistItem i in d.items)
-        if (i.entry case MusicLocalEntry(:final MusicTrackRow track)) track,
-    ]);
-    final List<MusicPlayItem> items = <MusicPlayItem>[
-      for (final MusicPlaylistItem i in d.items)
-        ?i.entry.playItem(d.albums, trackPathOf: trackPathOf),
-    ];
-    unawaited(
-      _app.musicHost.musicSession.engine.playQueue(
-        items,
-        shuffle: shuffle,
-        source: _source(p),
-      ),
+    return _playlistData(
+      _app.database,
+      widget.playlist.playlistUid,
+      mediaVisibility,
     );
   }
 
@@ -214,65 +177,6 @@ class _MusicLocalPlaylistPageState extends ConsumerState<MusicLocalPlaylistPage>
         });
       }
     }
-  }
-
-  /// 导出 `.m3u8`：只导本地曲库曲目（文件路径）；远程曲目没有可写进列表文件的地址
-  /// （串流地址会过期、可能带凭据），计入跳过数提示。
-  void _export(_PlaylistData d) {
-    final MusicPlaylistRow p = d.playlist ?? widget.playlist;
-    final List<MusicPlaylistExportItem> items = <MusicPlaylistExportItem>[
-      for (final MusicPlaylistItem i in d.items)
-        if (i.entry case MusicLocalEntry(:final MusicTrackRow track))
-          MusicPlaylistExportItem(
-            location: rootRegistry.localPathOrEmpty(track.path),
-            title: track.title,
-            artist: track.artistCredit,
-            durationMs: track.durationMs,
-          ),
-    ];
-    unawaited(
-      musicExportPlaylistM3u8(
-        name: p.name,
-        items: items,
-        skipped: d.items.length - items.length,
-      ),
-    );
-  }
-
-  Future<void> _rename(MusicPlaylistRow p) async {
-    final String? name = await showFushiTextInputDialog(
-      context: context,
-      title: t.music_action_rename_playlist,
-      labelText: t.music_action_playlist_name,
-      initialValue: p.name,
-      icon: FushiIcons.edit,
-    );
-    if (name == null || name.isEmpty || name == p.name) return;
-    await _app.database.renameMusicPlaylist(
-      p.playlistUid,
-      name,
-      at: DateTime.now().millisecondsSinceEpoch,
-    );
-  }
-
-  Future<void> _delete(MusicPlaylistRow p) async {
-    final bool ok = await showFushiConfirmDialog(
-      context: context,
-      title: t.music_action_delete_playlist,
-      message: t.music_action_delete_playlist_confirm(name: p.name),
-      icon: FushiIcons.delete,
-      destructive: true,
-    );
-    if (!ok || !mounted) return;
-    await _app.database.deleteMusicPlaylist(
-      p.playlistUid,
-      at: DateTime.now().millisecondsSinceEpoch,
-    );
-    FushiToast.show(
-      msg: t.music_action_playlist_deleted(name: p.name),
-      severity: ToastSeverity.success,
-    );
-    if (mounted) unawaited(Navigator.of(context).maybePop());
   }
 
   @override
@@ -314,53 +218,33 @@ class _MusicLocalPlaylistPageState extends ConsumerState<MusicLocalPlaylistPage>
               },
           ].nonNulls.firstOrNull;
           final List<Widget> actions = <Widget>[
-            FushiPressScale(
-              child: FushiFilledButton.icon(
-                size: FushiButtonSize.m,
-                key: const ValueKey<String>('music_local_playlist_play'),
-                onPressed: items.isEmpty ? null : () => _playAll(d),
-                icon: const FushiIcon(FushiIcons.play),
-                label: Text(t.music_play_all),
+            for (final MusicMenuAction action in _playlistCommands(
+              _app,
+              p,
+              d,
+              closeDetail: true,
+            ))
+              FushiPressScale(
+                child: action.id == 'play'
+                    ? FushiFilledButton.icon(
+                        size: FushiButtonSize.m,
+                        key: ValueKey<String>(
+                          'music_local_playlist_${action.id}',
+                        ),
+                        onPressed: () => unawaited(action.run(context)),
+                        icon: FushiIcon(action.icon),
+                        label: Text(action.label),
+                      )
+                    : FushiFilledButton.tonalIcon(
+                        size: FushiButtonSize.m,
+                        key: ValueKey<String>(
+                          'music_local_playlist_${action.id}',
+                        ),
+                        onPressed: () => unawaited(action.run(context)),
+                        icon: FushiIcon(action.icon),
+                        label: Text(action.label),
+                      ),
               ),
-            ),
-            FushiPressScale(
-              child: FushiFilledButton.tonalIcon(
-                size: FushiButtonSize.m,
-                key: const ValueKey<String>('music_local_playlist_shuffle'),
-                onPressed: items.isEmpty
-                    ? null
-                    : () => _playAll(d, shuffle: true),
-                icon: const FushiIcon(FushiIcons.shuffle),
-                label: Text(t.music_shuffle_play),
-              ),
-            ),
-            FushiPressScale(
-              child: FushiFilledButton.tonalIcon(
-                size: FushiButtonSize.m,
-                key: const ValueKey<String>('music_local_playlist_rename'),
-                onPressed: () => unawaited(_rename(p)),
-                icon: const FushiIcon(FushiIcons.edit),
-                label: Text(t.music_action_rename_playlist),
-              ),
-            ),
-            FushiPressScale(
-              child: FushiFilledButton.tonalIcon(
-                size: FushiButtonSize.m,
-                key: const ValueKey<String>('music_local_playlist_export'),
-                onPressed: items.isEmpty ? null : () => _export(d),
-                icon: const FushiIcon(FushiIcons.share),
-                label: Text(t.music_action_export_playlist),
-              ),
-            ),
-            FushiPressScale(
-              child: FushiFilledButton.tonalIcon(
-                size: FushiButtonSize.m,
-                key: const ValueKey<String>('music_local_playlist_delete'),
-                onPressed: () => unawaited(_delete(p)),
-                icon: const FushiIcon(FushiIcons.delete),
-                label: Text(t.music_action_delete_playlist),
-              ),
-            ),
           ];
           final String meta = <String>[
             t.music_playlists_local,
@@ -457,3 +341,203 @@ class _MusicLocalPlaylistPageState extends ConsumerState<MusicLocalPlaylistPage>
     );
   }
 }
+
+Future<_PlaylistData> _playlistData(
+  FushiDatabase db,
+  String uid,
+  MediaVisibility mediaVisibility,
+) async {
+  final List<MusicPlaylistItem> items = await loadMusicPlaylistItems(
+    db,
+    uid,
+    hiddenTrack: mediaVisibility.hidesMusicTrack,
+  );
+  final Map<String, MusicAlbumRow> albums = <String, MusicAlbumRow>{};
+  for (final MusicPlaylistItem i in items) {
+    if (i.entry case MusicLocalEntry(:final MusicTrackRow track)) {
+      final String? a = track.albumUid;
+      if (a != null && !albums.containsKey(a)) {
+        final MusicAlbumRow? row = await db.getMusicAlbum(a);
+        if (row != null) albums[a] = row;
+      }
+    }
+  }
+  return (
+    playlist: await db.getMusicPlaylist(uid),
+    items: items,
+    albums: albums,
+  );
+}
+
+MusicPlaySource _source(MusicPlaylistRow p) =>
+    MusicPlaySource.playlist(p.playlistUid, title: p.name);
+
+void _playAll(
+  AppModel app,
+  MusicPlaylistRow p,
+  _PlaylistData d, {
+  bool shuffle = false,
+}) {
+  final MusicTrackPathOf trackPathOf = musicTrackPathsOf(<MusicTrackRow>[
+    for (final MusicPlaylistItem i in d.items)
+      if (i.entry case MusicLocalEntry(:final MusicTrackRow track)) track,
+  ]);
+  final List<MusicPlayItem> items = <MusicPlayItem>[
+    for (final MusicPlaylistItem i in d.items)
+      ?i.entry.playItem(d.albums, trackPathOf: trackPathOf),
+  ];
+  unawaited(
+    app.musicHost.musicSession.engine.playQueue(
+      items,
+      shuffle: shuffle,
+      source: _source(p),
+    ),
+  );
+}
+
+/// 导出 `.m3u8`：只导本地曲库曲目（文件路径）；远程曲目没有可写进列表文件的地址
+/// （串流地址会过期、可能带凭据），计入跳过数提示。
+void _export(MusicPlaylistRow p, _PlaylistData d) {
+  final List<MusicPlaylistExportItem> items = <MusicPlaylistExportItem>[
+    for (final MusicPlaylistItem i in d.items)
+      if (i.entry case MusicLocalEntry(:final MusicTrackRow track))
+        MusicPlaylistExportItem(
+          location: rootRegistry.localPathOrEmpty(track.path),
+          title: track.title,
+          artist: track.artistCredit,
+          durationMs: track.durationMs,
+        ),
+  ];
+  unawaited(
+    musicExportPlaylistM3u8(
+      name: p.name,
+      items: items,
+      skipped: d.items.length - items.length,
+    ),
+  );
+}
+
+Future<void> _rename(
+  BuildContext context,
+  AppModel app,
+  MusicPlaylistRow p,
+) async {
+  final String? name = await showFushiTextInputDialog(
+    context: context,
+    title: t.music_action_rename_playlist,
+    labelText: t.music_action_playlist_name,
+    initialValue: p.name,
+    icon: FushiIcons.edit,
+  );
+  if (name == null || name.isEmpty || name == p.name) return;
+  await app.database.renameMusicPlaylist(
+    p.playlistUid,
+    name,
+    at: DateTime.now().millisecondsSinceEpoch,
+  );
+}
+
+Future<void> _delete(
+  BuildContext context,
+  AppModel app,
+  MusicPlaylistRow p, {
+  required bool closeDetail,
+}) async {
+  final bool ok = await showFushiConfirmDialog(
+    context: context,
+    title: t.music_action_delete_playlist,
+    message: t.music_action_delete_playlist_confirm(name: p.name),
+    icon: FushiIcons.delete,
+    destructive: true,
+  );
+  if (!ok || !context.mounted) return;
+  await app.database.deleteMusicPlaylist(
+    p.playlistUid,
+    at: DateTime.now().millisecondsSinceEpoch,
+  );
+  FushiToast.show(
+    msg: t.music_action_playlist_deleted(name: p.name),
+    severity: ToastSeverity.success,
+  );
+  if (closeDetail && context.mounted) {
+    unawaited(Navigator.of(context).maybePop());
+  }
+}
+
+List<MusicMenuAction> _playlistCommands(
+  AppModel app,
+  MusicPlaylistRow p,
+  _PlaylistData data, {
+  required bool closeDetail,
+}) => <MusicMenuAction>[
+  if (data.items.isNotEmpty) ...<MusicMenuAction>[
+    MusicMenuAction(
+      id: 'play',
+      label: t.music_play_all,
+      icon: FushiIcons.play,
+      run: (BuildContext context) async => _playAll(app, p, data),
+    ),
+    MusicMenuAction(
+      id: 'shuffle',
+      label: t.music_shuffle_play,
+      icon: FushiIcons.shuffle,
+      run: (BuildContext context) async =>
+          _playAll(app, p, data, shuffle: true),
+    ),
+  ],
+  MusicMenuAction(
+    id: 'rename',
+    label: t.music_action_rename_playlist,
+    icon: FushiIcons.edit,
+    run: (BuildContext context) => _rename(context, app, p),
+  ),
+  if (data.items.isNotEmpty)
+    MusicMenuAction(
+      id: 'export',
+      label: t.music_action_export_playlist,
+      icon: FushiIcons.share,
+      run: (BuildContext context) async => _export(p, data),
+    ),
+  MusicMenuAction(
+    id: 'delete',
+    label: t.music_action_delete_playlist,
+    icon: FushiIcons.delete,
+    run: (BuildContext context) =>
+        _delete(context, app, p, closeDetail: closeDetail),
+  ),
+];
+
+/// 只接本地歌单，远端歌单的只读能力仍由各后端提供。
+MusicItemMenu localPlaylistMenu(
+  BuildContext context,
+  MusicPlaylistRow playlist,
+) => MusicItemMenu(
+  buttonKey: ValueKey<String>('music-playlist-menu-${playlist.playlistUid}'),
+  open: (MusicMenuAnchor? anchor) async {
+    final AppModel app = ProviderScope.containerOf(
+      context,
+      listen: false,
+    ).read(appProvider);
+    try {
+      final FushiDatabase db = app.database;
+      final _PlaylistData data = await _playlistData(
+        db,
+        playlist.playlistUid,
+        await MediaVisibility.load(db),
+      );
+      final MusicPlaylistRow? row = data.playlist;
+      if (!context.mounted || row == null) return;
+      await showMusicActionMenu(
+        context,
+        actions: _playlistCommands(app, row, data, closeDetail: false),
+        errorText: musicPlaylistErrorText,
+        anchor: anchor,
+      );
+    } on Object catch (error) {
+      FushiToast.show(
+        msg: musicPlaylistErrorText(error),
+        severity: ToastSeverity.error,
+      );
+    }
+  },
+);

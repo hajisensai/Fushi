@@ -1,7 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/dictionary_font_css.dart';
+import 'package:fushi/src/reader/font_file_health.dart';
+
+import '../helpers/test_sfnt.dart';
 
 /// TODO-049: the dictionary popup is an isolated WebView with no font-file
 /// serving and (on Windows) an about:blank origin. These tests pin the two
@@ -10,6 +14,14 @@ import 'package:fushi/src/reader/dictionary_font_css.dart';
 /// `@font-face` declarations (gated by the allowed-directory whitelist).
 Map<String, dynamic> _e(String name, {String? path, bool enabled = true}) =>
     <String, dynamic>{'name': name, 'path': path, 'enabled': enabled};
+
+/// 结构合法的两份字体：同大小、内容不同（只差 OS/2 字重），缓存测试靠这一点。
+final List<int> _fontA = buildTestSfnt();
+final List<int> _fontB = buildTestSfnt(weight: 700);
+
+/// 导入文件在 CSS 里的家族名：显示名 + 文件身份（BUG-6231，`fontEntryFamilyName`）。
+String _fam(String name, String path) =>
+    FontFileHealth.of(path).familyNameFor(name);
 
 void main() {
   test('default inline cap accommodates recommended CJK font files', () {
@@ -61,7 +73,7 @@ void main() {
         if (dir.existsSync()) await dir.delete(recursive: true);
       });
       final File fontFile = File('${dir.path}/MyFont.ttf');
-      await fontFile.writeAsBytes(<int>[0x00, 0x01, 0x02, 0x03]);
+      await fontFile.writeAsBytes(_fontA);
 
       final result = DictionaryFontCss.build(
         <Map<String, dynamic>>[_e('MyFont', path: fontFile.path)],
@@ -70,16 +82,16 @@ void main() {
             'https://fushi.local/dictfonts/${Uri.encodeComponent(safePath)}',
       );
 
-      expect(result.fontFamily, '"MyFont"');
+      expect(result.fontFamily, '"${_fam('MyFont', fontFile.path)}"');
       expect(result.fontFaces, contains('@font-face'));
       expect(result.fontFaces, contains('https://fushi.local/dictfonts/'));
       expect(result.fontFaces, contains('format("truetype")'));
       // 关键：一个 base64 字节都不许出现，否则这条路就白走了。
       expect(result.fontFaces, isNot(contains('base64')));
-      expect(result.fontFaces, isNot(contains('AAECAw==')));
+      expect(result.fontFaces, isNot(contains(base64Encode(_fontA))));
       // 结构化同源版本（浏览器扩展逐条 new FontFace 用）：裸家族名 + 同一个 src。
       expect(result.faceSources, hasLength(1));
-      expect(result.faceSources.single.family, 'MyFont');
+      expect(result.faceSources.single.family, _fam('MyFont', fontFile.path));
       expect(result.faceSources.single.format, 'truetype');
       expect(
         result.faceSources.single.src,
@@ -96,7 +108,7 @@ void main() {
         if (dir.existsSync()) await dir.delete(recursive: true);
       });
       final File ok = File('${dir.path}/Good.ttf');
-      await ok.writeAsBytes(<int>[1, 2, 3, 4]);
+      await ok.writeAsBytes(_fontA);
       final List<Map<String, dynamic>> fonts = <Map<String, dynamic>>[
         _e('SystemOne'),
         _e('Good', path: ok.path),
@@ -132,7 +144,7 @@ void main() {
         if (dir.existsSync()) await dir.delete(recursive: true);
       });
       final File big = File('${dir.path}/Big.ttf');
-      await big.writeAsBytes(List<int>.filled(64, 7));
+      await big.writeAsBytes(_fontA);
 
       final missing = DictionaryFontCss.build(
         <Map<String, dynamic>>[_e('Missing', path: '${dir.path}/nope.ttf')],
@@ -167,7 +179,7 @@ void main() {
         if (other.existsSync()) await other.delete(recursive: true);
       });
       final File outside = File('${other.path}/Outside.ttf');
-      await outside.writeAsBytes(<int>[9, 9, 9, 9]);
+      await outside.writeAsBytes(_fontA);
 
       final result = DictionaryFontCss.build(
         <Map<String, dynamic>>[_e('Outside', path: outside.path)],
@@ -189,19 +201,18 @@ void main() {
         if (dir.existsSync()) await dir.delete(recursive: true);
       });
       final File fontFile = File('${dir.path}/MyFont.ttf');
-      await fontFile.writeAsBytes(<int>[0x00, 0x01, 0x02, 0x03]);
+      await fontFile.writeAsBytes(_fontA);
 
       final result = DictionaryFontCss.build(
         <Map<String, dynamic>>[_e('MyFont', path: fontFile.path)],
         allowedDirectories: <String>[dir.path],
       );
 
-      expect(result.fontFamily, '"MyFont"');
+      expect(result.fontFamily, '"${_fam('MyFont', fontFile.path)}"');
       expect(result.fontFaces, contains('@font-face'));
       expect(result.fontFaces, contains('data:font/ttf;base64,'));
       expect(result.fontFaces, contains('format("truetype")'));
-      // The four bytes 00 01 02 03 encode to "AAECAw==".
-      expect(result.fontFaces, contains('AAECAw=='));
+      expect(result.fontFaces, contains(base64Encode(_fontA)));
     },
   );
 
@@ -217,7 +228,7 @@ void main() {
       if (other.existsSync()) await other.delete(recursive: true);
     });
     final File outside = File('${other.path}/Evil.ttf');
-    await outside.writeAsBytes(<int>[0x00, 0x01]);
+    await outside.writeAsBytes(_fontA);
 
     final result = DictionaryFontCss.build(
       <Map<String, dynamic>>[_e('Evil', path: outside.path)],
@@ -236,7 +247,7 @@ void main() {
       if (dir.existsSync()) await dir.delete(recursive: true);
     });
     final File big = File('${dir.path}/Big.ttf');
-    await big.writeAsBytes(List<int>.filled(64, 0));
+    await big.writeAsBytes(_fontA);
 
     final result = DictionaryFontCss.build(
       <Map<String, dynamic>>[_e('Big', path: big.path)],
@@ -270,7 +281,9 @@ void main() {
       if (dir.existsSync()) await dir.delete(recursive: true);
     });
     final File f = File('${dir.path}/Web.woff2');
-    await f.writeAsBytes(<int>[0x10, 0x20]);
+    await f.writeAsBytes(
+      File('test/fixtures/fonts/Roboto-Regular.woff2').readAsBytesSync(),
+    );
 
     final result = DictionaryFontCss.build(
       <Map<String, dynamic>>[_e('Web', path: f.path)],
@@ -300,14 +313,14 @@ void main() {
         if (dir.existsSync()) await dir.delete(recursive: true);
       });
       final File f = File('${dir.path}/Cached.ttf');
-      await f.writeAsBytes(<int>[0x00, 0x01, 0x02, 0x03]); // base64 AAECAw==
+      await f.writeAsBytes(_fontA);
       // 把 mtime 钉到一个确定的整秒值，两次 build 前都用同一个值恢复。
       // 不能沿用「读原始 stat.modified 再 setLastModified 恢复」：`FileStat.modified`
       // 由 `DateTime.fromMillisecondsSinceEpoch` 构造，Linux 会带亚秒毫秒分量，而
       // `File.setLastModified` 在 POSIX 上经 utime() 落到整秒——恢复值与原始亚秒不
       // 一致，缓存键 (mtimeUs,size) 变化，测试在 Linux/CI 误判缓存失效（Windows
       // 的 stat.modified 本就是整秒故侥幸通过）。改为两侧 setLastModified 同一整秒：
-      // 同一落盘 mtime → 同一 stat 读回 → 缓存键跨平台恒定；缓存若真被删仍读到 CQkJCQ==。
+      // 同一落盘 mtime → 同一 stat 读回 → 缓存键跨平台恒定；缓存若真被删会读到 _fontB。
       final DateTime pinned = DateTime.fromMillisecondsSinceEpoch(
         (DateTime.now().millisecondsSinceEpoch ~/ 1000) * 1000,
       );
@@ -317,11 +330,11 @@ void main() {
         <Map<String, dynamic>>[_e('Cached', path: f.path)],
         allowedDirectories: <String>[dir.path],
       );
-      expect(r1.fontFaces, contains('AAECAw=='));
+      expect(r1.fontFaces, contains(base64Encode(_fontA)));
 
       // 同 size 覆写不同内容，再把 mtime 恢复到同一整秒：缓存键 (mtimeUs,size) 不变。
-      // 若缓存被删（每次重读盘），这里必然读到新字节 CQkJCQ==。
-      await f.writeAsBytes(<int>[0x09, 0x09, 0x09, 0x09]); // base64 CQkJCQ==
+      // 若缓存被删（每次重读盘），这里必然读到新字节（_fontB）。
+      await f.writeAsBytes(_fontB);
       await f.setLastModified(pinned);
 
       final r2 = DictionaryFontCss.build(
@@ -330,7 +343,7 @@ void main() {
       );
       expect(
         r2.fontFaces,
-        contains('AAECAw=='),
+        contains(base64Encode(_fontA)),
         reason: '同 (path,mtime,size) 必须命中缓存，查词热路径不得重读盘',
       );
       expect(r2.fontFaces, r1.fontFaces);
@@ -347,17 +360,17 @@ void main() {
         if (dir.existsSync()) await dir.delete(recursive: true);
       });
       final File f = File('${dir.path}/Stale.ttf');
-      await f.writeAsBytes(<int>[0x00, 0x01, 0x02, 0x03]); // base64 AAECAw==
+      await f.writeAsBytes(_fontA);
 
       final r1 = DictionaryFontCss.build(
         <Map<String, dynamic>>[_e('Stale', path: f.path)],
         allowedDirectories: <String>[dir.path],
       );
-      expect(r1.fontFaces, contains('AAECAw==')); // 先进缓存
+      expect(r1.fontFaces, contains(base64Encode(_fontA))); // 先进缓存
 
       // 原地覆盖为不同内容（同 size），显式把 mtime 拨后 2s——比 sleep 20ms 更稳
       // （不受文件系统 mtime 粒度影响），确保缓存键变化。
-      await f.writeAsBytes(<int>[0x09, 0x09, 0x09, 0x09]); // base64 CQkJCQ==
+      await f.writeAsBytes(_fontB);
       await f.setLastModified(DateTime.now().add(const Duration(seconds: 2)));
 
       final r2 = DictionaryFontCss.build(
@@ -366,12 +379,12 @@ void main() {
       );
       expect(
         r2.fontFaces,
-        contains('CQkJCQ=='),
+        contains(base64Encode(_fontB)),
         reason: 'mtime 变化必须失效缓存并返回新内容',
       );
       expect(
         r2.fontFaces,
-        isNot(contains('AAECAw==')),
+        isNot(contains(base64Encode(_fontA))),
         reason: '旧内容的 stale dataUrl 不得存活',
       );
     },
@@ -388,7 +401,7 @@ void main() {
       if (dir.existsSync()) await dir.delete(recursive: true);
     });
     final File big = File('${dir.path}/BigCached.ttf');
-    await big.writeAsBytes(List<int>.filled(64, 7));
+    await big.writeAsBytes(_fontA);
 
     final ok = DictionaryFontCss.build(
       <Map<String, dynamic>>[_e('BigCached', path: big.path)],
@@ -441,7 +454,7 @@ void main() {
         if (dir.existsSync()) await dir.delete(recursive: true);
       });
       final File f = File('${dir.path}/Fp.ttf');
-      await f.writeAsBytes(<int>[0x00, 0x01]);
+      await f.writeAsBytes(_fontA);
       final List<Map<String, dynamic>> fonts = <Map<String, dynamic>>[
         _e('Fp', path: f.path),
       ];
@@ -472,7 +485,7 @@ void main() {
         _e('Gone', path: f.path),
       ];
       final String missing = DictionaryFontCss.fontListFingerprint(fonts);
-      await f.writeAsBytes(<int>[0x00, 0x01]);
+      await f.writeAsBytes(_fontA);
       expect(
         DictionaryFontCss.fontListFingerprint(fonts),
         isNot(missing),

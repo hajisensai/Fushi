@@ -114,6 +114,11 @@ import 'package:fushi/src/utils/adaptive/adaptive_theme.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_focus_ring.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
+    show FushiAlertDialog;
+import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
+    show FushiCheckboxListTile;
+import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_scrollbar.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -1517,6 +1522,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     DesktopTray.instance.attach(
       onEntry: (DesktopTrayEntry entry) => unawaited(_runTrayEntry(entry)),
       onHiddenToTray: _onHiddenToTray,
+      onCloseRequested: () => unawaited(_chooseTrayAction()),
     );
     onTeardown(DesktopTray.instance.detach);
     // BUG-2259：macOS 的「退出应用」不是「关窗口」。window_manager 的
@@ -2190,6 +2196,68 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   /// link on this screen (continue an item, start reviews...).
   Future<void> _openCompanionLink(String link) async {
     await handleIncomingUrl(data: link, isInitial: false);
+  }
+
+  /// 防止重复关闭手势在同一个窗口叠加选择框。
+  bool _trayPromptOpen = false;
+
+  Future<void> _chooseTrayAction() async {
+    if (!mounted || _shutdownStarted || _trayPromptOpen) return;
+    final BuildContext? nav = appModel.navigatorKey.currentContext;
+    if (nav == null) return;
+    _trayPromptOpen = true;
+    try {
+      bool remember = false;
+      final bool? hide = await showAppDialog<bool>(
+        context: nav,
+        builder: (BuildContext context) => StatefulBuilder(
+          builder: (BuildContext context, StateSetter update) =>
+              FushiAlertDialog(
+                title: Text(t.desktop_tray_close_title),
+                scrollable: true,
+                content: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    Text(t.desktop_tray_close_to_tray_hint),
+                    FushiCheckboxListTile(
+                      value: remember,
+                      title: Text(t.desktop_tray_remember),
+                      onChanged: (bool? value) =>
+                          update(() => remember = value ?? false),
+                    ),
+                  ],
+                ),
+                actions: <Widget>[
+                  FushiTextButton(
+                    onPressed: () => Navigator.of(context).pop(true),
+                    child: Text(t.desktop_tray_minimize),
+                  ),
+                  FushiFilledButton(
+                    onPressed: () => Navigator.of(context).pop(false),
+                    autofocus: true,
+                    child: Text(t.desktop_tray_quit),
+                  ),
+                ],
+              ),
+        ),
+      );
+      if (!mounted || hide == null || _shutdownStarted) return;
+      if (remember) {
+        await ref
+            .read(preferencesRepositoryProvider)
+            .setDesktopCloseToTray(hide);
+        if (!mounted || _shutdownStarted) return;
+        _syncDesktopTray();
+      }
+      if (!hide) {
+        await _flushAndExitForWindowClose();
+      } else if (!await DesktopTray.instance.hideToTray()) {
+        // 托盘可能在选择期间消失。保留主窗口，避免用户选了最小化却意外退出。
+        debugPrint('[Fushi] tray unavailable, keeping the window open');
+      }
+    } finally {
+      _trayPromptOpen = false;
+    }
   }
 
   /// 托盘菜单项的文案：导航项与底栏同名，其余复用悬浮球 / 托盘自己的文案。
@@ -4110,6 +4178,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   /// 托盘菜单：跟着模块开关、界面语言与「关闭到托盘」走，按签名去重。
   void _syncDesktopTray() {
     final AppModel appModel = ref.read(appProvider);
+    final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
     DesktopTray.instance.sync(
       items: buildDesktopTrayMenu(
         isModuleEnabled: appModel.moduleVisibility.isEnabled,
@@ -4118,7 +4187,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         clipboardLookupAvailable: true,
       ),
       tooltip: 'Fushi',
-      closeToTray: appModel.prefsRepo.desktopCloseToTray,
+      closeToTray: prefs.desktopCloseToTray,
+      askBeforeClose: !prefs.containsKey(kDesktopCloseToTrayPref.name),
     );
   }
 

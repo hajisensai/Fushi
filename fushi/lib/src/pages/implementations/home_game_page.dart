@@ -1,5 +1,6 @@
 import 'dart:async' show unawaited;
 
+import 'package:fushi/src/models/library_landing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
@@ -169,6 +170,13 @@ class _HomeGamePageState extends State<HomeGamePage>
   @override
   void initState() {
     super.initState();
+    if (gameSectionNotifier.value == GameSection.dashboard) {
+      gameSectionNotifier.value = LibrarySectionHistory.restore(
+        LibraryLanding.game,
+        const <GameSection>[GameSection.dashboard, GameSection.library],
+        GameSection.dashboard,
+      );
+    }
     listenTo(gameSectionNotifier, _onSectionRequested);
     listenTo(_controller.gameExitedCount, _onGameExited);
   }
@@ -219,6 +227,13 @@ class _HomeGamePageState extends State<HomeGamePage>
       if (requested == GameSection.stream) _streamVisited = true;
       if (requested == GameSection.importGames) _importVisited = true;
     });
+  }
+
+  void _selectLibraryTab(GameSection section) {
+    if (section == GameSection.dashboard || section == GameSection.library) {
+      LibrarySectionHistory.remember(LibraryLanding.game, section);
+    }
+    _showSection(section);
   }
 
   void _showSection(GameSection section) {
@@ -322,7 +337,7 @@ class _HomeGamePageState extends State<HomeGamePage>
       selected: shown,
       currentGroup: shownGroup,
       selectedIsCurrent: shownGroup != null && shown == _section,
-      onSelect: _showSection,
+      onSelect: _selectLibraryTab,
       // 焦点 id 沿用各子区原来那份页签的稳定 id（`game-library-tab-sections`
       // 等）：键盘 / 手柄 / 集成测试按它定位，换成外壳统一画也不能变。
       focusIdPrefix: switch (_section) {
@@ -356,7 +371,7 @@ class _HomeGamePageState extends State<HomeGamePage>
               section,
         ],
         selected: _section,
-        onSelect: _showSection,
+        onSelect: _selectLibraryTab,
         child: IndexedStack(
           index: _section.index,
           children: <Widget>[

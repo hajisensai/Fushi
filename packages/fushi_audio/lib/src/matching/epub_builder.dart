@@ -4,17 +4,125 @@ import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
 
+/// One file in an EPUB package's manifest (relative to `OEBPS/`).
+///
+/// Spine documents are manifest items too (media type
+/// `application/xhtml+xml`); the spine lists them by [id]. The manifest is
+/// written in list order, so callers that interleave a chapter with the images
+/// it introduces keep that order in the OPF.
+class EpubManifestItem {
+  const EpubManifestItem({
+    required this.id,
+    required this.href,
+    required this.mediaType,
+    required this.bytes,
+    this.properties,
+    this.compress = false,
+  });
+
+  /// An XHTML spine document (deflated: text compresses well).
+  factory EpubManifestItem.xhtml({
+    required String id,
+    required String href,
+    required String xhtml,
+  }) => EpubManifestItem(
+    id: id,
+    href: href,
+    mediaType: kEpubXhtmlMediaType,
+    bytes: Uint8List.fromList(utf8.encode(xhtml)),
+    compress: true,
+  );
+
+  final String id;
+
+  /// Path relative to `OEBPS/`, unescaped (it is XML-escaped when written).
+  final String href;
+  final String mediaType;
+  final Uint8List bytes;
+
+  /// OPF `properties` (`cover-image`, `svg`, …).
+  final String? properties;
+
+  /// Deflate this entry. Images are already compressed; deflating them again
+  /// only costs CPU, so they are stored.
+  final bool compress;
+
+  bool get isCoverImage =>
+      properties?.split(' ').contains('cover-image') ?? false;
+}
+
+/// One table-of-contents entry (nav + NCX), in reading order.
+class EpubTocEntry {
+  const EpubTocEntry({required this.title, required this.href});
+
+  final String title;
+
+  /// Target relative to `OEBPS/` (may carry a `#fragment`), unescaped.
+  final String href;
+}
+
+/// Everything [EpubBuilder.assemblePackage] needs to write an EPUB 3.
+class EpubPackage {
+  const EpubPackage({
+    required this.identifier,
+    required this.title,
+    required this.languageTag,
+    required this.manifest,
+    required this.spine,
+    required this.toc,
+    this.author,
+    this.description,
+    this.pageProgressionDirection,
+    this.modified,
+  });
+
+  /// `dc:identifier` and the NCX `dtb:uid`.
+  final String identifier;
+  final String title;
+  final String languageTag;
+  final List<EpubManifestItem> manifest;
+
+  /// Manifest ids in reading order.
+  final List<String> spine;
+
+  /// Empty = one entry pointing at the first spine document, titled [title]
+  /// (EPUB 3 requires the nav `<ol>` to have at least one item).
+  final List<EpubTocEntry> toc;
+  final String? author;
+  final String? description;
+
+  /// `rtl` for right-to-left (vertical Japanese) books; null = unspecified.
+  final String? pageProgressionDirection;
+
+  /// `dcterms:modified`; null = now. Tests pass a fixed value.
+  final DateTime? modified;
+}
+
+const String kEpubXhtmlMediaType = 'application/xhtml+xml';
+
 /// Shared EPUB 3 assembly infrastructure.
 ///
-/// Single source of truth for the EPUB container pieces that are identical
-/// regardless of how chapter bodies are produced: the ZIP packer ([EpubZip]),
-/// the OCF/OPF/NCX/nav XML generators and XML escaping.
+/// Single source of truth for writing an EPUB container: the ZIP packer
+/// ([EpubZip]), the OCF / OPF / NCX / nav documents and XML escaping. Every
+/// generator of books goes through [assemblePackage] (directly, or via
+/// [assemble] for plain numbered chapters):
 ///
-/// Used by [CuesToEpub] (cue spans) and the app-side `TextToEpub`
-/// (plain text / HTML / Markdown); both render their own chapter XHTML and
-/// hand the finished strings to [assemble].
+/// - [CuesToEpub] (cue spans) and the app-side `TextToEpub` (plain text /
+///   HTML / Markdown) through [assemble];
+/// - `LnReaderEpubAssembler` (online / web novels: titled TOC, cover, images);
+/// - `rebuildTtuBookAsEpub` (books restored from a ッツ export).
+///
+/// **The per-item line templates are a persisted format.** Downloaded web
+/// novels are patched in place after extraction (`LnReaderEpubAssembler.
+/// retitleChapter` / `appendChapter` locate lines with these exact templates),
+/// so [manifestItemLine], [spineItemLine], [navItemLine], [ncxPointLines] and
+/// the anchor constants must not change shape: books already on disk would stop
+/// accepting new chapters.
 class EpubBuilder {
-  /// Packs [chapterXhtmls] plus all container metadata into EPUB bytes.
+  const EpubBuilder._();
+
+  /// Packs [chapterXhtmls] (`chapter-N.xhtml`) plus all container metadata
+  /// into EPUB bytes.
   ///
   /// [uidPrefix] is embedded verbatim before the timestamp in the
   /// `dc:identifier` (e.g. `'fushi-'`, `'fushi-text-'`; books generated before
@@ -31,52 +139,97 @@ class EpubBuilder {
     String? author,
     List<String>? chapterTitles,
   }) {
-    final EpubZip zip = EpubZip();
-    final int chapterCount = chapterXhtmls.length;
-
-    // mimetype MUST be the first entry and stored (no compression) per EPUB spec.
-    zip.addStored('mimetype', utf8.encode('application/epub+zip'));
-
-    zip.addDeflated('META-INF/container.xml', utf8.encode(containerXml()));
-    zip.addDeflated(
-      'OEBPS/content.opf',
-      utf8.encode(
-        contentOpf(
-          title: title,
-          author: author,
-          chapterCount: chapterCount,
-          uidPrefix: uidPrefix,
-        ),
+    final int count = chapterXhtmls.length;
+    return assemblePackage(
+      EpubPackage(
+        identifier: '$uidPrefix${DateTime.now().millisecondsSinceEpoch}',
+        title: title,
+        languageTag: 'ja',
+        author: author,
+        manifest: <EpubManifestItem>[
+          for (int i = 1; i <= count; i++)
+            EpubManifestItem.xhtml(
+              id: 'chapter-$i',
+              href: 'chapter-$i.xhtml',
+              xhtml: chapterXhtmls[i - 1],
+            ),
+        ],
+        spine: <String>[for (int i = 1; i <= count; i++) 'chapter-$i'],
+        toc: <EpubTocEntry>[
+          for (int i = 1; i <= count; i++)
+            EpubTocEntry(
+              title: _chapterTitle(chapterTitles, i),
+              href: 'chapter-$i.xhtml',
+            ),
+        ],
       ),
     );
+  }
+
+  /// Writes [package] as EPUB 3 bytes: `mimetype` (stored, first), the OCF
+  /// container, every manifest item under `OEBPS/`, then `content.opf`,
+  /// `toc.ncx` and `nav.xhtml`.
+  static Uint8List assemblePackage(EpubPackage package) {
+    final Set<String> ids = <String>{'nav', 'ncx'};
+    for (final EpubManifestItem item in package.manifest) {
+      if (!ids.add(item.id)) {
+        throw FormatException('Duplicate EPUB manifest item id: ${item.id}');
+      }
+    }
+    final Set<String> manifestIds = <String>{
+      for (final EpubManifestItem item in package.manifest) item.id,
+    };
+    for (final String idref in package.spine) {
+      if (!manifestIds.contains(idref)) {
+        throw FormatException('EPUB spine item missing from manifest: $idref');
+      }
+    }
+    if (package.spine.isEmpty) {
+      throw const FormatException('EPUB spine must not be empty');
+    }
+
+    final List<EpubTocEntry> toc = package.toc.isNotEmpty
+        ? package.toc
+        : <EpubTocEntry>[
+            EpubTocEntry(
+              title: package.title,
+              href: package.manifest
+                  .firstWhere(
+                    (EpubManifestItem i) => i.id == package.spine.first,
+                  )
+                  .href,
+            ),
+          ];
+
+    final EpubZip zip = EpubZip();
+    // mimetype MUST be the first entry and stored (no compression) per EPUB spec.
+    zip.addStored('mimetype', utf8.encode('application/epub+zip'));
+    zip.addDeflated('META-INF/container.xml', utf8.encode(containerXml()));
+    for (final EpubManifestItem item in package.manifest) {
+      final String name = 'OEBPS/${item.href}';
+      if (item.compress) {
+        zip.addDeflated(name, item.bytes);
+      } else {
+        zip.addStored(name, item.bytes);
+      }
+    }
+    zip.addDeflated('OEBPS/content.opf', utf8.encode(contentOpf(package)));
     zip.addDeflated(
       'OEBPS/toc.ncx',
       utf8.encode(
-        tocNcx(
-          title: title,
-          chapterCount: chapterCount,
-          chapterTitles: chapterTitles,
-        ),
+        tocNcx(identifier: package.identifier, title: package.title, toc: toc),
       ),
     );
     zip.addDeflated(
       'OEBPS/nav.xhtml',
       utf8.encode(
         navXhtml(
-          title: title,
-          chapterCount: chapterCount,
-          chapterTitles: chapterTitles,
+          title: package.title,
+          languageTag: package.languageTag,
+          toc: toc,
         ),
       ),
     );
-
-    for (int i = 0; i < chapterCount; i++) {
-      zip.addDeflated(
-        'OEBPS/chapter-${i + 1}.xhtml',
-        utf8.encode(chapterXhtmls[i]),
-      );
-    }
-
     return zip.build();
   }
 
@@ -92,109 +245,154 @@ class EpubBuilder {
       '  </rootfiles>\n'
       '</container>\n';
 
-  static String contentOpf({
-    required String title,
-    required int chapterCount,
-    required String uidPrefix,
-    String? author,
-  }) {
-    final String authorTag = (author != null && author.isNotEmpty)
-        ? '\n    <dc:creator>${escXml(author)}</dc:creator>'
+  static String contentOpf(EpubPackage package) {
+    final String lang = escXml(package.languageTag);
+    final String modified = (package.modified ?? DateTime.now())
+        .toUtc()
+        .toIso8601String()
+        .replaceFirst(RegExp(r'\.\d+Z$'), 'Z');
+    final String? author = package.author?.trim();
+    final String? description = package.description?.trim();
+    final String authorTag = author != null && author.isNotEmpty
+        ? '    <dc:creator>${escXml(author)}</dc:creator>\n'
         : '';
-    final String now = DateTime.now().toUtc().toIso8601String().replaceFirst(
-      RegExp(r'\.\d+Z$'),
-      'Z',
-    );
-
+    final String descriptionTag = description != null && description.isNotEmpty
+        ? '    <dc:description>${escXml(description)}</dc:description>\n'
+        : '';
+    final EpubManifestItem? cover = package.manifest
+        .where((EpubManifestItem i) => i.isCoverImage)
+        .firstOrNull;
+    // EPUB 2 readers find the cover through this meta; EPUB 3 through the
+    // manifest property.
+    final String coverMeta = cover != null
+        ? '    <meta name="cover" content="${escXml(cover.id)}"/>\n'
+        : '';
+    final String direction = package.pageProgressionDirection != null
+        ? ' page-progression-direction='
+              '"${escXml(package.pageProgressionDirection!)}"'
+        : '';
     final StringBuffer manifest = StringBuffer();
-    final StringBuffer spine = StringBuffer();
-    for (int i = 1; i <= chapterCount; i++) {
+    for (final EpubManifestItem item in package.manifest) {
       manifest.write(
-        '    <item id="chapter-$i" href="chapter-$i.xhtml"'
-        ' media-type="application/xhtml+xml"/>\n',
+        manifestItemLine(
+          id: item.id,
+          href: item.href,
+          mediaType: item.mediaType,
+          properties: item.properties,
+        ),
       );
-      spine.write('    <itemref idref="chapter-$i"/>\n');
     }
-
-    final String uid = '$uidPrefix${DateTime.now().millisecondsSinceEpoch}';
+    final StringBuffer spine = StringBuffer();
+    for (final String idref in package.spine) {
+      spine.write(spineItemLine(idref));
+    }
     return '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<package xmlns="http://www.idpf.org/2007/opf" version="3.0"\n'
-        '         unique-identifier="uid" xml:lang="ja">\n'
+        '<package xmlns="http://www.idpf.org/2007/opf" version="3.0"'
+        ' unique-identifier="uid" xml:lang="$lang">\n'
         '  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n'
-        '    <dc:identifier id="uid">$uid</dc:identifier>\n'
-        '    <dc:title>${escXml(title)}</dc:title>$authorTag\n'
-        '    <dc:language>ja</dc:language>\n'
-        '    <meta property="dcterms:modified">$now</meta>\n'
+        '    <dc:identifier id="uid">${escXml(package.identifier)}'
+        '</dc:identifier>\n'
+        '    <dc:title>${escXml(package.title)}</dc:title>\n'
+        '$authorTag$descriptionTag'
+        '    <dc:language>$lang</dc:language>\n'
+        '    <meta property="dcterms:modified">$modified</meta>\n'
+        '$coverMeta'
         '  </metadata>\n'
         '  <manifest>\n'
         '$manifest'
-        '    <item id="nav" href="nav.xhtml"'
+        '$navManifestItemPrefix'
         ' media-type="application/xhtml+xml" properties="nav"/>\n'
         '    <item id="ncx" href="toc.ncx"'
         ' media-type="application/x-dtbncx+xml"/>\n'
         '  </manifest>\n'
-        '  <spine toc="ncx">\n'
+        '  <spine toc="ncx"$direction>\n'
         '$spine'
-        '  </spine>\n'
+        '$spineEnd'
         '</package>\n';
   }
 
   static String tocNcx({
+    required String identifier,
     required String title,
-    required int chapterCount,
-    List<String>? chapterTitles,
+    required List<EpubTocEntry> toc,
   }) {
-    final StringBuffer navPoints = StringBuffer();
-    for (int i = 1; i <= chapterCount; i++) {
-      navPoints.write(
-        '  <navPoint id="chapter-$i" playOrder="$i">\n'
-        '    <navLabel><text>${escXml(_chapterTitle(chapterTitles, i))}</text></navLabel>\n'
-        '    <content src="chapter-$i.xhtml"/>\n'
-        '  </navPoint>\n',
-      );
+    final StringBuffer points = StringBuffer();
+    for (int i = 0; i < toc.length; i++) {
+      points.write(ncxPointLines(i + 1, toc[i].href, toc[i].title));
     }
     return '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<!DOCTYPE ncx PUBLIC "-//NISO//DTD ncx 2005-1//EN"'
-        ' "http://www.daisy.org/z3986/2005/ncx-2005-1.dtd">\n'
-        '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"'
-        ' version="2005-1">\n'
+        '<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" version="2005-1">\n'
         '  <head>\n'
-        '    <meta name="dtb:uid" content="fushi-toc"/>\n'
+        '    <meta name="dtb:uid" content="${escXml(identifier)}"/>\n'
         '    <meta name="dtb:depth" content="1"/>\n'
         '  </head>\n'
         '  <docTitle><text>${escXml(title)}</text></docTitle>\n'
         '  <navMap>\n'
-        '$navPoints'
-        '  </navMap>\n'
+        '$points'
+        '$navMapEnd'
         '</ncx>\n';
   }
 
   static String navXhtml({
     required String title,
-    required int chapterCount,
-    List<String>? chapterTitles,
+    required String languageTag,
+    required List<EpubTocEntry> toc,
   }) {
     final StringBuffer items = StringBuffer();
-    for (int i = 1; i <= chapterCount; i++) {
-      items.write(
-        '      <li><a href="chapter-$i.xhtml">'
-        '${escXml(_chapterTitle(chapterTitles, i))}</a></li>\n',
-      );
+    for (final EpubTocEntry entry in toc) {
+      items.write(navItemLine(entry.href, entry.title));
     }
     return '<?xml version="1.0" encoding="utf-8"?>\n'
         '<!DOCTYPE html>\n'
         '<html xmlns="http://www.w3.org/1999/xhtml"'
-        ' xmlns:epub="http://www.idpf.org/2007/ops" xml:lang="ja">\n'
+        ' xmlns:epub="http://www.idpf.org/2007/ops"'
+        ' xml:lang="${escXml(languageTag)}">\n'
         '<head><meta charset="utf-8"/><title>${escXml(title)}</title></head>\n'
         '<body>\n'
         '  <nav epub:type="toc" id="toc">\n'
         '    <ol>\n'
         '$items'
-        '    </ol>\n'
+        '$navListEnd'
         '  </nav>\n'
         '</body>\n'
         '</html>\n';
   }
+
+  // ── Line templates (persisted format, see the class doc) ─────────────────
+
+  static String manifestItemLine({
+    required String id,
+    required String href,
+    required String mediaType,
+    String? properties,
+  }) =>
+      '    <item id="${escXml(id)}" href="${escXml(href)}"'
+      ' media-type="${escXml(mediaType)}"'
+      '${properties != null ? ' properties="${escXml(properties)}"' : ''}/>\n';
+
+  static String spineItemLine(String idref) =>
+      '    <itemref idref="${escXml(idref)}"/>\n';
+
+  static String navItemLine(String href, String title) =>
+      '      <li><a href="${escXml(href)}">${escXml(title)}</a></li>\n';
+
+  /// Opening of the [playOrder]-th NCX point up to its label (the part a
+  /// retitle replaces).
+  static String ncxLabelLines(int playOrder, String title) =>
+      '    <navPoint id="nav-$playOrder" playOrder="$playOrder">\n'
+      '      <navLabel><text>${escXml(title)}</text></navLabel>\n';
+
+  static String ncxPointLines(int playOrder, String href, String title) =>
+      '${ncxLabelLines(playOrder, title)}'
+      '      <content src="${escXml(href)}"/>\n'
+      '    </navPoint>\n';
+
+  /// The nav item opens with this; new manifest items are inserted before it.
+  static const String navManifestItemPrefix =
+      '    <item id="nav" href="nav.xhtml"';
+  static const String spineEnd = '  </spine>\n';
+  static const String navMapEnd = '  </navMap>\n';
+  static const String navListEnd = '    </ol>\n';
 
   /// Title of the 1-based chapter [number]: [titles] entry, else "Chapter N".
   static String _chapterTitle(List<String>? titles, int number) =>

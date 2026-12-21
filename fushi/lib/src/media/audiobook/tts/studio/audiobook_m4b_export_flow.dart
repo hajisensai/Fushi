@@ -48,6 +48,7 @@ Future<void> runAudiobookM4bExport({
   required String bookKey,
   String? title,
   required void Function() onStart,
+  bool aacCompatibility = false,
   required void Function(AudiobookExportProgress progress) onProgress,
   TtsRenderCancelToken? cancel,
 }) async {
@@ -73,6 +74,7 @@ Future<void> runAudiobookM4bExport({
       database: database,
       bookKey: bookKey,
       outputPath: outputPath,
+      aacCompatibility: aacCompatibility,
       onProgress: onProgress,
       confirmReencode: (AudiobookExportReencode plan) async =>
           context.mounted && await _confirmReencode(context, plan),
@@ -132,6 +134,8 @@ String audiobookReencodeMessage(AudiobookExportReencode plan) =>
 String audiobookReencodeCauseText(AudiobookReencodeCause cause) {
   final String values = cause.values.join(', ');
   return switch (cause.reason) {
+    AudiobookReencodeReason.aacCompatibility =>
+      '${t.audiobook_export_aac_compatibility} ($values → AAC)',
     AudiobookReencodeReason.codecNotInM4b =>
       t.audiobook_export_reencode_reason_codec(codecs: values),
     AudiobookReencodeReason.mixedCodecs =>

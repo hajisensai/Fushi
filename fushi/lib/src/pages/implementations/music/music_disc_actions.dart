@@ -5,6 +5,16 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'package:fushi/src/media/music/asr/music_subtitle_target.dart'
+    show MusicSubtitleTargets;
+import 'package:fushi/src/media/music/music_library_data.dart';
+import 'package:fushi/src/media/music/music_output_backend.dart';
+import 'package:fushi/src/media/music/music_player_engine.dart';
+import 'package:fushi/src/pages/implementations/music/music_now_playing_bar.dart'
+    show openMusicPlayerPage;
+import 'package:fushi/src/pages/implementations/music/music_playlist_actions.dart'
+    show musicAddLocalTracksToPlaylist;
+import 'package:fushi/src/pages/implementations/music/music_subtitle_actions.dart';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -476,7 +486,97 @@ Future<String?> readAudioCdIntoLibrary({
 /// 盘，普通专辑把全部曲目移出音乐库，拍板台 mmXVwo0Ibv）；[privacy] 人人都有（专辑的
 /// 隐私对话框：上锁 + NSFW 开关，封面按「模糊 NSFW 封面」打模糊，拍板台
 /// NCzkl6oLnf-adult-cover / qiqSbvdxrk）。
-enum MusicAlbumMenuAction { importChapters, lookup, privacy, remove }
+enum MusicAlbumMenuAction {
+  play,
+  shuffle,
+  playlist,
+  subtitles,
+  importChapters,
+  lookup,
+  privacy,
+  remove,
+}
+
+typedef MusicAlbumCommand = ({
+  MusicAlbumMenuAction action,
+  String key,
+  IconData icon,
+  String label,
+});
+
+/// 本地专辑仅在这里判定能力。详情按钮、卡片右键和长按共享该列表和执行器。
+List<MusicAlbumCommand> musicAlbumCommands({
+  required MusicDiscSourceRow? disc,
+  required List<MusicTrackRow> tracks,
+  required bool databaseReady,
+}) => <MusicAlbumCommand>[
+  if (tracks.isNotEmpty) ...<MusicAlbumCommand>[
+    (
+      action: MusicAlbumMenuAction.play,
+      key: 'music_album_play',
+      icon: FushiIcons.play,
+      label: t.music_play_all,
+    ),
+    (
+      action: MusicAlbumMenuAction.shuffle,
+      key: 'music_album_shuffle',
+      icon: FushiIcons.shuffle,
+      label: t.music_shuffle_play,
+    ),
+    (
+      action: MusicAlbumMenuAction.playlist,
+      key: 'music_album_add_to_playlist',
+      icon: FushiIcons.playlist,
+      label: t.music_action_add_to_playlist,
+    ),
+    if (musicSubtitleGenerationAvailableForAny(
+      tracks.map(
+        (MusicTrackRow track) => rootRegistry.localPathOrEmpty(track.path),
+      ),
+    ))
+      (
+        action: MusicAlbumMenuAction.subtitles,
+        key: 'music_album_generate_subtitles',
+        icon: FushiIcons.subtitles,
+        label: t.music_subtitle_generate_album,
+      ),
+  ],
+  if (databaseReady)
+    (
+      action: MusicAlbumMenuAction.privacy,
+      key: 'music_album_privacy',
+      icon: FushiIcons.shield,
+      label: t.media_privacy_action,
+    ),
+  if (disc != null) ...<MusicAlbumCommand>[
+    (
+      action: MusicAlbumMenuAction.importChapters,
+      key: 'music_disc_import',
+      icon: FushiIcons.toc,
+      label: musicDiscImportLabel(disc, hasTracks: tracks.isNotEmpty),
+    ),
+    if (tracks.isNotEmpty &&
+        MusicDiscKind.fromWire(disc.kind) != MusicDiscKind.cdda)
+      (
+        action: MusicAlbumMenuAction.lookup,
+        key: 'music_disc_lookup',
+        icon: FushiIcons.search,
+        label: t.music_disc_lookup,
+      ),
+    (
+      action: MusicAlbumMenuAction.remove,
+      key: 'music_disc_remove',
+      icon: FushiIcons.delete,
+      label: t.music_disc_remove,
+    ),
+  ] else if (databaseReady && tracks.isNotEmpty)
+    (
+      action: MusicAlbumMenuAction.remove,
+      key: 'music_album_remove',
+      icon: FushiIcons.removeCircle,
+      label: t.music_action_remove_from_library,
+    ),
+];
 
 /// 打开专辑的隐私对话框（菜单与专辑页按钮共用）。
 Future<void> showMusicAlbumPrivacyDialog(
@@ -491,8 +591,7 @@ Future<void> showMusicAlbumPrivacyDialog(
   title: album.title,
 );
 
-/// 专辑卡右键 / 长按菜单。[disc] 为 null = 普通专辑，只有「从音乐库移除」；光盘专辑另有
-/// 章节导入 / 重新读盘与 MusicBrainz 对号。[globalPosition] 是按下处的全局坐标。
+/// 以点击位置为锚点显示当前专辑可用操作。
 Future<void> showMusicAlbumMenu({
   required BuildContext context,
   required AppModel app,
@@ -513,49 +612,20 @@ Future<void> showMusicAlbumMenu({
     icon: icon,
     label: label,
   );
-  final MusicAlbumMenuAction?
-  action = await showFushiContextMenu<MusicAlbumMenuAction>(
-    context: context,
-    globalPosition: globalPosition,
-    items: <PopupMenuEntry<MusicAlbumMenuAction>>[
-      if (disc != null) ...<PopupMenuEntry<MusicAlbumMenuAction>>[
-        item(
-          MusicAlbumMenuAction.importChapters,
-          FushiIcons.toc,
-          musicDiscImportLabel(disc, hasTracks: tracks.isNotEmpty),
-        ),
-        if (tracks.isNotEmpty &&
-            MusicDiscKind.fromWire(disc.kind) != MusicDiscKind.cdda)
-          item(
-            MusicAlbumMenuAction.lookup,
-            FushiIcons.search,
-            t.music_disc_lookup,
-          ),
-        item(
-          MusicAlbumMenuAction.privacy,
-          FushiIcons.shield,
-          t.media_privacy_action,
-        ),
-        item(
-          MusicAlbumMenuAction.remove,
-          FushiIcons.delete,
-          t.music_disc_remove,
-        ),
-      ] else if (tracks.isNotEmpty) ...<PopupMenuEntry<MusicAlbumMenuAction>>[
-        item(
-          MusicAlbumMenuAction.privacy,
-          FushiIcons.shield,
-          t.media_privacy_action,
-        ),
-        item(
-          MusicAlbumMenuAction.remove,
-          FushiIcons.removeCircle,
-          t.music_action_remove_from_library,
-        ),
-      ],
-    ],
-  );
-  if (action == null || !context.mounted) return;
+  final MusicAlbumMenuAction? action =
+      await showFushiContextMenu<MusicAlbumMenuAction>(
+        context: context,
+        globalPosition: globalPosition,
+        items: <PopupMenuEntry<MusicAlbumMenuAction>>[
+          for (final MusicAlbumCommand command in musicAlbumCommands(
+            disc: disc,
+            tracks: tracks,
+            databaseReady: true,
+          ))
+            item(command.action, command.icon, command.label),
+        ],
+      );
+  if (action == null || !context.mounted || !app.isDatabaseReady) return;
   await runMusicAlbumMenuAction(
     context: context,
     app: app,
@@ -579,8 +649,7 @@ String musicDiscImportLabel(
       : t.music_disc_import_chapters;
 }
 
-/// 执行专辑菜单项。[disc] 为 null 的普通专辑只接 [MusicAlbumMenuAction.remove]（光盘专属
-/// 的两项直接忽略）。
+/// 执行本地专辑操作。
 Future<void> runMusicAlbumMenuAction({
   required BuildContext context,
   required AppModel app,
@@ -589,23 +658,45 @@ Future<void> runMusicAlbumMenuAction({
   required MusicDiscSourceRow? disc,
   required List<MusicTrackRow> tracks,
 }) async {
-  if (action == MusicAlbumMenuAction.privacy) {
-    await showMusicAlbumPrivacyDialog(context, app.database, album);
-    return;
-  }
-  if (disc == null) {
-    if (action == MusicAlbumMenuAction.remove) {
-      await musicRemoveAlbumFromLibrary(
-        context,
-        app.database,
-        album: album,
-        tracks: tracks,
-      );
-    }
-    return;
-  }
   switch (action) {
+    case MusicAlbumMenuAction.play:
+    case MusicAlbumMenuAction.shuffle:
+      final MusicTrackPathOf pathOf = musicTrackPathsOf(tracks);
+      unawaited(
+        ProviderScope.containerOf(context, listen: false)
+            .read(musicHostProvider)
+            .musicSession
+            .engine
+            .playQueue(
+              <MusicPlayItem>[
+                for (final MusicTrackRow track in tracks)
+                  musicPlayItemOf(track, album: album, trackPathOf: pathOf),
+              ],
+              context: MusicQueueContext.album,
+              shuffle: action == MusicAlbumMenuAction.shuffle,
+              source: MusicPlaySource.album(
+                album.albumUid,
+                title: album.title,
+                cover: rootRegistry.tryResolveNullable(album.coverPath),
+              ),
+            ),
+      );
+      openMusicPlayerPage(context);
+    case MusicAlbumMenuAction.playlist:
+      await musicAddLocalTracksToPlaylist(context, <String>[
+        for (final MusicTrackRow track in tracks) track.trackUid,
+      ]);
+    case MusicAlbumMenuAction.subtitles:
+      await openMusicSubtitleGenerateSheet(
+        context: context,
+        appModel: app,
+        resolve: (MusicSubtitleTargets targets) =>
+            targets.forAlbum(album.albumUid),
+      );
+    case MusicAlbumMenuAction.privacy:
+      await showMusicAlbumPrivacyDialog(context, app.database, album);
     case MusicAlbumMenuAction.importChapters:
+      if (disc == null) return;
       if (MusicDiscKind.fromWire(disc.kind) == MusicDiscKind.cdda) {
         await readAudioCdIntoLibrary(
           context: context,
@@ -616,6 +707,7 @@ Future<void> runMusicAlbumMenuAction({
         await importMusicDiscChapters(context: context, app: app, disc: disc);
       }
     case MusicAlbumMenuAction.lookup:
+      if (disc == null) return;
       await lookupMusicDiscRelease(
         context: context,
         app: app,
@@ -623,9 +715,19 @@ Future<void> runMusicAlbumMenuAction({
         tracks: tracks,
       );
     case MusicAlbumMenuAction.remove:
-      await removeMusicDiscFromLibrary(context: context, app: app, disc: disc);
-    case MusicAlbumMenuAction.privacy:
-      // 已在函数开头处理。
-      break;
+      if (disc == null) {
+        await musicRemoveAlbumFromLibrary(
+          context,
+          app.database,
+          album: album,
+          tracks: tracks,
+        );
+      } else {
+        await removeMusicDiscFromLibrary(
+          context: context,
+          app: app,
+          disc: disc,
+        );
+      }
   }
 }

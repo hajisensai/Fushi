@@ -808,6 +808,7 @@ function fushiLookupIsPageOrigin() {
 // 的两条判据，只刷新其中一个（旧的 Side Panel 入口只设精确窗）会让上一次页面查词的锚点跟到
 // Side Panel 的这一次上，把字幕制卡误判成页面正文、例句换成上一个词的页面句。
 function fushiSetLookupSource(cueWindow, lookupAnchor, pageSentence) {
+  if (typeof window.fushiResetRegion === 'function') window.fushiResetRegion();
   fushiPendingCueWindow = cueWindow || null;
   fushiPendingLookupAnchor = lookupAnchor && lookupAnchor.node ? lookupAnchor : null;
   fushiPendingPageSentence = typeof pageSentence === 'string' ? pageSentence : null;
@@ -927,7 +928,8 @@ function fushiQueueKey(q) {
   const sent = (q && q.sentence) || '';
   const site = (q && q.site) || '';
   const vid = (q && (q.youtubeId || q.netflixId)) || '';
-  return String(word) + '\0' + String(sent) + '\0' + String(site) + '\0' + String(vid);
+  return String(word) + '\0' + String(sent) + '\0' + String(site) + '\0' + String(vid)
+    + '\0' + (q && q.fields && q.fields.miningOverrides || '') + '\0' + (q && q.secondarySubtitle || '');
 }
 // ── 多句合一制卡（与 app 内 MiningSentenceDraft 同一模型：上 N 句 / 下 N 句整体替换）──
 // 状态只有两个标量；句子文本、时间窗并集每次按整轨现算（fushiComposeCueContext，纯函数，
@@ -985,6 +987,7 @@ window.fushiSetSentenceContext = function (prev, next) {
   return c ? c.prev.length + c.next.length : 0;
 };
 window.fushiClearSentenceDraft = function () {
+  if (typeof window.fushiResetRegion === 'function') window.fushiResetRegion();
   fushiSentenceCtx = { prev: 0, next: 0 };
   return 0;
 };
@@ -1345,9 +1348,11 @@ window.fushiMineContext = function () {
   const composed = fushiComposedContext();
   return {
     window: w,
-    // 主字幕原文（`{primary-subtitle}`，拍板台 design-di6Ket2Np7-web-queue）：扩展只跟一条
+    // 主字幕原文（`{primary-subtitle}`，拍板台 design-di6Ket2Np7-web-queue）：这里保留主
     // 字幕流，它就是主字幕；取制卡句时间窗内这条流的原文——多句合一时是合成句，否则是当前
-    // 字幕行。没有当前字幕行（普通网页 / 间隙）为空串。扩展没有副字幕流，不发 secondary。
+    // 字幕行。没有当前字幕行（普通网页 / 间隙）为空串。副字幕按同一时间窗取交集。
+    secondarySubtitle: !pageOrigin && w && typeof window.fushiSecondarySubtitle === 'function'
+      ? window.fushiSecondarySubtitle(composed || w) : '',
     primarySubtitle: composed ? composed.sentence : (w ? (w.text || '') : ''),
     site: site,
     clip: clip,
@@ -1417,6 +1422,7 @@ window.fushiEnqueue = async function (fields, sentence) {
     netflixId: netflixId,
     documentTitle: documentTitle,
     // 入队那一刻冻结的主字幕原文（生成时随 /api/mine 的 subtitleTracks 发出）。
+    secondarySubtitle: ctx.secondarySubtitle || '',
     primarySubtitle: ctx.primarySubtitle || '',
     ...(study ? { study: study } : {}),
   };
@@ -1652,6 +1658,7 @@ async function fushiRunNetflixBatch(introGate) {
                 clipEndMs: (typeof q.cueEndV === 'number' ? q.cueEndV : null),
                 mineAtMs: (typeof q.mineAtV === 'number' ? q.mineAtV : null),
                 // 入队时冻结的主字幕原文（旧队列项没有 → 不发）。
+                secondarySubtitle: q.secondarySubtitle || '',
                 primarySubtitle: q.primarySubtitle || '',
                 // 入队时冻结的统计身份；旧队列项没有 → background 按本标签页正在统计的视频认。
                 ...(q.study ? { study: q.study } : {}),
@@ -2566,6 +2573,7 @@ function fushiRemoveContainer() {
   // 音频源菜单挂在独立宿主上，不随弹窗 shadow host 一起移除；不收会残留在页面上并卡住模态计数。
   if (typeof window.fushiCloseAudioSourceMenu === 'function') window.fushiCloseAudioSourceMenu(false);
   // 上层草稿依赖底层词条，底层真正关闭时同步撤掉，不能留下失去制卡目标的弹层。
+  if (typeof window.fushiResetRegion === 'function') window.fushiResetRegion();
   fushiCloseSentenceContextModal();
   // BUG-688：移除 shadow 宿主即连带整个 shadow root（弹窗内容）；清 __fushiRoot 让 popup.js
   // 的 helper 回落到 document（下次开窗 fushiEnsureContainer 会重建）。host 引用即刻置空，
@@ -3211,6 +3219,7 @@ function fushiSendLookup(term, anchorRect, cueWindow, fromSidePanel, lookupAncho
       // BUG-1718：词典自带 CSS + 用户自定义 CSS（app 内弹窗由 Dart 注入的同名三件套）落到
       // popup.js 读取的全局上——不落这一步 mdx 词典的自带样式在扩展里全失效。
       applyFushiPopupCss(resp.data);
+      window.__fushiHeaderButtons = resp.data.headerButtons || null;
       fushiRender(resp.data.popupJson, termLen, resp.data.theme, anchorRect);
       fushiShownLookupKey = fushiLookupKey(term, ruby);
       fushiArmHoverLeaveAfterRender();
@@ -3938,6 +3947,7 @@ function fushiRevealWhenRenderComplete(freshOpen, reveal) {
   fushiPendingReveal = pending;
 }
 window.__fushiOnRendered = function () {
+  if (typeof window.fushiOfferRegion === 'function') window.fushiOfferRegion();
   if (fushiPendingReveal && window._renderInProgress !== true) fushiPendingReveal.fire();
 };
 
@@ -4146,3 +4156,153 @@ document.addEventListener('keydown', (e) => {
     } catch (_) {}
   }
 }, true);
+
+
+// A crop belongs to one page lookup, never to a later lookup or the video queue.
+// The page gets neither the full capture nor the preview (closed shadow tree).
+(function installManualRegion() {
+  let selection = null;
+  let cancel = null;
+  let button = null;
+  function update() {
+    if (button) button.textContent = fushiT(selection ? 'mine_remove_region' : 'mine_select_region');
+  }
+  window.fushiResetRegion = function () {
+    if (cancel) cancel();
+    selection = null;
+    if (button && !button.isConnected) button = null;
+    update();
+  };
+  window.fushiConfirmedRegion = function () {
+    return selection && selection.owner === fushiContainer && fushiContainer.isConnected &&
+      selection.anchor === fushiPendingLookupAnchor && fushiLookupIsPageOrigin() ? selection.image : null;
+  };
+  window.fushiOfferRegion = function () {
+    if (!fushiContainer || !fushiContainer.isConnected || window.top !== window ||
+        !fushiLookupIsPageOrigin() || typeof fushiT !== 'function') return;
+    if (!fushiContainer.querySelector('.mine-button,.mine-scheme-button')) return;
+    if (button && button.parentNode === fushiContainer) { update(); return; }
+    button = document.createElement('button');
+    button.type = 'button';
+    button.style.cssText = 'display:block;margin:8px auto;padding:6px 12px;cursor:pointer;' +
+      'color:inherit;background:transparent;border:1px solid currentColor;border-radius:16px';
+    button.onclick = function (e) {
+      if (!e.isTrusted || cancel || fushiCtxModalHost || !fushiLookupIsPageOrigin()) return;
+      if (selection) window.fushiResetRegion();
+      else selectRegion();
+    };
+    update();
+    fushiContainer.prepend(button);
+  };
+
+  function selectRegion() {
+    const owner = fushiContainer;
+    const anchor = fushiPendingLookupAnchor;
+    const host = document.createElement('div');
+    host.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647;touch-action:none;cursor:crosshair';
+    fushiMarkSessionHost(host);
+    for (const type of ['mousedown', 'mouseup', 'click', 'dblclick', 'pointerdown', 'pointerup', 'pointermove']) {
+      host.addEventListener(type, e => e.stopPropagation());
+    }
+    const root = host.attachShadow({ mode: 'closed' });
+    const rect = document.createElement('div');
+    rect.style.cssText = 'position:absolute;pointer-events:none;outline:2px solid white;box-shadow:0 0 0 200vmax #0007';
+    const panel = document.createElement('div');
+    panel.style.cssText = 'position:absolute;left:50%;top:12px;transform:translateX(-50%);padding:12px;' +
+      'font:14px system-ui;background:Canvas;color:CanvasText;border-radius:12px;cursor:auto;text-align:center';
+    const hint = document.createElement('div');
+    hint.textContent = fushiT('mine_select_region');
+    const close = document.createElement('button');
+    close.textContent = fushiT('ctx_cancel');
+    const attach = document.createElement('button');
+    attach.textContent = fushiT('mine_attach_region');
+    attach.hidden = true;
+    panel.append(hint, close, attach);
+    root.append(rect, panel);
+    let start = null;
+    let busy = false;
+    function finish() {
+      if (cancel !== finish) return;
+      cancel = null;
+      host.remove();
+      window.removeEventListener('resize', finish);
+      window.removeEventListener('pagehide', finish);
+      if (fushiCtxModalHost === host) fushiCtxModalHost = null;
+      if (fushiCtxModalOnClose === finish) fushiCtxModalOnClose = null;
+      if (owner === fushiContainer && owner.isConnected) fushiSetPopupShown(owner, true);
+    }
+    cancel = finish;
+    close.onclick = finish;
+    host.onkeydown = function (e) {
+      e.stopPropagation();
+      if (e.key === 'Escape') finish();
+    };
+    function box(e) {
+      const x = Math.min(innerWidth, Math.max(0, e.clientX));
+      const y = Math.min(innerHeight, Math.max(0, e.clientY));
+      return { left: Math.min(x, start.x), top: Math.min(y, start.y),
+        width: Math.abs(x - start.x), height: Math.abs(y - start.y) };
+    }
+    host.onpointerdown = function (e) {
+      if (!e.isTrusted || busy || !e.isPrimary || e.button !== 0 || e.target !== host) return;
+      start = { x: e.clientX, y: e.clientY };
+      host.setPointerCapture(e.pointerId);
+    };
+    panel.onpointerdown = function (e) { e.stopPropagation(); };
+    host.onpointercancel = finish;
+    host.onpointermove = function (e) {
+      if (!start || !e.isPrimary) return;
+      const b = box(e);
+      for (const k of Object.keys(b)) rect.style[k] = b[k] + 'px';
+    };
+    host.onpointerup = async function (e) {
+      if (!start || !e.isTrusted || !e.isPrimary || busy) return;
+      const b = box(e);
+      start = null;
+      if (b.width < 4 || b.height < 4) return;
+      busy = true;
+      panel.hidden = rect.hidden = true;
+      try {
+        await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        if (cancel !== finish || !host.isConnected) return;
+        const cap = await chrome.runtime.sendMessage({ type: 'canvasOcrCapture' });
+        if (cancel !== finish) return;
+        if (!cap || !cap.ok) throw new Error('capture unavailable');
+        const shot = await fushiCanvasOcrCropScreenshot(document, cap.dataUrl, b, innerWidth, async url => {
+          const img = new Image();
+          img.src = url;
+          await img.decode();
+          return img;
+        });
+        if (cancel !== finish) return;
+        if (!shot || !shot.image) throw new Error('empty crop');
+        const preview = document.createElement('img');
+        preview.style.cssText = 'display:block;max-width:75vw;max-height:65vh;margin:0 auto 12px';
+        preview.src = 'data:image/png;base64,' + shot.image;
+        hint.replaceWith(preview);
+        attach.onclick = function (click) {
+          if (!click.isTrusted || cancel !== finish || owner !== fushiContainer || anchor !== fushiPendingLookupAnchor) return;
+          selection = { owner, anchor, image: shot.image };
+          update();
+          finish();
+        };
+        panel.hidden = attach.hidden = false;
+        close.focus();
+      } catch (_) {
+        if (cancel === finish) {
+          finish();
+          window.fushiToast(fushiT('mine_region_failed'));
+        }
+      }
+    };
+    fushiCancelHoverLeave();
+    fushiCtxModalHost = host;
+    fushiCtxModalOnClose = finish;
+    fushiSetPopupShown(owner, false);
+    host.tabIndex = -1;
+    (document.fullscreenElement || document.body).appendChild(host);
+    host.focus();
+    window.addEventListener('resize', finish);
+    window.addEventListener('pagehide', finish);
+  }
+})();

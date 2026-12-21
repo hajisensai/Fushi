@@ -1033,26 +1033,30 @@ async function stopTabCapture() {
 let fushiYtBatch = null; // {done, total}；null = 空闲（total 为 0 = 已占位、还在读队列）
 const FUSHI_YT_KEEPALIVE_MS = 20000;
 
+// All three transports consume the same frozen mining context. No scheme values
+// are trusted on the wire: the host resolves this opaque ID in the active profile.
+function fushiSubtitleTracksBody(primary, secondary) {
+  const subtitleTracks = {};
+  if (typeof primary === 'string' && primary) subtitleTracks.primary = primary;
+  if (typeof secondary === 'string' && secondary) subtitleTracks.secondary = secondary;
+  return Object.keys(subtitleTracks).length ? { subtitleTracks } : {};
+}
+
+function fushiMiningButtonBody(fields) {
+  if (!fields || !fields.miningOverrides) return {};
+  const overrides = JSON.parse(fields.miningOverrides);
+  if (!overrides || !Object.hasOwn(overrides, 'miningButtonId')) return {};
+  const id = overrides.miningButtonId;
+  if (typeof id !== 'string' || !id) throw new Error('Invalid mining button');
+  return { miningButtonId: id };
+}
+
 /**
  * 单条 YouTube 制卡请求。返回与 content 时代 mineYoutube 消息完全同形的 resp，
  * 交给 mine-outcome.js 的 fushiMineOutcome 分类。
  * @param {object} q 队列项（site:'youtube'）
  * @returns {Promise<{ok: boolean, status?: number, data?: object|null, error?: string}>}
  */
-/**
- * `/api/mine` 的 `subtitleTracks` 片段（拍板台 design-di6Ket2Np7-web-queue）：制卡句时间窗内
- * 主 / 副字幕原文，app 渲染 `{primary-subtitle}` / `{secondary-subtitle}`。扩展只跟一条字幕
- * 流（= 主字幕），没有副字幕流。三条发送路（立即出卡 / Netflix 回放 / YouTube 批量）都只经
- * 这一处拼，空串不发（旧 app 忽略这个键）。
- * @param {string|undefined} primary 主字幕原文
- * @returns {object} 要展开进请求体的片段
- */
-function fushiSubtitleTracksBody(primary) {
-  return typeof primary === 'string' && primary
-    ? { subtitleTracks: { primary: primary } }
-    : {};
-}
-
 async function fushiMineYoutubeItem(q) {
   try {
     const { response: r } = await fushiFetch(({ base, token, profileId }) => fetch(base + '/api/mine', {
@@ -1062,7 +1066,8 @@ async function fushiMineYoutubeItem(q) {
         fields: q.fields, sentence: q.sentence || '',
         youtubeVideoId: q.youtubeId,
         clipStartMs: q.startV, clipEndMs: q.endV,
-        ...fushiSubtitleTracksBody(q.primarySubtitle),
+        ...fushiSubtitleTracksBody(q.primarySubtitle, q.secondarySubtitle),
+        ...fushiMiningButtonBody(q.fields),
         // 入队那一刻冻结的统计身份（content.js fushiEnqueue）：批量生成时不在视频页，
         // 只能靠它把成功的卡记到那条视频名下（反馈 PtsjrnVmH9）。旧队列项没有就不带。
         ...(q.study && typeof q.study.mediaKey === 'string' && q.study.mediaKey
@@ -2031,7 +2036,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             ...(typeof msg.clipSourcePart === 'number'
               ? { clipSourcePart: msg.clipSourcePart } : {}),
             ...(msg.documentTitle ? { documentTitle: msg.documentTitle } : {}),
-            ...fushiSubtitleTracksBody(msg.primarySubtitle),
+            ...fushiSubtitleTracksBody(msg.primarySubtitle, msg.secondarySubtitle),
+            ...fushiMiningButtonBody(msg.fields),
             // 成功的卡记到这条网页视频名下（反馈 PtsjrnVmH9；旧 app 忽略）。
             ...(mineStudy ? { study: mineStudy } : {}),
           }),
@@ -2043,7 +2049,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         const r = await fushiRequest(({ base, token, profileId }) => fetch(base + '/api/duplicate', {
           method: 'POST',
           headers: profileHeaders({ 'Content-Type': 'application/json', Authorization: authHeader(token) }, profileId),
-          body: JSON.stringify({ expression: msg.expression || '', reading: msg.reading || '' }),
+          body: JSON.stringify({ expression: msg.expression || '', reading: msg.reading || '',
+            ...(msg.miningButtonId ? { miningButtonId: msg.miningButtonId } : {}) }),
         }));
         sendResponse({ ok: r.ok, status: r.status, data: r.ok ? await r.json() : null });
       } else if (msg.type === 'srsTermStatus') {
@@ -2164,7 +2171,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
               ? { clipStartMs: msg.clipStartMs, clipEndMs: msg.clipEndMs } : {}),
             ...(typeof msg.mineAtMs === 'number' ? { mineAtMs: msg.mineAtMs } : {}),
             ...(msg.documentTitle ? { documentTitle: msg.documentTitle } : {}),
-            ...fushiSubtitleTracksBody(msg.primarySubtitle),
+            ...fushiSubtitleTracksBody(msg.primarySubtitle, msg.secondarySubtitle),
+            ...fushiMiningButtonBody(msg.fields),
             ...(clipStudy ? { study: clipStudy } : {}),
           }),
         }));

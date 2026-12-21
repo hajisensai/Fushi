@@ -2409,6 +2409,28 @@ function sampleKanji() {
   };
 }
 
+async function testKanjiStrokes() {
+  const ctx = loadPopup();
+  const body = ctx.document.createElement('div');
+  body.prepend = item => body.appendChild(item);
+  ctx.document.createElementNS = (_, tag) => ctx.document.createElement(tag);
+  ctx.window.i18nKanjiStrokes = 'Stroke order';
+  ctx.window.flutter_inappwebview.callHandler = async (name, arg) => {
+    assert.equal(name, 'kanjiStrokes');
+    if (arg.character === '外') return null;
+    return { paths: ['M0 0L1 1'], numbers: [[2, 3, 1]], size: 109 };
+  };
+  await ctx.appendKanjiStrokes(body, '外');
+  assert(!findByClass(body, 'kanji-stroke-order'));
+  await ctx.appendKanjiStrokes(body, '水');
+  const strokes = findByClass(body, 'kanji-stroke-order');
+  assert(strokes);
+  assert.equal(strokes.children[1].children[0].getAttribute('d'), 'M0 0L1 1');
+  assert.equal(strokes.children[1].children[1].textContent, '1');
+  assert(strokes.children[2].textContent.includes('KanjiVG'));
+}
+testKanjiStrokes().catch(error => { console.error(error); process.exitCode = 1; });
+
 function testKanjiCardRendersAllFields() {
   const context = loadPopup();
   context.window.kanjiResults = [sampleKanji()];
@@ -5655,6 +5677,34 @@ function pressKey(target, key, extra = {}) {
 // HBK-AUDIT-211（#4137）：裁剪偏移只属于确认它的那一笔制卡。以前面板把偏移写进页面全局
 // 再回点「+」，裁剪制卡还在等取音时，另一个词条的普通「+」组包也读到同一份偏移——两张卡
 // 都带了裁剪。这里让裁剪那笔卡在取音上，期间点别的词条的「+」。
+async function testCrossAppDraftTargetsSelectedScheme() {
+  const context = loadPopup();
+  const mined = [];
+  stubMineBridge(context, mined);
+  const bridge = context.window.flutter_inappwebview.callHandler;
+  context.window.flutter_inappwebview.callHandler = (name, payload) =>
+    name === 'crossAppAudioPreview' ? Promise.resolve(CROSS_APP_PREVIEW) : bridge(name, payload);
+  context.window.__fushiPreMineSentenceEdit = true;
+  context.window.__fushiHeaderButtons = {
+    order: ['mine', 'scheme:second'], hidden: [],
+    schemes: {'scheme:second': {label: 'Second', overrides: {deckName: 'Second'}}},
+  };
+  mountEntriesWith(context, ['猫']);
+  await flush();
+  const controls = await openCrossAppAudioPanelForTest(context, 0);
+  const edit = findByClass(controls.panel, 'crossapp-edit-text');
+  edit.onclick();
+  const targets = controls.panel.children.find(child => child.children.some(c => c.textContent === 'Second'));
+  targets.children.find(c => c.textContent === 'Second').onclick();
+  pressKey(controls.startHandle, 'ArrowLeft', {shiftKey: true});
+  assert.equal(mined.length, 0);
+  await controls.mine.onclick();
+  await flush();
+  assert.equal(mined.length, 1);
+  assert.deepStrictEqual(JSON.parse(mined[0].miningOverrides),
+    {deckName: 'Second', editSentence: true, audioStartDeltaMs: -500});
+}
+
 async function testCrossAppAudioTrimOffsetStaysWithItsOwnRequest() {
   const context = loadPopup();
   context.window.audioSources = ['https://audio.example/?term={term}'];
@@ -5857,6 +5907,7 @@ async function testCrossAppAudioSkipSentenceAudioForThisCard() {
 }
 
 testCrossAppAudioPanelGeometryAndProbe()
+  .then(testCrossAppDraftTargetsSelectedScheme)
   .then(testCrossAppAudioTrimOffsetStaysWithItsOwnRequest)
   .then(testCrossAppAudioPreviewSupersedesPendingDecode)
   .then(testCrossAppAudioSkipSentenceAudioForThisCard)

@@ -136,20 +136,16 @@ class LeaderboardService extends ChangeNotifier {
     int profileId,
     DateTime now,
   ) async {
-    final Set<int> uploading = await LeaderboardStore.uploadingProfileIds(
-      await _supportRoot(),
-    );
-    final int? owner = leaderboardUnattributedOwner(
-      uploading: uploading,
-      existing: <int>[
-        for (final ProfileRow p in await db.select(db.profiles).get()) p.id,
-      ],
-    );
-    return buildLocalShelf(
+    final LeaderboardLocalAccount account = _requireAccount();
+    final Directory root = await _supportRoot();
+    return buildAccountShelf(
       db,
       profileId: profileId,
+      account: account,
+      defaultBaseUrl: _defaultBaseUrl,
       now: now,
-      countsUnattributed: owner == null || owner == profileId,
+      readProfile: (int id) =>
+          LeaderboardStore(supportRoot: root, profileId: id).read(),
     );
   }
 
@@ -624,6 +620,7 @@ class LeaderboardService extends ChangeNotifier {
       _resolvedProfileId ?? await _profileId(),
       DateTime.fromMillisecondsSinceEpoch(client.serverNowMs()),
     );
+    if (!sameOwner() || _account?.uploadEnabled != true) return;
     try {
       final ShelfSyncOutcome out = await syncShelf(
         client,

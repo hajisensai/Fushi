@@ -492,7 +492,12 @@ class MusicMvBackdropController extends ChangeNotifier
 /// MV 背景层：盖在流体背景上，MV 可见时淡入、不可见时淡出；上面压一层上浅下深的黑色
 /// 渐变保证歌词可读。不吃点击。
 class MusicLyricsMvBackdrop extends StatelessWidget {
-  const MusicLyricsMvBackdrop({super.key, required this.controller});
+  const MusicLyricsMvBackdrop({
+    super.key,
+    required this.controller,
+    this.clean = false,
+  });
+  final bool clean;
 
   final MusicMvBackdropController controller;
 
@@ -514,7 +519,7 @@ class MusicLyricsMvBackdrop extends StatelessWidget {
                     Video(
                       controller: video,
                       controls: NoVideoControls,
-                      fit: BoxFit.cover,
+                      fit: clean ? BoxFit.contain : BoxFit.cover,
                       fill: Colors.transparent,
                       wakelock: false,
                       // 后台由控制器自己停画面（didChangeAppLifecycleState），回前台按音频位置重新对齐。
@@ -522,18 +527,19 @@ class MusicLyricsMvBackdrop extends StatelessWidget {
                       subtitleViewConfiguration:
                           const SubtitleViewConfiguration(visible: false),
                     ),
-                    const DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                          colors: <Color>[
-                            Color.fromRGBO(0, 0, 0, 0.25),
-                            Color.fromRGBO(0, 0, 0, 0.5),
-                          ],
+                    if (!clean)
+                      const DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: <Color>[
+                              Color.fromRGBO(0, 0, 0, 0.25),
+                              Color.fromRGBO(0, 0, 0, 0.5),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
                   ],
                 ),
         );

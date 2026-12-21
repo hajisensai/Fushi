@@ -1,6 +1,7 @@
 /// 漫画有声演出稿的逐句复核：左（窄屏为上）显示台词所在的原页，用 OCR 块坐标高亮
 /// 这句的气泡；右（窄屏为下）在同一屏确认或改说话人，改完自动跳到下一句。默认只看
-/// 待复核的行（[mangaLineNeedsReview]），也可切到全部台词。
+/// 待复核的行（[mangaLineNeedsReview]），也可切到全部台词。除了逐句翻，还能整页翻、
+/// 或点「第几页 · 第几句」直接跳到队列里任一页（[MangaReviewQueue.pages]）。
 ///
 /// 「确认」= 保留当前说话人并记为手改（含「不明」：保留给默认声线处理），之后重标
 /// 不会再覆盖。页面自己开一份标注会话：本卷有标注任务在跑时编辑锁住，任务跑完重读
@@ -45,13 +46,17 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 
 /// 复核队列：按页序、页内按演出稿顺序排的 `lineId`，连同每项所在页与反查表。
 ///
-/// 页号随队列一起存，从某页开始复核是对页号二分；行身份 → 队列位置是哈希表。
-/// 定位、存完找下一句、点气泡跳句都不再逐项回演出稿里线性找行。
+/// 页号随队列一起存，从某页开始复核、按页跳转都是对页号二分；行身份 → 队列位置是
+/// 哈希表。定位、存完找下一句、点气泡跳句都不再逐项回演出稿里线性找行。
 class MangaReviewQueue {
   MangaReviewQueue._(this.ids, this._pages)
     : _positions = <String, int>{
         for (int i = 0; i < ids.length; i++) ids[i]: i,
-      };
+      },
+      pages = List<int>.unmodifiable(<int>[
+        for (int i = 0; i < _pages.length; i++)
+          if (i == 0 || _pages[i] != _pages[i - 1]) _pages[i],
+      ]);
 
   /// [pendingOnly] 只取待复核的行。
   factory MangaReviewQueue.of(
@@ -87,13 +92,16 @@ class MangaReviewQueue {
   final List<int> _pages;
   final Map<String, int> _positions;
 
+  /// 队列里有句子的页（升序、不重复）：「跳到某页」只列这些页。
+  final List<int> pages;
+
   int get length => ids.length;
 
   /// [lineId] 在队列里的位置；不在队列里为 null。
   int? indexOf(String lineId) => _positions[lineId];
 
-  /// 从第 [page] 页开始复核：队列里第一条落在该页或之后的行；都在前面则从头。
-  int startIndex(int page) {
+  /// 队列里第一条页号不小于 [page] 的位置；都更小时为 [length]。
+  int _lowerBound(int page) {
     int lo = 0;
     int hi = _pages.length;
     while (lo < hi) {
@@ -104,7 +112,30 @@ class MangaReviewQueue {
         hi = mid;
       }
     }
-    return lo < _pages.length ? lo : 0;
+    return lo;
+  }
+
+  /// 从第 [page] 页开始复核：队列里第一条落在该页或之后的行；都在前面则从头。
+  int startIndex(int page) {
+    final int at = _lowerBound(page);
+    return at < _pages.length ? at : 0;
+  }
+
+  /// 队列里落在第 [page] 页的句数。
+  int countOn(int page) => _lowerBound(page + 1) - _lowerBound(page);
+
+  /// 位置 [index] 所在页的上一页（队列里有句子的）的第一句；已在第一页时为 null。
+  int? previousPageStart(int index) {
+    if (index < 0 || index >= _pages.length) return null;
+    final int pageStart = _lowerBound(_pages[index]);
+    return pageStart == 0 ? null : _lowerBound(_pages[pageStart - 1]);
+  }
+
+  /// 位置 [index] 所在页的下一页（队列里有句子的）的第一句；已在最后一页时为 null。
+  int? nextPageStart(int index) {
+    if (index < 0 || index >= _pages.length) return null;
+    final int next = _lowerBound(_pages[index] + 1);
+    return next < _pages.length ? next : null;
   }
 
   /// 存完 [lineId] 后该停的位置：它在队列里的下一句；它是最后一句（或已不在队列
@@ -156,6 +187,22 @@ class MangaReviewEditGate {
   }
 }
 
+/// 「跳到某页」里一页的说明：只看待复核时写待复核句数；看全部台词（或这页已复核完）
+/// 时写句数，有待复核的再加上待复核句数。
+String mangaReviewPageSubtitle({
+  required int lines,
+  required int review,
+  required bool pendingOnly,
+}) {
+  if (pendingOnly && review > 0) {
+    return t.manga_audio_page_review_count(n: review);
+  }
+  final String count = t.manga_audio_review_page_lines(n: lines);
+  return review > 0
+      ? '$count · ${t.manga_audio_page_review_count(n: review)}'
+      : count;
+}
+
 /// 页上第 [block] 块属于哪一句（没有任何行用到它时为 null）。
 MangaScriptLine? mangaLineOfBlock(
   MangaAudioScript script,
@@ -191,6 +238,7 @@ Future<void> openMangaAudioReviewPage(
   required AppModel appModel,
   required String bookKey,
   int startPage = 0,
+  bool allLines = false,
 }) => Navigator.of(context).push<void>(
   adaptivePageRoute<void>(
     context: context,
@@ -198,6 +246,7 @@ Future<void> openMangaAudioReviewPage(
       appModel: appModel,
       bookKey: bookKey,
       startPage: startPage,
+      allLines: allLines,
     ),
   ),
 );
@@ -207,12 +256,17 @@ class MangaAudioReviewPage extends StatefulWidget {
     required this.appModel,
     required this.bookKey,
     this.startPage = 0,
+    this.allLines = false,
     super.key,
   });
 
   final AppModel appModel;
   final String bookKey;
   final int startPage;
+
+  /// 一进来就看全部台词（不先筛待复核的行）：从手工标注跳过来时用，手工补的句子
+  /// 记为用户手改，不在待复核里。
+  final bool allLines;
 
   @override
   State<MangaAudioReviewPage> createState() => _MangaAudioReviewPageState();
@@ -283,9 +337,10 @@ class _MangaAudioReviewPageState extends State<MangaAudioReviewPage>
       if (!mounted || !_gate.isLatest(load)) return;
       setState(() {
         _gate.install(load);
-        // 首次进页：有待复核的行就只看它们，没有就看全部；重读时沿用用户选的筛选。
+        // 首次进页：有待复核的行就只看它们，没有就看全部（[MangaAudioReviewPage.allLines]
+        // 直接看全部）；重读时沿用用户选的筛选。
         final int pending = s.script.lines.where(mangaLineNeedsReview).length;
-        if (_session == null) _pendingOnly = pending > 0;
+        if (_session == null) _pendingOnly = !widget.allLines && pending > 0;
         _session = s;
         _pendingCount = pending;
         _loadError = null;
@@ -320,10 +375,44 @@ class _MangaAudioReviewPageState extends State<MangaAudioReviewPage>
     });
   }
 
-  void _go(int delta) {
-    final int next = _index + delta;
-    if (next < 0 || next >= _queue.length) return;
-    setState(() => _index = next);
+  void _go(int delta) => _goTo(_index + delta);
+
+  void _goTo(int? index) {
+    if (index == null || index < 0 || index >= _queue.length) return;
+    setState(() => _index = index);
+  }
+
+  /// 「跳到某页」：列出当前队列里有句子的页（只看待复核时就是进页时有待复核行的页），
+  /// 每页注明句数 / 待复核数，选中后停在该页第一句。
+  Future<void> _pickPage() async {
+    final MangaAudioAnnotateSession? s = _session;
+    final MangaScriptLine? current = _current;
+    if (s == null || current == null) return;
+    final MangaReviewQueue queue = _queue;
+    final int? picked = await showFushiChoiceDialog<int>(
+      context: context,
+      title: t.manga_audio_review_jump,
+      selected: current.page,
+      options: <FushiChoiceOption<int>>[
+        for (final int p in queue.pages)
+          FushiChoiceOption<int>(
+            value: p,
+            label: t.manga_audio_page(page: p + 1),
+            // 待复核数按演出稿现状数：队列进页时定下就不变，复核过的行还留在队列里。
+            subtitle: mangaReviewPageSubtitle(
+              lines: queue.countOn(p),
+              review: s.script
+                  .linesOnPage(p)
+                  .where(mangaLineNeedsReview)
+                  .length,
+              pendingOnly: _pendingOnly,
+            ),
+          ),
+      ],
+    );
+    // 对话框开着时会话可能被重读、队列重排：按页号在当前队列里重新定位。
+    if (picked == null || !mounted || _session == null) return;
+    _goTo(_queue.startIndex(picked));
   }
 
   /// 点原页上的气泡：跳到用这一块的那句（不在当前队列里就切到全部台词）。
@@ -458,6 +547,8 @@ class _MangaAudioReviewPageState extends State<MangaAudioReviewPage>
                 line == null || line.page < 0 || line.page >= s.pageCount
                 ? null
                 : s.volume.payload.images[line.page];
+            final int? previousPage = _queue.previousPageStart(_index);
+            final int? nextPage = _queue.nextPageStart(_index);
             return Padding(
               padding: safe,
               child: MangaAudioReviewView(
@@ -476,6 +567,11 @@ class _MangaAudioReviewPageState extends State<MangaAudioReviewPage>
                 onFilter: _setFilter,
                 onPrevious: () => _go(-1),
                 onNext: () => _go(1),
+                onPreviousPage: previousPage == null
+                    ? null
+                    : () => _goTo(previousPage),
+                onNextPage: nextPage == null ? null : () => _goTo(nextPage),
+                onJump: line == null ? null : () => unawaited(_pickPage()),
                 onSpeaker: (String speaker) => unawaited(_commit(speaker)),
                 onNewSpeaker: () => unawaited(_newSpeaker()),
                 onBlockTap: _jumpToBlock,
@@ -506,6 +602,9 @@ class MangaAudioReviewView extends StatelessWidget {
     required this.onSpeaker,
     required this.onNewSpeaker,
     required this.onBlockTap,
+    this.onPreviousPage,
+    this.onNextPage,
+    this.onJump,
     this.pageFile,
     this.pageImage,
     this.locked = false,
@@ -547,6 +646,13 @@ class MangaAudioReviewView extends StatelessWidget {
   final ValueChanged<String> onSpeaker;
   final VoidCallback onNewSpeaker;
   final ValueChanged<int> onBlockTap;
+
+  /// 跳到上一页 / 下一页（队列里有句子的页）的第一句；null = 没有那一页，按钮置灰。
+  final VoidCallback? onPreviousPage;
+  final VoidCallback? onNextPage;
+
+  /// 打开「跳到某页」；null = 没有句子可跳。
+  final VoidCallback? onJump;
 
   @override
   Widget build(BuildContext context) {
@@ -603,8 +709,16 @@ class MangaAudioReviewView extends StatelessWidget {
       selected: <bool>{pendingOnly},
       onSelectionChanged: (Set<bool> v) => onFilter(v.first),
     );
+    // 外侧一对按页跳，内侧一对按句跳；中间的「第几页 · 第几句」点开「跳到某页」。
     final Widget nav = Row(
       children: <Widget>[
+        FushiIconButton(
+          key: const ValueKey<String>('$keyPrefix-prev-page'),
+          icon: FushiIcons.doubleChevronLeft,
+          tooltip: t.manga_audio_review_previous_page,
+          enabled: onPreviousPage != null,
+          onTap: onPreviousPage,
+        ),
         FushiIconButton(
           key: const ValueKey<String>('$keyPrefix-prev'),
           icon: FushiIcons.chevronLeft,
@@ -613,15 +727,26 @@ class MangaAudioReviewView extends StatelessWidget {
           onTap: onPrevious,
         ),
         Expanded(
-          child: Text(
-            total == 0
-                ? ''
-                : '${t.manga_audio_page(page: l!.page + 1)} · '
+          child: total == 0
+              ? const SizedBox.shrink()
+              : FushiTooltip(
+                  message: t.manga_audio_review_jump,
+                  child: FushiTextButton.icon(
+                    key: const ValueKey<String>('$keyPrefix-jump'),
+                    onPressed: onJump,
+                    icon: const Icon(FushiIcons.expandMore),
+                    iconAlignment: IconAlignment.end,
+                    label: Text(
+                      '${t.manga_audio_page(page: l!.page + 1)} · '
                       '${t.manga_audio_review_position(index: position + 1, total: total)}',
-            key: const ValueKey<String>('$keyPrefix-position'),
-            textAlign: TextAlign.center,
-            style: theme.textTheme.labelLarge,
-          ),
+                      key: const ValueKey<String>('$keyPrefix-position'),
+                      textAlign: TextAlign.center,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.labelLarge,
+                    ),
+                  ),
+                ),
         ),
         FushiIconButton(
           key: const ValueKey<String>('$keyPrefix-next'),
@@ -629,6 +754,13 @@ class MangaAudioReviewView extends StatelessWidget {
           tooltip: t.manga_audio_review_next,
           enabled: position < total - 1,
           onTap: onNext,
+        ),
+        FushiIconButton(
+          key: const ValueKey<String>('$keyPrefix-next-page'),
+          icon: FushiIcons.doubleChevronRight,
+          tooltip: t.manga_audio_review_next_page,
+          enabled: onNextPage != null,
+          onTap: onNextPage,
         ),
       ],
     );

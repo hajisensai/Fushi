@@ -41,7 +41,7 @@ ImmersionMinePayload? webBrowserLookupMinePayload({
 
   final String sentence =
       str(fields['sentence']?.trim()) ?? str(body['sentence']) ?? '';
-  final String? primary = str(body['primarySubtitle']);
+
   Uint8List? screenshot;
   final String? shot = str(body['screenshotBase64']);
   if (shot != null) {
@@ -73,9 +73,10 @@ ImmersionMinePayload? webBrowserLookupMinePayload({
   final ImmersionMinePayload payload = ImmersionMinePayload(
     fields: fields,
     sentence: sentence,
-    subtitleTracks: primary == null
-        ? null
-        : SubtitleTrackTexts(primary: primary),
+    subtitleTracks: SubtitleTrackTexts.ofStored(
+      primary: str(body['primarySubtitle']),
+      secondary: str(body['secondarySubtitle']),
+    ),
     documentTitle: documentTitle,
     sourceUrl: sourceUrl,
     // YouTube 从流里裁画面，不用页面解码帧。

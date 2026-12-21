@@ -149,8 +149,11 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
   /// 切入 / 稳态时卡、卡在 build 还是 raster。诊断关着时 [VideoFrameTimingProbe.start] 直接返回。
   late VideoFrameTimingProbe _frameProbe;
 
-  static VideoFrameTimingProbe _startFrameProbe(LyricVisualizerMode mode) =>
-      VideoFrameTimingProbe(label: 'music-visualizer:${mode.name}')..start();
+  /// MV 出画与退场也要切分样本，避免同一模式的含解码与纯动画帧混进同一份统计。
+  VideoFrameTimingProbe _startFrameProbe() => VideoFrameTimingProbe(
+    label:
+        'music-visualizer:${widget.mode.name}:mv=${widget.mvBackdrop ? 'on' : 'off'}',
+  )..start();
 
   /// 为当前之外的样式在后台预备的东西（如绘光的字形图集）各自的释放回调，及其输入键。
   List<VoidCallback> _prewarmed = const <VoidCallback>[];
@@ -244,9 +247,10 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
   @override
   void didUpdateWidget(covariant MusicLyricVisualizerView oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.mode != widget.mode) {
+    if (oldWidget.mode != widget.mode ||
+        oldWidget.mvBackdrop != widget.mvBackdrop) {
       _frameProbe.stop();
-      _frameProbe = _startFrameProbe(widget.mode);
+      _frameProbe = _startFrameProbe();
     }
     if (!identical(oldWidget.aiTheme, widget.aiTheme)) {
       _listenAiTheme();
@@ -261,7 +265,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
   @override
   void initState() {
     super.initState();
-    _frameProbe = _startFrameProbe(widget.mode);
+    _frameProbe = _startFrameProbe();
     _listenAiTheme();
     _attachAiTheme();
     if (widget.interactive) {

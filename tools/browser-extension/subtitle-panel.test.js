@@ -464,3 +464,24 @@ test('字幕门状态出口：外挂字幕算 showing 并标 external；面板�
   assert.strictEqual(offState.showing, false);
   assert.strictEqual(offState.any, true);
 });
+
+test('secondary track uses half-open ranges with independent offsets and never replaces the primary', () => {
+  const h = loadController({ hostname: 'www.netflix.com', pathname: '/watch/81001', store: TRACKS });
+  const select = (lang, secondary = false) => h.message({ type: 'fushiSubtitleSidePanelSelectTrack', lang, secondary });
+  select('ja');
+  h.message({ type: 'fushiSubtitleSidePanelOffset', deltaMs: 200 });
+  select('en');
+  const state = select('ja', true);
+  assert.equal(state.activeLang, 'en');
+  assert.equal(state.secondaryLang, 'ja');
+  const get = (startV, endV) => h.windowObject.fushiSecondarySubtitle({ startV, endV });
+  assert.equal(get(0, 1200), '');
+  assert.equal(get(1200, 2200), 'こんにちは');
+  assert.equal(get(2200, 3000), '');
+  select('en', true);
+  assert.equal(get(1200, 2200), '', 'the active track cannot also be the secondary');
+  select('ja', true);
+  assert.equal(get(1200, 2200), 'こんにちは');
+  select('', true);
+  assert.equal(get(1200, 2200), '');
+});

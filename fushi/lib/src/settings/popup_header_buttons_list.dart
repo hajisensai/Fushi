@@ -24,7 +24,13 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/srs/srs_mining_choices.dart';
 import 'package:fushi_anki/fushi_anki.dart'
-    show AnkiDeck, AnkiNoteType, AnkiSettings, CardType, MiningRequestOverrides;
+    show
+        AnkiDeck,
+        AnkiNoteType,
+        AnkiSettings,
+        CardType,
+        CardTypeSwitches,
+        MiningRequestOverrides;
 import 'package:fushi_srs/fushi_srs.dart' show SrsNoteTypeView;
 
 /// 设置 → 制卡 → 查词弹窗按钮（拍板台 b1JDe8McbS）：词条头上每颗按钮一行，整块可拖动
@@ -496,7 +502,23 @@ class _PopupMiningSchemeEditorState extends State<_PopupMiningSchemeEditor> {
   late bool _omitAudio = widget.existing?.omitAudio ?? false;
   late bool _omitImage = widget.existing?.omitImage ?? false;
 
+  bool _customLabel = false;
+
   void _onChanged() => setState(() {});
+
+  // pr5389a：仅新建时跟随，不从名称推断用户意图。
+  void _onCardTypeChanged(String? wire) {
+    setState(() {
+      _cardType = wire ?? '';
+      if (widget.existing != null || _customLabel) return;
+      final CardType? type = CardType.tryParse(_cardType);
+      final String label = type == null ? '' : cardTypeLabel(type);
+      _label.value = TextEditingValue(
+        text: label,
+        selection: TextSelection.collapsed(offset: label.length),
+      );
+    });
+  }
 
   TextEditingController _controllerFor(String name) =>
       _fields.putIfAbsent(name, () {
@@ -506,13 +528,27 @@ class _PopupMiningSchemeEditorState extends State<_PopupMiningSchemeEditor> {
 
   /// 当前笔记类型的字段；方案里有、这个类型已经没有的字段也列出来（只在没换类型时），
   /// 免得编辑一次就把它静默丢掉。
+  ///
+  /// 卡型开关字段（`IsAudioCard` / Senren 的 `audioCard` 等，[CardTypeSwitches]）归上面的「卡型」
+  /// 下拉管：制卡时按钮卡型压过按钮字段模板（`MiningRequestOverrides.effectiveMapping`），再列成
+  /// 字段行只会是一处不生效的重复入口，所以不列；方案已经给某个开关记了模板的（卡型下拉出现前
+  /// 存的）照样列出，不静默丢。
   List<PopupMiningSchemeField> get _visibleFields {
-    final List<PopupMiningSchemeField> fields = widget.target.fieldsFor(
+    final List<PopupMiningSchemeField> all = widget.target.fieldsFor(
       _noteType.isEmpty ? null : _noteType,
     );
+    final Map<String, String> stored =
+        widget.existing?.fieldTemplates ?? const <String, String>{};
+    final Set<String> switches = CardTypeSwitches.of(<String>[
+      for (final PopupMiningSchemeField f in all) f.name,
+    ]).fieldOf.values.toSet();
+    final List<PopupMiningSchemeField> fields = <PopupMiningSchemeField>[
+      for (final PopupMiningSchemeField f in all)
+        if (!switches.contains(f.name) || stored.containsKey(f.name)) f,
+    ];
     final bool sameType = _noteType == (widget.existing?.noteTypeName ?? '');
     final Set<String> names = <String>{
-      for (final PopupMiningSchemeField f in fields) f.name,
+      for (final PopupMiningSchemeField f in all) f.name,
     };
     return <PopupMiningSchemeField>[
       ...fields,
@@ -584,6 +620,7 @@ class _PopupMiningSchemeEditorState extends State<_PopupMiningSchemeEditor> {
           FushiTextFieldControl(
             key: const ValueKey<String>('popup-mining-scheme-label'),
             controller: _label,
+            onChanged: (String value) => _customLabel = value.trim().isNotEmpty,
             autofocus: widget.existing == null,
             textInputAction: TextInputAction.next,
             decoration: InputDecoration(
@@ -693,7 +730,7 @@ class _PopupMiningSchemeEditorState extends State<_PopupMiningSchemeEditor> {
           final CardType type => cardTypeLabel(type),
           null => t.popup_mining_scheme_inherit,
         },
-        onChanged: (String? wire) => setState(() => _cardType = wire ?? ''),
+        onChanged: _onCardTypeChanged,
       ),
       if (unsupported)
         Padding(

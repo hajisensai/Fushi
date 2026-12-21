@@ -31,6 +31,9 @@ test('HTTP/network failures retry with a reason; only token-type errors point at
   assert.deepStrictEqual(at(401),
     { cls: 'retry', notice: '✗ mine_err_401', settingsFixable: true, itemFault: false, reason: 'mine_err_401' });
   assert.strictEqual(at(403).settingsFixable, true);
+  assert.strictEqual(at(409).notice, '✗ mine_button_changed');
+  assert.strictEqual(at(409).reason, 'mine_button_changed');
+  assert.strictEqual(at(409).itemFault, false);
   assert.strictEqual(at(404).settingsFixable, false);
   assert.strictEqual(at(404).notice, '✗ mine_err_404');
   assert.strictEqual(at(502).notice, '✗ mine_err_5xx{"status":502}');

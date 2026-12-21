@@ -248,10 +248,10 @@ extension _ReaderLyrics on _ReaderFushiPageState {
     String colorToCss(Color c) => readerColorToCssRgba(c);
 
     // 歌词视图跟正文用同一份自定义字体（FontTarget.body）：它显示的就是这本书的
-    // 文本，切个视图不该换字体。readerSettings 为 null（极早期调用）时退回空串，
-    // 歌词页保持历史 Noto 链。
+    // 文本，切个视图不该换字体（同样按本书内容语言取舍有语言范围的字体）。
+    // readerSettings 为 null（极早期调用）时退回空串，歌词页保持历史 Noto 链。
     final ReaderFontCss? bodyFont = ReaderFushiSource.readerSettings
-        ?.buildCustomFontCss();
+        ?.buildCustomFontCss(contentLanguage: _session.contentLanguage);
 
     final String html = LyricsModeHtml.generate(
       cues: _lyrics.cueList,
@@ -1432,6 +1432,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
                 ? null
                 : Duration(milliseconds: ctrl.globalPosition.sinkMs),
             revealed: _revealedImageKeys,
+            blurImages: _settings?.blurImages ?? false,
           );
     _rebuild(() => _lyrics.adoptIllustrations(illustrations));
   }

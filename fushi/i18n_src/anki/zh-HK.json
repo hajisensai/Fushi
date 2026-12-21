@@ -142,6 +142,7 @@
   "anki_fetching": "擷取中…",
   "anki_field_mappings": "欄位對應",
   "anki_field_not_mapped": "未對應",
+  "anki_include_work_tags": "Add custom work tags to new cards",
   "anki_lapis_apply": "應用樣式到 Anki",
   "anki_lapis_apply_done": "Lapis 樣式已應用（已先自動備份）。",
   "anki_lapis_apply_failed": "應用樣式失敗：$error",

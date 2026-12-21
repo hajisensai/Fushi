@@ -289,6 +289,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
   /// 成品选项：沿用本书上一次任务的选择。
   TtsPausePreset _pause = TtsPausePreset.standard;
   bool _loudness = true;
+  bool _opus = false;
 
   /// 当前显示的步骤：本书已有任务时直接落到「结果」，否则从「内容」开始。
   late TtsStudioStep _step = _queue.latestFor(widget.bookKey) == null
@@ -303,6 +304,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     );
     _pause = last.pause;
     _loudness = last.normalizeLoudness;
+    _opus = last.opus;
     _onlineConcurrency = last.onlineConcurrency;
     _sentenceGapMs = last.sentenceGapMs;
     _rateLimitAction = last.rateLimitAction;
@@ -560,6 +562,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
         verify: _verify,
         verifySupported: isAsrSupported,
         options: TtsStudioRenderOptions(
+          opus: _opus,
           pause: _pause,
           normalizeLoudness: _loudness,
           onlineConcurrency: _onlineConcurrency,
@@ -594,6 +597,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       verify: job.verify,
       regenerate: _regenSelected.toList()..sort(),
       pausePreset: job.pausePreset,
+      opus: _opus,
       normalizeLoudness: job.normalizeLoudness,
       onlineConcurrency: job.onlineConcurrency,
       sentenceGapMs: job.sentenceGapMs,
@@ -1024,6 +1028,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     );
     if (!mounted) return;
     final TtsSeriesRun run = TtsSeriesRun.start(
+      opus: _opus,
       appModel: widget.appModel,
       seriesKey: series.seriesKey,
       books: books,
@@ -2364,6 +2369,13 @@ class _TtsStudioPageState extends State<TtsStudioPage>
                   color: fushiNeutralSecondaryForeground(context),
                 ),
               ),
+            ),
+            AdaptiveSettingsSwitchRow(
+              key: const ValueKey<String>('tts-studio-opus'),
+              title: t.audiobook_studio_opus,
+              subtitle: t.audiobook_studio_opus_hint,
+              value: _opus,
+              onChanged: (bool v) => setState(() => _opus = v),
             ),
             AdaptiveSettingsSwitchRow(
               key: const ValueKey<String>('tts-studio-loudness'),

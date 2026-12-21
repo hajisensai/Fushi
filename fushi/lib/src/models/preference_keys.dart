@@ -575,6 +575,7 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // int（0 = 关）：桌面小组件的「每日制卡张数」目标（2026-11，Profile 内）。
   'mining_goal_daily_cards',
   'mining_image_quality',
+  'mining_target_lufs',
   'module_browser_extension_enabled',
   // bool（默认 false）：服务器曲库里显示 Apple Music catalog 来源（MusicKit 方案 P1b：
   // 浏览 + 30 秒试听，developer token 由排行榜 Worker 代签）。显式 opt-in。

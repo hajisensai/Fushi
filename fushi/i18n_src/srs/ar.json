@@ -1376,6 +1376,8 @@
   "srs_settings_new_mix_mixed": "مختلط",
   "srs_settings_new_mix_mixed_hint": "تُوزَّع البطاقات الجديدة بالتساوي بين مراجعات اليوم.",
   "srs_settings_new_order": "ترتيب البطاقات الجديدة",
+  "srs_settings_new_order_deck": "By deck",
+  "srs_settings_new_order_deck_hint": "Follow the deck list from top to bottom, then card position within each deck.",
   "srs_settings_new_order_frequency": "حسب التكرار",
   "srs_settings_new_order_frequency_hint": "الكلمات الشائعة أولًا، حسب رتبة التكرار المحفوظة على كل بطاقة عند استخراجها (FreqSort). تتزامن الرتبة مع الملاحظة، لذا تعرض كل الأجهزة الترتيب نفسه. تأتي البطاقات بلا رتبة بعدها، حسب الموضع.",
   "srs_settings_new_order_position": "حسب الموضع",

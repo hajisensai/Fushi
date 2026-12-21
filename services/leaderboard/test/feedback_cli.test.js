@@ -77,6 +77,24 @@ describe('反馈巡检', () => {
     expect(rows[0].actions).not.toContain('缺拍板');
   });
 
+  it('PR 与跨来源卡按完整的反馈编号关联，不误认前缀或 URL 片段', async () => {
+    const dbEnv = makeEnv();
+    const db = dbEnv.DB.raw;
+    const a = await seed(dbEnv, '来源一');
+    const b = await seed(dbEnv, '来源二');
+    const c = await seed(dbEnv, '未关联');
+    db.exec("UPDATE feedback SET category='suggestion'");
+    const insert = db.prepare(`INSERT INTO decisions(id, kind, source, title, ask, rec, verdict, created_at, updated_at)
+      VALUES (?, 'pr', ?, 'title', 'ask', 'do', 'do', 1, 1)`);
+    insert.run('pr1', `https://example.org/${c} · ${a} · ${b} · ${c}-extra`);
+    insert.run('pr2', b);
+    const report = inspect(db);
+    expect(report.rows.find((r) => r.id === a).cards).toHaveLength(1);
+    expect(report.rows.find((r) => r.id === b).cards).toHaveLength(2);
+    expect(report.rows.find((r) => r.id === c).actions).toContain('缺拍板');
+    expect(report.counts.active).toBe(3);
+  });
+
   it('按来源关联的成本与两个集合相加，不能在反馈循环内扫描拍板表', async () => {
     const db = makeEnv().DB.raw;
     db.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<3580)

@@ -3121,6 +3121,99 @@ class ReaderFushiSource extends ReaderMediaSource {
     onSettingsChangedLive?.call();
   }
 
+  String get readerRenderEngine {
+    final String raw =
+        readerSettings?.readerRenderEngine ??
+        getPreference<String>(
+          key: 'reader_render_engine',
+          defaultValue: 'webview',
+        );
+    return raw == 'fushi_layout' ? 'fushi_layout' : 'webview';
+  }
+
+  Future<void> setReaderRenderEngine(String v) async {
+    final String normalized = v == 'fushi_layout' ? 'fushi_layout' : 'webview';
+    await (readerSettings?.setReaderRenderEngine(normalized) ??
+        setPreference<String>(key: 'reader_render_engine', value: normalized));
+    onSettingsChangedLive?.call();
+  }
+
+  String get popupRenderEngine {
+    final String raw =
+        readerSettings?.popupRenderEngine ??
+        getPreference<String>(
+          key: 'popup_render_engine',
+          defaultValue: 'webview',
+        );
+    return raw == 'fushi_layout' ? 'fushi_layout' : 'webview';
+  }
+
+  Future<void> setPopupRenderEngine(String v) async {
+    final String normalized = v == 'fushi_layout' ? 'fushi_layout' : 'webview';
+    await (readerSettings?.setPopupRenderEngine(normalized) ??
+        setPreference<String>(key: 'popup_render_engine', value: normalized));
+    onSettingsChangedLive?.call();
+  }
+
+  bool get readerTypographyKihonHanmen =>
+      readerSettings?.typographyKihonHanmen ??
+      getPreference<bool>(key: 'typography_kihon_hanmen', defaultValue: true);
+
+  Future<void> setReaderTypographyKihonHanmen(bool v) async {
+    await (readerSettings?.setTypographyKihonHanmen(v) ??
+        setPreference<bool>(key: 'typography_kihon_hanmen', value: v));
+    onSettingsChangedLive?.call();
+  }
+
+  bool get readerTypographyHangingPunctuation =>
+      readerSettings?.typographyHangingPunctuation ??
+      getPreference<bool>(
+        key: 'typography_hanging_punctuation',
+        defaultValue: true,
+      );
+
+  Future<void> setReaderTypographyHangingPunctuation(bool v) async {
+    await (readerSettings?.setTypographyHangingPunctuation(v) ??
+        setPreference<bool>(key: 'typography_hanging_punctuation', value: v));
+    onSettingsChangedLive?.call();
+  }
+
+  bool get readerTypographyHarmonizeFonts =>
+      readerSettings?.typographyHarmonizeFonts ??
+      getPreference<bool>(
+        key: 'typography_harmonize_fonts',
+        defaultValue: true,
+      );
+
+  Future<void> setReaderTypographyHarmonizeFonts(bool v) async {
+    await (readerSettings?.setTypographyHarmonizeFonts(v) ??
+        setPreference<bool>(key: 'typography_harmonize_fonts', value: v));
+    onSettingsChangedLive?.call();
+  }
+
+  String get readerTypographyPunctuationStyle {
+    final String raw =
+        readerSettings?.typographyPunctuationStyle ??
+        getPreference<String>(
+          key: 'typography_punctuation_style',
+          defaultValue: 'normal',
+        );
+    if (raw == 'kaiming' || raw == 'fullwidth') return raw;
+    return 'normal';
+  }
+
+  Future<void> setReaderTypographyPunctuationStyle(String v) async {
+    final String normalized = (v == 'kaiming' || v == 'fullwidth')
+        ? v
+        : 'normal';
+    await (readerSettings?.setTypographyPunctuationStyle(normalized) ??
+        setPreference<String>(
+          key: 'typography_punctuation_style',
+          value: normalized,
+        ));
+    onSettingsChangedLive?.call();
+  }
+
   bool get readerEnableVerticalFontKerning =>
       readerSettings?.enableVerticalFontKerning ??
       getPreference<bool>(key: 'vert_kerning', defaultValue: false);

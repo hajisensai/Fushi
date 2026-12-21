@@ -639,12 +639,14 @@ SettingsDestination buildSyncBackupDestination() {
               ).setBackupMergeSettingsEnabled(value);
             },
           ),
-          // 第三方阅读器（Hoshi Reader iOS / Android）的 `.hoshi` 书库备份：
-          // 书 + 阅读位置 + 统计。五端都给——备份文件本身跨端通用。
+          // 第三方阅读器的备份：Hoshi Reader（iOS / Android）的 `.hoshi` 书库备份、
+          // ッツ Ebook Reader 的导出 zip / `ttu-reader-data` 文件夹。书 + 阅读位置 +
+          // 统计。五端都给——备份文件本身跨端通用。id 沿用 `sync.hoshi_import`
+          // （CLI 已公开的名字，改名会让脚本失效）。
           SettingsActionItem(
             id: 'sync.hoshi_import',
-            title: t.hoshi_import_entry,
-            subtitle: t.hoshi_import_entry_subtitle,
+            title: t.external_import_entry,
+            subtitle: t.external_import_entry_subtitle,
             icon: FushiIcons.importFile,
             // CLI 直接给备份文件（代替系统文件选择器）：扫描 → 预览 →（非 dry_run）
             // 起后台导入任务（task get / task cancel），与导入页同一个
@@ -653,7 +655,7 @@ SettingsDestination buildSyncBackupDestination() {
               params: const <SettingsCliParam>[
                 SettingsCliParam(
                   'value',
-                  help: '.hoshi / .zip 备份文件绝对路径',
+                  help: '备份文件（.hoshi / .zip）或备份文件夹的绝对路径',
                   path: true,
                 ),
                 SettingsCliParam(

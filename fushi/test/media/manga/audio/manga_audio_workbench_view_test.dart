@@ -6,6 +6,9 @@ import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show FushiGlassMaterial;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
+import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
+import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:material_ui/material_ui.dart';
 
 // 2026-11-20 反馈 #4：有声漫画工作台复用「制作有声书」的步骤外壳（左边步骤栏 +
@@ -208,6 +211,81 @@ void main() {
     expect(tester.widget<ButtonStyleButton>(button.first).enabled, isFalse);
   });
 
+  testWidgets('生成一步：有字却没进演出稿的页给出提示，步骤标成要注意', (WidgetTester tester) async {
+    await _pump(
+      tester,
+      size: const Size(1280, 800),
+      snapshot: const MangaAudioWorkbenchSnapshot(
+        pageCount: 182,
+        ocrPages: 171,
+        annotatedPages: 50,
+        unscriptedPages: 121,
+        lineCount: 128,
+      ),
+      selected: MangaAudioWorkbenchStep.render,
+    );
+    expect(
+      find.byKey(const ValueKey<String>('$_p-notice-render')),
+      findsOneWidget,
+    );
+    expect(find.text('121 页有文字但没有演出稿，生成后这些页不会念'), findsOneWidget);
+    expect(find.textContaining('121 页没有演出稿'), findsWidgets);
+  });
+
+  group('mangaAudioWorkbenchSnapshotOf', () {
+    MokuroBlock bubble(String text) => MokuroBlock(
+      rectangle: MokuroRect.fromLTRB(10, 10, 50, 200),
+      isVertical: true,
+      fontSize: 30,
+      zIndex: 0,
+      lines: <String>[text],
+    );
+    final MokuroPayload payload = MokuroPayload(
+      images: <MokuroImage>[
+        for (final String text in <String>['おはよう', 'ドーン', 'またね'])
+          MokuroImage(
+            url: '$text.jpg',
+            size: MokuroSize(100, 200),
+            blocks: <MokuroBlock>[bubble(text)],
+          ),
+      ],
+    );
+
+    test('没进稿的页数用同一份判据；演出稿过期时不报', () {
+      MangaAudioScript script() => MangaAudioScript(
+        annotatedPages: <int>{1},
+        lines: <MangaScriptLine>[
+          MangaScriptLine(
+            page: 1,
+            blocks: const <int>[0],
+            speaker: kTtsUnknown,
+            kind: CastLineKind.spoken,
+          ),
+        ],
+      );
+      expect(
+        mangaAudioWorkbenchSnapshotOf(
+          payload,
+          script(),
+          speakers: const <String>[],
+          stale: false,
+          hasAudio: false,
+        ).unscriptedPages,
+        2,
+      );
+      expect(
+        mangaAudioWorkbenchSnapshotOf(
+          payload,
+          script(),
+          speakers: const <String>[],
+          stale: true,
+          hasAudio: false,
+        ).unscriptedPages,
+        0,
+      );
+    });
+  });
+
   group('菜单副行 mangaAudioWorkbenchStatusText', () {
     test('没开始 / 做不了 → null（菜单显示「把漫画做成有声版」）', () {
       expect(
@@ -243,6 +321,30 @@ void main() {
           const MangaAudioWorkbenchSnapshot(lineCount: 128, hasAudio: true),
         ),
         '有声版已就绪 · 128 句台词',
+      );
+    });
+
+    test('有字却没进演出稿的页接在状态后面（生成前就看得到）', () {
+      expect(
+        mangaAudioWorkbenchStatusText(
+          const MangaAudioWorkbenchSnapshot(
+            ocrPages: 171,
+            annotatedPages: 50,
+            unscriptedPages: 121,
+            lineCount: 128,
+          ),
+        ),
+        '已标注 50/171 页 · 128 句 · 121 页没有演出稿',
+      );
+      expect(
+        mangaAudioWorkbenchStatusText(
+          const MangaAudioWorkbenchSnapshot(
+            lineCount: 128,
+            unscriptedPages: 3,
+            hasAudio: true,
+          ),
+        ),
+        '有声版已就绪 · 128 句台词 · 3 页没有演出稿',
       );
     });
 

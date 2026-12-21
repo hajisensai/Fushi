@@ -21,6 +21,7 @@ import '../helpers/memory_prefs.dart';
 /// `window.dictionaryStyles` 读的是本机（iPad 上为空），渲染与导出的 Glossary
 /// 都没有词典自带样式。
 void main() {
+  declareMemoryMediaSourceDb();
   setUpAll(installFakeInAppWebViewPlatform);
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 

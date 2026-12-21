@@ -104,6 +104,7 @@ class ReaderGalleryPage extends StatefulWidget {
     required this.onOpenImage,
     required this.onJumpTo,
     this.blurImages = false,
+    this.unreadOverride,
     this.revealedImageKeys = const <String>{},
     this.onRevealImage,
     this.onUnrevealImage,
@@ -129,6 +130,7 @@ class ReaderGalleryPage extends StatefulWidget {
   final void Function(EpubImageRef ref) onJumpTo;
   final bool blurImages;
   final Set<String> revealedImageKeys;
+  final bool? Function(EpubImageRef)? unreadOverride;
   final void Function(String key)? onRevealImage;
 
   /// 撤销揭开（长按卡片「恢复遮罩」）。宿主据此从会话集 / Drift 删掉这张图的揭开
@@ -531,6 +533,8 @@ class _ReaderGalleryPageState extends State<ReaderGalleryPage>
   /// 只比章号曾是 BUG-2559 的一半——当前章里读到一半，章内靠后的插图在这里算
   /// 「已读到」不遮，书架那边按偏移算「还没读到」照遮，同一本书两处糊的图不一样。
   bool _unreadAhead(EpubImageRef ref) {
+    final bool? override = widget.unreadOverride?.call(ref);
+    if (override != null) return override;
     final int? currentChapter = widget.currentChapter;
     if (currentChapter == null) return false;
     if (ref.chapterIndex != currentChapter) {

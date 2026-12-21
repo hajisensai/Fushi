@@ -638,6 +638,11 @@ const String _rangeText = '调试 / 显示文本里的数值区间写法（`min.
 /// 逐处的原语形状与理由（[_Use]）。包含判定不进这张表，一律调 path_containment.dart。
 /// 形状照抄守卫报红时给出的 `` `shape` ``。
 const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
+  'lib/src/reader/font_language_scope.dart': <String, _Use>{
+    'FontLanguageScope._tagAdmits': _Use(<String>[
+      r"startsWith('$normalizedTag-')",
+    ], 'BCP 47 语言标签按子标签边界匹配，不涉及文件路径'),
+  },
   '../packages/fushi_engine/lib/epub/epub_book.dart': <String, _Use>{
     // BUG-6206：剥 `/epub/` 并解码的唯一实现，资源拦截器 / 图片查看器 / 防剧透 key /
     // 内链都经它。
@@ -811,15 +816,6 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
           r"startsWith('/img/')",
         ], _httpRoute),
       },
-  'lib/src/media/novel/online/lnreader_epub_assembler.dart': <String, _Use>{
-    'LnReaderEpubAssembler.appendChapter': _Use(<String>[
-      r'lastIndexOf(anchor)',
-    ], _textSearch),
-    'LnReaderEpubAssembler.retitleChapter': _Use(<String>[
-      r'''RegExp(' <li><a href="chapter-$number\\.xhtml">[^<]*</a></li>\n')''',
-      r'''RegExp(' <navPoint id="nav-$number" playOrder="$number">\n' ' <navLabel><text>[^<]*</text></navLabel>\n')''',
-    ], _textRegex),
-  },
   'lib/src/media/novel/online/lnreader_missing_images.dart': <String, _Use>{
     '_markerPattern': _Use(<String>[
       r'''RegExp('<span $kLnReaderMissingImageAttribute="([^"]*)" ' 'data-fushi-lnreader-missing-url="([^"]*)" ' 'data-fushi-lnreader-missing-alt="([^"]*)" ' 'data-fushi-lnreader-missing-tries="(\\d+)"' '(?: data-fushi-lnreader-missing-referer="([^"]*)")?' '(?: data-fushi-lnreader-missing-plugin="([^"]*)")? hidden="hidden"></span>')''',

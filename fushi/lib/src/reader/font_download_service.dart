@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:fushi/src/pages/implementations/font_preview/font_file_metadata.dart'
     show readFontFamilyNameSync;
+import 'package:fushi/src/reader/font_file_health.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_compute/fushi_compute.dart' show FfcArchiveFormat;
 import 'package:fushi_core/fushi_core.dart' show createScratchTemp;
@@ -12,15 +13,6 @@ import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_engine/utils/net/app_user_agent.dart';
 import 'package:path/path.dart' as p;
-
-/// 字体库认得的字体文件扩展名（小写、带点）。
-const Set<String> kFontFileExtensions = <String>{
-  '.ttf',
-  '.otf',
-  '.ttc',
-  '.woff',
-  '.woff2',
-};
 
 /// 一个已落进字体目录的字体文件：[name] 是目录里的显示名，[path] 是绝对路径。
 class ImportedFontFile {
@@ -40,11 +32,16 @@ class FontDownloadResult {
     this.error,
     this.cancelled = false,
     this.unreachable = false,
+    this.rejected,
   });
 
   final List<ImportedFontFile> files;
   final String? error;
   final bool cancelled;
+
+  /// 下载到的字体（或包里的全部字体）过不了 [FontFileHealth] 判定：界面按它的
+  /// [FontFileRejectedException.problem] 给出具体原因（[error] 同时带诊断串）。
+  final FontFileRejectedException? rejected;
 
   /// 所有下载源都在传输层失败（连不上 / 超时 / TLS），没有一个源真正答复过。
   /// 这是「网络到不了下载源」，UI 据此提示配置网络代理或手动导入字体文件，而不是
@@ -202,8 +199,8 @@ class FontDownloadService {
   /// 其它取最后一个路径段。
   static String fileNameFromUrl(String url) {
     final Uri uri = Uri.parse(url);
-    if (uri.queryParameters.containsKey('family')) {
-      final String family = uri.queryParameters['family']!.replaceAll(' ', '_');
+    if (uri.queryParameters['family'] case final String name) {
+      final String family = name.replaceAll(' ', '_');
       return '$family.zip';
     }
     // [Uri.pathSegments] 已经 percent 解码过；再解一次会把字面 `%` 的文件名
@@ -227,7 +224,12 @@ class FontDownloadService {
   /// - 字体文件（按 [fileName] 扩展名或魔数判）→ 复制为
   ///   `<name>_<epochMs><ext>`，name 取 [overrideName]，否则取字体 `name` 表里的
   ///   家族名（[importedFontDisplayName]），读不出才退回去扩展名的 [fileName]。
-  /// - 都不是 → 抛 [FormatException]，由调用方决定怎么提示。
+  /// - 都不是 → 抛 [FontFileRejectedException]（[FontFileProblem.unsupportedFormat]）。
+  ///
+  /// 落地的每个字体文件都过 [FontFileHealth] 的完整判定（WOFF / WOFF2 完整解码）：
+  /// 单个字体不能用就删掉并抛 [FontFileRejectedException]；压缩包里坏掉的条目跳过并
+  /// 记日志，一个能用的都没有时抛第一个条目的 [FontFileRejectedException]。坏文件不进
+  /// 字体库——以前它照样登记，之后才在字体库里显示「无法加载」（BUG-6230）。
   ///
   /// 只动文件，不写目录偏好。
   Future<List<ImportedFontFile>> importFile(
@@ -246,7 +248,11 @@ class FontDownloadService {
       ];
     }
     if (detected == null) {
-      throw FormatException('Not a font file or archive', fileName);
+      throw FontFileRejectedException(
+        fileName: fileName,
+        problem: FontFileProblem.unsupportedFormat,
+        reason: 'not a font file or archive',
+      );
     }
     return <ImportedFontFile>[
       await _copySingleFont(
@@ -275,7 +281,30 @@ class FontDownloadService {
       '${safeWindowsFileName(name)}_${DateTime.now().millisecondsSinceEpoch}$ext',
     );
     await src.copy(destPath);
+    await _admit(destPath, fileName);
     return ImportedFontFile(name: name, path: destPath);
+  }
+
+  /// 刚落进字体目录的 [path] 过 [FontFileHealth] 完整判定（WOFF / WOFF2 在后台
+  /// isolate 解码）；不能用就删掉它并抛 [FontFileRejectedException]。判定按落地后的
+  /// 路径做：下载的临时文件没有扩展名，落地文件的扩展名才是判定口径。
+  static Future<void> _admit(String path, String fileName) async {
+    final FontFileHealth health = await FontFileHealth.verify(path);
+    if (health.isOk) return;
+    try {
+      await File(path).delete();
+    } on FileSystemException catch (e, stack) {
+      ErrorLogService.instance.log(
+        'FontDownloadService.rejectCleanup',
+        e,
+        stack,
+      );
+    }
+    throw FontFileRejectedException(
+      fileName: fileName,
+      problem: health.problem!,
+      reason: health.reason,
+    );
   }
 
   /// 导入字体文件的目录名：文件 `name` 表里的家族名（Typographic Family 优先），
@@ -343,12 +372,15 @@ class FontDownloadService {
           '${safeWindowsFileName(overrideName)}_${DateTime.now().millisecondsSinceEpoch}${p.extension(font.path)}',
         );
         await font.copy(destPath);
+        await _admit(destPath, p.basename(font.path));
         return <ImportedFontFile>[
           ImportedFontFile(name: overrideName, path: destPath),
         ];
       }
 
       final List<ImportedFontFile> imported = <ImportedFontFile>[];
+      final List<FontFileRejectedException> rejected =
+          <FontFileRejectedException>[];
       final int ts = DateTime.now().millisecondsSinceEpoch;
       for (final File font in fontFiles) {
         final String baseName = p.basenameWithoutExtension(font.path);
@@ -357,6 +389,18 @@ class FontDownloadService {
           '${baseName}_$ts${p.extension(font.path)}',
         );
         await font.copy(destPath);
+        try {
+          await _admit(destPath, p.basename(font.path));
+        } on FontFileRejectedException catch (e, stack) {
+          // 包里的坏条目不拖累同包的好字体：跳过、记日志。
+          ErrorLogService.instance.log(
+            'FontDownloadService.archiveEntry',
+            e,
+            stack,
+          );
+          rejected.add(e);
+          continue;
+        }
         // 家族包（Google Fonts 的 zip 里 Regular + SemiBold …）按真实家族名落成同名
         // 条目，自动合成一个多字重家族。
         imported.add(
@@ -366,6 +410,7 @@ class FontDownloadService {
           ),
         );
       }
+      if (imported.isEmpty && rejected.isNotEmpty) throw rejected.first;
       return imported;
     } finally {
       try {
@@ -475,10 +520,11 @@ class FontDownloadService {
         fileName: fileNameFromUrl(downloadedUrl),
         overrideName: overrideName,
       );
-      await discardTemp();
       return FontDownloadResult(files: files);
+    } on FontFileRejectedException catch (e, stack) {
+      ErrorLogService.instance.log('FontDownloadService.download', e, stack);
+      return FontDownloadResult(error: '$e', rejected: e);
     } on DioError catch (e, stack) {
-      await discardTemp();
       if (e.type == DioErrorType.cancel) {
         return const FontDownloadResult(cancelled: true);
       }
@@ -488,11 +534,20 @@ class FontDownloadService {
       );
       debugPrint('[fushi-fonts] stack: $stack');
       return FontDownloadResult(error: e.type.name);
-    } catch (e, stack) {
-      await discardTemp();
+    } on Exception catch (e, stack) {
       debugPrint('[fushi-fonts] download failed: $e');
       debugPrint('[fushi-fonts] stack: $stack');
       return FontDownloadResult(error: '$e');
+    } finally {
+      try {
+        await discardTemp();
+      } on FileSystemException catch (error, stack) {
+        ErrorLogService.instance.log(
+          'FontDownloadService.downloadCleanup',
+          error,
+          stack,
+        );
+      }
     }
   }
 }

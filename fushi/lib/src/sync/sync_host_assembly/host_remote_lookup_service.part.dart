@@ -6,6 +6,7 @@ class _HostRemoteLookupService
         FushiRemoteAudioListService,
         FushiRemoteLemmaService,
         FushiRemoteMiningService,
+        ExtensionMiningButtons,
         FushiRemoteMiningTargetService,
         FushiRemoteDuplicatePolicyService,
         FushiRemoteSourceNoteService,
@@ -27,6 +28,17 @@ class _HostRemoteLookupService
         ? _host.hostMiningAnkiRepository
         : _assembly.hostMiningRepositoryForView(view);
   }
+
+  @override
+  PopupHeaderButtonsConfig get headerButtons =>
+      (_view?.prefs ?? _assembly._prefs).popupHeaderButtons;
+
+  @override
+  Future<bool> isDuplicateForButton(
+    String expression,
+    String reading,
+    MiningRequestOverrides overrides,
+  ) => _miningRepository.isDuplicateFor(expression, reading, overrides);
 
   /// 浏览器扩展弹窗的变形匹配：本机词典引擎代算（与 app 内弹窗同一份 [lemmaTokensFor]）。
   @override

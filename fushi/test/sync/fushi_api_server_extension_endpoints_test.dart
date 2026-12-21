@@ -18,6 +18,8 @@ import 'package:fushi/src/media/favorites/web_video_favorite.dart';
 import 'package:fushi/src/media/video/browser_video_study_bridge.dart';
 import 'package:fushi/src/lookup/lookup_word_audio_entries.dart';
 import 'package:fushi/src/sync/fushi_api_server.dart';
+import 'package:fushi/src/sync/extension_profile_api.dart';
+import 'package:fushi/src/models/popup_header_buttons.dart';
 import 'package:fushi/src/sync/yomitan_tokenize_adapter.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 
@@ -86,7 +88,20 @@ class _FakeLookup implements FushiRemoteLookupService {
   }
 }
 
-class _FakeMining implements FushiRemoteMiningService {
+class _FakeMining implements FushiRemoteMiningService, ExtensionMiningButtons {
+  @override
+  PopupHeaderButtonsConfig headerButtons = PopupHeaderButtonsConfig.defaults;
+  MiningRequestOverrides? duplicateOverrides;
+  @override
+  Future<bool> isDuplicateForButton(
+    String expression,
+    String reading,
+    MiningRequestOverrides overrides,
+  ) async {
+    duplicateOverrides = overrides;
+    return isDuplicate(expression: expression, reading: reading);
+  }
+
   Map<String, String>? plainFields;
   ImmersionMinePayload? immersionPayload;
 
@@ -458,6 +473,90 @@ void main() {
         }, auth: _basic('k123')),
       );
       expect(j2.containsKey('extensionBuild'), isFalse);
+    });
+
+    test('扩展制卡按钮仅下发槽位，查重和两种落卡按最新配置解析', () async {
+      await startServer(apiKey: 'k123');
+      const PopupMiningScheme scheme = PopupMiningScheme(
+        id: 'abc',
+        label: '例句',
+        deckName: 'private-deck',
+      );
+      mining.headerButtons = PopupHeaderButtonsConfig.defaults.withScheme(
+        scheme,
+      );
+      Future<HttpClientResponse> post(String path, Map<String, dynamic> body) =>
+          _post(server.port, path, body, auth: _basic('k123'));
+      final Map<String, dynamic> lookup = await _json(
+        await post('/api/lookup/dictionary', <String, dynamic>{
+          'term': '猫',
+          'record': false,
+        }),
+      );
+      final Map<String, dynamic> buttons =
+          lookup['headerButtons'] as Map<String, dynamic>;
+      expect(buttons['schemes'], <String, Object?>{
+        scheme.slot: <String, Object?>{
+          'label': '例句',
+          'overrides': <String, String>{'miningButtonId': scheme.slot},
+        },
+      });
+      expect(jsonEncode(buttons), isNot(contains('private-deck')));
+      mining.headerButtons = mining.headerButtons.withScheme(
+        scheme.copyWith(deckName: 'updated+本%20'),
+      );
+      final Map<String, dynamic> request = <String, dynamic>{
+        'miningButtonId': scheme.slot,
+        'expression': '本',
+        'fields': <String, String>{
+          'expression': '本',
+          'miningOverrides': '{"deckName":"forged"}',
+        },
+      };
+      mining.dupResult = true;
+      expect(
+        (await _json(await post('/api/duplicate', request)))['duplicate'],
+        isTrue,
+      );
+      expect(mining.duplicateOverrides?.deckName, 'updated+本%20');
+      expect(
+        (await _json(await post('/api/mine', request)))['result'],
+        'success',
+      );
+      expect(
+        MiningRequestOverrides.readFrom(mining.plainFields!)?.deckName,
+        'updated+本%20',
+      );
+      expect(
+        (await _json(
+          await post('/api/mine', <String, dynamic>{
+            ...request,
+            'screenshotBase64': 'SU1H',
+          }),
+        ))['result'],
+        'success',
+      );
+      expect(
+        MiningRequestOverrides.readFrom(
+          mining.immersionPayload!.fields,
+        )?.deckName,
+        'updated+本%20',
+      );
+      mining.plainFields = null;
+      mining.duplicateOverrides = null;
+      for (final PopupHeaderButtonsConfig config in <PopupHeaderButtonsConfig>[
+        mining.headerButtons.withHidden(scheme.slot, true),
+        PopupHeaderButtonsConfig.defaults,
+      ]) {
+        mining.headerButtons = config;
+        for (final String path in <String>['/api/mine', '/api/duplicate']) {
+          final HttpClientResponse rejected = await post(path, request);
+          expect(rejected.statusCode, 409);
+          await rejected.drain<void>();
+        }
+      }
+      expect(mining.plainFields, isNull);
+      expect(mining.duplicateOverrides, isNull);
     });
 
     test('/api/mine with screenshot routes to mineImmersion', () async {

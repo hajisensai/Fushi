@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:fushi/src/sync/external_reader_import/hoshi_backup_archive.dart';
+import 'package:fushi/src/sync/external_reader_import/external_reader_backup.dart';
 import 'package:fushi/src/sync/position_converter.dart';
 import 'package:path/path.dart' as p;
 
@@ -22,10 +22,17 @@ const double _kCompletedBookRatio = 0.99;
 
 /// Fushi `EpubBooks.chaptersJson` 里的一章（只取映射要用的两个字段）。
 class FushiChapterRef {
-  const FushiChapterRef({required this.href, required this.characters});
+  const FushiChapterRef({
+    required this.href,
+    required this.characters,
+    this.id = '',
+  });
 
   /// 相对解压根的完整路径（`OEBPS/Text/ch1.xhtml` 形态，已 percent-decode）。
   final String href;
+
+  /// OPF manifest id；老书的 chaptersJson 没记时为空串。
+  final String id;
   final int characters;
 }
 
@@ -71,6 +78,7 @@ List<FushiChapterRef> parseFushiChapterRefs(String chaptersJson) {
       if (item is Map)
         FushiChapterRef(
           href: item['href'] is String ? item['href'] as String : '',
+          id: item['id'] is String ? item['id'] as String : '',
           characters: item['characters'] is num
               ? (item['characters'] as num).toInt()
               : 0,
@@ -84,7 +92,8 @@ List<FushiChapterRef> parseFushiChapterRefs(String chaptersJson) {
 /// Fushi 解析 spine 时会静默跳过非 HTML / 缺文件的 itemref（`_parseSpine`），两边
 /// 下标会错位。优先级：
 /// 1. 在 `bookinfo.chapterInfo` 里找到书签所在章（先按 spineIndex，再按字符区间），
-///    用它的 manifest 路径对上 Fushi 的章节 href；章内比例用字符偏移
+///    用它的 manifest id（ッツ 给，见 [ExternalReaderChapterSpan.manifestId]），再用
+///    manifest 路径对上 Fushi 的章节；章内比例用字符偏移
 ///    `(characterCount − currentTotal) / chapterCount` 算（两边字数口径都是ッツ系，
 ///    比 `progress` 这种滚动比例更稳），越界才退回 `progress`。
 /// 2. 章节对不上时，按全书字符比例 × Fushi 总字数经 [fromExploredCharCount] 换算。
@@ -104,7 +113,9 @@ ExternalReaderMappedPosition? mapExternalReaderBookmark({
       bookInfo,
     );
     if (span != null) {
-      final int? index = matchFushiChapterIndex(span.manifestPath, chapters);
+      final int? index =
+          _matchChapterId(span.manifestId, chapters) ??
+          matchFushiChapterIndex(span.manifestPath, chapters);
       if (index != null) {
         return _position(
           sectionIndex: index,
@@ -225,6 +236,18 @@ bool _isCompleted(int sectionIndex, int norm, List<FushiChapterRef> chapters) {
   }
   // 全书 0 字（纯图）没有字数比例可言，只认上面的末章末尾。
   return total > 0 && read >= total * _kCompletedBookRatio;
+}
+
+/// manifest id 唯一对上的 Fushi 章节；没给 id / 对不上 / 不唯一返回 null。
+int? _matchChapterId(String? manifestId, List<FushiChapterRef> chapters) {
+  if (manifestId == null || manifestId.isEmpty) return null;
+  int? found;
+  for (int i = 0; i < chapters.length; i++) {
+    if (chapters[i].id != manifestId) continue;
+    if (found != null) return null;
+    found = i;
+  }
+  return found;
 }
 
 /// Hoshi 的 manifest 路径（相对 OPF 目录）对上 Fushi 章节 href（相对解压根）。

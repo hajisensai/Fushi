@@ -15,6 +15,41 @@ import '../pages/reader_fushi_page_source_corpus.dart';
 ///  ③ 源码扫描守卫——状态行预留、顶部进度 pill 让位、BUG-1692 RepaintBoundary、
 ///     设置页删除顶部进度的「悬浮 / 位置」两项。
 void main() {
+  testWidgets('edge line previews only on hold and commits once on release', (
+    WidgetTester tester,
+  ) async {
+    final List<double> jumps = <double>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Center(
+          child: SizedBox(
+            width: 200,
+            child: ReaderEdgeScrubber(
+              ratio: 0.25,
+              color: Colors.blue,
+              pill: false,
+              onCommit: jumps.add,
+            ),
+          ),
+        ),
+      ),
+    );
+    final Finder track = find.byType(ReaderEdgeScrubber);
+    final Offset center = tester.getCenter(track);
+    await tester.tap(track);
+    expect(jumps, isEmpty);
+    final TestGesture gesture = await tester.startGesture(center);
+    await tester.pump(const Duration(seconds: 1));
+    await gesture.moveBy(const Offset(50, 0));
+    await tester.pump();
+    expect(find.text('75.0%'), findsOneWidget);
+    expect(jumps, isEmpty);
+    await gesture.up();
+    await tester.pump();
+    expect(jumps, [0.75]);
+    expect(find.text('75.0%'), findsNothing);
+  });
+
   group('pure helpers', () {
     test('enabled on every platform outside lyrics mode', () {
       bool enabled({required bool desktop, required bool lyricsMode}) =>

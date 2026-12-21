@@ -22,6 +22,7 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/pages/implementations/media_server/media_server_error_detail.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_page_chrome.dart';
 import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
@@ -433,7 +434,7 @@ class _MediaServerHomeViewState extends State<MediaServerHomeView>
           icon: FushiIcons.cloudOff,
           tone: FushiPlaceholderTone.error,
           message: t.jellyfin_libraries_load_failed,
-          detail: '$error',
+          detail: mediaServerErrorDetail(error),
           action: FushiFilledButton.icon(
             key: const ValueKey<String>('media-server-home-retry'),
             onPressed: () => unawaited(_load()),

@@ -31,6 +31,7 @@
   function fushiMineHttpFailureReason(resp, t) {
     if (!resp) return t('mine_err_no_response');
     const status = typeof resp.status === 'number' ? resp.status : 0;
+    if (status === 409) return t('mine_button_changed');
     if (status === 401) return t('mine_err_401');
     if (status === 404) return t('mine_err_404');
     if (status >= 500) return t('mine_err_5xx', { status });

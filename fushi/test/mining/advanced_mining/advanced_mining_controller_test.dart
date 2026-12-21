@@ -488,6 +488,22 @@ void main() {
   // BUG-3814 / FDN66-xurt：试听播完后按钮停在「停止」，下一次点击只是去停一段早已
   // 结束的播放，要点两次才能再听。按钮必须跟宿主交回的句柄走。
   group('试听按钮跟着那段播放的结局走', () {
+    test('拖动试听不修改制卡边界，播放途中松手从新位置试听', () async {
+      final AdvancedMiningController c = await loaded(
+        AdvancedMiningController(host.videoPage()),
+      );
+      c.setPreviewOffset(-1);
+      expect(c.previewOffsetMs, 0);
+      await c.togglePreview();
+      await c.seekPreview(999999);
+      expect(c.previewOffsetMs, greaterThan(0));
+      expect(host.previewCalls.last, <int>[c.previewLimitMs, 0]);
+      expect(c.audioStartDeltaMs, 0);
+      expect(c.audioEndDeltaMs, 0);
+      expect(c.buildOverrides().isEmpty, isTrue);
+      await c.stopPreview();
+    });
+
     test('播完自动复位；下一次点击是重新试听而不是停止', () async {
       final AdvancedMiningController c = await loaded(
         AdvancedMiningController(host.videoPage()),

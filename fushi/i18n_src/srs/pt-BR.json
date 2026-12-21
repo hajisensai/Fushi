@@ -1376,6 +1376,8 @@
   "srs_settings_new_mix_mixed": "Misturado",
   "srs_settings_new_mix_mixed_hint": "Os cartões novos são distribuídos uniformemente entre as revisões de hoje.",
   "srs_settings_new_order": "Ordem dos cartões novos",
+  "srs_settings_new_order_deck": "By deck",
+  "srs_settings_new_order_deck_hint": "Follow the deck list from top to bottom, then card position within each deck.",
   "srs_settings_new_order_frequency": "Por frequência",
   "srs_settings_new_order_frequency_hint": "Palavras comuns primeiro, pela posição de frequência salva em cada cartão quando foi minerado (FreqSort). A posição sincroniza com a nota, então todos os dispositivos mostram a mesma ordem. Cartões sem posição vêm depois, por posição na fila.",
   "srs_settings_new_order_position": "Por posição",

@@ -1376,6 +1376,8 @@
   "srs_settings_new_mix_mixed": "Mélangé",
   "srs_settings_new_mix_mixed_hint": "Les nouvelles cartes sont réparties uniformément parmi les révisions du jour.",
   "srs_settings_new_order": "Ordre des nouvelles cartes",
+  "srs_settings_new_order_deck": "By deck",
+  "srs_settings_new_order_deck_hint": "Follow the deck list from top to bottom, then card position within each deck.",
   "srs_settings_new_order_frequency": "Par fréquence",
   "srs_settings_new_order_frequency_hint": "Les mots courants d'abord, selon le rang de fréquence enregistré sur chaque carte lors de sa création (FreqSort). Le rang est synchronisé avec la note, donc chaque appareil affiche le même ordre. Les cartes sans rang viennent ensuite, par position.",
   "srs_settings_new_order_position": "Par position",

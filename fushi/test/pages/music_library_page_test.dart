@@ -218,6 +218,10 @@ void main() {
     expect(findCoverBlockTitle('Night Album'), findsOneWidget);
     expect(find.textContaining('FLAC 24/96'), findsOneWidget);
 
+    await tester.tap(find.text(t.music_section_home));
+    await tester.pumpAndSettle();
+    expect(find.text(t.music_server_recently_added), findsOneWidget);
+    expect(findCoverBlockTitle('Night Album'), findsOneWidget);
     await tester.tap(find.text(t.music_section_songs));
     await tester.pumpAndSettle();
     expect(find.text('Song t1'), findsOneWidget);
@@ -395,6 +399,9 @@ void main() {
     await tester.pumpAndSettle();
     final Finder remove = find.text(t.music_action_remove_from_library);
     expect(remove, findsOneWidget, reason: '普通专辑也有右键菜单');
+    expect(find.text(t.music_play_all), findsOneWidget);
+    expect(find.text(t.music_shuffle_play), findsOneWidget);
+    expect(find.text(t.music_action_add_to_playlist), findsOneWidget);
     await tester.tap(remove);
     await tester.pumpAndSettle();
     expect(await db.listMusicTracks(albumUid: 'al'), isEmpty);

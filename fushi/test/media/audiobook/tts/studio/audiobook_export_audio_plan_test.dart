@@ -108,6 +108,17 @@ class _ScriptedBackend implements FfmpegBackend {
 }
 
 void main() {
+  test('AAC 兼容开关只对非 AAC 章节强制转码', () {
+    AudiobookExportAudioPlan plan(String codec, bool compat) =>
+        planAudiobookExportAudio(
+          sources: <AudiobookAudioStreamParams>[_params(codec)],
+          canEncodeAac: true,
+          aacCompatibility: compat,
+        );
+    expect(plan('opus', false), isA<AudiobookExportCopy>());
+    expect(plan('opus', true), isA<AudiobookExportReencode>());
+    expect(plan('aac', true), isA<AudiobookExportCopy>());
+  });
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('ffmpeg -i 音频流参数解析', () {

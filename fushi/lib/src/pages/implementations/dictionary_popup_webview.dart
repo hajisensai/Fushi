@@ -47,7 +47,8 @@ import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart'
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_preview.dart'
     show crossAppAudioAvailableReply, crossAppAudioPreviewReply;
 import 'package:fushi/src/pages/implementations/popup_settings_injection.dart';
-import 'package:path/path.dart' as p;
+import 'package:fushi/src/reader/custom_font_file_serving.dart'
+    show enabledFontFilePaths;
 import 'package:fushi/src/platform/selection_external_actions.dart';
 import 'package:fushi/src/reader/dictionary_font_css.dart';
 import 'package:fushi/src/reader/popup_swipe_close_script.dart';
@@ -64,6 +65,7 @@ import 'package:fushi/src/shortcuts/reader_space_override.dart'
     show desktopShouldHandleCopyGesture;
 import 'package:fushi/src/utils/misc/dictionary_external_link.dart';
 import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
+import 'package:fushi/src/srs/kanji_stroke_library.dart' show popupKanjiStrokes;
 import 'package:fushi/src/lookup/popup_js_error_log.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart';
 import 'package:fushi/src/utils/misc/webview_scroll_notification_bridge.dart';
@@ -454,12 +456,7 @@ Set<String> configuredDictionaryFontPaths(AppModel appModel) {
 /// 词典字体列表里**启用中**条目的规范化路径（[configuredDictionaryFontPaths] 与浏览器
 /// 扩展所选配置的视图共用这一份判据）。
 Set<String> enabledDictionaryFontPaths(List<Map<String, dynamic>> fonts) =>
-    fonts
-        .where(DictionaryFontCss.isEntryEnabled)
-        .map((Map<String, dynamic> e) => e['path'] as String?)
-        .whereType<String>()
-        .map(p.canonicalize)
-        .toSet();
+    enabledFontFilePaths(fonts);
 
 /// 「高级制卡」确认往返回点出来的制卡 fields 在交宿主前要并进的两样选择：
 ///
@@ -603,6 +600,7 @@ final class AppPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.popupEntriesFetchFailed ||
     PopupBridge.popupRendered ||
     PopupBridge.srsTermStatus ||
+    PopupBridge.kanjiStrokes ||
     PopupBridge.srsTermStatusBatch ||
     PopupBridge.srsOpenCard ||
     PopupBridge.openLink ||
@@ -4470,6 +4468,12 @@ JSON.stringify((function(){
         () => srsHandleTermStatusBridge(args, SrsAppHost.current),
       ),
     // 批量版：popup.js 把一轮可见 / 预取范围内的词合成一次桥往返。
+    PopupBridge.kanjiStrokes => (args) => _guardJsBridge<Map<String, Object?>?>(
+      'DictPopupWebview.kanjiStrokes',
+      null,
+      ErrorLogService.instance,
+      () => popupKanjiStrokes(args.isEmpty ? null : args.first),
+    ),
     PopupBridge.srsTermStatusBatch =>
       (args) => _guardJsBridge<Map<String, Object?>?>(
         'DictPopupWebview.srsTermStatusBatch',

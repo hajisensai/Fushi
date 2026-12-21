@@ -140,18 +140,33 @@ SettingsDestination buildCardCreationDestination() {
           AnkiSectionRow.noticeDuplicate,
         ],
       ),
-      _rowsSection(
+      SettingsSection(
         id: 'card_creation.tags',
-        cliHint:
-            '在命令行用 `config set card_creation.anki.cli.global_tags` / `tags` / `tag_include_hibiki` / `tag_include_category` / `tag_nest_title_under_category` / `tag_book_name`',
         title: t.anki_tag_default_section,
-        rows: const <AnkiSectionRow>[
-          AnkiSectionRow.globalTags,
-          AnkiSectionRow.tags,
-          AnkiSectionRow.tagIncludeFushi,
-          AnkiSectionRow.tagIncludeCategory,
-          AnkiSectionRow.tagBookName,
-          AnkiSectionRow.tagNestTitleUnderCategory,
+        items: <SettingsItem>[
+          _rowsItem(
+            'card_creation.tags.rows',
+            (_) => const <AnkiSectionRow>[
+              AnkiSectionRow.globalTags,
+              AnkiSectionRow.tags,
+              AnkiSectionRow.tagIncludeFushi,
+              AnkiSectionRow.tagIncludeCategory,
+              AnkiSectionRow.tagBookName,
+              AnkiSectionRow.tagNestTitleUnderCategory,
+            ],
+            cliHint:
+                '在命令行用 `config set card_creation.anki.cli.global_tags` / `tags` / `tag_include_hibiki` / `tag_include_category` / `tag_nest_title_under_category` / `tag_book_name`',
+          ),
+          SettingsSwitchItem(
+            id: 'card_creation.anki.include_work_tags',
+            title: t.anki_include_work_tags,
+            defaultValue: false,
+            value: (SettingsContext c) =>
+                c.ref.watch(ankiViewModelProvider).settings.includeWorkTags,
+            onChanged: (SettingsContext c, bool value) => c.ref
+                .read(ankiViewModelProvider.notifier)
+                .updateIncludeWorkTags(value),
+          ),
         ],
       ),
       // 两种目标都生效：截图 / 动图 / 音频片段参数（SRS 制卡走同一条采集链路）。
@@ -1099,9 +1114,25 @@ List<SettingsItem> _sentenceAudioItems() => <SettingsItem>[
       }
     },
   ),
+  SettingsSegmentedItem<int>(
+    id: 'card_creation.anki.mining_target_lufs',
+    title: t.mining_target_lufs,
+    subtitle: t.mining_target_lufs_hint,
+    icon: FushiIcons.volumeUp,
+    defaultValue: 0,
+    options: <SettingsSegmentOption<int>>[
+      SettingsSegmentOption<int>(value: 0, label: t.mining_target_lufs_off),
+      for (final int level in const <int>[-23, -19, -16])
+        SettingsSegmentOption<int>(value: level, label: '$level LUFS'),
+    ],
+    selected: (SettingsContext c) => c.prefs.miningTargetLufs,
+    onChanged: (SettingsContext c, int value) =>
+        c.prefs.setMiningTargetLufs(value),
+  ),
   // 反馈 d7mXlstcv9：句子音频跟随播放音量（歌曲 ReplayGain + 音量、有声书音量）。
   SettingsSwitchItem(
     id: 'card_creation.anki.mining_audio_follow_playback_volume',
+    enabled: (SettingsContext c) => c.prefs.miningTargetLufs == 0,
     title: t.mining_audio_follow_playback_volume,
     subtitle: t.mining_audio_follow_playback_volume_hint,
     icon: FushiIcons.volumeUp,

@@ -95,4 +95,61 @@ void main() {
       expect(merged.first.maxReadingSpeed, 500);
     });
   });
+  group('ッツ completion record', () {
+    TtuStatistics completed(int modified) =>
+        TtuStatistics.fromJson(<String, dynamic>{
+          ..._stat(lastStatisticModified: modified).toJson(),
+          'completedBook': 1,
+          'completedData': <String, dynamic>{'lastStatisticModified': modified},
+        });
+
+    test('completion fields survive a JSON round trip', () {
+      final TtuStatistics stat = completed(5000);
+      expect(stat.marksBookCompleted, isTrue);
+      final TtuStatistics again = TtuStatistics.fromJson(stat.toJson());
+      expect(again.completedBook, 1);
+      expect(again.completedData?.toJson(), <String, dynamic>{
+        'lastStatisticModified': 5000,
+      });
+    });
+
+    test('unknown fields on a completion snapshot survive sync', () {
+      final Map<String, Object?> snapshot = <String, Object?>{
+        'lastStatisticModified': 42,
+        'extension': <Object?>[false, null, 'future'],
+      };
+      final TtuStatistics stat = TtuStatistics.fromJson(<String, dynamic>{
+        ..._stat().toJson(),
+        'completedData': snapshot,
+      });
+      expect(stat.completedData?.lastStatisticModified, 42);
+      expect(stat.toJson()['completedData'], snapshot);
+    });
+
+    test('records without the fields stay without them', () {
+      final Map<String, dynamic> json = _stat().toJson();
+      expect(json.containsKey('completedBook'), isFalse);
+      expect(json.containsKey('completedData'), isFalse);
+      expect(TtuStatistics.fromJson(json).marksBookCompleted, isFalse);
+    });
+
+    test('merge keeps the completion mark from either side', () {
+      for (final bool remoteHasMark in <bool>[true, false]) {
+        final TtuStatistics marked = completed(1000);
+        final TtuStatistics plain = _stat(
+          charactersRead: 2000,
+          lastStatisticModified: 2000,
+        );
+        final List<TtuStatistics> merged = mergeStatistics(
+          <TtuStatistics>[remoteHasMark ? plain : marked],
+          <TtuStatistics>[remoteHasMark ? marked : plain],
+          StatisticsSyncMode.merge,
+        );
+        expect(merged, hasLength(1));
+        expect(merged.first.charactersRead, 2000);
+        expect(merged.first.marksBookCompleted, isTrue);
+        expect(merged.first.completedData?.lastStatisticModified, 1000);
+      }
+    });
+  });
 }

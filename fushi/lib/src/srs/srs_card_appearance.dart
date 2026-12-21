@@ -13,8 +13,10 @@ library;
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
+import 'package:fushi/src/reader/custom_font_file_serving.dart'
+    show enabledFontFilePaths;
 
+import 'package:fushi/src/reader/font_language_scope.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/srs/kanji_strokes.dart';
 import 'package:fushi/src/srs/srs_card_media.dart';
@@ -554,14 +556,11 @@ Set<String> srsCardFontWhitelist(
   required String? fontRoot,
 }) {
   if (fontRoot == null) return const <String>{};
+  // 启用谓词与其余用途同一份（enabledFontFilePaths）；目录门槛供给时再按 fontRoot 查。
   return <String>{
-    for (final Map<String, dynamic> f in fonts)
-      if ((f['enabled'] as bool? ?? true) && f['path'] is String)
-        ?ReaderCustomFontCss.safeFontPath(
-          f['path'] as String,
-          allowedRoots: <String>[fontRoot],
-        ),
-  }.map(p.canonicalize).toSet();
+    for (final String path in enabledFontFilePaths(fonts))
+      ?ReaderCustomFontCss.safeFontPath(path, allowedRoots: <String>[fontRoot]),
+  };
 }
 
 /// 外观 → 注入外壳主题样式里的 CSS（`:root` 变量 + 字体库字体的 @font-face）。
@@ -586,15 +585,25 @@ String srsCardAppearanceCss({
 }) {
   final SrsCardAppearance a = appearance;
   // 没有字体目录时只认系统字体（不带路径的条目）：build 在根为空时不做目录校验。
-  final ReaderFontCss chain = ReaderCustomFontCss.build(
-    fontRoot == null
-        ? fonts.where((Map<String, dynamic> f) => f['path'] == null)
-        : fonts,
-    allowedDirectories: <String>[?fontRoot],
-    fontUrlBuilder: fontUrl,
-  );
-  String withChain(String defaults) =>
-      chain.fontFamily.isEmpty ? defaults : '${chain.fontFamily}, $defaults';
+  final Iterable<Map<String, dynamic>> usable = fontRoot == null
+      ? fonts.where((Map<String, dynamic> f) => f['path'] == null)
+      : fonts;
+  ReaderFontCss chainFor(FontChainLanguage language) =>
+      ReaderCustomFontCss.build(
+        usable,
+        allowedDirectories: <String>[?fontRoot],
+        fontUrlBuilder: fontUrl,
+        language: language,
+      );
+  // 整链（不看语言范围）：出全部 @font-face，并给界面文字变量用（界面跟显示语言）。
+  final ReaderFontCss chain = chainFor(FontChainLanguage.anyContent);
+  // 分语言变量各按自己的语言取舍有语言范围的字体：限定给中文的字体不进日文变量。
+  String withChain(FontChainLanguage language, String defaults) {
+    final String families = language.filters
+        ? chainFor(language).fontFamily
+        : chain.fontFamily;
+    return families.isEmpty ? defaults : '$families, $defaults';
+  }
 
   final StringBuffer vars = StringBuffer(':root{');
   srsCardPaletteVars(
@@ -608,12 +617,23 @@ String srsCardAppearanceCss({
     tokens,
   ).forEach((String name, double px) => vars.write('$name:${_fmt(px)}px;'));
   if (chain.fontFamily.isNotEmpty) {
-    final String zh = withChain(kSrsCardDefaultFontZh);
     vars
-      ..write('--fushi-srs-font-ja:${withChain(kSrsCardDefaultFontJa)};')
-      ..write('--fushi-srs-font-zh:$zh;')
-      ..write('--fushi-srs-font-zh-hant:$zh;')
-      ..write('--fushi-srs-font-ui:${withChain(kSrsCardDefaultFontUi)};');
+      ..write(
+        '--fushi-srs-font-ja:'
+        '${withChain(const FontChainLanguage.content('ja'), kSrsCardDefaultFontJa)};',
+      )
+      ..write(
+        '--fushi-srs-font-zh:'
+        '${withChain(const FontChainLanguage.content('zh-Hans'), kSrsCardDefaultFontZh)};',
+      )
+      ..write(
+        '--fushi-srs-font-zh-hant:'
+        '${withChain(const FontChainLanguage.content('zh-Hant'), kSrsCardDefaultFontZh)};',
+      )
+      ..write(
+        '--fushi-srs-font-ui:'
+        '${withChain(FontChainLanguage.anyContent, kSrsCardDefaultFontUi)};',
+      );
   }
   vars
     ..write(

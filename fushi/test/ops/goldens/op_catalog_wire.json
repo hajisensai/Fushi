@@ -18949,7 +18949,7 @@
     "tts.manga.render": {
       "describe": {
         "id": "tts.manga.render",
-        "summary": "Queue rendering the whole manga volume to audio (one file per line, imported as an audiobook of the manga). Finished audio replaces the previous audio of the volume and cannot be restored; while it is still queued / running, tts.manga.render-cancel stops it.",
+        "summary": "Queue rendering the whole manga volume to audio (one file per line, imported as an audiobook of the manga). Finished audio replaces the previous audio of the volume and cannot be restored; while it is still queued / running, tts.manga.render-cancel stops it. Only script lines are read: the response lists unscriptedPages (1-based pages with text but no script lines), which stay silent; annotate them first (tts.manga.annotate with pages) to have them read.",
         "method": "POST",
         "path": "/api/admin/tts/manga/:key/render",
         "risk": "irreversible",
@@ -19022,7 +19022,7 @@
     "tts.manga.script": {
       "describe": {
         "id": "tts.manga.script",
-        "summary": "Manga audio script summary of a local manga volume: cast list with line counts and voices, line counts, unknown-speaker lines, whether it must be re-annotated (OCR re-run) and whether audio exists.",
+        "summary": "Manga audio script summary of a local manga volume: cast list with line counts and voices, line counts, unknown-speaker lines, whether it must be re-annotated (OCR re-run), whether audio exists, and unscriptedPages: pages (1-based) that have text but no script lines, which a render leaves silent.",
         "method": "GET",
         "path": "/api/admin/tts/manga/:key",
         "risk": "read",

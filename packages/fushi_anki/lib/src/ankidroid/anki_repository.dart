@@ -378,7 +378,7 @@ class AnkiRepository extends BaseAnkiRepository {
     // user's configured tags via the shared base helper — same behavior as the
     // AnkiConnect backend.
     final tags = buildNoteTags(
-      settings.noteTags,
+      await newNoteUserTags(settings, context),
       source: context.source,
       includeHibiki: settings.tagIncludeHibiki,
       includeCategory: settings.tagIncludeCategory,

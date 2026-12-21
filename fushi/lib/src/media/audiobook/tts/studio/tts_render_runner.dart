@@ -604,9 +604,11 @@ class AppTtsRenderRunner implements TtsRenderRunner {
             outputPath: outputPath,
             cancel: cancel,
             onFailure: logFailure,
+            opus: job.opus,
             loudnorm: loudnorm,
           );
           manifest = TtsChapterManifest(
+            opus: job.opus,
             section: chapter.section,
             keys: ttsChapterManifestKeys(
               keys: keys,

@@ -22,6 +22,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
+import 'package:flutter/services.dart' show LogicalKeyboardKey, KeyDownEvent;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:fushi_core/fushi_core.dart'
@@ -464,10 +465,17 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     enabled: appModelNoUpdate.prefsRepo.musicLyricsMvBackdrop,
   )..addListener(_onMvBackdrop);
   bool _mvBackdropShowing = false;
+  bool _cleanMv = false;
+  void _exitCleanMv() {
+    if (_cleanMv) setState(() => _cleanMv = false);
+  }
 
   void _onMvBackdrop() {
     if (!mounted || _mvBackdrop.showing == _mvBackdropShowing) return;
-    setState(() => _mvBackdropShowing = _mvBackdrop.showing);
+    setState(() {
+      _mvBackdropShowing = _mvBackdrop.showing;
+      if (!_mvBackdropShowing) _cleanMv = false;
+    });
   }
 
   late bool _showLyrics = widget.startWithLyrics;
@@ -2053,12 +2061,15 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     final Widget background = Stack(
       fit: StackFit.expand,
       children: <Widget>[
-        MusicLyricsPrefBackdrop(
-          prefs: appModel.prefsRepo,
-          coverPath: item?.coverPath,
-          embeddedFromPath: item?.embeddedCoverPath,
-        ),
-        MusicLyricsMvBackdrop(controller: _mvBackdrop),
+        if (_cleanMv)
+          const ColoredBox(color: Colors.black)
+        else
+          MusicLyricsPrefBackdrop(
+            prefs: appModel.prefsRepo,
+            coverPath: item?.coverPath,
+            embeddedFromPath: item?.embeddedCoverPath,
+          ),
+        MusicLyricsMvBackdrop(controller: _mvBackdrop, clean: _cleanMv),
       ],
     );
     // 整页（歌词 + 同坐标系的查词弹窗）放在界面缩放中和层下：查词 WebView 要求
@@ -2071,69 +2082,79 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
             // 空白背景按住拖动 = 拖动整个窗口（BUG-4115）；上面的封面 / 按钮 /
             // 歌词列表照常先命中。
             Positioned.fill(child: FushiWindowDragArea(child: background)),
-            Positioned.fill(
-              // 全屏歌词动画铺满整窗（含顶栏拖动条与系统安全区那一条）：场景是
-              // 整页画面，让出一条会露出下面的封面背景；动画自己的悬停条 /
-              // 字幕按安全区内缩（见 MusicLyricVisualizerView）。
-              child: SafeArea(
-                left: !_visualizerOn,
-                top: !_visualizerOn,
-                right: !_visualizerOn,
-                bottom: !_visualizerOn,
-                child: LayoutBuilder(
-                  builder: (BuildContext context, BoxConstraints box) {
-                    final bool wide = lyricsPlayerIsWide(box.biggest);
-                    return AnimatedSwitcher(
-                      duration: fushiMotionDuration(
-                        context,
-                        FushiMotion.medium,
-                      ),
-                      child: KeyedSubtree(
-                        key: ValueKey<String>(
-                          _visualizerOn
-                              ? 'visualizer'
-                              : '${_layout.name}-$wide',
+            if (_cleanMv)
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTap: _exitCleanMv,
+                  child: const SizedBox.expand(),
+                ),
+              )
+            else ...<Widget>[
+              Positioned.fill(
+                // 全屏歌词动画铺满整窗（含顶栏拖动条与系统安全区那一条）：场景是
+                // 整页画面，让出一条会露出下面的封面背景；动画自己的悬停条 /
+                // 字幕按安全区内缩（见 MusicLyricVisualizerView）。
+                child: SafeArea(
+                  left: !_visualizerOn,
+                  top: !_visualizerOn,
+                  right: !_visualizerOn,
+                  bottom: !_visualizerOn,
+                  child: LayoutBuilder(
+                    builder: (BuildContext context, BoxConstraints box) {
+                      final bool wide = lyricsPlayerIsWide(box.biggest);
+                      return AnimatedSwitcher(
+                        duration: fushiMotionDuration(
+                          context,
+                          FushiMotion.medium,
                         ),
-                        child: switch ((_layout, wide)) {
-                          _ when _visualizerOn => _buildVisualizer(
-                            context,
-                            item,
+                        child: KeyedSubtree(
+                          key: ValueKey<String>(
+                            _visualizerOn
+                                ? 'visualizer'
+                                : '${_layout.name}-$wide',
                           ),
-                          // 唱片布局两套共用。
-                          (MusicLyricsLayout.disc, _) => _buildDisc(
-                            context,
-                            item,
-                            wide: wide,
-                          ),
-                          (final MusicLyricsLayout l, final bool w) =>
-                            FushiSkinSwitch(
-                              // Apple：分栏 / 舞台合成 Apple Music 全屏歌词布局
-                              // （宽窗两列、窄窗 iPhone 式封面 / 歌词两态）。
-                              apple: (BuildContext context) => w
-                                  ? _buildAppleWide(context, item)
-                                  : _buildAppleNarrow(context, item),
-                              material: (BuildContext context) =>
-                                  switch ((l, w)) {
-                                    (MusicLyricsLayout.split, true) =>
-                                      _buildSplit(context, item),
-                                    (MusicLyricsLayout.stage, true) =>
-                                      _buildStage(context, item),
-                                    _ => _buildNarrow(context, item),
-                                  },
+                          child: switch ((_layout, wide)) {
+                            _ when _visualizerOn => _buildVisualizer(
+                              context,
+                              item,
                             ),
-                        },
-                      ),
-                    );
-                  },
+                            // 唱片布局两套共用。
+                            (MusicLyricsLayout.disc, _) => _buildDisc(
+                              context,
+                              item,
+                              wide: wide,
+                            ),
+                            (final MusicLyricsLayout l, final bool w) =>
+                              FushiSkinSwitch(
+                                // Apple：分栏 / 舞台合成 Apple Music 全屏歌词布局
+                                // （宽窗两列、窄窗 iPhone 式封面 / 歌词两态）。
+                                apple: (BuildContext context) => w
+                                    ? _buildAppleWide(context, item)
+                                    : _buildAppleNarrow(context, item),
+                                material: (BuildContext context) =>
+                                    switch ((l, w)) {
+                                      (MusicLyricsLayout.split, true) =>
+                                        _buildSplit(context, item),
+                                      (MusicLyricsLayout.stage, true) =>
+                                        _buildStage(context, item),
+                                      _ => _buildNarrow(context, item),
+                                    },
+                              ),
+                          },
+                        ),
+                      );
+                    },
+                  ),
                 ),
               ),
-            ),
-            buildDictionary(),
-            // 悬浮球按登记场景处的主题画：登记在封面主题之下，球也跟封面取色。
-            const FloatingBallScene(
-              scope: FloatingBallScope.general,
-              actions: <String, ReaderHeaderAction>{},
-            ),
+              buildDictionary(),
+              // 悬浮球按登记场景处的主题画：登记在封面主题之下，球也跟封面取色。
+              const FloatingBallScene(
+                scope: FloatingBallScope.general,
+                actions: <String, ReaderHeaderAction>{},
+              ),
+            ],
           ],
         ),
       ),
@@ -2146,9 +2167,15 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     page = _TitleBarScope(child: page);
     // 全屏歌词动画里按返回 = 退出动画回原布局，不离开歌词页。
     page = PopScope<Object?>(
-      canPop: !_visualizerOn,
+      canPop: !_visualizerOn && !_cleanMv,
       onPopInvokedWithResult: (bool didPop, Object? _) {
-        if (!didPop) _exitVisualizer();
+        if (!didPop) {
+          if (_cleanMv) {
+            _exitCleanMv();
+          } else {
+            _exitVisualizer();
+          }
+        }
       },
       child: page,
     );
@@ -2157,12 +2184,18 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     // （页内没有别的控件持焦时主焦点落在这里）。
     page = Focus(
       autofocus: true,
-      onKeyEvent: (FocusNode node, KeyEvent event) => handleMusicShortcutKey(
-        event,
-        registry: appModel.shortcutRegistry,
-        engine: _engine,
-        surface: ShortcutSurface.musicPlayer,
-      ),
+      onKeyEvent: (FocusNode node, KeyEvent event) {
+        if (_cleanMv && event.logicalKey == LogicalKeyboardKey.escape) {
+          if (event is KeyDownEvent) _exitCleanMv();
+          return KeyEventResult.handled;
+        }
+        return handleMusicShortcutKey(
+          event,
+          registry: appModel.shortcutRegistry,
+          engine: _engine,
+          surface: ShortcutSurface.musicPlayer,
+        );
+      },
       child: page,
     );
     final Widget content = page;
@@ -2627,6 +2660,15 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
                   ? t.music_lyrics_show_cover
                   : t.music_lyrics_title,
               onPressed: () => setState(() => _showLyrics = !_showLyrics),
+            ),
+          if (_mvBackdropShowing)
+            FushiToolbarItem(
+              key: const ValueKey<String>('music_lyrics_clean_mv'),
+              icon: FushiIcons.pictureInPicture,
+              label: t.music_mv_clean,
+              onPressed: () {
+                if (_mvBackdrop.showing) setState(() => _cleanMv = true);
+              },
             ),
           FushiToolbarItem(
             key: const ValueKey<String>('music_lyrics_visualizer'),
