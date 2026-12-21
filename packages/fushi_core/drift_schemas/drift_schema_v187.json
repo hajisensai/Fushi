@@ -416,6 +416,16 @@
             "default_dart": null,
             "default_client_dart": null,
             "dsl_features": []
+          },
+          {
+            "name": "archived_at",
+            "getter_name": "archivedAt",
+            "moor_type": "int",
+            "nullable": true,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
           }
         ],
         "is_virtual": false,
@@ -533,7 +543,7 @@
       "type": "view",
       "data": {
         "name": "video_book_entries",
-        "sql": "CREATE VIEW video_book_entries AS SELECT vb.video_grouping_mode, vb.book_uid, vb.title, vb.video_path, vb.language, vb.subtitle_source, vb.subtitle_format, vb.embedded_subtitle_track, vb.cover_path, COALESCE(vp.position_ms, 0) AS last_position_ms, vp.played_at AS last_played_at, vb.imported_at, vb.local_added_at, vb.playlist_json, vb.current_episode, CAST(vp.completed_at / 1000 AS INT) AS completed_at, vb.source_id, vb.stream_spec_json, vp.duration_ms AS duration_ms FROM video_books AS vb LEFT JOIN video_progress AS vp ON vp.video_uid = vb.book_uid AND vp.episode_index = 0",
+        "sql": "CREATE VIEW video_book_entries AS SELECT vb.video_grouping_mode, vb.book_uid, vb.title, vb.video_path, vb.language, vb.subtitle_source, vb.subtitle_format, vb.embedded_subtitle_track, vb.cover_path, COALESCE(vp.position_ms, 0) AS last_position_ms, vp.played_at AS last_played_at, vb.imported_at, vb.local_added_at, vb.playlist_json, vb.current_episode, CAST(vp.completed_at / 1000 AS INT) AS completed_at, vb.source_id, vb.stream_spec_json, vp.duration_ms AS duration_ms, vb.archived_at FROM video_books AS vb LEFT JOIN video_progress AS vp ON vp.video_uid = vb.book_uid AND vp.episode_index = 0",
         "dart_info_name": "VideoBookEntries",
         "columns": [
           {
@@ -735,6 +745,16 @@
           {
             "name": "duration_ms",
             "getter_name": "durationMs",
+            "moor_type": "int",
+            "nullable": true,
+            "customConstraints": null,
+            "default_dart": null,
+            "default_client_dart": null,
+            "dsl_features": []
+          },
+          {
+            "name": "archived_at",
+            "getter_name": "archivedAt",
             "moor_type": "int",
             "nullable": true,
             "customConstraints": null,
@@ -22434,7 +22454,7 @@
       "sql": [
         {
           "dialect": "sqlite",
-          "sql": "CREATE TABLE IF NOT EXISTS \"video_books\" (\"video_grouping_mode\" TEXT NULL, \"book_uid\" TEXT NOT NULL, \"title\" TEXT NOT NULL, \"video_path\" TEXT NOT NULL, \"language\" TEXT NULL, \"subtitle_source\" TEXT NULL, \"subtitle_format\" TEXT NULL, \"embedded_subtitle_track\" INTEGER NULL, \"cover_path\" TEXT NULL, \"imported_at\" INTEGER NULL, \"local_added_at\" INTEGER NULL, \"playlist_json\" TEXT NULL, \"current_episode\" INTEGER NOT NULL DEFAULT 0, \"source_id\" INTEGER NULL REFERENCES media_sources (id) ON DELETE SET NULL, \"stream_spec_json\" TEXT NULL, PRIMARY KEY (\"book_uid\"));"
+          "sql": "CREATE TABLE IF NOT EXISTS \"video_books\" (\"video_grouping_mode\" TEXT NULL, \"book_uid\" TEXT NOT NULL, \"title\" TEXT NOT NULL, \"video_path\" TEXT NOT NULL, \"language\" TEXT NULL, \"subtitle_source\" TEXT NULL, \"subtitle_format\" TEXT NULL, \"embedded_subtitle_track\" INTEGER NULL, \"cover_path\" TEXT NULL, \"imported_at\" INTEGER NULL, \"local_added_at\" INTEGER NULL, \"playlist_json\" TEXT NULL, \"current_episode\" INTEGER NOT NULL DEFAULT 0, \"source_id\" INTEGER NULL REFERENCES media_sources (id) ON DELETE SET NULL, \"stream_spec_json\" TEXT NULL, \"archived_at\" INTEGER NULL, PRIMARY KEY (\"book_uid\"));"
         }
       ]
     },
@@ -22452,7 +22472,7 @@
       "sql": [
         {
           "dialect": "sqlite",
-          "sql": "CREATE VIEW video_book_entries AS SELECT vb.video_grouping_mode, vb.book_uid, vb.title, vb.video_path, vb.language, vb.subtitle_source, vb.subtitle_format, vb.embedded_subtitle_track, vb.cover_path, COALESCE(vp.position_ms, 0) AS last_position_ms, vp.played_at AS last_played_at, vb.imported_at, vb.local_added_at, vb.playlist_json, vb.current_episode, CAST(vp.completed_at / 1000 AS INT) AS completed_at, vb.source_id, vb.stream_spec_json, vp.duration_ms AS duration_ms FROM video_books AS vb LEFT JOIN video_progress AS vp ON vp.video_uid = vb.book_uid AND vp.episode_index = 0"
+          "sql": "CREATE VIEW video_book_entries AS SELECT vb.video_grouping_mode, vb.book_uid, vb.title, vb.video_path, vb.language, vb.subtitle_source, vb.subtitle_format, vb.embedded_subtitle_track, vb.cover_path, COALESCE(vp.position_ms, 0) AS last_position_ms, vp.played_at AS last_played_at, vb.imported_at, vb.local_added_at, vb.playlist_json, vb.current_episode, CAST(vp.completed_at / 1000 AS INT) AS completed_at, vb.source_id, vb.stream_spec_json, vp.duration_ms AS duration_ms, vb.archived_at FROM video_books AS vb LEFT JOIN video_progress AS vp ON vp.video_uid = vb.book_uid AND vp.episode_index = 0"
         }
       ]
     },
