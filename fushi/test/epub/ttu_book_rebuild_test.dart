@@ -67,9 +67,9 @@ void main() {
     });
   });
 
-  group('ttuSectionCharacters', () {
+  group('computeTtuSectionCharacters', () {
     test('empty-section weight floors count as zero', () {
-      final List<({int start, int count})> spans = ttuSectionCharacters(
+      final List<({int start, int count})> spans = computeTtuSectionCharacters(
         readTtuBookDataZip(ttuBookDataZip(_title)).sections,
       );
       expect(spans, <({int start, int count})>[
@@ -94,7 +94,10 @@ void main() {
           parentChapter: 'ttu-a',
         ),
       ];
-      expect(ttuSectionCharacters(sections).map((s) => s.count), <int>[4, 1]);
+      expect(computeTtuSectionCharacters(sections).map((s) => s.count), <int>[
+        4,
+        1,
+      ]);
     });
   });
 

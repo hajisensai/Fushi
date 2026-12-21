@@ -47,6 +47,25 @@ class TtuProgress {
   String encode() => jsonEncode(toJson());
 }
 
+/// A completion snapshot is owned by the upstream reader. Extract the only
+/// field used by Fushi at the input boundary and retain the full wire value,
+/// including unknown fields, for lossless sync with newer readers.
+class TtuCompletedData {
+  const TtuCompletedData._(this.lastStatisticModified, this._wire);
+
+  final int? lastStatisticModified;
+  final String _wire;
+
+  @remoteJsonParser
+  factory TtuCompletedData.fromJson(Map<String, dynamic> json) =>
+      TtuCompletedData._(
+        (json['lastStatisticModified'] as num?)?.toInt(),
+        jsonEncode(json),
+      );
+
+  Map<String, dynamic> toJson() => jsonDecode(_wire) as Map<String, dynamic>;
+}
+
 class TtuStatistics {
   TtuStatistics({
     required this.title,
@@ -76,7 +95,7 @@ class TtuStatistics {
   /// 全书汇总（`charactersRead` / `readingTime` / 各种速度 / `finishDate`…）。两项
   /// 原样读进、原样写回：本类是三方 wire 契约，丢掉它们等于替 ッツ 抹掉「读完」。
   final int? completedBook;
-  final Map<String, dynamic>? completedData;
+  final TtuCompletedData? completedData;
 
   /// 这条记录标记了全书读完。
   bool get marksBookCompleted => (completedBook ?? 0) > 0;
@@ -100,7 +119,9 @@ class TtuStatistics {
         (json['lastStatisticModified'] as num?)?.toInt() ?? 0,
     completedBook: (json['completedBook'] as num?)?.toInt(),
     completedData: json['completedData'] is Map
-        ? Map<String, dynamic>.from(json['completedData'] as Map)
+        ? TtuCompletedData.fromJson(
+            Map<String, dynamic>.from(json['completedData'] as Map),
+          )
         : null,
   );
 
@@ -115,7 +136,7 @@ class TtuStatistics {
     'maxReadingSpeed': maxReadingSpeed,
     'lastStatisticModified': lastStatisticModified,
     if (completedBook != null) 'completedBook': completedBook,
-    if (completedData != null) 'completedData': completedData,
+    if (completedData != null) 'completedData': completedData!.toJson(),
   };
 
   static List<TtuStatistics> decodeList(String source) =>

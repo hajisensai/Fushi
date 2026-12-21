@@ -50,7 +50,7 @@ ExternalReaderBackup _scan(
     (String name) => p.posix.basename(name) == 'metadata.json',
   );
   if (isHoshi) {
-    final List<ExternalReaderBook> books = readHoshiBooks(filesByName);
+    final List<ExternalReaderBook> books = readHoshi(filesByName);
     if (books.isEmpty) {
       throw const ExternalReaderBackupFormatException('no books found');
     }

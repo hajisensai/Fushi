@@ -73,7 +73,7 @@ class TtuBookData {
   final ({String name, Uint8List bytes})? cover;
 
   /// Total character count in ッツ units (what `exploredCharCount` counts).
-  int get characterCount => ttuSectionCharacters(
+  int get characterCount => computeTtuSectionCharacters(
     sections,
   ).fold(0, (int sum, ({int start, int count}) s) => sum + s.count);
 }
@@ -155,7 +155,7 @@ Uint8List _bytesOf(ArchiveFile file) {
 /// weights add up to more than its recorded `characters`, the 1s are those
 /// floors and count as 0. Offsets are cumulative from the first section, which
 /// is how ッツ's `exploredCharCount` counts.
-List<({int start, int count})> ttuSectionCharacters(
+List<({int start, int count})> computeTtuSectionCharacters(
   List<TtuBookSection> sections,
 ) {
   final List<int> counts = <int>[
@@ -285,7 +285,7 @@ TtuRebuiltBook rebuildTtuBookAsEpub(
       if (e.id.isNotEmpty) e.id: e,
   };
 
-  final List<({int start, int count})> characters = ttuSectionCharacters(
+  final List<({int start, int count})> characters = computeTtuSectionCharacters(
     data.sections,
   );
   final Set<String> usedIds = <String>{'nav', 'ncx', 'css', 'cover-image'};

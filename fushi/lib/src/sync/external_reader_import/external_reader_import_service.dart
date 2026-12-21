@@ -489,9 +489,8 @@ class ExternalReaderImportService {
             entryName: content.entryName,
           ),
         ).sections;
-        final List<({int start, int count})> spans = ttuSectionCharacters(
-          sections,
-        );
+        final List<({int start, int count})> spans =
+            computeTtuSectionCharacters(sections);
         return ExternalReaderBookInfo(
           characterCount: spans.isEmpty
               ? 0
