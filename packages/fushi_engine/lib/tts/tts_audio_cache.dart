@@ -238,6 +238,9 @@ class TtsAudioCache extends EngineChangeNotifier {
     int total = 0;
     // 逐个文件的大小与时刻经唯一的占用遍历取（后台 isolate），不在这里另列目录量一遍。
     for (final StorageFileEntry e in await measureTreeFiles(root.path)) {
+      // 只有根下的音频与元数据是已发布条目。子目录是制作中的小说 / 漫画
+      // 批次，文件尚未按缓存键发布，归对应任务清理（与 clear 的范围一致）。
+      if (!p.equals(p.dirname(e.path), root.path)) continue;
       final String name = p.basename(e.path);
       // 在写的临时文件属于正在进行的合成，不参与淘汰。
       if (name.endsWith('.part')) continue;

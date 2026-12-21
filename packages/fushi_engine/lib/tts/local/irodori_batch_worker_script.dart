@@ -8,7 +8,7 @@
 ///   上游较新的 `attention.py` 认这个变量；钉死的版本还没有，就由 worker 自己把
 ///   cuDNN 从 SDPA 优先级里拿掉，效果相同；
 /// - 每句单独 try：一句失败只回报这一句，整批继续；
-/// - 按调用方给的顺序合成（Dart 侧已按「LoRA → 参考音频组」排好，adapter 只切换一次）。
+/// - 整批按引擎兼容键聚合，再按预计时长分批。回报顺序可变，句子身份不变。
 library;
 
 /// worker 脚本文件名。
@@ -255,50 +255,107 @@ def validate_audio(audio, sample_rate):
     validate_peaks(peaks)
 
 
-def run_job(runtime, save_wav, SamplingRequest, reader: Reader, req: dict) -> None:
+def run_job(runtime, save_wav, SamplingRequest, reader: Reader, req: dict,
+            compatibility_key, torch, limit: int) -> None:
     job = str(req.get("job"))
     items = req.get("items") or []
     total = len(items)
     ok = failed = 0
-    cancelled = False
+    groups = {}
+
+    def reject(index, item, error):
+        nonlocal failed
+        failed += 1
+        emit("line", job=job, id=str(item["id"]), index=index, total=total,
+             ok=False, error=f"{type(error).__name__}: {str(error)[:300]}")
+
+    # Bucket the whole job before slicing. Adjacent lines may alternate between
+    # directed and plain speech, even when the adapter and speaker are identical.
     for index, item in enumerate(items):
         if reader.is_cancelled(job):
-            cancelled = True
             break
-        line_id = str(item.get("id"))
-        out = str(item.get("out"))
-        t0 = time.time()
         try:
-            res = runtime.synthesize(sampling_request(
-                SamplingRequest,
-                text=item["text"],
+            request = sampling_request(
+                SamplingRequest, text=item["text"],
                 ref_wavs=list(item.get("refs") or []) or None,
                 no_ref=not item.get("refs"),
                 num_steps=int(item.get("steps", 40)),
                 cfg_scale_text=float(item.get("cfg_text", 3.0)),
                 cfg_scale_speaker=float(item.get("cfg_speaker", 5.0)),
-                seed=int(item.get("seed", 0)),
-                seconds=item.get("seconds"),
+                seed=int(item.get("seed", 0)), seconds=item.get("seconds"),
                 caption=item.get("caption") or None,
                 duration_scale=float(item.get("duration_scale") or 1.0),
                 lora_adapter=item.get("adapter") or None,
-            ))
-            os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
-            stem, ext = os.path.splitext(out)
-            tmp = f"{stem}.partial{ext or '.wav'}"
-            validate_audio(res.audio, res.sample_rate)
-            save_wav(tmp, res.audio, res.sample_rate)
-            os.replace(tmp, out)
-            duration_ms = int(round(res.audio.shape[-1] * 1000 / res.sample_rate))
-            ok += 1
-            emit("line", job=job, id=line_id, index=index, total=total, ok=True,
-                 out=out, duration_ms=duration_ms,
-                 elapsed_ms=int((time.time() - t0) * 1000))
-        except Exception as e:  # noqa: BLE001 - report the line, keep the batch going
-            failed += 1
-            emit("line", job=job, id=line_id, index=index, total=total, ok=False,
-                 error=f"{type(e).__name__}: {str(e)[:300]}")
+            )
+            key = compatibility_key(request)
+            groups.setdefault(key, []).append((index, item, request))
+        except Exception as error:
+            reject(index, item, error)
+
+    def synthesize(batch):
+        nonlocal ok, limit
+        if reader.is_cancelled(job):
+            return
+        start = time.perf_counter()
+        try:
+            results = runtime.synthesize_batch([entry[2] for entry in batch])
+            if len(results) != len(batch):
+                raise RuntimeError("invalid batch result count")
+        except Exception as error:
+            if len(batch) == 1:
+                reject(*batch[0][:2], error)
+                return
+            # Isolate a bad input without discarding valid neighbours. Release
+            # the exception traceback before allocating a smaller CUDA batch.
+            oom = isinstance(error, torch.OutOfMemoryError)
+        else:
+            elapsed = int((time.perf_counter() - start) * 1000)
+            for (index, item, _), res in zip(batch, results, strict=True):
+                if reader.is_cancelled(job):
+                    return
+                try:
+                    out = item["out"]
+                    validate_audio(res.audio, res.sample_rate)
+                    os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
+                    stem, ext = os.path.splitext(out)
+                    tmp = f"{stem}.partial{ext or '.wav'}"
+                    try:
+                        save_wav(tmp, res.audio, res.sample_rate)
+                        os.replace(tmp, out)
+                    finally:
+                        if os.path.exists(tmp):
+                            os.unlink(tmp)
+                    duration = int(round(res.audio.shape[-1] * 1000 / res.sample_rate))
+                except Exception as error:
+                    reject(index, item, error)
+                    continue
+                ok += 1
+                emit("line", job=job, id=str(item["id"]), index=index, total=total,
+                     ok=True, out=out, duration_ms=duration, batch_size=len(batch),
+                     elapsed_ms=elapsed // len(batch), batch_elapsed_ms=elapsed)
+            return
+        mid = len(batch) // 2
+        if oom:
+            import gc
+            limit = min(limit, mid)
+            gc.collect()
+            torch.cuda.empty_cache()
+        synthesize(batch[:mid])
+        synthesize(batch[mid:])
+
+    for key, entries in groups.items():
+        if reader.is_cancelled(job):
+            break
+        # Reduce padding for variable-length sentences. Every output keeps
+        # its original id, index, seed and destination.
+        entries.sort(key=lambda entry: -(entry[2].seconds or len(entry[2].text) * .14))
+        offset = 0
+        while offset < len(entries) and not reader.is_cancelled(job):
+            count = 1 if key is None else limit
+            synthesize(entries[offset:offset + count])
+            offset += count
     with reader.lock:
+        cancelled = job in reader.cancelled
         reader.cancelled.discard(job)
     emit("job_done", job=job, ok=ok, failed=failed, cancelled=cancelled)
 
@@ -308,7 +365,8 @@ def main() -> int:
     parser.add_argument("--checkpoint", required=True)
     parser.add_argument("--codec", required=True)
     parser.add_argument("--device", default="auto")
-    parser.add_argument("--precision", default="fp32")
+    parser.add_argument("--precision", default="auto")
+    parser.add_argument("--batch-size", type=int, default=16)
     args = parser.parse_args()
 
     reader = Reader(detach_stdin())
@@ -319,14 +377,19 @@ def main() -> int:
         import irodori_tts.inference_runtime as rt
         from irodori_tts.inference_runtime import InferenceRuntime, RuntimeKey, SamplingRequest, save_wav
 
+        from irodori_tts.inference_runtime import batch_compatibility_key
         install_low_memory_loader(rt, torch)
         apply_sdpa_switch()
         device = pick_device(torch, args.device)
+        precision = args.precision
+        if precision == "auto":
+            precision = "bf16" if device == "cuda" and torch.cuda.is_bf16_supported() else "fp32"
+        limit = max(1, args.batch_size) if device == "cuda" else 1
         emit("loading", stage="model")
         runtime = InferenceRuntime.from_key(runtime_key(
             RuntimeKey,
             checkpoint=args.checkpoint, model_device=device, codec_repo=args.codec,
-            model_precision=args.precision, codec_device=device, codec_precision=args.precision,
+            model_precision=precision, codec_device=device, codec_precision="fp32",
             codec_deterministic_encode=True, codec_deterministic_decode=True,
             compile_model=False, compile_dynamic=False, split_rare_tokens=False))
     except BaseException as e:  # noqa: BLE001 - MemoryError, missing deps, CUDA errors
@@ -341,7 +404,7 @@ def main() -> int:
         if op == "shutdown":
             return 0
         if op == "synthesize":
-            run_job(runtime, save_wav, SamplingRequest, reader, req)
+            run_job(runtime, save_wav, SamplingRequest, reader, req, batch_compatibility_key, torch, limit)
         else:
             log(f"unknown op: {op}")
 

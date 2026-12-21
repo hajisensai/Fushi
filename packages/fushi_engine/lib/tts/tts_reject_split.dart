@@ -54,12 +54,15 @@ Future<TtsResult> ttsSynthesizeSplittingOnReject(
   required String outputPath,
   required TtsCancelToken cancel,
   TtsDirection direction = TtsDirection.none,
+  // 批量制作可直接消费整句的预生成结果。拒收后的半句仍由原 provider 合成。
+  Future<TtsResult> Function()? firstAttempt,
 }) async {
   if (ttsTextIsSilent(text)) {
     cancel.throwIfCancelled();
     return writeTtsSilentLine(text, outputPath);
   }
   try {
+    if (firstAttempt != null) return await firstAttempt();
     return await synthesizeWithDirection(
       provider,
       text,

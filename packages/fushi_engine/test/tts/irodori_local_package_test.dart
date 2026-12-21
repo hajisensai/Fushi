@@ -279,7 +279,7 @@ void main() {
   });
 
   group('清单与平台', () {
-    test('正式清单：每样东西都钉了 sha256，git 依赖与 uv.lock 的 commit 一致', () {
+    test('正式清单：钉住 sha256、上游锁文件及 v4 批量推理源码版本', () {
       const IrodoriCatalog c = kIrodoriCatalog;
       final RegExp hex = RegExp(r'^[0-9a-f]{64}$');
       for (final IrodoriUvAsset a in c.uv.assets.values) {
@@ -294,7 +294,15 @@ void main() {
           expect(a.commit, hasLength(40), reason: a.repo);
         }
         for (final IrodoriSourceArchive d in m.dependencies) {
-          expect(d.lockedRequirement, endsWith('@${d.commit}'));
+          if (m == kIrodoriV4Manifest && d.dirName == 'irodori-tts') {
+            expect(d.commit, 'd03a5670400efbc1c41f029a9952ef55a8767b2e');
+            expect(
+              d.lockedRequirement,
+              endsWith('@89f9d8fbd4d51ea019867ee1197725ede1df13c5'),
+            );
+          } else {
+            expect(d.lockedRequirement, endsWith('@${d.commit}'));
+          }
         }
         for (final IrodoriModelRepo r in <IrodoriModelRepo>[
           ...m.models.values,
@@ -351,11 +359,11 @@ void main() {
       );
     });
 
-    test('v4 环境原样不动：指纹与 2026-10-16 起已装的环境一致，不触发重装', () {
+    test('v4 批量推理升级环境指纹，旧版安装目录与权重路径不变', () {
       expect(
         kIrodoriCatalog.environmentRevision(kIrodoriV4Manifest),
         '0.12.21|3.10|61012c760f22f7b4a6c21c5c5f8f9e148120b6f9|'
-        '89f9d8fbd4d51ea019867ee1197725ede1df13c5|'
+        'd03a5670400efbc1c41f029a9952ef55a8767b2e|'
         '414c20785fc3a28373073ea8ef7a1316eeeaca6e|'
         'd46d7d0893a583d8968ab3a6626e2289faec9152',
       );

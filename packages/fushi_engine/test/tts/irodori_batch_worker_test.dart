@@ -6,6 +6,11 @@ import 'package:fushi_engine/tts/local/irodori_batch_worker.dart';
 import 'package:fushi_engine/tts/local/irodori_batch_worker_script.dart';
 import 'package:fushi_engine/tts/local/irodori_local_engine.dart';
 import 'package:fushi_engine/tts/local/irodori_local_package.dart';
+import 'package:fushi_engine/tts/local/irodori_voice_pack.dart';
+import 'package:fushi_engine/tts/local/irodori_voice_pack_provider.dart';
+import 'package:fushi_engine/tts/tts_direction.dart';
+import 'package:fushi_engine/tts/tts_audio_cache.dart';
+import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -117,6 +122,8 @@ void _standard(_FakeWorker w, Map<String, Object?> req) {
           'ok': good,
           if (good) 'out': item['out'],
           if (good) 'duration_ms': 1200,
+          if (good) 'batch_size': items.length,
+          if (good) 'batch_elapsed_ms': 80,
           if (!good) 'error': 'RuntimeError: boom',
         });
       }
@@ -214,6 +221,189 @@ if False:'''),
           return w;
         },
   );
+
+  test('真实脚本按完整兼容键合批，隔离错误、显存不足与取消', () async {
+    final String? executable = await _findPython();
+    if (executable == null) {
+      markTestSkipped('本机没有可用的 python');
+      return;
+    }
+    final File script = File(p.join(dir.path, 'batch_check.py'));
+    await script.writeAsString(
+      kIrodoriBatchWorkerScript.replaceFirst('if __name__ == "__main__":', r'''
+from types import SimpleNamespace
+from pathlib import Path
+
+events = []
+emit = lambda kind, **data: events.append((kind, data))
+sampling_request = lambda _, **fields: SimpleNamespace(**fields)
+validate_audio = lambda *_: None
+reader = SimpleNamespace(lock=threading.Lock(), cancelled=set(),
+                         is_cancelled=lambda job: job in reader.cancelled)
+class OOM(Exception):
+    pass
+
+def key(r):
+    if r.text == "isolated":
+        return None
+    return r.lora_adapter, r.num_steps, bool(r.caption)
+
+calls = []
+def infer(reqs):
+    calls.append([r.seed for r in reqs])
+    assert len({key(r) for r in reqs}) == 1
+    if any(r.text == "bad" for r in reqs):
+        raise ValueError("bad input")
+    if any(r.text == "small" for r in reqs) and len(reqs) > 2:
+        raise OOM()
+    return [SimpleNamespace(audio=SimpleNamespace(shape=[r.seed]), sample_rate=1000)
+            for r in reqs]
+
+def run(items):
+    events.clear()
+    calls.clear()
+    for index,item in enumerate(items):
+        item.update(id=str(index),out=str(Path(__file__).parent / f"{index}.wav"),seed=index)
+    run_job(SimpleNamespace(synthesize_batch=infer),
+            lambda path, audio, sr: Path(path).write_bytes(bytes(audio.shape)),
+            None, reader, dict(job="a",items=items), key,
+            SimpleNamespace(OutOfMemoryError=OOM, cuda=SimpleNamespace(empty_cache=lambda: None)), 4)
+    assert events[-1][0] == "job_done"
+    for kind,e in events[:-1]:
+        assert kind=="line" and e["id"]==str(e["index"])
+        if e["ok"]:
+            assert e["duration_ms"]==e["index"]==Path(e["out"]).read_bytes()[0]
+    return events[-1][1]
+
+items=[dict(text="x",caption="warm" if i%2 else None) for i in range(8)]
+assert run(items)["ok"]==8 and calls==[[0,2,4,6],[1,3,5,7]]
+assert run([dict(text="isolated") for _ in range(3)])["ok"]==3 and len(calls)==3
+assert run([dict(text="small") for _ in range(8)])["ok"]==8
+assert list(map(len,calls))==[4,2,2,2,2]
+assert run([dict(text="ok"), dict(text="bad"),dict(text="ok"),dict(text="ok",steps="x")])["failed"]==2
+assert len(events)==5
+reader.cancelled.add("a")
+assert run(items)["cancelled"] and not calls and not reader.cancelled
+if False:'''),
+    );
+    final ProcessResult result = await Process.run(executable, [
+      '-I',
+      script.path,
+    ]);
+    expect(result.exitCode, 0, reason: result.stderr.toString());
+  });
+
+  test('乱序、重复及过期事件不会跳进度或重复发布', () async {
+    final IrodoriBatchWorker w = worker(
+      () => _FakeWorker((_FakeWorker proc, Map<String, Object?> req) {
+        if (req['op'] != 'synthesize') return _standard(proc, req);
+        for (final String id in ['b', 'b', 'foreign', 'a']) {
+          proc.emit('line', {
+            'job': 'test',
+            'id': id,
+            'index': id == 'a' ? 0 : 1,
+            'total': 2,
+            'ok': true,
+            'out': '/$id.wav',
+            'duration_ms': 500,
+          });
+        }
+        proc.emit('job_done', {
+          'job': 'test',
+          'ok': 2,
+          'failed': 0,
+          'cancelled': false,
+        });
+      }),
+    );
+    final List<int> counts = [];
+    final List<String> ids = [];
+    w.addListener(() {
+      if (w.done > 0 && (counts.isEmpty || counts.last != w.done)) {
+        counts.add(w.done);
+      }
+    });
+    await w.run(
+      IrodoriBatchJob(id: 'test', items: [_item('a', 'a'), _item('b', 'b')]),
+      onLine: (IrodoriBatchLineResult result) => ids.add(result.id),
+    );
+    expect(ids, ['b', 'a']);
+    expect(counts, [1, 2]);
+    await w.stop();
+  });
+
+  test('制作窗口只发送缓存未命中的声音包，保留种子，按原键消费', () async {
+    final List<List<Object?>> calls = [];
+    final IrodoriBatchWorker w = worker(
+      () => _FakeWorker((_FakeWorker proc, Map<String, Object?> req) {
+        if (req['op'] == 'synthesize') {
+          final List<Object?> items = req['items']! as List<Object?>;
+          calls.add(items);
+          for (final Object? raw in items) {
+            final Map<String, Object?> item = raw! as Map<String, Object?>;
+            File(item['out']! as String).writeAsBytesSync(buildWav());
+          }
+        }
+        _standard(proc, req);
+      }),
+    );
+    final IrodoriLocalEngine engine = IrodoriLocalEngine(
+      prefs: MemoryPrefStore(),
+      httpClientFactory: () => HttpClient(),
+      supported: true,
+      batchWorkerFactory: (_) => w,
+    );
+    final IrodoriVoicePack pack = IrodoriVoicePack(
+      id: 'pack',
+      character: 'role',
+      groups: const [
+        IrodoriRefGroup(name: 'voice', files: ['ref.wav']),
+      ],
+    );
+    final TtsProvider provider = IrodoriVoicePackTtsDescriptor(
+      engine,
+    ).create(irodoriVoicePackPreset(pack, pack.groups.first), const TtsHost());
+    // 第一句发布时必触发淘汰；不能删掉第二句仍在窗口里的 WAV。
+    final TtsAudioCache cache = TtsAudioCache(
+      root: Directory(p.join(dir.path, 'cache')),
+      maxBytes: 1,
+    );
+    final IrodoriRenderWindow window = IrodoriRenderWindow(cache);
+    IrodoriRenderLine line(String key, int seed) => (
+      key: key,
+      provider: provider,
+      text: 'こんにちは',
+      direction: TtsDirection(seed: seed),
+    );
+    final TtsCancelToken token = TtsCancelToken();
+    final IrodoriRenderLine a = line('a', 1), b = line('b', 2);
+    await cache.obtain('cached', (String path) async {
+      await File(path).writeAsBytes(buildWav());
+      return const TtsResult(format: TtsAudioFormat.wav);
+    });
+    for (final IrodoriRenderLine item in [a, b]) {
+      await cache.obtain(
+        item.key,
+        (String path) => window.synthesize(
+          item,
+          outputPath: path,
+          cancel: token,
+          following: () => [a, line('cached', 3), b, b],
+        ),
+      );
+    }
+    expect(calls, hasLength(1));
+    expect(calls.single.map((Object? raw) => (raw! as Map)['seed']), [1, 2]);
+    await window.close();
+    expect(
+      cache.root.listSync().whereType<Directory>().where(
+        (Directory d) => p.basename(d.path).startsWith('.irodori-'),
+      ),
+      isEmpty,
+    );
+    await w.stop();
+    engine.dispose();
+  });
 
   group('协议', () {
     test('事件行解析；日志行与坏行返回 null', () {
@@ -427,6 +617,8 @@ if False:'''),
       expect(r.cancelled, isFalse);
       expect(r.lines['a']!.outputPath, '/out/a.wav');
       expect(r.lines['a']!.durationMs, 1200);
+      expect(r.lines['a']!.batchSize, 3);
+      expect(r.lines['a']!.batchElapsedMs, 80);
       expect(r.failedLines.map((IrodoriBatchLineResult l) => l.id), <String>[
         'b',
       ]);

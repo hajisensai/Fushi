@@ -28,7 +28,8 @@ import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_retry.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
-import 'package:fushi_engine/tts/tts_reject_split.dart';
+import 'package:fushi_engine/tts/local/irodori_voice_pack.dart';
+import 'package:fushi_engine/tts/local/irodori_voice_pack_provider.dart';
 
 import 'package:fushi/src/media/audiobook/tts/irodori_voice_packs.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
@@ -317,6 +318,56 @@ Future<TtsBackfillResult> backfillTtsUnvoiced({
   );
   final Map<String, TtsRenderVoice> voices = <String, TtsRenderVoice>{};
   final TtsCancelToken cancel = TtsCancelToken();
+  final IrodoriRenderWindow window = IrodoriRenderWindow(cache);
+  IrodoriRenderLine lineFor(TtsBackfillAttempt attempt) {
+    final TtsRenderVoice voice = voices[attempt.presetId] ??=
+        resolveTtsRenderVoice(
+          tts,
+          attempt.presetId,
+          presets: productionPresets,
+        );
+    final TtsProvider provider = providers[attempt.presetId] ??= voice
+        .descriptor
+        .create(voice.preset, tts.host);
+    // 与制作任务同一口径（演出参数 + 缓存键），随后排的制作任务才能直接命中这次
+    // 补回的音频，而不是按原样再合成一遍。
+    final TtsDirection direction = ttsSentenceDirection(
+      support: ttsDirectionSupportOf(provider),
+      cast: cast,
+      sentence: attempt.sentence,
+    );
+    final String key = ttsSentenceCacheKey(
+      voiceIdentity: voice.identity,
+      direction: direction,
+      text: attempt.text,
+    );
+    return (
+      key: key,
+      provider: provider,
+      text: attempt.text,
+      direction: direction,
+    );
+  }
+
+  Iterable<IrodoriRenderLine> following(int start) sync* {
+    for (final TtsBackfillAttempt attempt
+        in backfill.attempts
+            .skip(start)
+            .take(IrodoriRenderWindow.capacity - 1)) {
+      if (isCancelled?.call() ?? false) return;
+      if (ttsTextIsSilent(attempt.text) ||
+          !IrodoriPackVoiceId.isPackVoice(attempt.presetId)) {
+        continue;
+      }
+      try {
+        yield lineFor(attempt);
+      } on TtsRenderFailure {
+        // 尚未轮到的声音解析失败，留给对应句子的记账路径处理。
+        continue;
+      }
+    }
+  }
+
   int succeeded = 0;
   int failed = 0;
   final List<TtsPlanSentence> filled = <TtsPlanSentence>[];
@@ -328,36 +379,15 @@ Future<TtsBackfillResult> backfillTtsUnvoiced({
       try {
         // 纯标点句（「！」）没有要念的内容：不送引擎，制作时按停顿处理，直接销账。
         if (!ttsTextIsSilent(attempt.text)) {
-          final TtsRenderVoice voice = voices[attempt.presetId] ??=
-              resolveTtsRenderVoice(
-                tts,
-                attempt.presetId,
-                presets: productionPresets,
-              );
-          final TtsProvider provider = providers[attempt.presetId] ??= voice
-              .descriptor
-              .create(voice.preset, tts.host);
-          // 与制作任务同一口径（演出参数 + 缓存键），随后排的制作任务才能直接命中这次
-          // 补回的音频，而不是按原样再合成一遍。
-          final TtsDirection direction = ttsSentenceDirection(
-            support: ttsDirectionSupportOf(provider),
-            cast: cast,
-            sentence: attempt.sentence,
-          );
-          final String key = ttsSentenceCacheKey(
-            voiceIdentity: voice.identity,
-            direction: direction,
-            text: attempt.text,
-          );
+          final IrodoriRenderLine line = lineFor(attempt);
           await ttsWithRetry(
             () => cache.obtain(
-              key,
-              (String outputPath) => ttsSynthesizeSplittingOnReject(
-                provider,
-                attempt.text,
+              line.key,
+              (String outputPath) => window.synthesize(
+                line,
                 outputPath: outputPath,
                 cancel: cancel,
-                direction: direction,
+                following: () => following(i + 1),
               ),
             ),
             cancel: cancel,
@@ -386,6 +416,7 @@ Future<TtsBackfillResult> backfillTtsUnvoiced({
     }
     onProgress?.call(backfill.attempts.length, backfill.attempts.length);
   } finally {
+    await window.close();
     for (final TtsProvider provider in providers.values) {
       await provider.dispose();
     }
