@@ -436,3 +436,14 @@ printf 8N35BLYGL5 | $W secret put MUSICKIT_TEAM_ID --config services/leaderboard
 - **描述文件**：跟着证书一起换（描述文件绑定证书）。
 - **API Key**：泄露或人员变动时在 App Store Connect 作废重建，然后重写
   `APPSTORE_API_*` 三个 secret。
+
+## iOS SDK 发布下限
+
+App Store Connect 的 ITMS-90725 提醒要求 2027 年 4 月起使用 iOS 27 SDK 或更高版本。
+PR、侧载包和签名归档共用 `_build-ios.yml`。它与 TestFlight 上传和 iOS FFmpeg 构建均使用
+[GitHub 的 xcode-27 镜像](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md)
+的默认正式版，避免按 App 路径排序误选候选版。最低支持的设备系统版本不随构建 SDK 改变。
+
+构建前用 `python3 ci/ios_sdk.py` 检查 Xcode 和真机 SDK。导出后用
+`python3 ci/ios_sdk.py <文件.ipa>` 检查实际主应用和扩展的 DTSDKName 与 DTXcode。
+失败时检查 runner 的镜像版本、活动开发者目录及包内元数据，不退回旧 SDK。
