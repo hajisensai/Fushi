@@ -102,6 +102,7 @@ enum AnkiSectionRow {
   tagIncludeFushi,
   tagIncludeCategory,
   tagBookName,
+  includeWorkTags,
   tagNestTitleUnderCategory,
   tagCharPosition,
 }
@@ -610,6 +611,14 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
           subtitle: t.anki_tag_include_category_hint,
           value: settings.tagIncludeCategory,
           onChanged: vm.updateTagIncludeCategory,
+        ),
+      ),
+      AnkiSectionRow.includeWorkTags => SettingsSearchTarget(
+        id: 'card_creation.anki.include_work_tags',
+        child: AdaptiveSettingsSwitchRow(
+          title: t.anki_include_work_tags,
+          value: settings.includeWorkTags,
+          onChanged: vm.updateIncludeWorkTags,
         ),
       ),
       AnkiSectionRow.tagNestTitleUnderCategory => SettingsSearchTarget(

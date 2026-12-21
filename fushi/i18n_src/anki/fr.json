@@ -142,6 +142,7 @@
   "anki_fetching": "Récupération...",
   "anki_field_mappings": "Correspondances des champs",
   "anki_field_not_mapped": "Non mappé",
+  "anki_include_work_tags": "Add custom work tags to new cards",
   "anki_lapis_apply": "Appliquer le style à Anki",
   "anki_lapis_apply_done": "Style Lapis appliqué. Une sauvegarde a été créée d'abord.",
   "anki_lapis_apply_failed": "Impossible d'appliquer le style : $error",

@@ -142,6 +142,7 @@
   "anki_fetching": "取得中...",
   "anki_field_mappings": "フィールドマッピング",
   "anki_field_not_mapped": "未割当",
+  "anki_include_work_tags": "Add custom work tags to new cards",
   "anki_lapis_apply": "スタイルをAnkiに適用",
   "anki_lapis_apply_done": "Lapisスタイルを適用しました。先にバックアップが保存されました。",
   "anki_lapis_apply_failed": "スタイルを適用できませんでした: $error",

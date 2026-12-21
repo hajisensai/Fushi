@@ -5655,6 +5655,34 @@ function pressKey(target, key, extra = {}) {
 // HBK-AUDIT-211（#4137）：裁剪偏移只属于确认它的那一笔制卡。以前面板把偏移写进页面全局
 // 再回点「+」，裁剪制卡还在等取音时，另一个词条的普通「+」组包也读到同一份偏移——两张卡
 // 都带了裁剪。这里让裁剪那笔卡在取音上，期间点别的词条的「+」。
+async function testCrossAppDraftTargetsSelectedScheme() {
+  const context = loadPopup();
+  const mined = [];
+  stubMineBridge(context, mined);
+  const bridge = context.window.flutter_inappwebview.callHandler;
+  context.window.flutter_inappwebview.callHandler = (name, payload) =>
+    name === 'crossAppAudioPreview' ? Promise.resolve(CROSS_APP_PREVIEW) : bridge(name, payload);
+  context.window.__fushiPreMineSentenceEdit = true;
+  context.window.__fushiHeaderButtons = {
+    order: ['mine', 'scheme:second'], hidden: [],
+    schemes: {'scheme:second': {label: 'Second', overrides: {deckName: 'Second'}}},
+  };
+  mountEntriesWith(context, ['猫']);
+  await flush();
+  const controls = await openCrossAppAudioPanelForTest(context, 0);
+  const edit = findByClass(controls.panel, 'crossapp-edit-text');
+  edit.onclick();
+  const targets = controls.panel.children.find(child => child.children.some(c => c.textContent === 'Second'));
+  targets.children.find(c => c.textContent === 'Second').onclick();
+  pressKey(controls.startHandle, 'ArrowLeft', {shiftKey: true});
+  assert.equal(mined.length, 0);
+  await controls.mine.onclick();
+  await flush();
+  assert.equal(mined.length, 1);
+  assert.deepStrictEqual(JSON.parse(mined[0].miningOverrides),
+    {deckName: 'Second', editSentence: true, audioStartDeltaMs: -500});
+}
+
 async function testCrossAppAudioTrimOffsetStaysWithItsOwnRequest() {
   const context = loadPopup();
   context.window.audioSources = ['https://audio.example/?term={term}'];
@@ -5857,6 +5885,7 @@ async function testCrossAppAudioSkipSentenceAudioForThisCard() {
 }
 
 testCrossAppAudioPanelGeometryAndProbe()
+  .then(testCrossAppDraftTargetsSelectedScheme)
   .then(testCrossAppAudioTrimOffsetStaysWithItsOwnRequest)
   .then(testCrossAppAudioPreviewSupersedesPendingDecode)
   .then(testCrossAppAudioSkipSentenceAudioForThisCard)

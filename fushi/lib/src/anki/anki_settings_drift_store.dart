@@ -42,6 +42,18 @@ Future<void> installDriftAnkiSettingsStore(
 ) async {
   await migrateAnkiSettingsFromSharedPreferences(database());
   BaseAnkiRepository.defaultSettingsStore = DriftAnkiSettingsStore(database);
+  AnkiNoteComposer.workTagNames = (CardSourceLink link) async {
+    final FushiDatabase db = database();
+    final List<BookTagRow> rows = switch (link.kind) {
+      CardSourceKind.book || CardSourceKind.manga => await db.getTagsForBook(
+        link.bookKey ?? await db.resolveEpubBookKeyByUid(link.uid) ?? link.uid,
+      ),
+      CardSourceKind.video => await db.getTagsForVideoBook(link.uid),
+      CardSourceKind.game => await db.getTagsForGame(link.uid),
+      CardSourceKind.music => const <BookTagRow>[],
+    };
+    return rows.map((BookTagRow tag) => tag.name).toList();
+  };
 }
 
 /// SP 旧值 → Drift 的一次性迁移。返回是否真的写入了。

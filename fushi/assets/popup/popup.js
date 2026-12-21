@@ -3761,8 +3761,8 @@ function buildSentenceEditButton() {
         onpointerdown: () => { snapshotSelection(); },
         ontouchstart: () => { snapshotSelection(); },
         onclick: () => {
-            window.fushiPopupMineEntryByIndex(
-                __fushiEntryIndexOf(button), { editSentence: true });
+            const idx = __fushiEntryIndexOf(button);
+            crossAppAudioAvailable().then(hasAudio => openCrossAppAudioPanel(idx, true, hasAudio));
         },
     });
     setButtonIcon(button, 'editNote');
@@ -3970,15 +3970,18 @@ function drawCrossAppAudioWave(canvas, peaks, totalMs, range) {
 // 打开第 idx 个词条的「调整句子音频」面板。与 showMinedCardActionPanel 同一套模态纪律：
 // 点遮罩不关、只有「取消」与 Esc 能取消；面板内指针事件不冒泡到 document（否则被当成
 // 「点空白关弹窗」）；开着时声明 __fushiPopupModalDepth（宿主输入桥别抢 Esc）。
-function openCrossAppAudioPanel(idx) {
+// Both external entry points own one draft. Desktop overlay cannot receive
+// keyboard input, so its final text step uses the existing native editor.
+function openCrossAppAudioPanel(idx, editSentence = false, hasAudio = true) {
     if (__fushiRootNode().querySelector('.crossapp-audio-panel')) return;
     const i18n = window.i18nCrossAppAudio || {};
     const ownsDocument = !window.__fushiRoot;
     const rootEl = document.documentElement;
+    const title = (hasAudio ? i18n.title : window.i18nSentenceEdit) || '';
     const panel = uiText(el('div', {
         className: 'mined-action-panel crossapp-audio-panel',
         role: 'dialog',
-        'aria-label': i18n.title || '',
+        'aria-label': title,
     }));
     if (__fushiPopupReducedMotion()) panel.classList.add('no-motion');
     const backdrop = el('div', { className: 'mined-action-backdrop crossapp-audio-backdrop' }, [panel]);
@@ -4011,12 +4014,53 @@ function openCrossAppAudioPanel(idx) {
         backdrop.addEventListener(type, (e) => { e.stopPropagation(); }, false);
     });
 
-    panel.appendChild(el('div', { className: 'mined-action-title', textContent: i18n.title || '' }));
+    panel.appendChild(el('div', { className: 'mined-action-title', textContent: title }));
     const status = el('div', {
         className: 'mined-action-subtitle crossapp-audio-status',
         textContent: i18n.loading || '',
     });
     panel.appendChild(status);
+    const draft = { slot: 'mine', editSentence };
+    const schemes = (window.__fushiHeaderButtons || {}).schemes || {};
+    const submit = async (overrides) => {
+        if (settled) return;
+        const request = draft.editSentence ? {...overrides, editSentence: true} : overrides;
+        finish();
+        await window.fushiPopupMineEntryByIndex(idx, request, draft.slot);
+    };
+    if (window.__fushiPreMineSentenceEdit === true) {
+        const edit = el('button', {
+            className: 'mined-action-btn ghost crossapp-edit-text',
+            onclick: () => { draft.editSentence = !draft.editSentence; paintEdit(); },
+        });
+        function paintEdit() {
+            edit.setAttribute('aria-pressed', String(draft.editSentence));
+            edit.textContent = (draft.editSentence ? '✓ ' : '') + window.i18nSentenceEdit;
+        }
+        paintEdit();
+        panel.appendChild(edit);
+    }
+    if (Object.keys(schemes).length) {
+        const targets = el('div', {className: 'mined-action-actions'});
+        const choices = new Map();
+        const choose = (slot) => {
+            draft.slot = slot;
+            for (const [key, option] of choices) {
+                option.classList.toggle('filled', slot === key);
+                option.classList.toggle('ghost', slot !== key);
+                option.setAttribute('aria-pressed', String(slot === key));
+            }
+        };
+        for (const [slot, scheme] of [['mine', {label: i18n.defaultTarget || '+'}], ...Object.entries(schemes)]) {
+            if (!scheme || !scheme.label) continue;
+            const option = el('button', {className: 'mined-action-btn', textContent: scheme.label,
+                onclick: () => choose(slot)});
+            choices.set(slot, option);
+            targets.appendChild(option);
+        }
+        choose('mine');
+        panel.appendChild(targets);
+    }
     const actions = el('div', { className: 'mined-action-actions' });
     const cancelBtn = el('button', {
         className: 'mined-action-btn ghost',
@@ -4031,11 +4075,15 @@ function openCrossAppAudioPanel(idx) {
         className: 'mined-action-btn ghost crossapp-audio-skip',
         textContent: i18n.skip || '',
         onclick: async () => {
-            finish();
-            await window.fushiPopupMineEntryByIndex(idx, crossAppAudioSkipOverrides());
+            await submit(crossAppAudioSkipOverrides());
         },
     });
-    actions.appendChild(skipBtn);
+    if (hasAudio) actions.appendChild(skipBtn);
+    else {
+        status.textContent = '';
+        actions.appendChild(el('button', {className: 'mined-action-btn filled',
+            textContent: i18n.mine || window.i18nSentenceEdit, onclick: () => submit({})}));
+    }
     panel.appendChild(actions);
 
     if (ownsDocument) rootEl.classList.add(CROSS_APP_AUDIO_OPEN_CLASS);
@@ -4043,6 +4091,7 @@ function openCrossAppAudioPanel(idx) {
     document.addEventListener('keydown', onKey, true);
     cancelBtn.focus();
 
+    if (!hasAudio) return;
     Promise.resolve()
         .then(() => __fushiPopupBridge.callHandler('crossAppAudioPreview'))
         .catch(() => null)
@@ -4238,10 +4287,7 @@ function openCrossAppAudioPanel(idx) {
         resetBtn.onclick = () => setRange(defaultRange, 'move');
         mineBtn.onclick = async () => {
             const overrides = crossAppAudioOverrides(defaultRange, range);
-            finish();
-            // 覆盖项作为这一笔请求的参数交给「+」（HBK-AUDIT-211）：不经页面全局，别的词条
-            // 同时点下的「+」组不到这份偏移。
-            await window.fushiPopupMineEntryByIndex(idx, overrides);
+            await submit(overrides);
         };
 
         paint();
@@ -8467,6 +8513,7 @@ function createEntryHeader(entry, idx) {
         if (scheme) {
             // 方案按钮换掉 `.mine-button`：快捷键 / 高级制卡回点 / 宿主刷新只认一键「+」那颗。
             mineButton.className = 'inline-action-button mine-scheme-button';
+            mineButton.dataset.miningSlot = scheme.slot;
             uiText(mineButton);
             if (__fushiPopupReducedMotion()) mineButton.classList.add('no-motion');
         }
@@ -8929,7 +8976,7 @@ try {
 // BUG-763/766：确认「制卡前调整」原生对话框时，Dart 回点第 idx 个词条（:scope > .entry
 // DOM 序，与打开对话框时的 entryIndex 同源）的制卡按钮，复用其全部制卡/查重/覆写逻辑。
 // [miningOverrides]（可选）：这一笔制卡的覆盖项（「调整句子音频」面板），只随这一次回点交给「+」。
-window.fushiPopupMineEntryByIndex = function(idx, miningOverrides) {
+window.fushiPopupMineEntryByIndex = function(idx, miningOverrides, slot = 'mine') {
     if (!fushiHasBridge('mineEntry')) return false;
     const root = __fushiRootNode();
     const first = root && root.querySelector('.entry');
@@ -8938,7 +8985,8 @@ window.fushiPopupMineEntryByIndex = function(idx, miningOverrides) {
     const entries = container.querySelectorAll(':scope > .entry');
     const entry = entries[idx];
     if (!entry) return false;
-    const b = entry.querySelector('.mine-button');
+    const b = slot === 'mine' ? entry.querySelector('.mine-button') :
+        Array.from(entry.querySelectorAll('.mine-scheme-button')).find(node => node.dataset.miningSlot === slot);
     if (!b || b.disabled) return false;
     // 回点后**等它落地**再回给 Dart（BUG-2627 审查）：mine 按钮的 onclick 是 async
     // （查重 → 取音 → mineEntry 桥调用），同步 `return true` 只代表「点下去

@@ -142,6 +142,7 @@
   "anki_fetching": "Ophalen...",
   "anki_field_mappings": "Veldtoewijzingen",
   "anki_field_not_mapped": "Niet toegewezen",
+  "anki_include_work_tags": "Add custom work tags to new cards",
   "anki_lapis_apply": "Stijl toepassen op Anki",
   "anki_lapis_apply_done": "Lapis-stijl toegepast. Er is eerst een back-up gemaakt.",
   "anki_lapis_apply_failed": "Kon stijl niet toepassen: $error",

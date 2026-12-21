@@ -276,9 +276,13 @@ Map<String, String> srsMiningMappingFor(
 
 /// [type] 的 fieldId → 字段名，给共享渲染里**按字段名**判定的规则用（制卡位置落
 /// MiscInfo，[AnkiNoteComposer.charPositionTargetField]），也是制卡方案按字段名换模板
-/// （[MiningRequestOverrides.applyFieldTemplates]）的名字口径：SRS 的映射键是 fieldId，
-/// 不换回名字就永远匹配不上。内置类型（Lapis、Fushi 卡片）给字段键（`MiscInfo` /
-/// `Source`，与映射同源、不受用户改名影响）；其它类型给字段名。
+/// （[MiningRequestOverrides.applyFieldTemplates]）与卡型开关（[applyCardType]、制卡方案
+/// 编辑器的卡型选项）的名字口径：SRS 的映射键是 fieldId，不换回名字就永远匹配不上。
+///
+/// 给这个类型的**全部**字段：内置类型（Lapis、Fushi 卡片）按模板的字段清单
+/// （[AnkiNoteTypeTemplate.fields]，与播种同源，见 `srsBuiltinNoteTypeIn`）给字段键（`MiscInfo` /
+/// `Source`，不受用户改名影响）；其它类型给字段名。不能用出厂映射的键代替字段清单——出厂映射
+/// 故意不含 `IsAudioCard` / `IsSentenceCard` / `IsClickCard` 等开关（BUG-6273：制卡按钮选不到听力卡）。
 Map<String, String> srsMiningFieldNamesFor(
   SrsDbStore store,
   SrsNoteTypeView? type,
@@ -289,7 +293,7 @@ Map<String, String> srsMiningFieldNamesFor(
   );
   if (builtin != null) {
     return <String, String>{
-      for (final String fieldKey in builtin.defaultFieldMappings.keys)
+      for (final String fieldKey in builtin.template.fields)
         srsBuiltinFieldId(store.profileUid, builtin.key, fieldKey): fieldKey,
     };
   }
@@ -559,27 +563,18 @@ class SrsMiner with AnkiNoteComposer {
   /// 这一次制卡实际用的字段映射（键 = fieldId）。渲染（[_renderFor]）与「这张卡要哪些媒体」
   /// 的预判（[effectiveFieldMappings] / [fieldMappingsOfNote]）共用这一处，两边不会各算各的：出厂 / 用户映射依次叠设置卡型、按钮字段模板、
   /// 按钮卡型（[MiningRequestOverrides.effectiveMapping]，与 Anki 后端同一实现）。卡型开关不在
-  /// 内置类型的出厂映射里，所以「键 → 字段名」要给这个类型的**全部**字段（Lapis 的 [noteType]
-  /// 为 null，取它的类型记录）；按钮字段模板照旧按 [_fieldNamesFor] 的名字认。
-  Future<Map<String, String>> _effectiveMappingFor(
+  /// 内置类型的出厂映射里，所以「键 → 字段名」用 [_fieldNamesFor]（这个类型的全部字段）。
+  Map<String, String> _effectiveMappingFor(
     SrsNoteTypeView? noteType,
     SrsMiningDestination canonical,
     AnkiSettings settings,
     MiningRequestOverrides? overrides,
-  ) async {
-    final SrsNoteTypeView? view =
-        noteType ?? await store.noteType(store.lapisNoteTypeId);
-    return MiningRequestOverrides.effectiveMapping(
-      _mappingFor(noteType, canonical),
-      overrides: overrides,
-      settingsCardType: settings.cardType,
-      fieldNameOfKey: <String, String>{
-        if (view != null)
-          for (final SrsFieldDef f in view.fields) f.id: f.name,
-        ..._fieldNamesFor(noteType),
-      },
-    );
-  }
+  ) => MiningRequestOverrides.effectiveMapping(
+    _mappingFor(noteType, canonical),
+    overrides: overrides,
+    settingsCardType: settings.cardType,
+    fieldNameOfKey: _fieldNamesFor(noteType),
+  );
 
   /// 同一套渲染（媒体存进 [media]，字段键 = fieldId）。[mapping] 是这一次的实际映射
   /// （[_effectiveMappingFor]）。标签、紧凑释义等其余设置沿用用户的制卡设置。
@@ -737,7 +732,7 @@ class SrsMiner with AnkiNoteComposer {
     final SrsMiningDestination canonical =
         target.destination ?? await _canonicalDestination();
     final SrsNoteTypeView? noteType = target.noteType;
-    final Map<String, String> mapping = await _effectiveMappingFor(
+    final Map<String, String> mapping = _effectiveMappingFor(
       noteType,
       canonical,
       settings,
@@ -828,7 +823,7 @@ class SrsMiner with AnkiNoteComposer {
         payload: payload,
         context: context,
         noteType: _isLapis(type) ? null : type,
-        mapping: await _effectiveMappingFor(
+        mapping: _effectiveMappingFor(
           _isLapis(type) ? null : type,
           await _canonicalDestination(),
           settings,
@@ -935,7 +930,7 @@ class SrsMiner with AnkiNoteComposer {
       payload: payload,
       context: context,
       noteType: _isLapis(type) ? null : type,
-      mapping: await _effectiveMappingFor(
+      mapping: _effectiveMappingFor(
         _isLapis(type) ? null : type,
         await _canonicalDestination(),
         settings,
