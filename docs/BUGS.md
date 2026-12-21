@@ -46,10 +46,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5522 条。点号进各自文件。
+> 共 5523 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6281](bugs/BUG-6281-irodori-quote.md) | ✅ | ✅ | Irodori 日语对白拆句后声音包合成续说 |
 | [BUG-6280](bugs/BUG-6280-server-layout-dangling-lease-false-qbittorrent.md) | ✅ | ✅ | server-layout-dangling-lease-false-qbittorrent |
 | [BUG-6279](bugs/BUG-6279-download-delete-retained-backend-torrent.md) | ✅ | ✅ | download-delete-retained-backend-torrent |
 | [BUG-6278](bugs/BUG-6278-download-backend-transient-loss-fails-job.md) | ✅ | ✅ | 下载后端暂时看不到种子（重启 / 断连）时任务约 5 分钟就判成终态 failed，后端回来、下完也不再整理入库 |
