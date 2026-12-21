@@ -387,34 +387,49 @@ final class FlFlowReader {
     }
   }
 
-  Future<FlFlowViewport> open({int? section, FlFlowBookmark? bookmark}) =>
-      _serial(() async {
-        final n = bookmark == null
-            ? section ?? spine.adjacent(-1, true)!
-            : spine.section(bookmark.anchor.chapter);
-        final previous = _included;
-        _included = spine.items[n].linear ? null : n;
-        try {
-          double offset = 0;
-          if (bookmark != null) {
-            if (!bookmark.inset.isFinite) throw ArgumentError('重开位置无效');
-            final leaf = await _ensure(n);
-            final point = (await leaf.session.chapterPoints(leaf.page.version, [
-              bookmark.anchor.unit,
-            ])).single;
-            if (point.anchor.codePoint != bookmark.anchor.codePoint)
-              throw StateError('书签内容不一致');
-            final size = vertical ? point.rect.width : point.rect.height;
-            final inset = bookmark.inset.clamp(-size / 2, extent - 0.5);
-            offset = _position(leaf.page.offset) + _leading(point.rect) - inset;
-          }
-          return await _place(n, offset, explicit: n);
-        } catch (_) {
-          _included = previous;
-          await _trim(_current?.slices.map((s) => s.section) ?? const []);
-          rethrow;
+  Future<FlFlowViewport> open({
+    int? section,
+    FlFlowBookmark? bookmark,
+    FlSavedPosition? saved,
+  }) => _serial(() async {
+    final n = bookmark == null
+        ? section ?? spine.adjacent(-1, true)!
+        : spine.section(bookmark.anchor.chapter);
+    final previous = _included;
+    _included = spine.items[n].linear ? null : n;
+    try {
+      double offset = 0;
+      if (bookmark != null) {
+        if (!bookmark.inset.isFinite) throw ArgumentError('重开位置无效');
+        final leaf = await _ensure(n);
+        final point = (await leaf.session.chapterPoints(leaf.page.version, [
+          bookmark.anchor.unit,
+        ])).single;
+        if (point.anchor.codePoint != bookmark.anchor.codePoint)
+          throw StateError('书签内容不一致');
+        final size = vertical ? point.rect.width : point.rect.height;
+        final inset = bookmark.inset.clamp(-size / 2, extent - 0.5);
+        offset = _position(leaf.page.offset) + _leading(point.rect) - inset;
+      }
+      if (bookmark == null && saved != null && !saved.atStart) {
+        final leaf = await _ensure(n);
+        if (leaf.session.loadedStudyUnits > 0) {
+          final point = (await leaf.session.chapterPoints(leaf.page.version, [
+            saved.unitIn(leaf.session.loadedStudyUnits),
+          ])).single;
+          offset = (_position(leaf.page.offset) + _leading(point.rect)).clamp(
+            0.0,
+            leaf.length,
+          );
         }
-      });
+      }
+      return await _place(n, offset, explicit: n);
+    } catch (_) {
+      _included = previous;
+      await _trim(_current?.slices.map((s) => s.section) ?? const []);
+      rethrow;
+    }
+  });
 
   /// 正数沿阅读方向前进，负数后退。一次输入最多推进一屏。
   Future<FlFlowViewport> scrollBy(double delta) => _serial(() async {

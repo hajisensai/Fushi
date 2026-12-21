@@ -572,7 +572,11 @@ extension _ReaderNavigation on _ReaderFushiPageState {
         charOffset: charOffset ?? -1,
         charOffsetEnd: charOffsetEnd,
       );
-      await _fushiLayoutController.goToChapter(resolvedChapter);
+      await _fushiLayoutController.goToChapter(
+        resolvedChapter,
+        charOffset: charOffset ?? -1,
+        progress: progress,
+      );
       _acceptRestoreComplete(reportedGeneration: _navigateGeneration);
       return true;
     }

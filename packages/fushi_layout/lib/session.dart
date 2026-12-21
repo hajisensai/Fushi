@@ -394,6 +394,8 @@ final class FlSession {
     FlChapterAnchor anchor,
   ) => _nativePage(version, {'kind': 'anchor', 'anchor': anchor.toJson()});
 
+  int get loadedStudyUnits => _chapter?.units ?? 0;
+
   Future<FlNativePage> pageForBookmark(
     FlVersion version, {
     required String chapter,
@@ -1630,4 +1632,19 @@ class FlSettings {
     if (harmonizeFonts) 'harmonize_fonts': true,
     if (punctuationStyle != null) 'punctuation_style': punctuationStyle,
   };
+}
+
+/// 宿主保存的章内位置。有效字符优先；章节重排或缩短时按比例回落。
+final class FlSavedPosition {
+  const FlSavedPosition(this.charOffset, this.progress);
+  final int charOffset;
+  final double progress;
+  int get normalized =>
+      progress.isFinite ? (progress.clamp(0, 1) * 10000).round() : 0;
+  bool get atStart => charOffset == 0 || (charOffset < 0 && normalized == 0);
+  int unitIn(int total) {
+    if (total <= 0) return 0;
+    if (charOffset >= 0 && charOffset < total) return charOffset;
+    return (normalized * total ~/ 10000).clamp(0, total - 1);
+  }
 }
