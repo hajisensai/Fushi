@@ -485,6 +485,7 @@ mixin _FushiDbPrefsMedia
 
   /// 回收文件前核对当前配置的真实持久化引用，不能用可能过期的进程内偏好快照。
   /// 与 profile_settings 比对时保留库内逻辑路径，不允许调用方指定任意偏好键。
+  @rawPrefAccess
   Future<List<PreferenceRow>> localAudioReferenceRows() => (select(
     preferences,
   )..where((row) => row.key.isInKeys(LocalAudioReferenceKeys.all))).get();
