@@ -263,7 +263,9 @@ class ContentDirectionRow extends StatelessWidget {
 String? rtlTypographyLanguage(int rune) {
   if (!_isRtlScriptRune(rune)) return null;
   if (rune >= 0x0590 && rune <= 0x05FF) return 'he';
-  if ((rune >= 0x0600 && rune <= 0x06FF) || (rune >= 0x0750 && rune <= 0x077F))
+  if ((rune >= 0x0600 && rune <= 0x06FF) ||
+      (rune >= 0x0750 && rune <= 0x077F)) {
     return 'ar';
+  }
   return null;
 }
