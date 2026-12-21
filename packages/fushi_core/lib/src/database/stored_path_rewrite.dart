@@ -20,6 +20,7 @@ import '../storage/stored_path.dart';
 import '../storage/stored_path_mapper.dart';
 import '../storage/stored_path_shape.dart';
 import 'database.dart';
+import 'database_sql_keys.dart' show sqlKeyRows, sqlKeyParameter;
 import 'database_host_context.dart';
 import 'stored_path_inventory.dart';
 import 'stored_path_roots.dart';
@@ -233,10 +234,10 @@ Future<({int rewritten, int undecodable})> rewritePathPrefRows(
   final List<QueryRow> rows = await db
       .customSelect(
         'SELECT ${target.rowKey} AS k, key, value FROM ${target.sqlName} '
-        'WHERE key IN (${List<String>.filled(keys.length, '?').join(', ')})'
+        'WHERE key IN ($sqlKeyRows)'
         '${valueContains == null ? '' : ' AND instr(value, ?) > 0'}',
         variables: <Variable<Object>>[
-          for (final String key in keys) Variable<String>(key),
+          sqlKeyParameter(keys),
           if (valueContains != null) Variable<String>(valueContains),
         ],
       )

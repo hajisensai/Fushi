@@ -32,6 +32,7 @@ import 'collection_organize.dart';
 import 'collection_book_identity.dart';
 import 'database_background_work.dart';
 import 'database_host_context.dart';
+import 'database_sql_keys.dart';
 import 'db_disk_space.dart';
 import 'drift_remote_cause.dart';
 import 'storage_write_gate.dart';

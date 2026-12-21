@@ -44,6 +44,7 @@ import '../storage/storage_root_id.dart';
 import '../storage/stored_path.dart';
 import '../storage/stored_path_shape.dart';
 import 'database.dart';
+import 'database_sql_keys.dart' show sqlKeyRows, sqlKeyParameter;
 import 'migrations/v183/managed_file_triggers.dart';
 import 'stored_path_inventory.dart';
 
@@ -1103,8 +1104,7 @@ final class ManagedFileLedger {
         rel.substring(0, i),
     ];
     final List<String> conditions = <String>[
-      if (ancestors.isNotEmpty)
-        '(is_dir = 1 AND rel_path IN (${_marks(ancestors.length)}))',
+      if (ancestors.isNotEmpty) '(is_dir = 1 AND rel_path IN ($sqlKeyRows))',
       if (self) 'rel_path = ?',
       if (descendants) 'substr(rel_path, 1, ?) = ?',
     ];
@@ -1116,7 +1116,7 @@ final class ManagedFileLedger {
       '(${conditions.join(' OR ')})',
       variables: <Variable<Object>>[
         Variable<String>(key.root.name),
-        for (final String ancestor in ancestors) Variable<String>(ancestor),
+        if (ancestors.isNotEmpty) sqlKeyParameter(ancestors),
         if (self) Variable<String>(rel),
         if (descendants) ...<Variable<Object>>[
           Variable<int>(rel.length + 1),

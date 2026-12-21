@@ -1215,7 +1215,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
       (update(mediaCollections)..where(
             (t) =>
                 t.id.equals(id) &
-                t.origin.isIn(<String>[
+                t.origin.isInKeys(<String>[
                   CollectionOrigin.ai.dbValue,
                   CollectionOrigin.rule.dbValue,
                 ]),
@@ -1607,7 +1607,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
   ) =>
       (select(mediaCollectionItems)
             ..where(
-              (t) => t.mediaType.isIn(<String>[
+              (t) => t.mediaType.isInKeys(<String>[
                 for (final MediaKind k in kinds) k.dbValue,
               ]),
             )
@@ -1671,7 +1671,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
               ])
               ..where(
                 mediaCollectionItems.mediaType.equals(MediaKind.video.dbValue) &
-                    mediaCollectionItems.entryKey.isIn(chunk),
+                    mediaCollectionItems.entryKey.isInKeys(chunk),
               ))
             .map((TypedResult r) => r.read(mediaCollectionItems.collectionId)!)
             .get(),
@@ -1687,7 +1687,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
       rows.addAll(
         await (select(
           mediaCollectionItems,
-        )..where((t) => t.collectionId.isIn(chunk))).get(),
+        )..where((t) => t.collectionId.isInKeys(chunk))).get(),
       );
     }
     return rows;
@@ -1720,11 +1720,9 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
     final List<QueryRow> rows = await customSelect(
       'SELECT media_type, entry_key, MIN(collection_id) AS cid '
       'FROM media_collection_items '
-      '${kinds == null ? '' : 'WHERE media_type IN (${List<String>.filled(types.length, '?').join(', ')}) '}'
+      '${kinds == null ? '' : 'WHERE media_type IN ($sqlKeyRows) '}'
       'GROUP BY media_type, entry_key',
-      variables: <Variable<Object>>[
-        for (final String t in types) Variable<String>(t),
-      ],
+      variables: <Variable<Object>>[if (kinds != null) sqlKeyParameter(types)],
       readsFrom: {mediaCollectionItems},
     ).get();
     return <String, int>{
@@ -1925,7 +1923,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
               ..where(
                 (t) =>
                     t.mediaType.equals(MediaKind.epub.dbValue) &
-                    t.entryKey.isIn(keys),
+                    t.entryKey.isInKeys(keys),
               )
               ..orderBy([
                 (t) => OrderingTerm(expression: t.collectionId),
@@ -1957,10 +1955,10 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
     };
     final List<MediaCollectionRow> coverMatches = await (select(
       mediaCollections,
-    )..where((t) => t.coverSource.isIn(oldCoverSources))).get();
+    )..where((t) => t.coverSource.isInKeys(oldCoverSources))).get();
     if (coverMatches.isNotEmpty) {
       await (update(mediaCollections)..where(
-            (t) => t.id.isIn(<int>[
+            (t) => t.id.isInKeys(<int>[
               for (final MediaCollectionRow c in coverMatches) c.id,
             ]),
           ))
@@ -2031,7 +2029,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
             (t) =>
                 t.collectionId.equals(collectionId) &
                 t.mediaType.equals(MediaKind.epub.dbValue) &
-                t.entryKey.isIn(oldKeys),
+                t.entryKey.isInKeys(oldKeys),
           ))
           .go();
     }
@@ -2177,7 +2175,8 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
         );
         final List<MediaCollectionItemRow> rows =
             await (select(mediaCollectionItems)..where(
-                  (t) => t.mediaType.equals(epubType) & t.entryKey.isIn(chunk),
+                  (t) =>
+                      t.mediaType.equals(epubType) & t.entryKey.isInKeys(chunk),
                 ))
                 .get();
         for (final MediaCollectionItemRow row in rows) {
@@ -2225,7 +2224,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
               in await (selectOnly(epubBooks)
                     ..addColumns([epubBooks.uid])
                     ..where(
-                      epubBooks.uid.isIn(chunk) &
+                      epubBooks.uid.isInKeys(chunk) &
                           epubBooks.uid.equals('').not(),
                     ))
                   .map((r) => r.read(epubBooks.uid)!)
@@ -2250,7 +2249,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
               in await (selectOnly(epubBooks)
                     ..addColumns([epubBooks.bookKey, epubBooks.uid])
                     ..where(
-                      epubBooks.bookKey.isIn(chunk) &
+                      epubBooks.bookKey.isInKeys(chunk) &
                           epubBooks.uid.equals('').not(),
                     ))
                   .get()) {
@@ -2523,7 +2522,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
                     t.collectionName.equals(name) &
                     t.collectionType.equals(collectionType) &
                     t.mediaType.equals(mediaType.dbValue) &
-                    t.entryKey.isIn(keys),
+                    t.entryKey.isInKeys(keys),
               )
               ..limit(1))
             .getSingleOrNull();
@@ -2551,7 +2550,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
               (t) =>
                   t.collectionId.equals(collectionId) &
                   t.mediaType.equals(mediaType.dbValue) &
-                  t.entryKey.isIn(<String>{remoteEntryKey, targetKey}),
+                  t.entryKey.isInKeys(<String>{remoteEntryKey, targetKey}),
             ))
             .get();
     MediaCollectionItemRow? placeholder;
@@ -2779,7 +2778,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
                         (t) =>
                             t.collectionId.equals(collectionId) &
                             t.mediaType.equals(mediaType) &
-                            t.entryKey.isIn(staleKeys),
+                            t.entryKey.isInKeys(staleKeys),
                       )
                       ..orderBy([
                         (t) => OrderingTerm(expression: t.sortIndex),
@@ -2848,7 +2847,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
               (t) =>
                   t.collectionId.equals(collectionId) &
                   t.mediaType.equals(mediaType) &
-                  t.entryKey.isIn(staleKeys),
+                  t.entryKey.isInKeys(staleKeys),
             ))
             .go();
       }
@@ -3026,7 +3025,8 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
                   epubBooks.uid,
                 ])
                 ..where(
-                  epubBooks.uid.isIn(part) | epubBooks.bookKey.isIn(part),
+                  epubBooks.uid.isInKeys(part) |
+                      epubBooks.bookKey.isInKeys(part),
                 ))
               .get();
       for (final TypedResult r in rows) {
@@ -3343,14 +3343,15 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
           await (select(mediaCollectionItems)..where(
                 (t) =>
                     t.mediaType.equals(mediaType.dbValue) &
-                    t.entryKey.isIn(chunk),
+                    t.entryKey.isInKeys(chunk),
               ))
               .get();
       if (affected.isEmpty) continue;
       ids.addAll(affected.map((MediaCollectionItemRow e) => e.collectionId));
       await (delete(mediaCollectionItems)..where(
             (t) =>
-                t.mediaType.equals(mediaType.dbValue) & t.entryKey.isIn(chunk),
+                t.mediaType.equals(mediaType.dbValue) &
+                t.entryKey.isInKeys(chunk),
           ))
           .go();
     }
@@ -3362,7 +3363,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
     )) {
       final List<MediaCollectionItemRow> remaining = await (select(
         mediaCollectionItems,
-      )..where((t) => t.collectionId.isIn(chunk))).get();
+      )..where((t) => t.collectionId.isInKeys(chunk))).get();
       stillPopulated.addAll(
         remaining.map((MediaCollectionItemRow e) => e.collectionId),
       );
@@ -3798,7 +3799,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
       );
       for (final ReaderPositionRow row in await (select(
         readerPositions,
-      )..where((t) => t.bookUid.isIn(chunk))).get()) {
+      )..where((t) => t.bookUid.isInKeys(chunk))).get()) {
         out[row.bookUid] = row;
       }
     }

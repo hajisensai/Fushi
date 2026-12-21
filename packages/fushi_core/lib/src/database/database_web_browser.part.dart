@@ -133,7 +133,7 @@ mixin _FushiDbWebBrowser on _$FushiDatabase {
     await transaction(() async {
       final List<WebBrowserHistoryRow> rows = await (select(
         webBrowserHistory,
-      )..where(($WebBrowserHistoryTable t) => t.id.isIn(idList))).get();
+      )..where(($WebBrowserHistoryTable t) => t.id.isInKeys(idList))).get();
       for (final WebBrowserHistoryRow row in rows) {
         await _writeWebBrowserTombstone(
           SyncTombstoneKind.webhistory.dbValue,
@@ -143,7 +143,7 @@ mixin _FushiDbWebBrowser on _$FushiDatabase {
       }
       await (delete(
         webBrowserHistory,
-      )..where(($WebBrowserHistoryTable t) => t.id.isIn(idList))).go();
+      )..where(($WebBrowserHistoryTable t) => t.id.isInKeys(idList))).go();
     });
   }
 
@@ -238,7 +238,7 @@ mixin _FushiDbWebBrowser on _$FushiDatabase {
     if (doomed.isEmpty) return;
     await (delete(
       webBrowserHistory,
-    )..where(($WebBrowserHistoryTable t) => t.id.isIn(doomed))).go();
+    )..where(($WebBrowserHistoryTable t) => t.id.isInKeys(doomed))).go();
   }
 
   // ── 书签 ──────────────────────────────────────────────────────────
@@ -435,7 +435,7 @@ mixin _FushiDbWebBrowser on _$FushiDatabase {
       };
       final List<WebBrowserBookmarkRow> rows = await (select(
         webBrowserBookmarks,
-      )..where(($WebBrowserBookmarksTable t) => t.id.isIn(doomed))).get();
+      )..where(($WebBrowserBookmarksTable t) => t.id.isInKeys(doomed))).get();
       for (final WebBrowserBookmarkRow r in rows) {
         await _writeWebBrowserTombstone(
           SyncTombstoneKind.webbookmark.dbValue,
@@ -445,7 +445,7 @@ mixin _FushiDbWebBrowser on _$FushiDatabase {
       }
       await (delete(
         webBrowserBookmarks,
-      )..where(($WebBrowserBookmarksTable t) => t.id.isIn(doomed))).go();
+      )..where(($WebBrowserBookmarksTable t) => t.id.isInKeys(doomed))).go();
     });
   }
 
@@ -540,9 +540,10 @@ mixin _FushiDbWebBrowser on _$FushiDatabase {
     await transaction(() async {
       await (delete(
         webBrowserBookmarks,
-      )..where(($WebBrowserBookmarksTable t) => t.id.isIn(doomed))).go();
-      await (update(webBrowserBookmarks)
-            ..where(($WebBrowserBookmarksTable t) => t.parentId.isIn(doomed)))
+      )..where(($WebBrowserBookmarksTable t) => t.id.isInKeys(doomed))).go();
+      await (update(webBrowserBookmarks)..where(
+            ($WebBrowserBookmarksTable t) => t.parentId.isInKeys(doomed),
+          ))
           .write(const WebBrowserBookmarksCompanion(parentId: Value(null)));
     });
   }
@@ -605,7 +606,7 @@ mixin _FushiDbWebBrowser on _$FushiDatabase {
       ];
       await (delete(
         webBrowserClosedTabs,
-      )..where(($WebBrowserClosedTabsTable t) => t.id.isIn(overflow))).go();
+      )..where(($WebBrowserClosedTabsTable t) => t.id.isInKeys(overflow))).go();
     });
   }
 
