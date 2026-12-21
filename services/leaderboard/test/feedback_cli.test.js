@@ -12,7 +12,12 @@ import {
   statusRowSql, statusSql, summarizeBatchSql, summarizeSql, wranglerBin,
 } from '../scripts/feedback.mjs';
 
-import { scanQueue } from '../scripts/feedback_queue.mjs';
+import { scanQueue, systemGit } from '../scripts/feedback_queue.mjs';
+
+it('巡检从固定安装路径执行 Git，不依赖当前目录或 PATH 排序', () => {
+  expect(systemGit('win32')).toBe('C:/Program Files/Git/cmd/git.exe');
+  for (const platform of ['linux', 'darwin']) expect(systemGit(platform)).toBe('/usr/bin/git');
+});
 
 const NOW = Date.UTC(2026, 9, 10, 4);
 
