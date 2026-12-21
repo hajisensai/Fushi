@@ -70,7 +70,8 @@ jobs:
           durable: ${{ inputs.mode == 'release' }}
 
       - name: Verify iOS toolchain before building native code
-        if: ${{ success() }}
+        id: ios_sdk
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         env:
           FUSHI_CI_EFFECT: none
         run: |
@@ -260,7 +261,7 @@ jobs:
       # 失败原因。全量 verbose 日志落盘，失败时只摘出错误行与结尾，原因直接出现在这一步。
       - name: Build iOS (debug, no codesign)
         id: ios_debug_build
-        if: ${{ !cancelled() && steps.ios_spm.outcome == 'success' && steps.ios_native_store.outcome == 'success' && (steps.ios_native_store.outputs.hit == 'true' || steps.ios_umbrella_build.outcome == 'success') && inputs.mode == 'pr' }}
+        if: ${{ !cancelled() && steps.ios_sdk.outcome == 'success' && steps.ios_spm.outcome == 'success' && steps.ios_native_store.outcome == 'success' && (steps.ios_native_store.outputs.hit == 'true' || steps.ios_umbrella_build.outcome == 'success') && inputs.mode == 'pr' }}
         env:
           FUSHI_CI_EFFECT: none
         working-directory: fushi
@@ -306,7 +307,7 @@ jobs:
       # runtimeType.toString() 判断的代码，混淆后会坏。Dart 栈还原用 `flutter symbolize`
       # + 下面按序号上传的 symbols（docs/agent/build.md「iOS 包体积与崩溃符号」）。
       - name: Build iOS release app (no codesign)
-        if: ${{ success() && github.event.inputs.testflight_only != 'true' && inputs.mode == 'release' }}
+        if: ${{ success() && steps.ios_sdk.outcome == 'success' && github.event.inputs.testflight_only != 'true' && inputs.mode == 'release' }}
         id: ios_build
         env:
           FUSHI_CI_EFFECT: none
@@ -741,7 +742,7 @@ jobs:
       # BUG-4655：同未签名构建，拆 Dart 调试信息、不混淆；符号目录与上面分开（两次构建的
       # App.framework 不保证同一个 build id），按序号单独上传。
       - name: Build signed iOS App Store IPA
-        if: ${{ !cancelled() && steps.ios_cert.outcome == 'success' && steps.ios_profile.outcome == 'success' && steps.ios_native_store.outcome == 'success' && (steps.ios_umbrella_build.outcome == 'success' || steps.ios_native_store.outputs.hit == 'true') && steps.signing.outputs.signed == 'true' && inputs.mode == 'release' }}
+        if: ${{ !cancelled() && steps.ios_sdk.outcome == 'success' && steps.ios_cert.outcome == 'success' && steps.ios_profile.outcome == 'success' && steps.ios_native_store.outcome == 'success' && (steps.ios_umbrella_build.outcome == 'success' || steps.ios_native_store.outputs.hit == 'true') && steps.signing.outputs.signed == 'true' && inputs.mode == 'release' }}
         id: ios_signed_build
         env:
           FUSHI_CI_EFFECT: none
