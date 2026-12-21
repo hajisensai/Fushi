@@ -4,14 +4,16 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/media_pref_keys.dart';
 
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/product_source_roots.dart';
 import '../helpers/source_corpus.dart';
-import '../helpers/source_mask.dart';
 
 /// 路径类偏好键（`PrefKey.pathShape`，第 3 批 D2）在库里存逻辑路径文本（`fushi-root://…`），
 /// 只有连接的 [PrefsCore] 在读出时换回本机路径。`FushiDatabase` 的低层偏好读口
@@ -45,11 +47,6 @@ bool _isStoredFormCarrier(String path) =>
     path.contains('/migration') ||
     path.endsWith('/settings_sync.dart');
 
-final RegExp _markerThenMember = RegExp(
-  r'@rawPref(?:Prefix|Opaque)?Access\s+(?:static\s+)?'
-  r'[\w<>?,\s]*?\b(?:get\s+)?([A-Za-z_]\w*)\s*(?:<[^>]*>)?\s*(?:\(|=>)',
-);
-
 /// `FushiDatabase` 上带标记的低层读口名（从声明处派生）。
 Set<String> _rawDatabaseReaders() {
   final Set<String> names = <String>{};
@@ -57,8 +54,19 @@ Set<String> _rawDatabaseReaders() {
     '../packages/fushi_core/lib/src/database',
   )) {
     if (!_isDatabaseDeclaration(f.path)) continue;
-    for (final RegExpMatch m in _markerThenMember.allMatches(f.masked)) {
-      names.add(m.group(1)!);
+    const Set<String> markers = <String>{
+      'rawPrefAccess',
+      'rawPrefPrefixAccess',
+      'rawPrefOpaqueAccess',
+    };
+    for (final MethodDeclaration method in nodesOf<MethodDeclaration>(
+      DartSource(f.text).unit,
+    )) {
+      if (method.metadata.any(
+        (Annotation annotation) => markers.contains(annotation.name.name),
+      )) {
+        names.add(method.name.lexeme);
+      }
     }
   }
   return names;
@@ -87,22 +95,40 @@ Set<String> _pathKeyIdentifiers(
     'fontPersistenceKeys',
     'fontPathPersistenceKeys',
   };
-  final RegExp constString = RegExp(
-    r'''const\s+(?:String\s+)?([A-Za-z_]\w*)\s*=\s*['"]([^'"$]+)['"]''',
-  );
+  // 先收集所有常量和构造引用，再解析引用，文件顺序不影响判定。
+  final Map<String, Set<String>> byKey = <String, Set<String>>{};
   for (final SourceFile f in sources) {
-    if (!keyNames.any(f.text.contains)) continue;
-    for (final RegExpMatch m in constString.allMatches(f.masked)) {
-      if (keyNames.contains(m.group(2))) ids.add(m.group(1)!);
+    if (!f.text.contains('PrefKey') && !keyNames.any(f.text.contains)) continue;
+    for (final VariableDeclaration v in nodesOf<VariableDeclaration>(
+      DartSource(f.text).unit,
+    )) {
+      final Expression? value = v.initializer;
+      if (value is StringLiteral &&
+          v.isConst &&
+          keyNames.contains(value.stringValue)) {
+        ids.add(v.name.lexeme);
+      }
+      final ArgumentList? arguments = switch (value) {
+        InstanceCreationExpression()
+            when value.constructorName.type.name.lexeme == 'PrefKey' =>
+          value.argumentList,
+        MethodInvocation()
+            when (isBareCall(value) && value.methodName.name == 'PrefKey') ||
+                receiverOf(value)?.toSource() == 'PrefKey' =>
+          value.argumentList,
+        _ => null,
+      };
+      if (arguments == null || arguments.arguments.isEmpty) continue;
+      final String ref =
+          arguments.arguments.first.argumentExpression.endToken.lexeme;
+      (byKey[ref] ??= <String>{}).add(v.name.lexeme);
     }
   }
-  final RegExp prefKeyDecl = RegExp(
-    r'([A-Za-z_]\w*)\s*=\s*PrefKey(?:<[^>]*>)?(?:\.\w+)?\(\s*([\w.]+)',
-  );
-  for (final SourceFile f in sources) {
-    if (!ids.any(f.text.contains)) continue;
-    for (final RegExpMatch m in prefKeyDecl.allMatches(f.masked)) {
-      if (ids.contains(m.group(2)!.split('.').last)) ids.add(m.group(1)!);
+  final List<String> pending = ids.toList();
+  while (pending.isNotEmpty) {
+    for (final String alias
+        in byKey[pending.removeLast()] ?? const <String>{}) {
+      if (ids.add(alias)) pending.add(alias);
     }
   }
   return ids;
@@ -115,35 +141,23 @@ List<int> rawPathReadLines(
   required Set<String> keyNames,
   required Set<String> identifiers,
 }) {
-  final String masked = maskComments(source);
-  final String code = maskCommentsAndStrings(source);
-  final RegExp call = RegExp(
-    r'\b\w*(?:db|Db|database|Database)\s*\.\s*(' +
-        readers.map(RegExp.escape).join('|') +
-        r')\s*\(',
-  );
+  final CompilationUnit unit = DartSource(source).unit;
   final List<int> lines = <int>[];
-  for (final RegExpMatch m in call.allMatches(code)) {
-    final int open = m.end - 1;
-    int depth = 0;
-    int close = code.length;
-    for (int i = open; i < code.length; i++) {
-      if (code[i] == '(') depth++;
-      if (code[i] == ')' && --depth == 0) {
-        close = i;
-        break;
-      }
+  for (final MethodInvocation call in nodesOf<MethodInvocation>(unit)) {
+    if (!readers.contains(call.methodName.name)) continue;
+    final String? receiver = receiverOf(call)?.endToken.lexeme.toLowerCase();
+    if (receiver == null ||
+        !(receiver.endsWith('database') || receiver.endsWith('db'))) {
+      continue;
     }
-    final String args = masked.substring(open, close);
-    final bool namesKey =
-        keyNames.any(
-          (String k) => args.contains("'$k'") || args.contains('"$k"'),
-        ) ||
-        identifiers.any(
-          (String id) => RegExp('\\b${RegExp.escape(id)}\\b').hasMatch(args),
-        );
-    if (namesKey) {
-      lines.add('\n'.allMatches(source.substring(0, m.start)).length + 1);
+    final ArgumentList args = call.argumentList;
+    if (nodesOf<StringLiteral>(
+          args,
+        ).any((StringLiteral s) => keyNames.contains(s.stringValue)) ||
+        nodesOf<SimpleIdentifier>(
+          args,
+        ).any((SimpleIdentifier id) => identifiers.contains(id.name))) {
+      lines.add(unit.lineInfo.getLocation(call.offset).lineNumber);
     }
   }
   return lines;
@@ -178,6 +192,9 @@ Future<void> read(FushiDatabase database) async {
   );
   final String? other = await appModel.database.getPref('local_audio_dbs');
   final String? fine = await database.getPref('active_profile_id');
+  database..getPref('font_catalog');
+  database?.getPref('local_audio_dbs');
+  // database.getPref('font_catalog');
 }
 ''';
     expect(
@@ -187,7 +204,7 @@ Future<void> read(FushiDatabase database) async {
         keyNames: keyNames,
         identifiers: identifiers,
       ),
-      <int>[2, 5],
+      <int>[2, 5, 7, 8],
     );
   });
 
