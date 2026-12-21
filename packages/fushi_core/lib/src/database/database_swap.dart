@@ -34,7 +34,10 @@ import 'package:path/path.dart' as p;
 
 import '../utils/process_directory_lock.dart' show advisoryFileLocks;
 import '../utils/process_start_stamp.dart' show processStartStamp;
-import 'database.dart' show fushiDatabaseFileName;
+import 'database.dart'
+    show databaseRestorePendingMarkerFileName, fushiDatabaseFileName;
+import 'restore_points.dart' show RestorePointStore;
+import 'upgrade_lock.dart' show kDatabaseRollbackStepId;
 import 'migrations/v183/segment.dart' show V183UpgradeBusyException;
 
 /// 开库 / 换库锁文件名：`fushi.db.open.lock`（与主库同目录）。磁盘名，**冻结**：新旧版本
@@ -110,7 +113,23 @@ final class DatabaseOpenLock {
     final String lockPath = databaseOpenLockPath(dbDirectory);
     final int handle = advisoryFileLocks.open(lockPath);
     if (advisoryFileLocks.tryLock(handle, exclusive: false)) {
-      return DatabaseOpenLock._(handle);
+      // BUG-6060：在共享锁内看日志。先看再拿锁会漏掉两步之间开始换库又崩溃的进程。
+      // 只有上面已持换库租约的恢复方可以在标记仍在时开活库回灌。合并导入是单个
+      // 事务，其标记只用于清理暂存文件，不代表活库未提交。
+      try {
+        if (RestorePointStore(dbDirectory).hasPendingRollback) {
+          throw const V183UpgradeBusyException(kDatabaseRollbackStepId);
+        }
+        if (File(
+          p.join(dbDirectory, databaseRestorePendingMarkerFileName),
+        ).existsSync()) {
+          throw const V183UpgradeBusyException(kDatabaseSwapStepId);
+        }
+        return DatabaseOpenLock._(handle);
+      } on Object {
+        advisoryFileLocks.unlockAndClose(handle);
+        rethrow;
+      }
     }
     advisoryFileLocks.close(handle);
     if (_heldByThisProcess(lockPath)) return DatabaseOpenLock._(null);

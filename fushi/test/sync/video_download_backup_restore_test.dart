@@ -304,21 +304,33 @@ void main() {
     expect(File(sidecarPath).existsSync(), isTrue);
     expect(File(bakPath).existsSync(), isTrue);
 
-    final FushiDatabase overwritten = FushiDatabase(currentDirectory.path);
-    for (final String table in <String>[
-      'video_download_jobs',
-      'video_download_job_files',
-      'video_download_job_subtitles',
-      'video_download_subscriptions',
-      'video_download_subscription_items',
-    ]) {
-      expect(
-        await count(overwritten, table),
-        0,
-        reason: '$table was cleared by the overwrite',
-      );
-    }
-    await overwritten.close();
+    // 回灌失败时业务连接不能越过标记。以换库方身份检查数据现场。
+    final FushiDatabase blocked = FushiDatabase(currentDirectory.path);
+    await expectLater(
+      blocked.customSelect('SELECT 1').get(),
+      throwsA(isA<V183UpgradeBusyException>()),
+    );
+    await expectLater(
+      blocked.close(),
+      throwsA(isA<V183UpgradeBusyException>()),
+    );
+    await runDatabaseSwap<void>(currentDirectory.path, (_) async {
+      final FushiDatabase overwritten = FushiDatabase(currentDirectory.path);
+      for (final String table in <String>[
+        'video_download_jobs',
+        'video_download_job_files',
+        'video_download_job_subtitles',
+        'video_download_subscriptions',
+        'video_download_subscription_items',
+      ]) {
+        expect(
+          await count(overwritten, table),
+          0,
+          reason: '$table was cleared by the overwrite',
+        );
+      }
+      await overwritten.close();
+    });
 
     await File(bakPath).delete();
     await File(repairBakPath).copy(bakPath);
