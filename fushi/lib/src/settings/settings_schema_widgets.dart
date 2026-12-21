@@ -74,10 +74,23 @@ class SettingsSchemaSection extends StatelessWidget {
     if (section.items.isEmpty) return const SizedBox.shrink();
     final String? footerText = section.resolveFooter(settingsContext);
     final bool hasFooter = footerText != null && footerText.isNotEmpty;
-    // macOS 27 grouped form：组尾说明贴在卡下 6、再隔组间距到下一组（由分组
-    // 排间距）；其余形态仍排在整个分组之后。
-    final bool attachFooter = hasFooter && FushiAppleMetrics.of(context).form;
+    // 带标题的说明紧跟本组标题。动态状态或无标题组仍使用尾注。
+    final bool description =
+        hasFooter &&
+        section.footer != null &&
+        (section.title?.isNotEmpty ?? false);
+    final bool attachFooter =
+        hasFooter && !description && FushiAppleMetrics.of(context).form;
     final List<Widget> rows = <Widget>[
+      if (description)
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: SettingsSectionFooter(
+            footerText,
+            style: footerStyle,
+            attached: true,
+          ),
+        ),
       for (final SettingsItem item in section.items)
         if (item case SettingsCustomItem(
           :final SettingsItemRowsBuilder rowsBuilder,
@@ -126,7 +139,7 @@ class SettingsSchemaSection extends StatelessWidget {
               : null,
           children: rows,
         ),
-        if (hasFooter && !attachFooter)
+        if (hasFooter && !description && !attachFooter)
           SettingsSectionFooter(footerText, style: footerStyle),
       ],
     );
