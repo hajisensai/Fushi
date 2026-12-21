@@ -108,6 +108,125 @@ class _InterconnectInlineNotice extends StatelessWidget {
   }
 }
 
+/// 主机监听端口被其他程序占用时的常驻冲突卡片：与露出的端口输入框配合，打破
+/// 「端口被占 → 开关弹回关闭 → 端口框隐藏 → 改不了端口」的死循环。
+class _InterconnectPortConflictBanner extends StatelessWidget {
+  const _InterconnectPortConflictBanner({
+    required this.port,
+    required this.busy,
+    required this.onPickFreePort,
+  });
+
+  final int port;
+  final bool busy;
+  final VoidCallback onPickFreePort;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final Color fg =
+        fushiCardToneColors(context, FushiCardTone.error)?.onContainer ??
+        cs.onErrorContainer;
+    return FushiCard(
+      tone: FushiCardTone.error,
+      pressScale: false,
+      borderRadius: FushiM3eShape.smallRadius,
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: FushiIcon(FushiIcons.warning, size: 18, color: fg),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  t.sync_server_port_in_use(port: port),
+                  style: context.fushiType.bodyMedium.copyWith(color: fg),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: FushiFilledButton.tonal(
+              onPressed: busy ? null : onPickFreePort,
+              child: busy
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: FushiCircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Text(t.sync_server_port_pick_free_action),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Windows 防火墙显式入站 Block 规则告警卡片（反馈 AykJlGhUea）。
+class _WindowsFirewallBlockedBanner extends StatelessWidget {
+  const _WindowsFirewallBlockedBanner(this.result);
+  final WindowsFirewallCheckResult result;
+
+  @override
+  Widget build(BuildContext context) {
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final Color fg =
+        fushiCardToneColors(context, FushiCardTone.error)?.onContainer ??
+        cs.onErrorContainer;
+    return FushiCard(
+      tone: FushiCardTone.error,
+      pressScale: false,
+      borderRadius: FushiM3eShape.smallRadius,
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: FushiIcon(FushiIcons.warning, size: 18, color: fg),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      t.sync_server_firewall_check_title,
+                      style: context.fushiType.titleSmall.copyWith(color: fg),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      t.sync_server_firewall_check_desc,
+                      style: context.fushiType.bodySmall.copyWith(color: fg),
+                    ),
+                    for (final WindowsFirewallRuleEntry rule in result.rules)
+                      Text(
+                        rule.description,
+                        style: context.fushiType.bodySmall.copyWith(color: fg),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// 令牌 / 证书指纹 / 地址这类要逐字核对的长串：等宽数字卡（M3E tonal 色块 +
 /// 可选中文本）。[large] 用 titleMedium Emphasized 字阶，给 host 令牌这种用户
 /// 要照着输的值。
@@ -1614,6 +1733,16 @@ class _ServerModeWidgetState extends State<_ServerModeWidget>
   /// 配对时证明过设备钥匙的已配对 peer：只有它们能被标成「我的设备」。
   Set<String> _keyVerifiedPeerIds = const <String>{};
 
+  /// Windows 防火墙入站检测结论（反馈 AykJlGhUea）：仅 Windows 且主机运行时检测，
+  /// 每条规则只作排查线索，不能据此推断当前端口一定被拦截。
+  WindowsFirewallCheckResult _firewallCheck =
+      const WindowsFirewallCheckResult.unsupported();
+
+  /// 最近一次撞端口冲突号：不为空时即使开关已拨回关闭，仍保留端口输入框与冲突卡片，
+  /// 避免「打不开开关 → 看不到端口框 → 换不了端口」的死循环。
+  int? _portConflict;
+  bool _pickingFreePort = false;
+
   // The FushiSyncServer + LAN broadcast are owned app-wide by
   // appModel.syncServerController now, NOT by this page (BUG-085). This widget
   // is a thin view that drives start/stop and reflects its running state.
@@ -1700,6 +1829,7 @@ class _ServerModeWidgetState extends State<_ServerModeWidget>
         _ownerPeerIds = owners;
         _keyVerifiedPeerIds = keyVerified;
         _loaded = true;
+        _portConflict = _serverController.lastPortConflict;
       });
       _syncSettings(widget.settingsContext).setServerEnabled(enabled);
       // The app-level controller already starts the host on launch; this is an
@@ -1759,10 +1889,17 @@ class _ServerModeWidgetState extends State<_ServerModeWidget>
     if (!mounted) return;
     switch (outcome) {
       case FushiServerStarted():
-        setState(() => _enabled = true);
+        setState(() {
+          _enabled = true;
+          _portConflict = null;
+        });
         _syncSettings(widget.settingsContext).setServerEnabled(true);
+        unawaited(_checkWindowsFirewall());
       case FushiServerPortInUse(:final int port):
-        setState(() => _enabled = false);
+        setState(() {
+          _enabled = false;
+          _portConflict = port;
+        });
         _syncSettings(widget.settingsContext).setServerEnabled(false);
         _showSnackBar(context, t.sync_server_port_in_use(port: port));
       case FushiServerStartError(:final String message):
@@ -1834,6 +1971,50 @@ class _ServerModeWidgetState extends State<_ServerModeWidget>
     await _reloadPairedPeers();
   }
 
+  /// 一键探测相邻空闲端口，持久化后立即启动主机。
+  Future<void> _pickFreePortAndStart() async {
+    if (_pickingFreePort) return;
+    setState(() => _pickingFreePort = true);
+    try {
+      final int? freePort = await findAvailableInterconnectPort(
+        preferredStart: _port + 1,
+      );
+      if (!mounted) return;
+      if (freePort == null) {
+        _showSnackBar(
+          context,
+          t.sync_server_port_in_use(port: _portConflict ?? _port),
+        );
+        return;
+      }
+      setState(() {
+        _port = freePort;
+        _portController.text = '$freePort';
+      });
+      await setInterconnectHostPort(
+        SyncRepository(widget.settingsContext.appModel.database),
+        '$freePort',
+      );
+      if (!mounted) return;
+      _syncSettings(widget.settingsContext).serverPort = freePort;
+      setState(() => _enabled = true);
+      _applyStartOutcome(await _serverController.start());
+    } finally {
+      if (mounted) setState(() => _pickingFreePort = false);
+    }
+  }
+
+  /// 只读检查本机 Windows 防火墙是否存在阻断当前 `fushi.exe` 的显式入站 Block 规则。
+  Future<void> _checkWindowsFirewall() async {
+    if (!WindowsInterconnectFirewall.instance.isSupported) return;
+    final WindowsFirewallCheckResult result = await WindowsInterconnectFirewall
+        .instance
+        .checkInboundBlocked();
+    if (mounted) {
+      setState(() => _firewallCheck = result);
+    }
+  }
+
   /// TODO-961 M1b: 移除一台已配对设备——删其 per-peer token 行，该设备下次请求即被
   /// 401 拒绝（吊销即时生效，controller 内部会清 server token 缓存）。
   Future<void> _revokePeer(FushiPairedPeerRow peer) async {
@@ -1877,13 +2058,16 @@ class _ServerModeWidgetState extends State<_ServerModeWidget>
                 // 兜底）共用同一个 outcome 消费点，不再各写各的 switch。
                 _applyStartOutcome(await _serverController.start());
               } else {
-                setState(() => _enabled = false);
+                setState(() {
+                  _enabled = false;
+                  _portConflict = null;
+                });
                 _syncSettings(widget.settingsContext).setServerEnabled(false);
                 await _serverController.stop(persistDisabled: true);
               }
             },
           ),
-          if (_enabled) ...<Widget>[
+          if (_enabled || _portConflict != null) ...<Widget>[
             const SizedBox(height: 8),
             FushiTextField(
               controller: _portController,
@@ -1892,6 +2076,17 @@ class _ServerModeWidgetState extends State<_ServerModeWidget>
               onChanged: _setPort,
               onSubmitted: _reconcilePortField,
             ),
+          ],
+          if (!running && _portConflict != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: _InterconnectPortConflictBanner(
+                port: _portConflict!,
+                busy: _pickingFreePort,
+                onPickFreePort: _pickFreePortAndStart,
+              ),
+            ),
+          if (_enabled) ...<Widget>[
             if (running)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
@@ -1901,6 +2096,11 @@ class _ServerModeWidgetState extends State<_ServerModeWidget>
                       '${t.sync_server_running}: ${_serverController.boundPort}',
                   tone: FushiCardTone.tertiary,
                 ),
+              ),
+            if (running && _firewallCheck.isBlocked)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: _WindowsFirewallBlockedBanner(_firewallCheck),
               ),
             const SizedBox(height: 8),
             // TODO-961: 互联加密开关——接 setServerTlsEnabled（自签证书 + TOFU
@@ -2769,8 +2969,11 @@ String interconnectPairFailureMessage(String reason) {
       // 后者再试多少次都白搭。
       return t.sync_pair_expired;
     case 'unreachable':
-      // 链接配对：链接里没有一条地址可达，或可达的不是链接里那台 host。
+      // 链接配对：链接里没有一条地址可达（超时 / 连接被拒）。
       return t.sync_pair_link_unreachable;
+    case 'host_mismatch':
+      // 链接配对：有地址能连通，但响应的不是链接里那台 host。
+      return t.sync_pair_link_host_mismatch;
     case 'fingerprint_changed':
       return t.sync_pair_fingerprint_changed;
     case 'address_owner_conflict':

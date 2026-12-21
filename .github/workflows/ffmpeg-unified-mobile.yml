@@ -172,25 +172,16 @@ jobs:
 
   ios:
     if: ${{ (github.event_name != 'workflow_dispatch' || inputs.build_ios) && !contains(github.event.head_commit.message, '[skip-apple]') }}
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 330
     env:
       HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
 
-      - name: Select Xcode 26
+      - name: Verify iOS toolchain
         if: ${{ success() }}
-        # FFmpegKitNext's xcode26 profile requires Xcode 26 or newer.
-        run: |
-          set -euo pipefail
-          XCODE_APP="$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -1)"
-          if [ -z "$XCODE_APP" ]; then
-            echo "::error::no Xcode 26 on this runner image"; ls -d /Applications/Xcode*.app; exit 1
-          fi
-          sudo xcode-select -s "$XCODE_APP/Contents/Developer"
-          xcodebuild -version
-          xcrun --sdk iphoneos --show-sdk-version
+        run: python3 ci/ios_sdk.py
 
       - name: Install host tools
         if: ${{ success() }}

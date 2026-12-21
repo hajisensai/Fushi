@@ -37,7 +37,8 @@ final class InterconnectLinkPaired extends InterconnectLinkPairingResult {
 }
 
 /// [reason] 与 [FushiPairV2Failure.reason] 同一套词汇，另加：
-/// - `unreachable`：链接里没有一条地址可达（或可达的不是链接里那台 host）。
+/// - `unreachable`：链接里没有一条地址可达（超时 / 连接被拒，多半不在同一局域网或被主机防火墙拦截）。
+/// - `host_mismatch`：链接里有地址能连通，但响应的不是链接里那台 host。
 /// - `fingerprint_changed`：本机已为这条地址钉扎的证书与链接里的指纹不符。
 /// - `address_owner_conflict`：选中的地址已归另一台已配对 host，而用户没有确认
 ///   「作为新设备配对」（或调用方无法确认，如终端）。
@@ -177,13 +178,25 @@ Future<InterconnectLinkPairingResult> pairWithInterconnectLink({
   FushiPairV2Client Function(String baseUrl, String fingerprint)? clientFactory,
   Future<bool> Function(FushiClientUrl owner)? confirmAddressReassign,
 }) async {
+  bool sawHostIdMismatch = false;
+  final InterconnectAddressProbe effectiveProbe =
+      identical(probe, defaultInterconnectAddressProbe)
+      ? (FushiClientUrl candidate, String? expectedHostId) =>
+            defaultInterconnectAddressProbe(
+              candidate,
+              expectedHostId,
+              onHostIdMismatch: () => sawHostIdMismatch = true,
+            )
+      : probe;
   final FushiClientUrl? chosen = await raceInterconnectHostAddresses(
     interconnectLinkCandidates(link),
     hostId: link.hostId,
-    probe: probe,
+    probe: effectiveProbe,
   );
   if (chosen == null) {
-    return const InterconnectLinkPairingFailed('unreachable');
+    return InterconnectLinkPairingFailed(
+      sawHostIdMismatch ? 'host_mismatch' : 'unreachable',
+    );
   }
   final String? fingerprint = chosen.fingerprintSha256;
   final String? stored = await repo.getFushiClientFingerprint(chosen.url);

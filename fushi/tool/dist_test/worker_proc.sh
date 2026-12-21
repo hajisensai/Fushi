@@ -929,8 +929,104 @@ wp_sweep_dead() {
     fi
     [ -z "${3:-}" ] ||
       wp_report "$WP_SWEPT $e (by pid $$; ${stamp:-no stamp}; its process is gone)"
+    [ "$2" != tmp- ] || [ -L "$e" ] || [ ! -d "$e" ] || wp_end_users_of "$e"
     rm -rf "$e"
   done
+}
+
+# Each wp_spawn starts a fresh process group. Its leader may already be
+# gone when the worker dies, so register both the group and a nonce that
+# only this launch passes to descendants. Neither a reused group number
+# nor a command line naming the directory establishes ownership (BUG-6234).
+wp_spawn_batch() {
+  local nonce
+  if wp_windows; then
+    wp_spawn "$@" # The Windows job owns its descendants.
+    return
+  fi
+  nonce=$(od -An -N16 -tx1 /dev/urandom | tr -d '[:space:]')
+  if [[ ! "$nonce" =~ ^[a-f0-9]{32}$ ]]; then
+    wp_report "dist worker: cannot register orphan ownership for $TMPDIR"
+    wp_spawn "$@"
+    return
+  fi
+  FUSHI_BATCH_OWNER="$nonce" wp_spawn "$@"
+  printf '%s %s\n' "$wp_child" "$nonce" >> "$TMPDIR/.fushi-groups" ||
+    wp_report "dist worker: could not register group $wp_child"
+}
+
+wp_end_users_of() {
+  local python registry="$1/.fushi-groups"
+  wp_windows && return 0
+  if [ ! -f "$registry" ] || [ -L "$registry" ] || ! python=$(wp_python); then
+    wp_report "dist worker: ownership unknown for $1; leaving processes alone"
+    return 0
+  fi
+  # Read only the kernel environment of members of registered groups.
+  # ps -E concatenates argv and environment (an argument could match).
+  "$python" - "$registry" <<'PY' || wp_report "dist worker: could not verify orphan ownership in $1"
+import ctypes
+import os
+import re
+import signal
+import subprocess
+import sys
+
+def environment(pid):
+    if sys.platform != 'darwin':
+        with open('/proc/%d/environ' % pid, 'rb') as f:
+            return f.read().split(b'\0')
+    # Darwin KERN_PROCARGS2: argc, executable path, padding, argv, envp.
+    mib = (ctypes.c_int * 3)(1, 49, pid)
+    buf = ctypes.create_string_buffer(os.sysconf('SC_ARG_MAX'))
+    size = ctypes.c_size_t(len(buf))
+    if ctypes.CDLL(None).sysctl(mib, 3, buf, ctypes.byref(size), None, 0):
+        raise OSError('cannot read process arguments')
+    argc = ctypes.c_int.from_buffer(buf).value
+    data = buf.raw[4:size.value]
+    args = data[data.index(b'\0') + 1:].lstrip(b'\0').split(b'\0')
+    return args[argc:args.index(b'', argc)]
+
+def reap(pid, group, nonce):
+    # No recursive kill, no delayed second signal to a possibly reused PID.
+    # On Linux hold the exact process through the check and signal.
+    fd = None
+    try:
+        if hasattr(os, 'pidfd_open') and hasattr(signal, 'pidfd_send_signal'):
+            fd = os.pidfd_open(pid)
+        if os.getpgid(pid) != group:
+            raise ValueError('group changed')
+        env = environment(pid)
+        if (b'TMPDIR=' + os.fsencode(os.path.dirname(sys.argv[1])) not in env or
+                b'FUSHI_BATCH_OWNER=' + nonce not in env or
+                os.getpgid(pid) != group):
+            raise ValueError('ownership mismatch')
+        if fd is not None:
+            signal.pidfd_send_signal(fd, signal.SIGKILL)
+        else:
+            os.kill(pid, signal.SIGKILL)
+        print('dist worker: ended orphan pid %d of group %d' % (pid, group), file=sys.stderr)
+    except (ProcessLookupError, FileNotFoundError):
+        pass
+    except (OSError, ValueError):
+        print('dist worker: leaving unverified pid %d alone' % pid, file=sys.stderr)
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+groups = {}
+with open(sys.argv[1], 'rb') as f:
+    for line in f:
+        if re.fullmatch(rb'[1-9][0-9]{0,9} [a-f0-9]{32}\n', line):
+            group, nonce = line.split()
+            groups[int(group)] = nonce
+        else:
+            print('dist worker: ignoring invalid ownership record', file=sys.stderr)
+for row in subprocess.check_output(['ps', '-A', '-o', 'pid=', '-o', 'pgid=']).splitlines():
+    pid, group = map(int, row.split())
+    if group in groups and pid > 1:
+        reap(pid, group, groups[group])
+PY
 }
 
 # The end of wp_work_begin, whichever way the work ended; $2: the work's

@@ -1157,6 +1157,75 @@ kill "$live"
       expect(err, contains('its process is gone'));
     });
 
+    // BUG-6234: run registration and sweep against a fake kernel.
+    test('only registered members of the dead batch are signalled, never '
+        'observers or reused process groups', () async {
+      File('$checkout/users.sh').writeAsStringSync(r'''
+set -e
+. "$1/worker_proc.sh"
+d=$2/users
+mkdir -p "$d"
+export TMPDIR="$d/tmp-99999991"
+mkdir "$TMPDIR" "$d/tmp-99999992"
+wp_windows() { return 1; }
+wp_spawn() {
+  wp_child=800
+  env | grep '^FUSHI_BATCH_OWNER=' > "$TMPDIR/child"
+}
+wp_spawn_batch env true
+py=$(wp_python)
+run_fake() {
+  $py -c '
+import io, os, signal, subprocess, sys
+src = sys.stdin.read()
+sys.argv = sys.argv[1:]
+root = os.path.dirname(sys.argv[1])
+owner = open(root+"/child","rb").read().strip()
+assert len(owner.split(b"=")[1]) == 32
+table = {801:800, 802:800, 803:800, 804:804, 805:800}
+commands = {802:"tail "+root+"/log", 803:"cat "+root+"/log"}
+subprocess.check_output = lambda argv: b"".join(
+    ("%d %d\n" % pair).encode() for pair in table.items())
+os.getpgid = table.__getitem__
+if hasattr(os,"pidfd_open"):
+    del os.pidfd_open
+signal.SIGKILL = 9
+os.kill = lambda pid,sig: print("signal",pid,sig)
+def read(path, mode):
+    if path == sys.argv[1]:
+        return original(path, mode)
+    pid = int(path.split("/")[2])
+    return io.BytesIO(b"TMPDIR="+os.fsencode(root)+b"\0"+(
+        commands[pid].encode() if pid in commands else
+        b"FUSHI_BATCH_OWNER=stale" if pid == 805 else owner)+b"\0")
+original = open
+sys.platform = "linux"
+exec(src, {"open":read})
+' "$@"
+}
+wp_python() { echo run_fake; }
+wp_sweep_dead "$d" tmp- report
+''');
+      final ProcessResult r = await Process.run(bash, <String>[
+        '$checkout/users.sh',
+        tool,
+        state,
+      ], environment: workerScriptEnv());
+      expect(r.exitCode, 0, reason: r.stderr.toString());
+      expect(
+        r.stdout.toString().trim(),
+        'signal 801 9',
+        reason: r.stderr.toString(),
+      );
+      for (final int id in <int>[802, 803, 805]) {
+        expect(
+          r.stderr.toString(),
+          contains('leaving unverified pid $id alone'),
+        );
+      }
+      expect(r.stderr.toString(), contains('ownership unknown'));
+    });
+
     test('a prepare ends with its exit code and the step\'s nonce as the '
         'last stdout line, also one of its command\'s own 255; the command '
         'never sees the nonce; with none sent, no line (BUG-5974)', () async {
