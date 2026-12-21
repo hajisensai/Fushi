@@ -341,6 +341,7 @@ import 'package:fushi/src/models/theme_notifier.dart' as theme_notifier;
 import 'package:fushi/src/models/theme_notifier.dart'
     show ThemeNotifier, CustomThemeEntry;
 import 'package:fushi/src/models/audio_controller.dart';
+import 'package:fushi/src/models/library_landing.dart';
 import 'package:fushi/src/media/music/music_view_style.dart'
     show MusicViewStyleStore;
 import 'package:fushi/src/media/music/server/music_servers.dart'
@@ -4362,6 +4363,7 @@ class AppModel
     installCollectionAiOrderSettings(loadedPrefs);
     // 音乐列表 / 网格的「色块 / 列表」样式记忆（按视图种类分键）读写这份仓库。
     MusicViewStyleStore.instance.bind(loadedPrefs);
+    LibrarySectionHistory.bind(loadedPrefs);
     // 库页 / 更新中心等共用的二级页签：没有显式顺序存储时读写这份偏好。
     sectionTabOrderAppFallback = _appSectionTabOrderStore;
     // 「互联主机」AI 提供商的客户端出口：按 hostId 找已配对主机、经它的鉴权通道转发
