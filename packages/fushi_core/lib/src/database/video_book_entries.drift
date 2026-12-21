@@ -27,7 +27,8 @@ SELECT
   CAST(vp.completed_at / 1000 AS DATETIME) AS completed_at,
   vb.source_id,
   vb.stream_spec_json,
-  vp.duration_ms AS duration_ms
+  vp.duration_ms AS duration_ms,
+  vb.archived_at
 FROM video_books AS vb
 LEFT JOIN video_progress AS vp
   ON vp.video_uid = vb.book_uid AND vp.episode_index = 0;

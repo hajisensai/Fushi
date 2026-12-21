@@ -358,9 +358,11 @@ final class LocalVideoLibraryHost extends _LibraryHostModule
       importedAt: row.importedAt,
       fileName: fileName,
       sectionKey: sectionKey,
-      peerPlayable: _hostServesVideoBytes(
-        rootRegistry.localPathOrEmpty(row.videoPath),
-      ),
+      // 已归档（host 删了原件、留了记录）：清单照发（进度 / 合集同步按它取交集），但
+      // host 已经没有字节可给，对端不出远端占位卡。
+      peerPlayable:
+          row.archivedAt == null &&
+          _hostServesVideoBytes(rootRegistry.localPathOrEmpty(row.videoPath)),
       // 流媒体书带上重开信息，对端据此落同 uid 的行（拍板台 Z2OhxAjKVv）。
       stream:
           isSyncableStreamVideo(

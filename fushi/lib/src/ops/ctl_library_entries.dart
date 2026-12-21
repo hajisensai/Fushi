@@ -158,6 +158,7 @@ class LibraryCtlEntry {
     this.completed = false,
     this.importedAt,
     this.recentAt,
+    this.archived = false,
   });
 
   final LibraryCtlKey key;
@@ -186,6 +187,9 @@ class LibraryCtlEntry {
   /// 最近一次打开 / 播放 / 游玩的时刻（毫秒）；从未打开为 null。
   final int? recentAt;
 
+  /// 已归档的视频（用户删了本机原件、留下记录与封面，`video_books.archived_at`）。
+  final bool archived;
+
   /// 全部可搜标题。
   Iterable<String> get searchTitles => <String>[
     title,
@@ -205,6 +209,7 @@ class LibraryCtlEntry {
     completed: completed,
     importedAt: importedAt,
     recentAt: value,
+    archived: archived,
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -220,6 +225,7 @@ class LibraryCtlEntry {
     'progress': libraryCtlProgressLabel(this),
     if (importedAt != null) 'importedAt': importedAt,
     if (recentAt != null) 'recentAt': recentAt,
+    if (archived) 'archived': true,
   };
 }
 
