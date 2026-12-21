@@ -37,7 +37,9 @@ export function queueSql(after, last) {
     (SELECT json_group_array(json_object('id', d.id, 'state', d.state, 'verdict', d.verdict,
       'verdict_at', d.verdict_at, 'blocked_on', d.blocked_on,
       'claude_at', (SELECT max(created_at) FROM decision_notes WHERE decision_id=d.id AND author='claude')))
-      FROM decisions d WHERE d.id=f.id OR (d.kind='feedback' AND d.source=f.id)) AS cards
+      FROM decisions d WHERE d.id=f.id OR d.source=f.id
+        OR (instr(d.source, ' · ') > 0
+          AND instr(' · ' || d.source || ' · ', ' · ' || f.id || ' · ') > 0)) AS cards
     FROM feedback f WHERE f.rowid > ${after} AND f.rowid <= ${last}
     ORDER BY f.rowid LIMIT 2000`;
 }
