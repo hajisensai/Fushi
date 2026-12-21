@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-21T09:53:31Z",
+ "generatedAt": "2026-12-21T09:54:43Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "f3144af0656701a85d19adb8b6fb4f10f6ac2750",
@@ -12,7 +12,7 @@
    "version": "3.4.2",
    "sha": "f3144af0656701a85d19adb8b6fb4f10f6ac2750",
    "unknown": false,
-   "publishedAt": "2026-12-21T09:53:19Z",
+   "publishedAt": "2026-12-21T09:54:29Z",
    "testflight": false,
    "baseSeq": 38399,
    "prs": [
@@ -30,16 +30,13 @@
      "state": "ok"
     },
     "windows": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50765527793"
+     "state": "ok"
     },
     "macos": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50765527793"
+     "state": "ok"
     },
     "ios": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50765527793"
+     "state": "ok"
     }
    }
   },
@@ -117,10 +114,9 @@
    "unknown": false,
    "publishedAt": "2026-12-20T19:51:03Z",
    "testflight": true,
-   "baseSeq": 38339,
+   "baseSeq": 38341,
    "prs": [
-    5453,
-    5452
+    5453
    ],
    "direct": [],
    "truncated": false,
@@ -139,57 +135,10 @@
      "state": "ok"
     }
    }
-  },
-  {
-   "seq": 38339,
-   "version": "3.4.2",
-   "sha": "f24718950059a0caa76d9e714597664a360ecfe0",
-   "unknown": false,
-   "publishedAt": "2026-12-20T18:15:27Z",
-   "testflight": true,
-   "baseSeq": 38337,
-   "prs": [
-    5450
-   ],
-   "direct": [],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50657152375"
-    },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
   }
  ],
  "pending": null,
  "prs": {
-  "5450": {
-   "number": 5450,
-   "title": "ci: 仅改应用测试和本机调度工具时跳过桌面发布",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-20T17:31:25Z",
-   "additions": 55,
-   "deletions": 0,
-   "labels": []
-  },
-  "5452": {
-   "number": 5452,
-   "title": "ci: 重型测试内存不足时直接退避，保留普通批量",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-20T18:19:12Z",
-   "additions": 70,
-   "deletions": 10,
-   "labels": []
-  },
   "5453": {
    "number": 5453,
    "title": "ci: 固定 Linux 发布 vcpkg 版本，避免无关更新触发 torrent 重编",
