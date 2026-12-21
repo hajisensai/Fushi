@@ -1,6 +1,5 @@
 // 拍板台 design-di6Ket2Np7-web-queue：制卡句时间窗内的主字幕原文随 /api/mine 的
-// `subtitleTracks` 上 wire（app 渲染 `{primary-subtitle}`）。扩展只跟一条字幕流（= 主字幕），
-// 不发 secondary。三条发送路（立即出卡 mine / Netflix 回放 mineClip / YouTube 批量）都只经
+// `subtitleTracks` 上 wire（app 渲染 `{primary-subtitle}`）。没有副字幕时不发 secondary。三条发送路（立即出卡 mine / Netflix 回放 mineClip / YouTube 批量）都只经
 // background.js 的 fushiSubtitleTracksBody 拼；这里在 vm 里真跑 background.js 钉住 wire 形状。
 const { test } = require('node:test');
 const assert = require('node:assert');
@@ -101,4 +100,18 @@ test('YouTube 批量 fushiMineYoutubeItem：队列项的主字幕原文上 wire'
 test('content.js：Netflix 回放把队列项的 primarySubtitle 带进 mineClip 消息', () => {
   const src = fs.readFileSync(path.join(__dirname, 'content.js'), 'utf8');
   assert.match(src, /primarySubtitle:\s*q\.primarySubtitle\s*\|\|\s*''/);
+});
+
+test('immediate, clip and YouTube carry the selected button and both subtitle tracks', async () => {
+  const data = { fields: { miningOverrides: JSON.stringify({ miningButtonId: 'scheme:11' }) },
+    primarySubtitle: '入口', secondarySubtitle: 'Entrance' };
+  const bg = loadBackground();
+  await bg.sandbox.fushiMineYoutubeItem({ ...data, youtubeId: 'abc', startV: 1, endV: 2 });
+  for (const body of [await mineBody({ ...data, type: 'mine' }),
+      await mineBody({ ...data, type: 'mineClip', clipBase64: 'AAA', clipDurationMs: 4000 }),
+      bg.posts.find(p => p.url.endsWith('/api/mine')).body]) {
+    assert.equal(body.miningButtonId, 'scheme:11');
+    assert.equal(body.subtitleTracks.primary, '入口');
+    assert.equal(body.subtitleTracks.secondary, 'Entrance');
+  }
 });
