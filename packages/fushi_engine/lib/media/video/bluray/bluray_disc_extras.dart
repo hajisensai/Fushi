@@ -398,7 +398,7 @@ Future<String?> _discFingerprint(String root) async {
     ]);
     // 跨盘判据也依赖 META；只换盘名时同样要重算。
     final StringBuffer buffer = StringBuffer(await readBlurayDiscName(root))
-      ..write(";");
+      ..write(';');
     for (int i = 0; i < playlists.length; i++) {
       final File entity = playlists[i];
       final FileStat stat = stats[i];

@@ -1018,7 +1018,16 @@ wp_reap "\$pid"
         'worker_watch.sh',
       ]) {
         final String text = File('$distWorkerScriptsDir/$f').readAsStringSync();
-        expect(text, contains('wp_spawn '), reason: f);
+        // A test batch also stamps its owner before delegating to wp_spawn.
+        // Match a command line, never the name in a comment.
+        final String spawn = f == 'worker_run.sh'
+            ? 'wp_spawn_batch'
+            : 'wp_spawn';
+        expect(
+          text,
+          contains(RegExp('^\\s*$spawn\\s+', multiLine: true)),
+          reason: f,
+        );
         expect(text, contains('wp_reap "'), reason: f);
         expect(
           text,
