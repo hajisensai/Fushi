@@ -153,16 +153,13 @@ class DictionaryPopupLayoutViewState
     final ({String dictName, String assetPath})? parsed =
         DictionaryPopupHtmlBuilder.parseDictAssetKey(key);
     if (parsed == null) return null;
-    try {
-      final DictionaryPopupResourceSource? remote = widget.resourceSource;
-      final Uint8List? bytes = remote != null
-          ? (await remote.mediaFile(parsed.dictName, parsed.assetPath))?.bytes
-          : await FushiDicts.mediaFile(parsed.dictName, parsed.assetPath);
-      if (bytes == null || bytes.length > limit) return null;
-      return bytes;
-    } catch (_) {
-      return null;
-    }
+    // 与 WebView 的媒体读取一致：资源缺失返回 null，词典引擎加载失败须向上传递。
+    final DictionaryPopupResourceSource? remote = widget.resourceSource;
+    final Uint8List? bytes = remote != null
+        ? (await remote.mediaFile(parsed.dictName, parsed.assetPath))?.bytes
+        : await FushiDicts.mediaFile(parsed.dictName, parsed.assetPath);
+    if (bytes == null || bytes.length > limit) return null;
+    return bytes;
   }
 
   Future<void> _loadDocument(Size size, double dpr) async {
