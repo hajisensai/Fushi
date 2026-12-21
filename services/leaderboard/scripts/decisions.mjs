@@ -53,8 +53,8 @@ import { randomBytes } from 'node:crypto';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   ADD_NOTE_SQL, DECISION_FILE_TYPES, DECISION_ID_RE, DECISION_LIMITS, DECISION_VERDICTS,
-  INSERT_DECISION_SQL, LIST_DECISIONS_SQL, LIST_NOTES_SQL, SET_FILES_SQL, SET_VERDICT_SQL, blockDecisionPlan, cleanDecisionText,
-  closeDecisionPlan, decisionBlock, decisionFileType, decisionMigrationFields, decisionOriginal, decisionStage, inDecisionStage,
+  INSERT_DECISION_SQL, DECISIONS_BY_IDS_SQL, NOTES_BY_IDS_SQL, SET_FILES_SQL, SET_VERDICT_SQL, blockDecisionPlan, cleanDecisionText,
+  closeDecisionPlan, decisionBlock, decisionFileType, decisionMigrationFields, decisionOriginal, decisionOrder, decisionStage, inDecisionStage,
   insertDecisionArgs, normalizeDecision, parseBlocking, parseChoices, parseDecisionFiles, unblockDecisionPlan,
 } from '../src/decisions.js';
 import { BUCKET, d1, d1Write, inlineSql, r2WhereArgs, wrangler } from './feedback.mjs';
@@ -277,6 +277,55 @@ export function attachPlan(id, currentRaw, files, nonce = () => randomBytes(4).t
   return { uploads, files: JSON.stringify(list) };
 }
 
+function matchesStage(row, stage) {
+  return stage === 'action'
+    ? inDecisionStage(row, 'explain') || inDecisionStage(row, 'exec')
+    : inDecisionStage(row, stage);
+}
+
+// 用 rowid 游标一次扫过轻量状态列。只有待解释/待设计图项需查最新留言时间。
+// 先用共享 decisionStage 筛选，再按命中 ID 分批读正文、附件、留言，避免截断旧待办。
+const STATUS_PAGE = 1000;
+const DETAIL_PAGE = 100;
+export function decisionReader(query) {
+  async function details(ids) {
+    const args = [JSON.stringify(ids)];
+    const items = await query(inlineSql(DECISIONS_BY_IDS_SQL, args));
+    if (!items.length) return [];
+    return attachNotes(items, await query(inlineSql(NOTES_BY_IDS_SQL, args)));
+  }
+  return {
+    async loadOne(id) {
+      return (await details([checkId(id)]))[0];
+    },
+    async loadStage(stage) {
+      let cursor = null;
+      let total = 0;
+      const ids = [];
+      for (;;) {
+        const page = await query(`SELECT d.rowid AS cursor, d.id, d.state, d.verdict, d.verdict_at, d.blocked_on,
+          CASE WHEN d.state = 'open' AND d.verdict IN ('explain', 'mockup') THEN
+            (SELECT MAX(n.created_at) FROM decision_notes n WHERE n.decision_id = d.id AND n.author = 'claude')
+          END AS claude_at FROM decisions d
+          ${cursor === null ? '' : inlineSql('WHERE d.rowid < ?1', [cursor])}
+          ORDER BY d.rowid DESC LIMIT ${STATUS_PAGE}`);
+        total += page.length;
+        for (const row of page) if (matchesStage(row, stage)) ids.push(row.id);
+        if (page.length < STATUS_PAGE) break;
+        cursor = page.at(-1).cursor;
+      }
+      const rows = [];
+      for (let i = 0; i < ids.length; i += DETAIL_PAGE) {
+        const batch = await details(ids.slice(i, i + DETAIL_PAGE));
+        // 并发结单时，不能把已结的卡再列为待办。
+        rows.push(...batch.filter((row) => matchesStage(row, stage)));
+      }
+      rows.sort(decisionOrder);
+      return { rows, total };
+    },
+  };
+}
+
 /**
  * wrangler 直连线上（或 --local 本地）D1 / R2。要本机 wrangler 已登录 Cloudflare（维护者机器）。
  * @param {'--remote'|'--local'} where
@@ -297,11 +346,7 @@ export function wranglerBackend(where) {
   };
   return {
     mode: 'wrangler',
-    async loadAll() {
-      const [items] = d1(LIST_DECISIONS_SQL, where);
-      const [notes] = d1(LIST_NOTES_SQL, where);
-      return attachNotes(items, notes);
-    },
+    ...decisionReader((sql) => d1(sql, where)[0]),
     async add(list, now) {
       const { sql, ids } = addSql(list, now);
       const [before] = d1(`SELECT id FROM decisions WHERE id IN (${ids.map((x) => inlineSql('?1', [x])).join(', ')})`, where);
@@ -396,8 +441,16 @@ export function httpBackend({ token, base = DEFAULT_DECISIONS_URL, fetchImpl = g
   const getJson = async (method, path, opts) => (await call(method, path, opts)).json();
   return {
     mode: 'http',
-    async loadAll() {
-      return (await getJson('GET', '/v1/decisions')).items;
+    async loadOne(id) {
+      return (await getJson('GET', `/v1/decisions/${checkId(id)}`)).item;
+    },
+    async loadStage(stage) {
+      const { items } = await getJson('GET', '/v1/decisions');
+      // HTTP 只提供最近一窗；不得自动改用权限更高的 wrangler。
+      if (items.length >= DECISION_LIMITS.listMax) {
+        console.warn(`HTTP 仅返回最近 ${DECISION_LIMITS.listMax} 条，可能漏掉较早事项。有相应凭据时用 --wrangler 查询完整列表。`);
+      }
+      return { rows: items.filter((row) => matchesStage(row, stage)), total: items.length };
     },
     async add(list) {
       if (!Array.isArray(list) || !list.length) throw new Error('--json 必须是非空数组');
@@ -478,15 +531,12 @@ export async function main(argv, out = console.log, deps = {}) {
   const now = Date.now();
   if (cmd === 'list') {
     const stage = flags.stage || 'action';
-    const all = await backend.loadAll();
-    const rows = stage === 'action'
-      ? all.filter((r) => inDecisionStage(r, 'explain') || inDecisionStage(r, 'exec'))
-      : all.filter((r) => inDecisionStage(r, stage));
+    const { rows, total } = await backend.loadStage(stage);
     if (flags.raw) {
       out(JSON.stringify(rows.map((r) => ({ ...r, stage: decisionStage(r) })), null, 2));
       return;
     }
-    out(`${stage}：${rows.length} 条（全部 ${all.length}）`);
+    out(`${stage}：${rows.length} 条（${backend.mode === 'http' && total >= DECISION_LIMITS.listMax ? '最近' : '全部'} ${total}）`);
     for (const r of rows.filter((x) => maybeWaiting(x, now))) {
       out(`提示：#${r.id} 待执行超过 ${STALE_EXEC_DAYS} 天、最后一条留言是 Claude 的——可能在等人：用 block <id> --ask / --on / --external 标出来`);
     }
@@ -494,7 +544,7 @@ export async function main(argv, out = console.log, deps = {}) {
     return;
   }
   if (cmd === 'show') {
-    const r = (await backend.loadAll()).find((x) => x.id === checkId(id));
+    const r = await backend.loadOne(checkId(id));
     if (!r) throw new Error(`没有这条：${id}`);
     out(formatItem(r, { full: true }));
     return;
