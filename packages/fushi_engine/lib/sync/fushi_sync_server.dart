@@ -118,6 +118,7 @@ import 'package:fushi_engine/srs/srs_remote_store_routes.dart';
 import 'package:fushi_engine/sync/srs_change_feed.dart';
 import 'package:fushi_engine/sync/video_remote_service.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart' show sanitizeTtuFilename;
+import 'package:fushi_engine/sync/webdav_path.dart';
 import 'package:fushi_net_trust/fushi_net_trust.dart';
 import 'package:meta/meta.dart';
 import 'package:crypto/crypto.dart';
@@ -264,9 +265,31 @@ class FushiPairedPeerRegistration {
     required this.remoteAddress,
     this.ownerDevice = false,
     this.deviceKeyFingerprint,
+    this.provenCredentialFingerprint,
   });
 
-  /// 对端稳定身份（client 配对时上报的 deviceId）。表 UNIQUE 键，upsert 幂等基准。
+  /// 该设备原凭据的会话证明。只传摘要，写入方须在事务内与当前行核对。
+  final String? provenCredentialFingerprint;
+
+  /// 存在活动行或已退役身份时，只接受当前凭据或原设备钥匙的证明。
+  void requireContinuity({
+    required String? currentToken,
+    required String? registeredKey,
+  }) {
+    if (currentToken != null &&
+        currentToken.isNotEmpty &&
+        provenCredentialFingerprint == _credentialFingerprint(currentToken)) {
+      return;
+    }
+    if (registeredKey != null &&
+        registeredKey.isNotEmpty &&
+        registeredKey == deviceKeyFingerprint) {
+      return;
+    }
+    throw const FushiPairIdentityConflict();
+  }
+
+  /// 对端提出的稳定身份。它只是查找键，写入方须确认归属。
   final String peerId;
 
   /// 本设备专属的长期访问凭据（confirm 派发，写库并回给该 client）。
@@ -285,6 +308,11 @@ class FushiPairedPeerRegistration {
   /// 本次配对里验签通过的设备公钥指纹（`interconnectDeviceKeyFingerprint`）；client 没
   /// 证明设备钥匙时为 null。host 据此判断这台 peer 之后能不能被手动标成「我的设备」。
   final String? deviceKeyFingerprint;
+}
+
+/// 身份已被占用且本次会话未证明归属，不向请求方区分活动与已退役。
+final class FushiPairIdentityConflict implements Exception {
+  const FushiPairIdentityConflict();
 }
 
 /// Thrown by [FushiSyncServer.start] when the requested port is already bound
@@ -1565,27 +1593,15 @@ class FushiSyncServer {
       }
     }
 
-    // 真实读写路径：只做词法规整、**保留原始大小写**。p.canonicalize 在
-    // 大小写不敏感平台（Windows）会把整条路径小写化，这会让书文件夹名按宿主平台
-    // 大小写折叠——同一本书在 Windows host 落成小写、在 Linux/Android host 保留原
-    // 大小写，跨平台同步身份就此错位。故真实文件操作绝不能用 canonicalize 的结果。
-    final fsPath = p.normalize(p.join(syncDataDir, reqPath.substring(1)));
-    // 路径穿越围栏：p.canonicalize 只做词法规整与大小写折叠，**不解析符号链接**；
-    // 它只用于"是否逃出根目录"的判定，不参与真实读写，故对身份大小写无影响。同步根
-    // 里的符号链接只能由 host 本机用户创建（WebDAV 没有创建链接的方法），故不在此防。
-    final canonicalFsPath = p.canonicalize(fsPath);
-    final canonicalRoot = p.canonicalize(syncDataDir);
-    if (canonicalFsPath != canonicalRoot &&
-        !canonicalFsPath.startsWith('$canonicalRoot${p.separator}')) {
-      return shelf.Response.forbidden('Path traversal denied');
-    }
+    // 入口统一定下目录身份，读写、授权与配额都使用同一组路径段。
+    final WebDavPath? target = WebDavPath.resolve(syncDataDir, reqPath);
+    if (target == null) return shelf.Response.forbidden('Invalid WebDAV path');
+    final String fsPath = target.fsPath;
 
     // 设备备份命名空间（device_backup_scope.dart）：写 / 删只许动自己的设备目录，删不了它的上级。
     final DeviceBackupWriteTarget backupTarget =
         (method == 'PUT' || method == 'MKCOL' || method == 'DELETE')
-        ? classifyDeviceBackupWrite(
-            deviceBackupRelativeSegments(p.normalize(syncDataDir), fsPath),
-          )
+        ? classifyDeviceBackupWrite(target.segments)
         : const OutsideDeviceBackups();
     switch (backupTarget) {
       case OutsideDeviceBackups():

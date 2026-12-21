@@ -15,7 +15,6 @@ import 'dart:convert';
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:fushi_core/fushi_core.dart' show kDeviceBackupsNamespace;
 import 'package:fushi_engine/sync/sync_root_folder.dart';
-import 'package:path/path.dart' as p;
 
 /// 写进还原点 / 副本元数据、云端 / 服务器设备子目录名的设备键：同步设备 id 的 sha1 前 16 位（副本在共用
 /// 文件夹 / 云端 / 服务器，原始 id 不露出去；同一台设备永远同一个键）。互联 host 用同一个函数从已配对设备
@@ -67,27 +66,21 @@ DeviceBackupWriteTarget classifyDeviceBackupWrite(
     kSyncRootFolderName,
     kDeviceBackupsNamespace,
   ];
-  final List<String> segs = <String>[
-    for (final String s in relativeSegments)
-      if (s.isNotEmpty && s != '.') s,
-  ];
-  final int common = segs.length < prefix.length ? segs.length : prefix.length;
+  final int common = relativeSegments.length < prefix.length
+      ? relativeSegments.length
+      : prefix.length;
   for (int i = 0; i < common; i++) {
-    if (segs[i].toLowerCase() != prefix[i].toLowerCase()) {
+    if (relativeSegments[i].toLowerCase() != prefix[i].toLowerCase()) {
       return const OutsideDeviceBackups();
     }
   }
-  if (segs.length <= prefix.length) {
-    return DeviceBackupsContainer(isNamespace: segs.length == prefix.length);
+  if (relativeSegments.length <= prefix.length) {
+    return DeviceBackupsContainer(
+      isNamespace: relativeSegments.length == prefix.length,
+    );
   }
   return DeviceBackupSlot(
-    deviceKey: segs[prefix.length],
-    slotRelative: segs.sublist(0, prefix.length + 1),
+    deviceKey: relativeSegments[prefix.length],
+    slotRelative: relativeSegments.sublist(0, prefix.length + 1),
   );
-}
-
-/// [fsPath] 相对 [root] 的路径段（都已规整，[fsPath] 在 [root] 之内）。
-List<String> deviceBackupRelativeSegments(String root, String fsPath) {
-  if (p.equals(root, fsPath)) return const <String>[];
-  return p.split(p.relative(fsPath, from: root));
 }

@@ -4,6 +4,8 @@
 library;
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/interconnect_owner_devices.dart'
+    show interconnectOwnershipPrefDefs;
 import 'package:fushi_engine/sync/local_audio_library_store.dart'
     show kLocalAudioDbsPrefKey;
 import 'package:fushi_server/src/server_paths.dart';
@@ -13,6 +15,7 @@ import 'package:fushi_server/src/server_paths.dart';
 /// `z99/verify` 照样要能断言它们零行。其余键服务端按默认策略处理。
 final PrefKeyRegistry kFushiServerPrefRegistry = PrefKeyRegistry(<PrefKeyDef>[
   kLocalAudioDbsPrefKey,
+  ...interconnectOwnershipPrefDefs,
   ...kV183RetiredPrefKeyFamilies,
 ]);
 

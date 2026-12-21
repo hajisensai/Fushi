@@ -2777,16 +2777,7 @@ class SyncRepository implements InterconnectPairingSource {
       policy: PrefPolicy.localCredential,
       kind: PrefKind.state,
     ),
-    PrefKey.untyped(
-      kInterconnectOwnerDevicePeersPref,
-      policy: PrefPolicy.local,
-      kind: PrefKind.state,
-    ),
-    PrefKey.untyped(
-      kInterconnectPeerDeviceKeysPref,
-      policy: PrefPolicy.local,
-      kind: PrefKind.state,
-    ),
+    ...interconnectOwnershipPrefDefs,
     PrefKey.untyped(
       _keyFushiClientUrls,
       policy: PrefPolicy.local,

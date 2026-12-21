@@ -1778,7 +1778,7 @@ void main() {
     // `_handleRequest` 的一级分支全部迁完；名单里剩两类——
     //   · handler 在自己的前置门（库服务 null → 404 等）之后再按子路径分的**二级**分发。拆成独立路由要先
     //     给模块加「前置门 + 子路由 + 模块内兜底 404」的声明，不在 A1；
-    //   · 与端点无关的文件系统路径判断（`canonicalFsPath`、`davPath`、解析结果判空），列在这里只因为正则
+    //   · 与端点无关的文件系统路径判断（`davPath`、解析结果判空），列在这里只因为正则
     //     分不出来。
     // 只列现存项、只减不增：新增一处即红；迁走一处也红，提醒从这里删掉。
     //
@@ -1790,9 +1790,6 @@ void main() {
       'fushi_sync_server.dart: reqPath.startsWith(prefix': 1,
       'fushi_sync_server.dart: reqPath.endsWith(fullSuffix': 1,
       'fushi_sync_server.dart: path == null': 1,
-      'fushi_sync_server.dart: canonicalFsPath != canonicalRoot': 1,
-      "fushi_sync_server.dart: canonicalFsPath.startsWith('\$canonicalRoot\${p.separator}'":
-          1,
       "fushi_sync_server.dart: reqPath.contains('/fushi-srs/'": 1,
       "fushi_sync_server.dart: reqPath.startsWith('/'": 2,
       "library.part.dart: reqPath == '/api/library/dictionaries'": 1,

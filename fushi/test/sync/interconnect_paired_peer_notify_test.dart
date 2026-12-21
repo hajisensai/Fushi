@@ -96,6 +96,7 @@ void main() {
     await controller.debugPersistPairedPeer(
       const FushiPairedPeerRegistration(
         peerId: 'device-c',
+        deviceKeyFingerprint: 'tablet-key',
         token: 'token-old',
         deviceName: 'Tablet',
         remoteAddress: '192.168.1.60',
@@ -106,6 +107,7 @@ void main() {
     await controller.debugPersistPairedPeer(
       const FushiPairedPeerRegistration(
         peerId: 'device-c',
+        deviceKeyFingerprint: 'tablet-key',
         token: 'token-new',
         deviceName: 'Tablet',
         remoteAddress: '192.168.1.61',
