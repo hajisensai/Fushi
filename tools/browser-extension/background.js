@@ -1033,12 +1033,6 @@ async function stopTabCapture() {
 let fushiYtBatch = null; // {done, total}；null = 空闲（total 为 0 = 已占位、还在读队列）
 const FUSHI_YT_KEEPALIVE_MS = 20000;
 
-/**
- * 单条 YouTube 制卡请求。返回与 content 时代 mineYoutube 消息完全同形的 resp，
- * 交给 mine-outcome.js 的 fushiMineOutcome 分类。
- * @param {object} q 队列项（site:'youtube'）
- * @returns {Promise<{ok: boolean, status?: number, data?: object|null, error?: string}>}
- */
 // All three transports consume the same frozen mining context. No scheme values
 // are trusted on the wire: the host resolves this opaque ID in the active profile.
 function fushiSubtitleTracksBody(primary, secondary) {
@@ -1057,6 +1051,12 @@ function fushiMiningButtonBody(fields) {
   return { miningButtonId: id };
 }
 
+/**
+ * 单条 YouTube 制卡请求。返回与 content 时代 mineYoutube 消息完全同形的 resp，
+ * 交给 mine-outcome.js 的 fushiMineOutcome 分类。
+ * @param {object} q 队列项（site:'youtube'）
+ * @returns {Promise<{ok: boolean, status?: number, data?: object|null, error?: string}>}
+ */
 async function fushiMineYoutubeItem(q) {
   try {
     const { response: r } = await fushiFetch(({ base, token, profileId }) => fetch(base + '/api/mine', {

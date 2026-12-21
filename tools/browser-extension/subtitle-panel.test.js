@@ -478,6 +478,10 @@ test('secondary track uses half-open ranges with independent offsets and never r
   assert.equal(get(0, 1200), '');
   assert.equal(get(1200, 2200), 'こんにちは');
   assert.equal(get(2200, 3000), '');
+  select('en', true);
+  assert.equal(get(1200, 2200), '', 'the active track cannot also be the secondary');
+  select('ja', true);
+  assert.equal(get(1200, 2200), 'こんにちは');
   select('', true);
   assert.equal(get(1200, 2200), '');
 });

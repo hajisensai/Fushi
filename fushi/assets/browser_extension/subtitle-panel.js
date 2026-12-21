@@ -2056,7 +2056,7 @@
           if (available[i].lang === wanted) { found = true; break; }
         }
         if (msg.secondary === true) {
-          secondaryKey = found && wanted !== st.activeLang ? available[i].key : null;
+          secondaryKey = found && available[i].key !== activeTrackKey() ? available[i].key : null;
           if (secondaryKey) retryLazyTrack(wanted);
         } else if (found) { st.activeLang = wanted; retryLazyTrack(wanted); }
         sendResponse(sidePanelState(true));
