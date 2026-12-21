@@ -70,6 +70,7 @@ import 'package:fushi/src/mining/web_mine_idle.dart';
 import 'package:fushi/src/mining/web_mine_queue_run.dart';
 import 'package:fushi/src/mining/web_mine_queue_store.dart';
 import 'package:fushi/src/mining/web_mine_replay.dart';
+import 'package:fushi/src/mining/web_mine_site_gate.dart';
 import 'package:fushi/src/media/video/web_mine_auto_status.dart';
 import 'package:fushi/src/media/video/web_mine_queue_dialog.dart';
 import 'package:fushi/src/media/video/web_mine_return_state.dart';
@@ -294,7 +295,10 @@ class _WebMineHost implements WebMineReplayHost {
   Future<void> seek(int ms) => _page._seekMs(ms);
 
   @override
-  Future<void> play() => _page._play();
+  Future<void> play() {
+    _page._siteGate.verifyCapture();
+    return _page._play();
+  }
 
   @override
   Future<void> pause() => _page._pause();
@@ -540,7 +544,14 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   /// 待办 + 失败，失败行要在「制卡队列」列表里看得见、能重试，不能只在结果胶囊里一闪。
   int _mineFailed = 0;
   bool _mineRunning = false;
-  bool _mineStopRequested = false;
+  final WebMineSiteGate _siteGate = WebMineSiteGate();
+  bool _stopReplay = false;
+  bool get _mineStopRequested => _stopReplay;
+  set _mineStopRequested(bool value) {
+    _stopReplay = value;
+    if (value) _siteGate.interrupt();
+  }
+
   ({int done, int total})? _mineProgress;
   bool _autoRunTriggered = false;
 
@@ -910,6 +921,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     final WebVideoPlaybackState? last = _state;
     _shaderActive = false;
     _state = null;
+    _siteGate.surfaceGone();
     _seekLedger.abort(); // 渲染进程没了：在途的 seek 不会再有回执
     final ({LoopbackGalAudioSource source, PcmFormat format})? pre =
         _preStartedAudio;
@@ -980,6 +992,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   void _onState(WebVideoPlaybackState state) {
     final bool videoChanged = state.videoKey != _trackSel.videoKey;
     _state = state;
+    _siteGate.publish(state);
     if (videoChanged) {
       final bool generatedWasActive =
           _trackSel.activeKey != null &&
@@ -1558,23 +1571,19 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   /// 一道，站点换了字幕层类名也不漏），音轨对齐用户重放前在听的那条（整页导航 / 交接后站点会
   /// 按账号默认重选）。
   Future<void> _prepareSiteForReplay() async {
+    final int generation = _surfaceGeneration;
+    final String videoKey = _trackSel.videoKey;
     await _setNativeSubtitlesHidden(true);
-    final WebVideoPlaybackState? state = _state;
-    if (state == null) return;
-    if (state.siteTrackCurrent.isNotEmpty) await _selectSiteTextTrack('');
-    final String audio = _replayOrigin?.siteAudioTrack ?? '';
-    if (audio.isEmpty ||
-        audio == state.siteAudioTrackCurrent ||
-        !state.siteAudioTracks.any((WebVideoSiteTrack t) => t.id == audio)) {
-      return;
+    if (_state?.siteTrackCurrent.isNotEmpty == true) {
+      await _selectSiteTextTrack('');
     }
-    await _selectSiteAudioTrack(audio);
-    // 切音轨要重新缓冲：等站点报回新音轨再开录（最多 3 秒，超时照录，warning 里看得到）。
-    final DateTime until = DateTime.now().add(const Duration(seconds: 3));
-    while (mounted && DateTime.now().isBefore(until)) {
-      if (_state?.siteAudioTrackCurrent == audio) return;
-      await Future<void>.delayed(const Duration(milliseconds: 250));
-    }
+    await _siteGate.alignAudio(
+      videoKey: videoKey,
+      audio: _replayOrigin?.siteAudioTrack ?? '',
+      select: _selectSiteAudioTrack,
+      stopped: () =>
+          !mounted || _mineStopRequested || _surfaceGeneration != generation,
+    );
   }
 
   /// 原页一轮结束：把重放前的集 / 轨 / 位置原样还回去（[_applyPendingRestore] 逐拍对齐）。
@@ -1698,23 +1707,23 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     }
     final int surfaceGen = session.surfaceGeneration;
     await session.loadUrl(row.href);
-    final DateTime until = DateTime.now().add(const Duration(seconds: 30));
-    while (DateTime.now().isBefore(until)) {
-      // 表面在等的途中死了（会话换了代）：死页面等不到画面，不是这个视频到不了（BUG-4983）。
-      if (!mounted ||
-          _mineStopRequested ||
-          session.surfaceGeneration != surfaceGen) {
-        return WebMineNavigateOutcome.interrupted;
-      }
-      if (_trackSel.videoKey == row.videoKey && (_state?.hasVideo ?? false)) {
-        // 画面就绪可能早于 onLoadStop；开录前再挂一次（页面侧按 style id 幂等）。
-        await _setPlayerChromeHidden(true);
-        await _prepareSiteForReplay();
-        return WebMineNavigateOutcome.ready;
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 250));
+    if (!mounted ||
+        _mineStopRequested ||
+        session.surfaceGeneration != surfaceGen) {
+      return WebMineNavigateOutcome.interrupted;
     }
-    return WebMineNavigateOutcome.timedOut;
+    final WebMineNavigateOutcome outcome = await _siteGate.waitForVideo(
+      row.videoKey,
+    );
+    if (outcome != WebMineNavigateOutcome.ready) return outcome;
+    // 画面就绪可能早于 onLoadStop；开录前再挂一次（页面侧按 style id 幂等）。
+    await _setPlayerChromeHidden(true);
+    if (!mounted ||
+        _mineStopRequested ||
+        session.surfaceGeneration != surfaceGen) {
+      return WebMineNavigateOutcome.interrupted;
+    }
+    return WebMineNavigateOutcome.ready;
   }
 
   /// 逐句重放落卡。[auto] = 空闲自动制卡：只用静音录音（起不来就整轮放弃）、用户一有
@@ -1799,7 +1808,6 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
         if (_popup.hasVisiblePopup) _popNestedPopupAt(0);
         // 封面不带站点控制栏（Dart 驱动的 seek/pause 会让控件浮出来）；字幕轨关掉、音轨对齐。
         await _setPlayerChromeHidden(true);
-        await _prepareSiteForReplay();
         final String tempDir = (await AppPaths.sessionTempDirectory()).path;
         final PreferencesRepository prefs = _appModel.prefsRepo;
         final MiningMediaCompression compression =
@@ -1840,9 +1848,17 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
           shouldStop: () => !mounted || _mineStopRequested,
           navigate: _navigateForMining,
           mineRow: (WebMineQueueRow row) async {
-            final WebMineReplayCapture cap = await runner.capture(
-              cueStartMs: row.cueStartMs,
-              cueEndMs: row.cueEndMs,
+            await _prepareSiteForReplay();
+            if (surfaceLost() || _mineStopRequested) {
+              throw StateError('web_mine_interrupted');
+            }
+            final WebMineReplayCapture cap = await _siteGate.capture(
+              videoKey: row.videoKey,
+              audio: _replayOrigin?.siteAudioTrack ?? '',
+              run: () => runner.capture(
+                cueStartMs: row.cueStartMs,
+                cueEndMs: row.cueEndMs,
+              ),
             );
             // 录的途中表面死了：抓到的是死页面（停住的画面、空音频）或重建后别处的东西，
             // 不能落成卡。抛出 → 这一行留待办（[runWebMineQueueRows] 的 surfaceLost）。
