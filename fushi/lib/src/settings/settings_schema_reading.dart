@@ -1419,6 +1419,118 @@ SettingsDestination buildReadingDestination() {
               notifyReaderLayoutChanged(c);
             },
           ),
+          SettingsSegmentedItem<String>(
+            id: 'reading_display.render_engine',
+            title: t.reader_render_engine,
+            subtitle: t.reader_render_engine_hint,
+            icon: FushiIcons.formatShapes,
+            defaultValue: 'webview',
+            reader: const ReaderPlacement(group: ReaderGroup.layout, order: 30),
+            options: <SettingsSegmentOption<String>>[
+              SettingsSegmentOption<String>(
+                value: 'fushi_layout',
+                label: t.reader_render_engine_fushi_layout,
+              ),
+              SettingsSegmentOption<String>(
+                value: 'webview',
+                label: t.reader_render_engine_webview,
+              ),
+            ],
+            selected: (SettingsContext c) => c.readerSource.readerRenderEngine,
+            onChanged: (SettingsContext c, String value) async {
+              await c.readerSource.setReaderRenderEngine(value);
+              notifyReaderLayoutChanged(c);
+            },
+          ),
+          SettingsSegmentedItem<String>(
+            id: 'reading_display.popup_render_engine',
+            title: t.reader_popup_render_engine,
+            subtitle: t.reader_popup_render_engine_hint,
+            icon: FushiIcons.ankiCard,
+            defaultValue: 'webview',
+            options: <SettingsSegmentOption<String>>[
+              SettingsSegmentOption<String>(
+                value: 'fushi_layout',
+                label: t.reader_render_engine_fushi_layout,
+              ),
+              SettingsSegmentOption<String>(
+                value: 'webview',
+                label: t.reader_render_engine_webview,
+              ),
+            ],
+            selected: (SettingsContext c) => c.readerSource.popupRenderEngine,
+            onChanged: (SettingsContext c, String value) async {
+              await c.readerSource.setPopupRenderEngine(value);
+              notifyReaderSettingsChanged(c);
+            },
+          ),
+          SettingsSwitchItem(
+            id: 'reading_display.typography_kihon_hanmen',
+            title: t.reader_typography_kihon_hanmen,
+            subtitle: t.reader_typography_kihon_hanmen_hint,
+            icon: FushiIcons.spaceBar,
+            reader: const ReaderPlacement(group: ReaderGroup.layout, order: 31),
+            value: (SettingsContext c) =>
+                c.readerSource.readerTypographyKihonHanmen,
+            onChanged: (SettingsContext c, bool value) async {
+              await c.readerSource.setReaderTypographyKihonHanmen(value);
+              notifyReaderLayoutChanged(c);
+            },
+          ),
+          SettingsSwitchItem(
+            id: 'reading_display.typography_hanging_punctuation',
+            title: t.reader_typography_hanging_punctuation,
+            subtitle: t.reader_typography_hanging_punctuation_hint,
+            icon: FushiIcons.formatShapes,
+            reader: const ReaderPlacement(group: ReaderGroup.layout, order: 32),
+            value: (SettingsContext c) =>
+                c.readerSource.readerTypographyHangingPunctuation,
+            onChanged: (SettingsContext c, bool value) async {
+              await c.readerSource.setReaderTypographyHangingPunctuation(value);
+              notifyReaderLayoutChanged(c);
+            },
+          ),
+          SettingsSwitchItem(
+            id: 'reading_display.typography_harmonize_fonts',
+            title: t.reader_typography_harmonize_fonts,
+            subtitle: t.reader_typography_harmonize_fonts_hint,
+            icon: FushiIcons.formatShapes,
+            reader: const ReaderPlacement(group: ReaderGroup.layout, order: 33),
+            value: (SettingsContext c) =>
+                c.readerSource.readerTypographyHarmonizeFonts,
+            onChanged: (SettingsContext c, bool value) async {
+              await c.readerSource.setReaderTypographyHarmonizeFonts(value);
+              notifyReaderLayoutChanged(c);
+            },
+          ),
+          SettingsSegmentedItem<String>(
+            id: 'reading_display.typography_punctuation_style',
+            title: t.reader_typography_punctuation_style,
+            subtitle: t.reader_typography_punctuation_style_hint,
+            icon: FushiIcons.spaceBar,
+            defaultValue: 'normal',
+            reader: const ReaderPlacement(group: ReaderGroup.layout, order: 34),
+            options: <SettingsSegmentOption<String>>[
+              SettingsSegmentOption<String>(
+                value: 'normal',
+                label: t.reader_typography_punctuation_normal,
+              ),
+              SettingsSegmentOption<String>(
+                value: 'kaiming',
+                label: t.reader_typography_punctuation_kaiming,
+              ),
+              SettingsSegmentOption<String>(
+                value: 'fullwidth',
+                label: t.reader_typography_punctuation_fullwidth,
+              ),
+            ],
+            selected: (SettingsContext c) =>
+                c.readerSource.readerTypographyPunctuationStyle,
+            onChanged: (SettingsContext c, String value) async {
+              await c.readerSource.setReaderTypographyPunctuationStyle(value);
+              notifyReaderLayoutChanged(c);
+            },
+          ),
         ],
       ),
     ],

@@ -680,6 +680,57 @@ class ReaderSettings {
   bool get mergeImagePages => _get<bool>('merge_image_pages', true);
   Future<void> setMergeImagePages(bool v) => _set<bool>('merge_image_pages', v);
 
+  /// EPUB 阅读器渲染引擎：`'fushi_layout'`（试用，自研多语种规范引擎）或 `'webview'`（默认 WebView）。
+  String get readerRenderEngine {
+    final String raw = _get<String>('reader_render_engine', 'webview');
+    return raw == 'fushi_layout' ? 'fushi_layout' : 'webview';
+  }
+
+  Future<void> setReaderRenderEngine(String v) => _set<String>(
+    'reader_render_engine',
+    v == 'fushi_layout' ? 'fushi_layout' : 'webview',
+  );
+
+  /// 查词弹窗渲染引擎：`'fushi_layout'`（试用，自研交互排版引擎）或 `'webview'`（默认 WebView）。
+  String get popupRenderEngine {
+    final String raw = _get<String>('popup_render_engine', 'webview');
+    return raw == 'fushi_layout' ? 'fushi_layout' : 'webview';
+  }
+
+  Future<void> setPopupRenderEngine(String v) => _set<String>(
+    'popup_render_engine',
+    v == 'fushi_layout' ? 'fushi_layout' : 'webview',
+  );
+
+  /// JLREQ §2.2 / §4.2 基本版面行网格（含注音行与正文行锁定统一网格步长）。
+  bool get typographyKihonHanmen => _get<bool>('typography_kihon_hanmen', true);
+  Future<void> setTypographyKihonHanmen(bool v) =>
+      _set<bool>('typography_kihon_hanmen', v);
+
+  /// JLREQ / CLREQ 段落首尾标点悬挂（`hanging-punctuation: first allow-end`）。
+  bool get typographyHangingPunctuation =>
+      _get<bool>('typography_hanging_punctuation', true);
+  Future<void> setTypographyHangingPunctuation(bool v) =>
+      _set<bool>('typography_hanging_punctuation', v);
+
+  /// 跨语种回退字体视觉字高协调（`-fl-font-harmonize: auto`）。
+  bool get typographyHarmonizeFonts =>
+      _get<bool>('typography_harmonize_fonts', true);
+  Future<void> setTypographyHarmonizeFonts(bool v) =>
+      _set<bool>('typography_harmonize_fonts', v);
+
+  /// 东亚标点宽度制度：`'normal'`（标准挤压）、`'kaiming'`（开明制）或 `'fullwidth'`（全角制）。
+  String get typographyPunctuationStyle {
+    final String raw = _get<String>('typography_punctuation_style', 'normal');
+    if (raw == 'kaiming' || raw == 'fullwidth') return raw;
+    return 'normal';
+  }
+
+  Future<void> setTypographyPunctuationStyle(String v) => _set<String>(
+    'typography_punctuation_style',
+    (v == 'kaiming' || v == 'fullwidth') ? v : 'normal',
+  );
+
   bool get enableVerticalFontKerning => _get<bool>('vert_kerning', false);
   Future<void> setEnableVerticalFontKerning(bool v) =>
       _set<bool>('vert_kerning', v);

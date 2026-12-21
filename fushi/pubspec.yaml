@@ -118,6 +118,9 @@ dependencies:
   # 无界面拉起的那个；iOS 在 AppDelegate 答）。会话标记据此记 headless。
   fushi_launch_presence:
     path: ../packages/fushi_launch_presence
+  # 自研多语种 W3C 规范排版引擎（JLREQ/CLREQ/KLREQ/ALREQ/ILREQ/SEALREQ）的 Flutter 绑定。
+  fushi_layout:
+    path: ../packages/fushi_layout
   fushi_torrent:
     path: ../packages/fushi_torrent
   google_sign_in: ^6.2.2

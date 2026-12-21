@@ -762,6 +762,10 @@ class AnotherPopupPart {
           'Library panorama glyph atlas: words are rasterized once at the atlas em size into GPU sprites (3D content scaled per frame by the Rust core), not page chrome.',
       'lib/src/media/panorama/panorama_book_flip.dart':
           'Library panorama book flip: the opened page lays out vertical body text sized from the page height (book content), not page chrome.',
+      'lib/src/pages/implementations/dictionary_popup_layout_view.dart':
+          'fushi-layout dictionary content host passes document fontSize into FlSettings (engine typography, not Flutter chrome).',
+      'lib/src/reader/fushi_layout_reader_view.dart':
+          'fushi-layout EPUB content host passes document fontSize into FlSettings (engine typography, not Flutter chrome).',
       'lib/src/pages/implementations/popup_settings_injection.dart':
           'Popup WebView settings injection hands the theme ColorScheme '
           'surfaceContainerHigh role to buildPopupThemeCssVars as a CSS custom '
@@ -1572,6 +1576,9 @@ class AnotherPopupPart {
     const Map<String, Set<String>> allowedTokens = <String, Set<String>>{
       'lib/src/media/panorama/panorama_atlas.dart': <String>{'fontSize:'},
       'lib/src/media/panorama/panorama_book_flip.dart': <String>{'fontSize:'},
+      'lib/src/pages/implementations/dictionary_popup_layout_view.dart':
+          <String>{'fontSize:'},
+      'lib/src/reader/fushi_layout_reader_view.dart': <String>{'fontSize:'},
       'lib/src/pages/implementations/popup_settings_injection.dart': <String>{
         'surfaceContainerHigh',
       },

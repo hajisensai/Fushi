@@ -564,6 +564,18 @@ extension _ReaderNavigation on _ReaderFushiPageState {
         index >= _session.book!.chapters.length) {
       return false;
     }
+    if (_useFushiLayoutReader && _fushiLayoutController.isAttached) {
+      final int resolvedChapter = _resolveNavChapter(index);
+      _beginNavigation(
+        chapter: resolvedChapter,
+        progress: progress,
+        charOffset: charOffset ?? -1,
+        charOffsetEnd: charOffsetEnd,
+      );
+      await _fushiLayoutController.goToChapter(resolvedChapter);
+      _acceptRestoreComplete(reportedGeneration: _navigateGeneration);
+      return true;
+    }
     if (_controller == null) {
       return false;
     }
@@ -859,6 +871,21 @@ extension _ReaderNavigation on _ReaderFushiPageState {
     if (_session.book == null ||
         index < 0 ||
         index >= _session.book!.chapters.length) {
+      return;
+    }
+    if (_useFushiLayoutReader && _fushiLayoutController.isAttached) {
+      final int resolvedChapter = _resolveNavChapter(index);
+      _beginNavigation(
+        chapter: resolvedChapter,
+        progress: 0.0,
+        charOffset: -1,
+        fragment: resolvedChapter == index ? fragment : null,
+      );
+      await _fushiLayoutController.goToChapter(
+        resolvedChapter,
+        fragment: resolvedChapter == index ? fragment : null,
+      );
+      _acceptRestoreComplete(reportedGeneration: _navigateGeneration);
       return;
     }
     if (_controller == null) return;
