@@ -9,6 +9,7 @@ library;
 
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_name_referent_pass.dart';
 import 'package:fushi_engine/tts/cast/cast_name_referents.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
@@ -69,6 +70,7 @@ Future<CastNameReferentSummary> runTtsCastNameReferents({
   required CastNameReferentAsk ask,
   required Future<void> Function() save,
   bool Function()? isCancelled,
+  SettingMap settings = SettingMap.empty,
 }) async {
   final CastNameAmbiguity ambiguity = CastNameAmbiguity(table, roster: roster);
   final Map<int, List<TtsPlanSentence>> bySection =
@@ -87,6 +89,7 @@ Future<CastNameReferentSummary> runTtsCastNameReferents({
     );
     if (targets.isEmpty) continue;
     final CastNameReferentSummary done = await resolveCastNameReferents(
+      settings: settings,
       lines: <CastNameReferentLine>[
         for (final TtsPlanSentence s in sentences)
           (

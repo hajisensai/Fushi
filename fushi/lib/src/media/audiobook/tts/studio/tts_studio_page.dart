@@ -5,11 +5,13 @@
 library;
 
 import 'dart:async';
+import 'dart:io' show IOException;
 import 'dart:math' as math;
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatFailure;
 import 'package:fushi_engine/epub/epub_book.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_line_direction.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/cast/cast_name_referent_pass.dart';
@@ -234,6 +236,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     String message;
     try {
       final CastNameReferentSummary done = await runTtsCastNameReferents(
+        settings: await SettingMap.load(),
         cast: _cast,
         plan: plan,
         table: series.substitutions,
@@ -249,6 +252,10 @@ class _TtsStudioPageState extends State<TtsStudioPage>
           : t.tts_name_referents_failed(code: done.failure!);
     } on AiChatFailure catch (e) {
       message = t.tts_name_referents_failed(code: aiFailureText(e.message));
+    } on FormatException {
+      message = t.tts_name_referents_failed(code: 'invalid_setting_map');
+    } on IOException {
+      message = t.tts_name_referents_failed(code: 'io_error');
     } finally {
       asker.close();
     }

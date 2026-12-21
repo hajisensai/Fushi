@@ -33,6 +33,7 @@ import 'package:fushi_engine/ai/ai_reply_json.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/ocr_line_layout.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
@@ -278,16 +279,18 @@ class MangaAiOcrCropRequest {
   final MokuroBlock block;
 }
 
-/// 一张待读裁图在一次重读里的状态：缓存键按裁图字节算一次，读出的文字回填
+/// 一张待读裁图在一次重读里的状态：缓存键含裁图摘要，启用占位时还区分映射表、
+/// 请求模式与本地猜测（纯文字校对依赖本地底本）。读出的文字回填
 /// [text]（null = 没读到 / 校验不过）。
 class _CropRead {
-  _CropRead(this.crop, this.block) : key = sha1.convert(crop).toString();
+  _CropRead(this.crop, this.block);
 
   final Uint8List crop;
 
   /// 校验（[isPlausibleMangaAiOcrText]）用的本地块。
   final MokuroBlock block;
-  final String key;
+  late final String key;
+  late final String guess;
   String? text;
 
   /// [text] 来自磁盘缓存（没发请求）。
@@ -308,6 +311,7 @@ class MangaAiOcrRefiner {
     required this.provider,
     required this.mode,
     this.context = const MangaAiOcrContext(),
+    this.settings,
     AiChatClient Function()? clientFactory,
     this.threshold = kMangaAiOcrLowConfidenceThreshold,
     this.blocksPerRequest = kMangaAiOcrBlocksPerRequest,
@@ -320,6 +324,13 @@ class MangaAiOcrRefiner {
   /// 本实例读的是什么（漫画 / 字幕、标题、语言）。工厂在不知道媒体的地方建实例，
   /// 装配方（`prepareMangaStreamOcr`）在第一次请求前补上；之后不再改。
   MangaAiOcrContext context;
+
+  /// 一卷共享一份表，避免并发重读时同一句套用不同规则。
+  final SettingMap? settings;
+  late final Future<SettingMap> _settings = settings == null
+      ? SettingMap.load()
+      : Future<SettingMap>.value(settings!);
+
   final double threshold;
   final int blocksPerRequest;
   final AiChatClient Function() _clientFactory;
@@ -458,6 +469,7 @@ class MangaAiOcrRefiner {
           if (read != null) read,
       ],
       cache,
+      blocks: page.blocks,
       nearby: <String>[
         for (int i = 0; i < page.blocks.length; i++)
           if (!wantedSet.contains(i)) page.blocks[i].lines.join(),
@@ -514,7 +526,12 @@ class MangaAiOcrRefiner {
         if (wants(items[i].block)) i: _CropRead(items[i].crop, items[i].block),
     };
     if (reads.isEmpty) return texts;
-    await _readCrops(reads.values.toList(), cache, nearby: nearby);
+    await _readCrops(
+      reads.values.toList(),
+      cache,
+      blocks: items.map((MangaAiOcrCropRequest item) => item.block),
+      nearby: nearby,
+    );
     if (_cancelled) return List<String?>.filled(items.length, null);
     for (final MapEntry<int, _CropRead> entry in reads.entries) {
       texts[entry.key] = entry.value.text;
@@ -532,8 +549,50 @@ class MangaAiOcrRefiner {
   Future<String?> _readCrops(
     List<_CropRead> reads,
     MangaAiOcrCache? cache, {
-    List<String> nearby = const <String>[],
+    required Iterable<MokuroBlock> blocks,
+    required List<String> nearby,
   }) async {
+    if (reads.isEmpty) return null;
+    final SettingMap map;
+    final bool textOnly;
+    final MangaAiOcrContext safeContext;
+    final List<String> safeNearby;
+    try {
+      map = await _settings;
+      // 同页裁图外扩，可能带到相邻框中的字。即使命中的是缓存块、没送的
+      // 高置信度块或裁图失败的块，也整页只校对掩码文字。跨行词按块匹配。
+      textOnly =
+          !map.isEmpty &&
+          blocks.any((MokuroBlock block) {
+            final String local = block.lines.join();
+            return map.mask(local) != local;
+          });
+      safeContext = MangaAiOcrContext(
+        source: context.source,
+        title: context.title == null ? null : map.mask(context.title!),
+        language: context.language == null ? null : map.mask(context.language!),
+      );
+      safeNearby = <String>[for (final String line in nearby) map.mask(line)];
+      for (final _CropRead read in reads) {
+        read.guess = map.mask(read.block.lines.join(textOnly ? '' : '\n'));
+        final String digest = sha1.convert(read.crop).toString();
+        if (map.isEmpty) {
+          read.key = digest;
+          continue;
+        }
+        final String identity = jsonEncode(<Object>[
+          digest,
+          map.fingerprint,
+          textOnly,
+          read.guess,
+        ]);
+        read.key = sha1.convert(utf8.encode(identity)).toString();
+      }
+    } on FormatException {
+      return _fatalFailure ??= 'invalid_setting_map';
+    } on FileSystemException {
+      return _fatalFailure ??= 'unreadable_setting_map';
+    }
     final List<_CropRead> pending = <_CropRead>[];
     for (final _CropRead read in reads) {
       final String? hit = await cache?.lookup(read.key);
@@ -562,7 +621,13 @@ class MangaAiOcrRefiner {
       );
       final Map<int, String>? replies;
       try {
-        replies = await _requestBatch(batch, nearby);
+        replies = await _requestBatch(
+          batch,
+          safeNearby,
+          safeContext,
+          map,
+          textOnly: textOnly,
+        );
       } on AiChatFailure catch (error) {
         if (_cancelled) break;
         failure = error.message;
@@ -578,8 +643,16 @@ class MangaAiOcrRefiner {
       }
       for (int j = 0; j < batch.length; j++) {
         final _CropRead read = batch[j];
-        final String? text = replies[j + 1];
-        if (text == null) continue;
+        final String? reply = replies[j + 1];
+        if (reply == null) continue;
+        final String text;
+        try {
+          // OCR 仍是原文底本，替换写法留给后续制作。逐块校验，防止标记串号。
+          text = map.restoreChecked(read.guess, reply, original: true);
+        } on FormatException {
+          failure = 'bad_response';
+          continue;
+        }
         final String local = read.block.lines.join();
         if (!isPlausibleMangaAiOcrText(text, local: local, block: read.block) ||
             !mangaAiOcrReplyBelongsToCrop(
@@ -613,25 +686,38 @@ class MangaAiOcrRefiner {
   Future<Map<int, String>?> _requestBatch(
     List<_CropRead> batch,
     List<String> nearby,
-  ) async {
+    MangaAiOcrContext safeContext,
+    SettingMap map, {
+    required bool textOnly,
+  }) async {
+    final String system = textOnly
+        ? 'Proofread local OCR guesses. Correct only clear recognition errors, '
+              'preserving the original script and punctuation. Do not translate or '
+              'copy nearby text. Reply with JSON only: {"blocks":[{"id":1,"text":"..."}]}'
+        : switch (safeContext.source) {
+            MangaAiOcrSource.manga => kMangaAiOcrSystemPrompt,
+            MangaAiOcrSource.subtitle => kSubtitleAiOcrSystemPrompt,
+          };
     final String reply = await _sharedClient().complete(
       provider: provider,
       maxTokens: 256 + 192 * batch.length,
       messages: <AiChatMessage>[
-        AiChatMessage.system(switch (context.source) {
-          MangaAiOcrSource.manga => kMangaAiOcrSystemPrompt,
-          MangaAiOcrSource.subtitle => kSubtitleAiOcrSystemPrompt,
-        }),
+        AiChatMessage.system(
+          map.isEmpty ? system : '$system\n${map.instruction}',
+        ),
         AiChatMessage.user(
           buildMangaAiOcrUserPrompt(
             localGuesses: <String>[
-              for (final _CropRead read in batch) read.block.lines.join('\n'),
+              for (final _CropRead read in batch) read.guess,
             ],
             nearby: nearby,
-            context: context,
+            context: safeContext,
+            textOnly: textOnly,
+            masked: !map.isEmpty,
           ),
           images: <AiChatImage>[
-            for (final _CropRead read in batch) AiChatImage(bytes: read.crop),
+            if (!textOnly)
+              for (final _CropRead read in batch) AiChatImage(bytes: read.crop),
           ],
         ),
       ],
@@ -650,15 +736,18 @@ String buildMangaAiOcrUserPrompt({
   required List<String> localGuesses,
   required List<String> nearby,
   required MangaAiOcrContext context,
+  bool textOnly = false,
+  bool masked = false,
 }) {
   final int count = localGuesses.length;
-  final StringBuffer
-  out = StringBuffer('There are $count images, ids 1 to $count in order. ')
-    ..writeln(switch (context.source) {
-      MangaAiOcrSource.manga => 'They are text regions from the same manga.',
-      MangaAiOcrSource.subtitle =>
-        'They are subtitle lines from the same video, mostly in playback order.',
-    });
+  final StringBuffer out =
+      StringBuffer(
+        'There are $count ${textOnly ? 'blocks' : 'images'}, ids 1 to $count in order. ',
+      )..writeln(switch (context.source) {
+        MangaAiOcrSource.manga => 'They are text regions from the same manga.',
+        MangaAiOcrSource.subtitle =>
+          'They are subtitle lines from the same video, mostly in playback order.',
+      });
   final String title = context.title?.trim() ?? '';
   if (title.isNotEmpty) out.writeln('Work title: ${jsonEncode(title)}');
   final String language = context.language?.trim() ?? '';
@@ -669,7 +758,9 @@ String buildMangaAiOcrUserPrompt({
   }
   final List<String> lines = <String>[
     for (final String line in nearby)
-      if (line.trim().isNotEmpty)
+      // 掩码展开后过长就略过，避免截出半个标记。
+      if (line.trim().isNotEmpty &&
+          (!masked || line.trim().length <= kMangaAiOcrMaxNearbyLineLength))
         line.trim().length > kMangaAiOcrMaxNearbyLineLength
             ? line.trim().substring(0, kMangaAiOcrMaxNearbyLineLength)
             : line.trim(),

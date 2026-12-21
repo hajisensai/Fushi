@@ -331,6 +331,10 @@ void main() {
         StorageCategoryId.database,
         StorageEntryDeletability.no,
       ),
+      'setting-map.tsv': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
       'tts_render_jobs.json': (
         StorageCategoryId.database,
         StorageEntryDeletability.no,

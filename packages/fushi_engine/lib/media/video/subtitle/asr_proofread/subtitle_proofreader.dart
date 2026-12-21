@@ -17,6 +17,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatImage;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/ai_text_completer.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_draft.dart';
@@ -84,6 +85,7 @@ List<String> formatProofreadFrameLines(
 List<String> formatProofreadEvidenceLines(
   SubtitleEvidenceIndex evidence,
   SubtitleDraftCue cue, {
+  SettingMap settings = SettingMap.empty,
   VideoSubtitleLanguage language = VideoSubtitleLanguage.japanese,
 }) {
   final bool zh = language == VideoSubtitleLanguage.mandarin;
@@ -96,8 +98,8 @@ List<String> formatProofreadEvidenceLines(
       cue.endMs,
     ))
       sameSubtitleLanguage(m.track.language, evidence.targetLanguage)
-          ? '    $same[${m.track.kind == SubtitleEvidenceKind.ocr ? 'OCR' : text}]: ${m.text}'
-          : '    $other(${m.track.language}): ${m.text}',
+          ? '    $same[${m.track.kind == SubtitleEvidenceKind.ocr ? 'OCR' : text}]: ${settings.mask(m.text)}'
+          : '    $other(${m.track.language}): ${settings.mask(m.text)}',
   ];
 }
 
@@ -149,6 +151,7 @@ class SubtitleProofreadResult {
 class SubtitleProofreader {
   SubtitleProofreader({
     required this.completer,
+    this.settings = SettingMap.empty,
     this.batchSize = 30,
     this.contextLines = 3,
     this.concurrency = 4,
@@ -157,6 +160,7 @@ class SubtitleProofreader {
   }) : assert(batchSize > 0 && concurrency > 0 && maxAttempts > 0);
 
   final AiTextCompleter completer;
+  final SettingMap settings;
 
   /// 校对语言：选提示词（日语原文 / [kSubtitleProofreadRulesZh]）。
   final VideoSubtitleLanguage language;
@@ -245,7 +249,10 @@ class SubtitleProofreader {
       String text = c.text;
       for (final Map<String, Object?>? fix in fixes) {
         final Object? v = fix?['$i'];
-        if (v is String) text = v;
+        if (v is String) {
+          settings.restoreChecked(c.text, v);
+          text = v;
+        }
       }
       text = fullWidthSubtitlePunctuation(text);
       if (text != c.text) changed++;
@@ -306,13 +313,15 @@ class SubtitleProofreader {
     int next = lo;
     await runAiLineExchange(
       completer: completer,
-      stablePrefix: buildProofreadStablePrefix(
-        title: title,
-        glossaryText: glossaryText,
-        withEvidence: evidence != null,
-        withFrames: frames != null,
-        language: language,
-      ),
+      stablePrefix:
+          buildProofreadStablePrefix(
+            title: title,
+            glossaryText: settings.mask(glossaryText),
+            withEvidence: evidence != null,
+            withFrames: frames != null,
+            language: language,
+          ) +
+          (settings.isEmpty ? '' : '\n${settings.instruction}'),
       images: <AiChatImage>[
         for (final SubtitleReferenceFrame s in shots)
           AiChatImage(bytes: s.bytes, mimeType: 'image/jpeg'),
@@ -325,6 +334,7 @@ class SubtitleProofreader {
         only: next == lo ? null : <int>{for (int i = next; i < hi; i++) i},
         evidence: evidence,
         frameTimesMs: frameTimesMs,
+        settings: settings,
         language: language,
       ),
       absorb: (List<String> lines) {
@@ -335,7 +345,8 @@ class SubtitleProofreader {
           final int? id = record == null ? null : int.tryParse(record.$1);
           if (id == null || id < from || id >= hi) continue;
           if (got.containsKey('$id')) continue;
-          got['$id'] = record!.$2;
+          settings.restoreChecked(cues[id].text, record!.$2);
+          got['$id'] = record.$2;
           added++;
           if (id >= next) next = id + 1;
         }
@@ -448,6 +459,7 @@ String buildProofreadBatchBody({
   required int hi,
   int contextLines = 3,
   Set<int>? only,
+  SettingMap settings = SettingMap.empty,
   SubtitleEvidenceIndex? evidence,
   List<int> frameTimesMs = const <int>[],
   VideoSubtitleLanguage language = VideoSubtitleLanguage.japanese,
@@ -481,11 +493,18 @@ String buildProofreadBatchBody({
     );
     for (int k = 0; k < c.alternatives.length; k++) {
       if (c.alternatives[k].trim().isEmpty) continue;
-      lines.add('    $candidate(${k + 1}): ${c.alternatives[k]}');
+      lines.add(
+        '    $candidate(${k + 1}): ${settings.mask(c.alternatives[k])}',
+      );
     }
     if (evidence != null) {
       lines.addAll(
-        formatProofreadEvidenceLines(evidence, c, language: language),
+        formatProofreadEvidenceLines(
+          evidence,
+          c,
+          language: language,
+          settings: settings,
+        ),
       );
     }
   }

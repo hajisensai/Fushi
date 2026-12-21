@@ -11,6 +11,7 @@ import 'package:fushi_asr_core/asr_core.dart'
         parseAsrCueTokenTimings,
         serializeAsrCueTokens,
         serializeAsrCuesToSrt;
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatImage;
 import 'package:fushi_engine/asr/asr_transcript_proofreader.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/ai_text_completer.dart';
@@ -83,6 +84,33 @@ const List<String> _texts = <String>[
 ];
 
 void main() {
+  test('听写逐批保护上下文，回填后重算时间，拒绝跨句移位', () async {
+    final List<AsrCue> input = [_cue(0, '甲'), _cue(1, '乙')];
+    final SettingMap settings = SettingMap.parse(
+      'id\tsource\treplacement\nWORD\t甲\t新词',
+    );
+    final AsrTranscriptProofreadOutcome result = await AsrTranscriptProofreader(
+      settings: settings,
+      batchSize: 1,
+      completer: FakeAiCompleter((String prompt, int call) {
+        expect(prompt, isNot(contains('甲')));
+        expect(prompt, contains('[[SETTING_WORD]]'));
+        return _addPeriods(prompt, call);
+      }),
+    ).proofread(input);
+    expect(result.cues.first.text, '新词。');
+    _expectWellFormed(result.cues.first);
+    await expectLater(
+      AsrTranscriptProofreader(
+        settings: settings,
+        completer: FakeAiCompleter(
+          (String prompt, int call) => '{"0":"乙","1":"[[SETTING_WORD]]"}',
+        ),
+      ).proofread(input),
+      throwsFormatException,
+    );
+  });
+
   group('asrCueWithProofreadText', () {
     test('LCS 对齐：匹配字继承旧时间，插入的标点取前一字的时间', () {
       const AsrCue cue = AsrCue(

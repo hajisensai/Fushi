@@ -17,10 +17,15 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
+
+import 'package:fushi_engine/ai/ai_reply_json.dart';
 
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
+import 'package:fushi_engine/text/setting_map.dart';
+import 'package:fushi_engine/tts/cast/cast_setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/cast_prompt_roster.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate.dart';
@@ -83,9 +88,11 @@ class MangaAnnotateRunner {
     required this.checkpoint,
     required Future<void> cancelled,
     this.onProgress,
-    this.substitutions = const <CastTextSubstitution>[],
+    this.settings = SettingMap.empty,
+    List<CastTextSubstitution> substitutions = const <CastTextSubstitution>[],
     DateTime Function()? clock,
-  }) : _clock = clock ?? DateTime.now {
+  }) : substitutions = settings.maskingTable(substitutions),
+       _clock = clock ?? DateTime.now {
     unawaited(cancelled.then<void>((void _) => _cancelled = true));
   }
 
@@ -97,6 +104,7 @@ class MangaAnnotateRunner {
   /// （[workingRoster] 是本次运行结束时的完整角色表）。
   final Map<String, TtsCastCharacter> seriesRoster;
 
+  final SettingMap settings;
   final List<CastTextSubstitution> substitutions;
 
   final MangaAnnotateAsk ask;
@@ -129,7 +137,7 @@ class MangaAnnotateRunner {
       payload.images[line.page].blocks,
     );
     return line.say != null
-        ? text
+        ? settings.mask(text)
         : applyCastSubstitutions(text, substitutions);
   }
 
@@ -137,18 +145,72 @@ class MangaAnnotateRunner {
     if (_cancelled) throw const MangaAnnotateAbort('cancelled');
   }
 
+  // 角色、演出指示是结构化增量，不要求复述台词。只有 fix 重写原块，
+  // 必须逐块守恒；落盘恢复原词，渲染端另按当时的表决定显示与朗读。
+  String _restore(String reply, String user, MokuroImage? page) {
+    if (settings.isEmpty) return reply;
+    final Map<String, Object?>? json = decodeAiJsonObject(reply);
+    if (json == null) throw const FormatException('invalid annotation');
+    final Object? lines = json['lines'];
+    if (page != null && lines is List) {
+      for (final Object? line in lines) {
+        if (line is! Map) continue;
+        // say 是手工覆盖，模型只可通过 fix 改文字。
+        line.remove('say');
+        final Object? fixes = line['fix'];
+        if (fixes is! Map) continue;
+        for (final MapEntry<dynamic, dynamic> entry in fixes.entries) {
+          final int? index = int.tryParse(entry.key.toString());
+          if (index == null ||
+              index < 0 ||
+              index >= page.blocks.length ||
+              entry.value is! String) {
+            throw const FormatException('invalid fix');
+          }
+          settings.restoreChecked(
+            applyCastSubstitutions(
+              page.blocks[index].lines.join(),
+              substitutions,
+            ),
+            entry.value as String,
+            original: true,
+          );
+        }
+      }
+    }
+    return jsonEncode(
+      settings.restoreJson(json, maskedSource: user, original: true),
+    );
+  }
+
   /// 发请求；失败转成账本短码。非临时性失败（后面都会一样）记账后由调用方中止。
   Future<({String? reply, String? code, String? detail, bool fatal})> _ask(
     String system,
     String user, {
+    MokuroImage? page,
     List<AiChatImage> images = const <AiChatImage>[],
   }) async {
     try {
       final String reply = await ask(<AiChatMessage>[
-        AiChatMessage.system(system, cacheable: true),
+        AiChatMessage.system(
+          settings.isEmpty ? system : '$system\n${settings.instruction}',
+          cacheable: true,
+        ),
         AiChatMessage.user(user, images: images),
       ]);
-      return (reply: reply, code: null, detail: null, fatal: false);
+      return (
+        reply: _restore(reply, user, page),
+        code: null,
+        detail: null,
+        fatal: false,
+      );
+    } on FormatException {
+      return (
+        reply: null,
+        code: MangaAnnotateFailureCode.badOutput,
+        detail: null,
+        fatal: false,
+      );
     } on AiChatFailure catch (e) {
       if (e.message == kAiCancelledCode || _cancelled) {
         throw const MangaAnnotateAbort('cancelled');
@@ -321,6 +383,7 @@ class MangaAnnotateRunner {
             substitutions: substitutions,
             promptRoster: promptRoster,
           ),
+          page: image,
           images: <AiChatImage>[img],
         );
     if (r.reply == null) {

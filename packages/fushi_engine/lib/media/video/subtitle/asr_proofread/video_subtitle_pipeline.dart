@@ -23,6 +23,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/asr/asr_job_tree.dart';
 import 'package:fushi_asr_core/asr_core.dart' show AsrCueTokenTiming;
 import 'package:fushi_core/fushi_core.dart' show fushiDebugPrint;
@@ -215,11 +216,13 @@ class VideoSubtitleAiConfig {
     this.webKnowledge,
     this.proofreadConcurrency = 4,
     this.regenerateGlossary = false,
+    this.settings,
     this.frames,
   });
 
   final AiTextCompleter completer;
   final SubtitleGlossaryStore glossaryStore;
+  final SettingMap? settings;
   final WebKnowledgeClient? webKnowledge;
 
   /// 画面参考的取帧来源：非 null = S3 每批附上对应时刻的画面
@@ -600,6 +603,12 @@ class VideoSubtitlePipeline {
         List<VideoSubtitleEpisodeResult?>.filled(videoPaths.length, null);
     final List<_Episode> episodes = <_Episode>[];
 
+    // 一次任务只读一次，避免同一季并行批次用到不同版本的表。
+    final SettingMap settings = ai == null
+        ? SettingMap.empty
+        : ai!.settings ?? await SettingMap.load();
+    final String settingKey = settings.fingerprint;
+
     // 1. 识别全部集（整季模式先剔除已有字幕的集）。
     for (int i = 0; i < videoPaths.length; i++) {
       throwIfSubtitleCancelled(cancel);
@@ -700,13 +709,15 @@ class VideoSubtitlePipeline {
         state.evidenceFingerprint = fingerprint;
         await state.save(dir);
       }
-      // 画面参考开关变了：看过画面与没看过画面的校对结果不能混用，从 S3 起作废。
+      // 画面参考开关或占位表有变化，旧批缓存和已回填的成品从 S3 起作废。
       // 只在开着 AI 时比——关 AI 跑一遍不应清掉花钱换来的批缓存。
       final VideoSubtitleAiConfig? aiForFrames = ai;
       if (aiForFrames != null &&
-          (state.frames ?? false) != (aiForFrames.frames != null)) {
+          ((state.frames ?? false) != (aiForFrames.frames != null) ||
+              state.settingKey != settingKey)) {
         await resetVideoSubtitleJobFrom(dir, VideoSubtitleStage.proofread);
         state.frames = aiForFrames.frames != null;
+        state.settingKey = settingKey;
         await state.save(dir);
       }
       final SubtitleEvidenceIndex index = SubtitleEvidenceIndex(
@@ -781,6 +792,7 @@ class VideoSubtitlePipeline {
       );
       final SubtitleGlossaryBuildResult built =
           await SubtitleGlossaryBuilder(
+            settings: settings,
             completer: completer!,
             webKnowledge: aiConfig.webKnowledge,
             language: language,
@@ -805,7 +817,7 @@ class VideoSubtitlePipeline {
       report(VideoSubtitleStage.glossary, 1, 'glossary ready');
     }
 
-    final String workTitle = language.workTitle(work);
+    final String workTitle = settings.mask(language.workTitle(work));
 
     // 3. 每集 S3 → S4（AI 关闭时识别稿原样往下走）。
     for (int k = 0; k < pending.length; k++) {
@@ -817,11 +829,18 @@ class VideoSubtitlePipeline {
       }
       final SubtitleProofreadResult proofread =
           await SubtitleProofreader(
+            settings: settings,
             completer: completer!,
             concurrency: aiConfig.proofreadConcurrency,
             language: language,
           ).proofread(
-            cues: e.drafts,
+            // S3 到歌词补齐共用占位稿；原稿、时间轴和只读备选不变。
+            cues: settings.isEmpty
+                ? e.drafts
+                : [
+                    for (final SubtitleDraftCue c in e.drafts)
+                      c.copyWith(text: settings.mask(c.text)),
+                  ],
             title: workTitle,
             glossary: glossary,
             cacheDir: Directory(
@@ -855,6 +874,7 @@ class VideoSubtitlePipeline {
       );
       final SubtitleConsistencyResult consistent =
           await SubtitleConsistencyPass(
+            settings: settings,
             completer: completer,
             language: language,
           ).run(
@@ -890,7 +910,7 @@ class VideoSubtitlePipeline {
                 e.jobId: <String>[
                   for (final SubtitleDraftCue c
                       in e.finalCues ?? e.workingCues ?? e.drafts)
-                    c.text,
+                    settings.mask(c.text),
                 ],
             },
             title: workTitle,
@@ -923,6 +943,7 @@ class VideoSubtitlePipeline {
         );
         final SubtitleLyricsPassResult lyrics =
             await SubtitleLyricsPass(
+              settings: settings,
               completer: completer!,
               finder: finder,
               language: language,
@@ -952,7 +973,14 @@ class VideoSubtitlePipeline {
           videoPath: e.video,
           index: e.index,
         );
-        final List<SubtitleDraftCue> working = e.workingCues ?? e.drafts;
+        final List<SubtitleDraftCue> pendingText = e.workingCues ?? e.drafts;
+        // 先回填再按显示宽度分割，避免占位符跨行或参与宽度计算。
+        final List<SubtitleDraftCue> working = settings.isEmpty
+            ? pendingText
+            : [
+                for (final SubtitleDraftCue c in pendingText)
+                  c.copyWith(text: settings.restore(c.text)),
+              ];
         e.finalCues = displaySplitter?.call(working) ?? working;
         await writeSubtitleJobFileAtomic(
           e.finalFile,
@@ -1381,7 +1409,8 @@ class _JobState {
         ..durationMs = (decoded['durationMs'] as num?)?.round()
         ..evidenceFingerprint = decoded['evidence'] as String?
         ..audioStream = (decoded['audioStream'] as num?)?.round()
-        ..frames = decoded['frames'] as bool?;
+        ..frames = decoded['frames'] as bool?
+        ..settingKey = decoded['settingKey'] as String? ?? '';
       final Object? exports = decoded['exports'];
       if (exports is Map) {
         exports.forEach((Object? k, Object? v) {
@@ -1406,6 +1435,7 @@ class _JobState {
 
   /// 上一次 S3 有没有带画面参考（null = 改版前的任务 / 没开过 AI，按没带认）。
   bool? frames;
+  String settingKey = '';
   final Map<String, String> exports = <String, String>{};
 
   /// [path] 现在的内容是不是本管线上次写进去的那份。
@@ -1426,6 +1456,7 @@ class _JobState {
       if (audioStream != null) 'audioStream': audioStream,
       if (evidenceFingerprint != null) 'evidence': evidenceFingerprint,
       if (frames != null) 'frames': frames,
+      if (settingKey.isNotEmpty) 'settingKey': settingKey,
       'exports': exports,
     }),
   );

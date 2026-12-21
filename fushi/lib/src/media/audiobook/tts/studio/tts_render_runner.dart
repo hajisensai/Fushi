@@ -52,6 +52,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart'
     show resolveFfmpegBackend;
+import 'package:fushi_engine/text/setting_map.dart';
+import 'package:fushi_engine/tts/cast/cast_setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/tts_silence.dart';
@@ -183,7 +185,9 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     final TtsCastBundle bundle = await loadTtsCastBundle(appModel, job.bookKey);
     final TtsBookPlan plan = ttsPlanWithSubstitutions(
       await buildStudioPlan(loaded.book, tts),
-      bundle.series?.substitutions ?? const <CastTextSubstitution>[],
+      (await SettingMap.load()).renderingTable(
+        bundle.series?.substitutions ?? const <CastTextSubstitution>[],
+      ),
       cast: bundle.cast,
       roster: bundle.series?.roster ?? kTtsNoSeriesRoster,
     );

@@ -1,6 +1,7 @@
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_name_referents.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_name_referent_pass.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
@@ -62,6 +63,24 @@ void main() {
       ),
       0,
     );
+  });
+
+  test('人名判定保护候选、请求目标和上下文，回填后按原角色校验', () async {
+    final CastNameReferentSummary done = await runTtsCastNameReferents(
+      cast: cast,
+      plan: plan,
+      table: _table,
+      roster: kTtsNoSeriesRoster,
+      settings: SettingMap.parse('id\tsource\treplacement\nA\t翼\t代号\n'),
+      ask: (String system, String user) async {
+        expect(user, isNot(contains('翼')));
+        expect(user, contains('鈴木[[SETTING_A]]'));
+        return '{"refs":[{"line":1,"name":"[[SETTING_A]]","character":"鈴木[[SETTING_A]]"}]}';
+      },
+      save: () async {},
+    );
+    expect(done, (asked: 2, resolved: 2, failure: null));
+    expect(cast.nameRefsFor(0, 0), <String, String>{'翼': '鈴木翼'});
   });
 
   test('逐章问、每章判完存一次；判出的指代进选角表并改变念法', () async {

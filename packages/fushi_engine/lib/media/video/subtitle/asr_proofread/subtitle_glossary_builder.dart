@@ -22,6 +22,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/ai/web_knowledge.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/ai_text_completer.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_draft.dart';
@@ -541,6 +542,7 @@ class SubtitleGlossaryBuildResult {
 class SubtitleGlossaryBuilder {
   SubtitleGlossaryBuilder({
     required this.completer,
+    this.settings = SettingMap.empty,
     this.webKnowledge,
     this.maxParseAttempts = 3,
     this.language = VideoSubtitleLanguage.japanese,
@@ -548,6 +550,7 @@ class SubtitleGlossaryBuilder {
   }) : _clock = clock ?? DateTime.now;
 
   final AiTextCompleter completer;
+  final SettingMap settings;
 
   /// 选提示词、作品名（[VideoSubtitleLanguage.workTitle]）与校验规则。
   final VideoSubtitleLanguage language;
@@ -595,7 +598,7 @@ class SubtitleGlossaryBuilder {
     final String title = language.workTitle(context);
     final List<WebKnowledgePage> pages = web == null || !web.isEnabled
         ? const <WebKnowledgePage>[]
-        : await web.search(title);
+        : await web.search(settings.mask(title));
     final String sources = buildSubtitleGlossarySources(
       context,
       pages,
@@ -615,13 +618,14 @@ class SubtitleGlossaryBuilder {
         : (_zh ? kSubtitleGlossaryIdentityZh : kSubtitleGlossaryIdentity)
               .replaceAll(
                 '{lines}',
-                subtitleGlossaryIdentitySample(episodeTexts).join('\n'),
+                subtitleGlossaryIdentitySample(
+                  episodeTexts,
+                ).map(settings.mask).join('\n'),
               );
     // 生成 / 身份重做共用同一个前缀（规则 + 资料），只换本批的身份段。
-    final String generatePrefix = _templateHead(
-      promptTemplate,
-      '\n{identity}',
-    ).replaceAll('{title}', title).replaceAll('{sources}', sources);
+    final String generatePrefix = _templateHead(promptTemplate, '\n{identity}')
+        .replaceAll('{title}', settings.mask(title))
+        .replaceAll('{sources}', settings.mask(sources));
     final String generateTail = _templateTail(promptTemplate, '\n{identity}');
     _Prompt prompt(String extraIdentity) => (
       prefix: generatePrefix,
@@ -659,13 +663,16 @@ class SubtitleGlossaryBuilder {
         final String feedback = _zh
             ? kSubtitleGlossaryWrongWorkZh.replaceAll(
                 '{miss}',
-                coverage.miss.take(20).join('、'),
+                coverage.miss.take(20).map(settings.mask).join('、'),
               )
             : kSubtitleGlossaryWrongWork
-                  .replaceAll('{miss}', coverage.miss.take(20).join('、'))
+                  .replaceAll(
+                    '{miss}',
+                    coverage.miss.take(20).map(settings.mask).join('、'),
+                  )
                   .replaceAll(
                     '{heard}',
-                    mostCommonKatakana(spoken, 40).join('、'),
+                    mostCommonKatakana(spoken, 40).map(settings.mask).join('、'),
                   );
         items = await _ask(prompt(feedback), usage, cancel);
       }
@@ -692,13 +699,15 @@ class SubtitleGlossaryBuilder {
       if (bad.isEmpty) break;
       items = await _ask(
         (
-          prefix: _templateHead(
-            recheckTemplate,
-            '\n矛盾:',
-          ).replaceAll('{title}', title).replaceAll('{sources}', sources),
+          prefix: _templateHead(recheckTemplate, '\n矛盾:')
+              .replaceAll('{title}', settings.mask(title))
+              .replaceAll('{sources}', settings.mask(sources)),
           body: _templateTail(recheckTemplate, '\n矛盾:')
-              .replaceAll('{issues}', bad.join('\n'))
-              .replaceAll('{table}', formatSubtitleGlossaryLines(items)),
+              .replaceAll('{issues}', bad.map(settings.mask).join('\n'))
+              .replaceAll(
+                '{table}',
+                settings.mask(formatSubtitleGlossaryLines(items)),
+              ),
         ),
         usage,
         cancel,
@@ -749,15 +758,19 @@ class SubtitleGlossaryBuilder {
     final Set<String> seen = <String>{};
     await runAiLineExchange(
       completer: completer,
-      stablePrefix: prompt.prefix,
+      stablePrefix: settings.isEmpty
+          ? prompt.prefix
+          : '${prompt.prefix}\n${settings.instruction}',
       body: () => all.isEmpty
           ? prompt.body
           : '${prompt.body}\n\n'
-                '${(_zh ? kSubtitleGlossaryContinueZh : kSubtitleGlossaryContinue).replaceAll('{done}', all.map((SubtitleGlossaryEntry e) => e.ja).join('、'))}',
+                '${(_zh ? kSubtitleGlossaryContinueZh : kSubtitleGlossaryContinue).replaceAll('{done}', all.map((SubtitleGlossaryEntry e) => settings.mask(e.ja)).join('、'))}',
       absorb: (List<String> lines) {
         int added = 0;
         for (final String line in lines) {
-          final SubtitleGlossaryEntry? e = parseSubtitleGlossaryLine(line);
+          final SubtitleGlossaryEntry? e = parseSubtitleGlossaryLine(
+            settings.restore(line, original: true),
+          );
           if (e != null && seen.add(e.ja)) {
             all.add(e);
             added++;

@@ -17,6 +17,8 @@ library;
 import 'package:fushi_audio/fushi_audio.dart' show AudiobookStorage;
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/text/setting_map.dart';
+import 'package:fushi_engine/tts/cast/cast_setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/tts_silence.dart';
@@ -275,7 +277,9 @@ Future<TtsBackfillResult> backfillTtsUnvoiced({
   // 与制作流程同一口径：念的文字过系列用词替换表（手动填写的念法不过）。
   final TtsBookPlan plan = ttsPlanWithSubstitutions(
     await buildStudioPlan(loaded.book, tts),
-    bundle.series?.substitutions ?? const <CastTextSubstitution>[],
+    (await SettingMap.load()).renderingTable(
+      bundle.series?.substitutions ?? const <CastTextSubstitution>[],
+    ),
     cast: bundle.cast,
     roster: bundle.series?.roster ?? kTtsNoSeriesRoster,
   );

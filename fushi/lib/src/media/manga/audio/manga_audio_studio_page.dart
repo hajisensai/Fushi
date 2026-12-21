@@ -624,10 +624,7 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
             if (fresh.title.isEmpty) fresh.title = series.title;
             volume.series = fresh;
             volume.script.series = fresh.voices;
-            volume.script.useSeriesText(
-              substitutions: fresh.substitutions,
-              roster: fresh.roster,
-            );
+            await applyMangaRenderSettings(volume.script, fresh);
             return fresh.substitutions;
           },
         ),

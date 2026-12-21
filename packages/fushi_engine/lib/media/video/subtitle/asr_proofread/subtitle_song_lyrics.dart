@@ -23,6 +23,7 @@ import 'package:fushi_compute/fushi_compute.dart'
     show fullwidthAsciiToHalfwidth, katakanaToHiragana;
 import 'package:crypto/crypto.dart';
 import 'package:fushi_core/fushi_core.dart' show fushiDebugPrint;
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatCompletion;
 import 'package:fushi_engine/ai/web_search.dart';
 import 'package:fushi_engine/media/music/lrclib_client.dart';
@@ -498,11 +499,13 @@ class SubtitleLyricsPassResult {
 class SubtitleLyricsPass {
   SubtitleLyricsPass({
     required this.completer,
+    this.settings = SettingMap.empty,
     required this.finder,
     this.language = VideoSubtitleLanguage.japanese,
   });
 
   final AiTextCompleter completer;
+  final SettingMap settings;
   final SubtitleLyricsFinder finder;
 
   /// 选认歌 / 对齐 / 抽歌词的提示词与搜索词。
@@ -582,6 +585,7 @@ class SubtitleLyricsPass {
       reps.forEach((Object? k, Object? v) {
         final int? i = int.tryParse('$k');
         if (i == null || i < 0 || i >= out.length || v is! String) return;
+        settings.restoreChecked(cues[i].text, v);
         out[i] = out[i].copyWith(text: v, origin: 'lyrics:$source');
         any = true;
       });
@@ -626,7 +630,7 @@ class SubtitleLyricsPass {
       title: song?.$1,
       artist: song?.$2,
       sungLines: sung,
-      evidenceLines: span.evidenceLines,
+      evidenceLines: span.evidenceLines.map(settings.mask).toList(),
       language: language,
     );
     final List<SubtitleLyricsCandidate> candidates = await finder.find(
@@ -685,7 +689,7 @@ class SubtitleLyricsPass {
         for (final String s in sung) '  $s',
         if (span.evidenceLines.isNotEmpty) ...<String>[
           _zh ? SubtitleLyricsLabelsZh.evidence : '既存字幕の歌詞行:',
-          for (final String s in span.evidenceLines) '  $s',
+          for (final String s in span.evidenceLines) '  ${settings.mask(s)}',
         ],
       ].join('\n'),
       absorb: (List<String> lines) {
@@ -735,7 +739,8 @@ class SubtitleLyricsPass {
         if (songLabel != null)
           '${_zh ? SubtitleLyricsLabelsZh.song : '曲'}: $songLabel',
         _zh ? SubtitleLyricsLabelsZh.lyrics : '歌詞:',
-        for (final String l in candidate.lines) '  $l',
+        if (!settings.isEmpty) settings.instruction,
+        for (final String l in candidate.lines) '  ${settings.mask(l)}',
         '',
         _zh ? SubtitleLyricsLabelsZh.sungLines : '歌唱行:',
         for (final int i in span.cueIndexes)
@@ -750,6 +755,7 @@ class SubtitleLyricsPass {
           if (id == null || !ids.contains(id) || got.containsKey(id)) continue;
           final String text = r!.$2.trim();
           if (text.isEmpty) continue;
+          settings.restoreChecked(cues[id].text, text);
           got[id] = text;
           added++;
         }
