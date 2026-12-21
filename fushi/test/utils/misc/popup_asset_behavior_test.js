@@ -2409,6 +2409,28 @@ function sampleKanji() {
   };
 }
 
+async function testKanjiStrokes() {
+  const ctx = loadPopup();
+  const body = ctx.document.createElement('div');
+  body.prepend = item => body.appendChild(item);
+  ctx.document.createElementNS = (_, tag) => ctx.document.createElement(tag);
+  ctx.window.i18nKanjiStrokes = 'Stroke order';
+  ctx.window.flutter_inappwebview.callHandler = async (name, arg) => {
+    assert.equal(name, 'kanjiStrokes');
+    if (arg.character === '外') return null;
+    return { paths: ['M0 0L1 1'], numbers: [[2, 3, 1]], size: 109 };
+  };
+  await ctx.appendKanjiStrokes(body, '外');
+  assert(!findByClass(body, 'kanji-stroke-order'));
+  await ctx.appendKanjiStrokes(body, '水');
+  const strokes = findByClass(body, 'kanji-stroke-order');
+  assert(strokes);
+  assert.equal(strokes.children[1].children[0].getAttribute('d'), 'M0 0L1 1');
+  assert.equal(strokes.children[1].children[1].textContent, '1');
+  assert(strokes.children[2].textContent.includes('KanjiVG'));
+}
+testKanjiStrokes().catch(error => { console.error(error); process.exitCode = 1; });
+
 function testKanjiCardRendersAllFields() {
   const context = loadPopup();
   context.window.kanjiResults = [sampleKanji()];

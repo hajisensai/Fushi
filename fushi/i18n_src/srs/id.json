@@ -1376,6 +1376,8 @@
   "srs_settings_new_mix_mixed": "Campur",
   "srs_settings_new_mix_mixed_hint": "Kartu baru tersebar merata di antara ulasan hari ini.",
   "srs_settings_new_order": "Urutan kartu baru",
+  "srs_settings_new_order_deck": "By deck",
+  "srs_settings_new_order_deck_hint": "Follow the deck list from top to bottom, then card position within each deck.",
   "srs_settings_new_order_frequency": "Menurut frekuensi",
   "srs_settings_new_order_frequency_hint": "Kata umum lebih dulu, menurut peringkat frekuensi yang disimpan di setiap kartu saat dibuat (FreqSort). Peringkat disinkronkan bersama catatan, sehingga setiap perangkat menampilkan urutan yang sama. Kartu tanpa peringkat muncul setelahnya, menurut posisi.",
   "srs_settings_new_order_position": "Menurut posisi",

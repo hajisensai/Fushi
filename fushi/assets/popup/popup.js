@@ -10785,6 +10785,49 @@ function kanjiSectionInitiallyOpen(dictNames) {
 // <details class="glossary-group">，默认折叠成一行「汉字 · 粉  词典名…」，点标题行展开，
 // 交互与其它词典的折叠一致（同一套卡片皮肤 / 箭头 / 状态层）。根节点保留
 // .kanji-card-section：点空白不关弹窗的判据（handleDocumentClick）认的就是它。
+// Load once per character when the user opens the kanji group. Only parsed
+// geometry crosses the bridge. Never insert dictionary markup or remote SVG.
+async function appendKanjiStrokes(body, character) {
+    if (!window.i18nKanjiStrokes || !window.flutter_inappwebview?.callHandler) return;
+    const data = await __fushiPopupBridge.callHandler('kanjiStrokes', { character });
+    if (!data?.paths?.length || !body.isConnected) return;
+    const diagram = el('details', { className: 'kanji-stroke-order' });
+    diagram.appendChild(el('summary', { textContent: window.i18nKanjiStrokes + ' · ' + character }));
+    const svgEl = (tag) => document.createElementNS('http://www.w3.org/2000/svg', tag);
+    const svg = svgEl('svg');
+    svg.setAttribute('viewBox', '0 0 ' + data.size + ' ' + data.size);
+    svg.setAttribute('width', '10em');
+    svg.setAttribute('role', 'img');
+    svg.setAttribute('aria-label', window.i18nKanjiStrokes + ' · ' + character);
+    const paths = data.paths.map(d => {
+        const path = svgEl('path');
+        path.setAttribute('d', d);
+        path.setAttribute('fill', 'none');
+        path.setAttribute('stroke', 'currentColor');
+        path.setAttribute('stroke-linecap', 'round');
+        path.setAttribute('stroke-width', '3');
+        svg.appendChild(path);
+        return path;
+    });
+    for (const [x, y, n] of data.numbers) {
+        const text = svgEl('text');
+        text.setAttribute('x', x);
+        text.setAttribute('y', y);
+        text.setAttribute('font-size', '8');
+        text.setAttribute('fill', 'currentColor');
+        text.textContent = String(n);
+        svg.appendChild(text);
+    }
+    diagram.addEventListener('toggle', () => {
+        if (!diagram.open || __fushiPopupReducedMotion()) return;
+        paths.forEach((path, i) => path.animate?.([{ opacity: 0.12 }, { opacity: 1 }],
+            { duration: 220, delay: i * 220, fill: 'backwards' }));
+    });
+    diagram.appendChild(svg);
+    diagram.appendChild(el('div', { textContent: 'KanjiVG · CC BY-SA 3.0' }));
+    body.prepend(diagram);
+}
+
 function buildKanjiCards() {
     const kanji = window.kanjiResults;
     if (!Array.isArray(kanji) || kanji.length === 0) {
@@ -10826,6 +10869,15 @@ function buildKanjiCards() {
 
     const body = el('div', { className: 'kanji-card-body' });
     for (const card of cards) body.appendChild(card);
+    if (window.i18nKanjiStrokes) {
+        const showStrokes = () => {
+            if (!section.open) return;
+            section.removeEventListener('toggle', showStrokes);
+            for (const c of characters) void appendKanjiStrokes(body, c);
+        };
+        section.addEventListener('toggle', showStrokes);
+        showStrokes();
+    }
     section.appendChild(body);
     return section;
 }

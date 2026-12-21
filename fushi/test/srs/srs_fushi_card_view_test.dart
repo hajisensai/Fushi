@@ -973,6 +973,49 @@ void main() {
     );
   });
 
+  testWidgets('英文卡开启正面读音时也只展示 IPA', (WidgetTester tester) async {
+    await pump(
+      tester,
+      answer: false,
+      appearance: const SrsCardAppearance(frontReading: true),
+      fields: _fields(<String, String>{
+        'Term': 'test',
+        'TermFurigana': 'test',
+        'TermReading': 'test',
+        'IPA': '/test/',
+      }),
+    );
+    expect(find.byKey(const ValueKey<String>('srs-fushi-ipa')), findsOne);
+    expect(find.byType(SrsPitchGraph), findsNothing);
+  });
+
+  testWidgets('英文卡背面优先 IPA，缺失时仅保留不同于词头的读音', (WidgetTester tester) async {
+    for (final (String reading, String ipa, int count)
+        in <(String, String, int)>[
+          ('rollerblading', '/ˈroʊlərˌbleɪdɪŋ/', 0),
+          ('Rollerblading', '', 0),
+          ('roller-blading', '', 1),
+          ('roller-blading', '/ˈroʊlərˌbleɪdɪŋ/', 0),
+        ]) {
+      await pump(
+        tester,
+        answer: true,
+        fields: _fields(<String, String>{
+          'Term': 'rollerblading',
+          'TermReading': reading,
+          'TermFurigana': '',
+          'PitchPosition': '',
+          'IPA': ipa,
+        }),
+      );
+      expect(find.byType(SrsPitchGraph), findsNWidgets(count));
+      expect(
+        find.byKey(const ValueKey<String>('srs-fushi-ipa')),
+        ipa.isEmpty ? findsNothing : findsOne,
+      );
+    }
+  });
+
   testWidgets('多个声调：每个声调各画一张声调图，不只画第一个', (WidgetTester tester) async {
     await pump(
       tester,

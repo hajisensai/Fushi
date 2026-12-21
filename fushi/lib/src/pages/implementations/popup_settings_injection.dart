@@ -1330,6 +1330,7 @@ $tocI18nJs
       window.__fushiDictUnifiedStyle = ${prefs.dictionaryUnifiedStyle};
       window.__fushiApplyDictUnifiedStyle?.();
     }
+    window.i18nKanjiStrokes = ${jsonEncode(t.srs_card_appearance_kanji_strokes)};
     window.i18nKanjiSection = ${jsonEncode(t.dict_category_kanji)};
     window.dictionaryDisplayNames = $dictionaryDisplayNames;
 ''';
