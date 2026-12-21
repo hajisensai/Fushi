@@ -147,7 +147,13 @@ class LocalAudioManager {
     }
   }
 
-  Future<void> setEntries(List<LocalAudioDbEntry> input) async {
+  Future<void> setEntries(List<LocalAudioDbEntry> input) =>
+      _commitEntries(input);
+
+  Future<void> _commitEntries(
+    List<LocalAudioDbEntry> input, {
+    Set<String> removedPaths = const <String>{},
+  }) async {
     // 唯一的登记写入口顺手补内容身份（拍板 pr3481）：调用方从音频源配置重建
     // 条目时手里没有身份（AudioSourceConfig 不带它），这里从进程内缓存取——
     // [importFile] 刚算过、或启动回填算过的库都在缓存里。只查缓存不扫库，
@@ -158,12 +164,36 @@ class LocalAudioManager {
             ? e
             : e.copyWith(contentId: cachedLocalAudioContentId(e.path)),
     ];
-    await _prefsRepo.setPref(
-      'local_audio_dbs',
-      jsonEncode(dbs.map((e) => e.toJson()).toList()),
-    );
-    await _prefsRepo.setPref('local_audio_db_path', '');
-    await _prefsRepo.setPref('local_audio_db_display_name', '');
+    // 对端按内容删除、直接移除都不经过 AppModel.setAudioSourceConfigs。
+    // 同一次提交摘掉活配置里对应的来源，否则回收会把旧来源当作另一份引用。
+    // 操作原始列表：保留未知字段、其他类型、顺序，以及同路径的幸存登记。
+    final Map<String, Object> updates = <String, Object>{
+      'local_audio_dbs': jsonEncode(dbs.map((e) => e.toJson()).toList()),
+      'local_audio_db_path': '',
+      'local_audio_db_display_name': '',
+    };
+    if (removedPaths.isNotEmpty) {
+      final Set<String> detached = removedPaths.difference(
+        dbs.map((e) => e.path).toSet(),
+      );
+      final Object? sources = _prefsRepo.getPref(
+        'audio_source_configs',
+        defaultValue: null,
+      );
+      if (sources is List<Object?>) {
+        final List<Object?> remaining = <Object?>[
+          for (final Object? source in sources)
+            if (source is! Map<String, dynamic> ||
+                source['kind'] != 'localAudio' ||
+                !detached.contains(source['path']))
+              source,
+        ];
+        if (remaining.length != sources.length) {
+          updates['audio_source_configs'] = remaining;
+        }
+      }
+    }
+    await _prefsRepo.setPrefs(updates);
     await TtsChannel.instance.setLocalAudioDbs(
       dbs.where((e) => e.enabled).map(_configFor).toList(),
     );
@@ -465,7 +495,7 @@ class LocalAudioManager {
     Iterable<String> removed,
   ) async {
     // 先提交登记；失败时仍保留原副本。只核对本次摘掉的路径，不扫其他孤儿。
-    await setEntries(kept);
+    await _commitEntries(kept, removedPaths: removed.toSet());
     await _withMigrationLock(
       () => _prefsRepo.reclaimAudioCopies(
         directory: libraryDirectory,

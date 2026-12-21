@@ -522,6 +522,47 @@ void main() {
   });
 
   test(
+    'peer deletion detaches only live sources and respects other profiles',
+    () async {
+      final LocalAudioDbEntry x = await addLibrary('shared.db', 'Shared');
+      final int id = await db.insertProfile(
+        ProfilesCompanion.insert(name: 'other', createdAt: 1, updatedAt: 1),
+      );
+      final List<Map<String, Object>> shared = <Map<String, Object>>[
+        <String, Object>{
+          'kind': 'localAudio',
+          'path': x.path,
+          'enabled': false,
+        },
+      ];
+      await db.upsertProfileSetting(
+        ProfileSettingsCompanion.insert(
+          profileId: id,
+          category: 'pref',
+          key: 'audio_source_configs',
+          value: PrefCodec.encode(shared),
+        ),
+      );
+      final Map<String, Object> remote = <String, Object>{
+        'kind': 'remoteAudio',
+        'label': 'Shared',
+        'enabled': false,
+        'custom': 123,
+      };
+      await prefs.setPref('audio_source_configs', <Object>[...shared, remote]);
+      expect(
+        await appModel.localAudioManager.removeByContentId(x.contentId!),
+        1,
+      );
+      expect(prefs.getPref('audio_source_configs'), <Object>[remote]);
+      expect(File(x.path).existsSync(), isTrue);
+      await db.replaceProfileSettings(id, []);
+      await appModel.localAudioManager.pruneOrphans([]);
+      expect(File(x.path).existsSync(), isFalse);
+    },
+  );
+
+  test(
     'HBK-AUDIT-022: a peer deletion removes the library with that content '
     'identity, not the local library that happens to share its name',
     () async {
@@ -551,6 +592,12 @@ void main() {
         <String>['android.db'],
       );
       expect(File(x.path).existsSync(), isFalse);
+      expect(
+        prefs.audioSourceConfigs
+            .where((s) => s.kind == AudioSourceKind.localAudio)
+            .map((s) => s.path),
+        <String>[y.path],
+      );
       expect(File(y.path).existsSync(), isTrue, reason: '同名的另一份库不能被删');
     },
   );
