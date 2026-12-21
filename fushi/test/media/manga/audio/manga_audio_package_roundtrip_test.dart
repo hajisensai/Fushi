@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:fushi/src/media/manga/audio/manga_audio_management.dart';
 
 import 'package:crypto/crypto.dart' show sha1;
 import 'package:drift/drift.dart' show Value;
@@ -240,6 +241,43 @@ void main() {
     await sourceDb.close();
     await targetDb.close();
     if (await tmp.exists()) await tmp.delete(recursive: true);
+  });
+
+  test('解绑保留音频，只有单独清理未登记的卷才回收本机文件', () async {
+    final File file = mangaRenderManifestFile(source, _bookKey);
+    Future<void> run(MangaAudioAction action) => manageMangaAudio(
+      source,
+      _bookKey,
+      action,
+      checkBusy: (String _) => null,
+    );
+    await expectLater(
+      run(MangaAudioAction.cleanUnlinkedFiles),
+      throwsStateError,
+    );
+    for (final MangaAudioAction action in MangaAudioAction.values) {
+      for (final MangaVolumeBusy busy in MangaVolumeBusy.values) {
+        await expectLater(
+          manageMangaAudio(
+            source,
+            _bookKey,
+            action,
+            checkBusy: (String _) => busy,
+          ),
+          throwsA(isA<MangaVolumeBusyException>()),
+        );
+      }
+    }
+    expect(await sourceDb.getAudiobookByBookKey(_bookKey), isNotNull);
+    await run(MangaAudioAction.unlink);
+    expect(await sourceDb.getAudiobookByBookKey(_bookKey), isNull);
+    expect(await file.exists(), isTrue);
+    await run(MangaAudioAction.cleanUnlinkedFiles);
+    expect(await file.exists(), isFalse);
+    expect(
+      await mangaAudioScriptStoreFor(source).fileFor(_bookKey).exists(),
+      isTrue,
+    );
   });
 
   Future<String> exportPackage({bool scriptOnly = false}) async {
