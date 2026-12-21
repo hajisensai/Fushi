@@ -30,7 +30,6 @@ import 'package:fushi_anki/fushi_anki_core.dart'
         ankiFillTypeAnswer,
         ankiHasTypeAnswerSlot,
         kAnkiTypeAnswerInputId;
-import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/srs/srs_web_inspector.dart';
 import 'package:fushi/src/webview/webview_new_window.dart';
@@ -45,8 +44,7 @@ import 'package:fushi/src/pages/implementations/srs/srs_card_lookup.dart';
 import 'package:fushi/src/reader/reader_host_hover_lookup.dart';
 import 'package:fushi/src/reader/reader_selection_data.dart';
 import 'package:fushi/src/reader/reader_selection_scripts.dart';
-import 'package:fushi/src/reader/reader_settings.dart'
-    show ReaderCustomFontCss, isValidFontData;
+import 'package:fushi/src/reader/custom_font_file_serving.dart';
 import 'package:fushi/src/srs/kanji_stroke_library.dart';
 import 'package:fushi/src/srs/srs_card_appearance.dart';
 import 'package:fushi/src/srs/srs_card_autoplay.dart'
@@ -2216,8 +2214,9 @@ Future<SrsMediaRangeReply?> _readMediaReply(File file, String? range) async {
   }
 }
 
-/// 卡面字体请求的响应：路径必须在 [fontRoot]（app 字体库目录）之内、在当前外观引用的
-/// [whitelist] 里、文件存在且文件头是字体魔数，否则 404。不是卡面字体 URL 时返回 null。
+/// 卡面字体请求的响应：判定与阅读器、查词弹窗同一份（[serveCustomFontFile]）——路径必须在
+/// [fontRoot]（app 字体库目录）之内、在当前外观引用的 [whitelist] 里、文件过
+/// `FontFileHealth` 判定，否则 404。不是卡面字体 URL 时返回 null。
 @visibleForTesting
 Future<WebResourceResponse?> srsCardFontResponse(
   Uri url, {
@@ -2226,25 +2225,14 @@ Future<WebResourceResponse?> srsCardFontResponse(
 }) async {
   final String? requested = srsFontPathFromUrl(url);
   if (requested == null) return null;
-  Uint8List? bytes;
-  if (fontRoot != null) {
-    final String? safe = ReaderCustomFontCss.safeFontPath(
-      requested,
-      allowedRoots: <String>[fontRoot],
-    );
-    if (safe != null && whitelist.contains(p.canonicalize(safe))) {
-      try {
-        final File file = File(safe);
-        if (file.existsSync()) {
-          final Uint8List data = await file.readAsBytes();
-          if (isValidFontData(data)) bytes = data;
-        }
-      } on FileSystemException {
-        bytes = null;
-      }
-    }
-  }
-  if (bytes == null) {
+  final CustomFontFileReply? reply = fontRoot == null
+      ? null
+      : await serveCustomFontFile(
+          requested,
+          allowedRoots: <String>[fontRoot],
+          whitelist: whitelist,
+        );
+  if (reply is! CustomFontFileServed) {
     return webViewEmptyResponse(
       contentType: 'text/plain',
       statusCode: 404,
@@ -2253,14 +2241,11 @@ Future<WebResourceResponse?> srsCardFontResponse(
     );
   }
   return webViewResponse(
-    contentType: srsMediaMimeType(requested),
+    contentType: reply.mimeType,
     statusCode: 200,
     reasonPhrase: 'OK',
-    headers: const <String, String>{
-      'Access-Control-Allow-Origin': '*',
-      'Cache-Control': 'private, max-age=3600',
-    },
-    data: bytes,
+    headers: kCustomFontResponseHeaders,
+    data: reply.bytes,
   );
 }
 

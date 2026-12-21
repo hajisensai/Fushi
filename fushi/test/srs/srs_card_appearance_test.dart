@@ -21,6 +21,8 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/srs/srs_card_origin.dart';
+import 'package:fushi/src/reader/font_file_health.dart';
+import 'package:fushi/src/reader/font_language_scope.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:material_ui/material_ui.dart';
@@ -29,6 +31,7 @@ import 'package:path/path.dart' as p;
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
 import '../helpers/memory_prefs.dart';
+import '../helpers/test_sfnt.dart';
 
 const SrsCardLabels _labels = SrsCardLabels(
   allDefinitions: '全部"释义"',
@@ -160,10 +163,20 @@ void main() {
     });
 
     test('字体库链：排在默认链之前，导入文件出 @font-face（只认字体目录内），系统字体只进族名', () {
-      final String root = p.join(Directory.systemTemp.path, 'fonts-root');
+      final String root = Directory.systemTemp
+          .createTempSync('fonts-root')
+          .path;
+      addTearDown(() => Directory(root).deleteSync(recursive: true));
+      // 导入文件要真实存在且结构合法（FontFileHealth），否则不出 @font-face。
+      final String klee = p.join(root, 'klee.ttf');
+      File(klee).writeAsBytesSync(buildTestSfnt());
+      // 卡面 CSS 里的家族名 = 显示名 + 文件身份（BUG-6231）。
+      final String kleeFamily = FontFileHealth.of(
+        klee,
+      ).familyNameFor('Klee One');
       final List<Map<String, dynamic>> fonts = <Map<String, dynamic>>[
         <String, dynamic>{'name': 'Inter'},
-        <String, dynamic>{'name': 'Klee One', 'path': p.join(root, 'klee.ttf')},
+        <String, dynamic>{'name': 'Klee One', 'path': klee},
         <String, dynamic>{'name': 'Off', 'enabled': false},
         <String, dynamic>{
           'name': 'Evil',
@@ -178,22 +191,22 @@ void main() {
       expect(
         css,
         contains(
-          '@font-face { font-family: "Klee One"; src: url("https://srs.local/fonts/',
+          '@font-face { font-family: "$kleeFamily"; src: url("https://srs.local/fonts/',
         ),
       );
       expect(css, isNot(contains('Evil')), reason: '目录外的字体文件等于没选');
       expect(css, isNot(contains('"Off"')));
       expect(
         css,
-        contains('--fushi-srs-font-ja:"Inter", "Klee One", "Hiragino Sans"'),
+        contains('--fushi-srs-font-ja:"Inter", "$kleeFamily", "Hiragino Sans"'),
       );
       expect(
         css,
-        contains('--fushi-srs-font-zh:"Inter", "Klee One", "PingFang SC"'),
+        contains('--fushi-srs-font-zh:"Inter", "$kleeFamily", "PingFang SC"'),
       );
       expect(
         css,
-        contains('--fushi-srs-font-ui:"Inter", "Klee One", system-ui'),
+        contains('--fushi-srs-font-ui:"Inter", "$kleeFamily", system-ui'),
       );
 
       // 没有字体目录：只留系统字体，文件一律不出。
@@ -202,7 +215,7 @@ void main() {
       expect(noRoot, contains('--fushi-srs-font-ja:"Inter", "Hiragino Sans"'));
 
       expect(srsCardFontWhitelist(fonts, fontRoot: root), <String>{
-        p.canonicalize(p.join(root, 'klee.ttf')),
+        p.canonicalize(klee),
       });
       expect(srsCardFontWhitelist(fonts, fontRoot: null), isEmpty);
     });
@@ -628,7 +641,7 @@ void main() {
     setUp(() {
       root = Directory.systemTemp.createTempSync('srs-fonts-');
       good = File(p.join(root.path, 'good.ttf'))
-        ..writeAsBytesSync(<int>[0, 1, 0, 0, ...List<int>.filled(64, 7)]);
+        ..writeAsBytesSync(buildTestSfnt());
       junk = File(p.join(root.path, 'junk.ttf'))
         ..writeAsBytesSync(<int>[0x50, 0x4b, 3, 4, ...List<int>.filled(64, 1)]);
     });
@@ -647,7 +660,7 @@ void main() {
       });
       expect(r!.statusCode, 200);
       expect(r.data, isA<Uint8List>());
-      expect(r.data!.length, 68);
+      expect(r.data!.length, buildTestSfnt().length);
     });
 
     test('外观没引用 / 魔数不对 / 目录外 → 404；不是字体 URL → null', () async {
@@ -873,5 +886,43 @@ void main() {
         });
       }
     }
+  });
+
+  test('卡面分语言变量按字体的语言范围取舍（中文字体不进日文变量）', () {
+    final String css = _css(
+      const SrsCardAppearance(),
+      fonts: <Map<String, dynamic>>[
+        <String, dynamic>{
+          'name': 'Noto Serif SC',
+          kFontLanguagesKey: <String>['zh'],
+        },
+        <String, dynamic>{
+          'name': 'Klee One',
+          kFontLanguagesKey: <String>['ja'],
+        },
+        <String, dynamic>{'name': 'Inter'},
+      ],
+    );
+    expect(
+      css,
+      contains('--fushi-srs-font-ja:"Klee One", "Inter", "Hiragino Sans"'),
+    );
+    expect(
+      css,
+      contains('--fushi-srs-font-zh:"Noto Serif SC", "Inter", "PingFang SC"'),
+    );
+    expect(
+      css,
+      contains(
+        '--fushi-srs-font-zh-hant:"Noto Serif SC", "Inter", "PingFang SC"',
+      ),
+    );
+    // 界面文字跟显示语言，不看范围。
+    expect(
+      css,
+      contains(
+        '--fushi-srs-font-ui:"Noto Serif SC", "Klee One", "Inter", system-ui',
+      ),
+    );
   });
 }

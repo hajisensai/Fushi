@@ -4,11 +4,9 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi_engine/dictionary/dictionary_media_types.dart';
-import 'package:fushi_engine/epub/epub_book.dart' show fallbackMimeType;
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
-import 'package:fushi/src/reader/reader_settings.dart'
-    show ReaderCustomFontCss, isValidFontData;
-import 'package:path/path.dart' as p;
+import 'package:fushi/src/reader/custom_font_file_serving.dart';
+import 'package:fushi/src/reader/reader_settings.dart' show ReaderCustomFontCss;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/webview/webview_resource_response.dart';
 import 'package:fushi_anki/fushi_anki.dart';
@@ -78,32 +76,16 @@ bool get kInAppPopupFontUrlSupported =>
 /// 本平台 in-app 弹窗应使用的字体 URL 构造器（前提 [kInAppPopupFontUrlSupported]）。
 String inAppDictionaryFontUrl(String safePath) =>
     kPopupDocumentServedViaCustomScheme
-    ? _versionedFontUrl(kDictionaryFontSchemeUrlPrefix, safePath)
+    ? '$kDictionaryFontSchemeUrlPrefix${Uri.encodeComponent(safePath)}'
     : dictionaryFontUrl(safePath);
 
 /// 把通过白名单校验的绝对字体路径编成 [kDictionaryFontUrlPrefix] 下的 URL。
 ///
-/// URL 末尾带 `?v=<mtimeUs>-<size>` 内容版本戳。**不是装饰**：内联路径的缓存键本来
-/// 就是 `(path, mtime, size)`（见 DictionaryFontCss 的 _dataUrlCache，注释写明「文件
-/// 被原地覆盖时 mtime/size 变化自动失效」）。换成 URL 之后，如果 URL 只含路径，用户
-/// 用同名文件覆盖导入的字体后产出的 URL 一字不变，而响应带着 `max-age`——浏览器可能
-/// 在缓存期内继续用旧字节。那是相对内联模式的**行为倒退**。版本戳让覆盖后的 URL 天然
-/// 变成一条新资源。stat 失败时退化成不带版本（仍可用，只是失去自动失效）。
+/// 内容版本戳（`?v=<mtimeUs>-<size>`）不在这里加：`DictionaryFontCss.build` 对所有
+/// 用途的字体 URL 统一经 `ReaderCustomFontCss.versionedFontUrl` 加，拦截器剥掉它再
+/// 解析路径。
 String dictionaryFontUrl(String safePath) =>
-    _versionedFontUrl(kDictionaryFontUrlPrefix, safePath);
-
-String _versionedFontUrl(String prefix, String safePath) {
-  String version = '';
-  try {
-    final FileStat stat = FileStat.statSync(safePath);
-    if (stat.type != FileSystemEntityType.notFound) {
-      version = '?v=${stat.modified.microsecondsSinceEpoch}-${stat.size}';
-    }
-  } catch (_) {
-    // 拿不到版本不影响可用性，只是少了自动失效。
-  }
-  return '$prefix${Uri.encodeComponent(safePath)}$version';
-}
+    '$kDictionaryFontUrlPrefix${Uri.encodeComponent(safePath)}';
 
 /// 这条 URL 后面跟着的字体路径段（去掉前缀）；不是字体 URL 时返回 null。
 String? _fontUrlTail(Uri url) {
@@ -127,12 +109,11 @@ bool isDictionaryFontUrl(Uri url) => _fontUrlTail(url) != null;
 /// 服务 [kDictionaryFontUrlPrefix] 下的字体请求；不是字体 URL 时返回 null（交回
 /// 其它拦截分支）。
 ///
-/// 三道校验照抄阅读器 `/fonts/` 那条已在生产跑了很久的路径，一道都不少：
-///   ① 路径必须落在 [allowedRoots]（`safeCustomFontPath` 做规范化 + 前缀比对，
-///      挡 `..` 逃逸）；
+/// 判定与阅读器 `/fonts/`、复习卡面 `/fonts/` 同一份（[serveCustomFontFile]）：
+///   ① 路径必须落在 [allowedRoots]（规范化 + 前缀比对，挡 `..` 逃逸）；
 ///   ② 路径必须在**当前配置的字体白名单**里——光有目录白名单不够，
 ///      那样任何能影响注入 CSS 的人都能读走该目录下的任意文件；
-///   ③ 字节必须通过字体魔数校验，避免把任意文件当字体吐出去。
+///   ③ 文件必须过 `FontFileHealth` 判定，避免把任意文件 / 坏字体当字体吐出去。
 /// 另外必须带 `Access-Control-Allow-Origin`：字体是强制 CORS 模式的子资源，而弹窗
 /// 文档在 Android 是 `file://`、在 Windows 是 opaque origin，都与 `fushi.local`
 /// 不同源，没有这个头字体会被静默拒绝（表现为「字体没生效」而不是报错）。
@@ -154,10 +135,7 @@ Future<WebResourceResponse?> dictionaryFontWebResourceResponse(
     contentType: font.contentType,
     statusCode: 200,
     reasonPhrase: 'OK',
-    headers: const <String, String>{
-      'Access-Control-Allow-Origin': '*',
-      'Cache-Control': 'max-age=3600',
-    },
+    headers: kCustomFontResponseHeaders,
     data: data,
   );
 }
@@ -196,7 +174,8 @@ class _FontLookup {
   final String contentType;
 }
 
-/// 两种宿主共用的三道校验；不是字体 URL 时返回 null。
+/// 两种宿主共用的入口：解出 URL 里的路径，交 [serveCustomFontFile] 判定；不是字体
+/// URL 时返回 null。
 Future<_FontLookup?> _lookupDictionaryFont(
   Uri url, {
   required Iterable<String> allowedRoots,
@@ -218,34 +197,16 @@ Future<_FontLookup?> _lookupDictionaryFont(
     return const _FontLookup.denied();
   }
 
-  final String? safePath = ReaderCustomFontCss.safeFontPath(
+  switch (await serveCustomFontFile(
     requested,
     allowedRoots: allowedRoots,
-  );
-  if (safePath == null) {
-    _logFontDenial('font outside allowed directory: $requested');
-    return const _FontLookup.denied();
-  }
-  if (!whitelistedPaths.contains(p.canonicalize(safePath))) {
-    _logFontDenial('font not in configured list: $requested');
-    return const _FontLookup.denied();
-  }
-
-  try {
-    final File file = File(safePath);
-    if (!file.existsSync()) {
-      _logFontDenial('font not found: $safePath');
+    whitelist: whitelistedPaths,
+  )) {
+    case CustomFontFileServed(:final Uint8List bytes, :final String mimeType):
+      return _FontLookup.ok(bytes, mimeType);
+    case CustomFontFileRefused(:final String reason):
+      _logFontDenial(reason);
       return const _FontLookup.denied();
-    }
-    final Uint8List data = await file.readAsBytes();
-    if (!isValidFontData(data)) {
-      _logFontDenial('font corrupted: $safePath (${data.length} B)');
-      return const _FontLookup.denied();
-    }
-    return _FontLookup.ok(data, fallbackMimeType(safePath));
-  } catch (e) {
-    _logFontDenial('font read failed: $safePath ($e)');
-    return const _FontLookup.denied();
   }
 }
 

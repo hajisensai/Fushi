@@ -7,6 +7,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
 import 'package:fushi/src/pages/implementations/font_preview/system_font_catalog.dart';
 import 'package:fushi/src/reader/custom_font_library.dart';
+import 'package:fushi/src/reader/font_language_scope.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/settings/settings_cli_tasks.dart';
 import 'package:fushi/src/settings/settings_context.dart';
@@ -50,6 +51,8 @@ Map<String, Object?> ctlFontRecord(CustomFontCatalogRow row) {
       for (final FontTarget target in FontTarget.values)
         if (row.targetEnabled.containsKey(target)) target.name,
     ],
+    // 内容语言范围；空表 = 所有语言。
+    'languages': row.languages.toJson(),
   };
 }
 
@@ -104,6 +107,14 @@ List<SettingsItem> fontCatalogFlowOps() => <SettingsItem>[
         SettingsCliParam(
           'targets',
           help: '用途，逗号分隔：$_targetNames；新增省略 = body，修改时整体替换（空串 = 不用于任何用途）',
+          required: false,
+        ),
+        const SettingsCliParam(
+          'languages',
+          help:
+              '修改：内容语言范围，逗号分隔的 BCP-47 标签（ja / zh-Hans / zh-Hant / ko / en…），'
+              '整体替换；空串 = 所有语言。按内容语言渲染的用途（正文、歌词、查词弹窗、复习卡面）'
+              '只在内容属于这些语言时用这款字体',
           required: false,
         ),
         const SettingsCliParam(
@@ -362,13 +373,26 @@ Future<Object?> _updateFont(
 ) async {
   final CustomFontLibrary lib = _lib(c);
   for (final String key in fields.keys) {
-    if (key != 'targets' && key != 'position') {
-      throw ArgumentError('修改只认 targets / position（$key 只用于新增）');
+    if (key != 'targets' && key != 'position' && key != 'languages') {
+      throw ArgumentError('修改只认 targets / languages / position（$key 只用于新增）');
     }
   }
   CustomFontCatalogRow? row;
   if (fields.containsKey('targets')) {
     row = await lib.setTargets(id, _targetsArg(fields, add: false));
+  }
+  final String? languages = fields['languages'];
+  if (languages != null) {
+    final List<String> tags = <String>[
+      for (final String part in languages.split(','))
+        if (part.trim().isNotEmpty) part.trim(),
+    ];
+    for (final String tag in tags) {
+      if (FontLanguageScope.of(<String>[tag]).isAll) {
+        throw FormatException('不是语言标签：$tag');
+      }
+    }
+    row = await lib.setLanguages(id, FontLanguageScope.of(tags));
   }
   final String? position = fields['position'];
   if (position != null) {
