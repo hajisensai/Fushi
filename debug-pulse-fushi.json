@@ -1,12 +1,50 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-21T07:50:45Z",
+ "generatedAt": "2026-12-21T08:58:43Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "f26c0d0d9d661dc3d6c31cabe42bb0f9787fd8a2",
   "seq": 38400
  },
  "builds": [
+  {
+   "seq": 38399,
+   "version": "3.4.2",
+   "sha": "fa07e5ffa7eb3c5b808c57cca081ad73e9d9d577",
+   "unknown": false,
+   "publishedAt": "2026-12-21T08:58:26Z",
+   "testflight": true,
+   "baseSeq": 38349,
+   "prs": [
+    5458
+   ],
+   "direct": [
+    {
+     "sha": "d3abed131499043886461efb5e66553657466d75",
+     "subject": "chore(readme): refresh development activity chart [skip ci]"
+    },
+    {
+     "sha": "2d9f628b1c12ad54f5982ada2266778289f99b19",
+     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+    }
+   ],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/50753623078"
+    },
+    "windows": {
+     "state": "ok"
+    },
+    "macos": {
+     "state": "ok"
+    },
+    "ios": {
+     "state": "ok"
+    }
+   }
+  },
   {
    "seq": 38349,
    "version": "3.4.2",
@@ -149,87 +187,35 @@
      "state": "ok"
     }
    }
-  },
-  {
-   "seq": 38337,
-   "version": "3.4.2",
-   "sha": "f19e9ea4e70a00b9b0ae21b7fe78f83b676079bb",
-   "unknown": false,
-   "publishedAt": "2026-12-20T17:27:04Z",
-   "testflight": true,
-   "baseSeq": 38332,
-   "prs": [
-    5448
-   ],
-   "direct": [],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50651471593"
-    },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
   }
  ],
  "pending": {
   "headSha": "f26c0d0d9d661dc3d6c31cabe42bb0f9787fd8a2",
   "headSeq": 38400,
-  "prs": [
-   5458
-  ],
+  "prs": [],
   "direct": [
    {
     "sha": "f26c0d0d9d661dc3d6c31cabe42bb0f9787fd8a2",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on fa07e5ffa [skip ci]"
-   },
-   {
-    "sha": "d3abed131499043886461efb5e66553657466d75",
-    "subject": "chore(readme): refresh development activity chart [skip ci]"
-   },
-   {
-    "sha": "2d9f628b1c12ad54f5982ada2266778289f99b19",
-    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
    }
   ],
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50753623078"
+    "state": "none"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50753623275"
+    "state": "none"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50753623275"
+    "state": "none"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50753623275"
+    "state": "none"
    }
   }
  },
  "prs": {
-  "5448": {
-   "number": 5448,
-   "title": "integ: 释放旧提交本地分片并按需回收 Linux 发布机空间",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-20T16:38:23Z",
-   "additions": 227,
-   "deletions": 18,
-   "labels": []
-  },
   "5450": {
    "number": 5450,
    "title": "ci: 仅改应用测试和本机调度工具时跳过桌面发布",
