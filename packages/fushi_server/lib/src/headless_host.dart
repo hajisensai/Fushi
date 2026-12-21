@@ -1088,6 +1088,7 @@ class HeadlessHost {
   /// 登记落 `local_audio_dbs` 偏好——与 app 的 `LocalAudioManager` 同目录同键，
   /// 服务端不做查词发音，只存、列、导出、删。
   late final LocalAudioLibraryStore localAudio = LocalAudioLibraryStore(
+    db: db,
     prefs: prefs,
     databaseDirectory: paths.localAudioLibraries,
   );
