@@ -25,13 +25,13 @@
       "dbSchemaVersion": 187
     },
     {
-      "name": "fushi-3.4.2-debug.38343-windows-setup.exe",
-      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.38343-windows-setup.exe",
-      "releaseSequence": 38343,
-      "tag": "v3.4.2-debug.38343+297ad42",
-      "version": "3.4.2-debug.38343",
-      "size": 313414672,
-      "sha256": "ae5f0ce7368224bf284b67923e649ae304307ca8f629b6316519159eb8572a88",
+      "name": "fushi-3.4.2-debug.38399-windows-setup.exe",
+      "browser_download_url": "https://github.com/hajisensai/Fushi/releases/download/fushi-debug-rolling/fushi-3.4.2-debug.38399-windows-setup.exe",
+      "releaseSequence": 38399,
+      "tag": "v3.4.2-debug.38399+fa07e5f",
+      "version": "3.4.2-debug.38399",
+      "size": 313469776,
+      "sha256": "192973ea42a96976c95fdf1bc0ba278d8ede894615bed042e6911e0e0fae486c",
       "dbSchemaVersion": 187
     },
     {
