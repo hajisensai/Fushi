@@ -40,8 +40,18 @@ class FushiLayoutReaderController {
 
   bool get isAttached => _state != null;
 
-  Future<void> goToChapter(int section, {String? fragment}) async {
-    await _state?._jumpToSection(section, fragment: fragment);
+  Future<void> goToChapter(
+    int section, {
+    String? fragment,
+    int charOffset = -1,
+    double progress = 0,
+  }) async {
+    await _state?._jumpToSection(
+      section,
+      fragment: fragment,
+      charOffset: charOffset,
+      progress: progress,
+    );
   }
 
   Future<void> turnPage(bool forward) async {
@@ -76,6 +86,8 @@ class FushiLayoutReaderView extends StatefulWidget {
     required this.settings,
     required this.customFontRoot,
     required this.initialChapter,
+    required this.initialCharOffset,
+    required this.initialProgress,
     required this.controller,
     required this.onTextSelected,
     required this.onTapEmpty,
@@ -93,6 +105,8 @@ class FushiLayoutReaderView extends StatefulWidget {
   final ReaderSettings settings;
   final String customFontRoot;
   final int initialChapter;
+  final int initialCharOffset;
+  final double initialProgress;
   final String? initialFragment;
   final FushiLayoutReaderController controller;
   final Future<void> Function(ReaderSelectionData data) onTextSelected;
@@ -124,6 +138,7 @@ class _FushiLayoutReaderViewState extends State<FushiLayoutReaderView> {
   double _lastDpr = 1.0;
   String _lastSettingsSignature = '';
   int _activeSection = 0;
+  FlSavedPosition? _position;
   int _lifecycleGen = 0;
   bool _loading = true;
   bool _notifiedReady = false;
@@ -412,6 +427,9 @@ ${s.isContinuousMode ? '' : fushiNativePageCss}
       });
     }
 
+    final FlSavedPosition saved =
+        (preserveSection ? _position : null) ??
+        FlSavedPosition(widget.initialCharOffset, widget.initialProgress);
     final int targetSection = preserveSection
         ? _activeSection.clamp(0, widget.book.chapters.length - 1)
         : widget.initialChapter.clamp(0, widget.book.chapters.length - 1);
@@ -473,7 +491,7 @@ ${s.isContinuousMode ? '' : fushiNativePageCss}
         );
         final FlFlowViewport view;
         try {
-          view = await flow.open(section: targetSection);
+          view = await flow.open(section: targetSection, saved: saved);
         } catch (_) {
           await flow.close();
           rethrow;
@@ -500,7 +518,8 @@ ${s.isContinuousMode ? '' : fushiNativePageCss}
         setState(() {
           _loading = false;
         });
-        _notifyProgressFromFlow(view);
+        await _notifyProgressFromFlow(view);
+        if (!mounted) return;
       } else {
         final FlSpineReader reader = FlSpineReader(
           spine: spine,
@@ -511,7 +530,7 @@ ${s.isContinuousMode ? '' : fushiNativePageCss}
           reverse: flSettings.mode == 'vertical-rl' ? true : null,
         );
         try {
-          await reader.show(section: targetSection);
+          await reader.show(section: targetSection, saved: saved);
         } catch (_) {
           await reader.close();
           rethrow;
@@ -571,19 +590,46 @@ ${s.isContinuousMode ? '' : fushiNativePageCss}
       _activeSection = sec;
       widget.onChapterChanged(sec);
     }
+    _position = FlSavedPosition(unit ?? -1, progress);
     widget.onProgressChanged(sec, progress.clamp(0.0, 1.0), unit);
   }
 
-  void _notifyProgressFromFlow(FlFlowViewport view) {
+  Future<void> _notifyProgressFromFlow(FlFlowViewport view) async {
+    final FlFlowReader? flow = _flowReader;
+    if (flow == null || _flowViewport != view) return;
+    final FlReadingWindow window;
+    try {
+      window = await flow.reading(view);
+    } catch (error, stack) {
+      if (mounted && _flowViewport == view) {
+        ErrorLogService.instance.log(
+          'FushiLayoutReader.flowReading',
+          error,
+          stack,
+        );
+        widget.onFallbackToWebView('flow_position_unavailable');
+      }
+      return;
+    }
+    if (!mounted || _flowReader != flow || _flowViewport != view) return;
     final int sec = view.section;
     if (sec != _activeSection) {
       _activeSection = sec;
       widget.onChapterChanged(sec);
     }
-    widget.onProgressChanged(sec, view.atEnd ? 1.0 : 0.0, null);
+    final double? progress = window.progress;
+    if (progress == null) return;
+    final int? unit = window.point?.anchor.unit;
+    _position = FlSavedPosition(unit ?? -1, progress);
+    widget.onProgressChanged(sec, progress, unit);
   }
 
-  Future<void> _jumpToSection(int section, {String? fragment}) async {
+  Future<void> _jumpToSection(
+    int section, {
+    String? fragment,
+    int charOffset = -1,
+    double progress = 0,
+  }) async {
     final int clamped = section.clamp(0, widget.book.chapters.length - 1);
     if (_spineReader != null) {
       try {
@@ -591,7 +637,10 @@ ${s.isContinuousMode ? '' : fushiNativePageCss}
           final String href = '${widget.book.chapters[clamped].href}#$fragment';
           await _spineReader!.follow(href);
         } else {
-          await _spineReader!.show(section: clamped);
+          await _spineReader!.show(
+            section: clamped,
+            saved: FlSavedPosition(charOffset, progress),
+          );
         }
         if (!mounted) return;
         setState(() {
@@ -603,14 +652,18 @@ ${s.isContinuousMode ? '' : fushiNativePageCss}
       }
     } else if (_flowReader != null) {
       try {
-        final FlFlowViewport view = await _flowReader!.open(section: clamped);
+        final FlFlowViewport view = await _flowReader!.open(
+          section: clamped,
+          saved: FlSavedPosition(charOffset, progress),
+        );
         if (!mounted) return;
         setState(() {
           _flowViewport = view;
           _flowHit = null;
           _flowSelection = null;
         });
-        _notifyProgressFromFlow(view);
+        await _notifyProgressFromFlow(view);
+        if (!mounted) return;
       } catch (e, st) {
         ErrorLogService.instance.log('FushiLayoutReader.flowJump', e, st);
       }
@@ -820,7 +873,7 @@ ${s.isContinuousMode ? '' : fushiNativePageCss}
         _flowViewport = next;
         _flowSelection = null;
       });
-      _notifyProgressFromFlow(next);
+      await _notifyProgressFromFlow(next);
       unawaited(
         flow.prepareNeighbor(delta >= 0).catchError((
           Object error,

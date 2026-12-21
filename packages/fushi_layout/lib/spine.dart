@@ -170,6 +170,7 @@ final class FlSpineReader {
     int page = 0,
     bool end = false,
     FlChapterAnchor? anchor,
+    FlSavedPosition? saved,
     String? fragment,
     FlSpineSource? replacement,
     bool reuse = false,
@@ -212,6 +213,15 @@ final class FlSpineReader {
           version,
           chapter: item.key,
           fragment: fragment,
+        );
+      } else if (saved != null && !saved.atStart) {
+        target = await session.pageForBookmark(
+          version,
+          chapter: item.key,
+          charOffset: saved.charOffset >= session.loadedStudyUnits
+              ? -1
+              : saved.charOffset,
+          normCharOffset: saved.normalized,
         );
       } else if (end) {
         target = await session.pageForBookmark(
@@ -300,6 +310,7 @@ final class FlSpineReader {
     FlSettings? settings,
     bool? paired,
     FlChapterAnchor? anchor,
+    FlSavedPosition? saved,
   }) => _go(
     anchor == null
         ? section ?? _current?.section ?? spine.adjacent(-1, true)!
@@ -308,6 +319,7 @@ final class FlSpineReader {
     settings: settings,
     paired: paired,
     anchor: anchor,
+    saved: saved,
   );
 
   /// 重新打开当前位置，保留导航历史。候选加载失败时仍使用原来的资源与画面。
@@ -353,6 +365,7 @@ final class FlSpineReader {
     FlSettings? settings,
     bool? paired,
     FlChapterAnchor? anchor,
+    FlSavedPosition? saved,
     String? fragment,
     FlSpineSource? replacement,
     bool crossing = false,
@@ -378,6 +391,7 @@ final class FlSpineReader {
           page == 0 &&
           (settings == null || old?.settings == settings) &&
           paired == null &&
+          saved == null &&
           anchor == null &&
           fragment == null) {
         _warm = null;
@@ -395,6 +409,7 @@ final class FlSpineReader {
           page: page,
           end: end,
           anchor: anchor,
+          saved: saved,
           fragment: fragment,
           replacement: replacement,
           reuse: true,

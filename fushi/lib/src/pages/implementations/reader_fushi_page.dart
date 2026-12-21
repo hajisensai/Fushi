@@ -4266,6 +4266,8 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
       extractDir: extractDir,
       settings: settings,
       initialChapter: _currentChapter,
+      initialCharOffset: _position.state.target.charOffset,
+      initialProgress: _position.state.target.progress,
       controller: _fushiLayoutController,
       backgroundColor: _themeBackgroundColor(),
       textColor: _themeTextColor(),

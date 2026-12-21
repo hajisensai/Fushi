@@ -16,6 +16,17 @@ import 'package:material_ui/material_ui.dart';
 
 void main() {
   test(
+    'Restore exact study-unit positions first, then normalized progress',
+    () {
+      expect(const FlSavedPosition(37, .8).unitIn(100), 37);
+      expect(const FlSavedPosition(-1, .8).unitIn(100), 80);
+      expect(const FlSavedPosition(100, .75).unitIn(80), 60);
+      expect(const FlSavedPosition(-1, 1).unitIn(100), 99);
+      expect(const FlSavedPosition(37, 1).unitIn(0), 0);
+      expect(const FlSavedPosition(-1, double.nan).atStart, isTrue);
+    },
+  );
+  test(
     'Layout trials are independent opt-ins and unknown engines use WebView',
     () async {
       final FushiDatabase db = FushiDatabase.forTesting(
