@@ -120,6 +120,44 @@ Stream<ModelDownloadEvent> downloadMusicAnalysisModels(
           p.basename(f.path) == m.fileName && f.lengthSync() == m.expectedBytes,
     ),
   );
+  await _verifyModels(dir, files);
+}
+
+/// 离线包与在线清单使用相同的摘要。先在同一文件系统完成整批校验，
+/// 再发布到引擎目录，失败绝不删除用户选中的原文件。
+Stream<ModelDownloadEvent> importMusicAnalysisModels(
+  Directory dir,
+  List<MusicAnalysisModelFile> files,
+  List<String> paths,
+) async* {
+  await dir.create(recursive: true);
+  final Directory staging = await dir.createTemp('import-');
+  try {
+    for (final MusicAnalysisModelFile file in files) {
+      final String? source = paths
+          .where((String path) => p.basename(path) == file.fileName)
+          .firstOrNull;
+      final File input = File(source ?? p.join(dir.path, file.fileName));
+      if (await input.length() != file.expectedBytes) {
+        throw StateError('Invalid size: ${file.fileName}');
+      }
+      await input.copy(p.join(staging.path, file.fileName));
+    }
+    await _verifyModels(staging, files);
+    for (final MusicAnalysisModelFile file in files) {
+      await File(
+        p.join(staging.path, file.fileName),
+      ).rename(p.join(dir.path, file.fileName));
+    }
+  } finally {
+    await staging.delete(recursive: true);
+  }
+}
+
+Future<void> _verifyModels(
+  Directory dir,
+  List<MusicAnalysisModelFile> files,
+) async {
   for (final MusicAnalysisModelFile file in files) {
     final String path = p.join(dir.path, file.fileName);
     // 原生 SHA-256，1 MiB 一块异步读（UI isolate 上不长时间阻塞）。

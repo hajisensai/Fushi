@@ -611,7 +611,7 @@ abstract final class PlaybackPlaySites {
       Allowance(
         'fushi/lib/src/pages/implementations/music/music_album_page.dart',
         musicPlayQueue,
-        2,
+        1,
         _user,
       ),
       Allowance(
@@ -622,6 +622,12 @@ abstract final class PlaybackPlaySites {
       ),
       Allowance(
         'fushi/lib/src/pages/implementations/music/music_cd_detail.dart',
+        musicPlayQueue,
+        1,
+        _user,
+      ),
+      Allowance(
+        'fushi/lib/src/pages/implementations/music/music_disc_actions.dart',
         musicPlayQueue,
         1,
         _user,
