@@ -189,19 +189,24 @@ void main() {
       );
     });
 
-    test('回点同一颗「+」带上 editSentence 标记（不另起制卡桥）', () {
-      final int start = js.indexOf('function buildSentenceEditButton() {');
-      expect(start, greaterThanOrEqualTo(0));
-      final String body = js.substring(start, js.indexOf('\n}\n', start));
+    test('例句编辑与裁音共用草稿，确认后回点选定的制卡按钮', () {
+      String functionBody(String name) {
+        final int start = js.indexOf('function $name(');
+        expect(start, greaterThanOrEqualTo(0));
+        return js.substring(start, js.indexOf('\n}\n', start));
+      }
+
+      final String edit = functionBody('buildSentenceEditButton');
+      final String panel = functionBody('openCrossAppAudioPanel');
+      expect(edit, contains('openCrossAppAudioPanel(idx, true, hasAudio)'));
+      expect(panel, contains('...overrides, $kPreMineSentenceEditKey: true'));
       expect(
-        body,
-        contains(
-          'window.fushiPopupMineEntryByIndex(\n'
-          '                __fushiEntryIndexOf(button), '
-          '{ $kPreMineSentenceEditKey: true });',
-        ),
+        panel,
+        contains('window.fushiPopupMineEntryByIndex(idx, request, draft.slot)'),
       );
-      expect(body, isNot(contains("callHandler('mineEntry'")));
+      for (final String body in <String>[edit, panel]) {
+        expect(body, isNot(contains("callHandler('mineEntry'")));
+      }
     });
   });
 
