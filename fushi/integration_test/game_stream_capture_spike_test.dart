@@ -15,9 +15,10 @@ import 'package:shelf/shelf.dart';
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
-  testWidgets(
-    'captures a real Windows HWND through local WebRTC',
-    (WidgetTester tester) async {
+  // SoundPlayer 使用默认渲染端点，测非零能量必须真出声。普通窗口验收照跑，
+  // 有声验收单独列出，手动运行时用 -DartDefine FUSHI_CAPTURE_SPIKE_AUDIBLE=true。
+  WidgetTesterCallback capture({required bool audible}) {
+    return (WidgetTester tester) async {
       Process? target;
       FushiRemoteGameStreamService? service;
       FushiGameStreamHost? host;
@@ -42,6 +43,7 @@ void main() {
       try {
         _clientSignalSequence = 0;
         target = await _startCaptureTarget(
+          audible: audible,
           runnerPid: pid,
           runnerExePath: Platform.resolvedExecutable,
         );
@@ -283,25 +285,29 @@ void main() {
           isTrue,
           reason: 'diagnostics:\n${diagnostics.join('\n')}',
         );
-        bool hasAudioEnergy = false;
-        for (int attempt = 0; attempt < 20 && !hasAudioEnergy; attempt++) {
-          for (final StatsReport report in await client.getStats()) {
-            if (report.type == 'inbound-rtp' &&
-                report.values['kind'] == 'audio' &&
-                ((report.values['totalAudioEnergy'] as num?) ?? 0) > 0) {
-              log('received application tone: ${report.values}');
-              hasAudioEnergy = true;
+        if (audible) {
+          bool hasAudioEnergy = false;
+          for (int attempt = 0; attempt < 20 && !hasAudioEnergy; attempt++) {
+            for (final StatsReport report in await client.getStats()) {
+              if (report.type == 'inbound-rtp' &&
+                  report.values['kind'] == 'audio' &&
+                  ((report.values['totalAudioEnergy'] as num?) ?? 0) > 0) {
+                log('received application tone: ${report.values}');
+                hasAudioEnergy = true;
+              }
+            }
+            if (!hasAudioEnergy) {
+              await Future<void>.delayed(const Duration(milliseconds: 250));
             }
           }
-          if (!hasAudioEnergy) {
-            await Future<void>.delayed(const Duration(milliseconds: 250));
-          }
+          expect(
+            hasAudioEnergy,
+            isTrue,
+            reason: 'Application audio must be non-silent',
+          );
+        } else {
+          expect((await remoteStream.future).getAudioTracks(), isNotEmpty);
         }
-        expect(
-          hasAudioEnergy,
-          isTrue,
-          reason: 'Application audio must be non-silent',
-        );
 
         await _minimizeWindow(hwnd);
         await Future<void>.delayed(const Duration(milliseconds: 800));
@@ -323,10 +329,20 @@ void main() {
           await _stopProcess(target, log);
         }
       }
-    },
-    // 裸 `return` 会被报成「通过 +1」而不是 skipped——非 Windows 上那是假绿
-    // （BUG-1157 同类形态）。与同 PR 的 game_stream_lan_host_test 同口径。
+    };
+  }
+
+  testWidgets(
+    'captures a real Windows HWND through local WebRTC',
+    capture(audible: false),
     skip: !Platform.isWindows,
+  );
+  testWidgets(
+    'captures non-silent application audio (FUSHI_CAPTURE_SPIKE_AUDIBLE)',
+    capture(audible: true),
+    skip:
+        !Platform.isWindows ||
+        !const bool.fromEnvironment('FUSHI_CAPTURE_SPIKE_AUDIBLE'),
   );
 }
 
@@ -505,6 +521,7 @@ Future<void> _awaitManualStartIfRequested(
 }
 
 Future<Process> _startCaptureTarget({
+  required bool audible,
   required int runnerPid,
   required String runnerExePath,
 }) {
@@ -638,7 +655,7 @@ $form.Add_Shown({
   [Console]::Out.WriteLine([int64]$form.Handle)
   [Console]::Out.Flush()
   $timer.Start()
-  $audio.PlayLooping()
+  if ($env:FUSHI_SPIKE_AUDIBLE -eq '1') { $audio.PlayLooping() }
 })
 [System.Windows.Forms.Application]::Run($form)
 $audio.Stop()
@@ -650,6 +667,7 @@ $toneStream.Dispose()
     'powershell.exe',
     <String>['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', script],
     environment: <String, String>{
+      'FUSHI_SPIKE_AUDIBLE': audible ? '1' : '0',
       'FUSHI_SPIKE_RUNNER_PID': runnerPid.toString(),
       'FUSHI_SPIKE_RUNNER_EXE': runnerExePath,
     },
