@@ -4,10 +4,16 @@ import { spawnSync } from 'node:child_process';
 import { decisionStage } from '../src/decisions.js';
 import { DEVELOPER_ROLES_SQL } from '../src/roles.js';
 
+// 巡检会读取线上数据。只运行系统安装位置的 Git，不从工作目录或 PATH 选程序。
+// 非标准安装按缺少合入证据处理，仍完整列出待复核项。
+export function systemGit(platform = process.platform) {
+  return platform === 'win32' ? 'C:/Program Files/Git/cmd/git.exe' : '/usr/bin/git';
+}
+
 export function mergedCommits() {
   // 不信任反馈里的 SHA 为命令参数。浅克隆、缺远端或离线时宁可待复核。
-  const git = spawnSync('git', ['--no-lazy-fetch', 'rev-list', 'refs/remotes/origin/develop'], {
-    encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
+  const git = spawnSync(systemGit(), ['--no-lazy-fetch', 'rev-list', 'refs/remotes/origin/develop'], {
+    windowsHide: true, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024,
   });
   return git.status === 0 ? new Set(git.stdout.trim().split(/\r?\n/)) : null;
 }
