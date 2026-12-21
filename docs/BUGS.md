@@ -46,10 +46,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5532 条。点号进各自文件。
+> 共 5533 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6286](bugs/BUG-6286-feedback-link-stacked-merge.md) | ✅ | ✅ | 集成 PR 间接合入的子 PR 描述独有反馈没有登记 |
 | [BUG-6285](bugs/BUG-6285-font-family-name-as-identity.md) | ✅ | ✅ | 字体显示名被当成身份：同名的另一个文件注册被跳过 / CSS 里两个不相干文件被合成一个家族 |
 | [BUG-6284](bugs/BUG-6284-font-file-health-split-judgement.md) | ✅ | ✅ | 「字体文件能不能用」四处各判各的：字体库说无法加载，阅读器照样给它写 @font-face |
 | [BUG-6283](bugs/BUG-6283-font-file-delete-cross-profile.md) | ✅ | ✅ | 删字体文件只看当前这份目录，别的配置还引用的文件被删 |
