@@ -74,7 +74,7 @@ String _readAloudSource() => File(
     'page',
     'manga_read_aloud_support.dart',
   ),
-).readAsStringSync();
+).readAsStringSync().replaceAll('\r\n', '\n');
 
 /// `name(...) {` 开始到下一个同缩进的 `}` 为止的方法体。
 String _methodBody(String source, String signature) {
@@ -197,7 +197,7 @@ void main() {
           'page',
           'manga_reader_ocr_controller.dart',
         ),
-      ).readAsStringSync();
+      ).readAsStringSync().replaceAll('\r\n', '\n');
       final int recovered = ocr.indexOf(
         '_host.ocrHostApplyPayload(recoveredPayload);',
       );
@@ -218,7 +218,7 @@ void main() {
           'reader',
           'manga_fushi_page.dart',
         ),
-      ).readAsStringSync();
+      ).readAsStringSync().replaceAll('\r\n', '\n');
       expect(
         page,
         contains(
