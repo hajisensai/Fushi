@@ -142,33 +142,49 @@ void main() {
           await tester.pump(const Duration(milliseconds: 500));
         }
         expect(hooks.debugWebHasVideo && hooks.debugIsPlaying, isTrue);
-        await hooks.debugPause();
-        await hooks.debugSeekMs(20000);
-        Future<void> expectSitePosition(int ms) async {
-          int? actual;
-          for (int i = 0; i < 80; i++) {
-            await tester.pump(const Duration(milliseconds: 250));
-            final String? position = await hooks.debugWebEvalJs('''(() => {
-                const v = document.querySelector('#movie_player video.html5-main-video');
-                return v && v.paused && !v.seeking ? Math.round(v.currentTime * 1000) : null;
-              })()''');
-            actual = int.tryParse(position ?? '');
-            if (actual != null && (actual - ms).abs() < 250) return;
-          }
-          fail('YouTube 停在 $actual ms，预期 $ms ms');
-        }
-
+        // 播放器刚挂上时广告 / 正片切换可能重建 video，不能把这一拍当作已落地。
+        // 让正片自然播过一个步长，再暂停并读 DOM 里已落地的实际位置。
         final int step =
             VideoAsbplayerConfig.decode(
               appModel.prefsRepo.videoAsbplayerConfig,
             ).seekSeconds *
             1000;
-        await expectSitePosition(20000);
+        Future<int> sitePosition({required bool paused, int? target}) async {
+          final Stopwatch clock = Stopwatch()..start();
+          String? sample;
+          while (clock.elapsed < const Duration(seconds: 60)) {
+            await tester.pump(const Duration(milliseconds: 250));
+            sample = await hooks.debugWebEvalJs("""(() => {
+              const p = document.getElementById('movie_player');
+              const v = p?.querySelector('video.html5-main-video') || p?.querySelector('video');
+              if (!v || p.classList.contains('ad-showing') || v.seeking || v.readyState < 2) return 'waiting';
+              return [v.paused ? 'paused' : 'playing', Math.round(v.currentTime*1000)].join('/');
+            })()""");
+            if (sample == null ||
+                !sample.startsWith(paused ? 'paused/' : 'playing/')) {
+              continue;
+            }
+            final int? actual = int.tryParse(sample.split('/').last);
+            if (actual == null) continue;
+            if (target == null
+                ? actual >= step
+                : (actual - target).abs() < 250) {
+              debugPrint('[yt-import] reached $sample');
+              return actual;
+            }
+          }
+          fail('YouTube 停在 $sample，预期 paused=$paused target=$target');
+        }
+
+        await sitePosition(paused: false);
+        await hooks.debugPause();
+        final int start = await sitePosition(paused: true);
+        await captureFlutterFrame(tester, 'yt-arrow-ready');
         expect(hooks.debugVideoSurfaceHoldsFocus, isTrue);
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-        await expectSitePosition(20000 + step);
+        await sitePosition(paused: true, target: start + step);
         await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
-        await expectSitePosition(20000);
+        await sitePosition(paused: true, target: start);
         expect(errors, isEmpty);
       } finally {
         FlutterError.onError = oldHandler;
