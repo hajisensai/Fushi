@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-21T10:50:50Z",
+ "generatedAt": "2026-12-21T11:00:07Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "5f198af5f54247747b839f1a5991b586fd4f217c",
-  "seq": 38408
+  "sha": "63226bf58236b663cf25c9082bcf1089b425465d",
+  "seq": 38527
  },
  "builds": [
   {
@@ -136,9 +136,11 @@
   }
  ],
  "pending": {
-  "headSha": "5f198af5f54247747b839f1a5991b586fd4f217c",
-  "headSeq": 38408,
-  "prs": [],
+  "headSha": "63226bf58236b663cf25c9082bcf1089b425465d",
+  "headSeq": 38527,
+  "prs": [
+   5463
+  ],
   "direct": [
    {
     "sha": "5f198af5f54247747b839f1a5991b586fd4f217c",
@@ -148,16 +150,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50785578777"
    },
    "windows": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50785578782"
    },
    "macos": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50785578782"
    },
    "ios": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50785578782"
    }
   }
  },
@@ -178,6 +184,15 @@
    "mergedAt": "2026-12-21T07:43:13Z",
    "additions": 7841,
    "deletions": 957,
+   "labels": []
+  },
+  "5463": {
+   "number": 5463,
+   "title": "修复九项历史反馈：跨配置文件保护、复习导入与同步、换库和播放",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-21T10:59:00Z",
+   "additions": 29936,
+   "deletions": 4653,
    "labels": []
   },
   "5464": {
