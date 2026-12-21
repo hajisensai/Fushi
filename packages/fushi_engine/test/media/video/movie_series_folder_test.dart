@@ -1,4 +1,4 @@
-// BUG-6240：一个目录里放着同一系列的多部剧场版（`[Fabre-RAW] Doraemon Movie 01 (1980)
+// BUG-6277：一个目录里放着同一系列的多部剧场版（`[Fabre-RAW] Doraemon Movie 01 (1980)
 // [1080p].mkv` … `Movie 30 (2010)`），入库被并成一部剧的分集、刮削认成 TV 本体、
 // `Movie NN` 成了第 NN 集。「电影提示下的序号不是集号」只在解析层判一次。
 import 'dart:io';

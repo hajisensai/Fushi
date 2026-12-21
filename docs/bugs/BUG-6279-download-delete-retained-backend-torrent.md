@@ -1,4 +1,4 @@
-## BUG-6242 · download-delete-retained-backend-torrent
+## BUG-6279 · download-delete-retained-backend-torrent
 - **报告**：2026-12-17（用户：本机 app 下载后端 = `fushi_host`（VM102 无头 fushi_server），经控制通道 `DELETE /api/admin/downloads/<id>` 删 7 个已完成任务，回 200、任务消失，host 引擎里种子仍在做种、数据未删，两端日志都没有记录）
 - **真实性**：✅ 真 bug。两层：
   1. **触发（服务端版本旧）**：VM102 跑的是 3.4.0（2026-11-25 构建），租约按**配对凭据指纹**认主（旧 `host_torrent_engine_routes.dart` `ownedBy(hash, owner)`，`owner = request.credentialFingerprint`）。app 在 11-25 12:03 重新配对、口令轮换，`peer_leases.json` 里 11-24 前登记的 134 颗种子仍记旧指纹 `6dcd…`、之后的记新指纹 `04b8…`。旧租约的种子对 app 一律 404 `Unknown remote torrent`（纯文本，不是 `unknown_remote_torrent` 码）→ `RemoteFushiTorrentBackend._callOrThrow` 抛 `TorrentBackendUnreachable`（只写内存诊断，不落盘）→ `removeTorrent` 折成 `false`（`fushi/lib/src/sync/interconnect_torrent_engine_backend.dart` `removeTorrent` → `_ok` → `_call`）。实测佐证：控制通道 details 对旧指纹任务回 `backendOnline:false`，对新指纹任务回 `true`，同一后端绑定。develop 已由 300faf01ca（租约按 peerId 认主 + v1 旧指纹成无主、按 hash 认领）修掉服务端这一半，VM102 需升级。

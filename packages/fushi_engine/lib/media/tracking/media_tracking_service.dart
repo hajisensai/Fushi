@@ -2319,7 +2319,7 @@ class MediaTrackingService {
     final AutoVideoTrackingSource? source = await _repository
         .loadAutoVideoSource(bookUid: bookUid, collectionId: collectionId);
     if (source == null) return;
-    // 剧场版标题的序号不是集号（`parseVideoFilename`，BUG-6240）。
+    // 剧场版标题的序号不是集号（`parseVideoFilename`，BUG-6277）。
     final int? parsedEpisode = parseVideoFilename(source.videoTitle).episode;
     final int parsedEpisodeNumber = parsedEpisode ?? 0;
     // 文件名已有明确集数时按单文件建映射，避免一个本地合集混入短篇、PV 或多季后，

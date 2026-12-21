@@ -131,7 +131,7 @@ final class _DownloadStage extends _VideoDownloadStage {
 
   /// 本轮列表里没有这颗种子：按后端对「在不在」的唯一判据
   /// （[TorrentBackend.torrentPresence]）分流，所有后端（内置引擎、`fushi_host`、外接
-  /// qB）同一条规则，不按后端种类开特例（BUG-6241）。
+  /// qB）同一条规则，不按后端种类开特例（BUG-6278）。
   ///
   /// - 确证不在（[TorrentPresence.absent]）：回 enqueue，在同一个已校验身份的后端上
   ///   按 info hash 重新投递——数据还在原保存位置，引擎校验后接着下 / 直接判完成，

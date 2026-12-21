@@ -1,4 +1,4 @@
-## BUG-6239 · disc-box-set-bare-ordinal
+## BUG-6276 · disc-box-set-bare-ordinal
 - **报告**：2026-12-17（用户：真实库实测，视频来源 `V:/U2` 的 K-ON! 原盘套装）
 - **真实性**：✅ 真 bug。多碟原盘套装（同一套装目录下若干盘根，盘根目录是原样拷出的盘卷标 `K_ON2_1` … `K_ON2_9`）被拆成一盘一个作品，且三个套装都刮不到。
   - 根因 1（分组）：`packages/fushi_engine/lib/media/video/disc/disc_release_set.dart` 的 `planBlurayReleaseSets` 按「发布目录 + 去卷标作品名」并组，去卷标只认显式卷标 `_discVolumeMarker`（`上巻` / `Vol.1` / `Disc 2` / `BD1`，所以第一季 `K_ON_BD_01` 剥成 `K_ON` 并上了），`K_ON2_1` 尾部的裸序号 `_1` 不认 → 9 张盘 9 个词干 → 9 个合集 / 作品。裸序号原本只有 META 盘名在盘目录显式卷号作旁证时才剥（`_stripMetaDiscVolume` 的 `_bareTrailingNumber`），兄弟盘这条旁证没人看。

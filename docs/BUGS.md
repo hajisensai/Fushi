@@ -46,10 +46,19 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5513 条。点号进各自文件。
+> 共 5522 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6280](bugs/BUG-6280-server-layout-dangling-lease-false-qbittorrent.md) | ✅ | ✅ | server-layout-dangling-lease-false-qbittorrent |
+| [BUG-6279](bugs/BUG-6279-download-delete-retained-backend-torrent.md) | ✅ | ✅ | download-delete-retained-backend-torrent |
+| [BUG-6278](bugs/BUG-6278-download-backend-transient-loss-fails-job.md) | ✅ | ✅ | 下载后端暂时看不到种子（重启 / 断连）时任务约 5 分钟就判成终态 failed，后端回来、下完也不再整理入库 |
+| [BUG-6277](bugs/BUG-6277-movie-series-folder-merged-as-episodes.md) | ✅ | ✅ | movie-series-folder-merged-as-episodes |
+| [BUG-6276](bugs/BUG-6276-disc-box-set-bare-ordinal.md) | ✅ | ✅ | disc-box-set-bare-ordinal |
+| [BUG-6275](bugs/BUG-6275-anki-auto-reposition-overwrites-synced-progress.md) | ✅ | ✅ | anki-auto-reposition-overwrites-synced-progress |
+| [BUG-6274](bugs/BUG-6274-dist-mac-orphan-tester-holds-swept-tmp.md) | ✅ | ✅ | dist-mac-orphan-tester-holds-swept-tmp |
+| [BUG-6251](bugs/BUG-6251-feedback-decision-read-amplification.md) | ✅ | ✅ | 反馈巡检逐条扫描拍板表，放大 D1 读取量 |
+| [BUG-6247](bugs/BUG-6247-silent-playback-fixtures.md) | ✅ | ✅ | 自动播放测试把验证时序用的提示音送到真实输出设备 |
 | [BUG-6246](bugs/BUG-6246-video-resume-progress-lost.md) | ✅ | ✅ | 视频播放经常回不到上次进度：慢流起播提前清 `start` 并丢守护、未就绪上报 0 抹进度、媒体服务器 0 断点覆盖本机进度 |
 | [BUG-6245](bugs/BUG-6245-media-server-reconcile-covers.md) | ✅ | ✅ | 媒体服务器（Emby/Jellyfin/Plex）剧集重索引后重复入库、分集资料与剧照错绑、已同步/改名合集封面缺失 |
 | [BUG-6244](bugs/BUG-6244-dict-sticky-header-overlap-and-toc-jank.md) | ✅ | ✅ | 词典滚动时粘顶标题栏错位遮挡正文，隐藏目录搜索与词典翻阅及后台建索引 |

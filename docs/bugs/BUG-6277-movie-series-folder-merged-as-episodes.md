@@ -1,4 +1,4 @@
-## BUG-6240 · movie-series-folder-merged-as-episodes
+## BUG-6277 · movie-series-folder-merged-as-episodes
 - **报告**：2026-12-17（用户：真实库实测，视频来源 #28 `W:/映画ドラえもん のび太の日本誕生/`）
 - **真实性**：✅ 真 bug。同一目录里 16 部剧场版 `[Fabre-RAW] Doraemon Movie 01 (1980) [1080p].mkv` … `Movie 30 (2010)` 入库后被并成一部剧的分集，刮削认成 1979 版 TV《ドラえもん》，`Movie NN` 成了第 NN 集，条目标题变成 TV 集名。
   - 根因：「电影提示下的序号是第几部、不是集号」只在两处单文件判据里各补了一份特例（`video_source_scrape_coordinator.dart` 的 `_looksEpisodic`：`episode != null && !isMovieHint`；`video_download_organizer.dart` 的 `_isStandaloneMovieCandidate` / 集号证据各自先查 `FilenameParser.parse(..).isMovieHint`），解析层 `packages/fushi_engine/lib/media/video/video_filename_parser.dart` 的 `parseVideoFilename`（原第 79 行 `episode: … ?? parsed.episode`）照样把 `Movie 01` 的 `01` 当集号交出去。于是 (1) `groupVideosIntoPlaylists` / `_groupingSeries` 按系列名 `Doraemon` 把 16 个文件归成一个带集号的播放列表合集；(2) `video_source_work_planner.dart` 第 185 行 `parsed.episode == null` 才单列，带「集号」的电影都进了合集作品，合集作品 `isEpisodic` → 按剧搜。

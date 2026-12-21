@@ -37,7 +37,7 @@ class VideoNameInfo {
 
   /// 文件名带电影关键词（`Movie` / `劇場版` / `剧场版`…，引擎 [ParsedMediaName.isMovieHint]）。
   ///
-  /// 「电影提示下的序号不是集号」只在这里判一次（BUG-6240）：`Doraemon Movie 01 (1980)`
+  /// 「电影提示下的序号不是集号」只在这里判一次（BUG-6277）：`Doraemon Movie 01 (1980)`
   /// 里的 `01` 是第几部剧场版，引擎解成集号后放进 [movieOrdinal]，[episode] 留空。
   /// 分组（[groupVideosIntoPlaylists]）、刮削计划、刮削形态判据、下载整理都只看
   /// [episode]，不再各自补「除非带电影提示」的特例。
@@ -59,7 +59,7 @@ class VideoNameInfo {
 
 /// 归组用的系列名：剧集文件就是 [VideoNameInfo.series]；带电影提示的文件是独立的
 /// 一部电影，系列名后接年份（没有年份时接剧场版序号）——同一目录里 `Doraemon Movie
-/// 01 (1980)` … `Movie 30 (2010)` 是 16 部电影，不是一部剧的 16 集（BUG-6240）。
+/// 01 (1980)` … `Movie 30 (2010)` 是 16 部电影，不是一部剧的 16 集（BUG-6277）。
 /// 年份和序号都没有的（`劇場版 Show 前編` / `後編` 这类分上下部的同一部电影）照旧
 /// 按系列名归在一起。
 String videoGroupingSeries(VideoNameInfo info) {
@@ -337,7 +337,7 @@ _SiblingResolution _resolveWithSiblings(List<String> paths) {
 /// 交给调用方回落顺位号，与刮削同一口径。
 ///
 /// 带电影提示的文件（[VideoNameInfo.isMovieHint]）不参与差分：它们是各自独立的
-/// 电影，彼此之间变化的那段数字是剧场版序号，差分会把它重新读成集号（BUG-6240）。
+/// 电影，彼此之间变化的那段数字是剧场版序号，差分会把它重新读成集号（BUG-6277）。
 /// 返回的 `numbers` 只覆盖参与差分的文件，调用方据此只给它们补号、改系列名。
 SiblingEpisodeNumbering? _acceptedSiblingNumbering(
   List<String> paths,
