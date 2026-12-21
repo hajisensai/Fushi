@@ -93,6 +93,59 @@ void main() {
     p.join('test', 'support', 'hold_data_lock.dart'),
   );
 
+  test('BUG-5634：旧版持字节锁时新版拒绝，失败后目录锁正确回滚', () async {
+    final CommandHarness h = await _harness();
+    final ({Process proc, int pid}) holder = await _holdLock(
+      h.dataDir,
+      'legacy',
+    );
+    try {
+      expect((await _expectLocked(h.dataDir)).holder?.pid, holder.pid);
+    } finally {
+      await _releaseHolder(holder.proc);
+    }
+    await (await ServerDataLock.acquire(h.dataDir, mode: 'offline')).release();
+  });
+
+  test('BUG-5634：新版持锁时旧版不能进入，同进程重入也不放掉旧版锁', () async {
+    final CommandHarness h = await _harness();
+    final ServerDataLock lock = await ServerDataLock.acquire(
+      h.dataDir,
+      mode: 'serve',
+    );
+    Future<int> probe() async =>
+        (await _holder.run(<String>[h.dataDir, 'legacy-probe'])).exitCode;
+    try {
+      expect((await _expectLocked(h.dataDir)).holder?.pid, pid);
+      expect(await probe(), 75);
+    } finally {
+      await lock.release();
+    }
+    expect(await probe(), 0);
+  });
+
+  test('BUG-5634：删除并重建旧锁文件后，目录及其别名仍拒绝第二个进程', () async {
+    final CommandHarness h = await _harness();
+    final ({Process proc, int pid}) holder = await _holdLock(
+      h.dataDir,
+      'serve',
+    );
+    final File old = File(p.join(h.dataDir, kServerLockFileName));
+    final Link alias = await Link(
+      p.join(h.tmp.path, 'alias'),
+    ).create(h.dataDir);
+    try {
+      await old.delete();
+      await _expectLocked(h.dataDir);
+      await old.writeAsString('replacement');
+      await _expectLocked(alias.path);
+      expect(await old.readAsString(), 'replacement');
+    } finally {
+      await _releaseHolder(holder.proc);
+    }
+    await (await ServerDataLock.acquire(alias.path, mode: 'offline')).release();
+  }, testOn: '!windows');
+
   test('serve 持锁：离线命令 75、第二个 serve 75；锁释放后可用', () async {
     final CommandHarness h = await _harness();
     final ({Process proc, int pid}) holder = await _holdLock(
