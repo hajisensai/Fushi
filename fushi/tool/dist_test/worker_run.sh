@@ -281,7 +281,7 @@ done
 # own: wp_spawn) and waits for it; then ends whatever it left running.
 run_child() {
   local status
-  wp_spawn env ${unset_own[@]+"${unset_own[@]}"} "$@" < /dev/null
+  wp_spawn_batch env ${unset_own[@]+"${unset_own[@]}"} "$@" < /dev/null
   pid=$wp_child
   wp_holder "$state" run "$pid"
   wp_wait "$pid"
