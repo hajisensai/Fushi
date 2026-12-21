@@ -142,6 +142,7 @@
   "anki_fetching": "Getiriliyor…",
   "anki_field_mappings": "Alan Eşlemeleri",
   "anki_field_not_mapped": "Eşlenmemiş",
+  "anki_include_work_tags": "Add custom work tags to new cards",
   "anki_lapis_apply": "Stili Anki'ye uygula",
   "anki_lapis_apply_done": "Lapis stili uygulandı. Önce bir yedek kaydedildi.",
   "anki_lapis_apply_failed": "Stil uygulanamadı: $error",

@@ -142,6 +142,7 @@
   "anki_fetching": "获取中...",
   "anki_field_mappings": "字段映射",
   "anki_field_not_mapped": "未映射",
+  "anki_include_work_tags": "新制卡时附加作品的自定义标签",
   "anki_lapis_apply": "应用样式到 Anki",
   "anki_lapis_apply_done": "Lapis 样式已应用（已先自动备份）。",
   "anki_lapis_apply_failed": "应用样式失败：$error",

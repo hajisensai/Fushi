@@ -142,6 +142,7 @@
   "anki_fetching": "Mengambil…",
   "anki_field_mappings": "Pemetaan Bidang",
   "anki_field_not_mapped": "Belum dipetakan",
+  "anki_include_work_tags": "Add custom work tags to new cards",
   "anki_lapis_apply": "Terapkan gaya ke Anki",
   "anki_lapis_apply_done": "Gaya Lapis diterapkan. Cadangan telah disimpan terlebih dahulu.",
   "anki_lapis_apply_failed": "Tidak bisa menerapkan gaya: $error",

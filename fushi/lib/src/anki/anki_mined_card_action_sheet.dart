@@ -749,6 +749,19 @@ class _AnkiSourceNoteChangesDialogState
               Text(t.card_source_review_conflict_warning),
               const SizedBox(height: 12),
               if (changed.isNotEmpty) ...<Widget>[
+                Row(
+                  children: <Widget>[
+                    FushiCheckbox(
+                      key: const ValueKey<String>('anki-source-select-all'),
+                      value: changed.every(_selected.contains),
+                      onChanged: (bool? value) => setState(() {
+                        _selected.clear();
+                        if (value == true) _selected.addAll(changed);
+                      }),
+                    ),
+                    Flexible(child: Text(t.batch_select_all)),
+                  ],
+                ),
                 adaptiveSegmentedButton<AnkiFieldViewMode>(
                   context: context,
                   segments: <ButtonSegment<AnkiFieldViewMode>>[

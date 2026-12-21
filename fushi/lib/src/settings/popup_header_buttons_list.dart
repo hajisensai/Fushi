@@ -502,7 +502,23 @@ class _PopupMiningSchemeEditorState extends State<_PopupMiningSchemeEditor> {
   late bool _omitAudio = widget.existing?.omitAudio ?? false;
   late bool _omitImage = widget.existing?.omitImage ?? false;
 
+  bool _customLabel = false;
+
   void _onChanged() => setState(() {});
+
+  // pr5389a：仅新建时跟随，不从名称推断用户意图。
+  void _onCardTypeChanged(String? wire) {
+    setState(() {
+      _cardType = wire ?? '';
+      if (widget.existing != null || _customLabel) return;
+      final CardType? type = CardType.tryParse(_cardType);
+      final String label = type == null ? '' : cardTypeLabel(type);
+      _label.value = TextEditingValue(
+        text: label,
+        selection: TextSelection.collapsed(offset: label.length),
+      );
+    });
+  }
 
   TextEditingController _controllerFor(String name) =>
       _fields.putIfAbsent(name, () {
@@ -604,6 +620,7 @@ class _PopupMiningSchemeEditorState extends State<_PopupMiningSchemeEditor> {
           FushiTextFieldControl(
             key: const ValueKey<String>('popup-mining-scheme-label'),
             controller: _label,
+            onChanged: (String value) => _customLabel = value.trim().isNotEmpty,
             autofocus: widget.existing == null,
             textInputAction: TextInputAction.next,
             decoration: InputDecoration(
@@ -713,7 +730,7 @@ class _PopupMiningSchemeEditorState extends State<_PopupMiningSchemeEditor> {
           final CardType type => cardTypeLabel(type),
           null => t.popup_mining_scheme_inherit,
         },
-        onChanged: (String? wire) => setState(() => _cardType = wire ?? ''),
+        onChanged: _onCardTypeChanged,
       ),
       if (unsupported)
         Padding(
