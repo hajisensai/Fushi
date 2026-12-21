@@ -82,11 +82,7 @@ object MExtensionServerLoader {
         block: (LoadedExtension) -> T,
     ): T = loadedExtensions.use(apkSha256, lane, block)
 
-    /** Runs [block] with no call of any lane in flight on the same extension. */
-    internal fun <T> invokeExclusively(
-        apkSha256: String,
-        block: (LoadedExtension) -> T,
-    ): T = loadedExtensions.useExclusively(apkSha256, block)
+    internal fun <T> withoutInvocations(block: () -> T): T = loadedExtensions.withoutInvocations(block)
 
     private fun loadExtension(apkData: ByteArray): LoadedExtension {
         val tempApkFile = File(tempDir, "extension-${UUID.randomUUID()}.apk")

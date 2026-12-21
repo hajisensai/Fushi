@@ -183,6 +183,7 @@ class AndroidMihonRuntime extends MihonBridgeRuntime
   ) => _invokeVoid('clearSourceData', <String, Object?>{
     'packageName': extension.packageName,
     'sourceId': source.id,
+    'baseUrl': source.baseUrl,
   });
 
   @override
