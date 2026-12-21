@@ -7,6 +7,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/tts/local/local_service_process.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
@@ -135,8 +136,51 @@ Future<void> deleteLocalInstallDir(String dir) async {
   }
 }
 
+/// [ensureManagedLocalService] 的 `blockedReason`：安装 / 修复正在进行。
+const String kLocalServiceBlockedInstalling = 'installing';
+
+/// [ensureManagedLocalService] 的 `blockedReason`：有安装记录，但缺文件（没装完、
+/// 被删了、换了没下过的模型）。
+const String kLocalServiceBlockedNotInstalled = 'notInstalled';
+
+/// 服务上次起不来的原因（[LocalServiceFailure.name]；没有细分时 `failed`）。
+String localServiceFailureReason(LocalServiceProcess server) =>
+    server.failure?.name ?? LocalServicePhase.failed.name;
+
+/// 朗读 / 制作要用 app 托管的本机服务（GPT-SoVITS / VOICEVOX 系 / Irodori）时的统一
+/// 判定，三个引擎的 `ensureRunningFor` 都走这里（调用方已确认：地址指向托管端口、app
+/// 有这份安装记录、服务没在跑）。
+///
+/// [blockedReason] 非 null = 现在不能拉起（正在安装、环境要修、没装完、自动拉起失败过
+/// 已暂停），值就是原因；null = 跑 [launch] 拉起并等就绪。[launch] 没成且服务处于
+/// [LocalServicePhase.failed] 时调 [onFailed]（引擎据此暂停自动拉起）；没成但不是失败
+/// （用户点了停止、让路给批处理 worker）照旧返回，让请求自己去连。
+///
+/// 起不来时先看端口上是不是已有这个服务在答话（用户自己起的）：有就照常用它；没有就抛
+/// 任务级 [TtsFailureCode.localServiceUnavailable]（detail 是原因）。以前这里不报、照常
+/// 发请求，连不上的每一句都按「网络错误」写成静音占位，制作「成功」却一句没出声
+/// （BUG-6286）。
+Future<void> ensureManagedLocalService({
+  required LocalServiceProcess server,
+  required int port,
+  required String? blockedReason,
+  required Future<bool> Function() launch,
+  required void Function() onFailed,
+}) async {
+  String? reason = blockedReason;
+  if (reason == null) {
+    if (await launch()) return;
+    if (server.phase != LocalServicePhase.failed) return;
+    onFailed();
+    reason = localServiceFailureReason(server);
+  }
+  if (await server.isServing(port)) return;
+  throw TtsFailure(TtsFailureCode.localServiceUnavailable, reason);
+}
+
 /// 合成 / 列声音前先跑 [ensure]（把本机托管的服务拉起来并等就绪），再交给
-/// [inner]。拉不起来不在这里报：照常发请求，连不上就是「无法连接语音服务」。
+/// [inner]。[ensure] 抛的失败（服务起不来，[ensureManagedLocalService]）原样往外抛，
+/// 不再照常发请求。
 class AutoStartTtsProvider extends TtsProvider {
   AutoStartTtsProvider(this._inner, this._ensure);
 
@@ -173,7 +217,7 @@ class AutoStartTtsProvider extends TtsProvider {
   }
 
   /// 等 [work]，但 [cancel] 一触发就返回（work 继续在后台跑完——服务照样起来，
-  /// 下一句直接用）。
+  /// 下一句直接用）。[work] 先失败就抛它的失败；取消之后它再失败不再有人等，吞掉。
   static Future<void> _awaitOrCancel(
     Future<void> work,
     TtsCancelToken cancel,
@@ -183,10 +227,7 @@ class AutoStartTtsProvider extends TtsProvider {
       if (!cancelled.isCompleted) cancelled.complete();
     });
     try {
-      await Future.any(<Future<void>>[
-        work.catchError((Object _) {}),
-        cancelled.future,
-      ]);
+      await Future.any(<Future<void>>[work, cancelled.future]);
     } finally {
       unregister();
     }

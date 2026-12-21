@@ -396,6 +396,8 @@ String ttsFailureText(
         TtsFailureCode.badResponse => t.audiobook_tts_failure_bad_response,
         TtsFailureCode.rejected => t.audiobook_tts_failure_rejected,
         TtsFailureCode.busy => t.audiobook_tts_failure_busy,
+        TtsFailureCode.localServiceUnavailable =>
+          t.audiobook_tts_failure_local_service_unavailable,
         TtsFailureCode.quotaExceeded => t.audiobook_tts_failure_quota_exceeded,
         TtsFailureCode.planRequired => t.audiobook_tts_failure_plan_required,
         TtsFailureCode.unsupported => t.audiobook_tts_failure_unsupported,

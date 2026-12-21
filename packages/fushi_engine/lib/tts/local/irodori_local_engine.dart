@@ -213,14 +213,15 @@ class IrodoriLocalEngine extends EngineChangeNotifier {
         : IrodoriInstallLayout(dir, environment: manifest);
   }
 
-  /// [layout] 那一代的 Python 环境装好了（环境指纹对、`.venv` 在）。
-  bool _environmentReadyAt(IrodoriInstallLayout layout) {
-    final IrodoriInstallState? state = layout.readState();
-    return state != null &&
-        state.environmentRevision ==
-            catalog.environmentRevision(layout.environment) &&
-        File(layout.venvPython).existsSync();
-  }
+  /// [layout] 那一代的 Python 环境能用（与安装器同一判据，见
+  /// [IrodoriInstallLayout.environmentIssue]）。
+  bool _environmentReadyAt(IrodoriInstallLayout layout) =>
+      layout.environmentIssue(catalog) == null;
+
+  /// 所选模型那一代的 Python 环境为什么不能用；能用 / 没有安装记录返回 null（没有记录
+  /// 时页面给的是首次安装，不是修复）。
+  IrodoriEnvironmentIssue? get environmentIssue =>
+      _recordedLayoutFor(settings.model)?.environmentIssue(catalog);
 
   /// 所选模型那一代的 Python 环境装好了（不管模型下没下）。
   bool get environmentReady {
@@ -433,16 +434,29 @@ class IrodoriLocalEngine extends EngineChangeNotifier {
     await server.stop();
   }
 
-  /// 朗读要用 [endpoint] 时调用：它指向本机托管的端口且已安装，就把服务拉起来并
-  /// 等就绪；与本机托管无关的地址什么都不做。
+  /// 朗读要用 [endpoint] 时调用：它指向本机托管的端口、app 有这份安装，就把服务拉起来
+  /// 并等就绪；起不来 / 环境要修 / 正在安装时抛任务级
+  /// [TtsFailureCode.localServiceUnavailable]（[ensureManagedLocalService]）。与本机
+  /// 托管无关的地址、app 没装过（端口上是用户自己的服务）什么都不做。
   Future<void> ensureRunningFor(String endpoint) async {
-    if (!isSupported || !isInstalled || server.isRunning) return;
-    if (_autoStartBlocked || installer.isBusy) return;
+    if (!isSupported || settings.dir == null || server.isRunning) return;
     if (!localServiceEndpointIsManaged(endpoint, settings.port)) return;
-    final bool ok = await _launch();
-    if (!ok && server.phase == LocalServicePhase.failed) {
-      _autoStartBlocked = true;
-    }
+    final IrodoriEnvironmentIssue? issue = environmentIssue;
+    await ensureManagedLocalService(
+      server: server,
+      port: settings.port,
+      blockedReason: installer.isBusy
+          ? kLocalServiceBlockedInstalling
+          : issue != null
+          ? issue.name
+          : !isInstalled
+          ? kLocalServiceBlockedNotInstalled
+          : _autoStartBlocked
+          ? localServiceFailureReason(server)
+          : null,
+      launch: _launch,
+      onFailed: () => _autoStartBlocked = true,
+    );
   }
 
   @override

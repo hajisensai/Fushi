@@ -287,25 +287,7 @@ class _IrodoriVoicePackProvider extends TtsProvider
       throw const TtsFailure(TtsFailureCode.cancelled);
     }
     final IrodoriBatchFailure? failure = r.failure;
-    if (failure != null) {
-      throw switch (failure) {
-        IrodoriBatchFailure.notInstalled => const TtsFailure(
-          TtsFailureCode.notConfigured,
-          'notInstalled',
-        ),
-        // 进程中途退出：下一次会重新拉起，值得重试。
-        IrodoriBatchFailure.exited => const TtsFailure(
-          TtsFailureCode.serverError,
-          'exited',
-        ),
-        // 起不来 / 加载失败 / 协议不对：重试也一样，不让重试循环反复拉起 13 GB 模型。
-        _ => TtsFailure.withRetry(
-          TtsFailureCode.serverError,
-          detail: failure.name,
-          transient: false,
-        ),
-      };
-    }
+    if (failure != null) throw irodoriBatchFailureAsTts(failure);
     final IrodoriBatchLineResult? line = r.lines['single'];
     if (line == null || !line.ok || line.outputPath == null) {
       // 异常原文只进 worker 日志尾（可能带文本片段），这里只给错误码。
@@ -315,3 +297,27 @@ class _IrodoriVoicePackProvider extends TtsProvider
     return const TtsResult(format: TtsAudioFormat.wav);
   }
 }
+
+/// worker 层面的失败 → 合成失败。声音包逐句合成与漫画整批预合成共用这一份映射（纯
+/// 函数，测试直接调）。
+TtsFailure irodoriBatchFailureAsTts(IrodoriBatchFailure failure) =>
+    switch (failure) {
+      IrodoriBatchFailure.notInstalled => const TtsFailure(
+        TtsFailureCode.notConfigured,
+        'notInstalled',
+      ),
+      // 进程中途退出：下一次会重新拉起，值得重试。
+      IrodoriBatchFailure.exited => const TtsFailure(
+        TtsFailureCode.serverError,
+        'exited',
+      ),
+      // 一直没就绪（起不来 / 加载失败 / 协议不对 / 等不到）：每一句都一样，任务停下
+      // （不让重试循环反复拉起 13 GB 模型，也不把每一句写成静音占位，BUG-6286）。
+      IrodoriBatchFailure.spawnFailed ||
+      IrodoriBatchFailure.loadFailed ||
+      IrodoriBatchFailure.protocolMismatch ||
+      IrodoriBatchFailure.timeout => TtsFailure(
+        TtsFailureCode.localServiceUnavailable,
+        failure.name,
+      ),
+    };

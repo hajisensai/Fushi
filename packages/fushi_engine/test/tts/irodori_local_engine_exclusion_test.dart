@@ -111,6 +111,7 @@ final IrodoriManifest _manifest = IrodoriManifest(
   generation: kIrodoriV4Manifest.generation,
   environmentSubdir: kIrodoriV4Manifest.environmentSubdir,
   pythonVersion: kIrodoriV4Manifest.pythonVersion,
+  pythonRelease: kIrodoriV4Manifest.pythonRelease,
   server: kIrodoriV4Manifest.server,
   dependencies: kIrodoriV4Manifest.dependencies,
   models: <IrodoriModelChoice, IrodoriModelRepo>{
@@ -205,6 +206,11 @@ void main() {
     File(layout.venvPython)
       ..createSync(recursive: true)
       ..writeAsStringSync('');
+    final Directory base = Directory(p.join(layout.pythonDir, 'cpython'))
+      ..createSync(recursive: true);
+    File(
+      p.join(layout.venvDir, 'pyvenv.cfg'),
+    ).writeAsStringSync('home = ${base.path}\n');
     layout.writeState(
       IrodoriInstallState(
         environmentRevision: _catalog.environmentRevision(_manifest),

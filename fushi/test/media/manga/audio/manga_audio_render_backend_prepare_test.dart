@@ -518,6 +518,21 @@ void main() {
       failure('tts_serverError', 'exited'),
     );
     await exited.dispose();
+
+    // 一直没就绪（加载失败 / 起不来）：记成本机服务不可用（BUG-6286），不是服务端错误。
+    worker.respond = (IrodoriBatchJob job) => const IrodoriBatchResult(
+      lines: <String, IrodoriBatchLineResult>{},
+      failure: IrodoriBatchFailure.loadFailed,
+    );
+    final AppMangaRenderBackend broken = backend();
+    await prepare(broken, <MangaRenderItem>[
+      _synth(_narr.id, <String>['さいご']),
+    ]);
+    expect(
+      await synthError(broken, _narr, 'さいご'),
+      failure('tts_localServiceUnavailable', 'loadFailed'),
+    );
+    await broken.dispose();
   });
 
   test('取消：取消信号传给 worker，prepare 抛 TtsRenderCancelled、不写缓存', () async {

@@ -465,11 +465,49 @@ void main() {
         ),
       );
       expect(await engine.useExisting(dir.path), isTrue);
-      await engine.ensureRunningFor('http://127.0.0.1:9880');
+      // 起不来不再静默放行（那样每一句都按「连不上」写成静音）：抛任务级失败，
+      // 原因是服务的失败（BUG-6286）。
+      final Matcher unavailable = throwsA(
+        isA<TtsFailure>()
+            .having(
+              (TtsFailure f) => f.code,
+              'code',
+              TtsFailureCode.localServiceUnavailable,
+            )
+            .having((TtsFailure f) => f.detail, 'detail', 'spawnFailed'),
+      );
+      await expectLater(
+        engine.ensureRunningFor('http://127.0.0.1:9880'),
+        unavailable,
+      );
       expect(spawns, 1);
       expect(engine.autoStartBlocked, isTrue);
-      await engine.ensureRunningFor('http://127.0.0.1:9880');
-      await engine.ensureRunningFor('http://127.0.0.1:9880');
+      await expectLater(
+        engine.ensureRunningFor('http://127.0.0.1:9880'),
+        unavailable,
+      );
+      expect(spawns, 1);
+      // 合成入口同样直接报这个失败，不再去连那个没人听的端口。
+      final TtsProvider provider = AutoStartGptSovitsTtsDescriptor(engine)
+          .create(
+            const TtsVoicePreset(
+              id: 'v',
+              providerId: GptSovitsTtsDescriptor.providerId,
+              name: 'v',
+              params: <String, String>{
+                GptSovitsTtsDescriptor.endpointKey: 'http://127.0.0.1:9880',
+              },
+            ),
+            const TtsHost(),
+          );
+      await expectLater(
+        provider.synthesize(
+          'テスト',
+          outputPath: p.join(dir.path, 'out.wav'),
+          cancel: TtsCancelToken(),
+        ),
+        unavailable,
+      );
       expect(spawns, 1);
       expect(await engine.start(), isFalse);
       expect(spawns, 2);
