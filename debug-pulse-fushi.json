@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-21T11:53:40Z",
+ "generatedAt": "2026-12-21T11:57:41Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "fe68cb700a37a1ca0bb607098feb73a150980875",
-  "seq": 38531
+  "sha": "501b15ded165265e0aa21fdac16b818ce3d77e47",
+  "seq": 38532
  },
  "builds": [
   {
@@ -12,7 +12,7 @@
    "version": "3.4.2",
    "sha": "63226bf58236b663cf25c9082bcf1089b425465d",
    "unknown": false,
-   "publishedAt": "2026-12-21T11:30:35Z",
+   "publishedAt": "2026-12-21T11:57:18Z",
    "testflight": false,
    "baseSeq": 38407,
    "prs": [
@@ -30,16 +30,13 @@
      "state": "ok"
     },
     "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50785578782"
+     "state": "ok"
     },
     "macos": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50785578782"
+     "state": "ok"
     },
     "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50785578782"
+     "state": "ok"
     }
    }
   },
@@ -111,7 +108,7 @@
    "sha": "fa07e5ffa7eb3c5b808c57cca081ad73e9d9d577",
    "unknown": false,
    "publishedAt": "2026-12-21T09:20:01Z",
-   "testflight": true,
+   "testflight": false,
    "baseSeq": 38349,
    "prs": [
     5458
@@ -132,24 +129,31 @@
      "state": "ok"
     },
     "windows": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/50753623275"
     },
     "macos": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/50753623275"
     },
     "ios": {
-     "state": "ok"
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/50753623275"
     }
    }
   }
  ],
  "pending": {
-  "headSha": "fe68cb700a37a1ca0bb607098feb73a150980875",
-  "headSeq": 38531,
+  "headSha": "501b15ded165265e0aa21fdac16b818ce3d77e47",
+  "headSeq": 38532,
   "prs": [
    5466
   ],
   "direct": [
+   {
+    "sha": "501b15ded165265e0aa21fdac16b818ce3d77e47",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on fe68cb700 [skip ci]"
+   },
    {
     "sha": "7414e6999e1e6a11b2942676e1c3ce046663af04",
     "subject": "chore(bugs): settle BUG numbers and rebuild index on 63226bf58 [skip ci]"
