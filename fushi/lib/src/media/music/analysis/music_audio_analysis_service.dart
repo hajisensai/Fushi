@@ -951,7 +951,7 @@ class MusicAudioAnalysisService {
         installed: true,
         downloading: false,
       );
-    } on Object catch (e) {
+    } on Exception catch (e) {
       // 原因已由管理器记进错误日志（engineLog → ErrorLogService）。
       _models.value = MusicAnalysisModelState(
         installed: false,

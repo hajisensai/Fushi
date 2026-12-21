@@ -114,6 +114,8 @@ const Map<String, String> _notRouted = <String, String>{
       'internal: v183 宿主步骤 m2/lnreader_import 把旧 LNReader 状态文件一次性导入专用表（LnreaderStateStore），是迁移内部一步，不是用户动作',
   'importLegacyMainDatabase':
       'internal: 复习库换代迁移的前置一步（SrsGen4MigrationController 在换代迁移之前调，把主库里协议 1 的 srs_* 表导成协议 3 库），是迁移内部一步，不是单独的用户动作',
+  'importModels':
+      'ui-only: 仅安装设备上经用户文件选择器授权的离线 ONNX 模型；远端调用不能授予本地文件权限或替换当前设备的模型。',
   'exportBatch': 'ui-only: 旧版只读后的一次性迁移向导（migration_page），不是日常操作',
   'importPastedTextBook':
       'ui-only: 输入是剪贴板粘贴的文本；CLI 等价做法是存成 .txt 后 fushi_cli library import',

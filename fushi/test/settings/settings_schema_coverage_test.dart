@@ -1193,6 +1193,10 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // reader CSS / 主题树），由 widget 测试覆盖开 / 关 / 未指派提供商不发请求三种。
   'lookup/Pick meaning from context with AI':
       'test/pages/base_source_page_ai_pick_test.dart: 自动判断开着：查词后 AI 回来即换到最前 / 没指派提供商：自动开着也不发请求',
+  'cardCreation/Add custom work tags to new cards':
+      'packages/fushi_anki/test/note_tags_nested_title_test.dart',
+  'cardCreation/Card audio loudness':
+      'test/settings/mining_audio_follow_playback_volume_test.dart + test/anki/mining_loudness_test.dart',
   // 持久化/焦点/写穿由 settings_flatten_anki_profile_test 覆盖；真正加标签的消费点在
   // 制卡路径 reader_fushi/mining.part.dart 与 video_fushi/lookup_mining.part.dart 的
   // bookTitleTag（读 appModel.prefsRepo.autoAddBookNameToTags）。原 tags_field_auto_add_book_test
@@ -1976,6 +1980,8 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/media/video/youtube_fast_load_guard_test.dart',
   // galgame 查词触发方式：偏好钳位/往返 + AppModel→controller 下发 + MethodChannel
   // 载荷 lookupTrigger + runner 侧读取，全在同一份偏好行为用例里。
+  'game/Wrapped line indent':
+      'test/lookup/gal_lookup_surface_profile_test.dart',
   'game/Lookup trigger':
       'test/lookup/gal_hook_overlay_interaction_prefs_test.dart',
   // 视频制卡图片模式：真下发进 ImmersionMiningRequest，且单帧模式一次都不调动图抽取器。
@@ -1996,6 +2002,8 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/mining/immersion_mining_engine_test.dart',
   'cardCreation/Galgame card image':
       'test/mining/gal_hook_mining_coordinator_test.dart',
+  'cardCreation/Keep game animations at source resolution':
+      'test/settings/card_media_schema_test.dart',
   'cardCreation/Game card animation format':
       'test/mining/mining_animated_format_test.dart',
   'cardCreation/Game card screenshot format':

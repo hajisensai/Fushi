@@ -2243,7 +2243,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       );
       if (!mounted || hide == null || _shutdownStarted) return;
       if (remember) {
-        await appModel.prefsRepo.setDesktopCloseToTray(hide);
+        await ref
+            .read(preferencesRepositoryProvider)
+            .setDesktopCloseToTray(hide);
         if (!mounted || _shutdownStarted) return;
         _syncDesktopTray();
       }
@@ -4176,6 +4178,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   /// 托盘菜单：跟着模块开关、界面语言与「关闭到托盘」走，按签名去重。
   void _syncDesktopTray() {
     final AppModel appModel = ref.read(appProvider);
+    final PreferencesRepository prefs = ref.read(preferencesRepositoryProvider);
     DesktopTray.instance.sync(
       items: buildDesktopTrayMenu(
         isModuleEnabled: appModel.moduleVisibility.isEnabled,
@@ -4184,10 +4187,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         clipboardLookupAvailable: true,
       ),
       tooltip: 'Fushi',
-      closeToTray: appModel.prefsRepo.desktopCloseToTray,
-      askBeforeClose: !appModel.prefsRepo.containsKey(
-        kDesktopCloseToTrayPref.name,
-      ),
+      closeToTray: prefs.desktopCloseToTray,
+      askBeforeClose: !prefs.containsKey(kDesktopCloseToTrayPref.name),
     );
   }
 

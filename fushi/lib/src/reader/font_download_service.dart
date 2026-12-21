@@ -537,7 +537,7 @@ class FontDownloadService {
       );
       debugPrint('[fushi-fonts] stack: $stack');
       return FontDownloadResult(error: e.type.name);
-    } catch (e, stack) {
+    } on Exception catch (e, stack) {
       await discardTemp();
       debugPrint('[fushi-fonts] download failed: $e');
       debugPrint('[fushi-fonts] stack: $stack');

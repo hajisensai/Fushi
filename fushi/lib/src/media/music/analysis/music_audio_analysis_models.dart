@@ -16,6 +16,7 @@
 library;
 
 import 'dart:io';
+import 'dart:math' show Random;
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi_asr_core/asr_core.dart'
@@ -95,7 +96,7 @@ bool musicAnalysisModelReady(Directory dir, MusicAnalysisModelFile file) {
   return f.existsSync() && f.lengthSync() == file.expectedBytes;
 }
 
-/// 下载 [files] 到 [dir] 并逐个校验字节数与 SHA-256；不符的文件删掉并抛 [StateError]（下次重下）。
+/// 下载 [files] 到 [dir] 并逐个校验字节数与 SHA-256；不符的文件删掉并抛 [FormatException]（下次重下）。
 /// 流里是下载器的进度事件；[urlCandidates] / [createClient] 只给测试注入本地服务器。
 ///
 /// 取消订阅 = 取消：上游下载器是 `async*`，取消在下一块数据处生效，它在 `finally`
@@ -120,7 +121,9 @@ Stream<ModelDownloadEvent> downloadMusicAnalysisModels(
           p.basename(f.path) == m.fileName && f.lengthSync() == m.expectedBytes,
     ),
   );
-  await _verifyModels(dir, files);
+  for (final MusicAnalysisModelFile file in files) {
+    await _verifyModel(File(p.join(dir.path, file.fileName)), file);
+  }
 }
 
 /// 离线包与在线清单使用相同的摘要。先在同一文件系统完成整批校验，
@@ -131,7 +134,11 @@ Stream<ModelDownloadEvent> importMusicAnalysisModels(
   List<String> paths,
 ) async* {
   await dir.create(recursive: true);
-  final Directory staging = await dir.createTemp('import-');
+  // Windows 对刚移出的文件可能仍持有目录句柄。用同目录的独占临时文件，
+  // 只清理未发布的候选，成功的 rename 之后不用再删临时目录。
+  final Map<MusicAnalysisModelFile, File> pending =
+      <MusicAnalysisModelFile, File>{};
+  final Random random = Random.secure();
   try {
     for (final MusicAnalysisModelFile file in files) {
       final String? source = paths
@@ -139,32 +146,32 @@ Stream<ModelDownloadEvent> importMusicAnalysisModels(
           .firstOrNull;
       final File input = File(source ?? p.join(dir.path, file.fileName));
       if (await input.length() != file.expectedBytes) {
-        throw StateError('Invalid size: ${file.fileName}');
+        throw FormatException('Invalid size: ${file.fileName}');
       }
-      await input.copy(p.join(staging.path, file.fileName));
+      final File candidate = await File(
+        p.join(dir.path, '.${file.fileName}.${random.nextInt(1 << 32)}.import'),
+      ).create(exclusive: true);
+      pending[file] = candidate;
+      await input.openRead().pipe(candidate.openWrite());
+      await _verifyModel(candidate, file);
     }
-    await _verifyModels(staging, files);
     for (final MusicAnalysisModelFile file in files) {
-      await File(
-        p.join(staging.path, file.fileName),
-      ).rename(p.join(dir.path, file.fileName));
+      await pending[file]!.rename(p.join(dir.path, file.fileName));
+      pending.remove(file);
     }
   } finally {
-    await staging.delete(recursive: true);
+    for (final File candidate in pending.values) {
+      if (await candidate.exists()) {
+        await candidate.delete();
+      }
+    }
   }
 }
 
-Future<void> _verifyModels(
-  Directory dir,
-  List<MusicAnalysisModelFile> files,
-) async {
-  for (final MusicAnalysisModelFile file in files) {
-    final String path = p.join(dir.path, file.fileName);
-    // 原生 SHA-256，1 MiB 一块异步读（UI isolate 上不长时间阻塞）。
-    final String actual = await ffcSha256File(path);
-    if (actual != file.sha256) {
-      await File(path).delete();
-      throw StateError('${file.fileName}: sha256 $actual != ${file.sha256}');
-    }
+Future<void> _verifyModel(File candidate, MusicAnalysisModelFile file) async {
+  final String actual = await ffcSha256File(candidate.path);
+  if (actual != file.sha256) {
+    await candidate.delete();
+    throw FormatException('${file.fileName}: sha256 $actual != ${file.sha256}');
   }
 }

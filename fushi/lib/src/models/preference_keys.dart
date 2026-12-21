@@ -568,7 +568,6 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'mining_audio_follow_playback_speed',
   // 制卡句子音频跟随播放音量（歌曲 ReplayGain + 音量、有声书音量；默认开，d7mXlstcv9）。
   'mining_audio_follow_playback_volume',
-  'mining_target_lufs',
   // #1447：制卡句子音频头/尾 padding（asbplayer 式），两条链共用。
   'mining_audio_head_pad_ms',
   'mining_audio_quality',
@@ -576,6 +575,7 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // int（0 = 关）：桌面小组件的「每日制卡张数」目标（2026-11，Profile 内）。
   'mining_goal_daily_cards',
   'mining_image_quality',
+  'mining_target_lufs',
   'module_browser_extension_enabled',
   // bool（默认 false）：服务器曲库里显示 Apple Music catalog 来源（MusicKit 方案 P1b：
   // 浏览 + 30 秒试听，developer token 由排行榜 Worker 代签）。显式 opt-in。

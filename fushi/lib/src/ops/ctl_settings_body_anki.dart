@@ -446,12 +446,6 @@ CtlBodyPage _tagsPage() => CtlBodyPage(
           _vm(c).updateTagIncludeCategory(v),
     ),
     SettingsSwitchItem(
-      id: _id('include_work_tags'),
-      title: t.anki_include_work_tags,
-      value: (SettingsContext c) => _cfg(c).includeWorkTags,
-      onChanged: (SettingsContext c, bool v) => _vm(c).updateIncludeWorkTags(v),
-    ),
-    SettingsSwitchItem(
       id: _id('tag_nest_title_under_category'),
       title: t.anki_tag_nest_title_under_category,
       subtitle: t.anki_tag_nest_title_under_category_hint,
