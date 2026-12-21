@@ -235,6 +235,56 @@ void main() {
       ]);
     });
 
+    test('外层和间接合入的 PR 共享合并提交；只接受本次 push 内的头和已合并记录', () async {
+      Map<String, Object?> nested(int number, String id, String head) =>
+          <String, Object?>{
+            ...pr(number, 'Feedback: $id'),
+            'head': <String, String>{'sha': head},
+            'merge_commit_sha': c,
+            'updated_at': '2026-10-13T00:00:02Z',
+          };
+      final Map<String, Object?> outer = nested(90, 'outer123', b);
+      apis.prsBySha[a] = [outer];
+      apis.prsBySha[c] = [outer];
+      apis.closedPages = [
+        [outer, nested(91, 'notin123', d)],
+        [
+          nested(92, 'inner123', a),
+          {...nested(93, 'closed12', a), 'merged_at': null},
+          {
+            ...nested(94, 'notbase1', a),
+            'base': {'ref': 'main'},
+          },
+          {...nested(95, 'other123', a), 'merge_commit_sha': b},
+        ],
+      ];
+      final result = await runPush('develop', [
+        commit(a, ''),
+        commit(b, ''),
+        commit(c, ''),
+      ]);
+      expect(result.exitCode, 0, reason: '${result.stdout}${result.stderr}');
+      expect(plans(result).single['sha'], c);
+      expect(
+        plans(result).single['ids'],
+        unorderedEquals(['outer123', 'inner123']),
+      );
+      expect(apis.closedRequests, 2);
+    });
+
+    test('合流查询未读完整时禁止只登记外层', () async {
+      apis.prsBySha[b] = [
+        {...pr(6, 'Feedback: outer123'), 'merge_commit_sha': b},
+      ];
+      apis.closedStatus = 503;
+      final result = await runPush('develop', [
+        commit(a, ''),
+        commit(b, ''),
+      ], dryRun: false);
+      expect(result.exitCode, isNot(0));
+      expect(apis.fixed, isEmpty);
+    });
+
     test('同一 id 在一次 push 里出现多次：取 push 顺序最后的 sha', () async {
       // abcd1234：commit a 的 message、PR(关联 a,c) 的描述 → c 最晚。
       // efgh5678：commit c 的 message、commit d 的 message → d。
@@ -476,6 +526,9 @@ class _FakeApis {
   final List<String?> fixedAuth = <String?>[];
   int githubStatus = 200;
   String? fixedResponse;
+  int closedRequests = 0;
+  int closedStatus = 200;
+  List<List<Map<String, Object?>>> closedPages = [];
   int compareStatus = 200;
   List<Map<String, Object?>> compareCommits = <Map<String, Object?>>[];
   final List<String> compareRanges = <String>[];
@@ -499,7 +552,23 @@ class _FakeApis {
     final HttpResponse res = req.response;
     final RegExpMatch? m = _pulls.firstMatch(req.uri.path);
     final RegExpMatch? cmp = _compare.firstMatch(req.uri.path);
-    if (req.method == 'GET' && cmp != null) {
+    if (req.method == 'GET' && req.uri.path == '/repos/owner/repo/pulls') {
+      final args = req.uri.queryParameters;
+      final page = int.parse(args['page']!);
+      closedRequests++;
+      res.statusCode =
+          args['state'] == 'closed' &&
+              args['base'] == 'develop' &&
+              args['sort'] == 'updated' &&
+              args['direction'] == 'desc'
+          ? closedStatus
+          : 400;
+      if (page < closedPages.length)
+        res.headers.set('link', '<next>; rel="next"');
+      res.write(
+        jsonEncode(page <= closedPages.length ? closedPages[page - 1] : []),
+      );
+    } else if (req.method == 'GET' && cmp != null) {
       compareRanges.add(cmp.group(1)!);
       res.statusCode = compareStatus;
       final int page = int.parse(req.uri.queryParameters['page'] ?? '1');
