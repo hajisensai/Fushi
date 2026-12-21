@@ -354,12 +354,14 @@ class RemoteDownloadOpFacade
       _target,
       () => _client.delete(_target, id, deleteFiles: supported ? wanted : null),
     );
-    // host 删了任务但有文件被占用没删掉（BUG-5864）：原样转述它的回包。
-    if (reply.undeletedFiles.isNotEmpty) return reply;
+    // host 删了任务但有遗留（文件被占用没删掉 BUG-5864 / 种子没能从它的下载后端
+    // 摘掉）：原样转述它的回包。
+    if (!downloadDeleteOutcomeComplete(reply)) return reply;
     return (
       // 老 host：删不删由它决定、这里分不出是哪种 → null，如实说明。
       deletedFiles: supported ? wanted : null,
       undeletedFiles: const <String>[],
+      retainedTorrent: null,
       message: supported
           ? '已删除 host「${_target.label}」上的任务'
                 '${wanted ? '，并删除了已下载文件' : '，已下载文件保留'}'
@@ -374,17 +376,16 @@ class RemoteDownloadOpFacade
       mapCtlHostErrors(_target, () => _client.retry(_target, id));
 
   @override
-  Future<List<String>> discard(String id) async {
+  Future<DownloadDeleteOutcome> discard(String id) async {
     final HostDownloadJob job = await _job(id);
     if (!hostDownloadJobFinished(job)) {
       await mapCtlHostErrors(_target, () => _client.cancel(_target, id));
     }
     final bool supported = _target.deleteFilesParam;
-    final DownloadDeleteOutcome outcome = await mapCtlHostErrors(
+    return mapCtlHostErrors(
       _target,
       () => _client.delete(_target, id, deleteFiles: supported ? true : null),
     );
-    return outcome.undeletedFiles;
   }
 
   @override

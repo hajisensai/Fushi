@@ -15,7 +15,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/downloads/download_failures.dart'
     show DownloadUndoUnsupportedByHost;
 import 'package:fushi_engine/sync/downloads/download_ops.dart'
-    show DownloadDeleteOutcome;
+    show DownloadDeleteOutcome, downloadDeleteOutcomeComplete;
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
@@ -466,6 +466,7 @@ void main() {
                 'jobId': 'j1',
                 'deletedFiles': false,
                 'undeletedFiles': <String>['/dl/E01.mkv'],
+                'retainedTorrent': 'c' * 40,
                 'message': 'still in use: /dl/E01.mkv',
               }),
               200,
@@ -486,6 +487,9 @@ void main() {
         );
         expect(outcome.deletedFiles, isFalse);
         expect(outcome.undeletedFiles, <String>['/dl/E01.mkv']);
+        // 种子没能从 host 的下载后端摘掉（BUG-6242）同样读回，不当完整删除。
+        expect(outcome.retainedTorrent, 'c' * 40);
+        expect(downloadDeleteOutcomeComplete(outcome), isFalse);
         expect(outcome.message, contains('E01.mkv'));
       },
     );

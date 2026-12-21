@@ -622,20 +622,92 @@ List<String> videoDownloadJobReleaseAudioPaths({
       ),
 ];
 
-/// Thrown when a delete request removed the durable job but could not remove
-/// every managed file: on Windows an open player or the download engine still
-/// holds a handle. The job row and the library rows of the files that really
-/// went away are already committed when this is thrown, so the surface never
-/// gets stuck in a half-deleted state; the caller only reports the remainder.
-class VideoDownloadJobFilesNotDeleted implements Exception {
-  const VideoDownloadJobFilesNotDeleted(this.paths);
+/// 删任务时下载后端里那颗种子的去向（[deletePersistedVideoDownloadJob] 的必填参数）。
+///
+/// 每个删除入口都必须说清它对后端做了什么：摘掉了（或确证已不在）是 [removed]；
+/// 没摘掉——后端离线 / 原后端已不是这台 / 不支持摘除 / 摘除被拒、又不能确证它已
+/// 不在 / 根本没有管线可问——是 [retained]。任务行照删（离线后端不能让任务删不掉），
+/// 但 retained 会随 [VideoDownloadJobDeleteIncomplete] 报给调用方：任务行一旦删了，
+/// 留在后端的种子就再没有任何记录指向它，静默成功等于制造一个永远做种、永远占盘的
+/// 孤儿（BUG-6242：fushi_host 删 7 个已完成任务，种子全留在 host 引擎里）。
+final class VideoDownloadBackendTorrentFate {
+  /// 后端里已没有这颗种子（本次摘掉，或确证本来就不在）。
+  const VideoDownloadBackendTorrentFate.removed() : retainedReason = null;
 
+  /// 种子可能还在后端：[reason] 说明为什么没摘掉（给人看）。任务行没记种子身份时
+  /// 不算留下（[deletePersistedVideoDownloadJob] 按任务行判）。
+  const VideoDownloadBackendTorrentFate.retained(String reason)
+    : retainedReason = reason;
+
+  /// null = [removed]。
+  final String? retainedReason;
+}
+
+/// 删任务时没能摘掉、可能仍留在原下载后端里的种子（[VideoDownloadJobDeleteIncomplete]）。
+final class VideoDownloadRetainedBackendTorrent {
+  const VideoDownloadRetainedBackendTorrent({
+    required this.torrentId,
+    required this.reason,
+  });
+
+  /// info hash（小写）。
+  final String torrentId;
+
+  /// 没摘掉的原因（给人看）。
+  final String reason;
+}
+
+/// Thrown when a delete request removed the durable job but left something
+/// behind: downloaded files that could not be removed (on Windows an open
+/// player or the download engine still holds a handle), and/or the torrent
+/// that may still be in the original download backend
+/// ([VideoDownloadBackendTorrentFate.retained]). The job row and the library
+/// rows of the files that really went away are already committed when this is
+/// thrown, so the surface never gets stuck in a half-deleted state; the caller
+/// only reports the remainder.
+class VideoDownloadJobDeleteIncomplete implements Exception {
+  const VideoDownloadJobDeleteIncomplete({
+    required this.deleteFiles,
+    this.paths = const <String>[],
+    this.retainedTorrent,
+  });
+
+  /// 这次删除是否要求连已下载文件一起删。
+  final bool deleteFiles;
+
+  /// 没删掉的已下载文件。
   final List<String> paths;
 
+  /// 可能仍在原下载后端里的种子；null = 后端那边没有遗留。
+  final VideoDownloadRetainedBackendTorrent? retainedTorrent;
+
   @override
-  String toString() =>
+  String toString() => <String>[
+    if (paths.isNotEmpty)
       '${paths.length} downloaded file(s) could not be '
-      'deleted: ${paths.map(p.basename).join(', ')}';
+          'deleted: ${paths.map(p.basename).join(', ')}',
+    if (retainedTorrent case final VideoDownloadRetainedBackendTorrent t)
+      'the torrent ${t.torrentId} may still be in the download backend '
+          '(${t.reason}); remove it there',
+  ].join('; ');
+}
+
+/// 没有下载管线（下载后端没配好 / 还没起来）的删除入口：后端没问过，任务行记着的
+/// 种子按「可能还在」报。
+const VideoDownloadBackendTorrentFate kVideoDownloadNoPipelineTorrentFate =
+    VideoDownloadBackendTorrentFate.retained(
+      'the download backend is not running on this device, so it was not '
+      'asked to remove the torrent',
+    );
+
+/// 任务行记的后端种子身份（小写；没有 = 空串）。
+/// 投递前的 torrentHash 只为去重占位，不能据此操作同名的外部种子或误报「种子仍留在后端」。
+/// 已经越过投递阶段的历史行允许只存 hash。
+String _videoDownloadJobTorrentId(VideoDownloadJobRow job) {
+  final String? handle =
+      job.backendTaskId ??
+      (job.stage == VideoDownloadJobStage.enqueue ? null : job.torrentHash);
+  return handle?.trim().toLowerCase() ?? '';
 }
 
 /// 「下载时跳过特典」自动取消选择的文件行：`selected: false` + `kind: 'extra'`。
@@ -671,17 +743,22 @@ bool _hasUserFileSelection(Iterable<VideoDownloadJobFileRow> rows) => rows.any(
 /// away once its file is really gone: a file kept alive by an open handle
 /// stays playable instead of leaving an untracked orphan on disk. The durable
 /// job row is always removed, so a partial failure is reportable
-/// ([VideoDownloadJobFilesNotDeleted]) instead of leaving behind a job that
+/// ([VideoDownloadJobDeleteIncomplete]) instead of leaving behind a job that
 /// repeats half of the deletion on every retry.
 ///
 /// [pathMappings] 是该任务所属后端配置档（`job.backendProfileId`）的显式路径
 /// 映射（见 [videoDownloadPathMappingsForProfile]）；空 = 只在下载器与本机同视角
 /// 时解释 `observedSavePath`。
+///
+/// [backendTorrent] 是调用方对后端种子做了什么（见 [VideoDownloadBackendTorrentFate]）：
+/// 没有管线可问后端的入口传 retained。任务行记着种子、种子又没摘掉时，任务行删完后
+/// 随 [VideoDownloadJobDeleteIncomplete] 报出来。
 Future<void> deletePersistedVideoDownloadJob({
   required FushiDatabase database,
   required VideoDownloadJobRow job,
   required bool deleteFiles,
   required Iterable<VideoDownloadPathMapping> pathMappings,
+  required VideoDownloadBackendTorrentFate backendTorrent,
 }) async {
   final List<String> undeleted = <String>[];
   if (deleteFiles) {
@@ -811,8 +888,28 @@ Future<void> deletePersistedVideoDownloadJob({
     database.notifyVideoLibraryChanged();
   }
   await database.deleteVideoDownloadJob(job.jobId);
-  if (undeleted.isNotEmpty) {
-    throw VideoDownloadJobFilesNotDeleted(List<String>.unmodifiable(undeleted));
+  final String torrentId = _videoDownloadJobTorrentId(job);
+  final String? retainedReason = torrentId.isEmpty
+      ? null
+      : backendTorrent.retainedReason;
+  if (retainedReason != null) {
+    engineLog.log(
+      'VideoDownloadJobDelete',
+      'Deleted job ${job.jobId} but its torrent $torrentId may still be in '
+          'the download backend (${job.backendKind}): $retainedReason',
+    );
+  }
+  if (undeleted.isNotEmpty || retainedReason != null) {
+    throw VideoDownloadJobDeleteIncomplete(
+      deleteFiles: deleteFiles,
+      paths: List<String>.unmodifiable(undeleted),
+      retainedTorrent: retainedReason == null
+          ? null
+          : VideoDownloadRetainedBackendTorrent(
+              torrentId: torrentId,
+              reason: retainedReason,
+            ),
+    );
   }
 }
 
@@ -1006,6 +1103,7 @@ Future<void> reconcileVideoDownloadJobsAfterLocalDelete({
             job: job,
             deleteFiles: true,
             pathMappings: const <VideoDownloadPathMapping>[],
+            backendTorrent: kVideoDownloadNoPipelineTorrentFate,
           );
         }
       } else {
@@ -1020,6 +1118,9 @@ Future<void> reconcileVideoDownloadJobsAfterLocalDelete({
           );
         }
       }
+    } on VideoDownloadJobDeleteIncomplete {
+      // 任务已删、遗留（被占用的文件 / 没摘掉的种子）已由
+      // [deletePersistedVideoDownloadJob] 逐条记进 ErrorLog；库侧删除不回滚。
     } on Object catch (error, stack) {
       engineLog.log(
         'VideoDownloadJobReconcile',
@@ -2800,6 +2901,10 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   /// 时删除已下载文件」要的就是整份数据（默认 true）；库侧「我删了这一集的本地
   /// 文件」对账过来时必须传 false，否则删一集会把磁盘上还好好的其它集一起带走。
   /// [deleteFiles] 为 false 时本参数无意义（种子只摘不删数据）。
+  ///
+  /// 后端种子没摘掉（原后端离线 / 摘除被拒 / 不支持摘除，见 [_removeBackendTorrent]）
+  /// 时任务行照删，但删完抛 [VideoDownloadJobDeleteIncomplete]（带
+  /// [VideoDownloadJobDeleteIncomplete.retainedTorrent]），不报成功。
   Future<void> deleteJob(
     String jobId, {
     required bool deleteFiles,
@@ -2861,23 +2966,30 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     // 后端坐标；后端离线时退回「仅同机视角」，远端路径不解释、不删。
     List<VideoDownloadPathMapping> pathMappings =
         const <VideoDownloadPathMapping>[];
+    VideoDownloadBackendTorrentFate backendTorrent =
+        const VideoDownloadBackendTorrentFate.removed();
     if (torrentId.isNotEmpty) {
+      VideoDownloadBackendBinding? binding;
       try {
-        final VideoDownloadBackendBinding? binding = await _resolveBackend(job);
+        binding = await _resolveBackend(job);
         _validateBackendBinding(job, binding);
         pathMappings = binding!.pathMappings;
-        final TorrentBackend backend = binding.backend;
-        if (backend.capabilities.has(TorrentEngineFeature.removal)) {
+      } on Object catch (error) {
+        // 原后端离线 / 没配置 / 已换成别的后端：任务行照删（不能因后端不可用
+        // 让任务删不掉），已知的精确文件下面照删；种子没摘，如实报出去。
+        binding = null;
+        backendTorrent = VideoDownloadBackendTorrentFate.retained(
+          'the original download backend is unavailable: $error',
+        );
+      }
+      if (binding != null) {
+        backendTorrent = await _removeBackendTorrent(
+          binding.backend,
+          torrentId,
           // 选择下载任务共用整颗合集 torrent。后端 deleteFiles 会删除合集下
           // 全部文件；这里只移除后端任务，选中卷由下面的精确路径删除负责。
-          await backend.removeTorrent(
-            torrentId,
-            deleteFiles: deleteFiles && deleteBackendPayload && !selective,
-          );
-        }
-      } on Object {
-        // A stale/offline backend must not make a durable UI row impossible to
-        // remove. Exact known files are still handled below when requested.
+          deleteFiles: deleteFiles && deleteBackendPayload && !selective,
+        );
       }
     }
 
@@ -2902,11 +3014,49 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
         job: job,
         deleteFiles: deleteFiles,
         pathMappings: pathMappings,
+        backendTorrent: backendTorrent,
       );
     } finally {
       // The durable row is gone either way, including when files survived, so
       // the scheduler must be kicked before the partial-failure report leaves.
       wake();
+    }
+  }
+
+  /// 在任务自己的（已核对身份的）后端上摘掉 [torrentId]，交出摘除结果。
+  ///
+  /// 「摘掉」只认两种证据：后端答应了（`removeTorrent` 回 true），或摘除被拒后
+  /// 点名问它、确证这颗已不在（[TorrentPresence.confirmedAbsent]，与
+  /// [_releaseCompletedSeeds] 同一判据）。其余——不支持摘除、摘除被拒且在 / 有但不归
+  /// 本机 / 说不清、问的过程抛错——一律 retained：`fushi_host` 旧 host 对租约不归
+  /// 本机的种子回 404、`removeTorrent` 折成 false，以前这里不看返回值、整段吞异常，
+  /// 任务行删了、种子留在 host 引擎里永远做种，调用方拿到的是成功。
+  Future<VideoDownloadBackendTorrentFate> _removeBackendTorrent(
+    TorrentBackend backend,
+    String torrentId, {
+    required bool deleteFiles,
+  }) async {
+    if (!backend.capabilities.has(TorrentEngineFeature.removal)) {
+      return const VideoDownloadBackendTorrentFate.retained(
+        'the download backend does not support removing torrents',
+      );
+    }
+    try {
+      if (await backend.removeTorrent(torrentId, deleteFiles: deleteFiles)) {
+        return const VideoDownloadBackendTorrentFate.removed();
+      }
+      final TorrentPresence presence = await backend.torrentPresence(torrentId);
+      if (presence.confirmedAbsent) {
+        return const VideoDownloadBackendTorrentFate.removed();
+      }
+      return VideoDownloadBackendTorrentFate.retained(
+        'the download backend refused to remove it '
+        '(torrent presence: ${presence.name})',
+      );
+    } on Object catch (error) {
+      return VideoDownloadBackendTorrentFate.retained(
+        'removing it from the download backend failed: $error',
+      );
     }
   }
 
@@ -2922,14 +3072,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   //
   // 分类只在**投递**新种子时决定落点（TorrentBackend.addTorrent），不参与认领。
 
-  /// 投递前的 torrentHash 只为去重占位，不能据此操作同名的外部种子。
-  /// 已经越过投递阶段的历史行允许只存 hash。
-  static String _jobTorrentId(VideoDownloadJobRow job) {
-    final String? handle =
-        job.backendTaskId ??
-        (job.stage == VideoDownloadJobStage.enqueue ? null : job.torrentHash);
-    return handle?.trim().toLowerCase() ?? '';
-  }
+  /// 与 [_videoDownloadJobTorrentId] 同一份口径（投递前 hash 仅去重占位）。
+  static String _jobTorrentId(VideoDownloadJobRow job) =>
+      _videoDownloadJobTorrentId(job);
 
   /// 快照总线的绑定键：同一 kind / profile / fingerprint 就是同一个后端。
   static String _snapshotBindingKey(VideoDownloadJobRow job) => <String?>[
