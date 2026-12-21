@@ -99,7 +99,7 @@ class _FakeMining implements FushiRemoteMiningService, ExtensionMiningButtons {
     MiningRequestOverrides overrides,
   ) async {
     duplicateOverrides = overrides;
-    return isDuplicate(expression, reading);
+    return isDuplicate(expression: expression, reading: reading);
   }
 
   Map<String, String>? plainFields;
