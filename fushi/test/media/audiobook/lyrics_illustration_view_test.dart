@@ -267,6 +267,7 @@ void main() {
     final LyricsIllustrationController c = _controller()
       ..onReveal = revealedKeys.add;
     _playPastTwo(c);
+    expect(revealedKeys, isEmpty, reason: '仅经过插图位置不写回已看');
     late BuildContext hostContext;
     await tester.pumpWidget(
       withShortcutScope(
@@ -309,13 +310,14 @@ void main() {
     expect(find.text(t.lyrics_illustration_locked_hint), findsOneWidget);
     expect(c.shown, 1);
     expect(c.isLocked(2), isTrue);
+    expect(revealedKeys, <String>['a', 'b'], reason: '看过的大图同步到宿主，遮罩页不写回');
 
     await tester.tap(find.byKey(reveal));
     await tester.pumpAndSettle();
     expect(find.byKey(reveal), findsNothing, reason: '点一下揭开');
     expect(c.isLocked(2), isFalse);
     expect(c.shown, 2, reason: '揭开后插图位同步到这张');
-    expect(revealedKeys, <String>['c'], reason: '揭开写回宿主的揭开状态');
+    expect(revealedKeys, <String>['a', 'b', 'c'], reason: '揭开写回宿主的揭开状态');
 
     await tester.tap(
       find.byKey(const ValueKey<String>('lyrics_illustration_viewer_close')),

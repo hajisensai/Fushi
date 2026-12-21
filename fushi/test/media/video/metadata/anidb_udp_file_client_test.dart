@@ -110,15 +110,23 @@ class _WouldBlockSocket extends Stream<RawSocketEvent>
     Function? onError,
     void Function()? onDone,
     bool? cancelOnError,
-  }) => inner.listen(
-    (RawSocketEvent event) {
-      if (event == RawSocketEvent.write) writeEventsSinceBlock++;
-      onData?.call(event);
-    },
-    onError: onError,
-    onDone: onDone,
-    cancelOnError: cancelOnError,
-  );
+  }) {
+    _onData = onData;
+    return inner.listen(
+      _deliver,
+      onError: onError,
+      onDone: onDone,
+      cancelOnError: cancelOnError,
+    );
+  }
+
+  void Function(RawSocketEvent)? _onData;
+  bool _simulatedBlock = false;
+
+  void _deliver(RawSocketEvent event) {
+    if (event == RawSocketEvent.write) writeEventsSinceBlock++;
+    _onData?.call(event);
+  }
 
   @override
   int send(List<int> buffer, InternetAddress address, int port) {
@@ -126,6 +134,7 @@ class _WouldBlockSocket extends Stream<RawSocketEvent>
     writeEventsBeforeEachSend.add(writeEventsSinceBlock);
     if (blockedSends > 0) {
       blockedSends--;
+      _simulatedBlock = true;
       writeEventsSinceBlock = 0;
       return 0;
     }
@@ -139,7 +148,16 @@ class _WouldBlockSocket extends Stream<RawSocketEvent>
   bool get writeEventsEnabled => inner.writeEventsEnabled;
 
   @override
-  set writeEventsEnabled(bool value) => inner.writeEventsEnabled = value;
+  set writeEventsEnabled(bool value) {
+    // 模拟的阻塞没有发生系统调用，内核并未经历不可写到可写的转换。
+    // 在调用方显式订阅后给它对应的一次可写事件；真正的 send 仍走系统事件。
+    if (_simulatedBlock && value) {
+      _simulatedBlock = false;
+      scheduleMicrotask(() => _deliver(RawSocketEvent.write));
+    } else {
+      inner.writeEventsEnabled = value;
+    }
+  }
 
   @override
   bool get readEventsEnabled => inner.readEventsEnabled;
