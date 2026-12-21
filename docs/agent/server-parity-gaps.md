@@ -238,15 +238,76 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
   from peer". A subtitles-only refetch does not touch the record, so the flag stays until
   the user downloads the full package.
 
-## Other known gaps
+## App operations: server side
 
-- Dictionary browse ops `dictionary.headwords.search` / `dictionary.article.get`
-  (`packages/fushi_cli/lib/src/ops/specs/dictionary_ops.dart`) are bound only in the app
-  (`fushi/lib/src/ops/ctl_dictionary_routes.dart`). The server runs the same engine and has
-  its own `/api/admin/dictionaries*` endpoints (`admin/admin_dictionaries.dart`), but does not
-  bind these two yet, and its startup does not run `FushiDicts.ensureHeadwordIndexes`
-  (dictionaries imported before the index existed stay unbrowsable there)
-  (`docs/specs/2026-12-10-mdx-browse-mode.md` §8).
+Every app-facing operation declared once as an `OpSpec` (`kDeclaredOpSpecs` in
+`packages/fushi_cli/lib/src/ops/declared_op_specs.dart`; ids without a `server.` / `interconnect.`
+prefix) has to say what the server does with it, in the same three states as the host hooks:
+bound (with the server op id), not applicable (with the reason) or not yet wired (with what the
+server has today). The ledger is `serverOpParity` in
+`packages/fushi_server/lib/src/admin/server_op_parity.dart`; a new app operation turns
+`packages/fushi_server/test/server_op_parity_test.dart` red until it is listed there. The same test
+checks that every "bound" id is really in the server's op catalog, that no "not yet wired" one
+quietly got a `server.<id>` binding, and compares the table below byte for byte (regenerate from
+`packages/fushi_server` with `FUSHI_UPDATE_PARITY_DOC=1 dart test test/server_op_parity_test.dart`).
+Bound operations are not listed. Legacy hand-written app routes (`CtlRoute` +
+`op_descriptions_<domain>.dart`) are not covered until they move to `OpSpec`.
+
+Dictionary browse (`server.dictionary.headwords.search` / `server.dictionary.article.get`) runs the
+same engine code as the app (`packages/fushi_engine/lib/dictionary/dictionary_browse_ops.dart`).
+Both hosts apply the active profile’s hidden key prefixes to searches. Exact article reads retain D17 semantics. A missing article index returns 409 (headword_index_not_ready). Server startup
+runs the same dictionary backfills as the app (`dictionary_startup_backfill.dart`); building
+missing `headwords.index` files follows the shared `kDictBrowseFeatureEnabled` switch, which is
+off while browse is being reworked.
+
+<!-- BEGIN GENERATED: server-app-op-parity -->
+| 操作 | 状态 | 说明 |
+|---|---|---|
+| `downloads.job.targets` | 不适用 | 服务端只往自己那一个托管库下载，没有「执行设备 / 目标」可选（服务端挂载面不声明 targets） |
+| `downloads.job.relocate` | 未接 | 服务端跑同一条引擎下载管线（有 `relocateJob` / `importWhileDownloading`），没有操作绑定 |
+| `downloads.job.import-early` | 未接 | 服务端跑同一条引擎下载管线（有 `relocateJob` / `importWhileDownloading`），没有操作绑定 |
+| `game.ocr.pause` | 不适用 | 要桌面 app 里正在跑的游戏 OCR 截取会话；服务端的游戏串流不适用 |
+| `leaderboard.status` | 未接 | 服务端只有离线 CLI `fushi_server leaderboard status\|import`，没有 admin 端点 / 操作 |
+| `leaderboard.recovery-import` | 未接 | 服务端只有离线 CLI `fushi_server leaderboard status\|import`，没有 admin 端点 / 操作 |
+| `library.video.archive` | 未接 | 视频归档与取消归档目前仅绑定应用端，服务端尚未接入原件与归档状态校验。 |
+| `library.video.unarchive` | 未接 | 视频归档与取消归档目前仅绑定应用端，服务端尚未接入原件与归档状态校验。 |
+| `profile.combo.show` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
+| `profile.combo.split` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
+| `profile.combo.restore` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
+| `profile.work-combo.show` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
+| `profile.work-combo.split` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
+| `profile.work-combo.restore` | 未接 | 引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；服务端没有配置方案组合 |
+| `debug.remote.status` | 不适用 | 服务端不提供远程调试窗口（`remoteDebug` 槽位不适用，日志走 stderr / 滚动文件与 `server.admin.logs`） |
+| `debug.remote.open` | 不适用 | 服务端不提供远程调试窗口（`remoteDebug` 槽位不适用，日志走 stderr / 滚动文件与 `server.admin.logs`） |
+| `debug.remote.close` | 不适用 | 服务端不提供远程调试窗口（`remoteDebug` 槽位不适用，日志走 stderr / 滚动文件与 `server.admin.logs`） |
+| `debug.remote.host-status` | 不适用 | 这是 app 作为客户端读所连 host 的调试信息；服务端不当客户端 |
+| `debug.remote.host-logs` | 不适用 | 这是 app 作为客户端读所连 host 的调试信息；服务端不当客户端 |
+| `debug.remote.peers` | 不适用 | 服务端不提供远程调试窗口（`remoteDebug` 槽位不适用，日志走 stderr / 滚动文件与 `server.admin.logs`） |
+| `debug.remote.peer-logs` | 不适用 | 服务端不提供远程调试窗口（`remoteDebug` 槽位不适用，日志走 stderr / 滚动文件与 `server.admin.logs`） |
+| `tts.studio.voices` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.studio.book` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.studio.status` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.studio.unvoiced` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.studio.render` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.studio.cancel` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `tts.studio.retry` | 未接 | 服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」） |
+| `url.probe` | 未接 | 服务端没有网址导入（下载只收 magnet / .torrent） |
+| `url.import` | 未接 | 服务端没有网址导入（下载只收 magnet / .torrent） |
+| `video.discovery.search` | 未接 | 服务端有引擎的发现服务（`fushi_server discover search`、`/api/assistant` 的获取会话），没有操作 |
+| `video.discovery.resources` | 未接 | 服务端有引擎的发现服务（`fushi_server discover search`、`/api/assistant` 的获取会话），没有操作 |
+| `video.discovery.acquire` | 未接 | 服务端有引擎的发现服务（`fushi_server discover search`、`/api/assistant` 的获取会话），没有操作 |
+| `web.search` | 未接 | 服务端有引擎的 WebSearchClient 与 yaml `ai.web_search`，只给 subgen 用，没有操作 |
+| `web.read` | 未接 | 服务端有引擎的 WebSearchClient 与 yaml `ai.web_search`，只给 subgen 用，没有操作 |
+| `backup.restore-point.list` | 不适用 | 服务端自己的整机备份 / 设备备份走 admin 端点（`server.admin.backup.*` / `server.admin.device-backup.*`），包里有配置与凭据，按设计不进操作目录（admin_ops.dart 库注释） |
+| `backup.received.list` | 不适用 | 服务端自己的整机备份 / 设备备份走 admin 端点（`server.admin.backup.*` / `server.admin.device-backup.*`），包里有配置与凭据，按设计不进操作目录（admin_ops.dart 库注释） |
+| `backup.received.delete` | 不适用 | 服务端自己的整机备份 / 设备备份走 admin 端点（`server.admin.backup.*` / `server.admin.device-backup.*`），包里有配置与凭据，按设计不进操作目录（admin_ops.dart 库注释） |
+| `backup.received.export` | 不适用 | 服务端自己的整机备份 / 设备备份走 admin 端点（`server.admin.backup.*` / `server.admin.device-backup.*`），包里有配置与凭据，按设计不进操作目录（admin_ops.dart 库注释） |
+| `backup.auto.status` | 不适用 | 服务端自己的整机备份 / 设备备份走 admin 端点（`server.admin.backup.*` / `server.admin.device-backup.*`），包里有配置与凭据，按设计不进操作目录（admin_ops.dart 库注释） |
+| `backup.auto.run` | 不适用 | 服务端自己的整机备份 / 设备备份走 admin 端点（`server.admin.backup.*` / `server.admin.device-backup.*`），包里有配置与凭据，按设计不进操作目录（admin_ops.dart 库注释） |
+| `backup.restore-point.restore` | 不适用 | 服务端只能停机后用离线 CLI `fushi_server backup restore <file> --yes` 还原，admin API 按设计没有还原 |
+<!-- END GENERATED: server-app-op-parity -->
+
+## Other known gaps
 
 - **Browser extension popup appearance** (BUG-5905): the server fills the
   `extensionPopupAppearance` slot with `PrefExtensionPopupAppearance`

@@ -92,10 +92,13 @@ final class HostSlotEntry {
 }
 
 /// 把一组槽位里没接的那些渲染成 Markdown 表（`docs/agent/server-parity-gaps.md` 的生成段）。全都接了
-/// 时给一行说明，表不会空着。
-String renderHostSlotGapTable(Iterable<HostSlotEntry> entries) {
+/// 时给一行说明，表不会空着。[keyHeader] 是第一列的列名（钩子表是「槽位」，操作表是「操作」）。
+String renderHostSlotGapTable(
+  Iterable<HostSlotEntry> entries, {
+  String keyHeader = '槽位',
+}) {
   final StringBuffer out = StringBuffer()
-    ..writeln('| 槽位 | 状态 | 说明 |')
+    ..writeln('| $keyHeader | 状态 | 说明 |')
     ..writeln('|---|---|---|');
   int gaps = 0;
   for (final HostSlotEntry e in entries) {

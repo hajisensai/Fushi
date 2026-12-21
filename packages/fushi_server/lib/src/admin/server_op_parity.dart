@@ -1,0 +1,147 @@
+/// app 面的每条操作在无头服务端上是什么状态（`docs/agent/server-parity-gaps.md` 的操作表从这里生成）。
+///
+/// 钩子有 [HostSlot]：每个槽位装配方都要明说「接了 / 不适用 / 未接」，新钩子两边都编不过。操作以前
+/// 没有对应的东西：一条 [OpSpec] 只在 app 里 bind、服务端没接，没有任何东西会红（词典翻阅的两个操作就
+/// 这样漏过，只在 spec 里写了一句「记入 parity 文档」）。现在 `kDeclaredOpSpecs` 里每条 app 面的声明
+/// （id 不带 `server.` / `interconnect.` 前缀）都必须在这张表里表态，用的是钩子同一套三态：
+///
+/// - [HostProvided]：服务端操作目录里接了，值是服务端那条操作的 id（不一定是 `server.` + app 的 id：
+///   订阅 / 下载的 id 早已各自持久化进操作记录）；
+/// - [HostNotApplicable]：服务端上没有这件事（写明原因）；
+/// - [HostNotYetWired]：服务端该有而没接，写明服务端现在有什么、跟踪它的文档。
+///
+/// 守卫 `test/server_op_parity_test.dart`：表的键 = app 面的声明（不多不少）；「接了」的 id 真在服务端
+/// 操作目录里；「不适用 / 未接」的 `server.<app id>` 不在目录里（接上了就该改成「接了」）；文档的生成段
+/// 与这张表逐字节一致（改表后 `FUSHI_UPDATE_PARITY_DOC=1 dart test test/server_op_parity_test.dart`）。
+library;
+
+import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_engine/foundation/host_slot.dart';
+
+/// 一条 app 面操作已在服务端接上：值是服务端操作的 id。
+HostSlotEntry _bound(OpSpec app, String serverOpId) =>
+    HostSlotEntry(app.id, HostProvided<String>(serverOpId));
+
+HostSlotEntry _notApplicable(OpSpec app, String reason) =>
+    HostSlotEntry(app.id, HostNotApplicable<String>(reason));
+
+HostSlotEntry _notYetWired(OpSpec app, String tracking) =>
+    HostSlotEntry(app.id, HostNotYetWired<String>(tracking));
+
+const String _backupReason =
+    '服务端自己的整机备份 / 设备备份走 admin 端点（`server.admin.backup.*` / '
+    '`server.admin.device-backup.*`），包里有配置与凭据，按设计不进操作目录（admin_ops.dart 库注释）';
+const String _remoteDebugReason =
+    '服务端不提供远程调试窗口（`remoteDebug` 槽位不适用，日志走 stderr / 滚动文件与 '
+    '`server.admin.logs`）';
+const String _remoteDebugClientReason = '这是 app 作为客户端读所连 host 的调试信息；服务端不当客户端';
+const String _archiveTracking = '视频归档与取消归档目前仅绑定应用端，服务端尚未接入原件与归档状态校验。';
+const String _profileComboTracking =
+    '引擎有通用的组合结构（`packages/fushi_engine/lib/profile/combo/`），具体设置节点登记只在 app；'
+    '服务端没有配置方案组合';
+const String _ttsStudioTracking = '服务端没有 TTS 引擎、预设与渲染队列（本文「Audiobook studio」）';
+const String _urlImportTracking = '服务端没有网址导入（下载只收 magnet / .torrent）';
+const String _discoveryTracking =
+    '服务端有引擎的发现服务（`fushi_server discover search`、`/api/assistant` 的获取会话），'
+    '没有操作';
+const String _webSearchTracking =
+    '服务端有引擎的 WebSearchClient 与 yaml `ai.web_search`，只给 subgen 用，没有操作';
+const String _relocateTracking =
+    '服务端跑同一条引擎下载管线（有 `relocateJob` / `importWhileDownloading`），没有操作绑定';
+const String _leaderboardTracking =
+    '服务端只有离线 CLI `fushi_server leaderboard status|import`，没有 admin 端点 / 操作';
+
+/// app 面的每条操作（按 `kDeclaredOpSpecs` 的顺序）。
+final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
+  // ── 下载任务（DownloadOpMount.server）──
+  _bound(AppDownloadOps.list, ServerDownloadOps.list.id),
+  _notApplicable(
+    AppDownloadOps.targets,
+    '服务端只往自己那一个托管库下载，没有「执行设备 / 目标」可选（服务端挂载面不声明 targets）',
+  ),
+  _bound(AppDownloadOps.details, ServerDownloadOps.details.id),
+  _bound(AppDownloadOps.subtitles, ServerDownloadOps.subtitles.id),
+  _bound(AppDownloadOps.getOne, ServerDownloadOps.getOne.id),
+  _bound(AppDownloadOps.add, ServerDownloadOps.add.id),
+  _bound(AppDownloadOps.cancel, ServerDownloadOps.cancel.id),
+  _bound(AppDownloadOps.retry, ServerDownloadOps.retry.id),
+  _bound(AppDownloadOps.resume, ServerDownloadOps.resume.id),
+  _bound(AppDownloadOps.priority, ServerDownloadOps.priority.id),
+  _bound(AppDownloadOps.delete, ServerDownloadOps.delete.id),
+  // ── 词典翻阅（DictionaryBrowseOpMount.server）──
+  _bound(DictionaryOps.headwordsSearch, ServerDictionaryOps.headwordsSearch.id),
+  _bound(DictionaryOps.articleGet, ServerDictionaryOps.articleGet.id),
+  // ── 下载任务的搬移 / 提前入库 ──
+  _notYetWired(DownloadJobOps.relocate, _relocateTracking),
+  _notYetWired(DownloadJobOps.importEarly, _relocateTracking),
+  // ── 游戏 OCR ──
+  _notApplicable(GameOcrOps.pause, '要桌面 app 里正在跑的游戏 OCR 截取会话；服务端的游戏串流不适用'),
+  // ── 排行榜 ──
+  _notYetWired(LeaderboardOps.status, _leaderboardTracking),
+  _notYetWired(LeaderboardOps.recoveryImport, _leaderboardTracking),
+  _notYetWired(LibraryArchiveOps.archive, _archiveTracking),
+  _notYetWired(LibraryArchiveOps.unarchive, _archiveTracking),
+  // ── 配置方案组合 ──
+  _notYetWired(ProfileComboOps.show, _profileComboTracking),
+  _notYetWired(ProfileComboOps.split, _profileComboTracking),
+  _notYetWired(ProfileComboOps.restore, _profileComboTracking),
+  _notYetWired(ProfileComboOps.workShow, _profileComboTracking),
+  _notYetWired(ProfileComboOps.workSplit, _profileComboTracking),
+  _notYetWired(ProfileComboOps.workRestore, _profileComboTracking),
+  // ── 复习库（engine 的 srs_ctl_routes，服务端 id = app id 加 `server.`）──
+  _bound(SrsPendingOps.resolve, 'server.${SrsPendingOps.resolve.id}'),
+  _bound(SrsModelOps.templates, 'server.${SrsModelOps.templates.id}'),
+  _bound(SrsModelOps.styling, 'server.${SrsModelOps.styling.id}'),
+  _bound(
+    SrsModelOps.updateTemplates,
+    'server.${SrsModelOps.updateTemplates.id}',
+  ),
+  _bound(SrsModelOps.updateStyling, 'server.${SrsModelOps.updateStyling.id}'),
+  // ── 远程调试 ──
+  _notApplicable(AppRemoteDebugOps.status, _remoteDebugReason),
+  _notApplicable(AppRemoteDebugOps.open, _remoteDebugReason),
+  _notApplicable(AppRemoteDebugOps.close, _remoteDebugReason),
+  _notApplicable(AppRemoteDebugOps.hostStatus, _remoteDebugClientReason),
+  _notApplicable(AppRemoteDebugOps.hostLogs, _remoteDebugClientReason),
+  _notApplicable(AppRemoteDebugOps.peers, _remoteDebugReason),
+  _notApplicable(AppRemoteDebugOps.peerLogs, _remoteDebugReason),
+  // ── 订阅（SubscriptionOpMount.server）──
+  _bound(AppSubscriptionOps.list, ServerSubscriptionOps.list.id),
+  _bound(AppSubscriptionOps.getOne, ServerSubscriptionOps.getOne.id),
+  _bound(AppSubscriptionOps.items, ServerSubscriptionOps.items.id),
+  _bound(AppSubscriptionOps.create, ServerSubscriptionOps.create.id),
+  _bound(AppSubscriptionOps.checkAll, ServerSubscriptionOps.checkAll.id),
+  _bound(AppSubscriptionOps.check, ServerSubscriptionOps.check.id),
+  _bound(AppSubscriptionOps.setEnabled, ServerSubscriptionOps.setEnabled.id),
+  _bound(AppSubscriptionOps.edit, ServerSubscriptionOps.edit.id),
+  _bound(AppSubscriptionOps.delete, ServerSubscriptionOps.delete.id),
+  // ── 有声书工作室（TTS）──
+  _notYetWired(TtsStudioOps.voices, _ttsStudioTracking),
+  _notYetWired(TtsStudioOps.overview, _ttsStudioTracking),
+  _notYetWired(TtsStudioOps.status, _ttsStudioTracking),
+  _notYetWired(TtsStudioOps.unvoiced, _ttsStudioTracking),
+  _notYetWired(TtsStudioOps.render, _ttsStudioTracking),
+  _notYetWired(TtsStudioOps.cancel, _ttsStudioTracking),
+  _notYetWired(TtsStudioOps.retry, _ttsStudioTracking),
+  // ── 网址导入 ──
+  _notYetWired(UrlImportOps.probe, _urlImportTracking),
+  _notYetWired(UrlImportOps.importVideo, _urlImportTracking),
+  // ── 视频发现 ──
+  _notYetWired(VideoDiscoveryOps.search, _discoveryTracking),
+  _notYetWired(VideoDiscoveryOps.resources, _discoveryTracking),
+  _notYetWired(VideoDiscoveryOps.acquire, _discoveryTracking),
+  // ── 网页检索 ──
+  _notYetWired(WebSearchOps.search, _webSearchTracking),
+  _notYetWired(WebSearchOps.read, _webSearchTracking),
+  // ── 恢复点 / 收到的设备备份 ──
+  _notApplicable(RestorePointOps.list, _backupReason),
+  _notApplicable(RestorePointOps.receivedList, _backupReason),
+  _notApplicable(RestorePointOps.receivedDelete, _backupReason),
+  _notApplicable(RestorePointOps.receivedExport, _backupReason),
+  _notApplicable(RestorePointOps.autoStatus, _backupReason),
+  _notApplicable(RestorePointOps.autoRun, _backupReason),
+  _notApplicable(
+    RestorePointOps.restore,
+    '服务端只能停机后用离线 CLI `fushi_server backup restore <file> --yes` 还原，admin API 按设计没有还原',
+  ),
+];

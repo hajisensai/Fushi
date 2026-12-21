@@ -16,6 +16,7 @@
 library fushi_dictionary_core;
 
 export 'src/engine/dictionary_buckets.dart';
+export 'src/engine/dictionary_display_name.dart';
 export 'src/engine/fushidicts.dart' hide FushiDictsEngine;
 export 'src/engine/fushidicts_models.dart';
 export 'src/language/language.dart';

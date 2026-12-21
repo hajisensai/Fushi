@@ -580,23 +580,20 @@ class _Session {
   }
 
   /// 本机书架（同机多 Profile 时只有代表 Profile 计入「谁都没记录」的作品，BUG-2870）。
-  Future<LocalShelf> buildShelf(DateTime now) async {
-    final int? owner = leaderboardUnattributedOwner(
-      uploading: await ServerLeaderboardStore.uploadingProfileIds(
-        rt.paths.support,
-      ),
-      existing: <int>[
-        for (final ProfileRow p in await rt.db.select(rt.db.profiles).get())
-          p.id,
-      ],
-    );
-    return buildLocalShelf(
-      rt.db,
-      profileId: profileId,
-      now: now,
-      countsUnattributed: owner == null || owner == profileId,
-    );
-  }
+  Future<LocalShelf> buildShelf(
+    ServerLeaderboardAccount account,
+    DateTime now,
+  ) => buildAccountShelf(
+    rt.db,
+    profileId: profileId,
+    account: account,
+    defaultBaseUrl: Uri.parse(kLeaderboardDefaultBaseUrl),
+    now: now,
+    readProfile: (int id) => ServerLeaderboardStore(
+      supportRoot: rt.paths.support,
+      profileId: id,
+    ).read(),
+  );
 
   Future<ExitCode> status({required bool offline}) async {
     final ServerLeaderboardAccount? account = await store.read();
@@ -621,7 +618,7 @@ class _Session {
     final Uri base =
         LeaderboardModule._baseUrl(null, account.serverUrl) ??
         Uri.parse(kLeaderboardDefaultBaseUrl);
-    final LocalShelf shelf = await buildShelf(DateTime.now());
+    final LocalShelf shelf = await buildShelf(account, DateTime.now());
     final Map<String, Object?> local = <String, Object?>{
       'profileId': profileId,
       'configured': true,
@@ -751,6 +748,7 @@ class _Session {
     account = await _maybeBackfillIsbns(account, now);
     final LeaderboardClient client = module._client(base, identity);
     final LocalShelf shelf = await buildShelf(
+      account,
       DateTime.fromMillisecondsSinceEpoch(client.serverNowMs()),
     );
     io.err.writeln(

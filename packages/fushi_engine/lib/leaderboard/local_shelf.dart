@@ -108,6 +108,62 @@ class LocalShelf {
   final List<DailyCharsUpload> daily;
 }
 
+/// 只暴露分组需要的字段，不复制凭据。被另一把设备钥匙挡住只影响发送资格，
+/// 不代表这个配置撤回了上传同意。
+abstract interface class LeaderboardUploadProfile {
+  String get accountId;
+  String? get serverUrl;
+  bool get uploadEnabled;
+  int? get consentAt;
+  bool get uploadBlockedByOtherDevice;
+}
+
+/// 服务端的 reset、作品和每日计分都属于账号，故以同服务器、同账号
+/// 且仍存在并同意公开的配置并集生成单份上传快照。
+Future<LocalShelf> buildAccountShelf(
+  FushiDatabase db, {
+  required int profileId,
+  required LeaderboardUploadProfile account,
+  required Uri defaultBaseUrl,
+  required DateTime now,
+  required Future<LeaderboardUploadProfile?> Function(int id) readProfile,
+}) async {
+  final Set<int> existing = <int>{
+    for (final ProfileRow row in await db.select(db.profiles).get()) row.id,
+  };
+  final Set<int> members = <int>{profileId};
+  final Set<int> uploading = <int>{};
+  Uri? endpoint(LeaderboardUploadProfile a) =>
+      a.serverUrl == null ? defaultBaseUrl : Uri.tryParse(a.serverUrl!);
+  final Uri? base = endpoint(account);
+  for (final int id in existing) {
+    final LeaderboardUploadProfile? a = id == profileId
+        ? account
+        : await readProfile(id);
+    if (a == null || !a.uploadEnabled || a.consentAt == null) continue;
+    if (!a.uploadBlockedByOtherDevice) uploading.add(id);
+    if (account.uploadEnabled &&
+        account.consentAt != null &&
+        account.accountId.isNotEmpty &&
+        a.accountId == account.accountId &&
+        base != null &&
+        endpoint(a) == base) {
+      members.add(id);
+    }
+  }
+  final int? owner = leaderboardUnattributedOwner(
+    uploading: uploading,
+    existing: existing,
+  );
+  return buildLocalShelf(
+    db,
+    profileId: profileId,
+    now: now,
+    includedProfiles: members,
+    countsUnattributed: owner == null || members.contains(owner),
+  );
+}
+
 /// 汇总 [profileId] 的本机书架。
 ///
 /// [now] 应是**服务器时刻**（app 传按 `Date` 头校准过的时钟；测试注入）：读完时刻的上界
@@ -123,18 +179,26 @@ Future<LocalShelf> buildLocalShelf(
   required int profileId,
   DateTime? now,
   bool countsUnattributed = true,
+  Set<int> includedProfiles = const <int>{},
 }) async {
   final DateTime at = now ?? DateTime.now();
   final String dailyFrom = leaderboardDailyFrom(at);
   final String dailyTo = leaderboardDailyTo(at);
-  final StatFacts facts = await loadStatFacts(
-    db,
-    activityLimit: 0,
-    profileId: profileId,
-  );
+  // study_segments 以全局 uid 为主键，同步副本已按来源去重；legacy
+  // 只由归属配置读取。每个配置只取一次，不按日期或相等字数错误地合并两次阅读。
+  final Set<int> members = <int>{profileId, ...includedProfiles};
+  final List<StatFact> daily = <StatFact>[];
+  for (final int id in members) {
+    final StatFacts facts = await loadStatFacts(
+      db,
+      activityLimit: 0,
+      profileId: id,
+    );
+    daily.addAll(facts.daily);
+  }
   final _ShelfBuild build = _ShelfBuild(
-    totals: _Totals.fromFacts(facts.daily),
-    otherProfiles: await _otherProfileMedia(db, profileId),
+    totals: _Totals.fromFacts(daily),
+    otherProfiles: await _otherProfileMedia(db, members),
     nowMs: at.millisecondsSinceEpoch,
     nsfwExtensions: await _nsfwExtensionPackages(db),
     privacy: await MediaPrivacySnapshot.load(db),
@@ -245,10 +309,13 @@ int? leaderboardUnattributedOwner({
 
 /// 别的 Profile 有学习记录的媒体（`mediaKind|mediaKey`）；只有一个 Profile 时为空集。
 /// 与本 Profile 同一口径（[loadStatFacts] 的日面事实），只是换个 profileId。
-Future<Set<String>> _otherProfileMedia(FushiDatabase db, int profileId) async {
+Future<Set<String>> _otherProfileMedia(
+  FushiDatabase db,
+  Set<int> members,
+) async {
   final Set<String> media = <String>{};
   for (final ProfileRow p in await db.select(db.profiles).get()) {
-    if (p.id == profileId) continue;
+    if (members.contains(p.id)) continue;
     final StatFacts facts = await loadStatFacts(
       db,
       activityLimit: 0,
