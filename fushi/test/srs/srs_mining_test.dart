@@ -14,6 +14,7 @@ import 'package:fushi/src/anki/anki_deck_reposition.dart';
 import 'package:fushi/src/anki/anki_deck_reposition_runner.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/anki/delegating_anki_repository.dart';
+import 'package:fushi/src/anki/mining_loudness.dart';
 import 'package:fushi/src/anki/mining_sentence_field_notice.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/sync/fushi_remote_mining_client.dart';
@@ -1754,7 +1755,10 @@ void main() {
           srsEnabled: false,
           target: t,
         )).read(ankiRepositoryProvider);
-        expect(repo, isNot(isA<SrsMiningAnkiRepository>()));
+        expect(
+          ankiRepositoryChainLabel(repo),
+          isNot(contains('$SrsMiningAnkiRepository')),
+        );
       }
     });
 
@@ -1776,7 +1780,14 @@ void main() {
       );
       addTearDown(c.dispose);
       final BaseAnkiRepository repo = c.read(ankiRepositoryProvider);
-      expect(repo, isA<SrsMiningAnkiRepository>());
+      expect(
+        repo,
+        isA<MiningLoudnessRepository>().having(
+          (MiningLoudnessRepository layer) => layer.inner,
+          'destination',
+          isA<SrsMiningAnkiRepository>(),
+        ),
+      );
       final MineOutcome out = await repo.mineEntry(
         rawPayloadJson: _payload('雪', 'ゆき'),
         context: const AnkiMiningContext(sentence: ''),
@@ -1793,16 +1804,26 @@ void main() {
         srsEnabled: true,
         target: SrsMiningTarget.anki,
       )).read(ankiRepositoryProvider);
-      expect(repo, isNot(isA<SrsMiningAnkiRepository>()));
+      expect(
+        ankiRepositoryChainLabel(repo),
+        isNot(contains('$SrsMiningAnkiRepository')),
+      );
     });
 
-    test('模块开着、目标是 Fushi 复习：SRS 层在最外、不套自动重排，快照目录与 Anki 分开', () async {
+    test('模块开着、目标是 Fushi 复习：音频预处理后直接进入 SRS 层、不套自动重排，快照目录与 Anki 分开', () async {
       final BaseAnkiRepository repo = (await container(
         srsEnabled: true,
         target: SrsMiningTarget.srs,
       )).read(ankiRepositoryProvider);
       // 复习出卡直接按词频名次排，不需要制卡后改写新卡位置：SRS 层外面不再有自动重排。
-      expect(repo, isA<SrsMiningAnkiRepository>());
+      expect(
+        repo,
+        isA<MiningLoudnessRepository>().having(
+          (MiningLoudnessRepository layer) => layer.inner,
+          'destination',
+          isA<SrsMiningAnkiRepository>(),
+        ),
+      );
       expect(repo.supportsDeckReposition, isTrue);
       expect(
         repositionSnapshotFolderFor(repo),
@@ -1819,7 +1840,10 @@ void main() {
         mineToServer: true,
         pairedHost: true,
       )).read(ankiRepositoryProvider);
-      expect(repo, isNot(isA<SrsMiningAnkiRepository>()));
+      expect(
+        ankiRepositoryChainLabel(repo),
+        isNot(contains('$SrsMiningAnkiRepository')),
+      );
       expect(
         ankiRepositoryChainLabel(repo),
         contains('RemoteMiningAnkiRepository'),

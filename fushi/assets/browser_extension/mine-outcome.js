@@ -31,6 +31,7 @@
   function fushiMineHttpFailureReason(resp, t) {
     if (!resp) return t('mine_err_no_response');
     const status = typeof resp.status === 'number' ? resp.status : 0;
+    if (status === 409) return t('mine_button_changed');
     if (status === 401) return t('mine_err_401');
     if (status === 404) return t('mine_err_404');
     if (status >= 500) return t('mine_err_5xx', { status });
@@ -48,7 +49,7 @@
   function fushiMineOutcome(resp, t) {
     if (!resp || !resp.ok || !resp.data) {
       const st = resp && typeof resp.status === 'number' ? resp.status : 0;
-      const why = st === 409 ? t('mine_button_changed') : fushiMineHttpFailureReason(resp, t);
+      const why = fushiMineHttpFailureReason(resp, t);
       // 400 / 422：服务端解析这条请求就失败了（字段缺失 / 类型错）——同一项重发结果相同。
       const permanent = st === 400 || st === 422;
       return {
