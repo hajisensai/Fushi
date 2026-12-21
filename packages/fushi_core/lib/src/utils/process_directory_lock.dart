@@ -104,7 +104,10 @@ final class ProcessDirectoryLock {
     if (Platform.isWindows) {
       _windows.closeHandle(handle);
     } else {
-      _posix.close(handle);
+      // BUG-5634：flock 随 open file description，close 只减引用。别的线程
+      // fork 的子进程到 exec 前仍握着同一份描述（O_CLOEXEC 在 exec 才生效），
+      // 此时只 close 会让紧接着的开库误报占用。与换库锁共用显式 LOCK_UN。
+      advisoryFileLocks.unlockAndClose(handle);
     }
   }
 
