@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
+import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/media/manga/manga_view_prefs.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -36,6 +37,15 @@ void main() {
     });
 
     tearDown(() => db.close());
+
+    test('全新配置用自动跨页，已保存的显式跨页不被默认值覆盖', () async {
+      expect(prefs.mangaSpreadPreference, 'auto');
+      expect(prefs.mangaReaderPreferences.autoMode, isTrue);
+      await prefs.setMangaSpreadPreference('spread');
+      await prefs.loadFromDb();
+      expect(prefs.mangaReaderPreferences.autoMode, isFalse);
+      expect(prefs.mangaReaderPreferences.mode, MangaReadingMode.spread);
+    });
 
     test('默认：平移、标准速度、跟手开', () {
       expect(prefs.mangaPageAnimation, 'slide');

@@ -161,6 +161,15 @@ void main() {
       expect(reject, contains('_session.stop()'));
       expect(reject, contains('clearHighlight()'));
       expect(reject, contains('_toastAudioMismatch(mismatch)'));
+      expect(start, contains('await _offerLiveReading()'));
+      expect(attach, contains('driver.isPlaying'));
+      final String offer = _methodBody(src, 'Future<void> _offerLiveReading()');
+      expect(offer, contains('await showFushiConfirmDialog('));
+      expect(offer, contains('confirmed &&'));
+      expect(
+        offer.indexOf('confirmed &&'),
+        lessThan(offer.indexOf('await start()')),
+      );
       expect(
         _methodBody(src, 'void _toastAudioMismatch('),
         contains('t.manga_audio_playback_ocr_stale'),

@@ -31,6 +31,11 @@ import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_layout.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_text.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_import_flow.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_management.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
+    show showFushiConfirmDialog;
+import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_page.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_workbench_entry.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart';
@@ -403,13 +408,42 @@ class _MangaAudioWorkbenchPageState extends State<MangaAudioWorkbenchPage>
     if (finished && mounted) unawaited(_reload());
   }
 
+  bool _hasProducts = false;
+
+  Future<void> _manageAudio(MangaAudioAction action) async {
+    final bool unlink = action == MangaAudioAction.unlink;
+    final bool confirmed = await showFushiConfirmDialog(
+      context: context,
+      title: unlink ? t.manga_audio_unlink : t.manga_audio_clean,
+      message: unlink ? t.manga_audio_unlink_hint : t.manga_audio_clean_hint,
+      destructive: !unlink,
+      icon: FushiIcons.delete,
+    );
+    if (!confirmed || !mounted) return;
+    try {
+      await manageMangaAudio(widget.appModel, widget.bookKey, action);
+    } catch (error, stack) {
+      ErrorLogService.instance.log('MangaAudioWorkbench.manage', error, stack);
+      FushiToast.show(
+        msg: t.manga_audio_manage_failed,
+        severity: ToastSeverity.error,
+      );
+    }
+    if (mounted) await _reload();
+  }
+
   Future<void> _reload() async {
     final int seq = ++_loadSeq;
     final MangaAudioWorkbenchSnapshot snapshot =
         await loadMangaAudioWorkbenchSnapshot(widget.appModel, widget.bookKey);
+    final bool products = await hasLocalMangaProducts(
+      widget.appModel,
+      widget.bookKey,
+    );
     if (!mounted || seq != _loadSeq) return;
     setState(() {
       _snapshot = snapshot;
+      _hasProducts = products;
       _step ??= snapshot.suggestedStep;
     });
   }
@@ -516,6 +550,10 @@ class _MangaAudioWorkbenchPageState extends State<MangaAudioWorkbenchPage>
                       ),
                     ),
                   ),
+                  onManageAudio: snapshot.hasAudio || _hasProducts
+                      ? (MangaAudioAction action) =>
+                            unawaited(_manageAudio(action))
+                      : null,
                   onExportPackage: () => unawaited(
                     openMangaAudioPackageExportPage(
                       context,
@@ -551,6 +589,7 @@ class MangaAudioWorkbenchView extends StatelessWidget {
     required this.onImport,
     required this.onOpenAudiobookSource,
     required this.onOpenDramaTrack,
+    this.onManageAudio,
     this.onExportPackage,
     this.onImportPackage,
     this.job,
@@ -581,6 +620,7 @@ class MangaAudioWorkbenchView extends StatelessWidget {
 
   /// 导出有声漫画包（本卷 / 系列多选）；null = 不显示入口。
   final VoidCallback? onExportPackage;
+  final ValueChanged<MangaAudioAction>? onManageAudio;
 
   /// 导入有声漫画包；null = 不显示入口。
   final VoidCallback? onImportPackage;
@@ -852,10 +892,30 @@ class MangaAudioWorkbenchView extends StatelessWidget {
         ),
       if (step == MangaAudioWorkbenchStep.render &&
           s.supported &&
-          (onExportPackage != null || onImportPackage != null))
+          (onExportPackage != null ||
+              onImportPackage != null ||
+              onManageAudio != null))
         AdaptiveSettingsSection(
           key: const ValueKey<String>('$keyPrefix-package'),
           children: <Widget>[
+            if (onManageAudio != null)
+              AdaptiveSettingsRow(
+                key: const ValueKey<String>('$keyPrefix-manage-audio'),
+                icon: FushiIcons.delete,
+                showIcon: true,
+                title: s.hasAudio ? t.manga_audio_unlink : t.manga_audio_clean,
+                subtitle: s.hasAudio
+                    ? t.manga_audio_unlink_hint
+                    : t.manga_audio_clean_hint,
+                subtitleMaxLines: 3,
+                onTap: _jobActive
+                    ? null
+                    : () => onManageAudio!(
+                        s.hasAudio
+                            ? MangaAudioAction.unlink
+                            : MangaAudioAction.cleanUnlinkedFiles,
+                      ),
+              ),
             if (onExportPackage != null)
               AdaptiveSettingsRow(
                 key: const ValueKey<String>('$keyPrefix-export-package'),
