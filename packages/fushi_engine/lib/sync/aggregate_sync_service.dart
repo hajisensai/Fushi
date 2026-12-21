@@ -1127,17 +1127,13 @@ class AggregateSyncService {
       List<FavoriteSentence> favorites,
       List<AggregateTombstoneRecord> tombstones,
     })
-    sentencesArb = _arbitrateFavorites<FavoriteSentence>(
-      union: AggregateMergeService.mergeFavoriteSentences(
-        local.favoriteSentences,
-        remote.favoriteSentences,
-      ),
-      tombstones: _mergeTombstoneMap(
+    sentencesArb = _mergeSentences(
+      local.favoriteSentences,
+      remote.favoriteSentences,
+      _mergeTombstoneMap(
         local.favoriteSentenceTombstones,
         remote.favoriteSentenceTombstones,
       ),
-      keyOf: FavoriteSentenceRepository.itemKeyOf,
-      createdAtOf: (FavoriteSentence s) => s.createdAt.millisecondsSinceEpoch,
     );
     // v92 wire v2：段按 uid LWW 并集，墓碑按身份取 max，再仲裁「删除之前开始的段
     // 出局、墓碑永不退场」（BUG-2214 / BUG-2220）；游戏段 / 碑在仲裁里被过滤
@@ -1229,6 +1225,22 @@ class AggregateSyncService {
     return out;
   }
 
+  /// BUG-5142：跨端折叠和写回时吸收并发本地操作，采用同一套版本与墓碑规则。
+  static ({
+    List<FavoriteSentence> favorites,
+    List<AggregateTombstoneRecord> tombstones,
+  })
+  _mergeSentences(
+    List<FavoriteSentence> local,
+    List<FavoriteSentence> remote,
+    Map<String, int> tombstones,
+  ) => _arbitrateFavorites<FavoriteSentence>(
+    union: AggregateMergeService.syncFavoriteSentences(local, remote),
+    tombstones: tombstones,
+    keyOf: FavoriteSentenceRepository.itemKeyOf,
+    createdAtOf: (FavoriteSentence s) => s.createdAt.millisecondsSinceEpoch,
+  );
+
   /// 「删除 vs 重收藏」仲裁（互联完整支持批次，纯函数）：
   /// - 墓碑 `deletedAt` **严格大于**收藏 `createdAt` → 收藏出局（删除跨端传播）；
   /// - 否则收藏保留、同键墓碑出局（重收藏复活，且防「删除僵尸」反向把新收藏删掉）。
@@ -1254,6 +1266,10 @@ class AggregateSyncService {
         if ((latestCreated[e.key] ?? -1) < e.value)
           AggregateTombstoneRecord(itemKey: e.key, deletedAt: e.value),
     ];
+    live.sort(
+      (AggregateTombstoneRecord a, AggregateTombstoneRecord b) =>
+          a.itemKey.compareTo(b.itemKey),
+    );
     return (favorites: favorites, tombstones: live);
   }
 
@@ -2146,35 +2162,35 @@ class AggregateSyncService {
   /// (a concurrent local add during the sync must not be lost) and writes the
   /// union back. The extra fold is idempotent, so writing an already-merged set
   /// is a no-op ([FavoriteSentenceRepository.replaceAll] skips identical sets).
-  Future<void> _writeFavoriteSentences(List<FavoriteSentence> merged) async {
-    final List<FavoriteSentence> current = await _readFavoriteSentences();
-    // 互联完整支持批次：merged 为空也不能早退——对端的取消收藏（墓碑）要靠下面
-    // 的过滤 + 整表重写把本地句移除；current 也为空时照常写回空表（幂等无害）。
-    if (merged.isEmpty && current.isEmpty) return;
-    final List<FavoriteSentence> union =
-        AggregateMergeService.mergeFavoriteSentences(current, merged);
-    // 删除传播：剔除被 `favoritesentence` 删除墓碑压制的收藏句——否则本设备取消收
-    // 藏后，peer 快照的并集会把它重新加回（复活）。判据时间戳感知（与收藏词同律）：
-    // 墓碑 deletedAt 严格新于句 createdAt 才剔除，重收藏（createdAt 更新）能回来。
-    final Map<String, int> tombstoned = <String, int>{
-      for (final SyncDeletionTombstoneRow row
-          in await _db.getSyncDeletionTombstonesOfType(
+  Future<void> _writeFavoriteSentences(List<FavoriteSentence> merged) =>
+      _db.writeLockedTransaction(() async {
+        final List<FavoriteSentence> current = await _readFavoriteSentences();
+        if (merged.isEmpty && current.isEmpty) return;
+        final Map<String, int> tombstoned = <String, int>{
+          for (final SyncDeletionTombstoneRow row
+              in await _db.getSyncDeletionTombstonesOfType(
+                kFavoriteSentenceTombstoneType,
+              ))
+            row.itemKey: row.deletedAt,
+        };
+        final ({
+          List<FavoriteSentence> favorites,
+          List<AggregateTombstoneRecord> tombstones,
+        })
+        result = _mergeSentences(current, merged, tombstoned);
+        await FavoriteSentenceRepository(_db).replaceAll(result.favorites);
+        // 仅清掉确实被新收藏压过的墓碑。持写锁贯穿回读、替换和清理，
+        // 避免两个动作之间另一连接的新删除被误清。
+        for (final AggregateTombstoneRecord live in result.tombstones) {
+          tombstoned.remove(live.itemKey);
+        }
+        for (final String key in tombstoned.keys) {
+          await _db.clearSyncDeletionTombstone(
             kFavoriteSentenceTombstoneType,
-          ))
-        row.itemKey: row.deletedAt,
-    };
-    final List<FavoriteSentence> out = tombstoned.isEmpty
-        ? union
-        : union
-              .where(
-                (FavoriteSentence s) =>
-                    (tombstoned[FavoriteSentenceRepository.itemKeyOf(s)] ??
-                        0) <=
-                    s.createdAt.millisecondsSinceEpoch,
-              )
-              .toList();
-    await FavoriteSentenceRepository(_db).replaceAll(out);
-  }
+            key,
+          );
+        }
+      });
 }
 
 /// 一轮同步在后台所有者里跨命令暂存的整份数据（只活在所有者 isolate）。
