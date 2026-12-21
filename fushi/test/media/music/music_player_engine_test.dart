@@ -538,6 +538,27 @@ void main() {
       musicMpvProperties(s, platform: MusicOutputPlatform.macos)['ao'],
       'coreaudio',
     );
+    final Map<String, String> macShared = musicMpvProperties(
+      s,
+      platform: MusicOutputPlatform.macos,
+      exclusiveAllowed: false,
+    );
+    expect(
+      macShared['ao'],
+      'coreaudio,avfoundation',
+      reason: 'macOS 共享模式允许 coreaudio 初始化失败时退回 avfoundation',
+    );
+    expect(macShared['audio-exclusive'], 'no');
+    expect(
+      musicMpvProperties(
+        const MusicOutputSettings(
+          gapless: true,
+          replayGain: MusicReplayGainMode.off,
+        ),
+        platform: MusicOutputPlatform.macos,
+      )['ao'],
+      'coreaudio,avfoundation',
+    );
     expect(
       musicMpvProperties(
         s,

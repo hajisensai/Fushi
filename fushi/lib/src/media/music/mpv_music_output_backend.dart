@@ -288,9 +288,12 @@ const String kMusicMpvVolumeGainMaxDb = '150';
 
 /// 纯函数：输出设置 → 要下发的 mpv 属性（设计 §7.4 的平台表）。
 ///
-/// * Windows `ao=wasapi`、macOS `ao=coreaudio`：独占时 `audio-exclusive=yes`
-///   （macOS 下 mpv 重定向到 `coreaudio_exclusive`：hog mode + 切设备物理格式 / 采样率，
-///   AO 卸载时还原）。**不**设 `audio-samplerate` / `audio-format`——独占时设备跟随源。
+/// * Windows `ao=wasapi`、macOS 独占 `ao=coreaudio` / 共享 `ao=coreaudio,avfoundation`：
+///   独占时 `audio-exclusive=yes`（macOS 下 mpv 重定向到 `coreaudio_exclusive`：hog mode +
+///   切设备物理格式 / 采样率，AO 卸载时还原）。**不**设 `audio-samplerate` / `audio-format`——
+///   独占时设备跟随源。共享模式追加 `avfoundation` 兜底：macOS 27 下 `ao_coreaudio` 对同采样率
+///   流会因通道映射校验返回 `-50` 初始化失败（同 BUG-3735），随包 libmpv 已编入 `avfoundation`；
+///   独占模式保持仅 `coreaudio`，失败时由 [_recoverOutput] 提示退出独占后再以共享模式重试。
 /// * Linux：`ao` 不钉（PipeWire 优先，退 ALSA）；选 `alsa/hw:…` 设备即硬件直出。
 /// * Android / iOS：`ao` 用 media_kit 默认；bit-perfect / 采样率由平台通道处理。
 /// * ReplayGain 恒 `replaygain=no`：增益由后端按曲目用 `volume-gain` 施加（见文件头）。
@@ -312,7 +315,8 @@ Map<String, String> musicMpvProperties(
     // 纯音频实例：没有画面，也不要封面当视频轨解码。
     'audio-display': 'no',
     if (platform == MusicOutputPlatform.windows) 'ao': 'wasapi',
-    if (platform == MusicOutputPlatform.macos) 'ao': 'coreaudio',
+    if (platform == MusicOutputPlatform.macos)
+      'ao': exclusive ? 'coreaudio' : 'coreaudio,avfoundation',
     if (platform == MusicOutputPlatform.windows ||
         platform == MusicOutputPlatform.macos)
       'audio-exclusive': exclusive ? 'yes' : 'no',
