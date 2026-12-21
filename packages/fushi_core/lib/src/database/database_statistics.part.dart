@@ -361,7 +361,7 @@ mixin _FushiDbStatistics
           ])
           ..limit(limit);
     if (eventTypes != null && eventTypes.isNotEmpty) {
-      query.where((t) => t.eventType.isIn(eventTypes));
+      query.where((t) => t.eventType.isInKeys(eventTypes));
     }
     if (fromDateKey != null) {
       query.where((t) => t.dateKey.isBiggerOrEqualValue(fromDateKey));
@@ -601,7 +601,7 @@ mixin _FushiDbStatistics
     if (uids.isEmpty) {
       return Future<List<StudySegmentRow>>.value(<StudySegmentRow>[]);
     }
-    return (select(studySegments)..where((t) => t.uid.isIn(uids))).get();
+    return (select(studySegments)..where((t) => t.uid.isInKeys(uids))).get();
   }
 
   /// 某媒体在 [profileId]（null = 当前激活 Profile）下的全部段（详情 / 删除前预览）。
@@ -1988,7 +1988,7 @@ mixin _FushiDbStatistics
     final List<TypedResult> rows =
         await (selectOnly(t)
               ..addColumns(<Expression<Object>>[trimmed, t.bookKey])
-              ..where(trimmed.isIn(wanted)))
+              ..where(trimmed.isInKeys(wanted)))
             .get();
     return <({String sentence, String? bookKey})>[
       for (final TypedResult r in rows)
@@ -2052,6 +2052,6 @@ mixin _FushiDbStatistics
             .get();
     final List<int> ids = oldest.map((r) => r.id).toList(growable: false);
     if (ids.isEmpty) return;
-    await (delete(minedSentences)..where((t) => t.id.isIn(ids))).go();
+    await (delete(minedSentences)..where((t) => t.id.isInKeys(ids))).go();
   }
 }

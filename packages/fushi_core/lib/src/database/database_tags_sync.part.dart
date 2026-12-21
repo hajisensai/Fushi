@@ -31,7 +31,7 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
                 musicTracks.albumUid,
                 musicTracks.scanAlbumUid,
               ])
-              ..where(musicTracks.sourceId.isIn(ids)))
+              ..where(musicTracks.sourceId.isInKeys(ids)))
             .get();
     return <String>{
       for (final TypedResult row in rows) ...<String>{
@@ -120,15 +120,14 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
   ) async {
     if (tagIds.isEmpty) return <String>{};
     final int tagCount = tagIds.length;
-    final String placeholders = List.generate(tagCount, (_) => '?').join(',');
     final rows = await customSelect(
       'SELECT entry_key FROM tag_assignments '
-      'WHERE media_kind = ? AND tag_id IN ($placeholders) '
+      'WHERE media_kind = ? AND tag_id IN ($sqlKeyRows) '
       'GROUP BY entry_key '
       'HAVING COUNT(DISTINCT tag_id) = ?',
       variables: <Variable>[
         Variable<String>(kind.dbValue),
-        ...tagIds.map((id) => Variable<int>(id)),
+        sqlKeyParameter(tagIds),
         Variable<int>(tagCount),
       ],
     ).get();

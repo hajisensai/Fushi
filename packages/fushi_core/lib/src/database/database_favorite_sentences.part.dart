@@ -164,7 +164,7 @@ mixin _FushiDbFavoriteSentences on _$FushiDatabase, _FushiDbInfra {
       (select(favoriteSentences)..where(
             ($FavoriteSentencesTable t) =>
                 t.bookKey.equals(bookKey) &
-                t.source.isIn(sources) &
+                t.source.isInKeys(sources) &
                 t.sectionIndex.isNotNull() &
                 t.normCharOffset.isNotNull(),
           ))

@@ -43,7 +43,7 @@ mixin _FushiDbUpdateFeed on _$FushiDatabase {
     final SimpleSelectStatement<$UpdateFeedEntriesTable, UpdateFeedEntryRow>
     query = select(updateFeedEntries);
     if (kinds.isNotEmpty) {
-      query.where((t) => t.kind.isIn(kinds));
+      query.where((t) => t.kind.isInKeys(kinds));
     }
     if (unseenOnly) {
       query.where((t) => t.seenAt.isNull());
@@ -71,7 +71,7 @@ mixin _FushiDbUpdateFeed on _$FushiDatabase {
     final List<String> ids = entryIds.toList(growable: false);
     if (ids.isEmpty) return Future<int>.value(0);
     return (update(updateFeedEntries)
-          ..where((t) => t.entryId.isIn(ids) & t.seenAt.isNull()))
+          ..where((t) => t.entryId.isInKeys(ids) & t.seenAt.isNull()))
         .write(UpdateFeedEntriesCompanion(seenAt: Value<int?>(seenAt)));
   }
 
@@ -88,7 +88,9 @@ mixin _FushiDbUpdateFeed on _$FushiDatabase {
   Future<int> deleteUpdateFeedEntries(Iterable<String> entryIds) {
     final List<String> ids = entryIds.toList(growable: false);
     if (ids.isEmpty) return Future<int>.value(0);
-    return (delete(updateFeedEntries)..where((t) => t.entryId.isIn(ids))).go();
+    return (delete(
+      updateFeedEntries,
+    )..where((t) => t.entryId.isInKeys(ids))).go();
   }
 
   /// 用户手动清空更新记录；[kind] 非空时只清该域。与 [pruneSeenUpdateFeedEntries]

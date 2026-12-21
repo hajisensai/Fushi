@@ -181,7 +181,7 @@ mixin _FushiDbPrefsMedia
     if (keys.isEmpty) return <String, int?>{};
     final List<PreferenceRow> rows = await (select(
       preferences,
-    )..where((t) => t.key.isIn(keys))).get();
+    )..where((t) => t.key.isInKeys(keys))).get();
     final Map<String, PreferenceRow> indexed = <String, PreferenceRow>{
       for (final PreferenceRow row in rows) row.key: row,
     };
@@ -461,7 +461,7 @@ mixin _FushiDbPrefsMedia
         rows,
         _kVideoDeleteChunkSize,
       )) {
-        await (delete(preferences)..where((t) => t.key.isIn(chunk))).go();
+        await (delete(preferences)..where((t) => t.key.isInKeys(chunk))).go();
       }
       if (_signalsOtherProcesses(rows)) await _bumpPrefsVersion();
       _recordPrefWrite(<String, String?>{
@@ -1120,7 +1120,9 @@ mixin _FushiDbPrefsMedia
         oldestIds,
         _kVideoDeleteChunkSize,
       )) {
-        await (delete(searchHistoryItems)..where((t) => t.id.isIn(chunk))).go();
+        await (delete(
+          searchHistoryItems,
+        )..where((t) => t.id.isInKeys(chunk))).go();
       }
     });
   }
@@ -1456,7 +1458,7 @@ mixin _FushiDbPrefsMedia
       rows.addAll(
         await (select(
           videoBookEntries,
-        )..where((t) => t.bookUid.isIn(chunk))).get(),
+        )..where((t) => t.bookUid.isInKeys(chunk))).get(),
       );
     }
     return rows;

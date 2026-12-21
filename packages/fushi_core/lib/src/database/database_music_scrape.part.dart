@@ -154,7 +154,7 @@ mixin _FushiDbMusicScrape on _$FushiDatabase {
         await (select(musicTracks)..where(
               ($MusicTracksTable t) =>
                   t.deletedAt.isNull() &
-                  t.mbRecordingId.isIn(
+                  t.mbRecordingId.isInKeys(
                     ids.sublist(i, (i + 400).clamp(0, ids.length)),
                   ),
             ))
@@ -191,7 +191,7 @@ mixin _FushiDbMusicScrape on _$FushiDatabase {
           ($MusicLockedFieldsTable t) =>
               t.entityKind.equals(entityKind) &
               t.entityUid.equals(entityUid) &
-              t.field.isNotIn(fields),
+              t.field.isNotInKeys(fields),
         ))
         .go();
     for (final String f in fields) {
