@@ -13,7 +13,7 @@
   "windows",
   "macos"
  ],
- "count": 1007,
+ "count": 1016,
  "settings": [
   {
    "key": "appearance.language",
@@ -972,6 +972,19 @@
    "default": true
   },
   {
+   "key": "general.section.discord_presence_kinds",
+   "kind": "status",
+   "type": "status",
+   "title": {
+    "en": "Share these activities",
+    "zh-CN": "分享这些活动"
+   },
+   "path": {
+    "en": "General › Discord activity",
+    "zh-CN": "通用 › Discord 动态"
+   }
+  },
+  {
    "key": "general.discord_presence_kind_book",
    "kind": "value",
    "type": "bool",
@@ -980,8 +993,8 @@
     "zh-CN": "书籍"
    },
    "path": {
-    "en": "General › Share these activities",
-    "zh-CN": "通用 › 分享这些活动"
+    "en": "General › Discord activity",
+    "zh-CN": "通用 › Discord 动态"
    },
    "default": true
   },
@@ -994,8 +1007,8 @@
     "zh-CN": "漫画"
    },
    "path": {
-    "en": "General › Share these activities",
-    "zh-CN": "通用 › 分享这些活动"
+    "en": "General › Discord activity",
+    "zh-CN": "通用 › Discord 动态"
    },
    "default": true
   },
@@ -1008,8 +1021,8 @@
     "zh-CN": "视频"
    },
    "path": {
-    "en": "General › Share these activities",
-    "zh-CN": "通用 › 分享这些活动"
+    "en": "General › Discord activity",
+    "zh-CN": "通用 › Discord 动态"
    },
    "default": true
   },
@@ -1022,8 +1035,8 @@
     "zh-CN": "音乐"
    },
    "path": {
-    "en": "General › Share these activities",
-    "zh-CN": "通用 › 分享这些活动"
+    "en": "General › Discord activity",
+    "zh-CN": "通用 › Discord 动态"
    },
    "default": true
   },
@@ -1036,8 +1049,8 @@
     "zh-CN": "有声书"
    },
    "path": {
-    "en": "General › Share these activities",
-    "zh-CN": "通用 › 分享这些活动"
+    "en": "General › Discord activity",
+    "zh-CN": "通用 › Discord 动态"
    },
    "default": true
   },
@@ -1050,8 +1063,8 @@
     "zh-CN": "视觉小说"
    },
    "path": {
-    "en": "General › Share these activities",
-    "zh-CN": "通用 › 分享这些活动"
+    "en": "General › Discord activity",
+    "zh-CN": "通用 › Discord 动态"
    },
    "default": true
   },
@@ -1064,8 +1077,8 @@
     "zh-CN": "闪卡复习"
    },
    "path": {
-    "en": "General › Share these activities",
-    "zh-CN": "通用 › 分享这些活动"
+    "en": "General › Discord activity",
+    "zh-CN": "通用 › Discord 动态"
    },
    "default": true
   },
@@ -2679,6 +2692,11 @@
     {
      "name": "targets",
      "help": "用途，逗号分隔：appUi / body / dictionary / videoSubtitle / gameLookup / floatingLyric / srsCard；新增省略 = body，修改时整体替换（空串 = 不用于任何用途）",
+     "required": false
+    },
+    {
+     "name": "languages",
+     "help": "修改：内容语言范围，逗号分隔的 BCP-47 标签（ja / zh-Hans / zh-Hant / ko / en…），整体替换；空串 = 所有语言。按内容语言渲染的用途（正文、歌词、查词弹窗、复习卡面）只在内容属于这些语言时用这款字体",
      "required": false
     },
     {
@@ -8194,6 +8212,169 @@
     "zh-CN": "把只含一张图的独立章节并入相邻正文章连续显示，不再单独占一页"
    },
    "default": true
+  },
+  {
+   "key": "reading_display.render_engine",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Typography engine",
+    "zh-CN": "排版引擎"
+   },
+   "path": {
+    "en": "Reading › Advanced",
+    "zh-CN": "阅读 › 高级"
+   },
+   "description": {
+    "en": "Use WebView by default. Trying Fushi Layout requires the desktop host. If unavailable, WebView is used.",
+    "zh-CN": "默认使用 WebView。试用 Fushi Layout 需要桌面排版宿主，不可用时自动用 WebView。"
+   },
+   "options": [
+    {
+     "value": "fushi_layout",
+     "label": {
+      "en": "Fushi Layout (trial)",
+      "zh-CN": "Fushi Layout（试用）"
+     }
+    },
+    {
+     "value": "webview",
+     "label": {
+      "en": "WebView",
+      "zh-CN": "WebView"
+     }
+    }
+   ],
+   "default": "webview"
+  },
+  {
+   "key": "reading_display.popup_render_engine",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Dictionary popup engine",
+    "zh-CN": "查词弹窗引擎"
+   },
+   "path": {
+    "en": "Reading › Advanced",
+    "zh-CN": "阅读 › 高级"
+   },
+   "description": {
+    "en": "Try Fushi Layout for dictionary popups on desktop. WebView remains the default and fallback.",
+    "zh-CN": "可在桌面端试用 Fushi Layout 渲染查词弹窗。默认使用 WebView，试用失败时自动切回。"
+   },
+   "options": [
+    {
+     "value": "fushi_layout",
+     "label": {
+      "en": "Fushi Layout (trial)",
+      "zh-CN": "Fushi Layout（试用）"
+     }
+    },
+    {
+     "value": "webview",
+     "label": {
+      "en": "WebView",
+      "zh-CN": "WebView"
+     }
+    }
+   ],
+   "default": "webview"
+  },
+  {
+   "key": "reading_display.typography_kihon_hanmen",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Line grid (Kihon-hanmen)",
+    "zh-CN": "基本版面行网格"
+   },
+   "path": {
+    "en": "Reading › Advanced",
+    "zh-CN": "阅读 › 高级"
+   },
+   "description": {
+    "en": "Lock body and ruby lines to a uniform typographic line grid (JLREQ §2.2 / §4.2).",
+    "zh-CN": "将正文与含注音行锁定至统一的基本版面行网格（JLREQ §2.2 / §4.2）。"
+   },
+   "default": true
+  },
+  {
+   "key": "reading_display.typography_hanging_punctuation",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Hanging punctuation",
+    "zh-CN": "段首尾标点悬挂"
+   },
+   "path": {
+    "en": "Reading › Advanced",
+    "zh-CN": "阅读 › 高级"
+   },
+   "description": {
+    "en": "Allow opening and closing punctuation at line edges to hang outside the text box.",
+    "zh-CN": "允许行首与行尾标点适度悬挂至版心之外，使齐边视觉更平整。"
+   },
+   "default": true
+  },
+  {
+   "key": "reading_display.typography_harmonize_fonts",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Cross-script font harmonization",
+    "zh-CN": "跨语种字体字高协调"
+   },
+   "path": {
+    "en": "Reading › Advanced",
+    "zh-CN": "阅读 › 高级"
+   },
+   "description": {
+    "en": "Automatically harmonize visual cap/ideograph heights across mixed-script fallback fonts.",
+    "zh-CN": "多语种混排回退字体时自动协调视觉字高，避免中西/日阿等字号落差。"
+   },
+   "default": true
+  },
+  {
+   "key": "reading_display.typography_punctuation_style",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Punctuation width style",
+    "zh-CN": "东亚标点宽度制度"
+   },
+   "path": {
+    "en": "Reading › Advanced",
+    "zh-CN": "阅读 › 高级"
+   },
+   "description": {
+    "en": "Control punctuation advance compression across CJK scripts.",
+    "zh-CN": "控制中日韩标点占位与挤压方式。"
+   },
+   "options": [
+    {
+     "value": "normal",
+     "label": {
+      "en": "Standard compression",
+      "zh-CN": "标准挤压"
+     }
+    },
+    {
+     "value": "kaiming",
+     "label": {
+      "en": "Kaiming style",
+      "zh-CN": "开明制"
+     }
+    },
+    {
+     "value": "fullwidth",
+     "label": {
+      "en": "Fullwidth",
+      "zh-CN": "全角制"
+     }
+    }
+   ],
+   "default": "normal"
   },
   {
    "key": "listening.audiobook_background_play",
@@ -16510,6 +16691,20 @@
    "hint": "在命令行用 `config set card_creation.anki.cli.global_tags` / `tags` / `tag_include_hibiki` / `tag_include_category` / `tag_nest_title_under_category` / `tag_book_name`"
   },
   {
+   "key": "card_creation.anki.include_work_tags",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Add custom work tags to new cards",
+    "zh-CN": "新制卡时附加作品的自定义标签"
+   },
+   "path": {
+    "en": "Card creation › Default tags",
+    "zh-CN": "制卡 › 默认标签"
+   },
+   "default": false
+  },
+  {
    "key": "card_creation.anki.mining_image_quality",
    "kind": "value",
    "type": "number",
@@ -16701,6 +16896,54 @@
     "zh-CN": "有声书以非 1 倍速播放时，卡片的句子音频按同一倍率变速不变调；对有声书制卡生效；卡片的 TTS 单词发音按「兜底发音倍速」变速。"
    },
    "default": true
+  },
+  {
+   "key": "card_creation.anki.mining_target_lufs",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Card audio loudness",
+    "zh-CN": "制卡音频响度"
+   },
+   "path": {
+    "en": "Card creation › Card media › Card media",
+    "zh-CN": "制卡 › 卡片媒体 › 制卡媒体"
+   },
+   "description": {
+    "en": "Normalize word and sentence audio instead of applying playback gain. Silent and very short clips keep their original level.",
+    "zh-CN": "对单词和句子音频统一响度，忽略播放增益。静音和极短片段保留原始音量。"
+   },
+   "options": [
+    {
+     "value": "0",
+     "label": {
+      "en": "Off",
+      "zh-CN": "关闭"
+     }
+    },
+    {
+     "value": "-23",
+     "label": {
+      "en": "-23 LUFS",
+      "zh-CN": "-23 LUFS"
+     }
+    },
+    {
+     "value": "-19",
+     "label": {
+      "en": "-19 LUFS",
+      "zh-CN": "-19 LUFS"
+     }
+    },
+    {
+     "value": "-16",
+     "label": {
+      "en": "-16 LUFS",
+      "zh-CN": "-16 LUFS"
+     }
+    }
+   ],
+   "default": "0"
   },
   {
    "key": "card_creation.anki.mining_audio_follow_playback_volume",
@@ -20467,14 +20710,14 @@
     "zh-CN": "同步与备份 › 本地备份"
    },
    "description": {
-    "en": "Import books, reading positions and statistics from another reader's library backup, such as a Hoshi Reader .hoshi file",
-    "zh-CN": "从其他阅读器的书库备份（如 Hoshi Reader 的 .hoshi 文件）导入书、阅读位置和统计"
+    "en": "Import books, reading positions and statistics from another reader's backup, such as a Hoshi Reader .hoshi file or a ッツ Ebook Reader export",
+    "zh-CN": "从其他阅读器的备份（如 Hoshi Reader 的 .hoshi 文件或 ッツ Ebook Reader 的导出）导入书、阅读位置和统计"
    },
    "runnable": true,
    "params": [
     {
      "name": "value",
-     "help": ".hoshi / .zip 备份文件绝对路径",
+     "help": "备份文件（.hoshi / .zip）或备份文件夹的绝对路径",
      "required": true,
      "path": true
     },

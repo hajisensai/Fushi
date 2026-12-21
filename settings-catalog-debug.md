@@ -1,6 +1,6 @@
 # Fushi settings reference
 
-> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 1007 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
+> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 1016 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
 
 How to read this:
 
@@ -45,13 +45,14 @@ How to read this:
 | `general.discord_presence_cover` | Show cover art | 显示封面 | Discord activity | bool |  | `true` | Only covers that come from metadata sites such as AniList or TMDB. Your own cover files are never uploaded. |
 | `general.discord_presence_elapsed` | Show elapsed time | 显示已用时间 | Discord activity | bool |  | `true` | Video, music and audiobooks always show their own progress bar. |
 | `general.discord_presence_buttons` | Show buttons | 显示按钮 | Discord activity | bool |  | `true` | Friends see "My profile" (your leaderboard page, or "Get Fushi" without an account) and "View title" under your status. You can't see them on your own profile. |
-| `general.discord_presence_kind_book` | Books | 书籍 | Share these activities | bool |  | `true` |  |
-| `general.discord_presence_kind_manga` | Manga | 漫画 | Share these activities | bool |  | `true` |  |
-| `general.discord_presence_kind_video` | Video | 视频 | Share these activities | bool |  | `true` |  |
-| `general.discord_presence_kind_music` | Music | 音乐 | Share these activities | bool |  | `true` |  |
-| `general.discord_presence_kind_audiobook` | Audiobooks | 有声书 | Share these activities | bool |  | `true` |  |
-| `general.discord_presence_kind_game` | Visual novels | 视觉小说 | Share these activities | bool |  | `true` |  |
-| `general.discord_presence_kind_review` | Flashcard review | 闪卡复习 | Share these activities | bool |  | `true` |  |
+| `general.section.discord_presence_kinds` | Share these activities | 分享这些活动 | Discord activity | status |  |  |  |
+| `general.discord_presence_kind_book` | Books | 书籍 | Discord activity | bool |  | `true` |  |
+| `general.discord_presence_kind_manga` | Manga | 漫画 | Discord activity | bool |  | `true` |  |
+| `general.discord_presence_kind_video` | Video | 视频 | Discord activity | bool |  | `true` |  |
+| `general.discord_presence_kind_music` | Music | 音乐 | Discord activity | bool |  | `true` |  |
+| `general.discord_presence_kind_audiobook` | Audiobooks | 有声书 | Discord activity | bool |  | `true` |  |
+| `general.discord_presence_kind_game` | Visual novels | 视觉小说 | Discord activity | bool |  | `true` |  |
+| `general.discord_presence_kind_review` | Flashcard review | 闪卡复习 | Discord activity | bool |  | `true` |  |
 | `system.low_memory_mode` | Low memory mode | 小内存模式 | Performance and getting started | bool |  | `false` | Reduce cache and memory usage for low-end devices. Some changes take effect after restart. |
 | `appearance.steam_shortcut` | Add to Steam | 添加到 Steam | Performance and getting started | action |  |  | Show Fushi in your Steam library, so you can start it in Steam Deck Game Mode · *destructive* |
 | `appearance.steam_shortcut_remove` | Remove from Steam | 从 Steam 移除 | Performance and getting started | action |  |  | Removes Fushi's entry and artwork from your Steam library · *destructive* |
@@ -309,6 +310,12 @@ How to read this:
 | `reading_display.font_vpal` | VPAL (vertical alt) | VPAL 纵排替代 | Advanced | bool |  | `false` | Use the font's proportional vertical widths (OpenType vpal) for tighter punctuation. |
 | `reading_display.blur_images` | Blur images (spoiler guard) | 图片模糊（防剧透） | Advanced | bool |  | `false` | Blur illustrations by default and reveal them on tap. |
 | `reading_display.merge_image_pages` | Merge illustration pages into text | 将插图页并入正文 | Advanced | bool |  | `true` | Standalone single-image chapters render inline in the adjacent text chapter instead of on their own page |
+| `reading_display.render_engine` | Typography engine | 排版引擎 | Advanced | choice | `fushi_layout`, `webview` | `webview` | Use WebView by default. Trying Fushi Layout requires the desktop host. If unavailable, WebView is used. |
+| `reading_display.popup_render_engine` | Dictionary popup engine | 查词弹窗引擎 | Advanced | choice | `fushi_layout`, `webview` | `webview` | Try Fushi Layout for dictionary popups on desktop. WebView remains the default and fallback. |
+| `reading_display.typography_kihon_hanmen` | Line grid (Kihon-hanmen) | 基本版面行网格 | Advanced | bool |  | `true` | Lock body and ruby lines to a uniform typographic line grid (JLREQ §2.2 / §4.2). |
+| `reading_display.typography_hanging_punctuation` | Hanging punctuation | 段首尾标点悬挂 | Advanced | bool |  | `true` | Allow opening and closing punctuation at line edges to hang outside the text box. |
+| `reading_display.typography_harmonize_fonts` | Cross-script font harmonization | 跨语种字体字高协调 | Advanced | bool |  | `true` | Automatically harmonize visual cap/ideograph heights across mixed-script fallback fonts. |
+| `reading_display.typography_punctuation_style` | Punctuation width style | 东亚标点宽度制度 | Advanced | choice | `normal`, `kaiming`, `fullwidth` | `normal` | Control punctuation advance compression across CJK scripts. |
 
 ## Listening (听书)
 
@@ -722,6 +729,7 @@ How to read this:
 | `card_creation.popup_buttons.list` | Lookup popup buttons | 查词弹窗按钮 | Lookup popup buttons | list |  |  | Reorder or hide the buttons on each entry, or add mining buttons that each use their own field settings |
 | `card_creation.notices.rows` | card_creation.notices.rows | card_creation.notices.rows | Mining notifications | action |  |  |  |
 | `card_creation.tags.rows` | card_creation.tags.rows | card_creation.tags.rows | Default tags | action |  |  |  |
+| `card_creation.anki.include_work_tags` | Add custom work tags to new cards | 新制卡时附加作品的自定义标签 | Default tags | bool |  | `false` |  |
 | `card_creation.anki.mining_image_quality` | Image / GIF quality | 图片 / GIF 清晰度 | Card media › Card media | number | 0.0 – 3.0 | `1.0` | Higher is sharper but makes larger cards. Maximum keeps screenshots at the source resolution; animated GIFs stay capped so cards remain usable. |
 | `card_creation.anki.mining_audio_quality` | Audio quality | 音频质量 | Card media › Card media | number | 0.0 – 2.0 | `0.0` | Higher bitrate is clearer but makes larger cards. |
 | `card_creation.anki.mining_audio_format` | Sentence audio format | 句子音频格式 | Card media › Card media | choice | `aac`, `mp3` | `aac` | AAC is smaller at the same quality. Pick MP3 if you review on AnkiWeb, which does not play AAC or M4A. |
@@ -730,6 +738,7 @@ How to read this:
 | `card_creation.anki.mining_untimed_audio` | Sentence audio without subtitle timing | 无字幕时间时的句子音频 | Card media › Card media | choice | `off`, `fixedWindow`, `voiceDetection` | `off` | When you look up on-screen OCR text in a video without a subtitle track (such as galgame playthroughs or hardsubs), cut audio around the paused position. It may catch half a sentence or someone else's line; adjust it in advanced card creation. |
 | `card_creation.anki.mining_untimed_audio_window` | Window length | 窗口长度 | Card media › Card media | number | 2000.0 – 15000.0 | `6000.0` | Taken around the paused position, biased earlier: 2/3 before and 1/3 after. |
 | `card_creation.anki.mining_audio_follow_playback_speed` | Match sentence audio to playback speed | 句子音频跟随播放倍速 | Card media › Card media | bool |  | `true` | When the audiobook is playing faster or slower than 1×, the sentence audio on the card is time-stretched to the same speed with pitch preserved. Applies to audiobook mining; TTS word audio on cards follows the fallback voice speed. |
+| `card_creation.anki.mining_target_lufs` | Card audio loudness | 制卡音频响度 | Card media › Card media | choice | `0`, `-23`, `-19`, `-16` | `0` | Normalize word and sentence audio instead of applying playback gain. Silent and very short clips keep their original level. |
 | `card_creation.anki.mining_audio_follow_playback_volume` | Match sentence audio to playback volume | 句子音频跟随播放音量 | Card media › Card media | bool |  | `true` | Sentence audio on song, audiobook, audio manga and video cards gets the gain you hear while playing: the song's ReplayGain plus the current volume slider. Turn off to always cut at the source file's original level. Muted playback is ignored. |
 | `card_creation.anki.video_mining_audio_source` | Sentence audio source | 句子音频来源 | Card media › Card media | choice | `current`, `front_center`, `track:0`, `track:1`, `track:2`, `track:3`, `track:4`, `track:5` | `current` | Where video cards take sentence audio from. If the choice isn't available for a video, the playing track is used and you're told. |
 | `card_creation.anki.video_mining_image_mode` | Video card image | 视频卡片图片 | Card media › Card media | choice | `gif`, `videoClip`, `currentFrame`, `subtitleStart` | `videoClip` |  |
@@ -968,7 +977,7 @@ How to read this:
 | `sync.backup_export` | sync.backup_export | sync.backup_export | Local backup | action |  |  |  |
 | `sync.backup_import` | sync.backup_import | sync.backup_import | Local backup | action |  |  |  |
 | `sync.backup_merge_settings` | Include settings when merging a backup | 合并导入时包含设置 | Local backup | bool |  | `false` | Merge the backup's portable preferences too, keeping whichever side changed each setting more recently. Device paths, window layout, platform-only options and external tool connections are never imported. |
-| `sync.hoshi_import` | Third-party import | 第三方导入 | Local backup | action |  |  | Import books, reading positions and statistics from another reader's library backup, such as a Hoshi Reader .hoshi file |
+| `sync.hoshi_import` | Third-party import | 第三方导入 | Local backup | action |  |  | Import books, reading positions and statistics from another reader's backup, such as a Hoshi Reader .hoshi file or a ッツ Ebook Reader export |
 | `sync.auto_backup.interval` | Frequency | 备份频率 | Automatic backup | choice | `off`, `daily`, `every3Days`, `weekly` | `daily` | Saved as restore points on this device. Skipped when nothing has changed. |
 | `sync.auto_backup.time` | Preferred time | 偏好时间 | Automatic backup | text |  | `any` | HH:MM（24 小时制，本地时间）或 any（任意时间） |
 | `sync.auto_backup.contents` | Files to include | 要带上的文件 | Automatic backup | text | `dictionary`, `books`, `audiobooks`, `fonts`, `videos`, `localAudio`, `games` | `fonts` | 逗号分隔的类别（dictionary, books, audiobooks, fonts, videos, localAudio, games），none = 只备份数据 |
