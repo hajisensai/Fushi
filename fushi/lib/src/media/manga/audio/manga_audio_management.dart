@@ -4,7 +4,9 @@ library;
 import 'dart:io';
 
 import 'package:fushi_audio/fushi_audio.dart';
-import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_core/fushi_core.dart' show audiobookIdForBook;
+import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart'
+    show stopMangaVolumePlayback;
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart'
     show kMangaAlignmentFormat;
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
@@ -46,13 +48,12 @@ Future<void> manageMangaAudio(
   check();
   await mangaAudioWriteGate.run(key, () async {
     check();
-    final AudiobookRow? row = await host.database.getAudiobookByBookKey(key);
+    final AudiobookRepository repository = AudiobookRepository(host.database);
+    final Audiobook? row = await repository.registrationForBook(key);
     if (action == MangaAudioAction.unlink) {
       if (row == null || row.alignmentFormat != kMangaAlignmentFormat) return;
-      await host.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[key]);
-      await AudiobookRepository(
-        host.database,
-      ).deleteAudiobookIdentity(audiobookIdForBook(key));
+      await stopMangaVolumePlayback(host, key);
+      await repository.deleteAudiobookIdentity(audiobookIdForBook(key));
       return;
     }
     if (row != null) throw StateError('Unlink the registered volume first');

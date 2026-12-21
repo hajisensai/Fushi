@@ -168,10 +168,11 @@ Future<Map<String, Object?>?> popupKanjiStrokes(
   Object? request, {
   KanjiStrokeLibrary? library,
 }) async {
-  if (request is! Map<Object?, Object?> || request['character'] is! String)
+  if (request is! Map<Object?, Object?> || request['character'] is! String) {
     return null;
+  }
   final String char = request['character'] as String;
-  if (char.runes.length != 1 || kanjiStrokeChars(char).isEmpty) return null;
+  if (kanjiStrokeChars(char).singleOrNull != char) return null;
   final KanjiStrokes? data = await (library ?? kanjiStrokeLibrary).strokesFor(
     char,
   );
