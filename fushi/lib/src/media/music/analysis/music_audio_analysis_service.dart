@@ -951,7 +951,14 @@ class MusicAudioAnalysisService {
         installed: true,
         downloading: false,
       );
-    } on Exception catch (e) {
+    } on NativeLibraryUnavailableError {
+      // 引擎缺库必须向上报告，不能把它呈现为可重试的网络下载错误。
+      _models.value = const MusicAnalysisModelState(
+        installed: false,
+        downloading: false,
+      );
+      rethrow;
+    } on Object catch (e) {
       // 原因已由管理器记进错误日志（engineLog → ErrorLogService）。
       _models.value = MusicAnalysisModelState(
         installed: false,

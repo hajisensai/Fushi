@@ -199,8 +199,8 @@ class FontDownloadService {
   /// 其它取最后一个路径段。
   static String fileNameFromUrl(String url) {
     final Uri uri = Uri.parse(url);
-    if (uri.queryParameters.containsKey('family')) {
-      final String family = uri.queryParameters['family']!.replaceAll(' ', '_');
+    if (uri.queryParameters['family'] case final String name) {
+      final String family = name.replaceAll(' ', '_');
       return '$family.zip';
     }
     // [Uri.pathSegments] 已经 percent 解码过；再解一次会把字面 `%` 的文件名
@@ -520,14 +520,11 @@ class FontDownloadService {
         fileName: fileNameFromUrl(downloadedUrl),
         overrideName: overrideName,
       );
-      await discardTemp();
       return FontDownloadResult(files: files);
     } on FontFileRejectedException catch (e, stack) {
-      await discardTemp();
       ErrorLogService.instance.log('FontDownloadService.download', e, stack);
       return FontDownloadResult(error: '$e', rejected: e);
     } on DioError catch (e, stack) {
-      await discardTemp();
       if (e.type == DioErrorType.cancel) {
         return const FontDownloadResult(cancelled: true);
       }
@@ -538,10 +535,19 @@ class FontDownloadService {
       debugPrint('[fushi-fonts] stack: $stack');
       return FontDownloadResult(error: e.type.name);
     } on Exception catch (e, stack) {
-      await discardTemp();
       debugPrint('[fushi-fonts] download failed: $e');
       debugPrint('[fushi-fonts] stack: $stack');
       return FontDownloadResult(error: '$e');
+    } finally {
+      try {
+        await discardTemp();
+      } on FileSystemException catch (error, stack) {
+        ErrorLogService.instance.log(
+          'FontDownloadService.downloadCleanup',
+          error,
+          stack,
+        );
+      }
     }
   }
 }
