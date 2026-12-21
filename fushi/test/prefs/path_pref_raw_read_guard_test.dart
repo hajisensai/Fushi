@@ -4,6 +4,7 @@
 
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -11,7 +12,7 @@ import 'package:fushi_engine/media/media_pref_keys.dart';
 
 import '../helpers/product_source_roots.dart';
 import '../helpers/source_corpus.dart';
-import '../helpers/source_mask.dart';
+import '../helpers/dart_decl_ast.dart';
 
 /// 路径类偏好键（`PrefKey.pathShape`，第 3 批 D2）在库里存逻辑路径文本（`fushi-root://…`），
 /// 只有连接的 [PrefsCore] 在读出时换回本机路径。`FushiDatabase` 的低层偏好读口
@@ -45,20 +46,28 @@ bool _isStoredFormCarrier(String path) =>
     path.contains('/migration') ||
     path.endsWith('/settings_sync.dart');
 
-final RegExp _markerThenMember = RegExp(
-  r'@rawPref(?:Prefix|Opaque)?Access\s+(?:static\s+)?'
-  r'[\w<>?,\s]*?\b(?:get\s+)?([A-Za-z_]\w*)\s*(?:<[^>]*>)?\s*(?:\(|=>)',
-);
-
-/// `FushiDatabase` 上带标记的低层读口名（从声明处派生）。
+/// 从数据库的成员声明读取低层访问标记，忽略注释及字符串示例。
 Set<String> _rawDatabaseReaders() {
+  const Set<String> markers = <String>{
+    'rawPrefAccess',
+    'rawPrefOpaqueAccess',
+    'rawPrefPrefixAccess',
+  };
   final Set<String> names = <String>{};
   for (final SourceFile f in dartSourcesUnder(
     '../packages/fushi_core/lib/src/database',
   )) {
-    if (!_isDatabaseDeclaration(f.path)) continue;
-    for (final RegExpMatch m in _markerThenMember.allMatches(f.masked)) {
-      names.add(m.group(1)!);
+    if (!_isDatabaseDeclaration(f.path) || !f.text.contains('rawPref')) {
+      continue;
+    }
+    for (final MethodDeclaration member in nodesOf<MethodDeclaration>(
+      DartSource(f.text).unit,
+    )) {
+      if (member.metadata.any(
+        (Annotation a) => markers.contains(a.name.name),
+      )) {
+        names.add(member.name.lexeme);
+      }
     }
   }
   return names;
@@ -87,22 +96,40 @@ Set<String> _pathKeyIdentifiers(
     'fontPersistenceKeys',
     'fontPathPersistenceKeys',
   };
-  final RegExp constString = RegExp(
-    r'''const\s+(?:String\s+)?([A-Za-z_]\w*)\s*=\s*['"]([^'"$]+)['"]''',
-  );
   for (final SourceFile f in sources) {
     if (!keyNames.any(f.text.contains)) continue;
-    for (final RegExpMatch m in constString.allMatches(f.masked)) {
-      if (keyNames.contains(m.group(2))) ids.add(m.group(1)!);
+    for (final VariableDeclaration v in nodesOf<VariableDeclaration>(
+      DartSource(f.text).unit,
+    )) {
+      if (!v.isConst) continue;
+      if (v.initializer case SimpleStringLiteral(
+        :final value,
+      ) when keyNames.contains(value)) {
+        ids.add(v.name.lexeme);
+      }
     }
   }
-  final RegExp prefKeyDecl = RegExp(
-    r'([A-Za-z_]\w*)\s*=\s*PrefKey(?:<[^>]*>)?(?:\.\w+)?\(\s*([\w.]+)',
-  );
   for (final SourceFile f in sources) {
-    if (!ids.any(f.text.contains)) continue;
-    for (final RegExpMatch m in prefKeyDecl.allMatches(f.masked)) {
-      if (ids.contains(m.group(2)!.split('.').last)) ids.add(m.group(1)!);
+    if (!f.text.contains('PrefKey') || !ids.any(f.text.contains)) continue;
+    for (final VariableDeclaration v in nodesOf<VariableDeclaration>(
+      DartSource(f.text).unit,
+    )) {
+      final ArgumentList? arguments = switch (v.initializer) {
+        InstanceCreationExpression e
+            when e.constructorName.type.name.lexeme == 'PrefKey' =>
+          e.argumentList,
+        MethodInvocation e
+            when e.methodName.name == 'PrefKey' ||
+                e.target?.toSource() == 'PrefKey' =>
+          e.argumentList,
+        _ => null,
+      };
+      if (arguments == null || arguments.arguments.isEmpty) continue;
+      if (ids.contains(
+        arguments.arguments.first.argumentExpression.toSource().split('.').last,
+      )) {
+        ids.add(v.name.lexeme);
+      }
     }
   }
   return ids;
@@ -115,35 +142,24 @@ List<int> rawPathReadLines(
   required Set<String> keyNames,
   required Set<String> identifiers,
 }) {
-  final String masked = maskComments(source);
-  final String code = maskCommentsAndStrings(source);
-  final RegExp call = RegExp(
-    r'\b\w*(?:db|Db|database|Database)\s*\.\s*(' +
-        readers.map(RegExp.escape).join('|') +
-        r')\s*\(',
-  );
+  final CompilationUnit unit = DartSource(source).unit;
   final List<int> lines = <int>[];
-  for (final RegExpMatch m in call.allMatches(code)) {
-    final int open = m.end - 1;
-    int depth = 0;
-    int close = code.length;
-    for (int i = open; i < code.length; i++) {
-      if (code[i] == '(') depth++;
-      if (code[i] == ')' && --depth == 0) {
-        close = i;
-        break;
-      }
+  for (final MethodInvocation call in nodesOf<MethodInvocation>(unit)) {
+    if (!readers.contains(call.methodName.name)) continue;
+    final Expression? receiver = call.realTarget;
+    if (receiver == null ||
+        !receiver.toSource().toLowerCase().endsWith('db') &&
+            !receiver.toSource().toLowerCase().endsWith('database')) {
+      continue;
     }
-    final String args = masked.substring(open, close);
-    final bool namesKey =
-        keyNames.any(
-          (String k) => args.contains("'$k'") || args.contains('"$k"'),
-        ) ||
-        identifiers.any(
-          (String id) => RegExp('\\b${RegExp.escape(id)}\\b').hasMatch(args),
-        );
-    if (namesKey) {
-      lines.add('\n'.allMatches(source.substring(0, m.start)).length + 1);
+    final ArgumentList args = call.argumentList;
+    if (nodesOf<SimpleStringLiteral>(
+          args,
+        ).any((SimpleStringLiteral s) => keyNames.contains(s.value)) ||
+        nodesOf<SimpleIdentifier>(
+          args,
+        ).any((SimpleIdentifier i) => identifiers.contains(i.name))) {
+      lines.add(unit.lineInfo.getLocation(call.offset).lineNumber);
     }
   }
   return lines;

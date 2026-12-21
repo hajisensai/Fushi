@@ -46,12 +46,15 @@ class FushiLayoutReaderController {
     int charOffset = -1,
     double progress = 0,
   }) async {
-    await _state?._jumpToSection(
+    final _FushiLayoutReaderViewState? state = _state;
+    if (state == null) throw StateError('Layout reader detached');
+    await state._jumpToSection(
       section,
       fragment: fragment,
       charOffset: charOffset,
       progress: progress,
     );
+    if (!identical(state, _state)) throw StateError('Layout reader replaced');
   }
 
   Future<void> turnPage(bool forward) async {
@@ -631,42 +634,43 @@ ${s.isContinuousMode ? '' : fushiNativePageCss}
     double progress = 0,
   }) async {
     final int clamped = section.clamp(0, widget.book.chapters.length - 1);
-    if (_spineReader != null) {
-      try {
-        if (fragment != null && fragment.isNotEmpty) {
-          final String href = '${widget.book.chapters[clamped].href}#$fragment';
-          await _spineReader!.follow(href);
-        } else {
-          await _spineReader!.show(
-            section: clamped,
-            saved: FlSavedPosition(charOffset, progress),
-          );
-        }
-        if (!mounted) return;
-        setState(() {
-          _picks = const <FlPagePick>[];
-        });
-        _notifyProgressFromSpine(_spineReader!.current);
-      } catch (e, st) {
-        ErrorLogService.instance.log('FushiLayoutReader.jump', e, st);
-      }
-    } else if (_flowReader != null) {
-      try {
-        final FlFlowViewport view = await _flowReader!.open(
+    // 导航调用方负责完成或中止本次恢复。这里吞掉失败会把没有落地的章节
+    // 误作已读；读本被重建时旧实例的结果也不能写进新实例。
+    final FlSpineReader? spine = _spineReader;
+    final FlFlowReader? flow = _flowReader;
+    if (spine != null) {
+      if (fragment != null && fragment.isNotEmpty) {
+        final String href = '${widget.book.chapters[clamped].href}#$fragment';
+        await spine.follow(href);
+      } else {
+        await spine.show(
           section: clamped,
           saved: FlSavedPosition(charOffset, progress),
         );
-        if (!mounted) return;
-        setState(() {
-          _flowViewport = view;
-          _flowHit = null;
-          _flowSelection = null;
-        });
-        await _notifyProgressFromFlow(view);
-        if (!mounted) return;
-      } catch (e, st) {
-        ErrorLogService.instance.log('FushiLayoutReader.flowJump', e, st);
       }
+      if (!mounted || !identical(_spineReader, spine)) {
+        throw StateError('Spine reader replaced during navigation');
+      }
+      setState(() {
+        _picks = const <FlPagePick>[];
+      });
+      _notifyProgressFromSpine(spine.current);
+    } else if (flow != null) {
+      final FlFlowViewport view = await flow.open(
+        section: clamped,
+        saved: FlSavedPosition(charOffset, progress),
+      );
+      if (!mounted || !identical(_flowReader, flow)) {
+        throw StateError('Flow reader replaced during navigation');
+      }
+      setState(() {
+        _flowViewport = view;
+        _flowHit = null;
+        _flowSelection = null;
+      });
+      await _notifyProgressFromFlow(view);
+    } else {
+      throw StateError('Layout reader not ready');
     }
   }
 
