@@ -200,8 +200,8 @@ abstract final class SeekTargetUnwrap {
       Allowance(
         'fushi/lib/src/pages/implementations/video_fushi_page.dart',
         bestKnownSink,
-        3,
-        '两处字幕面板按字幕时钟定位，快捷键跳转后显示待落地位置',
+        2,
+        '字幕面板按字幕时钟定位',
       ),
       Allowance(
         'fushi/lib/src/pages/implementations/web_video_fushi_page.dart',

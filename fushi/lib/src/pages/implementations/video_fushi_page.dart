@@ -13743,8 +13743,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   ) async {
     await controller.seekRelative(deltaMs);
     if (!mounted || !identical(_controller, controller)) return;
-    final int? position = controller.resumePositionMs?.sinkMs;
-    if (position != null) _showOsd(formatJumpHistoryTime(position));
+    final String? label = _videoJumpPositionLabel(controller);
+    if (label != null) _showOsd(label);
   }
 
   /// 相对当前位置 seek（±[deltaMs]，底部胶囊条 / 快捷键共用）。每次都唤醒控制条并

@@ -175,14 +175,21 @@ extension _VideoJumpBack on _VideoFushiPageState {
     _onVideoJumpHistoryChanged(jumped: false);
   }
 
+  /// 步进反馈和跳转记录共用同一个显示出口。缓冲期间优先显示最新
+  /// 跳转目标，不能用尚未追上目标的播放器位置覆盖它。
+  String? _videoJumpPositionLabel(VideoPlayerController? controller) {
+    final int? position =
+        controller?.resumePositionMs?.sinkMs ?? controller?.positionMs;
+    return position == null ? null : formatJumpHistoryTime(position);
+  }
+
   /// 打开「跳转记录」面板。[from] 取 controls 子树里的 context（全屏时面板要压在
   /// 全屏路由之上）；失效时退回页面 context。面板开着期间按住控制条。
   Future<void> _openVideoJumpHistoryPanel(BuildContext? from) async {
     if (!mounted) return;
     _syncVideoJumpScope();
-    final VideoPlayerController? controller = _controller;
-    final int here =
-        controller?.resumePositionMs?.sinkMs ?? controller?.positionMs ?? 0;
+    final String currentLabel =
+        _videoJumpPositionLabel(_controller) ?? formatJumpHistoryTime(0);
     final BuildContext target = from != null && from.mounted ? from : context;
     _controlsHoldJumpPanel = true;
     _syncControlsHold();
@@ -192,7 +199,7 @@ extension _VideoJumpBack on _VideoFushiPageState {
         context: target,
         history: _videoJumpHistory,
         labelOf: formatJumpHistoryTime,
-        currentLabel: formatJumpHistoryTime(here),
+        currentLabel: currentLabel,
         onWalk: (int steps) => unawaited(_walkVideoJumpSteps(steps)),
         onClear: _clearVideoJumpHistory,
       );
