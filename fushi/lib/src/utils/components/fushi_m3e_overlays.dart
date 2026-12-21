@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'dart:ui' show SemanticsRole;
 
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -1241,12 +1242,22 @@ mixin _ChoiceSearchState<T, W extends StatefulWidget> on State<W> {
         : open;
   }
 
-  /// 打开时滚到当前项（长列表里它可能在屏幕外）。
+  /// 打开时滚到当前项。已经整行可见就不动：白滚一段会把排在最前的分组表头切掉。
   void _revealCurrent() {
     if (!searchable) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final BuildContext? current = _currentKey.currentContext;
-      if (current != null) {
+      if (current == null) return;
+      final RenderObject row = current.findRenderObject()!;
+      final RenderAbstractViewport? viewport = RenderAbstractViewport.maybeOf(
+        row,
+      );
+      final double? offset = Scrollable.maybeOf(current)?.position.pixels;
+      if (viewport == null || offset == null) return;
+      final bool visible =
+          offset <= viewport.getOffsetToReveal(row, 0).offset &&
+          offset >= viewport.getOffsetToReveal(row, 1).offset;
+      if (!visible) {
         unawaited(Scrollable.ensureVisible(current, alignment: 0.5));
       }
     });

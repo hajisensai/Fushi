@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_two_pane_layout.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_list_layout.dart';
+import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -258,6 +259,13 @@ void main() {
     });
   }
 
+  TtsVoiceListEntry plain(int i) => TtsVoiceListEntry(
+    id: 'p$i',
+    title: 'Voice $i',
+    subtitle: 'Online service · Microsoft Edge',
+    icon: Icons.cloud,
+  );
+
   final List<TtsVoiceListEntry> many = <TtsVoiceListEntry>[
     for (int i = 0; i < 20; i++)
       TtsVoiceListEntry(
@@ -394,6 +402,84 @@ void main() {
     });
   }
 
+  testWidgets('narrow: the actions stay in view while the list scrolls', (
+    WidgetTester tester,
+  ) async {
+    await pumpLayout(
+      tester,
+      const Size(420, 600),
+      initial: <TtsVoiceListEntry>[for (int i = 0; i < 30; i++) plain(i)],
+    );
+    await tester.tap(key('tts-voice-select'));
+    await tester.pumpAndSettle();
+    await tester.drag(key('tts-voice-settings'), const Offset(0, -900));
+    await tester.pumpAndSettle();
+    final double offset = Scrollable.of(
+      tester.element(key('tts-voice-p20')),
+    ).position.pixels;
+    expect(offset, greaterThan(0));
+    await tester.tap(find.text('Voice 20'));
+    await tester.pumpAndSettle();
+    expect(key('tts-voice-delete-selected').hitTestable(), findsOne);
+    expect(
+      Scrollable.of(tester.element(key('tts-voice-p20'))).position.pixels,
+      offset,
+    );
+  });
+
+  // 页壳的跳转条只认已挂载的分段：「缓存」段若懒加载，跳转条就会在滚动途中
+  // 出现 / 消失，把正文推来推去。
+  testWidgets('the jump bar does not come and go while scrolling', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(480, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    late ScrollController scroll;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsKitScaffold(
+          title: 'Voices',
+          bodyConsumesTopPadding: true,
+          bodyBuilder:
+              (
+                BuildContext context,
+                ScrollController controller,
+                SettingsSectionSpy spy,
+              ) {
+                scroll = controller;
+                return TtsVoiceListLayout(
+                  voices: <TtsVoiceListEntry>[
+                    for (int i = 0; i < 24; i++) plain(i),
+                  ],
+                  activeId: 'p0',
+                  selectedId: null,
+                  scrollController: controller,
+                  onSelect: (_) {},
+                  onOpen: (_) {},
+                  onUse: (_) {},
+                  onDelete: (_) {},
+                  onMoveToGroup: (_) async => true,
+                  onAdd: (_) {},
+                  detailBuilder: (_, _) => const SizedBox(),
+                  onClearCache: null,
+                );
+              },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final Finder bar = find.byType(SettingsSectionJumpBar);
+    expect(bar, findsOne);
+    final double extent = scroll.position.maxScrollExtent;
+    for (double at = 0; at < extent; at += 100) {
+      scroll.jumpTo(at);
+      await tester.pumpAndSettle();
+      expect(bar, findsOne, reason: 'at $at');
+      expect(scroll.position.maxScrollExtent, extent, reason: 'at $at');
+    }
+  });
+
   testWidgets('grouping by name is offered only when names suggest it', (
     WidgetTester tester,
   ) async {
@@ -402,8 +488,20 @@ void main() {
       const Size(420, 900),
       suggested: <String>['Horimiya'],
     );
+    // 入口在第一个声音上面：声音多时不用滚到底才看得到。
+    void expectAboveVoices() => expect(
+      tester.getTopLeft(key('tts-voice-group-by-name')).dy,
+      lessThan(tester.getTopLeft(key('tts-voice-a')).dy),
+    );
+    expectAboveVoices();
     await tester.tap(key('tts-voice-group-by-name'));
     expect(calls, <String>['by-name']);
+    await pumpLayout(
+      tester,
+      const Size(1280, 800),
+      suggested: <String>['Horimiya'],
+    );
+    expectAboveVoices();
     await pumpLayout(tester, const Size(1280, 800));
     expect(key('tts-voice-group-by-name'), findsNothing);
   });

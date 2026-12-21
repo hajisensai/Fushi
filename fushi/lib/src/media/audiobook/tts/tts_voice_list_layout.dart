@@ -16,6 +16,7 @@ import 'package:fushi/src/media/audiobook/tts/tts_two_pane_layout.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_choice.dart';
 import 'package:fushi/src/settings/settings_schema_widgets.dart'
     show SettingsSectionFooter;
+import 'package:fushi/src/utils/components/batch_action_bar.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_choice_search.dart';
 import 'package:fushi/src/utils/components/fushi_search.dart';
@@ -141,7 +142,7 @@ class TtsVoiceListLayout extends StatefulWidget {
   /// 多选后「移到分组」；返回 false = 用户取消（留在多选里）。
   final Future<bool> Function(Set<String> ids) onMoveToGroup;
 
-  /// 能按名字自动分出来的组；非空时列表末尾出「按名字分组」。
+  /// 能按名字自动分出来的组；非空时列表开头出「按名字分组」。
   final List<String> suggestedGroups;
   final VoidCallback? onGroupByName;
 
@@ -261,8 +262,31 @@ class _TtsVoiceListLayoutState extends State<TtsVoiceListLayout> {
     onQueryChanged: (String q) => setState(() => _query = q),
   );
 
-  /// 搜索 + 「选择」；多选时下面多一条动作栏。
-  Widget _tools(FushiDesignTokens tokens) => Column(
+  /// 多选能做的事：窄形态的底栏与宽形态侧栏里的动作行共用。
+  List<BatchAction> _batchActions(Set<String> checked) => <BatchAction>[
+    BatchAction(
+      key: 'tts-voice-move-selected',
+      icon: FushiIcons.folder,
+      label: t.audiobook_tts_voice_group_move,
+      enabled: checked.isNotEmpty,
+      onPressed: () => unawaited(_moveChecked()),
+    ),
+    BatchAction(
+      key: 'tts-voice-delete-selected',
+      icon: FushiIcons.delete,
+      label: t.audiobook_tts_voice_delete_selected,
+      enabled: checked.isNotEmpty,
+      destructive: true,
+      onPressed: () => unawaited(_deleteChecked()),
+    ),
+  ];
+
+  /// 搜索 + 「选择」；宽形态（[selectionBar]）多选时下面多一条动作行。窄形态里这一
+  /// 块随列表滚走，动作放页底的 [BatchActionBar]。
+  Widget _tools(
+    FushiDesignTokens tokens, {
+    required bool selectionBar,
+  }) => Column(
     mainAxisSize: MainAxisSize.min,
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: <Widget>[
@@ -280,19 +304,19 @@ class _TtsVoiceListLayoutState extends State<TtsVoiceListLayout> {
           ),
         ],
       ),
-      FushiAnimatedSize(
-        duration: fushiMotionDuration(context, FushiMotion.short),
-        curve: FushiMotion.standard,
-        alignment: Alignment.topCenter,
-        child: _checked == null
-            ? const SizedBox(width: double.infinity)
-            : _selectionBar(tokens, _checked!),
-      ),
+      if (selectionBar)
+        FushiAnimatedSize(
+          duration: fushiMotionDuration(context, FushiMotion.short),
+          curve: FushiMotion.standard,
+          alignment: Alignment.topCenter,
+          child: _checked == null
+              ? const SizedBox(width: double.infinity)
+              : _selectionBar(tokens, _checked!),
+        ),
     ],
   );
 
   Widget _selectionBar(FushiDesignTokens tokens, Set<String> checked) {
-    final bool any = checked.isNotEmpty;
     return Row(
       key: const ValueKey<String>('tts-voice-selection-bar'),
       children: <Widget>[
@@ -315,22 +339,15 @@ class _TtsVoiceListLayoutState extends State<TtsVoiceListLayout> {
           onTap: () =>
               _toggleChecked(_visible.map((TtsVoiceListEntry v) => v.id)),
         ),
-        FushiIconButton(
-          key: const ValueKey<String>('tts-voice-move-selected'),
-          icon: FushiIcons.folder,
-          tooltip: t.audiobook_tts_voice_group_move,
-          padTouchTarget: true,
-          enabled: any,
-          onTap: () => unawaited(_moveChecked()),
-        ),
-        FushiIconButton(
-          key: const ValueKey<String>('tts-voice-delete-selected'),
-          icon: FushiIcons.delete,
-          tooltip: t.audiobook_tts_voice_delete_selected,
-          padTouchTarget: true,
-          enabled: any,
-          onTap: () => unawaited(_deleteChecked()),
-        ),
+        for (final BatchAction action in _batchActions(checked))
+          FushiIconButton(
+            key: ValueKey<String>(action.key),
+            icon: action.icon,
+            tooltip: action.label,
+            padTouchTarget: true,
+            enabled: action.enabled,
+            onTap: action.onPressed,
+          ),
       ],
     );
   }
@@ -481,15 +498,6 @@ class _TtsVoiceListLayoutState extends State<TtsVoiceListLayout> {
       shown: null,
     );
     final List<Widget> actions = <Widget>[
-      if (_offersGroupByName)
-        AdaptiveSettingsRow(
-          key: const ValueKey<String>('tts-voice-group-by-name'),
-          icon: FushiIcons.folder,
-          showIcon: true,
-          title: t.audiobook_tts_voice_group_by_name,
-          subtitle: widget.suggestedGroups.join(', '),
-          onTap: widget.onGroupByName,
-        ),
       AdaptiveSettingsRow(
         key: const ValueKey<String>('tts-voice-add'),
         icon: FushiIcons.add,
@@ -498,63 +506,109 @@ class _TtsVoiceListLayoutState extends State<TtsVoiceListLayout> {
         onTap: () => widget.onAdd(false),
       ),
     ];
-    return FushiEntranceScope(
-      child: ListView(
+    final Set<String>? checked = _checked;
+    // 分段全部建出来，不用懒加载的 ListView：页壳的分组跳转条只认已挂载的分组，
+    // 「缓存」段懒加载时，跳转条在滚动途中出现 / 消失，又反过来改正文的让位。
+    final Widget list = FushiEntranceScope(
+      child: SingleChildScrollView(
         key: const ValueKey<String>('tts-voice-settings'),
         controller: widget.scrollController,
         padding: EdgeInsets.fromLTRB(
           inset,
           tokens.spacing.gap + MediaQuery.paddingOf(context).top,
           inset,
-          tokens.spacing.page + bottomSafeInsetOf(context),
+          // 多选时底部安全区归底栏。
+          tokens.spacing.page +
+              (checked == null ? bottomSafeInsetOf(context) : 0),
         ),
-        children: <Widget>[
-          if (_searchable) _tools(tokens),
-          for (final (int i, ({String? group, List<Widget> rows}) section)
-              in sections.indexed)
-            AdaptiveSettingsSection(
-              key: ValueKey<String>(
-                section.group == null
-                    ? 'tts-voice-list'
-                    : 'tts-voice-section-${section.group}',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            if (_searchable) ...<Widget>[
+              _tools(tokens, selectionBar: false),
+              SizedBox(height: tokens.spacing.gap),
+            ],
+            // 放在声音前面：声音多到要分组时，列表底下的入口没人滚得到。
+            if (_offersGroupByName)
+              AdaptiveSettingsSection(
+                key: const ValueKey<String>('tts-voice-group-offer'),
+                children: <Widget>[
+                  AdaptiveSettingsRow(
+                    key: const ValueKey<String>('tts-voice-group-by-name'),
+                    icon: FushiIcons.folder,
+                    showIcon: true,
+                    title: t.audiobook_tts_voice_group_by_name,
+                    subtitle: widget.suggestedGroups.join(', '),
+                    onTap: widget.onGroupByName,
+                  ),
+                ],
               ),
-              title: i == 0 ? t.audiobook_tts_voices_section : null,
+            for (final (int i, ({String? group, List<Widget> rows}) section)
+                in sections.indexed)
+              AdaptiveSettingsSection(
+                key: ValueKey<String>(
+                  section.group == null
+                      ? 'tts-voice-list'
+                      : 'tts-voice-section-${section.group}',
+                ),
+                title: i == 0 ? t.audiobook_tts_voices_section : null,
+                children: <Widget>[
+                  ...section.rows,
+                  if (section.group == null) ...actions,
+                ],
+              ),
+            if (sections.first.group != null)
+              AdaptiveSettingsSection(
+                key: const ValueKey<String>('tts-voice-actions'),
+                children: actions,
+              ),
+            if (voices.isEmpty)
+              SettingsSectionFooter(
+                t.audiobook_tts_voice_empty,
+                key: const ValueKey<String>('tts-voice-empty'),
+              )
+            else if (visible.isEmpty)
+              SettingsSectionFooter(
+                t.audiobook_tts_voice_search_empty,
+                key: const ValueKey<String>('tts-voice-search-empty'),
+              ),
+            AdaptiveSettingsSection(
+              key: const ValueKey<String>('tts-voice-cache'),
+              title: t.audiobook_tts_cache_section,
               children: <Widget>[
-                ...section.rows,
-                if (section.group == null) ...actions,
+                AdaptiveSettingsRow(
+                  key: const ValueKey<String>('tts-voice-cache-clear'),
+                  icon: FushiIcons.deleteSweep,
+                  showIcon: true,
+                  title: t.audiobook_tts_cache_clear,
+                  subtitle: widget.cacheSubtitle,
+                  onTap: widget.onClearCache,
+                ),
               ],
             ),
-          if (sections.first.group != null)
-            AdaptiveSettingsSection(
-              key: const ValueKey<String>('tts-voice-actions'),
-              children: actions,
-            ),
-          if (voices.isEmpty)
-            SettingsSectionFooter(
-              t.audiobook_tts_voice_empty,
-              key: const ValueKey<String>('tts-voice-empty'),
-            )
-          else if (visible.isEmpty)
-            SettingsSectionFooter(
-              t.audiobook_tts_voice_search_empty,
-              key: const ValueKey<String>('tts-voice-search-empty'),
-            ),
-          AdaptiveSettingsSection(
-            key: const ValueKey<String>('tts-voice-cache'),
-            title: t.audiobook_tts_cache_section,
-            children: <Widget>[
-              AdaptiveSettingsRow(
-                key: const ValueKey<String>('tts-voice-cache-clear'),
-                icon: FushiIcons.deleteSweep,
-                showIcon: true,
-                title: t.audiobook_tts_cache_clear,
-                subtitle: widget.cacheSubtitle,
-                onTap: widget.onClearCache,
-              ),
-            ],
-          ),
-        ],
+          ],
+        ),
       ),
+    );
+    // 列表始终在同一个位置上：进出多选只多 / 少底栏，滚动位置不丢。
+    return Column(
+      children: <Widget>[
+        Expanded(child: list),
+        if (checked != null)
+          BatchActionBar(
+            key: const ValueKey<String>('tts-voice-selection-bar'),
+            selectedCount: checked.length,
+            onSelectAll: () => setState(
+              () => checked.addAll(visible.map((TtsVoiceListEntry v) => v.id)),
+            ),
+            onInvertSelection: () => setState(() {
+              for (final TtsVoiceListEntry v in visible) {
+                if (!checked.remove(v.id)) checked.add(v.id);
+              }
+            }),
+            actions: batchActionButtons(context, _batchActions(checked)),
+          ),
+      ],
     );
   }
 
@@ -589,7 +643,7 @@ class _TtsVoiceListLayoutState extends State<TtsVoiceListLayout> {
       children: <Widget>[
         Padding(
           padding: EdgeInsets.fromLTRB(gap, gap, gap, 0),
-          child: _tools(tokens),
+          child: _tools(tokens, selectionBar: true),
         ),
         Expanded(child: list),
       ],
@@ -614,6 +668,18 @@ class _TtsVoiceListLayoutState extends State<TtsVoiceListLayout> {
             key: const ValueKey<String>('tts-voice-sidebar-list'),
             padding: EdgeInsets.symmetric(vertical: gap),
             children: <Widget>[
+              if (_offersGroupByName)
+                FushiListItem(
+                  key: const ValueKey<String>('tts-voice-group-by-name'),
+                  leading: FushiIcon(
+                    FushiIcons.folder,
+                    size: 22,
+                    color: tokens.surfaces.onVariant,
+                  ),
+                  title: Text(t.audiobook_tts_voice_group_by_name),
+                  subtitle: Text(widget.suggestedGroups.join(', ')),
+                  onTap: widget.onGroupByName,
+                ),
               Padding(
                 padding: EdgeInsets.fromLTRB(
                   tokens.spacing.card,
@@ -634,18 +700,6 @@ class _TtsVoiceListLayoutState extends State<TtsVoiceListLayout> {
                     padding: EdgeInsets.only(bottom: gap / 4),
                     child: row,
                   ),
-              if (_offersGroupByName)
-                FushiListItem(
-                  key: const ValueKey<String>('tts-voice-group-by-name'),
-                  leading: FushiIcon(
-                    FushiIcons.folder,
-                    size: 22,
-                    color: tokens.surfaces.onVariant,
-                  ),
-                  title: Text(t.audiobook_tts_voice_group_by_name),
-                  subtitle: Text(widget.suggestedGroups.join(', ')),
-                  onTap: widget.onGroupByName,
-                ),
               FushiListItem(
                 key: const ValueKey<String>('tts-voice-add'),
                 leading: FushiIcon(

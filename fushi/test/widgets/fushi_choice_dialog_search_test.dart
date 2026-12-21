@@ -122,6 +122,22 @@ void main() {
       expect(find.text('Voice 35').hitTestable(), findsOne);
     });
 
+    testWidgets('$design: stays at the top when the current item shows', (
+      WidgetTester tester,
+    ) async {
+      final BuildContext host = await pumpHost(tester, glass: glass);
+      showFushiChoiceDialog<String>(
+        context: host,
+        title: 'Voice',
+        options: options(40),
+        selected: 'v3',
+        search: search,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Voice 0').hitTestable(), findsOne);
+      expect(find.text('Voice 3').hitTestable(), findsOne);
+    });
+
     testWidgets('$design: multi choice keeps picks hidden by the search', (
       WidgetTester tester,
     ) async {
