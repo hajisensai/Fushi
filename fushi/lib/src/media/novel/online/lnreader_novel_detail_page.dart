@@ -464,14 +464,14 @@ class _LnReaderNovelDetailPageState
     await _refreshPosition();
   }
 
-  Future<void> _download({int startIndex = 0}) async {
+  Future<void> _download({int? chapterIndex}) async {
     final LnReaderNovel? novel = _novel;
     if (novel == null || novel.chapters.isEmpty || _catalogFromShelf) return;
     final RangeValues? range = await showAppDialog<RangeValues>(
       context: context,
       builder: (BuildContext context) => LnReaderChapterRangeDialog(
         chapters: novel.chapters,
-        initialStart: startIndex,
+        initialChapter: chapterIndex,
       ),
     );
     if (range == null || !mounted) return;
@@ -873,7 +873,7 @@ class _LnReaderNovelDetailPageState
         tooltip: t.novel_detail_chapter_download,
         onPressed: _catalogFromShelf
             ? null
-            : () => unawaited(_download(startIndex: index)),
+            : () => unawaited(_download(chapterIndex: index)),
         icon: const FushiIcon(FushiIcons.download),
       ),
       onTap: _opening
@@ -911,12 +911,14 @@ String? lnReaderStatusLabel(String? status) => switch (status?.trim()) {
 class LnReaderChapterRangeDialog extends StatefulWidget {
   const LnReaderChapterRangeDialog({
     required this.chapters,
-    this.initialStart = 0,
+    this.initialChapter,
     super.key,
   });
 
   final List<LnReaderChapter> chapters;
-  final int initialStart;
+
+  /// Null selects the whole book. A chapter row selects only its chapter.
+  final int? initialChapter;
 
   @override
   State<LnReaderChapterRangeDialog> createState() =>
@@ -926,8 +928,12 @@ class LnReaderChapterRangeDialog extends StatefulWidget {
 class _LnReaderChapterRangeDialogState
     extends State<LnReaderChapterRangeDialog> {
   late RangeValues _range = RangeValues(
-    widget.initialStart.clamp(0, widget.chapters.length - 1).toDouble(),
-    (widget.chapters.length - 1).toDouble(),
+    (widget.initialChapter ?? 0)
+        .clamp(0, widget.chapters.length - 1)
+        .toDouble(),
+    (widget.initialChapter ?? widget.chapters.length - 1)
+        .clamp(0, widget.chapters.length - 1)
+        .toDouble(),
   );
 
   String _label(int index) {

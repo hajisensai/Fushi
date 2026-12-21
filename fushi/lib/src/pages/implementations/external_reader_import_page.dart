@@ -10,7 +10,8 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/settings/settings_cli_tasks.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/sync/external_reader_import/external_reader_import_service.dart';
-import 'package:fushi/src/sync/external_reader_import/hoshi_backup_archive.dart';
+import 'package:fushi/src/sync/external_reader_import/external_reader_backup.dart';
+import 'package:fushi/src/sync/external_reader_import/external_reader_backup_scan.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -28,8 +29,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/screen_wakelock.dart';
 
-/// 「从 Hoshi Reader 导入」页：选 `.hoshi` 书库备份 → 扫描并预览 → 逐本导入书、
-/// 阅读位置与统计 → 结果报告。落库逻辑全在 [ExternalReaderImportService]，
+/// 「第三方导入」页：选第三方阅读器的备份（Hoshi `.hoshi`、ッツ 导出 zip，或解压 /
+/// 从云盘下载的备份文件夹）→ 扫描并预览 → 逐本导入书、阅读位置与统计 → 结果报告。落库逻辑全在 [ExternalReaderImportService]，
 /// 本页只管选文件、展示与进度；导入结束自己失效书库相关 provider。
 class ExternalReaderImportPage extends ConsumerStatefulWidget {
   const ExternalReaderImportPage({super.key, required this.appModel});
@@ -53,10 +54,10 @@ void invalidateLibraryAfterExternalReaderImport(WidgetRef ref) {
   ref.invalidate(bookLastReadAtProvider);
 }
 
-/// 控制通道 Hoshi 导入任务的种类名（[SettingsCliTaskRegistry]）。
+/// 控制通道第三方导入任务的种类名（[SettingsCliTaskRegistry]）。
 const String kExternalReaderImportTaskKind = 'external-reader-import';
 
-/// 控制通道（`fushi_cli config run sync.hoshi_import --value <备份>`）：扫描 →
+/// 控制通道（`fushi_cli config run sync.hoshi_import --value <备份 zip 或文件夹>`）：扫描 →
 /// 预览（在请求里做完）→ 非 dry_run 时起后台导入任务并立即返回任务快照，与导入页
 /// 同一组服务调用（[ExternalReaderImportService.run]）。进度与取消同导入页：逐本
 /// 报进度，取消在书与书之间生效（已导入的不回滚，当前这本会导完）；结果（含取消时
@@ -69,27 +70,31 @@ Future<Map<String, Object?>> runExternalReaderImportFromCli(
 }) async {
   final SettingsCliTaskRegistry tasks =
       registry ?? SettingsCliTaskRegistry.instance;
-  if (!File(path).existsSync()) throw ArgumentError('文件不存在：$path');
+  if (FileSystemEntity.typeSync(path) == FileSystemEntityType.notFound) {
+    throw ArgumentError('文件或文件夹不存在：$path');
+  }
   if (!dryRun) {
     final SettingsCliTask? active = tasks.activeOf(
       kExternalReaderImportTaskKind,
     );
     if (active != null) {
-      throw StateError('已有 Hoshi 备份导入在进行（任务 ${active.id}）');
+      throw StateError('已有第三方备份导入在进行（任务 ${active.id}）');
     }
   }
   final ExternalReaderBackup backup;
   try {
     backup = await scanExternalReaderBackup(path);
   } on ExternalReaderBackupFormatException catch (e) {
-    throw FormatException('${t.hoshi_import_scan_invalid}：${e.message}');
+    throw FormatException('${t.external_import_scan_invalid}：${e.message}');
   }
   final ExternalReaderImportService service = ExternalReaderImportService(
     db: settingsContext.appModel.database,
   );
   final ExternalReaderImportPreview preview = await service.preview(backup);
   final Map<String, Object?> previewJson = <String, Object?>{
+    'source': backup.kind.name,
     'newBooks': preview.newBooks,
+    'rebuiltBooks': preview.rebuiltBooks,
     'existingBooks': preview.existingBooks,
     'statsOnlyBooks': preview.statsOnlyBooks,
     'statRecords': preview.statRecords,
@@ -126,7 +131,10 @@ Future<Map<String, Object?>> runExternalReaderImportFromCli(
       final Map<String, Object?> result = <String, Object?>{
         'preview': previewJson,
         'booksImported': report.booksImported,
+        'booksRebuilt': report.booksRebuilt,
         'booksMatched': report.booksMatched,
+        'booksMarkedCompleted': report.booksMarkedCompleted,
+        'audioPositionsWritten': report.audioPositionsWritten,
         'positionsWritten': report.positionsWritten,
         'positionsKept': report.positionsKept,
         'sessionsImported': report.sessionsImported,
@@ -155,6 +163,9 @@ class _ExternalReaderImportPageState
   );
 
   ExternalReaderBackup? _backup;
+
+  /// iOS 选文件夹时整卷拷进暂存区的那份；扫描换了来源 / 导入完 / 离开页面时删。
+  PickedImportDirectory? _stagedFolder;
   ExternalReaderImportPreview? _preview;
   ExternalReaderImportReport? _report;
   bool _scanning = false;
@@ -164,8 +175,15 @@ class _ExternalReaderImportPageState
   String? _progressLabel;
   double? _progressValue;
 
+  void _discardStagedFolder() {
+    final PickedImportDirectory? staged = _stagedFolder;
+    _stagedFolder = null;
+    if (staged != null) unawaited(staged.discardStaging());
+  }
+
   @override
   void dispose() {
+    if (!_running) _discardStagedFolder();
     // 扫描过却没导入就离开：移动端缓存里那份备份拷贝同样要清。
     if (!_running &&
         _backup != null &&
@@ -186,6 +204,40 @@ class _ExternalReaderImportPageState
             allowedExtensions: const <String>{'hoshi', 'zip'},
           );
     if (path == null || !mounted) return;
+    _discardStagedFolder();
+    await _scan(path);
+  }
+
+  /// 解压过的备份 / 从云盘整个下载下来的 `ttu-reader-data` 文件夹。
+  Future<void> _pickFolder() async {
+    if (_scanning || _running) return;
+    final PickedImportDirectory? picked;
+    try {
+      picked = await pickImportDirectory(
+        context: context,
+        appModel: widget.appModel,
+        stagingName: 'external_reader_import',
+      );
+    } catch (e, st) {
+      ErrorLogService.instance.log(
+        'ExternalReaderImportPage.pickFolder',
+        e,
+        st,
+      );
+      if (mounted) setState(() => _error = '$e');
+      return;
+    }
+    if (picked == null) return;
+    if (!mounted) {
+      unawaited(picked.discardStaging());
+      return;
+    }
+    _discardStagedFolder();
+    _stagedFolder = picked;
+    await _scan(picked.path);
+  }
+
+  Future<void> _scan(String path) async {
     setState(() {
       _scanning = true;
       _error = null;
@@ -205,11 +257,13 @@ class _ExternalReaderImportPageState
       });
     } on ExternalReaderBackupFormatException catch (e) {
       if (!mounted) return;
-      setState(() => _error = '${t.hoshi_import_scan_invalid}\n${e.message}');
+      setState(
+        () => _error = '${t.external_import_scan_invalid}\n${e.message}',
+      );
     } catch (e, st) {
       ErrorLogService.instance.log('ExternalReaderImportPage.scan', e, st);
       if (!mounted) return;
-      setState(() => _error = '${t.hoshi_import_scan_invalid}\n$e');
+      setState(() => _error = '${t.external_import_scan_invalid}\n$e');
     } finally {
       if (mounted) setState(() => _scanning = false);
     }
@@ -235,7 +289,7 @@ class _ExternalReaderImportPageState
             _progressValue = total == 0 ? null : done / total;
             _progressLabel = title.isEmpty
                 ? null
-                : t.hoshi_import_book_running(
+                : t.external_import_book_running(
                     current: done + 1,
                     total: total,
                     title: title,
@@ -260,6 +314,7 @@ class _ExternalReaderImportPageState
       if (Platform.isAndroid || Platform.isIOS) {
         await FilePicker.platform.clearTemporaryFiles();
       }
+      _discardStagedFolder();
       _refreshLibrary();
       if (mounted) {
         setState(() {
@@ -299,25 +354,35 @@ class _ExternalReaderImportPageState
                 SizedBox(width: tokens.spacing.card),
                 Expanded(
                   child: Text(
-                    t.hoshi_import_how_to,
+                    t.external_import_how_to,
                     style: context.fushiType.bodyLarge,
                   ),
                 ),
               ],
             ),
             SizedBox(height: tokens.spacing.card),
-            Align(
-              alignment: AlignmentDirectional.centerEnd,
-              child: FushiFilledButton.tonalIcon(
-                onPressed: _scanning || _running ? null : _pickBackup,
-                icon: const FushiIcon(FushiIcons.folderOpen),
-                label: Text(t.hoshi_import_file_pick),
-              ),
+            // 备份可以是一个文件（zip / .hoshi），也可以是解压 / 从云盘下载的文件夹。
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: tokens.spacing.gap,
+              runSpacing: tokens.spacing.gap,
+              children: <Widget>[
+                FushiFilledButton.tonalIcon(
+                  onPressed: _scanning || _running ? null : _pickFolder,
+                  icon: const FushiIcon(FushiIcons.folderOpen),
+                  label: Text(t.external_import_folder_pick),
+                ),
+                FushiFilledButton.tonalIcon(
+                  onPressed: _scanning || _running ? null : _pickBackup,
+                  icon: const FushiIcon(FushiIcons.importFile),
+                  label: Text(t.external_import_file_pick),
+                ),
+              ],
             ),
           ],
         ),
       ),
-      if (_scanning) FushiLoadingView(message: t.hoshi_import_scan_running),
+      if (_scanning) FushiLoadingView(message: t.external_import_scan_running),
       // 错误走共享提示块（中性底 + 错误色图标），不再是裸红字。
       if (_error != null)
         FushiInlineNotice(
@@ -333,7 +398,7 @@ class _ExternalReaderImportPageState
         if (!didPop && _running) setState(() => _cancelRequested = true);
       },
       child: FushiPageScaffold(
-        title: t.hoshi_import_entry,
+        title: t.external_import_entry,
         body: FushiEntranceScope(
           // 扫描结果 / 导入报告落地时重开进场窗口。
           replayKey: Object.hash(_preview, _report),
@@ -377,7 +442,7 @@ class _ExternalReaderImportPageState
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           Text(
-            t.hoshi_import_summary_books(
+            t.external_import_summary_books(
               newBooks: preview.newBooks,
               existingBooks: preview.existingBooks,
               statsOnlyBooks: preview.statsOnlyBooks,
@@ -386,7 +451,7 @@ class _ExternalReaderImportPageState
           ),
           SizedBox(height: tokens.spacing.gap / 2),
           Text(
-            t.hoshi_import_summary_records(
+            t.external_import_summary_records(
               records: preview.statRecords,
               positions: preview.positions,
             ),
@@ -394,10 +459,20 @@ class _ExternalReaderImportPageState
               color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
+          if (preview.rebuiltBooks > 0) ...<Widget>[
+            SizedBox(height: tokens.spacing.card),
+            // ッツ 不存原 EPUB：导入前就讲清，用户还来得及先导入原版。
+            FushiInlineNotice(
+              severity: FushiNoticeSeverity.info,
+              message: t.external_import_summary_rebuilt(
+                count: preview.rebuiltBooks,
+              ),
+            ),
+          ],
           if (preview.profileName.isNotEmpty) ...<Widget>[
             SizedBox(height: tokens.spacing.gap / 2),
             Text(
-              t.hoshi_import_summary_profile(name: preview.profileName),
+              t.external_import_summary_profile(name: preview.profileName),
               style: type.bodySmall.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
@@ -441,7 +516,7 @@ class _ExternalReaderImportPageState
                 size: FushiButtonSize.m,
                 onPressed: _runImport,
                 icon: const FushiIcon(FushiIcons.download),
-                label: Text(t.hoshi_import_run_start),
+                label: Text(t.external_import_run_start),
               ),
             ),
         ],
@@ -474,8 +549,8 @@ class _ExternalReaderImportPageState
                   Expanded(
                     child: Text(
                       report.cancelled
-                          ? t.hoshi_import_result_cancelled
-                          : t.hoshi_import_result_done,
+                          ? t.external_import_result_cancelled
+                          : t.external_import_result_done,
                       style: type.titleLargeEmphasized.copyWith(color: onTone),
                     ),
                   ),
@@ -483,7 +558,7 @@ class _ExternalReaderImportPageState
               ),
               SizedBox(height: tokens.spacing.gap),
               Text(
-                t.hoshi_import_result_books(
+                t.external_import_result_books(
                   imported: report.booksImported,
                   matched: report.booksMatched,
                 ),
@@ -491,17 +566,42 @@ class _ExternalReaderImportPageState
               ),
               SizedBox(height: tokens.spacing.gap / 2),
               Text(
-                t.hoshi_import_result_stats(
+                t.external_import_result_stats(
                   sessions: report.sessionsImported,
                   days: report.daysImported,
                   positions: report.positionsWritten,
                 ),
                 style: type.bodyMedium.copyWith(color: onTone),
               ),
+              if (report.booksMarkedCompleted > 0) ...<Widget>[
+                SizedBox(height: tokens.spacing.gap / 2),
+                Text(
+                  t.external_import_result_finished(
+                    count: report.booksMarkedCompleted,
+                  ),
+                  style: type.bodyMedium.copyWith(color: onTone),
+                ),
+              ],
+              if (report.booksRebuilt > 0) ...<Widget>[
+                SizedBox(height: tokens.spacing.gap / 2),
+                Text(
+                  t.external_import_result_rebuilt(count: report.booksRebuilt),
+                  style: type.bodyMedium.copyWith(color: onTone),
+                ),
+              ],
+              if (report.audioPositionsWritten > 0) ...<Widget>[
+                SizedBox(height: tokens.spacing.gap / 2),
+                Text(
+                  t.external_import_result_audio(
+                    count: report.audioPositionsWritten,
+                  ),
+                  style: type.bodyMedium.copyWith(color: onTone),
+                ),
+              ],
               if (report.legacyRecordsSkipped > 0) ...<Widget>[
                 SizedBox(height: tokens.spacing.gap / 2),
                 Text(
-                  t.hoshi_import_result_legacy_skipped(
+                  t.external_import_result_legacy_skipped(
                     count: report.legacyRecordsSkipped,
                   ),
                   style: type.bodySmall.copyWith(color: onTone),
@@ -510,7 +610,7 @@ class _ExternalReaderImportPageState
               if (report.segmentsSuppressedByDeletion > 0) ...<Widget>[
                 SizedBox(height: tokens.spacing.gap / 2),
                 Text(
-                  t.hoshi_import_result_deleted_skipped(
+                  t.external_import_result_deleted_skipped(
                     count: report.segmentsSuppressedByDeletion,
                   ),
                   style: type.bodySmall.copyWith(color: onTone),
@@ -522,7 +622,7 @@ class _ExternalReaderImportPageState
         if (report.failures.isNotEmpty) ...<Widget>[
           SizedBox(height: tokens.spacing.card),
           FushiSectionTitle.group(
-            t.hoshi_import_result_failed(count: report.failures.length),
+            t.external_import_result_failed(count: report.failures.length),
             padding: EdgeInsets.zero,
           ),
           SizedBox(height: tokens.spacing.gap),

@@ -131,12 +131,16 @@ class MediaCollectionGridDetailPage extends StatefulWidget {
     this.trackingSection,
     this.onPickBanner,
     this.onRecognizeText,
+    this.onDownloadBooks,
     super.key,
   });
 
   /// 「识别文字」：给合集里的漫画卷排整卷 OCR（宿主弹勾选面板，可整套也可只勾
   /// 几卷）。null = 不出入口（不是漫画库 / 漫画模块关着 / 游戏库）。
   final Future<void> Function()? onRecognizeText;
+
+  /// Shelf-owned action for collections with remote volumes.
+  final Future<void> Function(BuildContext context)? onDownloadBooks;
 
   /// 「横幅…」：弹面板给合集挑横版背景（附加图组 backdrop，用户选的上来源锁），
   /// 返回横幅是否变了。null = 不出入口（宿主没装配）。
@@ -864,9 +868,15 @@ class _MediaCollectionGridDetailPageState
           // 是重复入口（用户实报两个按钮功能重复）。
           if (_sort != CollectionMemberSort.manual)
             FushiIconButton(
-              icon: FushiIcons.download,
+              icon: FushiIcons.save,
               tooltip: t.collection_detail_save_order,
               onTap: () => _saveViewOrder(arranged),
+            ),
+          if (widget.onDownloadBooks case final download?)
+            FushiIconButton(
+              icon: FushiIcons.download,
+              tooltip: t.collection_detail_download_books,
+              onTap: () => download(context),
             ),
           if (widget.onRecognizeText != null)
             FushiIconButton(
@@ -1076,8 +1086,14 @@ class _MediaCollectionGridDetailPageState
         FushiIconButton(
           key: const ValueKey<String>('collection_detail_header_save_order'),
           tooltip: t.collection_detail_save_order,
-          icon: FushiIcons.download,
+          icon: FushiIcons.save,
           onTap: () => _saveViewOrder(arranged),
+        ),
+      if (widget.onDownloadBooks case final download?)
+        FushiIconButton(
+          icon: FushiIcons.download,
+          tooltip: t.collection_detail_download_books,
+          onTap: () => download(context),
         ),
       if (widget.onRecognizeText != null)
         FushiIconButton(
@@ -1942,7 +1958,7 @@ class _MediaCollectionGridDetailPageState
         const FushiDivider(),
         MenuItemButton(
           key: const ValueKey<String>('collection_detail_save_order'),
-          leadingIcon: const FushiIcon(FushiIcons.download, size: 20),
+          leadingIcon: const FushiIcon(FushiIcons.save, size: 20),
           onPressed: _sort == CollectionMemberSort.manual
               ? null
               : () => _saveViewOrder(arranged),
