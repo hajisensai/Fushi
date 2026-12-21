@@ -32,7 +32,7 @@ class AppFontLoader {
   /// family, so re-registering the same one is wasteful and pointless. Names are
   /// derived from file identity ([fontEntryFamilyName]), so a different file
   /// under the same display name gets its own family instead of hitting this
-  /// set (BUG-6231). WOFF / WOFF2 are decoded to sfnt by
+  /// set (BUG-6285). WOFF / WOFF2 are decoded to sfnt by
   /// [FontFileHealth.loadSfnt] before registration.
   static final Set<String> _loadedFamilies = <String>{};
 
@@ -155,7 +155,7 @@ class AppFontLoader {
   ///
   /// 键是 [fontEntryFamilyName] 派生出的家族名，它编码了文件身份（规范路径 + 大小 +
   /// mtime），所以「同键」就是「同一份字节」：前者失败，后者重试也只会同样失败。以前键是
-  /// 显示名，两个不同文件同名时后者要么被当成已注册跳过（BUG-6231），要么得绕开前者的
+  /// 显示名，两个不同文件同名时后者要么被当成已注册跳过（BUG-6285），要么得绕开前者的
   /// 失败结果重装自己那份。
   static final Map<String, Future<String?>> _inFlight =
       <String, Future<String?>>{};
@@ -229,7 +229,7 @@ class AppFontLoader {
       // 假粗体（单字重手写体被 w600/w700 描边糊字，反馈 KuZmUL3U-l）。
       FontFaceWeightRegistry.register(family, sfntWeightClass(bytes));
       // 字幕样式按字体内部家族名或显示名点这个文件时，映射到本处的派生家族名
-      // （BUG-6231：引擎家族名带文件身份，ASS 按字面永远对不上）。先于下面的字号索引
+      // （BUG-6285：引擎家族名带文件身份，ASS 按字面永远对不上）。先于下面的字号索引
       // 登记：那边的 revision 触发字幕重绘时映射已就位。
       final List<SfntFaceCellMetrics> faces = parseSfntCellMetrics(bytes);
       SubtitleFontNameIndex.instance.registerImported(

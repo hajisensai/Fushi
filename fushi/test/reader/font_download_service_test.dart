@@ -315,7 +315,7 @@ void main() {
       );
     });
 
-    // BUG-6230：坏字体在落地时就被拒，不进字体库（以前照样登记，之后才在字体库里显示
+    // BUG-6284：坏字体在落地时就被拒，不进字体库（以前照样登记，之后才在字体库里显示
     // 「无法加载」）。
     test('魔数对、结构坏的字体 → 拒收（undecodable），字体目录里不留文件', () async {
       final File src = await _write(tmp, 'Broken.ttf', kTtf);

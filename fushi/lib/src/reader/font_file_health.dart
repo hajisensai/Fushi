@@ -24,7 +24,7 @@ enum FontFileProblem {
   undecodable,
 }
 
-/// 「这个字体文件能不能用」的**唯一**判据（BUG-6230）。
+/// 「这个字体文件能不能用」的**唯一**判据（BUG-6284）。
 ///
 /// 以前这件事有四份各说各话的实现：字体库 / app 界面走 `AppFontLoader`（真去
 /// `FontLoader` 注册，失败才显示「无法加载」），阅读器 / 词典 / 复习卡面的 CSS 生成器
@@ -35,7 +35,7 @@ enum FontFileProblem {
 ///
 /// 判据按 Chromium OTS（Blink 用它净化所有 Web 字体）的拒绝条件写，且只取 OTS **也会**
 /// 拒的条件（OTS 宽松处一律跟 OTS，不能拒掉 Chromium 与 Skia 都收的字体——界面字体也
-/// 走这份判定）；逐条对照见 BUG-6230 记录：表目录在文件内、
+/// 走这份判定）；逐条对照见 BUG-6284 记录：表目录在文件内、
 /// 表不越界 / 不重叠 / 4 字节对齐 / 非空，必需表 `cmap head hhea hmtx maxp name OS/2
 /// post` 齐全，且有字形数据（`glyf`+`loca`、`CFF `、`CFF2`，或位图 `CBDT`+`CBLC` /
 /// `EBDT`+`EBLC`），几张必需小表的长度与互相引用的计数自洽。TTC 每张子字体都查；
@@ -388,7 +388,7 @@ final class FontFileHealth {
   }
 }
 
-/// 导入 / 下载落地时 [FontFileHealth] 判定不能用的字体文件：不进字体库（BUG-6230）。
+/// 导入 / 下载落地时 [FontFileHealth] 判定不能用的字体文件：不进字体库（BUG-6284）。
 ///
 /// [fileName] 是用户看到的文件名（选的文件 / 包内条目 / 下载 URL 的末段）；界面按
 /// [problem] 显示本地化原因，[reason] 只进日志。
@@ -424,7 +424,7 @@ String normalizeFontDisplayName(String name) =>
     name.replaceAll('_', ' ').trim();
 
 /// 字体库条目在 Flutter 引擎（`FontLoader`）与 WebView CSS 里注册 / 声明用的家族名——
-/// **唯一**的派生函数（BUG-6231）。
+/// **唯一**的派生函数（BUG-6285）。
 ///
 /// - 系统字体（[file] 为 null）：平台按家族名解析，只能用显示名。
 /// - 导入文件：显示名 + 文件身份短哈希（[FontFileHealth.familyNameFor]）。显示名只是

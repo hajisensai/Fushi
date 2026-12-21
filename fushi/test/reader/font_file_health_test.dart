@@ -8,8 +8,8 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/test_sfnt.dart';
 
-/// BUG-6230：「这个字体文件能不能用」只有 [FontFileHealth] 一个判据，按 Chromium OTS
-/// 的拒绝条件写；BUG-6231：引擎 / CSS 家族名按文件身份派生（[fontEntryFamilyName]）。
+/// BUG-6284：「这个字体文件能不能用」只有 [FontFileHealth] 一个判据，按 Chromium OTS
+/// 的拒绝条件写；BUG-6285：引擎 / CSS 家族名按文件身份派生（[fontEntryFamilyName]）。
 void main() {
   late Directory dir;
 
@@ -309,7 +309,7 @@ void main() {
     });
   });
 
-  group('家族名派生（BUG-6231）', () {
+  group('家族名派生（BUG-6285）', () {
     test('系统字体用显示名；文件字体 = 显示名 + 文件身份', () {
       expect(
         fontEntryFamilyName(name: ' Noto_Sans_JP ', file: null),

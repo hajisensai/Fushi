@@ -15398,7 +15398,7 @@ function __fushiLemmaRequest(texts) {
             if (!tokens || tokens.length !== sent.length) { state.off = true; return; }
             for (let i = 0; i < sent.length; i++) {
                 const list = Array.isArray(tokens[i]) ? tokens[i] : [];
-                // 第三项是候选原形数组；BUG-6226 之前的宿主每个词元只回一个原形字符串。
+                // 第三项是候选原形数组；BUG-6283 之前的宿主每个词元只回一个原形字符串。
                 state.tokens.set(sent[i], list.filter((t) => Array.isArray(t) && t.length === 3)
                     .map((t) => ({
                         start: t[0] | 0,

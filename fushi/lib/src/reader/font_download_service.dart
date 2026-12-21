@@ -229,7 +229,7 @@ class FontDownloadService {
   /// 落地的每个字体文件都过 [FontFileHealth] 的完整判定（WOFF / WOFF2 完整解码）：
   /// 单个字体不能用就删掉并抛 [FontFileRejectedException]；压缩包里坏掉的条目跳过并
   /// 记日志，一个能用的都没有时抛第一个条目的 [FontFileRejectedException]。坏文件不进
-  /// 字体库——以前它照样登记，之后才在字体库里显示「无法加载」（BUG-6230）。
+  /// 字体库——以前它照样登记，之后才在字体库里显示「无法加载」（BUG-6284）。
   ///
   /// 只动文件，不写目录偏好。
   Future<List<ImportedFontFile>> importFile(

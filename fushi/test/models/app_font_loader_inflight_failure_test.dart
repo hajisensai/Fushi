@@ -7,7 +7,7 @@ import 'package:path/path.dart' as p;
 
 /// 并发解析 + 在途去重与「不能用」「同名不同文件」的交互。
 ///
-/// 引擎家族名按文件身份派生（BUG-6231，`fontEntryFamilyName`），在途表的键随之是
+/// 引擎家族名按文件身份派生（BUG-6285，`fontEntryFamilyName`），在途表的键随之是
 /// 「哪一份字节」而不是显示名：坏文件的失败不会被同显示名的好文件复用，同显示名的两个
 /// 好文件也各注册各的。
 void main() {
@@ -45,7 +45,7 @@ void main() {
     ], reason: '第一个条目坏了只说明那个文件不行；第二个同名条目照常注册');
   });
 
-  test('BUG-6231：同显示名的两个不同文件各注册各的引擎家族', () async {
+  test('BUG-6285：同显示名的两个不同文件各注册各的引擎家族', () async {
     final String copy = p.join(dir.path, 'copy.ttf');
     File(bundled).copySync(copy);
     final String name = 'SameName${DateTime.now().microsecondsSinceEpoch}';

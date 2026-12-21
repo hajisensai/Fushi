@@ -154,7 +154,7 @@ class CustomFontLibrary {
         overrideName: overrideName,
       );
     } on FontFileRejectedException catch (e) {
-      // 坏字体不进字体库（BUG-6230）：与下载失败同一类「这份文件不行」错误。
+      // 坏字体不进字体库（BUG-6284）：与下载失败同一类「这份文件不行」错误。
       throw CustomFontLibraryException(
         '字体文件不能用（${e.problem.name}）：${e.fileName}'
         '${e.reason == null ? '' : '，${e.reason}'}',

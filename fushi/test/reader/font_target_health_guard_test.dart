@@ -11,7 +11,7 @@ import 'package:path/path.dart' as p;
 
 import '../helpers/test_sfnt.dart';
 
-/// BUG-6230 守卫：**每个**字体用途（[FontTarget.values]）的每个消费端都要排除
+/// BUG-6284 守卫：**每个**字体用途（[FontTarget.values]）的每个消费端都要排除
 /// 「魔数对、结构坏」的文件与「不在」的文件，并照常用上好文件。
 ///
 /// 消费端表是穷尽 switch：新增一个用途不在这里登记它的消费端就编不过，不能绕开

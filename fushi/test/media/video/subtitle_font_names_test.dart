@@ -9,7 +9,7 @@ import 'package:fushi/src/reader/font_file_health.dart';
 
 /// 字幕样式字体名 → 引擎家族名的唯一映射（[resolveAssFontName]）。
 ///
-/// BUG-6231 把导入字体的引擎家族名改成「显示名 #文件身份」之后，ASS 按字体内部家族名
+/// BUG-6285 把导入字体的引擎家族名改成「显示名 #文件身份」之后，ASS 按字体内部家族名
 /// 或显示名点名导入字体时按字面再也对不上——映射把这两种名字接回派生家族名。
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

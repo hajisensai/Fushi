@@ -59,7 +59,7 @@ void main() {
     expect(result?.path, p.canonicalize(raw.path));
   });
 
-  test('BUG-6230: skips a file that fails the font health check', () {
+  test('BUG-6284: skips a file that fails the font health check', () {
     final File broken = File(p.join(root.path, 'broken.ttf'))
       ..writeAsBytesSync(corruptTestFontBytes());
     final File good = File(p.join(root.path, 'good.otf'))

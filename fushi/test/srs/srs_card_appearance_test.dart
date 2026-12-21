@@ -170,7 +170,7 @@ void main() {
       // 导入文件要真实存在且结构合法（FontFileHealth），否则不出 @font-face。
       final String klee = p.join(root, 'klee.ttf');
       File(klee).writeAsBytesSync(buildTestSfnt());
-      // 卡面 CSS 里的家族名 = 显示名 + 文件身份（BUG-6231）。
+      // 卡面 CSS 里的家族名 = 显示名 + 文件身份（BUG-6285）。
       final String kleeFamily = FontFileHealth.of(
         klee,
       ).familyNameFor('Klee One');

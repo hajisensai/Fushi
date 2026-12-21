@@ -3,7 +3,7 @@ import 'dart:ui' show FontWeight;
 import 'package:flutter/foundation.dart';
 
 /// 字幕样式里的字体名（ASS `Fontname` / 行内 `\fn`）→ Flutter 引擎里真正注册的家族名：
-/// **唯一**的映射（BUG-6231 的字幕侧）。
+/// **唯一**的映射（BUG-6285 的字幕侧）。
 ///
 /// 引擎里能被字幕命中的字体有三类，注册名各不相同：
 /// - **MKV 内嵌字体**（`SubtitleEmbeddedFontLoader`）：按字体 `name` 表的家族名注册，

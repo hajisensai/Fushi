@@ -19,7 +19,7 @@ Map<String, dynamic> _e(String name, {String? path, bool enabled = true}) =>
 final List<int> _fontA = buildTestSfnt();
 final List<int> _fontB = buildTestSfnt(weight: 700);
 
-/// 导入文件在 CSS 里的家族名：显示名 + 文件身份（BUG-6231，`fontEntryFamilyName`）。
+/// 导入文件在 CSS 里的家族名：显示名 + 文件身份（BUG-6285，`fontEntryFamilyName`）。
 String _fam(String name, String path) =>
     FontFileHealth.of(path).familyNameFor(name);
 

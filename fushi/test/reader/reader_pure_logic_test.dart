@@ -102,7 +102,7 @@ void main() {
     });
   });
 
-  // TODO-575 批1 的 4 字节魔数判据已并进 FontFileHealth（BUG-6230）：魔数只决定容器格式，
+  // TODO-575 批1 的 4 字节魔数判据已并进 FontFileHealth（BUG-6284）：魔数只决定容器格式，
   // 「能不能用」由结构检查决定（font_file_health_test.dart）。
   group('fontContainerOfSignature', () {
     test('五种字体容器魔数各归其类', () {

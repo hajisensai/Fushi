@@ -46,10 +46,14 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5523 条。点号进各自文件。
+> 共 5532 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6285](bugs/BUG-6285-font-family-name-as-identity.md) | ✅ | ✅ | 字体显示名被当成身份：同名的另一个文件注册被跳过 / CSS 里两个不相干文件被合成一个家族 |
+| [BUG-6284](bugs/BUG-6284-font-file-health-split-judgement.md) | ✅ | ✅ | 「字体文件能不能用」四处各判各的：字体库说无法加载，阅读器照样给它写 @font-face |
+| [BUG-6283](bugs/BUG-6283-font-file-delete-cross-profile.md) | ✅ | ✅ | 删字体文件只看当前这份目录，别的配置还引用的文件被删 |
+| [BUG-6282](bugs/BUG-6282-font-catalog-raw-stored-paths.md) | ✅ | ✅ | 字体库按库内形态直读字体目录，保存过的字体全部「无法加载此字体」 |
 | [BUG-6281](bugs/BUG-6281-irodori-quote.md) | ✅ | ✅ | Irodori 日语对白拆句后声音包合成续说 |
 | [BUG-6280](bugs/BUG-6280-server-layout-dangling-lease-false-qbittorrent.md) | ✅ | ✅ | server-layout-dangling-lease-false-qbittorrent |
 | [BUG-6279](bugs/BUG-6279-download-delete-retained-backend-torrent.md) | ✅ | ✅ | download-delete-retained-backend-torrent |
@@ -58,7 +62,12 @@
 | [BUG-6276](bugs/BUG-6276-disc-box-set-bare-ordinal.md) | ✅ | ✅ | disc-box-set-bare-ordinal |
 | [BUG-6275](bugs/BUG-6275-anki-auto-reposition-overwrites-synced-progress.md) | ✅ | ✅ | anki-auto-reposition-overwrites-synced-progress |
 | [BUG-6274](bugs/BUG-6274-dist-mac-orphan-tester-holds-swept-tmp.md) | ✅ | ✅ | dist-mac-orphan-tester-holds-swept-tmp |
+| [BUG-6273](bugs/BUG-6273-mining-button-card-type-builtin.md) | ✅ | ✅ | 制卡按钮的卡型下拉在内置笔记类型上只有「单词卡 / 单词 + 例句」 |
+| [BUG-6252](bugs/BUG-6252-audio-profile-copy-ownership.md) | ✅ | ✅ | 非活动配置引用的音频库副本被当作孤儿回收 |
 | [BUG-6251](bugs/BUG-6251-feedback-decision-read-amplification.md) | ✅ | ✅ | 反馈巡检逐条扫描拍板表，放大 D1 读取量 |
+| [BUG-6250](bugs/BUG-6250-lyrics-illustration-state.md) | ✅ | ✅ | 歌词插图已看状态未分享给图集，跳读也解锁插图 |
+| [BUG-6249](bugs/BUG-6249-lyrics-caret-transform.md) | ✅ | ✅ | 歌词模式换句后焦点框停在原屏幕位置 |
+| [BUG-6248](bugs/BUG-6248-rank-account-profile-totals.md) | ✅ | ✅ | 同一账号多个配置上传的每日字数互相覆盖 |
 | [BUG-6247](bugs/BUG-6247-silent-playback-fixtures.md) | ✅ | ✅ | 自动播放测试把验证时序用的提示音送到真实输出设备 |
 | [BUG-6246](bugs/BUG-6246-video-resume-progress-lost.md) | ✅ | ✅ | 视频播放经常回不到上次进度：慢流起播提前清 `start` 并丢守护、未就绪上报 0 抹进度、媒体服务器 0 断点覆盖本机进度 |
 | [BUG-6245](bugs/BUG-6245-media-server-reconcile-covers.md) | ✅ | ✅ | 媒体服务器（Emby/Jellyfin/Plex）剧集重索引后重复入库、分集资料与剧照错绑、已同步/改名合集封面缺失 |
@@ -239,7 +248,7 @@
 | [BUG-6063](bugs/BUG-6063-interconnect-delete-replay.md) | ✅ | ✅ | 互联删除部分失败后重放会误删重新导入的同键资产 |
 | [BUG-6062](bugs/BUG-6062-srs-reset-undo-receipt.md) | ✅ | ✅ | 复习页重置后撤销可能撤掉另一设备的评分 |
 | [BUG-6061](bugs/BUG-6061-anki-sync-media-after-logout.md) | ✅ | ✅ | Anki 媒体未传完仍显示同步成功，退出可能丢掉待传附件 |
-| [BUG-6060](bugs/BUG-6060-db-swap-handover-recover-pending-restore-unlocked.md) | 🚧 | 🚧 | 换库交接遗留：recoverPendingRestore 在启动期不在换库锁内，崩溃窗口只被回滚日志挡住 |
+| [BUG-6060](bugs/BUG-6060-db-swap-handover-recover-pending-restore-unlocked.md) | ✅ | ✅ | 换库交接遗留：recoverPendingRestore 在启动期不在换库锁内，崩溃窗口只被回滚日志挡住 |
 | [BUG-6059](bugs/BUG-6059-file-db-fixtures-default-fsync.md) | 🚧 | 🚧 | 仍有大批测试用默认 fsync 的文件库夹具，慢节点上超时 |
 | [BUG-6058](bugs/BUG-6058-agent-compact-history-drops-last-turn-thinking.md) | 🚧 | 🚧 | 疑似：compactAgentHistory 剥掉工具循环最后一条 assistant 消息的思考块 |
 | [BUG-6057](bugs/BUG-6057-git-registration-scan-test-timeout-not-root-fix.md) | 🚧 | 🚧 | git 登记面扫描测试靠把超时提到 3 分钟，没有把扫描做便宜 |
@@ -504,7 +513,7 @@
 | [BUG-5795](bugs/BUG-5795-migration-v182-counts-test-premigrates.md) | 🚧 | 🚧 | v182 计数校验用例预迁包内库，onSourceMigrated 的真实 v182→v183 路径未端到端验 |
 | [BUG-5794](bugs/BUG-5794-seek-lint-const-duration-reading.md) | ✅ | ✅ | fushi_seek_landing_guess 不把常量 Duration 的读数认作常量 |
 | [BUG-5793](bugs/BUG-5793-v183-s01-ddl-breaks-minimal-ladder-fixtures.md) | ✅ | ✅ | v183-s01-ddl-breaks-minimal-ladder-fixtures |
-| [BUG-5792](bugs/BUG-5792-unbounded-sql-in-lists.md) | 🚧 | 🚧 | unbounded-sql-in-lists |
+| [BUG-5792](bugs/BUG-5792-unbounded-sql-in-lists.md) | ✅ | ✅ | unbounded-sql-in-lists |
 | [BUG-5791](bugs/BUG-5791-remote-analyze-red-verdict-lost.md) | ✅ | ✅ | 远端跑的 analyze 有 issue 时，结论行「N issues found.」传不回来 |
 | [BUG-5790](bugs/BUG-5790-old-ladder-migration-tests-cannot-cross-v183.md) | ✅ | ✅ | old-ladder-migration-tests-cannot-cross-v183 |
 | [BUG-5789](bugs/BUG-5789-hook-block-downgraded-by-old-ref-setup.md) | ✅ | ✅ | 停在 BUG-5749 修复前提交上的 worktree 跑 setup，会把全机共用的 git 钩子块降级回不清 GIT_DIR 的旧版 |
@@ -583,7 +592,7 @@
 | [BUG-5716](bugs/BUG-5716-audiobook-delay-poison-stamp.md) | ✅ | 🚧 | 有声书调轴延迟在线同步的推/拉判定裸比较时间戳，毒戳会每轮推送 |
 | [BUG-5715](bugs/BUG-5715-sync-empty-collection-pruned.md) | ✅ | ✅ | 合集同步内核表达不了空合集：新建未放内容的合集不会同步到对端 |
 | [BUG-5714](bugs/BUG-5714-cross-host-download-job-ops-triplicated.md) | ✅ | ✅ | 下载任务 / 宿主任务能力在 app ctl、服务端 admin、互联 host 各写一份 |
-| [BUG-5713](bugs/BUG-5713-mihon-uninstall-clear-data-host-store.md) | 🚧 | 🚧 | mihon-uninstall-clear-data-host-store |
+| [BUG-5713](bugs/BUG-5713-mihon-uninstall-clear-data-host-store.md) | ✅ | ✅ | mihon-uninstall-clear-data-host-store |
 | [BUG-5712](bugs/BUG-5712-rust-fullwidth-ascii-shift-cross-crate-copies.md) | 🚧 | ✅ | rust-fullwidth-ascii-shift-cross-crate-copies |
 | [BUG-5711](bugs/BUG-5711-boundary-runtime-error-stock.md) | ✅ | ✅ | fushi_boundary_failures_are_exceptions 账本存量逐批清零（457 → 0，已全量重盘确认） |
 | [BUG-5710](bugs/BUG-5710-implicit-downcast-invisible-to-boundary-guard.md) | 🚧 | 🚧 | 收窄边界守卫看不见没写 as 的隐式下转型（需 strict-casts） |
@@ -654,7 +663,7 @@
 | [BUG-5645](bugs/BUG-5645-source-menu-global-busy.md) | ✅ | ✅ | 来源页任一来源扫描时所有来源的移除 / 重命名 / 隐私全部置灰 |
 | [BUG-5644](bugs/BUG-5644-shortcut-scope-absent-falls-back-to-defaults.md) | ✅ | ✅ | 快捷键注册表宿主（ShortcutBindingScope）缺席时回落平台默认 / 硬绑键：宿主缺席的问法兼作测试 seam |
 | [BUG-5643](bugs/BUG-5643-isolate-envelopes-torrent-aacs.md) | ✅ | ✅ | 内嵌 torrent worker 仍手写错误信封（失败只剩文本），没走 fushi_isolate_reply |
-| [BUG-5642](bugs/BUG-5642-web-video-poll-deadline-loops.md) | 🚧 | 🚧 | 网页播放页等站点状态用「截止时刻 + 定时轮询」：切音轨等 3 秒、制卡导航等 30 秒 |
+| [BUG-5642](bugs/BUG-5642-web-video-poll-deadline-loops.md) | ✅ | ✅ | 网页播放页等站点状态用「截止时刻 + 定时轮询」：切音轨等 3 秒、制卡导航等 30 秒 |
 | [BUG-5641](bugs/BUG-5641-audiobook-two-hold-sets-one-player.md) | 🚧 | 🚧 | 有声书主播放器被两套 PlaybackHoldSet 各自按住：插图停留到点续播会顶掉查词弹窗的暂停 |
 | [BUG-5640](bugs/BUG-5640-isolate-error-envelopes-hand-rolled.md) | ✅ | ✅ | 其余 worker isolate 各自手写错误信封（丢类型 / 按标签重建 / 重复实现），没走共享的 fushi_isolate_reply |
 | [BUG-5639](bugs/BUG-5639-dist-plan-platform-text-pin.md) | 🚧 | 🚧 | dist 排布器按源码文本判平台：用例文件里出现一次 `Platform.isWindows` 就整个钉到 Windows，逐用例的 `testOn:` 不看 |
@@ -662,7 +671,7 @@
 | [BUG-5637](bugs/BUG-5637-dictrepo-ready-load-state.md) | ✅ | ✅ | 词典仓库「就绪了没有」是没标记的第二个装载状态来源，读成值给默认值 |
 | [BUG-5636](bugs/BUG-5636-lookup-hide-capture-hang.md) | 🚧 | ✅ | 游戏制卡抓帧无上限且查词卡隐藏阻塞平台线程 |
 | [BUG-5635](bugs/BUG-5635-mobile-native-prebuilt-staleness.md) | 🚧 | 🚧 | mobile-native-prebuilt-staleness |
-| [BUG-5634](bugs/BUG-5634-server-data-lock-file-unlink.md) | 🚧 | 🚧 | fushi_server 数据目录锁绑在锁文件上：POSIX 下锁文件被删后第二个进程能同时打开同一个数据库 |
+| [BUG-5634](bugs/BUG-5634-server-data-lock-file-unlink.md) | ✅ | ✅ | fushi_server 数据目录锁绑在锁文件上：POSIX 下锁文件被删后第二个进程能同时打开同一个数据库 |
 | [BUG-5633](bugs/BUG-5633-native-load-failure-swallowed-via-local-future-helper.md) | ✅ | ✅ | 原生库加载失败经本文件 Future 转手函数（AppModel.lookup 等）流进兜底 catch 被吞 |
 | [BUG-5632](bugs/BUG-5632-galhook-prefs-before-start.md) | 🚧 | 🚧 | galgame 台词浮窗控制器未启动时偏好读写退回默认值 / 静默丢弃 |
 | [BUG-5631](bugs/BUG-5631-wavy-seekbar-landing-guess.md) | 🚧 | 🚧 | 共用进度条 FushiWavySeekBar 松手后按位置差 / 时间寿命猜 seek 落地 |
@@ -853,7 +862,7 @@
 | [BUG-5423](bugs/BUG-5423-combo-srs-library-import-cycle.md) | ✅ | ✅ | combo-srs-library-import-cycle |
 | [BUG-5422](bugs/BUG-5422-video-cover-backfill-watch-in-initstate.md) | ✅ | ✅ | video-cover-backfill-watch-in-initstate |
 | [BUG-5421](bugs/BUG-5421-web-video-page-screenshot-noop.md) | 🚧 | 🚧 | 内置网页播放器页（WebVideoFushiPage）按 S / Shift+S 截图、识别画面文字静默无反应 |
-| [BUG-5420](bugs/BUG-5420-web-video-page-arrow-seek-noop.md) | 🚧 | 🚧 | 内置网页播放器页（WebVideoFushiPage）放 YouTube 时 ←/→ 快退快进没反应 |
+| [BUG-5420](bugs/BUG-5420-web-video-page-arrow-seek-noop.md) | ✅ | ✅ | 网页视频露出站点控件后 Flutter 持焦时左右键快退快进没反应 |
 | [BUG-5419](bugs/BUG-5419-web-video-builtin-no-subtitle-generate.md) | ✅ | ✅ | Windows 上 YouTube 默认的内置网页播放器页没有「生成字幕」入口，在线视频转录不了 |
 | [BUG-5418](bugs/BUG-5418-video-one-shot-import-extras-unbound.md) | ✅ | ✅ | 「导入文件夹（仅此一次）」导入的发布组目录，SPs / Menus 特典在系列墙上各自成卡 |
 | [BUG-5417](bugs/BUG-5417-web-video-screenshot-shortcut-noop.md) | ✅ | ✅ | 网页档（YouTube 等站点视频）按 S 截图 / PageUp·PageDown 换章没反应 |
@@ -1103,7 +1112,7 @@
 | [BUG-5145](bugs/BUG-5145-manga-review-stale-session-overwrite.md) | ✅ | ✅ | manga-review-stale-session-overwrite |
 | [BUG-5144](bugs/BUG-5144-music-plugin-empty-page-stops-paging.md) | ✅ | ✅ | music-plugin-empty-page-stops-paging |
 | [BUG-5143](bugs/BUG-5143-video-section-undo-overwrites-concurrent-edit.md) | ✅ | ✅ | video-section-undo-overwrites-concurrent-edit |
-| [BUG-5142](bugs/BUG-5142-favorite-sentence-refavorite-lost-under-tombstone.md) | 🚧 | 🚧 | 同键收藏句合并只留最早 createdAt：删了重收藏后遇到墓碑会被整条压掉 |
+| [BUG-5142](bugs/BUG-5142-favorite-sentence-refavorite-lost-under-tombstone.md) | ✅ | ✅ | 同键收藏句合并只留最早 createdAt：删了重收藏后遇到墓碑会被整条压掉 |
 | [BUG-5141](bugs/BUG-5141-game-ocr-mode-phase2.md) | ✅ | ✅ | OCR 游戏模式第二期：等待动画卡死稳定判据、按游戏记区域、小字预处理、AI 操作路由 |
 | [BUG-5140](bugs/BUG-5140-favorite-sentence-recolor.md) | ✅ | ✅ | 收藏句改色：已收藏的书摘不能改颜色（同步缺颜色更新时间） |
 | [BUG-5139](bugs/BUG-5139-cross-app-audio-preview-trim.md) | ✅ | ✅ | 跨应用语音缓存：制卡前试听 + 调起止（波形选区）两端都还没有 |
@@ -1439,7 +1448,7 @@
 | [BUG-4781](bugs/BUG-4781-subtitle-panel-effects-toggle-clipped.md) | ✅ | ✅ | 经典版式字幕列表收藏档里「显示特效字幕」开关被挤出可视区，窄面板要横向拖才看得到 |
 | [BUG-4780](bugs/BUG-4780-srs-text-import-progress-stop-empty-decks.md) | ✅ | ✅ | 文本导入纯更新时进度一直是 0、点不了停止；叫停后牌组列新建的牌组留成空牌组 |
 | [BUG-4779](bugs/BUG-4779-srs-browse-source-sort-episode-split.md) | ✅ | ✅ | 复习卡浏览按出处列排序时同一部番的笔记被别作同名集拆散，与出处视图的集顺序不一致 |
-| [BUG-4778](bugs/BUG-4778-srs-text-import-batch-failure-leaves-new-decks.md) | 🚧 | 🚧 | 文本导入某一批落库抛异常时这一批刚建的牌组留成空牌组 |
+| [BUG-4778](bugs/BUG-4778-srs-text-import-batch-failure-leaves-new-decks.md) | ✅ | ✅ | 文本导入某一批落库抛异常时这一批刚建的牌组留成空牌组 |
 | [BUG-4777](bugs/BUG-4777-overwrite-snapshot-retention-stamp-failure.md) | ✅ | ✅ | 覆盖前快照钉修改时间失败会按旧库时间提前删快照 |
 | [BUG-4776](bugs/BUG-4776-overwrite-snapshot-preview-sync-probe-ui.md) | ✅ | ✅ | 覆盖前快照预览在 UI isolate 上同步检查书和视频文件 |
 | [BUG-4775](bugs/BUG-4775-merge-audiobook-pos-ignores-tombstone.md) | ✅ | ✅ | 合并与快照恢复的有声书进度不受墓碑与排除过滤 |

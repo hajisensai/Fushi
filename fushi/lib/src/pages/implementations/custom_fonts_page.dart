@@ -828,7 +828,7 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
       debugPrint('[fushi-fonts] import failed: $e');
       if (!quiet) {
         FushiToast.show(
-          // 坏字体在落地时就被拒（BUG-6230）：说清是哪个文件、为什么不能用。
+          // 坏字体在落地时就被拒（BUG-6284）：说清是哪个文件、为什么不能用。
           msg: e is FontFileRejectedException
               ? '${e.fileName}: ${fontFileProblemLabel(e.problem)}'
               : t.custom_fonts_archive_error,

@@ -1612,9 +1612,9 @@ class ReaderCustomFontCss {
   ///
   /// - 停用 / 无名条目跳过；
   /// - 导入文件必须在 [allowedDirectories] 内（给了的话）且 [FontFileHealth] 判定能用
-  ///   （BUG-6230：坏文件不进 `@font-face`，链才保持正确——否则 Chromium 拒掉它后
+  ///   （BUG-6284：坏文件不进 `@font-face`，链才保持正确——否则 Chromium 拒掉它后
   ///   静默掉到下一位）；[acceptFile] 是调用方的额外门槛（词典内联模式的大小上限等）；
-  /// - 家族名由 [fontEntryFamilyName] 按文件身份派生（BUG-6231），同名但不相干的两个
+  /// - 家族名由 [fontEntryFamilyName] 按文件身份派生（BUG-6285），同名但不相干的两个
   ///   文件不会被合成一个家族；
   /// - 只有「显示名相同 + 字体 `name` 表家族相同 + 字重不重叠」的文件才并进同一个家族
   ///   （Klee One Regular + SemiBold 导入后同名），每个文件各一条声明真实字重的
