@@ -37,6 +37,41 @@ IrodoriVoicePack _pack({
 );
 
 void main() {
+  test('日语对白只补齐推理输入，音拍估时保留长音、促音，合并拗音与连续标点', () {
+    expect(irodoriSynthesisText('「いいね。'), '「いいね。」');
+    expect(irodoriSynthesisText('どうする？」'), '「どうする？」');
+    expect(irodoriSynthesisText('『「うん」と言った'), '『「うん」と言った』');
+    for (final text in ['「はい」', '彼が「はい」と', '「你好', '普通の文。', '']) {
+      expect(irodoriSynthesisText(text), text);
+    }
+    expect(irodoriManualSeconds('「きゃっー！？', lora: true), 1.288);
+    expect(irodoriManualSeconds('「え」', lora: true), .84);
+    for (final text in ['「大学生？', '「ABC', '「……」', '「${'あ' * 21}']) {
+      expect(irodoriManualSeconds(text, lora: true), isNull);
+    }
+    final pack = _pack();
+    final item = irodoriBatchItemFromPreset(
+      irodoriVoicePackPreset(pack, pack.groups.first),
+      id: 'test',
+      text: '「いいね。',
+      outputPath: 'line.wav',
+    )!;
+    expect(item.text, '「いいね。');
+    expect(item.toJson()['text'], '「いいね。」');
+    expect(item.seconds, 1.288);
+    expect(
+      irodoriDirectedItem(item, const TtsDirection(rateOffset: .5)).seconds,
+      closeTo(1.288 / 1.5, 1e-9),
+    );
+    expect(
+      irodoriDirectedItem(
+        item,
+        const TtsDirection(durationSeconds: 2, rateOffset: .5),
+      ).seconds,
+      2,
+    );
+  });
+
   group('声音 id', () {
     test('pack:<id>/<group> 与 pack:<id> 都能解析，组名可含中文与 /', () {
       expect(

@@ -71,7 +71,7 @@ class IrodoriBatchItem {
   });
 
   /// 用声音包 [pack] 的 [group] 组合成 [text]。[seed] 为 null 用包的默认种子；
-  /// [seconds] 为 null 时按短句规则（不挂 LoRA、20 字以内）给定时长，否则交给时长预测。
+  /// [seconds] 为 null 时按短句规则（见 [irodoriManualSeconds]）给定时长，否则交给时长预测。
   factory IrodoriBatchItem.forPack({
     required String id,
     required String text,
@@ -123,7 +123,7 @@ class IrodoriBatchItem {
 
   Map<String, Object?> toJson() => <String, Object?>{
     'id': id,
-    'text': text,
+    'text': irodoriSynthesisText(text),
     'refs': refs,
     'adapter': adapterDir,
     'seconds': seconds,

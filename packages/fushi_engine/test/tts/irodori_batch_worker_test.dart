@@ -145,6 +145,31 @@ IrodoriBatchItem _item(
 );
 
 void main() {
+  test('真实 worker 在落盘前拒绝空白、非有限值和孤立断尾，保留正常停顿', () async {
+    final python = await _findPython();
+    if (python == null) {
+      markTestSkipped('本机没有可用的 python');
+      return;
+    }
+    final tmp = await Directory.systemTemp.createTemp('irodori_peaks_');
+    addTearDown(() => tmp.delete(recursive: true));
+    final script = File(p.join(tmp.path, 'check.py'));
+    await script.writeAsString(
+      kIrodoriBatchWorkerScript.replaceFirst('if __name__ == "__main__":', '''
+validate_peaks([0.3]*30 + [0]*20 + [0.4]*30)
+validate_peaks([0.3]*30 + [0]*30)
+for bad in ([], [0]*40, [0.5,float("nan")], [0.3]*30 + [0]*25 + [0.5]*8):
+    try:
+        validate_peaks(bad)
+    except ValueError:
+        continue
+    raise AssertionError(bad)
+if False:'''),
+    );
+    final result = await Process.run(python, ['-I', script.path]);
+    expect(result.exitCode, 0, reason: result.stderr.toString());
+  });
+
   late Directory dir;
   late File python;
   setUp(() {
