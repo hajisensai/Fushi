@@ -172,7 +172,7 @@ Future<Map<String, Object?>?> popupKanjiStrokes(
     return null;
   }
   final String char = request['character'] as String;
-  if (char.runes.length != 1 || kanjiStrokeChars(char).isEmpty) return null;
+  if (kanjiStrokeChars(char).singleOrNull != char) return null;
   final KanjiStrokes? data = await (library ?? kanjiStrokeLibrary).strokesFor(
     char,
   );

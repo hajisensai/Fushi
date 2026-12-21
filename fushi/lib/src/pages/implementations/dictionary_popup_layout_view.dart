@@ -19,7 +19,12 @@ import 'package:fushi/src/reader/font_language_scope.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/reader/fushi_layout_runtime.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
-import 'package:fushi/utils.dart';
+import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/components/fushi_icon_button.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
+    show adaptiveIndicator;
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 基于 `fushi-layout` 交互引擎的查词弹窗内容宿主视图（纯词典光栅内容层，
@@ -468,7 +473,7 @@ class DictionaryPopupLayoutViewState
               ),
             ),
             FushiIconButton(
-              icon: Icons.add_circle_outline,
+              icon: FushiIcons.addCircle,
               tooltip: t.creator_export_card,
               size: 18,
               padding: EdgeInsets.zero,
