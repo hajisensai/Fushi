@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-21T08:58:43Z",
+ "generatedAt": "2026-12-21T09:03:09Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "f26c0d0d9d661dc3d6c31cabe42bb0f9787fd8a2",
-  "seq": 38400
+  "sha": "f3144af0656701a85d19adb8b6fb4f10f6ac2750",
+  "seq": 38405
  },
  "builds": [
   {
@@ -190,9 +190,11 @@
   }
  ],
  "pending": {
-  "headSha": "f26c0d0d9d661dc3d6c31cabe42bb0f9787fd8a2",
-  "headSeq": 38400,
-  "prs": [],
+  "headSha": "f3144af0656701a85d19adb8b6fb4f10f6ac2750",
+  "headSeq": 38405,
+  "prs": [
+   5464
+  ],
   "direct": [
    {
     "sha": "f26c0d0d9d661dc3d6c31cabe42bb0f9787fd8a2",
@@ -202,16 +204,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50765527678"
    },
    "windows": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50765527793"
    },
    "macos": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50765527793"
    },
    "ios": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50765527793"
    }
   }
  },
@@ -277,6 +283,15 @@
    "mergedAt": "2026-12-21T07:43:13Z",
    "additions": 7841,
    "deletions": 957,
+   "labels": []
+  },
+  "5464": {
+   "number": 5464,
+   "title": "集成 #5462 特殊书名上传修复并验证跨平台恢复目录身份",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-21T09:01:18Z",
+   "additions": 803,
+   "deletions": 73,
    "labels": []
   }
  }
