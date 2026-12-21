@@ -340,8 +340,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
           await _clearReaderAppSelection();
           return;
         case 'annotate':
-          if (favoriteSelection != null)
+          if (favoriteSelection != null) {
             await _annotateSelection(favoriteSelection, favoriteSection);
+          }
           return;
         case 'favorite':
           if (favoriteSelection == null) {

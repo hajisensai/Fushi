@@ -3,7 +3,6 @@ import 'dart:io';
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi/src/reader/reader_settings.dart';
-import '../helpers/app_prefs_host_context.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -13,6 +12,8 @@ import 'package:fushi_layout/session.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_html_builder.dart';
 import 'package:fushi/src/reader/fushi_layout_runtime.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../helpers/app_prefs_host_context.dart';
 
 void main() {
   test(

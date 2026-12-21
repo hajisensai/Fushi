@@ -16,6 +16,7 @@
 /// 数组，空范围不写这个键（与加字段前逐字节相同），旧版本按未知键忽略。
 library;
 
+import 'package:fushi_engine/sync/remote_json.dart' show remoteJsonParser;
 import 'package:flutter/foundation.dart' show immutable, setEquals;
 import 'package:fushi/src/models/cjk_font_families.dart';
 import 'package:fushi_engine/models/content_language.dart'
@@ -51,6 +52,7 @@ final class FontLanguageScope {
 
   /// 从持久化值（目录行 / 用途列表行的 [kFontLanguagesKey]）读范围；缺键、形状不对一律
   /// 视为 [all]——宁可退回旧行为，也不让一个坏值把字体从所有链里拿掉。
+  @remoteJsonParser
   static FontLanguageScope parse(Object? raw) {
     if (raw is! List) return all;
     return FontLanguageScope.of(<String>[
@@ -90,8 +92,9 @@ final class FontLanguageScope {
     if (!normalizedTag.contains('-')) return true;
     // 中日韩带文字 / 地区子标签：按书写系统比（`zh-Hant` 命中 `zh-TW`）。
     final CjkScript? script = cjkScriptForLanguageTag(tag);
-    if (script != null)
+    if (script != null) {
       return cjkScriptForLanguageTag(contentLanguage) == script;
+    }
     // 其它语言带子标签（`pt-BR`）：RFC 4647 basic filtering 前缀匹配。
     final String normalizedContent = _normalize(contentLanguage);
     return normalizedContent == normalizedTag ||

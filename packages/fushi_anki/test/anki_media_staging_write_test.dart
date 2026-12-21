@@ -117,11 +117,11 @@ void main() {
     expect(entries(), isEmpty);
   });
 
-  test('名字只能是单个文件名', () {
+  test('名字只能是单个文件名', () async {
     for (final String bad in <String>['', '.', '..', 'a/b.mp3', r'a\b.mp3']) {
-      expect(
-        () => writeAnkiMediaStagingFile(bad, bytes: <int>[1], dir: dir),
-        throwsArgumentError,
+      await expectLater(
+        writeAnkiMediaStagingFile(bad, bytes: <int>[1], dir: dir),
+        throwsFormatException,
         reason: bad,
       );
     }

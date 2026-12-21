@@ -1264,7 +1264,7 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
           rows: _fonts,
           filePath: filePath,
         );
-      } catch (e, stack) {
+      } on FileSystemException catch (e, stack) {
         ErrorLogService.instance.log('CustomFontsPage.deleteFont', e, stack);
         debugPrint('[Fushi] failed to delete font file $filePath: $e');
       }
