@@ -8,8 +8,6 @@
 import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
-import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/services.dart';
@@ -34,6 +32,7 @@ import 'package:path/path.dart' as p;
 
 import 'helpers/library_fixture.dart';
 import 'helpers/observe_capture.dart';
+import 'support/silent_playback_wav.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
 
@@ -168,37 +167,6 @@ void _log(String line) {
   ).writeAsStringSync('$line\n', mode: FileMode.append, flush: true);
 }
 
-/// 0.6 s、440 Hz 的 16-bit 单声道 WAV（卡面自动播放用的真实音频）。
-Uint8List _toneWav() {
-  const int rate = 8000;
-  const int n = 4800;
-  final ByteData bd = ByteData(44 + n * 2);
-  void ascii(int o, String s) {
-    for (int i = 0; i < s.length; i++) {
-      bd.setUint8(o + i, s.codeUnitAt(i));
-    }
-  }
-
-  ascii(0, 'RIFF');
-  bd.setUint32(4, 36 + n * 2, Endian.little);
-  ascii(8, 'WAVE');
-  ascii(12, 'fmt ');
-  bd.setUint32(16, 16, Endian.little);
-  bd.setUint16(20, 1, Endian.little);
-  bd.setUint16(22, 1, Endian.little);
-  bd.setUint32(24, rate, Endian.little);
-  bd.setUint32(28, rate * 2, Endian.little);
-  bd.setUint16(32, 2, Endian.little);
-  bd.setUint16(34, 16, Endian.little);
-  ascii(36, 'data');
-  bd.setUint32(40, n * 2, Endian.little);
-  for (int i = 0; i < n; i++) {
-    final double v = math.sin(2 * math.pi * 440 * i / rate) * 0.05;
-    bd.setInt16(44 + i * 2, (v * 32767).round(), Endian.little);
-  }
-  return bd.buffer.asUint8List();
-}
-
 Future<void> _pumpFor(WidgetTester tester, Duration d) async {
   final Stopwatch sw = Stopwatch()..start();
   while (sw.elapsed < d) {
@@ -225,7 +193,10 @@ void main() {
     final SrsMediaStore media = (await container.read(
       srsMediaStoreProvider.future,
     ))!;
-    final String audio = await media.store('reveal.wav', _toneWav());
+    final String audio = await media.store(
+      'reveal.wav',
+      silentPlaybackWav(rate: 8000, milliseconds: 600),
+    );
     _log('[srs-reveal] audio=$audio');
     final String fushiDeck = await store.createDeck('reveal-fushi');
     final String webDeck = await store.createDeck('reveal-web');
