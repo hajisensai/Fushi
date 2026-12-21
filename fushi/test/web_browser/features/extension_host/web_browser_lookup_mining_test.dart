@@ -41,6 +41,7 @@ void main() {
         body: <String, Object?>{
           'screenshotBase64': 'SU1H',
           'primarySubtitle': '正道ではなく邪道',
+          'secondarySubtitle': '并非正道，而是邪道',
           'cueStartMs': 61000,
           'clipStartMs': 60800,
           'clipEndMs': 64700,
@@ -61,6 +62,7 @@ void main() {
     expect(p.screenshotBytes, <int>[0x49, 0x4D, 0x47]);
     expect(p.sentence, '正道ではなく邪道', reason: '弹窗字段没有例句时用页面算的那句');
     expect(p.subtitleTracks?.primary, '正道ではなく邪道');
+    expect(p.subtitleTracks?.secondary, '并非正道，而是邪道');
     expect(p.cueStartMs, 61000);
     expect(p.clipStartMs, 60800);
     expect(p.clipEndMs, 64700);
