@@ -74,6 +74,21 @@ void main() {
     );
   }
 
+  test('章节编码跨重启保留，旧任务默认 AAC', () async {
+    final TtsRenderQueue queue = build(_FakeRunner(workRoot));
+    final TtsRenderJob job = await queue.enqueue(
+      bookKey: 'book-a',
+      title: 'A',
+      presetId: 'v',
+      opus: true,
+    );
+    final Map<String, Object?> json = job.toJson();
+    expect(TtsRenderJob.fromJson(json).opus, isTrue);
+    expect(TtsRenderJob.fromJson(json..remove('opus')).opus, isFalse);
+    await _untilTerminal(queue, job.id);
+    await queue.close();
+  });
+
   test('准入判据拒收：enqueue 抛 TtsRenderRejected、不落清单；放行后照常排上', () async {
     final _FakeRunner runner = _FakeRunner(workRoot);
     final Set<String> blocked = <String>{'book-a'};

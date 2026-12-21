@@ -78,6 +78,7 @@ class TtsSeriesRun extends ChangeNotifier {
     required this.books,
     required this.mode,
     required this.render,
+    required this.opus,
     required this.kind,
   });
 
@@ -88,6 +89,7 @@ class TtsSeriesRun extends ChangeNotifier {
     required List<String> books,
     required TtsSeriesRunMode mode,
     required TtsSeriesRenderOptions render,
+    bool opus = false,
     TtsRenderJobKind kind = TtsRenderJobKind.book,
   }) {
     final TtsSeriesRun? running = _active;
@@ -98,6 +100,7 @@ class TtsSeriesRun extends ChangeNotifier {
       books: List<String>.unmodifiable(books),
       mode: mode,
       render: render,
+      opus: opus,
       kind: kind,
     );
     _active = run;
@@ -110,6 +113,7 @@ class TtsSeriesRun extends ChangeNotifier {
   final List<String> books;
   final TtsSeriesRunMode mode;
   final TtsSeriesRenderOptions render;
+  final bool opus;
 
   /// 小说（[TtsRenderJobKind.book]）还是漫画（[TtsRenderJobKind.manga]）。
   final TtsRenderJobKind kind;
@@ -314,6 +318,7 @@ class TtsSeriesRun extends ChangeNotifier {
             presetId: render.presetId,
             verify: render.verify,
             pausePreset: render.pausePreset,
+            opus: opus,
             normalizeLoudness: render.normalizeLoudness,
           );
           queued.add(bookKey);

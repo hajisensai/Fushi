@@ -143,6 +143,8 @@ const String kAudiobookAacEncoderCapability = 'aac encoder';
 
 /// 为什么不能直接拷贝。
 enum AudiobookReencodeReason {
+  aacCompatibility,
+
   /// 有文件的编码不能放进 M4B（[AudiobookReencodeCause.values] 是这些编码名）。
   codecNotInM4b,
 
@@ -299,6 +301,7 @@ final class AudiobookExportImpossible extends AudiobookExportAudioPlan {
 AudiobookExportAudioPlan planAudiobookExportAudio({
   required List<AudiobookAudioStreamParams> sources,
   required bool canEncodeAac,
+  bool aacCompatibility = false,
 }) {
   if (sources.isEmpty) {
     throw ArgumentError.value(sources, 'sources', 'no audio files');
@@ -316,6 +319,11 @@ AudiobookExportAudioPlan planAudiobookExportAudio({
   final List<String> codecs = distinct(
     (AudiobookAudioStreamParams s) => s.codec,
   );
+  if (aacCompatibility && codecs.any((String codec) => codec != 'aac')) {
+    causes.add(
+      AudiobookReencodeCause(AudiobookReencodeReason.aacCompatibility, codecs),
+    );
+  }
   final List<String> foreign = <String>[];
   for (final AudiobookAudioStreamParams s in sources) {
     if (audiobookStreamCopyableIntoM4b(s)) continue;
