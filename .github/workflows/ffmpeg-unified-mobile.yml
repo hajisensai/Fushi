@@ -178,9 +178,11 @@ jobs:
       HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: "1"
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: checkout
 
       - name: Verify iOS toolchain
-        if: ${{ success() }}
+        id: ios_sdk
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: python3 ci/ios_sdk.py
 
       - name: Install host tools
@@ -193,11 +195,12 @@ jobs:
           echo "$(brew --prefix gnu-sed)/libexec/gnubin" >> "$GITHUB_PATH"
 
       - name: Build unified FFmpeg (FFmpegKitNext ios.sh)
-        if: ${{ success() }}
+        id: ios_build
+        if: ${{ success() && steps.ios_sdk.outcome == 'success' }}
         run: bash tool/ffmpeg-unified/mobile/build_ios.sh "$RUNNER_TEMP/work" "$RUNNER_TEMP/out"
 
       - name: Verify outputs
-        if: ${{ success() }}
+        if: ${{ !cancelled() && steps.ios_build.outcome == 'success' }}
         run: python3 tool/ffmpeg-unified/mobile/verify_mobile_outputs.py ios "$RUNNER_TEMP/out" --require-staged
 
       - name: build.log tail on failure
