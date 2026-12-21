@@ -74,7 +74,7 @@ void main() {
   /// 路径（无头服务端的形状）。
   LocalLibraryHostService buildHost(
     FushiDatabase db, {
-    Future<String?> Function(File)? importBookFromFile,
+    LibraryBookImporter? importBookFromFile,
     ReaderFushiSource? source,
   }) => partialLibraryHost(
     database: () => db,
@@ -459,7 +459,7 @@ void main() {
     final LocalLibraryHostService host = buildHost(
       db,
       source: source,
-      importBookFromFile: (File f) async {
+      importBookFromFile: (File f, {String? title}) async {
         const String bookKey = '原始書名 (2)';
         await db.insertEpubBook(book(bookKey, bookKey));
         return bookKey;
@@ -494,7 +494,7 @@ void main() {
     final ReaderFushiSource source = await bindSource(db);
     final LocalLibraryHostService host = buildHost(
       db,
-      importBookFromFile: (File f) async {
+      importBookFromFile: (File f, {String? title}) async {
         await db.insertEpubBook(book('書', '書'));
         return '書';
       },

@@ -107,7 +107,7 @@ mixin _VideoEndpoints on _InterconnectSession
       }),
     );
     final _HostReply res = await _sendUnbounded(req);
-    _checkStatus(res.statusCode, 'PUT /api/library/videos/$id');
+    _checkReply(res, 'PUT /api/library/videos/$id');
   }
 
   /// host 是否声明能收流媒体书注册（`liveLibrary.streamVideos`，拍板台 Z2OhxAjKVv）。
@@ -194,7 +194,7 @@ mixin _VideoEndpoints on _InterconnectSession
       asDefault: false,
     );
     if (res.statusCode == 404 || res.statusCode == 405) return false;
-    _checkStatus(res.statusCode, 'PUT /api/library/videos/$id/subtitle');
+    _checkReply(res, 'PUT /api/library/videos/$id/subtitle');
     return true;
   }
 
@@ -248,7 +248,7 @@ mixin _VideoEndpoints on _InterconnectSession
         res.statusCode == 409) {
       return RemoteSubtitleDefaultUpload.hostUnsupported;
     }
-    _checkStatus(res.statusCode, 'PUT /api/library/videos/$id/subtitle');
+    _checkReply(res, 'PUT /api/library/videos/$id/subtitle');
     return placed == null || placed.isEmpty
         ? RemoteSubtitleDefaultUpload.hostUnsupported
         : RemoteSubtitleDefaultUpload.applied;

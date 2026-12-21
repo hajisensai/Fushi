@@ -95,6 +95,7 @@ class _FakeLibraryService implements FushiLibraryHostService {
   @override
   Future<void> importBook(
     File epubFile, {
+    String? title,
     String? displayTitle,
     int displayTitleAt = 0,
   }) async {}

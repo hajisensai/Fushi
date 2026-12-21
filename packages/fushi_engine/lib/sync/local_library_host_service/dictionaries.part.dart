@@ -46,7 +46,10 @@ final class LocalDictionaryLibraryHost extends _LibraryHostModule
     if (!exists) throw StateError('dictionary not found: $name');
 
     final Directory tmpDir = await createScratchTemp('fushi_dict_export');
-    final File out = File(p.join(tmpDir.path, '$name$_dictionaryAssetSuffix'));
+    // 临时目录独占：固定安全文件名保留 `.fushidict` 扩展名，避免词典名含 Windows 非法字符时写盘失败。
+    final File out = File(
+      p.join(tmpDir.path, 'dictionary$_dictionaryAssetSuffix'),
+    );
     await _packages.exportDictionaryPackage(
       dictionaryName: name,
       dictionaryResourceRoot: _dictionaryResourceRoot,
