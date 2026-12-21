@@ -19,10 +19,11 @@ class _Clock implements FushiPlaybackClock {
   Duration get duration => const Duration(minutes: 4);
 }
 
-Widget _host(LyricVisualizerMode mode) => MaterialApp(
+Widget _host(LyricVisualizerMode mode, {bool mv = false}) => MaterialApp(
   home: Scaffold(
     body: MusicLyricVisualizerView(
       mode: mode,
+      mvBackdrop: mv,
       timeline: sampleWordTimeline(),
       clock: _Clock(),
       offsetMs: 0,
@@ -52,11 +53,15 @@ void main() {
     await tester.pumpWidget(_host(LyricVisualizerMode.tilt));
     await tester.pump(const Duration(milliseconds: 50));
     expect(_logged('probe stop label=music-visualizer:still'), isTrue);
-    expect(_logged('probe start label=music-visualizer:tilt'), isTrue);
+    expect(_logged('probe start label=music-visualizer:tilt:mv=off'), isTrue);
+    await tester.pumpWidget(_host(LyricVisualizerMode.tilt, mv: true));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(_logged('probe stop label=music-visualizer:tilt:mv=off'), isTrue);
+    expect(_logged('probe start label=music-visualizer:tilt:mv=on'), isTrue);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(seconds: 2));
-    expect(_logged('probe stop label=music-visualizer:tilt'), isTrue);
+    expect(_logged('probe stop label=music-visualizer:tilt:mv=on'), isTrue);
   });
 
   testWidgets('诊断关着：不起探针', (WidgetTester tester) async {
