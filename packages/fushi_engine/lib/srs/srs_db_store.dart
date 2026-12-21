@@ -4707,8 +4707,15 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     final String parentPath = parentId == null || tree[parentId] == null
         ? ''
         : '${tree.fullName(parentId)}::';
-    final String fullPath = '$parentPath$name';
-    final String trimmed = name.trim();
+    return _deckIdForPath('$parentPath$name', name.trim(), parentId);
+  }
+
+  // 批内新父牌组尚不在树里，须用规划中的完整路径派生子牌组身份。
+  Future<String> _deckIdForPath(
+    String fullPath,
+    String trimmed,
+    String? parentId,
+  ) async {
     String id = kernelIds.deck(fullPath);
     for (int n = 1; ; n++) {
       final SrsEntityEdits current = await _entityEdits(SrsEntityKind.deck, id);
@@ -4723,17 +4730,30 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
 
   /// 新建牌组，ID 见 [deckIdForNew]；名字与父牌组都一致的牌组已存在（含已删除的）时复活并沿用它。
   /// 身份记录不含本机时刻（createdAt = 0），同 ID 同内容。
-  Future<String> createDeck(
-    String name, {
+  Future<String> createDeck(String name, {String? parentId}) =>
+      runExclusive(() async {
+        final String id = await deckIdForNew(name, parentId: parentId);
+        final List<SrsEventDraft> drafts = await _newDeckDrafts(
+          id,
+          name,
+          parentId,
+        );
+        // 身份记录是第一条草稿，返回内核落下的规范 ID。
+        String landed = id;
+        await _emit(
+          drafts,
+          onEntities: (List<String?> e) => landed = _landedEntity(e, 0),
+        );
+        return landed;
+      });
+
+  Future<List<SrsEventDraft>> _newDeckDrafts(
+    String id,
+    String name,
     String? parentId,
-  }) => runExclusive(() async {
-    final String trimmed = name.trim();
-    final String id = await deckIdForNew(name, parentId: parentId);
+  ) async {
     final SrsEntityEdits current = await _entityEdits(SrsEntityKind.deck, id);
-    // 返回内核落下的规范 ID（回包 `entityWrites`；身份记录是第一条草稿）。
-    String landed = id;
-    // 身份记录与名字 / 父牌组记录同一个事务落库（以前分两次事务、两次缓存刷新）。
-    final List<SrsEventDraft> drafts = <SrsEventDraft>[
+    return <SrsEventDraft>[
       SrsReadyDraft(
         SrsEntityEvent(
           SrsEntityRecord(
@@ -4745,7 +4765,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
         ),
       ),
       ...newEditDrafts(SrsEntityKind.deck, id, <String, Object?>{
-        SrsFieldKeys.name: trimmed,
+        SrsFieldKeys.name: name.trim(),
         if (parentId != null) SrsFieldKeys.deckParent: parentId,
         if (current.deletedAt != null) SrsFieldKeys.deleted: null,
         // 新建牌组的 RWKV 排队设置初值（[SrsRwkvQueueSettings.forNewDeck]：复习上限当停止点、每天
@@ -4758,11 +4778,51 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
           SrsFieldKeys.deckLimitUnit: SrsLimitUnit.reviews.wire,
       }, current: current),
     ];
-    await _emit(
-      drafts,
-      onEntities: (List<String?> e) => landed = _landedEntity(e, 0),
-    );
-    return landed;
+  }
+
+  /// 为本批实际要新建的笔记解析牌组。沿用已有牌组；新建或恢复的身份与字段
+  /// 只攒草稿。规划、判重与提交在同一独占区，整批只发一次 import_drafts。
+  Future<SrsImportDraftsResult> importDraftsWithDeckPaths(
+    List<({String? id, String path})> targets,
+    List<SrsEventDraft> Function(List<String> deckIds) noteDrafts,
+  ) => runExclusive(() async {
+    final List<SrsEventDraft> drafts = <SrsEventDraft>[];
+    final Map<String, ({String id, String path})> known = {};
+    if (targets.any((target) => target.id == null)) {
+      final SrsDeckTree tree = await deckTree();
+      for (final SrsDeckView deck in tree.decks) {
+        final String path = tree.fullName(deck.id);
+        known[path.toLowerCase()] = (id: deck.id, path: path);
+      }
+    }
+    Future<String> resolve(String path) async {
+      String? parent;
+      String prefix = '';
+      for (final String segment in path.split('::')) {
+        final String name = segment.trim();
+        if (name.isEmpty) continue;
+        final String full = '$prefix$name';
+        final String key = full.toLowerCase();
+        final existing = known[key];
+        if (existing != null) {
+          parent = existing.id;
+          prefix = '${existing.path}::';
+          continue;
+        }
+        final String id = await _deckIdForPath(full, name, parent);
+        drafts.addAll(await _newDeckDrafts(id, name, parent));
+        known[key] = (id: id, path: full);
+        parent = id;
+        prefix = '$full::';
+      }
+      return parent ?? defaultDeckId;
+    }
+
+    final List<String> ids = <String>[
+      for (final target in targets) target.id ?? await resolve(target.path),
+    ];
+    drafts.addAll(noteDrafts(ids));
+    return importDrafts(drafts);
   });
 
   /// 按「父::子」全名找或建牌组（AnkiConnect createDeck / 导入用）。
