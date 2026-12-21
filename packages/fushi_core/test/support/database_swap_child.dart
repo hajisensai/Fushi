@@ -6,12 +6,23 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:fushi_core/fushi_core.dart' show V183UpgradeBusyException;
+import 'package:fushi_core/fushi_core.dart'
+    show V183UpgradeBusyException, databaseRestorePendingMarkerFileName;
 import 'package:fushi_core/src/database/database_swap.dart';
 
 Future<void> main(List<String> args) async {
   final String dbDirectory = args[0];
   switch (args[1]) {
+    case 'crash-restore':
+      await runDatabaseSwap<void>(dbDirectory, (_) async {
+        await File(
+          '$dbDirectory/$databaseRestorePendingMarkerFileName',
+        ).writeAsString('{}', flush: true);
+        stdout.writeln('marked');
+        await stdout.flush();
+        // 故意跳过 finally，模拟进程在换库过程中退出。
+        exit(42);
+      });
     case 'hold-open':
       final DatabaseOpenLock lock = DatabaseOpenLock.acquireShared(dbDirectory);
       stdout.writeln('held');
