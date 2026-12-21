@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-21T09:54:43Z",
+ "generatedAt": "2026-12-21T10:01:17Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "f3144af0656701a85d19adb8b6fb4f10f6ac2750",
-  "seq": 38405
+  "sha": "83bb8aa086e9efb8ece79ea6131f16fa244bf1b8",
+  "seq": 38407
  },
  "builds": [
   {
@@ -13,7 +13,7 @@
    "sha": "f3144af0656701a85d19adb8b6fb4f10f6ac2750",
    "unknown": false,
    "publishedAt": "2026-12-21T09:54:29Z",
-   "testflight": false,
+   "testflight": true,
    "baseSeq": 38399,
    "prs": [
     5464
@@ -137,7 +137,33 @@
    }
   }
  ],
- "pending": null,
+ "pending": {
+  "headSha": "83bb8aa086e9efb8ece79ea6131f16fa244bf1b8",
+  "headSeq": 38407,
+  "prs": [
+   5465
+  ],
+  "direct": [],
+  "truncated": false,
+  "platforms": {
+   "android": {
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50774984917"
+   },
+   "windows": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50774989767"
+   },
+   "macos": {
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50774989767"
+   },
+   "ios": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50774989767"
+   }
+  }
+ },
  "prs": {
   "5453": {
    "number": 5453,
@@ -191,6 +217,15 @@
    "mergedAt": "2026-12-21T09:01:18Z",
    "additions": 803,
    "deletions": 73,
+   "labels": []
+  },
+  "5465": {
+   "number": 5465,
+   "title": "fix(tts): 约束日语假名短对白时长，拦截 Irodori 异常断尾 (BUG-6281)",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-21T09:56:29Z",
+   "additions": 137,
+   "deletions": 4,
    "labels": []
   }
  }
