@@ -333,12 +333,6 @@ Future<SrsImportReport> runSrsTextImport({
       .map((String s) => s.trim())
       .where((String s) => s.isNotEmpty)
       .join('::');
-  Future<String> deckOf(_Row r) async =>
-      r.deckId ??
-      (deckByName[r.deckPath.toLowerCase()] ??= await store.ensureDeckPath(
-        r.deckPath,
-      ));
-
   final List<_Row> rows = <_Row>[];
   for (final List<String> r in file.rows) {
     final Map<String, String> fields = <String, String>{
@@ -486,21 +480,23 @@ Future<SrsImportReport> runSrsTextImport({
 
   Future<void> flush() async {
     if (batch.isEmpty) return;
-    final List<String> deckIds = <String>[
-      for (final _NewNote n in batch) await deckOf(n.row),
-    ];
-    final SrsImportDraftsResult landed = await store
-        .importDrafts(<SrsEventDraft>[
-          for (int k = 0; k < batch.length; k++)
-            ...store.newNoteDrafts(
-              noteTypeId: type.id,
-              fieldsById: batch[k].row.fields,
-              guid: batch[k].guid,
-              noteId: batch[k].noteId,
-              deckId: deckIds[k],
-              tags: batch[k].row.tags,
-            ),
-        ]);
+    final SrsImportDraftsResult landed = await store.importDraftsWithDeckPaths(
+      <({String? id, String path})>[
+        for (final _NewNote n in batch)
+          (id: n.row.deckId, path: n.row.deckPath),
+      ],
+      (List<String> deckIds) => <SrsEventDraft>[
+        for (int k = 0; k < batch.length; k++)
+          ...store.newNoteDrafts(
+            noteTypeId: type.id,
+            fieldsById: batch[k].row.fields,
+            guid: batch[k].guid,
+            noteId: batch[k].noteId,
+            deckId: deckIds[k],
+            tags: batch[k].row.tags,
+          ),
+      ],
+    );
     // 落库之后才计数：GUID 列给的 guid 在同库另一份 profile 里已是另一个笔记类型的笔记时，内核的实体归属闸不让它
     // 落（[SrsImportDraftsResult.foreignNotes]），记冲突、不算新增（BUG-5005 复核：以前逐行先记「已添加」）。
     for (final _NewNote n in batch) {

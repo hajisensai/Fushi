@@ -277,6 +277,54 @@ void main() {
     expect(r.notesSkipped, 0);
   });
 
+  test('BUG-4778：写入笔记失败时整批牌组与复活一起回滚，重试沿用原身份', () async {
+    final String old = await store.createDeck('Old');
+    await store.deleteDeck(old);
+    final Set<String> before = await store.entityIds(SrsEntityKind.deck);
+    final SrsTextFile file = await parse(
+      'atomic.tsv',
+      'cat\tv\tNew::Child\n'
+          'dog\tv\tnew::Child\n'
+          'bird\tv\tOld::Leaf\n',
+    );
+    Future<SrsImportReport> write() => runSrsTextImport(
+      store: store,
+      file: file,
+      options: opts(deckColumn: 3),
+    );
+    store.core.debugExecRaw(
+      'CREATE TRIGGER test_text_boom BEFORE INSERT ON notes '
+      "BEGIN SELECT RAISE(ABORT, 'text import refused'); END",
+    );
+    try {
+      await expectLater(
+        write(),
+        throwsA(
+          predicate<Object>(
+            (Object error) => '$error'.contains('text import refused'),
+          ),
+        ),
+      );
+    } finally {
+      store.core.debugExecRaw('DROP TRIGGER test_text_boom');
+    }
+    expect(store.core.inTransaction, isFalse);
+    expect(await allNotes(), isEmpty);
+    expect(await store.entityIds(SrsEntityKind.deck), before);
+    expect((await store.deckTree())[old], isNull);
+
+    expect((await write()).notesAdded, 3);
+    final SrsDeckTree tree = await store.deckTree();
+    expect(tree[old]?.name, 'Old');
+    final String child = store.kernelIds.deck('New::Child');
+    expect(tree.fullName(child), 'New::Child');
+    expect(tree.parentOf(store.kernelIds.deck('Old::Leaf')), old);
+    expect(
+      (await allNotes()).where((SrsNoteView n) => n.deckId == child),
+      hasLength(2),
+    );
+  });
+
   test('牌组列：没有的牌组建出来；按牌组匹配时别的牌组里的同名笔记不算已存在', () async {
     await runSrsTextImport(
       store: store,
