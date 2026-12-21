@@ -1,12 +1,48 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-21T11:00:46Z",
+ "generatedAt": "2026-12-21T11:30:52Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "63226bf58236b663cf25c9082bcf1089b425465d",
-  "seq": 38527
+  "sha": "7414e6999e1e6a11b2942676e1c3ce046663af04",
+  "seq": 38528
  },
  "builds": [
+  {
+   "seq": 38527,
+   "version": "3.4.2",
+   "sha": "63226bf58236b663cf25c9082bcf1089b425465d",
+   "unknown": false,
+   "publishedAt": "2026-12-21T11:30:35Z",
+   "testflight": false,
+   "baseSeq": 38407,
+   "prs": [
+    5463
+   ],
+   "direct": [
+    {
+     "sha": "5f198af5f54247747b839f1a5991b586fd4f217c",
+     "subject": "chore(bugs): settle BUG numbers and rebuild index on 83bb8aa08 [skip ci]"
+    }
+   ],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "ok"
+    },
+    "windows": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/50785578782"
+    },
+    "macos": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/50785578782"
+    },
+    "ios": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/50785578782"
+    }
+   }
+  },
   {
    "seq": 38407,
    "version": "3.4.2",
@@ -105,78 +141,35 @@
      "state": "ok"
     }
    }
-  },
-  {
-   "seq": 38349,
-   "version": "3.4.2",
-   "sha": "d73d70f560bbeeaec9549c60cf7bce08ef6184b5",
-   "unknown": false,
-   "publishedAt": "2026-12-20T21:55:45Z",
-   "testflight": false,
-   "baseSeq": 38347,
-   "prs": [
-    5456
-   ],
-   "direct": [],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
-    },
-    "windows": {
-     "state": "none"
-    },
-    "macos": {
-     "state": "none"
-    },
-    "ios": {
-     "state": "none"
-    }
-   }
   }
  ],
  "pending": {
-  "headSha": "63226bf58236b663cf25c9082bcf1089b425465d",
-  "headSeq": 38527,
-  "prs": [
-   5463
-  ],
+  "headSha": "7414e6999e1e6a11b2942676e1c3ce046663af04",
+  "headSeq": 38528,
+  "prs": [],
   "direct": [
    {
-    "sha": "5f198af5f54247747b839f1a5991b586fd4f217c",
-    "subject": "chore(bugs): settle BUG numbers and rebuild index on 83bb8aa08 [skip ci]"
+    "sha": "7414e6999e1e6a11b2942676e1c3ce046663af04",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 63226bf58 [skip ci]"
    }
   ],
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50785578777"
+    "state": "none"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50785578782"
+    "state": "none"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50785578782"
+    "state": "none"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50785578782"
+    "state": "none"
    }
   }
  },
  "prs": {
-  "5456": {
-   "number": 5456,
-   "title": "ci: 专用执行机单独配置系统预留，统一调度与实际内存准入",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-20T21:29:06Z",
-   "additions": 163,
-   "deletions": 12,
-   "labels": []
-  },
   "5458": {
    "number": 5458,
    "title": "集成维护者修复：反馈追踪、测试静音、iOS SDK、下载与归档",
