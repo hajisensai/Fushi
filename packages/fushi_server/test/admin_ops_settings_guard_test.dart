@@ -83,6 +83,7 @@ void main() {
         }),
         downloads: () => null,
         jobs: () => null,
+        dictionaries: () => null,
       ),
     );
     for (final Map<String, Object?> args in <Map<String, Object?>>[

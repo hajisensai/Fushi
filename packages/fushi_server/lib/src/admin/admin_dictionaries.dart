@@ -10,7 +10,10 @@
 ///   `defaultEnabled`（bool，互为反义）、`languageOverride` / `displayName`（string|null）；
 /// - `DELETE /api/admin/dictionaries/<名>`          删除；
 /// - `POST   /api/admin/dictionaries/reload`        按 DB 重载引擎（手工改过资源目录后用）；
-/// - `GET    /api/admin/dictionaries/lookup?q=词`   试查（与互联查词同一条路径）。
+/// - `GET    /api/admin/dictionaries/lookup?q=词`   试查（与互联查词同一条路径）；
+/// - `GET    /api/admin/dictionaries/headwords` / `…/article`  翻阅检索与取整条词条：engine 里与 app
+///   共用的那一份（[buildServerDictionaryBrowseOps]，操作 `server.dictionary.headwords.search` /
+///   `server.dictionary.article.get`）。
 ///
 /// 改动类端点（排序 / PATCH / 删除 / 重载）回整份 `GET` 回包；导入回导入结果。
 /// 改动与互联推送走同一把库锁，完成后按 DB 重载引擎，即时生效（离线 `dict` 命令要重启）。
@@ -35,6 +38,8 @@ export 'package:fushi_server/src/admin/admin_endpoints.dart'
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart';
+import 'package:fushi_engine/dictionary/dictionary_browse_ops.dart';
+import 'package:fushi_engine/dictionary/dictionary_hidden_prefixes.dart';
 import 'package:fushi_engine/dictionary/dictionary_engine_hooks.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteDictionaryInfo;
@@ -421,3 +426,35 @@ CtlReply _json(Object body, {int status = 200}) => CtlReply(status, body);
 
 CtlReply _err(int status, String message) =>
     _json(<String, Object?>{'error': message}, status: status);
+
+/// 翻阅的两个只读操作挂在服务端上（engine `dictionary_browse_ops.dart`，与 app 同一份实现）：
+/// 词典清单出自服务端 DB（[ServerDictionaryHost.browseTargets]），读取当前配置的隐藏前缀。
+/// 互联主机没在运行（词典引擎随它起停）时与试查一样回 409。admin 路由表（admin_api.dart）与
+/// 服务端 AI 助手的操作目录（admin_ops.dart）挂的是这同一批。
+List<FushiOp> buildServerDictionaryBrowseOps(
+  ServerDictionaryHost? Function() dictionaries,
+) => buildDictionaryBrowseOps(
+  DictionaryBrowseOpMount.server,
+  DictionaryBrowseOpHost(
+    hiddenKeyPrefixes: () {
+      final ServerDictionaryHost? host = dictionaries();
+      if (host == null) throw kDictionaryEngineUnavailable;
+      final Object? value = host.db.prefsCore.getUntyped(
+        dictionaryHiddenPrefixesKey,
+      );
+      return decodeDictionaryHiddenPrefixes(value as String? ?? '');
+    },
+    dictionaries: () async {
+      final ServerDictionaryHost? host = dictionaries();
+      if (host == null) throw kDictionaryEngineUnavailable;
+      return host.browseTargets();
+    },
+  ),
+);
+
+/// 词典引擎没在运行（互联主机没起）：与试查 / 重载同一句消息。
+const CtlFailure kDictionaryEngineUnavailable = CtlFailure(
+  409,
+  'dictionary_engine_unavailable',
+  'dictionary engine unavailable',
+);

@@ -21,7 +21,10 @@ import 'package:fushi_anki/fushi_anki_core.dart'
         writeAnkiMediaStagingFile;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_dictionary/fushi_dictionary_core.dart';
+import 'package:fushi_engine/dictionary/dictionary_browse_ops.dart'
+    show DictionaryBrowseTarget;
 import 'package:fushi_engine/dictionary/dictionary_engine_hooks.dart';
+import 'package:fushi_engine/dictionary/dictionary_startup_backfill.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteDictionaryInfo;
@@ -95,6 +98,68 @@ class ServerDictionaryHost {
     await _preloadTransforms();
     await upgradeDictionaryFormats();
     await refresh();
+    _backfills = _runStartupBackfills();
+  }
+
+  Future<void> _backfills = Future<void>.value();
+
+  /// [start] 在后台排的存量词典补写（[runDictionaryStartupBackfills]）跑完的时刻。停服务时
+  /// 释放引擎之前先等它（补写在维护 isolate 里读写词典目录）；测试据此等补写落盘。
+  Future<void> get backfillsDone => _backfills;
+
+  /// 存量词典的启动期补写：与 app 的词典维护服务同一处（engine 的
+  /// [runDictionaryStartupBackfills]：redirect 标记 → styles.css「已内联样式表」标记 → 翻阅键表，
+  /// 键表跟随 [kDictBrowseFeatureEnabled]）。不挡启动：引擎已按 DB 装好、查词照常；补上的标记
+  /// 下一次装载词典时生效。只补释义词典；失败只记日志。
+  Future<void> _runStartupBackfills() async {
+    try {
+      final List<DictionaryMetaRow> rows = await db.getAllDictionaryMetadata();
+      await runDictionaryStartupBackfills(
+        <String>[
+          for (final DictionaryMetaRow r in rows)
+            if (dictionaryTypeFromName(r.type) == DictionaryType.term)
+              p.join(dictionaryResourceRoot.path, r.name),
+        ],
+        onStep: (DictionaryBackfillOutcome outcome) {
+          final String source = 'ServerDictionaryHost.${outcome.step.name}';
+          if (outcome.error case final Object error) {
+            engineLog.log(source, error, outcome.stack);
+          } else if (outcome.failureMessage case final String message) {
+            engineLog.logDiagnostic(source, message);
+          }
+        },
+      );
+    } catch (e, st) {
+      engineLog.log('ServerDictionaryHost.startupBackfills', e, st);
+    }
+  }
+
+  /// 翻阅操作（`server.dictionary.headwords.search` / `.article.get`）眼里的词典清单：DB 里的
+  /// **全部**词典，按「类型 → 顺序」排（与 app 词典管理页同序）；默认检索没被设成「默认关」
+  /// 的释义词典（[isServerDictionaryHiddenByDefault]，与查词时没带选择的请求同一份判据）。
+  Future<List<DictionaryBrowseTarget>> browseTargets() async {
+    final List<DictionaryMetaRow> rows = await db.getAllDictionaryMetadata();
+    final List<(DictionaryType, DictionaryMetaRow)> typed =
+        <(DictionaryType, DictionaryMetaRow)>[
+          for (final DictionaryMetaRow r in rows)
+            (dictionaryTypeFromName(r.type), r),
+        ]..sort((
+          (DictionaryType, DictionaryMetaRow) a,
+          (DictionaryType, DictionaryMetaRow) b,
+        ) {
+          final int byType = a.$1.index.compareTo(b.$1.index);
+          return byType != 0 ? byType : a.$2.order.compareTo(b.$2.order);
+        });
+    return <DictionaryBrowseTarget>[
+      for (final (DictionaryType type, DictionaryMetaRow r) in typed)
+        DictionaryBrowseTarget(
+          name: r.name,
+          displayName: dictionaryDisplayName(r.name, r.displayName),
+          searchedByDefault:
+              type == DictionaryType.term &&
+              !isServerDictionaryHiddenByDefault(r),
+        ),
+    ];
   }
 
   /// 把 DB 里全部词典目录原地升级到当前磁盘格式（[FushiDicts.upgradeDictionaryFormats]），

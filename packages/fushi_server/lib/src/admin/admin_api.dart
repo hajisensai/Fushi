@@ -215,6 +215,8 @@ class AdminApi {
       ),
     );
     dictionaries.register(t);
+    // 词典翻阅：与 app 控制通道同一份 engine 实现（dictionary_browse_ops.dart）。
+    t.engineOps(buildServerDictionaryBrowseOps(() => ctx.host.dictionaries));
     libraryContents.register(t);
     progressOnly.register(t);
     const AdminBody none = AdminBody.none;

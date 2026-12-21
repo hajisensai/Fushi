@@ -358,6 +358,8 @@ class DictBrowseHistory extends Table {
 
 前两个是纯读操作，第 2 批就能接；无头服务端（`packages/fushi_server`）是否同步 bind 记入 `docs/agent/server-parity-gaps.md`。
 
+> **服务端（2026-12-19）**：两个只读操作的实现挪进 engine（`packages/fushi_engine/lib/dictionary/dictionary_browse_ops.dart`），app 与无头服务端各按挂载面 bind（服务端 id 带 `server.` 前缀，`DictionaryBrowseOpMount`）；两端都用活动配置的隐藏前缀过滤搜索，取词条缺索引回 409 headword_index_not_ready。启动期补建键表与 redirect / 样式表标记补写收成 engine 的 `runDictionaryStartupBackfills`，两个宿主共用，键表那一步跟随共用的 `kDictBrowseFeatureEnabled`。
+
 ## 9. 分批计划
 
 每批独立可合、自带验证。原生批次的 ctest 用 `tests/CMakeLists.txt` 的 `add_fushi_test`；Dart 测试按 CLAUDE.md 定向跑（`dart tool/heavy.dart -- flutter test <文件> --no-pub`），判绿看退出码 + 实际执行数。

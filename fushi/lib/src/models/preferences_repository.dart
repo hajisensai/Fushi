@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi_audio/fushi_audio.dart'
     show kDefaultReadingIdleTimeout, kStudyIdleTimeoutPrefKey;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/dictionary/dictionary_hidden_prefixes.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show DictionaryUpdateInterval, FushiDicts, HeadwordMatch;
 import 'package:fushi/src/models/dictionary_page_mode.dart';
@@ -6077,20 +6078,9 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 全部词典的隐藏前缀（没配的词典不出现）。坏值记诊断后当空表。
   Map<String, List<String>> get dictBrowseHiddenKeyPrefixes {
-    final String raw = prefOf<String>('dict_browse_hidden_key_prefixes', '');
-    if (raw.isEmpty) return <String, List<String>>{};
+    final String raw = prefOf<String>(dictionaryHiddenPrefixesKey, '');
     try {
-      final Object? decoded = jsonDecode(raw);
-      if (decoded is Map) {
-        return <String, List<String>>{
-          for (final MapEntry<Object?, Object?> e in decoded.entries)
-            if (e.value is List)
-              '${e.key}': <String>[
-                for (final Object? v in e.value! as List)
-                  if (v is String && v.isNotEmpty) v,
-              ],
-        };
-      }
+      return decodeDictionaryHiddenPrefixes(raw);
     } catch (e, stack) {
       ErrorLogService.instance.log(
         'PreferencesRepository.dictBrowseHiddenKeyPrefixes.decode',
@@ -6103,7 +6093,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 隐藏前缀偏好的原值（翻阅页据此判断「隐藏前缀变了没有」，与词典组无关）。
   String get dictBrowseHiddenKeyPrefixesRaw =>
-      prefOf<String>('dict_browse_hidden_key_prefixes', '');
+      prefOf<String>(dictionaryHiddenPrefixesKey, '');
 
   /// 删除词典时：清掉翻阅里按词典名存的设置（隐藏前缀、竖排名单、默认词典）。
   Future<void> forgetDictBrowseDictionaries(Iterable<String> names) async {
@@ -6115,7 +6105,7 @@ class PreferencesRepository extends ChangeNotifier
     hidden.removeWhere((String name, List<String> _) => gone.contains(name));
     if (hidden.length != hiddenBefore) {
       await setPref(
-        'dict_browse_hidden_key_prefixes',
+        dictionaryHiddenPrefixesKey,
         hidden.isEmpty ? '' : jsonEncode(hidden),
       );
       changed = true;
@@ -6160,7 +6150,7 @@ class PreferencesRepository extends ChangeNotifier
       map[dictionaryName] = cleaned;
     }
     await setPref(
-      'dict_browse_hidden_key_prefixes',
+      dictionaryHiddenPrefixesKey,
       map.isEmpty ? '' : jsonEncode(map),
     );
     // 翻阅页按它重取索引分段 / 窗口（DictBrowseSession 监听）。

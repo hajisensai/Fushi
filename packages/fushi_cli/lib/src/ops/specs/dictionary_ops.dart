@@ -1,9 +1,14 @@
-/// 词典域的操作声明（spec `docs/specs/2026-12-10-mdx-browse-mode.md` §8）。实现在 app
-/// `fushi/lib/src/ops/ctl_dictionary_routes.dart`（`buildDictionaryBrowseOps`），CLI 命令在
-/// `commands/dictionary_commands.dart`，都引用这里的同一个对象。
+/// 词典域的操作声明（spec `docs/specs/2026-12-10-mdx-browse-mode.md` §8）。
 ///
 /// 现在只有「翻阅」给出的两个只读能力：按键表检索、按键取整条词条。词典管理 / 查词等
 /// 旧的手写路由还没迁过来（只减不增）；「在 app 里打开某词条」这类 UI 控制操作待决 D16。
+///
+/// 两个能力挂在两个宿主上（[DictionaryBrowseOpMount]）：app 的控制通道（`fushi_cli dict
+/// browse …`、app 的 AI 助手）与无头服务端的 admin API（服务端 AI 助手、WebUI）。实现只在
+/// engine 写一份（`packages/fushi_engine/lib/dictionary/dictionary_browse_ops.dart` 的
+/// `buildDictionaryBrowseOps`），宿主只注入「有哪些词典」与隐藏前缀。两个面的路由同形
+/// （`/api/admin/dictionaries/…`）；差别只在操作 id——服务端操作目录一律带 `server.` 前缀。
+/// 参数对象两个面共用（[OpArgs] 按对象身份取值）。
 library;
 
 import 'package:fushi_cli/src/ops/fushi_op.dart';
@@ -60,19 +65,14 @@ abstract final class DictionaryOps {
   static const OpSpec headwordsSearch = OpSpec(
     id: 'dictionary.headwords.search',
     method: 'GET',
-    pattern: '$root/headwords',
+    pattern: headwordsPattern,
     summary:
         'Search the headword lists of imported dictionaries (like the '
         'dictionary browse view): per dictionary, the matching headwords '
         'in dictionary order with a total count. Only dictionaries whose '
         'headword index is ready are searched; "notReady" lists the rest. '
         'Read the full entry with dictionary.article.get.',
-    params: <OpParam>[
-      searchQuery,
-      searchMatch,
-      searchDictionaries,
-      searchLimit,
-    ],
+    params: searchParams,
   );
 
   static const OpParam articleDictionary = OpParam.string(
@@ -104,17 +104,90 @@ abstract final class DictionaryOps {
   static const OpSpec articleGet = OpSpec(
     id: 'dictionary.article.get',
     method: 'GET',
-    pattern: '$root/article',
+    pattern: articlePattern,
     summary:
         'Full entry for one headword of one dictionary: every record under '
         'that key, as plain text with markup stripped (optionally the HTML '
         'too). The key must match exactly; find it with '
         'dictionary.headwords.search.',
-    params: <OpParam>[
-      articleDictionary,
-      articleHeadword,
-      articleMaxChars,
-      articleHtml,
-    ],
+    params: articleParams,
   );
+
+  // ── 两个挂载面共用的形状 ─────────────────────────────────────────────
+
+  static const String headwordsPattern = '$root/headwords';
+  static const String articlePattern = '$root/article';
+
+  static const List<OpParam> searchParams = <OpParam>[
+    searchQuery,
+    searchMatch,
+    searchDictionaries,
+    searchLimit,
+  ];
+
+  static const List<OpParam> articleParams = <OpParam>[
+    articleDictionary,
+    articleHeadword,
+    articleMaxChars,
+    articleHtml,
+  ];
+}
+
+/// 无头服务端 admin 上的翻阅操作（服务端操作目录的 id 带 `server.` 前缀）。参数、路由与
+/// 语义同 [DictionaryOps]；默认检索的是服务端的词典清单（没被设成「默认关」的释义词典，
+/// 按服务端的顺序）。两个宿主都读取活动配置的隐藏前缀。
+abstract final class ServerDictionaryOps {
+  static const OpSpec headwordsSearch = OpSpec(
+    id: 'server.dictionary.headwords.search',
+    method: 'GET',
+    pattern: DictionaryOps.headwordsPattern,
+    summary:
+        'Search the headword lists of the dictionaries on this server: per '
+        'dictionary, the matching headwords in dictionary order with a total '
+        'count. Only dictionaries whose headword index is ready are '
+        'searched; "notReady" lists the rest. Read the full entry with '
+        'server.dictionary.article.get.',
+    params: DictionaryOps.searchParams,
+  );
+
+  static const OpSpec articleGet = OpSpec(
+    id: 'server.dictionary.article.get',
+    method: 'GET',
+    pattern: DictionaryOps.articlePattern,
+    summary:
+        'Full entry for one headword of one dictionary on this server: every '
+        'record under that key, as plain text with markup stripped '
+        '(optionally the HTML too). The key must match exactly; find it with '
+        'server.dictionary.headwords.search.',
+    params: DictionaryOps.articleParams,
+  );
+}
+
+/// 一个挂载面上的翻阅操作声明。
+final class DictionaryBrowseOpMount {
+  const DictionaryBrowseOpMount._({
+    required this.surface,
+    required this.headwordsSearch,
+    required this.articleGet,
+  });
+
+  /// app 控制通道。
+  static const DictionaryBrowseOpMount app = DictionaryBrowseOpMount._(
+    surface: 'app',
+    headwordsSearch: DictionaryOps.headwordsSearch,
+    articleGet: DictionaryOps.articleGet,
+  );
+
+  /// 无头服务端 admin。
+  static const DictionaryBrowseOpMount server = DictionaryBrowseOpMount._(
+    surface: 'server',
+    headwordsSearch: ServerDictionaryOps.headwordsSearch,
+    articleGet: ServerDictionaryOps.articleGet,
+  );
+
+  /// 诊断用的挂载面名。
+  final String surface;
+
+  final OpSpec headwordsSearch;
+  final OpSpec articleGet;
 }
