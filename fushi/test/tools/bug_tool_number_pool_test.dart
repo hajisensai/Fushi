@@ -1114,6 +1114,35 @@ void main() {
       expect(bug.cmdCheck(index: true), 0);
     });
 
+    repoTest('分支合进基线后的撞号不判红（等 develop 上自动改号），develop 尖端才要求号唯一', () async {
+      final root = makeCollisionFixture();
+      git(root, <String>['merge', '-q', '--no-edit', 'main']);
+      expect(bug.collidedBugNumbers(), <int>[5]);
+
+      out.clear();
+      expect(bug.cmdCheck(), 0, reason: 'PR 合并树上的同号是常态，判红只会逼人在分支上手工改号');
+      expect(out.join('\n'), contains('不用处理'));
+      expect(await runBug(() => bug.cmdCheckAll(const <String>[])), 0);
+      expect(
+        bug.cmdCheck(index: true),
+        1,
+        reason: 'develop 尖端（settle 收口之后）仍要求号唯一',
+      );
+      expect(exists(root, 'docs/bugs/BUG-005-mine.md'), isTrue);
+    });
+
+    repoTest('文件名号与正文 H2 号不一致（半截改号）仍判红', () async {
+      final root = makeCollisionFixture();
+      git(root, <String>[
+        'mv',
+        'docs/bugs/BUG-005-mine.md',
+        'docs/bugs/BUG-007-mine.md',
+      ]);
+      expect(bug.cmdCheck(), 1);
+      expect(warn.join('\n'), contains('BUG-007-mine.md'));
+      expect(exists(root, 'docs/bugs/BUG-007-mine.md'), isTrue);
+    });
+
     repoTest('--dry-run 一个字节都不落盘', () async {
       final root = makeCollisionFixture();
       git(root, <String>['merge', '-q', '--no-edit', 'main']);
@@ -1493,7 +1522,7 @@ void main() {
       expectBug(root, 101, 'second'); // 不动：两边各改一次会在合并时撞成 rename/rename 冲突
       expectBug(root, 102, 'mine');
       expect(warn.join('\n'), contains('基线自身的撞号'));
-      expect(code, 1, reason: '基线自身仍撞号，check 如实报红');
+      expect(code, 0, reason: '基线自身的撞号归 develop 上的 settle 收口，分支上只提示、不判红');
     });
 
     repoTest('同一个提交带进来两份同号：判不出先后 → 整体报错，一个文件都不动', () async {

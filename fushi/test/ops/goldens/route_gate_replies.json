@@ -580,6 +580,11 @@
     "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
     "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
   },
+  "POST /api/admin/library/archive": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
+  },
   "POST /api/admin/library/audiobook/jobs": {
     "modulesOff": "422 rejected 书架模块已在设置里关闭",
     "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
@@ -695,6 +700,11 @@
   "POST /api/admin/library/tags": {
     "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
     "both": "422 rejected 数据已迁移到新版，旧版处于只读状态"
+  },
+  "POST /api/admin/library/unarchive": {
+    "modulesOff": "422 rejected 「视频」模块已关闭（设置 › 功能模块）",
+    "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",
+    "both": "422 rejected 「视频」模块已关闭（设置 › 功能模块）"
   },
   "POST /api/admin/links/:endpoint/accept": {
     "readonly": "422 rejected 数据已迁移到新版，旧版处于只读状态",

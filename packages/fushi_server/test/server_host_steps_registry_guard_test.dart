@@ -1,6 +1,7 @@
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/host_steps.dart';
+import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_host_steps.dart';
 import 'package:fushi_server/src/server_paths.dart';
 import 'package:test/test.dart';
@@ -19,7 +20,11 @@ void main() {
   tearDown(() => db.close());
 
   test('serverHostSteps 恰好覆盖 server 段、顺序一致，实现位与登记一致', () {
-    final List<HostStep> steps = serverHostSteps(ServerPaths(_kDataDir), db);
+    final List<HostStep> steps = serverHostSteps(
+      ServerPaths(_kDataDir),
+      db,
+      ServerConfig.defaults(dataDir: _kDataDir),
+    );
     expect(
       steps.map((HostStep s) => s.id).toList(),
       V183HostStepId.on(HostStepSide.server),

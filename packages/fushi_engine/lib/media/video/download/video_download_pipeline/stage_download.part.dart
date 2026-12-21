@@ -29,7 +29,7 @@ final class _DownloadStage extends _VideoDownloadStage {
         request.completeError(
           const VideoDownloadPipelineActionRequired(
             'The torrent is not visible in its download backend right now; '
-            'it is being re-added, try again once it is downloading',
+            'try again once it is downloading',
           ),
         );
       }
@@ -65,29 +65,12 @@ final class _DownloadStage extends _VideoDownloadStage {
           videoDownloadEarlyImportedTorrentLostError,
         );
       }
-      if (job.backendKind == QbConnectionConfig.backendEmbedded) {
-        // The embedded engine can legitimately lose a task whose fast-resume
-        // snapshot did not survive an unclean exit, so re-adding it is worth a
-        // try. It consumes retry budget: a task that can never be held (full
-        // disk, invalid torrent, a snapshot that never persists) must reach a
-        // terminal state instead of re-enqueueing itself forever while the UI
-        // shows an eternally "active" job.
-        final int now = _pipeline._now().millisecondsSinceEpoch;
-        await _pipeline._releaseLeaseWith(
-          () => _pipeline.database.rewindVideoDownloadJobToEnqueue(
-            jobId: job.jobId,
-            workerId: _pipeline.workerId,
-            error: videoDownloadMissingBackendTaskError,
-            nowAt: now,
-            nextAttemptAt: now + _pipeline.pollInterval.inMilliseconds,
-          ),
-        );
-        return;
-      }
-      throw const VideoDownloadBackendRejected(
-        videoDownloadMissingBackendTaskError,
-      );
+      await _onMissing(job, binding.backend, hash);
+      return;
     }
+    // 看得见这颗种子：此前为找它记下的等待 / 重投（重试计数、lastError）一笔勾销。
+    // 预算只该挡「连续丢失」，否则一个长时间下载里后端重启几次就会被累计判死。
+    final bool recovered = job.attemptCount != 0 || job.lastError != null;
     if (snapshot.isFailure) {
       throw VideoDownloadPipelineActionRequired(
         'The download backend reported ${snapshot.rawState}',
@@ -103,6 +86,12 @@ final class _DownloadStage extends _VideoDownloadStage {
           observedSavePath: Value<StoredPath?>(
             rootRegistry.toStoredNullable(snapshot.savePath),
           ),
+          attemptCount: recovered
+              ? const Value<int>(0)
+              : const Value<int>.absent(),
+          lastError: recovered
+              ? const Value<String?>(null)
+              : const Value<String?>.absent(),
           updatedAt: Value<int>(now),
         ),
       );
@@ -138,6 +127,59 @@ final class _DownloadStage extends _VideoDownloadStage {
       VideoDownloadJobStage.organize,
       observedSavePath: snapshot.savePath,
     );
+  }
+
+  /// 本轮列表里没有这颗种子：按后端对「在不在」的唯一判据
+  /// （[TorrentBackend.torrentPresence]）分流，所有后端（内置引擎、`fushi_host`、外接
+  /// qB）同一条规则，不按后端种类开特例（BUG-6241）。
+  ///
+  /// - 确证不在（[TorrentPresence.absent]）：回 enqueue，在同一个已校验身份的后端上
+  ///   按 info hash 重新投递——数据还在原保存位置，引擎校验后接着下 / 直接判完成，
+  ///   随后照常整理入库；后端其实还有它时投递按同 hash 认领。重投耗重试预算：引擎
+  ///   永远留不住的任务（磁盘满、坏种子）要能落到终态，不能永远「进行中」。
+  /// - 说不准（[TorrentPresence.unconfirmed]）：原地等，不重投、不计次数。
+  /// - 刚出现（[TorrentPresence.present]，列表与点名之间加回来了）：下一轮照常观察。
+  /// - 引擎里有、但不归本机（[TorrentPresence.heldElsewhere]）：交给人处理。
+  ///
+  /// 后端答不上来（[TorrentBackendUnreachable]）由管线统一按「等后端回来」处理。
+  Future<void> _onMissing(
+    VideoDownloadJobRow job,
+    TorrentBackend backend,
+    String hash,
+  ) async {
+    final TorrentPresence presence = await backend.torrentPresence(hash);
+    _pipeline._ensureLeaseHeld();
+    final int now = _pipeline._now().millisecondsSinceEpoch;
+    switch (presence) {
+      case TorrentPresence.absent:
+        await _pipeline._releaseLeaseWith(
+          () => _pipeline.database.rewindVideoDownloadJobToEnqueue(
+            jobId: job.jobId,
+            workerId: _pipeline.workerId,
+            error: videoDownloadMissingBackendTaskError,
+            nowAt: now,
+            nextAttemptAt: now + _pipeline.pollInterval.inMilliseconds,
+          ),
+        );
+      case TorrentPresence.unconfirmed:
+        await _pipeline._waitForBackend(
+          job,
+          videoDownloadTorrentUnconfirmedError,
+        );
+      case TorrentPresence.present:
+        await _pipeline._releaseLeaseWith(
+          () => _pipeline.database.releaseVideoDownloadJobClaim(
+            jobId: job.jobId,
+            workerId: _pipeline.workerId,
+            nowAt: now,
+            nextAttemptAt: now + _pipeline.pollInterval.inMilliseconds,
+          ),
+        );
+      case TorrentPresence.heldElsewhere:
+        throw const VideoDownloadPipelineActionRequired(
+          videoDownloadTorrentHeldElsewhereError,
+        );
+    }
   }
 
   /// 处理一次边下边播请求。失败只回给请求方，不让仍在正常下载的任务失败（任务照常

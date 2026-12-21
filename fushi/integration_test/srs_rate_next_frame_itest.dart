@@ -13,7 +13,6 @@ import 'dart:async';
 import 'dart:developer' show Timeline;
 import 'dart:io';
 import 'dart:math' as math;
-import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'dart:ui' show FramePhase, FrameTiming;
 
@@ -38,6 +37,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import 'helpers/library_fixture.dart';
+import 'support/silent_playback_wav.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
 
@@ -84,37 +84,6 @@ Future<void> _pumpFor(WidgetTester tester, Duration d) async {
   while (sw.elapsed < d) {
     await tester.pump(const Duration(milliseconds: 8));
   }
-}
-
-/// 44 字节头的 16 bit 单声道 PCM WAV（[seconds] 秒 440 Hz）。
-Uint8List _wav(double seconds) {
-  const int rate = 22050;
-  final int n = (rate * seconds).round();
-  final ByteData b = ByteData(44 + n * 2);
-  void str(int at, String s) {
-    for (int i = 0; i < s.length; i++) {
-      b.setUint8(at + i, s.codeUnitAt(i));
-    }
-  }
-
-  str(0, 'RIFF');
-  b.setUint32(4, 36 + n * 2, Endian.little);
-  str(8, 'WAVE');
-  str(12, 'fmt ');
-  b.setUint32(16, 16, Endian.little);
-  b.setUint16(20, 1, Endian.little);
-  b.setUint16(22, 1, Endian.little);
-  b.setUint32(24, rate, Endian.little);
-  b.setUint32(28, rate * 2, Endian.little);
-  b.setUint16(32, 2, Endian.little);
-  b.setUint16(34, 16, Endian.little);
-  str(36, 'data');
-  b.setUint32(40, n * 2, Endian.little);
-  for (int i = 0; i < n; i++) {
-    final double v = math.sin(2 * math.pi * 440 * i / rate) * 0.05;
-    b.setInt16(44 + i * 2, (v * 32767).round(), Endian.little);
-  }
-  return b.buffer.asUint8List();
 }
 
 /// 800×500 渐变 + 色块 PNG（卡面图片，量真实解码 / 合成成本）。
@@ -175,7 +144,7 @@ void main() {
     ))!;
     media.root.createSync(recursive: true);
     final Uint8List png = (await tester.runAsync(_png))!;
-    final Uint8List wav = _wav(0.6);
+    final Uint8List wav = silentPlaybackWav(rate: 22050, milliseconds: 600);
     final String uid = store.profileUid;
 
     // 真实规模的牌组列表（列表页在复习页底下，评分后的刷新信号会让它重读）。

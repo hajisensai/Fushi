@@ -71,7 +71,13 @@
 ///    里有意义，切换 Anki 应用后旧 id 会改到另一份收藏的同号笔记。存量全部 NULL = 不知道是
 ///    哪一份：只读，不能按 note id 覆写 / 删除 / 打开（不回填：事后无从得知当时落在哪份）。
 ///
-/// 段 1 / 2 / 4 / 6 / 7 / 8 / 11 / 12 的新列、段 9 / 10 的新表没有新索引；段 3 的索引与其余声明一起由台阶收尾的
+/// 13. DDL + 视图（用户 2026-12-17「删掉视频文件，留下来记录和封面纪念」）：
+///    `video_books.archived_at`——「已归档」时刻（用户删了本机原件、条目留作纪念），与
+///    「文件缺失」区分开。存量全部 NULL（v187 之前没有归档这回事，缺文件的行仍按缺失算）。
+///    读模型 `video_book_entries` 要投影这一列，视图删掉按当前定义重建（v183 建的是冻结的
+///    旧形状，见 `kV183VideoBookEntriesViewSql`）。重建无条件做：视图不存数据，重跑幂等。
+///
+/// 段 1 / 2 / 4 / 6 / 7 / 8 / 11 / 12 / 13 的新列、段 9 / 10 的新表没有新索引；段 3 的索引与其余声明一起由台阶收尾的
 /// `_createDeclaredIndexes` 建齐。
 library;
 
@@ -146,6 +152,13 @@ Future<void> runV187Upgrade({
       db.minedSentences.ankiCollection,
     );
   }
+  // 段 13：视频「已归档」列 + 读模型视图按当前定义重建（段 3 之前：之后的段若经类型化
+  // 查询读视图，要看到的是当前形状）。
+  if (!await columnExists('video_books', 'archived_at')) {
+    await migrator.addColumn(db.videoBooks, db.videoBooks.archivedAt);
+  }
+  await db.customStatement('DROP VIEW IF EXISTS video_book_entries');
+  await migrator.createView(db.videoBookEntries);
   // 段 3：根外路径收成规范形（全库路径列 + 路径类偏好）；一个事务，崩溃后下次开库重跑。
   await db.transaction(() => canonicalizeExternalStoredPaths(db));
   // 段 4：书读完标记的 LWW 戳列 + 存量回填。

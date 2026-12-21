@@ -22,7 +22,7 @@
 //   {"sha": "<40hex>", "ids": [...] (1..50), "scope": "app"|"none"}
 //   Authorization: Bearer $FEEDBACK_CI_TOKEN
 //   → {"updated": [...], "missing": [...], "unchanged": [...]}（sha+scope 相同的重登记是幂等的）
-// 没配 secret → ::notice 后退出；GitHub API / 反馈接口的任何失败只记 ::warning，退出码恒为 0。
+// 没配 secret → ::notice 后退出；读取不全时不写入，登记不全时退出非零。
 //
 // 环境：GITHUB_EVENT_NAME / GITHUB_EVENT_PATH / GITHUB_REPOSITORY / GITHUB_API_URL /
 //       GITHUB_TOKEN / FEEDBACK_CI_TOKEN / FEEDBACK_API_BASE
@@ -41,12 +41,10 @@ const SHA_RE = /^[0-9a-fA-F]{40}$/;
 const LINE_RE = /^[ \t]*feedback(-noapp)?[ \t]*:(.*)$/i;
 const LINKED_BRANCHES = new Set(['develop', 'main']);
 const MAX_IDS_PER_REQUEST = 50;
-const MAX_PR_LOOKUPS = 200;
+
 // push 事件 payload 里 commits 数组的上限（GitHub 文档：最多 20 个）。
 const PUSH_EVENT_COMMIT_CAP = 20;
-// compare API 单页上限 100、最多返回 250 个提交。
-const COMPARE_PAGE_SIZE = 100;
-const COMPARE_MAX_PAGES = 3;
+
 const DEFAULT_API_BASE = 'https://rank.fushi.moe';
 const DEFAULT_GITHUB_API = 'https://api.github.com';
 
@@ -104,7 +102,7 @@ export function pushCommits(eventName, event) {
 export function compareRange(branch, event) {
   if (branch !== 'develop' || !event) return null;
   const n = Array.isArray(event.commits) ? event.commits.length : 0;
-  if (n < PUSH_EVENT_COMMIT_CAP) return null;
+  if (n < PUSH_EVENT_COMMIT_CAP && !(event.size > n)) return null;
   const before = typeof event.before === 'string' ? event.before : '';
   const after = typeof event.after === 'string' ? event.after : '';
   if (!SHA_RE.test(before) || !SHA_RE.test(after) || /^0+$/.test(before)) return null;
@@ -174,114 +172,101 @@ function safe(text) {
 const warn = (msg) => console.log(`::warning title=Feedback link::${msg}`);
 const notice = (msg) => console.log(`::notice title=Feedback link::${msg}`);
 
-async function mergedPrsFor(sha, branch) {
+function githubClient() {
   const api = (process.env.GITHUB_API_URL || DEFAULT_GITHUB_API).replace(/\/+$/, '');
   const repo = process.env.GITHUB_REPOSITORY || '';
   const token = process.env.GITHUB_TOKEN || '';
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) {
-    warn('GITHUB_REPOSITORY is not set; skipping PR description lookup.');
-    return null;
-  }
-  try {
-    const headers = {
-      Accept: 'application/vnd.github+json',
-      'X-GitHub-Api-Version': '2022-11-28',
-    };
-    if (token) headers.Authorization = `Bearer ${token}`;
-    const res = await fetch(`${api}/repos/${repo}/commits/${sha}/pulls`, {
-      headers,
-      signal: AbortSignal.timeout(20000),
-    });
-    if (!res.ok) {
-      warn(`PR lookup for ${sha.slice(0, 7)} returned HTTP ${res.status}.`);
-      return [];
-    }
-    const list = await res.json();
-    if (!Array.isArray(list)) return [];
-    return list
-      .filter((pr) => pr && pr.merged_at && pr.base && pr.base.ref === branch)
-      .filter((pr) => Number.isInteger(pr.number))
-      .map((pr) => ({ number: pr.number, body: typeof pr.body === 'string' ? pr.body : '' }));
-  } catch (e) {
-    warn(`PR lookup for ${sha.slice(0, 7)} failed: ${safe(e && e.name)}`);
-    return [];
-  }
-}
-
-/**
- * compare API 取 before...after 的全部提交（旧→新，与 event.commits 同序）。失败返回 null，
- * 调用方退回事件里的（可能被截断的）列表。
- * @returns {Promise<{sha: string, message: string}[] | null>}
- */
-async function compareCommits(range) {
-  const api = (process.env.GITHUB_API_URL || DEFAULT_GITHUB_API).replace(/\/+$/, '');
-  const repo = process.env.GITHUB_REPOSITORY || '';
-  const token = process.env.GITHUB_TOKEN || '';
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return null;
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) throw new Error('Invalid repository');
   const headers = {
     Accept: 'application/vnd.github+json',
     'X-GitHub-Api-Version': '2022-11-28',
   };
   if (token) headers.Authorization = `Bearer ${token}`;
-  const out = [];
-  try {
-    for (let page = 1; page <= COMPARE_MAX_PAGES; page++) {
-      const url =
-        `${api}/repos/${repo}/compare/${range.before}...${range.after}` +
-        `?per_page=${COMPARE_PAGE_SIZE}&page=${page}`;
-      const res = await fetch(url, { headers, signal: AbortSignal.timeout(20000) });
-      if (!res.ok) {
-        warn(`compare ${range.before.slice(0, 7)}...${range.after.slice(0, 7)} returned HTTP ${res.status}.`);
-        return null;
-      }
-      const body = await res.json();
-      const list = body && Array.isArray(body.commits) ? body.commits : [];
-      for (const c of list) {
-        if (!c || typeof c.sha !== 'string' || !SHA_RE.test(c.sha)) continue;
-        const message = c.commit && typeof c.commit.message === 'string' ? c.commit.message : '';
-        out.push({ sha: c.sha, message });
-      }
-      const total = body && Number.isInteger(body.total_commits) ? body.total_commits : out.length;
-      if (list.length < COMPARE_PAGE_SIZE || out.length >= total) break;
+  return async (path, page) => {
+    const url = `${api}/repos/${repo}/${path}?per_page=100&page=${page}`;
+    const res = await fetch(url, { headers, signal: AbortSignal.timeout(20000) });
+    if (!res.ok) {
+      warn(`GitHub ${path} page ${page} returned HTTP ${res.status}.`);
+      throw new Error('GitHub API failed');
     }
-  } catch (e) {
-    warn(`compare failed: ${safe(e && e.name)}`);
-    return null;
+    // 只使用下一页是否存在，不向响应中提供的 URL 转发 token。
+    return { body: await res.json(), next: /rel="next"/.test(res.headers.get('link') || '') };
+  };
+}
+
+async function mergedPrsFor(github, sha, branch) {
+  const results = [];
+  const seen = new Set();
+  for (let page = 1; ; page++) {
+    const { body, next } = await github(`commits/${sha}/pulls`, page);
+    if (!Array.isArray(body) || (next && !body.length)) throw new Error('Invalid PR page');
+    for (const pr of body) {
+      if (!Number.isSafeInteger(pr?.number) || seen.has(pr.number)
+          || !(pr.merged_at === null || typeof pr.merged_at === 'string')
+          || typeof pr.base?.ref !== 'string'
+          || !(pr.body === null || typeof pr.body === 'string')) throw new Error('Invalid PR');
+      seen.add(pr.number);
+      if (pr.merged_at && pr.base.ref === branch) {
+        results.push({ number: pr.number, body: pr.body || '' });
+      }
+    }
+    if (!next) return results;
   }
-  return out;
+}
+
+async function compareCommits(github, range, event) {
+  const commits = new Map();
+  let total;
+  for (let page = 1; ; page++) {
+    const { body, next } = await github(`compare/${range.before}...${range.after}`, page);
+    total ??= body.total_commits;
+    if (!Number.isSafeInteger(total) || total < event.commits.length || total !== body.total_commits
+        || !Array.isArray(body.commits) || !body.commits.length) throw new Error('Invalid compare page');
+    for (const c of body.commits) {
+      if (!SHA_RE.test(c?.sha) || commits.has(c.sha) || typeof c.commit?.message !== 'string') {
+        throw new Error('Invalid compare commit');
+      }
+      commits.set(c.sha, { sha: c.sha, message: c.commit.message });
+    }
+    if (commits.size === total && !next) break;
+    if (commits.size >= total || body.commits.length < 100 && !next) throw new Error('Incomplete compare');
+  }
+  if (event.commits.some((c) => !commits.has(c.id)) || total < event.size) throw new Error('Inconsistent compare');
+  return [...commits.values()];
+}
+
+// 每个 id 必须恰好出现在 updated / unchanged 之一；HTTP 200 不能证明整批成功。
+export function confirmed(plan, body) {
+  if (![body?.updated, body?.unchanged, body?.missing].every(Array.isArray) || body.missing.length) return false;
+  const remaining = new Set(plan.ids);
+  for (const id of [...body.updated, ...body.unchanged]) {
+    if (!remaining.delete(id)) return false;
+  }
+  return remaining.size === 0;
 }
 
 async function postFixed(apiBase, token, plan) {
-  try {
-    const res = await fetch(`${apiBase}/v1/ci/feedback/fixed`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-      body: JSON.stringify(plan),
-      signal: AbortSignal.timeout(20000),
-    });
-    const text = await res.text();
-    if (!res.ok) {
-      warn(`POST fixed for ${plan.sha.slice(0, 7)} (${plan.scope}) returned HTTP ${res.status}.`);
-      return;
-    }
-    let body = {};
-    try {
-      body = JSON.parse(text);
-    } catch {
-      // 只用于日志；响应形状不对不影响结果。
-    }
-    const list = (k) => (Array.isArray(body[k]) ? body[k].map(safe).join(', ') : '-');
-    console.log(
-      `Linked ${plan.sha.slice(0, 7)} (${plan.scope}): updated [${list('updated')}], ` +
-        `unchanged [${list('unchanged')}], missing [${list('missing')}]`,
-    );
-  } catch (e) {
-    warn(`POST fixed for ${plan.sha.slice(0, 7)} failed: ${safe(e && e.name)}`);
+  const res = await fetch(`${apiBase}/v1/ci/feedback/fixed`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify(plan),
+    signal: AbortSignal.timeout(20000),
+  });
+  if (!res.ok) {
+    warn(`POST fixed for ${plan.sha.slice(0, 7)} (${plan.scope}) returned HTTP ${res.status}.`);
+    return false;
   }
+  const body = await res.json();
+  if (!confirmed(plan, body)) return false;
+  console.log(
+    `Linked ${plan.sha.slice(0, 7)} (${plan.scope}): updated [${body.updated.join(', ')}], ` +
+      `unchanged [${body.unchanged.join(', ')}]`,
+  );
+  return true;
 }
 
 async function main(argv) {
@@ -293,11 +278,15 @@ async function main(argv) {
   const eventPath = process.env.GITHUB_EVENT_PATH || '';
   if (!eventPath) {
     warn('GITHUB_EVENT_PATH is not set; nothing to do.');
-    return;
+    throw new Error('Missing event');
   }
   const event = JSON.parse(readFileSync(eventPath, 'utf8'));
   const push = pushCommits(process.env.GITHUB_EVENT_NAME || '', event);
-  if (!push || push.commits.length === 0) {
+  if (push && !event.deleted && (!Array.isArray(event.commits)
+      || event.commits.some((c) => !SHA_RE.test(c?.id) || typeof c.message !== 'string'))) {
+    throw new Error('Malformed push');
+  }
+  if (!push || event.deleted) {
     console.log('Not a push to develop/main with new commits; nothing to do.');
     return;
   }
@@ -306,26 +295,28 @@ async function main(argv) {
     notice('FEEDBACK_CI_TOKEN is not configured; skipping.');
     return;
   }
+  const github = githubClient();
   const range = compareRange(push.branch, event);
   if (range) {
-    const full = await compareCommits(range);
-    if (full && full.length > push.commits.length) {
-      console.log(`push event listed ${push.commits.length} commits; compare API returned ${full.length}.`);
-      push.commits = full;
-    } else if (!full) {
-      warn(`push event lists only ${push.commits.length} commits and compare failed; earlier commits may be missed.`);
+    try {
+      push.commits = await compareCommits(github, range, event);
+    } catch (e) {
+      warn('Incomplete compare results; refusing to register a partial push.');
+      throw e;
     }
+  } else if (event.size > event.commits.length ||
+      (push.branch === 'develop' && event.commits.length >= PUSH_EVENT_COMMIT_CAP && !/^0+$/.test(event.before))) {
+    warn('Incomplete push; cannot reconstruct the range safely.');
+    throw new Error('Incomplete push');
   }
-
   const prsBySha = new Map();
-  const lookups = push.commits.slice(-MAX_PR_LOOKUPS);
-  if (lookups.length < push.commits.length) {
-    warn(`push has ${push.commits.length} commits; PR descriptions are read for the last ${MAX_PR_LOOKUPS} only.`);
-  }
-  for (const c of lookups) {
-    const prs = await mergedPrsFor(c.sha, push.branch);
-    if (prs === null) break;
-    prsBySha.set(c.sha, prs);
+  for (const c of push.commits) {
+    try {
+      prsBySha.set(c.sha, await mergedPrsFor(github, c.sha, push.branch));
+    } catch (e) {
+      warn(`Incomplete PR lookup for ${c.sha.slice(0, 7)}; no writes attempted.`);
+      throw e;
+    }
   }
 
   const { plans, invalid } = planLinks(push.commits, prsBySha);
@@ -339,13 +330,23 @@ async function main(argv) {
   }
   if (dryRun) return;
   const apiBase = (process.env.FEEDBACK_API_BASE || DEFAULT_API_BASE).replace(/\/+$/, '');
-  for (const plan of plans) await postFixed(apiBase, token, plan);
+  let failed = 0;
+  for (const plan of plans) {
+    try {
+      if (await postFixed(apiBase, token, plan)) continue;
+    } catch (e) {
+      warn(`POST failed: ${safe(e?.name)}`);
+    }
+    failed++;
+    warn(`Unconfirmed batch ${plan.sha.slice(0, 7)} (${plan.scope}): ${plan.ids.join(', ')}`);
+  }
+  if (failed) throw new Error('Unconfirmed feedback links');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   main(process.argv.slice(2))
-    .catch((e) => warn(`unexpected failure: ${safe(e && e.name)}`))
-    .finally(() => {
-      process.exitCode = 0;
+    .catch((e) => {
+      console.log(`::error title=Feedback link::Incomplete feedback registration (${safe(e?.name)}). Check warnings before rerunning.`);
+      process.exitCode = 1;
     });
 }

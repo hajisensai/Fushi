@@ -106,6 +106,10 @@ const List<String> _kMethod = <String>[
   'Respect the user: pinned members, folder collections and user-confirmed '
       'links are reported as skipped; do not retry them. Only act when you are '
       'confident; list doubtful cases for the user instead of guessing.',
+  'Videos with archived=true were archived by the user: the files were '
+      'deleted on purpose and the entry is kept as a record (cover, metadata, '
+      'watch history). They are not broken or missing entries: organize them '
+      'like any other work and never suggest deleting them for having no file.',
   'Video placement problems (movies filed as season 0, wrong season / '
       'episode) go through video.library.audit and video.work.* tools.',
   'After each batch, re-read the affected part of library.map to verify. '

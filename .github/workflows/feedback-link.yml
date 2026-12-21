@@ -17,7 +17,7 @@
 #   tool/feedback_link.mjs 读取，**绝不**以 `${{ github.event.* }}` 内联进 run。
 # * 只稀疏检出 tool/feedback_link.mjs 这一个文件；不写仓库。
 # * 权限最小：contents: read（检出脚本）+ pull-requests: read（查关联 PR）。
-# * 没配 secret FEEDBACK_CI_TOKEN → ::notice 退出；任何接口失败只记 ::warning，不变红。
+# * 没配 secret FEEDBACK_CI_TOKEN → ::notice 退出；查询不全或登记未获确认时本工作流失败，核对后重跑。
 #
 # 守卫：fushi/test/build/feedback_workflow_guard_test.dart；
 # 解析：fushi/test/tools/feedback_link_script_test.dart。

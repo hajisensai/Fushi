@@ -80,6 +80,8 @@
     "POST /api/admin/library/curate/links/music",
     "GET /api/admin/library/agent/map",
     "POST /api/admin/library/agent/changes",
+    "POST /api/admin/library/archive",
+    "POST /api/admin/library/unarchive",
     "GET /api/admin/dictionaries",
     "PUT /api/admin/dictionaries/:name",
     "DELETE /api/admin/dictionaries/:name",
@@ -10085,6 +10087,91 @@
         ]
       },
       "needsConfirmation": true
+    },
+    "library.video.archive": {
+      "describe": {
+        "id": "library.video.archive",
+        "summary": "Delete the video files on this device but keep the entries as a keepsake (\"delete files, keep record\"): cover, metadata, watch history, statistics and collection membership stay, and the entries are marked archived (shown as Archived, not as missing; rescans and cleanups leave them alone). Subtitle files next to the videos are deleted too; files still used by another entry are kept and that entry is not archived. Remote streams and disc titles cannot be archived. The files cannot be restored.",
+        "method": "POST",
+        "path": "/api/admin/library/archive",
+        "risk": "irreversible",
+        "params": [
+          {
+            "name": "keys",
+            "type": "stringList",
+            "description": "Video entries, as `video:<bookUid>` keys from `library ls`. Give keys, collections, or both."
+          },
+          {
+            "name": "collections",
+            "type": "stringList",
+            "description": "Video collection ids (see `collection ls`): every video in the collection is included; the collection itself is kept."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "keys": {
+            "type": "array",
+            "description": "Video entries, as `video:<bookUid>` keys from `library ls`. Give keys, collections, or both.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "collections": {
+            "type": "array",
+            "description": "Video collection ids (see `collection ls`): every video in the collection is included; the collection itself is kept.",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": []
+      },
+      "needsConfirmation": true
+    },
+    "library.video.unarchive": {
+      "describe": {
+        "id": "library.video.unarchive",
+        "summary": "Clear the archived mark of video entries. Files are not touched: an entry whose file is still gone shows as missing again. (Importing or rescanning the file clears the mark by itself.) Undo marks them archived again.",
+        "method": "POST",
+        "path": "/api/admin/library/unarchive",
+        "risk": "write",
+        "undoable": true,
+        "params": [
+          {
+            "name": "keys",
+            "type": "stringList",
+            "description": "Video entries, as `video:<bookUid>` keys from `library ls`. Give keys, collections, or both."
+          },
+          {
+            "name": "collections",
+            "type": "stringList",
+            "description": "Video collection ids (see `collection ls`): every video in the collection is included; the collection itself is kept."
+          }
+        ]
+      },
+      "modelSchema": {
+        "type": "object",
+        "properties": {
+          "keys": {
+            "type": "array",
+            "description": "Video entries, as `video:<bookUid>` keys from `library ls`. Give keys, collections, or both.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "collections": {
+            "type": "array",
+            "description": "Video collection ids (see `collection ls`): every video in the collection is included; the collection itself is kept.",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": []
+      },
+      "needsConfirmation": false
     },
     "links.accept": {
       "describe": {

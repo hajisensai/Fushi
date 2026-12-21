@@ -353,6 +353,7 @@
   "anki_reposition_source_field_hint": "Leest het veld dat is gekoppeld aan {frequency-harmonic-rank} (FreqSort in Lapis); geen woordenboekopzoeking.",
   "anki_reposition_srs_order_hint": "Posities werken alleen als de volgorde van nieuwe kaarten in de herhaalstapel op \"Op positie\" staat; \"Op frequentie\" gebruikt in plaats daarvan de opgeslagen frequentierang van elke kaart.",
   "anki_reposition_summary": "$total nieuwe kaarten: $ranked met frequentie, $unranked zonder (blijven aan het einde). $changed posities veranderen.",
+  "anki_reposition_sync_warning": "Sync Anki on every device before repositioning. Repositioning updates these cards' modification time; if another device has study progress that hasn't synced here yet, the next sync will overwrite it with this device's \"new card\" state.",
   "anki_reposition_title": "Nieuwe kaarten herschikken op frequentie",
   "anki_reposition_unchanged": "De kaarten staan al in deze volgorde.",
   "anki_reposition_undo": "Laatste herschikking ongedaan maken",

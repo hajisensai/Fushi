@@ -767,13 +767,9 @@ const DECISION_COLUMNS_SQL = `SELECT d.*, a.nickname AS verdict_nick,
 export const LIST_DECISIONS_SQL = `${DECISION_COLUMNS_SQL}
   ORDER BY d.created_at DESC, d.id LIMIT ${DECISION_LIMITS.listMax}`;
 
-/**
- * 全部留言（带昵称），给 wrangler 模式的 CLI 用：它按 LIST_DECISIONS_SQL 的事项挑留言（attachNotes），窗口外的自然丢掉。
- * 不再写成 `decision_id IN (窗口子查询)`：那样要先把事项排一遍、逐条 seek，读量是留言数的近 3 倍。
- * Worker 端的全量读取见 loadDecisions（昵称另查，读量 = 留言数）。
- */
-export const LIST_NOTES_SQL = `SELECT n.*, a.nickname AS nick FROM decision_notes n LEFT JOIN accounts a ON a.id = n.account_id
-  ORDER BY n.created_at, n.id`;
+// CLI 只给已命中的卡片取留言。与单卡接口按相同顺序返回，昵称沿用原有账户关联。
+export const NOTES_BY_IDS_SQL = `SELECT n.*, a.nickname AS nick FROM decision_notes n LEFT JOIN accounts a ON a.id = n.account_id
+  WHERE n.decision_id IN (SELECT value FROM json_each(?1)) ORDER BY n.created_at, n.id`;
 
 /**
  * 一条事项在流程里的位置。wait = 本该是待执行、但挂着等待（blocked_on，迁移 0033）。
@@ -923,10 +919,10 @@ const CHANGED_SHARES_SQL = `${LIVE_SHARES_SQL} AND s.decision_id IN (${CHANGED_I
 const NEW_NOTES_SQL = `SELECT n.*, a.nickname AS nick FROM decision_notes n LEFT JOIN accounts a ON a.id = n.account_id WHERE n.id > ?1
   UNION SELECT n.*, a.nickname AS nick FROM decision_notes n LEFT JOIN accounts a ON a.id = n.account_id
     WHERE n.decision_id IN (SELECT id FROM decisions WHERE rowid > ?2)`;
-const DECISIONS_BY_IDS_SQL = `${DECISION_COLUMNS_SQL} WHERE d.id IN (SELECT value FROM json_each(?1))`;
+export const DECISIONS_BY_IDS_SQL = `${DECISION_COLUMNS_SQL} WHERE d.id IN (SELECT value FROM json_each(?1))`;
 
 /**
- * 留言排序：与 LIST_NOTES_SQL 的 ORDER BY n.created_at, n.id 同序。
+ * 留言排序：与 NOTES_BY_IDS_SQL 的 ORDER BY n.created_at, n.id 同序。
  * @param {DecisionNoteRow} a
  * @param {DecisionNoteRow} b
  * @returns {number}
@@ -941,7 +937,7 @@ function noteOrder(a, b) {
  * @param {{id: string, created_at: number}} b
  * @returns {number}
  */
-function decisionOrder(a, b) {
+export function decisionOrder(a, b) {
   return b.created_at - a.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
 }
 

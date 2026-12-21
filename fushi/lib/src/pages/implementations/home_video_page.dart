@@ -115,6 +115,8 @@ import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/disc/disc_share_manifest.dart'
     show DiscShareFile;
 import 'package:fushi/src/media/video/video_library_delete.dart';
+import 'package:fushi_engine/media/video/video_archive.dart'
+    show VideoArchiveResult, videoBookArchivable;
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart'
     show MediaServerBrowser, MediaServerImageKind;
 import 'package:fushi/src/media/video/media_server/media_server_images.dart'
@@ -287,6 +289,10 @@ part 'home_video/companion.part.dart';
 /// 系列上下文不再靠每个入口各自记得去查：侧边栏「继续观看」、统计页、发现页等入口此前
 /// 只传 bookUid，合集里的一集进播放页没有剧集列表 / 上下集 / 连播（BUG-4024）。
 /// 返回的 Future 在播放页关闭后完成（调用方据此刷新）。
+///
+/// 已归档的条目（用户删了原件、留下记录与封面，`archivedAt`）没有可播的东西：所有入口
+/// 都改进它的作品详情页（封面 / 资料 / 观看记录，播放按钮写明已归档，可取消归档），不进
+/// 播放页、不弹「资源缺失」。
 Future<void> openLocalVideoBook({
   required BuildContext context,
   required VideoBookRepository repo,
@@ -294,6 +300,22 @@ Future<void> openLocalVideoBook({
   int? playlistCollectionId,
   bool openBlurayMenu = false,
 }) async {
+  if ((await repo.getByBookUid(bookUid))?.archivedAt != null) {
+    if (!context.mounted) return;
+    await Navigator.push(
+      context,
+      adaptivePageRoute<void>(
+        context: context,
+        builder: (_) => VideoWorkDetailPage(
+          database: repo.database,
+          repository: repo,
+          workRef: VideoWorkRef.book(bookUid),
+          onChanged: () {},
+        ),
+      ),
+    );
+    return;
+  }
   final int? collectionId =
       playlistCollectionId ??
       await resolveVideoPlaylistCollectionId(repo: repo, bookUid: bookUid);
@@ -347,6 +369,15 @@ Future<void> openRemoteVideoStream({
 }
 
 enum _AllVideosLayout { grid, list }
+
+/// 已归档视频卡的封面滤镜：去饱和（亮度权重 Rec.709）并略压暗，一眼看出「原件已删、
+/// 留作纪念」。纯视觉层，与设计系统无关（两套外观同一处理）。
+const ColorFilter kArchivedCoverFilter = ColorFilter.matrix(<double>[
+  0.2126 * 0.85, 0.7152 * 0.85, 0.0722 * 0.85, 0, 0, //
+  0.2126 * 0.85, 0.7152 * 0.85, 0.0722 * 0.85, 0, 0, //
+  0.2126 * 0.85, 0.7152 * 0.85, 0.0722 * 0.85, 0, 0, //
+  0, 0, 0, 1, 0, //
+]);
 
 /// 卡面标签 chip 的渲染形状（BUG-1808）：本地条目带库里的颜色；互联远端条目 host
 /// 只下发标签**名**（[RemoteVideoInfo.tags]，标签本身每设备本地），同名标签在本机
@@ -939,6 +970,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 一决定：下次进库还挂着上次的筛选只会让人以为库空了）。
   VideoYearFilter _yearFilter = const VideoYearFilter.all();
   VideoWatchStatusFilter _watchStatusFilter = VideoWatchStatusFilter.all;
+
+  /// 归档筛选（已归档 = 删了原件、留下记录与封面）。
+  VideoArchiveFilter _archiveFilter = VideoArchiveFilter.all;
 
   /// 系列归属筛选（只在「全部视频」露出）。「全部视频」把整库逐条平铺，系列的
   /// 每一集都混在里面；这个档位让用户把已归进系列的集数收掉、只看还没成系列的
@@ -2812,6 +2846,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         completed: b.completedAt != null,
         lastPositionMs: b.lastPositionMs,
       ) &&
+      matchesVideoArchive(
+        filter: _archiveFilter,
+        archived: b.archivedAt != null,
+      ) &&
       matchesVideoMediaType(
         filter: _effectiveMediaTypeFilter,
         isAudio: _isAudioOnlyPathCached(
@@ -3111,20 +3149,42 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       // 「同时删除本地文件」只在选中集里至少有一条是本地文件时才摆出来
       // （全是远端流就没有文件可删，与同步勾选框「兑现不了就不显示」同一纪律）。
       // 只取选中的那些行（BUG-4748：原来整表 listAll 再过滤，大库全选时白读一遍）。
-      final bool anyLocalFile = (await widget.repo.getByBookUids(
+      final List<VideoBookRow> targetRows = await widget.repo.getByBookUids(
         targetUids,
-      )).any(videoBookHasLocalFiles);
+      );
+      final bool anyLocalFile = targetRows.any(videoBookHasLocalFiles);
+      // 「只删文件，保留记录」一档：至少一条有本机原件、还没归档才摆。
+      final bool anyArchivable = targetRows.any(videoBookArchivable);
       if (!mounted) return;
-      decision = await showDeleteScopeConfirm(
+      final DeleteConfirmChoice? choice = await showDeleteOrArchiveConfirm(
         context,
         title: t.dialog_delete,
         message: message,
+        archive: anyArchivable ? _archiveOption : null,
         db: ref.read(appProvider).database,
         localFilesSubtitle: anyLocalFile
             ? t.delete_local_files_video_desc
             : null,
         statisticsSubtitle: t.delete_statistics_video_desc,
       );
+      if (choice is ArchiveFilesChoice) {
+        if (!mounted || _batchDeleteInFlight) return;
+        _batchDeleteInFlight = true;
+        final FushiProgressDialogHandle progress = showFushiProgressDialog(
+          context: context,
+          title: t.video_library_delete_progress_title,
+          message: t.video_library_delete_progress_removing(n: mediaCount),
+        );
+        try {
+          await _archiveVideos(targetUids);
+        } finally {
+          progress.close();
+          _batchDeleteInFlight = false;
+        }
+        if (mounted) _exitSelectionMode();
+        return;
+      }
+      decision = (choice as DeleteEntriesChoice?)?.decision;
     } else {
       // 订阅快照在弹框前定死（删合集后归属线就断了，见
       // [CollectionOwnedSubscriptions]）；勾选态在框关后照读。
@@ -5082,7 +5142,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         // （[currentRevealHost] 移动端为 null），而流媒体书 / 远端库的 `videoPath`
         // 是 URL，本机根本没有文件可定位（[videoBookHasLocalFiles] 是纯函数判据，
         // 不吃 IO，放在 build 里安全）。
-        if (currentRevealHost() != null && videoBookHasLocalFiles(book))
+        // 已归档的原件已经删了，没有可定位的文件。
+        if (currentRevealHost() != null &&
+            videoBookHasLocalFiles(book) &&
+            book.archivedAt == null)
           DialogQuickAction(
             label: t.media_file_location_open,
             icon: Icons.folder_open_outlined,
@@ -5123,6 +5186,18 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
             onPressed: () {
               Navigator.pop(dialogContext);
               unawaited(_clearWatchProgress(book));
+            },
+          ),
+        // 已归档（删了原件、留作纪念）：取消归档（只清标记，不碰文件）。
+        if (book.archivedAt != null)
+          DialogQuickAction(
+            label: t.video_unarchive_action,
+            icon: FushiIcons.undo,
+            group: DialogActionGroup.organize,
+            slot: ItemMenuSlot.more,
+            onPressed: () {
+              Navigator.pop(dialogContext);
+              unawaited(_unarchiveVideos(<String>[book.bookUid]));
             },
           ),
       ],
@@ -6003,21 +6078,105 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     if (mounted) _refresh();
   }
 
+  /// 删除确认框里「只删文件，保留记录与封面」那一档的文案（单条 / 批量共用）。
+  DeleteArchiveOption get _archiveOption => DeleteArchiveOption(
+    deleteLabel: t.video_archive_mode_delete,
+    archiveLabel: t.video_archive_mode_archive,
+    description: t.video_archive_mode_desc,
+    confirmLabel: t.video_archive_confirm_action,
+  );
+
+  /// 「删除文件，保留记录与封面」：删 [bookUids] 的本机原件、条目标成已归档
+  /// （[archiveVideoBooksKeepingRecord]，与控制通道 `library.video.archive` 同一方法）。
+  Future<void> _archiveVideos(Iterable<String> bookUids) async {
+    final AppModel appModel = ref.read(appProvider);
+    final VideoArchiveResult result;
+    try {
+      result = await archiveVideoBooksKeepingRecord(
+        database: appModel.database,
+        pipeline: ref.read(downloadCenterProvider).videoDownloadPipelineService,
+        bookUids: bookUids,
+      );
+    } on Exception catch (e, stack) {
+      ErrorLogService.instance.log('HomeVideoPage.archiveVideos', e, stack);
+      if (!mounted) return;
+      _refreshAfterTagChange();
+      FushiToast.show(
+        msg: t.video_library_delete_failed(reason: '$e'),
+        severity: ToastSeverity.error,
+      );
+      return;
+    }
+    if (!mounted) return;
+    _refreshAfterTagChange();
+    reportVideoArchiveResult(result, source: 'HomeVideoPage.archiveVideos');
+  }
+
+  /// 取消归档（只清标记，文件不在的条目回到「文件缺失」）。
+  Future<void> _unarchiveVideos(Iterable<String> bookUids) async {
+    final int n = await unarchiveVideoBooks(
+      database: ref.read(appProvider).database,
+      bookUids: bookUids,
+    );
+    if (!mounted) return;
+    _refreshAfterTagChange();
+    if (n > 0) {
+      FushiToast.show(
+        msg: t.video_unarchive_done(n: n),
+        severity: ToastSeverity.success,
+      );
+    }
+  }
+
+  /// 合集菜单「删除文件，保留记录」：确认后删掉 [memberUids] 的本机原件、归档成员。
+  Future<void> _confirmArchiveCollection(
+    MediaCollectionRow collection,
+    List<String> memberUids,
+  ) async {
+    final bool ok = await showFushiConfirmDialog(
+      context: context,
+      title: t.video_archive_action,
+      message: t.video_archive_confirm_message(title: collection.name),
+      confirmLabel: t.video_archive_confirm_action,
+      icon: FushiIcons.bookmarks,
+      destructive: true,
+    );
+    if (!ok || !mounted) return;
+    await _archiveVideos(memberUids);
+  }
+
   Future<void> _confirmDelete(VideoBookRow book) async {
     final AppModel appModel = ref.read(appProvider);
-    final DeleteDecision? decision = await showDeleteScopeConfirm(
+    // 远端流（互联直传 / WebDAV / Jellyfin）磁盘上没有文件，不摆勾选框，也没有
+    // 「只删文件」一档（[videoBookArchivable]）；已归档的条目原件早删了，同样只剩
+    // 「删除条目」。
+    final bool hasLocalFiles = videoBookHasLocalFiles(book);
+    final String message = t.video_delete_confirm(title: book.title);
+    final String? localFilesSubtitle = hasLocalFiles
+        ? t.delete_local_files_video_desc
+        : null;
+    // 统计与「条目还在不在库里」正交：默认不勾，勾了才连观看时长/字数一起删。
+    final String statisticsSubtitle = t.delete_statistics_video_desc;
+    final DeleteConfirmChoice? choice = await showDeleteOrArchiveConfirm(
       context,
       title: t.video_delete_title,
-      message: t.video_delete_confirm(title: book.title),
+      message: message,
+      archive: videoBookArchivable(book) ? _archiveOption : null,
       db: appModel.database,
-      // 远端流（互联直传 / WebDAV / Jellyfin）磁盘上没有文件，不摆勾选框。
-      localFilesSubtitle: videoBookHasLocalFiles(book)
-          ? t.delete_local_files_video_desc
-          : null,
-      // 统计与「条目还在不在库里」正交：默认不勾，勾了才连观看时长/字数一起删。
-      statisticsSubtitle: t.delete_statistics_video_desc,
+      localFilesSubtitle: localFilesSubtitle,
+      statisticsSubtitle: statisticsSubtitle,
     );
-    if (decision == null || !mounted) return;
+    if (!mounted) return;
+    final DeleteDecision decision;
+    switch (choice) {
+      case null:
+        return;
+      case ArchiveFilesChoice():
+        await _archiveVideos(<String>[book.bookUid]);
+        return;
+      case DeleteEntriesChoice(decision: final DeleteDecision d):
+        decision = d;
+    }
     final VideoLibraryDeleteResult result;
     try {
       result = await deleteVideoBooksWithDecision(
@@ -6293,6 +6452,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                 _yearFilter,
                 _effectiveSeriesFilter,
                 _watchStatusFilter,
+                _archiveFilter,
                 _effectiveMediaTypeFilter,
                 _effectiveExtrasFilter,
                 _effectiveSourceFilter,
@@ -6377,6 +6537,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                     _yearFilter,
                     _effectiveSeriesFilter,
                     _watchStatusFilter,
+                    _archiveFilter,
                     _effectiveMediaTypeFilter,
                     _effectiveExtrasFilter,
                     _effectiveSourceFilter,
@@ -6414,6 +6575,11 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                                 filter: _watchStatusFilter,
                                 completed: false,
                                 lastPositionMs: v.positionMs,
+                              ) &&
+                              // 远端占位不是本机条目，谈不上归档。
+                              matchesVideoArchive(
+                                filter: _archiveFilter,
+                                archived: false,
                               ) &&
                               // BUG-2835：占位 DTO 没有文件路径、不属于本机任何来源——判
                               // 不出是不是音频 / 特典，就只在这三档都「全部」时出现，不猜。
@@ -10162,6 +10328,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   bool get _hasActivePanelFilter =>
       !_yearFilter.isAll ||
       _watchStatusFilter != VideoWatchStatusFilter.all ||
+      _archiveFilter != VideoArchiveFilter.all ||
       _specFilters.isNotEmpty ||
       _seriesFilterIsNonDefault ||
       _effectiveMediaTypeFilter != VideoMediaTypeFilter.all ||
@@ -10207,6 +10374,14 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           onTap: openPanel,
           onRemove: () =>
               setState(() => _watchStatusFilter = VideoWatchStatusFilter.all),
+        ),
+      if (_archiveFilter != VideoArchiveFilter.all)
+        LibraryActiveFilterChip(
+          key: const ValueKey<String>('video_active_filter_archive'),
+          label: _archiveFilterLabel(_archiveFilter),
+          onTap: openPanel,
+          onRemove: () =>
+              setState(() => _archiveFilter = VideoArchiveFilter.all),
         ),
       if (_specFilters.isNotEmpty)
         LibraryActiveFilterChip(
@@ -10335,6 +10510,17 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
             onSelected: (VideoWatchStatusFilter value) =>
                 update(() => setState(() => _watchStatusFilter = value)),
           ),
+          LibraryFilterChoiceSection<VideoArchiveFilter>(
+            key: const ValueKey<String>('video_filter_panel_archive'),
+            title: t.video_filter_archive,
+            values: VideoArchiveFilter.values,
+            selected: _archiveFilter,
+            allValue: VideoArchiveFilter.all,
+            allLabel: t.home_filter_all,
+            labelOf: _archiveFilterLabel,
+            onSelected: (VideoArchiveFilter value) =>
+                update(() => setState(() => _archiveFilter = value)),
+          ),
           LibraryFilterMultiChoiceSection<VideoSpecFilter>(
             key: const ValueKey<String>('video_filter_panel_spec'),
             title: t.video_filter_spec,
@@ -10406,6 +10592,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     setState(() {
       _yearFilter = const VideoYearFilter.all();
       _watchStatusFilter = VideoWatchStatusFilter.all;
+      _archiveFilter = VideoArchiveFilter.all;
       _mediaTypeFilter = VideoMediaTypeFilter.all;
       _extrasFilter = VideoExtrasFilter.all;
       _sourceFilter = null;
@@ -10782,6 +10969,12 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     VideoExtrasFilter.extras => t.video_filter_extras_only,
   };
 
+  String _archiveFilterLabel(VideoArchiveFilter filter) => switch (filter) {
+    VideoArchiveFilter.all => t.video_filter_archive,
+    VideoArchiveFilter.present => t.video_filter_archive_present,
+    VideoArchiveFilter.archived => t.video_filter_archive_only,
+  };
+
   String _watchStatusFilterLabel(
     VideoWatchStatusFilter filter,
   ) => switch (filter) {
@@ -10949,6 +11142,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       _searchQuery = '';
       _yearFilter = const VideoYearFilter.all();
       _watchStatusFilter = VideoWatchStatusFilter.all;
+      _archiveFilter = VideoArchiveFilter.all;
       _mediaTypeFilter = VideoMediaTypeFilter.all;
       _extrasFilter = VideoExtrasFilter.all;
       _sourceFilter = null;
@@ -11299,6 +11493,31 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       // 挂上去点了也看不出任何变化。「恢复默认」只在真有自有封面时出现——没有
       // 可恢复的东西就不该占一行菜单。
       extraListActions: <DialogListAction>[
+        // 「删除文件，保留记录」：删掉这部合集在本机的原件，成员条目 / 封面 / 资料 /
+        // 观看记录 / 合集本身都留着，标为已归档。还有可删原件的成员才出；已有归档成员
+        // 时给「取消归档」。
+        if (library.any(
+          (VideoBookRow b) =>
+              memberUids.contains(b.bookUid) && videoBookArchivable(b),
+        ))
+          DialogListAction(
+            label: t.video_archive_action,
+            icon: FushiIcons.bookmarks,
+            slot: ItemMenuSlot.more,
+            onPressed: () => unawaited(
+              _confirmArchiveCollection(collection, memberUidOrder),
+            ),
+          ),
+        if (library.any(
+          (VideoBookRow b) =>
+              memberUids.contains(b.bookUid) && b.archivedAt != null,
+        ))
+          DialogListAction(
+            label: t.video_unarchive_action,
+            icon: FushiIcons.undo,
+            slot: ItemMenuSlot.more,
+            onPressed: () => unawaited(_unarchiveVideos(memberUidOrder)),
+          ),
         // 整部标记已看 / 未看：本地成员写库，媒体服务器成员同步到服务器。
         ...(() {
           final targets = _collectionWatchedTargets(collection.id, <String>{
@@ -12433,7 +12652,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     // 还要重取（见 [_showVideoMenu]）。
     final ImageProvider? override = coverOverride?.call();
     final bool landscapeSlot = orientation == VideoCardOrientation.landscape;
-    final Widget coverImage = override != null
+    // 已归档：原件删了、记录与封面留作纪念。封面褪成灰调，副行打头写「已归档」并挂
+    // 图标；不探文件规格、不出「继续播放」。
+    final bool archived = book.archivedAt != null;
+    final Widget liveCover = override != null
         ? PortraitCoverImage(
             image: override,
             landscapeSlot: landscapeSlot,
@@ -12441,6 +12663,13 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                 _buildCover(book, poster: true, landscapeSlot: landscapeSlot),
           )
         : _buildCover(book, poster: true, landscapeSlot: landscapeSlot);
+    final Widget coverImage = archived
+        ? ColorFiltered(
+            key: ValueKey<String>('home_video_archived_cover_${book.bookUid}'),
+            colorFilter: kArchivedCoverFilter,
+            child: liveCover,
+          )
+        : liveCover;
     final String displayTitle = widget.section == VideoLibrarySection.series
         ? (_metadataWorkByBook[book.bookUid]?.title ?? book.title)
         : book.title;
@@ -12468,7 +12697,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     );
     // 原盘的规格由原盘角标说（BD / UHD），不再对盘目录跑 ffprobe。
     final String? specsPath =
-        isDiscMemberPath(rootRegistry.localPathOrEmpty(book.videoPath))
+        archived ||
+            isDiscMemberPath(rootRegistry.localPathOrEmpty(book.videoPath))
         ? null
         : rootRegistry.tryResolveNullable(book.videoPath);
     final FushiCard fushiCard = shelfCoverCard(
@@ -12502,13 +12732,14 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
               selected: selected,
               metaKey: ValueKey<String>('home_video_meta_${book.bookUid}'),
               subtitle: _buildCardWatchMeta(book, episodeCount: episodeCount),
+              leadingIcon: archived ? FushiIcons.bookmarks : null,
               progress: watchFrac ?? _bookPositionFraction(book),
               completed: book.completedAt != null,
               tags: tags,
               discBadge: discBadge,
               specsPath: specsPath,
               poster: _videoBlockMeta(bookUid: book.bookUid),
-              playsOnTap: onTapOverride == null && !_selectionMode,
+              playsOnTap: onTapOverride == null && !_selectionMode && !archived,
             )
           : Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -12549,6 +12780,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                       book,
                       episodeCount: episodeCount,
                     ),
+                    leadingIcon: archived ? FushiIcons.bookmarks : null,
                     // TODO-1346：多集按「看到第几集」、单视频按集内位置（不知道片长
                     // 就只有看完才满格）；都没有时不画进度条。
                     progress: watchFrac ?? _bookPositionFraction(book),
@@ -12606,6 +12838,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final bool playlist = episodeCount >= 2;
     final bool started = book.currentEpisode > 0 || book.lastPositionMs > 0;
     final List<String> parts = <String>[
+      // 已归档（删了原件、留作纪念）打头，观看记录照常跟在后面。
+      if (book.archivedAt != null) t.video_archive_badge,
       if (book.completedAt != null)
         t.video_stat_completed
       else if (playlist && started)

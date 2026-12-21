@@ -1,7 +1,10 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show VideoDownloadJobFilesNotDeleted, buildPersistedVideoDownloadJobDetails;
+    show
+        VideoDownloadJobDeleteIncomplete,
+        VideoDownloadRetainedBackendTorrent,
+        buildPersistedVideoDownloadJobDetails;
 import 'package:fushi_engine/sync/downloads/host_download_host.dart';
 
 /// 内存里的代下载 host：任务按 `j1`、`j2`… 发号，状态转移与管线同口径（暂停 =
@@ -24,8 +27,13 @@ class FakeDownloadHost implements HostDownloadHost {
   Exception? addError;
 
   /// 删除时被占用、删不掉的已下载文件（按任务 id）：与管线同口径，任务行照删，再抛
-  /// [VideoDownloadJobFilesNotDeleted]（只在实际删文件时）。
+  /// [VideoDownloadJobDeleteIncomplete]（只在实际删文件时）。
   final Map<String, List<String>> lockedFiles = <String, List<String>>{};
+
+  /// 删除时没能从下载后端摘掉的种子（任务 id → info hash）：与管线同口径，任务行照删，
+  /// 再抛带 [VideoDownloadJobDeleteIncomplete.retainedTorrent] 的
+  /// [VideoDownloadJobDeleteIncomplete]。
+  final Map<String, String> retainedTorrents = <String, String>{};
 
   int _seq = 0;
 
@@ -37,6 +45,7 @@ class FakeDownloadHost implements HostDownloadHost {
     getJobCalls = 0;
     addError = null;
     lockedFiles.clear();
+    retainedTorrents.clear();
     _seq = 0;
   }
 
@@ -137,9 +146,21 @@ class FakeDownloadHost implements HostDownloadHost {
     final bool effective = deleteFiles ?? deleteFilesByDefault;
     calls.add('delete $jobId files=$effective');
     jobs.remove(jobId);
-    final List<String>? locked = lockedFiles[jobId];
-    if (effective && locked != null && locked.isNotEmpty) {
-      throw VideoDownloadJobFilesNotDeleted(List<String>.unmodifiable(locked));
+    final List<String> locked = effective
+        ? lockedFiles[jobId] ?? const <String>[]
+        : const <String>[];
+    final String? retained = retainedTorrents[jobId];
+    if (locked.isNotEmpty || retained != null) {
+      throw VideoDownloadJobDeleteIncomplete(
+        deleteFiles: effective,
+        paths: List<String>.unmodifiable(locked),
+        retainedTorrent: retained == null
+            ? null
+            : VideoDownloadRetainedBackendTorrent(
+                torrentId: retained,
+                reason: 'the download backend refused to remove it',
+              ),
+      );
     }
     return effective;
   }

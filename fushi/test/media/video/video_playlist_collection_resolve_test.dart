@@ -166,19 +166,26 @@ void main() {
       );
       final int start = src.indexOf('Future<void>openLocalVideoBook({');
       expect(start, greaterThanOrEqualTo(0));
-      final int end = src.indexOf('Navigator.push(', start);
-      expect(end, greaterThan(start));
-      final String head = src.substring(start, end);
+      // 归档分支先推详情页并返回。定位播放器自己的 push，防止把详情页的
+      // mounted 检查当成异步解析合集之后的检查。
+      final int player = src.indexOf('VideoFushiPage.neutralized(', start);
+      expect(player, greaterThan(start));
+      final int push = src.lastIndexOf('Navigator.push(', player);
+      expect(push, greaterThan(start));
+      final String head = src.substring(start, push);
       expect(
         head,
-        contains(
+        endsWith(
           'playlistCollectionId??awaitresolveVideoPlaylistCollectionId('
-          'repo:repo,bookUid:bookUid)',
+          'repo:repo,bookUid:bookUid);if(!context.mounted)return;await',
         ),
       );
-      expect(head, contains('if(!context.mounted)return;'));
-      final String route = src.substring(end, end + 400);
-      expect(route, contains('playlistCollectionId:collectionId,'));
+      final int end = src.indexOf(')', player);
+      expect(end, greaterThan(player));
+      expect(
+        src.substring(player, end),
+        contains('playlistCollectionId:collectionId,'),
+      );
     });
 
     test('侧边栏「继续观看」仍走共享入口（不自建播放页路由）', () {

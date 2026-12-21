@@ -1125,9 +1125,8 @@ class VideoDownloadOrganizer {
   }) {
     if (_isExplicitExtra(file.name, sharedRoot: sharedRoot)) return false;
     if (file.size * 4 < largestVideo.size) return false;
-    final String fileName = _segments(file.name).last;
-    if (FilenameParser.parse(fileName).isMovieHint) return true;
-    return parseVideoFilename(fileName).episode == null;
+    // 带电影提示的文件解析层就不给集号（[VideoNameInfo.isMovieHint]）。
+    return parseVideoFilename(_segments(file.name).last).episode == null;
   }
 
   /// 该文件是否躺在发布组标记的特典目录里（共享根与文件名段都不参与判定）。
@@ -1457,12 +1456,14 @@ VideoPackEpisodeEvidence videoPackEpisodeEvidence(List<String> fileNames) {
     if (VideoDownloadOrganizer._isExplicitExtra(name, sharedRoot: sharedRoot)) {
       continue;
     }
-    final String fileName = VideoDownloadOrganizer._segments(name).last;
-    if (FilenameParser.parse(fileName).isMovieHint) {
+    final VideoNameInfo info = parseVideoFilename(
+      VideoDownloadOrganizer._segments(name).last,
+    );
+    if (info.isMovieHint) {
       movieHinted++;
       continue;
     }
-    final int? episode = parseVideoFilename(fileName).episode;
+    final int? episode = info.episode;
     if (episode == null) {
       unnumbered++;
     } else {

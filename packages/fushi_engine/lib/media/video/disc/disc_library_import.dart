@@ -23,6 +23,8 @@
 // 再被扫描器重扫时会对出两份合集。盘面图（封面写入走 app 层服务）由调用方经
 // [DiscCollectionReadyHook] 接，引擎不碰。
 
+import 'dart:io';
+
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
@@ -43,6 +45,8 @@ import 'package:fushi_engine/media/collections/shelf_sort.dart'
     show naturalCompare;
 import 'package:fushi_engine/media/media_extensions.dart'
     show isAudioOnlyMediaPath;
+import 'package:fushi_engine/media/video/scraper/filename_parser.dart'
+    show FilenameParser;
 import 'package:fushi_engine/media/video/video_filename_parser.dart'
     show VideoNameInfo, parseVideoPath;
 import 'package:fushi_engine/media/video/bluray/bluray_disc.dart';
@@ -169,7 +173,26 @@ class DiscLibraryImporter {
 
     int count = 0;
     final List<DiscLibraryImportedDisc> imported = <DiscLibraryImportedDisc>[];
-    for (final BlurayReleaseSet set in planBlurayReleaseSets(read)) {
+    final Map<String, List<String>> siblingFolders =
+        await discFolderNamesByRelease(read);
+    final Map<String, DiscFeature> parents = bonusDiscParents(
+      read.map(DiscFeature.of).whereType<DiscFeature>(),
+    );
+    final Map<String, List<BlurayDisc>> byMain = {};
+    for (final BlurayDisc disc in read) {
+      if (parents[disc.rootPath] case final DiscFeature main) {
+        (byMain[main.root] ??= []).add(disc);
+      }
+    }
+    final String? sourceRoot = sourceId == null
+        ? null
+        : (await _db.getMediaSourceById(sourceId))?.rootPath;
+    for (final BlurayReleaseSet set in planBlurayReleaseSets(
+      read
+          .where((BlurayDisc disc) => !parents.containsKey(disc.rootPath))
+          .toList(),
+      discFolderNamesByRelease: siblingFolders,
+    )) {
       final List<_PendingRemoval> removals = <_PendingRemoval>[];
       // 剧集组先把存量的整卷行就地改成第 1 集，合集对齐时按路径认回这一行。
       final List<_WholeTitleCarry> carries = <_WholeTitleCarry>[
@@ -193,6 +216,7 @@ class DiscLibraryImporter {
       final _DiscCollection? collection = set.episodic
           ? await _importReleaseSetCollection(
               set: set,
+              sourceRoot: sourceRoot,
               entries: <PlaylistEntry>[
                 for (final BlurayDisc disc in set.discs)
                   ...entriesByDisc[disc]!,
@@ -239,6 +263,19 @@ class DiscLibraryImporter {
           );
         }
       }
+      final List<BlurayDisc> bonuses = [
+        for (final BlurayDisc disc in set.discs) ...?byMain[disc.rootPath],
+      ];
+      if (collection != null) {
+        for (final BlurayDisc bonus in bonuses) {
+          await _dissolveSupersededDiscCollections(
+            bonus,
+            keepCollectionId: collection.id,
+            removals: removals,
+            proposeOnly: true,
+          );
+        }
+      }
       // 回收之后再记建议：被回收的整卷行已不在合集里，不该再请用户确认移出它。
       await _settleRemovals(removals);
       if (collection == null) continue;
@@ -251,9 +288,12 @@ class DiscLibraryImporter {
       // 整盘合集后重扫特典照样复活）。盘已读好，整盘一次入库。
       final Set<String> deleted =
           deletedExtras[collection.name] ?? const <String>{};
-      for (final BlurayDisc disc in set.discs) {
+      for (final BlurayDisc disc in [...set.discs, ...bonuses]) {
         final List<String> extras = <String>[
-          for (final BlurayTitle extra in disc.extras)
+          for (final BlurayTitle extra in [
+            ...disc.extras,
+            if (parents.containsKey(disc.rootPath)) ...disc.titles,
+          ])
             if (!isBlurayExtraDeleted(deleted, extra.playlistPath))
               extra.playlistPath,
         ];
@@ -272,7 +312,8 @@ class DiscLibraryImporter {
             name: collection.name,
             collectionId: collection.id,
             titlePaths: <String>[
-              for (final PlaylistEntry entry in entriesByDisc[disc]!)
+              for (final PlaylistEntry entry
+                  in entriesByDisc[disc] ?? const <PlaylistEntry>[])
                 entry.path,
             ],
             created: collection.created && identical(disc, set.discs.first),
@@ -811,6 +852,7 @@ class DiscLibraryImporter {
     BlurayDisc disc, {
     required int keepCollectionId,
     required List<_PendingRemoval> removals,
+    bool proposeOnly = false,
   }) async {
     final Set<String> discUids = <String>{
       for (final VideoBookRow row in await _rowsOnDisc(disc.rootPath))
@@ -838,6 +880,18 @@ class DiscLibraryImporter {
         entry.key,
       );
       if (collection?.collectionType != 'playlist') continue;
+      if (proposeOnly) {
+        for (final MediaCollectionItemRow item in entry.value) {
+          removals.add(
+            _PendingRemoval(
+              collectionId: entry.key,
+              uid: item.entryKey,
+              reasonCode: kMemberRemovalReasonDiscExtra,
+            ),
+          );
+        }
+        continue;
+      }
       await _retire(
         entry.key,
         <String>[
@@ -855,6 +909,7 @@ class DiscLibraryImporter {
   /// 盘到了按键并进来。成员每轮按盘序 × 盘内集序重排。
   Future<_DiscCollection?> _importReleaseSetCollection({
     required BlurayReleaseSet set,
+    required String? sourceRoot,
     required List<PlaylistEntry> entries,
     required int? sourceId,
     required bool restoreDissolvedGroups,
@@ -862,10 +917,24 @@ class DiscLibraryImporter {
     required List<_PendingRemoval> removals,
   }) async {
     final String release = normalizeVideoPath(set.parentPath);
+    // 名称只参与新建；认回与排序仍按原来的盘名词干。
+    String displayName = set.name;
+    if (set.discs.length >= 2 &&
+        (sourceRoot == null || normalizeVideoPath(sourceRoot) != release) &&
+        set.discs.every(
+          (BlurayDisc disc) =>
+              isDiscVolumeLabel(disc.name) &&
+              disc.name == p.basename(p.normalize(disc.rootPath)),
+        )) {
+      final String cleaned = FilenameParser.parse(
+        p.basename(set.parentPath),
+      ).title.trim();
+      if (cleaned.isNotEmpty) displayName = cleaned;
+    }
     final _DiscCollection? collection = await _resolveDiscCollection(
       organizeKey: blurayReleaseSetOrganizeKey(set),
       nameCandidates: blurayCollectionNameCandidates(
-        set.name,
+        displayName,
         set.discs.first.rootPath,
       ),
       entries: entries,
@@ -1504,6 +1573,70 @@ class DiscLibraryImporter {
     }
     return collection;
   }
+}
+
+/// [discs] 里作品名尾部带裸序号（[parseDiscOrdinalSuffix] 非显式，`K_ON2_1`）的剧集盘，
+/// 各自发布目录（[discReleaseDirectory]）下与它只差尾部序号的蓝光盘目录名（直接含
+/// `BDMV`，或隔一层 `BD` 这类介质包装再含 `BDMV`）。供 [planBlurayReleaseSets] 判裸序号
+/// 的兄弟旁证：本轮读不出的盘也在场，分组键不随「这一轮读到了几张」变。
+///
+/// 先按名字筛、再碰磁盘：发布目录可能是整个片库的根，不为没有裸序号的盘逐个探子目录。
+/// 列不出的目录（权限、网络盘掉线）当没有旁证。
+Future<Map<String, List<String>>> discFolderNamesByRelease(
+  Iterable<BlurayDisc> discs,
+) async {
+  final Map<String, Set<String>> headsByRelease = <String, Set<String>>{};
+  for (final BlurayDisc disc in discs) {
+    if (!disc.titles.any((BlurayTitle title) => title.isEpisode)) continue;
+    final DiscOrdinalSuffix? suffix = parseDiscOrdinalSuffix(
+      blurayReleaseStem(disc),
+    );
+    if (suffix == null || suffix.explicit) continue;
+    (headsByRelease[discReleaseDirectory(disc.rootPath)] ??= <String>{}).add(
+      suffix.stem.toLowerCase(),
+    );
+  }
+  final Map<String, List<String>> result = <String, List<String>>{};
+  for (final MapEntry<String, Set<String>> entry in headsByRelease.entries) {
+    final List<String> names = <String>[];
+    try {
+      await for (final FileSystemEntity child in Directory(entry.key).list()) {
+        if (child is! Directory) continue;
+        final String name = p.basename(child.path);
+        final DiscOrdinalSuffix? suffix = parseDiscOrdinalSuffix(
+          stripDiscVolumeMarker(name),
+        );
+        if (suffix == null ||
+            suffix.explicit ||
+            !entry.value.contains(suffix.stem.toLowerCase())) {
+          continue;
+        }
+        if (await _holdsBdmv(child)) names.add(name);
+      }
+    } on FileSystemException {
+      // 列不出：没有旁证，只凭本轮读到的盘并组。
+    }
+    result[entry.key] = names;
+  }
+  return result;
+}
+
+/// [folder] 是不是一张蓝光盘的盘目录：直接含 `BDMV`，或它下面的介质包装目录
+/// （[isDiscMediumWrapperName]）含 `BDMV`。
+Future<bool> _holdsBdmv(Directory folder) async {
+  if (await Directory(p.join(folder.path, 'BDMV')).exists()) return true;
+  try {
+    await for (final FileSystemEntity child in folder.list()) {
+      if (child is Directory &&
+          isDiscMediumWrapperName(p.basename(child.path)) &&
+          await Directory(p.join(child.path, 'BDMV')).exists()) {
+        return true;
+      }
+    }
+  } on FileSystemException {
+    return false;
+  }
+  return false;
 }
 
 /// 原盘合集记「移出成员」待确认建议时的整理运行 trigger。

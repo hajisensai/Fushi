@@ -173,7 +173,7 @@ class ServerDownloadHost with PipelineHostDownloadJobs {
   String? _resolvedBackend;
 
   bool get configured => _resolvedBackend != null;
-  bool get _qbConfigured => (config.qbittorrentUrl ?? '').trim().isNotEmpty;
+  bool get _qbConfigured => config.qbittorrentConfigured;
 
   /// 内置引擎库：配置显式路径（只试这一个）；null = 加载器的默认候选（`FUSHI_TORRENT_LIB`、
   /// 可执行文件旁、bundle 的 `lib/`、裸名，见 `NativeLibraryLoader`）。

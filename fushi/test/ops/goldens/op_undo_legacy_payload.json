@@ -407,6 +407,12 @@
     "scoped": "backend",
     "byId": "backend"
   },
+  "library.video.unarchive": {
+    "empty": "backend",
+    "snapshot": "backend",
+    "scoped": "backend",
+    "byId": "backend"
+  },
   "links.accept": {
     "empty": "backend",
     "snapshot": "backend",
