@@ -17,6 +17,7 @@ import 'package:fushi/src/anki/anki_deck_reposition.dart';
 import 'package:fushi/src/anki/anki_deck_reposition_runner.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -369,6 +370,7 @@ class _RepositionDialogState extends State<_RepositionDialog> {
       final bool confirmed = await showAnkiRepositionPreviewDialog(
         context,
         plan,
+        srsTarget: _srsTarget,
       );
       if (!confirmed || !mounted) return;
       final AnkiRepositionOutcome? outcome =
@@ -609,9 +611,16 @@ String ankiRepositionProgressLabel(
 };
 
 /// 预览：汇总 + 前若干条（位置 / 表达式 / rank）。返回 true = 用户点了执行。
+///
+/// [srsTarget] 为 false（重排的是 Anki 牌组）且有卡要写时，显示同步风险提示
+/// （反馈 aA3fKlAm45）：整组重排会刷新这些卡的修改时间，Anki 同步按修改时间裁决
+/// 卡片冲突；别的设备上学过但还没同步过来的卡，下次同步会被这里的「新卡」状态
+/// 覆盖。自动重排已经只写本机新制的卡，手动整组重排是用户主动确认的，所以在确认
+/// 前把这个风险说清楚。Fushi 复习的牌组不经 Anki 同步，不显示。
 Future<bool> showAnkiRepositionPreviewDialog(
   BuildContext context,
   AnkiRepositionPlan plan, {
+  required bool srsTarget,
   int maxRows = 40,
 }) async {
   final bool? confirmed = await showAppDialog<bool>(
@@ -650,6 +659,14 @@ Future<bool> showAnkiRepositionPreviewDialog(
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),
+                ),
+              ],
+              if (!srsTarget && plan.changed > 0) ...<Widget>[
+                const SizedBox(height: 12),
+                FushiInlineNotice(
+                  key: const Key('anki_reposition_sync_warning'),
+                  severity: FushiNoticeSeverity.warning,
+                  message: t.anki_reposition_sync_warning,
                 ),
               ],
               const SizedBox(height: 12),

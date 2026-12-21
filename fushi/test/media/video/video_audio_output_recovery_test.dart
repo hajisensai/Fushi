@@ -324,7 +324,7 @@ void main() {
         '-f',
         'lavfi',
         '-i',
-        'sine=frequency=440:duration=60',
+        'anullsrc=r=44100:cl=mono:d=60',
         '-c:v',
         'libx264',
         '-preset',

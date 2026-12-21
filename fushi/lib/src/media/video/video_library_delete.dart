@@ -36,6 +36,8 @@ import 'package:fushi_engine/media/video/bluray/bluray_library_title.dart'
         BlurayExtraDeletionTombstone,
         planBlurayExtraDeletionTombstones,
         writeBlurayExtraDeletionTombstones;
+import 'package:fushi_engine/media/video/video_archive.dart'
+    show VideoArchiveResult, archiveVideoBooks;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
     show LocalVideoFileDeleteHooks;
@@ -145,27 +147,10 @@ Future<VideoLibraryDeleteResult> deleteVideoBooksWithDecision({
       deleteLocalFiles: decision.deleteLocalFiles,
       removeFromCollections: removeFromCollections,
       localFileHooks: decision.deleteLocalFiles
-          ? LocalVideoFileDeleteHooks(
-              beforeDelete: (List<String> candidates) async {
-                // ① 正握着这些文件的播放器先放句柄（Windows 上不放就是 errno 32）。
-                await MediaHandleRegistry.instance.releaseHolding(candidates);
-                // ② 还在做种的文件先在后端标 skip，种子才不会因缺文件被停掉。
-                await prepareVideoDownloadJobsForLocalDelete(
-                  database: database,
-                  candidatePaths: candidates,
-                  pipeline: pipeline,
-                );
-              },
-              afterDelete: (LocalFileDeleteReport result) async {
-                report = result;
-                if (result.removed.isEmpty) return;
-                await reconcileVideoDownloadJobsAfterLocalDelete(
-                  database: database,
-                  deletedPaths: result.removedSet,
-                  pipeline: pipeline,
-                );
-                database.notifyVideoLibraryChanged();
-              },
+          ? _localFileDeleteHooks(
+              database: database,
+              pipeline: pipeline,
+              onReport: (LocalFileDeleteReport result) => report = result,
             )
           : null,
       afterDeleteBeforeReclaim: afterDeleteBeforeReclaim,
@@ -216,6 +201,97 @@ Future<VideoLibraryDeleteResult> deleteVideoBooksWithDecision({
     }
   }
   return (deleted: deleted, failed: failed, localFiles: report);
+}
+
+/// 删本机原件的前后挂钩（「删除条目 + 同时删除本地文件」与「删除文件，保留记录」共用
+/// 同一对，顺序见库文档 ①②③④）：删前放句柄、把做种文件在下载后端标 skip，删后按归属
+/// 对账下载任务。[onReport] 收逐条删除结果。
+LocalVideoFileDeleteHooks _localFileDeleteHooks({
+  required FushiDatabase database,
+  required VideoDownloadPipelineService? pipeline,
+  required void Function(LocalFileDeleteReport report) onReport,
+}) => LocalVideoFileDeleteHooks(
+  beforeDelete: (List<String> candidates) async {
+    // ① 正握着这些文件的播放器先放句柄（Windows 上不放就是 errno 32）。
+    await MediaHandleRegistry.instance.releaseHolding(candidates);
+    // ② 还在做种的文件先在后端标 skip，种子才不会因缺文件被停掉。
+    await prepareVideoDownloadJobsForLocalDelete(
+      database: database,
+      candidatePaths: candidates,
+      pipeline: pipeline,
+    );
+  },
+  afterDelete: (LocalFileDeleteReport result) async {
+    onReport(result);
+    if (result.removed.isEmpty) return;
+    await reconcileVideoDownloadJobsAfterLocalDelete(
+      database: database,
+      deletedPaths: result.removedSet,
+      pipeline: pipeline,
+    );
+    database.notifyVideoLibraryChanged();
+  },
+);
+
+/// 「删除文件，保留记录与封面」（归档，用户 2026-12-17）的 UI / 控制通道统一入口：删掉
+/// [bookUids] 的本机原件（含 sidecar 字幕），条目、封面、刮削资料、观看记录、统计与合集
+/// 成员关系都留着，标成「已归档」。删的是一整部作品时，它名下的附属行（本地特典 / 下载
+/// 整理出的附件）一起归档，与删除条目同一扩展口径（[videoWorkCompanionBookUids]）。
+///
+/// 删原件与「删除条目 + 同时删除本地文件」同一套判据、护栏与挂钩（[archiveVideoBooks]、
+/// [_localFileDeleteHooks]）：先放句柄、做种文件先标 skip，删完对账下载任务——做种中的
+/// 任务按同一条归属判据摘掉这些文件或整个作废，`deleteFiles` 的既有语义不变。
+Future<VideoArchiveResult> archiveVideoBooksKeepingRecord({
+  required FushiDatabase database,
+  required VideoDownloadPipelineService? pipeline,
+  required Iterable<String> bookUids,
+}) async {
+  final List<String> requested = bookUids.toList(growable: false);
+  final VideoArchiveResult result = await archiveVideoBooks(
+    database: database,
+    bookUids: <String>[
+      ...requested,
+      ...await videoWorkCompanionBookUids(database, requested),
+    ],
+    localFileHooks: _localFileDeleteHooks(
+      database: database,
+      pipeline: pipeline,
+      onReport: (_) {},
+    ),
+  );
+  if (result.archived.isNotEmpty) database.notifyVideoLibraryChanged();
+  return result;
+}
+
+/// 取消归档（手动）：只清标记，不碰文件——文件已经不在的条目随之回到「文件缺失」，
+/// 点开照常提示重新导入 / 重选文件。返回清掉标记的条数。
+Future<int> unarchiveVideoBooks({
+  required FushiDatabase database,
+  required Iterable<String> bookUids,
+}) async {
+  final int changed = await database.clearVideoBooksArchived(bookUids);
+  if (changed > 0) database.notifyVideoLibraryChanged();
+  return changed;
+}
+
+/// 把一次归档的结果告诉用户：成功几部；没删干净而没归档的、本机原件删除失败的如实提示。
+void reportVideoArchiveResult(
+  VideoArchiveResult result, {
+  required String source,
+}) {
+  if (result.archived.isNotEmpty) {
+    FushiToast.show(
+      msg: t.video_archive_done(n: result.archived.length),
+      severity: ToastSeverity.success,
+    );
+  }
+  if (result.filesRemain.isNotEmpty) {
+    FushiToast.show(
+      msg: t.video_archive_files_remain(n: result.filesRemain.length),
+      severity: ToastSeverity.warning,
+    );
+  }
+  reportLocalFileDeleteFailures(result.localFiles, source: source);
 }
 
 /// 把一次视频库删除的失败告诉用户（BUG-2754）：有行没删掉就弹 warning toast

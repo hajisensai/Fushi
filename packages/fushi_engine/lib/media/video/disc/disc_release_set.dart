@@ -3,7 +3,9 @@
 // 一部 TV 动画的蓝光发布是几张盘（`Disc 1` / `Disc 2`，盘内标题 `…上巻` / `…下巻`）。
 // 每张盘各建一个合集时，库里是几个互不相干的条目，各自绑到同一部作品、各自从第 1 集
 // 数起。这里把「同一上级目录下、去掉卷标后同名」的剧集盘分到一组：一组一个合集，
-// 成员按盘序 × 盘内集序排，集号由刮削协调器按这个顺序连续编下去。
+// 成员按盘序 × 盘内集序排，集号由刮削协调器按这个顺序连续编下去。卷标既有显式的
+// （`上巻` `Vol.1` `K_ON_BD_01`），也有原样拷出的盘卷标目录上的裸序号（`K_ON2_1` …
+// `K_ON2_9`），后者要同目录兄弟盘作旁证（[releaseSetStem]，BUG-6239）。
 //
 // 盘根外面可能还包着一层只写介质的目录（`ぼっち・ざ・ろっく！ vol.1/BD/BDMV`）：
 // 这层不是「哪张盘」，卷号与作品名都在它的上一层，发布目录要再往上一层
@@ -19,13 +21,102 @@ import 'package:fushi_engine/media/collections/shelf_sort.dart'
     show naturalCompare;
 import 'package:fushi_engine/media/video/bluray/bluray_disc.dart';
 
-/// 盘名 / 发布目录名尾部的卷标：`上巻` `下巻` `第2巻` `Vol.1` `Disc 2` `BD1`。
+// ── 盘序号：唯一实现 ──────────────────────────────────────────────────────────
+//
+// 盘名 / 盘目录名尾部的「第几张盘」有两类写法，全仓只在这里认（分组、排序、刮削
+// 检索词共用，BUG-6239）：
+// - 显式卷标：`上巻` `第2巻` `Vol.1` `Disc 2` `BD1` `K_ON_BD_01`——自己就说明了是卷号，
+//   见到就剥；
+// - 裸序号：`K_ON2_1` `BOCCHI THE ROCK! 6` 尾部用分隔符隔开的 1～3 位数字——光凭名字
+//   分不清是卷号还是番名的一部分（`AREA 86`、`Mob Psycho 100`），要有旁证才剥：盘目录
+//   名上的显式卷号与它相同（[_stripMetaDiscVolume]），或同一发布目录里有别的盘只差
+//   这个序号（[planBlurayReleaseSets] 的兄弟旁证）。
+//
+// fushi_core 的 `discIdentityName`（`_bareDiscOrdinal`）也认盘序号，但它派生的是持久化
+// 的 bookUid，判据冻结、不并进这里。
+
+/// 显式卷标：`上巻` `下巻` `第2巻` `Vol.1` `Disc 2` `BD1`。
 /// `前編` / `後編` 不在内——它们是片名的一部分（`最終楽章 前編`）。
 final RegExp _discVolumeMarker = RegExp(
   r'[\s　._-]*(?:([上中下])[巻卷]|第?\s*(\d{1,2})\s*[巻卷]|'
   r'(?:Vol(?:ume)?\.?|Disc|Disk|BD|DVD)[\s._-]*(\d{1,2}))$',
   caseSensitive: false,
 );
+
+/// 裸序号：词干 + 分隔符 + 1～3 位数字（`K_ON2_1`、`TWO SHOW 2`）。分隔符必须有，
+/// `86`、`K_ON2` 这种数字直接贴着文字的不算。
+final RegExp _bareDiscOrdinal = RegExp(r'^(.*\S)[\s　._-]+(\d{1,3})$');
+
+/// 名字尾部的盘序号：剥掉后的词干 + 序号 + 是不是显式卷标。
+class DiscOrdinalSuffix {
+  const DiscOrdinalSuffix({
+    required this.stem,
+    required this.number,
+    required this.explicit,
+  });
+
+  /// 去掉盘序号（及它前面的分隔符）后的词干，非空。
+  final String stem;
+
+  /// 序号：`上/中/下` = 1/2/3，其余取数字。
+  final int number;
+
+  /// 显式卷标（见文件头）；false 是要旁证才能剥的裸序号。
+  final bool explicit;
+}
+
+/// 显式卷标匹配 [marker] 说的卷号：`上/中/下` = 1/2/3，其余取数字。
+int? _markerNumber(Match marker) {
+  final String? kanji = marker.group(1);
+  if (kanji != null) return const <String, int>{'上': 1, '中': 2, '下': 3}[kanji];
+  return int.tryParse(marker.group(2) ?? marker.group(3) ?? '');
+}
+
+/// [name] 尾部的盘序号。显式卷标优先于裸序号；整个名字就是显式卷标（`Disc 1`、
+/// `上巻`，剥掉后什么都不剩）或没有盘序号时返回 null。
+DiscOrdinalSuffix? parseDiscOrdinalSuffix(String name) {
+  final String trimmed = name.trim();
+  final Match? marker = _discVolumeMarker.firstMatch(trimmed);
+  if (marker != null) {
+    final String stem = trimmed.substring(0, marker.start).trim();
+    final int? number = _markerNumber(marker);
+    if (stem.isEmpty || number == null) return null;
+    return DiscOrdinalSuffix(stem: stem, number: number, explicit: true);
+  }
+  final Match? bare = _bareDiscOrdinal.firstMatch(trimmed);
+  if (bare == null) return null;
+  final String stem = bare
+      .group(1)!
+      .replaceFirst(RegExp(r'[\s　._-]+$'), '')
+      .trim();
+  if (stem.isEmpty) return null;
+  return DiscOrdinalSuffix(
+    stem: stem,
+    number: int.parse(bare.group(2)!),
+    explicit: false,
+  );
+}
+
+/// 去掉盘名尾部的显式卷标（`魔女の旅々　上巻` → `魔女の旅々`）；整个名字就是卷标时
+/// 原样返回，不给出空标题。裸序号不剥（见文件头）。
+String stripDiscVolumeMarker(String name) {
+  final DiscOrdinalSuffix? suffix = parseDiscOrdinalSuffix(name);
+  return suffix != null && suffix.explicit ? suffix.stem : name.trim();
+}
+
+/// [name] 尾部显式卷标说的是第几卷（整个名字就是卷标的 `Disc 10` 也算）；没有显式
+/// 卷标返回 null。
+int? discVolumeNumber(String name) {
+  final Match? marker = _discVolumeMarker.firstMatch(name.trim());
+  return marker == null ? null : _markerNumber(marker);
+}
+
+/// 盘卷标（UDF 卷标识）形状的名字：只有大写字母、数字，用 `_` 连成几段（`K_ON2_1`、
+/// `EIGA_K_ON`）。这是压盘时写进盘里的机器标识，原样拷出来的盘根目录常就叫这个；
+/// 它不是给人看的片名，拿去搜资料库搜不到，有人起的目录名（套装目录）时排在后面。
+bool isDiscVolumeLabel(String name) =>
+    RegExp(r'^[A-Z0-9]+(?:_[A-Z0-9]+)+$').hasMatch(name.trim()) &&
+    RegExp('[A-Z]').hasMatch(name);
 
 /// 只说明「这是第几张盘 / 什么介质」、不带作品名的目录名：`Disc 1` `BD` `BDROM`
 /// `DVD2` `Vol.3` `上巻`。纯数字目录不算（目录 `86` 是番名）。
@@ -35,32 +126,41 @@ final RegExp _genericDiscDirectory = RegExp(
   caseSensitive: false,
 );
 
-/// 去掉盘名尾部的卷标（`魔女の旅々　上巻` → `魔女の旅々`）；整个名字就是卷标时
-/// 原样返回，不给出空标题。
-String stripDiscVolumeMarker(String name) {
-  final String trimmed = name.trim();
-  final String stripped = trimmed.replaceFirst(_discVolumeMarker, '').trim();
-  return stripped.isEmpty ? trimmed : stripped;
-}
-
 /// [name] 是不是只有卷标 / 介质名、不带作品名的目录名。
 bool isGenericDiscDirectoryName(String name) =>
     _genericDiscDirectory.hasMatch(name.trim());
 
 /// 只说明介质、不带卷号的包装目录：`BD` `BDROM` `DVD` `BLURAY` `UHD` `DISC`。
 /// 带数字或上中下的（`Disc 1` `上巻`）是「第几张盘」目录本身，不是包装。
-bool _isMediumWrapperDirectory(String name) =>
+bool isDiscMediumWrapperName(String name) =>
     isGenericDiscDirectoryName(name) && !RegExp(r'[0-9０-９上中下]').hasMatch(name);
+
+// ── 盘根路径上的几层目录：唯一实现 ────────────────────────────────────────────
+//
+// 盘根（含 `BDMV` / `VIDEO_TS` 的那层）→ 跳过 `BD` 这类介质包装 → 盘目录（「哪张盘」，
+// `K_ON2_1`、`ぼっち vol.1`、`Disc 1`）→ 上一层是发布目录（同一发布的几张盘共享，
+// 套装目录 `[BDMV][K-ON!!][Vol.1-Vol.9 Fin]`）。入库并组（[discFolderPath] /
+// [discReleaseDirectory]）与刮削检索词（[discPathTitleNames]）都按这一个判据走。
+
+/// 盘根各段 [rootSegments]（最后一段是盘根）里盘目录的下标：从盘根往上跳过介质包装
+/// 目录；全是包装时取第 0 段。
+int discFolderSegmentIndex(List<String> rootSegments) {
+  int index = rootSegments.length - 1;
+  while (index > 0 && isDiscMediumWrapperName(rootSegments[index])) {
+    index--;
+  }
+  return index;
+}
 
 /// 一张盘的盘目录：从盘根（含 `BDMV` 的那层）往上跳过 `BD` 这类介质包装目录后的
 /// 那一层。`…/ぼっち・ざ・ろっく！ vol.1/BD` → `…/ぼっち・ざ・ろっく！ vol.1`；
 /// `…/Show/Disc 1` 原样返回。
 String discFolderPath(String discRootPath) {
   String folder = p.normalize(discRootPath);
-  while (_isMediumWrapperDirectory(p.basename(folder))) {
-    final String parent = p.dirname(folder);
-    if (parent == folder) break;
-    folder = parent;
+  final List<String> segments = p.split(folder);
+  final int up = segments.length - 1 - discFolderSegmentIndex(segments);
+  for (int i = 0; i < up; i++) {
+    folder = p.dirname(folder);
   }
   return folder;
 }
@@ -70,31 +170,107 @@ String discFolderPath(String discRootPath) {
 String discReleaseDirectory(String discRootPath) =>
     p.dirname(discFolderPath(discRootPath));
 
-/// 盘内 META 标题尾部的裸卷号（`BOCCHI THE ROCK! 6`）。
-final RegExp _bareTrailingNumber = RegExp(r'^(.*\S)[\s　]+0*(\d{1,2})$');
-
-/// 去掉 META 盘名尾部的卷标。除 [stripDiscVolumeMarker] 认的显式卷标外，尾部裸数字
-/// 只在与盘目录名上的显式卷号（`… vol.6`）相同时才当卷号剥掉——光凭盘名分不清
-/// `BOCCHI THE ROCK! 6`（第 6 卷）和 `86`（番名），盘目录名给出了旁证才剥。
-String _stripMetaDiscVolume(String name, String discFolder) {
-  final String stripped = stripDiscVolumeMarker(name);
-  if (stripped != name.trim()) return stripped;
-  final int? folderVolume = discVolumeNumber(p.basename(discFolder));
-  if (folderVolume == null) return stripped;
-  final Match? match = _bareTrailingNumber.firstMatch(stripped);
-  if (match == null || int.parse(match.group(2)!) != folderVolume) {
-    return stripped;
+/// 盘根路径上能当片名的两层目录名（纯文本切分，两种分隔符都认，不经平台相关的
+/// `package:path`——刮削候选会拿 Windows 路径在 Linux CI 上跑）：
+/// - `folder`：盘目录名（镜像去掉 `.iso`）；它只是卷标 / 介质名（`Disc 1`）时为 null；
+/// - `release`：发布目录名；盘符、卷标 / 介质名、取不到时为 null。
+({String? folder, String? release}) discPathTitleNames(String discRootPath) {
+  final List<String> segments = discRootPath
+      .split(RegExp(r'[\\/]+'))
+      .where((String s) => s.isNotEmpty && s != '.')
+      .toList(growable: false);
+  if (segments.isEmpty) return (folder: null, release: null);
+  final int folderIndex = discFolderSegmentIndex(segments);
+  String? usable(int index) {
+    if (index < 0) return null;
+    String name = segments[index].trim();
+    if (name.toLowerCase().endsWith('.iso')) {
+      name = name.substring(0, name.length - 4).trim();
+    }
+    if (name.isEmpty ||
+        RegExp(r'^[A-Za-z]:$').hasMatch(name) ||
+        isGenericDiscDirectoryName(name)) {
+      return null;
+    }
+    return name;
   }
-  return match.group(1)!.trim();
+
+  return (folder: usable(folderIndex), release: usable(folderIndex - 1));
 }
 
-/// [name] 尾部卷标说的是第几卷：`上/中/下` = 1/2/3，其余取数字；没有卷标返回 null。
-int? discVolumeNumber(String name) {
-  final Match? match = _discVolumeMarker.firstMatch(name.trim());
-  if (match == null) return null;
-  final String? kanji = match.group(1);
-  if (kanji != null) return const <String, int>{'上': 1, '中': 2, '下': 3}[kanji];
-  return int.tryParse(match.group(2) ?? match.group(3) ?? '');
+/// 去掉 META 盘名尾部的卷标。显式卷标直接剥；裸序号只在与盘目录名上的显式卷号
+/// （`… vol.6`）相同时才剥——光凭盘名分不清 `BOCCHI THE ROCK! 6`（第 6 卷）和
+/// `AREA 86`（番名），盘目录名给出了旁证才剥。
+String _stripMetaDiscVolume(String name, String discFolder) {
+  final DiscOrdinalSuffix? suffix = parseDiscOrdinalSuffix(name);
+  if (suffix == null) return name.trim();
+  if (suffix.explicit) return suffix.stem;
+  final int? folderVolume = discVolumeNumber(p.basename(discFolder));
+  return folderVolume == suffix.number ? suffix.stem : name.trim();
+}
+
+/// META 标题和实际正片路径用于入库、索引与删除墓碑一致地判定跨盘特典。
+/// 没有 META 时目录名可能只是顺序卷标，不能用它推断父子关系。
+class DiscFeature {
+  const DiscFeature(
+    this.root,
+    this.name,
+    this.path,
+    this.duration,
+    this.longest,
+  );
+  final String root;
+  final String name;
+  final String path;
+  final Duration duration;
+  final Duration longest;
+
+  static DiscFeature? of(BlurayDisc disc) {
+    final int? main = disc.mainTitleIndex;
+    if (main == null ||
+        disc.name.trim().isEmpty ||
+        disc.name == p.basename(p.normalize(disc.rootPath)))
+      return null;
+    final BlurayTitle feature = disc.titles[main];
+    Duration longest = feature.duration;
+    for (final BlurayTitle title in [...disc.titles, ...disc.extras]) {
+      if (title.duration > longest) longest = title.duration;
+    }
+    return DiscFeature(
+      disc.rootPath,
+      disc.name.trim(),
+      feature.playlistPath,
+      feature.duration,
+      longest,
+    );
+  }
+}
+
+/// 同一发布目录下，盘内名严格延伸唯一正片名、所有标题都比正片短。
+/// 多个同名前缀指向不同作品时不猜；多个特典不能彼此挂靠。
+Map<String, DiscFeature> bonusDiscParents(Iterable<DiscFeature> features) {
+  final Map<String, List<DiscFeature>> releases = {};
+  for (final DiscFeature feature in features) {
+    (releases[discReleaseDirectory(feature.root)] ??= []).add(feature);
+  }
+  final Map<String, DiscFeature> result = {};
+  for (final List<DiscFeature> discs in releases.values) {
+    discs.sort(
+      (DiscFeature a, DiscFeature b) => a.name.length.compareTo(b.name.length),
+    );
+    for (final DiscFeature bonus in discs) {
+      final List<DiscFeature> candidates = [
+        for (final DiscFeature main in discs)
+          if (!result.containsKey(main.root) &&
+              bonus.name != main.name &&
+              bonus.name.startsWith(main.name) &&
+              bonus.longest < main.duration)
+            main,
+      ];
+      if (candidates.length == 1) result[bonus.root] = candidates.single;
+    }
+  }
+  return result;
 }
 
 /// 一组要并成一个合集的盘。
@@ -157,21 +333,65 @@ int compareBlurayDiscOrder(BlurayDisc a, BlurayDisc b) {
   return naturalCompare(a.rootPath, b.rootPath);
 }
 
+/// 并组用的作品名：[stem]（[blurayReleaseStem]）尾部是裸序号（`K_ON2_1`）、且同一发布
+/// 目录里还有别的盘只差这个序号（[siblingNames]：`K_ON2_2` …），而这一串序号里有第 1
+/// 张时，裸序号是盘序号，剥掉（`K_ON2`）；否则原样。旁证要求见文件头：`AREA 86`、
+/// `Gundam 0079` 这类单独出现、或兄弟序号不像一套盘（没有第 1 张）的不剥。
+String releaseSetStem(String stem, Iterable<String> siblingNames) {
+  final DiscOrdinalSuffix? own = parseDiscOrdinalSuffix(stem);
+  if (own == null || own.explicit) return stem;
+  final String head = own.stem.toLowerCase();
+  final Set<int> numbers = <int>{own.number};
+  for (final String sibling in siblingNames) {
+    final DiscOrdinalSuffix? other = parseDiscOrdinalSuffix(
+      stripDiscVolumeMarker(sibling),
+    );
+    if (other == null || other.explicit) continue;
+    if (other.stem.toLowerCase() == head) numbers.add(other.number);
+  }
+  return numbers.length >= 2 && numbers.contains(1) ? own.stem : stem;
+}
+
 /// 把一批读好的盘分组。剧集盘（有按集展开的标题）按「发布目录 + 作品名」并组，
 /// 其余一张一组；组的先后按各组第一张盘在 [discs] 里的位置。
-List<BlurayReleaseSet> planBlurayReleaseSets(List<BlurayDisc> discs) {
+///
+/// 作品名见 [releaseSetStem]：裸序号的旁证除了本轮读到的同目录剧集盘，还有
+/// [discFolderNamesByRelease]（发布目录 [discReleaseDirectory] → 它下面所有盘目录名，
+/// 由入库器从磁盘列出）——本轮只读到一张盘（其余还在拷、读不出）时分组键照样稳定，
+/// 不会在 `K_ON2_1` 与 `K_ON2` 之间来回跳。组内盘序：显式卷号，再按路径自然序
+/// （裸序号的盘目录名只差尾部数字，自然序就是盘序）。
+List<BlurayReleaseSet> planBlurayReleaseSets(
+  List<BlurayDisc> discs, {
+  Map<String, List<String>> discFolderNamesByRelease =
+      const <String, List<String>>{},
+}) {
+  final Map<String, List<String>> evidence = <String, List<String>>{};
+  final Map<BlurayDisc, String> stems = <BlurayDisc, String>{};
+  for (final BlurayDisc disc in discs) {
+    if (!disc.titles.any((BlurayTitle title) => title.isEpisode)) continue;
+    final String stem = blurayReleaseStem(disc);
+    stems[disc] = stem;
+    final String parent = discReleaseDirectory(disc.rootPath);
+    (evidence[parent] ??= <String>[
+      ...?discFolderNamesByRelease[parent],
+    ]).add(stem);
+  }
   final Map<String, List<BlurayDisc>> episodic = <String, List<BlurayDisc>>{};
+  final Map<String, String> names = <String, String>{};
   final List<Object> order = <Object>[];
   for (final BlurayDisc disc in discs) {
-    if (!disc.titles.any((BlurayTitle title) => title.isEpisode)) {
+    final String? stem = stems[disc];
+    if (stem == null) {
       order.add(disc);
       continue;
     }
     final String parent = discReleaseDirectory(disc.rootPath);
-    final String key = '$parent\n${blurayReleaseStem(disc)}';
+    final String name = releaseSetStem(stem, evidence[parent]!);
+    final String key = '$parent\n$name';
     final List<BlurayDisc>? group = episodic[key];
     if (group == null) {
       episodic[key] = <BlurayDisc>[disc];
+      names[key] = name;
       order.add(key);
     } else {
       group.add(disc);
@@ -188,7 +408,7 @@ List<BlurayReleaseSet> planBlurayReleaseSets(List<BlurayDisc> discs) {
         )
       else
         BlurayReleaseSet(
-          name: blurayReleaseStem(episodic[entry]!.first),
+          name: names[entry]!,
           parentPath: discReleaseDirectory(episodic[entry]!.first.rootPath),
           discs: List<BlurayDisc>.unmodifiable(
             List<BlurayDisc>.of(episodic[entry]!)..sort(compareBlurayDiscOrder),

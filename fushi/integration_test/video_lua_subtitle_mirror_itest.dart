@@ -179,7 +179,7 @@ void main() {
       if (!File(videoPath).existsSync()) {
         final ProcessResult gen = await Process.run(_kFfmpeg, <String>[
           '-y', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=25', //
-          '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100',
+          '-f', 'lavfi', '-i', 'anullsrc=r=44100:cl=mono',
           '-t', '10', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', //
           '-c:a', 'aac', videoPath,
         ]);

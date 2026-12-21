@@ -9,7 +9,7 @@ import 'package:path/path.dart' as p;
 /// * `--parse`：从 stdin 读文本，钉死行格式——多 id、逗号 / 空格分隔、
 ///   `Feedback-NoApp:`、大小写、非法 id、不在行首的 `Feedback:` 不算；
 /// * `--dry-run`：喂合成的 push 事件 + 假 GitHub API，钉死 commit / PR 描述的取舍与 sha 归属；
-/// * 真 POST：127.0.0.1 假反馈服务，钉死接口形状、鉴权头与「失败不变红」。
+/// * 真 POST：127.0.0.1 假反馈服务，钉死接口形状、鉴权头与「未确认登记则失败」。
 void main() {
   // 相对路径字面量 `../tool/…` 让 ci-config-gate.yml 的磁盘枚举把本测试收进去。
   final File script = File('../tool/feedback_link.mjs').absolute;
@@ -359,7 +359,7 @@ void main() {
         expect(apis.compareRanges, isEmpty);
       });
 
-      test('compare 失败：warning 后退回事件里的提交照常登记', () async {
+      test('compare 失败不写半份计划，工作流可重跑', () async {
         apis.compareStatus = 500;
         final List<Map<String, Object?>> commits = tail20()
           ..add(commit(a, 'Feedback: last0001'));
@@ -369,30 +369,42 @@ void main() {
           before: before,
           after: after,
         );
-        expect(r.exitCode, 0);
+        expect(r.exitCode, 1);
         expect(r.stdout, contains('compare'));
-        expect(plans(r), <Map<String, Object>>[
-          <String, Object>{
-            'sha': a,
-            'scope': 'app',
-            'ids': <String>['last0001'],
-          },
-        ]);
+        expect(plans(r), isEmpty);
       });
     });
 
-    test('GitHub API 失败只 warning，commit message 里的 id 照常登记', () async {
+    test('GitHub API 失败时不写入未核实的标记', () async {
       apis.githubStatus = 500;
       final ProcessResult r = await runPush('develop', <Map<String, Object?>>[
         commit(a, 'Feedback: abcd1234'),
       ]);
-      expect(r.exitCode, 0);
+      expect(r.exitCode, 1);
       expect(r.stdout, contains('::warning'));
-      expect(plans(r), hasLength(1));
+      expect(plans(r), isEmpty);
+    });
+
+    test('HTTP 成功仍需逐项确认，缺失、重复、错号或非法回包均报错', () async {
+      for (final String reply in <String>[
+        'not json',
+        '{}',
+        '{"updated":[],"missing":["abcd1234"],"unchanged":[]}',
+        '{"updated":[],"missing":[],"unchanged":[]}',
+        '{"updated":["abcd1234"],"missing":[],"unchanged":["abcd1234"]}',
+        '{"updated":["other001"],"missing":[],"unchanged":[]}',
+      ]) {
+        apis.fixedResponse = reply;
+        final ProcessResult r = await runPush('develop', <Map<String, Object?>>[
+          commit(a, 'Feedback: abcd1234'),
+        ], dryRun: false);
+        expect(r.exitCode, 1, reason: reply);
+        expect(r.stdout, contains('Unconfirmed batch'));
+      }
     });
 
     test('真 POST：接口形状 + 鉴权 + unchanged 进日志；没 token 只 notice；'
-        '接口失败 / 不可达只 warning', () async {
+        '接口失败 / 不可达返回非零', () async {
       apis.prsBySha[a] = <Map<String, Object?>>[pr(3, 'Feedback: prfix001')];
       final List<Map<String, Object?>> push = <Map<String, Object?>>[
         commit(a, 'Feedback-NoApp: abcd1234'),
@@ -433,7 +445,7 @@ void main() {
 
       apis.fixedStatus = 500;
       final ProcessResult fail = await runPush('develop', push, dryRun: false);
-      expect(fail.exitCode, 0);
+      expect(fail.exitCode, 1);
       expect(fail.stdout, contains('::warning'));
 
       apis.fixedStatus = 200;
@@ -443,7 +455,7 @@ void main() {
         dryRun: false,
         feedbackBase: 'http://127.0.0.1:1',
       );
-      expect(down.exitCode, 0);
+      expect(down.exitCode, 1);
       expect(down.stdout, contains('::warning'));
     });
   });
@@ -463,6 +475,7 @@ class _FakeApis {
   final List<Map<String, dynamic>> fixed = <Map<String, dynamic>>[];
   final List<String?> fixedAuth = <String?>[];
   int githubStatus = 200;
+  String? fixedResponse;
   int compareStatus = 200;
   List<Map<String, Object?>> compareCommits = <Map<String, Object?>>[];
   final List<String> compareRanges = <String>[];
@@ -511,11 +524,12 @@ class _FakeApis {
       res.statusCode = fixedStatus;
       final bool fromPr = json['scope'] == 'app';
       res.write(
-        jsonEncode(<String, Object>{
-          'updated': fromPr ? <String>[] : json['ids'] as List<dynamic>,
-          'missing': <String>[],
-          'unchanged': fromPr ? json['ids'] as List<dynamic> : <String>[],
-        }),
+        fixedResponse ??
+            jsonEncode(<String, Object>{
+              'updated': fromPr ? <String>[] : json['ids'] as List<dynamic>,
+              'missing': <String>[],
+              'unchanged': fromPr ? json['ids'] as List<dynamic> : <String>[],
+            }),
       );
     } else {
       res.statusCode = 404;

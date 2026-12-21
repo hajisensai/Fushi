@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/anki/anki_deck_reposition.dart';
 import 'package:fushi/src/anki/anki_deck_reposition_dialogs.dart';
 import 'package:fushi/src/anki/anki_deck_reposition_runner.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
@@ -117,6 +119,76 @@ void main() {
       );
     }
     expect(t.anki_reposition_srs_order_hint, isNot(contains('Anki')));
+  });
+
+  // 反馈 aA3fKlAm45：手动整组重排会刷新已有卡的修改时间，别的设备未同步的学习进度
+  // 会在下次同步时被覆盖——确认前必须把这个风险摆在预览里。
+  group('预览弹窗的同步风险提示', () {
+    AnkiRepositionPlan plan({required bool changed}) =>
+        planCardPositions('Mining', <AnkiRepositionCard>[
+          for (int i = 1; i <= 2; i++)
+            AnkiRepositionCard(
+              card: AnkiCardInfo(
+                cardId: i,
+                noteId: i,
+                ord: 0,
+                due: changed ? 3 - i : i,
+                type: 0,
+                queue: 0,
+                modelName: 'Basic',
+                deckName: 'Mining',
+                fields: const <String, String>{},
+              ),
+              expression: 'w$i',
+              rank: i,
+            ),
+        ]);
+
+    Future<void> pumpPreview(
+      WidgetTester tester,
+      AnkiRepositionPlan p, {
+      required bool srsTarget,
+    }) async {
+      late BuildContext hostContext;
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: MaterialApp(
+            home: Scaffold(
+              body: Builder(
+                builder: (BuildContext ctx) {
+                  hostContext = ctx;
+                  return const SizedBox.shrink();
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      unawaited(
+        showAnkiRepositionPreviewDialog(hostContext, p, srsTarget: srsTarget),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    final Finder warning = find.byKey(
+      const Key('anki_reposition_sync_warning'),
+    );
+
+    testWidgets('Anki 牌组、有卡要写：显示', (WidgetTester tester) async {
+      await pumpPreview(tester, plan(changed: true), srsTarget: false);
+      expect(warning, findsOneWidget);
+      expect(find.text(t.anki_reposition_sync_warning), findsOneWidget);
+    });
+
+    testWidgets('Fushi 复习牌组：不显示', (WidgetTester tester) async {
+      await pumpPreview(tester, plan(changed: true), srsTarget: true);
+      expect(warning, findsNothing);
+    });
+
+    testWidgets('一张都不写：不显示', (WidgetTester tester) async {
+      await pumpPreview(tester, plan(changed: false), srsTarget: false);
+      expect(warning, findsNothing);
+    });
   });
 
   testWidgets('Anki 目标的弹窗仍显示 Anki 牌组选项提示', (WidgetTester tester) async {

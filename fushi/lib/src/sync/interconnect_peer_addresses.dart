@@ -202,6 +202,7 @@ Future<bool> defaultInterconnectAddressProbe(
   FushiClientUrl candidate,
   String? expectedHostId, {
   void Function()? onUnreachable,
+  void Function()? onHostIdMismatch,
 }) async {
   final InterconnectAddressProbe? override = _probeOverride;
   if (override != null) {
@@ -236,6 +237,7 @@ Future<bool> defaultInterconnectAddressProbe(
     return false;
   }
   if (ping.hostIdMismatch) {
+    onHostIdMismatch?.call();
     noteInterconnectAddressProbe(
       candidate.url,
       'hostIdMismatch',

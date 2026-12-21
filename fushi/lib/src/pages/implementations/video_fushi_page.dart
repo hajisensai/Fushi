@@ -2588,6 +2588,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 缺失时置；远端 / 流不进缺失态故恒 null。
   VideoBookRow? _missingRow;
 
+  /// 缺失态其实是「已归档」：用户删了原件、留下记录与封面（`archivedAt`）。不当异常
+  /// 弹缺失对话框，正文换成归档说明（还能重新导入，重新导入后自动取消归档）。
+  bool get _missingIsArchived => _missingRow?.archivedAt != null;
+
   /// 本次 _init 加载到的 video book 行（单视频 / 播放列表共用，远端为 null）。
   /// 缺失态删除序列复用其 coverPath / subtitleSource / videoPath。
   VideoBookRow? _bookRow;
@@ -7559,7 +7563,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         _title = title;
         _titleNotifier.value = title;
       });
-      await _promptMissingResource(title);
+      // 已归档：原件是用户有意删的，不是异常，不弹缺失对话框（正文已说明）。
+      if (!_missingIsArchived) await _promptMissingResource(title);
       return;
     }
     // TODO-1276：首开（此前无 controller）才把页级加载态保持到首帧就绪，杜绝与
@@ -14542,8 +14547,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [_handleBackOrExit]（同样会 flush 播放位置、清浮层栈）。
   Widget _buildMissingResourceBody(ColorScheme cs) {
     final VideoBookRow? row = _missingRow;
+    final bool archived = _missingIsArchived;
     final bool canDelete =
-        row != null && !_isPlaylist && _driver.offersLibraryRepair;
+        row != null && !archived && !_isPlaylist && _driver.offersLibraryRepair;
     final String title = _title ?? row?.title ?? '';
     return FloatingBallLane(
       child: Center(
@@ -14552,10 +14558,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              FushiIcon(Icons.video_file_outlined, color: cs.error, size: 48),
+              FushiIcon(
+                archived ? FushiIcons.bookmarks : Icons.video_file_outlined,
+                color: archived ? cs.onSurfaceVariant : cs.error,
+                size: 48,
+              ),
               const SizedBox(height: 16),
               Text(
-                t.video_resource_missing_message(title: title),
+                archived
+                    ? '$title\n\n${t.video_archive_play_disabled}'
+                    : t.video_resource_missing_message(title: title),
                 textAlign: TextAlign.center,
                 style: Theme.of(context).textTheme.bodyMedium,
               ),

@@ -2,11 +2,15 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/video/bluray/bluray_disc.dart';
+import 'package:fushi_engine/media/video/bluray/bluray_disc_extras.dart'
+    show discMemberExtras;
 import 'package:fushi_engine/media/video/bluray/bluray_episode.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_playlist.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_source.dart';
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show discRootForMemberPath, isDiscMemberPath;
+import 'package:fushi_engine/media/video/disc/disc_release_set.dart'
+    show discReleaseDirectory;
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -409,12 +413,30 @@ Future<List<BlurayExtraDeletionTombstone>> planBlurayExtraDeletionTombstones(
   final Map<String, VideoBookRow> byUid = <String, VideoBookRow>{
     for (final VideoBookRow row in await db.allVideoBooks()) row.bookUid: row,
   };
+  // 跨盘特典要把墓碑写到正片合集下，重扫才不会复活。
+  // 不为一条删除访问整库的盘，尤其是离线的网络挂载。
+  final Set<String> releases = {
+    for (final VideoBookRow extra in extras)
+      if (discRootForMemberPath(rootRegistry.localPathOrEmpty(extra.videoPath))
+          case final String root)
+        normalizeVideoPath(discReleaseDirectory(root)),
+  };
+  final Map<String, String> parents = await discMemberExtras(
+    byUid.values
+        .map((VideoBookRow row) => rootRegistry.localPathOrEmpty(row.videoPath))
+        .where((String path) {
+          final String? root = discRootForMemberPath(path);
+          return root != null &&
+              releases.contains(normalizeVideoPath(discReleaseDirectory(root)));
+        }),
+  );
   final Map<String, String?> collectionNameByRoot = <String, String?>{};
   final List<BlurayExtraDeletionTombstone> result =
       <BlurayExtraDeletionTombstone>[];
   for (final VideoBookRow row in extras) {
+    final String localPath = rootRegistry.localPathOrEmpty(row.videoPath);
     final String? discRoot = discRootForMemberPath(
-      rootRegistry.localPathOrEmpty(row.videoPath),
+      parents[normalizeVideoPath(localPath)] ?? localPath,
     );
     if (discRoot == null) continue;
     final String root = normalizeVideoPath(discRoot);

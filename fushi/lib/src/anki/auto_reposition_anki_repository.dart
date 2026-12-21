@@ -36,10 +36,13 @@ class AutoRepositionAnkiRepository extends DelegatingAnkiRepository {
 
   /// 制卡成功后把**后端实际落卡**的牌组名喂给调度器。
   ///
-  /// 三个前置判据都在这里挡掉，让调度器不必知道仓库：
+  /// 四个前置判据都在这里挡掉，让调度器不必知道仓库：
   /// * 结果必须是成功——失败/重复/未配置都没有新卡产生。
   /// * [MineOutcome.deckName] 必须非空——它才是真正落卡的牌组（BUG-1549）；
   ///   拿设置里的 `selectedDeckName` 猜会在旧存档上猜空。
+  /// * [MineOutcome.note] 必须非空——重排只许写这次新制的卡（反馈 aA3fKlAm45：
+  ///   改写已有卡会刷新修改时间、在同步里覆盖别的设备尚未同步的学习进度）；认不出
+  ///   新卡是哪张就一张都不排。
   /// * [inner] 必须要制卡后重排（[BaseAnkiRepository.supportsAutoReposition]）——AnkiDroid /
   ///   AnkiMobile / 「制卡到已配对设备」没有卡片级读写，Fushi 复习出卡直接按词频名次排、
   ///   不需要；喂进去只会让调度器空跑一轮或白写一批位置。
@@ -53,11 +56,13 @@ class AutoRepositionAnkiRepository extends DelegatingAnkiRepository {
       context: context,
     );
     final String? deck = outcome.deckName;
+    final int? noteId = outcome.note?.noteId;
     if (outcome.result == MineResult.success &&
         deck != null &&
         deck.isNotEmpty &&
+        noteId != null &&
         inner.supportsAutoReposition) {
-      _scheduler.notifyMined(deck);
+      _scheduler.notifyMined(deck, noteId);
     }
     return outcome;
   }

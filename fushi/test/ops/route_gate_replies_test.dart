@@ -133,6 +133,10 @@ const Map<String, _Change> _intendedVsDevelop = <String, _Change>{
   'POST /api/admin/tts/studio/books/:key/render': _Change.newWriteRoute,
   'POST /api/admin/tts/studio/books/:key/render/cancel': _Change.newWriteRoute,
   'POST /api/admin/tts/studio/books/:key/render/retry': _Change.newWriteRoute,
+  // 视频「删除文件，保留记录与封面」（用户 2026-12-17，`LibraryArchiveOps`）：「视频」
+  // 模块门 + 存储只读门。
+  'POST /api/admin/library/archive': _Change.newWriteRoute,
+  'POST /api/admin/library/unarchive': _Change.newWriteRoute,
 };
 
 /// 一条路由相对 develop 的差异不符合 [change] 那一组的形状时回原因。

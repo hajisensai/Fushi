@@ -17,6 +17,9 @@
 ///   改它，「何时看的」与「两份断点谁新」是两件事，各存一列；
 /// - `completed_at` = `completed_at`（毫秒）按 drift `DateTime` 的秒口径投影；
 /// - `duration_ms` = 本机播放器记下的真实片长。
+///
+/// 另带 `video_books.archived_at`（v187，「已归档」：本机原件已按用户意愿删掉、条目留作
+/// 纪念，见 `VideoBooks.archivedAt`）——书架、打开路径、对账都按它分辨「归档」与「缺失」。
 library;
 
 import 'batch3_tables.dart';

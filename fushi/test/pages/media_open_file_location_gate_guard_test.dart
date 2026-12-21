@@ -14,7 +14,7 @@ import 'package:test/test.dart';
 void main() {
   String read(String path) => File(path).readAsStringSync();
 
-  test('视频卡「打开文件位置」被 currentRevealHost + 本地文件判据同时门控', () {
+  test('视频卡「打开文件位置」被 currentRevealHost + 本地文件 + 未归档同时门控', () {
     final String source = read(
       'lib/src/pages/implementations/home_video_page.dart',
     );
@@ -22,11 +22,12 @@ void main() {
     expect(
       RegExp(
         r'currentRevealHost\(\)\s*!=\s*null\s*&&\s*'
-        r'videoBookHasLocalFiles\(book\)\s*\)\s*DialogQuickAction\('
+        r'videoBookHasLocalFiles\(book\)\s*&&\s*'
+        r'book\.archivedAt\s*==\s*null\s*\)\s*DialogQuickAction\('
         r'\s*label:\s*t\.media_file_location_open',
       ).hasMatch(source),
       isTrue,
-      reason: '两道门都得直接包住这条动作：移动端无文件管理器契约，流媒体书本机无文件',
+      reason: '三道门都得直接包住这条动作：移动端无文件管理器契约，流媒体和已归档条目均无本地原件',
     );
   });
 

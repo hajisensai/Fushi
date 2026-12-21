@@ -50,7 +50,7 @@ Future<File?> _makeClip() async {
       '-f',
       'lavfi',
       '-i',
-      'sine=frequency=440',
+      'anullsrc=r=44100:cl=mono',
       '-t',
       '60',
       '-c:v',

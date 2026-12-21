@@ -353,6 +353,7 @@
   "anki_reposition_source_field_hint": "{frequency-harmonic-rank}에 매핑된 필드(Lapis의 FreqSort)를 읽으며, 사전 조회는 하지 않습니다.",
   "anki_reposition_srs_order_hint": "위치는 복습 덱의 새 카드 순서가 \"위치순\"으로 설정된 경우에만 적용됩니다. \"빈도순\"은 각 카드에 저장된 빈도 순위를 사용합니다.",
   "anki_reposition_summary": "새 카드 $total장: 빈도 있음 $ranked장, 빈도 없음 $unranked장(맨 뒤에 유지). $changed개의 위치가 바뀝니다.",
+  "anki_reposition_sync_warning": "Sync Anki on every device before repositioning. Repositioning updates these cards' modification time; if another device has study progress that hasn't synced here yet, the next sync will overwrite it with this device's \"new card\" state.",
   "anki_reposition_title": "빈도순으로 새 카드 순서 변경",
   "anki_reposition_unchanged": "카드가 이미 이 순서로 정렬되어 있습니다.",
   "anki_reposition_undo": "마지막 순서 변경 실행 취소",

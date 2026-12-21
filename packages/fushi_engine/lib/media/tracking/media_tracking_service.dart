@@ -16,6 +16,8 @@ import 'package:fushi_engine/media/tracking/tracking_entry_plan.dart';
 import 'package:fushi_engine/media/tracking/tracking_provider.dart';
 import 'package:fushi_engine/media/tracking/tracking_subject_search.dart';
 import 'package:fushi_engine/media/video/scraper/filename_parser.dart';
+import 'package:fushi_engine/media/video/video_filename_parser.dart'
+    show parseVideoFilename;
 import 'package:fushi_engine/media/video/scraper/scraper_types.dart';
 import 'package:fushi_engine/media/video/scraper/title_normalizer.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
@@ -2317,7 +2319,8 @@ class MediaTrackingService {
     final AutoVideoTrackingSource? source = await _repository
         .loadAutoVideoSource(bookUid: bookUid, collectionId: collectionId);
     if (source == null) return;
-    final int? parsedEpisode = FilenameParser.parse(source.videoTitle).episode;
+    // 剧场版标题的序号不是集号（`parseVideoFilename`，BUG-6240）。
+    final int? parsedEpisode = parseVideoFilename(source.videoTitle).episode;
     final int parsedEpisodeNumber = parsedEpisode ?? 0;
     // 文件名已有明确集数时按单文件建映射，避免一个本地合集混入短篇、PV 或多季后，
     // 合集 sortIndex 被误当成 Bangumi 正片集数。无集数的电影/整季文件仍走原合集语义。

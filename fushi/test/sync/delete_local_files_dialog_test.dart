@@ -32,6 +32,89 @@ void main() {
     addTearDown(tester.view.reset);
   }
 
+  group('showDeleteOrArchiveConfirm（只删文件，保留记录）', () {
+    const DeleteArchiveOption archive = DeleteArchiveOption(
+      deleteLabel: 'Delete entry',
+      archiveLabel: 'Files only',
+      description: 'archive-desc',
+      confirmLabel: 'Delete files',
+    );
+
+    Future<void> open(
+      WidgetTester tester,
+      void Function(DeleteConfirmChoice? c) got, {
+      DeleteArchiveOption? option = archive,
+    }) async {
+      useTallView(tester);
+      await tester.pumpWidget(
+        app(
+          Builder(
+            builder: (BuildContext ctx) => TextButton(
+              onPressed: () async => got(
+                await showDeleteOrArchiveConfirm(
+                  ctx,
+                  title: t.video_delete_title,
+                  message: 'msg',
+                  archive: option,
+                  localFilesSubtitle: t.delete_local_files_video_desc,
+                ),
+              ),
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('默认在「删除条目」档：勾选项在，确认回 DeleteEntriesChoice', (
+      WidgetTester tester,
+    ) async {
+      DeleteConfirmChoice? got;
+      await open(tester, (DeleteConfirmChoice? c) => got = c);
+      expect(find.text(t.delete_local_files), findsOneWidget);
+      expect(find.text('archive-desc'), findsNothing);
+      await tester.tap(find.text(t.dialog_delete));
+      await tester.pumpAndSettle();
+      expect(got, isA<DeleteEntriesChoice>());
+      expect(
+        (got! as DeleteEntriesChoice).decision,
+        const DeleteDecision(scope: DeleteScope.keepLocalOnly),
+      );
+    });
+
+    testWidgets('切到「只删文件」：勾选项换成说明，确认键换字，回 ArchiveFilesChoice', (
+      WidgetTester tester,
+    ) async {
+      DeleteConfirmChoice? got;
+      await open(tester, (DeleteConfirmChoice? c) => got = c);
+      await tester.tap(find.text('Files only'));
+      await tester.pumpAndSettle();
+      expect(find.text('archive-desc'), findsOneWidget);
+      expect(find.text(t.delete_local_files), findsNothing);
+      expect(find.text(t.dialog_delete), findsNothing);
+      await tester.tap(find.text('Delete files'));
+      await tester.pumpAndSettle();
+      expect(got, isA<ArchiveFilesChoice>());
+    });
+
+    testWidgets('archive 为 null：没有分段，与 showDeleteScopeConfirm 同一个框', (
+      WidgetTester tester,
+    ) async {
+      DeleteConfirmChoice? got;
+      await open(tester, (DeleteConfirmChoice? c) => got = c, option: null);
+      expect(find.text('Files only'), findsNothing);
+      expect(
+        find.byKey(const ValueKey<String>('delete-confirm-mode')),
+        findsNothing,
+      );
+      await tester.tap(find.text(t.dialog_delete));
+      await tester.pumpAndSettle();
+      expect(got, isA<DeleteEntriesChoice>());
+    });
+  });
+
   group('showDeleteScopeConfirm', () {
     testWidgets('没给 localFilesSubtitle → 不渲染勾选框，决定恒不删文件', (
       WidgetTester tester,

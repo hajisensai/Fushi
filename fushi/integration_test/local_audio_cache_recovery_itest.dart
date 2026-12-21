@@ -1,6 +1,5 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -13,42 +12,11 @@ import 'package:path/path.dart' as path;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 
 import 'helpers/library_fixture.dart' show readyAppModel;
+import 'support/silent_playback_wav.dart';
 import 'support/test_app_launcher.dart';
 
 /// Android 平台链路验收：真实 SQLite、MethodChannel 查询/提取、MediaPlayer 启播。
 /// 不操作 SAF UI，也不把启播成功当作扬声器输出已被人耳或录音验证。
-Uint8List _toneWav() {
-  const int rate = 16000;
-  const int samples = rate ~/ 4;
-  final ByteData bytes = ByteData(44 + samples * 2);
-  void ascii(int offset, String value) {
-    for (int i = 0; i < value.length; i++) {
-      bytes.setUint8(offset + i, value.codeUnitAt(i));
-    }
-  }
-
-  ascii(0, 'RIFF');
-  bytes.setUint32(4, bytes.lengthInBytes - 8, Endian.little);
-  ascii(8, 'WAVEfmt ');
-  bytes.setUint32(16, 16, Endian.little);
-  bytes.setUint16(20, 1, Endian.little);
-  bytes.setUint16(22, 1, Endian.little);
-  bytes.setUint32(24, rate, Endian.little);
-  bytes.setUint32(28, rate * 2, Endian.little);
-  bytes.setUint16(32, 2, Endian.little);
-  bytes.setUint16(34, 16, Endian.little);
-  ascii(36, 'data');
-  bytes.setUint32(40, samples * 2, Endian.little);
-  for (int i = 0; i < samples; i++) {
-    bytes.setInt16(
-      44 + i * 2,
-      (4000 * math.sin(2 * math.pi * 440 * i / rate)).round(),
-      Endian.little,
-    );
-  }
-  return bytes.buffer.asUint8List();
-}
-
 void _writeAudioDb(File file, String term, Uint8List wav) {
   final sqlite.Database db = sqlite.sqlite3.open(file.path);
   try {
@@ -137,7 +105,7 @@ void main() {
       );
       final Set<String> generatedDbs = <String>{};
       final Set<String> extractedFiles = <String>{};
-      final Uint8List wav = _toneWav();
+      final Uint8List wav = silentPlaybackWav(rate: 16000, milliseconds: 250);
       final String suffix = DateTime.now().microsecondsSinceEpoch.toString();
       try {
         // 本测试会触发生产 pruneOrphans，故仅允许干净的模拟器音频库配置。

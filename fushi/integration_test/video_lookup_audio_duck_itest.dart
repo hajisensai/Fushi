@@ -1,5 +1,5 @@
 // Android 真机 / 模拟器探针：视频播放中查词自动发音，视频音量会不会被 duck（反馈
-// #D5hTCEYMmT）。本测试只负责「开视频 → 查词 → 走生产自动发音入口出声 → 停留」，
+// #D5hTCEYMmT）。本测试只负责「开视频 → 查词 → 走生产自动发音入口启播 → 停留」，
 // 系统侧的音频焦点栈 / 播放器 duck 状态由宿主并行轮询 `adb shell dumpsys audio` 取证
 // （见 docs/bugs/BUG-3311），测试内打印带毫秒时间戳的 `[duck]` 标记供对齐。修复后
 // 「Events log: focus commands」里在 `[duck]` 时刻不应再出现 app.fushi.reader 的
@@ -11,9 +11,9 @@
 //
 // 运行（素材必须在**安装之后**推，`flutter test -d` 重装会清空 app 外部文件目录；
 // 测试会等素材最多 2 分钟）：
-//   ffmpeg -f lavfi -i testsrc=size=320x240:rate=10 -f lavfi -i sine=frequency=440 \
+//   ffmpeg -f lavfi -i testsrc=size=320x240:rate=10 -f lavfi -i anullsrc=r=44100:cl=mono \
 //          -t 90 -c:v mpeg4 -c:a aac -shortest duck_probe.mp4
-//   ffmpeg -f lavfi -i sine=frequency=880 -t 1.5 -c:a libmp3lame word.mp3
+//   ffmpeg -f lavfi -i anullsrc=r=44100:cl=mono -t 1.5 -c:a libmp3lame word.mp3
 //   adb push duck_probe.mp4 word.mp3 /sdcard/Android/data/app.fushi.reader/files/
 //   flutter test integration_test/video_lookup_audio_duck_itest.dart -d <device> --no-pub
 import 'dart:async';

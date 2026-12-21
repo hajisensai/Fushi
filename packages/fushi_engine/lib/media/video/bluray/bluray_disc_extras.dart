@@ -6,6 +6,7 @@ import 'package:fushi_engine/media/video/bluray/bluray_disc.dart';
 import 'package:fushi_engine/media/video/bluray/bluray_playlist.dart';
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show discRootForMemberPath;
+import 'package:fushi_engine/media/video/disc/disc_release_set.dart';
 import 'package:fushi_engine/media/video/dvd/dvd_disc.dart';
 import 'package:fushi_engine/media/video/dvd/dvd_ifo.dart'
     show DvdIfoFormatException, DvdTitleEntry;
@@ -64,7 +65,10 @@ class BlurayDiscExtrasPlan {
     required this.extraIds,
     required this.parentOrder,
     required this.durationTicks,
+    this.feature,
   });
+
+  final DiscFeature? feature;
 
   /// 特典的 MPLS 号：没被选成标题的播放列表（菜单特典、厂标、play-all、章节子集
   /// ……只要它进了库就只能是附属内容），加上正片集合之外、远短于正片的标题。
@@ -92,6 +96,7 @@ class BlurayDiscExtrasPlan {
 /// 比它长的（剧集盘的特别篇、总集篇）照旧是正片。
 BlurayDiscExtrasPlan classifyBlurayDiscExtras(BlurayDisc disc) =>
     classifyDiscExtras(
+      feature: DiscFeature.of(disc),
       titles: <DiscExtrasShape>[
         for (final BlurayTitle title in disc.titles)
           DiscExtrasShape.ofPlaylist(title.playlist),
@@ -105,6 +110,7 @@ BlurayDiscExtrasPlan classifyBlurayDiscExtras(BlurayDisc disc) =>
 /// [classifyBlurayDiscExtras] 的格式无关实现：[titles] 是被选成标题的，[all] 是盘上
 /// 全部能解析出的（含 [titles]）。DVD 用 title 号作 id、cell 扇区段作片段。
 BlurayDiscExtrasPlan classifyDiscExtras({
+  DiscFeature? feature,
   required List<DiscExtrasShape> titles,
   required List<DiscExtrasShape> all,
 }) {
@@ -206,6 +212,7 @@ BlurayDiscExtrasPlan classifyDiscExtras({
 
   int byId(String a, String b) => a.compareTo(b);
   return BlurayDiscExtrasPlan(
+    feature: feature,
     extraIds: extras,
     parentOrder: <String>[
       ...(coreIds.toList()..sort(byId)),
@@ -263,12 +270,16 @@ Future<Map<String, String>> discMemberExtras(
     byRoot.putIfAbsent(key, () => <String>[]).add(path);
   }
   final Map<String, String> result = <String, String>{};
+  final List<DiscFeature> features = [];
   for (final MapEntry<String, List<String>> entry in byRoot.entries) {
     final BlurayDiscExtrasPlan? plan = await _planForDisc(
       rootPath[entry.key]!,
       dvd: isDvdTitlePath(entry.value.first),
     );
     if (plan == null) continue;
+    if (plan.feature case final DiscFeature feature) {
+      features.add(feature);
+    }
     final Map<String, String> pathById = <String, String>{
       for (final String path in entry.value)
         p.basenameWithoutExtension(path): path,
@@ -304,6 +315,21 @@ Future<Map<String, String>> discMemberExtras(
     for (final String id in presentExtras) {
       if (id == parent) continue;
       result[normalizeVideoPath(pathById[id]!)] = parentPath;
+    }
+  }
+  for (final MapEntry<String, DiscFeature> pair in bonusDiscParents(
+    features,
+  ).entries) {
+    final DiscFeature main = pair.value;
+    final String? parent = byRoot[normalizeVideoPath(main.root)]
+        ?.where(
+          (String path) =>
+              normalizeVideoPath(path) == normalizeVideoPath(main.path),
+        )
+        .firstOrNull;
+    if (parent == null) continue;
+    for (final String path in byRoot[normalizeVideoPath(pair.key)]!) {
+      result[normalizeVideoPath(path)] = parent;
     }
   }
   return result;
@@ -370,7 +396,9 @@ Future<String?> _discFingerprint(String root) async {
     final List<FileStat> stats = await Future.wait(<Future<FileStat>>[
       for (final File file in playlists) file.stat(),
     ]);
-    final StringBuffer buffer = StringBuffer();
+    // 跨盘判据也依赖 META；只换盘名时同样要重算。
+    final StringBuffer buffer = StringBuffer(await readBlurayDiscName(root))
+      ..write(";");
     for (int i = 0; i < playlists.length; i++) {
       final File entity = playlists[i];
       final FileStat stat = stats[i];
