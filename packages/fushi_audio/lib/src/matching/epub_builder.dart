@@ -173,7 +173,7 @@ class EpubBuilder {
     final Set<String> ids = <String>{'nav', 'ncx'};
     for (final EpubManifestItem item in package.manifest) {
       if (!ids.add(item.id)) {
-        throw ArgumentError.value(item.id, 'manifest', 'duplicate item id');
+        throw FormatException('Duplicate EPUB manifest item id: ${item.id}');
       }
     }
     final Set<String> manifestIds = <String>{
@@ -181,11 +181,11 @@ class EpubBuilder {
     };
     for (final String idref in package.spine) {
       if (!manifestIds.contains(idref)) {
-        throw ArgumentError.value(idref, 'spine', 'not in the manifest');
+        throw FormatException('EPUB spine item missing from manifest: $idref');
       }
     }
     if (package.spine.isEmpty) {
-      throw ArgumentError.value(package.spine, 'spine', 'must not be empty');
+      throw const FormatException('EPUB spine must not be empty');
     }
 
     final List<EpubTocEntry> toc = package.toc.isNotEmpty

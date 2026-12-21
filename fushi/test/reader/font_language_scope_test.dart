@@ -108,7 +108,7 @@ void main() {
 
   group('目录 JSON（v2 font_catalog 行）', () {
     test('有范围才写 languages 键；没设过的行与加字段前逐字节相同', () {
-      final FontCatalogEntry plain = const FontCatalogEntry(
+      const FontCatalogEntry plain = FontCatalogEntry(
         id: 'font_1',
         name: 'Klee One',
         path: null,

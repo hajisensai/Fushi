@@ -16,8 +16,9 @@ MusicCoverSource musicCoverSourceOf({
 }) {
   if (track != null && track.hasEmbeddedCover) {
     final String? own = rootRegistry.tryResolveNullable(track.path);
-    if (own != null && own.isNotEmpty)
+    if (own != null && own.isNotEmpty) {
       return (coverPath: null, embeddedFromPath: own);
+    }
   }
   final String? dirCover = rootRegistry.tryResolveNullable(album?.coverPath);
   return (

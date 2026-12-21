@@ -229,8 +229,9 @@ class DiscFeature {
     final int? main = disc.mainTitleIndex;
     if (main == null ||
         disc.name.trim().isEmpty ||
-        disc.name == p.basename(p.normalize(disc.rootPath)))
+        disc.name == p.basename(p.normalize(disc.rootPath))) {
       return null;
+    }
     final BlurayTitle feature = disc.titles[main];
     Duration longest = feature.duration;
     for (final BlurayTitle title in [...disc.titles, ...disc.extras]) {
