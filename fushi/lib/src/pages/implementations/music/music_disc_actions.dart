@@ -663,19 +663,23 @@ Future<void> runMusicAlbumMenuAction({
     case MusicAlbumMenuAction.shuffle:
       final MusicTrackPathOf pathOf = musicTrackPathsOf(tracks);
       unawaited(
-        app.musicHost.musicSession.engine.playQueue(
-          <MusicPlayItem>[
-            for (final MusicTrackRow track in tracks)
-              musicPlayItemOf(track, album: album, trackPathOf: pathOf),
-          ],
-          context: MusicQueueContext.album,
-          shuffle: action == MusicAlbumMenuAction.shuffle,
-          source: MusicPlaySource.album(
-            album.albumUid,
-            title: album.title,
-            cover: rootRegistry.tryResolveNullable(album.coverPath),
-          ),
-        ),
+        ProviderScope.containerOf(context, listen: false)
+            .read(musicHostProvider)
+            .musicSession
+            .engine
+            .playQueue(
+              <MusicPlayItem>[
+                for (final MusicTrackRow track in tracks)
+                  musicPlayItemOf(track, album: album, trackPathOf: pathOf),
+              ],
+              context: MusicQueueContext.album,
+              shuffle: action == MusicAlbumMenuAction.shuffle,
+              source: MusicPlaySource.album(
+                album.albumUid,
+                title: album.title,
+                cover: rootRegistry.tryResolveNullable(album.coverPath),
+              ),
+            ),
       );
       openMusicPlayerPage(context);
     case MusicAlbumMenuAction.playlist:

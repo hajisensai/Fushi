@@ -140,19 +140,33 @@ SettingsDestination buildCardCreationDestination() {
           AnkiSectionRow.noticeDuplicate,
         ],
       ),
-      _rowsSection(
+      SettingsSection(
         id: 'card_creation.tags',
-        cliHint:
-            '在命令行用 `config set card_creation.anki.cli.global_tags` / `tags` / `tag_include_hibiki` / `tag_include_category` / `include_work_tags` / `tag_nest_title_under_category` / `tag_book_name`',
         title: t.anki_tag_default_section,
-        rows: const <AnkiSectionRow>[
-          AnkiSectionRow.globalTags,
-          AnkiSectionRow.tags,
-          AnkiSectionRow.tagIncludeFushi,
-          AnkiSectionRow.tagIncludeCategory,
-          AnkiSectionRow.tagBookName,
-          AnkiSectionRow.includeWorkTags,
-          AnkiSectionRow.tagNestTitleUnderCategory,
+        items: <SettingsItem>[
+          _rowsItem(
+            'card_creation.tags.rows',
+            (_) => const <AnkiSectionRow>[
+              AnkiSectionRow.globalTags,
+              AnkiSectionRow.tags,
+              AnkiSectionRow.tagIncludeFushi,
+              AnkiSectionRow.tagIncludeCategory,
+              AnkiSectionRow.tagBookName,
+              AnkiSectionRow.tagNestTitleUnderCategory,
+            ],
+            cliHint:
+                '在命令行用 `config set card_creation.anki.cli.global_tags` / `tags` / `tag_include_hibiki` / `tag_include_category` / `tag_nest_title_under_category` / `tag_book_name`',
+          ),
+          SettingsSwitchItem(
+            id: 'card_creation.anki.include_work_tags',
+            title: t.anki_include_work_tags,
+            defaultValue: false,
+            value: (SettingsContext c) =>
+                c.ref.watch(ankiViewModelProvider).settings.includeWorkTags,
+            onChanged: (SettingsContext c, bool value) => c.ref
+                .read(ankiViewModelProvider.notifier)
+                .updateIncludeWorkTags(value),
+          ),
         ],
       ),
       // 两种目标都生效：截图 / 动图 / 音频片段参数（SRS 制卡走同一条采集链路）。
@@ -377,12 +391,6 @@ SettingsDestination buildCardCreationDestination() {
         id: 'card_creation.anki.tag_include_category',
         hasRevealTarget: true,
         title: t.anki_tag_include_category,
-        subtitle: t.anki_tag_default_section,
-      ),
-      SettingsBodySearchEntry(
-        id: 'card_creation.anki.include_work_tags',
-        hasRevealTarget: true,
-        title: t.anki_include_work_tags,
         subtitle: t.anki_tag_default_section,
       ),
       SettingsBodySearchEntry(

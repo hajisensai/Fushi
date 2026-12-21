@@ -37,8 +37,9 @@ void main() {
         files,
         <String>[second.path, first.path],
       ).drain<void>();
-      await expectLater(install(), throwsStateError);
+      await expectLater(install(), throwsFormatException);
       expect(await old.readAsString(), 'old');
+      expect(await target.list().length, 1);
       expect(await second.readAsString(), 'abd');
       await second.writeAsString('abc');
       await install();
