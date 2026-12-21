@@ -18,15 +18,14 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/storage_area.dart'
     show EngineStorageArea, StorageAreaPath;
 import 'package:fushi_engine/sync/local_audio_library_store.dart'
-    show kLocalAudioCopyDbName, relocateV182LocalAudioCopy;
+    show
+        kLocalAudioCopyDbName,
+        kLocalAudioPathPrefKeys,
+        relocateV182LocalAudioCopy;
 import 'package:path/path.dart' as p;
 
-/// app 里记本地发音库路径的偏好键（清单、类型化音频来源配置、旧单库路径）。
-const Set<String> kLocalAudioPathPrefKeys = <String>{
-  'local_audio_dbs',
-  'audio_source_configs',
-  'local_audio_db_path',
-};
+export 'package:fushi_engine/sync/local_audio_library_store.dart'
+    show kLocalAudioPathPrefKeys;
 
 /// 本机的本地发音库副本快照与按 v182 语义的换算（见库文档）。
 final class V182LocalAudioCopies {

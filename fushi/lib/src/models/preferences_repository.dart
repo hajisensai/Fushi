@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Directory;
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -28,6 +29,8 @@ import 'package:fushi/src/prefs/app_pref_keys.dart'
         kMusicLyricsSyllableHighlightPref,
         kSrsReviewTtsPref;
 import 'package:fushi/src/profile/work_profile_scope.dart';
+import 'package:fushi_engine/sync/local_audio_library_store.dart'
+    show reclaimLocalAudioCopies;
 import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi_engine/mining/sentence_audio_format.dart'
@@ -418,6 +421,23 @@ class PreferencesRepository extends ChangeNotifier
   static const String prefsVersionKey = FushiDatabase.prefsVersionKey;
 
   final FushiDatabase _db;
+
+  /// 只允许从可写的当前配置发起回收；引擎在写锁内另核对所有持久配置。
+  Future<void> reclaimAudioCopies({
+    required Directory directory,
+    required Iterable<String> candidates,
+    required Iterable<String> keep,
+    required Future<void> Function(String) delete,
+  }) {
+    if (isReadOnlySnapshot) throw StateError('read-only profile');
+    return reclaimLocalAudioCopies(
+      _db,
+      directory: directory,
+      candidates: candidates,
+      keep: keep,
+      delete: delete,
+    );
+  }
 
   /// 本连接唯一的偏好缓存（只读视图 = 那份快照上的固定实例）。本仓库不存任何偏好副本：
   /// 全部 getter 现读它，写入经它落盘并按键发信号。
