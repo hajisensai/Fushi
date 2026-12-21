@@ -35,6 +35,16 @@ void main() {
     appModelSrc = File('lib/src/models/app_model.dart').readAsStringSync();
   });
 
+  test('长短跳转及调速快捷键共用反馈入口', () {
+    for (final String delta in <String>['_asbSeekMs', '_asbLongSeekMs']) {
+      for (final String sign in <String>['', '-']) {
+        expect(src, contains('_seekFromShortcut(controller, $sign$delta)'));
+      }
+    }
+    expect(src, contains('_showOsd(formatJumpHistoryTime(position))'));
+    expect(src, contains('_setShortcutSpeed(1.0)'));
+  });
+
   test('① 视频页定义 _applyVideoImmersiveMode：移动端门控 + immersiveSticky', () {
     final String body = methodBody(
       src,
@@ -51,7 +61,13 @@ void main() {
         'SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky)',
       ),
       isTrue,
-      reason: '应设 immersiveSticky 隐藏系统栏（与既有基线一致，上划临时露栏后自动重隐）',
+      reason: '横屏或沉浸锁仍隐藏系统栏',
+    );
+    expect(body, contains('_portraitBars && !_immersiveLocked.value'));
+    expect(body, contains('SystemUiMode.edgeToEdge'));
+    expect(
+      src,
+      contains('MediaQuery.orientationOf(context) == Orientation.portrait'),
     );
     expect(
       body.indexOf('if (!VideoDisplayClaim.owns(this)) return;'),
