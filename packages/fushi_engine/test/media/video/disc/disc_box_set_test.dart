@@ -8,9 +8,15 @@ import 'dart:io';
 
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/collections/library_organize/library_organize_apply.dart'
+    show loadLibraryOrganizeProposals;
 import 'package:fushi_engine/media/collections/collection_season_groups.dart'
     show discEpisodeOrdinalsOf;
 import 'package:fushi_engine/media/video/bluray/bluray_disc.dart';
+import 'package:fushi_engine/media/video/bluray/bluray_disc_extras.dart';
+import 'package:fushi_engine/media/video/bluray/bluray_library_title.dart';
+import 'package:fushi_engine/media/video/external_video.dart'
+    show normalizeVideoPath;
 import 'package:fushi_engine/media/video/disc/disc_library_import.dart';
 import 'package:fushi_engine/media/video/disc/disc_release_set.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart'
@@ -133,6 +139,83 @@ void main() {
         ),
     ];
 
+    void disc(String root, String title, int seconds) {
+      writeFixturePlaylist(root, '00001', [('00001', seconds)]);
+      final Directory meta = Directory(p.join(root, 'BDMV', 'META', 'DL'))
+        ..createSync(recursive: true);
+      File(p.join(meta.path, 'bdmt_jpn.xml')).writeAsStringSync(
+        '<disclib><di:discinfo><di:title><di:name>$title</di:name></di:title></di:discinfo></disclib>',
+      );
+    }
+
+    test('存量特典合集只记建议，重复扫描不删除也不重复提议', () async {
+      final String main = p.join(temp.path, _movie, 'EIGA_K_ON');
+      final String bonus = p.join(temp.path, _movie, 'EIGA_K_ON_BONUS');
+      disc(bonus, '映画「けいおん！」特典映像ディスク', 680);
+      final int legacy = (await import([bonus])).discs.single.collectionId;
+      disc(main, '映画「けいおん！」', 6800);
+      await import([main, bonus]);
+      await import([bonus, main]);
+      expect(await memberPaths(legacy), hasLength(1));
+      expect(
+        (await loadLibraryOrganizeProposals(db)).single.targetName,
+        '映画「けいおん！」特典映像ディスク',
+      );
+    });
+
+    test('盘目录直接在来源根下不借用来源名', () async {
+      final int source = await db.insertMediaSource(
+        MediaSourcesCompanion.insert(
+          label: 'bd',
+          mediaKind: 'video',
+          rootPath: p.join(temp.path, _season2),
+          createdAt: 1,
+        ),
+      );
+      final List<String> discs = [season2Disc(1), season2Disc(2)];
+      for (final String root in discs) {
+        writeEpisodicDisc(root, episodes: 2);
+      }
+      final DiscLibraryImportReport report = await importer.importBlurayDiscs(
+        discs,
+        sourceId: source,
+        restoreDissolvedGroups: false,
+      );
+      expect(report.discs.first.name, 'K_ON2');
+    });
+    test('盘内名延伸且时长短：跨盘挂靠，不另建合集，重扫仍按正片合集写墓碑', () async {
+      final String main = p.join(temp.path, _movie, 'EIGA_K_ON');
+      final String bonus = p.join(temp.path, _movie, 'EIGA_K_ON_BONUS');
+      disc(main, '映画「けいおん！」', 6800);
+      disc(bonus, '映画「けいおん！」特典映像ディスク', 680);
+      final DiscLibraryImportReport result = await import([bonus, main]);
+      expect(result.imported, 1);
+      final List<VideoBookRow> rows = await db.allVideoBooks();
+      expect(rows, hasLength(2));
+      final String extraPath = p.join(bonus, 'BDMV', 'PLAYLIST', '00001.mpls');
+      final String parentPath = p.join(main, 'BDMV', 'PLAYLIST', '00001.mpls');
+      expect(await memberPaths(result.discs.first.collectionId), [parentPath]);
+      expect(await discMemberExtras([extraPath, parentPath]), {
+        normalizeVideoPath(extraPath): parentPath,
+      });
+      expect(await discMemberExtras([extraPath]), isEmpty);
+      final String uid = rows
+          .singleWhere(
+            (VideoBookRow r) =>
+                rootRegistry.localPathOrEmpty(r.videoPath) == extraPath,
+          )
+          .bookUid;
+      expect(
+        (await planBlurayExtraDeletionTombstones(db, [
+          uid,
+        ])).single.collectionName,
+        result.discs.first.name,
+      );
+      expect((await import([main, bonus])).imported, 0);
+      disc(bonus, '映画「けいおん！」続編', 8000);
+      expect(await discMemberExtras([extraPath, parentPath]), isEmpty);
+    });
+
     test('K-ON!! 的 K_ON2_1 … K_ON2_10 并成一组，按盘序（自然序）排', () async {
       for (final int n in <int>[1, 2, 3, 10]) {
         writeEpisodicDisc(season2Disc(n), episodes: 2);
@@ -221,14 +304,14 @@ void main() {
       final MediaCollectionRow row = (await db.getMediaCollectionById(
         season2,
       ))!;
-      expect(row.name, 'K_ON2');
+      expect(row.name, 'K-ON!!');
 
       final int season1 = report.discs
           .firstWhere(
             (DiscLibraryImportedDisc d) => d.rootPath == season1Disc(1),
           )
           .collectionId;
-      expect((await db.getMediaCollectionById(season1))!.name, 'K_ON');
+      expect((await db.getMediaCollectionById(season1))!.name, 'けいおん！');
       expect(await memberPaths(season1), hasLength(6));
     });
 
@@ -254,7 +337,7 @@ void main() {
       expect(ids, hasLength(1));
       final int set = ids.single;
       expect(set, isNot(legacy));
-      expect((await db.getMediaCollectionById(set))!.name, 'K_ON2');
+      expect((await db.getMediaCollectionById(set))!.name, 'K-ON!!');
       expect(await memberPaths(set), <String>[
         for (final int n in <int>[1, 2, 3])
           for (int i = 1; i <= 2; i++) episodePath(season2Disc(n), i),

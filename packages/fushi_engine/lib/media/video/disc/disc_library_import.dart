@@ -45,6 +45,8 @@ import 'package:fushi_engine/media/collections/shelf_sort.dart'
     show naturalCompare;
 import 'package:fushi_engine/media/media_extensions.dart'
     show isAudioOnlyMediaPath;
+import 'package:fushi_engine/media/video/scraper/filename_parser.dart'
+    show FilenameParser;
 import 'package:fushi_engine/media/video/video_filename_parser.dart'
     show VideoNameInfo, parseVideoPath;
 import 'package:fushi_engine/media/video/bluray/bluray_disc.dart';
@@ -173,8 +175,22 @@ class DiscLibraryImporter {
     final List<DiscLibraryImportedDisc> imported = <DiscLibraryImportedDisc>[];
     final Map<String, List<String>> siblingFolders =
         await discFolderNamesByRelease(read);
+    final Map<String, DiscFeature> parents = bonusDiscParents(
+      read.map(DiscFeature.of).whereType<DiscFeature>(),
+    );
+    final Map<String, List<BlurayDisc>> byMain = {};
+    for (final BlurayDisc disc in read) {
+      if (parents[disc.rootPath] case final DiscFeature main) {
+        (byMain[main.root] ??= []).add(disc);
+      }
+    }
+    final String? sourceRoot = sourceId == null
+        ? null
+        : (await _db.getMediaSourceById(sourceId))?.rootPath;
     for (final BlurayReleaseSet set in planBlurayReleaseSets(
-      read,
+      read
+          .where((BlurayDisc disc) => !parents.containsKey(disc.rootPath))
+          .toList(),
       discFolderNamesByRelease: siblingFolders,
     )) {
       final List<_PendingRemoval> removals = <_PendingRemoval>[];
@@ -200,6 +216,7 @@ class DiscLibraryImporter {
       final _DiscCollection? collection = set.episodic
           ? await _importReleaseSetCollection(
               set: set,
+              sourceRoot: sourceRoot,
               entries: <PlaylistEntry>[
                 for (final BlurayDisc disc in set.discs)
                   ...entriesByDisc[disc]!,
@@ -246,6 +263,19 @@ class DiscLibraryImporter {
           );
         }
       }
+      final List<BlurayDisc> bonuses = [
+        for (final BlurayDisc disc in set.discs) ...?byMain[disc.rootPath],
+      ];
+      if (collection != null) {
+        for (final BlurayDisc bonus in bonuses) {
+          await _dissolveSupersededDiscCollections(
+            bonus,
+            keepCollectionId: collection.id,
+            removals: removals,
+            proposeOnly: true,
+          );
+        }
+      }
       // 回收之后再记建议：被回收的整卷行已不在合集里，不该再请用户确认移出它。
       await _settleRemovals(removals);
       if (collection == null) continue;
@@ -258,9 +288,12 @@ class DiscLibraryImporter {
       // 整盘合集后重扫特典照样复活）。盘已读好，整盘一次入库。
       final Set<String> deleted =
           deletedExtras[collection.name] ?? const <String>{};
-      for (final BlurayDisc disc in set.discs) {
+      for (final BlurayDisc disc in [...set.discs, ...bonuses]) {
         final List<String> extras = <String>[
-          for (final BlurayTitle extra in disc.extras)
+          for (final BlurayTitle extra in [
+            ...disc.extras,
+            if (parents.containsKey(disc.rootPath)) ...disc.titles,
+          ])
             if (!isBlurayExtraDeleted(deleted, extra.playlistPath))
               extra.playlistPath,
         ];
@@ -279,7 +312,8 @@ class DiscLibraryImporter {
             name: collection.name,
             collectionId: collection.id,
             titlePaths: <String>[
-              for (final PlaylistEntry entry in entriesByDisc[disc]!)
+              for (final PlaylistEntry entry
+                  in entriesByDisc[disc] ?? const <PlaylistEntry>[])
                 entry.path,
             ],
             created: collection.created && identical(disc, set.discs.first),
@@ -818,6 +852,7 @@ class DiscLibraryImporter {
     BlurayDisc disc, {
     required int keepCollectionId,
     required List<_PendingRemoval> removals,
+    bool proposeOnly = false,
   }) async {
     final Set<String> discUids = <String>{
       for (final VideoBookRow row in await _rowsOnDisc(disc.rootPath))
@@ -845,6 +880,18 @@ class DiscLibraryImporter {
         entry.key,
       );
       if (collection?.collectionType != 'playlist') continue;
+      if (proposeOnly) {
+        for (final MediaCollectionItemRow item in entry.value) {
+          removals.add(
+            _PendingRemoval(
+              collectionId: entry.key,
+              uid: item.entryKey,
+              reasonCode: kMemberRemovalReasonDiscExtra,
+            ),
+          );
+        }
+        continue;
+      }
       await _retire(
         entry.key,
         <String>[
@@ -862,6 +909,7 @@ class DiscLibraryImporter {
   /// 盘到了按键并进来。成员每轮按盘序 × 盘内集序重排。
   Future<_DiscCollection?> _importReleaseSetCollection({
     required BlurayReleaseSet set,
+    required String? sourceRoot,
     required List<PlaylistEntry> entries,
     required int? sourceId,
     required bool restoreDissolvedGroups,
@@ -869,10 +917,24 @@ class DiscLibraryImporter {
     required List<_PendingRemoval> removals,
   }) async {
     final String release = normalizeVideoPath(set.parentPath);
+    // 名称只参与新建；认回与排序仍按原来的盘名词干。
+    String displayName = set.name;
+    if (set.discs.length >= 2 &&
+        (sourceRoot == null || normalizeVideoPath(sourceRoot) != release) &&
+        set.discs.every(
+          (BlurayDisc disc) =>
+              isDiscVolumeLabel(disc.name) &&
+              disc.name == p.basename(p.normalize(disc.rootPath)),
+        )) {
+      final String cleaned = FilenameParser.parse(
+        p.basename(set.parentPath),
+      ).title.trim();
+      if (cleaned.isNotEmpty) displayName = cleaned;
+    }
     final _DiscCollection? collection = await _resolveDiscCollection(
       organizeKey: blurayReleaseSetOrganizeKey(set),
       nameCandidates: blurayCollectionNameCandidates(
-        set.name,
+        displayName,
         set.discs.first.rootPath,
       ),
       entries: entries,

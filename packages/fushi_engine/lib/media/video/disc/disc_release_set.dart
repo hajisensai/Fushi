@@ -209,6 +209,70 @@ String _stripMetaDiscVolume(String name, String discFolder) {
   return folderVolume == suffix.number ? suffix.stem : name.trim();
 }
 
+/// META 标题和实际正片路径用于入库、索引与删除墓碑一致地判定跨盘特典。
+/// 没有 META 时目录名可能只是顺序卷标，不能用它推断父子关系。
+class DiscFeature {
+  const DiscFeature(
+    this.root,
+    this.name,
+    this.path,
+    this.duration,
+    this.longest,
+  );
+  final String root;
+  final String name;
+  final String path;
+  final Duration duration;
+  final Duration longest;
+
+  static DiscFeature? of(BlurayDisc disc) {
+    final int? main = disc.mainTitleIndex;
+    if (main == null ||
+        disc.name.trim().isEmpty ||
+        disc.name == p.basename(p.normalize(disc.rootPath)))
+      return null;
+    final BlurayTitle feature = disc.titles[main];
+    Duration longest = feature.duration;
+    for (final BlurayTitle title in [...disc.titles, ...disc.extras]) {
+      if (title.duration > longest) longest = title.duration;
+    }
+    return DiscFeature(
+      disc.rootPath,
+      disc.name.trim(),
+      feature.playlistPath,
+      feature.duration,
+      longest,
+    );
+  }
+}
+
+/// 同一发布目录下，盘内名严格延伸唯一正片名、所有标题都比正片短。
+/// 多个同名前缀指向不同作品时不猜；多个特典不能彼此挂靠。
+Map<String, DiscFeature> bonusDiscParents(Iterable<DiscFeature> features) {
+  final Map<String, List<DiscFeature>> releases = {};
+  for (final DiscFeature feature in features) {
+    (releases[discReleaseDirectory(feature.root)] ??= []).add(feature);
+  }
+  final Map<String, DiscFeature> result = {};
+  for (final List<DiscFeature> discs in releases.values) {
+    discs.sort(
+      (DiscFeature a, DiscFeature b) => a.name.length.compareTo(b.name.length),
+    );
+    for (final DiscFeature bonus in discs) {
+      final List<DiscFeature> candidates = [
+        for (final DiscFeature main in discs)
+          if (!result.containsKey(main.root) &&
+              bonus.name != main.name &&
+              bonus.name.startsWith(main.name) &&
+              bonus.longest < main.duration)
+            main,
+      ];
+      if (candidates.length == 1) result[bonus.root] = candidates.single;
+    }
+  }
+  return result;
+}
+
 /// 一组要并成一个合集的盘。
 class BlurayReleaseSet {
   const BlurayReleaseSet({
