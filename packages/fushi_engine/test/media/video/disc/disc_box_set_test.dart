@@ -1,0 +1,313 @@
+// BUG-6239：多碟原盘套装（同一套装目录下若干盘根，盘根目录是原样拷出的盘卷标
+// `K_ON2_1` … `K_ON2_9`）被拆成一盘一个作品、刮削检索词只有卷标。夹具照真实用户库
+// 的目录结构（PT 原盘做种目录）：
+//   [BDMV][アニメ] けいおん！/K_ON_BD_01 … （显式卷标 `_BD_01`，另有 BOOKLET 图片目录）
+//   [轻音少女_轻音！！][K-ON!!][けいおん！！][BDMV][Vol.1-Vol.9 Fin]/K_ON2_1 … （裸序号）
+//   [BDMV][120718] 劇場版なK-ON！あずにゃんにゃん/EIGA_K_ON, EIGA_K_ON_BONUS
+import 'dart:io';
+
+import 'package:drift/native.dart';
+import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/collections/collection_season_groups.dart'
+    show discEpisodeOrdinalsOf;
+import 'package:fushi_engine/media/video/bluray/bluray_disc.dart';
+import 'package:fushi_engine/media/video/disc/disc_library_import.dart';
+import 'package:fushi_engine/media/video/disc/disc_release_set.dart';
+import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart'
+    show videoScrapeTitleCandidates;
+import 'package:path/path.dart' as p;
+import 'package:test/test.dart';
+
+import '../bluray/bluray_episode_fixture.dart';
+
+const String _season1 = '[BDMV][アニメ] けいおん！';
+const String _season2 = '[轻音少女_轻音！！][K-ON!!][けいおん！！][BDMV][Vol.1-Vol.9 Fin]';
+const String _movie = '[BDMV][120718] 劇場版なK-ON！あずにゃんにゃん';
+
+void main() {
+  group('盘序号：唯一实现', () {
+    test('显式卷标见到就剥，裸序号单独标出', () {
+      final DiscOrdinalSuffix bd = parseDiscOrdinalSuffix('K_ON_BD_01')!;
+      expect((bd.stem, bd.number, bd.explicit), ('K_ON', 1, true));
+      final DiscOrdinalSuffix vol = parseDiscOrdinalSuffix('Show Vol.3')!;
+      expect((vol.stem, vol.number, vol.explicit), ('Show', 3, true));
+      final DiscOrdinalSuffix disc = parseDiscOrdinalSuffix('Show Disc 2')!;
+      expect((disc.stem, disc.number, disc.explicit), ('Show', 2, true));
+      final DiscOrdinalSuffix bare = parseDiscOrdinalSuffix('K_ON2_1')!;
+      expect((bare.stem, bare.number, bare.explicit), ('K_ON2', 1, false));
+      final DiscOrdinalSuffix spaced = parseDiscOrdinalSuffix('TWO SHOW 2')!;
+      expect(
+        (spaced.stem, spaced.number, spaced.explicit),
+        ('TWO SHOW', 2, false),
+      );
+      // 整个名字就是卷标、数字直接贴着文字、四位数字：都不是可剥的盘序号。
+      expect(parseDiscOrdinalSuffix('Disc 1'), isNull);
+      expect(parseDiscOrdinalSuffix('上巻'), isNull);
+      expect(parseDiscOrdinalSuffix('K_ON2'), isNull);
+      expect(parseDiscOrdinalSuffix('Gundam 0079'), isNull);
+      // stripDiscVolumeMarker 只剥显式卷标，裸序号要旁证。
+      expect(stripDiscVolumeMarker('K_ON_BD_07'), 'K_ON');
+      expect(stripDiscVolumeMarker('K_ON2_1'), 'K_ON2_1');
+      expect(discVolumeNumber('Disc 10'), 10);
+      expect(discVolumeNumber('K_ON_BD_07'), 7);
+      expect(discVolumeNumber('K_ON2_1'), isNull);
+    });
+
+    test('裸序号只在兄弟盘只差这个序号、且有第 1 张时剥', () {
+      expect(
+        releaseSetStem('K_ON2_1', <String>['K_ON2_2', 'K_ON2_9']),
+        'K_ON2',
+      );
+      expect(releaseSetStem('K_ON2_9', <String>['K_ON2_1']), 'K_ON2');
+      // 单独一张、兄弟名字不同、兄弟序号没有第 1 张：都不剥。
+      expect(releaseSetStem('AREA 86', const <String>[]), 'AREA 86');
+      expect(releaseSetStem('AREA 86', <String>['OTHER 1']), 'AREA 86');
+      expect(releaseSetStem('Gundam 83', <String>['Gundam 79']), 'Gundam 83');
+      // 显式卷标早在 blurayReleaseStem 里剥过；剩下的名字不再动。
+      expect(releaseSetStem('K_ON', <String>['K_ON']), 'K_ON');
+    });
+
+    test('盘根路径上的两层片名：跳过介质包装，盘符与卷标目录不算', () {
+      final ({String? folder, String? release}) set = discPathTitleNames(
+        r'V:\U2\'
+        '$_season2'
+        r'\K_ON2_1',
+      );
+      expect(set.folder, 'K_ON2_1');
+      expect(set.release, _season2);
+      final ({String? folder, String? release}) wrapped = discPathTitleNames(
+        '/lib/Show/Show vol.1/BD',
+      );
+      expect(wrapped.folder, 'Show vol.1');
+      expect(wrapped.release, 'Show');
+      final ({String? folder, String? release}) generic = discPathTitleNames(
+        r'D:\Show\Disc 1',
+      );
+      expect(generic.folder, isNull);
+      expect(generic.release, 'Show');
+      expect(discPathTitleNames(r'D:\K_ON2_1').release, isNull);
+      expect(isDiscVolumeLabel('K_ON2_1'), isTrue);
+      expect(isDiscVolumeLabel('EIGA_K_ON'), isTrue);
+      expect(isDiscVolumeLabel('AKIRA'), isFalse);
+      expect(isDiscVolumeLabel('Show vol.1'), isFalse);
+      expect(isDiscVolumeLabel('DISC_1_2'), isTrue);
+      expect(isDiscVolumeLabel('2_3'), isFalse);
+    });
+  });
+
+  group('套装目录下的盘卷标盘', () {
+    late Directory temp;
+    late FushiDatabase db;
+    late DiscLibraryImporter importer;
+
+    String season2Disc(int n) => p.join(temp.path, _season2, 'K_ON2_$n');
+    String season1Disc(int n) =>
+        p.join(temp.path, _season1, 'K_ON_BD_${n.toString().padLeft(2, '0')}');
+
+    setUp(() async {
+      temp = await Directory.systemTemp.createTemp('fushi-disc-box-set-');
+      db = FushiDatabase.forTesting(NativeDatabase.memory());
+      importer = DiscLibraryImporter(db);
+    });
+
+    tearDown(() async {
+      await db.close();
+      try {
+        await temp.delete(recursive: true);
+      } on FileSystemException {
+        // Windows 上偶发句柄占用；临时目录留给系统清。
+      }
+    });
+
+    Future<DiscLibraryImportReport> import(List<String> roots) =>
+        importer.importBlurayDiscs(
+          roots,
+          sourceId: null,
+          restoreDissolvedGroups: false,
+        );
+
+    Future<List<String>> memberPaths(int id) async => <String>[
+      for (final MediaCollectionItemRow item in await db.getCollectionItems(id))
+        rootRegistry.localPathOrEmpty(
+          (await db.getVideoBookByBookUid(item.entryKey))!.videoPath,
+        ),
+    ];
+
+    test('K-ON!! 的 K_ON2_1 … K_ON2_10 并成一组，按盘序（自然序）排', () async {
+      for (final int n in <int>[1, 2, 3, 10]) {
+        writeEpisodicDisc(season2Disc(n), episodes: 2);
+      }
+      final List<BlurayDisc> read = <BlurayDisc>[
+        for (final int n in <int>[10, 2, 1, 3])
+          (await readBlurayDisc(season2Disc(n)))!,
+      ];
+      final BlurayReleaseSet set = planBlurayReleaseSets(read).single;
+      expect(set.episodic, isTrue);
+      expect(set.name, 'K_ON2');
+      expect(set.parentPath, p.normalize(p.join(temp.path, _season2)));
+      expect(set.discs.map((BlurayDisc d) => d.rootPath), <String>[
+        season2Disc(1),
+        season2Disc(2),
+        season2Disc(3),
+        season2Disc(10),
+      ]);
+    });
+
+    test('本轮只读到一张：磁盘上的兄弟盘目录作旁证，分组键不变', () async {
+      for (final int n in <int>[1, 2, 3]) {
+        writeEpisodicDisc(season2Disc(n), episodes: 2);
+      }
+      // 套装目录里的非盘目录（小册子图片）不算兄弟盘。
+      Directory(
+        p.join(temp.path, _season2, 'K_ON2_4'),
+      ).createSync(recursive: true);
+      final List<BlurayDisc> read = <BlurayDisc>[
+        (await readBlurayDisc(season2Disc(2)))!,
+      ];
+      final Map<String, List<String>> siblings = await discFolderNamesByRelease(
+        read,
+      );
+      expect(siblings.values.single..sort(), <String>[
+        'K_ON2_1',
+        'K_ON2_2',
+        'K_ON2_3',
+      ]);
+      expect(
+        planBlurayReleaseSets(
+          read,
+          discFolderNamesByRelease: siblings,
+        ).single.name,
+        'K_ON2',
+      );
+      // 没有旁证时（只凭本轮一张盘）就是修前的样子：单盘一组、名字是卷标。
+      expect(planBlurayReleaseSets(read).single.name, 'K_ON2_2');
+    });
+
+    test('入库：一个合集、全剧集号跨盘连续；第一季显式卷标照旧并组', () async {
+      for (final int n in <int>[1, 2, 3]) {
+        writeEpisodicDisc(season2Disc(n), episodes: 3);
+        writeEpisodicDisc(season1Disc(n), episodes: 2);
+      }
+      final Directory booklet = Directory(
+        p.join(temp.path, _season1, 'K_ON_BD_01_BOOKLET'),
+      )..createSync(recursive: true);
+      File(p.join(booklet.path, '01.jpg')).writeAsBytesSync(<int>[0]);
+
+      final DiscLibraryImportReport report = await import(<String>[
+        for (final int n in <int>[1, 2, 3]) ...<String>[
+          season2Disc(n),
+          season1Disc(n),
+        ],
+      ]);
+      final Set<int> collections = <int>{
+        for (final DiscLibraryImportedDisc disc in report.discs)
+          disc.collectionId,
+      };
+      expect(collections, hasLength(2));
+      expect(report.imported, 2);
+
+      final int season2 = report.discs
+          .firstWhere(
+            (DiscLibraryImportedDisc d) => d.rootPath == season2Disc(1),
+          )
+          .collectionId;
+      final List<String> members = await memberPaths(season2);
+      expect(members, <String>[
+        for (final int n in <int>[1, 2, 3])
+          for (int i = 1; i <= 3; i++) episodePath(season2Disc(n), i),
+      ]);
+      // 盘 2 的第 1 段是全剧第 4 集（每盘 3 集）：集号按合集内顺序跨盘连续编。
+      expect(discEpisodeOrdinalsOf(members), <int>[1, 2, 3, 4, 5, 6, 7, 8, 9]);
+      final MediaCollectionRow row = (await db.getMediaCollectionById(
+        season2,
+      ))!;
+      expect(row.name, 'K_ON2');
+
+      final int season1 = report.discs
+          .firstWhere(
+            (DiscLibraryImportedDisc d) => d.rootPath == season1Disc(1),
+          )
+          .collectionId;
+      expect((await db.getMediaCollectionById(season1))!.name, 'K_ON');
+      expect(await memberPaths(season1), hasLength(6));
+    });
+
+    test('存量：修前一盘一个的 K_ON2_n 合集被套装合集取代、移空自删', () async {
+      writeEpisodicDisc(season2Disc(1), episodes: 2);
+      // 只有一张盘在场时没有旁证：照修前的样子一盘一组（合集名就是卷标）。
+      final DiscLibraryImportReport before = await import(<String>[
+        season2Disc(1),
+      ]);
+      final int legacy = before.discs.single.collectionId;
+      expect((await db.getMediaCollectionById(legacy))!.name, 'K_ON2_1');
+
+      for (final int n in <int>[2, 3]) {
+        writeEpisodicDisc(season2Disc(n), episodes: 2);
+      }
+      final DiscLibraryImportReport after = await import(<String>[
+        for (final int n in <int>[1, 2, 3]) season2Disc(n),
+      ]);
+      final Set<int> ids = <int>{
+        for (final DiscLibraryImportedDisc disc in after.discs)
+          disc.collectionId,
+      };
+      expect(ids, hasLength(1));
+      final int set = ids.single;
+      expect(set, isNot(legacy));
+      expect((await db.getMediaCollectionById(set))!.name, 'K_ON2');
+      expect(await memberPaths(set), <String>[
+        for (final int n in <int>[1, 2, 3])
+          for (int i = 1; i <= 2; i++) episodePath(season2Disc(n), i),
+      ]);
+      // 修前的单盘合集（导入器建的 rule 合集）成员已移出，移空自删。
+      expect(await db.getMediaCollectionById(legacy), isNull);
+    });
+  });
+
+  group('刮削检索词：套装目录名', () {
+    String member(String release, String disc, String playlist) =>
+        r'V:\U2\'
+        '$release'
+        r'\'
+        '$disc'
+        r'\BDMV\PLAYLIST\'
+        '$playlist';
+
+    test('盘名是卷标（没有盘内标题）时，套装目录的片名排最前', () {
+      final List<String> season2 = videoScrapeTitleCandidates(
+        workTitle: 'K_ON2',
+        parsedSeries: '',
+        videoPath: member(_season2, 'K_ON2_1', '00000.p01.mpls'),
+      );
+      expect(season2.first, 'K-ON!!');
+      expect(season2, contains(_season2));
+
+      final List<String> season1 = videoScrapeTitleCandidates(
+        workTitle: 'K_ON',
+        parsedSeries: '',
+        videoPath: member(_season1, 'K_ON_BD_02', '00000.p01.mpls'),
+      );
+      expect(season1.first, 'けいおん！');
+    });
+
+    test('盘内标题是片名时它在前；卷标盘目录的套装目录名仍进候选', () {
+      final List<String> movie = videoScrapeTitleCandidates(
+        workTitle: '映画「けいおん！」',
+        parsedSeries: '',
+        videoPath: member(_movie, 'EIGA_K_ON', '00000.mpls'),
+      );
+      expect(movie.first, '映画「けいおん！」');
+      expect(movie, contains(_movie));
+    });
+
+    test('盘目录是有人起的片名时不往上取（上一层可能是片库根）', () {
+      final List<String> named = videoScrapeTitleCandidates(
+        workTitle: 'Some Show',
+        parsedSeries: '',
+        videoPath: r'D:\Anime\Some Show\BDMV\PLAYLIST\00001.mpls',
+      );
+      expect(named, isNot(contains('Anime')));
+      expect(named, contains('Some Show'));
+    });
+  });
+}
