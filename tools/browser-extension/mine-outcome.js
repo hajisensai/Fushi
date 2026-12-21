@@ -48,7 +48,7 @@
   function fushiMineOutcome(resp, t) {
     if (!resp || !resp.ok || !resp.data) {
       const st = resp && typeof resp.status === 'number' ? resp.status : 0;
-      const why = fushiMineHttpFailureReason(resp, t);
+      const why = st === 409 ? t('mine_button_changed') : fushiMineHttpFailureReason(resp, t);
       // 400 / 422：服务端解析这条请求就失败了（字段缺失 / 类型错）——同一项重发结果相同。
       const permanent = st === 400 || st === 422;
       return {

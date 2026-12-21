@@ -112,6 +112,7 @@
       return;
     }
     if (!Array.isArray(entries)) return;
+    window.__fushiHeaderButtons = data.headerButtons || null;
     window.lookupEntries = entries;
     queuedExpressions = new Set(Array.isArray(data.queuedExpressions)
       ? data.queuedExpressions.filter(value => typeof value === 'string') : []);
