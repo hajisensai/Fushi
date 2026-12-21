@@ -196,11 +196,30 @@ void main() {
         reason: '一条链内的条目并发解析',
       );
       expect(loader.contains('_inFlight'), isTrue, reason: '并发下同名家族只注册一次');
-      expect(
-        loader.contains('await runIsolateWithRoots('),
-        isTrue,
-        reason: 'WOFF/WOFF2 解码不得留在 UI isolate',
-      );
+      expect(loader, contains('await FontFileHealth.loadSfnt('));
+      final FunctionBody verify = DartSource.file(
+        'lib/src/reader/font_file_health.dart',
+      ).body('_loadVerified', owner: 'FontFileHealth');
+      final List<MethodInvocation> decoders = nodesOf<MethodInvocation>(verify)
+          .where(
+            (MethodInvocation call) =>
+                call.methodName.name == '_decodeAndCheck',
+          )
+          .toList();
+      expect(decoders, isNotEmpty);
+      for (final MethodInvocation decode in decoders) {
+        final FunctionExpression? callback = decode
+            .thisOrAncestorOfType<FunctionExpression>();
+        expect(
+          callback?.thisOrAncestorOfType<MethodInvocation>(),
+          isA<MethodInvocation>().having(
+            (MethodInvocation call) => call.methodName.name,
+            'isolate runner',
+            'runIsolateWithRoots',
+          ),
+          reason: 'WOFF/WOFF2 解码必须在后台 isolate 回调内执行',
+        );
+      }
     });
 
     test('main.dart runs the independent log/backend inits concurrently', () {

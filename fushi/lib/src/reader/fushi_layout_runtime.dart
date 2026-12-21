@@ -6,7 +6,8 @@ import 'package:fushi_engine/epub/epub_book.dart' show EpubBook;
 import 'package:fushi_engine/stats/study_char_count.dart' show countStudyChars;
 import 'package:fushi_layout/device_fonts.dart';
 import 'package:html/dom.dart' as html_dom;
-import 'package:html/parser.dart' as html_parser;
+import 'package:fushi/src/utils/content_text_direction.dart'
+    show rtlTypographyLanguage;
 import 'package:path/path.dart' as p;
 
 /// `fushi-layout` 桌面自研规范排版宿主的运行时探测、字体链装配与章节口径辅助。
@@ -137,12 +138,8 @@ class FushiLayoutRuntime {
       if ((r >= 0xAC00 && r <= 0xD7AF) || (r >= 0x1100 && r <= 0x11FF)) {
         return 'ko';
       }
-      if ((r >= 0x0600 && r <= 0x06FF) || (r >= 0x0750 && r <= 0x077F)) {
-        return 'ar';
-      }
-      if (r >= 0x0590 && r <= 0x05FF) {
-        return 'he';
-      }
+      final String? rtlLang = rtlTypographyLanguage(r);
+      if (rtlLang != null) return rtlLang;
       if (r >= 0x0900 && r <= 0x097F) {
         return 'hi';
       }
@@ -161,7 +158,7 @@ class FushiLayoutRuntime {
   /// 与 `EpubBook.chapterCharacterCount` 的差异仅在于：跨元素边界的相邻文本节点
   /// （如 `<em>H</em>ello`）各自独立分词，不跨节点拼接，与 Rust 端 `Index::add` 严格一致。
   static int countHtmlStudyUnitsPerTextNode(String html) {
-    final html_dom.Document doc = html_parser.parse(html);
+    final html_dom.Document doc = EpubBook.parseChapterHtml(html);
     final html_dom.Element? body = doc.body;
     if (body == null) return 0;
     int total = 0;

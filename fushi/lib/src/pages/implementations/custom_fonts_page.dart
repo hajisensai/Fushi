@@ -25,6 +25,7 @@ import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/sync/app_font_sync_local.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_grid.dart';
 import 'package:fushi/src/utils/components/fushi_search.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -569,6 +570,33 @@ Future<void> persistCustomFontState({
   }
   ReaderFushiSource.onSettingsChangedLive?.call();
 }
+
+/// 扩展和手动同步共用同一个全局字体库，尚未打开阅读器时也能按当前库解析路径。
+Future<ReaderSettings> fontLibrarySettings(AppModel appModel) async {
+  final ReaderSettings? current = ReaderFushiSource.readerSettings;
+  if (current != null) return current;
+  final ReaderSettings settings = ReaderSettings(appModel.database);
+  await settings.initialise();
+  return ReaderFushiSource.readerSettings ??= settings;
+}
+
+/// 应用侧注入写穿偏好并通知渲染器的入口，保持同步域与页面的依赖单向。
+AppFontSyncLocal appFontSyncLocal(AppModel appModel) => AppFontSyncLocal(
+  root: () => customFontsDirectory(appModel.appDirectory).path,
+  settings: () => fontLibrarySettings(appModel),
+  persist:
+      (
+        ReaderSettings settings,
+        FontCatalogState state,
+        Map<String, List<Map<String, dynamic>>> legacy,
+      ) => persistCustomFontState(
+        appModel: appModel,
+        settings: settings,
+        state: state,
+        legacy: legacy,
+        scope: FontLibraryScope.global,
+      ),
+);
 
 /// 字体落地目录：`<appDirectory>/custom_fonts`。不存在时创建。
 Directory customFontsDirectory(Directory appDirectory) {

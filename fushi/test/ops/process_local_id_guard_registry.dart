@@ -52,6 +52,10 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
 /// 按字符串 / 整数键的表（键：`<文件>#<类名 / 函数名>.<变量名>`，顶层变量只有变量
 /// 名）：表的键从哪来。
 const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
+  '../packages/fushi_layout/lib/flow.dart#FlFlowReader._cache':
+      'EPUB spine section index assigned by the source book, never a process-issued handle',
+  'lib/src/reader/font_file_health.dart#FontFileHealth._cache':
+      'canonical file path from the font catalog',
   // WebUI 内容页（#5051）：media_sources 行按库主键索引。
   '../packages/fushi_server/lib/src/admin/admin_library_contents.dart#_OriginResolver._sources':
       'media_sources rows keyed by their database id',

@@ -638,6 +638,11 @@ const String _rangeText = '调试 / 显示文本里的数值区间写法（`min.
 /// 逐处的原语形状与理由（[_Use]）。包含判定不进这张表，一律调 path_containment.dart。
 /// 形状照抄守卫报红时给出的 `` `shape` ``。
 const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
+  'lib/src/reader/font_language_scope.dart': <String, _Use>{
+    'FontLanguageScope._tagAdmits': _Use(<String>[
+      r"startsWith('$normalizedTag-')",
+    ], 'BCP 47 语言标签按子标签边界匹配，不涉及文件路径'),
+  },
   '../packages/fushi_engine/lib/epub/epub_book.dart': <String, _Use>{
     // BUG-6206：剥 `/epub/` 并解码的唯一实现，资源拦截器 / 图片查看器 / 防剧透 key /
     // 内链都经它。

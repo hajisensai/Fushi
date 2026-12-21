@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
@@ -37,16 +36,6 @@ class BrowserExtensionFontCatalog implements ExtensionFontApi {
     fontsDir: customFontsDirectory(_appModel.appDirectory),
   );
 
-  Future<ReaderSettings> _settings() async {
-    ReaderSettings? settings = ReaderFushiSource.readerSettings;
-    if (settings == null) {
-      settings = ReaderSettings(_appModel.database);
-      await settings.initialise();
-      ReaderFushiSource.readerSettings = settings;
-    }
-    return settings;
-  }
-
   /// 扩展用的是全局（激活配置）那份字体目录，不叠本机此刻打开着的作品会话；写回同口径
   /// （[FontLibraryScope.global]）。
   Future<List<CustomFontCatalogRow>> _rows(ReaderSettings settings) async =>
@@ -82,11 +71,13 @@ class BrowserExtensionFontCatalog implements ExtensionFontApi {
 
   @override
   Future<List<ExtensionFontEntry>> listFonts() async =>
-      _entriesOf(await _rows(await _settings()));
+      _entriesOf(await _rows(await fontLibrarySettings(_appModel)));
 
   @override
   Future<List<ExtensionRecommendedFont>> listRecommended() async {
-    final List<CustomFontCatalogRow> rows = await _rows(await _settings());
+    final List<CustomFontCatalogRow> rows = await _rows(
+      await fontLibrarySettings(_appModel),
+    );
     return <ExtensionRecommendedFont>[
       for (final RecommendedFont font in recommendedFontsCatalog)
         ExtensionRecommendedFont(
@@ -104,7 +95,9 @@ class BrowserExtensionFontCatalog implements ExtensionFontApi {
   @override
   Future<ExtensionFontEntry?> findFont(String id) async {
     if (id.isEmpty) return null;
-    final List<CustomFontCatalogRow> rows = await _rows(await _settings());
+    final List<CustomFontCatalogRow> rows = await _rows(
+      await fontLibrarySettings(_appModel),
+    );
     for (final CustomFontCatalogRow row in rows) {
       if (row.id == id) return _entryOf(row);
     }
@@ -133,7 +126,7 @@ class BrowserExtensionFontCatalog implements ExtensionFontApi {
     if (font == null) return const ExtensionFontDownloadOutcome.unknownFont();
     final RecommendedFont wanted = font;
 
-    final ReaderSettings settings = await _settings();
+    final ReaderSettings settings = await fontLibrarySettings(_appModel);
     final List<ExtensionFontEntry> installed = _entriesOf(
       await _rows(settings),
     ).where((ExtensionFontEntry e) => _sameName(e.name, wanted.name)).toList();
