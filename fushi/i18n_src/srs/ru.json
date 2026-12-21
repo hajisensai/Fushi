@@ -1376,6 +1376,8 @@
   "srs_settings_new_mix_mixed": "Вперемешку",
   "srs_settings_new_mix_mixed_hint": "Новые карточки равномерно распределяются среди сегодняшних повторений.",
   "srs_settings_new_order": "Порядок новых карточек",
+  "srs_settings_new_order_deck": "By deck",
+  "srs_settings_new_order_deck_hint": "Follow the deck list from top to bottom, then card position within each deck.",
   "srs_settings_new_order_frequency": "По частотности",
   "srs_settings_new_order_frequency_hint": "Сначала частые слова — по рангу частотности, сохранённому в каждой карточке при её создании (FreqSort). Ранг синхронизируется с заметкой, поэтому на всех устройствах порядок одинаков. Карточки без ранга идут следом, по позиции.",
   "srs_settings_new_order_position": "По позиции",

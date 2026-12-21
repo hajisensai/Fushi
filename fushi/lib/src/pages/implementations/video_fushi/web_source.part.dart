@@ -773,11 +773,14 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
       _state._titleNotifier.value = title;
     }
     if (playerMode != _webPlayerMode) {
+      // 视频控件与站点提示层交替挂同一个节点。进播放器时 WebView 停收输入；
+      // 反向切换仅在原本持焦时交接，不从弹窗、输入框或其他路由夺焦。
+      final bool handOver = _state._videoFocusNode.hasFocus;
       _state._rebuild(() => _webPlayerMode = playerMode);
-      // 进了播放器档：WebView 不再收输入，键盘焦点收回播放器。
-      if (playerMode) {
+      if ((playerMode || handOver) &&
+          ModalRoute.isCurrentOf(_state.context) != false) {
         _state._focusOwnership.reclaimAfterFrame(
-          FocusReclaimCause.contentReady,
+          FocusReclaimCause.surfaceRemounted,
         );
       }
     }
@@ -2033,6 +2036,7 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
     // 站点页面让在顶部返回条下面（[WebVideoSurfaceLayers]），返回钮不压在 WebView 上——收输入
     // 的 WebView2 子窗口会先于 Flutter 吃掉落在它矩形里的点击。
     return WebVideoSurfaceLayers(
+      siteFocusNode: _state._videoFocusNode,
       surface: session.underlay
           ? surface
           : IgnorePointer(ignoring: hasVideo, child: surface),

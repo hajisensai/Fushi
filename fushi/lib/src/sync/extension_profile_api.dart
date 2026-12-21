@@ -14,6 +14,9 @@
 /// 不带请求头且没有「浏览器」绑定时，请求走 server 的默认服务组，与本契约引入前逐字节一致。
 library;
 
+import 'package:fushi/src/models/popup_header_buttons.dart';
+import 'package:fushi_anki/fushi_anki.dart' show MiningRequestOverrides;
+
 import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart'
     show RemotePopupDictionaryCss, RemoteThemeColorsProvider;
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
@@ -21,6 +24,16 @@ import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi/src/sync/fushi_api_server.dart' show SrsExtensionApi;
 import 'package:fushi/src/lookup/lookup_word_audio_entries.dart'
     show LookupWordAudioEntries;
+
+/// 由当前请求的制卡服务解析按钮，保持扩展所选配置和实际制卡仓库一致。
+abstract interface class ExtensionMiningButtons {
+  PopupHeaderButtonsConfig get headerButtons;
+  Future<bool> isDuplicateForButton(
+    String expression,
+    String reading,
+    MiningRequestOverrides overrides,
+  );
+}
 
 /// 请求头：扩展所选配置的 id（正整数）。
 const String kExtensionProfileRequestHeader = 'x-fushi-profile-id';

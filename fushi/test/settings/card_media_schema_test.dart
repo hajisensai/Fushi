@@ -30,7 +30,12 @@ void main() {
   const String subtitleId =
       'card_creation.anki.video_mining_screenshot_subtitles';
   const String original = 'card_creation.anki.gal_mining_animated_original';
-  const Set<String> withoutLegacyAlias = <String>{subtitleId, original};
+  const String loudness = 'card_creation.anki.mining_target_lufs';
+  const Set<String> withoutLegacyAlias = <String>{
+    subtitleId,
+    original,
+    loudness,
+  };
 
   /// 子页的全部行（手写面板的原始行序）。
   const List<String> ids = <String>[
@@ -42,6 +47,7 @@ void main() {
     'card_creation.anki.mining_untimed_audio',
     'card_creation.anki.mining_untimed_audio_window',
     'card_creation.anki.mining_audio_follow_playback_speed',
+    loudness,
     'card_creation.anki.mining_audio_follow_playback_volume',
     'card_creation.anki.video_mining_audio_source',
     'card_creation.anki.video_mining_image_mode',

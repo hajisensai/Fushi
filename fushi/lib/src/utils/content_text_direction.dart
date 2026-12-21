@@ -258,3 +258,14 @@ class ContentDirectionRow extends StatelessWidget {
     );
   }
 }
+
+/// 仅为排版宿主推断语言。其余 RTL 文字无单一可靠的语言推断，交给文档元数据。
+String? rtlTypographyLanguage(int rune) {
+  if (!_isRtlScriptRune(rune)) return null;
+  if (rune >= 0x0590 && rune <= 0x05FF) return 'he';
+  if ((rune >= 0x0600 && rune <= 0x06FF) ||
+      (rune >= 0x0750 && rune <= 0x077F)) {
+    return 'ar';
+  }
+  return null;
+}

@@ -66,6 +66,103 @@ void main() {
     expect(trusted.signerTrusted, isTrue);
   });
 
+  Future<MangaExtensionRow> installedFixture() async {
+    runtime.twoSources = true;
+    final File apk = await _fixtureApk(root, 'clear.apk', <int>[4, 5, 6]);
+    final MihonInstallProposal proposal = await manager.prepareLocalInstall(
+      apk.path,
+    );
+    await manager.commitInstall(proposal, trustSigner: true);
+    final MangaExtensionRow row = manager.installed.single;
+    for (final MangaOnlineSourceRow source in manager.sources) {
+      await database
+          .upsertMangaSourcePreferences(<MangaSourcePreferencesCompanion>[
+            MangaSourcePreferencesCompanion.insert(
+              extensionPackage: row.packageName,
+              sourceId: source.sourceId,
+              preferenceKey: 'key',
+              preferenceType: 'text',
+              valueJson: '"fixture"',
+              updatedAt: 1,
+            ),
+          ]);
+    }
+    return row;
+  }
+
+  for (final bool clear in <bool>[false, true]) {
+    test('卸载逐源清宿主并按用户选择保留快照 clearData=$clear', () async {
+      final MangaExtensionRow row = await installedFixture();
+      final List<String> ids = manager.sources
+          .map((MangaOnlineSourceRow source) => source.sourceId)
+          .toList();
+      expect(ids, hasLength(2));
+      await manager.updateSourceSettings(manager.sources.first, enabled: false);
+      runtime.failListSources = true;
+      await manager.uninstallExtension(row, clearData: clear);
+      expect(runtime.removal.last, 'uninstall');
+      expect(
+        runtime.removal.take(runtime.removal.length - 1),
+        unorderedEquals(clear ? ids : <String>[]),
+      );
+      expect(manager.installed, isEmpty);
+      for (final String id in ids) {
+        expect(
+          await database.getMangaSourcePreferences(row.packageName, id),
+          clear ? isEmpty : hasLength(1),
+        );
+      }
+    });
+  }
+
+  test('其他包共用源 ID 时不清共享宿主，也不部分卸载', () async {
+    final MangaExtensionRow row = await installedFixture();
+    await database.replaceMangaOnlineSources(
+      'other.package',
+      <MangaOnlineSourcesCompanion>[
+        MangaOnlineSourcesCompanion.insert(
+          extensionPackage: 'other.package',
+          sourceId: '42',
+          name: 'Other',
+          language: 'en',
+        ),
+      ],
+    );
+    await expectLater(
+      manager.uninstallExtension(row, clearData: true),
+      throwsA(
+        isA<MihonRuntimeException>().having(
+          (MihonRuntimeException e) => e.code,
+          'code',
+          'SHARED_SOURCE_DATA',
+        ),
+      ),
+    );
+    expect(runtime.removal, isEmpty);
+    expect(manager.installed.single.packageName, row.packageName);
+  });
+
+  test('宿主清理失败时保留安装和库快照，可再次卸载', () async {
+    final MangaExtensionRow row = await installedFixture();
+    runtime.failClear = true;
+    await expectLater(
+      manager.uninstallExtension(row, clearData: true),
+      throwsStateError,
+    );
+    expect(runtime.removal, isNot(contains('uninstall')));
+    expect(manager.installed.single.packageName, row.packageName);
+    expect(
+      await database.getMangaSourcePreferences(
+        row.packageName,
+        manager.sources.first.sourceId,
+      ),
+      hasLength(1),
+    );
+    runtime.failClear = false;
+    await manager.uninstallExtension(row, clearData: true);
+    expect(manager.installed, isEmpty);
+  });
+
   // 复审：占用以前由调用方「先查 isExtensionBusy 再卸」，两步之间有 await；扩展页
   // 的卸载入口根本没占。现在由 uninstallExtension 自己原子地占，被占时什么都不动。
   test('卸载原子地占住扩展：正被安装 / 预览占着时抛 ExtensionBusyException，不碰运行时', () async {
@@ -78,7 +175,7 @@ void main() {
     final MangaExtensionRow row = manager.installed.single;
 
     expect(manager.tryBeginExtensionAction(row.packageName), isTrue);
-    // 假运行时的 uninstallPrivateExtension 没实现：真走到运行时会抛别的错。
+    // 占用失败时不能走到运行时卸载。
     await expectLater(
       manager.uninstallExtension(row),
       throwsA(
@@ -1226,6 +1323,23 @@ class _InstallRuntime extends Fake implements MihonRuntime {
   );
   bool failListSources = false;
   bool duplicateSourceIds = false;
+  bool twoSources = false;
+  bool failClear = false;
+  final List<String> removal = <String>[];
+
+  @override
+  Future<void> clearSourceData(
+    MihonExtensionRef extension,
+    MihonSource source,
+  ) async {
+    removal.add(source.id);
+    if (failClear) throw StateError('failed to clear');
+  }
+
+  @override
+  Future<void> uninstallPrivateExtension(String packageName) async {
+    removal.add('uninstall');
+  }
 
   /// 批量安装要给不同扩展返回不同的 inspection（元数据三全等是逐个校验的），
   /// 单条用例仍用固定的 [inspection]。
@@ -1254,6 +1368,14 @@ class _InstallRuntime extends Fake implements MihonRuntime {
         language: 'en',
         baseUrl: 'https://source.example',
       ),
+      if (twoSources)
+        MihonSource(
+          extensionPackage: extension.packageName,
+          id: '42',
+          name: 'Second',
+          language: 'en',
+          baseUrl: 'https://second.example',
+        ),
       if (duplicateSourceIds)
         MihonSource(
           extensionPackage: extension.packageName,

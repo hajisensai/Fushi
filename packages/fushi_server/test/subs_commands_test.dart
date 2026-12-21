@@ -188,12 +188,17 @@ void main() {
 
   Future<T> withRt<T>(Future<T> Function(ServerRuntime rt) body) async {
     late T value;
-    await withServerRuntime(config, false, io: const CommandIo(), (
-      ServerRuntime rt,
-    ) async {
-      value = await body(rt);
-      return kExitOk;
-    });
+    final StringBuffer errors = StringBuffer();
+    final int code = await withServerRuntime(
+      config,
+      false,
+      io: CommandIo(err: errors),
+      (ServerRuntime rt) async {
+        value = await body(rt);
+        return kExitOk;
+      },
+    );
+    expect(code, kExitOk, reason: errors.toString());
     return value;
   }
 

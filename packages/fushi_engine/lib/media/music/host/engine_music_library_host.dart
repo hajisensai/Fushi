@@ -630,7 +630,7 @@ class EngineMusicLibraryHost {
     final MusicAlbumRow? album = albumUid == null
         ? null
         : await db.getMusicAlbum(albumUid);
-    // 与 app 同一条规则（[loadMusicCoverSource]）：目录封面 → 专辑选定的内嵌封面曲目 → 这首自己。
+    // 与 app 同一条规则（[loadMusicCoverSource]）：单曲保留自己的内嵌图，缺图时用专辑封面。
     final MusicTrackRow? track = trackUid == null
         ? null
         : await _publicTrack(db, trackUid);

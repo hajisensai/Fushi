@@ -1376,6 +1376,8 @@
   "srs_settings_new_mix_mixed": "Mescolate",
   "srs_settings_new_mix_mixed_hint": "Le carte nuove sono distribuite in modo uniforme tra i ripassi di oggi.",
   "srs_settings_new_order": "Ordine delle carte nuove",
+  "srs_settings_new_order_deck": "By deck",
+  "srs_settings_new_order_deck_hint": "Follow the deck list from top to bottom, then card position within each deck.",
   "srs_settings_new_order_frequency": "Per frequenza",
   "srs_settings_new_order_frequency_hint": "Prima le parole comuni, secondo il rango di frequenza salvato su ogni carta al momento del mining (FreqSort). Il rango si sincronizza con la nota, quindi ogni dispositivo mostra lo stesso ordine. Le carte senza rango vengono dopo, per posizione.",
   "srs_settings_new_order_position": "Per posizione",

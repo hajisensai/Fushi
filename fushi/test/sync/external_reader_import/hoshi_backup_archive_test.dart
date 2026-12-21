@@ -1,7 +1,8 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
-import 'package:fushi/src/sync/external_reader_import/hoshi_backup_archive.dart';
+import 'package:fushi/src/sync/external_reader_import/external_reader_backup.dart';
+import 'package:fushi/src/sync/external_reader_import/external_reader_backup_scan.dart';
 import 'package:path/path.dart' as p;
 
 import 'hoshi_backup_fixture.dart';
@@ -134,7 +135,7 @@ void main() {
       );
 
       final ExternalReaderBook ios = byTitle['iOS Book']!;
-      expect(ios.epubEntry, 'iOS Book/source-file.epub');
+      expect(ios.content?.entryName, 'iOS Book/source-file.epub');
       expect(ios.author, '夏目漱石');
       expect(ios.renamedTitle, 'Renamed');
       expect(ios.isArchived, isFalse);
@@ -158,19 +159,19 @@ void main() {
       expect(ios.dailyRecords, isEmpty);
 
       final ExternalReaderBook android = byTitle['Android Book']!;
-      expect(android.epubEntry, 'Android Book/Android Book.epub');
+      expect(android.content?.entryName, 'Android Book/Android Book.epub');
       expect(android.bookmark, isNull);
       expect(android.sessions, isEmpty);
       // 同一 dateKey 取 lastStatisticModified 大者；非法 dateKey / 坏元素丢弃。
       expect(android.dailyRecords, hasLength(1));
       expect(android.dailyRecords.single.charactersRead, 150);
 
-      expect(byTitle['No Title']!.epubEntry, isNull);
+      expect(byTitle['No Title']!.content, isNull);
       expect(byTitle['No Title']!.hasStatistics, isFalse);
 
       final ExternalReaderBook archived = byTitle['Deleted Book']!;
       expect(archived.isArchived, isTrue);
-      expect(archived.epubEntry, isNull);
+      expect(archived.content, isNull);
       expect(archived.dailyRecords.single.charactersRead, 42);
     },
   );
@@ -191,7 +192,7 @@ void main() {
       );
       final ExternalReaderBook book = backup.books.single;
       expect(book.directory, 'Books/Only');
-      expect(book.epubEntry, 'Books/Only/Only.epub');
+      expect(book.content?.entryName, 'Books/Only/Only.epub');
       expect(book.hasStatistics, isFalse);
       expect(book.problems.single, startsWith('statistics.json: invalid json'));
     },

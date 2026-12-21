@@ -501,6 +501,67 @@ void main() {
         'other',
       });
     });
+
+    test('upsertStudySegmentsIfNewer returns only the uids it wrote', () async {
+      final FushiDatabase db = await _openDb();
+      expect(
+        await db.upsertStudySegmentsIfNewer(<StudySegmentsCompanion>[
+          _seg('a', updatedAt: 1000),
+          _seg('b', updatedAt: 1000),
+        ]),
+        <String>{'a', 'b'},
+      );
+      // Same data again: nothing is newer, nothing lands.
+      expect(
+        await db.upsertStudySegmentsIfNewer(<StudySegmentsCompanion>[
+          _seg('a', updatedAt: 1000),
+          _seg('b', updatedAt: 1000),
+        ]),
+        isEmpty,
+      );
+      // Only the newer one lands; an older one is ignored.
+      expect(
+        await db.upsertStudySegmentsIfNewer(<StudySegmentsCompanion>[
+          _seg('a', updatedAt: 900, ms: 1),
+          _seg('b', updatedAt: 2000, ms: 2),
+        ]),
+        <String>{'b'},
+      );
+      // The same uid twice in one call behaves like two calls in order.
+      expect(
+        await db.upsertStudySegmentsIfNewer(<StudySegmentsCompanion>[
+          _seg('c', updatedAt: 3000, ms: 3),
+          _seg('c', updatedAt: 2500, ms: 4),
+        ]),
+        <String>{'c'},
+      );
+      final Map<String, StudySegmentRow> byUid = <String, StudySegmentRow>{
+        for (final StudySegmentRow r in await db.getStudySegments()) r.uid: r,
+      };
+      expect(byUid['a']!.durationMs, 60000);
+      expect(byUid['b']!.durationMs, 2);
+      expect(byUid['c']!.durationMs, 3);
+      expect(byUid['c']!.updatedAt, 3000);
+    });
+
+    test(
+      'upsertStudySegmentsIfNewer does not report tombstoned rows',
+      () async {
+        final FushiDatabase db = await _openDb();
+        await db.applyStudySegmentTombstone(
+          mediaKind: kActivityMediaBook,
+          mediaKey: 'b1',
+          deletedAt: 5000,
+        );
+        expect(
+          await db.upsertStudySegmentsIfNewer(<StudySegmentsCompanion>[
+            _seg('dead', key: 'b1', startAt: 100, updatedAt: 9999),
+            _seg('other', key: 'b2', startAt: 100),
+          ]),
+          <String>{'other'},
+        );
+      },
+    );
   });
 
   group('legacy 阅读行反查库表身份（BUG-2216）', () {

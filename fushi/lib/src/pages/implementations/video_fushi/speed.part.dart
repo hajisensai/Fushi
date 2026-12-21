@@ -194,6 +194,11 @@ extension _VideoSpeed on _VideoFushiPageState {
 
   Future<void> _adjustSpeed(double delta) async {
     final double next = ((_playbackSpeed + delta) * 10).round() / 10;
-    await _setSpeed(next);
+    await _setShortcutSpeed(next);
+  }
+
+  Future<void> _setShortcutSpeed(double speed) async {
+    await _setSpeed(speed);
+    if (mounted) _showOsd('$_playbackSpeed×');
   }
 }

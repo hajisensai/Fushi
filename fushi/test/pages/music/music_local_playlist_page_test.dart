@@ -214,6 +214,18 @@ void main() {
     final Finder export = find.byKey(
       const ValueKey<String>('music_local_playlist_export'),
     );
+    for (final String id in <String>[
+      'play',
+      'shuffle',
+      'rename',
+      'export',
+      'delete',
+    ]) {
+      expect(
+        find.byKey(ValueKey<String>('music_local_playlist_$id')),
+        findsOneWidget,
+      );
+    }
     expect(export, findsOneWidget);
     expect(tester.widget<FushiFilledButton>(export).onPressed, isNotNull);
     await tester.pumpWidget(const SizedBox.shrink());

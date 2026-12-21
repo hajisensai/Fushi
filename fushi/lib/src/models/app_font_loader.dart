@@ -1,16 +1,15 @@
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/services.dart' show FontLoader;
 import 'package:fushi/src/media/video/ass_font_metrics.dart';
-import 'package:fushi/src/models/font_decoder.dart';
+import 'package:fushi/src/media/video/subtitle_font_names.dart';
 import 'package:fushi/src/models/font_face_weight.dart';
 import 'package:fushi/src/reader/reader_settings.dart' show ReaderCustomFontCss;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/reader/font_file_health.dart';
 import 'package:fushi_compute/fushi_compute.dart'
-    show NativeLibraryUnavailableError, FushiFont;
+    show NativeLibraryUnavailableError;
 import 'package:path/path.dart' as p;
-import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 /// Registers a user-imported custom font with the Flutter engine so it can be
 /// used for the app-wide UI [TextTheme], not just the reader WebView.
@@ -29,15 +28,12 @@ class AppFontLoader {
   /// Raw sfnt the Flutter engine loads as-is.
   static const Set<String> _directExtensions = <String>{'.ttf', '.otf', '.ttc'};
 
-  /// Web-font containers decoded to sfnt before loading: WOFF 1.0 via
-  /// [FontDecoder] (zlib) and WOFF2 via [FushiFont] (native Brotli + glyf/loca
-  /// transform). An entry that fails to decode is skipped, falling through to
-  /// the next usable candidate.
-  static const String _woffExtension = '.woff';
-  static const String _woff2Extension = '.woff2';
-
   /// Family names already registered this process. [FontLoader] cannot unload a
-  /// family, so re-registering the same one is wasteful and pointless.
+  /// family, so re-registering the same one is wasteful and pointless. Names are
+  /// derived from file identity ([fontEntryFamilyName]), so a different file
+  /// under the same display name gets its own family instead of hitting this
+  /// set (BUG-6231). WOFF / WOFF2 are decoded to sfnt by
+  /// [FontFileHealth.loadSfnt] before registration.
   static final Set<String> _loadedFamilies = <String>{};
 
   /// 这个字体条目能否被 Windows native 分层窗（DirectWrite）真正用上。
@@ -95,7 +91,11 @@ class AppFontLoader {
         rawPath,
         allowedRoots: allowedRoots,
       );
-      if (safePath == null || !File(safePath).existsSync()) continue;
+      // 与字体库 / CSS / 引擎注册同一个判据（FontFileHealth）：坏文件交给 native，
+      // DirectWrite / CoreText / fontconfig 加载失败后只会静默退回默认字族。
+      if (safePath == null || !FontFileHealth.of(safePath).isOk) continue;
+      // 家族名照旧给显示名：native 端按 [path] 建私有字体集，显示名只是提示（对不上时
+      // 取文件自己的第一个家族），不与 Flutter 引擎的家族名空间相交。
       return (family: family, path: safePath);
     }
     return null;
@@ -150,66 +150,50 @@ class AppFontLoader {
     return families;
   }
 
-  /// 同一家族正在注册中的 future：并发解析时两条链里的同名条目只装一次，
-  /// 后来者等前者的结果（[FontLoader] 不能卸载，重复注册只是白读白解一遍）。
+  /// 同一文件（同一派生家族名）正在注册中的 future：并发解析时几条链里的同一个文件只装
+  /// 一次，后来者等前者的结果（[FontLoader] 不能卸载，重复注册只是白读白解一遍）。
+  ///
+  /// 键是 [fontEntryFamilyName] 派生出的家族名，它编码了文件身份（规范路径 + 大小 +
+  /// mtime），所以「同键」就是「同一份字节」：前者失败，后者重试也只会同样失败。以前键是
+  /// 显示名，两个不同文件同名时后者要么被当成已注册跳过（BUG-6231），要么得绕开前者的
+  /// 失败结果重装自己那份。
   static final Map<String, Future<String?>> _inFlight =
       <String, Future<String?>>{};
 
   /// Resolves one `{name, path, enabled}` entry to a registered family name, or
-  /// null when the entry is unusable. Registration is idempotent per family.
+  /// null when the entry is unusable. Registration is idempotent per file.
   static Future<String?> _resolveEntry(Map<String, dynamic> font) async {
-    final bool enabled = font['enabled'] as bool? ?? true;
+    final bool enabled = switch (font['enabled']) {
+      final bool v => v,
+      _ => true,
+    };
     if (!enabled) return null;
 
-    final String? rawName = font['name'] as String?;
-    if (rawName == null || rawName.trim().isEmpty) return null;
+    final String? rawName = switch (font['name']) {
+      final String v => v,
+      _ => null,
+    };
+    if (rawName == null) return null;
 
-    // Use the SAME family identifier the reader uses (underscores → spaces)
-    // so the App UI and the reader WebView reference one font under one name.
-    final String family = ReaderCustomFontCss.normalizedFontFamilyName(rawName);
-    if (family.isEmpty) return null;
-
-    final String? path = font['path'] as String?;
-
+    final Object? pathValue = font['path'];
     // System font (no imported file): the platform resolves it by family
     // name directly, no FontLoader registration is possible or needed.
-    if (path == null) {
-      return family;
+    if (pathValue == null) {
+      return fontEntryFamilyName(name: rawName, file: null);
     }
+    if (pathValue is! String) return null;
 
-    final String ext = p.extension(path).toLowerCase();
-    final bool isWoff = ext == _woffExtension;
-    final bool isWoff2 = ext == _woff2Extension;
-    if (!_directExtensions.contains(ext) && !isWoff && !isWoff2) return null;
-
-    final File file = File(path);
-    if (!file.existsSync()) return null;
+    // 能不能用只问 FontFileHealth（与字体库徽标、阅读器 / 词典 / 卡面 CSS、WebView 字体
+    // 拦截器同一个判据）；家族名按文件身份派生（与 CSS 同一个函数）。
+    final FontFileHealth health = FontFileHealth.of(pathValue);
+    if (!health.isOk) return null;
+    final String? family = fontEntryFamilyName(name: rawName, file: health);
+    if (family == null) return null;
 
     if (_loadedFamilies.contains(family)) return family;
-    // 在飞去重只能复用**成功**的结果。
-    //
-    // `_loadedFamilies.add(family)` 只在 `loader.load()` 成功后才执行，所以在串行
-    // 年代「第一个同名条目失败」不会污染后续条目：A 装 P1 失败返回 null，B 照常去
-    // 装自己的 P2。改成并发 + 共享 future 之后，B 在 `_inFlight` 里拿到的是 A 的
-    // future，得到 null 就直接返回——**P2 永不被尝试**，family F 整条不可用，
-    // UI/字幕/游戏文本一起回落到主题字体。
-    // 触发条件不窄：`resolveAndLoadAll` 内部就是 Future.wait（同一条链的条目全部同时
-    // 在飞），AppModel 又把 appUiFonts / videoSubtitleFonts / gameLookupFonts 三条链
-    // 并发跑，而「跨链同名家族」正是 `_inFlight` 存在的理由。
     final Future<String?>? pending = _inFlight[family];
-    if (pending != null) {
-      final String? shared = await pending;
-      if (shared != null) return shared;
-      // 前一个装载失败了：不复用它的失败，退回去装自己这一份。
-      // 此时它已经把自己从 _inFlight 里摘掉了（finally），不会再互相等。
-      return _loadFileFamily(file, family, isWoff: isWoff, isWoff2: isWoff2);
-    }
-    final Future<String?> loading = _loadFileFamily(
-      file,
-      family,
-      isWoff: isWoff,
-      isWoff2: isWoff2,
-    );
+    if (pending != null) return pending;
+    final Future<String?> loading = _loadFileFamily(health, family, rawName);
     _inFlight[family] = loading;
     try {
       return await loading;
@@ -219,26 +203,20 @@ class AppFontLoader {
   }
 
   static Future<String?> _loadFileFamily(
-    File file,
-    String family, {
-    required bool isWoff,
-    required bool isWoff2,
-  }) async {
+    FontFileHealth health,
+    String family,
+    String displayName,
+  ) async {
+    FontFileHealth checked = health;
     try {
-      Uint8List bytes = await file.readAsBytes();
-      if (isWoff || isWoff2) {
-        // FontLoader only accepts raw sfnt, so unwrap the web-font
-        // container (WOFF2 first, then WOFF 1.0). WOFF2 走原生 fushi_compute
-        // （CJK 字体解码仍要几十毫秒），WOFF 是 zlib：都放后台 isolate，别占首帧前的
-        // UI isolate。
-        final Uint8List? sfnt = await runIsolateWithRoots(
-          () => isWoff2
-              ? FushiFont.instance.woff2ToSfnt(bytes)
-              : FontDecoder.woffToSfnt(bytes),
-        );
-        if (sfnt == null) return null;
-        bytes = sfnt;
-      }
+      // 读 + 判定 + （WOFF / WOFF2）后台 isolate 解码一次做完：FontLoader 只吃裸 sfnt。
+      final ({FontFileHealth health, Uint8List? sfnt}) loaded =
+          await FontFileHealth.loadSfnt(health.path);
+      checked = loaded.health;
+      final Uint8List? bytes = loaded.sfnt;
+      if (bytes == null) return null;
+      // 判定之后文件被换掉（身份变了）：这一轮不注册，下一次刷新按新身份重来。
+      if (checked.version != health.version) return null;
       final FontLoader loader = FontLoader(family)
         ..addFont(
           Future<ByteData>.value(
@@ -250,6 +228,17 @@ class AppFontLoader {
       // 这个 family 只有这一个 face：登记它的字重，卡面等强调处据此避开引擎合成
       // 假粗体（单字重手写体被 w600/w700 描边糊字，反馈 KuZmUL3U-l）。
       FontFaceWeightRegistry.register(family, sfntWeightClass(bytes));
+      // 字幕样式按字体内部家族名或显示名点这个文件时，映射到本处的派生家族名
+      // （BUG-6231：引擎家族名带文件身份，ASS 按字面永远对不上）。先于下面的字号索引
+      // 登记：那边的 revision 触发字幕重绘时映射已就位。
+      final List<SfntFaceCellMetrics> faces = parseSfntCellMetrics(bytes);
+      SubtitleFontNameIndex.instance.registerImported(
+        family: family,
+        displayName: displayName,
+        faceFamilies: <String>[
+          for (final SfntFaceCellMetrics face in faces) ...face.families,
+        ],
+      );
       // BUG-897：自定义字体不在系统字体目录（扫描不到），把字节同步喂进 ASS 字号
       // 换算索引（OS/2 win cell 语义），别名=本处注册的家族名——视频字幕用自定义
       // 字体时字号也与 mpv/libass 同源。
@@ -262,6 +251,8 @@ class AppFontLoader {
       rethrow;
     } catch (e, stack) {
       ErrorLogService.instance.log('AppFontLoader.resolveAndLoad', e, stack);
+      // 引擎拒收：记进同一份判定，CSS / 拦截器 / 字体库徽标随之一致地排除它。
+      FontFileHealth.markUndecodable(checked, 'engine rejected font: $e');
       return null;
     }
     return family;

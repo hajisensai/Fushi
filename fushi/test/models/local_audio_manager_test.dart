@@ -1,5 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:fushi_engine/sync/local_audio_library_store.dart'
+    show localAudioLibraryCopyPath;
 
 import 'package:fushi/src/utils/misc/local_audio_db.dart' show LocalAudioDb;
 
@@ -327,6 +329,77 @@ void main() {
       await ext.delete(recursive: true);
     },
   );
+
+  test('配置快照的逻辑路径、来源和旧单库都保留，最后一个引用释放才回收', () async {
+    manager.libraryDirectory.createSync(recursive: true);
+    File copy(int i) =>
+        File('${manager.libraryDirectory.path}/local_audio_$i.db')
+          ..writeAsStringSync('x');
+    final List<File> files = List<File>.generate(4, copy);
+    final File wal = File('${files.first.path}-wal')..writeAsStringSync('x');
+    final int id = await db.insertProfile(
+      ProfilesCompanion.insert(name: 'other', createdAt: 1, updatedAt: 1),
+    );
+    final Map<String, Object> refs = <String, Object>{
+      'local_audio_dbs': jsonEncode([
+        {
+          'path': localAudioLibraryCopyPath('local_audio_0.db').encode(),
+          'enabled': false,
+        },
+      ]),
+      'audio_source_configs': [
+        {'kind': 'localAudio', 'path': files[1].path},
+      ],
+      'local_audio_db_path': files[2].path,
+    };
+    for (final MapEntry<String, Object> ref in refs.entries) {
+      await db.upsertProfileSetting(
+        ProfileSettingsCompanion.insert(
+          profileId: id,
+          category: 'pref',
+          key: ref.key,
+          value: PrefCodec.encode(ref.value),
+        ),
+      );
+    }
+    final LocalAudioDbEntry shared = LocalAudioDbEntry(
+      path: files.first.path,
+      displayName: 'shared',
+      enabled: false,
+    );
+    await manager.setEntries([shared]);
+    await manager.remove(0);
+    expect(files.first.existsSync(), isTrue);
+    await manager.setEntries([shared]);
+    expect(await manager.removeByStoredPaths({files.first.path}), 1);
+    expect(files.first.existsSync(), isTrue);
+    await manager.pruneOrphans([]);
+    expect(files.map((f) => f.existsSync()), [true, true, true, false]);
+    expect(wal.existsSync(), isTrue);
+    await db.replaceProfileSettings(id, []);
+    await manager.pruneOrphans([]);
+    expect(files.every((f) => !f.existsSync()), isTrue);
+    expect(wal.existsSync(), isFalse);
+  });
+
+  test('损坏的配置快照不能当成空引用', () async {
+    manager.libraryDirectory.createSync(recursive: true);
+    final File copy = File('${manager.libraryDirectory.path}/local_audio_1.db')
+      ..writeAsStringSync('x');
+    final int id = await db.insertProfile(
+      ProfilesCompanion.insert(name: 'bad', createdAt: 1, updatedAt: 1),
+    );
+    await db.upsertProfileSetting(
+      ProfileSettingsCompanion.insert(
+        profileId: id,
+        category: 'pref',
+        key: 'local_audio_dbs',
+        value: 's:[',
+      ),
+    );
+    await expectLater(manager.pruneOrphans([]), throwsFormatException);
+    expect(copy.existsSync(), isTrue);
+  });
 
   test('deleteFiles removes db + wal + shm', () async {
     final File dbf = File('${directory.path}/x.db')..writeAsStringSync('a');

@@ -11,6 +11,8 @@ import 'package:fushi/src/pages/implementations/font_preview/font_file_metadata.
 import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/reader/continuous_chapter_turn_resistance.dart';
 import 'package:fushi/src/reader/font_catalog.dart';
+import 'package:fushi/src/reader/font_file_health.dart';
+import 'package:fushi/src/reader/font_language_scope.dart';
 import 'package:fushi/src/reader/font_variation_axes.dart';
 import 'package:fushi/src/reader/highlight_stroke_style.dart';
 import 'package:fushi/src/reader/page_turn_animation.dart';
@@ -90,6 +92,17 @@ bool isFontTargetAvailableOnPlatform(FontTarget target) => switch (target) {
   FontTarget.videoSubtitle ||
   FontTarget.srsCard => true,
 };
+
+/// 字体库读写落在哪一份配置上（[ReaderSettings.fontLibraryState] /
+/// [ReaderSettings.saveFontLibraryState]）。
+enum FontLibraryScope {
+  /// 当前生效的那份：作品级配置会话接管字体时是会话绑定的配置（与阅读器渲染用的同一份）。
+  /// 字体库页、控制通道。
+  effective,
+
+  /// 全局（激活配置）那一份，不叠本机作品会话：浏览器扩展字体端点、跨设备字体同步。
+  global,
+}
 
 /// All reader display/behavior settings, decoupled from the media source.
 ///
@@ -667,6 +680,57 @@ class ReaderSettings {
   bool get mergeImagePages => _get<bool>('merge_image_pages', true);
   Future<void> setMergeImagePages(bool v) => _set<bool>('merge_image_pages', v);
 
+  /// EPUB 阅读器渲染引擎：`'fushi_layout'`（试用，自研多语种规范引擎）或 `'webview'`（默认 WebView）。
+  String get readerRenderEngine {
+    final String raw = _get<String>('reader_render_engine', 'webview');
+    return raw == 'fushi_layout' ? 'fushi_layout' : 'webview';
+  }
+
+  Future<void> setReaderRenderEngine(String v) => _set<String>(
+    'reader_render_engine',
+    v == 'fushi_layout' ? 'fushi_layout' : 'webview',
+  );
+
+  /// 查词弹窗渲染引擎：`'fushi_layout'`（试用，自研交互排版引擎）或 `'webview'`（默认 WebView）。
+  String get popupRenderEngine {
+    final String raw = _get<String>('popup_render_engine', 'webview');
+    return raw == 'fushi_layout' ? 'fushi_layout' : 'webview';
+  }
+
+  Future<void> setPopupRenderEngine(String v) => _set<String>(
+    'popup_render_engine',
+    v == 'fushi_layout' ? 'fushi_layout' : 'webview',
+  );
+
+  /// JLREQ §2.2 / §4.2 基本版面行网格（含注音行与正文行锁定统一网格步长）。
+  bool get typographyKihonHanmen => _get<bool>('typography_kihon_hanmen', true);
+  Future<void> setTypographyKihonHanmen(bool v) =>
+      _set<bool>('typography_kihon_hanmen', v);
+
+  /// JLREQ / CLREQ 段落首尾标点悬挂（`hanging-punctuation: first allow-end`）。
+  bool get typographyHangingPunctuation =>
+      _get<bool>('typography_hanging_punctuation', true);
+  Future<void> setTypographyHangingPunctuation(bool v) =>
+      _set<bool>('typography_hanging_punctuation', v);
+
+  /// 跨语种回退字体视觉字高协调（`-fl-font-harmonize: auto`）。
+  bool get typographyHarmonizeFonts =>
+      _get<bool>('typography_harmonize_fonts', true);
+  Future<void> setTypographyHarmonizeFonts(bool v) =>
+      _set<bool>('typography_harmonize_fonts', v);
+
+  /// 东亚标点宽度制度：`'normal'`（标准挤压）、`'kaiming'`（开明制）或 `'fullwidth'`（全角制）。
+  String get typographyPunctuationStyle {
+    final String raw = _get<String>('typography_punctuation_style', 'normal');
+    if (raw == 'kaiming' || raw == 'fullwidth') return raw;
+    return 'normal';
+  }
+
+  Future<void> setTypographyPunctuationStyle(String v) => _set<String>(
+    'typography_punctuation_style',
+    (v == 'kaiming' || v == 'fullwidth') ? v : 'normal',
+  );
+
   bool get enableVerticalFontKerning => _get<bool>('vert_kerning', false);
   Future<void> setEnableVerticalFontKerning(bool v) =>
       _set<bool>('vert_kerning', v);
@@ -1086,6 +1150,13 @@ class ReaderSettings {
     ..._fontTargetKeys,
   ];
 
+  /// 值里带字体文件路径的短键（目录 + 各用途旧列表；`font_targets` 只有 id）：都是路径类
+  /// 偏好（`PrefKey.pathShape`），库里存逻辑路径。
+  static const List<String> fontPathPersistenceKeys = <String>[
+    fontCatalogKey,
+    ..._fontTargetKeys,
+  ];
+
   bool get _hasAnyFontPrefs =>
       _cache.containsKey(fontCatalogKey) ||
       _cache.containsKey(fontTargetsKey) ||
@@ -1201,6 +1272,49 @@ class ReaderSettings {
     }
   }
 
+  /// 字体库（字体库页、控制通道、浏览器扩展字体端点、字体同步）读写的目录状态：存下的 v2
+  /// 目录 + 用途指派；解析不出来就从各用途的旧列表合成。
+  ///
+  /// 字体目录只有这一个读口：值经连接的 [PrefsCore] 读出，路径类键（`font_catalog` 与各
+  /// 用途旧列表）在那里换回本机路径、作品级配置会话接管时读会话的值。直接按键读
+  /// `preferences` 行拿到的是库内形态（`fushi-root://…` 逻辑路径），文件全都「打不开」。
+  ///
+  /// [scope] 为 [FontLibraryScope.global] 时读全局（激活配置）那一份，不叠本机作品会话：
+  /// 给替浏览器扩展 / 别的设备干活的链路用（本机此刻打开着哪部作品与对端无关）。
+  FontCatalogState fontLibraryState({
+    FontLibraryScope scope = FontLibraryScope.effective,
+  }) => _inScope(
+    scope,
+    () =>
+        _readFontCatalogState() ??
+        FontCatalogState.fromLegacy(<String, List<Map<String, dynamic>>>{
+          for (final FontTarget target in FontTarget.values)
+            fontKeyForTarget(target): fontsForTarget(target),
+        }),
+  );
+
+  /// 把字体库的目录状态写进偏好：目录、用途指派与 [legacy] 各用途旧列表一次写下（同事务
+  /// 落盘、一批信号）。经 [PrefsCore] 写：作品级配置会话接管时写进会话绑定的配置
+  /// （[FontLibraryScope.global] 时一律写全局）。失败照样抛给调用方。
+  Future<void> saveFontLibraryState(
+    FontCatalogState state,
+    Map<String, List<Map<String, dynamic>>> legacy, {
+    FontLibraryScope scope = FontLibraryScope.effective,
+  }) {
+    final Map<String, String> rows = <String, String>{
+      fontCatalogKey: jsonEncode(state.toCatalogJson()),
+      fontTargetsKey: jsonEncode(state.toTargetsJson()),
+      for (final MapEntry<String, List<Map<String, dynamic>>> entry
+          in legacy.entries)
+        entry.key: jsonEncode(entry.value),
+    };
+    // 叠加层改不改道在 setRawMany 被调用时同步决定，所以 withoutOverlay 包住调用即可。
+    return _inScope(scope, () => _cache.writeMany(rows));
+  }
+
+  T _inScope<T>(FontLibraryScope scope, T Function() body) =>
+      scope == FontLibraryScope.global ? _cache.withoutOverlay(body) : body();
+
   /// TODO-1393 startup self-heal: recovers custom-font entries whose stored
   /// absolute path no longer resolves by relocating them onto a same-basename
   /// file under [currentFontsDir] (the current `<documents>/custom_fonts`). Heals
@@ -1299,7 +1413,14 @@ class ReaderSettings {
       };
 
   /// CSS font-family string and @font-face declarations for the BODY fonts.
-  ReaderFontCss buildCustomFontCss() => customFontCssForEntries(customFonts);
+  ///
+  /// 正文与歌词视图按本书的内容语言 [contentLanguage] 建链：语言范围不含它的字体
+  /// （[FontLanguageScope]）不进链；null = 语言未知，只有不限语言的字体进链。
+  ReaderFontCss buildCustomFontCss({required String? contentLanguage}) =>
+      customFontCssForEntries(
+        customFonts,
+        language: FontChainLanguage.content(contentLanguage),
+      );
 
   /// 四态 `off` / `toggle` / `hidden` / `dimmed`（见 [furiganaMode]）。历史值
   /// 映射：`show`→`off`、`partial`→`toggle`、`toggle`→`toggle`、`hide`→`hidden`；
@@ -1325,11 +1446,13 @@ class ReaderSettings {
     Iterable<Map<String, dynamic>> fonts, {
     Iterable<String> allowedDirectories = const <String>[],
     String Function(String path) fontUrlBuilder = ReaderCustomFontCss.fontUrl,
+    FontChainLanguage language = FontChainLanguage.anyContent,
   }) {
     return ReaderCustomFontCss.build(
       fonts,
       allowedDirectories: allowedDirectories,
       fontUrlBuilder: fontUrlBuilder,
+      language: language,
     );
   }
 
@@ -1450,22 +1573,6 @@ class ReaderSettings {
       reorderFontsForTarget(FontTarget.body, oldIndex, newIndex);
 }
 
-/// TODO-575 批1: 自定义字体文件头魔数校验（原在 `reader_fushi_page.dart`；放在这里，查词弹窗
-/// 字体端点 / 扩展字体目录 / 复习卡面不必 import 阅读器页面就能用）。读前 4 字节大端拼成签名，命中字体容器魔数表才放行。
-///
-/// 命中表（与旧内联实现逐项一致）：TrueType `0x00010000` / OpenType-CFF `OTTO`
-/// (`0x4F54544F`) / WOFF `wOFF` (`0x774F4646`) / WOFF2 `wOF2` (`0x774F4632`) /
-/// TTC `ttcf` (`0x74746366`)。少于 4 字节直接拒。
-bool isValidFontData(Uint8List data) {
-  if (data.length < 4) return false;
-  final int sig = (data[0] << 24) | (data[1] << 16) | (data[2] << 8) | data[3];
-  return sig == 0x00010000 || // TrueType
-      sig == 0x4F54544F || // OpenType CFF ("OTTO")
-      sig == 0x774F4646 || // WOFF ("wOFF")
-      sig == 0x774F4632 || // WOFF2 ("wOF2")
-      sig == 0x74746366; // TTC ("ttcf")
-}
-
 /// 一条字体链落成的 CSS 三件套：`font-family` 值、`@font-face` 声明、以及链上字体
 /// 手动设定的可变轴（`font-variation-settings` 值，没有手动轴时为空串）。
 typedef ReaderFontCss = ({
@@ -1474,63 +1581,173 @@ typedef ReaderFontCss = ({
   String fontVariationSettings,
 });
 
+/// 字体链解析后的一项（[ReaderCustomFontCss.resolveChain]）。
+typedef FontChainFace = ({
+  /// 渲染用家族名（裸名，未加引号），由 [fontEntryFamilyName] 派生。
+  String family,
+
+  /// 该家族在链里第一次出现（家族名只进 `font-family` 链一次）。
+  bool firstOfFamily,
+
+  /// 导入文件的判定（规范路径、容器格式、内容版本）；系统字体为 null。
+  FontFileHealth? file,
+
+  /// 文件字面声明的字重（读不出为 null）；系统字体为 null。
+  FontFaceWeight? weight,
+
+  /// 这款字体的内容语言范围（[FontLanguageScope]，空 = 所有语言）。
+  FontLanguageScope languages,
+
+  /// 原始条目（`{name, path, enabled, axes?}`）。
+  Map<String, dynamic> entry,
+});
+
 class ReaderCustomFontCss {
   /// 值住在引擎（`EpubBook.resolveInternalLink` 也按它识别内链），这里只是别名。
   static const String kReaderResourceHost = engine_host.kReaderResourceHost;
   static const String kReaderResourceScheme = 'fushi-reader';
 
-  static ReaderFontCss build(
+  /// 把一个用途的字体列表解析成进 CSS / 引擎的有序字体链——阅读器正文、歌词、复习卡面
+  /// （[build]）与查词弹窗（`DictionaryFontCss.build`）共用这**一份**过滤与命名。
+  ///
+  /// - 停用 / 无名条目跳过；
+  /// - 导入文件必须在 [allowedDirectories] 内（给了的话）且 [FontFileHealth] 判定能用
+  ///   （BUG-6230：坏文件不进 `@font-face`，链才保持正确——否则 Chromium 拒掉它后
+  ///   静默掉到下一位）；[acceptFile] 是调用方的额外门槛（词典内联模式的大小上限等）；
+  /// - 家族名由 [fontEntryFamilyName] 按文件身份派生（BUG-6231），同名但不相干的两个
+  ///   文件不会被合成一个家族；
+  /// - 只有「显示名相同 + 字体 `name` 表家族相同 + 字重不重叠」的文件才并进同一个家族
+  ///   （Klee One Regular + SemiBold 导入后同名），每个文件各一条声明真实字重的
+  ///   `@font-face`，浏览器按请求字重挑。
+  /// - [language]：按内容语言建链时，语言范围（[FontLanguageScope]）不含这种内容语言的
+  ///   字体不进链（同时读中日文的用户把中文字体限定给中文，日文书不被它接管）。
+  ///   [FontChainLanguage.anyContent] 不看范围。查词弹窗要一次产出多条分语言规则，用
+  ///   [FontChainLanguage.anyContent] 解析整链、再按 [FontChainFace.languages] 分（见
+  ///   `dictionaryLanguageFontCss`），判据仍是 [FontLanguageScope.admits] 这一份。
+  static List<FontChainFace> resolveChain(
     Iterable<Map<String, dynamic>> fonts, {
     Iterable<String> allowedDirectories = const <String>[],
-    String Function(String path) fontUrlBuilder = fontUrl,
+    bool Function(FontFileHealth file)? acceptFile,
+    FontChainLanguage language = FontChainLanguage.anyContent,
   }) {
-    final Set<String> allowedRoots = allowedDirectories
+    final List<String> allowedRoots = allowedDirectories
         .where((String path) => path.isNotEmpty)
         .map(p.canonicalize)
-        .toSet();
-    final Iterable<Map<String, dynamic>> enabled = fonts.where(
-      (e) => switch (e['enabled']) {
-        final bool v => v,
-        _ => true,
-      },
-    );
-    final List<String> families = <String>[];
-    final List<String> faces = <String>[];
-    // 进了字体链的条目各自保存的可变轴值，按链顺序（靠前的优先，见
-    // [fontVariationSettingsValue]）。被目录校验挡掉的条目不贡献。
-    final List<Map<String, double>> chainAxes = <Map<String, double>>[];
-    for (final Map<String, dynamic> e in enabled) {
+        .toSet()
+        .toList();
+    final List<FontChainFace> chain = <FontChainFace>[];
+    final Set<String> families = <String>{};
+    final Set<String> seenPaths = <String>{};
+    final List<_FontWeightGroup> groups = <_FontWeightGroup>[];
+    for (final Map<String, dynamic> e in fonts) {
+      if (!_isEnabled(e)) continue;
+      final FontLanguageScope languages = FontLanguageScope.ofEntry(e);
+      if (!language.admits(languages)) continue;
       final String? rawName = switch (e['name']) {
         final String v => v,
         _ => null,
       };
-      if (rawName == null || rawName.isEmpty) continue;
-      final String normalizedName = normalizedFontFamilyName(rawName);
+      if (rawName == null) continue;
       final String? fontPath = switch (e['path']) {
         final String v => v,
         _ => null,
       };
       if (fontPath == null) {
-        families.add(cssFontFamilyName(normalizedName));
-        chainAxes.add(parseFontAxisValues(e[kFontAxesKey]));
+        final String? family = fontEntryFamilyName(name: rawName, file: null);
+        if (family == null) continue;
+        chain.add((
+          family: family,
+          firstOfFamily: families.add(family),
+          file: null,
+          weight: null,
+          languages: languages,
+          entry: e,
+        ));
         continue;
       }
+      final String display = normalizeFontDisplayName(rawName);
+      if (display.isEmpty) continue;
       final String? safePath = safeFontPath(
         fontPath,
         allowedRoots: allowedRoots,
       );
-      if (safePath == null) {
-        continue;
+      if (safePath == null) continue;
+      final FontFileHealth file = FontFileHealth.of(safePath);
+      if (!file.isOk || !seenPaths.add(file.path)) continue;
+      if (acceptFile != null && !acceptFile(file)) continue;
+      final FontFaceWeight? weight = _cachedFaceWeight(file.path);
+      _FontWeightGroup? group;
+      for (final _FontWeightGroup candidate in groups) {
+        if (candidate.accepts(display, file.faceFamily, weight)) {
+          group = candidate;
+          break;
+        }
       }
-      final String family = cssFontFamilyName(normalizedName);
-      // 同名条目 = 同一家族的不同字重文件：家族名只进链一次，每个文件各出一条
-      // 声明了真实字重的 @font-face。
-      if (!families.contains(family)) families.add(family);
-      chainAxes.add(parseFontAxisValues(e[kFontAxesKey]));
-      final String uri = fontUrlBuilder(safePath);
+      final String family;
+      if (group != null) {
+        group.weights.add(weight!);
+        family = group.family;
+      } else {
+        family = fontEntryFamilyName(name: display, file: file)!;
+        groups.add(
+          _FontWeightGroup(
+            display: display,
+            faceFamily: file.faceFamily,
+            family: family,
+            weights: <FontFaceWeight>[?weight],
+            groupable: weight != null && file.faceFamily != null,
+          ),
+        );
+      }
+      chain.add((
+        family: family,
+        firstOfFamily: families.add(family),
+        file: file,
+        weight: weight,
+        languages: languages,
+        entry: e,
+      ));
+    }
+    return chain;
+  }
+
+  static bool _isEnabled(Map<String, dynamic> e) => switch (e['enabled']) {
+    final bool v => v,
+    _ => true,
+  };
+
+  /// 字体 URL 带上内容版本（`v=<mtimeUs>-<size>`）：文件一变 URL 就变，拦截器的长缓存
+  /// （`kCustomFontResponseHeaders`）才不会继续用旧字节。所有用途的字体 URL 都由
+  /// [build] / `DictionaryFontCss.build` 经这里加版本，各 URL 构造器只管路径。
+  static String versionedFontUrl(String url, FontFileHealth file) =>
+      '$url${url.contains('?') ? '&' : '?'}v=${file.version}';
+
+  /// [language] 见 [resolveChain]。
+  static ReaderFontCss build(
+    Iterable<Map<String, dynamic>> fonts, {
+    Iterable<String> allowedDirectories = const <String>[],
+    String Function(String path) fontUrlBuilder = fontUrl,
+    FontChainLanguage language = FontChainLanguage.anyContent,
+  }) {
+    final List<String> families = <String>[];
+    final List<String> faces = <String>[];
+    // 进了字体链的条目各自保存的可变轴值，按链顺序（靠前的优先，见
+    // [fontVariationSettingsValue]）。被过滤掉的条目不贡献。
+    final List<Map<String, double>> chainAxes = <Map<String, double>>[];
+    for (final FontChainFace face in resolveChain(
+      fonts,
+      allowedDirectories: allowedDirectories,
+      language: language,
+    )) {
+      final String family = cssFontFamilyName(face.family);
+      if (face.firstOfFamily) families.add(family);
+      chainAxes.add(parseFontAxisValues(face.entry[kFontAxesKey]));
+      final FontFileHealth? file = face.file;
+      if (file == null) continue;
+      final String uri = versionedFontUrl(fontUrlBuilder(file.path), file);
       faces.add(
         '@font-face { font-family: $family; '
-        'src: url("$uri"); ${fontWeightDescriptor(safePath)}'
+        'src: url("$uri"); ${_weightDescriptorOf(face.weight)}'
         'font-display: swap; }',
       );
     }
@@ -1539,6 +1756,18 @@ class ReaderCustomFontCss {
       fontFaces: faces.join('\n'),
       fontVariationSettings: fontVariationSettingsValue(chainAxes),
     );
+  }
+
+  static String _weightDescriptorOf(FontFaceWeight? weight) {
+    final String? value = _weightValueOf(weight);
+    return value == null ? '' : 'font-weight: $value; ';
+  }
+
+  static String? _weightValueOf(FontFaceWeight? weight) {
+    if (weight == null) return null;
+    return weight.min == weight.max
+        ? '${weight.min}'
+        : '${weight.min} ${weight.max}';
   }
 
   /// 关闭字重合成的声明：**只**给查词弹窗用（它的粗体是纯装饰性的词头 / 标签强调，
@@ -1567,13 +1796,12 @@ class ReaderCustomFontCss {
 
   /// [fontWeightDescriptor] 的值部分（`400` / `100 900`），读不出为 null。浏览器扩展
   /// 用 `new FontFace(family, buffer, {weight})` 注册时要的就是这个串。
-  static String? fontWeightValue(String safePath) {
-    final FontFaceWeight? weight = _cachedFaceWeight(safePath);
-    if (weight == null) return null;
-    return weight.min == weight.max
-        ? '${weight.min}'
-        : '${weight.min} ${weight.max}';
-  }
+  static String? fontWeightValue(String safePath) =>
+      _weightValueOf(_cachedFaceWeight(safePath));
+
+  /// [FontChainFace.weight] 的 CSS 值形态（`400` / `100 900`），读不出为 null。
+  static String? weightValueOf(FontChainFace face) =>
+      _weightValueOf(face.weight);
 
   /// (mtime, size) 内容键的进程内缓存：阅读器每次重建样式都会走 [build]，
   /// 同一文件只读一次表头。文件原地覆盖时 mtime/size 变，自动失效。
@@ -1606,9 +1834,8 @@ class ReaderCustomFontCss {
     return weight;
   }
 
-  static String normalizedFontFamilyName(String name) {
-    return name.replaceAll('_', ' ').trim();
-  }
+  static String normalizedFontFamilyName(String name) =>
+      normalizeFontDisplayName(name);
 
   static String cssFontFamilyName(String name) {
     final String normalized = normalizedFontFamilyName(name);
@@ -1650,6 +1877,44 @@ class ReaderCustomFontCss {
       '://$kReaderResourceHost$urlPath';
 }
 
+/// [ReaderCustomFontCss.resolveChain] 里一个可以并入字重文件的家族。
+final class _FontWeightGroup {
+  _FontWeightGroup({
+    required this.display,
+    required this.faceFamily,
+    required this.family,
+    required this.weights,
+    required this.groupable,
+  });
+
+  final String display;
+  final String? faceFamily;
+  final String family;
+  final List<FontFaceWeight> weights;
+
+  /// 首个文件读得出 `name` 表家族与字重时才可能并入别的文件。
+  final bool groupable;
+
+  /// 另一个文件是不是这个家族的另一档字重：显示名相同、`name` 表家族相同（不分大小写）、
+  /// 字重读得出且与已有各档不重叠。任一读不出就不并——宁可多一个家族，不让两个不相干
+  /// 的文件同名混字形。
+  bool accepts(
+    String otherDisplay,
+    String? otherFaceFamily,
+    FontFaceWeight? w,
+  ) {
+    if (!groupable || w == null || otherFaceFamily == null) return false;
+    if (otherDisplay != display) return false;
+    if (otherFaceFamily.toLowerCase() != faceFamily!.toLowerCase()) {
+      return false;
+    }
+    for (final FontFaceWeight existing in weights) {
+      if (existing.min <= w.max && w.min <= existing.max) return false;
+    }
+    return true;
+  }
+}
+
 /// [ReaderSettings] 读写偏好的视图：本源命名空间（`src:reader_fushi:`）在连接的
 /// [PrefsCore] 上的窗口。读到的是解码后的生效值，键是命名空间内的短键。
 ///
@@ -1687,7 +1952,10 @@ final class _ReaderPrefsView {
     final Map<String, String>? detached = _detached;
     if (detached == null) return _core.getUntyped(dbKey);
     final String? raw = detached[dbKey];
-    return raw == null ? null : PrefCodec.decodeUntyped(raw);
+    // 快照里是库内形态（路径类键是逻辑路径），读出换算与 live 读同一个（[PrefsCore.rawOf]）。
+    return raw == null
+        ? null
+        : PrefCodec.decodeUntyped(_core.liveValueOf(dbKey, raw));
   }
 
   bool containsKey(String shortKey) {
@@ -1710,6 +1978,9 @@ final class _ReaderPrefsView {
     _detached?.addAll(rows);
     return _core.setRawMany(rows);
   }
+
+  /// 同步执行 [body]，期间读写都落全局值、不叠作品会话（[PrefsCore.withoutOverlay]）。
+  T withoutOverlay<T>(T Function() body) => _core.withoutOverlay(body);
 
   Future<void> delete(String shortKey) {
     final String dbKey = '$_prefix$shortKey';

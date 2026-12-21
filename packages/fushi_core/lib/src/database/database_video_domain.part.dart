@@ -60,11 +60,12 @@ extension VideoDownloadJobPlacement on VideoDownloadJobRow {
 extension VideoDownloadJobPlacementColumns on $VideoDownloadJobsTable {
   /// 见 [VideoDownloadJobPlacement.filesOutsideManagedSource]。
   Expression<bool> get filesOutsideManagedSource =>
-      importedEarlyAt.isNull() & stage.isIn(_videoDownloadPreOrganizeStages);
+      importedEarlyAt.isNull() &
+      stage.isInKeys(_videoDownloadPreOrganizeStages);
 
   /// 见 [VideoDownloadJobPlacement.targetSourceRebindable]。
   Expression<bool> get targetSourceRebindable =>
-      importedEarlyAt.isNull() & stage.isIn(_videoDownloadPreSourceStages);
+      importedEarlyAt.isNull() & stage.isInKeys(_videoDownloadPreSourceStages);
 }
 
 class VideoScrapeRecordsBusyException implements Exception {
@@ -105,7 +106,7 @@ mixin _FushiDbVideoDomain
       );
       final List<VideoScrapeMetaRow> rows = await (select(
         videoScrapeMeta,
-      )..where(($VideoScrapeMetaTable t) => t.bookUid.isIn(part))).get();
+      )..where(($VideoScrapeMetaTable t) => t.bookUid.isInKeys(part))).get();
       for (final VideoScrapeMetaRow row in rows) {
         result[row.bookUid] = row;
       }
@@ -403,7 +404,7 @@ mixin _FushiDbVideoDomain
               _scrapeOwnedKind(t) &
               (locked.isEmpty
                   ? const Constant<bool>(true)
-                  : t.kind.isNotIn(locked)),
+                  : t.kind.isNotInKeys(locked)),
         ))
         .go();
     for (final MediaImagesCompanion c in images) {
@@ -499,7 +500,7 @@ mixin _FushiDbVideoDomain
           .go();
 
   Expression<bool> _scrapeOwnedKind($MediaImagesTable t) =>
-      t.kind.isIn(<String>[
+      t.kind.isInKeys(<String>[
         for (final MediaImageKind kind in MediaImageKind.scrapeOwned)
           kind.dbValue,
       ]);
@@ -808,7 +809,7 @@ mixin _FushiDbVideoDomain
         final Expression<bool> owner = t.workId.equals(workId);
         return numbers.isEmpty
             ? owner
-            : owner & t.seasonNumber.isNotIn(numbers);
+            : owner & t.seasonNumber.isNotInKeys(numbers);
       });
     await statement.go();
   });
@@ -890,7 +891,7 @@ mixin _FushiDbVideoDomain
         final Expression<bool> owner = t.seasonId.equals(seasonId);
         return numbers.isEmpty
             ? owner
-            : owner & t.episodeNumber.isNotIn(numbers);
+            : owner & t.episodeNumber.isNotInKeys(numbers);
       });
     await statement.go();
   });
@@ -946,7 +947,8 @@ mixin _FushiDbVideoDomain
       );
       for (final VideoEpisodeBindingOverrideRow row
           in await (select(videoEpisodeBindingOverrides)..where(
-                ($VideoEpisodeBindingOverridesTable t) => t.bookUid.isIn(chunk),
+                ($VideoEpisodeBindingOverridesTable t) =>
+                    t.bookUid.isInKeys(chunk),
               ))
               .get()) {
         out[row.bookUid] = row;
@@ -994,7 +996,7 @@ mixin _FushiDbVideoDomain
       for (final VideoCollectionSectionOverrideRow row
           in await (select(videoCollectionSectionOverrides)..where(
                 ($VideoCollectionSectionOverridesTable t) =>
-                    t.bookUid.isIn(chunk),
+                    t.bookUid.isInKeys(chunk),
               ))
               .get()) {
         out[row.bookUid] = row.sectionKey;
@@ -1104,7 +1106,8 @@ mixin _FushiDbVideoDomain
         i + 500 > uids.length ? uids.length : i + 500,
       );
       await (delete(videoCollectionSectionOverrides)..where(
-            ($VideoCollectionSectionOverridesTable t) => t.bookUid.isIn(chunk),
+            ($VideoCollectionSectionOverridesTable t) =>
+                t.bookUid.isInKeys(chunk),
           ))
           .go();
     }
@@ -1996,7 +1999,7 @@ mixin _FushiDbVideoDomain
             : orderedIds.length;
         await (delete(videoSidecarArtifacts)..where(
               ($VideoSidecarArtifactsTable t) =>
-                  t.id.isIn(orderedIds.sublist(offset, end)),
+                  t.id.isInKeys(orderedIds.sublist(offset, end)),
             ))
             .go();
       }
@@ -2149,9 +2152,9 @@ mixin _FushiDbVideoDomain
               ..where(
                 ($VideoDownloadJobsTable t) =>
                     (t.torrentHash.isNotNull() &
-                        t.torrentHash.lower().isIn(chunk)) |
+                        t.torrentHash.lower().isInKeys(chunk)) |
                     (t.backendTaskId.isNotNull() &
-                        t.backendTaskId.lower().isIn(chunk)),
+                        t.backendTaskId.lower().isInKeys(chunk)),
               )
               ..orderBy(_videoDownloadJobOrder))
             .get(),
@@ -2217,7 +2220,7 @@ mixin _FushiDbVideoDomain
               ($VideoDownloadJobsTable t) =>
                   t.lifecycle.equals(VideoDownloadJobLifecycle.completed) &
                   (t.targetSourceId.isNull() |
-                      t.targetSourceId.isNotIn(liveSourceIds)),
+                      t.targetSourceId.isNotInKeys(liveSourceIds)),
             )
             ..orderBy(_videoDownloadJobOrder))
           .get();
@@ -2232,7 +2235,7 @@ mixin _FushiDbVideoDomain
     for (int start = 0; start < ids.length; start += 900) {
       out.addAll(
         await (select(videoDownloadJobs)..where(
-              ($VideoDownloadJobsTable t) => t.jobId.isIn(
+              ($VideoDownloadJobsTable t) => t.jobId.isInKeys(
                 ids.sublist(start, (start + 900).clamp(0, ids.length)),
               ),
             ))
@@ -2529,7 +2532,7 @@ mixin _FushiDbVideoDomain
         await (update(videoDownloadJobs)..where(
               ($VideoDownloadJobsTable t) =>
                   t.jobId.equals(jobId) &
-                  t.lifecycle.isIn(<String>[
+                  t.lifecycle.isInKeys(<String>[
                     VideoDownloadJobLifecycle.needsAttention,
                     VideoDownloadJobLifecycle.failed,
                   ]),
@@ -2606,7 +2609,7 @@ mixin _FushiDbVideoDomain
           await (update(videoDownloadJobs)..where(
                 ($VideoDownloadJobsTable t) =>
                     t.jobId.equals(jobId) &
-                    t.lifecycle.isIn(<String>[
+                    t.lifecycle.isInKeys(<String>[
                       VideoDownloadJobLifecycle.failed,
                       VideoDownloadJobLifecycle.needsAttention,
                     ]),
@@ -2802,7 +2805,7 @@ mixin _FushiDbVideoDomain
         await (update(videoDownloadJobs)..where(
               ($VideoDownloadJobsTable t) =>
                   t.jobId.equals(jobId) &
-                  t.lifecycle.isIn(<String>[
+                  t.lifecycle.isInKeys(<String>[
                     VideoDownloadJobLifecycle.active,
                     VideoDownloadJobLifecycle.needsAttention,
                     VideoDownloadJobLifecycle.failed,
@@ -3223,7 +3226,8 @@ mixin _FushiDbVideoDomain
     final List<String> ids = subscriptionIds.toSet().toList();
     if (ids.isEmpty) return Future<int>.value(0);
     return (delete(videoDownloadSubscriptions)..where(
-          ($VideoDownloadSubscriptionsTable t) => t.subscriptionId.isIn(ids),
+          ($VideoDownloadSubscriptionsTable t) =>
+              t.subscriptionId.isInKeys(ids),
         ))
         .go();
   }
@@ -3345,7 +3349,7 @@ mixin _FushiDbVideoDomain
     if (jobIds.isEmpty) return 0;
     return (update(videoDownloadJobs)..where(
           ($VideoDownloadJobsTable t) =>
-              t.jobId.isIn(jobIds) &
+              t.jobId.isInKeys(jobIds) &
               t.lifecycle.equals(VideoDownloadJobLifecycle.completed).not() &
               t.filesOutsideManagedSource,
         ))
@@ -3855,8 +3859,9 @@ mixin _FushiDbVideoDomain
         i + 500 > uids.length ? uids.length : i + 500,
       );
       changed +=
-          await (update(videoBooks)
-                ..where((t) => t.bookUid.isIn(part) & t.archivedAt.isNull()))
+          await (update(
+                videoBooks,
+              )..where((t) => t.bookUid.isInKeys(part) & t.archivedAt.isNull()))
               .write(VideoBooksCompanion(archivedAt: Value<int?>(atMs)));
     }
     return changed;
@@ -3873,8 +3878,9 @@ mixin _FushiDbVideoDomain
         i + 500 > uids.length ? uids.length : i + 500,
       );
       changed +=
-          await (update(videoBooks)
-                ..where((t) => t.bookUid.isIn(part) & t.archivedAt.isNotNull()))
+          await (update(videoBooks)..where(
+                (t) => t.bookUid.isInKeys(part) & t.archivedAt.isNotNull(),
+              ))
               .write(const VideoBooksCompanion(archivedAt: Value<int?>(null)));
     }
     return changed;
@@ -3898,7 +3904,7 @@ mixin _FushiDbVideoDomain
                   videoBooks.archivedAt,
                 ])
                 ..where(
-                  videoBooks.bookUid.isIn(part) &
+                  videoBooks.bookUid.isInKeys(part) &
                       videoBooks.archivedAt.isNotNull(),
                 ))
               .get()) {
@@ -3952,41 +3958,41 @@ mixin _FushiDbVideoDomain
         rows.addAll(
           await (select(
             videoBookEntries,
-          )..where((t) => t.bookUid.isIn(chunk))).get(),
+          )..where((t) => t.bookUid.isInKeys(chunk))).get(),
         );
       }
       for (final List<String> chunk in uidChunks) {
         // cue 的 owner key 对有声书/SRT/视频共用，无法挂 FK（BUG-276）。
-        await (delete(audioCues)..where((t) => t.bookKey.isIn(chunk))).go();
+        await (delete(audioCues)..where((t) => t.bookKey.isInKeys(chunk))).go();
         // TODO-616：同事务清 shelf_entry（mediaType='video'、entryKey=bookUid）。
         await (delete(shelfEntries)..where(
               (t) =>
                   t.mediaType.equals(MediaKind.video.dbValue) &
-                  t.entryKey.isIn(chunk),
+                  t.entryKey.isInKeys(chunk),
             ))
             .go();
         await (delete(tagAssignments)..where(
               (t) =>
                   t.mediaKind.equals(TagHostKind.video.dbValue) &
-                  t.entryKey.isIn(chunk),
+                  t.entryKey.isInKeys(chunk),
             ))
             .go();
         await (delete(videoMetadataExtras)..where(
-              (t) => t.sourceKind.equals('local') & t.bookUid.isIn(chunk),
+              (t) => t.sourceKind.equals('local') & t.bookUid.isInKeys(chunk),
             ))
             .go();
         // v131：OP / ED 声纹比对缓存（无外键，见 theme_song_span_tables.dart）。
         await (delete(
           videoThemeSongSpans,
-        )..where((t) => t.bookUid.isIn(chunk))).go();
+        )..where((t) => t.bookUid.isInKeys(chunk))).go();
         // v165：内容指纹缓存（无外键，见 video_content_fingerprint_tables.dart）。
         await (delete(
           videoContentFingerprints,
-        )..where((t) => t.bookUid.isIn(chunk))).go();
+        )..where((t) => t.bookUid.isInKeys(chunk))).go();
         // v183 F5b：逐条播放设置（`video_uid` 也承载远端 id，不挂外键）。
         await (delete(
           videoPlaybackSettings,
-        )..where((t) => t.videoUid.isIn(chunk))).go();
+        )..where((t) => t.videoUid.isInKeys(chunk))).go();
       }
       final List<StoredPath> filePaths = <StoredPath>{
         for (final VideoBookRow row in rows) ...videoBookFilePaths(row),
@@ -4003,7 +4009,9 @@ mixin _FushiDbVideoDomain
         await removeEntriesFromAllCollections(MediaKind.video, uids);
       }
       for (final List<String> chunk in uidChunks) {
-        await (delete(videoBooks)..where((t) => t.bookUid.isIn(chunk))).go();
+        await (delete(
+          videoBooks,
+        )..where((t) => t.bookUid.isInKeys(chunk))).go();
       }
       return rows;
     });

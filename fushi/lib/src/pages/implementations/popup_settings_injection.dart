@@ -9,7 +9,6 @@
 // + instant-scroll + load-more orchestration).
 
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform, listEquals;
 import 'package:material_ui/material_ui.dart';
@@ -367,13 +366,7 @@ ExtensionDictionaryFont _extensionDictionaryFontFrom(
   final String cacheKey = '${inputs.fingerprint}|${defaultTargetPlatform.name}';
   final _ExtensionDictionaryFont? cached = _extensionDictionaryFontMemo;
   if (cached != null && cached.key == cacheKey) return cached.value;
-  final ({
-    String fontFamily,
-    String fontFaces,
-    List<String> families,
-    List<DictionaryFontFaceSource> faceSources,
-  })
-  css = DictionaryFontCss.build(
+  final DictionaryFontBuild css = DictionaryFontCss.build(
     inputs.fonts,
     allowedDirectories: inputs.allowedDirectories,
     fontUrlBuilder: extensionDictionaryFontUrl,
@@ -390,6 +383,7 @@ ExtensionDictionaryFont _extensionDictionaryFontFrom(
     ],
     css: dictionaryLanguageFontCss(
       customFamilies: css.families,
+      familyLanguages: css.familyLanguages,
       dictionaries: inputs.dictionaryLanguages,
       platform: defaultTargetPlatform,
       defaultLanguage: inputs.defaultContentLanguage,
@@ -405,22 +399,12 @@ ExtensionDictionaryFont _extensionDictionaryFontFrom(
   return value;
 }
 
-/// 扩展字体端点的相对 URL（扩展侧补 base + token）。带 `v=<mtimeUs>-<size>` 版本戳，
-/// 理由同 [dictionaryFontUrl]：同名覆盖导入后 URL 必须变成新资源。
+/// 扩展字体端点的相对 URL（扩展侧补 base + token）。内容版本戳（`&v=<mtimeUs>-<size>`）由
+/// `DictionaryFontCss.build` 统一追加（同名覆盖导入后 URL 必须变成新资源）。
 const String kExtensionDictionaryFontPath = '/api/extension/fonts/dictionary';
 
-String extensionDictionaryFontUrl(String safePath) {
-  String version = '';
-  try {
-    final FileStat stat = FileStat.statSync(safePath);
-    if (stat.type != FileSystemEntityType.notFound) {
-      version = '&v=${stat.modified.microsecondsSinceEpoch}-${stat.size}';
-    }
-  } catch (_) {
-    // 拿不到版本不影响可用性，只是少了自动失效。
-  }
-  return '$kExtensionDictionaryFontPath?path=${Uri.encodeQueryComponent(safePath)}$version';
-}
+String extensionDictionaryFontUrl(String safePath) =>
+    '$kExtensionDictionaryFontPath?path=${Uri.encodeQueryComponent(safePath)}';
 
 typedef _ExtensionDictionaryFont = ({
   String key,
@@ -472,13 +456,7 @@ _ExtensionDictionaryFont? _extensionDictionaryFontMemo;
     return (cacheKey: cacheKey, cacheToken: slot.token, js: slot.value);
   }
   final int inlineFailuresBefore = DictionaryFontCss.inlineFailureCount;
-  final ({
-    String fontFamily,
-    String fontFaces,
-    List<String> families,
-    List<DictionaryFontFaceSource> faceSources,
-  })
-  css = DictionaryFontCss.build(
+  final DictionaryFontBuild css = DictionaryFontCss.build(
     fonts,
     allowedDirectories: allowedDirectories,
     fontUrlBuilder: fontUrlBuilder,
@@ -490,6 +468,7 @@ _ExtensionDictionaryFont? _extensionDictionaryFontMemo;
   // 词条渲染成中文字形）。这与「用户是否配了自定义字体」无关。
   final String languageCss = dictionaryLanguageFontCss(
     customFamilies: css.families,
+    familyLanguages: css.familyLanguages,
     dictionaries: dictionaryLanguages,
     platform: defaultTargetPlatform,
     defaultLanguage: defaultContentLanguage,
@@ -497,13 +476,7 @@ _ExtensionDictionaryFont? _extensionDictionaryFontMemo;
   );
   // 界面文案节点的字体（软件界面字体链）：@font-face 并进同一个 <style>，规则排在语言
   // 分流之后（同特异性靠后写胜出）。
-  final ({
-    String fontFamily,
-    String fontFaces,
-    List<String> families,
-    List<DictionaryFontFaceSource> faceSources,
-  })
-  uiCss = DictionaryFontCss.build(
+  final DictionaryFontBuild uiCss = DictionaryFontCss.build(
     inputs.uiFonts,
     allowedDirectories: allowedDirectories,
     fontUrlBuilder: fontUrlBuilder,
@@ -1320,7 +1293,7 @@ $tocKeyHintsJs
     // 跨应用语音缓存「调整句子音频」面板（拍板 design-cross-app-audio-trim-ui）的文案。
     // 入口门控 window.__fushiCrossAppAudioHost：app 外覆盖窗在下面按平台能力注入，
     // Android 查词窗由 dictionary_popup_webview 的 in-app 固定块注入，其余宿主不注入。
-    window.i18nCrossAppAudio = ${jsonEncode(<String, String>{'button': t.popup_cross_app_audio_button, 'title': t.popup_advanced_mining_audio_section, 'hint': t.popup_cross_app_audio_hint, 'loading': t.popup_cross_app_audio_loading, 'unavailable': t.popup_cross_app_audio_unavailable, 'play': t.popup_ctx_preview_audio, 'stop': t.popup_ctx_preview_stop, 'reset': t.popup_advanced_mining_reset, 'start': t.popup_advanced_mining_audio_start, 'end': t.popup_advanced_mining_audio_end, 'cancel': t.dialog_cancel, 'mine': t.popup_cross_app_audio_mine, 'skip': t.popup_cross_app_audio_skip})};
+    window.i18nCrossAppAudio = ${jsonEncode(<String, String>{'defaultTarget': t.popup_header_button_mine, 'button': t.popup_cross_app_audio_button, 'title': t.popup_advanced_mining_audio_section, 'hint': t.popup_cross_app_audio_hint, 'loading': t.popup_cross_app_audio_loading, 'unavailable': t.popup_cross_app_audio_unavailable, 'play': t.popup_ctx_preview_audio, 'stop': t.popup_ctx_preview_stop, 'reset': t.popup_advanced_mining_reset, 'start': t.popup_advanced_mining_audio_start, 'end': t.popup_advanced_mining_audio_end, 'cancel': t.dialog_cancel, 'mine': t.popup_cross_app_audio_mine, 'skip': t.popup_cross_app_audio_skip})};
     $crossAppAudioHostJs
     $advancedMiningTipJs
     // 「编辑例句后制卡」按钮提示。入口门控 window.__fushiPreMineSentenceEdit 不在静态段：
@@ -1357,6 +1330,7 @@ $tocI18nJs
       window.__fushiDictUnifiedStyle = ${prefs.dictionaryUnifiedStyle};
       window.__fushiApplyDictUnifiedStyle?.();
     }
+    window.i18nKanjiStrokes = ${jsonEncode(t.srs_card_appearance_kanji_strokes)};
     window.i18nKanjiSection = ${jsonEncode(t.dict_category_kanji)};
     window.dictionaryDisplayNames = $dictionaryDisplayNames;
 ''';

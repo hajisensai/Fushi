@@ -97,6 +97,9 @@ internal class ExtensionInstanceCache<K, T>(
             }
         }
 
+    /** Wait for active extension calls without looking up or creating any instance. */
+    fun <R> withoutInvocations(block: () -> R): R = lifecycleLock.writeLock().withLock(block)
+
     private fun entryFor(data: K): Entry<T> {
         val key = keyOf(data)
         return synchronized(cacheLock) {

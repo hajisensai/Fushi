@@ -28,7 +28,9 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_mining_target.d
 import 'package:fushi/src/pages/implementations/dictionary_popup_resource_source.dart';
 import 'package:fushi/src/pages/implementations/dict_browse/dict_browse_presentation.dart'
     show DictionaryBrowseBridge;
+import 'package:fushi/src/pages/implementations/dictionary_popup_layout_view.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
+import 'package:fushi/src/reader/fushi_layout_runtime.dart';
 import 'package:fushi/src/reader/popup_swipe_close_script.dart'
     show PopupSelectionChangedNotification;
 import 'package:fushi/src/shortcuts/input_binding.dart';
@@ -2378,9 +2380,25 @@ class DictionaryPopupLayer extends StatelessWidget {
       onSelected: (_PopupTopBarOverflowAction action) {
         switch (action) {
           case _PopupTopBarOverflowAction.zoomOut:
-            webViewKey.webViewState?.zoomFontStep(zoomIn: false);
+            final DictionaryPopupWebViewState? webState =
+                webViewKey.webViewState;
+            if (webState != null) {
+              webState.zoomFontStep(zoomIn: false);
+            } else {
+              DictionaryPopupLayoutViewState.activeInstance?.zoomFontStep(
+                zoomIn: false,
+              );
+            }
           case _PopupTopBarOverflowAction.zoomIn:
-            webViewKey.webViewState?.zoomFontStep(zoomIn: true);
+            final DictionaryPopupWebViewState? webState =
+                webViewKey.webViewState;
+            if (webState != null) {
+              webState.zoomFontStep(zoomIn: true);
+            } else {
+              DictionaryPopupLayoutViewState.activeInstance?.zoomFontStep(
+                zoomIn: true,
+              );
+            }
           case _PopupTopBarOverflowAction.toc:
             webViewKey.webViewState?.toggleTableOfContents();
         }
@@ -2444,7 +2462,16 @@ class DictionaryPopupLayer extends StatelessWidget {
       tooltip: message,
       constraints: _topActionConstraints,
       padding: EdgeInsets.zero,
-      onTap: () => webViewKey.webViewState?.zoomFontStep(zoomIn: zoomIn),
+      onTap: () {
+        final DictionaryPopupWebViewState? webState = webViewKey.webViewState;
+        if (webState != null) {
+          webState.zoomFontStep(zoomIn: zoomIn);
+        } else {
+          DictionaryPopupLayoutViewState.activeInstance?.zoomFontStep(
+            zoomIn: zoomIn,
+          );
+        }
+      },
     );
   }
 
@@ -2503,6 +2530,11 @@ class DictionaryPopupLayer extends StatelessWidget {
     // 拆后下一次换词退化为冷建 WebView2，BUG-094 的预热白白丢掉。「别露出热槽空白
     // 壳」的诉求改由下面的不透明「未找到」盖板满足，与搜索中盖板同一手法。
     if (hasRenderableResults || isSearching || keepWebViewWarm) {
+      final bool useFushiLayout =
+          !keepWebViewWarm &&
+          hasRenderableResults &&
+          ReaderFushiSource.instance.popupRenderEngine == 'fushi_layout' &&
+          FushiLayoutRuntime.isAvailable;
       // 页面的 `window.lookupPending`：查询状态（宿主传入的 isSearching = 控制器条目
       // 状态）× 本层此刻是否在屏上。停驻 / seed / 复位 ⇒ false，页面不起循环加载动画；
       // 复用热槽激活查词 ⇒ true（占位单例不变也会推，见 DictionaryPopupWebView）。
@@ -2512,88 +2544,102 @@ class DictionaryPopupLayer extends StatelessWidget {
         isSearching: isSearching,
         result: result,
       );
+      final Widget webViewWidget = popupWebViewOverflow(
+        overflowHeight: webViewOverflowHeight,
+        builder: (double? visibleHeight) => DictionaryPopupWebView(
+          key: webViewKey,
+          resourceSource: resourceSource,
+          visibleViewportHeight: visibleHeight,
+          transparentDocumentBackground: transparentDocumentBackground,
+          mineShortcutAction: mineShortcutAction,
+          result: result ?? kPopupSearchingPlaceholderResult,
+          lookupPending: lookupPending,
+          restoreScrollTop: restoreScrollTop,
+          lookupSession: lookupSession,
+          hasChildPopup: hasChildPopup,
+          preMineSentenceEdit: preMineSentenceEdit,
+          host: AppPopupBridgeHost(
+            shortcutRouting: shortcutRouting,
+            selection: PopupSelectionBridge(
+              onTextSelected: onTextSelected,
+              onLinkClick: onLinkClick,
+            ),
+            mining: onMineEntry == null
+                ? null
+                : PopupMiningBridge(
+                    onMineEntry: _mineEntryReportingLookup(),
+                    onUpdateEntry: onUpdateEntry,
+                    isSessionOnScreen: isSessionOnScreen,
+                    onDuplicateCheck: onDuplicateCheck,
+                    onOverwriteTargetNoteId: onOverwriteTargetNoteId,
+                    onMinedCardAction: onMinedCardAction,
+                    onQueueOverwrite: onQueueOverwrite,
+                    onOpenInAnki: onOpenInAnki,
+                    onOpenAdvancedMining: onOpenAdvancedMining,
+                  ),
+            favorites: onFavoriteEntry == null && onFavoriteCheck == null
+                ? null
+                : PopupFavoriteBridge(
+                    onFavoriteEntry: onFavoriteEntry,
+                    onFavoriteCheck: onFavoriteCheck,
+                  ),
+            sentences:
+                onCopySentence == null &&
+                    onAppendSentence == null &&
+                    onSetSentenceContext == null &&
+                    onClearSentenceDraft == null
+                ? null
+                : PopupSentenceBridge(
+                    onCopySentence: onCopySentence,
+                    onAppendSentence: onAppendSentence,
+                    onSetSentenceContext: onSetSentenceContext,
+                    onClearSentenceDraft: onClearSentenceDraft,
+                  ),
+            crossAppAudio: crossAppAudio,
+            reading: null,
+            browse: browseBridge == null || onOpenInBrowse == null
+                ? null
+                : PopupBrowseBridge(
+                    links: browseBridge!,
+                    onOpenInBrowse: onOpenInBrowse!,
+                  ),
+            layout: PopupLayoutBridge(
+              onTapOutside: onTapOutside,
+              onScrolledToBottom: onScrolledToBottom,
+              onScrolledUnderChanged: (bool under) =>
+                  _scrolledUnder.value = under,
+              onRendered: onRendered,
+              onContentMetrics: onContentMetrics,
+              onRenderError: onRenderError,
+              forwardScrollToHost: false,
+              onTopPullReleased: null,
+            ),
+            input: onHostInputToken == null
+                ? null
+                : PopupInputBridge(
+                    inputSpec: inputSpec,
+                    onHostInputToken: onHostInputToken!,
+                  ),
+          ),
+          layerOnScreen: layerOnScreen,
+        ),
+      );
       return Stack(
         children: [
-          popupWebViewOverflow(
-            overflowHeight: webViewOverflowHeight,
-            builder: (double? visibleHeight) => DictionaryPopupWebView(
-              key: webViewKey,
+          if (useFushiLayout)
+            _PopupFushiLayoutFallbackHost(
+              result: result!,
               resourceSource: resourceSource,
-              visibleViewportHeight: visibleHeight,
-              transparentDocumentBackground: transparentDocumentBackground,
-              mineShortcutAction: mineShortcutAction,
-              result: result ?? kPopupSearchingPlaceholderResult,
-              lookupPending: lookupPending,
-              restoreScrollTop: restoreScrollTop,
-              lookupSession: lookupSession,
-              hasChildPopup: hasChildPopup,
-              preMineSentenceEdit: preMineSentenceEdit,
-              host: AppPopupBridgeHost(
-                shortcutRouting: shortcutRouting,
-                selection: PopupSelectionBridge(
-                  onTextSelected: onTextSelected,
-                  onLinkClick: onLinkClick,
-                ),
-                mining: onMineEntry == null
-                    ? null
-                    : PopupMiningBridge(
-                        onMineEntry: _mineEntryReportingLookup(),
-                        onUpdateEntry: onUpdateEntry,
-                        isSessionOnScreen: isSessionOnScreen,
-                        onDuplicateCheck: onDuplicateCheck,
-                        onOverwriteTargetNoteId: onOverwriteTargetNoteId,
-                        onMinedCardAction: onMinedCardAction,
-                        onQueueOverwrite: onQueueOverwrite,
-                        onOpenInAnki: onOpenInAnki,
-                        onOpenAdvancedMining: onOpenAdvancedMining,
-                      ),
-                favorites: onFavoriteEntry == null && onFavoriteCheck == null
-                    ? null
-                    : PopupFavoriteBridge(
-                        onFavoriteEntry: onFavoriteEntry,
-                        onFavoriteCheck: onFavoriteCheck,
-                      ),
-                sentences:
-                    onCopySentence == null &&
-                        onAppendSentence == null &&
-                        onSetSentenceContext == null &&
-                        onClearSentenceDraft == null
-                    ? null
-                    : PopupSentenceBridge(
-                        onCopySentence: onCopySentence,
-                        onAppendSentence: onAppendSentence,
-                        onSetSentenceContext: onSetSentenceContext,
-                        onClearSentenceDraft: onClearSentenceDraft,
-                      ),
-                crossAppAudio: crossAppAudio,
-                reading: null,
-                browse: browseBridge == null || onOpenInBrowse == null
-                    ? null
-                    : PopupBrowseBridge(
-                        links: browseBridge!,
-                        onOpenInBrowse: onOpenInBrowse!,
-                      ),
-                layout: PopupLayoutBridge(
-                  onTapOutside: onTapOutside,
-                  onScrolledToBottom: onScrolledToBottom,
-                  onScrolledUnderChanged: (bool under) =>
-                      _scrolledUnder.value = under,
-                  onRendered: onRendered,
-                  onContentMetrics: onContentMetrics,
-                  onRenderError: onRenderError,
-                  forwardScrollToHost: false,
-                  onTopPullReleased: null,
-                ),
-                input: onHostInputToken == null
-                    ? null
-                    : PopupInputBridge(
-                        inputSpec: inputSpec,
-                        onHostInputToken: onHostInputToken!,
-                      ),
-              ),
-              layerOnScreen: layerOnScreen,
-            ),
-          ),
+              onTextSelected: onTextSelected,
+              onLinkClick: onLinkClick,
+              onMineEntry: _mineEntryReportingLookup(),
+              onRendered: onRendered,
+              onContentMetrics: onContentMetrics,
+              onRenderError: onRenderError,
+              fallbackWebView: webViewWidget,
+            )
+          else
+            webViewWidget,
           // 搜索期且还没有词条时，用一层不透明主题色盖板（带进度条）盖住 WebView。
           // 视频（mixin reuseWarmSlot）会在结果就绪前就把热槽设为可见，此刻 WebView
           // 是空载——Windows 的 inappwebview fork 不完全尊重 transparentBackground，
@@ -2943,4 +2989,69 @@ class _ResizeGripPainter extends CustomPainter {
   @override
   bool shouldRepaint(_ResizeGripPainter oldDelegate) =>
       oldDelegate.color != color;
+}
+
+/// 在单次弹窗实例内优先挂载 [DictionaryPopupLayoutView]，若触发协议/宿主异常则无缝切换至
+/// 传入的 [fallbackWebView]，保证不丢失查词结果。
+class _PopupFushiLayoutFallbackHost extends StatefulWidget {
+  const _PopupFushiLayoutFallbackHost({
+    required this.result,
+    required this.fallbackWebView,
+    this.resourceSource,
+    this.onTextSelected,
+    this.onLinkClick,
+    this.onMineEntry,
+    this.onRendered,
+    this.onContentMetrics,
+    this.onRenderError,
+  });
+
+  final DictionarySearchResult result;
+  final DictionaryPopupResourceSource? resourceSource;
+  final Widget fallbackWebView;
+  final DictionaryTextSelected? onTextSelected;
+  final void Function(String query, Rect localRect)? onLinkClick;
+  final Future<MinePopupResult> Function(Map<String, String> fields)?
+  onMineEntry;
+  final VoidCallback? onRendered;
+  final void Function(double contentHeight, double viewportHeight)?
+  onContentMetrics;
+  final VoidCallback? onRenderError;
+
+  @override
+  State<_PopupFushiLayoutFallbackHost> createState() =>
+      _PopupFushiLayoutFallbackHostState();
+}
+
+class _PopupFushiLayoutFallbackHostState
+    extends State<_PopupFushiLayoutFallbackHost> {
+  bool _fellBack = false;
+
+  @override
+  void didUpdateWidget(_PopupFushiLayoutFallbackHost oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.result != widget.result && _fellBack) {
+      _fellBack = false;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_fellBack) return widget.fallbackWebView;
+    return DictionaryPopupLayoutView(
+      result: widget.result,
+      resourceSource: widget.resourceSource,
+      onTextSelected: widget.onTextSelected,
+      onLinkClick: widget.onLinkClick,
+      onMineEntry: widget.onMineEntry,
+      onRendered: widget.onRendered,
+      onContentMetrics: widget.onContentMetrics,
+      onRenderError: widget.onRenderError,
+      onFallbackToWebView: () {
+        if (mounted && !_fellBack) {
+          setState(() => _fellBack = true);
+        }
+      },
+    );
+  }
 }

@@ -7,6 +7,7 @@ import 'package:meta/meta.dart';
 import 'anki_compact_glossaries.dart';
 import 'anki_glossary_css.dart';
 import 'anki_models.dart';
+import 'card_source_link.dart';
 import 'fushi_card_fields.dart';
 import 'fushi_field_role.dart';
 import 'lapis_note_type.dart';
@@ -269,6 +270,34 @@ const String synchronizedVideoReplayHtml =
 /// 不依赖 Flutter：app 的各 Anki 后端经 [BaseAnkiRepository] 混入，无头服务端的
 /// 落地后端也直接混入同一份，两边渲染出的卡一字不差。
 mixin AnkiNoteComposer {
+  /// Installed with the profile database. Never consulted by overwrite paths.
+  static Future<List<String>> Function(CardSourceLink)? workTagNames;
+
+  Future<String> newNoteUserTags(
+    AnkiSettings settings,
+    AnkiMiningContext context,
+  ) async {
+    final CardSourceLink? source = context.sourceLink;
+    final Future<List<String>> Function(CardSourceLink)? resolve = workTagNames;
+    if (!settings.includeWorkTags || source == null || resolve == null) {
+      return settings.noteTags;
+    }
+    final List<String> tags = <String>[settings.noteTags];
+    final Set<String> seen = settings.noteTags
+        .toLowerCase()
+        .split(RegExp(r'\s+'))
+        .toSet();
+    for (final String name in await resolve(source)) {
+      final String tag = name
+          .split('::')
+          .map(sanitizeTitleTag)
+          .whereType<String>()
+          .join('::');
+      if (tag.isNotEmpty && seen.add(tag.toLowerCase())) tags.add(tag);
+    }
+    return tags.join(' ').trim();
+  }
+
   /// BUG-1549：按设置解析**当前制卡目标牌组**（id 优先、name 兜底）的单一真相。
   /// 此前这段两级 firstWhereOrNull 在 AnkiConnect / AnkiDroid / AnkiMobile 三个
   /// mine 路径各复制一份；解析结果的 `name` 现在还要随 [MineOutcome.success] 带回

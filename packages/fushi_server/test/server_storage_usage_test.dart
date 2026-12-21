@@ -113,6 +113,7 @@ void main() {
         }),
         downloads: () => null,
         jobs: () => null,
+        dictionaries: () => null,
       ),
     );
     final FushiOp op = invoker.catalog['server.storage.usage']!;

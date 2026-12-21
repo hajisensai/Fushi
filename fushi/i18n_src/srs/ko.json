@@ -1376,6 +1376,8 @@
   "srs_settings_new_mix_mixed": "섞기",
   "srs_settings_new_mix_mixed_hint": "새 카드가 오늘의 복습 사이에 고르게 섞입니다.",
   "srs_settings_new_order": "새 카드 순서",
+  "srs_settings_new_order_deck": "By deck",
+  "srs_settings_new_order_deck_hint": "Follow the deck list from top to bottom, then card position within each deck.",
   "srs_settings_new_order_frequency": "빈도순",
   "srs_settings_new_order_frequency_hint": "마이닝할 때 각 카드에 저장된 빈도 순위(FreqSort)에 따라 흔한 단어부터 나옵니다. 순위는 노트와 함께 동기화되므로 모든 기기에서 같은 순서로 표시됩니다. 순위가 없는 카드는 위치순으로 그 뒤에 나옵니다.",
   "srs_settings_new_order_position": "위치순",

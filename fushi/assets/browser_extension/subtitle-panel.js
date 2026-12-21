@@ -171,6 +171,25 @@
   var LIVE_LANG = 'live';
   // 列表次序与活动轨判据是共享纯函数（subtitle-adapters.js，manifest 里先于本文件装入；
   // app 内浏览器的 YouTube 页内字幕也调同一份）。
+  // Selection is scoped to the video, not the tab. Read the original track at
+  // mining time so that newly fetched cues and per-track offsets are honored.
+  var secondaryKey = null;
+  function secondaryTrack(tracks) {
+    if (!secondaryKey || secondaryKey === activeTrackKey()) return null;
+    return (tracks || tracksForVideo()).find(function (track) { return track.key === secondaryKey; });
+  }
+  function secondaryCues(start, end) {
+    var track = secondaryTrack();
+    if (!track || !(end > start)) return [];
+    var off = trackOffset(track.key);
+    return shiftedCues(track.cues.filter(function (cue) {
+      return cue.startMs + off < end && cue.endMs + off > start;
+    }), off);
+  }
+  window.fushiSecondarySubtitle = function (range) {
+    return secondaryCues(range.startV, range.endV).map(function (cue) { return cue.text; }).join('\n');
+  };
+
   function tracksForVideo() {
     return fushiListSubtitleTracks(window.fushiEpisodeCues || null, videoKey(),
       window.fushiLazyTracks || null, LIVE_LANG);
@@ -395,7 +414,14 @@
     if (!st.cues.length) { hideSubtitleOverlay(); return; }
     var nowMs = videoTimeMs();
     var active = activeCueIndicesAt(st.cues, nowMs);
-    updateSubtitleOverlay(active.map(function (i) { return st.cues[i]; }));
+    // Compose only on the time tick. Reposition and style updates replay the
+    // composed frame without duplicating the second line.
+    var drawPrimary = isExternalLang(st.activeLang) || st.overlayAllTracks || replaceNativeEffective();
+    var visible = drawPrimary ? active.map(function (i) { return st.cues[i]; }) : [];
+    if (st.overlayEnabled && secondaryKey && nowMs != null) {
+      visible = visible.concat(secondaryCues(nowMs, nowMs + 1));
+    }
+    updateSubtitleOverlay(visible);
     st.currentIndex = active.length ? active[active.length - 1] : -1;
   }
 
@@ -682,8 +708,7 @@
     // 外挂轨恒显示；检测轨（站点自带字幕）默认不重复叠字，除非用户开了「全轨覆盖层」
     // （overlayAllTracks，配合防剧透模糊/悬浮字幕自动查词使用）或「替代原生字幕」——
     // 后者本来就是「原生藏掉、这里补上整句」，此时不叠字反而是空屏。
-    if (!st.overlayEnabled || !cues.length ||
-        (!isExternalLang(st.activeLang) && !st.overlayAllTracks && !replaceNativeEffective())) {
+    if (!st.overlayEnabled || !cues.length) {
       hideSubtitleOverlay();
       return;
     }
@@ -1121,12 +1146,15 @@
   // Side Panel 读取的无 DOM 状态刷新。这里保留 live→整集轨自动升级、任意轨偏移和
   // 覆盖字幕逻辑，但不创建列表节点、不修改宿主页面布局。
   function refreshHeadless() {
+    if (st.videoId !== videoKey()) secondaryKey = null;
     st.videoId = videoKey();
     if (st.externalRestoredFor !== st.videoId) restoreExternalTracks(st.videoId);
     var tracks = tracksForVideo();
     var active = fushiResolveActiveSubtitleTrack(tracks, st.activeLang, LIVE_LANG);
     st.activeLang = active ? active.lang : null;
     requestLazyIfPending(active);
+    if (secondaryKey === activeTrackKey()) secondaryKey = null;
+    requestLazyIfPending(secondaryTrack(tracks));
     var off = trackOffset(active ? active.key : null);
     st.cues = active ? shiftedCues(active.cues, off) : [];
     st.currentIndex = -1;
@@ -1644,6 +1672,7 @@
       videoKey: videoKey(),
       hasVideo: !!videoEl(),
       activeLang: st.activeLang,
+      secondaryLang: (secondaryTrack(tracks) || {}).lang || '',
       currentTimeMs: videoTimeMs(),
       offsetMs: trackOffset(activeKey),
       tracks: tracks.map(function (track) {
@@ -2026,7 +2055,10 @@
         for (var i = 0; i < available.length; i++) {
           if (available[i].lang === wanted) { found = true; break; }
         }
-        if (found) { st.activeLang = wanted; retryLazyTrack(wanted); }
+        if (msg.secondary === true) {
+          secondaryKey = found && available[i].key !== activeTrackKey() ? available[i].key : null;
+          if (secondaryKey) retryLazyTrack(wanted);
+        } else if (found) { st.activeLang = wanted; retryLazyTrack(wanted); }
         sendResponse(sidePanelState(true));
         return false;
       }

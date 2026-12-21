@@ -17,7 +17,8 @@ import 'dart:typed_data';
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_core/fushi_core.dart'
+    show FushiDatabase, ProfileSettingsCompanion, ProfilesCompanion, PrefCodec;
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/models/local_audio_content_id.dart';
 import 'package:fushi_engine/models/local_audio_db_entry.dart';
@@ -297,6 +298,7 @@ void main() {
 
   group('LocalAudioLibraryStore（服务端登记）按内容去重', () {
     late _MemPrefs prefs;
+    late FushiDatabase profileDb;
     late Directory libDir;
     late Directory staging;
     late LocalAudioLibraryStore store;
@@ -305,7 +307,15 @@ void main() {
       prefs = _MemPrefs();
       libDir = Directory(p.join(work.path, 'lib'))..createSync();
       staging = Directory(p.join(work.path, 'staging'))..createSync();
-      store = LocalAudioLibraryStore(prefs: prefs, databaseDirectory: libDir);
+      profileDb = FushiDatabase.forTesting(
+        DatabaseConnection(NativeDatabase.memory()),
+      );
+      addTearDown(profileDb.close);
+      store = LocalAudioLibraryStore(
+        db: profileDb,
+        prefs: prefs,
+        databaseDirectory: libDir,
+      );
     });
 
     LocalAudioPackageContents staged(String name, List<String> words) {
@@ -413,6 +423,25 @@ void main() {
         store.entries.map((LocalAudioDbEntry e) => e.displayName).toList(),
         <String>['NHK', 'NHK (2)'],
       );
+    });
+
+    test('无头端按内容删除时保留其他配置引用的副本', () async {
+      await store.importPackage(staged('Shared', <String>['水']));
+      final LocalAudioDbEntry entry = store.entries.single;
+      final int id = await profileDb.insertProfile(
+        ProfilesCompanion.insert(name: 'other', createdAt: 1, updatedAt: 1),
+      );
+      await profileDb.upsertProfileSetting(
+        ProfileSettingsCompanion.insert(
+          profileId: id,
+          category: 'pref',
+          key: 'local_audio_db_path',
+          value: PrefCodec.encode(entry.path),
+        ),
+      );
+      await store.remove(entry.contentId!);
+      expect(store.entries, isEmpty);
+      expect(File(entry.path).existsSync(), isTrue);
     });
 
     test('HBK-AUDIT-022：remove 只认内容身份，按显示名不删', () async {

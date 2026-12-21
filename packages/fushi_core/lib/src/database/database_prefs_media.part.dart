@@ -3,6 +3,14 @@
 // （extension 方案在此翻车过）；私有 mixin 不进公共 API 面。
 part of 'database.dart';
 
+/// 两个宿主在回收音频副本前都要核对这组持久化引用。保留旧单库入口。
+abstract final class LocalAudioReferenceKeys {
+  static const String libraries = 'local_audio_dbs';
+  static const String sources = 'audio_source_configs';
+  static const String legacyPath = 'local_audio_db_path';
+  static const Set<String> all = <String>{libraries, sources, legacyPath};
+}
+
 /// 遗留书签偏好键族的前缀：`bookmarks_<旧 bookKey>`（书签进 `bookmarks` 表之前存在偏好
 /// 里，值是 JSON 列表）。v183 `f5b/state` 段把它一次并进 `bookmarks` 表并退役整族
 /// （`kF5bStateFamilies`），此后不再有读写方。键名冻结，不追改。
@@ -181,7 +189,7 @@ mixin _FushiDbPrefsMedia
     if (keys.isEmpty) return <String, int?>{};
     final List<PreferenceRow> rows = await (select(
       preferences,
-    )..where((t) => t.key.isIn(keys))).get();
+    )..where((t) => t.key.isInKeys(keys))).get();
     final Map<String, PreferenceRow> indexed = <String, PreferenceRow>{
       for (final PreferenceRow row in rows) row.key: row,
     };
@@ -461,7 +469,7 @@ mixin _FushiDbPrefsMedia
         rows,
         _kVideoDeleteChunkSize,
       )) {
-        await (delete(preferences)..where((t) => t.key.isIn(chunk))).go();
+        await (delete(preferences)..where((t) => t.key.isInKeys(chunk))).go();
       }
       if (_signalsOtherProcesses(rows)) await _bumpPrefsVersion();
       _recordPrefWrite(<String, String?>{
@@ -474,6 +482,13 @@ mixin _FushiDbPrefsMedia
   /// `prefs_version`。逐键写入口只按键类别抬，换进来的快照可能一个设置键都没写（空快照、
   /// 只删不写、与当前值全同），这一次替换本身仍然要让别的进程重新对账。
   Future<void> signalPrefsSnapshotReplaced() => transaction(_bumpPrefsVersion);
+
+  /// 回收文件前核对当前配置的真实持久化引用，不能用可能过期的进程内偏好快照。
+  /// 与 profile_settings 比对时保留库内逻辑路径，不允许调用方指定任意偏好键。
+  @rawPrefAccess
+  Future<List<PreferenceRow>> localAudioReferenceRows() => (select(
+    preferences,
+  )..where((row) => row.key.isInKeys(LocalAudioReferenceKeys.all))).get();
 
   /// [key] 这一行的**库内原值**。
   ///
@@ -1120,7 +1135,9 @@ mixin _FushiDbPrefsMedia
         oldestIds,
         _kVideoDeleteChunkSize,
       )) {
-        await (delete(searchHistoryItems)..where((t) => t.id.isIn(chunk))).go();
+        await (delete(
+          searchHistoryItems,
+        )..where((t) => t.id.isInKeys(chunk))).go();
       }
     });
   }
@@ -1456,7 +1473,7 @@ mixin _FushiDbPrefsMedia
       rows.addAll(
         await (select(
           videoBookEntries,
-        )..where((t) => t.bookUid.isIn(chunk))).get(),
+        )..where((t) => t.bookUid.isInKeys(chunk))).get(),
       );
     }
     return rows;

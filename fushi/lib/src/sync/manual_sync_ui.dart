@@ -2,7 +2,8 @@ import 'dart:io';
 
 import 'package:flutter/widgets.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
-import 'package:fushi/src/sync/app_font_sync_local.dart';
+import 'package:fushi/src/pages/implementations/custom_fonts_page.dart'
+    show appFontSyncLocal;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart'
@@ -378,7 +379,7 @@ Future<ManualSyncOutcome> runAssetTransferWithFeedback({
         listen: false,
       ).read(localAudioProvider).entries,
       onLocalAudioImported: appModel.importSyncedLocalAudioDb,
-      fontSync: AppFontSyncLocal(appModel),
+      fontSync: appFontSyncLocal(appModel),
       onPostRun: appModel.syncHost.refreshAfterSyncRun,
     ),
   );

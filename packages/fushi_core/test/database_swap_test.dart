@@ -140,6 +140,43 @@ void main() {
       expect(ran, isTrue);
     });
 
+    test('BUG-6060：换库进程崩溃后共享锁拒开，恢复持排他锁回灌后才放行', () async {
+      final (:Process process, :Stream<String> lines) = await spawn(
+        'crash-restore',
+      );
+      expect(await lines.first, 'marked');
+      expect(await process.exitCode, 42);
+      final File marker = File(
+        p.join(dir, databaseRestorePendingMarkerFileName),
+      );
+      expect(marker.existsSync(), isTrue);
+      final refused = await spawn('try-open');
+      expect(await refused.lines.first, 'busy:$kDatabaseSwapStepId');
+      expect(await refused.process.exitCode, 0);
+      for (final bool primary in <bool>[false, true]) {
+        final FushiDatabase db = FushiDatabase(dir, isMainProcess: primary);
+        final Matcher busy = throwsA(
+          isA<V183UpgradeBusyException>().having(
+            (V183UpgradeBusyException e) => e.segmentId,
+            'step',
+            kDatabaseSwapStepId,
+          ),
+        );
+        await expectLater(db.customSelect('SELECT 1').get(), busy);
+        await expectLater(db.close(), busy);
+      }
+      expect(File(fushiDatabasePathIn(dir)).existsSync(), isFalse);
+      await runDatabaseSwap<void>(dir, (_) async {
+        final FushiDatabase db = FushiDatabase(dir);
+        await db.customSelect('SELECT 1').get();
+        await db.close();
+        await marker.delete();
+      });
+      final opened = await spawn('try-open');
+      expect(await opened.lines.first, 'opened');
+      expect(await opened.process.exitCode, 0);
+    });
+
     test('换库进行中别的进程开库被拒（swap），放锁后照常能开', () async {
       await runDatabaseSwap<void>(dir, (_) async {
         final (:Process process, :Stream<String> lines) = await spawn(

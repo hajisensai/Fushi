@@ -1,0 +1,246 @@
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/lib/**
+// tests-for-changes: packages/*/*
+
+import 'dart:io';
+
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/prefs/fushi_pref_registry.dart';
+import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/media_pref_keys.dart';
+
+import '../helpers/ast_receiver.dart';
+import '../helpers/dart_decl_ast.dart';
+import '../helpers/product_source_roots.dart';
+import '../helpers/source_corpus.dart';
+
+/// 路径类偏好键（`PrefKey.pathShape`，第 3 批 D2）在库里存逻辑路径文本（`fushi-root://…`），
+/// 只有连接的 [PrefsCore] 在读出时换回本机路径。`FushiDatabase` 的低层偏好读口
+/// （`getPref` / `getPrefsByPrefix` / `getAllPrefs` / `watchPref*`……）交的是库内形态。
+///
+/// 字体库曾经直接 `database.getPref(<font_catalog>)`：每个保存过的字体路径都是逻辑路径，
+/// `File(path).existsSync()` 恒假，字体库显示「无法加载此字体」、删字体删不掉文件、
+/// 浏览器扩展与字体同步列不出文件（阅读器经 PrefsCore 读，所以照常渲染）。
+///
+/// 本守卫钉住：产品代码里经数据库接收者调用低层读口、键里点名了路径类偏好键的地方，只能
+/// 是下面登记了理由的「本就要库内形态」的少数（根定义、同步 / 备份搬运）。
+///
+/// 低层读口的名单从 `FushiDatabase` 声明处的 `@rawPref*Access` 标记派生（不手写成员名）；
+/// 路径类键的全集从 [kFushiPrefRegistry.pathKeys] 派生，再从源码里把值等于这些键名的常量、
+/// 用它们声明的 `PrefKey` 收成标识符。
+///
+/// Tests run with CWD = `fushi/`.
+const Map<String, String> _allowedRawPathReads = <String, String>{
+  // 根定义（RootDefinitionShape）本身就是登记根的输入，读库内形态是定义。
+  '../packages/fushi_core/lib/src/database/stored_path_roots.dart':
+      '下载根是根定义，按库内形态登记',
+};
+
+/// `FushiDatabase` 的声明文件（库本体 + part）：低层读口在这里声明，也只在这里允许直接读。
+bool _isDatabaseDeclaration(String path) =>
+    path.startsWith('../packages/fushi_core/lib/src/database/database');
+
+/// 整表 / 整行搬运库内形态才是正确形态的代码：备份、迁移、设置同步。
+bool _isStoredFormCarrier(String path) =>
+    path.contains('/backup') ||
+    path.contains('/migration') ||
+    path.endsWith('/settings_sync.dart');
+
+/// `FushiDatabase` 上带标记的低层读口名（从声明处派生）。
+Set<String> _rawDatabaseReaders() {
+  final Set<String> names = <String>{};
+  for (final SourceFile f in dartSourcesUnder(
+    '../packages/fushi_core/lib/src/database',
+  )) {
+    if (!_isDatabaseDeclaration(f.path)) continue;
+    const Set<String> markers = <String>{
+      'rawPrefAccess',
+      'rawPrefPrefixAccess',
+      'rawPrefOpaqueAccess',
+    };
+    for (final MethodDeclaration method in nodesOf<MethodDeclaration>(
+      DartSource(f.text).unit,
+    )) {
+      if (method.metadata.any(
+        (Annotation annotation) => markers.contains(annotation.name.name),
+      )) {
+        names.add(method.name.lexeme);
+      }
+    }
+  }
+  return names;
+}
+
+/// 路径类偏好键的键名：全名，阅读器命名空间的键再加短键。
+Set<String> _pathKeyNames() {
+  final String readerPrefix = dbSourcePrefKey(kReaderSourcePersistedKey, '');
+  return <String>{
+    for (final PrefKey<Object?> key in kFushiPrefRegistry.pathKeys) ...<String>[
+      key.name,
+      if (key.name.startsWith(readerPrefix))
+        key.name.substring(readerPrefix.length),
+    ],
+  };
+}
+
+/// 点名路径类键的标识符：值是这些键名的字符串常量、用它们声明的 `PrefKey`，加上按用途 /
+/// 整组取字体键的入口。
+Set<String> _pathKeyIdentifiers(
+  List<SourceFile> sources,
+  Set<String> keyNames,
+) {
+  final Set<String> ids = <String>{
+    'fontKeyForTarget',
+    'fontPersistenceKeys',
+    'fontPathPersistenceKeys',
+  };
+  // 先收集所有常量和构造引用，再解析引用，文件顺序不影响判定。
+  final Map<String, Set<String>> byKey = <String, Set<String>>{};
+  for (final SourceFile f in sources) {
+    if (!f.text.contains('PrefKey') && !keyNames.any(f.text.contains)) continue;
+    for (final VariableDeclaration v in nodesOf<VariableDeclaration>(
+      DartSource(f.text).unit,
+    )) {
+      final Expression? value = v.initializer;
+      if (value is StringLiteral &&
+          v.isConst &&
+          keyNames.contains(value.stringValue)) {
+        ids.add(v.name.lexeme);
+      }
+      final ArgumentList? arguments = switch (value) {
+        InstanceCreationExpression()
+            when value.constructorName.type.name.lexeme == 'PrefKey' =>
+          value.argumentList,
+        MethodInvocation()
+            when (isBareCall(value) && value.methodName.name == 'PrefKey') ||
+                receiverOf(value)?.toSource() == 'PrefKey' =>
+          value.argumentList,
+        _ => null,
+      };
+      if (arguments == null || arguments.arguments.isEmpty) continue;
+      final String ref =
+          arguments.arguments.first.argumentExpression.endToken.lexeme;
+      (byKey[ref] ??= <String>{}).add(v.name.lexeme);
+    }
+  }
+  final List<String> pending = ids.toList();
+  while (pending.isNotEmpty) {
+    for (final String alias
+        in byKey[pending.removeLast()] ?? const <String>{}) {
+      if (ids.add(alias)) pending.add(alias);
+    }
+  }
+  return ids;
+}
+
+/// [source] 里经数据库接收者调 [readers]、实参点名了路径类键的位置（行号）。
+List<int> rawPathReadLines(
+  String source, {
+  required Set<String> readers,
+  required Set<String> keyNames,
+  required Set<String> identifiers,
+}) {
+  final CompilationUnit unit = DartSource(source).unit;
+  final List<int> lines = <int>[];
+  for (final MethodInvocation call in nodesOf<MethodInvocation>(unit)) {
+    if (!readers.contains(call.methodName.name)) continue;
+    final String? receiver = receiverOf(call)?.endToken.lexeme.toLowerCase();
+    if (receiver == null ||
+        !(receiver.endsWith('database') || receiver.endsWith('db'))) {
+      continue;
+    }
+    final ArgumentList args = call.argumentList;
+    if (nodesOf<StringLiteral>(
+          args,
+        ).any((StringLiteral s) => keyNames.contains(s.stringValue)) ||
+        nodesOf<SimpleIdentifier>(
+          args,
+        ).any((SimpleIdentifier id) => identifiers.contains(id.name))) {
+      lines.add(unit.lineInfo.getLocation(call.offset).lineNumber);
+    }
+  }
+  return lines;
+}
+
+void main() {
+  final List<SourceFile> sources = productDartSources();
+  final Set<String> readers = _rawDatabaseReaders();
+  final Set<String> keyNames = _pathKeyNames();
+  final Set<String> identifiers = _pathKeyIdentifiers(sources, keyNames);
+
+  test('派生出的名单不空（扫空 = 守卫失效）', () {
+    expect(
+      readers,
+      containsAll(<String>['getPref', 'getPrefsByPrefix', 'getAllPrefs']),
+    );
+    expect(
+      keyNames,
+      containsAll(<String>['font_catalog', 'custom_fonts', 'local_audio_dbs']),
+    );
+    expect(
+      identifiers,
+      containsAll(<String>['fontCatalogKey', 'fontKeyBody', 'fontKeySrsCard']),
+    );
+  });
+
+  test('守卫认得出旧字体库的直读写法（正向对照）', () {
+    const String legacy = '''
+Future<void> read(FushiDatabase database) async {
+  final String? catalogJson = await database.getPref(
+    _readerPrefKey(ReaderSettings.fontCatalogKey),
+  );
+  final String? other = await appModel.database.getPref('local_audio_dbs');
+  final String? fine = await database.getPref('active_profile_id');
+  database..getPref('font_catalog');
+  database?.getPref('local_audio_dbs');
+  // database.getPref('font_catalog');
+}
+''';
+    expect(
+      rawPathReadLines(
+        legacy,
+        readers: readers,
+        keyNames: keyNames,
+        identifiers: identifiers,
+      ),
+      <int>[2, 5, 7, 8],
+    );
+  });
+
+  test('路径类偏好不经数据库低层读口按键直读（除登记的库内形态读者）', () {
+    final List<String> offenders = <String>[];
+    final Set<String> hitAllowed = <String>{};
+    for (final SourceFile f in sources) {
+      if (_isDatabaseDeclaration(f.path) || _isStoredFormCarrier(f.path)) {
+        continue;
+      }
+      if (!readers.any(f.text.contains)) continue;
+      final List<int> lines = rawPathReadLines(
+        f.text,
+        readers: readers,
+        keyNames: keyNames,
+        identifiers: identifiers,
+      );
+      if (lines.isEmpty) continue;
+      if (_allowedRawPathReads.containsKey(f.path)) {
+        hitAllowed.add(f.path);
+        continue;
+      }
+      offenders.addAll(lines.map((int l) => '${f.path}:$l'));
+    }
+    expect(
+      offenders,
+      isEmpty,
+      reason:
+          '路径类偏好在库里是逻辑路径：经 PrefsCore（ReaderSettings / '
+          'PreferencesRepository / appPrefsCore）读，或手里已有库内文本时用 '
+          'FushiDatabase.localPrefValue 换算',
+    );
+    // 登记项过期（那处读已经不在）就删掉登记，名单只减不增。
+    expect(hitAllowed, _allowedRawPathReads.keys.toSet());
+    for (final String path in _allowedRawPathReads.keys) {
+      expect(File(path).existsSync(), isTrue, reason: path);
+    }
+  });
+}

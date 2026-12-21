@@ -621,6 +621,7 @@ void main() {
       () => api.invoke,
       downloads: () => null,
       jobs: () => null,
+      dictionaries: () => null,
       srs: () => host.srs,
     );
 
@@ -629,6 +630,7 @@ void main() {
         () => api.invoke,
         downloads: () => null,
         jobs: () => null,
+        dictionaries: () => null,
       );
       final OpCatalog with_ = catalog();
       for (final String id in kDataOps) {
@@ -774,6 +776,7 @@ void main() {
           }),
           downloads: () => null,
           jobs: () => null,
+          dictionaries: () => null,
           srs: () => host.srs,
         ),
       );

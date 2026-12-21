@@ -15,7 +15,10 @@ enum SrsNewCardOrder {
   frequency('frequency'),
 
   /// 按新卡位置（手动「按词频重排新卡」/ Anki 导入写的 `newPos`），没排过的按添加先后。
-  position('position');
+  position('position'),
+
+  /// 按牌组列表先后，组内按位置。
+  deck('deck');
 
   const SrsNewCardOrder(this.wire);
 

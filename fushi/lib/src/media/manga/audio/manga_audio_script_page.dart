@@ -1,6 +1,7 @@
 /// 漫画有声演出稿：发起 AI 标注（本卷 / 整卷重标 / 按系列）、处理没标成的部分（重试 /
-/// 换一家提供商重试 / 手工标），逐页复核行（说话人、类型、一拍、顺序、手填念法）与
-/// 页停留。改动直接写进会话里的演出稿并立即落盘；用户改过的行与页指令重标时保留。
+/// 换一家提供商重试 / 手工标单页 / 整批用默认声音念没有演出稿的页），逐页复核行
+/// （说话人、类型、一拍、顺序、手填念法）与页停留。改动直接写进会话里的演出稿并
+/// 立即落盘；用户改过的行与页指令重标时保留。
 ///
 /// 标注本身在进程级任务表 [MangaAnnotateTasks] 里跑，本页只是观察者：打开时接上本卷
 /// 正在跑的任务显示进度，离开页面不停，只有点「停止」才停；跑完由任务表弹全局提示。
@@ -17,6 +18,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_ledger.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_runner.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_unscripted.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:material_ui/material_ui.dart';
@@ -27,6 +29,7 @@ import 'package:fushi/src/ai/ai_manga_audio_assistant.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_run.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_annotate_flow.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_annotate_tasks.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_hand_fill.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_line_editor.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_review_page.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_volume_busy.dart'
@@ -207,14 +210,16 @@ class _MangaAudioScriptPageState extends State<MangaAudioScriptPage>
     return <int>[...first, ...rest];
   }
 
-  /// 对照原页逐句复核；回来后重读（复核页用自己的会话写盘）。
-  Future<void> _openReview() async {
+  /// 对照原页逐句复核；回来后重读（复核页用自己的会话写盘）。[allLines]：直接看全部
+  /// 台词（手工标注后跳到那一页的句子）。
+  Future<void> _openReview({bool allLines = false}) async {
     if (_session == null || _locked) return;
     await openMangaAudioReviewPage(
       context,
       appModel: _app,
       bookKey: widget.bookKey,
       startPage: _page,
+      allLines: allLines,
     );
     if (mounted) await _load(_gate.beginLoad(), keepPage: true);
   }
@@ -223,19 +228,21 @@ class _MangaAudioScriptPageState extends State<MangaAudioScriptPage>
       FushiToast.show(msg: msg, severity: severity);
 
   /// 存 [s]（发起改动时的会话）。改动期间（对话框开着时）任务开始了、换了会话，或这卷
-  /// 读盘后被别处存过，都不写：重读最新稿并提示重做，不拿整份旧稿盖掉新结果。
-  Future<void> _save(MangaAudioAnnotateSession s) async {
+  /// 读盘后被别处存过，都不写：重读最新稿并提示重做，不拿整份旧稿盖掉新结果。返回
+  /// 是否写成了。
+  Future<bool> _save(MangaAudioAnnotateSession s) async {
     final bool written =
         identical(s, _session) && !_locked && await s.saveEdits();
-    if (!mounted) return;
+    if (!mounted) return written;
     if (!written) {
       final int load = _gate.beginLoad();
       setState(() {});
       _toast(t.manga_audio_review_conflict, severity: ToastSeverity.warning);
       await _load(load, keepPage: true);
-      return;
+      return false;
     }
     setState(() {});
+    return true;
   }
 
   // ---------------------------------------------------------------------------
@@ -452,9 +459,7 @@ class _MangaAudioScriptPageState extends State<MangaAudioScriptPage>
       return;
     }
     if (action == _FailureAction.hand) {
-      s.handAnnotatePage(failure.page);
-      setState(() => _page = failure.page);
-      await _save(s);
+      await _handFillPage(s, failure.page);
       return;
     }
     final AiProviderConfig? provider = action == _FailureAction.retry
@@ -469,6 +474,39 @@ class _MangaAudioScriptPageState extends State<MangaAudioScriptPage>
         provider: provider,
         failure: failure,
       ),
+    );
+  }
+
+  /// 手工标注 [pages]（单页来自失败对话框，整批来自「用默认声音念没有演出稿的页」）：
+  /// 补法只有一份（[MangaAudioAnnotateSession.handFillPages]），经 [_save] 防覆盖存盘。
+  /// 返回补稿结果；会话已换 / 锁住 / 存盘冲突时为 null（冲突已由 [_save] 提示并重读）。
+  Future<MangaHandFill?> _handFill(
+    MangaAudioAnnotateSession s,
+    List<int> pages,
+  ) async {
+    if (_locked || !identical(s, _session)) return null;
+    final MangaHandFill fill = s.handFillPages(pages);
+    if (pages.length == 1) setState(() => _page = pages.single);
+    return await _save(s) && mounted ? fill : null;
+  }
+
+  /// 失败对话框里的「手工标注」：补好后提示补了几句，并直接打开那一页的逐句复核（看
+  /// 全部台词），让用户看到句子去了哪里、在那里设说话人——失败行消失不是页被删了。
+  Future<void> _handFillPage(MangaAudioAnnotateSession s, int page) async {
+    final MangaHandFill? fill = await _handFill(s, <int>[page]);
+    if (fill == null || !mounted) return;
+    announceMangaHandFill(fill);
+    if (fill.lines > 0) await _openReview(allLines: true);
+  }
+
+  /// 「用默认声音念没有演出稿的页」：确认后把此刻全部没进稿的页手工补上。
+  Future<void> _handFillAll() async {
+    final MangaAudioAnnotateSession? s = _session;
+    if (s == null || _locked) return;
+    await confirmMangaHandFillAll(
+      context,
+      pages: s.unscriptedPages.length,
+      fillAndSave: () => _handFill(s, s.unscriptedPages),
     );
   }
 
@@ -586,6 +624,7 @@ class _MangaAudioScriptPageState extends State<MangaAudioScriptPage>
     final List<MangaRejectedNote> rejected =
         s.ledger.rejected[_page] ?? const <MangaRejectedNote>[];
     final List<MangaAnnotateFailure> failures = s.ledger.sortedFailures;
+    final List<int> unscripted = s.unscriptedPages;
     return <Widget>[
       AdaptiveSettingsSection(
         key: const ValueKey<String>('manga-audio-actions'),
@@ -653,11 +692,17 @@ class _MangaAudioScriptPageState extends State<MangaAudioScriptPage>
           ],
         ],
       ),
-      if (failures.isNotEmpty)
+      if (failures.isNotEmpty || unscripted.isNotEmpty)
         AdaptiveSettingsSection(
           key: const ValueKey<String>('manga-audio-failures'),
           title: t.manga_audio_failures_section,
           children: <Widget>[
+            if (unscripted.isNotEmpty)
+              MangaHandFillAllRow(
+                key: MangaHandFillAllRow.rowKey,
+                pages: unscripted.length,
+                onTap: _locked ? null : () => unawaited(_handFillAll()),
+              ),
             for (final MangaAnnotateFailure f in failures)
               AdaptiveSettingsRow(
                 key: ValueKey<String>('manga-audio-failure-${f.key}'),

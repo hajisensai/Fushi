@@ -18,6 +18,28 @@ Bookmark _bm({
 );
 
 void main() {
+  test('批注随书签保存精确位置，普通书签开关不误删批注', () {
+    final Bookmark note = Bookmark(
+      sectionIndex: 2,
+      normCharOffset: 3333,
+      charOffset: 120,
+      createdAt: DateTime(2026),
+      label: readerAnnotationLabel('a\nb', '「text」'),
+    );
+    final Bookmark restored = Bookmark.fromJson(note.toJson());
+    expect(isReaderAnnotation(restored.label), isTrue);
+    expect(restored.label, contains('a\nb\n「「text」」'));
+    expect(readerBookmarkJumpFor(restored).charOffset, 120);
+    expect(
+      readerBookmarkOnPage(
+        [restored],
+        (section: 2, charStart: 100, charEnd: 130, chapterCharCount: 360),
+      ),
+      isNull,
+    );
+    expect(isReaderAnnotation('标题\n「章节」'), isFalse);
+  });
+
   group('readerBookmarkOnPage（当前页有没有书签）', () {
     const ReaderBookmarkPageRange page = (
       section: 2,

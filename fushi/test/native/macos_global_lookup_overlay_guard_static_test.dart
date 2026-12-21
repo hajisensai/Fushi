@@ -176,6 +176,7 @@ void main() {
         // Fushi 复习词状态标记（复习模块开着时才有回包）。
         'srsTermStatus',
         'srsTermStatusBatch',
+        'kanjiStrokes',
         'srsOpenCard',
         // review-gal-overlay-mine-fail：「已加入」的 ✓ 再点，Dart 照后台写卡台账回答。
         'queueOverwrite',

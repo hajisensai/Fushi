@@ -5015,6 +5015,7 @@ void FlutterWindow::RegisterTrayChannel() {
           tray_->SetMenu(std::move(items));
           tray_->SetTooltip(Utf8ToWideString(TrayStringArg(*args, "tooltip")));
           tray_->SetVisible(TrayBoolArg(*args, "visible", true));
+          ask_before_close_ = TrayBoolArg(*args, "askBeforeClose", false);
           close_to_tray_ = TrayBoolArg(*args, "closeToTray", false);
           result->Success(flutter::EncodableValue(tray_->visible()));
         } else if (call.method_name() == "showNotification") {
@@ -5034,6 +5035,7 @@ void FlutterWindow::RegisterTrayChannel() {
           // 退出链开始（Dart 在 windowManager.hide() 之前调）：摘掉「藏在托盘」标记，
           // 此后第二实例把这个隐藏主窗判成退出中（startup_reveal_policy.h）去等互斥量，
           // 而不是把文件转交给马上就没的进程；也不再把关闭拦成藏到托盘。
+          ask_before_close_ = false;
           close_to_tray_ = false;
           if (HWND hwnd = GetHandle()) {
             RemovePropW(hwnd, ::fushi::kTrayHiddenWindowProp);
@@ -5086,6 +5088,12 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   // SC_CLOSE 交给 DefWindowProc 变成 WM_CLOSE 再走 Dart 的退出链。
   // **裸 WM_CLOSE 不拦**：安装器 / taskkill（不带 /F）靠它让 app 落盘退出，
   // 拦成藏到托盘会让升级等满超时后强杀。
+  // Never intercept WM_CLOSE from the installer or a session shutdown.
+  if (message == WM_SYSCOMMAND && (wparam & 0xFFF0) == SC_CLOSE &&
+      ask_before_close_ && tray_channel_ && tray_ && tray_->visible()) {
+    tray_channel_->InvokeMethod("onCloseRequested", nullptr);
+    return 0;
+  }
   if (message == WM_SYSCOMMAND && (wparam & 0xFFF0) == SC_CLOSE &&
       close_to_tray_ && HideToTray()) {
     return 0;

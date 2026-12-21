@@ -42,7 +42,7 @@ function loadRenderTracks() {
   const src = fs.readFileSync(path.join(__dirname, 'side-panel.js'), 'utf8');
   const trackEl = fakeSelect();
   const ctx = {
-    trackEl,
+    trackEl, secondaryEl: fakeSelect(),
     offsetEl: { hidden: false },
     offsetValueEl: { value: '' },
     trackSig: '~',
@@ -52,7 +52,7 @@ function loadRenderTracks() {
   };
   vm.createContext(ctx);
   vm.runInContext(extract(src, 'renderTracks'), ctx);
-  return { trackEl, render: (state) => ctx.renderTracks(state) };
+  return { trackEl, secondaryEl: ctx.secondaryEl, render: (state) => ctx.renderTracks(state) };
 }
 
 const TRACKS = [
@@ -83,4 +83,12 @@ test('正常活动轨照旧是选中值；重取后（不再 failed）选中值�
 test('change 处理跳过占位项的空值', () => {
   const src = fs.readFileSync(path.join(__dirname, 'side-panel.js'), 'utf8');
   assert.match(src, /trackEl\.addEventListener\('change', async function \(\) \{\s*if \(!trackEl\.value\) return;/);
+});
+
+test('secondary picker excludes the primary track and restores the selected language', () => {
+  const { secondaryEl, render } = loadRenderTracks();
+  render({ activeLang: TRACKS[0].lang, secondaryLang: TRACKS[1].lang, tracks: TRACKS });
+  assert.equal(secondaryEl.value, TRACKS[1].lang);
+  assert.ok(!secondaryEl.options.some(o => o.value === TRACKS[0].lang));
+  assert.equal(secondaryEl.options[0].value, '');
 });

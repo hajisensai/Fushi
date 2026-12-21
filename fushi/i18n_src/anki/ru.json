@@ -142,6 +142,7 @@
   "anki_fetching": "Загрузка…",
   "anki_field_mappings": "Сопоставление полей",
   "anki_field_not_mapped": "Не сопоставлено",
+  "anki_include_work_tags": "Add custom work tags to new cards",
   "anki_lapis_apply": "Применить стиль к Anki",
   "anki_lapis_apply_done": "Стиль Lapis применён. Сначала была сохранена резервная копия.",
   "anki_lapis_apply_failed": "Не удалось применить стиль: $error",

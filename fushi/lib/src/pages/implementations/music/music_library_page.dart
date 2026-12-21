@@ -9,7 +9,9 @@ import 'package:drift/drift.dart'
     show ResultSetImplementation, TableUpdateQuery;
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/models/library_landing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi_engine/media/music/music_cover_source.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -85,7 +87,7 @@ import 'package:fushi/src/pages/implementations/music/music_sources_recommend.da
 import 'package:fushi/src/media/music/music_online_sources.dart';
 import 'package:fushi/src/media/music/server/music_servers.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_actions.dart'
-    show MusicPlaylistTarget, musicCreatePlaylist;
+    show MusicItemMenu, MusicPlaylistTarget, musicCreatePlaylist;
 import 'package:fushi/src/pages/implementations/music/music_track_list.dart';
 import 'package:fushi/src/pages/implementations/music/music_unified_search.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
@@ -150,6 +152,7 @@ part 'music_library_companion.part.dart';
 /// （安装 / 启停 / 登录），与书 / 漫画 / 视频库「在线」组的「来源」「扩展」同位
 /// （拍板台 4GBgF6TrNr：音乐不再从曲库页「⋯」单独推一页来源）。
 enum MusicLibrarySection {
+  home,
   recommend,
   songs,
   albums,
@@ -168,6 +171,7 @@ LibrarySectionGroup musicLibrarySectionGroupOf(MusicLibrarySection s) =>
       MusicLibrarySection.recommend ||
       MusicLibrarySection.sources ||
       MusicLibrarySection.plugins => LibrarySectionGroup.online,
+      MusicLibrarySection.home ||
       MusicLibrarySection.songs ||
       MusicLibrarySection.albums ||
       MusicLibrarySection.artists ||
@@ -200,6 +204,7 @@ MusicLibrarySection musicLibrarySectionAfterSourcesChanged({
     : current;
 
 String musicLibrarySectionLabel(MusicLibrarySection s) => switch (s) {
+  MusicLibrarySection.home => t.music_section_home,
   MusicLibrarySection.recommend => t.music_section_recommend,
   MusicLibrarySection.albums => t.music_section_albums,
   MusicLibrarySection.artists => t.music_section_artists,
@@ -213,7 +218,7 @@ String musicLibrarySectionLabel(MusicLibrarySection s) => switch (s) {
 
 /// 音乐分区在 Apple 侧栏子项里的图标。
 IconData musicLibrarySectionIcon(MusicLibrarySection s) => switch (s) {
-  MusicLibrarySection.recommend => FushiIcons.home,
+  MusicLibrarySection.home || MusicLibrarySection.recommend => FushiIcons.home,
   MusicLibrarySection.songs => FushiIcons.music,
   MusicLibrarySection.albums => FushiIcons.collections,
   MusicLibrarySection.artists => FushiIcons.person,
@@ -529,6 +534,16 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   @override
   void initState() {
     super.initState();
+    _section = _lastLibrarySection = LibrarySectionHistory.restore(
+      LibraryLanding.music,
+      MusicLibrarySection.values
+          .where(
+            (MusicLibrarySection s) =>
+                musicLibrarySectionGroupOf(s) == LibrarySectionGroup.library,
+          )
+          .toList(),
+      MusicLibrarySection.albums,
+    );
     listenTo(MusicViewStyleStore.instance, _onViewStyleChanged);
     listenTo(MusicDiscArtIndex.instance.albums, _onDiscArtChanged);
     // 「在线 › 插件」/ 来源页拖放装上、卸掉、启停的插件：推荐页签与搜索来源跟着变。
@@ -714,37 +729,38 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     if (_recentTracks.isEmpty) return null;
     MusicAlbumRow? albumOf(MusicTrackRow track) =>
         track.albumUid == null ? null : snap.albumByUid[track.albumUid];
-    Widget coverOf(MusicTrackRow track) {
+    MusicCoverSource artOf(MusicTrackRow track) {
       final MusicAlbumRow? album = albumOf(track);
-      return MusicCover(
-        coverPath: rootRegistry.tryResolveNullable(album?.coverPath),
-        embeddedFromPath: album == null
-            ? rootRegistry.localPathOrEmpty(track.path)
+      return musicCoverSourceOf(
+        track: track,
+        album: album,
+        albumEmbeddedPath: album == null
+            ? null
             : snap.embeddedCoverPathOf(album),
+      );
+    }
+
+    Widget coverOf(MusicTrackRow track, {BorderRadius? radius}) {
+      final MusicCoverSource art = artOf(track);
+      return MusicCover(
+        coverPath: art.coverPath,
+        embeddedFromPath: art.embeddedFromPath,
+        borderRadius: radius,
       );
     }
 
     String? artistOf(MusicTrackRow track) =>
         track.artistCredit ?? albumOf(track)?.albumArtistCredit;
-
-    // 封面色块版式（[FushiContinueSpotlight] 在重设计外壳 + 拼贴 / 规整色块下）：
-    // 与专辑墙色块同一张直角封面、同一个取色图源（目录 / 缓存封面文件；只有内嵌
-    // 封面的专辑取不到，退回中性底色）。
-    Widget blockCoverOf(MusicTrackRow track) {
-      final MusicAlbumRow? album = albumOf(track);
-      return MusicCover(
-        coverPath: rootRegistry.tryResolveNullable(album?.coverPath),
-        embeddedFromPath: album == null
-            ? rootRegistry.localPathOrEmpty(track.path)
-            : snap.embeddedCoverPathOf(album),
-        borderRadius: BorderRadius.zero,
+    Widget blockCoverOf(MusicTrackRow track) =>
+        coverOf(track, radius: BorderRadius.zero);
+    ImageProvider? tintOf(MusicTrackRow track) {
+      final MusicCoverSource art = artOf(track);
+      return musicCoverImageProvider(
+        art.coverPath,
+        embeddedFromPath: art.embeddedFromPath,
+        size: 128,
       );
     }
-
-    ImageProvider? tintOf(MusicTrackRow track) => musicCoverImageProvider(
-      rootRegistry.tryResolveNullable(albumOf(track)?.coverPath),
-      size: 128,
-    );
 
     // 有盘面扫描图的专辑在色块版式下画成「封面 + 唱片」（W 原型）；没有就不画。
     Widget? discOf(MusicTrackRow track) {
@@ -1078,6 +1094,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     switch (musicLibrarySectionGroupOf(v)) {
       case LibrarySectionGroup.library:
         _lastLibrarySection = v;
+        LibrarySectionHistory.remember(LibraryLanding.music, v);
       case LibrarySectionGroup.online:
         _lastOnlineSection = v;
     }
@@ -1757,16 +1774,35 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     Widget? leading,
   }) {
     return switch (section) {
-      MusicLibrarySection.albums => _AlbumGrid(
+      MusicLibrarySection.home || MusicLibrarySection.albums => _AlbumGrid(
         snapshot: snap,
-        albums: snap.albums,
+        albums: section == MusicLibrarySection.home
+            ? (snap.albums.toList()..sort(
+                (MusicAlbumRow left, MusicAlbumRow right) =>
+                    right.addedAt.compareTo(left.addedAt),
+              ))
+            : snap.albums,
         serverAlbums: _serverAlbums,
         discArt: _discArt,
         onOpen: _openAlbum,
         style: _libraryStyle(context, MusicLibrarySection.albums),
         fixedColumns: _gridFixedColumns(context),
         onColumnsChanged: _gridColumnsWriter,
-        leading: leading,
+        leading: section == MusicLibrarySection.home
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: <Widget>[
+                  ?leading,
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Text(
+                      t.music_server_recently_added,
+                      style: Theme.of(context).textTheme.titleLarge,
+                    ),
+                  ),
+                ],
+              )
+            : leading,
       ),
       MusicLibrarySection.discs => _discSection(context, snap, leading),
       MusicLibrarySection.artists => _ArtistList(
@@ -1933,27 +1969,24 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
 }
 
 /// 曲库各分区记样式的视图种类与原有画法（[MusicViewStyleStore]）；推荐 / 作品没有。
-(MusicViewKind, MusicViewStyle)? _libraryViewKind(MusicLibrarySection s) =>
-    switch (s) {
-      // 光盘分区是专辑的子集，与专辑分区共用同一份样式记忆。
-      MusicLibrarySection.albums || MusicLibrarySection.discs => (
-        MusicViewKind.albums,
-        MusicViewStyle.blocks,
-      ),
-      MusicLibrarySection.artists => (
-        MusicViewKind.artists,
-        MusicViewStyle.list,
-      ),
-      MusicLibrarySection.songs => (MusicViewKind.tracks, MusicViewStyle.list),
-      MusicLibrarySection.playlists => (
-        MusicViewKind.playlists,
-        MusicViewStyle.list,
-      ),
-      MusicLibrarySection.recommend ||
-      MusicLibrarySection.works ||
-      MusicLibrarySection.sources ||
-      MusicLibrarySection.plugins => null,
-    };
+(MusicViewKind, MusicViewStyle)? _libraryViewKind(
+  MusicLibrarySection s,
+) => switch (s) {
+  // 光盘分区是专辑的子集，与专辑分区共用同一份样式记忆。
+  MusicLibrarySection.home ||
+  MusicLibrarySection.albums ||
+  MusicLibrarySection.discs => (MusicViewKind.albums, MusicViewStyle.blocks),
+  MusicLibrarySection.artists => (MusicViewKind.artists, MusicViewStyle.list),
+  MusicLibrarySection.songs => (MusicViewKind.tracks, MusicViewStyle.list),
+  MusicLibrarySection.playlists => (
+    MusicViewKind.playlists,
+    MusicViewStyle.list,
+  ),
+  MusicLibrarySection.recommend ||
+  MusicLibrarySection.works ||
+  MusicLibrarySection.sources ||
+  MusicLibrarySection.plugins => null,
+};
 
 /// [s] 分区在本页生效的样式（推荐 / 作品不用，给列表）。
 MusicViewStyle _libraryStyle(BuildContext context, MusicLibrarySection s) {
@@ -2533,22 +2566,30 @@ class _PlaylistList extends StatelessWidget {
         headerGap: tokens.spacing.gap,
         blockBuilder: (BuildContext context, int i, FushiCoverBlockSize size) {
           final MusicPlaylistRow p = playlists[i];
-          return MusicCollectionBlock(
-            key: keyOf(p),
-            size: size,
-            title: p.name,
-            subtitle: countOf(p),
-            leadingIcon: FushiIcons.playlist,
-            onTap: () => openMusicLocalPlaylist(context, p),
+          final MusicItemMenu menu = localPlaylistMenu(context, p);
+          return menu.contextMenu(
+            child: MusicCollectionBlock(
+              trailing: menu.button(),
+              key: keyOf(p),
+              size: size,
+              title: p.name,
+              subtitle: countOf(p),
+              leadingIcon: FushiIcons.playlist,
+              onTap: () => openMusicLocalPlaylist(context, p),
+            ),
           );
         },
         rowBuilder: (BuildContext context, int i) {
           final MusicPlaylistRow p = playlists[i];
-          return MusicCollectionRow(
-            key: keyOf(p),
-            title: p.name,
-            subtitle: countOf(p),
-            onTap: () => openMusicLocalPlaylist(context, p),
+          final MusicItemMenu menu = localPlaylistMenu(context, p);
+          return menu.contextMenu(
+            child: MusicCollectionRow(
+              trailing: <Widget>[menu.button()],
+              key: keyOf(p),
+              title: p.name,
+              subtitle: countOf(p),
+              onTap: () => openMusicLocalPlaylist(context, p),
+            ),
           );
         },
       );
@@ -2572,17 +2613,20 @@ class _PlaylistList extends StatelessWidget {
             );
           }
           final MusicPlaylistRow p = playlists[i - 1];
-          return FushiPressScale(
-            child: FushiGroupedListItem(
-              key: keyOf(p),
-              index: i - 1,
-              count: playlists.length,
-              onTap: () => openMusicLocalPlaylist(context, p),
-              child: FushiListItem(
-                leading: const FushiListLeadingIcon(FushiIcons.playlist),
-                title: Text(p.name),
-                subtitle: Text(countOf(p)),
-                trailing: const FushiIcon(FushiIcons.chevronRight),
+          final MusicItemMenu menu = localPlaylistMenu(context, p);
+          return menu.contextMenu(
+            child: FushiPressScale(
+              child: FushiGroupedListItem(
+                key: keyOf(p),
+                index: i - 1,
+                count: playlists.length,
+                onTap: () => openMusicLocalPlaylist(context, p),
+                child: FushiListItem(
+                  leading: const FushiListLeadingIcon(FushiIcons.playlist),
+                  title: Text(p.name),
+                  subtitle: Text(countOf(p)),
+                  trailing: menu.button(),
+                ),
               ),
             ),
           );

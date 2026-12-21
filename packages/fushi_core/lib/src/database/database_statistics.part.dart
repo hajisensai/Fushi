@@ -361,7 +361,7 @@ mixin _FushiDbStatistics
           ])
           ..limit(limit);
     if (eventTypes != null && eventTypes.isNotEmpty) {
-      query.where((t) => t.eventType.isIn(eventTypes));
+      query.where((t) => t.eventType.isInKeys(eventTypes));
     }
     if (fromDateKey != null) {
       query.where((t) => t.dateKey.isBiggerOrEqualValue(fromDateKey));
@@ -601,7 +601,7 @@ mixin _FushiDbStatistics
     if (uids.isEmpty) {
       return Future<List<StudySegmentRow>>.value(<StudySegmentRow>[]);
     }
-    return (select(studySegments)..where((t) => t.uid.isIn(uids))).get();
+    return (select(studySegments)..where((t) => t.uid.isInKeys(uids))).get();
   }
 
   /// 某媒体在 [profileId]（null = 当前激活 Profile）下的全部段（详情 / 删除前预览）。
@@ -633,13 +633,18 @@ mixin _FushiDbStatistics
   /// 「更新」按 [storedSyncStampOlderThan] 判、落地戳截到 [capFutureSyncStamp]
   /// （BUG-3367 毒戳纪律，与聚合同步的并集、备份合并同一口径）：对端的毒戳段压不住
   /// 本机已有段，本机已存的毒戳段会被下一次正常值盖掉。
-  Future<void> upsertStudySegmentsIfNewer(
+  ///
+  /// 返回真正落地（新插入或覆盖了较旧的段）的 uid：被墓碑压制、或已存段不旧于对端的
+  /// 不在里面。调用方据此报告「导入了多少」，重复导入同一份数据时为空集。落地判定用
+  /// [syncStampNewer]——与 `ON CONFLICT ... WHERE` 的 [storedSyncStampOlderThan] 逐值
+  /// 相同的 Dart 版，所以返回的集合就是数据库里实际被写的那些行。
+  Future<Set<String>> upsertStudySegmentsIfNewer(
     Iterable<StudySegmentsCompanion> rows, {
     int? nowMs,
   }) => transaction(() async {
     final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     final List<StudySegmentsCompanion> inputs = rows.toList();
-    if (inputs.isEmpty) return;
+    if (inputs.isEmpty) return const <String>{};
     final int? activeProfileId =
         inputs.any((StudySegmentsCompanion r) => !r.profileId.present)
         ? await resolveActiveProfileId()
@@ -661,10 +666,41 @@ mixin _FushiDbStatistics
           (StudySegmentsCompanion row) =>
               _isStudySegmentTombstonedIn(tombstones, row),
         );
-    if (writable.isEmpty) return;
+    if (writable.isEmpty) return const <String>{};
+    // 通过集合绑定一次读出所有已存戳。同批重复的 uid 按输入顺序使用已落地的戳。
+    final Set<String> uids = <String>{
+      for (final StudySegmentsCompanion row in writable) row.uid.value,
+    };
+    final List<TypedResult> found =
+        await (selectOnly(studySegments)
+              ..addColumns(<Expression<Object>>[
+                studySegments.uid,
+                studySegments.updatedAt,
+              ])
+              ..where(studySegments.uid.isInKeys(uids)))
+            .get();
+    final Map<String, int> storedAt = <String, int>{
+      for (final TypedResult row in found)
+        row.read(studySegments.uid)!: row.read(studySegments.updatedAt)!,
+    };
+    final Set<String> landed = <String>{};
+    final List<(StudySegmentsCompanion, int)> toWrite =
+        <(StudySegmentsCompanion, int)>[];
+    for (final StudySegmentsCompanion input in writable) {
+      final String uid = input.uid.value;
+      final int incomingAt = input.updatedAt.value;
+      final int? have = storedAt[uid];
+      if (have != null && !syncStampNewer(incomingAt, have, nowMs: now)) {
+        continue;
+      }
+      final int landAt = capFutureSyncStamp(incomingAt, nowMs: now);
+      storedAt[uid] = landAt;
+      landed.add(uid);
+      toWrite.add((input, incomingAt));
+    }
+    if (toWrite.isEmpty) return const <String>{};
     await batch((Batch b) {
-      for (final StudySegmentsCompanion input in writable) {
-        final int incomingAt = input.updatedAt.value;
+      for (final (StudySegmentsCompanion input, int incomingAt) in toWrite) {
         final StudySegmentsCompanion row = input.copyWith(
           updatedAt: Value(capFutureSyncStamp(incomingAt, nowMs: now)),
         );
@@ -680,6 +716,7 @@ mixin _FushiDbStatistics
         );
       }
     });
+    return landed;
   });
 
   // zeroStudySegmentsOnDays / deleteStatFactsOnDays 住 _FushiDbContentMisc（同
@@ -1988,7 +2025,7 @@ mixin _FushiDbStatistics
     final List<TypedResult> rows =
         await (selectOnly(t)
               ..addColumns(<Expression<Object>>[trimmed, t.bookKey])
-              ..where(trimmed.isIn(wanted)))
+              ..where(trimmed.isInKeys(wanted)))
             .get();
     return <({String sentence, String? bookKey})>[
       for (final TypedResult r in rows)
@@ -2052,6 +2089,6 @@ mixin _FushiDbStatistics
             .get();
     final List<int> ids = oldest.map((r) => r.id).toList(growable: false);
     if (ids.isEmpty) return;
-    await (delete(minedSentences)..where((t) => t.id.isIn(ids))).go();
+    await (delete(minedSentences)..where((t) => t.id.isInKeys(ids))).go();
   }
 }

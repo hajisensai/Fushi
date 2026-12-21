@@ -61,6 +61,23 @@ void main() {
       final String rest = nav.substring(begin);
       expect(containsCodeLine(rest, 'return true;'), isTrue);
       expect(
+        '_beginNavigation('.allMatches(nav),
+        hasLength(1),
+        reason: '排版引擎与 WebView 必须共用拒绝和重定向判定',
+      );
+      expect(
+        containsCodeLine(rest, 'final int generation = _navigateGeneration;'),
+        isTrue,
+      );
+      expect(
+        containsCodeLine(
+          rest,
+          '_acceptRestoreComplete(reportedGeneration: generation);',
+        ),
+        isTrue,
+        reason: '异步完成只回报发起时的导航代次',
+      );
+      expect(
         containsCodeLine(
           rest,
           '_abandonNavigation(RestoreAbandonCause.documentLoadFailed);',

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// 源码守卫（TODO-158 / BUG-219）：视频页系统栏沉浸**持续隐藏**。
@@ -25,14 +26,34 @@ import '../helpers/source_guard.dart';
 /// 在 widget 测试里真实驱动（与 _lockLandscapeForVideo / _restoreOrientationOnExit 同
 /// 范式）。
 void main() {
+  const String videoPage =
+      'lib/src/pages/implementations/video_fushi_page.dart';
   late String src;
   late String appModelSrc;
 
   setUpAll(() {
-    src = File(
-      'lib/src/pages/implementations/video_fushi_page.dart',
-    ).readAsStringSync();
+    src = File(videoPage).readAsStringSync();
     appModelSrc = File('lib/src/models/app_model.dart').readAsStringSync();
+  });
+
+  test('长短跳转及调速快捷键共用反馈入口', () {
+    for (final String delta in <String>['_asbSeekMs', '_asbLongSeekMs']) {
+      for (final String sign in <String>['', '-']) {
+        expect(src, contains('_seekFromShortcut(controller, $sign$delta)'));
+      }
+    }
+    final String shortcut = DartSource.file(
+      videoPage,
+    ).bodyCode('_seekFromShortcut');
+    expect(shortcut, contains('_videoJumpPositionLabel(controller)'));
+    expect(shortcut, contains('_showOsd(label)'));
+    expect(shortcut, isNot(contains('.sinkMs')));
+    final String history = File(
+      'lib/src/pages/implementations/video_fushi/jump_history.part.dart',
+    ).readAsStringSync();
+    expect(history, contains('_videoJumpPositionLabel(_controller)'));
+    expect(history, contains('formatJumpHistoryTime(position)'));
+    expect(src, contains('_setShortcutSpeed(1.0)'));
   });
 
   test('① 视频页定义 _applyVideoImmersiveMode：移动端门控 + immersiveSticky', () {
@@ -51,7 +72,13 @@ void main() {
         'SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky)',
       ),
       isTrue,
-      reason: '应设 immersiveSticky 隐藏系统栏（与既有基线一致，上划临时露栏后自动重隐）',
+      reason: '横屏或沉浸锁仍隐藏系统栏',
+    );
+    expect(body, contains('_portraitBars && !_immersiveLocked.value'));
+    expect(body, contains('SystemUiMode.edgeToEdge'));
+    expect(
+      src,
+      contains('MediaQuery.orientationOf(context) == Orientation.portrait'),
     );
     expect(
       body.indexOf('if (!VideoDisplayClaim.owns(this)) return;'),

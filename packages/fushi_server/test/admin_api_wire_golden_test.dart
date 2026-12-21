@@ -644,6 +644,7 @@ void main() {
       () => api.invoke,
       downloads: () => api.ctx.host.downloads,
       jobs: () => api.ctx.host.jobs,
+      dictionaries: () => api.ctx.host.dictionaries,
       subscriptions: () => api.ctx.host.subscriptions,
     );
     final OpInvoker invoker = OpInvoker(catalog);

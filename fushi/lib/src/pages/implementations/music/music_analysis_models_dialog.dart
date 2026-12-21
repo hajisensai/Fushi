@@ -4,6 +4,10 @@
 // 状态直接听 [MusicAudioAnalysisService.models]，下载进度实时刷新。
 
 import 'dart:async';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
+import 'package:file_picker/file_picker.dart';
+import 'package:fushi/src/media/import/real_path_directory_picker.dart';
+import 'package:fushi/src/media/music/analysis/music_audio_analysis_models.dart';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -98,6 +102,42 @@ class MusicAnalysisModelsDialog extends StatelessWidget {
                 key: const ValueKey<String>('music_analysis_models_state'),
                 style: text.bodyMedium,
               ),
+              if (!m.installed && !m.downloading) ...<Widget>[
+                FushiTextButton(
+                  onPressed: () async {
+                    await Clipboard.setData(
+                      ClipboardData(
+                        text: service.requiredModels
+                            .map((MusicAnalysisModelFile file) => file.url)
+                            .join('\n'),
+                      ),
+                    );
+                  },
+                  child: Text(t.music_visualizer_models_copy),
+                ),
+                FushiTextButton(
+                  onPressed: () async {
+                    final FilePickerResult? result =
+                        await pickFilesByExtensions(
+                          context: context,
+                          allowedExtensions: const <String>['onnx'],
+                          allowMultiple: service.requiredModels.length > 1,
+                        );
+                    if (result != null) {
+                      await service.importModels(
+                        result.paths.whereType<String>().toList(),
+                      );
+                    }
+                  },
+                  child: Text(t.music_visualizer_models_import),
+                ),
+                Text(
+                  service.requiredModels
+                      .map((MusicAnalysisModelFile file) => file.fileName)
+                      .join(' + '),
+                  style: text.bodySmall,
+                ),
+              ],
               if (m.downloading) ...<Widget>[
                 const SizedBox(height: 8),
                 FushiLinearProgressIndicator(value: progress),

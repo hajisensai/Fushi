@@ -27,6 +27,7 @@ library;
 import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:fushi/src/models/cjk_font_families.dart';
 import 'package:fushi/src/models/content_font_chain.dart';
+import 'package:fushi/src/reader/font_language_scope.dart';
 import 'package:fushi/src/reader/reader_settings.dart' show ReaderCustomFontCss;
 
 /// 一本词典在字体分流里需要的全部信息。
@@ -55,6 +56,9 @@ const List<String> _kLangRules = <String>['ja', 'ko', 'zh', 'zh-Hant'];
 ///
 /// - [customFamilies]：用户在字体库里为词典配的家族名，**按用户排序**，进每一条
 ///   规则的链首——用户的显式选择优先于任何语言判断。
+/// - [familyLanguages]：家族名 → 内容语言范围（`DictionaryFontBuild.familyLanguages`）。
+///   每条规则只放范围含这条规则语言的家族（[FontChainLanguage.content]）：限定给中文的
+///   字体只进 `zh` / `zh-Hant` 规则，日文词头不被它接管。表里没有的家族不限语言。
 /// - [dictionaries]：词典名 → 释义语言。
 /// - [platform]：解析系统字体名用的平台，测试可注入。
 ///
@@ -63,6 +67,8 @@ String dictionaryLanguageFontCss({
   required List<String> customFamilies,
   required List<DictionaryLanguageEntry> dictionaries,
   required TargetPlatform platform,
+  Map<String, FontLanguageScope> familyLanguages =
+      const <String, FontLanguageScope>{},
 
   /// 全局设置里的默认内容语言（`PreferencesRepository.defaultContentLanguage`）。
   /// 只影响第 1 层的兜底链：用户设了就按那个语言建链，没设才退回硬编码顺序。
@@ -87,11 +93,21 @@ String dictionaryLanguageFontCss({
     );
   }
 
+  // 一条规则的用户字体：范围含这条规则语言的家族，保持用户顺序。
+  List<String> familiesFor(String? tag) {
+    final FontChainLanguage language = FontChainLanguage.content(tag);
+    return <String>[
+      for (final String family in customFamilies)
+        if (language.admits(familyLanguages[family] ?? FontLanguageScope.all))
+          family,
+    ];
+  }
+
   // 第 1 层：兜底链。语言未知也给受控顺序（见 library 注释）。
   final String rootChain = contentFontFamilyCss(
     languageTag: defaultLanguage,
     platform: platform,
-    customFamilies: customFamilies,
+    customFamilies: familiesFor(defaultLanguage),
     fallbackWhenUnknown: true,
   );
   if (rootChain.isNotEmpty) {
@@ -111,7 +127,7 @@ String dictionaryLanguageFontCss({
     final String chain = contentFontFamilyCss(
       languageTag: group.key,
       platform: platform,
-      customFamilies: customFamilies,
+      customFamilies: familiesFor(group.key),
     );
     if (chain.isEmpty) continue;
     final String selector = group.value
@@ -125,7 +141,7 @@ String dictionaryLanguageFontCss({
     final String chain = contentFontFamilyCss(
       languageTag: tag,
       platform: platform,
-      customFamilies: customFamilies,
+      customFamilies: familiesFor(tag),
     );
     if (chain.isEmpty) continue;
     out.writeln(':lang($tag) { font-family: $chain !important; }');

@@ -3401,6 +3401,14 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final bool portraitBars =
+        isAndroidPlatform &&
+        MediaQuery.orientationOf(context) == Orientation.portrait;
+    if (_portraitBars != portraitBars) {
+      _portraitBars = portraitBars;
+      _systemBarsVisible = portraitBars && !_immersiveLocked.value;
+      unawaited(_applyVideoImmersiveMode());
+    }
     _ownerRoute = ModalRoute.of(context);
     _providerContainer = ProviderScope.containerOf(context, listen: false);
     _playbackRouteMark.attach(ModalRoute.of(context));
@@ -8652,6 +8660,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final bool next = !_immersiveLocked.value;
     _clearRailHover();
     _immersiveLocked.value = next;
+    if (_portraitBars) {
+      setState(() => _systemBarsVisible = !next);
+      unawaited(_applyVideoImmersiveMode());
+    }
     // 翻转后把视频左侧锁 / 解锁按钮唤回一次（TODO-126）：进入沉浸即露出解锁口、退出沉浸
     // 即露出锁按钮，给用户即时反馈；随后照常 2s 淡出。
     _pokeLockButton();
@@ -10474,20 +10486,20 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 普通 ←/→ = 时间 seek（±seekSeconds 秒，TODO-090），与 J/A·I/D 同语义。
       seekBackward: () => _runWhenImmersiveAllowsShortcuts(() {
         _keepControlsAliveIfVisible();
-        unawaited(controller.seekRelative(-_asbSeekMs));
+        unawaited(_seekFromShortcut(controller, -_asbSeekMs));
       }),
       seekForward: () => _runWhenImmersiveAllowsShortcuts(() {
         _keepControlsAliveIfVisible();
-        unawaited(controller.seekRelative(_asbSeekMs));
+        unawaited(_seekFromShortcut(controller, _asbSeekMs));
       }),
       // Shift+←/→ = 长步进（±longSeekSeconds 秒），其余语义同短步进。
       longSeekBackward: () => _runWhenImmersiveAllowsShortcuts(() {
         _keepControlsAliveIfVisible();
-        unawaited(controller.seekRelative(-_asbLongSeekMs));
+        unawaited(_seekFromShortcut(controller, -_asbLongSeekMs));
       }),
       longSeekForward: () => _runWhenImmersiveAllowsShortcuts(() {
         _keepControlsAliveIfVisible();
-        unawaited(controller.seekRelative(_asbLongSeekMs));
+        unawaited(_seekFromShortcut(controller, _asbLongSeekMs));
       }),
       toggleShaderCompare: sourceGated(
         ShortcutAction.videoToggleShaderCompare,
@@ -10509,8 +10521,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       speedDown: () => _runWhenImmersiveAllowsShortcuts(
         () => unawaited(_adjustSpeed(-_speedStep)),
       ),
-      resetSpeed: () =>
-          _runWhenImmersiveAllowsShortcuts(() => unawaited(_setSpeed(1.0))),
+      resetSpeed: () => _runWhenImmersiveAllowsShortcuts(
+        () => unawaited(_setShortcutSpeed(1.0)),
+      ),
       // 没有松开沿的入口（鼠标侧键、屏幕自定义按钮）的按住临时倍速：退化成按一下
       // 开 / 再按恢复。键盘（_handleHoldSpeedKey）与手柄（_handleHoldSpeedGamepadEdge）
       // 有松开沿，都不经此表（BUG-3330）。
@@ -13368,20 +13381,19 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   double lookupHostDockTopReserve(Size screen) =>
       _portraitLookupTopReserve(screen);
 
-  /// TODO-158/BUG-219: 视频页持有「沉浸隐藏系统栏」所有权（移动端）。在 [initState]
-  /// 显式设、在 [didChangeAppLifecycleState] 的 `resumed` 重申，让系统栏在视频期间
-  /// **持续隐藏**，而非只靠 [AppModel.openMedia] 打开媒体时一次性设、从不复申。
-  ///
-  /// 用 [SystemUiMode.immersiveSticky]（与 openMedia 既有基线一致）：上划仍可临时
-  /// 唤出系统栏，但随后自动重隐；配合 `resumed` 重申覆盖后台返回 / 通知栏交互后的
-  /// 残留。严格限本页：不动 openMedia（书 / 视频共用入口，竖排小说由 reader 自设
-  /// edgeToEdge 覆盖、首页由 setHomeShellSystemUiMode 接管）。视频独立 push/pop，
-  /// 不经过 AppModel.closeMedia；最后一个显示态 owner 离开时由
-  /// [_releaseVideoDisplayClaim] 还原。已释放的 owner 不得通过异步回调重隐系统栏。
+  /// Android 普通竖屏保留可读状态栏。横屏、沉浸锁和其他移动平台保持沉浸。
+  bool _portraitBars = false;
+
   Future<void> _applyVideoImmersiveMode() async {
     if (!isMobilePlatform) return;
     if (!VideoDisplayClaim.owns(this)) return;
-    await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    final bool visible = _portraitBars && !_immersiveLocked.value;
+    if (visible) {
+      SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle.light);
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    } else {
+      await SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    }
   }
 
   /// TODO-099: 退出视频页时还原为 app 默认允许态（竖屏 + 两个横屏，
@@ -13722,6 +13734,17 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           ? t.video_shader_showing_original
           : t.video_shader_showing_shaded,
     );
+  }
+
+  /// 连按时取控制器当前待落地目标，避免把缓冲前的旧位置提示给用户。
+  Future<void> _seekFromShortcut(
+    VideoPlayerController controller,
+    int deltaMs,
+  ) async {
+    await controller.seekRelative(deltaMs);
+    if (!mounted || !identical(_controller, controller)) return;
+    final String? label = _videoJumpPositionLabel(controller);
+    if (label != null) _showOsd(label);
   }
 
   /// 相对当前位置 seek（±[deltaMs]，底部胶囊条 / 快捷键共用）。每次都唤醒控制条并

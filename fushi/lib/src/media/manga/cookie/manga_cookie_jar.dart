@@ -384,7 +384,12 @@ class MangaCookieJar {
     final List<MangaCookie> kept = _cookies
         .where((MangaCookie cookie) => !cookie.matchesHost(host))
         .toList(growable: false);
-    if (kept.length == _cookies.length) return false;
+    if (kept.length == _cookies.length) {
+      // 清除动作以落盘为准。并发清除时等先前写入完成；若上次写失败，
+      // 本次明确请求仍要把内存里的清除结果写回，不能按内存空了就报成功。
+      if (_snapshotPending) await _persist();
+      return false;
+    }
     _cookies = kept;
     await _persist();
     return true;
@@ -402,6 +407,9 @@ class MangaCookieJar {
   /// 已排队、**还没开始**的那次写入。
   Future<void>? _queuedWrite;
 
+  /// 有改动仍未成功落盘，包括前一次写入失败。
+  bool _snapshotPending = false;
+
   /// 落盘当前快照。**串行**：多个写入并发时（出站桥的并发请求各带一批
   /// `Set-Cookie`）若同时写同一个 `.tmp` 再各自 rename，内容会交错、后到的 rename
   /// 找不到源文件而抛错。前一次写入失败只报给它自己的调用方，不连坐后面的写入。
@@ -410,6 +418,7 @@ class MangaCookieJar {
   /// 的写入时，后来的变化直接搭它的车，不再各排一次——并发请求一批批回 `Set-Cookie`
   /// 时，落盘次数最多「正在写的一次 + 排队的一次」，而不是每个响应一次。
   Future<void> _persist() {
+    _snapshotPending = true;
     final Future<void>? queued = _queuedWrite;
     if (queued != null) return queued;
     late final Future<void> next;
@@ -436,5 +445,6 @@ class MangaCookieJar {
       flush: true,
     );
     await staged.rename(target.path);
+    if (_queuedWrite == null) _snapshotPending = false;
   }
 }

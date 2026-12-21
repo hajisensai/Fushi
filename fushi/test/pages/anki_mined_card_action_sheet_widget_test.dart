@@ -589,6 +589,23 @@ void main() {
             .onPressed,
         isNull,
       );
+      final Finder all = find.byKey(
+        const ValueKey<String>('anki-source-select-all'),
+      );
+      await tester.tap(all);
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<FilledButton>(
+              glassUnwrap<FilledButton>(
+                find.widgetWithText(FilledButton, t.card_source_review_save),
+              ),
+            )
+            .onPressed,
+        isNotNull,
+      );
+      await tester.tap(all);
+      await tester.pumpAndSettle();
       await tester.tap(
         find.byKey(const ValueKey<String>('anki-source-change-Sentence')),
       );

@@ -20,6 +20,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/anki/anki_view_model.dart'
     show ankiRepositoryChainLabel, ankiRepositoryProvider;
 import 'package:fushi/src/anki/mining_chain.dart';
+import 'package:fushi/src/anki/mining_loudness.dart';
 import 'package:fushi/src/anki/mining_destination_choice_anki_repository.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mine_store.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mining_anki_repository.dart';
@@ -639,8 +640,11 @@ void main() {
       );
     }
 
-    /// 从外到内第一个装饰层的类型。
-    Type outermost(BaseAnkiRepository repo) => repo.runtimeType;
+    /// 已选目标只经过一次音频预处理，再进入目标层。
+    Type destinationLayer(BaseAnkiRepository repo) {
+      expect(repo, isA<MiningLoudnessRepository>());
+      return (repo as MiningLoudnessRepository).inner.runtimeType;
+    }
 
     late ProviderContainer c;
 
@@ -690,7 +694,7 @@ void main() {
         final BaseAnkiRepository repo = container().read(
           ankiRepositoryProvider,
         );
-        expect(outermost(repo), SrsMiningAnkiRepository);
+        expect(destinationLayer(repo), SrsMiningAnkiRepository);
         final MineOutcome outcome = await repo.mineEntry(
           rawPayloadJson: jsonEncode(<String, Object?>{'expression': '猫'}),
           context: _context,
@@ -710,7 +714,7 @@ void main() {
         if (inWork) openBoundWork(SrsMiningTarget.anki);
         final (BaseAnkiRepository after, MineOutcome outcome) =
             await mineChoosing(container(), MiningDestinationOption.pairedHost);
-        expect(outermost(after), PendingMiningAnkiRepository);
+        expect(destinationLayer(after), PendingMiningAnkiRepository);
         expect(
           ankiRepositoryChainLabel(after),
           contains('$RemoteMiningAnkiRepository'),
@@ -726,7 +730,7 @@ void main() {
         if (inWork) openBoundWork(SrsMiningTarget.anki);
         final (BaseAnkiRepository after, MineOutcome outcome) =
             await mineChoosing(container(), MiningDestinationOption.localAnki);
-        expect(outermost(after), PendingMiningAnkiRepository);
+        expect(destinationLayer(after), PendingMiningAnkiRepository);
         expect(
           ankiRepositoryChainLabel(after),
           allOf(
@@ -751,7 +755,7 @@ void main() {
         if (inWork) openBoundWork(SrsMiningTarget.anki);
         final (BaseAnkiRepository after, MineOutcome outcome) =
             await mineChoosing(container(), MiningDestinationOption.review);
-        expect(outermost(after), SrsMiningAnkiRepository);
+        expect(destinationLayer(after), SrsMiningAnkiRepository);
         expect(outcome.errorCode, AnkiErrorCode.srsNeedsMigration);
         expect(forwarded, isEmpty);
         expect(backend.mined, 0);
@@ -759,7 +763,7 @@ void main() {
         WorkProfileScope.instance.debugReset();
         expect(app.miningDestination, const ReviewDestination());
         expect(
-          outermost(c.read(ankiRepositoryProvider)),
+          destinationLayer(c.read(ankiRepositoryProvider)),
           SrsMiningAnkiRepository,
         );
       });
@@ -821,7 +825,7 @@ void main() {
       chooser.asker = () async => fail('复习已生效，不应补问');
       await chooser.promptIfDue(app, host.prefs);
       final BaseAnkiRepository after = c.read(ankiRepositoryProvider);
-      expect(outermost(after), SrsMiningAnkiRepository);
+      expect(destinationLayer(after), SrsMiningAnkiRepository);
       await pendingQueueLayerOf(after)!.flush(chain: after);
       expect(backend.probes, probes);
       expect(backend.mined, 0);
@@ -842,7 +846,7 @@ void main() {
           const MiningDestinationPicked(MiningDestinationOption.review);
       await chooser.promptIfDue(app, host.prefs);
       final BaseAnkiRepository after = c.read(ankiRepositoryProvider);
-      expect(outermost(after), SrsMiningAnkiRepository);
+      expect(destinationLayer(after), SrsMiningAnkiRepository);
       await pendingQueueLayerOf(after)!.flush(chain: after);
       expect(backend.mined, 0);
       expect(forwarded, isEmpty);

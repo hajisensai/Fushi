@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/models/library_landing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/drag_drop/drop_surface_scope.dart';
@@ -137,6 +138,24 @@ class VideoLibraryShell extends StatefulWidget {
 }
 
 class _VideoLibraryShellState extends State<VideoLibraryShell> {
+  static const List<VideoLibrarySection> _restorable = <VideoLibrarySection>[
+    VideoLibrarySection.home,
+    VideoLibrarySection.series,
+    VideoLibrarySection.allVideos,
+    VideoLibrarySection.mediaServers,
+  ];
+  @override
+  void initState() {
+    super.initState();
+    _section = _librarySection = LibrarySectionHistory.restore(
+      LibraryLanding.video,
+      _restorable,
+      VideoLibrarySection.home,
+    );
+    _mediaServersVisited = _section == VideoLibrarySection.mediaServers;
+    if (!_mediaServersVisited) _localSection = _section;
+  }
+
   VideoLibrarySection _section = VideoLibrarySection.home;
   VideoLibrarySection _localSection = VideoLibrarySection.home;
 
@@ -401,7 +420,12 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
           // 停在导入页时「媒体库」高亮只是视觉锚点、不是当前视图：点它 / 方向键
           // 落到它照常切回（BUG-4706）。
           selectedIsCurrent: currentGroup != null,
-          onSelect: _select,
+          onSelect: (VideoLibrarySection value) {
+            if (_restorable.contains(value)) {
+              LibrarySectionHistory.remember(LibraryLanding.video, value);
+            }
+            _select(value);
+          },
           focusIdPrefix: 'video-library-view',
           // 一级只剩一组（iOS 合规门下没有在线分区）时改放该组名的标题（媒体库）。
           soloTitle: groups.isEmpty ? '' : groups.first.label,

@@ -60,6 +60,8 @@ import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
+    show showFushiConfirmDialog;
 import 'package:fushi/src/utils/misc/jump_history.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 
@@ -378,6 +380,29 @@ class MangaReadAloudSupport implements MangaReadAloudHost {
     return mangaManifestVolumeMismatch(manifest, payload);
   }
 
+  bool _offeringLive = false;
+
+  Future<void> _offerLiveReading() async {
+    if (!_wantsAudioStart || _offeringLive || !_audioEligible) return;
+    _offeringLive = true;
+    try {
+      final bool confirmed = await showFushiConfirmDialog(
+        context: _host.readAloudHostContext,
+        title: t.manga_audio_live_offer,
+        message: t.manga_audio_live_hint,
+      );
+      if (confirmed &&
+          _wantsAudioStart &&
+          _audioEligible &&
+          !active &&
+          _activeDriver() == null) {
+        await start();
+      }
+    } finally {
+      _offeringLive = false;
+    }
+  }
+
   void _toastAudioMismatch(MangaAudioImportResult mismatch) {
     FushiToast.show(
       msg: mismatch == MangaAudioImportResult.ocrMismatch
@@ -389,12 +414,16 @@ class MangaReadAloudSupport implements MangaReadAloudHost {
 
   /// 对不上的成品不在阅读器里播：不按错位的块下标高亮，也不在读者眼前静默播一份
   /// 和画面对不上的音频——停掉会话并提示需重新标注 / 生成（与导入时拒收一致）。
-  void _rejectStaleAudio(MangaAudioImportResult mismatch) {
+  void _rejectStaleAudio(MangaAudioImportResult mismatch, bool offerLive) {
     _detachAudio();
-    unawaited(_session.stop());
+    final Future<void> stopped = _session.stop();
     if (!_host.readAloudHostAlive) return;
     unawaited(clearHighlight());
-    _toastAudioMismatch(mismatch);
+    if (offerLive) {
+      unawaited(stopped.then((_) => _offerLiveReading()));
+    } else {
+      _toastAudioMismatch(mismatch);
+    }
     _rebuild();
   }
 
@@ -406,7 +435,7 @@ class MangaReadAloudSupport implements MangaReadAloudHost {
     if (driver == null) return;
     final MangaAudioImportResult? mismatch = _audioMismatch(driver.manifest);
     if (mismatch != null) {
-      _rejectStaleAudio(mismatch);
+      _rejectStaleAudio(mismatch, driver.isPlaying);
       return;
     }
     _attachAudio(driver);
@@ -418,10 +447,10 @@ class MangaReadAloudSupport implements MangaReadAloudHost {
     final MangaAudioPlaybackDriver? driver = audio;
     if (driver == null || driver.isDisposed) return;
     final MangaAudioImportResult? mismatch = _audioMismatch(driver.manifest);
-    if (mismatch != null) _rejectStaleAudio(mismatch);
+    if (mismatch != null) _rejectStaleAudio(mismatch, driver.isPlaying);
   }
 
-  /// 本卷登记过成品音频就播它并返回 true（含页数 / OCR 签名对不上时提示后不再落到
+  /// 本卷登记过成品音频就播它并返回 true（含页数 / OCR 签名对不上时先征求确认再切到
   /// 现场合成）；没登记返回 false。
   Future<bool> _startAudioIfRegistered() async {
     if (!_audioEligible || _starting) return false;
@@ -437,9 +466,9 @@ class MangaReadAloudSupport implements MangaReadAloudHost {
     if (mismatch != null) {
       // 会话里可能还在播这份旧成品（后台起的）：一并停掉。
       if (_activeDriver() != null) {
-        _rejectStaleAudio(mismatch);
+        _rejectStaleAudio(mismatch, true);
       } else {
-        _toastAudioMismatch(mismatch);
+        await _offerLiveReading();
       }
       return true;
     }

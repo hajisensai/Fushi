@@ -322,7 +322,7 @@ void main() {
         WidgetTester tester,
       ) async {
         // 只留「有更新」的那一个：本地专有段的已装扩展也有「卸载」按钮，会混淆计数。
-        await database.deleteMangaExtension(singlePackage);
+        await database.deleteMangaExtension(singlePackage, clearData: true);
         await manager.reload();
         manager.available = <MihonAvailableExtension>[
           _available(

@@ -1,7 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+
 import 'package:fushi/src/stats/study_diag_log.dart';
-import 'package:fushi/src/sync/external_reader_import/hoshi_backup_archive.dart';
+import 'package:fushi/src/sync/external_reader_import/external_reader_backup.dart';
+import 'package:fushi/src/sync/external_reader_import/external_reader_backup_scan.dart';
 import 'package:fushi/src/sync/external_reader_import/hoshi_position_mapping.dart';
 import 'package:fushi/src/sync/external_reader_import/hoshi_stat_segments.dart';
 import 'package:fushi_audio/fushi_audio_core.dart'
@@ -14,6 +18,7 @@ import 'package:fushi_audio/fushi_audio_core.dart'
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
+import 'package:fushi_engine/epub/ttu_book_rebuild.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:path/path.dart' as p;
@@ -27,6 +32,7 @@ class ExternalReaderImportPreview {
     required this.statRecords,
     required this.positions,
     required this.profileName,
+    this.rebuiltBooks = 0,
   });
 
   /// 有 epub、库里还没有、会被导入的书。
@@ -46,6 +52,10 @@ class ExternalReaderImportPreview {
 
   /// 统计要落进的 Profile。
   final String profileName;
+
+  /// [newBooks] 里由 ッツ 存档重建的书（ッツ 不保留原 EPUB）。用户手上有原版
+  /// EPUB 的话应先导入原版：进度与统计会挂到原版上，而不是另起一本重建书。
+  final int rebuiltBooks;
 }
 
 /// 一本书没能导入（统计仍会按书名挂上）。
@@ -62,12 +72,18 @@ class ExternalReaderImportFailure {
 /// 导入结果。
 class ExternalReaderImportReport {
   int booksImported = 0;
+
+  /// [booksImported] 里由 ッツ 存档重建成 EPUB 的书。
+  int booksRebuilt = 0;
   int booksMatched = 0;
   int positionsWritten = 0;
 
   /// Fushi 里的进度比 Hoshi 新，保留 Fushi 的。
   int positionsKept = 0;
   int booksMarkedCompleted = 0;
+
+  /// 落下的有声书播放位置（ッツ `audioBook_*`；本机更新的保留）。
+  int audioPositionsWritten = 0;
   int sessionsImported = 0;
   int daysImported = 0;
   int segmentsWritten = 0;
@@ -108,12 +124,14 @@ class ExternalReaderImportService {
     int statsOnlyBooks = 0;
     int statRecords = 0;
     int positions = 0;
+    int rebuiltBooks = 0;
     for (final ExternalReaderBook book in backup.books) {
       statRecords += book.sessions.length + book.dailyRecords.length;
       if (await _findExistingKey(book) != null) {
         existingBooks++;
-      } else if (!book.isArchived && book.epubEntry != null) {
+      } else if (!book.isArchived && book.content != null) {
         newBooks++;
+        if (book.isTtuRebuild) rebuiltBooks++;
       } else {
         statsOnlyBooks++;
         continue;
@@ -128,6 +146,7 @@ class ExternalReaderImportService {
       statRecords: statRecords,
       positions: positions,
       profileName: await _profileName(profileId),
+      rebuiltBooks: rebuiltBooks,
     );
   }
 
@@ -182,7 +201,8 @@ class ExternalReaderImportService {
     }
     studyDiag(
       'import',
-      'hoshi done: imported=${report.booksImported} '
+      '${backup.kind.name} done: imported=${report.booksImported} '
+          'rebuilt=${report.booksRebuilt} audio=${report.audioPositionsWritten} '
           'matched=${report.booksMatched} failed=${report.failures.length} '
           'positions=${report.positionsWritten} '
           'sessions=${report.sessionsImported} days=${report.daysImported} '
@@ -208,24 +228,59 @@ class ExternalReaderImportService {
   }) async {
     final String fallbackKey = sanitizeTtuFilename(book.title);
     String bookKey = fallbackKey;
+    ExternalReaderBookInfo? bookInfo = book.bookInfo;
     final String? existingKey = await _findExistingKey(book);
     if (existingKey != null) {
       bookKey = existingKey;
       report.booksMatched++;
-    } else if (!book.isArchived && book.epubEntry != null) {
-      final String? imported = await _importEpub(
-        backup: backup,
-        book: book,
-        bookIndex: bookIndex,
-        tempDir: tempDir,
-        report: report,
-      );
-      if (imported != null) bookKey = imported;
+      // 库里已有（多半是用户的原版 EPUB）：仍读 ッツ 的章节表，书签按 manifest
+      // id 对章，比全书比例准。
+      final ExternalReaderBookContent? content = book.content;
+      if (content is ExternalReaderTtuBookContent) {
+        bookInfo = await _ttuBookInfo(backup, book, content) ?? bookInfo;
+      }
+    } else if (!book.isArchived && book.content != null) {
+      final ({String key, ExternalReaderBookInfo? bookInfo})? imported =
+          await _importEpub(
+            backup: backup,
+            book: book,
+            bookIndex: bookIndex,
+            tempDir: tempDir,
+            report: report,
+          );
+      if (imported != null) {
+        bookKey = imported.key;
+        bookInfo = imported.bookInfo ?? bookInfo;
+      }
     }
 
     final EpubBookRow? row = await db.getEpubBook(bookKey);
-    if (row != null && !book.isArchived && book.bookmark != null) {
-      await _writePosition(book: book, row: row, report: report);
+    if (row != null && !book.isArchived) {
+      // 来源明确记下的读完时刻先落（「仅未标记时写」，书签推出的读完不会再覆盖它）。
+      final int? completedAt = book.completedAt;
+      if (completedAt != null) {
+        report.booksMarkedCompleted += await db.markEpubBookCompletedIfUnset(
+          row.bookKey,
+          DateTime.fromMillisecondsSinceEpoch(completedAt),
+        );
+      }
+      if (book.bookmark != null) {
+        await _writePosition(
+          book: book,
+          bookInfo: bookInfo,
+          row: row,
+          report: report,
+        );
+      }
+      final ExternalReaderAudioPosition? audio = book.audioPosition;
+      if (audio != null) {
+        final bool written = await AudiobookStateStore(db).applyPositionIfNewer(
+          row.bookKey,
+          positionMs: audio.positionMs,
+          stampMs: audio.modifiedAt,
+        );
+        if (written) report.audioPositionsWritten++;
+      }
     }
 
     await _writeStatistics(
@@ -257,7 +312,10 @@ class ExternalReaderImportService {
     return null;
   }
 
-  Future<String?> _importEpub({
+  /// 把这本书的内容落成临时 EPUB 交 [EpubImporter]：Hoshi 的原始 `.epub` 原样
+  /// 抽出，ッツ 的 bookdata 重建成 EPUB（同时得到按重建章节的章节表）。返回落库
+  /// 的 bookKey；ッツ 书还带上 [ExternalReaderBookInfo]。
+  Future<({String key, ExternalReaderBookInfo? bookInfo})?> _importEpub({
     required ExternalReaderBackup backup,
     required ExternalReaderBook book,
     required int bookIndex,
@@ -265,12 +323,23 @@ class ExternalReaderImportService {
     required ExternalReaderImportReport report,
   }) async {
     final String tempPath = p.join(tempDir.path, '$bookIndex.epub');
+    ExternalReaderBookInfo? bookInfo;
     try {
-      await extractExternalReaderBackupEntry(
-        archivePath: backup.archivePath,
-        entryName: book.epubEntry!,
-        outPath: tempPath,
-      );
+      switch (book.content!) {
+        case ExternalReaderEpubContent(:final String entryName):
+          await extractExternalReaderBackupEntry(
+            archivePath: backup.archivePath,
+            entryName: entryName,
+            outPath: tempPath,
+          );
+        case final ExternalReaderTtuBookContent content:
+          bookInfo = await _rebuildTtuBook(
+            backup: backup,
+            book: book,
+            content: content,
+            outPath: tempPath,
+          );
+      }
       // fileName 用书名：OPF 没写标题时 EpubImporter 退回文件名当标题，
       // 这样落库标题与 Hoshi 一致（Hoshi 同样退回源文件名）。
       final String key = await EpubImporter.importFromPath(
@@ -280,11 +349,18 @@ class ExternalReaderImportService {
         policy: const DuplicatePolicy.skip(),
       );
       report.booksImported++;
-      return key;
+      if (book.isTtuRebuild) report.booksRebuilt++;
+      return (key: key, bookInfo: bookInfo);
     } on DuplicateImportCancelledException catch (e) {
-      // EPUB 自己的标题与 Hoshi 书名不同、却撞上库里已有的书：那本就是它。
+      // EPUB 自己的标题与来源书名不同、却撞上库里已有的书：那本就是它。
       report.booksMatched++;
-      return sanitizeTtuFilename(e.title);
+      return (key: sanitizeTtuFilename(e.title), bookInfo: bookInfo);
+    } on TtuBookDataFormatException catch (e) {
+      report.failures.add(
+        ExternalReaderImportFailure(title: book.title, reason: e.message),
+      );
+      studyDiag('import', 'ttu book unreadable "${book.title}": $e');
+      return null;
     } on Exception catch (e) {
       // 单本失败（坏 EPUB、解析出错）不能中断整份导入：记进报告，这本书的统计
       // 仍按书名挂上。Error（编程错误、原生库加载失败）不在逐本失败之列，原样上抛。
@@ -316,13 +392,14 @@ class ExternalReaderImportService {
   /// 分支里判读完，重导一次也补不上漏标的书。
   Future<void> _writePosition({
     required ExternalReaderBook book,
+    required ExternalReaderBookInfo? bookInfo,
     required EpubBookRow row,
     required ExternalReaderImportReport report,
   }) async {
     final ExternalReaderBookmark bookmark = book.bookmark!;
     final ExternalReaderMappedPosition? mapped = mapExternalReaderBookmark(
       bookmark: bookmark,
-      bookInfo: book.bookInfo,
+      bookInfo: bookInfo,
       chapters: parseFushiChapterRefs(row.chaptersJson),
     );
     if (mapped == null) return;
@@ -356,6 +433,91 @@ class ExternalReaderImportService {
     }
   }
 
+  /// ッツ bookdata → EPUB 写到 [outPath]，返回按重建章节的章节表（后台 isolate：
+  /// 整书 HTML 解析与 zip 打包都不在调用方 isolate 上）。
+  Future<ExternalReaderBookInfo> _rebuildTtuBook({
+    required ExternalReaderBackup backup,
+    required ExternalReaderBook book,
+    required ExternalReaderTtuBookContent content,
+    required String outPath,
+  }) {
+    final String archivePath = backup.archivePath;
+    final String identifier =
+        'fushi-ttu-${content.version}-'
+        '${sha256.convert(utf8.encode(book.title)).toString().substring(0, 16)}';
+    return runIsolateWithRoots(() {
+      final TtuBookData data = readTtuBookDataZip(
+        readExternalReaderBackupEntrySync(
+          archivePath: archivePath,
+          entryName: content.entryName,
+        ),
+      );
+      final TtuRebuiltBook rebuilt = rebuildTtuBookAsEpub(
+        data,
+        identifier: identifier,
+      );
+      File(outPath).writeAsBytesSync(rebuilt.epub, flush: true);
+      return ExternalReaderBookInfo(
+        characterCount: rebuilt.characterCount,
+        chapters: <ExternalReaderChapterSpan>[
+          for (int i = 0; i < rebuilt.sections.length; i++)
+            ExternalReaderChapterSpan(
+              manifestPath: rebuilt.sections[i].href,
+              manifestId: rebuilt.sections[i].manifestId,
+              spineIndex: i,
+              currentTotal: rebuilt.sections[i].startCharacter,
+              chapterCount: rebuilt.sections[i].characters,
+            ),
+        ],
+      );
+    });
+  }
+
+  /// 库里已有这本书时 ッツ 的章节表：没有原路径，只有原书 manifest id。读不了
+  /// bookdata 返回 null（书签退回全书比例换算）。
+  Future<ExternalReaderBookInfo?> _ttuBookInfo(
+    ExternalReaderBackup backup,
+    ExternalReaderBook book,
+    ExternalReaderTtuBookContent content,
+  ) async {
+    final String archivePath = backup.archivePath;
+    try {
+      return await runIsolateWithRoots(() {
+        final List<TtuBookSection> sections = readTtuBookDataZip(
+          readExternalReaderBackupEntrySync(
+            archivePath: archivePath,
+            entryName: content.entryName,
+          ),
+        ).sections;
+        final List<({int start, int count})> spans =
+            computeTtuSectionCharacters(sections);
+        return ExternalReaderBookInfo(
+          characterCount: spans.isEmpty
+              ? 0
+              : spans.last.start + spans.last.count,
+          chapters: <ExternalReaderChapterSpan>[
+            for (int i = 0; i < sections.length; i++)
+              ExternalReaderChapterSpan(
+                manifestPath: '',
+                manifestId: sections[i].reference.startsWith('ttu-')
+                    ? sections[i].reference.substring(4)
+                    : sections[i].reference,
+                spineIndex: i,
+                currentTotal: spans[i].start,
+                chapterCount: spans[i].count,
+              ),
+          ],
+        );
+      });
+    } on TtuBookDataFormatException catch (e) {
+      studyDiag('import', 'ttu sections unreadable "${book.title}": $e');
+      return null;
+    } on ExternalReaderBackupFormatException catch (e) {
+      studyDiag('import', 'ttu bookdata missing "${book.title}": $e');
+      return null;
+    }
+  }
+
   Future<void> _writeStatistics({
     required ExternalReaderBook book,
     required int bookIndex,
@@ -385,8 +547,11 @@ class ExternalReaderImportService {
     }
 
     final List<StudySegmentsCompanion> rows = <StudySegmentsCompanion>[];
-    int sessions = 0;
-    int days = 0;
+    // 每个会话 / 每天的段；报告只数真正写进库的（重复导入同一份数据时为 0）。
+    final List<List<StudySegmentsCompanion>> sessionPieces =
+        <List<StudySegmentsCompanion>>[];
+    final List<List<StudySegmentsCompanion>> dayPieces =
+        <List<StudySegmentsCompanion>>[];
     for (final ExternalReaderSession session in book.sessions) {
       final String dateKey = target.calendar.dateKeyOf(
         DateTime.fromMillisecondsSinceEpoch(session.startedAt),
@@ -400,7 +565,7 @@ class ExternalReaderImportService {
         target,
       );
       if (pieces.isEmpty) continue;
-      sessions++;
+      sessionPieces.add(pieces);
       rows.addAll(pieces);
     }
     for (final TtuStatistics record in book.dailyRecords) {
@@ -416,7 +581,7 @@ class ExternalReaderImportService {
         nowMs: nowMs,
       );
       if (pieces.isEmpty) continue;
-      days++;
+      dayPieces.add(pieces);
       rows.addAll(pieces);
     }
 
@@ -431,12 +596,16 @@ class ExternalReaderImportService {
         writable.add(row);
       }
     }
-    if (writable.isNotEmpty) {
-      await db.upsertStudySegmentsIfNewer(writable);
-    }
+    final Set<String> landed = writable.isEmpty
+        ? const <String>{}
+        : await db.upsertStudySegmentsIfNewer(writable);
+    bool wrote(List<StudySegmentsCompanion> pieces) =>
+        pieces.any((StudySegmentsCompanion r) => landed.contains(r.uid.value));
+    final int sessions = sessionPieces.where(wrote).length;
+    final int days = dayPieces.where(wrote).length;
     report.sessionsImported += sessions;
     report.daysImported += days;
-    report.segmentsWritten += writable.length;
+    report.segmentsWritten += landed.length;
     report.segmentsSuppressedByDeletion += suppressed;
     studyDiag(
       'import',

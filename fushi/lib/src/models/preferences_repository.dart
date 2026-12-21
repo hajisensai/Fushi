@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show Directory;
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -7,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi_audio/fushi_audio.dart'
     show kDefaultReadingIdleTimeout, kStudyIdleTimeoutPrefKey;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/dictionary/dictionary_hidden_prefixes.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show DictionaryUpdateInterval, FushiDicts, HeadwordMatch;
 import 'package:fushi/src/models/dictionary_page_mode.dart';
@@ -28,6 +30,8 @@ import 'package:fushi/src/prefs/app_pref_keys.dart'
         kMusicLyricsSyllableHighlightPref,
         kSrsReviewTtsPref;
 import 'package:fushi/src/profile/work_profile_scope.dart';
+import 'package:fushi_engine/sync/local_audio_library_store.dart'
+    show reclaimLocalAudioCopies;
 import 'package:fushi/src/stats/stat_window.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi_engine/mining/sentence_audio_format.dart'
@@ -418,6 +422,23 @@ class PreferencesRepository extends ChangeNotifier
   static const String prefsVersionKey = FushiDatabase.prefsVersionKey;
 
   final FushiDatabase _db;
+
+  /// 只允许从可写的当前配置发起回收；引擎在写锁内另核对所有持久配置。
+  Future<void> reclaimAudioCopies({
+    required Directory directory,
+    required Iterable<String> candidates,
+    required Iterable<String> keep,
+    required Future<void> Function(String) delete,
+  }) {
+    if (isReadOnlySnapshot) throw StateError('read-only profile');
+    return reclaimLocalAudioCopies(
+      _db,
+      directory: directory,
+      candidates: candidates,
+      keep: keep,
+      delete: delete,
+    );
+  }
 
   /// 本连接唯一的偏好缓存（只读视图 = 那份快照上的固定实例）。本仓库不存任何偏好副本：
   /// 全部 getter 现读它，写入经它落盘并按键发信号。
@@ -5930,10 +5951,22 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// 零保留旧制卡逻辑，其他值是目标 LUFS。
+  int get miningTargetLufs {
+    final int target = prefOf<int>('mining_target_lufs', 0);
+    return const <int>[-23, -19, -16].contains(target) ? target : 0;
+  }
+
+  Future<void> setMiningTargetLufs(int target) async {
+    await setPref('mining_target_lufs', target);
+    notifyListeners();
+  }
+
   /// 制卡句子音频跟随播放音量（反馈 d7mXlstcv9，维护者拍板默认开）：歌曲卡施加与播放
   /// 相同的 ReplayGain + 音量滑块，有声书卡施加音量滑块，卡里的响度与当时听到的一致；
   /// 关掉则一律按源文件原始电平裁。见 `mining_playback_volume_gain.dart`。
   bool get miningAudioFollowPlaybackVolume =>
+      miningTargetLufs == 0 &&
       prefOf<bool>('mining_audio_follow_playback_volume', true);
 
   void toggleMiningAudioFollowPlaybackVolume() async {
@@ -6077,20 +6110,9 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 全部词典的隐藏前缀（没配的词典不出现）。坏值记诊断后当空表。
   Map<String, List<String>> get dictBrowseHiddenKeyPrefixes {
-    final String raw = prefOf<String>('dict_browse_hidden_key_prefixes', '');
-    if (raw.isEmpty) return <String, List<String>>{};
+    final String raw = prefOf<String>(dictionaryHiddenPrefixesKey, '');
     try {
-      final Object? decoded = jsonDecode(raw);
-      if (decoded is Map) {
-        return <String, List<String>>{
-          for (final MapEntry<Object?, Object?> e in decoded.entries)
-            if (e.value is List)
-              '${e.key}': <String>[
-                for (final Object? v in e.value! as List)
-                  if (v is String && v.isNotEmpty) v,
-              ],
-        };
-      }
+      return decodeDictionaryHiddenPrefixes(raw);
     } catch (e, stack) {
       ErrorLogService.instance.log(
         'PreferencesRepository.dictBrowseHiddenKeyPrefixes.decode',
@@ -6103,7 +6125,7 @@ class PreferencesRepository extends ChangeNotifier
 
   /// 隐藏前缀偏好的原值（翻阅页据此判断「隐藏前缀变了没有」，与词典组无关）。
   String get dictBrowseHiddenKeyPrefixesRaw =>
-      prefOf<String>('dict_browse_hidden_key_prefixes', '');
+      prefOf<String>(dictionaryHiddenPrefixesKey, '');
 
   /// 删除词典时：清掉翻阅里按词典名存的设置（隐藏前缀、竖排名单、默认词典）。
   Future<void> forgetDictBrowseDictionaries(Iterable<String> names) async {
@@ -6115,7 +6137,7 @@ class PreferencesRepository extends ChangeNotifier
     hidden.removeWhere((String name, List<String> _) => gone.contains(name));
     if (hidden.length != hiddenBefore) {
       await setPref(
-        'dict_browse_hidden_key_prefixes',
+        dictionaryHiddenPrefixesKey,
         hidden.isEmpty ? '' : jsonEncode(hidden),
       );
       changed = true;
@@ -6160,7 +6182,7 @@ class PreferencesRepository extends ChangeNotifier
       map[dictionaryName] = cleaned;
     }
     await setPref(
-      'dict_browse_hidden_key_prefixes',
+      dictionaryHiddenPrefixesKey,
       map.isEmpty ? '' : jsonEncode(map),
     );
     // 翻阅页按它重取索引分段 / 窗口（DictBrowseSession 监听）。

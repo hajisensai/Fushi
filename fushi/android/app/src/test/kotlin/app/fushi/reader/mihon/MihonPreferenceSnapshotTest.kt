@@ -33,6 +33,17 @@ class MihonPreferenceSnapshotTest {
     }
 
     @Test
+    fun clearByIdRemovesStoreAndLedgerWithoutLoadingAnExtension() {
+        apply(token("abc"))
+        val stores = mapOf("source_42" to store, "source_42_fushi_host_snapshot" to ledger)
+        HostPreferenceSnapshot.clearById(42L) { stores.getValue(it) }
+        assertNull(store.getString("token", null))
+        assertNull(ledger.getString("token", null))
+        apply(token("abc"))
+        assertEquals("abc", store.getString("token", null))
+    }
+
+    @Test
     fun repeatedSnapshotIsAPureComparisonWithoutDiskWrites() {
         apply(token("abc"))
         assertEquals("abc", store.getString("token", null))

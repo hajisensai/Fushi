@@ -185,7 +185,7 @@ Future<MusicScanUidRemap> _remapScannedMusicTracks(
     existing.addAll(
       await (db.selectOnly(db.musicTracks)
             ..addColumns(<Expression<Object>>[db.musicTracks.trackUid])
-            ..where(db.musicTracks.trackUid.isIn(chunk)))
+            ..where(db.musicTracks.trackUid.isInKeys(chunk)))
           .map((TypedResult r) => r.read(db.musicTracks.trackUid)!)
           .get(),
     );
@@ -205,7 +205,7 @@ Future<MusicScanUidRemap> _remapScannedMusicTracks(
     final List<String> chunk = keys.sublist(i, (i + 500).clamp(0, keys.length));
     for (final MusicTrackRow row in await (db.select(
       db.musicTracks,
-    )..where(($MusicTracksTable t) => t.pathKey.isIn(chunk))).get()) {
+    )..where(($MusicTracksTable t) => t.pathKey.isInKeys(chunk))).get()) {
       if (incoming.contains(row.trackUid)) continue;
       byIdentity
           .putIfAbsent(
@@ -276,14 +276,14 @@ Future<MusicScanUidRemap> _remapScannedMusicTracks(
     final Set<String> albumsInDb =
         (await (db.selectOnly(db.musicAlbums)
                   ..addColumns(<Expression<Object>>[db.musicAlbums.albumUid])
-                  ..where(db.musicAlbums.albumUid.isIn(knownAlbums)))
+                  ..where(db.musicAlbums.albumUid.isInKeys(knownAlbums)))
                 .map((TypedResult r) => r.read(db.musicAlbums.albumUid)!)
                 .get())
             .toSet();
     final Set<String> targetsInDb =
         (await (db.selectOnly(db.musicAlbums)
                   ..addColumns(<Expression<Object>>[db.musicAlbums.albumUid])
-                  ..where(db.musicAlbums.albumUid.isIn(albumRemap.values)))
+                  ..where(db.musicAlbums.albumUid.isInKeys(albumRemap.values)))
                 .map((TypedResult r) => r.read(db.musicAlbums.albumUid)!)
                 .get())
             .toSet();

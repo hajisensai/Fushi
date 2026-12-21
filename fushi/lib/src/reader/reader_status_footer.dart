@@ -488,18 +488,18 @@ class ReaderStatusProgressTrack extends StatelessWidget {
       width: width,
       height: height,
       child: DecoratedBox(
-        decoration: BoxDecoration(
+        decoration: ShapeDecoration(
           color: color.withValues(alpha: 0.18),
-          borderRadius: BorderRadius.circular(height),
+          shape: const StadiumBorder(),
         ),
         child: Align(
           alignment: AlignmentDirectional.centerStart,
           child: FractionallySizedBox(
             widthFactor: ratio.clamp(0.0, 1.0),
             child: DecoratedBox(
-              decoration: BoxDecoration(
+              decoration: ShapeDecoration(
                 color: color,
-                borderRadius: BorderRadius.circular(height),
+                shape: const StadiumBorder(),
               ),
             ),
           ),
@@ -1150,6 +1150,90 @@ class _ReaderStatusInlineState extends State<ReaderStatusInline>
             onTapTracker: widget.onToggleTimer,
             onTapStats: widget.onOpenStats,
           ),
+    );
+  }
+}
+
+/// 长按预览，松开才跳转。只画内容，跟随宿主配色、方向与设计系统。
+class ReaderEdgeScrubber extends StatefulWidget {
+  const ReaderEdgeScrubber({
+    super.key,
+    required this.ratio,
+    required this.color,
+    required this.onCommit,
+    required this.pill,
+  });
+  final double ratio;
+  final Color color;
+  final ValueChanged<double> onCommit;
+  final bool pill;
+
+  @override
+  State<ReaderEdgeScrubber> createState() => _ReaderEdgeScrubberState();
+}
+
+class _ReaderEdgeScrubberState extends State<ReaderEdgeScrubber> {
+  double? _preview;
+
+  double _ratio(Offset p) {
+    final double r = (p.dx / context.size!.width).clamp(0.0, 1.0);
+    return Directionality.of(context) == TextDirection.rtl ? 1 - r : r;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final double ratio = _preview ?? widget.ratio;
+    final Widget line = ReaderProgressEdgeLine(
+      key: const ValueKey<String>('fushi_progress_edge_line'),
+      ratio: ratio,
+      color: widget.color,
+    );
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onLongPressStart: (LongPressStartDetails d) =>
+          setState(() => _preview = _ratio(d.localPosition)),
+      onLongPressMoveUpdate: (LongPressMoveUpdateDetails d) =>
+          setState(() => _preview = _ratio(d.localPosition)),
+      onLongPressCancel: () => setState(() => _preview = null),
+      onLongPressEnd: (LongPressEndDetails d) {
+        setState(() => _preview = null);
+        widget.onCommit(_ratio(d.localPosition));
+      },
+      child: SizedBox(
+        height: 24,
+        child: Stack(
+          clipBehavior: Clip.none,
+          alignment: Alignment.bottomCenter,
+          children: <Widget>[
+            if (_preview != null)
+              Positioned(
+                bottom: 6,
+                left: 0,
+                right: 0,
+                child: Align(
+                  alignment: AlignmentDirectional(2 * ratio - 1, 0),
+                  child: ColoredBox(
+                    color: Theme.of(context).colorScheme.surface,
+                    child: Text(
+                      '${(ratio * 100).toStringAsFixed(1)}%',
+                      style: Theme.of(context).textTheme.labelMedium,
+                    ),
+                  ),
+                ),
+              ),
+            if (widget.pill)
+              ClipPath(
+                clipper: const ShapeBorderClipper(shape: StadiumBorder()),
+                child: ColoredBox(
+                  color: widget.color.withValues(alpha: 0.14),
+                  child: line,
+                ),
+              )
+            else
+              line,
+          ],
+        ),
+      ),
     );
   }
 }

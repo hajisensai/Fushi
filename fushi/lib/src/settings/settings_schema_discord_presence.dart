@@ -22,7 +22,7 @@ bool _visible(SettingsContext _) => discordPresenceSettingsVisible;
 
 bool _enabled(SettingsContext c) => c.prefs.discordPresenceEnabled;
 
-/// 主分区 + 「分享这些活动」分区。
+/// 同一分区内保留「分享这些活动」的搜索落点。
 List<SettingsSection> buildDiscordPresenceSections() => <SettingsSection>[
   SettingsSection(
     id: 'general.section.discord_presence',
@@ -138,14 +138,10 @@ List<SettingsSection> buildDiscordPresenceSections() => <SettingsSection>[
         },
         defaultValue: true,
       ),
-    ],
-  ),
-  SettingsSection(
-    id: 'general.section.discord_presence_kinds',
-    presentation: SettingsSectionPresentation.alwaysExpanded,
-    title: t.discord_presence_kinds_section,
-    visible: _visible,
-    items: <SettingsItem>[
+      SettingsStatusItem(
+        id: 'general.section.discord_presence_kinds',
+        title: t.discord_presence_kinds_section,
+      ),
       for (final PresenceKind kind in PresenceKind.values) _kindItem(kind),
     ],
   ),

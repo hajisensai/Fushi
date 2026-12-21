@@ -1376,6 +1376,8 @@
   "srs_settings_new_mix_mixed": "穿插",
   "srs_settings_new_mix_mixed_hint": "新卡按今天的总量均匀穿插在复习之间。",
   "srs_settings_new_order": "新卡顺序",
+  "srs_settings_new_order_deck": "按牌组",
+  "srs_settings_new_order_deck_hint": "按牌组列表从上到下取新卡，每个牌组内按位置排列。",
   "srs_settings_new_order_frequency": "按词频",
   "srs_settings_new_order_frequency_hint": "常用词先出：按制卡时存在卡上的词频名次（FreqSort）。名次随笔记同步，每台设备顺序一致。没有名次的卡排在后面，按位置。",
   "srs_settings_new_order_position": "按位置",

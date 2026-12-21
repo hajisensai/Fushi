@@ -142,6 +142,7 @@
   "anki_fetching": "Obtendo...",
   "anki_field_mappings": "Mapeamento de campos",
   "anki_field_not_mapped": "Não mapeado",
+  "anki_include_work_tags": "Add custom work tags to new cards",
   "anki_lapis_apply": "Aplicar estilo ao Anki",
   "anki_lapis_apply_done": "Estilo Lapis aplicado. Um backup foi salvo primeiro.",
   "anki_lapis_apply_failed": "Não foi possível aplicar o estilo: $error",

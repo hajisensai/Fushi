@@ -1,8 +1,10 @@
 /// 数据目录排他锁：同一个 `<data>` 同一时刻只允许一个 fushi_server 进程打开数据库。
 ///
 /// `serve` 与所有离线命令（`withServerRuntime` 的用户）都在打开数据库**之前**拿
-/// `<data>/fushi_server.lock` 的排他锁，非阻塞：拿不到就以 75 拒绝。锁是 OS 文件锁
-/// （POSIX fcntl / Windows LockFileEx），进程一死自动释放，没有「陈旧锁文件」要人清。
+/// 排他锁，拿不到就以 75 拒绝。POSIX 先 flock 数据目录（删除锁文件仍互斥），
+/// 再拿旧服务端也认识的 fcntl 字节锁。Windows 只用原 LockFileEx，不能对数据根
+/// 持有 DELETE 目录句柄，否则会与当前目录、文件移入等操作冲突（BUG-6007）。
+/// 进程退出后内核自动释放，不按文件是否存在判断占用。
 ///
 /// 为什么离线命令一律拒绝、连 `status` / `pair ls` 这类看着只读的也不放行：
 /// SQLite WAL 本身允许跨进程「一写多读」，但 `withServerRuntime` 打开运行时这一步
@@ -19,6 +21,8 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_core/fushi_core.dart'
+    show ProcessDirectoryLock, tryLockProcessDirectory;
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_server/src/server_paths.dart';
@@ -118,10 +122,19 @@ class ServerDataLockedException implements Exception {
 
 /// 一把已持有的数据目录锁；[release] 之前本进程独占该数据目录。
 class ServerDataLock {
-  ServerDataLock._(this.file, this._raf, this.mode, this.command);
+  ServerDataLock._(
+    this.file,
+    this._raf,
+    this._directory,
+    this._hint,
+    this.mode,
+    this.command,
+  );
 
   final File file;
   final RandomAccessFile _raf;
+  final ProcessDirectoryLock? _directory;
+  final File? _hint;
   final String mode;
   final String? command;
   bool _released = false;
@@ -136,25 +149,59 @@ class ServerDataLock {
   }) async {
     final File file = File(ServerStorageArea.dataLock.pathUnder(dataDir));
     await file.parent.create(recursive: true);
-    // append：打开不截断——别人持有时不能把他写的持有者信息清掉。
-    final RandomAccessFile raf = await file.open(mode: FileMode.append);
-    try {
-      await raf.lock(
-        FileLock.exclusive,
-        _kLockRegionStart,
-        _kLockRegionStart + 1,
-      );
-    } on FileSystemException {
-      await raf.close();
-      throw ServerDataLockedException(
-        dataDir: dataDir,
-        lockPath: file.path,
-        holder: await readHolder(file),
-      );
+    ProcessDirectoryLock? directory;
+    File? hint;
+    if (!Platform.isWindows) {
+      // 目录锁按 inode 判定，数据根可经符号链接配置。
+      final String root = await file.parent.resolveSymbolicLinks();
+      hint = File(ServerStorageArea.lockHolder.pathUnder(root));
+      directory = tryLockProcessDirectory(root);
+      if (directory == null) {
+        // 不能打开旧锁文件读取提示：持有者可能就在同进程的另一个 isolate，
+        // 关闭该文件的任何 fd 都会撤掉它与旧版互斥的 fcntl 锁。
+        throw ServerDataLockedException(
+          dataDir: dataDir,
+          lockPath: file.path,
+          holder: await readHolder(hint),
+        );
+      }
     }
-    final ServerDataLock lock = ServerDataLock._(file, raf, mode, command);
-    await lock.update();
-    return lock;
+    RandomAccessFile? raf;
+    try {
+      // append：打开不截断，保留旧版持有者信息。
+      raf = await file.open(mode: FileMode.append);
+      try {
+        await raf.lock(
+          FileLock.exclusive,
+          _kLockRegionStart,
+          _kLockRegionStart + 1,
+        );
+      } on FileSystemException {
+        throw ServerDataLockedException(
+          dataDir: dataDir,
+          lockPath: file.path,
+          holder: await readHolder(file),
+        );
+      }
+      final ServerDataLock lock = ServerDataLock._(
+        file,
+        raf,
+        directory,
+        hint,
+        mode,
+        command,
+      );
+      await lock.update();
+      return lock;
+    } catch (_) {
+      // 打开、旧版锁竞争和首次写提示任一步失败都回滚，目录锁最后放。
+      try {
+        await raf?.close();
+      } finally {
+        directory?.release();
+      }
+      rethrow;
+    }
   }
 
   /// 读锁文件开头的持有者信息（**不要**在持有锁的进程里调：POSIX 下关闭同一文件的
@@ -162,6 +209,8 @@ class ServerDataLock {
   static Future<ServerLockHolder?> readHolder(File file) async {
     try {
       return ServerLockHolder.parse(await file.readAsString());
+    } on FormatException {
+      return null;
     } on FileSystemException {
       return null;
     }
@@ -172,10 +221,25 @@ class ServerDataLock {
     if (_released) return;
     await _raf.truncate(0);
     await _raf.setPosition(0);
-    await _raf.writeString(
-      '${jsonEncode(<String, Object?>{'pid': pid, 'mode': mode, 'command': ?command, 'admin': ?admin, 'startedAt': DateTime.now().toIso8601String()})}\n',
-    );
+    final String info =
+        '${jsonEncode(<String, Object?>{'pid': pid, 'mode': mode, 'command': ?command, 'admin': ?admin, 'startedAt': DateTime.now().toIso8601String()})}\n';
+    await _raf.writeString(info);
     await _raf.flush();
+    final File? hint = _hint;
+    if (hint != null) {
+      // 仅作提示。独占目录后重建，不能顺着已有链接覆盖别的文件。
+      await _removeHint(hint);
+      await hint.create(exclusive: true);
+      await hint.writeAsString(info);
+    }
+  }
+
+  static Future<void> _removeHint(File hint) async {
+    try {
+      await hint.delete();
+    } on PathNotFoundException {
+      // 初次启动或被外部清理。
+    }
   }
 
   /// 清空持有者信息并放锁（关闭句柄即释放 OS 锁）。锁文件本身留着：删文件会和
@@ -188,6 +252,15 @@ class ServerDataLock {
     } on FileSystemException {
       // 清不掉不要紧：信息只在锁被占时才被读。
     }
-    await _raf.close();
+    try {
+      final File? hint = _hint;
+      if (hint != null) await _removeHint(hint);
+    } finally {
+      try {
+        await _raf.close();
+      } finally {
+        _directory?.release();
+      }
+    }
   }
 }

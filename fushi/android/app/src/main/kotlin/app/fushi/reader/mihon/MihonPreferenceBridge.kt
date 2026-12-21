@@ -111,10 +111,8 @@ internal object MihonPreferenceBridge {
      * 清除来源数据：源的 store 与台账一起清。只清 store 的话，之后库里恰好重复清除前的值时
      * 台账会当它「已写过」而跳过，扩展就读不到（与桌面 `SourceDataHandler` 同一理由）。
      */
-    fun clear(app: Application, sourceId: Long, store: SharedPreferences) {
-        store.edit().clear().commit()
-        ledger(app, sourceId).edit().clear().commit()
-    }
+    fun clear(app: Application, sourceId: Long) =
+        HostPreferenceSnapshot.clearById(sourceId) { app.getSharedPreferences(it, Context.MODE_PRIVATE) }
 
     private fun ledger(app: Application, sourceId: Long): SharedPreferences =
         app.getSharedPreferences(HostPreferenceSnapshot.ledgerName(sourceId), Context.MODE_PRIVATE)

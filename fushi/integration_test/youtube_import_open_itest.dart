@@ -11,6 +11,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:fushi/src/media/video/video_asbplayer_config.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -127,6 +129,62 @@ void main() {
         }
         await captureFlutterFrame(tester, 'yt-import-open');
         expect(titled, isTrue, reason: '20s 内原生播放器页应显示视频标题（不换成重放宿主页）');
+        // BUG-5420：实际焦点和站点的正片时钟都要验证。播放器自己的位置在发命令时
+        // 就先行更新，单看它不能证明网页真的快进或快退。
+        final VideoFushiTestHooks hooks =
+            tester.state<State<VideoFushiPage>>(find.byType(VideoFushiPage))
+                as VideoFushiTestHooks;
+        for (
+          int i = 0;
+          i < 120 && !(hooks.debugWebHasVideo && hooks.debugIsPlaying);
+          i++
+        ) {
+          await tester.pump(const Duration(milliseconds: 500));
+        }
+        expect(hooks.debugWebHasVideo && hooks.debugIsPlaying, isTrue);
+        // 播放器刚挂上时广告 / 正片切换可能重建 video，不能把这一拍当作已落地。
+        // 让正片自然播过一个步长，再暂停并读 DOM 里已落地的实际位置。
+        final int step =
+            VideoAsbplayerConfig.decode(
+              appModel.prefsRepo.videoAsbplayerConfig,
+            ).seekSeconds *
+            1000;
+        Future<int> sitePosition({required bool paused, int? target}) async {
+          final Stopwatch clock = Stopwatch()..start();
+          String? sample;
+          while (clock.elapsed < const Duration(seconds: 60)) {
+            await tester.pump(const Duration(milliseconds: 250));
+            sample = await hooks.debugWebEvalJs("""(() => {
+              const p = document.getElementById('movie_player');
+              const v = p?.querySelector('video.html5-main-video') || p?.querySelector('video');
+              if (!v || p.classList.contains('ad-showing') || v.seeking || v.readyState < 2) return 'waiting';
+              return [v.paused ? 'paused' : 'playing', Math.round(v.currentTime*1000)].join('/');
+            })()""");
+            if (sample == null ||
+                !sample.startsWith(paused ? 'paused/' : 'playing/')) {
+              continue;
+            }
+            final int? actual = int.tryParse(sample.split('/').last);
+            if (actual == null) continue;
+            if (target == null
+                ? actual >= step
+                : (actual - target).abs() < 250) {
+              debugPrint('[yt-import] reached $sample');
+              return actual;
+            }
+          }
+          fail('YouTube 停在 $sample，预期 paused=$paused target=$target');
+        }
+
+        await sitePosition(paused: false);
+        await hooks.debugPause();
+        final int start = await sitePosition(paused: true);
+        await captureFlutterFrame(tester, 'yt-arrow-ready');
+        expect(hooks.debugVideoSurfaceHoldsFocus, isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await sitePosition(paused: true, target: start + step);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+        await sitePosition(paused: true, target: start);
         expect(errors, isEmpty);
       } finally {
         FlutterError.onError = oldHandler;

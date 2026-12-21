@@ -14,12 +14,14 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_engine/leaderboard/leaderboard_sync.dart';
+import 'package:fushi_engine/leaderboard/local_shelf.dart'
+    show LeaderboardUploadProfile;
 import 'package:path/path.dart' as p;
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
 
 /// 本机排行榜账户（字段语义见 app 侧同名类）。
-class ServerLeaderboardAccount {
+class ServerLeaderboardAccount implements LeaderboardUploadProfile {
   const ServerLeaderboardAccount({
     required this.recoveryCode,
     required this.accountId,
@@ -38,13 +40,17 @@ class ServerLeaderboardAccount {
   final String recoveryCode;
 
   /// **服务端**账户 id（`LeaderboardSelf.account.id`）。
+  @override
   final String accountId;
 
   /// 同意公开上传的时刻（毫秒）；null = 没同意过，此时 [uploadEnabled] 必为 false。
+  @override
   final int? consentAt;
+  @override
   final bool uploadEnabled;
 
   /// 覆盖默认服务地址；null = 默认地址。
+  @override
   final String? serverUrl;
   final LeaderboardSyncState syncState;
 
@@ -55,6 +61,7 @@ class ServerLeaderboardAccount {
   final int? isbnBackfilledAt;
 
   /// 上次同步被拒：本账户的上传设备是另一台。
+  @override
   final bool uploadBlockedByOtherDevice;
 
   ServerLeaderboardAccount copyWith({

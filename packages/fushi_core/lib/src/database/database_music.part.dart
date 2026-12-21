@@ -228,7 +228,7 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
     };
     if (creditedTracks.isNotEmpty) {
       await (delete(musicTrackCredits)..where(
-            ($MusicTrackCreditsTable t) => t.trackUid.isIn(creditedTracks),
+            ($MusicTrackCreditsTable t) => t.trackUid.isInKeys(creditedTracks),
           ))
           .go();
     }
@@ -299,7 +299,7 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
         ];
         total +=
             await (update(musicTracks)
-                  ..where(($MusicTracksTable t) => t.trackUid.isIn(chunk)))
+                  ..where(($MusicTracksTable t) => t.trackUid.isInKeys(chunk)))
                 .write(MusicTracksCompanion(deletedAt: Value<int?>(deletedAt)));
       }
       await _regroupMusicAlbumDirs(<int, Set<String>>{
@@ -448,8 +448,9 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
             (i + 500).clamp(0, m.value.length),
           );
           total +=
-              await (update(musicTracks)
-                    ..where(($MusicTracksTable t) => t.trackUid.isIn(chunk)))
+              await (update(
+                    musicTracks,
+                  )..where(($MusicTracksTable t) => t.trackUid.isInKeys(chunk)))
                   .write(MusicTracksCompanion(albumUid: Value<String?>(m.key)));
         }
       }
@@ -566,7 +567,7 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
         total +=
             await (update(musicTracks)..where(
                   ($MusicTracksTable t) =>
-                      t.trackUid.isIn(chunk) & t.hiddenAt.isNull(),
+                      t.trackUid.isInKeys(chunk) & t.hiddenAt.isNull(),
                 ))
                 .write(
                   MusicTracksCompanion(
@@ -594,7 +595,7 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
         total +=
             await (update(musicTracks)..where(
                   ($MusicTracksTable t) =>
-                      t.trackUid.isIn(chunk) & t.hiddenAt.isNotNull(),
+                      t.trackUid.isInKeys(chunk) & t.hiddenAt.isNotNull(),
                 ))
                 .write(
                   const MusicTracksCompanion(
@@ -677,7 +678,7 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
         ),
       ])..where(
         musicTrackCredits.artistUid.equalsExp(musicArtists.artistUid) &
-            musicTrackCredits.role.isIn(roles),
+            musicTrackCredits.role.isInKeys(roles),
       ),
     );
     return (select(musicArtists)
@@ -704,7 +705,7 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
               ])
               ..where(
                 musicTrackCredits.artistUid.equals(artistUid) &
-                    musicTrackCredits.role.isIn(roles) &
+                    musicTrackCredits.role.isInKeys(roles) &
                     musicTracks.deletedAt.isNull(),
               )
               ..orderBy(<OrderingTerm>[
@@ -800,7 +801,7 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
           ($MusicTracksTable t) =>
               t.albumUid.equals(albumUid) &
               t.deletedAt.isNull() &
-              t.trackUid.isNotIn(keep),
+              t.trackUid.isNotInKeys(keep),
         ))
         .write(MusicTracksCompanion(deletedAt: Value<int?>(deletedAt)));
     if (keep.isNotEmpty) {
@@ -861,12 +862,12 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
     if (albums.isNotEmpty) {
       await (update(musicTracks)..where(
             ($MusicTracksTable t) =>
-                t.albumUid.isIn(albums) & t.deletedAt.isNull(),
+                t.albumUid.isInKeys(albums) & t.deletedAt.isNull(),
           ))
           .write(MusicTracksCompanion(deletedAt: Value<int?>(deletedAt)));
       await (delete(
         musicAlbums,
-      )..where(($MusicAlbumsTable t) => t.albumUid.isIn(albums))).go();
+      )..where(($MusicAlbumsTable t) => t.albumUid.isInKeys(albums))).go();
     }
     await (delete(
       musicDiscSources,
@@ -1181,9 +1182,11 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
         i,
         i + chunk > uids.length ? uids.length : i + chunk,
       );
-      for (final MusicResumePointRow r in await (select(
-        musicResumePoints,
-      )..where(($MusicResumePointsTable t) => t.trackUid.isIn(part))).get()) {
+      for (final MusicResumePointRow r
+          in await (select(musicResumePoints)..where(
+                ($MusicResumePointsTable t) => t.trackUid.isInKeys(part),
+              ))
+              .get()) {
         out[r.trackUid] = r;
       }
     }
@@ -1246,7 +1249,7 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
       for (final MusicTrackRow t
           in await (select(musicTracks)..where(
                 ($MusicTracksTable t) =>
-                    t.trackUid.isIn(uids) & t.deletedAt.isNull(),
+                    t.trackUid.isInKeys(uids) & t.deletedAt.isNull(),
               ))
               .get())
         t.trackUid: t,
@@ -1288,7 +1291,7 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
       for (final MusicTrackRow t
           in await (select(musicTracks)..where(
                 ($MusicTracksTable t) =>
-                    t.trackUid.isIn(<String>[
+                    t.trackUid.isInKeys(<String>[
                       for (final MusicPlayEventRow e in events) e.trackUid,
                     ]) &
                     t.deletedAt.isNull(),
@@ -1305,7 +1308,7 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
         : <String, MusicAlbumRow>{
             for (final MusicAlbumRow a
                 in await (select(musicAlbums)..where(
-                      ($MusicAlbumsTable a) => a.albumUid.isIn(albumUids),
+                      ($MusicAlbumsTable a) => a.albumUid.isInKeys(albumUids),
                     ))
                     .get())
               a.albumUid: a,
@@ -1335,7 +1338,7 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
     if (kinds != null && kindList.isEmpty) return const <MusicRecentSource>[];
     final String kindFilter = kindList.isEmpty
         ? ''
-        : 'AND source_kind IN (${List<String>.filled(kindList.length, '?').join(', ')}) ';
+        : 'AND source_kind IN ($sqlKeyRows) ';
     final List<QueryRow> rows = await customSelect(
       'SELECT source_kind, source_id, source_title, source_cover, '
       'MAX(started_at) AS last_at FROM music_play_events '
@@ -1344,7 +1347,7 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
       'GROUP BY source_kind, source_id '
       'ORDER BY last_at DESC LIMIT ?',
       variables: <Variable<Object>>[
-        for (final String k in kindList) Variable<String>(k),
+        if (kindList.isNotEmpty) sqlKeyParameter(kindList),
         Variable<int>(limit),
       ],
       readsFrom: <ResultSetImplementation<dynamic, dynamic>>{musicPlayEvents},
@@ -1556,7 +1559,7 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
       ];
       await (delete(musicPlaylistEntries)..where(
             ($MusicPlaylistEntriesTable t) =>
-                t.playlistUid.equals(playlistUid) & t.id.isIn(removedIds),
+                t.playlistUid.equals(playlistUid) & t.id.isInKeys(removedIds),
           ))
           .go();
       await _renumberMusicPlaylistEntries(<MusicPlaylistEntryRow>[
@@ -1695,7 +1698,7 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
       );
       await (update(
         musicRemoteTracks,
-      )..where(($MusicRemoteTracksTable t) => t.trackUid.isIn(part))).write(
+      )..where(($MusicRemoteTracksTable t) => t.trackUid.isInKeys(part))).write(
         MusicRemoteTracksCompanion(
           libraryAddedAt: const Value<int?>(null),
           updatedAt: Value<int>(at),
@@ -1743,7 +1746,7 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
     return (selectOnly(musicRemoteTracks)
           ..addColumns(<Expression<Object>>[musicRemoteTracks.trackUid])
           ..where(
-            musicRemoteTracks.trackUid.isIn(trackUids) &
+            musicRemoteTracks.trackUid.isInKeys(trackUids) &
                 musicRemoteTracks.libraryAddedAt.isNotNull(),
           ))
         .watch()
@@ -1868,8 +1871,9 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
         i + chunk > uids.length ? uids.length : i + chunk,
       );
       await (delete(
-        musicServerDownloads,
-      )..where(($MusicServerDownloadsTable t) => t.trackUid.isIn(part))).go();
+            musicServerDownloads,
+          )..where(($MusicServerDownloadsTable t) => t.trackUid.isInKeys(part)))
+          .go();
     }
     return rows;
   });
@@ -1888,9 +1892,9 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
         i + chunk > uids.length ? uids.length : i + chunk,
       );
       for (final MusicServerDownloadRow r
-          in await (select(
-                musicServerDownloads,
-              )..where(($MusicServerDownloadsTable t) => t.trackUid.isIn(part)))
+          in await (select(musicServerDownloads)..where(
+                ($MusicServerDownloadsTable t) => t.trackUid.isInKeys(part),
+              ))
               .get()) {
         out[r.trackUid] = r;
       }
@@ -2001,7 +2005,8 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
             i + chunk > keys.length ? keys.length : i + chunk,
           );
           await (delete(musicServerPendingActions)..where(
-                ($MusicServerPendingActionsTable t) => t.dedupeKey.isIn(part),
+                ($MusicServerPendingActionsTable t) =>
+                    t.dedupeKey.isInKeys(part),
               ))
               .go();
         }
@@ -2179,9 +2184,11 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
         i,
         i + chunk > uids.length ? uids.length : i + chunk,
       );
-      for (final MusicRemoteTrackRow r in await (select(
-        musicRemoteTracks,
-      )..where(($MusicRemoteTracksTable t) => t.trackUid.isIn(part))).get()) {
+      for (final MusicRemoteTrackRow r
+          in await (select(musicRemoteTracks)..where(
+                ($MusicRemoteTracksTable t) => t.trackUid.isInKeys(part),
+              ))
+              .get()) {
         out[r.trackUid] = r;
       }
     }
@@ -2202,7 +2209,7 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
       );
       for (final MusicTrackRow r in await (select(
         musicTracks,
-      )..where(($MusicTracksTable t) => t.trackUid.isIn(part))).get()) {
+      )..where(($MusicTracksTable t) => t.trackUid.isInKeys(part))).get()) {
         out[r.trackUid] = r;
       }
     }

@@ -486,6 +486,9 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// 散卡远端键，只勾合集时按钮恒灰。
   Map<int, List<_ShelfBookSlot>> _remoteMembersByCollection =
       const <int, List<_ShelfBookSlot>>{};
+  // The manager owns active transfers. Reserve the rest of each serial batch
+  // until dispatch finishes, including while the first transfer is in flight.
+  final Set<String> _reservedRemoteBookTasks = <String>{};
   List<MediaItem> _visibleEpubBooks = const [];
 
   /// 待确认身份提醒条的刷新信号（库管家每趟结束、手动搜索写回后；BUG-5283）。
@@ -4008,6 +4011,15 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
           database: appModel.database,
           collection: collection,
           memberCardBuilder: _buildCollectionMemberCard,
+          onDownloadBooks:
+              _remoteMembersByCollection[collection.id]?.any(
+                    (_ShelfBookSlot slot) =>
+                        slot.remote?.hasMangaChapters != true,
+                  ) ==
+                  true
+              ? (BuildContext detail) =>
+                    _downloadCollectionBooks(detail, collection.id)
+              : null,
           isMemberVisible: _isCollectionMemberVisible,
           onOpenMember: _openCollectionMember,
           // BUG-2969：成员右键 / 长按与书架卡同一个菜单（含标签）。

@@ -153,6 +153,7 @@ enum PopupBridge {
     PopupExtensionRoute.all,
   ),
   srsTermStatus('srsTermStatus', PopupBridgeGroup.srs, PopupExtensionRoute.all),
+  kanjiStrokes('kanjiStrokes', PopupBridgeGroup.srs, PopupExtensionRoute.none),
   srsTermStatusBatch(
     'srsTermStatusBatch',
     PopupBridgeGroup.srs,

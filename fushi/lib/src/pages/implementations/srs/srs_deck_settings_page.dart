@@ -1526,6 +1526,7 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
                 t.srs_settings_new_order_frequency_hint,
               SrsNewCardOrder.position =>
                 t.srs_settings_new_order_position_hint,
+              SrsNewCardOrder.deck => t.srs_settings_new_order_deck_hint,
             },
             segments: <ButtonSegment<SrsNewCardOrder>>[
               ButtonSegment<SrsNewCardOrder>(
@@ -1535,6 +1536,10 @@ class _SrsDeckSettingsPageState extends ConsumerState<SrsDeckSettingsPage>
               ButtonSegment<SrsNewCardOrder>(
                 value: SrsNewCardOrder.position,
                 label: Text(t.srs_settings_new_order_position),
+              ),
+              ButtonSegment<SrsNewCardOrder>(
+                value: SrsNewCardOrder.deck,
+                label: Text(t.srs_settings_new_order_deck),
               ),
             ],
             selected: _newCardOrder,

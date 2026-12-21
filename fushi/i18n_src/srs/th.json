@@ -1376,6 +1376,8 @@
   "srs_settings_new_mix_mixed": "ผสม",
   "srs_settings_new_mix_mixed_hint": "การ์ดใหม่กระจายอย่างสม่ำเสมอในการทบทวนของวันนี้",
   "srs_settings_new_order": "ลำดับการ์ดใหม่",
+  "srs_settings_new_order_deck": "By deck",
+  "srs_settings_new_order_deck_hint": "Follow the deck list from top to bottom, then card position within each deck.",
   "srs_settings_new_order_frequency": "ตามความถี่",
   "srs_settings_new_order_frequency_hint": "คำที่พบบ่อยก่อน ตามอันดับความถี่ที่บันทึกบนแต่ละการ์ดเมื่อสร้าง (FreqSort) อันดับจะซิงค์ไปกับโน้ต ทุกอุปกรณ์จึงแสดงลำดับเดียวกัน การ์ดที่ไม่มีอันดับจะมาหลังสุด ตามตำแหน่ง",
   "srs_settings_new_order_position": "ตามตำแหน่ง",

@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:fushi_engine/leaderboard/leaderboard_models.dart';
 import 'package:fushi_engine/leaderboard/leaderboard_sync.dart';
+import 'package:fushi_engine/leaderboard/local_shelf.dart'
+    show LeaderboardUploadProfile;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -12,7 +14,7 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 ///
 /// [recoveryCode] 含设备私钥，等同密码：只落 `<数据目录>/leaderboard/profile_<id>.json`
 /// ——**不进偏好表、不进备份、不进日志**（备份只按白名单打包，不含本目录）。
-class LeaderboardLocalAccount {
+class LeaderboardLocalAccount implements LeaderboardUploadProfile {
   const LeaderboardLocalAccount({
     required this.recoveryCode,
     required this.accountId,
@@ -32,16 +34,20 @@ class LeaderboardLocalAccount {
 
   /// **服务端**账户 id（`LeaderboardSelf.account.id`）。换设备邮箱登录后它不等于
   /// 本机钥匙推出来的设备 id。
+  @override
   final String accountId;
 
   /// 用户同意公开（注册 / 登录 / 导入恢复码时勾选，或之后打开上传开关时确认）的时刻
   /// （毫秒）；null = 没同意过，此时 [uploadEnabled] 必为 false。
+  @override
   final int? consentAt;
 
   /// 上传开关：关掉后不再上报书架（账户仍在）。
+  @override
   final bool uploadEnabled;
 
   /// 覆盖默认服务地址（自建 / 测试）；null = 默认地址。
+  @override
   final String? serverUrl;
 
   final LeaderboardSyncState syncState;
@@ -54,6 +60,7 @@ class LeaderboardLocalAccount {
 
   /// 上次同步被服务端拒绝：本账户的上传设备是另一台（409
   /// `upload_owned_by_other_device`）。为 true 时后台同步停止，UI 提示「由本设备接管」。
+  @override
   final bool uploadBlockedByOtherDevice;
 
   LeaderboardLocalAccount copyWith({

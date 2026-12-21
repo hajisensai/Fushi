@@ -2,9 +2,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/reader/custom_font_file_serving.dart'
+    show customFontMimeType, isFontEntryEnabled;
+import 'package:fushi/src/reader/font_file_health.dart';
+import 'package:fushi/src/reader/font_language_scope.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
-import 'package:path/path.dart' as p;
 
 /// 一条导入字体 `@font-face` 的结构化形态（浏览器扩展逐条 `new FontFace()` 注册用）：
 /// 裸家族名、src、`format()` 提示，以及文件真实字重（`400` / `100 900`，读不出为 null）。
@@ -13,6 +16,23 @@ typedef DictionaryFontFaceSource = ({
   String src,
   String format,
   String? weight,
+});
+
+/// [DictionaryFontCss.build] 的产物。
+///
+/// - [fontFamily]：CSS 化（带引号）的家族链；
+/// - [fontFaces]：`@font-face` 声明（整链所有家族，不分语言）；
+/// - [families]：裸家族名（与 [fontFamily] 同序）；
+/// - [familyLanguages]：[families] 里每个家族的内容语言范围（[FontLanguageScope]，
+///   同一家族多档字重文件取并集）。查词弹窗的分语言规则据此给每种语言挑家族
+///   （`dictionaryLanguageFontCss`）；界面字体链不看它（界面跟显示语言）；
+/// - [faceSources]：[fontFaces] 的结构化同源版本（浏览器扩展用）。
+typedef DictionaryFontBuild = ({
+  String fontFamily,
+  String fontFaces,
+  List<String> families,
+  Map<String, FontLanguageScope> familyLanguages,
+  List<DictionaryFontFaceSource> faceSources,
 });
 
 /// TODO-049: 词典弹窗字体的 CSS 构造。
@@ -35,13 +55,14 @@ class DictionaryFontCss {
 
   /// MIME `format()` hint per font extension, so the WebView picks the right
   /// decoder for the inlined `data:` URL.
-  static const Map<String, ({String mime, String format})> _fontTypes =
-      <String, ({String mime, String format})>{
-        '.ttf': (mime: 'font/ttf', format: 'truetype'),
-        '.otf': (mime: 'font/otf', format: 'opentype'),
-        '.ttc': (mime: 'font/collection', format: 'collection'),
-        '.woff': (mime: 'font/woff', format: 'woff'),
-        '.woff2': (mime: 'font/woff2', format: 'woff2'),
+  /// 按容器格式（文件头）而不是扩展名给：`.ttf` 里装的其实是 WOFF2 时提示 `woff2`。
+  static ({String mime, String format}) _typeOf(FontFileHealth file) =>
+      switch (customFontMimeType(file)) {
+        'font/collection' => (mime: 'font/collection', format: 'collection'),
+        'font/woff' => (mime: 'font/woff', format: 'woff'),
+        'font/woff2' => (mime: 'font/woff2', format: 'woff2'),
+        'font/otf' => (mime: 'font/otf', format: 'opentype'),
+        _ => (mime: 'font/ttf', format: 'truetype'),
       };
 
   /// 一条 `[{name,path,enabled}]` 条目是否启用（缺 `enabled` 视为启用，兼容旧数据）。
@@ -50,10 +71,7 @@ class DictionaryFontCss {
   /// 拦截器的白名单（`configuredDictionaryFontPaths`）必须用同一个谓词。三处各写
   /// 一遍的话，被用户停用的字体会出现在其中一处而不在另一处——BUG-1868 里拦截器就
   /// 漏了这个过滤，于是停用的字体文件仍可经 `/dictfonts/` 读出。
-  static bool isEntryEnabled(Map<String, dynamic> e) => switch (e['enabled']) {
-    final bool v => v,
-    _ => true,
-  };
+  static bool isEntryEnabled(Map<String, dynamic> e) => isFontEntryEnabled(e);
 
   /// Builds the dictionary font CSS for [fonts] (a `[{name,path,enabled}]`
   /// list). [allowedDirectories] gates which file paths may be inlined (same
@@ -77,78 +95,65 @@ class DictionaryFontCss {
   /// [faceSources] 是 [fontFaces] 的结构化同源版本（裸家族名 + src + format）：
   /// 浏览器扩展不把 `@font-face` 文本写进网页 DOM，而是逐条 `new FontFace()` 注册，
   /// 这样带鉴权 token 的字体 URL 不会出现在页面可读的样式表里。
-  static ({
-    String fontFamily,
-    String fontFaces,
-    List<String> families,
-    List<DictionaryFontFaceSource> faceSources,
-  })
-  build(
+  static DictionaryFontBuild build(
     Iterable<Map<String, dynamic>> fonts, {
     Iterable<String> allowedDirectories = const <String>[],
     int maxFileBytes = defaultMaxFileBytes,
     String Function(String safePath)? fontUrlBuilder,
   }) {
-    final Iterable<Map<String, dynamic>> enabled = fonts.where(isEntryEnabled);
     final List<String> families = <String>[];
     // 内容语言字体链要把用户字体接在每条 :lang() 规则的链首，而那条链自己负责加
     // 引号，所以这里同时留一份**裸**家族名（families 里是 CSS 化后带引号的形态）。
     // 两份都由同一轮过滤产出，避免「哪些字体文件可内联」出现第二份判据。
     final List<String> rawFamilies = <String>[];
+    final Map<String, FontLanguageScope> familyLanguages =
+        <String, FontLanguageScope>{};
     final List<String> faces = <String>[];
     final List<DictionaryFontFaceSource> faceSources =
         <DictionaryFontFaceSource>[];
 
-    for (final Map<String, dynamic> e in enabled) {
-      final String? rawName = switch (e['name']) {
-        final String v => v,
-        _ => null,
-      };
-      if (rawName == null || rawName.trim().isEmpty) continue;
-      final String cssName = ReaderCustomFontCss.cssFontFamilyName(rawName);
-      final String bareName = ReaderCustomFontCss.normalizedFontFamilyName(
-        rawName,
-      );
-
-      final String? fontPath = switch (e['path']) {
-        final String v => v,
-        _ => null,
-      };
-      if (fontPath == null) {
-        // System font: the platform resolves it by family name directly.
-        families.add(cssName);
-        rawFamilies.add(bareName);
-        continue;
-      }
-
-      final ({String mime, String format})? type =
-          _fontTypes[p.extension(fontPath).toLowerCase()];
-      if (type == null) continue;
-
-      final String? safePath = ReaderCustomFontCss.safeFontPath(
-        fontPath,
-        allowedRoots: allowedDirectories,
-      );
-      if (safePath == null) continue;
-
+    // 过滤、健康判定与家族命名只走 [ReaderCustomFontCss.resolveChain]（与阅读器正文 /
+    // 复习卡面同一份）；这里只加本端的门槛：大小上限与「这一刻读得到」，并顺手产出 src。
+    final Map<String, String> sources = <String, String>{};
+    bool acceptFile(FontFileHealth file) {
       final String? src;
       if (fontUrlBuilder != null) {
-        // URL 模式：只确认文件还在（一次 stat，不碰内容），字节由宿主拦截器按需供。
+        // URL 模式：只确认文件这一刻可开（不碰内容），字节由宿主拦截器按需供。
         // 文件消失时跳过这条，与内联模式「不可读就降级掉这一条」的语义一致。
-        if (!_fontFileUsable(safePath, maxFileBytes)) continue;
-        src = fontUrlBuilder(safePath);
+        src = _fontFileUsable(file.path, maxFileBytes)
+            ? ReaderCustomFontCss.versionedFontUrl(
+                fontUrlBuilder(file.path),
+                file,
+              )
+            : null;
       } else {
-        src = _inlineFontDataUrl(safePath, type.mime, maxFileBytes);
+        src = _inlineFontDataUrl(file.path, _typeOf(file).mime, maxFileBytes);
       }
-      if (src == null) continue;
+      if (src == null) return false;
+      sources[file.path] = src;
+      return true;
+    }
 
-      // 同名条目 = 同一家族的不同字重文件（Klee One Regular + SemiBold）：家族名只进
-      // 链一次，每个文件各出一条声明了真实字重的 @font-face，浏览器按请求字重挑。
-      if (!rawFamilies.contains(bareName)) {
+    for (final FontChainFace face in ReaderCustomFontCss.resolveChain(
+      fonts,
+      allowedDirectories: allowedDirectories,
+      acceptFile: acceptFile,
+    )) {
+      final String cssName = ReaderCustomFontCss.cssFontFamilyName(face.family);
+      // 同一家族（系统字体重复 / 同一家族的另一档字重文件）只进链一次。
+      if (face.firstOfFamily) {
         families.add(cssName);
-        rawFamilies.add(bareName);
+        rawFamilies.add(face.family);
       }
-      final String? weight = ReaderCustomFontCss.fontWeightValue(safePath);
+      final FontLanguageScope? seen = familyLanguages[face.family];
+      familyLanguages[face.family] = seen == null
+          ? face.languages
+          : seen.union(face.languages);
+      final FontFileHealth? file = face.file;
+      if (file == null) continue;
+      final String src = sources[file.path]!;
+      final ({String mime, String format}) type = _typeOf(file);
+      final String? weight = ReaderCustomFontCss.weightValueOf(face);
       faces.add(
         '@font-face { font-family: $cssName; '
         'src: url("$src") format("${type.format}"); '
@@ -156,7 +161,7 @@ class DictionaryFontCss {
         'font-display: swap; }',
       );
       faceSources.add((
-        family: bareName,
+        family: face.family,
         src: src,
         format: type.format,
         weight: weight,
@@ -167,6 +172,9 @@ class DictionaryFontCss {
       fontFamily: families.join(', '),
       fontFaces: faces.join('\n'),
       families: List<String>.unmodifiable(rawFamilies),
+      familyLanguages: Map<String, FontLanguageScope>.unmodifiable(
+        familyLanguages,
+      ),
       faceSources: List<DictionaryFontFaceSource>.unmodifiable(faceSources),
     );
   }
@@ -201,6 +209,9 @@ class DictionaryFontCss {
       if (name == null || name.trim().isEmpty) continue;
       buffer
         ..write(name)
+        ..write('\u0001')
+        // 语言范围改了，分语言规则就变：进键。
+        ..writeAll(FontLanguageScope.ofEntry(e).tags, ',')
         ..write('\u0001');
       final String? fontPath = switch (e['path']) {
         final String v => v,
@@ -227,7 +238,9 @@ class DictionaryFontCss {
     }
     buffer
       ..write('|roots:')
-      ..writeAll(allowedDirectories, '\u0001');
+      ..writeAll(allowedDirectories, '\u0001')
+      // 后台完整解码 / 引擎注册把某个文件判坏（或判好）时换键，产物随之重建。
+      ..write('|health:${FontFileHealth.revision.value}');
     return buffer.toString();
   }
 

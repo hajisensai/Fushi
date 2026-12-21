@@ -9,7 +9,6 @@ import 'package:drift/drift.dart'
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/music/disc/music_disc.dart';
 
 import 'package:fushi/src/media/links/media_link_entries.dart'
     show MediaLinkEntry;
@@ -19,8 +18,7 @@ import 'package:fushi/src/media/links/media_link_opener.dart'
     show mediaLinkRemoteVideoSources, mediaLinkSearchAction, openMediaLinkEntry;
 import 'package:fushi/src/media/links/media_links_section.dart'
     show MediaLinksSection;
-import 'package:fushi/src/media/music/asr/music_subtitle_target.dart'
-    show MusicSubtitleTargets;
+
 import 'package:fushi/src/media/music/music_format_badge.dart';
 import 'package:fushi/src/media/music/music_library_data.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
@@ -33,10 +31,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/music_album_dlsite_section.dart';
 import 'package:fushi/src/pages/implementations/music/music_cover.dart';
 import 'package:fushi/src/pages/implementations/music/music_disc_actions.dart';
-import 'package:fushi/src/pages/implementations/music/music_now_playing_bar.dart'
-    show openMusicPlayerPage;
-import 'package:fushi/src/pages/implementations/music/music_playlist_actions.dart'
-    show musicAddLocalTracksToPlaylist;
+
 import 'package:fushi/src/pages/implementations/music/music_server_pages.dart'
     show
         MusicDetailHero,
@@ -44,7 +39,7 @@ import 'package:fushi/src/pages/implementations/music/music_server_pages.dart'
         musicAlbumDetailCover,
         musicBrowseScaffold,
         musicDetailHeroGap;
-import 'package:fushi/src/pages/implementations/music/music_subtitle_actions.dart';
+
 import 'package:fushi/src/pages/implementations/music/music_track_actions.dart'
     show MusicItemMenu, MusicMenuAction;
 import 'package:fushi/src/pages/implementations/music/music_track_list.dart';
@@ -124,12 +119,6 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage>
     with StateResourceScope<MusicAlbumPage> {
   late MusicAlbumRow album = widget.album;
 
-  /// 播放来源（最近播放按它归组，推荐页「最近播放」点回这张专辑）。
-  MusicPlaySource get _source => MusicPlaySource.album(
-    album.albumUid,
-    title: album.title,
-    cover: rootRegistry.tryResolveNullable(album.coverPath),
-  );
   late List<MusicTrackRow> tracks = widget.tracks;
   late MusicDiscSourceRow? disc = widget.disc;
   bool _busy = false;
@@ -390,24 +379,6 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage>
     }
   }
 
-  List<MusicPlayItem> _items() => <MusicPlayItem>[
-    for (final MusicTrackRow t in tracks)
-      musicPlayItemOf(t, album: album, trackPathOf: musicTrackPathsOf(tracks)),
-  ];
-
-  /// 「播放全部 / 随机播放」：从头放整张并直接进播放页（返回回到专辑页）。
-  void _playAll(MusicPlayerEngine engine, {bool shuffle = false}) {
-    unawaited(
-      engine.playQueue(
-        _items(),
-        context: MusicQueueContext.album,
-        shuffle: shuffle,
-        source: _source,
-      ),
-    );
-    openMusicPlayerPage(context);
-  }
-
   @override
   Widget build(BuildContext context) => MusicViewStyleBuilder(
     kind: MusicViewKind.tracks,
@@ -419,10 +390,6 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage>
   Widget _buildPage(BuildContext context, MusicViewStyle style) {
     final String? embeddedCoverPath = widget.embeddedCoverPath;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final MusicPlayerEngine engine = ref
-        .read(musicHostProvider)
-        .musicSession
-        .engine;
     final ({List<String> badges, bool hiRes}) fmt = musicAlbumBadges(tracks);
     final Map<int?, List<MusicTrackRow>> discs = groupTracksByDisc(tracks);
     final Map<String, MusicAlbumRow> albumMap = <String, MusicAlbumRow>{
@@ -445,128 +412,31 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage>
         ),
     ];
     final List<Widget> actions = <Widget>[
-      FushiPressScale(
-        child: FushiFilledButton.icon(
-          size: FushiButtonSize.m,
-          key: const ValueKey<String>('music_album_play'),
-          onPressed: tracks.isEmpty ? null : () => _playAll(engine),
-          icon: const FushiIcon(FushiIcons.play),
-          label: Text(t.music_play_all),
-        ),
-      ),
-      FushiPressScale(
-        child: FushiFilledButton.tonalIcon(
-          size: FushiButtonSize.m,
-          key: const ValueKey<String>('music_album_shuffle'),
-          onPressed: tracks.isEmpty
-              ? null
-              : () => _playAll(engine, shuffle: true),
-          icon: const FushiIcon(FushiIcons.shuffle),
-          label: Text(t.music_shuffle_play),
-        ),
-      ),
-      FushiPressScale(
-        child: FushiFilledButton.tonalIcon(
-          size: FushiButtonSize.m,
-          key: const ValueKey<String>('music_album_add_to_playlist'),
-          onPressed: tracks.isEmpty
-              ? null
-              : () => unawaited(
-                  musicAddLocalTracksToPlaylist(context, <String>[
-                    for (final MusicTrackRow tr in tracks) tr.trackUid,
-                  ]),
+      for (final MusicAlbumCommand cmd in musicAlbumCommands(
+        disc: disc,
+        tracks: tracks,
+        databaseReady: _app.isDatabaseReady,
+      ))
+        FushiPressScale(
+          child: cmd.action == MusicAlbumMenuAction.play
+              ? FushiFilledButton.icon(
+                  size: FushiButtonSize.m,
+                  key: ValueKey<String>(cmd.key),
+                  onPressed: _busy
+                      ? null
+                      : () => unawaited(_runAlbumAction(cmd.action)),
+                  icon: FushiIcon(cmd.icon),
+                  label: Text(cmd.label),
+                )
+              : FushiFilledButton.tonalIcon(
+                  size: FushiButtonSize.m,
+                  key: ValueKey<String>(cmd.key),
+                  onPressed: _busy
+                      ? null
+                      : () => unawaited(_runAlbumAction(cmd.action)),
+                  icon: FushiIcon(cmd.icon),
+                  label: Text(cmd.label),
                 ),
-          icon: const FushiIcon(FushiIcons.playlist),
-          label: Text(t.music_action_add_to_playlist),
-        ),
-      ),
-      // 广播剧 CD 一类整张专辑：一键排队生成日语字幕（已有生成字幕的曲目跳过）。
-      if (musicSubtitleGenerationAvailableForAny(<String>[
-        for (final MusicTrackRow t in tracks)
-          rootRegistry.localPathOrEmpty(t.path),
-      ]))
-        FushiPressScale(
-          child: FushiFilledButton.tonalIcon(
-            size: FushiButtonSize.m,
-            key: const ValueKey<String>('music_album_generate_subtitles'),
-            onPressed: () => unawaited(
-              openMusicSubtitleGenerateSheet(
-                context: context,
-                appModel: _app,
-                resolve: (MusicSubtitleTargets targets) =>
-                    targets.forAlbum(album.albumUid),
-              ),
-            ),
-            icon: const FushiIcon(FushiIcons.subtitles),
-            label: Text(t.music_subtitle_generate_album),
-          ),
-        ),
-      // 隐私：上锁与 NSFW（封面按「模糊 NSFW 封面」打模糊；DLsite 认出 R-18 时默认
-      // 已标上 NSFW）。
-      if (_app.isDatabaseReady)
-        FushiPressScale(
-          child: FushiFilledButton.tonalIcon(
-            size: FushiButtonSize.m,
-            key: const ValueKey<String>('music_album_privacy'),
-            onPressed: () => unawaited(
-              showMusicAlbumPrivacyDialog(context, _app.database, album),
-            ),
-            icon: const FushiIcon(FushiIcons.shield),
-            label: Text(t.media_privacy_action),
-          ),
-        ),
-      if (disc != null) ...<Widget>[
-        FushiPressScale(
-          child: FushiFilledButton.tonalIcon(
-            size: FushiButtonSize.m,
-            key: const ValueKey<String>('music_disc_import'),
-            onPressed: _busy
-                ? null
-                : () => unawaited(
-                    _runAlbumAction(MusicAlbumMenuAction.importChapters),
-                  ),
-            icon: const FushiIcon(FushiIcons.toc),
-            label: Text(
-              musicDiscImportLabel(disc, hasTracks: tracks.isNotEmpty),
-            ),
-          ),
-        ),
-        if (tracks.isNotEmpty && disc.kind != MusicDiscKind.cdda.wire)
-          FushiPressScale(
-            child: FushiFilledButton.tonalIcon(
-              size: FushiButtonSize.m,
-              key: const ValueKey<String>('music_disc_lookup'),
-              onPressed: _busy
-                  ? null
-                  : () =>
-                        unawaited(_runAlbumAction(MusicAlbumMenuAction.lookup)),
-              icon: const FushiIcon(FushiIcons.search),
-              label: Text(t.music_disc_lookup),
-            ),
-          ),
-        FushiPressScale(
-          child: FushiFilledButton.tonalIcon(
-            size: FushiButtonSize.m,
-            key: const ValueKey<String>('music_disc_remove'),
-            onPressed: _busy
-                ? null
-                : () => unawaited(_runAlbumAction(MusicAlbumMenuAction.remove)),
-            icon: const FushiIcon(FushiIcons.delete),
-            label: Text(t.music_disc_remove),
-          ),
-        ),
-      ] else if (tracks.isNotEmpty && _app.isDatabaseReady)
-        // 整张专辑移出音乐库（拍板台 mmXVwo0Ibv）：磁盘文件不动，带撤销。
-        FushiPressScale(
-          child: FushiFilledButton.tonalIcon(
-            size: FushiButtonSize.m,
-            key: const ValueKey<String>('music_album_remove'),
-            onPressed: _busy
-                ? null
-                : () => unawaited(_runAlbumAction(MusicAlbumMenuAction.remove)),
-            icon: const FushiIcon(FushiIcons.removeCircle),
-            label: Text(t.music_action_remove_from_library),
-          ),
         ),
     ];
     final bool notImported = disc != null && tracks.isEmpty;

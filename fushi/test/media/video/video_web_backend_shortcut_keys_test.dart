@@ -5,7 +5,14 @@
 // 这里用焦点驱动走真实按键：默认注册表 → 页级 press-time 解析
 // （resolveVideoKeyboardShortcut）→ 网页档动作门控（videoWebBackendSupportsShortcutAction，
 // 页面 `_buildVideoShortcutActions` 同源调用），断言 S / ← / → 都落到一个会执行的动作上。
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/focus/page_focus_ownership.dart';
+import 'package:fushi/src/media/video/video_player_controller.dart';
+import 'package:fushi/src/media/video/web_video_bridge.dart';
+import 'package:fushi/src/media/video/web_video_platform_player.dart';
+import 'package:fushi/src/media/video/web_video_surface_layers.dart';
 import 'package:flutter/services.dart' hide ModifierKey;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/video_player_shortcuts.dart';
@@ -22,6 +29,109 @@ import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 
 void main() {
+  testWidgets('BUG-5420：站点层和播放器层切换时方向键仍抵达网页 seek', (WidgetTester tester) async {
+    const String url = 'https://www.youtube.com/watch?v=example';
+    final List<String> seeks = <String>[];
+    final WebVideoPlatformPlayer backend = WebVideoPlatformPlayer(
+      evaluate: (String js) async {
+        if (js.startsWith('window.__fushiWebVideo.seek(')) seeks.add(js);
+        return 'direct';
+      },
+    );
+    final VideoPlayerController controller = VideoPlayerController();
+    final FocusNode video = FocusNode(debugLabel: 'videoKeyboard');
+    final PageFocusOwnership owner = PageFocusOwnership(
+      node: video,
+      canOwn: (_) => true,
+    );
+    final FushiShortcutRegistry registry = FushiShortcutRegistry()
+      ..loadDefaults(TargetPlatform.windows);
+    await controller.loadWeb(
+      platform: backend,
+      bookUid: 'video/stream/example',
+      pageUrl: url,
+    );
+    backend.applySnapshot(
+      const WebVideoPlaybackState(
+        href: url,
+        videoKey: 'example',
+        hasVideo: true,
+        positionMs: 20000,
+        paused: true,
+        durationMs: 60000,
+        videoWidth: 1280,
+        videoHeight: 720,
+        rate: 1,
+        fullscreen: true,
+        title: 'example',
+      ),
+    );
+
+    Future<void> showSurface(bool playerMode) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Focus(
+            canRequestFocus: false,
+            skipTraversal: true,
+            onKeyEvent: (FocusNode node, KeyEvent event) {
+              final VideoKeyboardResolution hit = resolveVideoKeyboardShortcut(
+                registry,
+                event,
+                modifiers: currentKeyboardModifiers(HardwareKeyboard.instance),
+                hasEditableFocus: false,
+                hasVisiblePopup: false,
+                videoSurfaceHoldsFocus: video.hasPrimaryFocus,
+                videoNavigablePanelOpen: false,
+              );
+              if (hit.dispatch != VideoKeyboardDispatch.run) {
+                return KeyEventResult.ignored;
+              }
+              final int? delta = switch (hit.action) {
+                ShortcutAction.videoSeekBackward => -5000,
+                ShortcutAction.videoSeekForward => 5000,
+                _ => null,
+              };
+              if (delta == null) return KeyEventResult.ignored;
+              unawaited(controller.seekRelative(delta));
+              return KeyEventResult.handled;
+            },
+            child: WebVideoSurfaceLayers(
+              siteFocusNode: video,
+              hasVideo: playerMode,
+              surface: const SizedBox.expand(),
+              video: Focus(focusNode: video, child: const SizedBox.expand()),
+              returnBar: const SizedBox.shrink(),
+              osd: const SizedBox.shrink(),
+            ),
+          ),
+        ),
+      );
+      owner.reclaimAfterFrame(FocusReclaimCause.surfaceRemounted);
+      await tester.pump();
+      await tester.pump();
+    }
+
+    try {
+      int id = 0;
+      for (final bool player in <bool>[false, true, false, true]) {
+        await showSurface(player);
+        expect(video.hasPrimaryFocus, isTrue, reason: 'playerMode=$player');
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.pump();
+        expect(seeks.last, 'window.__fushiWebVideo.seek(25000, ${++id})');
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+        await tester.pump();
+        expect(seeks.last, 'window.__fushiWebVideo.seek(20000, ${++id})');
+        expect(seeks, hasLength(id));
+      }
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      video.dispose();
+      controller.dispose();
+      await tester.pump(const Duration(seconds: 3));
+    }
+  });
+
   test('网页档能服务的动作：截图 / 带字幕截图 / 快退快进 / 上下一章', () {
     for (final ShortcutAction action in <ShortcutAction>[
       ShortcutAction.videoScreenshot,

@@ -250,6 +250,18 @@ void main() {
       expect(repo.miningAudioFollowPlaybackVolume, isTrue);
     });
 
+    test('用户目标响度生效期间不再叠加播放增益，关闭后恢复原偏好', () async {
+      expect(repo.miningTargetLufs, 0);
+      await repo.setMiningTargetLufs(-19);
+      expect(repo.miningAudioFollowPlaybackVolume, isFalse);
+      final PreferencesRepository restored = PreferencesRepository(db);
+      await restored.loadFromDb();
+      expect(restored.miningTargetLufs, -19);
+      await restored.setMiningTargetLufs(0);
+      expect(restored.miningAudioFollowPlaybackVolume, isTrue);
+      restored.dispose();
+    });
+
     test('toggle 写穿 Drift', () async {
       repo.toggleMiningAudioFollowPlaybackVolume();
       expect(repo.miningAudioFollowPlaybackVolume, isFalse);

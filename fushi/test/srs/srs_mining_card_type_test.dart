@@ -459,4 +459,58 @@ void main() {
       CardType.audio,
     );
   });
+
+  // BUG-6273：制卡方案编辑器（制卡按钮）与设置「卡型」行按 srsMiningSchemeFieldsFor 的字段名认卡型
+  // 开关。内置类型以前只列出厂映射的键，映射故意不含 IsAudioCard / IsSentenceCard / IsClickCard，
+  // 于是按钮只能选「单词卡 / 单词 + 例句」。字段清单必须是模板的全部字段。
+  group('scheme fields of built-in note types (BUG-6273)', () {
+    Future<void> expectAllFields(
+      SrsDbStore store,
+      SrsNoteTypeView? type,
+      AnkiNoteTypeTemplate template,
+      List<CardType> expected,
+    ) async {
+      final List<String> names = <String>[
+        for (final ({String name, String template}) f
+            in srsMiningSchemeFieldsFor(
+              store,
+              type,
+              const SrsMiningDestination(),
+            ))
+          f.name,
+      ];
+      expect(names, template.fields);
+      expect(CardTypeSwitches.of(names).supported, expected);
+    }
+
+    test(
+      'built-in Lapis lists every field, so every card type is offered',
+      () async {
+        final (SrsDbStore store, _) = await library('lib-a');
+        await expectAllFields(store, null, LapisNoteType.template, <CardType>[
+          CardType.word,
+          CardType.sentence,
+          CardType.wordAndSentence,
+          CardType.click,
+          CardType.audio,
+        ]);
+      },
+    );
+
+    test(
+      'built-in Fushi card lists every field, so audio and cloze are offered',
+      () async {
+        final (SrsDbStore store, _) = await library('lib-a');
+        final SrsNoteTypeView fushiCard = (await store.noteType(
+          store.fushiCardNoteTypeId,
+        ))!;
+        await expectAllFields(
+          store,
+          fushiCard,
+          FushiCardNoteType.template,
+          CardType.values,
+        );
+      },
+    );
+  });
 }

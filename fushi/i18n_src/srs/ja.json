@@ -1376,6 +1376,8 @@
   "srs_settings_new_mix_mixed": "混ぜる",
   "srs_settings_new_mix_mixed_hint": "新規カードを今日の復習の間に均等に混ぜて表示します。",
   "srs_settings_new_order": "新規カードの順序",
+  "srs_settings_new_order_deck": "By deck",
+  "srs_settings_new_order_deck_hint": "Follow the deck list from top to bottom, then card position within each deck.",
   "srs_settings_new_order_frequency": "頻度順",
   "srs_settings_new_order_frequency_hint": "カード作成時に各カードに保存された頻度順位（FreqSort）に基づき、よく使われる単語から出題します。順位はノートと一緒に同期されるため、どのデバイスでも同じ順序になります。順位のないカードは後回しになり、位置順に並びます。",
   "srs_settings_new_order_position": "位置順",

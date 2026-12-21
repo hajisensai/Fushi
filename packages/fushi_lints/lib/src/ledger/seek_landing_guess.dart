@@ -329,12 +329,6 @@ abstract final class SeekLandingGuess {
         '双击判定间隔',
       ),
       Allowance(
-        'fushi/lib/src/pages/implementations/web_video_fushi_page.dart',
-        deadlineLifetime,
-        2,
-        'BUG-5642：等站点音轨 / 画面就绪用截止时刻轮询，改事件驱动另开一程',
-      ),
-      Allowance(
         'fushi/lib/src/sync/interconnect_adaptive_quality.dart',
         fieldTickCounter,
         3,

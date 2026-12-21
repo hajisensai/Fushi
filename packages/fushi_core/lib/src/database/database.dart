@@ -32,6 +32,7 @@ import 'collection_organize.dart';
 import 'collection_book_identity.dart';
 import 'database_background_work.dart';
 import 'database_host_context.dart';
+import 'database_sql_keys.dart';
 import 'db_disk_space.dart';
 import 'drift_remote_cause.dart';
 import 'storage_write_gate.dart';
@@ -1073,11 +1074,8 @@ LazyDatabase _openDb(
     // 上次「恢复更新前的数据」崩在中途 / 有 v183 时期的旧快照：持升级锁补完、收编（换回来的库
     // 要在任何连接之前就位）。只有主进程动文件；别的进程（`:popup`）见到回滚日志就拒绝开库——
     // 活库这时可能正躺在回滚前还原点里，在原处开库会建一个空库。
-    final RestorePointStore restorePoints = RestorePointStore(dbDirectory);
     if (isMainProcess) {
-      await restorePoints.settleBeforeOpen();
-    } else if (restorePoints.hasPendingRollback) {
-      throw const V183UpgradeBusyException(kDatabaseRollbackStepId);
+      await RestorePointStore(dbDirectory).settleBeforeOpen();
     }
     // 活连接整个寿命持开库共享锁（`database_swap.dart`）：换库流程据此知道还有谁开着库；
     // 别的进程正在换库时这里被拒，不在被换走的文件上开库。

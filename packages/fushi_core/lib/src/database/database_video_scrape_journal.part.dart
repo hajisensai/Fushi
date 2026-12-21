@@ -331,21 +331,24 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
       scrapeMeta.addAll(
         await (select(
           videoScrapeMeta,
-        )..where(($VideoScrapeMetaTable t) => t.bookUid.isIn(chunk))).get(),
+        )..where(($VideoScrapeMetaTable t) => t.bookUid.isInKeys(chunk))).get(),
       );
       extras.addAll(
-        await (select(
-          videoMetadataExtras,
-        )..where(($VideoMetadataExtrasTable t) => t.bookUid.isIn(chunk))).get(),
+        await (select(videoMetadataExtras)..where(
+              ($VideoMetadataExtrasTable t) => t.bookUid.isInKeys(chunk),
+            ))
+            .get(),
       );
-      for (final VideoMetadataWorkRow row in await (select(
-        videoMetadataWorks,
-      )..where(($VideoMetadataWorksTable t) => t.bookUid.isIn(chunk))).get()) {
+      for (final VideoMetadataWorkRow row
+          in await (select(videoMetadataWorks)..where(
+                ($VideoMetadataWorksTable t) => t.bookUid.isInKeys(chunk),
+              ))
+              .get()) {
         workRows[row.id] = row;
       }
       for (final MediaImageRow row in await (select(
         mediaImages,
-      )..where(($MediaImagesTable t) => t.bookUid.isIn(chunk))).get()) {
+      )..where(($MediaImagesTable t) => t.bookUid.isInKeys(chunk))).get()) {
         mediaImageRows[row.id] = row;
       }
     }
@@ -356,20 +359,22 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
     )) {
       collectionScrapeMetaRows.addAll(
         await (select(collectionScrapeMeta)..where(
-              ($CollectionScrapeMetaTable t) => t.collectionId.isIn(chunk),
+              ($CollectionScrapeMetaTable t) => t.collectionId.isInKeys(chunk),
             ))
             .get(),
       );
       for (final VideoMetadataWorkRow row
           in await (select(videoMetadataWorks)..where(
-                ($VideoMetadataWorksTable t) => t.collectionId.isIn(chunk),
+                ($VideoMetadataWorksTable t) => t.collectionId.isInKeys(chunk),
               ))
               .get()) {
         workRows[row.id] = row;
       }
-      for (final MediaImageRow row in await (select(
-        mediaImages,
-      )..where(($MediaImagesTable t) => t.collectionId.isIn(chunk))).get()) {
+      for (final MediaImageRow row
+          in await (select(
+                mediaImages,
+              )..where(($MediaImagesTable t) => t.collectionId.isInKeys(chunk)))
+              .get()) {
         mediaImageRows[row.id] = row;
       }
     }
@@ -379,8 +384,9 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
     )) {
       workImages.addAll(
         await (select(
-          videoMetadataImages,
-        )..where(($VideoMetadataImagesTable t) => t.workId.isIn(chunk))).get(),
+              videoMetadataImages,
+            )..where(($VideoMetadataImagesTable t) => t.workId.isInKeys(chunk)))
+            .get(),
       );
     }
     final VideoFileEpisodeRows fileEpisodes = await getVideoFileEpisodeRows(
@@ -417,8 +423,9 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
       bookUids.toSet().toList(growable: false),
     )) {
       episodes.addAll(
-        await (select(videoMetadataEpisodes)
-              ..where(($VideoMetadataEpisodesTable t) => t.bookUid.isIn(chunk)))
+        await (select(videoMetadataEpisodes)..where(
+              ($VideoMetadataEpisodesTable t) => t.bookUid.isInKeys(chunk),
+            ))
             .get(),
       );
     }
@@ -427,8 +434,9 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
       for (final VideoMetadataEpisodeRow e in episodes) e.id,
     ])) {
       episodeImages.addAll(
-        await (select(videoMetadataImages)
-              ..where(($VideoMetadataImagesTable t) => t.episodeId.isIn(chunk)))
+        await (select(videoMetadataImages)..where(
+              ($VideoMetadataImagesTable t) => t.episodeId.isInKeys(chunk),
+            ))
             .get(),
       );
     }
@@ -441,7 +449,7 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
       seasons.addAll(
         await (select(
           videoMetadataSeasons,
-        )..where(($VideoMetadataSeasonsTable t) => t.id.isIn(chunk))).get(),
+        )..where(($VideoMetadataSeasonsTable t) => t.id.isInKeys(chunk))).get(),
       );
     }
 
@@ -523,9 +531,11 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
     for (final List<int> chunk in _journalChunks<int>(
       episodeIds.toList(growable: false),
     )) {
-      for (final VideoMetadataEpisodeRow row in await (select(
-        videoMetadataEpisodes,
-      )..where(($VideoMetadataEpisodesTable t) => t.id.isIn(chunk))).get()) {
+      for (final VideoMetadataEpisodeRow row
+          in await (select(
+                videoMetadataEpisodes,
+              )..where(($VideoMetadataEpisodesTable t) => t.id.isInKeys(chunk)))
+              .get()) {
         if (row.bookUid case final String uid) out.add(uid);
       }
     }
@@ -534,7 +544,7 @@ mixin _FushiDbVideoScrapeJournal on _$FushiDatabase {
     )) {
       for (final VideoMetadataEpisodeRow row
           in await (select(videoMetadataEpisodes)..where(
-                ($VideoMetadataEpisodesTable t) => t.seasonId.isIn(chunk),
+                ($VideoMetadataEpisodesTable t) => t.seasonId.isInKeys(chunk),
               ))
               .get()) {
         if (row.bookUid case final String uid) out.add(uid);

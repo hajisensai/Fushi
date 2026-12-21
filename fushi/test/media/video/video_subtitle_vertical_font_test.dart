@@ -233,10 +233,20 @@ void main() {
     ///
     /// `containsCodeLine` 另外掩掉注释，注释里提一嘴函数名也不算数。
     test('@ 前缀剥离处必须仍有竖排语义的承接方（不得只剥不接）', () {
+      // 字幕字体名 → 引擎家族名的映射只在 subtitle_font_names.dart 一处（内嵌 > 导入 >
+      // 系统），overlay 委托给它。
       expect(
-        src,
+        File('lib/src/media/video/subtitle_font_names.dart').readAsStringSync(),
         contains("name.startsWith('@') ? name.substring(1) : name"),
         reason: '家族名解析仍应剥 @（DirectWrite 家族名不含 @）',
+      );
+      expect(
+        containsCodeLine(
+          src,
+          'resolveAssFontName(name, systemFamilyExists: _fontFamilyExists)',
+        ),
+        isTrue,
+        reason: 'overlay 的 ASS 字体名解析必须走唯一映射 resolveAssFontName',
       );
 
       // 承接方①：字形预旋转必须真的被字符构建路径调用（调用点在 _buildCueBox 内）。

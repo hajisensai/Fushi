@@ -146,7 +146,9 @@ import 'package:fushi_engine/sync/manga_sync_package.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/sync/fushi_api_server.dart';
 import 'package:fushi/src/sync/extension_profile_api.dart'
-    show ExtensionRequestServices;
+    show ExtensionRequestServices, ExtensionMiningButtons;
+import 'package:fushi/src/models/popup_header_buttons.dart'
+    show PopupHeaderButtonsConfig;
 import 'package:fushi/src/profile/profile_settings_view.dart';
 import 'package:fushi/src/profile/combo/combo_repository.dart'
     show ComboSrsLibraries, ComboSrsLibrary;

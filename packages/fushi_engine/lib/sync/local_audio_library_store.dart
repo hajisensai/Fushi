@@ -11,9 +11,17 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart' show BooleanExpressionOperators;
+import 'package:fushi_engine/profile/profile_document.dart'
+    show kProfileSettingCategoryPref;
 import 'package:fushi_core/fushi_core.dart'
     show
         ExternalPath,
+        FushiDatabase,
+        LocalAudioReferenceKeys,
+        PreferenceRow,
+        ProfileSettingRow,
+        rootRegistry,
         JsonField,
         JsonListOf,
         JsonPathShape,
@@ -131,15 +139,109 @@ class InvalidLocalAudioPackageException implements Exception {
       'carry a SQLite database';
 }
 
+/// 活偏好和配置快照中的本地音频引用，包括旧单库路径。
+const Set<String> kLocalAudioPathPrefKeys = LocalAudioReferenceKeys.all;
+
+/// 共享副本不属于单一配置。写锁内重读两个表，直到物理回收完毕前，
+/// 其他连接不能插入新引用。解析失败向上传播，不把损坏的快照视作空表。
+Future<void> reclaimLocalAudioCopies(
+  FushiDatabase db, {
+  required Directory directory,
+  required Iterable<String> candidates,
+  required Iterable<String> keep,
+  required Future<void> Function(String) delete,
+}) async {
+  final String root = p.canonicalize(directory.path);
+  final Set<String> pending = <String>{
+    for (final String file in candidates)
+      if (kLocalAudioCopyDbName.hasMatch(p.basename(file)) &&
+          p.equals(root, p.canonicalize(p.dirname(file))))
+        file,
+  };
+  if (pending.isEmpty) return;
+  final Set<String> retained = <String>{};
+  void retain(String value) {
+    if (value.isEmpty) return;
+    if (StoredPath.isFushiForm(value)) {
+      final StoredPath stored = StoredPath.parse(value);
+      // 即使此宿主尚未注册根，也能精确识别库内副本的逻辑身份。
+      retained.add(stored.encode());
+      final String? resolved = rootRegistry.tryResolve(stored);
+      if (resolved != null) retained.add(p.canonicalize(resolved));
+    } else {
+      retained.add(p.canonicalize(value));
+    }
+  }
+
+  void collect(String key, String raw) {
+    if (raw.isEmpty || raw == 'z:') return;
+    final String body = raw.startsWith('s:') || raw.startsWith('j:')
+        ? raw.substring(2)
+        : raw;
+    if (body.isEmpty) return;
+    if (key == LocalAudioReferenceKeys.legacyPath) {
+      retain(body);
+      return;
+    }
+    final Object? list = jsonDecode(body);
+    if (list is! List<Object?>) {
+      throw const FormatException('Invalid local audio references');
+    }
+    for (final Object? item in list) {
+      if (item is! Map<String, dynamic>) {
+        throw const FormatException('Invalid local audio entry');
+      }
+      final Object? file = item['path'];
+      if (key == LocalAudioReferenceKeys.sources &&
+          file == null &&
+          item['kind'] != 'localAudio') {
+        continue;
+      }
+      if (file is! String) {
+        throw const FormatException('Invalid local audio path');
+      }
+      retain(file);
+    }
+  }
+
+  keep.forEach(retain);
+  await db.writeLockedTransaction<void>(() async {
+    // 需与快照比对同一种库内形态，包括无头端未登记的客户端路径键。
+    for (final PreferenceRow row in await db.localAudioReferenceRows()) {
+      collect(row.key, row.value);
+    }
+    for (final ProfileSettingRow row
+        in await (db.select(db.profileSettings)..where(
+              (t) =>
+                  t.category.equals(kProfileSettingCategoryPref) &
+                  t.key.isIn(kLocalAudioPathPrefKeys),
+            ))
+            .get()) {
+      collect(row.key, row.value);
+    }
+    for (final String file in pending) {
+      if (retained.contains(p.canonicalize(file)) ||
+          retained.contains(
+            localAudioLibraryCopyPath(p.basename(file)).encode(),
+          )) {
+        continue;
+      }
+      await delete(file);
+    }
+  });
+}
+
 class LocalAudioLibraryStore {
   LocalAudioLibraryStore({
     required PrefStore prefs,
+    required FushiDatabase db,
     required Directory databaseDirectory,
-  }) : _prefs = prefs,
+  }) : _db = db,
+       _prefs = prefs,
        _databaseDirectory = databaseDirectory;
 
   /// 与 app `LocalAudioManager` 共用的登记偏好键。
-  static const String entriesPrefKey = 'local_audio_dbs';
+  static const String entriesPrefKey = LocalAudioReferenceKeys.libraries;
 
   static const List<int> _sqliteMagic = <int>[
     0x53, 0x51, 0x4c, 0x69, 0x74, 0x65, 0x20, 0x66, // "SQLite f"
@@ -148,6 +250,7 @@ class LocalAudioLibraryStore {
 
   static int _lastStamp = 0;
 
+  final FushiDatabase _db;
   final PrefStore _prefs;
   final Directory _databaseDirectory;
 
@@ -232,9 +335,7 @@ class LocalAudioLibraryStore {
     }
     if (removed.isEmpty) return;
     await _writeStored(kept);
-    for (final LocalAudioDbEntry r in removed) {
-      if (_isInternalCopy(r.path)) await _deleteFiles(r.path);
-    }
+    await _reclaim(removed, kept);
   }
 
   /// 启动时跑一次：给旧版本登记、没存内容身份的库补写身份，并把内容相同的重复
@@ -252,7 +353,9 @@ class LocalAudioLibraryStore {
       if (id != null && !seen.add(id)) {
         duplicates.add(e);
         changed = true;
-        continue;
+        {
+          continue;
+        }
       }
       if (id != null && e.contentId != id) {
         kept.add(e.copyWith(contentId: id));
@@ -263,9 +366,7 @@ class LocalAudioLibraryStore {
     }
     if (!changed) return 0;
     await _writeStored(kept);
-    for (final LocalAudioDbEntry d in duplicates) {
-      if (_isInternalCopy(d.path)) await _deleteFiles(d.path);
-    }
+    await _reclaim(duplicates, kept);
     return duplicates.length;
   }
 
@@ -294,9 +395,16 @@ class LocalAudioLibraryStore {
 
   /// [path] 是本存储自己拷进库目录的内部副本（删登记时连文件一起删）；库目录之外的是外部
   /// 引用，只摘登记、不动文件。
-  bool _isInternalCopy(String path) =>
-      p.isWithin(_databaseDirectory.path, path) &&
-      kLocalAudioCopyDbName.hasMatch(p.basename(path));
+  Future<void> _reclaim(
+    List<LocalAudioDbEntry> removed,
+    List<LocalAudioDbEntry> kept,
+  ) => reclaimLocalAudioCopies(
+    _db,
+    directory: _databaseDirectory,
+    candidates: removed.map((e) => e.path),
+    keep: kept.map((e) => e.path),
+    delete: _deleteFiles,
+  );
 
   static Future<bool> _isSqliteFile(File file) async {
     if (!await file.exists()) return false;

@@ -3503,6 +3503,7 @@ void GlobalLookupWindow::ConfigureWebView() {
                   body.find("\"srsTermStatus\"") != std::string::npos ||
                   body.find("\"srsOpenCard\"") != std::string::npos ||
                   body.find("\"srsTermStatusBatch\"") != std::string::npos ||
+                  body.find("\"kanjiStrokes\"") != std::string::npos ||
                   // BUG-6132 -- dictionary script source / dictionary media
                   // bytes (mime + base64) for inlining into the sandboxed
                   // dictionary iframe's srcdoc: an isolated sandbox frame's

@@ -11,6 +11,7 @@ import 'package:fushi/src/anki/anki_deck_reposition_runner.dart';
 import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/anki/anki_media_dedup_runner.dart';
 import 'package:fushi/src/anki/mining_chain.dart';
+import 'package:fushi/src/anki/mining_loudness.dart';
 import 'package:fushi/src/anki/mining_destination_choice_anki_repository.dart'
     show MiningDestinationChoiceLayerDeps;
 import 'package:fushi_engine/mining/mining_destination.dart';
@@ -23,6 +24,8 @@ import 'package:fushi/src/mining/mining_destination_chooser.dart'
 import 'package:fushi/src/mining/mining_image_mode_target.dart'
     show probeSynchronizedClipSupport;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/platform/host_platform.dart';
 import 'package:fushi/src/prefs/pref_providers.dart';
 import 'package:fushi_core/fushi_core.dart' show PrefsSnapshotCause;
@@ -268,6 +271,13 @@ class AnkiViewModel extends StateNotifier<AnkiUiState> {
   Future<void> updateTagIncludeCategory(bool value) async {
     final updated = await _repository.updateSettings(
       (s) => s.copyWith(tagIncludeCategory: value),
+    );
+    state = state.copyWith(settings: updated);
+  }
+
+  Future<void> updateIncludeWorkTags(bool value) async {
+    final updated = await _repository.updateSettings(
+      (s) => s.copyWith(includeWorkTags: value),
     );
     state = state.copyWith(settings: updated);
   }
@@ -943,6 +953,16 @@ MiningLayerDeps _miningLayerDeps(
 }) {
   final AppModel appModel = ref.read(appProvider);
   return MiningLayerDeps(
+    audioPolicy: () {
+      final PreferencesRepository prefs = ref.read(
+        preferencesRepositoryProvider,
+      );
+      return MiningAudioPolicy(
+        target: prefs.miningTargetLufs,
+        format: prefs.miningAudioFormat,
+        tier: prefs.miningAudioQuality,
+      );
+    },
     autoRepositionScheduler: (BaseAnkiRepository inner) =>
         _autoRepositionScheduler(ref, inner),
     pendingQueue: PendingQueueLayerDeps(

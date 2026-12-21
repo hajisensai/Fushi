@@ -495,22 +495,81 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
             _ShelfBookSlot(remoteSrt: book),
       ...collectionMembers,
     ];
-    final Set<String> queued = <String>{};
-    // 页面卸载后停止派发：已起的任务归管理器继续跑到底，未起的不再用已 dispose
-    // 的 ref 去起。
-    for (final _ShelfBookSlot slot in targets) {
+    await _dispatchRemoteBooks(_pendingRemoteBooks(targets));
+  }
+
+  Map<String, _ShelfBookSlot> _pendingRemoteBooks(
+    Iterable<_ShelfBookSlot> slots,
+  ) {
+    final InterconnectDownloadManager manager = ref.read(
+      interconnectDownloadManagerProvider,
+    );
+    final Map<String, _ShelfBookSlot> pending = <String, _ShelfBookSlot>{};
+    for (final _ShelfBookSlot slot in slots) {
       final RemoteBookInfo? book = slot.remote;
-      final RemoteAudiobookInfo? srt = slot.remoteSrt;
-      final String taskId = book != null
+
+      final String id = book != null
           ? InterconnectDownloadManager.bookTaskId(book.downloadId)
-          : InterconnectDownloadManager.srtAudiobookTaskId(srt!.identity);
-      if (!queued.add(taskId)) continue;
-      if (!mounted) return;
-      if (book != null) {
-        await _downloadRemoteBook(book);
-      } else {
-        await _downloadRemoteSrtAudiobook(srt!);
+          : InterconnectDownloadManager.srtAudiobookTaskId(
+              slot.remoteSrt!.identity,
+            );
+      if (_reservedRemoteBookTasks.contains(id)) continue;
+      final InterconnectDownloadTask? task = manager.taskFor(id);
+      if (task == null ||
+          task.status == InterconnectDownloadStatus.failed ||
+          task.status == InterconnectDownloadStatus.completed) {
+        pending.putIfAbsent(id, () => slot);
       }
+    }
+    return pending;
+  }
+
+  Future<void> _downloadCollectionBooks(BuildContext detail, int id) async {
+    if (!mounted) return;
+    Map<String, _ShelfBookSlot> pending() => _pendingRemoteBooks(
+      (_remoteMembersByCollection[id] ?? const <_ShelfBookSlot>[]).where(
+        (_ShelfBookSlot slot) => slot.remote?.hasMangaChapters != true,
+      ),
+    );
+    final Set<String> selected = pending().keys.toSet();
+    if (selected.isEmpty) {
+      ScaffoldMessenger.of(detail).showSnackBar(
+        FushiSnackBar(content: Text(t.collection_detail_download_none)),
+      );
+      return;
+    }
+    final bool confirmed = await showFushiConfirmDialog(
+      context: detail,
+      title: t.collection_detail_download_books,
+      message: t.collection_detail_download_confirm(count: selected.length),
+      confirmLabel: t.collection_detail_download_books,
+      icon: FushiIcons.download,
+    );
+    if (!confirmed || !mounted) return;
+    // A refreshed catalogue may contain additional books the user never confirmed.
+    await _dispatchRemoteBooks(
+      pending()..removeWhere((String key, _) => !selected.contains(key)),
+    );
+  }
+
+  Future<void> _dispatchRemoteBooks(Map<String, _ShelfBookSlot> targets) async {
+    _reservedRemoteBookTasks.addAll(targets.keys);
+    try {
+      for (final MapEntry<String, _ShelfBookSlot> entry in targets.entries) {
+        if (!mounted) return;
+        final InterconnectDownloadTask? task = ref
+            .read(interconnectDownloadManagerProvider)
+            .taskFor(entry.key);
+        if (task != null && (task.isRunning || task.isPaused)) continue;
+        final RemoteBookInfo? book = entry.value.remote;
+        if (book != null) {
+          await _downloadRemoteBook(book);
+        } else {
+          await _downloadRemoteSrtAudiobook(entry.value.remoteSrt!);
+        }
+      }
+    } finally {
+      _reservedRemoteBookTasks.removeAll(targets.keys);
     }
   }
 

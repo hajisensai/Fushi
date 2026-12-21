@@ -466,9 +466,7 @@ MusicTrackPathOf musicTrackPathsOf(Iterable<MusicTrackRow> tracks) {
 }
 
 /// 本地曲目用哪张封面——曲目行、播放项（播放页 / 播放条 / 队列）共用的唯一一处规则
-/// （BUG-4494 / BUG-5504）：专辑的目录封面（[MusicAlbumRow.coverPath]）优先，其次专辑选定的
-/// 内嵌封面曲目（[MusicAlbumRow.coverTrackUid]，路径经 [trackPathOf] 查；就是这首自己时直接
-/// 用它），那首查不到时退回这首自己的内嵌封面；都没有为两个 null（占位）。
+/// （BUG-4494 / BUG-5504）：优先本曲内嵌封面，没有才取专辑的目录图或代表曲目。
 MusicCoverSource musicLocalCoverSourceOf(
   MusicTrackRow track, {
   MusicAlbumRow? album,

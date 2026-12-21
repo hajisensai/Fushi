@@ -1376,6 +1376,8 @@
   "srs_settings_new_mix_mixed": "Trộn lẫn",
   "srs_settings_new_mix_mixed_hint": "Thẻ mới được rải đều giữa các lượt ôn tập hôm nay.",
   "srs_settings_new_order": "Thứ tự thẻ mới",
+  "srs_settings_new_order_deck": "By deck",
+  "srs_settings_new_order_deck_hint": "Follow the deck list from top to bottom, then card position within each deck.",
   "srs_settings_new_order_frequency": "Theo tần suất",
   "srs_settings_new_order_frequency_hint": "Từ phổ biến trước, theo thứ hạng tần suất được lưu trên mỗi thẻ khi tạo thẻ (FreqSort). Thứ hạng được đồng bộ cùng ghi chú, nên mọi thiết bị hiện cùng một thứ tự. Thẻ không có thứ hạng xếp sau, theo vị trí.",
   "srs_settings_new_order_position": "Theo vị trí",

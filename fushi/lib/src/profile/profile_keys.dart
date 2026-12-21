@@ -68,6 +68,7 @@ class ProfileKeys {
     'tagIncludeHibiki': s.tagIncludeHibiki.toString(),
     'tagIncludeCategory': s.tagIncludeCategory.toString(),
     'tagNestTitleUnderCategory': s.tagNestTitleUnderCategory.toString(),
+    'includeWorkTags': s.includeWorkTags.toString(),
     'allowDupes': s.allowDupes.toString(),
     'compactGlossaries': s.compactGlossaries.toString(),
     'embedMedia': s.embedMedia.toString(),
@@ -110,6 +111,7 @@ class ProfileKeys {
           ? m['tagIncludeCategory'] == 'true'
           : true,
       'tagNestTitleUnderCategory': m['tagNestTitleUnderCategory'] == 'true',
+      'includeWorkTags': m['includeWorkTags'] == 'true',
       'allowDupes': m['allowDupes'] == 'true',
       'compactGlossaries': m['compactGlossaries'] == 'true',
       'embedMedia': m.containsKey('embedMedia')

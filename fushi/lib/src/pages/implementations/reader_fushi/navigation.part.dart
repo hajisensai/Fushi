@@ -564,7 +564,9 @@ extension _ReaderNavigation on _ReaderFushiPageState {
         index >= _session.book!.chapters.length) {
       return false;
     }
-    if (_controller == null) {
+    final bool useLayout =
+        _useFushiLayoutReader && _fushiLayoutController.isAttached;
+    if (!useLayout && _controller == null) {
       return false;
     }
     // TODO-1128：目标是被吸收的单图片章时，重定向到其宿主文本章的章首——被吸收图片只在
@@ -600,14 +602,26 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       preciseLocateJs: preciseLocateJs,
     );
 
-    ReaderChapterPerfTrace.begin('chapter=$index');
+    if (!useLayout) ReaderChapterPerfTrace.begin('chapter=$index');
+    final int generation = _navigateGeneration;
     try {
-      await _loadChapterDirectly(index);
-      ReaderChapterPerfTrace.mark('loadUrl');
+      if (useLayout) {
+        await _fushiLayoutController.goToChapter(
+          index,
+          charOffset: charOffset ?? -1,
+          progress: progress,
+        );
+        _acceptRestoreComplete(reportedGeneration: generation);
+      } else {
+        await _loadChapterDirectly(index);
+        ReaderChapterPerfTrace.mark('loadUrl');
+      }
     } catch (e, stack) {
       ErrorLogService.instance.log('ReaderFushi._navigateToChapter', e, stack);
       debugPrint('[ReaderFushi] _navigateToChapter loadUrl failed: $e');
-      _abandonNavigation(RestoreAbandonCause.documentLoadFailed);
+      if (mounted && generation == _navigateGeneration) {
+        _abandonNavigation(RestoreAbandonCause.documentLoadFailed);
+      }
     }
     return true;
   }
@@ -861,7 +875,9 @@ extension _ReaderNavigation on _ReaderFushiPageState {
         index >= _session.book!.chapters.length) {
       return;
     }
-    if (_controller == null) return;
+    final bool useLayout =
+        _useFushiLayoutReader && _fushiLayoutController.isAttached;
+    if (!useLayout && _controller == null) return;
 
     // TODO-1128：EPUB 内链目标是被吸收单图片章时重定向到宿主文本章章首（消除重复）。
     // 被吸收章的正文已被再注入到宿主顶部（只有 <img>，原文档 id 不保留），fragment 锚
@@ -888,8 +904,14 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       fragment: fragment,
     );
 
+    final int generation = _navigateGeneration;
     try {
-      await _loadChapterDirectly(index);
+      if (useLayout) {
+        await _fushiLayoutController.goToChapter(index, fragment: fragment);
+        _acceptRestoreComplete(reportedGeneration: generation);
+      } else {
+        await _loadChapterDirectly(index);
+      }
     } catch (e, stack) {
       ErrorLogService.instance.log(
         'ReaderFushi._navigateToChapterWithFragment',
@@ -899,7 +921,9 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       debugPrint(
         '[ReaderFushi] _navigateToChapterWithFragment loadUrl failed: $e',
       );
-      _abandonNavigation(RestoreAbandonCause.documentLoadFailed);
+      if (mounted && generation == _navigateGeneration) {
+        _abandonNavigation(RestoreAbandonCause.documentLoadFailed);
+      }
     }
   }
 

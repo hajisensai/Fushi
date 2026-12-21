@@ -259,6 +259,7 @@ class AnkiSettings {
     this.tagIncludeHibiki = true,
     this.tagIncludeCategory = true,
     this.tagNestTitleUnderCategory = false,
+    this.includeWorkTags = false,
     this.allowDupes = false,
     this.compactGlossaries = false,
     this.embedMedia = true,
@@ -323,6 +324,7 @@ class AnkiSettings {
     tagIncludeCategory: json['tagIncludeCategory'] as bool? ?? true,
     tagNestTitleUnderCategory:
         json['tagNestTitleUnderCategory'] as bool? ?? false,
+    includeWorkTags: json['includeWorkTags'] as bool? ?? false,
     allowDupes: json['allowDupes'] as bool? ?? false,
     compactGlossaries: json['compactGlossaries'] as bool? ?? false,
     cardType: CardType.tryParse(json['cardType'] as String?),
@@ -413,6 +415,7 @@ class AnkiSettings {
   /// 作品名（书名 / 番名 / 游戏名）与合集名标签是否挂在分类标签下，输出 Anki 层级标签
   /// `<分类>::<作品名>`（如 `video::<番名>`）。默认 `false`（保持平级标签现状）。
   final bool tagNestTitleUnderCategory;
+  final bool includeWorkTags;
   final bool allowDupes;
   final bool compactGlossaries;
   final bool embedMedia;
@@ -779,6 +782,7 @@ class AnkiSettings {
     bool? tagIncludeHibiki,
     bool? tagIncludeCategory,
     bool? tagNestTitleUnderCategory,
+    bool? includeWorkTags,
     bool? allowDupes,
     bool? compactGlossaries,
     bool? embedMedia,
@@ -837,6 +841,7 @@ class AnkiSettings {
     tagIncludeCategory: tagIncludeCategory ?? this.tagIncludeCategory,
     tagNestTitleUnderCategory:
         tagNestTitleUnderCategory ?? this.tagNestTitleUnderCategory,
+    includeWorkTags: includeWorkTags ?? this.includeWorkTags,
     allowDupes: allowDupes ?? this.allowDupes,
     compactGlossaries: compactGlossaries ?? this.compactGlossaries,
     embedMedia: embedMedia ?? this.embedMedia,
@@ -898,6 +903,7 @@ class AnkiSettings {
     'tagIncludeHibiki': tagIncludeHibiki,
     'tagIncludeCategory': tagIncludeCategory,
     'tagNestTitleUnderCategory': tagNestTitleUnderCategory,
+    'includeWorkTags': includeWorkTags,
     'allowDupes': allowDupes,
     'compactGlossaries': compactGlossaries,
     'embedMedia': embedMedia,

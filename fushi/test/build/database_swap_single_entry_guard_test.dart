@@ -111,6 +111,25 @@ void main() {
     }
   });
 
+  test('BUG-6060：先持换库锁补完覆盖导入，再开正式主库与复习库', () {
+    final FunctionBody init = DartSource.file(
+      appModel,
+    ).body('_initialiseOnce', owner: 'AppModel');
+    final Expression recovery = callsNamed(
+      init,
+      'recoverPendingRestore',
+    ).single;
+    expect(
+      recovery.offset,
+      lessThan(callsNamed(init, '_openDatabaseSession').first.offset),
+    );
+    final FunctionBody restore = DartSource.file(
+      restorePart,
+    ).body('recoverPendingRestore', owner: 'BackupRestoreService');
+    final Expression swap = callsNamed(restore, 'runDatabaseSwap').single;
+    expect(callsNamed(swap, '_recoverPendingRestoreLocked'), hasLength(1));
+  });
+
   test('活连接持开库共享锁，关库等开库 isolate 退出', () {
     final DartSource db = DartSource.file(database);
     final FunctionBody openDb = db.body('_openDb');

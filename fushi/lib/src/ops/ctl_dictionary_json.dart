@@ -4,6 +4,8 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show PendingMineRow;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/dictionary/dictionary_browse_ops.dart'
+    show resolveDictionaryByName;
 
 import 'package:fushi/src/anki/pending_mining/pending_mining_anki_repository.dart'
     show PendingFlushReport;
@@ -55,28 +57,19 @@ List<Dictionary> ctlSortedDictionaries(List<Dictionary> dictionaries) {
   return sorted;
 }
 
-/// 按名字找词典：先真名精确，再显示名精确，最后忽略大小写；
-/// 多本同时命中同一档时报歧义（不猜）。找不到抛 404。
-Dictionary resolveCtlDictionary(List<Dictionary> dictionaries, String query) {
-  final String q = query.trim();
-  final List<bool Function(Dictionary)> tiers = <bool Function(Dictionary)>[
-    (Dictionary d) => d.name == q,
-    (Dictionary d) => d.effectiveDisplayName == q,
-    (Dictionary d) =>
-        d.name.toLowerCase() == q.toLowerCase() ||
-        d.effectiveDisplayName.toLowerCase() == q.toLowerCase(),
-  ];
-  for (final bool Function(Dictionary) matches in tiers) {
-    final List<Dictionary> hits = dictionaries.where(matches).toList();
-    if (hits.length == 1) return hits.single;
-    if (hits.length > 1) {
-      throw CtlFailure.badRequest(
-        '「$q」匹配到多本词典：${hits.map((Dictionary d) => d.name).join('、')}，请用真名',
-      );
-    }
-  }
-  throw CtlFailure.notFound('没有名为「$q」的词典（fushi_cli dict ls 查看）');
-}
+/// 点名找不到词典时提示去哪看清单。
+const String kCtlDictionaryListHint = 'fushi_cli dict ls';
+
+/// 按名字找词典：与无头服务端同一条规则（[resolveDictionaryByName]：真名 → 显示名 →
+/// 忽略大小写，同档多本报歧义），找不到抛 404。
+Dictionary resolveCtlDictionary(List<Dictionary> dictionaries, String query) =>
+    resolveDictionaryByName<Dictionary>(
+      dictionaries,
+      query,
+      nameOf: (Dictionary d) => d.name,
+      displayNameOf: (Dictionary d) => d.effectiveDisplayName,
+      listHint: kCtlDictionaryListHint,
+    );
 
 /// 把 [target] 移到分区里的 [position]（1 起算，越界钳到两端），返回重排后的整个
 /// 分区（`order` 已按新下标改写）。与词典管理页 `_reorderRows` 同一语义：内容语言

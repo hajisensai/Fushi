@@ -612,6 +612,35 @@ class AdvancedMiningController extends ChangeNotifier {
   /// 的 [RangePlayback] 走：那段播完 / 被打断就复位（FDN66-xurt）。
   bool previewing = false;
 
+  // 只移动试听起点。宿主仍按原窗口终点停止，制卡覆盖参数不读此字段。
+  int _previewOffsetMs = 0;
+  int get previewLimitMs {
+    final AdvancedMiningAudioWindow? window = audioWindow;
+    if (window == null) return 0;
+    final int limit =
+        window.endMs - window.startMs - kAdvancedMiningAudioMinDurationMs;
+    return limit < 0 ? 0 : limit;
+  }
+
+  int get previewOffsetMs => _previewOffsetMs.clamp(0, previewLimitMs);
+
+  void setPreviewOffset(int offsetMs) {
+    if (locked || _disposed) return;
+    _previewOffsetMs = offsetMs.clamp(0, previewLimitMs);
+    _notify();
+  }
+
+  Future<void> seekPreview(int offsetMs) async {
+    if (locked || _disposed) return;
+    setPreviewOffset(offsetMs);
+    if (!previewing) return;
+    final int expected = _previewGen + 1;
+    await stopPreview();
+    if (!_disposed && !locked && _previewGen == expected && !omitAudio) {
+      await togglePreview();
+    }
+  }
+
   /// 每次起播 / 停止都 +1：只认最新一次试听的结局，停掉的旧一段晚到的「结束」不能把
   /// 新一段的按钮复位。
   int _previewGen = 0;
@@ -632,6 +661,10 @@ class AdvancedMiningController extends ChangeNotifier {
       window = null;
     }
     if (_disposed || gen != _describeGen) return;
+    if (audioWindow?.startMs != window?.startMs ||
+        audioWindow?.endMs != window?.endMs) {
+      _previewOffsetMs = 0;
+    }
     audioWindow = window;
     audioLoaded = true;
     _notify();
@@ -698,6 +731,8 @@ class AdvancedMiningController extends ChangeNotifier {
     }
     final int moved = next - current;
     if (moved == 0) return;
+    _previewOffsetMs = 0;
+    unawaited(stopPreview());
     // 偏移一变，所有在途的 describe 都是按旧偏移算的：一律作废，不能等它回来把
     // 乐观区间换回旧窗口（拖动途中按旧窗口算约束会让起点越过终点）。
     _describeGen++;
@@ -739,7 +774,11 @@ class AdvancedMiningController extends ChangeNotifier {
     await stopWordAudioPreview();
     RangePlayback? playback;
     try {
-      playback = await section.preview(audioStartDeltaMs, audioEndDeltaMs);
+      if (_disposed || gen != _previewGen) return true;
+      playback = await section.preview(
+        audioStartDeltaMs + previewOffsetMs,
+        audioEndDeltaMs,
+      );
     } catch (e, stack) {
       fushiDebugPrint('AdvancedMining.preview: $e\n$stack');
       playback = null;
@@ -748,7 +787,7 @@ class AdvancedMiningController extends ChangeNotifier {
     if (gen != _previewGen) {
       // 起播途中用户已点了停止（stopPreview 已复位按钮）：那次停止早于这次起播落地，
       // 宿主随后才把这段放出来，补停一次，不留一段按钮显示「没在放」却在响的声音。
-      if (playback != null && !playback.isEnded) {
+      if (!previewing && playback != null && !playback.isEnded) {
         await _stopHostPreview(section);
       }
       return true;
@@ -779,9 +818,10 @@ class AdvancedMiningController extends ChangeNotifier {
 
   Future<void> stopPreview() async {
     if (!previewing) return;
-    _previewGen++;
+    final int stopping = ++_previewGen;
     final AdvancedMiningAudioSection? section = audioSection;
     if (section != null) await _stopHostPreview(section);
+    if (_disposed || stopping != _previewGen) return;
     previewing = false;
     _notify();
   }

@@ -316,6 +316,7 @@ class FlutterWindow : public Win32Window,
       tray_channel_;
   std::unique_ptr<fushi::TrayIcon> tray_;
   bool close_to_tray_ = false;
+  bool ask_before_close_ = false;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

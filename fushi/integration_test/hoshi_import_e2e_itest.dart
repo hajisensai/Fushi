@@ -80,9 +80,9 @@ void main() {
       );
 
       // ── 第一次导入 ──────────────────────────────────────────────
-      await _activateButton(tester, driver, t.hoshi_import_file_pick);
+      await _activateButton(tester, driver, t.external_import_file_pick);
       expect(
-        await _waitFor(tester, find.text(t.hoshi_import_run_start)),
+        await _waitFor(tester, find.text(t.external_import_run_start)),
         isTrue,
         reason: '扫描完应出现预览与「开始导入」',
       );
@@ -90,13 +90,13 @@ void main() {
       await captureFlutterFrame(tester, 'hoshi-02-preview');
 
       final Stopwatch importClock = Stopwatch()..start();
-      await _activateButton(tester, driver, t.hoshi_import_run_start);
+      await _activateButton(tester, driver, t.external_import_run_start);
       await _pumpFor(tester, const Duration(seconds: 3));
       await captureFlutterFrame(tester, 'hoshi-03-running');
       expect(
         await _waitFor(
           tester,
-          find.text(t.hoshi_import_result_done),
+          find.text(t.external_import_result_done),
           timeout: const Duration(minutes: 15),
         ),
         isTrue,
@@ -191,16 +191,16 @@ void main() {
       expect((await db.getEpubBookMetas()).length, withEpub.length);
 
       // ── 第二次导入：同一份备份不应改变任何数字 ─────────────────────
-      await _activateButton(tester, driver, t.hoshi_import_file_pick);
+      await _activateButton(tester, driver, t.external_import_file_pick);
       expect(
-        await _waitFor(tester, find.text(t.hoshi_import_run_start)),
+        await _waitFor(tester, find.text(t.external_import_run_start)),
         isTrue,
       );
-      await _activateButton(tester, driver, t.hoshi_import_run_start);
+      await _activateButton(tester, driver, t.external_import_run_start);
       expect(
         await _waitFor(
           tester,
-          find.text(t.hoshi_import_result_done),
+          find.text(t.external_import_result_done),
           timeout: const Duration(minutes: 10),
         ),
         isTrue,
@@ -208,7 +208,7 @@ void main() {
       debugPrint('[hoshi-e2e] report#2: ${_visibleTexts(tester).join(' | ')}');
       expect(
         find.textContaining(
-          t.hoshi_import_result_books(imported: 0, matched: withEpub.length),
+          t.external_import_result_books(imported: 0, matched: withEpub.length),
         ),
         findsOneWidget,
       );

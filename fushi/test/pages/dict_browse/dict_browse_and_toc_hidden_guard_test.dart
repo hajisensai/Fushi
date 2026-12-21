@@ -15,16 +15,23 @@ void main() {
     expect(kPopupTocSearchFeatureEnabled, isFalse);
   });
 
-  test('启动期词典维护在翻阅关闭时不补建 headwords.index', () {
-    final String maintenance = File(
-      'lib/src/models/dictionary_maintenance_service.dart',
+  test('启动期词典维护在翻阅关闭时不补建 headwords.index（app 与服务端同一个开关）', () {
+    // 键表那一步只由共用补写的默认参数跟随开关；两个宿主都调它、谁都不自己改这个参数。
+    final String backfill = File(
+      '../packages/fushi_engine/lib/dictionary/dictionary_startup_backfill.dart',
     ).readAsStringSync();
     expect(
-      maintenance,
-      contains(
-        'if (kDictBrowseFeatureEnabled) {\n      await _ensureHeadwordIndexes();\n    }',
-      ),
+      backfill,
+      contains('bool headwordIndexes = kDictBrowseFeatureEnabled,'),
     );
+    for (final String host in <String>[
+      'lib/src/models/dictionary_maintenance_service.dart',
+      '../packages/fushi_server/lib/src/dictionary_host.dart',
+    ]) {
+      final String src = File(host).readAsStringSync();
+      expect(src, contains('runDictionaryStartupBackfills('), reason: host);
+      expect(src, isNot(contains('headwordIndexes:')), reason: host);
+    }
   });
 
   test('查词设置页在翻阅关闭时不露出词典翻阅分区', () {

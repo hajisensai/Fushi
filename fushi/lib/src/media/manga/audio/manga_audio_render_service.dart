@@ -24,6 +24,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render_plan.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_renderer.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_unscripted.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart'
     show mangaPayloadOcrSignature;
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
@@ -74,6 +75,13 @@ class MangaAudioVolume {
 
   MangaScriptFreshness get freshness =>
       script.freshness(mangaPayloadOcrSignature(payload));
+
+  /// 有字却没进演出稿的页（0 起；生成时静音，[mangaUnscriptedPages]）。演出稿过期时
+  /// 整卷要重新标注（生成也会拒绝），不另报。
+  List<int> get unscriptedPages =>
+      freshness == MangaScriptFreshness.needsReannotation
+      ? const <int>[]
+      : mangaUnscriptedPages(script, pageBlocks);
 }
 
 /// 载入一卷；不是本地漫画卷 / `manga.json` 读不出 → null。
@@ -196,9 +204,7 @@ Future<({bool verified, List<TtsRenderFlag> flags})> runMangaRenderJob(
   cancel.throwIfCancelled();
 
   // 句文件会被原地替换：先停掉这卷的播放（Windows 上被占用的文件换不掉）。
-  await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
-    job.bookKey,
-  ]);
+  await stopMangaVolumePlayback(appModel, job.bookKey);
   final AppMangaRenderBackend backend = await _backendFor(
     appModel,
     volume.script,
@@ -376,9 +382,7 @@ Future<bool> keepMangaCandidate(
     await renderer.discardCandidate(candidate);
     return false;
   }
-  await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
-    volume.bookKey,
-  ]);
+  await stopMangaVolumePlayback(appModel, volume.bookKey);
   final CastVoicingStore voicing = ttsVoicingStoreFor(appModel);
   final CastVoicingLedger ledger = await voicing.load(volume.bookKey);
   final bool kept = await renderer.keepCandidate(
@@ -431,9 +435,7 @@ Future<bool> dropMangaUnreadLines(
     return false;
   }
   // 要删这几句的音频文件：先停掉这卷的播放（Windows 上被占用的文件删不掉）。
-  await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
-    bookKey,
-  ]);
+  await stopMangaVolumePlayback(appModel, bookKey);
   final CastVoicingStore voicing = ttsVoicingStoreFor(appModel);
   final CastVoicingLedger ledger = await voicing.load(bookKey);
   final List<String> dropped = await target
@@ -588,3 +590,9 @@ Future<void> saveMangaVoiceAssignment(
   await store.save(volume.bookKey, latest);
   if (wasCurrent) volume.script.storeRevision = latest.storeRevision;
 });
+
+/// 替换、删除或解绑漫画卷音轨之前，先释放该卷正在播放的文件。
+Future<void> stopMangaVolumePlayback(
+  AudioProductionHost host,
+  String bookKey,
+) => host.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[bookKey]);

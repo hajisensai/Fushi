@@ -930,6 +930,41 @@ void main() {
       }
     }
 
+    test('按账户合计两个配置，排除未同意、停用、异站、异账户与已删除的配置', () async {
+      await profiles(6);
+      for (int id = 1; id <= 7; id++) {
+        await segment(
+          'book',
+          'Mine',
+          date: '2026-09-01',
+          chars: id * 10,
+          profileId: id,
+        );
+      }
+      await book('Mine', completedAt: DateTime(2026, 9, 1, 12));
+      final List<_Profile> accounts = <_Profile>[
+        const _Profile(),
+        const _Profile(blocked: true),
+        const _Profile(serverUrl: 'https://other.example/'),
+        const _Profile(accountId: 'different'),
+        const _Profile(consentAt: null),
+        const _Profile(uploadEnabled: false),
+        const _Profile(),
+      ];
+      for (final int id in <int>[1, 2]) {
+        final LocalShelf shelf = await buildAccountShelf(
+          db,
+          profileId: id,
+          account: accounts[id - 1],
+          defaultBaseUrl: Uri.parse('https://rank.example/'),
+          now: DateTime.utc(2026, 9, 2),
+          readProfile: (int p) async => accounts[p - 1],
+        );
+        expect(shelf.daily.single.chars, 30);
+        expect(shelf.entries, hasLength(1));
+      }
+    });
+
     test('多个 Profile：别的 Profile 的作品不上报，谁都没记录的照常上报（BUG-2870）', () async {
       await profiles(2);
       await book('Mine', completedAt: DateTime(2026, 9, 1, 12));
@@ -1465,4 +1500,24 @@ void main() {
       <String>['2016-10-01=3', '2026-09-30=4'],
     );
   });
+}
+
+class _Profile implements LeaderboardUploadProfile {
+  const _Profile({
+    this.accountId = 'same',
+    this.serverUrl,
+    this.consentAt = 1,
+    this.uploadEnabled = true,
+    bool blocked = false,
+  }) : uploadBlockedByOtherDevice = blocked;
+  @override
+  final String accountId;
+  @override
+  final String? serverUrl;
+  @override
+  final int? consentAt;
+  @override
+  final bool uploadEnabled;
+  @override
+  final bool uploadBlockedByOtherDevice;
 }

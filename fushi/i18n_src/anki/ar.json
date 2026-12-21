@@ -142,6 +142,7 @@
   "anki_fetching": "جارٍ الجلب…",
   "anki_field_mappings": "تعيين الحقول",
   "anki_field_not_mapped": "غير معيّن",
+  "anki_include_work_tags": "Add custom work tags to new cards",
   "anki_lapis_apply": "تطبيق النمط على Anki",
   "anki_lapis_apply_done": "تم تطبيق نمط Lapis. تم حفظ نسخة احتياطية أولاً.",
   "anki_lapis_apply_failed": "تعذر تطبيق النمط: $error",

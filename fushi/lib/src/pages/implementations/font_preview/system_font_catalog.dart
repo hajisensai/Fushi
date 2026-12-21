@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
-import 'package:fushi/src/reader/font_download_service.dart'
+import 'package:fushi/src/reader/font_file_health.dart'
     show kFontFileExtensions;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_platform/fushi_channels.dart';

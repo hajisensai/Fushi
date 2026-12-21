@@ -95,6 +95,37 @@ void main() {
     expect(await s.nextCard(s.defaultDeckId), c[0]);
   });
 
+  test('按牌组列表顺序，先父再子，组内按位置并遵守子级限额', () async {
+    final SrsDbStore s = await open();
+    final String root = s.defaultDeckId;
+    final String last = await s.createDeck('09001', parentId: root);
+    final String first = await s.createDeck('00001', parentId: root);
+    final String nested = await s.createDeck('nested', parentId: first);
+    Future<String> add(String deck, String word) async {
+      t += 1000;
+      final String note = await s.createNote(
+        noteTypeId: s.lapisNoteTypeId,
+        deckId: deck,
+        fieldsById: <String, String>{lapis('Expression'): word},
+      );
+      return (await s.cardsOfNote(note)).single.id;
+    }
+
+    final String a = await add(last, '雪');
+    final String b = await add(nested, '空');
+    final String c = await add(first, '犬');
+    final String d = await add(first, '海');
+    await s.setNewCardPositions(<String, int>{a: 1, b: 2, c: 4, d: 3});
+    await s.editFields(SrsEntityKind.deck, root, <String, Object?>{
+      SrsFieldKeys.deckNewOrder: SrsNewCardOrder.deck.wire,
+    });
+    await s.editFields(SrsEntityKind.deck, first, <String, Object?>{
+      SrsFieldKeys.deckLimits: <String, int>{'new': 2, 'review': 200},
+    });
+    expect(await drain(s), <String>[d, c, a]);
+    expect((await s.cardRow(b))!.newPosition, 2);
+  });
+
   test('改笔记的 FreqSort：名次随笔记刷新', () async {
     final SrsDbStore s = await open();
     final List<String> c = await addLapis(s, <(String, String)>[

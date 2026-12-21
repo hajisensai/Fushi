@@ -642,6 +642,7 @@ class HeadlessHost {
             invoke: () => adminInvoke,
             downloads: () => downloads,
             jobs: () => _jobs,
+            dictionaries: () => _dictionaries,
             srs: () => _srs,
             subscriptions: () => subscriptions,
           ),
@@ -950,7 +951,11 @@ class HeadlessHost {
     _videoScrape = null;
     // 引擎持有词典文件映射：停机释放（与 app 切数据根同一个出口）。启动半途失败
     // 也走这里——词典引擎在绑端口之前就装好了。
-    if (_dictionaries != null) await FushiDicts.disposeInstance();
+    if (_dictionaries case final ServerDictionaryHost dictionaries) {
+      // 启动期补写还在维护 isolate 里读写词典目录时不释放引擎。
+      await dictionaries.backfillsDone;
+      await FushiDicts.disposeInstance();
+    }
     _dictionaries = null;
   }
 
@@ -1088,6 +1093,7 @@ class HeadlessHost {
   /// 登记落 `local_audio_dbs` 偏好——与 app 的 `LocalAudioManager` 同目录同键，
   /// 服务端不做查词发音，只存、列、导出、删。
   late final LocalAudioLibraryStore localAudio = LocalAudioLibraryStore(
+    db: db,
     prefs: prefs,
     databaseDirectory: paths.localAudioLibraries,
   );

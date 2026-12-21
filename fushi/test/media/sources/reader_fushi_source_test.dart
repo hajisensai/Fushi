@@ -23,6 +23,7 @@ import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dar
     show InterconnectMangaCatalog;
 import 'package:fushi_engine/sync/ttu_filename.dart';
 
+import '../../helpers/test_sfnt.dart';
 import '../../pages/reader_history_source_corpus.dart';
 import '../../helpers/test_platform_services.dart';
 
@@ -134,7 +135,7 @@ void main() {
         final fontsDir = Directory(p.join(tempDir.path, 'fonts'));
         await fontsDir.create();
         final fontFile = File(p.join(fontsDir.path, 'font.ttf'));
-        await fontFile.writeAsBytes(<int>[0, 1, 0, 0]);
+        await fontFile.writeAsBytes(buildTestSfnt());
         final rawPath = p.join(fontsDir.path, '..', 'fonts', 'font.ttf');
 
         final result = ReaderFushiSource.customFontCssForEntries(
@@ -174,7 +175,7 @@ void main() {
         final fontsDir = Directory(p.join(tempDir.path, 'fonts'));
         await fontsDir.create();
         final fontFile = File(p.join(fontsDir.path, 'font.ttf'));
-        await fontFile.writeAsBytes(<int>[0, 1, 0, 0]);
+        await fontFile.writeAsBytes(buildTestSfnt());
 
         final result = ReaderSettings.customFontCssForEntries(
           <Map<String, dynamic>>[
@@ -200,7 +201,7 @@ void main() {
       await fontsDir.create();
       await outsideDir.create();
       final outsideFont = File(p.join(outsideDir.path, 'font.ttf'));
-      await outsideFont.writeAsBytes(<int>[0, 1, 0, 0]);
+      await outsideFont.writeAsBytes(buildTestSfnt());
 
       final result = ReaderFushiSource.customFontCssForEntries(
         <Map<String, dynamic>>[

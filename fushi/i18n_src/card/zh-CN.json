@@ -64,7 +64,7 @@
   "card_source_review_conflict_warning": "请避免同时在 Anki 和 Fushi 编辑这张卡；发生冲突时，修改会保留为本地草稿。",
   "card_source_review_continue": "从这里继续阅读",
   "card_source_review_draft_discard": "丢弃草稿",
-  "card_source_review_draft_existing": "已有未提交草稿，请先恢复或丢弃草稿，再进行新的修改。",
+  "card_source_review_draft_existing": "本机还有未提交的修改，不会自动写入 Anki。请先恢复或丢弃草稿，再进行新的修改。",
   "card_source_review_draft_resume": "恢复草稿",
   "card_source_review_draft_saved": "修改已保留为本地草稿，请恢复草稿后重新核对并手动提交。",
   "card_source_review_failed": "修改尚未保存，原卡可能已被修改或设备不可达。",

@@ -187,6 +187,20 @@ class DesktopTray {
   List<DesktopTrayMenuItem>? _items;
   String _tooltip = 'Fushi';
   bool _closeToTray = false;
+  bool _askBeforeClose = false;
+  VoidCallback? _onCloseRequested;
+
+  Future<bool> hideToTray() async {
+    if (!platformSupported) return false;
+    try {
+      return await _channel.invokeMethod<bool>('hideToTray') ?? false;
+    } on PlatformException catch (error) {
+      debugPrint('[Fushi] hide to tray failed: $error');
+      return false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
 
   /// 根 widget 挂载时装上回调。原生回调只在这之后才有意义，所以通道处理器也在
   /// 这里装。
@@ -194,11 +208,13 @@ class DesktopTray {
     required void Function(DesktopTrayEntry entry) onEntry,
     required VoidCallback onHiddenToTray,
     VoidCallback? onActivate,
+    VoidCallback? onCloseRequested,
   }) {
     if (!platformSupported) return;
     _onEntry = onEntry;
     _onHiddenToTray = onHiddenToTray;
     _onActivate = onActivate;
+    _onCloseRequested = onCloseRequested;
     _channel.setMethodCallHandler(_handleNativeCall);
   }
 
@@ -207,6 +223,7 @@ class DesktopTray {
     _onEntry = null;
     _onHiddenToTray = null;
     _onActivate = null;
+    _onCloseRequested = null;
     _channel.setMethodCallHandler(null);
   }
 
@@ -221,6 +238,8 @@ class DesktopTray {
           call.arguments,
         );
         if (entry != null) _onEntry?.call(entry);
+      case 'onCloseRequested':
+        _onCloseRequested?.call();
       case 'onActivate':
         _onActivate?.call();
       case 'onHiddenToTray':
@@ -235,8 +254,10 @@ class DesktopTray {
     required List<DesktopTrayMenuItem> items,
     required String tooltip,
     required bool closeToTray,
+    bool askBeforeClose = false,
   }) {
     if (!platformSupported) return;
+    _askBeforeClose = askBeforeClose && _onCloseRequested != null;
     _items = items;
     _tooltip = tooltip;
     _closeToTray = closeToTray;
@@ -246,6 +267,7 @@ class DesktopTray {
   /// 设置页切「关闭时最小化到托盘」：立刻生效，不等根 widget 下一次重建。
   void setCloseToTray(bool closeToTray) {
     if (!platformSupported) return;
+    _askBeforeClose = false;
     _closeToTray = closeToTray;
     _push();
   }
@@ -257,6 +279,7 @@ class DesktopTray {
     final String signature = <String>[
       _tooltip,
       '$_closeToTray',
+      '$_askBeforeClose',
       for (final DesktopTrayMenuItem item in items)
         item.separator ? '-' : '${item.entry!.id}=${item.label}',
     ].join('\n');
@@ -275,6 +298,7 @@ class DesktopTray {
         'visible': true,
         'tooltip': tooltip,
         'closeToTray': closeToTray,
+        if (_askBeforeClose) 'askBeforeClose': true,
         'items': <Map<String, Object>>[
           for (final DesktopTrayMenuItem item in items) item.toWire(),
         ],

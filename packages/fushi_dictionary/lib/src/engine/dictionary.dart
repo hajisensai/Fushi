@@ -3,6 +3,7 @@ import 'dart:convert';
 import '../language/language_base.dart';
 import '../language/learning_language.dart';
 import 'dictionary_buckets.dart';
+import 'dictionary_display_name.dart';
 
 export 'dictionary_buckets.dart';
 
@@ -202,8 +203,7 @@ class Dictionary {
 
   /// 该显示给用户看的名字：改过名用改的，否则用真名。**所有面向用户的词典名
   /// 渲染点都必须走这里**，而不是直接读 [name]。
-  String get effectiveDisplayName =>
-      _firstNonEmpty(<String?>[displayName]) ?? name;
+  String get effectiveDisplayName => dictionaryDisplayName(name, displayName);
 
   static String? _firstNonEmpty(List<String?> candidates) {
     for (final String? candidate in candidates) {

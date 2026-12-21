@@ -492,6 +492,8 @@ class _TtsHandlers {
       'taskId': ttsMangaWireKey(bookKey),
       if (pending) 'alreadyQueued': true,
       'render': ttsRenderJobJson(job),
+      // 有字却没进演出稿的页（1 起）：生成时静音。调用方可先 tts annotate 只标这些页。
+      'unscriptedPages': ttsMangaUnscriptedPagesJson(volume),
     };
   }
 

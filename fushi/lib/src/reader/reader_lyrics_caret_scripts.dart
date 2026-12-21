@@ -197,22 +197,28 @@ window.fushiLyricsCaret = {
     if (!r) {
       r = document.createElement('div');
       r.id = 'fushi-lyrics-caret-ring';
-      r.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483646;' +
+      r.style.cssText = 'position:absolute;pointer-events:none;z-index:2147483646;' +
         'box-sizing:border-box;border-radius:3px;display:none;';
-      document.documentElement.appendChild(r);
+      r.setAttribute('aria-hidden', 'true');
     }
     this._ring = r;
     this._applyRingStyle();
     return r;
   },
   _drawRing: function(rect) {
+    // Share the scrolling container's spring and the cue's scaling transform.
+    var cue = this.node && this.node.parentElement.closest('.cue');
+    if (!cue || !cue.offsetWidth || !cue.offsetHeight) { this._hideRing(); return; }
+    var bounds = cue.getBoundingClientRect();
+    var sx = bounds.width / cue.offsetWidth, sy = bounds.height / cue.offsetHeight;
+    if (!sx || !sy) { this._hideRing(); return; }
     var r = this._ensureRing();
-    var pad = 1;
+    if (r.parentNode !== cue) cue.appendChild(r);
     r.style.display = 'block';
-    r.style.left = (rect.left - pad) + 'px';
-    r.style.top = (rect.top - pad) + 'px';
-    r.style.width = (rect.width + pad * 2) + 'px';
-    r.style.height = (rect.height + pad * 2) + 'px';
+    r.style.left = ((rect.left - bounds.left) / sx - cue.clientLeft - 1) + 'px';
+    r.style.top = ((rect.top - bounds.top) / sy - cue.clientTop - 1) + 'px';
+    r.style.width = (rect.width / sx + 2) + 'px';
+    r.style.height = (rect.height / sy + 2) + 'px';
   },
   _hideRing: function() {
     if (this._ring) this._ring.style.display = 'none';

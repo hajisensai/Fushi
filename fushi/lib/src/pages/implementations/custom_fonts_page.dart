@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:dio/dio.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
+import 'package:fushi/src/reader/font_file_health.dart';
 import 'package:fushi_engine/media/media_pref_keys.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/base_page.dart';
@@ -17,12 +18,14 @@ import 'package:fushi/src/pages/implementations/font_preview/font_target_preview
 import 'package:fushi/src/pages/implementations/font_preview/system_font_browser_page.dart';
 import 'package:fushi/src/pages/implementations/font_preview/system_font_catalog.dart';
 import 'package:fushi/src/reader/font_catalog.dart';
+import 'package:fushi/src/reader/font_language_scope.dart';
 import 'package:fushi/src/reader/font_download_service.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/sync/app_font_sync_local.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_grid.dart';
 import 'package:fushi/src/utils/components/fushi_search.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -53,7 +56,10 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_core/fushi_core.dart'
+    show FushiDatabase, PrefCodec, PrefsCore;
+import 'package:fushi/src/models/prefs_core_access.dart';
+import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:path/path.dart' as p;
 
 /// A font added from a target-specific entry point must immediately belong to
@@ -116,6 +122,7 @@ class CustomFontCatalogRow {
     required this.path,
     required Map<FontTarget, bool> targetEnabled,
     Map<String, double> axes = const <String, double>{},
+    this.languages = FontLanguageScope.all,
   }) : targetEnabled = Map<FontTarget, bool>.of(targetEnabled),
        axes = Map<String, double>.of(axes);
 
@@ -127,6 +134,10 @@ class CustomFontCatalogRow {
   /// 这款字体手动设定的可变轴值（[FontCatalogEntry.axes]）。行 ↔ 目录状态互转时
   /// 原样带着走，否则改一次用途开关就会把轴设置冲掉。
   final Map<String, double> axes;
+
+  /// 这款字体的内容语言范围（[FontCatalogEntry.languages]）；与 [axes] 一样行 ↔ 目录
+  /// 状态互转时原样带着走。
+  FontLanguageScope languages;
 
   bool get isFile => path != null;
 
@@ -153,6 +164,7 @@ List<CustomFontCatalogRow> customFontCatalogRowsFromState(
             path: font.path,
             targetEnabled: <FontTarget, bool>{},
             axes: font.axes,
+            languages: font.languages,
           ),
       };
 
@@ -209,6 +221,7 @@ FontCatalogState customFontCatalogStateFromRows(
         name: row.name,
         path: row.path,
         axes: Map<String, double>.unmodifiable(row.axes),
+        languages: row.languages,
       ),
     );
     for (final FontTarget target in FontTarget.values) {
@@ -245,17 +258,101 @@ bool customFontFileStillReferenced(
   List<CustomFontCatalogRow> rows,
   String filePath,
 ) {
-  return rows.any((CustomFontCatalogRow row) => row.path == filePath);
+  return rows.any((CustomFontCatalogRow row) {
+    final String? path = row.path;
+    return path != null && p.equals(path, filePath);
+  });
 }
 
-/// 删除字体行后清理文件：[rows] 是删除后的目录，仍有别的行引用 [filePath] 时
-/// 不删。返回是否真删了文件；IO 失败抛 [FileSystemException]（调用方决定怎么
-/// 报）。字体库页与控制通道（`CustomFontLibrary`）共用。
-Future<bool> deleteCustomFontFileIfUnreferenced(
-  List<CustomFontCatalogRow> rows,
-  String filePath,
-) async {
+/// 字体文件在**本份目录之外**还有没有引用：`<appDirectory>/custom_fonts` 是所有配置共用的
+/// 一个目录，一份配置删掉一行，别的配置（`profile_settings` 快照，含作品级组合）或全局 /
+/// 作品会话那一份可能还挂着同一个文件。
+///
+/// 口径：连接偏好缓存里字体路径键的生效值与全局值（经 [PrefsCore] 读出，已是本机路径），
+/// 加上**非激活**配置快照里的同名行（库内形态，经 [FushiDatabase.localPrefValue] 换成本机
+/// 路径；激活配置的快照是切走时才刷新的旧副本，它的当前值就是 live 偏好）。路径按本机
+/// 平台的规则比较（[p.equals]）。
+Future<bool> customFontFileReferencedElsewhere({
+  required FushiDatabase database,
+  required String filePath,
+}) async {
+  final PrefsCore core = appPrefsCore(database);
+  for (final String shortKey in ReaderSettings.fontPathPersistenceKeys) {
+    final String dbKey = dbSourcePrefKey(kReaderSourcePersistedKey, shortKey);
+    for (final String? value in <String?>[
+      core.rawOf(dbKey),
+      core.baseRawOf(dbKey),
+    ]) {
+      if (value != null && _fontPrefValueReferences(value, filePath)) {
+        return true;
+      }
+    }
+  }
+  final int activeProfileId = await database.resolveActiveProfileId();
+  for (final String shortKey in ReaderSettings.fontPathPersistenceKeys) {
+    final String dbKey = dbSourcePrefKey(kReaderSourcePersistedKey, shortKey);
+    for (final Map<int, String> rows in <Map<int, String>>[
+      await database.profileSettingValuesOf(ProfileKeys.categoryPref, dbKey),
+      // 存量整份快照的旧 category（`reader` + 短键，见 normalizeLegacySettingKey）。
+      await database.profileSettingValuesOf(
+        ProfileKeys.categoryReader,
+        shortKey,
+      ),
+    ]) {
+      for (final MapEntry<int, String> row in rows.entries) {
+        if (row.key == activeProfileId) continue;
+        if (_fontPrefValueReferences(
+          database.localPrefValue(dbKey, row.value),
+          filePath,
+        )) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+/// 一条字体路径偏好值（目录 `{fonts: [{path}]}` 或列表 `[{path}]`，本机形态）里有没有
+/// 指向 [filePath] 的条目。解不开的值当没有引用（坏数据不该挡住别的配置删文件）。
+bool _fontPrefValueReferences(String raw, String filePath) {
+  final Object? decoded = PrefCodec.decodeUntyped(raw);
+  if (decoded is! String) return false;
+  final Object? json = _tryJsonDecode(decoded);
+  final Object? rows = json is Map<String, dynamic> ? json['fonts'] : json;
+  if (rows is! List<dynamic>) return false;
+  return rows.any(
+    (dynamic row) =>
+        row is Map<String, dynamic> &&
+        row['path'] is String &&
+        p.equals(row['path'] as String, filePath),
+  );
+}
+
+Object? _tryJsonDecode(String text) {
+  try {
+    return jsonDecode(text);
+  } on FormatException {
+    return null;
+  }
+}
+
+/// 删除字体行后清理文件：[rows] 是删除后的目录，仍有别的行引用 [filePath]、或别的配置 /
+/// 全局那一份还引用它（[customFontFileReferencedElsewhere]）时不删。返回是否真删了文件；
+/// IO 失败抛 [FileSystemException]（调用方决定怎么报）。字体库页与控制通道
+/// （`CustomFontLibrary`）共用。
+Future<bool> deleteCustomFontFileIfUnreferenced({
+  required FushiDatabase database,
+  required List<CustomFontCatalogRow> rows,
+  required String filePath,
+}) async {
   if (customFontFileStillReferenced(rows, filePath)) return false;
+  if (await customFontFileReferencedElsewhere(
+    database: database,
+    filePath: filePath,
+  )) {
+    return false;
+  }
   final File file = File(filePath);
   if (!await file.exists()) return false;
   await file.delete();
@@ -450,64 +547,19 @@ class CustomFontsPage extends BasePage {
   BasePageState createState() => _CustomFontsPageState();
 }
 
-/// 阅读器设置的 DB 偏好 key：经单一真相编码器 [dbSourcePrefKey]（`reader_fushi`
-/// 是冻结的历史 sourceId，旧数据兼容，勿改）。
-String _readerPrefKey(String shortKey) =>
-    dbSourcePrefKey(kReaderSourcePersistedKey, shortKey);
-
-/// 读字体目录状态：优先 v2 的 `font_catalog` + `font_targets` 两键，解析不出来
-/// 就从各用途的旧列表（`fontsForTarget`）合成。页面与浏览器扩展字体端点共用。
-Future<FontCatalogState> readCustomFontCatalogState({
-  required FushiDatabase database,
-  required ReaderSettings settings,
-}) async {
-  final String? catalogJson = await database.getPref(
-    _readerPrefKey(ReaderSettings.fontCatalogKey),
-  );
-  final String? targetsJson = await database.getPref(
-    _readerPrefKey(ReaderSettings.fontTargetsKey),
-  );
-  if (catalogJson != null && targetsJson != null) {
-    final FontCatalogState? state = FontCatalogState.tryParse(
-      catalogJson: catalogJson,
-      targetsJson: targetsJson,
-      targetKeys: <String>[
-        for (final FontTarget target in FontTarget.values)
-          ReaderSettings.fontKeyForTarget(target),
-      ],
-    );
-    if (state != null) return state;
-  }
-  return FontCatalogState.fromLegacy(<String, List<Map<String, dynamic>>>{
-    for (final FontTarget target in FontTarget.values)
-      ReaderSettings.fontKeyForTarget(target): settings.fontsForTarget(target),
-  });
-}
-
-/// 把字体目录状态写穿 DB（v2 两键 + 各用途旧列表），再刷新所有消费端：
+/// 把字体目录状态写进偏好（v2 两键 + 各用途旧列表，经 [ReaderSettings.saveFontLibraryState]
+/// 走连接的偏好缓存：路径换算、作品级配置会话改道都在那里），再刷新所有消费端：
 /// [ReaderSettings] 缓存、app 全局字体、Windows 的 galgame 分层窗、活着的阅读器。
-/// 页面与浏览器扩展字体端点共用——扩展下载的字体也要立刻在 app 里生效。
+/// 页面、控制通道、浏览器扩展字体端点与字体同步共用——扩展下载的字体也要立刻在 app 里生效。
+/// 读目录状态的对应口是 [ReaderSettings.fontLibraryState]，[scope] 两边要一致。
 Future<void> persistCustomFontState({
   required AppModel appModel,
   required ReaderSettings settings,
   required FontCatalogState state,
   required Map<String, List<Map<String, dynamic>>> legacy,
+  FontLibraryScope scope = FontLibraryScope.effective,
 }) async {
-  await appModel.database.setPref(
-    _readerPrefKey(ReaderSettings.fontCatalogKey),
-    jsonEncode(state.toCatalogJson()),
-  );
-  await appModel.database.setPref(
-    _readerPrefKey(ReaderSettings.fontTargetsKey),
-    jsonEncode(state.toTargetsJson()),
-  );
-  for (final MapEntry<String, List<Map<String, dynamic>>> entry
-      in legacy.entries) {
-    await appModel.database.setPref(
-      _readerPrefKey(entry.key),
-      jsonEncode(entry.value),
-    );
-  }
+  await settings.saveFontLibraryState(state, legacy, scope: scope);
   await settings.initialise();
   await appModel.refreshAppFont();
   // 平台门在**取单例之前**：GalHookTextOverlayController.instance 会把整套 galgame
@@ -518,6 +570,33 @@ Future<void> persistCustomFontState({
   }
   ReaderFushiSource.onSettingsChangedLive?.call();
 }
+
+/// 扩展和手动同步共用同一个全局字体库，尚未打开阅读器时也能按当前库解析路径。
+Future<ReaderSettings> fontLibrarySettings(AppModel appModel) async {
+  final ReaderSettings? current = ReaderFushiSource.readerSettings;
+  if (current != null) return current;
+  final ReaderSettings settings = ReaderSettings(appModel.database);
+  await settings.initialise();
+  return ReaderFushiSource.readerSettings ??= settings;
+}
+
+/// 应用侧注入写穿偏好并通知渲染器的入口，保持同步域与页面的依赖单向。
+AppFontSyncLocal appFontSyncLocal(AppModel appModel) => AppFontSyncLocal(
+  root: () => customFontsDirectory(appModel.appDirectory).path,
+  settings: () => fontLibrarySettings(appModel),
+  persist:
+      (
+        ReaderSettings settings,
+        FontCatalogState state,
+        Map<String, List<Map<String, dynamic>>> legacy,
+      ) => persistCustomFontState(
+        appModel: appModel,
+        settings: settings,
+        state: state,
+        legacy: legacy,
+        scope: FontLibraryScope.global,
+      ),
+);
 
 /// 字体落地目录：`<appDirectory>/custom_fonts`。不存在时创建。
 Directory customFontsDirectory(Directory appDirectory) {
@@ -556,10 +635,7 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
         ReaderFushiSource.readerSettings = settings;
       }
       _settings = settings;
-      final FontCatalogState state = await readCustomFontCatalogState(
-        database: appModelNoUpdate.database,
-        settings: settings,
-      );
+      final FontCatalogState state = settings.fontLibraryState();
       if (!mounted) return;
       setState(() {
         _fonts = customFontCatalogRowsFromState(state);
@@ -752,7 +828,10 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
       debugPrint('[fushi-fonts] import failed: $e');
       if (!quiet) {
         FushiToast.show(
-          msg: t.custom_fonts_archive_error,
+          // 坏字体在落地时就被拒（BUG-6230）：说清是哪个文件、为什么不能用。
+          msg: e is FontFileRejectedException
+              ? '${e.fileName}: ${fontFileProblemLabel(e.problem)}'
+              : t.custom_fonts_archive_error,
           severity: ToastSeverity.error,
         );
       }
@@ -821,10 +900,14 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
       if (mounted && !result.cancelled) Navigator.pop(context);
       if (result.cancelled) return;
       if (result.error != null) {
+        final FontFileRejectedException? rejected = result.rejected;
         FushiToast.show(
           msg: result.unreachable
               ? '${t.custom_fonts_download_failed}\n'
                     '${t.custom_fonts_download_unreachable_hint}'
+              : rejected != null
+              ? '${t.custom_fonts_download_failed}: '
+                    '${fontFileProblemLabel(rejected.problem)}'
               : '${t.custom_fonts_download_failed}: ${result.error}',
           toastLength: Toast.LENGTH_LONG,
           severity: ToastSeverity.error,
@@ -1123,12 +1206,24 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
         state: _specimenStateFor(row),
         // 与用途开关同一判据：键在即挂上（值是历史的 enabled 标记）。
         targets: row.targets,
+        languages: row.languages,
         metadata: _metadata[row.identity],
         missingOnSystem: _missingOnSystem(row),
         // native 分层窗只吃裸 sfnt；WOFF/WOFF2 勾了游戏用途下游会静默跳过，
         // 详情页直接把那枚用途按钮置灰，别让用户白设。
         unsupportedTargets: _unsupportedTargetsFor(row),
+        unavailableReason: _unavailableReasonFor(row),
       );
+
+  /// 文件字体用不了的具体原因：与 app 界面 / 阅读器 / 词典 / 卡面同一个判据
+  /// （`FontFileHealth`，解析时已算好并缓存），这里只取不算。
+  String? _unavailableReasonFor(CustomFontCatalogRow row) {
+    final String? path = row.path;
+    if (path == null) return null;
+    final FontFileHealth? health = FontFileHealth.peek(path);
+    final FontFileProblem? problem = health?.problem;
+    return problem == null ? null : fontFileProblemLabel(problem);
+  }
 
   FontLibraryTraits _traitsOf(CustomFontCatalogRow row) => fontLibraryTraitsFor(
     name: row.name,
@@ -1192,8 +1287,12 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
     await _save();
     if (filePath != null) {
       try {
-        await deleteCustomFontFileIfUnreferenced(_fonts, filePath);
-      } catch (e, stack) {
+        await deleteCustomFontFileIfUnreferenced(
+          database: appModel.database,
+          rows: _fonts,
+          filePath: filePath,
+        );
+      } on FileSystemException catch (e, stack) {
         ErrorLogService.instance.log('CustomFontsPage.deleteFont', e, stack);
         debugPrint('[Fushi] failed to delete font file $filePath: $e');
       }
@@ -1244,6 +1343,13 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
         ..clear()
         ..addAll(axes);
     });
+    _save();
+  }
+
+  /// 详情面板改了内容语言范围：整份换掉并落盘（活着的阅读器 / 查词弹窗随
+  /// `persistCustomFontState` 的刷新按新范围重建字体链）。
+  void _setLanguages(int index, FontLanguageScope languages) {
+    setState(() => _fonts[index].languages = languages);
     _save();
   }
 
@@ -1381,6 +1487,10 @@ class _CustomFontsPageState extends BasePageState<CustomFontsPage> {
       onAxisValuesChanged: (Map<String, double> axes) {
         final int at = _indexOfIdentity(row.identity);
         if (at >= 0) _setAxes(at, axes);
+      },
+      onLanguagesChanged: (FontLanguageScope languages) {
+        final int at = _indexOfIdentity(row.identity);
+        if (at >= 0) _setLanguages(at, languages);
       },
       onToggleTarget: (FontTarget target) {
         final int at = _indexOfIdentity(row.identity);

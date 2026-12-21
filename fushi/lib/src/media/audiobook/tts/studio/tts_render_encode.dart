@@ -322,6 +322,7 @@ class TtsChapterManifest {
     required this.durationsMs,
     required this.pausePreset,
     required this.loudnorm,
+    this.opus = false,
     this.gapsMs,
     this.presetId,
     this.verification,
@@ -336,6 +337,9 @@ class TtsChapterManifest {
   /// [TtsPausePreset.name]。
   final String pausePreset;
   final bool loudnorm;
+
+  /// 供补录沿用实际编码，不参与时效判断。改变编码偏好不会让旧章节过期。
+  final bool opus;
 
   /// 编码时实际插的停顿（[ttsChapterGapsMs]）；null = 旧 sidecar（那时停顿只由
   /// 预设决定）。
@@ -360,6 +364,7 @@ class TtsChapterManifest {
         durationsMs: durationsMs,
         pausePreset: pausePreset,
         loudnorm: loudnorm,
+        opus: opus,
         gapsMs: gapsMs,
         presetId: presetId,
         verification: verification,
@@ -399,6 +404,7 @@ class TtsChapterManifest {
     'durationsMs': durationsMs,
     'pause': pausePreset,
     'loudnorm': loudnorm,
+    if (opus) 'opus': true,
     if (gapsMs != null) 'gaps': gapsMs,
     if (presetId != null) 'preset': presetId,
     if (verification != null) 'asr': verification!.toJson(),
@@ -451,6 +457,7 @@ class TtsChapterManifest {
       durationsMs: d,
       pausePreset: pause,
       loudnorm: loudnorm,
+      opus: json['opus'] == true,
       gapsMs: g,
       presetId: preset is String && preset.isNotEmpty ? preset : null,
       verification: TtsChapterVerification.fromJson(json['asr']),
@@ -496,12 +503,13 @@ const String kTtsLoudnormFilter = 'loudnorm=I=-19:TP=-3:LRA=11';
 
 /// 编码滤镜链：先按清单时间戳补静音 / 丢样本（`aresample=async`，成品时间轴贴住
 /// [buildTtsConcatList] 的 `duration`），可选 loudnorm（它内部重采样到 192 kHz），
-/// 最后统一重采样到 [kTtsOutputSampleRate]。
-String buildTtsChapterFilter({required bool loudnorm}) => <String>[
-  'aresample=async=1:min_hard_comp=0.010:first_pts=0',
-  if (loudnorm) kTtsLoudnormFilter,
-  'aresample=$kTtsOutputSampleRate',
-].join(',');
+/// 最后按目标编码重采样，AAC 用 [kTtsOutputSampleRate]，Opus 用 48 kHz。
+String buildTtsChapterFilter({required bool loudnorm, bool opus = false}) =>
+    <String>[
+      'aresample=async=1:min_hard_comp=0.010:first_pts=0',
+      if (loudnorm) kTtsLoudnormFilter,
+      'aresample=${opus ? 48000 : kTtsOutputSampleRate}',
+    ].join(',');
 
 /// `ffmpeg -filters` 的输出里有没有某个滤镜（行形如 ` ... loudnorm   A->A  …`）。
 bool ffmpegFiltersListHas(String filtersOutput, String filter) => RegExp(
@@ -525,6 +533,7 @@ List<String> buildTtsChapterEncodeArgs({
   required String listPath,
   required String outputPath,
   bool loudnorm = false,
+  bool opus = false,
 }) => <String>[
   '-y',
   '-f',
@@ -535,13 +544,13 @@ List<String> buildTtsChapterEncodeArgs({
   listPath,
   '-vn',
   '-af',
-  buildTtsChapterFilter(loudnorm: loudnorm),
+  buildTtsChapterFilter(loudnorm: loudnorm, opus: opus),
   '-ac',
   '1',
   '-c:a',
-  'aac',
+  opus ? 'libopus' : 'aac',
   '-b:a',
-  '96k',
+  opus ? '48k' : '96k',
   '-f',
   'mp4',
   outputPath,
@@ -561,6 +570,7 @@ Future<void> encodeTtsChapterAudio({
   required TtsRenderCancelToken cancel,
   required void Function(String summary) onFailure,
   bool loudnorm = false,
+  bool opus = false,
 }) async {
   cancel.throwIfCancelled();
   final String listPath = p.setExtension(outputPath, '.ffconcat');
@@ -577,6 +587,7 @@ Future<void> encodeTtsChapterAudio({
   final List<String> args = buildTtsChapterEncodeArgs(
     listPath: listPath,
     outputPath: partPath,
+    opus: opus,
     loudnorm: loudnorm,
   );
   int totalMs = 0;

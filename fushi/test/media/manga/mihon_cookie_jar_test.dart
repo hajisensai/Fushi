@@ -116,6 +116,23 @@ void main() {
       expect(store.cookies, isEmpty);
     });
 
+    test('清除落盘失败后再次明确清除，重启也不能恢复旧登录态', () async {
+      final MihonCookieJar store = jar();
+      await store.replaceForHost('bookwalker.jp', <MangaCookie>[
+        cookie('session'),
+      ]);
+      final Directory blocked = await Directory('${file().path}.tmp').create();
+      await expectLater(
+        store.clearForHost('bookwalker.jp'),
+        throwsA(isA<FileSystemException>()),
+      );
+      await blocked.delete();
+      await store.clearForHost('bookwalker.jp');
+      final MihonCookieJar reopened = jar();
+      await reopened.ensureLoaded();
+      expect(reopened.cookies, isEmpty);
+    });
+
     test('clearForHost 只清该站，其它站保留', () async {
       final MihonCookieJar store = jar();
       await store.replaceForHost('bookwalker.jp', <MangaCookie>[

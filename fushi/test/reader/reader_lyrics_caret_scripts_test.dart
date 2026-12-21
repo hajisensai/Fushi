@@ -7,6 +7,13 @@ void main() {
   group('ReaderLyricsCaretScripts.source()', () {
     final String src = ReaderLyricsCaretScripts.source();
 
+    test('anchor ring inside each transformed cue, not the viewport', () {
+      expect(src, contains("closest('.cue')"));
+      expect(src, contains('cue.appendChild(r)'));
+      expect(src, contains('(rect.left - bounds.left) / sx'));
+      expect(src, contains('(rect.top - bounds.top) / sy'));
+    });
+
     test('defines the fushiLyricsCaret object and core API', () {
       expect(src, contains('window.fushiLyricsCaret'));
       for (final String fn in <String>[

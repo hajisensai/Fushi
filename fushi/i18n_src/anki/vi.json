@@ -142,6 +142,7 @@
   "anki_fetching": "Đang tải…",
   "anki_field_mappings": "Ánh xạ trường",
   "anki_field_not_mapped": "Chưa ánh xạ",
+  "anki_include_work_tags": "Add custom work tags to new cards",
   "anki_lapis_apply": "Áp dụng kiểu lên Anki",
   "anki_lapis_apply_done": "Đã áp dụng kiểu Lapis. Bản sao lưu đã được tạo trước.",
   "anki_lapis_apply_failed": "Không thể áp dụng kiểu: $error",

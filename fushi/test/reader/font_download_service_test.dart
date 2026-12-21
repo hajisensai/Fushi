@@ -11,9 +11,12 @@ import 'package:archive/archive.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/font_download_service.dart';
+import 'package:fushi/src/reader/font_file_health.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 import 'package:path/path.dart' as p;
+
+import '../helpers/test_sfnt.dart';
 
 Uint8List _bytes(List<int> header, {int pad = 16}) =>
     Uint8List.fromList(<int>[...header, ...List<int>.filled(pad, 0x41)]);
@@ -53,6 +56,14 @@ final Uint8List kWoff2 = _bytes(<int>[
   0x00,
 ]);
 final Uint8List kTtc = _bytes(<int>[0x74, 0x74, 0x63, 0x66]);
+
+// 上面是只有魔数的字节（魔数嗅探用）；导入 / 下载落地要过 FontFileHealth 的完整判定，
+// 用结构合法的字体。
+final Uint8List kGoodTtf = buildTestSfnt();
+final Uint8List kGoodBold = buildTestSfnt(weight: 700);
+final Uint8List kRealWoff2 = File(
+  'test/fixtures/fonts/Roboto-Regular.woff2',
+).readAsBytesSync();
 
 Future<File> _write(Directory dir, String name, List<int> bytes) async {
   final File f = File(p.join(dir.path, name));
@@ -150,7 +161,7 @@ void main() {
 
   group('importFile', () {
     test('单字体文件复制为 <name>_<epochMs><ext>', () async {
-      final File src = await _write(tmp, 'KleeOne-Regular.ttf', kTtf);
+      final File src = await _write(tmp, 'KleeOne-Regular.ttf', kGoodTtf);
       final List<ImportedFontFile> out = await service.importFile(
         src,
         fileName: 'KleeOne-Regular.ttf',
@@ -164,13 +175,13 @@ void main() {
         reason: base,
       );
       expect(p.dirname(out.single.path), fontsDir.path);
-      expect(await File(out.single.path).readAsBytes(), kTtf);
+      expect(await File(out.single.path).readAsBytes(), kGoodTtf);
       // 源文件不动。
       expect(await src.exists(), isTrue);
     });
 
     test('overrideName 决定显示名；无扩展名文件按魔数定扩展名', () async {
-      final File src = await _write(tmp, 'download', kWoff2);
+      final File src = await _write(tmp, 'download', kRealWoff2);
       final List<ImportedFontFile> out = await service.importFile(
         src,
         fileName: 'download',
@@ -185,8 +196,8 @@ void main() {
         tmp,
         'pack.zip',
         _zipOf(<String, List<int>>{
-          'Foo-Regular.ttf': kTtf,
-          'sub/Foo-Bold.otf': kOtf,
+          'Foo-Regular.ttf': kGoodTtf,
+          'sub/Foo-Bold.otf': kGoodBold,
           'OFL.txt': utf8.encode('license'),
         }),
       );
@@ -208,8 +219,8 @@ void main() {
         tmp,
         'pack.zip',
         _zipOf(<String, List<int>>{
-          'Foo-Bold.ttf': kOtf,
-          'Foo-Regular.ttf': kTtf,
+          'Foo-Bold.ttf': kGoodBold,
+          'Foo-Regular.ttf': kGoodTtf,
         }),
       );
       final List<ImportedFontFile> out = await service.importFile(
@@ -220,7 +231,7 @@ void main() {
       expect(out, hasLength(1));
       expect(out.single.name, 'Foo Bar');
       expect(p.basename(out.single.path), startsWith('Foo Bar_'));
-      expect(await File(out.single.path).readAsBytes(), kTtf);
+      expect(await File(out.single.path).readAsBytes(), kGoodTtf);
     });
 
     test('加密 zip 走统一解包点：口令错了重问，对了解出全部字体', () async {
@@ -228,8 +239,8 @@ void main() {
         tmp,
         'locked.zip',
         _zipOf(<String, List<int>>{
-          'Foo-Regular.ttf': kTtf,
-          'sub/Foo-Bold.otf': kOtf,
+          'Foo-Regular.ttf': kGoodTtf,
+          'sub/Foo-Bold.otf': kGoodBold,
           'OFL.txt': utf8.encode('license'),
         }, password: 'fushi-pw'),
       );
@@ -251,7 +262,7 @@ void main() {
         'Foo-Bold',
       ]);
       expect(passwords.previousWrong, <bool>[false, true]);
-      expect(await File(out.first.path).readAsBytes(), kTtf);
+      expect(await File(out.first.path).readAsBytes(), kGoodTtf);
       expect(p.dirname(out.first.path), fontsDir.path);
     });
 
@@ -260,7 +271,7 @@ void main() {
         tmp,
         'locked.zip',
         _zipOf(<String, List<int>>{
-          'Foo-Regular.ttf': kTtf,
+          'Foo-Regular.ttf': kGoodTtf,
         }, password: 'fushi-pw'),
       );
       final FontDownloadService locked = FontDownloadService(
@@ -286,16 +297,101 @@ void main() {
       );
     });
 
-    test('既不是字体也不是压缩包 → FormatException', () async {
+    test('既不是字体也不是压缩包 → 拒收（unsupportedFormat）', () async {
       final File junk = await _write(tmp, 'x.7z', utf8.encode('7z?'));
-      expect(
-        () => service.importFile(junk, fileName: 'x.7z'),
-        throwsA(isA<FormatException>()),
+      await expectLater(
+        service.importFile(junk, fileName: 'x.7z'),
+        throwsA(
+          isA<FontFileRejectedException>().having(
+            (FontFileRejectedException e) => e.problem,
+            'problem',
+            FontFileProblem.unsupportedFormat,
+          ),
+        ),
       );
       expect(
         fontsDir.existsSync() ? fontsDir.listSync() : <FileSystemEntity>[],
         isEmpty,
       );
+    });
+
+    // BUG-6230：坏字体在落地时就被拒，不进字体库（以前照样登记，之后才在字体库里显示
+    // 「无法加载」）。
+    test('魔数对、结构坏的字体 → 拒收（undecodable），字体目录里不留文件', () async {
+      final File src = await _write(tmp, 'Broken.ttf', kTtf);
+      await expectLater(
+        service.importFile(src, fileName: 'Broken.ttf'),
+        throwsA(
+          isA<FontFileRejectedException>()
+              .having(
+                (FontFileRejectedException e) => e.problem,
+                'problem',
+                FontFileProblem.undecodable,
+              )
+              .having(
+                (FontFileRejectedException e) => e.fileName,
+                'fileName',
+                'Broken.ttf',
+              ),
+        ),
+      );
+      expect(fontsDir.listSync(), isEmpty);
+    });
+
+    test('WOFF2 压缩流坏了（容器头对）→ 完整解码后拒收', () async {
+      final Uint8List broken = Uint8List.fromList(kRealWoff2);
+      for (int i = broken.length ~/ 2; i < broken.length ~/ 2 + 256; i++) {
+        broken[i] = 0xFF;
+      }
+      final File src = await _write(tmp, 'Broken.woff2', broken);
+      await expectLater(
+        service.importFile(src, fileName: 'Broken.woff2'),
+        throwsA(isA<FontFileRejectedException>()),
+      );
+      expect(fontsDir.listSync(), isEmpty);
+    });
+
+    test('压缩包：坏条目跳过，好条目照常导入；全坏 → 拒收', () async {
+      final File mixed = await _write(
+        tmp,
+        'mixed.zip',
+        _zipOf(<String, List<int>>{
+          'Foo-Regular.ttf': kGoodTtf,
+          'Foo-Broken.ttf': kTtf,
+        }),
+      );
+      final List<ImportedFontFile> out = await service.importFile(
+        mixed,
+        fileName: 'mixed.zip',
+      );
+      expect(out.map((ImportedFontFile f) => f.name).toList(), <String>[
+        'Foo-Regular',
+      ]);
+      expect(fontsDir.listSync(), hasLength(1));
+
+      final File allBad = await _write(
+        tmp,
+        'bad.zip',
+        _zipOf(<String, List<int>>{'Foo-Broken.ttf': kTtf}),
+      );
+      await expectLater(
+        service.importFile(allBad, fileName: 'bad.zip'),
+        throwsA(isA<FontFileRejectedException>()),
+      );
+      expect(fontsDir.listSync(), hasLength(1));
+    });
+
+    test('压缩包 + overrideName 挑中的那份坏了 → 拒收', () async {
+      final File zip = await _write(
+        tmp,
+        'pack.zip',
+        _zipOf(<String, List<int>>{'Foo-Regular.ttf': kTtf}),
+      );
+      await expectLater(
+        service.importFile(zip, fileName: 'pack.zip', overrideName: 'Foo'),
+        throwsA(isA<FontFileRejectedException>()),
+      );
+      expect(fontsDir.listSync(), isEmpty);
     });
   });
 
@@ -318,6 +414,9 @@ void main() {
             req.response.statusCode = HttpStatus.notFound;
           case '/font.ttf':
             req.response.headers.contentType = ContentType('font', 'ttf');
+            req.response.add(kGoodTtf);
+          case '/broken.ttf':
+            req.response.headers.contentType = ContentType('font', 'ttf');
             req.response.add(kTtf);
           case '/pack.zip':
             req.response.headers.contentType = ContentType(
@@ -325,7 +424,7 @@ void main() {
               'zip',
             );
             req.response.add(
-              _zipOf(<String, List<int>>{'Bar-Regular.ttf': kTtf}),
+              _zipOf(<String, List<int>>{'Bar-Regular.ttf': kGoodTtf}),
             );
           default:
             req.response.statusCode = HttpStatus.notFound;
@@ -348,7 +447,7 @@ void main() {
       expect(r.files, hasLength(1));
       expect(r.files.single.name, 'Klee One');
       expect(p.extension(r.files.single.path), '.ttf');
-      expect(await File(r.files.single.path).readAsBytes(), kTtf);
+      expect(await File(r.files.single.path).readAsBytes(), kGoodTtf);
       expect(hits, <String>['/html', '/missing', '/font.ttf']);
       // 每换一源先清一次进度。
       expect(progress.where((double? v) => v == null).length, 3);
@@ -410,6 +509,16 @@ void main() {
       expect(r.succeeded, isTrue);
       expect(r.files.single.name, 'Bar');
       expect(p.basename(r.files.single.path), startsWith('Bar_'));
+    });
+
+    test('下载到的字体坏了 → error + rejected，不落地', () async {
+      final FontDownloadResult r = await service.download(<String>[
+        '$base/broken.ttf',
+      ]);
+      expect(r.files, isEmpty);
+      expect(r.error, isNotNull);
+      expect(r.rejected?.problem, FontFileProblem.undecodable);
+      expect(fontsDir.listSync(), isEmpty);
     });
 
     test('取消 → cancelled，不报错不落地', () async {

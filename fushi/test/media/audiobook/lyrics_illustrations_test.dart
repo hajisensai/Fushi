@@ -138,6 +138,55 @@ void main() {
       _item('c', 5, 1200),
     ];
 
+    test('跳过的插图仍遮罩，点开后共享状态，重新遮罩时收回', () {
+      final List<String> saved = <String>[];
+      final LyricsIllustrationController c = LyricsIllustrationController()
+        ..onReveal = saved.add
+        ..load(
+          items(),
+          position: const LyricsBookPosition(1, 1),
+          audioPosition: Duration.zero,
+        );
+      addTearDown(c.dispose);
+      c.observe(
+        const LyricsBookPosition(5, 1234),
+        audioPosition: const Duration(hours: 2),
+      );
+      expect(c.isLocked(1), isTrue);
+      c.markSeen(1);
+      expect(saved, isEmpty);
+      c.syncReveal('b', true);
+      expect(c.isSeen(1), isTrue);
+      c.showAt(1);
+      c.syncReveal('b', false);
+      expect(c.shown, isNull);
+      expect(c.isLocked(1), isTrue);
+      c.markSeen(0);
+      expect(saved, ['a']);
+    });
+
+    test('全书开启插图模糊时不能从歌词缩略图泄漏', () {
+      final LyricsIllustrationController c = LyricsIllustrationController()
+        ..load(
+          items(),
+          position: const LyricsBookPosition(1, 0),
+          audioPosition: Duration.zero,
+          blurImages: true,
+        );
+      addTearDown(c.dispose);
+      expect(
+        c.observe(
+          const LyricsBookPosition(2, 0),
+          audioPosition: const Duration(seconds: 2),
+        ),
+        isFalse,
+      );
+      expect(c.shown, isNull);
+      expect(c.isLocked(1), isTrue);
+      c.syncReveal('b', true);
+      expect(c.isLocked(1), isFalse);
+    });
+
     test('进歌词模式时已过的插图只记为已听到，不盖住封面', () {
       final LyricsIllustrationController c = LyricsIllustrationController()
         ..load(

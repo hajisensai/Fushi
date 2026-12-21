@@ -1,7 +1,6 @@
 /// 本地曲目 / 专辑用哪张封面（BUG-5300）：app 的曲目行、专辑页、详情页、首页速览与互联 host
 /// （`EngineMusicLibraryHost.cover`）共用这一条规则——
-/// 专辑的目录封面（[MusicAlbumRow.coverPath]）优先，其次专辑选定的内嵌封面曲目
-/// （[MusicAlbumRow.coverTrackUid]），那首查不到时退回这首自己的内嵌封面；都没有为两个 null。
+/// 曲目优先保留自己文件里持久化的内嵌封面；没有时与专辑页一样，先目录封面再专辑代表曲目。
 library;
 
 import 'package:fushi_core/fushi_core.dart';
@@ -15,14 +14,16 @@ MusicCoverSource musicCoverSourceOf({
   MusicAlbumRow? album,
   String? albumEmbeddedPath,
 }) {
+  if (track != null && track.hasEmbeddedCover) {
+    final String? own = rootRegistry.tryResolveNullable(track.path);
+    if (own != null && own.isNotEmpty) {
+      return (coverPath: null, embeddedFromPath: own);
+    }
+  }
   final String? dirCover = rootRegistry.tryResolveNullable(album?.coverPath);
   return (
     coverPath: dirCover == null || dirCover.isEmpty ? null : dirCover,
-    embeddedFromPath:
-        albumEmbeddedPath ??
-        (track != null && track.hasEmbeddedCover
-            ? rootRegistry.localPathOrEmpty(track.path)
-            : null),
+    embeddedFromPath: albumEmbeddedPath,
   );
 }
 

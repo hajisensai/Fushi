@@ -203,6 +203,7 @@ import 'package:fushi_anki/fushi_anki.dart';
 import 'package:fushi/src/anki/anki_settings_drift_store.dart';
 import 'package:fushi/src/media/floating_dict_channel.dart';
 import 'package:fushi/src/models/app_font_loader.dart';
+import 'package:fushi/src/reader/font_file_health.dart';
 import 'package:fushi/src/models/app_ui_font_chain.dart';
 import 'package:fushi/src/sync/browser_extension_font_catalog.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
@@ -341,6 +342,7 @@ import 'package:fushi/src/models/theme_notifier.dart' as theme_notifier;
 import 'package:fushi/src/models/theme_notifier.dart'
     show ThemeNotifier, CustomThemeEntry;
 import 'package:fushi/src/models/audio_controller.dart';
+import 'package:fushi/src/models/library_landing.dart';
 import 'package:fushi/src/media/music/music_view_style.dart'
     show MusicViewStyleStore;
 import 'package:fushi/src/media/music/server/music_servers.dart'
@@ -3340,6 +3342,7 @@ class AppModel
   Future<void> refreshAppFont() async {
     final ReaderSettings settings = ReaderSettings(_database);
     await settings.initialise();
+    _warmFontFileHealth(settings);
     // TODO-049: 软件系统字体走独立的 appUiFonts 目标，与小说正文(customFonts)、
     // 词典字体相互独立。整张列表都进链（不再只取第一条），用户排第 2、3 位的字体
     // 才真正参与缺字回退。
@@ -3383,6 +3386,24 @@ class AppModel
     _srsCardFonts = srsCardFonts;
     _srsCardFontFamilies = srsCardFamilies;
     notifyListeners();
+  }
+
+  /// 后台把各用途引用的字体文件完整判定一遍（WOFF / WOFF2 在后台 isolate 解码校验）：
+  /// 只进 WebView 的用途（正文、词典、悬浮字幕）不经 [AppFontLoader] 解码，这里补上，
+  /// 让 CSS 生成器同步读到的 `FontFileHealth` 是完整结论。不阻塞首帧：判定变了会 bump
+  /// `FontFileHealth.revision`，字体 CSS 的 memo 随之重建。
+  void _warmFontFileHealth(ReaderSettings settings) {
+    unawaited(
+      FontFileHealth.warm(<String>[
+        for (final FontTarget target in FontTarget.values)
+          for (final Map<String, dynamic> font in settings.fontsForTarget(
+            target,
+          ))
+            if (font['path'] case final String path) path,
+      ]).catchError((Object e, StackTrace stack) {
+        ErrorLogService.instance.log('AppModel.warmFontFileHealth', e, stack);
+      }),
+    );
   }
 
   /// Get the app-wide text style.
@@ -4118,6 +4139,9 @@ class AppModel
     // 上次「恢复更新前的数据」崩在中途 / 有 v183 时期的库旁旧快照：在主库与复习库的任何
     // 连接之前（持升级锁）补完、收编。
     await RestorePointStore(_databaseDirectory.path).settleBeforeOpen();
+    // BUG-6060：覆盖导入恢复可能替换复习库、回灌主库。必须先持换库排他锁补完，
+    // 再创建正式会话（活连接持共享锁），不能等到读同步设置前才恢复。
+    await BackupRestoreService.recoverPendingRestore(_databaseDirectory.path);
     // Android 主进程里替辅助进程执行写入的无界面引擎（BUG-5542）在主界面开主库之前交出主库。
     final DatabaseSession session = await _openDatabaseSession(
       // 主库向进程级只读判据登记（存储写入层的唯一执行点，[StorageWriteGate]）：界面、
@@ -4210,15 +4234,7 @@ class AppModel
     // 来源扫描给视频 / 有声书挑外挂字幕按 app 的首选字幕语言排序。
     appScanSubtitleLanguagePreference = () => preferredSubtitleLanguageTag;
 
-    // Sync-pref maintenance, before any repository loads them or sync runs:
-    // 1) recover device-local sync config if a previous backup import crashed
-    //    after overwriting the DB but before re-applying the preserved keys;
-    // 2) fold the deprecated "SMB"(WebDAV-gateway) config into WebDAV;
-    // 3) migrate the mutually-exclusive `backendType==fushiServer` interconnect
-    //    selection to the independent interconnect toggle (interconnect and a
-    //    cloud backup backend can now coexist).
     StartupTimeline.mark('db-open+srs-host');
-    await BackupRestoreService.recoverPendingRestore(_databaseDirectory.path);
     // 覆盖导入保留的覆盖前快照过了保留期就删（维护者 2026-11-16 拍板）。放在
     // recoverPendingRestore 之后：它可能刚把半途中断的覆盖导入收尾、换上新快照。
     await BackupRestoreService.pruneExpiredOverwriteSnapshot(
@@ -4362,6 +4378,7 @@ class AppModel
     installCollectionAiOrderSettings(loadedPrefs);
     // 音乐列表 / 网格的「色块 / 列表」样式记忆（按视图种类分键）读写这份仓库。
     MusicViewStyleStore.instance.bind(loadedPrefs);
+    LibrarySectionHistory.bind(loadedPrefs);
     // 库页 / 更新中心等共用的二级页签：没有显式顺序存储时读写这份偏好。
     sectionTabOrderAppFallback = _appSectionTabOrderStore;
     // 「互联主机」AI 提供商的客户端出口：按 hostId 找已配对主机、经它的鉴权通道转发
@@ -4667,6 +4684,7 @@ class AppModel
     // 三个字体目标互不依赖，并发解析（同名家族由 AppFontLoader 的在途表去重，
     // 只装一次）；串行三条链 = 首帧前三段可见等待。
     StartupTimeline.mark('reader-settings');
+    _warmFontFileHealth(readerSettings);
     final Future<List<String>> appFontsF = AppFontLoader.resolveAndLoadAll(
       readerSettings.appUiFonts,
     );

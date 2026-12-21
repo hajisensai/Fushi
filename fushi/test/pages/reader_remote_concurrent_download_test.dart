@@ -233,6 +233,46 @@ void main() {
     );
   });
 
+  testWidgets('合集详情确认下载册数后逐本下载', (WidgetTester tester) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final int cid = await db.createMediaCollection(
+      'MyShow',
+      collectionType: 'collection',
+    );
+    final _SteppedRemoteBookClient client = _SteppedRemoteBookClient(
+      <RemoteBookInfo>[member('Vol1', 0), member('Vol2', 1)],
+      autoFinish: true,
+    );
+    await tester.pumpWidget(buildApp(client));
+    await tester.pumpAndSettle();
+
+    await tester.tap(collectionCard(cid));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip(t.collection_detail_download_books).first);
+    await tester.pumpAndSettle();
+    expect(client.fetched, isEmpty);
+    expect(
+      find.text(t.collection_detail_download_confirm(count: 2)),
+      findsOneWidget,
+    );
+    await tester.tap(find.text(t.collection_detail_download_books).last);
+    await pumpRealUntil(
+      tester,
+      () => !(client.fetched.length < 2),
+      what: '!(client.fetched.length < 2)',
+      realStep: const Duration(milliseconds: 20),
+      pumpStep: const Duration(milliseconds: 20),
+    );
+    expect(client.fetched, <String>[
+      'Vol1',
+      'Vol2',
+    ], reason: '合集一键全部下载：按成员序逐本交给下载链');
+  });
+
   testWidgets('③ 多选只勾合集 → 批量「下载」可用，下合集里全部云端成员', (WidgetTester tester) async {
     tester.view.physicalSize = const Size(1400, 1000);
     tester.view.devicePixelRatio = 1.0;

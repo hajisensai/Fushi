@@ -19,6 +19,7 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Request
 import uy.kohesive.injekt.Injekt
 import uy.kohesive.injekt.api.InjektScope
@@ -31,8 +32,11 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.locks.ReentrantReadWriteLock
+import kotlin.concurrent.withLock
 
 class MihonChannelHandler(private val app: Application) {
+    private val sourceAccess = ReentrantReadWriteLock(true)
     private val executor: ExecutorService = Executors.newFixedThreadPool(2)
     // 页图单独一个池：取图（OkHttp callTimeout 最长 2 分钟）与页表 / 搜索 / 详情共用
     // 那两条线程时，两张慢图就能把下一章的页表也卡住。宽度 = Dart 侧在线直读的并发
@@ -79,7 +83,8 @@ class MihonChannelHandler(private val app: Application) {
             val pool = if (call.method == "fetchImage") imageExecutor else executor
             val future = pool.submit {
                 try {
-                    val value = handle(call)
+                    val lock = if (call.method == "clearSourceData") sourceAccess.writeLock() else sourceAccess.readLock()
+                    val value = lock.withLock { handle(call) }
                     mainHandler.post { reply(result, value) }
                 } catch (error: Throwable) {
                     val challenge = generateSequence(error) { it.cause }
@@ -505,24 +510,13 @@ class MihonChannelHandler(private val app: Application) {
     }
 
     private fun clearSourceData(arguments: Map<String, Any?>) {
-        val loaded = loader.load(arguments.requiredString("packageName"))
-        val source = loaded.source(arguments.requiredString("sourceId"))
-        if (source is ConfigurableSource) {
-            MihonPreferenceBridge.clear(app, sourceId(source), source.getSourcePreferences())
+        val packageName = arguments.requiredString("packageName")
+        val id = arguments.requiredString("sourceId").toLong()
+        loader.invalidate(packageName)
+        MihonPreferenceBridge.clear(app, id)
+        (arguments["baseUrl"] as? String)?.toHttpUrlOrNull()?.let { url ->
+            Injekt.get<NetworkHelper>().cookieJar.remove(url)
         }
-        if (source is ConfigurableAnimeSource) {
-            MihonPreferenceBridge.clear(app, sourceId(source), source.getSourcePreferences())
-        }
-        if (source is HttpSource || source is AnimeHttpSource) {
-            val network = Injekt.get<NetworkHelper>()
-            val (_, _, baseUrl) = httpSurface(source)
-            runCatching { network.cookieJar.remove(baseUrl.toHttpUrl()) }
-        }
-        val prefix = "${sourceId(source)}:"
-        loaded.mangaCache.keys.removeAll { key -> key.startsWith(prefix) }
-        loaded.chapterCache.keys.removeAll { key -> key.startsWith(prefix) }
-        loaded.animeCache.keys.removeAll { key -> key.startsWith(prefix) }
-        loaded.episodeCache.keys.removeAll { key -> key.startsWith(prefix) }
     }
 
     private fun sourceFromPreferences(

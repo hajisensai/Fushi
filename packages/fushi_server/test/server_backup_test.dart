@@ -175,6 +175,7 @@ void main() {
       _write(data('documents/dictionaryResources/d.txt'), 'dict');
       _write(data('documents/fushi_books/b.txt'), 'book');
       _write(data('logs/x.log'), 'log');
+      _write(data('fushi_server.lock.owner'), 'stale owner');
       _write(
         data(
           'support/restore_points/20261125-000000-000-fushi-pre_update/fushi.db',
@@ -206,6 +207,7 @@ void main() {
         isEmpty,
       );
       expect(names, isNot(contains('data/fushi_server.lock')));
+      expect(names, isNot(contains('data/fushi_server.lock.owner')));
       expect(names.where((String n) => n.endsWith('-wal')), isEmpty);
 
       // 备份之后改动，再还原。

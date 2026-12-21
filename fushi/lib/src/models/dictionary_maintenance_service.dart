@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_engine/dictionary/dictionary_startup_backfill.dart';
 import 'package:fushi_engine/models/dictionary_directory.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as path;
@@ -13,8 +14,6 @@ import 'package:fushi/src/models/dictionary_download_resume.dart';
 import 'package:fushi/src/models/dictionary_format_upgrade.dart';
 import 'package:fushi/src/models/dictionary_import_manager.dart';
 import 'package:fushi/src/models/dictionary_lookup_service.dart';
-import 'package:fushi/src/models/dictionary_page_mode.dart'
-    show kDictBrowseFeatureEnabled;
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
@@ -77,16 +76,10 @@ class DictionaryMaintenanceService {
     );
   }
 
-  /// 本进程是否已经跑过一轮 [_migrateDictionaryRedirectFlags]。
-  bool _redirectFlagsMigrated = false;
+  /// 本进程是否已经跑过一轮 [_runBackfills]。
+  bool _backfillsRan = false;
 
-  /// 本进程是否已经跑过一轮 [_ensureInlinedStylesheetMarkers]。
-  bool _inlinedStylesheetsEnsured = false;
-
-  /// 本进程是否已经跑过一轮 [_ensureHeadwordIndexes]。
-  bool _headwordIndexesEnsured = false;
-
-  /// 后台补建翻阅键表（[_ensureHeadwordIndexes]）每跑完一轮 +1：停在词典翻阅页上的用户
+  /// 后台补建翻阅键表（[_runBackfills] 的键表那一步）每跑完一轮 +1：停在词典翻阅页上的用户
   /// 不用离开再进，「索引建立中」的词典就地变成可翻阅。静态：只有一个维护服务实例，
   /// 翻阅页不该为了监听它去构造整套服务。
   static final ValueNotifier<int> headwordIndexesRevision = ValueNotifier<int>(
@@ -112,11 +105,7 @@ class DictionaryMaintenanceService {
       _dictFormatUpgradeStarted = true;
       await _upgradeDictionaryFormats(fromUser: false);
     }
-    await _migrateDictionaryRedirectFlags();
-    await _ensureInlinedStylesheetMarkers();
-    if (kDictBrowseFeatureEnabled) {
-      await _ensureHeadwordIndexes();
-    }
+    await _runBackfills();
   }
 
   /// 词典页「升级」按钮：用户点按钮本身就是同意，不再弹确认框。
@@ -201,116 +190,37 @@ class DictionaryMaintenanceService {
     return accepted;
   }
 
-  /// 给存量释义词典补写 `redirect_glossary.flag`（[FushiDicts.ensureRedirectFlags]）。
-  ///
-  /// 装载只读这份标记、不扫描（扫描是整本、单本最多约 1 s）；缺标记的旧词典在查词时
-  /// 只能逐条检测纯重定向 glossary。这里在首帧之后逐本放到后台 isolate 补写，下一次
-  /// 装载词典时生效。已有有效标记的由原生侧直接返回，第二次启动起基本零成本。
-  /// 与删 / 覆盖词典的串行化在 [FushiDicts.ensureRedirectFlags] 里（借用账本 + 映射
-  /// 释放作用域内不开新扫描）；本轮被推迟的下次启动再补。失败只记日志。
-  Future<void> _migrateDictionaryRedirectFlags() async {
-    if (_redirectFlagsMigrated) return;
-    _redirectFlagsMigrated = true;
-    try {
-      final List<String> dirs = <String>[
+  /// 存量词典的启动期补写：redirect 标记 → styles.css「已内联样式表」标记 → 翻阅键表（键表
+  /// 只在 [kDictBrowseFeatureEnabled] 开着时补）。步骤、成本与串行化见 engine 的
+  /// [runDictionaryStartupBackfills]（与无头服务端启动同一处）；这里只给释义词典目录、
+  /// 把失败记进错误日志、键表那一步跑完让翻阅页重新问状态。
+  Future<void> _runBackfills() async {
+    if (_backfillsRan) return;
+    _backfillsRan = true;
+    await runDictionaryStartupBackfills(
+      <String>[
         for (final Dictionary d in _dictRepo.dictionaries)
           if (d.type == DictionaryType.term)
             path.join(_resourceDirectory.path, d.name),
-      ];
-      if (dirs.isEmpty) return;
-      final FushiRedirectFlagReport report =
-          await FushiDicts.ensureRedirectFlags(dirs);
-      final List<String> unreadable = <String>[
-        for (final String dir in report.unreadable)
-          // 扫描途中被删掉的目录读不了是正常的，不记。
-          if (await Directory(dir).exists()) path.basename(dir),
-      ];
-      if (unreadable.isNotEmpty) {
-        ErrorLogService.instance.log(
-          'AppModel.redirectFlagMigration',
-          'redirect_glossary.flag 补写失败（读不了）: ${unreadable.join(', ')}',
-        );
-      }
-    } on Exception catch (e, stack) {
-      ErrorLogService.instance.log('AppModel.redirectFlagMigration', e, stack);
-    }
-  }
-
-  /// 给存量 MDX 类词典的 `styles.css` 补写第一行的「已内联样式表」标记
-  /// （[FushiDicts.ensureInlinedStylesheetMarkers]）。弹窗据此跳过释义里指向已内联样式表的
-  /// `<link>`，不再去媒体库取一个不存在的文件（404）。
-  ///
-  /// 新导入的词典由导入端写好，这里只补之前导入的。没有 styles.css / 已有标记的原生侧只
-  /// 读一个文件就返回，非简单词典（Yomitan 等）报不适用、不动，第二次启动起基本零成本。
-  /// 标记在下一次装载词典时生效（本轮不重载引擎）。串行化与推迟规则同
-  /// [_migrateDictionaryRedirectFlags]；本轮推迟的下次启动再补。失败只记日志——没补上的
-  /// 词典弹窗照旧去取、照旧 404，渲染不受影响。
-  Future<void> _ensureInlinedStylesheetMarkers() async {
-    if (_inlinedStylesheetsEnsured) return;
-    _inlinedStylesheetsEnsured = true;
-    try {
-      final List<String> dirs = <String>[
-        for (final Dictionary d in _dictRepo.dictionaries)
-          if (d.type == DictionaryType.term)
-            path.join(_resourceDirectory.path, d.name),
-      ];
-      if (dirs.isEmpty) return;
-      final InlinedStylesheetsReport report =
-          await FushiDicts.ensureInlinedStylesheetMarkers(dirs);
-      final List<String> failed = <String>[
-        for (final String dir in report.failed)
-          // 途中被删掉的目录失败是正常的，不记。
-          if (await Directory(dir).exists()) path.basename(dir),
-      ];
-      if (failed.isNotEmpty) {
-        ErrorLogService.instance.log(
-          'AppModel.inlinedStylesheets',
-          'styles.css 已内联样式表标记补写失败: ${failed.join(', ')}',
-        );
-      }
-    } on Exception catch (e, stack) {
-      ErrorLogService.instance.log('AppModel.inlinedStylesheets', e, stack);
-    }
-  }
-
-  /// 给存量释义词典补建翻阅键表 `headwords.index`（[FushiDicts.ensureHeadwordIndexes]，
-  /// spec 2026-12-10-mdx-browse-mode §4.4）。
-  ///
-  /// 新导入的词典由导入端顺手写好，这里只补 batch 1 之前导入的 / 键表失效的。逐本在
-  /// 后台维护 isolate 里建（大辞林约 10 s），不占引擎 isolate、不挡查词；建好后下一次
-  /// 翻阅调用直接可用，不重载引擎。已是最新的原生侧只核对头部就返回，非简单词典
-  /// （Yomitan 等）看第一条记录就报不支持，第二次启动起基本零成本。串行化与推迟规则同
-  /// [_migrateDictionaryRedirectFlags]；本轮推迟的下次启动再补。失败只记日志——翻阅页
-  /// 对没建好的词典显示「索引未就绪」，查词不受影响。
-  Future<void> _ensureHeadwordIndexes() async {
-    if (_headwordIndexesEnsured) return;
-    _headwordIndexesEnsured = true;
-    try {
-      final List<String> dirs = <String>[
-        for (final Dictionary d in _dictRepo.dictionaries)
-          if (d.type == DictionaryType.term)
-            path.join(_resourceDirectory.path, d.name),
-      ];
-      if (dirs.isEmpty) return;
-      final HeadwordIndexReport report = await FushiDicts.ensureHeadwordIndexes(
-        dirs,
-      );
-      final List<String> failed = <String>[
-        for (final String dir in report.failed)
-          // 建索引途中被删掉的目录失败是正常的，不记。
-          if (await Directory(dir).exists()) path.basename(dir),
-      ];
-      if (failed.isNotEmpty) {
-        ErrorLogService.instance.log(
-          'AppModel.headwordIndex',
-          'headwords.index 补建失败: ${failed.join(', ')}',
-        );
-      }
-    } on Exception catch (e, stack) {
-      ErrorLogService.instance.log('AppModel.headwordIndex', e, stack);
-    } finally {
-      headwordIndexesRevision.value++;
-    }
+      ],
+      onStep: (DictionaryBackfillOutcome outcome) {
+        final String source = switch (outcome.step) {
+          DictionaryBackfillStep.redirectFlags =>
+            'AppModel.redirectFlagMigration',
+          DictionaryBackfillStep.inlinedStylesheets =>
+            'AppModel.inlinedStylesheets',
+          DictionaryBackfillStep.headwordIndexes => 'AppModel.headwordIndex',
+        };
+        if (outcome.error case final Object error) {
+          ErrorLogService.instance.log(source, error, outcome.stack);
+        } else if (outcome.failureMessage case final String message) {
+          ErrorLogService.instance.log(source, message);
+        }
+        if (outcome.step == DictionaryBackfillStep.headwordIndexes) {
+          headwordIndexesRevision.value++;
+        }
+      },
+    );
   }
 
   // ── dictionary import (delegated to DictionaryImportManager) ────────

@@ -164,7 +164,7 @@ Future<File> writeAnkiMediaStagingFile(
       name.contains(r'\') ||
       name == '.' ||
       name == '..') {
-    throw ArgumentError.value(name, 'name', 'must be a plain file name');
+    throw const FormatException('Anki media name must be a plain file name');
   }
   final Directory target = dir ?? Directory(ankiDictionaryMediaCacheDirPath());
   final File dest = File('${target.path}${Platform.pathSeparator}$name');

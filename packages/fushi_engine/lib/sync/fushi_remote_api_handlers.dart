@@ -304,6 +304,16 @@ Future<Map<String, dynamic>> resolveRemoteMineWordAudio(
   };
 }
 
+/// 主机按请求配置解析后的按钮。查重和制卡必须使用同一份本机覆盖项。
+class RemoteMiningButton {
+  const RemoteMiningButton({
+    required this.overrides,
+    required this.isDuplicate,
+  });
+  final MiningRequestOverrides overrides;
+  final Future<bool> Function(String expression, String reading) isDuplicate;
+}
+
 /// `POST /api/mine` 的响应体。[body] 是已解析的 JSON Map，必须含 `fields`（Map）。
 /// 带截图/时间戳/clip 的沉浸挖词走 [FushiRemoteMiningService.mineImmersion]（引擎在实现方，
 /// 这里只转发解析好的 payload）；纯 `{fields,sentence}` 走 [FushiRemoteMiningService.mineEntry]
@@ -315,17 +325,24 @@ Future<Map<String, dynamic>> buildRemoteMineResponse(
   Map<String, dynamic> body, {
   required FushiRemoteMiningService mining,
   RemoteMineWordAudioResolver? wordAudio,
+  RemoteMiningButton? button,
 }) async {
   final ImmersionMinePayload payload = ImmersionMinePayload.fromJson(
     await resolveRemoteMineWordAudio(body, wordAudio: wordAudio),
   );
+  // 本机模板不是表单文本，在字段解码后才写入，保留模板里的 +、%xx 等原文。
+  if (button != null) {
+    payload.fields[MiningRequestOverrides.wireKey] = jsonEncode(
+      button.overrides.toJson(),
+    );
+  }
   // TODO-1303：结果不再是裸字符串——摊开诊断（失败原因 / 音频落空警告）到响应体，
   // 让扩展 content.js 能 toast 显因、区分「真成功」与「卡建了但没音频」。返回类型仍是
   // Map（未改契约），只是多了可选 message/detail 字段（向后兼容：旧扩展忽略即可）。
   // §4.8：主机让手机挑落点时把请求里的 `target` 交进去，回包带实际落点。
-  final RemoteMiningTarget? target = RemoteMiningTarget.fromJson(
-    body['target'],
-  );
+  final RemoteMiningTarget? target = button == null
+      ? RemoteMiningTarget.fromJson(body['target'])
+      : null;
   RemoteMiningTarget? landed;
   bool targetUnavailable = false;
   final RemoteMineResult r;
@@ -435,22 +452,28 @@ Future<Map<String, dynamic>> buildForwardedMineResponse(
 Future<Map<String, dynamic>> buildRemoteDuplicateResponse(
   Map<String, dynamic> body, {
   required FushiRemoteMiningService mining,
+  RemoteMiningButton? button,
 }) async {
   final String expression = body['expression']?.toString() ?? '';
   final String reading = body['reading']?.toString() ?? '';
   if (expression.trim().isEmpty) {
     return <String, dynamic>{'duplicate': false};
   }
-  final bool duplicate = switch (mining) {
-    // §4.8：「已经有卡」按卡要去的那个地方判。
-    final FushiRemoteMiningTargetService targeted =>
-      await targeted.isDuplicateIn(
-        expression: expression,
-        reading: reading,
-        target: RemoteMiningTarget.fromJson(body['target']),
-      ),
-    _ => await mining.isDuplicate(expression: expression, reading: reading),
-  };
+  final bool duplicate = button != null
+      ? await button.isDuplicate(expression, reading)
+      : switch (mining) {
+          // §4.8：「已经有卡」按卡要去的那个地方判。
+          final FushiRemoteMiningTargetService targeted =>
+            await targeted.isDuplicateIn(
+              expression: expression,
+              reading: reading,
+              target: RemoteMiningTarget.fromJson(body['target']),
+            ),
+          _ => await mining.isDuplicate(
+            expression: expression,
+            reading: reading,
+          ),
+        };
   // 反馈 E0sdqm4h-F：扩展单击已制卡 ✓ 的判据（「允许重复」）随查重一起回，见
   // [FushiRemoteDuplicatePolicyService]。不支持的 service 不带这个位（扩展照旧问用户）。
   return <String, dynamic>{

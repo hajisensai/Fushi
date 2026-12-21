@@ -69,9 +69,9 @@ void main() {
       expect(item.embeddedCoverPath, '/music/a.flac');
     });
 
-    test('目录封面优先：有目录封面时不带内嵌来源', () {
+    test('目录封面在单曲没有内嵌图时使用', () {
       final MusicPlayItem item = musicPlayItemOf(
-        _track('a', albumUid: 'al', hasEmbeddedCover: true),
+        _track('a', albumUid: 'al', hasEmbeddedCover: false),
         album: _album('al', coverPath: '/music/cover.jpg'),
       );
       expect(item.coverPath, '/music/cover.jpg');
@@ -87,7 +87,7 @@ void main() {
       expect(item.embeddedCoverPath, isNull);
     });
 
-    test('专辑选定的封面曲目（经 trackPathOf 查路径）优先于这首自己的', () {
+    test('单曲内嵌封面优先于专辑代表曲目', () {
       final MusicPlayItem item = musicPlayItemOf(
         _track('b', albumUid: 'al', hasEmbeddedCover: true),
         album: _album('al', coverTrackUid: 'a'),
@@ -95,7 +95,7 @@ void main() {
           _track('a', albumUid: 'al', hasEmbeddedCover: true),
         ]),
       );
-      expect(item.embeddedCoverPath, '/music/a.flac');
+      expect(item.embeddedCoverPath, '/music/b.flac');
     });
 
     test('只有第一首带内嵌图：第二首的播放项与曲目行同一张封面', () {

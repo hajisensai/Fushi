@@ -501,13 +501,20 @@ void main() {
       lessThan(syncCost ~/ 2),
       reason: 'sync=$syncCost stalls=${measured.stalls}',
     );
-    // OPF 里带生成时间戳，其余条目（各章正文、目录）必须与同步转换一致。
+    // OPF 里带生成时间戳；NCX 的 dtb:uid 按规范等于 dc:identifier（同样带时间
+    // 戳），抹掉它再比。其余条目（各章正文、目录）必须与同步转换一致。
     final EpubZipReader background = EpubZipReader(measured.results.last);
     final EpubZipReader reference = EpubZipReader(syncBytes);
     expect(background.names, reference.names);
     expect(background.names.length, greaterThan(10));
+    String? withoutUid(String? ncx) =>
+        ncx?.replaceFirst(RegExp(r'dtb:uid" content="[^"]*"'), '');
     for (final String name in reference.names) {
       if (name == 'OEBPS/content.opf') continue;
+      if (name == 'OEBPS/toc.ncx') {
+        expect(withoutUid(background[name]), withoutUid(reference[name]));
+        continue;
+      }
       expect(background[name], reference[name], reason: name);
     }
   });

@@ -64,7 +64,7 @@
   "card_source_review_conflict_warning": "Avoid editing this note in Anki and Fushi at the same time. If a conflict occurs, your changes stay in a local draft.",
   "card_source_review_continue": "Continue reading here",
   "card_source_review_draft_discard": "Discard draft",
-  "card_source_review_draft_existing": "A draft already exists. Resume or discard it before making another edit.",
+  "card_source_review_draft_existing": "You have unsent changes on this device. They will not be written to Anki automatically. Resume or discard them before editing again.",
   "card_source_review_draft_resume": "Resume draft",
   "card_source_review_draft_saved": "Changes remain in a local draft. Resume it to review and submit again.",
   "card_source_review_failed": "Changes were not saved. The note may have changed or the device is unavailable.",

@@ -15,6 +15,7 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/pages/implementations/media_server/media_server_error_detail.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
@@ -269,7 +270,7 @@ class _MediaServerListViewState extends State<MediaServerListView> {
                         icon: FushiIcons.cloudOff,
                         tone: FushiPlaceholderTone.error,
                         message: t.media_server_items_load_failed,
-                        detail: '${snapshot.error}',
+                        detail: mediaServerErrorDetail(snapshot.error!),
                         action: FushiFilledButton.icon(
                           onPressed: _reload,
                           icon: const FushiIcon(FushiIcons.refresh),

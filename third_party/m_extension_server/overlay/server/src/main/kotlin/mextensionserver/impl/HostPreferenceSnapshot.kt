@@ -83,6 +83,16 @@ internal class HostPreferenceSnapshot(
     }
 
     companion object {
+        // Both hosts name stores by source id. Clearing must not execute an
+        // extension (in particular a damaged APK) to discover these names.
+        fun clearById(
+            sourceId: Long,
+            open: (String) -> SharedPreferences,
+        ) {
+            check(open("source_$sourceId").edit().clear().commit()) { "Cannot clear source settings" }
+            check(open(ledgerName(sourceId)).edit().clear().commit()) { "Cannot clear source ledger" }
+        }
+
         /** The ledger lives next to the source store and must be cleared with it. */
         fun ledgerName(sourceId: Long): String = "source_${sourceId}_fushi_host_snapshot"
 

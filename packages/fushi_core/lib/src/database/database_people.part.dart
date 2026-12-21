@@ -183,7 +183,7 @@ mixin _FushiDbPeople on _$FushiDatabase {
       );
     }
     return (select(videoMetadataCredits)
-          ..where((VideoMetadataCredits t) => t.personKey.isIn(personKeys))
+          ..where((VideoMetadataCredits t) => t.personKey.isInKeys(personKeys))
           ..orderBy(<OrderClauseGenerator<VideoMetadataCredits>>[
             (VideoMetadataCredits t) => OrderingTerm.asc(t.sortOrder),
           ]))
@@ -198,9 +198,9 @@ mixin _FushiDbPeople on _$FushiDatabase {
         const <VideoMetadataCharacterRow>[],
       );
     }
-    return (select(
-      videoMetadataCharacters,
-    )..where((VideoMetadataCharacters t) => t.characterKey.isIn(keys))).get();
+    return (select(videoMetadataCharacters)
+          ..where((VideoMetadataCharacters t) => t.characterKey.isInKeys(keys)))
+        .get();
   }
 
   Future<List<VideoMetadataPersonRow>> videoPeopleByKeys(Set<String> keys) {
@@ -211,7 +211,7 @@ mixin _FushiDbPeople on _$FushiDatabase {
     }
     return (select(
       videoMetadataPeople,
-    )..where((VideoMetadataPeople t) => t.personKey.isIn(keys))).get();
+    )..where((VideoMetadataPeople t) => t.personKey.isInKeys(keys))).get();
   }
 
   /// credit 挂在季 / 集上时换算到作品：季 id → 作品 id。
@@ -219,7 +219,7 @@ mixin _FushiDbPeople on _$FushiDatabase {
     if (seasonIds.isEmpty) return const <int, int>{};
     final List<VideoMetadataSeasonRow> rows = await (select(
       videoMetadataSeasons,
-    )..where((VideoMetadataSeasons t) => t.id.isIn(seasonIds))).get();
+    )..where((VideoMetadataSeasons t) => t.id.isInKeys(seasonIds))).get();
     return <int, int>{
       for (final VideoMetadataSeasonRow r in rows) r.id: r.workId,
     };
@@ -230,7 +230,7 @@ mixin _FushiDbPeople on _$FushiDatabase {
     if (episodeIds.isEmpty) return const <int, int>{};
     final List<VideoMetadataEpisodeRow> rows = await (select(
       videoMetadataEpisodes,
-    )..where((VideoMetadataEpisodes t) => t.id.isIn(episodeIds))).get();
+    )..where((VideoMetadataEpisodes t) => t.id.isInKeys(episodeIds))).get();
     final Map<int, int> seasonOf = <int, int>{
       for (final VideoMetadataEpisodeRow r in rows) r.id: r.seasonId,
     };
@@ -251,7 +251,7 @@ mixin _FushiDbPeople on _$FushiDatabase {
     }
     return (select(
       videoMetadataWorks,
-    )..where((VideoMetadataWorks t) => t.id.isIn(ids))).get();
+    )..where((VideoMetadataWorks t) => t.id.isInKeys(ids))).get();
   }
 
   /// 这些艺人的全部曲目署名（任意角色）。
@@ -265,7 +265,7 @@ mixin _FushiDbPeople on _$FushiDatabase {
     }
     return (select(
       musicTrackCredits,
-    )..where((MusicTrackCredits t) => t.artistUid.isIn(artistUids))).get();
+    )..where((MusicTrackCredits t) => t.artistUid.isInKeys(artistUids))).get();
   }
 
   /// 一首或多首曲目的全部署名连同艺人行，按 `ord`。
@@ -280,7 +280,7 @@ mixin _FushiDbPeople on _$FushiDatabase {
                   musicArtists.artistUid.equalsExp(musicTrackCredits.artistUid),
                 ),
               ])
-              ..where(musicTrackCredits.trackUid.isIn(trackUids))
+              ..where(musicTrackCredits.trackUid.isInKeys(trackUids))
               ..orderBy(<OrderingTerm>[
                 OrderingTerm.asc(musicTrackCredits.trackUid),
                 OrderingTerm.asc(musicTrackCredits.ord),

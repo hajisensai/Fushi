@@ -25,6 +25,38 @@ class _TagRepository extends BaseAnkiRepository {
 }
 
 void main() {
+  test(
+    'work tags are opt-in and preserve hierarchy without duplicates',
+    () async {
+      final repo = _TagRepository();
+      final ctx = AnkiMiningContext(
+        sentence: 's',
+        sourceLink: CardSourceLink.tryGame(gameId: 'test'),
+      );
+      final previous = AnkiNoteComposer.workTagNames;
+      addTearDown(() {
+        AnkiNoteComposer.workTagNames = previous;
+      });
+      int reads = 0;
+      AnkiNoteComposer.workTagNames = (CardSourceLink _) async {
+        reads++;
+        return <String>[
+          ' old ',
+          ' Story :: Test Tag ',
+          'story::Test_Tag',
+          '::',
+        ];
+      };
+      const settings = AnkiSettings(tags: 'Old');
+      expect(await repo.newNoteUserTags(settings, ctx), 'Old');
+      expect(reads, 0);
+      final AnkiSettings enabled = AnkiSettings.fromJson(
+        settings.copyWith(includeWorkTags: true).toJson(),
+      );
+      expect(await repo.newNoteUserTags(enabled, ctx), 'Old Story::Test_Tag');
+      expect(reads, 1);
+    },
+  );
   final _TagRepository repo = _TagRepository();
 
   group('作品名标签挂在分类下（反馈 m0GUNdWK4U）', () {

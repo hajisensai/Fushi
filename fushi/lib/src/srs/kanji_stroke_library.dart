@@ -163,6 +163,29 @@ class KanjiStrokeLibrary extends ChangeNotifier {
   }
 }
 
+/// 查字桥仅向页面交付已解析的几何数据，不返回原始 SVG 或字典脚本。
+Future<Map<String, Object?>?> popupKanjiStrokes(
+  Object? request, {
+  KanjiStrokeLibrary? library,
+}) async {
+  if (request is! Map<Object?, Object?> || request['character'] is! String) {
+    return null;
+  }
+  final String char = request['character'] as String;
+  if (kanjiStrokeChars(char).singleOrNull != char) return null;
+  final KanjiStrokes? data = await (library ?? kanjiStrokeLibrary).strokesFor(
+    char,
+  );
+  if (data == null || data.paths.isEmpty) return null;
+  return <String, Object?>{
+    'paths': data.paths,
+    'size': kKanjiVgCanvas,
+    'numbers': <List<num>>[
+      for (final KanjiStrokeNumber n in data.numbers) <num>[n.x, n.y, n.number],
+    ],
+  };
+}
+
 /// 全应用唯一的笔顺库。
 final KanjiStrokeLibrary kanjiStrokeLibrary = KanjiStrokeLibrary();
 

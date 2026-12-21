@@ -1376,6 +1376,8 @@
   "srs_settings_new_mix_mixed": "穿插",
   "srs_settings_new_mix_mixed_hint": "新卡按今天的總量平均穿插在複習之間。",
   "srs_settings_new_order": "新卡次序",
+  "srs_settings_new_order_deck": "By deck",
+  "srs_settings_new_order_deck_hint": "Follow the deck list from top to bottom, then card position within each deck.",
   "srs_settings_new_order_frequency": "按詞頻",
   "srs_settings_new_order_frequency_hint": "常用詞先出：按製卡時存在卡上的詞頻名次（FreqSort）。名次隨筆記同步，每部裝置次序一致。沒有名次的卡排在後面，按位置。",
   "srs_settings_new_order_position": "按位置",

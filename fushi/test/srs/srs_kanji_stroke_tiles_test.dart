@@ -83,6 +83,17 @@ double _progress(WidgetTester tester, int i) {
 }
 
 void main() {
+  test('查字只取本机单字几何数据，缺字不触发下载', () async {
+    final _FakeLibrary library = _FakeLibrary(ready: true);
+    Future<Map<String, Object?>?> load(String c) =>
+        popupKanjiStrokes(<String, String>{'character': c}, library: library);
+    expect((await load('平'))?['paths'], hasLength(5));
+    for (final String c in <String>['', '平日', 'x', '外']) {
+      expect(await load(c), isNull);
+    }
+    expect(library.ensureCalls, 0);
+    library.dispose();
+  });
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
   testWidgets('每个有数据的汉字一格，复合词依次播完，署名固定显示', (WidgetTester tester) async {

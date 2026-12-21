@@ -220,8 +220,40 @@ const PrefKey<String> kYoutubeSubscriptionsPref = PrefKey<String>(
   kind: PrefKind.state,
 );
 
+/// 只记录用户手动选择的库页签，设备本地状态，不随配置同步。
+enum LibraryLanding {
+  music(
+    PrefKey<String>(
+      'music_last_library_section',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
+  ),
+  video(
+    PrefKey<String>(
+      'video_last_library_section',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
+  ),
+  game(
+    PrefKey<String>(
+      'game_last_library_section',
+      defaultValue: '',
+      policy: PrefPolicy.local,
+      kind: PrefKind.state,
+    ),
+  );
+
+  const LibraryLanding(this.key);
+  final PrefKey<String> key;
+}
+
 /// app 侧固定键与键族的登记（见文件头）。
 final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
+  for (final LibraryLanding landing in LibraryLanding.values) landing.key,
   kDesktopCloseToTrayPref,
   kYoutubeSubscriptionsPref,
   kFloatingBallSizePref,

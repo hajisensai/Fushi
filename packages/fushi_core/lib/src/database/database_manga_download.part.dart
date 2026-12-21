@@ -33,7 +33,7 @@ mixin _FushiDbMangaDownload on _$FushiDatabase {
     final SimpleSelectStatement<$MangaDownloadJobsTable, MangaDownloadJobRow>
     query = select(mangaDownloadJobs);
     if (statuses.isNotEmpty) {
-      query.where((t) => t.status.isIn(statuses));
+      query.where((t) => t.status.isInKeys(statuses));
     }
     query.orderBy(<OrderingTerm Function($MangaDownloadJobsTable)>[
       (t) => OrderingTerm(expression: t.createdAt),
@@ -135,7 +135,7 @@ mixin _FushiDbMangaDownload on _$FushiDatabase {
     bool resetAttempts = false,
   }) {
     final UpdateStatement<$MangaDownloadJobsTable, MangaDownloadJobRow> query =
-        update(mangaDownloadJobs)..where((t) => t.status.isIn(from));
+        update(mangaDownloadJobs)..where((t) => t.status.isInKeys(from));
     if (jobId != null) query.where((t) => t.jobId.equals(jobId));
     if (bookKey != null) query.where((t) => t.bookKey.equals(bookKey));
     return query.write(

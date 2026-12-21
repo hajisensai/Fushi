@@ -84,6 +84,7 @@ const Set<String> _excludedTopLevel = <String>{
   'logs',
   kServerBackupDirName,
   kServerLockFileName,
+  kServerLockHolderName,
 };
 
 /// 主库、新代复习库及其伴生文件（快照替代它们），以及旧复习库的 `-shm` / `-journal`（旧库本体与 `-wal` 原样拷：
@@ -695,6 +696,7 @@ Future<ServerRestoreResult> restoreServerBackup({
         // 锁文件与备份目录留在原处：备份目录不在包里，挪走它 = 还原之后这台服务端的备份全看不见了
         // （还原的那份包往往就在里面）。
         if (_samePart(name, kServerLockFileName) ||
+            _samePart(name, kServerLockHolderName) ||
             _samePart(name, kServerBackupDirName) ||
             (keepDocuments && _samePart(name, documentsName))) {
           continue;

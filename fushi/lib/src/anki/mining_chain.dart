@@ -25,6 +25,7 @@ import 'package:fushi/src/anki/anki_auto_reposition.dart'
     show AnkiAutoRepositionScheduler;
 import 'package:fushi/src/anki/auto_reposition_anki_repository.dart';
 import 'package:fushi/src/anki/mined_expression_cache.dart';
+import 'package:fushi/src/anki/mining_loudness.dart';
 import 'package:fushi/src/anki/mining_destination_choice_anki_repository.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mine_store.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mining_anki_repository.dart';
@@ -275,6 +276,7 @@ final class PairedHostBaseDeps {
 /// （[InvariantError]）。
 final class MiningLayerDeps {
   const MiningLayerDeps({
+    this.audioPolicy,
     this.autoRepositionScheduler,
     this.pendingQueue,
     this.review,
@@ -285,6 +287,7 @@ final class MiningLayerDeps {
   /// 给被包装的仓库建自动重排调度器（调度器的生命周期归调用方）。
   final AnkiAutoRepositionScheduler Function(BaseAnkiRepository inner)?
   autoRepositionScheduler;
+  final MiningAudioPolicy Function()? audioPolicy;
   final PendingQueueLayerDeps? pendingQueue;
   final ReviewLayerDeps? review;
   final PairedHostBaseDeps? pairedHost;
@@ -310,12 +313,34 @@ BaseAnkiRepository buildMiningChain({
       _require(deps.pairedHost, 'pairedHost', role),
     ),
   };
-  return assembleMiningChain(
+  final MiningAudioPolicy Function()? policy = deps.audioPolicy;
+  BaseAnkiRepository prepare(BaseAnkiRepository inner) {
+    // Forwarded cards arrive with their media prepared on the source device.
+    if (policy == null ||
+        (role != MiningChainRole.local &&
+            role != MiningChainRole.remoteControl)) {
+      return inner;
+    }
+    return MiningLoudnessRepository(inner: inner, policy: policy);
+  }
+
+  final BaseAnkiRepository chain = assembleMiningChain(
     base,
     miningChainLayers(destination, role),
-    (MiningChainLayer layer, BaseAnkiRepository inner) =>
-        _layer(layer, inner, localBackend, deps, role),
+    (MiningChainLayer layer, BaseAnkiRepository inner) => _layer(
+      layer,
+      layer == MiningChainLayer.destinationChoice ? prepare(inner) : inner,
+      localBackend,
+      deps,
+      role,
+    ),
   );
+  // Keep the chooser outermost: dismissed cards are held as-is, resolved
+  // destinations run through the chosen chain exactly once.
+  return role == MiningChainRole.local &&
+          destination is ChoicePendingDestination
+      ? chain
+      : prepare(chain);
 }
 
 /// 某角色的链要的依赖没交进来：是装配处（[MiningLayerDeps] 的构造方）漏接线，不是运行期状态，

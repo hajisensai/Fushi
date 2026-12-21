@@ -1015,7 +1015,7 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
     "favoriteCheck",
     "mineEntry", "duplicateCheck", "overwriteTargetNoteId", "updateEntry",
     "findMinedMatches", "openMinedNote", "openInAnki",
-    "srsTermStatus", "srsTermStatusBatch", "srsOpenCard",
+    "srsTermStatus", "srsTermStatusBatch", "kanjiStrokes", "srsOpenCard",
     "queueOverwrite", "retryQueuedMine",
     // BUG-6132: dictionary script source / media bytes for the sandbox srcdoc.
     "getDictAsset",

@@ -147,7 +147,13 @@ class LocalAudioManager {
     }
   }
 
-  Future<void> setEntries(List<LocalAudioDbEntry> input) async {
+  Future<void> setEntries(List<LocalAudioDbEntry> input) =>
+      _commitEntries(input);
+
+  Future<void> _commitEntries(
+    List<LocalAudioDbEntry> input, {
+    Set<String> removedPaths = const <String>{},
+  }) async {
     // 唯一的登记写入口顺手补内容身份（拍板 pr3481）：调用方从音频源配置重建
     // 条目时手里没有身份（AudioSourceConfig 不带它），这里从进程内缓存取——
     // [importFile] 刚算过、或启动回填算过的库都在缓存里。只查缓存不扫库，
@@ -158,12 +164,36 @@ class LocalAudioManager {
             ? e
             : e.copyWith(contentId: cachedLocalAudioContentId(e.path)),
     ];
-    await _prefsRepo.setPref(
-      'local_audio_dbs',
-      jsonEncode(dbs.map((e) => e.toJson()).toList()),
-    );
-    await _prefsRepo.setPref('local_audio_db_path', '');
-    await _prefsRepo.setPref('local_audio_db_display_name', '');
+    // 对端按内容删除、直接移除都不经过 AppModel.setAudioSourceConfigs。
+    // 同一次提交摘掉活配置里对应的来源，否则回收会把旧来源当作另一份引用。
+    // 操作原始列表：保留未知字段、其他类型、顺序，以及同路径的幸存登记。
+    final Map<String, Object> updates = <String, Object>{
+      'local_audio_dbs': jsonEncode(dbs.map((e) => e.toJson()).toList()),
+      'local_audio_db_path': '',
+      'local_audio_db_display_name': '',
+    };
+    if (removedPaths.isNotEmpty) {
+      final Set<String> detached = removedPaths.difference(
+        dbs.map((e) => e.path).toSet(),
+      );
+      final Object? sources = _prefsRepo.getPref(
+        'audio_source_configs',
+        defaultValue: null,
+      );
+      if (sources is List<Object?>) {
+        final List<Object?> remaining = <Object?>[
+          for (final Object? source in sources)
+            if (source is! Map<String, dynamic> ||
+                source['kind'] != 'localAudio' ||
+                !detached.contains(source['path']))
+              source,
+        ];
+        if (remaining.length != sources.length) {
+          updates['audio_source_configs'] = remaining;
+        }
+      }
+    }
+    await _prefsRepo.setPrefs(updates);
     await TtsChannel.instance.setLocalAudioDbs(
       dbs.where((e) => e.enabled).map(_configFor).toList(),
     );
@@ -320,16 +350,6 @@ class LocalAudioManager {
     await setEntries(dbs);
   }
 
-  /// 路径是否落在库目录 [libraryDirectory] 内部（=我们自己复制的内部副本）。
-  /// 引用模式下 entry.path 指向用户原文件，天然落在库目录之外 → 返回 false，
-  /// [pruneOrphans] / [remove] 据此跳过删除，绝不动用户原文件。
-  bool _isInternalCopy(String dbPath) {
-    if (dbPath.isEmpty) return false;
-    final String dir = path.canonicalize(libraryDirectory.path);
-    final String parent = path.canonicalize(path.dirname(dbPath));
-    return path.equals(dir, parent);
-  }
-
   /// 把外部 [sourcePath] 拷贝进库目录，返回指向内部副本的 entry（默认启用），
   /// 但不写 prefs、不通知 native。持久化交给 setEntries / setAudioSourceConfigs。
   ///
@@ -363,7 +383,7 @@ class LocalAudioManager {
       throw InvalidLocalAudioDbException(sourcePath);
     }
     if (reference) {
-      // 引用模式（BUG-483）：不复制，直接指向用户原路径。清理逻辑按 [_isInternalCopy]
+      // 引用模式（BUG-483）：不复制，直接指向用户原路径。清理逻辑按库目录及副本名
       // 派生「外部引用 = 不删」，原文件天然落在库目录之外故安全。
       return LocalAudioDbEntry(
         path: sourcePath,
@@ -452,22 +472,38 @@ class LocalAudioManager {
   }
 
   Future<void> _pruneOrphansLocked(Iterable<String> keepPaths) async {
-    // 规范化引用路径，避免 Windows 反斜杠 / 正斜杠 + 大小写差异导致误删被引用文件。
-    final Set<String> keep = keepPaths
-        .where((String p) => p.isNotEmpty)
-        .map(path.canonicalize)
-        .toSet();
     if (!await libraryDirectory.exists()) return;
-    final RegExp namePattern = _internalCopyNamePattern;
-    // BUG-483：本方法只遍历 [libraryDirectory] 自身、且只匹配 `local_audio_<ts>.db`
-    // 内部副本命名，故引用模式落在库目录之外的用户原文件天然不会进入此循环、不被回收。
-    await for (final FileSystemEntity entity in libraryDirectory.list()) {
-      if (entity is! File) continue;
-      final String name = path.basename(entity.path);
-      if (!namePattern.hasMatch(name)) continue; // 只清本地音频副本，跳过 -wal/-shm 和其它文件
-      if (keep.contains(path.canonicalize(entity.path))) continue;
-      await deleteFiles(entity.path); // 连带删除该副本的 -wal / -shm
+    final List<String> candidates = <String>[];
+    await for (final FileSystemEntity entity in libraryDirectory.list(
+      followLinks: false,
+    )) {
+      if (entity is File &&
+          _internalCopyNamePattern.hasMatch(path.basename(entity.path))) {
+        candidates.add(entity.path);
+      }
     }
+    await _prefsRepo.reclaimAudioCopies(
+      directory: libraryDirectory,
+      candidates: candidates,
+      keep: keepPaths,
+      delete: deleteFiles,
+    );
+  }
+
+  Future<void> _removeCopies(
+    List<LocalAudioDbEntry> kept,
+    Iterable<String> removed,
+  ) async {
+    // 先提交登记；失败时仍保留原副本。只核对本次摘掉的路径，不扫其他孤儿。
+    await _commitEntries(kept, removedPaths: removed.toSet());
+    await _withMigrationLock(
+      () => _prefsRepo.reclaimAudioCopies(
+        directory: libraryDirectory,
+        candidates: removed,
+        keep: kept.map((e) => e.path),
+        delete: deleteFiles,
+      ),
+    );
   }
 
   /// 删除一个本地库的主文件及其 -wal / -shm 旁文件。
@@ -496,12 +532,7 @@ class LocalAudioManager {
     final dbs = List<LocalAudioDbEntry>.of(entries);
     if (index < 0 || index >= dbs.length) return;
     final entry = dbs.removeAt(index);
-    // BUG-483：只删我们复制进库目录的内部副本；引用模式 entry.path 指向用户原文件
-    // （在库目录之外），移除来源条目时绝不删用户原文件。
-    if (_isInternalCopy(entry.path)) {
-      await deleteFiles(entry.path);
-    }
-    await setEntries(dbs);
+    await _removeCopies(dbs, <String>[entry.path]);
   }
 
   /// 移除存储 path 在 [paths] 里的所有条目（内部副本连文件一起删，引用模式的用户
@@ -514,10 +545,7 @@ class LocalAudioManager {
       (paths.contains(e.path) ? removed : kept).add(e);
     }
     if (removed.isEmpty) return 0;
-    for (final LocalAudioDbEntry e in removed) {
-      if (_isInternalCopy(e.path)) await deleteFiles(e.path);
-    }
-    await setEntries(kept);
+    await _removeCopies(kept, removed.map((e) => e.path));
     return removed.length;
   }
 

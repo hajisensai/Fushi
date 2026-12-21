@@ -159,7 +159,7 @@ mixin _FushiDbContentMisc
     return (update(remoteDictionaryMetadata)..where(
           (t) =>
               t.hostId.equals(hostId) &
-              t.name.isIn(list) &
+              t.name.isInKeys(list) &
               t.missingSince.isNull(),
         ))
         .write(
@@ -177,7 +177,7 @@ mixin _FushiDbContentMisc
     if (list.isEmpty) return Future<int>.value(0);
     return (update(
       remoteDictionaryMetadata,
-    )..where((t) => t.hostId.equals(hostId) & t.name.isIn(list))).write(
+    )..where((t) => t.hostId.equals(hostId) & t.name.isInKeys(list))).write(
       RemoteDictionaryMetadataCompanion(
         missingSince: const Value<int?>(null),
         lastSeenAt: Value<int>(at),
@@ -223,7 +223,7 @@ mixin _FushiDbContentMisc
     required List<DictionaryHistoryCompanion> inserted,
   }) => transaction(() async {
     await (delete(dictionaryHistory)..where(
-          (t) => t.id.isNotIn(<int>[
+          (t) => t.id.isNotInKeys(<int>[
             for (final DictionaryHistoryRetainedRow r in retained) r.id,
           ]),
         ))
@@ -911,7 +911,7 @@ mixin _FushiDbContentMisc
                   (t) =>
                       t.profileId.equals(scope) &
                       t.mediaKind.equals(mediaKind) &
-                      t.mediaKey.isIn(chunk),
+                      t.mediaKey.isInKeys(chunk),
                 ))
                 .go();
       }
@@ -980,7 +980,7 @@ mixin _FushiDbContentMisc
               t.profileId.equals(profileId) &
               t.mediaKind.equals(mediaKind) &
               t.mediaKey.equals(mediaKey) &
-              t.dateKey.isIn(dateKeys),
+              t.dateKey.isInKeys(dateKeys),
         ))
         .write(
           StudySegmentsCompanion(
@@ -999,7 +999,7 @@ mixin _FushiDbContentMisc
   /// 返回改写的行数。
   Future<int> zeroStudySegmentsByUids(Set<String> uids) {
     if (uids.isEmpty) return Future<int>.value(0);
-    return (update(studySegments)..where((t) => t.uid.isIn(uids))).write(
+    return (update(studySegments)..where((t) => t.uid.isInKeys(uids))).write(
       StudySegmentsCompanion(
         durationMs: const Value(0),
         chars: const Value(0),
@@ -1037,7 +1037,7 @@ mixin _FushiDbContentMisc
     if (gameSessionIds.isNotEmpty) {
       await (delete(
         galgameSessions,
-      )..where((t) => t.id.isIn(gameSessionIds))).go();
+      )..where((t) => t.id.isInKeys(gameSessionIds))).go();
     }
   });
 
@@ -1129,9 +1129,10 @@ mixin _FushiDbContentMisc
     switch (mediaKind) {
       case kActivityMediaBook:
         if (!legacyVisible) break;
-        await (delete(
-          readingStatistics,
-        )..where((t) => t.title.equals(title) & t.dateKey.isIn(dateKeys))).go();
+        await (delete(readingStatistics)..where(
+              (t) => t.title.equals(title) & t.dateKey.isInKeys(dateKeys),
+            ))
+            .go();
       case kActivityMediaVideo:
         if (!legacyVisible) break;
         await (delete(videoWatchStatistics)..where(
@@ -1140,7 +1141,7 @@ mixin _FushiDbContentMisc
                       ? t.bookUid.equals(mediaKey)
                       : (t.bookUid.isNull() | t.bookUid.equals('')) &
                             t.title.equals(title)) &
-                  t.dateKey.isIn(dateKeys),
+                  t.dateKey.isInKeys(dateKeys),
             ))
             .go();
       case kActivityMediaGame:
@@ -1149,7 +1150,7 @@ mixin _FushiDbContentMisc
                 (t) =>
                     t.profileId.equals(profileId) &
                     t.gameId.equals(mediaKey) &
-                    t.dateKey.isIn(dateKeys),
+                    t.dateKey.isInKeys(dateKeys),
               ))
               .go();
         }
@@ -1160,7 +1161,7 @@ mixin _FushiDbContentMisc
                   (mediaKey.isNotEmpty
                       ? t.mediaKey.equals(mediaKey)
                       : t.title.equals(title)) &
-                  t.dateKey.isIn(dateKeys),
+                  t.dateKey.isInKeys(dateKeys),
             ))
             .go();
     }
@@ -1311,11 +1312,11 @@ mixin _FushiDbContentMisc
       )) {
         final List<VideoWatchStatisticRow> watchRows = await (select(
           videoWatchStatistics,
-        )..where((t) => t.bookUid.isIn(chunk))).get();
+        )..where((t) => t.bookUid.isInKeys(chunk))).get();
         final List<LookupMiningCounterRow> counterRows =
             await (select(lookupMiningCounters)..where(
                   (t) =>
-                      t.bookKey.isIn(chunk) &
+                      t.bookKey.isInKeys(chunk) &
                       t.sourceType.equals(FushiDatabase.statSourceVideo),
                 ))
                 .get();
@@ -1324,10 +1325,10 @@ mixin _FushiDbContentMisc
           ..addAll(counterRows.map((LookupMiningCounterRow r) => r.title));
         await (delete(
           videoWatchStatistics,
-        )..where((t) => t.bookUid.isIn(chunk))).go();
+        )..where((t) => t.bookUid.isInKeys(chunk))).go();
         await (delete(lookupMiningCounters)..where(
               (t) =>
-                  t.bookKey.isIn(chunk) &
+                  t.bookKey.isInKeys(chunk) &
                   t.sourceType.equals(FushiDatabase.statSourceVideo),
             ))
             .go();
@@ -1383,7 +1384,7 @@ mixin _FushiDbContentMisc
       for (final TypedResult row
           in await (selectOnly(videoBooks)
                 ..addColumns(<Expression<Object>>[videoBooks.title])
-                ..where(videoBooks.title.isIn(chunk)))
+                ..where(videoBooks.title.isInKeys(chunk)))
               .get()) {
         final String title = row.read(videoBooks.title)!;
         libraryCount[title] = (libraryCount[title] ?? 0) + 1;
@@ -1395,7 +1396,7 @@ mixin _FushiDbContentMisc
           in await (selectOnly(videoWatchStatistics, distinct: true)
                 ..addColumns(<Expression<Object>>[videoWatchStatistics.title])
                 ..where(
-                  videoWatchStatistics.title.isIn(chunk) &
+                  videoWatchStatistics.title.isInKeys(chunk) &
                       videoWatchStatistics.bookUid.isNotNull() &
                       videoWatchStatistics.bookUid.equals('').not(),
                 ))
@@ -1406,7 +1407,7 @@ mixin _FushiDbContentMisc
           in await (selectOnly(lookupMiningCounters, distinct: true)
                 ..addColumns(<Expression<Object>>[lookupMiningCounters.title])
                 ..where(
-                  lookupMiningCounters.title.isIn(chunk) &
+                  lookupMiningCounters.title.isInKeys(chunk) &
                       lookupMiningCounters.sourceType.equals(
                         FushiDatabase.statSourceVideo,
                       ) &
@@ -1429,14 +1430,14 @@ mixin _FushiDbContentMisc
     )) {
       await (delete(videoWatchStatistics)..where(
             (t) =>
-                t.title.isIn(chunk) &
+                t.title.isInKeys(chunk) &
                 (t.bookUid.isNull() | t.bookUid.equals('')),
           ))
           .go();
       await (delete(lookupMiningCounters)..where(
             (t) =>
                 t.bookKey.equals('') &
-                t.title.isIn(chunk) &
+                t.title.isInKeys(chunk) &
                 t.sourceType.equals(FushiDatabase.statSourceVideo),
           ))
           .go();
@@ -2016,7 +2017,7 @@ mixin _FushiDbContentMisc
       );
       final List<MangaChapterStateRow> states = await (select(
         mangaChapterStates,
-      )..where((t) => t.bookUid.isIn(chunk))).get();
+      )..where((t) => t.bookUid.isInKeys(chunk))).get();
       for (final MangaChapterStateRow state in states) {
         if (volumeKeyByUid[state.bookUid] != state.chapterKey) continue;
         out[state.bookUid] = _bookPositionOfState(state);
@@ -2259,7 +2260,7 @@ mixin _FushiDbContentMisc
           start + chunk > keys.length ? keys.length : start + chunk,
         );
         await (update(mangaChapterStates)..where(
-              (t) => t.bookUid.equals(bookUid) & t.chapterKey.isIn(part),
+              (t) => t.bookUid.equals(bookUid) & t.chapterKey.isInKeys(part),
             ))
             .write(
               MangaChapterStatesCompanion(

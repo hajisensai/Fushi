@@ -15,6 +15,7 @@ import 'package:path/path.dart' as p;
 
 import '../../helpers/test_platform_services.dart';
 import 'hoshi_backup_fixture.dart';
+import 'ttu_export_fixture.dart';
 
 /// `config run sync.hoshi_import`：扫描 + 预览在请求里做完，导入起后台任务（进度 /
 /// 取消同导入页：取消在书与书之间生效，已导入的保留并交回结果）。
@@ -142,5 +143,65 @@ void main() {
     expect(task.status, SettingsCliTaskStatus.cancelled);
     expect(task.result!['cancelled'], isTrue);
     expect(task.result!['booksImported'], 0);
+  });
+  testWidgets(
+    'ッツ export given as a folder: preview names the source, run rebuilds',
+    (WidgetTester tester) async {
+      await capture(tester);
+      final String folder = writeTtuExportFolder(
+        p.join(tempRoot.path, 'ttu-reader-data'),
+        ttuBookEntries('こころ', exploredCharCount: kTtuChapter2Start),
+      ).path;
+      final Map<String, Object?> preview =
+          await tester.runAsync(
+                () => runExternalReaderImportFromCli(
+                  settings,
+                  folder,
+                  dryRun: true,
+                  registry: registry,
+                ),
+              )
+              as Map<String, Object?>;
+      final Map<dynamic, dynamic> summary = preview['preview']! as Map;
+      expect(summary['source'], 'ttu');
+      expect(summary['rebuiltBooks'], 1);
+
+      final Map<String, Object?> started =
+          await tester.runAsync(
+                () => runExternalReaderImportFromCli(
+                  settings,
+                  folder,
+                  dryRun: false,
+                  registry: registry,
+                ),
+              )
+              as Map<String, Object?>;
+      final SettingsCliTask task = registry.byId(started['id']! as String)!;
+      await tester.runAsync(() => task.whenDone);
+      expect(task.status, SettingsCliTaskStatus.done, reason: task.error);
+      expect(task.result!['booksRebuilt'], 1);
+      expect(task.result!['positionsWritten'], 1);
+    },
+  );
+
+  testWidgets('a path that does not exist is refused before any work', (
+    WidgetTester tester,
+  ) async {
+    await capture(tester);
+    Object? error;
+    await tester.runAsync(() async {
+      try {
+        await runExternalReaderImportFromCli(
+          settings,
+          p.join(tempRoot.path, 'missing'),
+          dryRun: true,
+          registry: registry,
+        );
+      } on ArgumentError catch (e) {
+        error = e;
+      }
+    });
+    expect(error, isA<ArgumentError>());
+    expect(registry.tasks, isEmpty);
   });
 }

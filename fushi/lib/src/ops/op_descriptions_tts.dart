@@ -138,7 +138,9 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
       summary:
           'Manga audio script summary of a local manga volume: cast list with '
           'line counts and voices, line counts, unknown-speaker lines, whether '
-          'it must be re-annotated (OCR re-run) and whether audio exists.',
+          'it must be re-annotated (OCR re-run), whether audio exists, and '
+          'unscriptedPages: pages (1-based) that have text but no script '
+          'lines, which a render leaves silent.',
       params: const <OpParam>[_keyParam],
     ),
     OpDescription(
@@ -529,7 +531,10 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
           'Queue rendering the whole manga volume to audio (one file per line, '
           'imported as an audiobook of the manga). Finished audio replaces the '
           'previous audio of the volume and cannot be restored; while it is '
-          'still queued / running, tts.manga.render-cancel stops it.',
+          'still queued / running, tts.manga.render-cancel stops it. Only '
+          'script lines are read: the response lists unscriptedPages (1-based '
+          'pages with text but no script lines), which stay silent; annotate '
+          'them first (tts.manga.annotate with pages) to have them read.',
       risk: OpRisk.irreversible,
       longRunning: true,
       taskStatus: (String id) => statusOf(id, 'render'),

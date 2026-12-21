@@ -142,6 +142,7 @@
   "anki_fetching": "กำลังดึงข้อมูล…",
   "anki_field_mappings": "การจับคู่ฟิลด์",
   "anki_field_not_mapped": "ยังไม่ได้จับคู่",
+  "anki_include_work_tags": "Add custom work tags to new cards",
   "anki_lapis_apply": "ใช้สไตล์กับ Anki",
   "anki_lapis_apply_done": "ใช้สไตล์ Lapis แล้ว สำรองข้อมูลไว้ก่อนแล้ว",
   "anki_lapis_apply_failed": "ไม่สามารถใช้สไตล์ได้: $error",

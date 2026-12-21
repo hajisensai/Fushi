@@ -263,18 +263,20 @@ Future<List<StoredPath>> _purgeItemScrapeRows(
         await (db.select(db.itemImages)..where(
               ($ItemImagesTable t) =>
                   t.mediaType.equals(mediaType.dbValue) &
-                  t.entryKey.isIn(chunk),
+                  t.entryKey.isInKeys(chunk),
             ))
             .get();
     paths.addAll(rows.map((ItemImageRow r) => r.path));
     await (db.delete(db.itemImages)..where(
           ($ItemImagesTable t) =>
-              t.mediaType.equals(mediaType.dbValue) & t.entryKey.isIn(chunk),
+              t.mediaType.equals(mediaType.dbValue) &
+              t.entryKey.isInKeys(chunk),
         ))
         .go();
     await (db.delete(db.itemScrapeMeta)..where(
           ($ItemScrapeMetaTable t) =>
-              t.mediaType.equals(mediaType.dbValue) & t.entryKey.isIn(chunk),
+              t.mediaType.equals(mediaType.dbValue) &
+              t.entryKey.isInKeys(chunk),
         ))
         .go();
   }

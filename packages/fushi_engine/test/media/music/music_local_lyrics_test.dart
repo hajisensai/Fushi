@@ -79,7 +79,7 @@ void main() {
   });
 
   group('封面选取', () {
-    test('目录封面优先；专辑选定的内嵌封面曲目其次；最后这首自己', () async {
+    test('单曲保留自己的内嵌封面，专辑仍用代表曲目', () async {
       final FushiDatabase db = FushiDatabase.forTesting(
         NativeDatabase.memory(),
       );
@@ -110,9 +110,13 @@ void main() {
           );
       final MusicAlbumRow album = (await db.getMusicAlbum('a'))!;
       final MusicTrackRow self = await _self(db);
-      expect(await loadMusicCoverSource(db, track: self, album: album), (
+      expect(await loadMusicCoverSource(db, album: album), (
         coverPath: null,
         embeddedFromPath: '/m/c.flac',
+      ));
+      expect(await loadMusicCoverSource(db, track: self, album: album), (
+        coverPath: null,
+        embeddedFromPath: '/m/self.flac',
       ));
       expect(
         musicCoverSourceOf(
@@ -123,7 +127,7 @@ void main() {
             ),
           ),
         ),
-        (coverPath: '/m/cover.jpg', embeddedFromPath: '/m/self.flac'),
+        (coverPath: null, embeddedFromPath: '/m/self.flac'),
       );
       expect(musicCoverSourceOf(track: self), (
         coverPath: null,

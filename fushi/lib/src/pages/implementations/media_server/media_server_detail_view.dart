@@ -41,6 +41,7 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/pages/implementations/media_server/media_server_error_detail.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
@@ -1065,7 +1066,7 @@ class _MediaServerDetailViewState extends State<MediaServerDetailView>
             icon: FushiIcons.cloudOff,
             tone: FushiPlaceholderTone.error,
             message: t.media_server_items_load_failed,
-            detail: '$_episodesError',
+            detail: mediaServerErrorDetail(_episodesError!),
             action: FushiFilledButton.icon(
               key: const ValueKey<String>('media-server-episodes-retry'),
               onPressed: () => unawaited(_reloadEpisodes()),

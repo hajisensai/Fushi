@@ -31,6 +31,32 @@
 > server.anki.sync [model stringly] {}
 < CtlFailure 400 bad_request the interconnect host is not running
 
+# server.dictionary.article.get GET /api/admin/dictionaries/article risk=read long=false confirm=false undo=false params=dictionary:string!,headword:string!,maxChars:integer,html:boolean
+> server.dictionary.article.get [user+gates] {"dictionary":"x1","headword":"x1"}
+< CtlFailure 409 dictionary_engine_unavailable dictionary engine unavailable
+
+> server.dictionary.article.get [user+gates all] {"dictionary":"x1","headword":"x1","maxChars":1,"html":true}
+< CtlFailure 409 dictionary_engine_unavailable dictionary engine unavailable
+
+> server.dictionary.article.get [model unknown] {"dictionary":"x1","headword":"x1","nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.dictionary.article.get [model stringly] {"dictionary":"x1","headword":"x1","maxChars":"1","html":"true"}
+< CtlFailure 409 dictionary_engine_unavailable dictionary engine unavailable
+
+# server.dictionary.headwords.search GET /api/admin/dictionaries/headwords risk=read long=false confirm=false undo=false params=query:string!,match:string,dictionaries:stringList,limit:integer
+> server.dictionary.headwords.search [user+gates] {"query":"x1"}
+< CtlFailure 409 dictionary_engine_unavailable dictionary engine unavailable
+
+> server.dictionary.headwords.search [user+gates all] {"query":"x1","match":"prefix","dictionaries":["x1"],"limit":1}
+< CtlFailure 409 dictionary_engine_unavailable dictionary engine unavailable
+
+> server.dictionary.headwords.search [model unknown] {"query":"x1","nope":1}
+< CtlFailure 400 bad_request 未知参数：nope
+
+> server.dictionary.headwords.search [model stringly] {"query":"x1","match":"prefix","dictionaries":["x1"],"limit":"1"}
+< CtlFailure 409 dictionary_engine_unavailable dictionary engine unavailable
+
 # server.download.add POST /api/admin/downloads risk=write long=true confirm=false undo=true params=magnet:string,torrent:string,title:string,mediaKind:string,discoveryKind:string,files:stringList,year:integer,metadataProvider:string,externalId:string,subtitlePolicy:string
 > server.download.add [user+gates] {}
 < CtlFailure 400 unsupported downloads not available

@@ -572,7 +572,7 @@ class AnkiMobileRepository extends BaseAnkiRepository {
       }
 
       final tags = buildNoteTags(
-        settings.noteTags,
+        await newNoteUserTags(settings, context),
         source: context.source,
         includeHibiki: settings.tagIncludeHibiki,
         includeCategory: settings.tagIncludeCategory,

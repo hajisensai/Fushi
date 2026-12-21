@@ -7,13 +7,13 @@ import 'package:fushi/src/pages/implementations/reader_fushi_page.dart'
         ChapterProgressTarget,
         readerColorToCssRgba,
         resolveChapterProgressForGlobalOffset;
-import 'package:fushi/src/reader/reader_settings.dart' show isValidFontData;
+import 'package:fushi/src/reader/font_file_health.dart';
 
 /// TODO-575 批1: 阅读器 god 文件凿出的三个纯函数的真行为测（替换脆弱源码扫描）。
 /// 三个不变量：
 ///  1. readerColorToCssRgba —— 5 处 rgba 生成统一后的契约（通道 clamp、alpha 默认
 ///     用 c.a、override 钉死硬编码）。
-///  2. isValidFontData —— 字体容器魔数表。
+///  2. fontContainerOfSignature / checkFontBytes —— 字体容器魔数表与结构检查。
 ///  3. resolveChapterProgressForGlobalOffset —— 全局字符偏移→(章, 章内进度) 查表，
 ///     含退出再进位置往返不动点。
 void main() {
@@ -102,57 +102,31 @@ void main() {
     });
   });
 
-  group('isValidFontData', () {
-    Uint8List sig(
-      int b0,
-      int b1,
-      int b2,
-      int b3, [
-      List<int> rest = const [],
-    ]) => Uint8List.fromList(<int>[b0, b1, b2, b3, ...rest]);
-
-    test('TrueType 0x00010000 通过', () {
-      expect(isValidFontData(sig(0x00, 0x01, 0x00, 0x00)), isTrue);
+  // TODO-575 批1 的 4 字节魔数判据已并进 FontFileHealth（BUG-6230）：魔数只决定容器格式，
+  // 「能不能用」由结构检查决定（font_file_health_test.dart）。
+  group('fontContainerOfSignature', () {
+    test('五种字体容器魔数各归其类', () {
+      expect(fontContainerOfSignature(0x00010000), FontContainer.sfnt);
+      expect(fontContainerOfSignature(0x4F54544F), FontContainer.sfnt);
+      expect(fontContainerOfSignature(0x74727565), FontContainer.sfnt);
+      expect(fontContainerOfSignature(0x774F4646), FontContainer.woff);
+      expect(fontContainerOfSignature(0x774F4632), FontContainer.woff2);
+      expect(fontContainerOfSignature(0x74746366), FontContainer.collection);
     });
 
-    test('OpenType-CFF "OTTO" 通过', () {
-      expect(isValidFontData(sig(0x4F, 0x54, 0x54, 0x4F)), isTrue);
+    test('非字体魔数（PNG 头 / 全零）→ null', () {
+      expect(fontContainerOfSignature(0x89504E47), isNull);
+      expect(fontContainerOfSignature(0), isNull);
     });
 
-    test('WOFF "wOFF" 通过', () {
-      expect(isValidFontData(sig(0x77, 0x4F, 0x46, 0x46)), isTrue);
-    });
-
-    test('WOFF2 "wOF2" 通过', () {
-      expect(isValidFontData(sig(0x77, 0x4F, 0x46, 0x32)), isTrue);
-    });
-
-    test('TTC "ttcf" 通过', () {
-      expect(isValidFontData(sig(0x74, 0x74, 0x63, 0x66)), isTrue);
-    });
-
-    test('魔数后跟随真实文件体仍通过（只看头 4 字节）', () {
+    test('魔数对但后面是垃圾：checkFontBytes 拒绝（旧判据会放行）', () {
       expect(
-        isValidFontData(sig(0x00, 0x01, 0x00, 0x00, <int>[0xDE, 0xAD, 0xBE])),
-        isTrue,
+        checkFontBytes(
+          Uint8List.fromList(<int>[0x00, 0x01, 0x00, 0x00, 0xDE, 0xAD, 0xBE]),
+        ),
+        isNotNull,
       );
-    });
-
-    test('非字体魔数（如 PNG 头）拒绝', () {
-      expect(isValidFontData(sig(0x89, 0x50, 0x4E, 0x47)), isFalse);
-    });
-
-    test('零字节头拒绝', () {
-      expect(isValidFontData(sig(0x00, 0x00, 0x00, 0x00)), isFalse);
-    });
-
-    test('少于 4 字节拒绝（边界）', () {
-      expect(isValidFontData(Uint8List.fromList(<int>[])), isFalse);
-      expect(isValidFontData(Uint8List.fromList(<int>[0x00])), isFalse);
-      expect(
-        isValidFontData(Uint8List.fromList(<int>[0x00, 0x01, 0x00])),
-        isFalse,
-      );
+      expect(checkFontBytes(Uint8List.fromList(<int>[0x00])), isNotNull);
     });
   });
 

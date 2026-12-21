@@ -121,6 +121,41 @@ void main() {
       clipboardLookupAvailable: true,
     );
 
+    test('未选择时先询问，显式选择退出后仍为 false 也要更新原生状态', () async {
+      final DesktopTray tray = DesktopTray(
+        platformSupported: true,
+        channel: channel,
+      );
+      int prompts = 0;
+      tray.attach(
+        onEntry: (DesktopTrayEntry _) {},
+        onHiddenToTray: () {},
+        onCloseRequested: () => prompts++,
+      );
+      tray.sync(
+        items: menu(),
+        tooltip: 'Fushi',
+        closeToTray: false,
+        askBeforeClose: true,
+      );
+      await pumpEventQueue();
+      expect(
+        (calls.single.arguments as Map<Object?, Object?>)['askBeforeClose'],
+        isTrue,
+      );
+      await tray.handleNativeCallForTest(const MethodCall('onCloseRequested'));
+      expect(prompts, 1);
+      tray.setCloseToTray(false);
+      await pumpEventQueue();
+      expect(calls, hasLength(2));
+      expect(
+        (calls.last.arguments as Map<Object?, Object?>)['askBeforeClose'],
+        isNull,
+      );
+      expect(await tray.hideToTray(), isTrue);
+      expect(calls.last.method, 'hideToTray');
+      tray.detach();
+    });
     test('同内容只推一次；开关变化立即重推', () async {
       final DesktopTray tray = DesktopTray(
         platformSupported: true,

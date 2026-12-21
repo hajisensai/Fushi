@@ -279,6 +279,13 @@ extension _ReaderChrome on _ReaderFushiPageState {
             icon: FushiIcons.star,
             label: t.action_favorite,
           ),
+          if (_session.uid != null &&
+              favoriteSelection?.normalizedOffset != null)
+            FushiPopupMenuItem<String>(
+              value: 'annotate',
+              icon: FushiIcons.edit,
+              label: t.reader_annotation_add,
+            ),
           if (hasAudio)
             FushiPopupMenuItem<String>(
               value: 'export',
@@ -331,6 +338,11 @@ extension _ReaderChrome on _ReaderFushiPageState {
           // （_clearReaderAppSelection）对齐。否则残留的原生蓝色选区会一直卡住后续
           // 查词（见 webview.part.dart pointerup 里对 nativeMoved 的处理）。BUG-927。
           await _clearReaderAppSelection();
+          return;
+        case 'annotate':
+          if (favoriteSelection != null) {
+            await _annotateSelection(favoriteSelection, favoriteSection);
+          }
           return;
         case 'favorite':
           if (favoriteSelection == null) {
@@ -471,6 +483,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
       if (isAndroidPlatform)
         item(FushiIcons.travelExplore, t.selection_web_search, 'webSearch'),
       item(FushiIcons.star, t.action_favorite, 'favorite'),
+      if (_session.uid != null)
+        item(FushiIcons.edit, t.reader_annotation_add, 'annotate'),
       // 反馈 C9wcnKaPq_：触屏的「跳到这句播放」入口（鼠标走中键）。排在「收藏」后、
       // 「导出片段」前；操作条按宽度降级时前 3 颗常驻不受影响。
       if (hasAudio)
@@ -579,6 +593,12 @@ extension _ReaderChrome on _ReaderFushiPageState {
           );
         }
         await _clearReaderAppSelection();
+        return;
+      case 'annotate':
+        await _annotateSelection(
+          data,
+          selectionSection ?? _favoriteSectionIndex,
+        );
         return;
       case 'favorite':
         await _toggleFavoriteSentence(
@@ -995,6 +1015,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// `revealed_images` + 正文 WebView 里同一张图当场去模糊。插图册「仍要查看」与
   /// 歌词模式插图大图浏览「点一下揭开」共用这一条，揭开状态在各表面之间一致。
   void _markReaderImageRevealed(String key) {
+    _lyrics.illustrations?.syncReveal(key, true);
     if (!_revealedImageKeys.add(key)) return;
     final String? bookUid = _session.uid;
     if (bookUid != null) {
@@ -1033,13 +1054,15 @@ extension _ReaderChrome on _ReaderFushiPageState {
     if (!mounted) return;
     final List<EpubImageRef> images = await opened.images();
     if (!mounted || !identical(_session.book, book)) return;
-    final int currentChapter = _currentChapter;
+    final cue = _lyrics.mode ? _readingPositionFromCurrentCue() : null;
+    final int currentChapter = cue?.section ?? _currentChapter;
     final List<TtuTocEntry> toc = _buildTtuToc();
     // 章内位置也要带过去：插图册与书架端插图库用同一把尺判「读到没读到」
     // （BUG-2559）。缓存的分数属于别的章时（刚跳章、还没回报进度）退到章首 0，
     // 与落库时的同款判据一致。
     final int currentNormCharOffset =
-        (_position.state.committedIn(currentChapter).progress.clamp(0.0, 1.0) *
+        ((cue?.progress ?? _position.state.committedIn(currentChapter).progress)
+                    .clamp(0.0, 1.0) *
                 10000)
             .round();
     // BUG-2208：插图画廊是从阅读器 push 出去的全页路由，压住期间停表。
@@ -1066,8 +1089,12 @@ extension _ReaderChrome on _ReaderFushiPageState {
               currentNormCharOffset: currentNormCharOffset,
               blurImages: _settings?.blurImages ?? false,
               revealedImageKeys: _revealedImageKeys,
+              unreadOverride: _lyrics.mode
+                  ? _lyrics.illustrations?.unreadAt
+                  : null,
               onRevealImage: _markReaderImageRevealed,
               onUnrevealImage: (String key) {
+                _lyrics.illustrations?.syncReveal(key, false);
                 if (!_revealedImageKeys.remove(key)) return;
                 final String? bookUid = _session.uid;
                 if (bookUid != null) {
@@ -3944,7 +3971,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
   }
 
   /// 悬浮态状态行收起后留在屏底的细进度线（[ReaderProgressEdgeLine]）：
-  /// 贴 `bottom: 0`，不占预留、不吃指针；状态行唤出时它让位（同一真相源
+  /// 贴 `bottom: 0`，不占预留、长按后可拖动预览；状态行唤出时它让位（同一真相源
   /// [readerProgressEdgeLineVisible]）。
   Widget _buildProgressEdgeLine() {
     if (!_progressEdgeLineShouldPaint) return const SizedBox.shrink();
@@ -3952,46 +3979,26 @@ extension _ReaderChrome on _ReaderFushiPageState {
       current: _progressCurrentChars,
       total: _progressTotalChars,
     )!;
-    if (_floatingToolbars) {
-      // 悬浮样式：不画整宽贴底线，改成屏底居中的一小段圆头进度（胶囊形）。
-      return Positioned(
-        left: 0,
-        right: 0,
-        bottom: _viewport.bottomInset > 6 ? _viewport.bottomInset : 6,
-        child: IgnorePointer(
-          child: RepaintBoundary(
-            child: Center(
-              child: SizedBox(
-                width: 96,
-                child: ClipRRect(
-                  borderRadius: const BorderRadius.all(Radius.circular(2)),
-                  child: ColoredBox(
-                    color: _themeTextColor().withValues(alpha: 0.14),
-                    child: ReaderProgressEdgeLine(
-                      key: const ValueKey<String>('fushi_progress_edge_line'),
-                      ratio: ratio,
-                      color: _themeTextColor(),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-    }
+    final int total = _progressTotalChars!;
+    final Widget track = ReaderEdgeScrubber(
+      ratio: ratio,
+      color: _themeTextColor(),
+      pill: _floatingToolbars,
+      onCommit: (double fraction) => unawaited(
+        _jumpToGlobalCharOffset((fraction * total).round().clamp(0, total - 1)),
+      ),
+    );
     return Positioned(
       left: MediaQuery.viewPaddingOf(context).left,
       right: MediaQuery.viewPaddingOf(context).right,
-      bottom: 0,
-      // BUG-1692 同款：排在 WebView 之后绘制的层自带 RepaintBoundary。
-      child: RepaintBoundary(
-        child: ReaderProgressEdgeLine(
-          key: const ValueKey<String>('fushi_progress_edge_line'),
-          ratio: ratio,
-          color: _themeTextColor(),
-        ),
-      ),
+      bottom: _floatingToolbars
+          ? (_viewport.bottomInset > 6 ? _viewport.bottomInset : 6)
+          : 0,
+      child: _floatingToolbars
+          ? Center(
+              child: RepaintBoundary(child: SizedBox(width: 96, child: track)),
+            )
+          : RepaintBoundary(child: track),
     );
   }
 
@@ -4353,6 +4360,48 @@ extension _ReaderChrome on _ReaderFushiPageState {
     await _controller!.evaluateJavascript(
       source:
           'if (!window.__fushiCssHighlightsSupported) { window.fushiReader && window.fushiReader.buildNodeOffsets(); }',
+    );
+  }
+
+  Future<void> _annotateSelection(
+    ReaderSelectionData selection,
+    int section,
+  ) async {
+    final String? uid = _session.uid;
+    final int? offset = selection.normalizedOffset;
+    final String excerpt = selection.text.trim();
+    if (uid == null || offset == null || offset < 0 || excerpt.isEmpty) {
+      FushiToast.show(
+        msg: t.no_sentence_selected,
+        severity: ToastSeverity.error,
+      );
+      return;
+    }
+    final int count = _bookmarkChapterCharCount(section);
+    final String? note = await showFushiTextInputDialog(
+      context: context,
+      title: t.reader_annotation_add,
+      message: excerpt,
+      maxLines: 5,
+    );
+    if (!mounted || uid != _session.uid || note == null) return;
+    final Bookmark mark = Bookmark(
+      sectionIndex: section,
+      normCharOffset: count <= 0
+          ? 0
+          : (offset / count * 10000).round().clamp(0, 10000),
+      charOffset: offset,
+      label: readerAnnotationLabel(note, excerpt),
+      createdAt: DateTime.now(),
+      bookUid: uid,
+      bookTitle: _session.book?.title,
+    );
+    await BookmarkRepository(appModel.database).addBookmark(uid, mark);
+    if (!mounted) return;
+    await _clearReaderAppSelection();
+    FushiToast.show(
+      msg: t.reader_bookmark_added,
+      severity: ToastSeverity.success,
     );
   }
 

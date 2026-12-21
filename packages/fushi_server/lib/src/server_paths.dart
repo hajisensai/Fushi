@@ -27,6 +27,9 @@ import 'package:path/path.dart' as p;
 /// 服务端数据目录下单实例锁文件的名字（`ServerDataLock`，[ServerStorageArea.dataLock]）。
 const String kServerLockFileName = 'fushi_server.lock';
 
+/// POSIX 目录锁持有者提示，避免读取兼容锁时放掉本进程的 fcntl 锁。
+const String kServerLockHolderName = 'fushi_server.lock.owner';
+
 /// 数据目录下存放 admin API 生成的备份的子目录（[ServerStorageArea.backups]）。
 const String kServerBackupDirName = 'backups';
 
@@ -40,6 +43,15 @@ enum ServerStorageArea implements StorageArea {
     id: 'data_lock',
     root: StorageRootId.hostData,
     relativePath: kServerLockFileName,
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
+  /// 目录锁持有者提示（BUG-5634），不参与互斥。
+  lockHolder(
+    id: 'data_lock_holder',
+    root: StorageRootId.hostData,
+    relativePath: kServerLockHolderName,
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.control,
   ),

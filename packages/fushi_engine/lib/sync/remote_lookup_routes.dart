@@ -204,6 +204,14 @@ shelf.Response jsonResponse(Object body) => jsonRawResponse(jsonEncode(body));
 /// `/api/extension/status`（扩展侧上报扩展版本）、互联独有的 `/api/anki/media/dedup/*`
 /// 与 `/api/media/dictionary`。
 class RemoteLookupRoutes {
+  static RemoteMiningButton? _resolveButton(
+    Map<String, dynamic> body,
+    RemoteMiningButton? Function(String)? resolveButton,
+  ) {
+    final Object? id = body['miningButtonId'];
+    return id is String ? resolveButton?.call(id) : null;
+  }
+
   RemoteLookupRoutes({
     required this.audioTokens,
     this.lookup,
@@ -371,14 +379,20 @@ class RemoteLookupRoutes {
     FushiRemoteMiningService svc, {
     void Function(Map<String, dynamic> body, Map<String, dynamic> response)?
     onMined,
+    RemoteMiningButton? Function(String)? resolveButton,
   }) async {
     final Map<String, dynamic>? body = await readJsonObjectBody(request);
     if (body == null) return shelf.Response(400, body: 'Invalid JSON');
+    final RemoteMiningButton? button = _resolveButton(body, resolveButton);
+    if (body.containsKey('miningButtonId') && button == null) {
+      return shelf.Response(409, body: 'mining_button_unavailable');
+    }
     try {
       final Map<String, dynamic> response = await buildRemoteMineResponse(
         body,
         mining: svc,
         wordAudio: resolveMineWordAudio,
+        button: button,
       );
       onMined?.call(body, response);
       return jsonResponse(response);
@@ -486,14 +500,23 @@ class RemoteLookupRoutes {
   /// TODO-1176：查词弹窗制卡按钮真查重（`+`→`✓`）。未注入挖词 service 时返回
   /// `{duplicate:false}`（弹窗降级为「+」，绝不阻断查词）；读体在判 service 之前，
   /// 故非法 JSON 的 400 优先于降级。
-  Future<shelf.Response> handleDuplicate(shelf.Request request) async {
+  Future<shelf.Response> handleDuplicate(
+    shelf.Request request, {
+    RemoteMiningButton? Function(String)? resolveButton,
+  }) async {
     final FushiRemoteMiningService? svc = mining;
     final Map<String, dynamic>? body = await readJsonObjectBody(request);
     if (body == null) return shelf.Response(400, body: 'Invalid JSON');
+    final RemoteMiningButton? button = _resolveButton(body, resolveButton);
+    if (body.containsKey('miningButtonId') && button == null) {
+      return shelf.Response(409, body: 'mining_button_unavailable');
+    }
     if (svc == null) {
       return jsonResponse(<String, dynamic>{'duplicate': false});
     }
-    return jsonResponse(await buildRemoteDuplicateResponse(body, mining: svc));
+    return jsonResponse(
+      await buildRemoteDuplicateResponse(body, mining: svc, button: button),
+    );
   }
 
   /// Issue #1409：查词弹窗 ↗「在 Anki 中打开这个词的卡」。回 `{outcome}` 三态名；

@@ -242,7 +242,7 @@ overlay/.../impl/ExtensionApkStore.kt, .../controller/BridgeRequests.kt
   every call carry the whole APK as base64 in `data`. The host now uploads the
   raw bytes through `PUT /apk/<sha256>`; the store verifies the digest while
   streaming the body to a file under java.io.tmpdir and accepts nothing else as
-  a file name. /dalvik, /inspect, /source-image and /source-data/clear name only
+  a file name. /dalvik, /inspect and /source-image name only
   `apkSha256`; a digest this process never received answers
   `409 {"errorKind":"apkUnknown"}`, and the host uploads and repeats the call
   once (nothing ran: the miss is raised before the extension loads). The
@@ -372,8 +372,9 @@ overlay/ (full-file replacements):
                                                 store (manga-28)
   .../controller/SourceDataHandler.kt           new: clear per-source
                                                 preferences (and their host
-                                                snapshot ledger), cookies and
-                                                cache
+                                                snapshot ledger) by sourceId.
+                                                The host clears site cookies
+                                                and retires the session.
   .../impl/HostPreferenceSnapshot.kt            new: host preference snapshot
                                                 rule (see below)
   .../impl/ExtensionInstanceCache.kt            calls to one cached extension
@@ -390,13 +391,12 @@ overlay/ (full-file replacements):
                                                 extension behind it until the
                                                 host's BRIDGE_TIMEOUT (BUG-5026).
                                                 SourceDataHandler clears state
-                                                through invokeExclusively, which
-                                                waits out both lanes. The
-                                                Android host has no per-source
-                                                lock at all (shared 2-thread
-                                                pool), so overlapping lanes is
-                                                behaviour extensions already
-                                                see there.
+                                                through withoutInvocations,
+                                                which waits out both lanes
+                                                without loading an APK. Android
+                                                likewise takes a write lock for
+                                                clearing and allows parallel
+                                                ordinary calls.
   .../AppModule.kt                              ProtoBuf registered in the
                                                 Injekt container next to Json
   .../network/interceptor/CloudflareInterceptor.kt

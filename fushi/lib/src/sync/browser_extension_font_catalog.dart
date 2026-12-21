@@ -1,13 +1,11 @@
 import 'dart:async';
-import 'dart:io';
-import 'dart:typed_data';
 
-import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/custom_fonts_page.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show configuredDictionaryFontPaths;
 import 'package:fushi/src/reader/font_catalog.dart';
+import 'package:fushi/src/reader/font_file_health.dart';
 import 'package:fushi/src/reader/font_download_service.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/sync/extension_font_api.dart';
@@ -38,29 +36,20 @@ class BrowserExtensionFontCatalog implements ExtensionFontApi {
     fontsDir: customFontsDirectory(_appModel.appDirectory),
   );
 
-  Future<ReaderSettings> _settings() async {
-    ReaderSettings? settings = ReaderFushiSource.readerSettings;
-    if (settings == null) {
-      settings = ReaderSettings(_appModel.database);
-      await settings.initialise();
-      ReaderFushiSource.readerSettings = settings;
-    }
-    return settings;
-  }
-
-  Future<List<CustomFontCatalogRow>> _rows(ReaderSettings settings) async {
-    final FontCatalogState state = await readCustomFontCatalogState(
-      database: _appModel.database,
-      settings: settings,
-    );
-    return customFontCatalogRowsFromState(state);
-  }
+  /// 扩展用的是全局（激活配置）那份字体目录，不叠本机此刻打开着的作品会话；写回同口径
+  /// （[FontLibraryScope.global]）。
+  Future<List<CustomFontCatalogRow>> _rows(ReaderSettings settings) async =>
+      customFontCatalogRowsFromState(
+        settings.fontLibraryState(scope: FontLibraryScope.global),
+      );
 
   static ExtensionFontEntry? _entryOf(CustomFontCatalogRow row) {
     final String? id = row.id;
     final String? path = row.path;
     if (id == null || id.isEmpty || path == null || path.isEmpty) return null;
-    if (!File(path).existsSync()) return null;
+    // 与 app 内各用途同一个判据：坏文件不交给扩展（扩展的 `@font-face` 会被浏览器拒掉，
+    // 字幕静默掉回默认字体）。
+    if (!FontFileHealth.of(path).isOk) return null;
     final String ext = p.extension(path).toLowerCase();
     return ExtensionFontEntry(
       id: id,
@@ -82,11 +71,13 @@ class BrowserExtensionFontCatalog implements ExtensionFontApi {
 
   @override
   Future<List<ExtensionFontEntry>> listFonts() async =>
-      _entriesOf(await _rows(await _settings()));
+      _entriesOf(await _rows(await fontLibrarySettings(_appModel)));
 
   @override
   Future<List<ExtensionRecommendedFont>> listRecommended() async {
-    final List<CustomFontCatalogRow> rows = await _rows(await _settings());
+    final List<CustomFontCatalogRow> rows = await _rows(
+      await fontLibrarySettings(_appModel),
+    );
     return <ExtensionRecommendedFont>[
       for (final RecommendedFont font in recommendedFontsCatalog)
         ExtensionRecommendedFont(
@@ -104,7 +95,9 @@ class BrowserExtensionFontCatalog implements ExtensionFontApi {
   @override
   Future<ExtensionFontEntry?> findFont(String id) async {
     if (id.isEmpty) return null;
-    final List<CustomFontCatalogRow> rows = await _rows(await _settings());
+    final List<CustomFontCatalogRow> rows = await _rows(
+      await fontLibrarySettings(_appModel),
+    );
     for (final CustomFontCatalogRow row in rows) {
       if (row.id == id) return _entryOf(row);
     }
@@ -133,7 +126,7 @@ class BrowserExtensionFontCatalog implements ExtensionFontApi {
     if (font == null) return const ExtensionFontDownloadOutcome.unknownFont();
     final RecommendedFont wanted = font;
 
-    final ReaderSettings settings = await _settings();
+    final ReaderSettings settings = await fontLibrarySettings(_appModel);
     final List<ExtensionFontEntry> installed = _entriesOf(
       await _rows(settings),
     ).where((ExtensionFontEntry e) => _sameName(e.name, wanted.name)).toList();
@@ -176,16 +169,7 @@ class BrowserExtensionFontCatalog implements ExtensionFontApi {
         )) {
       return null;
     }
-    final File file = File(safePath);
-    if (!await file.exists()) return null;
-    final RandomAccessFile raf = await file.open();
-    final Uint8List header;
-    try {
-      header = await raf.read(4);
-    } finally {
-      await raf.close();
-    }
-    if (!isValidFontData(header)) return null;
+    if (!FontFileHealth.of(safePath).isOk) return null;
     final String ext = p.extension(safePath).toLowerCase();
     final String name = p.basenameWithoutExtension(safePath);
     return ExtensionFontEntry(
@@ -219,6 +203,7 @@ class BrowserExtensionFontCatalog implements ExtensionFontApi {
       settings: settings,
       state: state,
       legacy: customFontLegacyListsFromRows(rows),
+      scope: FontLibraryScope.global,
     );
     // id 由 customFontCatalogStateFromRows 分配：按 path 回查拿到带 id 的条目。
     final Set<String> addedPaths = <String>{

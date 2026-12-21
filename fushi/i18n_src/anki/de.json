@@ -142,6 +142,7 @@
   "anki_fetching": "Wird abgerufen...",
   "anki_field_mappings": "Feldzuordnungen",
   "anki_field_not_mapped": "Nicht zugeordnet",
+  "anki_include_work_tags": "Add custom work tags to new cards",
   "anki_lapis_apply": "Stil auf Anki anwenden",
   "anki_lapis_apply_done": "Lapis-Stil angewendet. Zuvor wurde eine Sicherung erstellt.",
   "anki_lapis_apply_failed": "Stil konnte nicht angewendet werden: $error",

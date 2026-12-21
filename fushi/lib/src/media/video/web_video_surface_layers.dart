@@ -17,6 +17,7 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 class WebVideoSurfaceLayers extends StatelessWidget {
   const WebVideoSurfaceLayers({
     required this.surface,
+    required this.siteFocusNode,
     required this.hasVideo,
     required this.video,
     required this.returnBar,
@@ -27,6 +28,10 @@ class WebVideoSurfaceLayers extends StatelessWidget {
 
   /// 站点 WebView（调用方已按档位决定是否接命中测试）。
   final Widget surface;
+
+  /// 与播放器控件共用的页级焦点节点。站点露出时控件不在树上，由站点层接手。
+  /// 节点回收仍经页面的 PageFocusOwnership，不能抢走登录框的 OS 焦点。
+  final FocusNode siteFocusNode;
 
   /// 观看页有站点视频（播放器档）：画面铺满，返回条与本层 OSD 隐藏。
   final bool hasVideo;
@@ -79,10 +84,15 @@ class WebVideoSurfaceLayers extends StatelessWidget {
             right: 0,
             bottom: 0,
             top: barExtent,
-            child: MediaQuery.removePadding(
-              context: context,
-              removeTop: true,
-              child: osd,
+            // BUG-5420：站点表面必须常驻，不能给 WebView 加拆父层。改由只在站点档
+            // 挂载的提示层接替 Video 的焦点宿主；不包返回条，避免干扰按钮导航。
+            child: Focus(
+              focusNode: siteFocusNode,
+              child: MediaQuery.removePadding(
+                context: context,
+                removeTop: true,
+                child: osd,
+              ),
             ),
           ),
       ],

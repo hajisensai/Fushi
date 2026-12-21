@@ -447,6 +447,11 @@ Map<String, Object?> ttsMangaLineJson(
 };
 
 /// 某卷演出稿摘要：角色表、行数、未定说话人数、需不需要重新标注。
+/// 有字却没进演出稿的页（1 起，与 `pages` 参数同一坐标；生成时这些页静音）。
+List<int> ttsMangaUnscriptedPagesJson(MangaAudioVolume volume) => <int>[
+  for (final int p in volume.unscriptedPages) p + 1,
+];
+
 Map<String, Object?> ttsMangaScriptSummary(
   MangaAudioVolume volume, {
   required bool rendered,
@@ -474,6 +479,7 @@ Map<String, Object?> ttsMangaScriptSummary(
     'needsReviewLines': script.lines.where(mangaLineNeedsReview).length,
     'needsReannotation':
         volume.freshness == MangaScriptFreshness.needsReannotation,
+    'unscriptedPages': ttsMangaUnscriptedPagesJson(volume),
     'defaultSeed': script.defaultSeed,
     'sourcePolicy': script.sourcePolicy.wire,
     if (volume.seriesKey != null) 'series': volume.seriesKey,

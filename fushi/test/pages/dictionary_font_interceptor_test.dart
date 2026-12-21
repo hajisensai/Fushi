@@ -11,12 +11,14 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/pages/implementations/dictionary_webview_media.dart';
+import 'package:fushi/src/reader/custom_font_file_serving.dart';
 import 'package:fushi/src/reader/dictionary_font_css.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/test_platform_services.dart';
+import '../helpers/test_sfnt.dart';
 
 /// BUG-1868：`dictionaryFontWebResourceResponse` 是本次唯一一段**直接把磁盘字节吐给
 /// WebView** 的代码。它的三道校验和 403/null 的分流原本全靠人眼，这里补上回归保护。
@@ -37,12 +39,8 @@ void main() {
   late Directory outside;
   late File goodFont;
 
-  /// 一个最小但合法的 TrueType 头（`00 01 00 00`），足够通过魔数校验。
-  Uint8List ttfBytes() => Uint8List.fromList(<int>[
-    0x00, 0x01, 0x00, 0x00, // sfnt version
-    0x00, 0x01, // numTables
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  ]);
+  /// 一个结构合法的最小 TrueType（过得了 `FontFileHealth` 的判定）。
+  Uint8List ttfBytes() => buildTestSfnt();
 
   setUp(() async {
     allowed = await Directory.systemTemp.createTemp('fushi_font_allow');
@@ -93,22 +91,36 @@ void main() {
   });
 
   test('URL 带内容版本戳，且版本戳不影响路径解析', () async {
-    final String url = dictionaryFontUrl(goodFont.path);
+    String urlOf() {
+      final String faces = DictionaryFontCss.build(
+        <Map<String, dynamic>>[
+          <String, dynamic>{'name': 'Good', 'path': goodFont.path},
+        ],
+        allowedDirectories: <String>[allowed.path],
+        fontUrlBuilder: dictionaryFontUrl,
+      ).fontFaces;
+      return RegExp(r'url\("([^"]+)"\)').firstMatch(faces)!.group(1)!;
+    }
+
+    final String url = urlOf();
     expect(
       url,
       contains('?v='),
       reason:
           '没有版本戳的话，用户用同名文件覆盖字体后 URL 一字不变，'
-          '带着 max-age 的缓存可能继续供旧字节——相对内联模式的行为倒退',
+          '带着长缓存的响应可能继续供旧字节——相对内联模式的行为倒退',
     );
     final WebResourceResponse? r = await serve(url);
     expect(r?.statusCode, 200);
+    expect(
+      r?.headers?['Cache-Control'],
+      kCustomFontResponseHeaders['Cache-Control'],
+      reason: '三个字体拦截器同一套缓存头',
+    );
 
     // 覆盖文件（改大小）后版本戳必须变，否则自动失效无从谈起。
-    await goodFont.writeAsBytes(
-      Uint8List.fromList(<int>[...ttfBytes(), ...List<int>.filled(32, 0)]),
-    );
-    expect(dictionaryFontUrl(goodFont.path), isNot(url));
+    await goodFont.writeAsBytes(buildTestSfnt(family: 'Bigger'));
+    expect(urlOf(), isNot(url));
   });
 
   test('目录白名单之外 → 403（不是 null，也不是 200）', () async {
@@ -189,9 +201,7 @@ void main() {
   test('.ttc 在 URL 模式下的 Content-Type 与内联模式一致（font/collection）', () async {
     final File ttc = File(p.join(allowed.path, 'Collection.ttc'));
     // 'ttcf' 魔数：TrueType Collection。
-    await ttc.writeAsBytes(
-      Uint8List.fromList(<int>[0x74, 0x74, 0x63, 0x66, 0x00, 0x01, 0x00, 0x00]),
-    );
+    await ttc.writeAsBytes(wrapTestSfntInTtc(buildTestSfnt()));
     final WebResourceResponse? r = await serve(
       dictionaryFontUrl(ttc.path),
       whitelist: <String>{p.canonicalize(ttc.path)},
@@ -282,13 +292,7 @@ void main() {
       // 注入侧：与 popup_settings_injection 完全同一条取值 + 同一个 URL 构造器。
       final ReaderSettings injected =
           ReaderFushiSource.resolveEffectiveReaderSettings(appModel);
-      final ({
-        String fontFamily,
-        String fontFaces,
-        List<String> families,
-        List<DictionaryFontFaceSource> faceSources,
-      })
-      css = DictionaryFontCss.build(
+      final DictionaryFontBuild css = DictionaryFontCss.build(
         injected.dictionaryFonts,
         allowedDirectories: <String>[allowed.path],
         fontUrlBuilder: dictionaryFontUrl,

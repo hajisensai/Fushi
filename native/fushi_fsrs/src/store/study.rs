@@ -1315,6 +1315,19 @@ impl Picker<'_> {
             .collect();
         let owner = self.ctx.tree.params_owner(self.root).map(|d| &d.view);
         let order = match owner.and_then(|v| v["no"].as_str()) {
+            Some("deck") => {
+                let allowed: HashSet<&str> = decks.into_iter().collect();
+                for id in self.ctx.tree.display_subtree(self.root) {
+                    if allowed.contains(id) && self.counts[id].new_count > 0 {
+                        let next =
+                            self.first_new(&[id], (NEW_BY_POSITION, CardIx::NewPosition), exclude)?;
+                        if next.is_some() {
+                            return Ok(next);
+                        }
+                    }
+                }
+                return Ok(None);
+            }
             Some("position") => (NEW_BY_POSITION, CardIx::NewPosition),
             _ => (NEW_BY_FREQUENCY, CardIx::NewFreq),
         };
@@ -4369,6 +4382,27 @@ mod tests {
         logs: i64,
         now: i64,
         day: Day,
+    }
+
+    #[test]
+    fn deck_display_order_preserves_limits_and_review_order() {
+        let mut lab = OrderLab::new("deck_order");
+        lab.deck("D", None, "fsrs6", true);
+        lab.deck("A", Some("D"), "fsrs6", true);
+        lab.deck("Z", Some("D"), "fsrs6", true);
+        lab.deck("ZZ", Some("Z"), "fsrs6", true);
+        lab.set("D", "newOrder", json!("deck"));
+        lab.set("D", "newMix", json!("afterReviews"));
+        lab.set("A", "name", json!("09001"));
+        lab.set("Z", "name", json!("00001"));
+        lab.new_card("n1", "A", 1);
+        lab.new_card("n3", "Z", 3);
+        lab.new_card("n2", "Z", 2);
+        lab.new_card("n4", "ZZ", 4);
+        lab.review("r", "A", -2, 8, None, 9, 7.0);
+        assert_eq!(lab.sequence("D", None), ["r", "n2", "n3", "n4", "n1"]);
+        lab.set("Z", "limits", json!({"new":0,"review":10}));
+        assert_eq!(lab.sequence("D", None), ["r", "n1"]);
     }
 
     impl OrderLab {

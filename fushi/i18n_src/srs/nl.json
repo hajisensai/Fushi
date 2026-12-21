@@ -1376,6 +1376,8 @@
   "srs_settings_new_mix_mixed": "Gemengd",
   "srs_settings_new_mix_mixed_hint": "Nieuwe kaarten worden gelijkmatig over de herhalingen van vandaag verdeeld.",
   "srs_settings_new_order": "Volgorde nieuwe kaarten",
+  "srs_settings_new_order_deck": "By deck",
+  "srs_settings_new_order_deck_hint": "Follow the deck list from top to bottom, then card position within each deck.",
   "srs_settings_new_order_frequency": "Op frequentie",
   "srs_settings_new_order_frequency_hint": "Veelgebruikte woorden eerst, op de frequentierang die bij het maken in elke kaart is opgeslagen (FreqSort). De rang synchroniseert met de notitie, dus elk apparaat toont dezelfde volgorde. Kaarten zonder rang komen daarna, op positie.",
   "srs_settings_new_order_position": "Op positie",

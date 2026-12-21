@@ -74,7 +74,7 @@ String _readAloudSource() => File(
     'page',
     'manga_read_aloud_support.dart',
   ),
-).readAsStringSync();
+).readAsStringSync().replaceAll('\r\n', '\n');
 
 /// `name(...) {` 开始到下一个同缩进的 `}` 为止的方法体。
 String _methodBody(String source, String signature) {
@@ -161,6 +161,15 @@ void main() {
       expect(reject, contains('_session.stop()'));
       expect(reject, contains('clearHighlight()'));
       expect(reject, contains('_toastAudioMismatch(mismatch)'));
+      expect(start, contains('await _offerLiveReading()'));
+      expect(attach, contains('driver.isPlaying'));
+      final String offer = _methodBody(src, 'Future<void> _offerLiveReading()');
+      expect(offer, contains('await showFushiConfirmDialog('));
+      expect(offer, contains('confirmed &&'));
+      expect(
+        offer.indexOf('confirmed &&'),
+        lessThan(offer.indexOf('await start()')),
+      );
       expect(
         _methodBody(src, 'void _toastAudioMismatch('),
         contains('t.manga_audio_playback_ocr_stale'),
@@ -188,7 +197,7 @@ void main() {
           'page',
           'manga_reader_ocr_controller.dart',
         ),
-      ).readAsStringSync();
+      ).readAsStringSync().replaceAll('\r\n', '\n');
       final int recovered = ocr.indexOf(
         '_host.ocrHostApplyPayload(recoveredPayload);',
       );
@@ -209,7 +218,7 @@ void main() {
           'reader',
           'manga_fushi_page.dart',
         ),
-      ).readAsStringSync();
+      ).readAsStringSync().replaceAll('\r\n', '\n');
       expect(
         page,
         contains(

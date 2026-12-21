@@ -6,6 +6,7 @@
   }
 
   var listEl = document.getElementById('list');
+  var secondaryEl = document.getElementById('secondary-track');
   var trackEl = document.getElementById('track');
   var offsetEl = document.getElementById('offset');
   var offsetValueEl = document.getElementById('offset-value');
@@ -502,6 +503,7 @@
         maximumTerms: currentLookupPerfContext.maximumTerms,
       });
     }
+    window.__fushiHeaderButtons = data.headerButtons || null;
     window.lookupEntries = Array.isArray(data.entries) ? data.entries : [];
     window.audioSources = Array.isArray(data.audioSources) ? data.audioSources : [];
     window.needsAudio = true;
@@ -632,6 +634,7 @@
       // 不进 prepared 缓存（缓存 48 个词，没必要每条都挂一份数百 KB 的引用）。
       applyFushiPopupCss(data);
       var prepared = {
+        headerButtons: data.headerButtons,
         audioSources: data.audioSources,
         autoReadOnLookup: data.autoReadOnLookup === true,
         theme: data.theme,
@@ -857,6 +860,7 @@
       if (name === 'duplicateCheck') {
         var duplicate = args[0] || {};
         return sendRuntime({
+          ...(duplicate.overrides && duplicate.overrides.miningButtonId ? { miningButtonId: duplicate.overrides.miningButtonId } : {}),
           type: 'duplicate', expression: duplicate.expression || '', reading: duplicate.reading || '',
         }).then(function (response) {
           return !!(response && response.ok && response.data && response.data.duplicate === true);
@@ -1056,7 +1060,7 @@
 
   function metadataSignature(state) {
     return [
-      state.videoKey || '', state.activeLang || '', Number(state.offsetMs) || 0,
+      state.videoKey || '', state.secondaryLang || '', state.activeLang || '', Number(state.offsetMs) || 0,
       (state.tracks || []).map(function (track) {
         return [track.lang, track.signature].join('=');
       }).join('|'),
@@ -1071,7 +1075,7 @@
     // 指纹含 activeLang，所以切轨后选中值照样落得下去。偏移读数是纯文本，放闸外常刷。
     // 指纹还必须含 pending：懒加载轨从「（选中加载）」变成「（N）」时，
     // 只有它在变（lang/label/signature 都原样）——漏了就永远停在旧标签上。
-    var sig = (state.activeLang || '') + '\u0003' + tracks.map(function (t) {
+    var sig = (state.secondaryLang || '') + '\u0004' + (state.activeLang || '') + '\u0003' + tracks.map(function (t) {
       return [t.lang, t.label, t.length, t.signature, t.pending ? 1 : 0, t.failed ? 1 : 0].join('\u0001');
     }).join('\u0002');
     if (sig !== trackSig) {
@@ -1102,6 +1106,22 @@
         option.textContent = trackText(track);
         trackEl.appendChild(option);
       });
+      if (secondaryEl) {
+        secondaryEl.textContent = '';
+        var off = document.createElement('option');
+        off.value = '';
+        off.textContent = tr('sp_secondary_track') + ' · ' + tr('ap_toggle_off');
+        secondaryEl.appendChild(off);
+        tracks.forEach(function (track) {
+          if (track.lang === state.activeLang) return;
+          var option = document.createElement('option');
+          option.value = track.lang;
+          option.textContent = tr('sp_secondary_track') + ' · ' + trackText(track);
+          secondaryEl.appendChild(option);
+        });
+        secondaryEl.hidden = tracks.length < 2;
+        secondaryEl.value = state.secondaryLang || '';
+      }
       trackEl.hidden = tracks.length === 0;
       trackEl.value = failedActive ? '' : (state.activeLang || '');
       offsetEl.hidden = tracks.length === 0;
@@ -1362,6 +1382,14 @@
       refreshBusy = false;
     }
   }
+
+  if (secondaryEl) secondaryEl.addEventListener('change', async function () {
+    var state = await sendToTab({ type: 'fushiSubtitleSidePanelSelectTrack', secondary: true, lang: secondaryEl.value });
+    if (state && state.ok) {
+      stateSignature = metadataSignature(state);
+      applyState(state, true);
+    }
+  });
 
   trackEl.addEventListener('change', async function () {
     if (!trackEl.value) return; // 失败轨的占位项（禁用）不是可选的轨

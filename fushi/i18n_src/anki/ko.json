@@ -142,6 +142,7 @@
   "anki_fetching": "가져오는 중…",
   "anki_field_mappings": "필드 매핑",
   "anki_field_not_mapped": "매핑되지 않음",
+  "anki_include_work_tags": "Add custom work tags to new cards",
   "anki_lapis_apply": "Anki에 스타일 적용",
   "anki_lapis_apply_done": "Lapis 스타일이 적용되었습니다. 먼저 백업이 저장되었습니다.",
   "anki_lapis_apply_failed": "스타일을 적용할 수 없습니다: $error",

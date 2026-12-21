@@ -909,6 +909,7 @@ class MusicAudioAnalysisService {
         (MusicAnalysisModelFile f) => musicAnalysisModelReady(dir, f),
       ),
       downloading: _models.value.downloading,
+      error: _models.value.error,
     );
   }
 
@@ -916,7 +917,11 @@ class MusicAudioAnalysisService {
   ///
   /// 单飞、装完复核、进度归并、失败记录都归全应用 `modelAssets`（I4）：重复点 /
   /// 别处同时在下只挂到同一份上，本服务只把它的快照映射成 [models]。
-  Future<void> downloadModels() async {
+  Future<void> downloadModels() => _installModels(null);
+
+  Future<void> importModels(List<String> paths) => _installModels(paths);
+
+  Future<void> _installModels(List<String>? paths) async {
     final Directory dir = await _modelsDir();
     final List<MusicAnalysisModelFile> files = requiredModels;
     _models.value = MusicAnalysisModelState(
@@ -926,7 +931,14 @@ class MusicAudioAnalysisService {
     );
     try {
       await for (final ModelAssetProgress p in _assets.ensure(
-        MusicAnalysisModelsAsset(dir: dir, files: files, download: _download),
+        MusicAnalysisModelsAsset(
+          dir: dir,
+          files: files,
+          download: paths == null
+              ? _download
+              : (Directory target, List<MusicAnalysisModelFile> models) =>
+                    importMusicAnalysisModels(target, models, paths),
+        ),
       )) {
         _models.value = MusicAnalysisModelState(
           installed: false,
@@ -939,6 +951,13 @@ class MusicAudioAnalysisService {
         installed: true,
         downloading: false,
       );
+    } on NativeLibraryUnavailableError {
+      // 引擎缺库必须向上报告，不能把它呈现为可重试的网络下载错误。
+      _models.value = const MusicAnalysisModelState(
+        installed: false,
+        downloading: false,
+      );
+      rethrow;
     } on Object catch (e) {
       // 原因已由管理器记进错误日志（engineLog → ErrorLogService）。
       _models.value = MusicAnalysisModelState(

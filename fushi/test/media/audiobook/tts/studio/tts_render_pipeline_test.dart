@@ -88,6 +88,18 @@ int? _mp4DurationMs(Uint8List bytes) {
 }
 
 void main() {
+  test('Opus 仅改变编码与采样率，不改变章节容器与时间轴', () {
+    final List<String> args = buildTtsChapterEncodeArgs(
+      listPath: 'a',
+      outputPath: 'b.m4a',
+      opus: true,
+    );
+    expect(
+      args,
+      containsAllInOrder(<String>['libopus', '48k', 'mp4', 'b.m4a']),
+    );
+    expect(args[args.indexOf('-af') + 1], endsWith('aresample=48000'));
+  });
   group('groupTtsRenderChapters', () {
     final List<TtsPlanSentence> plan = <TtsPlanSentence>[
       _s(1, 'あ', 0),
@@ -229,6 +241,20 @@ void main() {
   });
 
   group('TtsChapterManifest', () {
+    test('Opus 编码标记跨 ASR 校验和清单重读保留', () {
+      const TtsChapterManifest m = TtsChapterManifest(
+        section: 3,
+        keys: <String>['a'],
+        durationsMs: <int>[200],
+        pausePreset: 'standard',
+        loudnorm: false,
+        opus: true,
+      );
+      expect(
+        TtsChapterManifest.decode(m.withVerification(null).encode())!.opus,
+        isTrue,
+      );
+    });
     test('往返 + 键序 / 停顿预设 / 响度开关比较', () {
       const TtsChapterManifest m = TtsChapterManifest(
         section: 3,

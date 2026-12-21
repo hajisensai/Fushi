@@ -162,6 +162,7 @@ SettingsTree _buildFushiSettingsTree() {
                   'tagIncludeHibiki',
                   'tagIncludeCategory',
                   'tagNestTitleUnderCategory',
+                  'includeWorkTags',
                   'allowDupes',
                   'overwriteScope',
                   'duplicateScope',

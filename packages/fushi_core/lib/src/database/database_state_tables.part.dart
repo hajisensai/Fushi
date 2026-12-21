@@ -46,7 +46,7 @@ mixin _FushiDbStateTables on _$FushiDatabase {
       );
       for (final VideoPlaybackSettingsRow row in await (select(
         videoPlaybackSettings,
-      )..where((t) => t.videoUid.isIn(chunk))).get()) {
+      )..where((t) => t.videoUid.isInKeys(chunk))).get()) {
         out[row.videoUid] = row;
       }
     }

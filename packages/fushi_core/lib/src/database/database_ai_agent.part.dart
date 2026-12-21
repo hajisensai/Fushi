@@ -172,10 +172,10 @@ mixin _FushiDbAiAgent
       query.where(t.originPeerId.equals(originPeerId));
     }
     if (profileUid != null) {
-      query.where(t.profileUid.isIn(<String>{profileUid, ''}));
+      query.where(t.profileUid.isInKeys(<String>{profileUid, ''}));
     }
     if (excludeScenes.isNotEmpty) {
-      query.where(t.scene.isNotIn(excludeScenes));
+      query.where(t.scene.isNotInKeys(excludeScenes));
     }
     query
       ..orderBy(<OrderingTerm>[

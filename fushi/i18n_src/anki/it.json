@@ -142,6 +142,7 @@
   "anki_fetching": "Recupero in corso...",
   "anki_field_mappings": "Mappatura dei campi",
   "anki_field_not_mapped": "Non mappato",
+  "anki_include_work_tags": "Add custom work tags to new cards",
   "anki_lapis_apply": "Applica stile ad Anki",
   "anki_lapis_apply_done": "Stile Lapis applicato. Un backup è stato salvato prima.",
   "anki_lapis_apply_failed": "Impossibile applicare lo stile: $error",

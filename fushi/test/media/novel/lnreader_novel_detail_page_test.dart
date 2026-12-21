@@ -592,6 +592,16 @@ void main() {
     await tester.tap(find.text(t.dialog_cancel));
     await tester.pumpAndSettle();
     expect(find.byType(LnReaderChapterRangeDialog), findsNothing);
+    await tester.tap(
+      find.byKey(const ValueKey<String>('novel_chapter_download_/a/1')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.text(t.novel_download_range_hint(from: 1, to: 1, count: 1)),
+      findsOneWidget,
+    );
+    await tester.tap(find.text(t.dialog_cancel));
+    await tester.pumpAndSettle();
     expect(await tester.runAsync(() => db.select(db.epubBooks).get()), isEmpty);
     expect(find.byKey(addKey), findsOneWidget);
   });

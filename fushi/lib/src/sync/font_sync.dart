@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:fushi_core/sha256_digest.dart';
 import 'package:fushi/src/reader/font_catalog.dart';
+import 'package:fushi/src/reader/font_language_scope.dart';
 import 'package:fushi/src/reader/font_variation_axes.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
@@ -103,6 +104,7 @@ class FontSyncService {
           'id': font.id,
           'name': font.name,
           kFontAxesKey: font.axes,
+          kFontLanguagesKey: font.languages.toJson(),
         });
         continue;
       }
@@ -126,6 +128,8 @@ class FontSyncService {
           // 手动可变轴值恒写（没有也写空表）：下载端靠「键在不在」区分「对端清空了
           // 轴设置」与「对端是不认识这个键的旧版本」，后者不动本机的轴值。
           kFontAxesKey: font.axes,
+          // 语言范围同理恒写（空表 = 不限语言）。
+          kFontLanguagesKey: font.languages.toJson(),
         });
       } on Exception catch (e) {
         report.errors.add('${font.name}: $e');
@@ -182,12 +186,22 @@ class FontSyncService {
       final String name = row.name;
       final String? assetName = row.file;
       if (assetName == null) {
-        resolved[id] = (name: name, path: null, axes: row.axes);
+        resolved[id] = (
+          name: name,
+          path: null,
+          axes: row.axes,
+          languages: row.languages,
+        );
         continue;
       }
       final String? existing = localPathByAsset[assetName];
       if (existing != null) {
-        resolved[id] = (name: name, path: existing, axes: row.axes);
+        resolved[id] = (
+          name: name,
+          path: existing,
+          axes: row.axes,
+          languages: row.languages,
+        );
         continue;
       }
       final AssetEntry? entry = remote[assetName];
@@ -198,7 +212,12 @@ class FontSyncService {
       try {
         final String path = await _downloadFont(entry);
         localPathByAsset[assetName] = path;
-        resolved[id] = (name: name, path: path, axes: row.axes);
+        resolved[id] = (
+          name: name,
+          path: path,
+          axes: row.axes,
+          languages: row.languages,
+        );
         report.filesDownloaded++;
       } on Exception catch (e) {
         report.errors.add('$name: $e');
@@ -278,12 +297,14 @@ bool isFontAssetName(String name) =>
 
 /// 远端字体清单的一行：远端字体 id、名字、字体资产名（系统字体为 null；非 null 时已过
 /// [isFontAssetName]）、手动可变轴值（清单行没带 `axes` 键时为 null——旧版本上传的
-/// 清单；带了就是一份洗过的「轴标签 → 值」，可为空表）。
+/// 清单；带了就是一份洗过的「轴标签 → 值」，可为空表）、内容语言范围（同理：没带
+/// `languages` 键为 null，带了可为 [FontLanguageScope.all]）。
 typedef RemoteFontRow = ({
   String id,
   String name,
   String? file,
   Map<String, double>? axes,
+  FontLanguageScope? languages,
 });
 
 /// 已落地到本机的远端字体：名字、本机路径（系统字体为 null）、对端的手动可变轴值
@@ -292,6 +313,7 @@ typedef ResolvedRemoteFont = ({
   String name,
   String? path,
   Map<String, double>? axes,
+  FontLanguageScope? languages,
 });
 
 /// 远端字体清单里一个用途下的一行：远端字体 id 与是否启用。
@@ -325,10 +347,25 @@ final class RemoteFontManifest {
       final Map<String, double>? axes = row.containsKey(kFontAxesKey)
           ? parseFontAxisValues(row[kFontAxesKey])
           : null;
+      final FontLanguageScope? languages = row.containsKey(kFontLanguagesKey)
+          ? FontLanguageScope.parse(row[kFontLanguagesKey])
+          : null;
       if (file == null) {
-        fonts.add((id: id, name: name, file: null, axes: axes));
+        fonts.add((
+          id: id,
+          name: name,
+          file: null,
+          axes: axes,
+          languages: languages,
+        ));
       } else if (file is String && isFontAssetName(file)) {
-        fonts.add((id: id, name: name, file: file, axes: axes));
+        fonts.add((
+          id: id,
+          name: name,
+          file: file,
+          axes: axes,
+          languages: languages,
+        ));
       }
     }
     final Object? rawTargets = json['targets'];
@@ -358,7 +395,8 @@ final class RemoteFontManifest {
 /// 路径为 null）；[remoteTargets] 是清单里的 `targets`（用途键 → 行列表）。
 ///
 /// 手动可变轴值与用途同一语义——以对端为准：对端清单带了轴值（含空表）的字体，
-/// 本机同一款字体的轴值整份换成对端的；清单没带（旧版本上传）的不动本机。
+/// 本机同一款字体的轴值整份换成对端的；清单没带（旧版本上传）的不动本机。内容语言范围
+/// 同一语义。
 FontCatalogState mergeRemoteFontConfig({
   required FontCatalogState local,
   required Map<String, ResolvedRemoteFont> remoteFonts,
@@ -389,6 +427,7 @@ FontCatalogState mergeRemoteFontConfig({
       remote.value.path,
     );
     final Map<String, double>? remoteAxes = remote.value.axes;
+    final FontLanguageScope? remoteLanguages = remote.value.languages;
     String? id = idByIdentity[identity];
     if (id == null) {
       id = reserveId();
@@ -399,11 +438,15 @@ FontCatalogState mergeRemoteFontConfig({
           name: remote.value.name,
           path: remote.value.path,
           axes: remoteAxes ?? const <String, double>{},
+          languages: remoteLanguages ?? FontLanguageScope.all,
         ),
       );
-    } else if (remoteAxes != null) {
+    } else {
       final int at = fonts.indexWhere((FontCatalogEntry f) => f.id == id);
-      fonts[at] = fonts[at].withAxes(remoteAxes);
+      if (remoteAxes != null) fonts[at] = fonts[at].withAxes(remoteAxes);
+      if (remoteLanguages != null) {
+        fonts[at] = fonts[at].withLanguages(remoteLanguages);
+      }
     }
     localIdByRemoteId[remote.key] = id;
   }

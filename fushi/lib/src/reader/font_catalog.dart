@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi/src/reader/font_language_scope.dart';
 import 'package:fushi/src/reader/font_variation_axes.dart';
 import 'package:path/path.dart' as p;
 
@@ -237,6 +238,7 @@ class FontCatalogEntry {
     required this.name,
     required this.path,
     this.axes = const <String, double>{},
+    this.languages = FontLanguageScope.all,
   });
 
   final String id;
@@ -248,11 +250,24 @@ class FontCatalogEntry {
   /// 按字体保存、各用途共享；目前由阅读器正文与歌词视图消费。
   final Map<String, double> axes;
 
+  /// 这款字体只给哪些内容语言用（[FontLanguageScope]，空 = 所有语言）。按字体保存、
+  /// 各用途共享；按内容语言渲染的用途（正文、歌词、查词弹窗、复习卡面）据此取舍。
+  final FontLanguageScope languages;
+
   FontCatalogEntry withAxes(Map<String, double> next) => FontCatalogEntry(
     id: id,
     name: name,
     path: path,
     axes: Map<String, double>.unmodifiable(next),
+    languages: languages,
+  );
+
+  FontCatalogEntry withLanguages(FontLanguageScope next) => FontCatalogEntry(
+    id: id,
+    name: name,
+    path: path,
+    axes: axes,
+    languages: next,
   );
 
   String get identity => identityOf(name, path);
@@ -269,6 +284,7 @@ class FontCatalogEntry {
       name: name,
       path: _nullableString(row['path']),
       axes: parseFontAxisValues(row[kFontAxesKey]),
+      languages: FontLanguageScope.parse(row[kFontLanguagesKey]),
     );
   }
 
@@ -284,17 +300,21 @@ class FontCatalogEntry {
       // 没有手动轴值时不写这个键：静态字体 / 没调过的字体落盘内容与加这个字段前
       // 逐字节相同。
       if (axes.isNotEmpty) kFontAxesKey: axes,
+      // 不限语言时不写：没设过语言范围的字体落盘内容与加这个字段前逐字节相同。
+      if (!languages.isAll) kFontLanguagesKey: languages.toJson(),
     };
   }
 
-  /// 用途列表行（`{name, path, enabled}`）。带手动轴值时多一个 [kFontAxesKey]，
-  /// 正文 CSS 生成器从这里取（`ReaderCustomFontCss.build`）。
+  /// 用途列表行（`{name, path, enabled}`）。带手动轴值时多一个 [kFontAxesKey]、有语言
+  /// 范围时多一个 [kFontLanguagesKey]，字体链解析从这里取（`ReaderCustomFontCss.build` /
+  /// `resolveChain`）。
   Map<String, dynamic> toFontListMap({required bool enabled}) {
     return <String, dynamic>{
       'name': name,
       'path': path,
       'enabled': enabled,
       if (axes.isNotEmpty) kFontAxesKey: axes,
+      if (!languages.isAll) kFontLanguagesKey: languages.toJson(),
     };
   }
 }

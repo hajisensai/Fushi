@@ -1657,7 +1657,7 @@ class BackupRestoreService {
         // transaction starts with a child-first wipe and is therefore safe to
         // run again.
         if (deviceLocalTablesReapplied) {
-          await _safeDelete(sidecar.path);
+          if (haveCurrent || srsPlanNow != null) await sidecar.delete();
           await _retainOverwriteSnapshot(dbDirectory, bakPath);
           await _deleteDbFileSet(localLayerPath);
         } else {
@@ -2729,7 +2729,7 @@ class BackupRestoreService {
   /// true when a merge sidecar was present (and was handled), false otherwise.
   /// The DB itself is untouched: the merge transaction is all-or-nothing, so the
   /// live DB is already consistent regardless of when a crash happened.
-  static Future<bool> recoverMergeRestore(String dbDirectory) async {
+  static Future<bool> _recoverMergeRestore(String dbDirectory) async {
     final File sidecar = File(
       AppStorageArea.mergePendingMarker.pathUnder(dbDirectory),
     );
@@ -2802,8 +2802,37 @@ class BackupRestoreService {
   /// import crashed mid-way; (b) restoring this device's settings layer for a
   /// keep-settings import. No-op when no sidecar is present.
   static Future<void> recoverPendingRestore(String dbDirectory) async {
+    // 正常启动不要为清理不存在的暂存文件驱逐仍在使用数据库的辅助进程。
+    // 这里只作快筛，排他锁内重新判定。若快筛后另一个进程换库崩溃，
+    // DatabaseOpenLock 会在持共享锁时拒绝开库。
+    bool hasFiles(AppStorageArea area) {
+      final String path = area.pathUnder(dbDirectory);
+      return File(path).existsSync() ||
+          File('$path-wal').existsSync() ||
+          File('$path-shm').existsSync();
+    }
+
+    if (!File(
+          AppStorageArea.restorePendingMarker.pathUnder(dbDirectory),
+        ).existsSync() &&
+        !File(
+          AppStorageArea.mergePendingMarker.pathUnder(dbDirectory),
+        ).existsSync() &&
+        !hasFiles(AppStorageArea.restoreSourceDatabase) &&
+        !hasFiles(AppStorageArea.restoreLocalLayer) &&
+        !Directory(_srsStagedDir(dbDirectory)).existsSync()) {
+      return;
+    }
+    await runDatabaseSwap<void>(
+      dbDirectory,
+      (DatabaseSwapLease lease) =>
+          _recoverPendingRestoreLocked(lease.dbDirectory),
+    );
+  }
+
+  static Future<void> _recoverPendingRestoreLocked(String dbDirectory) async {
     // 合并与覆盖有独立标记，清完合并残留后仍要处理覆盖现场。
-    await recoverMergeRestore(dbDirectory);
+    await _recoverMergeRestore(dbDirectory);
     final File sidecar = File(
       AppStorageArea.restorePendingMarker.pathUnder(dbDirectory),
     );
@@ -2917,7 +2946,8 @@ class BackupRestoreService {
         return;
       }
     }
-    await _safeDelete(sidecar.path);
+    // 标记是开库屏障。删除失败时保留回灌所需的原始快照，不能提前改名。
+    await sidecar.delete();
     await _retainOverwriteSnapshot(dbDirectory, bakPath);
     await _deleteDbFileSet(localLayerPath);
   }

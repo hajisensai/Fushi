@@ -203,6 +203,7 @@ export dictionary|audiobook|local-audio <key> -o <file> [--force] [--json]
           output: partial,
           dictionaryResourceRoot: rt.paths.dictionaryResources,
           localAudioEntries: () => LocalAudioLibraryStore(
+            db: rt.db,
             prefs: rt.prefs,
             databaseDirectory: rt.paths.localAudioLibraries,
           ).entries,

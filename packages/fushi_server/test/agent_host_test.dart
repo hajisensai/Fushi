@@ -269,6 +269,7 @@ void main() {
       () => admin.invoke,
       downloads: () => downloads,
       jobs: () => null,
+      dictionaries: () => null,
     );
 
     test('longRunning 只给回任务 id、读得出任务状态的操作（构造期规则，与 app 目录同一条）', () {
@@ -336,6 +337,7 @@ void main() {
           () => admin.invoke,
           downloads: () => null,
           jobs: () => null,
+          dictionaries: () => null,
         ),
       );
       final FushiOp op = invoker.catalog['server.task.get']!;
@@ -538,6 +540,7 @@ void main() {
         () => _FakeAdmin().invoke,
         downloads: () => downloads,
         jobs: () => null,
+        dictionaries: () => null,
       );
       final OpInvoker invoker = OpInvoker(catalog);
       const String withTracker =
@@ -607,6 +610,7 @@ void main() {
           () => _FakeAdmin().invoke,
           downloads: () => downloads,
           jobs: () => null,
+          dictionaries: () => null,
         ),
       );
       const String withTracker =
@@ -648,6 +652,7 @@ void main() {
             () => admin.invoke,
             downloads: () => downloads,
             jobs: () => null,
+            dictionaries: () => null,
             subscriptions: () => subscriptions,
           ),
         ),
@@ -910,6 +915,7 @@ void main() {
         invoke: () => admin.invoke,
         downloads: () => downloads,
         jobs: () => null,
+        dictionaries: () => null,
         llmFactory: (AiProviderConfig _) => fail('不该建模型'),
       );
       expect((await host.capability())['reason'], 'disabled');
@@ -941,6 +947,7 @@ void main() {
         invoke: () => admin.invoke,
         downloads: () => downloads,
         jobs: () => null,
+        dictionaries: () => null,
         llmFactory: (AiProviderConfig _) {
           built = true;
           return _StubLlm(<AiChatTurn>[]);
@@ -964,6 +971,7 @@ void main() {
         invoke: () => dispatch,
         downloads: () => downloads,
         jobs: () => null,
+        dictionaries: () => null,
         llmFactory: (AiProviderConfig _) => _StubLlm(<AiChatTurn>[]),
       );
       expect((await host.capability())['reason'], 'not_ready');
@@ -980,6 +988,7 @@ void main() {
           () => admin.invoke,
           downloads: () => downloads,
           jobs: () => null,
+          dictionaries: () => null,
         ).ops.length,
       );
     });
@@ -992,6 +1001,7 @@ void main() {
           invoke: () => admin.invoke,
           downloads: () => downloads,
           jobs: () => null,
+          dictionaries: () => null,
           llmFactory: (AiProviderConfig _) => _StubLlm(<AiChatTurn>[
             _call('server.settings.set', <String, Object?>{
               'subtitleLanguage': 'zh',
@@ -1082,6 +1092,7 @@ void main() {
           invoke: () => admin.invoke,
           downloads: () => downloads,
           jobs: () => null,
+          dictionaries: () => null,
           taskPollInterval: const Duration(milliseconds: 5),
           llmFactory: (AiProviderConfig _) => _StubLlm(<AiChatTurn>[
             _call('server.download.add', downloadArgs),
@@ -1160,6 +1171,7 @@ void main() {
           invoke: () => admin.invoke,
           downloads: () => downloads,
           jobs: () => null,
+          dictionaries: () => null,
           taskPollInterval: const Duration(milliseconds: 5),
           llmFactory: (AiProviderConfig _) => llm,
         ),
@@ -1223,6 +1235,7 @@ void main() {
           invoke: () => admin.invoke,
           downloads: () => downloads,
           jobs: () => null,
+          dictionaries: () => null,
           taskPollInterval: const Duration(milliseconds: 5),
           llmFactory: (AiProviderConfig _) => _CountingLlm(
             _StubLlm(<AiChatTurn>[
@@ -1286,6 +1299,7 @@ void main() {
         invoke: () => admin.invoke,
         downloads: () => downloads,
         jobs: () => null,
+        dictionaries: () => null,
         llmFactory: (AiProviderConfig _) => _StubLlm(<AiChatTurn>[
           const AiChatTurn(text: '好', toolCalls: <AiChatToolCall>[]),
           const AiChatTurn(text: '还在', toolCalls: <AiChatToolCall>[]),

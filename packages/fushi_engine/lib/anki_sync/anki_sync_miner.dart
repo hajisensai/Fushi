@@ -161,7 +161,7 @@ class AnkiSyncMiner with AnkiNoteComposer {
         fields: ordered,
         fieldNames: noteType.fields,
         tags: buildNoteTags(
-          settings.noteTags,
+          await newNoteUserTags(settings, context),
           source: context.source,
           includeHibiki: settings.tagIncludeHibiki,
           includeCategory: settings.tagIncludeCategory,

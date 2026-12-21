@@ -1376,6 +1376,8 @@
   "srs_settings_new_mix_mixed": "Karışık",
   "srs_settings_new_mix_mixed_hint": "Yeni kartlar bugünkü tekrarların arasına eşit olarak dağıtılır.",
   "srs_settings_new_order": "Yeni kart sırası",
+  "srs_settings_new_order_deck": "By deck",
+  "srs_settings_new_order_deck_hint": "Follow the deck list from top to bottom, then card position within each deck.",
   "srs_settings_new_order_frequency": "Sıklığa göre",
   "srs_settings_new_order_frequency_hint": "Yaygın kelimeler önce; her kartta oluşturulduğunda kaydedilen sıklık sırasına göre (FreqSort). Sıra notla birlikte eşitlenir, böylece her cihaz aynı sırayı gösterir. Sırası olmayan kartlar sonra, konuma göre gelir.",
   "srs_settings_new_order_position": "Konuma göre",

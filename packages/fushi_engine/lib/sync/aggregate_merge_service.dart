@@ -219,35 +219,45 @@ class AggregateMergeService {
   /// already has (by content) is never duplicated even though its opaque
   /// timestamp id differs across devices.
   ///
-  /// On a content collision the row with the EARLIER createdAt is retained
-  /// (mirrors favorite-word "earlier createdAt kept"), making the result
-  /// independent of which side is passed as [local]. Its COLOR, however, is a
-  /// separate last-writer-wins register (BUG-5081): the color (and its clock)
-  /// comes from whichever side has the newer [FavoriteSentence.colorClock]
-  /// (`colorUpdatedAt ?? createdAt`), so recoloring an existing favorite on one
-  /// device reaches the others — both devices hold the same createdAt for the
-  /// same favorite, so "earlier createdAt kept" alone kept each device's own
-  /// color forever. See [_mergeFavoriteSentencePair]. This primitive is a PURE
-  /// union: a remote-only sentence IS added (including one this device just
-  /// un-favorited). Deletion propagation is layered ABOVE this by the
-  /// `favoritesentence` tombstone suppression in
-  /// `AggregateSyncService._writeFavoriteSentences` — it drops any unioned
-  /// sentence that carries a delete tombstone so an un-favorite is not resurrected
-  /// (see `FavoriteSentenceRepository.itemKeyOf`). The output is sorted
-  /// newest-first (by createdAt descending) so it matches
-  /// FavoriteSentenceRepository.getAll's ordering when written back.
+  /// Backup import keeps the earliest identity and merges edits (BUG-5081).
+  /// Sync has deletion clocks, so it uses [syncFavoriteSentences].
   static List<FavoriteSentence> mergeFavoriteSentences(
     List<FavoriteSentence> local,
     List<FavoriteSentence> remote,
+  ) => _unionSentences(local, remote, _mergeFavoriteSentencePair);
+
+  /// BUG-5142: a delete may reach us several rounds AFTER two adds were
+  /// combined. Carry the newest add itself through wire and database. Keeping
+  /// the old id or borrowing its edits would give a different result when
+  /// the delete arrived first and removed that incarnation entirely.
+  static List<FavoriteSentence> syncFavoriteSentences(
+    List<FavoriteSentence> local,
+    List<FavoriteSentence> remote,
+  ) => _unionSentences(local, remote, _syncSentencePair);
+
+  static FavoriteSentence _syncSentencePair(
+    FavoriteSentence a,
+    FavoriteSentence b,
+  ) {
+    final int time = a.createdAt.compareTo(b.createdAt);
+    if (time != 0) return time > 0 ? a : b;
+    final int id = a.id.compareTo(b.id);
+    if (id != 0) return id > 0 ? a : b;
+    // Same add: preserve the independent recolor clock and write-once metadata.
+    return _mergeFavoriteSentencePair(a, b);
+  }
+
+  static List<FavoriteSentence> _unionSentences(
+    List<FavoriteSentence> local,
+    List<FavoriteSentence> remote,
+    FavoriteSentence Function(FavoriteSentence, FavoriteSentence) resolve,
   ) {
     final Map<String, FavoriteSentence> byContent =
         <String, FavoriteSentence>{};
     void absorb(FavoriteSentence s) {
       final String key = _favoriteSentenceContentKey(s);
       final FavoriteSentence? existing = byContent[key];
-      byContent[key] = existing == null
-          ? s
-          : _mergeFavoriteSentencePair(existing, s);
+      byContent[key] = existing == null ? s : resolve(existing, s);
     }
 
     for (final FavoriteSentence s in local) {
@@ -257,10 +267,14 @@ class AggregateMergeService {
       absorb(s);
     }
     final List<FavoriteSentence> out = byContent.values.toList()
-      ..sort(
-        (FavoriteSentence a, FavoriteSentence b) =>
-            b.createdAt.compareTo(a.createdAt),
-      );
+      ..sort((FavoriteSentence a, FavoriteSentence b) {
+        final int time = b.createdAt.compareTo(a.createdAt);
+        return time != 0
+            ? time
+            : _favoriteSentenceContentKey(
+                a,
+              ).compareTo(_favoriteSentenceContentKey(b));
+      });
     return out;
   }
 
