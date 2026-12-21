@@ -23,7 +23,9 @@ import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptiveIndicator;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:path/path.dart' as p;
+import 'package:fushi_engine/epub/epub_extract_root.dart';
+import 'package:fushi_engine/storage/path_containment.dart'
+    show hasParentSegment;
 
 /// 由 [ReaderFushiPage] 持有的控制器，用于将目录跳转、进度条定位、键盘翻页与清除选区转发至
 /// [FushiLayoutReaderView]。
@@ -286,14 +288,12 @@ class _FushiLayoutReaderViewState extends State<FushiLayoutReaderView> {
         resource = resource.substring(1);
       }
       if (resource.isEmpty ||
+          hasParentSegment(resource) ||
           resource
               .split('/')
               .any(
                 (String part) =>
-                    part.isEmpty ||
-                    part == '.' ||
-                    part == '..' ||
-                    part.contains(':'),
+                    part.isEmpty || part == '.' || part.contains(':'),
               )) {
         resource = 'chapter_$i.xhtml';
       }
@@ -314,11 +314,11 @@ class _FushiLayoutReaderViewState extends State<FushiLayoutReaderView> {
     final String cleanKey = normalizeHref(key);
     Uint8List? bytes = widget.book.readResource(cleanKey);
     if (bytes == null) {
-      final String joined = p.normalize(p.join(widget.extractDir, cleanKey));
-      final String root = p.canonicalize(widget.extractDir);
-      final String canon = p.canonicalize(joined);
-      if (p.isWithin(root, canon)) {
-        final File f = File(canon);
+      final EpubResolvedPath? resolved = EpubExtractRoot(
+        widget.extractDir,
+      ).resolve(cleanKey);
+      if (resolved != null) {
+        final File f = resolved.file;
         if (await f.exists() && await f.length() <= limit) {
           bytes = await f.readAsBytes();
         }
@@ -383,8 +383,7 @@ ${s.isContinuousMode ? '' : fushiNativePageCss}
     final RegExp headClose = RegExp(r'</head\s*>', caseSensitive: false);
     final RegExpMatch? m = headClose.firstMatch(html);
     if (m != null) {
-      html =
-          '${html.substring(0, m.start)}\n$styleBlock\n${html.substring(m.start)}';
+      html = html.replaceRange(m.start, m.start, '\n$styleBlock\n');
     } else {
       html = '$styleBlock\n$html';
     }

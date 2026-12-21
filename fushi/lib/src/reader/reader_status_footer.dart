@@ -488,18 +488,18 @@ class ReaderStatusProgressTrack extends StatelessWidget {
       width: width,
       height: height,
       child: DecoratedBox(
-        decoration: BoxDecoration(
+        decoration: ShapeDecoration(
           color: color.withValues(alpha: 0.18),
-          borderRadius: BorderRadius.circular(height),
+          shape: const StadiumBorder(),
         ),
         child: Align(
           alignment: AlignmentDirectional.centerStart,
           child: FractionallySizedBox(
             widthFactor: ratio.clamp(0.0, 1.0),
             child: DecoratedBox(
-              decoration: BoxDecoration(
+              decoration: ShapeDecoration(
                 color: color,
-                borderRadius: BorderRadius.circular(height),
+                shape: const StadiumBorder(),
               ),
             ),
           ),
@@ -1222,8 +1222,8 @@ class _ReaderEdgeScrubberState extends State<ReaderEdgeScrubber> {
                 ),
               ),
             if (widget.pill)
-              ClipRRect(
-                borderRadius: BorderRadius.circular(2),
+              ClipPath(
+                clipper: const ShapeBorderClipper(shape: StadiumBorder()),
                 child: ColoredBox(
                   color: widget.color.withValues(alpha: 0.14),
                   child: line,

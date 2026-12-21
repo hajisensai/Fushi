@@ -10,6 +10,7 @@ import 'package:fushi/src/reader/reader_page_spread.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 
+import '../helpers/test_sfnt.dart';
 import '../helpers/source_guard.dart';
 
 Future<ReaderSettings> _defaultSettings() async {
@@ -230,7 +231,7 @@ void main() {
           await tempDir.delete(recursive: true);
         });
         final File fontFile = File('${tempDir.path}/body.ttf')
-          ..writeAsBytesSync(<int>[0, 1, 0, 0]);
+          ..writeAsBytesSync(buildTestSfnt());
         final ReaderSettings settings = await _defaultSettings();
         await settings.setCustomFonts(<Map<String, dynamic>>[
           <String, dynamic>{

@@ -13,7 +13,6 @@ import 'package:fushi/src/reader/custom_font_library.dart';
 import 'package:fushi/src/reader/font_catalog.dart';
 import 'package:fushi/src/reader/font_download_service.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
-import 'package:fushi/src/sync/app_font_sync_local.dart';
 import 'package:fushi/src/sync/browser_extension_font_catalog.dart';
 import 'package:fushi/src/sync/extension_font_api.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -130,7 +129,7 @@ void main() {
       appModel,
     ).listFonts();
     expect(ext.map((ExtensionFontEntry e) => e.path), <String>[devicePath]);
-    final FontCatalogState synced = await AppFontSyncLocal(
+    final FontCatalogState synced = await appFontSyncLocal(
       appModel,
     ).readState();
     expect(synced.fonts.single.path, devicePath);
