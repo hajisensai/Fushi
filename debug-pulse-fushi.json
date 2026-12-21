@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-21T11:30:52Z",
+ "generatedAt": "2026-12-21T11:53:40Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "7414e6999e1e6a11b2942676e1c3ce046663af04",
-  "seq": 38528
+  "sha": "fe68cb700a37a1ca0bb607098feb73a150980875",
+  "seq": 38531
  },
  "builds": [
   {
@@ -30,7 +30,7 @@
      "state": "ok"
     },
     "windows": {
-     "state": "building",
+     "state": "built",
      "url": "https://github.com/hajisensai/Fushi/actions/runs/50785578782"
     },
     "macos": {
@@ -38,7 +38,7 @@
      "url": "https://github.com/hajisensai/Fushi/actions/runs/50785578782"
     },
     "ios": {
-     "state": "building",
+     "state": "built",
      "url": "https://github.com/hajisensai/Fushi/actions/runs/50785578782"
     }
    }
@@ -144,9 +144,11 @@
   }
  ],
  "pending": {
-  "headSha": "7414e6999e1e6a11b2942676e1c3ce046663af04",
-  "headSeq": 38528,
-  "prs": [],
+  "headSha": "fe68cb700a37a1ca0bb607098feb73a150980875",
+  "headSeq": 38531,
+  "prs": [
+   5466
+  ],
   "direct": [
    {
     "sha": "7414e6999e1e6a11b2942676e1c3ce046663af04",
@@ -156,7 +158,8 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50794634297"
    },
    "windows": {
     "state": "none"
@@ -203,6 +206,15 @@
    "author": "hajisensai",
    "mergedAt": "2026-12-21T09:56:29Z",
    "additions": 137,
+   "deletions": 4,
+   "labels": []
+  },
+  "5466": {
+   "number": 5466,
+   "title": "fix(feedback): 补齐通过集成 PR 合入的子 PR 反馈关联",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-21T11:52:46Z",
+   "additions": 128,
    "deletions": 4,
    "labels": []
   }
