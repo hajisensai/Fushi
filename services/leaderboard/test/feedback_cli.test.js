@@ -12,6 +12,8 @@ import {
   statusRowSql, statusSql, summarizeBatchSql, summarizeSql, wranglerBin,
 } from '../scripts/feedback.mjs';
 
+import { scanQueue } from '../scripts/feedback_queue.mjs';
+
 const NOW = Date.UTC(2026, 9, 10, 4);
 
 async function seed(env, title = '阅读器白屏') {
@@ -23,6 +25,64 @@ async function seed(env, title = '阅读器白屏') {
   expect(res.status).toBe(201);
   return res.data.id;
 }
+
+describe('反馈巡检', () => {
+  const sha = 'a'.repeat(40);
+  function inspect(db) {
+    return scanQueue((sql) => db.prepare(sql).all(), new Set([sha]));
+  }
+
+  it('总结不改变处置队列，待处理和无证据关闭都可见，直到有合入证据', async () => {
+    const env = makeEnv();
+    const db = env.DB.raw;
+    const a = await seed(env, '测试声音');
+    const b = await seed(env, '更新 SDK');
+    const c = await seed(env, 'SDK 警告');
+    db.prepare("UPDATE feedback SET status='in_progress' WHERE id=?").run(b);
+    db.prepare("UPDATE feedback SET status='wont_fix' WHERE id=?").run(c);
+    const before = inspect(db);
+    db.exec(summarizeBatchSql({ [a]: '已解决', [b]: '待做', [c]: '非 Bug' }, NOW));
+    const after = inspect(db);
+    expect(after.rows.map((r) => r.actions)).toEqual(before.rows.map((r) => r.actions));
+    expect(after.counts).toMatchObject({ total: 3, active: 2, summarizedActive: 2, review: 1, unsummarized: 0 });
+    expect(JSON.stringify(after)).not.toContain('me@example.com');
+    db.exec(fixedSql(a, 'b'.repeat(40), 'app', NOW + 2));
+    expect(inspect(db).rows.find((r) => r.id === a).actions).toContain('核实合入');
+    db.exec(fixedSql(a, sha, 'app', NOW + 3));
+    expect(inspect(db).counts.merged).toBe(1);
+    db.prepare("UPDATE feedback SET status='open' WHERE id=?").run(a);
+    expect(inspect(db).rows.find((r) => r.id === a).actions).toContain('复核重开');
+  });
+
+  it('补充未回复不因总结消失，拍板与追问可并存且不重复计数', async () => {
+    const env = makeEnv();
+    const db = env.DB.raw;
+    const id = await seed(env);
+    db.exec("UPDATE feedback SET category='suggestion'");
+    expect(inspect(db).rows[0].actions).toContain('缺拍板');
+    const card = db.prepare(`INSERT INTO decisions(id, kind, source, title, ask, rec, verdict, created_at, updated_at)
+      VALUES (?, 'feedback', ?, 'title', 'ask', 'do', ?, 1, 1)`);
+    card.run(id, id, 'do');
+    card.run(id + '-ask1', id, null);
+    db.prepare("INSERT INTO feedback_messages(feedback_id, author, body, created_at) VALUES (?, 'user', '补充', ?)").run(id, NOW);
+    db.exec(summarizeSql(id, '已读', NOW + 1));
+    const { rows } = inspect(db);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].actions).toEqual(expect.arrayContaining(['查看用户补充', '拍板/exec', '拍板/todo']));
+    expect(rows[0].actions).not.toContain('缺拍板');
+  });
+
+  it('历史全量分批扫描，截断不报零', async () => {
+    const env = makeEnv();
+    const db = env.DB.raw;
+    await seed(env);
+    db.exec(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<2005)
+      INSERT INTO feedback(id, ticket_hash, category, title, body, created_at, updated_at)
+      SELECT printf('id%08d',i), 'hash', 'bug', 'title', '', 1, 1 FROM seq`);
+    expect(inspect(db).counts.active).toBe(2006);
+    expect(() => scanQueue((sql) => sql.includes('count(*)') ? [{ n: 3, last: 3 }] : [], null)).toThrow(/不完整/);
+  });
+});
 
 describe('scripts/feedback.mjs', () => {
   it('summarize 的 SQL 在真库上原样写回任意文本（引号 / 注入载荷 / 换行），剥伪装字符，不动 updated_at', async () => {
