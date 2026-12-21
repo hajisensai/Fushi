@@ -725,6 +725,8 @@
   "audiobook_tts_voice_scope_book": "Burada seçilen ses bu kitap için kaydedilir",
   "audiobook_tts_voice_scope_series": "Burada seçilen ses bu seri için kaydedilir",
   "audiobook_tts_voice_scope_series_language": "Burada seçilen ses bu seri için ${language} dilinde kaydedilir",
+  "audiobook_tts_voice_search_empty": "Eşleşen ses yok",
+  "audiobook_tts_voice_search_hint": "Ses ara",
   "audiobook_tts_voice_settings": "Sesli okuma sesleri",
   "audiobook_tts_voice_settings_hint": "GPT-SoVITS, Microsoft, Google veya sistem sesi",
   "audiobook_tts_voice_test": "Test oynat",

@@ -725,6 +725,8 @@
   "audiobook_tts_voice_scope_book": "اختيار صوت هنا يحفظه لهذا الكتاب",
   "audiobook_tts_voice_scope_series": "اختيار صوت هنا يحفظه لهذه السلسلة",
   "audiobook_tts_voice_scope_series_language": "اختيار صوت هنا يحفظه لهذه السلسلة باللغة ${language}",
+  "audiobook_tts_voice_search_empty": "لا توجد أصوات مطابقة",
+  "audiobook_tts_voice_search_hint": "البحث في الأصوات",
   "audiobook_tts_voice_settings": "أصوات القراءة",
   "audiobook_tts_voice_settings_hint": "GPT-SoVITS أو Microsoft أو Google أو صوت النظام",
   "audiobook_tts_voice_test": "تشغيل اختبار",

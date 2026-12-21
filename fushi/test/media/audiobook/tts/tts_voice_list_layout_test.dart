@@ -32,12 +32,13 @@ void main() {
     WidgetTester tester,
     Size size, {
     String? activeId = 'a',
+    List<TtsVoiceListEntry> initial = voices,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final List<String> calls = <String>[];
-    List<TtsVoiceListEntry> list = voices;
+    List<TtsVoiceListEntry> list = initial;
     String? active = activeId;
     String? selected;
     await tester.pumpWidget(
@@ -249,4 +250,57 @@ void main() {
       );
     });
   }
+
+  final List<TtsVoiceListEntry> many = <TtsVoiceListEntry>[
+    for (int i = 0; i < 20; i++)
+      TtsVoiceListEntry(
+        id: 'n$i',
+        title: 'Narrator $i',
+        subtitle: 'Online service · Microsoft Edge',
+        icon: Icons.cloud,
+      ),
+    const TtsVoiceListEntry(
+      id: 'hori',
+      title: 'Hori (Horimiya)',
+      subtitle: 'External service · Irodori-TTS',
+      icon: Icons.devices,
+      searchTerms: <String>['Irodori-TTS'],
+    ),
+  ];
+
+  for (final Size size in const <Size>[Size(1280, 800), Size(420, 900)]) {
+    testWidgets('$size: a long voice list can be searched', (
+      WidgetTester tester,
+    ) async {
+      final List<String> calls = await pumpLayout(
+        tester,
+        size,
+        activeId: 'n0',
+        initial: many,
+      );
+      final Finder field = find.descendant(
+        of: key('tts-voice-search'),
+        matching: find.byType(EditableText),
+      );
+      await tester.enterText(field, 'irodori');
+      await tester.pumpAndSettle();
+      expect(key('tts-voice-hori'), findsOne);
+      expect(key('tts-voice-n0'), findsNothing);
+      expect(key('tts-voice-add'), findsOne);
+      await tester.tap(find.text('Hori (Horimiya)'));
+      expect(calls, <String>[size.width > 1000 ? 'select:hori' : 'open:hori']);
+
+      await tester.enterText(field, 'zzz');
+      await tester.pumpAndSettle();
+      expect(key('tts-voice-search-empty'), findsOne);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('a short voice list has no search field', (
+    WidgetTester tester,
+  ) async {
+    await pumpLayout(tester, const Size(1280, 800));
+    expect(key('tts-voice-search'), findsNothing);
+  });
 }

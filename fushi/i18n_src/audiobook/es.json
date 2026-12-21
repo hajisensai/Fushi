@@ -725,6 +725,8 @@
   "audiobook_tts_voice_scope_book": "Elegir una voz aquí la guarda para este libro",
   "audiobook_tts_voice_scope_series": "Elegir una voz aquí la guarda para esta serie",
   "audiobook_tts_voice_scope_series_language": "Elegir una voz aquí la guarda para esta serie en ${language}",
+  "audiobook_tts_voice_search_empty": "No hay voces que coincidan",
+  "audiobook_tts_voice_search_hint": "Buscar voces",
   "audiobook_tts_voice_settings": "Voces de lectura en voz alta",
   "audiobook_tts_voice_settings_hint": "GPT-SoVITS, Microsoft, Google o la voz del sistema",
   "audiobook_tts_voice_test": "Reproducir una prueba",

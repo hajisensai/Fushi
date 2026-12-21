@@ -725,6 +725,8 @@
   "audiobook_tts_voice_scope_book": "Memilih suara di sini menyimpannya untuk buku ini",
   "audiobook_tts_voice_scope_series": "Memilih suara di sini menyimpannya untuk serial ini",
   "audiobook_tts_voice_scope_series_language": "Memilih suara di sini menyimpannya untuk serial ini dalam ${language}",
+  "audiobook_tts_voice_search_empty": "Tidak ada suara yang cocok",
+  "audiobook_tts_voice_search_hint": "Cari suara",
   "audiobook_tts_voice_settings": "Suara pembaca",
   "audiobook_tts_voice_settings_hint": "GPT-SoVITS, Microsoft, Google, atau suara sistem",
   "audiobook_tts_voice_test": "Putar uji coba",

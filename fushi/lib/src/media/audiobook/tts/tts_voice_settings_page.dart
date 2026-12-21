@@ -38,6 +38,7 @@ import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_two_pane_layout.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_voice_choice.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_list_layout.dart';
 import 'package:fushi/src/media/audiobook/tts/voicevox_local_page.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
@@ -435,7 +436,7 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
             onDelete: () async {
               if (!await confirmTtsVoiceDelete(
                 pageContext,
-                _displayName(preset),
+                ttsVoiceDisplayName(preset),
               )) {
                 return;
               }
@@ -474,9 +475,6 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
     ),
   );
 
-  static String _displayName(TtsVoicePreset preset) =>
-      preset.name.isEmpty ? ttsProviderLabel(preset.providerId) : preset.name;
-
   TtsVoiceListEntry _entry(TtsVoicePreset preset) {
     final TtsProviderDescriptor? descriptor = _registry[preset.providerId];
     final bool usable =
@@ -485,7 +483,7 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
         descriptor.validate(preset).isEmpty;
     return TtsVoiceListEntry(
       id: preset.id,
-      title: _displayName(preset),
+      title: ttsVoiceDisplayName(preset),
       subtitle: descriptor == null
           ? ttsProviderLabel(preset.providerId)
           : '${ttsCategoryLabel(descriptor.category)} · '
@@ -494,6 +492,7 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
         descriptor?.category ?? TtsProviderCategory.external,
       ),
       incomplete: !usable,
+      searchTerms: ttsVoiceSearchTerms(preset),
     );
   }
 
@@ -534,7 +533,7 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
                 onDelete: () async {
                   if (await confirmTtsVoiceDelete(
                     context,
-                    _displayName(preset),
+                    ttsVoiceDisplayName(preset),
                   )) {
                     await _delete(preset.id);
                   }
@@ -1771,12 +1770,14 @@ Future<String?> showTtsVoicePickDialog({
         : ttsPresetPreviewBuilder(preview, previewSource),
     message: message,
     selected: selected,
+    search: ttsVoiceChoiceSearch(),
     options: <FushiChoiceOption<String>>[
       ...options,
       FushiChoiceOption<String>(
         value: kTtsVoicePickAddValue,
         label: t.audiobook_tts_voice_add,
         icon: FushiIcons.add,
+        pinned: true,
       ),
     ],
   ).whenComplete(preview.dispose);

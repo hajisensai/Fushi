@@ -725,6 +725,8 @@
   "audiobook_tts_voice_scope_book": "在這裡選的聲音只記到這本書",
   "audiobook_tts_voice_scope_series": "在這裡選的聲音記到本系列",
   "audiobook_tts_voice_scope_series_language": "在這裡選的聲音記到本系列的${language}版",
+  "audiobook_tts_voice_search_empty": "沒有符合的聲音",
+  "audiobook_tts_voice_search_hint": "搜尋聲音",
   "audiobook_tts_voice_settings": "朗讀聲音",
   "audiobook_tts_voice_settings_hint": "GPT-SoVITS、微軟、Google 或系統語音",
   "audiobook_tts_voice_test": "試聽",

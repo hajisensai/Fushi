@@ -725,6 +725,8 @@
   "audiobook_tts_voice_scope_book": "여기서 고른 목소리는 이 책에 저장됩니다",
   "audiobook_tts_voice_scope_series": "여기서 고른 목소리는 이 시리즈에 저장됩니다",
   "audiobook_tts_voice_scope_series_language": "여기서 고른 목소리는 이 시리즈의 ${language}용으로 저장됩니다",
+  "audiobook_tts_voice_search_empty": "일치하는 목소리 없음",
+  "audiobook_tts_voice_search_hint": "목소리 검색",
   "audiobook_tts_voice_settings": "읽어 주기 목소리",
   "audiobook_tts_voice_settings_hint": "GPT-SoVITS, Microsoft, Google 또는 시스템 음성",
   "audiobook_tts_voice_test": "테스트 재생",

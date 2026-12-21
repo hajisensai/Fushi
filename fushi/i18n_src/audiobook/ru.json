@@ -725,6 +725,8 @@
   "audiobook_tts_voice_scope_book": "Выбранный здесь голос сохраняется для этой книги",
   "audiobook_tts_voice_scope_series": "Выбранный здесь голос сохраняется для этой серии",
   "audiobook_tts_voice_scope_series_language": "Выбранный здесь голос сохраняется для этой серии на языке: ${language}",
+  "audiobook_tts_voice_search_empty": "Нет подходящих голосов",
+  "audiobook_tts_voice_search_hint": "Поиск голосов",
   "audiobook_tts_voice_settings": "Голоса для чтения вслух",
   "audiobook_tts_voice_settings_hint": "GPT-SoVITS, Microsoft, Google или системный голос",
   "audiobook_tts_voice_test": "Прослушать пробу",

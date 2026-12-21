@@ -725,6 +725,8 @@
   "audiobook_tts_voice_scope_book": "Choosing a voice here saves it for this book",
   "audiobook_tts_voice_scope_series": "Choosing a voice here saves it for this series",
   "audiobook_tts_voice_scope_series_language": "Choosing a voice here saves it for this series in ${language}",
+  "audiobook_tts_voice_search_empty": "No matching voices",
+  "audiobook_tts_voice_search_hint": "Search voices",
   "audiobook_tts_voice_settings": "Read-aloud voices",
   "audiobook_tts_voice_settings_hint": "GPT-SoVITS, Microsoft, Google or the system voice",
   "audiobook_tts_voice_test": "Play a test",

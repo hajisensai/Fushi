@@ -11,8 +11,11 @@ library;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/audiobook/tts/tts_two_pane_layout.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_voice_choice.dart';
 import 'package:fushi/src/settings/settings_schema_widgets.dart'
     show SettingsSectionFooter;
+import 'package:fushi/src/utils/components/fushi_choice_search.dart';
+import 'package:fushi/src/utils/components/fushi_search.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -37,6 +40,7 @@ class TtsVoiceListEntry {
     required this.subtitle,
     required this.icon,
     this.incomplete = false,
+    this.searchTerms = const <String>[],
   });
 
   final String id;
@@ -48,6 +52,9 @@ class TtsVoiceListEntry {
 
   /// 配置不完整 / 引擎在本平台不可用：说明行后追加警示色的「未完成」。
   final bool incomplete;
+
+  /// 除 [title] 外还能搜到它的词（引擎名）。
+  final List<String> searchTerms;
 }
 
 /// 删除声音前的确认（列表行与编辑页共用）。返回 true = 确认删除。
@@ -74,7 +81,7 @@ String? resolveTtsVoiceSelection(
   return voices.isEmpty ? null : voices.first.id;
 }
 
-class TtsVoiceListLayout extends StatelessWidget {
+class TtsVoiceListLayout extends StatefulWidget {
   const TtsVoiceListLayout({
     required this.voices,
     required this.activeId,
@@ -127,6 +134,40 @@ class TtsVoiceListLayout extends StatelessWidget {
   final ScrollController? scrollController;
 
   @override
+  State<TtsVoiceListLayout> createState() => _TtsVoiceListLayoutState();
+}
+
+class _TtsVoiceListLayoutState extends State<TtsVoiceListLayout> {
+  final TextEditingController _search = TextEditingController();
+  String _query = '';
+
+  List<TtsVoiceListEntry> get voices => widget.voices;
+
+  /// 声音够多才出搜索框；已经输入了查询就一直留着，删到不够多时也能清掉它。
+  bool get _searchable =>
+      voices.length >= kFushiChoiceSearchMinOptions || _query.isNotEmpty;
+
+  List<TtsVoiceListEntry> get _visible => searchChoices(
+    voices,
+    _query,
+    labelOf: (TtsVoiceListEntry v) => v.title,
+    termsOf: (TtsVoiceListEntry v) => v.searchTerms,
+  );
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  Widget _searchBar() => FushiSearchBar(
+    key: const ValueKey<String>('tts-voice-search'),
+    controller: _search,
+    hintText: ttsVoiceChoiceSearch().hintText,
+    onQueryChanged: (String q) => setState(() => _query = q),
+  );
+
+  @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) =>
@@ -144,15 +185,15 @@ class TtsVoiceListLayout extends StatelessWidget {
   }) => _TtsVoiceRow(
     key: ValueKey<String>('tts-voice-${voice.id}'),
     voice: voice,
-    active: voice.id == activeId,
-    activeId: activeId,
+    active: voice.id == widget.activeId,
+    activeId: widget.activeId,
     wide: wide,
     selected: selected,
-    onTap: () => wide ? onSelect(voice.id) : onOpen(voice.id),
-    onUse: () => onUse(voice.id),
+    onTap: () => wide ? widget.onSelect(voice.id) : widget.onOpen(voice.id),
+    onUse: () => widget.onUse(voice.id),
     onDelete: () async {
       if (await confirmTtsVoiceDelete(context, voice.title)) {
-        onDelete(voice.id);
+        widget.onDelete(voice.id);
       }
     },
   );
@@ -160,10 +201,11 @@ class TtsVoiceListLayout extends StatelessWidget {
   Widget _buildNarrow(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final double inset = settingsDetailHorizontalInset(context);
+    final List<TtsVoiceListEntry> visible = _visible;
     return FushiEntranceScope(
       child: ListView(
         key: const ValueKey<String>('tts-voice-settings'),
-        controller: scrollController,
+        controller: widget.scrollController,
         padding: EdgeInsets.fromLTRB(
           inset,
           tokens.spacing.gap + MediaQuery.paddingOf(context).top,
@@ -171,16 +213,18 @@ class TtsVoiceListLayout extends StatelessWidget {
           tokens.spacing.page + bottomSafeInsetOf(context),
         ),
         children: <Widget>[
+          if (_searchable) _searchBar(),
           AdaptiveSettingsSection(
             key: const ValueKey<String>('tts-voice-list'),
             title: t.audiobook_tts_voices_section,
             children: <Widget>[
-              for (int i = 0; i < voices.length; i++)
+              for (int i = 0; i < visible.length; i++)
                 FushiStaggeredEntrance(
+                  key: ValueKey<String>('tts-voice-entrance-${visible[i].id}'),
                   index: i,
                   child: _voiceRow(
                     context,
-                    voices[i],
+                    visible[i],
                     wide: false,
                     selected: false,
                   ),
@@ -190,7 +234,7 @@ class TtsVoiceListLayout extends StatelessWidget {
                 icon: FushiIcons.add,
                 showIcon: true,
                 title: t.audiobook_tts_voice_add,
-                onTap: () => onAdd(false),
+                onTap: () => widget.onAdd(false),
               ),
             ],
           ),
@@ -198,6 +242,11 @@ class TtsVoiceListLayout extends StatelessWidget {
             SettingsSectionFooter(
               t.audiobook_tts_voice_empty,
               key: const ValueKey<String>('tts-voice-empty'),
+            )
+          else if (visible.isEmpty)
+            SettingsSectionFooter(
+              t.audiobook_tts_voice_search_empty,
+              key: const ValueKey<String>('tts-voice-search-empty'),
             ),
           AdaptiveSettingsSection(
             key: const ValueKey<String>('tts-voice-cache'),
@@ -208,8 +257,8 @@ class TtsVoiceListLayout extends StatelessWidget {
                 icon: FushiIcons.deleteSweep,
                 showIcon: true,
                 title: t.audiobook_tts_cache_clear,
-                subtitle: cacheSubtitle,
-                onTap: onClearCache,
+                subtitle: widget.cacheSubtitle,
+                onTap: widget.onClearCache,
               ),
             ],
           ),
@@ -222,8 +271,8 @@ class TtsVoiceListLayout extends StatelessWidget {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final String? shown = resolveTtsVoiceSelection(
       voices,
-      selectedId: selectedId,
-      activeId: activeId,
+      selectedId: widget.selectedId,
+      activeId: widget.activeId,
     );
     final TextStyle? sectionStyle = Theme.of(
       context,
@@ -240,6 +289,22 @@ class TtsVoiceListLayout extends StatelessWidget {
     );
   }
 
+  /// 侧栏：搜索框固定在顶上，只滚下面的列表。
+  Widget _withSearchOnTop(FushiDesignTokens tokens, Widget list) {
+    if (!_searchable) return list;
+    final double gap = tokens.spacing.gap;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Padding(
+          padding: EdgeInsets.fromLTRB(gap, gap, gap, 0),
+          child: _searchBar(),
+        ),
+        Expanded(child: list),
+      ],
+    );
+  }
+
   Widget _twoPane(
     BuildContext context,
     FushiDesignTokens tokens,
@@ -247,58 +312,72 @@ class TtsVoiceListLayout extends StatelessWidget {
     TextStyle? sectionStyle,
   ) {
     final double gap = tokens.spacing.gap;
+    final List<TtsVoiceListEntry> visible = _visible;
     return TtsTwoPaneLayout(
       key: const ValueKey<String>('tts-voice-layout-wide'),
       sidebarKey: const ValueKey<String>('tts-voice-sidebar'),
-      sidebar: FushiEntranceScope(
-        child: ListView(
-          key: const ValueKey<String>('tts-voice-sidebar-list'),
-          padding: EdgeInsets.symmetric(vertical: gap),
-          children: <Widget>[
-            Padding(
-              padding: EdgeInsets.fromLTRB(
-                tokens.spacing.card,
-                gap / 2,
-                tokens.spacing.card,
-                gap / 2,
-              ),
-              child: Text(t.audiobook_tts_voices_section, style: sectionStyle),
-            ),
-            for (int i = 0; i < voices.length; i++)
-              FushiStaggeredEntrance(
-                index: i,
-                child: Padding(
-                  padding: EdgeInsets.only(bottom: gap / 4),
-                  child: _voiceRow(
-                    context,
-                    voices[i],
-                    wide: true,
-                    selected: voices[i].id == shown,
-                  ),
-                ),
-              ),
-            FushiListItem(
-              key: const ValueKey<String>('tts-voice-add'),
-              leading: FushiIcon(
-                FushiIcons.add,
-                size: 22,
-                color: tokens.surfaces.onVariant,
-              ),
-              title: Text(t.audiobook_tts_voice_add),
-              onTap: () => onAdd(true),
-            ),
-            if (voices.isEmpty)
+      sidebar: _withSearchOnTop(
+        tokens,
+        FushiEntranceScope(
+          child: ListView(
+            key: const ValueKey<String>('tts-voice-sidebar-list'),
+            padding: EdgeInsets.symmetric(vertical: gap),
+            children: <Widget>[
               Padding(
-                key: const ValueKey<String>('tts-voice-empty'),
-                padding: EdgeInsets.all(tokens.spacing.card),
+                padding: EdgeInsets.fromLTRB(
+                  tokens.spacing.card,
+                  gap / 2,
+                  tokens.spacing.card,
+                  gap / 2,
+                ),
                 child: Text(
-                  t.audiobook_tts_voice_empty,
-                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: tokens.surfaces.onVariant,
-                  ),
+                  t.audiobook_tts_voices_section,
+                  style: sectionStyle,
                 ),
               ),
-          ],
+              for (int i = 0; i < visible.length; i++)
+                FushiStaggeredEntrance(
+                  key: ValueKey<String>('tts-voice-entrance-${visible[i].id}'),
+                  index: i,
+                  child: Padding(
+                    padding: EdgeInsets.only(bottom: gap / 4),
+                    child: _voiceRow(
+                      context,
+                      visible[i],
+                      wide: true,
+                      selected: visible[i].id == shown,
+                    ),
+                  ),
+                ),
+              FushiListItem(
+                key: const ValueKey<String>('tts-voice-add'),
+                leading: FushiIcon(
+                  FushiIcons.add,
+                  size: 22,
+                  color: tokens.surfaces.onVariant,
+                ),
+                title: Text(t.audiobook_tts_voice_add),
+                onTap: () => widget.onAdd(true),
+              ),
+              if (visible.isEmpty)
+                Padding(
+                  key: ValueKey<String>(
+                    voices.isEmpty
+                        ? 'tts-voice-empty'
+                        : 'tts-voice-search-empty',
+                  ),
+                  padding: EdgeInsets.all(tokens.spacing.card),
+                  child: Text(
+                    voices.isEmpty
+                        ? t.audiobook_tts_voice_empty
+                        : t.audiobook_tts_voice_search_empty,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: tokens.surfaces.onVariant,
+                    ),
+                  ),
+                ),
+            ],
+          ),
         ),
       ),
       sidebarFooter: FushiListItem(
@@ -309,8 +388,10 @@ class TtsVoiceListLayout extends StatelessWidget {
           color: tokens.surfaces.onVariant,
         ),
         title: Text(t.audiobook_tts_cache_clear),
-        subtitle: cacheSubtitle == null ? null : Text(cacheSubtitle!),
-        onTap: onClearCache,
+        subtitle: widget.cacheSubtitle == null
+            ? null
+            : Text(widget.cacheSubtitle!),
+        onTap: widget.onClearCache,
       ),
       content: AnimatedSwitcher(
         duration: fushiMotionDuration(context, FushiMotion.medium),
@@ -332,7 +413,7 @@ class TtsVoiceListLayout extends StatelessWidget {
               )
             : KeyedSubtree(
                 key: ValueKey<String>('tts-voice-detail-$shown'),
-                child: detailBuilder(context, shown),
+                child: widget.detailBuilder(context, shown),
               ),
       ),
     );

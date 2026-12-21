@@ -725,6 +725,8 @@
   "audiobook_tts_voice_scope_book": "Giọng chọn ở đây được lưu cho sách này",
   "audiobook_tts_voice_scope_series": "Giọng chọn ở đây được lưu cho series này",
   "audiobook_tts_voice_scope_series_language": "Giọng chọn ở đây được lưu cho series này bằng ${language}",
+  "audiobook_tts_voice_search_empty": "Không có giọng phù hợp",
+  "audiobook_tts_voice_search_hint": "Tìm giọng",
   "audiobook_tts_voice_settings": "Giọng đọc to",
   "audiobook_tts_voice_settings_hint": "GPT-SoVITS, Microsoft, Google hoặc giọng hệ thống",
   "audiobook_tts_voice_test": "Phát thử",

@@ -725,6 +725,8 @@
   "audiobook_tts_voice_scope_book": "ここで選んだ声はこの本に保存されます",
   "audiobook_tts_voice_scope_series": "ここで選んだ声はこのシリーズに保存されます",
   "audiobook_tts_voice_scope_series_language": "ここで選んだ声はこのシリーズの${language}用に保存されます",
+  "audiobook_tts_voice_search_empty": "一致する声はありません",
+  "audiobook_tts_voice_search_hint": "声を検索",
   "audiobook_tts_voice_settings": "読み上げ音声",
   "audiobook_tts_voice_settings_hint": "GPT-SoVITS、Microsoft、Google、またはシステムの音声",
   "audiobook_tts_voice_test": "テスト再生",
