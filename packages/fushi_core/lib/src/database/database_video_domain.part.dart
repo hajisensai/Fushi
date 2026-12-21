@@ -2825,11 +2825,15 @@ mixin _FushiDbVideoDomain
   }
 
   /// 不推进 stage 的主动让权；nextAttemptAt 为 null 表示立即可重领。
+  ///
+  /// [lastError] 缺省不动该列；给值时一并写入（等下载后端答复时记下在等什么，
+  /// 不计重试次数、不进终态）。
   Future<bool> releaseVideoDownloadJobClaim({
     required String jobId,
     required String workerId,
     required int nowAt,
     int? nextAttemptAt,
+    Value<String?> lastError = const Value<String?>.absent(),
   }) async {
     final int changed =
         await (update(videoDownloadJobs)..where(
@@ -2843,6 +2847,7 @@ mixin _FushiDbVideoDomain
                 nextAttemptAt: Value<int?>(nextAttemptAt),
                 claimedBy: const Value<String?>(null),
                 claimExpiresAt: const Value<int?>(null),
+                lastError: lastError,
                 updatedAt: Value<int>(nowAt),
               ),
             );

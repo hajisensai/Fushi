@@ -4166,14 +4166,15 @@ void main() {
           fingerprint: 'installation-fingerprint',
         );
 
-    Future<_PipelineEnvironment> hostEnvironment(_FakeTorrentBackend backend) =>
-        _PipelineEnvironment.create(
-          backend: backend,
-          backendResolver: (_) async => VideoDownloadBackendBinding(
-            backend: backend,
-            identity: hostIdentity,
-          ),
-        );
+    Future<_PipelineEnvironment> hostEnvironment(
+      _FakeTorrentBackend backend, {
+      Duration pollInterval = const Duration(hours: 1),
+    }) => _PipelineEnvironment.create(
+      backend: backend,
+      pollInterval: pollInterval,
+      backendResolver: (_) async =>
+          VideoDownloadBackendBinding(backend: backend, identity: hostIdentity),
+    );
 
     Future<void> insertHostJob(
       _PipelineEnvironment environment,
@@ -4191,6 +4192,177 @@ void main() {
         ),
       );
     }
+
+    // BUG-6241：服务端重启 / 断连期间看不到种子时，任务曾按通用重试 6 次（约 5 分钟）
+    // 就进终态 failed，后端回来、种子下完也不再整理入库。
+    test(
+      'a host that cannot answer keeps the job waiting without spending its '
+      'retry budget, then organizes once the torrent is back complete',
+      () async {
+        final _FlakyTorrentBackend backend = _FlakyTorrentBackend(
+          files: const <TorrentFileEntry>[
+            TorrentFileEntry(
+              name: 'Show.S01E01.mkv',
+              size: 4,
+              progress: 1,
+              index: 0,
+            ),
+          ],
+        )..unreachable = true;
+        final _PipelineEnvironment environment = await hostEnvironment(
+          backend,
+          pollInterval: const Duration(milliseconds: 10),
+        );
+        addTearDown(environment.close);
+        const String jobId = 'host-restarting-job';
+        await insertHostJob(environment, jobId);
+
+        environment.service.wake();
+        // 远多于 maxAttempts 次观察都答不上来。
+        await _waitForCondition(
+          () => backend.listTorrentsCalls > 12,
+          tick: environment.service.wake,
+        );
+        final VideoDownloadJobRow waiting = (await environment.database
+            .getVideoDownloadJob(jobId))!;
+        expect(waiting.lifecycle, VideoDownloadJobLifecycle.active);
+        expect(waiting.stage, VideoDownloadJobStage.download);
+        expect(waiting.attemptCount, 0);
+        expect(waiting.backendTaskId, _torrentHash);
+        expect(
+          waiting.lastError,
+          contains(videoDownloadBackendUnreachableError),
+        );
+        expect(backend.addCalls, 0);
+
+        // 后端回来，种子其实一直在下、已经下完：按 info hash 认回并进入整理。
+        backend
+          ..live.add(_completeSnapshot())
+          ..unreachable = false;
+        final Timer ticker = Timer.periodic(
+          const Duration(milliseconds: 10),
+          (_) => environment.service.wake(),
+        );
+        addTearDown(ticker.cancel);
+        final VideoDownloadJobRow resumed = await _waitForJob(
+          environment.database,
+          jobId,
+          (VideoDownloadJobRow row) =>
+              row.stage != VideoDownloadJobStage.download,
+        );
+        expect(resumed.lifecycle, isNot(VideoDownloadJobLifecycle.failed));
+        expect(resumed.stage, isNot(VideoDownloadJobStage.enqueue));
+        expect(backend.addCalls, 0);
+        final List<VideoDownloadJobFileRow> files = await environment.database
+            .getVideoDownloadJobFiles(jobId);
+        expect(files, hasLength(1));
+      },
+    );
+
+    test(
+      'an unconfirmed absence waits in place instead of re-adding or failing',
+      () async {
+        final _FlakyTorrentBackend backend = _FlakyTorrentBackend()
+          ..presence = TorrentPresence.unconfirmed;
+        final _PipelineEnvironment environment = await hostEnvironment(
+          backend,
+          pollInterval: const Duration(milliseconds: 10),
+        );
+        addTearDown(environment.close);
+        const String jobId = 'host-unconfirmed-job';
+        await insertHostJob(environment, jobId);
+
+        environment.service.wake();
+        await _waitForCondition(
+          () => backend.listTorrentsCalls > 12,
+          tick: environment.service.wake,
+        );
+        final VideoDownloadJobRow job = (await environment.database
+            .getVideoDownloadJob(jobId))!;
+        expect(job.lifecycle, VideoDownloadJobLifecycle.active);
+        expect(job.stage, VideoDownloadJobStage.download);
+        expect(job.attemptCount, 0);
+        expect(job.lastError, videoDownloadTorrentUnconfirmedError);
+        expect(backend.addCalls, 0);
+      },
+    );
+
+    test(
+      'a host that confirms the torrent is gone gets it re-added on the same '
+      'host, like every other backend',
+      () async {
+        final _FlakyTorrentBackend backend = _FlakyTorrentBackend();
+        final _PipelineEnvironment environment = await hostEnvironment(backend);
+        addTearDown(environment.close);
+        const String jobId = 'host-absent-job';
+        await insertHostJob(environment, jobId);
+
+        environment.service.wake();
+        final VideoDownloadJobRow job = await _waitForJob(
+          environment.database,
+          jobId,
+          (VideoDownloadJobRow row) =>
+              row.stage == VideoDownloadJobStage.enqueue &&
+              row.claimedBy == null,
+        );
+        expect(job.lifecycle, VideoDownloadJobLifecycle.active);
+        expect(job.backendKind, 'fushi_host');
+        expect(job.backendTaskId, isNull);
+        expect(job.torrentHash, _torrentHash);
+        expect(job.attemptCount, 1);
+        expect(job.lastError, videoDownloadMissingBackendTaskError);
+      },
+    );
+
+    test('a torrent held by another device needs attention', () async {
+      final _FlakyTorrentBackend backend = _FlakyTorrentBackend()
+        ..presence = TorrentPresence.heldElsewhere;
+      final _PipelineEnvironment environment = await hostEnvironment(backend);
+      addTearDown(environment.close);
+      const String jobId = 'host-held-elsewhere-job';
+      await insertHostJob(environment, jobId);
+
+      environment.service.wake();
+      final VideoDownloadJobRow job = await _waitForJob(
+        environment.database,
+        jobId,
+        (VideoDownloadJobRow row) =>
+            row.lifecycle == VideoDownloadJobLifecycle.needsAttention,
+      );
+      expect(job.stage, VideoDownloadJobStage.download);
+      expect(job.lastError, videoDownloadTorrentHeldElsewhereError);
+      expect(backend.addCalls, 0);
+    });
+
+    test(
+      'seeing the torrent again refunds the budget spent while it was lost',
+      () async {
+        final _FlakyTorrentBackend backend = _FlakyTorrentBackend()
+          ..live.add(_downloadingSnapshot(progress: 0.5));
+        final _PipelineEnvironment environment = await hostEnvironment(backend);
+        addTearDown(environment.close);
+        const String jobId = 'host-recovered-job';
+        await insertHostJob(environment, jobId);
+        await environment.database.updateVideoDownloadJob(
+          jobId,
+          const VideoDownloadJobsCompanion(
+            attemptCount: Value<int>(4),
+            lastError: Value<String?>(videoDownloadMissingBackendTaskError),
+          ),
+        );
+
+        environment.service.wake();
+        final VideoDownloadJobRow job = await _waitForJob(
+          environment.database,
+          jobId,
+          (VideoDownloadJobRow row) =>
+              row.stageProgress == 0.5 && row.claimedBy == null,
+        );
+        expect(job.lifecycle, VideoDownloadJobLifecycle.active);
+        expect(job.attemptCount, 0);
+        expect(job.lastError, isNull);
+      },
+    );
 
     test('resume rewinds to enqueue on the same host backend', () async {
       final _FakeTorrentBackend backend = _FakeTorrentBackend(pauseAdd: true);
@@ -8314,5 +8486,56 @@ class _UndeclaredRemovalBackend extends _FakeTorrentBackend {
   }) async {
     removals.add((torrentId, deleteFiles));
     return true;
+  }
+}
+
+/// 可变的假后端（BUG-6241）：[unreachable] 时两个「列」按契约抛
+/// [TorrentBackendUnreachable]；[presence] 非 null 时点名查询照答它，否则按 [live] 推断。
+class _FlakyTorrentBackend extends _FakeTorrentBackend {
+  _FlakyTorrentBackend({super.files}) : super(snapshots: <TorrentSnapshot>[]);
+
+  bool unreachable = false;
+  TorrentPresence? presence;
+
+  List<TorrentSnapshot> get live => snapshots;
+
+  @override
+  Future<List<TorrentSnapshot>> listTorrents({
+    String? category,
+    Set<String>? hashes,
+  }) async {
+    if (unreachable) {
+      listTorrentsCalls += 1;
+      throw const TorrentBackendUnreachable('host restarting');
+    }
+    return super.listTorrents(category: category, hashes: hashes);
+  }
+
+  @override
+  Future<List<TorrentFileEntry>> listFiles(String torrentId) async {
+    if (unreachable) {
+      throw const TorrentBackendUnreachable('host restarting');
+    }
+    return super.listFiles(torrentId);
+  }
+
+  @override
+  Future<TorrentPresence> torrentPresence(String torrentId) async =>
+      presence ?? await super.torrentPresence(torrentId);
+}
+
+/// 等 [condition] 成立；[tick] 每轮调一次（测试环境不起管线的周期唤醒，等到期的
+/// 任务要靠它再被领取）。
+Future<void> _waitForCondition(
+  bool Function() condition, {
+  void Function()? tick,
+}) async {
+  final DateTime deadline = DateTime.now().add(const Duration(seconds: 10));
+  while (!condition()) {
+    tick?.call();
+    if (DateTime.now().isAfter(deadline)) {
+      fail('condition not reached before the deadline');
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 5));
   }
 }
