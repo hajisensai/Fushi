@@ -203,4 +203,68 @@ void main() {
     await tester.pumpAndSettle();
     expect(field, findsNothing);
   });
+
+  for (final bool glass in <bool>[false, true]) {
+    testWidgets('${glass ? 'Apple' : 'M3E'}: grouped options fold', (
+      WidgetTester tester,
+    ) async {
+      final BuildContext host = await pumpHost(tester, glass: glass);
+      final Future<String?> result = showFushiChoiceDialog<String>(
+        context: host,
+        title: 'Voice',
+        selected: 'n3',
+        search: search,
+        groups: FushiChoiceGroups(
+          otherLabel: 'Other',
+          preferred: (String group) => group == 'Horimiya',
+        ),
+        options: <FushiChoiceOption<String>>[
+          const FushiChoiceOption<String>(
+            value: 'inherit',
+            label: 'Use default',
+            pinned: true,
+          ),
+          for (int i = 0; i < 5; i++)
+            FushiChoiceOption<String>(value: 'n$i', label: 'Narrator $i'),
+          const FushiChoiceOption<String>(
+            value: 'cc',
+            label: 'C.C.',
+            group: 'Code Geass',
+          ),
+          for (final String name in const <String>['Hori', 'Remi', 'Iura'])
+            FushiChoiceOption<String>(
+              value: name,
+              label: name,
+              group: 'Horimiya',
+            ),
+        ],
+      );
+      await tester.pumpAndSettle();
+      // 当前作品的组排最前并展开，当前项所在的「其他」也展开，其余收起。
+      expect(find.text('Hori').hitTestable(), findsOne);
+      expect(find.text('Narrator 3'), findsOne);
+      expect(find.text('C.C.'), findsNothing);
+      expect(
+        tester.getTopLeft(find.text('Horimiya')).dy,
+        lessThan(tester.getTopLeft(find.text('Code Geass')).dy),
+      );
+      expect(
+        tester.getTopLeft(find.text('Code Geass')).dy,
+        lessThan(tester.getTopLeft(find.text('Other')).dy),
+      );
+
+      await tester.tap(find.text('Code Geass'));
+      await tester.pumpAndSettle();
+      expect(find.text('C.C.'), findsOne);
+
+      await tester.enterText(field, 'geass');
+      await tester.pumpAndSettle();
+      expect(find.text('Hori'), findsNothing);
+      expect(find.text('Code Geass'), findsOne, reason: '结果行标出组名');
+      await tester.tap(find.text('C.C.'));
+      await tester.pumpAndSettle();
+      expect(await result, 'cc');
+      expect(tester.takeException(), isNull);
+    });
+  }
 }

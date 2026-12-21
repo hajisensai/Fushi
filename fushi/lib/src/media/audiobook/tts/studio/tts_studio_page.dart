@@ -473,6 +473,9 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     }
   }
 
+  /// 系列名与书名：同名的声音分组在选择弹窗里排最前。
+  List<String?> get _workTitles => <String?>[_series?.title, _bookTitle];
+
   /// 声音选择弹窗的候选（声音预设 + 声音包）。
   List<FushiChoiceOption<String>> get _voiceOptions =>
       <FushiChoiceOption<String>>[
@@ -501,6 +504,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       title: t.audiobook_studio_voice,
       selected: _presetId,
       options: _voiceOptions,
+      workTitles: _workTitles,
       onAdd: _addVoice,
     );
     if (picked == null || !mounted) return;
@@ -809,6 +813,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       context: context,
       previewSource: (services: _tts, presets: _presets),
       title: ttsCastSpeakerLabel(speaker),
+      workTitles: _workTitles,
       onAdd: _addVoice,
       message: _series == null
           ? null
@@ -938,6 +943,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       message: t.audiobook_studio_retry_voices_hint,
       initial: current.toSet(),
       search: ttsVoiceChoiceSearch(),
+      groups: ttsVoiceChoiceGroups(_workTitles),
       options: _voiceOptions,
     ).whenComplete(preview.dispose);
     if (picked == null || !mounted) return;
@@ -1105,6 +1111,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
           voiceOptions: () => _voiceOptions,
           previewSource: () => (services: _tts, presets: _presets),
           onAddVoice: _addVoice,
+          workTitles: _workTitles,
           retryVoicesSummary: () => _retryVoicesSummary,
           onEditRetryVoices: _editRetryVoices,
         ),
@@ -1777,6 +1784,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       title: t.audiobook_studio_rate_limit_use_local,
       icon: FushiIcons.devices,
       search: ttsVoiceChoiceSearch(),
+      groups: ttsVoiceChoiceGroups(_workTitles),
       trailingBuilder: ttsPresetPreviewBuilder(preview, (
         services: _tts,
         presets: local,

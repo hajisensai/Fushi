@@ -82,6 +82,7 @@ Future<({String? presetId})?> showGalLineTtsVoicePicker(
     )),
     title: t.gal_line_tts_voice,
     search: ttsVoiceChoiceSearch(),
+    groups: ttsVoiceChoiceGroups(),
     icon: FushiIcons.voice,
     selected: current ?? _kFollowActiveVoice,
     options: <FushiChoiceOption<String>>[

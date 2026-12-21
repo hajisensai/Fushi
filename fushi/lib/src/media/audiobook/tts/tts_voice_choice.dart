@@ -1,9 +1,10 @@
 /// 「从声音里选一个 / 几个」的共用推导：声音预设 → 选择对话框条目，以及对话框的
-/// 搜索文案。所有声音选择弹窗（朗读快速切换、制作台、漫画有声、制卡兜底、游戏台词）
-/// 都经这里，搜索在每一处行为一致。不渲染，与设计系统无关。
+/// 搜索文案与分组。所有声音选择弹窗（朗读快速切换、制作台、漫画有声、制卡兜底、游戏台词）
+/// 都经这里，搜索与分组在每一处行为一致。不渲染，与设计系统无关。
 library;
 
 import 'package:flutter/widgets.dart' show IconData;
+import 'package:fushi_engine/tts/tts_voice_groups.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -25,6 +26,14 @@ List<String> ttsVoiceSearchTerms(TtsVoicePreset preset) => <String>[
 FushiChoiceSearch ttsVoiceChoiceSearch() => FushiChoiceSearch(
   hintText: t.audiobook_tts_voice_search_hint,
   emptyText: t.audiobook_tts_voice_search_empty,
+);
+
+/// 声音选择弹窗的分组：[workTitles]（当前作品的系列名 / 书名）对得上的组排最前并展开。
+FushiChoiceGroups ttsVoiceChoiceGroups([
+  Iterable<String?> workTitles = const <String?>[],
+]) => FushiChoiceGroups(
+  otherLabel: t.audiobook_tts_voice_group_other,
+  preferred: (String group) => ttsVoiceGroupMatchesWork(group, workTitles),
 );
 
 /// 在「重试候选声音」里勾选 / 取消之后的新顺序：已有的保持原顺序（候选按顺序试），
@@ -54,4 +63,5 @@ FushiChoiceOption<T> ttsVoiceChoiceOption<T>(
   icon: icon,
   enabled: enabled,
   searchTerms: ttsVoiceSearchTerms(preset),
+  group: preset.group,
 );

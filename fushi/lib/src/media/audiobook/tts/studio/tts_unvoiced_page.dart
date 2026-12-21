@@ -55,6 +55,7 @@ class TtsUnvoicedPage extends StatefulWidget {
     required this.voiceOptions,
     this.previewSource,
     required this.onAddVoice,
+    this.workTitles = const <String?>[],
     required this.retryVoicesSummary,
     required this.onEditRetryVoices,
     super.key,
@@ -76,6 +77,9 @@ class TtsUnvoicedPage extends StatefulWidget {
 
   /// 「指定声音」弹窗末尾的「添加声音」：返回新声音 id，取消返回 null。
   final Future<String?> Function() onAddVoice;
+
+  /// 系列名与书名（见 `ttsVoiceChoiceGroups`）。
+  final List<String?> workTitles;
 
   /// 页头「重试候选声音」那一行的摘要。
   final String Function() retryVoicesSummary;
@@ -136,6 +140,7 @@ class _TtsUnvoicedPageState extends State<TtsUnvoicedPage> {
       options: widget.voiceOptions(),
       previewSource: widget.previewSource?.call(),
       // 加完声音后 [TtsUnvoicedPage.voiceOptions] 已含新声音，下次打开就有。
+      workTitles: widget.workTitles,
       onAdd: widget.onAddVoice,
     );
     if (picked == null || !mounted) return;

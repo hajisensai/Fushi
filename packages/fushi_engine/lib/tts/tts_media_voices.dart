@@ -20,6 +20,7 @@ class TtsMediaVoiceScope {
     this.seriesKey,
     this.language,
     this.languageIsFallback = false,
+    this.titles = const <String>[],
   });
 
   final String bookKey;
@@ -30,6 +31,9 @@ class TtsMediaVoiceScope {
   /// 本书的内容语言（BCP-47 / 自由文本均可，[contentLanguageKey] 归一）；
   /// null = 未知。
   final String? language;
+
+  /// 作品的名字（书名等）：只用来把同名的声音分组排到前面，不参与查找。
+  final List<String> titles;
 
   /// 来自全局默认的语言可用于系列键，但不能覆盖手选的声音。
   final bool languageIsFallback;

@@ -22,6 +22,44 @@ class FushiChoiceSearch {
   final String emptyText;
 }
 
+/// 选择对话框的分组方式；条目带 `group` 时按组折叠显示。
+@immutable
+class FushiChoiceGroups {
+  const FushiChoiceGroups({required this.otherLabel, this.preferred});
+
+  /// 没有分组的条目归到这个标题下（有别的组时才出现，排最后）。
+  final String otherLabel;
+
+  /// 排最前且默认展开的组（如当前作品的声音）。
+  final bool Function(String group)? preferred;
+}
+
+/// 分好的一段：组名（空串 = 未分组）+ 条目。
+typedef FushiChoiceGroup<T> = ({String group, List<T> items});
+
+/// 把 [items] 按 [groupOf] 分段：[preferred] 的组在前，其余按第一次出现的顺序，没有
+/// 分组的（空串）排最后。全都没有分组时返回空（不分段）。
+List<FushiChoiceGroup<T>> groupChoices<T>(
+  List<T> items, {
+  required String Function(T item) groupOf,
+  bool Function(String group)? preferred,
+}) {
+  final Map<String, List<T>> byGroup = <String, List<T>>{};
+  for (final T item in items) {
+    byGroup.putIfAbsent(groupOf(item), () => <T>[]).add(item);
+  }
+  final List<T>? other = byGroup.remove('');
+  if (byGroup.isEmpty) return <FushiChoiceGroup<T>>[];
+  bool first(String group) => preferred?.call(group) ?? false;
+  return <FushiChoiceGroup<T>>[
+    for (final MapEntry<String, List<T>> e in byGroup.entries)
+      if (first(e.key)) (group: e.key, items: e.value),
+    for (final MapEntry<String, List<T>> e in byGroup.entries)
+      if (!first(e.key)) (group: e.key, items: e.value),
+    if (other != null) (group: '', items: other),
+  ];
+}
+
 final RegExp _whitespace = RegExp(r'\s+');
 final RegExp _wordBreak = RegExp(r'[^\p{L}\p{N}\p{M}]+', unicode: true);
 

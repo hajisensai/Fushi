@@ -8,12 +8,15 @@
 /// 单测可直接挂。
 library;
 
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/audiobook/tts/tts_two_pane_layout.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_choice.dart';
 import 'package:fushi/src/settings/settings_schema_widgets.dart'
     show SettingsSectionFooter;
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_choice_search.dart';
 import 'package:fushi/src/utils/components/fushi_search.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -41,6 +44,7 @@ class TtsVoiceListEntry {
     required this.icon,
     this.incomplete = false,
     this.searchTerms = const <String>[],
+    this.group = '',
   });
 
   final String id;
@@ -55,6 +59,9 @@ class TtsVoiceListEntry {
 
   /// 除 [title] 外还能搜到它的词（引擎名）。
   final List<String> searchTerms;
+
+  /// 所属分组；空串 = 未分组。
+  final String group;
 }
 
 /// 删除声音前的确认（列表行与编辑页共用）。返回 true = 确认删除。
@@ -64,6 +71,16 @@ Future<bool> confirmTtsVoiceDelete(BuildContext context, String name) =>
       title: name,
       icon: FushiIcons.delete,
       confirmLabel: t.audiobook_tts_voice_delete,
+      destructive: true,
+    );
+
+/// 一次删 [count] 个声音前的确认。
+Future<bool> confirmTtsVoicesDelete(BuildContext context, int count) =>
+    showFushiConfirmDialog(
+      context: context,
+      title: t.audiobook_tts_voice_delete_confirm_count(n: count),
+      icon: FushiIcons.delete,
+      confirmLabel: t.audiobook_tts_voice_delete_selected,
       destructive: true,
     );
 
@@ -90,9 +107,12 @@ class TtsVoiceListLayout extends StatefulWidget {
     required this.onOpen,
     required this.onUse,
     required this.onDelete,
+    required this.onMoveToGroup,
     required this.onAdd,
     required this.detailBuilder,
     required this.onClearCache,
+    this.suggestedGroups = const <String>[],
+    this.onGroupByName,
     this.cacheSubtitle,
     this.scrollController,
     super.key,
@@ -115,8 +135,15 @@ class TtsVoiceListLayout extends StatefulWidget {
   /// 行首单选：设为使用中。
   final ValueChanged<String> onUse;
 
-  /// 行尾删除（已确认过）。
-  final ValueChanged<String> onDelete;
+  /// 删除（已确认过）：行尾删一个，或多选后一起删。
+  final ValueChanged<Set<String>> onDelete;
+
+  /// 多选后「移到分组」；返回 false = 用户取消（留在多选里）。
+  final Future<bool> Function(Set<String> ids) onMoveToGroup;
+
+  /// 能按名字自动分出来的组；非空时列表末尾出「按名字分组」。
+  final List<String> suggestedGroups;
+  final VoidCallback? onGroupByName;
 
   /// 「添加声音」；参数是当前是否双栏（双栏下新声音直接在右侧编辑，不推页）。
   final ValueChanged<bool> onAdd;
@@ -141,7 +168,74 @@ class _TtsVoiceListLayoutState extends State<TtsVoiceListLayout> {
   final TextEditingController _search = TextEditingController();
   String _query = '';
 
+  /// 展开着的分组。声音不多时全展开；多时只展开使用中与正在看的声音所在的组。
+  late final Set<String> _open = _initiallyOpen();
+
+  /// 多选中勾上的声音；null = 不在多选。
+  Set<String>? _checked;
+
   List<TtsVoiceListEntry> get voices => widget.voices;
+
+  String? _groupOf(String? id) =>
+      voices.where((TtsVoiceListEntry v) => v.id == id).firstOrNull?.group;
+
+  Set<String> _initiallyOpen() {
+    if (voices.length < kFushiChoiceSearchMinOptions) {
+      return <String>{for (final TtsVoiceListEntry v in voices) v.group};
+    }
+    final Set<String> open = <String>{
+      ?_groupOf(widget.activeId),
+      ?_groupOf(widget.selectedId),
+    };
+    return open.isEmpty ? <String>{voices.first.group} : open;
+  }
+
+  @override
+  void didUpdateWidget(TtsVoiceListLayout oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 换到别处的声音（新加的、从别的页面打开的）时，它的组要看得见。
+    if (widget.selectedId != oldWidget.selectedId) {
+      if (_groupOf(widget.selectedId) case final String group) _open.add(group);
+    }
+    final Set<String>? checked = _checked;
+    if (checked != null) {
+      checked.retainAll(<String>{
+        for (final TtsVoiceListEntry v in voices) v.id,
+      });
+      if (voices.isEmpty) _checked = null;
+    }
+  }
+
+  void _toggleChecked(Iterable<String> ids) => setState(() {
+    final Set<String> checked = _checked!;
+    if (checked.containsAll(ids)) {
+      checked.removeAll(ids);
+    } else {
+      checked.addAll(ids);
+    }
+  });
+
+  Future<void> _moveChecked() async {
+    final Set<String> ids = <String>{..._checked!};
+    if (await widget.onMoveToGroup(ids) && mounted) {
+      setState(() => _checked = null);
+    }
+  }
+
+  Future<void> _deleteChecked() async {
+    final Set<String> ids = <String>{..._checked!};
+    final bool confirmed = ids.length == 1
+        ? await confirmTtsVoiceDelete(
+            context,
+            voices
+                .firstWhere((TtsVoiceListEntry v) => v.id == ids.single)
+                .title,
+          )
+        : await confirmTtsVoicesDelete(context, ids.length);
+    if (!confirmed || !mounted) return;
+    setState(() => _checked = null);
+    widget.onDelete(ids);
+  }
 
   /// 声音够多才出搜索框；已经输入了查询就一直留着，删到不够多时也能清掉它。
   bool get _searchable =>
@@ -151,7 +245,7 @@ class _TtsVoiceListLayoutState extends State<TtsVoiceListLayout> {
     voices,
     _query,
     labelOf: (TtsVoiceListEntry v) => v.title,
-    termsOf: (TtsVoiceListEntry v) => v.searchTerms,
+    termsOf: (TtsVoiceListEntry v) => <String>[...v.searchTerms, v.group],
   );
 
   @override
@@ -167,15 +261,188 @@ class _TtsVoiceListLayoutState extends State<TtsVoiceListLayout> {
     onQueryChanged: (String q) => setState(() => _query = q),
   );
 
-  @override
-  Widget build(BuildContext context) {
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) =>
-          ttsUsesWideLayout(constraints.maxWidth)
-          ? _buildWide(context)
-          : _buildNarrow(context),
+  /// 搜索 + 「选择」；多选时下面多一条动作栏。
+  Widget _tools(FushiDesignTokens tokens) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: <Widget>[
+      Row(
+        children: <Widget>[
+          Expanded(child: _searchBar()),
+          SizedBox(width: tokens.spacing.gap / 2),
+          FushiIconButton(
+            key: const ValueKey<String>('tts-voice-select'),
+            icon: _checked == null ? FushiIcons.checklist : FushiIcons.close,
+            tooltip: _checked == null ? t.batch_select : t.dialog_done,
+            padTouchTarget: true,
+            onTap: () =>
+                setState(() => _checked = _checked == null ? <String>{} : null),
+          ),
+        ],
+      ),
+      FushiAnimatedSize(
+        duration: fushiMotionDuration(context, FushiMotion.short),
+        curve: FushiMotion.standard,
+        alignment: Alignment.topCenter,
+        child: _checked == null
+            ? const SizedBox(width: double.infinity)
+            : _selectionBar(tokens, _checked!),
+      ),
+    ],
+  );
+
+  Widget _selectionBar(FushiDesignTokens tokens, Set<String> checked) {
+    final bool any = checked.isNotEmpty;
+    return Row(
+      key: const ValueKey<String>('tts-voice-selection-bar'),
+      children: <Widget>[
+        SizedBox(width: tokens.spacing.gap),
+        Expanded(
+          child: Semantics(
+            liveRegion: true,
+            child: Text(
+              t.batch_selected_count(n: checked.length),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ),
+        FushiIconButton(
+          key: const ValueKey<String>('tts-voice-select-all'),
+          icon: FushiIcons.selectAll,
+          tooltip: t.batch_select_all,
+          padTouchTarget: true,
+          onTap: () =>
+              _toggleChecked(_visible.map((TtsVoiceListEntry v) => v.id)),
+        ),
+        FushiIconButton(
+          key: const ValueKey<String>('tts-voice-move-selected'),
+          icon: FushiIcons.folder,
+          tooltip: t.audiobook_tts_voice_group_move,
+          padTouchTarget: true,
+          enabled: any,
+          onTap: () => unawaited(_moveChecked()),
+        ),
+        FushiIconButton(
+          key: const ValueKey<String>('tts-voice-delete-selected'),
+          icon: FushiIcons.delete,
+          tooltip: t.audiobook_tts_voice_delete_selected,
+          padTouchTarget: true,
+          enabled: any,
+          onTap: () => unawaited(_deleteChecked()),
+        ),
+      ],
     );
   }
+
+  /// 声音列表的行，按分组分段：没有分组、或正在搜索时是一段没有表头的平铺。
+  List<({String? group, List<Widget> rows})> _sections(
+    BuildContext context, {
+    required bool wide,
+    required String? shown,
+  }) {
+    final List<TtsVoiceListEntry> visible = _visible;
+    int index = 0;
+    Widget row(TtsVoiceListEntry voice) => FushiStaggeredEntrance(
+      key: ValueKey<String>('tts-voice-entrance-${voice.id}'),
+      index: index++,
+      child: _voiceRow(
+        context,
+        voice,
+        wide: wide,
+        selected: wide && _checked == null && voice.id == shown,
+      ),
+    );
+    final List<FushiChoiceGroup<TtsVoiceListEntry>> groups = _query.isEmpty
+        ? groupChoices(visible, groupOf: (TtsVoiceListEntry v) => v.group)
+        : <FushiChoiceGroup<TtsVoiceListEntry>>[];
+    if (groups.isEmpty) {
+      return <({String? group, List<Widget> rows})>[
+        (
+          group: null,
+          rows: <Widget>[for (final TtsVoiceListEntry v in visible) row(v)],
+        ),
+      ];
+    }
+    return <({String? group, List<Widget> rows})>[
+      for (final FushiChoiceGroup<TtsVoiceListEntry> g in groups)
+        (
+          group: g.group,
+          rows: <Widget>[
+            _groupHeader(g),
+            if (_open.contains(g.group))
+              for (final TtsVoiceListEntry v in g.items) row(v),
+          ],
+        ),
+    ];
+  }
+
+  Widget _groupHeader(FushiChoiceGroup<TtsVoiceListEntry> group) {
+    final bool open = _open.contains(group.group);
+    final Set<String>? checked = _checked;
+    final List<String> ids = <String>[
+      for (final TtsVoiceListEntry v in group.items) v.id,
+    ];
+    final int picked = checked == null ? 0 : ids.where(checked.contains).length;
+    return Semantics(
+      expanded: open,
+      child: FushiListItem(
+        key: ValueKey<String>('tts-voice-group-${group.group}'),
+        leading: checked == null
+            ? null
+            : FushiCheckbox(
+                key: ValueKey<String>('tts-voice-check-group-${group.group}'),
+                tristate: true,
+                value: picked == 0
+                    ? false
+                    : (picked == ids.length ? true : null),
+                onChanged: (_) => _toggleChecked(ids),
+              ),
+        title: Text(
+          group.group.isEmpty ? t.audiobook_tts_voice_group_other : group.group,
+          style: const TextStyle(fontWeight: FontWeight.w600),
+        ),
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text('${ids.length}'),
+            const SizedBox(width: 8),
+            FushiDisclosureChevron(
+              expanded: open,
+              duration: FushiMotion.short,
+              curve: FushiMotion.standard,
+              materialSize: 22,
+            ),
+          ],
+        ),
+        onTap: () => setState(() {
+          if (!_open.remove(group.group)) _open.add(group.group);
+        }),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // 多选里按返回 = 先退出多选。
+    return PopScope(
+      canPop: _checked == null,
+      onPopInvokedWithResult: (bool didPop, Object? _) {
+        if (!didPop) setState(() => _checked = null);
+      },
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) =>
+            ttsUsesWideLayout(constraints.maxWidth)
+            ? _buildWide(context)
+            : _buildNarrow(context),
+      ),
+    );
+  }
+
+  bool get _offersGroupByName =>
+      widget.suggestedGroups.isNotEmpty &&
+      widget.onGroupByName != null &&
+      _query.isEmpty;
 
   Widget _voiceRow(
     BuildContext context,
@@ -189,11 +456,17 @@ class _TtsVoiceListLayoutState extends State<TtsVoiceListLayout> {
     activeId: widget.activeId,
     wide: wide,
     selected: selected,
-    onTap: () => wide ? widget.onSelect(voice.id) : widget.onOpen(voice.id),
+    checked: _checked?.contains(voice.id),
+    subtitlePrefix: _query.isEmpty ? '' : voice.group,
+    onTap: () => _checked != null
+        ? _toggleChecked(<String>[voice.id])
+        : wide
+        ? widget.onSelect(voice.id)
+        : widget.onOpen(voice.id),
     onUse: () => widget.onUse(voice.id),
     onDelete: () async {
       if (await confirmTtsVoiceDelete(context, voice.title)) {
-        widget.onDelete(voice.id);
+        widget.onDelete(<String>{voice.id});
       }
     },
   );
@@ -202,6 +475,29 @@ class _TtsVoiceListLayoutState extends State<TtsVoiceListLayout> {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final double inset = settingsDetailHorizontalInset(context);
     final List<TtsVoiceListEntry> visible = _visible;
+    final List<({String? group, List<Widget> rows})> sections = _sections(
+      context,
+      wide: false,
+      shown: null,
+    );
+    final List<Widget> actions = <Widget>[
+      if (_offersGroupByName)
+        AdaptiveSettingsRow(
+          key: const ValueKey<String>('tts-voice-group-by-name'),
+          icon: FushiIcons.folder,
+          showIcon: true,
+          title: t.audiobook_tts_voice_group_by_name,
+          subtitle: widget.suggestedGroups.join(', '),
+          onTap: widget.onGroupByName,
+        ),
+      AdaptiveSettingsRow(
+        key: const ValueKey<String>('tts-voice-add'),
+        icon: FushiIcons.add,
+        showIcon: true,
+        title: t.audiobook_tts_voice_add,
+        onTap: () => widget.onAdd(false),
+      ),
+    ];
     return FushiEntranceScope(
       child: ListView(
         key: const ValueKey<String>('tts-voice-settings'),
@@ -213,31 +509,26 @@ class _TtsVoiceListLayoutState extends State<TtsVoiceListLayout> {
           tokens.spacing.page + bottomSafeInsetOf(context),
         ),
         children: <Widget>[
-          if (_searchable) _searchBar(),
-          AdaptiveSettingsSection(
-            key: const ValueKey<String>('tts-voice-list'),
-            title: t.audiobook_tts_voices_section,
-            children: <Widget>[
-              for (int i = 0; i < visible.length; i++)
-                FushiStaggeredEntrance(
-                  key: ValueKey<String>('tts-voice-entrance-${visible[i].id}'),
-                  index: i,
-                  child: _voiceRow(
-                    context,
-                    visible[i],
-                    wide: false,
-                    selected: false,
-                  ),
-                ),
-              AdaptiveSettingsRow(
-                key: const ValueKey<String>('tts-voice-add'),
-                icon: FushiIcons.add,
-                showIcon: true,
-                title: t.audiobook_tts_voice_add,
-                onTap: () => widget.onAdd(false),
+          if (_searchable) _tools(tokens),
+          for (final (int i, ({String? group, List<Widget> rows}) section)
+              in sections.indexed)
+            AdaptiveSettingsSection(
+              key: ValueKey<String>(
+                section.group == null
+                    ? 'tts-voice-list'
+                    : 'tts-voice-section-${section.group}',
               ),
-            ],
-          ),
+              title: i == 0 ? t.audiobook_tts_voices_section : null,
+              children: <Widget>[
+                ...section.rows,
+                if (section.group == null) ...actions,
+              ],
+            ),
+          if (sections.first.group != null)
+            AdaptiveSettingsSection(
+              key: const ValueKey<String>('tts-voice-actions'),
+              children: actions,
+            ),
           if (voices.isEmpty)
             SettingsSectionFooter(
               t.audiobook_tts_voice_empty,
@@ -298,7 +589,7 @@ class _TtsVoiceListLayoutState extends State<TtsVoiceListLayout> {
       children: <Widget>[
         Padding(
           padding: EdgeInsets.fromLTRB(gap, gap, gap, 0),
-          child: _searchBar(),
+          child: _tools(tokens),
         ),
         Expanded(child: list),
       ],
@@ -335,19 +626,25 @@ class _TtsVoiceListLayoutState extends State<TtsVoiceListLayout> {
                   style: sectionStyle,
                 ),
               ),
-              for (int i = 0; i < visible.length; i++)
-                FushiStaggeredEntrance(
-                  key: ValueKey<String>('tts-voice-entrance-${visible[i].id}'),
-                  index: i,
-                  child: Padding(
+              for (final ({String? group, List<Widget> rows}) section
+                  in _sections(context, wide: true, shown: shown))
+                for (final Widget row in section.rows)
+                  Padding(
+                    key: row.key,
                     padding: EdgeInsets.only(bottom: gap / 4),
-                    child: _voiceRow(
-                      context,
-                      visible[i],
-                      wide: true,
-                      selected: visible[i].id == shown,
-                    ),
+                    child: row,
                   ),
+              if (_offersGroupByName)
+                FushiListItem(
+                  key: const ValueKey<String>('tts-voice-group-by-name'),
+                  leading: FushiIcon(
+                    FushiIcons.folder,
+                    size: 22,
+                    color: tokens.surfaces.onVariant,
+                  ),
+                  title: Text(t.audiobook_tts_voice_group_by_name),
+                  subtitle: Text(widget.suggestedGroups.join(', ')),
+                  onTap: widget.onGroupByName,
                 ),
               FushiListItem(
                 key: const ValueKey<String>('tts-voice-add'),
@@ -420,7 +717,7 @@ class _TtsVoiceListLayoutState extends State<TtsVoiceListLayout> {
   }
 }
 
-/// 一个声音行：行首单选（设为使用中）+ 名称 / 说明 + 行尾删除（窄形态再加进入
+/// 一个声音行：行首单选（设为使用中；多选时换成勾选框、不出行尾动作）+ 名称 / 说明 + 行尾删除（窄形态再加进入
 /// 箭头）。整行、单选、删除各自可聚焦，Enter 触发。
 class _TtsVoiceRow extends StatelessWidget {
   const _TtsVoiceRow({
@@ -429,6 +726,8 @@ class _TtsVoiceRow extends StatelessWidget {
     required this.activeId,
     required this.wide,
     required this.selected,
+    required this.checked,
+    required this.subtitlePrefix,
     required this.onTap,
     required this.onUse,
     required this.onDelete,
@@ -440,6 +739,12 @@ class _TtsVoiceRow extends StatelessWidget {
   final String? activeId;
   final bool wide;
   final bool selected;
+
+  /// 多选中是否勾上；null = 不在多选（行首是「设为使用中」的单选）。
+  final bool? checked;
+
+  /// 说明行前面加的组名（搜索结果不分段，靠它分辨同名的声音）。
+  final String subtitlePrefix;
   final VoidCallback onTap;
   final VoidCallback onUse;
   final VoidCallback onDelete;
@@ -453,27 +758,38 @@ class _TtsVoiceRow extends StatelessWidget {
       selected: selected,
       selectedShape: FushiListItemSelectedShape.pill,
       onTap: onTap,
-      leading: FushiTooltip(
-        message: active
-            ? t.audiobook_tts_voice_active
-            : t.audiobook_tts_voice_use,
-        child: Semantics(
-          label: t.audiobook_tts_voice_use,
-          child: FushiRadio<String>(
-            key: ValueKey<String>('tts-voice-use-${voice.id}'),
-            value: voice.id,
-            groupValue: activeId,
-            onChanged: (String? _) {
-              if (!active) onUse();
-            },
-          ),
-        ),
-      ),
+      leading: checked != null
+          ? FushiCheckbox(
+              key: ValueKey<String>('tts-voice-check-${voice.id}'),
+              value: checked,
+              onChanged: (_) => onTap(),
+              semanticLabel: voice.title,
+            )
+          : FushiTooltip(
+              message: active
+                  ? t.audiobook_tts_voice_active
+                  : t.audiobook_tts_voice_use,
+              child: Semantics(
+                label: t.audiobook_tts_voice_use,
+                child: FushiRadio<String>(
+                  key: ValueKey<String>('tts-voice-use-${voice.id}'),
+                  value: voice.id,
+                  groupValue: activeId,
+                  onChanged: (String? _) {
+                    if (!active) onUse();
+                  },
+                ),
+              ),
+            ),
       title: Text(voice.title),
       subtitle: Text.rich(
         TextSpan(
           children: <InlineSpan>[
-            TextSpan(text: voice.subtitle),
+            TextSpan(
+              text: subtitlePrefix.isEmpty
+                  ? voice.subtitle
+                  : '$subtitlePrefix · ${voice.subtitle}',
+            ),
             if (voice.incomplete)
               TextSpan(
                 text: ' · ${t.audiobook_tts_voice_incomplete_status}',
@@ -484,18 +800,20 @@ class _TtsVoiceRow extends StatelessWidget {
           ],
         ),
       ),
-      trailing: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          FushiIconButton(
-            key: ValueKey<String>('tts-voice-delete-${voice.id}'),
-            icon: FushiIcons.delete,
-            tooltip: t.audiobook_tts_voice_delete,
-            onTap: onDelete,
-          ),
-          if (!wide) const FushiRowChevron(),
-        ],
-      ),
+      trailing: checked != null
+          ? null
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                FushiIconButton(
+                  key: ValueKey<String>('tts-voice-delete-${voice.id}'),
+                  icon: FushiIcons.delete,
+                  tooltip: t.audiobook_tts_voice_delete,
+                  onTap: onDelete,
+                ),
+                if (!wide) const FushiRowChevron(),
+              ],
+            ),
     );
   }
 }

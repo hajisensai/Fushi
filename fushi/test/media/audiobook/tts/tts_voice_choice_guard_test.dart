@@ -31,6 +31,9 @@ void main() {
       if (opensDialog && !source.contains('ttsVoiceChoiceSearch()')) {
         offenders.add('$path: picker without search');
       }
+      if (opensDialog && !source.contains('ttsVoiceChoiceGroups(')) {
+        offenders.add('$path: picker without groups');
+      }
     }
     expect(offenders, isEmpty);
     expect(users, greaterThanOrEqualTo(5));

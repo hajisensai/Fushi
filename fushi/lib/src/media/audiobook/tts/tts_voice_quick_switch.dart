@@ -179,6 +179,7 @@ Future<TtsVoiceQuickSwitchChoice?> showTtsVoiceQuickSwitch(
         choice.presetId == null ? null : button(choice.presetId!),
     title: t.audiobook_tts_voices_section,
     search: ttsVoiceChoiceSearch(),
+    groups: ttsVoiceChoiceGroups(scope?.titles ?? const <String>[]),
     icon: FushiIcons.voice,
     message: scope == null ? null : ttsVoiceScopeMessage(scope),
     selected: active == null

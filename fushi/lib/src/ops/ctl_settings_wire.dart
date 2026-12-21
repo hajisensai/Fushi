@@ -444,6 +444,7 @@ Map<String, Object?> ctlTtsPresetJson(
 }) => <String, Object?>{
   'id': preset.id,
   'name': preset.name,
+  'group': preset.group,
   'engine': preset.providerId,
   'active': active,
   'available': descriptor?.isAvailable ?? false,

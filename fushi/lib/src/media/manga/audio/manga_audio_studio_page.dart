@@ -343,6 +343,12 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
     if (mounted) setState(() {});
   }
 
+  /// 系列名与卷名：同名的声音分组在选择弹窗里排最前。
+  List<String?> get _workTitles => <String?>[
+    _volume?.series?.title,
+    _volume?.row.title,
+  ];
+
   /// 声音选择弹窗的候选（声音预设 + 声音包）。
   List<FushiChoiceOption<String>> get _voiceOptions =>
       <FushiChoiceOption<String>>[
@@ -366,6 +372,7 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
     title: title,
     message: message,
     selected: selected ?? (allowInherit ? '' : null),
+    workTitles: _workTitles,
     onAdd: _addVoice,
     options: <FushiChoiceOption<String>>[
       if (allowInherit)
@@ -459,6 +466,7 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
       title: t.manga_audio_retry_voices,
       message: t.manga_audio_retry_voices_hint,
       search: ttsVoiceChoiceSearch(),
+      groups: ttsVoiceChoiceGroups(_workTitles),
       trailingBuilder: ttsPresetPreviewBuilder(preview, (
         services: _tts,
         presets: _presets,

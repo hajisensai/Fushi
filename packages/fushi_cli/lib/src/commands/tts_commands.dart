@@ -514,7 +514,12 @@ CtlRequestSpec _buildPackageCancel(CtlCommandContext c) =>
 
 String _renderVoices(Object? data) => renderCtlTable(
   data,
-  const <(String, String)>[('id', 'id'), ('名称', 'name'), ('引擎', 'provider')],
+  const <(String, String)>[
+    ('id', 'id'),
+    ('名称', 'name'),
+    ('分组', 'group'),
+    ('引擎', 'provider'),
+  ],
   listKey: 'voices',
   empty: '没有可用的声音（先在朗读设置里加一个声音）',
 );

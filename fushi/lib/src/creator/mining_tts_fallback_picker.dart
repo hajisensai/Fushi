@@ -154,6 +154,7 @@ Future<MiningTtsFallbackVoice?> showMiningTtsFallbackVoicePicker(
     },
     title: t.models_tts_fallback_voice,
     search: ttsVoiceChoiceSearch(),
+    groups: ttsVoiceChoiceGroups(),
     icon: FushiIcons.voice,
     selected: current.wire,
     options: miningTtsFallbackChoiceOptions(
