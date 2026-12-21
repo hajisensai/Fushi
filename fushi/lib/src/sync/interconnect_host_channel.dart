@@ -612,13 +612,10 @@ class InterconnectHostChannel {
       final HttpClient inner = createPinnedHttpClient(
         expectedFingerprint: fingerprint,
         connectionTimeout: kInterconnectConnectTimeout,
+        onPinMismatch: (String certHost, int port) {
+          _certRejected.add('$certHost:$port');
+        },
       );
-      inner.badCertificateCallback =
-          (X509Certificate cert, String certHost, int port) {
-            final bool ok = certificateMatchesFingerprint(cert, fingerprint);
-            if (!ok) _certRejected.add('$certHost:$port');
-            return ok;
-          };
       return IOClient(inner);
     });
   }

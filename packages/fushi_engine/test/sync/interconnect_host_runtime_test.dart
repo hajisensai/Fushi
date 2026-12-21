@@ -9,6 +9,8 @@ import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
 import 'package:fushi_engine/sync/interconnect_host_runtime.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart';
+import 'package:fushi_engine/sync/pairing/fushi_pair_v2_client.dart';
+import 'package:http/http.dart' as http;
 import 'package:test/test.dart';
 import '../support/host_test_assembly.dart';
 
@@ -143,11 +145,100 @@ void main() {
   });
 
   group('配对落库与凭据', () {
+    test('轮换凭据只认该行的有效证明，旧会话与其他设备不互认', () async {
+      final FushiSyncServer server = partialSyncServer(
+        syncDataDir: tmp.path,
+        port: 0,
+        token: 'shared',
+        allowLan: true,
+        pairedPeerCredentialsProvider: runtime.loadPairedPeerCredentials,
+        onPeerPaired: runtime.persistPairedPeer,
+        onPairRequest: (FushiPairRequest _) async => true,
+        lanRequiresPinProvider: () async => false,
+      );
+      await runtime.start(server);
+      final http.Client client = http.Client();
+      addTearDown(client.close);
+      Future<FushiPairV2Outcome> pair(String id, [String? previous]) =>
+          FushiPairV2Client(
+            baseUrl: 'http://127.0.0.1:${server.port}',
+            expectedFingerprint: '',
+            httpClient: client,
+          ).pair(
+            deviceName: 'phone',
+            clientDeviceId: id,
+            previousCredential: previous,
+          );
+      final String original = (await pair('phone') as FushiPairV2Success).token;
+      final String other = (await pair('other') as FushiPairV2Success).token;
+      for (final String? evidence in <String?>[null, 'shared', other]) {
+        expect(
+          await pair('phone', evidence),
+          isA<FushiPairV2Failure>().having(
+            (FushiPairV2Failure e) => e.reason,
+            'reason',
+            'declined',
+          ),
+        );
+        expect((await runtime.loadPairedPeerCredentials())['phone'], original);
+      }
+      final FushiPairV2Success renewal =
+          await pair('phone', original) as FushiPairV2Success;
+      expect(renewal.previousCredentialProven, isTrue);
+      expect(renewal.token, isNot(original));
+      expect(await pair('phone', original), isA<FushiPairV2Failure>());
+      expect(await runtime.loadPairedPeerCredentials(), <String, String>{
+        'phone': renewal.token,
+        'other': other,
+      });
+      expect(await runtime.revokePeer('phone'), isTrue);
+      expect(await pair('phone', renewal.token), isA<FushiPairV2Failure>());
+      expect(await runtime.loadPairedPeerCredentials(), <String, String>{
+        'other': other,
+      });
+    });
+
+    test('并发首次配对只有一个归属，吊销后重配仍需原设备钥匙', () async {
+      Future<void> register(String key) => runtime.persistPairedPeer(
+        FushiPairedPeerRegistration(
+          peerId: 'phone',
+          token: 't-$key',
+          deviceName: null,
+          remoteAddress: null,
+          deviceKeyFingerprint: key,
+        ),
+      );
+      Future<bool> attempt(String key) async {
+        try {
+          await register(key);
+          return true;
+        } on FushiPairIdentityConflict {
+          return false;
+        }
+      }
+
+      final List<bool> results = await Future.wait(<Future<bool>>[
+        attempt('a'),
+        attempt('b'),
+      ]);
+      expect(results.where((bool v) => v), hasLength(1));
+      final String winner = results.first ? 'a' : 'b';
+      final String other = results.first ? 'b' : 'a';
+      expect(await attempt(other), isFalse);
+      expect(peersChanged, 1);
+      expect(await runtime.revokePeer('phone'), isTrue);
+      expect(await attempt(other), isFalse);
+      expect(await runtime.loadPairedPeerCredentials(), isEmpty);
+      expect(await attempt(winner), isTrue);
+      expect((await runtime.loadPairedPeerCredentials())['phone'], 't-$winner');
+    });
+
     test('persist → 凭据表里有它；同一 peerId 再配对只轮换 token；吊销后没有', () async {
       await runtime.persistPairedPeer(
         const FushiPairedPeerRegistration(
           peerId: 'phone',
           token: 't1',
+          deviceKeyFingerprint: 'original-key',
           deviceName: 'Pixel',
           remoteAddress: '192.168.1.5',
         ),
@@ -161,6 +252,7 @@ void main() {
         const FushiPairedPeerRegistration(
           peerId: 'phone',
           token: 't2',
+          deviceKeyFingerprint: 'original-key',
           deviceName: 'Pixel',
           remoteAddress: null,
         ),

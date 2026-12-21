@@ -165,6 +165,45 @@ void main() {
       }
     });
 
+    test('默认上下文已信任的对端仍须匹配钉扎指纹', () async {
+      // 此套件独立 isolate 内仅信任本用例临时生成的回环证书。
+      SecurityContext.defaultContext.setTrustedCertificatesBytes(
+        identity.certificatePem.codeUnits,
+      );
+      final Uri uri = Uri.parse('https://127.0.0.1:$port/');
+      Future<void> expectOk(HttpClient client) async {
+        try {
+          final HttpClientResponse response = await (await client.getUrl(
+            uri,
+          )).close();
+          expect(response.statusCode, 200);
+          await response.drain<void>();
+        } finally {
+          client.close(force: true);
+        }
+      }
+
+      // 验证测试前提，避免证书本就不受信任时误绿。
+      await expectOk(HttpClient());
+      await expectOk(
+        createPinnedHttpClient(expectedFingerprint: identity.fingerprintSha256),
+      );
+      final List<(String, int)> rejected = <(String, int)>[];
+      final HttpClient mismatched = createPinnedHttpClient(
+        expectedFingerprint: '00' * 32,
+        onPinMismatch: (String host, int port) => rejected.add((host, port)),
+      );
+      try {
+        await expectLater(
+          mismatched.getUrl(uri),
+          throwsA(isA<HandshakeException>()),
+        );
+        expect(rejected, <(String, int)>[(uri.host, uri.port)]);
+      } finally {
+        mismatched.close(force: true);
+      }
+    });
+
     test('指纹错 -> 握手失败（HandshakeException / 连接被拒）', () async {
       // 一个合法形态但与 server 证书不同的指纹（全 00）。
       const wrongFp =

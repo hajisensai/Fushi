@@ -6,6 +6,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/interconnect_service_config.dart';
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
+import 'package:fushi_engine/sync/pairing/fushi_pair_v2_client.dart';
 import 'package:http/http.dart' as http;
 import '../support/app_host_test_assembly.dart';
 
@@ -70,6 +71,13 @@ void main() {
       lanRequiresPinProvider: () async => false,
       onPeerPaired: wirePeerCallbacks
           ? (FushiPairedPeerRegistration reg) async {
+              final String? current = peerTable[reg.peerId];
+              if (current != null) {
+                reg.requireContinuity(
+                  currentToken: current,
+                  registeredKey: null,
+                );
+              }
               peerTable[reg.peerId] = reg.token;
             }
           : null,
@@ -295,11 +303,19 @@ void main() {
         clientDeviceId: 'device-eee',
       );
       final String token1 = await confirm(sid1);
-      final String sid2 = await startSession(
-        'cn-6b',
-        clientDeviceId: 'device-eee',
-      );
-      final String token2 = await confirm(sid2);
+      final http.Client client = http.Client();
+      addTearDown(client.close);
+      final FushiPairV2Outcome renewed =
+          await FushiPairV2Client(
+            baseUrl: 'http://127.0.0.1:${server.port}',
+            expectedFingerprint: '',
+            httpClient: client,
+          ).pair(
+            deviceName: 'Galaxy S21',
+            clientDeviceId: 'device-eee',
+            previousCredential: token1,
+          );
+      final String token2 = (renewed as FushiPairV2Success).token;
 
       // 同一 deviceId 二次配对派新 token；fake 表按 peerId upsert，仍只有一行。
       expect(token2, isNot(token1));

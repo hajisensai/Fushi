@@ -1,10 +1,15 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/sync/fushi_server_controller.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
+import 'package:fushi_engine/sync/interconnect_owner_devices.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pairing_protocol.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import '../support/app_host_test_assembly.dart';
@@ -15,6 +20,18 @@ import '../support/app_host_test_assembly.dart';
 /// 不再按 deviceId 记全局账（PR #2258 审查问题 1）。只有被标记、且配对时证明过设备
 /// 钥匙的 peer 能跟随本机 Fushi 账户自动登录（`/api/interconnect/leaderboard-link`）。
 void main() {
+  test('互联设备归属按设备保留，不进用户备份、同步或配置', () {
+    for (final String key in <String>[
+      kInterconnectOwnerDevicePeersPref,
+      kInterconnectPeerDeviceKeysPref,
+      kRetiredInterconnectPeerKeysPref,
+    ]) {
+      expect(kFushiPrefRegistry.has(key, PrefTrait.outsideProfile), isTrue);
+      expect(kFushiPrefRegistry.has(key, PrefTrait.unsyncable), isTrue);
+      expect(kFushiPrefRegistry.has(key, PrefTrait.notBackedUp), isTrue);
+    }
+  });
+
   late FushiDatabase db;
 
   setUp(() {
@@ -60,6 +77,7 @@ void main() {
     String token, {
     bool ownerDevice = false,
     String? fingerprint,
+    String? previous,
   }) => FushiPairedPeerRegistration(
     peerId: deviceId,
     token: token,
@@ -67,6 +85,9 @@ void main() {
     remoteAddress: '192.168.1.20',
     ownerDevice: ownerDevice,
     deviceKeyFingerprint: fingerprint,
+    provenCredentialFingerprint: previous == null
+        ? null
+        : sha256.convert(utf8.encode(previous)).toString(),
   );
 
   Future<bool> approve(
@@ -175,13 +196,15 @@ void main() {
       expect(await repo.isOwnerDevicePeerToken('tok-2'), isTrue);
 
       // 没证明设备钥匙的重新配对：指纹被清，标记也没了，且再也标不上。
-      await controller.debugPersistPairedPeer(registration('dev', 'tok-3'));
+      await controller.debugPersistPairedPeer(
+        registration('dev', 'tok-3', previous: 'tok-2'),
+      );
       expect(await controller.ownerDevicePeerIds(), isEmpty);
       expect(await controller.setOwnerDevicePeer('dev', true), isFalse);
       expect(await repo.isOwnerDevicePeerToken('tok-3'), isFalse);
       // registration 自称 ownerDevice 但没有指纹：不生效（纵深防御）。
       await controller.debugPersistPairedPeer(
-        registration('dev', 'tok-4', ownerDevice: true),
+        registration('dev', 'tok-4', previous: 'tok-3', ownerDevice: true),
       );
       expect(await repo.isOwnerDevicePeerToken('tok-4'), isFalse);
 
@@ -198,7 +221,13 @@ void main() {
       expect(await repo.isOwnerDevicePeerToken('tok-x'), isFalse);
 
       await controller.debugPersistPairedPeer(
-        registration('dev', 'tok-5', ownerDevice: true, fingerprint: 'fp'),
+        registration(
+          'dev',
+          'tok-5',
+          previous: 'tok-4',
+          ownerDevice: true,
+          fingerprint: 'fp',
+        ),
       );
       expect(await controller.revokePeer('dev'), isTrue);
       expect(await controller.ownerDevicePeerIds(), isEmpty);

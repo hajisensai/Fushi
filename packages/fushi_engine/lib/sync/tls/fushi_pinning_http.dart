@@ -61,14 +61,25 @@ bool certificateMatchesFingerprint(
 HttpClient createPinnedHttpClient({
   required String expectedFingerprint,
   Duration? connectionTimeout,
+  void Function(String host, int port)? onPinMismatch,
 }) {
-  final HttpClient client = createTrustedHttpClient();
+  // dart:io 只在链验证失败时询问 badCertificateCallback。钉扎连接用独立的
+  // 空信任集，让每次握手都由对端指纹裁决，不继承系统和应用额外安装的根。
+  final HttpClient client = createTrustedHttpClient(
+    context: SecurityContext(withTrustedRoots: false),
+  );
   if (connectionTimeout != null) {
     client.connectionTimeout = connectionTimeout;
   }
   client.badCertificateCallback =
-      (X509Certificate cert, String host, int port) =>
-          certificateMatchesFingerprint(cert, expectedFingerprint);
+      (X509Certificate cert, String host, int port) {
+        final bool matches = certificateMatchesFingerprint(
+          cert,
+          expectedFingerprint,
+        );
+        if (!matches) onPinMismatch?.call(host, port);
+        return matches;
+      };
   return client;
 }
 

@@ -475,27 +475,33 @@ extension _FushiSyncServerPairing on FushiSyncServer {
     // 旧凭据挑战应答（拍板台 `design-b5-host-repair-evidence` b）：必须在派发新 token
     // **之前**认——同一 deviceId 重配会让旧 token 当场作废，派发之后就认不出了。只在
     // 本次配对已获授权（PIN / 票据 / 审批）之后才认，不给未授权的请求当凭据验证器。
-    final String? previousCredentialReceipt = await _previousCredentialReceipt(
-      session,
-      body?[FushiPairingProtocol.previousCredentialProofField]?.toString(),
-    );
+    final ({String receipt, String? peerCredentialFingerprint})? previous =
+        await _previousCredentialReceipt(
+          session,
+          body?[FushiPairingProtocol.previousCredentialProofField]?.toString(),
+        );
 
     // TODO-961 M1b / BUG-4393：host 接线了落库回调（onPeerPaired）时一律派发可单独
     // 吊销的 per-peer token：带稳定 deviceId 的按 deviceId 落行，旧 client 不上报
     // deviceId 的落一行 legacy-（权限同共享 token）。没接线（纯协议单测）回共享 token。
-    final String issuedToken = await _issueAccessToken(
-      clientDeviceId: session.clientDeviceId,
-      deviceName: session.deviceName,
-      remoteAddress: session.remoteAddress,
-      ownerDevice: ownerDeviceGrant?.granted ?? false,
-      deviceKeyFingerprint: deviceKeyFingerprint,
-    );
+    final String issuedToken;
+    try {
+      issuedToken = await _issueAccessToken(
+        provenCredentialFingerprint: previous?.peerCredentialFingerprint,
+        clientDeviceId: session.clientDeviceId,
+        deviceName: session.deviceName,
+        remoteAddress: session.remoteAddress,
+        ownerDevice: ownerDeviceGrant?.granted ?? false,
+        deviceKeyFingerprint: deviceKeyFingerprint,
+      );
+    } on FushiPairIdentityConflict {
+      return _pairDenied('declined');
+    }
     return jsonResponse(<String, dynamic>{
       'token': issuedToken,
       if (_securityContext != null && _hostFingerprint != null)
         'hostFingerprint': _hostFingerprint,
-      FushiPairingProtocol.previousCredentialReceiptField:
-          ?previousCredentialReceipt,
+      FushiPairingProtocol.previousCredentialReceiptField: ?previous?.receipt,
     });
   }
 
@@ -503,10 +509,8 @@ extension _FushiSyncServerPairing on FushiSyncServer {
   /// 对得上本 host 此刻有效的某一份凭据（共享 token / 已配对设备 token / legacy- 行
   /// token）时，返回用那份凭据算的回执；对不上 / 没交 → null。回执让 client 确认「这次
   /// 签发替换的是同一把」：凭据是本 host 签发的随机值，算得出回执的只有它的签发者。
-  Future<String?> _previousCredentialReceipt(
-    FushiPairSession session,
-    String? proof,
-  ) async {
+  Future<({String receipt, String? peerCredentialFingerprint})?>
+  _previousCredentialReceipt(FushiPairSession session, String? proof) async {
     final String? submitted = proof?.trim();
     if (submitted == null || submitted.isEmpty) return null;
     final _CredentialSnapshot snapshot = await _credentialSnapshot();
@@ -526,12 +530,21 @@ extension _FushiSyncServerPairing on FushiSyncServer {
       )) {
         continue;
       }
-      return FushiPairingProtocol.computePreviousCredentialProof(
-        credential: credential,
-        sessionId: session.sessionId,
-        clientNonce: session.clientNonce,
-        hostNonce: session.hostNonce,
-        fromHost: true,
+      // 旧主机的回执仍支持共享凭据；只有明确绑定本次设备的专属凭据能轮换该行。
+      return (
+        peerCredentialFingerprint:
+            credential != _token &&
+                snapshot.peerTokens.contains(credential) &&
+                snapshot.peerIdByToken[credential] == session.clientDeviceId
+            ? _credentialFingerprint(credential)
+            : null,
+        receipt: FushiPairingProtocol.computePreviousCredentialProof(
+          credential: credential,
+          sessionId: session.sessionId,
+          clientNonce: session.clientNonce,
+          hostNonce: session.hostNonce,
+          fromHost: true,
+        ),
       );
     }
     return null;
@@ -543,6 +556,7 @@ extension _FushiSyncServerPairing on FushiSyncServer {
   /// [kFushiLegacyPeerIdPrefix] 开头的随机 peerId——恒非「我的设备」、不记设备钥匙，
   /// 只过普通鉴权（BUG-4393）。落库失败把异常抛出（500），绝不回退共享 token。
   Future<String> _issueAccessToken({
+    String? provenCredentialFingerprint,
     required String? clientDeviceId,
     required String? deviceName,
     required String? remoteAddress,
@@ -561,6 +575,7 @@ extension _FushiSyncServerPairing on FushiSyncServer {
     await persist(
       FushiPairedPeerRegistration(
         peerId: peerId,
+        provenCredentialFingerprint: provenCredentialFingerprint,
         token: peerToken,
         deviceName: deviceName,
         remoteAddress: remoteAddress,

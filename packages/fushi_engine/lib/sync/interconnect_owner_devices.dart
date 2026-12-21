@@ -5,9 +5,9 @@
 // **设备钥匙验签通过**的 peer（自报的 deviceId 谁都能冒报，设备私钥签名冒不了，
 // PR #2258 审查）。
 //
-// 两份数据都落 `preferences` 表（键名冻结，app 与服务端同一张表、同一编码——同一个数据根
+// 这些记录都落 `preferences` 表（键名冻结，app 与服务端同一张表、同一编码——同一个数据根
 // 被桌面 Fushi 打开时标记照样认得出来）。都是**设备本地**数据：描述的是本机配对表里的
-// peer，app 的备份 / Profile 快照把这两个键列在设备本地清单里。
+// peer，app 的备份 / Profile 快照把这些键列在设备本地清单里。
 
 import 'dart:convert';
 
@@ -22,6 +22,21 @@ const String kInterconnectOwnerDevicePeersPref =
 /// 配对时验签通过的互联设备公钥指纹：JSON 对象 `{peerId: fingerprint}`（键排序，见
 /// `pairing/interconnect_device_key.dart`）。每次（重新）配对按本次是否验签通过显式重写。
 const String kInterconnectPeerDeviceKeysPref = 'interconnect_peer_device_keys';
+
+/// 与当前配对记录分离。仅保留已验证的设备公钥指纹，空字符串表示旧端没有设备钥匙。
+const String kRetiredInterconnectPeerKeysPref =
+    'interconnect_retired_device_keys';
+
+/// 设备归属随本机配对表保存，不能随配置、同步或用户备份转移。
+final List<PrefKeyDef> interconnectOwnershipPrefDefs =
+    List<PrefKeyDef>.unmodifiable(<PrefKeyDef>[
+      for (final String name in const <String>[
+        kInterconnectOwnerDevicePeersPref,
+        kInterconnectPeerDeviceKeysPref,
+        kRetiredInterconnectPeerKeysPref,
+      ])
+        PrefKey.untyped(name, policy: PrefPolicy.local, kind: PrefKind.state),
+    ]);
 
 /// 「我的设备」与设备钥匙指纹的读写（无状态：每次现读 DB）。
 class InterconnectOwnerDeviceStore {
@@ -107,6 +122,27 @@ class InterconnectOwnerDeviceStore {
           for (final String id in ids) id: keys[id]!,
         }),
       );
+    }
+  }
+
+  /// 在配对写事务内读取。格式异常时不得当作尚未登记。
+  Future<Map<String, String>> retiredDeviceKeys() async {
+    final String? raw = await _db.getPref(kRetiredInterconnectPeerKeysPref);
+    if (raw == null) return <String, String>{};
+    final Object? data = jsonDecode(raw);
+    if (data is! Map<String, dynamic> ||
+        data.values.any((Object? value) => value is! String)) {
+      throw const FormatException('Invalid retired peer records');
+    }
+    return Map<String, String>.from(data);
+  }
+
+  /// 只在持有数据库写锁的配对或撤销操作内调用。
+  Future<void> saveRetiredDeviceKeys(Map<String, String> keys) async {
+    if (keys.isEmpty) {
+      await _db.deletePref(kRetiredInterconnectPeerKeysPref);
+    } else {
+      await _db.setPref(kRetiredInterconnectPeerKeysPref, jsonEncode(keys));
     }
   }
 

@@ -93,9 +93,20 @@ Future<bool> revokeInterconnectPairedPeer(
   FushiDatabase db,
   String peerId,
 ) async {
-  final int deleted = await db.revokePairedPeer(peerId);
-  await InterconnectOwnerDeviceStore(db).forgetPeer(peerId);
-  return deleted > 0;
+  return db.writeLockedTransaction(() async {
+    final InterconnectOwnerDeviceStore owners = InterconnectOwnerDeviceStore(
+      db,
+    );
+    final int deleted = await db.revokePairedPeer(peerId);
+    if (deleted > 0 && !peerId.startsWith(kFushiLegacyPeerIdPrefix)) {
+      final String? key = (await owners.deviceKeyFingerprints())[peerId];
+      final Map<String, String> records = await owners.retiredDeviceKeys();
+      records[peerId] = key ?? '';
+      await owners.saveRetiredDeviceKeys(records);
+    }
+    await owners.forgetPeer(peerId);
+    return deleted > 0;
+  });
 }
 
 @hostAssembly
@@ -179,16 +190,39 @@ final class InterconnectHostRuntime {
     FushiPairedPeerRegistration registration,
   ) async {
     final FushiDatabase db = _database();
-    await db.upsertPairedPeer(
-      FushiPairedPeersCompanion.insert(
-        peerId: registration.peerId,
-        token: registration.token,
-        pairedAtMs: DateTime.now().millisecondsSinceEpoch,
-        deviceName: Value<String?>(registration.deviceName),
-        lastSeenIp: Value<String?>(registration.remoteAddress),
-      ),
-    );
-    await InterconnectOwnerDeviceStore(db).recordPairing(registration);
+    await db.writeLockedTransaction(() async {
+      final InterconnectOwnerDeviceStore owners = InterconnectOwnerDeviceStore(
+        db,
+      );
+      final String id = registration.peerId;
+      final FushiPairedPeerRow? current = (await db.getPairedPeers())
+          .where((FushiPairedPeerRow row) => row.peerId == id)
+          .firstOrNull;
+      final Map<String, String> records = await owners.retiredDeviceKeys();
+      final String? retired = records[id];
+      if (current != null || retired != null) {
+        registration.requireContinuity(
+          currentToken: current?.token,
+          registeredKey: current == null
+              ? retired
+              : (await owners.deviceKeyFingerprints())[id],
+        );
+      }
+      await db.upsertPairedPeer(
+        FushiPairedPeersCompanion.insert(
+          peerId: registration.peerId,
+          token: registration.token,
+          pairedAtMs: DateTime.now().millisecondsSinceEpoch,
+          deviceName: Value<String?>(registration.deviceName),
+          lastSeenIp: Value<String?>(registration.remoteAddress),
+        ),
+      );
+      await owners.recordPairing(registration);
+      if (retired != null) {
+        records.remove(id);
+        await owners.saveRetiredDeviceKeys(records);
+      }
+    });
     _peerNames.built?.forget();
     engineLog.logDiagnostic(
       'InterconnectHostRuntime',
