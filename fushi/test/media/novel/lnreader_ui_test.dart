@@ -583,7 +583,7 @@ void main() {
     await untilCalled(tester, 'search:異世界:1');
   });
 
-  testWidgets('下载范围对话框：默认全部，从某章起时区间从那一章开始', (WidgetTester tester) async {
+  testWidgets('下载范围对话框：行内默认只选该章，仍可改成全部', (WidgetTester tester) async {
     const List<LnReaderChapter> chapters = <LnReaderChapter>[
       LnReaderChapter(name: '一', path: '/1'),
       LnReaderChapter(name: '二', path: '/2'),
@@ -600,7 +600,7 @@ void main() {
                 context: context,
                 builder: (_) => const LnReaderChapterRangeDialog(
                   chapters: chapters,
-                  initialStart: 1,
+                  initialChapter: 1,
                 ),
               );
             },
@@ -612,7 +612,7 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
     expect(
-      find.text(t.novel_download_range_hint(from: 2, to: 3, count: 2)),
+      find.text(t.novel_download_range_hint(from: 2, to: 2, count: 1)),
       findsOneWidget,
     );
     await tester.tap(find.text(t.novel_download_range_all));
