@@ -6,6 +6,7 @@
 //   * 每个 commit 再查关联 PR（GET /repos/{repo}/commits/{sha}/pulls，GITHUB_TOKEN），
 //     只认 merged_at 非空、base 是本分支的 PR，解析它的描述；PR 描述里的 id → 该 PR
 //     在这次 push 里出现的**最后一个** commit（按 event.commits 顺序）的 sha；
+//   * 另按本次合并 SHA 和头提交核对同批间接合入的 PR，按实际合并提交补取反馈。
 //   * 同一个 id 在一次 push 里出现多次：取 push 顺序最后的那个 sha（同位次 app 优先）。
 //   * main 只处理 distinct 的 commit：正式版后 develop 同步进 main 的那次 push 带的是
 //     develop 上早已登记过的提交，不再重登记。develop 处理全部 commit（同仓分支合进来的
@@ -182,8 +183,9 @@ function githubClient() {
     'X-GitHub-Api-Version': '2022-11-28',
   };
   if (token) headers.Authorization = `Bearer ${token}`;
-  return async (path, page) => {
-    const url = `${api}/repos/${repo}/${path}?per_page=100&page=${page}`;
+  return async (path, page, query = {}) => {
+    const params = new URLSearchParams({ ...query, per_page: '100', page: String(page) });
+    const url = `${api}/repos/${repo}/${path}?${params}`;
     const res = await fetch(url, { headers, signal: AbortSignal.timeout(20000) });
     if (!res.ok) {
       warn(`GitHub ${path} page ${page} returned HTTP ${res.status}.`);
@@ -207,10 +209,53 @@ async function mergedPrsFor(github, sha, branch) {
           || !(pr.body === null || typeof pr.body === 'string')) throw new Error('Invalid PR');
       seen.add(pr.number);
       if (pr.merged_at && pr.base.ref === branch) {
-        results.push({ number: pr.number, body: pr.body || '' });
+        results.push({
+          number: pr.number, body: pr.body || '',
+          mergeSha: pr.merge_commit_sha, mergedAt: pr.merged_at,
+        });
       }
     }
     if (!next) return results;
+  }
+}
+
+// 对已进默认分支的提交，commits/{sha}/pulls 只保证返回把它带进来的 PR。
+// 连同外层一起合入的内层 PR 也可能有独立反馈。按外层合并时刻限定分页窗口，
+// 只采纳同一目标分支、同一合并提交且头提交也确实在本次 push 内的已合并 PR。
+export async function includeStackedPrs(github, branch, prsBySha) {
+  if (prsBySha.size < 2) return;
+  const anchors = new Map();
+  const known = new Set();
+  for (const prs of prsBySha.values()) {
+    for (const pr of prs) {
+      known.add(pr.number);
+      if (!prsBySha.has(pr.mergeSha)) continue;
+      const time = Date.parse(pr.mergedAt);
+      if (!Number.isFinite(time)) throw new Error('Invalid merge timestamp');
+      anchors.set(pr.mergeSha, time);
+    }
+  }
+  if (!anchors.size) return;
+  const oldest = Math.min(...anchors.values());
+  const seen = new Set();
+  for (let page = 1; ; page++) {
+    const { body, next } = await github('pulls', page, {
+      state: 'closed', base: branch, sort: 'updated', direction: 'desc',
+    });
+    if (!Array.isArray(body) || (next && !body.length)) throw new Error('Invalid closed PR page');
+    let last;
+    for (const pr of body) {
+      last = Date.parse(pr?.updated_at);
+      if (!Number.isSafeInteger(pr?.number) || !Number.isFinite(last) || seen.has(pr.number)) {
+        throw new Error('Inconsistent closed PR page');
+      }
+      seen.add(pr.number);
+      if (known.has(pr.number) || !pr.merged_at || pr.base?.ref !== branch
+          || !anchors.has(pr.merge_commit_sha) || !prsBySha.has(pr.head?.sha)) continue;
+      if (!(pr.body === null || typeof pr.body === 'string')) throw new Error('Invalid merged PR body');
+      prsBySha.get(pr.merge_commit_sha).push({ number: pr.number, body: pr.body || '' });
+    }
+    if (!next || last < oldest) return;
   }
 }
 
@@ -319,6 +364,7 @@ async function main(argv) {
     }
   }
 
+  await includeStackedPrs(github, push.branch, prsBySha);
   const { plans, invalid } = planLinks(push.commits, prsBySha);
   if (invalid.length > 0) {
     warn(`ignored ${invalid.length} malformed feedback id(s): ${invalid.slice(0, 5).map(safe).join(' ')}`);
