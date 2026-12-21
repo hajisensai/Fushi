@@ -1432,6 +1432,7 @@ extension _ReaderLyrics on _ReaderFushiPageState {
                 ? null
                 : Duration(milliseconds: ctrl.globalPosition.sinkMs),
             revealed: _revealedImageKeys,
+            blurImages: _settings?.blurImages ?? false,
           );
     _rebuild(() => _lyrics.adoptIllustrations(illustrations));
   }

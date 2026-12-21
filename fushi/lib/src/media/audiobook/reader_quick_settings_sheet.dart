@@ -1083,6 +1083,8 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   }
 
   String _bookmarkTitle(Bookmark bookmark) {
+    // 选区批注以多行书签标题持久化，章节重命名不能覆盖用户写的内容。
+    if (isReaderAnnotation(bookmark.label)) return bookmark.label;
     final String? resolved = widget.bookmarkChapterLabel?.call(bookmark);
     if (resolved != null && resolved.isNotEmpty) return resolved;
     return bookmark.label.isEmpty ? t.untitled_chapter : bookmark.label;
@@ -3579,7 +3581,7 @@ class _InBookBookmarkRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return ReaderQuoteCard(
       text: title,
-      maxLines: 2,
+      maxLines: isReaderAnnotation(title) ? null : 2,
       meta: meta,
       onTap: onJump,
       focusIdPrefix: 'reader-bookmark',

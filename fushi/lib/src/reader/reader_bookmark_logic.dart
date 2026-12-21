@@ -5,6 +5,13 @@ library;
 
 import 'package:fushi_audio/fushi_audio.dart';
 
+/// 批注使用书签现有的可读标题与精确锚。旧版、同步及导出端也能直接显示正文和原文。
+String readerAnnotationLabel(String note, String excerpt) =>
+    '✎ ${note.trim()}\n「${excerpt.trim()}」';
+
+bool isReaderAnnotation(String label) =>
+    label.startsWith('✎ ') && label.contains('\n「') && label.endsWith('」');
+
 /// 当前页（分页模式的一页 / 连续模式的视口 / 歌词模式的当前句）在章内的字符区间。
 ///
 /// [charStart] / [charEnd] 与 `ReaderPosition.charOffset` 同计量（章内学习单位偏移，
@@ -46,7 +53,11 @@ Bookmark? readerBookmarkOnPage(
   final int start = page.charStart;
   final int end = page.charEnd > start ? page.charEnd : start + 1;
   for (final Bookmark bookmark in bookmarks) {
-    if (bookmark.sectionIndex != page.section) continue;
+    // 点「取消当前页书签」不能把本页用户写的批注一起删了。
+    if (bookmark.sectionIndex != page.section ||
+        isReaderAnnotation(bookmark.label)) {
+      continue;
+    }
     final int offset = bookmark.charOffset;
     if (offset < 0) continue;
     if (offset >= start && offset < end) return bookmark;
