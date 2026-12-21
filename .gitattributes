@@ -76,3 +76,6 @@ ci/patches/hosted/** -whitespace
 # UniversalDetector2 2.0.1 + uchardet 源码原样 vendored（iOS pod 本地化，见该目录 README.md），
 # 保持与上游逐字节一致，不做行尾空白清理。
 third_party/universal_detector2_pod/** -whitespace
+
+# Vite SSR needs a single LF after a CLI shebang to keep it at offset zero.
+services/leaderboard/scripts/*.mjs text eol=lf

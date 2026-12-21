@@ -7,6 +7,8 @@
 - 「浏览」模块（2026-09-27 起，原「下载」模块，Mihon 的 Browse 形态）：`fushi/lib/src/pages/implementations/browse_page.dart`（`BrowsePage`，页签 `BrowseTab` = 来源 / 扩展 / 发现 / 下载，页签内先选内容域再复用各域生产组件；下载设置是「下载」页签页头齿轮 push 的 `BrowseDownloadSettingsPage`）+ `browse_online_sources_view.dart`（三域在线来源面，漫画委托 `media/manga/manga_online_sources_view.dart`）。发现页与扩展 / 在线源 UI 同时作为各库页的子标签（2026-10-01 用户拍板加回：书架与漫画库 = 书架 / 发现 / 来源 / 扩展 / 导入，视频库 = 首页 / 系列 / 全部视频 / 发现 / 媒体服务器 / 来源 / 扩展 / 导入（发现与媒体服务器 2026-10-05 按用户要求对调），游戏只有发现；各库页的「设置」子页签 2026-10-09 用户拍板移除，模块设置一律走全局设置），**两处复用同一组组件**（`BrowseOnlineSourcesView` 经 `library_online_sources_view.dart`、各域生产发现页、`discovery_ai_acquire_action.dart`、`openOnlineSourceStores`），不另写第二套；库页子标签不依赖浏览模块开关，各自过合规 / 宿主门。导入页只剩本地来源。`ModuleId.browse` 的持久化键仍是历史名 `module_downloads_enabled`（冻结）。设计与分阶段计划见 `docs/specs/2026-09-27-browse-module.md`。
 ## 反馈每轮巡检
 
+同一轮只由主会话运行一次巡检。需要分工时用 `queue --raw`，从同一份结果读取 counts 和 rows，按编号给各组分配，子任务不要各自重读。原始结果仅保留在本机，勿入库。CLI 输出本轮 D1 实际读取行数，JSON 中为 `rowsRead`（null 表示计量不完整）。遇到每日配额耗尽立即停止线上读写，离线处理已有任务；未拿到的决定保留待核实，不能用旧结果猜测。恢复后使用含 BUG-6251 修复的版本重查，禁止运行旧分支的全量巡检。
+
 先在本仓库执行 `git fetch origin develop`，然后进入 `services/leaderboard/` 运行 `node scripts/feedback.mjs queue`（不筛选的 `list` 同义）。`queue --counts` 看总数，`queue --raw` 供本机分组，含不可信反馈标题，不外传。巡检只读，分批遍历历史，按反馈编号计数，动作可能重叠。活动反馈和需复核的历史结案都在队列中，`list --need-summary` 只用于补写总结。每轮同时检查 `node scripts/decisions.mjs list` 和 `list --stage wait`。
 
 1. 对活动反馈查看原文、新回复、时间线和附件。信息不足必须追问，先核实有无现成追问避免重复。维护者本人或需代为转达的上拍板台，普通用户按权限回复。队列会提示无回复项，应由处理者核实具体缺口。

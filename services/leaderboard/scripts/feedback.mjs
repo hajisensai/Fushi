@@ -322,10 +322,17 @@ export function missingIds(ids, rows) {
 }
 
 /** wrangler 在 JSON 前可能多打一行提示（如检测到代理）：从第一行以 [ 开头处起解析。 */
-export function parseWranglerJson(stdout) {
+export function parseWranglerJson(stdout, meter) {
   const at = stdout.startsWith('[') ? 0 : stdout.indexOf('\n[') + 1;
   if (at < 0 || stdout[at] !== '[') throw new Error(`wrangler 输出不是 JSON：${stdout.slice(0, 300)}`);
-  return JSON.parse(stdout.slice(at)).map((r) => r.results ?? []);
+  return JSON.parse(stdout.slice(at)).map((r) => {
+    if (r.success === false) throw new Error('D1 查询未成功');
+    if (meter) {
+      if (Number.isSafeInteger(r.meta?.rows_read) && r.meta.rows_read >= 0) meter.rows += r.meta.rows_read;
+      else meter.incomplete = true;
+    }
+    return r.results ?? [];
+  });
 }
 
 function fmtTime(ms) {
@@ -398,8 +405,8 @@ export function wrangler(args, { binary = false } = {}) {
 }
 
 /** 读：--command（远程 --file 走的是导入流程，不回查询行）。 */
-export function d1(sql, where) {
-  return parseWranglerJson(wrangler(['d1', 'execute', DATABASE, where, '--json', '--command', sql]));
+export function d1(sql, where, meter) {
+  return parseWranglerJson(wrangler(['d1', 'execute', DATABASE, where, '--json', '--command', sql]), meter);
 }
 
 /** 写：--file，长 SQL（总结的十六进制）不受 Windows 命令行长度限制。 */
@@ -508,8 +515,11 @@ export async function main(argv, out = console.log) {
     if (id || Object.keys(flags).some((key) => !['local', 'raw', 'counts'].includes(key))) {
       throw new Error('巡检不支持筛选，请用 queue [--counts | --raw]');
     }
-    const report = scanQueue((sql) => d1(sql, where)[0], mergedCommits());
+    const meter = { rows: 0, incomplete: false };
+    const report = scanQueue((sql) => d1(sql, where, meter)[0], mergedCommits());
+    report.rowsRead = meter.incomplete ? null : meter.rows;
     if (flags.raw) return out(JSON.stringify(report));
+    out(`本次 D1 读取行数：${report.rowsRead ?? '未返回完整计量'}`);
     if (!report.gitAvailable) out('无法读取 origin/develop，所有关联提交均留待复核');
     if (!flags.counts) {
       out(UNTRUSTED);

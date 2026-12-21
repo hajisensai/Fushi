@@ -77,6 +77,39 @@ describe('反馈巡检', () => {
     expect(rows[0].actions).not.toContain('缺拍板');
   });
 
+  it('按来源关联的成本与两个集合相加，不能在反馈循环内扫描拍板表', async () => {
+    const db = makeEnv().DB.raw;
+    db.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<3580)
+      INSERT INTO feedback(id, ticket_hash, category, title, body, created_at, updated_at)
+        SELECT printf('fb%08d',i), 'hash', 'bug', 'title', '', 1, 1 FROM n;
+      WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1017)
+      INSERT INTO decisions(id, kind, source, title, ask, rec, verdict, created_at, updated_at)
+        SELECT printf('pr%08d',i), 'pr', printf('fb%08d · fb%08d · fb%08d',i,i,3580),
+          'title', 'ask', 'do', 'do', 1, 1 FROM n;`);
+    const plans = [];
+    const report = scanQueue((sql) => {
+      plans.push(db.prepare('EXPLAIN QUERY PLAN ' + sql).all().map((r) => r.detail));
+      return db.prepare(sql).all();
+    }, new Set());
+    expect(report.rows).toHaveLength(3580);
+    expect(report.rows[0].cards).toHaveLength(1);
+    expect(report.rows.at(-1).cards).toHaveLength(1017);
+    // 除首个统计查询，所有读都必须按键取，关联访问只许索引查找。
+    expect(plans.slice(1).flat().filter((line) => /\bSCAN\b/.test(line))).toEqual([]);
+    expect(plans.length).toBeLessThanOrEqual(7);
+    expect(() => scanQueue((sql) => sql.includes('FROM decisions d WHERE') ? [] : db.prepare(sql).all(), null))
+      .toThrow(/不完整/);
+  });
+
+  it('汇总 D1 实际扫描数，缺失读数不能报成零，失败不能报空队列', () => {
+    const meter = { rows: 0, incomplete: false };
+    parseWranglerJson('[{"meta":{"rows_read":6}},{"meta":{"rows_read":7}}]', meter);
+    expect(meter).toEqual({ rows: 13, incomplete: false });
+    parseWranglerJson('[{"results":[]}]', meter);
+    expect(meter.incomplete).toBe(true);
+    expect(() => parseWranglerJson('[{"success":false}]', meter)).toThrow();
+  });
+
   it('历史全量分批扫描，截断不报零', async () => {
     const env = makeEnv();
     const db = env.DB.raw;
