@@ -21,7 +21,6 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart';
-import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
 
 /// 一次归档的结果。
 class VideoArchiveResult {
@@ -104,20 +103,9 @@ Future<VideoArchiveResult> archiveVideoBooks({
   final Set<String> targetUids = <String>{
     for (final VideoBookRow row in targets) row.bookUid,
   };
-  // 护栏：仍被别的**在用**条目引用的原件 / 外挂字幕不删。已归档的条目不算在用——它们
-  // 的原件本来就该没了，同路径的另一行要归档时不该被它挡住。
-  final List<VideoBookRow> survivors = <VideoBookRow>[
-    for (final VideoBookRow row in await repo.listAll())
-      if (!targetUids.contains(row.bookUid) && row.archivedAt == null) row,
-  ];
-  final Map<String, VideoPlaybackSettingsRow> survivorSettings =
-      await VideoPlaybackSettingsStore(
-        database,
-      ).rows(<String>[for (final VideoBookRow row in survivors) row.bookUid]);
-  final Set<String> stillReferenced = <String>{
-    ...referencedLocalVideoPaths(survivors),
-    ...referencedLocalSubtitlePaths(survivors, survivorSettings),
-  };
+  final Set<String> stillReferenced = await repo.protectedLocalFilePaths(
+    archiving: targetUids,
+  );
   final Map<String, List<String>> ownFiles = <String, List<String>>{
     for (final VideoBookRow row in targets)
       row.bookUid: localVideoFileCandidates(

@@ -360,6 +360,26 @@ class VideoBookRepository {
 
   Future<List<VideoBookRow>> listAll() => _db.allVideoBooks();
 
+  /// 删除和归档共用同一份原件 / 手动挂载字幕护栏。删行后所有幸存行都受保护；
+  /// 归档不删行，因此要排除本批目标以及早已归档的条目。文件删除前直接读库，
+  /// 避免展示缓存尚未反映新引用时误删文件。
+  Future<Set<String>> protectedLocalFilePaths({Set<String>? archiving}) async {
+    final List<VideoBookRow> survivors = <VideoBookRow>[
+      for (final VideoBookRow row in await listAll())
+        if (archiving == null ||
+            (row.archivedAt == null && !archiving.contains(row.bookUid)))
+          row,
+    ];
+    final Map<String, VideoPlaybackSettingsRow> settings =
+        await _playbackSettings.rows(<String>[
+          for (final VideoBookRow row in survivors) row.bookUid,
+        ]);
+    return <String>{
+      ...referencedLocalVideoPaths(survivors),
+      ...referencedLocalSubtitlePaths(survivors, settings),
+    };
+  }
+
   /// 本库的视频进度写口（[VideoProgressStore.of]）。
   VideoProgressStore get progress => VideoProgressStore.of(_db);
 
@@ -1222,21 +1242,7 @@ class VideoBookRepository {
         );
       }
       if (deletesLocalFiles) {
-        // 原件删除是用户意图（勾了「同时删除本地文件」），护栏要全部幸存行引用的原件与
-        // 外挂字幕：只在这条分支读一次全表。
-        final List<VideoBookRow> survivors = await listAll();
-        final Map<String, VideoPlaybackSettingsRow> survivorSettings =
-            await _playbackSettings.rows(<String>[
-              for (final VideoBookRow row in survivors) row.bookUid,
-            ]);
-        // 原件删除排在 app 副本回收之后、compact 之前：行早已消失，这里是尾活；
-        // 单文件失败逐条回传（[LocalFileDeleteReport]），不翻转删除结果。
-        final Set<String> stillReferenced = <String>{
-          ...referencedLocalVideoPaths(survivors),
-          // 幸存行手动挂着的外挂字幕也进护栏：它可能正躺在被删视频旁边、名字还
-          // 对得上（用户给 B.mkv 挂了 A.ja.srt），那也不能删。
-          ...referencedLocalSubtitlePaths(survivors, survivorSettings),
-        };
+        final Set<String> stillReferenced = await protectedLocalFilePaths();
         final List<String> videoCandidates = <String>[
           for (final snapshot in deleted)
             for (final String path in localVideoFileCandidates(
