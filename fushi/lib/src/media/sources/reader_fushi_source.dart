@@ -3180,7 +3180,10 @@ class ReaderFushiSource extends ReaderMediaSource {
 
   bool get readerTypographyHarmonizeFonts =>
       readerSettings?.typographyHarmonizeFonts ??
-      getPreference<bool>(key: 'typography_harmonize_fonts', defaultValue: true);
+      getPreference<bool>(
+        key: 'typography_harmonize_fonts',
+        defaultValue: true,
+      );
 
   Future<void> setReaderTypographyHarmonizeFonts(bool v) async {
     await (readerSettings?.setTypographyHarmonizeFonts(v) ??
