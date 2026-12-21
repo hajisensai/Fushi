@@ -18,6 +18,8 @@ void main() {
     tester.view.physicalSize = const Size(1280, 720);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
+    final FocusNode videoFocus = FocusNode();
+    addTearDown(videoFocus.dispose);
     return tester.pumpWidget(
       MaterialApp(
         home: MediaQuery(
@@ -26,6 +28,7 @@ void main() {
             padding: EdgeInsets.only(top: topPadding),
           ),
           child: WebVideoSurfaceLayers(
+            siteFocusNode: videoFocus,
             surface: const ColoredBox(key: surfaceKey, color: Colors.white),
             hasVideo: hasVideo,
             video: const SizedBox.expand(key: videoKey),

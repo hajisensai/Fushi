@@ -11,6 +11,8 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show LogicalKeyboardKey;
+import 'package:fushi/src/media/video/video_asbplayer_config.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
@@ -127,6 +129,46 @@ void main() {
         }
         await captureFlutterFrame(tester, 'yt-import-open');
         expect(titled, isTrue, reason: '20s 内原生播放器页应显示视频标题（不换成重放宿主页）');
+        // BUG-5420：实际焦点和站点的正片时钟都要验证。播放器自己的位置在发命令时
+        // 就先行更新，单看它不能证明网页真的快进或快退。
+        final VideoFushiTestHooks hooks =
+            tester.state<State<VideoFushiPage>>(find.byType(VideoFushiPage))
+                as VideoFushiTestHooks;
+        for (
+          int i = 0;
+          i < 120 && !(hooks.debugWebHasVideo && hooks.debugIsPlaying);
+          i++
+        ) {
+          await tester.pump(const Duration(milliseconds: 500));
+        }
+        expect(hooks.debugWebHasVideo && hooks.debugIsPlaying, isTrue);
+        await hooks.debugPause();
+        await hooks.debugSeekMs(20000);
+        Future<void> expectSitePosition(int ms) async {
+          int? actual;
+          for (int i = 0; i < 80; i++) {
+            await tester.pump(const Duration(milliseconds: 250));
+            final String? position = await hooks.debugWebEvalJs('''(() => {
+                const v = document.querySelector('#movie_player video.html5-main-video');
+                return v && v.paused && !v.seeking ? Math.round(v.currentTime * 1000) : null;
+              })()''');
+            actual = int.tryParse(position ?? '');
+            if (actual != null && (actual - ms).abs() < 250) return;
+          }
+          fail('YouTube 停在 $actual ms，预期 $ms ms');
+        }
+
+        final int step =
+            VideoAsbplayerConfig.decode(
+              appModel.prefsRepo.videoAsbplayerConfig,
+            ).seekSeconds *
+            1000;
+        await expectSitePosition(20000);
+        expect(hooks.debugVideoSurfaceHoldsFocus, isTrue);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await expectSitePosition(20000 + step);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+        await expectSitePosition(20000);
         expect(errors, isEmpty);
       } finally {
         FlutterError.onError = oldHandler;
