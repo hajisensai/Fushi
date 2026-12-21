@@ -3859,8 +3859,9 @@ mixin _FushiDbVideoDomain
         i + 500 > uids.length ? uids.length : i + 500,
       );
       changed +=
-          await (update(videoBooks)
-                ..where((t) => t.bookUid.isIn(part) & t.archivedAt.isNull()))
+          await (update(
+                videoBooks,
+              )..where((t) => t.bookUid.isInKeys(part) & t.archivedAt.isNull()))
               .write(VideoBooksCompanion(archivedAt: Value<int?>(atMs)));
     }
     return changed;
@@ -3877,8 +3878,9 @@ mixin _FushiDbVideoDomain
         i + 500 > uids.length ? uids.length : i + 500,
       );
       changed +=
-          await (update(videoBooks)
-                ..where((t) => t.bookUid.isIn(part) & t.archivedAt.isNotNull()))
+          await (update(videoBooks)..where(
+                (t) => t.bookUid.isInKeys(part) & t.archivedAt.isNotNull(),
+              ))
               .write(const VideoBooksCompanion(archivedAt: Value<int?>(null)));
     }
     return changed;
@@ -3902,7 +3904,7 @@ mixin _FushiDbVideoDomain
                   videoBooks.archivedAt,
                 ])
                 ..where(
-                  videoBooks.bookUid.isIn(part) &
+                  videoBooks.bookUid.isInKeys(part) &
                       videoBooks.archivedAt.isNotNull(),
                 ))
               .get()) {
