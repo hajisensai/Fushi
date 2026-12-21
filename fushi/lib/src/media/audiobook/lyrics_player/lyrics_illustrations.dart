@@ -360,7 +360,7 @@ bool isContinuousLyricsPlayback({
 /// * 已看过（[isSeen] / [shownUnseen]）：打开过大图（[markSeen]）或插图卡完整
 ///   展示过（弹卡后自动收起 / 停留结束 [closeCard]）的插图。缩略图的「新插图」
 ///   提示点只在插图位换上**没看过**的插图时出现。按插图 [LyricsIllustration.key]
-///   记，生命周期跟控制器走（一次歌词模式会话，不持久化）。
+///   记，完整展示后经 onReveal 与图集共享，缩略提示不写。
 ///
 /// 播放顺着走过一张插图的位置时自动换上它并停住；用户 [dismiss] 才回封面。
 class LyricsIllustrationController extends ChangeNotifier {
@@ -374,6 +374,45 @@ class LyricsIllustrationController extends ChangeNotifier {
   /// 已看过的插图（[LyricsIllustration.key]）。只增不减，[load] 也不清：同一
   /// 会话里重新装入同一批插图时，看过的仍算看过。
   final Set<String> _seen = <String>{};
+  // A seek moves the playhead but does not imply that skipped artwork was displayed.
+  bool _blurImages = false;
+  final Set<String> _skipped = <String>{};
+  final Map<(String, int, int), int> _indexByPosition =
+      <(String, int, int), int>{};
+
+  bool? unreadAt(EpubImageRef ref) {
+    final int? index =
+        _indexByPosition[(ref.revealKey, ref.chapterIndex, ref.charOffset)];
+    return index == null ? null : _unread(index);
+  }
+
+  bool _unread(int index) =>
+      index > _reached || _skipped.contains(_items[index].key);
+
+  void syncReveal(String key, bool visible) {
+    if (visible) {
+      if (!_revealed.add(key)) return;
+      _seen.add(key);
+    } else {
+      if (!_revealed.remove(key)) return;
+      _seen.remove(key);
+      final int? current = _shown;
+      if (current != null && isLocked(current)) {
+        _shown = null;
+        _cardOpen = false;
+        _cancelCardAutoClose();
+      }
+    }
+    notifyListeners();
+  }
+
+  bool _rememberSeen(int index) {
+    if (isLocked(index)) return false;
+    final String key = _items[index].key;
+    if (!_seen.add(key)) return false;
+    if (_revealed.add(key)) onReveal?.call(key);
+    return true;
+  }
 
   /// 已揭开的插图（[LyricsIllustration.key] = `EpubImageRef.revealKey`，与阅读器
   /// `revealed_images` 同一把 key）。只增不减。
@@ -440,7 +479,7 @@ class LyricsIllustrationController extends ChangeNotifier {
   /// 把第 [index] 张记为已看过（大图浏览打开 / 翻到这一页时调用）。
   void markSeen(int index) {
     if (index < 0 || index >= _items.length) return;
-    if (_seen.add(_items[index].key)) notifyListeners();
+    if (_rememberSeen(index)) notifyListeners();
   }
 
   /// 是否至少听到了一张插图（插图位的「最近一张」常态据此出现）。
@@ -450,7 +489,8 @@ class LyricsIllustrationController extends ChangeNotifier {
   /// 未解锁（不给画）。
   bool isLocked(int index) {
     if (index < 0 || index >= _items.length) return true;
-    return index > _reached && !_revealed.contains(_items[index].key);
+    return (_blurImages || _unread(index)) &&
+        !_revealed.contains(_items[index].key);
   }
 
   /// 揭开第 [index] 张（大图浏览里点遮罩）：此后不再遮，并经 [onReveal] 回写宿主。
@@ -491,9 +531,22 @@ class LyricsIllustrationController extends ChangeNotifier {
     LyricsBookPosition? position,
     Duration? audioPosition,
     Iterable<String> revealed = const <String>[],
+    bool blurImages = false,
   }) {
     _items = List<LyricsIllustration>.unmodifiable(items);
+    _blurImages = blurImages;
     _revealed.addAll(revealed);
+    _seen.addAll(revealed);
+    _indexByPosition.clear();
+    for (int i = 0; i < _items.length; i++) {
+      final LyricsIllustration item = _items[i];
+      _indexByPosition[(
+            item.key,
+            item.position.chapter,
+            item.position.offset,
+          )] =
+          i;
+    }
     _reached = position == null
         ? -1
         : lastReachedLyricsIllustration(_items, position);
@@ -530,7 +583,14 @@ class LyricsIllustrationController extends ChangeNotifier {
     _reached = next;
     bool revealed = false;
     if (next > previous) {
-      if (natural) {
+      for (int i = previous + 1; i <= next; i++) {
+        if (natural) {
+          _skipped.remove(_items[i].key);
+        } else if (lastMs != null && !_seen.contains(_items[i].key)) {
+          _skipped.add(_items[i].key);
+        }
+      }
+      if (natural && !isLocked(previous + 1)) {
         _shown = previous + 1;
         _cardOpen = autoOpenCard;
         revealed = true;
@@ -571,7 +631,7 @@ class LyricsIllustrationController extends ChangeNotifier {
     if (!_cardOpen) return;
     _cardOpen = false;
     final int? shown = _shown;
-    if (shown != null) _seen.add(_items[shown].key);
+    if (shown != null) _rememberSeen(shown);
     notifyListeners();
   }
 

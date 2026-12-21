@@ -112,7 +112,7 @@ import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_quick_switch.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
-    show FushiChoiceOption, showFushiChoiceDialog;
+    show FushiChoiceOption, showFushiChoiceDialog, showFushiTextInputDialog;
 import 'package:fushi_engine/tts/render/tts_cast.dart' show kTtsNarrator;
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi_engine/tts/tts_types.dart';

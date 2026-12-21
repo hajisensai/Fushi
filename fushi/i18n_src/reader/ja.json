@@ -1,4 +1,5 @@
 {
+  "reader_annotation_add": "Add annotation",
   "reader_audiobook_current_chapter": "現在の章",
   "reader_audiobook_empty_hint": "音声をインポートして、この本を聴きながら読みましょう",
   "reader_audiobook_now_playing": "再生中",

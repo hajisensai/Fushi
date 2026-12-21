@@ -1,4 +1,5 @@
 {
+  "reader_annotation_add": "Add annotation",
   "reader_audiobook_current_chapter": "Capítulo actual",
   "reader_audiobook_empty_hint": "Importa audio para escucharlo junto con este libro",
   "reader_audiobook_now_playing": "Reproduciendo",

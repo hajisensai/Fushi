@@ -552,7 +552,7 @@ class ReaderQuoteCard extends StatelessWidget {
   /// 色条颜色；null = 强调色。
   final Color? railColor;
   final bool current;
-  final int maxLines;
+  final int? maxLines;
 
   /// 正文 [Text] 的 key（测试 / 焦点定位）。
   final Key? textKey;
