@@ -145,8 +145,8 @@ void main() {
     });
 
     LocalLibraryHostService service({
-      Future<String?> Function(File epubFile)? importBook,
-      Future<String?> Function(File pdfFile, String title)? importPdf,
+      LibraryBookImporter? importBook,
+      LibraryPdfBookImporter? importPdf,
     }) => partialLibraryHost(
       database: () => db,
       dictionaryResourceRoot: Directory.systemTemp,
@@ -256,7 +256,7 @@ void main() {
       final List<(String, String)> pdfCalls = <(String, String)>[];
       int epubCalls = 0;
       final LocalLibraryHostService svc = service(
-        importBook: (File f) async {
+        importBook: (File f, {String? title}) async {
           epubCalls++;
           return 'x';
         },
@@ -266,18 +266,26 @@ void main() {
         },
       );
       expect(svc.modules.pdfBooks.isProvided, isTrue);
-      // 端点落点恒是 `<URL 书名>.epub`，扩展名不可信：按内容认。
+      // 端点落点恒是固定安全名 `upload.epub`，标题由 URL 显式透传，扩展名不可信：按内容认。
       expect(await pushBook(svc, 'スキャン本', pdfBytes), 200);
       expect(epubCalls, 0, reason: 'PDF 绝不能交给 EPUB 导入器');
       expect(pdfCalls, hasLength(1));
       expect(pdfCalls.single.$2, 'スキャン本');
+      expect(p.basename(pdfCalls.single.$1), 'upload.epub');
+
+      // 含 Windows 非法文件名字符（如 `?`）的 PDF 书名同样成功落盘并保留原始标题。
+      const String specialTitle = 'ネトゲの嫁は女の子じゃないと思った? Lv.7';
+      expect(await pushBook(svc, specialTitle, pdfBytes), 200);
+      expect(pdfCalls, hasLength(2));
+      expect(pdfCalls.last.$2, specialTitle);
+      expect(p.basename(pdfCalls.last.$1), 'upload.epub');
     });
 
     test('导入：非 PDF 仍走原 EPUB / 漫画回调', () async {
       int epubCalls = 0;
       int pdfCalls = 0;
       final LocalLibraryHostService svc = service(
-        importBook: (File f) async {
+        importBook: (File f, {String? title}) async {
           epubCalls++;
           return 'x';
         },
@@ -299,7 +307,7 @@ void main() {
       () async {
         int epubCalls = 0;
         final LocalLibraryHostService svc = service(
-          importBook: (File f) async {
+          importBook: (File f, {String? title}) async {
             epubCalls++;
             return 'x';
           },

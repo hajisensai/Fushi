@@ -303,8 +303,9 @@ extension _FushiSyncServerVideo on FushiSyncServer {
         final Directory tmpDir = await createScratchTemp('fushi_subtitle_in');
         final File tmp = File(p.join(tmpDir.path, 'upload.bin'));
         final IOSink sink = tmp.openWrite();
+        unawaited(sink.done.catchError((Object _, StackTrace _) {}));
         try {
-          await request.read().forEach(sink.add);
+          await sink.addStream(request.read());
           await sink.close();
           // [kSubtitleDefaultHeader]: 1 = 用户在远端播放时导入 / 重定时的字幕，要设成
           // 这一集的默认字幕（后缀由 host 按自己的学习语言定，旧的高优先级 sidecar
@@ -854,8 +855,9 @@ extension _FushiSyncServerVideo on FushiSyncServer {
       final Directory tmpDir = await createScratchTemp('fushi_video_in');
       final File tmp = File(p.join(tmpDir.path, 'upload.bin'));
       final IOSink sink = tmp.openWrite();
+      unawaited(sink.done.catchError((Object _, StackTrace _) {}));
       try {
-        await request.read().forEach(sink.add);
+        await sink.addStream(request.read());
         await sink.close();
         await svc.importVideo(
           tmp,

@@ -72,7 +72,7 @@ LocalLibraryHostService _buildSvc({
     runExclusive: (Future<void> Function() body) => body(),
     importBookFromFile: importedFiles == null
         ? null
-        : (File f) async {
+        : (File f, {String? title}) async {
             importedFiles.add(f);
             return null;
           },

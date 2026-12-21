@@ -109,6 +109,22 @@ void main() {
       isTrue,
       reason: '临时目录清理必须在 finally，不能只在成功路径',
     );
+    expect(
+      body.contains(r"'$id$tempExtension'"),
+      isFalse,
+      reason:
+          '上传临时文件必须使用固定安全名，不得直接拼接原始 URL id（Windows 上含 `?` `:` 等非法字符必报 errno 123）',
+    );
+    expect(
+      body.contains(r"'upload$tempExtension'"),
+      isTrue,
+      reason: '上传临时文件应在独占 tmpDir 内使用固定安全名 upload<ext>',
+    );
+    expect(
+      body.contains('await sink.addStream(request.read())'),
+      isTrue,
+      reason: '上传流必须经 sink.addStream 写入（保留背压并避免写失败时继续空读）',
+    );
   });
 
   test('视频域按设计不接入共享闸门（视频 id 合法含 /）', () {

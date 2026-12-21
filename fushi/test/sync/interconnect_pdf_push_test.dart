@@ -125,14 +125,18 @@ void main() {
       dictionaryResourceRoot: Directory(work.path),
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
-      importBookFromFile: (File f) async {
-        final String title = p.basenameWithoutExtension(f.path);
+      importBookFromFile: (File f, {String? title}) async {
+        final String resolvedTitle =
+            title ?? p.basenameWithoutExtension(f.path);
         await _seedEpub(
           db: hostDb,
-          title: title,
-          extractDir: p.join(work.path, 'host_$title'),
+          title: resolvedTitle,
+          extractDir: p.join(
+            work.path,
+            'host_${sanitizeTtuFilename(resolvedTitle)}',
+          ),
         );
-        return sanitizeTtuFilename(title);
+        return sanitizeTtuFilename(resolvedTitle);
       },
       importPdfBookFromFile: acceptsPdf
           ? (File f, String title) async {
