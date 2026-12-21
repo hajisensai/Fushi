@@ -18,6 +18,8 @@ import 'package:fushi_core/fushi_core.dart'
     show
         ExternalPath,
         FushiDatabase,
+        LocalAudioReferenceKeys,
+        PreferenceRow,
         ProfileSettingRow,
         rootRegistry,
         JsonField,
@@ -138,11 +140,7 @@ class InvalidLocalAudioPackageException implements Exception {
 }
 
 /// 活偏好和配置快照中的本地音频引用，包括旧单库路径。
-const Set<String> kLocalAudioPathPrefKeys = <String>{
-  LocalAudioLibraryStore.entriesPrefKey,
-  'audio_source_configs',
-  'local_audio_db_path',
-};
+const Set<String> kLocalAudioPathPrefKeys = LocalAudioReferenceKeys.all;
 
 /// 共享副本不属于单一配置。写锁内重读两个表，直到物理回收完毕前，
 /// 其他连接不能插入新引用。解析失败向上传播，不把损坏的快照视作空表。
@@ -181,7 +179,7 @@ Future<void> reclaimLocalAudioCopies(
         ? raw.substring(2)
         : raw;
     if (body.isEmpty) return;
-    if (key == 'local_audio_db_path') {
+    if (key == LocalAudioReferenceKeys.legacyPath) {
       retain(body);
       return;
     }
@@ -194,7 +192,7 @@ Future<void> reclaimLocalAudioCopies(
         throw const FormatException('Invalid local audio entry');
       }
       final Object? file = item['path'];
-      if (key == 'audio_source_configs' &&
+      if (key == LocalAudioReferenceKeys.sources &&
           file == null &&
           item['kind'] != 'localAudio') {
         continue;
@@ -209,9 +207,8 @@ Future<void> reclaimLocalAudioCopies(
   keep.forEach(retain);
   await db.writeLockedTransaction<void>(() async {
     // 需与快照比对同一种库内形态，包括无头端未登记的客户端路径键。
-    for (final String key in kLocalAudioPathPrefKeys) {
-      final String? raw = await db.getPref(key);
-      if (raw != null) collect(key, raw);
+    for (final PreferenceRow row in await db.localAudioReferenceRows()) {
+      collect(row.key, row.value);
     }
     for (final ProfileSettingRow row
         in await (db.select(db.profileSettings)..where(
@@ -244,7 +241,7 @@ class LocalAudioLibraryStore {
        _databaseDirectory = databaseDirectory;
 
   /// 与 app `LocalAudioManager` 共用的登记偏好键。
-  static const String entriesPrefKey = 'local_audio_dbs';
+  static const String entriesPrefKey = LocalAudioReferenceKeys.libraries;
 
   static const List<int> _sqliteMagic = <int>[
     0x53, 0x51, 0x4c, 0x69, 0x74, 0x65, 0x20, 0x66, // "SQLite f"
