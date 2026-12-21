@@ -58,14 +58,6 @@ jobs:
           fetch-depth: 0
           filter: blob:none
 
-      - name: Verify iOS toolchain before resolving native artifacts
-        if: ${{ success() }}
-        env:
-          FUSHI_CI_EFFECT: none
-        run: |
-          python3 ci/ios_sdk_test.py
-          python3 ci/ios_sdk.py
-
       # Prebuilt third-party binaries are not in git (tool/vendored_binaries.json).
       - name: Fetch vendored binaries
         id: vendored
@@ -76,6 +68,14 @@ jobs:
         with:
           groups: ios
           durable: ${{ inputs.mode == 'release' }}
+
+      - name: Verify iOS toolchain before building native code
+        if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: none
+        run: |
+          python3 ci/ios_sdk_test.py
+          python3 ci/ios_sdk.py
 
       # 按输入寻址的缓存入库放在调用方（fetch-vendored-binaries 头注释；ci_step_independence
       # 规则 4 的 cache）：点名取件步骤与校验它的检查，本 job 别处红了照样入库，下次直接复用。

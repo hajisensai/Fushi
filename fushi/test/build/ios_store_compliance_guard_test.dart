@@ -1538,7 +1538,11 @@ void main() {
           });
           if (!apple) continue;
           appleJobs.add(job);
-          expect(build['runs-on'], startsWith('macos-'), reason: scope);
+          expect(
+            build['runs-on'],
+            job == 'ios' ? equals('xcode-27') : startsWith('macos-'),
+            reason: scope,
+          );
           expect(
             workflowRuns(file, job),
             contains('native/fushi_p2p/verify_abi.sh'),

@@ -60,6 +60,11 @@ class IosSdkTest(unittest.TestCase):
         upload = job("release-desktop.yml", "testflight")
         for workflow in (build, ffmpeg, upload):
             self.assertIn(f"runs-on: xcode-{ios_sdk.MIN_MAJOR}", workflow)
+        # The binary fetch must immediately follow checkout in every consumer.
+        steps = build.split("\n      - ")[1:]
+        self.assertIn("actions/checkout@", steps[0])
+        self.assertIn("./.github/actions/fetch-vendored-binaries", steps[1])
+        self.assertIn("python3 ci/ios_sdk.py", steps[2])
         self.assertLess(build.index("python3 ci/ios_sdk.py"), build.index("setup-fushi-flutter"))
         self.assertLess(ffmpeg.index("python3 ci/ios_sdk.py"), ffmpeg.index("build_ios.sh"))
         for packaging, delivery in [("zip -qry", "Upload iOS IPA artifact"),
