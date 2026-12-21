@@ -38,14 +38,13 @@ void main() {
     final Directory destination = await Directory(
       p.join(tmp.path, 'restored'),
     ).create();
-    // POSIX 上主动覆盖 macOS /var → /private/var 同类的父目录别名。
-    final Directory restore = Platform.isWindows
-        ? destination
-        : Directory(
-            (await Link(
-              p.join(tmp.path, 'alias'),
-            ).create(destination.path)).path,
-          );
+    // 用已存在的目录构造同一位置的另一种合法写法，不依赖符号链接权限。
+    // macOS 上系统临时目录还可能自带 /var → /private/var 别名。
+    final Directory restore = Directory(p.join(folder.path, '..', 'restored'));
+    expect(
+      await FileSystemEntity.identical(restore.path, destination.path),
+      isTrue,
+    );
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     await db.customStatement(
