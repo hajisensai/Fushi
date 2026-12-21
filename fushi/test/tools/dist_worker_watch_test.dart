@@ -1166,7 +1166,7 @@ kill "$live"
       expect(err, contains('its process is gone'));
     });
 
-    // BUG-6234: run registration and sweep against a fake kernel.
+    // BUG-6274: run registration and sweep against a fake kernel.
     test('only registered members of the dead batch are signalled, never '
         'observers or reused process groups', () async {
       File('$checkout/users.sh').writeAsStringSync(r'''

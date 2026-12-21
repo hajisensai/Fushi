@@ -116,14 +116,18 @@ void main() {
       refreshDictionaryCache: () async {},
       runExclusive: (Future<void> Function() body) => body(),
       // 与生产同形：tmp 文件名 = URL 书名，入库走 insertEpubBook（会清同步墓碑）。
-      importBookFromFile: (File f) async {
-        final String title = p.basenameWithoutExtension(f.path);
+      importBookFromFile: (File f, {String? title}) async {
+        final String resolvedTitle =
+            title ?? p.basenameWithoutExtension(f.path);
         await _seedBook(
           db: hostDb,
-          title: title,
-          extractDir: p.join(work.path, 'host_$title'),
+          title: resolvedTitle,
+          extractDir: p.join(
+            work.path,
+            'host_${sanitizeTtuFilename(resolvedTitle)}',
+          ),
         );
-        return sanitizeTtuFilename(title);
+        return sanitizeTtuFilename(resolvedTitle);
       },
     );
     server = partialSyncServer(

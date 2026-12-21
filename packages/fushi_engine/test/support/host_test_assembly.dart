@@ -399,7 +399,7 @@ LocalLibraryHostService partialLibraryHost({
   required Future<void> Function() refreshDictionaryCache,
   required LibraryExclusiveRunner runExclusive,
   LibraryExclusiveRunner? runSyncStateExclusive,
-  Future<String?> Function(File epubFile)? importBookFromFile,
+  LibraryBookImporter? importBookFromFile,
   LibraryPdfBookImporter? importPdfBookFromFile,
   LibraryBookDiskCleanup? cleanupBookOnDisk,
   LibraryDictionaryDeletedCleanup? dictionaryDeletedCleanup,
@@ -429,7 +429,8 @@ LocalLibraryHostService partialLibraryHost({
   runSyncStateExclusive: runSyncStateExclusive ?? runExclusive,
   importBookFromFile:
       importBookFromFile ??
-      (File _) => throw UnsupportedError('测试没装 importBookFromFile'),
+      (File _, {String? title}) =>
+          throw UnsupportedError('测试没装 importBookFromFile'),
   adoptOverrideTitle:
       adoptOverrideTitle ??
       ({
@@ -558,10 +559,12 @@ class DelegatingLibraryHostService implements FushiLibraryHostService {
   @override
   Future<void> importBook(
     File epubFile, {
+    String? title,
     String? displayTitle,
     int displayTitleAt = 0,
   }) => inner.importBook(
     epubFile,
+    title: title,
     displayTitle: displayTitle,
     displayTitleAt: displayTitleAt,
   );

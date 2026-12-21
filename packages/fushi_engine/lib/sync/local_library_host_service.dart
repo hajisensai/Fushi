@@ -202,6 +202,13 @@ Future<String?> _existingFilePathAsync(String? path) async {
 typedef LibraryExclusiveRunner =
     Future<void> Function(Future<void> Function() body);
 
+/// 把对端推来的书包（EPUB / 漫画包）导入书库，返回落地后的真实 bookKey。
+///
+/// [title] 是对端请求里的原始书名（不含扩展名）；磁盘上的 [bookFile] 使用固定安全临时名，
+/// 不得从 [bookFile.path] 反推书名（Windows 上书名可含 `?` / `:` 等非法字符）。
+typedef LibraryBookImporter =
+    Future<String?> Function(File bookFile, {String? title});
+
 /// 把对端推来的 PDF 原件导入书库，返回落地后的 bookKey。
 typedef LibraryPdfBookImporter =
     Future<String?> Function(File pdfFile, String title);
@@ -434,7 +441,7 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
     required Future<void> Function() refreshDictionaryCache,
     required LibraryExclusiveRunner runExclusive,
     required LibraryExclusiveRunner runSyncStateExclusive,
-    required Future<String?> Function(File epubFile) importBookFromFile,
+    required LibraryBookImporter importBookFromFile,
     required LibraryOverrideTitleAdopter adoptOverrideTitle,
     required this.hostDependencies,
     required List<LocalAudioDbEntry> Function() localAudioEntries,
@@ -648,10 +655,12 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
   @override
   Future<void> importBook(
     File epubFile, {
+    String? title,
     String? displayTitle,
     int displayTitleAt = 0,
   }) => books.importBook(
     epubFile,
+    title: title,
     displayTitle: displayTitle,
     displayTitleAt: displayTitleAt,
   );

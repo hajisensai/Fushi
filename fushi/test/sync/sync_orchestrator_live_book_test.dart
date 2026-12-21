@@ -302,15 +302,20 @@ void main() {
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
         // host 侧 fake 导入：把 epub 写入 host DB 而不用真实 EpubImporter
-        importBookFromFile: (File f) async {
-          final String title = p.basenameWithoutExtension(f.path);
-          uploads[title] = await f.readAsBytes();
+        importBookFromFile: (File f, {String? title}) async {
+          final String resolvedTitle =
+              title ?? p.basenameWithoutExtension(f.path);
+          uploads[resolvedTitle] = await f.readAsBytes();
           final String extractDir = p.join(
             work.path,
-            'host_extract_${title}_imported',
+            'host_extract_${sanitizeTtuFilename(resolvedTitle)}_imported',
           );
-          await _seedBook(db: hostDb, title: title, extractDir: extractDir);
-          return sanitizeTtuFilename(title);
+          await _seedBook(
+            db: hostDb,
+            title: resolvedTitle,
+            extractDir: extractDir,
+          );
+          return sanitizeTtuFilename(resolvedTitle);
         },
       );
 
@@ -743,7 +748,7 @@ void main() {
         refreshDictionaryCache: () async {},
         runExclusive: (Future<void> Function() body) => body(),
         // syncContent=false 时 host 不应收到导入请求
-        importBookFromFile: (File f) async {
+        importBookFromFile: (File f, {String? title}) async {
           fail('importBookFromFile 不应在 syncContent=false 时被调用');
         },
       );

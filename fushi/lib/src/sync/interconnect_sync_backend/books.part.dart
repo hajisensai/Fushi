@@ -96,7 +96,7 @@ mixin _BookEndpoints on _InterconnectSession implements RemoteBookClient {
       }),
     );
     final _HostReply res = await _sendUnbounded(req);
-    _checkStatus(res.statusCode, 'PUT /api/library/books/$title');
+    _checkReply(res, 'PUT /api/library/books/$title');
   }
 
   // ── 互联漫画源（按页在线阅读）────────────────────────────────────────

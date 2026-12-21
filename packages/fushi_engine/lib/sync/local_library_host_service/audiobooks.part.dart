@@ -136,7 +136,8 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
     _assertSafeName(identity);
     final _ExportSource source = await _exportSourceOf(identity);
     final Directory tmpDir = await createScratchTemp('fushi_audiobook_export');
-    final File out = File(p.join(tmpDir.path, '$identity.fushiaudio'));
+    // 临时目录独占：固定安全文件名保留扩展名，避免身份串含特殊字符或过长时在 Windows 写盘失败。
+    final File out = File(p.join(tmpDir.path, 'audiobook.fushiaudio'));
     await _packages.exportAudioDatabasePackage(
       srtBookUid: source.srtBookUid,
       outputFile: out,
@@ -154,7 +155,7 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
     final Directory tmpDir = await createScratchTemp(
       'fushi_audiobook_subs_export',
     );
-    final File out = File(p.join(tmpDir.path, '$identity.fushisubs'));
+    final File out = File(p.join(tmpDir.path, 'subtitles.fushisubs'));
     await _packages.exportAudioSubtitlePackage(
       srtBookUid: source.srtBookUid,
       outputFile: out,

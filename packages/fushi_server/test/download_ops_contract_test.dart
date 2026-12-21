@@ -515,7 +515,7 @@ void main() {
 
   test(
     '删除时种子没能从下载后端摘掉（任务已删）：三个面同一个 200 回包——'
-    'retainedTorrent 是留在后端的种子 + 说明；文件照删（deletedFiles: true）（BUG-6242）',
+    'retainedTorrent 是留在后端的种子 + 说明；文件照删（deletedFiles: true）（BUG-6279）',
     () async {
       final String hash = 'b' * 40;
       final List<Map<String, Object?>> bodies = <Map<String, Object?>>[];
@@ -848,7 +848,7 @@ void main() {
       expect(host.jobs, isEmpty);
     });
 
-    test('新建 → 撤销时种子没能从下载后端摘掉：任务已移除，撤销报部分完成（BUG-6242）', () async {
+    test('新建 → 撤销时种子没能从下载后端摘掉：任务已移除，撤销报部分完成（BUG-6279）', () async {
       final OpUndoRecord r = await run('server.download.add', <String, Object?>{
         'magnet': _magnet,
       });

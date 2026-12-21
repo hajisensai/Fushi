@@ -678,26 +678,27 @@ class SyncHostAssembly extends ChangeNotifier
             // BUG-714: 必须接线 importBookFromFile，否则 host 收到对端 client 的
             // PUT /api/library/books/<title> 时 importBook 抛 UnsupportedError，被
             // 服务端 catch 成 HTTP 500，互联/live 书籍推送（client→host）整体失效。
-            // 生产实现即文档约定的 EpubImporter.importFromPath（tmp 文件名 = <title>.epub，
-            // fileName 用作 epubPath 与标题回退）。
+            // 生产实现即文档约定的 EpubImporter.importFromPath（[title] 经端点参数显式
+            // 透传，不从临时文件名反推，避免 Windows 非法文件名字符导致临时文件写盘失败）。
             //
             // 互联完整支持批次：先做漫画包内容嗅探（zip 根含 manga.json = 漫画书目录整
             // 树包），命中走 MangaImporter 的既有两遍式校验落库（防穿越/缺图/同名策略/
-            // 回滚全部复用）；否则按 EPUB。端点与 tmp 命名不变，内容即真相。
-            importBookFromFile: (File bookFile) async {
+            // 回滚全部复用）；否则按 EPUB。内容即真相。
+            importBookFromFile: (File bookFile, {String? title}) async {
+              final String resolvedTitle = (title != null && title.isNotEmpty)
+                  ? title
+                  : path.basenameWithoutExtension(bookFile.path);
               if (await isMangaPackage(bookFile)) {
-                // tmp 文件名 = <URL raw title>.epub（_serveAssetPackage 按端点 id 命名），
-                // 去扩展名即身份标题。
                 return importMangaPackageFile(
                   db: _context.database,
                   file: bookFile,
-                  title: path.basenameWithoutExtension(bookFile.path),
+                  title: resolvedTitle,
                 );
               }
               return EpubImporter.importFromPath(
                 db: _context.database,
                 filePath: bookFile.path,
-                fileName: path.basename(bookFile.path),
+                fileName: '$resolvedTitle.epub',
               );
             },
             // BUG-2815：现读而非快照——host 服务只在互联启动时构造一次，快照会让之后

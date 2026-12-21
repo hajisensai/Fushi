@@ -35,9 +35,16 @@ void main() {
     final Directory folder = await Directory(
       p.join(tmp.path, 'source'),
     ).create();
-    final Directory restore = await Directory(
+    final Directory destination = await Directory(
       p.join(tmp.path, 'restored'),
     ).create();
+    // 用已存在的目录构造同一位置的另一种合法写法，不依赖符号链接权限。
+    // macOS 上系统临时目录还可能自带 /var → /private/var 别名。
+    final Directory restore = Directory(p.join(folder.path, '..', 'restored'));
+    expect(
+      await FileSystemEntity.identical(restore.path, destination.path),
+      isTrue,
+    );
     final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
     addTearDown(db.close);
     await db.customStatement(
@@ -91,12 +98,20 @@ void main() {
       await File(p.join(root, '1', 'sensitive-name.lrc')).readAsString(),
       text,
     );
+    void expectOnlyRestoredDirectory() {
+      final FileSystemEntity only = restore.listSync(followLinks: false).single;
+      expect(only, isA<Directory>());
+      expect(only.resolveSymbolicLinksSync(), root);
+      expect(p.dirname(root), destination.resolveSymbolicLinksSync());
+    }
+
+    expectOnlyRestoredDirectory();
     original.last ^= 1;
     await archive.writeAsBytes(original);
     await expectLater(read(pass), throwsA(anything));
-    expect(restore.listSync().single.path, root);
+    expectOnlyRestoredDirectory();
     await archive.writeAsBytes(original.sublist(0, original.length - 50));
     await expectLater(read(pass), throwsA(anything));
-    expect(restore.listSync().single.path, root);
+    expectOnlyRestoredDirectory();
   });
 }

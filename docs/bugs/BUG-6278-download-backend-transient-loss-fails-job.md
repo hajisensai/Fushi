@@ -1,4 +1,4 @@
-## BUG-6241 · 下载后端暂时看不到种子（重启 / 断连）时任务约 5 分钟就判成终态 failed，后端回来、下完也不再整理入库
+## BUG-6278 · 下载后端暂时看不到种子（重启 / 断连）时任务约 5 分钟就判成终态 failed，后端回来、下完也不再整理入库
 - **报告**：2026-12-17（用户：VM102 的 cifs 卡死、fushi_server 被强制重启后，app 把 `fushi_host` 上的下载任务标成失败（「在原下载后端里看不到这个种子」），服务端其实一直在下、也下完了，整理进库再也没有触发；手动 `dl retry` 后才找回、整理）
 - **真实性**：✅ 真 bug（app 侧）。用户库只读核对：`5796d8e1`、`f3fa08b8` 两条 `lifecycle=failed stage=download attempt_count=6/6 last_error='Bad state: torrent is not visible in the original backend'`。
   - 根因一 `packages/fushi_engine/lib/media/video/download/video_download_pipeline/stage_download.part.dart:60-88`（修前）：下载阶段本轮列表里没有这颗种子时，只有内置引擎回 enqueue 重投；`fushi_host` / 外接 qB 一律抛 `VideoDownloadBackendRejected`，不问后端「在不在」（`TorrentBackend.torrentPresence` 的 absent / unconfirmed / heldElsewhere 一概不分）。

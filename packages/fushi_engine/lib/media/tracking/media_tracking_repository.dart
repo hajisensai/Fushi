@@ -379,7 +379,7 @@ final class MediaServerLibraryCoverage {
 /// single file; null when the title names none. A hand link of the video
 /// starts there (its progress is the starting number). A movie title
 /// (`Doraemon Movie 01 (1980)`) names no episode: its number is which movie
-/// it is (`parseVideoFilename`, BUG-6240).
+/// it is (`parseVideoFilename`, BUG-6277).
 int? videoEpisodeNumberForTracking(VideoBookRow video) {
   final int? episode = parseVideoFilename(video.title).episode;
   return episode != null && episode > 0 ? episode : null;

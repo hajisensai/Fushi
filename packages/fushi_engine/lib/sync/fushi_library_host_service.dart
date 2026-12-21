@@ -3514,17 +3514,22 @@ abstract interface class BookLibraryHost {
 
   /// 把 [epubFile] 导入 host 书库（复用 EpubImporter）。
   ///
+  /// [title] 是对端请求路径里的原始书名（不含扩展名）。磁盘上的 [epubFile] 使用固定
+  /// 安全临时文件名（避免 Windows 非法文件名字符如 `?` / `:`、保留设备名与路径长度限制），
+  /// 导入实现应优先用 [title] 作为身份标题与文件名回退，不再从 [epubFile.path] 反推。
+  ///
   /// [displayTitle] / [displayTitleAt]（BUG-1503）是**推送方用户给这本书改的名字**
   /// 及其 LWW 毫秒戳，经 [kBookDisplayTitleHeader] / [kBookDisplayTitleAtHeader]
   /// 随行。落地后按 last-write-wins 写成 host 本机的 `override_title://` 覆盖行。
   ///
   /// ⚠️ 身份红线（BUG-1488 定的原则）：只搬显示名，**绝不搬身份**。host 端这本书
-  /// 的 bookKey / uid 仍完全由 [epubFile] 的内容 + 文件名经 `EpubImporter` 派生
+  /// 的 bookKey / uid 仍完全由 [epubFile] 的内容 + 原始 [title] 经 `EpubImporter` 派生
   /// （含重名 `(2)` 后缀），[displayTitle] 永不参与任何键派生。
   ///
   /// 旧 client 不发这两个 header → 两参为 null/0 → 与本轮之前逐字同行为。
   Future<void> importBook(
     File epubFile, {
+    String? title,
     String? displayTitle,
     int displayTitleAt = 0,
   });

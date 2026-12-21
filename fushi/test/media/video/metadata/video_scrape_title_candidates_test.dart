@@ -133,7 +133,7 @@ void main() {
         '../packages/fushi_engine/lib/media/video/metadata/'
         'video_source_scrape_coordinator.dart',
       ).readAsStringSync();
-      // 原盘分支的目录名取法在 `_discTitleCandidates` 里（BUG-6239），两个函数体
+      // 原盘分支的目录名取法在 `_discTitleCandidates` 里（BUG-6276），两个函数体
       // 都要守。
       for (final (String marker, String bodyMarker) in <(String, String)>[
         ('List<String> videoScrapeTitleCandidates(', 'rawValues'),

@@ -73,6 +73,8 @@ class _FakeLibraryService implements FushiLibraryHostService {
   ];
   final List<String> deleted = <String>[];
   final List<String> imported = <String>[];
+  final List<String?> importedTitles = <String?>[];
+  Error? importBookError;
 
   // ── books ──────────────────────────────────────────────────────────────────
 
@@ -99,9 +101,16 @@ class _FakeLibraryService implements FushiLibraryHostService {
   @override
   Future<void> importBook(
     File epubFile, {
+    String? title,
     String? displayTitle,
     int displayTitleAt = 0,
-  }) async => imported.add(await epubFile.readAsString());
+  }) async {
+    if (importBookError != null) {
+      throw importBookError!;
+    }
+    importedTitles.add(title);
+    imported.add(await epubFile.readAsString());
+  }
 
   @override
   Future<void> deleteBook(String title) async => deleted.add(title);
@@ -546,5 +555,49 @@ void main() {
     expect(read.updatedAtMs, 0);
     expect(read.sectionIndex, 0);
     expect(read, same(RemoteBookProgress.empty));
+  });
+
+  test('putRemoteBook 含半角问号书名往返成功并保留原始标题', () async {
+    final InterconnectSyncBackend backend = await _buildBackend(
+      base: base,
+      token: token,
+    );
+    final Directory tmp = Directory.systemTemp.createTempSync('hbk_put_q');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final File src = File('${tmp.path}/payload.epub')
+      ..writeAsStringSync('EPUB:NETOGE');
+
+    const String title = 'ネトゲの嫁は女の子じゃないと思った? Lv.7';
+    await backend.putRemoteBook(title, src);
+
+    expect(lib.importedTitles, <String?>[title]);
+    expect(lib.imported, <String>['EPUB:NETOGE']);
+  });
+
+  test('putRemoteBook 收到 host 500 时把服务端失败原因透传到 SyncBackendError', () async {
+    lib.importBookError = StateError('invalid epub archive');
+    final InterconnectSyncBackend backend = await _buildBackend(
+      base: base,
+      token: token,
+    );
+    final Directory tmp = Directory.systemTemp.createTempSync('hbk_put_500');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final File src = File('${tmp.path}/payload.epub')
+      ..writeAsStringSync('EPUB:BAD');
+
+    await expectLater(
+      backend.putRemoteBook('Broken? Lv.1', src),
+      throwsA(
+        isA<SyncBackendError>().having(
+          (SyncBackendError e) => e.message,
+          'message',
+          allOf(
+            contains('PUT /api/library/books/Broken? Lv.1 failed: HTTP 500'),
+            contains('Import failed:'),
+            contains('invalid epub archive'),
+          ),
+        ),
+      ),
+    );
   });
 }

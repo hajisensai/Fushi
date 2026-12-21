@@ -476,6 +476,14 @@ abstract class _InterconnectSession extends SyncRemote
     unauthorizedKind: SyncAuthFailureKind.pairingRejected,
   );
 
+  /// 校验应答状态码，并在 `>= 400` 时把服务端响应体里的失败原因透传到异常消息
+  /// （避免客户端只看到裸 `HTTP 500` 而丢掉 host 返回的 `Import failed: ...`）。
+  void _checkReply(_HostReply res, String context) => _checkStatus(
+    res.statusCode,
+    context,
+    serverReason: res.statusCode >= 400 ? res.errorBody : null,
+  );
+
   /// 资产层的 WebDAV 动词，同样经 [_send]。
   late final _InterconnectDav _dav = _InterconnectDav(this);
 

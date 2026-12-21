@@ -870,7 +870,12 @@ class WebDavOps implements DavPathOps {
       throw SyncNotFoundError('Not found: $context', isRetryable: true);
     }
     if (statusCode >= 400) {
-      throw SyncBackendError('$context failed: HTTP $statusCode');
+      final String? detail = serverReason?.displayReason;
+      throw SyncBackendError(
+        detail != null && detail.isNotEmpty
+            ? '$context failed: HTTP $statusCode: $detail'
+            : '$context failed: HTTP $statusCode',
+      );
     }
   }
 

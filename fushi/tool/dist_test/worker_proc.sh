@@ -937,7 +937,7 @@ wp_sweep_dead() {
 # Each wp_spawn starts a fresh process group. Its leader may already be
 # gone when the worker dies, so register both the group and a nonce that
 # only this launch passes to descendants. Neither a reused group number
-# nor a command line naming the directory establishes ownership (BUG-6234).
+# nor a command line naming the directory establishes ownership (BUG-6274).
 wp_spawn_batch() {
   local nonce
   if wp_windows; then
