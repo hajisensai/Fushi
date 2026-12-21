@@ -773,6 +773,12 @@ class _SrsFushiCardViewState extends ConsumerState<SrsFushiCardView>
 
   // ---------------------------------------------------------------- 背面
 
+  static final RegExp _latinTerm = RegExp(
+    r'^\p{Script=Latin}[\p{Script=Latin}\p{M}\p{P}\d\s]*$',
+    unicode: true,
+  );
+  static bool _isLatinTerm(String term) => _latinTerm.hasMatch(term);
+
   /// 读音 + 音调图。[scale] = 正文倍率（正面传正面倍率）；[badge] = 声调核序号画成假名右上角的
   /// 小角标（背面读音行；正面只画图，与原来一致）。只画字段里已有的读音与声调，不推断。
   List<Widget> _pitchRow(
@@ -783,18 +789,35 @@ class _SrsFushiCardViewState extends ConsumerState<SrsFushiCardView>
     bool graph = true,
   }) {
     final Map<String, String> f = widget.fields;
-    final String kana = srsFieldFilled(f['TermFurigana'])
-        ? srsKanaOf(srsParseInline(f['TermFurigana']!))
-        : srsPlainText(f['TermReading'] ?? '');
-    final List<int> positions = srsPitchPositions(
-      f['PitchPosition'] ?? '',
-      kana,
-    );
-    if (kana.isEmpty) return const <Widget>[];
     final TextStyle style = s.text(
       s.tokens.emphasisLine,
       scale: scale ?? s.appearance.textScale,
       height: 1.3,
+    );
+    // 拉丁词条经常把原词填回 TermFurigana / TermReading；正反两面都优先
+    // 采用现成的 IPA，缺省时只选择与原词不同的读音。保留假名词条的声调。
+    final String term = srsPlainText(f['Term'] ?? '').trim();
+    final bool latin = _isLatinTerm(term);
+    if (latin && srsFieldFilled(f['IPA'])) {
+      return <Widget>[
+        Text(
+          srsPlainText(f['IPA']!),
+          key: const ValueKey<String>('srs-fushi-ipa'),
+          style: style,
+        ),
+      ];
+    }
+    final String reading = srsPlainText(f['TermReading'] ?? '');
+    String kana = srsFieldFilled(f['TermFurigana'])
+        ? srsKanaOf(srsParseInline(f['TermFurigana']!))
+        : reading;
+    if (latin && kana.trim().toLowerCase() == term.toLowerCase()) {
+      kana = reading.trim().toLowerCase() == term.toLowerCase() ? '' : reading;
+    }
+    if (kana.isEmpty) return const <Widget>[];
+    final List<int> positions = srsPitchPositions(
+      f['PitchPosition'] ?? '',
+      kana,
     );
     // 一个读音有几种声调就画几张图（没有可解析的声调时只显示读音本身）；key 各不相同，
     // 同一个 Wrap 里重复 key 会直接抛错。每张图放不下一行时整体等比缩小（长假名 /
@@ -845,7 +868,8 @@ class _SrsFushiCardViewState extends ConsumerState<SrsFushiCardView>
       children: <Widget>[
         // 声调核序号是每张图右上角的小角标（不再与词频同一个大标签，多声调时一一对应）。
         ..._pitchRow(s, badge: true, graph: opts?.flag(kFushiOptPitch) ?? true),
-        if (srsFieldFilled(f['IPA']))
+        if (srsFieldFilled(f['IPA']) &&
+            !_isLatinTerm(srsPlainText(f['Term'] ?? '').trim()))
           Text(
             srsPlainText(f['IPA']!),
             key: const ValueKey<String>('srs-fushi-ipa'),

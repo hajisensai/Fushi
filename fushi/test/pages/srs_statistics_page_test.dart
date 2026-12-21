@@ -204,6 +204,25 @@ void main() {
       final SrsDbStore store = _sharedSeededStore;
       await _pump(tester, store: store, size: size);
       expect(tester.takeException(), isNull);
+      final SrsDonutChart chart = tester.widget<SrsDonutChart>(
+        find.descendant(
+          of: find.byKey(
+            const ValueKey<String>('srs-stats-card-counts'),
+            skipOffstage: false,
+          ),
+          matching: find.byType(SrsDonutChart, skipOffstage: false),
+          skipOffstage: false,
+        ),
+      );
+      int status(String label) => chart.segments
+          .singleWhere((SrsDonutSegment s) => s.label == label)
+          .value;
+      expect(status(t.srs_stats_kind_suspended), 1);
+      expect(status(t.srs_stats_kind_new), 5);
+      expect(
+        chart.segments.fold<int>(0, (int n, SrsDonutSegment s) => n + s.value),
+        30,
+      );
       for (final String key in kSectionKeys) {
         expect(
           find.byKey(ValueKey<String>(key), skipOffstage: false),

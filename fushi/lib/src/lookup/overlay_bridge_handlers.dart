@@ -25,6 +25,7 @@ import 'package:fushi/src/lookup/global_lookup_log.dart';
 import 'package:fushi/src/lookup/overlay_stat_source.dart';
 import 'package:fushi/src/lookup/overlay_queued_mines.dart';
 import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
+import 'package:fushi/src/srs/kanji_stroke_library.dart' show popupKanjiStrokes;
 import 'package:fushi/src/lookup/pre_mine_sentence_edit.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_clip.dart';
@@ -101,6 +102,7 @@ final class OverlayPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.mineEntry ||
     PopupBridge.duplicateCheck ||
     PopupBridge.srsTermStatus ||
+    PopupBridge.kanjiStrokes ||
     PopupBridge.srsTermStatusBatch ||
     PopupBridge.srsOpenCard ||
     PopupBridge.findMinedMatches ||
@@ -270,6 +272,9 @@ bool maybeHandleOverlayDeferredBridge({
     // 这里照样秒回 null / false，绝不让按钮挂起。
     case PopupBridge.srsTermStatus:
       unawaited(_handleSrsTermStatusBridge(message, resolveBridge));
+      return true;
+    case PopupBridge.kanjiStrokes:
+      unawaited(_handleKanjiStrokes(message, resolveBridge));
       return true;
     case PopupBridge.srsTermStatusBatch:
       unawaited(_handleSrsTermStatusBatchBridge(message, resolveBridge));
@@ -1452,4 +1457,19 @@ Future<({String path, Directory dir})?> prepareOverlaySentenceAudio(
     ErrorLogService.instance.log('overlay.crossAppAudio', error, stack);
     return null;
   }
+}
+
+Future<void> _handleKanjiStrokes(
+  Map<String, Object?> message,
+  OverlayBridgeResolver resolveBridge,
+) async {
+  final int? id = _bridgeIdOf(message);
+  if (id == null) return;
+  Map<String, Object?>? data;
+  try {
+    data = await popupKanjiStrokes(_firstMapArg(message));
+  } catch (e, st) {
+    ErrorLogService.instance.log('overlay.kanjiStrokes', e, st);
+  }
+  await resolveBridge(id, data);
 }

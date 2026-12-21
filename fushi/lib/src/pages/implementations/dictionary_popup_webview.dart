@@ -64,6 +64,7 @@ import 'package:fushi/src/shortcuts/reader_space_override.dart'
     show desktopShouldHandleCopyGesture;
 import 'package:fushi/src/utils/misc/dictionary_external_link.dart';
 import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
+import 'package:fushi/src/srs/kanji_stroke_library.dart' show popupKanjiStrokes;
 import 'package:fushi/src/lookup/popup_js_error_log.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart';
 import 'package:fushi/src/utils/misc/webview_scroll_notification_bridge.dart';
@@ -603,6 +604,7 @@ final class AppPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.popupEntriesFetchFailed ||
     PopupBridge.popupRendered ||
     PopupBridge.srsTermStatus ||
+    PopupBridge.kanjiStrokes ||
     PopupBridge.srsTermStatusBatch ||
     PopupBridge.srsOpenCard ||
     PopupBridge.openLink ||
@@ -4470,6 +4472,12 @@ JSON.stringify((function(){
         () => srsHandleTermStatusBridge(args, SrsAppHost.current),
       ),
     // 批量版：popup.js 把一轮可见 / 预取范围内的词合成一次桥往返。
+    PopupBridge.kanjiStrokes => (args) => _guardJsBridge<Map<String, Object?>?>(
+      'DictPopupWebview.kanjiStrokes',
+      null,
+      ErrorLogService.instance,
+      () => popupKanjiStrokes(args.isEmpty ? null : args.first),
+    ),
     PopupBridge.srsTermStatusBatch =>
       (args) => _guardJsBridge<Map<String, Object?>?>(
         'DictPopupWebview.srsTermStatusBatch',

@@ -203,6 +203,43 @@ impl DeckTree {
         }
     }
 
+    /// 新卡按牌组取时用列表的深度优先顺序。与 SrsDeckView.compareSiblings
+    /// 同序，名称按 UTF-16 码元比较，不能用 id 或插入时间代替。
+    pub fn display_subtree<'a>(&'a self, root: &'a str) -> Vec<&'a str> {
+        let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+        for (id, deck) in &self.decks {
+            if let Some(parent) = deck.parent.as_deref() {
+                children.entry(parent).or_default().push(id);
+            }
+        }
+        let mut stack = vec![root];
+        let mut out = Vec::new();
+        while let Some(id) = stack.pop() {
+            out.push(id);
+            if let Some(mut kids) = children.remove(id) {
+                // 栈后进先出，倒序压栈。
+                kids.sort_unstable_by(|&b, &a| {
+                    let av = &self.decks[a].view;
+                    let bv = &self.decks[b].view;
+                    let pos = |v: &Value| v["po"].as_f64().unwrap_or(f64::INFINITY);
+                    pos(av)
+                        .partial_cmp(&pos(bv))
+                        .unwrap()
+                        .then_with(|| {
+                            av["nm"]
+                                .as_str()
+                                .unwrap_or("Default")
+                                .encode_utf16()
+                                .cmp(bv["nm"].as_str().unwrap_or("Default").encode_utf16())
+                        })
+                        .then_with(|| a.cmp(b))
+                });
+                stack.extend(kids);
+            }
+        }
+        out
+    }
+
     /// 子树（含自己）。
     pub fn subtree(&self, id: &str) -> Vec<String> {
         let mut out = vec![id.to_owned()];
@@ -516,4 +553,34 @@ mod tests {
         assert_eq!(c.learn_steps, DEFAULT_LEARN.to_vec());
         assert_eq!(c.relearn_steps, DEFAULT_RELEARN.to_vec());
     }
+}
+
+#[test]
+fn deck_display_order_matches_list_preorder() {
+    let mut decks = HashMap::new();
+    for (id, parent, name, position) in [
+        ("root", None, "Parent", None),
+        ("a", Some("root"), "09001", None),
+        ("z", Some("root"), "00001", None),
+        ("child", Some("z"), "zzzz", None),
+        ("first", Some("root"), "99999", Some(1.0)),
+        ("second", Some("root"), "00000", Some(2.0)),
+    ] {
+        decks.insert(
+            id.to_owned(),
+            DeckNode {
+                parent: parent.map(str::to_owned),
+                own: false,
+                view: serde_json::json!({"nm": name, "po": position}),
+            },
+        );
+    }
+    let tree = DeckTree {
+        decks,
+        default_deck: "root".to_owned(),
+    };
+    assert_eq!(
+        tree.display_subtree("root"),
+        ["root", "first", "second", "z", "child", "a"]
+    );
 }
