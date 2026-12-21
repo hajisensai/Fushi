@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-20T21:55:56Z",
+ "generatedAt": "2026-12-21T07:45:38Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "d73d70f560bbeeaec9549c60cf7bce08ef6184b5",
-  "seq": 38349
+  "sha": "fa07e5ffa7eb3c5b808c57cca081ad73e9d9d577",
+  "seq": 38399
  },
  "builds": [
   {
@@ -180,7 +180,42 @@
    }
   }
  ],
- "pending": null,
+ "pending": {
+  "headSha": "fa07e5ffa7eb3c5b808c57cca081ad73e9d9d577",
+  "headSeq": 38399,
+  "prs": [
+   5458
+  ],
+  "direct": [
+   {
+    "sha": "d3abed131499043886461efb5e66553657466d75",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
+   {
+    "sha": "2d9f628b1c12ad54f5982ada2266778289f99b19",
+    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+   }
+  ],
+  "truncated": false,
+  "platforms": {
+   "android": {
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50753623078"
+   },
+   "windows": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50753623275"
+   },
+   "macos": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50753623275"
+   },
+   "ios": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/50753623275"
+   }
+  }
+ },
  "prs": {
   "5448": {
    "number": 5448,
@@ -243,6 +278,15 @@
    "mergedAt": "2026-12-20T21:29:06Z",
    "additions": 163,
    "deletions": 12,
+   "labels": []
+  },
+  "5458": {
+   "number": 5458,
+   "title": "集成维护者修复：反馈追踪、测试静音、iOS SDK、下载与归档",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-21T07:43:13Z",
+   "additions": 7841,
+   "deletions": 957,
    "labels": []
   }
  }
