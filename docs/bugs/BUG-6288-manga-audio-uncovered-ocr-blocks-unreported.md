@@ -1,0 +1,6 @@
+## BUG-6288 · manga-audio-uncovered-ocr-blocks-unreported
+- **报告**：2026-12-20（用户：一卷漫画 98 页上共 281 个 OCR 块没被任何一句演出稿覆盖，其中约 48 个是真台词气泡，生成时从来不念，也没有任何提示）
+- **真实性**：✅ 真 bug（漏报）。生成只念演出稿里的句子（`packages/fushi_engine/lib/tts/manga_audio/manga_audio_render_plan.dart` 按 `script.lines` 出计划），已标注的页上没归进任何一句的块就此静默丢掉；判「漏了什么」的只有整页级的已标注页数（`manga_audio_workbench_page.dart` 的 `annotatedPages / ocrPages`），已标注页内部漏掉的块没有任何判据，`tts script`、控制通道摘要、工作台都看不出来。
+- **[x] ① 已修复** — 唯一判据 `packages/fushi_engine/lib/tts/manga_audio/manga_audio_coverage.dart`（`mangaScriptCoverage`）：只看已标注的页，块是不是「该念」与 PR #5419 的 `mangaOpenBlocks` 同一口径（非空白、不是页面印着的注音、不在该页任何一句里——不读类型的句子也算归过）；按文字粗分 `speech` / `short` / `symbols` / `digits` / `latin`，只有 `speech`（≥2 个假名 / 汉字 / 韩文）像台词。接到：`tts script`（摘要 + `--json` 的 `uncovered: {blocks, speechBlocks, speechPages}`）、`tts page`（该页逐块 `uncovered`）、工作台「演出稿」一步（副行计数 + 注意标记 + 按页列出像台词的块，点一页打开逐页复核停在那页，杂讯只给个数）。只报告，不补句子。
+- **[x] ② 已加自动化测试** — `packages/fushi_engine/test/tts/manga_audio/manga_audio_coverage_test.dart`、`fushi/test/ops/ctl_tts_routes_test.dart`（摘要 / 某页）、`fushi/test/media/manga/audio/manga_audio_workbench_view_test.dart`（两套设计系统，点页打开复核）、`packages/fushi_cli/test/commands/tts_commands_test.dart`。
+- **备注**：与 PR #5419「没进稿的页」互补不重叠（那边管整页没标注，这里只看已标注页里漏掉的块）；#5419 合入后两边的「该念的块」可以收成同一个函数（`mangaOpenBlocks` 与这里的筛选同口径）。给这些块补句子是另一项提议，不在本修复范围。

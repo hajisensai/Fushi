@@ -138,7 +138,10 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
       summary:
           'Manga audio script summary of a local manga volume: cast list with '
           'line counts and voices, line counts, unknown-speaker lines, whether '
-          'it must be re-annotated (OCR re-run) and whether audio exists.',
+          'it must be re-annotated (OCR re-run), whether audio exists, how '
+          'many generated lines are silent placeholders and why (voice + '
+          'failure code), and OCR text blocks on annotated pages that no line '
+          'covers (never read aloud; speech-like count and pages).',
       params: const <OpParam>[_keyParam],
     ),
     OpDescription(
@@ -147,7 +150,9 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
       pattern: '$item/pages/:page',
       summary:
           'Script lines of one page in reading order (line id, text, speaker, '
-          'kind, beat, seed, manual text, review flag).',
+          'kind, beat, seed, manual text, review flag), plus the OCR blocks '
+          'on the page that no line covers (block index, text, kind: speech '
+          'or noise).',
       params: const <OpParam>[
         _keyParam,
         OpParam.string(
@@ -163,7 +168,10 @@ List<OpDescription> describeTtsOps(OpDescribeKit kit) {
       method: 'GET',
       pattern: '$item/status',
       summary:
-          'Annotation task and render job of a manga volume (null = none).',
+          'Annotation task and render job of a manga volume (null = none). '
+          'The render job reports lines left as silent placeholders and their '
+          'causes per voice; a job stopped because a voice kept failing keeps '
+          'the previous audio.',
       params: const <OpParam>[_keyParam],
     ),
     OpDescription(

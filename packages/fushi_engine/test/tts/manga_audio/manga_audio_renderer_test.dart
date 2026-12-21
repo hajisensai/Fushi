@@ -10,6 +10,7 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_render_plan.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_renderer.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
+import 'package:fushi_engine/tts/render/tts_unvoiced.dart';
 import 'package:fushi_engine/tts/tts_direction.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
@@ -53,6 +54,9 @@ MangaScriptLine _line(
 
 class _FakeBackend implements MangaRenderBackend {
   final Set<String> failVoices = <String>{};
+
+  /// [failVoices] 合成失败时报的失败码。
+  TtsFailureCode failCode = TtsFailureCode.rejected;
 
   /// 克隆旁白：能不能克隆、准备成不成功、每次准备收到的声音 id。
   @override
@@ -125,7 +129,7 @@ class _FakeBackend implements MangaRenderBackend {
     cancel.throwIfCancelled();
     synthCalls.add('$voice|$seed|${segments.join('/')}');
     if (failVoices.contains(voice)) {
-      throw const TtsFailure(TtsFailureCode.rejected, 'HTTP 422');
+      throw TtsFailure(failCode, 'HTTP 422');
     }
     await File(outputPath).writeAsString('$voice|$seed|${segments.join()}');
     return 1000 + segments.join().length;
@@ -1908,6 +1912,252 @@ void main() {
       );
       expect(onDisk()['pipeline'], <String, Object?>{'name': 'ext', 'rev': 2});
       expect(tags(), <String, String?>{...allTags, 'p0b1': null});
+    });
+  });
+
+  group('没配上的句子太多：停下、不提交（tts_unvoiced.dart）', () {
+    late Directory tmp;
+    late _FakeBackend backend;
+    late MangaAudioRenderer renderer;
+
+    setUp(() async {
+      tmp = await Directory.systemTemp.createTemp('manga_renderer_stop_');
+      backend = _FakeBackend();
+      renderer = MangaAudioRenderer(
+        backend: backend,
+        manifestFile: MangaRenderManifest.fileFor(tmp, 'vol-1'),
+        now: () => DateTime.fromMillisecondsSinceEpoch(1000),
+      );
+    });
+
+    tearDown(() async {
+      await tmp.delete(recursive: true);
+    });
+
+    /// [n] 页，每页一个气泡。
+    List<List<MokuroBlock>> pages(int n) => <List<MokuroBlock>>[
+      for (int i = 0; i < n; i++) <MokuroBlock>[_block('台詞その$iです')],
+    ];
+
+    /// 每页一句，说话人按 [speaker]；角色 → 声音按 [voices]。
+    MangaAudioScript script(
+      int n,
+      String Function(int page) speaker,
+      Map<String, String> voices,
+    ) => MangaAudioScript(
+      defaultSeed: 5,
+      voices: CastVoiceAssignment(byCharacter: Map<String, String>.of(voices)),
+      lines: <MangaScriptLine>[
+        for (int i = 0; i < n; i++) _line(i, <int>[0], speaker: speaker(i)),
+      ],
+    );
+
+    Future<MangaRenderOutcome> run(
+      MangaAudioScript script,
+      int n,
+      CastVoicingLedger ledger, {
+      MangaRenderManifest? previous,
+    }) => renderer.render(
+      script: script,
+      pageBlocks: pages(n),
+      defaultVoice: 'reading',
+      previous: previous,
+      ledger: ledger,
+      onProgress: (int done, int total) {},
+      cancel: TtsRenderCancelToken(),
+    );
+
+    List<String> stagedLeft() => <String>[
+      for (final FileSystemEntity e in renderer.directory.listSync())
+        if (e is File && e.path.contains('.stage.')) p.basename(e.path),
+    ];
+
+    test('一个声音一直失败、同卷别的声音照常成功：按声音熔断停下，旧清单与音频原样', () async {
+      // 真实事故：本机 Irodori 起不来，同卷在线声音照常成功——全局连败数会被成功
+      // 清零，永远到不了熔断线，整卷大半成了静音还显示完成。
+      String speaker(int i) => i.isEven ? 'A' : 'B';
+      final CastVoicingLedger ledger = CastVoicingLedger();
+      final MangaRenderOutcome first = await run(
+        script(40, speaker, <String, String>{'B': 'local'}),
+        40,
+        ledger,
+      );
+      expect(first.placeholders, isEmpty);
+      final String manifestBefore = await renderer.manifestFile.readAsString();
+      final String p1Before = File(
+        p.join(renderer.directory.path, 'p1b0.m4a'),
+      ).readAsStringSync();
+
+      // B 换成一个起不来的声音：B 的 20 句都要重出，A 的沿用。
+      backend
+        ..failVoices.add('dead')
+        ..failCode = TtsFailureCode.serverError;
+      final MangaAudioScript broken = script(40, speaker, <String, String>{
+        'B': 'dead',
+      });
+      final Object error = await run(
+        broken,
+        40,
+        ledger,
+        previous: first.manifest,
+      ).then<Object>((_) => fail('should stop'), onError: (Object e) => e);
+
+      expect(error, isA<TtsRenderStopped>());
+      final TtsRenderStopped stopped = error as TtsRenderStopped;
+      expect(stopped.code, kTtsVoiceFailingCode);
+      expect(stopped.detail, 'dead');
+      expect(stopped.voice, 'dead');
+      expect(stopped.causes, <TtsUnvoicedCause>[
+        const TtsUnvoicedCause(
+          voice: 'dead',
+          code: 'tts_serverError',
+          lines: kTtsUnvoicedAbortStreak,
+        ),
+      ]);
+      // 什么都没提交：清单与它引用的音频原样，没留下暂存文件。
+      expect(await renderer.manifestFile.readAsString(), manifestBefore);
+      expect(
+        File(p.join(renderer.directory.path, 'p1b0.m4a')).readAsStringSync(),
+        p1Before,
+      );
+      expect(stagedLeft(), isEmpty);
+      // 停下前失败的句子照常记账（下次「切配置重试」跳过这个声音）。
+      expect(ledger.entries, hasLength(kTtsUnvoicedAbortStreak));
+      expect(
+        backend.synthCalls.where((String c) => c.startsWith('dead|')),
+        hasLength(kTtsUnvoicedAbortStreak),
+      );
+    });
+
+    test('任务级失败（凭据）：第一句就停下，不一句句占位下去', () async {
+      backend
+        ..failVoices.add('dead')
+        ..failCode = TtsFailureCode.unauthorized;
+      final CastVoicingLedger ledger = CastVoicingLedger();
+      await expectLater(
+        run(
+          script(20, (int i) => 'B', <String, String>{'B': 'dead'}),
+          20,
+          ledger,
+        ),
+        throwsA(
+          isA<TtsRenderStopped>()
+              .having(
+                (TtsRenderStopped e) => e.code,
+                'code',
+                'tts_unauthorized',
+              )
+              .having((TtsRenderStopped e) => e.voice, 'voice', 'dead'),
+        ),
+      );
+      expect(backend.synthCalls, hasLength(1));
+      expect(renderer.manifestFile.existsSync(), isFalse);
+    });
+
+    test('没有哪个声音连败到熔断线，但没配上的比配上的多：停下', () async {
+      // 13 个角色各用一个挂掉的声音（每个只失败一句），另有 2 句成功。
+      final Map<String, String> voices = <String, String>{
+        for (int i = 0; i < 13; i++) 'S$i': 'v$i',
+      };
+      backend.failVoices.addAll(voices.values);
+      final CastVoicingLedger ledger = CastVoicingLedger();
+      await expectLater(
+        run(script(15, (int i) => i < 13 ? 'S$i' : 'A', voices), 15, ledger),
+        throwsA(
+          isA<TtsRenderStopped>()
+              .having((TtsRenderStopped e) => e.code, 'code', 'mostly_unvoiced')
+              .having(
+                (TtsRenderStopped e) => e.causes,
+                'causes',
+                hasLength(13),
+              ),
+        ),
+      );
+      expect(renderer.manifestFile.existsSync(), isFalse);
+      expect(stagedLeft(), isEmpty);
+    });
+
+    test('失败不到线：照常完成，占位句如实列在结果里', () async {
+      backend.failVoices.add('dead');
+      final CastVoicingLedger ledger = CastVoicingLedger();
+      final MangaRenderOutcome out = await run(
+        script(30, (int i) => i < 5 ? 'B' : 'A', <String, String>{'B': 'dead'}),
+        30,
+        ledger,
+      );
+      expect(out.placeholders, hasLength(5));
+      expect(
+        ttsLedgerUnvoicedCauses(ledger, out.placeholders),
+        <TtsUnvoicedCause>[
+          const TtsUnvoicedCause(voice: 'dead', code: 'tts_rejected', lines: 5),
+        ],
+      );
+    });
+
+    test('没有可念文字这类内容问题不算进熔断与「大半没配上」', () async {
+      final CastVoicingLedger ledger = CastVoicingLedger();
+      // 20 句全落在没有气泡的页上：每句都是 empty_text。
+      final MangaRenderOutcome out = await renderer.render(
+        script: MangaAudioScript(
+          lines: <MangaScriptLine>[
+            for (int i = 0; i < 20; i++) _line(i, <int>[0]),
+          ],
+        ),
+        pageBlocks: <List<MokuroBlock>>[
+          for (int i = 0; i < 20; i++) <MokuroBlock>[],
+        ],
+        defaultVoice: 'reading',
+        previous: null,
+        ledger: ledger,
+        onProgress: (int done, int total) {},
+        cancel: TtsRenderCancelToken(),
+      );
+      expect(out.placeholders, hasLength(20));
+      expect(backend.synthCalls, isEmpty);
+    });
+
+    test('补回（按角色换种子重出）：一个声音一直失败就停下，什么都不提交', () async {
+      final CastVoicingLedger ledger = CastVoicingLedger();
+      final MangaAudioScript s = script(
+        20,
+        (int i) => 'A',
+        const <String, String>{},
+      );
+      final MangaRenderOutcome first = await run(s, 20, ledger);
+      final String manifestBefore = await renderer.manifestFile.readAsString();
+      final String scriptBefore = jsonEncode(s.toJson());
+      backend
+        ..failVoices.add('dead')
+        ..failCode = TtsFailureCode.network;
+      await expectLater(
+        renderer.backfill(
+          script: s,
+          pageBlocks: pages(20),
+          defaultVoice: 'reading',
+          manifest: first.manifest,
+          ledger: ledger,
+          requests: <MangaBackfillRequest>[
+            for (int i = 0; i < 20; i++)
+              MangaBackfillRequest(lineId: 'p${i}b0', voice: 'dead', seed: 9),
+          ],
+          onProgress: (int d, int t) {},
+          cancel: TtsRenderCancelToken(),
+        ),
+        throwsA(
+          isA<TtsRenderStopped>().having(
+            (TtsRenderStopped e) => e.code,
+            'code',
+            kTtsVoiceFailingCode,
+          ),
+        ),
+      );
+      expect(
+        backend.synthCalls.where((String c) => c.startsWith('dead|')),
+        hasLength(kTtsUnvoicedAbortStreak),
+      );
+      expect(await renderer.manifestFile.readAsString(), manifestBefore);
+      expect(jsonEncode(s.toJson()), scriptBefore);
+      expect(stagedLeft(), isEmpty);
     });
   });
 
