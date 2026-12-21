@@ -175,12 +175,15 @@ void main() {
         'Future<String?> _mineQueuedRow(',
       );
       expect(run, contains('_prepareSiteForReplay()'));
-      final String nav = body(
-        page,
-        'Future<WebMineNavigateOutcome> _navigateForMining(',
-        'Future<void> _runMineQueue(',
+      final int row = run.indexOf('mineRow:');
+      final int prepare = run.indexOf('await _prepareSiteForReplay()', row);
+      expect(row, greaterThanOrEqualTo(0));
+      expect(prepare, greaterThan(row));
+      expect(
+        run.indexOf('await _siteGate.capture(', row),
+        greaterThan(prepare),
       );
-      expect(nav, contains('_prepareSiteForReplay()'));
+      expect(run.indexOf('runner.capture(', row), greaterThan(prepare));
       final String prep = body(
         page,
         'Future<void> _prepareSiteForReplay()',
