@@ -186,6 +186,10 @@ class IrodoriVoicePackTtsDescriptor extends TtsProviderDescriptor {
   String get id => kIrodoriPackProviderId;
 
   @override
+  Map<String, Object?> audioIdentity(TtsVoicePreset preset) =>
+      <String, Object?>{...super.audioIdentity(preset), 'utterancePolicy': 1};
+
+  @override
   TtsCapabilities get capabilities => const TtsCapabilities(
     timing: TtsTimingGranularity.sentence,
     online: false,

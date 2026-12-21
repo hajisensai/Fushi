@@ -360,7 +360,41 @@ class IrodoriVoicePackStore {
   return null;
 }
 
-/// 不挂 LoRA 的声音在短句上的给定时长（秒）；其余返回 null（交给时长预测）。
+/// 只在送进模型的日语对白片段补齐外层引号。保留原文、内嵌引语和标点。
+String irodoriSynthesisText(String text) {
+  if (!_kana.hasMatch(text)) return text;
+  final String line = text.trim();
+  for (final (String open, String close) in [('「', '」'), ('『', '』')]) {
+    final int balance =
+        open.allMatches(line).length - close.allMatches(line).length;
+    if (balance == 1 && line.startsWith(open)) return '$line$close';
+    if (balance == -1 && line.endsWith(close)) return '$open$line';
+  }
+  return text;
+}
+
+final RegExp _kana = RegExp(r'[ぁ-ゖァ-ヺ]');
+final RegExp _kanaLine = RegExp(r'^[ぁ-ゖァ-ヺー、。！？…「」『』\s]+$');
+final RegExp _mora = RegExp(r'[ぁ-ゖァ-ヺー][ゃゅょぁぃぅぇぉャュョァィゥェォ]?');
+final RegExp _pause = RegExp(r'[。、！？…]+');
+
+/// 只对带引号、能直接数出音拍的短对白使用 LoRA 估计式。
+/// 以 722 条通过听写和首尾检查的日语录音拟合。汉字读音未知时仍由模型预测。
+double? _quotedKanaSeconds(String text) {
+  final String line = text.trim();
+  if (!_kanaLine.hasMatch(line) ||
+      !_kana.hasMatch(line) ||
+      !('「『'.contains(line[0]) || '」』'.contains(line[line.length - 1]))) {
+    return null;
+  }
+  final int morae = _mora.allMatches(line).length;
+  if (morae > kIrodoriShortLineChars) return null;
+  final int pauses = _pause.allMatches(line).length;
+  final int millis = (613 + 122.2 * morae + 308.4 * pauses).round();
+  return (millis < 840 ? 840 : millis) / 1000;
+}
+
+/// 声音包短句给定时长（秒）；其余返回 null（交给时长预测）。
 ///
 /// 实测（第 2 卷整卷）：不挂 LoRA 时时长预测给 20 字以内的短句 2.5～6 秒，模型会把这句
 /// 念两遍（首轮 49 条里 19 条，挂 LoRA 的 0 条）。按挂 LoRA 声音的实测语速（3 字约
@@ -370,7 +404,7 @@ class IrodoriVoicePackStore {
 /// 这是短句定长规则的唯一实现：声音包 provider、批处理 worker 的 [IrodoriBatchItem]
 /// 和漫画生成端（`manga_audio_render_backend.dart`）都调它。
 double? irodoriManualSeconds(String text, {required bool lora}) {
-  if (lora) return null;
+  if (lora) return _quotedKanaSeconds(text);
   final int chars = irodoriSpokenCharCount(text);
   if (chars == 0 || chars > kIrodoriShortLineChars) return null;
   return ((0.55 + 0.15 * chars) * 100).round() / 100;

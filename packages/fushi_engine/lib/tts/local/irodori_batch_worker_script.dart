@@ -227,6 +227,34 @@ class Reader(threading.Thread):
             return job in self.cancelled
 
 
+def validate_peaks(peaks):
+    # 10 ms frames. A loud burst right up to the cut after a long silence
+    # is typically a second, truncated utterance. Do not trim real dialogue.
+    import math
+    if not peaks or not all(math.isfinite(p) for p in peaks):
+        raise ValueError("invalid Irodori audio")
+    if max(peaks) < 0.003:
+        raise ValueError("silent Irodori audio")
+    if peaks[-1] < 0.05:
+        return
+    for length in range(1, min(13, len(peaks) - 21) + 1):
+        if (max(peaks[-length:]) > 0.12
+                and max(peaks[-length-20:-length]) < 0.003
+                and max(peaks[:-length-20]) > 0.03):
+            raise ValueError("detached Irodori tail")
+
+
+def validate_audio(audio, sample_rate):
+    width = max(1, round(sample_rate / 100))
+    samples = audio.detach().abs().reshape(-1, audio.shape[-1]).amax(dim=0)
+    # Right-align frames to keep the end boundary exact.
+    offset = samples.numel() % width
+    peaks = samples[offset:].reshape(-1, width).amax(dim=1).tolist()
+    if offset:
+        peaks.insert(0, samples[:offset].amax().item())
+    validate_peaks(peaks)
+
+
 def run_job(runtime, save_wav, SamplingRequest, reader: Reader, req: dict) -> None:
     job = str(req.get("job"))
     items = req.get("items") or []
@@ -258,6 +286,7 @@ def run_job(runtime, save_wav, SamplingRequest, reader: Reader, req: dict) -> No
             os.makedirs(os.path.dirname(out) or ".", exist_ok=True)
             stem, ext = os.path.splitext(out)
             tmp = f"{stem}.partial{ext or '.wav'}"
+            validate_audio(res.audio, res.sample_rate)
             save_wav(tmp, res.audio, res.sample_rate)
             os.replace(tmp, out)
             duration_ms = int(round(res.audio.shape[-1] * 1000 / res.sample_rate))
