@@ -274,7 +274,14 @@ bool maybeHandleOverlayDeferredBridge({
       unawaited(_handleSrsTermStatusBridge(message, resolveBridge));
       return true;
     case PopupBridge.kanjiStrokes:
-      unawaited(_handleKanjiStrokes(message, resolveBridge));
+      unawaited(
+        _resolveBridgeValue(
+          message,
+          resolveBridge,
+          () => popupKanjiStrokes(_firstMapArg(message)),
+          fallback: null,
+        ),
+      );
       return true;
     case PopupBridge.srsTermStatusBatch:
       unawaited(_handleSrsTermStatusBatchBridge(message, resolveBridge));
@@ -1457,19 +1464,4 @@ Future<({String path, Directory dir})?> prepareOverlaySentenceAudio(
     ErrorLogService.instance.log('overlay.crossAppAudio', error, stack);
     return null;
   }
-}
-
-Future<void> _handleKanjiStrokes(
-  Map<String, Object?> message,
-  OverlayBridgeResolver resolveBridge,
-) async {
-  final int? id = _bridgeIdOf(message);
-  if (id == null) return;
-  Map<String, Object?>? data;
-  try {
-    data = await popupKanjiStrokes(_firstMapArg(message));
-  } catch (e, st) {
-    ErrorLogService.instance.log('overlay.kanjiStrokes', e, st);
-  }
-  await resolveBridge(id, data);
 }
