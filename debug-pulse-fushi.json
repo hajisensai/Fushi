@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-21T10:01:17Z",
+ "generatedAt": "2026-12-21T10:04:38Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "83bb8aa086e9efb8ece79ea6131f16fa244bf1b8",
@@ -147,7 +147,7 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/50774984917"
    },
    "windows": {
@@ -155,7 +155,7 @@
     "url": "https://github.com/hajisensai/Fushi/actions/runs/50774989767"
    },
    "macos": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/50774989767"
    },
    "ios": {
