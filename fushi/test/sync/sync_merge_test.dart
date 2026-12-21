@@ -108,9 +108,22 @@ void main() {
       expect(stat.marksBookCompleted, isTrue);
       final TtuStatistics again = TtuStatistics.fromJson(stat.toJson());
       expect(again.completedBook, 1);
-      expect(again.completedData, <String, dynamic>{
+      expect(again.completedData?.toJson(), <String, dynamic>{
         'lastStatisticModified': 5000,
       });
+    });
+
+    test('unknown fields on a completion snapshot survive sync', () {
+      final Map<String, Object?> snapshot = <String, Object?>{
+        'lastStatisticModified': 42,
+        'extension': <Object?>[false, null, 'future'],
+      };
+      final TtuStatistics stat = TtuStatistics.fromJson(<String, dynamic>{
+        ..._stat().toJson(),
+        'completedData': snapshot,
+      });
+      expect(stat.completedData?.lastStatisticModified, 42);
+      expect(stat.toJson()['completedData'], snapshot);
     });
 
     test('records without the fields stay without them', () {
@@ -135,7 +148,7 @@ void main() {
         expect(merged, hasLength(1));
         expect(merged.first.charactersRead, 2000);
         expect(merged.first.marksBookCompleted, isTrue);
-        expect(merged.first.completedData?['lastStatisticModified'], 1000);
+        expect(merged.first.completedData?.lastStatisticModified, 1000);
       }
     });
   });

@@ -125,7 +125,7 @@ ExternalReaderBook? _readBook(
     );
     if (!record.marksBookCompleted) continue;
     final int at =
-        (record.completedData?['lastStatisticModified'] as num?)?.toInt() ??
+        record.completedData?.lastStatisticModified ??
         record.lastStatisticModified;
     if (at > 0 && (completedAt == null || at < completedAt)) completedAt = at;
   }

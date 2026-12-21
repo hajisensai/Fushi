@@ -11,7 +11,7 @@ import 'package:path/path.dart' as p;
 /// 书目录的判据是有一份能读的 `metadata.json`；只解析各书的小 JSON（`metadata` /
 /// `bookinfo` / `bookmark` / `statistics`），`.epub` 本体留到导入时再按条目抽取，
 /// 所以多 GB 的备份也只占用 JSON 那点内存。[filesByName] 的键是备份内的正斜杠路径。
-List<ExternalReaderBook> readHoshiBooks(
+List<ExternalReaderBook> readHoshi(
   Map<String, ExternalReaderBackupEntry> filesByName,
 ) {
   final List<String> bookDirectories = <String>[
