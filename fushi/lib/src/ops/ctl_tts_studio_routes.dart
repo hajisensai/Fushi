@@ -424,6 +424,7 @@ class _TtsStudioCtl {
     final String? pause = args.text(TtsStudioOps.pause);
     final String? onRateLimit = args.text(TtsStudioOps.onRateLimit);
     return TtsStudioRenderOptions(
+      opus: base.opus,
       pause: pause == null ? base.pause : TtsPausePreset.parse(pause),
       normalizeLoudness:
           args.boolean(TtsStudioOps.loudness) ?? base.normalizeLoudness,

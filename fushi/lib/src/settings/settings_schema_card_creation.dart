@@ -1106,9 +1106,25 @@ List<SettingsItem> _sentenceAudioItems() => <SettingsItem>[
       }
     },
   ),
+  SettingsSegmentedItem<int>(
+    id: 'card_creation.anki.mining_target_lufs',
+    title: t.mining_target_lufs,
+    subtitle: t.mining_target_lufs_hint,
+    icon: FushiIcons.volumeUp,
+    defaultValue: 0,
+    options: <SettingsSegmentOption<int>>[
+      SettingsSegmentOption<int>(value: 0, label: t.mining_target_lufs_off),
+      for (final int level in const <int>[-23, -19, -16])
+        SettingsSegmentOption<int>(value: level, label: '$level LUFS'),
+    ],
+    selected: (SettingsContext c) => c.prefs.miningTargetLufs,
+    onChanged: (SettingsContext c, int value) =>
+        c.prefs.setMiningTargetLufs(value),
+  ),
   // 反馈 d7mXlstcv9：句子音频跟随播放音量（歌曲 ReplayGain + 音量、有声书音量）。
   SettingsSwitchItem(
     id: 'card_creation.anki.mining_audio_follow_playback_volume',
+    enabled: (SettingsContext c) => c.prefs.miningTargetLufs == 0,
     title: t.mining_audio_follow_playback_volume,
     subtitle: t.mining_audio_follow_playback_volume_hint,
     icon: FushiIcons.volumeUp,

@@ -187,6 +187,7 @@ typedef TtsBackfillRender = ({
   String presetId,
   String pausePreset,
   bool normalizeLoudness,
+  bool opus,
   bool verify,
 });
 
@@ -214,6 +215,7 @@ TtsBackfillRender? planTtsBackfillRender({
     sections: sections,
     presetId: recorded.presetId ?? last?.presetId ?? fallbackPresetId,
     pausePreset: m?.pausePreset ?? last?.pausePreset ?? 'standard',
+    opus: m?.opus ?? last?.opus ?? false,
     normalizeLoudness: m?.loudnorm ?? last?.normalizeLoudness ?? true,
     verify: m == null ? (last?.verify ?? false) : m.verification != null,
   );
@@ -411,6 +413,7 @@ Future<TtsBackfillResult> backfillTtsUnvoiced({
         sections: render.sections,
         verify: render.verify,
         pausePreset: render.pausePreset,
+        opus: render.opus,
         normalizeLoudness: render.normalizeLoudness,
       );
       queued = true;

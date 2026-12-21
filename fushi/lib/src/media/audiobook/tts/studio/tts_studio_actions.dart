@@ -201,6 +201,7 @@ class TtsStudioRenderOptions {
   const TtsStudioRenderOptions({
     this.pause = TtsPausePreset.standard,
     this.normalizeLoudness = true,
+    this.opus = false,
     this.onlineConcurrency,
     this.sentenceGapMs = 0,
     this.rateLimitAction = TtsRateLimitAction.waitRetry,
@@ -211,6 +212,7 @@ class TtsStudioRenderOptions {
       ? const TtsStudioRenderOptions()
       : TtsStudioRenderOptions(
           pause: TtsPausePreset.parse(job.pausePreset),
+          opus: job.opus,
           normalizeLoudness: job.normalizeLoudness,
           onlineConcurrency: job.onlineConcurrency,
           sentenceGapMs: job.sentenceGapMs,
@@ -219,6 +221,7 @@ class TtsStudioRenderOptions {
 
   final TtsPausePreset pause;
   final bool normalizeLoudness;
+  final bool opus;
 
   /// 在线声音同时请求数（[kTtsRenderOnlineConcurrencyChoices] 之一）；null = 声音
   /// 预设自己的并发。
@@ -313,6 +316,7 @@ Future<TtsRenderJob> enqueueTtsStudioRender({
       sections: all ? const <int>[] : (selected.toList()..sort()),
       verify: verify && verifySupported,
       pausePreset: options.pause.name,
+      opus: options.opus,
       normalizeLoudness: options.normalizeLoudness,
       onlineConcurrency: options.onlineConcurrency,
       sentenceGapMs: options.sentenceGapMs,

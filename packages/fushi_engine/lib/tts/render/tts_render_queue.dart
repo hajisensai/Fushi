@@ -144,6 +144,7 @@ class TtsRenderJob {
     this.regenerate = const <int>[],
     this.pausePreset = 'standard',
     this.normalizeLoudness = true,
+    this.opus = false,
     this.onlineConcurrency,
     this.sentenceGapMs = 0,
     this.rateLimitAction = TtsRateLimitAction.waitRetry,
@@ -183,6 +184,7 @@ class TtsRenderJob {
 
   /// 编码时做响度归一化（ffmpeg 有 loudnorm 时；没有就如实记 [loudnessSkipped]）。
   final bool normalizeLoudness;
+  final bool opus;
 
   /// 在线声音同时发几个请求；null = 用声音预设自己的并发（`ttsEffectiveConcurrency`）。
   /// 只作用于在线引擎（本机 / 系统声音的并发由显卡与进程决定，不受它影响）。
@@ -243,6 +245,7 @@ class TtsRenderJob {
     'regenerate': regenerate,
     'pause': pausePreset,
     'loudnorm': normalizeLoudness,
+    if (opus) 'opus': true,
     'onlineConcurrency': ?onlineConcurrency,
     if (sentenceGapMs > 0) 'gapMs': sentenceGapMs,
     if (rateLimitAction != TtsRateLimitAction.waitRetry)
@@ -299,6 +302,7 @@ class TtsRenderJob {
         regenerate: ints(json['regenerate']),
         pausePreset: (json['pause'] as String?) ?? 'standard',
         normalizeLoudness: json['loudnorm'] != false,
+        opus: json['opus'] == true,
         onlineConcurrency: json['onlineConcurrency'] is int
             ? (json['onlineConcurrency']! as int).clamp(1, kTtsMaxConcurrency)
             : null,
@@ -528,6 +532,7 @@ class TtsRenderQueue extends EngineChangeNotifier {
     List<int> regenerate = const <int>[],
     String pausePreset = 'standard',
     bool normalizeLoudness = true,
+    bool opus = false,
     int? onlineConcurrency,
     int sentenceGapMs = 0,
     TtsRateLimitAction rateLimitAction = TtsRateLimitAction.waitRetry,
@@ -553,6 +558,7 @@ class TtsRenderQueue extends EngineChangeNotifier {
       regenerate: List<int>.unmodifiable(regenerate),
       pausePreset: pausePreset,
       normalizeLoudness: normalizeLoudness,
+      opus: opus,
       onlineConcurrency: onlineConcurrency,
       sentenceGapMs: sentenceGapMs.clamp(0, kTtsRenderMaxSentenceGapMs),
       rateLimitAction: rateLimitAction,

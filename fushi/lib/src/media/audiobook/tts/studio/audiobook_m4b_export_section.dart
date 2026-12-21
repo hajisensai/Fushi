@@ -56,6 +56,7 @@ class AudiobookM4bExportSection extends StatefulWidget {
 
 class _AudiobookM4bExportSectionState extends State<AudiobookM4bExportSection> {
   bool _exporting = false;
+  bool _aacCompatibility = false;
   AudiobookExportProgress? _progress;
   TtsRenderCancelToken? _cancel;
 
@@ -78,6 +79,7 @@ class _AudiobookM4bExportSectionState extends State<AudiobookM4bExportSection> {
         bookKey: widget.bookKey,
         title: widget.title,
         cancel: cancel,
+        aacCompatibility: _aacCompatibility,
         onStart: () => _setBusy(true, cancel),
         onProgress: (AudiobookExportProgress progress) {
           if (mounted) setState(() => _progress = progress);
@@ -116,6 +118,14 @@ class _AudiobookM4bExportSectionState extends State<AudiobookM4bExportSection> {
     return AdaptiveSettingsSection(
       key: ValueKey<String>(prefix),
       children: <Widget>[
+        AdaptiveSettingsSwitchRow(
+          title: t.audiobook_export_aac_compatibility,
+          subtitle: t.audiobook_export_aac_compatibility_hint,
+          value: _aacCompatibility,
+          onChanged: _exporting || !widget.enabled
+              ? null
+              : (bool v) => setState(() => _aacCompatibility = v),
+        ),
         AdaptiveSettingsRow(
           key: ValueKey<String>('$prefix-run'),
           icon: FushiIcons.download,

@@ -1138,6 +1138,26 @@ class _AudioDetails extends StatelessWidget {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
+        if (c.previewLimitMs > 0)
+          Row(
+            children: <Widget>[
+              Text(t.popup_ctx_preview_audio),
+              Expanded(
+                child: adaptiveSlider(
+                  context: context,
+                  max: c.previewLimitMs.toDouble(),
+                  value: c.previewOffsetMs.toDouble(),
+                  onChanged: c.locked
+                      ? null
+                      : (double ms) => c.setPreviewOffset(ms.round()),
+                  onChangeEnd: c.locked
+                      ? null
+                      : (double ms) => unawaited(c.seekPreview(ms.round())),
+                ),
+              ),
+              Text('${(c.previewOffsetMs / 1000).toStringAsFixed(2)} s'),
+            ],
+          ),
         Row(
           children: <Widget>[
             AdvancedMiningPreviewButton(

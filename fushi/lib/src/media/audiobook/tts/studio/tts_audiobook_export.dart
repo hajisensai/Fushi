@@ -567,6 +567,7 @@ Future<String?> exportTtsAudiobookM4b({
   required String outputPath,
   required void Function(AudiobookExportProgress progress) onProgress,
   required Future<bool> Function(AudiobookExportReencode plan) confirmReencode,
+  bool aacCompatibility = false,
   TtsRenderCancelToken? cancel,
 }) async {
   final AudiobookExportSource source = await loadAudiobookExportSource(
@@ -579,6 +580,7 @@ Future<String?> exportTtsAudiobookM4b({
     outputPath: outputPath,
     onProgress: onProgress,
     confirmReencode: confirmReencode,
+    aacCompatibility: aacCompatibility,
     cancel: cancel,
     logLabel: bookKey,
   );
@@ -598,6 +600,7 @@ Future<String?> exportAudiobookM4b({
   required String outputPath,
   required void Function(AudiobookExportProgress progress) onProgress,
   required Future<bool> Function(AudiobookExportReencode plan) confirmReencode,
+  bool aacCompatibility = false,
   TtsRenderCancelToken? cancel,
   String logLabel = '',
 }) async {
@@ -640,6 +643,7 @@ Future<String?> exportAudiobookM4b({
       for (final AudiobookProbedAudio a in probed) a.audio,
     ],
     canEncodeAac: caps.aacEncoder,
+    aacCompatibility: aacCompatibility,
   );
   switch (plan) {
     case AudiobookExportImpossible(:final List<String> missing):
