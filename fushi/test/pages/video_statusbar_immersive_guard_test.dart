@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_guard.dart';
 
 /// 源码守卫（TODO-158 / BUG-219）：视频页系统栏沉浸**持续隐藏**。
@@ -25,13 +26,13 @@ import '../helpers/source_guard.dart';
 /// 在 widget 测试里真实驱动（与 _lockLandscapeForVideo / _restoreOrientationOnExit 同
 /// 范式）。
 void main() {
+  const String videoPage =
+      'lib/src/pages/implementations/video_fushi_page.dart';
   late String src;
   late String appModelSrc;
 
   setUpAll(() {
-    src = File(
-      'lib/src/pages/implementations/video_fushi_page.dart',
-    ).readAsStringSync();
+    src = File(videoPage).readAsStringSync();
     appModelSrc = File('lib/src/models/app_model.dart').readAsStringSync();
   });
 
@@ -41,10 +42,9 @@ void main() {
         expect(src, contains('_seekFromShortcut(controller, $sign$delta)'));
       }
     }
-    final String shortcut = src.substring(
-      src.indexOf('Future<void> _seekFromShortcut('),
-      src.indexOf('Future<void> _seekRelative('),
-    );
+    final String shortcut = DartSource.file(
+      videoPage,
+    ).bodyCode('_seekFromShortcut');
     expect(shortcut, contains('_videoJumpPositionLabel(controller)'));
     expect(shortcut, contains('_showOsd(label)'));
     expect(shortcut, isNot(contains('.sinkMs')));
