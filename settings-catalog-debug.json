@@ -23091,8 +23091,8 @@
     "zh-CN": "制卡 › Anki › 牌组"
    },
    "description": {
-    "en": "Reposition new cards by frequency about 30 seconds after the last card is mined.",
-    "zh-CN": "最后一张卡制好约 30 秒后，自动按词频重排该牌组的新卡。"
+    "en": "About 30 seconds after the last card is mined, inserts the newly mined cards into the new-card queue by frequency. Existing cards are never moved, so study progress from other devices that has not synced yet is not overwritten.",
+    "zh-CN": "最后一张卡制好约 30 秒后，按词频把这次新制的卡插到新卡队列的合适位置。已有卡片不会被移动，其他设备尚未同步的学习进度不会被覆盖。"
    },
    "default": false
   },
