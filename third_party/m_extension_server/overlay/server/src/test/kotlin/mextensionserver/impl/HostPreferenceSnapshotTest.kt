@@ -126,6 +126,19 @@ class HostPreferenceSnapshotTest {
         assertFalse(store().contains("Sort"))
     }
 
+    @Test
+    fun `clearing by id removes exactly one store and ledger without loading an extension`() {
+        val other = JavaSharedPreferences("source_${SOURCE_ID + 1}")
+        other.edit().putString("keep", "yes").commit()
+        apply(edit("Address", "test"))
+        assertTrue(store().all.isNotEmpty())
+        assertTrue(ledger().all.isNotEmpty())
+        repeat(2) { HostPreferenceSnapshot.clearById(SOURCE_ID) { JavaSharedPreferences(it) } }
+        assertTrue(store().all.isEmpty())
+        assertTrue(ledger().all.isEmpty())
+        assertEquals("yes", other.getString("keep", null))
+    }
+
     private fun store(): SharedPreferences = JavaSharedPreferences("source_$SOURCE_ID")
 
     private fun ledger(): SharedPreferences = JavaSharedPreferences(HostPreferenceSnapshot.ledgerName(SOURCE_ID))

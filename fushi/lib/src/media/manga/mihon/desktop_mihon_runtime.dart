@@ -440,25 +440,18 @@ class DesktopMihonRuntime extends MihonBridgeRuntime
     MihonExtensionRef extension,
     MihonSource source,
   ) async {
-    await _withApk(
-      extension.apkPath,
-      (String apkSha256) => _postObject('/source-data/clear', <String, Object?>{
-        'apkSha256': apkSha256,
-        'sourceId': source.id,
-      }, source: source),
-    );
-    // sidecar 侧 `SourceDataHandler` 清的是它自己那份内存 jar。宿主手上还留着
-    // 真值，不一起清的话「清除源数据」清完立刻又被下一次请求原样注回去——用户
-    // 看到的就是「登出按了没反应」。
-    final Uri? base = _sourceBaseUri(source);
-    if (base != null) {
-      try {
-        await _cookies.clearForHost(base.host);
-      } on Object {
-        // 清不动文件不该让「清除源数据」整体失败：服务端那份已经清了。
-      }
+    // 清除按持久化的来源身份执行，不上传、加载或执行待卸载的 APK。
+    // 不传 source：清空操作本身不能把宿主 Cookie 再注回 sidecar。
+    await _postObject('/source-data/clear', <String, Object?>{
+      'sourceId': source.id,
+    });
+    try {
+      final Uri? base = _sourceBaseUri(source);
+      if (base != null) await _cookies.clearForHost(base.host);
+    } finally {
+      // 淘汰含旧快照的扩展实例和内存 jar，其他来源仍从各自的宿主存储取值。
+      await _restart();
     }
-    await _restart();
   }
 
   @override

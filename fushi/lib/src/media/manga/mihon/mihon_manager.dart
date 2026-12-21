@@ -1599,23 +1599,47 @@ class MihonManager extends ChangeNotifier
     required bool clearData,
   }) => onlineWriteGate.runReentrant(kind.name, () async {
     await _guarded(() async {
+      if (clearData) {
+        // 卸载前用数据库完整清单（包含禁用的来源），不能依赖页面上的缓存。
+        // 宿主清理失败时，保留安装记录和快照供重试。
+        final List<MangaOnlineSourceRow> rows = await database
+            .getMangaOnlineSources();
+        final List<MangaOnlineSourceRow> owned = rows
+            .where(
+              (MangaOnlineSourceRow row) =>
+                  row.extensionPackage == extension.packageName,
+            )
+            .toList(growable: false);
+        // 宿主的设置按 sourceId 命名，而库的键还包括扩展包名。同名时不能
+        // 代替另一个扩展清掉它的存储；先检查整批，避免清到一半才发现。
+        final Set<String> others = rows
+            .where(
+              (MangaOnlineSourceRow row) =>
+                  row.extensionPackage != extension.packageName,
+            )
+            .map((MangaOnlineSourceRow row) => row.sourceId)
+            .toSet();
+        if (owned.any(
+          (MangaOnlineSourceRow row) => others.contains(row.sourceId),
+        )) {
+          throw const MihonRuntimeException(
+            'SHARED_SOURCE_DATA',
+            'Another installed extension uses this source ID',
+          );
+        }
+        for (final MangaOnlineSourceRow source in owned) {
+          await _clearHostData(extension, source);
+        }
+      }
       await runtime.uninstallPrivateExtension(extension.packageName);
       if (MihonRuntimeFactory.usesDesktopSidecar) {
         final File file = File(resolveApkPath(extension));
         if (await file.exists()) await file.delete();
       }
-      if (clearData) {
-        for (final MangaOnlineSourceRow source in sources.where(
-          (MangaOnlineSourceRow row) =>
-              row.extensionPackage == extension.packageName,
-        )) {
-          await database.clearMangaSourcePreferences(
-            source.extensionPackage,
-            source.sourceId,
-          );
-        }
-      }
-      await database.deleteMangaExtension(extension.packageName);
+      await database.deleteMangaExtension(
+        extension.packageName,
+        clearData: clearData,
+      );
       await runtime.invalidateExtension(extension.packageName);
       await reload();
     });
@@ -1800,15 +1824,17 @@ class MihonManager extends ChangeNotifier
     return updated;
   });
 
+  Future<void> _clearHostData(
+    MangaExtensionRow extension,
+    MangaOnlineSourceRow source,
+  ) => runtime.clearSourceData(extensionRef(extension), sourceModel(source));
+
   Future<void> clearSourceData(MangaOnlineSourceRow source) =>
       onlineWriteGate.runReentrant(kind.name, () async {
         final MangaExtensionRow extension = installed.firstWhere(
           (MangaExtensionRow row) => row.packageName == source.extensionPackage,
         );
-        await runtime.clearSourceData(
-          extensionRef(extension),
-          sourceModel(source),
-        );
+        await _clearHostData(extension, source);
         await database.clearMangaSourcePreferences(
           source.extensionPackage,
           source.sourceId,

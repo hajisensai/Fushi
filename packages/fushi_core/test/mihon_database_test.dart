@@ -186,7 +186,12 @@ void main() {
         await database.getMangaSourcePreferences(package, sourceId),
         hasLength(1),
       );
-      await database.deleteMangaExtension(package);
+      await database.deleteMangaExtension(package, clearData: false);
+      expect(
+        await database.getMangaSourcePreferences(package, sourceId),
+        hasLength(1),
+      );
+      await database.deleteMangaExtension(package, clearData: true);
       expect(
         await database.getMangaSourcePreferences(package, sourceId),
         isEmpty,

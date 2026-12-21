@@ -495,20 +495,24 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
       (update(mangaExtensions)..where((t) => t.packageName.equals(packageName)))
           .write(MangaExtensionsCompanion(enabled: Value(enabled)));
 
-  Future<void> deleteMangaExtension(String packageName) =>
-      _writeMangaSourcePreferences(
-        () => transaction(() async {
-          await (delete(
-            mangaSourcePreferences,
-          )..where((t) => t.extensionPackage.equals(packageName))).go();
-          await (delete(
-            mangaOnlineSources,
-          )..where((t) => t.extensionPackage.equals(packageName))).go();
-          await (delete(
-            mangaExtensions,
-          )..where((t) => t.packageName.equals(packageName))).go();
-        }),
-      );
+  Future<void> deleteMangaExtension(
+    String packageName, {
+    required bool clearData,
+  }) => _writeMangaSourcePreferences(
+    () => transaction(() async {
+      if (clearData) {
+        await (delete(
+          mangaSourcePreferences,
+        )..where((t) => t.extensionPackage.equals(packageName))).go();
+      }
+      await (delete(
+        mangaOnlineSources,
+      )..where((t) => t.extensionPackage.equals(packageName))).go();
+      await (delete(
+        mangaExtensions,
+      )..where((t) => t.packageName.equals(packageName))).go();
+    }),
+  );
 
   Future<List<MangaOnlineSourceRow>> getMangaOnlineSources({
     String? mediaKind,
