@@ -563,8 +563,9 @@ class _FakeApis {
               args['direction'] == 'desc'
           ? closedStatus
           : 400;
-      if (page < closedPages.length)
+      if (page < closedPages.length) {
         res.headers.set('link', '<next>; rel="next"');
+      }
       res.write(
         jsonEncode(page <= closedPages.length ? closedPages[page - 1] : []),
       );
