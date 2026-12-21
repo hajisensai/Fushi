@@ -35,6 +35,34 @@ void main() {
       expect(back.revision, 3);
     });
 
+    test('speaksLike ignores the name and the group, nothing else', () {
+      const TtsVoicePreset preset = TtsVoicePreset(
+        id: 'p1',
+        providerId: 'edge',
+        name: 'Yuki',
+        params: <String, String>{'voice': 'a'},
+        secrets: <String, String>{'api_key': 'k'},
+      );
+      expect(
+        preset.speaksLike(preset.copyWith(name: 'Yuki 2', group: 'Horimiya')),
+        isTrue,
+      );
+      for (final TtsVoicePreset other in <TtsVoicePreset>[
+        preset.copyWith(params: <String, String>{'voice': 'b'}),
+        preset.copyWith(secrets: <String, String>{'api_key': 'k2'}),
+        preset.copyWith(revision: 1),
+        const TtsVoicePreset(
+          id: 'p1',
+          providerId: 'other',
+          name: 'Yuki',
+          params: <String, String>{'voice': 'a'},
+          secrets: <String, String>{'api_key': 'k'},
+        ),
+      ]) {
+        expect(preset.speaksLike(other), isFalse);
+      }
+    });
+
     test('param prefers secrets, then params, then fallback', () {
       const TtsVoicePreset preset = TtsVoicePreset(
         id: 'p',

@@ -72,6 +72,16 @@ class TtsVoicePreset {
     if (group.isNotEmpty) 'group': group,
   };
 
+  /// 同一份声音、读出来也一样：只有名字 / 分组这类给人看的标签不同。朗读中据此
+  /// 判断要不要换声音——改个组不该把正在读的那句打断重来。
+  bool speaksLike(TtsVoicePreset other) =>
+      _speechIdentity == other._speechIdentity;
+
+  /// 从整份 JSON 里去掉标签，而不是另列一份「影响发声的字段」：以后加的字段漏在
+  /// 这里时，结果是多换一次声音，而不是换了却没生效。
+  String get _speechIdentity =>
+      jsonEncode(copyWith(name: '', group: '').toJson());
+
   static TtsVoicePreset? fromJson(Object? raw) {
     if (raw is! Map) return null;
     final Object? id = raw['id'],

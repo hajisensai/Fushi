@@ -307,6 +307,34 @@ void main() {
       expect(descriptor.created, hasLength(1));
     });
 
+    test(
+      'renaming or regrouping the voice does not interrupt reading',
+      () async {
+        final _FakeDescriptor descriptor = _FakeDescriptor();
+        final TtsReadAlong readAlong = TtsReadAlong.debugCreate(
+          plan: _plan(3),
+          preset: _preset('a', 'A'),
+          descriptor: descriptor,
+          cache: cache,
+          host: const TtsHost(),
+        );
+        live.add(readAlong);
+        final Object scheduler = readAlong.debugScheduler;
+        final TtsVoicePreset labelled = _preset(
+          'a',
+          'A',
+        ).copyWith(name: 'Yuki', group: 'Horimiya');
+        expect(
+          await readAlong.switchVoice(labelled, descriptor),
+          TtsVoiceSwitchOutcome.unchanged,
+        );
+        expect(identical(readAlong.debugScheduler, scheduler), isTrue);
+        expect(descriptor.created, hasLength(1));
+        expect(readAlong.preset.name, 'Yuki');
+        expect(readAlong.preset.group, 'Horimiya');
+      },
+    );
+
     test('a voice whose input limit cannot fit the current sentences asks '
         'for a restart and leaves the session untouched', () async {
       final _FakeDescriptor descriptor = _FakeDescriptor();
