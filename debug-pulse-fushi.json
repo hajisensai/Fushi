@@ -1,12 +1,41 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-21T10:04:38Z",
+ "generatedAt": "2026-12-21T10:50:50Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "83bb8aa086e9efb8ece79ea6131f16fa244bf1b8",
-  "seq": 38407
+  "sha": "5f198af5f54247747b839f1a5991b586fd4f217c",
+  "seq": 38408
  },
  "builds": [
+  {
+   "seq": 38407,
+   "version": "3.4.2",
+   "sha": "83bb8aa086e9efb8ece79ea6131f16fa244bf1b8",
+   "unknown": false,
+   "publishedAt": "2026-12-21T10:50:33Z",
+   "testflight": true,
+   "baseSeq": 38405,
+   "prs": [
+    5465
+   ],
+   "direct": [],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "failed",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/50774984917"
+    },
+    "windows": {
+     "state": "ok"
+    },
+    "macos": {
+     "state": "ok"
+    },
+    "ios": {
+     "state": "ok"
+    }
+   }
+  },
   {
    "seq": 38405,
    "version": "3.4.2",
@@ -84,11 +113,9 @@
    "unknown": false,
    "publishedAt": "2026-12-20T21:55:45Z",
    "testflight": false,
-   "baseSeq": 38343,
+   "baseSeq": 38347,
    "prs": [
-    5456,
-    5455,
-    5454
+    5456
    ],
    "direct": [],
    "truncated": false,
@@ -104,94 +131,37 @@
     },
     "ios": {
      "state": "none"
-    }
-   }
-  },
-  {
-   "seq": 38343,
-   "version": "3.4.2",
-   "sha": "297ad42af8d83631c060e006157b2625b0599ec4",
-   "unknown": false,
-   "publishedAt": "2026-12-20T19:51:03Z",
-   "testflight": true,
-   "baseSeq": 38341,
-   "prs": [
-    5453
-   ],
-   "direct": [],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50666859980"
-    },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
     }
    }
   }
  ],
  "pending": {
-  "headSha": "83bb8aa086e9efb8ece79ea6131f16fa244bf1b8",
-  "headSeq": 38407,
-  "prs": [
-   5465
+  "headSha": "5f198af5f54247747b839f1a5991b586fd4f217c",
+  "headSeq": 38408,
+  "prs": [],
+  "direct": [
+   {
+    "sha": "5f198af5f54247747b839f1a5991b586fd4f217c",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 83bb8aa08 [skip ci]"
+   }
   ],
-  "direct": [],
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50774984917"
+    "state": "none"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50774989767"
+    "state": "none"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50774989767"
+    "state": "none"
    },
    "ios": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/50774989767"
+    "state": "none"
    }
   }
  },
  "prs": {
-  "5453": {
-   "number": 5453,
-   "title": "ci: 固定 Linux 发布 vcpkg 版本，避免无关更新触发 torrent 重编",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-20T19:02:12Z",
-   "additions": 65,
-   "deletions": 5,
-   "labels": []
-  },
-  "5454": {
-   "number": 5454,
-   "title": "test(ci): 修复 12 个实测出现 Windows 目录占用的测试清理点",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-20T19:31:28Z",
-   "additions": 43,
-   "deletions": 35,
-   "labels": []
-  },
-  "5455": {
-   "number": 5455,
-   "title": "ci: 隔离重型内存探测，普通测试恢复组批",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-20T20:11:38Z",
-   "additions": 88,
-   "deletions": 58,
-   "labels": []
-  },
   "5456": {
    "number": 5456,
    "title": "ci: 专用执行机单独配置系统预留，统一调度与实际内存准入",
