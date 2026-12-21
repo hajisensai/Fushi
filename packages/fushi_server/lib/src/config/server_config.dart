@@ -318,6 +318,16 @@ class ServerConfig {
   final String? torrentLibraryPath;
   final String torrentListen;
 
+  /// 配了 qBittorrent WebUI 地址（外接后端可用的前提）。
+  bool get qbittorrentConfigured => (qbittorrentUrl ?? '').trim().isNotEmpty;
+
+  /// 按这份配置，本服务端有没有可能把种子交给外接 qBittorrent：没显式选内置引擎
+  /// （`qbittorrent`，或 `auto` 在内置库缺失时退到 qB）、且配了 qB 地址。为 false 时
+  /// 任何种子都只可能在内置引擎里——布局步骤 `d2/layout_server` 据此判旧记录里的
+  /// 「没有内置引擎 resume 的远程租约」只是悬空租约、不是 qB 的种子。
+  bool get mayUseExternalQbittorrent =>
+      torrentEngine != torrentEngineEmbedded && qbittorrentConfigured;
+
   /// `torrent.peer_roots`：已配对设备借本机引擎下载（`/api/torrent-engine`）时，
   /// 除本机下载根外还允许落盘的目录（绝对路径；典型是挂载进来的对端媒体库共享）。
   /// 空 = 远程任务只能落在本机下载根下。

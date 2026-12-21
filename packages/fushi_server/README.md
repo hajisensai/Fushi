@@ -334,11 +334,14 @@ qBittorrent 密码、AI key 等凭据，要当密钥保管。**
 不复制），内置引擎续传文件里的保存路径同时改到新位置；新位置上已有同名的不同文件时拒绝启动并在日志里写明
 两边路径，手工处理后重启即可。**单独把 `documents/downloads` 挂成卷的部署要把挂载点改成
 `documents/anime_downloads/content`。** **用过外接 qBittorrent 的部署**：qBittorrent 自己记着每个种子的
-保存路径，服务端改不了它；只要旧版的下载任务 / 远程引擎记录表明 `documents/downloads` 里有交给 qBittorrent
-的种子、且那里还有文件，升级后的第一次启动就拒绝搬并写明两边路径（按旧版实际用过的后端判，与这次
-`torrent.engine` 解析成哪个无关：`auto` 下旧版缺内置库用的是 qBittorrent、新版带上了内置库，照样拦）——
-先在 qBittorrent 里把这些种子「设置保存位置」到 `documents/anime_downloads/content`（连文件一起移；
-qBittorrent 里已经没有的就直接把文件移走），再重启。
+保存路径，服务端改不了它；只要旧版的下载任务记录表明 `documents/downloads` 里有交给 qBittorrent 的种子，或者
+配置里配着 qBittorrent（`torrent.engine` 不是 `embedded` 且填了 `qbittorrent.url`）而远程引擎租约里有没有内置引擎
+续传文件的种子，且那里还有文件，升级后的第一次启动就拒绝搬，并写明两边路径、是哪些种子（infohash）、
+各凭什么判的（按旧版留下的记录判，与这次 `torrent.engine` 解析成哪个无关：`auto` 下旧版缺内置库用的是
+qBittorrent、新版带上了内置库，照样拦）——先在 qBittorrent 里把这些种子「设置保存位置」到
+`documents/anime_downloads/content`（连文件一起移；qBittorrent 里已经没有的下载任务就直接把文件移走；
+qBittorrent 里没有的租约是删任务时没摘干净留下的悬空租约，从报错写明的 `peer_leases.json` 里删掉那几条），
+再重启。没配 qBittorrent 的部署只可能用过内置引擎，悬空租约不会挡升级。
 
 - 服务停着：`fushi_server backup create -o /backup/fushi.zip`。
 - 服务在跑：`fushi_server ctl backup create [--no-documents]` 在后台生成到 `<data>/backups/`，
