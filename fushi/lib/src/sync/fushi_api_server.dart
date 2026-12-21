@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:fushi/src/models/popup_header_buttons.dart';
 
 import 'package:fushi/src/lookup/lookup_word_audio_entries.dart'
     show LookupWordAudioEntries;
@@ -711,9 +712,12 @@ class FushiApiServer {
       case '/api/mine':
         return _miningOr404(
           _routesFor(services),
-          (FushiRemoteMiningService service) => _routesFor(
-            services,
-          ).mine(request, service, onMined: _reportMineStudyActivity),
+          (FushiRemoteMiningService service) => _routesFor(services).mine(
+            request,
+            service,
+            onMined: _reportMineStudyActivity,
+            resolveButton: (String id) => _resolveMiningButton(service, id),
+          ),
         );
       case '/api/mine/forward':
         return _miningOr404(
@@ -730,7 +734,11 @@ class FushiApiServer {
               _lookupRoutes.ankiNoteType(request, service, path),
         );
       case '/api/duplicate':
-        return _routesFor(services).handleDuplicate(request);
+        return _routesFor(services).handleDuplicate(
+          request,
+          resolveButton: (String id) =>
+              _resolveMiningButton(services.mining, id),
+        );
       // Issue #1409：弹窗 ↗「在 Anki 中打开」（与 app 内 openInAnki 桥同一 repo 方法）。
       case '/api/anki/open':
         return _routesFor(services).handleOpenInAnki(request);
@@ -953,6 +961,25 @@ class FushiApiServer {
     _reportStudyActivity(body, BrowserVideoStudyActivity.mine);
   }
 
+  /// 旧弹窗只持有槽位，提交时按当前请求的有效配置重新查找可见按钮。
+  static RemoteMiningButton? _resolveMiningButton(
+    FushiRemoteMiningService? service,
+    String slot,
+  ) {
+    if (service case final ExtensionMiningButtons buttons) {
+      final PopupHeaderButtonsConfig config = buttons.headerButtons;
+      for (final PopupMiningScheme scheme in config.schemes) {
+        if (scheme.slot != slot || config.isHidden(slot)) continue;
+        return RemoteMiningButton(
+          overrides: scheme.overrides,
+          isDuplicate: (String expression, String reading) => buttons
+              .isDuplicateForButton(expression, reading, scheme.overrides),
+        );
+      }
+    }
+    return null;
+  }
+
   Future<shelf.Response> _handleDictionaryLookup(
     shelf.Request request,
     ExtensionRequestServices services,
@@ -985,6 +1012,21 @@ class FushiApiServer {
           popupDictionaryCssProvider: services.popupDictionaryCssProvider,
           appLocaleProvider: _appLocaleProvider,
         );
+    if (services.mining case final ExtensionMiningButtons buttons) {
+      final PopupHeaderButtonsConfig config = buttons.headerButtons;
+      response['headerButtons'] = <String, Object?>{
+        'order': config.order,
+        'hidden': config.hidden.toList(),
+        'schemes': <String, Object?>{
+          for (final PopupMiningScheme scheme in config.schemes)
+            if (!config.isHidden(scheme.slot))
+              scheme.slot: <String, Object?>{
+                'label': scheme.label,
+                'overrides': <String, String>{'miningButtonId': scheme.slot},
+              },
+        },
+      };
+    }
     handlerWatch.stop();
     // 查到了东西（弹窗有内容）才算一次查词，与 app 内弹窗只在开弹窗时计数同口径。
     if (response['popupJson'] != null) {
