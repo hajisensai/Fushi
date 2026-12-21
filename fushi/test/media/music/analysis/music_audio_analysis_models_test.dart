@@ -37,14 +37,28 @@ void main() {
         files,
         <String>[second.path, first.path],
       ).drain<void>();
+      Future<void> expectInstalled(List<String> names) async {
+        final List<FileSystemEntity> entries = await target
+            .list(followLinks: false)
+            .toList();
+        expect(
+          entries.map((FileSystemEntity entry) => entry.uri.pathSegments.last),
+          unorderedEquals(names),
+        );
+        for (final FileSystemEntity entry in entries) {
+          expect(entry, isA<File>());
+        }
+      }
+
       await expectLater(install(), throwsFormatException);
       expect(await old.readAsString(), 'old');
-      expect(await target.list().length, 1);
+      await expectInstalled(const <String>['a.onnx']);
       expect(await second.readAsString(), 'abd');
       await second.writeAsString('abc');
       await install();
       expect(await old.readAsString(), 'abc');
-      expect(await target.list().length, 2);
+      await expectInstalled(const <String>['a.onnx', 'b.onnx']);
+      expect(await File('${target.path}/b.onnx').readAsString(), 'abc');
     },
   );
 
