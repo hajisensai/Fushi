@@ -8,10 +8,10 @@
 library;
 
 import 'dart:io';
-import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/tts/providers/gpt_sovits_tts_provider.dart';
@@ -68,7 +68,7 @@ Future<TtsVoiceUsage> findTtsVoiceUsage(
 }) async {
   final TtsPresetStore store = TtsPresetStore(prefs);
   final TtsMediaVoices media = store.loadMediaVoices();
-  bool uses(MiningTtsFallbackVoice voice) => ids.contains(voice.presetId);
+  bool uses(MiningTtsFallbackVoice? voice) => ids.contains(voice?.presetId);
   final String castPath = castDir.path;
   return TtsVoiceUsage(
     readAloud: ids.contains(store.activePreset()?.id),
@@ -79,8 +79,10 @@ Future<TtsVoiceUsage> findTtsVoiceUsage(
     cards: <TtsVoiceUse>{
       for (final TtsVoiceUse use in TtsVoiceUse.values)
         if (uses(
-              MiningTtsFallbackVoice.parse(
-                prefs.getPref(use.voicePref, defaultValue: ''),
+              ttsFallbackVoiceOverrideOf(
+                prefs,
+                contentLanguage: null,
+                use: use,
               ),
             ) ||
             ttsLanguageVoices(prefs, use: use).values.any(uses))
@@ -89,7 +91,9 @@ Future<TtsVoiceUsage> findTtsVoiceUsage(
     gameLines: GalLineTtsSettings.decode(
       prefs.getPref(kGalLineTtsSettingsPrefKey, defaultValue: ''),
     ).voiceIds.any(ids.contains),
-    productions: await Isolate.run(() => _countProductions(castPath, ids)),
+    productions: await runIsolateWithRoots(
+      () => _countProductions(castPath, ids),
+    ),
   );
 }
 
