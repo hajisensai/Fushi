@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_corpus.dart';
 import '../../helpers/source_guard.dart';
 
@@ -337,47 +338,33 @@ void main() {
   // `native_frame_capture.dart` 的 `captureNativeVideoFrame`，别处直接调
   // `NativePlayer.screenshot` 会把原因再丢一次。
   test('native frame captures keep libmpv\'s result code', () {
-    final String patch = maskComments(
-      File(
-        '../ci/patches/hosted/media_kit-1.2.6/lib/src/player/native/player/real.dart',
-      ).readAsStringSync(),
+    final DartSource patch = DartSource.file(
+      '../ci/patches/hosted/media_kit-1.2.6/lib/src/player/native/player/real.dart',
     );
-    final int s = patch.indexOf('_CapturedScreenshot? _screenshotRaw(');
-    expect(s, isNonNegative, reason: '补丁里找不到 _screenshotRaw(');
-    final String raw = patch.substring(s, patch.indexOf('\n}\n', s));
+    final String raw = patch.bodyCode('_screenshotRaw');
     expect(raw, contains('calloc<Pointer<Utf8>>(args.length + 1)'));
     expect(raw, contains('arr[args.length] = nullptr'));
     expect(raw, isNot(contains('args.join().length')));
     expect(raw, contains('final error = mpv.mpv_command_ret('));
     expect(raw, contains('_FailedScreenshot(error)'));
 
-    final List<String> offenders = <String>[];
+    // 收口本体；网页播放后端走 HTML video 截图，不经 libmpv。
+    const Set<String> exempt = <String>{
+      'lib/src/media/video/native_frame_capture.dart',
+      'lib/src/media/video/web_video_platform_player.dart',
+    };
     final RegExp direct = RegExp(
-      r'(native|platform|_player|player)\??\.screenshot(WithResult)?\(',
+      r'(?:native|platform|_player|player)\??\s*\.screenshot(?:WithResult)?\(',
     );
-    for (final FileSystemEntity e in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (e is! File || !e.path.endsWith('.dart')) continue;
-      final String path = e.path.replaceAll(r'\', '/');
-      if (path.endsWith('media/video/native_frame_capture.dart')) continue;
-      // 网页播放后端走 HTML video 截图，不经 libmpv。
-      if (path.endsWith('media/video/web_video_platform_player.dart')) continue;
-      final String text = maskComments(e.readAsStringSync());
-      for (final RegExpMatch m in direct.allMatches(text)) {
-        final int line = '\n'.allMatches(text.substring(0, m.start)).length + 1;
-        offenders.add('$path:$line ${m.group(0)}');
-      }
-    }
-    expect(
-      offenders,
-      <String>[
-        // 非 libmpv 后端（网页播放）的回退分支：Player.screenshot 转给网页后端。
-        'lib/src/media/video/video_player_controller.dart',
-        'lib/src/media/video/video_player_controller.dart',
-        'lib/src/pages/implementations/srs/srs_card_video_clip.dart',
-      ].map((String f) => startsWith(f)).toList(),
-      reason: 'libmpv 截帧经 captureNativeVideoFrame，结果码不丢',
-    );
+    final Map<String, int> calls = <String, int>{
+      for (final SourceFile f in dartSourcesUnder('lib'))
+        if (!exempt.contains(f.path) && direct.hasMatch(f.masked))
+          f.path: direct.allMatches(f.masked).length,
+    };
+    expect(calls, <String, int>{
+      // 非 libmpv 后端（网页播放）的回退分支：Player.screenshot 转给网页后端。
+      'lib/src/media/video/video_player_controller.dart': 2,
+      'lib/src/pages/implementations/srs/srs_card_video_clip.dart': 1,
+    }, reason: 'libmpv 截帧经 captureNativeVideoFrame，结果码不丢');
   });
 }
