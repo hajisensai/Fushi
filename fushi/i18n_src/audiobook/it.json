@@ -91,6 +91,8 @@
   "audiobook_play_from_selection_no_cue": "Nessun audio per questa frase",
   "audiobook_reference_original": "Riferisci ai file originali",
   "audiobook_reference_original_desc": "Mantieni l'audio dove si trova e riproduci dal percorso originale; il libro si rompe se il file viene spostato o eliminato.",
+  "audiobook_relisten_normal_speed": "Normal speed when jumping back",
+  "audiobook_relisten_normal_speed_hint": "When playing faster than 1×, jumping back a short way plays at 1× until you reach where you were, then your speed returns",
   "audiobook_relocate": "Riposiziona file",
   "audiobook_relocate_count_changed_message": "Questo libro aveva ${expected} file audio e ne hai scelti ${picked}. I sottotitoli scorrono sui file uno dopo l'altro, quindi restano sincronizzati solo se i file uniti o divisi hanno la stessa durata totale",
   "audiobook_relocate_count_changed_title": "Usare un numero diverso di file?",

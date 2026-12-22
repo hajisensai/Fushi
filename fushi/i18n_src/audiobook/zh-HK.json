@@ -91,6 +91,8 @@
   "audiobook_play_from_selection_no_cue": "這句沒有對應的音訊",
   "audiobook_reference_original": "引用原檔案（不復製）",
   "audiobook_reference_original_desc": "音頻保留在原位置、按原路徑播放；原檔案被移動或刪除後這本書會失效。",
+  "audiobook_relisten_normal_speed": "往回跳時用原速重聽",
+  "audiobook_relisten_normal_speed_hint": "倍速高於 1× 時，往回跳一小段會先用 1× 播放，聽回跳轉前的位置後自動恢復倍速",
   "audiobook_relocate": "重新定位檔案",
   "audiobook_relocate_count_changed_message": "這本書原來有 ${expected} 個音訊檔案，這次選了 ${picked} 個。字幕按檔案依次接排，只有合併 / 拆分後總時長不變才對得上",
   "audiobook_relocate_count_changed_title": "換成不同數量的檔案？",

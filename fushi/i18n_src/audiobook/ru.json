@@ -91,6 +91,8 @@
   "audiobook_play_from_selection_no_cue": "Для этого предложения нет аудио",
   "audiobook_reference_original": "Ссылаться на исходные файлы",
   "audiobook_reference_original_desc": "Оставить аудио на месте и воспроизводить по исходному пути; книга сломается, если файл будет перемещён или удалён.",
+  "audiobook_relisten_normal_speed": "Normal speed when jumping back",
+  "audiobook_relisten_normal_speed_hint": "When playing faster than 1×, jumping back a short way plays at 1× until you reach where you were, then your speed returns",
   "audiobook_relocate": "Переместить файл",
   "audiobook_relocate_count_changed_message": "В этой книге было ${expected} аудиофайлов, а выбрано ${picked}. Субтитры идут по файлам подряд, поэтому совпадут, только если общая длительность объединённых или разделённых файлов та же",
   "audiobook_relocate_count_changed_title": "Использовать другое количество файлов?",

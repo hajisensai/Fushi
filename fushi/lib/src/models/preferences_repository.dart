@@ -18,6 +18,7 @@ import 'package:fushi/src/models/prefs_core_access.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart'
     show
         kAudiobookImagePauseSecPref,
+        kAudiobookRelistenNormalSpeedPref,
         kDesktopCloseToTrayPref,
         kFloatingBallIdleOpacityPref,
         kFloatingBallSizePref,
@@ -840,6 +841,16 @@ class PreferencesRepository extends ChangeNotifier
       'audiobook_jump_threshold_sec',
       normalizeAudiobookJumpThresholdSec(value),
     );
+    notifyListeners();
+  }
+
+  /// 有声书「往回跳时用原速重听」：倍速高于 1× 时往回跳一小段先按 1× 播，听回跳走
+  /// 之前的位置后恢复倍速。默认开。
+  bool get audiobookRelistenNormalSpeed =>
+      get(kAudiobookRelistenNormalSpeedPref);
+
+  Future<void> setAudiobookRelistenNormalSpeed({required bool value}) async {
+    await set(kAudiobookRelistenNormalSpeedPref, value);
     notifyListeners();
   }
 
