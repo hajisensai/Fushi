@@ -14,6 +14,7 @@ import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi/src/pages/implementations/home_widget_frame.dart';
 import 'package:fushi/src/utils/components/apple/apple_text_style.dart';
 import 'package:fushi/src/utils/components/fushi_continue_hero.dart'
@@ -105,7 +106,7 @@ class _HeroBackdrop extends StatelessWidget {
               tileMode: TileMode.clamp,
             ),
             child: Image(
-              image: ResizeImage(cover, width: 48),
+              image: redecodedImage(cover, width: 48),
               fit: BoxFit.cover,
               gaplessPlayback: true,
               excludeFromSemantics: true,

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:flutter/services.dart';
@@ -760,14 +761,8 @@ class MediaItemDialogFrame extends StatelessWidget {
   static const int organizeMaxRows = 4;
 
   static ImageProvider? _downsampled(ImageProvider? source) {
-    // ResizeImage 不能嵌套（内层断言 getTargetSize == null）：先剥掉外层所有
-    // ResizeImage 再套自己的一层。
-    ImageProvider? base = source;
-    while (base is ResizeImage) {
-      base = base.imageProvider;
-    }
-    if (base == null) return null;
-    return ResizeImage(base, width: _aspectDecodeWidth);
+    if (source == null) return null;
+    return redecodedImage(source, width: _aspectDecodeWidth);
   }
 
   bool get _hasLaunch =>
