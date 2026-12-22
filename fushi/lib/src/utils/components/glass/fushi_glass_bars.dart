@@ -2678,7 +2678,8 @@ class _FushiM3eSegmentedTabs extends StatelessWidget {
         (tabStyle.height ?? 1.4);
     final double minHeight = math.max(
       bar.preferredSize.height,
-      scaledLine + 20.0,
+      // 装在 AppBar 里时栏高固定是 preferredSize：只要一行字放得下就不往上长。
+      scaledLine + 8.0,
     );
     return ConstrainedBox(
       constraints: BoxConstraints(minHeight: minHeight),
@@ -2838,7 +2839,8 @@ class _FushiGlassTabBarState extends State<_FushiGlassTabBar>
         effectiveScaler.scale(sampleFontSize) * (sampleStyle.height ?? 1.4);
     final double height = math.max(
       _bar.preferredSize.height,
-      scaledLine + 16.0,
+      // 装在 AppBar 里时栏高固定是 preferredSize：只要一行字放得下就不往上长。
+      scaledLine + 4.0,
     );
     final int selected = _shown.clamp(0, tabs.length - 1);
     // 选中下划线：调用方的 indicatorColor 优先，否则强调色（默认单色主题即
@@ -3087,7 +3089,6 @@ class _FushiAppleTabState extends State<_FushiAppleTab> {
                   Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: kFushiAppleTabContentInset,
-                      vertical: 4,
                     ),
                     child: Center(
                       widthFactor: 1,
