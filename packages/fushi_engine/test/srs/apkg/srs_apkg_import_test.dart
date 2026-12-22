@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:fushi_core/fushi_core.dart';
@@ -3159,6 +3160,127 @@ void main() {
           .deckTree())[srsImportedDeckId(kProfile2, 'Rwkv')]!;
       expect(back.newCardMix, SrsNewCardMix.beforeReviews);
       expect(back.reviewCardOrder, SrsReviewCardOrder.random);
+    });
+
+    group('新卡顺序与自动优化开关（fushi-ext）', () {
+      Future<Uint8List> exported(Map<String, Object?> settings) async {
+        final SrsDbStore s = await openTestStore(
+          profileUid: kProfile,
+          deviceId: 'a',
+          now: () => t,
+        );
+        final String d = await s.createDeck('D');
+        await s.editFields(SrsEntityKind.deck, d, settings);
+        await s.createNote(
+          noteTypeId: s.lapisNoteTypeId,
+          deckId: d,
+          fieldsById: <String, String>{
+            srsLapisFieldId(kProfile, 'Expression'): '聞く',
+          },
+        );
+        return exportAnkiPackage(store: s);
+      }
+
+      Future<SrsDeckView> imported(
+        Uint8List pkg, {
+        SrsAnkiImportOptions options = kFullOptions,
+      }) async {
+        final SrsDbStore other = await openTestStore(
+          profileUid: kProfile2,
+          deviceId: 'b',
+          now: () => t,
+        );
+        final SrsImportReport report = await importInto(
+          other,
+          pkg,
+          options: options,
+        );
+        expect(report.notesAdded, 1);
+        return (await other.deckTree())[srsImportedDeckId(kProfile2, 'D')]!;
+      }
+
+      /// 改包里 fushi-ext 的牌组设置，其余条目原样。
+      Uint8List withExtValues(
+        Uint8List pkg,
+        void Function(Map<String, Object?> values) change,
+      ) => zipOf(<String, List<int>>{
+        for (final ArchiveFile f in ZipDecoder().decodeBytes(pkg).files)
+          f.name: switch (f.name) {
+            'fushi-ext' => () {
+              final Map<String, Object?> ext =
+                  jsonDecode(utf8.decode(f.content as List<int>))
+                      as Map<String, Object?>;
+              for (final Object? d in ext['decks']! as List<Object?>) {
+                change((d! as Map)['values'] as Map<String, Object?>);
+              }
+              return utf8.encode(jsonEncode(ext));
+            }(),
+            _ => f.content as List<int>,
+          },
+      });
+
+      for (final SrsNewCardOrder order in SrsNewCardOrder.values) {
+        test('往返：${order.wire}', () async {
+          final SrsDeckView back = await imported(
+            await exported(<String, Object?>{
+              SrsFieldKeys.deckNewOrder: order.wire,
+              SrsFieldKeys.deckAutoOptimize: false,
+            }),
+          );
+          expect(back.edits.value(SrsFieldKeys.deckNewOrder), order.wire);
+          expect(back.newCardOrder, order);
+          expect(back.autoOptimize, isFalse);
+        });
+      }
+
+      test('旧版导出的包没有这两个键：照常导入，走缺省', () async {
+        final Uint8List pkg = withExtValues(
+          await exported(<String, Object?>{
+            SrsFieldKeys.deckNewOrder: SrsNewCardOrder.position.wire,
+            SrsFieldKeys.deckNewMix: SrsNewCardMix.mixed.wire,
+          }),
+          (Map<String, Object?> v) => v
+            ..remove(SrsFieldKeys.deckNewOrder)
+            ..remove(SrsFieldKeys.deckAutoOptimize),
+        );
+        final SrsDeckView back = await imported(pkg);
+        expect(back.edits[SrsFieldKeys.deckNewOrder], isNull);
+        expect(back.newCardOrder, SrsNewCardOrder.frequency);
+        expect(back.autoOptimize, isTrue);
+        expect(back.newCardMix, SrsNewCardMix.mixed, reason: '其余键照旧恢复');
+      });
+
+      test('更新版本导出的未知值与未知键：照常导入，出卡按词频，原值保留', () async {
+        final Uint8List pkg = withExtValues(
+          await exported(const <String, Object?>{}),
+          (Map<String, Object?> v) => v
+            ..[SrsFieldKeys.deckNewOrder] = 'fromTheFuture'
+            ..['settingFromTheFuture'] = 1,
+        );
+        final SrsDeckView back = await imported(pkg);
+        expect(back.newCardOrder, SrsNewCardOrder.frequency);
+        expect(back.edits.value(SrsFieldKeys.deckNewOrder), 'fromTheFuture');
+        expect(back.edits['settingFromTheFuture'], isNull);
+      });
+
+      test('导入开关：新卡顺序归牌组预设，自动优化归 FSRS 参数', () async {
+        final Uint8List pkg = await exported(<String, Object?>{
+          SrsFieldKeys.deckNewOrder: SrsNewCardOrder.position.wire,
+          SrsFieldKeys.deckAutoOptimize: false,
+        });
+        final SrsDeckView noFsrs = await imported(
+          pkg,
+          options: kFullOptions.copyWith(withFsrsParams: false),
+        );
+        expect(noFsrs.newCardOrder, SrsNewCardOrder.position);
+        expect(noFsrs.autoOptimize, isTrue);
+        final SrsDeckView noConfigs = await imported(
+          pkg,
+          options: kFullOptions.copyWith(withDeckConfigs: false),
+        );
+        expect(noConfigs.newCardOrder, SrsNewCardOrder.frequency);
+        expect(noConfigs.autoOptimize, isFalse);
+      });
     });
 
     test(
