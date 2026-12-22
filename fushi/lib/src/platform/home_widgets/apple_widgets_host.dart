@@ -9,6 +9,27 @@ import 'package:fushi/src/platform/home_widgets/review_badge.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/platform/home_widgets/home_widget_channel.dart';
 import 'package:fushi/src/platform/home_widgets/home_widget_live_activities.dart';
+import 'package:fushi/src/prefs/app_pref_keys.dart';
+import 'package:fushi/src/prefs/pref_providers.dart';
+import 'package:fushi/src/settings/setting_applicability.dart';
+
+final Provider<SettingApplicabilityInputs> reviewBadgeInputsProvider =
+    Provider<SettingApplicabilityInputs>(
+      (Ref ref) => SettingApplicabilityInputs(
+        modules: ref.watch(
+          appProvider.select((AppModel app) => app.moduleVisibility),
+        ),
+        prefs: ref.watch(preferencesRepositoryProvider),
+      ),
+    );
+
+final AutoDisposeProvider<bool> reviewBadgeEnabledProvider =
+    Provider.autoDispose<bool>(
+      (AutoDisposeProviderRef<bool> ref) => effectiveReviewBadge(
+        ref.watch(reviewBadgeInputsProvider),
+        ref.watch(prefProvider(kReviewAppBadgePref)),
+      ),
+    );
 
 /// 只读当前复习库。关闭时不打开复习库，切换期间不沿用上一个库的数字。
 final AutoDisposeProvider<int> reviewBadgeCountProvider =
