@@ -1251,6 +1251,8 @@
   "srs_retained_copy_title": "Eski sürümden saklanan kopyayı sil",
   "srs_retained_copy_unreadable_status": "Yükseltme öncesindeki tekrar kitaplığı artık okunabilir bir dosya değil, bu yüzden eski sürüme geri dönmek için kullanılamaz. Mevcut tekrar verileriniz etkilenmez.",
   "srs_retained_copy_unreadable_title": "Eski sürümden saklanan kopya hasarlı",
+  "srs_review_app_badge": "Show remaining cards on the app icon",
+  "srs_review_app_badge_hint": "Shows new, learning and due cards in the current review library. Allow badges in iOS notification settings.",
   "srs_review_back_to_decks": "Destelere dön",
   "srs_review_done": "Bugünlük hepsi bitti",
   "srs_review_done_detail": "Bu oturumda $n kart tekrar edildi",

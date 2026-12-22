@@ -1251,6 +1251,8 @@
   "srs_retained_copy_title": "Удалить сохранённую копию старой версии",
   "srs_retained_copy_unreadable_status": "Библиотека повторения до обновления больше не является читаемым файлом, поэтому с её помощью уже нельзя вернуться к старой версии. Текущие данные повторения не затронуты.",
   "srs_retained_copy_unreadable_title": "Сохранённая копия старой версии повреждена",
+  "srs_review_app_badge": "Show remaining cards on the app icon",
+  "srs_review_app_badge_hint": "Shows new, learning and due cards in the current review library. Allow badges in iOS notification settings.",
   "srs_review_back_to_decks": "Назад к колодам",
   "srs_review_done": "На сегодня всё",
   "srs_review_done_detail": "Повторено карточек за сеанс: $n",

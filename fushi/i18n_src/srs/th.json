@@ -1251,6 +1251,8 @@
   "srs_retained_copy_title": "ลบสำเนาเวอร์ชันเก่าที่เก็บไว้",
   "srs_retained_copy_unreadable_status": "คลังการทบทวนจากก่อนการอัปเกรดไม่ใช่ไฟล์ที่อ่านได้อีกต่อไป จึงใช้กลับไปเวอร์ชันเก่าไม่ได้แล้ว ข้อมูลการทบทวนปัจจุบันของคุณไม่ได้รับผลกระทบ",
   "srs_retained_copy_unreadable_title": "สำเนาเวอร์ชันเก่าที่เก็บไว้เสียหาย",
+  "srs_review_app_badge": "Show remaining cards on the app icon",
+  "srs_review_app_badge_hint": "Shows new, learning and due cards in the current review library. Allow badges in iOS notification settings.",
   "srs_review_back_to_decks": "กลับไปที่สำรับ",
   "srs_review_done": "เสร็จหมดแล้วสำหรับวันนี้",
   "srs_review_done_detail": "ทบทวน $n การ์ดในรอบนี้",

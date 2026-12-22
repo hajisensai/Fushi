@@ -1251,6 +1251,8 @@
   "srs_retained_copy_title": "删除旧版本保留副本",
   "srs_retained_copy_unreadable_status": "升级前的复习库已不是可读的文件，不能再用它退回旧版本。当前的复习数据不受影响。",
   "srs_retained_copy_unreadable_title": "旧版本保留副本已损坏",
+  "srs_review_app_badge": "在应用图标上显示待复习数",
+  "srs_review_app_badge_hint": "显示当前复习库今天剩余的新卡、学习中和到期卡总数。需在 iOS 通知设置中允许标记。",
   "srs_review_back_to_decks": "回到牌组",
   "srs_review_done": "今天的复习做完了",
   "srs_review_done_detail": "本次复习了 $n 张",

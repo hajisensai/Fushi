@@ -1251,6 +1251,8 @@
   "srs_retained_copy_title": "Xóa bản sao lưu giữ của phiên bản cũ",
   "srs_retained_copy_unreadable_status": "Thư viện ôn tập từ trước khi nâng cấp không còn là tệp đọc được, nên không thể dùng để quay về phiên bản cũ nữa. Dữ liệu ôn tập hiện tại của bạn không bị ảnh hưởng.",
   "srs_retained_copy_unreadable_title": "Bản sao lưu giữ của phiên bản cũ bị hỏng",
+  "srs_review_app_badge": "Show remaining cards on the app icon",
+  "srs_review_app_badge_hint": "Shows new, learning and due cards in the current review library. Allow badges in iOS notification settings.",
   "srs_review_back_to_decks": "Quay lại bộ thẻ",
   "srs_review_done": "Đã xong cho hôm nay",
   "srs_review_done_detail": "Đã ôn tập $n thẻ trong phiên này",

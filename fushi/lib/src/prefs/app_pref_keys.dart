@@ -52,6 +52,14 @@ import 'package:fushi/src/models/theme_notifier.dart'
 import 'package:fushi/src/utils/misc/update_check_cache.dart'
     show updateCheckCachePrefKey;
 
+/// iOS 复习角标绑定这台设备的系统授权，不同步、不进备份。
+const PrefKey<bool> kReviewAppBadgePref = PrefKey<bool>(
+  'srs_review_app_badge',
+  defaultValue: false,
+  policy: PrefPolicy.local,
+  kind: PrefKind.setting,
+);
+
 /// Windows 上点关闭按钮 / Alt+F4 时把主窗口收进托盘而不是退出（`desktop_tray.dart`）。
 /// 根组件按键订阅它（`prefProvider`）来同步托盘菜单，不靠全局广播。进备份、不跨设备同步、
 /// 不随 Profile（`desktop_` 设备通道形状：别的平台没有托盘，关窗行为是这台电脑的事，

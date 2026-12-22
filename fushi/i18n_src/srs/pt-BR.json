@@ -1251,6 +1251,8 @@
   "srs_retained_copy_title": "Excluir cópia retida da versão antiga",
   "srs_retained_copy_unreadable_status": "A biblioteca de revisão de antes da atualização não é mais um arquivo legível, então não pode mais ser usada para voltar à versão antiga. Seus dados de revisão atuais não são afetados.",
   "srs_retained_copy_unreadable_title": "A cópia retida da versão antiga está danificada",
+  "srs_review_app_badge": "Show remaining cards on the app icon",
+  "srs_review_app_badge_hint": "Shows new, learning and due cards in the current review library. Allow badges in iOS notification settings.",
   "srs_review_back_to_decks": "Voltar aos baralhos",
   "srs_review_done": "Tudo pronto por hoje",
   "srs_review_done_detail": "$n cartões revisados nesta sessão",
