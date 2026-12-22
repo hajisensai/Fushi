@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-22T14:22:54Z",
+ "generatedAt": "2026-12-22T16:41:49Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "e2ef2e2dd5ea04cf7c80f0458f542a29b09781ee",
-  "seq": 38625
+  "sha": "d3e75633c84f114708a304ffb15a06a2baee6562",
+  "seq": 38853
  },
  "builds": [
   {
@@ -145,9 +145,11 @@
   }
  ],
  "pending": {
-  "headSha": "e2ef2e2dd5ea04cf7c80f0458f542a29b09781ee",
-  "headSeq": 38625,
-  "prs": [],
+  "headSha": "d3e75633c84f114708a304ffb15a06a2baee6562",
+  "headSeq": 38853,
+  "prs": [
+   5487
+  ],
   "direct": [
    {
     "sha": "e2ef2e2dd5ea04cf7c80f0458f542a29b09781ee",
@@ -157,16 +159,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51112462255"
    },
    "windows": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51112462051"
    },
    "macos": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51112462051"
    },
    "ios": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51112462051"
    }
   }
  },
@@ -214,6 +220,15 @@
    "mergedAt": "2026-12-22T13:09:51Z",
    "additions": 4295,
    "deletions": 4471,
+   "labels": []
+  },
+  "5487": {
+   "number": 5487,
+   "title": "批量集成 12-22：外部修复 PR、反馈 bug 与已拍板事项",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-22T16:40:05Z",
+   "additions": 92842,
+   "deletions": 12178,
    "labels": []
   }
  }
