@@ -2477,30 +2477,65 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
         Expanded(
           child: LayoutBuilder(
             builder: (BuildContext context, BoxConstraints c) {
-              final double disc = (math.min(c.maxWidth, c.maxHeight) * 0.74)
-                  .clamp(180.0, 560.0);
+              final TextScaler scaler = MediaQuery.textScalerOf(context);
+              final double titleH =
+                  scaler.scale(context.fushiType.headlineSmall.fontSize ?? 24) *
+                  1.3;
+              final double artistH =
+                  scaler.scale(context.fushiType.bodyMedium.fontSize ?? 14) *
+                  1.4;
+              final double lyricH =
+                  scaler.scale(
+                        context.fushiType.headlineMedium.fontSize ?? 28,
+                      ) *
+                      1.25 *
+                      2 +
+                  scaler.scale(context.fushiType.bodyLarge.fontSize ?? 16) *
+                      1.3 *
+                      2 +
+                  scaler.scale(context.fushiType.titleMedium.fontSize ?? 16) *
+                      1.3 +
+                  8;
+              final bool compact = c.maxHeight < 480;
+              final double gapTop = compact ? 12.0 : 28.0;
+              final double gapBottom = compact ? 10.0 : 20.0;
+              final double reserved =
+                  titleH + artistH + lyricH + gapTop + gapBottom;
+              final double availDisc = math.max(0.0, c.maxHeight - reserved);
+              final double disc = math
+                  .min(c.maxWidth * 0.74, availDisc)
+                  .clamp(0.0, 560.0);
               return Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: <Widget>[
-                  _DiscArtLookup(
-                    albumUid: item?.albumUid,
-                    trackPath: item?.path,
-                    builder: (BuildContext context, String? discArt) =>
-                        _SpinningDisc(
-                          coverPath: item?.coverPath,
-                          embeddedFromPath: item?.embeddedCoverPath,
-                          discArtPath: discArt,
-                          size: disc,
-                          spinning: _engine.isPlaying,
+                  if (disc >= 48)
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: _DiscArtLookup(
+                          albumUid: item?.albumUid,
+                          trackPath: item?.path,
+                          builder: (BuildContext context, String? discArt) =>
+                              _SpinningDisc(
+                                coverPath: item?.coverPath,
+                                embeddedFromPath: item?.embeddedCoverPath,
+                                discArtPath: discArt,
+                                size: disc,
+                                spinning: _engine.isPlaying,
+                              ),
                         ),
-                  ),
-                  const SizedBox(height: 28),
-                  Text(
-                    item?.title ?? '',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.fushiType.headlineSmall.copyWith(
-                      fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  if (disc >= 48) SizedBox(height: gapTop),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 24),
+                    child: Text(
+                      item?.title ?? '',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.fushiType.headlineSmall.copyWith(
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
                   ),
                   _buildArtistAlbumLinks(
@@ -2511,8 +2546,8 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
                     ),
                     align: TextAlign.center,
                   ),
-                  const SizedBox(height: 20),
-                  _buildSingleLine(context),
+                  SizedBox(height: gapBottom),
+                  Flexible(flex: 0, child: _buildSingleLine(context)),
                 ],
               );
             },
@@ -4119,7 +4154,7 @@ class _CurrentLyricLine extends StatelessWidget {
                 Text(
                   line.text,
                   textAlign: TextAlign.center,
-                  maxLines: 2,
+                  maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                   style: context.fushiType.headlineMedium.copyWith(
                     fontWeight: FontWeight.w800,
@@ -4130,7 +4165,7 @@ class _CurrentLyricLine extends StatelessWidget {
                   Text(
                     line.translations.first.text,
                     textAlign: TextAlign.center,
-                    maxLines: 1,
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: context.fushiType.bodyLarge.copyWith(
                       color: cs.onSurfaceVariant,
@@ -4142,7 +4177,7 @@ class _CurrentLyricLine extends StatelessWidget {
                     child: Text(
                       next.text,
                       textAlign: TextAlign.center,
-                      maxLines: 1,
+                      maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: context.fushiType.titleMedium.copyWith(
                         color: cs.onSurface.withValues(alpha: 0.4),

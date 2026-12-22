@@ -22,12 +22,11 @@ void main() {
   test('台词绘制被 PushAxisAlignedClip(text_rect_) 裁剪、且成对 Pop', () {
     expect(src, contains('PushAxisAlignedClip'), reason: '台词绘制前必须压入裁剪');
     expect(src, contains('PopAxisAlignedClip'), reason: '必须成对弹出裁剪');
-    // 裁剪矩形必须由 text_rect_ 构成（top==controls_h 即控制带下沿）。
     final String flat = src.replaceAll(RegExp(r'\s+'), ' ');
     expect(
       flat,
-      contains('D2D1::RectF( text_rect_.left, text_rect_.top,'),
-      reason: '裁剪矩形须取 text_rect_（其 top 即控制带下沿 controls_h）',
+      contains('std::max(controls_h, text_rect_.top - bleed_px)'),
+      reason: '裁剪矩形取 text_rect_ 外扩描边 / 投影的量，但上沿不越过控制带下沿 controls_h',
     );
   });
 

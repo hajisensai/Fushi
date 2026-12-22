@@ -29,6 +29,8 @@ class LyricsShellAppleWideLayout {
     Size size,
     EdgeInsets padding, {
     double mirror = 0,
+    TextScaler textScaler = TextScaler.noScaling,
+    TextDirection textDirection = TextDirection.ltr,
   }) {
     final double w = math.max(size.width, 1);
     final double h = math.max(size.height, 1);
@@ -55,12 +57,13 @@ class LyricsShellAppleWideLayout {
     final double startX = left0 + math.max(0, (avail - total) / 2);
     final double panelSpacing = _clampD(availH * 0.018, 8, 20);
     final double metadataHeight = _clampD(availH * 0.1, 50, 72);
+    final double scrubberHeight =
+        LyricsShellAppleNarrowLayout.measureScrubberHeight(
+          textScaler: textScaler,
+          textDirection: textDirection,
+        );
     final double reserved =
-        metadataHeight +
-        kLyricsShellAppleScrubberHeight +
-        64 +
-        34 +
-        panelSpacing * 4;
+        metadataHeight + scrubberHeight + 64 + 34 + panelSpacing * 4;
     final double artworkSize = math.min(
       panelWidth,
       math.max(availH - reserved, 96),
@@ -80,6 +83,7 @@ class LyricsShellAppleWideLayout {
       ),
       panelSpacing: panelSpacing,
       metadataHeight: metadataHeight,
+      scrubberHeight: scrubberHeight,
       artworkSize: artworkSize,
       controlSpacing: _clampD(panelWidth * 0.08, 16, 36),
     );
@@ -95,6 +99,7 @@ class LyricsShellAppleWideLayout {
     required this.lyricsRect,
     required this.panelSpacing,
     required this.metadataHeight,
+    required this.scrubberHeight,
     required this.artworkSize,
     required this.controlSpacing,
   });
@@ -108,6 +113,7 @@ class LyricsShellAppleWideLayout {
   final Rect lyricsRect;
   final double panelSpacing;
   final double metadataHeight;
+  final double scrubberHeight;
   final double artworkSize;
   final double controlSpacing;
 }
@@ -122,29 +128,107 @@ const double kLyricsShellAppleNarrowBarHeight = 110;
 /// 窄屏顶栏（书名 + 读数 + ✕）高度。
 const double kLyricsShellAppleNarrowHeaderHeight = 44;
 
-/// 窄屏单栏几何。
+/// 窄屏单栏几何：顶栏、进度条与底部玻璃条高度按当前 [TextScaler] 实测行高取大
+/// （与 MD3 `_NarrowGeometry.of` HBK048 同口径），系统字号放大到 200% 时不截断。
 class LyricsShellAppleNarrowLayout {
-  factory LyricsShellAppleNarrowLayout(Size size, EdgeInsets padding) {
+  static double _measureLineHeight(
+    TextStyle style, {
+    required TextScaler textScaler,
+    required TextDirection textDirection,
+  }) {
+    final TextPainter painter = TextPainter(
+      text: TextSpan(text: 'Hg', style: style),
+      textScaler: textScaler,
+      textDirection: textDirection,
+      maxLines: 1,
+    )..layout();
+    final double height = painter.height;
+    painter.dispose();
+    return height.ceilToDouble();
+  }
+
+  static double measureScrubberHeight({
+    TextScaler textScaler = TextScaler.noScaling,
+    TextDirection textDirection = TextDirection.ltr,
+  }) {
+    const TextStyle timeStyle = TextStyle(
+      fontSize: 11,
+      fontWeight: FontWeight.w600,
+      height: 1.2,
+    );
+    final double timeLine = _measureLineHeight(
+      timeStyle,
+      textScaler: textScaler,
+      textDirection: textDirection,
+    );
+    return math.max(kLyricsShellAppleScrubberHeight, 14 + 5 + timeLine);
+  }
+
+  static double measureHeaderHeight({
+    TextScaler textScaler = TextScaler.noScaling,
+    TextDirection textDirection = TextDirection.ltr,
+  }) {
+    const TextStyle titleStyle = TextStyle(
+      fontSize: 15,
+      fontWeight: FontWeight.w700,
+      height: 1.25,
+    );
+    const TextStyle metricStyle = TextStyle(
+      fontSize: 11,
+      fontWeight: FontWeight.w500,
+      height: 1.25,
+    );
+    final double titleLine = _measureLineHeight(
+      titleStyle,
+      textScaler: textScaler,
+      textDirection: textDirection,
+    );
+    final double metricLine = _measureLineHeight(
+      metricStyle,
+      textScaler: textScaler,
+      textDirection: textDirection,
+    );
+    return math.max(
+      kLyricsShellAppleNarrowHeaderHeight,
+      titleLine + 2 + metricLine,
+    );
+  }
+
+  factory LyricsShellAppleNarrowLayout(
+    Size size,
+    EdgeInsets padding, {
+    TextScaler textScaler = TextScaler.noScaling,
+    TextDirection textDirection = TextDirection.ltr,
+  }) {
     final double w = math.max(size.width, 1);
     final double h = math.max(size.height, 1);
     final double headerTop = padding.top + 8;
+    final double headerHeight = measureHeaderHeight(
+      textScaler: textScaler,
+      textDirection: textDirection,
+    );
+    final double scrubberHeight = measureScrubberHeight(
+      textScaler: textScaler,
+      textDirection: textDirection,
+    );
+    final double barHeight = math.max(
+      kLyricsShellAppleNarrowBarHeight,
+      10 + scrubberHeight + 4 + 52 + 10,
+    );
     // 有 home indicator 时贴着它上沿；没有安全区时离底 14（Apple Music 迷你条）。
     final double bottomGap = padding.bottom > 0 ? padding.bottom : 14;
     final double availW = math.max(w - padding.horizontal, 1);
     final double barWidth = math.min(availW - 24, 560);
     final double barLeft = padding.left + (availW - barWidth) / 2;
-    final double barTop = h - bottomGap - kLyricsShellAppleNarrowBarHeight;
-    final double lyricsTop =
-        headerTop + kLyricsShellAppleNarrowHeaderHeight + 6;
+    final double barTop = math.max(0.0, h - bottomGap - barHeight);
+    final double lyricsTop = headerTop + headerHeight + 6;
     final double lyricsBottom = barTop - 6;
     return LyricsShellAppleNarrowLayout._(
       headerTop: headerTop,
-      barRect: Rect.fromLTWH(
-        barLeft,
-        barTop,
-        barWidth,
-        kLyricsShellAppleNarrowBarHeight,
-      ),
+      headerHeight: headerHeight,
+      scrubberHeight: scrubberHeight,
+      barHeight: barHeight,
+      barRect: Rect.fromLTWH(barLeft, barTop, barWidth, barHeight),
       lyricsRect: Rect.fromLTWH(
         padding.left + 8,
         lyricsTop,
@@ -156,11 +240,17 @@ class LyricsShellAppleNarrowLayout {
 
   const LyricsShellAppleNarrowLayout._({
     required this.headerTop,
+    required this.headerHeight,
+    required this.scrubberHeight,
+    required this.barHeight,
     required this.barRect,
     required this.lyricsRect,
   });
 
   final double headerTop;
+  final double headerHeight;
+  final double scrubberHeight;
+  final double barHeight;
   final Rect barRect;
   final Rect lyricsRect;
 }
