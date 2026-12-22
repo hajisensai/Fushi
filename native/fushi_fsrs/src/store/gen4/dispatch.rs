@@ -597,17 +597,16 @@ fn run(
         }
         // ------------------------------------------------------------ 复习库重建（cmd/collection_rebuild.rs）
         // 切换之前不碰 profile 的集合，不作废它的缓存；切换 / 换回整份作废。
-        "collection_rebuild_begin" => {
-            c.write(|t| cmd::collection_rebuild::begin(t, profile, req))?
-        }
+        // 建与核对不在写锁里（那边的文件头「不挡作答」）。
+        "collection_rebuild_begin" => cmd::collection_rebuild::begin(c, profile, req)?,
+        "collection_rebuild_check" => cmd::collection_rebuild::check(c, profile, req)?,
         "collection_rebuild_receive" => {
             c.write(|t| cmd::collection_rebuild::receive(t, profile, req))?
         }
         "collection_rebuild_state" => c.read(|t| cmd::collection_rebuild::state(t, profile))?,
-        // 只写本连接的临时表；读连接开着 query_only，临时表也写不了，所以走写连接、不推进写入代数。
-        "collection_content" => {
-            c.write_local(|t| cmd::collection_rebuild::content(t, col_of(t, profile)?, req))?
-        }
+        "collection_content" => read_col(c, profile, |t, col| {
+            cmd::collection_rebuild::content(t, col, req)
+        })?,
         "collection_rebuild_abort" => c.write(|t| cmd::collection_rebuild::abort(t, profile))?,
         "collection_rebuild_discard" => {
             c.write(|t| cmd::collection_rebuild::discard(t, profile, req))?

@@ -3,11 +3,12 @@
 //!
 //! | 命令 | 读 / 写 | 做什么 |
 //! |---|---|---|
-//! | `collection_rebuild_begin {profile, now}` | 一个写事务 | 没有暂存集合就建；有就把原库之后的变化补进去；核对两边内容相同 |
+//! | `collection_rebuild_begin {profile, now}` | 读快照 + 许多小写事务 | 没有暂存集合就建；有就把原库之后的变化补进去；核对两边内容相同 |
 //! | `collection_rebuild_receive {profile, now, collection, dir, supersedes}` | 一个写事务 | 绑一个空的暂存集合，去收别的设备重建好的那一份 |
 //! | `collection_rebuild_state {profile}` | 读快照 | 暂存集合、保留的旧集合、被取代的集合 |
-//! | `collection_content {profile}` | 临时表 | 内容摘要与规模（跨集合、跨设备可比） |
-//! | `collection_rebuild_switch {profile, now, verified, allowMissing?}` | 一个写事务 | 核对之后把 profile 换绑到暂存集合，旧集合原样保留 |
+//! | `collection_content {profile}` | 读快照 | 内容摘要与规模（跨集合、跨设备可比） |
+//! | `collection_rebuild_check {profile, verified, allowMissing?}` | 读快照 | 切换前的两道核对，过了给一个 `token` |
+//! | `collection_rebuild_switch {profile, now, verified, allowMissing?, token?}` | 一个写事务 | 核对之后把 profile 换绑到暂存集合，旧集合原样保留 |
 //! | `collection_rebuild_abort {profile}` | 一个写事务 | 丢掉暂存集合 |
 //! | `collection_rebuild_revert {profile, collection, now}` | 一个写事务 | 换回保留着的旧集合 |
 //! | `collection_rebuild_discard {profile, collection?}` | 一个写事务 | 用户确认后删掉保留着的旧集合（不给 `collection` = 全部） |
@@ -20,6 +21,15 @@
 //! 还是原样，要么已经整个换好，没有中间态。系统 uid 不出现在 `profile_uids` / `read_lib` 里（列 profile 的语句都带
 //! `substr(profile_uid, 1, 8) != 'rebuild-'`），无主数据扫描
 //! 看不见、也就删不掉它们；删 profile 时随它一起删（[purge_owned]），profile 的库并进另一个 profile 时改挂到那边（[rehome]）。
+//!
+//! # 不挡作答
+//!
+//! 大库摊一遍内容、写一份新集合要几十秒到几分钟，复习照常进行，所以都不在写锁里做：比较在读连接的一个快照里算，两侧的内容摊在
+//! 命令自己的临时库里（[Items]）；写入切成一个个 [SLICE_MS] 左右的小事务，每个事务之间放开写锁。期间原库变了，下一轮比较看得见、
+//! 再补（[begin]）。建到一半的暂存集合在来历里记着 `filling`：进程没了，下次从差额接着建，时刻的取法不变。
+//!
+//! 切换前的核对也在快照里算（[check]），给出的 `token` 是两个集合当时的状态（[token_of]：语义摘要、版本向量、扣住的操作、派生层
+//! 配置）；[switch] 在写事务里只重算 `token`，没变就等于刚核对过，变了就是 `stale`、什么都不改。
 //!
 //! # 加密记忆跟着走
 //!
@@ -55,7 +65,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use rusqlite::params;
+use std::time::{Duration, Instant};
+
+use rusqlite::{Connection, params};
 use serde_json::{Value, json};
 use sha2::Digest as _;
 
@@ -67,6 +79,7 @@ use crate::store::gen4::derive::{Index, Ref, body_of};
 use crate::store::gen4::discard::discard_collection;
 use crate::store::gen4::identity::{BindingChanged, DERIVE_CFG_OF_SQL};
 use crate::store::gen4::ingest::{Settle, ingest_settle};
+use crate::store::gen4::kernel::G4Core;
 use crate::store::gen4::local;
 use crate::store::gen4::native::Native;
 use crate::store::gen4::refresh::{TALLY_KEY, Tally};
@@ -170,13 +183,44 @@ pub fn refuse_join(
 
 // ---------------------------------------------------------------------- 内容表
 
-/// 内容表：一次比较最多两侧（0 = 源，1 = 目标）。TEMP：每连接一份，不进库文件、不随同步走；大库几百万行也不占堆内存。
-/// `ord` / `sub` 是写进目标集合的顺序：按原来的时刻（日志按发生时刻、同一时刻按原来的先后），新集合的 HLC 就与原来同序。
-const TABLE_SQL: &str = "CREATE TEMP TABLE IF NOT EXISTS rebuild_items (\
+/// 内容表：一次比较最多两侧（0 = 源，1 = 目标）。放在这条命令自己的临时库里（SQLite 私有临时文件，连接一关就没了）：不占库的
+/// 写锁，大库几百万行也不占堆内存。`ord` / `sub` 是写进目标集合的顺序：按原来的时刻（日志按发生时刻、同一时刻按原来的先后），新
+/// 集合的 HLC 就与原来同序。主键是摘要、写入是随机的，页缓存小了会随规模翻倍地慢，所以给 [ITEMS_CACHE_KIB]。
+const TABLE_SQL: &str = "CREATE TABLE items (\
        side INTEGER NOT NULL, key BLOB NOT NULL, val BLOB NOT NULL, what INTEGER NOT NULL, \
        ord INTEGER NOT NULL, sub INTEGER NOT NULL, kind INTEGER NOT NULL, body BLOB NOT NULL, \
        PRIMARY KEY (side, key)) WITHOUT ROWID;\
-     DELETE FROM temp.rebuild_items;";
+     CREATE TABLE todo (seq INTEGER PRIMARY KEY, kind INTEGER NOT NULL, body BLOB NOT NULL, at INTEGER NOT NULL);";
+const ITEMS_CACHE_KIB: i64 = 32 * 1024;
+
+/// 一条命令的临时库（[TABLE_SQL]）。
+struct Items(Connection);
+
+impl Items {
+    fn open() -> Result<Items, String> {
+        let c = Connection::open("").map_err(sql)?;
+        c.execute_batch(&format!(
+            "PRAGMA journal_mode = OFF; PRAGMA synchronous = OFF; PRAGMA cache_size = -{ITEMS_CACHE_KIB}; {TABLE_SQL} BEGIN"
+        ))
+        .map_err(sql)?;
+        Ok(Items(c))
+    }
+
+    fn clear(&self, side: i64) -> Result<(), String> {
+        self.0
+            .execute("DELETE FROM items WHERE side = ?1", [side])
+            .map_err(sql)?;
+        Ok(())
+    }
+
+    fn count(&self, q: &str) -> Result<i64, String> {
+        self.0
+            .prepare_cached(q)
+            .map_err(sql)?
+            .query_row([], |r| r.get(0))
+            .map_err(sql)
+    }
+}
 
 /// [what] 列：一行内容是哪一类（规模按它数）。
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -215,6 +259,7 @@ fn short(parts: &[&[u8]]) -> [u8; 20] {
 /// 一侧的扫描。
 struct Scan<'t, 'c> {
     t: &'t Truth<'c>,
+    items: &'t Items,
     ix: Index<'t, 'c>,
     side: i64,
     unresolved: u64,
@@ -240,10 +285,10 @@ impl Scan<'_, '_> {
         let mut parts: Vec<&[u8]> = vec![&space];
         parts.extend_from_slice(key);
         let bytes = body.encode();
-        self.t
-            .conn()
+        self.items
+            .0
             .prepare_cached(
-                "INSERT OR IGNORE INTO temp.rebuild_items (side, key, val, what, ord, sub, kind, body) \
+                "INSERT OR IGNORE INTO items (side, key, val, what, ord, sub, kind, body) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             )
             .map_err(sql)?
@@ -435,14 +480,11 @@ impl Scan<'_, '_> {
 }
 
 /// 把集合 [col] 此刻生效的内容摊进内容表的 [side] 侧（文件头「内容是什么」）。返回有未裁决并发冲突的寄存器数。
-fn scan(t: &Truth<'_>, col: i64, side: i64) -> Result<u64, String> {
-    t.conn()
-        .prepare_cached("DELETE FROM temp.rebuild_items WHERE side = ?1")
-        .map_err(sql)?
-        .execute([side])
-        .map_err(sql)?;
+fn scan(t: &Truth<'_>, items: &Items, col: i64, side: i64) -> Result<u64, String> {
+    items.clear(side)?;
     let mut s = Scan {
         t,
+        items,
         ix: Index::new(t, col),
         side,
         unresolved: 0,
@@ -454,25 +496,13 @@ fn scan(t: &Truth<'_>, col: i64, side: i64) -> Result<u64, String> {
     Ok(s.unresolved)
 }
 
-fn table(t: &Truth<'_>) -> Result<(), String> {
-    t.conn().execute_batch(TABLE_SQL).map_err(sql)
-}
-
-fn clear(t: &Truth<'_>) -> Result<(), String> {
-    t.conn()
-        .execute_batch("DELETE FROM temp.rebuild_items")
-        .map_err(sql)
-}
-
 /// 一侧的摘要与规模：`{digest, counts}`。
-fn summary(t: &Truth<'_>, side: i64) -> Result<Value, String> {
+fn summary(items: &Items, side: i64) -> Result<Value, String> {
     let mut h = sha2::Sha256::new();
     let mut by: BTreeMap<i64, i64> = BTreeMap::new();
-    let mut stmt = t
-        .conn()
-        .prepare_cached(
-            "SELECT key, val, what FROM temp.rebuild_items WHERE side = ?1 ORDER BY key",
-        )
+    let mut stmt = items
+        .0
+        .prepare_cached("SELECT key, val, what FROM items WHERE side = ?1 ORDER BY key")
         .map_err(sql)?;
     let mut rows = stmt.query([side]).map_err(sql)?;
     while let Some(r) = rows.next().map_err(sql)? {
@@ -488,34 +518,27 @@ fn summary(t: &Truth<'_>, side: i64) -> Result<Value, String> {
 }
 
 /// 源（0 侧）有、目标（1 侧）没有或值不同的行数，与反过来目标多出来的行数。
-fn gaps(t: &Truth<'_>) -> Result<(i64, i64), String> {
-    let count = |q: &str| -> Result<i64, String> {
-        t.conn()
-            .prepare_cached(q)
-            .map_err(sql)?
-            .query_row([], |r| r.get(0))
-            .map_err(sql)
-    };
+fn gaps(items: &Items) -> Result<(i64, i64), String> {
     Ok((
-        count(MISSING_COUNT_SQL)?,
-        count(
-            "SELECT COUNT(*) FROM temp.rebuild_items b WHERE b.side = 1 AND NOT EXISTS \
-             (SELECT 1 FROM temp.rebuild_items a WHERE a.side = 0 AND a.key = b.key)",
+        items.count(MISSING_COUNT_SQL)?,
+        items.count(
+            "SELECT COUNT(*) FROM items b WHERE b.side = 1 AND NOT EXISTS \
+             (SELECT 1 FROM items a WHERE a.side = 0 AND a.key = b.key)",
         )?,
     ))
 }
 
-const MISSING_COUNT_SQL: &str = "SELECT COUNT(*) FROM temp.rebuild_items a WHERE a.side = 0 AND NOT EXISTS \
-     (SELECT 1 FROM temp.rebuild_items b WHERE b.side = 1 AND b.key = a.key AND b.val = a.val)";
+const MISSING_COUNT_SQL: &str = "SELECT COUNT(*) FROM items a WHERE a.side = 0 AND NOT EXISTS \
+     (SELECT 1 FROM items b WHERE b.side = 1 AND b.key = a.key AND b.val = a.val)";
 
 /// 源里有、目标里没有的条数（笔记 / 修改 / 复习 / 查词），与两边都有而值不同的条数 `changed`。收别人重建的库时用：前者是本机还没
 /// 同步出去的，后者可能是本机离线改的、也可能是对方重建之后又改的，分不清，一并报给用户。
-fn missing(t: &Truth<'_>) -> Result<Value, String> {
-    let mut stmt = t
-        .conn()
+fn missing(items: &Items) -> Result<Value, String> {
+    let mut stmt = items
+        .0
         .prepare_cached(
-            "SELECT a.what, COUNT(*) FROM temp.rebuild_items a WHERE a.side = 0 AND NOT EXISTS \
-             (SELECT 1 FROM temp.rebuild_items b WHERE b.side = 1 AND b.key = a.key) GROUP BY a.what",
+            "SELECT a.what, COUNT(*) FROM items a WHERE a.side = 0 AND NOT EXISTS \
+             (SELECT 1 FROM items b WHERE b.side = 1 AND b.key = a.key) GROUP BY a.what",
         )
         .map_err(sql)?;
     let rows = stmt
@@ -528,7 +551,7 @@ fn missing(t: &Truth<'_>) -> Result<Value, String> {
     let (notes, reviews, lookups) = (n(What::Note), n(What::Log), n(What::Lookup));
     Ok(json!({
         "notes": notes, "reviews": reviews, "lookups": lookups,
-        "edits": all - notes - reviews - lookups, "changed": gaps(t)?.0 - all,
+        "edits": all - notes - reviews - lookups, "changed": gaps(items)?.0 - all,
     }))
 }
 
@@ -569,75 +592,189 @@ fn caches_differ(t: &Truth<'_>, a: i64, b: i64) -> Result<Option<String>, String
 
 // ---------------------------------------------------------------------- 建与补
 
-/// 把 0 侧有、1 侧没有的内容按原来的时刻顺序写进集合 [col]。
-fn write_missing(t: &Truth<'_>, col: i64, now: i64, fresh: bool) -> Result<(), String> {
-    let mut nat = Native::open(t, col)?;
-    let mut ix = Index::new(t, col);
-    {
-        let mut stmt = t
-            .conn()
-            .prepare_cached(
-                "SELECT a.kind, a.body, a.ord FROM temp.rebuild_items a WHERE a.side = 0 AND NOT EXISTS \
-                 (SELECT 1 FROM temp.rebuild_items b WHERE b.side = 1 AND b.key = a.key AND b.val = a.val) \
-                 ORDER BY a.ord, a.sub, a.key",
-            )
-            .map_err(sql)?;
-        let mut rows = stmt.query([]).map_err(sql)?;
-        while let Some(r) = rows.next().map_err(sql)? {
-            let kind: u16 = r.get(0).map_err(sql)?;
-            let bytes: Vec<u8> = r.get(1).map_err(sql)?;
-            let at: i64 = r.get(2).map_err(sql)?;
-            let body = Body4::decode(kind, BODY_FMT, &bytes)
-                .map_err(|e| format!("collection_rebuild: {e:?}"))?;
-            // 新建的集合沿用原来的时刻（「修改于」、与以后并发写入的先后都不变），但不晚于现在：时刻是别的设备 / 导入给的，
-            // 拿未来的时刻当本机的「现在」会把本机时钟推到那里。补写用现在。日志原来的先后另由带着的来历定（`cache.rs`
-            // [LogSource]），不靠这个时刻。
-            let wall = if fresh { at.clamp(0, now) } else { now };
-            nat.write(&mut ix, body, wall)?;
-        }
+/// 一个写事务大约占多久写锁（毫秒）：复习的作答排在它后面也感觉不到。
+const SLICE_MS: u128 = 60;
+/// 两个写事务之间让出写锁的时间：标准库的互斥锁不保证先来先得，立刻再拿会把等着的作答一直压在后面。
+const YIELD: Duration = Duration::from_millis(3);
+
+/// 把 0 侧有、1 侧没有的内容按原来的时刻顺序排进 `todo`。返回条数。
+fn plan_fill(items: &Items) -> Result<i64, String> {
+    items
+        .0
+        .execute_batch(
+            "DELETE FROM todo; \
+             INSERT INTO todo (kind, body, at) \
+             SELECT a.kind, a.body, a.ord FROM items a WHERE a.side = 0 AND NOT EXISTS \
+             (SELECT 1 FROM items b WHERE b.side = 1 AND b.key = a.key AND b.val = a.val) \
+             ORDER BY a.ord, a.sub, a.key",
+        )
+        .map_err(sql)?;
+    items.count("SELECT COUNT(*) FROM todo")
+}
+
+/// 把 `1..=total` 分成一段段小事务做：每段调一次 [step]（自己开写事务），条数按上一段的耗时向 [SLICE_MS] 靠；段间让出写锁。
+fn sliced(total: i64, mut step: impl FnMut(i64, i64) -> Result<(), String>) -> Result<(), String> {
+    let mut next = 1;
+    let mut rows: i64 = if cfg!(test) { 2 } else { 64 };
+    while next <= total {
+        let at = Instant::now();
+        let last = (next + rows - 1).min(total);
+        step(next, last)?;
+        next = last + 1;
+        let took = at.elapsed().as_millis().max(1);
+        rows = (rows as u128 * SLICE_MS / took).clamp(rows as u128 / 2, rows as u128 * 2) as i64;
+        rows = rows.clamp(8, 4096);
+        std::thread::sleep(YIELD);
+        #[cfg(test)]
+        tests::between()?;
     }
-    let mode = if fresh {
-        Settle::Rebuild
-    } else {
-        Settle::Incremental
-    };
-    ingest_settle(t, &mut ix, col, mode)?;
     Ok(())
 }
 
-/// 1 侧多出来的只有标签（原库后来删了标签）时在集合 [col] 里删掉它们；有别的多出来（原库彻底清除过东西）= false。
-fn remove_extra(t: &Truth<'_>, col: i64, now: i64) -> Result<bool, String> {
-    let extra: Vec<(i64, u16, Vec<u8>)> = {
+/// 把 `todo` 写进暂存集合 [dst]（文件头「不挡作答」）。[fresh] = 第一次建：派生索引随写随判，别名表与缓存行攒到 [finish] 再做
+/// （每段都重算一遍别名表，花的时间会随规模平方地长）。
+fn fill(
+    c: &G4Core,
+    profile: &str,
+    items: &Items,
+    dst: &Binding,
+    now: i64,
+    fresh: bool,
+) -> Result<(), String> {
+    sliced(plan_fill(items)?, |from, to| {
+        c.write(|t| {
+            still(t, profile, dst)?;
+            let mut nat = Native::open(t, dst.col)?;
+            let mut ix = Index::new(t, dst.col);
+            ix.hold_aliases(fresh);
+            let mut stmt = items
+                .0
+                .prepare_cached(
+                    "SELECT kind, body, at FROM todo WHERE seq BETWEEN ?1 AND ?2 ORDER BY seq",
+                )
+                .map_err(sql)?;
+            let mut got = stmt.query([from, to]).map_err(sql)?;
+            while let Some(r) = got.next().map_err(sql)? {
+                let kind: u16 = r.get(0).map_err(sql)?;
+                let bytes: Vec<u8> = r.get(1).map_err(sql)?;
+                let at: i64 = r.get(2).map_err(sql)?;
+                let body = Body4::decode(kind, BODY_FMT, &bytes)
+                    .map_err(|e| format!("collection_rebuild: {e:?}"))?;
+                // 新建的集合沿用原来的时刻（「修改于」、与以后并发写入的先后都不变），但不晚于现在：时刻是别的设备 / 导入给的，
+                // 拿未来的时刻当本机的「现在」会把本机时钟推到那里。补写用现在。日志原来的先后另由带着的来历定（`cache.rs`
+                // [LogSource]），不靠这个时刻。
+                let wall = if fresh { at.clamp(0, now) } else { now };
+                nat.write(&mut ix, body, wall)?;
+            }
+            if fresh {
+                ix.settle_derived()?;
+            } else {
+                ingest_settle(t, &mut ix, dst.col, Settle::Incremental)?;
+            }
+            Ok(())
+        })
+    })?;
+    if fresh {
+        finish(c, profile, dst, now)?;
+    }
+    Ok(())
+}
+
+/// 第一次建的写入都落完了：重算别名表（一个事务），再分段物化缓存行，最后去掉来历里的 `filling`。
+fn finish(c: &G4Core, profile: &str, dst: &Binding, now: i64) -> Result<(), String> {
+    c.write(|t| {
+        still(t, profile, dst)?;
+        let mut ix = Index::new(t, dst.col);
+        ix.force_aliases();
+        ix.settle_derived()?;
+        ix.cache_slices_begin()
+    })?;
+    let (notes, cards) = c.read(|t| snapshot(t, |t| Index::new(t, dst.col).cache_worklist()))?;
+    let part = |v: &[Ref], from: i64, to: i64| -> BTreeSet<Ref> {
+        v[from as usize - 1..to as usize].iter().cloned().collect()
+    };
+    sliced(notes.len() as i64, |from, to| {
+        c.write(|t| {
+            still(t, profile, dst)?;
+            Index::new(t, dst.col).cache_slice(part(&notes, from, to), BTreeSet::new())
+        })
+    })?;
+    let bare: Vec<Ref> = c.read(|t| {
         let mut stmt = t
             .conn()
-            .prepare_cached(
-                "SELECT b.what, b.kind, b.body FROM temp.rebuild_items b WHERE b.side = 1 AND NOT EXISTS \
-                 (SELECT 1 FROM temp.rebuild_items a WHERE a.side = 0 AND a.key = b.key)",
-            )
+            .prepare_cached("SELECT 1 FROM cards WHERE col = ?1 AND id = ?2")
             .map_err(sql)?;
-        let rows = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
-            .map_err(sql)?;
-        rows.collect::<Result<_, _>>().map_err(sql)?
-    };
-    if extra
-        .iter()
-        .any(|(w, ..)| *w != What::Tag as i64 && *w != What::TagOrder as i64)
-    {
-        return Ok(false);
+        let mut out = Vec::new();
+        for r in &cards {
+            if !stmt.exists(params![dst.col, r]).map_err(sql)? {
+                out.push(r.clone());
+            }
+        }
+        Ok(out)
+    })?;
+    sliced(bare.len() as i64, |from, to| {
+        c.write(|t| {
+            still(t, profile, dst)?;
+            Index::new(t, dst.col).cache_slice(BTreeSet::new(), part(&bare, from, to))
+        })
+    })?;
+    c.write(|t| {
+        still(t, profile, dst)?;
+        Index::new(t, dst.col).cache_slices_end()?;
+        let source = mark_of(t, profile)?
+            .and_then(|m| m["source"].as_str().and_then(Id::parse))
+            .ok_or("collection_rebuild: the staged library has no record")?;
+        put_mark(t, profile, &source, now, None)
+    })
+}
+
+/// 小事务之间暂存集合可能被丢掉 / 换掉（取消、删 profile、另一个窗口）：不是 [dst] 了就停。
+fn still(t: &Truth<'_>, profile: &str, dst: &Binding) -> Result<(), String> {
+    match t.binding_of(&staging_uid(profile))? {
+        Some(b) if b.col == dst.col && b.collection == dst.collection => Ok(()),
+        _ => Err("collection_rebuild: the rebuild was cancelled".to_owned()),
     }
-    if extra.is_empty() {
-        return Ok(true);
+}
+
+/// 1 侧多出来的：只有标签（原库后来删了标签）= 该删的那些 `(笔记, 标签)`；有别的（原库彻底清除过东西）= None。
+fn extra_tags(items: &Items) -> Result<Option<Vec<(Key, String)>>, String> {
+    let mut stmt = items
+        .0
+        .prepare_cached(
+            "SELECT b.what, b.kind, b.body FROM items b WHERE b.side = 1 AND NOT EXISTS \
+             (SELECT 1 FROM items a WHERE a.side = 0 AND a.key = b.key)",
+        )
+        .map_err(sql)?;
+    let mut rows = stmt.query([]).map_err(sql)?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().map_err(sql)? {
+        let what: i64 = r.get(0).map_err(sql)?;
+        if what == What::TagOrder as i64 {
+            continue;
+        }
+        if what != What::Tag as i64 {
+            return Ok(None);
+        }
+        let kind: u16 = r.get(1).map_err(sql)?;
+        let bytes: Vec<u8> = r.get(2).map_err(sql)?;
+        if let Ok(Body4::TagAdd { note, tag }) = Body4::decode(kind, BODY_FMT, &bytes) {
+            out.push((note, tag));
+        }
+    }
+    Ok(Some(out))
+}
+
+fn remove_tags(t: &Truth<'_>, col: i64, tags: Vec<(Key, String)>, now: i64) -> Result<(), String> {
+    if tags.is_empty() {
+        return Ok(());
     }
     let mut nat = Native::open(t, col)?;
     let mut ix = Index::new(t, col);
-    for (_, kind, bytes) in extra {
-        if let Ok(Body4::TagAdd { note, tag }) = Body4::decode(kind, BODY_FMT, &bytes) {
-            nat.write(&mut ix, Body4::TagRemove { note, tag }, now)?;
-        }
+    for (note, tag) in tags {
+        nat.write(&mut ix, Body4::TagRemove { note, tag }, now)?;
     }
     ingest_settle(t, &mut ix, col, Settle::Incremental)?;
-    Ok(true)
+    Ok(())
 }
 
 fn now_of(req: &Value, op: &str) -> Result<i64, String> {
@@ -739,103 +876,283 @@ fn drop_staging(t: &Truth<'_>, owner: &str) -> Result<bool, String> {
     Ok(had)
 }
 
-/// `collection_rebuild_begin`：建暂存集合，或把原库之后的变化补进已有的那个（幂等：没变化就只是核对）。原库彻底清除过暂存集合
-/// 里已有的东西时丢掉它重建（回包 `restarted`，集合标识是新的：清除过的内容不该留在新库的历史里）。
-pub fn begin(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value, String> {
-    let now = now_of(req, "collection_rebuild_begin")?;
+/// 集合 [col] 此刻的状态：语义摘要（活着的写入、标签、日志、定义、媒体、查词）、版本向量、扣住的操作、派生层配置。内容（[scan]）与
+/// 缓存行都是它们的函数，所以两次相同 = 内容没变。只读派生层维护好的表，大库也只要几十毫秒。
+fn token_of(t: &Truth<'_>, col: i64) -> Result<String, String> {
+    let mut h = sha2::Sha256::new();
+    let mut put = |s: &str| {
+        h.update((s.len() as u64).to_le_bytes());
+        h.update(s.as_bytes());
+    };
+    put(&Index::new(t, col).digest()?);
+    let mut stmt = t.conn().prepare_cached(DERIVE_CFG_OF_SQL).map_err(sql)?;
+    let mut rows = stmt.query([col]).map_err(sql)?;
+    while let Some(r) = rows.next().map_err(sql)? {
+        put(&r.get::<_, String>(0).map_err(sql)?);
+        put(&r.get::<_, String>(1).map_err(sql)?);
+    }
+    drop(rows);
+    Ok(super::hex(&h.finalize()))
+}
+
+/// [begin] 一轮比较的结果（一个读快照）。
+struct Compared {
+    src: Binding,
+    /// 能接着用的暂存集合：本机为现在这份库建的、没有别的作者写过。
+    dst: Option<Binding>,
+    /// 它还没第一次建完（[mark_filling]）。
+    filling: bool,
+    unresolved: u64,
+    /// 源（有暂存集合时）的 [token_of]。
+    token: String,
+    /// 两侧差多少（[gaps]）；没有暂存集合时没意义。
+    gaps: (i64, i64),
+    /// 内容相同之后缓存行还不同的地方。
+    differ: Option<String>,
+    supersedes: Vec<Value>,
+}
+
+fn compare(t: &Truth<'_>, items: &Items, profile: &str) -> Result<Compared, String> {
     let src = bound(t, profile, "collection_rebuild_begin")?;
-    table(t)?;
-    let unresolved = scan(t, src.col, 0)?;
-    let mark = mark_of(t, profile)?;
-    let kept = match t.binding_of(&staging_uid(profile))? {
+    let unresolved = scan(t, items, src.col, 0)?;
+    items.clear(1)?;
+    let mark = mark_of(t, profile)?.unwrap_or(Value::Null);
+    let dst = match t.binding_of(&staging_uid(profile))? {
         Some(b)
-            if mark.as_ref().is_some_and(|m| {
-                m["mode"] == json!("build") && m["source"] == json!(src.collection.text())
-            }) =>
+            if mark["mode"] == json!("build")
+                && mark["source"] == json!(src.collection.text())
+                // 切换前不会有别的作者写暂存集合；有（位置被人动过）就不沿用。
+                && t.applied(b.col)?.0.len() <= 1 =>
         {
-            scan(t, b.col, 1)?;
-            // 切换前不会有别的作者写暂存集合；有（位置被人动过）就不沿用。
-            (t.applied(b.col)?.0.len() <= 1 && remove_extra(t, b.col, now)?).then_some(b)
+            Some(b)
         }
         _ => None,
     };
-    let kept = match kept {
-        Some(b) => {
-            write_missing(t, b.col, now, false)?;
-            // 续做期间原库可能新见到加密的位置。
-            carry_seals(t, src.col, b.col)?;
-            scan(t, b.col, 1)?;
-            // 补完仍不同（时钟快过的设备留下的「未来」日志在暂存集合里按上限排，之后的新复习插不到它前面）：整个重建。
-            mismatch(t, src.col, b.col)?.is_none().then_some(b)
-        }
-        None => None,
+    let mut out = Compared {
+        token: token_of(t, src.col)?,
+        supersedes: supersedes_of(t, &src)?,
+        filling: mark["filling"] == json!(true),
+        unresolved,
+        gaps: (0, 0),
+        differ: None,
+        src,
+        dst,
     };
-    let restarted = kept.is_none() && drop_staging(t, profile)?;
-    let (col, fresh) = match &kept {
-        Some(b) => (b.col, false),
-        None => {
-            let id = Id::new_v7(now.max(0) as u64);
-            let col = stage(t, profile, &src, &id, &rebuilt_dir(&id), now)?;
-            let salts = Index::new(t, src.col).trusted_salts()?;
-            Native::open(t, col)?.write_salts(&mut Index::new(t, col), &salts, 0)?;
-            meta_put(
-                t,
-                &format!("{REBUILD_PREFIX}{profile}"),
-                &json!({"mode": "build", "source": src.collection.text(), "at": now}).to_string(),
-            )?;
-            t.conn()
-                .execute("DELETE FROM temp.rebuild_items WHERE side = 1", [])
-                .map_err(sql)?;
-            write_missing(t, col, now, true)?;
-            (col, true)
+    if let Some(b) = &out.dst {
+        scan(t, items, b.col, 1)?;
+        out.gaps = gaps(items)?;
+        // 没建完的还没有缓存行（[finish]）。
+        if out.gaps == (0, 0) && !out.filling {
+            out.differ = caches_differ(t, out.src.col, b.col)?;
         }
-    };
-    let content = verify(t, src.col, col)?;
-    clear(t)?;
-    let b = t
-        .binding(col)?
-        .ok_or("collection_rebuild_begin: the staged collection vanished")?;
-    Ok(json!({
-        "uid": b.profile,
-        "collection": b.collection.text(),
-        "dir": b.dir,
-        "source": src.collection.text(),
-        "supersedes": supersedes_of(t, &src)?,
-        "digest": content["digest"],
-        "counts": content["counts"],
-        "unresolved": unresolved,
-        "created": fresh,
-        "restarted": restarted,
-    }))
+    }
+    Ok(out)
 }
 
-/// 两道核对（文件头「内容是什么」）：0 侧已经是源。没过 = 报错，调用方整笔回滚。
-fn verify(t: &Truth<'_>, src: i64, dst: i64) -> Result<Value, String> {
-    scan(t, dst, 1)?;
-    if let Some(what) = mismatch(t, src, dst)? {
-        return Err(format!("collection_rebuild: {what}; nothing was changed"));
+/// 暂存集合的来历（[REBUILD_PREFIX]）。[filling] = 还没第一次建完：接着建时时刻照原来的取，不用「现在」。
+fn put_mark(
+    t: &Truth<'_>,
+    profile: &str,
+    source: &Id,
+    now: i64,
+    filling: Option<i64>,
+) -> Result<(), String> {
+    let mut m = json!({"mode": "build", "source": source.text(), "at": now});
+    if let Some(total) = filling {
+        m["filling"] = json!(true);
+        m["total"] = json!(total);
     }
-    summary(t, 1)
+    meta_put(t, &format!("{REBUILD_PREFIX}{profile}"), &m.to_string())
 }
 
-/// 两侧都摊好之后：目标 [dst] 与源 [src] 哪里不同（None = 一样）。
-fn mismatch(t: &Truth<'_>, src: i64, dst: i64) -> Result<Option<String>, String> {
-    let (lost, extra) = gaps(t)?;
-    if lost != 0 || extra != 0 {
-        return Ok(Some(format!(
-            "the rebuilt library is not the same content ({lost} missing or different, {extra} extra)"
-        )));
+/// 原库一直在变时最多补几轮；还没追上 = 回包 `busy`，已经建好的留着，下次接着补。
+const ROUNDS: usize = 6;
+
+/// `collection_rebuild_begin`：建暂存集合，或把原库之后的变化补进已有的那个（幂等：没变化就只是核对），直到某一个快照里两边内容
+/// 与缓存行都相同。原库彻底清除过暂存集合里已有的东西、或补不成一样时丢掉它重建（回包 `restarted`，集合标识是新的：清除过的内容
+/// 不该留在新库的历史里）。不占写锁（文件头「不挡作答」）。
+pub fn begin(c: &G4Core, profile: &str, req: &Value) -> Result<Value, String> {
+    let now = now_of(req, "collection_rebuild_begin")?;
+    let items = Items::open()?;
+    let (mut created, mut restarted) = (false, false);
+    // 上一轮补完时源的状态：没变过还是不同 = 补写补不成一样。
+    let mut filled: Option<String> = None;
+    for _ in 0..ROUNDS {
+        let cmp = c.read(|t| snapshot(t, |t| compare(t, &items, profile)))?;
+        let done = cmp.gaps == (0, 0) && cmp.differ.is_none() && !cmp.filling;
+        if let (Some(b), true) = (&cmp.dst, done) {
+            c.write(|t| {
+                still(t, profile, b)?;
+                put_mark(t, profile, &cmp.src.collection, now, None)?;
+                // 续做期间原库可能新见到加密的位置。
+                carry_seals(t, cmp.src.col, b.col)
+            })?;
+            let content = summary(&items, 1)?;
+            return Ok(json!({
+                "uid": b.profile,
+                "collection": b.collection.text(),
+                "dir": b.dir,
+                "source": cmp.src.collection.text(),
+                "supersedes": cmp.supersedes,
+                "digest": content["digest"],
+                "counts": content["counts"],
+                "unresolved": cmp.unresolved,
+                "created": created,
+                "restarted": restarted,
+            }));
+        }
+        let stuck = cmp.dst.is_some()
+            && !cmp.filling
+            && (cmp.differ.is_some() || filled.as_deref() == Some(cmp.token.as_str()));
+        if stuck && created {
+            // 从头建的一份都不一样：重来也一样。丢掉它，原库没动过。
+            let (lost, extra) = cmp.gaps;
+            c.write(|t| drop_staging(t, profile))?;
+            return Err(format!(
+                "collection_rebuild: the rebuilt library is not the same ({lost} missing or different, {extra} extra, {}); nothing was changed",
+                cmp.differ.as_deref().unwrap_or("same rows")
+            ));
+        }
+        let tags = if stuck { None } else { extra_tags(&items)? };
+        let (dst, fresh) = match (&cmp.dst, tags) {
+            (Some(b), Some(tags)) => {
+                c.write(|t| {
+                    still(t, profile, b)?;
+                    remove_tags(t, b.col, tags, now)
+                })?;
+                (b.clone(), cmp.filling)
+            }
+            (dst, _) => {
+                let total = plan_fill(&items)?;
+                let id = Id::new_v7(now.max(0) as u64);
+                let (b, dropped) = c.write(|t| {
+                    let src = bound(t, profile, "collection_rebuild_begin")?;
+                    if src.collection != cmp.src.collection {
+                        return Err(
+                            "collection_rebuild: the library was replaced meanwhile".to_owned()
+                        );
+                    }
+                    let dropped = drop_staging(t, profile)?;
+                    if dropped && dst.is_some() {
+                        // 丢掉的可能带着原库彻底清除过的内容。
+                        scrub::mark_due(t.conn())?;
+                    }
+                    let col = stage(t, profile, &src, &id, &rebuilt_dir(&id), now)?;
+                    let salts = Index::new(t, src.col).trusted_salts()?;
+                    let mut ix = Index::new(t, col);
+                    Native::open(t, col)?.write_salts(&mut ix, &salts, 0)?;
+                    ingest_settle(t, &mut ix, col, Settle::Incremental)?;
+                    put_mark(t, profile, &src.collection, now, Some(total))?;
+                    let b = t
+                        .binding(col)?
+                        .ok_or("collection_rebuild: the staged collection vanished")?;
+                    Ok((b, dropped))
+                })?;
+                restarted |= dropped;
+                created = true;
+                items.clear(1)?;
+                (b, true)
+            }
+        };
+        fill(c, profile, &items, &dst, now, fresh)?;
+        filled = Some(cmp.token);
     }
-    Ok(caches_differ(t, src, dst)?
-        .map(|what| format!("the rebuilt library reads differently ({what})")))
+    Ok(json!({"busy": true}))
+}
+
+/// 切换前的核对（0 侧 = 现在的库，1 侧 = 暂存集合），不改任何东西。过了 = None，没过 = 回包（`{"switched": false, …}`）。
+fn refuse(t: &Truth<'_>, items: &Items, s: &Staged, req: &Value) -> Result<Option<Value>, String> {
+    scan(t, items, s.old.col, 0)?;
+    scan(t, items, s.new.col, 1)?;
+    if summary(items, 1)?["digest"] != req["verified"] {
+        return Ok(Some(stale()));
+    }
+    if s.built() {
+        let same = gaps(items)? == (0, 0) && caches_differ(t, s.old.col, s.new.col)?.is_none();
+        return Ok((!same).then(stale));
+    }
+    if gaps(items)?.0 != 0 && req.get("allowMissing") != Some(&Value::Bool(true)) {
+        return Ok(Some(
+            json!({"switched": false, "reason": "missing", "missing": missing(items)?}),
+        ));
+    }
+    Ok(None)
+}
+
+fn stale() -> Value {
+    json!({"switched": false, "reason": "stale"})
+}
+
+/// 切换涉及的两个集合与暂存集合的来历。
+struct Staged {
+    old: Binding,
+    new: Binding,
+    mark: Value,
+}
+
+impl Staged {
+    fn of(t: &Truth<'_>, profile: &str, op: &str) -> Result<Staged, String> {
+        Ok(Staged {
+            old: bound(t, profile, op)?,
+            new: t
+                .binding_of(&staging_uid(profile))?
+                .ok_or_else(|| format!("{op}: no rebuilt library is staged for {profile}"))?,
+            mark: mark_of(t, profile)?
+                .ok_or_else(|| format!("{op}: the staged library has no record"))?,
+        })
+    }
+
+    fn built(&self) -> bool {
+        self.mark["mode"] == json!("build")
+    }
+
+    /// 来历对得上现在的库。
+    fn current(&self) -> bool {
+        self.mark["source"] == json!(self.old.collection.text())
+    }
+
+    /// 「两个集合处在这个状态、按这两个参数核对过」。
+    fn token(&self, t: &Truth<'_>, req: &Value) -> Result<String, String> {
+        let mut h = sha2::Sha256::new();
+        for part in [
+            token_of(t, self.old.col)?,
+            token_of(t, self.new.col)?,
+            self.mark.to_string(),
+            req["verified"].to_string(),
+            (req.get("allowMissing") == Some(&Value::Bool(true))).to_string(),
+        ] {
+            h.update((part.len() as u64).to_le_bytes());
+            h.update(part.as_bytes());
+        }
+        Ok(super::hex(&h.finalize()))
+    }
+}
+
+/// `collection_rebuild_check {verified, allowMissing?}`：切换前的核对，在读快照里算、不排写锁。过了 = `{"token"}`（交给
+/// [switch]），没过 = 与 [switch] 没过时同形。
+pub fn check(c: &G4Core, profile: &str, req: &Value) -> Result<Value, String> {
+    const OP: &str = "collection_rebuild_check";
+    let items = Items::open()?;
+    c.read(|t| {
+        snapshot(t, |t| {
+            let s = Staged::of(t, profile, OP)?;
+            if !s.current() {
+                return Ok(stale());
+            }
+            Ok(match refuse(t, &items, &s, req)? {
+                Some(v) => v,
+                None => json!({"token": s.token(t, req)?}),
+            })
+        })
+    })
 }
 
 /// `collection_content {profile, media?}`：[profile]（可以是暂存集合的 uid）此刻内容的摘要与规模；`media: true` 再带上它的
-/// 媒体绑定 `[[名字, sha256]]`（宿主据此在做媒体的位置上逐个传、逐个读回来核对）。只写临时表。
+/// 媒体绑定 `[[名字, sha256]]`（宿主据此在做媒体的位置上逐个传、逐个读回来核对）。在读快照里算。
 pub fn content(t: &Truth<'_>, col: i64, req: &Value) -> Result<Value, String> {
-    table(t)?;
-    scan(t, col, 0)?;
-    let mut v = summary(t, 0)?;
+    let items = Items::open()?;
+    scan(t, &items, col, 0)?;
+    let mut v = summary(&items, 0)?;
     if req["media"] == json!(true) {
         let list: Vec<Value> = Index::new(t, col)
             .media()?
@@ -844,7 +1161,6 @@ pub fn content(t: &Truth<'_>, col: i64, req: &Value) -> Result<Value, String> {
             .collect();
         v["media"] = json!(list);
     }
-    clear(t)?;
     Ok(v)
 }
 
@@ -934,10 +1250,18 @@ pub fn receive(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value, Strin
 pub fn state(t: &Truth<'_>, profile: &str) -> Result<Value, String> {
     snapshot(t, |t| {
         let staging = match (t.binding_of(&staging_uid(profile))?, mark_of(t, profile)?) {
-            (Some(b), Some(m)) => json!({
-                "uid": b.profile, "collection": b.collection.text(), "dir": b.dir,
-                "mode": m["mode"], "source": m["source"], "at": m["at"],
-            }),
+            (Some(b), Some(m)) => {
+                let mut v = json!({
+                    "uid": b.profile, "collection": b.collection.text(), "dir": b.dir,
+                    "mode": m["mode"], "source": m["source"], "at": m["at"],
+                });
+                if m["filling"] == json!(true) {
+                    // 第一次建到哪了（进度条）：一条内容一条操作，开头的盐不算。
+                    v["total"] = m["total"].clone();
+                    v["done"] = json!(ops_of(t, b.col)?);
+                }
+                v
+            }
             _ => Value::Null,
         };
         let all = marks(t)?;
@@ -1128,53 +1452,38 @@ fn switched(
     ))
 }
 
-/// `collection_rebuild_switch {verified}`：[verified] 是宿主在各个位置上回读核对过的内容摘要。同一个事务里重算暂存集合的摘要，
-/// 必须还是它；本机自己建的那份还要与原库此刻的内容相同。对不上 = `{"switched": false, "reason": "stale"}`，什么都不改，
-/// 调用方补齐再核对。收别人重建的那份，本机原库里有它没有或不同的内容时先回 `{"reason": "missing", "missing"}`，
-/// 带 `allowMissing: true` 才换（它们留在保留的旧集合里）。
+/// `collection_rebuild_switch {verified, token?}`：[verified] 是宿主在各个位置上回读核对过的内容摘要。暂存集合此刻必须还是它；本机
+/// 自己建的那份还要与原库此刻的内容相同。对不上 = `{"switched": false, "reason": "stale"}`，什么都不改，调用方补齐再核对。收别人
+/// 重建的那份，本机原库里有它没有或不同的内容时先回 `{"reason": "missing", "missing"}`，带 `allowMissing: true` 才换（它们留在保留
+/// 的旧集合里）。带着 [check] 给的 `token` 时只核对两个集合从那时起没变过；不带就在这个写事务里整个核对一遍。
 pub fn switch(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, String> {
     const OP: &str = "collection_rebuild_switch";
     let now = now_of(req, OP)?;
-    let verified = req["verified"]
-        .as_str()
-        .ok_or_else(|| format!("{OP}: missing verified"))?;
-    let old = bound(t, profile, OP)?;
-    let uid = staging_uid(profile);
-    let new = t
-        .binding_of(&uid)?
-        .ok_or_else(|| format!("{OP}: no rebuilt library is staged for {profile}"))?;
-    let mark =
-        mark_of(t, profile)?.ok_or_else(|| format!("{OP}: the staged library has no record"))?;
-    let stay = |reason: &str| Ok((json!({"switched": false, "reason": reason}), None));
-    if mark["source"] != json!(old.collection.text()) {
-        return stay("stale");
+    if !req["verified"].is_string() {
+        return Err(format!("{OP}: missing verified"));
     }
-    table(t)?;
-    scan(t, old.col, 0)?;
-    scan(t, new.col, 1)?;
-    if summary(t, 1)?["digest"] != json!(verified) {
-        clear(t)?;
-        return stay("stale");
+    let s = Staged::of(t, profile, OP)?;
+    if !s.current() {
+        return Ok((stale(), None));
     }
-    let built = mark["mode"] == json!("build");
-    let supersedes = if built {
-        if gaps(t)? != (0, 0) || caches_differ(t, old.col, new.col)?.is_some() {
-            clear(t)?;
-            return stay("stale");
+    match req["token"].as_str() {
+        Some(token) => {
+            if s.token(t, req)? != token {
+                return Ok((stale(), None));
+            }
         }
-        supersedes_of(t, &old)?
+        None => {
+            if let Some(v) = refuse(t, &Items::open()?, &s, req)? {
+                return Ok((v, None));
+            }
+        }
+    }
+    let supersedes = if s.built() {
+        supersedes_of(t, &s.old)?
     } else {
-        let gone = missing(t)?;
-        if gaps(t)?.0 != 0 && req.get("allowMissing") != Some(&Value::Bool(true)) {
-            clear(t)?;
-            return Ok((
-                json!({"switched": false, "reason": "missing", "missing": gone}),
-                None,
-            ));
-        }
-        mark["supersedes"].as_array().cloned().unwrap_or_default()
+        s.mark["supersedes"].as_array().cloned().unwrap_or_default()
     };
-    clear(t)?;
+    let (old, new, uid) = (s.old, s.new, staging_uid(profile));
     carry_seals(t, old.col, new.col)?;
     carry_seals(t, new.col, old.col)?;
     t.reassign(old.col, &retained_uid(profile, &old.collection))?;
@@ -1233,7 +1542,13 @@ pub fn revert(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
 
 /// `collection_rebuild_abort`：丢掉暂存集合，原库不动。没有 = `{"aborted": false}`。
 pub fn abort(t: &Truth<'_>, profile: &str) -> Result<Value, String> {
-    Ok(json!({"aborted": drop_staging(t, profile)?}))
+    // 没建完的一份里可能有建的途中原库刚彻底清除的内容。
+    let filling = mark_of(t, profile)?.is_some_and(|m| m["filling"] == json!(true));
+    let aborted = drop_staging(t, profile)?;
+    if aborted && filling {
+        scrub::mark_due(t.conn())?;
+    }
+    Ok(json!({"aborted": aborted}))
 }
 
 #[cfg(test)]

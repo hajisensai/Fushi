@@ -1050,6 +1050,73 @@ impl<'t, 'c> Index<'t, 'c> {
         Ok(())
     }
 
+    /// 分批物化（[Index::rebuild_caches] 的小事务版，`cmd/collection_rebuild.rs` 建新集合时用：没有人在读的集合，不必一口气
+    /// 占着写锁做完）：先 [Index::cache_slices_begin]，再把 [Index::cache_worklist] 的笔记与卡分批交给 [Index::cache_slice]，
+    /// 最后 [Index::cache_slices_end]。各一个事务；派生索引在这期间不能变。没做完就断了的从头来。
+    pub(super) fn cache_slices_begin(&mut self) -> Result<(), String> {
+        self.writing()?;
+        for table in TABLES {
+            self.t
+                .conn()
+                .execute(&format!("DELETE FROM {table} WHERE col = ?1"), [self.col])
+                .map_err(sql)?;
+        }
+        Ok(())
+    }
+
+    /// 要物化的全部：(笔记, 卡)，规范 ID、升序。卡是操作里出现过的那些——笔记应有的卡随笔记算，这里带上没有笔记的。
+    pub(super) fn cache_worklist(&self) -> Result<(Vec<Ref>, Vec<Ref>), String> {
+        let list = |q: &str| -> Result<Vec<Ref>, String> {
+            let mut stmt = self.t.conn().prepare_cached(q).map_err(sql)?;
+            let rows = stmt
+                .query_map([self.col], |r| r.get::<_, Ref>(0))
+                .map_err(sql)?;
+            let mut out = BTreeSet::new();
+            for r in rows {
+                out.insert(self.canon(&r.map_err(sql)?)?);
+            }
+            Ok(out.into_iter().collect())
+        };
+        let (note, card) = (EntKind::Note as i64, EntKind::Card as i64);
+        Ok((
+            list(&format!(
+                "SELECT id FROM ent_ix WHERE col = ?1 AND kind = {note} AND win = 1"
+            ))?,
+            list(&format!(
+                "SELECT id FROM ent_ix WHERE col = ?1 AND kind = {card} AND win = 1 \
+                 UNION SELECT ent FROM reg_ix WHERE col = ?1 AND ekind = {card} \
+                 UNION SELECT card FROM log_ix WHERE col = ?1"
+            ))?,
+        ))
+    }
+
+    pub(super) fn cache_slice(
+        &mut self,
+        notes: BTreeSet<Ref>,
+        cards: BTreeSet<Ref>,
+    ) -> Result<(), String> {
+        self.writing()?;
+        let Some(cfg) = self.cache_config()? else {
+            return Ok(());
+        };
+        self.cache_pass(&cfg, notes, cards, false, &mut Settled::default())?;
+        self.cache_touched.clear();
+        Ok(())
+    }
+
+    pub(super) fn cache_slices_end(&mut self) -> Result<(), String> {
+        self.writing()?;
+        self.cache_log_flush(true)?;
+        let Some(cfg) = self.cache_config()? else {
+            return Ok(());
+        };
+        self.write_type_signatures_with(&cfg)?;
+        self.t
+            .set_derive_cfg(self.col, RULES_KEY, Some(&CACHE_RULES.to_string()))?;
+        self.t.set_derive_cfg(self.col, RWKV_FILL_KEY, None)?;
+        Ok(())
+    }
+
     /// 收尾（[Index::settle] 的最后一步）：只重算这一批碰到的。别名表还没重算（[Index::hold_aliases] 攒着）时不动、
     /// 攒着的东西留到别名表重算之后的那次收尾：缓存行按规范 ID 建，拿旧别名表算出来的行是错的。
     pub(super) fn refresh_caches(&mut self, out: &mut Settled) -> Result<(), String> {

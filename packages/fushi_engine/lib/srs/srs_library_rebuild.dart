@@ -474,6 +474,9 @@ class SrsLibraryRebuild {
   /// 原库边用边变时最多补几轮。
   static const int kMaxPasses = 5;
 
+  /// 建的途中多久看一眼进度。
+  static const Duration kPollEvery = Duration(milliseconds: 500);
+
   final Map<SrsRebuildLocation, SrsLocationBackend> _open =
       <SrsRebuildLocation, SrsLocationBackend>{};
 
@@ -503,15 +506,41 @@ class SrsLibraryRebuild {
         await _othersRebuild(state);
     if (other.$2.isNotEmpty) return SrsRebuildWaiting(other.$2);
     if (other.$1 != null) return SrsRebuildFollow(other.$1!);
-    return _run(
-      state,
-      stage: () async =>
-          (await store.sync2Command(
-                SrsKernelOp.collectionRebuildBegin,
-                <String, Object?>{'now': store.now().$1},
-              )).map['uid']!
-              as String,
-    );
+    return _run(state, stage: _begin);
+  }
+
+  /// 建 / 补暂存集合；原库一直在变、几轮都没追上为 null。期间作答照常（内核不占着写锁）；第一次建要一会儿，建了多少从状态里读。
+  Future<String?> _begin() async {
+    bool done = false;
+    Future<void> watch() async {
+      while (!done) {
+        await Future<void>.delayed(kPollEvery);
+        if (done) return;
+        final Object? staging = (await store.sync2Command(
+          SrsKernelOp.collectionRebuildState,
+        )).map['staging'];
+        if (done || staging is! Map) continue;
+        final (Object? n, Object? of) = (staging['done'], staging['total']);
+        if (n is int && of is int && of > 0) {
+          _report(SrsRebuildStep.build, null, min(n, of), of);
+        }
+      }
+    }
+
+    // 只是进度：读不到就不报。
+    final Future<void> watching = onProgress == null
+        ? Future<void>.value()
+        : watch().catchError((Object _) {});
+    try {
+      return (await store.sync2Command(
+            SrsKernelOp.collectionRebuildBegin,
+            <String, Object?>{'now': store.now().$1},
+          )).map['uid']
+          as String?;
+    } finally {
+      done = true;
+      await watching;
+    }
   }
 
   /// 收 [manifest] 那一份、核对、切换（用户已经确认要跟过去）。
@@ -666,7 +695,7 @@ class SrsLibraryRebuild {
 
   Future<SrsRebuildOutcome> _run(
     SrsRebuildState before, {
-    required Future<String> Function() stage,
+    required Future<String?> Function() stage,
     SrsRebuildManifest? receiving,
     bool allowMissing = false,
   }) async {
@@ -675,7 +704,8 @@ class SrsLibraryRebuild {
         <SrsRebuildLocation, String>{};
     for (int pass = 0; pass < kMaxPasses; pass++) {
       _report(SrsRebuildStep.build);
-      final String uid = await stage();
+      final String? uid = await stage();
+      if (uid == null) return const SrsRebuildBusy();
       final SrsCollectionHost staged = _hostOf(store, uid);
       final String want = await _digest(staged);
       final List<SrsRebuildLocation> todo = <SrsRebuildLocation>[
@@ -741,14 +771,21 @@ class SrsLibraryRebuild {
       if (other.$1 != null) return SrsRebuildFollow(other.$1!);
     }
     _report(SrsRebuildStep.switching);
-    final Map<String, Object?> r = (await store.sync2Command(
-      SrsKernelOp.collectionRebuildSwitch,
-      <String, Object?>{
-        'now': store.now().$1,
-        'verified': digest,
-        if (allowMissing) 'allowMissing': true,
-      },
+    // 核对在读快照上算（大库要十几秒，不挡作答），给的 token 只在两份库都没再变时有效；换绑本身是一瞬间。
+    final Map<String, Object?> args = <String, Object?>{
+      'verified': digest,
+      if (allowMissing) 'allowMissing': true,
+    };
+    Map<String, Object?> r = (await store.sync2Command(
+      SrsKernelOp.collectionRebuildCheck,
+      args,
     )).map;
+    if (r['token'] case final String token) {
+      r = (await store.sync2Command(
+        SrsKernelOp.collectionRebuildSwitch,
+        <String, Object?>{...args, 'token': token, 'now': store.now().$1},
+      )).map;
+    }
     if (r['switched'] != true) {
       if (r['reason'] != 'missing') return null;
       return SrsRebuildMissing(

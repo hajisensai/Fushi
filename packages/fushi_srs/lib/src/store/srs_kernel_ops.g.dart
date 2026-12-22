@@ -104,6 +104,7 @@ enum SrsKernelOp {
   collectionRebuildBegin('collection_rebuild_begin'),
   collectionRebuildReceive('collection_rebuild_receive'),
   collectionRebuildState('collection_rebuild_state', bindingRead: true),
+  collectionRebuildCheck('collection_rebuild_check'),
   collectionContent('collection_content'),
   collectionRebuildSwitch('collection_rebuild_switch'),
   collectionRebuildAbort('collection_rebuild_abort'),

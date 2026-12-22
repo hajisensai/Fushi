@@ -15,6 +15,32 @@ use crate::sync2::hlc::MAX_AHEAD_MS;
 
 type H = *mut SrsCoreHandle;
 
+type Hook = Box<dyn FnMut() -> Result<(), String>>;
+
+thread_local! {
+    static BETWEEN: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
+}
+
+/// 建的途中每个小事务之后（写锁已放开）调一次测试装的钩子。
+pub(super) fn between() -> Result<(), String> {
+    let Some(mut hook) = BETWEEN.with(|b| b.borrow_mut().take()) else {
+        return Ok(());
+    };
+    let done = hook();
+    BETWEEN.with(|b| {
+        b.borrow_mut().get_or_insert(hook);
+    });
+    done
+}
+
+fn hooked(hook: impl FnMut() -> Result<(), String> + 'static) {
+    BETWEEN.with(|b| *b.borrow_mut() = Some(Box::new(hook)));
+}
+
+fn unhook() {
+    BETWEEN.with(|b| *b.borrow_mut() = None);
+}
+
 fn run(h: H, op: &str, now: i64, extra: Value) -> Value {
     cmd(h, op, now, extra, &[]).0
 }
@@ -486,6 +512,145 @@ fn dying_before_any_commit_leaves_the_original_library() {
     die(&mut d, "collection_rebuild_abort", json!({}));
     switch_ok(d.h, T1 + 22, &v["digest"]);
     assert_eq!(digest(d.h, P), old);
+}
+
+/// 建到一半进程没了：原库照旧、状态里看得见进度；下次接着建同一份，内容与时刻都与一口气建完的相同。
+#[test]
+fn a_rebuild_interrupted_halfway_is_continued() {
+    let mut d = device("rbhalf");
+    let whole = {
+        let v = begin_ok(d.h, T1 + 10);
+        run(d.h, "collection_rebuild_abort", T1 + 10, json!({}));
+        v["digest"].clone()
+    };
+    let old = digest(d.h, P);
+    // 每一个中断点都试：写到一半、写完了别名 / 缓存还没做、缓存做到一半。
+    for stop in 1.. {
+        let mut left = stop;
+        hooked(move || {
+            left -= 1;
+            if left == 0 {
+                return Err("interrupted".to_owned());
+            }
+            Ok(())
+        });
+        let r = raw(
+            d.h,
+            &g4req("collection_rebuild_begin", T1 + 10, json!({})),
+            &[],
+        );
+        unhook();
+        let interrupted = r.is_err();
+        ffsrs_store_close(d.h);
+        d.h = open(&d.dir.0, 0).unwrap();
+        assert_eq!(digest(d.h, P), old);
+        let s = run(d.h, "collection_rebuild_state", T1, json!({}));
+        if interrupted {
+            let (done, total) = (&s["staging"]["done"], &s["staging"]["total"]);
+            assert!(done.as_i64() > Some(0) && total.as_i64() > Some(0), "{s}");
+        }
+        let v = begin_ok(d.h, T1 + 1_000_000);
+        assert_eq!(
+            v["collection"], s["staging"]["collection"],
+            "{stop}: 接着同一份"
+        );
+        assert_eq!(v["digest"], whole, "{stop}");
+        let col = d.direct(|t, _| Ok(t.binding_of(&uid())?.unwrap().col));
+        let wall = d.direct(move |t, _| Ok(t.self_identity(col)?.unwrap().hlc.wall));
+        assert!(
+            wall <= T1 + 10,
+            "{stop}: 接着建的也用原来的时刻，不是现在（{}）",
+            wall - T1
+        );
+        d.direct(move |t, _| {
+            assert_rebuild_is_identity(t, col);
+            Ok(())
+        });
+        run(d.h, "collection_rebuild_abort", T1 + 11, json!({}));
+        if !interrupted {
+            assert!(stop > 3, "中断点太少：{stop}");
+            break;
+        }
+    }
+}
+
+/// 建的途中照常写原库：写得进去、不丢，建完的那份里也有；途中彻底清除的内容不留在新库里。
+#[test]
+fn writes_during_the_build_are_neither_lost_nor_left_out() {
+    let mut d = device("rbmid");
+    let h = d.h as usize;
+    let c = card(N1, "t1");
+    let mut n = 0;
+    hooked(move || {
+        n += 1;
+        if n == 1 {
+            let h = h as H;
+            apply(
+                h,
+                T1 + 20,
+                vec![
+                    json!({"e": review("0193a1b2-0000-7000-8000-0000000000f1", &c, T1 + 20, 3, "learn"), "note": N1}),
+                    json!({"e": edit("note", N1, "f/fa", json!("途中改的")), "note": N1}),
+                ],
+            );
+        }
+        if n == 3 {
+            // 这时它多半已经写进暂存集合了。
+            run(
+                h as H,
+                "purge",
+                T1 + 21,
+                json!({"kind": "note", "entities": [N2]}),
+            );
+        }
+        Ok(())
+    });
+    let v = begin_ok(d.h, T1 + 30);
+    unhook();
+    assert_eq!(v["counts"]["reviews"], json!(2), "{v}");
+    switch_ok(d.h, T1 + 31, &v["digest"]);
+    assert_eq!(text(&mut d, N1).as_deref(), Some("途中改的"));
+    assert_eq!(text(&mut d, N2), None);
+}
+
+/// 核对给的 token：之后没变过就能直接切换；变过（原库或暂存集合）、参数不同就换不过去。
+#[test]
+fn a_check_token_is_good_only_while_nothing_changed() {
+    let d = device("rbtok");
+    let v = begin_ok(d.h, T1 + 4);
+    let req = |token: &Value| json!({"verified": v["digest"], "token": token});
+    let ok = run(
+        d.h,
+        "collection_rebuild_check",
+        T1 + 5,
+        json!({"verified": v["digest"]}),
+    );
+    assert!(ok["token"].is_string(), "{ok}");
+    let stale = json!({"switched": false, "reason": "stale"});
+    let bad = run(
+        d.h,
+        "collection_rebuild_check",
+        T1 + 5,
+        json!({"verified": "00"}),
+    );
+    assert_eq!(bad, stale);
+    let other = json!({"verified": v["digest"], "token": ok["token"], "allowMissing": true});
+    assert_eq!(run(d.h, "collection_rebuild_switch", T1 + 6, other), stale);
+    d.write(T1 + 7, N1, "又改");
+    assert_eq!(
+        run(d.h, "collection_rebuild_switch", T1 + 8, req(&ok["token"])),
+        stale
+    );
+    let v = begin_ok(d.h, T1 + 9);
+    let ok = run(
+        d.h,
+        "collection_rebuild_check",
+        T1 + 10,
+        json!({"verified": v["digest"]}),
+    );
+    let req = json!({"verified": v["digest"], "token": ok["token"]});
+    let s = run(d.h, "collection_rebuild_switch", T1 + 11, req);
+    assert_eq!(s["switched"], json!(true), "{s}");
 }
 
 /// 放弃：暂存集合整个没了，原库不变；没有暂存集合时也不报错。

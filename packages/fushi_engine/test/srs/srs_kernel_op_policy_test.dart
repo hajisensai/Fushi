@@ -55,7 +55,7 @@ void main() {
     }
   });
 
-  test('不进写锁的命令只限纯计算与只读已提交快照的命令', () {
+  test('不进写锁的命令只限纯计算、只读已提交快照的命令与重建的分段写', () {
     expect(
       <String>{
         for (final SrsKernelOp op in SrsKernelOp.values)
@@ -84,6 +84,12 @@ void main() {
         'relay_outbox',
         // 查词事件按页读快照（gen4/cmd/lookups.rs）。
         'lookup_read',
+        // 复习库重建的状态 / 内容 / 核对只读快照；建分成小事务，只写本副本不读的暂存集合
+        // （gen4/cmd/collection_rebuild.rs「不挡作答」）。
+        'collection_rebuild_begin',
+        'collection_rebuild_state',
+        'collection_rebuild_check',
+        'collection_content',
       },
     );
   });

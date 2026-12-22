@@ -226,6 +226,7 @@ pub const OP_CATALOG: &[OpMeta] = &[
     op("collection_rebuild_begin"),
     op("collection_rebuild_receive"),
     op("collection_rebuild_state").binding_read(),
+    op("collection_rebuild_check"),
     op("collection_content"),
     op("collection_rebuild_switch"),
     op("collection_rebuild_abort"),
