@@ -19,6 +19,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/epub/ttu_book_rebuild.dart';
+import 'package:fushi_engine/media/import/generated_book_language.dart'
+    show BookLanguageEvidence;
 import 'package:fushi_engine/sync/ttu_filename.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 import 'package:path/path.dart' as p;
@@ -455,6 +457,7 @@ class ExternalReaderImportService {
       final TtuRebuiltBook rebuilt = rebuildTtuBookAsEpub(
         data,
         identifier: identifier,
+        language: BookLanguageEvidence.none,
       );
       File(outPath).writeAsBytesSync(rebuilt.epub, flush: true);
       return ExternalReaderBookInfo(

@@ -56,6 +56,7 @@ class AudiobookClipTextLayout {
     required this.foreground,
     required this.highlight,
     this.furigana = AudiobookClipFurigana.shown,
+    this.contentLanguage,
   });
 
   /// 输出图宽（px）。
@@ -89,6 +90,10 @@ class AudiobookClipTextLayout {
 
   /// 振假名显示方式（跟随阅读器 `furiganaMode`）。
   final AudiobookClipFurigana furigana;
+
+  /// 本书的内容语言（BCP 47；null = 未知）。画面文档的 `lang` 跟它走，字形回退与阅读器
+  /// 正文一致（中文系统上日文书不出中文字形）。
+  final String? contentLanguage;
 }
 
 /// 纯函数：按选中文本长度 + 阅读设置算出文本图布局。
@@ -119,6 +124,7 @@ AudiobookClipTextLayout computeClipTextLayout({
   required Color foreground,
   required Color highlight,
   AudiobookClipFurigana furigana = AudiobookClipFurigana.shown,
+  String? contentLanguage,
   int? width,
   int? height,
   double minFontSize = 32,
@@ -164,6 +170,7 @@ AudiobookClipTextLayout computeClipTextLayout({
     foreground: foreground,
     highlight: highlight,
     furigana: furigana,
+    contentLanguage: contentLanguage,
   );
 }
 

@@ -122,6 +122,7 @@ export 'src/utils/backup_schedule.dart';
 export 'src/utils/cert_fingerprint.dart';
 export 'src/utils/file_content_identity.dart';
 export 'src/utils/fushi_debug_print.dart';
+export 'src/utils/language_tag.dart';
 export 'src/utils/latin1_mojibake.dart';
 export 'src/utils/local_file_deletion.dart';
 export 'src/utils/media_title_clean.dart';

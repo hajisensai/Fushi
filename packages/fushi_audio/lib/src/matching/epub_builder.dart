@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_core/fushi_core.dart'
+    show epubLanguageAttributes, epubOpfLanguage, htmlLanguageTag;
 
 /// One file in an EPUB package's manifest (relative to `OEBPS/`).
 ///
@@ -79,7 +81,12 @@ class EpubPackage {
   /// `dc:identifier` and the NCX `dtb:uid`.
   final String identifier;
   final String title;
-  final String languageTag;
+
+  /// The book's content language (BCP 47). null, `und` or anything that is not
+  /// a language tag = unknown: `dc:language` is `und` and no document carries a
+  /// `lang`, so the reader falls back to the default content language.
+  /// Spine documents must carry the same value ([EpubBuilder.languageAttributes]).
+  final String? languageTag;
   final List<EpubManifestItem> manifest;
 
   /// Manifest ids in reading order.
@@ -132,10 +139,19 @@ class EpubBuilder {
   ///
   /// [chapterTitles] (index-aligned with [chapterXhtmls]) label the table of
   /// contents; null = "Chapter N".
+  ///
+  /// [language] is the book's content language (BCP 47) and is required: it
+  /// becomes the OPF `dc:language` (which the importer stores as the book's
+  /// language, the reader's font chain / lookup language / `lang` all follow
+  /// it). null = genuinely unknown → `dc:language` is `und` and the documents
+  /// carry no `lang`, so the reader falls back to the default content language.
+  /// Callers resolve it with `resolveGeneratedBookLanguage`; the chapter
+  /// XHTMLs must carry the same value ([languageAttributes]).
   static Uint8List assemble({
     required String title,
     required List<String> chapterXhtmls,
     required String uidPrefix,
+    required String? language,
     String? author,
     List<String>? chapterTitles,
   }) {
@@ -144,7 +160,7 @@ class EpubBuilder {
       EpubPackage(
         identifier: '$uidPrefix${DateTime.now().millisecondsSinceEpoch}',
         title: title,
-        languageTag: 'ja',
+        languageTag: language,
         author: author,
         manifest: <EpubManifestItem>[
           for (int i = 1; i <= count; i++)
@@ -165,6 +181,12 @@ class EpubBuilder {
       ),
     );
   }
+
+  /// Root-element language attributes for a generated XHTML document
+  /// (` xml:lang="…" lang="…"`, leading space); empty when [language] is
+  /// unknown. One spelling for every generator.
+  static String languageAttributes(String? language) =>
+      epubLanguageAttributes(language);
 
   /// Writes [package] as EPUB 3 bytes: `mimetype` (stored, first), the OCF
   /// container, every manifest item under `OEBPS/`, then `content.opf`,
@@ -246,7 +268,8 @@ class EpubBuilder {
       '</container>\n';
 
   static String contentOpf(EpubPackage package) {
-    final String lang = escXml(package.languageTag);
+    final String? lang = htmlLanguageTag(package.languageTag);
+    final String packageLang = lang == null ? '' : ' xml:lang="$lang"';
     final String modified = (package.modified ?? DateTime.now())
         .toUtc()
         .toIso8601String()
@@ -288,13 +311,13 @@ class EpubBuilder {
     }
     return '<?xml version="1.0" encoding="UTF-8"?>\n'
         '<package xmlns="http://www.idpf.org/2007/opf" version="3.0"'
-        ' unique-identifier="uid" xml:lang="$lang">\n'
+        ' unique-identifier="uid"$packageLang>\n'
         '  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">\n'
         '    <dc:identifier id="uid">${escXml(package.identifier)}'
         '</dc:identifier>\n'
         '    <dc:title>${escXml(package.title)}</dc:title>\n'
         '$authorTag$descriptionTag'
-        '    <dc:language>$lang</dc:language>\n'
+        '    <dc:language>${epubOpfLanguage(package.languageTag)}</dc:language>\n'
         '    <meta property="dcterms:modified">$modified</meta>\n'
         '$coverMeta'
         '  </metadata>\n'
@@ -335,7 +358,7 @@ class EpubBuilder {
 
   static String navXhtml({
     required String title,
-    required String languageTag,
+    required String? languageTag,
     required List<EpubTocEntry> toc,
   }) {
     final StringBuffer items = StringBuffer();
@@ -346,7 +369,7 @@ class EpubBuilder {
         '<!DOCTYPE html>\n'
         '<html xmlns="http://www.w3.org/1999/xhtml"'
         ' xmlns:epub="http://www.idpf.org/2007/ops"'
-        ' xml:lang="${escXml(languageTag)}">\n'
+        '${languageAttributes(languageTag)}>\n'
         '<head><meta charset="utf-8"/><title>${escXml(title)}</title></head>\n'
         '<body>\n'
         '  <nav epub:type="toc" id="toc">\n'
