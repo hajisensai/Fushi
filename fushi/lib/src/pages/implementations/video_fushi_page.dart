@@ -403,6 +403,7 @@ import 'package:fushi/src/media/video/video_chrome_hit_test.dart';
 import 'package:fushi/src/media/video/video_current_line_copy.dart';
 import 'package:fushi/src/media/video/video_simultaneous_cues.dart';
 import 'package:fushi/src/media/video/video_loop_cue_badge.dart';
+import 'package:fushi/src/media/video/video_mine_queue_badge.dart';
 import 'package:fushi/src/media/video/video_apple_chrome.dart';
 import 'package:fushi/src/media/video/video_apple_chrome_bar.dart';
 import 'package:fushi/src/media/video/video_apple_chrome_plan.dart';
@@ -2846,6 +2847,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       _VideoPlaybackHoldTarget(this);
   late final PlaybackHoldSet _playbackHolds = PlaybackHoldSet(
     _playbackHoldTarget,
+    stopBorrowed: _playbackHoldTarget.stopPreview,
   );
 
   /// 拍板台 42UUu_kcwD-media：此刻正「后台继续放声音」（进后台时开关开着、正在播，
@@ -3603,7 +3605,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   _UntimedAudioAnchor? _untimedAudioAnchor;
 
   /// 最近一次字幕查词那一刻的播放位置（播放器轴毫秒）。「高级制卡」的「查词时画面」
-  /// 指的就是这一刻；对话框里的试听会挪动播放头，关闭时据此放回（[_lookupAt] 写入）。
+  /// 指的就是这一刻（[_lookupAt] 写入）。对话框试听后放回哪里不看它，看试听前的实际位置
+  /// （[VideoPlayerController.previewRangeMs]）。
   int? _lastLookupPositionMs;
 
   /// 正开着的「高级制卡」对话框会话（锁住的查词画面、在线流缓冲副本、缩略图缓存）。
@@ -4786,10 +4789,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 拍板台 42UUu_kcwD：开着「后台继续播放声音」时不暂停，只挂起视频轨（`vid=no`，
     // 理由见 [VideoPlayerController.suspendVideoForBackground]），回前台在
     // `resumed` 分支还原。不按住播放：没停过，回来也就不必续播。
-    if (VideoFushiPage.shouldKeepAudioInBackground(
-      backgroundPlayEnabled: appModel.prefsRepo.videoBackgroundPlay,
-      isMobile: isMobilePlatform,
-    )) {
+    // 制卡试听不是在看片：不带进后台，走下面按住那条停掉。
+    if (!controller.isRangePreviewing &&
+        VideoFushiPage.shouldKeepAudioInBackground(
+          backgroundPlayEnabled: appModel.prefsRepo.videoBackgroundPlay,
+          isMobile: isMobilePlatform,
+        )) {
       unawaited(controller.suspendVideoForBackground());
       _enterBackgroundAudio(controller);
       return;
@@ -9823,7 +9828,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                 final ThemeData theme = Theme.of(context);
                 // 跟着顶栏显隐上下（[_followTopChrome]，与 OSD 同一口径）。
                 return _followTopChrome(
-                  (BuildContext context, double top) => Align(
+                  (BuildContext context, double top, double _) => Align(
                     alignment: Alignment.topLeft,
                     child: Padding(
                       padding: EdgeInsets.only(left: 16, right: 16, top: top),
@@ -15492,5 +15497,14 @@ class _VideoPlaybackHoldTarget implements PlaybackHoldTarget {
     unawaited(
       settled = _state._controller?.resumePlayback() ?? Future<void>.value(),
     );
+  }
+
+  /// 制卡试听正借着播放头：停下那段试听（不作废归位点，对话框关时照常放回去）。
+  /// 没在试听返回 false。
+  bool stopPreview() {
+    final VideoPlayerController? controller = _state._controller;
+    if (controller == null || !controller.isRangePreviewing) return false;
+    unawaited(settled = controller.stopPlayRange());
+    return true;
   }
 }

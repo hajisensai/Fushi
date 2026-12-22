@@ -118,7 +118,16 @@ class CallbackPlaybackHoldTarget implements PlaybackHoldTarget {
 class PlaybackHoldSet {
   /// [playback] 非空时监听它：按住期间看到「停 → 播」的跳变就当作用户接管
   /// （等价于 [surrender]）。本集合自己的续播先清账再起播，不会被算进去。
-  PlaybackHoldSet(this._target, {Listenable? playback}) : _playback = playback {
+  ///
+  /// [stopBorrowed]：播放头可能被临时借去放别的（视频制卡试听）的媒体传它——正借着就
+  /// 停下那段借用的播放并返回 true。借用期间出的声不是「正在播的媒体」，[acquire] 停下它
+  /// 但不欠续播。
+  PlaybackHoldSet(
+    this._target, {
+    Listenable? playback,
+    bool Function()? stopBorrowed,
+  }) : _playback = playback,
+       _stopBorrowed = stopBorrowed {
     if (playback != null) {
       _wasPlaying = _target.isPlaying;
       playback.addListener(_onPlaybackChanged);
@@ -127,6 +136,7 @@ class PlaybackHoldSet {
 
   final PlaybackHoldTarget _target;
   final Listenable? _playback;
+  final bool Function()? _stopBorrowed;
   final Set<PlaybackHoldReason> _held = <PlaybackHoldReason>{};
 
   /// [_held] 里只登记、没要求暂停的那些（见 [acquire] 的 `pause`）。
@@ -163,7 +173,10 @@ class PlaybackHoldSet {
       _passive.add(reason);
     }
     _held.add(reason);
-    if (!pause || !_target.isPlaying) return false;
+    if (!pause) return false;
+    // 借用播放头的那段（试听）停下就完了：媒体本来在不在播已由借用前那次按住记过账。
+    if (_stopBorrowed?.call() ?? false) return false;
+    if (!_target.isPlaying) return false;
     _resumeOwed = true;
     _target.pause();
     return true;

@@ -117,6 +117,46 @@ class WebMineQueueStore {
     WebMineQueueStatus.failed,
   ]);
 
+  /// 全库还排着队的张数，口径与各播放器自己的角标一致：网页档数待办（失败的在重放列表里
+  /// 重试，角标不数），本地「看完再制卡」（`href` 为空）待办 + 失败都数。只数视频还在库的：
+  /// 视频删了，它的卡没有入口可以打开，提醒了也做不了。
+  Future<int> queuedCount() async {
+    final Expression<int> rows = countAll();
+    final TypedResult result =
+        await (db.selectOnly(db.webMineQueue).join(<Join>[
+                innerJoin(
+                  db.videoBooks,
+                  db.videoBooks.bookUid.equalsExp(db.webMineQueue.bookUid),
+                  useColumns: false,
+                ),
+              ])
+              ..addColumns(<Expression<Object>>[rows])
+              ..where(
+                db.webMineQueue.status.equals(WebMineQueueStatus.pending) |
+                    (db.webMineQueue.status.equals(WebMineQueueStatus.failed) &
+                        db.webMineQueue.href.equals('')),
+              ))
+            .getSingle();
+    return result.read(rows) ?? 0;
+  }
+
+  /// [queuedCount] 可能变了：队列表的任何改动，视频行的增删（改进度之类的更新不算）。
+  Stream<void> queuedCountChanges() => db
+      .tableUpdates(
+        TableUpdateQuery.allOf(<TableUpdateQuery>[
+          TableUpdateQuery.onTable(db.webMineQueue),
+          TableUpdateQuery.onTable(
+            db.videoBooks,
+            limitUpdateKind: UpdateKind.insert,
+          ),
+          TableUpdateQuery.onTable(
+            db.videoBooks,
+            limitUpdateKind: UpdateKind.delete,
+          ),
+        ]),
+      )
+      .map((_) {});
+
   Future<int> _count(String bookUid, List<String> statuses) async {
     final Expression<int> rows = countAll();
     final TypedResult result =

@@ -3903,9 +3903,14 @@ mixin _FushiDbVideoDomain
   /// [share] = 用户选了「把取消归档同步到其他设备」：这次清掉的行，以及同步账本里还记着
   /// 「已归档」的 [bookUids]，都记成同步的「取消归档」。本机决定的时刻同
   /// [markVideoBooksArchived]，总是记账。
+  ///
+  /// [reimported] = 入库单一入口认回了文件（不是用户点的「取消归档」）：标记是本机归档时同步
+  /// 出去的，就另记一笔「还没问要不要取消其他设备上的标记」（[VideoArchiveMark.recallPending]），
+  /// 界面据 [videoArchiveRecallPending] 问一次。入库可能在后台扫描里发生，只记账、不自动取消。
   Future<int> clearVideoBooksArchived(
     Iterable<String> bookUids, {
     bool share = false,
+    bool reimported = false,
     int? nowMs,
   }) async {
     final List<String> uids = bookUids.toSet().toList(growable: false);
@@ -3929,6 +3934,7 @@ mixin _FushiDbVideoDomain
                 uid: null,
         },
         nowMs: nowMs,
+        reimported: reimported,
       );
       return archived.length;
     });
@@ -3944,6 +3950,61 @@ mixin _FushiDbVideoDomain
           nowMs: nowMs,
         ),
       );
+
+  /// 重新导入后等着问「同时取消其他设备上的归档标记？」的条目（[VideoArchiveMark.recallPending]），
+  /// 按 uid 排序。只给还在库里、此刻没归档的；问题随账本变化，听
+  /// [FushiDatabase.watchPrefChanged]（[kVideoArchiveMarksPrefName]）重读。
+  Future<List<({String bookUid, String title})>>
+  videoArchiveRecallPending() async {
+    final List<String> uids = <String>[
+      for (final MapEntry<String, VideoArchiveMark> e
+          in (await videoArchiveMarks()).entries)
+        if (e.value.recallPending && e.value.isSharedArchived) e.key,
+    ]..sort();
+    final List<({String bookUid, String title})> out =
+        <({String bookUid, String title})>[];
+    for (final List<String> part in _chunkForSqlVariables<String>(
+      uids,
+      _kVideoDeleteChunkSize,
+    )) {
+      for (final TypedResult r
+          in await (selectOnly(videoBooks)
+                ..addColumns(<Expression<Object>>[
+                  videoBooks.bookUid,
+                  videoBooks.title,
+                ])
+                ..where(
+                  videoBooks.bookUid.isInKeys(part) &
+                      videoBooks.archivedAt.isNull(),
+                )
+                ..orderBy(<OrderingTerm>[OrderingTerm.asc(videoBooks.bookUid)]))
+              .get()) {
+        out.add((
+          bookUid: r.read(videoBooks.bookUid)!,
+          title: r.read(videoBooks.title)!,
+        ));
+      }
+    }
+    return out;
+  }
+
+  /// 用户答了「不取消」：[bookUids] 不再问，其他设备上的标记照旧。
+  Future<void> dismissVideoArchiveRecall(Iterable<String> bookUids) =>
+      transaction(() async {
+        final Map<String, VideoArchiveMark> marks = await videoArchiveMarks();
+        bool changed = false;
+        for (final String uid in bookUids.toSet()) {
+          final VideoArchiveMark? held = marks[uid];
+          if (held == null || !held.recallPending) continue;
+          marks[uid] = VideoArchiveMark(
+            localAt: held.localAt,
+            sharedArchivedAt: held.sharedArchivedAt,
+            sharedAt: held.sharedAt,
+          );
+          changed = true;
+        }
+        if (changed) await _writeVideoArchiveMarks(marks);
+      });
 
   /// 归档标记的同步账本（`video_archive_marks.dart`）：视频 uid → 账。
   Future<Map<String, VideoArchiveMark>> videoArchiveMarks() async =>
@@ -4051,11 +4112,14 @@ mixin _FushiDbVideoDomain
   }
 
   /// 本机的一次归档 / 取消归档决定记账：[changed] 是这次真的变了的行，[shared] 是选了同步的
-  /// 标记。戳严格大于这一条已知的任何戳（[localSyncStampAfter]）。
+  /// 标记。戳严格大于这一条已知的任何戳（[localSyncStampAfter]）。[reimported] 见
+  /// [clearVideoBooksArchived]：只有同步出去的那次「已归档」是本机决定的（本机戳不比同步戳旧）
+  /// 才记待问；标记是别的设备归档带来的，不由这台设备问。
   Future<void> _recordVideoArchiveDecision({
     required Iterable<String> changed,
     required Map<String, int?> shared,
     required int? nowMs,
+    bool reimported = false,
   }) async {
     final Set<String> uids = <String>{...changed, ...shared.keys};
     if (uids.isEmpty) return;
@@ -4077,6 +4141,10 @@ mixin _FushiDbVideoDomain
               localAt: stamp,
               sharedArchivedAt: held.sharedArchivedAt,
               sharedAt: held.sharedAt,
+              recallPending:
+                  reimported &&
+                  held.isSharedArchived &&
+                  !syncStampNewer(held.sharedAt, held.localAt, nowMs: now),
             );
     }
     await _writeVideoArchiveMarks(marks);

@@ -128,9 +128,10 @@ extension _VideoVolumeOsd on _VideoFushiPageState {
   );
 
   /// 跟着顶栏显隐算顶部浮层的上边距：显隐进度与控制条同速过渡
-  /// （[_videoControlsTransitionDuration]），浮层随顶栏平滑上下，不跳。
+  /// （[_videoControlsTransitionDuration]），浮层随顶栏平滑上下，不跳。[builder] 另拿到显隐
+  /// 进度本身（1 = 显示，0 = 收起），要跟着控制栏一起隐藏的浮层用它。
   Widget _followTopChrome(
-    Widget Function(BuildContext context, double top) builder,
+    Widget Function(BuildContext context, double top, double presence) builder,
   ) {
     return ValueListenableBuilder<bool>(
       valueListenable: _videoControlsVisible,
@@ -140,7 +141,7 @@ extension _VideoVolumeOsd on _VideoFushiPageState {
             duration: _videoControlsTransitionDuration,
             curve: FushiMotion.standard,
             builder: (BuildContext context, double presence, Widget? _) =>
-                builder(context, _videoTopChromeInset(presence)),
+                builder(context, _videoTopChromeInset(presence), presence),
           ),
     );
   }
@@ -381,7 +382,7 @@ extension _VideoVolumeOsd on _VideoFushiPageState {
   Widget _buildOsdOverlay() {
     return SafeArea(
       child: _followTopChrome(
-        (BuildContext context, double top) => Align(
+        (BuildContext context, double top, double _) => Align(
           alignment: Alignment.topLeft,
           child: Padding(
             padding: EdgeInsets.only(left: 16, right: 16, top: top),

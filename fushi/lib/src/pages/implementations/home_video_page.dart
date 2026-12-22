@@ -6300,7 +6300,11 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           // 封面下的副行（[_videoCardMeta]）。墨水屏下材质自动关闭。
           child: ShelfCoverMaterialScope(
             material: ShelfCoverMaterial.glossyPoster,
-            child: _buildPageLayout(allTags),
+            // 归档并同步过标记的视频重新导入后，在这里问要不要一起取消其他设备上的标记。
+            child: VideoArchiveRecallPrompt(
+              database: appModelNoUpdate.database,
+              child: _buildPageLayout(allTags),
+            ),
           ),
         ),
       ),

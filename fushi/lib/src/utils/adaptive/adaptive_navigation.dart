@@ -26,6 +26,7 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/nav_bar_style.dart';
+import 'package:fushi/src/utils/adaptive/nav_count_badge.dart';
 import 'package:fushi/src/utils/adaptive/nav_overflow/nav_overflow_spec.dart';
 import 'package:fushi/src/utils/adaptive/nav_shape.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart';
@@ -99,6 +100,13 @@ class AdaptiveNavItem {
   /// 底栏与侧栏共用同一渲染，徽标随之一致。
   final bool experimentalBadge;
 
+  /// 图标右上角的待办数字角标（[NavCountBadge]）；0 = 没有。与 [experimentalBadge] 同时
+  /// 给时只画数字。收进「更多」的目的地，数字合计到「更多」上。
+  final int badgeCount;
+
+  /// [badgeCount] 念给读屏听的整句（「3 张排队卡片」）。
+  final String? badgeLabel;
+
   /// MD3 侧栏选中时图标后面的专属形状（M3E 官方 [MaterialShapes]）：选中由圆
   /// 形变过来并缓慢自转。null = 按序号从 [kNavRailFallbackShapes] 取。
   final RoundedPolygon? railShape;
@@ -112,12 +120,37 @@ class AdaptiveNavItem {
     required this.label,
     this.selectedIcon,
     this.experimentalBadge = false,
+    this.badgeCount = 0,
+    this.badgeLabel,
     this.railShape,
     this.peek,
   });
+
+  /// 自己合成整格语义（不读子树）的入口用这个：名称 + 角标说明。
+  String get semanticsName => <String>[
+    label,
+    if (badgeCount > 0) badgeLabel ?? '$badgeCount',
+  ].join('，');
 }
 
-/// 当 [item] 标记为实验性时，给其图标 [child] 叠加一个 MD3 小圆点 [Badge]（无 label
+/// 收纳 [items] 里 [overflow] 那几项的「更多」入口：徽标合计进来，收起来的提醒不丢。
+AdaptiveNavItem _navMoreItem(List<AdaptiveNavItem> items, List<int> overflow) {
+  final List<AdaptiveNavItem> badged = <AdaptiveNavItem>[
+    for (final int i in overflow)
+      if (items[i].badgeCount > 0) items[i],
+  ];
+  return AdaptiveNavItem(
+    icon: FushiIcons.moreHoriz,
+    label: t.home_nav_more,
+    experimentalBadge: overflow.any((int i) => items[i].experimentalBadge),
+    badgeCount: badged.fold(0, (int n, AdaptiveNavItem e) => n + e.badgeCount),
+    badgeLabel: badged.isEmpty
+        ? null
+        : badged.map((AdaptiveNavItem e) => e.semanticsName).join('，'),
+  );
+}
+
+/// [item] 有待办数字时叠 [NavCountBadge]；标记为实验性时，给其图标 [child] 叠加一个 MD3 小圆点 [Badge]（无 label
 /// 即默认小圆点，用 error 色吸引注意），否则原样返回。底栏（Material/Cupertino）与
 /// 侧栏共用，保证徽标位置/样式一致。
 Widget _maybeBadge({
@@ -127,6 +160,14 @@ Widget _maybeBadge({
 }) {
   // key 挂在外层 KeyedSubtree：导航药丸的 AnimatedSwitcher 靠它区分线框 /
   // 实心两态图标。
+  if (item.badgeCount > 0) {
+    return NavCountBadge(
+      key: key,
+      count: item.badgeCount,
+      semanticsLabel: item.badgeLabel,
+      child: child,
+    );
+  }
   if (!item.experimentalBadge) return KeyedSubtree(key: key, child: child);
   return KeyedSubtree(
     key: key,
@@ -799,6 +840,8 @@ class _MaterialNavCluster extends StatelessWidget {
         selectedIcon: searchItem.selectedIcon,
         label: searchItem.label,
         experimentalBadge: searchItem.experimentalBadge,
+        badgeCount: searchItem.badgeCount,
+        badgeLabel: searchItem.badgeLabel,
         selected: currentIndex == searchIndex,
         onPressed: () {
           // 反馈 TyMqz158nj：FAB 是当前项且胶囊已让位时，FAB 就是收起态里
@@ -1572,15 +1615,11 @@ class _AppleLibraryTabBarState extends State<_AppleLibraryTabBar> {
     final GlassQuality quality = fushiGlassQuality(context, prominent: true);
     final bool overPlatformView = fushiGlassOverPlatformView(context);
 
-    final AdaptiveNavItem moreItem = AdaptiveNavItem(
-      icon: FushiIcons.moreHoriz,
-      label: t.home_nav_more,
-      experimentalBadge: overflow.any((int i) => items[i].experimentalBadge),
-    );
+    final AdaptiveNavItem moreItem = _navMoreItem(items, overflow);
     // 「更多」的读屏语义带上收进去的目的地名（也就交代了还有几项）。
     final String moreSemantics = <String>[
       t.home_nav_more,
-      for (final int i in overflow) items[i].label,
+      for (final int i in overflow) items[i].semanticsName,
     ].join('，');
 
     Widget tabBar({GlassTabBarExtraButton? extraButton}) =>
@@ -1592,7 +1631,7 @@ class _AppleLibraryTabBarState extends State<_AppleLibraryTabBar> {
                 activeIcon: _glyph(items[i], selected: true),
                 // 主导航底栏纯图标（CLAUDE.md UI 硬规则）：名称只进 tooltip
                 // 与 Semantics。
-                semanticLabel: items[i].label,
+                semanticLabel: items[i].semanticsName,
               ),
             if (overflow.isNotEmpty)
               // 缩起态（用户 2026-11-24）：库的最小化圆只画被选中那一格
@@ -1604,7 +1643,7 @@ class _AppleLibraryTabBarState extends State<_AppleLibraryTabBar> {
                 GlassTab(
                   icon: _glyph(items[currentIndex], selected: true),
                   activeIcon: _glyph(items[currentIndex], selected: true),
-                  semanticLabel: items[currentIndex].label,
+                  semanticLabel: items[currentIndex].semanticsName,
                 )
               else
                 GlassTab(
@@ -1641,7 +1680,7 @@ class _AppleLibraryTabBarState extends State<_AppleLibraryTabBar> {
         extraButton: GlassTabBarExtraButton(
           icon: _glyph(items[search], selected: searchSelected),
           onTap: () => _select(search),
-          label: items[search].label,
+          label: items[search].semanticsName,
           size: kGlassNavBarCapsuleHeight,
           position: GlassExtraButtonPosition.afterSearch,
           collapseOnSearchFocus: false,
@@ -1654,7 +1693,7 @@ class _AppleLibraryTabBarState extends State<_AppleLibraryTabBar> {
           GlassButton(
             icon: _glyph(items[search], selected: searchSelected),
             onTap: () => _select(search),
-            label: items[search].label,
+            label: items[search].semanticsName,
             width: kGlassNavBarCapsuleHeight,
             height: kGlassNavBarCapsuleHeight,
             iconColor: searchSelected ? apple.accent : null,
@@ -1699,6 +1738,8 @@ class AdaptiveNavFab {
     this.selectedIcon,
     this.selected = false,
     this.experimentalBadge = false,
+    this.badgeCount = 0,
+    this.badgeLabel,
   });
 
   final IconData icon;
@@ -1711,6 +1752,10 @@ class AdaptiveNavFab {
   /// 它代表的目的地正是当前页（实心图标）。
   final bool selected;
   final bool experimentalBadge;
+
+  /// 同 [AdaptiveNavItem.badgeCount] / [AdaptiveNavItem.badgeLabel]。
+  final int badgeCount;
+  final String? badgeLabel;
 }
 
 /// MD3 悬浮底栏胶囊内的配色与标签开关，由 [_MaterialFloatingBar] 提供给
@@ -2099,7 +2144,7 @@ class _NavMiniCapsule extends StatelessWidget {
       child: Semantics(
         button: true,
         selected: true,
-        label: item.label,
+        label: item.semanticsName,
         excludeSemantics: true,
         onTap: onPressed,
         child: Material(
@@ -2190,7 +2235,10 @@ class _NavBarFab extends StatelessWidget {
       child: Semantics(
         button: true,
         selected: fab.selected,
-        label: fab.label,
+        label: <String>[
+          fab.label,
+          if (fab.badgeCount > 0) fab.badgeLabel ?? '${fab.badgeCount}',
+        ].join('，'),
         excludeSemantics: true,
         onTap: fab.onPressed,
         child: FushiPressScale(
@@ -2217,7 +2265,13 @@ class _NavBarFab extends StatelessWidget {
                       duration: duration,
                       switchInCurve: FushiMotion.enter,
                       switchOutCurve: FushiMotion.exit,
-                      child: fab.experimentalBadge
+                      child: fab.badgeCount > 0
+                          ? NavCountBadge(
+                              key: glyph.key,
+                              count: fab.badgeCount,
+                              child: glyph,
+                            )
+                          : fab.experimentalBadge
                           ? FushiBadgeControl(key: glyph.key, child: glyph)
                           : glyph,
                     ),
@@ -3047,13 +3101,7 @@ class _NavMoreCellState extends State<_NavMoreCell> {
     final bool selected = widget.overflow.contains(widget.currentIndex);
     return _NavFocusCell(
       id: _NavMoreCell.focusId,
-      item: AdaptiveNavItem(
-        icon: FushiIcons.moreHoriz,
-        label: t.home_nav_more,
-        experimentalBadge: widget.overflow.any(
-          (int i) => widget.items[i].experimentalBadge,
-        ),
-      ),
+      item: _navMoreItem(widget.items, widget.overflow),
       selected: selected,
       horizontal: true,
       cellWidth: widget.cellWidth,

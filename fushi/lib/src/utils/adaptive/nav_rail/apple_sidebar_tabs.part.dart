@@ -1163,7 +1163,7 @@ class _AppleMorphDestinationState extends State<_AppleMorphDestination> {
         child: Semantics(
           button: true,
           selected: widget.selected,
-          label: item.label,
+          label: item.semanticsName,
           excludeSemantics: true,
           child: FushiFocusTarget(
             id: widget.id,

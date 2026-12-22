@@ -69,6 +69,60 @@ void main() {
     holds = PlaybackHoldSet(playback);
   });
 
+  // 视频制卡试听借着播放头时切后台 / 被音频打断。
+  group('借用播放头期间', () {
+    late bool borrowed;
+    late int stops;
+
+    setUp(() {
+      borrowed = false;
+      stops = 0;
+      holds = PlaybackHoldSet(
+        playback,
+        stopBorrowed: () {
+          if (!borrowed) return false;
+          stops++;
+          playback.setPlaying(false);
+          return true;
+        },
+      );
+    });
+
+    test('借用前本来停着：按住只停下借用的那段，全部放手也不播起来', () {
+      playback.setPlaying(false);
+      holds.acquire(PlaybackHoldReason.lookup, pause: true);
+      holds.acquire(PlaybackHoldReason.dialog, pause: true);
+      borrowed = true;
+      playback.setPlaying(true);
+
+      expect(
+        holds.acquire(PlaybackHoldReason.background, pause: true),
+        isFalse,
+      );
+      expect(stops, 1);
+      expect(playback.playing, isFalse);
+      expect(holds.resumeOwed, isFalse);
+
+      holds.release(PlaybackHoldReason.background);
+      borrowed = false;
+      holds.release(PlaybackHoldReason.dialog);
+      holds.release(PlaybackHoldReason.lookup);
+      expect(playback.resumeCalls, 0);
+    });
+
+    test('借用前在播：先前欠的续播不受影响', () {
+      holds.acquire(PlaybackHoldReason.dialog, pause: true);
+      borrowed = true;
+      playback.setPlaying(true);
+      holds.acquire(PlaybackHoldReason.background, pause: true);
+      holds.release(PlaybackHoldReason.background);
+      expect(playback.resumeCalls, 0);
+      borrowed = false;
+      holds.release(PlaybackHoldReason.dialog);
+      expect(playback.resumeCalls, 1);
+    });
+  });
+
   group('单个持有者', () {
     test('在播：按住即暂停，放手续播', () {
       expect(holds.acquire(PlaybackHoldReason.lookup, pause: true), isTrue);
