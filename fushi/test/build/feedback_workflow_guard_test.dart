@@ -260,6 +260,7 @@ void main() {
       'Windows': <String>['windows', 'fushi-*-windows-setup.exe'],
       'macOS': <String>['macos', 'fushi-*-macos-arm64.zip'],
       'iOS': <String>['ios', 'fushi-*-ios.ipa'],
+      'Linux': <String>['linux', 'fushi-*-linux-x86_64.flatpak'],
     };
     for (final MapEntry<String, List<String>> e in platforms.entries) {
       final String name = 'Backfill feedback fix releases (${e.key})';
@@ -276,6 +277,16 @@ void main() {
         reason: '$name 必须按本次发布真实存在的产物判定平台',
       );
     }
+    const String linuxName = 'Backfill feedback fix releases (Linux)';
+    final int linuxManifest = yaml.indexOf(
+      '- name: Publish mirror update manifest (Linux assets)',
+    );
+    expect(linuxManifest, greaterThan(apple));
+    expect(yaml.indexOf('- name: $linuxName'), greaterThan(linuxManifest));
+    expect(
+      step(yaml, linuxName),
+      contains("steps.flatpak_repo.outputs.publish == 'true'"),
+    );
     expect(
       step(yaml, 'Backfill feedback fix releases (macOS)'),
       contains('fushi-*-macos-arm64.dmg'),
