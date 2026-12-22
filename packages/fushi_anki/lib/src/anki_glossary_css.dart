@@ -46,17 +46,25 @@ const String _glossaryScope = '.yomitan-glossary';
 /// 按释义内容裁掉用不到的词典 CSS、去注释压空白，并去掉同一段 HTML 里重复的 `<style>`。
 ///
 /// 没有 `<style>` 的 HTML 原样返回（同一个实例）。
-String slimAnkiGlossaryHtml(String html) {
+String slimAnkiGlossaryHtml(String html) => AnkiGlossaryCssSlimmer().slim(html);
+
+String _slimHtml(String html, AnkiGlossaryCssSlimmer session) {
   if (html.isEmpty || !html.toLowerCase().contains('<style')) return html;
-  final dom.Document document = html_parser.parse(html);
-  final _SelectorProbe probe = _SelectorProbe(document);
+  final dom.Document document = html_parser.parse(
+    // Keep the style elements and attributes, but skip parsing CSS as DOM text.
+    html.replaceAllMapped(
+      _styleBlock,
+      (Match m) => '<style${m[1] ?? ''}></style>',
+    ),
+  );
+  final _SelectorProbe probe = _SelectorProbe(document, session);
   final Set<String> seen = <String>{};
   // 释义正文（去掉 <style> 本身）：内联样式也可能引用词典 @font-face / @keyframes。
   final String markup = html.replaceAll(_styleBlock, '');
   return html.replaceAllMapped(_styleBlock, (Match match) {
     final String attributes = match.group(1) ?? '';
-    final String css = slimGlossaryCss(
-      match.group(2)!,
+    final String css = _slimParsed(
+      session._parse(match.group(2)!),
       probe.matches,
       referencingMarkup: markup,
     );
@@ -65,13 +73,61 @@ String slimAnkiGlossaryHtml(String html) {
   });
 }
 
+/// Worker-local LRU of parsed rules only. Full CSS keys include the dictionary
+/// scope, so a style update or rename cannot hit the old rules.
+final class GlossaryRuleCache {
+  GlossaryRuleCache({
+    this.maxCharacters = 2 * 1024 * 1024,
+    this.maxEntries = 96,
+  });
+  final int maxCharacters;
+  final int maxEntries;
+  final Map<String, List<_CssNode>> _entries = {};
+  int _characters = 0;
+  int _hits = 0;
+  int get hits => _hits;
+  int get length => _entries.length;
+  List<_CssNode> _get(String css) {
+    final List<_CssNode>? cached = _entries.remove(css);
+    if (cached != null) {
+      _hits++;
+      _entries[css] = cached;
+      return cached;
+    }
+    final List<_CssNode> rules = _CssParser(
+      css,
+    ).parseBlockContents(nested: false);
+    if (css.length > maxCharacters || maxEntries <= 0) return rules;
+    while (_entries.length >= maxEntries ||
+        _characters + css.length > maxCharacters) {
+      final String oldest = _entries.keys.first;
+      _characters -= oldest.length;
+      _entries.remove(oldest);
+    }
+    _characters += css.length;
+    _entries[css] = rules;
+    return rules;
+  }
+}
+
 /// 一次制卡内复用的瘦身器：`{glossary-first}` 与某本词典的 `{single-glossary-*}` 是
 /// 同一段 HTML，同一份内容只裁一次。
 class AnkiGlossaryCssSlimmer {
   final Map<String, String> _memo = <String, String>{};
 
+  AnkiGlossaryCssSlimmer({GlossaryRuleCache? rules}) : _rules = rules;
+  final GlossaryRuleCache? _rules;
+  // HTML and selector hits must remain private to this card.
+  final Map<String, List<_CssNode>> _parsed = {};
+  final Map<String, Map<String, bool>> _localMatches = {};
+  List<_CssNode> _parse(String css) => _parsed.putIfAbsent(
+    css,
+    () =>
+        _rules?._get(css) ?? _CssParser(css).parseBlockContents(nested: false),
+  );
+
   String slim(String html) =>
-      _memo.putIfAbsent(html, () => slimAnkiGlossaryHtml(html));
+      _memo.putIfAbsent(html, () => _slimHtml(html, this));
 
   /// 逐词典版本（`AnkiMiningPayload.singleGlossaries`）；空 Map 原样返回。
   Map<String, String> slimMap(Map<String, String> glossaries) {
@@ -95,6 +151,14 @@ String slimGlossaryCss(
   final List<_CssNode> nodes = _CssParser(
     css,
   ).parseBlockContents(nested: false);
+  return _slimParsed(nodes, matches, referencingMarkup: referencingMarkup);
+}
+
+String _slimParsed(
+  List<_CssNode> nodes,
+  bool Function(String) matches, {
+  required String referencingMarkup,
+}) {
   final List<_CssNode> kept = _prune(nodes, matches);
   final String rulesText = kept
       .where((_CssNode n) => !n.isNamedResource)
@@ -120,7 +184,7 @@ List<_CssNode> _prune(
   for (final _CssNode node in nodes) {
     switch (node.kind) {
       case _CssKind.style:
-        if (_ruleMayApply(node.prelude, matches)) out.add(node);
+        if (node.mayApply(matches)) out.add(node);
       case _CssKind.group:
         final List<_CssNode> inner = _prune(node.children, matches);
         if (inner.isNotEmpty) out.add(node.withChildren(inner));
@@ -132,16 +196,16 @@ List<_CssNode> _prune(
 }
 
 /// 一条规则在本段释义上可能生效吗？只有「全是作用域选择器且一个都命中不到」才算不可能。
-bool _ruleMayApply(String selectorList, bool Function(String) matches) {
-  final List<String> selectors = _splitTopLevel(selectorList, ',');
-  for (final String raw in selectors) {
+List<String>? _selectors(String selectorList) {
+  final List<String> result = [];
+  for (final String raw in _splitTopLevel(selectorList, ',')) {
     final String selector = raw.trim();
-    if (!selector.startsWith(_glossaryScope)) return true;
+    if (!selector.startsWith(_glossaryScope)) return null;
     final String? relaxed = _stripPseudos(selector);
-    if (relaxed == null) return true;
-    if (matches(relaxed)) return true;
+    if (relaxed == null) return null;
+    result.add(relaxed);
   }
-  return false;
+  return result;
 }
 
 /// 去掉选择器里所有伪类 / 伪元素（含函数式的括号部分）与交互态属性条件（`[open]`）；
@@ -320,14 +384,66 @@ List<String> _splitTopLevel(String s, String separator) {
 
 /// 对一份解析好的释义 DOM 判断选择器是否命中；同一选择器只查一次。
 class _SelectorProbe {
-  _SelectorProbe(this._document);
+  _SelectorProbe(this._document, this._session);
+  final AnkiGlossaryCssSlimmer _session;
+  static final RegExp _scope = RegExp(
+    r'^\.yomitan-glossary \[data-dictionary="([^"\\]+)"\] ',
+  );
+  static final RegExp _unsafe = RegExp(r'[+\\,]|~(?![=])');
+  static final RegExp _attr = RegExp(r'\[(data-sc-[a-z0-9_-]+)="([^"\\]*)"\]');
+  final Map<String, List<dom.Element>> _roots = {};
+  final Map<String, Map<String, bool>> _matchesByName = {};
+  final Set<(String, String)> _attributes = {};
+  late final bool _standard = _index();
+  bool _index() {
+    for (final dom.Element e in _document.querySelectorAll('*')) {
+      for (final MapEntry<Object, String> a in e.attributes.entries) {
+        if (a.key is String && (a.key as String).startsWith('data-sc-')) {
+          _attributes.add((a.key as String, a.value));
+        }
+      }
+      final String? name = e.attributes['data-dictionary'];
+      if (name == null) continue;
+      if (e.localName != 'li' ||
+          e.parent?.localName != 'ol' ||
+          e.parent?.parent?.classes.contains('yomitan-glossary') != true) {
+        return false;
+      }
+      (_roots[name] ??= []).add(e);
+    }
+    return true;
+  }
+
+  bool _query(String selector) {
+    final RegExpMatch? scope = _scope.firstMatch(selector);
+    // Sibling combinators may leave the dictionary subtree. Unknown syntax
+    // follows the original full-document path, including its keep-on-error rule.
+    if (scope == null || selector.contains(_unsafe) || !_standard) {
+      return _document.querySelector(selector) != null;
+    }
+    final String name = scope[1]!;
+    final List<dom.Element>? roots = _roots[name];
+    if (roots == null) return _document.querySelector(selector) != null;
+    final Map<String, bool> cache = _matchesByName.putIfAbsent(name, () {
+      final String key = roots.map((dom.Element e) => e.outerHtml).join();
+      return _session._localMatches.putIfAbsent(key, () => {});
+    });
+    return cache.putIfAbsent(selector, () {
+      for (final RegExpMatch m in _attr.allMatches(
+        selector.substring(scope.end),
+      )) {
+        if (!_attributes.contains((m[1]!, m[2]!))) return false;
+      }
+      return roots.any((dom.Element e) => e.querySelector(selector) != null);
+    });
+  }
 
   final dom.Document _document;
   final Map<String, bool> _cache = <String, bool>{};
 
   bool matches(String selector) => _cache.putIfAbsent(selector, () {
     try {
-      return _document.querySelector(selector) != null;
+      return _query(selector);
     } catch (_) {
       // package:html 不认识的选择器语法：按命中处理，整条规则保留。
       return true;
@@ -359,6 +475,9 @@ class _CssNode {
   final String? atName;
   final List<_CssNode> children;
   final String? _body;
+  late final List<String>? _relaxed = _selectors(prelude);
+  bool mayApply(bool Function(String) matches) =>
+      _relaxed?.any(matches) ?? true;
 
   _CssNode withChildren(List<_CssNode> next) =>
       _CssNode.group(prelude, atName, next);
@@ -586,4 +705,22 @@ String _minify(String text) {
   // 去掉声明块末尾多余的分号前空白已由上面处理；末尾分号保留（无害）。
   result = result.trim();
   return result;
+}
+
+/// Only send strings across the isolate boundary, never a miner or a store.
+typedef MiningGlossaries = ({
+  String combined,
+  String first,
+  Map<String, String> singles,
+});
+MiningGlossaries slimMiningGlossaries(
+  MiningGlossaries input, {
+  GlossaryRuleCache? rules,
+}) {
+  final AnkiGlossaryCssSlimmer css = AnkiGlossaryCssSlimmer(rules: rules);
+  return (
+    combined: css.slim(input.combined),
+    first: css.slim(input.first),
+    singles: css.slimMap(input.singles),
+  );
 }
