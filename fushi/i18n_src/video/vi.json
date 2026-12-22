@@ -989,7 +989,7 @@
   "video_setting_subtitle_font_weight": "Độ đậm chữ",
   "video_setting_subtitle_lookup_trigger": "Cử chỉ chạm để tra từ trong phụ đề",
   "video_setting_subtitle_lookup_trigger_double_tap": "Chạm hai lần",
-  "video_setting_subtitle_lookup_trigger_hint": "Chỉ áp dụng cho cảm ứng và bút; chuột luôn tra từ bằng một lần nhấp. Khi chạm không dùng để tra từ, thao tác này sẽ hiện hoặc ẩn thanh điều khiển. Nếu chọn chạm hai lần, chạm hai lần vào từ sẽ không còn tua hay tạm dừng.",
+  "video_setting_subtitle_lookup_trigger_hint": "Chỉ áp dụng cho cảm ứng và bút; chuột luôn tra từ bằng một lần nhấp. Khi chạm không dùng để tra từ, thao tác này sẽ hiện hoặc ẩn thanh điều khiển. Nếu chọn chạm hai lần, chạm hai lần vào từ sẽ không còn tua hay tạm dừng. Trình phát web mở ra để tạo thẻ trong hàng đợi luôn tra từ bằng một lần chạm.",
   "video_setting_subtitle_lookup_trigger_long_press": "Nhấn giữ",
   "video_setting_subtitle_lookup_trigger_tap": "Chạm",
   "video_setting_subtitle_mask": "Mặt nạ phụ đề",

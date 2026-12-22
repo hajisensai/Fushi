@@ -91,7 +91,10 @@ class _Harness {
   final ValueNotifier<bool> controlsVisible = ValueNotifier<bool>(false);
   final _Signal surfaceTap = _Signal();
   final Set<int> lookupPointers = <int>{};
+  final Set<int> tapPointers = <int>{};
+  late final VideoPlayerController subtitles;
   final List<int> lookups = <int>[];
+  final List<String> sentences = <String>[];
   int controlToggles = 0;
   int playerDoubleTaps = 0;
   int speedUps = 0;
@@ -138,6 +141,15 @@ VideoPlayerController _subtitleController() {
       ..startMs = 0
       ..endMs = 5000
       ..audioFileIndex = 0,
+    AudioCue()
+      ..bookKey = 'b'
+      ..chapterHref = 'ch'
+      ..sentenceIndex = 1
+      ..textFragmentId = '#s2'
+      ..text = '别的句子'
+      ..startMs = 5000
+      ..endMs = 6000
+      ..audioFileIndex = 0,
   ]);
   c.debugUpdateCueForPosition(100);
   return c;
@@ -153,6 +165,7 @@ Future<_Harness> _pump(
   final _Harness h = _Harness();
   h.controlsVisible.addListener(() => h.controlToggles++);
   final VideoPlayerController subtitles = _subtitleController();
+  h.subtitles = subtitles;
   addTearDown(subtitles.dispose);
   await tester.pumpWidget(
     MaterialApp(
@@ -197,11 +210,14 @@ Future<_Harness> _pump(
                         Positioned.fill(
                           child: VideoSubtitleOverlay(
                             controller: subtitles,
-                            onCharTap: (_, int index, _, _) =>
-                                h.lookups.add(index),
+                            onCharTap: (String sentence, int index, _, _) {
+                              h.lookups.add(index);
+                              h.sentences.add(sentence);
+                            },
                             touchLookup: SubtitleTouchLookup(
                               trigger: () => trigger,
                               onTap: h.surfaceTap.poke,
+                              onTapPointer: h.tapPointers.add,
                               onLookupPointer: h.lookupPointers.add,
                             ),
                           ),
@@ -416,6 +432,129 @@ void main() {
     await _unmount(tester);
   });
 
+  group('按住 / 两击之间字幕变了：仍查按下时那个字', () {
+    // 位置 ms：100 = 按下时那句，5500 = 下一句，9000 = 空档。
+    const Map<String, List<int>> changes = <String, List<int>>{
+      '换句': <int>[5500],
+      '消失': <int>[9000],
+      '消失后又出现': <int>[9000, 100],
+    };
+    for (final MapEntry<String, List<int>> change in changes.entries) {
+      Future<void> apply(WidgetTester tester, _Harness h) async {
+        for (final int position in change.value) {
+          h.subtitles.debugUpdateCueForPosition(position);
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+      }
+
+      testWidgets('长按期间${change.key}', (WidgetTester tester) async {
+        final _Harness h = await _pump(
+          tester,
+          VideoSubtitleLookupTrigger.longPress,
+        );
+        final TestGesture press = await tester.startGesture(
+          tester.getCenter(find.text('幕')),
+        );
+        await tester.pump(const Duration(milliseconds: 200));
+        await apply(tester, h);
+        await tester.pump(const Duration(milliseconds: 600));
+        await press.up();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(h.result, _lookup);
+        expect(h.sentences, <String>['字幕文字']);
+        expect(h.lookups, <int>[1]);
+        await _unmount(tester);
+      });
+
+      testWidgets('默认单击按下到抬起之间${change.key}', (WidgetTester tester) async {
+        final _Harness h = await _pump(tester, VideoSubtitleLookupTrigger.tap);
+        final TestGesture press = await tester.startGesture(
+          tester.getCenter(find.text('幕')),
+        );
+        await apply(tester, h);
+        await press.up();
+        expect(h.sentences, <String>['字幕文字']);
+        expect(h.lookups, <int>[1]);
+        await tester.pump(const Duration(milliseconds: 400));
+        await _unmount(tester);
+      });
+    }
+
+    testWidgets('双击第一下按住期间消失后又出现', (WidgetTester tester) async {
+      final _Harness h = await _pump(
+        tester,
+        VideoSubtitleLookupTrigger.doubleTap,
+      );
+      final Offset at = tester.getCenter(find.text('幕'));
+      final TestGesture first = await tester.startGesture(at);
+      h.subtitles.debugUpdateCueForPosition(9000);
+      await tester.pump(const Duration(milliseconds: 20));
+      h.subtitles.debugUpdateCueForPosition(100);
+      await tester.pump(const Duration(milliseconds: 20));
+      await first.up();
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(h.result, _lookup);
+      await _unmount(tester);
+    });
+  });
+
+  testWidgets('默认单击抬手即查，不等双击窗口', (WidgetTester tester) async {
+    final _Harness h = await _pump(tester, VideoSubtitleLookupTrigger.tap);
+    await tester.tapAt(tester.getCenter(find.text('幕')));
+    // 没有 pump：抬手的同一次派发里就已查词。
+    expect(h.lookups, <int>[1]);
+    expect(h.lookupPointers, isEmpty);
+    expect(h.tapPointers, isEmpty);
+    await tester.pump(const Duration(milliseconds: 400));
+    await _unmount(tester);
+  });
+
+  group('没有字幕在屏：整层识别器不拦播放器', () {
+    for (final VideoSubtitleLookupTrigger trigger
+        in VideoSubtitleLookupTrigger.values) {
+      for (final (_Gesture gesture, Object expected) in <(_Gesture, Object)>[
+        (_Gesture.tap, _controls),
+        (_Gesture.doubleTap, _playerDouble),
+        (_Gesture.longPress, _speed),
+      ]) {
+        testWidgets('触发=${trigger.name}：${gesture.name}', (
+          WidgetTester tester,
+        ) async {
+          final _Harness h = await _pump(tester, trigger);
+          final Offset at = tester.getCenter(find.text('幕'));
+          h.subtitles.debugUpdateCueForPosition(9000);
+          await tester.pump();
+          expect(find.text('幕'), findsNothing);
+          await _perform(tester, gesture, at);
+          expect(h.result, expected);
+          expect(h.tapPointers, isEmpty);
+          expect(h.lookupPointers, isEmpty);
+          await _unmount(tester);
+        });
+      }
+    }
+  });
+
+  for (final VideoSubtitleLookupTrigger trigger
+      in VideoSubtitleLookupTrigger.values) {
+    testWidgets('按在字上的触摸只在单击不查词时登记给宿主（${trigger.name}）', (
+      WidgetTester tester,
+    ) async {
+      final _Harness h = await _pump(tester, trigger);
+      await _perform(tester, _Gesture.tap, tester.getCenter(find.text('幕')));
+      expect(
+        h.tapPointers,
+        hasLength(trigger == VideoSubtitleLookupTrigger.tap ? 0 : 1),
+      );
+      h.tapPointers.clear();
+      await _perform(tester, _Gesture.tap, offSubtitle);
+      expect(h.tapPointers, isEmpty);
+      await _unmount(tester);
+    });
+  }
+
   group('浮层打开时（barrier）', () {
     Future<({List<Offset> switched, List<Offset> dismissed})> pumpBarrier(
       WidgetTester tester,
@@ -503,9 +642,36 @@ void main() {
 
     test('单击转交与控制条自己的指针门控同一判据（沉浸锁 / 侧栏不被绕过）', () {
       expect(page, contains('ignoring: _videoControlsIgnorePointers,'));
+      final String forward = methodBody(
+        page,
+        'void _forwardSubtitleTapToControls(',
+      );
+      expect(forward, contains('if (_videoControlsIgnorePointers) return;'));
+      // 沉浸锁下点已显形的字：单击不查词时 = 点画面，显示 / 遮回当前句；控制条仍不弹。
       expect(
-        methodBody(page, 'void _forwardSubtitleTapToControls('),
-        contains('if (_videoControlsIgnorePointers) return;'),
+        forward.indexOf('_toggleImmersiveSubtitleReveal();'),
+        inExclusiveRange(
+          0,
+          forward.indexOf('if (_videoControlsIgnorePointers) return;'),
+        ),
+      );
+    });
+
+    test('按在字上的触摸抬起时不先显形一遍，等单击转交（否则一次单击翻两次）', () {
+      final String up = maskCommentsAndStrings(
+        methodBody(page, 'void _handleVideoPointerUp('),
+      ).replaceAll(RegExp(r'\s+'), ' ');
+      expect(
+        up,
+        contains(
+          'if (!subtitleTapPointer) { '
+          '_maybeToggleImmersiveSubtitleReveal(event.position); }',
+        ),
+      );
+      expect(page, contains('onTapPointer: _subtitleTapPointers.add,'));
+      expect(
+        methodBody(page, 'void _forgetVideoPointerButton('),
+        contains('_subtitleTapPointers.remove(event.pointer)'),
       );
     });
 

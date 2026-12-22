@@ -989,7 +989,7 @@
   "video_setting_subtitle_font_weight": "字型粗幼",
   "video_setting_subtitle_lookup_trigger": "觸控畫面字幕查詞的手勢",
   "video_setting_subtitle_lookup_trigger_double_tap": "雙擊",
-  "video_setting_subtitle_lookup_trigger_hint": "只適用於觸控螢幕和觸控筆，滑鼠一律單擊查詞。單擊不查詞時，點字幕會顯示或隱藏控制列；選擇雙擊後，雙擊字幕文字不再快轉或暫停。",
+  "video_setting_subtitle_lookup_trigger_hint": "只適用於觸控螢幕和觸控筆，滑鼠一律單擊查詞。單擊不查詞時，點字幕會顯示或隱藏控制列；選擇雙擊後，雙擊字幕文字不再快轉或暫停。為製卡佇列開啟的網頁播放器一律單擊查詞。",
   "video_setting_subtitle_lookup_trigger_long_press": "長按",
   "video_setting_subtitle_lookup_trigger_tap": "單擊",
   "video_setting_subtitle_mask": "字幕遮布",

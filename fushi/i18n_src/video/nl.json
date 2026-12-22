@@ -989,7 +989,7 @@
   "video_setting_subtitle_font_weight": "Tekendikte",
   "video_setting_subtitle_lookup_trigger": "Ondertitels opzoeken met aanraking",
   "video_setting_subtitle_lookup_trigger_double_tap": "Dubbeltikken",
-  "video_setting_subtitle_lookup_trigger_hint": "Geldt alleen voor aanraking en stylus; met de muis zoek je altijd op met een klik. Als tikken niet opzoekt, toont of verbergt het de bediening. Bij dubbeltikken spoelt of pauzeert dubbeltikken op een woord niet meer.",
+  "video_setting_subtitle_lookup_trigger_hint": "Geldt alleen voor aanraking en stylus; met de muis zoek je altijd op met een klik. Als tikken niet opzoekt, toont of verbergt het de bediening. Bij dubbeltikken spoelt of pauzeert dubbeltikken op een woord niet meer. In de webspeler die wordt geopend om kaarten uit de wachtrij te maken, zoek je altijd op met een tik.",
   "video_setting_subtitle_lookup_trigger_long_press": "Lang indrukken",
   "video_setting_subtitle_lookup_trigger_tap": "Tikken",
   "video_setting_subtitle_mask": "Ondertitelmasker",

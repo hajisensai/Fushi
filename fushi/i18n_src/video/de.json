@@ -989,7 +989,7 @@
   "video_setting_subtitle_font_weight": "Schriftstärke",
   "video_setting_subtitle_lookup_trigger": "Untertitel per Berührung nachschlagen",
   "video_setting_subtitle_lookup_trigger_double_tap": "Doppeltippen",
-  "video_setting_subtitle_lookup_trigger_hint": "Gilt nur für Touch und Stift; mit der Maus wird immer per Klick nachgeschlagen. Wenn Tippen nicht nachschlägt, blendet es die Steuerung ein oder aus. Bei Doppeltippen wird auf einem Wort nicht mehr gespult oder pausiert.",
+  "video_setting_subtitle_lookup_trigger_hint": "Gilt nur für Touch und Stift; mit der Maus wird immer per Klick nachgeschlagen. Wenn Tippen nicht nachschlägt, blendet es die Steuerung ein oder aus. Bei Doppeltippen wird auf einem Wort nicht mehr gespult oder pausiert. Im Web-Player, der zum Erstellen der Karten aus der Warteschlange geöffnet wird, schlägt immer ein Tippen nach.",
   "video_setting_subtitle_lookup_trigger_long_press": "Lange drücken",
   "video_setting_subtitle_lookup_trigger_tap": "Tippen",
   "video_setting_subtitle_mask": "Untertitelmaske",

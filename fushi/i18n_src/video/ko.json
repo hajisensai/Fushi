@@ -989,7 +989,7 @@
   "video_setting_subtitle_font_weight": "글자 두께",
   "video_setting_subtitle_lookup_trigger": "화면 자막을 터치로 찾는 동작",
   "video_setting_subtitle_lookup_trigger_double_tap": "두 번 탭",
-  "video_setting_subtitle_lookup_trigger_hint": "터치와 펜에만 적용되며 마우스는 항상 클릭으로 찾습니다. 탭으로 찾지 않을 때는 자막을 탭하면 컨트롤이 표시되거나 숨겨집니다. 두 번 탭을 선택하면 자막 글자를 두 번 탭해도 탐색하거나 일시정지하지 않습니다.",
+  "video_setting_subtitle_lookup_trigger_hint": "터치와 펜에만 적용되며 마우스는 항상 클릭으로 찾습니다. 탭으로 찾지 않을 때는 자막을 탭하면 컨트롤이 표시되거나 숨겨집니다. 두 번 탭을 선택하면 자막 글자를 두 번 탭해도 탐색하거나 일시정지하지 않습니다. 카드 제작 대기열을 처리하려고 열리는 웹 플레이어에서는 항상 탭으로 검색합니다.",
   "video_setting_subtitle_lookup_trigger_long_press": "길게 누르기",
   "video_setting_subtitle_lookup_trigger_tap": "탭",
   "video_setting_subtitle_mask": "자막 가림막",

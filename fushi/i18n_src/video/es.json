@@ -989,7 +989,7 @@
   "video_setting_subtitle_font_weight": "Grosor de fuente",
   "video_setting_subtitle_lookup_trigger": "Buscar en los subtítulos con el dedo",
   "video_setting_subtitle_lookup_trigger_double_tap": "Doble toque",
-  "video_setting_subtitle_lookup_trigger_hint": "Solo para pantalla táctil y lápiz; con el ratón siempre se busca con un clic. Si tocar no busca, muestra u oculta los controles. Con doble toque, tocar dos veces una palabra ya no avanza ni pausa.",
+  "video_setting_subtitle_lookup_trigger_hint": "Solo para pantalla táctil y lápiz; con el ratón siempre se busca con un clic. Si tocar no busca, muestra u oculta los controles. Con doble toque, tocar dos veces una palabra ya no avanza ni pausa. El reproductor web que se abre para crear las tarjetas en cola siempre busca con un toque.",
   "video_setting_subtitle_lookup_trigger_long_press": "Mantener pulsado",
   "video_setting_subtitle_lookup_trigger_tap": "Tocar",
   "video_setting_subtitle_mask": "Máscara de subtítulos",

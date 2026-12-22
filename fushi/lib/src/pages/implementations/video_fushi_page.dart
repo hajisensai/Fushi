@@ -3256,6 +3256,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 就会在查词的同时再快进 / 暂停一次。
   final Set<int> _subtitleLookupPointers = <int>{};
 
+  /// 按在字上、但单击不查词的触摸指针（长按 / 双击触发）：它若是单击，稍后由
+  /// [_forwardSubtitleTapToControls] 按「单击画面」处理，抬起时不先处理一遍。
+  final Set<int> _subtitleTapPointers = <int>{};
+
   final _VideoSurfaceTapSignal _videoSurfaceTapSignal =
       _VideoSurfaceTapSignal();
 
@@ -3263,6 +3267,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   late final SubtitleTouchLookup _subtitleTouchLookup = SubtitleTouchLookup(
     trigger: () => _asbConfig.subtitleLookupTrigger,
     onTap: _forwardSubtitleTapToControls,
+    onTapPointer: _subtitleTapPointers.add,
     onLookupPointer: _subtitleLookupPointers.add,
   );
 
@@ -3282,6 +3287,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       _videoControlEditMode.value;
 
   void _forwardSubtitleTapToControls() {
+    if (_discLearningBlocked ||
+        _episodeListVisible.value ||
+        _videoSidePanel.value != null) {
+      return;
+    }
+    _toggleImmersiveSubtitleReveal();
     if (_videoControlsIgnorePointers) return;
     _videoSurfaceTapSignal.poke();
   }
@@ -15094,6 +15105,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _nonPrimaryVideoPointers.remove(event.pointer);
     _chromeVideoPointers.remove(event.pointer);
     _subtitleLookupPointers.remove(event.pointer);
+    _subtitleTapPointers.remove(event.pointer);
   }
 
   void _handleVideoPointerUp(PointerUpEvent event) {
@@ -15106,6 +15118,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     );
     final bool chromePointer = _chromeVideoPointers.remove(event.pointer);
     final bool lookupPointer = _subtitleLookupPointers.remove(event.pointer);
+    final bool subtitleTapPointer = _subtitleTapPointers.remove(event.pointer);
     // 点视频区任意位置 = 用户把交互意图交还播放器：顺手收回键盘焦点（TODO-040 ①
     // 「点了外面/焦点丢失后」的恢复路径——与原生播放器一致，点一下画面即恢复键盘）。
     // 查词浮层打开时点击被根 Overlay barrier 拦截、到不了这里，guard 仅兜底；点
@@ -15165,7 +15178,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
 
     // 沉浸锁定 + 字幕遮蔽：点画面任意处显示 / 遮回当前句（不等双击窗口，立即生效；
     // full 档的双击 seek 照常往下走，首击顺带显形无害）。
-    _maybeToggleImmersiveSubtitleReveal(event.position);
+    // 按在字上而单击不查词的触摸除外：等手势定下是单击再处理
+    // （[_forwardSubtitleTapToControls]）。
+    if (!subtitleTapPointer) {
+      _maybeToggleImmersiveSubtitleReveal(event.position);
+    }
 
     // 移动端点画面（非控制条按钮）的控制条显隐 toggle 不再在 Fushi 侧另做镜像
     // （TODO-364）：本外层 [Listener] 是 translucent，同一次点击会继续命中下方 media_kit
@@ -15229,15 +15246,19 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [videoImmersiveTapRevealsSubtitle]）。点在**已显形的字幕字符**上不算——那一下是
   /// 查词（字幕 overlay 的字符命中），再顺手把这句遮回去就成了「点字查词字幕消失」。
   void _maybeToggleImmersiveSubtitleReveal(Offset globalPosition) {
+    if (_subtitleHitTester.hitTest(globalPosition, exactOnly: true) != null) {
+      return;
+    }
+    _toggleImmersiveSubtitleReveal();
+  }
+
+  void _toggleImmersiveSubtitleReveal() {
     if (!videoImmersiveTapRevealsSubtitle(
       immersiveLocked: _immersiveLocked.value,
       tapRevealEnabled: appModel.prefsRepo.videoImmersiveTapReveal,
       obscureMode: appModel.prefsRepo.videoSubtitleObscureMode,
       revealOnInteraction: appModel.prefsRepo.videoSubtitleObscureReveal,
     )) {
-      return;
-    }
-    if (_subtitleHitTester.hitTest(globalPosition, exactOnly: true) != null) {
       return;
     }
     _subtitleRevealHandle.toggleMainReveal();

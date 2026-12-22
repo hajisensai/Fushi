@@ -197,6 +197,42 @@ void main() {
     await _close(tester, rig);
   });
 
+  for (final (
+        String name,
+        Future<void> Function(_Rig) start,
+        Future<void> Function(_Rig) stop,
+      )
+      in <(String, Future<void> Function(_Rig), Future<void> Function(_Rig))>[
+        (
+          'playRangeMs',
+          (_Rig r) async => unawaited(r.controller.playRangeMs(119000, 125000)),
+          (_Rig r) => r.controller.stopPlayRange(),
+        ),
+        (
+          'previewRangeMs',
+          (_Rig r) async =>
+              unawaited(r.controller.previewRangeMs(119000, 125000)),
+          (_Rig r) => r.controller.endRangePreview(),
+        ),
+      ]) {
+    testWidgets('浮层里制卡试听（$name）不算用户接管：停下后收起照常续播', (WidgetTester tester) async {
+      final _Rig rig = await _open(tester, playing: true);
+      rig.lookUp();
+      await _settle(tester);
+      expect(rig.controller.isPlaying, isFalse);
+      await start(rig);
+      await _settle(tester);
+      expect(rig.controller.isPlaying, isTrue, reason: '试听已起播');
+      unawaited(stop(rig));
+      await _settle(tester);
+      expect(rig.controller.isPlaying, isFalse);
+      rig.closeLookup();
+      await _settle(tester);
+      expect(rig.controller.isPlaying, isTrue);
+      await _close(tester, rig);
+    });
+  }
+
   test('视频页接线：起播回调销账；明确的「暂停」命令也销账', () {
     final String page = readVideoFushiSource();
     expect(
