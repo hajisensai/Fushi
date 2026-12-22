@@ -1,3 +1,4 @@
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -228,7 +229,7 @@ class _AddToCollectionDialog extends StatelessWidget {
                   t.series_item_count(n: memberCounts[collection.id] ?? 0),
                 ),
                 trailing: alreadyIn.contains(collection.id)
-                    ? const FushiIcon(Icons.check)
+                    ? const FushiIcon(FushiIcons.check)
                     : null,
                 // 已含本条目的合集不可重复加入（置灰不可点）。
                 onTap: alreadyIn.contains(collection.id)

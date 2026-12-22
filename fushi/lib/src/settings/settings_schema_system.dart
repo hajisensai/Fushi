@@ -1077,7 +1077,7 @@ SettingsItem buildLowMemoryModeItem() {
     id: 'system.low_memory_mode',
     title: t.low_memory_mode,
     subtitle: t.low_memory_mode_hint,
-    icon: Icons.memory_outlined,
+    icon: FushiIcons.chip,
     value: (SettingsContext settingsContext) =>
         settingsContext.appModel.prefsRepo.lowMemoryMode,
     onChanged: (SettingsContext settingsContext, bool value) async {

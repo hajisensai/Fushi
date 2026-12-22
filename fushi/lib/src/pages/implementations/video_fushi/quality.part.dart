@@ -837,7 +837,7 @@ extension _VideoQuality on _VideoFushiPageState {
       selected: choice.selected,
       selectedColor: selectedFg,
       trailing: choice.selected
-          ? FushiIcon(Icons.check, color: selectedFg)
+          ? FushiIcon(FushiIcons.check, color: selectedFg)
           : null,
       onTap: choice.enabled
           ? () => unawaited(_applyQualityChoice(choice))

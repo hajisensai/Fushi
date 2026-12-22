@@ -188,15 +188,19 @@ void main() {
       GlassDivider,
       InheritedLiquidGlass,
       GlassSwitch,
-      GlassFocusRegion,
-      GlassEffect,
       GlassSlider,
       GlassSegmentedControl,
       GlassSettingsPopUpButton,
     };
     expect(<Type>{
       for (final Element e in liquidWidgets().evaluate())
-        if (!solidContent.contains(e.widget.runtimeType)) e.widget.runtimeType,
+        // 库没导出的焦点壳 / 特效包装（自己不画表面），只能按名字放行。
+        if (!solidContent.contains(e.widget.runtimeType) &&
+            !const <String>{
+              'GlassFocusRegion',
+              'GlassEffect',
+            }.contains('${e.widget.runtimeType}'))
+          e.widget.runtimeType,
     }, isEmpty);
     for (final GlassContainer c in tester.widgetList<GlassContainer>(
       find.byType(GlassContainer),

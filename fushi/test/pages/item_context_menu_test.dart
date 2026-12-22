@@ -11,6 +11,9 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show FushiGlassMaterial;
 import 'package:fushi/src/utils/components/batch_action_bar.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassModalSheet;
+import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// 2026-11-20 #4b：书 / 漫画、小说、视频合集、游戏四种媒体的右键菜单统一骨架
@@ -349,11 +352,8 @@ void main() {
       expect(organize.bottom, lessThan(more.top));
       expect(more.bottom, lessThan(danger.top));
       // 开关行看得出当前状态（私密开、NSFW 关）。
-      final Switch privacy = tester.widget<Switch>(
-        find.descendant(
-          of: find.byKey(const ValueKey<String>('item_menu_toggle_私密')),
-          matching: find.byType(Switch),
-        ),
+      final FushiSwitch privacy = tester.widget<FushiSwitch>(
+        find.byKey(const ValueKey<String>('item_menu_toggle_私密')),
       );
       expect(privacy.value, isTrue);
       // 低频项不在第一层（收进「更多」），1280×720 下菜单不滚动。
@@ -462,11 +462,8 @@ void main() {
         ],
       ),
     );
-    Switch sw(String label) => tester.widget<Switch>(
-      find.descendant(
-        of: find.byKey(ValueKey<String>('item_menu_toggle_$label')),
-        matching: find.byType(Switch),
-      ),
+    FushiSwitch sw(String label) => tester.widget<FushiSwitch>(
+      find.byKey(ValueKey<String>('item_menu_toggle_$label')),
     );
     expect(sw('NSFW').value, isFalse);
     await tester.tap(find.text('NSFW'));
@@ -486,7 +483,7 @@ void main() {
       screen: const Size(390, 844),
       builder: (_) => frameFor(_Media.manga),
     );
-    expect(find.byType(BottomSheet), findsOne);
+    expect(find.byType(GlassModalSheet), findsOne);
     expect(find.byKey(const ValueKey<String>('item_menu_launch')), findsOne);
     expect(find.text('内容语言'), findsNothing);
     await tester.tap(find.byKey(const ValueKey<String>('item_menu_more')));

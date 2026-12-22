@@ -100,11 +100,7 @@ const Map<String, int> _allowedSdkDispatch = <String, int>{
 };
 
 /// 第 2 类存量。
-const Map<String, int> _allowedPlatformAppleLook = <String, int>{
-  // 玻璃分支内部（外层 `if (isGlassDesign(context))`）：宽屏用 macOS 浮动
-  // sheet（_AppleDesktopSheet），窄屏用 iOS 底部 sheet。
-  'lib/src/utils/adaptive/adaptive_widgets.dart': 1,
-};
+const Map<String, int> _allowedPlatformAppleLook = <String, int>{};
 
 /// 全库扫一遍得到的两份名单：平台判据（种子 + 顶层 `bool` 声明的传递闭包）与
 /// 仓库自己的 Apple 外观控件类（名字是 `Apple*` / `FushiGlass*` 的控件类，加上

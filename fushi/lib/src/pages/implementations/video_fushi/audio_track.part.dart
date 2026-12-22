@@ -126,7 +126,7 @@ extension _VideoAudioTrack on _VideoFushiPageState {
                 selected: _currentAudioTrackId == track.id,
                 selectedColor: selectedFg,
                 trailing: _currentAudioTrackId == track.id
-                    ? FushiIcon(Icons.check, color: selectedFg)
+                    ? FushiIcon(FushiIcons.check, color: selectedFg)
                     : null,
                 onTap: () => unawaited(_selectAudioTrack(controller, track)),
               ),

@@ -77,6 +77,9 @@ class HomeProgressBar extends StatelessWidget {
 /// 主卡的底：没有封面可用时的中性深灰，也是横图剧照上文字渐变的底色。
 const Color kHomeContinueHeroBase = Color(0xFF1C1C1E);
 
+/// 虚化封面上的压暗：最亮的封面（纯白）上白色正文仍有 4.5:1 以上对比度。
+const double kHomeContinueHeroScrim = 0.58;
+
 /// 主卡背景：这本书自己的封面，虚化后压暗（iOS「正在播放」/ Apple Books 继续阅读的
 /// 做法）。**不从封面取一个颜色铺满**：一整块纯色不管调到多低的饱和度都和封面对
 /// 不上，深色封面上几像素的粉色标题就能把整张卡染成玫红（反馈 2026-12-23）。
@@ -84,9 +87,6 @@ class _HeroBackdrop extends StatelessWidget {
   const _HeroBackdrop({required this.image});
 
   final ImageProvider? image;
-
-  /// 压暗到最亮的封面（纯白）上白色正文仍有 5:1 以上对比度。
-  static const double _scrim = 0.58;
 
   @override
   Widget build(BuildContext context) {
@@ -113,7 +113,9 @@ class _HeroBackdrop extends StatelessWidget {
                   const SizedBox.shrink(),
             ),
           ),
-          ColoredBox(color: Colors.black.withValues(alpha: _scrim)),
+          ColoredBox(
+            color: Colors.black.withValues(alpha: kHomeContinueHeroScrim),
+          ),
         ],
       ),
     );

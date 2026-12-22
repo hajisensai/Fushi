@@ -44,7 +44,7 @@ SettingsDestination buildModelsDestination() {
     id: SettingsDestinationId.models,
     title: t.settings_destination_models,
     summary: t.settings_destination_models_summary,
-    icon: Icons.memory,
+    icon: FushiIcons.chip,
     sections: <SettingsSection>[
       SettingsSection(
         id: 'models.section.kinds',

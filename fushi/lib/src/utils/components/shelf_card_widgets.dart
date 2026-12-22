@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -148,7 +149,7 @@ class ShelfSelectionCheck extends StatelessWidget {
         ),
         padding: EdgeInsets.all(tokens.spacing.gap / 4),
         child: FushiIcon(
-          Icons.check,
+          FushiIcons.check,
           size: tokens.spacing.gap * 1.75,
           color: selected ? checkColor : Colors.transparent,
         ),
