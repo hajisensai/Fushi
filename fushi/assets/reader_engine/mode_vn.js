@@ -1589,6 +1589,8 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     // 行盒，content.scrollHeight 恒比 clientHeight 大几像素，每一屏都判放不下、一路拆到一字一屏。
     var width = rootWidth || Number(content.clientWidth) || Number(content.offsetWidth) || 0;
     var height = rootHeight || Number(content.clientHeight) || Number(content.offsetHeight) || 0;
+    var scrollWidth = Number(content.scrollWidth) || 0;
+    var scrollHeight = Number(content.scrollHeight) || 0;
     if (!width || !height || !scrollWidth || !scrollHeight) return false;
     var tolerance = 1;
     return scrollWidth <= width + tolerance && scrollHeight <= height + tolerance;
@@ -1639,14 +1641,21 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     return bounds;
   },
   // 注音悬在行盒之外，不算进 scrollWidth/Height：正文刚好铺满一屏时，首行（竖排首列）的注音
-  // 会伸出屏盒被 overflow:hidden 切掉。比的是真正裁切的那条边（屏盒外沿）——伸进页边距不算。
+  // 会伸出屏盒被 overflow:hidden 切掉。连注音一起算的墨迹比内容盒短就一定装得下（渲染时
+  // centerScreenInk 会把它摆进盒里）；比内容盒长时不再摆正，这时看注音有没有越过真正裁切的
+  // 那条边（屏盒外沿）——伸进页边距不算。
   annotationsInsideScreen: function(measurement) {
     var root = measurement.root;
-    if (!root || !root.getBoundingClientRect || !measurement.content.querySelectorAll) return true;
-    var annotations = measurement.content.querySelectorAll('rt, rtc');
+    var content = measurement.content;
+    if (!root || !root.getBoundingClientRect || !content.querySelectorAll) return true;
+    var annotations = content.querySelectorAll('rt, rtc');
     if (!annotations.length) return true;
     var box = root.getBoundingClientRect();
     if (!box || !box.width || !box.height) return true;
+    var vertical = this.isVertical();
+    var inner = this._screenInnerBox(root);
+    var ink = this.blockInkSpan(content, vertical);
+    if (ink.end - ink.start <= (vertical ? inner.width : inner.height) + 2) return true;
     for (var i = 0; i < annotations.length; i++) {
       var rects = annotations[i].getClientRects();
       for (var j = 0; j < rects.length; j++) {
@@ -2791,6 +2800,19 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     var boxEnd = vertical
       ? screenRect.right - (parseFloat(screenStyle.paddingRight) || 0)
       : screenRect.bottom - (parseFloat(screenStyle.paddingBottom) || 0);
+    var ink = this.blockInkSpan(content, vertical);
+    var inkStart = ink.start;
+    var inkEnd = ink.end;
+    if (!(inkEnd > inkStart) || !(boxEnd > boxStart)) return;
+    // 与 rectFitsBounds 同一容差（每侧 1px）。
+    if (inkEnd - inkStart > boxEnd - boxStart + 2) return;
+    var offset = ((boxStart + boxEnd) - (inkStart + inkEnd)) / 2;
+    if (Math.abs(offset) < 1) return;
+    content.style.setProperty(vertical ? 'margin-left' : 'margin-top', offset + 'px');
+    content.style.setProperty(vertical ? 'margin-right' : 'margin-bottom', (-offset) + 'px');
+  },
+  // 本屏全部会渲染的文字（含注音）沿 block 轴的墨迹起止。摆正与「注音装不装得下」共用。
+  blockInkSpan: function(content, vertical) {
     var inkStart = Infinity;
     var inkEnd = -Infinity;
     var walker = window.fushiSelection.renderedTextWalker(content);
@@ -2808,13 +2830,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
       }
     }
     if (range.detach) range.detach();
-    if (!(inkEnd > inkStart) || !(boxEnd > boxStart)) return;
-    // 与 rectFitsBounds 同一容差（每侧 1px）。
-    if (inkEnd - inkStart > boxEnd - boxStart + 2) return;
-    var offset = ((boxStart + boxEnd) - (inkStart + inkEnd)) / 2;
-    if (Math.abs(offset) < 1) return;
-    content.style.setProperty(vertical ? 'margin-left' : 'margin-top', offset + 'px');
-    content.style.setProperty(vertical ? 'margin-right' : 'margin-bottom', (-offset) + 'px');
+    return { start: inkStart, end: inkEnd };
   },
   hideCurrentScreenForReveal: function() {
     this.revealSegments = [];

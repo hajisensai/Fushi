@@ -23,6 +23,8 @@ function chapter(c) {
   let html = '';
   for (let i = 0; i < c.paragraphs; i++) html += `<p>${RUBY.repeat(3)}${PROSE}</p>`;
   if (c.viewMode === 'vn') {
+    // One sentence longer than a screen: it has to be split, or its tail is cut.
+    html += `<p>${RUBY.replace('。', '、').repeat(30)}</p>`;
     const cell = '<td style="min-width:140px">表の中の文字</td>';
     html += '<table id="big">' + `<tr>${cell.repeat(12)}</tr>`.repeat(40) + '</table>';
   }

@@ -19,17 +19,23 @@ import '../helpers/source_guard.dart';
 void main() {
   late String shell;
   late String centerBody;
+  late String inkSpanBody;
 
   setUpAll(() {
     shell = readerEngineModeJs(ReaderViewMode.vn);
-    final String method = methodBody(
-      shell,
-      'centerScreenInk: function(content)',
-      lexicon: SourceLexicon.js,
-    );
-    final int bodyStart = method.indexOf('{');
-    expect(bodyStart, isNonNegative, reason: 'centerScreenInk body missing');
-    centerBody = method.substring(bodyStart + 1, method.length - 1);
+    String bodyOf(String signature) {
+      final String method = methodBody(
+        shell,
+        signature,
+        lexicon: SourceLexicon.js,
+      );
+      final int bodyStart = method.indexOf('{');
+      expect(bodyStart, isNonNegative, reason: '$signature body missing');
+      return method.substring(bodyStart + 1, method.length - 1);
+    }
+
+    centerBody = bodyOf('centerScreenInk: function(content)');
+    inkSpanBody = bodyOf('blockInkSpan: function(content, vertical)');
   });
 
   test(
@@ -67,6 +73,7 @@ void main() {
       ..writeAsStringSync(
         jsonEncode(<String, String>{
           'body': centerBody,
+          'inkSpan': inkSpanBody,
           // 生产里 selection.js 在 mode 之前装好（install.js），墨迹量取经它的
           // renderedTextWalker 判据；这里同样先装真 selection 模块。
           'selection': readerEngineModuleScript('selection'),
@@ -156,7 +163,9 @@ function run({vertical, inkRects, hasMedia = false}) {
   };
   new Function('window', 'document', 'Node', 'NodeFilter', payload.selection)(
     window, document, Node, NodeFilter);
-  const self = {screen, isVertical() { return vertical; }};
+  const inkSpan = new Function('document', 'window', 'content', 'vertical', payload.inkSpan);
+  const self = {screen, isVertical() { return vertical; },
+    blockInkSpan(content, v) { return inkSpan.call(self, document, window, content, v); }};
   const fn = new Function('document', 'window', 'NodeFilter', 'content', body);
   fn.call(self, document, window, NodeFilter, content);
   return {props, removed, untouched: offsetProps.every((p) => !(p in props))};

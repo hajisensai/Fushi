@@ -38,6 +38,7 @@ function makeVn(opts) {
     screenStartRawCount(s) { return s.start; },
     screenEndRawCount(s) { return s.end; },
     centerScreenInk() { log.recentred++; },
+    _updateScreenScrollable() {},
     screenContainsCharOffset(s, t) { return t >= s.start && t < s.end; },
     calculateProgress() { return opts.progress === undefined ? 0.5 : opts.progress; },
     applyImageMaxVars() { log.imageVars++; },
