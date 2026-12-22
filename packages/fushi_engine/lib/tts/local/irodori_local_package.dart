@@ -691,9 +691,9 @@ enum IrodoriEnvironmentIssue {
 
 /// 本进程此刻能不能打开 [home]（`pyvenv.cfg` 的 `home`）里的 Windows 基础解释器。
 ///
-/// 必须真的打开里面的文件：junction 自身的属性在开了 RedirectionGuard 的进程里也读得到
-/// （目录「存在」），穿过它去开文件才会报 448。子进程继承同一项缓解，所以本进程的结论
-/// 就是服务进程的结论。
+/// 直接做服务进程要做的那件事——穿过路径上的链接打开解释器：开了 RedirectionGuard 的
+/// 进程在这一步报 448，链接悬空则找不到文件。子进程继承同一项缓解，所以本进程的结论就是
+/// 服务进程的结论。
 bool irodoriInterpreterReachable(String home) {
   try {
     File(p.join(home, 'python.exe')).openSync().closeSync();
