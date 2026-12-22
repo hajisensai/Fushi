@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:fushi_engine/ai/ai_chat_client.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_rate_limiter.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
@@ -86,6 +87,7 @@ MangaAnnotateRunner _runner(
   MokuroPayload? payload,
   String providerId = 'prov-a',
   List<CastTextSubstitution> substitutions = const <CastTextSubstitution>[],
+  SettingMap settings = SettingMap.empty,
   Set<int> unreadableImages = const <int>{},
   List<String>? log,
   Future<void>? cancelled,
@@ -95,6 +97,7 @@ MangaAnnotateRunner _runner(
   ledger: ledger ?? MangaAnnotationLedger(),
   seriesRoster: series,
   substitutions: substitutions,
+  settings: settings,
   ask: ai.ask,
   imageFor: (int page) async =>
       unreadableImages.contains(page) ? null : AiChatImage(bytes: <int>[page]),
@@ -106,6 +109,59 @@ MangaAnnotateRunner _runner(
 );
 
 void main() {
+  final SettingMap settings = SettingMap.parse(
+    'id\tsource\treplacement\nWORD\tt0\t表示\nOTHER\txx\t別',
+  );
+  test('演出修正按块回填原词，保留旧表的普通替换，复核再次遮盖', () async {
+    final _FakeAi ai = _FakeAi(
+      roster: '{"characters":[]}',
+      pageReplies: <int, Object>{
+        1: '{"lines":[{"b":[0,1],"s":"NARRATOR","k":"narration","fix":{"0":"[[SETTING_WORD]]!"},"tone":"[[SETTING_WORD]]"}]}',
+      },
+    );
+    final MangaAnnotateRunner runner = _runner(
+      ai,
+      settings: settings,
+      substitutions: const <CastTextSubstitution>[
+        CastTextSubstitution(source: 't1', replacement: '普通'),
+      ],
+    );
+    final MangaAnnotateRunSummary result = await runner.run(
+      pages: <int>[1],
+      withRoster: false,
+      withReview: false,
+    );
+    expect(result.failedPages, isEmpty);
+    expect(ai.calls.single.last.content, contains('[[SETTING_WORD]]'));
+    expect(ai.calls.single.last.content, contains('普通'));
+    expect(ai.calls.single.last.content, isNot(contains('t0')));
+    final MangaScriptLine line = runner.script.lines.single;
+    expect(line.textFixes[0], 't0!');
+    expect(line.tone, 't0');
+    expect(runner.textOf(line), contains('[[SETTING_WORD]]'));
+  });
+
+  test('漏标、增标、跨块移动、凭空引入与破损占位均进失败账本', () async {
+    for (final String fix in <String>[
+      '"0":"漏"',
+      '"0":"[[SETTING_WORD]][[SETTING_WORD]]"',
+      '"1":"[[SETTING_WORD]]"',
+      '"0":"[[SETTING_OTHER]]"',
+      '"0":"[[SETTING_WORD]"',
+    ]) {
+      final _FakeAi ai = _FakeAi(
+        roster: '{"characters":[]}',
+        pageReplies: <int, Object>{
+          1: '{"lines":[{"b":[0,1],"s":"NARRATOR","k":"narration","fix":{$fix}}]}',
+        },
+      );
+      final MangaAnnotateRunner runner = _runner(ai, settings: settings);
+      await runner.run(pages: <int>[1], withRoster: false, withReview: false);
+      expect(runner.ledger.failedPages, <int>[1], reason: fix);
+      expect(runner.script.lines, isEmpty);
+    }
+  });
+
   test('三遍角色字段和上下文人名替换，旧角色声音和档案身份保留', () async {
     const TtsCastCharacter character = TtsCastCharacter(
       name: '旧名',
@@ -455,6 +511,53 @@ void main() {
       );
     },
   );
+
+  // BUG-6285：DeepSeek 默认 high 思考，一卷 120 页每页都把 8192 输出额度想光、
+  // 每页都计费，界面却一页页接着发。
+  test('连续两页思考把输出额度用光 → 整卷中止，后面的页不再发', () async {
+    final _FakeAi ai = _FakeAi(
+      roster: '{"characters":[]}',
+      pageReplies: <int, Object>{
+        0: const AiChatFailure(kAiOutputLimitCode),
+        1: const AiChatFailure(kAiOutputLimitCode),
+        3: _pageReply(const <Map<String, Object?>>[]),
+      },
+    );
+    final List<String> log = <String>[];
+    final MangaAnnotateRunner runner = _runner(ai, log: log);
+    await expectLater(
+      runner.run(pages: <int>[0, 1, 2, 3], withRoster: false),
+      throwsA(
+        isA<MangaAnnotateAbort>().having(
+          (MangaAnnotateAbort a) => a.code,
+          'code',
+          kAiOutputLimitCode,
+        ),
+      ),
+    );
+    expect(ai.calls, hasLength(2));
+    expect(runner.ledger.failedPages, <int>[0, 1]);
+    expect(log, contains('save'));
+  });
+
+  test('中间拿到过回复：单独的额度用光只记这一页，整卷接着跑', () async {
+    final _FakeAi ai = _FakeAi(
+      roster: '{"characters":[]}',
+      pageReplies: <int, Object>{
+        0: const AiChatFailure(kAiOutputLimitCode),
+        1: 'not json at all',
+        3: const AiChatFailure(kAiOutputLimitCode),
+      },
+    );
+    final MangaAnnotateRunner runner = _runner(ai);
+    final MangaAnnotateRunSummary s = await runner.run(
+      pages: <int>[0, 1, 2, 3],
+      withRoster: false,
+      withReview: false,
+    );
+    expect(s.failedPages, <int>[0, 1, 3]);
+    expect(ai.calls, hasLength(3));
+  });
 
   test('取消：在途的那页请求立刻收场、不记账，后面的页不再发', () async {
     final Completer<void> cancel = Completer<void>();

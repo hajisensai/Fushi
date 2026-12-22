@@ -4420,29 +4420,6 @@ class AnotherPopupPart {
       isNot(contains('padding: const EdgeInsets.symmetric(vertical: 2)')),
     );
   });
-
-  test('M3E review report does not reopen completed app chrome scope', () {
-    final String report = File(
-      '../docs/reviews/2026-05-26-project-review.md',
-    ).readAsStringSync();
-    final String finalJudgment = _sectionSource(
-      report,
-      '### Overall Judgment',
-      '### Verification',
-    );
-    final String finalNextScope = _sectionSource(
-      report,
-      '### Next Scope',
-      report.length,
-    );
-
-    expect(finalJudgment, isNot(contains('仍有后续普通页面债务')));
-    expect(finalJudgment, contains('内容渲染'));
-    expect(finalNextScope, isNot(contains('collections/tag management')));
-    expect(finalNextScope, isNot(contains('custom theme preview')));
-    expect(finalNextScope, contains('native popup dictionary'));
-    expect(finalNextScope, contains('reader history cards'));
-  });
 }
 
 /// Constructor bans are identifier calls, not suffix text: AnimatedContainer

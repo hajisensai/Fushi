@@ -910,6 +910,10 @@ class AgentSession {
   /// 经 `ops.describe` 拉进来、之后可直接调用的工具 id。
   final Set<String> _loadedTools;
 
+  /// 历史里的回放块是在哪份 system + 工具表下产出的（见 [_dropStaleReplay]）。
+  /// 不进存档：读回的会话无从得知，按已变处理。
+  String? _replayPrefix;
+
   AiChatUsage _usage;
 
   /// 币种 → 累计费用。每轮按当时模型的单价折算后累加：中途换了提供商 / 改了单价，
@@ -1369,21 +1373,23 @@ class AgentSession {
       final String? note = _toolboxNote();
       final AiChatTurn turn;
       try {
-        turn = _llm.supportsTools
-            ? await _llm.chat(
-                <AiChatMessage>[
-                  AiChatMessage.system(
-                    agentSystemPrompt(note),
-                    cacheable: true,
-                  ),
-                  ..._history,
-                ],
-                <AiChatToolSpec>[
-                  for (final AgentToolSpec t in tools) _wireSpec(t),
-                ],
-                cancelled: _turnStop.future,
-              )
-            : await _jsonTurn(tools, note);
+        if (_llm.supportsTools) {
+          final String system = agentSystemPrompt(note);
+          final List<AiChatToolSpec> wireTools = <AiChatToolSpec>[
+            for (final AgentToolSpec t in tools) _wireSpec(t),
+          ];
+          _dropStaleReplay(system, wireTools);
+          turn = await _llm.chat(
+            <AiChatMessage>[
+              AiChatMessage.system(system, cacheable: true),
+              ..._history,
+            ],
+            wireTools,
+            cancelled: _turnStop.future,
+          );
+        } else {
+          turn = await _jsonTurn(tools, note);
+        }
       } on AiChatFailure catch (failure) {
         // 按了停止：在途请求被放弃（`cancelled`），是停止不是模型出错。
         if (_cancelled) return _stop(AgentStopCode.cancelled);
@@ -1915,6 +1921,23 @@ class AgentSession {
     final AgentPromptNoteProvider provider => provider.promptNote(),
     _ => null,
   };
+
+  /// system 或工具表与上次请求不同（describe 装上新工具、技能装工具、工具箱说明
+  /// 变了、读回存档）时，去掉历史里全部回放块：思考块绑定产出它时的 system、工具表
+  /// 与更早的消息，Claude 5.6 起对所有账号都按 400 拒收。前缀变了缓存本来就整段
+  /// 失效，与 [compactAgentHistory] 同一处理。
+  void _dropStaleReplay(String system, List<AiChatToolSpec> tools) {
+    final String prefix = jsonEncode(<Object?>[
+      system,
+      for (final AiChatToolSpec t in tools)
+        <Object?>[t.name, t.description, t.parameters],
+    ]);
+    if (prefix == _replayPrefix) return;
+    _replayPrefix = prefix;
+    for (int i = 0; i < _history.length; i++) {
+      _history[i] = _history[i].withoutProviderContent();
+    }
+  }
 
   AgentToolSpec? _lookup(String name) {
     for (final AgentToolSpec t in _toolbox.residentTools()) {

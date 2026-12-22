@@ -1258,7 +1258,7 @@ git commit -m "test(sync): 5 sync gating toggles + stats/dictionary effect probe
 ## Task T10: device/widget backlog 登记 + 覆盖测试诚实标注
 
 **Files:**
-- Modify: `docs/specs/2026-06-03-test-flow-refactor-plan.md`（追加 backlog 小节）或本计划末尾「device backlog」段维护
+- Modify: `docs/archive/specs/2026-06-03-test-flow-refactor-plan.md`（追加 backlog 小节）或本计划末尾「device backlog」段维护
 - Modify: `hibiki/test/settings/settings_schema_coverage_test.dart`（给已被专项测试/设备 backlog 覆盖的设置加 known-coverage 标注，让 debug 输出不再对「别处已覆盖」的项裸喊 UNVERIFIED/FAIL）
 
 **目的（no silent caps）：** 把不能在 widget 层观测的设置明确登记，不静默丢；覆盖测试输出要诚实指向「它在哪被验」。

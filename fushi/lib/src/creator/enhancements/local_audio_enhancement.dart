@@ -240,7 +240,7 @@ class LocalAudioEnhancement extends AudioEnhancement {
       // best-effort：解析/下载失败不阻断，落到 TTS 兜底。
     }
 
-    // 3. TTS 兜底（只服务单词音频；句子音频不做 TTS 兜底，BUG-172）。声音由
+    // 3. TTS 兜底（只服务单词音频；例句见 mining_sentence_tts.dart）。声音由
     //    「设置 › 模型 › 语音合成 › 制卡发音兜底」决定：系统语音（默认，沿用
     //    ttsToFile 的既有行为）、任一朗读声音预设，或不使用。选了预设而合成失败时
     //    抛 [WordAudioUnavailable]（带原因），不回退系统语音。

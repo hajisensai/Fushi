@@ -12,6 +12,8 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:fushi_engine/media/music/music_cover_source.dart'
+    show MusicCoverSource;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -348,7 +350,7 @@ class _TemperaVisualizerState extends State<TemperaVisualizer>
   TemperaPalette? _palette;
 
   ImageInfo? _coverInfo;
-  String? _coverPath;
+  MusicCoverSource? _coverSource;
   List<Color> _coverColors = const <Color>[];
   int _coverToken = 0;
 
@@ -380,7 +382,7 @@ class _TemperaVisualizerState extends State<TemperaVisualizer>
   @override
   void didUpdateWidget(covariant TemperaVisualizer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.context.coverPath != _coverPath) _loadCover();
+    if (widget.context.cover != _coverSource) _loadCover();
     if (_packOf(widget.context) != _pack) _loadPack();
     _engine.config = _buildConfig();
     _revision++;
@@ -510,7 +512,7 @@ class _TemperaVisualizerState extends State<TemperaVisualizer>
         final LyricVisualizerImageLoader loader = LyricVisualizerImageLoader()
           ..addListener(_refresh);
         _layerLoaders.add((f.path, loader));
-        loader.load(f.path);
+        loader.load((coverPath: f.path, embeddedFromPath: null));
       }
       for (final LyricVisualizerImageLoader l in old.values) {
         l
@@ -528,13 +530,13 @@ class _TemperaVisualizerState extends State<TemperaVisualizer>
   }
 
   void _loadCover() {
-    _coverPath = widget.context.coverPath;
+    _coverSource = widget.context.cover;
     _detachCover();
     _coverInfo?.dispose();
     _coverInfo = null;
     _coverColors = const <Color>[];
     _coverToken++;
-    final ImageProvider? provider = lyricVisualizerCoverProvider(_coverPath);
+    final ImageProvider? provider = lyricVisualizerCoverProvider(_coverSource);
     if (provider == null) return;
     final ImageStream stream = provider.resolve(ImageConfiguration.empty);
     final ImageStreamListener listener = ImageStreamListener(

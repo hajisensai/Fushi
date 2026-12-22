@@ -29,6 +29,7 @@ import 'package:fushi_engine/ocr/manga_ocr_selected_service.dart'
 import 'package:fushi_engine/ocr/manga_ocr_pipeline.dart'
     show mangaOcrPageOrder;
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
+import 'package:fushi_engine/ocr/manga_ocr_page_snapshot.dart';
 import 'package:fushi_engine/ocr/manga_ocr_volume_runner.dart';
 import 'package:fushi/src/sync/interconnect_manga_ocr_client.dart';
 
@@ -107,8 +108,10 @@ MangaOcrBackgroundJob mangaOcrBackgroundJob({
   required String bookKey,
   required MangaOcrJobSpec spec,
   MangaOcrEventsBuilder buildEvents = mangaOcrBackgroundEvents,
+  bool readerAutomatic = false,
 }) => MangaOcrBackgroundJob(
   bookKey: bookKey,
+  readerAutomatic: readerAutomatic,
   managedDirectory: spec.imageDirPath,
   engine: spec.engine,
   events: buildEvents(spec),
@@ -158,6 +161,9 @@ MangaOcrJobFollower? mangaOcrJobFollower(MangaOcrJobSpec spec) {
 Stream<MangaOcrBackgroundEvent> mangaOcrPerPageEvents(
   MangaOcrJobSpec spec,
 ) async* {
+  final MangaPageSnapshot sources = await MangaPageSnapshot.take(
+    spec.imageDirPath,
+  );
   final MangaOcrVolume volume = MangaOcrVolume.open(
     engine: spec.engine,
     imageDirPath: spec.imageDirPath,
@@ -182,6 +188,7 @@ Stream<MangaOcrBackgroundEvent> mangaOcrPerPageEvents(
     yield MangaOcrBackgroundEvent.finished(
       pagesTotal: total,
       resultPath: cached.mangaJsonPath,
+      sources: sources,
       external: false,
     );
     return;
@@ -197,6 +204,7 @@ Stream<MangaOcrBackgroundEvent> mangaOcrPerPageEvents(
       return MangaOcrBackgroundEvent.finished(
         pagesTotal: event.pagesTotal,
         resultPath: event.mangaJsonPath!,
+        sources: sources,
         external: false,
         acceleration: event.acceleration,
       );
@@ -301,6 +309,9 @@ Stream<MangaOcrVolumeEvent> _perPageExecutor(
 Stream<MangaOcrBackgroundEvent> mangaOcrExternalEvents(
   MangaOcrJobSpec spec,
 ) async* {
+  final MangaPageSnapshot sources = await MangaPageSnapshot.take(
+    spec.imageDirPath,
+  );
   yield* spec.engines.externalRunner!
       .run(spec.imageDirPath)
       .map(
@@ -308,6 +319,7 @@ Stream<MangaOcrBackgroundEvent> mangaOcrExternalEvents(
             ? MangaOcrBackgroundEvent.finished(
                 pagesTotal: event.total,
                 resultPath: event.mokuroPath!,
+                sources: sources,
                 external: true,
               )
             : MangaOcrBackgroundEvent.progress(
@@ -326,6 +338,9 @@ Stream<MangaOcrBackgroundEvent> mangaOcrRemoteEvents(
   }
   // 远程 finished 事件不带页数（done/total 恒 0）：用前面进度事件报过的总页数。
   int pagesTotal = 0;
+  final MangaPageSnapshot sources = await MangaPageSnapshot.take(
+    spec.imageDirPath,
+  );
   yield* spec.engines.remoteRunner!
       .run(
         target: target,
@@ -337,6 +352,7 @@ Stream<MangaOcrBackgroundEvent> mangaOcrRemoteEvents(
           return MangaOcrBackgroundEvent.finished(
             pagesTotal: pagesTotal,
             resultPath: event.mangaJsonPath!,
+            sources: sources,
             external: false,
           );
         }

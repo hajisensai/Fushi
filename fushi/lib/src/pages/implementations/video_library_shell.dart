@@ -5,6 +5,8 @@ import 'package:fushi/src/models/library_landing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/drag_drop/drop_surface_scope.dart';
+import 'package:fushi_core/fushi_core.dart'
+    show MediaKind, StoredPath, rootRegistry;
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
@@ -18,6 +20,9 @@ import 'package:fushi/src/pages/implementations/youtube_subscriptions_page.dart'
 import 'package:fushi/src/pages/implementations/video_library_drop_port.dart';
 import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart';
 import 'package:fushi/src/pages/implementations/home_video_page.dart';
+import 'package:fushi/src/media/media_cover_source.dart';
+import 'package:fushi/src/media/video/iptv_playlist_import_dialog.dart';
+import 'package:fushi/src/pages/implementations/iptv_library_page.dart';
 import 'package:fushi/src/pages/implementations/library_online_sources_view.dart';
 import 'package:fushi/src/pages/implementations/media_library_shell.dart';
 import 'package:fushi/src/pages/implementations/media_server/media_server_browse_page.dart';
@@ -39,7 +44,7 @@ import 'package:fushi/src/utils/components/section_swipe_navigator.dart';
 
 /// 视频专用分区壳。
 ///
-/// 首页、系列和全部视频共用一个 [HomeVideoPage] State；媒体服务器、发现、在线来源、
+/// 首页、系列和全部视频共用一个 [HomeVideoPage] State；IPTV、媒体服务器、发现、在线来源、
 /// 扩展、导入和设置各自惰性构建并保活，避免视频页挂载时就触发在线请求，也保证切换
 /// 分区后搜索词和滚动位置不丢失。
 ///
@@ -141,6 +146,7 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
   static const List<VideoLibrarySection> _restorable = <VideoLibrarySection>[
     VideoLibrarySection.home,
     VideoLibrarySection.series,
+    VideoLibrarySection.iptv,
     VideoLibrarySection.allVideos,
     VideoLibrarySection.mediaServers,
   ];
@@ -153,13 +159,14 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
       VideoLibrarySection.home,
     );
     _mediaServersVisited = _section == VideoLibrarySection.mediaServers;
-    if (!_mediaServersVisited) _localSection = _section;
+    _iptvVisited = _section == VideoLibrarySection.iptv;
+    if (_showsLocalLibrary) _localSection = _section;
   }
 
   VideoLibrarySection _section = VideoLibrarySection.home;
   VideoLibrarySection _localSection = VideoLibrarySection.home;
 
-  /// 「媒体库」组上次停留的分区（首页 / 系列 / 全部视频 / 媒体服务器），点组
+  /// 「媒体库」组上次停留的分区（首页 / 系列 / IPTV / 全部视频 / 媒体服务器），点组
   /// 页签回到这里。
   VideoLibrarySection _librarySection = VideoLibrarySection.home;
 
@@ -171,6 +178,7 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
   /// 进导入页之前停留的分区：再点一次导入钮回到这里。
   VideoLibrarySection _beforeImport = VideoLibrarySection.home;
   bool _mediaServersVisited = false;
+  bool _iptvVisited = false;
   bool _sourcesVisited = false;
 
   /// 发现 / 订阅 / 在线来源 / 扩展四个分区的已访问集合（惰性构建 + 保活）。
@@ -252,6 +260,7 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
       if (value == VideoLibrarySection.mediaServers) {
         _mediaServersVisited = true;
       }
+      if (value == VideoLibrarySection.iptv) _iptvVisited = true;
       if (value == VideoLibrarySection.sources) _sourcesVisited = true;
       if (value == VideoLibrarySection.subscriptions ||
           value == VideoLibrarySection.discover ||
@@ -299,6 +308,7 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
     VideoLibrarySection.home ||
     VideoLibrarySection.series ||
     VideoLibrarySection.allVideos => true,
+    VideoLibrarySection.iptv ||
     VideoLibrarySection.mediaServers ||
     VideoLibrarySection.subscriptions ||
     VideoLibrarySection.discover ||
@@ -347,6 +357,11 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
             value: VideoLibrarySection.series,
             label: t.series,
           ),
+          // 直播频道与剧集并列：导入的频道不在「系列」里一组组翻，进来直接选台。
+          LibrarySectionTab<VideoLibrarySection>(
+            value: VideoLibrarySection.iptv,
+            label: t.video_iptv_title,
+          ),
           LibrarySectionTab<VideoLibrarySection>(
             value: VideoLibrarySection.allVideos,
             label: t.video_library_all_videos,
@@ -383,7 +398,7 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
           ),
         ];
     // 顶栏只放两组（2026-10-30 用户拍板方案 D，见 [LibrarySectionGroup]）：
-    // 媒体库 = 首页 / 系列 / 全部视频 / 媒体服务器，在线 = 发现 / 订阅 / 来源 / 扩展，
+    // 媒体库 = 首页 / 系列 / IPTV / 全部视频 / 媒体服务器，在线 = 发现 / 订阅 / 来源 / 扩展，
     // 组内由二级分区切换；导入是工具栏右端的按钮。每组的代表值就是该组「当前 /
     // 上次停留」的分区，点组即回到组内上次的位置，选中判据仍是 `_section`，横滑
     // 顺序仍是上面的扁平分区表。外壳怎么画由 [LibraryLayout] 按设计系统分派。
@@ -480,6 +495,7 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
   static IconData _iconOf(VideoLibrarySection section) => switch (section) {
     VideoLibrarySection.home => FushiIcons.home,
     VideoLibrarySection.series => FushiIcons.collections,
+    VideoLibrarySection.iptv => FushiIcons.tv,
     VideoLibrarySection.allVideos => FushiIcons.video,
     VideoLibrarySection.mediaServers => FushiIcons.server,
     VideoLibrarySection.discover => FushiIcons.globe,
@@ -585,6 +601,8 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
               ),
             ),
           ),
+        if (_iptvVisited)
+          _keepAlive(VideoLibrarySection.iptv, navigation, _buildIptvSection),
         for (final VideoLibrarySection section in <VideoLibrarySection>[
           VideoLibrarySection.discover,
           if (StoreRestrictedCapability.onlineVideoSource.isAvailable)
@@ -662,6 +680,26 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
     );
   }
 
+  Widget _buildIptvSection(VideoLibrarySection section, Widget navigation) =>
+      Consumer(
+        builder: (BuildContext context, WidgetRef ref, Widget? _) =>
+            IptvLibraryPage(
+              repository: widget.repository,
+              prefs: ref.watch(preferencesRepositoryProvider),
+              openChannel: openLocalVideoBook,
+              channelLogo: (StoredPath? coverPath) => resolveMediaCoverImage(
+                kind: MediaKind.video,
+                localPath: rootRegistry.tryResolveNullable(coverPath),
+              ),
+              onImport: () async {
+                if (await runIptvPlaylistImport(context, widget.repository)) {
+                  widget.onLibraryChanged();
+                }
+              },
+              navigation: navigation,
+            ),
+      );
+
   Widget _buildOnlineSection(VideoLibrarySection section, Widget navigation) =>
       switch (section) {
         VideoLibrarySection.subscriptions => Consumer(
@@ -696,6 +734,7 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
 LibrarySectionGroup? _groupOf(VideoLibrarySection section) => switch (section) {
   VideoLibrarySection.home ||
   VideoLibrarySection.series ||
+  VideoLibrarySection.iptv ||
   VideoLibrarySection.allVideos ||
   VideoLibrarySection.mediaServers => LibrarySectionGroup.library,
   VideoLibrarySection.subscriptions ||
@@ -709,6 +748,7 @@ LibrarySectionGroup? _groupOf(VideoLibrarySection section) => switch (section) {
 /// 按它分工具栏状态）。首页 / 系列 / 全部视频共用一个 [HomeVideoPage]。
 enum _VideoShellPage {
   local,
+  iptv,
   mediaServers,
   discover,
   subscriptions,
@@ -720,6 +760,7 @@ enum _VideoShellPage {
     VideoLibrarySection.home ||
     VideoLibrarySection.series ||
     VideoLibrarySection.allVideos => local,
+    VideoLibrarySection.iptv => iptv,
     VideoLibrarySection.mediaServers => mediaServers,
     VideoLibrarySection.discover => discover,
     VideoLibrarySection.subscriptions => subscriptions,

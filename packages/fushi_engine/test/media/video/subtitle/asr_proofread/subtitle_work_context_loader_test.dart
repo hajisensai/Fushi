@@ -2,6 +2,8 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary.dart';
+import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary_binding.dart';
+import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary_drift_store.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_work_context_loader.dart';
 import 'package:test/test.dart';
 
@@ -122,6 +124,104 @@ void main() {
       updatedAt: updatedAt,
     ),
   );
+
+  group('专名表的显式选择（6nGZMKyxke）', () {
+    Future<String> keyOf(String uid) async =>
+        (await loader.forBook(uid))!.effectiveGlossaryKey;
+
+    test('没选过：专名表跟作品走，按集刮削的集各用各的', () async {
+      await addVideo('a', '/v/a.mkv');
+      await addVideo('b', '/v/b.mkv');
+      final int c = await addCollection('C');
+      await addMember(c, 'a');
+      await addMember(c, 'b');
+      final int w = await addWork(bookUid: 'a', title: 'A');
+      await addWork(bookUid: 'b', title: 'B');
+      expect(await keyOf('a'), 'work:$w');
+      expect((await loader.forCollection(c))!.glossaryKey, isNull);
+      expect(await db.getPref(kSubtitleGlossaryBindingsPref), isNull);
+    });
+
+    test('合集选了：没单独选的集继承，单集可覆盖、可清回继承；作品键不变', () async {
+      await addVideo('a', '/v/a.mkv');
+      await addVideo('b', '/v/b.mkv');
+      final int c = await addCollection('C');
+      await addMember(c, 'a');
+      await addMember(c, 'b');
+      final int w = await addWork(bookUid: 'a', title: 'A');
+      await addWork(bookUid: 'b', title: 'B');
+      final String collectionKey = subtitleCollectionGlossaryKey(c);
+      await setSubtitleCollectionGlossary(db, c, collectionKey);
+      expect(await keyOf('a'), collectionKey);
+      expect((await loader.forBook('a'))!.workKey, 'work:$w');
+      expect(
+        (await loader.forBook('a'))!.ownsGlossary(collectionKey),
+        isFalse,
+        reason: '借来的表不按单集资料重新生成',
+      );
+
+      await setSubtitleBookGlossary(db, 'b', subtitleBookGlossaryKey('b'));
+      expect(await keyOf('a'), collectionKey);
+      expect(await keyOf('b'), 'book:b');
+      final SubtitleWorkContext season = (await loader.forCollection(c))!;
+      final String pathA = (await loader.collectionVideoPaths(c)).first;
+      final String pathB = (await loader.collectionVideoPaths(c)).last;
+      expect(season.glossaryKeyFor(pathA), collectionKey);
+      expect(season.glossaryKeyFor(pathB), 'book:b');
+      expect(season.glossaryKeys, <String>{collectionKey, 'book:b'});
+      final SubtitleWorkContext group = await loader.bindVideoPaths(
+        (await loader.forBook('b'))!,
+        <String>[pathA, pathB],
+      );
+      expect(group.glossaryKeyFor(pathA), collectionKey);
+      expect(group.glossaryKeyFor(pathB), 'book:b');
+
+      await setSubtitleBookGlossary(db, 'b', null);
+      expect(await keyOf('b'), collectionKey);
+      await setSubtitleCollectionGlossary(db, c, null);
+      expect(await keyOf('a'), 'work:$w');
+      expect(await db.getPref(kSubtitleGlossaryBindingsPref), isNull);
+    });
+
+    test('作品合集的选择先于播放列表的', () async {
+      await addVideo('a', '/v/a.mkv');
+      final int list = await addCollection('P', type: 'playlist');
+      final int c = await addCollection('C');
+      await addMember(list, 'a');
+      await addMember(c, 'a');
+      await setSubtitleCollectionGlossary(db, list, 'work:1');
+      expect(await keyOf('a'), 'work:1');
+      await setSubtitleCollectionGlossary(db, c, 'work:2');
+      expect(await keyOf('a'), 'work:2');
+    });
+
+    test('可选列表：两种语言合成一份、空表不列、有名字的在前', () async {
+      final int c = await addCollection('けいおん');
+      final SubtitleGlossaryDriftStore store = SubtitleGlossaryDriftStore(db);
+      SubtitleGlossary table(String ja) => SubtitleGlossary(
+        entries: <SubtitleGlossaryEntry>[SubtitleGlossaryEntry(ja: ja)],
+      );
+      await store.save('folder:abc', table('無名'));
+      await store.save('collection:$c', table('唯'));
+      await store.save('collection:$c:zh', table('小唯'));
+      await store.save('title:empty', SubtitleGlossary.empty);
+      final List<SubtitleGlossaryOption> options =
+          await loadSubtitleGlossaryOptions(db);
+      expect(options.map((SubtitleGlossaryOption o) => o.glossaryKey), <String>[
+        'collection:$c',
+        'folder:abc',
+      ]);
+      expect(options.first.title, 'けいおん');
+      expect(options.first.entryCount, 2);
+      expect(options.last.title, isNull);
+      expect(options.last.sample, <String>['無名']);
+    });
+
+    test('偏好损坏当作没选过', () {
+      expect(SubtitleGlossaryBindings.decode('{oops').isEmpty, isTrue);
+      expect(SubtitleGlossaryBindings.decode('[1]').isEmpty, isTrue);
+    });
+  });
 
   group('fallbackSubtitleWorkKey', () {
     test('目录优先，同一目录不同写法得同一键', () {

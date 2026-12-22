@@ -224,8 +224,10 @@ const List<CtlCommandGroup> gameCommandGroups = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'events-clear',
-        summary: '清空会话事件记录（诊断页「清空」）',
+        summary: '清空会话事件记录（诊断页「清空」；需 --yes）',
+        configure: _configureYes,
         build: _buildEventsClear,
+        deletion: CtlDeletion.irreversible,
         render: _renderEventsClear,
       ),
       CtlCommandSpec(
@@ -240,6 +242,7 @@ const List<CtlCommandGroup> gameCommandGroups = <CtlCommandGroup>[
         summary: '清除本游戏的内嵌查词校准 profile（需 --yes）',
         configure: _configureYes,
         build: _buildLookupClear,
+        deletion: CtlDeletion.irreversible,
         render: _renderLookupMode,
       ),
       // ── 游戏条目管理（游戏库页 / 详情页）──────────────────────────────
@@ -302,7 +305,7 @@ const List<CtlCommandGroup> gameCommandGroups = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'scrape',
-        summary: '搜游戏资料候选（Bangumi / VNDB；输入即 ID 时直接取详情）',
+        summary: '搜游戏资料候选（全部已启用的资料源；输入即 ID 时直接取详情）',
         usage: '<gameId>',
         configure: _configureScrape,
         build: _buildScrape,
@@ -324,8 +327,9 @@ const List<CtlCommandGroup> gameCommandGroups = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'source-remove',
-        summary: '移除某个资料源快照（换数据源）',
-        usage: '<gameId> <bgm|vndb|dlsite|nextmoe>',
+        summary: '移除某个资料源快照（换数据源；源名见 sources；要恢复只能重新刮削，需 --yes）',
+        usage: '<gameId> <source>',
+        configure: _configureYes,
         build: _buildSourceRemove,
         render: _renderSources,
       ),
@@ -1174,13 +1178,11 @@ CtlRequestSpec _buildLookupMode(CtlCommandContext context) {
   );
 }
 
-CtlRequestSpec _buildLookupClear(CtlCommandContext context) {
-  if (!context.flag('yes')) throw const CtlUsageError('清除校准需要 --yes 确认');
-  return const CtlRequestSpec.post(
-    '/api/admin/game/lookup-profile/clear',
-    body: <String, Object?>{'confirm': true},
-  );
-}
+CtlRequestSpec _buildLookupClear(CtlCommandContext context) =>
+    const CtlRequestSpec.post(
+      '/api/admin/game/lookup-profile/clear',
+      body: <String, Object?>{'confirm': true},
+    );
 
 String _renderLookupMode(Object? data) => data is Map
     ? '内嵌查词：${data['mode']}'
@@ -1340,9 +1342,6 @@ void _configureRemove(ArgParser parser) {
 }
 
 CtlRequestSpec _buildRemove(CtlCommandContext context) {
-  if (!context.flag('yes')) {
-    throw const CtlUsageError('从库移除需要 --yes 确认（不会删磁盘上的游戏文件）');
-  }
   return CtlRequestSpec.delete(
     _gamePath(context),
     query: <String, String>{
@@ -1404,9 +1403,6 @@ CtlRequestSpec _buildSessionDelete(CtlCommandContext context) {
   if (int.tryParse(raw) == null) {
     throw CtlUsageError('sessionId 必须是整数：$raw');
   }
-  if (!context.flag('yes')) {
-    throw const CtlUsageError('删除游玩会话需要 --yes 确认（会改变统计时长）');
-  }
   return CtlRequestSpec.delete(
     _gamePath(context, '/sessions/${_seg(raw)}'),
     query: const <String, String>{'confirm': 'true'},
@@ -1426,6 +1422,8 @@ const List<String> gameMetadataSourceKeys = <String>[
   'vndb',
   'dlsite',
   'nextmoe',
+  'igdb',
+  'steamgriddb',
 ];
 
 void _configureScrape(ArgParser parser) {
@@ -1495,9 +1493,7 @@ CtlRequestSpec _buildSources(CtlCommandContext context) =>
     CtlRequestSpec.get(_gamePath(context, '/sources'));
 
 CtlRequestSpec _buildSourceRemove(CtlCommandContext context) {
-  final String source = context
-      .positional(1, 'bgm|vndb|dlsite|nextmoe')
-      .toLowerCase();
+  final String source = context.positional(1, 'source').toLowerCase();
   if (!gameMetadataSourceKeys.contains(source)) {
     throw CtlUsageError('资料源只能是 ${gameMetadataSourceKeys.join(' | ')}：$source');
   }

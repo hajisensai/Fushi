@@ -998,6 +998,9 @@ void main() {
         'jimaku_api_key': 'JIMAKU-KEY',
         'manga_cloud_ocr_api_key': 'OCR-KEY',
         'video_scraper_tmdb_api_key': 'TMDB-KEY',
+        'galgame_igdb_client_id': 'IGDB-ID',
+        'galgame_igdb_client_secret': 'IGDB-SECRET',
+        'galgame_steamgriddb_api_key': 'SGDB-KEY',
       };
       for (final MapEntry<String, String> e in credentials.entries) {
         await srcDb.setPref(e.key, e.value);

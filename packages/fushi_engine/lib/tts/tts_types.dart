@@ -175,6 +175,11 @@ enum TtsFailureCode {
   /// 服务正忙（HTTP 409：本机工作台有别的任务在跑）。稍后重试即可。
   busy(TtsFailureScope.line),
 
+  /// app 托管的本机语音服务（GPT-SoVITS / VOICEVOX 系 / Irodori 服务端或批处理 worker）
+  /// 起不来、正在安装或环境要修。每一句都会同样失败，任务停下，提示去它的设置页看日志 /
+  /// 修复（BUG-6286）。detail 是原因（`LocalServiceFailure` / 环境问题的名字）。
+  localServiceUnavailable(TtsFailureScope.task),
+
   /// 额度 / 余额用完（HTTP 402，或服务端在正文里标明额度耗尽）：免费额度当月用完、
   /// 账户余额不足。等下个计费周期或充值，重试同一句无用，整本书制作应停下。
   quotaExceeded(TtsFailureScope.task),

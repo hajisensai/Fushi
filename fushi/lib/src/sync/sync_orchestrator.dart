@@ -39,6 +39,8 @@ import 'package:fushi_engine/sync/pdf_sync_package.dart'
 import 'package:fushi_engine/sync/collection_sync_engine.dart';
 import 'package:fushi_engine/sync/tag_sync.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
+import 'package:fushi_engine/media/video/video_archive_sync.dart'
+    show VideoArchiveMarkManifest;
 import 'package:fushi_engine/sync/book_finish_mark_sync.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_engine/sync/deletion_tombstone_bundle.dart';
@@ -49,6 +51,7 @@ import 'package:fushi/src/sync/deletion_push_ledger.dart';
 import 'package:fushi/src/sync/font_sync.dart';
 import 'package:fushi/src/sync/host_keyed_scope.dart';
 import 'package:fushi/src/sync/online_library_items.dart';
+import 'package:fushi_engine/sync/notice_state_sync.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart';
 import 'package:fushi/src/sync/interconnect_book_progress_sync.dart';
 import 'package:fushi/src/sync/progress_only_eligibility.dart';
@@ -449,6 +452,15 @@ class SyncRunReport {
   /// [needsLocalLibraryRefresh]。落地不报给追番（那是对端标记时已报过的事）。
   int bookFinishMarksApplied = 0;
 
+  /// 本轮从对端收下的通知已读 / 清除状态数（反馈 Zb7o3jYFLb，`notice_state_sync.dart`）。
+  /// 更新中心与红点自己监听条目表刷新，所以不计入 [needsLocalLibraryRefresh]。
+  int noticeStatesApplied = 0;
+
+  /// 本轮收下的视频归档标记数 + 据此改到的条目数（标成已归档或清掉，拍板台
+  /// design-video-archive-sync-ask1，`video_archive_sync.dart`）。视频库的「已归档」标记与
+  /// 筛选要刷新，计入 [needsLocalLibraryRefresh]。
+  int videoArchiveMarksApplied = 0;
+
   /// 7c：本轮从互联 host 落到本地的视频刮削元数据作品数（`applyRemoteVideoMetadata`）。
   /// >0 时合集详情页 / 视频卡的简介、评分、分集名会变，计入 [needsLocalLibraryRefresh]。
   int videoMetadataUpdated = 0;
@@ -650,6 +662,7 @@ class SyncRunReport {
       streamVideosPulled > 0 ||
       onlineLibraryItemsApplied > 0 ||
       bookFinishMarksApplied > 0 ||
+      videoArchiveMarksApplied > 0 ||
       serviceConfigsImported > 0 ||
       sourcesShared > 0 ||
       settingsImported > 0;
@@ -681,6 +694,8 @@ class SyncRunReport {
     mediaLinksUpdated += other.mediaLinksUpdated;
     onlineLibraryItemsApplied += other.onlineLibraryItemsApplied;
     bookFinishMarksApplied += other.bookFinishMarksApplied;
+    noticeStatesApplied += other.noticeStatesApplied;
+    videoArchiveMarksApplied += other.videoArchiveMarksApplied;
     videoMetadataUpdated += other.videoMetadataUpdated;
     streamVideosPulled += other.streamVideosPulled;
     streamVideosPushed += other.streamVideosPushed;
@@ -1289,14 +1304,16 @@ class SyncOrchestrator {
     return report;
   }
 
-  /// [runCollectionsOnly] 的选集：合集 + 标签 + 作品图谱 + 书的读完标记（标签增删、合集
-  /// 变更与读完标记的改动由同一个观察者触发，见 installCollectionsSyncWatcher）。刮削元数据整库拉取留给完整 sweep
+  /// [runCollectionsOnly] 的选集：合集 + 标签 + 作品图谱 + 书的读完标记 + 通知状态 + 视频的归档标记
+  /// （这些改动由同一个观察者触发，见 installCollectionsSyncWatcher）。刮削元数据整库拉取留给完整 sweep
   /// （审查 #4）。
   static const Set<SyncKindId> collectionsOnlyKinds = <SyncKindId>{
     SyncKindId.collections,
     SyncKindId.tags,
     SyncKindId.mediaLinks,
     SyncKindId.bookFinishMarks,
+    SyncKindId.noticeStates,
+    SyncKindId.videoArchiveMarks,
   };
 
   /// 只跑**一类资产、一个方向**的轻量传输 —— 设置页「词典 / 本地音频数据库」两行

@@ -14,7 +14,6 @@ void main() {
       final MangaMiningSentence cut = cutMangaMiningSentence(
         paragraph,
         tap,
-        4,
         MangaMiningSentenceScope.sentence,
       );
       expect(cut.sentence, '次は「とっつきにくい」と言った。');
@@ -25,7 +24,6 @@ void main() {
       final MangaMiningSentence cut = cutMangaMiningSentence(
         paragraph,
         tap,
-        4,
         MangaMiningSentenceScope.neighbors,
       );
       expect(cut.sentence, paragraph);
@@ -33,7 +31,6 @@ void main() {
       final MangaMiningSentence first = cutMangaMiningSentence(
         paragraph,
         0,
-        2,
         MangaMiningSentenceScope.neighbors,
       );
       expect(first.sentence, '最初の文です。次は「とっつきにくい」と言った。');
@@ -44,7 +41,6 @@ void main() {
       final MangaMiningSentence cut = cutMangaMiningSentence(
         quoted,
         quoted.indexOf('とっつき'),
-        4,
         MangaMiningSentenceScope.neighbors,
       );
       expect(cut.sentence, quoted);
@@ -52,10 +48,53 @@ void main() {
       final MangaMiningSentence own = cutMangaMiningSentence(
         quoted,
         quoted.indexOf('とっつき'),
-        4,
         MangaMiningSentenceScope.sentence,
       );
       expect(own.sentence, '彼はとっつきにくい。');
+    });
+
+    test('BUG-6305 半角 ! ? 结束的句子不越到下一句', () {
+      for (final (String text, String own) in <(String, String)>[
+        ("Wait! Don't go!", 'Wait!'),
+        ('待て!逃げるな!', '待て!'),
+        ('本当?次だ。', '本当?'),
+      ]) {
+        final MangaMiningSentence cut = cutMangaMiningSentence(
+          text,
+          0,
+          MangaMiningSentenceScope.sentence,
+        );
+        expect(cut.sentence, own);
+        expect(cut.offset, 0);
+      }
+    });
+
+    test('BUG-6305 连用句末标点整串归这一句，上一句也不只取到最后一个标点', () {
+      for (final (String text, String own) in <(String, String)>[
+        ('何!?', '何!?'),
+        ('「本当!?」次だ。', '「本当!?」'),
+        ('本当！？次だ。', '本当！？'),
+        ('Well... maybe.', 'Well...'),
+      ]) {
+        expect(
+          cutMangaMiningSentence(
+            text,
+            0,
+            MangaMiningSentenceScope.sentence,
+          ).sentence,
+          own,
+        );
+      }
+      for (final String tail in <String>['!?', '！？', '!?」', '...']) {
+        final String text = '前の文。本当$tail次だ。後の文。';
+        final MangaMiningSentence cut = cutMangaMiningSentence(
+          text,
+          text.indexOf('次'),
+          MangaMiningSentenceScope.neighbors,
+        );
+        expect(cut.sentence, '本当$tail次だ。後の文。');
+        expect(cut.sentence[cut.offset], '次');
+      }
     });
 
     test('整段 / 无被点偏移：保持整句', () {
@@ -63,7 +102,6 @@ void main() {
         cutMangaMiningSentence(
           paragraph,
           tap,
-          4,
           MangaMiningSentenceScope.whole,
         ).sentence,
         paragraph,
@@ -72,7 +110,6 @@ void main() {
         cutMangaMiningSentence(
           paragraph,
           null,
-          4,
           MangaMiningSentenceScope.sentence,
         ).sentence,
         paragraph,

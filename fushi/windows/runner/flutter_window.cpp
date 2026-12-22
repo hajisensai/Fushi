@@ -5098,6 +5098,14 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       close_to_tray_ && HideToTray()) {
     return 0;
   }
+  // 用户的关闭手势继续走退出链。DefWindowProc 随后在同一调用里发 WM_CLOSE，Dart 收到
+  // 的只是一个 close 事件，和安装器 / taskkill 的裸 WM_CLOSE 分不开；先发这条，Dart 才
+  // 知道这次能弹退出确认。
+  if (message == WM_SYSCOMMAND && (wparam & 0xFFF0) == SC_CLOSE &&
+      tray_channel_) {
+    tray_channel_->InvokeMethod("onUserCloseGesture",
+                                std::make_unique<flutter::EncodableValue>());
+  }
   if (message == WM_SHOWWINDOW && wparam) {
     RemovePropW(hwnd, ::fushi::kTrayHiddenWindowProp);
   }

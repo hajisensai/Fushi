@@ -1058,6 +1058,24 @@ void main() {
       expect(again.updatedCollectionIds, isEmpty, reason: '顺序已对不再写库');
     });
 
+    test('没写卷号、只有副标题的第 1 卷算主系列，自愈到最前（反馈 vnlIdau7AL）', () async {
+      final (int id, _) = await addCollection('SAO', <String>[
+        'ソードアート・オンライン2 アインクラッド',
+        'ソードアート・オンライン3 フェアリィ・ダンス',
+        'ソードアート・オンライン 外伝',
+        'ソードアート・オンライン アインクラッド',
+      ]);
+
+      expect((await grouper.groupAll()).updatedCollectionIds, <int>[id]);
+      expect(await members(id), <String>[
+        'ソードアート・オンライン アインクラッド',
+        'ソードアート・オンライン2 アインクラッド',
+        'ソードアート・オンライン 外伝',
+        'ソードアート・オンライン3 フェアリィ・ダンス',
+      ], reason: '外伝原位不动，其余三本按卷号填各自的位置');
+      expect((await grouper.groupAll()).updatedCollectionIds, isEmpty);
+    });
+
     test('番外夹在卷之间（AI 已放好）是自愈的不动点：只排主系列，不挪番外', () async {
       final (int id, _) = await addCollection('志乃と恋', <String>[
         '志乃と恋 2',

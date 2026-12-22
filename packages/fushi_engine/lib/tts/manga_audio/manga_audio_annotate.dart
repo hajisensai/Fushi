@@ -485,7 +485,7 @@ String buildMangaSceneReviewUserPrompt({
           : '${l.emotion!.wire}/${l.intensity ?? '-'}';
       b.writeln(
         '${l.lineId} | ${_toPromptSpeaker(view.speakerFor(l.speaker))} | ${l.kind.wire} | '
-        '$emotion | ${l.tone ?? '-'} | ${l.beatMs} | ${jsonEncode(textOf(l))}',
+        '$emotion | ${l.tone == null ? '-' : applyCastSubstitutions(l.tone!, substitutions)} | ${l.beatMs} | ${jsonEncode(textOf(l))}',
       );
     }
   }

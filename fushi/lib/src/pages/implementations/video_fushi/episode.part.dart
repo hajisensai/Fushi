@@ -52,6 +52,11 @@ extension _VideoEpisode on _VideoFushiPageState {
     if (_sourceReviewActive) return;
     // EOF 属于此刻在放的这一程：断流重载与「播完」收尾都绑它。
     final VideoEpisodeSession session = _episodeSlot.current;
+    // 直播没有片尾：EOF 就是断流，绝不走「播完 → 下一集」。
+    if (_liveChannel) {
+      unawaited(_recoverLiveChannel(session));
+      return;
+    }
     // 远端的流在播放途中断了（EOF 远在片尾之前）：流断了不是播完，绝不进自动连播
     // （否则长剧集播到一半断流就弹「下一集」）。媒体服务器先问一次线路故障转移器，
     // 换到另一条可达线路就按当前位置重新取流；换不了 / 没有线路概念就在当前线路上
@@ -158,6 +163,7 @@ extension _VideoEpisode on _VideoFushiPageState {
   /// 本地每集一个页面实例也能跨换集接上）。随机结果按（集清单, 当前集）记忆，
   /// 预热与 EOF 拿到同一集。
   int? _autoAdvanceTargetEpisode() {
+    if (_liveChannel) return null;
     final List<_PlaylistEpisodeRef> episodes = _episodes;
     final int cur = _currentEpisode;
     if (appModel.prefsRepo.videoPlaylistOrder ==
@@ -262,6 +268,11 @@ extension _VideoEpisode on _VideoFushiPageState {
   }) async {
     if (!openBlurayMenu && (index < 0 || index >= _episodes.length)) return;
     if (!openBlurayMenu && index == _currentEpisode) return;
+    // 同一个频道可以在几个分组里：换的只是列表里的位置，流不重开。
+    if (_liveChannel && _episodes[index].bookUid == _activeBookUid) {
+      _rebuild(() => _currentEpisode = index);
+      return;
+    }
     // 离开的这一集：任何 await 之前定下，本地换页落断点按它的身份。
     final EpisodeIdentity leavingIdentity = _episodeIdentity;
     // TODO-639：任何换集（手动上/下一集、列表选集、倒计时推进）都先清掉挂着的自动连播
@@ -368,7 +379,9 @@ extension _VideoEpisode on _VideoFushiPageState {
           initialEpisodeIntent: intent,
           openBlurayMenu: openBlurayMenu,
           repo: widget.repo,
-          playlistCollectionId: widget.playlistCollectionId,
+          playlistCollectionId: openBlurayMenu
+              ? widget.playlistCollectionId
+              : _episodes[index].collectionId ?? widget.playlistCollectionId,
           // 列表上下文随集走（网页档里站内点进的播放列表也算，见 [_adoptWebHrefPlaylist]）。
           youtubePlaylistId: _streamBookYoutubePlaylistId,
           webBackToBrowser: widget.webBackToBrowser,
@@ -464,6 +477,10 @@ extension _VideoEpisode on _VideoFushiPageState {
   /// 流媒体书的列表上下文（[_initVideo] 流媒体分支在分流前调）：从 YouTube 播放列表打开
   /// 的跟那份列表；合集里打开的读合集快照。当前集不在列表里 / 列表不足两集时不建。
   Future<void> _loadStreamBookEpisodes() async {
+    if (_liveChannel) {
+      await _loadChannelLineup();
+      return;
+    }
     final String? playlistId = widget.youtubePlaylistId;
     if (playlistId != null) {
       _attachYoutubePlaylist(playlistId);
@@ -685,9 +702,14 @@ extension _VideoEpisode on _VideoFushiPageState {
       for (final _PlaylistEpisodeRef e in _episodes)
         e.path.isNotEmpty ? e.path : e.title,
     ];
-    final List<int?> numbers = parsedEpisodeNumbersOf(numberKeys);
+    // 频道自带台号，不从地址里解析（几千个频道的列表也不值得跑一遍正则）。
+    final List<int?> numbers = _liveChannel
+        ? List<int?>.filled(numberKeys.length, null)
+        : parsedEpisodeNumbersOf(numberKeys);
     // 切了集的原盘分集按顺序跨盘编号，特典不编号（与合集详情页同口径，BUG-5391）。
-    final List<int?> discOrdinals = discEpisodeOrdinalsOf(numberKeys);
+    final List<int?> discOrdinals = _liveChannel
+        ? numbers
+        : discEpisodeOrdinalsOf(numberKeys);
     final Map<String, int?> numberByKey = <String, int?>{
       for (int i = 0; i < numberKeys.length; i++)
         numberKeys[i]: discOrdinals[i] ?? numbers[i],
@@ -743,6 +765,7 @@ extension _VideoEpisode on _VideoFushiPageState {
         completed: e.completed,
         started: e.started,
         progress: e.progress,
+        unavailable: e.unavailable,
       );
     }
 
@@ -805,6 +828,8 @@ extension _VideoEpisode on _VideoFushiPageState {
   /// 季 chip 文案：`s<N>` → 「第 N 季」；extras → 「PV·特典」（与合集详情页
   /// `_groupLabel` 同一套 i18n）。
   String _episodeSeasonLabel(String groupKey) {
+    final String? channelGroup = _channelGroupLabels[groupKey];
+    if (channelGroup != null) return channelGroup;
     final int? season = seasonNumberOfGroupKey(groupKey);
     return season == null
         ? t.collection_group_extras
@@ -884,8 +909,8 @@ extension _VideoEpisode on _VideoFushiPageState {
                       onTapEpisode: _handleEpisodeListTap,
                       onClose: _closeEpisodeList,
                       colorScheme: cs,
-                      title: t.video_episode_list,
-                      emptyHint: t.video_episode_list_empty,
+                      title: _episodeListTitle,
+                      emptyHint: _episodeListEmptyHint,
                       seasonLabelOf: _episodeSeasonLabel,
                       fontSize: _episodePanelFontSize,
                       visible: visible,

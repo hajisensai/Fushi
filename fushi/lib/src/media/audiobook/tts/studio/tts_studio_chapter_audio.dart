@@ -4,6 +4,8 @@ library;
 
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart'
     show resolveFfmpegBackend;
+import 'package:fushi_engine/text/setting_map.dart';
+import 'package:fushi_engine/tts/cast/cast_setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/render/tts_pause.dart';
 
@@ -38,7 +40,9 @@ Future<Map<int, TtsChapterAudioState>> loadTtsStudioChapterStates({
 }) async {
   final TtsBookPlan plan = ttsPlanWithSubstitutions(
     basePlan,
-    bundle.series?.substitutions ?? const <CastTextSubstitution>[],
+    (await SettingMap.load()).renderingTable(
+      bundle.series?.substitutions ?? const <CastTextSubstitution>[],
+    ),
     cast: bundle.cast,
     roster: bundle.series?.roster ?? kTtsNoSeriesRoster,
   );

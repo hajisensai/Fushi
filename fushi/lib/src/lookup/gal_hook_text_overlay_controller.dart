@@ -172,6 +172,7 @@ class GalHookTextOverlayController extends ChangeNotifier
   static const String _alignmentPreferenceKey = 'gal_hook_text_alignment';
   static const String _verticalAlignmentPreferenceKey =
       'gal_hook_text_vertical_alignment';
+  static const String _directionPreferenceKey = 'gal_hook_text_direction';
   static const String _textColorPreferenceKey = 'gal_hook_text_color';
   static const String _backgroundColorPreferenceKey =
       'gal_hook_text_background_color';
@@ -330,6 +331,7 @@ class GalHookTextOverlayController extends ChangeNotifier
   bool _bold = true;
   String _textAlignment = 'center';
   String _verticalAlignment = 'center';
+  bool _verticalText = false;
   int _textColor = PreferencesRepository.galHookTextColorDefault;
   int _backgroundBaseColor =
       PreferencesRepository.galHookTextBackgroundColorDefault;
@@ -773,6 +775,12 @@ class GalHookTextOverlayController extends ChangeNotifier
         _readPreference(_verticalAlignmentPreferenceKey, 'center') == 'top'
         ? 'top'
         : 'center';
+    _verticalText =
+        _readPreference(
+          _directionPreferenceKey,
+          PreferencesRepository.galHookTextDirectionHorizontal,
+        ) ==
+        PreferencesRepository.galHookTextDirectionVerticalRl;
     _textColor = _readColor(
       _textColorPreferenceKey,
       PreferencesRepository.galHookTextColorDefault,
@@ -1565,6 +1573,7 @@ class GalHookTextOverlayController extends ChangeNotifier
         bold: _bold,
         textAlignment: _textAlignment,
         verticalAlignment: _verticalAlignment,
+        verticalText: _verticalText,
         textColor: _captionColors.text,
         bgColor: _backgroundColor,
         outlineColor: _captionColors.outline,
@@ -1814,6 +1823,7 @@ class GalHookTextOverlayController extends ChangeNotifier
       bold: _bold,
       textAlignment: _textAlignment,
       verticalAlignment: _verticalAlignment,
+      verticalText: _verticalText,
       textColor: _captionColors.text,
       outlineColor: _captionColors.outline,
       outlineWidth: _outlineWidth,
@@ -2687,6 +2697,9 @@ class GalHookTextOverlayController extends ChangeNotifier
     String text,
     int index,
     Rect? wordRect, {
+    // 被点的字是不是竖排文字里的（是就把查词卡放在那一列的左 / 右侧）。null = 台词
+    // 浮窗上点的，按浮窗此刻的方向；attached 表面盖的是游戏自己的横排字幕，传 false。
+    bool? verticalAnchor,
     GlobalLookupPhysicalPlacement? physicalPlacement,
     GalHookCaptureLeaseFactory? captureLeaseFactory,
     int? consumeOutsideClicksOwnerHwnd,
@@ -2719,6 +2732,7 @@ class GalHookTextOverlayController extends ChangeNotifier
       // 浮窗里点词跟阅读器/剪贴板面板一样是「点哪个词看哪个词」。老 native 不带
       // 矩形时为 null，自动回落到光标定位。
       anchorScreenRect: wordRect,
+      verticalAnchor: verticalAnchor ?? _verticalText,
       physicalPlacement: physicalPlacement,
       miningHandler:
           ({required Map<String, String> fields, AnkiNoteHandle? updateNote}) =>
@@ -2773,6 +2787,7 @@ class GalHookTextOverlayController extends ChangeNotifier
       hit.sourceText,
       hit.charIndex,
       hit.wordRect,
+      verticalAnchor: false,
       physicalPlacement: hit.physicalWordRect == null
           ? null
           : GlobalLookupPhysicalPlacement(

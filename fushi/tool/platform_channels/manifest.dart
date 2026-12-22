@@ -783,6 +783,11 @@ const List<ChannelSpec> kChannelSpecs = <ChannelSpec>[
         'setBorderlessFullscreen',
         platforms: <ChannelPlatform>[ChannelPlatform.macos],
       ),
+      // 最近一次退出请求是不是系统关机 / 重启 / 注销发起的（退出确认据此放行）。
+      ChannelMethod(
+        'isSystemSessionEnding',
+        platforms: <ChannelPlatform>[ChannelPlatform.macos],
+      ),
     ],
   ),
   ChannelSpec(

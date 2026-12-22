@@ -7,6 +7,7 @@ import 'dart:typed_data';
 import 'package:archive/archive.dart';
 import 'package:fushi_engine/srs/apkg/anki_collection_db.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/srs_series_index.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
@@ -59,6 +60,7 @@ Future<SrsDbStore> openTestStore({
   required int Function() now,
   int Function()? localOffsetMin,
   SrsStorage? storage,
+  SrsSeriesIndexSource? series,
 }) async {
   final SrsStorage srsStorage = storage ?? await openTestSrsStorage();
   return SrsDbStore.open(
@@ -72,6 +74,7 @@ Future<SrsDbStore> openTestStore({
     ),
     fallbackRolloverHour: () => 4,
     localOffsetMin: localOffsetMin,
+    series: series,
   );
 }
 

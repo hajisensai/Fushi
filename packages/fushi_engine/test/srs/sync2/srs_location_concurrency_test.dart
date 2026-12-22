@@ -118,6 +118,48 @@ void main() {
         hasLength(12),
       );
     });
+
+    test('同轮解析多个同级前缀目录时父目录只列一次，exists 判不在后 putNew 不重复查', () async {
+      final SrsAssetLocationStore seed = location();
+      for (int i = 0; i < 8; i++) {
+        final String prefix = i.toRadixString(16).padLeft(2, '0');
+        final Uint8List data = Uint8List.fromList(<int>[i]);
+        await seed.putNew('media/$prefix/existing', data);
+      }
+
+      backend.listCounts.clear();
+      backend.finds = 0;
+      final SrsAssetLocationStore loc = location();
+      for (int i = 0; i < 8; i++) {
+        final String prefix = i.toRadixString(16).padLeft(2, '0');
+        expect(await loc.exists('media/$prefix/new-$i'), isFalse);
+        await loc.putNew('media/$prefix/new-$i', Uint8List.fromList(<int>[i]));
+      }
+      // 8 个不同前缀目录：exists 各查 1 次，紧随其后的 putNew 不再重复 findAsset。
+      expect(backend.finds, 8);
+      // media 父目录在整轮里只 listChildren 一次，不按 8 个前缀目录重复拉 8 遍。
+      final int maxParentLists = backend.listCounts.values.fold<int>(
+        0,
+        (int m, int c) => c > m ? c : m,
+      );
+      expect(maxParentLists, 1);
+    });
+
+    test('后端实现 SyncAssetCreateStore 时 putNew / put 走 createAsset', () async {
+      final _CreateOnlyCountingStore createStore = _CreateOnlyCountingStore(
+        LocalDirectoryAssetStore(dir),
+      );
+      final SrsAssetLocationStore loc = SrsAssetLocationStore(
+        store: createStore,
+        profileUid: 'p',
+      );
+      await loc.putNew('media/ab/obj1', Uint8List.fromList(<int>[1, 2]));
+      await loc.put('devices/d1/head.json', Uint8List.fromList(<int>[3, 4]));
+      expect(createStore.creates, 2);
+      expect(createStore.puts, 0);
+      expect(await loc.get('media/ab/obj1'), <int>[1, 2]);
+      expect(await loc.get('devices/d1/head.json'), <int>[3, 4]);
+    });
   });
 }
 
@@ -131,6 +173,7 @@ class _CountingStore implements SyncAssetStore {
   int peakPuts = 0;
   Duration putDelay = Duration.zero;
   final Map<String, int> ensured = <String, int>{};
+  final Map<String, int> listCounts = <String, int>{};
 
   @override
   Future<String> ensureNamespace(String name) => inner.ensureNamespace(name);
@@ -144,8 +187,10 @@ class _CountingStore implements SyncAssetStore {
   }
 
   @override
-  Future<List<AssetEntry>> listChildren(String namespaceId) =>
-      inner.listChildren(namespaceId);
+  Future<List<AssetEntry>> listChildren(String namespaceId) {
+    listCounts[namespaceId] = (listCounts[namespaceId] ?? 0) + 1;
+    return inner.listChildren(namespaceId);
+  }
 
   @override
   Future<AssetEntry?> findAsset(String namespaceId, String name) {
@@ -196,4 +241,28 @@ class _CountingStore implements SyncAssetStore {
   @override
   Future<void> deleteAsset(String id, {bool isFolder = false}) =>
       inner.deleteAsset(id, isFolder: isFolder);
+}
+
+class _CreateOnlyCountingStore extends _CountingStore
+    implements SyncAssetCreateStore {
+  _CreateOnlyCountingStore(super.inner);
+
+  int creates = 0;
+
+  @override
+  Future<List<AssetEntry>> findAssets(String namespaceId, String name) async {
+    final AssetEntry? only = await findAsset(namespaceId, name);
+    return <AssetEntry>[?only];
+  }
+
+  @override
+  Future<void> createAsset(
+    String namespaceId,
+    String name,
+    File file, {
+    SyncTransferProgress? onProgress,
+  }) async {
+    creates++;
+    await inner.putAsset(namespaceId, name, file, onProgress: onProgress);
+  }
 }

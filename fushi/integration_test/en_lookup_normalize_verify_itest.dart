@@ -221,29 +221,6 @@ Future<void> _importDictionary(AppModel appModel, Directory dir) async {
   );
 }
 
-/// EpubBuilder 的 OPF 写死 `dc:language ja`；查词语言跟书走，英语书必须声明 en。
-Uint8List _withOpfLanguage(Uint8List epub, String lang) {
-  final Archive src = ZipDecoder().decodeBytes(epub);
-  final Archive out = Archive();
-  for (final ArchiveFile f in src.files) {
-    List<int> bytes = f.content as List<int>;
-    if (f.name.endsWith('.opf')) {
-      bytes = utf8.encode(
-        utf8
-            .decode(bytes)
-            .replaceAll(
-              '<dc:language>ja</dc:language>',
-              '<dc:language>$lang</dc:language>',
-            ),
-      );
-    }
-    final ArchiveFile copy = ArchiveFile(f.name, bytes.length, bytes);
-    if (f.name == 'mimetype') copy.compress = false;
-    out.addFile(copy);
-  }
-  return Uint8List.fromList(ZipEncoder().encode(out)!);
-}
-
 Future<void> _waitFor(
   WidgetTester tester,
   bool Function() ready,
@@ -362,13 +339,11 @@ Future<List<Map<String, Object?>>> _runMode(
   final ReaderFushiSource source = ReaderFushiSource.instance;
   await source.setReaderViewMode(ReaderViewMode.fromStored(mode));
   await showBooksTab(tester);
-  final Uint8List epub = _withOpfLanguage(
-    EpubBuilder.assemble(
-      title: 'English lookup $mode',
-      uidPrefix: 'en-lookup-$mode-',
-      chapterXhtmls: <String>[_chapterXhtml()],
-    ),
-    'en',
+  final Uint8List epub = EpubBuilder.assemble(
+    title: 'English lookup $mode',
+    uidPrefix: 'en-lookup-$mode-',
+    language: 'en',
+    chapterXhtmls: <String>[_chapterXhtml()],
   );
   final String bookKey = await EpubImporter.import(
     db: appModel.database,

@@ -18,7 +18,15 @@ enum GalgameMetadataSource {
   dlsite(key: 'dlsite', label: 'DLsite'),
 
   /// NextMoe Catalog v2 作品。nm 前缀与 Bangumi 的纯数字 ID 消歧。
-  nextmoe(key: 'nextmoe', label: 'NextMoe');
+  nextmoe(key: 'nextmoe', label: 'NextMoe'),
+
+  /// IGDB（Twitch 旗下的游戏资料库），`https://www.igdb.com`。外部 ID 加 igdb 前缀与
+  /// Bangumi 的纯数字消歧。要用户自备 Twitch 应用凭据，默认不启用。
+  igdb(key: 'igdb', label: 'IGDB'),
+
+  /// SteamGridDB（社区封面 / 横幅库），`https://www.steamgriddb.com`。外部 ID 加 sgdb
+  /// 前缀。要用户自备 API key，默认不启用。
+  steamgriddb(key: 'steamgriddb', label: 'SteamGridDB');
 
   const GalgameMetadataSource({required this.key, required this.label});
 

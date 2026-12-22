@@ -267,8 +267,17 @@ void main() {
     );
     expect(a.nodes, b.nodes, reason: '同一份输入布局恒定');
     expect(a.size, b.size);
-    expect(a.lanes.first.kind, isA<WorkNetworkSuggestedLane>());
-    expect(a.lanes.last.kind, isA<WorkNetworkSatelliteLane>());
+    expect(
+      <(WorkMediaGroup, int)>[for (final p in a.panels) (p.group, p.count)],
+      <(WorkMediaGroup, int)>[
+        (WorkMediaGroup.novel, 1),
+        (WorkMediaGroup.manga, 1),
+        (WorkMediaGroup.anime, 1),
+        (WorkMediaGroup.game, 1),
+        (WorkMediaGroup.music, 1),
+      ],
+      reason: '卫星与建议态节点也归进自己的媒体分组',
+    );
     // 标签互不重叠、都在画布内。
     for (int i = 0; i < a.edges.length; i++) {
       expect(

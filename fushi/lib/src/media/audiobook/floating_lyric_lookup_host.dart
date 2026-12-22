@@ -229,6 +229,9 @@ class _FloatingLyricLookupHostState
   );
 
   @override
+  String? get popupBaseSentence => _sourceSentence;
+
+  @override
   ThemeData get mixinTheme => Theme.of(context);
 
   @override
@@ -344,12 +347,13 @@ class _FloatingLyricLookupHostState
                     String text,
                     Rect rect,
                     List<FushiRubySpan> rubySpans,
-                    String _,
+                    String contextSentence,
                   ) => pushNestedPopup(
                     query: text,
                     selectionRect: rect,
                     controller: _popup,
                     rubySpans: rubySpans,
+                    contextSentence: contextSentence,
                   ),
               onPop: _onPop,
             ),

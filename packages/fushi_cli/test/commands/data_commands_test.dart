@@ -620,6 +620,7 @@ void main() {
       );
       final CtlRequestSpec revoke = build('peer', 'pair-link', <String>[
         '--revoke',
+        '--yes',
       ]);
       expect(
         (revoke.method, revoke.path),

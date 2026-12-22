@@ -1280,6 +1280,7 @@ class AnkiMiningContext {
     this.documentTitle,
     this.coverPath,
     this.sentenceAudioPath,
+    this.originalSentenceAudioMissed = false,
     this.synchronizedVideo = false,
     this.sentenceOffset,
     this.source,
@@ -1305,6 +1306,10 @@ class AnkiMiningContext {
   final String? documentTitle;
   final String? coverPath;
   final String? sentenceAudioPath;
+
+  /// 来源本来有这句的原声（挂了有声书、漫画有声成品、正在捕获的应用声音），但这次没取到。
+  /// 这种卡不用朗读声音顶替：合成音会把「原声没取到」盖过去（BUG-172）。
+  final bool originalSentenceAudioMissed;
 
   /// Explicit opt-in for a cover video muxed with this sentence's audio.
   /// The shared renderer references it once in the native playback queue.
@@ -1388,6 +1393,7 @@ class AnkiMiningContext {
     documentTitle: documentTitle,
     coverPath: coverPath,
     sentenceAudioPath: sentenceAudioPath,
+    originalSentenceAudioMissed: originalSentenceAudioMissed,
     synchronizedVideo: synchronizedVideo,
     sentenceOffset: sentenceOffset,
     source: source,
@@ -1423,6 +1429,7 @@ class AnkiMiningContext {
     documentTitle: documentTitle,
     coverPath: coverRef,
     sentenceAudioPath: sentenceAudioRef,
+    originalSentenceAudioMissed: originalSentenceAudioMissed,
     synchronizedVideo: synchronizedVideo,
     sentenceOffset: sentenceOffset,
     source: source,
@@ -2637,8 +2644,18 @@ class MineOutcome {
   /// 见 [MineOutcome.queued]：本机后台写入的结局（没有为 null）。
   final Future<MineOutcome>? landed;
 
-  /// 仅在 [result] == [MineResult.success] 时可能非空：单词远程音频下载失败的
-  /// **简短人类可读原因**（含 HTTP 码/URL）。卡片仍已建好，只是 `[sound:]` 落空；
+  /// 这张卡真正交接出去之后的结局：带 [landed] 的 queued 只是排在**进程内存**里，要等写完才知道
+  /// 进没进库；其余结果（含进了持久待发队列、不带 [landed] 的 queued）就是最终结局，原样返回。
+  ///
+  /// 手里那份持久来源（待定去向的行、「看完再制卡」的暂存、网页重放队列）只能按它决定删不删：
+  /// 见到 queued 就删，写入失败或进程退出时卡就丢了（BUG-6316）。
+  Future<MineOutcome> settled() async {
+    final Future<MineOutcome>? pending = landed;
+    return pending == null ? this : (await pending).settled();
+  }
+
+  /// 仅在 [result] == [MineResult.success] 时可能非空：单词远程音频下载失败、或例句的
+  /// 朗读合成失败的**简短人类可读原因**（含 HTTP 码/URL）。卡片仍已建好，只是 `[sound:]` 落空；
   /// 主 app 据它在成功 toast 后追加「音频获取失败」提示。`null` = 音频本就没有或
   /// 下载成功（TODO-779）。
   final String? audioWarning;
@@ -2655,7 +2672,17 @@ class MineOutcome {
 
   /// 同一个结果、只换掉牌组名（转发结果按本地设置补牌组名时用）：其余字段原样带上，新加的
   /// 字段不会在这一步被丢掉（含只在进程内的 [landed]）。
-  MineOutcome withDeckName(String? deckName) => MineOutcome._copy(
+  MineOutcome withDeckName(String? deckName) =>
+      _copyWith(deckName: deckName, audioWarning: audioWarning);
+
+  /// 同一个结果、只换掉音频警告（例句的朗读合成失败、卡照常落下时用）。
+  MineOutcome withAudioWarning(String? audioWarning) =>
+      _copyWith(deckName: deckName, audioWarning: audioWarning);
+
+  MineOutcome _copyWith({
+    required String? deckName,
+    required String? audioWarning,
+  }) => MineOutcome._copy(
     result,
     note: note,
     deckName: deckName,
@@ -2669,7 +2696,7 @@ class MineOutcome {
     landed: landed,
   );
 
-  /// 逐字段拷贝（[withDeckName] 用）：公开构造器不收 [landed]（只有 [MineOutcome.queued] 产生它），
+  /// 逐字段拷贝（[withDeckName] / [withAudioWarning] 用）：公开构造器不收 [landed]（只有 [MineOutcome.queued] 产生它），
   /// 拷贝时要原样带上。
   const MineOutcome._copy(
     this.result, {

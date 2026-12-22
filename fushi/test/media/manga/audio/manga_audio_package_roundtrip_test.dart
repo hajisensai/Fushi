@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:fushi/src/media/manga/audio/manga_audio_management.dart';
 
 import 'package:crypto/crypto.dart' show sha1;
@@ -19,8 +20,10 @@ import 'package:fushi/src/media/manga/audio/manga_audio_package_io.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_package_tasks.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_volume_busy.dart';
+import 'package:fushi/src/media/manga/audio/manga_audio_write_gate.dart';
 import 'package:fushi/src/models/audiobook_session_host.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
+import 'package:fushi_compute/fushi_compute.dart' show ffcSha256Bytes;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
@@ -31,6 +34,8 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
+import 'package:fushi_engine/utils/archive/native_zip.dart'
+    show kNativeZipInMemoryDeflateBytes;
 import 'package:path/path.dart' as p;
 
 class _Session implements AudiobookSession {
@@ -706,14 +711,14 @@ void main() {
             Future<void> cancelled,
           ) => Completer<MangaAnnotateRunSummary>().future,
       blocker: (String bookKey) =>
-          mangaVolumeImportBlocker(bookKey, packages: packages),
+          mangaVolumePackageBlocker(bookKey, packages: packages),
     );
     final TtsRenderQueue queue = TtsRenderQueue(
       store: File(p.join(tmp.path, 'jobs.json')),
       workRoot: Directory(p.join(tmp.path, 'work')),
       runner: _FailingRunner(),
       admission: (String bookKey) =>
-          mangaVolumeImportBlocker(bookKey, packages: packages) == null
+          mangaVolumePackageBlocker(bookKey, packages: packages) == null
           ? null
           : kMangaPackageImportingCode,
     );
@@ -802,6 +807,288 @@ void main() {
         ),
       ),
     );
+  });
+
+  test('导出单遍算摘要与写包 + 持有卷写锁：导出期间改盘仍得自洽包，写锁串行等待（BUG-6322）', () async {
+    final MangaPackageExportPlan plan = await planMangaAudioPackageExport(
+      source,
+      const <MangaPackageExportItem>[MangaPackageExportItem(_bookKey)],
+    );
+    // 必须是清单里真有的一句，否则改它不影响包、测不出摘要与内容脱节。
+    final File audioFile = File(
+      p.join(mangaRenderManifestFile(source, _bookKey).parent.path, 'p0b0.m4a'),
+    );
+    expect(audioFile.existsSync(), isTrue);
+    final String out = p.join(tmp.path, 'atomic$kMangaAudioPackageExtension');
+
+    // 1) 在导出进行中（onProgress 回调里）模拟外部修改音频文件，单遍哈希+写包保证
+    //    压缩包内字节与 package.json 的 SHA-256 严格一致，导入校验通过。
+    bool mutated = false;
+    final Completer<void> exportStarted = Completer<void>();
+    bool gateWriterRan = false;
+    bool exportFinished = false;
+    Future<void>? queuedWrite;
+
+    final Future<Map<String, Object?>> exportFuture =
+        runMangaAudioPackageExport(
+          plan,
+          outputPath: out,
+          appLabel: 'test',
+          onProgress: (String phase, double? progress) {
+            if (!exportStarted.isCompleted) {
+              exportStarted.complete();
+              // 2) 同时在 mangaAudioWriteGate 上发起并发写：必须等到导出释放卷锁后才运行。
+              queuedWrite = mangaAudioWriteGate.run(_bookKey, () async {
+                expect(exportFinished, isTrue, reason: '导出持有卷锁期间并发写不能抢先进入');
+                gateWriterRan = true;
+              });
+            }
+            if (!mutated && (progress ?? 0) > 0) {
+              mutated = true;
+              audioFile.writeAsBytesSync(<int>[9, 8, 7, 6, 5, 4, 3, 2, 1]);
+            }
+          },
+        ).whenComplete(() => exportFinished = true);
+
+    await exportFuture;
+    await queuedWrite;
+    expect(gateWriterRan, isTrue);
+
+    final MangaPackageImportPlan importPlan = await planMangaAudioPackageImport(
+      target,
+      out,
+    );
+    final Map<String, Object?> imported = await runMangaAudioPackageImport(
+      target,
+      importPlan,
+      runId: 'single-pass',
+    );
+    expect(imported['imported'], 1, reason: '$imported');
+    expect(imported['failed'], 0, reason: '$imported');
+  });
+
+  test('等写锁期间成品被换过：包清单按锁内现状写，不带旧计划（BUG-6322）', () async {
+    final MangaPackageExportPlan plan = await planMangaAudioPackageExport(
+      source,
+      const <MangaPackageExportItem>[MangaPackageExportItem(_bookKey)],
+    );
+    final File manifestFile = mangaRenderManifestFile(source, _bookKey);
+    final Completer<void> release = Completer<void>();
+    final Future<void> writer = mangaAudioWriteGate.run(_bookKey, () async {
+      await release.future;
+      final MangaRenderManifest old = (await MangaRenderManifest.load(
+        manifestFile,
+      ))!;
+      await MangaRenderManifest(
+        pageCount: old.pageCount,
+        engineSignature: old.engineSignature,
+        lines: old.lines.sublist(0, 2),
+      ).save(manifestFile);
+      await File(p.join(manifestFile.parent.path, 'p1b0.m4a')).delete();
+    });
+    final String out = p.join(tmp.path, 'replan$kMangaAudioPackageExtension');
+    final Future<Map<String, Object?>> exporting = runMangaAudioPackageExport(
+      plan,
+      outputPath: out,
+      appLabel: 'test',
+    );
+    release.complete();
+    await writer;
+    await exporting;
+    expect(
+      (await readMangaAudioPackageManifest(out)).volumes.single.audio!.lines,
+      2,
+    );
+    final Map<String, Object?> imported = await runMangaAudioPackageImport(
+      target,
+      await planMangaAudioPackageImport(target, out),
+      runId: 'replan',
+    );
+    expect(imported['imported'], 1, reason: '$imported');
+  });
+
+  test('超过内存上限的条目走临时文件：内容与 CRC 原样，摘要对得上（BUG-6322）', () async {
+    const int size = kNativeZipInMemoryDeflateBytes + 12345;
+    final Uint8List data = Uint8List(size);
+    for (int i = 0; i < size; i++) {
+      data[i] = (i * 31 + (i >> 9)) & 0xff;
+    }
+    final List<String> names = <String>['big.m4a', 'big.json'];
+    for (final String name in names) {
+      File(p.join(tmp.path, name)).writeAsBytesSync(data);
+    }
+    final String out = p.join(tmp.path, 'big.zip');
+    int reported = 0;
+    await writeMangaAudioPackageZip(
+      outputPath: out,
+      entries: <MangaPackageZipEntry>[
+        for (final String name in names)
+          MangaPackageZipEntry.file(
+            name,
+            p.join(tmp.path, name),
+            volumeId: 'v1',
+          ),
+      ],
+      manifestTemplate: const MangaAudioPackageManifest(
+        createdAt: 1,
+        app: 'test',
+        series: <MangaAudioPackageSeries>[],
+        volumes: <MangaAudioPackageVolume>[
+          MangaAudioPackageVolume(
+            id: 'v1',
+            title: 't',
+            pageCount: 1,
+            blocks: 0,
+            ocr: '',
+            content: '',
+            voices: <String>[],
+            files: MangaAudioPackageFiles(count: 0, bytes: 0, sha256: ''),
+          ),
+        ],
+      ),
+      onBytes: (int n) => reported += n,
+    );
+    expect(reported, size * 2);
+    final MangaAudioPackageFiles files = (await readMangaAudioPackageManifest(
+      out,
+    )).volumes.single.files;
+    expect(files.count, 2);
+    expect(files.bytes, size * 2);
+    final String digest = ffcSha256Bytes(data);
+    expect(
+      files.sha256,
+      mangaAudioPackageFilesDigest(<String, String>{
+        for (final String name in names) name: digest,
+      }),
+    );
+    // 解包逐条核对 CRC。
+    final String unpacked = p.join(tmp.path, 'unpacked');
+    await extractMangaAudioPackageZip(zipPath: out, outputDir: unpacked);
+    for (final String name in names) {
+      expect(
+        ffcSha256Bytes(File(p.join(unpacked, name)).readAsBytesSync()),
+        digest,
+      );
+    }
+  });
+
+  test('导出占住的卷算忙（exporting）：标注任务表、生成队列与重叠包任务均拒收，结束后放行（BUG-6322）', () async {
+    const String key = 'vol-exp';
+    final MangaAudioPackageTasks packages = MangaAudioPackageTasks();
+    final MangaAnnotateTasks annotate = MangaAnnotateTasks(
+      runner:
+          (
+            MangaAnnotateRequest request,
+            MangaAnnotateTaskSink sink,
+            Future<void> cancelled,
+          ) => Completer<MangaAnnotateRunSummary>().future,
+      blocker: (String bookKey) =>
+          mangaVolumePackageBlocker(bookKey, packages: packages),
+    );
+    final TtsRenderQueue queue = TtsRenderQueue(
+      store: File(p.join(tmp.path, 'jobs_exp.json')),
+      workRoot: Directory(p.join(tmp.path, 'work_exp')),
+      runner: _FailingRunner(),
+      admission: (String bookKey) =>
+          mangaVolumePackageAdmissionCode(bookKey, packages: packages),
+    );
+    addTearDown(queue.close);
+    MangaVolumeBusy? busy({MangaAudioPackageTask? except}) => mangaVolumeBusy(
+      key,
+      annotate: annotate,
+      renderQueue: queue,
+      packages: packages,
+      except: except,
+    );
+    final MangaAnnotateRequest request = MangaAnnotateRequest.annotate(
+      bookKey: key,
+      provider: AiProviderConfig(
+        id: 'p1',
+        presetId: 'openai',
+        name: 'Test',
+        baseUrl: Uri.parse('https://example.invalid'),
+      ),
+    );
+
+    final Completer<void> gate = Completer<void>();
+    final MangaAudioPackageTask exporting = packages.start(
+      kind: MangaAudioPackageTaskKind.export,
+      path: p.join(tmp.path, 'out1$kMangaAudioPackageExtension'),
+      claims: <String>{mangaPackageBookClaim(key)},
+      run: (MangaAudioPackageTask task) async {
+        await gate.future;
+        return <String, Object?>{};
+      },
+    );
+    expect(busy(), MangaVolumeBusy.exporting);
+    expect(busy(except: exporting), isNull);
+    expect(
+      () => annotate.start(request),
+      throwsA(
+        isA<MangaVolumeBusyException>().having(
+          (MangaVolumeBusyException e) => e.busy,
+          'busy',
+          MangaVolumeBusy.exporting,
+        ),
+      ),
+    );
+    await expectLater(
+      queue.enqueue(
+        bookKey: key,
+        title: 't',
+        presetId: 'v1',
+        kind: TtsRenderJobKind.manga,
+      ),
+      throwsA(
+        isA<TtsRenderRejected>().having(
+          (TtsRenderRejected e) => e.reason,
+          'reason',
+          kMangaPackageExportingCode,
+        ),
+      ),
+    );
+    // 同一卷上重叠发起导入或导出都被拒绝。
+    expect(
+      () => packages.start(
+        kind: MangaAudioPackageTaskKind.import,
+        path: p.join(tmp.path, 'in$kMangaAudioPackageExtension'),
+        claims: <String>{mangaPackageBookClaim(key)},
+        run: (MangaAudioPackageTask task) async => <String, Object?>{},
+      ),
+      throwsA(
+        isA<MangaAudioPackageException>().having(
+          (MangaAudioPackageException e) => e.code,
+          'code',
+          'export_running',
+        ),
+      ),
+    );
+    expect(
+      () => packages.start(
+        kind: MangaAudioPackageTaskKind.export,
+        path: p.join(tmp.path, 'out2$kMangaAudioPackageExtension'),
+        claims: <String>{mangaPackageBookClaim(key)},
+        run: (MangaAudioPackageTask task) async => <String, Object?>{},
+      ),
+      throwsA(
+        isA<MangaAudioPackageException>().having(
+          (MangaAudioPackageException e) => e.code,
+          'code',
+          'export_running',
+        ),
+      ),
+    );
+
+    gate.complete();
+    await exporting.whenDone;
+    expect(busy(), isNull);
+    final TtsRenderJob job = await queue.enqueue(
+      bookKey: key,
+      title: 't',
+      presetId: 'v1',
+      kind: TtsRenderJobKind.manga,
+    );
+    expect(job.bookKey, key);
   });
 }
 

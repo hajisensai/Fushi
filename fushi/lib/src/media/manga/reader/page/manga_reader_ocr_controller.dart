@@ -68,7 +68,8 @@ abstract interface class MangaReaderOcrHost {
   /// 整卷任务的展示标题（通知 / 任务列表）。
   String get ocrHostVolumeTitle;
 
-  /// 阅读器偏好 `ocrTrigger`（`'auto'` / `'manual'`），按本书覆盖解析后的值。
+  /// 阅读器偏好 `ocrTrigger`（`'automatic'` / `'manual'` / `'off'`），按本书覆盖解析
+  /// 后的值。
   String get ocrHostTrigger;
 
   /// 本页可用的 OCR 引擎（测试可注入；否则按 app 配置解析）。
@@ -239,15 +240,36 @@ final class MangaReaderOcrController {
       _lensAutoDeclinedFor != null &&
       _lensAutoDeclinedFor == _prefs.mangaOcrEnginePreference;
 
+  /// 本作品停用了阅读时的文字识别：打开、翻页、换章、改设置、补行几何、朗读都不
+  /// 发起识别；只有用户点「识别」（本卷 / 重新识别 / 伴屏识别这一页）才识别。
+  /// 已有的识别结果与逐页缓存照常显示。
+  bool get _ocrOff => _host.ocrHostTrigger == 'off';
+
+  /// 停用时停掉已经自动起来的识别（直读识别器会跟着翻页一直认下去，整卷任务会把整
+  /// 卷认完），返回是否停用。
+  bool _stopIfOcrOff() {
+    if (!_ocrOff) return false;
+    if (_stream != null) closeStream();
+    if (_registry.cancelReaderAutomatic(_host.ocrHostBookKey)) {
+      // 是停用停掉的、不是用户点了取消：改回「打开即识别」要能重新排上。
+      _scheduledDirs.clear();
+    }
+    if (_volumeNoEngine) {
+      _volumeNoEngine = false;
+      _host.ocrHostChanged();
+    }
+    return true;
+  }
+
   /// 当前章没有可供 OCR 读写的章目录：「本章未下载」态，或在线直读章（OCR 只对
   /// 下载完成的章在阅读器外起，设计稿 2026-09-12 §1.2 / §1.3）。
   bool get _noChapterOcr =>
       _host.ocrHostChapterNotDownloaded || _host.ocrHostStreamingChapter;
 
-  /// 顶栏「识别本卷」：只在手动模式、本卷还没识别过、也没有任务在跑 / 排队时出现。
+  /// 顶栏「识别本卷」：只在手动 / 停用、本卷还没识别过、也没有任务在跑 / 排队时出现。
   bool get showManualVolumeAction =>
       !_noChapterOcr &&
-      (_host.ocrHostTrigger == 'manual' || _lensAutoDeclined) &&
+      (_host.ocrHostTrigger != 'automatic' || _lensAutoDeclined) &&
       !_volumeSettled &&
       !_volumeRunning &&
       !_volumeQueued;
@@ -390,7 +412,18 @@ final class MangaReaderOcrController {
   /// 保证这一页一定有结局（[MangaReaderOcrHost.ocrPageTextArrived] /
   /// [MangaReaderOcrHost.ocrPageTextFailed]）。识别器还在启动时这里拿不到它，由启动
   /// 完成处把在等的页逐一 request（[maybeStartStreaming]）。
+  ///
+  /// 作品停用了文字识别时朗读不起新识别（点的是朗读，不是识别）：用户点出来的任务
+  /// 在跑就改道过去等它，否则以 [MangaPageTextUnavailableReason.ocrOff] 落定。
   Future<void> requestPageText(int pageIndex) async {
+    if (_stopIfOcrOff()) {
+      if (textSourcePending) {
+        focusVolumeOn(pageIndex);
+      } else {
+        _host.ocrPageTextUnavailable(MangaPageTextUnavailableReason.ocrOff);
+      }
+      return;
+    }
     if (_host.ocrHostStreamingChapter) {
       await maybeStartStreaming(userInitiated: true);
       _stream?.request(pageIndex);
@@ -463,6 +496,7 @@ final class MangaReaderOcrController {
   /// 下顶栏的「识别本卷」。自动路径在本页实例里对同一目录只排一次（用户取消 / 任务
   /// 失败后不会被下一次设置变更悄悄排回去）；没有可用引擎不记账，下完模型再调就会排。
   Future<void> maybeStartVolume({bool userInitiated = false}) async {
+    if (!userInitiated && _stopIfOcrOff()) return;
     // 直读章没有整卷任务可排，走页级的边看边识别（设置面板改了触发方式 / 引擎
     // 时也经这里进来）。
     if (_host.ocrHostStreamingChapter && !userInitiated) {
@@ -516,9 +550,12 @@ final class MangaReaderOcrController {
             preference: MangaOcrEnginePreferenceKey.fromKey(enginePreference),
             lensLanguage: _prefs.mangaOcrLensLanguage,
             requiredEngine: relayout ? MangaOcrEngineId.localOnnx : null,
+            automatic: !userInitiated,
             confirmLensUpload: () =>
                 _confirmLensUpload(enginePreference, userInitiated),
           );
+      // 探测引擎期间用户把本作品停用了：刚排上的自动任务一并停掉。
+      if (!userInitiated && _stopIfOcrOff()) return;
       final EpubBookRow? now = _host.ocrHostBookRow;
       if (!_host.ocrHostAlive ||
           _noChapterOcr ||
@@ -592,7 +629,8 @@ final class MangaReaderOcrController {
     String enginePreference,
     bool userInitiated,
   ) async {
-    if ((!userInitiated && _lensAutoDeclined) || !_host.ocrHostAlive) {
+    if ((!userInitiated && (_lensAutoDeclined || _ocrOff)) ||
+        !_host.ocrHostAlive) {
       return false;
     }
     final bool accepted = await _host.ocrHostConfirmLensUpload();
@@ -901,8 +939,10 @@ final class MangaReaderOcrController {
 
   /// 在线直读章的边看边识别：从读者当前页起识别眼前这页与后面几页，识别完一页
   /// 热替换一页（[MangaStreamPageOcr]）。手动触发模式下不自动识别；
-  /// [userInitiated]（漫画朗读要这页的文字）不受触发方式限制。
+  /// [userInitiated]（漫画朗读要这页的文字）不受手动模式限制；作品停用时一律不起（直读章没有
+  /// 「识别」按钮，伴屏「识别这一页」是一次性的、不经这里）。
   Future<void> maybeStartStreaming({bool userInitiated = false}) async {
+    if (_stopIfOcrOff()) return;
     final MangaReaderSession? session = _host.ocrHostPageSession;
     if (!_host.ocrHostAlive ||
         !_host.ocrHostStreamingChapter ||
@@ -926,8 +966,9 @@ final class MangaReaderOcrController {
         confirmLensUpload: () =>
             _confirmLensUpload(enginePreference, userInitiated),
       );
-      // 引擎探测 / 等授权期间换了章或退出了：这个会话已经不是当前的。
-      if (!_host.ocrHostAlive ||
+      // 引擎探测 / 等授权期间换了章或退出了（这个会话已经不是当前的），或本作品停用了。
+      if (_ocrOff ||
+          !_host.ocrHostAlive ||
           !identical(_host.ocrHostPageSession, session) ||
           session.isClosed) {
         if (setup is MangaStreamOcrReady) {

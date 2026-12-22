@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/lookup_audio_playback.dart'
     show
+        WordAudioChoiceRef,
         WordAudioRequest,
         dictionaryLanguagesByName,
         wordAudioTtsLanguageTagFor;
@@ -57,9 +58,34 @@ void main() {
         matched: 'quite some',
         dictionaryName: 'Oxford',
       );
-      expect(
-        WordAudioRequest.fromJson(jsonDecode(jsonEncode(request.toJson()))),
+      expect(request.toJson(), isNot(contains(WordAudioRequest.choiceKey)));
+      for (final WordAudioRequest r in <WordAudioRequest>[
         request,
+        request.withChoice(
+          const WordAudioChoiceRef(
+            sourceIndex: 2,
+            variant: 'bob',
+            variantIndex: 1,
+          ),
+        ),
+      ]) {
+        expect(
+          WordAudioRequest.fromJson(jsonDecode(jsonEncode(r.toJson()))),
+          r,
+        );
+      }
+    });
+
+    test('选中的发音：下标缺失 / 为负不算身份', () {
+      WordAudioChoiceRef? choice(Object? raw) => WordAudioRequest.fromJson(
+        <String, Object?>{'expression': '猫', 'audioChoice': raw},
+      ).choice;
+      expect(choice(null), isNull);
+      expect(choice(<String, String>{'variant': 'bob'}), isNull);
+      expect(choice(<String, String>{'sourceIndex': '-1'}), isNull);
+      expect(
+        choice(<String, String>{'sourceIndex': '0'}),
+        const WordAudioChoiceRef(sourceIndex: 0),
       );
     });
   });

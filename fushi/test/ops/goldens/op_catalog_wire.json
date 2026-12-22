@@ -5908,12 +5908,14 @@
           {
             "name": "source",
             "type": "string",
-            "description": "Only this metadata source; default all.",
+            "description": "Only this metadata source; default every enabled one. igdb and steamgriddb need the user's own credentials in settings.",
             "enum": [
               "bgm",
               "vndb",
               "dlsite",
-              "nextmoe"
+              "nextmoe",
+              "igdb",
+              "steamgriddb"
             ]
           }
         ]
@@ -5931,12 +5933,14 @@
           },
           "source": {
             "type": "string",
-            "description": "Only this metadata source; default all.",
+            "description": "Only this metadata source; default every enabled one. igdb and steamgriddb need the user's own credentials in settings.",
             "enum": [
               "bgm",
               "vndb",
               "dlsite",
-              "nextmoe"
+              "nextmoe",
+              "igdb",
+              "steamgriddb"
             ]
           }
         },
@@ -10107,6 +10111,11 @@
             "name": "collections",
             "type": "stringList",
             "description": "Video collection ids (see `collection ls`): every video in the collection is included; the collection itself is kept."
+          },
+          {
+            "name": "sync",
+            "type": "boolean",
+            "description": "Also sync the archived mark to the other devices (default: this device only). Only the mark is synced: devices that still have the file keep showing and playing it, and no files are deleted there. Entries that were already archived get their mark synced too."
           }
         ]
       },
@@ -10126,6 +10135,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "sync": {
+            "type": "boolean",
+            "description": "Also sync the archived mark to the other devices (default: this device only). Only the mark is synced: devices that still have the file keep showing and playing it, and no files are deleted there. Entries that were already archived get their mark synced too."
           }
         },
         "required": []
@@ -10150,6 +10163,11 @@
             "name": "collections",
             "type": "stringList",
             "description": "Video collection ids (see `collection ls`): every video in the collection is included; the collection itself is kept."
+          },
+          {
+            "name": "sync",
+            "type": "boolean",
+            "description": "Also clear the archived mark on the other devices (default: this device only)."
           }
         ]
       },
@@ -10169,6 +10187,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "sync": {
+            "type": "boolean",
+            "description": "Also clear the archived mark on the other devices (default: this device only)."
           }
         },
         "required": []
@@ -14705,9 +14727,10 @@
           {
             "name": "reasoning",
             "type": "string",
-            "description": "Reasoning effort.",
+            "description": "Reasoning effort (none = provider default, off = turn thinking off where the endpoint supports it).",
             "enum": [
               "none",
+              "off",
               "low",
               "medium",
               "high"
@@ -14760,9 +14783,10 @@
           },
           "reasoning": {
             "type": "string",
-            "description": "Reasoning effort.",
+            "description": "Reasoning effort (none = provider default, off = turn thinking off where the endpoint supports it).",
             "enum": [
               "none",
+              "off",
               "low",
               "medium",
               "high"
@@ -14919,9 +14943,10 @@
           {
             "name": "reasoning",
             "type": "string",
-            "description": "Reasoning effort.",
+            "description": "Reasoning effort (none = provider default, off = turn thinking off where the endpoint supports it).",
             "enum": [
               "none",
+              "off",
               "low",
               "medium",
               "high"
@@ -14965,9 +14990,10 @@
           },
           "reasoning": {
             "type": "string",
-            "description": "Reasoning effort.",
+            "description": "Reasoning effort (none = provider default, off = turn thinking off where the endpoint supports it).",
             "enum": [
               "none",
+              "off",
               "low",
               "medium",
               "high"
@@ -18908,7 +18934,7 @@
     "tts.manga.page": {
       "describe": {
         "id": "tts.manga.page",
-        "summary": "Script lines of one page in reading order (line id, text, speaker, kind, beat, seed, manual text, review flag).",
+        "summary": "Script lines of one page in reading order (line id, text, speaker, kind, beat, seed, manual text, review flag), plus the OCR blocks on the page that no line covers (block index, text, kind: speech or noise).",
         "method": "GET",
         "path": "/api/admin/tts/manga/:key/pages/:page",
         "risk": "read",
@@ -19024,7 +19050,7 @@
     "tts.manga.script": {
       "describe": {
         "id": "tts.manga.script",
-        "summary": "Manga audio script summary of a local manga volume: cast list with line counts and voices, line counts, unknown-speaker lines, whether it must be re-annotated (OCR re-run), whether audio exists, and unscriptedPages: pages (1-based) that have text but no script lines, which a render leaves silent.",
+        "summary": "Manga audio script summary of a local manga volume: cast list with line counts and voices, line counts, unknown-speaker lines, whether it must be re-annotated (OCR re-run), whether audio exists, unscriptedPages: pages (1-based) that have text but no script lines, which a render leaves silent, how many generated lines are silent placeholders and why (voice + failure code), and OCR text blocks on annotated pages that no line covers (never read aloud; speech-like count and pages).",
         "method": "GET",
         "path": "/api/admin/tts/manga/:key",
         "risk": "read",
@@ -19055,7 +19081,7 @@
     "tts.manga.status": {
       "describe": {
         "id": "tts.manga.status",
-        "summary": "Annotation task and render job of a manga volume (null = none).",
+        "summary": "Annotation task and render job of a manga volume (null = none). The render job reports lines left as silent placeholders and their causes per voice; a job stopped because a voice kept failing keeps the previous audio.",
         "method": "GET",
         "path": "/api/admin/tts/manga/:key/status",
         "risk": "read",

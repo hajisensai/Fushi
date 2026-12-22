@@ -698,35 +698,29 @@ class _PairedDeckTotals {
     required this.cards,
     required this.newCount,
     required this.learnCount,
-    required this.reviewCount,
-    required this.rwkvPending,
+    required this.review,
   });
 
   factory _PairedDeckTotals.of(List<SrsDeckSummary> decks) {
-    int cards = 0, newCount = 0, learnCount = 0, reviewCount = 0;
-    bool rwkvPending = false;
+    int cards = 0, newCount = 0, learnCount = 0;
     for (final SrsDeckSummary d in decks) {
       if (d.depth != 0) continue;
       cards += d.totalCards;
       newCount += d.newCount;
       learnCount += d.learnCount;
-      reviewCount += d.reviewCount;
-      rwkvPending = rwkvPending || d.rwkvPending;
     }
     return _PairedDeckTotals(
       cards: cards,
       newCount: newCount,
       learnCount: learnCount,
-      reviewCount: reviewCount,
-      rwkvPending: rwkvPending,
+      review: SrsReviewCell.ofRoots(decks),
     );
   }
 
   final int cards;
   final int newCount;
   final int learnCount;
-  final int reviewCount;
-  final bool rwkvPending;
+  final SrsReviewCell review;
 }
 
 /// 组头副标题里「更新于 …」的时刻：今天只写钟点，更早的带上日期。
@@ -830,8 +824,10 @@ class _SrsPairedDeviceHeader extends StatelessWidget {
                     tight: true,
                     newCount: totals.newCount,
                     learnCount: totals.learnCount,
-                    reviewCount: totals.reviewCount,
-                    reviewPending: totals.rwkvPending,
+                    reviewCount: totals.review.due,
+                    reviewPending: totals.review.pending,
+                    reviewEstimated: totals.review.estimated,
+                    reviewEligible: totals.review.eligible,
                   ),
                 if (error != null)
                   FushiIconButton(

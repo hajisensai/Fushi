@@ -42,6 +42,7 @@ import 'package:fushi_audio/fushi_audio_core.dart'
         ReaderProgressGuard,
         ReaderProgressStore,
         ReaderProgressWrite,
+        RelocatedProgressWrite,
         SourceNewer;
 import 'package:fushi_core/fushi_core.dart';
 
@@ -519,6 +520,37 @@ final class MangaProgressStore {
       chapterKey: chapterKey,
       readAt: read ? DateTime.now().millisecondsSinceEpoch : null,
       unread: !read,
+    );
+  }
+
+  /// 单章作品 [bookUid] 的页表换了一版（来源里的卷加页 / 换图后就地更新）：把读到的页按
+  /// [pageOf] 换成新页号，篇幅换成 [pageCount]。是换坐标、不是阅读：戳与读完标记原样；
+  /// 途中别的写者落了新位置就不写。没读过 / 书已删 / 不是单章作品是空操作。
+  Future<void> relocateVolumePages({
+    required String bookUid,
+    required int Function(int page) pageOf,
+    required int pageCount,
+  }) async {
+    final BookProgressShape? shape = await _shapeOf(bookUid);
+    if (shape is! MangaVolumeProgress) return;
+    final ReaderPosition? current = await ReaderProgressStore(
+      _db,
+    ).findByBookUid(bookUid);
+    if (current == null) return;
+    final int page = pageOf(current.sectionIndex);
+    final int? anchor = current.charOffset;
+    await _commitVolume(
+      RelocatedProgressWrite(
+        bookUid: bookUid,
+        sectionIndex: page,
+        normCharOffset: current.normCharOffset,
+        charAnchor: anchor != null && anchor >= 0
+            ? ReaderCharAnchor.exact(anchor)
+            : ReaderCharAnchor.none,
+        expectedUpdatedAt: current.updatedAt,
+      ),
+      chapterKey: shape.chapterKey,
+      pageCount: pageCount,
     );
   }
 

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/ai_text_completer.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_draft.dart';
@@ -180,6 +181,7 @@ void main() {
 
   VideoSubtitlePipeline pipeline(
     _FakeRecognizer recognizer, {
+    SettingMap? settings,
     AiTextCompleter? ai,
     SubtitleDisplaySplitter? splitter,
     SubtitleEvidenceSource? evidence,
@@ -190,10 +192,81 @@ void main() {
     evidence: evidence,
     ai: ai == null
         ? null
-        : VideoSubtitleAiConfig(completer: ai, glossaryStore: store),
+        : VideoSubtitleAiConfig(
+            completer: ai,
+            glossaryStore: store,
+            settings: settings,
+          ),
     displaySplitter: splitter,
     probeDurationMs: duration,
   );
+
+  test('占位稿经专名表、校对与一致性检查，回填后导出，换表不复用旧批次', () async {
+    final _FakeRecognizer rec = _FakeRecognizer({
+      'ep01.mkv': _lines(['秘密と結衣が来た', '秘密と秘密', 'おはよう']),
+    });
+    final FakeAiCompleter ai = FakeAiCompleter((String prompt, int call) {
+      expect(prompt, isNot(contains('秘密')));
+      if (prompt.startsWith('あなたは日本語アニメ「')) {
+        expect(prompt, contains('[[SETTING_WORD]]と結衣'));
+        return '0\t[[SETTING_WORD]]と唯が来た\nEND';
+      }
+      if (prompt.startsWith('あなたは日本語アニメ字幕の校正者')) {
+        expect(prompt, contains('[[SETTING_WORD]]と[[SETTING_WORD]]'));
+        return 'END';
+      }
+      return _answer(prompt, call);
+    });
+    for (final String value in ['甲', '乙']) {
+      await pipeline(
+        rec,
+        ai: ai,
+        settings: SettingMap.parse('id\tsource\treplacement\nWORD\t秘密\t$value'),
+      ).run(videoPaths: [video('ep01.mkv')], work: work);
+      final String output = File(video('ep01.ja.srt')).readAsStringSync();
+      expect(output, contains('$valueと唯が来た'));
+      expect(output, contains('$valueと$value'));
+      expect(output, isNot(contains('SETTING_')));
+    }
+    expect(rec.calls, hasLength(1));
+  });
+
+  test('校对写坏占位符：那一句保留原稿，其余修正照用，整季不中断', () async {
+    final _FakeRecognizer rec = _FakeRecognizer({
+      'ep01.mkv': _lines(['足す前の行', '秘密の行', '直す前の行']),
+    });
+    final FakeAiCompleter ai = FakeAiCompleter(
+      (String prompt, int call) => prompt.startsWith('あなたは日本語アニメ字幕の校正者')
+          ? '0\t[[SETTING_WORD]]を足した\n1\t\n2\t直した行\nEND'
+          : _answer(prompt, call),
+    );
+    await pipeline(
+      rec,
+      ai: ai,
+      settings: SettingMap.parse('id\tsource\treplacement\nWORD\t秘密\t甲'),
+    ).run(videoPaths: [video('ep01.mkv')], work: work);
+    final String output = File(video('ep01.ja.srt')).readAsStringSync();
+    expect(output, contains('足す前の行'));
+    expect(output, contains('甲の行'));
+    expect(output, contains('直した行'));
+    expect(output, isNot(contains('足した')));
+    expect(output, isNot(contains('SETTING_')));
+  });
+
+  test('命中的条目没填回填词：专名表与校对请求之前就报错', () async {
+    final FakeAiCompleter ai = FakeAiCompleter(_answer);
+    await expectLater(
+      pipeline(
+        _FakeRecognizer({
+          'ep01.mkv': _lines(['秘密の行', 'はい', 'いいえ']),
+        }),
+        ai: ai,
+        settings: SettingMap.parse('id\tsource\treplacement\nWORD\t秘密\t'),
+      ).run(videoPaths: [video('ep01.mkv')], work: work),
+      throwsFormatException,
+    );
+    expect(ai.calls, 0);
+  });
 
   final List<String> season = <String>['ep01.mkv', 'ep02.mkv', 'op.mkv'];
 
@@ -266,6 +339,51 @@ void main() {
     expect(none.calls, 0);
     expect(again.episodes.first.status, VideoSubtitleEpisodeStatus.exported);
     expect(again.usage.calls, ai.calls - 1);
+  });
+
+  test('选了共用的专名表：别的作品的表原样复用、不重新生成；整季里单独选表的集用自己那张', () async {
+    // 别的作品的表：资料指纹与本作品对不上。
+    const SubtitleGlossary shared = SubtitleGlossary(
+      entries: <SubtitleGlossaryEntry>[SubtitleGlossaryEntry(ja: '共用表の名')],
+      sourceFingerprint: 'other-work',
+    );
+    const SubtitleGlossary own = SubtitleGlossary(
+      entries: <SubtitleGlossaryEntry>[SubtitleGlossaryEntry(ja: '単独表の名')],
+      sourceFingerprint: 'episode',
+    );
+    await store.save('collection:99', shared);
+    await store.save('book:ep02', own);
+    final List<String> proofreadPrompts = <String>[];
+    final FakeAiCompleter ai = FakeAiCompleter((String prompt, int call) {
+      expect(prompt, isNot(contains('誤認識されやすい固有名詞の表')));
+      if (prompt.startsWith('あなたは日本語アニメ字幕の校正者')) {
+        proofreadPrompts.add(prompt);
+      }
+      return _answer(prompt, call);
+    });
+    final VideoSubtitlePipelineResult r =
+        await pipeline(_FakeRecognizer(drafts), ai: ai).run(
+          videoPaths: <String>[video('ep01.mkv'), video('ep02.mkv')],
+          work: work.withGlossary(
+            glossaryKey: 'collection:99',
+            episodeGlossaryKeys: <String, String>{
+              video('ep02.mkv'): 'book:ep02',
+            },
+          ),
+          wholeSeason: true,
+        );
+    expect(proofreadPrompts, hasLength(2));
+    expect(proofreadPrompts.first, contains('共用表の名'));
+    expect(proofreadPrompts.first, isNot(contains('単独表の名')));
+    expect(proofreadPrompts.last, contains('単独表の名'));
+    expect(proofreadPrompts.last, isNot(contains('共用表の名')));
+    expect(r.glossaryRegenerated, isFalse);
+    expect(r.glossary!.entries.single.ja, '共用表の名');
+    expect(
+      (await store.load('collection:99'))!.sourceFingerprint,
+      'other-work',
+    );
+    expect(await store.load('collection:7'), isNull);
   });
 
   test('AI 请求失败（额度）：抛 SubtitleAiRequestFailure，缓存保留，重跑即续', () async {

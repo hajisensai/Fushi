@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart';
@@ -7,6 +8,7 @@ import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
+import 'package:fushi_engine/tts/render/tts_unvoiced.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -77,6 +79,8 @@ void main() {
           TtsFailureCode.rateLimited,
           TtsFailureCode.unsupportedParameter,
           TtsFailureCode.irodoriServerNeedsV5,
+          // 本机托管服务起不来：每一句都一样（BUG-6286）。
+          TtsFailureCode.localServiceUnavailable,
           TtsFailureCode.quotaExceeded,
           TtsFailureCode.planRequired,
           TtsFailureCode.cancelled,
@@ -108,16 +112,29 @@ void main() {
     });
   });
 
-  group('TtsUnvoicedBreaker', () {
-    test('trips only after a streak with no success in between', () {
-      final TtsUnvoicedBreaker breaker = TtsUnvoicedBreaker(threshold: 3);
-      expect(breaker.recordFailure(), isFalse);
-      expect(breaker.recordFailure(), isFalse);
-      breaker.recordSuccess();
-      expect(breaker.streak, 0);
-      expect(breaker.recordFailure(), isFalse);
-      expect(breaker.recordFailure(), isFalse);
-      expect(breaker.recordFailure(), isTrue);
+  group('TtsVoiceBreaker', () {
+    test(
+      'trips only after a streak with no success of that voice in between',
+      () {
+        final TtsVoiceBreaker breaker = TtsVoiceBreaker(threshold: 3);
+        expect(breaker.recordFailure('a'), isFalse);
+        expect(breaker.recordFailure('a'), isFalse);
+        breaker.recordSuccess('a');
+        expect(breaker.streakOf('a'), 0);
+        expect(breaker.recordFailure('a'), isFalse);
+        expect(breaker.recordFailure('a'), isFalse);
+        expect(breaker.recordFailure('a'), isTrue);
+      },
+    );
+
+    test('another voice succeeding does not reset a dead voice', () {
+      final TtsVoiceBreaker breaker = TtsVoiceBreaker(threshold: 3);
+      for (int i = 0; i < 2; i++) {
+        expect(breaker.recordFailure('dead'), isFalse);
+        breaker.recordSuccess('alive');
+      }
+      expect(breaker.recordFailure('dead'), isTrue);
+      expect(breaker.streakOf('alive'), 0);
     });
   });
 
@@ -360,4 +377,62 @@ void main() {
       );
     });
   });
+
+  test(
+    'CastVoicingStore.update 与 reconcileTtsVoicingLedger 并发对账不丢失补回结果（BUG-6321）',
+    () async {
+      final Directory tmp = Directory.systemTemp.createTempSync(
+        'tts_voicing_reconcile_',
+      );
+      addTearDown(() => tmp.deleteSync(recursive: true));
+      final CastVoicingStore store = CastVoicingStore(tmp);
+      const String bookKey = 'novel-1';
+      await store.save(
+        bookKey,
+        CastVoicingLedger()
+          ..recordFailure(
+            lineId: '1:0',
+            text: 'a',
+            voice: 'v1',
+            code: 'network',
+          )
+          ..recordFailure(
+            lineId: '2:0',
+            text: 'b',
+            voice: 'v1',
+            code: 'network',
+          ),
+      );
+
+      final Completer<void> entered = Completer<void>();
+      final Completer<void> release = Completer<void>();
+      // 模拟补回与渲染结束后的 reconcile 并发落在同一账本上：
+      final Future<CastVoicingLedger> backfillResolve = store.update(bookKey, (
+        CastVoicingLedger fresh,
+      ) async {
+        entered.complete();
+        await release.future;
+        fresh.resolve('1:0');
+      });
+      await entered.future;
+      final Future<CastVoicingLedger> renderReconcile = store.update(
+        bookKey,
+        (CastVoicingLedger fresh) => reconcileTtsVoicingLedger(
+          ledger: fresh,
+          renderedLineIds: const <String>{'3:0'},
+          liveLineIds: const <String>{'1:0', '2:0', '3:0'},
+          failures: <TtsUnvoicedLine>[_fail('3:0', code: 'rejected')],
+        ),
+      );
+      release.complete();
+      await Future.wait(<Future<CastVoicingLedger>>[
+        backfillResolve,
+        renderReconcile,
+      ]);
+
+      final CastVoicingLedger after = await store.load(bookKey);
+      expect(after.entries.keys, unorderedEquals(<String>['2:0', '3:0']));
+      expect(after.entries['3:0']!.lastAttempt!.code, 'rejected');
+    },
+  );
 }

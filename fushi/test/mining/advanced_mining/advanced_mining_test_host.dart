@@ -6,6 +6,7 @@ import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart';
 import 'package:fushi/src/media/range_playback.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_layout.dart';
+import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show VideoMiningImageMode;
@@ -304,7 +305,10 @@ class FakeAdvancedMiningHost {
         ),
   ];
 
-  AdvancedMiningWordAudioSection wordAudio() => AdvancedMiningWordAudioSection(
+  AdvancedMiningWordAudioSection wordAudio({
+    WordAudioChoiceRef? initialChoice,
+  }) => AdvancedMiningWordAudioSection(
+    initialChoice: initialChoice,
     listChoices: () async {
       wordAudioListCalls++;
       return _wordAudioChoices();

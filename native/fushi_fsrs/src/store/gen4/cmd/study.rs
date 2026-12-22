@@ -184,6 +184,13 @@ pub(crate) fn canon_req(ix: &Index<'_, '_>, req: &Value) -> Result<Value, String
             }
         }
     }
+    if let Some(Value::Array(xs)) = obj.get_mut("custom").and_then(|c| c.get_mut("notes")) {
+        for x in xs.iter_mut() {
+            if let Some(s) = x.as_str() {
+                *x = Value::String(canon(s)?);
+            }
+        }
+    }
     if let Some(Value::Object(rw)) = obj.get_mut("rwkv") {
         if let Some(Value::Object(m)) = rw.get_mut("decks") {
             *m = super::canon_keyed(ix, m)?;
@@ -498,8 +505,12 @@ struct G4Tables<'a, 't, 'c> {
 /// 字节、`t<文本>` = 文本 ID），由 `json_each` 展开——作答过的卡再多也只占一个绑定变量，不会撞 SQLite 的变量上限
 /// （32766；逐卡绑 `?` 时一次自定义学习会话答过的卡超过它整条语句就报错）。
 pub(super) fn card_set(cards: &BTreeSet<Ref>) -> (String, Vec<Sql>) {
-    let list: Vec<Value> = cards
-        .iter()
+    ref_set("id", cards.iter())
+}
+
+/// 「列 [col] 在这组 ID 里」（[card_set] 的编码）。
+fn ref_set<'r>(col: &str, ids: impl Iterator<Item = &'r Ref>) -> (String, Vec<Sql>) {
+    let list: Vec<Value> = ids
         .map(|r| {
             Value::String(match r {
                 Ref::Uuid(b) => format!("u{}", super::hex(b)),
@@ -508,9 +519,10 @@ pub(super) fn card_set(cards: &BTreeSet<Ref>) -> (String, Vec<Sql>) {
         })
         .collect();
     (
-        "id IN (SELECT CASE substr(value, 1, 1) WHEN 'u' THEN unhex(substr(value, 2)) \
-         ELSE substr(value, 2) END FROM json_each(?))"
-            .to_owned(),
+        format!(
+            "{col} IN (SELECT CASE substr(value, 1, 1) WHEN 'u' THEN unhex(substr(value, 2)) \
+             ELSE substr(value, 2) END FROM json_each(?))"
+        ),
         vec![Sql::Text(Value::Array(list).to_string())],
     )
 }
@@ -565,6 +577,11 @@ impl Tables for G4Tables<'_, '_, '_> {
 
     fn id_arg(&self, id: &str) -> Sql {
         ref_sql(ref_of(id))
+    }
+
+    fn id_set(&self, col: &str, ids: &[String]) -> (String, Vec<Sql>) {
+        let refs: Vec<Ref> = ids.iter().map(|s| ref_of(s)).collect();
+        ref_set(col, refs.iter())
     }
 
     fn id_get(&self, r: &rusqlite::Row<'_>, i: usize) -> rusqlite::Result<String> {

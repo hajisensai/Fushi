@@ -12,7 +12,7 @@ import 'package:test/test.dart';
 /// 的 `upstream_src` 自带一份，Android 宿主却漏了，于是 Android 上这类扩展一用就
 /// `NoClassDefFoundError: Failed resolution of: Leu/kanade/tachiyomi/AppInfo;`。
 ///
-/// JVM 形状（`INSTANCE` + 三个实例方法的描述符）由
+/// JVM 形状（`INSTANCE` + 四个实例方法的描述符）由
 /// `android/app/src/test/kotlin/eu/kanade/tachiyomi/AppInfoAbiTest.kt` 反射钉住；
 /// 本守卫只在 Dart 测试层锁源码存在与声明形状，R8 keep 覆盖由
 /// `mihon_host_abi_keep_guard_test.dart` 的清单负责。
@@ -47,6 +47,8 @@ void main() {
       RegExp(r'fun getVersionCode\(\): Int\b'),
       RegExp(r'fun getVersionName\(\): String\b'),
       RegExp(r'fun getSupportedImageMimeTypes\(\): List<String>'),
+      // tachiyomix 1.7（BUG-6270）。
+      RegExp(r'fun getMaxContentRating\(\): SManga\.ContentRating\b'),
     ]) {
       expect(
         signature.hasMatch(code),

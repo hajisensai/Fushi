@@ -30,11 +30,9 @@ import 'package:fushi/src/media/import/import_page_layout.dart';
 import 'package:fushi/src/media/import/import_inbox.dart';
 import 'package:fushi/src/media/import/import_inbox_text.dart';
 import 'package:fushi/src/media/import/import_surface_spec.dart';
-import 'package:fushi/src/media/import/real_path_directory_picker.dart'
-    show PickedFilePath;
-import 'package:fushi/src/media/video/iptv_playlist_import_dialog.dart';
 import 'package:fushi/src/media/video/video_import_dialog.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/media/video/iptv_playlist_import_dialog.dart';
 import 'package:fushi/src/pages/implementations/media_sources_view.dart';
 import 'package:fushi/src/utils/components/fushi_header_more_button.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
@@ -289,33 +287,13 @@ class _VideoImportPageState extends ConsumerState<VideoImportPage>
     await _viewKey.currentState?.addNetworkSource();
   }
 
-  /// M3U / IPTV 频道列表导入。填进来的若其实是一条 HLS 流，转交
-  /// [VideoImportDialog] 按单个视频 / 流链接导入。
+  /// M3U / IPTV 频道列表导入（流程见 [runIptvPlaylistImport]）。
   Future<void> _importIptvPlaylist() async {
-    final VideoBookRepository repo = VideoBookRepository(_appModel.database);
-    final IptvPlaylistImportOutcome? outcome =
-        await showAppDialog<IptvPlaylistImportOutcome>(
-          context: context,
-          builder: (_) => IptvPlaylistImportDialog(repo: repo),
-        );
-    if (!mounted || outcome == null) return;
-    switch (outcome) {
-      case IptvPlaylistImported():
-        widget.onLibraryChanged?.call();
-      case IptvPlaylistIsHlsStream(
-        :final String? url,
-        :final PickedFilePath? localFile,
-      ):
-        final String? bookUid = await showAppDialog<String>(
-          context: context,
-          builder: (_) => VideoImportDialog(
-            repo: repo,
-            initialStreamUrl: url,
-            initialVideo: localFile,
-          ),
-        );
-        if (bookUid != null && mounted) widget.onLibraryChanged?.call();
-    }
+    final bool changed = await runIptvPlaylistImport(
+      context,
+      VideoBookRepository(_appModel.database),
+    );
+    if (changed && mounted) widget.onLibraryChanged?.call();
   }
 
   @override

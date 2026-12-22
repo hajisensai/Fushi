@@ -432,10 +432,12 @@ class EpubImporter {
       // 之前全仓没有任何消费方——正文字体因此只能落到 CSS 的裸 `serif`，在
       // Windows 上就是宋体（中文字形），日文书也一样。落库后由
       // `content_font_chain` 选链。包没声明 → NULL → 不猜，保持浏览器默认，
-      // 用户可在书籍设置里手动指定。
-      language: book.language != null && book.language!.trim().isNotEmpty
-          ? Value(book.language!.trim())
-          : const Value.absent(),
+      // 用户可在书籍设置里手动指定。`und`（生成的书语言未知时写的就是它）同样是
+      // 「没声明」，不落库：落进去会当成本书的显式语言，挡住全局默认内容语言。
+      language: switch (htmlLanguageTag(book.language)) {
+        final String tag => Value(tag),
+        null => const Value.absent(),
+      },
       // v115：OPF dc:identifier 里校验通过的 ISBN（已规范成 ISBN-13），排行榜
       // 作品匹配的强 ID。没有合法 ISBN → NULL。
       isbn: book.isbn != null ? Value(book.isbn) : const Value.absent(),

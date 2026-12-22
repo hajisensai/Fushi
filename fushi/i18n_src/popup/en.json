@@ -50,6 +50,7 @@
   "popup_advanced_mining_image_first_frame": "First frame ${time}",
   "popup_advanced_mining_image_frame_back": "Previous frame",
   "popup_advanced_mining_image_frame_forward": "Next frame",
+  "popup_advanced_mining_image_frame_unavailable": "Couldn't capture this frame",
   "popup_advanced_mining_image_last_frame": "Last frame ${time}",
   "popup_advanced_mining_image_mode_animated": "Animated",
   "popup_advanced_mining_image_mode_clip": "Video clip",

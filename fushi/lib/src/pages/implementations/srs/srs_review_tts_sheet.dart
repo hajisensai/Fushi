@@ -3,7 +3,8 @@
 /// - 识别模板里的 Anki `{{tts}}` 标签（渲染成朗读键）；
 /// - 选中文字时可以朗读；
 /// - 自动播放也念朗读键；
-/// - 朗读声音（与查词 / 制卡的 TTS 兜底声音同一项）。
+/// - 朗读声音（与查词 / 制卡的 TTS 兜底声音同一项）；
+/// - 例句声音（与制卡的例句声音同一项，没选时例句沿用朗读声音）。
 ///
 /// 「没有音频的字段显示朗读键」是牌组选项（牌组设置 › 音频，[SrsFieldKeys.deckTtsFill]），不在这里。
 ///
@@ -37,6 +38,8 @@ Future<void> showSrsReviewTtsSheet(
   required ValueChanged<SrsReviewTts> onChanged,
   required String Function() voiceSummary,
   required Future<void> Function(BuildContext context) pickVoice,
+  required String Function() sentenceVoiceSummary,
+  required Future<void> Function(BuildContext context) pickSentenceVoice,
   required Future<int> Function() cacheBytes,
   required Future<void> Function() clearCache,
 }) => adaptiveModalSheet<void>(
@@ -46,6 +49,8 @@ Future<void> showSrsReviewTtsSheet(
     onChanged: onChanged,
     voiceSummary: voiceSummary,
     pickVoice: pickVoice,
+    sentenceVoiceSummary: sentenceVoiceSummary,
+    pickSentenceVoice: pickSentenceVoice,
     cacheBytes: cacheBytes,
     clearCache: clearCache,
   ),
@@ -59,6 +64,8 @@ class SrsReviewTtsSheet extends StatefulWidget {
     required this.onChanged,
     required this.voiceSummary,
     required this.pickVoice,
+    required this.sentenceVoiceSummary,
+    required this.pickSentenceVoice,
     required this.cacheBytes,
     required this.clearCache,
   });
@@ -71,6 +78,10 @@ class SrsReviewTtsSheet extends StatefulWidget {
 
   /// 弹出声音选择器并写回（取消时什么也不做）。
   final Future<void> Function(BuildContext context) pickVoice;
+
+  /// 例句声音的当前选择与选择器，同上。
+  final String Function() sentenceVoiceSummary;
+  final Future<void> Function(BuildContext context) pickSentenceVoice;
 
   /// 朗读缓存（srs_card_tts_audio.dart `srsTtsCacheBytes`）占多少字节。
   final Future<int> Function() cacheBytes;
@@ -119,8 +130,10 @@ class _SrsReviewTtsSheetState extends State<SrsReviewTtsSheet> {
     widget.onChanged(value);
   }
 
-  Future<void> _pickVoice() async {
-    await widget.pickVoice(context);
+  Future<void> _pickVoice(
+    Future<void> Function(BuildContext context) pick,
+  ) async {
+    await pick(context);
     // 声音偏好不经 provider：选完自己刷新摘要。
     if (mounted) setState(() {});
   }
@@ -178,7 +191,17 @@ class _SrsReviewTtsSheetState extends State<SrsReviewTtsSheet> {
                 subtitle: widget.voiceSummary(),
                 icon: FushiIcons.voice,
                 showIcon: true,
-                onTap: () => _pickVoice(),
+                onTap: () => _pickVoice(widget.pickVoice),
+              ),
+            ),
+            stagger(
+              AdaptiveSettingsNavigationRow(
+                key: const ValueKey<String>('srs-review-tts-sentence-voice'),
+                title: t.models_tts_sentence_voice,
+                subtitle: widget.sentenceVoiceSummary(),
+                icon: FushiIcons.voice,
+                showIcon: true,
+                onTap: () => _pickVoice(widget.pickSentenceVoice),
               ),
             ),
             stagger(

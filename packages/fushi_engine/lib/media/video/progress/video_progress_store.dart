@@ -113,8 +113,9 @@ enum VideoProgressSource {
   /// [ProgressPolicy.minMeaningfulMs]。
   remotePlayback,
 
-  /// 直播频道（IPTV 频道列表导入的频道）：报不出总时长，position 只是「开播至今」，
-  /// 记下来下次会带着 start=<旧位置> 起播、跳出直播窗口——一律不记。
+  /// 直播频道（IPTV 频道列表导入的频道）：position 只是「开播至今」或滑动窗口里的
+  /// 偏移，记下来下次会带着 start=<旧位置> 起播、跳出直播窗口——断点一律不记。看过
+  /// 哪个台由 [VideoProgressStore.recordLivePlay] 记播放时刻。
   liveChannel,
 }
 
@@ -380,6 +381,24 @@ class VideoProgressStore {
             durationMs: w.durationMs == null || held?.durationMs == w.durationMs
                 ? const Value<int?>.absent()
                 : Value<int?>(w.durationMs),
+          ),
+        );
+      });
+
+  /// 直播频道播出来了：只记「最近看过」的时刻，不记断点——直播没有可续的位置。旧版本
+  /// 按窗口时长误记过的断点顺带归零并盖新戳（不盖戳会被对端的旧断点盖回来）；本来就
+  /// 没有断点的不动戳。
+  Future<void> recordLivePlay(VideoProgressKey key) =>
+      _db.transaction(() async {
+        final VideoProgressRow? held = await _row(key);
+        final int now = _clock();
+        final bool stale = (held?.positionMs ?? 0) > 0;
+        await _upsert(
+          key,
+          VideoProgressRecordsCompanion(
+            playedAt: Value<int?>(now),
+            positionMs: stale ? const Value<int>(0) : const Value<int>.absent(),
+            positionAt: stale ? Value<int>(now) : const Value<int>.absent(),
           ),
         );
       });

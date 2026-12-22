@@ -35,8 +35,13 @@
 #       so on a worker that runs for months they pile up: 2026-12-02 on
 #       self-mac's first checkout 69 flutter_build entries (10 GB, the oldest
 #       from 2026-10-25) and 11 kernels (3.4 GB). The most recently used
-#       DIST_FLUTTER_BUILD_KEEP (6) / DIST_TEST_CACHE_KEEP (3) stay; anything
-#       removed is rebuilt by Flutter when needed.
+#       DIST_FLUTTER_BUILD_KEEP / DIST_TEST_CACHE_KEEP stay; anything removed
+#       is rebuilt by Flutter when needed.
+#
+# How many are kept follows the disk: 3 native sets and warm-ups, 6 build
+# entries, 3 kernels; on a worker with at least DIST_CACHE_ROOMY_GB (100) free
+# 8 / 12 / 6, about 3 GB more per checkout. A disk that fills up drops back to
+# the small numbers at the next prepare.
 #
 # State under <state>:
 #   native-<crate>.key       the key prebuilt/<plat> holds; removed before the
@@ -50,7 +55,13 @@
 # fails stops the script instead of leaving the pointer on half a set.
 set -euo pipefail
 
-KEEP=${DIST_CACHE_KEEP:-3}
+free_gb=$(df -Pk . 2> /dev/null | awk 'NR == 2 { print int($4 / 1048576) }')
+if [ "${free_gb:-0}" -ge "${DIST_CACHE_ROOMY_GB:-100}" ]; then
+  keep_native=8 keep_builds=12 keep_kernels=6
+else
+  keep_native=3 keep_builds=6 keep_kernels=3
+fi
+KEEP=${DIST_CACHE_KEEP:-$keep_native}
 
 die() { echo "error: $*" >&2; exit 2; }
 
@@ -229,8 +240,8 @@ case "$verb" in
     ;;
   flutter-caches)
     prune_matching "$app/.dart_tool/flutter_build" \
-      "${DIST_FLUTTER_BUILD_KEEP:-6}" '^[0-9a-f]{32}$'
+      "${DIST_FLUTTER_BUILD_KEEP:-$keep_builds}" '^[0-9a-f]{32}$'
     prune_matching "$app/build/test_cache/build" \
-      "${DIST_TEST_CACHE_KEEP:-3}" '^[0-9a-f]{32}\.cache\.dill\.track\.dill$'
+      "${DIST_TEST_CACHE_KEEP:-$keep_kernels}" '^[0-9a-f]{32}\.cache\.dill\.track\.dill$'
     ;;
 esac

@@ -495,6 +495,7 @@ abstract final class SrsRemoteWire {
     'rp': s.rwkvPending,
     'rs': s.rwkvScheduled,
     'rm': ?s.reviewMinutesLeft,
+    're': ?s.reviewEligible,
   };
 
   /// 牌组行；null = 没有这个牌组，或它不在 [tree] 里（树与摘要之间主机删了它）。
@@ -526,6 +527,7 @@ abstract final class SrsRemoteWire {
       rwkvPending: m['rp'] == true,
       rwkvScheduled: m['rs'] == true,
       reviewMinutesLeft: _J.optInt(m['rm'], '$at.rm'),
+      reviewEligible: _J.optInt(m['re'], '$at.re'),
     );
   }
 
@@ -628,6 +630,7 @@ abstract final class SrsRemoteWire {
           ],
           'tags': c.tags,
           if (c.source != null) 'source': c.source,
+          if (c.notes != null) 'notes': c.notes,
         };
 
   static SrsCustomStudy? customStudyFrom(Object? json, [String at = 'custom']) {
@@ -655,6 +658,7 @@ abstract final class SrsRemoteWire {
           ? const <String>[]
           : _J.strings(m['tags'], '$at.tags'),
       source: _J.optStr(m['source'], '$at.source'),
+      notes: m['notes'] == null ? null : _J.strings(m['notes'], '$at.notes'),
     );
   }
 

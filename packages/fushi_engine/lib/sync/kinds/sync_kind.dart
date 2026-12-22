@@ -91,6 +91,8 @@ enum SyncKindId {
   tags,
   mediaLinks,
   bookFinishMarks,
+  noticeStates,
+  videoArchiveMarks,
   videoMetadata,
   deletionTombstones,
   pendingMines,
@@ -212,6 +214,14 @@ enum SyncStageId {
   mediaLinksCloud(SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot})),
   bookFinishMarksLive(SyncStageFlow()),
   bookFinishMarksCloud(
+    SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot}),
+  ),
+  noticeStatesLive(SyncStageFlow()),
+  noticeStatesCloud(
+    SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot}),
+  ),
+  videoArchiveMarksLive(SyncStageFlow()),
+  videoArchiveMarksCloud(
     SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot}),
   ),
   videoMetadataLive(SyncStageFlow()),
@@ -581,6 +591,36 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
       ),
     ),
     fileStore: SyncBound(SyncStageId.bookFinishMarksCloud),
+  ),
+  // 更新中心通知的已读 / 清除状态（反馈 Zb7o3jYFLb）：按与设备无关的标识记账，不依赖任何
+  // 库内条目先落地，也不碰观看 / 阅读进度。
+  SyncKind(
+    SyncKindId.noticeStates,
+    manifest: kNoticeStatesManifestKind,
+    liveHost: SyncBound(
+      SyncStageId.noticeStatesLive,
+      endpoint: SyncLiveEndpoint(
+        '/api/library/notice-states',
+        capability: HostCapability.noticeStates,
+      ),
+    ),
+    fileStore: SyncBound(SyncStageId.noticeStatesCloud),
+  ),
+  // 视频的归档标记（拍板台 design-video-archive-sync-ask1）：用户选了同步的归档 / 取消归档，
+  // 逐条带戳的 LWW 清单。排在视频文件与在线源条目之后：同一轮刚到的条目 / 文件先就位，再判
+  // 本机有没有原件。
+  SyncKind(
+    SyncKindId.videoArchiveMarks,
+    dependsOn: <SyncKindId>{SyncKindId.videoFiles, SyncKindId.onlineLibrary},
+    manifest: kVideoArchiveMarksManifestKind,
+    liveHost: SyncBound(
+      SyncStageId.videoArchiveMarksLive,
+      endpoint: SyncLiveEndpoint(
+        '/api/library/video-archive-marks',
+        capability: HostCapability.videoArchiveMarks,
+      ),
+    ),
+    fileStore: SyncBound(SyncStageId.videoArchiveMarksCloud),
   ),
   // 刮削元数据紧跟合集之后（合集级作品按自然键解析刚同步出来的合集行）。
   SyncKind(

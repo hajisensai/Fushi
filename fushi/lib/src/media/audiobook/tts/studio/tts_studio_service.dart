@@ -18,10 +18,16 @@ import 'package:fushi/src/media/audiobook/tts/studio/tts_render_runner.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_volume_busy.dart'
-    show kMangaPackageImportingCode, mangaVolumeImportBlocker;
+    show mangaVolumePackageAdmissionCode;
 import 'package:fushi/src/storage/app_storage_areas.dart';
 
 TtsRenderQueue? _queue;
+
+/// 制作任务从「运行中」结束（完成 / 失败 / 取消）时调用一次。根组件启动时由界面层挂上
+/// （`registerTtsRenderJobNotices`：失败、或完成但成品里有静音占位时弹提示），本文件
+/// 不碰界面；没挂上时什么都不做（测试、无头宿主）。
+void Function(AudioProductionHost appModel, TtsRenderJob job)?
+ttsRenderJobFinishedHook;
 
 /// 全应用唯一的制作队列（首次取用时从清单恢复并开始处理）。
 TtsRenderQueue ttsRenderQueueFor(AudioProductionHost appModel) {
@@ -33,14 +39,33 @@ TtsRenderQueue ttsRenderQueueFor(AudioProductionHost appModel) {
     ),
     workRoot: ttsRenderWorkRoot(appModel),
     runner: AppTtsRenderRunner(appModel: appModel),
-    // 正在导入导出包的漫画卷不收新任务：导入落库时再生成同一卷会和它抢着写成品与登记。
-    admission: (String bookKey) => mangaVolumeImportBlocker(bookKey) == null
-        ? null
-        : kMangaPackageImportingCode,
+    // 正在导入或导出包的漫画卷不收新任务：避免和导入落库抢写，或导出期间改动成品。
+    admission: (String bookKey) => mangaVolumePackageAdmissionCode(bookKey),
   );
   _queue = queue;
+  queue.addListener(_finishedWatcher(appModel, queue));
   queue.load();
   return queue;
+}
+
+/// 盯着队列里任务的状态，把「运行中 → 结束」交给 [ttsRenderJobFinishedHook]。从清单
+/// 恢复的旧任务（没在本进程里跑过）不算。
+void Function() _finishedWatcher(
+  AudioProductionHost appModel,
+  TtsRenderQueue queue,
+) {
+  Map<String, TtsRenderJobStatus> last = <String, TtsRenderJobStatus>{};
+  return () {
+    final Map<String, TtsRenderJobStatus> now = <String, TtsRenderJobStatus>{
+      for (final TtsRenderJob job in queue.jobs) job.id: job.status,
+    };
+    for (final TtsRenderJob job in queue.jobs) {
+      if (last[job.id] == TtsRenderJobStatus.running && job.isTerminal) {
+        ttsRenderJobFinishedHook?.call(appModel, job);
+      }
+    }
+    last = now;
+  };
 }
 
 /// 制作任务的工作目录根（每个任务一个子目录，放按章编码的成品与校对产物）。

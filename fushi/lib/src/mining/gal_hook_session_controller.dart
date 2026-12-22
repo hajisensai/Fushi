@@ -8743,22 +8743,14 @@ PresenceActivity galgamePresenceActivity(
 );
 
 /// 一部 galgame 在刮削源上的公开条目页（动态「查看作品」按钮的后备链接）：主显示源绑了
-/// 外部 id 就用它，否则按 bgm → vndb → dlsite 取第一个绑了的。外链写法只认各源 adapter
-/// （`GalgameScrapeController.externalUrl`，与详情页「查看条目」同一处）。
+/// 外部 id 就用它，否则按源枚举声明顺序取第一个绑了的。外链写法只认各源 adapter
+/// （`GalgameScrapeController.pageUrlOf`，与详情页「查看条目」同一处）。
 Uri? galgamePresencePageUrl(
   GalgameEntry entry,
   List<GalgameSourceRow> sources,
 ) {
-  Uri? urlOf(GalgameSourceRow row) {
-    final GalgameMetadataSource? source = GalgameMetadataSource.fromKey(
-      row.source,
-    );
-    final String? id = row.externalId?.trim();
-    if (source == null || id == null || id.isEmpty) return null;
-    return presenceRemoteUrl(
-      GalgameScrapeController.instance.externalUrl(source, id),
-    );
-  }
+  Uri? urlOf(GalgameSourceRow row) =>
+      presenceRemoteUrl(GalgameScrapeController.instance.pageUrlOf(row));
 
   final GalgameMetadataSource? primary = GalgameMetadataSource.fromKey(
     entry.primarySource,

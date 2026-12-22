@@ -25,13 +25,18 @@
 //! 两条顺序扫：`cards` 沿主键（`col` 打头）走一遍这个集合的卡、每张卡按主键点读一次笔记行；`stats` 沿主键
 //! `(col, at, log)` 顺序走——统计行按发生时刻聚簇，不排序、不解码任何操作体（设计 §2.3）。与协议 3 同阶。
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
+use super::browse::G4;
 use super::{profile_of, ref_of, snapshot};
-use crate::store::gen4::derive::Index;
+use crate::registers;
+use crate::store::browse::Source;
+use crate::store::gen4::derive::{Index, Ref};
+use crate::store::gen4::schema::sql;
 use crate::store::gen4::truth::Truth;
+use crate::store::series::{SeriesIndex, media_id};
 use crate::store::stats::{self, Snapshot};
 
 /// 可见卡（连同笔记行的创建时刻与出处）：列与 `stats::Snapshot::load` 的第一条查询一一对应。
@@ -82,6 +87,63 @@ fn load(t: &Truth<'_>, col: i64, req: &Value) -> Result<(Snapshot, Value), Strin
         let req = canon_req(&Index::new(t, col), req)?;
         Ok((snapshot_of(t, col)?, req))
     })
+}
+
+/// 笔记的媒体身份（`store/series.rs` `media_id`）的记忆：(集合号, 笔记) → (那时的 `source_key`, 身份)。分组键变了（出处
+/// 改写过）那条作废重读。
+pub(crate) type MediaMemo = HashMap<(i64, String), (String, Option<String>)>;
+
+/// 集合 [col] 里视频类笔记 → [series] 给的系列名（只列库里认得的）。
+///
+/// 没有系列的 `video` 笔记分组键就是 `video:<mediaKey>`，直接查；带系列的（键里只剩系列名）与在线视频（键不含集）要看
+/// 出处本身，读过一次记进 [memo]，之后每次作答重读统计原料时不再解码。
+pub(crate) fn series_titles(
+    t: &Truth<'_>,
+    col: i64,
+    series: &SeriesIndex,
+    memo: &mut MediaMemo,
+) -> Result<HashMap<String, String>, String> {
+    let mut out = HashMap::new();
+    let mut read: HashMap<String, String> = HashMap::new();
+    let mut titled = |note: &str, media: Option<&str>| {
+        if let Some(title) = media.and_then(|m| series.title(m)) {
+            out.insert(note.to_owned(), title.to_owned());
+        }
+    };
+    let mut stmt = t
+        .conn()
+        .prepare_cached(
+            "SELECT id, source_key FROM notes WHERE col = ?1 AND deleted_at IS NULL \
+             AND source_kind IN ('video', 'onlineVideo')",
+        )
+        .map_err(sql)?;
+    let mut rows = stmt.query([col]).map_err(sql)?;
+    while let Some(r) = rows.next().map_err(sql)? {
+        let note = r.get::<_, Ref>(0).map_err(sql)?.text();
+        let key: String = r.get(1).map_err(sql)?;
+        match key.strip_prefix("video:") {
+            Some(media) if !media.starts_with(':') => titled(&note, Some(media)),
+            _ => match memo.get(&(col, note.clone())) {
+                Some((k, media)) if *k == key => titled(&note, media.as_deref()),
+                _ => {
+                    read.insert(note, key);
+                }
+            },
+        }
+    }
+    if !read.is_empty() {
+        let ids: Vec<String> = read.keys().cloned().collect();
+        G4::new(t, col).edits(Some(&ids), &["source".to_owned()], &mut |id, stored| {
+            let (_, _, source) = registers::note_browse_detail(stored)?;
+            let media = media_id(&source);
+            titled(id, media.as_deref());
+            if let Some(key) = read.get(id) {
+                memo.insert((col, id.to_owned()), (key.clone(), media));
+            }
+            Ok(())
+        })?;
+    }
+    Ok(out)
 }
 
 /// 请求里按 ID 给的东西归一成规范 ID（模块文件头「ID」）：`decks` / `recallDecks` 两个数组，`desired` / `deckModels`

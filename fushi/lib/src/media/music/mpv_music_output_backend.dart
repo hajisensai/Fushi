@@ -291,6 +291,11 @@ const String kMusicMpvVolumeGainMaxDb = '150';
 /// * Windows `ao=wasapi`、macOS `ao=coreaudio`：独占时 `audio-exclusive=yes`
 ///   （macOS 下 mpv 重定向到 `coreaudio_exclusive`：hog mode + 切设备物理格式 / 采样率，
 ///   AO 卸载时还原）。**不**设 `audio-samplerate` / `audio-format`——独占时设备跟随源。
+/// * macOS 共享模式的第二个输出 `avfoundation`（[macosAvfoundation]，或用户选的就是
+///   `avfoundation/<uid>`）：macOS 27 下 `ao_coreaudio` 会因通道映射校验返回 `-50` 打不开
+///   （同 BUG-3735）。`ao` 恒只写一个，不写成 `coreaudio,avfoundation`：mpv 只把设备 UID 交给
+///   与 `audio-device` 前缀同名的 AO，列表里的后一个会静默打开系统默认设备，用户选的设备丢了
+///   也没有提示。什么时候换由 [musicOutputRecoveryOf] 决定，设备随 AO 一起改写前缀。
 /// * Linux：`ao` 不钉（PipeWire 优先，退 ALSA）；选 `alsa/hw:…` 设备即硬件直出。
 /// * Android / iOS：`ao` 用 media_kit 默认；bit-perfect / 采样率由平台通道处理。
 /// * ReplayGain 恒 `replaygain=no`：增益由后端按曲目用 `volume-gain` 施加（见文件头）。
@@ -302,8 +307,15 @@ Map<String, String> musicMpvProperties(
   required MusicOutputPlatform platform,
   bool exclusiveAllowed = true,
   bool deviceAllowed = true,
+  bool macosAvfoundation = false,
 }) {
   final bool exclusive = settings.exclusive && exclusiveAllowed;
+  final String device = deviceAllowed ? settings.audioDevice : 'auto';
+  final String macosAo = musicMacosAoOf(
+    exclusive: exclusive,
+    device: device,
+    avfoundation: macosAvfoundation,
+  );
   return <String, String>{
     'gapless-audio': settings.gapless ? 'weak' : 'no',
     'prefetch-playlist': settings.gapless ? 'yes' : 'no',
@@ -312,15 +324,96 @@ Map<String, String> musicMpvProperties(
     // 纯音频实例：没有画面，也不要封面当视频轨解码。
     'audio-display': 'no',
     if (platform == MusicOutputPlatform.windows) 'ao': 'wasapi',
-    if (platform == MusicOutputPlatform.macos) 'ao': 'coreaudio',
+    if (platform == MusicOutputPlatform.macos) 'ao': macosAo,
     if (platform == MusicOutputPlatform.windows ||
         platform == MusicOutputPlatform.macos)
       'audio-exclusive': exclusive ? 'yes' : 'no',
-    'audio-device': deviceAllowed ? settings.audioDevice : 'auto',
+    'audio-device': platform == MusicOutputPlatform.macos
+        ? musicMacosDeviceFor(device, macosAo)
+        : device,
     'speed': settings.speed.toStringAsFixed(4),
     'audio-pitch-correction': 'yes',
     'volume': settings.volume.toStringAsFixed(2),
   };
+}
+
+/// macOS 上两个 AO 的设备都来自 CoreAudio，名字是 `<ao>/<设备 UID>`、UID 相同。
+const String _kMacosCoreaudio = 'coreaudio';
+const String _kMacosAvfoundation = 'avfoundation';
+
+/// 纯函数：macOS 设备名里的设备 UID；`auto` / 别的名字为 null。
+String? musicMacosDeviceUid(String device) {
+  for (final String ao in const <String>[
+    _kMacosCoreaudio,
+    _kMacosAvfoundation,
+  ]) {
+    if (device.startsWith('$ao/')) return device.substring(ao.length + 1);
+  }
+  return null;
+}
+
+/// 纯函数：macOS 这一刻该用哪个 AO。独占只有 `coreaudio` 有。
+String musicMacosAoOf({
+  required bool exclusive,
+  required String device,
+  required bool avfoundation,
+}) => !exclusive && (avfoundation || device.startsWith('$_kMacosAvfoundation/'))
+    ? _kMacosAvfoundation
+    : _kMacosCoreaudio;
+
+/// 纯函数：把 macOS 设备名改写给 [ao]（同一个设备 UID、换前缀）；`auto` 等原样。
+String musicMacosDeviceFor(String device, String ao) {
+  final String? uid = musicMacosDeviceUid(device);
+  return uid == null ? device : '$ao/$uid';
+}
+
+/// 输出打不开后的下一步（[musicOutputRecoveryOf]）。
+enum MusicOutputRecovery {
+  /// 独占 → 共享（提示用户）。
+  sharedMode,
+
+  /// macOS 共享：`coreaudio` → `avfoundation`，设备与模式都不变，不用提示。
+  avfoundation,
+
+  /// 指定设备 → 系统默认设备（提示用户）。
+  defaultDevice,
+
+  /// 没有可退的了：报播放失败。
+  fail,
+}
+
+/// 纯函数：输出打不开时退到哪一级。[exclusive] / [device] / [avfoundation] 是**刚刚失败**的那套
+/// 生效配置（已经退过的不算），[devices] 是 mpv 此刻的 `audio-device-list`。
+///
+/// 每一级都严格往下走（独占 → 共享 → 换 AO → 默认设备 → 默认设备换 AO → 失败），不会成环。
+/// 指定设备已经不在时不换 AO：`avfoundation` 也打不开它，直接说明设备不可用。
+MusicOutputRecovery musicOutputRecoveryOf({
+  required MusicOutputPlatform platform,
+  required bool exclusive,
+  required String device,
+  required bool avfoundation,
+  required List<MusicAudioDevice> devices,
+}) {
+  if (exclusive) return MusicOutputRecovery.sharedMode;
+  if (platform == MusicOutputPlatform.macos &&
+      musicMacosAoOf(
+            exclusive: false,
+            device: device,
+            avfoundation: avfoundation,
+          ) ==
+          _kMacosCoreaudio) {
+    final String? uid = musicMacosDeviceUid(device);
+    if (device == 'auto' ||
+        (uid != null &&
+            devices.any(
+              (MusicAudioDevice d) => musicMacosDeviceUid(d.name) == uid,
+            ))) {
+      return MusicOutputRecovery.avfoundation;
+    }
+  }
+  return device == 'auto'
+      ? MusicOutputRecovery.fail
+      : MusicOutputRecovery.defaultDevice;
 }
 
 /// mpv 打不开音频输出时打的那一行（`player/audio.c`）。
@@ -345,7 +438,8 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
     MusicPluginStreamResolver? pluginStreamResolver,
     MusicServerLoudnessResolver? serverLoudnessResolver,
     int Function()? nowMs,
-  }) : _player = Player(configuration: configuration),
+    @visibleForTesting Player? player,
+  }) : _player = player ?? Player(configuration: configuration),
        _initialProperties = initialProperties,
        _platform = platform ?? musicOutputPlatformOfHost(),
        _platformOutput = platformOutput,
@@ -468,8 +562,22 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
   bool _exclusiveFallback = false;
   bool _deviceFallback = false;
 
+  /// macOS 共享模式的 `coreaudio` 打不开、已换到 `avfoundation`。换设备时清掉（新设备重新从
+  /// `coreaudio` 试起）；开关独占不清：回到共享时不必再失败一次。
+  bool _avfoundationFallback = false;
+
   /// 正在从输出失败中恢复：这期间 mpv 报的「播完」是失败导致的，不当真。
   bool _recovering = false;
+
+  /// 恢复途中（重开还没收尾）新配置又打不开：这一级收尾后接着退下一级。
+  String? _recoverAgain;
+
+  /// 当前这一项从哪里开始放（断点续播 / 出声前的跳转）：还没出过声就打不开输出时，mpv 的位置
+  /// 不可信，恢复后从这里重开。
+  Duration _entryStart = Duration.zero;
+
+  /// 当前这一项加载时用掉的交叉淡入长度（重开时要重新装上）。
+  ({String trackUid, Duration length})? _loadedFadeIn;
 
   /// 当前这一项是否真的出过声（收到过 `audio-pts`：mpv 只在音频输出已在播时才给这个
   /// 属性）。AO 打不开时 mpv 先报 `eof-reached` 再送出报错日志（实测顺序），没出过声的
@@ -532,19 +640,68 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
     await native.setProperty(key, value);
   }
 
+  /// 决定「声音从哪条路出去」的三个属性：mpv 收到任何一个都立刻关掉 AO 并按当时的值重开。
+  static const List<String> _kOutputRouteKeys = <String>[
+    'ao',
+    'audio-exclusive',
+    'audio-device',
+  ];
+
+  /// 一次换完整条输出路线，中间态不开设备。
+  ///
+  /// 逐条下发时每条之间 mpv 都可能重开输出：从 `avfoundation` 共享切到 `coreaudio` 独占，会先经过
+  /// 打不开的 `coreaudio` 共享（被误判成独占不可用），或者从别的设备漏一段声音。所以要改两项以上、
+  /// 且当前文件正开着音轨时，先取消选中音轨（设备随之关闭，文件与位置不动，见「独占输出：暂停即
+  /// 交还设备」），写完再选回来：设备只按最终配置开一次。
+  Future<void> _applyOutputRoute(Map<String, String> properties) async {
+    final NativePlayer? native = _native;
+    if (native == null) return;
+    final List<String> changed = <String>[
+      for (final String key in _kOutputRouteKeys)
+        if (properties[key] != null &&
+            !_initialProperties.containsKey(key) &&
+            _applied[key] != properties[key])
+          key,
+    ];
+    final int unloads = _mpvUnloads;
+    final bool detach =
+        changed.length > 1 &&
+        _mpvItems.isNotEmpty &&
+        int.tryParse(await native.getPropertyAsync('aid')) != null &&
+        unloads == _mpvUnloads;
+    if (detach) await native.setProperty('file-local-options/aid', 'no');
+    try {
+      for (final String key in changed) {
+        await _setIfChanged(key, properties[key]!);
+      }
+    } finally {
+      // 途中换了文件：逐文件选项已随旧文件还原。
+      if (detach && unloads == _mpvUnloads && !_disposed) {
+        await native.setProperty('file-local-options/aid', 'auto');
+      }
+    }
+  }
+
   @override
   Future<void> applySettings(MusicOutputSettings settings) async {
     await _ensureInitialised();
     if (settings.exclusive != _settings.exclusive) _exclusiveFallback = false;
-    if (settings.audioDevice != _settings.audioDevice) _deviceFallback = false;
+    if (settings.audioDevice != _settings.audioDevice) {
+      _deviceFallback = false;
+      _avfoundationFallback = false;
+    }
     final bool exclusiveTurnedOff = _settings.exclusive && !settings.exclusive;
     _settings = settings;
-    for (final MapEntry<String, String> e in musicMpvProperties(
+    final Map<String, String> properties = musicMpvProperties(
       settings,
       platform: _platform,
       exclusiveAllowed: !_exclusiveFallback,
       deviceAllowed: !_deviceFallback,
-    ).entries) {
+      macosAvfoundation: _avfoundationFallback,
+    );
+    await _applyOutputRoute(properties);
+    for (final MapEntry<String, String> e in properties.entries) {
+      if (_kOutputRouteKeys.contains(e.key)) continue;
       await _setIfChanged(e.key, e.value);
     }
     await _applyGain(_audible);
@@ -605,6 +762,9 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
     if (index == null || index < 0 || index >= _mpvItems.length) return;
     final MusicPlayItem item = _mpvItems[index];
     final Duration? fadeIn = _fadeInFor.remove(item.trackUid);
+    _loadedFadeIn = fadeIn == null
+        ? null
+        : (trackUid: item.trackUid, length: fadeIn);
     if (_crossfadeFilters) {
       await native.setProperty(
         'file-local-options/af',
@@ -764,6 +924,7 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
     _pendingStart = startAt > Duration.zero
         ? (item: current, at: startAt)
         : null;
+    _entryStart = startAt;
     await _open(current, next, play: play);
   }
 
@@ -1066,6 +1227,7 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
       _pending = _next;
       _next = null;
       _entryProducedAudio = false;
+      _entryStart = Duration.zero;
       _pendingFromDuration = _audible?.playbackDuration;
       _lastIndex = playlist.index;
       return;
@@ -1268,6 +1430,7 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
       _audible = item;
       _next = null;
       _nextContinues = false;
+      _entryStart = Duration.zero;
       _lastIndex = 0;
       _lastPosition = Duration.zero;
       _httpRejected = false;
@@ -1308,6 +1471,7 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
     // 被拒的是切换期里刚开始解码的下一首：它从头放，并补发推进（前一首的尾巴随之丢掉）。
     final bool wasPending = identical(item, _pending);
     final Duration at = wasPending ? Duration.zero : _lastPosition;
+    _entryStart = at;
     final bool opened;
     try {
       opened = await _open(item, wasPending ? null : _next, play: true);
@@ -1391,38 +1555,88 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
     }
   }
 
-  /// 输出打不开：独占 → 共享；还不行（或本来就是共享）且指定了设备 → 默认设备。每一步
-  /// 都发 [MusicBackendOutputFallback] 让界面明确提示，然后在原位置重开。
+  /// 输出打不开：按 [musicOutputRecoveryOf] 退一级，再在原位置重开；还打不开就继续退，直到放得
+  /// 出来或没有可退的。改变了用户选择的两级（独占、指定设备）各发一次
+  /// [MusicBackendOutputFallback] 让界面明确提示。
   Future<void> _recoverOutput(String message) async {
-    final MusicOutputFallbackReason reason;
-    if (_settings.exclusive && !_exclusiveFallback) {
-      _exclusiveFallback = true;
-      reason = MusicOutputFallbackReason.exclusiveUnavailable;
-    } else if (_settings.audioDevice != 'auto' && !_deviceFallback) {
-      _deviceFallback = true;
-      reason = MusicOutputFallbackReason.deviceUnavailable;
-    } else {
-      _emit(MusicBackendFailed(message));
+    if (_recovering) {
+      _recoverAgain = message;
       return;
     }
-    final MusicPlayItem? audible = _audible;
     _recovering = true;
     try {
-      _emit(MusicBackendOutputFallback(reason, message));
-      await applySettings(_settings);
-      if (audible == null) return;
-      final Duration at = _player.state.position - _originOf(audible);
-      final bool opened;
-      try {
-        opened = await _open(audible, _next, play: true);
-      } on MusicTrackOpenException catch (e) {
-        _emit(e.failure);
-        return;
+      String? failure = message;
+      while (failure != null && !_disposed) {
+        _recoverAgain = null;
+        if (!await _recoverOutputStep(failure)) return;
+        failure = _recoverAgain;
       }
-      if (opened && at > Duration.zero) await seek(at);
     } finally {
       _recovering = false;
+      _recoverAgain = null;
     }
+  }
+
+  /// 退一级并重开。返回 false = 没有可退的（已报失败）。
+  Future<bool> _recoverOutputStep(String message) async {
+    final MusicOutputRecovery step = musicOutputRecoveryOf(
+      platform: _platform,
+      exclusive: _settings.exclusive && !_exclusiveFallback,
+      device: _deviceFallback ? 'auto' : _settings.audioDevice,
+      avfoundation: _avfoundationFallback,
+      devices: _platform == MusicOutputPlatform.macos
+          ? await listAudioDevices()
+          : const <MusicAudioDevice>[],
+    );
+    switch (step) {
+      case MusicOutputRecovery.sharedMode:
+        _exclusiveFallback = true;
+        _emit(
+          MusicBackendOutputFallback(
+            MusicOutputFallbackReason.exclusiveUnavailable,
+            message,
+          ),
+        );
+      case MusicOutputRecovery.avfoundation:
+        _avfoundationFallback = true;
+      case MusicOutputRecovery.defaultDevice:
+        _deviceFallback = true;
+        // 默认设备是另一个设备，重新从 coreaudio 试起。
+        _avfoundationFallback = false;
+        _emit(
+          MusicBackendOutputFallback(
+            MusicOutputFallbackReason.deviceUnavailable,
+            message,
+          ),
+        );
+      case MusicOutputRecovery.fail:
+        _emit(MusicBackendFailed(message));
+        return false;
+    }
+    await applySettings(_settings);
+    // 换到下一首时采样率变了、设备重开失败：前一首已经放完，重开的是下一首（重开后补发推进，
+    // 与 [_refetchInPlaceOnce] 同序：先发的话引擎排下一首会和这次打开撞在一起）。
+    final bool wasPending = _pending != null;
+    final MusicPlayItem? audible = _pending ?? _audible;
+    if (audible == null) return true;
+    final Duration at = _entryProducedAudio
+        ? _player.state.position - _originOf(audible)
+        : _entryStart;
+    // 起点随加载下发（同断点续播），不先从头出声再跳。
+    _pendingStart = at > Duration.zero ? (item: audible, at: at) : null;
+    _entryStart = at > Duration.zero ? at : Duration.zero;
+    final ({String trackUid, Duration length})? fadeIn = _loadedFadeIn;
+    if (!_entryProducedAudio && fadeIn?.trackUid == audible.trackUid) {
+      _fadeInFor[audible.trackUid] = fadeIn!.length;
+    }
+    try {
+      // 预载（交叉淡入的下一首）/ 用户已暂停的：重开后仍然不出声。
+      final bool opened = await _open(audible, _next, play: !_pauseWanted);
+      if (opened && wasPending) _emit(MusicBackendAdvanced(audible.trackUid));
+    } on MusicTrackOpenException catch (e) {
+      _emit(e.failure);
+    }
+    return true;
   }
 
   void _onAudioParams(AudioParams params) {
@@ -1604,6 +1818,7 @@ class MpvMusicOutputBackend implements MusicCrossfadeInstance {
     }
     // 同一 cdda:// 文件里接着的下一首：已排的推进时刻作废，下一个 audio-pts 重算。
     if (_nextContinues) _advanceTimer?.cancel();
+    if (!_entryProducedAudio) _entryStart = position;
     // CD 曲目的时间轴是盘时间：加上本曲起点。
     await _player.seek(position + _originOf(_audible));
   }

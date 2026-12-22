@@ -6,6 +6,7 @@ import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart';
 import 'package:fushi/src/media/range_playback.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_layout.dart';
 import 'package:fushi_anki/fushi_anki_core.dart';
+import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show VideoMiningImageMode;
 import 'package:fushi_engine/mining/sentence_audio_source.dart'
@@ -29,7 +30,7 @@ import 'package:fushi_engine/mining/sentence_audio_source.dart'
 /// 那颗按钮（BUG-2627：没点到要如实提示，不静默关窗）。
 ///
 /// [wordAudioUrl]：本次单词音频的选择（[AdvancedMiningWordAudioSection]）。null = 没改，
-/// 按一键「+」现解析默认源；空串 = 不要单词音频；否则是弹窗可播 URL（远端 `http(s)`、
+/// 按一键「+」自己取；空串 = 不要单词音频；否则是弹窗可播 URL（远端 `http(s)`、
 /// 本地 `data:`），由查词弹窗层在交宿主前改写进制卡 fields 的 `audio`。它不进
 /// [MiningRequestOverrides]：那是要上互联 / 扩展 wire 的契约，而单词音频本来就随
 /// fields 的 `audio` 走，没有第二条通道。
@@ -117,6 +118,7 @@ class AdvancedMiningWordAudioChoice {
     required this.variant,
     required this.url,
     this.sourceIndex = -1,
+    this.variantIndex = 0,
     this.refreshAtConfirm = false,
   });
 
@@ -133,25 +135,35 @@ class AdvancedMiningWordAudioChoice {
   /// 时为 -1。显示名不能当身份：没起名、同 host 的两个模板源显示名一模一样。
   final int sourceIndex;
 
+  /// 同一源里同名变体的第几条（[WordAudioChoiceRef.variantIndex]）。
+  final int variantIndex;
+
   /// URL 带短时令牌（互联源），确认时要重新解析它那一个源再制卡（popup.js TODO-766）。
   final bool refreshAtConfirm;
 
-  /// 同一个候选的身份（源下标 + 源内变体）：确认时重新解析后按它找回。
-  bool sameSourceAs(AdvancedMiningWordAudioChoice other) =>
-      other.sourceIndex == sourceIndex && other.variant == variant;
+  /// 这一条的身份：确认时重新解析后、以及认出弹窗里选过的那条都按它比。
+  WordAudioChoiceRef get choiceRef => WordAudioChoiceRef(
+    sourceIndex: sourceIndex,
+    variant: variant,
+    variantIndex: variantIndex,
+  );
 }
 
 /// 单词音频分区：所有制卡表面都有（与卡组分区一样由开窗函数统一组装）。
 ///
-/// 第一项就是一键「+」会用的那条（[listChoices] 与弹窗默认解析共用同一个解析器），
-/// 所以「选第一项」等价于不改。
+/// 弹窗里没选过发音时，第一项就是一键「+」会用的那条（[listChoices] 与弹窗默认解析
+/// 共用同一个解析器），「选第一项」等价于不改；选过（[initialChoice]）时打开即选中那条。
 class AdvancedMiningWordAudioSection {
   const AdvancedMiningWordAudioSection({
     required this.listChoices,
     required this.preview,
     required this.stopPreview,
     this.refreshSource,
+    this.initialChoice,
   });
+
+  /// 用户在弹窗「选择音频源」里为这个词选过的那条（反馈 JIzK04ifXB）；没选过为 null。
+  final WordAudioChoiceRef? initialChoice;
 
   /// 当前词每个启用音频源各自解析出的候选（按音频源配置顺序）。空 = 这个词没有发音。
   final Future<List<AdvancedMiningWordAudioChoice>> Function() listChoices;

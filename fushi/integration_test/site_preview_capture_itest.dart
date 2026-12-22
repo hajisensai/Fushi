@@ -152,7 +152,8 @@ import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart'
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart'
     show mangaPayloadOcrSignature;
 import 'package:fushi_engine/tts/render/tts_cast.dart' show TtsCastCharacter;
-import 'package:fushi_engine/tts/tts_voice_preset.dart' show TtsVoicePreset;
+import 'package:fushi_engine/tts/tts_voice_preset.dart'
+    show TtsVoicePreset, TtsVoiceSelection;
 import 'package:fushi_srs/fushi_srs.dart'
     show SrsSourceKind, SrsSourceRef, SrsTrustedClock;
 import 'package:integration_test/integration_test.dart';
@@ -845,6 +846,7 @@ Future<void> _sceneAudiobook(_Ctx c) async {
   final Uint8List epub = EpubBuilder.assemble(
     title: '安達としまむら',
     uidPrefix: 'site-preview-abook-',
+    language: 'ja',
     chapterXhtmls: <String>[
       '<?xml version="1.0" encoding="utf-8"?>'
           '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ja">'

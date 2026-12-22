@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:collection/collection.dart';
 import 'package:material_ui/material_ui.dart';
@@ -690,7 +691,15 @@ class _LapisStyleEditorPageState extends State<LapisStyleEditorPage> {
                                 padding: EdgeInsets.only(
                                   bottom: tokens.spacing.card,
                                 ),
-                                child: SizedBox(height: 320, child: preview),
+                                // 键盘弹起、动作条跟着上移后可用高度会低于 320：
+                                // 按比例让出控件区，不溢出。
+                                child: SizedBox(
+                                  height: math.min(
+                                    320,
+                                    constraints.maxHeight * 0.55,
+                                  ),
+                                  child: preview,
+                                ),
                               ),
                       ),
                       Expanded(child: controls),

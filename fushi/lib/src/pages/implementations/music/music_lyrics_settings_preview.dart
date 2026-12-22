@@ -259,7 +259,7 @@ Widget musicLyricVisualizerPreviewView({
         prefs.musicVisualizerSubtitleFont,
       ),
     ),
-    coverPath: item?.coverPath,
+    cover: item?.coverSource,
     title: item?.title ?? t.music_lyrics_preview_sample,
     artist: item?.artist,
     album: item?.album,

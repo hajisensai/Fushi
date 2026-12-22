@@ -49,6 +49,7 @@ class _RetainedDelete extends CtlCommandSpec {
         serverUsage: '--yes',
         configure: _configureYes,
         build: _buildRetainedDelete,
+        deletion: CtlDeletion.irreversible,
         localizedRender: _renderRetainedDelete,
       );
 }
@@ -532,20 +533,11 @@ CtlRequestSpec _buildRetained(CtlCommandContext c) {
   return const CtlRequestSpec.get('$_root/retained');
 }
 
-CtlRequestSpec _buildRetainedDelete(CtlCommandContext c) {
-  if (!c.flag('yes')) {
-    throw CtlUsageError(
-      c.text(
-        '删除旧版本保留副本不可撤销（之后不能再退回旧版本，彻底清除过的内容的原文随之消失），确认请加 --yes',
-        'Deleting the retained copy cannot be undone (no way back to the old version, including the original text of purged content). Add --yes to confirm',
-      ),
+CtlRequestSpec _buildRetainedDelete(CtlCommandContext c) =>
+    const CtlRequestSpec.post(
+      '$_root/retained/delete',
+      body: <String, Object?>{'confirm': true},
     );
-  }
-  return const CtlRequestSpec.post(
-    '$_root/retained/delete',
-    body: <String, Object?>{'confirm': true},
-  );
-}
 
 CtlRequestSpec _buildConflicts(CtlCommandContext c) => _get(c, 'conflicts');
 
@@ -790,8 +782,30 @@ CtlRequestSpec _buildFindReplace(CtlCommandContext c) {
 
 String _pct(Object? v) => v is num ? '${(v * 100).toStringAsFixed(1)}%' : '—';
 
+/// 到期一格：RWKV 牌组的数是估计（「≈」），被每日上限截断时附上截断前的合格数，与 app 牌组列表同一口径。
+Object? _reviewCell(Map<Object?, Object?> deck, CtlTranslate tr) {
+  final Object? review = deck['review'];
+  final String shown = deck['reviewByRwkv'] == true
+      ? '≈$review ${tr('（估计）', '(estimate)')}'
+      : '$review';
+  final Object? eligible = deck['reviewEligible'];
+  return review is int && eligible is int && eligible > review
+      ? '$shown ${tr('（符合 $eligible，受每日上限限制）', '($eligible qualify, daily limit)')}'
+      : shown;
+}
+
 String _renderDecks(Object? response, CtlTranslate tr) => renderCtlTable(
-  response,
+  response is Map && response['decks'] is List
+      ? <String, Object?>{
+          'decks': <Object?>[
+            for (final Object? d in response['decks']! as List<Object?>)
+              if (d is Map)
+                <Object?, Object?>{...d, 'review': _reviewCell(d, tr)}
+              else
+                d,
+          ],
+        }
+      : response,
   <(String, String)>[
     (tr('牌组', 'Deck'), 'name'),
     (tr('新', 'New'), 'new'),

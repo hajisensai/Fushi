@@ -6,6 +6,7 @@ import 'package:fushi_audio/fushi_audio_core.dart'
     show EpubBuilder, EpubManifestItem, EpubPackage, EpubTocEntry;
 import 'package:fushi_core/fushi_core.dart' show mimeTypeForFilePath;
 import 'package:fushi_engine/epub/xhtml_tree.dart';
+import 'package:fushi_engine/media/import/generated_book_language.dart';
 import 'package:html/dom.dart' as dom;
 import 'package:html/parser.dart' as html_parser;
 import 'package:path/path.dart' as p;
@@ -270,10 +271,15 @@ const String _kXlinkNs = 'http://www.w3.org/1999/xlink';
 /// (ッツ prefixes external links with `#`) restored, a table of contents from
 /// the labelled sections and `page-progression-direction="rtl"` for vertical
 /// books.
+///
+/// ッツ exports no book language either: the original `dc:language` is lost, and
+/// ッツ is used for more than Japanese. [language] is whatever the caller knows
+/// ([BookLanguageEvidence.none] for a plain export); the text decides the rest
+/// ([resolveGeneratedBookLanguage]), and an undecidable book stays unknown.
 TtuRebuiltBook rebuildTtuBookAsEpub(
   TtuBookData data, {
   required String identifier,
-  String languageTag = 'ja',
+  required BookLanguageEvidence language,
   DateTime? modified,
 }) {
   final List<String> problems = <String>[];
@@ -327,6 +333,13 @@ TtuRebuiltBook rebuildTtuBookAsEpub(
     }
   }
 
+  final String? languageTag = resolveGeneratedBookLanguage(
+    language,
+    // Lazy: the resolver stops reading once it has a large enough sample.
+    sampleText: sections.expand(
+      (_Section s) => xhtmlReadableText(<XhtmlNode>[?xhtmlNodeFromDom(s.div)]),
+    ),
+  );
   final _Resources resources = _Resources(data.blobs);
   final String bookTitle = data.title.trim();
   final List<EpubManifestItem> manifest = <EpubManifestItem>[];
@@ -611,7 +624,7 @@ void _ensureForeignNamespaces(dom.Element root) {
 
 String _documentXhtml({
   required String title,
-  required String languageTag,
+  required String? languageTag,
   required List<String> htmlClasses,
   required List<String> bodyClasses,
   required String body,
@@ -619,12 +632,12 @@ String _documentXhtml({
   String classAttr(List<String> classes) => classes.isEmpty
       ? ''
       : ' class="${EpubBuilder.escXml(classes.join(' '))}"';
-  final String lang = EpubBuilder.escXml(languageTag);
   return '<?xml version="1.0" encoding="utf-8"?>\n'
       '<!DOCTYPE html>\n'
       '<html xmlns="http://www.w3.org/1999/xhtml"'
       ' xmlns:epub="http://www.idpf.org/2007/ops"'
-      ' xml:lang="$lang" lang="$lang"${classAttr(htmlClasses)}>\n'
+      '${EpubBuilder.languageAttributes(languageTag)}'
+      '${classAttr(htmlClasses)}>\n'
       '<head>\n'
       '<meta charset="utf-8"/>\n'
       '<title>${EpubBuilder.escXml(title)}</title>\n'

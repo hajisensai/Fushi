@@ -26,6 +26,9 @@ enum MangaVolumeBusy {
 
   /// 导出包的导入任务占住了这一卷（解包到落库结束）。
   importing,
+
+  /// 导出包的导出任务占住了这一卷（写包期间，防止并发改动源文件）。
+  exporting,
 }
 
 /// 标注 / 生成因为这一卷忙而没能开始。
@@ -42,7 +45,10 @@ class MangaVolumeBusyException implements Exception {
 /// 生成队列拒收「正在导入」的卷时的原因码（[TtsRenderRejected.reason]）。
 const String kMangaPackageImportingCode = 'manga_package_importing';
 
-/// [bookKey] 这一卷忙在什么上；不忙为 null。[except] = 不把这个导入任务自己算进去
+/// 生成队列拒收「正在导出」的卷时的原因码（[TtsRenderRejected.reason]）。
+const String kMangaPackageExportingCode = 'manga_package_exporting';
+
+/// [bookKey] 这一卷忙在什么上；不忙为 null。[except] = 不把这个包任务自己算进去
 /// （导入落库时逐卷复查用）。
 MangaVolumeBusy? mangaVolumeBusy(
   String bookKey, {
@@ -54,8 +60,14 @@ MangaVolumeBusy? mangaVolumeBusy(
   if (annotate.isRunning(bookKey)) return MangaVolumeBusy.annotating;
   final TtsRenderJob? job = renderQueue.latestFor(bookKey);
   if (job != null && !job.isTerminal) return MangaVolumeBusy.rendering;
-  if (packages.importingVolume(bookKey, except: except) != null) {
-    return MangaVolumeBusy.importing;
+  final MangaAudioPackageTask? pkg = packages.claimingVolume(
+    bookKey,
+    except: except,
+  );
+  if (pkg != null) {
+    return pkg.kind == MangaAudioPackageTaskKind.import
+        ? MangaVolumeBusy.importing
+        : MangaVolumeBusy.exporting;
   }
   return null;
 }
@@ -74,12 +86,27 @@ MangaVolumeBusy? mangaVolumeBusyFor(
   except: except,
 );
 
-/// 标注 / 生成任务表开始前的那一道：只看「正在导入」（标注与生成彼此的互斥由各自入口管）。
-MangaVolumeBusy? mangaVolumeImportBlocker(
+/// 标注 / 生成任务表开始前的那一道：拦住正在导入或正在导出的卷（标注与生成彼此的
+/// 互斥由各自入口管）。
+MangaVolumeBusy? mangaVolumePackageBlocker(
   String bookKey, {
   MangaAudioPackageTasks? packages,
-}) =>
-    (packages ?? MangaAudioPackageTasks.instance).importingVolume(bookKey) ==
-        null
-    ? null
-    : MangaVolumeBusy.importing;
+}) {
+  final MangaAudioPackageTask? pkg =
+      (packages ?? MangaAudioPackageTasks.instance).claimingVolume(bookKey);
+  if (pkg == null) return null;
+  return pkg.kind == MangaAudioPackageTaskKind.import
+      ? MangaVolumeBusy.importing
+      : MangaVolumeBusy.exporting;
+}
+
+/// 生成队列的准入门码：正在导入 / 导出时返回对应的拒收原因码，否则 null。
+String? mangaVolumePackageAdmissionCode(
+  String bookKey, {
+  MangaAudioPackageTasks? packages,
+}) => switch (mangaVolumePackageBlocker(bookKey, packages: packages)) {
+  null => null,
+  MangaVolumeBusy.importing => kMangaPackageImportingCode,
+  MangaVolumeBusy.exporting => kMangaPackageExportingCode,
+  MangaVolumeBusy.annotating || MangaVolumeBusy.rendering => null,
+};

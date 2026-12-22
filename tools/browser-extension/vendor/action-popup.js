@@ -102,7 +102,8 @@ function fushiTabSite(url) {
 // service worker 逐条调 /api/mine、服务端自己解析流，与当前 tab 无关 → 只要不是在 Netflix 页上
 // 录 Netflix，任何 tab 都能直接生成。ytBatch = background 回报的 {done,total}（进行中）或 null。
 // target 告诉 popup 点击后走哪条：'netflix' 需关 popup 让播放页就地录；'youtube' 留着看进度。
-function fushiGenButtonState(queue, batchActive, tabSite, ytBatch) {
+// canRecordTab=false（安卓浏览器没有 tabCapture）：Netflix 项在这里做不了，照实说，不给录制按钮。
+function fushiGenButtonState(queue, batchActive, tabSite, ytBatch, canRecordTab = true) {
   const t = fushiApT;
   if (batchActive) {
     return { mode: 'cancel', label: t('ap_gen_cancel'), enabled: true, hint: t('ap_gen_cancel_hint') };
@@ -128,7 +129,10 @@ function fushiGenButtonState(queue, batchActive, tabSite, ytBatch) {
       hint: t('ap_gen_unsupported_hint'),
     };
   }
-  if (tabSite === 'netflix' && nf) {
+  if (nf && !yt && !canRecordTab) {
+    return { mode: 'unsupported', label: t('ap_gen_start'), enabled: false, hint: t('ap_gen_no_recording_hint') };
+  }
+  if (tabSite === 'netflix' && nf && canRecordTab) {
     return {
       mode: 'generate', target: 'netflix', label: t('ap_gen_start_record_n', { n: nf }), enabled: true,
       hint: yt ? t('ap_gen_other_youtube_hint', { n: yt }) : '',
@@ -137,7 +141,7 @@ function fushiGenButtonState(queue, batchActive, tabSite, ytBatch) {
   if (yt) {
     return {
       mode: 'generate', target: 'youtube', label: t('ap_gen_start_n', { n: yt }), enabled: true,
-      hint: nf ? t('ap_gen_other_netflix_hint', { n: nf }) : '',
+      hint: !nf ? '' : canRecordTab ? t('ap_gen_other_netflix_hint', { n: nf }) : t('ap_gen_no_recording_hint'),
     };
   }
   // 只剩 Netflix 项且不在 Netflix 页：录屏必须在播放页上，引导点队列条目跳过去。
@@ -149,13 +153,18 @@ function fushiGenButtonState(queue, batchActive, tabSite, ytBatch) {
 
 // BUG-1079：自更新失效提示文案（纯函数供 node 测试）。stale = background 写入
 // chrome.storage.local.fushiUpdateStale 的 {remote, local}（remote=app 内置最新指纹，
-// local=浏览器中实际加载副本的指纹）。无 stale（或缺 remote）返回 null（隐藏提示行）。
+// local=浏览器中实际加载副本的指纹，reason='wrong-dir' 表示加载的不是 Fushi 维护的目录，
+// 重新加载没用、要重新选目录；'packed' 表示从 .crx 安装，要重新安装 .crx）。无 stale（或缺 remote）返回 null（隐藏提示行）。
 function fushiUpdateNotice(stale) {
   if (!stale || !stale.remote) return null;
   const short = (s) => String(s || '').slice(0, 8);
+  if (stale.reason === 'packed') {
+    return { title: fushiApT('upd_packed_stale_title'), detail: fushiApT('upd_packed_stale_detail') };
+  }
+  const wrongDir = stale.reason === 'wrong-dir';
   return {
-    title: fushiApT('ap_update_stale_title'),
-    detail: fushiApT('ap_update_stale_detail', {
+    title: fushiApT(wrongDir ? 'upd_wrong_dir_title' : 'ap_update_stale_title'),
+    detail: fushiApT(wrongDir ? 'upd_wrong_dir_detail' : 'ap_update_stale_detail', {
       local: short(stale.local) || fushiApT('ap_update_unknown_build'), remote: short(stale.remote),
     }),
   };
@@ -218,6 +227,12 @@ if (typeof module !== 'undefined' && module.exports) {
 }
 
 if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.storage) {
+  // 浏览器能力（browser-capabilities.js）。安卓版 Edge 从 .crx 装上后，菜单里新开标签页 / 打开
+  // 设置页不起作用（第三方实测），所以安卓上改成就地打开：设置页用菜单自己的窗口，视频页用当前标签页。
+  const fushiApCaps = self.FUSHI_CAPABILITIES;
+  const fushiApCanRecordTab = !fushiApCaps || fushiApCaps.detect(chrome).tabCapture;
+  let fushiApAndroid = false;
+  if (fushiApCaps) fushiApCaps.isAndroid(chrome).then((android) => { fushiApAndroid = android; });
   const listEl = document.getElementById('hp-list');
   const countEl = document.getElementById('hp-count');
   const genEl = document.getElementById('hp-gen');
@@ -392,7 +407,10 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.s
   // 不再嵌在可点的连接行里，故不需要 stopPropagation 去防误判成「重新检测」。
   const optionsEl = document.getElementById('hp-open-options');
   if (optionsEl) {
-    optionsEl.addEventListener('click', () => chrome.runtime.openOptionsPage());
+    optionsEl.addEventListener('click', () => {
+      if (fushiApAndroid) { window.location.href = chrome.runtime.getURL('options.html'); return; }
+      chrome.runtime.openOptionsPage();
+    });
   }
 
   function readQueue() {
@@ -438,7 +456,8 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.s
   function updateGenButton(queue, batch) {
     if (!genEl) return;
     const state = fushiGenButtonState(
-      queue, !!(batch && batch.active), genTabKnown ? fushiTabSite(genTab && genTab.url) : null, ytBatch);
+      queue, !!(batch && batch.active), genTabKnown ? fushiTabSite(genTab && genTab.url) : null, ytBatch,
+      fushiApCanRecordTab);
     if (genLabelEl) genLabelEl.textContent = state.label;
     genEl.disabled = !state.enabled;
     genEl.dataset.mode = state.mode;
@@ -541,7 +560,10 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.s
       main.dataset.url = jumpUrl;
       main.title = (context ? (label + ' — ' + context) : label) + '\n' + fushiApT('ap_queue_open_video_hint');
       main.addEventListener('click', () => {
-        try { chrome.tabs.create({ url: jumpUrl }); } catch (_) {}
+        try {
+          if (fushiApAndroid && genTab && Number.isInteger(genTab.id)) chrome.tabs.update(genTab.id, { url: jumpUrl });
+          else chrome.tabs.create({ url: jumpUrl });
+        } catch (_) {}
       });
     } else {
       main.title = context ? (label + ' — ' + context) : label;
@@ -626,7 +648,24 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.s
   // 同步栈的第一句，前面不放任何 await；③ setOptions / storage.set 都不需要激活，挪到 open() 之后
   // （manifest 的 side_panel.default_path 已足以让 open() 用对页面）；④ 只有连 tabId 都没拿到时才
   // 回落给 service worker——SW 侧同样没有激活，那条路只是聊胜于无的兜底。
+  //
+  // 浏览器没有 sidePanel（安卓）：改叫当前页拉开字幕抽屉（mobile-drawer.js）；拉不开就在按钮下说明。
   const nfToggle = document.getElementById('hp-nf-sublist');
+  const panelHintEl = document.getElementById('hp-panel-hint');
+  function openSubtitleDrawer(tabId) {
+    const done = (opened) => {
+      if (opened) { window.close(); return; }
+      if (panelHintEl) panelHintEl.hidden = false;
+    };
+    if (tabId == null) { done(false); return; }
+    try {
+      chrome.tabs.sendMessage(tabId, { type: 'fushiOpenSubtitleDrawer' }, { frameId: 0 }, (resp) => {
+        let failed = true;
+        try { failed = !!chrome.runtime.lastError; } catch (_) {}
+        done(!failed && !!resp && resp.ok === true);
+      });
+    } catch (_) { done(false); }
+  }
   if (nfToggle) {
     nfToggle.addEventListener('click', () => {
       const tabId = genTab && Number.isInteger(genTab.id) ? genTab.id : null;
@@ -635,6 +674,7 @@ if (typeof document !== 'undefined' && typeof chrome !== 'undefined' && chrome.s
         try { opening = chrome.sidePanel.open({ tabId }); } catch (_) { opening = null; }
       }
       try { chrome.storage.local.set({ netflixSubtitlePanel: true }); } catch (_) {}
+      if (fushiApCaps && !fushiApCaps.detect(chrome).sidePanel) { openSubtitleDrawer(tabId); return; }
       if (!opening) {
         try {
           const fallback = { type: 'openSubtitleSidePanel' };

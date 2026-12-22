@@ -249,7 +249,6 @@ test/media/manga/manga_zoom_quick_controls_js_test.dart	1
 test/media/manga/manga_zoom_reset_js_test.dart	1
 test/media/manga/manga_zoomed_swipe_edge_js_test.dart	1
 test/media/manga/manga_zoomed_tap_zone_js_test.dart	1
-test/media/manga/mihon_detail_identity_test.dart	1
 test/media/manga/online/mokuro_moe_catalog_page_header_guard_test.dart	1
 test/media/manga/reader/manga_audio_reader_wiring_static_test.dart	1
 test/media/metadata/scrape_all_entry_guard_test.dart	1

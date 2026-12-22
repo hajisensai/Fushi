@@ -8,7 +8,7 @@
 - **[x] ① 根因修复** — 提交 dd8c67ac6。
   - `audiobook.part.dart:920` 音频输出 `$base.m4a` → `$base.aac`（adts 容器，ffmpeg-min spec 契约里句子音频的指定格式，当前捆绑二进制即可用）。
   - `tool/ffmpeg-min/build-ffmpeg-min.sh:40` MUXERS 白名单加入 `mov`（LGPL、体积小；AAC 入 mov 自动经已编入的 `aac_adtstoasc` bsf），使设计中的 .mov 视频合成在 ffmpeg-min 重编后可用。
-  - 修正 `audiobook_clip_export.dart` 里「.mov 零额外打包」的错误注释，更新 `docs/specs/2026-06-07-ffmpeg-min-build-pipeline.md` 能力表 + 调优清单，固化契约。
+  - 修正 `audiobook_clip_export.dart` 里「.mov 零额外打包」的错误注释，更新 `docs/archive/specs/2026-06-07-ffmpeg-min-build-pipeline.md` 能力表 + 调优清单，固化契约。
   - 注：.mov 视频合成路径依赖 ffmpeg-min 重编后的产物随桌面发布更新；旧二进制下音频已先恢复（崩溃点在音频阶段）。
 - **[x] ② 自动化测试** — `hibiki/test/build/ffmpeg_min_clip_muxer_guard_test.dart`（提交 dd8c67ac6）。源码扫描守卫：① build 白名单含 mov + adts muxer ② build 含 aac_adtstoasc bsf ③ 片段管线只写 `.aac`、绝不写 `.m4a`/`.mp4`。
 - **备注**：TODO-981。本机 ffmpeg 复现/验证已完成；真机 app 端复测由后续验证代理执行。

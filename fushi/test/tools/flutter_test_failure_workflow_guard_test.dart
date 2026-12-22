@@ -59,7 +59,10 @@ void main() {
       );
       expect(
         workflowJob('release.yml', 'tests')['strategy']['matrix']['part'],
-        ['packages', '0', '1', '2', '3', '4', '5', '6', '7', '8', 'checks'],
+        // 只有「合并内容与 PR 头相同、且 PR 全量已绿」才缩成 checks，其余一律整张矩阵。
+        r"${{ fromJSON(needs.suite-timings-pick.outputs.full == 'true' && "
+        '\'["checks"]\' || '
+        '\'["packages","0","1","2","3","4","5","6","7","8","checks"]\') }}',
       );
       expect(
         workflowJob(

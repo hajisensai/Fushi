@@ -4,6 +4,7 @@ import 'package:test/test.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_passes.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_prompt.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 
@@ -27,6 +28,13 @@ final List<TtsPlanSentence> _afterword = <TtsPlanSentence>[
   _s(7, 50, '「立ち入り禁止」'),
   _s(7, 60, 'ありがとうございました。'),
 ];
+
+/// 直接改 [cast] 的提交（没有盘、也没有并发写入）。
+Future<TtsCast> Function(void Function(TtsCast)) _commitTo(TtsCast cast) =>
+    (void Function(TtsCast) apply) async {
+      apply(cast);
+      return cast;
+    };
 
 /// 跑一次两遍标注：第一遍回 [rosterReply]、第二遍回 [linesReply]。
 Future<({TtsCast cast, int saves, List<String> systems})> _run({
@@ -52,7 +60,11 @@ Future<({TtsCast cast, int saves, List<String> systems})> _run({
         truncated: false,
       );
     },
-    save: () async => saves++,
+    commit: (void Function(TtsCast) apply) async {
+      saves++;
+      apply(cast);
+      return cast;
+    },
     onProgress: (int done, int total) {},
     isCancelled: () => false,
   );
@@ -60,6 +72,66 @@ Future<({TtsCast cast, int saves, List<String> systems})> _run({
 }
 
 void main() {
+  group('设定占位', () {
+    final SettingMap settings = SettingMap.parse(
+      'id\tsource\treplacement\nA\t青葉\t代号\nB\t北山\t别名\n',
+    );
+    Future<void> annotate(TtsCast cast, String name) async {
+      await runTtsCastPasses(
+        cast: cast,
+        bySection: <int, List<TtsPlanSentence>>{
+          0: <TtsPlanSentence>[_s(0, 0, '青葉は駅に着いた。'), _s(0, 10, '「青葉です」')],
+        },
+        todo: <int>[0],
+        settings: settings,
+        substitutions: const <CastTextSubstitution>[
+          CastTextSubstitution(source: '青葉', replacement: '旧名'),
+          CastTextSubstitution(source: '駅', replacement: '港'),
+        ],
+        ask: (String system, String user) async {
+          expect(user, contains('[[SETTING_A]]は港'));
+          expect(user, isNot(contains('青葉')));
+          expect(user, isNot(contains('旧名')));
+          expect(user, isNot(contains('代号')));
+          expect(system, contains(settings.instruction));
+          return (
+            text: system.startsWith('You build the cast list')
+                ? '[{"op":"add","name":"$name","aliases":["$nameさん"],"desc":"$nameの説明"}]'
+                : r'[{"i":2,"s":"\u005b\u005bSETTING_A]]"}]',
+            truncated: false,
+          );
+        },
+        commit: _commitTo(cast),
+        onProgress: (int done, int total) {},
+        isCancelled: () => false,
+      );
+    }
+
+    test('两遍都过滤正文与角色上下文，按原名解析转义 JSON 并保留既有替换', () async {
+      final TtsCast cast = TtsCast();
+      await annotate(cast, '[[SETTING_A]]');
+      expect(cast.roster.keys, <String>['青葉']);
+      expect(cast.roster['青葉']!.description, '青葉の説明');
+      expect(cast.roster['青葉']!.aliases, contains('青葉さん'));
+      expect(cast.speakerOf(0, 10), '青葉');
+    });
+    test('本批未出现、未知或损坏的标记不能写入角色表', () async {
+      for (final String token in <String>[
+        '[[SETTING_B]]',
+        '[[SETTING_Z]]',
+        '[[SETTING_A]',
+      ]) {
+        final TtsCast cast = TtsCast();
+        await expectLater(
+          annotate(cast, token),
+          throwsA(isA<TtsCastAnnotateFailure>()),
+        );
+        expect(cast.roster, isEmpty);
+        expect(cast.annotatedSections, isEmpty);
+      }
+    });
+  });
+
   group('两遍标注主循环', () {
     test('无台词章含句首『書名』/「標牌」：两遍都回 [] 不报 bad_output，章标完', () async {
       expect(chunkTtsCastSection(_afterword).single.hasDialogue, isTrue);
@@ -229,7 +301,7 @@ void main() {
             truncated: false,
           );
         },
-        save: () async {},
+        commit: _commitTo(cast),
         onProgress: (int done, int total) {},
         isCancelled: () => false,
       );
@@ -299,7 +371,7 @@ void main() {
             truncated: false,
           );
         },
-        save: () async {},
+        commit: _commitTo(cast),
         onProgress: (int done, int total) {},
         isCancelled: () => false,
       );
@@ -342,7 +414,7 @@ void main() {
             truncated: true,
           );
         },
-        save: () async {},
+        commit: _commitTo(cast),
         onProgress: (int done, int total) {},
         isCancelled: () => false,
       );
@@ -392,7 +464,7 @@ void main() {
             truncated: false,
           );
         },
-        save: () async {},
+        commit: _commitTo(cast),
         onProgress: (int done, int total) {},
         isCancelled: () => false,
       );
@@ -422,7 +494,7 @@ void main() {
           ]);
           return (text: whole.substring(0, whole.length - 1), truncated: false);
         },
-        save: () async {},
+        commit: _commitTo(cast),
         onProgress: (int done, int total) {},
         isCancelled: () => false,
       );
@@ -456,7 +528,7 @@ void main() {
             truncated: false,
           );
         },
-        save: () async {},
+        commit: _commitTo(cast),
         onProgress: (int done, int total) {},
         isCancelled: () => false,
       );
@@ -489,7 +561,7 @@ void main() {
               system.startsWith('You build the cast list')
               ? (text: '[]', truncated: false)
               : (text: '', truncated: true),
-          save: () async {},
+          commit: _commitTo(cast),
           onProgress: (int done, int total) {},
           isCancelled: () => false,
         );
@@ -724,7 +796,7 @@ void main() {
           }
           return (text: '[{"i":2,"s":"我"}]', truncated: false);
         },
-        save: () async {},
+        commit: _commitTo(cast),
         onProgress: (int done, int total) {},
         isCancelled: () => false,
       );

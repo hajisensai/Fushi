@@ -108,8 +108,8 @@ released 2026-09-14; feedback gRSPNbJjqT was a lib-17 APK refused at inspect):
                         are spelled out by hand
   model/Hoster.kt       overlay copy of upstream's with `memo` + the lib-16
                         constructor kept
-  SAnime / SEpisode     + `memo` (not serialised; not carried across bridge
-                        calls -- the wire format has no slot for it)
+  SAnime / SEpisode     + `memo` (not serialised; the wire format has no slot
+                        for it, impl/MihonMetadataCache.kt keeps it across calls)
   AnimeSource           + getAnimeEpisodeUpdate / getAnimeSeasonUpdate,
                         supportsRelatedAnime, getRelatedAnimeList(anime)
   AnimeHttpSource       request / parse helpers abstract -> open (lib 17 made
@@ -134,6 +134,66 @@ released 2026-09-14; feedback gRSPNbJjqT was a lib-17 APK refused at inspect):
 AnimeExtensionAbiTest resolves every host member that real lib 14 / 16 / 17
 APKs link against (src/test/resources/anime-extension-abi-refs.txt, extracted
 from their dex tables without running them).
+
+Manga ABI: tachiyomix 1.7 (2026-12-17, BUG-6270, overlay/.../source/**, AppInfo)
+-------------------------------------------------------------------------------
+Mihon source-api commit: 2e4a8e036cf08228d837c6276b45acd22b894ea3
+upstream_src ships the extensions-lib 1.4 / tachiyomix 1.6 shape of
+`eu.kanade.tachiyomi.source`. Mihon implemented tachiyomix 1.7 on 2026-12-11
+(mihonapp/mihon "Implement tachiyomix 1.7 source API" #4411) and keiyoushi
+rebuilt every extension on it on 2026-12-15, still labelled extensionLib 1.6
+(Mihon itself still only loads 1.6). The extensions check what the host
+supports before using a 1.7 member, but a dex links by descriptor: on a host
+without `SManga$ContentRating` the converted class fails to link on its first
+call, so every rebuilt source answered `NoClassDefFoundError:
+eu/kanade/tachiyomi/source/model/SManga$ContentRating`.
+The overlay makes the host the union of both generations, the 1.7 side taken
+from Mihon's `source-api` at the commit above (Apache-2.0):
+  model/SManga.kt, SMangaImpl.kt   + altTitles, banner, language,
+                        originalLanguage, contentRating, rating, genres,
+                        externalLinks, extraInfo, trackers, stats, readingMode,
+                        copy(); nested Rating / ExternalLink / ExtraInfo /
+                        Tracker / Stats / ContentRating / ReadingMode; status
+                        DROPPED / UPCOMING. `genre` is a view of `genres`.
+  model/SChapter.kt, SChapterImpl.kt   + thumbnail, volume, number,
+                        scanlators, language, contentAccess, note, stats,
+                        hasMusic; `chapter_number` is a view of `number`,
+                        `scanlator` of `scanlators`.
+  model/Page.kt         + Page(url, imageUrl, musicKey) and the
+                        (index, url, imageUrl, musicKey) constructor; `index`
+                        only exists for pages made with an index and throws
+                        otherwise, so the host keys pages by list position.
+                        The host-only status / progress plumbing is kept.
+  model/SMangaUpdate.kt the 1.7 callback form (`manga()` / `chapters()` /
+                        `related`) plus the 1.6 value constructor and the
+                        hidden `getManga()SManga` / `getChapters()List` getters.
+  ResolvableSource.kt   new interface (an extension implementing an interface
+                        the host lacks does not load at all).
+  AppInfo.kt            + getSupportedImageMimeTypes (lib 1.5, from
+                        impl/HostReaderImageFormats.kt, shared with the Android
+                        host) and getMaxContentRating (Adults: Fushi has no
+                        content-rating preference).
+Mihon's 1.7 `Source.language` and `HttpSource.musicRequest(page)` are not
+copied: extensions override them but never call them on the host (checked
+against all 1731 APKs below, overrides and their coroutine call-backs
+included), and Fushi itself reads neither, so the upstream Source.kt /
+HttpSource.kt stay as vendored.
+Nothing of the 1.4 / 1.6 surface is removed. MangaExtensionAbiTest resolves
+every class and member that all 1731 keiyoushi APKs of 2026-12-15..17
+reference, members reached through an extension's own classes included, plus
+every public class and public / protected member of the 1.6 host built from
+develop (src/test/resources/manga-extension-abi-refs.txt, written by
+tool/mihon/extract_extension_abi_refs.py from dex / class-file tables only;
+tool/mihon/extract_extension_abi_refs_test.py, run by ci-config-gate.yml).
+The Android host compiles Mihon's source-api at the same commit
+(fushi/android/app/build.gradle `mihonSourceApiCommit`);
+fushi/test/media/manga/mihon_desktop_host_abi_parity_test.dart keeps the two
+equal. Fields the bridge wire format does not carry (memo and every 1.7
+field; for anime the lib 16 / 17 background_url, fetch_type, season_number,
+episode fillermark / summary / preview_url and memo) are kept across the
+stateless RPCs by impl/MihonMetadataCache.kt; a manga or anime details result
+is laid over the known entry by impl/HostDetailsMerge.kt, which the Android
+host compiles too.
 
 upstream_src/ excludes exactly two things from the upstream commit:
   .git/       clone metadata, not source
@@ -332,11 +392,6 @@ server-build.gradle.patch:
                                    server.conf of every Fushi data root landed
                                    in the shared AppDirs "Tachidesk" directory,
                                    the one Suwayomi uses too; BUG-3520)
-  .../impl/MihonInvoker.kt         preserve the catalogue identity
-                                   (url/title/...) that legacy detail parsers
-                                   drop; chapters cross the bridge as JChapter;
-                                   applyPreferences writes the host snapshot
-                                   through HostPreferenceSnapshot (see below)
   .../model/DataBody.kt            JGroupFilter.stateString; `data` (APK
                                    base64) renamed to `apkSha256` (manga-28)
   .../util/BytecodeEditor.kt       emit INVOKEINTERFACE when the replacement
@@ -345,9 +400,36 @@ server-build.gradle.patch:
                                    required); raise converted classes from
                                    dex2jar's major 50 to exactly 52 (BUG-3522,
                                    see "Class file version" below)
-  two upstream tests updated to match
+  one upstream test updated to match
 
 overlay/ (full-file replacements):
+  .../impl/MihonInvoker.kt                      moved from the patch
+                                                (BUG-6270): details laid over
+                                                the catalogue item by
+                                                HostDetailsMerge (manga and
+                                                anime); reads the
+                                                tachiyomix 1.7 update callbacks;
+                                                pages keyed by list position;
+                                                chapters cross the bridge as
+                                                JChapter; applyPreferences writes
+                                                the host snapshot through
+                                                HostPreferenceSnapshot (see below)
+  (+ test/.../TachiyomiXCompatibilityTest.kt)
+  .../impl/MihonMetadataCache.kt                every field the wire format does
+                                                not carry, not only memo, for
+                                                manga and anime (BUG-6270)
+  .../impl/WireEntries.kt                       new: the one wire -> model
+                                                converter (manga, chapter,
+                                                anime, episode); restores the
+                                                cached non-wire fields. Used by
+                                                MihonInvoker and DalvikHandler's
+                                                video path (BUG-6270)
+  .../impl/HostDetailsMerge.kt                  new: the details merge rule,
+                                                shared with the Android host
+  .../impl/HostReaderImageFormats.kt            new: page formats the reader
+                                                shows, shared with Android
+  eu/kanade/tachiyomi/source/**, AppInfo.kt     tachiyomix 1.7 union (see
+                                                "Manga ABI" above)
   .../controller/MExtensionServerController.kt  the security boundary below;
                                                 also prints the readiness line
                                                 the host waits for

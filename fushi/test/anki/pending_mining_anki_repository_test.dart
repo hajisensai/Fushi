@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -20,10 +21,12 @@ class _FakeBackend implements BaseAnkiRepository {
     this.queueUndelivered = true,
     this.switchesApp = false,
     this.throwFor = const <String>{},
+    this.onMine,
   }) : outcomes = outcomes ?? <MineOutcome>[];
 
   final List<MineOutcome> outcomes;
   final bool batchMining;
+  final void Function(String expression)? onMine;
 
   /// 「连不上 Anki 时暂存」开关；默认关的产品行为由单独的用例钉住，其余用例
   /// 测的是开着时的队列语义。
@@ -60,6 +63,7 @@ class _FakeBackend implements BaseAnkiRepository {
         jsonDecode(rawPayloadJson) as Map<String, Object?>;
     final String expression = fields['expression']! as String;
     expressions.add(expression);
+    onMine?.call(expression);
     if (throwFor.contains(expression)) throw StateError('backend bug');
     final String? cover = context.coverPath;
     coverContents.add(
@@ -827,6 +831,71 @@ void main() {
       db = FushiDatabase.forTesting(
         DatabaseConnection(NativeDatabase.memory()),
       );
+    });
+
+    test('BUG-6316：后台制卡 queued 带 landed 时，落地前不删行、落地失败记错留行、落地成功才删行', () async {
+      final _FakeBackend anki = _FakeBackend();
+      final PendingMiningAnkiRepository queue = repoOver(anki);
+      await hold(queue, '猫');
+
+      // (a) 后台写入尚未落地：行必须仍在 awaitingDestination 中。
+      final Completer<MineOutcome> failLanded = Completer<MineOutcome>();
+      final Completer<void> firstMined = Completer<void>();
+      final _FakeBackend reviewFail = _FakeBackend(
+        outcomes: <MineOutcome>[
+          MineOutcome.queued(deckName: 'd', landed: failLanded.future),
+        ],
+        onMine: (String _) {
+          if (!firstMined.isCompleted) firstMined.complete();
+        },
+      );
+      final Future<int> firstRelease = queue.releaseAwaitingDestination(
+        reviewFail,
+      );
+      // 确定性等待 mineEntry 返回并推进到 await outcome.landed! 挂起，避免受负载影响。
+      await firstMined.future;
+      await Future<void>.delayed(Duration.zero);
+      expect(reviewFail.expressions, <String>['猫']);
+      final List<PendingMineRow> inFlight = await store.awaitingDestination();
+      expect(inFlight.map((PendingMineRow r) => r.expression), <String>[
+        '猫',
+      ], reason: '后台写入尚未落地前绝不能删除 SQLite 中的待定行');
+
+      // (b) 后台写入以失败落地：行仍留在 awaitingDestination，并写入 lastError。
+      failLanded.complete(MineOutcome.failure('boom'));
+      expect(await firstRelease, 0);
+      final List<PendingMineRow> afterFailure = await store
+          .awaitingDestination();
+      expect(afterFailure, hasLength(1));
+      expect(afterFailure.single.expression, '猫');
+      expect(afterFailure.single.lastError, 'boom');
+
+      // (c) 交互式重放，后台写入最终成功落地：成功后行被删除。
+      final Completer<MineOutcome> okLanded = Completer<MineOutcome>();
+      final Completer<void> secondMined = Completer<void>();
+      final _FakeBackend reviewOk = _FakeBackend(
+        outcomes: <MineOutcome>[
+          MineOutcome.queued(deckName: 'd', landed: okLanded.future),
+        ],
+        onMine: (String _) {
+          if (!secondMined.isCompleted) secondMined.complete();
+        },
+      );
+      final Future<int> secondRelease = queue.releaseAwaitingDestination(
+        reviewOk,
+        interactive: true,
+      );
+      await secondMined.future;
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        await store.awaitingDestination(),
+        hasLength(1),
+        reason: '成功落地前仍不能提前删行',
+      );
+      okLanded.complete(const MineOutcome.success(deckName: 'd'));
+      expect(await secondRelease, 1);
+      expect(await store.awaitingDestination(), isEmpty);
+      expect(await store.count(), 0);
     });
   });
 }

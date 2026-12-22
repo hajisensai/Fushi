@@ -12,6 +12,7 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
 import 'package:fushi/src/media/audiobook/mining_sentence_draft.dart'
     show SentenceContextSlot;
+import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show MinePopupResult;
 import 'package:fushi/src/media/video/video_remote_control_layout.dart';
@@ -574,7 +575,25 @@ void main() {
     await open(tester);
     final VideoRemotePageState state = page(tester);
     unawaited(state.openLookup(state.rows.first, 0));
-    await _wait(tester, () => state.lookupOpen);
+    await _wait(
+      tester,
+      () =>
+          state.lookupOpen &&
+          find
+              .byType(DictionaryPopupLayer, skipOffstage: false)
+              .evaluate()
+              .isNotEmpty,
+    );
+    // BUG-6307: the copy button used to be drawn with nothing to copy.
+    expect(
+      await tester
+          .widget<DictionaryPopupLayer>(
+            find.byType(DictionaryPopupLayer, skipOffstage: false).first,
+          )
+          .onCopySentence
+          ?.call(),
+      'Shared sentence',
+    );
     late MinePopupResult result;
     await tester.runAsync(() async {
       result = await state.onMineEntry(<String, String>{

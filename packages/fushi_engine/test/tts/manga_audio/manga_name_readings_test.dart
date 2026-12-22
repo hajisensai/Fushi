@@ -1,4 +1,5 @@
 import 'package:fushi_engine/ai/ai_chat_client.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/ai/web_search.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
@@ -272,6 +273,25 @@ void main() {
   });
 
   group('MangaNameReadingFinder', () {
+    test('占位名不外搜，页图 OCR 与角色提示同样遮盖，按原名归档出处', () async {
+      final MangaNameReadingResult result = await MangaNameReadingFinder(
+        settings: SettingMap.parse('id\tsource\treplacement\nNAME\t祥子\t別名'),
+        workTitle: '祥子',
+        names: const <MangaNameToRead>[(written: '祥子', character: '豊川祥子')],
+        volumes: <MangaNameReadingVolume>[
+          (label: '1巻', pages: <List<MokuroBlock>>[_plainPage()]),
+        ],
+        currentVolume: 0,
+        imageFor: (int page) async => const AiChatImage(bytes: <int>[1]),
+        search: (String query) async => fail('protected query'),
+        ask: (List<AiChatMessage> messages) async {
+          expect(messages.last.content, isNot(contains('祥子')));
+          expect(messages.last.content, contains('[[SETTING_NAME]]ちゃん'));
+          return '{"readings":[{"name":"[[SETTING_NAME]]","reading":"さきこ","page":1}]}';
+        },
+      ).run();
+      expect(result.evidence['祥子']!.single.page, 1);
+    });
     test('页面注音找到的名字不进 AI；AI 只看剩下的名字、带页图与搜索结果', () async {
       final List<List<AiChatMessage>> asked = <List<AiChatMessage>>[];
       final List<int> loadedPages = <int>[];

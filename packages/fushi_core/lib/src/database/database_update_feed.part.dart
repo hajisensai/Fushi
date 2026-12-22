@@ -58,6 +58,24 @@ mixin _FushiDbUpdateFeed on _$FushiDatabase {
     return query.get();
   }
 
+  /// 按条件取**全部**条目（不分页）：[entryIds] / [kind] 给了就按它过滤，[unseenOnly]
+  /// 只取未读。标已读、清除要连同「动了哪些条目」一起记账（跨设备的已读 / 清除状态），
+  /// 所以先用它取出那几行再写。
+  Future<List<UpdateFeedEntryRow>> updateFeedEntriesWhere({
+    Iterable<String>? entryIds,
+    String? kind,
+    bool unseenOnly = false,
+  }) {
+    final SimpleSelectStatement<$UpdateFeedEntriesTable, UpdateFeedEntryRow>
+    query = select(updateFeedEntries);
+    if (entryIds != null) {
+      query.where((t) => t.entryId.isInKeys(entryIds));
+    }
+    if (kind != null) query.where((t) => t.kind.equals(kind));
+    if (unseenOnly) query.where((t) => t.seenAt.isNull());
+    return query.get();
+  }
+
   /// 按身份取一条（系统通知点击回流用：通知载荷只带 entryId，落点从这里还原）。
   Future<UpdateFeedEntryRow?> getUpdateFeedEntry(String entryId) => (select(
     updateFeedEntries,
@@ -75,33 +93,14 @@ mixin _FushiDbUpdateFeed on _$FushiDatabase {
         .write(UpdateFeedEntriesCompanion(seenAt: Value<int?>(seenAt)));
   }
 
-  /// 全部标记已读；[kind] 非空时只标该域。
-  Future<int> markAllUpdateFeedSeen({String? kind, required int seenAt}) {
-    final UpdateStatement<$UpdateFeedEntriesTable, UpdateFeedEntryRow> stmt =
-        update(updateFeedEntries)..where((t) => t.seenAt.isNull());
-    if (kind != null) {
-      stmt.where((t) => t.kind.equals(kind));
-    }
-    return stmt.write(UpdateFeedEntriesCompanion(seenAt: Value<int?>(seenAt)));
-  }
-
+  /// 删掉指定条目（用户清除，已读未读都删；后台的过期清理走
+  /// [pruneSeenUpdateFeedEntries]，那条不碰未读）。
   Future<int> deleteUpdateFeedEntries(Iterable<String> entryIds) {
     final List<String> ids = entryIds.toList(growable: false);
     if (ids.isEmpty) return Future<int>.value(0);
     return (delete(
       updateFeedEntries,
     )..where((t) => t.entryId.isInKeys(ids))).go();
-  }
-
-  /// 用户手动清空更新记录；[kind] 非空时只清该域。与 [pruneSeenUpdateFeedEntries]
-  /// 不同，这里**连未读一起删**——是用户自己点的，不是后台悄悄抹。
-  Future<int> clearUpdateFeedEntries({String? kind}) {
-    final DeleteStatement<$UpdateFeedEntriesTable, UpdateFeedEntryRow> stmt =
-        delete(updateFeedEntries);
-    if (kind != null) {
-      stmt.where((t) => t.kind.equals(kind));
-    }
-    return stmt.go();
   }
 
   /// 清掉**已读且早于** [seenBefore] 的条目。未读的一条不动——用户还没看见的提醒

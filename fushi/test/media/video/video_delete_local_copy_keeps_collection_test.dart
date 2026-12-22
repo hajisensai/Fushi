@@ -16,6 +16,8 @@ import 'package:fushi_engine/sync/deletion_propagation.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
 
+import '../../helpers/test_storage_roots.dart';
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -28,6 +30,10 @@ void main() {
     db = FushiDatabase.forTesting(NativeDatabase.memory());
     repo = VideoBookRepository(db);
     dir = Directory.systemTemp.createTempSync('fushi_local_copy');
+    registerTestStorageRoots(
+      documents: '${dir.path}/docs',
+      support: '${dir.path}/support',
+    );
     collectionId = await db.createMediaCollection(
       'Show',
       collectionType: 'playlist',
@@ -36,11 +42,13 @@ void main() {
 
   tearDown(() async {
     await db.close();
+    restoreEmptyTestStorageRoots();
     if (dir.existsSync()) dir.deleteSync(recursive: true);
   });
 
-  Future<File> insertDownloadedCopy(String uid) async {
-    final File file = File('${dir.path}/$uid.mkv')
+  Future<File> insertVideo(String uid, String folder) async {
+    final File file = File('${dir.path}/$folder/$uid.mkv')
+      ..createSync(recursive: true)
       ..writeAsBytesSync(<int>[1, 2, 3]);
     await db.upsertVideoBook(
       VideoBooksCompanion(
@@ -53,20 +61,18 @@ void main() {
     return file;
   }
 
-  test('removeFromCollections: false 删行 + 删文件，但成员行留着、这一集退回远端集', () async {
+  Future<File> insertDownloadedCopy(String uid) =>
+      insertVideo(uid, 'docs/remote_videos');
+
+  test('删除本机副本：删行 + 删文件，但成员行留着、这一集退回远端集', () async {
     final File copy = await insertDownloadedCopy('e1');
     await insertDownloadedCopy('e2');
 
-    final VideoLibraryDeleteResult result = await deleteVideoBooksWithDecision(
+    final VideoLibraryDeleteResult result = await deleteDownloadedPeerVideoCopy(
       repo: repo,
       database: db,
       pipeline: null,
-      bookUids: <String>['e1'],
-      decision: const DeleteDecision(
-        scope: DeleteScope.keepLocalOnly,
-        deleteLocalFiles: true,
-      ),
-      removeFromCollections: false,
+      bookUid: 'e1',
       compactDatabase: false,
     );
 
@@ -92,6 +98,30 @@ void main() {
       <(String, bool)>[('e1', true), ('e2', false)],
       reason: '删掉本机副本后这一集回到对端那份',
     );
+  });
+
+  test('BUG-6294：不是下载副本（用户自己的原片 / 扩展源下载）时拒删，行与文件都在', () async {
+    for (final (String uid, String folder) in <(String, String)>[
+      ('own', 'nas/anime'),
+      ('lookalike', 'nas/remote_videos'),
+      ('ext', 'docs/remote_videos/anime_sources'),
+    ]) {
+      final File file = await insertVideo(uid, folder);
+
+      await expectLater(
+        deleteDownloadedPeerVideoCopy(
+          repo: repo,
+          database: db,
+          pipeline: null,
+          bookUid: uid,
+          compactDatabase: false,
+        ),
+        throwsStateError,
+        reason: folder,
+      );
+      expect(file.existsSync(), isTrue, reason: folder);
+      expect(await repo.getByBookUid(uid), isNotNull, reason: folder);
+    }
   });
 
   test('默认（普通删除）仍把它从合集里摘掉，合集清空时随之自删', () async {

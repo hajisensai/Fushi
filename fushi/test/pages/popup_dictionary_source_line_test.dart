@@ -1166,6 +1166,8 @@ void main() {
         reason: '回调为 null 时 favoriteEntry 桥直接回 false：☆ 点了没反应、不落库。',
       );
       expect(base.onFavoriteCheck, isNotNull);
+      // BUG-6307：「复制当前句」此前没接，与 ☆ 同一句。
+      expect(await base.onCopySentence?.call(), '今日は良い天気ですね');
 
       final Map<String, String> fields = <String, String>{
         'expression': '天気',

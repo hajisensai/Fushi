@@ -12,6 +12,7 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
+import 'package:fushi/src/startup/uninterruptible_tasks.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -105,6 +106,15 @@ Future<SrsMinedHistoryImportResult> importMinedSentencesIntoSrs({
   required FushiDatabase db,
   required SrsDbStore store,
   List<MinedSentenceRow>? rows,
+}) => UninterruptibleTaskRegistry.instance.run(
+  UninterruptibleTaskKind.deckImport,
+  () => _importMinedSentencesIntoSrs(db: db, store: store, rows: rows),
+);
+
+Future<SrsMinedHistoryImportResult> _importMinedSentencesIntoSrs({
+  required FushiDatabase db,
+  required SrsDbStore store,
+  required List<MinedSentenceRow>? rows,
 }) async {
   final List<MinedSentenceRow> all =
       rows ??

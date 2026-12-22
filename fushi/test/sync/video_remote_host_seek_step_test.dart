@@ -150,8 +150,18 @@ void main() {
       expect(kVideoRemoteLegacyLongSeekSeconds, 30);
     });
 
+    test('a fractional step from the computer is shown as it is', () {
+      const Map<String, dynamic> state = <String, dynamic>{
+        'seekSeconds': 0.125,
+        'longSeekSeconds': 3,
+      };
+      final num short = videoRemoteSeekStepSeconds(state, newHost, long: false);
+      expect('$short', '0.125');
+      expect('${videoRemoteSeekStepSeconds(state, newHost, long: true)}', '3');
+    });
+
     test('garbage lengths from a new computer fall back too', () {
-      for (final Object? bad in <Object?>[null, 0, -5, '3', 2.5]) {
+      for (final Object? bad in <Object?>[null, 0, -5, '3', double.nan]) {
         expect(
           videoRemoteSeekStepSeconds(
             <String, dynamic>{'seekSeconds': bad},

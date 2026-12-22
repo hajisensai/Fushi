@@ -68,14 +68,9 @@ class AnthropicWireAdapter implements AiWireAdapter {
         'stream': true,
         // 思考常开的模型（Opus 5.5 等）思考深度只由档位控制，Opus 5.5 不发时按
         // `medium` 跑。用户没选不发；所配模型不收也不发（同 OpenAI 的 BUG-5468）。
-        if (acceptsReasoningEffort(
-              baseUrl: provider.baseUrl,
-              model: provider.model,
-            ) &&
-            provider.reasoningEffort != AiReasoningEffort.none)
-          'output_config': <String, Object?>{
-            'effort': provider.reasoningEffort.storageKey,
-          },
+        if (effectiveReasoningEffort(provider)
+            case final AiReasoningEffort level when level.isLevel)
+          'output_config': <String, Object?>{'effort': level.storageKey},
         if (system.isNotEmpty) 'system': _system(messages, system),
         'messages': _messages(messages, cacheTail: tools.isNotEmpty),
         if (tools.isNotEmpty)
@@ -335,6 +330,12 @@ class AnthropicWireAdapter implements AiWireAdapter {
       baseUrl.host.toLowerCase() != kAnthropicOfficialHost ||
       _claudeModelAcceptsEffort(model);
 
+  /// 不提供「关闭」：思考常开的模型（Claude 5 / Opus 4.7 起）没有关掉的开关，
+  /// 不发 `thinking` 字段只是各模型的默认。
+  @override
+  bool canDisableReasoning({required Uri baseUrl, required String model}) =>
+      false;
+
   /// Anthropic 没有语音转录端点。
   @override
   Uri? transcriptionUri(Uri baseUrl) => null;
@@ -364,6 +365,31 @@ class _AnthropicStreamAccumulator implements AiWireStreamAccumulator {
   final Map<int, StringBuffer> _partialJson = <int, StringBuffer>{};
   final Map<Object?, Object?> _usage = <Object?, Object?>{};
 
+  /// 开了还没收到 `content_block_stop` 的块。
+  final Set<int> _open = <int>{};
+  bool _sawEnd = false;
+
+  bool get _hitOutputLimit => _message?['stop_reason'] == 'max_tokens';
+
+  /// 没关上的 `tool_use` 只有参数已经是完整 JSON 才算数：起始块自带的 `input` 是
+  /// 空的 `{}`，拿它去执行就是一次没有参数的工具调用。没关上的其它块只在整条消息
+  /// 也没有结束标记时才说明断了。
+  ///
+  /// 写到输出上限也会把参数停在半截，但那是服务端说清楚的收尾，不是断流：重发只会
+  /// 再撞一次上限，交给调用层报 `output_limit`（BUG-6288）。
+  @override
+  AiWireStreamEnd get end {
+    if (_hitOutputLimit) return AiWireStreamEnd.marked;
+    for (final int index in _open) {
+      if (_blocks[index]?['type'] == 'tool_use' &&
+          !isAiCompleteJson('${_partialJson[index] ?? ''}')) {
+        return AiWireStreamEnd.broken;
+      }
+    }
+    if (_sawEnd) return AiWireStreamEnd.marked;
+    return _open.isEmpty ? AiWireStreamEnd.unmarked : AiWireStreamEnd.broken;
+  }
+
   @override
   bool add(AiSseEvent event) {
     final Map<Object?, Object?>? data = aiSseJson(event.data);
@@ -385,6 +411,7 @@ class _AnthropicStreamAccumulator implements AiWireStreamAccumulator {
         final Object? block = data['content_block'];
         if (index is! int || block is! Map) return false;
         _blocks[index] = Map<Object?, Object?>.of(block);
+        _open.add(index);
         // 服务端工具（web search 等）的结果块整块随 start 到达，也是输出。
         return block['type'] != 'text' &&
             block['type'] != 'thinking' &&
@@ -398,6 +425,10 @@ class _AnthropicStreamAccumulator implements AiWireStreamAccumulator {
           () => <Object?, Object?>{},
         );
         return _applyDelta(index, block, delta);
+      case 'content_block_stop':
+        final Object? index = data['index'];
+        if (index is int) _open.remove(index);
+        return false;
       case 'message_delta':
         final Object? delta = data['delta'];
         if (delta is Map) {
@@ -406,6 +437,8 @@ class _AnthropicStreamAccumulator implements AiWireStreamAccumulator {
           for (final MapEntry<Object?, Object?> e in delta.entries) {
             message[e.key] = e.value;
           }
+          final Object? stop = delta['stop_reason'];
+          if (stop is String && stop.isNotEmpty) _sawEnd = true;
         }
         final Object? usage = data['usage'];
         if (usage is Map) {
@@ -414,8 +447,11 @@ class _AnthropicStreamAccumulator implements AiWireStreamAccumulator {
           }
         }
         return false;
+      case 'message_stop':
+        _sawEnd = true;
+        return false;
       default:
-        // content_block_stop、message_stop、ping 与日后新增的事件：没有要拼的内容。
+        // ping 与日后新增的事件：没有要拼的内容。
         return false;
     }
   }
@@ -479,10 +515,9 @@ class _AnthropicStreamAccumulator implements AiWireStreamAccumulator {
     if (message == null) return <Object?, Object?>{};
     // 输出到上限时参数会断在半截：这里不解，调用层按停止原因报 `output_limit`、
     // 不把调用交出去（BUG-6288）。没截断却解不开才是坏应答（抛 FormatException）。
-    final bool truncated = message['stop_reason'] == 'max_tokens';
     for (final MapEntry<int, StringBuffer> e in _partialJson.entries) {
       final String raw = e.value.toString();
-      _blocks[e.key]?['input'] = truncated || raw.trim().isEmpty
+      _blocks[e.key]?['input'] = _hitOutputLimit || raw.trim().isEmpty
           ? <String, Object?>{}
           : jsonDecode(raw);
     }

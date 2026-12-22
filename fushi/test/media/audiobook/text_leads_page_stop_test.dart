@@ -125,6 +125,62 @@ void main() {
     });
   });
 
+  group('textLeadsAudioLeftPage', () {
+    final TextLeadsPageBounds page = TextLeadsPageBounds(
+      first: _cue(1000, 1500),
+      last: _cue(2000, 2500),
+    );
+    final AudioCue previousLast = _cue(0, 900);
+    final AudioCue nextFirst = _cue(3000, 3500);
+
+    test('BUG-6281：位置在本屏开头而当前句还是上一屏末句 → 没离开', () {
+      expect(
+        textLeadsAudioLeftPage(
+          cue: previousLast,
+          fileIndex: 0,
+          effectiveMs: 920,
+          bounds: page,
+        ),
+        isFalse,
+        reason: '停在上一屏句末、翻到本屏原地续播：静音里当前句不换',
+      );
+    });
+
+    test('当前句在本屏而位置已过屏末（播进下一屏首句前的静音）→ 没离开', () {
+      expect(
+        textLeadsAudioLeftPage(
+          cue: page.last,
+          fileIndex: 0,
+          effectiveMs: 2600,
+          bounds: page,
+        ),
+        isFalse,
+      );
+    });
+
+    test('当前句与位置都不在本屏 → 离开（正文跟到音频所在屏）', () {
+      expect(
+        textLeadsAudioLeftPage(
+          cue: nextFirst,
+          fileIndex: 0,
+          effectiveMs: 3100,
+          bounds: page,
+        ),
+        isTrue,
+      );
+      expect(
+        textLeadsAudioLeftPage(
+          cue: previousLast,
+          fileIndex: 0,
+          effectiveMs: 100,
+          bounds: page,
+        ),
+        isTrue,
+        reason: '往回拖进度',
+      );
+    });
+  });
+
   group('decideTextLeadsPageChange', () {
     test('停在屏末、翻到下一屏（音频已在新屏开头）→ 原地续播', () {
       expect(

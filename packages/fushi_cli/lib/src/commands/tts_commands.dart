@@ -20,14 +20,14 @@ const List<CtlCommandGroup> ttsCommandGroups = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'script',
-        summary: '演出稿摘要：角色表、行数、未定说话人、要不要重新标注',
+        summary: '演出稿摘要：角色表、行数、未定说话人、要不要重新标注、成品里的静音占位、没进稿的文字块',
         usage: '<key>',
         build: _buildScript,
         render: _renderScript,
       ),
       CtlCommandSpec(
         name: 'page',
-        summary: '某页的行（页码 1 起）',
+        summary: '某页的行与没归进任何一句的文字块（页码 1 起）',
         usage: '<key> <页码>',
         build: _buildPage,
         render: _renderPage,
@@ -529,6 +529,21 @@ String _renderScript(Object? data) {
   );
   if (data['needsReannotation'] == true) out.write('\nOCR 重跑过：需要重新标注');
   out.write(data['rendered'] == true ? '\n已生成音频' : '\n还没生成音频');
+  final Object? silent = data['silentLines'];
+  if (silent is int && silent > 0) {
+    out.write('，其中 $silent 句是静音占位（没配上音）${_causes(data['silentBy'])}');
+  }
+  final Object? uncovered = data['uncovered'];
+  if (uncovered is Map &&
+      uncovered['blocks'] is int &&
+      uncovered['blocks'] != 0) {
+    final Object? pages = uncovered['speechPages'];
+    out.write(
+      '\n已标注的页上有 ${uncovered['blocks']} 个文字块没归进任何一句（不会念），'
+      '像台词的 ${uncovered['speechBlocks']} 个'
+      '${pages is List && pages.isNotEmpty ? '，在第 ${pages.join('、')} 页（tts page <key> <页码> 看具体块）' : ''}',
+    );
+  }
   out.write('\n');
   out.write(
     renderCtlTable(data['roster'], const <(String, String)>[
@@ -545,14 +560,34 @@ String _renderPage(Object? data) {
   final String head =
       '第 ${data['page']} 页'
       '${data['annotated'] == true ? '' : '（未标注）'}';
-  return '$head\n${renderCtlTable(data['lines'], const <(String, String)>[('id', 'id'), ('说话人', 'speaker'), ('类型', 'kind'), ('文字', 'text')], empty: '这一页没有行')}';
+  final String lines = renderCtlTable(data['lines'], const <(String, String)>[
+    ('id', 'id'),
+    ('说话人', 'speaker'),
+    ('类型', 'kind'),
+    ('文字', 'text'),
+  ], empty: '这一页没有行');
+  final Object? uncovered = data['uncovered'];
+  if (uncovered is! List || uncovered.isEmpty) return '$head\n$lines';
+  return '$head\n$lines\n没归进任何一句的文字块（不会念；kind=speech 的像台词）：\n'
+      '${renderCtlTable(uncovered, const <(String, String)>[('块', 'block'), ('类别', 'kind'), ('文字', 'text')])}';
+}
+
+/// 没配上音的句子按（声音, 失败码）的汇总：「：声音 N 句（失败码）、…」；没有为空串。
+String _causes(Object? causes) {
+  if (causes is! List || causes.isEmpty) return '';
+  return '：${<String>[for (final Object? c in causes)
+    if (c is Map) '${c['voice'] ?? '—'} ${c['lines']} 句（${c['code']}）'].join('、')}';
 }
 
 String _task(Object? task) {
   if (task is! Map) return '无';
   final Object? error = task['error'];
+  final Object? detail = task['errorDetail'];
+  final Object? unvoiced = task['unvoiced'];
   return '${task['status']} ${task['done']}/${task['total']}'
-      '${error == null ? '' : '：$error'}';
+      '${error == null ? '' : '：$error${detail == null ? '' : '（$detail）'}'}'
+      '${unvoiced is int && unvoiced > 0 ? '；$unvoiced 句是静音占位' : ''}'
+      '${task['unvoicedBy'] == null ? '' : '；没配上${_causes(task['unvoicedBy'])}'}';
 }
 
 String _renderStatus(Object? data) {

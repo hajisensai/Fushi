@@ -2037,7 +2037,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
     // 复制到 video_subtitles/ 持久目录再应用：远端选择按文件路径持久化（见
     // _applyRemoteSubtitle），见 [_copyImportedSubtitleIntoLibrary]。
     final ImportedVideoSubtitle? imported =
-        await _copyImportedSubtitleIntoLibrary(path);
+        await _copyImportedSubtitleIntoLibrary(
+          path,
+          inUse: _subtitleFilesOf(_currentSecondarySubtitleSource),
+        );
     if (imported == null) return false;
     final String applyPath = imported.path!;
     // BUG-1861：与远端 Jimaku 下载同理，导入的档案要在字幕轨列表里有自己的行。
@@ -2592,7 +2595,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
       return;
     }
     final ImportedVideoSubtitle? imported =
-        await _copyImportedSubtitleIntoLibrary(path);
+        await _copyImportedSubtitleIntoLibrary(
+          path,
+          inUse: _subtitleFilesOf(_currentSubtitleSource),
+        );
     if (imported == null) return;
     final String applyPath = imported.path!;
     // BUG-1861：与远端主字幕导入同理，档案要在**副**字幕轨列表里有自己的行。
@@ -2604,15 +2610,36 @@ extension _VideoSubtitle on _VideoFushiPageState {
     );
   }
 
+  /// 一层字幕的选择 [source] 指着的本机文件；没选 / 选的不是文件时为空。
+  static Set<String> _subtitleFilesOf(String? source) =>
+      switch (SubtitleTrackRef.parse(source)) {
+        SubtitleTrackFile(:final String path) => <String>{path},
+        _ => const <String>{},
+      };
+
   /// 校验并发布独立的受管副本，直接交给播放器已解析的同一份 cue。
+  ///
+  /// [inUse] 是**另一层**字幕正用着的文件，发布时绕开。受管目录按当前这一程的
+  /// [EpisodeProgressKey] 分（远端条目换集不换 bookUid，合集连播的成员另有 uid）；网页档
+  /// 站点书一本装很多视频，由调用方给 [storageKey]。
   Future<ImportedVideoSubtitle?> _copyImportedSubtitleIntoLibrary(
-    String path,
-  ) async {
+    String path, {
+    required Set<String> inUse,
+    String? storageKey,
+  }) async {
     final VideoEpisodeSession session = _episodeSlot.current;
+    final EpisodeProgressKey episode = _progressKeyOf(session);
     try {
       final ImportedVideoSubtitle imported = await importVideoSubtitleCopy(
         path,
         _activeBookUid,
+        storageKey:
+            storageKey ??
+            videoSubtitleStorageKey(
+              episode.uid,
+              episodeIndex: episode.episodeIndex,
+            ),
+        inUse: inUse,
       );
       if (!mounted || !session.isCurrent) return null;
       if (imported.path != null) return imported;
@@ -5193,7 +5220,10 @@ extension _VideoSubtitle on _VideoFushiPageState {
       return;
     }
     final ImportedVideoSubtitle? imported =
-        await _copyImportedSubtitleIntoLibrary(srcPath);
+        await _copyImportedSubtitleIntoLibrary(
+          srcPath,
+          inUse: _subtitleFilesOf(_currentSecondarySubtitleSource),
+        );
     if (!isCurrent() || imported == null) return;
     final String dest = imported.path!;
     final SubtitleSource source = SubtitleSource.external(

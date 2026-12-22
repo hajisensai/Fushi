@@ -31,6 +31,18 @@ enum SyncPeerGapDimension {
     consequence: 'books marked as finished (or unmarked) were not synced',
     capability: HostCapability.bookFinishMarks,
   ),
+  noticeStates(
+    label: 'notice states live sync',
+    consequence: 'read and cleared notifications were not synced',
+    capability: HostCapability.noticeStates,
+  ),
+  videoArchiveMarks(
+    label: 'video archive marks live sync',
+    consequence:
+        'archived marks on videos chosen to sync to other devices were not '
+        'synced',
+    capability: HostCapability.videoArchiveMarks,
+  ),
   onlineLibrary(
     label: 'online library live sync',
     consequence:
@@ -184,6 +196,8 @@ extension ManifestKindPeerGap on ManifestKind<CanonicalJsonManifest> {
     TagsManifestKind() => SyncPeerGapDimension.tags,
     MediaLinksManifestKind() => SyncPeerGapDimension.mediaLinks,
     BookFinishMarksManifestKind() => SyncPeerGapDimension.bookFinishMarks,
+    NoticeStatesManifestKind() => SyncPeerGapDimension.noticeStates,
+    VideoArchiveMarksManifestKind() => SyncPeerGapDimension.videoArchiveMarks,
     OnlineLibraryManifestKind() => SyncPeerGapDimension.onlineLibrary,
   };
 }

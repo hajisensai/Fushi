@@ -1,5 +1,5 @@
 /// Irodori 批处理 worker（设计 §5）：离线制作漫画 / 小说有声书时，用一个本机 Python
-/// 进程一次加载 v4-Large 底模，按「LoRA → 参考音频组」顺序逐句合成，逐句回报。
+/// 进程一次加载 v4-Large 底模，按引擎兼容参数分批合成，按句子 ID 回报。
 ///
 /// 不走 OpenAI 兼容服务端的原因：钉的服务端请求体只有 `voice` + `caption`，不能逐句指定
 /// adapter 与多段参考音频；而且逐句 HTTP、逐句重算参考音频。只在桌面端可用（v4-Large
@@ -217,7 +217,7 @@ class IrodoriWorkerLine extends IrodoriWorkerEvent {
   final String job;
   final IrodoriBatchLineResult result;
 
-  /// 本任务里的第几句（按合成顺序，从 0 起）与总句数。
+  /// 本任务里的第几句（按请求顺序，从 0 起）与总句数。
   final int index;
   final int total;
 }
@@ -249,6 +249,8 @@ class IrodoriBatchLineResult {
     required this.ok,
     this.outputPath,
     this.durationMs,
+    this.batchSize,
+    this.batchElapsedMs,
     this.error,
   });
 
@@ -256,6 +258,10 @@ class IrodoriBatchLineResult {
   final bool ok;
   final String? outputPath;
   final int? durationMs;
+
+  /// 同一推理批次中的句数与整批耗时，便于核对真实合批效果。
+  final int? batchSize;
+  final int? batchElapsedMs;
 
   /// 失败原因（技术细节，进日志；UI 只说「未配音」）。
   final String? error;
@@ -298,6 +304,8 @@ IrodoriWorkerEvent? parseIrodoriWorkerLine(String line) {
           ok: ok,
           outputPath: ok ? str('out') : null,
           durationMs: ok ? integer('duration_ms') : null,
+          batchSize: ok ? integer('batch_size') : null,
+          batchElapsedMs: ok ? integer('batch_elapsed_ms') : null,
           error: ok ? null : (str('error') ?? 'unknown'),
         ),
       );
@@ -569,9 +577,10 @@ class IrodoriBatchWorker extends EngineChangeNotifier {
               _appendLog('[fatal] $error');
               finish(false, IrodoriBatchFailure.loadFailed);
             case IrodoriWorkerLine():
-              _job?.onLine(event);
-              done = event.index + 1;
-              total = event.total;
+              final _RunningJob? active = _job;
+              if (active == null || !active.onLine(event)) return;
+              done = active.lines.length;
+              total = active.job.items.length;
               _changed();
             case IrodoriWorkerJobDone():
               _job?.onDone(event);
@@ -733,10 +742,20 @@ class _RunningJob {
       <String, IrodoriBatchLineResult>{};
   final Completer<IrodoriBatchResult> result = Completer<IrodoriBatchResult>();
 
-  void onLine(IrodoriWorkerLine event) {
-    if (event.job != job.id || result.isCompleted) return;
+  late final Set<String> _ids = job.items
+      .map((IrodoriBatchItem item) => item.id)
+      .toSet();
+
+  bool onLine(IrodoriWorkerLine event) {
+    if (event.job != job.id ||
+        result.isCompleted ||
+        !_ids.contains(event.result.id) ||
+        lines.containsKey(event.result.id)) {
+      return false;
+    }
     lines[event.result.id] = event.result;
     onLineCallback?.call(event.result);
+    return true;
   }
 
   void onDone(IrodoriWorkerJobDone event) {

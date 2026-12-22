@@ -1688,6 +1688,8 @@ class FushiBadgeControl extends StatelessWidget {
       }
     }
     return Stack(
+      alignment: Alignment.center,
+      fit: StackFit.passthrough,
       clipBehavior: Clip.none,
       children: <Widget>[base, if (badge != null) badge],
     );

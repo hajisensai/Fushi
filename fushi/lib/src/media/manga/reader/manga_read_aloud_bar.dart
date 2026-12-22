@@ -71,6 +71,7 @@ String mangaReadAloudTextProblemText(MangaPageTextUnavailableReason reason) =>
       MangaPageTextUnavailableReason.noEngine => t.manga_reader_ocr_unavailable,
       MangaPageTextUnavailableReason.chapterOcrDisabled =>
         t.manga_chapter_not_downloaded,
+      MangaPageTextUnavailableReason.ocrOff => t.manga_read_aloud_ocr_off,
       MangaPageTextUnavailableReason.lensDeclined ||
       MangaPageTextUnavailableReason.cancelled ||
       MangaPageTextUnavailableReason.failed =>

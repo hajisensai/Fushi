@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/font_preview/font_specimen.dart';
+import 'package:fushi/src/pages/implementations/font_preview/font_target_preview.dart';
 import 'package:fushi/src/pages/implementations/font_preview/system_font_browser_page.dart';
 import 'package:fushi/src/pages/implementations/font_preview/system_font_catalog.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
@@ -168,5 +169,34 @@ void main() {
       findsNothing,
     );
     expect(find.text('msgothic'), findsOneWidget);
+  });
+
+  testWidgets('BUG-6298：手机键盘弹起时加入键在键盘以上，搜索让出样张、改样字留着样张', (
+    WidgetTester tester,
+  ) async {
+    await openBrowser(tester);
+    tester.view.physicalSize = const Size(390, 844);
+    await tester.pumpAndSettle();
+    expect(find.byType(FontTargetPreview), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey<String>('system-font-search')));
+    tester.view.viewInsets = const FakeViewPadding(bottom: 336);
+    await tester.pumpAndSettle();
+    final Finder add = find.byKey(const ValueKey<String>('system-font-add'));
+    expect(tester.getRect(add).bottom, lessThan(844 - 336));
+    expect(find.byType(FontTargetPreview), findsNothing);
+    expect(
+      tester
+          .getSize(find.byKey(const ValueKey<String>('system-font-list')))
+          .height,
+      greaterThan(60),
+      reason: '搜索时要看得到结果',
+    );
+
+    await tester.tap(find.byKey(const ValueKey<String>('system-font-sample')));
+    await tester.pumpAndSettle();
+    expect(find.byType(FontTargetPreview), findsOneWidget);
+    expect(tester.getRect(add).bottom, lessThan(844 - 336));
+    expect(tester.takeException(), isNull);
   });
 }

@@ -153,15 +153,11 @@ void main() {
       hasLength(kWorkNetworkSeriesNodeLimit),
     );
     final WorkNetworkLayout layout = layoutWorkNetwork(plan);
-    expect(
-      layout.lanes.map((WorkNetworkLane l) => l.kind.runtimeType),
-      contains(WorkNetworkSeriesLane),
-    );
     final List<String> seriesOrder = <String>[
       for (final String id in layout.nodeOrder)
         if (nodes[id]!.role == WorkNetworkRole.series) id,
     ];
-    expect(seriesOrder.last, kWorkNetworkSeriesMoreId, reason: '折叠节点在系列栏最后');
+    expect(seriesOrder.last, kWorkNetworkSeriesMoreId, reason: '折叠节点在分组最后');
   });
 
   test('合集不在作品图里、只有刮削相关作品时也出网（不是空态）', () {
@@ -381,18 +377,19 @@ void main() {
     for (int i = 0; i < layout.edges.length; i++) {
       final WorkNetworkEdgeGeometry g = layout.edges[i];
       final String name = '${plan.edges[i].from}>${plan.edges[i].to}';
-      bool onCurve = false;
-      for (int k = 0; k <= 100 && !onCurve; k++) {
-        final double t = k / 100;
-        final double u = 1 - t;
-        final Offset p =
-            g.start * (u * u * u) +
-            g.control1 * (3 * u * u * t) +
-            g.control2 * (3 * u * t * t) +
-            g.end * (t * t * t);
-        onCurve = g.label.contains(p);
+      bool onLine = false;
+      for (int k = 0; k + 1 < g.points.length; k++) {
+        final Rect segment = Rect.fromPoints(g.points[k], g.points[k + 1]);
+        onLine = onLine || g.label.overlaps(segment.inflate(0.1));
+        for (final MapEntry<String, Rect> n in layout.nodes.entries) {
+          expect(
+            segment.inflate(0.1).overlaps(n.value.deflate(0.2)),
+            isFalse,
+            reason: '$name 穿过 ${n.key}',
+          );
+        }
       }
-      expect(onCurve, isTrue, reason: '$name 的标签离开了自己的边');
+      expect(onLine, isTrue, reason: '$name 的标签离开了自己的边');
       for (final MapEntry<String, Rect> n in layout.nodes.entries) {
         expect(g.label.overlaps(n.value), isFalse, reason: '$name 压住 ${n.key}');
       }

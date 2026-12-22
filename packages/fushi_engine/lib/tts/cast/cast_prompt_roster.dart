@@ -5,6 +5,7 @@ library;
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 
@@ -34,7 +35,13 @@ class CastPromptRoster {
   factory CastPromptRoster({
     required Iterable<TtsCastCharacter> roster,
     List<CastTextSubstitution> substitutions = const <CastTextSubstitution>[],
+    SettingMap settings = SettingMap.empty,
   }) {
+    // 占位标记在解析回复之前就已还原成原词，所以认名字的键也按还原后的写法建，
+    // 否则「占位 + 系列替换」拼成的名字、共用简称的歧义判断都对不上。
+    String replyKey(String prompted) => _key(
+      settings.isEmpty ? prompted : settings.restore(prompted, original: true),
+    );
     final List<TtsCastCharacter> source = roster.toList();
     final Map<String, Set<String>> nameOwners = <String, Set<String>>{};
     final Map<String, Set<String>> aliasOwners = <String, Set<String>>{};
@@ -43,14 +50,14 @@ class CastPromptRoster {
     for (final TtsCastCharacter c in source) {
       final String name = applyCastSubstitutions(c.name, substitutions).trim();
       projected[c.name] = name;
-      (nameOwners[_key(name)] ??= <String>{}).add(c.name);
+      (nameOwners[replyKey(name)] ??= <String>{}).add(c.name);
       originalNames[_key(c.name)] = c.name;
       for (final String alias in c.aliases) {
         final String changed = applyCastSubstitutions(
           alias,
           substitutions,
         ).trim();
-        (aliasOwners[_key(changed)] ??= <String>{}).add(c.name);
+        (aliasOwners[replyKey(changed)] ??= <String>{}).add(c.name);
       }
     }
     for (final TtsCastCharacter c in source) {
@@ -69,7 +76,7 @@ class CastPromptRoster {
     // 摘要基于原规范名，不受角色出场顺序、替换表顺序或后续添人影响。
     for (final TtsCastCharacter c in source) {
       String name = projected[c.name]!;
-      final String key = _key(name);
+      final String key = replyKey(name);
       if (key.isEmpty ||
           name.length > 40 ||
           _reserved.contains(key) ||
@@ -81,12 +88,12 @@ class CastPromptRoster {
           name =
               '$_idPrefix${sha256.convert(utf8.encode(input)).toString().substring(0, 32)}';
           salt++;
-        } while (!used.add(_key(name)));
+        } while (!used.add(replyKey(name)));
       }
       names[c.name] = name;
     }
     final Map<String, String> replies = <String, String>{
-      for (final TtsCastCharacter c in source) _key(names[c.name]!): c.name,
+      for (final TtsCastCharacter c in source) replyKey(names[c.name]!): c.name,
     };
     final List<TtsCastCharacter> characters = <TtsCastCharacter>[];
     for (final TtsCastCharacter c in source) {
@@ -97,9 +104,9 @@ class CastPromptRoster {
           alias,
           substitutions,
         ).trim();
-        final String key = _key(changed);
+        final String key = replyKey(changed);
         if (key.isEmpty ||
-            key == _key(name) ||
+            key == replyKey(name) ||
             _reserved.contains(key) ||
             key.startsWith(_idPrefix) ||
             ambiguous.contains(key) ||

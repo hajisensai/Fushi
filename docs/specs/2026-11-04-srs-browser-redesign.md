@@ -56,7 +56,9 @@
 
 章节、页码、时间区间、字符偏移一律不进键。没有出处（`source` 寄存器空 / 不是带字符串 `kind` 的对象）= null。
 
-**系列（「系列 → 集」两级，反馈 MCJLSBR5Wg，2026-11-11）**：出处带 `seriesTitle`（`SrsSourceRef.seriesTitle`，去两侧空白后非空的字符串；视频制卡从播放列表合集名 / 远端作品名取）时，`sourceKey` 是**系列键** `<kind>::<系列名>`，上表的 `<kind>:<身份>` 降为第二级的**作品键**（内核 `source_item_key`）。`src:"<键>"` 同时认系列键（整个系列）与作品键（一集）；`browse_sources` 的系列组带 `series`（系列名）与 `children`（按作品键分的各集，口径同组）；按出处排序时系列键后接作品键，同一系列里同一集挨着；笔记缓存行 `source_key` = 系列键、`source_title` = 系列名（统计页「制卡来源」按系列计，「只复习这一作」按系列出卡）。定位字段不变，「回到出处」仍到具体的集与时间。没有 `seriesTitle` 的旧出处照旧只有作品这一级。
+**系列（「系列 → 集」两级，反馈 MCJLSBR5Wg，2026-11-11）**：出处带 `seriesTitle`（`SrsSourceRef.seriesTitle`，去两侧空白后非空的字符串；视频制卡从播放列表合集名 / 远端作品名取）时，`sourceKey` 是**系列键** `<kind>::<系列名>`，上表的 `<kind>:<身份>` 降为第二级的**作品键**（内核 `source_item_key`）。`src:"<键>"` 同时认系列键（整个系列）与作品键（一集）；`browse_sources` 的系列组带 `series`（系列名）与 `children`（按作品键分的各集，口径同组）；按出处排序时系列键后接作品键，同一系列里同一集挨着；笔记缓存行 `source_key` = 系列键、`source_title` = 系列名（统计页「制卡来源」按系列计，「只复习这一作」按系列出卡）。定位字段不变，「回到出处」仍到具体的集与时间。没有系列名的出处只有作品这一级。
+
+**系列名的来源（BUG-6332，2026-12-22）**：视频出处的系列名以宿主的视频库为准，卡上存的 `seriesTitle` 只在库里没有这部视频时才用。宿主（app / 服务端 `VideoSeriesIndexSource`）按媒体身份（整文件 sha256、库 uid）给出「身份 → 系列名」整表：主合集的名字（与视频库折叠同一判据），没有合集时用刮削到的剧名。浏览 / 统计命令带 `seriesRev`（表内容的哈希），内核手上不是这一版就回 `needSeries`、宿主带整表重发（`native/fushi_fsrs/src/store/series.rs`）；内核读出处时套上，出处寄存器与缓存行都不回填，合集改名、重组随下一次查询生效。「只复习这一作」因此带这一组此刻的笔记（`custom.notes`），不再只按缓存行的 `source_key` 查；`source` 仍一起带，给不认识 `notes` 的旧版主机用。远程复习时用的是主机的视频库。
 
 编码（粗粒度，一页一条命令）：字符串类进现有 JSON 行（下标 8..14：`fieldPreview, imageRef, audioRef, sourceKey, sourceKind, sourceData, fieldPreviewNames`）；`rows.i64` 每行由 7 个扩到 11 个 i64（追加 `intervalDays, addedAt, modifiedAt, lastReviewAt`，null = `i64::MIN`）；新增 `rows.f64` 每行 2 个 f64（`difficulty, retention`，null = NaN）。字段原文、修改时刻、出处只对**这一页**的笔记从修改记录读一次（会话里按笔记缓存，写入后按笔记失效），不为取行装全库字段。
 

@@ -18,12 +18,14 @@ Future<EpubZipReader> _convertText(
   String name = 'input.txt',
   String title = 'テスト本',
   String? author,
+  BookLanguageEvidence language = BookLanguageEvidence.none,
 }) async {
   final File file = File('${dir.path}/$name');
   file.writeAsStringSync(content);
   final bytes = await TextToEpub.convert(
     file: file,
     title: title,
+    language: language,
     author: author,
   );
   return EpubZipReader(bytes);
@@ -178,6 +180,80 @@ void main() {
     },
   );
 
+  // BUG-6229: the book language is resolved from the evidence + the text,
+  // never hard-coded Japanese. It lands in the OPF dc:language and, as both
+  // xml:lang and lang (chapters are served as text/html, where xml:lang has no
+  // effect), on every document root.
+  void expectLanguage(EpubZipReader reader, String language) {
+    expect(
+      reader['OEBPS/content.opf'],
+      contains('<dc:language>$language</dc:language>'),
+    );
+    for (final String name in <String>[
+      'OEBPS/chapter-1.xhtml',
+      'OEBPS/nav.xhtml',
+    ]) {
+      expect(
+        reader[name],
+        contains('xml:lang="$language" lang="$language"'),
+        reason: name,
+      );
+    }
+  }
+
+  test('Japanese text is labelled ja', () async {
+    expectLanguage(
+      await _convertText(tmpDir, '吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。'),
+      'ja',
+    );
+  });
+
+  test('Chinese text is labelled zh, not ja', () async {
+    expectLanguage(
+      await _convertText(tmpDir, '我们今天去图书馆看书，然后一起吃晚饭。这本书很有意思。'),
+      'zh',
+    );
+  });
+
+  test('a language picked by the user wins over the text', () async {
+    expectLanguage(
+      await _convertText(
+        tmpDir,
+        '吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。',
+        language: const BookLanguageEvidence(picked: 'zh-Hant'),
+      ),
+      'zh-Hant',
+    );
+  });
+
+  test('Latin text takes the file-name language tag', () async {
+    expectLanguage(
+      await _convertText(
+        tmpDir,
+        'Il était une fois une petite fille qui vivait dans un village.',
+        name: 'conte.fr.txt',
+      ),
+      'fr',
+    );
+  });
+
+  test('unknown language: dc:language und and no lang on documents', () async {
+    final reader = await _convertText(
+      tmpDir,
+      'Il était une fois une petite fille qui vivait dans un village.',
+    );
+    expect(
+      reader['OEBPS/content.opf'],
+      contains('<dc:language>und</dc:language>'),
+    );
+    for (final String name in <String>[
+      'OEBPS/chapter-1.xhtml',
+      'OEBPS/nav.xhtml',
+    ]) {
+      expect(reader[name], isNot(contains('lang=')), reason: name);
+    }
+  });
+
   test('markdown headings map to <hN>', () async {
     final reader = await _convertText(
       tmpDir,
@@ -257,6 +333,7 @@ void main() {
       TextToEpub.convertText(
         content: '﻿一行目\r\n二行目\r\n\r\n<タグ> & 次',
         title: '貼り付け',
+        language: BookLanguageEvidence.none,
       ),
     );
     final String chapter = reader['OEBPS/chapter-1.xhtml']!;
@@ -483,7 +560,11 @@ void main() {
 
     late Uint8List syncBytes;
     final Duration syncCost = measureMinSync(kEventLoopStallSamples, () {
-      syncBytes = TextToEpub.convertText(content: content, title: '大きい本');
+      syncBytes = TextToEpub.convertText(
+        content: content,
+        title: '大きい本',
+        language: BookLanguageEvidence.none,
+      );
     });
     expect(
       syncCost,
@@ -494,7 +575,11 @@ void main() {
     final ({List<Uint8List> results, Duration minStall, List<Duration> stalls})
     measured = await measureMinEventLoopStall(
       kEventLoopStallSamples,
-      (int run) => TextToEpub.convert(file: file, title: '大きい本'),
+      (int run) => TextToEpub.convert(
+        file: file,
+        title: '大きい本',
+        language: BookLanguageEvidence.none,
+      ),
     );
     expect(
       measured.minStall,

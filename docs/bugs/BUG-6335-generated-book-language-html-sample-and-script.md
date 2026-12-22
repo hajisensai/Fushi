@@ -1,0 +1,6 @@
+## BUG-6335 · 生成的书判语言时被网页样式和同字母语言带偏
+- **报告**：2026-12-22（独立审查 BUG-6229 的修复时指出）
+- **真实性**：✅ 真 bug，两处。① HTML 导入把原始源码交给语言判定（`packages/fushi_engine/lib/media/audiobook/text_to_epub.dart` 的 `convertText`），取样（`packages/fushi_engine/lib/media/import/generated_book_language.dart` 的 `_sample`）只删标签本身，`<head>` 里 `<style>` / `<script>` 的内容占满 2 万字取样，日文 / 中文网页判成未知。同类：ッツ 重建（`packages/fushi_engine/lib/epub/ttu_book_rebuild.dart`）用 `Element.text`，节内的 `<style>` / `<script>` 同样算进正文；大段缩进空白也吃取样额度。② 文字判定 `detectSubtitleTextLanguage`（`packages/fushi_engine/lib/media/video/subtitle/asr_proofread/subtitle_evidence.dart`）数的是字符，西里尔一律 `ru`、阿拉伯一律 `ar`，而 `resolveSubtitleEvidenceLanguage` 只在判出 `en` 时才信标签，于是 `book.uk.txt` 被标成俄语、波斯语字幕轨被标成阿拉伯语。
+- **[x] ① 已修复** — 取样改用解析后的正文：`TextToEpub` 先解析成块再判语言，正文文字统一由 `xhtmlReadableText`（`packages/fushi_engine/lib/epub/xhtml_tree.dart`）取，跳过脚本 / 样式 / 模板，ッツ 重建同用；空白不占取样额度。`resolveSubtitleEvidenceLanguage` 改成按书写系统比：标签的语言（带 script 子标签时以子标签为准）用的就是判出的书写系统 → 保留标签，否则信文字；规则对所有书写系统同一条，字幕证据轨一并生效。文件名标记另补认保加利亚语、塞尔维亚语、波斯语与三字母码 `ukr` / `pol` / `bul` / `srp` / `fas`。
+- **[x] ② 已加自动化测试** — `packages/fushi_engine/test/media/import/generated_book_language_evidence_test.dart`（带大段样式 / 脚本的良构与不良构网页、ッツ 节内样式、缩进空白、同 / 异书写系统标签、字幕证据规则）。
+- **备注**：没有标签时西里尔仍判 `ru`、阿拉伯仍判 `ar`（文字分不出具体语言）。修复前已导入的书不迁移。

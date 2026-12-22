@@ -25,11 +25,19 @@ class FakeClassList {
 }
 
 function fakeElement(classes, dataset) {
+  // textContent 照真 DOM：读 = 自身文字 + 子节点文字，写 = 换掉全部子节点。
+  let ownText = '';
   const node = {
     classList: new FakeClassList(classes),
     dataset: { ...dataset },
+    attributes: {},
+    children: [],
+    className: classes.join(' '),
     innerHTML: '',
-    textContent: '',
+    get textContent() { return ownText + node.children.map((c) => c.textContent).join(''); },
+    set textContent(v) { ownText = String(v); node.children = []; },
+    appendChild(child) { node.children.push(child); return child; },
+    setAttribute(name, value) { node.attributes[name] = String(value); },
     replacedWith: null,
     replaceWith(next) { node.replacedWith = next; },
   };
@@ -49,6 +57,7 @@ function load() {
   const document = {
     documentElement: fakeElement([], {}),
     getElementById: (id) => (id === 'entries-container' ? container : null),
+    createElement: () => fakeElement([], {}),
   };
   const window = {};
   const ctx = vm.createContext({
@@ -107,4 +116,29 @@ test('普通动作按钮与远端词典角标随翻转重建', () => {
   h.refresh();
   assert.match(audio.innerHTML, /fushi-sf-icon/);
   assert.deepEqual({ ...remote.replacedWith }, { rebuiltApple: true });
+});
+
+// BUG-6279：制卡方案按钮（「+名字」）带着 data-mine-glyph，翻转时被 __fushiRefreshIcons 认出来
+// 重画。曾经它走「+」的画法，名字丢了只剩「+」（Apple 下成了 SF plus 图标）。
+test('设计系统翻转：方案按钮保留「+名字」与 ✓ 状态，不变成图标', () => {
+  const h = load();
+  const scheme = fakeElement(['inline-action-button', 'mine-scheme-button'],
+    { mineGlyph: 'add', mineSchemeLabel: 'Audio video' });
+  h.nodes.push(scheme);
+  h.paintMine(scheme);
+  assert.equal(scheme.textContent, '+Audio video');
+  assert.equal(scheme.children[0].className, 'mine-scheme-label',
+    'the name sits in its own block so it can ellipsize');
+
+  h.setApple(true);
+  h.refresh();
+  assert.equal(scheme.textContent, '+Audio video', 'Material → Apple keeps the name');
+  assert.equal(scheme.dataset.icon, undefined, 'a scheme button never becomes an SF icon');
+  assert.doesNotMatch(scheme.innerHTML, /fushi-sf-icon/);
+
+  scheme.dataset.mineGlyph = 'mined';
+  h.setApple(false);
+  h.refresh();
+  assert.equal(scheme.textContent, '✓Audio video', 'Apple → Material keeps the name and state');
+  assert.equal(scheme.attributes['aria-label'], 'Audio video');
 });

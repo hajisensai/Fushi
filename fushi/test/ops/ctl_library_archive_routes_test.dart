@@ -244,6 +244,52 @@ void main() {
     expect(await archivedAt(b), isNull);
   });
 
+  test('sync：默认只在本机；勾了才同步标记，取消与撤销同样收敛', () async {
+    const String archive = '${LibraryArchiveOps.root}/archive';
+    const String unarchive = '${LibraryArchiveOps.root}/unarchive';
+    final String uid = await addVideo('sync.mkv');
+    Map<String, Object?> body({bool? sync}) => <String, Object?>{
+      'keys': <String>['video:$uid'],
+      'sync': ?sync,
+    };
+    Future<VideoArchiveMark> mark() async =>
+        (await db.videoArchiveMarks())[uid]!;
+
+    await _call(ops, archive, body: body());
+    expect((await mark()).isShared, isFalse);
+
+    // 已归档的条目可以只补同步。
+    await _call(ops, archive, body: body(sync: true));
+    final VideoArchiveMark shared = await mark();
+    expect(shared.isSharedArchived, isTrue);
+    expect(shared.sharedArchivedAt, await archivedAt(uid));
+
+    // 只在本机取消：同步标记不动。
+    await _call(ops, unarchive, body: body());
+    expect(await archivedAt(uid), isNull);
+    expect((await mark()).sharedAt, shared.sharedAt);
+    expect((await mark()).isSharedArchived, isTrue);
+
+    // 连同步标记一起取消（本机此刻已不是归档状态也行），撤销再同步回去。
+    final FushiOp op_ = op(LibraryArchiveOps.unarchive);
+    final OpArgs args = OpArgs.direct(
+      LibraryArchiveOps.unarchive,
+      body: body(sync: true),
+    );
+    final Map<String, Object?> before = await op_.undo!.capture!(args);
+    final Object? r = await _call(ops, unarchive, body: body(sync: true));
+    final VideoArchiveMark cleared = await mark();
+    expect(cleared.isShared, isTrue);
+    expect(cleared.isSharedArchived, isFalse);
+    expect(cleared.sharedAt, greaterThan(shared.sharedAt));
+    final OpUndoOutcome undone = await op_.undo!.revert(
+      op_.undo!.record(args, before, r).payload,
+    );
+    expect(undone.status, OpUndoStatus.done);
+    expect((await mark()).sharedArchivedAt, shared.sharedArchivedAt);
+    expect((await mark()).sharedAt, greaterThan(cleared.sharedAt));
+  });
+
   test('library.video.unarchive 条件撤销：无冲突时回到原归档时刻，全部变化时判 superseded', () async {
     expect(LibraryArchiveOps.unarchive.id, 'library.video.unarchive');
     final String a = await addVideo('done.mkv');

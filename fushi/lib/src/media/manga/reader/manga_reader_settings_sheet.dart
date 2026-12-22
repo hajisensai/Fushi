@@ -403,7 +403,7 @@ List<MangaReaderPreferenceDescriptor> mangaReaderPreferenceDescriptors(
     key: 'ocrTrigger',
     kind: MangaReaderPreferenceKind.choice,
     title: t.manga_reader_ocr_trigger,
-    choices: const <String>['automatic', 'manual'],
+    choices: const <String>['automatic', 'manual', 'off'],
   ),
   MangaReaderPreferenceDescriptor(
     key: 'ocrProgressBadge',
@@ -505,6 +505,11 @@ class MangaReaderSettingsSheet extends StatefulWidget {
 /// 「保持屏幕常亮」（`keep_screen_awake`），全局作用域下照常可改，补丁由宿主经
 /// [splitMangaGlobalPatch] 分流过去，而不是写进漫画偏好里一个没人读的字段。
 const Set<String> _kWorkOnlyKeys = <String>{'fullscreen'};
+
+/// 只能按作品选的档位（键 → 值）：全局作用域不给出，避免一次停掉所有作品。
+const Map<String, Set<String>> _kWorkOnlyChoices = <String, Set<String>>{
+  'ocrTrigger': <String>{'off'},
+};
 
 /// 子开关 → 它依赖的主开关：主开关关着时子开关不起作用（如 Gamma 校正只在画质缩放
 /// 开着时参与转码，见 `MangaFitQuality.fromPreferences`），行置灰不可操作。
@@ -728,10 +733,11 @@ class _MangaReaderSettingsSheetState extends State<MangaReaderSettingsSheet>
       'theme' => t.manga_background_theme,
       _ => t.manga_background_black,
     },
-    'ocrTrigger' =>
-      value == 'manual'
-          ? t.manga_reader_ocr_manual
-          : t.manga_reader_ocr_automatic,
+    'ocrTrigger' => switch (value) {
+      'manual' => t.manga_reader_ocr_manual,
+      'off' => t.manga_reader_ocr_off,
+      _ => t.manga_reader_ocr_automatic,
+    },
     'ocrProgressBadge' => switch (value) {
       'edge' => t.manga_reader_ocr_progress_badge_edge,
       'hidden' => t.manga_reader_ocr_progress_badge_hidden,
@@ -925,11 +931,14 @@ class _MangaReaderSettingsSheetState extends State<MangaReaderSettingsSheet>
     _ => '$value',
   };
 
-  List<MangaPanelOption<String>> _options(MangaReaderPreferenceDescriptor d) =>
-      <MangaPanelOption<String>>[
-        for (final String choice in d.choices)
-          MangaPanelOption<String>(value: choice, label: _label(d.key, choice)),
-      ];
+  List<MangaPanelOption<String>> _options(
+    MangaReaderPreferenceDescriptor d,
+  ) => <MangaPanelOption<String>>[
+    for (final String choice in d.choices)
+      if (!_globalScope ||
+          !(_kWorkOnlyChoices[d.key]?.contains(choice) ?? false))
+        MangaPanelOption<String>(value: choice, label: _label(d.key, choice)),
+  ];
 
   /// 少而短的选项（方向、背景、OCR 触发）用整行按钮组；其余用选择行（点开弹层）。
   static const Set<String> _segmentedKeys = <String>{
@@ -953,7 +962,11 @@ class _MangaReaderSettingsSheetState extends State<MangaReaderSettingsSheet>
           subtitle: _scopeNote(d.key),
           icon: _rowIcon(d.key),
           info: switch (d.key) {
-            'ocrTrigger' => t.manga_reader_ocr_engine_note,
+            'ocrTrigger' =>
+              _globalScope
+                  ? t.manga_reader_ocr_engine_note
+                  : '${t.manga_reader_ocr_engine_note}\n'
+                        '${t.manga_reader_ocr_off_note}',
             'ocrProgressBadge' => t.manga_reader_ocr_progress_badge_note,
             _ => null,
           },

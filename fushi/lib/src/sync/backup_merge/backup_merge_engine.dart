@@ -82,8 +82,10 @@ import 'package:fushi_engine/sync/kinds/manifest_kind.dart'
         HostedManifestKind,
         ManifestKind,
         MediaLinksManifestKind,
+        NoticeStatesManifestKind,
         OnlineLibraryManifestKind,
-        TagsManifestKind;
+        TagsManifestKind,
+        VideoArchiveMarksManifestKind;
 import 'package:fushi_engine/sync/kinds/sync_kind.dart'
     show SyncKind, SyncKindId, kSyncKinds;
 import 'package:fushi_engine/sync/local_audio_library_store.dart'
@@ -781,6 +783,10 @@ class BackupMergeEngine extends BackupMergePreviewer {
           throw StateError('online library is not merged from backups');
         case BookFinishMarksManifestKind():
           throw StateError('book finish marks are not merged from backups');
+        case NoticeStatesManifestKind():
+          throw StateError('notice states are not merged from backups');
+        case VideoArchiveMarksManifestKind():
+          throw StateError('video archive marks are not merged from backups');
       }
     }
   }
@@ -2434,12 +2440,19 @@ class BackupMergeEngine extends BackupMergePreviewer {
 
   /// Bookmarks dedupe-union by {book_uid, section_index, norm_char_offset,
   /// created_at}, existence-guarded on epub_books(uid) so a bookmark for a book
-  /// the backup omitted is skipped（v82 换键后 guard 语义不变）.
+  /// the backup omitted is skipped（v82 换键后 guard 语义不变）. 两边都有的书签，用户
+  /// 标题 / 备注（v188）按 `text_edited_at` LWW 整组取较新的一侧，位置与 label 不动。
   Future<void> _mergeBookmarks() async {
     final List<String> cols = await _columnsExceptId('bookmarks');
     final String colList = cols.join(', ');
     final String selList = cols
-        .map((String c) => c == '"book_uid"' ? _srcBookUidRekey : 's.$c')
+        .map(
+          (String c) => switch (c) {
+            '"book_uid"' => _srcBookUidRekey,
+            '"text_edited_at"' => _landedStamp('s.text_edited_at'),
+            _ => 's.$c',
+          },
+        )
         .join(', ');
     await _target.write(
       BackupMergeTable.bookmarks,
@@ -2452,6 +2465,26 @@ class BackupMergeEngine extends BackupMergePreviewer {
       'AND t.section_index = s.section_index '
       'AND t.norm_char_offset = s.norm_char_offset '
       'AND t.created_at = s.created_at)',
+    );
+    if (_fillMissingOnly) return;
+    // 同一身份在备份里有多行时取戳最新的一行（确定性，不靠扫描次序）。
+    final String sameBookmark =
+        '$_srcBookUidRekey = bookmarks.book_uid '
+        'AND s.section_index = bookmarks.section_index '
+        'AND s.norm_char_offset = bookmarks.norm_char_offset '
+        'AND s.created_at = bookmarks.created_at';
+    final String newer = _srcStampNewer(
+      's.text_edited_at',
+      'bookmarks.text_edited_at',
+    );
+    await _target.write(
+      BackupMergeTable.bookmarks,
+      'UPDATE bookmarks SET (custom_title, note, text_edited_at) = '
+      '(SELECT s.custom_title, s.note, ${_landedStamp('s.text_edited_at')} '
+      'FROM $_srcAlias.bookmarks AS s WHERE $sameBookmark AND $newer '
+      'ORDER BY s.text_edited_at DESC, s.id DESC LIMIT 1) '
+      'WHERE EXISTS (SELECT 1 FROM $_srcAlias.bookmarks AS s '
+      'WHERE $sameBookmark AND $newer)',
     );
   }
 
@@ -3140,6 +3173,15 @@ BackupMergeCoverage backupMergeCoverageOf(SyncKindId id) => switch (id) {
     'which bookContent copies row-wise for books this device lacks; books '
     'both sides already have keep their local mark (the kernel lands into '
     'epub_books, the direct-write table bookContent owns)',
+  ),
+  SyncKindId.noticeStates => const BackupMergeExcluded(
+    'device-local tables on both sides (sync_baselines ledger, '
+    'update_feed_entries projection): neither travels in a backup',
+  ),
+  SyncKindId.videoArchiveMarks => const BackupMergeExcluded(
+    'archived_at travels row-wise with the video_books rows this device lacks '
+    '(videoFiles); the sync ledger is a device-local preference that never '
+    'leaves the device in a backup, and the marks come back from sync peers',
   ),
   SyncKindId.videoMetadata => const BackupMergeOwnStep(
     'scrape metadata rides on the video_books rows',

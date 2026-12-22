@@ -20,6 +20,7 @@ import 'package:fushi/src/mining/cross_app_audio/cross_app_audio_capture.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart';
 import 'package:fushi/src/pages/implementations/popup_settings_injection.dart';
+import 'package:fushi/src/utils/misc/learning_audio_ducking.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
@@ -877,6 +878,25 @@ void main() {
             '一直用旧音量）',
       );
       expect(after.head, contains('window.lookupAudioVolume = 0.4000'));
+    });
+
+    test('memo 键字段失效：iOS「压低其他音频」切换单词音频路由', () async {
+      final Directory tempDir = await Directory.systemTemp.createTemp(
+        'fushi_duckmemo',
+      );
+      addTearDown(() {
+        learningAudioDuckingEnabledReader = () => false;
+        if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
+      });
+      final MemoAppModel appModel = MemoAppModel()
+        ..appDirectoryOverride = tempDir;
+      final PopupStaticSettingsJs before = build(appModel);
+      expect(before.head, contains('__fushiWordAudioViaHost = false'));
+
+      learningAudioDuckingEnabledReader = () => true;
+      final PopupStaticSettingsJs after = build(appModel);
+      expect(after.revision, isNot(before.revision));
+      expect(after.head, contains('__fushiWordAudioViaHost = true'));
     });
   });
 

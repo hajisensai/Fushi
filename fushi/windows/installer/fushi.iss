@@ -36,6 +36,17 @@ DisableProgramGroupPage=yes
 ; 「覆盖用户选择」的风险。
 UsePreviousGroup=no
 PrivilegesRequired=lowest
+; BUG-6286：Inno 6.7 起 Setup 默认给自己开 RedirectionGuard（拒走非管理员建的
+; junction / 符号链接），而且子进程会继承——包括 [Run] 里 postinstall 拉起的 fushi.exe
+; （装完「启动 Fushi」与每次应用内更新后的重启）。官方 7.1.1 / 6.7.4 只修了「要提权的
+; 安装」，PrivilegesRequired=lowest 这种不提权的仍然继承（is7-whatsnew：
+; "will be addressed in a future version"）。于是被安装器拉起的 app 连同它起的
+; 每个子进程都走不了用户目录里的 junction：本机 Irodori-TTS 的 `.venv`（uv 的次版本
+; junction）报 `uv trampoline failed to spawn Python child process`，服务永远起不来，
+; 而用户自己从开始菜单再开一次就好。本安装器按当前用户、不提权写自己的
+; {localappdata}\Fushi，没有可被 junction 劫持去提权的边界，这项缓解对它没有保护价值，
+; 只会漏进 app：关掉。新装的 Irodori 环境也不再依赖 junction（IrodoriManifest.pythonRelease）。
+RedirectionGuard=no
 OutputDir={#OutputDir}
 OutputBaseFilename=fushi-{#AppVersion}-windows-setup
 Compression=lzma2

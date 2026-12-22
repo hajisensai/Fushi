@@ -326,7 +326,25 @@ void main() {
           },
         ],
       }),
-      allOf(contains('JP'), contains('7')),
+      allOf(contains('JP'), contains('7'), isNot(contains('≈'))),
+    );
+    // RWKV 牌组的到期数是估计，被每日上限截断时附上符合的张数。
+    expect(
+      _render('decks', <String, Object?>{
+        'decks': <Object?>[
+          <String, Object?>{
+            'id': 'd1',
+            'name': 'JP',
+            'new': 3,
+            'learn': 1,
+            'review': 400,
+            'reviewEligible': 1130,
+            'reviewByRwkv': true,
+            'total': 2000,
+          },
+        ],
+      }),
+      allOf(contains('≈400'), contains('1130')),
     );
     expect(
       _render('stats', <String, Object?>{

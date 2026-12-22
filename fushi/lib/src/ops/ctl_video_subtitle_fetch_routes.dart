@@ -11,6 +11,7 @@ import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfil
 import 'package:fushi_engine/media/video/subtitle/subtitle_work_identity.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/ops/ctl_write_outcome.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
 /// 在线字幕（Jimaku / OpenSubtitles / SubDL）的控制通道路由（CLI：`fushi_cli video
@@ -99,13 +100,13 @@ class CtlVideoSubtitleFetchHandlers {
           seriesLanguage: seriesLanguage,
         );
     if (report == null) throw CtlFailure.notFound('视频不存在：$bookUid');
-    return <String, Object?>{
+    return ctlWriteOutcome(<String, Object?>{
       'bookUid': bookUid,
       'outcome': report.outcome,
       if (report.installedPath != null) 'installedPath': report.installedPath,
       if (report.language != null) 'language': report.language,
       if (report.detail != null) 'detail': report.detail,
-    };
+    }, failed: report.outcome == SubtitleBackfillOutcome.failed.name);
   }
 
   Future<SubtitleBackfillTarget> _target(CtlCall call, String bookUid) async {

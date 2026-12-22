@@ -1186,12 +1186,35 @@ class NativePlayer extends PlatformPlayer {
   ///
   /// If [includeLibassSubtitles] is `true` *and* [PlayerConfiguration.libass] is `true`, then the
   /// screenshot will include the on-screen subtitles.
+  ///
+  /// Errors stay silent, as upstream: `null` when libmpv produced no frame.
+  /// Callers that must know why use [screenshotWithResult].
   @override
   Future<Uint8List?> screenshot(
       {String? format = 'image/jpeg',
       bool synchronized = true,
       bool includeLibassSubtitles = false,
       // Fushi patch: required with `image/x-fushi-bgra`, see [_ScreenshotData].
+      Uint8List? Function(int width, int height, int stride, Uint8List bgra)?
+          fushiRawTransform}) async {
+    final result = await screenshotWithResult(
+      format: format,
+      synchronized: synchronized,
+      includeLibassSubtitles: includeLibassSubtitles,
+      fushiRawTransform: fushiRawTransform,
+    );
+    return result.bytes;
+  }
+
+  /// Fushi patch: [screenshot] that also returns libmpv's result code for
+  /// `screenshot-raw` ([NativeScreenshotResult.error]). Upstream drops the
+  /// code, so "libmpv refused" (no video output configured, a hardware frame
+  /// it could not download, ...) and "no frame" were the same silent `null`.
+  /// Same parameters, locking and dispose contract as [screenshot].
+  Future<NativeScreenshotResult> screenshotWithResult(
+      {String? format = 'image/jpeg',
+      bool synchronized = true,
+      bool includeLibassSubtitles = false,
       Uint8List? Function(int width, int height, int stride, Uint8List bgra)?
           fushiRawTransform}) async {
     if (![
@@ -1265,20 +1288,29 @@ class NativePlayer extends PlatformPlayer {
         synchronized ? await lock.synchronized(capture) : await capture();
     switch (captured) {
       case null:
-        return null;
+        return const NativeScreenshotResult(null, 0);
+      case _FailedScreenshot(:final error):
+        return NativeScreenshotResult(
+          null,
+          error,
+          errorMessage: mpv.mpv_error_string(error).cast<Utf8>().toDartString(),
+        );
       // Fushi patch (`image/x-fushi-bgra`): the transform already ran on the
       // capture isolate; its bytes come back as the isolate's result as is.
       case _TransformedScreenshot(:final bytes):
-        return bytes;
+        return NativeScreenshotResult(bytes, 0);
       case _RawScreenshot():
         break;
     }
     final raw = captured;
     if (format == null) {
-      return raw.bytes.materialize().asUint8List();
+      return NativeScreenshotResult(raw.bytes.materialize().asUint8List(), 0);
     }
     // The encode never touches the handle, so [dispose] need not wait for it.
-    return compute(_encodeScreenshot, _ScreenshotEncodeData(raw, format));
+    return NativeScreenshotResult(
+      await compute(_encodeScreenshot, _ScreenshotEncodeData(raw, format)),
+      0,
+    );
   }
 
   /// Internal platform specific identifier for this [Player] instance.
@@ -2786,6 +2818,8 @@ class NativePlayer extends PlatformPlayer {
       // pause = yes
       // keep-open = yes
       // audio-display = no
+      // sub-auto = no (FUSHI)
+      // cover-art-auto = no (FUSHI)
       // network-timeout = 5
       // scale=bilinear
       // dscale=bilinear
@@ -2830,6 +2864,14 @@ class NativePlayer extends PlatformPlayer {
           'ao': 'null',
         'subs-fallback': 'yes',
         'subs-with-matching-audio': 'yes',
+        // FUSHI BUG-6302: libmpv attaches files lying next to the media by
+        // default (`<name>.srt/.lrc/.ass`, `<name>.jpg`, `cover.jpg`). A sidecar
+        // FFmpeg cannot parse logs an error-level "Can not open external file",
+        // which the error stream reports like a failed media. Every external
+        // track in Fushi is attached explicitly (`sub-add` / `audio-add` /
+        // `video-add`), so no player auto-attaches one.
+        'sub-auto': 'no',
+        'cover-art-auto': 'no',
       };
       // Other properties based on [PlayerConfiguration].
       properties.addAll(
@@ -3329,9 +3371,33 @@ class _ScreenshotData {
   );
 }
 
+/// Fushi patch: result of [NativePlayer.screenshotWithResult].
+final class NativeScreenshotResult {
+  /// The screenshot in the requested format. `null` when libmpv refused
+  /// ([error] < 0), returned no frame, or the raw transform declined it.
+  final Uint8List? bytes;
+
+  /// libmpv's result code for `screenshot-raw`: `0` when it ran, a negative
+  /// `mpv_error` when it refused (for example no configured video output, or
+  /// a hardware-decoded frame it could not download).
+  final int error;
+
+  /// libmpv's text for [error] (`mpv_error_string`); `null` when [error] is 0.
+  final String? errorMessage;
+
+  const NativeScreenshotResult(this.bytes, this.error, {this.errorMessage});
+}
+
 /// Fushi patch: what [_screenshotRaw] hands back to the calling isolate.
 sealed class _CapturedScreenshot {
   const _CapturedScreenshot();
+}
+
+/// Fushi patch: `screenshot-raw` failed; [error] is libmpv's `mpv_error`.
+final class _FailedScreenshot extends _CapturedScreenshot {
+  final int error;
+
+  const _FailedScreenshot(this.error);
 }
 
 /// Fushi patch (#3722 video-4): a captured BGRA frame. [bytes] is created on
@@ -3384,17 +3450,23 @@ _CapturedScreenshot? _screenshotRaw(_ScreenshotData data) {
   final pointers = args.map<Pointer<Utf8>>((e) {
     return e.toNativeUtf8();
   }).toList();
-  final Pointer<Pointer<Utf8>> arr = calloc.allocate(args.join().length);
+  // Fushi patch: `mpv_command_ret` reads a NULL-terminated pointer array.
+  // Upstream sized it by the arguments' text length (`args.join().length`
+  // bytes), which left the terminator partly outside the allocation.
+  final arr = calloc<Pointer<Utf8>>(args.length + 1);
   for (int i = 0; i < args.length; i++) {
     arr[i] = pointers[i];
   }
-  mpv.mpv_command_ret(
+  arr[args.length] = nullptr;
+  // Fushi patch: keep libmpv's result; upstream dropped it.
+  final error = mpv.mpv_command_ret(
     ctx,
     arr.cast(),
     result.cast(),
   );
 
-  _CapturedScreenshot? raw;
+  _CapturedScreenshot? raw =
+      error < 0 ? _FailedScreenshot(error) : null;
   // Fushi patch (`image/x-fushi-bgra`): a throwing transform is rethrown only
   // after the node and the argument buffers are freed below.
   Object? transformError;

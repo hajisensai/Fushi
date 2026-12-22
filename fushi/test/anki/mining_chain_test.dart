@@ -1,7 +1,10 @@
 // 制卡装饰链的形状（架构重构 K2 修正方案 (b)）：每种制卡目标 × 链角色该有哪几层、按什么顺序包，
 // 只由 miningChainLayers / MiningChainLayer 的枚举顺序给出。这里逐个钉住，改层序必须同时改这里。
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/anki/anki_auto_reposition.dart'
+    show AnkiAutoRepositionScheduler;
 import 'package:fushi/src/anki/mining_chain.dart';
+import 'package:fushi/src/anki/mining_sentence_tts_repository.dart';
 import 'package:fushi/src/anki/remote_mining_anki_repository.dart';
 import 'package:fushi/src/srs/srs_mining.dart';
 import 'package:fushi/src/sync/fushi_remote_mining_client.dart'
@@ -41,6 +44,11 @@ class _Backend implements BaseAnkiRepository {
   @override
   bool get forwardsToPairedDevice => false;
 
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _Scheduler implements AnkiAutoRepositionScheduler {
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
@@ -273,6 +281,28 @@ void main() {
       ),
       pairedHost: PairedHostBaseDeps(client: () => _Sender()),
     );
+
+    test('例句声音只接在本机发起的制卡链上：替对端制卡、来源回看不再合成一遍', () {
+      final MiningSentenceTtsDeps sentenceTts = MiningSentenceTtsDeps(
+        synthesizer: () => null,
+        reportFailure: (Object e, StackTrace st, {required bool notify}) {},
+      );
+      bool layered(MiningChainRole role) =>
+          buildMiningChain(
+                destination: const AnkiDestination(),
+                role: role,
+                localBackend: _Backend(readsSourceNotes: true),
+                deps: MiningLayerDeps(
+                  sentenceTts: sentenceTts,
+                  autoRepositionScheduler: (BaseAnkiRepository inner) =>
+                      _Scheduler(),
+                ),
+              )
+              is MiningSentenceTtsRepository;
+      expect(layered(MiningChainRole.remoteControl), isTrue);
+      expect(layered(MiningChainRole.host), isFalse);
+      expect(layered(MiningChainRole.sourceReview), isFalse);
+    });
 
     test('复习目标的来源回看：复习层在外，底座按后端能否读出处笔记选', () {
       final _Backend capable = _Backend(readsSourceNotes: true);

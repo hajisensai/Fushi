@@ -27,6 +27,7 @@ void main() {
       'bold',
       'textAlignment',
       'verticalAlignment',
+      'verticalText',
       'textColor',
       'bgColor',
       'outlineColor',

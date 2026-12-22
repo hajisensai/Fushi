@@ -24,6 +24,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualize
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_theme.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// 要生成主题的那首歌。
 @immutable
@@ -33,6 +34,7 @@ class LyricVisualizerAiThemeTrack {
     this.title,
     this.artist,
     this.timeline,
+    this.lyricsResolved = true,
   });
 
   final String uid;
@@ -41,6 +43,10 @@ class LyricVisualizerAiThemeTrack {
 
   /// 歌词；null / 空 = 纯音乐（按歌名生成）。
   final LyricTimeline? timeline;
+
+  /// [timeline] 是不是定论。false = 歌词还在加载 / 没查成，[timeline] 为 null 不代表
+  /// 纯音乐：自动生成要等它为 true，否则有歌词的歌会按歌名生成并缓存下来（BUG-6313）。
+  final bool lyricsResolved;
 }
 
 enum LyricVisualizerAiThemeStatus {
@@ -164,11 +170,18 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 宿主换到 [track] 时调。同一首重复调只更新歌词等信息，不重读。
+  /// 宿主换到 [track] 时调。同一首重复调只更新歌词等信息，不重读；歌词这时才有定论的，
+  /// 补上换歌那次没做的自动生成。
   Future<void> attach(LyricVisualizerAiThemeTrack track) async {
-    final bool same = _track?.uid == track.uid;
+    final LyricVisualizerAiThemeTrack? before = _track;
     _track = track;
-    if (same) return;
+    if (before?.uid == track.uid) {
+      if (before!.lyricsResolved || !track.lyricsResolved) return;
+      // 宿主在 didUpdateWidget 里调，让出这一帧的建树再通知（同下）。
+      await Future<void>.microtask(() {});
+      await _autoGenerateFor(track.uid);
+      return;
+    }
     // 不在这里通知：宿主在 initState / didUpdateWidget 里调，同步通知会在建树中途 setState。
     // 宿主随后的 build 本来就会读到新状态（[themeFor] 对新 uid 先回 null）。
     _record = LyricVisualizerAiThemeRecord.empty;
@@ -176,7 +189,18 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
     _status = _inFlight.contains(track.uid)
         ? LyricVisualizerAiThemeStatus.generating
         : LyricVisualizerAiThemeStatus.loading;
-    final LyricVisualizerAiThemeRecord loaded = await _store.load(track.uid);
+    final LyricVisualizerAiThemeRecord loaded;
+    try {
+      loaded = await _store.load(track.uid);
+    } on Object catch (e, stack) {
+      ErrorLogService.instance.log('LyricVisualizerAiTheme.load', e, stack);
+      if (_track?.uid != track.uid) return;
+      _set(() {
+        _failure = 'unexpected';
+        _status = LyricVisualizerAiThemeStatus.failed;
+      });
+      return;
+    }
     if (_disposed || _track?.uid != track.uid) return;
     _set(() {
       _record = loaded;
@@ -184,13 +208,25 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
         _status = LyricVisualizerAiThemeStatus.idle;
       }
     });
-    if (loaded.isEmpty &&
-        !_inFlight.contains(track.uid) &&
-        _aiEnabled() &&
-        _autoGenerate() &&
-        _resolveProvider() != null) {
-      await generate(auto: true);
+    await _autoGenerateFor(track.uid);
+  }
+
+  /// [uid] 那首还在播、歌词有定论、本机没有主题时自动生成一份。缓存还在读
+  /// （[LyricVisualizerAiThemeStatus.loading]）就不做：读完的那次 [attach] 会再判。
+  Future<void> _autoGenerateFor(String uid) async {
+    final LyricVisualizerAiThemeTrack? track = _track;
+    if (_disposed ||
+        track == null ||
+        track.uid != uid ||
+        !track.lyricsResolved ||
+        _status != LyricVisualizerAiThemeStatus.idle ||
+        !_record.isEmpty ||
+        !_autoGenerate() ||
+        !_aiEnabled() ||
+        _resolveProvider() == null) {
+      return;
     }
+    await generate(auto: true);
   }
 
   /// 为当前这首生成（覆盖已有的，旧的进上一版）。返回是否生成成功。
@@ -211,38 +247,28 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
       _status = LyricVisualizerAiThemeStatus.generating;
       _failure = null;
     });
-    AiMusicVisualizerTheme? theme;
     String? failure;
     try {
-      theme = await _generator(
+      final AiMusicVisualizerTheme? theme = await _generator(
         provider: provider,
         title: track.title,
         artist: track.artist,
         lyricsSnippet: aiVisualizerLyricsSnippet(track.timeline),
       );
-      if (theme == null) failure = 'empty';
+      if (theme != null) {
+        await _keep(track.uid, theme);
+        return true;
+      }
+      failure = 'empty';
     } on AiChatFailure catch (e) {
       failure = e.message;
+    } on Object catch (e, stack) {
+      // 生成 / 落盘的任何失败都要收口成 failed：漏出去的话 [_status] 一直停在
+      // generating，面板转圈、按钮不能再点（BUG-6312）。
+      ErrorLogService.instance.log('LyricVisualizerAiTheme.generate', e, stack);
+      failure = 'unexpected';
     } finally {
       _inFlight.remove(track.uid);
-    }
-    if (theme != null) {
-      // 以磁盘上的为底：换歌期间界面上的 _record 可能已经是别的歌。
-      final LyricVisualizerAiThemeRecord base = _track?.uid == track.uid
-          ? _record
-          : await _store.load(track.uid);
-      final LyricVisualizerAiThemeRecord next = base.replacedWith(
-        theme,
-        nowMs: _nowMs(),
-      );
-      await _store.save(track.uid, next);
-      if (_track?.uid == track.uid) {
-        _set(() {
-          _record = next;
-          _status = LyricVisualizerAiThemeStatus.idle;
-        });
-      }
-      return true;
     }
     if (_track?.uid == track.uid) {
       _set(() {
@@ -251,6 +277,24 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
       });
     }
     return false;
+  }
+
+  /// 把 [theme] 存成 [uid] 那首的当前主题（旧的进上一版），那首还在播就换上。
+  Future<void> _keep(String uid, AiMusicVisualizerTheme theme) async {
+    // 以磁盘上的为底：换歌期间界面上的 _record 可能已经是别的歌。
+    final LyricVisualizerAiThemeRecord base = _track?.uid == uid
+        ? _record
+        : await _store.load(uid);
+    final LyricVisualizerAiThemeRecord next = base.replacedWith(
+      theme,
+      nowMs: _nowMs(),
+    );
+    await _store.save(uid, next);
+    if (_track?.uid != uid) return;
+    _set(() {
+      _record = next;
+      _status = LyricVisualizerAiThemeStatus.idle;
+    });
   }
 
   /// 撤销上一次改动（生成 / 改回封面取色 / 撤销都算）。

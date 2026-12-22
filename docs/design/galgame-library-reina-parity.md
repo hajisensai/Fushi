@@ -192,6 +192,16 @@ Bangumi（实测 `GET /v0/subjects/935`、`POST /v0/search/subjects`）：
   `开发` 实测是纯字符串 `"TYPE-MOON"`。两种都必须解析，只认一种就会丢字段。
 - `tags` 项是 `{name, count, total_count}`。
 
+IGDB / SteamGridDB（2026-12-22 按官方文档核对，**没有真实凭据、未实测**）：
+- 都要用户自备凭据，默认关；开关开着且凭据填全才参与搜索，否则不发任何请求。凭据只存本机偏好
+  （`PrefPolicy.localCredential`），IGDB 的 access token 只在内存里。
+- IGDB：`POST https://id.twitch.tv/oauth2/token`（`client_credentials`，参数在表单体）换 token；
+  `POST https://api.igdb.com/v4/games`，头 `Client-ID` + `Authorization: Bearer`，体是查询语句；每秒 4 次。
+  `first_release_date` 会把只知道年 / 月的日期补齐，只有同日发行记录的 `date_format == 0` 才算到日；
+  主题 42 = Erotic；`total_rating` 是 0–100。条目页按 slug 寻址，地址存在快照的 `pageUrl`。
+- SteamGridDB：`https://www.steamgriddb.com/api/v2`，`Authorization: Bearer <key>`；
+  `/search/autocomplete/{term}`、`/games/id/{id}`、`/grids/game/{id}`、`/heroes/game/{id}`，信封 `{success, data}`，404 = 没有。
+
 ### 2.4 mixed 合并优先级
 
 | 字段 | 优先级 |

@@ -121,10 +121,19 @@ jobs:
       - name: UI libs upgrade watch unit tests
         if: ${{ !cancelled() && matrix.shard == 0 && steps.checkout.outcome == 'success' }}
         run: python3 tool/ui_libs_upgrade_watch_test.py
+      # develop push 复用 PR 绿结果的判定（release.yml suite-timings-pick）。
+      - name: Reuse PR results unit tests
+        if: ${{ !cancelled() && matrix.shard == 0 && steps.checkout.outcome == 'success' }}
+        run: python3 tool/ci_reuse_pr_results_test.py
       # 符号索引（tool/symindex）：改动文件判定 / 自动降级 / Rust hover 解析。
       - name: Symbol index unit tests
         if: ${{ !cancelled() && matrix.shard == 0 && steps.vendored.outcome == 'success' }}
         run: python3 tool/symindex/symdb_test.py
+      # 扩展宿主 ABI 引用抽取（tool/mihon/extract_extension_abi_refs.py）：经扩展自己的类调到的
+      # 继承成员要归到最近的宿主祖先，否则 MangaExtensionAbiTest 的夹具漏掉它（BUG-6270）。
+      - name: Extension ABI extractor unit tests
+        if: ${{ !cancelled() && matrix.shard == 0 && steps.checkout.outcome == 'success' }}
+        run: python3 tool/mihon/extract_extension_abi_refs_test.py
       # 无头服务端 job 的 Dart 包路径过滤（build-multiplatform.yml 的 changes job）：按行解析 pubspec 的
       # dependencies 段，段边界 / 注释 / dev_dependencies 不漏不多。
       - name: Server path filter unit tests

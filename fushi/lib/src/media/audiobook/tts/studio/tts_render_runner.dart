@@ -17,8 +17,8 @@
 /// - 入库是合并（`tts_chapter_set.dart`）：本次做的章换掉同一章的旧成品，这本书已有的
 ///   其它制作出来的章原样保留，整组按 spine 顺序排；现有有声书是导入的时整组替换。
 /// - 某句合成失败（重试用尽）不让整章失败：成品里放占位静音、记进这本书的未配音
-///   账本（`tts_render_unvoiced.dart`），任务结果带上句数，之后在制作台补回。整个
-///   引擎不可用（连续失败熔断）才让任务失败。
+///   账本（`tts_render_unvoiced.dart`），任务结果带上句数与来由，之后在制作台补回。
+///   某个声音的引擎不可用（这个声音连续失败熔断，按声音分别计数）才让任务失败。
 /// - 系列：选角表叠在系列声音指派上解析（`tts_series_cast.dart`）。
 /// - 演出稿（设计 §8）：每句按选角表的种子合成（单句写下的 → 作品默认；只对声明支持
 ///   种子的引擎生效，缓存键只含生效的字段）；跑过选角标注的章按「转场基础值 + 一拍」
@@ -52,12 +52,15 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart'
     show resolveFfmpegBackend;
+import 'package:fushi_engine/text/setting_map.dart';
+import 'package:fushi_engine/tts/cast/cast_setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/tts_silence.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_pause.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
+import 'package:fushi_engine/tts/render/tts_unvoiced.dart';
 import 'package:fushi_engine/tts/tts_audio_cache.dart';
 import 'package:fushi_engine/tts/tts_direction.dart';
 import 'package:fushi_engine/tts/tts_pronunciation.dart';
@@ -65,7 +68,7 @@ import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_retry.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
-import 'package:fushi_engine/tts/tts_reject_split.dart';
+import 'package:fushi_engine/tts/local/irodori_voice_pack_provider.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/asr_host/asr_host.dart';
@@ -183,7 +186,9 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     final TtsCastBundle bundle = await loadTtsCastBundle(appModel, job.bookKey);
     final TtsBookPlan plan = ttsPlanWithSubstitutions(
       await buildStudioPlan(loaded.book, tts),
-      bundle.series?.substitutions ?? const <CastTextSubstitution>[],
+      (await SettingMap.load()).renderingTable(
+        bundle.series?.substitutions ?? const <CastTextSubstitution>[],
+      ),
       cast: bundle.cast,
       roster: bundle.series?.roster ?? kTtsNoSeriesRoster,
     );
@@ -199,7 +204,6 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     // 实际下发的演出参数（种子）取决于引擎声明的能力，缓存键要跟着它算。
     final TtsCast cast = bundle.cast;
     final CastVoicingStore voicingStore = ttsVoicingStoreFor(appModel);
-    final CastVoicingLedger ledger = await voicingStore.load(job.bookKey);
     final TtsRenderKeying keying = await TtsRenderKeying.open(
       tts: tts,
       // 声音预设 + 声音包（`pack:<packId>/<group>`）：选角表里两类 id 都可能出现。
@@ -219,7 +223,6 @@ class AppTtsRenderRunner implements TtsRenderRunner {
         plan: plan,
         chapters: chapters,
         cast: cast,
-        ledger: ledger,
         voicingStore: voicingStore,
         keying: keying,
         tts: tts,
@@ -239,7 +242,6 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     required TtsBookPlan plan,
     required List<TtsRenderChapter> chapters,
     required TtsCast cast,
-    required CastVoicingLedger ledger,
     required CastVoicingStore voicingStore,
     required TtsRenderKeying keying,
     required TtsServices tts,
@@ -344,21 +346,27 @@ class AppTtsRenderRunner implements TtsRenderRunner {
       workDir: workDir,
       persistDir: persistDir,
     );
-    // 账本在入库成功后才落盘：入库失败时旧成品还在，账本得和它对得上。
-    reconcileTtsVoicingLedger(
-      ledger: ledger,
-      renderedLineIds: <String>{
-        for (final TtsRenderChapter c in chapters)
-          for (final int i in c.planIndices)
-            ttsSentenceLineId(plan.sentences[i]),
-      },
-      liveLineIds: <String>{
-        for (final TtsPlanSentence s in plan.sentences) ttsSentenceLineId(s),
-      },
-      failures: rendered.unvoiced,
+    // 账本在入库成功后才按最新盘上状态串行对账落盘：入库失败时旧成品还在，且不覆盖
+    // 渲染期间并发补回写进去的变更（BUG-6321）。
+    final Set<String> renderedLineIds = <String>{
+      for (final TtsRenderChapter c in chapters)
+        for (final int i in c.planIndices) ttsSentenceLineId(plan.sentences[i]),
+    };
+    final Set<String> liveLineIds = <String>{
+      for (final TtsPlanSentence s in plan.sentences) ttsSentenceLineId(s),
+    };
+    await voicingStore.update(
+      job.bookKey,
+      (CastVoicingLedger fresh) => reconcileTtsVoicingLedger(
+        ledger: fresh,
+        renderedLineIds: renderedLineIds,
+        liveLineIds: liveLineIds,
+        failures: rendered.unvoiced,
+      ),
     );
-    await voicingStore.save(job.bookKey, ledger);
-    job.unvoiced = rendered.unvoiced.length;
+    job
+      ..unvoiced = rendered.unvoiced.length
+      ..unvoicedCauses = _unvoicedCauses(rendered.unvoiced);
     onProgress(TtsRenderJobPhase.importing, 1, 1);
 
     try {
@@ -370,6 +378,12 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     }
     return check;
   }
+
+  static List<TtsUnvoicedCause> _unvoicedCauses(List<TtsUnvoicedLine> lines) =>
+      ttsUnvoicedCauses(<({String? voice, String code})>[
+        for (final TtsUnvoicedLine line in lines)
+          (voice: line.voice, code: line.code),
+      ]);
 
   /// 「重新生成」：开始前丢掉这些句的缓存音频（按各句自己的声音算键；不在本次渲染
   /// 范围内的句不处理——丢了也不会被重新合成）。被朗读会话 pin 住的删不掉，如实
@@ -423,7 +437,9 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     int done = 0;
     final List<TtsRenderedChapter> rendered = <TtsRenderedChapter>[];
     final List<TtsUnvoicedLine> unvoiced = <TtsUnvoicedLine>[];
-    final TtsUnvoicedBreaker breaker = TtsUnvoicedBreaker();
+    // 这次重编的章里配上了几句（本任务或缓存里的真音频；整章沿用的不算）。
+    int voicedLines = 0;
+    final TtsVoiceBreaker breaker = TtsVoiceBreaker();
     final Set<int> regenerate = job.regenerate.toSet();
     // 已编好的章按 spine 下标认（清单里的 section），与它在哪次任务里排第几无关：
     // 先只做第 2、3 章、再做全书时，2、3 两章直接沿用。
@@ -511,6 +527,7 @@ class AppTtsRenderRunner implements TtsRenderRunner {
           final List<String> texts = <String>[
             for (final int i in chapter.planIndices) textOf(i),
           ];
+          voicedLines += synth.audio.length;
           for (int k = 0; k < keys.length; k++) {
             if (!synth.failures.containsKey(keys[k])) continue;
             final int planIndex = chapter.planIndices[k];
@@ -650,6 +667,14 @@ class AppTtsRenderRunner implements TtsRenderRunner {
         ),
       );
     }
+    // 要重编的句子一句都没配上：入库只会拿静音换掉旧章，不论几句都停下（与漫画整卷
+    // 同一判据）。
+    if (ttsNothingVoiced(failed: unvoiced.length, voiced: voicedLines)) {
+      throw TtsRenderStopped(
+        kTtsMostlyUnvoicedCode,
+        causes: _unvoicedCauses(unvoiced),
+      );
+    }
     return (chapters: rendered, unvoiced: unvoiced);
   }
 
@@ -678,7 +703,7 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     required TtsAudioCache cache,
     required _SentenceVoice? Function(int planIndex) voiceOf,
     required TtsRenderFailure? Function(int planIndex) unavailableOf,
-    required TtsUnvoicedBreaker breaker,
+    required TtsVoiceBreaker breaker,
     required TtsRenderGate gate,
     required TtsRenderCancelToken cancel,
     required TtsCancelToken ttsCancel,
@@ -720,82 +745,96 @@ class AppTtsRenderRunner implements TtsRenderRunner {
       // 同一份声音被限流后的冷却截止时刻：一路拿到 429，同池其它路在发下一个请求前
       // 也等到这里（按服务端 Retry-After / 退避算出），不在冷却期里继续打服务端。
       DateTime? cooldownUntil;
+      IrodoriRenderLine lineFor(String key) {
+        final TtsChapterSentence<_SentenceVoice> item = byKey[key]!;
+        return (
+          key: key,
+          provider: item.voice.provider,
+          text: item.text,
+          direction: item.direction,
+        );
+      }
+
       Future<void> worker() async {
-        bool pendingGap = false;
-        while (firstError == null && !chapterCancel.isCancelled) {
-          if (next >= voiceKeys.length) return;
-          // 每句间隔：上一个请求真的发出去了（不是命中缓存）才等。
-          if (pendingGap) {
-            pendingGap = false;
-            try {
-              await ttsCancellableDelay(voice.gap, chapterCancel);
-            } on TtsFailure {
-              return;
-            }
-          }
-          final DateTime? until = cooldownUntil;
-          if (until != null) {
-            final Duration wait = until.difference(DateTime.now());
-            if (wait > Duration.zero) {
+        final IrodoriRenderWindow window = IrodoriRenderWindow(cache);
+        try {
+          bool pendingGap = false;
+          while (firstError == null && !chapterCancel.isCancelled) {
+            if (next >= voiceKeys.length) return;
+            // 每句间隔：上一个请求真的发出去了（不是命中缓存）才等。
+            if (pendingGap) {
+              pendingGap = false;
               try {
-                await ttsCancellableDelay(wait, chapterCancel);
+                await ttsCancellableDelay(voice.gap, chapterCancel);
               } on TtsFailure {
                 return;
               }
             }
-          }
-          if (firstError != null || chapterCancel.isCancelled) return;
-          if (next >= voiceKeys.length) return;
-          final String key = voiceKeys[next++];
-          await gate.acquire();
-          try {
-            if (firstError != null || chapterCancel.isCancelled) return;
-            // 在线引擎的临时失败（断连 / 超时 / 429 / 5xx）先有限次退避重试，
-            // 与朗读调度共用 ttsWithRetry；429 的处理按任务的「被限流时」
-            // （[ttsRenderRetryPolicy]）。用尽仍失败才判整章失败。
-            results[key] = await ttsWithRetry(
-              () => cache.obtain(key, (String outputPath) {
-                pendingGap = voice.gap > Duration.zero;
-                return ttsSynthesizeSplittingOnReject(
-                  voice.provider,
-                  byKey[key]!.text,
-                  outputPath: outputPath,
-                  cancel: chapterCancel,
-                  direction: byKey[key]!.direction,
-                );
-              }),
-              cancel: chapterCancel,
-              policy: retryPolicy,
-              onRetry: (int retry, TtsFailure failure, Duration delay) {
-                if (failure.code != TtsFailureCode.rateLimited) return;
-                final DateTime end = DateTime.now().add(delay);
-                final DateTime? current = cooldownUntil;
-                if (current == null || end.isAfter(current)) {
-                  cooldownUntil = end;
+            final DateTime? until = cooldownUntil;
+            if (until != null) {
+              final Duration wait = until.difference(DateTime.now());
+              if (wait > Duration.zero) {
+                try {
+                  await ttsCancellableDelay(wait, chapterCancel);
+                } on TtsFailure {
+                  return;
                 }
-              },
-            );
-            breaker.recordSuccess();
-            onSentencesDone(occurrences[key]!);
-          } catch (e, stack) {
-            // 这一句没配上：占位记账，接着做别的句子；连续失败到熔断线才判
-            // 引擎不可用、整章失败。
-            if (!chapterCancel.isCancelled &&
-                ttsFailureIsPerLine(e) &&
-                !breaker.recordFailure()) {
-              failures[key] = e;
+              }
+            }
+            if (firstError != null || chapterCancel.isCancelled) return;
+            if (next >= voiceKeys.length) return;
+            final String key = voiceKeys[next++];
+            await gate.acquire();
+            try {
+              if (firstError != null || chapterCancel.isCancelled) return;
+              // 在线引擎的临时失败（断连 / 超时 / 429 / 5xx）先有限次退避重试，
+              // 与朗读调度共用 ttsWithRetry；429 的处理按任务的「被限流时」
+              // （[ttsRenderRetryPolicy]）。用尽仍失败才判整章失败。
+              results[key] = await ttsWithRetry(
+                () => cache.obtain(key, (String outputPath) {
+                  pendingGap = voice.gap > Duration.zero;
+                  return window.synthesize(
+                    lineFor(key),
+                    outputPath: outputPath,
+                    cancel: chapterCancel,
+                    following: () => voiceKeys.skip(next).map(lineFor),
+                  );
+                }),
+                cancel: chapterCancel,
+                policy: retryPolicy,
+                onRetry: (int retry, TtsFailure failure, Duration delay) {
+                  if (failure.code != TtsFailureCode.rateLimited) return;
+                  final DateTime end = DateTime.now().add(delay);
+                  final DateTime? current = cooldownUntil;
+                  if (current == null || end.isAfter(current)) {
+                    cooldownUntil = end;
+                  }
+                },
+              );
+              breaker.recordSuccess(voice.group);
               onSentencesDone(occurrences[key]!);
-              continue;
+            } catch (e, stack) {
+              // 这一句没配上：占位记账，接着做别的句子；连续失败到熔断线才判
+              // 引擎不可用、整章失败。
+              if (!chapterCancel.isCancelled &&
+                  ttsFailureIsPerLine(e) &&
+                  !breaker.recordFailure(voice.group)) {
+                failures[key] = e;
+                onSentencesDone(occurrences[key]!);
+                continue;
+              }
+              if (firstError == null) {
+                firstError = e;
+                firstStack = stack;
+                chapterCancel.cancel();
+              }
+              return;
+            } finally {
+              gate.release();
             }
-            if (firstError == null) {
-              firstError = e;
-              firstStack = stack;
-              chapterCancel.cancel();
-            }
-            return;
-          } finally {
-            gate.release();
           }
+        } finally {
+          await window.close();
         }
       }
 

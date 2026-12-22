@@ -6,6 +6,7 @@ import 'package:fushi_engine/media/collections/library_organize/library_organize
 import 'package:fushi_engine/media/collections/library_organize/library_organize_service.dart';
 
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/ops/ctl_write_outcome.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/i18n/strings.g.dart';
 
@@ -88,14 +89,18 @@ List<CtlRoute> buildLibraryOrganizeCtlRoutesFor({
               : null,
           rulesOnly: rulesOnly,
         );
-        return <String, Object?>{
-          'status': r.status.name,
-          'runId': r.runId,
-          'changes': r.changes,
-          'proposals': r.proposals,
-          'requests': r.requests,
-          if (r.error != null) 'error': r.error,
-        };
+        return ctlWriteOutcome(
+          <String, Object?>{
+            'status': r.status.name,
+            'runId': r.runId,
+            'changes': r.changes,
+            'proposals': r.proposals,
+            'requests': r.requests,
+            if (r.error != null) 'error': r.error,
+          },
+          failed: r.status == LibraryOrganizeStatus.failed && r.changes == 0,
+          partial: r.status == LibraryOrganizeStatus.failed,
+        );
       },
     ),
     CtlRoute.get('$kLibraryOrganizeCtlRoot/runs', (CtlCall call) async {

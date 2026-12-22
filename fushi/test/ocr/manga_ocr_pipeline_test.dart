@@ -65,9 +65,13 @@ class MemoryCache implements OcrPageCache {
   Future<OcrPageResult?> read(int pageIndex) async => store['b/$pageIndex'];
 
   @override
-  Future<void> write(int pageIndex, OcrPageResult result) async {
+  Future<OcrPageResult> fill(
+    int pageIndex,
+    Future<OcrPageResult> Function() compute,
+  ) async {
+    final OcrPageResult result = await compute();
     writes.add(pageIndex);
-    store['b/$pageIndex'] = result;
+    return store['b/$pageIndex'] = result;
   }
 }
 
@@ -743,9 +747,9 @@ void main() {
       );
       // 先只把第 0、3 页跑进缓存（模拟边看边识别留下的页）。
       for (final int page in <int>[0, 3]) {
-        await cache.write(
+        await cache.fill(
           page,
-          await pipeline.processPage(pageIndex: page, image: pageImage(page)),
+          () => pipeline.processPage(pageIndex: page, image: pageImage(page)),
         );
       }
       detector.callsByPage.clear();
@@ -906,7 +910,7 @@ void main() {
           ),
         ],
       );
-      await legacy.write(0, old);
+      await legacy.fill(0, () async => old);
       final _FixedDetector detector = _FixedDetector(
         const <DetectedTextRegion>[],
       );
@@ -934,9 +938,9 @@ void main() {
 
     test('旧版缓存的页尺寸与当前页图不符：不补几何，整页重新识别', () async {
       final MemoryCache legacy = MemoryCache();
-      await legacy.write(
+      await legacy.fill(
         0,
-        const OcrPageResult(
+        () async => const OcrPageResult(
           pageIndex: 0,
           imageWidth: 499,
           imageHeight: 1000,
@@ -993,9 +997,9 @@ void main() {
         _ReplyLayoutRecognizer recognizer,
       ) async {
         final MemoryCache legacy = MemoryCache();
-        await legacy.write(
+        await legacy.fill(
           0,
-          OcrPageResult(
+          () async => OcrPageResult(
             pageIndex: 0,
             imageWidth: 500,
             imageHeight: 1000,

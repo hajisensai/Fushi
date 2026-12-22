@@ -360,6 +360,9 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
   /// [WebVideoTrackSelection]）。
   final WebVideoTrackSelection _webTrackSel = WebVideoTrackSelection();
 
+  /// 本机字幕档并成的轨（[_selectWebLocalSubtitleTrack]）key → 文件路径。
+  final Map<String, String> _webLocalSubtitlePaths = <String, String>{};
+
   /// 这一集生成的字幕（完整管线产物，登记在这一集的书 `subtitleSource` 上，重进时读回）：
   /// 作为一条可选轨并进 [_webTrackSel.tracks]（key 见 [webVideoGeneratedTrackKey]），站点换了视频
   /// key 而仍是这一集时按新 key 重挂。
@@ -1585,7 +1588,13 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
     bool secondary = false,
   }) {
     final String name = p.basename(path);
-    final String key = '${_webTrackSel.videoKey}|download:$name';
+    // 同一个文件还是同一条轨；同名的另一个文件是另一条，不顶掉已经选着的那条。
+    final String videoKey = _webTrackSel.videoKey;
+    String key = '$videoKey|download:$name';
+    for (int n = 2; !p.equals(_webLocalSubtitlePaths[key] ?? path, path); n++) {
+      key = '$videoKey|download:$n/$name';
+    }
+    _webLocalSubtitlePaths[key] = path;
     _webTrackSel.tracks[key] = WebVideoTrack(
       key: key,
       videoKey: _webTrackSel.videoKey,
@@ -1637,7 +1646,18 @@ final class _WebVideoPlaybackController extends _VideoPlaybackDriver
       return null;
     }
     final ImportedVideoSubtitle? imported = await _state
-        ._copyImportedSubtitleIntoLibrary(path);
+        ._copyImportedSubtitleIntoLibrary(
+          path,
+          inUse: <String>{
+            ?_webLocalSubtitlePaths[secondary
+                ? _webTrackSel.activeKey
+                : _webTrackSel.secondaryKey],
+          },
+          // 还没落成一集书时 bookUid 是整个站点的：按视频分目录。
+          storageKey: isWebVideoSiteBookUid(_state._activeBookUid)
+              ? '${_state._activeBookUid}#$videoKey'
+              : null,
+        );
     if (imported == null ||
         !_state.mounted ||
         !identical(_state._controller, controller) ||

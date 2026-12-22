@@ -1133,14 +1133,24 @@ class VoicevoxLocalEngine extends EngineChangeNotifier {
     await server.stop();
   }
 
+  /// 朗读要用 [endpoint] 时调用，语义同 [ensureManagedLocalService]：起不来 / 正在
+  /// 安装 / 没装好时抛任务级 [TtsFailureCode.localServiceUnavailable]。
   Future<void> ensureRunningFor(String endpoint) async {
-    if (!isSupported || !isInstalled || server.isRunning) return;
-    if (_autoStartBlocked || isInstalling) return;
+    if (!isSupported || settings.dir == null || server.isRunning) return;
     if (!localServiceEndpointIsManaged(endpoint, settings.port)) return;
-    final bool ok = await _launch();
-    if (!ok && server.phase == LocalServicePhase.failed) {
-      _autoStartBlocked = true;
-    }
+    await ensureManagedLocalService(
+      server: server,
+      port: settings.port,
+      blockedReason: isInstalling
+          ? kLocalServiceBlockedInstalling
+          : !isInstalled
+          ? kLocalServiceBlockedNotInstalled
+          : _autoStartBlocked
+          ? localServiceFailureReason(server)
+          : null,
+      launch: _launch,
+      onFailed: () => _autoStartBlocked = true,
+    );
   }
 
   @override
