@@ -73,6 +73,7 @@ enum _MangaContextAction {
   copyImage(ImageAction.copy),
   shareImage(ImageAction.share),
   saveImage(ImageAction.save),
+  searchImage(ImageAction.search),
   setCover;
 
   const _MangaContextAction([this.imageAction]);
@@ -386,7 +387,7 @@ class MangaPageActionsController {
     if (_host.pageActionsHostAlive) FushiToast.show(msg: t.copied_to_clipboard);
   }
 
-  /// 右键菜单的图片动作（保存 / 分享 / 复制）：与小说正文、插图册、缩放看图
+  /// 右键菜单的图片动作（保存 / 分享 / 复制 / 用图片搜索）：与小说正文、插图册、缩放看图
   /// 同一份动作本体（image_actions_sheet.dart 的 [runImageAction]；保存 =
   /// 手机写系统相册、桌面另存为）。作用于右键落点那一页 [pageIndex]（与长按面板
   /// 同一口径），不是当前跨页的主页：双页跨页右键左页，复制出来的必须是左页
@@ -400,7 +401,8 @@ class MangaPageActionsController {
       );
       return;
     }
-    await runImageAction(action, file);
+    if (!_host.pageActionsHostAlive) return;
+    await runImageAction(_host.pageActionsHostContext, action, file);
   }
 
   Future<void> _setPageAsCover(int pageIndex) async {
@@ -606,6 +608,7 @@ class MangaPageActionsController {
       case _MangaContextAction.copyImage:
       case _MangaContextAction.shareImage:
       case _MangaContextAction.saveImage:
+      case _MangaContextAction.searchImage:
         if (hitPage != null) {
           await _runPageImageAction(action.imageAction!, hitPage);
         }

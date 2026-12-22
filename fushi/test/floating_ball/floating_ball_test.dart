@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
+import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -704,6 +705,32 @@ void main() {
       expect(request.selectionRect, const Rect.fromLTWH(180, 350, 40, 20));
       // 反馈 1Mwaro8UTC：悬浮球拍照查词制卡要有例句——请求带上被点字所在的那一句。
       expect(request.sentence, '今日は晴れ');
+    });
+
+    testWidgets('选取页有「用图片搜索」入口，窄屏不溢出（反馈 GmRP58c-0v）', (
+      WidgetTester tester,
+    ) async {
+      tester.view.physicalSize = const Size(280, 600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ScreenOcrPickerPage(
+            imageBytes: img.encodePng(img.Image(width: 1, height: 1)),
+            result: const SystemOcrPageResult(
+              lines: <SystemOcrTextLine>[],
+              imageWidth: 1,
+              imageHeight: 1,
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(tester.takeException(), isNull);
+      final Rect button = tester.getRect(
+        find.byKey(const ValueKey<String>('screen_ocr_picker_visual_search')),
+      );
+      expect(button.right, lessThanOrEqualTo(280));
     });
   });
 

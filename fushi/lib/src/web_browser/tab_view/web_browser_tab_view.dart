@@ -10,6 +10,8 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
+import 'package:fushi/src/visual_search/visual_search_flow.dart'
+    show offerVisualSearchAfterOcr;
 import 'package:share_plus/share_plus.dart' show XFile;
 import 'package:url_launcher/url_launcher.dart';
 
@@ -1143,17 +1145,23 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
       );
     } on Exception catch (error, stack) {
       ErrorLogService.instance.log('WebBrowserTabView.ocr', error, stack);
-      FushiToast.show(
-        msg: t.floating_ball_ocr_failed,
-        severity: ToastSeverity.error,
+      if (!mounted) return;
+      await offerVisualSearchAfterOcr(
+        context,
+        reason: t.floating_ball_ocr_failed,
+        bytes: bytes,
       );
       return;
     }
+    if (!mounted) return;
     if (result.isEmpty) {
-      FushiToast.show(msg: t.floating_ball_ocr_empty);
+      await offerVisualSearchAfterOcr(
+        context,
+        reason: t.floating_ball_ocr_empty,
+        bytes: bytes,
+      );
       return;
     }
-    if (!mounted) return;
     await Navigator.of(context).push<void>(
       PageRouteBuilder<void>(
         opaque: true,

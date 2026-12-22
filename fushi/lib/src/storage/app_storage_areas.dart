@@ -662,7 +662,7 @@ enum AppStorageArea implements StorageArea {
   ),
 
   /// 制卡「拍照」的暂存 `<平台 support>/camera`（制卡对话框开着时引用着，不放开删除；
-  /// 下同四项）。
+  /// 下面的选择音频 / 选择图片同理）。
   creatorCamera(
     id: 'creator_camera',
     root: StorageRootId.platformSupport,
@@ -672,24 +672,25 @@ enum AppStorageArea implements StorageArea {
     deletabilityOverride: StorageEntryDeletability.no,
   ),
 
-  /// 制卡「裁剪图片」的暂存 `<平台 support>/copyCrop`。
+  /// 旧版制卡「裁剪图片」的暂存 `<平台 support>/copyCrop`：不再写入，残留可以清。
   creatorCopyCrop(
     id: 'creator_copy_crop',
     root: StorageRootId.platformSupport,
     relativePath: 'copyCrop',
     category: StorageCategoryId.cache,
     lifecycle: StorageLifecycle.cache,
-    deletabilityOverride: StorageEntryDeletability.no,
+    deletabilityOverride: StorageEntryDeletability.confirm,
   ),
 
-  /// 裁剪对话框的暂存 `<平台 support>/crop`。
+  /// 旧版裁剪对话框的暂存 `<平台 support>/crop`：不再写入（每次裁剪各写一份进程会话里的
+  /// 临时件），残留可以清。
   creatorCrop(
     id: 'creator_crop',
     root: StorageRootId.platformSupport,
     relativePath: 'crop',
     category: StorageCategoryId.cache,
     lifecycle: StorageLifecycle.cache,
-    deletabilityOverride: StorageEntryDeletability.no,
+    deletabilityOverride: StorageEntryDeletability.confirm,
   ),
 
   /// 制卡「选择音频」的暂存 `<平台 support>/audioRecorder`。

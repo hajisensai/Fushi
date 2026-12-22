@@ -198,11 +198,13 @@ extension _ReaderChrome on _ReaderFushiPageState {
     BuildContext? menuContext,
   }) async {
     if (!mounted || !isWindowsPlatform) return;
+    final BuildContext anchor = menuContext ?? context;
     await showImageCopyContextMenu(
-      menuContext ?? context,
+      anchor,
       globalPosition,
       onCopy: () => _copyReaderImageToClipboard(imgUrl),
       onSave: () => _saveReaderImage(imgUrl),
+      onSearch: () => _searchReaderImage(anchor, imgUrl),
     );
   }
 
@@ -944,7 +946,21 @@ extension _ReaderChrome on _ReaderFushiPageState {
       );
       return;
     }
-    await runImageAction(ImageAction.save, file);
+    await runImageAction(context, ImageAction.save, file);
+  }
+
+  /// Windows 右键菜单的「用图片搜索」：与面板同一条裁切 → 确认 → 上传流程。
+  Future<void> _searchReaderImage(BuildContext anchor, String imgUrl) async {
+    final File? file = _readerImageFileForUrl(imgUrl);
+    if (file == null) {
+      FushiToast.show(
+        msg: t.reader_image_file_unavailable,
+        severity: ToastSeverity.error,
+      );
+      return;
+    }
+    if (!anchor.mounted) return;
+    await runImageAction(anchor, ImageAction.search, file);
   }
 
   Future<void> _copyReaderImageToClipboard(String imgUrl) async {

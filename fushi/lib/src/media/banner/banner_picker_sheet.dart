@@ -30,7 +30,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/banner/banner_book_scan.dart'
     show bannerNeedsCrop, kBannerAspect;
 import 'package:fushi/src/pages/implementations/crop_image_dialog_page.dart'
-    show showCropImageDialog;
+    show discardCroppedImage, showCropImageDialog;
 import 'package:fushi/src/reader/illustration_aspect_probe.dart'
     show ImagePixelSize, probeIllustrationSizes;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
@@ -255,7 +255,12 @@ class _BannerPickerSheetState extends State<BannerPickerSheet> {
       if (cropped == null) return false;
       chosen = cropped;
     }
-    await _target.apply(chosen, sourceUrl: sourceUrl);
+    try {
+      await _target.apply(chosen, sourceUrl: sourceUrl);
+    } finally {
+      // 落盘的是副本，裁切件用完就删。
+      if (!identical(chosen, file)) await discardCroppedImage(chosen);
+    }
     FushiToast.show(msg: t.media_banner_applied);
     return true;
   }
