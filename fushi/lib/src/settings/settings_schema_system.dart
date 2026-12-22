@@ -26,6 +26,8 @@ import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart'
     show kReviewAppBadgePref, updateFeedEnabledPref;
 import 'package:fushi/src/platform/home_widgets/home_widget_channel.dart';
+import 'package:fushi/src/platform/home_widgets/review_badge.dart';
+import 'package:fushi/src/settings/setting_applicability.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_common.dart'
     show openFeedbackCenter, openFeedbackWithLogs;
@@ -388,22 +390,33 @@ SettingsDestination buildSystemDestination() {
           ),
           SettingsSwitchItem(
             id: 'system.review_app_badge',
-            visible: (SettingsContext c) =>
-                hostPlatform.isIOS &&
-                c.appModel.moduleVisibility.isEnabled(ModuleId.srs),
+            requiresModules: reviewBadgeModules,
+            applicability: reviewBadgeApplicability,
             title: t.srs_review_app_badge,
             subtitle: t.srs_review_app_badge_hint,
             icon: FushiIcons.notifications,
             defaultValue: false,
-            value: (SettingsContext c) => c.ref
-                .read(preferencesRepositoryProvider)
-                .get(kReviewAppBadgePref),
+            value: (SettingsContext c) => effectiveReviewBadge(
+              SettingApplicabilityInputs(
+                modules: c.appModel.moduleVisibility,
+                prefs: c.prefs,
+              ),
+              c.prefs.get(kReviewAppBadgePref),
+            ),
             onChanged: (SettingsContext c, bool value) async {
-              final PreferencesRepository prefs = c.ref.read(
-                preferencesRepositoryProvider,
+              final PreferencesRepository prefs = c.prefs;
+              // 用户确认权限期间可能已关掉复习模块，不让晚到的授权重新打开它。
+              bool available() => effectiveReviewBadge(
+                SettingApplicabilityInputs(
+                  modules: c.appModel.moduleVisibility,
+                  prefs: prefs,
+                ),
+                true,
               );
+              if (!available()) return;
               final bool allowed =
                   value && await HomeWidgetChannel().requestReviewBadge();
+              if (!available()) return;
               await prefs.set(kReviewAppBadgePref, allowed);
               c.refresh();
             },
