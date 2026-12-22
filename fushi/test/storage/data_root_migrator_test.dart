@@ -1577,23 +1577,25 @@ void main() {
         int seen = 0;
         String? renamedEntry;
         String? copiedEntry;
-        DataRootMigrator.debugTopLevelRenameError = (String name) {
-          if (name == 'fushi_books' || name == 'audiobooks') {
-            seen++;
-            if (seen == 1) {
-              renamedEntry = name;
-              return null;
-            }
-            copiedEntry = name;
-            return const FileSystemException(
-              'Operation not permitted',
-              '',
-              OSError('EPERM', 1),
-            );
-          }
-          return null;
-        };
-        addTearDown(() => DataRootMigrator.debugTopLevelRenameError = null);
+        DataRootMigrator.debugFaultInjector =
+            (DataRootMigrationStep step, String path) {
+              if (step != DataRootMigrationStep.moveRename) return;
+              final String name = p.basename(path);
+              if (name == 'fushi_books' || name == 'audiobooks') {
+                seen++;
+                if (seen == 1) {
+                  renamedEntry = name;
+                  return;
+                }
+                copiedEntry = name;
+                throw const FileSystemException(
+                  'Operation not permitted',
+                  '',
+                  OSError('EPERM', 1),
+                );
+              }
+            };
+        addTearDown(() => DataRootMigrator.debugFaultInjector = null);
 
         await expectLater(
           const DataRootMigrator().migrate(
@@ -1658,23 +1660,25 @@ void main() {
         int seen = 0;
         String? renamedEntry;
         String? failedEntry;
-        DataRootMigrator.debugTopLevelRenameError = (String name) {
-          if (name == 'fushi_books' || name == 'audiobooks') {
-            seen++;
-            if (seen == 1) {
-              renamedEntry = name;
-              return null;
-            }
-            failedEntry = name;
-            return const FileSystemException(
-              'No such file or directory',
-              '',
-              OSError('ENOENT', 2),
-            );
-          }
-          return null;
-        };
-        addTearDown(() => DataRootMigrator.debugTopLevelRenameError = null);
+        DataRootMigrator.debugFaultInjector =
+            (DataRootMigrationStep step, String path) {
+              if (step != DataRootMigrationStep.moveRename) return;
+              final String name = p.basename(path);
+              if (name == 'fushi_books' || name == 'audiobooks') {
+                seen++;
+                if (seen == 1) {
+                  renamedEntry = name;
+                  return;
+                }
+                failedEntry = name;
+                throw const FileSystemException(
+                  'No such file or directory',
+                  '',
+                  OSError('ENOENT', 2),
+                );
+              }
+            };
+        addTearDown(() => DataRootMigrator.debugFaultInjector = null);
 
         await expectLater(
           const DataRootMigrator().migrate(
@@ -1738,17 +1742,19 @@ void main() {
           p.join(defaultSupport.path, 'shared_preferences.json'),
         )..writeAsStringSync('{"data_root":"old"}');
 
-        DataRootMigrator.debugTopLevelRenameError = (String name) {
-          if (name == 'local_audio_1.db') {
-            return const FileSystemException(
-              'Operation not permitted',
-              '',
-              OSError('EPERM', 1),
-            );
-          }
-          return null;
-        };
-        addTearDown(() => DataRootMigrator.debugTopLevelRenameError = null);
+        DataRootMigrator.debugFaultInjector =
+            (DataRootMigrationStep step, String path) {
+              if (step != DataRootMigrationStep.moveRename) return;
+              final String name = p.basename(path);
+              if (name == 'local_audio_1.db') {
+                throw const FileSystemException(
+                  'Operation not permitted',
+                  '',
+                  OSError('EPERM', 1),
+                );
+              }
+            };
+        addTearDown(() => DataRootMigrator.debugFaultInjector = null);
 
         await expectLater(
           const DataRootMigrator().migrate(
