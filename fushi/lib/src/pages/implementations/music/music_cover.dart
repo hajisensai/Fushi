@@ -1,21 +1,22 @@
 import 'dart:io';
-import 'dart:typed_data';
-import 'dart:ui' as ui;
-
-import 'package:flutter/foundation.dart' show SynchronousFuture;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi_music/fushi_music.dart';
 
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_cover.dart'
-    show musicRemoteCoverProvider;
+    show
+        MusicEmbeddedCoverImage,
+        lyricVisualizerCoverProvider,
+        musicRemoteCoverProvider;
 import 'package:fushi/src/media/music/server/interconnect_music_client.dart'
     show fushiHostMusicCoverProvider;
 import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
 
-// 在线封面请求头定义在歌词动画框架的封面工具里（样式不 import 页面文件），这里转出给页面用。
+// 封面图源定义在歌词动画框架的封面工具里（样式不 import 页面文件），这里转出给页面用。
 export 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_cover.dart'
-    show kMusicCoverRequestHeaders;
+    show
+        MusicEmbeddedCoverCache,
+        MusicEmbeddedCoverImage,
+        kMusicCoverRequestHeaders;
 import 'package:fushi/src/pages/implementations/music/music_disc_face.dart';
 import 'package:fushi/src/utils/components/fushi_generated_cover.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
@@ -24,79 +25,6 @@ import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
-import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
-
-/// 内嵌封面字节的进程内缓存（按音频路径）。取封面要读整个文件头里的图片块，放后台
-/// isolate；同一张专辑的封面在网格 / 专辑页 / 播放条里会被要很多次，缓存最近 64 张。
-class MusicEmbeddedCoverCache {
-  MusicEmbeddedCoverCache._();
-
-  static final MusicEmbeddedCoverCache instance = MusicEmbeddedCoverCache._();
-
-  static const int _capacity = 64;
-  final Map<String, Future<Uint8List?>> _cache = <String, Future<Uint8List?>>{};
-
-  Future<Uint8List?> load(String audioPath) {
-    final Future<Uint8List?>? hit = _cache.remove(audioPath);
-    if (hit != null) {
-      _cache[audioPath] = hit; // 移到最近
-      return hit;
-    }
-    final Future<Uint8List?> loading = runIsolateWithRoots(
-      () => readMusicEmbeddedCover(audioPath),
-    );
-    _cache[audioPath] = loading;
-    while (_cache.length > _capacity) {
-      _cache.remove(_cache.keys.first);
-    }
-    return loading;
-  }
-}
-
-/// 曲目内嵌封面的 [ImageProvider]（字节来自 [MusicEmbeddedCoverCache]，与 [MusicCover]
-/// 显示的同一份）：歌词页流体背景、封面取色这类只认 [ImageProvider] 的消费方用它接上
-/// 只有内嵌封面的曲目。按音频路径判等，同一首不重复解码。
-@immutable
-class MusicEmbeddedCoverImage extends ImageProvider<MusicEmbeddedCoverImage> {
-  const MusicEmbeddedCoverImage(this.audioPath);
-
-  /// 带内嵌封面的音频文件路径。
-  final String audioPath;
-
-  @override
-  Future<MusicEmbeddedCoverImage> obtainKey(ImageConfiguration configuration) =>
-      SynchronousFuture<MusicEmbeddedCoverImage>(this);
-
-  @override
-  ImageStreamCompleter loadImage(
-    MusicEmbeddedCoverImage key,
-    ImageDecoderCallback decode,
-  ) => MultiFrameImageStreamCompleter(
-    codec: _loadCodec(key, decode),
-    scale: 1,
-    debugLabel: 'MusicEmbeddedCoverImage(${key.audioPath})',
-  );
-
-  static Future<ui.Codec> _loadCodec(
-    MusicEmbeddedCoverImage key,
-    ImageDecoderCallback decode,
-  ) async {
-    final Uint8List? bytes = await MusicEmbeddedCoverCache.instance.load(
-      key.audioPath,
-    );
-    if (bytes == null || bytes.isEmpty) {
-      throw StateError('no embedded cover in ${key.audioPath}');
-    }
-    return decode(await ui.ImmutableBuffer.fromUint8List(bytes));
-  }
-
-  @override
-  bool operator ==(Object other) =>
-      other is MusicEmbeddedCoverImage && other.audioPath == audioPath;
-
-  @override
-  int get hashCode => audioPath.hashCode;
-}
 
 /// 音乐页的悬停不放大（用户 2026-10-29：「音乐这鼠标悬浮上去会放大，砍掉」），
 /// 只留 3D 倾斜、扫光与投影。音乐里所有 [FushiHoverLift] 一律传它。
@@ -282,44 +210,20 @@ Widget musicDiscArtImage(String path) => MusicDiscFace(
   ],
 );
 
-/// [MusicCover] 同一套来源规则下的封面 provider（取色用，[size] 同显示尺寸）：
-/// `http(s)://` 走 [musicRemoteCoverProvider]（磁盘缓存），本地文件走 [FileImage]；没有封面文件时
-/// 用 [embeddedFromPath] 的内嵌封面（[MusicEmbeddedCoverImage]）；都没有返回 null。
+/// [MusicCover] 同一套来源规则（[lyricVisualizerCoverProvider]）下的封面 provider（取色用，
+/// [size] 同显示尺寸，按它解码）；没有封面返回 null。
 ImageProvider? musicCoverImageProvider(
   String? coverPath, {
   double size = 64,
   String? embeddedFromPath,
 }) {
-  final String? file = coverPath;
-  final int width = (size * 2).round();
-  if (file == null || file.isEmpty) {
-    final String? embedded = embeddedFromPath;
-    return embedded == null || embedded.isEmpty
-        ? null
-        : ResizeImage.resizeIfNeeded(
-            width,
-            null,
-            MusicEmbeddedCoverImage(embedded),
-          );
-  }
-  if (file.startsWith('http://') || file.startsWith('https://')) {
-    return ResizeImage.resizeIfNeeded(
-      width,
-      null,
-      musicRemoteCoverProvider(file),
-    );
-  }
-  final ImageProvider? host = fushiHostMusicCoverProvider(file);
-  if (host != null) return ResizeImage.resizeIfNeeded(width, null, host);
-  // 封面文件不在了（移走 / 删了还没重扫）：与 [MusicCover] 同样退回内嵌封面。
-  if (!File(file).existsSync()) {
-    return musicCoverImageProvider(
-      null,
-      size: size,
-      embeddedFromPath: embeddedFromPath,
-    );
-  }
-  return ResizeImage.resizeIfNeeded(width, null, FileImage(File(file)));
+  final ImageProvider? provider = lyricVisualizerCoverProvider((
+    coverPath: coverPath,
+    embeddedFromPath: embeddedFromPath,
+  ));
+  return provider == null
+      ? null
+      : ResizeImage.resizeIfNeeded((size * 2).round(), null, provider);
 }
 
 /// 专辑有没有封面来源（目录 / 缓存封面文件，或曲目内嵌封面）。没有时色块不放

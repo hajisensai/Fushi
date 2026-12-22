@@ -3,17 +3,22 @@
 library;
 
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart' show MethodCall, MethodChannel;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/media/music/music_cover_source.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/media/music/lyrics/visualizer/backgrounds/background_scene.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_assets.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_cover.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_frame.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_registry.dart';
+import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_view.dart';
 import 'package:fushi/src/utils/net/app_http_image.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
@@ -24,6 +29,9 @@ import '../../../helpers/real_until.dart';
 import 'visualizer_test_helpers.dart';
 
 String _l() => 'label';
+
+ImageProvider? _provider(String path) =>
+    lyricVisualizerCoverProvider((coverPath: path, embeddedFromPath: null));
 
 const LyricVisualizerTuningSection _adv = LyricVisualizerTuningSection(
   key: 'adv',
@@ -704,14 +712,11 @@ void main() {
 
     test('没有封面：provider 为 null，加载器不抛', () {
       expect(lyricVisualizerCoverProvider(null), isNull);
-      expect(lyricVisualizerCoverProvider('Z:/no/such/file.png'), isNull);
-      expect(
-        lyricVisualizerCoverProvider('https://example.com/a.jpg'),
-        isNotNull,
-      );
+      expect(_provider('Z:/no/such/file.png'), isNull);
+      expect(_provider('https://example.com/a.jpg'), isNotNull);
       // 在线封面落磁盘缓存：各尺寸 / 取色共用一次下载，切回听过的歌不重下。
       expect(
-        lyricVisualizerCoverProvider('https://example.com/a.jpg'),
+        _provider('https://example.com/a.jpg'),
         isA<AppCachedHttpImage>().having(
           (AppCachedHttpImage p) => p.headers,
           'headers',
@@ -722,6 +727,86 @@ void main() {
         ..load(null);
       expect(l.image, isNull);
       l.dispose();
+    });
+
+    // 反馈 ZlmDvCTNKQ：只有内嵌封面的歌 coverPath 为空，画面层只拿路径就当成没有封面。
+    test('只有内嵌封面 / 封面文件已不在：用内嵌封面，不当成没有封面', () {
+      const MusicPlayItem item = MusicPlayItem(
+        trackUid: 'a',
+        path: '/m/a.flac',
+        title: 'a',
+        embeddedCoverPath: '/m/a.flac',
+      );
+      const MusicEmbeddedCoverImage embedded = MusicEmbeddedCoverImage(
+        '/m/a.flac',
+      );
+      expect(lyricVisualizerCoverProvider(item.coverSource), embedded);
+      expect(
+        lyricVisualizerCoverProvider((
+          coverPath: 'Z:/no/such/file.png',
+          embeddedFromPath: '/m/a.flac',
+        )),
+        embedded,
+      );
+      expect(
+        const MusicPlayItem(
+          trackUid: 'b',
+          path: '/m/b.flac',
+          title: 'b',
+          coverPath: '',
+        ).coverSource,
+        isNull,
+      );
+    });
+
+    test('背景图源：选封面时只有内嵌封面也用它，不回落素材图', () async {
+      final Directory packs = await Directory.systemTemp.createTemp(
+        'lyric-bg-source-',
+      );
+      addTearDown(() => packs.delete(recursive: true));
+      final LyricVisualizerAssetStore store = LyricVisualizerAssetStore(packs);
+      final Directory pack = await Directory(
+        p.join(packs.path, kLyricVisualizerBackgroundAssetStyle, 'pack'),
+      ).create(recursive: true);
+      await File(p.join(pack.path, 'custom.png')).writeAsBytes(<int>[1]);
+      final LyricBgImageSource s = LyricBgImageSource(
+        openStore: () async => store,
+      );
+      addTearDown(s.dispose);
+      const MusicCoverSource cover = (
+        coverPath: null,
+        embeddedFromPath: '/m/a.flac',
+      );
+      MusicEmbeddedCoverCache.instance.debugPut('/m/a.flac', null);
+      s.select(cover: cover, pack: 'pack');
+      expect(s.source, cover);
+      await pumpEventQueue();
+      expect(s.source, cover);
+    });
+
+    test('制卡封面：只有内嵌封面时把图块写成文件，没有来源为 null', () async {
+      final Directory dir = await Directory.systemTemp.createTemp(
+        'music-card-cover-',
+      );
+      addTearDown(() => dir.delete(recursive: true));
+      final Uint8List png = Uint8List.fromList(<int>[
+        ...<int>[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A],
+        ...List<int>.filled(8, 0),
+      ]);
+      MusicEmbeddedCoverCache.instance.debugPut('/m/card.flac', png);
+      final String? file = await musicCoverLocalFile((
+        coverPath: null,
+        embeddedFromPath: '/m/card.flac',
+      ), workDir: dir.path);
+      expect(p.extension(file!), '.png');
+      expect(File(file).readAsBytesSync(), png);
+      expect(
+        await musicCoverLocalFile((
+          coverPath: 'https://example.com/a.jpg',
+          embeddedFromPath: null,
+        ), workDir: dir.path),
+        isNull,
+      );
     });
   });
 

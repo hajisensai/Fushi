@@ -35,6 +35,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_lyrics_view.dart';
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_stage_plan.dart';
 import 'package:fushi/src/media/music/lyrics/music_lyrics_service.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_cover.dart'
+    show MusicEmbeddedCoverCache;
 import 'package:fushi/src/media/music/metadata/music_video_service.dart';
 import 'package:fushi/src/media/music/music_local_video.dart';
 import 'package:fushi/src/media/music/mpv_music_output_backend.dart'
@@ -48,6 +50,8 @@ import 'package:fushi/src/media/music/server/youtube_music_gate.dart'
 import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_engine/foundation/engine_paths.dart'
     show appScratchDirectory;
+import 'package:fushi_engine/media/music/music_cover_source.dart'
+    show MusicCoverSource, musicCoverSourceOrNull;
 import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart'
     show MusicPlayItem;
@@ -120,20 +124,18 @@ class MusicKaraokeTrack {
     this.durationMs,
     this.cueStartMs,
     this.cueEndMs,
-    this.coverPath,
+    this.cover,
   });
 
-  factory MusicKaraokeTrack.fromRow(MusicTrackRow row, {String? coverPath}) =>
-      MusicKaraokeTrack(
-        trackUid: row.trackUid,
-        path: rootRegistry.localPathOrEmpty(row.path),
-        title: row.title,
-        artist: row.artistCredit,
-        durationMs: row.durationMs,
-        cueStartMs: row.cueStartMs,
-        cueEndMs: row.cueEndMs,
-        coverPath: coverPath,
-      );
+  factory MusicKaraokeTrack.fromRow(MusicTrackRow row) => MusicKaraokeTrack(
+    trackUid: row.trackUid,
+    path: rootRegistry.localPathOrEmpty(row.path),
+    title: row.title,
+    artist: row.artistCredit,
+    durationMs: row.durationMs,
+    cueStartMs: row.cueStartMs,
+    cueEndMs: row.cueEndMs,
+  );
 
   factory MusicKaraokeTrack.fromPlayItem(MusicPlayItem item) =>
       MusicKaraokeTrack(
@@ -145,7 +147,7 @@ class MusicKaraokeTrack {
         durationMs: item.durationMs,
         cueStartMs: item.startMs,
         cueEndMs: item.endMs,
-        coverPath: item.coverPath,
+        cover: item.coverSource,
       );
 
   final String trackUid;
@@ -156,7 +158,7 @@ class MusicKaraokeTrack {
   final int? durationMs;
   final int? cueStartMs;
   final int? cueEndMs;
-  final String? coverPath;
+  final MusicCoverSource? cover;
 
   bool get isCueTrack => cueStartMs != null;
 
@@ -512,7 +514,7 @@ Future<String> _writeCached(List<int> content, String ext) async {
 
 /// 画布 PNG：封面（可选）按 contain 居中在纯色底上，比例取 ASS 的 PlayRes。
 Future<String> _canvasFor({
-  required String? coverPath,
+  required MusicCoverSource? source,
   required AssRawScript? ass,
 }) async {
   final ({int width, int height}) size = musicKaraokeCanvasSize(
@@ -520,12 +522,17 @@ Future<String> _canvasFor({
     playResY: ass?.playResY,
   );
   Uint8List? cover;
-  if (coverPath != null) {
+  final String? file = source?.coverPath;
+  if (file != null) {
     try {
-      cover = await File(coverPath).readAsBytes();
+      cover = await File(file).readAsBytes();
     } on FileSystemException {
       cover = null;
     }
+  }
+  final String? embedded = source?.embeddedFromPath;
+  if (cover == null && embedded != null) {
+    cover = await MusicEmbeddedCoverCache.instance.load(embedded);
   }
   final Uint8List png = await runIsolateWithRoots(
     () => renderMusicKaraokeCanvasPng(
@@ -698,10 +705,7 @@ class _MusicKaraokeStagePageState extends ConsumerState<MusicKaraokeStagePage>
         assPath = await _writeCached(utf8.encode(ass.text), 'ass');
       }
       if (widget.picture == MusicKaraokePicture.canvas) {
-        canvasPath = await _canvasFor(
-          coverPath: widget.track.coverPath,
-          ass: ass,
-        );
+        canvasPath = await _canvasFor(source: widget.track.cover, ass: ass);
       }
     }
     if (!mounted) return;
@@ -1136,9 +1140,11 @@ MusicKaraokeTrack musicHostKaraokeTrack(
   artist: track.artist,
   album: track.album,
   durationMs: track.durationMs,
-  coverPath: track.coverRef == null
-      ? null
-      : fushiHostMusicCoverPath(browser.serverId, track.coverRef!),
+  cover: musicCoverSourceOrNull(
+    coverPath: track.coverRef == null
+        ? null
+        : fushiHostMusicCoverPath(browser.serverId, track.coverRef!),
+  ),
 );
 
 /// 打开 host 曲目的 MV 页。

@@ -1690,13 +1690,17 @@ Future<AdaptiveNavPeekData> _loadMusic({
   if (current != null) {
     // 「继续」照播放条画：标题 / 副行 / 封面都取播放项本身。服务器、插件、
     // Apple Music 的曲目 uid 是合成的、不在曲库表里，不能先去表里查。
-    ImageProvider? cover = musicCoverImageProvider(current.coverPath);
+    ImageProvider? cover = musicCoverImageProvider(
+      current.coverPath,
+      embeddedFromPath: current.embeddedCoverPath,
+    );
     bool blurCover = nsfw.music(
       albumUid: current.albumUid,
       coverPath: current.coverPath,
+      embeddedFromPath: current.embeddedCoverPath,
     );
     if (cover == null) {
-      // 曲库曲目只有内嵌封面时播放项不带封面路径：按曲库那一行补上。
+      // 播放项自己没有封面来源：按曲库那一行补上。
       final MusicTrackRow? track = await db.getMusicTrack(current.trackUid);
       if (track != null) {
         final _NavPeekMusicCover picked = await _musicCover(

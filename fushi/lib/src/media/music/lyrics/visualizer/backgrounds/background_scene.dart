@@ -11,6 +11,8 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:fushi_engine/media/music/music_cover_source.dart'
+    show MusicCoverSource, musicCoverSourceOrNull;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -314,7 +316,7 @@ Future<File?> lyricBgLatestPackImage(
   }
 }
 
-/// 背景要画的那张图：[select] 给出封面路径与素材偏好，自己解析成实际地址再交给
+/// 背景要画的那张图：[select] 给出封面来源与素材偏好，自己解析成实际地址再交给
 /// [LyricVisualizerImageLoader]。与 folia `resolveMonetSourceUrl` 同规则：选了自定义图但包是空的
 /// 回落封面；选了封面但没有封面时回落自定义图。
 class LyricBgImageSource extends ChangeNotifier {
@@ -324,7 +326,7 @@ class LyricBgImageSource extends ChangeNotifier {
 
   final Future<LyricVisualizerAssetStore> Function() openStore;
   final LyricVisualizerImageLoader _loader = LyricVisualizerImageLoader();
-  String? _coverPath;
+  MusicCoverSource? _cover;
   String? _pack;
   bool _preferPack = false;
   String? _packFile;
@@ -333,17 +335,17 @@ class LyricBgImageSource extends ChangeNotifier {
 
   ui.Image? get image => _loader.image;
 
-  /// 当前图的地址（封面路径或素材文件路径）。
-  String? get path => _loader.path;
+  /// 当前图的来源（封面，或素材文件）。
+  MusicCoverSource? get source => _loader.source;
 
   /// 设来源。[pack] 为 null 时不查素材库（只用封面）。
   void select({
-    required String? coverPath,
+    required MusicCoverSource? cover,
     String? pack,
     bool preferPack = false,
   }) {
     final bool packChanged = pack != _pack;
-    _coverPath = coverPath;
+    _cover = cover;
     _preferPack = preferPack;
     _pack = pack;
     if (packChanged) {
@@ -363,11 +365,8 @@ class LyricBgImageSource extends ChangeNotifier {
   }
 
   void _apply() {
-    final String? cover = (_coverPath?.isEmpty ?? true) ? null : _coverPath;
-    final String? chosen = _preferPack
-        ? (_packFile ?? cover)
-        : (cover ?? _packFile);
-    _loader.load(chosen);
+    final MusicCoverSource? pack = musicCoverSourceOrNull(coverPath: _packFile);
+    _loader.load(_preferPack ? (pack ?? _cover) : (_cover ?? pack));
   }
 
   @override

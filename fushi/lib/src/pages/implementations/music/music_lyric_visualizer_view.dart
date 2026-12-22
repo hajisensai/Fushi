@@ -8,6 +8,8 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
+import 'package:fushi_engine/media/music/music_cover_source.dart'
+    show MusicCoverSource;
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -61,7 +63,7 @@ class MusicLyricVisualizerView extends StatefulWidget {
     required this.fontScale,
     required this.onExit,
     required this.onPickStyle,
-    this.coverPath,
+    this.cover,
     this.title,
     this.artist,
     this.album,
@@ -91,7 +93,9 @@ class MusicLyricVisualizerView extends StatefulWidget {
 
   /// 悬停条上的「样式」按钮。
   final VoidCallback onPickStyle;
-  final String? coverPath;
+
+  /// 本首封面的来源（[MusicPlayItem.coverSource]）。
+  final MusicCoverSource? cover;
   final String? title;
   final String? artist;
   final String? album;
@@ -334,7 +338,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
         seed: lyricVisualizerSeedOf(widget.trackUid),
         motion: fushiMotionEnabled(context),
         fontScale: widget.fontScale,
-        coverPath: widget.coverPath,
+        cover: widget.cover,
         title: widget.title,
         artist: widget.artist,
         album: widget.album,
