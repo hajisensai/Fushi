@@ -1,39 +1,19 @@
-import 'dart:ui' show ImageFilter;
+import 'dart:math' as math;
 
+import 'package:cupertino_ui/cupertino_ui.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
+import 'package:fushi/src/utils/components/fushi_glass_surface.dart'
+    show fushiDialogGlassSettings;
+import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/misc/toast_severity.dart';
 
-/// Apple toast 胶囊的单行最小高度。
-const double _kAppleToastMinHeight = 48;
-
-/// Apple toast 胶囊的圆角：取单行高的一半，单行时正好是全胶囊，多行退成圆角块（与
-/// Apple 版 SnackBar 同一形态）。是由高度推出的几何形状，不是圆角档位 token。
-const Radius _kAppleToastCorner = Radius.circular(_kAppleToastMinHeight / 2);
-
-/// Apple 下语义图标的颜色：iOS 系统色（单色强调色主题下 info 就是黑 / 白）。
-Color? _appleSeverityColor(FushiAppleColors apple, ToastSeverity severity) {
-  switch (severity) {
-    case ToastSeverity.neutral:
-      return null;
-    case ToastSeverity.info:
-      return apple.accent;
-    case ToastSeverity.success:
-      return apple.success;
-    case ToastSeverity.warning:
-      return apple.warning;
-    case ToastSeverity.error:
-      return apple.destructive;
-  }
-}
-
-/// 底部短时通知（[FushiToast]）的 Apple 外观：iOS HUD 式毛玻璃胶囊（系统「降低
-/// 透明度」/ 增强对比度下材质为 off，不模糊、实色铺满），柔和大半径投影把它从
-/// 内容上托起来。M3E 外观是 [FushiToastCapsule]，两者由调用方经
+/// 底部短时通知（[FushiToast]）的 Apple 外观：库的 [GlassToast]（经
+/// [FushiAppleNotice]）。M3E 外观是 [FushiToastCapsule]，两者由调用方经
 /// [FushiSkinSwitch] 分派。
 class FushiAppleToastHud extends StatelessWidget {
   const FushiAppleToastHud({
@@ -54,7 +34,7 @@ class FushiAppleToastHud extends StatelessWidget {
   /// [icon]。
   final bool busy;
 
-  /// 调用方显式给的底色（优先于 HUD 默认的毛玻璃底）。
+  /// 调用方显式给的底色（优先于默认玻璃）。
   final Color? backgroundColor;
 
   /// 调用方显式给的字色（优先于 label）。
@@ -62,89 +42,198 @@ class FushiAppleToastHud extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final FushiAppleColors apple = appleColorsOf(context);
-    final bool dark = theme.colorScheme.brightness == Brightness.dark;
-    // 系统「降低透明度」/ 增强对比度下（材质 off）不模糊、实色铺满。
-    final bool translucent = glassMaterialOf(context) != FushiGlassMaterial.off;
-    final Color fill =
-        backgroundColor ??
-        (dark ? const Color(0xFF2C2C2E) : Colors.white).withValues(
-          alpha: translucent ? 0.92 : 1,
-        );
-    final Color foreground = textColor ?? apple.label;
-    final Color? iconColor = _appleSeverityColor(apple, severity);
     final IconData? icon = this.icon;
-    final bool lead = busy || icon != null;
-    final Widget content = ConstrainedBox(
-      constraints: const BoxConstraints(
-        minHeight: _kAppleToastMinHeight,
-        maxWidth: 480,
-      ),
-      child: Padding(
-        padding: EdgeInsetsDirectional.only(
-          start: lead ? 16 : 20,
-          end: 20,
-          top: 12,
-          bottom: 12,
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            if (busy) ...<Widget>[
-              SizedBox.square(
-                dimension: 18,
-                child: FushiCircularProgressIndicator(
-                  constraints: const BoxConstraints.tightFor(
-                    width: 18,
-                    height: 18,
-                  ),
-                  // 不定态菊花取系统灰（null），语义色只在调用方给了 severity 时用。
-                  color: iconColor,
-                ),
-              ),
-              const SizedBox(width: 10),
-            ] else if (icon != null) ...<Widget>[
-              FushiIcon(icon, color: iconColor ?? foreground, size: 18),
-              const SizedBox(width: 10),
-            ],
-            Flexible(
-              child: Text(
-                message,
-                textAlign: lead ? TextAlign.start : TextAlign.center,
-                style: (theme.textTheme.bodyMedium ?? const TextStyle())
-                    .copyWith(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w500,
-                      height: 1.25,
-                    )
-                    .copyWith(color: foreground),
-              ),
-            ),
-          ],
-        ),
-      ),
+    return FushiAppleNotice(
+      message: message,
+      icon: busy
+          ? fushiAppleActivityIndicator(context, size: 20)
+          : icon == null
+          ? null
+          : FushiIcon(icon),
+      type: switch (severity) {
+        ToastSeverity.neutral => GlassToastType.neutral,
+        ToastSeverity.info => GlassToastType.info,
+        ToastSeverity.success => GlassToastType.success,
+        ToastSeverity.warning => GlassToastType.warning,
+        ToastSeverity.error => GlassToastType.error,
+      },
+      backgroundColor: backgroundColor,
+      textColor: textColor,
     );
-    return DecoratedBox(
-      // 柔和大半径投影只画在胶囊外圈，把 HUD 从内容上托起来。
-      decoration: BoxDecoration(
-        borderRadius: const BorderRadius.all(_kAppleToastCorner),
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? 0.40 : 0.14),
-            blurRadius: 24,
-            offset: const Offset(0, 8),
+  }
+}
+
+/// Apple 短时提示（toast 与 SnackBar 共用）：库的 [GlassToast]。
+///
+/// [GlassToast] 的正文固定两行截断、只收字符串、不能换字色 / 底色，所以放不下的
+/// 长文（错误信息）、调用方给的自定义内容或颜色，用同一圆角与玻璃参数的
+/// [GlassContainer] 完整显示。
+class FushiAppleNotice extends StatelessWidget {
+  const FushiAppleNotice({
+    super.key,
+    this.message,
+    this.content,
+    this.icon,
+    this.type = GlassToastType.neutral,
+    this.action,
+    this.backgroundColor,
+    this.textColor,
+  }) : assert(message != null || content != null);
+
+  final String? message;
+
+  /// [message] 为空时的自定义内容。
+  final Widget? content;
+
+  /// null = 按 [type] 取默认图标（只有 [message] 时）。
+  final Widget? icon;
+  final GlassToastType type;
+  final GlassToastAction? action;
+  final Color? backgroundColor;
+  final Color? textColor;
+
+  /// 库里 [GlassToast] 的正文字样与尺寸（glass_toast.dart），量「两行放不放得下」
+  /// 用；动作字比正文小一号，按正文字号量只会略偏保守。
+  static const TextStyle _messageStyle = TextStyle(
+    fontSize: 15,
+    fontWeight: FontWeight.w500,
+    letterSpacing: -0.2,
+  );
+  static const double _toastMaxWidth = 400;
+
+  /// 边框 2 + 左右内边距 32 + 图标 20 + 间距 12。
+  static const double _toastChrome = 66;
+
+  /// 动作前间距 12 + 按钮左右内边距 24。
+  static const double _actionChrome = 36;
+
+  @override
+  Widget build(BuildContext context) {
+    final String? text = message;
+    if (text == null || backgroundColor != null || textColor != null) {
+      return _panel(context);
+    }
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) {
+        if (!_fitsToast(context, text, constraints.maxWidth)) {
+          return _panel(context);
+        }
+        return GlassToast(
+          message: text,
+          icon: _icon,
+          type: type,
+          action: action,
+          settings: fushiDialogGlassSettings(context),
+          quality: fushiGlassQuality(context, prominent: true),
+        );
+      },
+    );
+  }
+
+  Widget get _icon =>
+      icon ??
+      FushiIcon(switch (type) {
+        GlassToastType.success => CupertinoIcons.check_mark_circled_solid,
+        GlassToastType.error => CupertinoIcons.xmark_circle_fill,
+        GlassToastType.warning => CupertinoIcons.exclamationmark_triangle_fill,
+        GlassToastType.info ||
+        GlassToastType.neutral => CupertinoIcons.info_circle_fill,
+      });
+
+  bool _fitsToast(BuildContext context, String text, double maxWidth) {
+    final TextStyle base = DefaultTextStyle.of(context).style;
+    TextPainter layout(String value, TextStyle style, double width) =>
+        TextPainter(
+          text: TextSpan(text: value, style: base.merge(style)),
+          maxLines: 2,
+          textDirection: Directionality.of(context),
+          textScaler: MediaQuery.textScalerOf(context),
+        )..layout(maxWidth: math.max(0, width));
+    double width = math.min(maxWidth, _toastMaxWidth) - _toastChrome;
+    final GlassToastAction? action = this.action;
+    if (action != null) {
+      final TextPainter label = layout(
+        action.label,
+        _messageStyle,
+        double.infinity,
+      );
+      width -= label.width + _actionChrome;
+      label.dispose();
+    }
+    final TextPainter body = layout(text, _messageStyle, width);
+    final bool fits = width > 0 && !body.didExceedMaxLines;
+    body.dispose();
+    return fits;
+  }
+
+  Widget _panel(BuildContext context) {
+    final FushiAppleColors apple = appleColorsOf(context);
+    final GlassToastAction? action = this.action;
+    final String? text = message;
+    final Color accent = switch (type) {
+      GlassToastType.neutral => apple.secondaryLabel,
+      GlassToastType.info => apple.accent,
+      GlassToastType.success => apple.success,
+      GlassToastType.warning => apple.warning,
+      GlassToastType.error => apple.destructive,
+    };
+    return Semantics(
+      liveRegion: true,
+      child: GlassContainer(
+        useOwnLayer: true,
+        quality: fushiGlassQuality(context, prominent: true),
+        settings: fushiDialogGlassSettings(context, tint: backgroundColor),
+        shape: const LiquidRoundedSuperellipse(borderRadius: 24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 48, maxWidth: 560),
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: 16,
+              vertical: action == null ? 12 : 8,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                if (text != null) ...<Widget>[
+                  IconTheme.merge(
+                    data: IconThemeData(color: accent, size: 20),
+                    child: _icon,
+                  ),
+                  const SizedBox(width: 12),
+                ],
+                Flexible(
+                  child: DefaultTextStyle.merge(
+                    style: _messageStyle.copyWith(
+                      color: textColor ?? apple.label,
+                    ),
+                    child: IconTheme.merge(
+                      data: IconThemeData(color: apple.secondaryLabel),
+                      child: text == null ? content! : Text(text),
+                    ),
+                  ),
+                ),
+                if (action != null) ...<Widget>[
+                  const SizedBox(width: 12),
+                  CupertinoButton(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    minimumSize: const Size(32, 32),
+                    onPressed: action.onPressed,
+                    child: Text(
+                      action.label,
+                      style: _messageStyle.copyWith(
+                        color: apple.accent,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
-        ],
-      ),
-      child: ClipRRect(
-        borderRadius: const BorderRadius.all(_kAppleToastCorner),
-        child: translucent
-            ? BackdropFilter(
-                filter: ImageFilter.blur(sigmaX: 20, sigmaY: 20),
-                child: ColoredBox(color: fill, child: content),
-              )
-            : ColoredBox(color: fill, child: content),
+        ),
       ),
     );
   }

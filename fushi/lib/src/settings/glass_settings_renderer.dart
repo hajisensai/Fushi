@@ -21,6 +21,8 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassListTile;
 
 /// 「玻璃」设计系统的设置渲染器：桌面 / 宽屏是 macOS 26「系统设置」，窄屏 /
 /// 触屏是 iOS 26「设置」。
@@ -563,49 +565,42 @@ class _GlassSettingsSidebarRowState extends State<GlassSettingsSidebarRow>
       borderRadius: BorderRadius.circular(8),
       child: ConstrainedBox(
         constraints: const BoxConstraints(minHeight: 28),
-        child: Padding(
-          padding: EdgeInsets.symmetric(
+        child: GlassListTile(
+          contentPadding: EdgeInsets.symmetric(
             horizontal: 10,
             vertical: subtitle == null ? 0 : 5,
           ),
-          child: Row(
-            children: <Widget>[
-              if (widget.icon case final IconData icon) ...<Widget>[
-                FushiIcon(icon, size: 16, color: accentIcon),
-                const SizedBox(width: 8),
-              ],
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Text(
-                      widget.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        height: 1.25,
-                        fontWeight: FontWeight.w400,
-                        color: fg,
-                      ),
-                    ),
-                    if (subtitle != null && subtitle.isNotEmpty)
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 11,
-                          height: 1.3,
-                          color: apple.secondaryLabel,
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ],
+          leading: switch (widget.icon) {
+            final IconData icon => fushiGlassTileLeading(
+              color: accentIcon,
+              iconSize: 16,
+              child: FushiIcon(icon),
+            ),
+            null => null,
+          },
+          title: Text(
+            widget.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              height: 1.25,
+              fontWeight: FontWeight.w400,
+              color: fg,
+            ),
           ),
+          subtitle: subtitle == null || subtitle.isEmpty
+              ? null
+              : Text(
+                  subtitle,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    height: 1.3,
+                    color: apple.secondaryLabel,
+                  ),
+                ),
         ),
       ),
     );

@@ -15,7 +15,6 @@ import 'package:fushi/src/utils/adaptive/apple_sidebar_library_host.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/focus/fushi_focus_scroll.dart';
 import 'package:flutter/foundation.dart' show listEquals;
-import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/rendering.dart' show OverflowBoxFit, RenderFlex;
 import 'package:flutter/services.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -57,28 +56,23 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
     show fushiMenuAnchorPosition, fushiMenuBoxPosition, showFushiMenu;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show
-        AnimatedGlassIndicator,
         GlassButton,
         GlassContainer,
         GlassExtraButtonPosition,
         GlassQuality,
+        GlassSegment,
+        GlassSegmentedControl,
         GlassTab,
         GlassTabBar,
         GlassTabBarExtraButton,
-        GlassSpring,
-        LiquidGlassSettings,
-        LiquidOval,
-        LiquidRoundedSuperellipse,
-        SpringBuilder,
-        VelocitySpringBuilder;
+        LiquidRoundedSuperellipse;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
     show
         FushiFilledButton,
+        FushiPlainButton,
         FushiTextButton,
         fushiClearGlassSettings,
         fushiGlassButtonRestSettings;
-import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
-    show FushiAppleSelectionLens;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -550,7 +544,6 @@ class _MaterialNavCluster extends StatelessWidget {
   Widget _cell(
     BuildContext context,
     int i, {
-    bool iconOnly = false,
     double? cellWidth,
     bool glassOwnLens = false,
     bool railDense = false,
@@ -563,7 +556,6 @@ class _MaterialNavCluster extends StatelessWidget {
       selected: i == currentIndex,
       horizontal: axis == Axis.horizontal,
       extended: axis == Axis.vertical && extended,
-      iconOnly: iconOnly,
       cellWidth: cellWidth,
       railShape: navShapeOf(items, i),
       order: i,
@@ -583,8 +575,8 @@ class _MaterialNavCluster extends StatelessWidget {
   /// 底栏样式（[barStyle]，2026-10-30 用户拍板「Apple 下也要真正画出拇指
   /// 转盘与相机模式条」）：拇指转盘 / 相机模式条时胶囊里换成 `nav_overflow/`
   /// 的同一份原型（Apple 配色与 lens，见 [NavOverflowPalette]），查词仍是
-  /// 右侧圆钮；胶囊自己的「横拖 lens」与统一 lens 让位给原型（模式条横拨、
-  /// 转盘旋钮），转盘的固定格自己画 lens。平铺保持原样。
+  /// 右侧圆钮；横拖与选中 lens 都归原型（模式条横拨、转盘旋钮、固定格自己画
+  /// lens）。平铺是库的标签栏（[_AppleLibraryTabBar]）。
   Widget _buildGlassTabBar(BuildContext context) {
     final int? rawSearch = glassSearchIndex;
     final int? search =
@@ -604,7 +596,7 @@ class _MaterialNavCluster extends StatelessWidget {
         if (i != search) i,
     ];
     // 平铺样式直接用库的 iOS 27 标签栏；拇指转盘 / 相机模式条库里没有对应
-    // 组件，仍走下面的自绘胶囊 + `nav_overflow/` 原型（2026-10-30 拍板）。
+    // 组件，用库的玻璃容器装 `nav_overflow/` 原型（2026-10-30 拍板）。
     if (!barStyle.isOverflowVariant || capsuleIndices.isEmpty) {
       return _AppleLibraryTabBar(
         items: items,
@@ -629,39 +621,25 @@ class _MaterialNavCluster extends StatelessWidget {
         final double innerFull = fullWidth - 2 * _kGlassNavBarInnerPadding;
         const double innerMini =
             _kGlassNavBarMinimizedWidth - 2 * _kGlassNavBarInnerPadding;
-        final bool variant =
-            barStyle.isOverflowVariant && capsuleIndices.isNotEmpty;
-        final Widget fullRow = variant
-            ? buildNavOverflowVariant(
-                barStyle,
-                NavOverflowSpec(
-                  items: items,
-                  indices: capsuleIndices,
-                  currentIndex: currentIndex,
-                  // 保持 iOS 标签栏的点按切换语义（同胶囊拖动 lens 的落地），
-                  // 一律走 [onTap]，不走 MD3 的拖选转场。
-                  onSelect: (int i) {
-                    if (i != currentIndex) fushiSelectionHaptic(context);
-                    onTap(i);
-                  },
-                  cellBuilder: (int i, double cellWidth) => _cell(
-                    context,
-                    i,
-                    cellWidth: cellWidth,
-                    glassOwnLens: true,
-                  ),
-                  width: innerFull,
-                  height:
-                      kGlassNavBarCapsuleHeight - 2 * _kGlassNavBarInnerPadding,
-                  focusIdPrefix: idPrefix,
-                ),
-              )
-            : Row(
-                children: <Widget>[
-                  for (final int i in capsuleIndices)
-                    Expanded(child: _cell(context, i)),
-                ],
-              );
+        final Widget fullRow = buildNavOverflowVariant(
+          barStyle,
+          NavOverflowSpec(
+            items: items,
+            indices: capsuleIndices,
+            currentIndex: currentIndex,
+            // 保持 iOS 标签栏的点按切换语义，一律走 [onTap]，不走 MD3 的拖选
+            // 转场。
+            onSelect: (int i) {
+              if (i != currentIndex) fushiSelectionHaptic(context);
+              onTap(i);
+            },
+            cellBuilder: (int i, double cellWidth) =>
+                _cell(context, i, cellWidth: cellWidth, glassOwnLens: true),
+            width: innerFull,
+            height: kGlassNavBarCapsuleHeight - 2 * _kGlassNavBarInnerPadding,
+            focusIdPrefix: idPrefix,
+          ),
+        );
         // 隐藏的那一层不挂焦点目标：FushiFocus 按几何找方向邻居，透明但仍注册
         // 的目标会让 D-pad 落到看不见的格子上。
         final Widget miniCell = selectedInCapsule
@@ -698,26 +676,15 @@ class _MaterialNavCluster extends StatelessWidget {
           );
         }
 
-        // 原型样式时胶囊不画统一 lens（它按整枚胶囊的格数等分对齐，与转盘的
-        // 固定格 + 旋钮、模式条的滚动条带都对不上），由原型自己画。
-        final int? selectedPos = selectedInCapsule && !variant
-            ? capsuleIndices.indexOf(currentIndex)
-            : null;
         // 搜索圆钮：默认在胶囊右侧；反转底栏方向时挪到左侧（[searchLeading]）。
-        Widget searchButton(int index) => SizedBox.square(
-          dimension: kGlassNavBarCapsuleHeight,
-          child: GlassContainer(
-            // premium 档必须自带 LiquidGlassLayer（BUG-2957），见
-            // [fushiGlassQuality]。
-            useOwnLayer: true,
-            shape: const LiquidOval(),
-            quality: fushiGlassQuality(context, prominent: true),
-            settings: fushiClearGlassSettings(context, bar: true),
-            child: Padding(
-              padding: const EdgeInsets.all(_kGlassNavBarInnerPadding),
-              child: _cell(context, index, iconOnly: true),
-            ),
-          ),
+        Widget searchButton(int index) => _AppleNavSearchButton(
+          id: FushiFocusId('$idPrefix-$index'),
+          item: items[index],
+          selected: index == currentIndex,
+          onSelect: () {
+            if (index != currentIndex) fushiSelectionHaptic(context);
+            onTap(index);
+          },
         );
         return SizedBox(
           height: kGlassNavBarCapsuleHeight,
@@ -729,20 +696,11 @@ class _MaterialNavCluster extends StatelessWidget {
               // 胶囊里相机模式条的滚动翻转（同 MD3 悬浮底栏，见
               // [_MaterialFloatingBar]）。
               FocusTraversalGroup(
-                child: _GlassTabCapsule(
+                child: _AppleNavOverflowCapsule(
                   width: minimized ? _kGlassNavBarMinimizedWidth : fullWidth,
                   minimized: minimized,
-                  itemCount: capsuleIndices.length,
-                  selectedPos: selectedPos,
-                  // 原型样式时横拖归原型（模式条横拨 / 转盘旋钮），胶囊不再横拖滑 lens。
-                  swipeSelect: !variant,
                   duration: duration,
                   curve: curve,
-                  onSelectPos: (int pos) {
-                    final int i = capsuleIndices[pos];
-                    if (i != currentIndex) fushiSelectionHaptic(context);
-                    onTap(i);
-                  },
                   children: <Widget>[
                     layer(
                       shown: !minimized,
@@ -3363,7 +3321,7 @@ class _NavRailMenuButton extends StatelessWidget {
   }
 }
 
-/// Apple 主导航静止的选中 lens 底色（底部标签栏胶囊与宽窗顶部标签栏共用）：
+/// Apple 宽窗顶部标签栏静止的选中底色：
 /// 比胶囊更亮一阶的透明 pill（iOS 26 Music 演示 indicatorColor = label@20%；
 /// 这里玻璃本身更透，深色白@10%——再高在深色栏上就是一块灰白雾——浅色
 /// 黑@7%）。实色档换高一阶的分组底色。
@@ -3376,283 +3334,115 @@ Color appleNavLensRestColor(BuildContext context) {
       : Colors.black.withValues(alpha: 0.07);
 }
 
-/// Apple 设计系统（iOS 26）标签栏的玻璃胶囊本体：无色透明玻璃（
-/// [fushiClearGlassSettings] 的 bar 档）+ 选中项下一枚更亮的透明 lens。
-///
-/// 交互对齐 iOS 26 / 库 `GlassTabBar.bottom`：按下时整枚胶囊轻微放大（1.04），
-/// 选中 lens 由静止的半透明 pill 化成会折射的液态玻璃透镜并向外鼓出；按住
-/// 横向拖动时透镜跟手在各项之间滑行（带速度相关的果冻形变），松手吸附到最近
-/// 一项并切过去；点选另一项时透镜沿弹簧滑过去。lens 只是背景装饰——各目的地
-/// 的焦点目标 / 点击都在 [children] 里，键盘 / 手柄路径不变。
-///
-/// 结构恒定：Stack 槽位数固定（静止 lens、[children]、玻璃透镜），不显示的槽位
-/// 用占位，切换最小化 / 选中不重挂目的地。系统降低透明度（材质 off）下 lens
-/// 是实色高一阶底、不出玻璃透镜；减弱动态效果下不鼓出、不放大。
-class _GlassTabCapsule extends StatefulWidget {
-  const _GlassTabCapsule({
+/// 拇指转盘 / 相机模式条的胶囊：库的 [GlassContainer] 装 `nav_overflow/` 原型，
+/// 宽度随最小化动画收放。平铺样式不走这里（见 [_AppleLibraryTabBar]）。
+class _AppleNavOverflowCapsule extends StatelessWidget {
+  const _AppleNavOverflowCapsule({
     required this.width,
     required this.minimized,
-    required this.itemCount,
-    required this.selectedPos,
     required this.duration,
     required this.curve,
-    required this.onSelectPos,
     required this.children,
-    this.swipeSelect = true,
   });
-
-  /// 按住横拖让 lens 在各项间滑行、松手切过去。原型样式（模式条 / 转盘）关掉
-  /// 它：横拖归原型，否则两个横向拖动识别器在竞技场里抢同一根指针。
-  final bool swipeSelect;
 
   /// 胶囊目标宽（展开 = 可用宽减搜索圆钮，最小化 = 胶囊高）。
   final double width;
   final bool minimized;
-
-  /// 胶囊里的目的地数（不含拆出去的搜索项）。
-  final int itemCount;
-
-  /// 选中项在胶囊里的序号；选中的是搜索圆钮时为 null（胶囊里不画 lens）。
-  final int? selectedPos;
   final Duration duration;
   final Curve curve;
-
-  /// 拖动松手后选中胶囊里第 [pos] 项。
-  final ValueChanged<int> onSelectPos;
 
   /// 展开层与最小化层（见 [_MaterialNavCluster._buildGlassTabBar]）。
   final List<Widget> children;
 
   @override
-  State<_GlassTabCapsule> createState() => _GlassTabCapsuleState();
+  Widget build(BuildContext context) {
+    const double radius = kGlassNavBarCapsuleHeight / 2;
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: width),
+      duration: duration,
+      curve: curve,
+      builder: (BuildContext context, double w, Widget? child) => SizedBox(
+        width: w,
+        height: kGlassNavBarCapsuleHeight,
+        child: GlassContainer(
+          // premium 档必须自带 LiquidGlassLayer（BUG-2957）。
+          useOwnLayer: true,
+          shape: const LiquidRoundedSuperellipse(borderRadius: radius),
+          quality: fushiGlassQuality(context, prominent: true),
+          settings: fushiClearGlassSettings(context, bar: true),
+          // 隐藏层是定宽溢出盒：收放途中 / 收起后裁到胶囊内；静止展开时不裁，
+          // 原型的选中投影才不会被切掉。
+          child: ClipRRect(
+            clipBehavior: minimized || (w - width).abs() > 0.5
+                ? Clip.antiAlias
+                : Clip.none,
+            borderRadius: BorderRadius.circular(radius),
+            child: child,
+          ),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(_kGlassNavBarInnerPadding),
+        child: Stack(
+          fit: StackFit.expand,
+          clipBehavior: Clip.none,
+          children: children,
+        ),
+      ),
+    );
+  }
 }
 
-class _GlassTabCapsuleState extends State<_GlassTabCapsule> {
-  /// 透镜鼓出时超出 lens 原尺寸的量（库 GlassTabBar.bottom 默认 12 / 8）。
-  static const EdgeInsets _kLensExpansion = EdgeInsets.symmetric(
-    horizontal: 10,
-    vertical: 7,
-  );
+/// 拇指转盘 / 相机模式条旁边的查词圆钮：库的 [GlassButton]，与平铺底栏的起始侧
+/// 查词钮同一套参数；焦点目标沿用目的地自己的 id（A / Enter 走 [ActivateIntent]）。
+class _AppleNavSearchButton extends StatelessWidget {
+  const _AppleNavSearchButton({
+    required this.id,
+    required this.item,
+    required this.selected,
+    required this.onSelect,
+  });
 
-  bool _down = false;
-  bool _dragging = false;
-
-  /// 拖动中透镜的对齐值（-1 = 第一项、1 = 最后一项）；null = 跟随选中项。
-  double? _dragAlign;
-
-  bool get _lensEnabled =>
-      !widget.minimized && widget.selectedPos != null && widget.itemCount > 0;
-
-  double _alignFor(int pos) =>
-      widget.itemCount <= 1 ? 0 : -1 + 2 * pos / (widget.itemCount - 1);
-
-  double _alignAt(double dx) {
-    final double inner = widget.width - 2 * _kGlassNavBarInnerPadding;
-    if (inner <= 0 || widget.itemCount <= 1) return 0;
-    final double slot =
-        (dx - _kGlassNavBarInnerPadding) / inner * widget.itemCount - 0.5;
-    return (-1 + 2 * slot / (widget.itemCount - 1)).clamp(-1.0, 1.0);
-  }
-
-  void _setDown(bool down) {
-    if (_down == down || !mounted) return;
-    setState(() => _down = down);
-  }
-
-  void _onDragStart(DragStartDetails details) {
-    if (!_lensEnabled || widget.itemCount <= 1) return;
-    setState(() {
-      _dragging = true;
-      _dragAlign = _alignAt(details.localPosition.dx);
-    });
-  }
-
-  void _onDragUpdate(DragUpdateDetails details) {
-    if (!_dragging) return;
-    setState(() => _dragAlign = _alignAt(details.localPosition.dx));
-  }
-
-  void _onDragEnd() {
-    if (!_dragging) return;
-    final double align = _dragAlign ?? 0;
-    final int pos = ((align + 1) / 2 * (widget.itemCount - 1)).round().clamp(
-      0,
-      widget.itemCount - 1,
-    );
-    setState(() {
-      _dragging = false;
-      _down = false;
-      _dragAlign = null;
-    });
-    widget.onSelectPos(pos);
-  }
+  final FushiFocusId id;
+  final AdaptiveNavItem item;
+  final bool selected;
+  final VoidCallback onSelect;
 
   @override
   Widget build(BuildContext context) {
-    final bool dark =
-        Theme.of(context).colorScheme.brightness == Brightness.dark;
-    final bool solid = glassMaterialOf(context) == FushiGlassMaterial.off;
-    final Duration duration = fushiMotionDuration(context, widget.duration);
-    final bool reduceMotion = duration == Duration.zero;
-    final bool morph = !solid && !reduceMotion;
-    final GlassQuality quality = fushiGlassQuality(context, prominent: true);
-    const double radius = kGlassNavBarCapsuleHeight / 2;
-    final Color restColor = appleNavLensRestColor(context);
-    // 透镜：几乎无色、一圈细亮边 + 折射。深色收低光照与 rim，避免拖动时
-    // 整颗透镜泛白。
-    final LiquidGlassSettings lensSettings = LiquidGlassSettings(
-      glassColor: Colors.white.withValues(alpha: dark ? 0.03 : 0.12),
-      thickness: 20,
-      refractiveIndex: 1.12,
-      lightIntensity: dark ? 0.4 : 0.8,
-      ambientRim: dark ? 0.25 : 0.3,
-      chromaticAberration: 0,
-      blur: 0,
-    );
-    final int? selectedPos = widget.selectedPos;
-    final double target = selectedPos == null ? 0 : _alignFor(selectedPos);
-    final double align = _dragAlign ?? target;
-
-    Widget content(double value, double velocity, double thickness) {
-      final bool lens = _lensEnabled;
-      return Stack(
-        fit: StackFit.expand,
-        clipBehavior: Clip.none,
-        children: <Widget>[
-          if (lens)
-            AnimatedGlassIndicator(
-              velocity: velocity,
-              itemCount: widget.itemCount,
-              alignment: Alignment(value, 0),
-              thickness: thickness,
-              quality: quality,
-              indicatorColor: restColor,
-              isBackgroundIndicator: true,
-              paintGlass: false,
-              expansion: _kLensExpansion,
-              settings: lensSettings,
-            )
-          else
-            const Positioned.fill(child: SizedBox.shrink()),
-          ...widget.children,
-          if (lens && morph && thickness > 0.05)
-            AnimatedGlassIndicator(
-              velocity: velocity,
-              itemCount: widget.itemCount,
-              alignment: Alignment(value, 0),
-              thickness: thickness,
-              quality: quality,
-              indicatorColor: restColor,
-              isBackgroundIndicator: false,
-              paintBackground: false,
-              expansion: _kLensExpansion,
-              settings: lensSettings,
-              pinchStrength: 0.4,
-            )
-          else
-            const Positioned.fill(child: SizedBox.shrink()),
-        ],
-      );
-    }
-
-    return Listener(
-      onPointerDown: (_) => _setDown(true),
-      onPointerUp: (_) {
-        if (!_dragging) _setDown(false);
-      },
-      onPointerCancel: (_) {
-        if (!_dragging) _setDown(false);
-      },
-      child: GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        excludeFromSemantics: true,
-        onHorizontalDragStart: widget.swipeSelect ? _onDragStart : null,
-        onHorizontalDragUpdate: widget.swipeSelect ? _onDragUpdate : null,
-        onHorizontalDragEnd: widget.swipeSelect
-            ? (DragEndDetails _) => _onDragEnd()
-            : null,
-        onHorizontalDragCancel: widget.swipeSelect ? _onDragEnd : null,
-        child: SpringBuilder(
-          value: morph && _down ? 1.04 : 1.0,
-          spring: GlassSpring.snappy(duration: Durations.medium2),
-          builder: (BuildContext context, double scale, Widget? _) {
-            return Transform.scale(
-              scale: scale,
-              child: TweenAnimationBuilder<double>(
-                tween: Tween<double>(end: widget.width),
-                duration: duration,
-                curve: widget.curve,
-                builder: (BuildContext context, double w, Widget? _) {
-                  // 宽度动画中 / 最小化时裁到胶囊内（隐藏层是定宽溢出盒）；
-                  // 静止展开时不裁，透镜按下才能鼓出胶囊边。
-                  final bool clip =
-                      widget.minimized || (w - widget.width).abs() > 0.5;
-                  return SizedBox(
-                    width: w,
-                    height: kGlassNavBarCapsuleHeight,
-                    child: GlassContainer(
-                      // premium 档必须自带 LiquidGlassLayer（BUG-2957）；透镜
-                      // 指示器在这层里分组渲染。
-                      useOwnLayer: true,
-                      shape: const LiquidRoundedSuperellipse(
-                        borderRadius: radius,
-                      ),
-                      quality: quality,
-                      settings: fushiClearGlassSettings(context, bar: true),
-                      child: ClipRRect(
-                        clipBehavior: clip ? Clip.antiAlias : Clip.none,
-                        borderRadius: BorderRadius.circular(radius),
-                        child: Padding(
-                          padding: const EdgeInsets.all(
-                            _kGlassNavBarInnerPadding,
-                          ),
-                          child: VelocitySpringBuilder(
-                            value: align,
-                            springWhenActive: GlassSpring.interactive(),
-                            springWhenReleased: GlassSpring.snappy(
-                              duration: Durations.medium3,
-                            ),
-                            active: _dragging,
-                            builder:
-                                (
-                                  BuildContext context,
-                                  double value,
-                                  double velocity,
-                                  Widget? _,
-                                ) {
-                                  return SpringBuilder(
-                                    value:
-                                        morph &&
-                                            _lensEnabled &&
-                                            (_down ||
-                                                _dragging ||
-                                                (value - target).abs() > 0.05)
-                                        ? 1.0
-                                        : 0.0,
-                                    spring: GlassSpring.snappy(
-                                      duration: Durations.medium2,
-                                    ),
-                                    builder:
-                                        (
-                                          BuildContext context,
-                                          double thickness,
-                                          Widget? _,
-                                        ) => content(
-                                          reduceMotion ? align : value,
-                                          reduceMotion ? 0 : velocity,
-                                          thickness,
-                                        ),
-                                  );
-                                },
-                          ),
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            );
+    return Actions(
+      actions: <Type, Action<Intent>>{
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (ActivateIntent intent) {
+            onSelect();
+            return null;
           },
+        ),
+      },
+      child: FushiFocusTarget(
+        id: id,
+        child: GlassButton(
+          icon: FushiTooltip(
+            message: item.label,
+            excludeFromSemantics: true,
+            child: _maybeBadge(
+              item: item,
+              child: FushiIcon(
+                selected ? (item.selectedIcon ?? item.icon) : item.icon,
+              ),
+            ),
+          ),
+          onTap: onSelect,
+          label: item.label,
+          width: kGlassNavBarCapsuleHeight,
+          height: kGlassNavBarCapsuleHeight,
+          iconColor: selected ? appleColorsOf(context).accent : null,
+          isSelected: selected,
+          canRequestFocus: false,
+          // premium 档必须自带 LiquidGlassLayer（BUG-2957）。
+          useOwnLayer: true,
+          quality: fushiGlassQuality(context, prominent: true),
+          platformViewBackdrop: fushiGlassOverPlatformView(context),
         ),
       ),
     );
@@ -3750,13 +3540,13 @@ class _NavFocusCell extends StatefulWidget {
   /// MD3 侧栏选中形状（见 [AdaptiveNavItem.railShape]）；底栏不读。
   final RoundedPolygon? railShape;
 
-  /// Apple 转盘胶囊的固定格：自己画选中 lens（胶囊的统一 lens 只在平铺时画）。
+  /// Apple 转盘胶囊的固定格：自己画选中 lens。
   final bool glassOwnLens;
 
   /// 侧栏是否展开（见 [_MaterialNavCluster.extended]）。
   final bool extended;
 
-  /// 只画图标的圆形目的地（Apple 底栏的搜索圆钮 / 最小化圆）。
+  /// 只画图标的圆形目的地（Apple 底栏的最小化圆）。
   final bool iconOnly;
 
   /// MD3 底栏单格可用宽度；null = 侧栏 / 玻璃胶囊 / 宽度未知，按完整形态绘制。
@@ -3860,11 +3650,42 @@ class _NavFocusCellState extends State<_NavFocusCell> {
         child: tile,
       );
     }
+    if (glassDesign && !horizontal) {
+      // Apple 侧栏行：选中底 / 悬停 / 按压都由 [FushiPlainButton]（cupertino_ui
+      // 的 CupertinoButton）画；焦点停靠点仍是外层的 [FushiFocusTarget]。
+      return Actions(
+        actions: <Type, Action<Intent>>{
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (ActivateIntent intent) {
+              onSelect();
+              return null;
+            },
+          ),
+        },
+        child: Semantics(
+          selected: selected,
+          child: Align(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: FushiFocusTarget(
+              id: id,
+              child: ExcludeFocus(
+                child: FushiPlainButton(
+                  onPressed: onSelect,
+                  borderRadius: BorderRadius.circular(_kGlassSidebarRowRadius),
+                  fill: looksSelected
+                      ? appleColorsOf(context).secondaryFill
+                      : null,
+                  child: tile,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     // MD3 展开 rail 的行靠起始边（药丸包住图标 + 文字），其余居中。
     final bool materialRailRow = !glassDesign && !horizontal && extended;
-    // 玻璃：按压反馈与选中态都是中性灰填充，桌面侧栏行悬停给一层最浅的
-    // systemFill（macOS 源列表的 hover）；不画 MD 涟漪。
-    final Color glassHover = appleColorsOf(context).tertiaryFill;
     // 重设计侧栏（镂空脊 / 色脊）：选中由镂空 / 色脊自己表达，状态层照设计稿
     // 只是图标槽上的一枚圆（前景色 14%），选中项不画，也不画涟漪——整行的灰色
     // 药丸会叠在镂空上露出一截圆头，切换时涟漪还会跟着刚到的镂空一起露出来。
@@ -3897,11 +3718,7 @@ class _NavFocusCellState extends State<_NavFocusCell> {
         // MD3 Expressive：状态层与药丸同为全圆角（展开 rail 的行 28，收起
         // rail / 底栏的指示器 16）。
         borderRadius: glassDesign
-            ? BorderRadius.circular(
-                horizontal
-                    ? kGlassNavBarCapsuleHeight / 2
-                    : _kGlassSidebarRowRadius,
-              )
+            ? BorderRadius.circular(kGlassNavBarCapsuleHeight / 2)
             : BorderRadius.circular(
                 materialRailRow
                     ? (railLook != null
@@ -3921,14 +3738,7 @@ class _NavFocusCellState extends State<_NavFocusCell> {
             ? NoSplash.splashFactory
             : null,
         overlayColor: glassDesign
-            ? WidgetStateProperty.resolveWith<Color>(
-                (Set<WidgetState> states) =>
-                    !horizontal &&
-                        !selected &&
-                        states.contains(WidgetState.hovered)
-                    ? glassHover
-                    : Colors.transparent,
-              )
+            ? const WidgetStatePropertyAll<Color>(Colors.transparent)
             : (railLook == null
                   ? null
                   : WidgetStateProperty.resolveWith<Color>((
@@ -4058,8 +3868,7 @@ class _FushiNavTile extends StatelessWidget {
   /// MD3 侧栏选中形状（收起格 52、展开行图标后 40）。
   final RoundedPolygon? railShape;
 
-  /// Apple 底栏胶囊里的格自己画选中 lens（拇指转盘的固定格；平铺时 lens 由
-  /// [_GlassTabCapsule] 统一画）。
+  /// Apple 底栏胶囊里的格自己画选中 lens（拇指转盘的固定格）。
   final bool glassOwnLens;
 
   /// 底栏（图标在上、小字在下）还是侧栏行。
@@ -4068,7 +3877,7 @@ class _FushiNavTile extends StatelessWidget {
   /// 侧栏：展开行（图标 + 文字横排）还是只有图标的收起格。
   final bool extended;
 
-  /// 仅 Apple 底栏读：只画图标的圆（搜索圆钮 / 最小化圆），标签进 Tooltip。
+  /// 仅 Apple 底栏读：只画图标的圆（最小化圆），标签进 Tooltip。
   final bool iconOnly;
 
   /// 玻璃设计系统（Apple 26）的目的地：强调色实底的选中气泡 / 圆角行 +
@@ -4082,11 +3891,9 @@ class _FushiNavTile extends StatelessWidget {
     final Duration duration = fushiMotionDuration(context, FushiMotion.short);
     // 侧栏 / 窄条选中态改成 macOS 26 源列表的中性色圆角底（用户 2026-11-24
     // 「侧栏还不是 macOS 27」，取代 2026-10-04 的强调色实底）：标签 label 色，
-    // 图标强调色，与宽窗口的 [AppleSidebarTabsShell] 同一套。
+    // 图标强调色，与宽窗口的 [AppleSidebarTabsShell] 同一套；底由 [_NavFocusCell]
+    // 的按钮画。
     final Color fg = apple.label;
-    final Color fill = selected
-        ? apple.secondaryFill
-        : apple.secondaryFill.withValues(alpha: 0);
     // 底栏的选中气泡是玻璃里一枚更亮的无色透明 lens（iOS 26 标签栏 / Music
     // 演示 indicatorColor = label@20%，参照 Niratan 的选中 pill 不着强调色）+
     // 一圈细高光边 + 柔和投影；强调色只落在选中项的图标与文字上。系统降低透明度
@@ -4133,16 +3940,12 @@ class _FushiNavTile extends StatelessWidget {
       );
     }
     if (horizontal) {
-      // 胶囊里的格不画自己的选中气泡：选中 lens 由 [_GlassTabCapsule] 统一画
-      // （能在项间滑行 / 拖动、按下化成液态透镜）。
-      //
       // 底栏纯图标（与 MD3 底栏同一规则，用户 2026-10-12「底部栏跟安卓一样文字
       // 也去掉」）：文字只进 tooltip 与无障碍语义，不再画在图标下面。
       //
-      // 拇指转盘的固定格（[glassOwnLens]）：胶囊的统一 lens 按整枚胶囊格数
-      // 等分对齐、与「固定格 + 旋钮」对不上，改由格自己画同款 lens（实色档高
-      // 一阶底 / 玻璃档透明 + 细高光边 + 柔和投影，[NavOverflowPalette] 同一
-      // 份），选中换格时随 [duration] 淡入淡出。
+      // 拇指转盘的固定格（[glassOwnLens]）自己画选中 lens（实色档高一阶底 / 玻璃
+      // 档透明 + 细高光边 + 柔和投影，[NavOverflowPalette] 同一份），选中换格时随
+      // [duration] 淡入淡出。
       const double cellHeight =
           kGlassNavBarCapsuleHeight - 2 * _kGlassNavBarInnerPadding;
       return FushiTooltip(
@@ -4169,23 +3972,16 @@ class _FushiNavTile extends StatelessWidget {
         ),
       );
     }
-    final BoxDecoration rowDecoration = BoxDecoration(
-      color: fill,
-      borderRadius: BorderRadius.circular(_kGlassSidebarRowRadius),
-    );
     if (!extended) {
       // 窄条（medium 窗口）：图标在上、10 号标签在下，标签恒显示（2026-10-05
       // 用户反馈「所有文字不要隐藏」，与 MD3 收起 rail 一致）；放不下按格宽省略，
       // tooltip 补全名。
       return FushiTooltip(
         message: item.label,
-        child: AnimatedContainer(
-          duration: duration,
-          curve: FushiMotion.standard,
+        child: Container(
           width: _kGlassSidebarCollapsedCellWidth,
           padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 5),
           alignment: Alignment.center,
-          decoration: rowDecoration,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
@@ -4209,13 +4005,10 @@ class _FushiNavTile extends StatelessWidget {
         ),
       );
     }
-    return AnimatedContainer(
-      duration: duration,
-      curve: FushiMotion.standard,
+    return Container(
       width: double.infinity,
       height: _kGlassSidebarRowHeight,
       padding: const EdgeInsets.symmetric(horizontal: 10),
-      decoration: rowDecoration,
       child: Row(
         children: <Widget>[
           glyph(19, color: apple.accent),

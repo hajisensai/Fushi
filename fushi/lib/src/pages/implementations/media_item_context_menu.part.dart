@@ -126,12 +126,34 @@ class _ItemMenuPanel extends StatefulWidget {
 
 class _ItemMenuPanelState extends State<_ItemMenuPanel> {
   _ItemMenuPage? _page;
+  final FocusNode _bodyNode = FocusNode(
+    debugLabel: 'item_menu_body',
+    skipTraversal: true,
+  );
+
+  @override
+  void dispose() {
+    _bodyNode.dispose();
+    super.dispose();
+  }
 
   void _openPage(String title, List<DialogAction> actions, FocusNode origin) {
+    // Apple 的行是库组件，不收外部焦点节点：返回时还给打开它的那个焦点。
+    final bool attached = origin.context != null;
+    final FocusNode back = attached
+        ? origin
+        : FocusManager.instance.primaryFocus ?? origin;
     setState(
-      () =>
-          _page = _ItemMenuPage(title: title, actions: actions, origin: origin),
+      () => _page = _ItemMenuPage(title: title, actions: actions, origin: back),
     );
+    if (attached) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _page == null) return;
+      for (final FocusNode node in _bodyNode.traversalDescendants) {
+        node.requestFocus();
+        return;
+      }
+    });
   }
 
   void _closePage() {
@@ -171,8 +193,8 @@ class _ItemMenuPanelState extends State<_ItemMenuPanel> {
             ],
           );
     final Widget body = Focus(
+      focusNode: _bodyNode,
       onKeyEvent: _onKey,
-      skipTraversal: true,
       child: Shortcuts(
         shortcuts: const <ShortcutActivator, Intent>{
           SingleActivator(LogicalKeyboardKey.arrowDown): NextFocusIntent(),
@@ -340,29 +362,201 @@ class _ItemMenuPanelState extends State<_ItemMenuPanel> {
   }
 }
 
-/// 浮层面板的底：MD3 surfaceContainer 圆角 16 + 投影；Apple 系统实色悬浮面。
+/// 右键菜单与二级菜单的 MD3 面板：surfaceContainer 圆角 20 + 投影。Apple 的面板由
+/// 库的菜单自己画（[_AppleItemMenu]）。
 class _ItemMenuSurface extends StatelessWidget {
   const _ItemMenuSurface({required this.child});
 
   final Widget child;
 
   @override
+  Widget build(BuildContext context) => Material(
+    color: Theme.of(context).colorScheme.surfaceContainer,
+    shape: const RoundedRectangleBorder(
+      borderRadius: BorderRadius.all(Radius.circular(20)),
+    ),
+    elevation: 3,
+    shadowColor: Colors.black.withValues(alpha: 0.5),
+    surfaceTintColor: Colors.transparent,
+    clipBehavior: Clip.antiAlias,
+    child: child,
+  );
+}
+
+/// Apple 的条目右键菜单：同一份 [_ItemMenuModel]，整张菜单是库的 `GlassMenu`，
+/// 二级菜单是库的层叠子菜单。动作行自己决定关不关菜单（多数先 `Navigator.pop`），
+/// 所以一律不交给库收。
+class _AppleItemMenu extends StatelessWidget {
+  const _AppleItemMenu({required this.frame, required this.aspect});
+
+  final MediaItemDialogFrame frame;
+  final double? aspect;
+
+  @override
   Widget build(BuildContext context) {
-    return FushiSkinSwitch(
-      // 与 showFushiMenu 同一块 Apple 菜单面板（随玻璃画质、菜单圆角）。
-      apple: (_) => FushiAppleMenuSurface(child: child),
-      material: (BuildContext context) => Material(
-        color: Theme.of(context).colorScheme.surfaceContainer,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(20)),
+    final ModalRoute<Object?>? route = ModalRoute.of(context);
+    return SizedBox.square(
+      dimension: 1,
+      child: DefaultTextStyle(
+        style: Theme.of(context).textTheme.bodyLarge ?? const TextStyle(),
+        child: FushiGlassMenu(
+          route: route is FushiGlassMenuRouteMixin<Object?> ? route : null,
+          focusFirst: true,
+          host: () => null,
+          constraints: const BoxConstraints(minWidth: 300, maxWidth: 320),
+          semanticLabel: frame.title,
+          items: _items,
         ),
-        elevation: 3,
-        shadowColor: Colors.black.withValues(alpha: 0.5),
-        surfaceTintColor: Colors.transparent,
-        clipBehavior: Clip.antiAlias,
-        child: child,
       ),
     );
+  }
+
+  List<Widget> _items(BuildContext context) {
+    final _ItemMenuModel model = _ItemMenuModel.of(frame);
+    final bool checks =
+        model.toggles.isNotEmpty ||
+        model.organize.any((DialogAction a) => a.selected);
+    Widget plain(DialogAction action, {bool? column}) => fushiGlassMenuKeepOpen(
+      fushiGlassMenuRow(
+        context,
+        icon: action.icon,
+        label: action.label,
+        subtitle: action.subtitle,
+        checkColumn: column ?? checks,
+        checked: action.selected,
+        onTap: action.onPressed,
+      ),
+    );
+    Widget submenu(
+      String key,
+      IconData icon,
+      String label,
+      List<DialogAction> actions,
+    ) {
+      final bool column = actions.any((DialogAction a) => a.selected);
+      return fushiGlassMenuRow(
+        context,
+        key: ValueKey<String>(key),
+        icon: icon,
+        label: label,
+        subtitle: _itemMenuSummary(actions, except: label),
+        checkColumn: checks,
+        onTap: null,
+        submenu: <Widget>[
+          for (final DialogAction action in actions)
+            plain(action, column: column),
+        ],
+      );
+    }
+
+    final bool hasPrimary = frame._hasLaunch || model.primary.isNotEmpty;
+    return <Widget>[
+      fushiGlassMenuContent(
+        height: 72,
+        child: _ItemMenuHeader(frame: frame, aspect: aspect),
+      ),
+      if (hasPrimary)
+        fushiGlassMenuContent(
+          height: 64,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
+            child: _ItemMenuPrimaryRow(
+              launchLabel: frame._hasLaunch ? frame.launchLabel : null,
+              onLaunch: frame._hasLaunch ? frame.onLaunch : null,
+              actions: model.primary,
+            ),
+          ),
+        ),
+      for (final DialogAction action in model.workbench)
+        if (action is DialogWorkbenchAction && action.children.isNotEmpty)
+          submenu(
+            'item_menu_workbench',
+            action.icon,
+            action.label,
+            action.children,
+          )
+        else
+          fushiGlassMenuContent(
+            height: fushiGlassMenuRow(
+              context,
+              label: action.label,
+              // 有状态要读的行先留出副标题的高度，读回来不顶动下面的行。
+              subtitle:
+                  action.subtitle != null ||
+                      (action is DialogWorkbenchAction &&
+                          action.loadStatus != null)
+                  ? action.label
+                  : null,
+              onTap: null,
+            ).height,
+            child: _ItemWorkbenchRow(
+              action: action,
+              flyout: true,
+              checkColumn: checks,
+              onOpenPage: (_, _, _) {},
+            ),
+          ),
+      if (model.hasOrganize) ...<Widget>[
+        GlassMenuLabel(title: t.item_actions_group_organize),
+        if (model.edit.length == 1) plain(model.edit.single),
+        if (model.edit.length > 1)
+          submenu(
+            'item_menu_edit_group',
+            FushiIcons.edit,
+            t.dialog_edit_info,
+            model.edit,
+          ),
+        for (final DialogAction action in model.organize) plain(action),
+        if (model.sort.length == 1) plain(model.sort.single),
+        if (model.sort.length > 1)
+          submenu(
+            'item_menu_sort_group',
+            FushiIcons.dragIndicator,
+            t.item_menu_sort_group,
+            model.sort,
+          ),
+      ],
+      if (model.toggles.isNotEmpty) ...<Widget>[
+        if (model.hasOrganize || hasPrimary) const GlassMenuDivider(),
+        for (final DialogToggleAction action in model.toggles)
+          fushiGlassMenuContent(
+            height: fushiGlassMenuRow(
+              context,
+              label: action.label,
+              onTap: null,
+            ).height,
+            child: _ItemToggleRow(
+              key: ValueKey<String>(action.label),
+              action: action,
+            ),
+          ),
+      ],
+      if (model.more.isNotEmpty) ...<Widget>[
+        if (model.toggles.isEmpty && (model.hasOrganize || hasPrimary))
+          const GlassMenuDivider(),
+        submenu(
+          'item_menu_more',
+          FushiIcons.moreHoriz,
+          t.item_menu_more,
+          model.more,
+        ),
+      ],
+      if (model.danger.isNotEmpty) ...<Widget>[
+        const GlassMenuDivider(),
+        for (final DialogDangerAction action in model.danger)
+          fushiGlassMenuKeepOpen(
+            fushiGlassMenuRow(
+              context,
+              icon: action.icon,
+              label: action.label,
+              subtitle: action.enabled ? null : action.disabledReason,
+              checkColumn: checks,
+              destructive: action.enabled && !action.muted,
+              onTap: action.enabled ? action.onPressed : null,
+            ),
+          ),
+      ],
+    ];
   }
 }
 
@@ -433,8 +627,7 @@ class _ItemMenuSectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => FushiSkinSwitch(
-    apple: (BuildContext context) =>
-        FushiAppleMenuSectionHeader(text, alignWithCheck: false),
+    apple: (BuildContext context) => GlassMenuLabel(title: text),
     material: _buildMaterial,
   );
 
@@ -566,6 +759,24 @@ class _ItemPrimaryButton extends StatelessWidget {
               ),
             ],
           );
+    if (isGlassDesign(context)) {
+      return FushiTooltip(
+        message: label,
+        child: CupertinoButton(
+          onPressed: onPressed,
+          color: background,
+          minimumSize: Size.zero,
+          borderRadius: style.radius,
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: Semantics(
+            selected: selected,
+            label: label,
+            excludeSemantics: true,
+            child: content,
+          ),
+        ),
+      );
+    }
     return FushiTooltip(
       message: label,
       child: FushiPressScale(
@@ -604,9 +815,13 @@ class _ItemWorkbenchRow extends StatefulWidget {
     required this.action,
     required this.flyout,
     required this.onOpenPage,
+    this.checkColumn = false,
   });
 
   final DialogAction action;
+
+  /// Apple 菜单里同组有可勾选项：让出对勾列，文字左缘对齐。
+  final bool checkColumn;
   final bool flyout;
   final void Function(String, List<DialogAction>, FocusNode) onOpenPage;
 
@@ -674,6 +889,7 @@ class _ItemWorkbenchRowState extends State<_ItemWorkbenchRow> {
       label: action.label,
       status: _status,
       emphasized: emphasized,
+      checkColumn: widget.checkColumn,
       onPressed: action.onPressed,
     );
   }
@@ -688,6 +904,7 @@ class _ItemWorkbenchTile extends StatelessWidget {
     required this.status,
     required this.onPressed,
     this.emphasized = true,
+    this.checkColumn = false,
     this.focusNode,
     this.onHover,
     super.key,
@@ -698,6 +915,7 @@ class _ItemWorkbenchTile extends StatelessWidget {
   final String? status;
   final VoidCallback onPressed;
   final bool emphasized;
+  final bool checkColumn;
   final FocusNode? focusNode;
   final ValueChanged<bool>? onHover;
 
@@ -705,33 +923,19 @@ class _ItemWorkbenchTile extends StatelessWidget {
   Widget build(BuildContext context) =>
       FushiSkinSwitch(apple: _buildApple, material: _buildMaterial);
 
-  Widget _buildApple(BuildContext context) {
-    // iOS 27 菜单行：[图标][文字 / 状态副标题][›]。
-    final String? status = this.status;
-    return MouseRegion(
-      onEnter: (_) => onHover?.call(true),
-      onExit: (_) => onHover?.call(false),
-      child: Semantics(
-        button: true,
-        label: status == null ? label : '$label, $status',
-        excludeSemantics: true,
-        child: FushiAppleMenuItemRow(
-          icon: icon,
-          label: label,
-          subtitle: status,
-          onPressed: onPressed,
-          focusNode: focusNode,
-          trailing: FushiIcon(
-            FushiIcons.chevronRight,
-            size: fushiAppleCompact(context)
-                ? 11 * fushiAppleMacScale(context)
-                : 17,
-            color: appleColorsOf(context).label,
-          ),
-        ),
-      ),
-    );
-  }
+  Widget _buildApple(BuildContext context) => fushiGlassMenuRow(
+    context,
+    icon: icon,
+    label: label,
+    subtitle: status,
+    checkColumn: checkColumn,
+    onTap: onPressed,
+    trailing: FushiIcon(
+      FushiIcons.chevronRight,
+      size: 16,
+      color: appleColorsOf(context).tertiaryLabel,
+    ),
+  );
 
   Widget _buildMaterial(BuildContext context) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
@@ -881,16 +1085,14 @@ class _ItemToggleRowState extends State<_ItemToggleRow> {
     final bool on = state?.value ?? false;
     return FushiSkinSwitch(
       // iOS 菜单的开关项：行首 ✓ 表示开着，不放开关控件。
-      apple: (BuildContext context) => Semantics(
-        checked: state == null ? null : on,
-        child: FushiAppleMenuItemRow(
-          key: ValueKey<String>('item_menu_toggle_${widget.action.label}'),
-          icon: widget.action.icon,
-          label: widget.action.label,
-          selected: on,
-          checkColumn: true,
-          onPressed: () => unawaited(_toggle()),
-        ),
+      apple: (BuildContext context) => fushiGlassMenuRow(
+        context,
+        key: ValueKey<String>('item_menu_toggle_${widget.action.label}'),
+        icon: widget.action.icon,
+        label: widget.action.label,
+        checkColumn: true,
+        checked: on,
+        onTap: () => unawaited(_toggle()),
       ),
       material: (BuildContext context) {
         return Semantics(

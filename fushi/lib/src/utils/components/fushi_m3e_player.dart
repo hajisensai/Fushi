@@ -14,7 +14,6 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_jump_history_controls.dart'
     show FushiJumpProgressMarks;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -1326,8 +1325,8 @@ class FushiTransportGroup extends StatelessWidget {
 
   /// Apple Music / iOS 27「正在播放」式传输控件：SF 实心字形（backward.fill /
   /// play.fill / forward.fill）直接上屏，没有 tonal 圆底、没有 M3E 按钮组的挤压
-  /// 变宽；±10 秒是同色的细字形。播放键是更大的实心字形（不画底圈），按下整体
-  /// 缩放（[FushiPressScale]），播放 / 暂停字形交叉缩放切换。命中区 ≥ 44。
+  /// 变宽；±10 秒是同色的细字形。播放键是更大的实心字形
+  /// （[FushiApplePlayPauseButton]，不画底圈）。命中区 ≥ 44。
   Widget _buildApple(BuildContext context, ValueChanged<int>? seekBy) {
     final Color fg = appleColorsOf(context).label;
     final double sideExtent = math.max(44, playSize * 0.8);
@@ -1354,10 +1353,12 @@ class FushiTransportGroup extends StatelessWidget {
           ),
           icon: FushiIcon(FushiIcons.filled(FushiIcons.skipPrevious)),
         ),
-        _AppleTransportPlayButton(
+        FushiApplePlayPauseButton(
+          key: const ValueKey<String>('fushi-transport-play-pause'),
           isPlaying: isPlaying,
-          size: playSize,
-          color: fg,
+          tooltip: isPlaying ? t.pause : t.play,
+          glyphSize: playSize * 0.62,
+          extent: playSize,
           onPressed: onPlayPause,
         ),
         FushiIconButtonControl(
@@ -1467,53 +1468,6 @@ class _RelativeSeekButton extends StatelessWidget {
       tooltip: back ? '-10s' : '+10s',
       onPressed: () => seekBy(seconds),
       icon: icon,
-    );
-  }
-}
-
-/// [FushiTransportGroup] 的 Apple 播放键：无底圈的大号实心字形，按下缩放，
-/// 播放 / 暂停字形交叉缩放切换（时长走 [fushiMotionDuration]，减弱动态效果 /
-/// 墨水屏时瞬时）。
-class _AppleTransportPlayButton extends StatelessWidget {
-  const _AppleTransportPlayButton({
-    required this.isPlaying,
-    required this.size,
-    required this.color,
-    required this.onPressed,
-  });
-
-  final bool isPlaying;
-  final double size;
-  final Color color;
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    return FushiPressScale(
-      child: FushiIconButtonControl(
-        key: const ValueKey<String>('fushi-transport-play-pause'),
-        tooltip: isPlaying ? t.pause : t.play,
-        onPressed: onPressed,
-        iconSize: size * 0.62,
-        color: color,
-        constraints: BoxConstraints.tightFor(width: size, height: size),
-        icon: AnimatedSwitcher(
-          duration: fushiMotionDuration(context, FushiMotion.short),
-          switchInCurve: FushiMotion.standard,
-          switchOutCurve: FushiMotion.exit,
-          transitionBuilder: (Widget child, Animation<double> animation) =>
-              ScaleTransition(
-                scale: animation,
-                child: FadeTransition(opacity: animation, child: child),
-              ),
-          child: FushiIcon(
-            FushiIcons.filled(isPlaying ? FushiIcons.pause : FushiIcons.play),
-            key: ValueKey<bool>(isPlaying),
-            size: size * 0.62,
-            color: color,
-          ),
-        ),
-      ),
     );
   }
 }

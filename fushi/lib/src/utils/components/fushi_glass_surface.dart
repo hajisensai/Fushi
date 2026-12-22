@@ -4,6 +4,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_menu.dart'
+    show fushiOverlayGlassSettings;
+import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 /// 毛玻璃表面的模糊半径（sigma）。比阅读器顶部进度条（12）更重：弹层 / 对话框
@@ -26,6 +29,19 @@ double fushiGlassOverlayOpacity(Brightness brightness) =>
 double fushiGlassContainerOpacity(Brightness brightness) =>
     brightness == Brightness.dark ? 0.7 : 0.78;
 
+/// 承载正文的浮层（对话框 / sheet / 提示条）的玻璃参数：着色器档同菜单的厚玻璃
+/// （[fushiOverlayGlassSettings]）；精简档没有着色器压背景，用厚材质
+/// （[fushiThickMaterialSettings]）保证可读；实色档不透明。[tint] = 调用方底色。
+LiquidGlassSettings fushiDialogGlassSettings(
+  BuildContext context, {
+  Color? tint,
+}) {
+  if (glassMaterialOf(context).usesShader) {
+    return fushiOverlayGlassSettings(context, thick: true, tint: tint);
+  }
+  return fushiThickMaterialSettings(context, tint: tint);
+}
+
 /// 对话框背后整屏的模糊半径。对话框的 Material 由主题染成半透明，模糊放在
 /// 路由层（[FushiGlassDialogBackdrop]）而不是对话框形状里：对话框尺寸与位置
 /// 由 AlertDialog 自己决定，路由层拿不到它的形状。
@@ -33,6 +49,8 @@ const double kFushiGlassDialogBackdropSigma = 10;
 
 /// 对话框路由内容的玻璃包装：玻璃开启时在对话框背后铺一层整屏模糊（随路由
 /// 转场一起淡入淡出），关闭时原样返回 [child]。[showAppDialog] 统一套用。
+/// 只用于 M3E：Apple 对话框是库的玻璃面板，自己采样背后内容，先整屏糊一遍就
+/// 没有可折射的东西了。
 class FushiGlassDialogBackdrop extends StatelessWidget {
   const FushiGlassDialogBackdrop({super.key, required this.child});
 
@@ -40,7 +58,10 @@ class FushiGlassDialogBackdrop extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (glassMaterialOf(context) == FushiGlassMaterial.off) return child;
+    if (isGlassDesign(context) ||
+        glassMaterialOf(context) == FushiGlassMaterial.off) {
+      return child;
+    }
     // passthrough：对话框内容拿到的约束与不包时一字不差（路由给的是整屏紧约束）。
     return Stack(
       fit: StackFit.passthrough,
@@ -96,7 +117,8 @@ class FushiGlassFab extends StatelessWidget {
   }
 }
 
-/// 功能层表面的统一材质包装：[glassMaterialOf] 为 off 时就是一块 [baseColor]
+/// 功能层表面的统一材质包装。Apple 设计系统下各画质档都是库的 [GlassContainer]
+/// （[showBorder] / [grouped] 只对 M3E 有意义）。M3E：[glassMaterialOf] 为 off 时就是一块 [baseColor]
 /// 实心底（与改造前像素一致），frosted 时是 ClipRRect + BackdropFilter 模糊 +
 /// 半透明 [baseColor] + 一圈细高光描边，liquid 时换成 `liquid_glass_widgets`
 /// 的折射着色器（[glassMaterialOf] 已保证此时引擎支持着色器 ImageFilter）。
@@ -138,6 +160,7 @@ class FushiGlassSurface extends StatelessWidget {
     final ThemeData theme = Theme.of(context);
     final Color base =
         baseColor ?? FushiDesignTokens.of(context).surfaces.search;
+    if (isGlassDesign(context)) return _buildApple(context, base);
     if (glassMaterialOf(context) == FushiGlassMaterial.off) {
       return DecoratedBox(
         decoration: BoxDecoration(color: base, borderRadius: borderRadius),
@@ -149,7 +172,10 @@ class FushiGlassSurface extends StatelessWidget {
       alpha: fushiGlassFillOpacity(brightness),
     );
     if (glassMaterialOf(context).usesShader) {
-      return _buildLiquid(fill);
+      return _buildLiquid(
+        GlassQuality.premium,
+        LiquidGlassSettings(glassColor: fill, blur: kFushiLiquidGlassBlur),
+      );
     }
     final ImageFilter blur = ImageFilter.blur(
       sigmaX: kFushiGlassBlurSigma,
@@ -179,22 +205,34 @@ class FushiGlassSurface extends StatelessWidget {
     );
   }
 
+  Widget _buildApple(BuildContext context, Color base) {
+    final bool solid = glassMaterialOf(context) == FushiGlassMaterial.off;
+    return _buildLiquid(
+      fushiGlassQuality(context, prominent: true),
+      fushiGlassSettings(
+        context,
+        tint: solid
+            ? base
+            : base.withValues(
+                alpha: fushiGlassFillOpacity(Theme.of(context).brightness),
+              ),
+      ),
+    );
+  }
+
   /// 液态玻璃只支持四角同半径的形状；底部弹层这种只有上圆角的表面，着色器用
   /// 直角矩形、外面再按真实圆角裁一次。
-  Widget _buildLiquid(Color fill) {
+  Widget _buildLiquid(GlassQuality quality, LiquidGlassSettings settings) {
     final double radius = borderRadius.topLeft.x;
     final bool uniform =
         borderRadius == BorderRadius.all(Radius.circular(radius));
     final Widget glass = GlassContainer(
       useOwnLayer: true,
-      quality: GlassQuality.premium,
+      quality: quality,
       shape: uniform && radius > 0
           ? LiquidRoundedSuperellipse(borderRadius: radius)
           : const LiquidRoundedRectangle(borderRadius: 0),
-      settings: LiquidGlassSettings(
-        glassColor: fill,
-        blur: kFushiLiquidGlassBlur,
-      ),
+      settings: settings,
       child: child,
     );
     if (uniform && radius > 0) return glass;
@@ -205,9 +243,8 @@ class FushiGlassSurface extends StatelessWidget {
 /// 浮在内容上的小面板（歌词页的音画同步 / 字号 / 速度面板）的外框，两套设计系统：
 ///
 /// - 默认：[FushiGlassSurface]，圆角 Apple 22 / M3E 28；
-/// - [FushiFloatingPanelSurface.elevated]：带投影的高一层面板，圆角 Apple 26 /
-///   M3E 对话框档（[FushiBorderRadius.dialog]），投影 Apple 更深更散（32% / 28）、
-///   M3E 18% / 16；底色 Apple 取分组二级底（secondaryGroupedBackground），M3E 取令牌
+/// - [FushiFloatingPanelSurface.elevated]：高一层的面板，圆角 Apple 26 / M3E
+///   对话框档（[FushiBorderRadius.dialog]），投影 Apple 由玻璃自己给、M3E 18% / 16；底色 Apple 取分组二级底（secondaryGroupedBackground），M3E 取令牌
 ///   默认面（M3 对话框色阶）。
 class FushiFloatingPanelSurface extends StatelessWidget {
   const FushiFloatingPanelSurface({super.key, required this.child})
@@ -228,25 +265,26 @@ class FushiFloatingPanelSurface extends StatelessWidget {
         child: child,
       );
     }
-    final BorderRadius radius = apple
-        ? const BorderRadius.all(Radius.circular(26))
-        : FushiBorderRadius.dialog;
+    if (apple) {
+      return FushiGlassSurface(
+        borderRadius: const BorderRadius.all(Radius.circular(26)),
+        baseColor: appleColorsOf(context).secondaryGroupedBackground,
+        child: child,
+      );
+    }
     return DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: radius,
+        borderRadius: FushiBorderRadius.dialog,
         boxShadow: <BoxShadow>[
           BoxShadow(
-            color: Colors.black.withValues(alpha: apple ? 0.32 : 0.18),
-            blurRadius: apple ? 28 : 16,
+            color: Colors.black.withValues(alpha: 0.18),
+            blurRadius: 16,
             offset: const Offset(0, 8),
           ),
         ],
       ),
       child: FushiGlassSurface(
-        borderRadius: radius,
-        baseColor: apple
-            ? appleColorsOf(context).secondaryGroupedBackground
-            : null,
+        borderRadius: FushiBorderRadius.dialog,
         child: child,
       ),
     );

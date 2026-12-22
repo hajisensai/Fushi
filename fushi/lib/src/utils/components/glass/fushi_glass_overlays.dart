@@ -1,5 +1,6 @@
+import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show SemanticsRole, lerpDouble;
+import 'dart:ui' show SemanticsRole;
 
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -12,58 +13,56 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart'
     show GamepadButtonIntent;
 import 'package:fushi/src/shortcuts/input_binding.dart' show GamepadButton;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_apple_toast_hud.dart';
 import 'package:fushi/src/utils/components/fushi_compact_landscape.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_divider.dart';
-import 'package:fushi/src/utils/components/fushi_scrollbar.dart';
+import 'package:fushi/src/utils/components/fushi_glass_surface.dart'
+    show fushiDialogGlassSettings;
 import 'package:fushi/src/utils/components/fushi_menu_presence.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
-    show FushiDialogAction, FushiDialogHeroIcon, fushiM3eMenuAnimationStyle;
+    show
+        FushiDialogAction,
+        FushiDialogActionKind,
+        FushiDialogHeroIcon,
+        fushiM3eMenuAnimationStyle;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_popup_button.dart';
+import 'package:fushi/src/utils/components/glass/fushi_apple_sheet_header.dart'
+    show FushiSheetAction;
 import 'package:fushi/src/utils/components/glass/fushi_dialog_content_scroll.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_menu.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_trigger_host.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
+export 'package:fushi/src/utils/components/glass/fushi_glass_menu.dart'
+    show
+        FushiAppleMenuCheck,
+        FushiAppleMenuDivider,
+        FushiAppleMenuSectionHeader,
+        FushiMenuItemData;
+
 // 浮层族（对话框 / 弹出菜单 / 下拉 / 提示条）的「设计系统分派」包装：构造参数
 // 与 Material 原控件逐个同名同型，调用点只改类名。MD3 设计系统下原样构造原控件
-// （像素、焦点、语义一字不差）；「玻璃」设计系统下按 iOS 26 形态渲染：对话框是
-// 大圆角（32）玻璃 alert、菜单是 GlassMenu 式玻璃面板（行高 44、行尾对勾、
-// 细分隔线）、下拉是 pull-down 按钮、提示条是底部居中的玻璃胶囊。交互骨架
-// （路由、焦点陷阱、Esc 关闭、方向键在菜单项间移动、Enter / 手柄 A 激活）保持
-// 框架原生链路不变。
-
-// Apple 下对话框分两种形态（用户 2026-10-04「对话框统一优化」）：
-// - 纯文字短提示 = iOS 26 alert：居中标题 / 正文，宽 270–300，圆角 26–30，
-//   底部撑满的胶囊动作（两个并排、三个起竖排）；
-// - 其余（列表 / 表单 / 选择 / 自绘）= macOS 26 sheet：标题靠左，内容区，
-//   底部右对齐的胶囊动作（取消系统灰、确定强调色），圆角 24。
-// 两种共用同一块 [FushiAppleDialogPanel]（实色面板 + 柔和大阴影），背后的
-// 整屏模糊由 showAppDialog 统一铺。
-
-/// iOS 26 alert 的圆角：移动端 30，桌面 26。
-double _alertRadius(BuildContext context) =>
-    fushiAppleCompact(context) ? 26 * fushiAppleMacScale(context) : 30;
+// （像素、焦点、语义一字不差）；Apple 设计系统下用库组件：
+// - 纯文字短提示 = 库的 `GlassDialog`（[_FushiGlassAlert]）；
+// - 带表单 / 列表 / 自定义内容的对话框 = 库的 [GlassContainer] 面板
+//   （[FushiAppleDialogPanel]）：`GlassDialog` 只收字符串标题与 1–3 个文字动作，
+//   内容又放在无界高度的滚动区里，列表 / Expanded 放不进去；
+// - 菜单 = 库的 `GlassMenu`；提示条 = 库的 `GlassToast`（[FushiAppleNotice]）。
 
 /// macOS 26 sheet 的圆角。
 const double _kSheetRadius = 24;
 
-/// iOS 26 alert 内边距基准。
-const double _kGlassDialogPad = 20;
-
 /// sheet 内边距：桌面 20、移动 24。
 double _sheetPad(BuildContext context) =>
     fushiAppleCompact(context) ? 20 * fushiAppleMacScale(context) : 24;
-
-/// iOS 26 alert 宽度：纯文字 alert 固定在 270–300 之间。
-const double _kGlassAlertMinWidth = 270;
-const double _kGlassAlertMaxWidth = 300;
 
 /// sheet（表单 / 列表等复杂内容）的宽度范围（窄到 300 会挤坏内容）。
 const double _kGlassDialogFormMinWidth = 320;
@@ -84,7 +83,7 @@ const double _kMd3DialogCornerRadius = 28;
 /// 对话框面板内的滚动条内缩：右缘让出 [kFushiDialogScrollbarCrossInset]，首尾各让出
 /// 面板圆角半径，拇指与轨道不再贴着、压过圆角（11-20 反馈 #7：声音选择弹窗的滚动条
 /// 贴在圆角外缘一直画到底边）。只改子树的 `ScrollbarThemeData` 两个边距，外观其余
-/// 照旧走全局主题；面板内所有自动包上的 / 显式的 [FushiScrollbar] 一并受益。
+/// 照旧走全局主题；面板内所有自动包上的 / 显式的 `FushiScrollbar` 一并受益。
 class FushiDialogScrollbarInset extends StatelessWidget {
   const FushiDialogScrollbarInset({
     super.key,
@@ -158,223 +157,13 @@ BoxConstraints _resolveMd3DialogConstraints(
       );
 }
 
-/// 浮层面板（对话框 / 菜单 / 提示条）的玻璃参数。着色器档（standard /
-/// premium）取库 iOS 27 预设（[fushiGlassSettings]），但对话框（[thick]）要承载
-/// 大段文字，玻璃色更厚（深 #262626 @82% / 浅白 @72%）以保证可读；精简 / 实色档
-/// 直接用作用域的玻璃。[tint] 为调用方显式背景色。
-LiquidGlassSettings _overlayGlassSettings(
-  BuildContext context, {
-  bool thick = false,
-  Color? tint,
-}) {
-  // 浮层可能压在 WebView / 原生视图上（歌词模式的「⋯」菜单），采不到背景处
-  // 用实色兜底（BUG-3055，见 [fushiGlassPlatformViewFallback]）。
-  final LiquidGlassSettings base = fushiGlassSettings(context, tint: tint)
-      .copyWith(
-        platformViewFallbackColor: fushiGlassPlatformViewFallback(context),
-      );
-  if (tint != null || !thick || !glassMaterialOf(context).usesShader) {
-    return base;
-  }
-  final bool dark = Theme.of(context).colorScheme.brightness == Brightness.dark;
-  return base.copyWith(
-    glassColor: dark
-        ? const Color(0xFF262626).withValues(alpha: 0.82)
-        : Colors.white.withValues(alpha: 0.72),
-  );
-}
-
-// Apple 菜单（用户 2026-11-24 给的真 iOS 27 菜单截图为准）：所有 Apple 弹出
-// 菜单（showFushiMenu / FushiPopupMenuButton / 顶栏「⋯」/ FushiMenuAnchor /
-// 自建菜单面板）共用这一套面板（[_appleMenuSurface]）与行（[_AppleMenuRow] /
-// [FushiAppleMenuItemRow] / [_FushiGlassMenuPanel] 的 MenuButtonTheme）：
-// - 行 = [✓ 列][图标][文字（+ 副标题）][行尾：子菜单 › / 快捷键]；勾选项在
-//   ✓ 列画 label 色对勾，当前项不铺底；无图标的行文字直接从图标位起；
-// - iOS（触屏 / 窄窗）：面板圆角 34、上下内边距 12、宽 250–280；行高 50
-//   （带副标题更高）、17 号字、副标题 15 号 secondaryLabel、✓ 列 24、图标 22；
-//   按下 / 悬停 / 键盘焦点 = 中性灰全圆角胶囊（左右内缩 12）；分组发丝线左右
-//   缩进 24；
-// - macOS 26 / 27（宽屏）：面板圆角 12、内边距 5；行高 24、高亮圆角矩形 7、
-//   13 号字、✓ 列 16、行左右内边距 8；快捷键在行尾；分组线缩进 10。
-// - 高亮：两档都是中性浅灰（[_menuHighlight]），文字保持 label 色。系统
-//   macOS 菜单的悬停高亮其实是强调色圆角块 + 白字，用户 2026-11-24 嫌「下拉
-//   框还是有强调色」，暂按中性灰，待用户拍板。
-// 面板是随「玻璃画质」的厚玻璃（实色档 = 系统实色面）+ 外圈柔和阴影，从锚点
-// 形变展开。
-
-/// 菜单面板圆角：与行高亮块同心——R = 高亮圆角 + 内缩。
-/// - 窄屏 iOS 27（截图规格）：胶囊半高 25 + 内缩 12 = 37；
-/// - 宽屏 macOS 26 / 27 菜单：高亮圆角矩形 7 + 内缩 5 = 12（Tahoe 起菜单比
-///   Sequoia 的 6 更圆）。
-double _menuRadius(BuildContext context) => fushiAppleCompact(context)
-    ? _menuRowRadius(context) + _menuRowInset(context)
-    : _menuRowHeight(context) / 2 + _menuRowInset(context);
-
-/// 菜单行高（窄屏 iOS 50；宽屏 macOS 24）。
-double _menuRowHeight(BuildContext context) =>
-    fushiAppleCompact(context) ? 24 * fushiAppleMacScale(context) : 50;
-
-/// 菜单行高亮块圆角：窄屏 iOS 全圆角胶囊（取半高，带副标题的高行同样全圆）；
-/// 宽屏 macOS 圆角矩形 7。
-double _menuRowRadius(BuildContext context) =>
-    fushiAppleCompact(context) ? 7 * fushiAppleMacScale(context) : 999;
-
-/// 菜单行与面板边缘的内缩（左右与上下同值，保证同心）。
-double _menuRowInset(BuildContext context) =>
-    fushiAppleCompact(context) ? 5 * fushiAppleMacScale(context) : 12;
-
-/// 菜单行高亮（悬停 / 按下 / 键盘焦点）：中性浅灰，不用强调色（用户
-/// 2026-11-24「下拉框还是有强调色」）。深色 white 14% / 浅色 black 8%，按下
-/// 再深一档。
-Color _menuHighlight(BuildContext context, {bool pressed = false}) {
-  final bool dark = Theme.of(context).colorScheme.brightness == Brightness.dark;
-  return dark
-      ? Colors.white.withValues(alpha: pressed ? 0.20 : 0.14)
-      : Colors.black.withValues(alpha: pressed ? 0.12 : 0.08);
-}
-
-/// 菜单行字号（iOS 17；macOS 宽窗 14）。
-double _menuFontSize(BuildContext context) =>
-    fushiAppleCompact(context) ? 13 * fushiAppleMacScale(context) : 17;
-
-/// 菜单面板默认宽度：macOS 菜单 200–280，iOS 上下文菜单 250 起（系统定宽
-/// 约 250）。
-BoxConstraints _menuConstraints(BuildContext context) =>
-    fushiAppleCompact(context)
-    ? BoxConstraints(
-        minWidth: 200 * fushiAppleMacScale(context),
-        maxWidth: 280 * fushiAppleMacScale(context),
-      )
-    : const BoxConstraints(minWidth: 250, maxWidth: 280);
-
-/// 带结构化文案的菜单项（仓库的 FushiPopupMenuItem 实现它）：Apple 菜单据
-/// 此直接画行（图标 / 文案 / 选中对勾 / 破坏性红字），不用 MD3 的 child。
-abstract interface class FushiMenuItemData {
-  String get label;
-  IconData? get icon;
-
-  /// 调用方给的前景色；给了就是破坏性 / 警示项（Apple 下统一画 destructive 红）。
-  Color? get color;
-  bool get selected;
-}
-
-/// Apple 菜单面板：玻璃材质（厚档，压住背后文字）+ 外圈柔和阴影。阴影只画
-/// 在面板外（[_OuterShadowPainter]），不透过半透明玻璃把面板本身压暗。
-///
-/// [radius] / [shadowOpacity] 供变形展开逐帧插值（默认即菜单最终形态）。
-Widget _appleMenuSurface(
-  BuildContext context,
-  Widget child, {
-  double? radius,
-  double shadowOpacity = 1,
-}) {
-  final double r = radius ?? _menuRadius(context);
-  final bool compact = fushiAppleCompact(context);
-  final double macScale = fushiAppleMacScale(context);
-  final bool dark = Theme.of(context).colorScheme.brightness == Brightness.dark;
-  return CustomPaint(
-    // Apple 浮层投影：大半径、很淡、偏移小于模糊半径（面板下沿不出现硬边
-    // 灰带）。
-    painter: _OuterShadowPainter(
-      radius: r,
-      color: Colors.black.withValues(
-        alpha: (dark ? 0.30 : 0.12) * shadowOpacity.clamp(0.0, 1.0),
-      ),
-      blur: compact ? 28 * macScale : 44,
-      offset: Offset(0, compact ? 6 * macScale : 10),
-    ),
-    child: GlassContainer(
-      useOwnLayer: true,
-      quality: fushiGlassQuality(context, prominent: true),
-      settings: glassMaterialOf(context) == FushiGlassMaterial.off
-          // 实色档：系统菜单实色面（深 #2C2C2E 抬升底 / 浅纯白），零模糊不透明。
-          ? _overlayGlassSettings(context, thick: true).copyWith(
-              glassColor: dark ? const Color(0xFF2C2C2E) : Colors.white,
-              blur: 0,
-            )
-          : _overlayGlassSettings(context, thick: true),
-      shape: LiquidRoundedSuperellipse(borderRadius: r),
-      clipBehavior: Clip.antiAlias,
-      child: Material(type: MaterialType.transparency, child: child),
-    ),
-  );
-}
-
-/// 只画在圆角矩形**外面**的模糊阴影。
-class _OuterShadowPainter extends CustomPainter {
-  const _OuterShadowPainter({
-    required this.radius,
-    required this.color,
-    required this.blur,
-    required this.offset,
-  });
-
-  final double radius;
-  final Color color;
-  final double blur;
-  final Offset offset;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final RRect shape = RRect.fromRectAndRadius(
-      Offset.zero & size,
-      Radius.circular(radius),
-    );
-    final Rect bounds = (Offset.zero & size).inflate(
-      blur * 3 + offset.distance,
-    );
-    canvas.save();
-    canvas.clipPath(
-      Path.combine(
-        PathOperation.difference,
-        Path()..addRect(bounds),
-        Path()..addRRect(shape),
-      ),
-    );
-    canvas.drawRRect(
-      shape.shift(offset),
-      Paint()
-        ..color = color
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, blur / 2),
-    );
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(_OuterShadowPainter oldDelegate) =>
-      radius != oldDelegate.radius ||
-      color != oldDelegate.color ||
-      blur != oldDelegate.blur ||
-      offset != oldDelegate.offset;
-}
-
-/// Apple 浮层（对话框 / 进度框 / 桌面 sheet）的投影：一层大半径很淡的环境
-/// 投影 + 一层贴边的细接触阴影（macOS / iOS 窗口与 alert 的观感）。偏移远小
-/// 于模糊半径，面板下沿不会出现一条偏硬的灰带。
-List<BoxShadow> fushiAppleOverlayShadows({required bool dark}) => <BoxShadow>[
-  BoxShadow(
-    color: Colors.black.withValues(alpha: dark ? 0.30 : 0.10),
-    blurRadius: 64,
-    spreadRadius: -8,
-    offset: const Offset(0, 12),
-  ),
-  BoxShadow(
-    color: Colors.black.withValues(alpha: dark ? 0.20 : 0.05),
-    blurRadius: 3,
-    offset: const Offset(0, 1),
-  ),
-];
-
 // ===========================================================================
 // 对话框
 // ===========================================================================
 
-/// Apple 设计系统的对话框面板：实色面板（深色 #2C2C2E、浅色白——比页面底
-/// 高一级，在模糊过的背景上靠明度与阴影浮起来），0.5px 发丝描边勾出边缘，
-/// 两层柔和大阴影（macOS 26 sheet / iOS 26 alert 的浮起感）。玻璃材质开着时
-/// 面板留极少一点透明（深 94% / 浅 96%），透出背后的整屏模糊、像一层厚玻璃；
-/// 系统降低透明度（off）时完全实心。面板内包 [FushiDialogScope]（列表行改
-/// 菜单式选中）与透明 [Material]（内容里的 InkWell 仍有墨水宿主）。
+/// Apple 设计系统的对话框面板：库的 [GlassContainer]。面板内包
+/// [FushiDialogScope]（列表行改菜单式选中）与透明 [Material]（内容里的 InkWell
+/// 仍有墨水宿主）。
 class FushiAppleDialogPanel extends StatelessWidget {
   const FushiAppleDialogPanel({
     super.key,
@@ -382,92 +171,40 @@ class FushiAppleDialogPanel extends StatelessWidget {
     required this.radius,
     this.tint,
     this.clipBehavior = Clip.antiAlias,
-    this.liquidGlass = false,
   });
 
   final Widget child;
 
-  /// 圆角；0 = 全屏对话框（无描边、无阴影）。
+  /// 圆角；0 = 全屏对话框（实色铺满，没有玻璃）。
   final double radius;
 
-  /// 调用方显式给的面板底色（透明 / null = Apple 默认面板色）。
+  /// 调用方显式给的面板底色（透明 / null = 默认玻璃）。
   final Color? tint;
   final Clip clipBehavior;
 
-  /// 面板用真·液态玻璃（iOS 26 上下文菜单预览 / macOS 26 Quick Look 的厚玻璃：
-  /// [GlassContainer] 厚档 + premium 渲染 + 面板外一圈柔和阴影），而不是默认
-  /// 的近实色面板。系统降低透明度（off）或全屏（[radius] ≤ 0）时仍画实色面板。
-  final bool liquidGlass;
-
   @override
   Widget build(BuildContext context) {
-    final Widget child = FushiDialogScrollbarInset(
-      cornerRadius: radius,
-      child: this.child,
+    final Widget inner = FushiDialogScope(
+      child: Material(
+        type: MaterialType.transparency,
+        child: FushiDialogScrollbarInset(cornerRadius: radius, child: child),
+      ),
     );
-    final bool dark =
-        Theme.of(context).colorScheme.brightness == Brightness.dark;
     final Color? explicitTint = tint != null && tint!.a > 0 ? tint : null;
-    final bool solid = glassMaterialOf(context) == FushiGlassMaterial.off;
-    if (liquidGlass && !solid && radius > 0) {
-      // 阴影只画在面板外（[_OuterShadowPainter]），不透过半透明玻璃把面板
-      // 本身压暗；玻璃参数与菜单厚档同一套（深 #262626@82% / 浅白@72%）。
-      return CustomPaint(
-        painter: _OuterShadowPainter(
-          radius: radius,
-          color: Colors.black.withValues(alpha: dark ? 0.32 : 0.12),
-          blur: 64,
-          offset: const Offset(0, 12),
-        ),
-        child: GlassContainer(
-          useOwnLayer: true,
-          quality: fushiGlassQuality(context, prominent: true),
-          settings: _overlayGlassSettings(
-            context,
-            thick: true,
-            tint: explicitTint,
-          ),
-          shape: LiquidRoundedSuperellipse(borderRadius: radius),
-          clipBehavior: clipBehavior == Clip.none
-              ? Clip.antiAlias
-              : clipBehavior,
-          child: FushiDialogScope(
-            child: Material(type: MaterialType.transparency, child: child),
-          ),
-        ),
+    if (radius <= 0) {
+      return ColoredBox(
+        color: (explicitTint ?? fushiGlassPlatformViewFallback(context))
+            .withValues(alpha: 1),
+        child: inner,
       );
     }
-    final Color base =
-        explicitTint ??
-        (dark ? const Color(0xFF2C2C2E) : const Color(0xFFFFFFFF)).withValues(
-          alpha: solid ? 1 : (dark ? 0.94 : 0.96),
-        );
-    final Widget inner = FushiDialogScope(
-      child: Material(type: MaterialType.transparency, child: child),
-    );
-    if (radius <= 0) {
-      return ColoredBox(color: base.withValues(alpha: 1), child: inner);
-    }
-    final BorderRadius borderRadius = BorderRadius.circular(radius);
-    return DecoratedBox(
-      decoration: ShapeDecoration(
-        color: base,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: borderRadius,
-          side: BorderSide(
-            color: dark
-                ? Colors.white.withValues(alpha: 0.10)
-                : Colors.black.withValues(alpha: 0.06),
-            width: 0.5,
-          ),
-        ),
-        shadows: fushiAppleOverlayShadows(dark: dark),
-      ),
-      child: ClipRSuperellipse(
-        borderRadius: borderRadius,
-        clipBehavior: clipBehavior == Clip.none ? Clip.antiAlias : clipBehavior,
-        child: inner,
-      ),
+    return GlassContainer(
+      useOwnLayer: true,
+      quality: fushiGlassQuality(context, prominent: true),
+      settings: fushiDialogGlassSettings(context, tint: explicitTint),
+      shape: LiquidRoundedSuperellipse(borderRadius: radius),
+      clipBehavior: clipBehavior == Clip.none ? Clip.antiAlias : clipBehavior,
+      child: inner,
     );
   }
 }
@@ -488,7 +225,6 @@ class _FushiGlassDialogShell extends StatelessWidget {
     this.insetAnimationDuration = const Duration(milliseconds: 100),
     this.insetAnimationCurve = Curves.decelerate,
     this.fullscreen = false,
-    this.widenInCompactLandscape = true,
   });
 
   final Widget child;
@@ -503,10 +239,6 @@ class _FushiGlassDialogShell extends StatelessWidget {
   final Duration insetAnimationDuration;
   final Curve insetAnimationCurve;
   final bool fullscreen;
-
-  /// 横屏矮窗口是否放宽 [defaultConstraints] 的宽度上限。iOS 纯文字 alert 宽度
-  /// 固定（不随窗口伸缩），传 false。
-  final bool widenInCompactLandscape;
 
   @override
   Widget build(BuildContext context) {
@@ -525,12 +257,10 @@ class _FushiGlassDialogShell extends StatelessWidget {
         _resolveDialogInset(context, insetPadding);
     final BoxConstraints effectiveConstraints =
         constraints ??
-        (widenInCompactLandscape
-            ? fushiCompactLandscapeConstraints(
-                MediaQuery.sizeOf(context),
-                defaultConstraints,
-              )
-            : defaultConstraints);
+        fushiCompactLandscapeConstraints(
+          MediaQuery.sizeOf(context),
+          defaultConstraints,
+        );
     return Semantics(
       role: semanticsRole,
       child: AnimatedPadding(
@@ -556,7 +286,7 @@ class _FushiGlassDialogShell extends StatelessWidget {
   }
 }
 
-/// Apple 对话框标题：17 semibold（桌面 15），label 色。alert 与 sheet 同一档。
+/// Apple 对话框标题：17 semibold（桌面 15），label 色。
 TextStyle _glassDialogTitleStyle(BuildContext context) {
   final ThemeData theme = Theme.of(context);
   return (theme.textTheme.titleLarge ?? const TextStyle()).copyWith(
@@ -570,7 +300,7 @@ TextStyle _glassDialogTitleStyle(BuildContext context) {
   );
 }
 
-/// Apple 对话框正文：15（桌面 13），label 色（iOS alert 正文不灰）。
+/// Apple 对话框正文：15（桌面 13），label 色。
 TextStyle _glassDialogContentStyle(BuildContext context) {
   final ThemeData theme = Theme.of(context);
   return (theme.textTheme.bodyMedium ?? const TextStyle()).copyWith(
@@ -603,52 +333,294 @@ Widget _glassSheetActions(
   );
 }
 
-/// 内容是不是「纯文字」：是的话按 iOS alert 居中排版、宽度收进 270–320；
-/// 否则（表单 / 列表 / 自绘）按表单式对话框排版（左对齐、宽度放宽）。
+/// 内容是不是「纯文字」：是的话用库的 alert（[_FushiGlassAlert]），否则（表单 /
+/// 列表 / 自绘）按表单式对话框排版（左对齐、宽度放宽）。
 bool _isPlainTextContent(Widget? content) =>
     content == null ||
     content is Text ||
     content is SelectableText ||
     content is RichText;
 
-/// 动作是不是按钮：全部是按钮时才按 iOS 26 alert 排成撑满的胶囊（两个并排、
-/// 其余竖排）；夹了 Spacer / 复选框等自定义控件就保留调用方的横排布局。
-bool _isAlertButton(Widget w) =>
-    w is FushiDialogAction ||
-    w is FushiTextButton ||
-    w is FushiFilledButton ||
-    w is FushiOutlinedButton ||
-    w is TextButton ||
-    w is FilledButton ||
-    w is ElevatedButton ||
-    w is OutlinedButton;
+/// 从调用方的动作按钮里读出的 alert 动作（库的 [GlassDialogAction] 只收文字与
+/// 回调）。读不出来的动作（复选框、长按、自定义控件）返回 null，整个对话框改用
+/// 表单面板，按钮原样保留。
+@immutable
+class _GlassAlertActionSpec {
+  const _GlassAlertActionSpec({
+    required this.label,
+    required this.onPressed,
+    this.destructive = false,
+    this.primary = false,
+    this.autofocus = false,
+    this.foreground,
+    this.countdown,
+  });
 
-/// iOS 26 alert 的动作区：一个按钮撑满；两个按钮并排等宽；三个及以上竖排。
-/// 全部包在 [FushiAlertActionScope] 里，按钮自己画成 alert 胶囊。
-Widget _glassAlertActions(BuildContext context, List<Widget> actions) {
-  const double gap = 10;
-  Widget layout;
-  if (actions.length == 2) {
-    layout = Row(
-      children: <Widget>[
-        Expanded(child: actions[0]),
-        const SizedBox(width: gap),
-        Expanded(child: actions[1]),
-      ],
+  final String label;
+  final VoidCallback? onPressed;
+  final bool destructive;
+
+  /// 主操作样式（filled）。
+  final bool primary;
+  final bool autofocus;
+  final Color? foreground;
+  final Duration? countdown;
+
+  static _GlassAlertActionSpec? of(BuildContext context, Widget widget) =>
+      switch (widget) {
+        FushiSheetAction(:final Widget child) => of(context, child),
+        KeyedSubtree(:final Widget child) => of(context, child),
+        FushiDialogAction() => _GlassAlertActionSpec(
+          label: widget.label,
+          onPressed: widget.onPressed,
+          destructive: widget.kind == FushiDialogActionKind.destructive,
+          primary: widget.kind == FushiDialogActionKind.primary,
+          autofocus: widget.autofocus,
+          countdown: widget.countdown,
+        ),
+        FushiTextButton() when widget.onLongPress == null => _button(
+          context,
+          label: widget.child ?? widget.label,
+          onPressed: widget.onPressed,
+          style: widget.style,
+          destructive: widget.destructive,
+          autofocus: widget.autofocus,
+        ),
+        FushiOutlinedButton() when widget.onLongPress == null => _button(
+          context,
+          label: widget.child ?? widget.label,
+          onPressed: widget.onPressed,
+          style: widget.style,
+          destructive: widget.destructive,
+          autofocus: widget.autofocus,
+        ),
+        FushiFilledButton() when widget.onLongPress == null => _button(
+          context,
+          label: widget.child ?? widget.label,
+          onPressed: widget.onPressed,
+          style: widget.style,
+          filled: true,
+          autofocus: widget.autofocus,
+        ),
+        ButtonStyleButton() when widget.onLongPress == null => _button(
+          context,
+          label: widget.child,
+          onPressed: widget.onPressed,
+          style: widget.style,
+          filled: widget is FilledButton || widget is ElevatedButton,
+          autofocus: widget.autofocus,
+        ),
+        _ => null,
+      };
+
+  static _GlassAlertActionSpec? _button(
+    BuildContext context, {
+    required Widget? label,
+    required VoidCallback? onPressed,
+    required ButtonStyle? style,
+    required bool autofocus,
+    bool destructive = false,
+    bool filled = false,
+  }) {
+    final String? text = label is Text ? label.data : null;
+    if (text == null) return null;
+    final Color error = Theme.of(context).colorScheme.error;
+    final Color red = appleColorsOf(context).destructive;
+    final Color? foreground =
+        (label as Text).style?.color ??
+        style?.foregroundColor?.resolve(const <WidgetState>{});
+    final Color? background = style?.backgroundColor?.resolve(
+      const <WidgetState>{},
     );
-  } else {
-    layout = Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        for (int i = 0; i < actions.length; i++) ...<Widget>[
-          if (i > 0) const SizedBox(height: gap),
-          actions[i],
-        ],
-      ],
+    final bool isDestructive =
+        destructive ||
+        foreground == error ||
+        foreground == red ||
+        background == error ||
+        background == red;
+    return _GlassAlertActionSpec(
+      label: text,
+      onPressed: onPressed,
+      destructive: isDestructive,
+      primary: filled && !isDestructive,
+      autofocus: autofocus,
+      // filled 按钮的字色是配它自己底色的，alert 里没有那块底。
+      foreground: isDestructive || filled ? null : foreground,
     );
   }
-  return FushiAlertActionScope(child: layout);
+
+  /// [actions] 全部读得出、且是库 alert 收得下的 1–3 个时返回列表，否则 null。
+  static List<_GlassAlertActionSpec>? listOf(
+    BuildContext context,
+    List<Widget>? actions,
+  ) {
+    if (actions == null || actions.isEmpty || actions.length > 3) return null;
+    final List<_GlassAlertActionSpec> specs = <_GlassAlertActionSpec>[];
+    for (final Widget action in actions) {
+      final _GlassAlertActionSpec? spec = of(context, action);
+      if (spec == null) return null;
+      specs.add(spec);
+    }
+    return specs;
+  }
+}
+
+/// 纯文字 alert：库的 [GlassDialog]（键盘让位、标题正文滚动、两个动作放不下转
+/// 竖排、Enter 触发默认动作都由它做）。这里补：倒计时动作（未到期禁用、标签带
+/// 剩余秒数）、手柄 A 触发默认动作（库只接 Enter），以及默认动作用中性洗色底而
+/// 不是强调色（用户 2026-11-24）。
+class _FushiGlassAlert extends StatefulWidget {
+  const _FushiGlassAlert({required this.dialog, required this.actions});
+
+  final FushiAlertDialog dialog;
+  final List<_GlassAlertActionSpec> actions;
+
+  @override
+  State<_FushiGlassAlert> createState() => _FushiGlassAlertState();
+}
+
+class _FushiGlassAlertState extends State<_FushiGlassAlert>
+    with StateResourceScope<_FushiGlassAlert> {
+  int _elapsed = 0;
+
+  int _remaining(_GlassAlertActionSpec spec) {
+    final Duration? delay = spec.countdown;
+    if (delay == null) return 0;
+    return math.max(0, (delay.inMilliseconds / 1000).ceil() - _elapsed);
+  }
+
+  bool get _counting =>
+      widget.actions.any((_GlassAlertActionSpec spec) => _remaining(spec) > 0);
+
+  @override
+  void initState() {
+    super.initState();
+    if (!_counting) return;
+    ownTimer(
+      Timer.periodic(const Duration(seconds: 1), (Timer timer) {
+        if (!mounted) return;
+        setState(() => _elapsed++);
+        if (!_counting) timer.cancel();
+      }),
+    );
+  }
+
+  /// 默认动作：调用方标了 autofocus 的，否则唯一的主操作。
+  _GlassAlertActionSpec? get _defaultAction {
+    for (final _GlassAlertActionSpec spec in widget.actions) {
+      if (spec.autofocus) return spec;
+    }
+    final Iterable<_GlassAlertActionSpec> primary = widget.actions.where(
+      (_GlassAlertActionSpec spec) => spec.primary,
+    );
+    return primary.length == 1 ? primary.first : null;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final FushiAlertDialog dialog = widget.dialog;
+    final FushiAppleColors apple = appleColorsOf(context);
+    final Widget? icon = dialog.icon;
+    final Widget? title = dialog.title;
+    final Widget? body = dialog.content;
+    final String? titleText = title is Text ? title.data : null;
+    final String? bodyText = body is Text ? body.data : null;
+    // 库的标题 / 正文只收字符串；有图标或富文本标题时整段头部走 content。
+    final bool nativeTitle =
+        icon == null && (title == null || titleText != null);
+    final Widget? content;
+    if (nativeTitle) {
+      content = bodyText == null ? body : null;
+    } else {
+      content = Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: <Widget>[
+          if (icon != null)
+            IconTheme.merge(
+              data: IconThemeData(
+                color: dialog.iconColor ?? apple.label,
+                size: 28,
+              ),
+              child: icon,
+            ),
+          if (icon != null && (title != null || body != null))
+            const SizedBox(height: 10),
+          if (title != null)
+            DefaultTextStyle.merge(
+              style: _glassDialogTitleStyle(context),
+              child: title,
+            ),
+          if (title != null && body != null) const SizedBox(height: 8),
+          if (body != null) body,
+        ],
+      );
+    }
+
+    final _GlassAlertActionSpec? defaultAction = _defaultAction;
+    VoidCallback? callbackOf(_GlassAlertActionSpec spec) =>
+        _remaining(spec) > 0 ? null : spec.onPressed;
+    final double? maxWidth = dialog.constraints?.maxWidth;
+    Widget alert = GlassDialog(
+      title: nativeTitle ? titleText : null,
+      message: nativeTitle ? bodyText : null,
+      content: content,
+      maxWidth: maxWidth != null && maxWidth.isFinite ? maxWidth : null,
+      settings: fushiDialogGlassSettings(
+        context,
+        tint: (dialog.backgroundColor?.a ?? 0) > 0
+            ? dialog.backgroundColor
+            : null,
+      ),
+      quality: fushiGlassQuality(context, prominent: true),
+      actions: <GlassDialogAction>[
+        for (final _GlassAlertActionSpec spec in widget.actions)
+          GlassDialogAction(
+            label: _remaining(spec) > 0
+                ? '${spec.label} (${_remaining(spec)})'
+                : spec.label,
+            onPressed: callbackOf(spec),
+            isPrimary: identical(spec, defaultAction),
+            isDestructive: spec.destructive,
+            tintColor: identical(spec, defaultAction)
+                ? fushiAppleActionWash(context)
+                : null,
+            foregroundColor: spec.destructive
+                ? apple.destructive
+                : spec.foreground ?? apple.label,
+          ),
+      ],
+    );
+    if (defaultAction != null) {
+      final VoidCallback? activate = callbackOf(defaultAction);
+      alert = Actions(
+        actions: <Type, Action<Intent>>{
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (ActivateIntent _) {
+              activate?.call();
+              return null;
+            },
+          ),
+        },
+        child: alert,
+      );
+    }
+    final String? label = dialog.semanticLabel;
+    if (label != null) {
+      alert = Semantics(
+        scopesRoute: true,
+        explicitChildNodes: true,
+        namesRoute: true,
+        label: label,
+        child: alert,
+      );
+    }
+    return Padding(
+      padding: dialog.insetPadding ?? const EdgeInsets.all(16),
+      // 自定义头部里依赖 Material 祖先的内容（可选中文本的菜单等）照常工作。
+      child: Material(type: MaterialType.transparency, child: alert),
+    );
+  }
 }
 
 /// [AlertDialog] 的设计系统分派版。
@@ -773,19 +745,24 @@ class FushiAlertDialog extends StatelessWidget {
   }
 
   /// Apple 形态，按内容分两种：
-  /// - 纯文字 = iOS 26 alert：标题 / 正文居中，宽 270–300，动作是底部撑满的
-  ///   胶囊（两个并排、多个竖排；主操作强调色、取消系统灰、破坏性灰底红字）；
-  /// - 其余 = macOS 26 sheet：标题靠左（调用方的 icon 缩成标题左侧的单色小
-  ///   图标），内容左对齐，动作右对齐成一排胶囊，宽 320–520。
+  /// - 纯文字 = 库的 alert（[_FushiGlassAlert]）；
+  /// - 其余（含动作不是普通按钮 / 多于三个、调用方指定了对齐）= macOS 26 sheet：
+  ///   标题靠左（调用方的 icon 缩成标题左侧的单色小图标），内容左对齐，动作右
+  ///   对齐成一排胶囊，宽 320–520。
   Widget _buildGlass(BuildContext context) {
-    final bool alertText = _isPlainTextContent(content);
-    return alertText ? _buildAppleAlert(context) : _buildAppleSheet(context);
+    final List<_GlassAlertActionSpec>? alertActions =
+        _isPlainTextContent(content) && alignment == null
+        ? _GlassAlertActionSpec.listOf(context, actions)
+        : null;
+    return alertActions == null
+        ? _buildAppleSheet(context)
+        : _FushiGlassAlert(dialog: this, actions: alertActions);
   }
 
-  Widget _wrapTitle(BuildContext context, TextAlign align) {
+  Widget _wrapTitle(BuildContext context) {
     return DefaultTextStyle(
       style: titleTextStyle ?? _glassDialogTitleStyle(context),
-      textAlign: align,
+      textAlign: TextAlign.start,
       child: Semantics(
         namesRoute:
             semanticLabel == null &&
@@ -796,10 +773,10 @@ class FushiAlertDialog extends StatelessWidget {
     );
   }
 
-  Widget _wrapContent(BuildContext context, TextAlign align) {
+  Widget _wrapContent(BuildContext context) {
     return DefaultTextStyle(
       style: contentTextStyle ?? _glassDialogContentStyle(context),
-      textAlign: align,
+      textAlign: TextAlign.start,
       child: Semantics(
         container: true,
         explicitChildNodes: true,
@@ -856,84 +833,6 @@ class FushiAlertDialog extends StatelessWidget {
     return dialogChild;
   }
 
-  Widget _buildAppleAlert(BuildContext context) {
-    final FushiAppleColors apple = appleColorsOf(context);
-    const double pad = _kGlassDialogPad;
-    final List<Widget> head = <Widget>[
-      if (icon != null)
-        Padding(
-          padding:
-              iconPadding ??
-              EdgeInsets.fromLTRB(pad, pad, pad, title != null ? 10 : 0),
-          child: Center(
-            child: IconTheme(
-              data: IconThemeData(color: iconColor ?? apple.label, size: 28),
-              child: icon!,
-            ),
-          ),
-        ),
-      if (title != null)
-        Padding(
-          padding:
-              titlePadding ??
-              EdgeInsets.fromLTRB(
-                pad,
-                icon == null ? pad + 2 : 0,
-                pad,
-                content == null ? pad : 0,
-              ),
-          child: _wrapTitle(context, TextAlign.center),
-        ),
-    ];
-    final Widget? contentWidget = content == null
-        ? null
-        : Padding(
-            padding:
-                contentPadding ??
-                EdgeInsets.fromLTRB(
-                  pad,
-                  title == null && icon == null ? pad + 2 : 6,
-                  pad,
-                  pad,
-                ),
-            child: _wrapContent(context, TextAlign.center),
-          );
-    Widget? actionsWidget;
-    final List<Widget>? acts = actions;
-    if (acts != null && acts.isNotEmpty) {
-      final EdgeInsetsGeometry padding =
-          actionsPadding ?? const EdgeInsets.fromLTRB(16, 0, 16, 16);
-      actionsWidget = Padding(
-        padding: padding,
-        child: acts.every(_isAlertButton)
-            ? _glassAlertActions(context, acts)
-            : _glassSheetActions(
-                acts,
-                alignment: actionsAlignment ?? MainAxisAlignment.center,
-                overflowAlignment: actionsOverflowAlignment,
-                overflowDirection: actionsOverflowDirection,
-                overflowSpacing: actionsOverflowButtonSpacing,
-              ),
-      );
-    }
-    return _FushiGlassDialogShell(
-      radius: _alertRadius(context),
-      tint: backgroundColor,
-      insetPadding: insetPadding,
-      alignment: alignment,
-      constraints: constraints,
-      // 纯文字 alert 宽度固定（iOS 不随文字伸缩）。
-      defaultConstraints: const BoxConstraints(
-        minWidth: _kGlassAlertMinWidth,
-        maxWidth: _kGlassAlertMaxWidth,
-      ),
-      widenInCompactLandscape: false,
-      clipBehavior: clipBehavior,
-      semanticsRole: SemanticsRole.alertDialog,
-      child: _assemble(head, contentWidget, actionsWidget),
-    );
-  }
-
   Widget _buildAppleSheet(BuildContext context) {
     final FushiAppleColors apple = appleColorsOf(context);
     final double pad = _sheetPad(context);
@@ -959,8 +858,7 @@ class FushiAlertDialog extends StatelessWidget {
                 ),
                 if (title != null) SizedBox(width: compact ? 8 * macScale : 10),
               ],
-              if (title != null)
-                Expanded(child: _wrapTitle(context, TextAlign.start)),
+              if (title != null) Expanded(child: _wrapTitle(context)),
             ],
           ),
         ),
@@ -971,7 +869,7 @@ class FushiAlertDialog extends StatelessWidget {
             padding:
                 contentPadding ??
                 EdgeInsets.fromLTRB(pad, hasHead ? 12 : pad, pad, pad),
-            child: _wrapContent(context, TextAlign.start),
+            child: _wrapContent(context),
           );
     Widget? actionsWidget;
     final List<Widget>? acts = actions;
@@ -1197,22 +1095,27 @@ class FushiSimpleDialogOption extends StatelessWidget {
     final FushiAppleColors apple = appleColorsOf(context);
     final bool compact = fushiAppleCompact(context);
     final double macScale = fushiAppleMacScale(context);
-    // 菜单式选项行：行高 36（桌面）/ 44（移动），悬停 tertiaryFill 圆角底。
+    final Color fg = onPressed != null ? apple.label : apple.tertiaryLabel;
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: compact ? 8 * macScale : 10),
-      child: _AppleMenuRow(
-        onTap: onPressed ?? () {},
-        enabled: onPressed != null,
-        minHeight: compact ? 36 * macScale : 44,
-        radius: compact ? 8 * macScale : 12,
-        foreground: onPressed != null ? apple.label : apple.tertiaryLabel,
+      child: CupertinoButton(
+        onPressed: onPressed,
+        minimumSize: Size(0, compact ? 36 * macScale : 44),
+        borderRadius: BorderRadius.circular(compact ? 8 * macScale : 12),
+        alignment: AlignmentDirectional.centerStart,
         padding:
             padding ??
             EdgeInsets.symmetric(
               vertical: 6,
               horizontal: compact ? 12 * macScale : 14,
             ),
-        child: child ?? const SizedBox.shrink(),
+        child: IconTheme.merge(
+          data: IconThemeData(color: fg),
+          child: DefaultTextStyle(
+            style: DefaultTextStyle.of(context).style.copyWith(color: fg),
+            child: child ?? const SizedBox.shrink(),
+          ),
+        ),
       ),
     );
   }
@@ -1322,332 +1225,6 @@ class FushiDialog extends StatelessWidget {
 // 弹出菜单
 // ===========================================================================
 
-/// Apple 菜单 / 列表选项行：无底，[leading]（行首对勾列）+ 内容。
-/// 高亮：悬停 / 按下 / 键盘焦点一律中性浅灰（iOS 全圆角胶囊 / macOS 圆角矩形，[_menuHighlight]），
-/// 文字保持 label 色，所有尺寸档都不用强调色。前景色由行自己给（[foreground]），高亮时才能整体反色。
-/// 自带焦点节点，[ActivateIntent]（Enter / 手柄 A）与点击都触发 [onTap]。
-class _AppleMenuRow extends StatefulWidget {
-  const _AppleMenuRow({
-    required this.onTap,
-    required this.enabled,
-    required this.minHeight,
-    required this.radius,
-    required this.padding,
-    required this.foreground,
-    required this.child,
-    this.leading,
-    this.mouseCursor,
-    this.focusNode,
-    this.autofocus = false,
-  });
-
-  final VoidCallback onTap;
-  final bool enabled;
-  final double minHeight;
-  final double radius;
-  final EdgeInsetsGeometry padding;
-  final Color foreground;
-  final Widget child;
-
-  /// 行首列（菜单的对勾列，已定宽）；null = 不占位。
-  final Widget? leading;
-  final FocusNode? focusNode;
-  final bool autofocus;
-  final MouseCursor? mouseCursor;
-
-  @override
-  State<_AppleMenuRow> createState() => _AppleMenuRowState();
-}
-
-class _AppleMenuRowState extends State<_AppleMenuRow> {
-  bool _hovered = false;
-  bool _focused = false;
-  bool _pressed = false;
-
-  void _set(VoidCallback fn) {
-    if (!mounted) return;
-    setState(fn);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final bool enabled = widget.enabled;
-    final bool highlight = enabled && (_hovered || _pressed || _focused);
-    final Color background = !highlight
-        ? Colors.transparent
-        : _menuHighlight(context, pressed: _pressed);
-    final Color fg = widget.foreground;
-    final Widget body = AnimatedContainer(
-      // 高亮跟手：按下瞬时，悬停 / 焦点短渐变。
-      duration: _pressed
-          ? Duration.zero
-          : fushiMotionDuration(context, FushiMotion.micro),
-      constraints: BoxConstraints(minHeight: widget.minHeight),
-      padding: widget.padding,
-      decoration: BoxDecoration(
-        color: background,
-        borderRadius: BorderRadius.circular(widget.radius),
-      ),
-      alignment: AlignmentDirectional.centerStart,
-      child: IconTheme.merge(
-        data: IconThemeData(color: fg),
-        child: DefaultTextStyle.merge(
-          style: TextStyle(color: fg),
-          child: Row(
-            children: <Widget>[
-              ?widget.leading,
-              Expanded(child: widget.child),
-            ],
-          ),
-        ),
-      ),
-    );
-    return FocusableActionDetector(
-      enabled: enabled,
-      focusNode: widget.focusNode,
-      autofocus: widget.autofocus,
-      mouseCursor: enabled
-          ? (widget.mouseCursor ?? SystemMouseCursors.click)
-          : MouseCursor.defer,
-      actions: <Type, Action<Intent>>{
-        ActivateIntent: CallbackAction<ActivateIntent>(
-          onInvoke: (ActivateIntent intent) {
-            widget.onTap();
-            return null;
-          },
-        ),
-      },
-      onShowHoverHighlight: (bool v) => _set(() => _hovered = v),
-      onFocusChange: (bool v) => _set(() => _focused = v),
-      child: Semantics(
-        button: true,
-        enabled: enabled,
-        // 内层 GestureDetector 排除了语义，读屏的 tap 由这里直接接到 onTap。
-        onTap: enabled ? widget.onTap : null,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          excludeFromSemantics: true,
-          onTapDown: enabled ? (_) => _set(() => _pressed = true) : null,
-          onTapUp: enabled ? (_) => _set(() => _pressed = false) : null,
-          onTapCancel: enabled ? () => _set(() => _pressed = false) : null,
-          onTap: enabled ? widget.onTap : null,
-          child: body,
-        ),
-      ),
-    );
-  }
-}
-
-/// 调用方菜单项里的「两行文字」（`Column[Text, Text]`，或 `Row[…, Column[Text,
-/// Text], …]`）在 Apple 菜单里把第二行画成副标题（iOS 15 / macOS 11 号
-/// secondaryLabel）。其他形状原样返回。
-Widget _appleMenuSubtitle(BuildContext context, Widget child) {
-  if (child is Row) {
-    final List<Widget> cells = child.children;
-    final int at = cells.indexWhere((Widget w) => w is Column);
-    if (at < 0) return child;
-    return Row(
-      key: child.key,
-      mainAxisSize: child.mainAxisSize,
-      mainAxisAlignment: child.mainAxisAlignment,
-      crossAxisAlignment: child.crossAxisAlignment,
-      children: <Widget>[
-        for (int i = 0; i < cells.length; i++)
-          i == at ? _appleMenuSubtitle(context, cells[i]) : cells[i],
-      ],
-    );
-  }
-  if (child is! Column ||
-      child.children.length != 2 ||
-      child.children.any((Widget w) => w is! Text)) {
-    return child;
-  }
-  return Column(
-    key: child.key,
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.start,
-    children: <Widget>[
-      child.children[0],
-      DefaultTextStyle.merge(
-        style: _menuSubtitleStyle(context),
-        child: child.children[1],
-      ),
-    ],
-  );
-}
-
-/// 宽屏 macOS 菜单不画行内图标：调用方 [PopupMenuItem] 里 `Row[图标, 定宽
-/// SizedBox, …]` 去掉开头的图标与间距；其他形状原样返回。
-Widget _appleMenuStripLeadingIcon(Widget child) {
-  if (child is! Row || child.children.length < 3) return child;
-  final List<Widget> cells = child.children;
-  final Widget first = cells[0];
-  final Widget gap = cells[1];
-  if (first is! FushiIcon && first is! Icon) return child;
-  if (gap is! SizedBox || gap.child != null || gap.width == null) return child;
-  return Row(
-    key: child.key,
-    mainAxisSize: child.mainAxisSize,
-    mainAxisAlignment: child.mainAxisAlignment,
-    crossAxisAlignment: child.crossAxisAlignment,
-    children: cells.sublist(2),
-  );
-}
-
-/// 菜单副标题字样。
-TextStyle _menuSubtitleStyle(BuildContext context) => TextStyle(
-  fontSize: fushiAppleCompact(context) ? 11 * fushiAppleMacScale(context) : 15,
-  height: 1.25,
-  letterSpacing: 0,
-  color: appleColorsOf(context).secondaryLabel,
-);
-
-/// 菜单行 ✓ 列 / 图标与文字的间距。
-double _menuIconGap(BuildContext context) =>
-    fushiAppleCompact(context) ? 6 * fushiAppleMacScale(context) : 12;
-
-/// Apple 弹出菜单的公共面板（与 showFushiMenu / FushiMenuAnchor 同一块）：
-/// 随「玻璃画质」的厚玻璃（实色档 = 系统实色面）+ 外圈柔和阴影，圆角取菜单
-/// 规格（macOS 10 / iOS 24）。自建菜单面板（媒体项右键菜单等）一律用它，
-/// 不另画表面。
-class FushiAppleMenuSurface extends StatelessWidget {
-  const FushiAppleMenuSurface({super.key, required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) => _appleMenuSurface(context, child);
-}
-
-/// Apple 弹出菜单的公共行（iOS 27 / macOS 27 菜单口径，与 showFushiMenu 同一
-/// 行 [_AppleMenuRow]）：[selected] 时行首对勾、文字（+ [subtitle]）在前、
-/// [trailing]（子菜单 chevron 等）与图标在行尾；破坏性红字；高亮见
-/// [_AppleMenuRow]。行左右内缩由调用方的面板 padding 给（[fushiAppleMenuRowInset]）。
-class FushiAppleMenuItemRow extends StatelessWidget {
-  const FushiAppleMenuItemRow({
-    super.key,
-    required this.icon,
-    required this.label,
-    required this.onPressed,
-    this.subtitle,
-    this.destructive = false,
-    this.selected = false,
-    this.checkColumn = false,
-    this.trailing,
-    this.focusNode,
-    this.autofocus = false,
-  });
-
-  /// 同组有勾选项时 true：未勾的行也让出 ✓ 列（文字左缘对齐）。
-  final bool checkColumn;
-  final IconData? icon;
-  final String label;
-  final String? subtitle;
-  final VoidCallback? onPressed;
-  final bool destructive;
-  final bool selected;
-  final Widget? trailing;
-  final FocusNode? focusNode;
-  final bool autofocus;
-
-  @override
-  Widget build(BuildContext context) {
-    final FushiAppleColors apple = appleColorsOf(context);
-    final bool compact = fushiAppleCompact(context);
-    final double macScale = fushiAppleMacScale(context);
-    final bool enabled = onPressed != null;
-    final Color fg = !enabled
-        ? apple.tertiaryLabel
-        : (destructive ? apple.destructive : apple.label);
-    final String? sub = subtitle;
-    final Widget text = sub == null
-        ? Text(label, maxLines: 2, overflow: TextOverflow.ellipsis)
-        : Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
-              Text(
-                sub,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: _menuSubtitleStyle(context),
-              ),
-            ],
-          );
-    final Widget? tail = trailing;
-    // 宽屏 macOS 菜单不画行内图标（用户 2026-11-24 拍板），窄屏 iOS 保留。
-    final IconData? glyph = compact ? null : icon;
-    return _AppleMenuRow(
-      onTap: onPressed ?? () {},
-      enabled: enabled,
-      focusNode: focusNode,
-      autofocus: autofocus,
-      minHeight: _menuRowHeight(context),
-      radius: _menuRowRadius(context),
-      foreground: fg,
-      padding: EdgeInsetsDirectional.symmetric(
-        horizontal: _menuItemPadding(context),
-        vertical: compact ? 2 * macScale : 6,
-      ),
-      leading: checkColumn || selected
-          ? Padding(
-              padding: EdgeInsetsDirectional.only(end: _menuIconGap(context)),
-              child: FushiAppleMenuCheck(checked: selected),
-            )
-          : null,
-      child: IconTheme.merge(
-        data: IconThemeData(size: compact ? 15 * macScale : 22),
-        child: DefaultTextStyle.merge(
-          style: TextStyle(
-            fontSize: _menuFontSize(context),
-            height: 1.25,
-            letterSpacing: 0,
-          ),
-          child: Row(
-            children: <Widget>[
-              if (glyph != null) ...<Widget>[
-                FushiIcon(glyph),
-                SizedBox(width: _menuIconGap(context)),
-              ],
-              Expanded(child: text),
-              if (tail != null) ...<Widget>[const SizedBox(width: 8), tail],
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Apple 菜单行与面板的左右内缩（自建菜单面板给行留的边距）。
-double fushiAppleMenuRowInset(BuildContext context) => _menuRowInset(context);
-
-/// [FushiMenuAnchor] 菜单项之间的 Apple 组间分隔线（与 showFushiMenu 的
-/// [PopupMenuDivider] 同一画法）。只在 Apple 设计系统的菜单里用。
-class FushiAppleMenuDivider extends StatelessWidget {
-  const FushiAppleMenuDivider({super.key});
-
-  @override
-  Widget build(BuildContext context) => _appleMenuDivider(context);
-}
-
-/// Apple 菜单的组间细分隔线（separator 色，半像素，两侧内缩）。
-Widget _appleMenuDivider(BuildContext context) {
-  final bool compact = fushiAppleCompact(context);
-  final double macScale = fushiAppleMacScale(context);
-  return SizedBox(
-    height: compact ? 11 * macScale : 17,
-    child: Center(
-      child: Container(
-        height: 0.5,
-        margin: EdgeInsets.symmetric(horizontal: compact ? 10 * macScale : 24),
-        color: appleColorsOf(context).separator,
-      ),
-    ),
-  );
-}
-
 // ---------------------------------------------------------------------------
 // 菜单定位与展开（用户 2026-10-04「下拉框这些弹出位置也优化一下」）
 //
@@ -1659,8 +1236,9 @@ Widget _appleMenuDivider(BuildContext context) {
 // - 下方放不下就翻到上方（同样 6px）；水平越界向内平移；距屏幕 / 窗口边至少
 //   8px（再让开系统安全区与软键盘）；两侧都放不下时限高、菜单内滚动。
 // - 右键菜单这类「点」锚（≤2px）不留间距，左上角落在点上。
-// 动效：Apple = iOS / macOS 26 的「从按钮变形展开」——玻璃面板从触发器的
-// 位置、尺寸、圆角出发，弹簧过渡到最终矩形，内容随后淡入；关闭反向收回触发器。
+// 动效：Apple = liquid_glass_widgets `GlassMenu` 的原生形变（水滴拉出、液态脖子、
+// 文字随面板缩放聚焦、收回时按钮被顶一下），菜单从按钮处长出并盖住按钮（iOS 27
+// 同）；上面的 6px 间距只用于 MD3 与减弱动态效果。见 [FushiGlassMenu]。
 // MD3 = 淡入 + 从锚定边向外的下拉展开（翻到上方时自下而上）。
 // 系统「减少动态效果」与墨水屏（fushiMotionEnabled）下直接出现。
 // ---------------------------------------------------------------------------
@@ -1677,11 +1255,6 @@ const double _kMenuMinScrollHeight = 120;
 
 /// 尺寸 ≤ 这个值的锚视为「点」（右键 / 长按位置），不留间距、不变形圆角。
 const double _kMenuPointAnchorExtent = 2;
-
-/// Apple 菜单变形的时长：弹簧（见 [_FushiMenuSpringCurve]）在这段时间内
-/// 基本静止；收回用更短的缓入。
-const Duration _kAppleMenuOpenDuration = Duration(milliseconds: 480);
-const Duration _kAppleMenuCloseDuration = Duration(milliseconds: 220);
 
 /// MD3 菜单默认时长（调用方给了 popUpAnimationStyle 就用调用方的）：M3E
 /// fast spatial 弹簧展开（[fushiM3eMenuAnimationStyle]）。
@@ -1827,32 +1400,6 @@ Future<T?> showFushiContextMenu<T>({
   );
 }
 
-/// iOS 26 菜单变形用的弹簧（与 liquid_glass_widgets GlassMenu 同参：
-/// stiffness 300、damping 24、mass 1，阻尼比 ≈ 0.69，约 5% 回弹），按
-/// [_kAppleMenuOpenDuration] 把时间归一化成曲线。
-class _FushiMenuSpringCurve extends Curve {
-  const _FushiMenuSpringCurve();
-
-  static const double _stiffness = 300;
-  static const double _damping = 24;
-
-  @override
-  double transformInternal(double t) {
-    final double omega = math.sqrt(_stiffness);
-    final double zeta = _damping / (2 * omega);
-    final double omegaD = omega * math.sqrt(1 - zeta * zeta);
-    final double tau =
-        t *
-        _kAppleMenuOpenDuration.inMicroseconds /
-        Duration.microsecondsPerSecond;
-    final double envelope = math.exp(-zeta * omega * tau);
-    return 1 -
-        envelope *
-            (math.cos(omegaD * tau) +
-                zeta * omega / omegaD * math.sin(omegaD * tau));
-  }
-}
-
 /// 菜单宽度至少等于触发器宽度（不超过 [constraints] 的最大宽度）。
 BoxConstraints _menuAtLeastAnchorWidth(
   BoxConstraints constraints,
@@ -1933,7 +1480,9 @@ Future<T?> showFushiMenu<T>({
   FushiMenuPresence.instance.dismissAll();
   final _FushiMenuRoute<T> route = _FushiMenuRoute<T>(
     apple: apple,
-    appleRadius: apple ? _menuRadius(context) : 0,
+    triggerHost: apple
+        ? RenderFushiMenuTriggerHost.of(context.findRenderObject())
+        : null,
     focusItemOnOpen: keyboardOpened,
     positionBuilder: positionBuilder,
     items: items,
@@ -1976,18 +1525,11 @@ void _restoreMenuReturnFocus(FocusNode? node) {
   node.requestFocus();
 }
 
-enum _FushiMenuMotion {
-  /// Apple：从触发器变形展开。
-  morph,
-
-  /// MD3：从锚定边向外的下拉展开。
-  reveal,
-}
-
-class _FushiMenuRoute<T> extends PopupRoute<T> {
+class _FushiMenuRoute<T> extends PopupRoute<T>
+    with FushiGlassMenuRouteMixin<T> {
   _FushiMenuRoute({
     required this.apple,
-    required this.appleRadius,
+    required this.triggerHost,
     required this.focusItemOnOpen,
     required this.positionBuilder,
     required this.items,
@@ -2009,7 +1551,12 @@ class _FushiMenuRoute<T> extends PopupRoute<T> {
   });
 
   final bool apple;
-  final double appleRadius;
+
+  @override
+  bool get usesGlassMenu => apple;
+
+  /// Apple：菜单从哪枚按钮长出来（null = 锚点不是按钮，菜单从零长出）。
+  final RenderFushiMenuTriggerHost? triggerHost;
 
   /// 打开时是否把焦点落进菜单项（当前项，否则第一项）。
   final bool focusItemOnOpen;
@@ -2048,7 +1595,7 @@ class _FushiMenuRoute<T> extends PopupRoute<T> {
     return fushiRouteMotionDuration(
       this,
       apple
-          ? _kAppleMenuOpenDuration
+          ? kFushiGlassMenuOpenDuration
           : popUpAnimationStyle?.duration ?? _kMd3MenuOpenDuration,
     );
   }
@@ -2059,12 +1606,12 @@ class _FushiMenuRoute<T> extends PopupRoute<T> {
     return fushiRouteMotionDuration(
       this,
       apple
-          ? _kAppleMenuCloseDuration
+          ? kFushiGlassMenuCloseDuration
           : popUpAnimationStyle?.reverseDuration ?? _kMd3MenuCloseDuration,
     );
   }
 
-  /// 面板几何进度（Apple：弹簧；MD3：展开曲线）。
+  /// 面板展开进度（MD3 用；Apple 不形变时恒为就位）。
   CurvedAnimation? _progress;
 
   /// 内容不透明度。
@@ -2072,33 +1619,19 @@ class _FushiMenuRoute<T> extends PopupRoute<T> {
 
   void _ensureCurves(Animation<double> animation) {
     if (_progress != null) return;
-    if (apple) {
-      _progress = CurvedAnimation(
-        parent: animation,
-        curve: const _FushiMenuSpringCurve(),
-        reverseCurve: Curves.easeInCubic,
-      );
-      // 面板先长出来、内容随后淡入；收回时内容先消失。
-      _opacity = CurvedAnimation(
-        parent: animation,
-        curve: const Interval(0.12, 0.5, curve: Curves.easeOut),
-        reverseCurve: const Interval(0.55, 1, curve: Curves.easeIn),
-      );
-    } else {
-      _progress = CurvedAnimation(
-        parent: animation,
-        curve: popUpAnimationStyle?.curve ?? fushiM3eMenuAnimationStyle.curve!,
-        reverseCurve:
-            popUpAnimationStyle?.reverseCurve ??
-            fushiM3eMenuAnimationStyle.reverseCurve!,
-      );
-      // 与 Material 弹出菜单同节奏：前 1/3 淡入，关闭时前 2/3 淡出。
-      _opacity = CurvedAnimation(
-        parent: animation,
-        curve: const Interval(0, 1 / 3),
-        reverseCurve: const Interval(0, 2 / 3),
-      );
-    }
+    _progress = CurvedAnimation(
+      parent: animation,
+      curve: popUpAnimationStyle?.curve ?? fushiM3eMenuAnimationStyle.curve!,
+      reverseCurve:
+          popUpAnimationStyle?.reverseCurve ??
+          fushiM3eMenuAnimationStyle.reverseCurve!,
+    );
+    // 与 Material 弹出菜单同节奏：前 1/3 淡入，关闭时前 2/3 淡出。
+    _opacity = CurvedAnimation(
+      parent: animation,
+      curve: const Interval(0, 1 / 3),
+      reverseCurve: const Interval(0, 2 / 3),
+    );
   }
 
   /// [FushiMenuPresence] 的注销回调；null = 未登记 / 已注销。
@@ -2146,6 +1679,15 @@ class _FushiMenuRoute<T> extends PopupRoute<T> {
         final bool point =
             anchor.width <= _kMenuPointAnchorExtent &&
             anchor.height <= _kMenuPointAnchorExtent;
+        if (apple) {
+          return capturedThemes.wrap(
+            _FushiGlassMenuPage<T>(
+              route: this,
+              anchor: anchor,
+              minWidth: point ? 0 : anchor.width,
+            ),
+          );
+        }
         final MediaQueryData mq = MediaQuery.of(context);
         // 系统栏与软键盘都要让开：逐边取两者较大值。
         final EdgeInsets safeArea = EdgeInsets.fromLTRB(
@@ -2155,8 +1697,7 @@ class _FushiMenuRoute<T> extends PopupRoute<T> {
           math.max(mq.padding.bottom, mq.viewInsets.bottom),
         );
         final BoxConstraints menuConstraints = _menuAtLeastAnchorWidth(
-          constraints ??
-              (apple ? _menuConstraints(context) : _kMd3MenuConstraints),
+          constraints ?? _kMd3MenuConstraints,
           point ? 0 : anchor.width,
         );
         final Widget content = FadeTransition(
@@ -2170,72 +1711,104 @@ class _FushiMenuRoute<T> extends PopupRoute<T> {
           progress: _progress!,
           textDirection: Directionality.of(context),
           safeArea: safeArea,
-          motion: apple ? _FushiMenuMotion.morph : _FushiMenuMotion.reveal,
-          // 变形起点按胶囊 / 圆角按钮估算（半高，封顶 22），点锚从直角起。
-          startRadius: point ? 0 : math.min(anchor.shortestSide / 2, 22),
-          endRadius: appleRadius,
-          children: <Widget>[
-            if (apple)
-              capturedThemes.wrap(
-                _FushiMenuMorphSurface(
-                  progress: _progress!,
-                  startRadius: point
-                      ? 0
-                      : math.min(anchor.shortestSide / 2, 22),
-                  endRadius: appleRadius,
-                ),
-              ),
-            content,
-          ],
+          children: <Widget>[content],
         );
       },
     );
   }
 }
 
-/// Apple 菜单变形中的玻璃面板：尺寸由 [_RenderFushiMenuLayout] 按进度给出
-/// （触发器矩形 → 最终菜单矩形），圆角同步从触发器圆角插值到菜单圆角，
-/// 外圈阴影随进度浮现。
-class _FushiMenuMorphSurface extends StatelessWidget {
-  const _FushiMenuMorphSurface({
-    required this.progress,
-    required this.startRadius,
-    required this.endRadius,
+/// Apple 菜单路由的页面：把库的菜单（[FushiGlassMenu]）放到触发器所在的矩形上，
+/// 第一帧排好后打开。
+class _FushiGlassMenuPage<T> extends StatefulWidget {
+  const _FushiGlassMenuPage({
+    required this.route,
+    required this.anchor,
+    required this.minWidth,
   });
 
-  final Animation<double> progress;
-  final double startRadius;
-  final double endRadius;
+  final _FushiMenuRoute<T> route;
+
+  /// 锚点矩形（菜单路由 Overlay 坐标）。
+  final Rect anchor;
+  final double minWidth;
+
+  @override
+  State<_FushiGlassMenuPage<T>> createState() => _FushiGlassMenuPageState<T>();
+}
+
+class _FushiGlassMenuPageState<T> extends State<_FushiGlassMenuPage<T>> {
+  /// 锚点就是那枚按钮时的宿主与它的矩形。
+  RenderFushiMenuTriggerHost? _host;
+  late final Rect _origin = _resolveOrigin();
+
+  Rect _resolveOrigin() {
+    final Rect anchor = widget.anchor;
+    final RenderFushiMenuTriggerHost? host = widget.route.triggerHost;
+    final RenderBox? overlay = _menuOverlayBox(context);
+    if (host != null && host.attached && host.hasSize && overlay != null) {
+      final Rect rect = MatrixUtils.transformRect(
+        host.getTransformTo(overlay),
+        Offset.zero & host.size,
+      );
+      // 调用方锚在按钮的一条边上（rect 参数）时不算从按钮长出。
+      if (fushiRectOverlap(rect, anchor) >= 0.6) {
+        _host = host;
+        return rect;
+      }
+    }
+    // 右键点：库要一个有尺寸的起点。
+    return anchor.topLeft &
+        Size(math.max(1, anchor.width), math.max(1, anchor.height));
+  }
+
+  void _select(PopupMenuItem<T> item) {
+    final _FushiMenuRoute<T> route = widget.route;
+    if (route.glassClosing.value || !route.isCurrent) return;
+    Navigator.pop<T>(context, item.value);
+    // 回调可能同步打开新路由，必须先关闭当前菜单。
+    item.onTap?.call();
+  }
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: progress,
-      builder: (BuildContext context, Widget? child) {
-        final double t = progress.value.clamp(0.0, 1.0);
-        return _appleMenuSurface(
-          context,
-          const SizedBox.expand(),
-          radius: lerpDouble(startRadius, endRadius, t),
-          shadowOpacity: t,
-        );
-      },
+    final _FushiMenuRoute<T> route = widget.route;
+    return Stack(
+      children: <Widget>[
+        Positioned.fromRect(
+          rect: _origin,
+          child: DefaultTextStyle(
+            style: Theme.of(context).textTheme.bodyLarge ?? const TextStyle(),
+            child: FushiGlassMenu(
+              route: route,
+              focusFirst: route.requestFocus && route.focusItemOnOpen,
+              host: () => _host,
+              constraints: route.constraints,
+              minWidth: widget.minWidth,
+              semanticLabel: route.semanticLabel,
+              items: (BuildContext context) => fushiGlassPopupItems<T>(
+                context,
+                route.items,
+                initialValue: route.initialValue,
+                onSelected: _select,
+              ),
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
 
 /// 菜单的定位 + 展开动效布局。子节点：Apple 为 [玻璃面板, 内容]，MD3 为
-/// [内容]。内容按最终尺寸布局一次（文字不随动画重排），面板 / 裁剪按进度
-/// 插值，所以动画每帧只重新布局一块空面板。
+/// [内容]。内容按最终尺寸布局一次（文字不随动画重排），MD3 的裁剪按进度插值；
+/// Apple 走到这里只在减弱动态效果时，面板直接就位。
 class _FushiMenuLayout extends MultiChildRenderObjectWidget {
   const _FushiMenuLayout({
     required this.anchor,
     required this.progress,
     required this.textDirection,
     required this.safeArea,
-    required this.motion,
-    required this.startRadius,
-    required this.endRadius,
     required super.children,
   });
 
@@ -2243,9 +1816,6 @@ class _FushiMenuLayout extends MultiChildRenderObjectWidget {
   final Animation<double> progress;
   final TextDirection textDirection;
   final EdgeInsets safeArea;
-  final _FushiMenuMotion motion;
-  final double startRadius;
-  final double endRadius;
 
   @override
   _RenderFushiMenuLayout createRenderObject(BuildContext context) {
@@ -2254,9 +1824,6 @@ class _FushiMenuLayout extends MultiChildRenderObjectWidget {
       progress: progress,
       textDirection: textDirection,
       safeArea: safeArea,
-      motion: motion,
-      startRadius: startRadius,
-      endRadius: endRadius,
     );
   }
 
@@ -2269,10 +1836,7 @@ class _FushiMenuLayout extends MultiChildRenderObjectWidget {
       ..anchor = anchor
       ..progress = progress
       ..textDirection = textDirection
-      ..safeArea = safeArea
-      ..motion = motion
-      ..startRadius = startRadius
-      ..endRadius = endRadius;
+      ..safeArea = safeArea;
   }
 }
 
@@ -2287,16 +1851,10 @@ class _RenderFushiMenuLayout extends RenderBox
     required Animation<double> progress,
     required TextDirection textDirection,
     required EdgeInsets safeArea,
-    required _FushiMenuMotion motion,
-    required double startRadius,
-    required double endRadius,
   }) : _anchor = anchor,
        _progress = progress,
        _textDirection = textDirection,
-       _safeArea = safeArea,
-       _motion = motion,
-       _startRadius = startRadius,
-       _endRadius = endRadius;
+       _safeArea = safeArea;
 
   Rect get anchor => _anchor;
   Rect _anchor;
@@ -2332,41 +1890,12 @@ class _RenderFushiMenuLayout extends RenderBox
     markNeedsLayout();
   }
 
-  _FushiMenuMotion get motion => _motion;
-  _FushiMenuMotion _motion;
-  set motion(_FushiMenuMotion value) {
-    if (value == _motion) return;
-    _motion = value;
-    markNeedsLayout();
-  }
-
-  double get startRadius => _startRadius;
-  double _startRadius;
-  set startRadius(double value) {
-    if (value == _startRadius) return;
-    _startRadius = value;
-    markNeedsPaint();
-  }
-
-  double get endRadius => _endRadius;
-  double _endRadius;
-  set endRadius(double value) {
-    if (value == _endRadius) return;
-    _endRadius = value;
-    markNeedsPaint();
-  }
-
   /// 菜单最终矩形（本盒坐标）。
   Rect _menuRect = Rect.zero;
-
-  /// 当前帧面板矩形（Apple 变形用）。
-  Rect _panelRect = Rect.zero;
 
   /// 菜单是否翻到了触发器上方。
   bool _above = false;
 
-  final LayerHandle<ClipRRectLayer> _clipRRectLayer =
-      LayerHandle<ClipRRectLayer>();
   final LayerHandle<ClipRectLayer> _clipRectLayer =
       LayerHandle<ClipRectLayer>();
 
@@ -2391,7 +1920,6 @@ class _RenderFushiMenuLayout extends RenderBox
 
   @override
   void dispose() {
-    _clipRRectLayer.layer = null;
     _clipRectLayer.layer = null;
     super.dispose();
   }
@@ -2462,22 +1990,9 @@ class _RenderFushiMenuLayout extends RenderBox
 
     final RenderBox? surface = _surface;
     if (surface != null) {
-      final Rect from = point
-          ? Rect.fromLTWH(_anchor.left, _anchor.top, 1, 1)
-          : _anchor;
-      // 弹簧会略微越过 1（回弹），Rect.lerp 照常外插。
-      final Rect r = Rect.lerp(from, _menuRect, _progress.value)!;
-      _panelRect = Rect.fromLTWH(
-        r.left,
-        r.top,
-        math.max(1, r.width),
-        math.max(1, r.height),
-      );
-      surface.layout(BoxConstraints.tight(_panelRect.size));
+      surface.layout(BoxConstraints.tight(_menuRect.size));
       (surface.parentData! as _FushiMenuLayoutParentData).offset =
-          _panelRect.topLeft;
-    } else {
-      _panelRect = _menuRect;
+          _menuRect.topLeft;
     }
   }
 
@@ -2497,61 +2012,35 @@ class _RenderFushiMenuLayout extends RenderBox
       context.paintChild(content, offset + contentOffset);
     }
 
-    final double t = _progress.value;
-    switch (_motion) {
-      case _FushiMenuMotion.morph:
-        _clipRectLayer.layer = null;
-        if (t == 1 && _panelRect == _menuRect) {
-          _clipRRectLayer.layer = null;
-          paintContent(context, offset);
-          return;
-        }
-        // 内容按最终位置画，裁进当前帧的面板形状里。
-        _clipRRectLayer.layer = context.pushClipRRect(
-          needsCompositing,
-          offset,
-          Offset.zero & size,
-          RRect.fromRectAndRadius(
-            _panelRect,
-            Radius.circular(
-              lerpDouble(_startRadius, _endRadius, t.clamp(0.0, 1.0))!,
-            ),
-          ),
-          paintContent,
-          oldLayer: _clipRRectLayer.layer,
-        );
-      case _FushiMenuMotion.reveal:
-        _clipRRectLayer.layer = null;
-        final double f = t.clamp(0.0, 1.0);
-        if (f >= 1) {
-          _clipRectLayer.layer = null;
-          paintContent(context, offset);
-          return;
-        }
-        // 从锚定边向外展开；横向与远端多留一圈给 Material 阴影。
-        const double shadow = 24;
-        final double shown = _menuRect.height * f;
-        final Rect clip = _above
-            ? Rect.fromLTRB(
-                _menuRect.left - shadow,
-                _menuRect.bottom - shown,
-                _menuRect.right + shadow,
-                _menuRect.bottom + shadow,
-              )
-            : Rect.fromLTRB(
-                _menuRect.left - shadow,
-                _menuRect.top - shadow,
-                _menuRect.right + shadow,
-                _menuRect.top + shown,
-              );
-        _clipRectLayer.layer = context.pushClipRect(
-          needsCompositing,
-          offset,
-          clip,
-          paintContent,
-          oldLayer: _clipRectLayer.layer,
-        );
+    final double f = surface != null ? 1 : _progress.value.clamp(0.0, 1.0);
+    if (f >= 1) {
+      _clipRectLayer.layer = null;
+      paintContent(context, offset);
+      return;
     }
+    // 从锚定边向外展开；横向与远端多留一圈给 Material 阴影。
+    const double shadow = 24;
+    final double shown = _menuRect.height * f;
+    final Rect clip = _above
+        ? Rect.fromLTRB(
+            _menuRect.left - shadow,
+            _menuRect.bottom - shown,
+            _menuRect.right + shadow,
+            _menuRect.bottom + shadow,
+          )
+        : Rect.fromLTRB(
+            _menuRect.left - shadow,
+            _menuRect.top - shadow,
+            _menuRect.right + shadow,
+            _menuRect.top + shown,
+          );
+    _clipRectLayer.layer = context.pushClipRect(
+      needsCompositing,
+      offset,
+      clip,
+      paintContent,
+      oldLayer: _clipRectLayer.layer,
+    );
   }
 
   @override
@@ -2629,110 +2118,6 @@ class _FushiMenuBodyState<T> extends State<_FushiMenuBody<T>>
     super.dispose();
   }
 
-  /// 菜单项换成 Apple 菜单行（[_AppleMenuRow]）：[FushiMenuItemData]（仓库
-  /// 的 FushiPopupMenuItem）按字段画「单色图标 + 文案」、给了前景色的画成
-  /// 破坏性红字；其它 [PopupMenuItem]（含 [CheckedPopupMenuItem]）child 原样
-  /// 放进行里、前景色由行统一给（高亮时随之反色）。选中项
-  /// （[CheckedPopupMenuItem.checked] / [FushiMenuItemData.selected] /
-  /// initialValue 对应项）行尾画 `CupertinoIcons.checkmark`。点击语义同
-  /// Flutter 的 `PopupMenuItemState.handleTap`（先带 value 关菜单再 onTap）。
-  /// [PopupMenuDivider] → 细分隔线。其它自定义 [PopupMenuEntry] 原样保留。
-  Widget _glassEntry(
-    BuildContext context,
-    PopupMenuEntry<T> entry, {
-    required bool highlighted,
-    required bool checkColumn,
-  }) {
-    final ThemeData theme = Theme.of(context);
-    final FushiAppleColors apple = appleColorsOf(context);
-    final bool compact = fushiAppleCompact(context);
-    final double macScale = fushiAppleMacScale(context);
-    if (entry is PopupMenuDivider) return _appleMenuDivider(context);
-    if (entry is! PopupMenuItem<T>) return entry;
-    final PopupMenuItem<T> item = entry;
-    final FushiMenuItemData? data = item is FushiMenuItemData
-        ? item as FushiMenuItemData
-        : null;
-    final bool checked =
-        (item is CheckedPopupMenuItem<T> && item.checked) ||
-        (data?.selected ?? false) ||
-        highlighted;
-    Color fg = item.enabled ? apple.label : apple.tertiaryLabel;
-    if (item.enabled && data?.color != null) fg = apple.destructive;
-    final double iconSize = compact ? 15 * macScale : 22;
-    // MD3 的默认行高（48 / kMinInteractiveDimension）换成 Apple 行高；调用方
-    // 显式要的更高行照用。
-    final double rowHeight = item.height <= kMinInteractiveDimension
-        ? _menuRowHeight(context)
-        : item.height;
-    final Widget content;
-    if (data != null) {
-      // iOS / macOS 27 菜单：[图标][文字]。
-      content = Row(
-        children: <Widget>[
-          if (data.icon != null && !compact) ...<Widget>[
-            FushiIcon(data.icon, size: iconSize),
-            SizedBox(width: _menuIconGap(context)),
-          ],
-          Expanded(
-            child: Text(
-              data.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-        ],
-      );
-    } else {
-      final Widget raw = item.child ?? const SizedBox.shrink();
-      content = _appleMenuSubtitle(
-        context,
-        compact ? _appleMenuStripLeadingIcon(raw) : raw,
-      );
-    }
-    return Padding(
-      // 保留调用方给菜单项的 key（与 M3E PopupMenuItem 同：焦点驱动 / 测试按 key 找项）。
-      key: item.key,
-      padding: EdgeInsets.symmetric(horizontal: _menuRowInset(context)),
-      child: _AppleMenuRow(
-        onTap: () {
-          Navigator.pop<T>(context, item.value);
-          // 回调可能同步打开新路由，必须先关闭当前菜单。
-          item.onTap?.call();
-        },
-        enabled: item.enabled,
-        minHeight: rowHeight,
-        radius: _menuRowRadius(context),
-        foreground: fg,
-        mouseCursor: item.mouseCursor,
-        padding: EdgeInsetsDirectional.symmetric(
-          horizontal: _menuItemPadding(context),
-          vertical: compact ? 2 * macScale : 6,
-        ),
-        // 当前项：行首对勾（label 色，高亮时随行反色），不铺强调色底。
-        leading: checkColumn
-            ? Padding(
-                padding: EdgeInsetsDirectional.only(end: _menuIconGap(context)),
-                child: FushiAppleMenuCheck(checked: checked),
-              )
-            : null,
-        child: IconTheme.merge(
-          data: IconThemeData(size: iconSize),
-          child: DefaultTextStyle.merge(
-            style: (theme.textTheme.bodyLarge ?? const TextStyle()).copyWith(
-              fontSize: _menuFontSize(context),
-              height: 1.25,
-              letterSpacing: 0,
-            ),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            child: content,
-          ),
-        ),
-      ),
-    );
-  }
-
   /// MD3（M3 Expressive）菜单项：调用方的 [PopupMenuEntry] 原样放；
   /// initialValue 对应项铺 secondaryContainer 圆角块（左右内缩 4、圆角 12——
   /// M3E 菜单的当前项不再横贯整个容器）；[PopupMenuDivider] 画成左右内缩 12
@@ -2758,7 +2143,11 @@ class _FushiMenuBodyState<T> extends State<_FushiMenuBody<T>>
         ),
       );
     }
-    if (!highlighted) return entry;
+    // 结构化菜单项自己画选中底，这里再铺一层就叠成两块。
+    if (!highlighted ||
+        (entry is FushiMenuItemData && (entry as FushiMenuItemData).selected)) {
+      return entry;
+    }
     // 当前项的底色必须由 [Material] 承载，不能用 ColoredBox / DecoratedBox：菜单项
     // 里的 InkWell / ListTile 把水波和底色画在**最近的 Material** 上，即菜单容器
     // 那层；中间夹一个不透明的装饰盒就把它们整个盖住（按下无水波，ListTile 的
@@ -2783,42 +2172,22 @@ class _FushiMenuBodyState<T> extends State<_FushiMenuBody<T>>
   Widget build(BuildContext context) {
     final _FushiMenuRoute<T> route = widget.route;
     final int initial = _initialIndex;
-    final bool apple = route.apple;
-    // 整组有可勾选项（当前值 / CheckedPopupMenuItem / 选中的结构化项）时每行
-    // 都让出行首对勾列，文字左缘对齐（iOS / macOS 菜单同）。
-    final bool checkColumn =
-        apple &&
-        (initial >= 0 ||
-            route.items.any(
-              (PopupMenuEntry<T> e) =>
-                  e is CheckedPopupMenuItem<T> ||
-                  (e is FushiMenuItemData && (e as FushiMenuItemData).selected),
-            ));
     final List<Widget> children = <Widget>[
       for (int i = 0; i < route.items.length; i++)
         Focus(
           focusNode: _entryNodes[i],
-          child: apple
-              ? _glassEntry(
-                  context,
-                  route.items[i],
-                  highlighted: i == initial,
-                  checkColumn: checkColumn,
-                )
-              : _md3Entry(context, route.items[i], highlighted: i == initial),
+          child: _md3Entry(context, route.items[i], highlighted: i == initial),
         ),
     ];
     final PopupMenuThemeData popupTheme = PopupMenuTheme.of(context);
     final EdgeInsetsGeometry padding =
         route.menuPadding ??
-        (apple
-            ? EdgeInsets.symmetric(vertical: _menuRowInset(context))
-            : popupTheme.menuPadding ??
-                  const EdgeInsets.symmetric(vertical: 8));
+        popupTheme.menuPadding ??
+        const EdgeInsets.symmetric(vertical: 8);
     Widget menu = ConstrainedBox(
       constraints: widget.constraints,
       child: IntrinsicWidth(
-        stepWidth: apple ? 20 : 56,
+        stepWidth: 56,
         child: Semantics(
           role: SemanticsRole.menu,
           scopesRoute: true,
@@ -2832,33 +2201,28 @@ class _FushiMenuBodyState<T> extends State<_FushiMenuBody<T>>
         ),
       ),
     );
-    if (apple) {
-      // 面板（玻璃 + 阴影）由路由单独画、随变形缩放；这里只放内容。
-      menu = Material(type: MaterialType.transparency, child: menu);
-    } else {
-      final ColorScheme cs = Theme.of(context).colorScheme;
-      menu = Material(
-        shape:
-            route.shape ??
-            popupTheme.shape ??
-            const RoundedRectangleBorder(borderRadius: FushiBorderRadius.menu),
-        color: route.color ?? popupTheme.color ?? cs.surfaceContainer,
-        // 菜单项的 InkWell 在这层 Material 上画悬停、焦点与水波。滚动视口只裁
-        // 子树，裁不到这里的墨迹。PopupMenuButton 默认传 Clip.none，也须按实际
-        // shape 收边，否则首末行会在圆角外留下方角（拍板台 3oMJSJNnRr）。
-        clipBehavior: route.clipBehavior == Clip.none
-            ? Clip.antiAlias
-            : route.clipBehavior,
-        type: MaterialType.card,
-        elevation: route.elevation ?? popupTheme.elevation ?? 3,
-        shadowColor: route.shadowColor ?? popupTheme.shadowColor ?? cs.shadow,
-        surfaceTintColor:
-            route.surfaceTintColor ??
-            popupTheme.surfaceTintColor ??
-            Colors.transparent,
-        child: menu,
-      );
-    }
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    menu = Material(
+      shape:
+          route.shape ??
+          popupTheme.shape ??
+          const RoundedRectangleBorder(borderRadius: FushiBorderRadius.menu),
+      color: route.color ?? popupTheme.color ?? cs.surfaceContainer,
+      // 菜单项的 InkWell 在这层 Material 上画悬停、焦点与水波。滚动视口只裁
+      // 子树，裁不到这里的墨迹。PopupMenuButton 默认传 Clip.none，也须按实际
+      // shape 收边，否则首末行会在圆角外留下方角（拍板台 3oMJSJNnRr）。
+      clipBehavior: route.clipBehavior == Clip.none
+          ? Clip.antiAlias
+          : route.clipBehavior,
+      type: MaterialType.card,
+      elevation: route.elevation ?? popupTheme.elevation ?? 3,
+      shadowColor: route.shadowColor ?? popupTheme.shadowColor ?? cs.shadow,
+      surfaceTintColor:
+          route.surfaceTintColor ??
+          popupTheme.surfaceTintColor ??
+          Colors.transparent,
+      child: menu,
+    );
     // 手柄 B 关掉本菜单（焦点随之回触发器），不冒泡成全局「返回」——
     // 全局返回 pop 的是根 Navigator，菜单在嵌套 Navigator 上时会退掉整页。
     return Actions(
@@ -3206,443 +2570,6 @@ class _FushiPopupMenuButtonState<T> extends PopupMenuButtonState<T> {
 // MenuAnchor
 // ===========================================================================
 
-/// Apple 菜单面板（MenuAnchor 版）：MenuAnchor 自己的 Material 面在 Apple
-/// 下被清成透明无阴影，全部菜单项收进 [_appleMenuSurface] 这一块面板里（项仍
-/// 是 MenuAnchor 的直接后代，方向键 / Esc / 子菜单行为不变）。菜单项
-/// （[MenuItemButton] 等）经 [MenuButtonTheme] 改成与 showFushiMenu 同一套
-/// 行（与 showFushiMenu 同一规格：中性浅灰高亮、不用强调色；
-/// 行高 / 字号 / 内缩见 [_menuRowHeight] 一组）。
-class _FushiGlassMenuPanel extends StatefulWidget {
-  const _FushiGlassMenuPanel({required this.children});
-
-  final List<Widget> children;
-
-  @override
-  State<_FushiGlassMenuPanel> createState() => _FushiGlassMenuPanelState();
-}
-
-class _FushiGlassMenuPanelState extends State<_FushiGlassMenuPanel> {
-  final ScrollController _scroll = ScrollController();
-
-  @override
-  void dispose() {
-    _scroll.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final List<Widget> children = widget.children;
-    final FushiAppleColors apple = appleColorsOf(context);
-    final bool compact = fushiAppleCompact(context);
-    final double macScale = fushiAppleMacScale(context);
-    bool lit(Set<WidgetState> states) =>
-        states.contains(WidgetState.hovered) ||
-        states.contains(WidgetState.pressed) ||
-        states.contains(WidgetState.focused);
-    // 所有尺寸档：中性浅灰高亮（iOS 胶囊 / macOS 圆角矩形），文字保持 label 色。
-    Color fg(Set<WidgetState> states) {
-      if (states.contains(WidgetState.disabled)) return apple.tertiaryLabel;
-      return apple.label;
-    }
-
-    final ButtonStyle rowStyle = ButtonStyle(
-      minimumSize: WidgetStatePropertyAll<Size>(
-        Size(
-          _menuConstraints(context).minWidth - 2 * _menuRowInset(context),
-          _menuRowHeight(context),
-        ),
-      ),
-      padding: WidgetStatePropertyAll<EdgeInsetsGeometry>(
-        EdgeInsets.symmetric(horizontal: _menuItemPadding(context)),
-      ),
-      // 桌面 Theme 是 compact 密度：MenuItemButton 会按它把行高 −8、左右内边距
-      // −8（行高只剩 16、文字贴面板边），菜单行一律按标准密度量。
-      visualDensity: VisualDensity.standard,
-      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-      alignment: AlignmentDirectional.centerStart,
-      shape: WidgetStatePropertyAll<OutlinedBorder>(
-        RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(_menuRowRadius(context)),
-        ),
-      ),
-      backgroundColor: WidgetStateProperty.resolveWith((
-        Set<WidgetState> states,
-      ) {
-        if (states.contains(WidgetState.disabled) || !lit(states)) {
-          return Colors.transparent;
-        }
-        return _menuHighlight(
-          context,
-          pressed: states.contains(WidgetState.pressed),
-        );
-      }),
-      foregroundColor: WidgetStateProperty.resolveWith(fg),
-      iconColor: WidgetStateProperty.resolveWith(fg),
-      iconSize: WidgetStatePropertyAll<double>(compact ? 15 * macScale : 22),
-      overlayColor: const WidgetStatePropertyAll<Color>(Colors.transparent),
-      textStyle: WidgetStatePropertyAll<TextStyle>(
-        TextStyle(
-          fontSize: _menuFontSize(context),
-          height: 1.25,
-          letterSpacing: 0,
-        ),
-      ),
-      splashFactory: NoSplash.splashFactory,
-      animationDuration: Duration.zero,
-    );
-    final bool checkColumn = children.any(_isCheckableMenuItem);
-    final MediaQueryData mq = MediaQuery.of(context);
-    // 面板自己限高、内部滚动（不交给 MenuAnchor 外层的滚动视图）：内容再多也
-    // 不会长出屏幕、溢出圆角或露出玻璃之外的透明底。
-    final double maxHeight = math.max(
-      120,
-      mq.size.height - mq.padding.vertical - 2 * (_kMenuAnchorGap + 12),
-    );
-    return _appleMenuSurface(
-      context,
-      MenuButtonTheme(
-        data: MenuButtonThemeData(style: rowStyle),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: maxHeight,
-            maxWidth: _menuConstraints(context).maxWidth,
-          ),
-          child: FushiScrollbar(
-            controller: _scroll,
-            child: SingleChildScrollView(
-              controller: _scroll,
-              padding: EdgeInsets.symmetric(
-                horizontal: _menuRowInset(context),
-                vertical: _menuRowInset(context),
-              ),
-              child: IntrinsicWidth(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    for (final Widget child in children)
-                      _appleMenuItemButton(
-                        context,
-                        child,
-                        checkColumn: checkColumn,
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// macOS / iOS 菜单行的左右内边距（MenuItemButton 与 showFushiMenu 行同值）。
-double _menuItemPadding(BuildContext context) =>
-    fushiAppleCompact(context) ? 8 * fushiAppleMacScale(context) : 12;
-
-/// 行首对勾列宽（[FushiAppleMenuCheck] 的宽度）。
-double _menuCheckSlot(BuildContext context) =>
-    fushiAppleCompact(context) ? 16 * fushiAppleMacScale(context) : 24;
-
-/// MenuItemButton 前置图标与文字的间距（material 按 Theme 密度算，这里同算）。
-double _menuLabelGap(BuildContext context) =>
-    math.max(4, 12 + Theme.of(context).visualDensity.horizontal * 2);
-
-/// Apple 菜单的行首对勾列（MenuAnchor 菜单项的 `leadingIcon`）：[checked] 时
-/// 画 ✓（label 色、高亮时随行反色），否则留同宽空位让文字左缘对齐。
-class FushiAppleMenuCheck extends StatelessWidget {
-  const FushiAppleMenuCheck({super.key, required this.checked});
-
-  final bool checked;
-
-  @override
-  Widget build(BuildContext context) => SizedBox(
-    width: _menuCheckSlot(context),
-    child: checked
-        ? FushiIcon(
-            CupertinoIcons.checkmark,
-            size: fushiAppleCompact(context)
-                ? 12 * fushiAppleMacScale(context)
-                : 17,
-          )
-        : null,
-  );
-}
-
-/// Apple 菜单的分组小标题（不可聚焦）：macOS 11 / iOS 13 号 secondaryLabel，
-/// 左缘与带 [FushiAppleMenuCheck] 的行文字对齐（[alignWithCheck] = false 时
-/// 与无对勾列的行对齐）。
-class FushiAppleMenuSectionHeader extends StatelessWidget {
-  const FushiAppleMenuSectionHeader(
-    this.text, {
-    super.key,
-    this.alignWithCheck = true,
-  });
-
-  final String text;
-  final bool alignWithCheck;
-
-  @override
-  Widget build(BuildContext context) {
-    final bool compact = fushiAppleCompact(context);
-    final double macScale = fushiAppleMacScale(context);
-    final double start =
-        _menuItemPadding(context) +
-        (alignWithCheck ? _menuCheckSlot(context) + _menuLabelGap(context) : 0);
-    return ExcludeFocus(
-      child: Padding(
-        padding: EdgeInsetsDirectional.fromSTEB(
-          start,
-          compact ? 4 * macScale : 8,
-          _menuItemPadding(context),
-          compact ? 2 * macScale : 4,
-        ),
-        child: Text(
-          text,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: compact ? 11 * macScale : 13,
-            fontWeight: compact ? FontWeight.w600 : FontWeight.w400,
-            color: appleColorsOf(context).secondaryLabel,
-            letterSpacing: 0,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// MenuAnchor 菜单项改排成 iOS / macOS 27 菜单行（[_FushiGlassMenuPanel] 对
-/// 每个直接子项调用；原项的焦点 / 回调 / 关闭行为一字不差搬过去）：
-/// - [MenuItemButton]：行 = [✓ 列][图标][文字][快捷键 / 尾部]（iOS 27 与 macOS
-///   菜单都是图标在文字前）；MD3 写法「行尾一个勾 = 选中」改成行首 ✓；同组有
-///   勾选项时其余行也让出 ✓ 列。
-/// - [CheckboxMenuButton] / [RadioMenuButton]：MD3 的复选框 / 单选圈换成行首
-///   对勾列（勾上 = ✓，未勾 = 空位对齐），点击语义照旧（复选按 tristate 轮转、
-///   单选选中本值 / toggleable 再点取消），读屏补 checked / 互斥组。
-/// - [SubmenuButton]：行尾 `›`（tertiaryLabel），子菜单面板透明化并收进同一块
-///   [_FushiGlassMenuPanel]（递归套用本规则）。
-Widget _appleMenuItemButton(
-  BuildContext context,
-  Widget child, {
-  required bool checkColumn,
-}) {
-  final bool compact = fushiAppleCompact(context);
-  final double macScale = fushiAppleMacScale(context);
-  final FushiAppleColors apple = appleColorsOf(context);
-  Widget checkSlot(bool checked) => FushiAppleMenuCheck(checked: checked);
-  if (child is FushiDivider || child is Divider) {
-    return _appleMenuDivider(context);
-  }
-  // 调用方给菜单项包的 Actions（手柄 B 关菜单等）：保留外壳、改里面的项。
-  if (child is Actions) {
-    return Actions(
-      key: child.key,
-      dispatcher: child.dispatcher,
-      actions: child.actions,
-      child: _appleMenuItemButton(
-        context,
-        child.child,
-        checkColumn: checkColumn,
-      ),
-    );
-  }
-  if (child is MenuItemButton) {
-    // 宽屏 macOS 菜单不画行内图标（对勾列除外），窄屏 iOS 保留。
-    final Widget? original = child.leadingIcon;
-    final Widget? icon = compact && original is! FushiAppleMenuCheck
-        ? null
-        : original;
-    final bool droppedIcon = icon == null && original != null;
-    // MD3 写法「行尾一个勾 = 选中」改成行首对勾列。
-    final bool trailingCheck =
-        icon == null && _isMenuCheckGlyph(child.trailingIcon);
-    final Widget? leading;
-    final Widget? trailing;
-    if (trailingCheck) {
-      leading = checkSlot(true);
-      trailing = null;
-    } else if (icon == null) {
-      if (!checkColumn && !droppedIcon) return child;
-      // 同组有勾选项：未勾的行也让出对勾列，文字左缘对齐。
-      leading = checkColumn ? checkSlot(false) : null;
-      trailing = child.trailingIcon;
-    } else if (icon is FushiAppleMenuCheck || !checkColumn) {
-      return child;
-    } else {
-      // 同组有勾选项：[✓ 空位][图标][文字]。
-      leading = Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          checkSlot(false),
-          SizedBox(width: _menuIconGap(context)),
-          icon,
-        ],
-      );
-      trailing = child.trailingIcon;
-    }
-    return MenuItemButton(
-      key: child.key,
-      onPressed: child.onPressed,
-      onHover: child.onHover,
-      requestFocusOnHover: child.requestFocusOnHover,
-      onFocusChange: child.onFocusChange,
-      focusNode: child.focusNode,
-      autofocus: child.autofocus,
-      shortcut: child.shortcut,
-      semanticsLabel: child.semanticsLabel,
-      style: child.style,
-      statesController: child.statesController,
-      clipBehavior: child.clipBehavior,
-      leadingIcon: leading,
-      trailingIcon: trailing,
-      closeOnActivate: child.closeOnActivate,
-      overflowAxis: child.overflowAxis,
-      child: child.child,
-    );
-  }
-  if (child is CheckboxMenuButton) {
-    final ValueChanged<bool?>? onChanged = child.onChanged;
-    final bool? value = child.value;
-    return Semantics(
-      checked: value ?? false,
-      mixed: child.tristate && value == null,
-      child: MenuItemButton(
-        key: child.key,
-        onPressed: onChanged == null
-            ? null
-            : () => onChanged(switch (value) {
-                false => true,
-                true => child.tristate ? null : false,
-                null => false,
-              }),
-        onHover: child.onHover,
-        onFocusChange: child.onFocusChange,
-        focusNode: child.focusNode,
-        shortcut: child.shortcut,
-        style: child.style,
-        statesController: child.statesController,
-        clipBehavior: child.clipBehavior,
-        leadingIcon: checkSlot(value ?? false),
-        trailingIcon: child.trailingIcon,
-        closeOnActivate: child.closeOnActivate,
-        child: child.child,
-      ),
-    );
-  }
-  if (child is RadioMenuButton) {
-    return _appleRadioMenuItem(child, checkSlot);
-  }
-  if (child is SubmenuButton) {
-    return SubmenuButton(
-      key: child.key,
-      onHover: child.onHover,
-      onFocusChange: child.onFocusChange,
-      onOpen: child.onOpen,
-      onClose: child.onClose,
-      controller: child.controller,
-      style: child.style,
-      menuStyle: _kGlassMenuAnchorStyle,
-      alignmentOffset: child.alignmentOffset,
-      clipBehavior: child.clipBehavior,
-      focusNode: child.focusNode,
-      statesController: child.statesController,
-      // 宽屏 macOS 菜单不画行内图标；窄屏 iOS 图标在文字前。
-      leadingIcon: compact ? null : child.leadingIcon,
-      trailingIcon: child.trailingIcon,
-      submenuIcon: WidgetStatePropertyAll<Widget?>(
-        FushiIcon(
-          CupertinoIcons.chevron_forward,
-          size: compact ? 11 * macScale : 17,
-          color: compact ? apple.secondaryLabel : apple.label,
-        ),
-      ),
-      useRootOverlay: child.useRootOverlay,
-      hoverOpenDelay: child.hoverOpenDelay,
-      animated: child.animated,
-      onAnimationStatusChanged: child.onAnimationStatusChanged,
-      menuChildren: <Widget>[
-        _FushiGlassMenuPanel(children: child.menuChildren),
-      ],
-      child: child.child,
-    );
-  }
-  return child;
-}
-
-/// 是否为「勾」图标（MD3 菜单项用行尾勾表示选中）。
-bool _isMenuCheckGlyph(Widget? w) {
-  final IconData? data = w is FushiIcon ? w.icon : (w is Icon ? w.icon : null);
-  return data != null &&
-      (data == FushiIcons.check ||
-          data == CupertinoIcons.checkmark ||
-          data == Icons.check);
-}
-
-/// 该菜单项是否可勾选（同组有一项可勾选，整组都让出行首对勾列）。
-bool _isCheckableMenuItem(Widget child) {
-  if (child is Actions) return _isCheckableMenuItem(child.child);
-  if (child is CheckboxMenuButton || child is RadioMenuButton) return true;
-  if (child is MenuItemButton) {
-    return child.leadingIcon is FushiAppleMenuCheck ||
-        (child.leadingIcon == null && _isMenuCheckGlyph(child.trailingIcon));
-  }
-  return false;
-}
-
-/// [RadioMenuButton] 的 Apple 行。
-///
-/// 调用点只能把它当 `RadioMenuButton<dynamic>` 拿到（`is RadioMenuButton` 不带
-/// 泛型），按静态类型读 `onChanged` 会触发协变检查：实例上是
-/// `(GalLookupSurfaceMode?) => void`，不是 `(dynamic) => void` 的子类型，一读就抛
-/// TypeError（Apple 菜单里放带类型的单选项即崩）。所以回调按 [Function] 取出、
-/// 用实例自己的 value 调回去，类型由实例保证。
-Widget _appleRadioMenuItem(
-  RadioMenuButton<Object?> child,
-  Widget Function(bool checked) checkSlot,
-) {
-  final Function? onChanged = (child as dynamic).onChanged as Function?;
-  final bool checked = child.value == child.groupValue;
-  return Semantics(
-    checked: checked,
-    inMutuallyExclusiveGroup: true,
-    child: MenuItemButton(
-      key: child.key,
-      onPressed: onChanged == null
-          ? null
-          : () => Function.apply(onChanged, <Object?>[
-              checked && child.toggleable ? null : child.value,
-            ]),
-      onHover: child.onHover,
-      onFocusChange: child.onFocusChange,
-      focusNode: child.focusNode,
-      shortcut: child.shortcut,
-      style: child.style,
-      statesController: child.statesController,
-      clipBehavior: child.clipBehavior,
-      leadingIcon: checkSlot(checked),
-      trailingIcon: child.trailingIcon,
-      closeOnActivate: child.closeOnActivate,
-      child: child.child,
-    ),
-  );
-}
-
-/// 玻璃下 MenuAnchor 自身面板的样式：透明、无阴影、零内边距（玻璃面板自带）。
-const MenuStyle _kGlassMenuAnchorStyle = MenuStyle(
-  backgroundColor: WidgetStatePropertyAll<Color>(Colors.transparent),
-  surfaceTintColor: WidgetStatePropertyAll<Color>(Colors.transparent),
-  shadowColor: WidgetStatePropertyAll<Color>(Colors.transparent),
-  elevation: WidgetStatePropertyAll<double>(0),
-  padding: WidgetStatePropertyAll<EdgeInsetsGeometry>(EdgeInsets.zero),
-  shape: WidgetStatePropertyAll<OutlinedBorder>(
-    RoundedRectangleBorder(borderRadius: BorderRadius.all(Radius.circular(32))),
-  ),
-);
-
 /// [MenuAnchor] 的设计系统分派版。
 class FushiMenuAnchor extends StatelessWidget {
   const FushiMenuAnchor({
@@ -3669,7 +2596,12 @@ class FushiMenuAnchor extends StatelessWidget {
     required this.menuChildren,
     this.builder,
     this.child,
+    this.appleTrigger,
   });
+
+  /// Apple：真按钮不在 [builder] / [child] 里时（页头排序菜单）指出它，菜单从它
+  /// 身上长出来。
+  final BuildContext? Function()? appleTrigger;
 
   final MenuController? controller;
   final FocusNode? childFocusNode;
@@ -3696,25 +2628,35 @@ class FushiMenuAnchor extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool glass = isGlassDesign(context);
+    if (isGlassDesign(context)) {
+      return MenuOverlayScrollBoundary(
+        child: FushiGlassMenuAnchor(
+          controller: controller,
+          childFocusNode: childFocusNode,
+          style: style,
+          useRootOverlay: useRootOverlay,
+          onOpen: onOpen,
+          onClose: onClose,
+          trigger: appleTrigger,
+          menuChildren: menuChildren,
+          builder: (BuildContext context, MenuController menu, Widget? child) =>
+              MenuOverlayScrollBoundary.anchor(
+                child:
+                    builder?.call(context, menu, child) ??
+                    child ??
+                    const SizedBox.shrink(),
+              ),
+          child: child,
+        ),
+      );
+    }
     final MenuAnchorChildBuilder? anchorBuilder = builder;
     // BUG-3359：菜单面板的滚动通知截在锚点这一层，不冒泡进页面（见
     // [MenuOverlayScrollBoundary]）；锚点自身（child / builder 的产物）照常冒泡。
     final Widget menu = MenuAnchor(
       controller: controller,
       childFocusNode: childFocusNode,
-      // Apple 下调用方的 MenuStyle（MD3 底色 / 圆角 / 内边距 / 描边 / 尺寸）
-      // 一律不认——面板是 [_FushiGlassMenuPanel] 那块玻璃，MenuAnchor 自己的面
-      // 必须透明零边距；只保留决定弹出方位与尺寸上下限的字段（长列表靠
-      // maximumSize 限高滚动，下拉靠 minimumSize 对齐触发器宽度）。
-      style: glass
-          ? _kGlassMenuAnchorStyle.copyWith(
-              alignment: style?.alignment,
-              minimumSize: style?.minimumSize,
-              maximumSize: style?.maximumSize,
-              fixedSize: style?.fixedSize,
-            )
-          : style,
+      style: style,
       // 与 showFushiMenu 同一条定位：菜单在锚下方 6px（翻到上方时 MenuAnchor
       // 自己把这 6px 镜像到上方）；调用方显式给了非零偏移就照用。
       alignmentOffset: alignmentOffset == null || alignmentOffset == Offset.zero
@@ -3732,9 +2674,7 @@ class FushiMenuAnchor extends StatelessWidget {
       useRootOverlay: useRootOverlay,
       animated: animated,
       onAnimationStatusChanged: onAnimationStatusChanged,
-      menuChildren: glass && menuChildren.isNotEmpty
-          ? <Widget>[_FushiGlassMenuPanel(children: menuChildren)]
-          : menuChildren,
+      menuChildren: menuChildren,
       builder: anchorBuilder == null
           ? null
           : (BuildContext context, MenuController controller, Widget? child) =>
@@ -4364,12 +3304,12 @@ class _FushiDropdownMenuState<T> extends State<FushiDropdownMenu<T>> {
 /// `ScaffoldMessenger.showSnackBar(...)`，类型签名只收 SnackBar），构造参数
 /// 与父类逐个一致。构造时拿不到 context，所以分派推迟到 build：[content]
 /// 与 [action] 的 getter 返回包装 widget，各自在 build 时判 [isGlassDesign]——
-/// MD3 下原样渲染原内容 / 原 [SnackBarAction]（像素不变）；玻璃下是 iOS 26
-/// 式 toast：按内容取宽、底部居中的中性玻璃胶囊，动作是胶囊内的强调色 plain
-/// 文字按钮，SnackBar 自己的动作槽让空。
+/// MD3 下原样渲染原内容 / 原 [SnackBarAction]（像素不变）；Apple 下是库的
+/// `GlassToast`（[FushiAppleNotice]，底部居中），动作画在 toast 里，SnackBar
+/// 自己的动作槽让空。排队 / 计时 / 滑动关闭仍由 ScaffoldMessenger 管。
 ///
 /// SnackBar 自身的 Material 底色要在主题里清成透明（`snackBarTheme`
-/// backgroundColor 透明 + elevation 0），否则胶囊外还有一层底。
+/// backgroundColor 透明 + elevation 0），否则 toast 外还有一层底。
 class FushiSnackBar extends SnackBar {
   const FushiSnackBar({
     super.key,
@@ -4416,7 +3356,8 @@ class FushiSnackBar extends SnackBar {
   }
 }
 
-/// 常驻提示条的关闭按钮（MD3 画在动作槽里动作之后，玻璃画在胶囊内动作之后）。
+/// 常驻提示条的关闭按钮（MD3 画在动作槽里动作之后，Apple 是 toast 旁边一枚库的
+/// 玻璃圆钮——`GlassToast` 自己没有关闭入口）。
 class _FushiSnackBarCloseButton extends StatelessWidget {
   const _FushiSnackBarCloseButton({required this.glass});
 
@@ -4424,28 +3365,45 @@ class _FushiSnackBarCloseButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    const ValueKey<String> key = ValueKey<String>('fushi-snackbar-close');
+    final String label = MaterialLocalizations.of(context).closeButtonTooltip;
+    void close() => ScaffoldMessenger.of(
+      context,
+    ).hideCurrentSnackBar(reason: SnackBarClosedReason.dismiss);
+    if (glass) {
+      return GlassButton(
+        key: key,
+        icon: const FushiIcon(CupertinoIcons.xmark),
+        iconSize: 17,
+        iconColor: appleColorsOf(context).secondaryLabel,
+        width: 48,
+        height: 48,
+        label: label,
+        useOwnLayer: true,
+        quality: fushiGlassQuality(context, prominent: true),
+        settings: fushiDialogGlassSettings(context),
+        onTap: close,
+      );
+    }
     return FushiIconButtonControl(
-      key: const ValueKey<String>('fushi-snackbar-close'),
-      tooltip: MaterialLocalizations.of(context).closeButtonTooltip,
-      onPressed: () => ScaffoldMessenger.of(
-        context,
-      ).hideCurrentSnackBar(reason: SnackBarClosedReason.dismiss),
+      key: key,
+      tooltip: label,
+      onPressed: close,
       // 显式取提示条底色上的前景色：MD3 提示条底是 inverseSurface，按钮默认
       // 的 onSurfaceVariant 与它同深浅，深色 / 自定义主题下 × 几乎看不见
       // （反馈 eiFcN3DZQ3）。与原生 showCloseIcon 同口径。
       icon: FushiIcon(
-        glass ? CupertinoIcons.xmark : FushiIcons.close,
-        size: glass ? 17 : 20,
-        color: glass
-            ? appleColorsOf(context).secondaryLabel
-            : SnackBarTheme.of(context).closeIconColor ??
-                  Theme.of(context).colorScheme.onInverseSurface,
+        FushiIcons.close,
+        size: 20,
+        color:
+            SnackBarTheme.of(context).closeIconColor ??
+            Theme.of(context).colorScheme.onInverseSurface,
       ),
     );
   }
 }
 
-class _FushiSnackBarContent extends StatelessWidget {
+class _FushiSnackBarContent extends StatefulWidget {
   const _FushiSnackBarContent({
     required this.content,
     required this.action,
@@ -4457,61 +3415,59 @@ class _FushiSnackBarContent extends StatelessWidget {
   final bool closable;
 
   @override
+  State<_FushiSnackBarContent> createState() => _FushiSnackBarContentState();
+}
+
+class _FushiSnackBarContentState extends State<_FushiSnackBarContent> {
+  /// 动作只触发一次（同 [SnackBarAction]）。
+  bool _triggered = false;
+
+  void _runAction(SnackBarAction action) {
+    if (_triggered) return;
+    _triggered = true;
+    action.onPressed();
+    ScaffoldMessenger.of(
+      context,
+    ).hideCurrentSnackBar(reason: SnackBarClosedReason.action);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final Widget content = widget.content;
     if (!isGlassDesign(context)) return content;
-    final ThemeData theme = Theme.of(context);
-    final FushiAppleColors apple = appleColorsOf(context);
-    // 胶囊按内容取宽并居中（SnackBar 本身撑满宽度，胶囊不跟着撑）；单行时
-    // 高 48、圆角 24 正好是全胶囊，多行退成圆角 24 的玻璃块。
+    final SnackBarAction? action = widget.action;
+    final String? message = content is Text ? content.data : null;
+    final Widget notice = FushiAppleNotice(
+      message: message,
+      content: message == null ? content : null,
+      // 库的动作字色取自类型：中性是灰字，像禁用；带动作时用 info（系统蓝）。
+      type: action == null ? GlassToastType.neutral : GlassToastType.info,
+      action: action == null
+          ? null
+          : GlassToastAction(
+              label: action.label,
+              onPressed: () => _runAction(action),
+            ),
+    );
+    // 按内容取宽并居中（SnackBar 本身撑满宽度，toast 不跟着撑）。
     return Center(
       heightFactor: 1,
-      child: GlassContainer(
-        useOwnLayer: true,
-        quality: fushiGlassQuality(context, prominent: true),
-        settings: _overlayGlassSettings(context, thick: true),
-        shape: const LiquidRoundedSuperellipse(borderRadius: 24),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 48, maxWidth: 560),
-          child: Padding(
-            padding: EdgeInsetsDirectional.only(
-              start: 20,
-              end: action != null || closable ? 8 : 20,
-              top: 4,
-              bottom: 4,
-            ),
-            child: Row(
+      child: widget.closable
+          ? Row(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
-                Flexible(
-                  child: DefaultTextStyle(
-                    style: (theme.textTheme.bodyMedium ?? const TextStyle())
-                        .copyWith(
-                          color: apple.label,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w500,
-                        ),
-                    child: IconTheme.merge(
-                      data: IconThemeData(color: apple.secondaryLabel),
-                      child: content,
-                    ),
-                  ),
-                ),
-                if (action != null) ...<Widget>[
-                  const SizedBox(width: 8),
-                  _FushiGlassSnackBarActionButton(action: action!),
-                ],
-                if (closable) const _FushiSnackBarCloseButton(glass: true),
+                Flexible(child: notice),
+                const SizedBox(width: 8),
+                const _FushiSnackBarCloseButton(glass: true),
               ],
-            ),
-          ),
-        ),
-      ),
+            )
+          : notice,
     );
   }
 }
 
 /// SnackBar 自己动作槽里的那一个：MD3 下原样渲染原 [SnackBarAction]，
-/// 玻璃下让空（动作已在玻璃胶囊里）。
+/// Apple 下让空（动作已在 toast 里）。
 class _FushiSnackBarAction extends SnackBarAction {
   _FushiSnackBarAction(this.raw, {required this.closable})
     : super(
@@ -4542,44 +3498,6 @@ class _FushiSnackBarActionState extends State<SnackBarAction> {
         action.raw,
         const _FushiSnackBarCloseButton(glass: false),
       ],
-    );
-  }
-}
-
-class _FushiGlassSnackBarActionButton extends StatefulWidget {
-  const _FushiGlassSnackBarActionButton({required this.action});
-
-  final SnackBarAction action;
-
-  @override
-  State<_FushiGlassSnackBarActionButton> createState() =>
-      _FushiGlassSnackBarActionButtonState();
-}
-
-class _FushiGlassSnackBarActionButtonState
-    extends State<_FushiGlassSnackBarActionButton> {
-  bool _triggered = false;
-
-  void _handlePressed() {
-    if (_triggered) return;
-    setState(() => _triggered = true);
-    widget.action.onPressed();
-    ScaffoldMessenger.of(
-      context,
-    ).hideCurrentSnackBar(reason: SnackBarClosedReason.action);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final Color? textColor = widget.action.textColor;
-    return FushiTextButton(
-      onPressed: _triggered ? null : _handlePressed,
-      style: textColor == null
-          ? null
-          : ButtonStyle(
-              foregroundColor: WidgetStatePropertyAll<Color>(textColor),
-            ),
-      child: Text(widget.action.label),
     );
   }
 }

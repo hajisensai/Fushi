@@ -31,12 +31,9 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_menu.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
-    show
-        FushiAppleMenuItemRow,
-        FushiAppleMenuSectionHeader,
-        FushiAppleMenuSurface,
-        fushiMenuOverlayLocalPosition;
+    show fushiMenuOverlayLocalPosition;
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
@@ -46,6 +43,10 @@ import 'package:fushi/src/utils/components/library_reorder.dart';
 import 'package:fushi/src/utils/components/batch_action_bar.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoButton;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassMenuDivider, GlassMenuItem, GlassMenuLabel;
+
 part 'media_item_context_menu.part.dart';
 
 // ---------------------------------------------------------------------------
@@ -561,6 +562,7 @@ Future<T?> showMediaItemActions<T>({
     return navigator.push<T>(
       _MediaItemContextMenuRoute<T>(
         globalAnchor: globalAnchor,
+        usesGlassMenu: isGlassDesign(context),
         themes: InheritedTheme.capture(from: context, to: navigator.context),
         barrierLabel: MaterialLocalizations.of(
           context,
@@ -854,8 +856,11 @@ class MediaItemDialogFrame extends StatelessWidget {
     switch (layout) {
       case MediaItemActionsLayout.contextMenu:
         return resolve(
-          (double? aspect) =>
-              _ItemMenuPanel(frame: this, aspect: aspect, flyout: true),
+          (double? aspect) => FushiSkinSwitch(
+            apple: (_) => _AppleItemMenu(frame: this, aspect: aspect),
+            material: (_) =>
+                _ItemMenuPanel(frame: this, aspect: aspect, flyout: true),
+          ),
         );
       case MediaItemActionsLayout.sheet:
         // 手机长按：与右键菜单同一份数据、同一套分段，二级菜单改成面板内下钻。
@@ -1594,9 +1599,11 @@ class _HeroActionTile extends StatelessWidget {
 // E: desktop right-click context menu
 // ---------------------------------------------------------------------------
 
-class _MediaItemContextMenuRoute<T> extends PopupRoute<T> {
+class _MediaItemContextMenuRoute<T> extends PopupRoute<T>
+    with FushiGlassMenuRouteMixin<T> {
   _MediaItemContextMenuRoute({
     required this.globalAnchor,
+    required this.usesGlassMenu,
     required this.builder,
     required this.themes,
     required this.barrierLabel,
@@ -1604,6 +1611,10 @@ class _MediaItemContextMenuRoute<T> extends PopupRoute<T> {
 
   /// 窗口坐标；换算到本路由 Overlay 的本地坐标见 [fushiMenuOverlayLocalPosition]。
   final Offset globalAnchor;
+
+  /// Apple：面板与形变由库的菜单画（[_AppleItemMenu]），本路由只给它一个点。
+  @override
+  final bool usesGlassMenu;
   final WidgetBuilder builder;
   final CapturedThemes themes;
 
@@ -1617,12 +1628,16 @@ class _MediaItemContextMenuRoute<T> extends PopupRoute<T> {
   bool get barrierDismissible => true;
 
   @override
-  Duration get transitionDuration =>
-      fushiRouteMotionDuration(this, FushiMotion.short);
+  Duration get transitionDuration => fushiRouteMotionDuration(
+    this,
+    usesGlassMenu ? kFushiGlassMenuOpenDuration : FushiMotion.short,
+  );
 
   @override
-  Duration get reverseTransitionDuration =>
-      fushiRouteMotionDuration(this, FushiMotion.micro);
+  Duration get reverseTransitionDuration => fushiRouteMotionDuration(
+    this,
+    usesGlassMenu ? kFushiGlassMenuCloseDuration : FushiMotion.micro,
+  );
 
   @override
   Widget buildPage(
@@ -1650,6 +1665,7 @@ class _MediaItemContextMenuRoute<T> extends PopupRoute<T> {
     Animation<double> secondaryAnimation,
     Widget child,
   ) {
+    if (usesGlassMenu) return child;
     final Animation<double> curved = CurvedAnimation(
       parent: animation,
       curve: FushiMotion.enter,
@@ -1749,7 +1765,7 @@ class _MenuDivider extends StatelessWidget {
 }
 
 /// 右键菜单的一行：MD3 行高 40、圆角 12、悬停 / 聚焦铺 secondaryContainer；
-/// Apple 走 [_AppleMenuRow]（macOS 菜单口径）。
+/// Apple 走库的菜单行（[fushiGlassMenuRow]）。
 /// 右键菜单里此刻不可用的删除类动作：灰掉、不可点、不进焦点链，第二行写明原因
 /// （[DialogDangerAction.disabledReason]）。两套设计系统共用——灰色语义一致。
 class _ContextMenuDisabledRow extends StatelessWidget {
@@ -1835,16 +1851,15 @@ class _ContextMenuRow extends StatelessWidget {
     apple: (BuildContext context) => MouseRegion(
       onEnter: (_) => onHover?.call(true),
       onExit: (_) => onHover?.call(false),
-      child: _AppleMenuRow(
+      child: fushiGlassMenuRow(
+        context,
         icon: icon,
         label: label,
         subtitle: subtitle,
-        onPressed: onPressed,
+        onTap: onPressed,
         destructive: destructive,
-        selected: selected,
+        checked: selected,
         trailing: trailing,
-        focusNode: focusNode,
-        autofocus: autofocus,
       ),
     ),
     material: _buildMaterial,
@@ -1998,52 +2013,6 @@ class _Md3SegmentRow extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Apple 菜单行：委托公共的 [FushiAppleMenuItemRow]（与 showFushiMenu 同一
-/// 行——iOS 27 / macOS 27 菜单口径：文字在前图标在尾、选中行首对勾、悬停 /
-/// 焦点中性底）。自带焦点节点：Tab 可达，Enter / 手柄 A 触发。
-class _AppleMenuRow extends StatelessWidget {
-  const _AppleMenuRow({
-    required this.icon,
-    required this.label,
-    required this.onPressed,
-    this.destructive = false,
-    this.selected = false,
-    this.trailing,
-    this.focusNode,
-    this.subtitle,
-    this.autofocus = false,
-  });
-
-  final IconData icon;
-  final String label;
-  final bool autofocus;
-
-  /// 见 [_ContextMenuRow.subtitle]：标签之后、行尾之前，次要色单行省略。
-  final String? subtitle;
-  final VoidCallback onPressed;
-  final bool destructive;
-
-  /// 开关类动作当前开着：行首对勾。
-  final bool selected;
-
-  /// 行尾附加（子菜单的 chevron）。
-  final Widget? trailing;
-  final FocusNode? focusNode;
-
-  @override
-  Widget build(BuildContext context) => FushiAppleMenuItemRow(
-    icon: icon,
-    label: label,
-    subtitle: subtitle,
-    onPressed: onPressed,
-    destructive: destructive,
-    selected: selected,
-    trailing: trailing,
-    focusNode: focusNode,
-    autofocus: autofocus,
-  );
 }
 
 /// 解析 [image] 的宽高比交给 [builder]；未解析完 / 解析失败 / 无图源时给 null。
@@ -2338,12 +2307,17 @@ final class _ActionGridAppleSkin extends _ActionGridSkin {
     BuildContext context,
     DialogAction action, {
     required BorderRadius Function() segmentRadius,
-  }) => _AppleMenuRow(
-    icon: action.icon,
-    label: action.label,
-    onPressed: action.onPressed,
-    selected: action.selected,
-  );
+  }) {
+    final GlassMenuItem row = fushiGlassMenuRow(
+      context,
+      icon: action.icon,
+      label: action.label,
+      onTap: action.onPressed,
+      checked: action.selected,
+    );
+    // 宫格按行求固有高度，库的菜单行（内有 LayoutBuilder）答不了：给定高。
+    return SizedBox(height: row.height, child: row);
+  }
 
   @override
   Widget frame(BuildContext context, Widget grid) => DecoratedBox(

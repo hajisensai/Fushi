@@ -2,7 +2,8 @@ import 'dart:async' show FutureOr, unawaited;
 import 'dart:math' as math;
 import 'dart:ui' show ImageFilter;
 
-import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show CupertinoButton, CupertinoIcons;
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
@@ -96,6 +97,7 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show
         GlassColorWell,
         GlassContainer,
+        GlassListTile,
         LiquidRoundedRectangle,
         LiquidRoundedSuperellipse;
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
@@ -111,112 +113,6 @@ import 'package:fushi/src/utils/components/fushi_text_selection.dart';
 /// 玻璃组件的形状：按 Fushi 圆角令牌取左上角半径的连续曲率超椭圆。
 LiquidRoundedSuperellipse fushiGlassShapeOf(BorderRadius radius) =>
     LiquidRoundedSuperellipse(borderRadius: radius.topLeft.x);
-
-/// 玻璃背衬：把一层玻璃画在 [child] **背后**（Stack 的兄弟层），而不是把
-/// [child] 包进玻璃。
-///
-/// 存在的理由是**结构恒定**：导航栏 / 工具条底下挂着带 GlobalKey 的子树，
-/// 若按「是否玻璃」把它们包进 / 拆出 GlassContainer，设计系统或材质一切换，
-/// 整棵子树就在同一帧里被重挂（LayoutBuilder 里还会触发 framework 的
-/// `_elements.contains(element)` 断言，Mac 调试版红屏）。这里外层永远是同一个
-/// Stack、[child] 永远在同一个槽位，切换时只换背景槽里的那一层。
-///
-/// [enabled] 为 false（MD3）时背景槽是空盒，布局与绘制都与不包时一致
-/// （passthrough：[child] 拿到的约束与不包时一字不差）。
-class FushiGlassBackdrop extends StatelessWidget {
-  const FushiGlassBackdrop({
-    required this.child,
-    required this.enabled,
-    super.key,
-    this.borderRadius = BorderRadius.zero,
-    this.tint,
-    this.prominent = false,
-  });
-
-  final Widget child;
-  final bool enabled;
-  final BorderRadius borderRadius;
-
-  /// 玻璃着色；null = 主题默认（surfaceContainerHigh 色阶）。
-  final Color? tint;
-
-  /// 静态主表面（导航栏、顶栏）在液态档用 premium 渲染。
-  final bool prominent;
-
-  @override
-  Widget build(BuildContext context) {
-    return Stack(
-      fit: StackFit.passthrough,
-      children: <Widget>[
-        Positioned.fill(
-          child: enabled
-              ? IgnorePointer(
-                  child: GlassContainer(
-                    // premium 档必须自带 LiquidGlassLayer（BUG-2957）。
-                    useOwnLayer: true,
-                    shape: fushiGlassShapeOf(borderRadius),
-                    quality: fushiGlassQuality(context, prominent: prominent),
-                    settings: tint == null
-                        ? null
-                        : fushiGlassSettings(context, tint: tint),
-                    child: const SizedBox.expand(),
-                  ),
-                )
-              : const SizedBox.shrink(),
-        ),
-        child,
-      ],
-    );
-  }
-}
-
-/// 玻璃设计系统下的按压高亮层：给没有自带交互外观的实色行（设置行、分组
-/// 折叠头、可点卡片）一个 iOS 单元格口径的按下反馈——systemFill 灰底（不是
-/// MD3 的墨水涟漪）。只旁观指针，不进手势竞技场。
-class FushiGlassPressHighlight extends StatefulWidget {
-  const FushiGlassPressHighlight({
-    required this.child,
-    super.key,
-    this.borderRadius,
-  });
-
-  final Widget child;
-  final BorderRadius? borderRadius;
-
-  @override
-  State<FushiGlassPressHighlight> createState() =>
-      _FushiGlassPressHighlightState();
-}
-
-class _FushiGlassPressHighlightState extends State<FushiGlassPressHighlight> {
-  bool _pressed = false;
-
-  void _set(bool value) {
-    if (_pressed == value || !mounted) return;
-    setState(() => _pressed = value);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final Color pressedColor = appleColorsOf(context).fill;
-    return Listener(
-      onPointerDown: (_) => _set(true),
-      onPointerUp: (_) => _set(false),
-      onPointerCancel: (_) => _set(false),
-      child: AnimatedContainer(
-        duration: _pressed
-            ? Duration.zero
-            : fushiMotionDuration(context, Durations.short3),
-        curve: Curves.easeOutCubic,
-        decoration: BoxDecoration(
-          color: _pressed ? pressedColor : Colors.transparent,
-          borderRadius: widget.borderRadius,
-        ),
-        child: widget.child,
-      ),
-    );
-  }
-}
 
 class FushiCard extends StatefulWidget {
   const FushiCard({
@@ -980,11 +876,10 @@ class _FushiListItemState extends State<FushiListItem> {
     return target;
   }
 
-  /// 玻璃设计系统：iOS inset grouped 的**实色行**（[FushiAppleRow]，不是玻璃）。
-  /// 最小高 44（桌面 38；compact 密度再收 4）、左右 16、标题 17 label /
-  /// 副标题 15 secondaryLabel（桌面 15 / 13）、行首图标强调色、行尾附件
-  /// secondaryLabel；悬停 = tertiaryFill、按下 = systemFill。选中按列表性质
-  /// 分两种（与设置侧栏 / 菜单同一口径）：
+  /// Apple：库的 [GlassListTile] 排版（行首件 / 标题 / 副标题 / 行尾件），外面是
+  /// [FushiAppleRow] 的交互面（悬停 = tertiaryFill、按下 = systemFill）。最小高、
+  /// 内边距、字号取 [FushiAppleMetrics]，行首图标强调色、行尾附件
+  /// secondaryLabel。选中按列表性质分两种（与设置侧栏 / 菜单同一口径）：
   /// - 导航型（[FushiListItemSelectedShape.pill]，不在对话框里）= 强调色实底 +
   ///   onAccent 图标 / 文字，圆角桌面 8 / 移动 12；
   /// - 选择型（平铺列表、对话框里的单选）= 不铺底、不加粗，行尾强调色对勾
@@ -1027,55 +922,39 @@ class _FushiListItemState extends State<FushiListItem> {
             : metrics.rowMinHeight);
     final Widget content = ConstrainedBox(
       constraints: BoxConstraints(minHeight: minHeight),
-      child: Padding(
-        padding:
+      child: GlassListTile(
+        contentPadding:
             widget.padding ??
             EdgeInsets.symmetric(
               horizontal: metrics.rowHorizontal,
               vertical: compact ? metrics.rowVertical - 2 : metrics.rowVertical,
             ),
-        child: Row(
-          children: <Widget>[
-            if (widget.leading != null) ...<Widget>[
-              IconTheme.merge(
-                data: IconThemeData(
-                  color: navForeground ?? apple.accent,
-                  size: metrics.leadingIconSize,
-                ),
+        titleStyle: titleStyle,
+        subtitleStyle: subtitleStyle,
+        leading: widget.leading == null
+            ? null
+            : fushiGlassTileLeading(
+                color: navForeground ?? apple.accent,
+                iconSize: metrics.leadingIconSize,
                 child: widget.leading!,
               ),
-              SizedBox(width: metrics.leadingGap),
-            ],
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: <Widget>[
-                  DefaultTextStyle.merge(
-                    style: titleStyle,
-                    maxLines: widget.titleMaxLines,
-                    // 不限行时不能带 ellipsis（同 MD3 分支的说明）。
-                    overflow: widget.titleMaxLines == null
-                        ? null
-                        : TextOverflow.ellipsis,
-                    child: widget.title,
-                  ),
-                  if (widget.subtitle != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: DefaultTextStyle.merge(
-                        style: subtitleStyle,
-                        maxLines: widget.subtitleMaxLines,
-                        overflow: TextOverflow.ellipsis,
-                        child: widget.subtitle!,
-                      ),
-                    ),
-                ],
+        // 库在标题外套的 DefaultTextStyle 会清掉行数限制，限制放在它里面。
+        title: DefaultTextStyle.merge(
+          maxLines: widget.titleMaxLines,
+          // 不限行时不能带 ellipsis（同 MD3 分支的说明）。
+          overflow: widget.titleMaxLines == null ? null : TextOverflow.ellipsis,
+          child: widget.title,
+        ),
+        subtitle: widget.subtitle == null
+            ? null
+            : DefaultTextStyle.merge(
+                maxLines: widget.subtitleMaxLines,
+                overflow: TextOverflow.ellipsis,
+                child: widget.subtitle!,
               ),
-            ),
-            if (trailing != null) ...<Widget>[
-              const SizedBox(width: 8),
-              DefaultTextStyle.merge(
+        trailing: trailing == null
+            ? null
+            : DefaultTextStyle.merge(
                 style: subtitleStyle,
                 child: IconTheme.merge(
                   data: IconThemeData(
@@ -1086,9 +965,6 @@ class _FushiListItemState extends State<FushiListItem> {
                   child: trailing,
                 ),
               ),
-            ],
-          ],
-        ),
       ),
     );
     final BorderRadius radius = pill || inDialog
@@ -3175,18 +3051,11 @@ class FushiDialogFrame extends StatelessWidget {
     this.insetPadding,
     this.padding = EdgeInsets.zero,
     this.scrollable = true,
-    this.appleLiquidGlass = false,
   });
 
   final Widget child;
   final double maxWidth;
   final double maxHeightFactor;
-
-  /// Apple 设计系统下面板用真·液态玻璃（厚档 + premium 渲染，见
-  /// [FushiAppleDialogPanel.liquidGlass]），而不是默认的近实色面板。只给内容
-  /// 本身就是「浮在页面上的预览」、文字不多的对话框（右键详情）用；系统降低
-  /// 透明度时自动回落实色。MD3 不受影响。
-  final bool appleLiquidGlass;
 
   /// 对话框与屏幕边缘的留白。null = 按屏宽自适应（见 [_resolveInsetPadding]）。
   ///
@@ -3236,8 +3105,8 @@ class FushiDialogFrame extends StatelessWidget {
     );
     if (isGlassDesign(context)) {
       // Apple 设计系统：Dialog 只剩布局职责（insetPadding、键盘避让、语义），
-      // 自身完全透明无阴影；表面是 macOS 26 sheet 式的实色面板（圆角 24、
-      // 柔和大阴影，见 [FushiAppleDialogPanel]），面板内是菜单式列表选中。
+      // 自身完全透明无阴影；表面是玻璃面板（圆角 24，见
+      // [FushiAppleDialogPanel]），面板内是菜单式列表选中。
       return Dialog(
         clipBehavior: Clip.none,
         insetPadding: _resolveInsetPadding(screenSize),
@@ -3245,11 +3114,7 @@ class FushiDialogFrame extends StatelessWidget {
         surfaceTintColor: Colors.transparent,
         shadowColor: Colors.transparent,
         elevation: 0,
-        child: FushiAppleDialogPanel(
-          radius: 24,
-          liquidGlass: appleLiquidGlass,
-          child: body,
-        ),
+        child: FushiAppleDialogPanel(radius: 24, child: body),
       );
     }
     // MD3：surfaceContainerHigh 面板（主题给）、圆角 28、无 tint；墨水屏下
@@ -3488,57 +3353,6 @@ extension on FushiColorSwatch {
   }
 }
 
-/// Apple 下色块的按下反馈：按住整块降到 0.5 不透明度、松开 150ms 回升（iOS
-/// `.plain` 按钮口径），不是水波。只旁观指针（[Listener]），点按由
-/// [GestureDetector] 接；焦点 / 激活仍由外层 [FushiActivatableFocusTarget] 负责。
-class _AppleSwatchPressDim extends StatefulWidget {
-  const _AppleSwatchPressDim({
-    required this.onTap,
-    required this.child,
-    this.onLongPress,
-  });
-
-  final VoidCallback onTap;
-  final VoidCallback? onLongPress;
-  final Widget child;
-
-  @override
-  State<_AppleSwatchPressDim> createState() => _AppleSwatchPressDimState();
-}
-
-class _AppleSwatchPressDimState extends State<_AppleSwatchPressDim> {
-  bool _pressed = false;
-
-  void _set(bool value) {
-    if (_pressed == value || !mounted) return;
-    setState(() => _pressed = value);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Listener(
-      onPointerDown: (_) => _set(true),
-      onPointerUp: (_) => _set(false),
-      onPointerCancel: (_) => _set(false),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: widget.onTap,
-        onLongPress: widget.onLongPress,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: AnimatedOpacity(
-            opacity: _pressed ? 0.5 : 1,
-            duration: _pressed
-                ? Duration.zero
-                : fushiMotionDuration(context, Durations.short3),
-            child: widget.child,
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 /// Shared interactive wrapper for swatch widgets: InkWell ripple + a single
 /// gamepad/keyboard focus stop + selection semantics + optional caption label.
 ///
@@ -3568,12 +3382,20 @@ Widget _buildSwatchInteractive(
   } else {
     final bool underFocusRoot =
         FushiFocusRoot.maybeControllerOf(context) != null;
-    // Apple：按下整块变淡（[_AppleSwatchPressDim]），无 InkWell 水波 / 高亮层。
+    // Apple：[CupertinoButton] 按下整块变淡，无 InkWell 水波。它总带一个焦点节点，
+    // 有焦点根时排除掉（停靠点是外层的 FushiActivatableFocusTarget）。
     final Widget inkSwatch = isGlassDesign(context)
-        ? _AppleSwatchPressDim(
-            onTap: onTap,
-            onLongPress: onLongPress,
-            child: visual,
+        ? ExcludeFocus(
+            excluding: underFocusRoot,
+            child: CupertinoButton(
+              padding: EdgeInsets.zero,
+              minimumSize: Size.zero,
+              borderRadius: inkRadius,
+              mouseCursor: SystemMouseCursors.click,
+              onPressed: onTap,
+              onLongPress: onLongPress,
+              child: visual,
+            ),
           )
         : Material(
             color: Colors.transparent,
@@ -7930,8 +7752,8 @@ final BackdropKey kFushiLookupPopupBackdropKey = BackdropKey();
 
 /// Apple 查词浮层的玻璃背衬（[FushiPopupSurface] 装平台视图时用）。
 ///
-/// 与 [FushiGlassBackdrop] 同一形态（Stack 兄弟层、passthrough、[enabled] 为
-/// false 时背景槽是空盒），区别在材质参数：查词面板背后是正文（阅读器 /
+/// 玻璃画在 [child] 背后（Stack 兄弟层、passthrough；[enabled] 为 false 时背景槽
+/// 是空盒），换档时平台视图不重挂。查词面板背后是正文（阅读器 /
 /// 视频 / 漫画 / 上一层查词卡），要读得清词条，所以不用控件层那种几乎透明的
 /// 薄玻璃，而是「面板底色 亮 90% / 暗 88% + 20 模糊」。
 ///

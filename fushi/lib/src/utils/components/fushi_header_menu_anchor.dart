@@ -64,6 +64,7 @@ class _FushiHeaderMenuAnchorState extends State<FushiHeaderMenuAnchor>
     with StateResourceScope<FushiHeaderMenuAnchor> {
   /// 触发控件在本锚点坐标系里的矩形；null = 没有触发控件（锚在末端下沿）。
   Rect? _triggerRect;
+  BuildContext? _trigger;
 
   @override
   void initState() {
@@ -92,6 +93,7 @@ class _FushiHeaderMenuAnchorState extends State<FushiHeaderMenuAnchor>
   /// 同步调用即可：菜单浮层在下一帧布局时才读锚框的位置（OverlayPortal 的
   /// childPaintTransform），那时锚框已经挪到位。
   void _anchorTo(BuildContext? trigger) {
+    _trigger = trigger;
     final Rect? rect = _rectOf(trigger);
     if (rect == _triggerRect) return;
     setState(() => _triggerRect = rect);
@@ -144,6 +146,7 @@ class _FushiHeaderMenuAnchorState extends State<FushiHeaderMenuAnchor>
     return FushiMenuAnchor(
       controller: widget.controller.menu,
       menuChildren: widget.menuChildren,
+      appleTrigger: () => _trigger,
       child: const SizedBox.expand(),
     );
   }

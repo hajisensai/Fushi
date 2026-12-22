@@ -31,14 +31,20 @@ import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 // 玻璃设计系统下输入框是**内容层控件，不是玻璃**（Apple 26：玻璃只给浮在
 // 内容上的导航与控件层）：tertiarySystemFill 实色底 + 圆角 10，搜索框（前缀是
 // 放大镜）是高 36 的全胶囊；无下划线、无描边，聚焦只有一圈极淡的强调色光圈。
-// 壳内是无边框 [CupertinoTextField]，文本编辑参数逐个转发（库的 GlassTextField
-// 只暴露十几个参数，套上去等于静默丢行为）；InputDecoration 的 label / hint /
-// prefix / suffix / helper / error / counter 映射到壳内外。
+// 整个输入框就是一个 [CupertinoTextField]：底色 / 圆角 / 描边是它的 decoration，
+// 前后缀是它的 prefix / suffix，文本编辑参数逐个转发；表单行是
+// [CupertinoFormRow]。InputDecoration 的 label / helper / error / counter 排在外面。
+// 不用库的 GlassTextField / GlassSearchBar：它们内部建的是 Flutter 自带的旧
+// CupertinoTextField（本应用已迁 cupertino_ui），且没有 undoController、
+// onEditingComplete、expands、maxLengthEnforcement、contentInsertion、IME 学习
+// 开关、拼写检查、恢复 id 等参数，套上去等于静默丢行为；CupertinoSearchTextField
+// 同样没有 undoController / contextMenuBuilder / inputFormatters。
 //
 // 唯一的例外：`hintLocales`（查词输入框给 IME 的语言提示）、
 // `onAppPrivateCommand`、`onTapUpOutside` 只有 Material [TextField] 能转发给
-// EditableText，CupertinoTextField 没有（或类型不对）——带了它们时内层改用无装饰的 TextField
-// （decoration: null，没有任何 MD3 视觉，只剩光标和文字），保住输入法行为。
+// EditableText，CupertinoTextField 没有或不转发——带了它们时内层改用无装饰的 TextField
+// （decoration: null，没有任何 MD3 视觉，只剩光标和文字），保住输入法行为，
+// 外框用同一份 [_FieldShell] 的参数画。
 
 /// 输入框正文 / 占位符的样式收口：行距**上下均分**（[TextLeadingDistribution.even]）。
 ///
@@ -1057,6 +1063,27 @@ class FushiTextFieldControl extends StatelessWidget
 
 /// 玻璃输入框本体。所有文本编辑行为来自 [config]（与 Material TextField 同一份
 /// 参数），本类只负责玻璃壳与 InputDecoration 的映射。
+/// 输入框外框的参数：交给 [CupertinoTextField] 的 decoration / padding / prefix /
+/// suffix。
+@immutable
+class _FieldShell {
+  const _FieldShell({
+    this.decoration = const BoxDecoration(),
+    this.padding = EdgeInsets.zero,
+    this.prefix,
+    this.suffix,
+  });
+
+  /// 不能是 null：禁用态时 CupertinoTextField 会在文字后面铺
+  /// _kDisabledBackground（深色 #050505 / 浅色 #FAFAFA）。
+  final BoxDecoration decoration;
+
+  /// 外框到内容（含前后缀）的内边距。
+  final EdgeInsets padding;
+  final Widget? prefix;
+  final Widget? suffix;
+}
+
 class _GlassTextFieldView extends StatefulWidget {
   const _GlassTextFieldView({required this.config});
 
@@ -1170,6 +1197,7 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
     bool hasError, {
     String? placeholder,
     TextAlign? textAlign,
+    _FieldShell shell = const _FieldShell(),
   }) {
     final FushiAppleColors apple = appleColorsOf(context);
     final InputDecoration? decoration = _c.decoration;
@@ -1189,9 +1217,8 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
         _c.onAppPrivateCommand != null ||
         _c.onTapUpOutside != null) {
       // 见文件头：只有 Material TextField 能把这几个参数转给 EditableText
-      // （CupertinoTextField.onTapUpOutside 的类型在 3.44 里声明错成了
-      // PointerDownEvent 回调，无法桥接）。
-      return TextField(
+      // （CupertinoTextField 1.1.8 声明了 onTapUpOutside，但没有传下去）。
+      final Widget field = TextField(
         groupId: _c.groupId,
         controller: _controller,
         focusNode: _focusNode,
@@ -1264,18 +1291,65 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
             fushiTextMagnifierConfiguration(context),
         hintLocales: _c.hintLocales,
       );
+      final Widget row = Row(
+        crossAxisAlignment: _c.expands
+            ? CrossAxisAlignment.stretch
+            : CrossAxisAlignment.center,
+        children: <Widget>[
+          if (shell.prefix != null) shell.prefix!,
+          Expanded(child: field),
+          if (shell.suffix != null) shell.suffix!,
+        ],
+      );
+      return Container(
+        decoration: shell.decoration,
+        padding: shell.padding,
+        child: _c.expands
+            ? row
+            : Align(
+                alignment: _c.maxLines == 1
+                    ? AlignmentDirectional.centerStart
+                    : AlignmentDirectional.topStart,
+                heightFactor: 1,
+                child: row,
+              ),
+      );
     }
 
-    Widget field = CupertinoTextField.borderless(
-      // 显式给一个无色装饰：borderless 的 decoration 是 null，禁用态时
-      // CupertinoTextField 会在文字后面铺 _kDisabledBackground（深色 #050505 /
-      // 浅色 #FAFAFA）——圆角实色框里多出一条方形黑 / 白底。
-      decoration: const BoxDecoration(),
+    // CupertinoTextField 的 padding 只包文字，前后缀在它外面：左右留白分给最
+    // 外侧的那个，上下留白各自带上。
+    final bool rtl = Directionality.of(context) == TextDirection.rtl;
+    final bool leftAffix = (rtl ? shell.suffix : shell.prefix) != null;
+    final bool rightAffix = (rtl ? shell.prefix : shell.suffix) != null;
+    final EdgeInsets inset = shell.padding;
+    final EdgeInsets textPadding = inset.copyWith(
+      left: leftAffix ? 0 : null,
+      right: rightAffix ? 0 : null,
+    );
+    final EdgeInsets leftPadding = inset.copyWith(right: 0);
+    final EdgeInsets rightPadding = inset.copyWith(left: 0);
+    Widget field = CupertinoTextField(
+      decoration: shell.decoration,
+      prefix: shell.prefix == null
+          ? null
+          : Padding(
+              padding: rtl ? rightPadding : leftPadding,
+              child: shell.prefix,
+            ),
+      suffix: shell.suffix == null
+          ? null
+          : Padding(
+              padding: rtl ? leftPadding : rightPadding,
+              child: shell.suffix,
+            ),
+      crossAxisAlignment: _c.expands
+          ? CrossAxisAlignment.stretch
+          : CrossAxisAlignment.center,
       groupId: _c.groupId,
       controller: _controller,
       focusNode: _focusNode,
       undoController: _c.undoController,
-      padding: EdgeInsets.zero,
+      padding: textPadding,
       placeholder: placeholder ?? decoration?.hintText,
       placeholderStyle: hintStyle,
       keyboardType: _c.keyboardType,
@@ -1288,8 +1362,7 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
       // 缺省的竖直对齐当成 center，而它的占位符栈高度取「占位符全部行」与
       // 「编辑区一行」的并集——空框里一行高的编辑区被居中进两行高的栈，占位符
       // 再按基线贴到编辑区上，于是整段占位符下沉半行、第二行掉出框外被裁。
-      // 顶对齐时编辑区与占位符都从栈顶开始，外层壳（对称内边距 + 行内竖直
-      // 居中）负责把整块内容放在框的中线上。
+      // 顶对齐时编辑区与占位符都从栈顶开始。
       textAlignVertical:
           _c.textAlignVertical ??
           (_c.maxLines == 1 ? TextAlignVertical.center : TextAlignVertical.top),
@@ -1441,26 +1514,30 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
             numericFormRow ||
             decoration!.hintText != null ||
             (rowScope!.label == null && decoration.label != null));
-    final Widget editable = _buildEditable(
-      context,
-      style,
-      hasError,
-      placeholder: formRow && !formLabeled
-          ? (decoration.hintText ?? formLabelText)
-          : null,
-      textAlign: numericFormRow
-          ? TextAlign.end
-          : formLabeled &&
-                !desktop &&
-                _c.maxLines == 1 &&
-                _c.textAlign == TextAlign.start
-          ? TextAlign.end
-          : null,
-    );
+    final String? fieldPlaceholder = formRow && !formLabeled
+        ? (decoration.hintText ?? formLabelText)
+        : null;
+    final TextAlign? fieldAlign = numericFormRow
+        ? TextAlign.end
+        : formLabeled &&
+              !desktop &&
+              _c.maxLines == 1 &&
+              _c.textAlign == TextAlign.start
+        ? TextAlign.end
+        : null;
+    Widget buildField([_FieldShell shell = const _FieldShell()]) =>
+        _buildEditable(
+          context,
+          style,
+          hasError,
+          placeholder: fieldPlaceholder,
+          textAlign: fieldAlign,
+          shell: shell,
+        );
 
     // decoration: null 在 Material 下是「只有文字、没有任何装饰」；玻璃形态
     // 同样不加壳，保持调用方的布局意图（常见于自绘容器里的内嵌输入）。
-    if (decoration == null) return editable;
+    if (decoration == null) return buildField();
 
     final bool dense = decoration.isDense ?? false;
     final bool search = _isSearchDecoration(decoration);
@@ -1532,31 +1609,31 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
     );
     final bool multiline = _c.maxLines != 1 || _c.expands;
 
-    Widget row = Row(
-      crossAxisAlignment: _c.expands
-          ? CrossAxisAlignment.stretch
-          : CrossAxisAlignment.center,
-      children: <Widget>[
-        if (prefixIcon != null) ...<Widget>[
-          prefixIcon,
-          SizedBox(
-            width: largeSearch
-                ? kFushiAppleSearchBarIconGap
-                : (search ? 6 : (dense ? 8 : 10)) * (desktop ? macScale : 1),
-          ),
-        ],
-        if (prefix != null) prefix,
-        Expanded(child: editable),
-        if (suffix != null) suffix,
-        if (suffixIcon != null) ...<Widget>[
-          SizedBox(width: (dense ? 6 : 8) * (desktop ? macScale : 1)),
-          suffixIcon,
-        ],
-      ],
-    );
-    if (multiline && !_c.expands) {
-      row = Align(alignment: AlignmentDirectional.topStart, child: row);
-    }
+    final Widget? shellPrefix = prefixIcon == null
+        ? prefix
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              prefixIcon,
+              SizedBox(
+                width: largeSearch
+                    ? kFushiAppleSearchBarIconGap
+                    : (search ? 6 : (dense ? 8 : 10)) *
+                          (desktop ? macScale : 1),
+              ),
+              if (prefix != null) prefix,
+            ],
+          );
+    final Widget? shellSuffix = suffixIcon == null
+        ? suffix
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              if (suffix != null) suffix,
+              SizedBox(width: (dense ? 6 : 8) * (desktop ? macScale : 1)),
+              suffixIcon,
+            ],
+          );
 
     // iOS 27：输入框是内容层控件——实色 tertiarySystemFill 底、圆角 10、无下划线
     // 无描边（roundedRect 文本框）；搜索框是同色的全胶囊（UISearchTextField，
@@ -1589,8 +1666,13 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
     final bool capsule = search && !multiline;
     final bool dark = theme.colorScheme.brightness == Brightness.dark;
     final bool macField = desktop && !search;
+    // 调用方自己有容器、明说不要底也不要边（`filled: false` + InputBorder.none）。
+    final bool bare =
+        decoration.filled == false && decoration.border == InputBorder.none;
     final Color fill = customFill != null && customFill.a > 0
         ? customFill
+        : bare
+        ? Colors.transparent
         : (macField
               ? (dark ? apple.tertiaryFill : Colors.white)
               : apple.tertiaryFill);
@@ -1604,6 +1686,7 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
     // 错误态 1px destructive；macOS 输入框静止态 0.5px 分隔线描边。
     final bool focusRing =
         enabled &&
+        !bare &&
         focused &&
         !hasError &&
         (desktop ||
@@ -1611,45 +1694,45 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
                 FocusHighlightMode.traditional);
     final Border? restingBorder = enabled && hasError
         ? Border.all(color: apple.destructive)
-        : (macField ? Border.all(color: apple.separator, width: 0.5) : null);
-    Widget buildShell(Widget child) => AnimatedContainer(
-      duration: fushiMotionDuration(context, FushiMotion.short),
-      curve: FushiMotion.standard,
-      padding: padding,
-      // 搜索胶囊定高（文字更高时随文字长高），内容竖直居中。
-      constraints: capsule
-          ? BoxConstraints(minHeight: searchHeight)
-          : const BoxConstraints(),
-      decoration: BoxDecoration(
-        color: fill,
-        borderRadius: shellRadius,
-        border: restingBorder,
-      ),
-      foregroundDecoration: BoxDecoration(
-        borderRadius: shellRadius,
-        border: focusRing
-            ? Border.all(
-                color: apple.accent.withValues(alpha: dark ? 0.6 : 0.5),
-                width: 1.5,
-              )
-            : Border.all(color: Colors.transparent, width: 1.5),
-      ),
-      child: child,
-    );
-    Widget shell = buildShell(
-      capsule
-          ? Align(
-              alignment: AlignmentDirectional.centerStart,
-              heightFactor: 1,
-              child: row,
-            )
-          : row,
-    );
-    if (decoration.constraints != null) {
-      shell = ConstrainedBox(
-        constraints: decoration.constraints!,
-        child: shell,
+        : (macField && !bare
+              ? Border.all(color: apple.separator, width: 0.5)
+              : null);
+    // 外框是 CupertinoTextField 自己的 decoration；它没有聚焦外观，这里只补一圈
+    // 聚焦环（层恒在、只换颜色，否则一聚焦内层输入框就重挂）。
+    Widget buildShell({Widget? prefix, Widget? suffix}) {
+      final Widget framed = AnimatedContainer(
+        duration: fushiMotionDuration(context, FushiMotion.short),
+        curve: FushiMotion.standard,
+        // 搜索胶囊定高（文字更高时随文字长高），内容竖直居中。
+        constraints: capsule
+            ? BoxConstraints(minHeight: searchHeight)
+            : const BoxConstraints(),
+        foregroundDecoration: BoxDecoration(
+          borderRadius: shellRadius,
+          border: Border.all(
+            color: focusRing
+                ? apple.accent.withValues(alpha: dark ? 0.6 : 0.5)
+                : Colors.transparent,
+            width: 1.5,
+          ),
+        ),
+        child: buildField(
+          _FieldShell(
+            decoration: BoxDecoration(
+              color: fill,
+              borderRadius: shellRadius,
+              border: restingBorder,
+            ),
+            padding: padding.resolve(Directionality.of(context)),
+            prefix: prefix,
+            suffix: suffix,
+          ),
+        ),
       );
+      final BoxConstraints? constraints = decoration.constraints;
+      return constraints == null
+          ? framed
+          : ConstrainedBox(constraints: constraints, child: framed);
     }
 
     final TextStyle captionStyle = (tt.bodySmall ?? const TextStyle()).copyWith(
@@ -1686,7 +1769,7 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
     if (formRow) {
       final String? rowHelper = rowScope.helper;
       // 数值字段：窄框（macOS 带框、iOS 无框右对齐文字）+ 框外单位 / 尾部钮。
-      final Widget numericField = Row(
+      late final Widget numericField = Row(
         mainAxisAlignment: MainAxisAlignment.end,
         children: <Widget>[
           Flexible(
@@ -1694,7 +1777,7 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
               constraints: BoxConstraints(
                 maxWidth: desktop ? 72 * macScale : 96,
               ),
-              child: desktop ? buildShell(editable) : editable,
+              child: desktop ? buildShell() : buildField(),
             ),
           ),
           if (suffix != null) ...<Widget>[
@@ -1709,7 +1792,13 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
       );
       return _buildFormRow(
         context,
-        field: numericFormRow ? numericField : (desktop ? shell : row),
+        field: numericFormRow
+            ? numericField
+            : (desktop
+                  ? buildShell(prefix: shellPrefix, suffix: shellSuffix)
+                  : buildField(
+                      _FieldShell(prefix: shellPrefix, suffix: shellSuffix),
+                    )),
         leading: rowScope.leading,
         label: formLabeled ? formLabel : null,
         labelColor: enabled && hasError ? apple.destructive : apple.label,
@@ -1722,6 +1811,7 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
       );
     }
 
+    final Widget shell = buildShell(prefix: shellPrefix, suffix: shellSuffix);
     Widget content = Column(
       mainAxisSize: _c.expands ? MainAxisSize.max : MainAxisSize.min,
       // 调用方常把单行框放进比字段本身更高的定高盒（库页 / 工具条搜索
@@ -1783,7 +1873,7 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
     return Opacity(opacity: enabled ? 1 : 0.6, child: content);
   }
 
-  /// inset grouped 分组里的一整行（[FushiAppleFormRowScope]）。
+  /// inset grouped 分组里的一整行（[FushiAppleFormRowScope]）：[CupertinoFormRow]。
   ///
   /// iOS 档：行高 [FushiAppleMetrics.rowMinHeight]、左右 [FushiAppleMetrics.rowHorizontal]，
   /// [field] 是无壳的输入行（无填充、无描边），分隔线由分组画；键盘 / 手柄导航
@@ -1805,55 +1895,22 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
     final FushiAppleColors apple = appleColorsOf(context);
     final bool desktop = metrics.desktop;
     final double scale = metrics.scale;
-    Widget line = field;
-    if (label != null) {
-      line = Row(
-        crossAxisAlignment: multiline
-            ? CrossAxisAlignment.start
-            : CrossAxisAlignment.center,
-        children: <Widget>[
-          // 标题按内容宽，最多占一段定宽（长标题换行），其余给输入。
-          ConstrainedBox(
+    final Widget? title = label == null
+        ? null
+        // 标题按内容宽，最多占一段定宽（长标题换行），其余给输入。
+        : ConstrainedBox(
             constraints: BoxConstraints(maxWidth: desktop ? 180 * scale : 150),
-            child: Padding(
-              // 多行时标题与输入首行对齐：macOS 输入框有 5 的上内边距。
-              padding: EdgeInsets.only(
-                top: multiline && desktop ? 5 * scale : 0,
-              ),
-              child: DefaultTextStyle.merge(
-                style: metrics.titleStyle(context).copyWith(color: labelColor),
-                child: label,
-              ),
+            child: DefaultTextStyle.merge(
+              style: metrics.titleStyle(context).copyWith(color: labelColor),
+              child: label,
             ),
-          ),
-          SizedBox(width: (desktop ? 12 : 16) * scale),
-          Expanded(child: field),
-        ],
-      );
-    }
-    if (leading != null) {
-      line = Row(
-        crossAxisAlignment: multiline
-            ? CrossAxisAlignment.start
-            : CrossAxisAlignment.center,
-        children: <Widget>[
-          leading,
-          Expanded(child: line),
-        ],
-      );
-    }
+          );
     final bool keyboardFocus =
         focused &&
         !desktop &&
         FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
     final Widget body = Container(
       constraints: BoxConstraints(minHeight: metrics.rowMinHeight),
-      padding: EdgeInsets.symmetric(
-        horizontal: metrics.rowHorizontal,
-        vertical: multiline
-            ? (desktop ? 8 * scale : 11)
-            : (desktop ? 4 * scale : 6),
-      ),
       alignment: AlignmentDirectional.centerStart,
       foregroundDecoration: keyboardFocus
           ? BoxDecoration(
@@ -1861,26 +1918,43 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
               border: Border.all(color: apple.accent, width: 2),
             )
           : null,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          line,
-          if (helperOrError != null || counter != null)
-            Padding(
-              padding: EdgeInsets.only(top: 4 * scale),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+      child: CupertinoFormRow(
+        padding: EdgeInsets.symmetric(
+          horizontal: metrics.rowHorizontal,
+          vertical: multiline
+              ? (desktop ? 8 * scale : 11)
+              : (desktop ? 4 * scale : 6),
+        ),
+        prefix: leading == null && title == null
+            ? null
+            : Row(
+                mainAxisSize: MainAxisSize.min,
                 children: <Widget>[
-                  Expanded(child: helperOrError ?? const SizedBox.shrink()),
-                  if (counter != null) ...<Widget>[
-                    const SizedBox(width: 8),
-                    counter,
+                  if (leading != null) leading,
+                  if (title != null) ...<Widget>[
+                    title,
+                    SizedBox(width: (desktop ? 12 : 16) * scale),
                   ],
                 ],
               ),
-            ),
-        ],
+        // 错误文字也走 helper：字段自带 errorStyle / 行数限制与计数，库的 error
+        // 槽只排一段定样式的文字。
+        helper: helperOrError == null && counter == null
+            ? null
+            : Padding(
+                padding: EdgeInsets.only(top: 4 * scale),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Expanded(child: helperOrError ?? const SizedBox.shrink()),
+                    if (counter != null) ...<Widget>[
+                      const SizedBox(width: 8),
+                      counter,
+                    ],
+                  ],
+                ),
+              ),
+        child: field,
       ),
     );
     // Opacity 层恒在：按 enabled 增删会让内层输入框重挂。

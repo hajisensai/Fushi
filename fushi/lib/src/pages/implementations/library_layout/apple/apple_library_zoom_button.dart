@@ -40,9 +40,16 @@ class _AppleLibraryZoomButtonState extends State<AppleLibraryZoomButton> {
     return FushiMenuAnchor(
       controller: _menu,
       menuChildren: <Widget>[
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-          child: LibraryGridZoomSlider(port: widget.port),
+        // 宽度 = 滑杆整行（两枚图标 + 96 的滑杆）+ 左右内距。
+        SizedBox(
+          width: 160,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Center(
+              heightFactor: 1,
+              child: LibraryGridZoomSlider(port: widget.port),
+            ),
+          ),
         ),
       ],
       builder: (BuildContext context, MenuController menu, Widget? _) =>

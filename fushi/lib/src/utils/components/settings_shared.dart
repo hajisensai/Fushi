@@ -37,7 +37,6 @@ import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/components/fushi_focusable.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
-import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_option_selection_page.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
@@ -470,6 +469,8 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
     final List<Widget> rows = _withDividers(context, widget.children);
     final Widget rowsColumn = Column(
       mainAxisSize: MainAxisSize.min,
+      // 说明文字等窄内容也从行首排起，不在卡里居中。
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: rows,
     );
 
@@ -2416,7 +2417,7 @@ double appleSegmentedControlWidth(List<String> labels) {
 
 /// 「Apple」设计系统设置行的分段控件：直接用全应用统一的 iOS 27 分段控件
 /// （[FushiSegmentedButton] 的 Apple 分支 = [FushiAppleSegmentedControl]，
-/// tertiarySystemFill 灰胶囊轨 + 更亮的灰 / 白色滑块，选中字不着强调色），这里只负责
+/// 库 [GlassSegmentedControl]，选中字不着强调色），这里只负责
 /// 「行右侧、随内容收宽」的摆放与焦点：整枚控件是一个停靠点
 /// （[_GamepadAdjustableValue]），左右键 / 手柄十字键逐段切换。
 class AppleSettingsSegmentedControl extends StatelessWidget {
@@ -2722,6 +2723,7 @@ class _GlassSettingsPopUpButtonState extends State<GlassSettingsPopUpButton> {
     final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
     final bool desktop = metrics.desktop;
     final double k = metrics.scale;
+    final double height = desktop ? 22 * k : 34;
     final int? selected = widget.selectedIndex;
     final String value =
         selected != null && selected >= 0 && selected < widget.labels.length
@@ -2734,70 +2736,74 @@ class _GlassSettingsPopUpButtonState extends State<GlassSettingsPopUpButton> {
             selected < widget.icons!.length
         ? widget.icons![selected]
         : null;
-    final Color fg = desktop ? apple.label : apple.secondaryLabel;
-    final TextStyle style = metrics
-        .subtitleStyle(context)
-        .copyWith(fontSize: desktop ? 13 * k : 17, color: fg);
-    // macOS 27 pop-up button：共享外观 [FushiApplePopUpButtonFace]（灰填充、
-    // 高 22、右侧上下双箭头）；iOS 行尾仍是无 bezel 的「值 ⌃⌄」纯文字。
-    // 只有图标、没有文字的值（icons 给了而 label 为空）仍走下面的自绘外观。
-    final Widget face = desktop && !(valueIcon != null && value.isEmpty)
-        ? KeyedSubtree(
-            key: _anchorKey,
-            child: FushiApplePopUpButtonFace(
-              label: value,
-              height: 22 * k,
-              maxLabelWidth: GlassSettingsPopUpButton._labelMaxWidth(
-                desktop,
-                widget.maxLabelWidth,
-              ),
-            ),
+    final double maxLabelWidth = GlassSettingsPopUpButton._labelMaxWidth(
+      desktop,
+      widget.maxLabelWidth,
+    );
+    // 只有图标、没有文字的值（icons 给了而 label 为空）放图标。
+    final Widget? iconOnly = valueIcon != null && value.isEmpty
+        ? FushiIcon(valueIcon, size: desktop ? 14 * k : 17)
+        : null;
+    // 按钮底由 [FushiPlainButton]（库的 CupertinoButton）画；这里只排内容。
+    // iOS 行尾是无底的「值 ⌃⌄」纯文字。
+    final Widget face = desktop
+        ? FushiApplePopUpButtonFace(
+            label: iconOnly == null ? value : null,
+            labelWidget: iconOnly,
+            height: height,
+            maxLabelWidth: maxLabelWidth,
+            paintFill: false,
           )
-        : Container(
-            key: _anchorKey,
-            constraints: BoxConstraints(minHeight: desktop ? 22 * k : 34),
-            padding: EdgeInsets.only(
-              left: GlassSettingsPopUpButton._leadingPadding(desktop, k),
-              right: GlassSettingsPopUpButton._trailingPadding(desktop, k),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: <Widget>[
-                if (valueIcon != null && value.isEmpty)
-                  FushiIcon(valueIcon, size: desktop ? 14 * k : 17, color: fg)
-                else
-                  ConstrainedBox(
-                    // 触屏行窄（≈ 360），当前值再收一截，给行标题留出位置。
-                    constraints: BoxConstraints(
-                      maxWidth: GlassSettingsPopUpButton._labelMaxWidth(
-                        desktop,
-                        widget.maxLabelWidth,
+        : ConstrainedBox(
+            constraints: BoxConstraints(minHeight: height),
+            child: Padding(
+              padding: EdgeInsets.only(
+                left: GlassSettingsPopUpButton._leadingPadding(desktop, k),
+                right: GlassSettingsPopUpButton._trailingPadding(desktop, k),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (iconOnly != null)
+                    IconTheme.merge(
+                      data: IconThemeData(color: apple.secondaryLabel),
+                      child: iconOnly,
+                    )
+                  else
+                    ConstrainedBox(
+                      // 触屏行窄（≈ 360），当前值再收一截，给行标题留出位置。
+                      constraints: BoxConstraints(maxWidth: maxLabelWidth),
+                      child: Text(
+                        value,
+                        style: metrics
+                            .subtitleStyle(context)
+                            .copyWith(
+                              fontSize: 17,
+                              color: apple.secondaryLabel,
+                            ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
-                    child: Text(
-                      value,
-                      style: style,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                  SizedBox(
+                    width: GlassSettingsPopUpButton._chevronGap(desktop, k),
                   ),
-                SizedBox(
-                  width: GlassSettingsPopUpButton._chevronGap(desktop, k),
-                ),
-                FushiIcon(
-                  CupertinoIcons.chevron_up_chevron_down,
-                  size: GlassSettingsPopUpButton._chevronSize(desktop, k),
-                  color: desktop ? apple.secondaryLabel : apple.tertiaryLabel,
-                ),
-              ],
+                  FushiIcon(
+                    CupertinoIcons.chevron_up_chevron_down,
+                    size: GlassSettingsPopUpButton._chevronSize(desktop, k),
+                    color: apple.tertiaryLabel,
+                  ),
+                ],
+              ),
             ),
           );
     final bool hasFocusRoot = FushiFocusRoot.maybeControllerOf(context) != null;
     Widget button = FushiPlainButton(
       onPressed: _openMenu,
-      borderRadius: BorderRadius.circular(desktop ? 11 * k : 17),
+      borderRadius: FushiApplePopUpButtonFace.radiusOf(context, height),
+      fill: desktop ? FushiApplePopUpButtonFace.fillOf(context) : null,
       semanticLabel: widget.semanticLabel,
-      child: face,
+      child: KeyedSubtree(key: _anchorKey, child: face),
     );
     if (!hasFocusRoot) return button;
     return Actions(
@@ -2947,6 +2953,13 @@ class FushiSegmentedStrip<T extends Object> extends StatelessWidget {
                 )
               : SizedBox(width: target, child: strip);
           return Align(alignment: alignment, child: sized);
+        }
+        // Apple 分支的库分段放不下时自己横向滚动（选中段自动滚入可视区），外面
+        // 再套一层滚动会与它抢横拖。
+        if (isGlassDesign(context)) {
+          return HorizontalDragScrollable(
+            child: SizedBox(width: available, child: strip),
+          );
         }
         // 装不下就横向滚动，且桌面端要能用鼠标左键拖着滚（默认 dragDevices 不含
         // mouse，否则只有滚轮能动）。段内只有点击目标、没有横拖手势，不存在竞技场
@@ -3838,6 +3851,17 @@ class _KeyboardStepper extends StatelessWidget {
 
   void _decrement() => onChanged((value - step).clamp(min, max));
 
+  /// macOS 27 宽窗的步进器高 22：库的 [GlassStepper] 按 iOS 尺寸（34 高、图标固定
+  /// 20）画，整体等比缩下来；触屏与桌面窄窗原样。
+  static Widget _fitStepper(BuildContext context, Widget stepper) {
+    final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
+    if (!metrics.desktop) return stepper;
+    return SizedBox(
+      height: 22 * metrics.scale,
+      child: FittedBox(child: stepper),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final double clampedUp = (value + step).clamp(min, max);
@@ -3877,15 +3901,8 @@ class _KeyboardStepper extends StatelessWidget {
                 ),
               ),
               const SizedBox(width: 4),
-              if (FushiAppleMetrics.of(context).desktop)
-                // macOS 27 宽窗：紧凑的 −|＋ 灰填充分段小钮（高 22）。
-                _AppleCompactStepper(
-                  canDecrement: value > min,
-                  canIncrement: value < max,
-                  onDecrement: _decrement,
-                  onIncrement: _increment,
-                )
-              else
+              _fitStepper(
+                context,
                 GlassStepper(
                   value: value,
                   min: min,
@@ -3900,6 +3917,7 @@ class _KeyboardStepper extends StatelessWidget {
                   settings: fushiClearGlassSettings(context),
                   onChanged: (double next) => onChanged(next.clamp(min, max)),
                 ),
+              ),
             ],
           ),
         ),
@@ -3955,93 +3973,6 @@ class _KeyboardStepper extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-/// macOS 27 系统设置宽窗的紧凑步进器：secondaryFill 灰填充、圆角 6、高 22 的
-/// 「− | ＋」两段小钮（各 26 宽，中间一条 separator 发丝线），到端点的一段
-/// 变 tertiaryLabel 并不响应。焦点 / 方向键 / 读屏由外层 [_KeyboardStepper] 的
-/// 单停靠点承担，这里只是指针命中面。
-class _AppleCompactStepper extends StatelessWidget {
-  const _AppleCompactStepper({
-    required this.canDecrement,
-    required this.canIncrement,
-    required this.onDecrement,
-    required this.onIncrement,
-  });
-
-  final bool canDecrement;
-  final bool canIncrement;
-  final VoidCallback onDecrement;
-  final VoidCallback onIncrement;
-
-  Widget _half(
-    FushiAppleColors apple, {
-    required double k,
-    required IconData icon,
-    required bool enabled,
-    required VoidCallback onTap,
-  }) {
-    return MouseRegion(
-      cursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        excludeFromSemantics: true,
-        onTap: enabled ? onTap : null,
-        child: FushiPressScale(
-          enabled: enabled,
-          child: SizedBox(
-            width: 30 * k,
-            height: 22 * k,
-            child: Center(
-              child: FushiIcon(
-                icon,
-                size: 12 * k,
-                color: enabled ? apple.label : apple.tertiaryLabel,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final FushiAppleColors apple = appleColorsOf(context);
-    // macOS 档放大系数（Windows / Linux 放大，Mac 1.0）。
-    final double k = fushiAppleMacScale(context);
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: apple.secondaryFill,
-        // macOS 27 stepper：全胶囊（与 pop-up / 分段同形），半径 = 高 / 2。
-        borderRadius: BorderRadius.circular(22 * k / 2),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          _half(
-            apple,
-            k: k,
-            icon: FushiIcons.remove,
-            enabled: canDecrement,
-            onTap: onDecrement,
-          ),
-          Container(
-            width: fushiHairline(context),
-            height: 12 * k,
-            color: apple.separator,
-          ),
-          _half(
-            apple,
-            k: k,
-            icon: FushiIcons.add,
-            enabled: canIncrement,
-            onTap: onIncrement,
-          ),
-        ],
       ),
     );
   }

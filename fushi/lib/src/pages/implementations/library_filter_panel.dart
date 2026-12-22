@@ -8,13 +8,10 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_sheet_header.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show
-        FushiAppleCheckmark,
         FushiAppleFormScope,
         FushiAppleMetrics,
         fushiAppleMacScale,
         fushiAppleUsesMacMetrics;
-import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
-    show FushiAppleMenuSurface;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart'
     show
@@ -34,6 +31,11 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_menu.dart'
+    show fushiOverlayGlassSettings;
+import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassPopover, GlassPopoverController, MorphSpeed;
 
 // 库页「筛选」面板（游戏库 / 视频库共用，2026-10-14 用户定案）。
 //
@@ -318,9 +320,64 @@ class _LibraryFilterPopoverState extends State<_LibraryFilterPopover>
     skipTraversal: true,
   );
 
+  final GlassPopoverController _popover = GlassPopoverController();
+
+  /// 路由出栈（Esc / 手柄 B）时让库把弹层收回去。
+  void _onRouteStatus(AnimationStatus status) {
+    if (status == AnimationStatus.reverse) _popover.close();
+  }
+
+  /// Apple：面板、形变与点外面关闭都是库的 [GlassPopover]，从锚点按钮长出。
+  Widget _buildApplePopover(BuildContext context) {
+    final MediaQueryData media = MediaQuery.of(context);
+    final double width = math.min(
+      _FilterPopoverSkin.of(context).preferredWidth(context),
+      media.size.width - _kPopoverMargin * 2,
+    );
+    final double maxHeight = math.max(
+      _kPopoverMinHeight,
+      media.size.height - media.padding.vertical - _kPopoverMargin * 2,
+    );
+    return Stack(
+      children: <Widget>[
+        Positioned.fromRect(
+          rect: widget.anchor,
+          child: GlassPopover(
+            controller: _popover,
+            popoverWidth: width,
+            settings: fushiOverlayGlassSettings(context, thick: true),
+            quality: fushiGlassQuality(context, prominent: true),
+            morphSpeed: fushiMotionEnabled(context)
+                ? MorphSpeed.normal
+                : MorphSpeed.instant,
+            onClose: () {
+              final ModalRoute<Object?>? route = ModalRoute.of(context);
+              if (route != null && route.isCurrent) Navigator.pop(context);
+            },
+            triggerBuilder: (BuildContext context, VoidCallback toggle) =>
+                const SizedBox.expand(),
+            contentBuilder: (BuildContext context, VoidCallback close) =>
+                Semantics(
+                  role: SemanticsRole.dialog,
+                  label: widget.title,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(maxHeight: maxHeight),
+                    child: _buildApplePanel(context),
+                  ),
+                ),
+          ),
+        ),
+      ],
+    );
+  }
+
   @override
   void initState() {
     super.initState();
+    widget.animation?.addStatusListener(_onRouteStatus);
+    schedulePostFrame((_) {
+      if (mounted) _popover.open();
+    });
     // 打开即把焦点放到面板首项（第一枚 chip），键盘 / 手柄不必先按一次 Tab。
     schedulePostFrame((_) {
       if (!mounted) return;
@@ -335,6 +392,7 @@ class _LibraryFilterPopoverState extends State<_LibraryFilterPopover>
 
   @override
   void dispose() {
+    widget.animation?.removeStatusListener(_onRouteStatus);
     _contentNode.dispose();
     super.dispose();
   }
@@ -344,8 +402,7 @@ class _LibraryFilterPopoverState extends State<_LibraryFilterPopover>
     setState(() {});
   }
 
-  /// Apple macOS 档：玻璃 popover（与菜单同一块 [FushiAppleMenuSurface]，圆角取
-  /// 菜单规格）——标题行（标题 + 行尾「清除」），下面是 macOS 27 grouped form
+  /// Apple macOS 档：库的 [GlassPopover] 里的内容——标题行（标题 + 行尾「清除」），下面是 macOS 27 grouped form
   /// 的分组（[FushiAppleFormScope]：分组框底 + 发丝描边，圆角走
   /// [FushiAppleMetrics.groupRadius]）。没有底部按钮区。
   Widget _buildApplePanel(BuildContext context) {
@@ -354,7 +411,8 @@ class _LibraryFilterPopoverState extends State<_LibraryFilterPopover>
     final TextStyle titleStyle = FushiAppleMetrics.of(
       context,
     ).titleStyle(context).copyWith(fontWeight: FontWeight.w600);
-    return FushiAppleMenuSurface(
+    return Material(
+      type: MaterialType.transparency,
       child: FushiDialogScope(
         child: FushiAppleFormScope(
           child: Column(
@@ -484,7 +542,12 @@ class _LibraryFilterPopoverState extends State<_LibraryFilterPopover>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => FushiSkinSwitch(
+    apple: _buildApplePopover,
+    material: _buildMaterialPopover,
+  );
+
+  Widget _buildMaterialPopover(BuildContext context) {
     final MediaQueryData media = MediaQuery.of(context);
     final Size screen = media.size;
     final _FilterPopoverSkin skin = _FilterPopoverSkin.of(context);
@@ -867,11 +930,15 @@ class LibraryFilterMultiChoiceSection<T> extends StatelessWidget {
       title: title,
       children: <Widget>[
         for (final T value in values)
-          _AppleCheckRow(
+          // 勾上时行尾是强调色对勾（列表行的选择型选中态）。
+          Semantics(
             key: _keyOf(value),
-            label: labelOf(value),
             checked: selected.contains(value),
-            onChanged: (bool on) => _toggle(value, on),
+            child: FushiListItem(
+              title: Text(labelOf(value)),
+              selected: selected.contains(value),
+              onTap: () => _toggle(value, !selected.contains(value)),
+            ),
           ),
       ],
     ),
@@ -890,36 +957,6 @@ class LibraryFilterMultiChoiceSection<T> extends StatelessWidget {
             onSelected: (bool on) => _toggle(value, on),
           ),
       ],
-    );
-  }
-}
-
-/// Apple 多选对勾行：标题 + 勾上时行尾强调色对勾（不勾时留同宽空位，行宽
-/// 不跳）；整行点按 / Enter 切换。语义上是一个可勾选项。
-class _AppleCheckRow extends StatelessWidget {
-  const _AppleCheckRow({
-    required this.label,
-    required this.checked,
-    required this.onChanged,
-    super.key,
-  });
-
-  final String label;
-  final bool checked;
-  final ValueChanged<bool> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      checked: checked,
-      child: AdaptiveSettingsRow(
-        title: label,
-        trailing: Opacity(
-          opacity: checked ? 1 : 0,
-          child: const FushiAppleCheckmark(),
-        ),
-        onTap: () => onChanged(!checked),
-      ),
     );
   }
 }

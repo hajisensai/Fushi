@@ -116,15 +116,12 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
   );
   final Set<int> _shutSections = <int>{};
 
-  /// 顶部标签栏选中 lens 的按住 / 拖动状态：只有 lens 层监听，拖动时目的地
-  /// 不重建。
-  final ValueNotifier<_AppleTabLensDrag> _lensDrag =
-      ValueNotifier<_AppleTabLensDrag>(const _AppleTabLensDrag());
+  /// 每个目的地自己的焦点节点：侧栏行与标签栏格是两棵子树，节点留在这里，
+  /// 形态切换时焦点不丢。
+  final Map<int, FocusNode> _nodes = <int, FocusNode>{};
 
-  /// lens 上一次对准的（目的地, 格矩形）：同一目的地只是格几何变了（窗口缩放
-  /// 重排）时 lens 直接跟到位，不弹簧追赶；换目的地才滑过去。
-  int? _lensIndex;
-  Rect? _lensCell;
+  FocusNode _nodeOf(int index) =>
+      _nodes.putIfAbsent(index, () => FocusNode(debugLabel: 'nav-rail-$index'));
 
   @override
   void initState() {
@@ -158,7 +155,9 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
 
   @override
   void dispose() {
-    _lensDrag.dispose();
+    for (final FocusNode node in _nodes.values) {
+      node.dispose();
+    }
     _t.dispose();
     super.dispose();
   }
@@ -260,10 +259,10 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
     double total({required bool iconOnly}) =>
         _kAppleTabBarPadding * 2 +
         _kAppleTabCellHeight +
+        _kAppleSidebarRowGap +
         order.fold<double>(
           0,
-          (double sum, int i) =>
-              sum + cellWidth(i, iconOnly: iconOnly) + _kAppleSidebarRowGap,
+          (double sum, int i) => sum + cellWidth(i, iconOnly: iconOnly),
         );
     bool iconOnly = false;
     double width = total(iconOnly: false);
@@ -290,7 +289,7 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
     for (final int i in order) {
       final double w = cellWidth(i, iconOnly: iconOnly);
       cells[i] = Rect.fromLTWH(x, top, w, _kAppleTabCellHeight);
-      x += w + _kAppleSidebarRowGap;
+      x += w;
     }
     return (capsule: capsule, cells: cells, iconOnly: iconOnly);
   }
@@ -349,11 +348,10 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
             final double tabOnly = (settled * 2 - 1).clamp(0.0, 1.0);
             final Rect panel = Rect.lerp(sidePanel, tabs.capsule, t)!;
             final int count = widget.items.length;
-            // 落定在标签栏形态后，选中块交给液态玻璃 lens 层（与 Apple 分段
-            // 选择器同一套 [FushiAppleSelectionLens]）；形变途中仍由各目的地
-            // 自己的底色插值。
-            final bool lensActive =
-                t >= 0.999 && tabs.cells.containsKey(widget.currentIndex);
+            // 落定在标签栏形态后整排目的地交给库的分段控件；形变途中仍由各
+            // 目的地自己飞。弹簧结束时吸附到恰好 1，过冲途中不会误判。
+            final bool tabsSettled =
+                widget.tabBar && t == 1 && tabs.cells.isNotEmpty;
             return Stack(
               clipBehavior: Clip.none,
               children: <Widget>[
@@ -423,48 +421,30 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
                       child: _toggleButton(apple, toTabBar: false),
                     ),
                   ),
-                // 目的地层夹在 lens 的实色底（下）与玻璃透镜（上）之间；整层
-                // 结构恒定，lens 动画只重建 lens 自己。
-                Positioned.fill(
-                  key: const ValueKey<String>('apple-tab-bar-items'),
-                  child: _buildTabLens(
+                if (tabsSettled)
+                  _buildTabStrip(
                     context,
+                    apple: apple,
                     cells: tabs.cells,
-                    active: lensActive,
-                    child: Stack(
-                      clipBehavior: Clip.none,
-                      children: <Widget>[
-                        for (int i = 0; i < count; i++)
-                          if (tabs.cells[i] case final Rect cell)
-                            _buildItem(
-                              context,
-                              index: i,
-                              apple: apple,
-                              from: side.rows[i],
-                              to: cell,
-                              // 依次起飞：越靠后的目的地越晚出发（两个方向同一
-                              // 顺序）。
-                              t: _stagger(t, i, count),
-                              tabLabel: tabLabel,
-                              iconOnly:
-                                  tabs.iconOnly || widget.footer.contains(i),
-                              windowActive: windowActive,
-                              lensOwnsSelection: lensActive,
-                            ),
-                      ],
-                    ),
-                  ),
-                ),
-                Positioned.fromRect(
-                  key: const ValueKey<String>('apple-tab-bar-swipe'),
-                  rect: tabs.capsule,
-                  child: _buildTabSwipe(
-                    context,
-                    cells: tabs.cells,
-                    capsule: tabs.capsule,
-                    active: lensActive,
-                  ),
-                ),
+                    iconOnly: tabs.iconOnly,
+                    label: tabLabel,
+                  )
+                else
+                  for (int i = 0; i < count; i++)
+                    if (tabs.cells[i] case final Rect cell)
+                      _buildItem(
+                        context,
+                        index: i,
+                        apple: apple,
+                        from: side.rows[i],
+                        to: cell,
+                        // 依次起飞：越靠后的目的地越晚出发（两个方向同一
+                        // 顺序）。
+                        t: _stagger(t, i, count),
+                        tabLabel: tabLabel,
+                        iconOnly: tabs.iconOnly || widget.footer.contains(i),
+                        windowActive: windowActive,
+                      ),
               ],
             );
           },
@@ -474,169 +454,78 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
     );
   }
 
-  /// 标签栏选中 lens：落定后实色底 + 按住 / 拖动 / 换项滑动时浮起的液态玻璃
-  /// 透镜（[FushiAppleSelectionLens]，与 Apple 分段选择器同一套）；[child] 是
-  /// 目的地层。拖动中 lens 跟手、宽度取手指下那一格。
-  Widget _buildTabLens(
+  /// 落定后的顶部标签栏：库的 [GlassSegmentedControl.scrollable]（选中胶囊的
+  /// 滑动、按下鼓出、横拖选择都是库的）。轨道透明、内边距为零，各段宽就是
+  /// [_tabLayout] 的格宽，与形变终点逐格重合；胶囊玻璃底仍是
+  /// [_AppleTabBarGlassSurface]。
+  ///
+  /// 每段里包着目的地自己的 [FushiFocusTarget]（`nav-rail-<序号>`）：库的可滚动
+  /// 分段只有无障碍语义、没有键盘焦点。
+  Widget _buildTabStrip(
     BuildContext context, {
+    required FushiAppleColors apple,
     required Map<int, Rect> cells,
-    required bool active,
-    required Widget child,
+    required bool iconOnly,
+    required TextStyle label,
   }) {
-    final FushiSpringSpec slide = context.fushiMotion.spatialFast;
-    final Rect? selectedCell = cells[widget.currentIndex];
-    return ValueListenableBuilder<_AppleTabLensDrag>(
-      valueListenable: _lensDrag,
-      child: child,
-      builder: (BuildContext context, _AppleTabLensDrag drag, Widget? child) {
-        final Rect cell = selectedCell ?? Rect.zero;
-        double left = cell.left;
-        double width = cell.width;
-        final double? center = active ? drag.center : null;
-        if (center != null) {
-          width = (cells[_cellAt(cells, center)] ?? cell).width;
-          final ({double min, double max}) span = _cellSpan(cells);
-          left = (center - width / 2).clamp(
-            span.min,
-            math.max(span.min, span.max - width),
-          );
-        }
-        final bool geometryOnly =
-            _lensIndex == widget.currentIndex && _lensCell != cell;
-        _lensIndex = widget.currentIndex;
-        _lensCell = cell;
-        final double radius = cell.height / 2;
-        return FushiAppleSelectionLens(
-          left: left,
-          width: width,
-          top: cell.top,
-          height: cell.height,
-          radius: radius,
-          slideDuration: center != null || geometryOnly
-              ? Duration.zero
-              : slide.duration,
-          slideCurve: slide.curve,
-          held: active && (center != null || drag.held),
-          visible: active && selectedCell != null,
-          restDecoration: BoxDecoration(
-            color: appleNavLensRestColor(context),
-            borderRadius: BorderRadius.circular(radius),
-          ),
-          child: child!,
-        );
-      },
+    // [_tabLayout] 按视觉序放格。
+    final List<int> order = cells.keys.toList(growable: false);
+    final int selectedPos = order.indexOf(widget.currentIndex);
+    final Rect bounds = cells.values.reduce(
+      (Rect a, Rect b) => a.expandToInclude(b),
     );
-  }
-
-  /// 标签栏上的按住 / 横拖：按住选中格时 lens 浮起；从选中格起手横拖时 lens
-  /// 跟手滑行，从别处起手则松手时选中指针所在格（lens 再滑过去）。层本身
-  /// translucent，不挡目的地的点按 / 焦点 / 悬停。
-  Widget _buildTabSwipe(
-    BuildContext context, {
-    required Map<int, Rect> cells,
-    required Rect capsule,
-    required bool active,
-  }) {
-    double shellX(Offset local) => local.dx + capsule.left;
-    bool onSelected(double x) {
-      final Rect? c = cells[widget.currentIndex];
-      return c != null && x >= c.left && x <= c.right;
-    }
-
-    void release() {
-      if (!_lensDrag.value.dragging) {
-        _lensDrag.value = const _AppleTabLensDrag();
-      }
-    }
-
-    void end() {
-      final _AppleTabLensDrag drag = _lensDrag.value;
-      final double? target = drag.center ?? drag.pointer;
-      _lensDrag.value = const _AppleTabLensDrag();
-      if (target == null || !active) return;
-      final int? index = _cellAt(cells, target);
-      if (index == null) return;
+    final TextDirection ambient = Directionality.of(context);
+    void select(int index) {
       if (index != widget.currentIndex) fushiSelectionHaptic(context);
       widget.onTap(index);
     }
 
-    return IgnorePointer(
-      ignoring: !active,
-      child: Listener(
-        behavior: HitTestBehavior.translucent,
-        onPointerDown: (PointerDownEvent event) {
-          if (onSelected(shellX(event.localPosition))) {
-            _lensDrag.value = const _AppleTabLensDrag(held: true);
-          }
-        },
-        onPointerUp: (PointerUpEvent _) => release(),
-        onPointerCancel: (PointerCancelEvent _) => release(),
-        child: GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          excludeFromSemantics: true,
-          dragStartBehavior: DragStartBehavior.down,
-          onHorizontalDragStart: (DragStartDetails details) {
-            final double x = shellX(details.localPosition);
-            final ({double min, double max}) span = _cellSpan(cells);
-            if (x < span.min || x > span.max) return;
-            final Rect? selected = cells[widget.currentIndex];
-            if (selected != null && onSelected(x)) {
-              _lensDrag.value = _AppleTabLensDrag(
-                center: selected.center.dx,
-                grab: x - selected.center.dx,
-                held: true,
-              );
-            } else {
-              _lensDrag.value = _AppleTabLensDrag(pointer: x);
-            }
-          },
-          onHorizontalDragUpdate: (DragUpdateDetails details) {
-            final _AppleTabLensDrag drag = _lensDrag.value;
-            if (!drag.dragging) return;
-            final double x = shellX(details.localPosition);
-            _lensDrag.value = drag.center != null
-                ? _AppleTabLensDrag(
-                    center: x - drag.grab,
-                    grab: drag.grab,
-                    held: true,
-                  )
-                : _AppleTabLensDrag(pointer: x);
-          },
-          onHorizontalDragEnd: (DragEndDetails _) => end(),
-          onHorizontalDragCancel: () =>
-              _lensDrag.value = const _AppleTabLensDrag(),
-          child: const SizedBox.expand(),
+    return Positioned.fromRect(
+      key: const ValueKey<String>('apple-tab-bar-items'),
+      rect: bounds,
+      // 格矩形按物理左起排（与侧栏同一坐标系），库量段位置也按左起。
+      child: Directionality(
+        textDirection: TextDirection.ltr,
+        child: GlassSegmentedControl.scrollable(
+          // 库只在段数变化时重量段宽；格宽变了（窗口缩放、语言）要重挂。
+          key: ValueKey<String>(
+            cells.values.map((Rect r) => r.width).join(','),
+          ),
+          height: _kAppleTabCellHeight,
+          padding: EdgeInsets.zero,
+          labelPadding: EdgeInsets.zero,
+          backgroundColor: Colors.transparent,
+          // 当前页不在标签栏里（没有目的地对应它）时不画选中胶囊。
+          indicatorColor: selectedPos < 0
+              ? Colors.transparent
+              : appleNavLensRestColor(context),
+          quality: fushiGlassQuality(context),
+          selectedIndex: math.max(0, selectedPos),
+          onSegmentSelected: (int pos) => select(order[pos]),
+          segments: <GlassSegment>[
+            for (final int i in order)
+              GlassSegment(
+                semanticLabel: widget.items[i].label,
+                icon: Directionality(
+                  textDirection: ambient,
+                  child: _AppleTabCell(
+                    id: FushiFocusId('nav-rail-$i'),
+                    focusNode: _nodeOf(i),
+                    item: widget.items[i],
+                    selected: i == widget.currentIndex,
+                    // 库对「点已在选中位的段」不回调（没有当前目的地时首段
+                    // 也占着选中位），由格自己接住。
+                    ownsTap: i == order[math.max(0, selectedPos)],
+                    onSelect: () => select(i),
+                    width: cells[i]!.width,
+                    label: iconOnly || widget.footer.contains(i) ? null : label,
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );
-  }
-
-  /// 离横坐标 [x]（外壳坐标）最近的标签格；没有格时 null。
-  static int? _cellAt(Map<int, Rect> cells, double x) {
-    int? best;
-    double bestDistance = double.infinity;
-    for (final MapEntry<int, Rect> entry in cells.entries) {
-      final Rect r = entry.value;
-      final double d = x < r.left
-          ? r.left - x
-          : (x > r.right ? x - r.right : 0);
-      if (d < bestDistance) {
-        bestDistance = d;
-        best = entry.key;
-      }
-    }
-    return best;
-  }
-
-  /// 全部标签格的横向跨度（外壳坐标）。
-  static ({double min, double max}) _cellSpan(Map<int, Rect> cells) {
-    double min = double.infinity;
-    double max = double.negativeInfinity;
-    for (final Rect r in cells.values) {
-      if (r.left < min) min = r.left;
-      if (r.right > max) max = r.right;
-    }
-    return min.isFinite ? (min: min, max: max) : (min: 0, max: 0);
   }
 
   static double _stagger(double t, int i, int count) {
@@ -649,23 +538,21 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
   Widget _toggleButton(FushiAppleColors apple, {required bool toTabBar}) {
     return FushiTooltip(
       message: toTabBar ? t.nav_sidebar_to_tab_bar : t.nav_tab_bar_to_sidebar,
-      child: FushiPressScale(
-        child: Semantics(
-          button: true,
-          label: toTabBar ? t.nav_sidebar_to_tab_bar : t.nav_tab_bar_to_sidebar,
-          child: GestureDetector(
-            onTap: widget.onToggle,
-            child: MouseRegion(
-              cursor: SystemMouseCursors.click,
-              child: SizedBox.square(
-                dimension: _kAppleTabCellHeight,
-                child: Center(
-                  child: FushiIcon(
-                    toTabBar ? FushiIcons.menuOpen : FushiIcons.menu,
-                    size: 20,
-                    color: apple.accent,
-                  ),
-                ),
+      excludeFromSemantics: true,
+      child: ExcludeFocus(
+        child: FushiPlainButton(
+          onPressed: widget.onToggle,
+          semanticLabel: toTabBar
+              ? t.nav_sidebar_to_tab_bar
+              : t.nav_tab_bar_to_sidebar,
+          borderRadius: BorderRadius.circular(_kAppleTabCellHeight / 2),
+          child: SizedBox.square(
+            dimension: _kAppleTabCellHeight,
+            child: Center(
+              child: FushiIcon(
+                toTabBar ? FushiIcons.menuOpen : FushiIcons.menu,
+                size: 20,
+                color: apple.accent,
               ),
             ),
           ),
@@ -797,10 +684,7 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
                 if (!row.selected) fushiSelectionHaptic(context);
                 row.onTap();
               },
-              fill: row.selected ? sideFill : Colors.transparent,
-              hover: apple.tertiaryFill.withValues(
-                alpha: apple.tertiaryFill.a * 0.6,
-              ),
+              fill: row.selected ? sideFill : null,
               radius: _kAppleSidebarRowRadius * k,
               padding: 8 * k,
               gap: 7 * k,
@@ -808,7 +692,6 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
               iconColor:
                   row.tint ??
                   (windowActive ? apple.accent : apple.secondaryLabel),
-              fillDuration: fushiMotionDuration(context, FushiMotion.short),
               label: Text(
                 row.label,
                 maxLines: 1,
@@ -839,7 +722,6 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
     required TextStyle tabLabel,
     required bool iconOnly,
     required bool windowActive,
-    required bool lensOwnsSelection,
   }) {
     // 侧栏里被折叠的行：侧栏模式下不画，标签栏模式下从胶囊格位置
     // 原地淡入。
@@ -858,14 +740,13 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
     final TextStyle label = TextStyle.lerp(sideLabel, tabLabel, s)!;
     // 选中态（2026-11-24 用户「侧栏还不是 macOS 27」）：侧栏是 macOS 26 源列表
     // 的中性色圆角底（secondarySystemFill，窗口失焦时减半），标签仍 label 色、
-    // 图标仍强调色——不再是强调色实心块。标签栏模式落定后选中块交给液态
-    // 玻璃 lens 层（[lensOwnsSelection]，目的地自己不再画底），形变途中插值到
-    // lens 的静止底色，交接无跳变。
+    // 图标仍强调色——不再是强调色实心块。标签栏模式落定后整排换成库的分段
+    // 控件（[_buildTabStrip]），形变途中插值到它的选中底色，交接无跳变。
     final Color sideFill = windowActive
         ? apple.secondaryFill
         : apple.secondaryFill.withValues(alpha: apple.secondaryFill.a * 0.5);
-    final Color fill = !selected || lensOwnsSelection
-        ? Colors.transparent
+    final Color? fill = !selected
+        ? null
         : Color.lerp(sideFill, appleNavLensRestColor(context), s)!;
     final Color fg = selected
         ? Color.lerp(apple.label, apple.accent, s)!
@@ -877,8 +758,6 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
         _kAppleSidebarRowRadius * k +
         (_kAppleTabCellHeight / 2 - _kAppleSidebarRowRadius * k) * s;
     final double labelOpacity = iconOnly ? (1 - s * 2).clamp(0.0, 1.0) : 1;
-    // 选中 / 悬停底色的补间只在两端静止时播；变形途中逐帧插值，不叠补间。
-    final bool settled = t <= 0 || t >= 1;
     return Positioned.fromRect(
       rect: rect,
       child: Opacity(
@@ -887,6 +766,7 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
           ignoring: visible < 1,
           child: _AppleMorphDestination(
             id: FushiFocusId('nav-rail-$index'),
+            focusNode: _nodeOf(index),
             item: item,
             selected: selected,
             onSelect: () {
@@ -894,10 +774,6 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
               widget.onTap(index);
             },
             fill: fill,
-            // 悬停：比选中浅一阶的中性底（quaternarySystemFill 量级）。
-            hover: apple.tertiaryFill.withValues(
-              alpha: apple.tertiaryFill.a * 0.6,
-            ),
             radius: radius,
             // 侧栏端（s = 0）乘 macOS 档系数，标签栏端（s = 1）不变。
             padding: 8 * k + (12 - 8 * k) * s,
@@ -906,9 +782,6 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
                 _kAppleSidebarIconSize * k +
                 (18 - _kAppleSidebarIconSize * k) * s,
             iconColor: iconColor,
-            fillDuration: settled
-                ? fushiMotionDuration(context, FushiMotion.short)
-                : Duration.zero,
             label: labelOpacity > 0
                 ? Opacity(
                     opacity: labelOpacity,
@@ -1045,11 +918,11 @@ class _AppleSidebarSectionHeader extends StatelessWidget {
     return Semantics(
       button: true,
       expanded: !shut,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTap: onTap,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
+      // 不进焦点序（与此前一致）：折叠分组只服务指针。
+      child: ExcludeFocus(
+        child: FushiPlainButton(
+          onPressed: onTap,
+          borderRadius: BorderRadius.circular(_kAppleSidebarRowRadius),
           child: Padding(
             // 标题贴行的图标起点对齐，上方多留一点与上一组分开。
             padding: const EdgeInsetsDirectional.only(start: 8, end: 6, top: 6),
@@ -1088,32 +961,36 @@ class _AppleSidebarSectionHeader extends StatelessWidget {
   }
 }
 
-/// 侧栏 ↔ 标签栏里的一个目的地：独立的键盘 / 手柄焦点目标（A / Enter 走
-/// [ActivateIntent]），悬停给一层最浅的 systemFill，按压走 [FushiPressScale]。
-class _AppleMorphDestination extends StatefulWidget {
+/// 侧栏里（及侧栏 ↔ 标签栏飞行途中）的一个目的地：独立的键盘 / 手柄焦点目标
+/// （A / Enter 走 [ActivateIntent]），选中底 / 悬停 / 按压由 [FushiPlainButton]
+/// （cupertino_ui 的 CupertinoButton）画。
+class _AppleMorphDestination extends StatelessWidget {
   const _AppleMorphDestination({
     required this.id,
     required this.item,
     required this.selected,
     required this.onSelect,
     required this.fill,
-    required this.hover,
     required this.radius,
     required this.padding,
     required this.gap,
     required this.iconSize,
     required this.iconColor,
-    required this.fillDuration,
     required this.label,
     required this.centerIcon,
+    this.focusNode,
   });
 
   final FushiFocusId id;
+
+  /// null = 由 [FushiFocusTarget] 自己持有。
+  final FocusNode? focusNode;
   final AdaptiveNavItem item;
   final bool selected;
   final VoidCallback onSelect;
-  final Color fill;
-  final Color hover;
+
+  /// 选中底；null = 未选中。
+  final Color? fill;
   final double radius;
   final double padding;
 
@@ -1121,38 +998,25 @@ class _AppleMorphDestination extends StatefulWidget {
   final double gap;
   final double iconSize;
   final Color iconColor;
-
-  /// 选中 / 悬停底色切换的补间时长（变形途中为零）。
-  final Duration fillDuration;
   final Widget? label;
   final bool centerIcon;
 
   @override
-  State<_AppleMorphDestination> createState() => _AppleMorphDestinationState();
-}
-
-class _AppleMorphDestinationState extends State<_AppleMorphDestination> {
-  bool _hovering = false;
-
-  @override
   Widget build(BuildContext context) {
-    final AdaptiveNavItem item = widget.item;
-    final IconData icon = widget.selected
-        ? (item.selectedIcon ?? item.icon)
-        : item.icon;
     final Widget glyph = _maybeBadge(
       item: item,
-      child: FushiIcon(icon, size: widget.iconSize, color: widget.iconColor),
+      child: FushiIcon(
+        selected ? (item.selectedIcon ?? item.icon) : item.icon,
+        size: iconSize,
+        color: iconColor,
+      ),
     );
-    final Color background = widget.selected
-        ? widget.fill
-        : (_hovering ? widget.hover : Colors.transparent);
-    final Widget? label = widget.label;
+    final Widget? label = this.label;
     return Actions(
       actions: <Type, Action<Intent>>{
         ActivateIntent: CallbackAction<ActivateIntent>(
           onInvoke: (ActivateIntent intent) {
-            widget.onSelect();
+            onSelect();
             return null;
           },
         ),
@@ -1162,45 +1026,127 @@ class _AppleMorphDestinationState extends State<_AppleMorphDestination> {
         excludeFromSemantics: true,
         child: Semantics(
           button: true,
-          selected: widget.selected,
+          selected: selected,
           label: item.label,
+          onTap: onSelect,
           excludeSemantics: true,
           child: FushiFocusTarget(
-            id: widget.id,
-            child: FushiPressScale(
-              child: MouseRegion(
-                cursor: SystemMouseCursors.click,
-                onEnter: (_) => setState(() => _hovering = true),
-                onExit: (_) => setState(() => _hovering = false),
-                child: GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onTap: widget.onSelect,
-                  child: AnimatedContainer(
-                    duration: fushiMotionDuration(context, widget.fillDuration),
-                    curve: FushiMotion.standard,
-                    decoration: BoxDecoration(
-                      color: background,
-                      borderRadius: BorderRadius.circular(widget.radius),
-                    ),
-                    child: widget.centerIcon || label == null
-                        ? Center(child: glyph)
-                        : Padding(
-                            padding: EdgeInsets.symmetric(
-                              horizontal: widget.padding,
-                            ),
-                            child: Row(
-                              children: <Widget>[
-                                glyph,
-                                SizedBox(width: widget.gap),
-                                Expanded(child: label),
-                              ],
-                            ),
-                          ),
-                  ),
-                ),
+            id: id,
+            focusNode: focusNode,
+            child: ExcludeFocus(
+              child: FushiPlainButton(
+                onPressed: onSelect,
+                borderRadius: BorderRadius.circular(radius),
+                fill: fill,
+                child: centerIcon || label == null
+                    ? Center(child: glyph)
+                    : Padding(
+                        padding: EdgeInsets.symmetric(horizontal: padding),
+                        child: Row(
+                          children: <Widget>[
+                            glyph,
+                            SizedBox(width: gap),
+                            Expanded(child: label),
+                          ],
+                        ),
+                      ),
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 顶部标签栏里的一格内容（选中胶囊、点按、拖动都归库的分段控件）：图标 + 名称，
+/// 自带焦点目标与 tooltip。排版与 [_AppleMorphDestination] 飞到位时逐像素一致。
+class _AppleTabCell extends StatelessWidget {
+  const _AppleTabCell({
+    required this.id,
+    required this.focusNode,
+    required this.item,
+    required this.selected,
+    required this.ownsTap,
+    required this.onSelect,
+    required this.width,
+    required this.label,
+  });
+
+  final FushiFocusId id;
+  final FocusNode focusNode;
+  final AdaptiveNavItem item;
+  final bool selected;
+
+  /// 这一格占着库的选中位：点按由格自己接（重选当前页要回到页首等）。
+  final bool ownsTap;
+  final VoidCallback onSelect;
+  final double width;
+
+  /// 名称的字样；null = 纯图标格。
+  final TextStyle? label;
+
+  @override
+  Widget build(BuildContext context) {
+    final FushiAppleColors apple = appleColorsOf(context);
+    final TextStyle? label = this.label;
+    final Widget glyph = _maybeBadge(
+      item: item,
+      child: FushiIcon(
+        selected ? (item.selectedIcon ?? item.icon) : item.icon,
+        size: 18,
+        color: apple.accent,
+      ),
+    );
+    Widget cell = SizedBox(
+      width: width,
+      height: _kAppleTabCellHeight,
+      child: label == null
+          ? Center(child: glyph)
+          : Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                children: <Widget>[
+                  glyph,
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      item.label,
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.fade,
+                      style: label.copyWith(
+                        color: selected ? apple.accent : apple.label,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+    );
+    if (ownsTap) {
+      cell = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        excludeFromSemantics: true,
+        onTap: onSelect,
+        child: cell,
+      );
+    }
+    return Actions(
+      actions: <Type, Action<Intent>>{
+        ActivateIntent: CallbackAction<ActivateIntent>(
+          onInvoke: (ActivateIntent intent) {
+            onSelect();
+            return null;
+          },
+        ),
+      },
+      child: FushiTooltip(
+        message: item.label,
+        excludeFromSemantics: true,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.click,
+          child: FushiFocusTarget(id: id, focusNode: focusNode, child: cell),
         ),
       ),
     );
@@ -1222,26 +1168,6 @@ class AppleSidebarTopBleed extends InheritedWidget {
 
   @override
   bool updateShouldNotify(AppleSidebarTopBleed oldWidget) => false;
-}
-
-/// 顶部标签栏选中 lens 的手势状态：[held] = 按住选中格；[center] = 正拖着
-/// lens（中心横坐标，[grab] 是起手点相对中心的偏移）；[pointer] = 从别的格
-/// 起手的横拖，松手时指针所在横坐标。坐标均为外壳坐标。
-@immutable
-class _AppleTabLensDrag {
-  const _AppleTabLensDrag({
-    this.center,
-    this.grab = 0,
-    this.pointer,
-    this.held = false,
-  });
-
-  final double? center;
-  final double grab;
-  final double? pointer;
-  final bool held;
-
-  bool get dragging => center != null || pointer != null;
 }
 
 /// Apple 宽窗顶部标签栏（及侧栏 ↔ 标签栏形变途中）的悬浮面：与底部标签栏

@@ -18,6 +18,7 @@ import 'package:flutter/gestures.dart'
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/components/fushi_swipe_action_row.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -538,11 +539,12 @@ class _MusicQueuePanelState extends State<MusicQueuePanel> {
         return row;
       },
     );
-    return Dismissible(
-      key: ValueKey<String>('music_queue_dismiss_$id'),
-      direction: DismissDirection.endToStart,
+    return FushiSwipeActionRow(
+      rowKey: ValueKey<String>('music_queue_dismiss_$id'),
+      icon: FushiIcons.delete,
+      label: t.music_queue_remove,
       background: const _DismissBackground(),
-      onDismissed: (_) => unawaited(_remove(i)),
+      onAction: () => unawaited(_remove(i)),
       child: target,
     );
   }

@@ -12,6 +12,7 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_trigger_host.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -1273,34 +1274,36 @@ Widget fushiAppleProminentGlassButton(
           .dependOnInheritedWidgetOfExactType<InheritedLiquidGlass>()
           ?.avoidsRefraction ??
       false;
-  return GlassButton.custom(
-    onTap: onPressed ?? () {},
-    enabled: enabled,
-    style: enabled ? GlassButtonStyle.prominent : GlassButtonStyle.filled,
-    settings: enabled
-        ? fushiGlassSettings(context, tint: apple.accent)
-        : fushiClearGlassSettings(context),
-    quality: fushiGlassQuality(context),
-    useOwnLayer: !nested,
-    persistPressOnDrag: true,
-    ambientBaseLight:
-        Theme.of(context).colorScheme.brightness == Brightness.dark
-        ? 0.0
-        : 0.25,
-    shape: capsule
-        ? LiquidRoundedSuperellipse(borderRadius: extent / 2)
-        : const LiquidOval(),
-    width: capsule ? null : extent,
-    height: extent,
-    focusNode: focusNode,
-    autofocus: autofocus,
-    label: semanticLabel ?? '',
-    child: capsule
-        ? ConstrainedBox(
-            constraints: BoxConstraints(minWidth: extent, minHeight: extent),
-            child: Center(widthFactor: 1, heightFactor: 1, child: child),
-          )
-        : child,
+  return FushiMenuTriggerHost(
+    child: GlassButton.custom(
+      onTap: onPressed ?? () {},
+      enabled: enabled,
+      style: enabled ? GlassButtonStyle.prominent : GlassButtonStyle.filled,
+      settings: enabled
+          ? fushiGlassSettings(context, tint: apple.accent)
+          : fushiClearGlassSettings(context),
+      quality: fushiGlassQuality(context),
+      useOwnLayer: !nested,
+      persistPressOnDrag: true,
+      ambientBaseLight:
+          Theme.of(context).colorScheme.brightness == Brightness.dark
+          ? 0.0
+          : 0.25,
+      shape: capsule
+          ? LiquidRoundedSuperellipse(borderRadius: extent / 2)
+          : const LiquidOval(),
+      width: capsule ? null : extent,
+      height: extent,
+      focusNode: focusNode,
+      autofocus: autofocus,
+      label: semanticLabel ?? '',
+      child: capsule
+          ? ConstrainedBox(
+              constraints: BoxConstraints(minWidth: extent, minHeight: extent),
+              child: Center(widthFactor: 1, heightFactor: 1, child: child),
+            )
+          : child,
+    ),
   );
 }
 

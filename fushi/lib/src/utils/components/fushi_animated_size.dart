@@ -1,3 +1,5 @@
+import 'package:flutter/rendering.dart' show PipelineOwner, RenderAnimatedSize;
+import 'package:flutter/scheduler.dart' show TickerProvider;
 import 'package:flutter/widgets.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 
@@ -7,6 +9,10 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 /// during layout. A disabled transition therefore uses ordinary layout. The
 /// keyed child keeps its Element and State when the motion preference changes,
 /// including while an animation is running.
+///
+/// Flutter's AnimatedSize also freezes at an intermediate size when it is
+/// detached mid-animation and reattached without a relayout (a GlobalKey move,
+/// a tab parked and shown again). [_RenderResumingAnimatedSize] resumes it.
 class FushiAnimatedSize extends StatefulWidget {
   const FushiAnimatedSize({
     super.key,
@@ -32,7 +38,8 @@ class FushiAnimatedSize extends StatefulWidget {
   State<FushiAnimatedSize> createState() => _FushiAnimatedSizeState();
 }
 
-class _FushiAnimatedSizeState extends State<FushiAnimatedSize> {
+class _FushiAnimatedSizeState extends State<FushiAnimatedSize>
+    with SingleTickerProviderStateMixin {
   final GlobalKey _childKey = GlobalKey();
 
   @override
@@ -44,7 +51,8 @@ class _FushiAnimatedSizeState extends State<FushiAnimatedSize> {
       // the child also preserves tight constraints; Align would loosen them.
       return child;
     }
-    return AnimatedSize(
+    return _ResumingAnimatedSize(
+      vsync: this,
       duration: duration,
       curve: widget.curve,
       alignment: widget.alignment,
@@ -52,5 +60,72 @@ class _FushiAnimatedSizeState extends State<FushiAnimatedSize> {
       onEnd: widget.onEnd,
       child: child,
     );
+  }
+}
+
+class _ResumingAnimatedSize extends SingleChildRenderObjectWidget {
+  const _ResumingAnimatedSize({
+    required this.vsync,
+    required this.duration,
+    required this.curve,
+    required this.alignment,
+    required this.clipBehavior,
+    required this.onEnd,
+    required super.child,
+  });
+
+  final TickerProvider vsync;
+  final Duration duration;
+  final Curve curve;
+  final AlignmentGeometry alignment;
+  final Clip clipBehavior;
+  final VoidCallback? onEnd;
+
+  @override
+  RenderAnimatedSize createRenderObject(BuildContext context) =>
+      _RenderResumingAnimatedSize(
+        vsync: vsync,
+        duration: duration,
+        curve: curve,
+        alignment: alignment,
+        textDirection: Directionality.maybeOf(context),
+        clipBehavior: clipBehavior,
+        onEnd: onEnd,
+      );
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    RenderAnimatedSize renderObject,
+  ) {
+    renderObject
+      ..vsync = vsync
+      ..duration = duration
+      ..curve = curve
+      ..alignment = alignment
+      ..textDirection = Directionality.maybeOf(context)
+      ..clipBehavior = clipBehavior
+      ..onEnd = onEnd;
+  }
+}
+
+/// The framework stops the controller on detach, but on attach only relayouts
+/// in its changed / unstable states; in the stable state the "resume" branch of
+/// its layout is never reached.
+class _RenderResumingAnimatedSize extends RenderAnimatedSize {
+  _RenderResumingAnimatedSize({
+    required super.vsync,
+    required super.duration,
+    required super.curve,
+    required super.alignment,
+    required super.textDirection,
+    required super.clipBehavior,
+    required super.onEnd,
+  });
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    markNeedsLayout();
   }
 }

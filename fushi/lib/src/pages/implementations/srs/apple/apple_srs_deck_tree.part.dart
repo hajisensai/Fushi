@@ -516,36 +516,15 @@ extension _AppleDeckRowTile on _DeckRow {
     );
     // iOS 档左滑「复习」（Mail 式整行滑到底触发，松手回弹，不删行）。
     if (!m.desktop && work && !remote) {
-      row = Dismissible(
-        key: ValueKey<String>('srs-swipe-${deck.deck.id}'),
-        direction: DismissDirection.endToStart,
-        confirmDismiss: (DismissDirection _) async {
-          onReview(deck);
-          return false;
-        },
-        background: DecoratedBox(
-          decoration: BoxDecoration(color: apple.accent, borderRadius: radius),
-          child: Align(
-            alignment: AlignmentDirectional.centerEnd,
-            child: Padding(
-              padding: EdgeInsetsDirectional.only(end: 20 * s),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                spacing: 6,
-                children: <Widget>[
-                  FushiIcon(FushiIcons.play, size: 18, color: apple.onAccent),
-                  Text(
-                    t.srs_home_review_deck,
-                    style: TextStyle(
-                      color: apple.onAccent,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        ),
+      row = FushiSwipeActionRow(
+        rowKey: ValueKey<String>('srs-swipe-${deck.deck.id}'),
+        icon: FushiIcons.play,
+        label: t.srs_home_review_deck,
+        destructive: false,
+        removesRow: false,
+        onAction: () => onReview(deck),
+        // 这一档只有 Apple，露出的底由 GlassSwipeActions 画。
+        background: const SizedBox.shrink(),
         child: row,
       );
     }

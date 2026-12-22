@@ -10,6 +10,7 @@ import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_fill_slot.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/components/glass/fushi_menu_trigger_host.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/fushi_toolbar.dart';
@@ -566,21 +567,7 @@ class _FushiIconButtonState extends State<FushiIconButton>
                   ButtonStyle? spring,
                 ) => official(states, spring),
           );
-    final FutureOr<void> Function(TapDownDetails)? onTapDown = widget.onTapDown;
-    if (onTapDown != null && _tapHandler != null) {
-      // 官方 IconButton 没有 onTapDown；用不进手势竞技场的 Listener 补上，
-      // 不影响按钮自身的点击判定。
-      button = Listener(
-        onPointerDown: (PointerDownEvent e) => onTapDown(
-          TapDownDetails(
-            globalPosition: e.position,
-            localPosition: e.localPosition,
-            kind: e.kind,
-          ),
-        ),
-        child: button,
-      );
-    }
+    button = _withTapDown(button);
     if (slot == null && widget.constraints != null) {
       button = ConstrainedBox(
         constraints: widget.constraints!,
@@ -607,6 +594,23 @@ class _FushiIconButtonState extends State<FushiIconButton>
       data: TooltipTheme.of(
         context,
       ).copyWith(waitDuration: kIconButtonTooltipHoverDelay),
+      child: button,
+    );
+  }
+
+  /// 官方 IconButton 与库 GlassButton 都没有 onTapDown；用不进手势竞技场的
+  /// [Listener] 补上，不影响按钮自身的点击判定。
+  Widget _withTapDown(Widget button) {
+    final FutureOr<void> Function(TapDownDetails)? onTapDown = widget.onTapDown;
+    if (onTapDown == null || _tapHandler == null) return button;
+    return Listener(
+      onPointerDown: (PointerDownEvent e) => onTapDown(
+        TapDownDetails(
+          globalPosition: e.position,
+          localPosition: e.localPosition,
+          kind: e.kind,
+        ),
+      ),
       child: button,
     );
   }
@@ -703,25 +707,19 @@ class _FushiIconButtonState extends State<FushiIconButton>
   }
 
   /// Apple 带文字的动作：无色透明液态玻璃胶囊（iOS 26 `.glass` 按钮；桌面 macOS
-  /// 紧凑尺寸高 32、移动高 36），label 色图标与文字，悬停铺 tertiaryFill，
-  /// 按下变淡。已经在 [FushiToolbar] 的玻璃组胶囊里时不再自带玻璃（玻璃叠
-  /// 玻璃会出两层折射边），只留无底的悬停 / 按下反馈。系统降低透明度时
-  /// [fushiGlassSettings] 回落实色。
+  /// 紧凑尺寸高 32、移动高 36），label 色图标与文字。已经在 [FushiToolbar] 的玻璃
+  /// 组胶囊里时不再自带玻璃（玻璃叠玻璃会出两层折射边），只留无底的悬停 / 按下
+  /// 反馈。系统降低透明度时 [fushiClearGlassSettings] 回落实色。
   Widget _buildAppleLabelPill(BuildContext context, String label) {
-    final FushiAppleColors apple = appleColorsOf(context);
     final bool compact = fushiAppleCompact(context);
     final double macScale = fushiAppleMacScale(context);
-    final bool inGroup = FushiToolbarScope.inGlassGroupOf(context);
     final double height = compact ? 32 * macScale : 36;
-    final Color contentColor = enabled
-        ? (widget.enabledColor ?? apple.label)
-        : (widget.disabledColor ?? apple.tertiaryLabel);
-    Widget pill = _AppleIconPressable(
-      onTap: _tapHandler,
-      onTapDown: enabled ? widget.onTapDown : null,
-      shape: const StadiumBorder(),
+    final Color contentColor = _appleContentColor(context);
+    return _appleButton(
+      context,
+      shape: const LiquidRoundedRectangle(borderRadius: 999),
+      glass: !FushiToolbarScope.inGlassGroupOf(context),
       fill: widget.backgroundColor,
-      hoverFill: apple.tertiaryFill,
       child: SizedBox(
         height: height,
         child: Padding(
@@ -754,27 +752,16 @@ class _FushiIconButtonState extends State<FushiIconButton>
         ),
       ),
     );
-    if (!inGroup) {
-      // 无色透明玻璃（Niratan / macOS 26 工具栏按钮：只有高光边，无灰底）。
-      pill = GlassContainer(
-        useOwnLayer: true,
-        quality: fushiGlassQuality(context),
-        settings: fushiClearGlassSettings(context),
-        shape: LiquidRoundedSuperellipse(borderRadius: height / 2),
-        child: pill,
-      );
-    }
-    return Semantics(label: widget.tooltip, button: true, child: pill);
   }
 
-  /// Apple 纯图标按钮：无底 SF 图标（label 色，桌面 18 / 移动 20），悬停 /
-  /// 键盘焦点铺 tertiaryFill 底（形状跟随 [FushiIconButton.shapeBorder]），
-  /// 按下变淡，没有 Material 水波。选中态 = 更亮一点的无色透明玻璃圆钮（不着
-  /// 强调色，Niratan / macOS 26）；在 [FushiToolbar] 的玻璃组胶囊里改用一枚
-  /// 半透明 label 色圆底，避免玻璃叠玻璃。
+  /// Apple 纯图标按钮：无底 SF 图标（label 色，桌面 18 / 移动 20），悬停 / 按下 /
+  /// 键盘焦点浮出 label 色半透明底（形状跟随 [FushiIconButton.shapeBorder]），没有
+  /// Material 水波。选中态 = 更亮一点的无色透明玻璃圆钮（不着强调色，Niratan /
+  /// macOS 26）；在 [FushiToolbar] 的玻璃组胶囊里改用一枚半透明 label 色圆底，
+  /// 避免玻璃叠玻璃。
   ///
-  /// [minTapExtent] 非空时（[FushiIconButton.isWideTapArea]）按压外壳本身至少
-  /// 这么大，图标居中——整块都可点、悬停底也铺满。
+  /// [minTapExtent] 非空时（[FushiIconButton.isWideTapArea]）按钮本身至少这么大，
+  /// 图标居中——整块都可点、悬停底也铺满。
   Widget _buildAppleIcon(
     BuildContext context,
     FushiDesignTokens tokens, {
@@ -785,21 +772,18 @@ class _FushiIconButtonState extends State<FushiIconButton>
     final double macScale = fushiAppleMacScale(context);
     final bool selected = widget.selected ?? false;
     final bool inGroup = FushiToolbarScope.inGlassGroupOf(context);
-    final Color iconColor = !enabled
-        ? (widget.disabledColor ?? apple.tertiaryLabel)
-        : (widget.enabledColor ?? apple.label);
-    // 选中态不铺强调色（Niratan / macOS 26）：组胶囊里是一枚更亮的透明底，
-    // 单独时是更亮的无色透明玻璃圆钮。
     final bool darkMode =
         Theme.of(context).colorScheme.brightness == Brightness.dark;
-    Widget content = _AppleIconPressable(
-      onTap: _tapHandler,
-      onTapDown: enabled ? widget.onTapDown : null,
-      shape: selected ? const CircleBorder() : widget.shapeBorder,
+    final ShapeBorder custom = widget.shapeBorder;
+    Widget content = _appleButton(
+      context,
+      shape: selected || custom is! OutlinedBorder
+          ? const LiquidOval()
+          : fushiLiquidShapeOf(custom),
+      glass: selected && !inGroup,
       fill: selected && inGroup
           ? apple.label.withValues(alpha: darkMode ? 0.16 : 0.1)
           : widget.backgroundColor,
-      hoverFill: apple.tertiaryFill,
       child: _minTapBox(
         minTapExtent,
         Padding(
@@ -807,31 +791,86 @@ class _FushiIconButtonState extends State<FushiIconButton>
           child: FushiIcon(
             widget.icon,
             size: widget.size ?? (compact ? 18 * macScale : 20),
-            color: iconColor,
+            color: _appleContentColor(context),
           ),
         ),
       ),
     );
-    if (selected && !inGroup) {
-      content = GlassContainer(
-        useOwnLayer: true,
-        quality: fushiGlassQuality(context),
-        settings: fushiClearGlassSettings(context, lighter: true),
-        shape: const LiquidOval(),
-        child: content,
-      );
-    }
     if (widget.constraints != null) {
       content = ConstrainedBox(
         constraints: widget.constraints!,
         child: Center(child: content),
       );
     }
-    return Semantics(
-      label: widget.tooltip,
-      button: true,
-      selected: selected ? true : null,
-      child: content,
+    return content;
+  }
+
+  /// Apple 图标 / 文字色。禁用态由库的按钮整体降到 50%，这里不再换
+  /// tertiaryLabel（调用方显式给了禁用色的照用）。
+  Color _appleContentColor(BuildContext context) =>
+      (enabled ? null : widget.disabledColor) ??
+      widget.enabledColor ??
+      appleColorsOf(context).label;
+
+  /// 库 GlassButton：[glass] = 无色透明玻璃面，否则是实色面（[fill] 为 null 时
+  /// 无底，见 [fushiAppleSolidButton]）。装饰图标（[FushiIconButton.onTap] 为
+  /// null）不是按钮，只给名称，不进焦点链、不显禁用态。
+  Widget _appleButton(
+    BuildContext context, {
+    required LiquidShape shape,
+    required bool glass,
+    required Color? fill,
+    required Widget child,
+  }) {
+    final bool? selected = (widget.selected ?? false) ? true : null;
+    if (widget.onTap == null) {
+      return Semantics(
+        label: widget.tooltip,
+        selected: selected,
+        child: fill == null
+            ? child
+            : GlassContainer.card(
+                surfaceStyle: GlassSurfaceStyle.solid,
+                padding: EdgeInsets.zero,
+                shape: shape,
+                color: fill,
+                child: child,
+              ),
+      );
+    }
+    if (!glass) {
+      return _withTapDown(
+        fushiAppleSolidButton(
+          context,
+          onPressed: _tapHandler,
+          shape: shape,
+          fill: fill,
+          semanticLabel: widget.tooltip,
+          selected: selected,
+          child: child,
+        ),
+      );
+    }
+    return _withTapDown(
+      FushiMenuTriggerHost(
+        child: GlassButton.custom(
+          onTap: _tapHandler ?? () {},
+          enabled: _tapHandler != null,
+          settings: fill == null
+              ? fushiClearGlassSettings(
+                  context,
+                  lighter: widget.selected ?? false,
+                )
+              : fushiGlassSettings(context, tint: fill),
+          quality: fushiGlassQuality(context),
+          useOwnLayer: fushiGlassNeedsOwnLayer(context),
+          interactionScale: fushiMotionEnabled(context) ? null : 1,
+          shape: shape,
+          label: widget.tooltip,
+          isSelected: selected,
+          child: child,
+        ),
+      ),
     );
   }
 
@@ -889,97 +928,6 @@ class _FushiIconButtonState extends State<FushiIconButton>
     );
   }
 }
-
-/// Apple 设计系统下图标按钮的按压外壳：悬停 / 键盘焦点铺 [hoverFill]（形状
-/// 跟随 [shape]；有实底时叠在实底上），按下内容变淡（UIKit 高亮节奏：立即
-/// 变淡、松手缓回），没有 Material 水波。键盘可达与 [InkWell] 同口径：可点时
-/// 可聚焦、经 [ActivateIntent] 触发；装饰图标（[onTap] 为 null）不进焦点链。
-class _AppleIconPressable extends StatefulWidget {
-  const _AppleIconPressable({
-    required this.onTap,
-    required this.onTapDown,
-    required this.shape,
-    required this.fill,
-    required this.hoverFill,
-    required this.child,
-  });
-
-  final VoidCallback? onTap;
-  final GestureTapDownCallback? onTapDown;
-  final ShapeBorder shape;
-  final Color? fill;
-  final Color hoverFill;
-  final Widget child;
-
-  @override
-  State<_AppleIconPressable> createState() => _AppleIconPressableState();
-}
-
-class _AppleIconPressableState extends State<_AppleIconPressable> {
-  bool _pressed = false;
-  bool _hovered = false;
-  bool _focused = false;
-
-  bool get _enabled => widget.onTap != null;
-
-  void _setPressed(bool value) {
-    if (_pressed == value || !mounted) return;
-    setState(() => _pressed = value);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final bool enabled = _enabled;
-    final bool highlight = enabled && (_hovered || _focused);
-    final Color? fill = widget.fill;
-    final Color color = !highlight
-        ? (fill ?? Colors.transparent)
-        : (fill == null
-              ? widget.hoverFill
-              : Color.alphaBlend(widget.hoverFill, fill));
-    final Widget body = AnimatedContainer(
-      duration: fushiMotionDuration(context, FushiMotion.micro),
-      decoration: ShapeDecoration(color: color, shape: widget.shape),
-      child: AnimatedOpacity(
-        duration: _pressed
-            ? Duration.zero
-            : fushiMotionDuration(context, _kPressReleaseFade),
-        opacity: _pressed ? 0.35 : 1,
-        child: widget.child,
-      ),
-    );
-    return FocusableActionDetector(
-      enabled: enabled,
-      mouseCursor: enabled ? SystemMouseCursors.click : MouseCursor.defer,
-      actions: <Type, Action<Intent>>{
-        ActivateIntent: CallbackAction<ActivateIntent>(
-          onInvoke: (ActivateIntent intent) {
-            widget.onTap?.call();
-            return null;
-          },
-        ),
-      },
-      onShowHoverHighlight: (bool value) => setState(() => _hovered = value),
-      onShowFocusHighlight: (bool value) => setState(() => _focused = value),
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        onTapDown: enabled
-            ? (TapDownDetails details) {
-                _setPressed(true);
-                widget.onTapDown?.call(details);
-              }
-            : null,
-        onTapUp: enabled ? (_) => _setPressed(false) : null,
-        onTapCancel: enabled ? () => _setPressed(false) : null,
-        onTap: widget.onTap,
-        child: body,
-      ),
-    );
-  }
-}
-
-/// 按压反馈松手后的淡回时长（按下即时变暗；经 [fushiMotionDuration] 门控）。
-const Duration _kPressReleaseFade = Duration(milliseconds: 180);
 
 /// 输入框旁的主操作钮（提交搜索、按字数跳转）的外形，两套设计系统：Apple 是强调色
 /// 实心圆；M3E 是 16 圆角方块（形状上与胶囊输入框拉开对比）。
