@@ -5,6 +5,7 @@
 library;
 
 import 'dart:math';
+import 'package:fushi_engine/media/video/metadata/video_metadata_languages.dart';
 import 'package:fushi_engine/media/video/metadata/tmdb_episode_matcher.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/scraper/title_normalizer.dart';
@@ -155,7 +156,9 @@ String? _providerTitleLanguage(
     case VideoMetadataProviderKind.tmdb:
       return preferredLanguage;
     case VideoMetadataProviderKind.mal:
-      final String? subtag = _primaryLanguageSubtag(preferredLanguage);
+      final String? subtag = VideoMetadataLanguages.primarySubtagOf(
+        preferredLanguage,
+      );
       return subtag == 'ja' || subtag == 'en' ? subtag : 'ja';
     default:
       return null;
@@ -198,7 +201,8 @@ String? _providerTextLanguage(
   VideoMetadataProviderKind provider,
   String? preferredLanguage,
 ) => switch (provider) {
-  VideoMetadataProviderKind.bangumi => 'zh',
+  VideoMetadataProviderKind.bangumi =>
+    VideoMetadataLanguages.bangumiTranslationLanguage,
   VideoMetadataProviderKind.mal => 'en',
   VideoMetadataProviderKind.anidb => 'en',
   // AniList 的 description / genres 只有英文（GraphQL 没有语言参数）。
@@ -241,16 +245,11 @@ bool _preferSupplementText(
 /// 照 Jellyfin `MetadataLanguageUtils.MatchesPreferredLanguage`：任一为空即
 /// 不匹配；否则只比较主子标签（`zh-CN` 与 `zh` 同语言）。
 bool _matchesPreferredLanguage(String? language, String? preferredLanguage) {
-  final String? actual = _primaryLanguageSubtag(language);
-  final String? preferred = _primaryLanguageSubtag(preferredLanguage);
+  final String? actual = VideoMetadataLanguages.primarySubtagOf(language);
+  final String? preferred = VideoMetadataLanguages.primarySubtagOf(
+    preferredLanguage,
+  );
   return actual != null && preferred != null && actual == preferred;
-}
-
-String? _primaryLanguageSubtag(String? tag) {
-  final String trimmed = tag?.trim().toLowerCase() ?? '';
-  if (trimmed.isEmpty) return null;
-  final String primary = trimmed.split(RegExp(r'[-_]')).first;
-  return primary.isEmpty ? null : primary;
 }
 
 String? _pickText(
@@ -294,8 +293,12 @@ List<String> _mergeLanguageTaggedStrings(
   required String? supplementLanguage,
   required String? preferredLanguage,
 }) {
-  final String? primarySubtag = _primaryLanguageSubtag(primaryLanguage);
-  final String? supplementSubtag = _primaryLanguageSubtag(supplementLanguage);
+  final String? primarySubtag = VideoMetadataLanguages.primarySubtagOf(
+    primaryLanguage,
+  );
+  final String? supplementSubtag = VideoMetadataLanguages.primarySubtagOf(
+    supplementLanguage,
+  );
   if (primarySubtag == null ||
       supplementSubtag == null ||
       primarySubtag == supplementSubtag) {

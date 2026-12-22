@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:fushi_engine/media/video/discovery/video_discovery_service.dart';
 import 'package:fushi_engine/media/video/metadata/bangumi_video_metadata_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
+import 'package:fushi_engine/media/video/metadata/video_metadata_merge.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_resolver.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_transport.dart';
@@ -42,6 +43,7 @@ http.Response _ok(Map<String, Object?> body) =>
 BangumiVideoMetadataProvider _provider(
   http.Response Function(http.Request) reply, {
   bool original = false,
+  String language = 'zh-CN',
 }) {
   final http.Client client = MockClient((http.Request request) async {
     expect(request.url.host, 'api.bgm.tv');
@@ -52,7 +54,7 @@ BangumiVideoMetadataProvider _provider(
   addTearDown(client.close);
   final BangumiVideoMetadataProvider provider = BangumiVideoMetadataProvider(
     client: client,
-    language: 'zh-CN',
+    language: language,
     followOriginalLanguage: original,
   );
   addTearDown(provider.close);
@@ -60,6 +62,42 @@ BangumiVideoMetadataProvider _provider(
 }
 
 void main() {
+  test(
+    'Bangumi selects translations by the requested language subtag, independently of artwork',
+    () async {
+      for (final String locale in <String>[
+        'zh-Hant',
+        ' ZH_cn ',
+        'ja-JP',
+        'zho',
+        'en-US',
+      ]) {
+        final bool translated = locale == 'zh-Hant' || locale == ' ZH_cn ';
+        final BangumiVideoMetadataProvider provider = _provider(
+          (http.Request _) =>
+              _ok(<String, Object?>{..._subject, 'summary': '中文简介'}),
+          language: locale,
+        );
+        final VideoMetadataWork work = (await provider.fetchWork(_lookup))!;
+        expect(work.title, translated ? '星际牛仔' : 'カウボーイビバップ', reason: locale);
+        final VideoMetadataWork supplement = VideoMetadataWork(
+          provider: VideoMetadataProviderKind.tmdb,
+          kind: VideoMetadataMediaKind.tv,
+          title: 'Cowboy Bebop',
+          plot: 'localized',
+        );
+        expect(
+          supplementVideoMetadata(
+            work,
+            supplement,
+            preferredLanguage: locale,
+          ).plot,
+          translated ? '中文简介' : 'localized',
+          reason: locale,
+        );
+      }
+    },
+  );
   test('Bangumi can be selected for scraping and download identities only', () {
     expect(
       kDefaultVideoMetadataPrimaryProvider,

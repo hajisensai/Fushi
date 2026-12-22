@@ -72,7 +72,8 @@ class BangumiVideoMetadataProvider implements VideoMetadataProvider {
   String? _title(Map<String, Object?> row) {
     final String? original = metadataString(row['name']);
     final String? translated = metadataString(row['name_cn']);
-    return !followOriginalLanguage && language.toLowerCase().startsWith('zh')
+    return !followOriginalLanguage &&
+            VideoMetadataLanguages(language).preferBangumiTranslation
         ? translated ?? original
         : original ?? translated;
   }
