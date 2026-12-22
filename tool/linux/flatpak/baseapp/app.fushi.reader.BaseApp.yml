@@ -124,8 +124,9 @@ modules:
     sources:
       - type: git
         url: https://code.videolan.org/videolan/libplacebo.git
-        tag: v7.351.0
-        commit: 3188549fba13bbdf3a5a98de2a38c2e71f04e21e
+        # mpv below needs >= 7.360.1; the same release the other platforms ship.
+        tag: v7.360.1
+        commit: cee9b076f2c63104ccfd497fa79c39a867293ec4
 
   # mpv's DRM support (hence VA-API via /dev/dri/renderD128) needs it; not in the SDK.
   - name: libdisplay-info
@@ -163,6 +164,9 @@ modules:
       - -Drubberband=disabled
       - -Dzimg=disabled
       - -Dlibarchive=disabled
+      # mpv's libcurl network backend is on by default when libcurl is found; the
+      # other platforms' libmpv builds use FFmpeg's network stack, so keep the same.
+      - -Dlibcurl=disabled
       # VA-API through the DRM render node: Steam Game Mode runs apps on X11
       # (gamescope Xwayland), where the Wayland-only VA path cannot open a
       # device and 1080p fell back to CPU decoding. Fail the build if it is lost.
@@ -173,10 +177,15 @@ modules:
       # vaapi-x11 the decoded frames go to the GPU texture without a CPU copy.
       - -Dx11=enabled
       - -Dvaapi-x11=enabled
+    # The same mpv commit as every other platform's libmpv (the `mpv_commit` of the
+    # third_party/media_kit_libs_*_video provenance files; guarded by
+    # fushi/test/build/libmpv_commit_parity_guard_test.dart). The v0.41.0 tag broke
+    # screenshots of hardware-decoded frames (mpv #17185, fixed by c66204b69b):
+    # with VA-API, "Frame at lookup" came back empty (BUG-6271).
     sources:
-      - type: archive
-        url: https://github.com/mpv-player/mpv/archive/refs/tags/v0.41.0.tar.gz
-        sha256: ee21092a5ee427353392360929dc64645c54479aefdb5babc5cfbb5fad626209
+      - type: git
+        url: https://github.com/mpv-player/mpv.git
+        commit: 36abaa32d00a7229ee206aae12dc0e97e7962dca
 
   # file_picker's Linux backend shells out to zenity / kdialog / qarma; the GNOME
   # runtime has none, so every "choose file / folder" button failed in the sandbox.
