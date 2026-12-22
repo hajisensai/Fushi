@@ -6767,7 +6767,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
 
   /// 下一张要复习的卡：到期的学习卡 → 到期复习卡（可提取度从低到高；RWKV 牌组按 R）→ 新卡（所点牌组的
   /// 「新卡顺序」：按词频 = 有名次的在前按名次升序，其余按 [compareNewCardOrder]；按位置 = [compareNewCardOrder]
-  /// 的同序）→ 20 分钟内到期的学习卡。与计数同一次排队命令（[studyState]）。
+  /// 的同序；另有「按牌组」「词频 + 等待」，见 [SrsNewCardOrder]）→ 20 分钟内到期的学习卡。与计数同一次排队命令（[studyState]）。
   @override
   Future<String?> nextCard(
     String deckId, {

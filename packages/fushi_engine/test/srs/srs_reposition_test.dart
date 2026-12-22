@@ -220,6 +220,19 @@ void main() {
       final List<String> c = await addNotes(s, <String>['一', '二']);
       final SrsRepositionSource source = await loadSrsReposition(s, c);
       expect(source.byFrequency, 2, reason: '新卡顺序缺省是按词频');
+      await s.editField(
+        SrsEntityKind.deck,
+        s.defaultDeckId,
+        SrsFieldKeys.deckNewOrder,
+        SrsNewCardOrder.frequencyWaiting.wire,
+      );
+      expect(
+        (await loadSrsReposition(s, <String>[
+          for (final SrsCardCacheRow r in source.cards) r.id,
+        ])).byFrequency,
+        2,
+        reason: '词频 + 等待同样不看有名次的卡的位置',
+      );
       final SrsRepositionPlan plan = source.plan(
         const SrsRepositionOptions(start: 1),
       );
