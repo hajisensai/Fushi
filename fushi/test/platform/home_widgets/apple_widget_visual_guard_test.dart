@@ -9,16 +9,17 @@ import 'package:flutter_test/flutter_test.dart';
 /// `FushiTone` 统一换成按不透明度分层的白。Swift 在 Windows / Linux CI 上编不了，靠读源码守住。
 void main() {
   const String dir = 'apple/HomeWidgets/Extension';
-  final String views = File('$dir/FushiHomeWidgetViews.swift')
-      .readAsStringSync();
-  final String shared = File('$dir/FushiWidgetTimeline.swift')
-      .readAsStringSync();
+  final String views = File(
+    '$dir/FushiHomeWidgetViews.swift',
+  ).readAsStringSync();
+  final String shared = File(
+    '$dir/FushiWidgetTimeline.swift',
+  ).readAsStringSync();
 
   test('only reviews and Continue paint their own card surface', () {
-    final Set<String> tinted = RegExp(r'struct (\w+): FushiTintedWidget \{')
-        .allMatches('$views\n$shared')
-        .map((RegExpMatch m) => m.group(1)!)
-        .toSet();
+    final Set<String> tinted = RegExp(
+      r'struct (\w+): FushiTintedWidget \{',
+    ).allMatches('$views\n$shared').map((RegExpMatch m) => m.group(1)!).toSet();
     expect(tinted, <String>{'FushiSrsView', 'FushiContinueView'});
   });
 
