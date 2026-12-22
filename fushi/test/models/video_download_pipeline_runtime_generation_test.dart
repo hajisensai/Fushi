@@ -29,7 +29,7 @@ import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart'
     show EmbeddedTorrentHostCapabilities;
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
-import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 
 import '../helpers/test_platform_services.dart';

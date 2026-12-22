@@ -6,9 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart'
     show isLocalMangaVolume;
 import 'package:fushi/src/media/manga/audio/manga_audio_workbench_entry.dart';
-import 'package:fushi/src/media/downloads/download_task_browser.dart'
+import 'package:fushi/src/media/download_tasks/download_task_browser.dart'
     show downloadTaskStatusLabel, selectDownloadTasks;
-import 'package:fushi/src/media/downloads/download_task_entry.dart'
+import 'package:fushi/src/media/download_tasks/download_task_entry.dart'
     show DownloadTaskEntry, DownloadTaskStatus;
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/collections/book_continue.dart';
@@ -43,8 +43,8 @@ import 'package:fushi/src/media/audiobook/audiobook_transcribe_tasks_section.dar
     show AudiobookTranscribeTasksSection;
 import 'package:fushi/src/media/discovery/discovery_download_tasks_section.dart'
     show DiscoveryDownloadTasksSection;
-import 'package:fushi/src/media/downloads/download_task_share.dart';
-import 'package:fushi/src/media/downloads/manga_download_tasks_section.dart'
+import 'package:fushi/src/media/download_tasks/download_task_share.dart';
+import 'package:fushi/src/media/download_tasks/manga_download_tasks_section.dart'
     show MangaDownloadTaskSources, mangaDownloadTaskSnapshot;
 import 'package:fushi/src/pages/implementations/download_task_sources.dart'
     show DownloadTaskSource, collectDownloadTaskSnapshot;

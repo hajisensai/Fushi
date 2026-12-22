@@ -26,10 +26,10 @@ import 'package:fushi_engine/media/video/download/video_download_pipeline_servic
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart'
     show DeleteDecision, DeleteScope;
-import 'package:fushi/src/media/downloads/download_source_method.dart';
-import 'package:fushi/src/media/downloads/download_task_card.dart';
+import 'package:fushi/src/media/download_tasks/download_source_method.dart';
+import 'package:fushi/src/media/download_tasks/download_task_card.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi/src/media/downloads/download_task_entry.dart';
+import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
 import 'package:fushi/src/sync/interconnect_download_manager.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/i18n/strings.g.dart';

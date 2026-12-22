@@ -1,5 +1,5 @@
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/downloads/download_task_entry.dart';
+import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
 
 /// 可以对一批选中任务执行的动作。
 ///

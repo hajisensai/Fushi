@@ -1,8 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/media/downloads/download_task_browser.dart'
+import 'package:fushi/src/media/download_tasks/download_task_browser.dart'
     show DownloadTaskGrouping;
-import 'package:fushi/src/media/downloads/download_task_card.dart'
+import 'package:fushi/src/media/download_tasks/download_task_card.dart'
     show DownloadTaskTone;
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart'
     show FushiStatusTone, fushiStatusColor;

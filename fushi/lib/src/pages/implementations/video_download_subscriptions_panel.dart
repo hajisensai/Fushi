@@ -62,10 +62,10 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
-import 'package:fushi/src/media/downloads/apple/apple_download_list_parts.dart';
-import 'package:fushi/src/media/downloads/apple/apple_download_task_row.dart'
+import 'package:fushi/src/media/download_tasks/apple/apple_download_list_parts.dart';
+import 'package:fushi/src/media/download_tasks/apple/apple_download_task_row.dart'
     show appleDownloadMenuPosition;
-import 'package:fushi/src/media/downloads/download_task_card.dart'
+import 'package:fushi/src/media/download_tasks/download_task_card.dart'
     show DownloadTaskCoverThumb;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_popup_button.dart';

@@ -63,7 +63,7 @@ import 'package:fushi_engine/sync/online_library_sync.dart'
 import 'package:fushi_engine/sync/online_manga_host_reader.dart'
     show OnlineMangaHostReader;
 import 'package:fushi/src/media/manga/manga_ocr_provider.dart';
-import 'package:fushi_engine/media/video/download/download_confirmed_identity.dart'
+import 'package:fushi_engine/media/video/metadata/download_confirmed_identity.dart'
     show DownloadConfirmedIdentityResolver;
 import 'package:fushi_engine/media/video/subtitle/library_video_subtitle_backfill.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';

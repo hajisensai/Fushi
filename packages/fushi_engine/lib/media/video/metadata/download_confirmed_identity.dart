@@ -14,7 +14,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/media/video/discovery/discovery_metadata_identity.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
-import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
+import 'package:fushi_engine/media/video/library/video_download_job_records.dart'
     show kManualVideoDownloadResourceProvider;
 import 'package:fushi_engine/media/collections/shelf_sort.dart'
     show naturalCompare;
@@ -22,15 +22,15 @@ import 'package:fushi_engine/media/video/bluray/bluray_disc.dart'
     show planBlurayDiscRoots;
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show discRootForMemberPath;
-import 'package:fushi_engine/media/video/download/video_download_disc_payload.dart'
+import 'package:fushi_engine/media/video/library/video_download_disc_payload.dart'
     show downloadPayloadSegments;
-import 'package:fushi_engine/media/video/download/video_download_organizer.dart'
+import 'package:fushi_engine/media/video/library/release_file_roles.dart'
     show isVideoDownloadExtraFile, mainMovieFeatureIndex;
 import 'package:fushi_engine/media/video/dvd/dvd_disc.dart'
     show planDvdDiscRoots;
 import 'package:fushi_engine/media/video/dvd/dvd_title_path.dart'
     show isDiscImagePath;
-import 'package:fushi_engine/media/video/download/video_media_reference_codec.dart';
+import 'package:fushi_engine/media/video/discovery/video_media_reference_codec.dart';
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';

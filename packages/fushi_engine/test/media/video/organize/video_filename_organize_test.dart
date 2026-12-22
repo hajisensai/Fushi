@@ -5,12 +5,13 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/media/torrent/video_filename_torrent_port.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
-import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
+import 'package:fushi_engine/media/video/library/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/organize/video_filename_organize.dart';
 import 'package:fushi_engine/media/video/organize/video_filename_organize_service.dart';
 import 'package:fushi_engine/media/video/subtitle_text_override_keys.dart';
@@ -174,6 +175,18 @@ class _EmptyBackend
 }
 
 /// 只有一台外接 qB 的后端视图。
+VideoFilenameOrganizeService _service({
+  required FushiDatabase database,
+  required RoutedTorrentBackend Function() backendFactory,
+  Future<List<VideoDownloadPathMapping>> Function(String backend)? pathMappings,
+}) => VideoFilenameOrganizeService(
+  database: database,
+  torrentPort: () => RoutedVideoFilenameTorrentPort(
+    backendFactory(),
+    pathMappings: pathMappings,
+  ),
+);
+
 RoutedTorrentBackend _single(TorrentBackend backend) =>
     RoutedTorrentBackend.single('qbittorrent', backend);
 
@@ -550,7 +563,7 @@ void main() {
           ),
         ],
       );
-      final VideoFilenameOrganizeService service = VideoFilenameOrganizeService(
+      final VideoFilenameOrganizeService service = _service(
         database: db,
         backendFactory: () => _single(backend),
         pathMappings: (String _) async => const <VideoDownloadPathMapping>[],
@@ -586,7 +599,7 @@ void main() {
     });
 
     test('后端连不上：标 unverified，未确认就执行直接拒绝；确认后照常改', () async {
-      final VideoFilenameOrganizeService service = VideoFilenameOrganizeService(
+      final VideoFilenameOrganizeService service = _service(
         database: db,
         backendFactory: () => _single(
           _FakeBackend(
@@ -632,7 +645,7 @@ void main() {
         ],
       );
       final List<String> mappingsAskedFor = <String>[];
-      final VideoFilenameOrganizeService service = VideoFilenameOrganizeService(
+      final VideoFilenameOrganizeService service = _service(
         database: db,
         backendFactory: () => RoutedTorrentBackend(
           primary: RoutedTorrentBackendMember('embedded', () => embedded),
@@ -675,7 +688,7 @@ void main() {
     });
 
     test('可能有内容的后端此刻不可用：说不清，不当成没有种子', () async {
-      final VideoFilenameOrganizeService service = VideoFilenameOrganizeService(
+      final VideoFilenameOrganizeService service = _service(
         database: db,
         backendFactory: () => RoutedTorrentBackend(
           primary: RoutedTorrentBackendMember(
@@ -700,7 +713,7 @@ void main() {
         savePath: dir,
         files: <TorrentFileEntry>[],
       );
-      final VideoFilenameOrganizeService service = VideoFilenameOrganizeService(
+      final VideoFilenameOrganizeService service = _service(
         database: db,
         backendFactory: () => RoutedTorrentBackend(
           primary: RoutedTorrentBackendMember('embedded', () => embedded),
@@ -722,7 +735,7 @@ void main() {
     });
 
     test('配置容得下的后端里没有一台可能有种子：不问后端', () async {
-      final VideoFilenameOrganizeService service = VideoFilenameOrganizeService(
+      final VideoFilenameOrganizeService service = _service(
         database: db,
         backendFactory: () => RoutedTorrentBackend(
           primary: RoutedTorrentBackendMember('embedded', () {
@@ -752,7 +765,7 @@ void main() {
         ],
         refuseIndex: 5,
       );
-      final VideoFilenameOrganizeService service = VideoFilenameOrganizeService(
+      final VideoFilenameOrganizeService service = _service(
         database: db,
         backendFactory: () => _single(backend),
       );
@@ -1378,7 +1391,7 @@ void main() {
       );
 
       final _FakeBackend inside = backendAt(root, relative);
-      final VideoFilenameOrganizeService service = VideoFilenameOrganizeService(
+      final VideoFilenameOrganizeService service = _service(
         database: db,
         backendFactory: () => _single(inside),
         pathMappings: (String _) async => const <VideoDownloadPathMapping>[],
@@ -1401,7 +1414,7 @@ void main() {
       expect(inside.renameCalls.last, 'abc123#0->$relative');
       expect(File(video).existsSync(), isTrue);
 
-      final VideoFilenameOrganizeService narrow = VideoFilenameOrganizeService(
+      final VideoFilenameOrganizeService narrow = _service(
         database: db,
         backendFactory: () => _single(backendAt(oldDir, p.basename(video))),
         pathMappings: (String _) async => const <VideoDownloadPathMapping>[],

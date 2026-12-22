@@ -1,7 +1,7 @@
 import 'dart:async';
 
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
-import 'package:fushi/src/media/downloads/download_task_entry.dart';
+import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -25,7 +25,7 @@ import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/torrent/torrent_network_diagnosis.dart';
 import 'package:fushi/src/media/manga/discovery/manga_discovery_page.dart';
 import 'package:fushi/src/media/torrent/torrent_network_issue_banner.dart';
-import 'package:fushi/src/media/downloads/manga_download_tasks_section.dart';
+import 'package:fushi/src/media/download_tasks/manga_download_tasks_section.dart';
 import 'package:fushi/src/pages/implementations/discovery_manage_sources_action.dart';
 import 'package:fushi/src/pages/implementations/download_relocate_dialog.dart';
 import 'package:fushi_engine/media/torrent/download_relocate_service.dart'

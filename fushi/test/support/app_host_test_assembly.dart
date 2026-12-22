@@ -2,6 +2,11 @@
 /// `packages/fushi_engine/test/support/host_test_assembly.dart`，这里一并带出去）。
 library;
 
+import 'package:fushi_engine/sync/interconnect_module.dart';
+import 'package:fushi_engine/sync/optional_host_modules.dart';
+import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine_routes.dart';
+import 'package:fushi_engine/sync/subscriptions/host_subscription_module.dart';
+import 'package:fushi_engine/sync/downloads/host_download_routes.dart';
 import 'package:fushi/src/sync/app_host_services.dart';
 import 'package:fushi_engine/sync/local_library_host_service.dart'
     show
@@ -88,12 +93,25 @@ AppHostServices partialAppHostServices({
         mangaOcrModelServicesFactory,
       ),
   hostJobsFactory: testSlot<Future<HostJobManager> Function()>(hostJobsFactory),
-  downloadsFactory: testSlot<HostDownloadHost Function()>(downloadsFactory),
-  subscriptionsFactory: testSlot<HostSubscriptionHost Function()>(
-    subscriptionsFactory,
+  downloadsFactory: testSlot<InterconnectHostModule Function()>(
+    downloadsFactory == null
+        ? null
+        : () => HostDownloadsInterconnectModule(downloadsFactory()),
   ),
-  torrentEngineFactory: testSlot<HostTorrentEngine Function()>(
-    torrentEngineFactory,
+  subscriptionsFactory: testSlot<InterconnectHostModule Function()>(
+    subscriptionsFactory == null
+        ? null
+        : () => HostSubscriptionsInterconnectModule(subscriptionsFactory()),
+  ),
+  torrentEngineFactory: testSlot<PeerTorrentEngineModuleFactory Function()>(
+    torrentEngineFactory == null
+        ? null
+        : () =>
+              (PairedPeerIdsByCredentialFingerprint pairedPeerIds) =>
+                  HostTorrentEngineInterconnectModule(
+                    torrentEngineFactory(),
+                    pairedPeerIdsByCredentialFingerprint: pairedPeerIds,
+                  ),
   ),
   assistantFactory: testSlot<HostAssistantProvider Function()>(
     assistantFactory,

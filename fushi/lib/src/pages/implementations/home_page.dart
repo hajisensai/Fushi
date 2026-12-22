@@ -72,8 +72,8 @@ import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart'
     show HostSubscriptionCreateRequest;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/sync/assistant/video_acquisition_assistant_host.dart';
-import 'package:fushi/src/media/downloads/download_execution_target.dart';
-import 'package:fushi/src/media/downloads/download_task_entry.dart';
+import 'package:fushi/src/media/download_tasks/download_execution_target.dart';
+import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 import 'package:fushi_engine/media/torrent/magnet_utils.dart'
     show magnetUriFromInfoHash;
@@ -89,7 +89,7 @@ import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/pages/implementations/ai_video_acquisition_page.dart';
 import 'package:fushi/src/pages/implementations/game_stream_client_page.dart';
 import 'package:fushi/src/pages/implementations/game_stream_library_page.dart';
-import 'package:fushi_engine/media/video/download/video_media_reference_codec.dart';
+import 'package:fushi_engine/media/video/discovery/video_media_reference_codec.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi/src/media/drag_drop/drop_surface_scope.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';

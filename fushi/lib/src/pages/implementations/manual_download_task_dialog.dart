@@ -19,7 +19,7 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataMediaKind;
 import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
-import 'package:fushi/src/media/downloads/download_execution_target.dart';
+import 'package:fushi/src/media/download_tasks/download_execution_target.dart';
 import 'package:fushi/src/media/torrent/torrent_file_selection.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/sync/interconnect_download_client.dart';

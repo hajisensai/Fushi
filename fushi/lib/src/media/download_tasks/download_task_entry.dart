@@ -1,5 +1,5 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/media/downloads/download_batch.dart';
+import 'package:fushi/src/media/download_tasks/download_batch.dart';
 import 'package:fushi/src/media/media_search_text.dart';
 
 /// Presentation metadata only. The source service remains the owner of actions.

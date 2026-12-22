@@ -7,13 +7,13 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
-import 'package:fushi_engine/media/torrent/download_save_root.dart';
+import 'package:fushi_engine/storage/download_save_root.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
-  group('TorrentSaveRoots 认根规则', () {
+  group('DownloadSaveRoots 认根规则', () {
     test('未配置时活动根 = 默认根，行为与可配置之前一致', () {
-      final TorrentSaveRoots roots = resolveTorrentSaveRoots(
+      final DownloadSaveRoots roots = resolveDownloadSaveRoots(
         defaultRoot: p.join('C:', 'docs', 'anime_downloads', 'content'),
         configuredRoot: '',
       );
@@ -31,7 +31,7 @@ void main() {
     test('改目录后：新任务落新根，旧根仍被认（旧任务不丢）', () {
       final String oldRoot = p.join('C:', 'docs', 'anime_downloads', 'content');
       final String newRoot = p.join('D:', 'media', 'downloads');
-      final TorrentSaveRoots roots = resolveTorrentSaveRoots(
+      final DownloadSaveRoots roots = resolveDownloadSaveRoots(
         defaultRoot: oldRoot,
         configuredRoot: newRoot,
       );
@@ -69,7 +69,7 @@ void main() {
       final String root0 = p.join('C:', 'docs', 'content');
       final String root1 = p.join('D:', 'one');
       final String root2 = p.join('E:', 'two');
-      final TorrentSaveRoots roots = resolveTorrentSaveRoots(
+      final DownloadSaveRoots roots = resolveDownloadSaveRoots(
         defaultRoot: root0,
         configuredRoot: root2,
         history: <String>[root1],
@@ -85,11 +85,11 @@ void main() {
     });
 
     test('withActive 把旧活动根降级为历史根，不丢任何一代', () {
-      final TorrentSaveRoots first = TorrentSaveRoots(
+      final DownloadSaveRoots first = DownloadSaveRoots(
         active: p.join('C:', 'a'),
       );
-      final TorrentSaveRoots second = first.withActive(p.join('D:', 'b'));
-      final TorrentSaveRoots third = second.withActive(p.join('E:', 'c'));
+      final DownloadSaveRoots second = first.withActive(p.join('D:', 'b'));
+      final DownloadSaveRoots third = second.withActive(p.join('E:', 'c'));
       expect(third.active, p.normalize(p.join('E:', 'c')));
       expect(third.all.length, 3);
       for (final List<String> parts in <List<String>>[
@@ -110,7 +110,7 @@ void main() {
     });
 
     test('分类目录下的子文件夹仍算本任务（用户整理内容后不蒸发）', () {
-      final TorrentSaveRoots roots = TorrentSaveRoots(
+      final DownloadSaveRoots roots = DownloadSaveRoots(
         active: p.join('D:', 'dl'),
       );
       expect(
@@ -126,7 +126,7 @@ void main() {
 
     test('构造去重 + 规范化（尾斜杠 / . 段不产生重复根）', () {
       final String active = p.join('D:', 'dl') + p.separator;
-      final TorrentSaveRoots roots = TorrentSaveRoots(
+      final DownloadSaveRoots roots = DownloadSaveRoots(
         active: active,
         legacy: <String>[
           p.join('D:', 'dl'),
@@ -141,7 +141,7 @@ void main() {
     });
 
     test('历史根有上限，不会无限增长', () {
-      TorrentSaveRoots roots = TorrentSaveRoots(active: p.join('D:', 'r0'));
+      DownloadSaveRoots roots = DownloadSaveRoots(active: p.join('D:', 'r0'));
       for (int i = 1; i <= kMaxSaveRootHistory + 5; i++) {
         roots = roots.withActive(p.join('D:', 'r$i'));
       }
@@ -245,7 +245,7 @@ void main() {
     });
 
     test('分类过滤认领任意来源下的同分类暂存目录（含子目录），不认别的分类', () {
-      final TorrentSaveRoots roots = TorrentSaveRoots(
+      final DownloadSaveRoots roots = DownloadSaveRoots(
         active: p.join('C:', 'downloads'),
       );
       final String incoming = sourceIncomingCategoryPath(sourceRoot, 'fushi');

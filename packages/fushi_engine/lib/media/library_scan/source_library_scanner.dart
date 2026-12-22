@@ -49,7 +49,7 @@ import 'package:fushi_engine/media/video/video_sidecar.dart'
         pickSidecarWithScriptSniff,
         sidecarSubtitlesNeedingScriptSniff;
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart';
-import 'package:fushi_engine/media/torrent/download_save_root.dart'
+import 'package:fushi_engine/storage/download_save_root.dart'
     show isSourceIncomingPath;
 import 'package:fushi_engine/epub/book_content_restore.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';

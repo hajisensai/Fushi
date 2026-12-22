@@ -96,7 +96,7 @@ import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi_engine/sync/interconnect_device_name.dart';
 import 'package:fushi/src/sync/interconnect_link_pairing.dart';
-import 'package:fushi/src/media/downloads/download_execution_target.dart';
+import 'package:fushi/src/media/download_tasks/download_execution_target.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/windows_interconnect_firewall.dart';
 import 'package:fushi/src/sync/interconnect_dictionary_lookup_section.dart';

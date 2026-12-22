@@ -19,7 +19,7 @@ import 'package:fushi_engine/sync/downloads/host_download_host.dart'
         hostDownloadAddRequestOf,
         kHostDownloadDeleteFilesParamCapability;
 
-import 'package:fushi/src/media/downloads/download_execution_target.dart';
+import 'package:fushi/src/media/download_tasks/download_execution_target.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/ops/ctl_data_wire.dart';
 import 'package:fushi/src/sync/interconnect_host_channel.dart'

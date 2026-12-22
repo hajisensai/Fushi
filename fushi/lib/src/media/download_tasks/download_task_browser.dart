@@ -19,13 +19,13 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
-import 'package:fushi/src/media/downloads/download_task_card.dart';
+import 'package:fushi/src/media/download_tasks/download_task_card.dart';
 import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
-import 'package:fushi/src/media/downloads/download_batch.dart';
-import 'package:fushi/src/media/downloads/download_batch_failures_dialog.dart';
-import 'package:fushi/src/media/downloads/download_task_clear_completed_confirm.dart';
-import 'package:fushi/src/media/downloads/download_task_delete_confirm.dart';
-import 'package:fushi/src/media/downloads/download_task_entry.dart';
+import 'package:fushi/src/media/download_tasks/download_batch.dart';
+import 'package:fushi/src/media/download_tasks/download_batch_failures_dialog.dart';
+import 'package:fushi/src/media/download_tasks/download_task_clear_completed_confirm.dart';
+import 'package:fushi/src/media/download_tasks/download_task_delete_confirm.dart';
+import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
 import 'package:fushi/src/pages/shared/fushi_header_search_keys.dart'
     show FushiSearchFocusKeys;
 import 'package:fushi/src/utils/components/batch_action_bar.dart';
@@ -36,8 +36,8 @@ import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_search.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi/src/media/downloads/apple/apple_download_list_parts.dart';
-import 'package:fushi/src/media/downloads/apple/apple_download_task_row.dart'
+import 'package:fushi/src/media/download_tasks/apple/apple_download_list_parts.dart';
+import 'package:fushi/src/media/download_tasks/apple/apple_download_task_row.dart'
     show appleDownloadMenuPosition;
 import 'package:fushi/src/utils/components/glass/fushi_apple_popup_button.dart';
 
@@ -45,7 +45,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
     show FushiShellTitleScope;
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
-import 'package:fushi/src/media/downloads/download_page_skin.dart';
+import 'package:fushi/src/media/download_tasks/download_page_skin.dart';
 part 'apple/apple_download_task_browser.dart';
 
 enum DownloadTaskSort { created, title, progress, status }

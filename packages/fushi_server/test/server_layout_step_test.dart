@@ -8,7 +8,7 @@ import 'package:fushi_engine/foundation/host_steps.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart'
     show QbConnectionConfig;
-import 'package:fushi_engine/media/torrent/download_save_root.dart';
+import 'package:fushi_engine/storage/download_save_root.dart';
 import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart';
 import 'package:fushi_server/src/config/server_config.dart';
 import 'package:fushi_server/src/server_database_host_context.dart';
@@ -177,7 +177,7 @@ void main() {
       p.join(paths.downloads.path, 'anime'),
     );
     expect(
-      TorrentSaveRoots(active: paths.downloads.path).ownsCategoryPath(
+      DownloadSaveRoots(active: paths.downloads.path).ownsCategoryPath(
         savePathOf('documents/anime_downloads/resume/abc.resume')!,
         'anime',
       ),

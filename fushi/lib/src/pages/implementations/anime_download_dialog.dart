@@ -38,7 +38,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 
 import 'package:fushi/src/media/torrent/anime_download_matching.dart';
-import 'package:fushi_engine/media/torrent/download_timeouts.dart'
+import 'package:fushi_engine/utils/net/download_timeouts.dart'
     show kDownloadDiscoveryTimeout;
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/nyaa_client.dart';

@@ -257,7 +257,7 @@ import 'package:fushi/src/media/manga/reader/manga_reader_stream_ocr.dart'
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_client.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_volume_downloader.dart';
-import 'package:fushi_engine/media/torrent/download_timeouts.dart';
+import 'package:fushi_engine/utils/net/download_timeouts.dart';
 import 'package:fushi/src/media/torrent/video_download_legacy_importer.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart'
     show AudiobookshelfApi;

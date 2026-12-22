@@ -23,7 +23,7 @@ import 'package:fushi/src/media/audiobook/remote/audiobookshelf_stream_service.d
 import 'package:fushi/src/media/discovery/audiobookshelf_server_config.dart';
 import 'package:fushi/src/media/discovery/discovery_download_inline_status.dart';
 import 'package:fushi/src/media/discovery/sources/audiobookshelf_discovery_source.dart';
-import 'package:fushi/src/media/downloads/download_start_result.dart';
+import 'package:fushi/src/media/download_tasks/download_start_result.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/pages/implementations/download_actions.dart'
     show startDiscoveryItemDownload;

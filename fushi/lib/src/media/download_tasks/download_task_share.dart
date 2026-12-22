@@ -1,6 +1,6 @@
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
-import 'package:fushi/src/media/downloads/download_task_entry.dart';
+import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
 
 /// 只由下载页去取的任务来源：要打网络（互联 host 的代下载任务）或扫盘（下载根里
 /// 可重新入库的漫画）才拿得到，侧栏下载速览悬停时不重做这些事。

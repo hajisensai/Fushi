@@ -30,7 +30,7 @@ import 'package:fushi_engine/media/video/download/video_download_subscription_au
 import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart';
 import 'package:fushi_engine/media/video/download/video_download_subtitle_language.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
-import 'package:fushi_engine/media/video/download/video_subtitle_registry_source.dart';
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry_source.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart';
 import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sync.dart'
     show AutomaticSubtitleAligner;

@@ -21,7 +21,7 @@ import 'package:fushi_engine/media/media_extensions.dart'
     show isAudioOnlyMediaPath;
 import 'package:fushi_engine/media/metadata/credential_redaction.dart';
 import 'package:fushi_engine/media/torrent/download_relocate_service.dart';
-import 'package:fushi_engine/media/torrent/download_save_root.dart'
+import 'package:fushi_engine/storage/download_save_root.dart'
     show sourceIncomingCategoryPath;
 import 'package:fushi_engine/media/torrent/magnet_utils.dart';
 import 'package:fushi_engine/media/torrent/nyaa_client.dart' show kNyaaTrackers;
@@ -39,19 +39,20 @@ import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show discMemberBackingFilePath, discRootForMemberPath;
 import 'package:fushi_engine/media/video/disc/disc_library_import.dart';
-import 'package:fushi_engine/media/video/download/download_confirmed_identity.dart';
-import 'package:fushi_engine/media/video/download/video_download_disc_payload.dart'
+import 'package:fushi_engine/media/video/metadata/download_confirmed_identity.dart';
+import 'package:fushi_engine/media/video/library/video_download_disc_payload.dart'
     show expandDownloadSelectionToWholeDiscs;
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi_engine/media/video/download/video_download_organization.dart';
 import 'package:fushi_engine/media/video/download/video_download_organizer.dart';
-import 'package:fushi_engine/media/video/download/video_media_reference_codec.dart';
-import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
+import 'package:fushi_engine/media/video/discovery/video_media_reference_codec.dart';
+import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
+import 'package:fushi_engine/media/video/library/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/download/video_download_subtitle_language.dart';
 import 'package:fushi_engine/media/video/download/release_payload.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
-import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
-import 'package:fushi_engine/media/video/download/video_subtitle_registry_source.dart';
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry_source.dart';
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
@@ -168,10 +169,6 @@ class VideoDownloadEnqueueRequest {
   final int maxAttempts;
   final String? coverUrl;
 }
-
-/// 手动添加任务的 `resourceProvider` 值：这类任务没有发现身份，payload 来自
-/// 用户粘贴的磁力（`magnetUri` 列）或落盘的 .torrent 元数据文件。
-const String kManualVideoDownloadResourceProvider = 'manual';
 
 /// 目标来源失效时这条任务还能不能改绑到别的来源（BUG-2755）：受管任务、未完成、
 /// 文件还没最终落进来源（[VideoDownloadJobPlacement.targetSourceRebindable]，
@@ -562,44 +559,6 @@ TorrentPhase _persistedTorrentPhase(VideoDownloadJobRow job) {
   };
 }
 
-/// Splits a backend-reported relative path into trusted path segments.
-///
-/// `TorrentFileEntry.name` is persisted verbatim, so this string is fully
-/// backend controlled. It must never reach [p.join] unchecked: join discards
-/// its root when the second argument is absolute (`/etc/passwd`, `C:\...`),
-/// and `..` segments walk out of the managed root. Either one would let a
-/// hostile or broken backend aim file deletion at arbitrary device paths.
-/// Returns null when the relative path cannot be trusted.
-List<String>? safeManagedRelativeSegments(String relativePath) {
-  final String portable = relativePath.replaceAll(r'\', '/').trim();
-  if (portable.isEmpty ||
-      portable.startsWith('/') ||
-      RegExp(r'^[A-Za-z]:').hasMatch(portable)) {
-    return null;
-  }
-  final List<String> segments = portable.split('/');
-  if (segments.any((String segment) => segment.isEmpty || segment == '..')) {
-    return null;
-  }
-  return segments;
-}
-
-/// Resolves [relativePath] under [root] and proves the result stays inside it.
-/// Returns null when the relative path is untrusted or escapes the root.
-String? resolveManagedPathWithinRoot({
-  required String root,
-  required String relativePath,
-}) {
-  final List<String>? segments = safeManagedRelativeSegments(relativePath);
-  if (segments == null) return null;
-  final String normalizedRoot = p.normalize(p.absolute(root));
-  final String resolved = p.normalize(
-    p.absolute(p.joinAll(<String>[normalizedRoot, ...segments])),
-  );
-  if (!p.isWithin(normalizedRoot, resolved)) return null;
-  return resolved;
-}
-
 /// 一条已整理任务里随发布的纯音频（BD 附带的 CD / OST / 特典 CD）在本机的绝对路径。
 ///
 /// 整理只搬视频和原盘（种子 moveStorage 到受管来源根 [sourceRoot]），其余文件的
@@ -621,515 +580,6 @@ List<String> videoDownloadJobReleaseAudioPaths({
         relativePath: row.currentRelativePath,
       ),
 ];
-
-/// 删任务时下载后端里那颗种子的去向（[deletePersistedVideoDownloadJob] 的必填参数）。
-///
-/// 每个删除入口都必须说清它对后端做了什么：摘掉了（或确证已不在）是 [removed]；
-/// 没摘掉——后端离线 / 原后端已不是这台 / 不支持摘除 / 摘除被拒、又不能确证它已
-/// 不在 / 根本没有管线可问——是 [retained]。任务行照删（离线后端不能让任务删不掉），
-/// 但 retained 会随 [VideoDownloadJobDeleteIncomplete] 报给调用方：任务行一旦删了，
-/// 留在后端的种子就再没有任何记录指向它，静默成功等于制造一个永远做种、永远占盘的
-/// 孤儿（BUG-6279：fushi_host 删 7 个已完成任务，种子全留在 host 引擎里）。
-final class VideoDownloadBackendTorrentFate {
-  /// 后端里已没有这颗种子（本次摘掉，或确证本来就不在）。
-  const VideoDownloadBackendTorrentFate.removed() : retainedReason = null;
-
-  /// 种子可能还在后端：[reason] 说明为什么没摘掉（给人看）。任务行没记种子身份时
-  /// 不算留下（[deletePersistedVideoDownloadJob] 按任务行判）。
-  const VideoDownloadBackendTorrentFate.retained(String reason)
-    : retainedReason = reason;
-
-  /// null = [removed]。
-  final String? retainedReason;
-}
-
-/// 删任务时没能摘掉、可能仍留在原下载后端里的种子（[VideoDownloadJobDeleteIncomplete]）。
-final class VideoDownloadRetainedBackendTorrent {
-  const VideoDownloadRetainedBackendTorrent({
-    required this.torrentId,
-    required this.reason,
-  });
-
-  /// info hash（小写）。
-  final String torrentId;
-
-  /// 没摘掉的原因（给人看）。
-  final String reason;
-}
-
-/// Thrown when a delete request removed the durable job but left something
-/// behind: downloaded files that could not be removed (on Windows an open
-/// player or the download engine still holds a handle), and/or the torrent
-/// that may still be in the original download backend
-/// ([VideoDownloadBackendTorrentFate.retained]). The job row and the library
-/// rows of the files that really went away are already committed when this is
-/// thrown, so the surface never gets stuck in a half-deleted state; the caller
-/// only reports the remainder.
-class VideoDownloadJobDeleteIncomplete implements Exception {
-  const VideoDownloadJobDeleteIncomplete({
-    required this.deleteFiles,
-    this.paths = const <String>[],
-    this.retainedTorrent,
-  });
-
-  /// 这次删除是否要求连已下载文件一起删。
-  final bool deleteFiles;
-
-  /// 没删掉的已下载文件。
-  final List<String> paths;
-
-  /// 可能仍在原下载后端里的种子；null = 后端那边没有遗留。
-  final VideoDownloadRetainedBackendTorrent? retainedTorrent;
-
-  @override
-  String toString() => <String>[
-    if (paths.isNotEmpty)
-      '${paths.length} downloaded file(s) could not be '
-          'deleted: ${paths.map(p.basename).join(', ')}',
-    if (retainedTorrent case final VideoDownloadRetainedBackendTorrent t)
-      'the torrent ${t.torrentId} may still be in the download backend '
-          '(${t.reason}); remove it there',
-  ].join('; ');
-}
-
-/// 没有下载管线（下载后端没配好 / 还没起来）的删除入口：后端没问过，任务行记着的
-/// 种子按「可能还在」报。
-const VideoDownloadBackendTorrentFate kVideoDownloadNoPipelineTorrentFate =
-    VideoDownloadBackendTorrentFate.retained(
-      'the download backend is not running on this device, so it was not '
-      'asked to remove the torrent',
-    );
-
-/// 任务行记的后端种子身份（小写；没有 = 空串）。
-/// 投递前的 torrentHash 只为去重占位，不能据此操作同名的外部种子或误报「种子仍留在后端」。
-/// 已经越过投递阶段的历史行允许只存 hash。
-String _videoDownloadJobTorrentId(VideoDownloadJobRow job) {
-  final String? handle =
-      job.backendTaskId ??
-      (job.stage == VideoDownloadJobStage.enqueue ? null : job.torrentHash);
-  return handle?.trim().toLowerCase() ?? '';
-}
-
-/// 「下载时跳过特典」自动取消选择的文件行：`selected: false` + `kind: 'extra'`。
-///
-/// 整理阶段写 `kind: 'extra'` 的行都是选中的（只排布选中文件），手动选卷写的
-/// 行是 `kind: 'other'`，所以这两个条件合起来唯一标出自动跳过的特典。
-bool _isAutoSkippedExtraRow(VideoDownloadJobFileRow row) =>
-    !row.selected && row.kind == 'extra';
-
-/// 用户是否**亲手**选过文件（手动选卷 / 选单文件）。
-///
-/// 这决定任务是否共享一颗「用户只要其中一部分」的合集 torrent：重新投递要走
-/// 暂停添加 + 写优先级（只有 .torrent 元数据能做到），删除只能删选中的文件、
-/// 不能让后端连合集一起删。自动跳过的特典不算——那条任务仍是整颗 torrent 的
-/// 唯一主人：磁力照常重加、删除照常整颗连文件删，否则磁力任务一掉进重新投递
-/// 就永远卡在「需要 .torrent 元数据」，删除还会把特典残片留在盘上。
-///
-/// 「有没有被跳过的行」（整理排除、完成时的行状态）仍用 `!row.selected`，
-/// 那里两种来源的语义相同。
-bool _hasUserFileSelection(Iterable<VideoDownloadJobFileRow> rows) => rows.any(
-  (VideoDownloadJobFileRow row) =>
-      !row.selected && !_isAutoSkippedExtraRow(row),
-);
-
-/// Deletes the durable half of a job independently of the active pipeline.
-/// Only exact file/link paths recorded by this job are removed; directories
-/// are deliberately never deleted recursively (only directories those files
-/// leave empty are pruned, see [pruneEmptyVideoDownloadDirectories]), and a
-/// backend-reported relative
-/// path is only used when it provably resolves inside the observed save path.
-///
-/// Files are removed before their library rows, and a library row only goes
-/// away once its file is really gone: a file kept alive by an open handle
-/// stays playable instead of leaving an untracked orphan on disk. The durable
-/// job row is always removed, so a partial failure is reportable
-/// ([VideoDownloadJobDeleteIncomplete]) instead of leaving behind a job that
-/// repeats half of the deletion on every retry.
-///
-/// [pathMappings] 是该任务所属后端配置档（`job.backendProfileId`）的显式路径
-/// 映射（见 [videoDownloadPathMappingsForProfile]）；空 = 只在下载器与本机同视角
-/// 时解释 `observedSavePath`。
-///
-/// [backendTorrent] 是调用方对后端种子做了什么（见 [VideoDownloadBackendTorrentFate]）：
-/// 没有管线可问后端的入口传 retained。任务行记着种子、种子又没摘掉时，任务行删完后
-/// 随 [VideoDownloadJobDeleteIncomplete] 报出来。
-Future<void> deletePersistedVideoDownloadJob({
-  required FushiDatabase database,
-  required VideoDownloadJobRow job,
-  required bool deleteFiles,
-  required Iterable<VideoDownloadPathMapping> pathMappings,
-  required VideoDownloadBackendTorrentFate backendTorrent,
-}) async {
-  final List<String> undeleted = <String>[];
-  if (deleteFiles) {
-    final List<VideoDownloadJobFileRow> files = await database
-        .getVideoDownloadJobFiles(job.jobId);
-    final bool selective = _hasUserFileSelection(files);
-    final List<VideoDownloadJobSubtitleRow> subtitles = await database
-        .getVideoDownloadJobSubtitles(job.jobId);
-    final Set<String> managedPaths = <String>{
-      for (final VideoDownloadJobFileRow file in files)
-        if (!selective || file.selected)
-          if (rootRegistry
-                  .tryResolveNullable(file.finalAbsolutePath)
-                  ?.trim()
-                  .isNotEmpty ==
-              true)
-            p.normalize(
-              rootRegistry.localPathOrEmpty(file.finalAbsolutePath!).trim(),
-            ),
-      for (final VideoDownloadJobSubtitleRow subtitle in subtitles)
-        if (rootRegistry
-                .tryResolveNullable(subtitle.finalPath)
-                ?.trim()
-                .isNotEmpty ==
-            true)
-          p.normalize(
-            rootRegistry.localPathOrEmpty(subtitle.finalPath!).trim(),
-          ),
-      for (final VideoDownloadJobSubtitleRow subtitle in subtitles)
-        if (rootRegistry
-                .tryResolveNullable(subtitle.stagedPath)
-                ?.trim()
-                .isNotEmpty ==
-            true)
-          p.normalize(
-            rootRegistry.localPathOrEmpty(subtitle.stagedPath!).trim(),
-          ),
-    };
-    // `observedSavePath` 是**后端坐标**（外接远端 qBittorrent 报告的是它那台
-    // 机器上的路径），必须经路径映射换成本机路径才能拼出要删的文件；映射不到
-    // （远端且没配映射）就不走这条兜底，绝不把远端路径当本机路径删（BUG-3539）。
-    final String observedSavePath =
-        rootRegistry.tryResolveNullable(job.observedSavePath)?.trim() ?? '';
-    final String? localSaveRoot = observedSavePath.isEmpty
-        ? null
-        : videoDownloadRemoteToLocal(
-            effectiveVideoDownloadPathMappings(
-              pathMappings,
-              sameMachineAnchors: <String?>[observedSavePath],
-            ),
-            observedSavePath,
-          );
-    if (localSaveRoot != null) {
-      for (final VideoDownloadJobFileRow file in files) {
-        if (selective && !file.selected) continue;
-        if (file.currentRelativePath.trim().isEmpty) continue;
-        final String? resolved = resolveManagedPathWithinRoot(
-          root: localSaveRoot,
-          relativePath: file.currentRelativePath,
-        );
-        if (resolved == null) {
-          engineLog.log(
-            'VideoDownloadJobDelete',
-            'Refused to delete a backend-reported path that escapes the '
-                'observed save path: ${file.currentRelativePath}',
-          );
-          continue;
-        }
-        managedPaths.add(resolved);
-      }
-    }
-    final Set<String> removedPaths = <String>{};
-    for (final String path in managedPaths) {
-      try {
-        final FileSystemEntityType type = await FileSystemEntity.type(
-          path,
-          followLinks: false,
-        );
-        if (type == FileSystemEntityType.directory) continue;
-        if (type == FileSystemEntityType.file) {
-          await File(path).delete();
-        } else if (type == FileSystemEntityType.link) {
-          await Link(path).delete();
-        }
-        removedPaths.add(path);
-      } on Object catch (error, stack) {
-        undeleted.add(path);
-        engineLog.log(
-          'VideoDownloadJobDelete',
-          'Failed to delete $path: $error',
-          stack,
-        );
-      }
-    }
-    if (localSaveRoot != null) {
-      await pruneEmptyVideoDownloadDirectories(
-        paths: managedPaths,
-        root: localSaveRoot,
-      );
-    }
-    final Set<String> removedNormalized = removedPaths
-        .map(normalizeVideoPath)
-        .toSet();
-    final VideoBookRepository repository = VideoBookRepository(database);
-    // 原盘标题（BUG-4245）按它背后的真实文件判：蓝光就是 `.mpls` 本身，DVD 是盘的
-    // `VIDEO_TS.IFO`（镜像是 `.iso`）——DVD title 路径是虚拟的，从不在删除清单里。
-    final List<String> deletedBookUids = <String>[
-      for (final VideoBookRow book in await repository.listAll())
-        if (removedNormalized.contains(
-              normalizeVideoPath(rootRegistry.localPathOrEmpty(book.videoPath)),
-            ) ||
-            removedNormalized.contains(
-              normalizeVideoPath(
-                discMemberBackingFilePath(
-                  rootRegistry.localPathOrEmpty(book.videoPath),
-                ),
-              ),
-            ))
-          book.bookUid,
-    ];
-    // 整个任务的入库行一次批量删（BUG-2949）：逐行调单条入口时，每集都要
-    // 各读一遍 media_images / video_books 全表、各开一个事务、各排一次封面互斥
-    // 锁——一季 24 集的种子就是 48 次全表扫描，删除按「集数 × 库大小」变慢。
-    if (deletedBookUids.isNotEmpty) {
-      await repository.deleteVideoBooksAndReclaimAssets(deletedBookUids);
-    }
-    database.notifyVideoLibraryChanged();
-  }
-  await database.deleteVideoDownloadJob(job.jobId);
-  final String torrentId = _videoDownloadJobTorrentId(job);
-  final String? retainedReason = torrentId.isEmpty
-      ? null
-      : backendTorrent.retainedReason;
-  if (retainedReason != null) {
-    engineLog.log(
-      'VideoDownloadJobDelete',
-      'Deleted job ${job.jobId} but its torrent $torrentId may still be in '
-          'the download backend (${job.backendKind}): $retainedReason',
-    );
-  }
-  if (undeleted.isNotEmpty || retainedReason != null) {
-    throw VideoDownloadJobDeleteIncomplete(
-      deleteFiles: deleteFiles,
-      paths: List<String>.unmodifiable(undeleted),
-      retainedTorrent: retainedReason == null
-          ? null
-          : VideoDownloadRetainedBackendTorrent(
-              torrentId: torrentId,
-              reason: retainedReason,
-            ),
-    );
-  }
-}
-
-/// 删完一条任务的文件后，自下而上回收这些文件所在、**已经变空**的目录
-/// （fuQcFmZZxb / BUG-3817：整理器建的 `<作品>/Season 01/`、`<作品>/Extras/…`、
-/// 种子原目录在文件删光后整棵空壳留在来源里）。
-///
-/// 只删空目录：`Directory.delete()` 不带 recursive，目录里还有任何东西（用户自己
-/// 放的文件、别的任务的文件）就抛错、就此停手，这一支不再往上走。只在 [root]
-/// **之内**动，[root] 本身（受管来源根 / 下载保存根）永远保留。best-effort：回收
-/// 失败只少删空目录，不影响任务删除。
-Future<void> pruneEmptyVideoDownloadDirectories({
-  required Iterable<String> paths,
-  required String root,
-}) async {
-  final String normalizedRoot = p.normalize(p.absolute(root));
-  // 已删掉（或本来就不存在）的目录：别的路径再走到这里时直接往上，不必重试。
-  // 非空目录**不**记：它可能只是因为兄弟空目录还没轮到才非空，后面的路径删完
-  // 兄弟后会再试一次。
-  final Set<String> gone = <String>{};
-  for (final String path in paths) {
-    String directory = p.dirname(p.normalize(p.absolute(path)));
-    while (p.isWithin(normalizedRoot, directory)) {
-      final String key = platformPathKey(directory);
-      if (!gone.contains(key)) {
-        try {
-          final Directory entry = Directory(directory);
-          if (await entry.exists()) await entry.delete();
-        } on FileSystemException {
-          break;
-        }
-        gone.add(key);
-      }
-      directory = p.dirname(directory);
-    }
-  }
-}
-
-/// 任务与库行之间没有 id 级外键，唯一纽带是
-/// `VideoDownloadJobFiles.finalAbsolutePath`。归一走 [platformPathKey]（绝对化 +
-/// Windows 折大小写），**不用** `normalizeVideoPath`——后者不折大小写，Windows 上
-/// `D:\x\a.mkv` 与 `d:\x\a.mkv` 会漏命中。
-List<VideoDownloadJobFileRow> _jobFilesMatching(
-  List<VideoDownloadJobFileRow> files,
-  Set<String> pathKeys,
-) => <VideoDownloadJobFileRow>[
-  for (final VideoDownloadJobFileRow file in files)
-    if ((rootRegistry
-                .tryResolveNullable(file.finalAbsolutePath)
-                ?.trim()
-                .isNotEmpty ??
-            false) &&
-        pathKeys.contains(
-          platformPathKey(
-            rootRegistry.localPathOrEmpty(file.finalAbsolutePath!).trim(),
-          ),
-        ))
-      file,
-];
-
-/// 记过 [keys]（[platformPathKey]）里任一路径的任务，连同命中的文件行。文件表一次读完
-/// 按任务分组（不逐任务查，BUG-4748），只按命中的任务 id 取任务行，不扫全部任务。
-Future<List<(VideoDownloadJobRow, List<VideoDownloadJobFileRow>)>>
-_jobsWithFilesMatching(FushiDatabase database, Set<String> keys) async {
-  final Map<String, List<VideoDownloadJobFileRow>> hitsByJob =
-      <String, List<VideoDownloadJobFileRow>>{};
-  for (final MapEntry<String, List<VideoDownloadJobFileRow>> entry
-      in (await database.getAllVideoDownloadJobFilesByJob()).entries) {
-    final List<VideoDownloadJobFileRow> hit = _jobFilesMatching(
-      entry.value,
-      keys,
-    );
-    if (hit.isNotEmpty) hitsByJob[entry.key] = hit;
-  }
-  if (hitsByJob.isEmpty) {
-    return const <(VideoDownloadJobRow, List<VideoDownloadJobFileRow>)>[];
-  }
-  return <(VideoDownloadJobRow, List<VideoDownloadJobFileRow>)>[
-    for (final VideoDownloadJobRow job
-        in await database.getVideoDownloadJobsByIds(hitsByJob.keys))
-      (job, hitsByJob[job.jobId]!),
-  ];
-}
-
-/// 库侧「同时删除本地文件」**删磁盘之前**必须先跑这一步：把即将消失的
-/// [candidatePaths] 在下载后端标成不下载（[TorrentFilePriority.skip]）。
-///
-/// 顺序不能反。种子还在后端做种时，文件先消失、后端还按 normal 优先级期待它，
-/// 下一次校验就把整个种子停掉，同一种子里别的集跟着断。先 skip 再删，中间那一
-/// 瞬间后端本来就已经不再期待这个文件。
-///
-/// best-effort：后端离线 / 不支持文件优先级 / 种子已不在，都只记日志不阻塞删除
-/// ——但**不再静默**：以前 `on Object { return false; }` 把所有失败吃掉，用户和
-/// 日志两头都看不到「skip 没设上，一会儿种子要停」。
-Future<void> prepareVideoDownloadJobsForLocalDelete({
-  required FushiDatabase database,
-  required Iterable<String> candidatePaths,
-  VideoDownloadPipelineService? pipeline,
-}) async {
-  if (pipeline == null) return;
-  final Set<String> keys = <String>{
-    for (final String path in candidatePaths) platformPathKey(path),
-  };
-  if (keys.isEmpty) return;
-  for (final (VideoDownloadJobRow job, List<VideoDownloadJobFileRow> hit)
-      in await _jobsWithFilesMatching(database, keys)) {
-    for (final VideoDownloadJobFileRow file in hit) {
-      if (file.backendFileIndex == null) continue;
-      await pipeline.skipBackendFile(job, file.backendFileIndex!);
-    }
-  }
-}
-
-/// 库侧删视频且用户勾了「同时删除本地文件」后，把已从磁盘消失的 [deletedPaths]
-/// 对账回下载任务——这是 [deletePersistedVideoDownloadJob]（任务侧删 → 联动删库行）
-/// 的反方向。
-///
-/// 命中的任务分两档，判据是**归属**而不是存在性检查：
-/// - **这个任务记录过的视频产物（kind=video 文件 + 已落位原盘）被本次删除全部覆盖**
-///   （且任务已终态）→ 任务
-///   已经没有任何视频产物，删任务行 + 删本任务显式记录过的其余文件（字幕/附件），
-///   并**只摘种子、不让下载引擎删数据**（`deleteBackendPayload: false`）：引擎删的
-///   是它自己记账的整个 save_path，范围远超本任务记录过的文件。
-/// - 否则（只删了部分集 / 有 video 行没记路径 / 任务还在跑）→ 任务保留，只把命中
-///   的文件行标 `skipped`，任务页不再把它当已入库文件展示。
-///
-/// 以前这里拿「其它集的 DB 路径 `File.exists()`」当判据：用户改名、移动、换盘符、
-/// qB 改保存路径，判据就翻成「别的视频都没了」，删一集连带整个种子在磁盘上还好好
-/// 的其它集一起被删；`finalAbsolutePath` 为空的行被 `continue` 当成「不存在」，是
-/// 同方向的第二个洞。归属判据只看这个任务自己记过什么，不问磁盘。
-///
-/// 全程 best-effort：任务对账失败只记 ErrorLog，视频与文件早已删掉，不回滚。
-Future<void> reconcileVideoDownloadJobsAfterLocalDelete({
-  required FushiDatabase database,
-  required Set<String> deletedPaths,
-  VideoDownloadPipelineService? pipeline,
-}) async {
-  if (deletedPaths.isEmpty) return;
-  final Set<String> deletedKeys = <String>{
-    for (final String path in deletedPaths) platformPathKey(path),
-  };
-  // 文件表一次读完按任务分组，不逐任务查（BUG-4748）。快照在循环前取足够：
-  // 每个任务的整删 / 标 skipped 只动它自己的文件行，不影响别的任务的判定。
-  final Map<String, List<VideoDownloadJobFileRow>> filesByJob = await database
-      .getAllVideoDownloadJobFilesByJob();
-  for (final (VideoDownloadJobRow job, List<VideoDownloadJobFileRow> hit)
-      in await _jobsWithFilesMatching(database, deletedKeys)) {
-    final List<VideoDownloadJobFileRow> files =
-        filesByJob[job.jobId] ?? const <VideoDownloadJobFileRow>[];
-    // 「不在跑」的任务才可能整删。needsAttention 与 failed 同属停泊态（没有 worker
-    // 持有它，等人处理）：最常见的是文件已入库、刮削待确认 / 失败停在这里。用户把
-    // 它的视频全删了，本身就是对「这条任务怎么处理」的回答——此前只认终态，这类
-    // 任务只被标 skipped，非视频资源（扫图 / CD / 字体）与目录永远留在盘上
-    // （fuQcFmZZxb / BUG-3817）。active 仍绝不整删：worker 可能正在落文件。
-    final bool terminal =
-        job.lifecycle == VideoDownloadJobLifecycle.completed ||
-        job.lifecycle == VideoDownloadJobLifecycle.cancelled ||
-        job.lifecycle == VideoDownloadJobLifecycle.failed ||
-        job.lifecycle == VideoDownloadJobLifecycle.needsAttention;
-    final Set<int> hitIds = <int>{for (final f in hit) f.id};
-    // 任务的视频产物 = 每条 kind=video 行各算一件，加上每张已落位的原盘各算一件
-    // （盘内文件行是 kind=other，靠 [videoDownloadJobDiscs] 从路径认回盘，
-    // BUG-4245）。只数 video 行的话，纯原盘任务的产物清单永远是空的，库里把它的
-    // 内容全删了任务也不会整删（gfaUPNp-EI）。
-    final List<Set<int>> products = <Set<int>>[
-      for (final VideoDownloadJobFileRow file in files)
-        if (file.kind == 'video') <int>{file.id},
-      for (final VideoDownloadJobDisc disc in videoDownloadJobDiscs(files))
-        disc.fileIds,
-    ];
-    // 「这个任务的视频产物全没了」= 至少有一件产物，且每件都被本次删除覆盖：
-    // video 行要在命中里，原盘要整张盘的文件行都在命中里。没记路径的 video 行
-    // 不算被覆盖——判不出它指向哪，就不能拿它当整删的依据。
-    final bool allVideoProductsDeleted =
-        products.isNotEmpty &&
-        products.every((Set<int> ids) => hitIds.containsAll(ids));
-    try {
-      if (terminal && allVideoProductsDeleted) {
-        if (pipeline != null) {
-          await pipeline.deleteJob(
-            job.jobId,
-            deleteFiles: true,
-            deleteBackendPayload: false,
-          );
-        } else {
-          // 没有流水线 = 拿不到核对过身份的后端绑定：只按同机视角解释任务的
-          // 后端保存位置，远端坐标不解释、不删（已整理文件仍按
-          // finalAbsolutePath 精确删除）。
-          await deletePersistedVideoDownloadJob(
-            database: database,
-            job: job,
-            deleteFiles: true,
-            pathMappings: const <VideoDownloadPathMapping>[],
-            backendTorrent: kVideoDownloadNoPipelineTorrentFate,
-          );
-        }
-      } else {
-        final int now = DateTime.now().millisecondsSinceEpoch;
-        for (final VideoDownloadJobFileRow file in hit) {
-          await database.updateVideoDownloadJobFile(
-            file.id,
-            VideoDownloadJobFilesCompanion(
-              status: const Value<String>(VideoDownloadJobFileStatus.skipped),
-              updatedAt: Value<int>(now),
-            ),
-          );
-        }
-      }
-    } on VideoDownloadJobDeleteIncomplete {
-      // 任务已删、遗留（被占用的文件 / 没摘掉的种子）已由
-      // [deletePersistedVideoDownloadJob] 逐条记进 ErrorLog；库侧删除不回滚。
-    } on Object catch (error, stack) {
-      engineLog.log(
-        'VideoDownloadJobReconcile',
-        'Failed to reconcile job ${job.jobId} after local delete: $error',
-        stack,
-      );
-    }
-  }
-}
 
 typedef VideoDownloadBackendResolver =
     Future<VideoDownloadBackendBinding?> Function(VideoDownloadJobRow job);
@@ -1484,7 +934,8 @@ final class VideoDownloadPipelineHooks {
 /// 用户操作和撤销共享任务写队列。后台工作仍由原有数据库租约和生命周期 CAS 仲裁。
 final EntityWriteGate<String> downloadJobWrites = EntityWriteGate<String>();
 
-class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
+class VideoDownloadPipelineService
+    implements VideoDownloadTaskSnapshotSource, VideoDownloadJobController {
   VideoDownloadPipelineService({
     required this.database,
     required this.resourceRegistry,
@@ -2029,7 +1480,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
       }
       final List<VideoDownloadJobFileRow> rows = await database
           .getVideoDownloadJobFiles(sibling.jobId);
-      final bool siblingSelective = _hasUserFileSelection(rows);
+      final bool siblingSelective = hasUserVideoDownloadFileSelection(rows);
       final bool overlaps =
           selectedFileIndexes == null ||
           !siblingSelective ||
@@ -2961,7 +2412,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     final String torrentId = _jobTorrentId(job);
     final List<VideoDownloadJobFileRow> persistedFiles = await database
         .getVideoDownloadJobFiles(job.jobId);
-    final bool selective = _hasUserFileSelection(persistedFiles);
+    final bool selective = hasUserVideoDownloadFileSelection(persistedFiles);
     // 只有核对过身份（同一配置档）的绑定，它的路径映射才能拿来解释本任务的
     // 后端坐标；后端离线时退回「仅同机视角」，远端路径不解释、不删。
     List<VideoDownloadPathMapping> pathMappings =
@@ -3072,9 +2523,9 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
   //
   // 分类只在**投递**新种子时决定落点（TorrentBackend.addTorrent），不参与认领。
 
-  /// 与 [_videoDownloadJobTorrentId] 同一份口径（投递前 hash 仅去重占位）。
+  /// 与 [videoDownloadJobTorrentId] 同一份口径（投递前 hash 仅去重占位）。
   static String _jobTorrentId(VideoDownloadJobRow job) =>
-      _videoDownloadJobTorrentId(job);
+      videoDownloadJobTorrentId(job);
 
   /// 快照总线的绑定键：同一 kind / profile / fingerprint 就是同一个后端。
   static String _snapshotBindingKey(VideoDownloadJobRow job) => <String?>[

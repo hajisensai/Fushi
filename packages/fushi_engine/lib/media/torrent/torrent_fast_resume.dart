@@ -20,10 +20,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_engine/foundation/engine_log.dart';
-
-/// resume 目录名（`<documents>/anime_downloads/<这个>`），app 侧派生内置引擎
-/// resume 目录与数据根迁移改写 resume 时共用。
-const String kEmbeddedTorrentFastResumeDirName = 'resume';
+import 'package:fushi_engine/foundation/storage_area.dart'
+    show DataRootPathRebase;
 
 /// native `ht_save_resume_data` / `ht_load_resume_dir` 认的文件扩展名。
 const String kEmbeddedTorrentFastResumeExtension = '.resume';
@@ -109,7 +107,7 @@ Future<FastResumeRebase> rebaseFastResumeDirectory(
 }
 
 /// 一次 [rebaseFastResumeDirectory] 落盘的文件清单（BUG-3541），供后续步骤失败时写回原字节。
-final class FastResumeRebase {
+final class FastResumeRebase implements DataRootPathRebase {
   const FastResumeRebase._(this._files);
 
   final List<_FastResumeFile> _files;
@@ -118,6 +116,7 @@ final class FastResumeRebase {
   int get rewrittenCount => _files.length;
 
   /// 把改写过的文件写回原字节（尽力而为：单个文件写不回不影响其它，记日志）。
+  @override
   Future<void> revert() async {
     for (final _FastResumeFile file in _files) {
       try {

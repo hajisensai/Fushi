@@ -1,5 +1,5 @@
 import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
-import 'package:fushi_engine/media/video/download/video_download_disc_payload.dart'
+import 'package:fushi_engine/media/video/library/video_download_disc_payload.dart'
     show DownloadDiscRoot, downloadDiscRootOf, planDownloadDiscRoots;
 
 /// 添加种子时的文件勾选状态（qBittorrent 式「只下选中的文件」）。

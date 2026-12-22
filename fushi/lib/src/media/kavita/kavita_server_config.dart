@@ -13,8 +13,7 @@ library;
 import 'dart:convert';
 
 import 'package:fushi_engine/media/kavita/kavita_api.dart';
-import 'package:fushi_engine/media/torrent/torznab_client.dart'
-    show isSafeExternalProviderEndpoint;
+import 'package:fushi_engine/utils/net/provider_endpoint.dart';
 
 /// 偏好键：整份 Kavita 服务器清单（JSON 数组）。
 const String kKavitaServersPref = 'kavita_servers';

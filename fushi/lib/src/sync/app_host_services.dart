@@ -7,6 +7,8 @@
 /// 没接的槽位由 [AppHostServices.slots] 列出，`docs/agent/server-parity-gaps.md` 里 app 那张钩子表从它生成。
 library;
 
+import 'package:fushi_engine/sync/interconnect_module.dart';
+import 'package:fushi_engine/sync/optional_host_modules.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi_engine/media/music/host/engine_music_library_host.dart';
@@ -105,13 +107,14 @@ final class AppHostServices {
   final HostSlot<Future<HostJobManager> Function()> hostJobsFactory;
 
   /// 代下载。
-  final HostSlot<HostDownloadHost Function()> downloadsFactory;
+  final HostSlot<InterconnectHostModule Function()> downloadsFactory;
 
   /// 内容订阅。
-  final HostSlot<HostSubscriptionHost Function()> subscriptionsFactory;
+  final HostSlot<InterconnectHostModule Function()> subscriptionsFactory;
 
   /// 把本机 BT 引擎借给已配对设备。
-  final HostSlot<HostTorrentEngine Function()> torrentEngineFactory;
+  final HostSlot<PeerTorrentEngineModuleFactory Function()>
+  torrentEngineFactory;
 
   /// AI 助手会话。
   final HostSlot<HostAssistantProvider Function()> assistantFactory;

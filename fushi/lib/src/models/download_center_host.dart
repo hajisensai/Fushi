@@ -22,7 +22,7 @@ import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/media/manga/library/online_manga_reshelf.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
-import 'package:fushi_engine/media/torrent/download_save_root.dart';
+import 'package:fushi_engine/storage/download_save_root.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_client.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_slot.dart';
@@ -44,20 +44,20 @@ import 'package:fushi/src/media/torrent/video_download_legacy_importer.dart';
 import 'package:fushi/src/media/video/download/video_download_target_source.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
-import 'package:fushi/src/media/downloads/download_keep_alive_bindings.dart';
+import 'package:fushi/src/media/download_tasks/download_keep_alive_bindings.dart';
 import 'package:fushi/src/media/downloads/video_download_pipeline_runtime.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi_engine/media/video/download/download_runtime.dart';
-import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
+import 'package:fushi_engine/media/video/library/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_download_subtitle_language.dart';
-import 'package:fushi_engine/media/video/download/video_subtitle_registry_source.dart'
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry_source.dart'
     show FixedVideoSubtitleRegistrySource;
 import 'package:fushi_engine/media/video/disc/disc_library_import.dart'
     show DiscCollectionReadyHook;
 import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
-import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/subtitle/scraped_work_subtitle_backfill.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
 import 'package:fushi_engine/media/video/subtitle/download_subtitle_retry.dart';
@@ -393,7 +393,7 @@ class DownloadCenterHost extends ChangeNotifier {
   /// 内置下载根集合（懒建 host 时需要）。[startDownloadCenter] 里算好存下，
   /// 避免懒建路径再去 await 一次目录解析。TODO-1961：活动根 = 用户配置目录（未配置
   /// 或不可用时 = 默认根），历史根让改过目录的旧任务在下载页仍然可见。
-  TorrentSaveRoots? _embeddedTorrentSaveRoots;
+  DownloadSaveRoots? _embeddedTorrentSaveRoots;
 
   /// 默认下载根 `<documents>/anime_downloads/content`（设置页展示与「恢复默认」用）。
   String? _downloadDefaultSaveRoot;
@@ -480,7 +480,7 @@ class DownloadCenterHost extends ChangeNotifier {
     return _embeddedTorrentHostSlot.ensure(
       () {
         if (_embeddedTorrentHostCapabilities() == null) return null;
-        final TorrentSaveRoots roots = _embeddedTorrentSaveRoots!;
+        final DownloadSaveRoots roots = _embeddedTorrentSaveRoots!;
         final String resumeDir = _embeddedTorrentResumeDir!;
         return _openEmbeddedTorrentHost(
           EmbeddedTorrentHostOpenArgs(
@@ -860,11 +860,11 @@ class DownloadCenterHost extends ChangeNotifier {
     final String active = newRoot.trim().isEmpty
         ? downloadDefaultSaveRoot
         : newRoot.trim();
-    final TorrentSaveRoots? existing = _embeddedTorrentSaveRoots;
+    final DownloadSaveRoots? existing = _embeddedTorrentSaveRoots;
     if (existing != null) {
       _embeddedTorrentSaveRoots = existing.withActive(active);
     } else if (active.isNotEmpty) {
-      _embeddedTorrentSaveRoots = TorrentSaveRoots(
+      _embeddedTorrentSaveRoots = DownloadSaveRoots(
         active: active,
         legacy: <String>[
           if (previousActive.isNotEmpty) previousActive,
@@ -981,7 +981,7 @@ class DownloadCenterHost extends ChangeNotifier {
         configuredRoot = '';
       }
     }
-    _embeddedTorrentSaveRoots = resolveTorrentSaveRoots(
+    _embeddedTorrentSaveRoots = resolveDownloadSaveRoots(
       defaultRoot: defaultSaveRoot,
       configuredRoot: configuredRoot,
       history: decodeSaveRootHistory(prefs.downloadSaveRootHistory),
@@ -1805,7 +1805,7 @@ class DownloadCenterHost extends ChangeNotifier {
   /// 远程任务允许落盘的根：本机下载根（当前 + 历史）与本地受管视频来源根——对端
   /// 把这些目录挂过去、配一条路径映射，下载就直接进本机的库。
   Future<List<String>> _peerTorrentRoots() async {
-    final TorrentSaveRoots? saveRoots = _embeddedTorrentSaveRoots;
+    final DownloadSaveRoots? saveRoots = _embeddedTorrentSaveRoots;
     return <String>[
       if (saveRoots != null) ...<String>[saveRoots.active, ...saveRoots.legacy],
       for (final MediaSourceRow source

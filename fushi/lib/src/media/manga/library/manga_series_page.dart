@@ -5,7 +5,7 @@ import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/kavita/kavita_manga_sync.dart';
 import 'package:fushi/src/media/kavita/kavita_api_registry.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
-import 'package:fushi/src/media/downloads/download_source_method.dart';
+import 'package:fushi/src/media/download_tasks/download_source_method.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_cloudflare_action.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_web_login_page.dart';
 import 'package:drift/drift.dart'
@@ -26,7 +26,7 @@ import 'package:fushi/src/media/manga/library/manga_book_ocr.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_download_verdicts.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_list.dart';
 import 'package:fushi/src/media/manga/library/manga_series_download_banner.dart';
-import 'package:fushi/src/media/downloads/manga_download_tasks_section.dart'
+import 'package:fushi/src/media/download_tasks/manga_download_tasks_section.dart'
     show mangaDownloadTaskFocus;
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/browse_page.dart'
