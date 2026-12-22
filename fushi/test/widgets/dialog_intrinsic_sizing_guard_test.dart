@@ -1,3 +1,6 @@
+// tests-for-changes: fushi/lib/src/utils/components/**
+// tests-for-changes: fushi/lib/src/utils/adaptive/**
+//
 // BUG-6274 按类守卫：会进对话框正文的公共控件必须能回答固有尺寸。
 //
 // Flutter 的 AlertDialog（因而 FushiAlertDialog 的 MD3 分支）与 FushiAlertDialog
@@ -18,8 +21,6 @@
 // 对话框：会进就别用 LayoutBuilder（在用时量渲染尺寸，或写回答固有尺寸的
 // RenderBox），并把控件加进上面的表；确实只在页面级（页头、栏、封面墙……）
 // 才调高本文件里的计数，并在 [_pageLevelLayoutBuilders] 的注释里写明理由。
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -42,6 +43,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../helpers/source_corpus.dart';
 
 /// 一个会进对话框正文的公共控件。
 class _Control {
@@ -478,19 +481,9 @@ Map<String, int> _scanLayoutBuilders() {
     'lib/src/utils/components',
     'lib/src/utils/adaptive',
   ]) {
-    for (final FileSystemEntity entity in Directory(
-      root,
-    ).listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      int n = 0;
-      for (final String line in entity.readAsLinesSync()) {
-        final String trimmed = line.trimLeft();
-        if (trimmed.startsWith('//')) continue;
-        n += _layoutBuilderCall.allMatches(line).length;
-      }
-      if (n > 0) {
-        counts[entity.path.replaceAll(r'\', '/')] = n;
-      }
+    for (final SourceFile file in dartSourcesUnder(root)) {
+      final int n = _layoutBuilderCall.allMatches(file.maskedCode).length;
+      if (n > 0) counts[file.path] = n;
     }
   }
   return counts;
