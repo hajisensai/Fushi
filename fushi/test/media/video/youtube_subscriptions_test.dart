@@ -188,4 +188,29 @@ void main() {
     await owner.subscribe(_b);
     expect(owner.feeds.single.url, _b);
   });
+
+  test('BUG-6310：未订阅频道并发添加两次，第一次完成后退订，第二次迟到不得复活频道', () async {
+    final YoutubeSubscriptions owner = model();
+    final Completer<YoutubeSubscriptionFeed> first =
+        Completer<YoutubeSubscriptionFeed>();
+    final Completer<YoutubeSubscriptionFeed> second =
+        Completer<YoutubeSubscriptionFeed>();
+    int calls = 0;
+    fetch = (String _) => ++calls == 1 ? first.future : second.future;
+
+    final Future<YoutubeSubscriptionFeed> sub1 = owner.subscribe('@alpha');
+    final Future<YoutubeSubscriptionFeed> sub2 = owner.subscribe('@alpha');
+
+    first.complete(_feed(_a, <String>[_old]));
+    await sub1;
+    expect(owner.feeds.single.url, _a);
+
+    await owner.unsubscribe(_a);
+    expect(owner.feeds, isEmpty);
+
+    second.complete(_feed(_a, <String>[_new]));
+    await expectLater(sub2, throwsStateError);
+    expect(owner.feeds, isEmpty);
+    expect(model().feeds, isEmpty);
+  });
 }
