@@ -1022,7 +1022,7 @@ install: function(C) {
     // 纵向鼠标滚轮仍走 _paginate 固定窗口。invertSwipeDirection 管触摸/鼠标拖动与
     // 触控板两指滑（BUG-3358），不管鼠标滚轮。
     // VN 里拆不开又放不下的一屏（大表格）自己能滚：先滚完再翻屏。
-    if (r.scrollOverflowingScreen && r.scrollOverflowingScreen(e)) {
+    if (r.scrollOverflowingScreen(e)) {
       e.preventDefault();
       return;
     }
@@ -1171,9 +1171,7 @@ updateLive: function(patch) {
   var last = window.__fushiReaderMarginsLast;
   if (marginsChanged && last && window.__fushiApplyReaderMargins) {
     window.__fushiApplyReaderMargins(last.w, last.h);
-    if (window.fushiReader && window.fushiReader._snapMultiColumnMargin) {
-      window.fushiReader._snapMultiColumnMargin();
-    }
+    if (window.fushiReader) window.fushiReader.pageMarginsChanged();
   }
   return marginsChanged;
 }

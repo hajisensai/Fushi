@@ -48,6 +48,7 @@ R.INTERFACE = [
   'pageInfo',
   // ── 版面变化重锚 ──
   'setChromeInsets',
+  'pageMarginsChanged',
   'beginStyleReanchor',
   'commitStyleReanchor',
   'beginUiScaleReanchor',
@@ -100,6 +101,7 @@ R.INTERFACE = [
   'swipeTurnsPage',
   'touchDrivesPointerPan',
   'viewportScrollsNatively',
+  'scrollOverflowingScreen',
   'blankTapAdvances',
   'claimBoundaryTurn',
   'tryScrollAlongAxis',
@@ -113,6 +115,8 @@ R.INTERFACE = [
 R.unpagedSemantics = function() {
   return {
     pageInfo: function() { return null; },
+    // 没有列网格，边距变了不用凑整栏宽。
+    pageMarginsChanged: function() {},
     pageTurnBusy: function() { return false; },
     pendingPageTurnTarget: function() { return undefined; },
     finishPageTurnAnimation: function() {},
@@ -170,6 +174,8 @@ R.wholeDocumentSemantics = function() {
     },
     highlightSelectorCue: function() { return false; },
     blankTapAdvances: function() { return false; },
+    // 没有「一屏放不下的整块」：滚轮归翻页 / 原生滚动。
+    scrollOverflowingScreen: function() { return false; },
     reportTextLeadsScreenCues: function() {},
   };
 };

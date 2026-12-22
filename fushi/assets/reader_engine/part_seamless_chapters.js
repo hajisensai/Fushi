@@ -561,7 +561,7 @@ window.__fushiReaderParts.seamlessChapters = function(C) {
           insertHost(res.host, dir);
           finishHostStyles(res.host);
           var r = reader();
-          if (r && r._syncContinuousHeight) r._syncContinuousHeight();
+          if (r) r._syncContinuousHeight();
         });
       });
     }, function(err) {
@@ -849,20 +849,7 @@ window.__fushiReaderParts.seamlessChapters = function(C) {
       }
       if (last) {
         last.scrollIntoView({block: 'end', inline: 'nearest', behavior: 'instant'});
-        var insets = this._chromeInsets ? this._chromeInsets() : null;
-        if (insets) {
-          var afterRect = last.getBoundingClientRect();
-          if (this.isVertical()) {
-            if (insets.left > 0 && afterRect.left < insets.left) {
-              window.scrollBy({left: afterRect.left - insets.left, top: 0, behavior: 'instant'});
-            }
-          } else {
-            var bottomLimit = window.innerHeight - insets.bottom;
-            if (insets.bottom > 0 && afterRect.bottom > bottomLimit) {
-              window.scrollBy({left: 0, top: afterRect.bottom - bottomLimit, behavior: 'instant'});
-            }
-          }
-        }
+        this._scrollEndClearOfInsets(last);
       } else S.alignActiveEnd();
     };
   });

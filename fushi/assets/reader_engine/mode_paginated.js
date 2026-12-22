@@ -1544,6 +1544,9 @@ window.fushiReader = Object.assign({
   // 后的数，带小数的列宽每列差一点点，整章累积下来后面的页会越翻越偏（Chrome 实测 1000px
   // 宽、边距 50.37px、460 列偏 4.9px，正文被裁进页边）。每次从 __fushiReaderBaseMargins
   // 重算，不累积。
+  pageMarginsChanged: function() {
+    this._snapMultiColumnMargin();
+  },
   _snapMultiColumnMargin: function() {
     var base = window.__fushiReaderBaseMargins;
     if (!base || !(base.w > 0)) return;

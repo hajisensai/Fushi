@@ -87,6 +87,22 @@ window.fushiReader = Object.assign({
       right: read('--chrome-right-inset')
     };
   },
+  // 裸 scrollIntoView(block:'end') 对齐到物理视口边缘，底栏 / 竖排左侧安全区会压住
+  // 末行 / 末列；按实际 inset 补滚出来。无缝邻章的章末跳转共用。
+  _scrollEndClearOfInsets: function(last) {
+    var insets = this._chromeInsets();
+    var rect = last.getBoundingClientRect();
+    if (this.isVertical()) {
+      if (insets.left > 0 && rect.left < insets.left) {
+        window.scrollBy({left: rect.left - insets.left, top: 0, behavior: 'instant'});
+      }
+      return;
+    }
+    var limit = window.innerHeight - insets.bottom;
+    if (insets.bottom > 0 && rect.bottom > limit) {
+      window.scrollBy({left: 0, top: rect.bottom - limit, behavior: 'instant'});
+    }
+  },
 
 }, R.unpagedSemantics(), R.wholeDocumentSemantics(),
     R.sharedMethods(C), P.rubyGap(C), {
@@ -122,20 +138,7 @@ window.fushiReader = Object.assign({
     }
     if (last) {
       last.scrollIntoView({block: 'end', inline: 'nearest', behavior: 'instant'});
-      // 裸 scrollIntoView(block:'end') 对齐到物理视口边缘，底栏 / 竖排左侧安全区
-      // 会压住末行/末列；按实际 chrome inset 补滚出安全带。
-      var insets = this._chromeInsets();
-      var afterRect = last.getBoundingClientRect();
-      if (this.isVertical()) {
-        if (insets.left > 0 && afterRect.left < insets.left) {
-          window.scrollBy({left: afterRect.left - insets.left, top: 0, behavior: 'instant'});
-        }
-      } else {
-        var bottomLimit = window.innerHeight - insets.bottom;
-        if (insets.bottom > 0 && afterRect.bottom > bottomLimit) {
-          window.scrollBy({left: 0, top: afterRect.bottom - bottomLimit, behavior: 'instant'});
-        }
-      }
+      this._scrollEndClearOfInsets(last);
     } else {
       this._writeContinuousScroll(this.isVertical() ? -1e9 : 1e9);
     }

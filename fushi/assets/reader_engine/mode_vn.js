@@ -1648,7 +1648,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     var root = measurement.root;
     var content = measurement.content;
     if (!root || !root.getBoundingClientRect || !content.querySelectorAll) return true;
-    var annotations = content.querySelectorAll('rt, rtc');
+    var annotations = content.querySelectorAll(window.fushiSelection.rubyAnnotationSelector);
     if (!annotations.length) return true;
     var box = root.getBoundingClientRect();
     if (!box || !box.width || !box.height) return true;
