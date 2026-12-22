@@ -42,7 +42,6 @@ import 'package:fushi/src/models/app_model.dart'
 import 'package:fushi/src/pdf/pdf_horizontal_scroll_lock.dart';
 import 'package:fushi/src/pdf/pdf_page_ocr.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines_assembly.dart';
-import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_stream_ocr.dart';
 import 'package:fushi/src/media/video/graphic_subtitle_ocr.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart' show OcrRgbaImage;
@@ -803,10 +802,6 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
                 context: context,
                 db: appModel.database,
               ),
-              preference: MangaOcrEnginePreferenceKey.fromKey(
-                appModel.prefsRepo.mangaOcrEnginePreference,
-              ),
-              language: appModel.prefsRepo.mangaOcrLensLanguage,
             );
           },
         );
