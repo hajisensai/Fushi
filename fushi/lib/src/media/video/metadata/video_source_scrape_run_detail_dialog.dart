@@ -750,6 +750,14 @@ class _ManualBindingDialogState extends State<_ManualBindingDialog> {
                     initialValue: _idSource,
                     items: <DropdownMenuItem<VideoManualIdentitySource>>[
                       const DropdownMenuItem(
+                        value: VideoManualIdentitySource.anidb,
+                        child: Text('AniDB'),
+                      ),
+                      DropdownMenuItem(
+                        value: VideoManualIdentitySource.bangumi,
+                        child: Text(t.video_metadata_provider_bangumi),
+                      ),
+                      const DropdownMenuItem(
                         value: VideoManualIdentitySource.mal,
                         child: Text('MAL'),
                       ),

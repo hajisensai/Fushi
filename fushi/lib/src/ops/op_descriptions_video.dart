@@ -56,8 +56,6 @@ const String _video = '/api/admin/video';
 const String _player = '$_video/player';
 const String _jobs = '$_video/jobs';
 
-const List<String> _providers = <String>['anidb', 'mal', 'tmdb'];
-
 const OpParam _workIdParam = OpParam.string(
   'id',
   description:
@@ -97,7 +95,7 @@ List<OpDescription> _describeScrapeOps(OpDescribeKit kit) => <OpDescription>[
     method: 'GET',
     pattern: '$_video/works/:id/candidates',
     summary:
-        'Search metadata candidates (AniDB / MAL / TMDB) for a work, like the '
+        'Search metadata candidates (AniDB / MAL / TMDB / Bangumi) for a work, like the '
         '"re-scrape" search box. Read-only.',
     params: const <OpParam>[
       _workIdParam,
@@ -109,7 +107,7 @@ List<OpDescription> _describeScrapeOps(OpDescribeKit kit) => <OpDescription>[
       OpParam.string(
         'provider',
         description: 'Only this provider.',
-        enumValues: _providers,
+        enumValues: videoMetadataProviderKeys,
       ),
       OpParam.string(
         'type',
@@ -132,9 +130,9 @@ List<OpDescription> _describeScrapeOps(OpDescribeKit kit) => <OpDescription>[
       _workIdParam,
       OpParam.string(
         'provider',
-        description: 'anidb, mal or tmdb.',
+        description: 'anidb, mal, tmdb or bangumi.',
         required: true,
-        enumValues: _providers,
+        enumValues: videoMetadataProviderKeys,
       ),
       OpParam.string(
         'externalId',
@@ -266,8 +264,8 @@ List<OpDescription> _describeScrapeOps(OpDescribeKit kit) => <OpDescription>[
       OpParam.integer('index', description: 'pick: 1-based candidate number.'),
       OpParam.string(
         'provider',
-        description: 'identity: anidb, mal or tmdb.',
-        enumValues: _providers,
+        description: 'identity: anidb, mal, tmdb or bangumi.',
+        enumValues: videoMetadataProviderKeys,
       ),
       OpParam.string(
         'externalId',

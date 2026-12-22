@@ -156,7 +156,7 @@ void main() {
       expect(spec.path, '/api/admin/video/works/book%3Aa%20b/candidates');
       expect(spec.query, <String, String>{'provider': 'tmdb', 'q': '葬送のフリーレン'});
       expect(
-        () => _build('candidates', <String>['book:x', '--provider', 'bangumi']),
+        () => _build('candidates', <String>['book:x', '--provider', 'douban']),
         _usageError(),
       );
       expect(() => _build('candidates', <String>['x']), _usageError());
@@ -171,6 +171,32 @@ void main() {
       );
     });
 
+    test('Bangumi identities are normalized across the video commands', () {
+      expect(
+        _build('candidates', <String>[
+          'book:x',
+          '--provider',
+          'Bangumi',
+        ]).query?['provider'],
+        'bangumi',
+      );
+      for (final String action in <String>['identify', 'confirm']) {
+        expect(
+          _build(action, <String>[
+            if (action == 'identify') 'book:x',
+            '--provider',
+            'Bangumi',
+            '--id',
+            '12',
+          ]).body,
+          <String, Object?>{
+            if (action == 'confirm') 'action': 'identity',
+            'provider': 'bangumi',
+            'externalId': '12',
+          },
+        );
+      }
+    });
     test('identify：provider / id / type 校验与 body', () {
       final CtlRequestSpec spec = _build('identify', <String>[
         'collection:7',
@@ -577,7 +603,7 @@ void main() {
         <String>['1', '--provider', 'mal', '--id', '1'],
         <String>['0'],
         <String>['x'],
-        <String>['--provider', 'bangumi', '--id', '1'],
+        <String>['--provider', 'douban', '--id', '1'],
         <String>['--provider', 'mal'],
         <String>['--provider', 'mal', '--id', '-3'],
         <String>['1', '--wait'],

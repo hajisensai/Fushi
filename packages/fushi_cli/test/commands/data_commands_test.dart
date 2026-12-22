@@ -342,6 +342,21 @@ void main() {
       expect(() => build('dl', 'resume', <String>[]), usageError());
     });
 
+    test('add carries a Bangumi video identity to the download host', () {
+      expect(
+        build('dl', 'add', <String>[
+          'a.torrent',
+          '--kind',
+          'tv',
+          '--provider',
+          'bangumi',
+          '--external-id',
+          '123',
+        ]).body,
+        containsPair('metadataProvider', 'bangumi'),
+      );
+    });
+
     test('add 种子完整参数：目标库 / 字幕 / 文件 / 身份 / 设备 / 优先级', () {
       final CtlRequestSpec r = build('dl', 'add', <String>[
         'a.torrent',

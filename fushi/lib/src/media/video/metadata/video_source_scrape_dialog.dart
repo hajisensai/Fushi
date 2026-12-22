@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/media/video/metadata/video_metadata_provider_label.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -613,7 +614,7 @@ class _VideoSourceScrapeTaskPanelState
     VideoSourceScrapeManualRequest request,
   ) => switch (request.lookup) {
     final VideoMetadataLookup lookup =>
-      '${videoScrapeScopeLabel(request.source)} · ${lookup.provider.name.toUpperCase()} ${lookup.externalId}',
+      '${videoScrapeScopeLabel(request.source)} · ${videoMetadataShortLabel(lookup.provider.name)} ${lookup.externalId}',
     null =>
       '${videoScrapeScopeLabel(request.source)} · ${t.video_source_scrape_ai_identify}',
   };
@@ -741,7 +742,7 @@ class _VideoSourceScrapeTaskPanelState
               ),
               title: Text(
                 '${videoSourceScrapeRunStatusLabel(run.status)} · '
-                '${run.provider?.toUpperCase() ?? t.nav_video}',
+                '${run.provider == null ? t.nav_video : videoMetadataShortLabel(run.provider!)}',
               ),
               subtitle: Text(_runSubtitle(run)),
               subtitleMaxLines: 3,
