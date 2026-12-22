@@ -127,7 +127,7 @@ void main() {
   late FakeAnkiRepository ankiRepository;
   late AppModel appModel;
 
-  /// 本用例钉的库页布局。首页不随它变（BUG-6287），由专门用例守。
+  /// 本用例钉的库页布局。首页不随它变（BUG-6343），由专门用例守。
   ShellContentLayout dashboardLayout = ShellContentLayout.grid;
 
   /// true = 用户实际看到的 Fushi 主题（内容层走 Cupertino 组件）；false = 不带皮肤
@@ -5525,11 +5525,11 @@ void main() {
     }
   }
 
-  // BUG-6287：首页「继续」曾随库页布局换成一行半高色块横滑，在固定高的格子里错位、
+  // BUG-6343：首页「继续」曾随库页布局换成一行半高色块横滑，在固定高的格子里错位、
   // 留白、条目重复。首页外观只有一套，拼贴与封面网格画出来必须逐块相同。
   for (final Size size in const <Size>[Size(1280, 900), Size(412, 1200)]) {
     testWidgets(
-      'Fushi 主题 · ${size.width.toInt()} 宽：拼贴与封面网格下首页是同一套画面（BUG-6287）',
+      'Fushi 主题 · ${size.width.toInt()} 宽：拼贴与封面网格下首页是同一套画面（BUG-6343）',
       (WidgetTester tester) async {
         fushiTheme = true;
         useSize(tester, size);

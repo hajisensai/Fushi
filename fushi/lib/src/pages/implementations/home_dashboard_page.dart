@@ -525,7 +525,7 @@ class _HomeAvatarPillState extends ConsumerState<_HomeAvatarPill>
 /// - 页头：页名 + 更新胶囊（[HomeUpdatePill]，手机收进动作组图标）+ 动作组（更新中心
 ///   的未读条数画在铃铛上）+ 头像。
 /// - 下面是小组件网格（`home_dashboard_widget_cells.part.dart`），所有卡片同一种卡面，
-///   **不随库页布局（拼贴 / 封面网格）变**（BUG-6287）。
+///   **不随库页布局（拼贴 / 封面网格）变**（BUG-6343）。
 /// - 墨水屏保留旧版式（分区卡 + 横幅）。
 ///
 /// 书与阅读位置走 Riverpod provider（响应式）；视频 / 统计等本地聚合在
