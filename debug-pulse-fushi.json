@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-22T11:43:28Z",
+ "generatedAt": "2026-12-22T13:18:30Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "1fb37095b4df45b4ddeaafe57ed070db2d5a6ecf",
-  "seq": 38620
+  "sha": "792a0d69530f3d65312414cabf15e5c93a7d9c45",
+  "seq": 38624
  },
  "builds": [
   {
@@ -13,7 +13,7 @@
    "sha": "8122105a8d91cd69ce514320862d9af441142808",
    "unknown": false,
    "publishedAt": "2026-12-22T11:43:08Z",
-   "testflight": false,
+   "testflight": true,
    "baseSeq": 38544,
    "prs": [
     5478
@@ -108,9 +108,11 @@
   }
  ],
  "pending": {
-  "headSha": "1fb37095b4df45b4ddeaafe57ed070db2d5a6ecf",
-  "headSeq": 38620,
-  "prs": [],
+  "headSha": "792a0d69530f3d65312414cabf15e5c93a7d9c45",
+  "headSeq": 38624,
+  "prs": [
+   5483
+  ],
   "direct": [
    {
     "sha": "1fb37095b4df45b4ddeaafe57ed070db2d5a6ecf",
@@ -120,16 +122,20 @@
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "none"
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51065719811"
    },
    "windows": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51065719398"
    },
    "macos": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51065719398"
    },
    "ios": {
-    "state": "none"
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51065719398"
    }
   }
  },
@@ -168,6 +174,15 @@
    "mergedAt": "2026-12-22T08:13:23Z",
    "additions": 80,
    "deletions": 1,
+   "labels": []
+  },
+  "5483": {
+   "number": 5483,
+   "title": "首页与主屏小组件重做：拼贴与封面网格统一外观（BUG-6287）",
+   "author": "W1ght",
+   "mergedAt": "2026-12-22T13:09:51Z",
+   "additions": 4295,
+   "deletions": 4471,
    "labels": []
   }
  }
