@@ -5,8 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/platform/host_platform.dart';
-import 'package:fushi/src/prefs/app_pref_keys.dart';
-import 'package:fushi/src/prefs/pref_providers.dart';
+import 'package:fushi/src/platform/home_widgets/review_badge.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/platform/home_widgets/home_widget_channel.dart';
 import 'package:fushi/src/platform/home_widgets/home_widget_live_activities.dart';
@@ -14,8 +13,7 @@ import 'package:fushi/src/platform/home_widgets/home_widget_live_activities.dart
 /// 只读当前复习库。关闭时不打开复习库，切换期间不沿用上一个库的数字。
 final AutoDisposeProvider<int> reviewBadgeCountProvider =
     Provider.autoDispose<int>((AutoDisposeProviderRef<int> ref) {
-      if (!ref.watch(prefProvider(kReviewAppBadgePref)) ||
-          !ref.watch(srsModuleEnabledProvider)) {
+      if (!ref.watch(reviewBadgeEnabledProvider)) {
         return 0;
       }
       final AsyncValue<SrsDeckListData?> state = ref.watch(srsDeckListProvider);
@@ -89,8 +87,7 @@ class _AppleWidgetsHostState extends ConsumerState<AppleWidgetsHost>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (_started &&
         hostPlatform.isIOS &&
-        ref.read(prefProvider(kReviewAppBadgePref)) &&
-        ref.read(srsModuleEnabledProvider) &&
+        ref.read(reviewBadgeEnabledProvider) &&
         (state == AppLifecycleState.resumed ||
             state == AppLifecycleState.paused)) {
       // 前台恢复时可能已跨日或权限被改过；评分后直接回桌面也要读到最新计数。

@@ -1,11 +1,18 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/platform/host_platform.dart';
+import 'package:fushi/src/platform/home_widgets/review_badge.dart';
+import 'package:fushi/src/settings/setting_applicability.dart';
+import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi/src/platform/home_widgets/apple_widgets_host.dart';
 import 'package:fushi/src/platform/home_widgets/home_widget_channel.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart';
 import 'package:fushi/src/prefs/pref_providers.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
+
+class _Prefs extends Fake implements PrefStore {}
 
 class _Decks extends Fake implements SrsDeckListData {
   _Decks({this.rwkvPending = false});
@@ -21,6 +28,22 @@ class _Decks extends Fake implements SrsDeckListData {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  setUp(() => debugHostPlatformOverride = HostPlatform.ios);
+  tearDown(() => debugHostPlatformOverride = null);
+
+  test('only iOS with an enabled review module honors a saved opt-in', () {
+    final SettingApplicabilityInputs inputs = SettingApplicabilityInputs(
+      modules: const ModuleVisibility(<ModuleId>{ModuleId.srs}),
+      prefs: _Prefs(),
+    );
+    for (final HostPlatform platform in HostPlatform.values) {
+      debugHostPlatformOverride = platform;
+      expect(reviewBadgeApplicability.applies(inputs), platform.isIOS);
+      expect(effectiveReviewBadge(inputs, true), platform.isIOS);
+      expect(effectiveReviewBadge(inputs, false), isFalse);
+    }
+  });
 
   test(
     'off by default, disabled module never opens a store, switch clears stale counts',
@@ -39,7 +62,14 @@ void main() {
           prefRawProvider(
             kReviewAppBadgePref.name,
           ).overrideWith((Ref ref) => ref.watch(enabled) ? 'true' : null),
-          srsModuleEnabledProvider.overrideWith((Ref ref) => ref.watch(module)),
+          reviewBadgeInputsProvider.overrideWith(
+            (Ref ref) => SettingApplicabilityInputs(
+              modules: ModuleVisibility(<ModuleId>{
+                if (ref.watch(module)) ModuleId.srs,
+              }),
+              prefs: _Prefs(),
+            ),
+          ),
           srsDeckListProvider.overrideWith((Ref ref) async {
             reads++;
             return ref.watch(decks);
@@ -47,9 +77,10 @@ void main() {
         ],
       );
       addTearDown(container.dispose);
+      final List<int> writes = <int>[];
       final ProviderSubscription<int> count = container.listen<int>(
         reviewBadgeCountProvider,
-        (_, _) {},
+        (int? _, int next) => writes.add(next),
       );
       expect(count.read(), 0);
       container.read(enabled.notifier).state = true;
@@ -67,6 +98,7 @@ void main() {
       expect(count.read(), 9);
       container.read(module.notifier).state = false;
       expect(count.read(), 0);
+      expect(writes.last, 0);
       container.read(module.notifier).state = true;
       expect(count.read(), 9);
       container.read(enabled.notifier).state = false;
