@@ -539,8 +539,9 @@ fn run(
         })?,
         "resolve" => local_write(c, profile, req, |t, col| cmd::writes::resolve(t, col, req))?,
         "purge" => local_write(c, profile, req, |t, col| {
+            let before = super::scrub::erasures(t.conn(), col)?;
             let mut v = cmd::writes::purge(t, col, req)?;
-            cmd::collection_rebuild::purge_kept(t, profile, req, &mut v)?;
+            cmd::collection_rebuild::purge_kept(t, profile, req, before, &mut v)?;
             Ok(v)
         })?,
         "checkpoint" => local_write(c, profile, req, |t, col| {

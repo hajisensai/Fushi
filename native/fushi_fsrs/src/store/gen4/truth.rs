@@ -483,7 +483,7 @@ pub struct Truth<'c> {
     conn: &'c Connection,
     st: RefCell<State>,
     no_deps: Arc<Vv>,
-    /// 这个会话里有操作落成了空洞（[Truth::advance_purge]）：提交之后要做字节层收尾（`scrub.rs`）。
+    /// 这个会话里有内容被抹掉（[Truth::owe_scrub]）：提交之后要做字节层收尾（`scrub.rs`）。
     voided: Cell<bool>,
     /// 库句柄的缓存配置记忆（`cache.rs` [super::cache::CfgMemo]，`kernel.rs` `G4Core::truth` 给）。没有 = 每次现算。
     cfg_memo: Option<Arc<super::cache::CfgMemo>>,
@@ -698,7 +698,15 @@ impl<'c> Truth<'c> {
         self.conn
     }
 
-    /// 取走「这个会话里有操作落成了空洞」（[Truth::advance_purge]）：写命令提交之后据此做字节层收尾（`scrub.rs`）。
+    /// 这个事务删掉了可能含有「彻底清除」原文的行（落空洞、整个丢掉一份集合）：同一个事务里记下欠一次字节层收尾，并让写命令
+    /// 提交之后立刻做（`scrub.rs`）。唯一入口。
+    pub(crate) fn owe_scrub(&self) -> Result<(), String> {
+        super::scrub::mark_due(self.conn)?;
+        self.voided.set(true);
+        Ok(())
+    }
+
+    /// 取走「这个会话欠一次字节层收尾」（[Truth::owe_scrub]）：写命令提交之后据此做字节层收尾（`scrub.rs`）。
     pub(crate) fn take_voided(&self) -> bool {
         self.voided.replace(false)
     }
@@ -3214,8 +3222,8 @@ impl<'c> Truth<'c> {
             // 的件改成待删（由重切件同名重写或删掉；`sync_state.rs` [Truth::relay_purged]），同一个事务。
             self.relay_purged(col, &target.device, target.seq)?;
             // 字节层：原文还在空闲空间与 WAL 旧帧里，提交之后要收尾（`scrub.rs`）。同一个事务里记下欠着的收尾。
-            super::scrub::mark_due(self.conn)?;
-            self.voided.set(true);
+            self.owe_scrub()?;
+            super::scrub::note_erasure(self.conn, col)?;
             Ok(true)
         })
     }

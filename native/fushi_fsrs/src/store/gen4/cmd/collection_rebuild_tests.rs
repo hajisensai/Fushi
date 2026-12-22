@@ -613,6 +613,135 @@ fn writes_during_the_build_are_neither_lost_nor_left_out() {
     assert_eq!(text(&mut d, N2), None);
 }
 
+/// 比较的快照之后、那一段写进暂存集合之前，原库彻底清除了它：之后的每一段都不再写它，哪份集合里都没有原文。每一个段间都试。
+#[test]
+fn content_purged_after_the_snapshot_is_never_written_back() {
+    let mut tried = 0;
+    for at in 1.. {
+        let mut d = device("rblate");
+        d.write(T1 + 3, N3, "secret-late");
+        let h = d.h as usize;
+        let mut n = 0;
+        let fired = std::rc::Rc::new(std::cell::Cell::new(false));
+        let mark = fired.clone();
+        hooked(move || {
+            n += 1;
+            if n == at {
+                purge(h as H, T1 + 20, false);
+                mark.set(true);
+            }
+            Ok(())
+        });
+        let v = begin_ok(d.h, T1 + 30);
+        unhook();
+        if !fired.get() {
+            break;
+        }
+        assert_eq!(bytes_left(&mut d, "secret-late"), 0, "段 {at}");
+        switch_ok(d.h, T1 + 31, &v["digest"]);
+        assert_eq!(text(&mut d, N3), None, "段 {at}");
+        tried += 1;
+    }
+    assert!(tried >= 3, "段间太少：{tried}");
+}
+
+/// 清除之后又写过的笔记是活的：重建带着它，不当成已清除丢掉。
+#[test]
+fn a_note_written_again_after_a_purge_is_rebuilt() {
+    let mut d = device("rbalive");
+    d.write(T1 + 3, N3, "secret-old");
+    purge(d.h, T1 + 4, false);
+    apply(
+        d.h,
+        T1 + 5,
+        vec![json!({"e": edit("note", N3, "f/fa", json!("又写")), "note": N3})],
+    );
+    assert_eq!(text(&mut d, N3).as_deref(), Some("又写"));
+    let v = begin_ok(d.h, T1 + 6);
+    switch_ok(d.h, T1 + 7, &v["digest"]);
+    assert_eq!(text(&mut d, N3).as_deref(), Some("又写"));
+}
+
+/// 暂存集合建好之后，别的设备的彻底清除同步进原库、同一个字段又写了新值：两边比出来只是「值不同」，但暂存集合的历史里还有原文，
+/// 所以核对与切换都不放行，再 `begin` 是丢掉重建，不是补一条新值。
+#[test]
+fn a_purge_from_another_device_restarts_the_staged_library() {
+    let a = device("rbpsa");
+    let mut b = Dev::new("rbpsb");
+    a.write(T1 + 3, N3, "secret-sync");
+    let mut loc = Loc::new();
+    sync_all(&[&a, &b], &mut loc, T1 + 4, Opts::default());
+    let v = begin_ok(b.h, T1 + 5);
+    assert!(bytes_left(&mut b, "secret-sync") > 1);
+    purge(a.h, T1 + 6, false);
+    sync_all(&[&a, &b], &mut loc, T1 + 7, Opts::default());
+    assert_eq!(
+        bytes_left(&mut b, "secret-sync"),
+        1,
+        "原库已清，暂存集合里还有"
+    );
+    apply(
+        b.h,
+        T1 + 8,
+        vec![json!({"e": edit("note", N3, "f/fa", json!("新值")), "note": N3})],
+    );
+    let stale = json!({"switched": false, "reason": "stale"});
+    let req = json!({"verified": v["digest"]});
+    assert_eq!(
+        run(b.h, "collection_rebuild_check", T1 + 9, req.clone()),
+        stale
+    );
+    assert_eq!(run(b.h, "collection_rebuild_switch", T1 + 9, req), stale);
+    let again = begin_ok(b.h, T1 + 10);
+    assert_eq!(again["restarted"], json!(true), "{again}");
+    assert_eq!(bytes_left(&mut b, "secret-sync"), 0);
+    switch_ok(b.h, T1 + 11, &again["digest"]);
+    assert_eq!(text(&mut b, N3).as_deref(), Some("新值"));
+}
+
+/// 不管从哪条路丢掉暂存集合（取消、改收别人的、换回旧库、删 profile），提交之后都立刻做字节层收尾。
+#[test]
+fn dropping_the_staged_library_always_scrubs_the_files() {
+    use crate::store::gen4::scrub::test_fail::ATTEMPTS;
+    let scrubbed = |what: &str, f: &mut dyn FnMut()| {
+        let before = ATTEMPTS.with(std::cell::Cell::get);
+        f();
+        assert!(ATTEMPTS.with(std::cell::Cell::get) > before, "{what}");
+    };
+    let d = device("rbscrub");
+    begin_ok(d.h, T1 + 4);
+    scrubbed("abort", &mut || {
+        run(d.h, "collection_rebuild_abort", T1 + 5, json!({}));
+    });
+    begin_ok(d.h, T1 + 6);
+    let own = info(d.h);
+    let id = Id::new_v7(T1 as u64);
+    scrubbed("receive", &mut || {
+        run(
+            d.h,
+            "collection_rebuild_receive",
+            T1 + 7,
+            json!({"collection": id.text(), "dir": rebuilt_dir(&id),
+                "supersedes": [{"collection": own["collection"], "dir": own["dir"]}]}),
+        );
+    });
+    let v = begin_ok(d.h, T1 + 8);
+    let s = switch_ok(d.h, T1 + 9, &v["digest"]);
+    begin_ok(d.h, T1 + 10);
+    scrubbed("revert", &mut || {
+        run(
+            d.h,
+            "collection_rebuild_revert",
+            T1 + 11,
+            json!({"collection": s["retained"]}),
+        );
+    });
+    begin_ok(d.h, T1 + 12);
+    scrubbed("profile_purge", &mut || {
+        run(d.h, "profile_purge", T1 + 13, json!({}));
+    });
+}
+
 /// 核对给的 token：之后没变过就能直接切换；变过（原库或暂存集合）、参数不同就换不过去。
 #[test]
 fn a_check_token_is_good_only_while_nothing_changed() {

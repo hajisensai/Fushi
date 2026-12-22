@@ -13,7 +13,7 @@
 //! - 按设备下标的 `log_marks`：`WHERE dev = ?`；
 //! - `srs_meta` 里按集合号记的键：`self_info/<col>`（`device_info`）、`gen4_out/<col>/…`（已传水位）、
 //!   `gen4_retired/<col>/…`（停用记录）、`gen4_rhead/<col>/…`（转发用的别的设备的 head）、`gen4_absorbed/<col>/…`
-//!   （本机负责补发的被并入作者，`cmd/sync_absorb.rs`）——[META_COL_PREFIXES]；
+//!   （本机负责补发的被并入作者，`cmd/sync_absorb.rs`）、`gen4_erasures/<col>`（抹除计数，`scrub.rs`）——[META_COL_PREFIXES]；
 //! - 最后是绑定 `collections` 那一行。
 //!
 //! # 缓存层代号
@@ -64,7 +64,8 @@ use super::truth::Truth;
 use crate::gen4::op::KIND_JOIN;
 
 /// `srs_meta` 里按集合号记的键前缀（`<前缀><col>` 或 `<前缀><col>/…`）。
-pub(crate) const META_COL_PREFIXES: [&str; 5] = [
+pub(crate) const META_COL_PREFIXES: [&str; 6] = [
+    super::scrub::ERASURES_PREFIX,
     "self_info/",
     "gen4_out/",
     "gen4_retired/",

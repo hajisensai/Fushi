@@ -28,6 +28,11 @@
 //! 命令自己的临时库里（[Items]）；写入切成一个个 [SLICE_MS] 左右的小事务，每个事务之间放开写锁。期间原库变了，下一轮比较看得见、
 //! 再补（[begin]）。建到一半的暂存集合在来历里记着 `filling`：进程没了，下次从差额接着建，时刻的取法不变。
 //!
+//! 快照之后原库里可能又有内容被彻底清除（本机的，或同步进来的别的设备的）。每个集合有一个抹除计数（`scrub.rs` [scrub::erasures]）：
+//! 每段写入先在自己的事务里看计数还是不是快照时的，变了就一条都不写、回去重新比较（[fill]）。来历里也记着暂存集合的内容是从计数
+//! 几的原库来的（`erasures`）：之后原库抹过东西、而暂存集合没有跟着抹（[purge_kept]），它的历史里就可能还有原文，只能丢掉重建，
+//! 核对与切换也都不放行（[Staged::current]）。
+//!
 //! 切换前的核对也在快照里算（[check]），给出的 `token` 是两个集合当时的状态（[token_of]：语义摘要、版本向量、扣住的操作、派生层
 //! 配置）；[switch] 在写事务里只重算 `token`，没变就等于刚核对过，变了就是 `stale`、什么都不改。
 //!
@@ -388,7 +393,17 @@ impl Scan<'_, '_> {
     fn entities(&mut self) -> Result<(), String> {
         let mut gone: BTreeSet<(i64, Ref)> = BTreeSet::new();
         for (kind, ent) in self.ix.purged_entities()? {
-            gone.insert((kind as i64, self.ix.canonical(&ent)?));
+            let canon = self.ix.canonical(&ent)?;
+            // 清除之后又写过东西的是活的（`weigh.rs`：见过清除的写入留着），照样算内容；`deleted` 不算（清除本来就带一条）。
+            let alive = self
+                .ix
+                .class_winners(kind, &canon)?
+                .iter()
+                .any(|w| w.key != "deleted")
+                || (kind == EntKind::Note && !self.ix.class_tags(&canon)?.is_empty());
+            if !alive {
+                gone.insert((kind as i64, canon));
+            }
         }
         let mut all: BTreeSet<(i64, Ref)> = BTreeSet::new();
         for kind in EntKind::ALL {
@@ -613,13 +628,19 @@ fn plan_fill(items: &Items) -> Result<i64, String> {
 }
 
 /// 把 `1..=total` 分成一段段小事务做：每段调一次 [step]（自己开写事务），条数按上一段的耗时向 [SLICE_MS] 靠；段间让出写锁。
-fn sliced(total: i64, mut step: impl FnMut(i64, i64) -> Result<(), String>) -> Result<(), String> {
+/// [step] 返回 false = 停下。返回有没有全做完。
+fn sliced(
+    total: i64,
+    mut step: impl FnMut(i64, i64) -> Result<bool, String>,
+) -> Result<bool, String> {
     let mut next = 1;
     let mut rows: i64 = if cfg!(test) { 2 } else { 64 };
     while next <= total {
         let at = Instant::now();
         let last = (next + rows - 1).min(total);
-        step(next, last)?;
+        if !step(next, last)? {
+            return Ok(false);
+        }
         next = last + 1;
         let took = at.elapsed().as_millis().max(1);
         rows = (rows as u128 * SLICE_MS / took).clamp(rows as u128 / 2, rows as u128 * 2) as i64;
@@ -628,22 +649,27 @@ fn sliced(total: i64, mut step: impl FnMut(i64, i64) -> Result<(), String>) -> R
         #[cfg(test)]
         tests::between()?;
     }
-    Ok(())
+    Ok(true)
 }
 
 /// 把 `todo` 写进暂存集合 [dst]（文件头「不挡作答」）。[fresh] = 第一次建：派生索引随写随判，别名表与缓存行攒到 [finish] 再做
-/// （每段都重算一遍别名表，花的时间会随规模平方地长）。
+/// （每段都重算一遍别名表，花的时间会随规模平方地长）。`todo` 出自 [cmp] 那个快照：之后原库抹过东西就停下、返回 false，调用方
+/// 重新比较。
 fn fill(
     c: &G4Core,
     profile: &str,
     items: &Items,
+    cmp: &Compared,
     dst: &Binding,
     now: i64,
     fresh: bool,
-) -> Result<(), String> {
-    sliced(plan_fill(items)?, |from, to| {
+) -> Result<bool, String> {
+    let whole = sliced(plan_fill(items)?, |from, to| {
         c.write(|t| {
             still(t, profile, dst)?;
+            if scrub::erasures(t.conn(), cmp.src.col)? != cmp.erasures {
+                return Ok(false);
+            }
             let mut nat = Native::open(t, dst.col)?;
             let mut ix = Index::new(t, dst.col);
             ix.hold_aliases(fresh);
@@ -671,13 +697,13 @@ fn fill(
             } else {
                 ingest_settle(t, &mut ix, dst.col, Settle::Incremental)?;
             }
-            Ok(())
+            Ok(true)
         })
     })?;
-    if fresh {
+    if whole && fresh {
         finish(c, profile, dst, now)?;
     }
-    Ok(())
+    Ok(whole)
 }
 
 /// 第一次建的写入都落完了：重算别名表（一个事务），再分段物化缓存行，最后去掉来历里的 `filling`。
@@ -696,7 +722,8 @@ fn finish(c: &G4Core, profile: &str, dst: &Binding, now: i64) -> Result<(), Stri
     sliced(notes.len() as i64, |from, to| {
         c.write(|t| {
             still(t, profile, dst)?;
-            Index::new(t, dst.col).cache_slice(part(&notes, from, to), BTreeSet::new())
+            Index::new(t, dst.col).cache_slice(part(&notes, from, to), BTreeSet::new())?;
+            Ok(true)
         })
     })?;
     let bare: Vec<Ref> = c.read(|t| {
@@ -715,16 +742,14 @@ fn finish(c: &G4Core, profile: &str, dst: &Binding, now: i64) -> Result<(), Stri
     sliced(bare.len() as i64, |from, to| {
         c.write(|t| {
             still(t, profile, dst)?;
-            Index::new(t, dst.col).cache_slice(BTreeSet::new(), part(&bare, from, to))
+            Index::new(t, dst.col).cache_slice(BTreeSet::new(), part(&bare, from, to))?;
+            Ok(true)
         })
     })?;
     c.write(|t| {
         still(t, profile, dst)?;
         Index::new(t, dst.col).cache_slices_end()?;
-        let source = mark_of(t, profile)?
-            .and_then(|m| m["source"].as_str().and_then(Id::parse))
-            .ok_or("collection_rebuild: the staged library has no record")?;
-        put_mark(t, profile, &source, now, None)
+        built_mark(t, profile, now)
     })
 }
 
@@ -858,7 +883,8 @@ fn stage(
     Ok(col)
 }
 
-/// 丢掉 [owner] 的暂存集合与它的来历、本机状态行；它这段时间见过的加密位置先记回 [owner] 现在的集合。
+/// 丢掉 [owner] 的暂存集合与它的来历、本机状态行；它这段时间见过的加密位置先记回 [owner] 现在的集合。里面可能有原库已经彻底清除
+/// 的内容（建的途中、或之后同步来的清除），所以每次都连字节层一起抹（[Truth::owe_scrub]）。
 fn drop_staging(t: &Truth<'_>, owner: &str) -> Result<bool, String> {
     let uid = staging_uid(owner);
     let had = match t.binding_of(&uid)? {
@@ -867,6 +893,7 @@ fn drop_staging(t: &Truth<'_>, owner: &str) -> Result<bool, String> {
                 carry_seals(t, b.col, own.col)?;
             }
             discard_collection(t, b.col)?;
+            t.owe_scrub()?;
             true
         }
         None => false,
@@ -903,8 +930,10 @@ struct Compared {
     /// 它还没第一次建完（[mark_filling]）。
     filling: bool,
     unresolved: u64,
-    /// 源（有暂存集合时）的 [token_of]。
+    /// 源的 [token_of]。
     token: String,
+    /// 源的抹除计数（[scrub::erasures]）。
+    erasures: i64,
     /// 两侧差多少（[gaps]）；没有暂存集合时没意义。
     gaps: (i64, i64),
     /// 内容相同之后缓存行还不同的地方。
@@ -921,6 +950,8 @@ fn compare(t: &Truth<'_>, items: &Items, profile: &str) -> Result<Compared, Stri
         Some(b)
             if mark["mode"] == json!("build")
                 && mark["source"] == json!(src.collection.text())
+                // 原库后来抹过内容，它的历史里可能还有原文。
+                && mark["erasures"] == json!(scrub::erasures(t.conn(), src.col)?)
                 // 切换前不会有别的作者写暂存集合；有（位置被人动过）就不沿用。
                 && t.applied(b.col)?.0.len() <= 1 =>
         {
@@ -930,6 +961,7 @@ fn compare(t: &Truth<'_>, items: &Items, profile: &str) -> Result<Compared, Stri
     };
     let mut out = Compared {
         token: token_of(t, src.col)?,
+        erasures: scrub::erasures(t.conn(), src.col)?,
         supersedes: supersedes_of(t, &src)?,
         filling: mark["filling"] == json!(true),
         unresolved,
@@ -949,19 +981,35 @@ fn compare(t: &Truth<'_>, items: &Items, profile: &str) -> Result<Compared, Stri
     Ok(out)
 }
 
-/// 暂存集合的来历（[REBUILD_PREFIX]）。[filling] = 还没第一次建完：接着建时时刻照原来的取，不用「现在」。
-fn put_mark(
+/// 新的暂存集合的来历（[REBUILD_PREFIX]）。`filling` = 还没第一次建完：接着建时时刻照原来的取，不用「现在」；`erasures` = 它还空着时
+/// 原库的抹除计数。
+fn new_mark(
     t: &Truth<'_>,
     profile: &str,
-    source: &Id,
+    src: &Binding,
     now: i64,
-    filling: Option<i64>,
+    total: i64,
 ) -> Result<(), String> {
-    let mut m = json!({"mode": "build", "source": source.text(), "at": now});
-    if let Some(total) = filling {
-        m["filling"] = json!(true);
-        m["total"] = json!(total);
+    let m = json!({
+        "mode": "build", "source": src.collection.text(), "at": now,
+        "filling": true, "total": total, "erasures": scrub::erasures(t.conn(), src.col)?,
+    });
+    put_mark(t, profile, &m)
+}
+
+/// 建完了：来历去掉 `filling`，别的照旧（`erasures` 不动：这里没有重新核对过它的历史）。
+fn built_mark(t: &Truth<'_>, profile: &str, now: i64) -> Result<(), String> {
+    let mut m =
+        mark_of(t, profile)?.ok_or("collection_rebuild: the staged library has no record")?;
+    if let Some(m) = m.as_object_mut() {
+        m.remove("filling");
+        m.remove("total");
+        m.insert("at".to_owned(), json!(now));
     }
+    put_mark(t, profile, &m)
+}
+
+fn put_mark(t: &Truth<'_>, profile: &str, m: &Value) -> Result<(), String> {
     meta_put(t, &format!("{REBUILD_PREFIX}{profile}"), &m.to_string())
 }
 
@@ -983,7 +1031,7 @@ pub fn begin(c: &G4Core, profile: &str, req: &Value) -> Result<Value, String> {
         if let (Some(b), true) = (&cmp.dst, done) {
             c.write(|t| {
                 still(t, profile, b)?;
-                put_mark(t, profile, &cmp.src.collection, now, None)?;
+                built_mark(t, profile, now)?;
                 // 续做期间原库可能新见到加密的位置。
                 carry_seals(t, cmp.src.col, b.col)
             })?;
@@ -1018,11 +1066,15 @@ pub fn begin(c: &G4Core, profile: &str, req: &Value) -> Result<Value, String> {
             (Some(b), Some(tags)) => {
                 c.write(|t| {
                     still(t, profile, b)?;
+                    // 快照之后抹过东西：要删的标签可能就在其中（删标签的操作里也带着它的原文），不写，[fill] 会停下重来。
+                    if scrub::erasures(t.conn(), cmp.src.col)? != cmp.erasures {
+                        return Ok(());
+                    }
                     remove_tags(t, b.col, tags, now)
                 })?;
                 (b.clone(), cmp.filling)
             }
-            (dst, _) => {
+            _ => {
                 let total = plan_fill(&items)?;
                 let id = Id::new_v7(now.max(0) as u64);
                 let (b, dropped) = c.write(|t| {
@@ -1033,16 +1085,12 @@ pub fn begin(c: &G4Core, profile: &str, req: &Value) -> Result<Value, String> {
                         );
                     }
                     let dropped = drop_staging(t, profile)?;
-                    if dropped && dst.is_some() {
-                        // 丢掉的可能带着原库彻底清除过的内容。
-                        scrub::mark_due(t.conn())?;
-                    }
                     let col = stage(t, profile, &src, &id, &rebuilt_dir(&id), now)?;
                     let salts = Index::new(t, src.col).trusted_salts()?;
                     let mut ix = Index::new(t, col);
                     Native::open(t, col)?.write_salts(&mut ix, &salts, 0)?;
                     ingest_settle(t, &mut ix, col, Settle::Incremental)?;
-                    put_mark(t, profile, &src.collection, now, Some(total))?;
+                    new_mark(t, profile, &src, now, total)?;
                     let b = t
                         .binding(col)?
                         .ok_or("collection_rebuild: the staged collection vanished")?;
@@ -1054,8 +1102,8 @@ pub fn begin(c: &G4Core, profile: &str, req: &Value) -> Result<Value, String> {
                 (b, true)
             }
         };
-        fill(c, profile, &items, &dst, now, fresh)?;
-        filled = Some(cmp.token);
+        let whole = fill(c, profile, &items, &cmp, &dst, now, fresh)?;
+        filled = whole.then_some(cmp.token);
     }
     Ok(json!({"busy": true}))
 }
@@ -1106,9 +1154,11 @@ impl Staged {
         self.mark["mode"] == json!("build")
     }
 
-    /// 来历对得上现在的库。
-    fn current(&self) -> bool {
-        self.mark["source"] == json!(self.old.collection.text())
+    /// 来历对得上现在的库；自己建的那份还要没有漏掉原库之后的抹除（文件头「不挡作答」）。
+    fn current(&self, t: &Truth<'_>) -> Result<bool, String> {
+        Ok(self.mark["source"] == json!(self.old.collection.text())
+            && (!self.built()
+                || self.mark["erasures"] == json!(scrub::erasures(t.conn(), self.old.col)?)))
     }
 
     /// 「两个集合处在这个状态、按这两个参数核对过」。
@@ -1136,7 +1186,7 @@ pub fn check(c: &G4Core, profile: &str, req: &Value) -> Result<Value, String> {
     c.read(|t| {
         snapshot(t, |t| {
             let s = Staged::of(t, profile, OP)?;
-            if !s.current() {
+            if !s.current(t)? {
                 return Ok(stale());
             }
             Ok(match refuse(t, &items, &s, req)? {
@@ -1352,7 +1402,7 @@ fn drop_retained(t: &Truth<'_>, col: i64, uid: &str) -> Result<(), String> {
     discard_collection(t, col)?;
     meta_delete(t, &format!("{}{uid}", local::KEY_PREFIX))?;
     // 旧集合里可能有彻底清除过的内容的原文：连同 WAL 里的旧帧一起抹掉（`scrub.rs`）。
-    scrub::mark_due(t.conn())
+    t.owe_scrub()
 }
 
 /// 删 profile 时：它的暂存集合与保留的旧集合一并删掉。返回删掉的集合数。
@@ -1404,16 +1454,24 @@ pub(super) fn rehome(t: &Truth<'_>, from: &str, into: &str) -> Result<(), String
     Ok(())
 }
 
-/// `purge` 在 [profile] 现在的集合上做完之后（同一个事务）：同样的清除落到暂存集合上；`kept: true` 时也落到保留着的旧集合上，
+/// `purge` 在 [profile] 现在的集合上做完之后（同一个事务；[before] = 做之前它的抹除计数）：同样的清除落到暂存集合上；`kept: true` 时也落到保留着的旧集合上，
 /// 否则 [reply] 的 `kept` = 还有几份旧集合没清（文件头「彻底清除与保留的旧集合」）。
 pub fn purge_kept(
     t: &Truth<'_>,
     profile: &str,
     req: &Value,
+    before: i64,
     reply: &mut Value,
 ) -> Result<(), String> {
-    if let Some(b) = t.binding_of(&staging_uid(profile))? {
+    if let (Some(b), Some(own)) = (t.binding_of(&staging_uid(profile))?, t.binding_of(profile)?) {
         super::writes::purge(t, b.col, req)?;
+        // 建完的一份跟着抹过了，来历的抹除计数随原库走。没建完的不算：它的派生层还不全，关联内容找不齐，下次重建。
+        if let Some(mut m) = mark_of(t, profile)?
+            .filter(|m| m["erasures"] == json!(before) && m["filling"] != json!(true))
+        {
+            m["erasures"] = json!(scrub::erasures(t.conn(), own.col)?);
+            put_mark(t, profile, &m)?;
+        }
     }
     let cols = retained_cols(t, profile)?;
     let also = req.get("kept") == Some(&Value::Bool(true));
@@ -1463,7 +1521,7 @@ pub fn switch(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
         return Err(format!("{OP}: missing verified"));
     }
     let s = Staged::of(t, profile, OP)?;
-    if !s.current() {
+    if !s.current(t)? {
         return Ok((stale(), None));
     }
     match req["token"].as_str() {
@@ -1542,13 +1600,7 @@ pub fn revert(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
 
 /// `collection_rebuild_abort`：丢掉暂存集合，原库不动。没有 = `{"aborted": false}`。
 pub fn abort(t: &Truth<'_>, profile: &str) -> Result<Value, String> {
-    // 没建完的一份里可能有建的途中原库刚彻底清除的内容。
-    let filling = mark_of(t, profile)?.is_some_and(|m| m["filling"] == json!(true));
-    let aborted = drop_staging(t, profile)?;
-    if aborted && filling {
-        scrub::mark_due(t.conn())?;
-    }
-    Ok(json!({"aborted": aborted}))
+    Ok(json!({"aborted": drop_staging(t, profile)?}))
 }
 
 #[cfg(test)]
