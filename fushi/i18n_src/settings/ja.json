@@ -190,6 +190,8 @@
   "settings_nsfw_blur_card_images_hint": "NSFW の本やマンガから作ったカードの表紙・ページ画像をぼかした画像にします。カードにはぼかした画像が保存されるため、後で NSFW を解除しても作成済みのカードは元に戻りません。",
   "settings_nsfw_blur_covers": "NSFW の表紙をぼかす",
   "settings_nsfw_blur_covers_hint": "NSFW に設定した作品（長押しメニュー › NSFW、ゲームは編集画面の「成人向けタイトル」）と NSFW コレクション内のすべての作品の表紙を、ライブラリと「続き」カードでぼかします。",
+  "settings_number_input_edit": "Type a value",
+  "settings_number_input_range": "Enter a number from $min to $max",
   "settings_page_reset_all_default": "このページの設定はすべてデフォルトです",
   "settings_page_reset_confirm": "リセット",
   "settings_page_reset_menu": "ページをデフォルトに戻す",

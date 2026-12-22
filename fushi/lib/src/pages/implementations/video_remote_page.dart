@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/media/video/video_asbplayer_config.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/lookup/lookup_overlay_navigator.dart';
@@ -792,8 +793,9 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
       long: long,
     );
     if (command != null) return _command('seekStep', extra: command);
-    final int deltaMs =
-        videoRemoteSeekStepSeconds(_state, capabilities, long: long) * 1000;
+    final int deltaMs = VideoAsbplayerConfig.seekStepMs(
+      videoRemoteSeekStepSeconds(_state, capabilities, long: long),
+    );
     return seekTo(
       Duration(
         milliseconds: positionMs.round() + (forward ? deltaMs : -deltaMs),

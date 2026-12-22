@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:ui' show Rect, Size;
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/media/video/video_asbplayer_config.dart';
 import 'package:fushi/src/diagnostics/video_diag_log.dart';
 import 'package:fushi/src/diagnostics/video_diag_stats.dart';
 import 'package:fushi/src/media/playback/starts_playback.dart';
@@ -7245,9 +7246,9 @@ class VideoPlayerController extends ChangeNotifier
   /// seekSeconds 秒，用户按了没跳到上一句，以为快捷键坏了。该特例已删除——所有输入
   /// （键盘 / 手柄 / 按钮 / 双击 / 远程）同一语义；纯时间回退另有 ←。转场 / 长 gap 里
   /// 按「上一句」跳到 gap 之前刚播完那句（[prevCueIndexFor]），不会 no-op 卡住（BUG-200）。
-  Future<void> skipToPrevCueOrSeekBack({required int seekSeconds}) async {
+  Future<void> skipToPrevCueOrSeekBack({required num seekSeconds}) async {
     if (_cues.isEmpty) {
-      await seekRelative(-seekSeconds * 1000);
+      await seekRelative(-VideoAsbplayerConfig.seekStepMs(seekSeconds));
       return;
     }
     await skipToPrevCue();
@@ -7265,11 +7266,11 @@ class VideoPlayerController extends ChangeNotifier
   ///   [seekRelative]，不会变成负位置 / 回开头）。
   /// - 有下一句 cue：跳到该 cue 起点（[skipToNextCue] 同源决策，OP gap 里也前进到首句）。
   /// - 已在末句之后（无下一句）：no-op（保持原位，**不**强行前进越过片尾）。
-  Future<void> skipToNextCueOrSeekForward({required int seekSeconds}) async {
+  Future<void> skipToNextCueOrSeekForward({required num seekSeconds}) async {
     if (_cues.isEmpty) {
       // 无字幕：下一句键当快进键，前进 seekSeconds 秒（与键盘 nextSubtitle 旧的
       // `cues.isEmpty ? seekRelative(+X)` 内联分支同语义，集中到此处便于单测 + 按钮共享）。
-      await seekRelative(seekSeconds * 1000);
+      await seekRelative(VideoAsbplayerConfig.seekStepMs(seekSeconds));
       return;
     }
     final int? next = nextCueIndexFor(

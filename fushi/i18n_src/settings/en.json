@@ -190,6 +190,8 @@
   "settings_nsfw_blur_card_images_hint": "Cards mined from an NSFW book or manga get a blurred cover or page image. The blurred image is what gets saved in the card, so turning NSFW off later does not restore cards already made.",
   "settings_nsfw_blur_covers": "Blur NSFW covers",
   "settings_nsfw_blur_covers_hint": "Covers of titles marked NSFW (title menu › Privacy; games also follow Adult title), and of everything in an NSFW collection, are blurred in the library and on Continue cards.",
+  "settings_number_input_edit": "Type a value",
+  "settings_number_input_range": "Enter a number from $min to $max",
   "settings_page_reset_all_default": "Everything on this page is at its default",
   "settings_page_reset_confirm": "Reset",
   "settings_page_reset_menu": "Reset page to defaults",

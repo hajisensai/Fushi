@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:crypto/crypto.dart' show sha256;
+import 'package:fushi/src/utils/misc/decimal_input.dart';
 import 'package:fushi/src/settings/created_file_undo.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -645,20 +646,26 @@ SettingsDestination buildVideoDestination() {
             value: (SettingsContext settingsContext) =>
                 currentVideoAsbConfig(settingsContext).seekSeconds.toDouble(),
             step: 1,
-            min: 1,
-            max: 30,
-            format: (double v) => '${v.round()}s',
+            min: VideoAsbplayerConfig.seekStepSecondsMin,
+            max: VideoAsbplayerConfig.seekSecondsMax.toDouble(),
+            inputDecimals: VideoAsbplayerConfig.seekStepDecimals,
+            format: _formatSeekStepSeconds,
             onChanged: (SettingsContext settingsContext, double v) async {
               await commitVideoAsbConfig(
                 settingsContext,
-                (VideoAsbplayerConfig c) =>
-                    c.copyWith(seekSeconds: v.round().clamp(1, 30)),
+                (VideoAsbplayerConfig c) => c.copyWith(
+                  seekSeconds: VideoAsbplayerConfig.normalizeSeekStepSeconds(
+                    v,
+                    max: VideoAsbplayerConfig.seekSecondsMax,
+                  ),
+                ),
               );
             },
             defaultValue: VideoAsbplayerConfig.defaults.seekSeconds.toDouble(),
           ),
-          // 第二档「长步进」：快捷键 Shift+←/→ 与控制条长步进按钮用。区间宽
-          // （5–300 秒），按 5 秒一档走，免得 stepper 点几十下。
+          // 第二档「长步进」：快捷键 Shift+←/→ 与控制条长步进按钮用。区间宽，
+          // 按钮按 5 秒一档走，免得 stepper 点几十下；要 3 秒、0.125 秒这类值点读数
+          // 直接输入。
           SettingsStepperItem(
             id: 'video.playback.long_seek_seconds',
             title: t.video_setting_long_seek_seconds,
@@ -668,17 +675,19 @@ SettingsDestination buildVideoDestination() {
               settingsContext,
             ).longSeekSeconds.toDouble(),
             step: 5,
-            min: VideoAsbplayerConfig.longSeekSecondsMin.toDouble(),
+            min: VideoAsbplayerConfig.seekStepSecondsMin,
             max: VideoAsbplayerConfig.longSeekSecondsMax.toDouble(),
-            format: (double v) => '${v.round()}s',
+            inputDecimals: VideoAsbplayerConfig.seekStepDecimals,
+            format: _formatSeekStepSeconds,
             onChanged: (SettingsContext settingsContext, double v) async {
               await commitVideoAsbConfig(
                 settingsContext,
                 (VideoAsbplayerConfig c) => c.copyWith(
-                  longSeekSeconds: v.round().clamp(
-                    VideoAsbplayerConfig.longSeekSecondsMin,
-                    VideoAsbplayerConfig.longSeekSecondsMax,
-                  ),
+                  longSeekSeconds:
+                      VideoAsbplayerConfig.normalizeSeekStepSeconds(
+                        v,
+                        max: VideoAsbplayerConfig.longSeekSecondsMax,
+                      ),
                 ),
               );
             },
@@ -3764,3 +3773,7 @@ class _IdentifierWordsDialogState extends State<_IdentifierWordsDialog> {
     );
   }
 }
+
+/// 短 / 长步进秒数的读数（`3s`、`0.125s`）：与按钮标注、实际跳转同一精度。
+String _formatSeekStepSeconds(double seconds) =>
+    '${formatDecimalInput(seconds, decimals: VideoAsbplayerConfig.seekStepDecimals)}s';
