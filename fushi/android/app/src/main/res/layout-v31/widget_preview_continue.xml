@@ -2,20 +2,35 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_preview_bg"
+    android:background="@drawable/widget_preview_bg_cover"
+    android:padding="16dp"
     android:orientation="horizontal"
-    android:padding="12dp">
-    <FrameLayout android:layout_width="56dp" android:layout_height="match_parent"
-        android:background="@drawable/widget_preview_chip" />
-    <LinearLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
-        android:layout_marginStart="12dp" android:gravity="center_vertical" android:orientation="vertical">
-    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:text="Book" android:textSize="12sp" android:textColor="@android:color/system_accent1_600" />
-    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:text="Continue reading" android:textSize="15sp" android:textColor="@android:color/system_neutral1_900" android:textStyle="bold" />
-    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:text="Author" android:textSize="12sp" android:textColor="@android:color/system_neutral2_700" />
-    <FrameLayout android:layout_width="match_parent" android:layout_height="6dp" android:layout_marginTop="8dp"
-        android:background="@drawable/widget_preview_bar" />
+    android:gravity="center_vertical">
+    <FrameLayout android:layout_width="76dp" android:layout_height="108dp"
+        android:background="@drawable/widget_preview_cover" />
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:layout_weight="1" android:layout_marginStart="16dp">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="Continue · Books" android:textSize="12sp" android:textColor="#D9FFFFFF" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="Book title" android:textSize="18sp" android:textColor="#FFFFFF" android:textStyle="bold" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="Chapter 6" android:textSize="12sp" android:textColor="#D9FFFFFF" />
+        <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="62%" android:textSize="12sp" android:textColor="#FFFFFF" android:textStyle="bold" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_marginTop="6dp">
+            <FrameLayout android:layout_width="0dp" android:layout_height="4dp" android:layout_weight="62"
+                android:background="@drawable/widget_preview_wave" />
+            <FrameLayout android:layout_width="0dp" android:layout_height="4dp" android:layout_weight="38" android:layout_marginStart="6dp"
+                android:background="@drawable/widget_preview_wave_rest" />
+        </LinearLayout>
     </LinearLayout>
 </LinearLayout>

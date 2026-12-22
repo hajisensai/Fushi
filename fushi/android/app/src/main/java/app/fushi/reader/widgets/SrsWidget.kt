@@ -18,18 +18,17 @@ import androidx.glance.Image
 import androidx.glance.ImageProvider
 import androidx.glance.action.Action
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
-import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionStartActivity
-import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.state.getAppWidgetState
-import androidx.glance.background
 import androidx.glance.layout.Alignment
+import androidx.glance.layout.Box
 import androidx.glance.layout.Column
 import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxHeight
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
+import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import androidx.glance.layout.width
@@ -140,7 +139,6 @@ internal fun reviewAction(context: Context, s: WidgetSnapshot?): Action = when (
  * compact layout: the count, the estimated time to finish, nothing else ([SizeClass.compact]).
  */
 open class SrsWidget : FushiGlanceWidget() {
-    override val sizeMode: SizeMode = SIZES_RESPONSIVE_COMPACT
     override val options: Set<WidgetOption> = setOf(WidgetOption.PROFILE)
 
     private var initialAnki: AnkiDue? = null
@@ -191,44 +189,147 @@ open class SrsWidget : FushiGlanceWidget() {
  */
 class SrsSmallWidget : SrsWidget()
 
+/** The reviews card is the only one filled with the theme color; its text uses the matching ink. */
 @Composable
-private fun BigNumber(value: Int, large: Boolean) = Text(
-    value.toString(),
-    maxLines = 1,
-    style = TextStyle(
-        color = GlanceTheme.colors.onSurface,
-        fontSize = if (large) 48.sp else 40.sp,
-        fontWeight = FontWeight.Bold,
-    ),
-)
+private fun srsInk(): ColorProvider = GlanceTheme.colors.onPrimaryContainer
 
 @Composable
-private fun StatRow(label: String, value: Int, accent: Boolean = false) {
-    Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+private fun SrsRoot(action: Action?, padding: Dp = CARD_PADDING, content: @Composable () -> Unit) =
+    WidgetRoot(url = null, action = action, padding = padding, color = GlanceTheme.colors.primaryContainer, content = content)
+
+private class SrsStat(val label: String, val value: Int)
+
+@Composable
+private fun StatRow(stat: SrsStat) {
+    Row(modifier = GlanceModifier.fillMaxWidth().height(STAT_ROW_H.dp), verticalAlignment = Alignment.CenterVertically) {
         Text(
-            label,
+            stat.label,
             maxLines = 1,
             modifier = GlanceModifier.defaultWeight(),
-            style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 12.sp),
+            style = TextStyle(color = srsInk(), fontSize = 14.sp),
         )
         Text(
-            value.toString(),
+            stat.value.toString(),
             maxLines = 1,
-            style = TextStyle(
-                color = if (accent) GlanceTheme.colors.primary else GlanceTheme.colors.onSurface,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Bold,
-            ),
+            style = TextStyle(color = srsInk(), fontSize = 14.sp, fontWeight = FontWeight.Bold),
         )
     }
 }
 
+private const val STAT_ROW_H = 24
+
 @Composable
-private fun CaughtUp(s: WidgetSnapshot?) = Text(
-    s.label("srsDone"),
-    maxLines = 2,
-    style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 18.sp, fontWeight = FontWeight.Bold),
-)
+private fun CaughtUp(s: WidgetSnapshot?) {
+    Image(
+        provider = ImageProvider(R.drawable.ic_widget_check),
+        contentDescription = null,
+        colorFilter = ColorFilter.tint(srsInk()),
+        modifier = GlanceModifier.size(32.dp),
+    )
+    Gap(4)
+    Text(
+        s.label("srsDone"),
+        maxLines = 2,
+        style = TextStyle(color = srsInk(), fontSize = 18.sp, fontWeight = FontWeight.Bold),
+    )
+}
+
+/**
+ * The card above one cell: the count as large as fits, "Due · time to finish" under it and the main
+ * button. [stats] (new / learning / review, in that order) and [extra] only appear where there is room.
+ */
+@Composable
+private fun DueCard(
+    s: WidgetSnapshot,
+    title: String,
+    due: Int,
+    etaLong: String,
+    stats: List<SrsStat>,
+    extra: List<SrsStat>,
+    updated: String,
+    button: String,
+    action: Action,
+) {
+    val size = sizeClass()
+    val ink = srsInk()
+    val caption = listOf(s.label("srsDue"), etaLong).filter { it.isNotEmpty() }.joinToString(" · ")
+    val captionModifier =
+        if (etaLong.isEmpty()) GlanceModifier else GlanceModifier.semantics { contentDescription = etaDescription(s, "", etaLong) }
+    SrsRoot(action) {
+        if (due <= 0) {
+            Column(modifier = GlanceModifier.fillMaxSize()) {
+                CardTitle(title, R.drawable.ic_widget_review, color = ink)
+                Spacer(GlanceModifier.defaultWeight())
+                CaughtUp(s)
+                if (updated.isNotEmpty() && size.tall) Label(updated, ink)
+            }
+        } else if (size.wide && !size.tall) {
+            Row(modifier = GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight()) {
+                    CardTitle(title, R.drawable.ic_widget_review, color = ink)
+                    Spacer(GlanceModifier.defaultWeight())
+                    BigText(due.toString(), if (size.innerH >= 104.dp) 48 else 32, color = ink)
+                    Label(caption, ink, captionModifier, 13)
+                    if (size.innerH >= 104.dp) Label(stats.joinToString(" · ") { "${it.label} ${it.value}" }, ink)
+                }
+                Spacer(GlanceModifier.width(12.dp))
+                MainButton(button, height = 48.dp)
+            }
+        } else if (size.tall) {
+            // Title, count, caption and button first; the breakdown takes what is left.
+            val bigSp = if (size.innerH >= 230.dp) 72 else 56
+            val rows = ((size.innerH.value - TITLE_HEIGHT.value - lineH(bigSp) - lineH(13) - 48f - 16f) / STAT_ROW_H)
+                .toInt().coerceAtLeast(0)
+            val breakdown = when {
+                rows >= stats.size + extra.size -> stats + extra
+                rows >= stats.size -> stats
+                else -> emptyList()
+            }
+            Column(modifier = GlanceModifier.fillMaxSize()) {
+                Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    CardTitle(title, R.drawable.ic_widget_review, GlanceModifier.defaultWeight(), ink)
+                    if (size.wide && updated.isNotEmpty()) Label(updated, ink)
+                }
+                Gap(4)
+                BigText(due.toString(), bigSp, color = ink)
+                Label(caption, ink, captionModifier, 13)
+                Spacer(GlanceModifier.defaultWeight())
+                Column(modifier = GlanceModifier.fillMaxWidth()) { breakdown.forEach { StatRow(it) } }
+                Gap(8)
+                MainButton(button, GlanceModifier.fillMaxWidth(), 48.dp)
+            }
+        } else {
+            Column(modifier = GlanceModifier.fillMaxSize()) {
+                CardTitle(title, R.drawable.ic_widget_review, color = ink)
+                Spacer(GlanceModifier.defaultWeight())
+                Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = GlanceModifier.defaultWeight()) {
+                        val room = size.innerW - 48.dp
+                        BigText(due.toString(), fitSp(due.toString(), room, if (size.innerH >= 104.dp) 48 else 34, 24), color = ink)
+                    }
+                    PlayDisc(button)
+                }
+                Label(caption, ink, captionModifier, 13)
+            }
+        }
+    }
+}
+
+/** Main button of a card too narrow for its text; same tap target as the card. */
+@Composable
+private fun PlayDisc(description: String) {
+    Box(
+        modifier = GlanceModifier.size(40.dp).fill(GlanceTheme.colors.primary, 20.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            provider = ImageProvider(R.drawable.ic_widget_play),
+            contentDescription = description,
+            colorFilter = ColorFilter.tint(GlanceTheme.colors.onPrimary),
+            modifier = GlanceModifier.size(24.dp),
+        )
+    }
+}
 
 // ---------------------------------------------------------------------------
 // One-cell layout
@@ -264,11 +365,36 @@ private fun compactCountSize(text: String, roomy: Boolean): TextUnit {
 /**
  * The one-cell layout: the count centered and, under it, a pill with the estimated time to
  * finish ([etaShort]; empty = no pill). Nothing due -> a check mark with the "all caught up" label.
+ * One row high but several cells wide: the same line laid out sideways, with the main button.
  */
 @Composable
-private fun CompactDue(s: WidgetSnapshot, due: Int, etaShort: String, etaLong: String, action: Action) {
+private fun CompactDue(s: WidgetSnapshot, due: Int, etaShort: String, etaLong: String, button: String, action: Action) {
     val size = sizeClass()
-    WidgetRootAction(action, padding = COMPACT_PADDING) {
+    val ink = srsInk()
+    if (size.wide && due > 0) {
+        SrsRoot(action, padding = 0.dp) {
+            Row(
+                modifier = GlanceModifier.fillMaxSize().padding(horizontal = CARD_PADDING),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                BigText(due.toString(), if (size.height >= 64.dp) 36 else 26, color = ink)
+                Spacer(GlanceModifier.width(12.dp))
+                Column(modifier = GlanceModifier.defaultWeight()) {
+                    Text(
+                        s.label("srsDue"),
+                        maxLines = 1,
+                        style = TextStyle(color = ink, fontSize = 14.sp, fontWeight = FontWeight.Bold),
+                    )
+                    if (etaLong.isNotEmpty()) {
+                        Label(etaLong, ink, GlanceModifier.semantics { contentDescription = etaDescription(s, "", etaLong) })
+                    }
+                }
+                MainButton(button, height = if (size.height >= 64.dp) 44.dp else 36.dp)
+            }
+        }
+        return
+    }
+    SrsRoot(action, padding = COMPACT_PADDING) {
         Column(
             modifier = GlanceModifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically,
@@ -283,7 +409,7 @@ private fun CompactDue(s: WidgetSnapshot, due: Int, etaShort: String, etaLong: S
                     maxLines = 1,
                     modifier = GlanceModifier.semantics { contentDescription = "$exact $dueLabel" },
                     style = TextStyle(
-                        color = GlanceTheme.colors.onSurface,
+                        color = srsInk(),
                         fontSize = compactCountSize(text, size.roomyCompact),
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
@@ -297,7 +423,7 @@ private fun CompactDue(s: WidgetSnapshot, due: Int, etaShort: String, etaLong: S
                 Image(
                     provider = ImageProvider(R.drawable.ic_widget_check),
                     contentDescription = null,
-                    colorFilter = ColorFilter.tint(GlanceTheme.colors.primary),
+                    colorFilter = ColorFilter.tint(srsInk()),
                     modifier = GlanceModifier.size(if (size.roomyCompact) 28.dp else 22.dp),
                 )
                 Gap(2)
@@ -305,7 +431,7 @@ private fun CompactDue(s: WidgetSnapshot, due: Int, etaShort: String, etaLong: S
                     s.label("srsDone"),
                     maxLines = 2,
                     style = TextStyle(
-                        color = GlanceTheme.colors.onSurface,
+                        color = srsInk(),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
                         textAlign = TextAlign.Center,
@@ -324,7 +450,7 @@ private fun etaDescription(s: WidgetSnapshot, etaShort: String, etaLong: String)
 @Composable
 private fun EtaPill(s: WidgetSnapshot, etaShort: String, etaLong: String, withIcon: Boolean) {
     Row(
-        modifier = GlanceModifier.cornerRadius(10.dp).background(GlanceTheme.colors.primary)
+        modifier = GlanceModifier.fill(GlanceTheme.colors.primary, 10.dp)
             .padding(horizontal = if (withIcon) 7.dp else 6.dp, vertical = 2.dp)
             .semantics { contentDescription = etaDescription(s, etaShort, etaLong) },
         verticalAlignment = Alignment.CenterVertically,
@@ -341,19 +467,6 @@ private fun EtaPill(s: WidgetSnapshot, etaShort: String, etaLong: String, withIc
     }
 }
 
-/** Clock + long estimate under the "Cards due" label of the larger layouts. */
-@Composable
-private fun EtaLine(s: WidgetSnapshot, etaLong: String) {
-    Row(
-        modifier = GlanceModifier.semantics { contentDescription = etaDescription(s, "", etaLong) },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ClockIcon(GlanceTheme.colors.onSurfaceVariant, 12.dp)
-        Spacer(GlanceModifier.width(4.dp))
-        Label(etaLong, size = 11)
-    }
-}
-
 @Composable
 private fun ClockIcon(color: ColorProvider, size: Dp) = Image(
     provider = ImageProvider(R.drawable.ic_widget_timer),
@@ -365,7 +478,7 @@ private fun ClockIcon(color: ColorProvider, size: Dp) = Image(
 /** One-cell text state (setup / AnkiDroid errors): short, centered, up to three lines. */
 @Composable
 private fun CompactMessage(text: String, action: Action) {
-    WidgetRootAction(action, padding = COMPACT_PADDING) {
+    SrsRoot(action, padding = COMPACT_PADDING) {
         Column(
             modifier = GlanceModifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically,
@@ -375,7 +488,7 @@ private fun CompactMessage(text: String, action: Action) {
                 text,
                 maxLines = 3,
                 style = TextStyle(
-                    color = GlanceTheme.colors.onSurface,
+                    color = srsInk(),
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Medium,
                     textAlign = TextAlign.Center,
@@ -394,49 +507,28 @@ private fun FushiSrs(context: Context, s: WidgetSnapshot) {
     val size = sizeClass()
     val due = s.srsDue
     if (size.compact) {
-        CompactDue(s, due, s.srsEtaShort, s.srsEtaLong, openLink(context, WidgetLinks.SRS))
+        CompactDue(s, due, s.srsEtaShort, s.srsEtaLong, s.label("reviewNow"), openLink(context, WidgetLinks.SRS))
         return
     }
-    val updated = ageText(s)
-    WidgetRoot(url = WidgetLinks.SRS) {
-        Row(modifier = GlanceModifier.fillMaxSize()) {
-            Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight()) {
-                Label(s.withProfile(s.srsLabel.ifEmpty { s.label("srsDue") }), GlanceTheme.colors.primary)
-                Spacer(GlanceModifier.defaultWeight())
-                if (due > 0) {
-                    BigNumber(due, size.large)
-                    Label(s.label("srsDue"), size = 11)
-                    if (s.srsEtaLong.isNotEmpty()) {
-                        Gap(2)
-                        EtaLine(s, s.srsEtaLong)
-                    }
-                    Gap(6)
-                    Chip(s.label("reviewNow"))
-                } else {
-                    CaughtUp(s)
-                }
-                if (size.tall && updated.isNotEmpty() && !size.wide) {
-                    Gap(4)
-                    Label(s.template("updatedAgo", "age" to updated), size = 10)
-                }
-            }
-            if (size.wide) {
-                Spacer(GlanceModifier.width(14.dp))
-                Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
-                    StatRow(s.label("srsNew"), s.srsNew)
-                    StatRow(s.label("srsLearn"), s.srsLearn)
-                    StatRow(s.label("srsDue"), s.srsReview)
-                    Gap(4)
-                    StatRow(s.label("reviewedToday"), s.srsReviewedToday, accent = true)
-                    if (size.tall) StatRow(s.label("dueTomorrow"), s.srsDueTomorrow)
-                    if (updated.isNotEmpty() && size.tall) {
-                        Gap(4)
-                        Label(s.template("updatedAgo", "age" to updated), size = 10)
-                    }
-                }
-            }
-        }
-    }
+    val age = ageText(s)
+    DueCard(
+        s = s,
+        title = s.withProfile(s.srsLabel.ifEmpty { s.label("srsDue") }),
+        due = due,
+        etaLong = s.srsEtaLong,
+        stats = listOf(
+            SrsStat(s.label("srsNew"), s.srsNew),
+            SrsStat(s.label("srsLearn"), s.srsLearn),
+            SrsStat(s.label("review"), s.srsReview),
+        ),
+        extra = listOf(
+            SrsStat(s.label("reviewedToday"), s.srsReviewedToday),
+            SrsStat(s.label("dueTomorrow"), s.srsDueTomorrow),
+        ),
+        updated = if (age.isEmpty()) "" else s.template("updatedAgo", "age" to age),
+        button = s.label("reviewNow"),
+        action = openLink(context, WidgetLinks.SRS),
+    )
 }
 
 @Composable
@@ -451,30 +543,21 @@ private fun AnkiSrs(context: Context, s: WidgetSnapshot, anki: AnkiDue?) {
         AnkiDue.Status.OK -> {
             val launch = ankiLaunchAction(context, anki.packageName)
             // Launching is handled natively; with no launch intent the tap opens card settings.
-            WidgetRootAction(launch ?: openLink(context, WidgetLinks.SETTINGS_CARDS)) {
-                Row(modifier = GlanceModifier.fillMaxSize()) {
-                    Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight()) {
-                        Label(title, GlanceTheme.colors.primary)
-                        Spacer(GlanceModifier.defaultWeight())
-                        if (anki.total > 0) {
-                            BigNumber(anki.total, size.large)
-                            Label(s.label("srsDue"), size = 11)
-                            Gap(6)
-                            Chip(s.label("openAnki"))
-                        } else {
-                            CaughtUp(s)
-                        }
-                    }
-                    if (size.wide) {
-                        Spacer(GlanceModifier.width(14.dp))
-                        Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight(), verticalAlignment = Alignment.CenterVertically) {
-                            StatRow(s.label("srsLearn"), anki.learn)
-                            StatRow(s.label("srsDue"), anki.review)
-                            StatRow(s.label("srsNew"), anki.new)
-                        }
-                    }
-                }
-            }
+            DueCard(
+                s = s,
+                title = title,
+                due = anki.total,
+                etaLong = "",
+                stats = listOf(
+                    SrsStat(s.label("srsNew"), anki.new),
+                    SrsStat(s.label("srsLearn"), anki.learn),
+                    SrsStat(s.label("review"), anki.review),
+                ),
+                extra = emptyList(),
+                updated = "",
+                button = s.label("openAnki"),
+                action = launch ?: openLink(context, WidgetLinks.SETTINGS_CARDS),
+            )
         }
         AnkiDue.Status.NOT_INSTALLED -> MessageState(title, context.getString(R.string.widget_anki_missing), null, WidgetLinks.SETTINGS_CARDS, context)
         AnkiDue.Status.NO_PERMISSION -> MessageState(
@@ -497,7 +580,7 @@ private fun CompactAnki(context: Context, s: WidgetSnapshot, anki: AnkiDue?) {
     val settings = openLink(context, WidgetLinks.SETTINGS_CARDS)
     when (anki?.status) {
         AnkiDue.Status.OK ->
-            CompactDue(s, anki.total, "", "", ankiLaunchAction(context, anki.packageName) ?: settings)
+            CompactDue(s, anki.total, "", "", s.label("openAnki"), ankiLaunchAction(context, anki.packageName) ?: settings)
         AnkiDue.Status.NOT_INSTALLED -> CompactMessage(context.getString(R.string.widget_anki_missing_short), settings)
         AnkiDue.Status.NO_PERMISSION -> CompactMessage(context.getString(R.string.widget_anki_permission_short), settings)
         else -> CompactMessage(context.getString(R.string.widget_anki_unavailable_short), settings)
@@ -522,25 +605,18 @@ private fun NoneSrs(s: WidgetSnapshot) {
 
 @Composable
 private fun MessageState(title: String, message: String, action: Action?, url: String, context: Context) {
-    WidgetRootAction(action ?: openLink(context, url)) {
+    SrsRoot(action ?: openLink(context, url)) {
         Column(modifier = GlanceModifier.fillMaxSize()) {
-            Label(title, GlanceTheme.colors.primary)
+            CardTitle(title, R.drawable.ic_widget_review, color = srsInk())
             Spacer(GlanceModifier.defaultWeight())
             Text(
                 message,
                 maxLines = 4,
                 modifier = GlanceModifier.fillMaxWidth(),
-                style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Medium),
+                style = TextStyle(color = srsInk(), fontSize = 16.sp, fontWeight = FontWeight.Bold),
             )
-            Spacer(GlanceModifier.defaultWeight())
         }
     }
-}
-
-/** [WidgetRoot] variant whose click is an arbitrary [Action] (e.g. a native launch intent). */
-@Composable
-internal fun WidgetRootAction(action: Action?, padding: Dp = 12.dp, content: @Composable () -> Unit) {
-    WidgetRoot(url = null, action = action, padding = padding, content = content)
 }
 
 class SrsReceiver : GlanceAppWidgetReceiver() {

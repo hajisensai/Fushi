@@ -64,15 +64,14 @@ import 'package:fushi_engine/media/tracking/media_tracking_recent_sends.dart'
     show MediaTrackingRecentSend;
 import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
-import 'package:fushi/src/media/video/cover_ui/cover_orientation_builder.dart';
 import 'package:fushi/src/media/video/cover_ui/portrait_cover_image.dart';
-import 'package:fushi/src/media/video/video_home_layout.dart'
-    show VideoCardOrientation;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi/src/pages/base_module_tab_page.dart';
 import 'package:fushi/src/pages/implementations/dashboard_continue_logic.dart';
 import 'package:fushi/src/pages/implementations/home_continue_compose.dart';
+import 'package:fushi/src/pages/implementations/home_continue_hero_card.dart';
+import 'package:fushi/src/pages/implementations/home_update_pill.dart';
 import 'package:fushi/src/pages/implementations/home_dashboard_widgets.dart';
 import 'package:fushi/src/pages/implementations/home_dashboard_derived.dart';
 import 'package:fushi/src/pages/implementations/home_ai_agent_panel.dart';
@@ -104,7 +103,6 @@ import 'package:fushi/src/pages/implementations/home_profile_chip.dart';
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/utils/components/fushi_page_title_metrics.dart'
     show FushiPageTitleMetrics;
-import 'package:fushi/src/pages/implementations/home_collage_widgets.dart';
 import 'package:fushi/src/media/tracking/page/tracking_page.dart';
 import 'package:fushi/src/media/tracking/tracking_series_card_open.dart';
 import 'package:fushi/src/media/tracking/page/tracking_page_data.dart'
@@ -127,7 +125,6 @@ import 'package:fushi/src/pages/implementations/collections_page.dart';
 import 'package:fushi/src/pages/implementations/stat_shared.dart';
 import 'package:fushi/src/pages/implementations/stat_charts.dart'
     show formatStatCharsAxis;
-import 'package:fushi/src/utils/components/fushi_poster_block.dart';
 import 'package:fushi/src/pages/implementations/statistics_center_page.dart';
 import 'package:fushi/src/pages/implementations/leaderboard/leaderboard_tab.dart';
 import 'package:fushi/src/pages/implementations/leaderboard/leaderboard_common.dart'
@@ -139,15 +136,13 @@ import 'package:fushi/src/media/video/video_library_overview.dart'
     show formatVideoPosition;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show
-        ShellContentLayout,
-        shellContentLayoutOf,
-        shellRedesignActive,
-        shellShape;
-import 'package:fushi/src/utils/components/fushi_cover_block.dart';
-import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart';
-import 'package:fushi/src/utils/components/fushi_series_cover_block.dart';
-import 'package:fushi/src/media/video/cover_ui/video_series_meta.dart';
+    show shellRedesignActive, shellShape;
+import 'package:fushi/src/utils/components/fushi_cover_block.dart'
+    show FushiShadowBleedViewport;
+import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
+    show kFushiCoverBlockSpacing;
+import 'package:fushi/src/pages/implementations/home_collage_widgets.dart'
+    show homeBottomFadeGradient;
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
     show
         FushiFloatingChromeBar,
@@ -172,7 +167,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
     show FushiShellActionsSlot, FushiShellTitleScope;
 import 'package:fushi/src/utils/components/section_deferred_build.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
-    show ShelfCoverFrame, shelfCoverCard;
+    show ShelfCoverFrame, shelfCoverCard, shelfCoverRadius;
 import 'package:fushi/src/utils/components/section_swipe_navigator.dart'
     show SectionSwipeCascade;
 import 'package:fushi/src/utils/misc/platform_utils.dart'
@@ -525,15 +520,13 @@ class _HomeAvatarPillState extends ConsumerState<_HomeAvatarPill>
   }
 }
 
-/// 首页仪表盘（阅读向）。2026-10 精简重设计（用户反馈 PDF「1.首页」）：
+/// 首页仪表盘。外观见设计稿 2026-12-22：
 ///
-/// - 顶部浮动工具栏：左 = 用户头像（[_HomeAvatarPill]），右 = 更新中心 · 统计中心 ·
-///   排行榜 · 反馈（放不下才收进「⋯」）。
-/// - 一张主卡：学习头部行（[HomeStudyHeader]：目标环 + 今日字数 + 今日时长，
-///   不挂「学习活动」「每日目标」小字，不分四类）在上，「继续」封面行在下——只有
-///   封面 + 书进度 / 视频集数角标（[FushiContinueSpotlight] 的封面行），没有封面才兜底画
-///   标题。学习日历（热力图）、最近添加、活动时间轴已删除（统计中心里能看）。
-/// - 更新提醒：可关闭的小横幅（[UpdatesDashboardBanner]）。
+/// - 页头：页名 + 更新胶囊（[HomeUpdatePill]，手机收进动作组图标）+ 动作组（更新中心
+///   的未读条数画在铃铛上）+ 头像。
+/// - 下面是小组件网格（`home_dashboard_widget_cells.part.dart`），所有卡片同一种卡面，
+///   **不随库页布局（拼贴 / 封面网格）变**（BUG-6343）。
+/// - 墨水屏保留旧版式（分区卡 + 横幅）。
 ///
 /// 书与阅读位置走 Riverpod provider（响应式）；视频 / 统计等本地聚合在
 /// [initState] 一次并发载入，结果按数据库实例做快照（BUG-3034），重建时首帧直接
@@ -929,17 +922,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   Map<int, String> _collectionNamesById = const <int, String>{};
   Map<String, int> _primaryCollectionByEntry = const <String, int>{};
   Map<String, String> _epubUidByBookKey = const <String, String>{};
-
-  /// 「继续」「最近添加」色块的刮削元数据（[fushiSeriesCoverBlock]：背景图 /
-  /// logo / 概览 / chip），键见 [_seriesMetaKey]。只为真正画出来的条目单查
-  /// （[_seriesMetaFor] 惰性触发），不随首页快照全库预取。值为 null = 查过、
-  /// 没有刮削数据。
-  final Map<String, ({int generation, FushiSeriesMeta? meta})>
-  _seriesMetaByKey = <String, ({int generation, FushiSeriesMeta? meta})>{};
-  final Set<String> _seriesMetaLoading = <String>{};
-
-  /// 本地聚合轮次：[_applySnapshot] 递增，旧轮次取到的元数据画到时重取。
-  int _seriesMetaGeneration = 0;
 
   /// epub bookKey → 本机开始拥有的时刻（epoch 毫秒，`EpubBooks.localAddedAt`，
   /// v118）：宽屏「最近添加」封面行的书侧排序时间源（视频用
@@ -1519,9 +1501,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     _videoDurationMsByPath = s.videoDurationMsByPath;
     _goalMediaLanguages = s.goalMediaLanguages;
     _minedByDay = s.minedByDay;
-    // 本地聚合换了一轮（可能刚刮削过）：已取的系列元数据标旧，画到时后台重取，
-    // 重取完成前仍画旧值，不闪回无图版式。
-    _seriesMetaGeneration++;
   }
 
   /// 「继续也走 fushi 互联」：互联启用且已配对时，从 host 拉取书清单（内联
@@ -2425,15 +2404,8 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
             padding: EdgeInsets.fromLTRB(page, inset, page, 0),
             sliver: SliverList.list(
               children: <Widget>[
-                // 与原版式同一组横幅（各自在没有内容时收成零高）。
-                if (appModel.whatsNew case final WhatsNewController whatsNew)
-                  WhatsNewHomeCard(
-                    controller: whatsNew,
-                    onOpen: () => unawaited(_openWhatsNew(whatsNew, appModel)),
-                  ),
-                UpdatesDashboardBanner(
-                  service: ref.read(appUpdatesProvider).feed,
-                ),
+                // 「本版新内容」在页名旁的胶囊里、更新条数在铃铛上（设计稿
+                // 2026-12-22），不再占整条横幅；这里只剩要用户处理的提示。
                 if (appModel.storageReadonly.isReadonly) ...<Widget>[
                   _MigrationReadonlyBanner(appModel: appModel),
                   SizedBox(height: tokens.spacing.card),
@@ -2515,10 +2487,18 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
           appModel.whatsNew,
         ]),
         builder: (BuildContext context, Widget? _) {
+          final int unseen = updateCount?.value ?? 0;
+          final WhatsNewController? whatsNew = appModel.whatsNew;
+          final bool showPill =
+              whatsNew != null &&
+              !_editingWidgets &&
+              whatsNew.status.stage == WhatsNewStage.card &&
+              !fushiMastheadCompact(context);
           final List<FushiToolbarItem> items = _toolbarItems(
             appModel,
-            updateCount?.value ?? 0,
+            unseen,
             watchFeedbackUnseen(ref),
+            whatsNewEntry: !showPill,
           );
           _mastheadActions.claim(
             this,
@@ -2530,307 +2510,34 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
                     key: item.key,
                     icon: item.icon,
                     tooltip: item.label,
+                    badgeCount:
+                        item.key ==
+                            const ValueKey<String>('home-toolbar-updates')
+                        ? unseen
+                        : 0,
                     onTap: item.onPressed,
                   ),
               ],
             ),
           );
           return FushiFloatingChromeBar(
-            tabs: const SizedBox.shrink(),
+            // 手机页头放不下胶囊：「本版新内容」走动作组里的图标。
+            tabs: showPill
+                ? HomeUpdatePill(
+                    key: const ValueKey<String>('home-update-pill'),
+                    label: t.whats_new_card_title(
+                      version: whatsNew.status.toVersion,
+                    ),
+                    onOpen: () => unawaited(_openWhatsNew(whatsNew, appModel)),
+                    onDismiss: whatsNew.dismissCard,
+                  )
+                : const SizedBox.shrink(),
             slot: _mastheadActions,
             trailing: _HomeAvatarPill(onPressed: _openLeaderboard),
           );
         },
       ),
     );
-  }
-
-  /// 「继续」条目的封面色块：书 / 漫画 = 倾斜书封、视频 = 斜放海报、游戏 = 盒封、
-  /// 有声书 = 方封面。信息与原主角卡 / 封面行同一份（标题、类型 · 来源、进度
-  /// 文案、进度条），拼贴首块再加上次活动时间的状态 chip 与「继续」主按钮外观
-  /// （点卡就是续开，[FushiCoverBlockAction] 只是视觉）。
-  Widget _continueBlock(
-    FushiDesignTokens tokens,
-    AppModel appModel,
-    _ContinueEntry entry,
-    int index,
-    FushiCoverBlockSize size, {
-    bool portraitOnly = false,
-  }) {
-    final bool hero = size == FushiCoverBlockSize.hero;
-    final ImageProvider? image = _videoCoverImage(entry);
-    final Widget cover = _continueCover(
-      tokens,
-      appModel,
-      entry,
-      videoImage: image,
-    );
-    final double? progress = entry.progress;
-    final String byline = _continueMetaLine(entry);
-    final int recent = entry.recentMs;
-    final FushiSeriesMeta? series = _seriesMetaFor(entry);
-    Widget blockOf(FushiCoverBlockArt art, Widget cover) =>
-        fushiSeriesCoverBlock(
-          size: size,
-          art: art,
-          title: entry.collectionName ?? entry.title,
-          meta: series,
-          backdrop: art == FushiCoverBlockArt.portrait
-              ? fushiSeriesBackdrop(series?.backdrop)
-              : null,
-          covers: <Widget>[cover],
-          tintImage:
-              _continueTintImage(appModel, entry) ?? fushiCoverImageOf(cover),
-          eyebrow: hero
-              ? (recent > 0
-                    ? formatActivityRelativeTime(recent, DateTime.now())
-                    : _resumeActionLabel(entry))
-              : null,
-          // 首页拼贴（H4）：视频一律竖版海报摆法，没有海报时剧照裁成竖版（与书 /
-          // 游戏同高同摆法，不再整张铺成横版背景、看起来像没封面）。
-          byline: byline.isEmpty ? null : byline,
-          subtitle: entry.badgeLabel,
-          leadingIcon: entry.badgeIcon,
-          progress: progress,
-          action: hero
-              ? FushiCoverBlockAction(
-                  icon: _resumeActionIcon(entry),
-                  label: _resumeActionLabel(entry),
-                )
-              : null,
-        );
-    final Widget block =
-        _seriesBlock(tokens, appModel, entry, series, blockOf) ??
-        (portraitOnly
-            ? blockOf(_continueBlockArt(entry), cover)
-            : _orientedBlock(
-                tokens,
-                appModel,
-                entry,
-                image: image,
-                cover: cover,
-                blockOf: blockOf,
-              ));
-    return FushiHoverLift(
-      builder: (BuildContext _, bool _) => shelfCoverCard(
-        key: ValueKey<String>('home-continue-block/$index'),
-        shape: fushiCoverBlockShape(context, size),
-        onTap: () => unawaited(_openContinueEntry(appModel, entry)),
-        // 色块上已印着标题（或刮削艺术字），悬停不再弹同名 tooltip；读屏的
-        // 标题由 [FushiCoverBlock] 自己的文字 / logo 语义给出。
-        child: block,
-      ),
-    );
-  }
-
-  /// 条目的系列元数据键：本地视频按主合集（散片按 bookUid）、本地书 / 字幕书按
-  /// `item_scrape_meta` 键、合集项（最近添加里合成一项的同合集书）按合集、本地
-  /// 游戏按游戏 id。远端 / 服务器条目没有本机刮削数据，为 null（服务器条目的
-  /// 元数据随条目带来，见 [_seriesMetaFor]）。
-  String? _seriesMetaKey(_ContinueEntry entry) {
-    if (entry.remote != null || entry.server != null) return null;
-    if (entry.video case final VideoBookRow video) {
-      final int? cid = entry.collectionId;
-      return MediaKind.video.compositeKey(
-        cid != null ? 'c$cid' : 'b${video.bookUid}',
-      );
-    }
-    if (entry.game case final GalgameEntry game) {
-      return MediaKind.game.compositeKey(game.id);
-    }
-    final MediaItem? book = entry.book;
-    final MediaKind? kind = entry.kind;
-    if (book == null || kind == null) return null;
-    final String? bookKey = ReaderFushiSource.parseBookKey(
-      book.mediaIdentifier,
-    );
-    final String? uid = bookKey == null ? null : _epubUidByBookKey[bookKey];
-    if (uid == null) return null;
-    final int? cid = entry.seriesCount > 0 ? entry.collectionId : null;
-    return kind.compositeKey('$uid${cid == null ? '' : '|c$cid'}');
-  }
-
-  /// 条目的系列元数据（没有 / 还没取到为 null）。没取过或取的是旧一轮时在后台
-  /// 单查一次，取到后重建；旧值照画到新值到达。媒体服务器条目不查本机库：服务器
-  /// 自己的背景图 / logo / 类型年份随候选带来（[serverContinueSeriesMeta]），图在
-  /// 卡画出来时才取。
-  FushiSeriesMeta? _seriesMetaFor(_ContinueEntry entry) {
-    if (entry.server case final ServerContinueCandidate server) {
-      return serverContinueSeriesMeta(server, cover: _serverCoverImage(server));
-    }
-    final String? key = _seriesMetaKey(entry);
-    if (key == null) return null;
-    final ({int generation, FushiSeriesMeta? meta})? cached =
-        _seriesMetaByKey[key];
-    if ((cached == null || cached.generation != _seriesMetaGeneration) &&
-        _seriesMetaLoading.add(key)) {
-      unawaited(_loadSeriesMeta(key, entry, _seriesMetaGeneration));
-    }
-    return cached?.meta;
-  }
-
-  Future<void> _loadSeriesMeta(
-    String key,
-    _ContinueEntry entry,
-    int generation,
-  ) async {
-    FushiSeriesMeta? meta;
-    try {
-      meta = await _querySeriesMeta(entry);
-    } catch (e, stack) {
-      // 失败也记进本轮缓存（meta 为 null），同一轮快照不再重查；下一轮快照
-      // （_seriesMetaGeneration 自增）按正常机制重取。
-      ErrorLogService.instance.log('HomeDashboardPage.seriesMeta', e, stack);
-    } finally {
-      _seriesMetaLoading.remove(key);
-    }
-    if (!mounted) return;
-    setState(() {
-      _seriesMetaByKey[key] = (generation: generation, meta: meta);
-    });
-  }
-
-  /// 单条目的系列元数据查询（存在性在这里异步探好，build 零 IO）。视频走与视频
-  /// 库同一份 [videoSeriesMeta]；书 / 游戏走 [itemSeriesMeta]，合集项先认合集
-  /// 自己的 [collectionSeriesMeta]。
-  Future<FushiSeriesMeta?> _querySeriesMeta(_ContinueEntry entry) async {
-    final FushiDatabase db = ref.read(appProvider).database;
-    Future<Set<String>> existing(Iterable<String?> paths) async => <String>{
-      for (final String? path in paths)
-        if (path != null && path.isNotEmpty && await File(path).exists()) path,
-    };
-    ImageProvider? Function(String? path) fileOf(Set<String> present) =>
-        (String? path) => path != null && present.contains(path)
-        ? resizedFileImage(File(path))
-        : null;
-
-    if (entry.video case final VideoBookRow video) {
-      final int? cid = entry.collectionId;
-      final VideoMetadataWorkRow? work = cid != null
-          ? await db.getVideoMetadataWorkByCollection(cid)
-          : await db.getVideoMetadataWorkByBook(video.bookUid);
-      final List<MediaImageRow> images = cid != null
-          ? await db.getMediaImagesForCollection(cid)
-          : await db.getMediaImagesForBook(video.bookUid);
-      final List<VideoMetadataImageRow> workImages = work == null
-          ? const <VideoMetadataImageRow>[]
-          : await db.getVideoMetadataImages(workId: work.id);
-      final CollectionScrapeMetaRow? scrape = cid == null
-          ? null
-          : await db.getCollectionScrapeMeta(cid);
-      final List<String> ownCovers = cid == null
-          ? const <String>[]
-          : _collectionCoverById[cid] ?? const <String>[];
-      final Set<String> present = await existing(<String?>[
-        for (final MediaImageRow row in images)
-          rootRegistry.localPathOrEmpty(row.path),
-        for (final VideoMetadataImageRow row in workImages)
-          rootRegistry.tryResolveNullable(row.localPath),
-        ...ownCovers,
-      ]);
-      final ImageProvider? Function(String? path) local = fileOf(present);
-      ImageProvider? ownPoster;
-      for (final String path in ownCovers) {
-        ownPoster = local(path);
-        if (ownPoster != null) break;
-      }
-      if (work == null && images.isEmpty && scrape == null) return null;
-      return videoSeriesMeta(
-        work: work,
-        mediaImages: images,
-        workImages: workImages,
-        scrape: scrape,
-        localImage: local,
-        ownPoster: ownPoster,
-      );
-    }
-
-    final GalgameEntry? game = entry.game;
-    final MediaItem? book = entry.book;
-    final MediaKind? kind = game != null ? MediaKind.game : entry.kind;
-    final String? bookKey = book == null
-        ? null
-        : ReaderFushiSource.parseBookKey(book.mediaIdentifier);
-    final String? entryKey =
-        game?.id ?? (bookKey == null ? null : _epubUidByBookKey[bookKey]);
-    if (kind == null || entryKey == null) return null;
-
-    Future<({ImageProvider? backdrop, ImageProvider? logo})> firstImages(
-      List<({String kind, int position, String path})> rows,
-    ) async {
-      rows.sort(
-        (
-          ({String kind, int position, String path}) a,
-          ({String kind, int position, String path}) b,
-        ) => a.position.compareTo(b.position),
-      );
-      final Set<String> present = await existing(<String>[
-        for (final ({String kind, int position, String path}) r in rows) r.path,
-      ]);
-      ImageProvider? of(MediaImageKind k) {
-        for (final ({String kind, int position, String path}) r in rows) {
-          if (r.kind == k.dbValue && present.contains(r.path)) {
-            return resizedFileImage(File(r.path));
-          }
-        }
-        return null;
-      }
-
-      return (
-        backdrop: of(MediaImageKind.backdrop),
-        logo: of(MediaImageKind.logo),
-      );
-    }
-
-    // 最近添加里合成一项的同合集书：先认合集自己的刮削资料；合集没有背景图时借
-    // 这一卷的（[fushiCollectionSeriesInfo]，与书架合集块 / 合集详情页同一口径）。
-    final int? cid = entry.seriesCount > 0 ? entry.collectionId : null;
-    FushiSeriesMeta? own;
-    if (cid != null) {
-      final CollectionScrapeMetaRow? scrape = await db.getCollectionScrapeMeta(
-        cid,
-      );
-      final ({ImageProvider? backdrop, ImageProvider? logo}) art =
-          await firstImages(<({String kind, int position, String path})>[
-            for (final MediaImageRow r in await db.getMediaImagesForCollection(
-              cid,
-            ))
-              (
-                kind: r.kind,
-                position: r.position,
-                path: rootRegistry.localPathOrEmpty(r.path),
-              ),
-          ]);
-      own = collectionSeriesMeta(
-        scrape: scrape,
-        backdrop: art.backdrop,
-        logo: art.logo,
-      );
-      if (own?.backdrop != null) return own;
-    }
-    final ItemScrapeMetaRow? scrape = await db.getItemScrapeMeta(
-      kind,
-      entryKey,
-    );
-    final ({ImageProvider? backdrop, ImageProvider? logo}) art =
-        await firstImages(<({String kind, int position, String path})>[
-          for (final ItemImageRow r in await db.getItemImages(kind, entryKey))
-            (
-              kind: r.kind,
-              position: r.position,
-              path: rootRegistry.localPathOrEmpty(r.path),
-            ),
-        ]);
-    final FushiSeriesMeta? item = itemSeriesMeta(
-      scrape: scrape,
-      backdrop: art.backdrop,
-      logo: art.logo,
-    );
-    if (cid == null) return item;
-    return fushiCollectionSeriesInfo(
-      own: own == null ? null : (meta: own, summary: null),
-      borrowed: () => item == null ? null : (meta: item, summary: null),
-    )?.meta;
   }
 
   /// 封面色块取色的图源：直接按条目取封面图（书 = 书架缩略图、视频 = 海报、
@@ -2857,76 +2564,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     }
     return image;
   }
-
-  /// 有刮削背景图的条目走系列色块摆法（与视频库系列卡 / 书架合集卡同一个
-  /// [fushiSeriesCoverBlock]：2:3 封面斜放在起始侧、背景图铺尾侧、logo / 概览 /
-  /// chip）。视频的斜放封面取作品海报（没有海报时剧照不裁成竖条，保持原摆法）；
-  /// 书 / 游戏取本身封面。不满足时为 null，调用方走原摆法（logo 照画）。
-  Widget? _seriesBlock(
-    FushiDesignTokens tokens,
-    AppModel appModel,
-    _ContinueEntry entry,
-    FushiSeriesMeta? series,
-    Widget Function(FushiCoverBlockArt art, Widget cover) blockOf,
-  ) {
-    if (series == null || series.backdrop == null) return null;
-    if (entry.isAudiobook) return null;
-    if (!entry.isVideo) {
-      return blockOf(
-        FushiCoverBlockArt.portrait,
-        _continueCover(tokens, appModel, entry),
-      );
-    }
-    final ImageProvider? poster = series.poster;
-    if (poster == null) return null;
-    return blockOf(
-      FushiCoverBlockArt.portrait,
-      _continueCover(tokens, appModel, entry, videoImage: poster),
-    );
-  }
-
-  /// 按封面固有朝向给视频条目选摆法（「继续」与「最近添加」色块共用）：竖版
-  /// 海报斜放；横图（截帧 / 剧照 / 横版缩略图）走横版摆法——整张图铺在色块
-  /// 结束侧渐入，不裁成竖条塞进海报位（哈吉千歳 2026-11-12：「竖版的应该是海报
-  /// 而不是横版剧照」）。朝向探针与视频库同一个（[CoverOrientationBuilder]），
-  /// 未解码前按竖版画。非视频条目摆法固定（[_continueBlockArt]）。
-  Widget _orientedBlock(
-    FushiDesignTokens tokens,
-    AppModel appModel,
-    _ContinueEntry entry, {
-    required ImageProvider? image,
-    required Widget cover,
-    required Widget Function(FushiCoverBlockArt art, Widget cover) blockOf,
-  }) {
-    final FushiCoverBlockArt art = _continueBlockArt(entry);
-    if (!entry.isVideo || image == null) return blockOf(art, cover);
-    return CoverOrientationBuilder(
-      image: image,
-      builder: (BuildContext context, VideoCardOrientation orientation) =>
-          orientation == VideoCardOrientation.landscape
-          ? blockOf(
-              FushiCoverBlockArt.landscape,
-              _continueCover(
-                tokens,
-                appModel,
-                entry,
-                videoImage: image,
-                landscape: true,
-              ),
-            )
-          : blockOf(art, cover),
-    );
-  }
-
-  /// 条目在封面色块里的封面摆法：视频 = 斜放海报、游戏 = 盒封、有声书 = 方封面、
-  /// 书 / 漫画 = 倾斜书封（「继续」与「最近添加」色块共用）。
-  FushiCoverBlockArt _continueBlockArt(_ContinueEntry entry) => entry.isVideo
-      ? FushiCoverBlockArt.portrait
-      : entry.isGame
-      ? FushiCoverBlockArt.box
-      : entry.isAudiobook
-      ? FushiCoverBlockArt.square
-      : FushiCoverBlockArt.book;
 
   /// 「类型 ·（合集里的这一集）·（远端设备 / 服务器）」：主角卡副标题与色块署名
   /// 共用。有声书没有现成的「收听」类型词，由服务器名承担来源。
@@ -2980,8 +2617,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   List<FushiToolbarItem> _toolbarItems(
     AppModel appModel,
     int unseen,
-    int feedbackUnseen,
-  ) => _editingWidgets
+    int feedbackUnseen, {
+    bool whatsNewEntry = false,
+  }) => _editingWidgets
       ? <FushiToolbarItem>[
           FushiToolbarItem(
             key: const ValueKey<String>('home-toolbar-exit-widget-edit'),
@@ -2993,7 +2631,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       : <FushiToolbarItem>[
           // 「本版新内容」卡片被关掉、还没打开看过时留的入口；看过即消失。
           if (appModel.whatsNew case final WhatsNewController whatsNew
-              when whatsNew.status.stage == WhatsNewStage.entry)
+              when whatsNew.status.stage == WhatsNewStage.entry ||
+                  (whatsNewEntry &&
+                      whatsNew.status.stage == WhatsNewStage.card))
             FushiToolbarItem(
               key: const ValueKey<String>('home-toolbar-whats-new'),
               icon: FushiIcons.celebration,
@@ -3296,17 +2936,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     );
   }
 
-  /// 色块下面的面板是否画成海报色块（重设计外壳、且库页布局不是封面网格；墨水屏
-  /// 下 [shellRedesignActive] 为 false）。只在 build 期间读（依赖 inherited 外壳
-  /// 设置）。
-  ///
-  /// Cupertino 与 Fushi 设计下恒为分区卡（[_DashboardSkin.panelForm]，按内容层选）：
-  /// 海报拼贴是 M3E 的版式，Apple 首页一律走分区卡（用户 2026-11-24「不要混搭」），
-  /// 2026-12-15 起 Fushi 设计的首页也用 Apple 实现，只剩墨水屏会走到海报判断。
-  bool get _posterPanels =>
-      _DashboardSkin.of(context).panelForm(context) ==
-      _DashboardPanelForm.poster;
-
   /// 全景里选中的作品：书 / 漫画走与「继续」同一条 openMedia（等阅读器关闭才返回，分享
   /// 动画页据此在读完后再收起），视频直接续播（播放列表从合集续播），游戏 / 音乐切到对应
   /// 库页（游戏启动要走库页的确认流程，见 BUG-1111）。
@@ -3517,7 +3146,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
 
   /// 周 / 月目标的「本周」柱条（设计 B，[StudyGoalDayStrip]）：生效日一根柱 + 那天
   /// 份额的短横，不生效日一个点，今天实色。数据是 [StudyGoalProgress.days]（与环、
-  /// 小组件同一次计算）。色块外观用色块色，分区卡用目标语言色（墨水屏黑白）。
+  /// 小组件同一次计算）。用目标语言色（墨水屏黑白）。
   Widget _buildGoalDayStrip(
     StudyGoalProgress goal,
     WidgetGoalsInput input, {
@@ -3525,18 +3154,13 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   }) {
     return Builder(
       builder: (BuildContext context) {
-        final FushiCoverBlockColors? colors = HomeWidgetStyle.maybeOf(
-          context,
-        )?.colors;
         final StudyGoalColors goalColors = studyGoalColorsOf(
           context,
           language: goal.goal.language,
           metric: goal.goal.metric,
         );
-        final Color color = colors?.accent ?? goalColors.ring;
-        final Color fg =
-            colors?.onContainer ??
-            FushiDesignTokens.of(context).surfaces.onSurface;
+        final Color color = goalColors.ring;
+        final Color fg = FushiDesignTokens.of(context).surfaces.onSurface;
         final bool eink = isEinkTheme(context);
         final List<String> labels = <String>[
           for (final StudyGoalDay d in goal.days) _goalDayLabel(goal, d),
@@ -3570,31 +3194,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     return d.future
         ? '$day · ${pair.target}'
         : '$day · ${pair.value} / ${pair.target}';
-  }
-
-  /// 「今日」色块里的近 7 天柱条（与 [_buildWeekBars] 同一份数据与读屏文案，今天
-  /// 在最后、实色）。
-  Widget _buildPosterWeekBars(
-    FushiCoverBlockColors colors, {
-    required double height,
-    Key key = const ValueKey<String>('home-week-bars'),
-    StudyGoalProgress? goal,
-    WidgetGoalsInput? input,
-  }) {
-    final _WeekBarsData data = _weekBarsData(goal: goal, input: input);
-    return Semantics(
-      key: key,
-      container: true,
-      label: data.semantic,
-      child: FushiPosterBars(
-        values: data.values,
-        colors: colors,
-        highlightIndex: data.values.length - 1,
-        labels: data.labels,
-        height: height,
-        reference: data.reference,
-      ),
-    );
   }
 
   /// 「继续」主卡条目：标题与封面行同一显示名规则（合集成员显示合集名），眉标是
@@ -3794,76 +3393,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
           if (!identical(b.item, first.item)) b.item,
       ].take(2).toList(),
       seriesCount: byAdded.length,
-    );
-  }
-
-  /// 「最近添加」一项的封面色块（用户 2026-11-17：与「继续」卡同一套色块）：底色取
-  /// 封面主色、背景压标题大字；合集项把同合集的另外几本画进扇形，副行带卷数 / 集数。
-  /// 不画进度（刚加进来的东西没有进度可言），点按打开。
-  Widget _recentBlock(
-    FushiDesignTokens tokens,
-    AppModel appModel,
-    _ContinueEntry entry,
-    int index,
-    FushiCoverBlockSize size,
-    DateTime now,
-  ) {
-    final ImageProvider? image = _videoCoverImage(entry);
-    final Widget cover = _continueCover(
-      tokens,
-      appModel,
-      entry,
-      videoImage: image,
-    );
-    final List<Widget> series = <Widget>[
-      for (final MediaItem book in entry.seriesBooks)
-        _continueCover(
-          tokens,
-          appModel,
-          _ContinueEntry(
-            kind: _bookMediaKind(book),
-            title: ReaderFushiSource.instance.getDisplayTitleFromMediaItem(
-              book,
-            ),
-            recentMs: 0,
-            book: book,
-          ),
-        ),
-    ];
-    final FushiSeriesMeta? seriesMeta = _seriesMetaFor(entry);
-    Widget blockOf(FushiCoverBlockArt art, Widget cover) =>
-        fushiSeriesCoverBlock(
-          size: size,
-          art: art,
-          title: entry.collectionName ?? entry.title,
-          meta: seriesMeta,
-          backdrop: art == FushiCoverBlockArt.portrait
-              ? fushiSeriesBackdrop(seriesMeta?.backdrop)
-              : null,
-          covers: <Widget>[cover, ...series],
-          tintImage:
-              _continueTintImage(appModel, entry) ?? fushiCoverImageOf(cover),
-          subtitle: _recentSubtitle(entry, now),
-        );
-    final Widget block =
-        _seriesBlock(tokens, appModel, entry, seriesMeta, blockOf) ??
-        _orientedBlock(
-          tokens,
-          appModel,
-          entry,
-          image: image,
-          cover: cover,
-          blockOf: blockOf,
-        );
-    return FushiHoverLift(
-      builder: (BuildContext _, bool _) => shelfCoverCard(
-        key: ValueKey<String>('home-recent-block/$index'),
-        shape: fushiCoverBlockShape(context, size),
-        onTap: () => unawaited(_openContinueEntry(appModel, entry)),
-        // 色块上已印着标题（或刮削艺术字），悬停不再弹同名 tooltip；读屏的
-        // 标题由 [FushiCoverBlock] 自己的文字 / logo 语义给出。
-        child: block,
-      ),
     );
   }
 
@@ -4666,43 +4195,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
       ref.read(preferencesRepositoryProvider).studyGoals.isEmpty ||
       _classicCharsGoal != null;
 
-  /// 学习头部行（[HomeStudyHeader]）：学习域（书 + 视频字幕 + 游戏 hook 文本）今日
-  /// 字数 vs 经典字数目标（[_classicCharsGoal]，与小组件同一条记录、同一分子函数，
-  /// BUG-1993），右侧今日学习时长（同一份日面行的 ms 合计）。没有目标 → 旗子环 +
-  /// 今日字数 + 「设定目标」按钮；否则进度环 +「X / Y 字」，点整行弹目标面板。
-  Widget _buildStudyHeader(FushiDesignTokens tokens) {
-    final AppModel appModel = ref.read(appProvider);
-    final StudyGoal? goal = _classicCharsGoal;
-    // BUG-2219：与本轮加载的聚合同一个窗口（跨午夜由 [_armMidnightReload] 重拉）。
-    final StatWindow w = _statWindow;
-    final String todayKey = w.todayKey;
-    final int todayChars = studyGoalCharsForDay(_dailyRows, todayKey);
-    int todayMs = 0;
-    for (final StatFact f in _dailyRows) {
-      if (f.dateKey == todayKey) todayMs += f.ms;
-    }
-    final String todayTime = formatStatTime(todayMs);
-    return HomeStudyHeader(
-      fraction: goal == null
-          ? null
-          : (todayChars / goal.target).clamp(0.0, 1.0),
-      value: goal == null
-          ? formatStatChars(todayChars)
-          : statGoalProgressLabel(
-              unit: studyGoalUnitOf(
-                goal,
-                appModel.prefsRepo.readingGoalTextUnit,
-              ),
-              read: todayChars,
-              goal: goal.target,
-            ),
-      todayTime: todayTime,
-      todayTimeSemanticLabel: '${t.stat_today} · $todayTime',
-      onEditGoal: () => unawaited(_editGoal()),
-      setGoalLabel: goal == null ? t.stat_goal_set : null,
-    );
-  }
-
   /// 经典「今日」外观的点按：编辑那条字数目标；还没有目标时新建（预填字数、每日、
   /// 全部语言）。保存后重载目标数据（语言可能变了，要重查媒体语言表）。
   Future<void> _editGoal() async {
@@ -4870,35 +4362,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
   // ── 区块 4：Activity 时间轴 ──────────────────────────────────────────────
 
   // ── Media tracking (strip + marks, see home_tracking_panel.dart) ─────────
-
-  /// 追踪色块右侧叠放的封面（H6）：待关联条目里最近活动的三条，在本地库里找得到
-  /// 封面来源的才画（[_trackingCoverOf]）。
-  List<Widget> _trackingUnlinkedCovers(
-    AppModel appModel,
-    List<MediaItem> books,
-  ) {
-    if (HomeTrackingSummary.of(_tracking).unlinked == 0) {
-      return const <Widget>[];
-    }
-    final List<MediaTrackingUnlinkedItem> items =
-        List<MediaTrackingUnlinkedItem>.of(_tracking.unlinked)..sort(
-          (MediaTrackingUnlinkedItem a, MediaTrackingUnlinkedItem b) =>
-              b.lastActivityAt.compareTo(a.lastActivityAt),
-        );
-    final List<Widget> covers = <Widget>[];
-    for (final MediaTrackingUnlinkedItem item in items) {
-      if (covers.length == 3) break;
-      final Widget? cover = _trackingCoverOf(
-        appModel,
-        books,
-        mediaType: item.mediaType.value,
-        mediaKey: item.mediaKey,
-        title: item.mediaTitle,
-      );
-      if (cover != null) covers.add(cover);
-    }
-    return covers;
-  }
 
   /// The local cover of a tracked item ([TrackingMediaType] `value` + key),
   /// or null when the library has none to draw; which library holds it is
@@ -5114,65 +4577,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
 
   // ── 共享外壳 ────────────────────────────────────────────────────────────
 
-  /// [_sectionCard] 的海报色块形态（色块面板版式）：标题收成左上的 chip（前导
-  /// 图标 + 标题）、右侧控件照排，不画大字水印（G2）；底色按标题
-  /// 折叠色相（[fushiPosterHue]），同一分区每次同色。卡内是成组的独立按钮 /
-  /// 可点行，整块不是点按目标，所以不随悬停抬升（与复习页热力图色块同口径）。
-  Widget _posterSection(
-    FushiDesignTokens tokens, {
-    required Widget child,
-    Key? key,
-    String? title,
-    IconData? icon,
-    Widget? header,
-    List<Widget> trailing = const <Widget>[],
-  }) {
-    final String label = title ?? '';
-    final FushiCoverBlockColors colors = fushiPosterColors(
-      context,
-      fushiPosterHue('home-section/$label'),
-    );
-    return FushiPosterBlock(
-      key: key,
-      // 统计 / 面板块不画大字水印（设计稿 G2 / H2 / H5：水印只给带封面的媒体块）。
-      watermark: '',
-      colors: colors,
-      hoverEnabled: false,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          if (title != null) ...<Widget>[
-            Row(
-              children: <Widget>[
-                Expanded(
-                  child: Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: FushiPosterChip(
-                      colors: colors,
-                      icon: icon,
-                      label: label,
-                    ),
-                  ),
-                ),
-                for (final Widget w in trailing) ...<Widget>[
-                  SizedBox(width: tokens.spacing.gap),
-                  w,
-                ],
-              ],
-            ),
-            if (header != null) ...<Widget>[
-              SizedBox(height: tokens.spacing.gap),
-              Align(alignment: AlignmentDirectional.centerStart, child: header),
-            ],
-            SizedBox(height: tokens.spacing.gap),
-          ],
-          child,
-        ],
-      ),
-    );
-  }
-
   /// [_sectionCard] 的内边距。
   double _sectionCardInset(FushiDesignTokens tokens) => tokens.spacing.gap + 4;
 
@@ -5187,18 +4591,6 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     Widget? header,
     List<Widget> trailing = const <Widget>[],
   }) {
-    // 色块面板版式：同一套参数画成海报色块（同步卡 / 引导卡走这里）。
-    if (_posterPanels) {
-      return _posterSection(
-        tokens,
-        key: key,
-        title: title,
-        icon: icon,
-        header: header,
-        trailing: trailing,
-        child: child,
-      );
-    }
     // eink：group 面层塌缩成页面底色，分区卡的边界全没了，整页读成一根连续的列；
     // 补 1px 描边（FushiCard 同款）。
     final bool eink = isEinkTheme(context);
@@ -5418,15 +4810,6 @@ class _FushiMigrationBannerState extends State<_FushiMigrationBanner>
   }
 }
 
-/// 首页色块下面的面板形态。
-enum _DashboardPanelForm {
-  /// 海报色块拼贴（M3E 重设计外壳）。
-  poster,
-
-  /// 分区卡。
-  sectionCard,
-}
-
 /// 首页仪表盘内容层（分区卡、迷你列表行、7 天柱条）的版式取舍（页面级皮肤契约）。
 ///
 /// 按**内容层**选（[fushiStyleByContentSkin]）：2026-12-15 用户拍板 Fushi 设计的首页
@@ -5443,11 +4826,6 @@ sealed class _DashboardSkin implements FushiSkinStyle {
         material: () => const _DashboardMaterialSkin(),
         apple: () => const _DashboardAppleSkin(),
       );
-
-  /// 色块下面的面板形态：海报拼贴是 M3E 的版式（重设计外壳、且库页布局不是封面
-  /// 网格时；墨水屏下 [shellRedesignActive] 为 false），Apple（含 Fushi 设计）一律
-  /// 分区卡。
-  _DashboardPanelForm panelForm(BuildContext context);
 
   /// 近 7 天柱条下挂的星期首字母（Apple，Swift Charts 口径，[labels] 造出）；M3E
   /// 不画，为 null。
@@ -5481,13 +4859,6 @@ sealed class _DashboardSkin implements FushiSkinStyle {
 
 final class _DashboardMaterialSkin extends _DashboardSkin {
   const _DashboardMaterialSkin();
-
-  @override
-  _DashboardPanelForm panelForm(BuildContext context) =>
-      shellRedesignActive(context) &&
-          shellContentLayoutOf(context) != ShellContentLayout.grid
-      ? _DashboardPanelForm.poster
-      : _DashboardPanelForm.sectionCard;
 
   @override
   List<String>? weekdayAxis(List<String> Function() labels) => null;
@@ -5525,10 +4896,6 @@ final class _DashboardMaterialSkin extends _DashboardSkin {
 
 final class _DashboardAppleSkin extends _DashboardSkin {
   const _DashboardAppleSkin();
-
-  @override
-  _DashboardPanelForm panelForm(BuildContext context) =>
-      _DashboardPanelForm.sectionCard;
 
   @override
   List<String>? weekdayAxis(List<String> Function() labels) => labels();

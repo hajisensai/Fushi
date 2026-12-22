@@ -394,12 +394,10 @@ void main() {
     Size cell(int cols, int rows, {double column = 180, double row = 118}) =>
         Size(cols * column + (cols - 1) * 12, rows * row + (rows - 1) * 12);
 
-    const Map<String, ({bool poster, bool glass})> looks =
-        <String, ({bool poster, bool glass})>{
-          'card': (poster: false, glass: false),
-          'collage': (poster: true, glass: false),
-          'apple': (poster: false, glass: true),
-        };
+    const Map<String, bool> looks = <String, bool>{
+      'fushi': false,
+      'apple': true,
+    };
 
     const List<(int, int)> wideSizes = <(int, int)>[
       (1, 1),
@@ -430,8 +428,7 @@ void main() {
           ),
     ];
 
-    for (final MapEntry<String, ({bool poster, bool glass})> look
-        in looks.entries) {
+    for (final MapEntry<String, bool> look in looks.entries) {
       for (final double scale in <double>[1, 1.6]) {
         testWidgets('every size lays out (${look.key}, text ×$scale)', (
           WidgetTester tester,
@@ -444,10 +441,9 @@ void main() {
                   feed: feed,
                   coverOf: (MediaTrackingRecentSend s) => null,
                   onOpen: () {},
-                  poster: look.value.poster,
                 ),
                 size: size,
-                glass: look.value.glass,
+                glass: look.value,
                 textScale: scale,
               ),
             );
@@ -476,7 +472,6 @@ void main() {
             feed: feed,
             coverOf: (MediaTrackingRecentSend s) => null,
             onOpen: () {},
-            poster: true,
           ),
           size: cell(cols, rows, column: column, row: row),
         ),
@@ -610,7 +605,6 @@ void main() {
             feed: feed,
             coverOf: (MediaTrackingRecentSend s) => null,
             onOpen: () => opened++,
-            poster: false,
           ),
           size: cell(2, 2),
         ),

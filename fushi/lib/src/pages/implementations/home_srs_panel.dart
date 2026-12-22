@@ -28,7 +28,6 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart'
     show FushiButtonMetrics, FushiButtonSize;
-import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -141,7 +140,6 @@ class HomeSrsPanel extends ConsumerWidget {
     super.key,
     required this.onOpenDecks,
     required this.onStartReview,
-    this.poster = false,
   });
 
   /// 点块本身：进牌组列表。
@@ -149,9 +147,6 @@ class HomeSrsPanel extends ConsumerWidget {
 
   /// 点「开始复习」：直接复习这个牌组（[SrsDeckListData.firstRootWithWork]）。
   final void Function(SrsDeckSummary deck) onStartReview;
-
-  /// true = 海报色块外观。
-  final bool poster;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -171,9 +166,8 @@ class HomeSrsPanel extends ConsumerWidget {
           tapKey: const ValueKey<String>('home-srs-panel-open'),
           title: t.nav_srs,
           icon: FushiIcons.repeat,
-          hueKey: HomeWidgetKind.srsReview.id,
-          poster: poster,
           dense: dense,
+          tinted: true,
           onTap: onOpenDecks,
           child: _HomeSrsBody(
             data: data,
@@ -293,15 +287,10 @@ class _HomeSrsBody extends StatelessWidget {
       final Widget? start = go == null || dense
           ? null
           : FushiPressScale(
-              child: FushiFilledButton.tonal(
+              child: HomeCapsuleButton(
                 key: const ValueKey<String>('home-srs-panel-start'),
-                size: FushiButtonSize.xs,
+                label: t.home_srs_panel_start,
                 onPressed: () => onStartReview(go),
-                child: Text(
-                  t.home_srs_panel_start,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
               ),
             );
       if (!wide) {

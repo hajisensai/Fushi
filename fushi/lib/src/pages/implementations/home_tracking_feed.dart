@@ -204,14 +204,6 @@ IconData homeTrackingFeedIcon(HomeTrackingFeedState state) => switch (state) {
   HomeTrackingFeedState.sending => FushiIcons.sync,
 };
 
-/// Hue of the collage block: green when sent, red when failing, amber while
-/// waiting (the problems block keeps its red, `homeTrackingPosterHue`).
-double homeTrackingFeedHue(HomeTrackingFeedState state) => switch (state) {
-  HomeTrackingFeedState.synced => 140,
-  HomeTrackingFeedState.failed => 350,
-  HomeTrackingFeedState.sending => 45,
-};
-
 /// The line under the hero's title: the sites and when, or for a failing
 /// update the sites and that it retries, or for a queued one how many wait.
 String homeTrackingFeedMetaLine(HomeTrackingFeed feed, DateTime now) {
@@ -396,15 +388,11 @@ class HomeTrackingFeedCard extends StatelessWidget {
     required this.feed,
     required this.coverOf,
     required this.onOpen,
-    required this.poster,
   });
 
   final HomeTrackingFeed feed;
   final HomeTrackingCoverOf coverOf;
   final VoidCallback onOpen;
-
-  /// Collage block look instead of the section card.
-  final bool poster;
 
   @override
   Widget build(BuildContext context) {
@@ -417,9 +405,6 @@ class HomeTrackingFeedCard extends StatelessWidget {
         tapKey: const ValueKey<String>('home-tracking-panel-open'),
         title: title,
         icon: homeTrackingFeedIcon(feed.state),
-        hueKey: HomeWidgetKind.tracking.id,
-        hue: homeTrackingFeedHue(feed.state),
-        poster: poster,
         dense: homeWidgetIsDense(c.maxHeight),
         attention: feed.state == HomeTrackingFeedState.failed,
         onTap: onOpen,
@@ -811,6 +796,22 @@ class _FeedBody extends StatelessWidget {
   );
 }
 
+/// The height one line of [style] really takes: the engine rounds each line to
+/// whole pixels, so font size × height can be off by up to a pixel.
+double _measuredLine(BuildContext context, TextStyle style) {
+  final TextPainter painter = TextPainter(
+    text: TextSpan(
+      text: ' ',
+      style: DefaultTextStyle.of(context).style.merge(style),
+    ),
+    textDirection: Directionality.of(context),
+    textScaler: MediaQuery.textScalerOf(context),
+  )..layout();
+  final double height = painter.height;
+  painter.dispose();
+  return height;
+}
+
 /// The hero in a row: cover on the start side, title, what was sent, where
 /// and when.
 class _Hero extends StatelessWidget {
@@ -865,16 +866,16 @@ class _Hero extends StatelessWidget {
               // Lines by priority, each only when it fits: title and progress,
               // then where and when, then the extra line, then the title's
               // second line. Large text drops lines instead of overflowing.
-              const double gap = 2;
-              final double titleLine = homeWidgetLineHeight(
-                context,
-                titleStyle,
-              );
-              final double metaLine = homeWidgetLineHeight(context, metaStyle);
-              double used =
-                  titleLine +
-                  gap +
-                  homeWidgetLineHeight(context, progressStyle);
+              // The gap between lines gives way before "where and when" does.
+              final double titleLine = _measuredLine(context, titleStyle);
+              final double progressLine = _measuredLine(context, progressStyle);
+              final double metaLine = _measuredLine(context, metaStyle);
+              final double gap =
+                  ((box.maxHeight - titleLine - progressLine - metaLine) / 2)
+                      .floorToDouble()
+                      .clamp(0, 2)
+                      .toDouble();
+              double used = titleLine + gap + progressLine;
               bool fits(double line) {
                 if (used + gap + line > box.maxHeight) return false;
                 used += gap + line;
@@ -1296,8 +1297,7 @@ class _SendCover extends StatelessWidget {
                   size: 13,
                   color: problem
                       ? Theme.of(context).colorScheme.onError
-                      : (style.colors?.container ??
-                            Theme.of(context).colorScheme.onPrimary),
+                      : Theme.of(context).colorScheme.onPrimary,
                 ),
               ),
             ),

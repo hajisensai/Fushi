@@ -3,15 +3,25 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_preview_bg"
-    android:orientation="vertical"
-    android:padding="12dp">
+    android:padding="16dp"
+    android:orientation="vertical">
+    <TextView android:layout_width="wrap_content" android:layout_height="20dp"
+        android:drawablePadding="6dp" android:gravity="center_vertical" android:drawableStart="@drawable/ic_widget_download" android:drawableTint="@color/widget_preview_sub"
+        android:text="Downloads" android:textSize="13sp" android:textColor="@color/widget_preview_sub" android:fontFamily="sans-serif-medium" />
+    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
     <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:text="Downloads" android:textSize="12sp" android:textColor="@android:color/system_accent1_600" />
+        android:text="63%" android:textSize="36sp" android:textColor="@color/widget_preview_ink" android:textStyle="bold" />
     <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:text="63%" android:textSize="24sp" android:textStyle="bold" android:textColor="@android:color/system_neutral1_900" />
-    <ProgressBar style="?android:attr/progressBarStyleHorizontal"
-        android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:progress="63" android:max="100" />
-    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:text="2.4 MB/s" android:textSize="12sp" android:textColor="@android:color/system_neutral2_700" />
+        android:text="2.4 MB/s" android:textSize="13sp" android:textColor="@color/widget_preview_sub" />
+    <FrameLayout android:layout_width="match_parent" android:layout_height="4dp" android:layout_marginTop="8dp"
+        android:background="@drawable/widget_preview_track">
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="4dp"
+            android:orientation="horizontal">
+            <FrameLayout android:layout_width="0dp" android:layout_height="4dp" android:layout_weight="63"
+                android:background="@drawable/widget_preview_bar_today" />
+            <FrameLayout android:layout_width="0dp" android:layout_height="4dp" android:layout_weight="37" />
+        </LinearLayout>
+    </FrameLayout>
 </LinearLayout>
