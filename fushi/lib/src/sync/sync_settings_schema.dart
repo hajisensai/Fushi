@@ -33,6 +33,7 @@ import 'package:fushi/src/settings/settings_schema_lookup.dart'
 import 'package:fushi/src/settings/settings_search.dart'
     show SettingsSearchReveal;
 import 'package:fushi/src/startup/media_handle_registry.dart';
+import 'package:fushi/src/startup/user_exit_gate.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/data_root_migrator.dart';

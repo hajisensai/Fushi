@@ -1481,6 +1481,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   @override
   void initState() {
     super.initState();
+    UserExitGate.install(_userExitGate);
 
     // 壳层副作用不在 build 里跑：订阅一次，输入（根组件进入 / 回到正常界面、界面语言、
     // 新手引导、模块开关）变了才触发；「关闭到托盘」按键订阅。订阅随本 State 一起撤。
@@ -1931,7 +1932,8 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     await _flushAndExitForWindowClose();
   }
 
-  /// 用户发起的退出都先过这一关（关窗口、⌘Q / 菜单、托盘退出）。
+  /// 用户发起的退出都先过这一关（关窗口、⌘Q / 菜单、托盘退出）；安装更新、重启这些不在
+  /// 本 State 里的入口经 [UserExitGate.confirmExit] 用同一个。
   late final UserExitGate _userExitGate = UserExitGate(
     promptContext: () => _promptContext,
     revealWindow: DesktopLookupService.instance.bringMainWindowToFront,
@@ -2159,6 +2161,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
 
   @override
   void dispose() {
+    UserExitGate.uninstall(_userExitGate);
     _openWithInbox.stop();
     _systemColorRefreshDebounce?.cancel();
     _widgetSnapshots.dispose();

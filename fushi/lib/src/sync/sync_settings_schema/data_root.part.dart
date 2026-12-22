@@ -73,18 +73,20 @@ DataRootTargetRejection? validateDataRootTarget({
 /// TODO-1182：迁移失败视图「重启」按钮触发的重启。桌面 `supportsRestart==true` → 拉新进程
 /// 回到**未改变**的旧根重新初始化（pref 未写、数据已回滚）；不支持/失败则退出让用户手动重开
 /// （数据安全，仅需重启）。抽成顶层函数供 `main.dart` 注入为失败视图 `onRestart`。
-void dataRootMigrationRestart(AppModel appModel) {
+Future<void> dataRootMigrationRestart(AppModel appModel) async {
+  if (!await UserExitGate.confirmExit()) return;
   final PlatformLifecycleService lifecycle =
       appModel.platformServices.lifecycle;
   if (lifecycle.supportsRestart) {
-    lifecycle.restartApp().catchError((Object e) {
+    try {
+      await lifecycle.restartApp();
+      return;
+    } catch (e) {
       debugPrint('DataRoot migrate: 失败视图重启也失败: $e');
-      return lifecycle.exitApp();
-    });
-    return;
+    }
   }
   // 经生命周期服务退出（退出协调器标 clean），不裸 exit：否则下次启动误报闪退。
-  unawaited(lifecycle.exitApp());
+  await lifecycle.exitApp();
 }
 
 /// 一次数据根迁移的计划：用户挑的目录已解析成迁移目标并通过触发前校验，还没动任何
