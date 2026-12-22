@@ -274,6 +274,10 @@ void main() {
         StorageCategoryId.database,
         StorageEntryDeletability.no,
       ),
+      'data_root_identity': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
       // 删 Profile 的离开通知记账（发件箱 + 已读集合），删了就丢提醒。
       'srs_departures.json': (
         StorageCategoryId.database,
