@@ -1,7 +1,9 @@
-/// Fushi **自己生成**的书（字幕书 / 有声书正文、TXT / 粘贴文本、在线小说、网页小说）
+/// Fushi **自己生成**的书（字幕书 / 有声书正文、TXT / 粘贴文本、在线小说、网页小说、
+/// ッツ 导出重建的书）
 /// 标什么语言——全仓唯一判据。
 ///
-/// 生成器（`EpubBuilder` / `CuesToEpub` / `TextToEpub` / `LnReaderEpubAssembler`）把它写进
+/// 生成器（`EpubBuilder` / `CuesToEpub` / `TextToEpub` / `LnReaderEpubAssembler` /
+/// `rebuildTtuBookAsEpub`）把它写进
 /// OPF `dc:language` 与各文档根元素的 `lang`；导入时 `dc:language` 落成本书的语言列，阅读器的
 /// 字体链、查词语言、WebView `lang` 都跟它走。以前生成器一律硬写 `ja`，中文 / 英文字幕书、
 /// 中文 TXT 全被标成日文（BUG-6229）。
@@ -106,8 +108,9 @@ String? fileNameLanguageTag(String fileName) {
     if (_fileNameLanguageSegment.hasMatch(segment)) {
       final String? base = normalizeSubtitleLanguageCode(segment);
       // 只认语言名表里有的语言：文件名里的两三个字母段（`cd`、`ep`、`abc`）多半不是语言。
-      if (_kKnownLanguageTags.contains(base))
+      if (_kKnownLanguageTags.contains(base)) {
         return declaredLanguageTag(segment);
+      }
     }
   }
   return detectSubtitleLanguage(name);

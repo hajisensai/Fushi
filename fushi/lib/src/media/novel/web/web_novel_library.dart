@@ -819,8 +819,9 @@ class WebNovelChapterLoader extends SerialOnlineNovelChapterLoader
         ),
       ),
     );
-    if (package != null)
+    if (package != null) {
       await _writePackage(package, declaredLanguageTag(next.lang));
+    }
     // 只重数这一章（和新续挂的占位，旧表里没有它）的字数，其余章沿用书行里的：
     // 整本重解析会逐章重读全部正文，连续追 N 章累计 O(N²)（HBK-AUDIT-040）。
     final RebuiltEpubTree reindexed = await EpubImporter.reindexExtractedBook(
