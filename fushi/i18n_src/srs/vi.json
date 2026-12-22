@@ -1264,7 +1264,7 @@
   "srs_rebuild_changed": "Thư viện dựng lại đã thay đổi trong lúc đó. Hãy kiểm tra lại.",
   "srs_rebuild_confirm_body": "Nội dung hiện tại được sao chép sang thư viện mới, tải lên mọi vị trí đồng bộ đang bật rồi đọc lại để kiểm tra. Chỉ chuyển khi mọi vị trí đều đạt. Bạn vẫn có thể ôn tập; việc đồng bộ khác sẽ chờ đến khi xong.\n\nLịch sử cũ và nội dung đã xóa không được mang theo. Thư viện cũ vẫn ở trên thiết bị này cho đến khi bạn xóa trong Cài đặt > Bộ nhớ. Các thiết bị khác cần phiên bản ứng dụng này để chuyển theo.",
   "srs_rebuild_discard_action": "Xóa",
-  "srs_rebuild_discard_confirm_body": "Sau đó bạn không thể quay lại chúng nữa, và nội dung chỉ có ở đó sẽ mất. Thư viện hiện tại không bị ảnh hưởng. Các thiết bị chưa chuyển có thể cần được xác nhận lại sau này.",
+  "srs_rebuild_discard_confirm_body": "Sau đó bạn không thể quay lại chúng nữa, và nội dung chỉ có ở đó sẽ mất. Thư viện hiện tại không bị ảnh hưởng. Các thiết bị chưa chuyển có thể cần được xác nhận lại sau này. Nếu trong đó có thư viện dựng lại mà bạn đã rời bỏ khi quay về thư viện cũ, thiết bị này sẽ không bao giờ chuyển sang nó được nữa, kể cả khi các thiết bị khác vẫn đang dùng.",
   "srs_rebuild_discard_done": "Đã xóa thư viện cũ: $count",
   "srs_rebuild_discard_summary": "Các thư viện ôn tập cũ được giữ lại sau khi dựng lại an toàn.",
   "srs_rebuild_discard_title": "Xóa các thư viện cũ được giữ lại",

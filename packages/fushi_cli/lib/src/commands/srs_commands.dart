@@ -303,9 +303,10 @@ const List<CtlCommandSpec> _sharedSrsCommands = <CtlCommandSpec>[
   ),
   CtlCommandSpec(
     name: 'rebuild-discard',
-    summary: '永久删除保留着的旧库（不给标识 = 全部；需 --yes）',
+    summary: '永久删除保留着的旧库（不给标识 = 全部；需 --yes）；换回时放弃的重建库删掉后，本机再也不能换到它',
     summaryEn:
-        'Permanently delete kept old libraries (all when no id is given; needs --yes)',
+        'Permanently delete kept old libraries (all when no id is given; needs --yes); '
+        'once a rebuilt library you went back from is deleted, this device can never switch to it again',
     usage: '[库标识] --yes',
     usageEn: '[collection id] --yes',
     op: SrsRebuildOps.discard,

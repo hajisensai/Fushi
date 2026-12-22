@@ -99,7 +99,8 @@ abstract final class SrsRebuildOps {
     pattern: '$_root/discard',
     summary:
         'Delete kept old libraries from this device for good. Omit collection '
-        'to delete all of them. They cannot be restored afterwards.',
+        'to delete all of them. They cannot be restored afterwards, and this '
+        'device can never switch again to a rebuilt library it went back from.',
     risk: OpRisk.irreversible,
     params: <OpParam>[collection, confirm],
   );

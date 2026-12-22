@@ -1264,7 +1264,7 @@
   "srs_rebuild_changed": "A biblioteca reconstruída mudou nesse meio-tempo. Confira de novo.",
   "srs_rebuild_confirm_body": "O conteúdo atual é copiado para uma nova biblioteca, enviado a cada local de sincronização ativado e lido de volta para conferência. A mudança só acontece quando todos os locais passam. Você pode continuar revisando; as outras sincronizações esperam até terminar.\n\nO histórico antigo e o conteúdo excluído não são levados. A biblioteca antiga fica neste dispositivo até você excluí-la em Configurações > Armazenamento. Os outros dispositivos precisam desta versão do app para acompanhar.",
   "srs_rebuild_discard_action": "Excluir",
-  "srs_rebuild_discard_confirm_body": "Depois você não poderá mais voltar a elas, e o que só existe ali será perdido. A biblioteca atual não é afetada. Dispositivos que ainda não mudaram talvez precisem ser confirmados de novo mais tarde.",
+  "srs_rebuild_discard_confirm_body": "Depois você não poderá mais voltar a elas, e o que só existe ali será perdido. A biblioteca atual não é afetada. Dispositivos que ainda não mudaram talvez precisem ser confirmados de novo mais tarde. Se uma delas for uma biblioteca reconstruída que você deixou ao voltar para a anterior, este dispositivo nunca mais poderá mudar para ela, mesmo que seus outros dispositivos continuem a usá-la.",
   "srs_rebuild_discard_done": "Bibliotecas antigas excluídas: $count",
   "srs_rebuild_discard_summary": "Bibliotecas de revisão antigas guardadas após uma reconstrução segura.",
   "srs_rebuild_discard_title": "Excluir bibliotecas antigas guardadas",

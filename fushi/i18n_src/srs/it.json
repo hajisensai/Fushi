@@ -1264,7 +1264,7 @@
   "srs_rebuild_changed": "Nel frattempo la libreria ricostruita è cambiata. Controllala di nuovo.",
   "srs_rebuild_confirm_body": "Il contenuto attuale viene copiato in una nuova libreria, caricato in ogni posizione di sincronizzazione attiva e riletto per verificarlo. Il passaggio avviene solo se tutte le posizioni superano il controllo. Puoi continuare a ripassare; le altre sincronizzazioni attendono la fine.\n\nLa cronologia precedente e i contenuti eliminati non vengono trasferiti. La vecchia libreria resta su questo dispositivo finché non la elimini in Impostazioni > Archiviazione. Gli altri dispositivi hanno bisogno di questa versione dell'app per passare anche loro.",
   "srs_rebuild_discard_action": "Elimina",
-  "srs_rebuild_discard_confirm_body": "Dopo non potrai più tornarci e i contenuti presenti solo lì andranno persi. La libreria attuale non è interessata. I dispositivi che non sono ancora passati potrebbero dover essere confermati di nuovo.",
+  "srs_rebuild_discard_confirm_body": "Dopo non potrai più tornarci e i contenuti presenti solo lì andranno persi. La libreria attuale non è interessata. I dispositivi che non sono ancora passati potrebbero dover essere confermati di nuovo. Se tra queste c'è una libreria ricostruita che hai lasciato tornando a quella precedente, questo dispositivo non potrà mai più passarci, anche se gli altri tuoi dispositivi continuano a usarla.",
   "srs_rebuild_discard_done": "Vecchie librerie eliminate: $count",
   "srs_rebuild_discard_summary": "Vecchie librerie di ripasso conservate dopo una ricostruzione sicura.",
   "srs_rebuild_discard_title": "Elimina le vecchie librerie conservate",

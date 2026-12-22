@@ -1264,7 +1264,7 @@
   "srs_rebuild_changed": "Die neu aufgebaute Bibliothek hat sich inzwischen geändert. Prüfe sie noch einmal.",
   "srs_rebuild_confirm_body": "Der aktuelle Inhalt wird in eine neue Bibliothek kopiert, an jeden aktivierten Synchronisationsort hochgeladen und zur Prüfung zurückgelesen. Gewechselt wird erst, wenn alle Orte bestanden haben. Du kannst weiter lernen; andere Synchronisierungen warten so lange.\n\nAlter Verlauf und gelöschte Inhalte werden nicht übernommen. Die alte Bibliothek bleibt auf diesem Gerät, bis du sie unter Einstellungen > Speicher löschst. Andere Geräte brauchen diese App-Version, um mitzuwechseln.",
   "srs_rebuild_discard_action": "Löschen",
-  "srs_rebuild_discard_confirm_body": "Danach kannst du nicht mehr zu ihnen zurückkehren, und was nur dort vorhanden ist, geht verloren. Die aktuelle Bibliothek ist nicht betroffen. Geräte, die noch nicht gewechselt haben, musst du später eventuell erneut bestätigen.",
+  "srs_rebuild_discard_confirm_body": "Danach kannst du nicht mehr zu ihnen zurückkehren, und was nur dort vorhanden ist, geht verloren. Die aktuelle Bibliothek ist nicht betroffen. Geräte, die noch nicht gewechselt haben, musst du später eventuell erneut bestätigen. Ist darunter eine neu aufgebaute Bibliothek, von der du zurückgewechselt bist, kann dieses Gerät nie wieder zu ihr wechseln, auch wenn deine anderen Geräte sie weiter verwenden.",
   "srs_rebuild_discard_done": "Gelöschte alte Bibliotheken: $count",
   "srs_rebuild_discard_summary": "Alte Lernbibliotheken, die nach einem sicheren Neuaufbau aufbewahrt werden.",
   "srs_rebuild_discard_title": "Aufbewahrte alte Bibliotheken löschen",

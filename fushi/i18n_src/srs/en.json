@@ -1264,7 +1264,7 @@
   "srs_rebuild_changed": "The rebuilt library changed meanwhile. Check it again.",
   "srs_rebuild_confirm_body": "The current content is copied into a new library, uploaded to every enabled sync location and read back to check it. The switch happens only when every location passes. You can keep reviewing; other syncing waits until it finishes.\n\nOld history and deleted content are not carried over. The old library stays on this device until you delete it in Settings > Storage. Other devices need this app version to follow.",
   "srs_rebuild_discard_action": "Delete",
-  "srs_rebuild_discard_confirm_body": "Afterwards you can no longer go back to them, and content that exists only there is lost. The current library is not affected. Devices that have not switched yet may need to be confirmed again later.",
+  "srs_rebuild_discard_confirm_body": "Afterwards you can no longer go back to them, and content that exists only there is lost. The current library is not affected. Devices that have not switched yet may need to be confirmed again later. If one of them is a rebuilt library you went back from, this device can never switch to it again, even while your other devices keep using it.",
   "srs_rebuild_discard_done": "Old libraries deleted: $count",
   "srs_rebuild_discard_summary": "Old review libraries kept after a safe rebuild.",
   "srs_rebuild_discard_title": "Delete kept old libraries",

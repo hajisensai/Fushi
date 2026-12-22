@@ -1264,7 +1264,7 @@
   "srs_rebuild_changed": "重建好的库在这期间变了，请重新看一遍。",
   "srs_rebuild_confirm_body": "现在的内容会复制到一份新库，传到每个启用的同步位置，再读回来核对；全部位置都通过才切换。期间可以照常复习，别的同步要等它做完。\n\n旧的历史和已删除的内容不带过去。旧库留在本机，直到你在 设置 > 存储 里删除。别的设备要用这个版本才能跟着切换。",
   "srs_rebuild_discard_action": "删除",
-  "srs_rebuild_discard_confirm_body": "删除之后不能再换回去，只在旧库里有的内容会丢失。现在的库不受影响。还没切换过来的设备，以后可能要重新确认一次。",
+  "srs_rebuild_discard_confirm_body": "删除之后不能再换回去，只在旧库里有的内容会丢失。现在的库不受影响。还没切换过来的设备，以后可能要重新确认一次。其中如果有换回旧库时放弃的重建库，删除后这台设备再也不能换到它，即使别的设备还在用。",
   "srs_rebuild_discard_done": "已删除旧库 $count 份",
   "srs_rebuild_discard_summary": "安全重建之后保留着的旧复习库。",
   "srs_rebuild_discard_title": "删除保留的旧库",

@@ -1264,7 +1264,7 @@
   "srs_rebuild_changed": "Yeniden oluşturulan kitaplık bu arada değişti. Yeniden denetle.",
   "srs_rebuild_confirm_body": "Geçerli içerik yeni bir kitaplığa kopyalanır, etkin her eşitleme konumuna yüklenir ve denetlemek için geri okunur. Geçiş ancak tüm konumlar başarılı olunca yapılır. Bu sırada tekrarlara devam edebilirsin; diğer eşitlemeler bitene kadar bekler.\n\nEski geçmiş ve silinmiş içerik taşınmaz. Eski kitaplık, Ayarlar > Depolama bölümünden silene kadar bu cihazda kalır. Diğer cihazların da geçmesi için bu uygulama sürümü gerekir.",
   "srs_rebuild_discard_action": "Sil",
-  "srs_rebuild_discard_confirm_body": "Sonrasında bunlara dönemezsin ve yalnızca orada bulunan içerik kaybolur. Geçerli kitaplık etkilenmez. Henüz geçmemiş cihazları daha sonra yeniden onaylaman gerekebilir.",
+  "srs_rebuild_discard_confirm_body": "Sonrasında bunlara dönemezsin ve yalnızca orada bulunan içerik kaybolur. Geçerli kitaplık etkilenmez. Henüz geçmemiş cihazları daha sonra yeniden onaylaman gerekebilir. Aralarında eskisine dönerken bıraktığın yeniden oluşturulmuş bir kitaplık varsa, diğer cihazların kullanmaya devam etse bile bu cihaz bir daha ona geçemez.",
   "srs_rebuild_discard_done": "Silinen eski kitaplıklar: $count",
   "srs_rebuild_discard_summary": "Güvenli yeniden oluşturmadan sonra saklanan eski tekrar kitaplıkları.",
   "srs_rebuild_discard_title": "Saklanan eski kitaplıkları sil",

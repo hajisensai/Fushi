@@ -1250,7 +1250,7 @@ function renderSrsRebuild(rows){
     follow: ()=>T('切换到别的设备重建好的库？旧库保留在本机。'),
     'follow-review': (r)=>srsRebuildReview(r.found) + '\n' + T('这里独有的内容切换之后只留在保留的旧库里；不信任的设备在新库里仍待确认，它的删除不会生效。仍要切换？'),
     revert: ()=>T('换回这份旧库？切换之后的复习留在被换下的那份里，它会反过来保留。'),
-    discard: ()=>T('永久删除这份保留的旧库？删除后不能再换回去，只在旧库里的内容随之消失。'),
+    discard: ()=>T('永久删除这份保留的旧库？删除后不能再换回去，只在旧库里的内容随之消失。如果它是换回旧库时放弃的重建库，本机以后再也不能换到它，即使别的设备还在用。'),
   };
   box.querySelectorAll('[data-srs-rebuild]').forEach(el=>el.onclick = guard(async()=>{
     const act = el.dataset.srsRebuild, body = {profile: el.dataset.uid};

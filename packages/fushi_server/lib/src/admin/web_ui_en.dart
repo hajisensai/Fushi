@@ -551,8 +551,8 @@ const Map<String, String> kWebUiEnglish = <String, String>{
       'Content that exists only here stays in the kept old library after switching. Untrusted devices remain unconfirmed in the new library and their deletions do not take effect. Switch anyway?',
   '换回这份旧库？切换之后的复习留在被换下的那份里，它会反过来保留。':
       'Go back to this old library? Reviews made since the switch stay in the one being left, which is kept in turn.',
-  '永久删除这份保留的旧库？删除后不能再换回去，只在旧库里的内容随之消失。':
-      'Permanently delete this kept old library? You can no longer go back to it, and content that exists only there is lost.',
+  '永久删除这份保留的旧库？删除后不能再换回去，只在旧库里的内容随之消失。如果它是换回旧库时放弃的重建库，本机以后再也不能换到它，即使别的设备还在用。':
+      'Permanently delete this kept old library? You can no longer go back to it, and content that exists only there is lost. If it is a rebuilt library you went back from, this server can never switch to it again, even while other devices keep using it.',
   '已损坏（不是可读的 SQLite 文件），不能再用它退回旧版本；当前复习库不受影响':
       'Damaged (not a readable SQLite file): it can no longer be used to go back to the old version. The current review library is not affected.',
   '立即删除旧版本保留副本？不可撤销：删除后不能再退回旧版本，彻底清除过的内容在旧库里的原文也随之消失。删除前会先核对新库完好，核对不过不删。':

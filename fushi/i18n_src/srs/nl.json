@@ -1264,7 +1264,7 @@
   "srs_rebuild_changed": "De opnieuw opgebouwde bibliotheek is intussen veranderd. Controleer die opnieuw.",
   "srs_rebuild_confirm_body": "De huidige inhoud wordt naar een nieuwe bibliotheek gekopieerd, naar elke ingeschakelde synchronisatielocatie geüpload en teruggelezen ter controle. Er wordt pas overgeschakeld als alle locaties in orde zijn. Je kunt blijven herhalen; andere synchronisatie wacht tot dit klaar is.\n\nOude geschiedenis en verwijderde inhoud gaan niet mee. De oude bibliotheek blijft op dit apparaat tot je die verwijdert via Instellingen > Opslag. Andere apparaten hebben deze appversie nodig om mee te gaan.",
   "srs_rebuild_discard_action": "Verwijderen",
-  "srs_rebuild_discard_confirm_body": "Daarna kun je er niet meer naar terug en gaat inhoud verloren die alleen daar staat. De huidige bibliotheek verandert niet. Apparaten die nog niet zijn overgeschakeld, moet je later mogelijk opnieuw bevestigen.",
+  "srs_rebuild_discard_confirm_body": "Daarna kun je er niet meer naar terug en gaat inhoud verloren die alleen daar staat. De huidige bibliotheek verandert niet. Apparaten die nog niet zijn overgeschakeld, moet je later mogelijk opnieuw bevestigen. Zit daar een opnieuw opgebouwde bibliotheek bij waarvan je bent teruggegaan, dan kan dit apparaat er nooit meer naar overschakelen, ook al gebruiken je andere apparaten die nog.",
   "srs_rebuild_discard_done": "Oude bibliotheken verwijderd: $count",
   "srs_rebuild_discard_summary": "Oude herhaalbibliotheken die na een veilige opbouw zijn bewaard.",
   "srs_rebuild_discard_title": "Bewaarde oude bibliotheken verwijderen",

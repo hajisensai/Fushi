@@ -1264,7 +1264,7 @@
   "srs_rebuild_changed": "重建好的資料庫在這期間有變，請重新查看。",
   "srs_rebuild_confirm_body": "現時的內容會複製到一份新資料庫，傳到每個已啟用的同步位置，再讀回來核對；全部位置都通過才切換。期間可以照常複習，其他同步要等它完成。\n\n舊的歷史和已刪除的內容不會帶過去。舊資料庫留在本機，直到你在 設定 > 儲存 裡刪除。其他裝置要用這個版本才能跟着切換。",
   "srs_rebuild_discard_action": "刪除",
-  "srs_rebuild_discard_confirm_body": "刪除之後不能再換回去，只在舊資料庫裡有的內容會遺失。現時的資料庫不受影響。尚未切換過來的裝置，日後可能要重新確認一次。",
+  "srs_rebuild_discard_confirm_body": "刪除之後不能再換回去，只在舊資料庫裡有的內容會遺失。現時的資料庫不受影響。尚未切換過來的裝置，日後可能要重新確認一次。其中如有換回舊資料庫時放棄的重建資料庫，刪除後這部裝置再也不能換到它，即使其他裝置仍在使用。",
   "srs_rebuild_discard_done": "已刪除舊資料庫 $count 份",
   "srs_rebuild_discard_summary": "安全重建之後保留的舊複習資料庫。",
   "srs_rebuild_discard_title": "刪除保留的舊資料庫",

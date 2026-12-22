@@ -1264,7 +1264,7 @@
   "srs_rebuild_changed": "Pustaka yang dibangun ulang berubah sementara itu. Periksa lagi.",
   "srs_rebuild_confirm_body": "Konten saat ini disalin ke pustaka baru, diunggah ke setiap lokasi sinkronisasi yang aktif, lalu dibaca kembali untuk diperiksa. Peralihan hanya terjadi jika semua lokasi lolos. Anda dapat terus mengulas; sinkronisasi lain menunggu sampai selesai.\n\nRiwayat lama dan konten yang dihapus tidak dibawa. Pustaka lama tetap ada di perangkat ini sampai Anda menghapusnya di Pengaturan > Penyimpanan. Perangkat lain memerlukan versi aplikasi ini untuk ikut beralih.",
   "srs_rebuild_discard_action": "Hapus",
-  "srs_rebuild_discard_confirm_body": "Setelah itu Anda tidak dapat kembali ke sana, dan konten yang hanya ada di sana akan hilang. Pustaka saat ini tidak terpengaruh. Perangkat yang belum beralih mungkin perlu dikonfirmasi lagi nanti.",
+  "srs_rebuild_discard_confirm_body": "Setelah itu Anda tidak dapat kembali ke sana, dan konten yang hanya ada di sana akan hilang. Pustaka saat ini tidak terpengaruh. Perangkat yang belum beralih mungkin perlu dikonfirmasi lagi nanti. Jika salah satunya adalah pustaka hasil pembangunan ulang yang Anda tinggalkan saat kembali ke yang lama, perangkat ini tidak akan pernah bisa beralih ke sana lagi, meskipun perangkat lain masih menggunakannya.",
   "srs_rebuild_discard_done": "Pustaka lama dihapus: $count",
   "srs_rebuild_discard_summary": "Pustaka ulasan lama yang disimpan setelah pembangunan ulang aman.",
   "srs_rebuild_discard_title": "Hapus pustaka lama yang disimpan",

@@ -1264,7 +1264,7 @@
   "srs_rebuild_changed": "La biblioteca reconstruida cambió mientras tanto. Revísala de nuevo.",
   "srs_rebuild_confirm_body": "El contenido actual se copia en una biblioteca nueva, se sube a cada ubicación de sincronización activada y se vuelve a leer para comprobarlo. Solo se cambia cuando todas las ubicaciones pasan la comprobación. Puedes seguir repasando; las demás sincronizaciones esperan a que termine.\n\nEl historial antiguo y el contenido eliminado no se trasladan. La biblioteca anterior permanece en este dispositivo hasta que la elimines en Configuración > Almacenamiento. Los demás dispositivos necesitan esta versión de la aplicación para cambiar también.",
   "srs_rebuild_discard_action": "Eliminar",
-  "srs_rebuild_discard_confirm_body": "Después ya no podrás volver a ellas y se perderá lo que solo exista allí. La biblioteca actual no se ve afectada. Es posible que tengas que volver a confirmar los dispositivos que aún no hayan cambiado.",
+  "srs_rebuild_discard_confirm_body": "Después ya no podrás volver a ellas y se perderá lo que solo exista allí. La biblioteca actual no se ve afectada. Es posible que tengas que volver a confirmar los dispositivos que aún no hayan cambiado. Si entre ellas hay una biblioteca reconstruida que abandonaste al volver a la anterior, este dispositivo no podrá cambiar a ella nunca más, aunque tus otros dispositivos la sigan usando.",
   "srs_rebuild_discard_done": "Bibliotecas anteriores eliminadas: $count",
   "srs_rebuild_discard_summary": "Bibliotecas de repaso anteriores conservadas tras una reconstrucción segura.",
   "srs_rebuild_discard_title": "Eliminar las bibliotecas anteriores conservadas",

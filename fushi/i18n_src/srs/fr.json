@@ -1264,7 +1264,7 @@
   "srs_rebuild_changed": "La bibliothèque reconstruite a changé entre-temps. Vérifiez-la à nouveau.",
   "srs_rebuild_confirm_body": "Le contenu actuel est copié dans une nouvelle bibliothèque, envoyé à chaque emplacement de synchronisation activé, puis relu pour vérification. Le basculement n'a lieu que si tous les emplacements sont validés. Vous pouvez continuer à réviser ; les autres synchronisations attendent la fin.\n\nL'ancien historique et le contenu supprimé ne sont pas repris. L'ancienne bibliothèque reste sur cet appareil jusqu'à ce que vous la supprimiez dans Paramètres > Stockage. Les autres appareils ont besoin de cette version de l'application pour suivre.",
   "srs_rebuild_discard_action": "Supprimer",
-  "srs_rebuild_discard_confirm_body": "Vous ne pourrez plus y revenir ensuite, et le contenu qui n'existe que là sera perdu. La bibliothèque actuelle n'est pas concernée. Les appareils qui n'ont pas encore basculé devront peut-être être confirmés à nouveau.",
+  "srs_rebuild_discard_confirm_body": "Vous ne pourrez plus y revenir ensuite, et le contenu qui n'existe que là sera perdu. La bibliothèque actuelle n'est pas concernée. Les appareils qui n'ont pas encore basculé devront peut-être être confirmés à nouveau. Si l'une d'elles est une bibliothèque reconstruite que vous avez quittée en revenant à l'ancienne, cet appareil ne pourra plus jamais y basculer, même si vos autres appareils l'utilisent encore.",
   "srs_rebuild_discard_done": "Anciennes bibliothèques supprimées : $count",
   "srs_rebuild_discard_summary": "Anciennes bibliothèques de révision conservées après une reconstruction sûre.",
   "srs_rebuild_discard_title": "Supprimer les anciennes bibliothèques conservées",
