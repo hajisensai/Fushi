@@ -36,9 +36,15 @@ internal object MihonImageProxy {
         this.port = port
     }
 
+    /**
+     * [position] is the page's place in the list `getPageList` returned. It identifies the
+     * page, not [Page.index]: tachiyomix 1.7 pages have no index and `Page.index` throws for
+     * them (BUG-6270).
+     */
     fun register(
         source: HttpSource,
         page: Page,
+        position: Int,
     ): String? {
         val currentPort = port
         if (currentPort <= 0) return null
@@ -47,7 +53,7 @@ internal object MihonImageProxy {
             buildString {
                 append(System.identityHashCode(source))
                 append('\u0000')
-                append(page.index)
+                append(position)
                 append('\u0000')
                 append(page.url)
                 append('\u0000')
