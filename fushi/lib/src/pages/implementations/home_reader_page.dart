@@ -9,7 +9,6 @@ import 'package:fushi/src/ai/ai_media_acquisition_assistant.dart'
     show AiMediaAcquisitionDomain;
 import 'package:fushi/src/media/discovery/user_server_discovery_view.dart';
 import 'package:fushi/src/models/store_compliance.dart';
-import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart';
 import 'package:fushi/src/pages/implementations/discovery_ai_acquire_action.dart';
 import 'package:fushi/src/pages/implementations/discovery_manage_sources_action.dart';
 import 'package:fushi/src/pages/implementations/library_online_sources_view.dart';

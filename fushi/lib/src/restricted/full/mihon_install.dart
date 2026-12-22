@@ -8,9 +8,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
 
 import 'package:fushi/src/media/manga/download/mokuro_volume_download.dart';
-import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_cloudflare_challenge.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_library_adapter.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
@@ -84,10 +82,6 @@ class _MihonFeature implements MihonFeature {
     unawaited(manager.initialise());
     return manager;
   }
-
-  @override
-  OnlineMangaRuntimeAdapter libraryAdapter(MihonExtensionHost host) =>
-      MihonLibraryAdapter(host.manager);
 
   @override
   MokuroVolumeDownloader createMokuroVolumeDownloader({

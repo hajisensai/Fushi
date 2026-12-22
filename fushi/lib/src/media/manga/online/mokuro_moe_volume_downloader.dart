@@ -107,8 +107,9 @@ class MokuroMoeVolumeDownloader implements MokuroVolumeDownloader {
       seriesName,
       volumeName,
     );
-    if (legacy == MokuroVolumeTitles.volumeTitle(seriesName, volumeName))
+    if (legacy == MokuroVolumeTitles.volumeTitle(seriesName, volumeName)) {
       return false;
+    }
     return await db.getEpubBook(sanitizeTtuFilename(legacy)) != null;
   }
 

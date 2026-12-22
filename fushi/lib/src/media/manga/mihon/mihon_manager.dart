@@ -30,6 +30,8 @@ import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi_engine/utils/net/extension_store_url.dart';
 import 'package:fushi/src/media/manga/manga_online_defaults.dart';
 import 'package:fushi/src/restricted/mihon_feature.dart';
+import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_library_adapter.dart';
 
 part 'mihon_source_session.dart';
 
@@ -115,6 +117,9 @@ class MihonManager extends ChangeNotifier
   /// 配一个 fake runtime 时保持默认 true，语义不变。
   final bool ownsRuntime;
   late final MihonCoverCache coverCache;
+
+  @override
+  OnlineMangaRuntimeAdapter get libraryAdapter => MihonLibraryAdapter(this);
 
   @override
   set coverCacheMaxAge(Duration value) => coverCache.maxAge = value;

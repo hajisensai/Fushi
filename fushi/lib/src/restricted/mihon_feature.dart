@@ -38,6 +38,9 @@ abstract interface class MihonExtensionHostContract<
   /// 扩展 / 封面缓存 / 旧书架条目的落盘根。
   Directory get rootDirectory;
 
+  /// 这个宿主上的在线漫画书架契约实现。
+  OnlineMangaRuntimeAdapter get libraryAdapter;
+
   /// 改封面磁盘缓存的保鲜期，对下一次读取生效。
   set coverCacheMaxAge(Duration value);
 
@@ -81,9 +84,6 @@ abstract interface class MihonFeature {
     required MihonRuntimeHandle runtime,
     required Duration coverCacheMaxAge,
   });
-
-  /// [host] 上的在线漫画书架契约实现。
-  OnlineMangaRuntimeAdapter libraryAdapter(MihonExtensionHost host);
 
   /// mokuro 整卷下载器（一个只跑一次）；[baseUrl] 是目录站地址。
   MokuroVolumeDownloader createMokuroVolumeDownloader({

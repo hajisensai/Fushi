@@ -19,6 +19,7 @@ import 'package:fushi/src/media/video/anime_episode_downloader.dart';
 import 'package:fushi/src/media/video/online/anime_source_video_client.dart';
 import 'package:fushi/src/sync/remote_cover_fetcher.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
+import 'package:fushi/src/media/video/anime_source_launch_errors.dart';
 
 /// 视频源扩展 → 播放页契约：一集一条 `RemoteVideoInfo`、稳定 id、按集取流 +
 /// 防盗链头经 [RemoteVideoStreamHeaders] 暴露、字幕同站才带头。

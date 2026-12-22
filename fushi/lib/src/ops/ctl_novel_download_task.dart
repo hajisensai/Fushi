@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 
 import 'package:fushi/src/media/novel/online/lnreader_book_download.dart';

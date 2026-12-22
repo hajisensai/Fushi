@@ -26,6 +26,8 @@ import 'package:http/testing.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
+import 'package:fushi/src/media/video/anime_source_book_spec.dart';
+import 'package:fushi/src/media/video/anime_source_launch_errors.dart';
 
 import '../../../helpers/managed_file_reclaim.dart';
 

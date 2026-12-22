@@ -418,7 +418,7 @@ class OnlineSourcesHost {
       OnlineMangaLibraryService(
         database: manager.database,
         rootDirectory: manager.rootDirectory,
-        adapter: mihonFeature.required.libraryAdapter(manager),
+        adapter: manager.libraryAdapter,
         updateFeed: _context.appUpdates.feed,
         autoDownload: _enqueueSubscribedMangaChapters,
       );

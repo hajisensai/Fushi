@@ -4,7 +4,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/source_guard.dart';
-import 'package:fushi/src/media/online/host/online_sources_section.dart';
 
 /// 用户口径守卫（PR#594 落地形态）：
 ///

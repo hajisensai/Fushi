@@ -19,8 +19,8 @@ import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_source_browse_page.dart';
 import 'package:fushi/src/utils/net/transient_fetch_retry.dart';
 import 'package:fushi_core/fushi_core.dart';
-import '../../helpers/real_until.dart';
 import 'package:fushi/src/media/manga/manga_online_defaults.dart';
+import '../../helpers/real_until.dart';
 
 /// BUG-2450：封面取图退避重试 / 排队超时 / 失败态可点重试。
 void main() {

@@ -47,6 +47,7 @@ import 'package:path/path.dart' as p;
 import 'fake_asset_store.dart';
 import 'sync_orchestrator_test.dart' show FakeSyncBackend;
 import '../support/app_host_test_assembly.dart';
+import 'package:fushi/src/media/video/anime_source_book_spec.dart';
 
 FushiDatabase _memDb() =>
     FushiDatabase.forTesting(DatabaseConnection(NativeDatabase.memory()));

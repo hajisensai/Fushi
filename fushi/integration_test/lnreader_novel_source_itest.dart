@@ -33,6 +33,7 @@ import 'helpers/library_fixture.dart';
 import 'helpers/observe_capture.dart';
 import 'support/test_app_launcher.dart';
 import 'test_helpers.dart';
+import 'package:fushi/src/media/online/host/online_sources_section.dart';
 
 /// 小说在线源（LNReader）真 app 端到端取证：内置官方仓库 → 装真 Syosetu 插件 →
 /// headless WebView 里跑插件（热门 / 详情 / 章节）→ 下载三章成 EPUB 真入库 →

@@ -23,12 +23,12 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/media/manga/mihon/mihon_web_login.dart';
 
 import '../../helpers/test_platform_services.dart';
 import '../../helpers/glass_unwrap.dart';
 import '../../helpers/shortcut_scope.dart';
 import '../../helpers/pump_until_state.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_web_login.dart';
 
 /// BUG-2479：锁定章（源站要登录并购买）点了不能默默入队然后必败——先弹引导。
 ///

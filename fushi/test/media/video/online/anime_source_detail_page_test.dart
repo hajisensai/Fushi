@@ -26,6 +26,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/media/video/anime_source_book_spec.dart';
 
 import '../../../helpers/test_platform_services.dart';
 import '../../../helpers/pump_real_until.dart';
