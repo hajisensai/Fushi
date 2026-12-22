@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart'
-    show DatabaseSwapLease, kDatabaseOpenLockFileName;
+    show DatabaseSwapLease, databaseOpenLockPath, kDatabaseOpenLockFileName;
 import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:path/path.dart' as p;
 
@@ -25,8 +25,11 @@ import 'package:fushi/src/sync/backup_path_rebase.dart' show rebasePath;
 ///    根。任一步失败 → 保留旧根、清理新根半成品、抛错、**不写 data_root**（断电/跨盘安全）。
 ///  - **回滚只动账本上的东西**（BUG-2071 / BUG-2072）：每搬一项先记一条 [_MoveUnit]，回滚
 ///    按它把改名走的搬回、把复制出来的删掉；账本之外的内容一概不碰，没有「整棵新子树递归
-///    删掉」这种兜底。搬不回来的留在新根，异常里写明位置
-///    （[DataRootMigrationException.retainedPaths]）。
+///    删掉」这种兜底。复制的账本细到每个文件，别的程序放进来的东西不会跟着删。搬不回来的
+///    留在新根、删不掉的副本，都写进异常（[DataRootMigrationException.retained] /
+///    [DataRootMigrationException.leftoverPaths]）。提交成功后清旧根同理：只删账本上确认已
+///    在新根的，搬走之后旧位置又冒出来的内容保留并回报
+///    （[DataRootMigrationRequest.onKeptInOldLocation]）。
 ///  - **同盘 rename / 跨盘 copy+verify+delete**：同卷用原子 `rename`；跨卷退回逐文件
 ///    复制并按字节数校验后再删源。
 /// BUG-1188：一次迁移的**目标形态**——解析后的两个根 + 提交时如何记录位置。
@@ -170,6 +173,7 @@ class DataRootMigrationRequest {
     this.onProgress,
     this.resolvedExecutablePath,
     this.onDiagnostic,
+    this.onKeptInOldLocation,
   });
 
   /// 迁移**成功提交并删完旧根之后**回报一行取证摘要（每个根怎么搬的、复制了多少文件 /
@@ -177,6 +181,10 @@ class DataRootMigrationRequest {
   /// 「迁移根本没复制到」和「复制完了、之后被别的东西删掉」（反馈：3.2 GB → 400 MB）。
   /// 引擎 await 它再返回：迁移后紧接着重启，调用方要来得及把摘要落盘。
   final Future<void> Function(String summary)? onDiagnostic;
+
+  /// 迁移**成功**、但旧位置在搬走之后又被写入了内容时回报那些文件：它们不在新根里，所以没有
+  /// 随旧根一起删。调用方要让用户知道它们还在哪里。
+  final Future<void> Function(List<String> paths)? onKeptInOldLocation;
 
   /// 旧「内容/书库」根（含 EPUB / 有声书 / 视频封面/字幕/shader / 词典资源 / 缩略图）。
   final Directory oldDocumentsRoot;
@@ -228,23 +236,38 @@ class DataRootMigrationRequest {
   final Set<String>? documentsTopLevelIncludeNames;
 }
 
-/// 迁移过程中可恢复的失败：未切换位置。[retainedPaths] 为空 = 旧根完整、新根半成品已清理。
+/// 回滚没能搬回的一项：唯一一份在 [from]，原本在 [to]。
+typedef DataRootRetainedMove = ({String from, String to});
+
+/// 迁移过程中可恢复的失败：未切换位置。[retained] 与 [leftoverPaths] 都为空 = 旧根完整、
+/// 新根半成品已清理。
 class DataRootMigrationException implements Exception {
   const DataRootMigrationException(
     this.message, {
     this.cause,
-    this.retainedPaths = const <String>[],
+    this.retained = const <DataRootRetainedMove>[],
+    this.retainedRoots = const <DataRootRetainedMove>[],
+    this.leftoverPaths = const <String>[],
   });
   final String message;
   final Object? cause;
 
-  /// 回滚时没能搬回旧根、仍留在新位置的数据所在路径。那里可能是唯一一份，调用方必须让
-  /// 用户看到（[message] 里已经写上）。
-  final List<String> retainedPaths;
+  /// 回滚时没能搬回旧根的每一项。那里是**唯一一份**，调用方必须让用户看到。
+  final List<DataRootRetainedMove> retained;
+
+  /// [retained] 归到搬移单位（整棵子树 / 顶层项）之后的位置，项目太多时给用户看这个。
+  final List<DataRootRetainedMove> retainedRoots;
+
+  /// 旧根已完整、但新位置上没能删掉的多余副本。留着会让下次迁移以「目标已有数据」被拒。
+  final List<String> leftoverPaths;
 
   @override
-  String toString() =>
-      'DataRootMigrationException: $message${cause == null ? '' : ' ($cause)'}';
+  String toString() => <String>[
+    'DataRootMigrationException: $message${cause == null ? '' : ' ($cause)'}',
+    for (final DataRootRetainedMove r in retained)
+      'only copy left at ${r.from}, belongs at ${r.to}',
+    for (final String path in leftoverPaths) 'redundant copy left at $path',
+  ].join('\n');
 }
 
 /// 跨盘复制时两个源路径在**目标文件系统**上是同一个名字：源（Android 内部存储 ext4 /
@@ -268,8 +291,7 @@ class DataRootNameCollisionException extends DataRootMigrationException {
   final String collidesWith;
 }
 
-/// 仅供单测：[DataRootMigrator.debugFaultInjector] 的注入点。
-@visibleForTesting
+/// 仅供单测：[DataRootMigratorTestHooks.onStep] 的注入点。
 enum DataRootMigrationStep {
   /// 搬移：一项改名之前。
   moveRename,
@@ -277,40 +299,52 @@ enum DataRootMigrationStep {
   /// 搬移：一个文件写到目标之后、校验之前（目标上已有半成品）。
   moveCopy,
 
+  /// 搬移：删掉占着目标位置的一个空目录之前。
+  clearEmptyDirectory,
+
+  /// 搬移：建一条链接之前（含开始复制前的试建）。
+  createLink,
+
   /// 回滚：一项改名搬回之前。
   restoreRename,
 
   /// 回滚：一个文件写回旧根之后、校验之前。
   restoreCopy,
 
-  /// 回滚：删掉一项复制出来的副本之前。
+  /// 回滚：删掉一个复制出来的文件 / 链接之前。
   discardCopy,
 }
 
+/// 仅供单测的注入点。随 [DataRootMigrator] 实例走、没有任何静态状态：一条用例超时后残余的
+/// 迁移还在跑，也影响不到下一条。
+class DataRootMigratorTestHooks {
+  const DataRootMigratorTestHooks({
+    this.forceCopyFallback = false,
+    this.targetFoldsCase,
+    this.onStep,
+    this.rollbackPasses = 1,
+  });
+
+  /// 跳过同盘 rename、强制走「跨盘 copy + 延迟删源」，单卷临时目录里也能验证它。
+  final bool forceCopyFallback;
+
+  /// 覆盖「目标文件系统是否不区分大小写」的探测结果（null = 真探测）。单卷临时目录造不出
+  /// 「源区分、目标不区分」（Android 内部 ext4 → `/data/media` casefold）。
+  final bool? targetFoldsCase;
+
+  /// 每个 [DataRootMigrationStep] 执行时调用（参数是该步骤的源路径），抛错即模拟该步失败。
+  final void Function(DataRootMigrationStep step, String path)? onStep;
+
+  /// 回滚跑几遍，用来验证重复回滚不丢数据。
+  final int rollbackPasses;
+}
+
 class DataRootMigrator {
-  const DataRootMigrator();
+  const DataRootMigrator({
+    @visibleForTesting this.testHooks = const DataRootMigratorTestHooks(),
+  });
 
-  /// 仅供单测：强制走「跨盘 copy + 延迟删源」分支（跳过同盘 rename 快路径），
-  /// 让 TODO-1324 的中断安全（提交前绝不删源）在单卷临时目录里可确定性验证。
-  /// 生产恒 false。测试须在 try/finally 里复位，避免污染其它用例。
-  @visibleForTesting
-  static bool debugForceCopyFallback = false;
-
-  /// 仅供单测：覆盖「目标文件系统是否不区分大小写」的探测结果（null = 真探测）。单卷临时
-  /// 目录造不出「源区分、目标不区分」（Android 内部 ext4 → `/data/media` casefold），
-  /// 测试在区分大小写的临时目录里放好只差大小写的两个源文件，再把目标声明为不区分。
-  @visibleForTesting
-  static bool? debugTargetFoldsCaseOverride;
-
-  /// 仅供单测：在每个 [DataRootMigrationStep] 执行时被调用（参数是该步骤的源路径），抛错
-  /// 即模拟该步骤失败。生产恒 null。测试须用 `addTearDown` 复位。
-  @visibleForTesting
-  static void Function(DataRootMigrationStep step, String path)?
-  debugFaultInjector;
-
-  /// 仅供单测：回滚跑几遍，用来验证重复回滚不丢数据。生产恒 1。
-  @visibleForTesting
-  static int debugRollbackPasses = 1;
+  final DataRootMigratorTestHooks testHooks;
 
   /// SharedPreferences 落盘文件的**文件名前缀**族。桌面默认根迁移时，`oldSupportRoot`
   /// 恰好等于平台固定落点 `getApplicationSupportDirectory()`，`shared_preferences_windows`
@@ -338,7 +372,7 @@ class DataRootMigrator {
     final Directory newSupport = req.target.supportRoot;
     // BUG-1188：归一化到默认位置时 DB 本来就躺在平台固定落点（新装的落点也是它）→ support
     // 根根本不需要搬。这一条必须在建搬移计划**之前**判定：源=目标时既不能建搬移计划
-    // （rename 到自己），也绝不能跑迁移末尾的 `_deleteOldSupportPreservingPrefs`
+    // （rename 到自己），也绝不能跑迁移末尾的旧位置清理
     // （那会把活着的 support 根里除 prefs 外的一切删光，包括刚"搬"过去的 fushi.db）。
     final bool supportUnchanged = p.equals(
       req.oldSupportRoot.path,
@@ -388,18 +422,20 @@ class DataRootMigrator {
           mergeIntoDestination: mergeSupport,
         ),
     ];
-    // TODO-1324（数据完整性铁律）：跨盘复制阶段**刻意保留的源**，只有在 fast-resume 改写 +
+    // TODO-1324（数据完整性铁律）：跨盘复制阶段**刻意保留源**，只有在 fast-resume 改写 +
     // pref 提交都成功后才删除。任何在提交前的中断（崩溃 / 用户强杀卡住的迁移 / 任一步抛错）都能
-    // 从**完整未删的旧根**恢复；旧实现在搬移阶段就 `_deleteSourceAfterVerifiedCopy` 删源，
-    // 违反本类文档声明的「新根校验通过 + 提交成功，才删旧根」，中断即丢已删源数据。
-    final List<FileSystemEntity> deferredSourceDeletions = <FileSystemEntity>[];
-    // 跨盘复制的进度状态：累积已复制文件数 + 两子树总文件数（同盘 rename 不计）。
-    // 跨盘搬移前一次性数清总数，便于 UI 显示稳定的百分比；同盘搬移此对象不被用到。
-    final _CopyProgress progress = _CopyProgress(req.onProgress);
+    // 从**完整未删的旧根**恢复。
+    //
+    // 跨盘复制的进度也在会话里：累积已复制文件数 + 两子树总文件数（同盘 rename 不计）。
+    final _CopySession session = _CopySession(
+      moves,
+      _CopyProgress(req.onProgress),
+    );
     try {
       for (final _MovePlan m in moves) {
-        await _moveTree(m, progress, deferredSourceDeletions);
+        await _moveTree(m, session);
       }
+      await _createPendingLinks(session);
     } catch (e, st) {
       await _rollbackAndThrow(
         moves,
@@ -446,28 +482,18 @@ class DataRootMigrator {
     }
 
     // pref 已成功写入（提交完成）。此刻才删除跨盘复制阶段刻意保留的源——遵守本类的
-    // 「失败回滚铁律」：pref 提交成功前绝不删源。删源属提交后的清理，不再属
-    // 关键路径：源被顽固锁住（删不掉）不判失败——校验过的完整数据已在新根、pref 已写、
-    // 重启读新根；旧根残留留待后续清理（best-effort + 有界锁重试，与旧的删源语义一致）。
-    for (final FileSystemEntity src in deferredSourceDeletions) {
-      await _deleteSourceAfterVerifiedCopy(src);
-    }
-
-    // 现在删旧根（prefs-preserving）。
-    //
-    // TODO-1226：documents 根仅在**整树搬移**（Fushi 专属根）时删除本体。白名单模式
-    // 下源根是共享用户 `Documents`——白名单项已随搬移离开源根（同盘 rename 移走 /
-    // 跨盘 copy 校验后删源），剩下的全是用户自己的文件，**绝不**删除目录本体或残留。
-    if (req.documentsTopLevelIncludeNames == null) {
-      await _deleteOldRootAfterSwitch(req.oldDocumentsRoot);
-    }
-    // BUG-1188：support 根未变时**绝不**跑这一步——它会把源根里除 prefs 外的一切删光，
-    // 而此时源根就是目标根（fushi.db 正躺在里面）。
+    // 「失败回滚铁律」：pref 提交成功前绝不删源。删源属提交后的清理，不再属关键路径：删不掉
+    // 不判失败——校验过的完整数据已在新根、pref 已写、重启读新根；旧根残留留待后续清理。
     if (!supportUnchanged) {
       // 库已经整体搬到新位置、新位置已提交：放掉旧根里的开库锁（删掉锁文件），旧根才删得掉。
       req.swapLease?.vacate();
-      await _deleteOldSupportPreservingPrefs(req.oldSupportRoot, supportPrefs);
+      await _deleteQuietly(File(databaseOpenLockPath(req.oldSupportRoot.path)));
     }
+    final List<String> kept = <String>[];
+    for (final _MovePlan m in moves) {
+      kept.addAll(await _clearOldLocation(m, preservedNames: supportPrefs));
+    }
+    if (kept.isNotEmpty) await req.onKeptInOldLocation?.call(kept);
 
     await req.onDiagnostic?.call(
       describeMigrationForDiagnostics(
@@ -476,8 +502,8 @@ class DataRootMigrator {
             (m.src.path, m.dst.path, m.deferredCopy),
         ],
         supportUnchanged: supportUnchanged,
-        copiedFiles: progress.copiedFiles,
-        copiedBytes: progress.copiedBytes,
+        copiedFiles: session.progress.copiedFiles,
+        copiedBytes: session.progress.copiedBytes,
         elapsed: elapsed.elapsed,
       ),
     );
@@ -575,11 +601,7 @@ class DataRootMigrator {
   /// [_MovePlan.isSelective]（prefs 排除项，或 TODO-1226 共享根白名单）时**不能**用
   /// 整目录 rename（会把不该搬的项一起搬走），退回逐顶层项搬移。非选择性（自定义根的
   /// documents / support 搬移）时保留原子 rename 快路径，行为逐字节不变。
-  Future<void> _moveTree(
-    _MovePlan plan,
-    _CopyProgress progress,
-    List<FileSystemEntity> deferredSourceDeletions,
-  ) async {
+  Future<void> _moveTree(_MovePlan plan, _CopySession session) async {
     final Directory src = plan.src;
     final Directory dst = plan.dst;
     if (!await src.exists()) {
@@ -589,35 +611,34 @@ class DataRootMigrator {
     }
     if (plan.isSelective) {
       // 选择性搬移：白名单外 / 被排除的顶层项留在原地（TODO-1226 / prefs 例外）。
-      await _moveTreeSelective(plan, progress, deferredSourceDeletions);
+      await _moveTreeSelective(plan, session);
       return;
     }
     await dst.parent.create(recursive: true);
-    await _moveUnit(plan, src, dst.path, progress, deferredSourceDeletions);
+    await _moveUnit(plan, src, dst.path, session);
   }
 
   /// 搬一项（整棵子树，或选择性搬移里的一个顶层项），并在动手之前记进 [_MovePlan.units]。
   /// 整树与选择性搬移共用这一条路径，回滚也只认这份账本。
   ///
   /// 优先同卷 `rename`；跨卷或沙箱/权限层拒绝 rename 时复制并校验，**不立即删源**。
-  /// TODO-1324：源记入 [deferredSourceDeletions]，只有提交成功后才删（中断安全）。
+  /// TODO-1324：源记在账本里，只有提交成功后才删（中断安全）。
   Future<void> _moveUnit(
     _MovePlan plan,
     FileSystemEntity entity,
     String target,
-    _CopyProgress progress,
-    List<FileSystemEntity> deferredSourceDeletions,
+    _CopySession session,
   ) async {
     final _MoveUnit unit = _MoveUnit(entity.path, target);
     plan.units.add(unit);
     await _claimTarget(plan, target);
-    if (!debugForceCopyFallback) {
+    if (!testHooks.forceCopyFallback) {
       try {
         // Windows 上刚关闭的 DB/音频/FFI 句柄可能滞后释放，或 Defender/索引器短暂锁住
         // 树里某个文件 → rename 返回锁码 5/32/33；有界退避重试把瞬态锁转成成功。
         // 同盘原子 rename：源随之移走（单条 syscall、near-instant），无需延迟删源。
         await _withLockRetry(() async {
-          debugFaultInjector?.call(DataRootMigrationStep.moveRename, unit.src);
+          testHooks.onStep?.call(DataRootMigrationStep.moveRename, unit.src);
           await entity.rename(target);
         });
         unit.state = _MoveUnitState.moved;
@@ -633,20 +654,126 @@ class DataRootMigrator {
       }
       await _claimTarget(plan, target);
     }
+    await _requireLinksReproducible(session);
     // 先记账再复制：复制到一半抛错，回滚也知道 target 是本次写出来的半成品。
+    unit.state = _MoveUnitState.copied;
     if (entity is Directory) {
-      unit.state = _MoveUnitState.copied;
-      await _copyTreeVerified(entity, Directory(target), progress);
-      deferredSourceDeletions.add(entity);
+      await _copyTreeVerified(entity, Directory(target), session, unit.copied);
+    } else if (entity is Link) {
+      session.pendingLinks.add((
+        source: entity.path,
+        path: target,
+        ledger: unit.copied,
+      ));
     } else if (entity is File) {
-      unit.state = _MoveUnitState.copied;
       // BUG-1869：顶层单文件也是一个进度单元——先计入分母再复制，否则分子会越过分母
       //（support 根顶层的 fushi.db / -wal / -shm 各多算一次 → 「623 / 620」）。
-      progress.addToTotal(1);
-      progress.fileCopied(
-        await _copyFileVerified(entity, File(target), p.basename(target)),
+      session.progress.addToTotal(1);
+      session.progress.fileCopied(
+        await _copyFileVerified(
+          entity,
+          File(target),
+          p.basename(target),
+          ledger: unit.copied,
+        ),
       );
-      deferredSourceDeletions.add(entity);
+    }
+  }
+
+  /// 第一次要靠复制搬移时跑一次：把还没搬走的源里的链接 / junction 全找出来，逐条在目标盘上
+  /// 试建一次。复制搬不动链接本身，建不出来（Windows 没有建符号链接的权限、Android 共享存储
+  /// 不支持）就在一个字节都没复制之前拒绝并说清是哪一条，不能报成功却悄悄少内容。跨盘时第一
+  /// 项改名就会失败，所以此刻还什么都没搬。
+  Future<void> _requireLinksReproducible(_CopySession session) async {
+    if (session.linksChecked) return;
+    session.linksChecked = true;
+    int probes = 0;
+    Future<void> check(_MovePlan plan, Link link) async {
+      String? target;
+      try {
+        target = await link.target();
+        testHooks.onStep?.call(DataRootMigrationStep.createLink, link.path);
+        Directory at = plan.dst;
+        while (!await at.exists() && at.parent.path != at.path) {
+          at = at.parent;
+        }
+        final Link probe = Link(
+          p.join(
+            at.path,
+            '.fushi-link-probe-'
+            '${DateTime.now().microsecondsSinceEpoch}-${probes++}',
+          ),
+        );
+        await probe.create(target);
+        await probe.delete();
+      } on FileSystemException catch (e) {
+        throw DataRootMigrationException(
+          '目标位置建不了链接，没法照原样搬过去：${link.path}'
+          '${target == null ? '' : ' → $target'}（${e.osError ?? e.message}）。'
+          '请先把这条链接移走或换成真实文件',
+        );
+      }
+    }
+
+    for (final _MovePlan plan in session.plans) {
+      if (!await plan.src.exists()) continue;
+      await for (final FileSystemEntity top in plan.src.list(
+        followLinks: false,
+      )) {
+        if (!plan.shouldMoveTopLevel(p.basename(top.path))) continue;
+        if (top is Link) await check(plan, top);
+        if (top is! Directory) continue;
+        await for (final FileSystemEntity e in top.list(
+          recursive: true,
+          followLinks: false,
+        )) {
+          if (e is Link) await check(plan, e);
+        }
+      }
+    }
+  }
+
+  /// 所有文件都复制完之后才建链接：Windows 上链接分「指向目录」与「指向文件」两种，由建的
+  /// 那一刻目标是什么决定，指向同一棵树里还没复制到的目录就会建错。
+  Future<void> _createPendingLinks(_CopySession session) async {
+    List<_PendingLink> pending = session.pendingLinks;
+    bool onlyReady = true;
+    while (pending.isNotEmpty) {
+      final List<_PendingLink> later = <_PendingLink>[];
+      for (final _PendingLink link in pending) {
+        final String target = session.relocate(
+          await Link(link.source).target(),
+          from: p.dirname(link.source),
+          to: p.dirname(link.path),
+        );
+        final String resolved = p.isAbsolute(target)
+            ? target
+            : p.join(p.dirname(link.path), target);
+        if (onlyReady &&
+            await FileSystemEntity.type(resolved) ==
+                FileSystemEntityType.notFound) {
+          later.add(link); // 指向另一条还没建的链接，或本来就悬空。
+          continue;
+        }
+        if (await _exists(link.path)) {
+          throw DataRootNameCollisionException(
+            relativePath: p.basename(link.source),
+            collidesWith: p.basename(link.path),
+          );
+        }
+        testHooks.onStep?.call(DataRootMigrationStep.createLink, link.source);
+        link.ledger.add(
+          _CopiedEntry.link(
+            link.source,
+            link.path,
+            sourceTarget: await Link(link.source).target(),
+            target: target,
+          ),
+        );
+        await Link(link.path).create(target);
+      }
+      if (later.length == pending.length) onlyReady = false;
+      pending = later;
     }
   }
 
@@ -656,7 +783,7 @@ class DataRootMigrator {
   /// 就拒绝：`File.rename` 会直接覆盖同名文件，回滚按名字清理还会把别人的内容删掉。只有
   /// 目录、没有任何文件的空壳可以让位，删掉的空目录记进 [_MovePlan.removedEmptyDirectories]，
   /// 回滚时建回来。
-  static Future<void> _claimTarget(_MovePlan plan, String target) async {
+  Future<void> _claimTarget(_MovePlan plan, String target) async {
     final FileSystemEntityType type = await FileSystemEntity.type(
       target,
       followLinks: false,
@@ -686,7 +813,17 @@ class DataRootMigrator {
     // 由深到浅、非递归地删：列举之后若又有文件写进来，删除会失败而不是带走它。
     empties.sort((String a, String b) => b.length.compareTo(a.length));
     for (final String dir in empties) {
-      await Directory(dir).delete();
+      try {
+        testHooks.onStep?.call(DataRootMigrationStep.clearEmptyDirectory, dir);
+        await Directory(dir).delete();
+      } on FileSystemException catch (e) {
+        // Windows 对只读目录与被占用的目录报同一个「拒绝访问」。空目录里没有文件可占用，
+        // 按「文件被占用」报会让用户去关程序，怎么关都没用。
+        throw DataRootMigrationException(
+          '目标位置已有一个删不掉的空目录（可能是只读或没有权限），请先手动删除它：$dir'
+          '（${e.osError ?? e.message}）',
+        );
+      }
       plan.removedEmptyDirectories.add(dir);
     }
   }
@@ -695,11 +832,7 @@ class DataRootMigrator {
   /// 判为不搬的项（prefs 排除项 / TODO-1226 白名单外的用户文件与 junction，留在源根
   /// 原地）。每个顶层项优先同卷 `rename`；跨卷退回 copy+verify+delete（子目录整树、
   /// 文件逐个），保持与整目录搬移一致的字节校验与跨盘语义。不搬的项既不复制也不删除。
-  Future<void> _moveTreeSelective(
-    _MovePlan plan,
-    _CopyProgress progress,
-    List<FileSystemEntity> deferredSourceDeletions,
-  ) async {
+  Future<void> _moveTreeSelective(_MovePlan plan, _CopySession session) async {
     final Directory src = plan.src;
     final Directory dst = plan.dst;
     await plan.ensureDestination();
@@ -711,13 +844,7 @@ class DataRootMigrator {
     )) {
       final String name = p.basename(entity.path);
       if (!plan.shouldMoveTopLevel(name)) continue; // 白名单外 / prefs 留原地。
-      await _moveUnit(
-        plan,
-        entity,
-        p.join(dst.path, name),
-        progress,
-        deferredSourceDeletions,
-      );
+      await _moveUnit(plan, entity, p.join(dst.path, name), session);
     }
   }
 
@@ -761,27 +888,37 @@ class DataRootMigrator {
     Directory dst,
     void Function(int copied, int total) onProgress,
   ) async {
-    await _copyTreeVerified(src, dst, _CopyProgress(onProgress));
+    final _CopySession session = _CopySession(
+      const <_MovePlan>[],
+      _CopyProgress(onProgress),
+    );
+    await _copyTreeVerified(src, dst, session, <_CopiedEntry>[]);
+    await _createPendingLinks(session);
   }
 
   Future<void> _copyTreeVerified(
     Directory src,
     Directory dst,
-    _CopyProgress progress,
+    _CopySession session,
+    List<_CopiedEntry> ledger,
   ) async {
-    await dst.create(recursive: true);
+    await dst.parent.create(recursive: true);
+    if (!await dst.exists()) {
+      ledger.add(_CopiedEntry.directory(src.path, dst.path));
+      await dst.create();
+    }
     // 复制前先把源过一遍（一次异步遍历）：数文件给进度分母，同时在一个字节都没复制之前
     // 拒掉「搬过去会丢」的源——目标不区分大小写时只差大小写的两项。
     // TODO-1324：用**异步** list——搬大库时同步 listSync(recursive) 会把主 isolate 卡到
     // OS 层遍历完（黑屏/转圈冻结、进度条不动、被误判死机）。
     final bool targetFoldsCase =
-        debugTargetFoldsCaseOverride ?? await _directoryFoldsCase(dst);
+        testHooks.targetFoldsCase ?? await _directoryFoldsCase(dst, ledger);
     final int fileCount = await _preflightCopySource(
       src,
       targetFoldsCase: targetFoldsCase,
     );
     // 数清的总数并入全局分母，逐文件复制时累加分子。
-    progress.addToTotal(fileCount);
+    session.progress.addToTotal(fileCount);
     await for (final FileSystemEntity entity in src.list(
       recursive: true,
       followLinks: false,
@@ -801,10 +938,22 @@ class DataRootMigrator {
             collidesWith: _existingNameAt(target, dst.path) ?? rel,
           );
         }
-        await Directory(target).create(recursive: true);
+        ledger.add(_CopiedEntry.directory(entity.path, target));
+        await Directory(target).create();
+      } else if (entity is Link) {
+        session.pendingLinks.add((
+          source: entity.path,
+          path: target,
+          ledger: ledger,
+        ));
       } else if (entity is File) {
-        final int bytes = await _copyFileVerified(entity, File(target), rel);
-        progress.fileCopied(bytes);
+        final int bytes = await _copyFileVerified(
+          entity,
+          File(target),
+          rel,
+          ledger: ledger,
+        );
+        session.progress.fileCopied(bytes);
       }
     }
   }
@@ -813,9 +962,13 @@ class DataRootMigrator {
   /// 看小写名能不能找到它。Android `/storage/emulated`（`/data/media` casefold）、Windows
   /// NTFS、macOS APFS 默认都不区分；Android 内部存储与 Linux ext4 区分。探测失败按「不
   /// 区分」处理——宁可预检多拦，复制循环里的逐项兜底仍然保证不覆盖。
-  static Future<bool> _directoryFoldsCase(Directory dir) async {
+  static Future<bool> _directoryFoldsCase(
+    Directory dir,
+    List<_CopiedEntry> ledger,
+  ) async {
     final String stamp = DateTime.now().microsecondsSinceEpoch.toString();
     final File probe = File(p.join(dir.path, '.Fushi-Case-Probe-$stamp'));
+    ledger.add(_CopiedEntry.file(null, probe.path));
     try {
       await probe.writeAsBytes(const <int>[], flush: true);
       return await File(p.join(dir.path, '.fushi-case-probe-$stamp')).exists();
@@ -825,14 +978,14 @@ class DataRootMigrator {
       try {
         if (await probe.exists()) await probe.delete();
       } on FileSystemException {
-        // 探针删不掉不影响迁移；它在新建的目标子树里，失败回滚会整树清掉。
+        // 探针删不掉不影响迁移；它在账本上，失败回滚会再清一次。
       }
     }
   }
 
   /// 复制前遍历 [src]：返回普通文件数；[targetFoldsCase] 时两个相对路径只差大小写就抛
-  /// [DataRootNameCollisionException]。链接不追、不计、不复制（TODO-1226），也不参与撞名
-  /// 比对。
+  /// [DataRootNameCollisionException]。链接不追、不计进度（TODO-1226），但会在目标上照样
+  /// 建出来，所以参与撞名比对。
   static Future<int> _preflightCopySource(
     Directory src, {
     required bool targetFoldsCase,
@@ -846,7 +999,6 @@ class DataRootMigrator {
       followLinks: false,
     )) {
       final String rel = p.relative(e.path, from: src.path);
-      if (e is Link) continue;
       if (e is File) files++;
       if (!targetFoldsCase) continue;
       final String first = byFoldedPath.putIfAbsent(
@@ -892,11 +1044,15 @@ class DataRootMigrator {
   /// [dst] 必须还不存在：目标都是本次迁移新建的子树，写之前就在的同名项只能来自目标文件
   /// 系统把两个源名字当成同一个（见 [DataRootNameCollisionException]）。`File.copy` 会
   /// 直接覆盖，事后的字节数校验比的是**后写的那份**，发现不了前一份被冲掉。
-  static Future<int> _copyFileVerified(
+  ///
+  /// 给了 [ledger] 就在写之前记账，写完补上两边的大小与修改时间，之后据此认出「还是不是
+  /// 本次写的那份」「源有没有再被改过」。
+  Future<int> _copyFileVerified(
     File src,
     File dst,
     String label, {
     DataRootMigrationStep step = DataRootMigrationStep.moveCopy,
+    List<_CopiedEntry>? ledger,
   }) async {
     await dst.parent.create(recursive: true);
     if (await FileSystemEntity.type(dst.path, followLinks: false) !=
@@ -906,8 +1062,11 @@ class DataRootMigrator {
         collidesWith: _existingNameAt(dst.path, dst.parent.path) ?? label,
       );
     }
+    final _CopiedEntry entry = _CopiedEntry.file(src.path, dst.path);
+    ledger?.add(entry);
+    entry.sourceStamp = await _stampOf(src.path);
     await src.copy(dst.path);
-    debugFaultInjector?.call(step, src.path);
+    testHooks.onStep?.call(step, src.path);
     final int srcLen = await src.length();
     final int dstLen = await dst.length();
     if (srcLen != dstLen) {
@@ -915,28 +1074,35 @@ class DataRootMigrator {
         '跨盘复制校验失败：$label 字节数不一致（$srcLen != $dstLen）',
       );
     }
+    if (ledger != null) entry.stamp = await _stampOf(dst.path);
     return srcLen;
   }
 
-  /// 三个失败出口（搬移 / 续传改写 / 提交）共用：回滚，再按回滚的真实结果抛错。全部搬回才说
-  /// 「已回滚到旧根」；有搬不回的就写明数据留在哪里（BUG-2071 / BUG-2072）。
-  static Future<Never> _rollbackAndThrow(
+  /// 三个失败出口（搬移 / 续传改写 / 提交）共用：回滚，再按回滚的真实结果抛错。全部搬回、
+  /// 副本也清干净了才说「已回滚到旧根」（BUG-2071 / BUG-2072）；其余情形具体位置在异常字段
+  /// 里，由界面按用户语言写出来。
+  Future<Never> _rollbackAndThrow(
     List<_MovePlan> moves,
     String reason,
     Object cause,
     StackTrace stackTrace,
   ) async {
-    List<String> retained = const <String>[];
-    for (int pass = 0; pass < debugRollbackPasses; pass++) {
-      retained = await _rollbackMoves(moves);
+    _RollbackReport report = _RollbackReport();
+    for (int pass = 0; pass < testHooks.rollbackPasses; pass++) {
+      report = await _rollbackMoves(moves);
     }
-    if (retained.isNotEmpty) {
+    if (report.retained.isNotEmpty || report.leftovers.isNotEmpty) {
       Error.throwWithStackTrace(
         DataRootMigrationException(
-          '$reason，且部分数据没能搬回旧位置。这些数据仍完整保留在下列位置，请不要删除，'
-          '关闭占用它们的程序后手动移回原处：${retained.join('；')}',
+          report.retained.isNotEmpty
+              ? '$reason，且部分数据没能搬回旧位置'
+              : '$reason，旧位置的数据完整，但新位置有副本没能删掉',
           cause: cause,
-          retainedPaths: List<String>.unmodifiable(retained),
+          retained: List<DataRootRetainedMove>.unmodifiable(report.retained),
+          retainedRoots: List<DataRootRetainedMove>.unmodifiable(
+            report.retainedRoots,
+          ),
+          leftoverPaths: List<String>.unmodifiable(report.leftovers),
         ),
         stackTrace,
       );
@@ -952,17 +1118,17 @@ class DataRootMigrator {
     );
   }
 
-  /// 按账本倒序撤销 [moves]，返回没能搬回、仍留在新位置的项（空 = 全部还原）。绝不抛错：
+  /// 按账本倒序撤销 [moves]，返回没能还原干净的部分。绝不抛错：
   /// 单项失败不影响其余项。可以重复执行——判断依据是磁盘上的现状，已经还原的项是空操作。
   ///
-  /// 只删两种东西：源仍在旧根的副本（[_MoveUnitState.copied]），和本次自建且已经空了的目标
-  /// 目录。用户选定的 newRoot 本体（TODO-1182）、合并搬入时先于迁移就在的内容（BUG-1188）
+  /// 只删两种东西：源仍在旧根、确实是本次写出的副本（[_MoveUnit.copied]），和本次自建且已经
+  /// 空了的目标目录。用户选定的 newRoot 本体（TODO-1182）、合并搬入时先于迁移就在的内容（BUG-1188）
   /// 都不在账本上，碰不到。
-  static Future<List<String>> _rollbackMoves(List<_MovePlan> moves) async {
-    final List<String> retained = <String>[];
+  Future<_RollbackReport> _rollbackMoves(List<_MovePlan> moves) async {
+    final _RollbackReport report = _RollbackReport();
     for (final _MovePlan plan in moves.reversed) {
       for (final _MoveUnit unit in plan.units.reversed) {
-        if (!await _rollbackUnit(unit)) retained.add(unit.dst);
+        await _rollbackUnit(unit, report);
       }
       try {
         // 非递归：还有东西（没搬回的数据、别人放进来的文件）就删不掉，正是要的结果。
@@ -980,34 +1146,130 @@ class DataRootMigrator {
         }
       }
     }
-    return retained;
+    return report;
   }
 
-  /// 撤销一项。返回 false = 新位置上可能还有唯一一份数据。
-  static Future<bool> _rollbackUnit(_MoveUnit unit) async {
+  Future<void> _rollbackUnit(_MoveUnit unit, _RollbackReport report) async {
     switch (unit.state) {
       case _MoveUnitState.untouched:
-        return true;
+        return;
       case _MoveUnitState.moved:
-        return _restoreEntry(unit.dst, unit.src, topLevel: true);
+        if (!await _restoreEntry(unit.dst, unit.src, report, topLevel: true)) {
+          report.retainedRoots.add((from: unit.dst, to: unit.src));
+        }
       case _MoveUnitState.copied:
         // 提交前绝不删源（TODO-1324），源理应还在；万一不在，副本就是唯一一份。
-        if (!await _exists(unit.src)) return !await _exists(unit.dst);
-        try {
+        if (!await _exists(unit.src)) {
           if (await _exists(unit.dst)) {
-            await _withLockRetry(() async {
-              debugFaultInjector?.call(
-                DataRootMigrationStep.discardCopy,
-                unit.dst,
-              );
-              await (await _entityAt(unit.dst)).delete(recursive: true);
-            });
+            report.retained.add((from: unit.dst, to: unit.src));
+            report.retainedRoots.add((from: unit.dst, to: unit.src));
           }
-        } catch (e) {
-          debugPrint('DataRootMigrator: 清理已复制的副本失败 ${unit.dst}: $e');
+          return;
         }
-        return true;
+        report.leftovers.addAll(
+          await _deleteLedgerEntries(
+            unit.copied,
+            pathOf: (_CopiedEntry e) => e.path,
+            isOurs: _isUntouchedCopy,
+            step: DataRootMigrationStep.discardCopy,
+          ),
+        );
     }
+  }
+
+  /// 删掉账本 [entries] 上的东西：先文件与链接，再由深到浅非递归删目录。[isOurs] 不认的
+  /// （别的程序改过）与账本之外的一概不动，装着它们的目录自然也删不掉。
+  ///
+  /// 返回该删却删不掉的路径。锁按整批等，不是每个文件各等一遍：几千个文件同时被占时不会
+  /// 等上几小时。
+  Future<List<String>> _deleteLedgerEntries(
+    List<_CopiedEntry> entries, {
+    required String? Function(_CopiedEntry entry) pathOf,
+    required Future<bool> Function(_CopiedEntry entry) isOurs,
+    DataRootMigrationStep? step,
+  }) async {
+    List<_CopiedEntry> pending = <_CopiedEntry>[
+      for (final _CopiedEntry e in entries.reversed)
+        if (e.type != FileSystemEntityType.directory && pathOf(e) != null) e,
+    ];
+    for (int attempt = 0; pending.isNotEmpty; attempt++) {
+      final List<_CopiedEntry> failed = <_CopiedEntry>[];
+      bool locked = false;
+      for (final _CopiedEntry e in pending) {
+        final String path = pathOf(e)!;
+        try {
+          if (!await _exists(path)) continue;
+          if (!await isOurs(e)) {
+            debugPrint('DataRootMigrator: 已被别的程序改过，保留 $path');
+            continue;
+          }
+          if (step != null) testHooks.onStep?.call(step, path);
+          await (await _entityAt(path)).delete();
+        } on FileSystemException catch (error) {
+          debugPrint('DataRootMigrator: 删不掉 $path: $error');
+          locked = locked || _isWindowsLockCode(error.osError?.errorCode);
+          failed.add(e);
+        }
+      }
+      pending = failed;
+      if (!locked || attempt >= _lockRetryAttempts) break;
+      await Future<void>.delayed(_lockRetryBackoff * (attempt + 1));
+    }
+    final List<String> undeleted = <String>[
+      for (final _CopiedEntry e in pending) pathOf(e)!,
+    ];
+    for (final _CopiedEntry e in entries.reversed) {
+      final String? path = pathOf(e);
+      if (e.type != FileSystemEntityType.directory || path == null) continue;
+      if (!await _deleteIfEmpty(path)) undeleted.add(path);
+    }
+    return undeleted;
+  }
+
+  /// 删掉空目录 [path]。里面还有东西（或已经不在）不算失败；空着却删不掉返回 false。
+  static Future<bool> _deleteIfEmpty(String path) async {
+    final Directory dir = Directory(path);
+    try {
+      if (await FileSystemEntity.type(path, followLinks: false) !=
+          FileSystemEntityType.directory) {
+        return true;
+      }
+      if (!await dir.list(followLinks: false).isEmpty) return true;
+      await _withLockRetry(() => dir.delete());
+      return true;
+    } on FileSystemException catch (e) {
+      debugPrint('DataRootMigrator: 空目录删不掉 $path: $e');
+      return false;
+    }
+  }
+
+  /// 目标上的这一项还是不是本次写出来的那份。没写完的（没有 [_CopiedEntry.stamp]）必是；
+  /// 大小或修改时间变了再比一遍内容——续传文件改写后又写回原字节的，内容仍与源一致。
+  static Future<bool> _isUntouchedCopy(_CopiedEntry e) async {
+    if (e.type == FileSystemEntityType.link) {
+      return await FileSystemEntity.type(e.path, followLinks: false) ==
+              FileSystemEntityType.link &&
+          p.equals(await Link(e.path).target(), e.target!);
+    }
+    final _Stamp? stamp = e.stamp;
+    if (stamp == null || await _stampOf(e.path) == stamp) return true;
+    final String? source = e.source;
+    return source != null && await _sameFileContent(File(e.path), File(source));
+  }
+
+  /// 源在复制之后没有再被改过，也就是新根里那份仍是最新的，可以删源。
+  static Future<bool> _isUntouchedSource(_CopiedEntry e) async =>
+      e.type == FileSystemEntityType.link
+      ? await FileSystemEntity.type(e.source!, followLinks: false) ==
+                FileSystemEntityType.link &&
+            await Link(e.source!).target() == e.sourceTarget
+      : await _stampOf(e.source!) == e.sourceStamp;
+
+  static Future<_Stamp?> _stampOf(String path) async {
+    final FileStat stat = await FileStat.stat(path);
+    return stat.type == FileSystemEntityType.file
+        ? (size: stat.size, modified: stat.modified)
+        : null;
   }
 
   /// 把 [from] 搬回 [back]，返回是否已经没有数据只剩在 [from] 里。
@@ -1015,11 +1277,18 @@ class DataRootMigrator {
   /// 先整项改名；改不动（锁、权限、旧位置又被建出了同名目录）就逐个子项搬，单个文件再退到
   /// 「复制 → 校验 → 删副本」。任何时刻每个文件都至少有一份完整的：旧位置上已有的内容不
   /// 覆盖、不删除（那可能是搬走之后新写的），写坏的半份只删自己刚写的那份。
-  static Future<bool> _restoreEntry(
+  Future<bool> _restoreEntry(
     String from,
-    String back, {
+    String back,
+    _RollbackReport report, {
     bool topLevel = false,
   }) async {
+    bool keep(String why) {
+      debugPrint('DataRootMigrator: $why，保留 $from');
+      report.retained.add((from: from, to: back));
+      return false;
+    }
+
     try {
       final FileSystemEntityType type = await FileSystemEntity.type(
         from,
@@ -1027,12 +1296,12 @@ class DataRootMigrator {
       );
       if (type == FileSystemEntityType.notFound) {
         // 两边都看不到（如外接盘掉线）不能当成「已搬回」。
-        return await _exists(back);
+        return await _exists(back) || keep('两边都看不到');
       }
       final FileSystemEntity entity = await _entityAt(from);
       if (!await _exists(back)) {
         Future<void> rename() async {
-          debugFaultInjector?.call(DataRootMigrationStep.restoreRename, from);
+          testHooks.onStep?.call(DataRootMigrationStep.restoreRename, from);
           await Directory(p.dirname(back)).create(recursive: true);
           await entity.rename(back);
         }
@@ -1043,7 +1312,9 @@ class DataRootMigrator {
           return true;
         } on FileSystemException catch (e) {
           debugPrint('DataRootMigrator: 改名搬回失败，改为逐项搬回 $from: $e');
-          if (!await _exists(from)) return await _exists(back);
+          if (!await _exists(from)) {
+            return await _exists(back) || keep('两边都看不到');
+          }
         }
       }
       if (entity is Directory) {
@@ -1053,8 +1324,7 @@ class DataRootMigrator {
         );
         if (backType != FileSystemEntityType.notFound &&
             backType != FileSystemEntityType.directory) {
-          debugPrint('DataRootMigrator: 旧位置已被别的内容占用，保留 $from');
-          return false;
+          return keep('旧位置已被别的内容占用');
         }
         await Directory(back).create(recursive: true);
         bool restored = true;
@@ -1063,27 +1333,27 @@ class DataRootMigrator {
           if (!await _restoreEntry(
             child.path,
             p.join(back, p.basename(child.path)),
+            report,
           )) {
             restored = false;
           }
         }
-        if (restored) await _discardRestored(entity);
+        if (restored && !await _deleteIfEmpty(from)) report.leftovers.add(from);
         return restored;
       }
       if (entity is Link) {
-        if (await _exists(back)) return false;
+        if (await _exists(back)) return keep('旧位置已有同名内容');
         await Link(back).create(await entity.target());
-        await _discardRestored(entity);
+        await _discardRestored(entity, report);
         return true;
       }
       final File file = File(from);
       if (await _exists(back)) {
         // 上一遍回滚已经写回、只是副本没删掉：内容一致就算搬回。
         if (!await _sameFileContent(file, File(back))) {
-          debugPrint('DataRootMigrator: 旧位置已有内容不同的同名文件，保留 $from');
-          return false;
+          return keep('旧位置已有内容不同的同名文件');
         }
-        await _discardRestored(file);
+        await _discardRestored(file, report);
         return true;
       }
       try {
@@ -1099,21 +1369,28 @@ class DataRootMigrator {
         if (await _exists(back)) await File(back).delete();
         rethrow;
       }
-      await _discardRestored(file);
+      await _discardRestored(file, report);
       return true;
     } catch (e) {
-      debugPrint('DataRootMigrator: 搬回失败，数据仍保留在 $from: $e');
-      return false;
+      return keep('搬回失败（$e）');
     }
   }
 
-  /// 删掉已经在旧位置有完整一份的副本。目录非递归删（里面应当已经空了）。删不掉不影响
-  /// 数据，只记日志。
-  static Future<void> _discardRestored(FileSystemEntity entity) async {
+  /// 删掉已经在旧位置有完整一份的副本；删不掉不影响数据，记进报告。
+  static Future<void> _discardRestored(
+    FileSystemEntity entity,
+    _RollbackReport report,
+  ) async {
+    if (!await _deleteQuietly(entity)) report.leftovers.add(entity.path);
+  }
+
+  static Future<bool> _deleteQuietly(FileSystemEntity entity) async {
     try {
-      await entity.delete();
+      if (await _exists(entity.path)) await entity.delete();
+      return true;
     } on FileSystemException catch (e) {
-      debugPrint('DataRootMigrator: 副本删不掉，保留 ${entity.path}: $e');
+      debugPrint('DataRootMigrator: 删不掉 ${entity.path}: $e');
+      return false;
     }
   }
 
@@ -1152,14 +1429,6 @@ class DataRootMigrator {
         FileSystemEntityType.link => Link(path),
         _ => File(path),
       };
-
-  static Future<void> _deleteIfPresent(Directory dir) async {
-    if (await dir.exists()) {
-      // 迁移末尾删旧根同样可能撞瞬态锁（AV 扫刚搬完的文件）：有界重试后仍锁则由调用方
-      // 的 best-effort catch 记日志放行（数据已在新根，残留可后续清）。
-      await _withLockRetry(() => dir.delete(recursive: true));
-    }
-  }
 
   /// TODO-1182：判断异常是否为「文件被占用」类（仅 Windows 有意义）。搬移/删源时若目标位置
   /// 或源文件被其它句柄（词典/音频/杀软/资源管理器）锁住，Windows 返回
@@ -1218,26 +1487,94 @@ class DataRootMigrator {
     Duration backoff = Duration.zero,
   }) => _withLockRetry(op, maxAttempts: maxAttempts, backoff: backoff);
 
-  /// 跨盘 copy+verify **已成功**后删源。删源属清理、不属迁移关键路径：源被顽固锁住
-  /// （删不掉）时**不判迁移失败**——校验过的完整数据已在新根、pref 随后照写、重启读
-  /// 新根；旧根残留留待后续清理（TODO-935 授权的次级降级，避免「整库已复制完却因删源
-  /// 被占用而回滚、位置没变」）。先做有界退避重试吃掉瞬态锁；仍是锁码则吞并记日志，非锁
-  /// 错误照常上抛（真实的 IO 故障不该被掩盖）。
-  static Future<void> _deleteSourceAfterVerifiedCopy(
-    FileSystemEntity src,
-  ) async {
-    try {
-      await _withLockRetry(() => src.delete(recursive: true));
-    } on FileSystemException catch (e) {
-      if (_isWindowsLockCode(e.osError?.errorCode)) {
-        debugPrint(
-          'DataRootMigrator: 跨盘复制已校验完成但源删除被占用，保留旧根残留继续'
-          '（数据已在新根）: ${src.path}: $e',
-        );
-        return;
+  /// 提交成功后清掉 [plan] 的旧位置，返回搬走之后又在那里出现、不在新根里的文件。
+  ///
+  /// 只删两种东西：账本上确认已在新根、之后没再被改过的源，和空目录。旧实现整棵递归删，
+  /// 搬移期间别的程序往旧位置写的文件会一起没掉。共享的用户 `Documents`（TODO-1226）只看
+  /// 本次搬走的那几项，目录本体与其余内容不碰；[preservedNames]（留在原地的 prefs，那是
+  /// 持久化 data_root 的地方）不动。
+  ///
+  /// 平台固定区域（[_platformFixedNames]，如 `logs`）不跟数据根走，app 迁移中途就在往旧
+  /// support 根里写日志：留着，也不当成要用户处理的内容回报。
+  Future<List<String>> _clearOldLocation(
+    _MovePlan plan, {
+    required Set<String> preservedNames,
+  }) async {
+    final Set<String> redundant = <String>{};
+    for (final _MoveUnit unit in plan.units) {
+      if (unit.state == _MoveUnitState.copied) {
+        redundant.addAll(await _deleteSourceAfterVerifiedCopy(unit));
       }
-      rethrow;
     }
+    final List<String> remaining = <String>[];
+    try {
+      if (plan.includeTopLevelNames != null) {
+        for (final _MoveUnit unit in plan.units) {
+          remaining.addAll(await _sweepEmptyDirectories(unit.src));
+        }
+      } else if (await plan.src.exists()) {
+        for (final FileSystemEntity top
+            in await plan.src.list(followLinks: false).toList()) {
+          final String name = p.basename(top.path);
+          if (preservedNames.contains(name) ||
+              name == kDatabaseOpenLockFileName) {
+            continue;
+          }
+          final List<String> left = await _sweepEmptyDirectories(top.path);
+          if (!_platformFixedNames.contains(name)) remaining.addAll(left);
+        }
+        await _deleteIfEmpty(plan.src.path);
+      }
+    } on FileSystemException catch (e) {
+      // 已经提交：清理出什么错都不能再说成迁移失败。
+      debugPrint('DataRootMigrator: 旧位置清理中断 ${plan.src.path}: $e');
+    }
+    // 删不掉的源在新根里已有完整一份，是多余的残留，不是新内容。
+    return <String>[
+      for (final String path in remaining)
+        if (!redundant.contains(path)) path,
+    ];
+  }
+
+  static final Set<String> _platformFixedNames = <String>{
+    for (final AppStorageArea area in AppStorageArea.values)
+      if (area.root == StorageRootId.platformSupport) ...<String>[
+        area.topLevelName,
+        ...area.legacyNames,
+      ],
+  };
+
+  /// 跨盘 copy+verify **已成功**并提交后删源，返回删不掉的（被占用等；数据已在新根，不判迁移
+  /// 失败，TODO-935 授权的次级降级，避免「整库已复制完却因删源被占用而回滚、位置没变」）。
+  /// 复制之后又被改过的源不删：新根里那份不是最新的。
+  Future<List<String>> _deleteSourceAfterVerifiedCopy(_MoveUnit unit) =>
+      _deleteLedgerEntries(
+        unit.copied,
+        pathOf: (_CopiedEntry e) => e.source,
+        isOurs: _isUntouchedSource,
+      );
+
+  /// 删掉 [path] 底下的空目录（含它自己），返回剩下的文件与链接。
+  static Future<List<String>> _sweepEmptyDirectories(String path) async {
+    final FileSystemEntityType type = await FileSystemEntity.type(
+      path,
+      followLinks: false,
+    );
+    if (type == FileSystemEntityType.notFound) return const <String>[];
+    if (type != FileSystemEntityType.directory) return <String>[path];
+    final List<String> remaining = <String>[];
+    try {
+      for (final FileSystemEntity child in await Directory(
+        path,
+      ).list(followLinks: false).toList()) {
+        remaining.addAll(await _sweepEmptyDirectories(child.path));
+      }
+    } on FileSystemException catch (e) {
+      debugPrint('DataRootMigrator: 旧位置读不了，保留 $path: $e');
+      return <String>[...remaining, path];
+    }
+    await _deleteIfEmpty(path);
+    return remaining;
   }
 
   /// 源根 [root] **顶层**里需要留在原地的 prefs 文件基名集合（基名前缀命中
@@ -1265,48 +1602,6 @@ class DataRootMigrator {
       if (basename.startsWith(prefix)) return true;
     }
     return false;
-  }
-
-  /// 迁移成功后删旧 support 根，但**保住**留在原地的 prefs 文件（[preservedNames]）。
-  /// 选择性搬移后 [oldSupportRoot] 顶层应只剩这些 prefs 文件——删除其余任何残留（防御性：
-  /// 正常情况无残留），保留 prefs 本体（那是持久化 data_root 的地方），且不因目录非空删不掉
-  /// 而报错。[preservedNames] 为空（自定义根迁移，无 prefs 需保）→ 退回整目录删除。
-  static Future<void> _deleteOldSupportPreservingPrefs(
-    Directory oldSupportRoot,
-    Set<String> preservedNames,
-  ) async {
-    if (preservedNames.isEmpty) {
-      await _deleteIfPresent(oldSupportRoot);
-      return;
-    }
-    if (!await oldSupportRoot.exists()) return;
-    for (final FileSystemEntity e in oldSupportRoot.listSync(
-      recursive: false,
-      followLinks: false,
-    )) {
-      final String name = p.basename(e.path);
-      if (preservedNames.contains(name)) continue; // 保住 prefs 本体。
-      try {
-        if (e is Directory) {
-          await e.delete(recursive: true);
-        } else {
-          await e.delete();
-        }
-      } on FileSystemException catch (err) {
-        // 尽力清理残留；删不掉不致命（数据已在新根，prefs 已保）。
-        debugPrint('DataRootMigrator: 清理旧 support 残留失败 ${e.path}: $err');
-      }
-    }
-    // 不删 oldSupportRoot 目录本身：它现在承载着 prefs 文件，是固定平台落点。
-  }
-
-  /// 新根切换成功（pref 已写）后删旧根，删不掉只记日志不抛（数据已在新根）。
-  static Future<void> _deleteOldRootAfterSwitch(Directory dir) async {
-    try {
-      await _deleteIfPresent(dir);
-    } catch (e) {
-      debugPrint('DataRootMigrator: 新根已切换，旧根清理失败 ${dir.path}: $e');
-    }
   }
 
   /// TODO-1324：**异步** list（非 listSync）——绝不在主 isolate 上同步递归列大目录（冻结 UI）。
@@ -1391,6 +1686,84 @@ class _MoveUnit {
   final String src;
   final String dst;
   _MoveUnitState state = _MoveUnitState.untouched;
+
+  /// 复制时本次在目标上建出来的每一样东西，按建的先后（父目录在前）。
+  final List<_CopiedEntry> copied = <_CopiedEntry>[];
+}
+
+typedef _Stamp = ({int size, DateTime modified});
+
+/// 复制出来的一个文件 / 目录 / 链接。
+class _CopiedEntry {
+  _CopiedEntry.file(this.source, this.path)
+    : type = FileSystemEntityType.file,
+      sourceTarget = null,
+      target = null;
+  _CopiedEntry.directory(this.source, this.path)
+    : type = FileSystemEntityType.directory,
+      sourceTarget = null,
+      target = null;
+  _CopiedEntry.link(
+    this.source,
+    this.path, {
+    required this.sourceTarget,
+    required this.target,
+  }) : type = FileSystemEntityType.link;
+
+  /// null = 没有对应的源（探针文件）。
+  final String? source;
+  final String path;
+  final FileSystemEntityType type;
+
+  /// 源在开始复制那一刻、目标在校验通过那一刻的大小与修改时间；后者为 null = 没写完。
+  _Stamp? sourceStamp;
+  _Stamp? stamp;
+
+  /// 链接在两边各指向哪里。
+  final String? sourceTarget;
+  final String? target;
+}
+
+typedef _PendingLink = ({
+  String source,
+  String path,
+  List<_CopiedEntry> ledger,
+});
+
+/// 一次迁移里所有复制共用的状态。
+class _CopySession {
+  _CopySession(this.plans, this.progress);
+  final List<_MovePlan> plans;
+  final _CopyProgress progress;
+  final List<_PendingLink> pendingLinks = <_PendingLink>[];
+  bool linksChecked = false;
+
+  /// 建在 [to] 目录里、源在 [from] 目录里的链接该写什么目标，才与原来指向同一样东西：目标在
+  /// 本次搬走的内容里就指它的新位置（旧位置提交后会删掉，照抄就成了断链），否则指原处。相对
+  /// 目标在新位置仍对得上就原样照抄，对不上才换成绝对路径。
+  String relocate(String target, {required String from, required String to}) {
+    if (p.isAbsolute(target)) return _movedLocation(target);
+    final String wanted = _movedLocation(p.normalize(p.join(from, target)));
+    return p.equals(p.normalize(p.join(to, target)), wanted) ? target : wanted;
+  }
+
+  String _movedLocation(String target) {
+    for (final _MovePlan plan in plans) {
+      if (p.equals(plan.src.path, target)) return plan.dst.path;
+      if (!p.isWithin(plan.src.path, target)) continue;
+      final String rel = p.relative(target, from: plan.src.path);
+      if (!plan.shouldMoveTopLevel(p.split(rel).first)) continue;
+      return p.join(plan.dst.path, rel);
+    }
+    return target;
+  }
+}
+
+/// 回滚之后没还原干净的部分，见 [DataRootMigrationException] 的同名字段。
+class _RollbackReport {
+  final List<DataRootRetainedMove> retained = <DataRootRetainedMove>[];
+  final List<DataRootRetainedMove> retainedRoots = <DataRootRetainedMove>[];
+  final List<String> leftovers = <String>[];
 }
 
 class _MovePlan {

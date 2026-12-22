@@ -1,3 +1,7 @@
+// 每条用例扫一组故障，正常几秒；本机满载时磁盘会停顿几十秒，默认的 30 秒会误报。
+@Timeout(Duration(minutes: 3))
+library;
+
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -37,10 +41,9 @@ enum _Mode {
 
 /// 让 [step] 的第 [at] 次执行失败；[at] 为 null = 每次都失败。
 class _Fault {
-  const _Fault(this.step, this.at, {this.code = 2});
+  const _Fault(this.step, this.at);
   final DataRootMigrationStep step;
   final int? at;
-  final int code;
 
   @override
   String toString() => '${step.name}#${at ?? 'all'}';
@@ -137,7 +140,9 @@ class _World {
   DataRootMigrationRequest request({
     Future<void> Function()? closeResources,
     required Future<void> Function() commit,
+    Future<void> Function(List<String> paths)? onKept,
   }) => DataRootMigrationRequest(
+    onKeptInOldLocation: onKept,
     oldDocumentsRoot: oldDocs,
     oldSupportRoot: oldSupport,
     target: target,
@@ -149,12 +154,12 @@ class _World {
   );
 
   /// 逐文件核对不变式。
-  void verify(
-    DataRootMigrationException error, {
-    required String reason,
-    bool leftoverCopiesAllowed = false,
-  }) {
+  void verify(DataRootMigrationException error, {required String reason}) {
     final Map<String, Uint8List> after = _snapshot(tmp);
+    bool retained(String path) => error.retained.any(
+      (DataRootRetainedMove r) =>
+          p.equals(r.from, path) || p.isWithin(r.from, path),
+    );
     for (final MapEntry<String, Uint8List> e in source.entries) {
       final Uint8List? inOld = after[e.key];
       if (inOld != null) {
@@ -171,13 +176,7 @@ class _World {
         isTrue,
         reason: '$reason：${e.key} 两边都没有完整的一份',
       );
-      expect(
-        error.retainedPaths.any(
-          (String r) => p.equals(r, moved) || p.isWithin(r, moved),
-        ),
-        isTrue,
-        reason: '$reason：$moved 是唯一一份，却没有告诉用户',
-      );
+      expect(retained(moved), isTrue, reason: '$reason：$moved 是唯一一份，却没有告诉用户');
     }
     for (final MapEntry<String, Uint8List> e in targetBefore.entries) {
       expect(
@@ -193,16 +192,35 @@ class _World {
         reason: '$reason：目标位置原有的空目录 $dir 没了',
       );
     }
-    for (final String retained in error.retainedPaths) {
-      expect(error.message, contains(retained), reason: reason);
-      expect(error.message, isNot(contains('已回滚到旧根')), reason: reason);
+    // 目标位置上多出来的每个文件，要么是唯一一份、要么是删不掉的副本，都得说出来。
+    expect(
+      <String>{
+        for (final String path in after.keys)
+          if (!source.containsKey(path) &&
+              !targetBefore.containsKey(path) &&
+              !retained(path))
+            path,
+      }.difference(error.leftoverPaths.toSet()),
+      isEmpty,
+      reason: '$reason：目标位置留下了没告诉用户的副本',
+    );
+    for (final String leftover in error.leftoverPaths) {
+      expect(
+        FileSystemEntity.typeSync(leftover),
+        isNot(FileSystemEntityType.notFound),
+        reason: '$reason：$leftover 已经不在，却说没删掉',
+      );
     }
-    if (error.retainedPaths.isEmpty && !leftoverCopiesAllowed) {
-      expect(after.keys.toSet(), <String>{
-        ...source.keys,
-        ...targetBefore.keys,
-      }, reason: '$reason：声称已回滚，目标位置却留下了半成品');
+    for (final DataRootRetainedMove r in error.retained) {
+      expect(error.toString(), contains(r.from), reason: reason);
+      expect(error.toString(), contains(r.to), reason: reason);
     }
+    expect(
+      error.message.contains('已回滚到旧根') ||
+          error is DataRootNameCollisionException,
+      error.retained.isEmpty && error.leftoverPaths.isEmpty,
+      reason: reason,
+    );
   }
 
   void dispose() => tmp.deleteSync(recursive: true);
@@ -224,27 +242,34 @@ Future<bool> _run({
   final Map<DataRootMigrationStep, int> counts = <DataRootMigrationStep, int>{};
   final Set<_Fault> fired = <_Fault>{};
   final List<_Fault> faults = <_Fault>[?move, ...rollback];
-  DataRootMigrator.debugForceCopyFallback = mode == _Mode.copy;
-  DataRootMigrator.debugRollbackPasses = passes;
-  DataRootMigrator
-      .debugFaultInjector = (DataRootMigrationStep step, String path) {
-    final int n = counts[step] = (counts[step] ?? 0) + 1;
-    for (final _Fault f in faults) {
-      if (f.step == step && (f.at == null || f.at == n)) {
-        fired.add(f);
-        throw FileSystemException(
-          'injected',
-          path,
-          OSError('injected', f.code),
-        );
-      }
-    }
-    if (mode == _Mode.mixed &&
-        step == DataRootMigrationStep.moveRename &&
-        n.isEven) {
-      throw FileSystemException('injected', path, const OSError('EPERM', 1));
-    }
-  };
+  final DataRootMigrator migrator = DataRootMigrator(
+    testHooks: DataRootMigratorTestHooks(
+      forceCopyFallback: mode == _Mode.copy,
+      rollbackPasses: passes,
+      onStep: (DataRootMigrationStep step, String path) {
+        final int n = counts[step] = (counts[step] ?? 0) + 1;
+        for (final _Fault f in faults) {
+          if (f.step == step && (f.at == null || f.at == n)) {
+            fired.add(f);
+            throw FileSystemException(
+              'injected',
+              path,
+              const OSError('injected', 2),
+            );
+          }
+        }
+        if (mode == _Mode.mixed &&
+            step == DataRootMigrationStep.moveRename &&
+            n.isEven) {
+          throw FileSystemException(
+            'injected',
+            path,
+            const OSError('EPERM', 1),
+          );
+        }
+      },
+    ),
+  );
   try {
     if (late == _LateFailure.rebase) {
       // 临时文件的名字被目录占着：aa / bb 里至少一个写不进去，走真实的改写失败路径。
@@ -258,7 +283,7 @@ Future<bool> _run({
       ).createSync();
     }
     try {
-      await const DataRootMigrator().migrate(
+      await migrator.migrate(
         world.request(
           commit: () async {
             if (late == _LateFailure.commit) throw StateError('commit failed');
@@ -266,13 +291,7 @@ Future<bool> _run({
         ),
       );
     } on DataRootMigrationException catch (e) {
-      world.verify(
-        e,
-        reason: reason,
-        leftoverCopiesAllowed: rollback.any(
-          (_Fault f) => f.step == DataRootMigrationStep.discardCopy,
-        ),
-      );
+      world.verify(e, reason: reason);
       return fired.length == faults.length;
     }
     expect(
@@ -282,15 +301,8 @@ Future<bool> _run({
     );
     return false;
   } finally {
-    _reset();
     world.dispose();
   }
-}
-
-void _reset() {
-  DataRootMigrator.debugForceCopyFallback = false;
-  DataRootMigrator.debugFaultInjector = null;
-  DataRootMigrator.debugRollbackPasses = 1;
 }
 
 const _Fault _allRenamesBack = _Fault(
@@ -299,103 +311,108 @@ const _Fault _allRenamesBack = _Fault(
 );
 const _Fault _allCopiesBack = _Fault(DataRootMigrationStep.restoreCopy, null);
 
-void main() {
-  tearDown(_reset);
+const _Fault _allDiscards = _Fault(DataRootMigrationStep.discardCopy, null);
 
+/// 收集一组故障的结果：跑完整组再一起报，不在第一个上停下。
+class _Sweep {
+  _Sweep(this.shape, this.mode);
+  final _Shape shape;
+  final _Mode mode;
+  final List<String> problems = <String>[];
+  int runs = 0;
+
+  Future<bool> run({
+    _LateFailure late = _LateFailure.none,
+    _Fault? move,
+    List<_Fault> rollback = const <_Fault>[],
+    int passes = 1,
+  }) async {
+    runs++;
+    try {
+      return await _run(
+        shape: shape,
+        mode: mode,
+        late: late,
+        move: move,
+        rollback: rollback,
+        passes: passes,
+      );
+    } on TestFailure catch (e) {
+      problems.add('${e.message}');
+      return true;
+    }
+  }
+
+  void finish() => expect(
+    problems,
+    isEmpty,
+    reason: '$runs 种故障里 ${problems.length} 种破坏了不变式',
+  );
+}
+
+void main() {
   for (final _Shape shape in _Shape.values) {
     for (final _Mode mode in _Mode.values) {
-      test('${shape.name} × ${mode.name}：每一步失败都不丢数据', () async {
-        final List<String> problems = <String>[];
-        int runs = 0;
-        Future<bool> run({
-          _LateFailure late = _LateFailure.none,
-          _Fault? move,
-          List<_Fault> rollback = const <_Fault>[],
-          int passes = 1,
-        }) async {
-          runs++;
-          try {
-            return await _run(
-              shape: shape,
-              mode: mode,
-              late: late,
-              move: move,
-              rollback: rollback,
-              passes: passes,
-            );
-          } on TestFailure catch (e) {
-            problems.add('${e.message}');
-            return true;
-          }
-        }
-
-        // 搬移的第 k 步失败；回滚正常 / 整批改名搬不回 / 完全搬不回。
-        for (final DataRootMigrationStep step in <DataRootMigrationStep>[
-          DataRootMigrationStep.moveRename,
-          DataRootMigrationStep.moveCopy,
-        ]) {
-          for (int k = 1; k < 50; k++) {
-            final _Fault move = _Fault(step, k);
-            if (!await run(move: move)) break;
-            await run(move: move, rollback: <_Fault>[_allRenamesBack]);
-            await run(
+      final String name = '${shape.name} × ${mode.name}';
+      // 搬移的第 k 步失败；回滚正常 / 整批改名搬不回 / 完全搬不回 / 副本删不掉。
+      for (final DataRootMigrationStep step in <DataRootMigrationStep>[
+        if (mode != _Mode.copy) DataRootMigrationStep.moveRename,
+        if (mode != _Mode.rename) DataRootMigrationStep.moveCopy,
+      ]) {
+        test('$name：第 k 次 ${step.name} 失败不丢数据', () async {
+          final _Sweep sweep = _Sweep(shape, mode);
+          int k = 1;
+          while (await sweep.run(move: _Fault(step, k))) {
+            final _Fault move = _Fault(step, k++);
+            await sweep.run(move: move, rollback: <_Fault>[_allRenamesBack]);
+            await sweep.run(
               move: move,
               rollback: <_Fault>[_allRenamesBack, _allCopiesBack],
               passes: 2,
             );
+            await sweep.run(move: move, rollback: <_Fault>[_allDiscards]);
           }
-        }
-        // 续传改写 / 提交失败；回滚的第 k 步再失败，回滚跑一遍与两遍。
-        for (final _LateFailure late in <_LateFailure>[
-          _LateFailure.rebase,
-          _LateFailure.commit,
-        ]) {
-          for (final int passes in <int>[1, 2]) {
-            await run(late: late, passes: passes);
-            await run(
-              late: late,
-              rollback: <_Fault>[_allRenamesBack, _allCopiesBack],
-              passes: passes,
-            );
-            await run(
-              late: late,
-              rollback: const <_Fault>[
-                _Fault(DataRootMigrationStep.discardCopy, null),
-              ],
-              passes: passes,
-            );
-            for (int k = 1; k < 50; k++) {
-              if (!await run(
+          expect(k, greaterThan(1), reason: '一次都没注入成功');
+          sweep.finish();
+        });
+      }
+      // 续传改写 / 提交失败；回滚的第 k 步再失败，回滚跑一遍与两遍。
+      for (final _LateFailure late in <_LateFailure>[
+        _LateFailure.rebase,
+        _LateFailure.commit,
+      ]) {
+        for (final int passes in <int>[1, 2]) {
+          test('$name：${late.name} 失败后回滚也出错，不丢数据（回滚 $passes 遍）', () async {
+            final _Sweep sweep = _Sweep(shape, mode);
+            for (final List<_Fault> rollback in <List<_Fault>>[
+              <_Fault>[],
+              <_Fault>[_allRenamesBack, _allCopiesBack],
+              <_Fault>[_allDiscards],
+            ]) {
+              await sweep.run(late: late, rollback: rollback, passes: passes);
+            }
+            for (final (DataRootMigrationStep step, List<_Fault> also)
+                in <(DataRootMigrationStep, List<_Fault>)>[
+                  (DataRootMigrationStep.restoreRename, <_Fault>[]),
+                  (
+                    DataRootMigrationStep.restoreCopy,
+                    <_Fault>[_allRenamesBack],
+                  ),
+                  (DataRootMigrationStep.discardCopy, <_Fault>[]),
+                ]) {
+              int k = 1;
+              while (await sweep.run(
                 late: late,
-                rollback: <_Fault>[
-                  _Fault(DataRootMigrationStep.restoreRename, k),
-                ],
+                rollback: <_Fault>[...also, _Fault(step, k)],
                 passes: passes,
               )) {
-                break;
+                k++;
               }
             }
-            for (int k = 1; k < 50; k++) {
-              if (!await run(
-                late: late,
-                rollback: <_Fault>[
-                  _allRenamesBack,
-                  _Fault(DataRootMigrationStep.restoreCopy, k),
-                ],
-                passes: passes,
-              )) {
-                break;
-              }
-            }
-          }
+            sweep.finish();
+          });
         }
-        expect(
-          problems,
-          isEmpty,
-          reason: '$runs 种故障里 ${problems.length} 种破坏了不变式',
-        );
-        expect(runs, greaterThan(12), reason: '矩阵没有真的展开');
-      }, timeout: const Timeout(Duration(minutes: 5)));
+      }
     }
   }
 
@@ -410,10 +427,11 @@ void main() {
           'support/sub/theirs.bin',
         ]) {
           final _World world = _World(shape);
-          DataRootMigrator.debugForceCopyFallback = mode == _Mode.copy;
           int renames = 0;
-          DataRootMigrator.debugFaultInjector =
-              (DataRootMigrationStep step, String path) {
+          final DataRootMigrator migrator = DataRootMigrator(
+            testHooks: DataRootMigratorTestHooks(
+              forceCopyFallback: mode == _Mode.copy,
+              onStep: (DataRootMigrationStep step, String path) {
                 if (mode == _Mode.mixed &&
                     step == DataRootMigrationStep.moveRename &&
                     (++renames).isEven) {
@@ -423,7 +441,9 @@ void main() {
                     const OSError('EPERM', 1),
                   );
                 }
-              };
+              },
+            ),
+          );
           final List<String> parts = rel.split('/');
           final File theirs = File(
             p.joinAll(<String>[
@@ -436,7 +456,7 @@ void main() {
           );
           DataRootMigrationException? error;
           try {
-            await const DataRootMigrator().migrate(
+            await migrator.migrate(
               world.request(
                 closeResources: () async {
                   theirs
@@ -493,7 +513,12 @@ void main() {
       'book-a',
       reason: '原来那份搬不回去，必须留在新位置',
     );
-    expect(error!.retainedPaths, <String>[world.target.documentsRoot.path]);
+    expect(error!.retained, <DataRootRetainedMove>[
+      (from: world.movedPath(conflict.path), to: conflict.path),
+    ]);
+    expect(error.retainedRoots, <DataRootRetainedMove>[
+      (from: world.target.documentsRoot.path, to: world.oldDocs.path),
+    ]);
     // 不冲突的照样搬回。
     expect(
       File(p.join(world.oldDocs.path, 'audiobooks', 'a.mp3')).existsSync(),
@@ -507,10 +532,10 @@ void main() {
     );
   });
 
-  test('搬回时有文件正被占用（真句柄）：其余照常搬回，被占用的那个不丢', () async {
-    for (final _Shape shape in _Shape.values) {
+  for (final _Shape shape in _Shape.values) {
+    test('${shape.name}：搬回时有文件正被占用（真句柄），其余照常搬回，被占用的那个不丢', () async {
       final _World world = _World(shape);
-      late final RandomAccessFile handle;
+      RandomAccessFile? handle;
       DataRootMigrationException? error;
       try {
         await const DataRootMigrator().migrate(
@@ -531,10 +556,10 @@ void main() {
       } on DataRootMigrationException catch (e) {
         error = e;
       } finally {
-        await handle.close();
+        await handle?.close();
       }
-      // 占用中的文件不让改名、也不让删时，会留一份多余的副本在新位置。
-      world.verify(error!, reason: shape.name, leftoverCopiesAllowed: true);
+      // 占用中的文件不让改名、也不让删时，会留一份多余的副本在新位置，必须报出来。
+      world.verify(error!, reason: shape.name);
       expect(
         File(
           p.join(world.oldDocs.path, 'fushi_books', 'B', 'a.html'),
@@ -542,14 +567,15 @@ void main() {
         'book-a',
       );
       world.dispose();
-    }
-  }, timeout: const Timeout(Duration(minutes: 2)));
+    });
+  }
 
   test('改名报错但其实已经生效：照样算搬走了，失败后搬得回来', () async {
     final _World world = _World(_Shape.sharedDocuments);
     addTearDown(world.dispose);
-    DataRootMigrator.debugFaultInjector =
-        (DataRootMigrationStep step, String path) {
+    final DataRootMigrator migrator = DataRootMigrator(
+      testHooks: DataRootMigratorTestHooks(
+        onStep: (DataRootMigrationStep step, String path) {
           if (step == DataRootMigrationStep.moveRename &&
               p.basename(path) == 'fushi_books') {
             Directory(path).renameSync(world.movedPath(path));
@@ -559,17 +585,19 @@ void main() {
               const OSError('ETIMEDOUT', 60),
             );
           }
-        };
+        },
+      ),
+    );
     DataRootMigrationException? error;
     try {
-      await const DataRootMigrator().migrate(
+      await migrator.migrate(
         world.request(commit: () async => throw StateError('commit failed')),
       );
     } on DataRootMigrationException catch (e) {
       error = e;
     }
     world.verify(error!, reason: '改名超时但已生效');
-    expect(error.retainedPaths, isEmpty);
+    expect(error.retained, isEmpty);
   });
 
   test('回滚后换个时机重试迁移：能正常完成', () async {
@@ -590,5 +618,281 @@ void main() {
       }
       world.dispose();
     }
+  });
+
+  group('复制期间别的程序动了新位置', () {
+    for (final _Shape shape in _Shape.values) {
+      test('${shape.name}：它放进来的文件、它改过的副本都不删', () async {
+        final _World world = _World(shape);
+        addTearDown(world.dispose);
+        final String docs = world.target.documentsRoot.path;
+        final File foreign = File(p.join(docs, 'fushi_books', 'B', 'theirs'));
+        final File foreignTop = File(p.join(docs, 'theirs.txt'));
+        final File edited = File(p.join(docs, 'single.txt'));
+        DataRootMigrationException? error;
+        try {
+          await const DataRootMigrator(
+            testHooks: DataRootMigratorTestHooks(forceCopyFallback: true),
+          ).migrate(
+            world.request(
+              commit: () async {
+                foreign.writeAsStringSync('theirs');
+                foreignTop.writeAsStringSync('theirs');
+                edited.writeAsStringSync('edited by them');
+                throw StateError('commit failed');
+              },
+            ),
+          );
+        } on DataRootMigrationException catch (e) {
+          error = e;
+        }
+        expect(foreign.existsSync(), isTrue);
+        expect(foreignTop.existsSync(), isTrue);
+        expect(edited.existsSync(), isTrue);
+        expect(edited.readAsStringSync(), 'edited by them');
+        for (final File f in <File>[foreign, foreignTop, edited]) {
+          f.deleteSync();
+        }
+        world.verify(error!, reason: shape.name);
+      });
+    }
+  });
+
+  group('迁移成功后清旧位置', () {
+    for (final _Shape shape in _Shape.values) {
+      for (final _Mode mode in <_Mode>[_Mode.rename, _Mode.copy]) {
+        test('${shape.name} × ${mode.name}：搬走之后写进旧位置的内容保留并回报', () async {
+          final _World world = _World(shape);
+          addTearDown(world.dispose);
+          final List<File> late = <File>[
+            File(p.join(world.oldDocs.path, 'fushi_books', 'late.txt')),
+            File(p.join(world.oldSupport.path, 'sub', 'late.bin')),
+          ];
+          final File modified = File(
+            p.join(world.oldDocs.path, 'fushi_books', 'B', 'a.html'),
+          );
+          final File appLog = File(
+            p.join(world.oldSupport.path, 'logs', 'error_log.txt'),
+          );
+          final List<String> kept = <String>[];
+          await DataRootMigrator(
+            testHooks: DataRootMigratorTestHooks(
+              forceCopyFallback: mode == _Mode.copy,
+            ),
+          ).migrate(
+            world.request(
+              onKept: (List<String> paths) async => kept.addAll(paths),
+              commit: () async {
+                for (final File f in <File>[...late, appLog]) {
+                  f
+                    ..createSync(recursive: true)
+                    ..writeAsStringSync('late');
+                }
+                modified
+                  ..createSync(recursive: true)
+                  ..writeAsStringSync('modified after the move');
+              },
+            ),
+          );
+          final Set<String> expected = <String>{
+            for (final File f in late) f.path,
+            modified.path,
+          };
+          // 平台固定目录里 app 自己刚写的日志：留着，但不拿它打扰用户。
+          expect(appLog.existsSync(), isTrue);
+          for (final String path in expected) {
+            expect(File(path).existsSync(), isTrue, reason: path);
+          }
+          expect(kept.toSet(), expected);
+          expect(modified.readAsStringSync(), 'modified after the move');
+          // 其余的都搬走了，旧位置不留。
+          for (final String old in world.source.keys) {
+            if (p.basename(old) == 'my_notes.txt') {
+              expect(File(old).existsSync(), isTrue);
+              continue;
+            }
+            expect(File(world.movedPath(old)).existsSync(), isTrue);
+            expect(File(old).existsSync(), expected.contains(old));
+          }
+        });
+
+        test('${shape.name} × ${mode.name}：没有新内容时旧位置清干净、不回报', () async {
+          final _World world = _World(shape);
+          addTearDown(world.dispose);
+          bool reported = false;
+          await DataRootMigrator(
+            testHooks: DataRootMigratorTestHooks(
+              forceCopyFallback: mode == _Mode.copy,
+            ),
+          ).migrate(
+            world.request(
+              onKept: (List<String> _) async => reported = true,
+              commit: () async {},
+            ),
+          );
+          expect(reported, isFalse);
+          expect(world.oldSupport.existsSync(), isFalse);
+          expect(world.oldDocs.existsSync(), shape == _Shape.sharedDocuments);
+        });
+      }
+    }
+  });
+
+  group('跨盘复制遇到链接', () {
+    void link(String path, String target) {
+      Directory(p.dirname(path)).createSync(recursive: true);
+      Link(path).createSync(target);
+    }
+
+    for (final _Shape shape in _Shape.values) {
+      test('${shape.name}：在新位置建出同样的链接，指向搬走内容的改指新位置', () async {
+        final _World world = _World(shape);
+        addTearDown(world.dispose);
+        final Directory outside = Directory(p.join(world.tmp.path, 'outside'))
+          ..createSync();
+        File(p.join(outside.path, 'x.txt')).writeAsStringSync('outside');
+        final String books = p.join(world.oldDocs.path, 'fushi_books');
+        link(p.join(books, 'to_outside'), outside.path);
+        link(p.join(books, 'aa_to_inside'), p.join(books, 'B'));
+        link(p.join(world.oldDocs.path, 'audiobooks', 'rel'), 'a.mp3');
+        // 相对路径指到搬走的内容之外：照抄会在新位置指到别处。
+        link(
+          p.join(world.oldDocs.path, 'audiobooks', 'rel_out'),
+          p.relative(
+            outside.path,
+            from: p.join(world.oldDocs.path, 'audiobooks'),
+          ),
+        );
+        link(p.join(world.oldSupport.path, 'top_link'), outside.path);
+
+        await const DataRootMigrator(
+          testHooks: DataRootMigratorTestHooks(forceCopyFallback: true),
+        ).migrate(world.request(commit: () async {}));
+
+        final String newBooks = p.join(
+          world.target.documentsRoot.path,
+          'fushi_books',
+        );
+        String read(List<String> parts) =>
+            File(p.joinAll(parts)).readAsStringSync();
+        expect(read(<String>[newBooks, 'to_outside', 'x.txt']), 'outside');
+        expect(
+          read(<String>[
+            world.target.documentsRoot.path,
+            'audiobooks',
+            'rel_out',
+            'x.txt',
+          ]),
+          'outside',
+        );
+        expect(read(<String>[newBooks, 'aa_to_inside', 'a.html']), 'book-a');
+        expect(
+          FileSystemEntity.isLinkSync(p.join(newBooks, 'aa_to_inside')),
+          isTrue,
+        );
+        expect(
+          Link(
+            p.join(world.target.documentsRoot.path, 'audiobooks', 'rel'),
+          ).targetSync(),
+          'a.mp3',
+        );
+        expect(
+          read(<String>[world.target.supportRoot.path, 'top_link', 'x.txt']),
+          'outside',
+        );
+        expect(File(p.join(outside.path, 'x.txt')).existsSync(), isTrue);
+        expect(Directory(books).existsSync(), isFalse);
+      });
+
+      test('${shape.name}：目标建不了链接 → 一个字节都没搬就拒绝，说清是哪一条', () async {
+        final _World world = _World(shape);
+        addTearDown(world.dispose);
+        final String bad = p.join(world.oldSupport.path, 'sub', 'lnk');
+        link(bad, world.tmp.path);
+        final List<DataRootMigrationStep> steps = <DataRootMigrationStep>[];
+        DataRootMigrationException? error;
+        try {
+          await DataRootMigrator(
+            testHooks: DataRootMigratorTestHooks(
+              forceCopyFallback: true,
+              onStep: (DataRootMigrationStep step, String path) {
+                steps.add(step);
+                if (step == DataRootMigrationStep.createLink) {
+                  throw FileSystemException(
+                    'no symlink privilege',
+                    path,
+                    const OSError('A required privilege is not held', 1314),
+                  );
+                }
+              },
+            ),
+          ).migrate(world.request(commit: () async {}));
+        } on DataRootMigrationException catch (e) {
+          error = e;
+        }
+        expect(error, isNotNull);
+        expect(error!.message, contains(bad));
+        expect(steps, isNot(contains(DataRootMigrationStep.moveCopy)));
+        expect(Link(bad).existsSync(), isTrue);
+        Link(bad).deleteSync();
+        world.verify(error, reason: shape.name);
+      });
+
+      test('${shape.name}：建好链接之后提交失败 → 链接也清掉，指向的内容不动', () async {
+        final _World world = _World(shape);
+        addTearDown(world.dispose);
+        final Directory outside = Directory(p.join(world.tmp.path, 'outside'))
+          ..createSync();
+        final File x = File(p.join(outside.path, 'x.txt'))
+          ..writeAsStringSync('outside');
+        final String old = p.join(world.oldDocs.path, 'fushi_books', 'lnk');
+        link(old, outside.path);
+        await expectLater(
+          const DataRootMigrator(
+            testHooks: DataRootMigratorTestHooks(forceCopyFallback: true),
+          ).migrate(
+            world.request(commit: () async => throw StateError('commit')),
+          ),
+          throwsA(
+            isA<DataRootMigrationException>().having(
+              (DataRootMigrationException e) => e.leftoverPaths,
+              'leftoverPaths',
+              isEmpty,
+            ),
+          ),
+        );
+        expect(Link(old).existsSync(), isTrue);
+        expect(x.readAsStringSync(), 'outside');
+        expect(world.target.documentsRoot.existsSync(), isFalse);
+      });
+    }
+  });
+
+  test('目标位置的空目录删不掉（只读）：说清是哪个目录，不说成文件被占用', () async {
+    final _World world = _World(_Shape.mergeSupport);
+    addTearDown(world.dispose);
+    DataRootMigrationException? error;
+    try {
+      await DataRootMigrator(
+        testHooks: DataRootMigratorTestHooks(
+          onStep: (DataRootMigrationStep step, String path) {
+            if (step == DataRootMigrationStep.clearEmptyDirectory) {
+              // Windows 对只读目录报的就是 5（ERROR_ACCESS_DENIED）。
+              throw FileSystemException(
+                'Deletion failed',
+                path,
+                const OSError('Access is denied', 5),
+              );
+            }
+          },
+        ),
+      ).migrate(world.request(commit: () async {}));
+    } on DataRootMigrationException catch (e) {
+      error = e;
+    }
+    expect(error!.message, contains(world.emptyBefore.single));
+    expect(error.message, contains('只读'));
+    expect(error.message, isNot(contains('被占用')));
+    world.verify(error, reason: '只读空目录');
   });
 }

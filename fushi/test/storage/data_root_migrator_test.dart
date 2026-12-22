@@ -1051,7 +1051,7 @@ void main() {
     });
 
     test('_countFiles 不追链接：进度分母只计真实文件（followLinks: false，TODO-1226）', () async {
-      // src 有 1 个真实文件 + 1 个指向含文件目录的链接 → 分母恒为 1，链接不被复制。
+      // src 有 1 个真实文件 + 1 个指向含文件目录的链接 → 分母恒为 1，链接建成链接。
       final Directory src = Directory(p.join(tmp.path, 'fl_src'))
         ..createSync(recursive: true);
       File(p.join(src.path, 'real.txt')).writeAsStringSync('r');
@@ -1070,8 +1070,8 @@ void main() {
 
       expect(reports.map(((int, int) r) => r.$2).toSet(), equals(<int>{1}));
       expect(File(p.join(dst.path, 'real.txt')).existsSync(), isTrue);
-      // 链接目标内容不被当作真实文件复制。
-      expect(File(p.join(dst.path, 'lnk', 'linked.txt')).existsSync(), isFalse);
+      // 链接照样建成链接，指向的内容不被当作真实文件复制。
+      expect(FileSystemEntity.isLinkSync(p.join(dst.path, 'lnk')), isTrue);
       // 链接目标本体不受影响。
       expect(File(p.join(tgt.path, 'linked.txt')).existsSync(), isTrue);
     });
@@ -1297,27 +1297,23 @@ void main() {
       // 只保留源、把删源延迟到 pref 提交成功之后，故提交前失败旧根必然完整。
       await seedDb();
       final String newDataRoot = p.join(tmp.path, 'defer_crash');
-      DataRootMigrator.debugForceCopyFallback =
-          true; // 强制走跨盘 copy 分支（单卷临时目录可测）。
-      try {
-        await expectLater(
-          const DataRootMigrator().migrate(
-            DataRootMigrationRequest(
-              oldDocumentsRoot: oldDocs,
-              oldSupportRoot: oldSupport,
-              target: DataRootMigrationTarget.customRoot(newDataRoot),
-              documentsTopLevelIncludeNames: null,
-              closeResources: () async {},
-              // pref 提交失败 = 任意提交时点中断的代理。
-              commitLocation: (DataRootMigrationTarget t) async =>
-                  throw StateError('interrupted before commit'),
-            ),
+      await expectLater(
+        const DataRootMigrator(
+          testHooks: DataRootMigratorTestHooks(forceCopyFallback: true),
+        ).migrate(
+          DataRootMigrationRequest(
+            oldDocumentsRoot: oldDocs,
+            oldSupportRoot: oldSupport,
+            target: DataRootMigrationTarget.customRoot(newDataRoot),
+            documentsTopLevelIncludeNames: null,
+            closeResources: () async {},
+            // pref 提交失败 = 任意提交时点中断的代理。
+            commitLocation: (DataRootMigrationTarget t) async =>
+                throw StateError('interrupted before commit'),
           ),
-          throwsA(isA<DataRootMigrationException>()),
-        );
-      } finally {
-        DataRootMigrator.debugForceCopyFallback = false;
-      }
+        ),
+        throwsA(isA<DataRootMigrationException>()),
+      );
 
       // 旧根**逐字节完整**：所有源文件仍在（跨盘 copy 阶段绝不删源）。
       expect(
@@ -1375,23 +1371,20 @@ void main() {
       ).writeAsStringSync('{}');
       final List<({int copied, int total})> reports =
           <({int copied, int total})>[];
-      DataRootMigrator.debugForceCopyFallback = true;
-      try {
-        await const DataRootMigrator().migrate(
-          DataRootMigrationRequest(
-            oldDocumentsRoot: oldDocs,
-            oldSupportRoot: oldSupport,
-            target: DataRootMigrationTarget.customRoot(newDataRoot),
-            documentsTopLevelIncludeNames: null,
-            closeResources: () async {},
-            commitLocation: (DataRootMigrationTarget t) async {},
-            onProgress: (int copied, int total) =>
-                reports.add((copied: copied, total: total)),
-          ),
-        );
-      } finally {
-        DataRootMigrator.debugForceCopyFallback = false;
-      }
+      await const DataRootMigrator(
+        testHooks: DataRootMigratorTestHooks(forceCopyFallback: true),
+      ).migrate(
+        DataRootMigrationRequest(
+          oldDocumentsRoot: oldDocs,
+          oldSupportRoot: oldSupport,
+          target: DataRootMigrationTarget.customRoot(newDataRoot),
+          documentsTopLevelIncludeNames: null,
+          closeResources: () async {},
+          commitLocation: (DataRootMigrationTarget t) async {},
+          onProgress: (int copied, int total) =>
+              reports.add((copied: copied, total: total)),
+        ),
+      );
       expect(reports, isNotEmpty);
       for (final ({int copied, int total}) r in reports) {
         expect(
@@ -1412,60 +1405,53 @@ void main() {
       await seedDb();
       final String newDataRoot = p.join(tmp.path, 'defer_ok');
       String? wrote;
-      DataRootMigrator.debugForceCopyFallback = true;
-      try {
-        final (
-          Directory newDocs,
-          Directory newSupport,
-        ) = await const DataRootMigrator().migrate(
-          DataRootMigrationRequest(
-            oldDocumentsRoot: oldDocs,
-            oldSupportRoot: oldSupport,
-            target: DataRootMigrationTarget.customRoot(newDataRoot),
-            documentsTopLevelIncludeNames: null,
-            closeResources: () async {},
-            commitLocation: (DataRootMigrationTarget t) async =>
-                wrote = t.dataRootPrefValue,
-          ),
-        );
-        // 新根齐全。
-        expect(
-          File(
-            p.join(newDocs.path, 'fushi_books', 'Bk', 'a.html'),
-          ).existsSync(),
-          isTrue,
-        );
-        expect(File(p.join(newSupport.path, 'fushi.db')).existsSync(), isTrue);
-        expect(
-          File(p.join(newSupport.path, 'local_audio_1.db')).existsSync(),
-          isTrue,
-        );
-        // 提交后才删源 → 旧根已删。
-        expect(oldDocs.existsSync(), isFalse);
-        expect(oldSupport.existsSync(), isFalse);
-        expect(wrote, equals(newDataRoot));
-        // DB 内绝对路径已 rebase 到新根。
-        // 重启后宿主按新根登记（库里的受管根值随根表解析）。
-        registerTestStorageRoots(
-          documents: newDocs.path,
-          support: newSupport.path,
-        );
-        final FushiDatabase db = FushiDatabase(
-          newSupport.path,
-          hostContext: appPrefsTestHostContext(),
-        );
-        try {
-          final EpubBookRow b = (await db.getAllEpubBooks()).single;
-          expect(
-            b.epubPath,
-            p.join(oldDocsPath, 'fushi_books', 'Bk', 'original.epub'),
-            reason: 'epub_path 不是路径列（清单 NotStoredPathText），换根不改写',
+      final (Directory newDocs, Directory newSupport) =
+          await const DataRootMigrator(
+            testHooks: DataRootMigratorTestHooks(forceCopyFallback: true),
+          ).migrate(
+            DataRootMigrationRequest(
+              oldDocumentsRoot: oldDocs,
+              oldSupportRoot: oldSupport,
+              target: DataRootMigrationTarget.customRoot(newDataRoot),
+              documentsTopLevelIncludeNames: null,
+              closeResources: () async {},
+              commitLocation: (DataRootMigrationTarget t) async =>
+                  wrote = t.dataRootPrefValue,
+            ),
           );
-        } finally {
-          await db.close();
-        }
+      // 新根齐全。
+      expect(
+        File(p.join(newDocs.path, 'fushi_books', 'Bk', 'a.html')).existsSync(),
+        isTrue,
+      );
+      expect(File(p.join(newSupport.path, 'fushi.db')).existsSync(), isTrue);
+      expect(
+        File(p.join(newSupport.path, 'local_audio_1.db')).existsSync(),
+        isTrue,
+      );
+      // 提交后才删源 → 旧根已删。
+      expect(oldDocs.existsSync(), isFalse);
+      expect(oldSupport.existsSync(), isFalse);
+      expect(wrote, equals(newDataRoot));
+      // DB 内绝对路径已 rebase 到新根。
+      // 重启后宿主按新根登记（库里的受管根值随根表解析）。
+      registerTestStorageRoots(
+        documents: newDocs.path,
+        support: newSupport.path,
+      );
+      final FushiDatabase db = FushiDatabase(
+        newSupport.path,
+        hostContext: appPrefsTestHostContext(),
+      );
+      try {
+        final EpubBookRow b = (await db.getAllEpubBooks()).single;
+        expect(
+          b.epubPath,
+          p.join(oldDocsPath, 'fushi_books', 'Bk', 'original.epub'),
+          reason: 'epub_path 不是路径列（清单 NotStoredPathText），换根不改写',
+        );
       } finally {
-        DataRootMigrator.debugForceCopyFallback = false;
+        await db.close();
       }
     });
 
@@ -1577,8 +1563,9 @@ void main() {
         int seen = 0;
         String? renamedEntry;
         String? copiedEntry;
-        DataRootMigrator.debugFaultInjector =
-            (DataRootMigrationStep step, String path) {
+        final DataRootMigrator migrator = DataRootMigrator(
+          testHooks: DataRootMigratorTestHooks(
+            onStep: (DataRootMigrationStep step, String path) {
               if (step != DataRootMigrationStep.moveRename) return;
               final String name = p.basename(path);
               if (name == 'fushi_books' || name == 'audiobooks') {
@@ -1594,11 +1581,12 @@ void main() {
                   OSError('EPERM', 1),
                 );
               }
-            };
-        addTearDown(() => DataRootMigrator.debugFaultInjector = null);
+            },
+          ),
+        );
 
         await expectLater(
-          const DataRootMigrator().migrate(
+          migrator.migrate(
             DataRootMigrationRequest(
               oldDocumentsRoot: oldDocs,
               oldSupportRoot: oldSupport,
@@ -1660,8 +1648,9 @@ void main() {
         int seen = 0;
         String? renamedEntry;
         String? failedEntry;
-        DataRootMigrator.debugFaultInjector =
-            (DataRootMigrationStep step, String path) {
+        final DataRootMigrator migrator = DataRootMigrator(
+          testHooks: DataRootMigratorTestHooks(
+            onStep: (DataRootMigrationStep step, String path) {
               if (step != DataRootMigrationStep.moveRename) return;
               final String name = p.basename(path);
               if (name == 'fushi_books' || name == 'audiobooks') {
@@ -1677,11 +1666,12 @@ void main() {
                   OSError('ENOENT', 2),
                 );
               }
-            };
-        addTearDown(() => DataRootMigrator.debugFaultInjector = null);
+            },
+          ),
+        );
 
         await expectLater(
-          const DataRootMigrator().migrate(
+          migrator.migrate(
             DataRootMigrationRequest(
               oldDocumentsRoot: oldDocs,
               oldSupportRoot: oldSupport,
@@ -1742,8 +1732,9 @@ void main() {
           p.join(defaultSupport.path, 'shared_preferences.json'),
         )..writeAsStringSync('{"data_root":"old"}');
 
-        DataRootMigrator.debugFaultInjector =
-            (DataRootMigrationStep step, String path) {
+        final DataRootMigrator migrator = DataRootMigrator(
+          testHooks: DataRootMigratorTestHooks(
+            onStep: (DataRootMigrationStep step, String path) {
               if (step != DataRootMigrationStep.moveRename) return;
               final String name = p.basename(path);
               if (name == 'local_audio_1.db') {
@@ -1753,11 +1744,12 @@ void main() {
                   OSError('EPERM', 1),
                 );
               }
-            };
-        addTearDown(() => DataRootMigrator.debugFaultInjector = null);
+            },
+          ),
+        );
 
         await expectLater(
-          const DataRootMigrator().migrate(
+          migrator.migrate(
             DataRootMigrationRequest(
               oldDocumentsRoot: oldDocs,
               oldSupportRoot: oldSupport,

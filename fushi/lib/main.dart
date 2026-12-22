@@ -3693,6 +3693,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
             // TODO-1182：失败态在同一遮罩上改显「原因 + 建议 + 重启」，用户点重启回旧根。
             failure: appModel.dataRootMigrationFailure,
             failureHint: appModel.dataRootMigrationFailureHint,
+            notice: appModel.dataRootMigrationNotice,
             onRestart: () => dataRootMigrationRestart(appModel),
           ),
         ),
