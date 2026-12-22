@@ -367,7 +367,15 @@ class _FushiApplePickerFrame extends StatelessWidget {
     if (mac) {
       return FushiModalSheetFrame(
         title: title,
-        body: child,
+        body: Padding(
+          padding: EdgeInsets.fromLTRB(
+            16 * scale,
+            title == null ? 16 * scale : 0,
+            16 * scale,
+            16 * scale,
+          ),
+          child: child,
+        ),
         footer: Row(
           mainAxisSize: MainAxisSize.min,
           spacing: 8 * scale,
