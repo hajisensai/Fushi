@@ -15,7 +15,7 @@ import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
-    show FushiAppleMetrics, fushiAppleMacScale;
+    show FushiAppleMetrics, fushiAppleMacScale, fushiControlsUseMacMetrics;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart'
     show HorizontalDragScrollable;
@@ -352,7 +352,7 @@ class FushiSwitch extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (isGlassDesign(context)) return _buildGlass(context);
+    if (usesAppleControls(context)) return _buildGlass(context);
     return Switch(
       value: value,
       onChanged: onChanged,
@@ -451,6 +451,8 @@ Widget _glassSwitchVisual(
 /// 触屏平台用 iOS 尺寸。按 Theme 的 platform 判（与键盘步长同一判据，测试可
 /// 覆写）。
 bool _appleDesktopMetrics(BuildContext context) {
+  // Fushi 设计一律 iPhone 尺寸（见 [fushiControlsUseMacMetrics]）。
+  if (!isGlassDesign(context)) return false;
   return switch (Theme.of(context).platform) {
     TargetPlatform.macOS ||
     TargetPlatform.windows ||
@@ -470,7 +472,7 @@ const Size kFushiAppleCompactSwitchSize = Size(42, 22);
 /// 开关尺寸：判据与 [FushiAppleMetrics] 的 iOS / 桌面分档同一个（桌面宽窗紧凑，
 /// 触屏与桌面窄窗 iOS 尺寸）。[FushiSwitch] 据此补齐 Material 行高。
 Size _appleSwitchSize(BuildContext context) =>
-    FushiAppleMetrics.of(context).desktop
+    fushiControlsUseMacMetrics(context)
     ? kFushiAppleCompactSwitchSize * fushiAppleMacScale(context)
     : kFushiAppleSwitchSize;
 
@@ -529,7 +531,10 @@ class FushiAppleSwitch extends StatelessWidget {
       // 纯展示也给一个空回调：库在 onChanged 为 null 时按禁用态画 50% 透明，
       // 而这里的纯展示要原样显示（外层已经挡掉手势 / 焦点 / 语义）。
       onChanged: changed ?? _displayOnly,
-      activeColor: activeTrackColor,
+      // Apple 开态是库默认的 systemGreen；Fushi 设计用主题色。
+      activeColor:
+          activeTrackColor ??
+          (isGlassDesign(context) ? null : appleColorsOf(context).accent),
       inactiveColor: inactiveTrackColor,
       thumbColor:
           (value ? activeThumbColor : inactiveThumbColor) ?? Colors.white,
@@ -625,7 +630,7 @@ class FushiSlider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Widget slider = isGlassDesign(context)
+    final Widget slider = usesAppleControls(context)
         ? _buildGlass(context)
         : _buildMd3(context);
     if (axis == Axis.horizontal) return slider;
@@ -716,7 +721,7 @@ typedef _AppleSliderMetrics = ({
 });
 
 _AppleSliderMetrics _appleSliderMetrics(BuildContext context) {
-  if (FushiAppleMetrics.of(context).desktop) {
+  if (fushiControlsUseMacMetrics(context)) {
     final double s = fushiAppleMacScale(context);
     return (thumbRadius: 8.75 * s, track: 4 * s, height: 28 * s);
   }
@@ -1123,7 +1128,7 @@ class FushiRangeSlider extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
+    if (usesAppleControls(context)) {
       Widget slider = _GlassRangeSlider(
         values: values,
         onChanged: onChanged,
@@ -1421,7 +1426,7 @@ class FushiCheckbox extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
+    if (usesAppleControls(context)) {
       final double size = _appleToggleSize(context, 1);
       return _AppleTapTarget(
         dimension: _appleToggleTapTarget(
@@ -1535,7 +1540,7 @@ class FushiRadio<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (isGlassDesign(context)) return _buildGlass(context);
+    if (usesAppleControls(context)) return _buildGlass(context);
     return Radio<T>(
       value: value,
       groupValue: groupValue,
@@ -1924,7 +1929,7 @@ class FushiCheckboxListTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (isGlassDesign(context)) return _buildGlass(context);
+    if (usesAppleControls(context)) return _buildGlass(context);
     return CheckboxListTile(
       value: value,
       onChanged: onChanged,
@@ -2144,7 +2149,7 @@ class _FushiRadioListTileState<T> extends State<FushiRadioListTile<T>>
   // 只在玻璃下登记：MD3 下由 RadioListTile 自己登记，重复登记会让 RadioGroup 的
   // 「组内只有一个选中项」调试断言误报。
   void _syncRegistry() {
-    registry = isGlassDesign(context) ? _group : null;
+    registry = usesAppleControls(context) ? _group : null;
   }
 
   @override
@@ -2178,7 +2183,7 @@ class _FushiRadioListTileState<T> extends State<FushiRadioListTile<T>>
 
   @override
   Widget build(BuildContext context) {
-    if (isGlassDesign(context)) return _buildGlass(context);
+    if (usesAppleControls(context)) return _buildGlass(context);
     return RadioListTile<T>(
       value: widget.value,
       groupValue: widget.groupValue,
@@ -2370,7 +2375,7 @@ class FushiSwitchListTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (isGlassDesign(context)) return _buildGlass(context);
+    if (usesAppleControls(context)) return _buildGlass(context);
     return SwitchListTile(
       value: value,
       onChanged: onChanged,
@@ -2655,7 +2660,7 @@ class _FushiSegmentedButtonState<T> extends State<FushiSegmentedButton<T>> {
 
   @override
   Widget build(BuildContext context) {
-    if (!isGlassDesign(context)) {
+    if (!usesAppleControls(context)) {
       // MD3 与墨水屏都是 M3 Expressive 连接式按钮组：段宽走共用的
       // [fushiSegmentWidths]（BUG-4205：墨水屏以前退回原生 SegmentedButton，
       // 各段等宽、放不下整体缩窄，最长段先被截断）。主题 segmentedButtonTheme
@@ -2701,7 +2706,7 @@ class _FushiSegmentedButtonState<T> extends State<FushiSegmentedButton<T>> {
     final FushiAppleColors apple = appleColorsOf(context);
     // 判据与 [FushiAppleMetrics] 同一个：桌面宽窗 macOS 27（高 24、13 号），
     // 触屏与桌面窄窗 iOS 27（高 36、15 号）。
-    final bool compact = FushiAppleMetrics.of(context).desktop;
+    final bool compact = fushiControlsUseMacMetrics(context);
     final double macScale = fushiAppleMacScale(context);
     final TextStyle base = (theme.textTheme.labelLarge ?? const TextStyle())
         .copyWith(fontSize: compact ? 13 * macScale : 15, letterSpacing: -0.1);
@@ -2864,7 +2869,7 @@ class _FushiSegmentedButtonState<T> extends State<FushiSegmentedButton<T>> {
     required double padding,
   }) {
     final Color accent = appleColorsOf(context).accent;
-    final bool compact = FushiAppleMetrics.of(context).desktop;
+    final bool compact = fushiControlsUseMacMetrics(context);
     final double k = fushiAppleMacScale(context);
     // iOS 分段不画 M3 的选中对勾（showSelectedIcon 只影响 MD3）。
     final Widget? icon = s.label != null ? s.icon : null;

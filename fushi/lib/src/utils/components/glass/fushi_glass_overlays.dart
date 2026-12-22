@@ -715,7 +715,7 @@ class FushiAlertDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!isGlassDesign(context)) {
+    if (!usesAppleControls(context)) {
       return FushiDialogScrollbarInset(
         cornerRadius: _md3DialogCornerRadius(context, shape),
         child: AlertDialog(
@@ -984,7 +984,7 @@ class FushiSimpleDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!isGlassDesign(context)) {
+    if (!usesAppleControls(context)) {
       return FushiDialogScrollbarInset(
         cornerRadius: _md3DialogCornerRadius(context, shape),
         child: SimpleDialog(
@@ -1094,7 +1094,7 @@ class FushiSimpleDialogOption extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!isGlassDesign(context)) {
+    if (!usesAppleControls(context)) {
       // M3E：选项行左右内缩 12、圆角 16 的状态层（不再横贯整个对话框），
       // 文字起点与默认 SimpleDialogOption（左 24）对齐。
       return Padding(
@@ -1204,7 +1204,7 @@ class FushiDialog extends StatelessWidget {
     // 嵌入动画（键盘推起时的内边距补间）随墨水屏 / 减弱动态效果归零；三条分支
     // 共用一个门控后的时长。
     final Duration inset = fushiMotionDuration(context, insetAnimationDuration);
-    if (!isGlassDesign(context)) {
+    if (!usesAppleControls(context)) {
       if (_fullscreen) {
         return Dialog.fullscreen(
           backgroundColor: backgroundColor,

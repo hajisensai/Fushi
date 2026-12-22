@@ -2796,7 +2796,7 @@ class FushiModalSheetFrame extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ColorScheme colors = Theme.of(context).colorScheme;
-    final bool glassDesign = isGlassDesign(context);
+    final bool glassDesign = usesAppleControls(context);
     // 放在对话框面板里（FushiDialogFrame 包了 [FushiDialogScope]）时按对话框
     // 规范排：底部动作区不再压分隔线；底部区包 [FushiDialogActionScope]，
     // Apple 下取消类文字按钮画成系统灰胶囊。作底部 sheet 用时维持原样。
@@ -2864,7 +2864,7 @@ class FushiModalSheetFrame extends StatelessWidget {
     FushiDesignTokens tokens,
     ColorScheme colors,
   ) {
-    if (isGlassDesign(context)) return _buildAppleHeader(context, tokens);
+    if (usesAppleControls(context)) return _buildAppleHeader(context, tokens);
     final bool inDialog = FushiDialogScope.of(context);
     if (inDialog) return _buildMd3DialogHeader(context, tokens, colors);
     final Widget text = Column(

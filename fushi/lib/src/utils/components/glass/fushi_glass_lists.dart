@@ -215,6 +215,12 @@ bool fushiAppleUsesMacMetrics(BuildContext context) {
   return width == null || width >= kFushiAppleCompactMetricsWidth;
 }
 
+/// 选择类控件（开关 / 滑条 / 勾选 / 单选 / 分段）是否取 macOS 紧凑尺寸：只有 Apple
+/// 设计系统的桌面宽窗。Fushi 设计不分平台一律 iPhone 尺寸（用户「以 iPhone 为准」），
+/// 与它 36–40 高的按钮、胶囊放在一起才协调。
+bool fushiControlsUseMacMetrics(BuildContext context) =>
+    isGlassDesign(context) && fushiAppleUsesMacMetrics(context);
+
 /// macOS 档在非 Mac 桌面（Windows / Linux）上的统一放大系数。macOS 原生数值
 /// （正文 13、控件高 22–28、菜单行 24、列表行 40）是给 Mac Retina + SF 定的，
 /// Windows 上配 Segoe UI / 微软雅黑显得又小又挤（用户 2026-11-24 拍板：

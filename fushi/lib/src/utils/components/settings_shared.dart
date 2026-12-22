@@ -2062,7 +2062,7 @@ class AdaptiveSettingsSegmentedRow<T extends Object> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return _buildDesignSystemRow(context, apple: isGlassDesign(context));
+    return _buildDesignSystemRow(context, apple: usesAppleControls(context));
   }
 
   /// MD3（Android 16 设置）与「玻璃」（Apple 系统设置）共用的分段行：标题 +
@@ -2949,7 +2949,7 @@ class FushiSegmentedStrip<T extends Object> extends StatelessWidget {
         }
         // Apple 分支的库分段放不下时自己横向滚动（选中段自动滚入可视区），外面
         // 再套一层滚动会与它抢横拖。
-        if (isGlassDesign(context)) {
+        if (usesAppleControls(context)) {
           return HorizontalDragScrollable(
             child: SizedBox(width: available, child: strip),
           );
