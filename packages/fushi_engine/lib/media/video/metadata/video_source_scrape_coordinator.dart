@@ -4486,21 +4486,24 @@ class VideoSourceScrapeCoordinator
     Iterable<VideoMetadataLookup> persisted,
   ) {
     final List<VideoMetadataId> ids = <VideoMetadataId>[...primary.ids];
-    final Set<String> keys = <String>{
-      for (final VideoMetadataId id in ids)
-        '${id.type.trim().toLowerCase()}\u0000${id.value.trim()}',
+    // 是否可选为主源与是否保留旧交叉引用是两件事。当前作品返回的同源
+    // 身份优先，尤其不能把旧主键也写成 primary。TMDB 的 movie/tv 命名
+    // 空间及 episode group 已由 _preserveTmdbIdentity 单独判定。
+    final Set<String> authoritative = <String>{
+      primary.provider.name,
+      for (final VideoMetadataId id in ids) id.type.trim().toLowerCase(),
     };
+    final Set<(VideoMetadataProviderKind, String)> seen =
+        <(VideoMetadataProviderKind, String)>{};
     for (final VideoMetadataLookup lookup in persisted) {
       if (lookup.provider == VideoMetadataProviderKind.local ||
           lookup.provider == VideoMetadataProviderKind.mediaserver ||
-          kSelectableVideoMetadataProviders.contains(lookup.provider)) {
+          lookup.provider == VideoMetadataProviderKind.tmdb ||
+          authoritative.contains(lookup.provider.name)) {
         continue;
       }
       final String value = lookup.externalId.trim();
-      final String key = '${lookup.provider.name}\u0000$value';
-      if (value.isEmpty || !keys.add(key)) continue;
-      // Retired providers remain inert database cross references only. They
-      // are never added to the resolver registry or contacted over network.
+      if (value.isEmpty || !seen.add((lookup.provider, value))) continue;
       ids.add(VideoMetadataId(type: lookup.provider.name, value: value));
     }
     return ids.length == primary.ids.length
