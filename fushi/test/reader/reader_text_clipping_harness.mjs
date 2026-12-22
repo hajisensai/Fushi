@@ -161,6 +161,9 @@ const RUN = String.raw`(async (mode, inset) => {
   return { errors, info };
 })`;
 
+// Desktop WebViews reserve space for scrollbars; force that where Chrome would overlay them.
+const CLASSIC_SCROLLBAR = '<style>::-webkit-scrollbar { width: 15px; height: 15px; }</style>';
+
 // Mid chapter in vertical continuous mode. The host reports a new window size 50 ms after the
 // window changed (its debounce), so the page first lives with the new viewport on its own.
 async function checkContinuousResize(c) {
@@ -169,7 +172,7 @@ async function checkContinuousResize(c) {
     inner: innerHeight, scroll: scrollX, pending: fushiReader._reanchorPending === true,
     height: document.documentElement.style.getPropertyValue('--fushi-continuous-height') })`;
   const settle = 'new Promise((r) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(r)), 60))';
-  const start = await driver.evalOnPage(page({ ...c, paragraphs: 160 }), `(async () => {
+  const start = await driver.evalOnPage(page({ ...c, paragraphs: 160 }).replace('</head>', CLASSIC_SCROLLBAR + '</head>'), `(async () => {
     await window.__fushiRestored;
     fushiReader.scrollToProgressContinuous(0.5);
     await ${settle};

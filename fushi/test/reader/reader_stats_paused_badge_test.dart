@@ -5,6 +5,7 @@ import 'package:fushi/src/stats/reader_study_clock_start_mode.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_audio/fushi_audio.dart' show StudySessionTotals;
 import 'package:material_ui/material_ui.dart';
 
@@ -175,7 +176,7 @@ void main() {
         find.byIcon(
           apple
               ? CupertinoIcons.pause_circle_fill
-              : Icons.pause_circle_filled_rounded,
+              : FushiIcons.filled(FushiIcons.pauseCircle),
         ),
         findsOneWidget,
       );

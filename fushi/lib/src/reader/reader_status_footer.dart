@@ -530,7 +530,7 @@ class ReaderStatsPausedBadge extends StatelessWidget {
       ),
       child: ExcludeFocus(
         child: FushiIconButtonControl(
-          icon: const FushiIcon(Icons.pause_circle_filled_rounded),
+          icon: FushiIcon(FushiIcons.filled(FushiIcons.pauseCircle)),
           color: color,
           iconSize: iconSize ?? size * 0.6,
           padding: EdgeInsets.zero,
