@@ -22,7 +22,8 @@ runs:
         test -s "$index"
         echo "file=$index" >> "$GITHUB_OUTPUT"
         echo "digest=$(sha256sum "$index" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-    - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+    # develop 由 native-cache-warm.yml 存；PR 只读，不在自己的桶里再存一份（每份 64 MB）。
+    - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
       id: packages
       if: ${{ success() }}
       env:
@@ -31,6 +32,7 @@ runs:
         path: ${{ runner.temp }}/jammy-gcc14
         key: jammy-gcc14-v1-${{ runner.arch }}-${{ steps.index.outputs.digest }}
     - name: Install the current APT candidates
+      id: install
       if: ${{ success() && (inputs.warm-only != 'true' || steps.packages.outputs.cache-hit != 'true') }}
       shell: bash
       env:
@@ -49,3 +51,12 @@ runs:
         python3 "$GITHUB_ACTION_PATH/archives.py" save < "$INDEX"
         if [[ "$WARM_ONLY" == true ]]; then exit 0; fi
         "${apt[@]}" --no-download install "${packages[@]}"
+    - name: Save the APT archives
+      if: ${{ !cancelled() && steps.install.outcome == 'success' && github.event_name != 'pull_request' && steps.packages.outputs.cache-hit != 'true' }}
+      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      env:
+        FUSHI_CI_CACHE_PRODUCER: install
+        FUSHI_CI_EFFECT: cache
+      with:
+        path: ${{ runner.temp }}/jammy-gcc14
+        key: ${{ steps.packages.outputs.cache-primary-key }}

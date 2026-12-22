@@ -1,7 +1,7 @@
 # Apple 签名与 TestFlight
 
 Hibiki 的 iOS / macOS 发布签名怎么配、怎么轮换、坏了怎么查。
-构建通道与版本号规则见 [build.md](build.md)；这里只讲 Apple 那一侧。
+构建通道与版本号规则见 [release.md](release.md)；这里只讲 Apple 那一侧。
 
 ## 两条互不相干的链路
 

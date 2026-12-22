@@ -166,6 +166,8 @@ jobs:
       - name: Install Linux build deps
         id: deps
         if: ${{ success() }}
+        env:
+          FUSHI_CI_EFFECT: cache
         uses: ./.github/actions/jammy-gcc14
         with:
           warm-only: ${{ steps.torrent_store.outputs.hit == 'true' && steps.p2p_store.outputs.hit == 'true' && steps.anki_sync_store.outputs.hit == 'true' }}

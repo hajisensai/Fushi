@@ -353,7 +353,7 @@ jobs:
       # <ver>/transforms 这类可从 modules-2 重算的派生产物。三个 workflow
       # （main / release / build-multiplatform）的 path + key 必须逐字相同，且此步
       # 之前不得 sed 改 build.gradle / settings.gradle —— 否则同一份内容会被存成
-      # 两条各 2.7 GB 的缓存。理由见 docs/agent/build.md 的「CI 缓存配额」，守卫见
+      # 两条各 2.7 GB 的缓存。理由见 docs/agent/ci.md 的「CI 缓存配额」，守卫见
       # fushi/test/build/workflow_cache_quota_guard_test.dart。
       # 只读（2026-09-30）：只有 release.yml 的 push 写 Gradle 缓存，见 workflow_cache_quota_guard_test。
       - name: Cache Gradle caches
@@ -525,6 +525,8 @@ jobs:
       - name: Install Linux build deps
         if: ${{ success() }}
         id: build_deps
+        env:
+          FUSHI_CI_EFFECT: cache
         uses: ./.github/actions/jammy-gcc14
       - uses: ./.github/actions/setup-fushi-flutter
         if: ${{ success() }}

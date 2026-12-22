@@ -146,7 +146,7 @@ jobs:
     # 在 job 级直接跳过，连 runner 都不占；dispatch 的 beta / formal 与 release 事件不看这个变量。只挡这两个 job：
     # 下面的 host-test-libs / tests 是 develop 上唯一的
     # app 全量单测门，与发包无关，暂停期间照跑。恢复 = 删变量或改成别的值。
-    # 守卫 fushi/test/build/release_debug_pause_guard_test.dart；说明见 docs/agent/build.md「暂停调试版自动发布」。
+    # 守卫 fushi/test/build/release_debug_pause_guard_test.dart；说明见 docs/agent/release.md「暂停调试版自动发布」。
     if: ${{ !(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug')) && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
     permissions:
       contents: write
@@ -179,7 +179,7 @@ jobs:
   # build_only 时两个发布开关都是 false，job 级 if 直接跳过，不会弹审批。
   # release-desktop.yml 的 publish / testflight 两个 job 挂同一个门（本 job 叫 publish-android：
   # 两条 workflow 的 job 名按产出不相交，守卫 release_workflow_push_branches_guard_test），同 tag 两条
-  # dispatch 都停在门口，两条都批准才是完整的一次发版。流程见 docs/agent/build.md
+  # dispatch 都停在门口，两条都批准才是完整的一次发版。流程见 docs/agent/release.md
   # 「正式版预构建与审批发布」；守卫 fushi/test/build/release_publish_gate_guard_test.dart。
   publish-android:
     # 发布前 tests（主应用单测分片 + analyze / 包测试）必须绿：Android 包不在任何检查红着时
@@ -669,6 +669,7 @@ jobs:
     # 合并提交的内容与 PR 头完全相同、且托管 main.yml 已在那个头上跑绿的部分不再跑第二遍
     # （一次合并约省 3.5 小时 runner）。判据与保守口径见脚本文件头；判不出来就照跑。
     - name: Reuse the green results of the merged PR
+      if: ${{ success() }}
       id: reuse
       env:
         GH_TOKEN: ${{ github.token }}

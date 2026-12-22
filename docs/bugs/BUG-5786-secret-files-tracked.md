@@ -20,4 +20,4 @@
   - 守卫边界（收不进的）：CI 里没有真值，⑥ 只在本机生效；CI 能认的只有已知格式（GOCSPX-）与模板常量名，换个常量名在 CI 里写一个未知格式的值拦不住（本机 pre-commit 的 ⑥ 能拦）。不足 8 字符的值不比对。二进制文件不查。
 - **备注**：
   - 不改写历史：两个泄露值已公开。Google Desktop OAuth client secret 已由用户轮换；日志上传 token 随功能删除作废（接收端由用户下线）。
-  - 同类盘点：`docs/reviews/2026-05-29-deep-quality-audit.md` 里一条更早的 Google client secret（与现值不同）已脱敏；`google_lens_ocr_service.dart` 的 `AIza…` 是 Chromium 公开的 Lens key，不是本项目密钥，不在守卫范围。
+  - 同类盘点：`docs/archive/reviews/2026-05-29-deep-quality-audit.md` 里一条更早的 Google client secret（与现值不同）已脱敏；`google_lens_ocr_service.dart` 的 `AIza…` 是 Chromium 公开的 Lens key，不是本项目密钥，不在守卫范围。

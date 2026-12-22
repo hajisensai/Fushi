@@ -34,8 +34,9 @@ import 'package:path/path.dart' as p;
 /// Bump when the entry recipe changes, so old cache entries are not reused.
 const int kTestSeedFormat = 1;
 
-/// Cache entries (keys) kept per machine; older ones are deleted.
-const int kTestSeedKeep = 4;
+/// Cache entries (keys) kept per machine; older ones are deleted. One entry is
+/// about 140 MB, so 12 stay under 2 GB.
+const int kTestSeedKeep = 12;
 
 /// A generation lock younger than this belongs to a setup still generating.
 const Duration kTestSeedLockStale = Duration(minutes: 30);
