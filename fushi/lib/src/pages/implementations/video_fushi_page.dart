@@ -2820,6 +2820,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       _VideoPlaybackHoldTarget(this);
   late final PlaybackHoldSet _playbackHolds = PlaybackHoldSet(
     _playbackHoldTarget,
+    stopBorrowed: _playbackHoldTarget.stopPreview,
   );
 
   /// 拍板台 42UUu_kcwD-media：此刻正「后台继续放声音」（进后台时开关开着、正在播，
@@ -4761,10 +4762,12 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // 拍板台 42UUu_kcwD：开着「后台继续播放声音」时不暂停，只挂起视频轨（`vid=no`，
     // 理由见 [VideoPlayerController.suspendVideoForBackground]），回前台在
     // `resumed` 分支还原。不按住播放：没停过，回来也就不必续播。
-    if (VideoFushiPage.shouldKeepAudioInBackground(
-      backgroundPlayEnabled: appModel.prefsRepo.videoBackgroundPlay,
-      isMobile: isMobilePlatform,
-    )) {
+    // 制卡试听不是在看片：不带进后台，走下面按住那条停掉。
+    if (!controller.isRangePreviewing &&
+        VideoFushiPage.shouldKeepAudioInBackground(
+          backgroundPlayEnabled: appModel.prefsRepo.videoBackgroundPlay,
+          isMobile: isMobilePlatform,
+        )) {
       unawaited(controller.suspendVideoForBackground());
       _enterBackgroundAudio(controller);
       return;
@@ -15458,5 +15461,14 @@ class _VideoPlaybackHoldTarget implements PlaybackHoldTarget {
     unawaited(
       settled = _state._controller?.resumePlayback() ?? Future<void>.value(),
     );
+  }
+
+  /// 制卡试听正借着播放头：停下那段试听（不作废归位点，对话框关时照常放回去）。
+  /// 没在试听返回 false。
+  bool stopPreview() {
+    final VideoPlayerController? controller = _state._controller;
+    if (controller == null || !controller.isRangePreviewing) return false;
+    unawaited(settled = controller.stopPlayRange());
+    return true;
   }
 }

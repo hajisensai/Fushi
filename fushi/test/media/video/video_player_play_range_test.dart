@@ -215,6 +215,24 @@ void main() {
       expect(saved, <int>[60000]);
     });
 
+    test('试听越过片尾：只收尾试听，不算看完；归位后真的看完照常触发', () async {
+      int completions = 0;
+      c.setOnCompleted(() => completions++);
+      final RangePlayback playback = await c.previewRangeMs(88000, 95000);
+      landSeek(c);
+      at(90000);
+      c.debugHandleCompletedForTesting(true);
+      expect(await playback.ended, RangePlaybackEnd.reachedEnd);
+      expect(completions, 0, reason: '停止上报 / 自动连播不许被试听触发');
+
+      await c.endRangePreview();
+      landSeek(c);
+      at(60000);
+      expect(c.isRangePreviewing, isFalse);
+      c.debugHandleCompletedForTesting(true);
+      expect(completions, 1, reason: '试听没有占掉这一程的完成事件');
+    });
+
     test('等 seek 落下的时候就结束了：不再起播', () async {
       final Future<RangePlayback> pending = c.previewRangeMs(1000, 2500);
       final Future<void> ended = c.endRangePreview();

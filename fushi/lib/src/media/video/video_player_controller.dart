@@ -583,6 +583,10 @@ class VideoPlayerController extends ChangeNotifier
   /// 试听到哪不算看到哪（拍板台 1svmxWOCYT）。
   int? _previewReturnMs;
 
+  /// 制卡试听正借着播放头（[previewRangeMs] 到 [endRangePreview] 之间，用户没有自己定位过）：
+  /// 此刻的播放 / 位置 / 播完都是试听的，不是观看的。
+  bool get isRangePreviewing => _previewReturnMs != null;
+
   /// 正在下发试听自己的 seek：同步前缀里为真，不算用户定位（同
   /// [_automaticSubtitleEndHold] 的写法）。
   bool _previewSeekIssuing = false;
@@ -4863,6 +4867,9 @@ class VideoPlayerController extends ChangeNotifier
     _logEndOfFile();
     // 终点落在片尾之后（或贴着片尾、位置回调没来得及越过）时，媒体播完就是这段播完。
     _endPlayRange(RangePlaybackEnd.reachedEnd);
+    // 试听借着播放头放到了片尾：看到哪没有变，不是看完——不报完成（停止上报 / 自动连播），
+    // 也不占用这一程唯一的完成名额，归位后真的看完时照常触发。
+    if (isRangePreviewing) return;
     if (isBlurayNavigationSession) return;
     if (_completedFiredForLoad) return;
     _completedFiredForLoad = true;
@@ -5952,7 +5959,7 @@ class VideoPlayerController extends ChangeNotifier
     final String? bookUid = _positionWriteTarget;
     if (bookUid == null) return;
     // 试听借着播放头：位置不是观看进度。
-    if (_previewReturnMs != null) return;
+    if (isRangePreviewing) return;
     if (posMs ~/ 1000 == _lastSavedSec) return;
     unawaited(_writePosition(bookUid, posMs));
   }
