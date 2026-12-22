@@ -11,6 +11,8 @@ import 'package:path/path.dart' as p;
 import 'package:fushi/src/media/manga/manga_json_writeback.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 
+import '../../helpers/dart_decl_ast.dart';
+
 String _mangaJson() {
   return jsonEncode(<String, Object?>{
     'ocr': <String, Object?>{
@@ -176,12 +178,9 @@ void main() {
           reason: '$path 不得绕过 persistMangaOcrResult 自己落盘',
         );
       }
-      final String body = File(
+      final String fn = DartSource.file(
         'lib/src/media/manga/manga_json_writeback.dart',
-      ).readAsStringSync();
-      final int start = body.indexOf('\npersistMangaOcrResult(');
-      expect(start, greaterThan(0));
-      final String fn = body.substring(start, body.indexOf('\n/// ', start));
+      ).bodyCode('persistMangaOcrResult');
       final int lock = fn.indexOf('runExclusiveOnMangaJson');
       expect(lock, greaterThan(0));
       expect(fn.indexOf('mergeMangaOcrResult('), greaterThan(lock));

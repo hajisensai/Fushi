@@ -52,6 +52,9 @@ const Map<String, String> processLocalIdGuardIdSources = <String, String>{
 /// 按字符串 / 整数键的表（键：`<文件>#<类名 / 函数名>.<变量名>`，顶层变量只有变量
 /// 名）：表的键从哪来。
 const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
+  // 漫画识别时的页清单快照：键是页图在书内的相对路径。
+  '../packages/fushi_engine/lib/ocr/manga_ocr_page_snapshot.dart#MangaPageSnapshot._pages':
+      'page image path relative to the book directory',
   // 制卡裁词典样式：键是 CSS 原文 / 选择器里的词典名，只活在缓存或一张卡里。
   '../packages/fushi_anki/lib/src/anki_glossary_css.dart#GlossaryRuleCache._entries':
       'dictionary CSS source text',

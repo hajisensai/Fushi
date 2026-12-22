@@ -63,7 +63,7 @@ lib/src/media/manga/audio/manga_audio_package_import.dart	2
 lib/src/media/manga/audio/manga_audio_package_page.dart	1
 lib/src/media/manga/audio/manga_audio_render_service.dart	2
 lib/src/media/manga/audio/manga_audio_studio_page.dart	2
-lib/src/media/manga/audio/manga_drama_track_service.dart	3
+lib/src/media/manga/audio/manga_drama_track_service.dart	2
 lib/src/media/manga/interconnect/interconnect_manga_browse_page.dart	1
 lib/src/media/manga/library/manga_book_ocr.dart	2
 lib/src/media/manga/library/manga_series_page.dart	13
