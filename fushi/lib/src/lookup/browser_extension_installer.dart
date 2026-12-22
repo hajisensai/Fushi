@@ -7,6 +7,7 @@ import 'package:external_path/external_path.dart';
 import 'package:flutter/services.dart' show AssetManifest, ByteData, rootBundle;
 import 'package:path/path.dart' as p;
 import 'package:fushi/src/lookup/browser_extension_copy.dart';
+import 'package:fushi/src/lookup/browser_extension_crx.dart';
 import 'package:fushi/src/startup/test_environment.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -46,6 +47,25 @@ String browserExtensionsPageUrl(BrowserKind kind) {
     case BrowserKind.opera:
       return 'opera://extensions';
   }
+}
+
+/// 安卓上能装本扩展的浏览器。两家装法不同：Vivaldi 从文件夹加载；Edge 只有 Canary 的
+/// 开发者选项给「从 .crx 安装」（微软文档没写，来自第三方实测；正式版 / 测试版没有）。
+enum AndroidExtensionBrowser {
+  vivaldi('Vivaldi', 'com.vivaldi.browser'),
+  edgeCanary('Edge Canary', 'com.microsoft.emmx.canary');
+
+  const AndroidExtensionBrowser(this.displayName, this.packageName);
+
+  /// 品牌名，不翻译。
+  final String displayName;
+  final String packageName;
+
+  /// 商店地址：先 market://（设备上的应用商店），再 Google Play 网页。
+  List<Uri> get listingUris => <Uri>[
+    Uri.parse('market://details?id=$packageName'),
+    Uri.parse('https://play.google.com/store/apps/details?id=$packageName'),
+  ];
 }
 
 const String _kBundlePrefix = 'assets/browser_extension/';
@@ -138,6 +158,8 @@ String? parseBrowserExtensionBuild(String defaultsJs) {
 /// 旧目录（[_legacyExtensionDestDir]）已存在时一并覆盖写入，保证老用户浏览器里那份
 /// 跟着更新，不因改名停更。
 ///
+/// 新目录旁边同时打一份 `.crx`（[browserExtensionCrxPath]，给只认 .crx 的手机浏览器）。
+///
 /// TODO-1087：传入 [serverConfig] 时，用其真值重写解压出的 `fushi-defaults.js`，
 /// 于是扩展默认即连本机 app、无需用户手填 host/port/token。不传则保留打包内的占位默认。
 Future<String> prepareBundledBrowserExtension({
@@ -146,12 +168,30 @@ Future<String> prepareBundledBrowserExtension({
   final Map<String, Uint8List> assets = await _loadBundledExtensionAssets();
   final Directory dest = await _extensionDestDir();
   await _extractExtensionTo(dest, assets, serverConfig);
+  await _writeCrx(dest);
 
   final Directory legacy = await _legacyExtensionDestDir();
   if (legacy.existsSync()) {
     await _extractExtensionTo(legacy, assets, serverConfig);
   }
   return dest.path;
+}
+
+/// 签名钥匙落 app 私有的平台 support 根：安卓的扩展目录在公共 Download，钥匙不能放那里。
+Future<void> _writeCrx(Directory extensionDir) async {
+  final Directory support = await AppPaths.platformSupportRootDirectory();
+  await writeBrowserExtensionCrx(
+    extensionDirectory: extensionDir,
+    keyFile: File(
+      AppStorageArea.browserExtensionCrxKey.pathUnder(support.path),
+    ),
+  );
+}
+
+/// 目录内容刚变过：旁边有 `.crx` 就跟着重打，没有就不新建（用户没准备过新版扩展）。
+Future<void> _refreshCrxIfPresent(Directory extensionDir) async {
+  if (!File(browserExtensionCrxPath(extensionDir.path)).existsSync()) return;
+  await _writeCrx(extensionDir);
 }
 
 /// 把 [dest] 更新成内置扩展 [assets]，要么整份换新、要么保持旧副本不动
@@ -290,6 +330,7 @@ Future<bool> rewriteBrowserExtensionServerConfig(
     final File defaults = File(p.join(dir.path, _kDefaultsFileName));
     if (!defaults.existsSync()) continue;
     if (await rewriteBrowserExtensionDefaultsFile(defaults, serverConfig)) {
+      await _refreshCrxIfPresent(dir);
       changed = true;
     }
   }
@@ -336,10 +377,12 @@ Future<bool> refreshBundledBrowserExtensionIfStale({
     if (await installedBrowserExtensionBuild(dir) ==
         await bundledBrowserExtensionFingerprint()) {
       // 内容已是最新，但 server 真值（改过密钥 / 端口）可能已变：只重写 defaults。
-      await rewriteBrowserExtensionDefaultsFile(
+      if (await rewriteBrowserExtensionDefaultsFile(
         File(p.join(dir.path, _kDefaultsFileName)),
         serverConfig,
-      );
+      )) {
+        await _refreshCrxIfPresent(dir);
+      }
       continue;
     }
     stale.add(dir);
@@ -351,6 +394,7 @@ Future<bool> refreshBundledBrowserExtensionIfStale({
   for (final Directory dir in stale) {
     try {
       await _extractExtensionTo(dir, assets, serverConfig);
+      await _refreshCrxIfPresent(dir);
     } on Exception catch (error, stack) {
       failure ??= (error, stack);
     }

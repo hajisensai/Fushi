@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:fushi/src/lookup/browser_extension_crx.dart';
 import 'package:fushi/src/lookup/browser_extension_installer.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
@@ -52,6 +53,9 @@ class BrowserExtensionPrepareResult {
 
   /// 解压出的扩展目录绝对路径（浏览器「加载已解压的扩展程序」选它）。
   final String directory;
+
+  /// 同一份扩展打成的 `.crx`（安卓版 Edge 从它安装）。
+  String get crxPath => browserExtensionCrxPath(directory);
 
   /// 本机 yomitan-api server 是否就绪；false = 端口被占用。
   final bool serverReady;

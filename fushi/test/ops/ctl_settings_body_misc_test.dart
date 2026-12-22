@@ -212,6 +212,7 @@ void main() {
                   },
             );
         expect(result.directory, '/tmp/fushi-ext');
+        expect(result.crxPath, '/tmp/fushi-ext.crx');
         expect(result.serverEnabled, isTrue);
         expect(result.portConflict, isFalse);
         expect(injected!.token, 'SECRET-KEY-123', reason: '已有 token 不覆盖');
