@@ -1409,7 +1409,9 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
             : null,
         // TODO-1360：已制卡的词旁「在 Anki 中打开卡片」按钮 → 反查命中卡直接跳转打开。
         onOpenInAnki: cardCreationEnabled ? onOpenInAnkiFromPopup : null,
-        onCopySentence: onCopySentenceFromPopup,
+        onCopySentence: PopupSentenceBridge.copyHandlerOf(
+          () => favoriteLookupContext?.sentence,
+        ),
         // TODO-270 F/G「查词窗口多句合一制卡」(乙方案)：仅支持草稿的表面（reader 覆写
         // [supportsSentenceDraft]=true）传入回调；其余表面传 null，弹窗不渲染「+句」。
         onAppendSentence: sentenceDraftEnabled ? onAppendSentenceToDraft : null,
@@ -2114,11 +2116,6 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     );
     return true;
   }
-
-  /// 「复制当前句」的车道入口：回传本次查词所在的那一句（口径同收藏词的
-  /// [favoriteLookupContext]），没有就空串。
-  Future<String> onCopySentenceFromPopup() async =>
-      favoriteLookupContext?.sentence ?? '';
 
   /// TODO-948②：查询某词条当前是否已收藏（供弹窗按钮初始 ☆/★ 状态）。
   Future<bool> onFavoriteCheckFromPopup(
