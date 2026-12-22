@@ -259,8 +259,9 @@ missing keys (own English fallback).
 
 Templates carry placeholders for the native side to fill at display time:
 `updatedAgo` = "Updated {age}", `agoMinutes|agoHours|agoDays`
-= "{n} min ago" etc., `agoNow` = "Just now". Note there is no separate "Review" count
-label: Fushi shows New / Learning (`srsNew`, `srsLearn`) and Due (`srsDue`).
+= "{n} min ago" etc., `agoNow` = "Just now". The review
+widget's breakdown shows New / Learning / Review (`srsNew`, `srsLearn`, and the shared
+`review` label); the headline number is Due (`srsDue`).
 `today.categories[].label` and `goals[].label` are pre-localized in the JSON itself.
 
 Notes on the numbers:

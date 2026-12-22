@@ -46,10 +46,11 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5541 条。点号进各自文件。
+> 共 5542 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6343](bugs/BUG-6343-home-collage-continue-block-in-widget-cell.md) | ✅ | ✅ | 首页「继续」在拼贴布局下错位、留白、条目重复 |
 | [BUG-6341](bugs/BUG-6341-remote-dictionary-empty-unreachable.md) | ✅ | ✅ | 查词服务器全部断连且本机无结果时误报未找到词条 |
 | [BUG-6293](bugs/BUG-6293-remote-manga-index-placeholder-lifecycle.md) | ✅ | ✅ | 网络漫画索引占位行的生命周期没有收口 |
 | [BUG-6292](bugs/BUG-6292-music-folder-playlist-missing-tracks.md) | ✅ | ✅ | 按目录生成歌单漏歌：按来源选曲且已登记目录不重扫 |

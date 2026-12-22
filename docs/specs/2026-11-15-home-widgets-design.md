@@ -12,14 +12,14 @@
 
 | kind（持久化 id，冻结） | 来源 | 可调范围（列×行，最小 – 最大） | 默认（窄 / 宽） |
 |---|---|---|---|
-| `continue`（继续·主角） | 现「继续」分区（主角卡 + 其余条目，书 / 视频 / 游戏 / 远端 / 服务器混排） | 1×2 – 6×4 | 2×2 / 4×2 |
+| `continue`（继续·主角） | 现「继续」分区（主角卡 + 其余条目，书 / 视频 / 游戏 / 远端 / 服务器混排） | 1×2 – 6×4 | 2×3 / 4×2 |
 | `continue_reading` | 同一份 `_ContinueEntry` 列表按 `MediaKind` 过滤为书（含漫画、有声书归阅读的按现有 kind 归类） | 1×1 – 6×3 | 2×1 / 2×2 |
 | `continue_watching` | 同上，视频 | 1×1 – 6×3 | 2×1 / 2×2 |
 | `continue_playing` | 同上，游戏 | 1×1 – 6×3 | 2×1 / 2×2 |
 | `today` | 学习头部行（目标环 + 今日字数 + 时长） | 1×1 – 3×2 | 1×1 / 2×1 |
-| `week` | 近 7 天柱条（`HomeWeekBars` / `_buildPosterWeekBars`） | 1×1 – 6×3 | 1×1 / 2×2 |
+| `week` | 近 7 天柱条（`HomeWeekBars`）+ 七天合计 | 1×1 – 6×3 | 1×1 / 2×2 |
 | `srs_review` | `HomeSrsPanel` | 1×1 – 3×2 | 1×1 / 1×1 |
-| `recently_added` | 「最近添加」 | 1×2 – 6×4 | 2×2 / 4×2 |
+| `recently_added` | 「最近添加」（封面架） | 1×2 – 6×4 | 2×3 / 4×2 |
 | `tracking` | 追踪面板 `HomeTrackingPanel` | 1×1 – 6×2 | 1×1 / 2×1 |
 | `ai_agent` | `HomeAiAgentPanel` | 1×1 – 3×2 | 1×1 / 1×1 |
 | `panorama` | `HomePanoramaPanel`（只是入口，不常驻渲染 3D） | 1×1 – 6×4 | 2×2 / 2×2 |
@@ -69,7 +69,7 @@
 - 键缺失（从没编辑过）：由**迁移函数**按旧偏好 `home_dashboard_panels` 生成首个布局：默认模板（见下）里，旧档位钉成 `hidden` 的面板不放，钉成 `shown` 的放上；`auto` 的按面板现有默认判据决定放不放。迁移结果不落盘，直到用户第一次编辑才写入（以免同步把迁移态带到别的设备覆盖）；在那之前每次渲染都按判据**现算**，即没编辑过的用户沿用旧「自动」档的显隐（2026-11-21 拍板台 pr3464 定，取代原「迁移那一刻算一次、之后常驻」）。
   - 为什么不做「迁移那一刻的快照」：新装用户也全走迁移，快照会把「还没开始用 SRS / 还没配 AI」时的空模板永久冻住，之后开始用了组件也不出现；SRS 判据依赖异步卡组统计，首帧快照会把加载中的 false 冻进去；要防同步覆盖还得另加一份设备本地快照键。现算没有这些问题，且与用户升级前看到的首页一致。用户一旦编辑并保存，就进入上一条的「常驻」语义。
 - 默认模板：
-  - compact：`continue 2×2`；半栏组件 `today`、`week`、`srs_review`（若放）、`tracking`（若放）、`ai_agent`（若放）按此顺序各 1×1 两两并排，个数为奇数时最后一个放宽成 2×1，不留半格空洞；`panorama 2×2`（若放）。
+  - compact（2026-12-22 改）：`continue 2×3`；半栏组件 `today`、`srs_review`（若放）、`tracking`（若放）、`ai_agent`（若放）按此顺序各 1×1 两两并排，个数为奇数时最后一个放宽成 2×1，不留半格空洞；`recently_added 2×3`；`panorama 2×2`（若放）。
   - wide：`continue 4×2`、`today 2×1`、`srs_review 1×1`、`ai_agent 1×1`、`week 2×2`、`recently_added 4×2`、`tracking 2×1`、`panorama 2×2`（各「若放」同上）。
 - 旧键 `home_dashboard_panels` 保留只读（迁移用），不再写；`HomeDashboardPanelMode` 的消费端（各面板的 `resolve*Visible`）改为只管「不可用」判定，`auto/shown/hidden` 档不再影响渲染。
 
@@ -83,7 +83,7 @@
 - MD3（M3E）：上文描述。
 - Apple（玻璃设计系统）：编辑态组件轻微抖动（iOS 主屏式），左上「−」；「减少动态效果」（`MediaQuery.disableAnimations` / 项目现有判据）下不抖。
 - 墨水屏：无动画、编辑态用实线框；拿起不做缩放阴影，改为加粗边框。
-- 组件外观沿用现有两套：库页布局为拼贴时用海报色块（`_posterPanels` 为 true 的那套），封面网格 / 墨水屏用 `_sectionCard` 卡片那套。
+- 组件外观（2026-12-22 改，BUG-6343）：首页**不随库页布局（拼贴 / 封面网格）变**，Fushi 与 Apple 设计共用一套 Cupertino 内容层卡片；只有「继续」主卡按封面取色、「待复习」用主题色铺底。墨水屏保留 M3E 分区卡。
 
 ## 测试
 

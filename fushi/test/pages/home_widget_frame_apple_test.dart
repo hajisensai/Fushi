@@ -38,8 +38,6 @@ void main() {
           child: HomeWidgetFrame(
             title: 'Past week',
             icon: FushiIcons.barChart,
-            hueKey: 'week',
-            poster: false,
             dense: false,
             onTap: () => taps++,
             tapKey: const ValueKey<String>('frame-tap'),
@@ -85,9 +83,9 @@ void main() {
             as ShapeDecoration;
     expect(deco.color, a.secondaryGroupedBackground);
     expect(deco.shape, isA<RoundedSuperellipseBorder>());
-    // 小标题各卡统一强调色，不是 M3E sectionLabel、也不按类别着色。
+    // 小标题各卡统一次级灰，不是 M3E sectionLabel、也不按类别着色。
     final Text header = tester.widget<Text>(find.text('Past week'));
-    expect(header.style?.color, a.accent);
+    expect(header.style?.color, a.secondaryLabel);
     // Swift Charts 式星期首字母。
     expect(find.text('M'), findsOneWidget);
     expect(find.text('T'), findsNWidgets(2));

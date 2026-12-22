@@ -2,14 +2,11 @@ package app.fushi.reader.widgets
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import org.json.JSONObject
-import java.io.File
 
 /**
  * One media entry shown by the Continue and Shelf widgets.
@@ -746,25 +743,4 @@ object WidgetStore {
         remaining = o.optString("remaining"),
         link = o.optString("link"),
     )
-}
-
-/** Loads a cover file down-sampled so the RemoteViews bitmap stays far below the binder limit. */
-object WidgetBitmaps {
-    fun load(path: String?, maxEdge: Int): Bitmap? {
-        if (path.isNullOrEmpty()) return null
-        return try {
-            val file = File(path)
-            if (!file.isFile) return null
-            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            BitmapFactory.decodeFile(path, bounds)
-            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-            var sample = 1
-            while (bounds.outWidth / (sample * 2) >= maxEdge && bounds.outHeight / (sample * 2) >= maxEdge) {
-                sample *= 2
-            }
-            BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
-        } catch (_: Throwable) {
-            null
-        }
-    }
 }

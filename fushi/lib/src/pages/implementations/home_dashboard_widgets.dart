@@ -312,144 +312,6 @@ class HomeGoalRing extends StatelessWidget {
   }
 }
 
-/// 首页顶部的学习头部行（2026-10 精简：原「学习活动」卡并进「继续」卡顶部）。
-///
-/// 只有数字，不挂「每日目标」「今日时长」之类的小字标签（用户反馈「看一眼就
-/// 知道了」）：左 = 目标环，中 = 今日字数（设了目标时是「X / Y 字」），右 =
-/// 时钟图标 + 今日学习时长，三者恒在同一行。窄屏放不下时字数等比缩小，**不折行、
-/// 不省略号截断**任何数字（群反馈「打开主界面时学习统计要完整显示」）。
-///
-/// 已设目标：整行即「改目标」入口；未设：行本身不占焦点，右侧给「设定目标」按钮。
-class HomeStudyHeader extends StatelessWidget {
-  const HomeStudyHeader({
-    super.key,
-    required this.fraction,
-    required this.value,
-    required this.todayTime,
-    required this.todayTimeSemanticLabel,
-    required this.onEditGoal,
-    this.setGoalLabel,
-  });
-
-  /// 目标进度 0..1；null = 未设目标（环里画旗子）。
-  final double? fraction;
-
-  /// 今日字数文案（已格式化）。
-  final String value;
-
-  /// 今日学习时长文案（已格式化）。
-  final String todayTime;
-
-  /// 时长块的读屏标签（屏上只有图标 + 数字，读屏要说清是什么）。
-  final String todayTimeSemanticLabel;
-  final VoidCallback onEditGoal;
-
-  /// 非空 = 未设目标，右侧显示这颗「设定目标」按钮。
-  final String? setGoalLabel;
-
-  @override
-  Widget build(BuildContext context) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final ThemeData theme = Theme.of(context);
-    final bool hasGoal = setGoalLabel == null;
-    final _HomeWidgetsSkin skin = _HomeWidgetsSkin.of(context);
-    final ({Color strong, Color time}) text = skin.headerText(context, tokens);
-    final Color strong = text.strong;
-    final Duration swap = fushiMotionDuration(context, FushiMotion.short);
-    final Widget valueText = AnimatedSwitcher(
-      duration: swap,
-      switchInCurve: FushiMotion.enter,
-      switchOutCurve: FushiMotion.exit,
-      child: Text(
-        value,
-        key: ValueKey<String>(value),
-        maxLines: 1,
-        softWrap: false,
-        style: (theme.textTheme.titleLarge ?? tokens.type.listTitle).copyWith(
-          color: strong,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    );
-    final Color timeColor = text.time;
-    final Widget time = Semantics(
-      key: const ValueKey<String>('home-today-time'),
-      container: true,
-      label: todayTimeSemanticLabel,
-      excludeSemantics: true,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          FushiIcon(FushiIcons.schedule, size: 20, color: timeColor),
-          SizedBox(width: tokens.spacing.gap / 2),
-          AnimatedSwitcher(
-            duration: swap,
-            switchInCurve: FushiMotion.enter,
-            switchOutCurve: FushiMotion.exit,
-            child: Text(
-              todayTime,
-              key: ValueKey<String>(todayTime),
-              maxLines: 1,
-              softWrap: false,
-              style: (theme.textTheme.titleMedium ?? tokens.type.listTitle)
-                  .copyWith(color: strong, fontWeight: FontWeight.w600),
-            ),
-          ),
-        ],
-      ),
-    );
-    final String? setLabel = setGoalLabel;
-    final Widget trailingRow = setLabel == null
-        ? time
-        : Row(
-            mainAxisSize: MainAxisSize.min,
-            children: <Widget>[
-              time,
-              SizedBox(width: tokens.spacing.gap),
-              FushiTextButton(onPressed: onEditGoal, child: Text(setLabel)),
-            ],
-          );
-    final Widget row = Padding(
-      padding: EdgeInsets.symmetric(vertical: tokens.spacing.gap / 2),
-      child: Row(
-        children: <Widget>[
-          HomeGoalRing(fraction: fraction, size: 52),
-          SizedBox(width: tokens.spacing.card),
-          // 字数与时长恒在同一行（用户：「每日目标的同一行右侧加上今日时长」）：
-          // 放得下时两端对齐（时长贴右）；极窄屏（320）放不下时整行等比缩小，
-          // 两个数字一起缩，不折行、不省略号截断、也不会只把其中一个压成小字。
-          Expanded(
-            child: LayoutBuilder(
-              builder: (BuildContext context, BoxConstraints c) => FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: AlignmentDirectional.centerStart,
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(minWidth: c.maxWidth),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: <Widget>[
-                      valueText,
-                      SizedBox(width: tokens.spacing.card),
-                      trailingRow,
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-    return skin.goalRowTapTarget(
-      context,
-      key: const ValueKey<String>('home-goal-row'),
-      onTap: hasGoal ? onEditGoal : null,
-      child: row,
-    );
-  }
-}
-
 /// 「继续」竖封面的比例（宽 / 高）：游戏是卡盒材质的 1:1.6
 /// （[kShelfGameCaseAspectRatio]，与游戏库同形），书 / 视频海报 2:3。
 double homeContinuePortraitAspect(ShelfCoverMaterial? material) =>
@@ -1152,21 +1014,19 @@ class HomeWeekBars extends StatelessWidget {
     );
   }
 
-  /// Apple（Swift Charts BarMark / Health 周图口径）：顶端圆角的柱、今天强调色
-  /// （或目标语言色）、其余 systemFill 灰；0 值不画柱，只留一条 hairline 基线；
-  /// 高度够时基线下是星期首字母（secondaryLabel）。柱从基线长起，时长取
+  /// Apple（Swift Charts BarMark / Health 周图口径）：两端圆头的柱、今天强调色
+  /// （或目标语言色）、其余同色浅一档；0 值留一个小圆点；高度够时下面是星期首字母（secondaryLabel）。柱从基线长起，时长取
   /// [fushiMotionDuration]。
   Widget _buildApple(BuildContext context) {
     final FushiAppleColors a = appleColorsOf(context);
     final FushiAppleMetrics m = FushiAppleMetrics.of(context);
     final Color today = color ?? a.accent;
-    final Color past = color?.withValues(alpha: 0.35) ?? a.fill;
+    final Color past = (color ?? a.accent).withValues(alpha: 0.3);
     final double? line = reference != null && reference! > 0 ? reference : null;
     // 纵轴顶留余量（Swift Charts 自动轴取整到「好看」的刻度，最高柱不顶满）。
     final double peak =
         math.max(values.fold<int>(0, math.max).toDouble(), line ?? 0) *
         _kAppleWeekBarsHeadroom;
-    final double hairline = 1 / MediaQuery.devicePixelRatioOf(context);
     final List<String>? axis = axisLabels;
     final TextStyle axisStyle = appleTextStyle(
       context,
@@ -1207,14 +1067,18 @@ class HomeWeekBars extends StatelessWidget {
                   builder: (BuildContext _, double f, Widget? __) =>
                       LayoutBuilder(
                         builder: (BuildContext _, BoxConstraints c) {
-                          final double h = values[i] == 0 ? 0 : barArea * f;
                           // 柱宽按 Swift Charts 类目轴比例：约半格宽、封顶、居中，
                           // 宽格里也不成大方块。
                           final double w = math.min(
                             c.maxWidth * _kAppleWeekBarBandShare,
                             _kAppleWeekBarMaxWidth * m.scale,
                           );
-                          final double r = math.min(w / 2, 4 * m.scale);
+                          final double r = w / 2;
+                          // 没学习的那天留一个圆点，看得出是哪一天空着。
+                          final double h = math.max(
+                            math.min(w, barArea),
+                            barArea * f,
+                          );
                           return Align(
                             alignment: Alignment.bottomCenter,
                             child: SizedBox(
@@ -1223,8 +1087,8 @@ class HomeWeekBars extends StatelessWidget {
                               child: DecoratedBox(
                                 decoration: BoxDecoration(
                                   color: i == values.length - 1 ? today : past,
-                                  borderRadius: BorderRadius.vertical(
-                                    top: Radius.circular(math.min(r, h / 2)),
+                                  borderRadius: BorderRadius.circular(
+                                    math.min(r, h / 2),
                                   ),
                                 ),
                               ),
@@ -1250,16 +1114,6 @@ class HomeWeekBars extends StatelessWidget {
             color: a.tertiaryLabel,
             child: bars,
           ),
-        // 细基线（Swift Charts 横轴线）。
-        PositionedDirectional(
-          start: 0,
-          end: 0,
-          bottom: 0,
-          child: SizedBox(
-            height: hairline,
-            child: ColoredBox(color: a.separator),
-          ),
-        ),
       ],
     );
     return Semantics(

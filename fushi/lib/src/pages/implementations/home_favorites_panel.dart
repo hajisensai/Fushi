@@ -43,9 +43,6 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart'
-    show FushiButtonSize;
-import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -285,7 +282,6 @@ class HomeFavoritesPanel extends StatelessWidget {
     required this.onOpenFavorite,
     required this.canOpenFavorite,
     this.onCreateCards,
-    this.poster = false,
   });
 
   /// 当前快照；null = 还在读（画骨架）。
@@ -302,9 +298,6 @@ class HomeFavoritesPanel extends StatelessWidget {
 
   /// 「制卡（N）」；null = 制卡模块关着，整颗按钮不出现。
   final void Function(List<FavoriteSentence> favorites)? onCreateCards;
-
-  /// true = 海报色块外观。
-  final bool poster;
 
   @override
   Widget build(BuildContext context) {
@@ -324,8 +317,6 @@ class HomeFavoritesPanel extends StatelessWidget {
           tapKey: const ValueKey<String>('home-favorites-panel-open'),
           title: t.home_widget_favorites,
           icon: FushiIcons.favorite,
-          hueKey: HomeWidgetKind.favorites.id,
-          poster: poster,
           dense: dense,
           // 1×1 只放心形 + 数字：内容自己标明是什么，省出标题行的高度。
           showHeader: mode != _HomeFavoritesMode.count,
@@ -410,7 +401,6 @@ class HomeFavoritesCard extends StatefulWidget {
     required this.onOpenFavorite,
     required this.canOpenFavorite,
     this.onCreateCards,
-    this.poster = false,
   });
 
   final FushiDatabase database;
@@ -425,7 +415,6 @@ class HomeFavoritesCard extends StatefulWidget {
   final void Function(HomeFavoriteEntry entry) onOpenFavorite;
   final bool Function(FavoriteSentence favorite) canOpenFavorite;
   final void Function(List<FavoriteSentence> favorites)? onCreateCards;
-  final bool poster;
 
   @override
   State<HomeFavoritesCard> createState() => _HomeFavoritesCardState();
@@ -477,7 +466,6 @@ class _HomeFavoritesCardState extends State<HomeFavoritesCard>
   @override
   Widget build(BuildContext context) => HomeFavoritesPanel(
     data: _data,
-    poster: widget.poster,
     onOpenCollections: widget.onOpenCollections,
     onOpenFavorite: widget.onOpenFavorite,
     canOpenFavorite: widget.canOpenFavorite,
@@ -669,15 +657,11 @@ class _HomeFavoritesFooter extends StatelessWidget {
         ),
         if (create != null)
           FushiPressScale(
-            child: FushiFilledButton.tonal(
+            child: HomeCapsuleButton(
               key: const ValueKey<String>('home-favorites-create-cards'),
-              size: FushiButtonSize.xs,
+              prominent: false,
               onPressed: create,
-              child: Text(
-                t.home_favorites_create_cards(n: unminedCount),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
+              label: t.home_favorites_create_cards(n: unminedCount),
             ),
           ),
       ],
@@ -768,15 +752,11 @@ class _HomeFavoritesNewest extends StatelessWidget {
           Expanded(child: sentence),
           if (create != null)
             FushiPressScale(
-              child: FushiFilledButton.tonal(
+              child: HomeCapsuleButton(
                 key: const ValueKey<String>('home-favorites-create-cards'),
-                size: FushiButtonSize.xs,
+                prominent: false,
                 onPressed: create,
-                child: Text(
-                  t.home_favorites_create_cards(n: unminedCount),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+                label: t.home_favorites_create_cards(n: unminedCount),
               ),
             ),
         ],
