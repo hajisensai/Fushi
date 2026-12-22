@@ -322,11 +322,10 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
   /// 高亮色板展开（与文字颜色色板互斥）。
   bool _highlightPalette = false;
 
-  /// 结构化字段正在「在排版里改字」（预览位置换成 [SrsHtmlLayoutEditor]）。
-  bool _layout = false;
-
-  /// 排版编辑里有段落拿着焦点。
-  bool _layoutFocused = false;
+  /// 结构化字段正在「在排版里改字」（预览位置换成 [SrsHtmlLayoutEditor]）；null = 没在改。
+  /// 有没有段落拿着焦点跟着这一次编辑走：收起时编辑器直接卸掉、不会再报失焦，下次打开
+  /// 从没有焦点算起。
+  ({bool focused})? _layout;
   bool _busy = false;
   SrsRichTextController? _rich;
   final TextEditingController _sourceCtl = TextEditingController();
@@ -337,11 +336,8 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
   SrsFieldModel get _model => widget.model;
 
   /// 正在编辑这个字段的文字：底框与字段名换强调色。
-  bool get _editing => _source
-      ? _sourceFocus.hasFocus
-      : _layout
-      ? _layoutFocused
-      : _richFocus.hasFocus;
+  bool get _editing =>
+      _source ? _sourceFocus.hasFocus : _layout?.focused ?? _richFocus.hasFocus;
 
   @override
   void initState() {
@@ -392,11 +388,12 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
     super.dispose();
   }
 
-  void _toggleLayout() => setState(() => _layout = !_layout);
+  void _toggleLayout() =>
+      setState(() => _layout = _layout == null ? (focused: false) : null);
 
   /// 按当前值判类型，重建富文本控制器。
   void _setup() {
-    _layout = false;
+    _layout = null;
     _kind = srsEditorFieldKindOf(
       widget.name,
       _model.value,
@@ -464,7 +461,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
         _setup();
         if (_rich != null) _focusLater(_richFocus);
       } else {
-        _layout = false;
+        _layout = null;
         _sourceCtl.text = _model.value;
         _source = true;
         _palette = false;
@@ -1157,7 +1154,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
               alignment: Alignment.topCenter,
               children: <Widget>[...previous, ?current],
             ),
-            child: _layout
+            child: _layout != null
                 ? SrsHtmlLayoutEditor(
                     key: ValueKey<String>(
                       'srs-field-layout-editor-${widget.name}',
@@ -1166,8 +1163,12 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
                     html: _model.value,
                     onChanged: _model.edit,
                     onFocusChange: (bool focused) {
-                      if (mounted && focused != _layoutFocused) {
-                        setState(() => _layoutFocused = focused);
+                      // 收起的那份还在淡出时也可能报：只认正开着的这次编辑。
+                      final ({bool focused})? layout = _layout;
+                      if (mounted &&
+                          layout != null &&
+                          focused != layout.focused) {
+                        setState(() => _layout = (focused: focused));
                       }
                     },
                     scrollPadding: _scrollPadding(context, toolbar: false),
@@ -1216,11 +1217,11 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
               key: ValueKey<String>('srs-field-parts-${widget.name}'),
               onPressed: _model.value.trim().isEmpty ? null : _toggleLayout,
               icon: FushiIcon(
-                _layout ? FushiIcons.check : FushiIcons.edit,
+                _layout != null ? FushiIcons.check : FushiIcons.edit,
                 size: 18,
               ),
               label: Text(
-                !_layout
+                _layout == null
                     ? t.srs_note_field_edit_text
                     : t.srs_note_field_edit_text_done,
               ),

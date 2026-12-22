@@ -298,6 +298,35 @@ void main() {
     });
   }
 
+  testWidgets('在排版里改字：带着焦点直接收起，再打开时字段名不是编辑态', (WidgetTester tester) async {
+    await _pump(tester);
+    final Finder toggle = _key('srs-field-parts-MainDefinition');
+    final Color accent = srsFieldAccentOf(tester.element(toggle));
+    Color? label() => _labelStyle(tester, 'MainDefinition').color;
+
+    await tester.tap(toggle);
+    await _animate(tester);
+    expect(label(), isNot(accent));
+    await tester.tap(
+      find.descendant(
+        of: _key('srs-field-layout-MainDefinition-0'),
+        matching: find.byType(EditableText),
+      ),
+    );
+    await _animate(tester);
+    expect(label(), accent);
+
+    await tester.tap(toggle);
+    await _animate(tester);
+    expect(_key('srs-field-layout-MainDefinition'), findsNothing);
+    expect(label(), isNot(accent));
+    await tester.tap(toggle);
+    await _animate(tester);
+    expect(_key('srs-field-layout-MainDefinition'), findsOneWidget);
+    expect(label(), isNot(accent));
+    await _unmount(tester);
+  });
+
   testWidgets('更多字段：展开后各组同样各成一张卡，收起不丢输入框', (WidgetTester tester) async {
     await _pump(tester);
     final Finder groupCards = find.byWidgetPredicate(
