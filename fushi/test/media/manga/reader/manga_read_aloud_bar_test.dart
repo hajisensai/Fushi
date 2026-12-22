@@ -242,6 +242,10 @@ void main() {
       ),
       t.manga_chapter_not_downloaded,
     );
+    expect(
+      mangaReadAloudTextProblemText(MangaPageTextUnavailableReason.ocrOff),
+      t.manga_read_aloud_ocr_off,
+    );
     for (final MangaPageTextUnavailableReason reason
         in <MangaPageTextUnavailableReason>[
           MangaPageTextUnavailableReason.lensDeclined,

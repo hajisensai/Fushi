@@ -977,6 +977,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'departure notice key read from the sync location (dir/device/at)',
   '../packages/fushi_engine/lib/media/collections/book_series_grouper.dart#BookSeriesOrder._byMember':
       'persistent book key',
+  '../packages/fushi_engine/lib/media/collections/book_series_key.dart#BookVolumeOrder._keys':
+      'book title',
   '../packages/fushi_engine/lib/media/manga/manga_archive_importer.dart#_ArchiveImageIndex.exact':
       'normalized path inside the archive',
   '../packages/fushi_engine/lib/media/manga/manga_archive_importer.dart#_ArchiveImageIndex.folded':

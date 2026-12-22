@@ -14,6 +14,7 @@ class MangaOcrBackgroundJob {
     this.follower,
     this.title,
     this.resume,
+    this.readerAutomatic = false,
   });
 
   final String bookKey;
@@ -38,6 +39,11 @@ class MangaOcrBackgroundJob {
   /// 原任务不能再跑，继续时必须重建。null = 这个任务不支持暂停，管理页只给取消。
   /// 生产路径一律经 `mangaOcrBackgroundJob`（manga_ocr_job_stream.dart）构造。
   final MangaOcrBackgroundJob Function()? resume;
+
+  /// 阅读器「打开即识别」自动排的（没有用户点击）。作品停用文字识别时只停这一类
+  /// （[MangaOcrJobRegistry.cancelReaderAutomatic]），用户点出来的、下载 / 导入钩子
+  /// 排的照跑。
+  final bool readerAutomatic;
 }
 
 /// 跟随步骤改好的一页：[pageIndex] 是该页在整卷结果里的序号。

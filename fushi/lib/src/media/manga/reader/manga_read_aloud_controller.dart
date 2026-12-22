@@ -69,6 +69,9 @@ enum MangaPageTextUnavailableReason {
   /// 本章不能识别（未下载）。
   chapterOcrDisabled,
 
+  /// 本作品停用了文字识别，而这页还没有识别结果。
+  ocrOff,
+
   /// 识别任务被取消 / 页面已离开。
   cancelled,
 

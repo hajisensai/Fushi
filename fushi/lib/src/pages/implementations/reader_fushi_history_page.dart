@@ -2,6 +2,7 @@ import 'dart:async' show Timer, unawaited;
 import 'dart:convert' show jsonEncode;
 import 'dart:io';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -42,7 +43,7 @@ import 'package:fushi/src/epub/book_file_location.dart';
 import 'package:fushi_engine/epub/epub_book.dart' show EpubImageRef;
 import 'package:fushi_engine/media/collections/book_series_grouper.dart';
 import 'package:fushi_engine/media/collections/book_series_key.dart'
-    show collectionMemberVolumeNumber;
+    show BookVolumeOrder, collectionMemberVolumeNumber;
 import 'package:fushi_engine/sync/remote_collection_adoption_service.dart';
 import 'package:fushi_engine/sync/collection_book_identity_index.dart';
 import 'package:fushi_engine/sync/epub_repackage.dart';
@@ -2070,6 +2071,19 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// title 必须是卡片上**显示**的名字（改名覆盖层 ?? 原名），与
   /// [_buildSrtBookCard] / EPUB 卡同源：读 DB 原始列会让改过名的条目按看不见的
   /// 旧名（常是导入文件名）参与「名称」排序，同系列各卷被拆散（BUG-3337）。
+  List<String> _titleOrderTitles = const <String>[];
+  BookVolumeOrder _titleOrder = BookVolumeOrder(const <String>[]);
+
+  /// 「名称」排序用的卷序：同系列的散卷按卷号排，没写卷号的第 1 卷在最前。每个书名
+  /// 要跑一遍书名文法，书单没变就沿用上一次建好的（书架每次重建都会走到这里）。
+  BookVolumeOrder _titleOrderFor(List<String> titles) {
+    if (!listEquals(titles, _titleOrderTitles)) {
+      _titleOrderTitles = titles;
+      _titleOrder = BookVolumeOrder(titles);
+    }
+    return _titleOrder;
+  }
+
   ShelfSortKey _shelfGroupSortKey(CollectionGroup<_ShelfBookSlot> group) {
     int recentOf(CollectionOrderingItem<_ShelfBookSlot> it) {
       // 远端占位卡（EPUB 或纯 SRT）没有本地阅读记录，但 host 清单**自带**它那边的
@@ -2847,6 +2861,12 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
           for (final CollectionGroup<_ShelfBookSlot> g in shelfGroups)
             g: _shelfGroupSortKey(g),
         };
+    final int Function(String a, String b) compareTitles =
+        _sortMode == ShelfSortMode.title
+        ? _titleOrderFor(<String>[
+            for (final ShelfSortKey k in sortKeys.values) k.title,
+          ]).compare
+        : naturalCompare;
     shelfGroups.sort(
       (CollectionGroup<_ShelfBookSlot> a, CollectionGroup<_ShelfBookSlot> b) =>
           compareShelfSortKeys(
@@ -2854,6 +2874,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
             sortKeys[b]!,
             _sortMode,
             manualRanks: _manualRanks,
+            compareTitles: compareTitles,
           ),
     );
     _sortedUnitKeys = <String>[

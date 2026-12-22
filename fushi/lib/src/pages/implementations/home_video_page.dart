@@ -3796,13 +3796,16 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final Map<String, String> titleByUid = <String, String>{
       for (final VideoBookRow b in _visibleVideos) b.bookUid: b.title,
     };
-    final List<ShelfEntryRef> looseRefs =
-        sortNewCollectionMembersNaturally(<ShelfEntryRef>[
-          for (final String uid in _selectedLocalUids)
-            if (shelfSelectionToEntry(uid, ShelfSelectionSurface.video)
-                case final ShelfEntryRef ref)
-              ref,
-        ], titleOf: (ShelfEntryRef r) => titleByUid[r.entryKey] ?? r.entryKey);
+    final List<ShelfEntryRef> looseRefs = sortNewCollectionMembersNaturally(
+      <ShelfEntryRef>[
+        for (final String uid in _selectedLocalUids)
+          if (shelfSelectionToEntry(uid, ShelfSelectionSurface.video)
+              case final ShelfEntryRef ref)
+            ref,
+      ],
+      titleOf: (ShelfEntryRef r) => titleByUid[r.entryKey] ?? r.entryKey,
+      books: false,
+    );
     final CombineTier tier = classifyCombine(
       collectionCount: collectionIds.length,
       looseCount: looseRefs.length,
