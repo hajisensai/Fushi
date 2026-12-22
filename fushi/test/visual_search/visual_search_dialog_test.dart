@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:crop_image/crop_image.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -10,7 +10,8 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/visual_search/visual_search_dialog.dart';
 import 'package:fushi/src/visual_search/visual_search_flow.dart';
 import 'package:fushi/src/visual_search/visual_search_service.dart';
-import 'package:fushi_core/fushi_core.dart' show createScratchTempSync;
+import 'package:fushi_core/fushi_core.dart'
+    show createScratchTempSync, scratchSessionDirectory;
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 
@@ -187,6 +188,11 @@ void main() {
     expect(launched, isEmpty);
   });
 
+  Set<String> cropFiles() => <String>{
+    for (final File f in scratchSessionDirectory().listSync().whereType<File>())
+      if (f.path.contains('fushi_crop_')) f.path,
+  };
+
   Future<void> openCropAfterOcrFailure(WidgetTester tester) async {
     await tester.pumpWidget(
       MaterialApp(
@@ -239,16 +245,7 @@ void main() {
   });
 
   testWidgets('裁切完进确认框，预览的是裁出来的 JPEG；盘上不留裁切件', (WidgetTester tester) async {
-    final Directory support = createScratchTempSync('visual_search_test_');
-    addTearDown(() => support.deleteSync(recursive: true));
-    final TestDefaultBinaryMessenger messenger =
-        tester.binding.defaultBinaryMessenger;
-    const MethodChannel paths = MethodChannel(
-      'plugins.flutter.io/path_provider',
-    );
-    messenger.setMockMethodCallHandler(paths, (_) async => support.path);
-    addTearDown(() => messenger.setMockMethodCallHandler(paths, null));
-
+    final Set<String> before = cropFiles();
     await openCropAfterOcrFailure(tester);
     await tester.tap(cropAction(t.dialog_crop));
     await pumpRealUntil(
@@ -261,11 +258,70 @@ void main() {
         .widget<VisualSearchDialog>(find.byType(VisualSearchDialog))
         .jpeg;
     expect(img.decodeJpg(shown), isNotNull);
-    expect(
-      support.listSync(recursive: true).whereType<File>(),
-      isEmpty,
-      reason: '裁切件读完就删',
+    expect(cropFiles().difference(before), isEmpty, reason: '裁切件读完就删');
+  });
+
+  testWidgets('裁好还没用的那张（制卡编辑器拿着）不会被下一次裁切删掉', (WidgetTester tester) async {
+    final Directory support = createScratchTempSync('visual_search_test_');
+    addTearDown(() => support.deleteSync(recursive: true));
+    final TestDefaultBinaryMessenger messenger =
+        tester.binding.defaultBinaryMessenger;
+    const MethodChannel paths = MethodChannel(
+      'plugins.flutter.io/path_provider',
     );
+    messenger.setMockMethodCallHandler(paths, (_) async => support.path);
+    addTearDown(() => messenger.setMockMethodCallHandler(paths, null));
+    final File source = File('${support.path}/source.jpg')
+      ..writeAsBytesSync(jpeg);
+    final List<File?> results = <File?>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (BuildContext context) => TextButton(
+            onPressed: () async =>
+                results.add(await showCropImageDialog(context, source)),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    Future<File> cropOnce() async {
+      final int done = results.length;
+      await tester.tap(find.text('open'));
+      // 先走完弹框转场（解码中的转圈让 pumpAndSettle 停不下来），再等源图解码。
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await pumpRealUntil(
+        tester,
+        () =>
+            tester
+                .widget<CropImage>(find.byType(CropImage))
+                .controller!
+                .getImage() !=
+            null,
+        what: '源图就绪',
+        pumpStep: const Duration(milliseconds: 20),
+      );
+      await tester.tap(cropAction(t.dialog_crop));
+      await pumpRealUntil(
+        tester,
+        () => results.length > done,
+        what: '裁好',
+        pumpStep: const Duration(milliseconds: 20),
+      );
+      // 关框转场走完，下一次才点得到按钮。
+      await tester.pump(const Duration(seconds: 1));
+      return results.last!;
+    }
+
+    final File held = await cropOnce();
+    addTearDown(() => held.deleteSync());
+    final File next = await cropOnce();
+    expect(next.path, isNot(held.path));
+    expect(img.decodePng(held.readAsBytesSync()), isNotNull);
+    await tester.runAsync(() => discardCroppedImage(next));
+    expect(next.existsSync(), isFalse);
+    expect(held.existsSync(), isTrue);
   });
 
   test('上传只有确认框这一个出口', () {

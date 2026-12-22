@@ -543,8 +543,8 @@ void main() {
       (StorageCategoryId, StorageEntryDeletability)
     >{
       'camera': (StorageCategoryId.cache, StorageEntryDeletability.no),
-      'copyCrop': (StorageCategoryId.cache, StorageEntryDeletability.no),
-      'crop': (StorageCategoryId.cache, StorageEntryDeletability.no),
+      'copyCrop': (StorageCategoryId.cache, StorageEntryDeletability.confirm),
+      'crop': (StorageCategoryId.cache, StorageEntryDeletability.confirm),
       'audioRecorder': (StorageCategoryId.cache, StorageEntryDeletability.no),
       'imagePicker': (StorageCategoryId.cache, StorageEntryDeletability.no),
       'visualizer_assets': (
@@ -714,6 +714,9 @@ void main() {
       'card_source_drafts',
       'ocr_models',
       'asr_jobs',
+      // 旧版裁剪暂存的残留：已经没人写、没人拿着。
+      'copyCrop',
+      'crop',
       // 缓存 / 临时根整根都是缓存：登记只是给目录一个名字，可删性与登记前
       // （没登记的子项 = 纯缓存）一致。
       for (final StorageRootId root in <StorageRootId>[

@@ -10,7 +10,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/module_registry.dart' show isHomeTabVisible;
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/pages/implementations/crop_image_dialog_page.dart'
-    show showCropImageDialog;
+    show discardCroppedImage, showCropImageDialog;
 import 'package:fushi/src/pages/implementations/home_page.dart'
     show HomeTab, homeNavItemFor;
 import 'package:fushi/src/settings/settings_context.dart';
@@ -563,21 +563,25 @@ Future<void> pickPageBackdropImage(
     );
     if (cropped == null) return;
     final ThemeNotifier theme = _theme(settingsContext);
-    switch (layer) {
-      case null:
-        await theme.importPageBackdropImage(cropped, portrait: portrait);
-      case PageBackdropModuleTier(:final HomeTab module):
-        await theme.importPageBackdropModuleImage(
-          module,
-          cropped,
-          portrait: portrait,
-        );
-      case PageBackdropPageTier(:final PageBackdropPage page):
-        await theme.importPageBackdropPageImage(
-          page,
-          cropped,
-          portrait: portrait,
-        );
+    try {
+      switch (layer) {
+        case null:
+          await theme.importPageBackdropImage(cropped, portrait: portrait);
+        case PageBackdropModuleTier(:final HomeTab module):
+          await theme.importPageBackdropModuleImage(
+            module,
+            cropped,
+            portrait: portrait,
+          );
+        case PageBackdropPageTier(:final PageBackdropPage page):
+          await theme.importPageBackdropPageImage(
+            page,
+            cropped,
+            portrait: portrait,
+          );
+      }
+    } finally {
+      await discardCroppedImage(cropped);
     }
   } catch (error, stack) {
     ErrorLogService.instance.log('page_backdrop.import_image', error, stack);

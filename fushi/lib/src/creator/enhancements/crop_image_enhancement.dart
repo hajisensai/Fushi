@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:intl/intl.dart';
 import 'package:network_to_file_image/network_to_file_image.dart';
 import 'package:fushi/src/creator/enhancement.dart';
 import 'package:fushi/src/creator/fields/image_field.dart';
@@ -12,9 +11,6 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/creator/creator_model.dart';
 import 'package:fushi/src/pages/implementations/crop_image_dialog_page.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/misc/show_app_dialog.dart';
-import 'package:fushi/src/storage/app_storage_areas.dart';
-import 'package:fushi/src/storage/app_paths.dart';
 
 /// An enhancement that can be used to crop the current image.
 class CropImageEnhancement extends ImageEnhancement {
@@ -52,38 +48,18 @@ class CropImageEnhancement extends ImageEnhancement {
       return;
     }
 
-    Directory appDirDoc = await AppPaths.platformSupportRootDirectory();
-    String cropImagePath = AppStorageArea.creatorCopyCrop.pathUnder(
-      appDirDoc.path,
+    // 裁好的那份由图片字段拿着到导出，不在这里删。
+    final File? cropped = await showCropImageDialog(context, imageFile);
+    if (cropped == null) return;
+    await imageField.setImages(
+      cause: cause,
+      appModel: appModel,
+      creatorModel: creatorModel,
+      newAutoCannotOverride: false,
+      searchTerm: searchTerm,
+      generateImages: () async => <NetworkToFileImage>[
+        NetworkToFileImage(file: cropped),
+      ],
     );
-    Directory cropImageDir = Directory(cropImagePath);
-    if (cropImageDir.existsSync()) {
-      cropImageDir.deleteSync(recursive: true);
-    }
-    cropImageDir.createSync(recursive: true);
-
-    String timestamp = DateFormat('yyyyMMddTkkmmss').format(DateTime.now());
-    File copyFile = File('$cropImagePath/$timestamp');
-    imageFile.copySync(copyFile.path);
-    if (context.mounted) {
-      await showAppDialog<File?>(
-        context: context,
-        builder: (_) => CropImageDialogPage(
-          imageFile: copyFile,
-          onCrop: (file) {
-            imageField.setImages(
-              cause: cause,
-              appModel: appModel,
-              creatorModel: creatorModel,
-              newAutoCannotOverride: false,
-              searchTerm: searchTerm,
-              generateImages: () async {
-                return [NetworkToFileImage(file: file)];
-              },
-            );
-          },
-        ),
-      );
-    }
   }
 }

@@ -11,7 +11,7 @@ import 'dart:typed_data';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/crop_image_dialog_page.dart'
-    show showCropImageDialog;
+    show discardCroppedImage, showCropImageDialog;
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
     show showFushiConfirmDialog;
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -32,7 +32,7 @@ Future<void> searchImageFile(BuildContext context, File source) async {
     bytes = await cropped.readAsBytes();
   } finally {
     // 裁切件只为这次搜索存在，不留在盘上。
-    await cropped.delete();
+    await discardCroppedImage(cropped);
   }
   final Uint8List? jpeg = await encodeVisualSearchImageAsync(bytes);
   if (jpeg == null) {
