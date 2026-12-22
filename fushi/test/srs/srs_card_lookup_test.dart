@@ -508,7 +508,10 @@ void main() {
       expect(repo.minedContexts, isEmpty);
       expect(failed!.ankiConnect, isFalse);
       expect(failed.duplicate, isFalse);
-      expect(failed.message, contains('时间窗无效'));
+      expect(
+        failed.message,
+        contains(t.mining_immersion_invalid_clip_window(source: 'YouTube')),
+      );
     });
   });
 

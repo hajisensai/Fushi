@@ -1,9 +1,8 @@
 import 'dart:async';
 
-import 'package:drift/drift.dart' show TableUpdate, TableUpdateQuery;
+import 'package:drift/drift.dart' show TableUpdateQuery;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart' show FushiFocusId;
-import 'package:fushi/src/media/media_cover_source.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/video/iptv_unavailable_channels.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -25,8 +24,10 @@ import 'package:fushi/src/utils/components/section_visibility.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/iptv/iptv_channel_lineup.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -50,6 +51,7 @@ class IptvLibraryPage extends StatefulWidget {
     required this.repository,
     required this.prefs,
     required this.openChannel,
+    required this.channelLogo,
     required this.onImport,
     required this.navigation,
     super.key,
@@ -60,6 +62,10 @@ class IptvLibraryPage extends StatefulWidget {
   /// 失效频道的记号存在偏好里（[IptvUnavailableChannels]）；由壳传入。
   final PreferencesRepository prefs;
   final IptvChannelOpener openChannel;
+
+  /// 台标图（库里存的封面路径 → 图；没有为 null）。由壳传入：封面解析器连着整个
+  /// AppModel，本页不直接依赖它。
+  final ImageProvider? Function(StoredPath? coverPath) channelLogo;
 
   /// 导入频道列表（对话框与导入后的整库刷新由壳接线）。
   final Future<void> Function() onImport;
@@ -72,14 +78,17 @@ class IptvLibraryPage extends StatefulWidget {
 /// 列表里的一格：频道 + 从哪个分组打开。
 typedef _ChannelEntry = ({VideoBookRow row, int? collectionId});
 
-class _IptvLibraryPageState extends State<IptvLibraryPage> {
+/// 分组在本页的身份；没有归组的那组 `collectionId` 为 null。
+typedef _GroupKey = ({int? collectionId});
+
+class _IptvLibraryPageState extends State<IptvLibraryPage>
+    with StateResourceScope<IptvLibraryPage> {
   /// null = 还没读完第一次。
   IptvChannelLineup? _lineup;
 
   /// 选中的分组在 [IptvChannelLineup.groups] 里的身份；null = 全部。没有归组的那组
-  /// 用 [_looseGroup]。
-  int? _group;
-  static const int _looseGroup = -1;
+  /// 也是一组，身份里的 `collectionId` 为 null。
+  _GroupKey? _group;
 
   String _query = '';
   bool _importing = false;
@@ -89,7 +98,7 @@ class _IptvLibraryPageState extends State<IptvLibraryPage> {
   bool _stale = true;
   MediaVisibility? _visibility;
   int _loadToken = 0;
-  StreamSubscription<Set<TableUpdate>>? _updates;
+
   Timer? _reload;
 
   final TextEditingController _searchText = TextEditingController();
@@ -107,21 +116,25 @@ class _IptvLibraryPageState extends State<IptvLibraryPage> {
     super.initState();
     _bindPrefs();
     final FushiDatabase db = widget.repository.database;
-    _updates = db
-        .tableUpdates(
-          TableUpdateQuery.allOf(<TableUpdateQuery>[
-            TableUpdateQuery.onTable(db.videoBooks),
-            TableUpdateQuery.onTable(db.videoProgressRecords),
-            TableUpdateQuery.onTable(db.mediaCollections),
-            TableUpdateQuery.onTable(db.mediaCollectionItems),
-          ]),
-        )
-        .listen((_) => _markStale());
+    // 频道行（书库行读缓存）与归组两路变化。
+    ownSubscription(
+      VideoLibraryProjection.of(db).changes().listen((_) => _markStale()),
+    );
+    ownSubscription(
+      db
+          .tableUpdates(
+            TableUpdateQuery.allOf(<TableUpdateQuery>[
+              TableUpdateQuery.onTable(db.mediaCollections),
+              TableUpdateQuery.onTable(db.mediaCollectionItems),
+            ]),
+          )
+          .listen((_) => _markStale()),
+    );
   }
 
   void _bindPrefs() {
     _unavailable = IptvUnavailableChannels(widget.prefs);
-    _unavailable.changes.addListener(_onUnavailableChanged);
+    listenTo(_unavailable.changes, _onUnavailableChanged, slot: 'unavailable');
   }
 
   void _onUnavailableChanged() {
@@ -132,7 +145,6 @@ class _IptvLibraryPageState extends State<IptvLibraryPage> {
   void didUpdateWidget(IptvLibraryPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (identical(oldWidget.prefs, widget.prefs)) return;
-    _unavailable.changes.removeListener(_onUnavailableChanged);
     _bindPrefs();
   }
 
@@ -153,8 +165,6 @@ class _IptvLibraryPageState extends State<IptvLibraryPage> {
   @override
   void dispose() {
     _reload?.cancel();
-    unawaited(_updates?.cancel());
-    _unavailable.changes.removeListener(_onUnavailableChanged);
     _search.dispose();
     _searchText.dispose();
     super.dispose();
@@ -190,15 +200,15 @@ class _IptvLibraryPageState extends State<IptvLibraryPage> {
     setState(() {
       _lineup = lineup;
       if (!lineup.groups.any(
-        (IptvChannelLineupGroup g) => _idOf(g) == _group,
+        (IptvChannelLineupGroup g) => _keyOf(g) == _group,
       )) {
         _group = null;
       }
     });
   }
 
-  static int _idOf(IptvChannelLineupGroup group) =>
-      group.collectionId ?? _looseGroup;
+  static _GroupKey _keyOf(IptvChannelLineupGroup group) =>
+      (collectionId: group.collectionId);
 
   static String _nameOf(IptvChannelLineupGroup group) =>
       group.collection?.name ?? t.video_iptv_group_other;
@@ -234,7 +244,7 @@ class _IptvLibraryPageState extends State<IptvLibraryPage> {
     final Set<String> seen = <String>{};
     return <_ChannelEntry>[
       for (final IptvChannelLineupGroup group in lineup.groups)
-        if (_group == null || _idOf(group) == _group)
+        if (_group == null || _keyOf(group) == _group)
           for (final VideoBookRow row in group.channels)
             if ((needle.isEmpty || row.title.toLowerCase().contains(needle)) &&
                 seen.add(row.bookUid))
@@ -401,7 +411,9 @@ class _IptvLibraryPageState extends State<IptvLibraryPage> {
             ),
             for (final IptvChannelLineupGroup group in lineup.groups)
               FushiChoiceChip(
-                key: ValueKey<String>('video-iptv-group-${_idOf(group)}'),
+                key: ValueKey<String>(
+                  'video-iptv-group-${group.collectionId ?? 'other'}',
+                ),
                 label: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 220),
                   child: Text(
@@ -410,8 +422,8 @@ class _IptvLibraryPageState extends State<IptvLibraryPage> {
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                selected: _group == _idOf(group),
-                onSelected: (_) => setState(() => _group = _idOf(group)),
+                selected: _group == _keyOf(group),
+                onSelected: (_) => setState(() => _group = _keyOf(group)),
               ),
           ],
         ),
@@ -425,7 +437,7 @@ class _IptvLibraryPageState extends State<IptvLibraryPage> {
       builder: (BuildContext context, bool hovering) => FushiPressScale(
         child: FushiListTileControl(
           onTap: () => unawaited(_open(entry)),
-          leading: _ChannelLogo(row: entry.row),
+          leading: _ChannelLogo(image: widget.channelLogo(entry.row.coverPath)),
           title: Text(
             entry.row.title,
             maxLines: unavailable ? 1 : 2,
@@ -448,17 +460,14 @@ class _IptvLibraryPageState extends State<IptvLibraryPage> {
 /// 台标：导入时下载的那张图，整张缩进框里（台标多是带透明边的横图，不裁）；没有 / 坏图
 /// 画电视图标。
 class _ChannelLogo extends StatelessWidget {
-  const _ChannelLogo({required this.row});
+  const _ChannelLogo({required this.image});
 
-  final VideoBookRow row;
+  final ImageProvider? image;
 
   @override
   Widget build(BuildContext context) {
     const Widget placeholder = Center(child: FushiIcon(FushiIcons.tv));
-    final ImageProvider? image = resolveMediaCoverImage(
-      kind: MediaKind.video,
-      localPath: rootRegistry.tryResolveNullable(row.coverPath),
-    );
+    final ImageProvider? image = this.image;
     return ClipRRect(
       borderRadius: FushiM3eShape.smallRadius,
       child: ColoredBox(

@@ -77,6 +77,8 @@ class _AppModel extends AppModel {
     bool allowRemoteLookup = true,
   }) async => DictionarySearchResult(
     searchTerm: query.rawTerm,
+    // 引擎按最长匹配回报命中长度：查询串都以这个词开头。
+    bestLength: 'と言いつつ'.length,
     entries: <DictionaryEntry>[DictionaryEntry(word: 'と言いつつ')],
     headwordCount: 1,
   );
