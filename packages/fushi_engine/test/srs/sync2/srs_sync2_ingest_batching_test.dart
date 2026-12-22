@@ -799,10 +799,10 @@ class _ScriptedHost implements SrsSync2Host {
       ],
     ),
     // 没见过加密：内核两代都明说 `sealed: false`，不是省掉字段（省掉 = 说不清，握手不写）。
-    'location_sealed' => const SrsSync2Result(<String, Object?>{
-      'sealed': false,
-      'kdf': null,
-    }, <(String, Uint8List)>[]),
+    'location_sealed' || 'location_seal' => const SrsSync2Result(
+      <String, Object?>{'sealed': false, 'kdf': null},
+      <(String, Uint8List)>[],
+    ),
     'plan' => SrsSync2Result(<String, Object?>{
       'fetch': <Object?>[
         <String, Object?>{'device': 'SELF', 'files': own, 'own': true},
