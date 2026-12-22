@@ -751,11 +751,12 @@ void main() {
     }) => migrateHomeWidgetLayout(grid: grid, modes: modes, auto: auto);
 
     test('窄 / 宽默认模板（可选面板全部自动且判据全否）', () {
-      // 窄：今日 / 近 7 天半栏并排（所有者 2026-11-15「占半栏就够了」）。
+      // 窄（设计稿 2026-12-22）：继续、最近添加各三行高，中间是半栏组件（只剩
+      // 「今日」一个时放宽占满一行）。
       expect(migrate(HomeGridKind.compact), <HomeWidgetItem>[
-        item(HomeWidgetKind.continueHero, s22),
-        item(HomeWidgetKind.today, s11),
-        item(HomeWidgetKind.week, s11),
+        item(HomeWidgetKind.continueHero, s23),
+        item(HomeWidgetKind.today, s21),
+        item(HomeWidgetKind.recentlyAdded, s23),
       ]);
       expect(migrate(HomeGridKind.wide), <HomeWidgetItem>[
         item(HomeWidgetKind.continueHero, s42),
@@ -775,13 +776,12 @@ void main() {
         ),
       );
       expect(all, <HomeWidgetItem>[
-        item(HomeWidgetKind.continueHero, s22),
+        item(HomeWidgetKind.continueHero, s23),
         item(HomeWidgetKind.today, s11),
-        item(HomeWidgetKind.week, s11),
         item(HomeWidgetKind.srsReview, s11),
         item(HomeWidgetKind.tracking, s11),
-        // 半栏组件个数为奇数：最后一个放宽占满一行。
-        item(HomeWidgetKind.aiAgent, s21),
+        item(HomeWidgetKind.aiAgent, s11),
+        item(HomeWidgetKind.recentlyAdded, s23),
       ]);
       final List<HomeWidgetItem> pinned = migrate(
         HomeGridKind.wide,

@@ -203,15 +203,29 @@ void main() {
       }
     });
 
-    test('placed at 2×1 in both default templates', () {
-      for (final HomeGridKind grid in HomeGridKind.values) {
-        final HomeWidgetItem item = migrateHomeWidgetLayout(
-          grid: grid,
-          modes: const <HomeDashboardPanel, HomeDashboardPanelMode>{},
-          auto: const HomeWidgetAutoFacts(tracking: true),
-        ).singleWhere((HomeWidgetItem e) => e.kind == HomeWidgetKind.tracking);
-        expect(item.size, const HomeWidgetSize(2, 1));
+    test('default size: 2×1, or half a row on phones when it pairs up', () {
+      HomeWidgetSize sizeIn(HomeGridKind grid, {required bool srs}) =>
+          migrateHomeWidgetLayout(
+                grid: grid,
+                modes: const <HomeDashboardPanel, HomeDashboardPanelMode>{},
+                auto: HomeWidgetAutoFacts(tracking: true, srsReview: srs),
+              )
+              .singleWhere(
+                (HomeWidgetItem e) => e.kind == HomeWidgetKind.tracking,
+              )
+              .size;
+      for (final bool srs in <bool>[false, true]) {
+        expect(sizeIn(HomeGridKind.wide, srs: srs), const HomeWidgetSize(2, 1));
       }
+      // Phones: beside "today"; with "review" there too it is the odd one out.
+      expect(
+        sizeIn(HomeGridKind.compact, srs: false),
+        const HomeWidgetSize(1, 1),
+      );
+      expect(
+        sizeIn(HomeGridKind.compact, srs: true),
+        const HomeWidgetSize(2, 1),
+      );
     });
 
     test('never without tracking in the build or the Services module', () {

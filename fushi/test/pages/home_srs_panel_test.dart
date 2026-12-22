@@ -112,26 +112,27 @@ void main() {
     }
 
     test('默认模板里复习是 1×1（窄、宽同档）；窄网格半栏个数为奇数时末位放宽成 2×1', () {
-      HomeWidgetSize srsIn(HomeGridKind grid, {required bool tracking}) =>
-          migrateHomeWidgetLayout(
-                grid: grid,
-                modes: const <HomeDashboardPanel, HomeDashboardPanelMode>{},
-                auto: HomeWidgetAutoFacts(srsReview: true, tracking: tracking),
-              )
-              .singleWhere(
-                (HomeWidgetItem e) => e.kind == HomeWidgetKind.srsReview,
-              )
-              .size;
+      HomeWidgetSize sizeIn(
+        HomeGridKind grid, {
+        required bool tracking,
+        HomeWidgetKind kind = HomeWidgetKind.srsReview,
+      }) => migrateHomeWidgetLayout(
+        grid: grid,
+        modes: const <HomeDashboardPanel, HomeDashboardPanelMode>{},
+        auto: HomeWidgetAutoFacts(srsReview: true, tracking: tracking),
+      ).singleWhere((HomeWidgetItem e) => e.kind == kind).size;
       for (final HomeGridKind grid in HomeGridKind.values) {
-        expect(srsIn(grid, tracking: true), const HomeWidgetSize(1, 1));
+        for (final bool tracking in <bool>[true, false]) {
+          expect(sizeIn(grid, tracking: tracking), const HomeWidgetSize(1, 1));
+        }
       }
+      // 窄：今日 / 复习 / 追踪三块半栏，最后一块落单就占满一行，不留半格空洞。
       expect(
-        srsIn(HomeGridKind.wide, tracking: false),
-        const HomeWidgetSize(1, 1),
-      );
-      // 窄：今日 / 近 7 天 / 复习三块半栏，复习落单就占满一行，不留半格空洞。
-      expect(
-        srsIn(HomeGridKind.compact, tracking: false),
+        sizeIn(
+          HomeGridKind.compact,
+          tracking: true,
+          kind: HomeWidgetKind.tracking,
+        ),
         const HomeWidgetSize(2, 1),
       );
     });

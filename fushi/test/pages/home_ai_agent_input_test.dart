@@ -7,6 +7,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/ai/agent/ai_agent_conversation_controller.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
@@ -59,29 +60,34 @@ Future<void> _pumpPanel(
   _SinkLog log,
 ) async {
   await tester.pumpWidget(
-    MaterialApp(
-      debugShowCheckedModeBanner: false,
-      theme: _theme(),
-      home: Scaffold(
-        // 与真首页一样，整页 key sink 自己持焦（HomePage 的 `_keyboardFocusNode`）：
-        // 不持焦的话初始主焦点停在路由 FocusScope 上，按键根本不经过这里，
-        // 「未持焦时裸字母归快捷键层」无从观察。skipTraversal 让 Tab 直接进块内。
-        body: Focus(
-          autofocus: true,
-          skipTraversal: true,
-          onKeyEvent: (FocusNode _, KeyEvent event) {
-            if (event is KeyDownEvent) {
-              log.keys.add((
-                event.logicalKey,
-                keyTypesIntoFocusedTextField(event),
-              ));
-            }
-            return KeyEventResult.ignored;
-          },
-          child: Center(
-            child: SizedBox(
-              width: 600,
-              child: HomeAiAgentPanel(opener: spy.call),
+    ProviderScope(
+      overrides: <Override>[
+        homeAiAgentShortcutLabelProvider.overrideWithValue(null),
+      ],
+      child: MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: _theme(),
+        home: Scaffold(
+          // 与真首页一样，整页 key sink 自己持焦（HomePage 的 `_keyboardFocusNode`）：
+          // 不持焦的话初始主焦点停在路由 FocusScope 上，按键根本不经过这里，
+          // 「未持焦时裸字母归快捷键层」无从观察。skipTraversal 让 Tab 直接进块内。
+          body: Focus(
+            autofocus: true,
+            skipTraversal: true,
+            onKeyEvent: (FocusNode _, KeyEvent event) {
+              if (event is KeyDownEvent) {
+                log.keys.add((
+                  event.logicalKey,
+                  keyTypesIntoFocusedTextField(event),
+                ));
+              }
+              return KeyEventResult.ignored;
+            },
+            child: Center(
+              child: SizedBox(
+                width: 600,
+                child: HomeAiAgentPanel(opener: spy.call),
+              ),
             ),
           ),
         ),

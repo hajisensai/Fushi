@@ -3,27 +3,82 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_preview_bg"
-    android:orientation="vertical"
-    android:padding="12dp">
-    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:text="Streak" android:textSize="12sp" android:textColor="@android:color/system_accent1_600" />
-    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:text="12 days" android:textSize="26sp" android:textColor="@android:color/system_neutral1_900" android:textStyle="bold" />
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:layout_marginTop="8dp" android:orientation="horizontal">
-        <FrameLayout android:layout_width="0dp" android:layout_height="12dp" android:layout_weight="1"
-            android:layout_marginHorizontal="4dp" android:background="@drawable/widget_preview_chip" />
-        <FrameLayout android:layout_width="0dp" android:layout_height="12dp" android:layout_weight="1"
-            android:layout_marginHorizontal="4dp" android:background="@drawable/widget_preview_chip" />
-        <FrameLayout android:layout_width="0dp" android:layout_height="12dp" android:layout_weight="1"
-            android:layout_marginHorizontal="4dp" android:background="@drawable/widget_preview_chip" />
-        <FrameLayout android:layout_width="0dp" android:layout_height="12dp" android:layout_weight="1"
-            android:layout_marginHorizontal="4dp" android:background="@drawable/widget_preview_chip" />
-        <FrameLayout android:layout_width="0dp" android:layout_height="12dp" android:layout_weight="1"
-            android:layout_marginHorizontal="4dp" android:background="@drawable/widget_preview_chip" />
-        <FrameLayout android:layout_width="0dp" android:layout_height="12dp" android:layout_weight="1"
-            android:layout_marginHorizontal="4dp" android:background="@drawable/widget_preview_chip" />
-        <FrameLayout android:layout_width="0dp" android:layout_height="12dp" android:layout_weight="1"
-            android:layout_marginHorizontal="4dp" android:background="@drawable/widget_preview_chip" />
+    android:padding="16dp"
+    android:orientation="vertical">
+    <TextView android:layout_width="wrap_content" android:layout_height="20dp"
+        android:drawablePadding="6dp" android:gravity="center_vertical" android:drawableStart="@drawable/ic_widget_streak" android:drawableTint="@color/widget_preview_sub"
+        android:text="Streak" android:textSize="13sp" android:textColor="@color/widget_preview_sub" android:fontFamily="sans-serif-medium" />
+    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
+    <LinearLayout
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:baselineAligned="true">
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:text="23" android:textSize="44sp" android:textColor="@color/widget_preview_ink" android:textStyle="bold" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginStart="4dp"
+            android:text="days" android:textSize="14sp" android:textColor="@color/widget_preview_sub" />
+    </LinearLayout>
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginTop="10dp">
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_weight="1" android:gravity="center">
+            <FrameLayout android:layout_width="14dp" android:layout_height="14dp"
+                android:background="@drawable/widget_preview_bar_today" />
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_weight="1" android:gravity="center">
+            <FrameLayout android:layout_width="14dp" android:layout_height="14dp"
+                android:background="@drawable/widget_preview_bar_today" />
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_weight="1" android:gravity="center">
+            <FrameLayout android:layout_width="14dp" android:layout_height="14dp"
+                android:background="@drawable/widget_preview_track" />
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_weight="1" android:gravity="center">
+            <FrameLayout android:layout_width="14dp" android:layout_height="14dp"
+                android:background="@drawable/widget_preview_bar_today" />
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_weight="1" android:gravity="center">
+            <FrameLayout android:layout_width="14dp" android:layout_height="14dp"
+                android:background="@drawable/widget_preview_bar_today" />
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_weight="1" android:gravity="center">
+            <FrameLayout android:layout_width="14dp" android:layout_height="14dp"
+                android:background="@drawable/widget_preview_bar_today" />
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:layout_weight="1" android:gravity="center">
+            <FrameLayout android:layout_width="14dp" android:layout_height="14dp"
+                android:background="@drawable/widget_preview_bar_today" />
+        </LinearLayout>
     </LinearLayout>
 </LinearLayout>

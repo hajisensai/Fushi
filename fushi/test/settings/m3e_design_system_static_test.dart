@@ -1470,8 +1470,6 @@ class AnotherPopupPart {
       // 时长色块底色取容器色阶；首页统计块的大数字同理随块高缩放。
       'lib/src/pages/implementations/games/galgame_home_blocks.dart':
           kSharedComponentImplementation,
-      'lib/src/pages/implementations/home_collage_widgets.dart':
-          kSharedComponentImplementation,
       'lib/src/utils/components/fushi_page_masthead.dart':
           kSharedComponentImplementation,
       'lib/src/utils/components/fushi_page_title_metrics.dart':
@@ -1960,9 +1958,6 @@ class AnotherPopupPart {
       'lib/src/pages/implementations/games/galgame_home_blocks.dart': <String>{
         'BorderRadius.circular(',
         'surfaceContainerHigh',
-        'fontSize:',
-      },
-      'lib/src/pages/implementations/home_collage_widgets.dart': <String>{
         'fontSize:',
       },
       'lib/src/settings/shell_style_preview.dart': <String>{

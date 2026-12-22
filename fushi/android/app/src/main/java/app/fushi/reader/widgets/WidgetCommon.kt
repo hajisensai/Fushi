@@ -2,6 +2,7 @@ package app.fushi.reader.widgets
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -19,8 +20,8 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.Preferences
@@ -37,22 +38,25 @@ import androidx.glance.LocalSize
 import androidx.glance.action.Action
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.LinearProgressIndicator
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.actionStartActivity
 import androidx.glance.appwidget.cornerRadius
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.background
+import androidx.glance.color.ColorProvider as DayNightColor
 import androidx.glance.currentState
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
-import androidx.glance.layout.ContentScale
+import androidx.glance.layout.Row
 import androidx.glance.layout.Spacer
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.height
 import androidx.glance.layout.padding
 import androidx.glance.layout.size
+import androidx.glance.layout.width
 import androidx.glance.material3.ColorProviders
 import androidx.glance.state.GlanceStateDefinition
 import androidx.glance.state.PreferencesGlanceStateDefinition
@@ -60,14 +64,18 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
+import app.fushi.reader.R
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-// All colors come from GlanceTheme.colors: Material You dynamic color on Android 12+,
-// the library's static Material 3 palette below that. A per-widget "light" / "dark" choice
-// swaps in a fixed scheme (still dynamic on 12+, baseline Material 3 below).
+// One visual language for every widget: a neutral card ([WidgetRoot]), a quiet title line
+// ([CardTitle]), one big value ([BigText]) and secondary text ([Label]). Only two cards have a color
+// of their own: Continue (taken from the cover, WidgetCovers.kt) and reviews due (theme container).
+//
+// All other colors come from GlanceTheme.colors: Material You dynamic color on Android 12+, Fushi's
+// own violet palette below that. A per-widget "light" / "dark" choice swaps in a fixed scheme.
 
 internal const val MAIN_ACTIVITY = "app.fushi.reader.MainActivity"
 
@@ -208,11 +216,49 @@ data class WidgetConfig(
     }
 }
 
+/** Below Android 12 there is no dynamic color: the app's default violet, light and dark. */
+private val FUSHI_LIGHT: ColorScheme = lightColorScheme(
+    primary = Color(0xFF5A2FD6),
+    onPrimary = Color(0xFFFFFFFF),
+    primaryContainer = Color(0xFFDCCFFF),
+    onPrimaryContainer = Color(0xFF24085F),
+    secondaryContainer = Color(0xFFECE6F6),
+    onSecondaryContainer = Color(0xFF24085F),
+    background = Color(0xFFF5F2FA),
+    onBackground = Color(0xFF1B1822),
+    surface = Color(0xFFFFFFFF),
+    onSurface = Color(0xFF1B1822),
+    surfaceVariant = Color(0xFFE3DCEF),
+    onSurfaceVariant = Color(0xFF5F596D),
+    outline = Color(0xFF8D869C),
+)
+
+private val FUSHI_DARK: ColorScheme = darkColorScheme(
+    primary = Color(0xFFCCB8FF),
+    onPrimary = Color(0xFF32108A),
+    primaryContainer = Color(0xFF4A31A0),
+    onPrimaryContainer = Color(0xFFECE1FF),
+    secondaryContainer = Color(0xFF36313F),
+    onSecondaryContainer = Color(0xFFECE1FF),
+    background = Color(0xFF121016),
+    onBackground = Color(0xFFECE8F2),
+    surface = Color(0xFF1E1B24),
+    onSurface = Color(0xFFECE8F2),
+    surfaceVariant = Color(0xFF36313F),
+    onSurfaceVariant = Color(0xFFAAA3B7),
+    outline = Color(0xFF7D768B),
+)
+
+/** The card is `surface`; a fixed dynamic scheme takes the tone the resource palette uses for it. */
 private fun schemeFor(context: Context, dark: Boolean): ColorScheme =
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+        if (dark) {
+            dynamicDarkColorScheme(context).let { it.copy(surface = it.surfaceContainer) }
+        } else {
+            dynamicLightColorScheme(context).let { it.copy(surface = it.surfaceContainerLowest) }
+        }
     } else {
-        if (dark) darkColorScheme() else lightColorScheme()
+        if (dark) FUSHI_DARK else FUSHI_LIGHT
     }
 
 @Composable
@@ -221,8 +267,10 @@ internal fun FushiTheme(mode: String, content: @Composable () -> Unit) {
     if (mode == "light" || mode == "dark") {
         val scheme = remember(mode) { schemeFor(context, mode == "dark") }
         GlanceTheme(colors = ColorProviders(light = scheme, dark = scheme), content = content)
-    } else {
+    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         GlanceTheme(content = content)
+    } else {
+        GlanceTheme(colors = ColorProviders(light = FUSHI_LIGHT, dark = FUSHI_DARK), content = content)
     }
 }
 
@@ -230,53 +278,33 @@ internal fun FushiTheme(mode: String, content: @Composable () -> Unit) {
 // Sizes
 // ---------------------------------------------------------------------------
 
-/** Size buckets every widget is drawn for (2x2 cells and up). */
-private val REGULAR_SIZES: Set<DpSize> = setOf(
-    DpSize(110.dp, 110.dp),
-    DpSize(110.dp, 220.dp),
-    DpSize(250.dp, 110.dp),
-    DpSize(250.dp, 220.dp),
-)
-
-internal val SIZES_RESPONSIVE: SizeMode = SizeMode.Responsive(REGULAR_SIZES)
-
-/**
- * Widths / heights at or below this are one launcher cell. Only widgets whose provider info lets
- * them shrink that far, and whose size mode is [SIZES_RESPONSIVE_COMPACT], ever see it.
- */
+/** Widths / heights at or below this are one launcher cell ([SizeClass.compact] layouts). */
 internal val COMPACT_MAX: Dp = 100.dp
 
-/**
- * [SIZES_RESPONSIVE] plus two one-cell buckets: [SizeClass.compact] layouts are drawn for these.
- * Responsive mode picks the largest bucket that fits, so a one-cell side always lands on a
- * compact bucket (the regular ones start at 110dp); 80dp tells a roomy cell from a tight one.
- */
-internal val SIZES_RESPONSIVE_COMPACT: SizeMode = SizeMode.Responsive(
-    REGULAR_SIZES + setOf(DpSize(40.dp, 40.dp), DpSize(80.dp, 80.dp)),
-)
+/** The widget's real size and what fits in it. [innerW] / [innerH] are inside the card padding. */
+internal class SizeClass(val width: Dp, val height: Dp) {
+    val wide: Boolean = width >= 220.dp
+    val tall: Boolean = height >= 190.dp
+    val compact: Boolean = width <= COMPACT_MAX || height <= COMPACT_MAX
+    val roomyCompact: Boolean = width >= 80.dp && height >= 80.dp
 
-internal class SizeClass(val wide: Boolean, val tall: Boolean, val compact: Boolean, val roomyCompact: Boolean) {
     /** Roomy in both directions: show the full layout. */
     val large: Boolean get() = wide && tall
+
+    val innerW: Dp = width - CARD_PADDING * 2
+    val innerH: Dp = height - CARD_PADDING * 2
 }
 
 @Composable
-internal fun sizeClass(): SizeClass {
-    val size = LocalSize.current
-    return SizeClass(
-        wide = size.width >= 220.dp,
-        tall = size.height >= 190.dp,
-        compact = size.width <= COMPACT_MAX || size.height <= COMPACT_MAX,
-        roomyCompact = size.width >= 80.dp && size.height >= 80.dp,
-    )
-}
+internal fun sizeClass(): SizeClass = LocalSize.current.let { SizeClass(it.width, it.height) }
 
 /**
- * Base for every Fushi widget: Responsive size set, per-instance preferences state,
- * theme override, and the snapshot collected inside the composition.
+ * Base for every Fushi widget: laid out for its exact size (covers, bars and heatmaps are drawn to
+ * fill the card, which size buckets cannot do), per-instance preferences state, theme override, and
+ * the snapshot collected inside the composition.
  */
 abstract class FushiGlanceWidget : GlanceAppWidget() {
-    override val sizeMode: SizeMode = SIZES_RESPONSIVE
+    override val sizeMode: SizeMode = SizeMode.Exact
     override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
 
     /**
@@ -342,24 +370,108 @@ internal fun rememberSnapshot(context: Context, profileId: Int? = null): WidgetS
 // Shared building blocks
 // ---------------------------------------------------------------------------
 
+internal val CARD_PADDING: Dp = 16.dp
+
+/**
+ * Rounded color fill. Corner clipping needs Android 12; below that a rounded shape drawable is
+ * tinted instead, so chips, bars and cards are not square there.
+ */
+internal fun GlanceModifier.fill(color: ColorProvider, radius: Dp): GlanceModifier =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        background(color).cornerRadius(radius)
+    } else {
+        val shape = when {
+            radius < 10.dp -> R.drawable.widget_fill_4
+            radius < 18.dp -> R.drawable.widget_fill_12
+            else -> R.drawable.widget_fill_24
+        }
+        background(ImageProvider(shape), colorFilter = ColorFilter.tint(color))
+    }
+
 @Composable
 internal fun WidgetRoot(
     url: String?,
     action: Action? = null,
-    padding: Dp = 12.dp,
+    padding: Dp = CARD_PADDING,
+    color: ColorProvider = GlanceTheme.colors.surface,
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
-    var modifier = GlanceModifier.fillMaxSize().background(GlanceTheme.colors.widgetBackground)
+    var modifier: GlanceModifier = GlanceModifier.fillMaxSize()
     modifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        modifier.cornerRadius(android.R.dimen.system_app_widget_background_radius)
+        modifier.background(color).cornerRadius(android.R.dimen.system_app_widget_background_radius)
     } else {
-        modifier.cornerRadius(20.dp)
+        modifier.fill(color, 24.dp)
     }
     modifier = modifier.padding(padding)
     if (action != null) modifier = modifier.clickable(action)
     else if (url != null) modifier = modifier.clickable(openLink(context, url))
     Box(modifier = modifier, content = content)
+}
+
+/** The quiet first line of every card: small icon + what this card is about. */
+@Composable
+internal fun CardTitle(
+    text: String,
+    icon: Int? = null,
+    modifier: GlanceModifier = GlanceModifier,
+    color: ColorProvider = GlanceTheme.colors.onSurfaceVariant,
+) {
+    Row(modifier = modifier.height(TITLE_HEIGHT), verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) {
+            Image(
+                provider = ImageProvider(icon),
+                contentDescription = null,
+                colorFilter = ColorFilter.tint(color),
+                modifier = GlanceModifier.size(18.dp),
+            )
+            Spacer(GlanceModifier.width(6.dp))
+        }
+        Text(
+            text,
+            maxLines = 1,
+            style = TextStyle(color = color, fontSize = 13.sp, fontWeight = FontWeight.Medium),
+        )
+    }
+}
+
+internal val TITLE_HEIGHT: Dp = 20.dp
+
+/** The one big value of a card, with an optional small unit after it. */
+@Composable
+internal fun BigText(
+    text: String,
+    size: Int,
+    unit: String = "",
+    color: ColorProvider = GlanceTheme.colors.onSurface,
+    unitColor: ColorProvider = GlanceTheme.colors.onSurfaceVariant,
+) {
+    Row(verticalAlignment = Alignment.Bottom) {
+        Text(
+            text,
+            maxLines = 1,
+            style = TextStyle(color = color, fontSize = size.sp, fontWeight = FontWeight.Bold),
+        )
+        if (unit.isNotEmpty()) {
+            Text(
+                unit,
+                maxLines = 1,
+                // Sits on the big text's baseline rather than on its descent.
+                modifier = GlanceModifier.padding(start = 4.dp, bottom = (size * 0.13f).dp),
+                style = TextStyle(color = unitColor, fontSize = 14.sp, fontWeight = FontWeight.Medium),
+            )
+        }
+    }
+}
+
+/** Height a line of [sp] text takes (Glance cannot measure; CJK fallback fonts are the tall ones). */
+internal fun lineH(sp: Int): Float = sp * 1.4f
+
+/** Largest size from [max] down to [min] at which [text] fits [width] on one line. */
+internal fun fitSp(text: String, width: Dp, max: Int, min: Int): Int {
+    var sp = max
+    while (sp > min && GoalsLayoutPolicy.estimateTextWidth(text, sp) > width.value) sp--
+    return sp
 }
 
 @Composable
@@ -371,7 +483,7 @@ internal fun Label(
 ) = Text(text, modifier = modifier, maxLines = 1, style = TextStyle(color = color, fontSize = size.sp))
 
 @Composable
-internal fun Title(text: String, size: Int = 15, maxLines: Int = 2, modifier: GlanceModifier = GlanceModifier) =
+internal fun Title(text: String, size: Int = 16, maxLines: Int = 2, modifier: GlanceModifier = GlanceModifier) =
     Text(
         text,
         modifier = modifier,
@@ -379,46 +491,39 @@ internal fun Title(text: String, size: Int = 15, maxLines: Int = 2, modifier: Gl
         style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = size.sp, fontWeight = FontWeight.Bold),
     )
 
+/** The card's main button. The card itself is the tap target, so this carries no action of its own. */
 @Composable
-internal fun Chip(text: String, modifier: GlanceModifier = GlanceModifier) {
+internal fun MainButton(
+    text: String,
+    modifier: GlanceModifier = GlanceModifier,
+    height: Dp = 44.dp,
+    color: ColorProvider = GlanceTheme.colors.primary,
+    onColor: ColorProvider = GlanceTheme.colors.onPrimary,
+) {
     Box(
-        modifier = modifier.cornerRadius(20.dp).background(GlanceTheme.colors.primary)
-            .padding(horizontal = 14.dp, vertical = 8.dp),
+        modifier = modifier.height(height).fill(color, height / 2).padding(horizontal = 18.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text,
             maxLines = 1,
-            style = TextStyle(color = GlanceTheme.colors.onPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium),
+            style = TextStyle(color = onColor, fontSize = 14.sp, fontWeight = FontWeight.Bold),
         )
     }
 }
 
+/** Thin progress line in the theme color. */
 @Composable
-internal fun Cover(media: WidgetMedia, bitmap: Bitmap?, modifier: GlanceModifier, glyphSize: Int = 24, hidden: Boolean = false) {
-    if (bitmap != null && !hidden) {
-        Image(
-            provider = ImageProvider(bitmap),
-            contentDescription = media.title,
-            contentScale = ContentScale.Crop,
-            modifier = modifier.cornerRadius(10.dp),
-        )
-    } else {
-        Box(
-            modifier = modifier.cornerRadius(10.dp).background(GlanceTheme.colors.primaryContainer),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                if (hidden) "" else glyphOf(media.title),
-                style = TextStyle(
-                    color = GlanceTheme.colors.onPrimaryContainer,
-                    fontSize = glyphSize.sp,
-                    fontWeight = FontWeight.Bold,
-                ),
-            )
-        }
-    }
-}
+internal fun Bar(
+    progress: Float,
+    modifier: GlanceModifier,
+    color: ColorProvider = GlanceTheme.colors.primary,
+) = LinearProgressIndicator(
+    progress = progress.coerceIn(0f, 1f),
+    modifier = modifier.height(4.dp),
+    color = color,
+    backgroundColor = GlanceTheme.colors.surfaceVariant,
+)
 
 /**
  * Generic "open Fushi" hint: the localized `openToSetUp` label. Before the app has pushed any
@@ -437,7 +542,7 @@ internal fun MessageHint(message: String, url: String = WidgetLinks.OPEN) {
             Text(
                 message,
                 maxLines = 4,
-                style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 13.sp),
+                style = TextStyle(color = GlanceTheme.colors.onSurfaceVariant, fontSize = 14.sp, fontWeight = FontWeight.Medium),
             )
         }
     }
@@ -472,7 +577,7 @@ internal const val RING_PX = 128
 private fun ringBitmap(frac: Float, px: Int): Bitmap {
     val bmp = Bitmap.createBitmap(px, px, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(bmp)
-    val strokePx = px * 0.13f
+    val strokePx = px * 0.115f
     val inset = strokePx / 2f + 1f
     val rect = RectF(inset, inset, px - inset, px - inset)
     val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -481,7 +586,7 @@ private fun ringBitmap(frac: Float, px: Int): Bitmap {
         strokeCap = Paint.Cap.ROUND
         color = android.graphics.Color.WHITE
     }
-    paint.alpha = 64
+    paint.alpha = 46
     canvas.drawArc(rect, 0f, 360f, false, paint)
     if (frac > 0f) {
         paint.alpha = 255
@@ -491,15 +596,33 @@ private fun ringBitmap(frac: Float, px: Int): Bitmap {
 }
 
 /**
- * Heatmap intensity color: 0 = empty cell, 1..4 = primary at rising opacity.
- * Resolved against the current night mode so it follows the widget theme.
+ * Heatmap colors by level: 0 = empty cell, 1..4 = the theme color mixed into it. Mixed separately for
+ * day and night, so a night-mode switch recolors the cells without a re-render.
  */
 @Composable
-internal fun heatColor(level: Int): ColorProvider {
+internal fun heatColors(): List<ColorProvider> {
     val context = LocalContext.current
-    if (level <= 0) return GlanceTheme.colors.surfaceVariant
-    val base = GlanceTheme.colors.primary.getColor(context)
-    return ColorProvider(base.copy(alpha = (0.25f * level).coerceAtMost(1f)))
+    val empty = GlanceTheme.colors.surfaceVariant
+    val full = GlanceTheme.colors.primary
+    return remember(empty, full) {
+        val day = nightContext(context, false)
+        val night = nightContext(context, true)
+        HEAT_MIX.map { t ->
+            DayNightColor(
+                day = lerp(empty.getColor(day), full.getColor(day), t),
+                night = lerp(empty.getColor(night), full.getColor(night), t),
+            )
+        }
+    }
+}
+
+private val HEAT_MIX: List<Float> = listOf(0f, 0.28f, 0.48f, 0.72f, 1f)
+
+private fun nightContext(context: Context, night: Boolean): Context {
+    val mode = if (night) Configuration.UI_MODE_NIGHT_YES else Configuration.UI_MODE_NIGHT_NO
+    val config = Configuration(context.resources.configuration)
+    config.uiMode = (config.uiMode and Configuration.UI_MODE_NIGHT_MASK.inv()) or mode
+    return context.createConfigurationContext(config)
 }
 
 /** Bucket minutes into 0..4 relative to the busiest day of the series. */
@@ -507,11 +630,6 @@ internal fun heatLevel(minutes: Int, peak: Int): Int = when {
     minutes <= 0 -> 0
     peak <= 0 -> 1
     else -> (1 + (minutes.toFloat() / peak * 3.999f).toInt()).coerceIn(1, 4)
-}
-
-@Composable
-internal fun HeatCell(level: Int, modifier: GlanceModifier) {
-    Box(modifier = modifier.cornerRadius(3.dp).background(heatColor(level))) {}
 }
 
 @Composable

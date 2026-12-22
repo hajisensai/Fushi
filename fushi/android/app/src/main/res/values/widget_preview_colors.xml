@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Picker previews of the home-screen widgets (layout-v31/widget_preview_*): the roles the live widgets use (widgets/WidgetCommon.kt). -->
+<resources>
+    <color name="widget_preview_card">#FFFFFF</color>
+    <color name="widget_preview_ink">#1B1822</color>
+    <color name="widget_preview_sub">#5F596D</color>
+    <color name="widget_preview_accent">#5A2FD6</color>
+    <color name="widget_preview_on_accent">#FFFFFF</color>
+    <color name="widget_preview_accent_soft">#DCCFFF</color>
+    <color name="widget_preview_on_accent_soft">#24085F</color>
+    <color name="widget_preview_track">#E3DCEF</color>
+</resources>

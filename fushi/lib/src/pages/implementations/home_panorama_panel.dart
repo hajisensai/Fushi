@@ -22,16 +22,9 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 
 class HomePanoramaPanel extends ConsumerWidget {
-  const HomePanoramaPanel({
-    super.key,
-    required this.onOpen,
-    this.poster = false,
-  });
+  const HomePanoramaPanel({super.key, required this.onOpen});
 
   final PanoramaOpenWork onOpen;
-
-  /// true = 海报色块外观。
-  final bool poster;
 
   void _openFullscreen(BuildContext context) {
     unawaited(
@@ -74,8 +67,6 @@ class HomePanoramaPanel extends ConsumerWidget {
         tapKey: const ValueKey<String>('home-panorama-banner'),
         title: t.home_panel_panorama_title,
         icon: FushiIcons.blur,
-        hueKey: HomeWidgetKind.panorama.id,
-        poster: poster,
         dense: homeWidgetIsDense(cell.maxHeight),
         onTap: hasWorks ? () => _openFullscreen(context) : null,
         child: LayoutBuilder(

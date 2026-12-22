@@ -3,14 +3,16 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_preview_bg"
-    android:orientation="vertical"
-    android:padding="12dp">
+    android:padding="16dp"
+    android:orientation="vertical">
+    <TextView android:layout_width="wrap_content" android:layout_height="20dp"
+        android:drawablePadding="6dp" android:gravity="center_vertical"
+        android:text="Word of the day" android:textSize="13sp" android:textColor="@color/widget_preview_sub" android:fontFamily="sans-serif-medium" />
+    <FrameLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1" />
     <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:text="Word of the day" android:textSize="12sp" android:textColor="@android:color/system_accent1_600" />
+        android:text="朧げ" android:textSize="32sp" android:textColor="@color/widget_preview_ink" android:fontFamily="serif" />
     <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:text="勉強" android:textSize="28sp" android:textColor="@android:color/system_neutral1_900" android:textStyle="bold" />
+        android:text="おぼろげ" android:textSize="13sp" android:textColor="@color/widget_preview_sub" />
     <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:text="べんきょう" android:textSize="13sp" android:textColor="@android:color/system_accent1_600" />
-    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:text="study; diligence" android:textSize="13sp" android:textColor="@android:color/system_neutral2_700" />
+        android:text="hazy; dim; faint" android:textSize="14sp" android:textColor="@color/widget_preview_ink" />
 </LinearLayout>

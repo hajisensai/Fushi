@@ -16,7 +16,6 @@ Future<List<int>> _pump(
   required int? count,
   required bool apple,
   Size size = const Size(180, 120),
-  bool poster = false,
 }) async {
   tester.view.physicalSize = const Size(1000, 800);
   tester.view.devicePixelRatio = 1;
@@ -40,7 +39,6 @@ Future<List<int>> _pump(
               child: HomePendingCardsPanel(
                 count: count,
                 onOpen: () => opened.add(1),
-                poster: poster,
               ),
             ),
           ),
@@ -105,21 +103,12 @@ void main() {
         expect(tester.takeException(), isNull);
       });
 
-      testWidgets('最矮的格子与海报色块都不溢出', (WidgetTester tester) async {
+      testWidgets('最矮的格子不溢出', (WidgetTester tester) async {
         await _pump(
           tester,
           count: 128,
           apple: apple,
           size: const Size(150, 96),
-        );
-        expect(tester.takeException(), isNull);
-        expect(find.byKey(_countKey), findsOneWidget);
-        await _pump(
-          tester,
-          count: 128,
-          apple: apple,
-          size: const Size(150, 96),
-          poster: true,
         );
         expect(tester.takeException(), isNull);
         expect(find.byKey(_countKey), findsOneWidget);
