@@ -606,8 +606,6 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
     'label',
     'book_title',
     'chapter_key',
-    'custom_title',
-    'note',
   ], _kPlain),
   NotStoredPathText('clipboard_history', <String>['content'], _kPlain),
   NotStoredPathText('collection_book_aliases', <String>[
