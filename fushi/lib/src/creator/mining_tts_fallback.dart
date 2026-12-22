@@ -129,16 +129,31 @@ class MiningTtsFallbackVoice {
 
 /// 一份声音选择管的是词语还是例句：两份分开记，格式与解析相同。
 enum TtsVoiceUse {
-  word(kMiningTtsFallbackVoicePref, kTtsLanguageVoicesPref),
-  sentence(kSentenceTtsVoicePref, kSentenceTtsLanguageVoicesPref);
+  word,
+  sentence;
 
-  const TtsVoiceUse(this.voicePref, this.languageVoicesPref);
+  /// 通用声音的存值（空串 = 没设过）。
+  Object? _readVoice(PrefStore prefs) => switch (this) {
+    word => prefs.getPref(kMiningTtsFallbackVoicePref, defaultValue: ''),
+    sentence => prefs.getPref(kSentenceTtsVoicePref, defaultValue: ''),
+  };
 
-  /// 通用声音的偏好键。
-  final String voicePref;
+  Future<void> _writeVoice(PrefStore prefs, String wire) => switch (this) {
+    word => prefs.setPref(kMiningTtsFallbackVoicePref, wire),
+    sentence => prefs.setPref(kSentenceTtsVoicePref, wire),
+  };
 
-  /// 按内容语言指定的声音映射的偏好键。
-  final String languageVoicesPref;
+  /// 按内容语言指定的声音映射的存值（JSON；空串 = 没设过）。
+  Object? _readLanguageVoices(PrefStore prefs) => switch (this) {
+    word => prefs.getPref(kTtsLanguageVoicesPref, defaultValue: ''),
+    sentence => prefs.getPref(kSentenceTtsLanguageVoicesPref, defaultValue: ''),
+  };
+
+  Future<void> _writeLanguageVoices(PrefStore prefs, String json) =>
+      switch (this) {
+        word => prefs.setPref(kTtsLanguageVoicesPref, json),
+        sentence => prefs.setPref(kSentenceTtsLanguageVoicesPref, json),
+      };
 }
 
 /// 声音按主语言选择（英语 en-US / en-GB 共用，中文简繁共用）。
@@ -157,7 +172,7 @@ Map<String, MiningTtsFallbackVoice> ttsLanguageVoices(
   PrefStore prefs, {
   TtsVoiceUse use = TtsVoiceUse.word,
 }) {
-  final Object? raw = prefs.getPref(use.languageVoicesPref, defaultValue: '');
+  final Object? raw = use._readLanguageVoices(prefs);
   final Map<String, MiningTtsFallbackVoice> result =
       <String, MiningTtsFallbackVoice>{};
   if (raw is! String || raw.isEmpty) return result;
@@ -197,8 +212,8 @@ Future<void> setTtsLanguageVoice(
   } else {
     map[key] = voice;
   }
-  await prefs.setPref(
-    use.languageVoicesPref,
+  await use._writeLanguageVoices(
+    prefs,
     jsonEncode(<String, String>{
       for (final MapEntry<String, MiningTtsFallbackVoice> e in map.entries)
         e.key: e.value.wire,
@@ -225,7 +240,7 @@ MiningTtsFallbackVoice? ttsFallbackVoiceOverrideOf(
     )[key];
     if (selected != null) return selected;
   }
-  final Object? raw = prefs.getPref(use.voicePref, defaultValue: '');
+  final Object? raw = use._readVoice(prefs);
   if (raw is! String || raw.isEmpty) return null;
   return MiningTtsFallbackVoice.parse(raw);
 }
@@ -316,7 +331,7 @@ Future<void> setMiningTtsFallbackVoice(
   PrefStore prefs,
   MiningTtsFallbackVoice voice, {
   TtsVoiceUse use = TtsVoiceUse.word,
-}) => prefs.setPref(use.voicePref, voice.wire);
+}) => use._writeVoice(prefs, voice.wire);
 
 /// 本平台制卡兜底用的系统语音引擎名（专有名词，不翻译）；null = 本平台没有。
 ///

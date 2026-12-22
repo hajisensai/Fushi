@@ -813,6 +813,7 @@ void main() {
           200,
         ),
       );
+      // 屏障：写流程结束时偏好与状态都已落定。
       await pumpRealUntil(tester, () => finished, what: '写流程结束');
       expect(
         SrsDonationPrefs(prefs).read().contentChoice,
