@@ -121,6 +121,24 @@ test('整集字幕轨：bridge cues → providers store → 节流后整轨投�
   });
 });
 
+test('bilibili 换分 P：上一 P 的轨投一次空轨给 Dart（空轨不参与选轨），不投没有语言段的假 key', () => {
+  const sb = makeSandbox({ hostname: 'www.bilibili.com', pathname: '/video/BV1Este6wExx' });
+  const p = '/video/BV1Este6wExx';
+  deliver(sb, { __fushiStream: 'episode', path: p, episode: '1', status: 'ok' });
+  deliver(sb, {
+    __fushiStream: 'cues', path: p, episode: '1', lang: '中文', languageCode: 'zh-CN', format: 'bbjson',
+    text: JSON.stringify({ body: [{ from: 1, to: 2, content: '第一 P' }] }),
+  });
+  runTimeouts(sb);
+  sb.posted.length = 0;
+  deliver(sb, { __fushiStream: 'episode', path: p, episode: '2', status: 'none' });
+  runTimeouts(sb);
+  const tracks = sb.posted.filter((x) => x.payload.type === 'track');
+  assert.strictEqual(tracks.length, 1);
+  assert.strictEqual(tracks[0].payload.key, 'www.bilibili.com/video/BV1Este6wExx|中文');
+  assertPlainEqual(tracks[0].payload.cues, []);
+});
+
 test('同一轨 250ms 内多次变化合并成一次投递（DOM 采样逐字扩长不刷屏）', () => {
   const sb = makeSandbox();
   sb.window.fushiEpisodeCues['k|live'] = [{ startMs: 0, endMs: 1, text: 'a' }];

@@ -11,8 +11,8 @@ function fushiSite() {
   const h = location.hostname;
   if (h.endsWith('netflix.com')) return 'netflix';
   if (h.endsWith('youtube.com') || h === 'youtu.be') return 'youtube';
-  // bilibili.com（大陆站）。注意与 bilibili.tv（国际站，走 stream-bridge 抓字幕）不同域，
-  // 两者的接口与字幕来源都不一样，别合成一个判定。
+  // bilibili.com（大陆站）。注意与 bilibili.tv（国际站）不同域：两者都由 stream-bridge 抓字幕，
+  // 但接口、字幕来源和制卡能力都不一样，别合成一个判定。
   if (h === 'bilibili.com' || h.endsWith('.bilibili.com')) return 'bilibili';
   return 'other';
 }
@@ -763,7 +763,7 @@ window.addEventListener('message', (e) => {
 // 面板只剩预取的下一集轨（列表空）。接收端就位后立刻请求 bridge 重放已存档的 cue 消息，消除时序运气。
 try { window.postMessage({ __fushiNf: 'replayCues' }, '/'); } catch (_) {}
 // ── asb 移植：通用流媒体字幕桥（stream-bridge.js，MAIN 世界）→ store ──
-// TVer / Bilibili.tv / Hulu JP / Prime Video 的主世界桥抓到整集字幕原文后经
+// TVer / Bilibili.tv / bilibili.com / Hulu JP / Prime Video 的主世界桥抓到整集字幕原文后经
 // {__fushiStream:'cues'} 送到这里，按 format 分派解析器写进 fushiEpisodeCues。
 // 轨 key 用桥捕获时的 host+path（与 fushiVideoKey 的通用回落同构）——SPA 换集后
 // 消息晚到也落在正确的视频 key 下。存档/重放握手与 netflix-bridge 相同。
@@ -798,8 +798,44 @@ function fushiAsrWords(words) {
   return words.flatMap((w) => (w && typeof w.text === 'string' && w.text && Number.isFinite(w.offsetMs)
     ? [{ offsetMs: w.offsetMs, text: w.text }] : []));
 }
+// 同一视频 key 下的分集身份（bilibili 分 P：地址只换 `?p=`，key 不变）。桥在 cue 之前先发
+// {__fushiStream:'episode', episode, status}：换了一集就清掉上一集登记的轨，否则没有字幕的分 P
+// 会继续显示上一 P 的字幕。status 记进 fushiSubtitleAvailability，空列表据此说明是「没有字幕」
+// 还是「要登录站点」（'ok' / 'none' / 'login'）。
+const fushiStreamEpisodes = Object.create(null); // videoKey → { episode, keys: [轨 key] }
+const fushiSubtitleAvailability = Object.create(null); // videoKey → status
+window.fushiSubtitleAvailability = fushiSubtitleAvailability;
+function fushiStreamVideoKey(msg) {
+  return String(msg.videoKey ||
+    (location.hostname + (msg.path || location.pathname))).replace(/\|/g, '_');
+}
+function fushiOnStreamEpisode(msg) {
+  try {
+    const episode = String(msg.episode || '');
+    if (!episode) return;
+    const vidKey = fushiStreamVideoKey(msg);
+    const previous = fushiStreamEpisodes[vidKey];
+    if (!previous || previous.episode !== episode) {
+      const stale = previous ? previous.keys : [];
+      for (const key of stale) {
+        delete fushiEpisodeCues[key];
+        delete fushiTrackLabels[key];
+        delete fushiTrackLangCodes[key];
+      }
+      fushiStreamEpisodes[vidKey] = { episode: episode, keys: [] };
+      fushiSubtitleAvailability[vidKey] = String(msg.status || 'ok');
+      stale.forEach(fushiNotifyPanel); // 消费端按 key 重读 store：读不到就是这条轨没了
+      return;
+    }
+    fushiSubtitleAvailability[vidKey] = String(msg.status || 'ok');
+  } catch (_) {}
+}
 function fushiOnStreamCues(msg) {
   try {
+    const vidKey = fushiStreamVideoKey(msg);
+    const current = msg.episode ? fushiStreamEpisodes[vidKey] : null;
+    // 上一集的字幕下载完时已经换集：丢掉，不混进这一集。
+    if (current && current.episode !== String(msg.episode)) return;
     let cues;
     const asr = msg.asr === true && msg.format === 'cues';
     if (msg.format === 'cues' && Array.isArray(msg.cues)) {
@@ -816,10 +852,9 @@ function fushiOnStreamCues(msg) {
     else if (msg.format === 'bbjson') cues = parseBilibiliJson(msg.text);
     else cues = parseWebVtt(msg.text); // webvtt / srt（parseWebVtt 兼容 SRT 块）
     if (!cues || !cues.length) return;
-    const vidKey = String(msg.videoKey ||
-      (location.hostname + (msg.path || location.pathname))).replace(/\|/g, '_');
     const lang = String(msg.lang || 'und').replace(/\|/g, '_');
     const key = vidKey + '|' + lang;
+    if (current && current.keys.indexOf(key) < 0) current.keys.push(key);
     fushiNoteStreamTrackLang(key, lang, msg.languageCode);
     if (asr) fushiStoreAsrTrack(key, cues);
     else {
@@ -839,8 +874,7 @@ window.fushiLazyTracks = fushiLazyTracks;
 function fushiOnStreamTracks(msg) {
   try {
     if (!Array.isArray(msg.tracks)) return;
-    const vidKey = String(msg.videoKey ||
-      (location.hostname + (msg.path || location.pathname))).replace(/\|/g, '_');
+    const vidKey = fushiStreamVideoKey(msg);
     for (const t of msg.tracks) {
       const lang = String((t && t.lang) || '').replace(/\|/g, '_');
       if (!lang) continue;
@@ -891,6 +925,7 @@ window.fushiRequestLazyTrack = function (key) {
 window.addEventListener('message', (e) => {
   if (e.source !== window || !e.data) return;
   if (e.data.__fushiStream === 'cues') fushiOnStreamCues(e.data);
+  else if (e.data.__fushiStream === 'episode') fushiOnStreamEpisode(e.data);
   else if (e.data.__fushiStream === 'tracks') fushiOnStreamTracks(e.data);
   else if (e.data.__fushiStream === 'cuesFailed') fushiOnStreamCuesFailed(e.data);
 });

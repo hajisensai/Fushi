@@ -1671,6 +1671,8 @@
       ok: true,
       videoKey: videoKey(),
       hasVideo: !!videoEl(),
+      // 站点桥报来的「这个视频有没有字幕」（'none' / 'login'），空列表据此说明原因；没报过为空串。
+      availability: (window.fushiSubtitleAvailability && window.fushiSubtitleAvailability[videoKey()]) || '',
       activeLang: st.activeLang,
       secondaryLang: (secondaryTrack(tracks) || {}).lang || '',
       currentTimeMs: videoTimeMs(),
