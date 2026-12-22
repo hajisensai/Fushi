@@ -1561,48 +1561,32 @@ class _JumpChip extends StatelessWidget {
 
   /// Apple：macOS 27 系统设置 / iOS 27 的无底文字标签——未选中透明、label 色
   /// regular；选中是中性灰（secondaryFill）胶囊底 + semibold，不用强调色实心。
-  /// 字号随 [FushiAppleMetrics]（桌面宽窗 13 / 触屏与窄窗 15）。填色按设置弹簧
-  /// 过渡（[SettingsSpringValue]），按下缩放（[FushiPressScale]）。
+  /// 字号随 [FushiAppleMetrics]（桌面宽窗 13 / 触屏与窄窗 15）。按钮本体
+  /// 是 [CupertinoButton]（[FushiPlainButton]）。
   Widget _buildApple(BuildContext context) {
     final FushiAppleColors colors = appleColorsOf(context);
     final bool desktop = FushiAppleMetrics.of(context).desktop;
     final double macScale = fushiAppleMacScale(context);
-    final Color active = colors.secondaryFill;
-    final Color idle = active.withValues(alpha: 0);
     return KeyedSubtree(
       key: valueKey,
-      child: SettingsSpringValue(
-        value: selected ? 1 : 0,
-        builder: (BuildContext context, double t, Widget? _) {
-          final double c = t.clamp(0.0, 1.0);
-          return FushiPressScale(
-            child: Material(
-              color: Color.lerp(idle, active, c),
-              shape: const StadiumBorder(),
-              clipBehavior: Clip.antiAlias,
-              child: InkWell(
-                onTap: onTap,
-                splashFactory: NoSplash.splashFactory,
-                hoverColor: colors.tertiaryFill,
-                highlightColor: colors.fill,
-                child: Padding(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: desktop ? 10 * macScale : 12,
-                    vertical: desktop ? 4 * macScale : 6,
-                  ),
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    style: SettingsSectionJumpBar.appleLabelStyleOf(
-                      context,
-                      selected ? FontWeight.w600 : FontWeight.w400,
-                    ),
-                  ),
-                ),
-              ),
+      child: FushiPlainButton(
+        onPressed: onTap,
+        fill: selected ? colors.secondaryFill : null,
+        borderRadius: const BorderRadius.all(Radius.circular(999)),
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: desktop ? 10 * macScale : 12,
+            vertical: desktop ? 4 * macScale : 6,
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            style: SettingsSectionJumpBar.appleLabelStyleOf(
+              context,
+              selected ? FontWeight.w600 : FontWeight.w400,
             ),
-          );
-        },
+          ),
+        ),
       ),
     );
   }

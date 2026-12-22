@@ -352,13 +352,21 @@ class _TorrentSettingsSectionState
     String? footer,
   }) {
     if (rows.isEmpty) return SizedBox.shrink(key: ValueKey<String>(key));
+    final bool attachFooter = settingsAppleRowInset(context) != null;
     return Column(
       key: ValueKey<String>(key),
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        AdaptiveSettingsSection(title: title, children: rows),
-        if (footer != null) SettingsSectionFooter(footer),
+        // Apple：脚注归分组管，贴在自己的卡片下方。
+        AdaptiveSettingsSection(
+          title: title,
+          footer: footer != null && attachFooter
+              ? SettingsSectionFooter(footer, attached: true)
+              : null,
+          children: rows,
+        ),
+        if (footer != null && !attachFooter) SettingsSectionFooter(footer),
       ],
     );
   }
@@ -417,7 +425,8 @@ class _TorrentSettingsSectionState
       id: id,
       label: label,
       initial: value == 0 ? '' : '$value',
-      hint: hint,
+      // 0 显示成空框：没有专门的占位时也要看得出当前是 0。
+      hint: hint ?? '0',
       subtitle: subtitle,
       keyboard: TextInputType.number,
       onChanged: onChanged,
@@ -1037,12 +1046,12 @@ class _TorrentSettingsSectionState
           // ---- 队列（同时活动的任务 / 上传槽）----
           _group(
             key: 'downloads.group.queue',
-            footer: t.video_setting_torrent_zero_default,
             rows: <Widget>[
               _numRow(
                 id: 'downloads.video_setting_torrent_active_downloads',
                 label: t.video_setting_torrent_active_downloads,
                 value: c.maxActiveDownloads,
+                hint: t.video_setting_torrent_zero_default,
                 onChanged: (String v) => _commit(
                   (QbConnectionConfig c) =>
                       c.copyWith(maxActiveDownloads: _nonNegInt(v)),
@@ -1052,6 +1061,7 @@ class _TorrentSettingsSectionState
                 id: 'downloads.video_setting_torrent_active_seeds',
                 label: t.video_setting_torrent_active_seeds,
                 value: c.maxActiveSeeds,
+                hint: t.video_setting_torrent_zero_default,
                 onChanged: (String v) => _commit(
                   (QbConnectionConfig c) =>
                       c.copyWith(maxActiveSeeds: _nonNegInt(v)),
@@ -1061,6 +1071,7 @@ class _TorrentSettingsSectionState
                 id: 'downloads.video_setting_torrent_upload_slots',
                 label: t.video_setting_torrent_upload_slots,
                 value: c.maxUploadSlots,
+                hint: t.video_setting_torrent_zero_default,
                 onChanged: (String v) => _commit(
                   (QbConnectionConfig c) =>
                       c.copyWith(maxUploadSlots: _nonNegInt(v)),

@@ -69,6 +69,7 @@
   "settings_downloads_routing_hint": "パスの対応付けと保存先の動画ソース",
   "settings_downloads_routing_title": "完了したダウンロード",
   "settings_downloads_summary": "エンジン、トラッカーと完了したダウンロードの保存先",
+  "settings_field_unset": "未設定",
   "settings_floating_ball_section_display": "表示",
   "settings_free_software_additional_terms": "追加条項（GPLv3 第 7 条）",
   "settings_free_software_channels": "公式の入手先",

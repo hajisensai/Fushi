@@ -69,6 +69,7 @@
   "settings_downloads_routing_hint": "Correspondance des chemins et source vidéo cible",
   "settings_downloads_routing_title": "Téléchargements terminés",
   "settings_downloads_summary": "Moteurs, trackers et destination des téléchargements terminés",
+  "settings_field_unset": "Non défini",
   "settings_floating_ball_section_display": "Affichage",
   "settings_free_software_additional_terms": "Conditions supplémentaires (section 7 de la GPLv3)",
   "settings_free_software_channels": "Canaux officiels",

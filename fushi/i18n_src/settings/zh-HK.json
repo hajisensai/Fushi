@@ -69,6 +69,7 @@
   "settings_downloads_routing_hint": "路徑對應與目標影片來源",
   "settings_downloads_routing_title": "已完成的下載",
   "settings_downloads_summary": "引擎、Tracker 與下載完成後的去向",
+  "settings_field_unset": "未設定",
   "settings_floating_ball_section_display": "顯示",
   "settings_free_software_additional_terms": "附加條款（GPLv3 第 7 節）",
   "settings_free_software_channels": "官方渠道",

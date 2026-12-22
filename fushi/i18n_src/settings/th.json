@@ -69,6 +69,7 @@
   "settings_downloads_routing_hint": "การแมปเส้นทางและแหล่งวิดีโอปลายทาง",
   "settings_downloads_routing_title": "การดาวน์โหลดที่เสร็จสิ้น",
   "settings_downloads_summary": "เอนจิน แทร็กเกอร์ และตำแหน่งของไฟล์ที่ดาวน์โหลดเสร็จ",
+  "settings_field_unset": "ยังไม่ได้ตั้งค่า",
   "settings_floating_ball_section_display": "การแสดงผล",
   "settings_free_software_additional_terms": "ข้อกำหนดเพิ่มเติม (GPLv3 มาตรา 7)",
   "settings_free_software_channels": "ช่องทางอย่างเป็นทางการ",

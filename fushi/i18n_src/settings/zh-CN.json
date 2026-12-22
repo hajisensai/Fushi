@@ -69,6 +69,7 @@
   "settings_downloads_routing_hint": "路径映射与目标视频来源",
   "settings_downloads_routing_title": "下载完成后",
   "settings_downloads_summary": "引擎、Tracker 与下载完成后的去向",
+  "settings_field_unset": "未设置",
   "settings_floating_ball_section_display": "显示",
   "settings_free_software_additional_terms": "附加条款（GPLv3 第 7 节）",
   "settings_free_software_channels": "官方渠道",

@@ -69,6 +69,7 @@
   "settings_downloads_routing_hint": "Path mapping and target video source",
   "settings_downloads_routing_title": "Completed downloads",
   "settings_downloads_summary": "Engines, trackers and where finished downloads go",
+  "settings_field_unset": "Not set",
   "settings_floating_ball_section_display": "Display",
   "settings_free_software_additional_terms": "Additional terms (GPLv3 section 7)",
   "settings_free_software_channels": "Official channels",

@@ -49,6 +49,12 @@ export 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 
 // ─────────────────────── Apple 26 内容层原语 ───────────────────────
 
+/// Apple 分组里设置行的水平内边距 = [FushiAppleMetrics.rowHorizontal]，与分隔线、
+/// 分组标题、输入行同一个值（各取各的会让同组几行文字左右错开）；不是「玻璃」
+/// 设计系统时 null（调用方用各自的默认）。
+double? settingsAppleRowInset(BuildContext context) =>
+    isGlassDesign(context) ? FushiAppleMetrics.of(context).rowHorizontal : null;
+
 /// Apple 26 内容层（inset grouped 列表 / 卡片）的度量，按平台分两档：
 /// 触屏（iOS / Android）取 iOS 26 的 inset grouped 尺寸，桌面取 macOS 26 的
 /// 紧凑尺寸。按 [ThemeData.platform] 判，测试可经主题覆盖平台。

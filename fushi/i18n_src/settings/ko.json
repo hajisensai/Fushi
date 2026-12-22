@@ -69,6 +69,7 @@
   "settings_downloads_routing_hint": "경로 매핑 및 대상 동영상 소스",
   "settings_downloads_routing_title": "완료된 다운로드",
   "settings_downloads_summary": "엔진, 트래커, 다운로드 완료 파일 위치",
+  "settings_field_unset": "설정 안 됨",
   "settings_floating_ball_section_display": "표시",
   "settings_free_software_additional_terms": "추가 조항(GPLv3 제7조)",
   "settings_free_software_channels": "공식 배포처",

@@ -69,6 +69,7 @@
   "settings_downloads_routing_hint": "Asignación de rutas y fuente de vídeo de destino",
   "settings_downloads_routing_title": "Descargas completadas",
   "settings_downloads_summary": "Motores, trackers y destino de las descargas terminadas",
+  "settings_field_unset": "Sin definir",
   "settings_floating_ball_section_display": "Visualización",
   "settings_free_software_additional_terms": "Términos adicionales (sección 7 de la GPLv3)",
   "settings_free_software_channels": "Canales oficiales",

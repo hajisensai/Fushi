@@ -5,6 +5,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -137,12 +138,11 @@ abstract interface class FushiAppleFormRowField {}
 
 /// 子树里的 Apple 文本输入框是 inset grouped 分组的一整行，按表单行排：
 ///
-/// - iOS 档：行高 = [FushiAppleMetrics.rowMinHeight]、无填充框无描边，行间分隔线
-///   由分组画。只有标题（`labelText`）时标题当占位文字（写法①，Contacts /
-///   「新建提醒事项」）；标题 + 占位都有时左标题、右侧右对齐输入（写法②，
-///   SwiftUI `LabeledContent` / Settings）。多行是行内多行，不加外框。
-/// - macOS 档（[FushiAppleMetrics.desktop]）：macOS 27 grouped Form 行——左标题、
-///   右侧 NSTextField 式小圆角输入框（白 / 深灰底 + 0.5px 描边 + 聚焦环）。
+/// 一律按 iPhone「设置」（用户 2026-12-22 拍板以 iPhone 为准，桌面宽窗不换成
+/// macOS 的白底描边框）：行高 = [FushiAppleMetrics.rowMinHeight]、无填充框无描边，
+/// 行间分隔线由分组画。标题 + 占位都有时左标题、右侧右对齐输入（SwiftUI
+/// `LabeledContent`）；只有标题（`labelText`）时触屏档标题当占位文字（Contacts /
+/// 「新建提醒事项」），桌面宽窗仍是左标题。多行是行内多行，不加外框。
 ///
 /// 纯语义作用域，本身不画任何东西；MD3 下不读它。
 ///
@@ -1483,9 +1483,7 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
           .merge(_c.style),
     );
 
-    // inset grouped 分组的一整行（[FushiAppleFormRowScope]）：表单行。iOS 档只有
-    // 标题时标题当占位（写法①），标题 + 占位都有时左标题、右侧右对齐输入
-    // （写法②）；macOS 档有标题就是「左标题 + 右输入框」。
+    // inset grouped 分组的一整行（[FushiAppleFormRowScope]）：iPhone 表单行，无框。
     final FushiAppleFormRowScope? rowScope = FushiAppleFormRowScope.maybeOf(
       context,
     );
@@ -1494,9 +1492,8 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
         decoration != null &&
         !_isSearchDecoration(decoration) &&
         !_c.expands;
-    // 数值字段（字号、像素、秒数这类）在表单行里是 SwiftUI `LabeledContent` /
-    // macOS 27 设置的写法：左标题、右侧一枚右对齐的窄框，单位与重置钮排在框外。
-    // 撑满一整行的宽框 + 框内单位是表单录入的形态，放数值显得不像系统设置。
+    // 数值字段（字号、像素、秒数这类）在表单行里是 SwiftUI `LabeledContent` 的
+    // 写法：左标题、右侧右对齐的数字，单位与重置钮排在数字后面。
     final bool numericFormRow =
         formRow &&
         _c.maxLines == 1 &&
@@ -1514,15 +1511,17 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
             numericFormRow ||
             decoration!.hintText != null ||
             (rowScope!.label == null && decoration.label != null));
-    final String? fieldPlaceholder = formRow && !formLabeled
+    // 表单行没有框：空着又没有占位时右侧什么都看不见，不知道能点（多行输入除外）。
+    final String? fieldPlaceholder = !formRow
+        ? null
+        : !formLabeled
         ? (decoration.hintText ?? formLabelText)
+        : decoration.hintText == null && _c.maxLines == 1
+        ? t.settings_field_unset
         : null;
     final TextAlign? fieldAlign = numericFormRow
         ? TextAlign.end
-        : formLabeled &&
-              !desktop &&
-              _c.maxLines == 1 &&
-              _c.textAlign == TextAlign.start
+        : formLabeled && _c.maxLines == 1 && _c.textAlign == TextAlign.start
         ? TextAlign.end
         : null;
     Widget buildField([_FieldShell shell = const _FieldShell()]) =>
@@ -1768,14 +1767,11 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
 
     if (formRow) {
       final String? rowHelper = rowScope.helper;
-      // 数值字段：窄框（macOS 带框、iOS 无框右对齐文字）+ 框外单位 / 尾部钮。
+      // 数值字段：右对齐的数字 + 单位 / 尾部钮。宽度要装得下「0 = 不限」这类占位。
       late final Widget numericField = Row(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          SizedBox(
-            width: desktop ? 60 * macScale : 96,
-            child: desktop ? buildShell() : buildField(),
-          ),
+          SizedBox(width: desktop ? 120 * macScale : 140, child: buildField()),
           if (suffix != null) ...<Widget>[
             SizedBox(width: (desktop ? 6 * macScale : 6)),
             suffix,
@@ -1790,11 +1786,7 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
         context,
         field: numericFormRow
             ? numericField
-            : (desktop
-                  ? buildShell(prefix: shellPrefix, suffix: shellSuffix)
-                  : buildField(
-                      _FieldShell(prefix: shellPrefix, suffix: shellSuffix),
-                    )),
+            : buildField(_FieldShell(prefix: shellPrefix, suffix: shellSuffix)),
         leading: rowScope.leading,
         label: formLabeled ? formLabel : null,
         labelColor: enabled && hasError ? apple.destructive : apple.label,
@@ -1872,15 +1864,13 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
 
   /// inset grouped 分组里的一整行（[FushiAppleFormRowScope]）：[CupertinoFormRow]。
   ///
-  /// iOS 档：行高 [FushiAppleMetrics.rowMinHeight]、左右 [FushiAppleMetrics.rowHorizontal]，
-  /// [field] 是无壳的输入行（无填充、无描边），分隔线由分组画；键盘 / 手柄导航
-  /// 落到行上时画一圈强调色描边（与 [FushiAppleRow] 的焦点描边同口径），触屏点
-  /// 进来只有光标。macOS 档：[field] 是 NSTextField 式小框（自带聚焦环），左边
-  /// 是行标题。说明 / 错误 / 计数排在行内下方，与行文字左对齐。
+  /// 行高 [FushiAppleMetrics.rowMinHeight]、左右 [FushiAppleMetrics.rowHorizontal]，
+  /// [field] 是无壳的输入行（无填充、无描边），分隔线由分组画；触屏档键盘 / 手柄
+  /// 导航落到行上时画一圈强调色描边（与 [FushiAppleRow] 的焦点描边同口径），指针
+  /// 点进来只有光标。说明 / 错误 / 计数排在行内下方，与行文字左对齐。
   ///
-  /// [inlineControl]（数值窄框）与开关 / 步进行同一种排法：标题和说明叠在左列，
-  /// 控件在右侧整行竖直居中。说明若排在整行下方，比文字高的框会把标题撑开、说明
-  /// 掉得很远。
+  /// [inlineControl]（数值）与开关 / 步进行同一种排法：标题和说明叠在左列，数字在
+  /// 右侧整行竖直居中。
   Widget _buildFormRow(
     BuildContext context, {
     required Widget field,

@@ -792,20 +792,12 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
   static bool _settingsRowHasIcon(Widget row) => settingsRowHasLeadingIcon(row);
 }
 
-/// macOS 27 grouped form（[FushiAppleMetrics.form]）里设置行的水平内边距（10）；
-/// 不在 form 作用域 / 不是「玻璃」设计系统时 null（调用方用各自的默认）。
-double? settingsAppleFormRowInset(BuildContext context) {
-  if (!isGlassDesign(context)) return null;
-  final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
-  return metrics.form ? metrics.rowHorizontal : null;
-}
-
 /// 设置行是否画行首图标：声明了 [showIcon] 且有 [icon]，且不在 macOS 27
 /// grouped form 里——系统设置的表单行不带行首图标，有的行带、有的行不带会让
 /// 文字起点参差（用户 2026-11-24 宽窗截图「界面语言」行）。
 bool settingsRowIconShown(BuildContext context, bool showIcon, IconData? icon) {
   if (!showIcon || icon == null) return false;
-  return settingsAppleFormRowInset(context) == null;
+  return !(isGlassDesign(context) && FushiAppleMetrics.of(context).form);
 }
 
 /// 不改变行外观、只在设置行外面套一层的包装（schema 派发、搜索落点等）实现它，
@@ -1079,7 +1071,7 @@ class AdaptiveSettingsRow extends StatelessWidget {
     final double textScale = MediaQuery.textScalerOf(context).scale(1);
     final double horizontalInset =
         horizontalPadding ??
-        settingsAppleFormRowInset(context) ??
+        settingsAppleRowInset(context) ??
         tokens.spacing.rowHorizontal;
     final double? declaredTrailingWidth = trailingWidth;
     final double stackThreshold = declaredTrailingWidth == null
@@ -2135,7 +2127,7 @@ class AdaptiveSettingsSegmentedRow<T extends Object> extends StatelessWidget {
       textScaleFactor: textScale,
     );
     final double rowInset =
-        settingsAppleFormRowInset(context) ?? tokens.spacing.rowHorizontal;
+        settingsAppleRowInset(context) ?? tokens.spacing.rowHorizontal;
     final double iconExtra = settingsRowIconShown(context, showIcon, icon)
         ? 42.0
         : 0.0;

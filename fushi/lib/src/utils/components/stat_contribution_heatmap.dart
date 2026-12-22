@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/pages/implementations/stat_activity.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
+    show FushiPlainButton;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -415,22 +417,29 @@ class _StatContributionHeatmapState extends State<StatContributionHeatmap> {
     // Apple：翻页箭头是强调色的纯图标按钮（无水波，系统 UIButton.plain 观感）；
     // MD3 保留 onSurfaceVariant + 圆形水波。
     final bool apple = isGlassDesign(context);
+    final Widget glyph = FushiIcon(
+      icon,
+      size: 18,
+      color: enabled
+          ? (apple ? appleColorsOf(context).accent : activeColor)
+          : disabledColor!,
+    );
     return SizedBox(
       width: kStatHeatmapArrowHitSize,
       height: kStatHeatmapArrowHitSize,
-      child: InkResponse(
-        radius: kStatHeatmapArrowHitSize / 2,
-        splashFactory: apple ? NoSplash.splashFactory : null,
-        highlightColor: apple ? Colors.transparent : null,
-        onTap: enabled ? onTap : null,
-        child: FushiIcon(
-          icon,
-          size: 18,
-          color: enabled
-              ? (apple ? appleColorsOf(context).accent : activeColor)
-              : disabledColor!,
-        ),
-      ),
+      child: apple
+          ? FushiPlainButton(
+              onPressed: enabled ? onTap : null,
+              borderRadius: const BorderRadius.all(
+                Radius.circular(kStatHeatmapArrowHitSize / 2),
+              ),
+              child: Center(child: glyph),
+            )
+          : InkResponse(
+              radius: kStatHeatmapArrowHitSize / 2,
+              onTap: enabled ? onTap : null,
+              child: glyph,
+            ),
     );
   }
 
