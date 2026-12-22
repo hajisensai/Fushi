@@ -8,7 +8,7 @@
 /// - 音频 `[sound:]`：播放 + 选择文件 / 录音 / 用 TTS 生成 / 删除；
 /// - 卡型开关字段：开关。
 ///
-/// 各类内容共用同一种底框（[SrsFieldWell]），正在编辑的字段底框与字段名换强调色。
+/// 各类内容共用同一种底框（[FushiFieldWell]），正在编辑的字段底框与字段名换强调色。
 ///
 /// 每个字段都能切到 HTML 源码（按钮或 Ctrl+Shift+X，同 Anki）。类型判据见
 /// [srsEditorFieldKindOf]；技术选型说明见 srs_rich_text_controller.dart 文件头。
@@ -35,7 +35,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/audio_recorder_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_field_label.dart';
-import 'package:fushi/src/pages/implementations/srs/srs_field_well.dart';
+import 'package:fushi/src/utils/components/fushi_field_well.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_html_layout_editor.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_rich_text_controller.dart';
 import 'package:fushi/src/srs/srs_field_markup.dart';
@@ -44,8 +44,6 @@ import 'package:fushi/src/srs/srs_fushi_card_fields.dart';
 import 'package:fushi/src/srs/srs_rich_format.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
-    show isGlassDesign;
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -658,7 +656,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
     key: key,
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: <Widget>[
-      Padding(padding: srsFieldContentPadding(context), child: child),
+      Padding(padding: fushiFieldContentPadding(context), child: child),
       const FushiDividerControl(height: 1),
     ],
   );
@@ -750,7 +748,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
     if (_kind == SrsFieldKind.toggle) {
       return SrsFieldLabel(
         help: help,
-        style: srsFieldTitleStyle(context),
+        style: fushiFieldTitleStyle(context),
         trailing: <Widget>[
           FushiSwitch(
             key: ValueKey<String>('srs-field-toggle-${widget.name}'),
@@ -762,7 +760,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
     }
     return SrsFieldLabel(
       help: help,
-      style: srsFieldTitleStyle(context, editing: _editing),
+      style: fushiFieldTitleStyle(context, editing: _editing),
       trailing: <Widget>[
         if (_busy)
           const Padding(
@@ -793,7 +791,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
       controller: _sourceCtl,
       focusNode: _sourceFocus,
       variant: FushiTextFieldVariant.embedded,
-      contentPadding: srsFieldContentPadding(context),
+      contentPadding: fushiFieldContentPadding(context),
       scrollPadding: _scrollPadding(context, toolbar: false),
       minLines: 2,
       maxLines: 12,
@@ -807,7 +805,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
     // 振假名的「源码」就是 Anki 写法：边改边在上面看注音。
     final bool furigana =
         _kind == SrsFieldKind.furigana && _model.value.trim().isNotEmpty;
-    return SrsFieldWell(
+    return FushiFieldWell(
       key: ValueKey<String>('srs-field-well-${widget.name}'),
       editing: _editing,
       padding: EdgeInsets.zero,
@@ -841,7 +839,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        SrsFieldWell(
+        FushiFieldWell(
           key: ValueKey<String>('srs-field-well-${widget.name}'),
           editing: _editing,
           padding: EdgeInsets.zero,
@@ -867,8 +865,8 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
                 focusNode: _richFocus,
                 variant: FushiTextFieldVariant.embedded,
                 scrollPadding: _scrollPadding(context, toolbar: true),
-                contentPadding: srsFieldContentPadding(context),
-                style: srsFieldInputStyle(context),
+                contentPadding: fushiFieldContentPadding(context),
+                style: fushiFieldInputStyle(context),
                 minLines: 1,
                 maxLines: 8,
                 keyboardType: TextInputType.multiline,
@@ -1180,7 +1178,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
                     },
                     scrollPadding: _scrollPadding(context, toolbar: false),
                   )
-                : SrsFieldWell(
+                : FushiFieldWell(
                     key: ValueKey<String>('srs-field-preview-${widget.name}'),
                     height: height,
                     padding: EdgeInsets.zero,
@@ -1323,7 +1321,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: tokens.spacing.gap / 2,
       children: <Widget>[
-        SrsFieldWell(
+        FushiFieldWell(
           key: ValueKey<String>('srs-field-well-${widget.name}'),
           child: _furiganaText(context, tap: true),
         ),
@@ -1361,7 +1359,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
       spacing: tokens.spacing.gap,
       children: <Widget>[
         if (images.isNotEmpty)
-          SrsFieldWell(
+          FushiFieldWell(
             key: ValueKey<String>('srs-field-well-${widget.name}'),
             padding: EdgeInsets.all(tokens.spacing.gap),
             child: Wrap(
@@ -1439,7 +1437,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
       spacing: tokens.spacing.gap / 2,
       children: <Widget>[
         for (int i = 0; i < sounds.length; i++)
-          SrsFieldWell(
+          FushiFieldWell(
             key: ValueKey<String>('srs-sound-${widget.name}-$i'),
             padding: EdgeInsets.symmetric(horizontal: tokens.spacing.gap / 2),
             child: Row(
@@ -1573,10 +1571,7 @@ class _SrsFormatToggle extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: selected
                       ? scheme.secondaryContainer
-                      // M3E 分组卡底最高到 surfaceContainerHigh，再高一级才看得见键面。
-                      : isGlassDesign(context)
-                      ? tokens.surfaces.search
-                      : tokens.surfaces.overlay,
+                      : fushiFieldKeyColor(context),
                   borderRadius: tokens.radii.controlRadius,
                 ),
                 child: IconTheme.merge(
