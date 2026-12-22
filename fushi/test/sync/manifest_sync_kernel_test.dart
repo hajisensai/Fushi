@@ -217,13 +217,17 @@ Future<void> _seed(
       await _seedBook(b, 'novel');
       await a.setEpubBookCompleted('novel', DateTime.now());
     case NoticeStatesManifestKind():
-      await _feed(a).publish(_newChapter);
-      await _feed(a).markAllSeen();
+      final UpdateFeedService feed = await _feed(a);
+      await feed.publish(_newChapter);
+      await feed.markAllSeen();
   }
 }
 
-UpdateFeedService _feed(FushiDatabase db) =>
-    UpdateFeedService(database: db, prefs: PreferencesRepository(db));
+Future<UpdateFeedService> _feed(FushiDatabase db) async {
+  final PreferencesRepository prefs = PreferencesRepository(db);
+  await prefs.loadFromDb();
+  return UpdateFeedService(database: db, prefs: prefs);
+}
 
 const UpdateFeedDraft _newChapter = UpdateFeedDraft(
   kind: UpdateFeedKind.mangaChapter,
@@ -580,26 +584,28 @@ void main() {
     Future<void> roundTrip(SyncRemote Function() backend) async {
       final FushiDatabase desk = memDb();
       final FushiDatabase phone = memDb();
-      await _feed(desk).publish(_newChapter);
-      await _feed(phone).publish(_newChapter);
+      final UpdateFeedService deskFeed = await _feed(desk);
+      final UpdateFeedService phoneFeed = await _feed(phone);
+      await deskFeed.publish(_newChapter);
+      await phoneFeed.publish(_newChapter);
 
       // 桌面看过 → 手机上的同一条变已读。
-      await _feed(desk).markAllSeen();
+      await deskFeed.markAllSeen();
       expect((await run(desk, backend(), 'desk', notices)).errors, isEmpty);
       final SyncRunReport seen = await run(phone, backend(), 'phone', notices);
       expect(seen.errors, isEmpty, reason: seen.errors.join(' | '));
       expect(seen.noticeStatesApplied, 1);
       expect(seen.needsLocalLibraryRefresh, isFalse);
-      expect(await _feed(phone).unseenTotal(), 0);
-      expect(await _feed(phone).entries(), hasLength(1));
+      expect(await phoneFeed.unseenTotal(), 0);
+      expect(await phoneFeed.entries(), hasLength(1));
 
       // 手机清掉 → 桌面跟着清掉，桌面下一轮检查也不再投递回来。
-      await _feed(phone).clear();
+      await phoneFeed.clear();
       await run(phone, backend(), 'phone', notices);
       await run(desk, backend(), 'desk', notices);
-      expect(await _feed(desk).entries(), isEmpty);
-      expect((await _feed(desk).publish(_newChapter)).hasNew, isFalse);
-      expect(await _feed(desk).entries(), isEmpty);
+      expect(await deskFeed.entries(), isEmpty);
+      expect((await deskFeed.publish(_newChapter)).hasNew, isFalse);
+      expect(await deskFeed.entries(), isEmpty);
 
       expect(
         (await run(phone, backend(), 'phone', notices)).noticeStatesApplied,

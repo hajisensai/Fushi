@@ -486,9 +486,11 @@ void main() {
         NativeDatabase.memory(),
       );
       addTearDown(peerDb.close);
+      final PreferencesRepository peerPrefs = PreferencesRepository(peerDb);
+      await peerPrefs.loadFromDb();
       final UpdateFeedService peer = UpdateFeedService(
         database: peerDb,
-        prefs: PreferencesRepository(peerDb),
+        prefs: peerPrefs,
         now: () => clock,
       );
       await peer.publish(there);
