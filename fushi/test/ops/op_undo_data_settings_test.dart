@@ -371,8 +371,13 @@ void main() {
       final Object? beforeRename = await get('/api/admin/voices');
       final OpUndoRecord renamed = await run(
         'settings.voice.update',
-        <String, Object?>{'id': seedId, 'name': 'renamed-by-ai'},
+        <String, Object?>{
+          'id': seedId,
+          'name': 'renamed-by-ai',
+          'group': 'Horimiya',
+        },
       );
+      expect('${await get('/api/admin/voices')}', contains('group: Horimiya'));
       expect(await undo('settings.voice.update', renamed), OpUndoStatus.done);
       expect(await get('/api/admin/voices'), beforeRename);
 

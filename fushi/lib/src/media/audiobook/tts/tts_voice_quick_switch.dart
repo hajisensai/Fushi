@@ -12,6 +12,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_voice_choice.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_preview.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
 import 'package:fushi/src/utils/components/content_language_picker.dart'
@@ -83,10 +84,6 @@ List<TtsVoiceSwitchEntry> ttsVoiceSwitchEntries({
       },
     ),
 ];
-
-/// 声音的显示名：预设名，没起名时用引擎名。
-String ttsVoiceDisplayName(TtsVoicePreset preset) =>
-    preset.name.isEmpty ? ttsProviderLabel(preset.providerId) : preset.name;
 
 /// 快速切换的结果种类。
 enum TtsVoiceQuickSwitchAction {
@@ -181,6 +178,8 @@ Future<TtsVoiceQuickSwitchChoice?> showTtsVoiceQuickSwitch(
     trailingBuilder: (TtsVoiceQuickSwitchChoice choice) =>
         choice.presetId == null ? null : button(choice.presetId!),
     title: t.audiobook_tts_voices_section,
+    search: ttsVoiceChoiceSearch(),
+    groups: ttsVoiceChoiceGroups(scope?.titles ?? const <String>[]),
     icon: FushiIcons.voice,
     message: scope == null ? null : ttsVoiceScopeMessage(scope),
     selected: active == null
@@ -188,9 +187,9 @@ Future<TtsVoiceQuickSwitchChoice?> showTtsVoiceQuickSwitch(
         : TtsVoiceQuickSwitchChoice.preset(active.preset.id),
     options: <FushiChoiceOption<TtsVoiceQuickSwitchChoice>>[
       for (final TtsVoiceSwitchEntry e in entries)
-        FushiChoiceOption<TtsVoiceQuickSwitchChoice>(
+        ttsVoiceChoiceOption<TtsVoiceQuickSwitchChoice>(
+          e.preset,
           value: TtsVoiceQuickSwitchChoice.preset(e.preset.id),
-          label: e.label,
           subtitle: switch (e.block) {
             TtsVoiceSwitchBlock.unavailable =>
               t.audiobook_tts_failure_unsupported,
@@ -213,12 +212,14 @@ Future<TtsVoiceQuickSwitchChoice?> showTtsVoiceQuickSwitch(
               ? null
               : ttsVoiceDisplayName(defaultPreset),
           icon: FushiIcons.voice,
+          pinned: true,
         ),
       FushiChoiceOption<TtsVoiceQuickSwitchChoice>(
         value: const TtsVoiceQuickSwitchChoice.manage(),
         label: t.audiobook_tts_voice_settings,
         subtitle: t.audiobook_tts_voice_settings_hint,
         icon: FushiIcons.settings,
+        pinned: true,
       ),
     ],
   ).whenComplete(preview.dispose);

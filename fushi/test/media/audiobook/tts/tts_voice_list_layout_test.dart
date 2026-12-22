@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_two_pane_layout.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_list_layout.dart';
+import 'package:fushi/src/settings/settings_kit_core.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -32,12 +33,14 @@ void main() {
     WidgetTester tester,
     Size size, {
     String? activeId = 'a',
+    List<TtsVoiceListEntry> initial = voices,
+    List<String> suggested = const <String>[],
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
     final List<String> calls = <String>[];
-    List<TtsVoiceListEntry> list = voices;
+    List<TtsVoiceListEntry> list = initial;
     String? active = activeId;
     String? selected;
     await tester.pumpWidget(
@@ -58,18 +61,34 @@ void main() {
                     calls.add('use:$id');
                     setState(() => active = id);
                   },
-                  onDelete: (String id) {
-                    calls.add('delete:$id');
+                  onDelete: (Set<String> ids) async {
+                    final bool confirmed = await confirmTtsVoicesDelete(
+                      context,
+                      names: <String>[
+                        for (final TtsVoiceListEntry v in list)
+                          if (ids.contains(v.id)) v.title,
+                      ],
+                      message: 'what happens to ${ids.join('+')}',
+                    );
+                    if (!confirmed) return false;
+                    calls.add('delete:${ids.join('+')}');
                     setState(() {
                       list = <TtsVoiceListEntry>[
                         for (final TtsVoiceListEntry v in list)
-                          if (v.id != id) v,
+                          if (!ids.contains(v.id)) v,
                       ];
-                      if (active == id) {
+                      if (ids.contains(active)) {
                         active = list.isEmpty ? null : list.first.id;
                       }
                     });
+                    return true;
                   },
+                  onMoveToGroup: (Set<String> ids) async {
+                    calls.add('move:${ids.join('+')}');
+                    return true;
+                  },
+                  suggestedGroups: suggested,
+                  onGroupByName: () => calls.add('by-name'),
                   onAdd: (bool wide) =>
                       calls.add('add:${wide ? 'wide' : 'narrow'}'),
                   detailBuilder: (BuildContext context, String id) =>
@@ -249,4 +268,258 @@ void main() {
       );
     });
   }
+
+  TtsVoiceListEntry plain(int i) => TtsVoiceListEntry(
+    id: 'p$i',
+    title: 'Voice $i',
+    subtitle: 'Online service · Microsoft Edge',
+    icon: Icons.cloud,
+  );
+
+  final List<TtsVoiceListEntry> many = <TtsVoiceListEntry>[
+    for (int i = 0; i < 20; i++)
+      TtsVoiceListEntry(
+        id: 'n$i',
+        title: 'Narrator $i',
+        subtitle: 'Online service · Microsoft Edge',
+        icon: Icons.cloud,
+      ),
+    const TtsVoiceListEntry(
+      id: 'hori',
+      title: 'Hori (Horimiya)',
+      subtitle: 'External service · Irodori-TTS',
+      icon: Icons.devices,
+      searchTerms: <String>['Irodori-TTS'],
+    ),
+  ];
+
+  for (final Size size in const <Size>[Size(1280, 800), Size(420, 900)]) {
+    testWidgets('$size: a long voice list can be searched', (
+      WidgetTester tester,
+    ) async {
+      final List<String> calls = await pumpLayout(
+        tester,
+        size,
+        activeId: 'n0',
+        initial: many,
+      );
+      final Finder field = find.descendant(
+        of: key('tts-voice-search'),
+        matching: find.byType(EditableText),
+      );
+      await tester.enterText(field, 'irodori');
+      await tester.pumpAndSettle();
+      expect(key('tts-voice-hori'), findsOne);
+      expect(key('tts-voice-n0'), findsNothing);
+      expect(key('tts-voice-add'), findsOne);
+      await tester.tap(find.text('Hori (Horimiya)'));
+      expect(calls, <String>[size.width > 1000 ? 'select:hori' : 'open:hori']);
+
+      await tester.enterText(field, 'zzz');
+      await tester.pumpAndSettle();
+      expect(key('tts-voice-search-empty'), findsOne);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('a short voice list has no search field', (
+    WidgetTester tester,
+  ) async {
+    await pumpLayout(tester, const Size(1280, 800));
+    expect(key('tts-voice-search'), findsNothing);
+  });
+
+  final List<TtsVoiceListEntry> grouped = <TtsVoiceListEntry>[
+    for (int i = 0; i < 6; i++)
+      TtsVoiceListEntry(
+        id: 'n$i',
+        title: 'Narrator $i',
+        subtitle: 'Microsoft Edge',
+        icon: Icons.cloud,
+      ),
+    for (final String name in const <String>['Hori', 'Miyamura', 'Remi'])
+      TtsVoiceListEntry(
+        id: name,
+        title: name,
+        subtitle: 'Irodori-TTS',
+        icon: Icons.devices,
+        group: 'Horimiya',
+      ),
+  ];
+
+  for (final Size size in const <Size>[Size(1280, 800), Size(420, 900)]) {
+    testWidgets('$size: groups fold; the one in use starts open', (
+      WidgetTester tester,
+    ) async {
+      await pumpLayout(tester, size, activeId: 'Hori', initial: grouped);
+      expect(key('tts-voice-group-Horimiya'), findsOne);
+      expect(key('tts-voice-Hori'), findsOne);
+      expect(key('tts-voice-n0'), findsNothing);
+
+      await tester.tap(key('tts-voice-group-'));
+      await tester.pumpAndSettle();
+      expect(key('tts-voice-n0'), findsOne);
+      await tester.tap(key('tts-voice-group-Horimiya'));
+      await tester.pumpAndSettle();
+      expect(key('tts-voice-Hori'), findsNothing);
+
+      // 搜索不受折叠影响，按组名也能搜到。
+      await tester.enterText(
+        find.descendant(
+          of: key('tts-voice-search'),
+          matching: find.byType(EditableText),
+        ),
+        'horimiya',
+      );
+      await tester.pumpAndSettle();
+      expect(key('tts-voice-Remi'), findsOne);
+      expect(key('tts-voice-group-Horimiya'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('$size: pick a whole group, then move or delete it', (
+      WidgetTester tester,
+    ) async {
+      final List<String> calls = await pumpLayout(
+        tester,
+        size,
+        activeId: 'n0',
+        initial: grouped,
+      );
+      await tester.tap(key('tts-voice-select'));
+      await tester.pumpAndSettle();
+      await tester.tap(key('tts-voice-check-group-Horimiya'));
+      await tester.pumpAndSettle();
+      expect(find.text('3 selected'), findsOne);
+      await tester.tap(key('tts-voice-move-selected'));
+      await tester.pumpAndSettle();
+      expect(calls, <String>['move:Hori+Miyamura+Remi']);
+      expect(key('tts-voice-selection-bar'), findsNothing);
+
+      await tester.tap(key('tts-voice-select'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Narrator 1'));
+      await tester.tap(find.text('Narrator 2'));
+      await tester.pumpAndSettle();
+      await tester.tap(key('tts-voice-delete-selected'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete 2 voices?'), findsOne);
+      expect(find.text('what happens to n1+n2'), findsOne);
+      // 取消：留在多选里，勾选不丢。
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('2 selected'), findsOne);
+      await tester.tap(key('tts-voice-delete-selected'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(t.audiobook_tts_voice_delete_selected).last);
+      await tester.pumpAndSettle();
+      expect(calls.last, 'delete:n1+n2');
+      expect(key('tts-voice-n1'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('narrow: the actions stay in view while the list scrolls', (
+    WidgetTester tester,
+  ) async {
+    await pumpLayout(
+      tester,
+      const Size(420, 600),
+      initial: <TtsVoiceListEntry>[for (int i = 0; i < 30; i++) plain(i)],
+    );
+    await tester.tap(key('tts-voice-select'));
+    await tester.pumpAndSettle();
+    await tester.drag(key('tts-voice-settings'), const Offset(0, -900));
+    await tester.pumpAndSettle();
+    final double offset = Scrollable.of(
+      tester.element(key('tts-voice-p20')),
+    ).position.pixels;
+    expect(offset, greaterThan(0));
+    await tester.tap(find.text('Voice 20'));
+    await tester.pumpAndSettle();
+    expect(key('tts-voice-delete-selected').hitTestable(), findsOne);
+    expect(
+      Scrollable.of(tester.element(key('tts-voice-p20'))).position.pixels,
+      offset,
+    );
+  });
+
+  // 页壳的跳转条只认已挂载的分段：「缓存」段若懒加载，跳转条就会在滚动途中
+  // 出现 / 消失，把正文推来推去。
+  testWidgets('the jump bar does not come and go while scrolling', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(480, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    late ScrollController scroll;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SettingsKitScaffold(
+          title: 'Voices',
+          bodyConsumesTopPadding: true,
+          bodyBuilder:
+              (
+                BuildContext context,
+                ScrollController controller,
+                SettingsSectionSpy spy,
+              ) {
+                scroll = controller;
+                return TtsVoiceListLayout(
+                  voices: <TtsVoiceListEntry>[
+                    for (int i = 0; i < 24; i++) plain(i),
+                  ],
+                  activeId: 'p0',
+                  selectedId: null,
+                  scrollController: controller,
+                  onSelect: (_) {},
+                  onOpen: (_) {},
+                  onUse: (_) {},
+                  onDelete: (_) async => true,
+                  onMoveToGroup: (_) async => true,
+                  onAdd: (_) {},
+                  detailBuilder: (_, _) => const SizedBox(),
+                  onClearCache: null,
+                );
+              },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final Finder bar = find.byType(SettingsSectionJumpBar);
+    expect(bar, findsOne);
+    final double extent = scroll.position.maxScrollExtent;
+    for (double at = 0; at < extent; at += 100) {
+      scroll.jumpTo(at);
+      await tester.pumpAndSettle();
+      expect(bar, findsOne, reason: 'at $at');
+      expect(scroll.position.maxScrollExtent, extent, reason: 'at $at');
+    }
+  });
+
+  testWidgets('grouping by name is offered only when names suggest it', (
+    WidgetTester tester,
+  ) async {
+    final List<String> calls = await pumpLayout(
+      tester,
+      const Size(420, 900),
+      suggested: <String>['Horimiya'],
+    );
+    // 入口在第一个声音上面：声音多时不用滚到底才看得到。
+    void expectAboveVoices() => expect(
+      tester.getTopLeft(key('tts-voice-group-by-name')).dy,
+      lessThan(tester.getTopLeft(key('tts-voice-a')).dy),
+    );
+    expectAboveVoices();
+    await tester.tap(key('tts-voice-group-by-name'));
+    expect(calls, <String>['by-name']);
+    await pumpLayout(
+      tester,
+      const Size(1280, 800),
+      suggested: <String>['Horimiya'],
+    );
+    expectAboveVoices();
+    await pumpLayout(tester, const Size(1280, 800));
+    expect(key('tts-voice-group-by-name'), findsNothing);
+  });
 }

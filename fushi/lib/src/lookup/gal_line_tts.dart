@@ -463,6 +463,14 @@ class GalLineTtsSettings {
     return byLanguage ?? presetId;
   }
 
+  /// 点名用到的全部声音预设：默认、按语言、按游戏与各条规则（停用的也算）。
+  Set<String> get voiceIds => <String>{
+    ?presetId,
+    ...languageVoices.values,
+    ...gameVoices.values,
+    for (final GalLineTtsRule rule in rules) ?rule.presetId,
+  };
+
   /// 实际生效的档位（总开关关 = off）。
   GalLineTtsAutoPlay get effectiveAutoPlay =>
       autoPlayEnabled ? autoPlay : GalLineTtsAutoPlay.off;

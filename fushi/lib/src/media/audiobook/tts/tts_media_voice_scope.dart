@@ -29,5 +29,6 @@ Future<TtsMediaVoiceScope> resolveTtsMediaVoiceScope(
       globalDefault: globalDefault,
     ),
     languageIsFallback: declared == null,
+    titles: <String>[if (row != null) row.title],
   );
 }

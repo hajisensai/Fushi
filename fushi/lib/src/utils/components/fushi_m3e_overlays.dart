@@ -3,16 +3,22 @@ import 'dart:math' as math;
 
 import 'dart:ui' show SemanticsRole;
 
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptiveIndicator;
+import 'package:fushi/src/utils/components/fushi_animated_size.dart';
+import 'package:fushi/src/utils/components/fushi_choice_search.dart';
 import 'package:fushi/src/utils/components/fushi_compact_landscape.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_glass_surface.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_search.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart'
+    show FushiDisclosureChevron;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
@@ -1159,6 +1165,9 @@ class FushiChoiceOption<T> {
     this.subtitle,
     this.icon,
     this.enabled = true,
+    this.pinned = false,
+    this.searchTerms = const <String>[],
+    this.group = '',
   });
 
   final T value;
@@ -1166,11 +1175,237 @@ class FushiChoiceOption<T> {
   final String? subtitle;
   final IconData? icon;
   final bool enabled;
+
+  /// 固定项（「添加…」「管理…」「跟随默认」这类动作 / 特殊值）：搜索时照常显示。
+  final bool pinned;
+
+  /// 除 [label] 外还能搜到这一项的词（如引擎名）。
+  final List<String> searchTerms;
+
+  /// 所属分组；空串 = 未分组。对话框给了 [FushiChoiceGroups] 时按它折叠显示。
+  final String group;
 }
+
+/// 选择对话框的搜索态：查询、过滤后的条目、列表高度与「当前项滚进视野」。单选 /
+/// 多选两个模板共用；不够 [kFushiChoiceSearchMinOptions] 条时不出搜索框。
+mixin _ChoiceSearchState<T, W extends StatefulWidget> on State<W> {
+  final GlobalKey _rowsKey = GlobalKey();
+  final GlobalKey _currentKey = GlobalKey();
+  String _query = '';
+
+  /// 开始搜索时列表区可见的高度：条目变少时对话框不缩，搜索框不跟着跳。
+  double _rowsMinHeight = 0;
+
+  List<FushiChoiceOption<T>> get choiceOptions;
+  FushiChoiceSearch? get choiceSearch;
+  FushiChoiceGroups? get choiceGroups;
+
+  /// 打开时就要看得见的条目（当前项 / 已勾选的）：它们的组默认展开。
+  bool isCurrentChoice(T value);
+
+  List<FushiChoiceOption<T>> get _choices => <FushiChoiceOption<T>>[
+    for (final FushiChoiceOption<T> o in choiceOptions)
+      if (!o.pinned) o,
+  ];
+
+  late final bool _many = _choices.length >= kFushiChoiceSearchMinOptions;
+  late final bool searchable = choiceSearch != null && _many;
+
+  late final List<FushiChoiceGroup<FushiChoiceOption<T>>> _groups =
+      choiceGroups == null
+      ? <FushiChoiceGroup<FushiChoiceOption<T>>>[]
+      : groupChoices(
+          _choices,
+          groupOf: (FushiChoiceOption<T> o) => o.group,
+          preferred: choiceGroups!.preferred,
+        );
+
+  /// 展开着的组。条目不多时全展开；多时只展开当前项的组与优先的组，都没有就展开
+  /// 第一组。
+  late final Set<String> _expandedGroups = _initiallyExpanded();
+
+  Set<String> _initiallyExpanded() {
+    if (!_many) {
+      return <String>{
+        for (final FushiChoiceGroup<FushiChoiceOption<T>> g in _groups) g.group,
+      };
+    }
+    final Set<String> open = <String>{
+      for (final FushiChoiceGroup<FushiChoiceOption<T>> g in _groups)
+        if ((g.group.isNotEmpty &&
+                (choiceGroups!.preferred?.call(g.group) ?? false)) ||
+            g.items.any((FushiChoiceOption<T> o) => isCurrentChoice(o.value)))
+          g.group,
+    };
+    return open.isEmpty && _groups.isNotEmpty
+        ? <String>{_groups.first.group}
+        : open;
+  }
+
+  /// 打开时滚到当前项。已经整行可见就不动：白滚一段会把排在最前的分组表头切掉。
+  void _revealCurrent() {
+    if (!searchable) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final BuildContext? current = _currentKey.currentContext;
+      if (current == null) return;
+      final RenderObject row = current.findRenderObject()!;
+      final RenderAbstractViewport? viewport = RenderAbstractViewport.maybeOf(
+        row,
+      );
+      final double? offset = Scrollable.maybeOf(current)?.position.pixels;
+      if (viewport == null || offset == null) return;
+      final bool visible =
+          offset <= viewport.getOffsetToReveal(row, 0).offset &&
+          offset >= viewport.getOffsetToReveal(row, 1).offset;
+      if (!visible) {
+        unawaited(Scrollable.ensureVisible(current, alignment: 0.5));
+      }
+    });
+  }
+
+  List<FushiChoiceOption<T>> _matches() => searchChoices(
+    _choices,
+    _query,
+    labelOf: (FushiChoiceOption<T> o) => o.label,
+    termsOf: (FushiChoiceOption<T> o) => <String>[...o.searchTerms, o.group],
+  );
+
+  Widget _groupBlock(
+    FushiChoiceGroup<FushiChoiceOption<T>> block,
+    Widget Function(FushiChoiceOption<T> option, Key? key) row,
+  ) {
+    final bool expanded = _expandedGroups.contains(block.group);
+    return Column(
+      key: ValueKey<String>('fushi-choice-group-${block.group}'),
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        FushiChoiceGroupHeader(
+          label: block.group.isEmpty ? choiceGroups!.otherLabel : block.group,
+          count: block.items.length,
+          expanded: expanded,
+          onTap: () => setState(() {
+            if (!_expandedGroups.remove(block.group)) {
+              _expandedGroups.add(block.group);
+            }
+          }),
+        ),
+        ClipRect(
+          child: FushiAnimatedSize(
+            duration: fushiMotionDuration(context, FushiMotion.short),
+            curve: FushiMotion.standard,
+            alignment: Alignment.topCenter,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                if (expanded)
+                  for (final FushiChoiceOption<T> option in block.items)
+                    row(option, ValueKey<T>(option.value)),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 搜索结果不分段，行里带上组名，好分辨同名的条目。
+  FushiChoiceOption<T> _withGroupName(FushiChoiceOption<T> o) =>
+      o.group.isEmpty || _groups.isEmpty
+      ? o
+      : FushiChoiceOption<T>(
+          value: o.value,
+          label: o.label,
+          subtitle: <String>[
+            o.group,
+            if (o.subtitle case final String s when s.isNotEmpty) s,
+          ].join(' · '),
+          icon: o.icon,
+          enabled: o.enabled,
+        );
+
+  void _onQuery(String query) {
+    final BuildContext? rows = _rowsKey.currentContext;
+    final ScrollPosition? position = rows == null
+        ? null
+        : Scrollable.maybeOf(rows)?.position;
+    if (_query.isEmpty && rows != null && position != null) {
+      _rowsMinHeight = math.max(
+        0,
+        (rows.size?.height ?? 0) - position.maxScrollExtent,
+      );
+    }
+    setState(() => _query = query);
+    if (position != null && position.pixels != 0) position.jumpTo(0);
+  }
+
+  Widget _searchField({VoidCallback? onSubmitted}) => Padding(
+    padding: const EdgeInsets.only(top: 12),
+    child: FushiSearchBar(
+      key: const ValueKey<String>('fushi-choice-search'),
+      hintText: choiceSearch!.hintText,
+      onQueryChanged: _onQuery,
+      onSubmitted: onSubmitted == null ? null : (_) => onSubmitted(),
+    ),
+  );
+
+  /// 全部行。[row] 画一项；固定项留在原来的一端（列表前 / 后），搜索时也在。
+  Widget _rows(Widget Function(FushiChoiceOption<T> option, Key? key) row) {
+    final List<FushiChoiceOption<T>> matches = _matches();
+    final int firstChoice = choiceOptions.indexWhere(
+      (FushiChoiceOption<T> o) => !o.pinned,
+    );
+    bool leading(int i) => firstChoice < 0 || i < firstChoice;
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: _rowsMinHeight),
+      child: Column(
+        key: _rowsKey,
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          for (int i = 0; i < choiceOptions.length; i++)
+            if (choiceOptions[i].pinned && leading(i))
+              row(choiceOptions[i], null),
+          if (_query.isEmpty && _groups.isNotEmpty)
+            for (final FushiChoiceGroup<FushiChoiceOption<T>> block in _groups)
+              _groupBlock(block, row)
+          else
+            for (final FushiChoiceOption<T> option in matches)
+              // 键只在可搜索时给：过滤换行时行状态跟着条目走。
+              row(
+                _withGroupName(option),
+                searchable ? ValueKey<T>(option.value) : null,
+              ),
+          if (_query.isNotEmpty && matches.isEmpty)
+            Padding(
+              key: const ValueKey<String>('fushi-choice-search-empty'),
+              padding: const EdgeInsets.fromLTRB(24, 12, 24, 12),
+              child: Semantics(
+                liveRegion: true,
+                child: Text(choiceSearch!.emptyText),
+              ),
+            ),
+          for (int i = 0; i < choiceOptions.length; i++)
+            if (choiceOptions[i].pinned && !leading(i))
+              row(choiceOptions[i], null),
+        ],
+      ),
+    );
+  }
+}
+
+/// 可搜索的选择对话框的内容宽：过滤后留下的行再短，对话框也不跟着变窄（屏幕更窄时
+/// 由对话框自己的约束收住）。
+const double _kSearchableChoiceWidth = 440;
 
 /// 标准单选对话框：点一项即选中并关闭（Enter / 手柄 A 同）。返回 null = 取消。
 /// 当前项（[selected]）是 M3E 选中态：secondaryContainer 胶囊底 + 行首对勾；
 /// 打开时焦点落在当前项。
+///
+/// 给了 [search] 且条目够多（[kFushiChoiceSearchMinOptions]）时标题下有搜索框，不随
+/// 列表滚走；搜到只剩一项时回车直接选它。给了 [groups] 且条目带分组时按组折叠显示，
+/// 搜索结果则不分段。
 Future<T?> showFushiChoiceDialog<T>({
   required BuildContext context,
   required String title,
@@ -1179,34 +1414,126 @@ Future<T?> showFushiChoiceDialog<T>({
   String? message,
   IconData? icon,
   Widget? Function(T value)? trailingBuilder,
+  FushiChoiceSearch? search,
+  FushiChoiceGroups? groups,
 }) {
   return showAppDialog<T>(
     context: context,
-    builder: (BuildContext dialogContext) => FushiSimpleDialog(
-      title: _choiceTitle(dialogContext, title, icon),
-      children: <Widget>[
-        if (message != null)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
-            child: Text(message),
-          ),
-        for (final FushiChoiceOption<T> option in options)
-          FushiChoiceRow(
-            label: option.label,
-            subtitle: option.subtitle,
-            icon: option.icon,
-            selected: option.value == selected,
-            autofocus: option.value == selected,
-            trailing: option.enabled
-                ? trailingBuilder?.call(option.value)
-                : null,
-            onTap: option.enabled
-                ? () => Navigator.of(dialogContext).pop(option.value)
-                : null,
-          ),
-      ],
+    builder: (_) => _FushiChoiceDialog<T>(
+      title: title,
+      options: options,
+      selected: selected,
+      message: message,
+      icon: icon,
+      trailingBuilder: trailingBuilder,
+      search: search,
+      groups: groups,
     ),
   );
+}
+
+class _FushiChoiceDialog<T> extends StatefulWidget {
+  const _FushiChoiceDialog({
+    required this.title,
+    required this.options,
+    required this.selected,
+    required this.message,
+    required this.icon,
+    required this.trailingBuilder,
+    required this.search,
+    required this.groups,
+  });
+
+  final String title;
+  final List<FushiChoiceOption<T>> options;
+  final T? selected;
+  final String? message;
+  final IconData? icon;
+  final Widget? Function(T value)? trailingBuilder;
+  final FushiChoiceSearch? search;
+  final FushiChoiceGroups? groups;
+
+  @override
+  State<_FushiChoiceDialog<T>> createState() => _FushiChoiceDialogState<T>();
+}
+
+class _FushiChoiceDialogState<T> extends State<_FushiChoiceDialog<T>>
+    with _ChoiceSearchState<T, _FushiChoiceDialog<T>> {
+  @override
+  List<FushiChoiceOption<T>> get choiceOptions => widget.options;
+
+  @override
+  FushiChoiceSearch? get choiceSearch => widget.search;
+
+  @override
+  FushiChoiceGroups? get choiceGroups => widget.groups;
+
+  @override
+  bool isCurrentChoice(T value) => value == widget.selected;
+
+  @override
+  void initState() {
+    super.initState();
+    _revealCurrent();
+  }
+
+  void _choose(T value) => Navigator.of(context).pop(value);
+
+  /// 搜索框回车：只剩一项能选时选它。
+  void _submitSearch() {
+    if (_query.isEmpty) return;
+    final List<FushiChoiceOption<T>> enabled = <FushiChoiceOption<T>>[
+      for (final FushiChoiceOption<T> o in _matches())
+        if (o.enabled) o,
+    ];
+    if (enabled.length == 1) _choose(enabled.single.value);
+  }
+
+  Widget _row(FushiChoiceOption<T> option, Key? key) {
+    final bool current = option.value == widget.selected;
+    return KeyedSubtree(
+      key: current && searchable ? _currentKey : key,
+      child: FushiChoiceRow(
+        label: option.label,
+        subtitle: option.subtitle,
+        icon: option.icon,
+        selected: current,
+        autofocus: current,
+        trailing: option.enabled
+            ? widget.trailingBuilder?.call(option.value)
+            : null,
+        onTap: option.enabled ? () => _choose(option.value) : null,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final Widget title = _choiceTitle(context, widget.title, widget.icon);
+    return FushiSimpleDialog(
+      title: searchable
+          ? SizedBox(
+              width: _kSearchableChoiceWidth,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  title,
+                  _searchField(onSubmitted: _submitSearch),
+                ],
+              ),
+            )
+          : title,
+      children: <Widget>[
+        if (widget.message != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+            child: Text(widget.message!),
+          ),
+        _rows(_row),
+      ],
+    );
+  }
 }
 
 Widget _choiceTitle(BuildContext context, String title, IconData? icon) {
@@ -1234,6 +1561,8 @@ Future<Set<T>?> showFushiMultiChoiceDialog<T>({
   String? cancelLabel,
   int minSelected = 0,
   int? maxSelected,
+  FushiChoiceSearch? search,
+  FushiChoiceGroups? groups,
 }) {
   return showAppDialog<Set<T>>(
     context: context,
@@ -1247,6 +1576,8 @@ Future<Set<T>?> showFushiMultiChoiceDialog<T>({
       cancelLabel: cancelLabel,
       minSelected: minSelected,
       maxSelected: maxSelected,
+      search: search,
+      groups: groups,
     ),
   );
 }
@@ -1262,6 +1593,8 @@ class _FushiMultiChoiceDialog<T> extends StatefulWidget {
     required this.cancelLabel,
     required this.minSelected,
     required this.maxSelected,
+    required this.search,
+    required this.groups,
   });
 
   final String title;
@@ -1273,53 +1606,90 @@ class _FushiMultiChoiceDialog<T> extends StatefulWidget {
   final String? cancelLabel;
   final int minSelected;
   final int? maxSelected;
+  final FushiChoiceSearch? search;
+  final FushiChoiceGroups? groups;
 
   @override
   State<_FushiMultiChoiceDialog<T>> createState() =>
       _FushiMultiChoiceDialogState<T>();
 }
 
-class _FushiMultiChoiceDialogState<T>
-    extends State<_FushiMultiChoiceDialog<T>> {
+class _FushiMultiChoiceDialogState<T> extends State<_FushiMultiChoiceDialog<T>>
+    with _ChoiceSearchState<T, _FushiMultiChoiceDialog<T>> {
   late final Set<T> _selected = <T>{...widget.initial};
+
+  @override
+  List<FushiChoiceOption<T>> get choiceOptions => widget.options;
+
+  @override
+  FushiChoiceSearch? get choiceSearch => widget.search;
+
+  @override
+  FushiChoiceGroups? get choiceGroups => widget.groups;
+
+  @override
+  bool isCurrentChoice(T value) => widget.initial.contains(value);
 
   @override
   Widget build(BuildContext context) {
     final bool canSubmit = _selected.length >= widget.minSelected;
     final int? max = widget.maxSelected;
     final bool full = max != null && _selected.length >= max;
+    final Widget? message = widget.message == null
+        ? null
+        : Padding(
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
+            child: Text(widget.message!),
+          );
+    final Widget rows = _rows(
+      (FushiChoiceOption<T> option, Key? key) => FushiChoiceRow(
+        key: key,
+        label: option.label,
+        subtitle: option.subtitle,
+        icon: option.icon,
+        selected: _selected.contains(option.value),
+        multiSelect: true,
+        trailing: option.enabled
+            ? widget.trailingBuilder?.call(option.value)
+            : null,
+        onTap: option.enabled && (!full || _selected.contains(option.value))
+            ? () => setState(() {
+                if (!_selected.remove(option.value)) {
+                  _selected.add(option.value);
+                }
+              })
+            : null,
+      ),
+    );
     return FushiAlertDialog(
       title: Text(widget.title),
       contentPadding: const EdgeInsets.fromLTRB(0, 16, 0, 8),
-      scrollable: true,
+      // 有搜索框时只滚列表：标题与搜索框留在原位。
+      scrollable: !searchable,
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          if (widget.message != null)
+          if (!searchable && message != null) message,
+          if (searchable) ...<Widget>[
             Padding(
               padding: const EdgeInsets.fromLTRB(24, 0, 24, 12),
-              child: Text(widget.message!),
+              child: SizedBox(
+                width: _kSearchableChoiceWidth,
+                child: _searchField(),
+              ),
             ),
-          for (final FushiChoiceOption<T> option in widget.options)
-            FushiChoiceRow(
-              label: option.label,
-              subtitle: option.subtitle,
-              icon: option.icon,
-              selected: _selected.contains(option.value),
-              multiSelect: true,
-              trailing: option.enabled
-                  ? widget.trailingBuilder?.call(option.value)
-                  : null,
-              onTap:
-                  option.enabled && (!full || _selected.contains(option.value))
-                  ? () => setState(() {
-                      if (!_selected.remove(option.value)) {
-                        _selected.add(option.value);
-                      }
-                    })
-                  : null,
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: <Widget>[if (message != null) message, rows],
+                ),
+              ),
             ),
+          ] else
+            rows,
         ],
       ),
       actions: <Widget>[
@@ -1335,6 +1705,65 @@ class _FushiMultiChoiceDialogState<T>
               : null,
         ),
       ],
+    );
+  }
+}
+
+/// 选择对话框里一组的折叠头：组名 + 条数 + 展开指示。行的外观与焦点交给
+/// [FushiSimpleDialogOption]（M3E 状态层行 / Apple 菜单行），Enter / 手柄 A 展开收起。
+class FushiChoiceGroupHeader extends StatelessWidget {
+  const FushiChoiceGroupHeader({
+    required this.label,
+    required this.count,
+    required this.expanded,
+    required this.onTap,
+    super.key,
+  });
+
+  final String label;
+  final int count;
+  final bool expanded;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final Color muted = isGlassDesign(context)
+        ? appleColorsOf(context).secondaryLabel
+        : theme.colorScheme.onSurfaceVariant;
+    return Semantics(
+      expanded: expanded,
+      child: FushiSimpleDialogOption(
+        onPressed: onTap,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(minHeight: 28),
+          child: Row(
+            children: <Widget>[
+              Expanded(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall?.copyWith(color: muted),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '$count',
+                style: theme.textTheme.labelMedium?.copyWith(color: muted),
+              ),
+              const SizedBox(width: 8),
+              FushiDisclosureChevron(
+                expanded: expanded,
+                duration: FushiMotion.short,
+                curve: FushiMotion.standard,
+                materialSize: 22,
+                materialColor: muted,
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
