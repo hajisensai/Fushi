@@ -439,7 +439,7 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
     }
     if (existing != null) {
       // 切书：顶掉旧会话。
-      await _stopInternal();
+      await _stopHolding();
     }
 
     final AudiobookPlayerController controller = AudiobookPlayerController()
@@ -601,7 +601,7 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
   /// 需要「资源真已释放」语义的调用方（如数据根迁移 TODO-1212，rename 前必须确认
   /// 音频文件句柄已放）才 await 全程。
   Future<void> stop() async {
-    await _enqueueLifecycle<void>(_stopInternal);
+    await _enqueueLifecycle<void>(_stopHolding);
   }
 
   /// 正在播（或正在装载 / 正在停）的书如果在 [bookKeys] 里，就先停掉会话并**真等到句柄
@@ -618,14 +618,14 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
   Future<void> stopIfPlayingAny(Iterable<String> bookKeys) async {
     if (!bookKeys.any(holdsAudiobook)) return;
     await _enqueueLifecycle<void>(() async {
-      if (isActive && bookKeys.contains(_book?.bookKey)) await _stopInternal();
+      if (isActive && bookKeys.contains(_book?.bookKey)) await _stopHolding();
     });
   }
 
-  Future<void> _stopInternal() =>
-      _whileHolding(_book?.bookKey ?? '', _stopHeldSession);
+  Future<void> _stopHolding() =>
+      _whileHolding(_book?.bookKey ?? '', _stopInternal);
 
-  Future<void> _stopHeldSession() async {
+  Future<void> _stopInternal() async {
     final AudiobookPlayerController? controller = _controller;
     final SessionBookInfo? stoppingBook = _book;
     final Future<void> Function()? onReleased = _onReleased;

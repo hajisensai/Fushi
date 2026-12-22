@@ -563,11 +563,22 @@ void main() {
         final Directory targetAudio = Directory(
           p.join(temp.path, 'target-audio'),
         );
-        // 即便传 bookKeyOverride，纯 SRT 分支也必须忽略它（身份恒为 uid）。
+        // 纯 SRT 的身份恒为 uid、两端相同：调用方认定的是另一本就拒绝，什么都不写。
+        await expectLater(
+          SyncAssetPackageService(db: targetDb).importAudioDatabasePackage(
+            packageFile: package,
+            audioDatabaseRoot: targetAudio,
+            bookKeyOverride: 'another-book',
+          ),
+          throwsFormatException,
+        );
+        expect(await targetDb.getSrtBookByUid('srt-standalone-1'), isNull);
+        expect(await targetDb.getAllAudiobooks(), isEmpty);
+
         await SyncAssetPackageService(db: targetDb).importAudioDatabasePackage(
           packageFile: package,
           audioDatabaseRoot: targetAudio,
-          bookKeyOverride: 'should-be-ignored',
+          bookKeyOverride: 'srt-standalone-1',
         );
 
         // 关键：不得造出任何 Audiobooks 行。
@@ -580,9 +591,9 @@ void main() {
         final SrtBookRow srt = (await targetDb.getSrtBookByUid(
           'srt-standalone-1',
         ))!;
-        // BUG-4197：bookKey 指向收端按 cue 生成的正文，忽略 override。
+        // BUG-4197：bookKey 指向收端按 cue 生成的正文，不是 uid。
         expect(srt.bookKey, isNotEmpty);
-        expect(srt.bookKey, isNot('should-be-ignored'));
+        expect(srt.bookKey, isNot('srt-standalone-1'));
         expect(await targetDb.getEpubBook(srt.bookKey), isNotNull);
         expect(srt.title, 'Standalone SRT');
         // 持久目录键 = uid；这一版装在它下面自己的版本目录里。
