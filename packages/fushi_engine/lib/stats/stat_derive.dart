@@ -366,13 +366,15 @@ StatDerived _decode(
         0 => legacyActivity[index],
         1 => _segmentActivityRow(segments[index]),
         2 => _gameActivityRow(gameSessions[index], gameNames),
-        _ => throw StateError('ffc_stats_derive: bad activity source $source'),
+        _ => throw InvariantError(
+          'ffc_stats_derive: bad activity source $source',
+        ),
       };
     },
     growable: false,
   );
   if (i != v.length) {
-    throw StateError('ffc_stats_derive: trailing snapshot data');
+    throw InvariantError('ffc_stats_derive: trailing snapshot data');
   }
   return StatDerived(
     daily: daily,
