@@ -4,6 +4,7 @@ import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart' show RenderIgnorePointer;
 import 'package:flutter/services.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_intrinsic_size.dart';
@@ -3967,6 +3968,14 @@ class FushiAppleSelectionLens extends StatelessWidget {
   /// 夹在实色滑块与透镜之间的内容层（铺满本控件）。
   final Widget child;
 
+  /// 透镜槽上一次布局出来的高度；还没布局过为 null。透镜只在按下 / 滑动时出现，那时
+  /// 控件早已布局过，用时量即可，不用 `LayoutBuilder`（它答不出固有尺寸）。
+  static double? _renderedSlotHeight(BuildContext slot) {
+    final RenderIgnorePointer? box = slot
+        .findAncestorRenderObjectOfType<RenderIgnorePointer>();
+    return box != null && box.hasSize ? box.size.height : null;
+  }
+
   @override
   Widget build(BuildContext context) {
     // 透镜只在着色器档（标准 / 高级）且动效开着时出现；精简 / 实色档、
@@ -4052,32 +4061,24 @@ class FushiAppleSelectionLens extends StatelessWidget {
               bottom: fixedHeight == null ? top : null,
               height: fixedHeight,
               child: IgnorePointer(
-                child: visible && lens > 0.01
-                    ? (fixedHeight != null
-                          ? Stack(
-                              clipBehavior: Clip.none,
-                              children: <Widget>[
-                                buildLensIndicator(fixedHeight, radius),
-                              ],
-                            )
-                          : LayoutBuilder(
-                              builder: (BuildContext _, BoxConstraints box) {
-                                final double actualHeight =
-                                    box.maxHeight.isFinite
-                                    ? box.maxHeight
-                                    : radius * 2;
-                                return Stack(
-                                  clipBehavior: Clip.none,
-                                  children: <Widget>[
-                                    buildLensIndicator(
-                                      actualHeight,
-                                      actualHeight / 2,
-                                    ),
-                                  ],
-                                );
-                              },
-                            ))
-                    : const SizedBox.shrink(),
+                child: Builder(
+                  builder: (BuildContext slot) {
+                    if (!visible || lens <= 0.01) {
+                      return const SizedBox.shrink();
+                    }
+                    final double lensHeight =
+                        fixedHeight ?? _renderedSlotHeight(slot) ?? radius * 2;
+                    return Stack(
+                      clipBehavior: Clip.none,
+                      children: <Widget>[
+                        buildLensIndicator(
+                          lensHeight,
+                          fixedHeight == null ? lensHeight / 2 : radius,
+                        ),
+                      ],
+                    );
+                  },
+                ),
               ),
             ),
           ],
