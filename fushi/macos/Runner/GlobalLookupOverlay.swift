@@ -26,6 +26,7 @@ import WebKit
 //
 // Three "never disturb the foreground app" guarantees (design §5), mapped:
 //   WS_EX_NOACTIVATE            -> NSPanel .nonactivatingPanel + canBecomeKey=false
+//                                  (true only while a sentence is edited in the card)
 //   HWND_TOPMOST                -> level .popUpMenu + canJoinAllSpaces
 //   click-outside / foreground  -> NSEvent global+local mouse monitors +
 //   hooks (armed only while shown)  NSWorkspace.didActivateApplication
@@ -86,9 +87,24 @@ func globalLookupNativeLog(_ message: String) {
 /// guarantee 3). Mouse (click / scroll) still reaches the WKWebView because
 /// AppKit routes mouse events to the window under the cursor regardless of
 /// key status, and the web view accepts first mouse.
+///
+/// The one exception is editing the mined sentence inside the card (decision
+/// 7kbmnugTRi-window): `acceptsTextInput` lets the panel become KEY for that
+/// time only. Being a non-activating panel it takes the keyboard without
+/// activating Fushi, so the user's app stays the active one and the main
+/// window is never brought forward.
 final class GlobalLookupOverlayPanel: NSPanel {
-  override var canBecomeKey: Bool { return false }
+  var acceptsTextInput = false
+  /// The panel lost key status (another window took the keyboard).
+  var onResignKey: (() -> Void)?
+
+  override var canBecomeKey: Bool { return acceptsTextInput }
   override var canBecomeMain: Bool { return false }
+
+  override func resignKey() {
+    super.resignKey()
+    onResignKey?()
+  }
 }
 
 /// WKWebView that accepts the first click without the window being key, so
@@ -245,6 +261,10 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
 
   private var visible = false
   private var lookupPinned = false
+  /// The card holds the keyboard for in-card sentence editing, and the own
+  /// window (e.g. the screen OCR freeze layer) that was key before.
+  private var textInputActive = false
+  private weak var keyWindowBeforeTextInput: NSWindow?
   private var revealed = false
   private var measuring = false
   private var blockCapture = false
@@ -357,6 +377,8 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
       // explicit false tells Dart to dismiss it and capture the foreground
       // selection as usual.
       result(false)
+    case "setCardTextInput":
+      result(setCardTextInput((args["active"] as? Bool) ?? false))
     case "suspendForCapture":
       result(suspendForCapture(int64Arg(args, "captureGeneration", 0)))
     case "restoreAfterCapture":
@@ -483,6 +505,10 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
     panel.becomesKeyOnlyIfNeeded = true
     panel.ignoresMouseEvents = true
     panel.title = "Fushi Lookup"
+    panel.onResignKey = { [weak self] in
+      // Decide after AppKit finished handing key status over.
+      DispatchQueue.main.async { self?.handleTextInputFocusLoss() }
+    }
 
     let config = WKWebViewConfiguration()
     config.setURLSchemeHandler(assetHandler, forURLScheme: kPopupAssetScheme)
@@ -714,6 +740,7 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
   /// between-lookups reset (notify=false) go through here.
   private func hide(notify: Bool) {
     lookupPinned = false
+    let previousKeyWindow = takeTextInputState()
     let wasShowing = visible
     let hiddenRoute = route
     captureSuppressed = false
@@ -730,9 +757,68 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
       panel.hasShadow = false
       webView?.alphaValue = 0
     }
+    if let window = previousKeyWindow, window.isVisible { window.makeKey() }
     if notify && wasShowing {
       channel.invokeMethod("overlayHidden", arguments: hiddenRoute.envelope)
     }
+  }
+
+  // MARK: Card text input (decision 7kbmnugTRi-window)
+
+  /// Lends the keyboard to the card (true) or takes it back (false); returns
+  /// whether the card holds it now.
+  private func setCardTextInput(_ active: Bool) -> Bool {
+    guard active else {
+      endTextInput()
+      return false
+    }
+    guard isShowing, revealed, !captureSuppressed, let panel = panel, let webView = webView else {
+      return false
+    }
+    if !textInputActive {
+      keyWindowBeforeTextInput = NSApp.keyWindow === panel ? nil : NSApp.keyWindow
+    }
+    panel.acceptsTextInput = true
+    panel.makeKey()
+    panel.makeFirstResponder(webView)
+    textInputActive = panel.isKeyWindow
+    if !textInputActive { panel.acceptsTextInput = false }
+    globalLookupNativeLog("text input begin key=\(textInputActive)")
+    return textInputActive
+  }
+
+  /// Clears the text-input state first, so the resignKey that follows is our
+  /// own hand-back and not a focus loss. Returns the own window to make key.
+  private func takeTextInputState() -> NSWindow? {
+    let previous = textInputActive ? keyWindowBeforeTextInput : nil
+    textInputActive = false
+    keyWindowBeforeTextInput = nil
+    panel?.acceptsTextInput = false
+    return previous
+  }
+
+  private func endTextInput() {
+    guard textInputActive else { return }
+    let previous = takeTextInputState()
+    guard let panel = panel else { return }
+    panel.makeFirstResponder(nil)
+    // AppKit has no "give key status back" call: a key panel keeps the keyboard
+    // until it leaves the screen. Re-ordering it in the same run loop turn
+    // returns the keyboard to the active app without taking the card away.
+    if panel.isKeyWindow {
+      panel.orderOut(nil)
+      if visible && !captureSuppressed { panel.orderFrontRegardless() }
+    }
+    if let window = previous, window.isVisible { window.makeKey() }
+  }
+
+  /// The user moved the keyboard elsewhere while editing: an unpinned card
+  /// closes, like any other click-away.
+  private func handleTextInputFocusLoss() {
+    guard textInputActive, let panel = panel, !panel.isKeyWindow else { return }
+    _ = takeTextInputState()
+    guard !captureSuppressed, !lookupPinned else { return }
+    hide(notify: true)
   }
 
   private func suspendForCapture(_ generation: Int64) -> Bool {
@@ -775,7 +861,10 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
         matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
       ) { [weak self] _ in
         // 收起中（suspendForCapture）卡片不在屏上，点哪儿都不是「点卡外」。
-        guard let self = self, !self.captureSuppressed, !self.lookupPinned else { return }
+        // 卡内改句子时，点输入法候选窗（别的进程）也会到这里：是否关卡只看键盘有没有
+        // 真被拿走（handleTextInputFocusLoss）。
+        guard let self = self, !self.captureSuppressed, !self.lookupPinned, !self.textInputActive
+        else { return }
         self.hide(notify: true)
       }
     }
@@ -787,7 +876,8 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
         matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
       ) { [weak self] event in
         // 收起中（suspendForCapture，例如截屏识字在主窗里框选截图）：点主窗不关卡。
-        guard let self = self, self.visible, !self.captureSuppressed, !self.lookupPinned, let panel = self.panel
+        guard let self = self, self.visible, !self.captureSuppressed, !self.lookupPinned,
+          !self.textInputActive, let panel = self.panel
         else { return event }
         if event.window === panel {
           let p = event.locationInWindow
@@ -1017,6 +1107,8 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
     "findMinedMatches", "openMinedNote", "openInAnki",
     "srsTermStatus", "srsTermStatusBatch", "kanjiStrokes", "srsOpenCard",
     "queueOverwrite", "retryQueuedMine",
+    // In-card sentence editing: keyboard loan + the sentence to edit.
+    "cardTextInput",
     // BUG-6132: dictionary script source / media bytes for the sandbox srcdoc.
     "getDictAsset",
     // Dictionary scripts' localStorage (decision c3n-b6Qmjg): snapshot load and

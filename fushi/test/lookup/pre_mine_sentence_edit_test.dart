@@ -125,6 +125,29 @@ void main() {
     expect(MiningRequestOverrides.readFrom(out)?.audioStartDeltaMs, -300);
   });
 
+  test('句子已在查词卡里改好：直接写回、打手改标记，不弹编辑框，音频起止照带', () async {
+    int asked = 0;
+    final Map<String, String>? out = await applyPreMineSentenceEdit(
+      <String, String>{
+        ...base,
+        MiningRequestOverrides.wireKey: jsonEncode(<String, Object?>{
+          'audioEndDeltaMs': 200,
+          kEditedSentenceOverrideKey: '吾輩は猫である。',
+        }),
+      },
+      initialSentence: '吾輩は猫である',
+      editor: (String s) async {
+        asked++;
+        return s;
+      },
+    );
+    expect(asked, 0);
+    expect(editedMineSentenceOf(out!), '吾輩は猫である。');
+    expect(jsonDecode(out[MiningRequestOverrides.wireKey]!), <String, Object?>{
+      'audioEndDeltaMs': 200,
+    });
+  });
+
   test('宿主给不出编辑框：只摘标记、照常制卡（不吞掉这次点击）', () async {
     final Map<String, String>? out = await applyPreMineSentenceEdit(
       debugFieldsRequestingSentenceEdit(base),
@@ -151,6 +174,39 @@ void main() {
       expect(result.mined, hasLength(1));
       expect(result.mined.single['sentence'], '吾輩は猫である。');
       expect(editedMineSentenceOf(result.mined.single), '吾輩は猫である。');
+    });
+
+    test('卡内改句子借 / 还键盘：借时回这张卡要用的句子，还时不回值', () async {
+      final List<bool> asked = <bool>[];
+      Future<Object?> send(bool active) async {
+        final Completer<Object?> replied = Completer<Object?>();
+        expect(
+          maybeHandleOverlayDeferredBridge(
+            model: null,
+            handler: PopupBridge.cardTextInput,
+            message: <String, Object?>{
+              '__bridgeId': 3,
+              'args': <Object?>[active],
+            },
+            resolveBridge: (int id, Object? value) async =>
+                replied.complete(value),
+            sentenceContext: '吾輩は猫である',
+            cardTextInput: (bool active) async {
+              asked.add(active);
+              return active;
+            },
+          ),
+          isTrue,
+        );
+        return replied.future;
+      }
+
+      expect(await send(true), <String, Object?>{
+        'sentence': '吾輩は猫である',
+        'focused': true,
+      });
+      expect(await send(false), isNull);
+      expect(asked, <bool>[true, false]);
     });
 
     test('编辑框里取消：回 cancelled，委托一次都不调', () async {
@@ -200,6 +256,7 @@ void main() {
       final String panel = functionBody('openCrossAppAudioPanel');
       expect(edit, contains('openCrossAppAudioPanel(idx, true, hasAudio)'));
       expect(panel, contains('...overrides, $kPreMineSentenceEditKey: true'));
+      expect(panel, contains('...overrides, $kEditedSentenceOverrideKey: '));
       expect(
         panel,
         contains('window.fushiPopupMineEntryByIndex(idx, request, draft.slot)'),
@@ -221,7 +278,7 @@ void main() {
       'lib/src/pages/implementations/popup_settings_injection.dart',
     );
 
-    test('游戏内查词卡（galCard）借不了主窗：不渲染入口，桥上也不给编辑出口', () {
+    test('游戏内查词卡（galCard）拿不到键盘也借不了主窗：不渲染入口，桥上也不给编辑出口', () {
       expect(
         controller,
         contains(
@@ -236,7 +293,14 @@ void main() {
       expect(
         controller,
         contains(
-          'preMineSentenceEditor:_preMineSentenceEditAvailable(GlobalLookupChannel.currentRoute)?_editMineSentenceInMainWindow:null,',
+          'preMineSentenceEditor:_preMineSentenceEditAvailable(GlobalLookupChannel.currentRoute)&&!canTypeInCard?_editMineSentenceInMainWindow:null,',
+        ),
+        reason: 'Windows / macOS 在卡里改句子，不再借主窗（拍板 7kbmnugTRi-window）',
+      );
+      expect(
+        controller,
+        contains(
+          'bool_cardTextInputAvailable(GlobalLookupRouteroute)=>canTypeInCard&&_preMineSentenceEditAvailable(route);',
         ),
       );
     });

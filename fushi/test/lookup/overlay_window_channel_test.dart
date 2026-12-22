@@ -133,6 +133,19 @@ void main() {
     expect(args['returnForeground'], 0x2468);
   });
 
+  test('卡内改句子：借 / 还键盘发给当前 route 的窗口', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(FushiChannels.globalLookup, (
+          MethodCall call,
+        ) async {
+          lastGlobalCall = call;
+          return (call.arguments as Map<Object?, Object?>)['active'];
+        });
+    expect(await GlobalLookupChannel.setCardTextInput(true), isTrue);
+    expect(lastGlobalCall?.method, 'setCardTextInput');
+    expect(await GlobalLookupChannel.setCardTextInput(false), isFalse);
+  });
+
   test('第二实例走自己的 channel，与 global_lookup 互不串线', () async {
     const OverlayWindowChannel panel = OverlayWindowChannel(kSecondChannel);
     await panel.hide();

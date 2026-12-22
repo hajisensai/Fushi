@@ -196,6 +196,8 @@ class FakeElement {
     this.parentNode = null;
   }
 
+  blur() {}
+
   focus() {
     this.focused = true;
   }
@@ -5709,6 +5711,8 @@ async function testCrossAppDraftTargetsSelectedScheme() {
   context.window.flutter_inappwebview.callHandler = (name, payload) =>
     name === 'crossAppAudioPreview' ? Promise.resolve(CROSS_APP_PREVIEW) : bridge(name, payload);
   context.window.__fushiPreMineSentenceEdit = true;
+  // Android 查词窗 / Linux：键盘给不了卡片，句子仍由宿主弹框改。
+  context.fushiHasBridge = (name) => name !== 'cardTextInput';
   context.window.__fushiHeaderButtons = {
     order: ['mine', 'scheme:second'], hidden: [],
     schemes: {'scheme:second': {label: 'Second', overrides: {deckName: 'Second'}}},
@@ -5727,6 +5731,84 @@ async function testCrossAppDraftTargetsSelectedScheme() {
   assert.equal(mined.length, 1);
   assert.deepStrictEqual(JSON.parse(mined[0].miningOverrides),
     {deckName: 'Second', editSentence: true, audioStartDeltaMs: -500});
+}
+
+// 拍板 7kbmnugTRi-window：宿主能把键盘交给查词卡时，句子就在面板里改，不再让宿主弹框
+// （那会把 Fushi 主窗口带到前台）；改句子和调音频落在同一笔制卡里。
+async function testSentenceEditedInsideTheCard() {
+  const context = loadPopup();
+  const mined = [];
+  stubMineBridge(context, mined);
+  const bridge = context.window.flutter_inappwebview.callHandler;
+  const calls = [];
+  context.window.flutter_inappwebview.callHandler = (name, payload) => {
+    if (name === 'crossAppAudioPreview') return Promise.resolve(CROSS_APP_PREVIEW);
+    if (name === 'cardTextInput') {
+      calls.push(payload);
+      return Promise.resolve(payload ? {sentence: '吾輩は猫である', focused: true} : null);
+    }
+    if (name === 'mineEntry') calls.push('mine');
+    return bridge(name, payload);
+  };
+  context.window.__fushiPreMineSentenceEdit = true;
+  mountEntriesWith(context, ['猫']);
+  await flush();
+
+  // ① 从「调整句子音频」进来，面板里打开句子编辑：借键盘、填好原句。
+  const controls = await openCrossAppAudioPanelForTest(context, 0);
+  const field = findByClass(controls.panel, 'crossapp-sentence-field');
+  assert.ok(field, 'the sentence is edited inside the card');
+  assert.deepStrictEqual(calls, [], 'the keyboard is not borrowed until the user edits');
+  findByClass(controls.panel, 'crossapp-edit-text').onclick();
+  await flush();
+  assert.deepStrictEqual(calls, [true]);
+  assert.equal(field.value, '吾輩は猫である');
+
+  // ② 改空了不许制卡；改好再调音频，两样都带上。
+  const type = (text) => {
+    field.value = text;
+    field.dispatchEvent({type: 'input'});
+  };
+  type('  ');
+  assert.equal(controls.mine.disabled, true, 'a blank sentence cannot be mined');
+  await controls.mine.onclick();
+  assert.equal(mined.length, 0);
+  type('吾輩は猫である。名前はまだ無い。');
+  assert.equal(controls.mine.disabled, false);
+  pressKey(controls.startHandle, 'ArrowLeft', {shiftKey: true});
+  await controls.mine.onclick();
+  await flush();
+  assert.equal(mined.length, 1);
+  assert.deepStrictEqual(JSON.parse(mined[0].miningOverrides),
+    {audioStartDeltaMs: -500, editedSentence: '吾輩は猫である。名前はまだ無い。'});
+  assert.deepStrictEqual(calls, [true, false, 'mine'],
+    'the keyboard goes back before the card is mined');
+
+  // ③ 组词中的 Esc 归输入法；普通 Esc 只收面板并还键盘。
+  calls.length = 0;
+  context.openCrossAppAudioPanel(0, true, false);
+  await flush();
+  const host = context.window.__fushiRoot || context.document.body;
+  const escape = (extra) => {
+    for (const handler of Array.from(context.__listeners.keydown)) {
+      handler({type: 'keydown', key: 'Escape', preventDefault() {}, stopPropagation() {}, ...extra});
+    }
+  };
+  escape({isComposing: true});
+  assert.ok(findByClass(host, 'crossapp-audio-panel'), 'an IME Escape keeps the editor open');
+  escape({});
+  assert.equal(findByClass(host, 'crossapp-audio-panel'), null);
+  await flush();
+  assert.deepStrictEqual(calls, [true, false]);
+
+  // ④ 换词重渲：没关的面板跟着收掉、键盘还回去。
+  calls.length = 0;
+  context.openCrossAppAudioPanel(0, true, false);
+  await flush();
+  context.__fushiDismissCrossAppPanel();
+  assert.equal(findByClass(host, 'crossapp-audio-panel'), null);
+  await flush();
+  assert.deepStrictEqual(calls, [true, false]);
 }
 
 async function testCrossAppAudioTrimOffsetStaysWithItsOwnRequest() {
@@ -5932,6 +6014,7 @@ async function testCrossAppAudioSkipSentenceAudioForThisCard() {
 
 testCrossAppAudioPanelGeometryAndProbe()
   .then(testCrossAppDraftTargetsSelectedScheme)
+  .then(testSentenceEditedInsideTheCard)
   .then(testCrossAppAudioTrimOffsetStaysWithItsOwnRequest)
   .then(testCrossAppAudioPreviewSupersedesPendingDecode)
   .then(testCrossAppAudioSkipSentenceAudioForThisCard)

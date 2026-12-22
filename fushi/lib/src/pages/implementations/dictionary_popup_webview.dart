@@ -612,6 +612,7 @@ final class AppPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.openMinedNote ||
     PopupBridge.retryQueuedMine ||
     PopupBridge.sourceStripLookup ||
+    PopupBridge.cardTextInput ||
     PopupBridge.popupZoomFontStep ||
     PopupBridge.sideSwipeReleased ||
     PopupBridge.sentenceContextPreview ||
@@ -4886,6 +4887,7 @@ JSON.stringify((function(){
     PopupBridge.openMinedNote ||
     PopupBridge.retryQueuedMine ||
     PopupBridge.sourceStripLookup ||
+    PopupBridge.cardTextInput ||
     PopupBridge.popupZoomFontStep ||
     PopupBridge.sideSwipeReleased ||
     PopupBridge.sentenceContextPreview ||

@@ -100,6 +100,7 @@ GlobalLookupFrameSettingsJs buildFrameSettingsJsParts({
   GlobalLookupEntriesStore? entriesStore,
   bool advancedMiningHandoff = false,
   bool preMineSentenceEdit = false,
+  bool cardTextInput = false,
   SourceLookupStrip? sourceStrip,
   OverlayNotice? notice,
 }) {
@@ -165,6 +166,7 @@ GlobalLookupFrameSettingsJs buildFrameSettingsJsParts({
     advancedMiningHandoff: advancedMiningHandoff,
     sourceStrip: sourceStrip != null,
     crossAppAudio: CrossAppAudioCapture.instance.isDesktop,
+    cardTextInput: cardTextInput,
   );
   final String renderJs =
       '''
@@ -568,6 +570,8 @@ StackRenderScript buildStackRenderScript({
   // 反馈 uEnwXmBIR0 — 卡上给不给「编辑例句后制卡」入口，见 [buildFrameSettingsJsParts]。
   // 调用方按表面决定（宿主给不出编辑框的表面不给）。
   bool preMineSentenceEdit = false,
+  // 句子在卡里改（原生窗口能把键盘交给卡片）；false = 由宿主弹编辑框。
+  bool cardTextInput = false,
   // 根卡锚点是竖排文字里的一个字（台词浮窗竖排点词）：根卡放左 / 右侧。嵌套卡不受影响。
   bool rootAnchorVertical = false,
   // BUG-1833 — static settings revisions already acknowledged by this physical
@@ -626,6 +630,7 @@ StackRenderScript buildStackRenderScript({
       entriesStore: entriesStore,
       advancedMiningHandoff: advancedMiningHandoff,
       preMineSentenceEdit: preMineSentenceEdit,
+      cardTextInput: cardTextInput,
       sourceStrip: p.sourceStrip,
       notice: p.notice,
     );

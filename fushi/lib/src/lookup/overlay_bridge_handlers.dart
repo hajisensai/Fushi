@@ -64,11 +64,15 @@ final class OverlayPopupBridgeHost implements PopupBridgeHost {
     required this.advancedMiningHandoff,
     required this.sourceStrip,
     required this.crossAppAudio,
+    this.cardTextInput = false,
   });
 
   final bool advancedMiningHandoff;
   final bool sourceStrip;
   final bool crossAppAudio;
+
+  /// 原生窗口能临时把键盘交给这张卡（Windows / macOS），句子就在卡里改。
+  final bool cardTextInput;
 
   @override
   bool supports(PopupBridge bridge) => switch (bridge) {
@@ -77,6 +81,7 @@ final class OverlayPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.sourceStripLookup => sourceStrip,
     PopupBridge.crossAppAudioAvailable ||
     PopupBridge.crossAppAudioPreview => crossAppAudio,
+    PopupBridge.cardTextInput => cardTextInput,
     // 消息在控制器或 iframe 宿主中消费，不等 Dart 回包。
     PopupBridge.popupRendered ||
     PopupBridge.popupEntriesFetchFailed ||
@@ -161,7 +166,11 @@ final class OverlayPopupBridgeHost implements PopupBridgeHost {
 /// [miningHandler]）据此截出查词前最后一句语音当句子音频；带委托的表面自己决定。
 ///
 /// [preMineSentenceEditor]（反馈 uEnwXmBIR0）：卡上点了「编辑例句后制卡」时宿主用来弹
-/// 编辑框的出口（桌面借主窗弹）。null = 宿主给不出编辑框，照常制卡。
+/// 编辑框的出口（Linux 借主窗弹）。null = 宿主给不出编辑框，照常制卡。
+///
+/// [cardTextInput]（拍板 7kbmnugTRi-window）：Windows / macOS 覆盖窗把键盘临时交给这张卡
+/// （true）/ 还回去（false），返回卡片此刻有没有拿到键盘。句子在卡里改完后以
+/// [kEditedSentenceOverrideKey] 随制卡请求上来，不再经过 [preMineSentenceEditor]。
 /// 覆盖窗上收下的一张卡交给发起它的那次查词（spec 2026-12-11「实现契约 B」，见 [LookupEventSessionSet.noteMined]）。
 typedef OverlayLookupMined = void Function(LookupMinedCard card);
 
@@ -175,6 +184,7 @@ bool maybeHandleOverlayDeferredBridge({
   MineOriginOnScreen? isOriginOnScreen,
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
   PreMineSentenceEditor? preMineSentenceEditor,
+  Future<bool> Function(bool active)? cardTextInput,
   VoidCallback? onMineAccepted,
   OverlayLookupMined? onLookupMined,
 }) {
@@ -330,6 +340,23 @@ bool maybeHandleOverlayDeferredBridge({
           () => crossAppAudioPreviewReply(sentenceAudio),
           fallback: null,
         ),
+      );
+      return true;
+    case PopupBridge.cardTextInput:
+      final Object? args = message['args'];
+      final bool active = args is List && args.isNotEmpty && args.first == true;
+      unawaited(
+        _resolveBridgeValue(message, resolveBridge, () async {
+          final bool focused = await cardTextInput?.call(active) ?? false;
+          if (!active) return null;
+          return <String, Object?>{
+            'sentence': resolveMineSentence(
+              const <String, String>{},
+              sentenceContext,
+            ),
+            'focused': focused,
+          };
+        }, fallback: null),
       );
       return true;
     // review-gal-overlay-mine-fail：「已加入」（后台写卡）的 ✓ 再点一次。native 以前

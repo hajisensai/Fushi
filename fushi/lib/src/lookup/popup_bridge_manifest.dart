@@ -205,6 +205,11 @@ enum PopupBridge {
     PopupBridgeGroup.audio,
     PopupExtensionRoute.none,
   ),
+  cardTextInput(
+    'cardTextInput',
+    PopupBridgeGroup.input,
+    PopupExtensionRoute.none,
+  ),
   textSelected(
     'textSelected',
     PopupBridgeGroup.selection,

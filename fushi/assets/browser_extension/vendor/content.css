@@ -3021,6 +3021,40 @@
     animation: fushi-crossapp-panel-in 0.22s cubic-bezier(0.2, 0, 0, 1);
 }
 
+/* 卡内句子编辑框（拍板 7kbmnugTRi-window）。遮罩整体 user-select: none，WebKit 下会连输入框
+   一起禁掉编辑，这里显式放开。 */
+.crossapp-sentence-field {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 4.5em;
+    max-height: 40vh;
+    padding: 8px 12px;
+    border: 1px solid var(--md-outline-variant, color-mix(in srgb, var(--text-color) 30%, transparent));
+    border-radius: 8px;
+    outline: none;
+    background: var(--md-surface-container, color-mix(in srgb, var(--text-color) 6%, transparent));
+    color: var(--text-color);
+    caret-color: var(--md-primary, var(--primary-color));
+    font: inherit;
+    line-height: 1.5;
+    resize: none;
+    field-sizing: content;
+    -webkit-user-select: text;
+    user-select: text;
+    animation: fushi-crossapp-panel-in 0.2s cubic-bezier(0.2, 0, 0, 1);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.crossapp-sentence-field:focus {
+    border-color: var(--md-primary, var(--primary-color));
+    box-shadow: 0 0 0 1px var(--md-primary, var(--primary-color));
+}
+
+.crossapp-audio-panel.no-motion .crossapp-sentence-field {
+    animation: none;
+    transition: none;
+}
+
 .crossapp-audio-wave {
     position: relative;
     height: 96px;
@@ -3142,6 +3176,11 @@
 :where(#entries-container).crossapp-audio-open,
 :where(#entries-container).crossapp-audio-open body {
     min-height: 380px;
+}
+
+:where(#entries-container).crossapp-sentence-open,
+:where(#entries-container).crossapp-sentence-open body {
+    min-height: 500px;
 }
 
 :where(html.fushi-apple, .fushi-glass) .frequency-group {
@@ -3946,6 +3985,19 @@
     color: var(--md-sys-color-primary);
 }
 
+:where(#entries-container).fushi-m3e .crossapp-sentence-field {
+    padding: 12px 16px;
+    border-radius: var(--md-sys-shape-corner-large);
+    border-color: var(--md-sys-color-outline-variant);
+    background: var(--md-sys-color-surface-container);
+    color: var(--md-sys-color-on-surface);
+    font-size: var(--md-sys-typescale-body-large-size, inherit);
+}
+
+:where(#entries-container).fushi-m3e .crossapp-sentence-field:focus {
+    border-color: var(--md-sys-color-primary);
+}
+
 :where(#entries-container).fushi-m3e .crossapp-audio-playhead {
     background: var(--md-sys-color-tertiary);
 }
@@ -4226,6 +4278,21 @@
 }
 
 /* ── 元数据行（词形 / 变形 / 频率 / 音调）：22 高小圆角块，行内 6、行间 6 ── */
+/* 卡内句子编辑框：Apple 的无描边填充输入框，聚焦时只画强调色光环。 */
+:where(#entries-container).fushi-apple:not(.eink) .crossapp-sentence-field {
+    padding: 10px 12px;
+    border-color: transparent;
+    border-radius: 10px;
+    background: var(--fa-tertiary-fill);
+    color: var(--fa-label);
+    caret-color: var(--fa-accent);
+}
+
+:where(#entries-container).fushi-apple:not(.eink) .crossapp-sentence-field:focus {
+    border-color: transparent;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--fa-accent) 45%, transparent);
+}
+
 :where(#entries-container).fushi-apple:not(.eink) .entry-tags {
     margin-top: 6px;
 }

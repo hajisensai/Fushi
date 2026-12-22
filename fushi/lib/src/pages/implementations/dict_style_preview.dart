@@ -330,6 +330,7 @@ final class DictStylePreviewBridgeHost implements PopupBridgeHost {
     PopupBridge.openMinedNote ||
     PopupBridge.retryQueuedMine ||
     PopupBridge.sourceStripLookup ||
+    PopupBridge.cardTextInput ||
     PopupBridge.popupZoomFontStep ||
     PopupBridge.sideSwipeReleased ||
     PopupBridge.sentenceContextPreview ||
