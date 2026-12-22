@@ -17,7 +17,7 @@
   "browser_extension_check_server_off": "متوقفة",
   "browser_extension_crx_desktop_hint": "لاستخدام الإضافة في Edge Canary على هاتف Android، انسخ ملف .crx إلى الهاتف وثبّته من خيارات المطور في Edge. ثم أدخل عنوان هذا الكمبيوتر في الشبكة المحلية في إعدادات الإضافة، واسمح باتصالات الشبكة المحلية في إعدادات Fushi API.",
   "browser_extension_crx_desktop_reveal": "إظهار ملف .crx",
-  "browser_extension_edge_browser_hint": "يثبّت Edge Canary الإضافات من ملف .crx، ولا تتوفر هذه الميزة في الإصدار المستقر ولا التجريبي. لا يحتوي Edge على Android على لوحة جانبية ولا يمكنه تسجيل Netflix؛ وتُفتح قائمة الترجمة داخل الصفحة بدلًا من ذلك.",
+  "browser_extension_edge_browser_hint": "يثبّت Edge Canary الإضافات من ملف .crx، ولا تتوفر هذه الميزة في الإصدار المستقر ولا إصدار Beta. لا يحتوي Edge على Android على لوحة جانبية ولا يمكنه تسجيل Netflix؛ وتُفتح قائمة الترجمة داخل الصفحة بدلًا من ذلك.",
   "browser_extension_edge_file_hint": "في منتقي الملفات، افتح Download › Fushi واختر fushi-browser-extension.crx. أعد تثبيت الملف بعد تحديث Fushi أو تغيير مفتاح API.",
   "browser_extension_edge_get_browser": "تنزيل Edge Canary",
   "browser_extension_edge_step_browser": "ثبّت Microsoft Edge Canary",
