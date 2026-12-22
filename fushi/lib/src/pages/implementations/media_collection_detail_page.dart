@@ -71,7 +71,10 @@ import 'package:fushi_engine/media/video/metadata/video_source_metadata_indexer.
 import 'package:fushi/src/media/video/stream_video_launch.dart';
 import 'package:fushi/src/media/video/online/anime_source_stream_label.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
-    show localVideoFileCandidates, videoBookHasLocalFiles;
+    show
+        isDownloadedPeerVideoCopy,
+        localVideoFileCandidates,
+        videoBookHasLocalFiles;
 import 'package:fushi/src/media/video/scraper/episode_rename.dart';
 import 'package:fushi/src/media/video/video_cover_meta_loader.dart';
 import 'package:fushi/src/media/video/metadata/video_metadata_image_provider.dart'
@@ -479,32 +482,37 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   /// 上一次看到的本页路由是否在栈顶（判「被盖住 → 又露出来」的边沿）。
   bool _routeWasCurrent = true;
 
-  /// 本机成员里**从配对设备下载来的副本**（同一个 id 仍在对端清单里）的
-  /// entryKey。只有它们给「删除本机副本」：删掉后合集成员行留着，这一集退回
-  /// 远端集（反馈 _sZllpFQWm / BUG-3698：iPad 上找不到删下载副本的地方）。用户
-  /// 自己导入的本机原件不在其中，不会被这条动作误删。
+  /// 本机成员里**从配对设备下载来的副本**的 entryKey：文件落在受管下载区
+  /// （[isDownloadedPeerVideoCopy]），且同一个 id 仍在对端清单里（删掉后退得回远端集）。
+  /// 只有它们给「删除本机副本」：删掉后合集成员行留着，这一集退回远端集（反馈
+  /// _sZllpFQWm / BUG-3698：iPad 上找不到删下载副本的地方）。
+  ///
+  /// 只看 id 不够：id 只由文件名派生，用户自己导入的同名原件也会在对端清单里
+  /// （BUG-6294）。
   Set<String> _peerCopyKeys = const <String>{};
 
   /// 重算 [_peerCopyKeys]。在 [_reload] 画完之后后台跑、不挡首帧：
   /// [loadCollectionEpisodeSlots] 在全员本地时刻意不问远端，这里只在库页注入了
-  /// 「删除本机副本」时才问一次、且只问这些成员的 id（共享远端库缓存，TTL 内不打
+  /// 「删除本机副本」时才问一次、且只问下载副本的 id（共享远端库缓存，TTL 内不打
   /// 网络）；问不到就当没有副本——宁可不给入口，也不把本机原件当副本删。
   Future<void> _refreshPeerCopyKeys(List<VideoBookRow> members) async {
     final CollectionRemoteContext? remote = widget.remote;
+    final List<String> copies = <String>[
+      for (final VideoBookRow member in members)
+        if (isDownloadedPeerVideoCopy(member)) member.bookUid,
+    ];
     Set<String> keys = const <String>{};
-    if (remote != null &&
-        remote.deleteLocalCopy != null &&
-        members.isNotEmpty) {
+    if (remote != null && remote.deleteLocalCopy != null && copies.isNotEmpty) {
       try {
         final List<RemoteVideoInfo> onPeer = await remote.loadRemoteMembers(
-          <String>[for (final VideoBookRow member in members) member.bookUid],
+          copies,
         );
         final Set<String> remoteIds = <String>{
           for (final RemoteVideoInfo info in onPeer) info.id,
         };
         keys = <String>{
-          for (final VideoBookRow member in members)
-            if (remoteIds.contains(member.bookUid)) member.bookUid,
+          for (final String uid in copies)
+            if (remoteIds.contains(uid)) uid,
         };
       } catch (_) {
         keys = const <String>{};

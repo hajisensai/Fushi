@@ -12168,7 +12168,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 删掉一集**从配对设备下载到本机的副本**（反馈 _sZllpFQWm / BUG-3698：iPad 上
   /// 找不到删下载副本的地方）。
   ///
-  /// 落地就是媒体库删除链（放句柄 → 删行 → 删下载下来的文件与字幕），差别只有两点：
+  /// 落地是 [deleteDownloadedPeerVideoCopy]（删前核对这一行确实是下载副本，BUG-6294），
+  /// 与媒体库删除链的差别只有两点：
   /// - 只删本机（[DeleteScope.keepLocalOnly]）：对端的原片一个字节都不碰；
   /// - **合集成员行保留**（`removeFromCollections: false`）：成员行的 entryKey 就是
   ///   对端 id，留着它这一集就退回远端集，可再流播 / 再下载；按默认把它从合集里
@@ -12188,16 +12189,11 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final AppModel appModel = ref.read(appProvider);
     final VideoLibraryDeleteResult result;
     try {
-      result = await deleteVideoBooksWithDecision(
+      result = await deleteDownloadedPeerVideoCopy(
         repo: widget.repo,
         database: appModel.database,
         pipeline: appModel.downloadCenter.videoDownloadPipelineService,
-        bookUids: <String>[row.bookUid],
-        decision: const DeleteDecision(
-          scope: DeleteScope.keepLocalOnly,
-          deleteLocalFiles: true,
-        ),
-        removeFromCollections: false,
+        bookUid: row.bookUid,
       );
     } catch (e, stack) {
       ErrorLogService.instance.log('HomeVideoPage.deleteLocalCopy', e, stack);
