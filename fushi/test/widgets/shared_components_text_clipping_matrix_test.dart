@@ -776,6 +776,49 @@ void main() {
     }
   });
 
+  group('FushiBottomActionBar as Scaffold.bottomNavigationBar', () {
+    for (final bool apple in const <bool>[false, true]) {
+      for (final bool withLeading in const <bool>[false, true]) {
+        testWidgets(
+          '${apple ? 'Apple' : 'MD3'} ${withLeading ? 'leading + ' : ''}'
+          'actions bar keeps its content height and leaves the body visible',
+          (WidgetTester tester) async {
+            const Key bodyKey = ValueKey<String>('page-body');
+            await _pumpMatrix(
+              tester,
+              apple: apple,
+              surfaceSize: const Size(800, 600),
+              child: Scaffold(
+                body: const SizedBox.expand(key: bodyKey),
+                bottomNavigationBar: FushiBottomActionBar(
+                  leading: withLeading ? const Text('3 selected') : null,
+                  actions: <Widget>[
+                    FushiTextButton(
+                      onPressed: () {},
+                      child: const Text('Reset'),
+                    ),
+                    FushiFilledButton(
+                      onPressed: () {},
+                      child: const Text('Save'),
+                    ),
+                  ],
+                ),
+              ),
+            );
+            expect(
+              tester.getSize(find.byType(FushiBottomActionBar)).height,
+              lessThan(120),
+            );
+            expect(
+              tester.getSize(find.byKey(bodyKey)).height,
+              greaterThan(480),
+            );
+          },
+        );
+      }
+    }
+  });
+
   group('A5: Cupertino locale/fallback & tall-script line-height floor', () {
     const List<String> tallLocales = <String>[
       'ja',

@@ -63,11 +63,44 @@ window.fushiReader = Object.assign({
     document.documentElement.style.setProperty(
         '--fushi-continuous-height', this._visibleViewportHeight(fallback) + 'px');
   },
-  // 把当前已知的外框高度回喂给唯一写入点 `_applyContinuousHeight`，供 ResizeObserver、
-  // 图片解码完成与无缝邻章挂载在晚出现水平滚动条时立刻同步 `--fushi-continuous-height`。
+  // 把当前已知的外框高度回喂给唯一写入点 `_applyContinuousHeight`，供滚动条变化
+  // （_onScrollbarResized）、图片解码完成与无缝邻章挂载同步 `--fushi-continuous-height`。
   _syncContinuousHeight: function() {
     this._applyContinuousHeight(
         this._contH || C.dartPageHeight || window.innerHeight);
+  },
+  // 可视高度变了、而排版还没跟上时的唯一入口（ResizeObserver 触发）：字体 / 图片 / 无缝章
+  // 晚到引出（或收起）水平滚动条，不跟着改高度竖排末行就被滚动条压住。
+  //
+  // 窗口本身变高变矮不归这里：那由宿主 50ms 防抖后调 updatePageSize，先在旧排版上采锚再
+  // 改高度。这里若抢先改，正文按新高度重排而滚动位不变，宿主随后采到的已是错位后的位置，
+  // 于是把错的位置滚回并落库。外框高度与上次宿主同步时一致、或已等于宿主报来的高度
+  // （宿主先到、WebView 后变），才说明这次变化只剩滚动条。
+  //
+  // 改高度就是重排，走与 setChromeInsets 同一条重锚通道：此刻正文高度仍是旧值、版面没动，
+  // 采到的锚有效。初次恢复没落地之前没有可采的位置，由 whenInitialRestoreSettled 推后。
+  _onScrollbarResized: function() {
+    var outer = window.innerHeight;
+    if (outer !== this._contInnerH && Math.abs(outer - this._contH) > 1) return;
+    this._contInnerH = outer;
+    var root = document.documentElement;
+    var next = this._visibleViewportHeight(this._contH) + 'px';
+    if (root.style.getPropertyValue('--fushi-continuous-height') === next) return;
+    var inFlight = this._reanchorPending === true;
+    var charOffset = inFlight ? -1 : this.getFirstVisibleCharOffset();
+    var scrollBefore = inFlight ? 0 : this._readContinuousScroll();
+    this._syncContinuousHeight();
+    this._resetImageMaxVars();
+    if (inFlight || charOffset < 0) return;
+    this._setReanchorPending(true);
+    var self = this;
+    this._reanchorFrame(function() {
+      try {
+        self.scrollToCharOffset(charOffset, undefined, scrollBefore);
+      } finally {
+        self._setReanchorPending(false);
+      }
+    });
   },
   // 读取四边 chrome / 安全区 inset（px），供 scrollToChapterEnd / scrollToTarget
   // 把目标落进真实可视正文带而不是埋到顶栏 / 底栏 / 横屏刘海后面。
@@ -949,23 +982,18 @@ window.fushiReader = Object.assign({
     var contWidth = C.dartPageWidth || window.innerWidth;
     this._contH = contHeight;
     this._contW = contWidth;
+    this._contInnerH = window.innerHeight;
     window.__fushiApplyReaderMargins(contWidth, contHeight);
     // BUG-2013：写进 CSS 的必须是扣掉水平滚动条的可视高度，不是视口外框高度。
     this._applyContinuousHeight(contHeight);
     var __imgBox = this._imageMaxBox();
     document.documentElement.style.setProperty('--fushi-image-max-width', __imgBox.w + 'px');
     document.documentElement.style.setProperty('--fushi-image-max-height', __imgBox.h + 'px');
-    // 监听 documentElement 尺寸变化，字体/图片/无缝章晚加载拉出水平滚动条使
-    // clientHeight 缩小 8-15px 时立即同步 --fushi-continuous-height，防止竖排底字被裁。
+    // clientHeight 变了：判断是不是滚动条引起的、要不要重排，都在 _onScrollbarResized。
     if (typeof ResizeObserver === 'function' && !this._continuousHeightObserver) {
       var selfObs = this;
-      var lastClientH = document.documentElement.clientHeight;
       this._continuousHeightObserver = new ResizeObserver(function() {
-        var curH = document.documentElement.clientHeight;
-        if (curH === lastClientH) return;
-        lastClientH = curH;
-        selfObs._syncContinuousHeight();
-        selfObs._resetImageMaxVars();
+        selfObs.whenInitialRestoreSettled(function() { selfObs._onScrollbarResized(); });
       });
       this._continuousHeightObserver.observe(document.documentElement);
     }
@@ -999,6 +1027,7 @@ window.fushiReader = Object.assign({
     var changed = (newHeight !== this._contH || newWidth !== this._contW);
     this._contH = newHeight;
     this._contW = newWidth;
+    this._contInnerH = window.innerHeight;
     // Shares _reanchorPending with setChromeInsets (see there): while a re-anchor
     // rAF is in flight, only update the layout and let it restore position.
     var inFlight = this._reanchorPending === true;

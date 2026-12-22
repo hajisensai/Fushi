@@ -164,10 +164,10 @@ final class ReaderViewportController {
     );
   }
 
-  /// 两页之间的中缝在窗口里的 x（逻辑像素）：正文 content-box 的中线。WebView 铺满
-  /// 窗口，左右页边距是窗口宽的百分比、叠加左右系统安全区，改边距或旋转时跟着变。
-  double _spreadSpineX(ReaderSettings settings) {
-    final double width = _windowSize.width;
+  /// 两页之间的中缝在 [width] 宽的正文视口里的 x（逻辑像素）：正文 content-box 的中线。
+  /// 左右页边距是视口宽的百分比、叠加左右系统安全区，改边距或旋转时跟着变。铰链缝与
+  /// 卷页的书脊都取这一份。
+  double spreadSpineX(ReaderSettings settings, {required double width}) {
     final double marginLeftPx = width * math.max(0, settings.marginLeft) / 100;
     final double marginRightPx =
         width * math.max(0, settings.marginRight) / 100;
@@ -182,7 +182,7 @@ final class ReaderViewportController {
     if (!_foldState.hasSpine) return 0;
     return fushiHingeGutterPx(
       fold: _foldState,
-      contentCenterX: _spreadSpineX(settings),
+      contentCenterX: spreadSpineX(settings, width: _windowSize.width),
     );
   }
 

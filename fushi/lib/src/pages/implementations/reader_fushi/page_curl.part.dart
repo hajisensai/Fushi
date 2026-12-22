@@ -25,13 +25,9 @@ class _ReaderPageCurlHost implements PageCurlHost {
     if (!layout.isDouble) return null;
     if (layout.verticalSpread && !await _verticalSpreadRendered()) return null;
     final Size view = _state._pageTurn.curlSize;
-    final double marginLeftPx =
-        view.width * math.max(0, settings.marginLeft) / 100;
-    final double marginRightPx =
-        view.width * math.max(0, settings.marginRight) / 100;
     return pageCurlSpreadPaper(
       view: view,
-      spineX: marginLeftPx + (view.width - marginLeftPx - marginRightPx) / 2,
+      spineX: _state._viewport.spreadSpineX(settings, width: view.width),
       mirror: !_state._readerSwipeLeftIsForward,
     );
   }

@@ -1557,12 +1557,14 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
   scrollOverflowingScreen: function(e) {
     var el = this.screen;
     if (!el || !el.classList || !el.classList.contains('fushi-vn-scrollable')) return false;
-    var delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+    var fromY = Math.abs(e.deltaY) >= Math.abs(e.deltaX);
+    var delta = fromY ? e.deltaY : e.deltaX;
     if (!delta) return false;
     var alongY = el.scrollHeight > el.clientHeight + 1;
     var before = alongY ? el.scrollTop : el.scrollLeft;
     if (alongY) el.scrollTop = before + delta;
-    else el.scrollLeft = before + (this.isVertical() ? -delta : delta);
+    // 竖排往下滚轮 = 往阅读方向（左）走；触控板横滑本来就是物理左右，不翻号。
+    else el.scrollLeft = before + (fromY && this.isVertical() ? -delta : delta);
     return Math.abs((alongY ? el.scrollTop : el.scrollLeft) - before) >= 1;
   },
   measureScreenFits: function(screen, measurement) {
@@ -2739,6 +2741,11 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     }
     this.clearRevealTimer();
     this.clearRevealRange();
+    // 屏盒是同一个滚动容器：换到另一屏要从头看，不能沿用上一屏的滚动量；同屏重排保留。
+    if (safeIndex !== this.currentScreenIndex) {
+      this.screen.scrollTop = 0;
+      this.screen.scrollLeft = 0;
+    }
     this.currentScreenIndex = safeIndex;
     this.clearCurrentSentenceAudioScreenTargets();
     if (this.screen.replaceChildren) {

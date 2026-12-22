@@ -53,8 +53,11 @@ class FushiBottomActionBar extends StatelessWidget {
     final Widget? lead = leading;
     final Widget row;
     if (lead == null) {
+      // heightFactor: 1——放进 Scaffold.bottomNavigationBar 时高度约束是松弛满屏高，
+      // 不收缩的 Align 会把整条撑到全屏、盖住页面正文。
       row = Align(
         alignment: AlignmentDirectional.centerEnd,
+        heightFactor: 1,
         child: trailingWrap,
       );
     } else if (actions.isEmpty) {

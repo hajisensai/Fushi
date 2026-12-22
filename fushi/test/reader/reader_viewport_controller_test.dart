@@ -1,8 +1,11 @@
+import 'package:drift/native.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_viewport_controller.dart';
+import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/utils/adaptive/fushi_fold_posture.dart';
+import 'package:fushi_core/fushi_core.dart';
 
 /// G6：阅读器 State 拆出的视口与排版尺寸子域 [ReaderViewportController]，直接行为测试。
 ///
@@ -69,6 +72,20 @@ void main() {
     );
     expect(vp.windowSize, const Size(800, 600));
     expect(vp.spreadGutterPx, 0, reason: '无折痕没有铰链缝');
+  });
+
+  test('中缝 = 正文 content-box 中线：页边距按视口宽算，左右安全区不等时跟着偏', () async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final ReaderSettings settings = ReaderSettings(db);
+    await settings.refreshFromDb();
+    await settings.setMarginLeft(5);
+    await settings.setMarginRight(5);
+    final ReaderViewportController vp = controller();
+    expect(vp.spreadSpineX(settings, width: 1000), 500);
+    vp.adoptSystemInsets(const EdgeInsets.only(left: 48));
+    // 正文左缘 50 + 48、右缘 950。
+    expect(vp.spreadSpineX(settings, width: 1000), 524);
   });
 
   test('窗口全屏镜像与串行闸', () {

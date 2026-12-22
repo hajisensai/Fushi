@@ -5,7 +5,10 @@
 // Paginated: furigana above the first line of a page is not covered by the page-edge mask, and
 // page N still starts exactly at the page edge at the end of a long chapter (no drift).
 // Continuous: "go to the chapter end" leaves the last line above the bottom bar.
-// VN: a table too big for the screen can be scrolled with the wheel before the screen turns.
+// VN: a table too big for the screen can be scrolled with the wheel before the screen turns, and
+// the next oversized screen opens at its own start.
+// Continuous vertical, mid chapter: a shorter window or a scrollbar that shows up late re-flows
+// the text to the new height without moving the reading position.
 import { launchChromeDriver, resolveChrome } from '../../../tool/reader_pitch_headless/cdp_client.mjs';
 import { readPayload } from './reader_harness_support.js';
 
@@ -27,6 +30,7 @@ function chapter(c) {
     html += `<p>${RUBY.replace('。', '、').repeat(30)}</p>`;
     const cell = '<td style="min-width:140px">表の中の文字</td>';
     html += '<table id="big">' + `<tr>${cell.repeat(12)}</tr>`.repeat(40) + '</table>';
+    html += '<table id="long">' + `<tr>${cell.repeat(2)}</tr>`.repeat(60) + '</table>';
   }
   return html;
 }
@@ -135,6 +139,15 @@ const RUN = String.raw`(async (mode, inset) => {
         scrolled = R.screen.scrollLeft !== before[0] || R.screen.scrollTop !== before[1];
         for (let i = 0; i < 200 && R.scrollOverflowingScreen && R.scrollOverflowingScreen({ deltaX: 0, deltaY: 200 }); i++);
         ok(!R.scrollOverflowingScreen || !R.scrollOverflowingScreen({ deltaX: 0, deltaY: 100 }), 'the wheel never leaves the table');
+        R.paginate('forward');
+        await frames();
+        const el = R.screen;
+        ok(el.querySelector('#long, td'), 'the second table is not the next screen');
+        ok(el.scrollLeft === 0 && el.scrollTop === 0, 'the next screen opens scrolled to ' + el.scrollLeft + ',' + el.scrollTop);
+        if (vertical) {
+          ok(el.scrollHeight <= el.clientHeight + 1, 'the second table must only overflow sideways, bad fixture');
+          ok(R.scrollOverflowingScreen({ deltaX: -100, deltaY: 0 }) && el.scrollLeft < 0, 'a sideways swipe toward the text ahead does not scroll there');
+        }
         break;
       }
       for (const r of rects(R.screen, 'p, rt')) ok(inside(r, 1), 'screen ' + screens + ' cuts text at ' + JSON.stringify(r));
@@ -148,6 +161,48 @@ const RUN = String.raw`(async (mode, inset) => {
   return { errors, info };
 })`;
 
+// Mid chapter in vertical continuous mode. The host reports a new window size 50 ms after the
+// window changed (its debounce), so the page first lives with the new viewport on its own.
+async function checkContinuousResize(c) {
+  await driver.snap('<!doctype html><html></html>', null, c.width, H);
+  const probe = `({ offset: fushiReader.getFirstVisibleCharOffset(), client: document.documentElement.clientHeight,
+    inner: innerHeight, scroll: scrollX, pending: fushiReader._reanchorPending === true,
+    height: document.documentElement.style.getPropertyValue('--fushi-continuous-height') })`;
+  const settle = 'new Promise((r) => setTimeout(() => requestAnimationFrame(() => requestAnimationFrame(r)), 60))';
+  const start = await driver.evalOnPage(page({ ...c, paragraphs: 160 }), `(async () => {
+    await window.__fushiRestored;
+    fushiReader.scrollToProgressContinuous(0.5);
+    await ${settle};
+    return ${probe}; })()`);
+  // One column of text is about 25 characters; the bug moved the text by several paragraphs.
+  const near = (now, what) => {
+    if (Math.abs(now.offset - start.offset) > 60) {
+      failures.push(`${c.name}: ${what} moved the text from ${start.offset} to ${now.offset}`);
+    }
+    if (now.height !== now.client + 'px') failures.push(`${c.name}: ${what}: body ${now.height}, visible ${now.client}px`);
+  };
+  if (start.client >= start.inner) failures.push(`${c.name}: no classic scrollbar, bad fixture`);
+  for (const height of [H - 220, H]) {
+    await driver.send('Emulation.setDeviceMetricsOverride', { width: c.width, height, deviceScaleFactor: 1, mobile: false });
+    const now = await driver.evalHere(`(async () => {
+      await ${settle};
+      fushiReader.updatePageSize(${c.width}, ${height});
+      await ${settle};
+      return ${probe}; })()`);
+    near(now, `window height ${height}`);
+  }
+  // A scrollbar that shows up late takes height without any window change. Growing first
+  // (no scrollbar) and shrinking after must both keep the place.
+  for (const overflow of ['hidden', 'scroll']) {
+    const now = await driver.evalHere(`(async () => {
+      document.documentElement.style.setProperty('overflow-x', '${overflow}', 'important');
+      await ${settle};
+      return ${probe}; })()`);
+    if ((overflow === 'hidden') !== (now.client === now.inner)) failures.push(`${c.name}: scrollbar toggle did nothing, bad fixture`);
+    near(now, `scrollbar ${overflow}`);
+  }
+}
+
 const failures = [];
 const driver = await launchChromeDriver();
 try {
@@ -156,6 +211,7 @@ try {
     const result = await driver.evalOnPage(page(c), `${RUN}(${JSON.stringify(c.viewMode)}, ${JSON.stringify(INSET)})`);
     console.log(`${c.name}: ${result.info || ''}`);
     result.errors.forEach((e) => failures.push(`${c.name}: ${e}`));
+    if (c.name === 'vertical-rl/continuous/single') await checkContinuousResize(c);
   }
 } finally {
   driver.close();
