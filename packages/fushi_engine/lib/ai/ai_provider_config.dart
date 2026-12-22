@@ -173,7 +173,7 @@ const List<AiProviderPreset> kAiProviderPresets = <AiProviderPreset>[
     displayName: 'Anthropic',
     protocol: AiWireProtocol.anthropicMessages,
     baseUrl: 'https://api.anthropic.com',
-    suggestedModel: 'claude-sonnet-5',
+    suggestedModel: 'claude-sonnet-5-6',
     supportsTools: true,
   ),
   AiProviderPreset(
