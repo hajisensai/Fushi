@@ -14,7 +14,7 @@ const int _kLiveReconnectMinTicks = 5;
 /// - 打不开的台记一笔（[IptvUnavailableChannels]），加载中 / 失败页上直接能换台。
 extension _VideoLiveChannel on _VideoFushiPageState {
   IptvUnavailableChannels get _unavailableChannels =>
-      IptvUnavailableChannels(appModel.prefsRepo);
+      IptvUnavailableChannels(ref.read(preferencesRepositoryProvider));
 
   /// 频道阵列 → 选集列表（[_VideoEpisode._loadStreamBookEpisodes] 的频道分支）。只有这
   /// 一个台、或它不在可见频道里时不建列表。

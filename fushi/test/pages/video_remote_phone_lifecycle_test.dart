@@ -575,7 +575,15 @@ void main() {
     await open(tester);
     final VideoRemotePageState state = page(tester);
     unawaited(state.openLookup(state.rows.first, 0));
-    await _wait(tester, () => state.lookupOpen);
+    await _wait(
+      tester,
+      () =>
+          state.lookupOpen &&
+          find
+              .byType(DictionaryPopupLayer, skipOffstage: false)
+              .evaluate()
+              .isNotEmpty,
+    );
     // BUG-6307: the copy button used to be drawn with nothing to copy.
     expect(
       await tester
