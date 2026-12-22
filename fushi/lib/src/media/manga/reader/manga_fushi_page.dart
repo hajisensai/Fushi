@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:collection';
 import 'dart:io';
+import 'package:fushi/src/media/source_library/source_library_scanner.dart'
+    show SourceLibraryScanner;
 
 import 'package:flutter/foundation.dart' show ValueListenable, kDebugMode;
 import 'package:flutter/gestures.dart';
@@ -1034,6 +1036,12 @@ class _MangaFushiPageState extends BaseSourcePageState<MangaFushiPage>
 
   @override
   bool get loaderHostSwitchingChapter => _nav.switchingChapter;
+
+  @override
+  Future<void> loaderHostCacheManga(EpubBookRow row) => SourceLibraryScanner(
+    appModelNoUpdate.database,
+    transcribeAudiobook: null,
+  ).cacheMangaVolume(row);
 
   @override
   void loaderHostBookRowLoaded(EpubBookRow row) {

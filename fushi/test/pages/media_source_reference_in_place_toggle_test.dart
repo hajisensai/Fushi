@@ -109,6 +109,30 @@ void main() {
     expect(row.configJson, isNull, reason: '关掉时删键，本地来源回到空配置');
   }, variant: platforms);
 
+  testWidgets('OpenList 漫画可切换按需读取且不丢站点设置', (WidgetTester tester) async {
+    const String base = 'https://example.org/openlist';
+    final int id = await addSource(
+      kind: 'manga',
+      transport: 'alist',
+      configJson: encodeSourceConfig(<String, Object?>{
+        'host': 'example.org',
+        'baseUrl': base,
+      }),
+    );
+    await pumpView(tester, SourceLibraryKind.manga);
+    for (final bool enabled in <bool>[true, false]) {
+      await openMenu(tester, id);
+      await tester.tap(
+        find.byKey(ValueKey<String>('media-source-manga-index-$id')),
+      );
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pumpAndSettle();
+      final MediaSourceRow row = (await db.getMediaSourceById(id))!;
+      expect(sourceIndexesManga(row.configJson), enabled);
+      expect(decodeSourceConfig(row.configJson).string('baseUrl'), base);
+    }
+  }, variant: platforms);
+
   testWidgets('no entry where it could not take effect', (
     WidgetTester tester,
   ) async {

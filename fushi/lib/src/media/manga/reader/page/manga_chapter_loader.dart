@@ -32,6 +32,8 @@ import 'package:fushi/src/media/manga/reader/page/manga_reader_ocr_controller.da
 import 'package:fushi/src/media/kavita/kavita_progress_resolver.dart'
     show isKavitaChapterFinished;
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi_engine/epub/book_content_restore.dart'
+    show kRemoteMangaIndexMetadata;
 import 'package:fushi/src/shortcuts/global_navigation.dart'
     show desktopWindowFullscreenSupported;
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -137,6 +139,7 @@ abstract interface class MangaChapterLoaderHost {
 
   /// 书架行找到了：书签身份就位、书签列表开始加载。
   void loaderHostBookRowLoaded(EpubBookRow row);
+  Future<void> loaderHostCacheManga(EpubBookRow row);
 
   /// 换章 / 重载正文前清掉只对旧卷有效的页面状态（跨页锚点、朗读页号）。
   void loaderHostResetForNewVolume();
@@ -327,6 +330,20 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
     if (onlineEntry != null) {
       await _loadOnlineBookFromShelf(row, onlineEntry);
       return;
+    }
+    if (row.sourceMetadata == kRemoteMangaIndexMetadata) {
+      try {
+        await _host.loaderHostCacheManga(row);
+      } on Object catch (error, stack) {
+        ErrorLogService.instance.log(
+          'MangaFushiPage.cacheVolume',
+          error,
+          stack,
+        );
+        if (_host.loaderHostAlive) _host.loaderHostPresentLoadFailure(row: row);
+        return;
+      }
+      if (!_host.loaderHostAlive) return;
     }
     // 存储契约（与 PDF 同构）：extractDir/epubPath 指向 manga.json；页图在
     // 同目录的 images/ 下（manga.json 里的 url 是 images/ 内正斜杠相对路径）。

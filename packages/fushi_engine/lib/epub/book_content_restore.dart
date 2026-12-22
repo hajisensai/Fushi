@@ -9,6 +9,9 @@ import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi_engine/sync/ttu_filename.dart';
 
+/// 明确登记的网络漫画索引。其正文未下载不是丢失，也不能被别的同名卷恢复。
+const String kRemoteMangaIndexMetadata = '{"remoteMangaIndex":1}';
+
 /// 「同名书受管内容已丢 → 新导入就地恢复到原条目」的**唯一**判据（UXtYShn4Yj）。
 ///
 /// 书库行还在、书目录没了（外部清理工具 / 旧版 flutter_logs 整树删除 / 搬家残缺）时，
@@ -55,7 +58,9 @@ Future<bool> bookDirWithinLibrary(String extractDir) async {
 /// 书行 [row] 能否由一次 [format] 格式的新导入就地恢复：格式相同、受管内容已丢、
 /// 书目录在当前书库根下。
 Future<bool> isRestorableBookRow(EpubBookRow row, String format) async {
-  if (row.format != format) return false;
+  if (row.format != format || row.sourceMetadata == kRemoteMangaIndexMetadata) {
+    return false;
+  }
   if (await bookManagedContentIntact(
     format: row.format,
     extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
