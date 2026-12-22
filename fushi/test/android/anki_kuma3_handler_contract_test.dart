@@ -115,8 +115,6 @@ public @interface NonNull {}
 ''',
   'androidx/annotation/Nullable.java': r'''
 package androidx.annotation;
-import java.lang.annotation.Retention;
-import java.lang.annotation.RetentionPolicy;
 @Retention(RetentionPolicy.CLASS)
 public @interface Nullable {}
 ''',
@@ -195,8 +193,6 @@ public class SparseArray<E> {
 ''',
   'android/text/TextUtils.java': r'''
 package android.text;
-import java.util.ArrayList;
-import java.util.List;
 public final class TextUtils {
     public static String join(CharSequence delimiter, Iterable<?> tokens) {
         List<String> parts = new ArrayList<>();
@@ -214,11 +210,8 @@ public final class TextUtils {
 package android.net;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
 public final class Uri {
     private final String scheme;
     private final String authority;
@@ -301,8 +294,6 @@ public interface Cursor extends Closeable {
 ''',
   'android/content/ContentValues.java': r'''
 package android.content;
-import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Set;
 public final class ContentValues {
     private final Map<String, Object> values = new LinkedHashMap<>();
@@ -342,9 +333,6 @@ public abstract class ContentResolver {
 ''',
   'android/content/ContentProvider.java': r'''
 package android.content;
-import android.database.Cursor;
-import android.net.Uri;
-import android.os.Bundle;
 public abstract class ContentProvider {
     private Context ctx;
     public Context getContext() { return ctx; }
@@ -359,8 +347,6 @@ public abstract class ContentProvider {
 ''',
   'android/content/SharedPreferences.java': r'''
 package android.content;
-import java.util.HashMap;
-import java.util.Map;
 public class SharedPreferences {
     private final Map<String, Object> values = new HashMap<>();
     public String getString(String key, String fallback) {
@@ -382,7 +368,6 @@ public class SharedPreferences {
 ''',
   'android/content/Intent.java': r'''
 package android.content;
-import android.net.Uri;
 public class Intent {
     public static final String ACTION_VIEW = "android.intent.action.VIEW";
     public static final int FLAG_GRANT_READ_URI_PERMISSION = 1;
@@ -432,7 +417,6 @@ public class PermissionInfo {
 ''',
   'android/content/pm/ProviderInfo.java': r'''
 package android.content.pm;
-import android.os.Bundle;
 public class ProviderInfo {
     public String packageName;
     public Bundle metaData;
@@ -460,7 +444,6 @@ public abstract class PackageManager {
   'android/content/Context.java': r'''
 package android.content;
 import android.content.pm.PackageManager;
-import android.net.Uri;
 public abstract class Context {
     public static final int MODE_PRIVATE = 0;
     public Context getApplicationContext() { return this; }
@@ -484,7 +467,6 @@ public abstract class Activity extends Context {
 ''',
   'androidx/core/content/ContextCompat.java': r'''
 package androidx.core.content;
-import android.content.Context;
 public final class ContextCompat {
     public static int checkSelfPermission(Context context, String permission) {
         return context.checkPermissionState(permission);
@@ -505,8 +487,6 @@ public final class ActivityCompat {
 ''',
   'androidx/core/content/FileProvider.java': r'''
 package androidx.core.content;
-import android.content.Context;
-import android.net.Uri;
 import java.io.File;
 public final class FileProvider {
     public static Uri getUriForFile(Context context, String authority, File file) {
@@ -526,7 +506,6 @@ public class FlutterEngine {}
 ''',
   'io/flutter/plugin/common/MethodCall.java': r'''
 package io.flutter.plugin.common;
-import java.util.Map;
 public class MethodCall {
     public final String method;
     public final Object arguments;
@@ -556,7 +535,6 @@ public class MethodChannel {
 ''',
   'com/ichi2/anki/FlashCardsContract.java': r'''
 package com.ichi2.anki;
-import android.net.Uri;
 public final class FlashCardsContract {
     public static final String AUTHORITY = "com.ichi2.anki.flashcards";
     public static final Uri AUTHORITY_URI = Uri.parse("content://" + AUTHORITY);
@@ -605,7 +583,6 @@ public final class FlashCardsContract {
 ''',
   'com/ichi2/anki/api/NoteInfo.java': r'''
 package com.ichi2.anki.api;
-import java.util.Set;
 public class NoteInfo {
     private final long id;
     private final String[] fields;
@@ -622,11 +599,6 @@ public class NoteInfo {
 ''',
   'com/ichi2/anki/api/AddContentApi.java': r'''
 package com.ichi2.anki.api;
-import android.content.Context;
-import java.util.Collections;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
 public class AddContentApi {
     public static final String READ_WRITE_PERMISSION = "com.ichi2.anki.permission.READ_WRITE_DATABASE";
     public static int officialApiCalls = 0;
@@ -651,33 +623,20 @@ public class AddContentApi {
   'app/fushi/reader/AnkiHandlerContractHarness.java': r'''
 package app.fushi.reader;
 
-import android.app.Activity;
 import android.content.ContentResolver;
 import android.content.ContentValues;
-import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
-import android.content.pm.PackageManager;
 import android.content.pm.PermissionInfo;
 import android.content.pm.ProviderInfo;
-import android.database.Cursor;
-import android.net.Uri;
-import android.os.Bundle;
 import com.ichi2.anki.api.AddContentApi;
 import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
 
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 

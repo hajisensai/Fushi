@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi/src/models/download_center_host.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
@@ -22,14 +23,14 @@ void main() {
       flat,
       contains(
         'downloadsFactory: HostProvided<HostDownloadHost Function()>( '
-        '() => _downloadCenter.appDownloadHost, )',
+        '() => _downloadCenter.full.appDownloadHost, )',
       ),
     );
     expect(
       flat,
       contains(
         'subscriptionsFactory: HostProvided<HostSubscriptionHost Function()>( '
-        '() => _downloadCenter.appDownloadHost.subscriptions, )',
+        '() => _downloadCenter.full.appDownloadHost.subscriptions, )',
       ),
     );
     expect(
@@ -111,7 +112,9 @@ void main() {
     );
     expect(
       actions,
-      contains('appModel.downloadCenter.readyVideoDownloadBackend != null'),
+      contains(
+        'appModel.downloadCenter.full.readyVideoDownloadBackend != null',
+      ),
       reason: '下载页「添加任务」与 host 能力位必须是同一个就绪判据',
     );
   });

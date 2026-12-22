@@ -150,7 +150,6 @@ public abstract class ContentResolver {
   'android/content/ContentValues.java': r'''
 package android.content;
 import java.util.LinkedHashMap;
-import java.util.Map;
 import java.util.Set;
 public final class ContentValues {
     private final Map<String, Object> values = new LinkedHashMap<>();
@@ -197,9 +196,7 @@ public interface Cursor {
 package android.net;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 /** Just enough of content:// URIs: authority, path segments, query. */
 public final class Uri {
     private final String authority;
@@ -256,8 +253,6 @@ public final class Uri {
 ''',
   'android/text/TextUtils.java': r'''
 package android.text;
-import java.util.ArrayList;
-import java.util.List;
 public final class TextUtils {
     public static String join(CharSequence delimiter, Iterable<?> tokens) {
         final List<String> parts = new ArrayList<>();
@@ -274,7 +269,6 @@ public final class TextUtils {
   // Constants copied from Anki-Android-2.17alpha14 (javap -constants).
   'com/ichi2/anki/FlashCardsContract.java': r'''
 package com.ichi2.anki;
-import android.net.Uri;
 public final class FlashCardsContract {
     public static final String AUTHORITY = "com.ichi2.anki.flashcards";
     public static final Uri AUTHORITY_URI = Uri.parse("content://" + AUTHORITY);
@@ -326,17 +320,9 @@ package app.fushi.reader;
 import android.content.ContentResolver;
 import android.content.ContentValues;
 import android.content.Context;
-import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
-import android.database.Cursor;
-import android.net.Uri;
-import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
 
 public final class DirectProviderHarness {
     static final String KUMA3 = "io.github.pedrubik2000.kuma3";

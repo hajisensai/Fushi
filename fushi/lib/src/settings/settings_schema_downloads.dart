@@ -1,10 +1,12 @@
+import 'package:fushi/src/models/download_center_host.dart';
+import 'package:fushi/src/media/downloads/download_preferences.dart';
 import 'package:fushi/src/pages/implementations/browse_navigation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/pages/implementations/browse_page.dart';
 import 'package:fushi/src/pages/implementations/torrent_settings_section.dart';
-import 'package:fushi/src/pages/implementations/video_external_provider_settings_section.dart';
+import 'package:fushi/src/pages/implementations/video_download_resource_settings_section.dart';
 import 'package:fushi/src/settings/settings_actions.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
@@ -18,7 +20,7 @@ QbConnectionConfig _config(SettingsContext context) =>
 bool _embedded(SettingsContext context) =>
     _config(context).resolveBackend(
       embeddedSupported:
-          context.appModel.downloadCenter.supportsEmbeddedTorrent,
+          context.appModel.downloadCenter.full.supportsEmbeddedTorrent,
     ) ==
     QbConnectionConfig.backendEmbedded;
 
@@ -60,7 +62,7 @@ SettingsDestination buildDownloadsDestination() => SettingsDestination(
       'backend',
       t.download_settings,
       visible: (SettingsContext c) =>
-          c.appModel.downloadCenter.supportsEmbeddedTorrent,
+          c.appModel.downloadCenter.full.supportsEmbeddedTorrent,
     ),
     _entry('execution_host', t.download_execution_host_title),
     // 下载根是所有下载域的总目录（DownloadLocationSection），与后端无关。
@@ -273,8 +275,8 @@ SettingsDestination buildDownloadsDestination() => SettingsDestination(
               _entry('target_source', t.video_download_target_source_title),
             ],
             // 组件自己产出路径映射 / 目标来源两组设置分组。
-            body: (_) => const VideoExternalProviderSettingsSection(
-              scope: VideoExternalProviderScope.downloadRouting,
+            body: (_) => const VideoDownloadResourceSettingsSection(
+              scope: VideoDownloadResourceScope.downloadRouting,
             ),
           ),
         ),

@@ -116,7 +116,6 @@ dev_dependencies:
     };
     final String lib = p.join(repo, 'fushi', 'lib');
     _write(p.join(lib, 'a.dart'), '''
-import 'package:path/path.dart' as p;
 import 'package:path/missing.dart';
 import 'package:fushi/src/x.dart';
 import 'package:path/web.dart' if (dart.library.io) 'package:path/path.dart';

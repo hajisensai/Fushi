@@ -34,7 +34,6 @@ export 'package:fushi_engine/media/music/host/engine_music_library_host.dart';
 export 'package:fushi_engine/ocr/manga_ocr_service.dart';
 export 'package:fushi_engine/srs/srs_remote_store.dart';
 export 'package:fushi_engine/sync/assistant/host_assistant.dart';
-export 'package:fushi_engine/sync/downloads/host_download_host.dart';
 export 'package:fushi_engine/sync/fushi_library_host_service.dart';
 export 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 export 'package:fushi_engine/sync/host_jobs/host_job_manager.dart';
@@ -43,8 +42,6 @@ export 'package:fushi_engine/sync/interconnect_leaderboard_link.dart';
 export 'package:fushi_engine/sync/interconnect_plugin_relay.dart';
 export 'package:fushi_engine/sync/interconnect_source_share.dart';
 export 'package:fushi_engine/sync/library_host_modules.dart';
-export 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
-export 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
 export 'package:fushi_engine/sync/video_remote_service.dart';
 
 @hostAssembly

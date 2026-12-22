@@ -3,6 +3,7 @@ import 'dart:convert' show jsonEncode;
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/foundation/installation_id.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_policy.dart';
 import 'package:fushi_core/entity_write_gate.dart';
 import 'package:crypto/crypto.dart';
@@ -973,7 +974,7 @@ class VideoDownloadPipelineService
                defaultContentLanguage: defaultContentLanguage,
              ),
            ),
-       workerId = workerId ?? 'video-${generateVideoDownloadInstallationId()}',
+       workerId = workerId ?? 'video-${generateInstallationUuid()}',
        _coverExtractor = coverExtractor ?? extractVideoCover,
        _videoRepository = VideoBookRepository(database),
        _now = now ?? DateTime.now {
@@ -1173,7 +1174,7 @@ class VideoDownloadPipelineService
           }
         }
         final int now = _now().millisecondsSinceEpoch;
-        final String jobId = generateVideoDownloadInstallationId();
+        final String jobId = generateInstallationUuid();
         await database.upsertVideoDownloadJob(
           VideoDownloadJobsCompanion(
             jobId: Value<String>(jobId),
@@ -1344,7 +1345,7 @@ class VideoDownloadPipelineService
       torrentHash: hash.toLowerCase(),
       selectedFileIndexes: selectedFileIndexes,
     );
-    final String jobId = generateVideoDownloadInstallationId();
+    final String jobId = generateInstallationUuid();
     if (metainfo != null) {
       final Directory? directory = manualTorrentDirectory;
       if (directory == null) {

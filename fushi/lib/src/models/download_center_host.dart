@@ -1,6 +1,9 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_engine/foundation/installation_id.dart';
+import 'package:fushi/src/media/downloads/video_download_keep_alive.dart';
+import 'package:fushi/src/media/downloads/download_preferences.dart';
 import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
 import 'package:fushi_engine/media/torrent/video_filename_torrent_port.dart';
 import 'package:fushi/src/models/download_center.dart';
@@ -1052,9 +1055,8 @@ class DownloadCenterHost extends DownloadCenter {
         database: db,
         prefs: prefs,
         resourceRegistry: resources,
-        pipelineWorkerId: 'video-${generateVideoDownloadInstallationId()}',
-        subscriptionWorkerId:
-            'video-sub-${generateVideoDownloadInstallationId()}',
+        pipelineWorkerId: 'video-${generateInstallationUuid()}',
+        subscriptionWorkerId: 'video-sub-${generateInstallationUuid()}',
         pollInterval: const Duration(seconds: 5),
         backendResolver: (VideoDownloadJobRow job) =>
             _resolveVideoDownloadBackend(job.backendKind, prefs, backend),

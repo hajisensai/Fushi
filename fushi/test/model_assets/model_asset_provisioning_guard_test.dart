@@ -888,7 +888,6 @@ Future<void> fetchModel(http.Client client, File dest) async {
 
     test('provider 文件：只有 install 走得到的下载算归 provider，其余入口下载即绕过', () {
       const String owned = '''
-import 'dart:io';
 class PanelAsset extends ModelAsset {
   PanelAsset(this._dir);
   final String _dir;

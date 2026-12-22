@@ -122,14 +122,17 @@ void main() {
     test('下载服务没起（save roots 未设）时运行库仍判为可用', () {
       final _RuntimeAppModel appModel = _RuntimeAppModel();
 
-      expect(appModel.downloadCenter.isEmbeddedTorrentHostPrepared, isFalse);
       expect(
-        appModel.downloadCenter.isEmbeddedTorrentRuntimeAvailable,
+        appModel.downloadCenter.full.isEmbeddedTorrentHostPrepared,
+        isFalse,
+      );
+      expect(
+        appModel.downloadCenter.full.isEmbeddedTorrentRuntimeAvailable,
         isTrue,
         reason: '服务没起不等于缺运行库：DLL 能加载就该判可用',
       );
       expect(
-        appModel.downloadCenter.isEmbeddedTorrentReady,
+        appModel.downloadCenter.full.isEmbeddedTorrentReady,
         isFalse,
         reason: '服务没备好路径时懒建入口交不出内置后端，不能判可接任务',
       );
@@ -139,10 +142,10 @@ void main() {
       final _RuntimeAppModel appModel = _RuntimeAppModel(dllLoads: false);
 
       expect(
-        appModel.downloadCenter.isEmbeddedTorrentRuntimeAvailable,
+        appModel.downloadCenter.full.isEmbeddedTorrentRuntimeAvailable,
         isFalse,
       );
-      expect(appModel.downloadCenter.isEmbeddedTorrentReady, isFalse);
+      expect(appModel.downloadCenter.full.isEmbeddedTorrentReady, isFalse);
     });
   });
 
@@ -152,7 +155,7 @@ void main() {
       expect(appModel.moduleVisibility.isEnabled(ModuleId.browse), isFalse);
 
       await appModel.setModuleEnabled(ModuleId.browse, true);
-      await appModel.downloadCenter.ensureDownloadCenterRunning();
+      await appModel.downloadCenter.full.ensureDownloadCenterRunning();
 
       expect(
         appModel.serviceStarts,
@@ -165,7 +168,7 @@ void main() {
       final _RuntimeAppModel appModel = await prefsBacked(browseEnabled: true);
 
       await appModel.setModuleEnabled(ModuleId.browse, false);
-      await appModel.downloadCenter.ensureDownloadCenterRunning();
+      await appModel.downloadCenter.full.ensureDownloadCenterRunning();
 
       expect(appModel.serviceStarts, 0);
     });
@@ -175,9 +178,9 @@ void main() {
       final Completer<void> gate = Completer<void>();
       appModel.gate = gate;
 
-      final Future<void> first = appModel.downloadCenter
+      final Future<void> first = appModel.downloadCenter.full
           .ensureDownloadCenterRunning();
-      final Future<void> second = appModel.downloadCenter
+      final Future<void> second = appModel.downloadCenter.full
           .ensureDownloadCenterRunning();
       await appModel.setModuleEnabled(ModuleId.browse, true);
       gate.complete();
@@ -190,10 +193,10 @@ void main() {
       final _RuntimeAppModel appModel = await prefsBacked(browseEnabled: true);
       appModel.nextStartError = const FileSystemException('boom');
 
-      await appModel.downloadCenter.ensureDownloadCenterRunning();
+      await appModel.downloadCenter.full.ensureDownloadCenterRunning();
       expect(appModel.serviceStarts, 1);
 
-      await appModel.downloadCenter.ensureDownloadCenterRunning();
+      await appModel.downloadCenter.full.ensureDownloadCenterRunning();
       expect(
         appModel.serviceStarts,
         2,

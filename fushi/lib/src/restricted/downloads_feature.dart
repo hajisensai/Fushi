@@ -1,5 +1,9 @@
 import 'dart:io';
 
+import 'package:fushi/src/platform/widget_progress.dart';
+import 'package:fushi_engine/foundation/storage_area.dart';
+import 'package:fushi_engine/sync/interconnect_module.dart';
+import 'package:fushi_engine/sync/optional_host_modules.dart';
 import 'package:fushi/src/models/download_center.dart';
 import 'package:fushi/src/restricted/restricted_slot.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -19,7 +23,29 @@ abstract interface class DownloadsFeature {
     required DownloadCenter downloadCenter,
     required Directory animeDownloadsDirectory,
   });
+
+  /// 引擎此刻对 [jobs] 的进度 / 速度 / 阶段（任务 id → 桌面小组件的词汇）；没在跑的不在表里。
+  Future<Map<String, WidgetDownloadLiveState>> liveDownloadStates(
+    DownloadCenter downloadCenter,
+    List<VideoDownloadJobRow> jobs,
+  );
+
+  /// 数据根搬走后，把 [directory] 下内置引擎续传文件里记的绝对路径逐个改写。
+  Future<DataRootPathRebase> rebaseTorrentFastResume(
+    String directory,
+    String Function(String savePath) rebase,
+  );
+
+  /// 代下载、订阅、出借 BT 引擎。
+  DownloadHostModules hostModules(DownloadCenter downloadCenter);
 }
+
+/// 本机当互联主机时，下载中心出的三个路由模块（建服务器时现建）。
+typedef DownloadHostModules = ({
+  InterconnectHostModule Function() downloads,
+  InterconnectHostModule Function() subscriptions,
+  PeerTorrentEngineModuleFactory Function() torrentEngine,
+});
 
 /// 见 [DownloadsFeature]。
 final RestrictedSlot<DownloadsFeature> downloadsFeature =

@@ -1453,7 +1453,6 @@ void main() {
 }
 
 const String _holdScript = '''
-import 'dart:io';
 
 void main(List<String> args) {
   final RandomAccessFile f = File(args[0]).openSync(mode: FileMode.append);

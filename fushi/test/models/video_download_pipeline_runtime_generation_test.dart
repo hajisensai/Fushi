@@ -263,9 +263,9 @@ void main() {
       await downloadsDirectory();
       final _PipelineAppModel model = await opened();
       // 直接调（不经吞错的入口）：启动里任何一步抛错都让用例红在原地。
-      await model.downloadCenter.startDownloadCenter();
+      await model.downloadCenter.full.startDownloadCenter();
       final Object oldPipeline =
-          model.downloadCenter.videoDownloadPipelineService!;
+          model.downloadCenter.full.videoDownloadPipelineService!;
       expect(
         ownedBySession(model),
         containsAll(<String>['videoDownloadPipelineLaunch', _runtimeLabel]),
@@ -275,15 +275,15 @@ void main() {
 
       expect(model.reopened.first.closeCalls, 1);
       expect(ownedBySession(model), isNot(contains(_runtimeLabel)));
-      expect(model.downloadCenter.videoDownloadPipelineService, isNull);
+      expect(model.downloadCenter.full.videoDownloadPipelineService, isNull);
 
-      await model.downloadCenter.ensureDownloadCenterRunning();
+      await model.downloadCenter.full.ensureDownloadCenterRunning();
 
       expect(ownedBySession(model), contains(_runtimeLabel));
-      expect(model.downloadCenter.videoDownloadPipelineService, isNotNull);
+      expect(model.downloadCenter.full.videoDownloadPipelineService, isNotNull);
       expect(
         identical(
-          model.downloadCenter.videoDownloadPipelineService,
+          model.downloadCenter.full.videoDownloadPipelineService,
           oldPipeline,
         ),
         isFalse,
@@ -307,7 +307,7 @@ void main() {
       first.sourcesGate = gate;
       final int asksBefore = first.sourcesAsks;
 
-      final Future<void> stale = model.downloadCenter
+      final Future<void> stale = model.downloadCenter.full
           .ensureDownloadCenterRunning();
       await gate.reached;
       expect(
@@ -329,16 +329,19 @@ void main() {
       await gate.passed;
 
       expect(
-        model.downloadCenter.torrentRetentionForTesting.keep,
+        model.downloadCenter.full.torrentRetentionForTesting.keep,
         isNull,
         reason: '上一代读到一半的保留集合不能盖到下一代上（盖了 = 下一次剪枝按旧集合删 resume）',
       );
-      expect(model.downloadCenter.videoDownloadPipelineService, isNull);
+      expect(model.downloadCenter.full.videoDownloadPipelineService, isNull);
       expect(ownedBySession(model), isNot(contains(_runtimeLabel)));
 
       // 对照：下一代自己的启动照常算保留集合、拉起流水线运行时。
-      await model.downloadCenter.startDownloadCenter();
-      expect(model.downloadCenter.torrentRetentionForTesting.keep, isNotNull);
+      await model.downloadCenter.full.startDownloadCenter();
+      expect(
+        model.downloadCenter.full.torrentRetentionForTesting.keep,
+        isNotNull,
+      );
       expect(ownedBySession(model), contains(_runtimeLabel));
 
       await model.closeDatabase();
@@ -403,9 +406,9 @@ void main() {
         (void _) => downloadCenterReleased.complete(),
         label: 'test.beforeDownloadCenter',
       );
-      await model.downloadCenter.startDownloadCenter();
+      await model.downloadCenter.full.startDownloadCenter();
       expect(
-        model.downloadCenter.torrentRetentionForTesting.keep,
+        model.downloadCenter.full.torrentRetentionForTesting.keep,
         isNot(contains(hash)),
         reason: '启动时算的保留集合里还没有这个任务',
       );
@@ -421,7 +424,7 @@ void main() {
       model.resumeSaver = ({bool force = false}) async {
         // 落盘按宿主持有的保留集合剪枝：记下落盘那一刻登记派生出的那份。
         final Set<String>? keepIds =
-            model.downloadCenter.torrentRetentionForTesting.keep;
+            model.downloadCenter.full.torrentRetentionForTesting.keep;
         saveReached.complete();
         await saving.future;
         saves.add((
@@ -437,6 +440,7 @@ void main() {
       bool checkpointLanded = false;
       final Future<void> checkpoint = model
           .downloadCenter
+          .full
           .videoDownloadPipelineService!
           .hooks
           .embeddedCheckpoint
@@ -472,7 +476,7 @@ void main() {
       expect(saves.single.keepIds, contains(hash), reason: '保留集合读自这一代的库');
       expect(saves.single.connectionCloses, 0, reason: '落盘先于关连接');
       expect(
-        model.downloadCenter.torrentRetentionForTesting.keep,
+        model.downloadCenter.full.torrentRetentionForTesting.keep,
         contains(hash),
         reason: '紧接着的数据根迁移 / 退出落盘按这份集合剪枝：必须是刷新过的',
       );
@@ -481,16 +485,17 @@ void main() {
 
     test('没有内置引擎会话时 checkpoint 什么都不做（不为存 resume 读库）', () async {
       final _PipelineAppModel model = await opened();
-      await model.downloadCenter.launchVideoDownloadPipelineForTesting();
+      await model.downloadCenter.full.launchVideoDownloadPipelineForTesting();
 
       await model
           .downloadCenter
+          .full
           .videoDownloadPipelineService!
           .hooks
           .embeddedCheckpoint
           .valueOrNull!(embeddedJob());
 
-      expect(model.downloadCenter.torrentRetentionForTesting.keep, isNull);
+      expect(model.downloadCenter.full.torrentRetentionForTesting.keep, isNull);
       await model.closeDatabase();
     });
   });
@@ -499,27 +504,30 @@ void main() {
     final _PipelineAppModel model = await opened();
     final _CountingDatabase db = model.reopened.single;
 
-    await model.downloadCenter.launchVideoDownloadPipelineForTesting();
+    await model.downloadCenter.full.launchVideoDownloadPipelineForTesting();
 
     final VideoDownloadPipelineService pipeline =
-        model.downloadCenter.videoDownloadPipelineService!;
+        model.downloadCenter.full.videoDownloadPipelineService!;
     expect(ownedBySession(model), contains(_runtimeLabel));
-    expect(model.downloadCenter.videoDownloadSubscriptionService, isNotNull);
+    expect(
+      model.downloadCenter.full.videoDownloadSubscriptionService,
+      isNotNull,
+    );
     expect(model.downloadCenter.videoSubtitleBackfillService, isNotNull);
     expect(
       model.downloadCenter.videoSubtitleRegistry!.providers,
       model.prepared,
     );
-    expect(model.downloadCenter.videoResourceRegistry, isNotNull);
+    expect(model.downloadCenter.full.videoResourceRegistry, isNotNull);
 
     await model.closeDatabase();
 
     expect(db.closeCalls, 1);
-    expect(model.downloadCenter.videoDownloadPipelineService, isNull);
-    expect(model.downloadCenter.videoDownloadSubscriptionService, isNull);
+    expect(model.downloadCenter.full.videoDownloadPipelineService, isNull);
+    expect(model.downloadCenter.full.videoDownloadSubscriptionService, isNull);
     expect(model.downloadCenter.videoSubtitleBackfillService, isNull);
     expect(model.downloadCenter.videoSubtitleRegistry, isNull);
-    expect(model.downloadCenter.videoResourceRegistry, isNull);
+    expect(model.downloadCenter.full.videoResourceRegistry, isNull);
     expect(model.prepared.single.closes, 1, reason: '来源 client 随运行时关');
     expect(ownedBySession(model), isEmpty);
     // 已停的流水线不再接任务（它没有被留在一个关掉的连接上空转）。
@@ -532,7 +540,7 @@ void main() {
     final _Gate gate = _Gate();
     model.prepareGate = gate;
 
-    final Future<void> launching = model.downloadCenter
+    final Future<void> launching = model.downloadCenter.full
         .launchVideoDownloadPipelineForTesting();
     Object? launchError;
     final Future<void> landed = launching.then<void>(
@@ -556,8 +564,8 @@ void main() {
     await gate.passed;
     await model.prepared.single.closed;
 
-    expect(model.downloadCenter.videoDownloadPipelineService, isNull);
-    expect(model.downloadCenter.videoDownloadSubscriptionService, isNull);
+    expect(model.downloadCenter.full.videoDownloadPipelineService, isNull);
+    expect(model.downloadCenter.full.videoDownloadSubscriptionService, isNull);
     expect(ownedBySession(model), isEmpty);
     expect(model.prepared.single.closes, 1, reason: '没人要的那批 client 落地后当场关');
   });
@@ -565,7 +573,7 @@ void main() {
   test('重建卡在准备来源时这一代开始关闭：旧的一套照常收掉，不在正在关的连接上再建一套', () async {
     final _PipelineAppModel model = await opened();
     final _CountingDatabase db = model.reopened.single;
-    await model.downloadCenter.launchVideoDownloadPipelineForTesting();
+    await model.downloadCenter.full.launchVideoDownloadPipelineForTesting();
     final _Gate gate = _Gate();
     model.prepareGate = gate;
 
@@ -583,7 +591,7 @@ void main() {
     await model.prepared.last.closed;
 
     expect(db.closeCalls, 1);
-    expect(model.downloadCenter.videoDownloadPipelineService, isNull);
+    expect(model.downloadCenter.full.videoDownloadPipelineService, isNull);
     expect(ownedBySession(model), isEmpty);
     expect(model.prepared, hasLength(2));
     expect(model.prepared.last.closes, 1);
@@ -592,9 +600,9 @@ void main() {
   test('重试开库后的下一代拿到的是按新连接、新偏好仓库重建的一套（BUG-1505 / 上一轮缺陷 5）', () async {
     final _PipelineAppModel model = await opened();
     final _CountingDatabase first = model.reopened.single;
-    await model.downloadCenter.launchVideoDownloadPipelineForTesting();
+    await model.downloadCenter.full.launchVideoDownloadPipelineForTesting();
     final VideoDownloadPipelineService oldPipeline =
-        model.downloadCenter.videoDownloadPipelineService!;
+        model.downloadCenter.full.videoDownloadPipelineService!;
     final PreferencesRepository oldPrefs = model.prefsRepo;
 
     await model.retryInitialise();
@@ -602,18 +610,18 @@ void main() {
     expect(first.closeCalls, 1);
     expect(model.reopened, hasLength(2));
     expect(
-      model.downloadCenter.videoDownloadPipelineService,
+      model.downloadCenter.full.videoDownloadPipelineService,
       isNull,
       reason: '旧一代的一套已随它收掉；下一代没说要之前不会凭空出现',
     );
     // 下一代没登记意图：设置变更不会把运行时带起来（意图不跨代）。
     await model.downloadCenter.reloadVideoDownloadPipelineRuntime();
-    expect(model.downloadCenter.videoDownloadPipelineService, isNull);
+    expect(model.downloadCenter.full.videoDownloadPipelineService, isNull);
 
-    await model.downloadCenter.launchVideoDownloadPipelineForTesting();
+    await model.downloadCenter.full.launchVideoDownloadPipelineForTesting();
 
     final VideoDownloadPipelineService next =
-        model.downloadCenter.videoDownloadPipelineService!;
+        model.downloadCenter.full.videoDownloadPipelineService!;
     expect(identical(next, oldPipeline), isFalse);
     expect(identical(model.preparedWith.last, model.prefsRepo), isTrue);
     expect(identical(model.preparedWith.last, oldPrefs), isFalse);
@@ -630,23 +638,26 @@ void main() {
     final _PipelineAppModel model = await opened();
     final _Gate gate = _Gate();
     model.prepareGate = gate;
-    final Future<void> stale = model.downloadCenter
+    final Future<void> stale = model.downloadCenter.full
         .launchVideoDownloadPipelineForTesting()
         .then<void>((_) {}, onError: (Object _) {});
     await gate.reached;
 
     await model.retryInitialise();
     await stale;
-    await model.downloadCenter.launchVideoDownloadPipelineForTesting();
+    await model.downloadCenter.full.launchVideoDownloadPipelineForTesting();
     final VideoDownloadPipelineService current =
-        model.downloadCenter.videoDownloadPipelineService!;
+        model.downloadCenter.full.videoDownloadPipelineService!;
 
     gate.open();
     await gate.passed;
     await model.prepared.last.closed;
 
     expect(
-      identical(model.downloadCenter.videoDownloadPipelineService, current),
+      identical(
+        model.downloadCenter.full.videoDownloadPipelineService,
+        current,
+      ),
       isTrue,
     );
     expect(model.prepared, hasLength(2));
@@ -663,7 +674,7 @@ void main() {
 
   test('并发的两次重建先后各跑一次，任何时刻只有一套运行时', () async {
     final _PipelineAppModel model = await opened();
-    await model.downloadCenter.launchVideoDownloadPipelineForTesting();
+    await model.downloadCenter.full.launchVideoDownloadPipelineForTesting();
     final _Gate gate = _Gate();
     model.prepareGate = gate;
 
@@ -700,21 +711,21 @@ void main() {
     model.prepareError = StateError('provider setup failed');
 
     await expectLater(
-      model.downloadCenter.launchVideoDownloadPipelineForTesting(),
+      model.downloadCenter.full.launchVideoDownloadPipelineForTesting(),
       throwsStateError,
     );
-    expect(model.downloadCenter.videoDownloadPipelineService, isNull);
+    expect(model.downloadCenter.full.videoDownloadPipelineService, isNull);
 
     await model.downloadCenter.reloadVideoDownloadPipelineRuntime();
 
-    expect(model.downloadCenter.videoDownloadPipelineService, isNotNull);
+    expect(model.downloadCenter.full.videoDownloadPipelineService, isNotNull);
     await model.closeDatabase();
   });
 
   test('销毁模型（不关连接）同样收掉这一代的运行时', () async {
     final _PipelineAppModel model = await opened();
     final _CountingDatabase db = model.reopened.single;
-    await model.downloadCenter.launchVideoDownloadPipelineForTesting();
+    await model.downloadCenter.full.launchVideoDownloadPipelineForTesting();
 
     model.dispose();
     await model.prepared.single.closed;

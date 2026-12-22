@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi/src/pages/implementations/browse_navigation.dart';
 import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
@@ -51,7 +52,7 @@ import 'package:fushi/src/pages/implementations/video_discovery_detail_page.dart
 import 'package:fushi/src/pages/implementations/video_discovery_page.dart';
 import 'package:fushi/src/pages/implementations/video_download_jobs_panel.dart';
 import 'package:fushi/src/pages/implementations/video_download_subscriptions_panel.dart';
-import 'package:fushi/src/pages/implementations/video_external_provider_settings_section.dart';
+import 'package:fushi/src/pages/implementations/video_download_resource_settings_section.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/components/section_visibility.dart';
@@ -527,6 +528,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     final VideoDownloadPipelineService? pipeline = ref
         .read(appProvider)
         .downloadCenter
+        .full
         .videoDownloadPipelineService;
     if (pipeline == null) return;
     final VideoDownloadJobDetails details = await pipeline.loadJobDetails(
@@ -1046,7 +1048,11 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
     // 顶部说明原因；无问题时横幅零高度。横幅作为任务列表的顶部一块随列表滚动
     // （列表自己在最上方为浮动头部占位，横幅不会被头部盖住）。
     final Widget banner = ValueListenableBuilder<TorrentNetworkIssue>(
-      valueListenable: ref.read(appProvider).downloadCenter.torrentNetworkIssue,
+      valueListenable: ref
+          .read(appProvider)
+          .downloadCenter
+          .full
+          .torrentNetworkIssue,
       builder: (BuildContext context, TorrentNetworkIssue issue, _) =>
           TorrentNetworkIssueBanner(
             issue: issue,
@@ -1098,11 +1104,13 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       snapshotSource: ref
           .read(appProvider)
           .downloadCenter
+          .full
           .videoDownloadPipelineService,
       onRetry: (VideoDownloadJobRow job) async {
         await ref
             .read(appProvider)
             .downloadCenter
+            .full
             .videoDownloadPipelineService
             ?.retryJob(job.jobId);
       },
@@ -1112,6 +1120,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
           await ref
               .read(appProvider)
               .downloadCenter
+              .full
               .videoDownloadPipelineService
               ?.resumeJobs(_jobIds(jobs)) ??
           const <String, Object>{},
@@ -1119,6 +1128,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
         await ref
             .read(appProvider)
             .downloadCenter
+            .full
             .videoDownloadPipelineService
             ?.cancelJob(job.jobId);
       },
@@ -1128,6 +1138,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
           await ref
               .read(appProvider)
               .downloadCenter
+              .full
               .videoDownloadPipelineService
               ?.pauseSeedingJobs(_jobIds(jobs)) ??
           const <String, Object>{},
@@ -1135,6 +1146,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
           await ref
               .read(appProvider)
               .downloadCenter
+              .full
               .videoDownloadPipelineService
               ?.resumeSeedingJobs(_jobIds(jobs)) ??
           const <String, Object>{},
@@ -1145,7 +1157,8 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       onImportWhileDownloading: _importDownloadJobWhileDownloading,
       onOpenDetails: (VideoDownloadJobRow job) async {
         final appModel = ref.read(appProvider);
-        final pipeline = appModel.downloadCenter.videoDownloadPipelineService;
+        final pipeline =
+            appModel.downloadCenter.full.videoDownloadPipelineService;
         final details = pipeline != null
             ? await pipeline.loadJobDetails(job.jobId)
             : buildPersistedVideoDownloadJobDetails(
@@ -1167,7 +1180,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
             liveDataAbsence: details.liveDataAbsence,
             initialSnapshot: details.snapshot,
             initialFiles: details.files,
-            networkIssue: appModel.downloadCenter.torrentNetworkIssue,
+            networkIssue: appModel.downloadCenter.full.torrentNetworkIssue,
           ),
         );
       },
@@ -1175,6 +1188,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
         final pipeline = ref
             .read(appProvider)
             .downloadCenter
+            .full
             .videoDownloadPipelineService;
         await pipeline?.setJobPriority(job.jobId, priority);
       },
@@ -1182,6 +1196,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
         final pipeline = ref
             .read(appProvider)
             .downloadCenter
+            .full
             .videoDownloadPipelineService;
         return pipeline == null
             ? null
@@ -1189,7 +1204,8 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
       },
       onDelete: (job, {required bool deleteFiles}) async {
         final appModel = ref.read(appProvider);
-        final pipeline = appModel.downloadCenter.videoDownloadPipelineService;
+        final pipeline =
+            appModel.downloadCenter.full.videoDownloadPipelineService;
         if (pipeline != null) {
           await pipeline.deleteJob(job.jobId, deleteFiles: deleteFiles);
         } else {
@@ -1197,7 +1213,7 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
             database: appModel.database,
             job: job,
             deleteFiles: deleteFiles,
-            pathMappings: appModel.downloadCenter
+            pathMappings: appModel.downloadCenter.full
                 .downloadPathMappingsForProfile(job.backendProfileId),
             // 没有管线就问不了后端：任务行记着的种子如实报「可能还在」。
             backendTorrent: kVideoDownloadNoPipelineTorrentFate,
@@ -1627,8 +1643,8 @@ class BrowseDownloadSettingsPage extends ConsumerWidget {
                   ),
                 ],
               ),
-            const VideoExternalProviderSettingsSection(
-              scope: VideoExternalProviderScope.downloadRouting,
+            const VideoDownloadResourceSettingsSection(
+              scope: VideoDownloadResourceScope.downloadRouting,
             ),
           ],
         ),

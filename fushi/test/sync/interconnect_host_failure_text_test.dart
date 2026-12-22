@@ -5,9 +5,9 @@
 /// 弹「主机没有提供这项功能」。
 library;
 
+import 'package:fushi/src/media/downloads/download_execution_target.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/download_tasks/download_execution_target.dart';
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/interconnect_host_failure_text.dart';
 

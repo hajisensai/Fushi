@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi/src/media/downloads/video_download_keep_alive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/download_tasks/download_keep_alive_bindings.dart';
 import 'package:fushi/src/platform/mobile/android_download_keep_alive.dart';

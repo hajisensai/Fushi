@@ -879,7 +879,6 @@ void main() {
     final String store = '${tmp.path}/store';
     final File script = File('${tmp.path}/owner_child.dart')
       ..writeAsStringSync('''
-import 'dart:io';
 import '${File('tool/patched_pub.dart').absolute.uri}';
 Future<void> main(List<String> a) async {
   final PatchedPubEnv env = PatchedPubEnv(

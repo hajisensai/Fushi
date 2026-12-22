@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi/src/restricted/downloads_feature.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/anki/mined_card_tap_policy.dart';
 import 'package:fushi/src/leaderboard/leaderboard_paired_login.dart';
@@ -337,6 +338,19 @@ class SyncHostAssembly extends ChangeNotifier
   DictionaryLookupService get _dictionaryLookup => _context.dictionaryLookup;
   MediaHistoryRepository get _mediaHistory => _context.mediaHistoryRepo;
   DownloadCenter get _downloadCenter => _context.downloadCenter;
+
+  /// 代下载 / 订阅 / 出借引擎的模块工厂；本构建不带下载中心（iOS）时这几项不适用。
+  HostSlot<T Function()> _downloadHostModule<T extends Object>(
+    T Function() Function(DownloadHostModules modules) pick,
+  ) {
+    final DownloadsFeature? feature = downloadsFeature.orNull;
+    return feature == null
+        ? HostNotApplicable<T Function()>('本构建不带下载中心（App Store 合规）')
+        : HostProvided<T Function()>(
+            pick(feature.hostModules(_downloadCenter)),
+          );
+  }
+
   OnlineSourcesHost get _onlineSources => _context.onlineSourcesHost;
   MusicHost get _musicHost => _context.musicHost;
   AudiobookSessionHost get _audiobookHost => _context.audiobookHost;
@@ -469,15 +483,15 @@ class SyncHostAssembly extends ChangeNotifier
           return jobs;
         },
       ),
-      downloadsFactory: HostProvided<HostDownloadHost Function()>(
-        () => _downloadCenter.appDownloadHost,
+      downloadsFactory: _downloadHostModule(
+        (DownloadHostModules modules) => modules.downloads,
       ),
-      subscriptionsFactory: HostProvided<HostSubscriptionHost Function()>(
-        () => _downloadCenter.appDownloadHost.subscriptions,
+      subscriptionsFactory: _downloadHostModule(
+        (DownloadHostModules modules) => modules.subscriptions,
       ),
       // 把本机 BT 引擎借给已配对设备（对端「下载后端 = 互联设备」）。
-      torrentEngineFactory: HostProvided<HostTorrentEngine Function()>(
-        () => _downloadCenter.appPeerTorrentEngine,
+      torrentEngineFactory: _downloadHostModule(
+        (DownloadHostModules modules) => modules.torrentEngine,
       ),
       // AI 助手会话：手机经互联把「下载 xxx」交给本机，用本机的 AI 指派 / 资源
       // 搜索 / 下载管线办（装配与首页对话页入口同一份）；另有整场 AI 助手会话

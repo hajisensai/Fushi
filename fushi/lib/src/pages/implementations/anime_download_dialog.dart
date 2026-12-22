@@ -1,6 +1,8 @@
 import 'dart:async' show unawaited;
 import 'dart:math' as math;
 
+import 'package:fushi/src/models/download_center_host.dart';
+import 'package:fushi/src/media/downloads/torrent_download_actions.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_policy.dart';
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
@@ -1115,7 +1117,11 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   /// （[deriveStrictVideoSubscriptionFilter]：Nyaa 要字幕组 + 分辨率）、订阅服务不在。
   StrictVideoSubscriptionFilter? _subscriptionFilterFor(NyaaTorrent torrent) {
     if (torrent.isBatch || torrent.episode == null) return null;
-    if (ref.read(appProvider).downloadCenter.videoDownloadSubscriptionService ==
+    if (ref
+            .read(appProvider)
+            .downloadCenter
+            .full
+            .videoDownloadSubscriptionService ==
         null) {
       return null;
     }
@@ -1138,7 +1144,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     if (!_backendReady) return;
     if (torrent == null || media == null || _pushing) return;
     final VideoDownloadPipelineService? pipeline =
-        appModel.downloadCenter.videoDownloadPipelineService;
+        appModel.downloadCenter.full.videoDownloadPipelineService;
     if (pipeline == null) {
       _snack(t.download_backend_embedded_service_unavailable);
       return;
@@ -1213,7 +1219,7 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
     }
     // 判据与按钮可用性同源（[_subscriptionFilterFor]）：按钮能点，这里就一定建。
     final VideoDownloadSubscriptionService? subscriptionService =
-        appModel.downloadCenter.videoDownloadSubscriptionService;
+        appModel.downloadCenter.full.videoDownloadSubscriptionService;
     if (filter != null && subscriptionService != null) {
       try {
         await createLocalVideoDownloadSubscription(
@@ -1262,12 +1268,12 @@ class _AnimeDownloadDialogState extends ConsumerState<AnimeDownloadDialog>
   /// 视频落地的受管来源（[DownloadCenterHost.defaultVideoDownloadSource]）；一个都没有时
   /// 引导新建，仍没有就提示并返回 null。
   Future<MediaSourceRow?> _targetVideoSource(AppModel appModel) async {
-    final MediaSourceRow? existing = await appModel.downloadCenter
+    final MediaSourceRow? existing = await appModel.downloadCenter.full
         .defaultVideoDownloadSource();
     if (existing != null) return existing;
     if (!mounted) return null;
     if (!await promptManagedVideoSourceSetup(context: context)) return null;
-    final MediaSourceRow? created = await appModel.downloadCenter
+    final MediaSourceRow? created = await appModel.downloadCenter.full
         .defaultVideoDownloadSource();
     if (created == null && mounted) _snack(t.download_no_managed_video_source);
     return created;

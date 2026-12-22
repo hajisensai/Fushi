@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:fushi_engine/foundation/installation_id.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_policy.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
@@ -192,8 +193,7 @@ class VideoDownloadSubscriptionService {
        cadence =
            cadence ?? SubscriptionCheckCadence(baseInterval: checkInterval),
        _enqueue = enqueue,
-       workerId =
-           workerId ?? 'video-sub-${generateVideoDownloadInstallationId()}',
+       workerId = workerId ?? 'video-sub-${generateInstallationUuid()}',
        _now = now ?? DateTime.now {
     // `cadence` 一旦给了，`checkInterval` 就被**静默忽略**（它只用来兜底造一个默认
     // cadence）。两个都传 = 调用方以为自己设了基准间隔、实际一点没生效 —— 正是

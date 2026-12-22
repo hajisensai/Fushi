@@ -28,6 +28,7 @@
 // test/startup/database_session_test.dart（whileOpen / 资源回调 / SessionLane）。
 import 'dart:io';
 
+import 'package:fushi/src/media/downloads/video_download_keep_alive.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/dart_decl_ast.dart';

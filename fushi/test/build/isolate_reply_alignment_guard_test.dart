@@ -496,7 +496,6 @@ class _Worker {
 
   test('判据自检：对编号做类型转换 / 类型测试一律红（不分被转的是什么），按类收下不红', () {
     const String demo = r"""
-import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
 
 typedef _Msg = (IsolateRequestId, String);
 typedef _Wrapped = ({_Msg msg});

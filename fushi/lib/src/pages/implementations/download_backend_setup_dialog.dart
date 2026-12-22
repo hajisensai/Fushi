@@ -1,3 +1,5 @@
+import 'package:fushi/src/models/download_center_host.dart';
+import 'package:fushi/src/media/downloads/download_preferences.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -54,7 +56,7 @@ class _DownloadBackendSetupDialogState
 
   late final bool _embeddedSupported =
       widget.embeddedSupportedOverride ??
-      widget.appModel.downloadCenter.supportsEmbeddedTorrent;
+      widget.appModel.downloadCenter.full.supportsEmbeddedTorrent;
 
   /// 当前选中的后端。初值走 [QbConnectionConfig.resolveBackend]，所以
   /// 「从没配过」（backend = auto）在有内置引擎的平台上开屏即停在内置引擎，
@@ -91,12 +93,12 @@ class _DownloadBackendSetupDialogState
   void _startDownloadServiceIfNeeded() {
     final AppModel appModel = widget.appModel;
     if (!_embeddedSupported ||
-        appModel.downloadCenter.isEmbeddedTorrentReady ||
-        !appModel.downloadCenter.isEmbeddedTorrentRuntimeAvailable) {
+        appModel.downloadCenter.full.isEmbeddedTorrentReady ||
+        !appModel.downloadCenter.full.isEmbeddedTorrentRuntimeAvailable) {
       return;
     }
     _serviceStarting = true;
-    appModel.downloadCenter.ensureDownloadCenterRunning().whenComplete(() {
+    appModel.downloadCenter.full.ensureDownloadCenterRunning().whenComplete(() {
       if (mounted) setState(() => _serviceStarting = false);
     });
   }
@@ -133,7 +135,7 @@ class _DownloadBackendSetupDialogState
   bool get _canFinish {
     if (_saving) return false;
     if (_isEmbedded) {
-      return widget.appModel.downloadCenter.isEmbeddedTorrentReady;
+      return widget.appModel.downloadCenter.full.isEmbeddedTorrentReady;
     }
     return _qbAddressValid;
   }
@@ -150,7 +152,7 @@ class _DownloadBackendSetupDialogState
   Future<void> _probeConnection() async {
     if (_probing) return;
     setState(() => _probing = true);
-    final TorrentBackend backend = widget.appModel.downloadCenter
+    final TorrentBackend backend = widget.appModel.downloadCenter.full
         .createTorrentBackend(_composed());
     final TorrentProbeOutcome probe;
     try {
@@ -249,14 +251,14 @@ class _DownloadBackendSetupDialogState
   /// 服务就绪判据去推断 DLL 在不在。
   Widget _embeddedStatus(ThemeData theme, String saveRoot) {
     final AppModel appModel = widget.appModel;
-    if (!appModel.downloadCenter.isEmbeddedTorrentRuntimeAvailable) {
+    if (!appModel.downloadCenter.full.isEmbeddedTorrentRuntimeAvailable) {
       return _note(
         theme,
         t.download_backend_embedded_unavailable,
         warning: true,
       );
     }
-    if (!appModel.downloadCenter.isEmbeddedTorrentReady) {
+    if (!appModel.downloadCenter.full.isEmbeddedTorrentReady) {
       if (_serviceStarting) {
         return _note(theme, t.download_backend_embedded_service_starting);
       }
@@ -325,8 +327,8 @@ class _DownloadBackendSetupDialogState
                 duration: fushiMotionDuration(context, FushiMotion.short),
                 child: KeyedSubtree(
                   key: ValueKey<String>(
-                    '${widget.appModel.downloadCenter.isEmbeddedTorrentRuntimeAvailable}/'
-                    '${widget.appModel.downloadCenter.isEmbeddedTorrentReady}/'
+                    '${widget.appModel.downloadCenter.full.isEmbeddedTorrentRuntimeAvailable}/'
+                    '${widget.appModel.downloadCenter.full.isEmbeddedTorrentReady}/'
                     '$_serviceStarting',
                   ),
                   child: _embeddedStatus(theme, saveRoot),

@@ -5,6 +5,7 @@
 // 旧计划照样导入、标 needsAttention。
 import 'dart:io';
 
+import 'package:fushi/src/media/downloads/download_preferences.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/torrent/video_download_legacy_importer.dart';

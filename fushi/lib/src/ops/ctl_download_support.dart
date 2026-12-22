@@ -7,6 +7,9 @@
 /// 同一个 [InterconnectDownloadClient]，「执行设备」偏好的解析复用 [resolveDownloadExecution]。
 library;
 
+import 'package:fushi/src/models/download_center_host.dart';
+import 'package:fushi/src/media/downloads/download_execution_target.dart';
+import 'package:fushi/src/ops/ctl_download_wire.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show MediaSourceRow;
 import 'package:fushi_engine/sync/downloads/download_failures.dart'
@@ -19,7 +22,6 @@ import 'package:fushi_engine/sync/downloads/host_download_host.dart'
         hostDownloadAddRequestOf,
         kHostDownloadDeleteFilesParamCapability;
 
-import 'package:fushi/src/media/download_tasks/download_execution_target.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/ops/ctl_data_wire.dart';
 import 'package:fushi/src/sync/interconnect_host_channel.dart'
@@ -400,7 +402,7 @@ Future<Map<String, Object?>> ctlDownloadTargets(AppModel appModel) async {
   final List<MediaSourceRow> sources = await appModel.downloadCenter
       .getManagedVideoDownloadSources();
   final int? defaultId =
-      (await appModel.downloadCenter.defaultVideoDownloadSource())?.id;
+      (await appModel.downloadCenter.full.defaultVideoDownloadSource())?.id;
   final String executionUrl = appModel.prefsRepo.downloadExecutionHostUrl;
   final InterconnectDownloadClient client = InterconnectDownloadClient(
     repo: repo,
@@ -412,7 +414,8 @@ Future<Map<String, Object?>> ctlDownloadTargets(AppModel appModel) async {
     client.close();
   }
   return <String, Object?>{
-    'localBackend': appModel.downloadCenter.readyVideoDownloadBackend ?? 'none',
+    'localBackend':
+        appModel.downloadCenter.full.readyVideoDownloadBackend ?? 'none',
     'executionDevice': executionUrl.isEmpty ? 'local' : executionUrl,
     'sources': <Map<String, Object?>>[
       for (final MediaSourceRow s in sources)

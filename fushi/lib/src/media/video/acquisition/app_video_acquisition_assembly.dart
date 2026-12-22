@@ -9,6 +9,7 @@ library;
 
 import 'dart:ui' show Locale;
 
+import 'package:fushi/src/models/download_center.dart';
 import 'package:fushi/src/media/video/scraper/tmdb_default_key.dart';
 import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi/src/models/module_id.dart';
@@ -52,7 +53,7 @@ abstract interface class VideoAcquisitionHostContext {
   ModuleVisibility get moduleVisibility;
 
   /// 下载中心（资源 registry、下载管线、受管来源、订阅检查）。
-  DownloadCenterHost get downloadCenter;
+  DownloadCenter get downloadCenter;
 
   /// 本机界面语言（对端没给 locale 时 AI 解析提示词按它写）。
   Locale get appLocale;
@@ -105,7 +106,7 @@ VideoAcquisitionService createAppVideoAcquisitionService({
     registry: registry,
     pipeline: pipeline,
     sources: sources,
-    backendTarget: host.downloadCenter.currentVideoDownloadBackendTarget,
+    backendTarget: host.downloadCenter.full.currentVideoDownloadBackendTarget,
     persistPreference: (VideoAcquisitionPreference preference, String value) =>
         switch (preference) {
           VideoAcquisitionPreference.quality => prefs.setAiVideoDownloadQuality(
@@ -116,7 +117,7 @@ VideoAcquisitionService createAppVideoAcquisitionService({
         },
     setSeriesSubtitleLanguage: prefs.setJimakuPreferredLanguage,
     checkSubscriptionsNow: () async =>
-        host.downloadCenter.videoDownloadSubscriptionService?.checkNow(),
+        host.downloadCenter.full.videoDownloadSubscriptionService?.checkNow(),
   );
 }
 
@@ -137,19 +138,20 @@ VideoAcquisitionAssistantHost createVideoAcquisitionAssistantHost(
     if (resolveVideoAcquireAiProvider(host.prefsRepo) == null) {
       return kHostAssistantReasonNoProvider;
     }
-    if (host.downloadCenter.videoResourceRegistry == null ||
-        host.downloadCenter.videoDownloadPipelineService == null ||
-        (await host.downloadCenter.getManagedVideoDownloadSources()).isEmpty) {
+    if (host.downloadCenter.full.videoResourceRegistry == null ||
+        host.downloadCenter.full.videoDownloadPipelineService == null ||
+        (await host.downloadCenter.full.getManagedVideoDownloadSources())
+            .isEmpty) {
       return kHostAssistantReasonNotReady;
     }
     return null;
   },
   openVideoAcquisition: (String locale) async {
     final VideoResourceRegistry? registry =
-        host.downloadCenter.videoResourceRegistry;
+        host.downloadCenter.full.videoResourceRegistry;
     final VideoDownloadPipelineService? pipeline =
-        host.downloadCenter.videoDownloadPipelineService;
-    final List<MediaSourceRow> sources = await host.downloadCenter
+        host.downloadCenter.full.videoDownloadPipelineService;
+    final List<MediaSourceRow> sources = await host.downloadCenter.full
         .getManagedVideoDownloadSources();
     // 门在 open 之前刚查过；这里再落空只可能是恰好在两步之间被关掉。
     if (registry == null || pipeline == null || sources.isEmpty) {

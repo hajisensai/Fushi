@@ -161,8 +161,6 @@ void main() {
       runExitCodeProbe(int code) async {
         final File script = File(p.join(tempDir.path, 'probe_$code.dart'));
         script.writeAsStringSync('''
-import 'dart:io';
-import 'package:fushi/src/platform/windows_process_exit.dart';
 
 void main() {
   terminateCurrentWindowsProcess($code);
@@ -221,11 +219,6 @@ void main() {
               'Local\\FushiTerminateProcessTest_${pid}_${DateTime.now().microsecondsSinceEpoch}';
           final File script = File(p.join(tempDir.path, 'mutex_probe.dart'));
           script.writeAsStringSync('''
-import 'dart:convert';
-import 'dart:ffi';
-import 'dart:io';
-import 'package:ffi/ffi.dart';
-import 'package:fushi/src/platform/windows_process_exit.dart';
 
 typedef _CreateMutexWNative = IntPtr Function(
   Pointer<Void> lpMutexAttributes,

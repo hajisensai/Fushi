@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/diagnostics/fushi_binding.dart'
     show FushiSecondaryWidgetsFlutterBinding;
 import 'package:fushi/src/engine_bindings.dart';
+import 'package:fushi/src/restricted/full/install_restricted_features.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/platform/platform_services.dart';
@@ -28,6 +29,7 @@ void srsWriteHostMain() {
       FushiSecondaryWidgetsFlutterBinding.ensureInitialized();
       // 本引擎不跑 main()：引擎数据根 / 日志等装配点自己装（同 popupMain，BUG-4940）。
       installEntryPointHostBindings();
+      installRestrictedFeatures();
       final ProviderContainer container = ProviderContainer(
         overrides: [
           platformServicesProvider.overrideWithValue(

@@ -114,7 +114,6 @@ const Map<String, Map<String, (String, int)>> _notDartSource =
 void main() {
   test('判据自检：认用途不认写法', () async {
     const String src = r"""
-import 'dart:io';
 String _read(String rel) => File(rel).readAsStringSync();
 String _label(String src, String label) =>
     RegExp('\\b$label:\\s*([\\w.]+)').firstMatch(src)!.group(1)!;
@@ -223,7 +222,6 @@ void css2() {
     // 函数追进去看不到 `.dart` 路径就不算。
     const Map<String, String> files = <String, String>{
       'test/helpers/corpus.dart': r"""
-import 'dart:io';
 export 'engine.dart';
 const List<String> _files = <String>['lib/a.dart', 'lib/b.dart'];
 final String kSource = File('lib/k.dart').readAsStringSync();
@@ -238,7 +236,6 @@ String _join(List<String> files) {
 String readCss() => File('assets/a.css').readAsStringSync();
 """,
       'test/helpers/engine.dart': r"""
-import 'dart:io';
 String readEngine() => File('lib/engine.dart').readAsStringSync();
 """,
       'test/helpers/gen.dart': r"""
@@ -250,7 +247,6 @@ String buildHtml() {
 """,
     };
     const String src = r"""
-import 'dart:io';
 import '../helpers/corpus.dart';
 import '../helpers/gen.dart' as gen;
 class _P { static const String decl = r'final x = ([^;]+);'; }
@@ -319,7 +315,6 @@ void more() {
       // extension getter 的 `this` 绑到接收者。
       const Map<String, String> files = <String, String>{
         'test/helpers/h.dart': r"""
-import 'dart:io';
 class DartDir {
   DartDir(this.root);
   final String root;
@@ -342,7 +337,6 @@ extension SourceText on String {
 """,
       };
       const String src = r"""
-import 'dart:io';
 import '../helpers/h.dart';
 void main() {
   final String dart = File('lib/a.dart').readAsStringSync();
@@ -420,7 +414,6 @@ void main() {
     // （含经 export 转出）的文件里、按那个文件的作用域确实解析到它的调用；同名的本地函数、
     // 带前缀导入的另一个文件的同名函数、没 import 它只在注释里提到它的文件，都不算。
     const String helper = r"""
-import 'dart:io';
 List<String> jobs(String t) => <String>[for (final RegExpMatch m in RegExp(r'^  (\w+):$').allMatches(t)) m[1]!];
 List<String> keys(String t) => <String>[for (final RegExpMatch m in RegExp(r'(\w+):').allMatches(t)) m[1]!];
 List<String> vals(String t) => <String>[for (final RegExpMatch m in RegExp(r'(\w+)=').allMatches(t)) m[1]!];
@@ -431,7 +424,6 @@ List<String> unused(String t) => <String>[for (final RegExpMatch m in RegExp(r'(
 """;
     const Map<String, String> files = <String, String>{
       'test/a/a_test.dart': r"""
-import 'dart:io';
 import '../helpers/yaml_scan.dart';
 void main() {
   jobs(File('.github/workflows/x.yml').readAsStringSync());
@@ -442,8 +434,6 @@ void main() {
 """,
       'test/helpers/other.dart': 'List<String> jobs(String t) => <String>[];',
       'test/b/b_test.dart': r"""
-import 'dart:io';
-import '../helpers/yaml_scan.dart';
 import '../helpers/other.dart' as o;
 List<String> vals(String t) => <String>[];
 void main() {
@@ -455,7 +445,6 @@ void main() {
 export 'yaml_scan.dart';
 """,
       'test/c/c_test.dart': r"""
-import 'dart:io';
 import '../helpers/barrel.dart';
 void main() {
   Scan.names(File('lib/e.dart').readAsStringSync());
@@ -463,7 +452,6 @@ void main() {
 """,
       'test/d/d_test.dart': r"""
 // 只在注释里提到 yaml_scan.dart，没 import 它。
-import 'dart:io';
 void main() {
   vals(File('lib/f.dart').readAsStringSync());
 }
@@ -520,8 +508,6 @@ List<String> scan$token(String t) => <String>[
     const String helper =
         "List<String> f(String t) => <String>[for (final RegExpMatch m in RegExp(r'(\\w+):').allMatches(t)) m[1]!];\n";
     const String yml = r"""
-import 'dart:io';
-import '../helpers/h.dart';
 void main() { f(File('.github/workflows/x.yml').readAsStringSync()); }
 """;
     Future<int> hits(
@@ -537,8 +523,6 @@ void main() { f(File('.github/workflows/x.yml').readAsStringSync()); }
     expect(
       await hits(const <String, String>{
         'test/b/b_test.dart': r"""
-import 'dart:io';
-import '../helpers/h.dart';
 void main() { [File('lib/a.dart').readAsStringSync()].map(f).toList(); }
 """,
       }),
@@ -548,8 +532,6 @@ void main() { [File('lib/a.dart').readAsStringSync()].map(f).toList(); }
     expect(
       await hits(const <String, String>{
         'test/b/b_test.dart': r"""
-import 'dart:io';
-import '../helpers/h.dart';
 void main() { final List<String> Function(String) g = f; g(File('lib/a.dart').readAsStringSync()); }
 """,
       }),
@@ -559,7 +541,6 @@ void main() { final List<String> Function(String) g = f; g(File('lib/a.dart').re
     expect(
       await hits(const <String, String>{
         'test/helpers/h2.dart': r"""
-import 'dart:io';
 import 'h.dart';
 List<String> g(String p) => f(File(p).readAsStringSync());
 List<String> ci() => g('.github/workflows/y.yml');
@@ -575,8 +556,6 @@ void main() { g('lib/a.dart'); }
     expect(
       await hits(const <String, String>{
         'test/b/b_test.dart': r"""
-import 'dart:io';
-import '../helpers/h.dart';
 class X { void f(int a) {} }
 void main() { f(File('lib/a.dart').readAsStringSync()); }
 """,
@@ -587,7 +566,6 @@ void main() { f(File('lib/a.dart').readAsStringSync()); }
     expect(
       await hits(const <String, String>{
         'test/b/b_test.dart': r"""
-import '../helpers/h.dart';
 part 'b_part.dart';
 void main() {}
 """,
@@ -602,7 +580,6 @@ void x() { f(File('lib/a.dart').readAsStringSync()); }
     expect(
       await hits(const <String, String>{
         'test/b/b_test.dart': r"""
-import '../helpers/h.dart';
 void main() { final List<String> Function(String) h = (String s) => <String>[]; h('x'); }
 class Y {
   void f(String a) {}
@@ -640,14 +617,11 @@ class Y {
     expect(
       await hits(const <String, String>{
         'test/helpers/h2.dart': r"""
-import 'dart:io';
-import 'h.dart';
 List<String> _one(String p) => f(File(p).readAsStringSync());
 List<String> g(List<String> ps) => ps.expand(_one).toList();
 List<String> ci() => _one('.github/workflows/y.yml');
 """,
         'test/b/b_test.dart': r"""
-import '../helpers/h2.dart';
 void main() { g(<String>['lib/a.dart']); }
 """,
       }),
@@ -657,8 +631,6 @@ void main() { g(<String>['lib/a.dart']); }
     expect(
       await hits(const <String, String>{
         'test/helpers/h2.dart': r"""
-import 'dart:io';
-import 'h.dart';
 class W {
   W(this.p);
   final String p;
@@ -667,7 +639,6 @@ class W {
 List<String> ci() => W('.github/workflows/y.yml').run();
 """,
         'test/b/b_test.dart': r"""
-import '../helpers/h2.dart';
 void main() { W('lib/a.dart').run(); }
 """,
       }),
@@ -677,8 +648,6 @@ void main() { W('lib/a.dart').run(); }
     expect(
       await hits(const <String, String>{
         'test/b/b_test.dart': r"""
-import 'dart:io';
-import '../helpers/h.dart';
 class Fake {
   Fake(this.answer);
   final List<String> Function(String) answer;
@@ -698,8 +667,6 @@ class S {
     expect(
       await hits(const <String, String>{
         'test/b/b_test.dart': r"""
-import 'dart:io';
-import '../helpers/h.dart';
 void main() { S().k(File('ci.yml').readAsStringSync()); }
 """,
       }, source: instanceHelper),
@@ -709,8 +676,6 @@ void main() { S().k(File('ci.yml').readAsStringSync()); }
     expect(
       await hits(const <String, String>{
         'test/b/b_test.dart': r"""
-import 'dart:io';
-import '../helpers/h.dart';
 void main() { S().k(File('lib/a.dart').readAsStringSync()); }
 """,
       }, source: instanceHelper),
@@ -720,8 +685,6 @@ void main() { S().k(File('lib/a.dart').readAsStringSync()); }
     expect(
       await hits(const <String, String>{
         'test/b/b_test.dart': r"""
-import 'dart:io';
-import '../helpers/h.dart';
 void run(dynamic s) { s.k(File('ci.yml').readAsStringSync()); }
 """,
       }, source: instanceHelper),
@@ -919,7 +882,6 @@ class C extends B {
     // 只有喂给正则的那次的实参算数，另一处调用点的 `.dart` 路径不并进来
     // 程序名不是 git：起 git 的调用点归 git_entry_env 守卫管，这里只测数据流。
     const String fileRunner = r'''
-import 'dart:io';
 typedef Runner = Future<ProcessResult> Function(List<String> args);
 Runner runIn(String root) =>
     (List<String> args) => Process.run('cat', args, workingDirectory: root);

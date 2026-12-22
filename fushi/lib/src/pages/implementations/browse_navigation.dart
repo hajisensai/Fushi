@@ -3,7 +3,7 @@
 library;
 
 import 'package:flutter/foundation.dart';
-import 'package:fushi/src/media/download_tasks/download_task_browser.dart'
+import 'package:fushi/src/media/download_tasks/download_task_entry.dart'
     show DownloadTaskWorkFocus;
 
 /// 「浏览」的页签。**用枚举而不是下标**：页签随平台 / 模块开关增减，跨页跳转

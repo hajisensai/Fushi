@@ -8,6 +8,7 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'package:fushi/src/models/download_center_host.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/models/download_center.dart';
@@ -370,7 +371,7 @@ class DiscoveryHost extends ChangeNotifier {
     await _context.downloadCenter.reloadVideoDownloadPipelineRuntime();
     await reloadDiscoverySources();
     final VideoDownloadSubscriptionService? subscriptions =
-        _context.downloadCenter.videoDownloadSubscriptionService;
+        _context.downloadCenter.full.videoDownloadSubscriptionService;
     if (subscriptions != null) {
       unawaited(
         subscriptions.wakeBtSiteMissingSubscriptions().catchError(

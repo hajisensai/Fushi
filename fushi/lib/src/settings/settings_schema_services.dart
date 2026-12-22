@@ -1,7 +1,7 @@
+import 'package:fushi/src/restricted/downloads_ui_feature.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
-import 'package:fushi_engine/media/torrent/torznab_client.dart';
 import 'package:fushi/src/models/module_id.dart' show ModuleId;
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/media/video/dandanplay_client.dart';
@@ -196,19 +196,13 @@ SettingsDestination buildServicesDestination() {
             },
             body: (SettingsContext c) => const BtSiteSettingsSection(),
           ),
-          _externalServicePage(
-            id: 'services.torznab',
-            title: t.video_torznab_settings_title,
-            scope: VideoExternalProviderScope.torznab,
-            status: (SettingsContext c) =>
-                c.appModel.prefsRepo.videoResourceTorznabConfigs.isEmpty
-                ? t.settings_service_not_configured
-                : c.appModel.prefsRepo.videoResourceTorznabConfigs.any(
-                    (TorznabIndexerConfig config) => config.enabled,
-                  )
-                ? t.settings_service_configured
-                : t.settings_service_disabled,
-          ),
+          if (downloadsUiFeature.orNull case final DownloadsUiFeature downloads)
+            _servicePage(
+              id: 'services.torznab',
+              title: t.video_torznab_settings_title,
+              status: downloads.indexersStatus,
+              body: downloads.indexersSettings,
+            ),
           _servicePage(
             id: 'services.discovery_sources',
             title: t.discovery_sources_settings_title,

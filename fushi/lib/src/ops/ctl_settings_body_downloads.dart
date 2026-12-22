@@ -1,3 +1,4 @@
+import 'package:fushi/src/models/download_center_host.dart';
 import 'package:flutter/widgets.dart';
 import 'package:fushi/src/models/module_id.dart' show ModuleId;
 import 'package:fushi/src/models/app_model.dart';
@@ -36,7 +37,7 @@ Future<void> _commit(
 ) => updateTorrentConfig(_app(c), mutate);
 
 String _backend(SettingsContext c) => _cfg(c).resolveBackend(
-  embeddedSupported: _app(c).downloadCenter.supportsEmbeddedTorrent,
+  embeddedSupported: _app(c).downloadCenter.full.supportsEmbeddedTorrent,
 );
 
 bool _embedded(SettingsContext c) =>
@@ -89,7 +90,7 @@ CtlBodyPage _commonPage() => CtlBodyPage(
       optionsBuilder: (SettingsContext c) => <SettingsSegmentOption<String>>[
         for (final SettingsSegmentOption<String> o in _backendOptions())
           if (o.value != QbConnectionConfig.backendEmbedded ||
-              _app(c).downloadCenter.supportsEmbeddedTorrent)
+              _app(c).downloadCenter.full.supportsEmbeddedTorrent)
             o,
       ],
       selected: _backend,

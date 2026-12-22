@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi/src/restricted/downloads_ui_feature.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart'
     show isLocalMangaVolume;
@@ -50,8 +51,6 @@ import 'package:fushi/src/pages/implementations/download_task_sources.dart'
     show DownloadTaskSource, collectDownloadTaskSnapshot;
 import 'package:fushi/src/pages/implementations/interconnect_download_tasks_section.dart'
     show interconnectDownloadTaskEntries;
-import 'package:fushi/src/pages/implementations/video_download_jobs_panel.dart'
-    show videoDownloadJobTaskEntry;
 import 'package:fushi/src/sync/interconnect_download_manager.dart'
     show interconnectDownloadManagerProvider;
 import 'package:fushi/src/pages/implementations/fushi_web_browser_page.dart'
@@ -1021,9 +1020,10 @@ Future<List<DownloadTaskEntry>> loadDownloadTaskSnapshot({
   required WidgetRef ref,
 }) => collectDownloadTaskSnapshot(
   videoJobs: () async => <DownloadTaskEntry>[
-    for (final VideoDownloadJobRow job
-        in await appModel.database.getVideoDownloadJobs())
-      videoDownloadJobTaskEntry(job, builder: _summaryOnlyTaskCard),
+    if (downloadsUiFeature.orNull case final DownloadsUiFeature downloads)
+      for (final VideoDownloadJobRow job
+          in await appModel.database.getVideoDownloadJobs())
+        downloads.jobTaskEntry(job, builder: _summaryOnlyTaskCard),
   ],
   source: (DownloadTaskSource source) => switch (source) {
     DownloadTaskSource.transcribe =>

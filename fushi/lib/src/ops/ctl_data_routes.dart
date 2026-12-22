@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi/src/media/download_tasks/download_execution_host_pref.dart';
 import 'package:flutter/widgets.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_compute/fushi_compute.dart' show ffcSha256File;
@@ -26,8 +27,6 @@ import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
 import 'package:fushi_engine/sync/sync_backend_type.dart';
 import 'package:path/path.dart' as p;
 
-import 'package:fushi/src/media/download_tasks/download_execution_target.dart'
-    show reconcileDownloadExecutionHostAfterReassign;
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
 import 'package:fushi/src/media/video/media_server/media_server_config.dart';
 import 'package:fushi/src/models/app_model.dart';

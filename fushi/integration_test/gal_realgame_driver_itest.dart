@@ -53,6 +53,9 @@ import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi/src/models/download_center_host.dart';
+import 'package:fushi/src/media/downloads/torrent_download_actions.dart';
+import 'package:fushi/src/media/downloads/download_preferences.dart';
 import 'package:ffi/ffi.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 import 'package:material_ui/material_ui.dart';
@@ -839,7 +842,7 @@ void main() {
               out('#$seq dlt outcome=${tOutcome.name} title=${tItem.title}');
             case 'tstat':
               final AppModel sModel = readAppModel();
-              final TorrentBackend sBackend = sModel.downloadCenter
+              final TorrentBackend sBackend = sModel.downloadCenter.full
                   .createTorrentBackend(
                     effectiveTorrentConfig(sModel.prefsRepo.qbConnectionConfig),
                   );

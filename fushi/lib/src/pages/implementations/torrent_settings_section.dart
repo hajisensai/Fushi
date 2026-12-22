@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:fushi/src/models/download_center_host.dart';
+import 'package:fushi/src/media/downloads/download_preferences.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
@@ -65,9 +67,8 @@ Future<TorrentProbeOutcome> probeTorrentConnection(
   AppModel appModel,
   QbConnectionConfig config,
 ) async {
-  final TorrentBackend backend = appModel.downloadCenter.createTorrentBackend(
-    config,
-  );
+  final TorrentBackend backend = appModel.downloadCenter.full
+      .createTorrentBackend(config);
   try {
     return await backend.probeConnection();
   } finally {
@@ -85,7 +86,9 @@ Future<List<String>> refreshTorrentTrackerSubscription(
     appModel,
     (QbConnectionConfig c) => c.copyWith(trackerSubscriptionUrl: url),
   );
-  return appModel.downloadCenter.refreshTrackerSubscription(sourceUrl: url);
+  return appModel.downloadCenter.full.refreshTrackerSubscription(
+    sourceUrl: url,
+  );
 }
 
 /// 「下载执行设备」的候选：已配对且启用的互联地址（含同一台 host 的多条）。
@@ -176,7 +179,7 @@ class _TorrentSettingsSectionState
   /// 悄悄分叉（一边显示得出选择器、另一边解析不出后端）。
   bool get _supportsEmbedded =>
       widget.embeddedSupportedOverride ??
-      ref.read(appProvider).downloadCenter.supportsEmbeddedTorrent;
+      ref.read(appProvider).downloadCenter.full.supportsEmbeddedTorrent;
 
   QbConnectionConfig get _config => currentTorrentConfig(ref.read(appProvider));
 

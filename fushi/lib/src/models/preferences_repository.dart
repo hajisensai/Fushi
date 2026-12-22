@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io' show Directory;
 import 'dart:ui' show PlatformDispatcher;
 
+import 'package:fushi_engine/foundation/installation_id.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_audio/fushi_audio.dart'
@@ -151,9 +152,6 @@ import 'package:fushi_engine/ocr/manga_ocr_local_model.dart'
 import 'package:fushi_engine/media/music/apple_music/apple_music_catalog_client.dart'
     show appleMusicStorefrontForCountry, normalizeAppleMusicStorefront;
 import 'package:fushi_engine/media/music/server/subsonic_server_config.dart';
-import 'package:fushi_engine/media/torrent/anime_download_config.dart';
-import 'package:fushi_engine/media/torrent/torznab_client.dart';
-import 'package:fushi_engine/media/video/download/video_resource_prefs.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/sync/ai_relay_routes.dart'
     show kInterconnectAiRelayEnabledPref, readInterconnectAiRelayEnabled;
@@ -170,7 +168,6 @@ import 'package:fushi/src/media/video/media_server/media_server_browser.dart'
 import 'package:fushi_engine/ai/ai_key_rotation.dart'
     show AiKeyHealth, AiKeyHealthStore, AiKeyHealthUpdate, aiKeyHealthStore;
 import 'package:fushi_engine/media/video/library/video_download_path_mapping.dart';
-import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi_engine/media/video/subtitle/open_subtitles_client.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/video_subtitle_recognizer_factory.dart'
     show MossBackendPreference, VideoSubtitleSegmenterMode;
@@ -3029,42 +3026,6 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// qBittorrent WebUI 连接配置（地址/账密/分类，JSON；见 [QbConnectionConfig]）。
-  /// 番剧下载走外部 qb 实例，本配置为空视为功能未启用。
-  QbConnectionConfig? get qbConnectionConfig =>
-      decodeQbConnectionConfig(prefOf<String>(kQbConnectionConfigPrefKey, ''));
-
-  Future<void> setQbConnectionConfig(QbConnectionConfig? config) async {
-    await setPref(
-      kQbConnectionConfigPrefKey,
-      config == null ? '' : encodeQbConnectionConfig(config),
-    );
-    notifyListeners();
-  }
-
-  /// 多个 Torznab indexer 的设备本地配置。API key 与 endpoint 分栏保存，读取旧
-  /// Jackett/Prowlarr `?apikey=` URL 时由 codec 拆开，避免含密钥 URL 流出本机。
-  List<TorznabIndexerConfig> get videoResourceTorznabConfigs =>
-      readTorznabIndexerConfigs(
-        this,
-        onDecodeError: (Object error, StackTrace stack) =>
-            ErrorLogService.instance.log(
-              'PreferencesRepository.videoResourceTorznabConfigs.decode',
-              error,
-              stack,
-            ),
-      );
-
-  Future<void> setVideoResourceTorznabConfigs(
-    Iterable<TorznabIndexerConfig> configs,
-  ) async {
-    await setPref(
-      kVideoResourceTorznabConfigPref,
-      jsonEncode(encodeTorznabIndexerConfigs(configs)),
-    );
-    notifyListeners();
-  }
-
   /// 用户自配的 OPDS 书目服务器清单（设备本地；含 base64 密码）。
   ///
   /// 逐条容错在 [decodeOpdsServerConfigs] 里：一条记录坏掉只丢那一条，不让
@@ -3519,19 +3480,6 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 内置下载器的本机安装身份。第一次读取时生成并持久化，之后只读复用；旧任务据此
-  /// 判断是否仍由同一个内置实例管理，不能被另一台机器的引擎隐式接管。
-  Future<String> ensureVideoDownloadEmbeddedInstallationId() async {
-    final String existing = prefOf<String>(
-      kVideoDownloadEmbeddedInstallationIdPrefKey,
-      '',
-    );
-    if (existing.trim().isNotEmpty) return existing.trim();
-    final String created = generateVideoDownloadInstallationId();
-    await setPref(kVideoDownloadEmbeddedInstallationIdPrefKey, created);
-    return created;
-  }
-
   /// 安装统计（`updates/usage_heartbeat.dart`）：是否每天发一次心跳。关掉后反馈也不再
   /// 附带安装 id。设备本地（[SyncRepository.deviceLocalPrefKeys]）：同意只对这台设备成立。
   bool get usageStatsEnabled => prefOf<bool>('usage_stats_enabled', true);
@@ -3549,7 +3497,7 @@ class PreferencesRepository extends ChangeNotifier
   Future<String> ensureUsageStatsInstallId() async {
     final String existing = prefOf<String>('usage_stats_install_id', '');
     if (existing.trim().isNotEmpty) return existing.trim();
-    final String created = generateVideoDownloadInstallationId();
+    final String created = generateInstallationUuid();
     await setPref('usage_stats_install_id', created);
     return created;
   }

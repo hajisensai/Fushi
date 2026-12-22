@@ -1,3 +1,4 @@
+import 'package:fushi/src/restricted/downloads_ui_feature.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/ai/mcp_client/mcp_client_toolbox.dart'
     show McpServerStatus;
@@ -51,8 +52,6 @@ import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart'
     show SettingsDetailPage;
-import 'package:fushi/src/settings/settings_schema_downloads.dart'
-    show buildDownloadsDestination;
 import 'package:fushi/src/settings/settings_search.dart'
     show SettingsSearchReveal;
 import 'package:fushi/src/settings/settings_kit.dart' show settingsResetSpecFor;
@@ -676,7 +675,9 @@ Future<void> openDownloadExecutionHostSetting(SettingsContext c) async {
   SettingsSearchReveal.pendingItemId = kDownloadExecutionHostSettingsItemId;
   await pushSettingsPage(
     c,
-    (_) => SettingsDetailPage(destination: buildDownloadsDestination()),
+    (_) => SettingsDetailPage(
+      destination: downloadsUiFeature.required.settingsDestination(),
+    ),
   );
 }
 
