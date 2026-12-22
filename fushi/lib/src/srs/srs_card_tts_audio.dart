@@ -286,7 +286,10 @@ class SrsCardTtsAudio {
     return SrsCardTtsAudio(
       plan: (SrsTtsSound sound) => srsTtsPlanOf(
         sound,
-        configured: miningTtsFallbackVoiceOf(prefs),
+        configured: miningTtsFallbackVoiceOf(
+          prefs,
+          contentLanguage: srsTtsLanguageTagOf(sound.lang),
+        ),
         presets: services().store.loadPresets(),
         identityOf: (TtsVoicePreset preset) {
           final TtsProviderDescriptor? d =

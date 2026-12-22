@@ -35,6 +35,8 @@ import 'package:fushi/src/models/preference_keys.dart'
         kLibraryManualOrderPrefKeyPrefix,
         kMihonExtensionAutoUpdatePref,
         kMiningTtsFallbackVoiceProfilePrefKeyPrefix,
+        kTtsLanguageVoicesPref,
+        kTtsLanguageVoicesParkedPrefix,
         kMusicScanParserRevisionPrefKeyPrefix,
         kSectionTabOrderPrefKeyPrefix,
         kSrsDayRolloverPendingPrefKeyPrefix,
@@ -277,6 +279,12 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   ...kUpdateFeedEnabledPrefs.values,
   kUpdateSystemNotificationsEnabledPref,
   kSrsReviewTtsPref,
+  PrefKey<String>(
+    kTtsLanguageVoicesPref,
+    defaultValue: '',
+    policy: PrefPolicy.local,
+    kind: PrefKind.setting,
+  ),
   // 可视化样式规则表（JSON，键名冻结在 [dictStyleRulesPrefKey]）与 app 自更新检查结果缓存
   // （JSON，键名冻结在 [updateCheckCachePrefKey]）。两者原先经不带 k 前缀的常量读写，登记
   // 守卫的旧解析器看不见，一直没登记（PR #4818 键名解析收成一套后扫出）。策略都取登记前
@@ -812,6 +820,12 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     prefix: kLibraryManualOrderPrefKeyPrefix,
     policy: PrefPolicy.unscoped,
     kind: PrefKind.setting,
+  ),
+  PrefKeyFamily<String>(
+    prefix: kTtsLanguageVoicesParkedPrefix,
+    defaultValue: '',
+    policy: PrefPolicy.local,
+    kind: PrefKind.state,
   ),
   PrefKeyFamily.untyped(
     prefix: kMiningTtsFallbackVoiceProfilePrefKeyPrefix,

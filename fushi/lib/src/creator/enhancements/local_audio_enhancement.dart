@@ -245,7 +245,10 @@ class LocalAudioEnhancement extends AudioEnhancement {
     //    ttsToFile 的既有行为）、任一朗读声音预设，或不使用。选了预设而合成失败时
     //    抛 [WordAudioUnavailable]（带原因），不回退系统语音。
     final PreferencesRepository prefs = appModel.prefsRepo;
-    final MiningTtsFallbackVoice choice = miningTtsFallbackVoiceOf(prefs);
+    final MiningTtsFallbackVoice choice = miningTtsFallbackVoiceOf(
+      prefs,
+      contentLanguage: appModel.effectiveLookupLanguage(),
+    );
     if (choice.kind == MiningTtsFallbackKind.none) return null;
     final String word = wordAudioTtsText(
       expression: term,
