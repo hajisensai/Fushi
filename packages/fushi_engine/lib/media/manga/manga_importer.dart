@@ -771,15 +771,12 @@ class MangaImporter {
             (
               String storedTitle,
               String bookKey,
-              List<EpubBookMeta> liveBooks,
+              LiveExtractDirs liveExtractDirs,
             ) async {
-              final String bookDir = EpubStorage.moveDirIntoPlace(
+              final String bookDir = await EpubStorage.placeBookDir(
                 srcDir: Directory(stagedDir!),
                 targetDir: await MangaStorage.bookPath(bookKey),
-                liveExtractDirs: liveBooks.map(
-                  (EpubBookMeta b) =>
-                      rootRegistry.localPathOrEmpty(b.extractDir),
-                ),
+                liveExtractDirs: liveExtractDirs,
               );
               placedDir = bookDir;
               final int importedAtMs = DateTime.now().millisecondsSinceEpoch;

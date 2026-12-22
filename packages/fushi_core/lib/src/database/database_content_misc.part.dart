@@ -283,9 +283,16 @@ mixin _FushiDbContentMisc
   /// [matchingBookKey]：只取与这本书「同名判定」相关的行——它自己、与它库内标题
   /// 同名的书、以及标题等于 [orTitle] 的书。统计事实面按书读时靠这一小撮行判
   /// 「标题在库里是否唯一」（legacy 无身份行按标题反查身份），结果与整库判定一致。
+  ///
+  /// [sharingTitle]：只取入库判重要看的行——与标题 [sharingTitle] 同身份
+  /// （[sanitizeTtuFilename] 相同）的书，以及占着它的后缀名 `[sharingTitle] (n)` 的书。
+  /// 书行的 `book_key` 就是净化后的标题（在线漫画行例外，按 `title` 认），所以这是
+  /// 主键 / 标题索引上的几次定位，与书库大小无关；每导入一本书都要判几次重，整表读
+  /// 会让一轮扫描是「新书数 × 书库」。返回的是候选行，是否同名仍由调用方按净化键定。
   Future<List<EpubBookMeta>> getEpubBookMetas({
     String? matchingBookKey,
     String? orTitle,
+    String? sharingTitle,
   }) async {
     final JoinedSelectStatement<HasResultSet, dynamic> query =
         selectOnly(epubBooks)
@@ -312,6 +319,23 @@ mixin _FushiDbContentMisc
             : epubBooks.bookKey.equals(matchingBookKey) |
                   sameTitleAsBook |
                   epubBooks.title.equals(orTitle),
+      );
+    }
+    if (sharingTitle != null) {
+      // `X (` 开头的串 = `>= 'X ('` 且 `< 'X )'`（`)` 是 `(` 的后一个码位）。
+      Expression<bool> suffixed(GeneratedColumn<String> column, String stem) =>
+          column.isBiggerOrEqualValue('$stem(') &
+          column.isSmallerThanValue('$stem)');
+      final String suffixStem = '$sharingTitle ';
+      final String suffixKeyStem = sanitizeTtuFilename('$suffixStem(');
+      query.where(
+        epubBooks.bookKey.equals(sanitizeTtuFilename(sharingTitle)) |
+            epubBooks.title.equals(sharingTitle) |
+            suffixed(
+              epubBooks.bookKey,
+              suffixKeyStem.substring(0, suffixKeyStem.length - 1),
+            ) |
+            suffixed(epubBooks.title, suffixStem),
       );
     }
     final List<TypedResult> rows = await query.get();

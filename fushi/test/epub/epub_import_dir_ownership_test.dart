@@ -490,7 +490,7 @@ void main() {
                 (
                   String storedTitle,
                   String bookKey,
-                  List<EpubBookMeta> liveBooks,
+                  LiveExtractDirs liveExtractDirs,
                 ) async {
                   if (hold) {
                     aInPlace.complete();

@@ -2552,29 +2552,28 @@ class SourceLibraryScanner {
         format: BookFormat.manga.dbValue,
         restore: (EpubBookRow _) =>
             throw StateError('Indexing never replaces existing content'),
-        place:
-            (String storedTitle, String bookKey, List<EpubBookMeta> _) async {
-              final String dir = await MangaStorage.bookPath(bookKey);
-              if (await FileSystemEntity.type(dir, followLinks: false) !=
-                  FileSystemEntityType.notFound) {
-                throw const MangaImportException(
-                  'Volume directory is already in use',
-                );
-              }
-              await _db.insertEpubBook(
-                MangaImporter.bookRowFor(
-                  bookKey: bookKey,
-                  title: storedTitle,
-                  coverRel: '',
-                  bookDir: dir,
-                  pageCount: 0,
-                  importedAt: DateTime.now().millisecondsSinceEpoch,
-                  sourceId: id.sourceId,
-                  sourceMetadata: kRemoteMangaIndexMetadata,
-                ),
-              );
-              return bookKey;
-            },
+        place: (String storedTitle, String bookKey, LiveExtractDirs _) async {
+          final String dir = await MangaStorage.bookPath(bookKey);
+          if (await FileSystemEntity.type(dir, followLinks: false) !=
+              FileSystemEntityType.notFound) {
+            throw const MangaImportException(
+              'Volume directory is already in use',
+            );
+          }
+          await _db.insertEpubBook(
+            MangaImporter.bookRowFor(
+              bookKey: bookKey,
+              title: storedTitle,
+              coverRel: '',
+              bookDir: dir,
+              pageCount: 0,
+              importedAt: DateTime.now().millisecondsSinceEpoch,
+              sourceId: id.sourceId,
+              sourceMetadata: kRemoteMangaIndexMetadata,
+            ),
+          );
+          return bookKey;
+        },
       );
       await id.record(path, key);
       return true;
@@ -3186,7 +3185,7 @@ class SourceLibraryScanner {
     }
     // 与视频分支对称：入库后把分卷按系列持久归组（BUG-3441）。不留到书架页
     // 打开才归——本机作为互联 host / 合集云同步源时，对端拿到的归属来自这里。
-    await BookSeriesGrouper(_db).groupAll();
+    await BookSeriesGrouping.of(_db).settle();
   }
 
   Future<void> _scanVideoKind(_KindScanRun run, _KindScanOutcome out) async {
@@ -3424,7 +3423,7 @@ class SourceLibraryScanner {
         manga.claims!,
       );
     }
-    await BookSeriesGrouper(_db).groupAll();
+    await BookSeriesGrouping.of(_db).settle();
   }
 
   Future<void> _scanAudiobookKind(
