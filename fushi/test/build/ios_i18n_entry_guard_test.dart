@@ -40,7 +40,7 @@ void main() {
     setUp(() {
       repo = Directory.systemTemp.createTempSync('i18n_entry_');
       app = Directory('${repo.path}/fushi');
-      write('packages/fushi_x/lib/x.dart', "final a = t.x_used;\n");
+      write('packages/fushi_x/lib/x.dart', 'final a = t.x_used;\n');
       write('fushi/lib/main_ios.dart', '''
 import 'package:fushi_x/x.dart';
 import 'src/page.dart';
