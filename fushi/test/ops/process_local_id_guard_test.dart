@@ -72,6 +72,10 @@ const List<String> _opsRoots = <String>[
   '../packages/fushi_server/lib/src/admin/',
 ];
 
+/// 商店受限实现的安装目录：公共代码只经登记槽拿到它们，没有 import 边（`docs/agent/
+/// ios-store-split.md`），但操作层照样经槽跑到那些实现——所以也当扫描面的起点。
+const String _slotImplementations = 'lib/src/restricted/full/';
+
 const String _definingFile =
     '../packages/fushi_cli/lib/src/process_local_id.dart';
 
@@ -132,7 +136,9 @@ bool _isOpsLayer(String path) => _opsRoots.any(path.startsWith);
 Set<String> _surface(Map<String, String> sources) {
   final Set<String> surface = <String>{};
   final List<String> pending = <String>[];
-  for (final String path in sources.keys.where(_isOpsLayer)) {
+  for (final String path in sources.keys.where(
+    (String path) => _isOpsLayer(path) || path.startsWith(_slotImplementations),
+  )) {
     if (surface.add(path)) pending.add(path);
   }
   while (pending.isNotEmpty) {
