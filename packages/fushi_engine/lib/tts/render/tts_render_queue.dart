@@ -156,6 +156,7 @@ class TtsRenderJob {
     this.errorDetail,
     this.flags = const <TtsRenderFlag>[],
     this.verified = false,
+    this.unvoicedCauses = const <TtsUnvoicedCause>[],
   });
 
   final String id;
@@ -202,6 +203,11 @@ class TtsRenderJob {
   /// 合成失败、成品里先放了占位静音的句数（记在这本书的未配音账本里，可以补回）。
   /// 不算任务失败。
   int unvoiced = 0;
+
+  /// 这次没配上的句子按（声音, 失败码）的汇总（`ttsUnvoicedCauses`）：任务完成时是成品里
+  /// 占位静音的来由（与 [unvoiced] 同一批句子）；任务因某个声音一直失败而停下时
+  /// （[TtsRenderStopped]）是停下前失败的句子，成品没换、旧音频照旧。
+  List<TtsUnvoicedCause> unvoicedCauses;
 
   final int createdAt;
   int updatedAt;
@@ -252,6 +258,10 @@ class TtsRenderJob {
       'onRateLimit': rateLimitAction.name,
     'loudnessSkipped': loudnessSkipped,
     if (unvoiced > 0) 'unvoiced': unvoiced,
+    if (unvoicedCauses.isNotEmpty)
+      'unvoicedBy': <Object?>[
+        for (final TtsUnvoicedCause c in unvoicedCauses) c.toJson(),
+      ],
     'createdAt': createdAt,
     'updatedAt': updatedAt,
     'status': status.name,
@@ -280,6 +290,7 @@ class TtsRenderJob {
     final Object? phase = json['phase'];
     final Object? flags = json['flags'];
     final Object? lines = json['lines'];
+    final Object? unvoicedBy = json['unvoicedBy'];
     return TtsRenderJob(
         id: json['id']! as String,
         bookKey: json['bookKey']! as String,
@@ -338,6 +349,13 @@ class TtsRenderJob {
               if (TtsRenderFlag.fromJson(f) case final TtsRenderFlag flag) flag,
         ],
         verified: json['verified'] == true,
+        unvoicedCauses: <TtsUnvoicedCause>[
+          if (unvoicedBy is List)
+            for (final Object? c in unvoicedBy)
+              if (TtsUnvoicedCause.fromJson(c)
+                  case final TtsUnvoicedCause cause)
+                cause,
+        ],
       )
       ..loudnessSkipped = json['loudnessSkipped'] == true
       ..unvoiced = json['unvoiced'] is int ? json['unvoiced']! as int : 0;
@@ -386,6 +404,73 @@ class TtsRenderFailure implements Exception {
   String toString() => detail == null
       ? 'TtsRenderFailure($code)'
       : 'TtsRenderFailure($code: $detail)';
+}
+
+/// 制作因为没配上的句子停下（判据见 `tts_unvoiced.dart`）：某个声音连续失败到熔断线、
+/// 一句任务级失败，或整卷大半句子都没配上。成品没换，旧音频照旧可播。
+///
+/// [code] 照常进任务清单的失败码；[voice] 是让任务停下的声音（判不出是哪一个时为
+/// null）；[causes] 是停下前这次失败的句子汇总，队列把它记进
+/// [TtsRenderJob.unvoicedCauses]。
+class TtsRenderStopped extends TtsRenderFailure {
+  const TtsRenderStopped(
+    String code, {
+    String? detail,
+    this.voice,
+    this.causes = const <TtsUnvoicedCause>[],
+  }) : super(code, detail);
+
+  final String? voice;
+  final List<TtsUnvoicedCause> causes;
+
+  @override
+  String toString() => 'TtsRenderStopped($code, voice: $voice)';
+}
+
+/// 没配上的句子的一类：哪个声音（null = 不是合成的句子：有声书片段 / 本地音频）、
+/// 什么失败码、几句。
+class TtsUnvoicedCause {
+  const TtsUnvoicedCause({
+    required this.voice,
+    required this.code,
+    required this.lines,
+  });
+
+  final String? voice;
+  final String code;
+  final int lines;
+
+  Map<String, Object?> toJson() => <String, Object?>{
+    'voice': ?voice,
+    'code': code,
+    'lines': lines,
+  };
+
+  static TtsUnvoicedCause? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final Object? voice = raw['voice'],
+        code = raw['code'],
+        lines = raw['lines'];
+    if (code is! String || lines is! int || lines <= 0) return null;
+    return TtsUnvoicedCause(
+      voice: voice is String && voice.isNotEmpty ? voice : null,
+      code: code,
+      lines: lines,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is TtsUnvoicedCause &&
+      other.voice == voice &&
+      other.code == code &&
+      other.lines == lines;
+
+  @override
+  int get hashCode => Object.hash(voice, code, lines);
+
+  @override
+  String toString() => 'TtsUnvoicedCause($voice, $code, $lines)';
 }
 
 /// 进度回报：阶段 + 本阶段完成 / 总数。
@@ -605,6 +690,7 @@ class TtsRenderQueue extends EngineChangeNotifier {
       ..phase = null
       ..error = null
       ..errorDetail = null
+      ..unvoicedCauses = const <TtsUnvoicedCause>[]
       ..updatedAt = _now().millisecondsSinceEpoch;
     await _persist();
     notifyListeners();
@@ -658,6 +744,7 @@ class TtsRenderQueue extends EngineChangeNotifier {
       ..error = null
       ..errorDetail = null
       ..unvoiced = 0
+      ..unvoicedCauses = const <TtsUnvoicedCause>[]
       ..updatedAt = _now().millisecondsSinceEpoch;
     await _persist();
     notifyListeners();
@@ -693,6 +780,7 @@ class TtsRenderQueue extends EngineChangeNotifier {
     } on TtsRenderFailure catch (e) {
       job.error = e.code;
       job.errorDetail = e.detail;
+      if (e is TtsRenderStopped) job.unvoicedCauses = e.causes;
       _finish(job, TtsRenderJobStatus.failed);
     } catch (e, stack) {
       engineLog.log('TtsRenderQueue.run(${job.bookKey})', e, stack);

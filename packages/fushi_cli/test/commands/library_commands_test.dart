@@ -326,6 +326,23 @@ void main() {
       expect(_spec('archive').op, same(LibraryArchiveOps.archive));
     });
 
+    test('--sync：归档 / 取消归档标记同步到其他设备；缺省不带（只在本机）', () {
+      expect(
+        _build('archive', <String>['video:a', '--yes', '--sync']).body,
+        <String, Object?>{
+          'keys': <String>['video:a'],
+          'sync': true,
+        },
+      );
+      expect(
+        _build('unarchive', <String>['video:a', '--sync']).body,
+        <String, Object?>{
+          'keys': <String>['video:a'],
+          'sync': true,
+        },
+      );
+    });
+
     test('unarchive：不要 --yes；至少一个目标', () {
       expect(
         () => _build('unarchive', <String>[]),
@@ -1009,6 +1026,7 @@ void main() {
     test('rm 走 DELETE bookmarks/<id>；渲染位置', () {
       final CtlRequestSpec rm = _build('rm', const <String>[
         '12',
+        '--yes',
       ], group: 'bookmark');
       expect(rm.method, 'DELETE');
       expect(rm.path, '/api/admin/library/bookmarks/12');
@@ -1050,7 +1068,7 @@ void main() {
         <String, String>{'key': 'book:x', 'limit': '3'},
       );
       expect(
-        _build('rm', const <String>['hl_1_2'], group: 'favorite').path,
+        _build('rm', const <String>['hl_1_2', '--yes'], group: 'favorite').path,
         '/api/admin/library/favorites/hl_1_2',
       );
       expect(
@@ -1233,7 +1251,10 @@ void main() {
         '/api/admin/library/audiobook/jobs/1-0/retry',
       );
       expect(
-        _build('job-rm', const <String>['1-0'], group: 'audiobook').method,
+        _build('job-rm', const <String>[
+          '1-0',
+          '--yes',
+        ], group: 'audiobook').method,
         'DELETE',
       );
     });

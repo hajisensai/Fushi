@@ -23,7 +23,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:archive/archive.dart';
 import 'package:flutter/foundation.dart' show FlutterExceptionHandler;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
@@ -165,32 +164,12 @@ Uint8List _bookEpub(_Book book, String mode) {
       'lang="${book.lang}">\n'
       '<head><title>Punct ${book.lang}</title></head>\n'
       '<body>\n<p id="p0">${book.paragraph}</p>\n</body></html>';
-  final Uint8List epub = EpubBuilder.assemble(
+  return EpubBuilder.assemble(
     title: 'Latin punct ${book.label} $mode',
     uidPrefix: 'latin-punct-${book.label}-$mode-',
+    language: book.lang,
     chapterXhtmls: <String>[xhtml],
   );
-  if (book.lang == 'ja') return epub;
-  // EpubBuilder 的 OPF 写死 `dc:language ja`。
-  final Archive src = ZipDecoder().decodeBytes(epub);
-  final Archive out = Archive();
-  for (final ArchiveFile f in src.files) {
-    List<int> bytes = f.content as List<int>;
-    if (f.name.endsWith('.opf')) {
-      bytes = utf8.encode(
-        utf8
-            .decode(bytes)
-            .replaceAll(
-              '<dc:language>ja</dc:language>',
-              '<dc:language>${book.lang}</dc:language>',
-            ),
-      );
-    }
-    final ArchiveFile copy = ArchiveFile(f.name, bytes.length, bytes);
-    if (f.name == 'mimetype') copy.compress = false;
-    out.addFile(copy);
-  }
-  return Uint8List.fromList(ZipEncoder().encode(out)!);
 }
 
 Future<void> _waitFor(

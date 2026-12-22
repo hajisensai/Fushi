@@ -136,7 +136,7 @@ abstract final class ReaderPositionWriters {
       'packages/fushi_engine/lib/media/manga/manga_progress_store.dart',
       commitKind,
       1,
-      '作品页给单章漫画标已读 / 未读：章状态仓按形态转交书级进度仓（读完标记随同一事务）',
+      '作品页给单章漫画标已读 / 未读、来源里的卷换了页表后按页迁移进度：章状态仓按形态转交书级进度仓（读完标记 / 篇幅随同一事务）',
     ),
     Allowance(
       'packages/fushi_engine/lib/media/audiobook/subtitle_body_anchor_remap.dart',

@@ -46,6 +46,21 @@ void main() {
     expect(resolved.ocrTrigger, 'manual');
     expect(resolved.autoScrollSpeed, 200);
   });
+  test('ocrTrigger=off：作品覆盖能停用文字识别，不影响全局默认（YFy_VDxXbL）', () {
+    const MangaReaderPreferences global = MangaReaderPreferences();
+    expect(global.ocrTrigger, 'automatic');
+    expect(
+      MangaReaderPreferences.resolve(global, <String, Object?>{
+        'ocrTrigger': 'off',
+      }).ocrTrigger,
+      'off',
+    );
+    expect(
+      MangaReaderPreferences.resolve(global, null).ocrTrigger,
+      'automatic',
+    );
+  });
+
   test('spreadOffset：全局值是默认，本书覆盖（快捷设置「错开一页」）压过它', () {
     const MangaReaderPreferences global = MangaReaderPreferences();
     expect(global.spreadOffset, 1, reason: '默认 = 封面独占（日漫惯例）');

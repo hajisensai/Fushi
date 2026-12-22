@@ -32,6 +32,10 @@ void main() {
     final List<File> files = <File>[
       File(p.join(repoRoot, 'CLAUDE.md')),
       File(p.join(repoRoot, 'AGENTS.md')),
+      // 文档总索引与归档 / 规格索引：索引的价值就是链接，断了等于没有。
+      File(p.join(repoRoot, 'docs', 'README.md')),
+      File(p.join(repoRoot, 'docs', 'archive', 'README.md')),
+      File(p.join(repoRoot, 'docs', 'specs', 'README.md')),
     ];
     final Directory agentDir = Directory(p.join(repoRoot, 'docs', 'agent'));
     files.addAll(

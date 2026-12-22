@@ -2,6 +2,7 @@ import 'package:fushi/src/lookup/browser_default_detector.dart';
 import 'package:fushi/src/lookup/browser_extension_installer.dart';
 import 'package:fushi/src/lookup/browser_extension_setup.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/browser_extension_host.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -15,7 +16,7 @@ import 'package:url_launcher/url_launcher.dart';
 ///
 /// - `status`：服务 / 端口 / 是否已有 token / 内置与浏览器实际加载的扩展版本 /
 ///   最近连接时间 / 是否已连接 / 试用页地址；
-/// - `prepare`：开服务 + 解压扩展，返回扩展目录（页面会顺手复制到剪贴板）；
+/// - `prepare`：开服务 + 解压扩展，返回扩展目录与 `.crx` 路径（页面会顺手复制到剪贴板）；
 /// - `verify`：轮询等待扩展连上（`--arg timeout=秒`）；
 /// - `open_test_page` / `open_extensions_page`：在浏览器里打开试用页 / 扩展管理页。
 ///
@@ -99,10 +100,10 @@ Future<Object?> browserExtensionStatusForCli(
   Map<String, String> _,
 ) async {
   final AppModel app = c.appModel;
-  final DateTime? seen = app.browserExtensionHost.browserExtensionLastSeenAt;
-  final String? bundled = app.browserExtensionHost.browserExtensionBuild;
-  final String? reported =
-      app.browserExtensionHost.browserExtensionReportedBuild.value;
+  final BrowserExtensionHost host = app.browserExtensionHost;
+  final DateTime? seen = host.browserExtensionLastSeenAt;
+  final String? bundled = host.browserExtensionBuild;
+  final String? reported = host.browserExtensionReportedBuild.value;
   return <String, Object?>{
     'serverEnabled': app.prefsRepo.fushiApiServerEnabled,
     'port': app.prefsRepo.fushiApiPort,
@@ -111,8 +112,9 @@ Future<Object?> browserExtensionStatusForCli(
     'lastSeenAt': seen?.toIso8601String(),
     'bundledBuild': bundled,
     'browserBuild': reported,
+    'browserPacked': host.browserExtensionReportedPacked.value,
     'needsReload': bundled != null && reported != null && bundled != reported,
-    'testPageUrl': app.browserExtensionHost.browserExtensionTestPageUrl,
+    'testPageUrl': host.browserExtensionTestPageUrl,
   };
 }
 
@@ -121,6 +123,7 @@ Future<Object?> _prepare(SettingsContext c, Map<String, String> _) async {
       await prepareBrowserExtensionForInstall(c.appModel);
   return <String, Object?>{
     'directory': result.directory,
+    'crxPath': result.crxPath,
     'serverEnabled': result.serverEnabled,
     'hasToken': result.hasToken,
     'port': result.port,

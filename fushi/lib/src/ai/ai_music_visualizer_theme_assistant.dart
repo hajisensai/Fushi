@@ -429,9 +429,7 @@ AiMusicVisualizerTheme? sanitizeAiMusicVisualizerTheme(
       source: source,
       sourceWords: sourceWords,
     ),
-    intensity: LyricVisualizerIntensity.fromPref(
-      pick('animationIntensity') as String?,
-    ),
+    intensity: LyricVisualizerIntensity.fromWire(pick('animationIntensity')),
     fontStyle: AiVisualizerFontStyle.fromWire(pick('fontStyle')),
     lyricsIcons: LyricVisualizerThemeIcon.listFrom(pick('lyricsIcons')),
   );

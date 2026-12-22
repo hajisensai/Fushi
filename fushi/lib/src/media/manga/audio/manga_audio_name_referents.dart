@@ -4,9 +4,12 @@
 /// `fushi_engine/tts/manga_audio/manga_name_referents.dart`。
 library;
 
+import 'dart:io' show IOException;
+
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_name_referent_pass.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate.dart'
     show mergedMangaRoster;
@@ -43,6 +46,7 @@ Future<CastNameReferentSummary> resolveMangaVolumeNameReferents(
       castNameReferentAskOn(provider);
   try {
     return await resolveAndSaveMangaNameReferents(
+      settings: await SettingMap.load(),
       script: volume.script,
       pageBlocks: volume.pageBlocks,
       roster: mergedMangaRoster(
@@ -54,6 +58,10 @@ Future<CastNameReferentSummary> resolveMangaVolumeNameReferents(
         appModel,
       ).saveIfCurrent(volume.bookKey, volume.script),
     );
+  } on FormatException {
+    return (asked: 0, resolved: 0, failure: 'invalid_setting_map');
+  } on IOException {
+    return (asked: 0, resolved: 0, failure: 'io_error');
   } finally {
     asker.close();
   }
@@ -68,11 +76,13 @@ Future<CastNameReferentSummary> resolveAndSaveMangaNameReferents({
   required Iterable<TtsCastCharacter> roster,
   required CastNameReferentAsk ask,
   required Future<bool> Function() saveIfCurrent,
+  SettingMap settings = SettingMap.empty,
 }) async {
   final List<MangaScriptLine> before = List<MangaScriptLine>.of(script.lines);
   CastNameReferentSummary summary;
   try {
     summary = await resolveMangaNameReferents(
+      settings: settings,
       script: script,
       pageBlocks: pageBlocks,
       roster: roster,

@@ -194,6 +194,7 @@ class GalgameRepository extends ChangeNotifier {
     String gameId,
     String url, {
     required bool replaceExisting,
+    GalgameScrapeJournal? journal,
   }) async {
     if (byId(gameId) == null) return;
     if (!replaceExisting) {
@@ -207,13 +208,26 @@ class GalgameRepository extends ChangeNotifier {
         }
       }
     }
+    ItemImageBackup? backup;
     try {
-      await _itemStore.writeScrapedImageFromUrl(
+      backup = await journal?.beforeBackdrop(_itemStore, gameId);
+      final String? written = await _itemStore.writeScrapedImageFromUrl(
         ItemScrapeKey(MediaKind.game, gameId),
         MediaImageKind.backdrop,
         url,
       );
+      if (written == null) {
+        // 用户亲手选的背景让路了，没换。
+        await discardGalgameScrapeBackdropBackup(backup);
+      } else {
+        journal?.backdropWritten(
+          backup: backup,
+          writtenPath: written,
+          sourceUrl: url,
+        );
+      }
     } catch (e) {
+      await discardGalgameScrapeBackdropBackup(backup);
       debugPrint('GalgameRepository.applyScrapedBackdrop($gameId): $e');
     }
   }

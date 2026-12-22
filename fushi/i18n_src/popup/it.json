@@ -50,6 +50,7 @@
   "popup_advanced_mining_image_first_frame": "Primo fotogramma ${time}",
   "popup_advanced_mining_image_frame_back": "Fotogramma precedente",
   "popup_advanced_mining_image_frame_forward": "Fotogramma successivo",
+  "popup_advanced_mining_image_frame_unavailable": "Impossibile acquisire questo fotogramma",
   "popup_advanced_mining_image_last_frame": "Ultimo fotogramma ${time}",
   "popup_advanced_mining_image_mode_animated": "Animata",
   "popup_advanced_mining_image_mode_clip": "Clip video",

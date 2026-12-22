@@ -974,6 +974,8 @@ class LanguageProfiles extends Table {
 // ── sync_baselines ──────────────────────────────────────────────────
 // 每本书每个同步维度「上次同步成功时双方一致的版本」（共同祖先），
 // 用于三方分叉检测。assetKey = sanitizeTtuFilename(book.title)（跨设备稳定）。
+// 同一张「键 × 维度 → 版本号」表也装另外两本同步账：删除推送账本（`deletion.push.*`）与
+// 通知的已读 / 清除时刻（`notice.*`，引擎 `updates/notice_state_ledger.dart`）。
 @DataClassName('SyncBaselineRow')
 class SyncBaselines extends Table {
   TextColumn get assetKey => text()();
@@ -1066,7 +1068,9 @@ class VideoBooks extends Table {
   /// 服务端对账 / 死条目清理都不把它当缺失条目处置。文件重新出现（重扫或重新导入认回
   /// 这一行）时由入库单一入口清掉（[VideoLibraryIntake]），用户也可以手动「取消归档」。
   ///
-  /// 设备本地（与 [videoPath] 同理：本机有没有原件是本机事实），不进任何同步 wire。
+  /// 设备本地（与 [videoPath] 同理：本机有没有原件是本机事实），本列不进任何同步 wire。用户
+  /// 可以选择把「归档 / 取消归档」这个标记同步到其他设备，那是另一个独立字段（同步账本
+  /// `video_archive_marks.dart`）：对端没有原件的条目才据它落这一列。
   IntColumn get archivedAt => integer().nullable()();
 
   @override
@@ -4156,8 +4160,10 @@ class VideoFileSpecs extends Table {
 /// 投递是 upsert 且**不覆盖 [seenAt]**，所以同一集/同一章重复发现不会让已读的
 /// 条目重新变红——幂等性靠主键本身，而不是靠投递方先查一次再决定写不写。
 ///
-/// 设备本地表（同列于 backup 的 device-local 清单）：提醒是「这台设备还没告诉过
-/// 用户」的本机状态，跨设备各自提醒一次是正确行为，不进备份也不进同步。
+/// 设备本地表（同列于 backup 的 device-local 清单）：条目由每台设备自己发现，不进备份、
+/// 条目本身也不同步。跨设备同步的只有「看过 / 清掉了」这个状态（反馈 Zb7o3jYFLb）：它按
+/// 与设备无关的通知标识另记一本账，经清单类同步交换后投影回本表的 [seenAt] / 删行
+/// （引擎 `updates/notice_state_ledger.dart`、`sync/notice_state_sync.dart`）。
 @DataClassName('UpdateFeedEntryRow')
 // v102 起升级路径一直有这两条，新装库此前漏建（F8 声明化时由新装 / 升级等价守卫查出）。
 @TableIndex(name: 'idx_update_feed_kind_seen', columns: {#kind, #seenAt})
@@ -4170,7 +4176,7 @@ class UpdateFeedEntries extends Table {
   /// mangaExtension / appRelease）。开关按域过滤、UI 按域分组都读它。
   TextColumn get kind => text()();
 
-  /// 域内身份。番剧 = `'<合集id>|<集号>'`；漫画章 = `'<bookUid>|<chapterKey>'`；
+  /// 域内身份（只在本机稳定）。番剧 = `'<合集id>|<视频 uid>'`；漫画章 = `'<bookUid>|<chapterKey>'`；
   /// 扩展 = `'<pkgName>|<versionCode>'`；app = 版本串。带版本/集号是**刻意**的：
   /// 同一作品的下一集是另一条事件，不该复用上一条的已读状态。
   TextColumn get targetKey => text()();

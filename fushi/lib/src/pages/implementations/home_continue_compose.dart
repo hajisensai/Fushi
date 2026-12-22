@@ -21,6 +21,8 @@
 /// 条目键经 [HomeContinueInputs] 的回调注入，本文件留在 import 环外。
 library;
 
+import 'package:fushi_engine/media/video/iptv/iptv_channel_lineup.dart'
+    show isLiveIptvBook;
 import 'package:fushi/src/media/collections/book_continue.dart'
     show BookContinueCandidate, selectMediaItemContinueCandidates;
 import 'package:fushi/src/media/collections/collection_continue.dart';
@@ -355,7 +357,7 @@ List<HomeContinueVideoUnit> _videoUnits(HomeContinueInputs input) {
   final HomeDashboardVideoIndex index = input.videoIndex;
   final List<HomeContinueVideoUnit> out = <HomeContinueVideoUnit>[];
   for (final VideoBookRow v in index.standalone) {
-    if (v.lastPositionMs > 0 && v.completedAt == null) {
+    if (v.lastPositionMs > 0 && v.completedAt == null && !isLiveIptvBook(v)) {
       out.add(
         HomeContinueVideoUnit(
           row: v,
@@ -432,7 +434,8 @@ HomeContinueVideoTarget? homeContinueVideoResumeTarget(
   List<VideoBookRow> sorted,
 ) {
   final bool anyTrace = sorted.any(
-    (VideoBookRow m) => m.completedAt != null || m.lastPositionMs > 0,
+    (VideoBookRow m) =>
+        !isLiveIptvBook(m) && (m.completedAt != null || m.lastPositionMs > 0),
   );
   if (!anyTrace) return null;
   final List<CollectionMemberProgress> progress = <CollectionMemberProgress>[

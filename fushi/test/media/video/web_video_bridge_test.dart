@@ -107,11 +107,9 @@ void main() {
       expect(webVideoBridgeAssetsForHost('www.amazon.co.jp'), <String>[
         kWebVideoStreamBridgeAsset,
       ]);
-      expect(
-        webVideoBridgeAssetsForHost('www.bilibili.com'),
-        isEmpty,
-        reason: 'stream-bridge 只覆盖 bilibili.tv（国际站），与 manifest 一致',
-      );
+      expect(webVideoBridgeAssetsForHost('www.bilibili.com'), <String>[
+        kWebVideoStreamBridgeAsset,
+      ], reason: 'stream-bridge 同时覆盖大陆站与国际站，与 manifest 一致');
       expect(
         webVideoBridgeAssetsForHost('evilnetflix.com'),
         isEmpty,

@@ -164,4 +164,22 @@ void main() {
       expect(find.text('512.0 KB/s'), findsOneWidget);
     },
   );
+
+  testWidgets('直播频道加载中可以直接换台：动作画在进度下面、可点', (WidgetTester tester) async {
+    int taps = 0;
+    await tester.pumpWidget(
+      _harness(
+        VideoLoadingOverlay(
+          title: 'Ch A',
+          phaseText: 'Connecting to stream…',
+          onBack: () {},
+          actions: <Widget>[
+            TextButton(onPressed: () => taps++, child: const Text('Next')),
+          ],
+        ),
+      ),
+    );
+    await tester.tap(find.text('Next'));
+    expect(taps, 1);
+  });
 }

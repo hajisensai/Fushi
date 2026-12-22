@@ -2,12 +2,12 @@ import 'dart:async';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_ui.dart'
-    show SrsRatingTone, srsRatingColors;
+    show SrsRatingTone, SrsReviewCell, srsRatingColors;
 import 'package:fushi/src/second_screen/companion/companion_protocol.dart';
 import 'package:fushi/src/second_screen/companion/companion_snapshot.dart';
 import 'package:fushi/src/second_screen/companion/modules/srs_companion_schema.dart';
 import 'package:fushi/src/second_screen/panel/companion/companion_now_tab.dart'
-    show kCompanionReviewLink;
+    show companionSrsReviewCell, kCompanionReviewLink;
 import 'package:fushi/src/second_screen/panel/companion/companion_panel_session.dart';
 import 'package:fushi/src/second_screen/panel/companion/modules/companion_module_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart'
@@ -67,6 +67,7 @@ class _SrsReviewing extends StatelessWidget {
     final bool busy = s.flag(SrsCompanionKeys.busy);
     final bool canUndo = s.flag(SrsCompanionKeys.canUndo);
     final String deck = s.str(SrsCompanionKeys.deck);
+    final String doneTitle = s.str(SrsCompanionKeys.doneTitle);
     final TextStyle? hintStyle = theme.textTheme.bodyMedium?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
@@ -111,7 +112,8 @@ class _SrsReviewing extends StatelessWidget {
         key: const ValueKey<String>('srs-companion-done'),
         child: FushiPlaceholderMessage(
           icon: FushiIcons.ankiCard,
-          message: t.srs_review_done,
+          message: doneTitle.isEmpty ? t.srs_review_done : doneTitle,
+          detail: s.str(SrsCompanionKeys.doneNote),
         ),
       ),
       SrsCompanionPhases.unavailable => Center(
@@ -183,7 +185,10 @@ class _SrsReviewing extends StatelessWidget {
                     child: _CountsRow(
                       newCount: s.integer(SrsCompanionKeys.newCount),
                       learnCount: s.integer(SrsCompanionKeys.learnCount),
-                      reviewCount: s.integer(SrsCompanionKeys.reviewCount),
+                      review: SrsReviewCell(
+                        due: s.integer(SrsCompanionKeys.reviewCount),
+                        estimated: s.flag(SrsCompanionKeys.reviewEstimated),
+                      ),
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -213,12 +218,12 @@ class _CountsRow extends StatelessWidget {
   const _CountsRow({
     required this.newCount,
     required this.learnCount,
-    required this.reviewCount,
+    required this.review,
   });
 
   final int newCount;
   final int learnCount;
-  final int reviewCount;
+  final SrsReviewCell review;
 
   @override
   Widget build(BuildContext context) => Row(
@@ -236,8 +241,8 @@ class _CountsRow extends StatelessWidget {
       const SizedBox(width: 8),
       Expanded(
         child: CompanionStatTile(
-          value: '$reviewCount',
-          label: t.srs_count_review,
+          value: review.numbers,
+          label: review.describe(t.srs_count_review),
         ),
       ),
     ],
@@ -411,6 +416,7 @@ class _SrsNotReviewing extends StatelessWidget {
     final ThemeData theme = Theme.of(context);
     final CompanionSrsDue? due = session.summary?.srsDue;
     final bool caughtUp = due != null && due.total == 0;
+    final String? note = due == null ? null : companionSrsReviewCell(due).note;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
@@ -435,9 +441,13 @@ class _SrsNotReviewing extends StatelessWidget {
                         if (due != null) ...<Widget>[
                           Text(
                             caughtUp
-                                ? t.widget_label_all_caught_up
-                                : t.second_screen_summary_cards_due(
-                                    n: due.total,
+                                ? companionSrsReviewCell(
+                                    due,
+                                  ).emptyTitle(t.widget_label_all_caught_up)
+                                : companionSrsReviewCell(due).describe(
+                                    t.second_screen_summary_cards_due(
+                                      n: due.total,
+                                    ),
                                   ),
                             style: theme.textTheme.titleMedium,
                           ),
@@ -448,6 +458,13 @@ class _SrsNotReviewing extends StatelessWidget {
                                 learnCount: due.learnCount,
                                 reviewCount: due.reviewCount,
                               ),
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          if (note != null)
+                            Text(
+                              note,
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: theme.colorScheme.onSurfaceVariant,
                               ),

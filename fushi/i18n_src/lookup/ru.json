@@ -14,6 +14,8 @@
   "lookup_after_mining_manga": "После создания карточки в манге",
   "lookup_after_mining_music": "После создания карточки в музыке",
   "lookup_after_mining_video": "После создания карточки в видео",
+  "lookup_audio_duck_others": "Приглушать другие звуки при учебном аудио",
+  "lookup_audio_duck_others_hint": "Приглушает другие приложения, пока звучит произношение слова или аудио карточки повторения, а затем возвращает громкость. Не действует, пока Fushi воспроизводит аудиокнигу, видео или музыку.",
   "lookup_audio_volume": "Громкость произношения",
   "lookup_block_capture": "Блокировать захват экрана",
   "lookup_block_capture_hint": "Исключает всплывающие окна поиска и буфера обмена из скриншотов, записи экрана и трансляций (Windows / macOS). Отключите, чтобы разрешить захват всплывающего окна поиска.",
@@ -36,6 +38,7 @@
   "lookup_hover_leave_resume_hint": "После поиска наведением, если убрать указатель с субтитра и окна поиска, окно закрывается и воспроизведение возобновляется",
   "lookup_idle_hint": "Введите слово выше, вставьте из буфера обмена или выберите недавнее.",
   "lookup_idle_title": "Найти слово",
+  "lookup_overlay_unavailable": "Окно поиска не запустилось. Перезапустите Fushi и повторите попытку.",
   "lookup_page_auto_show_keyboard": "Фокус на поиске при открытии страницы поиска",
   "lookup_page_auto_show_keyboard_hint": "Opening Lookup or clearing a search puts the cursor in the search box (on phones this pops up the keyboard). When off, tap the search box to type",
   "lookup_page_hide_keyboard": "Скрыть клавиатуру",
@@ -47,5 +50,9 @@
   "lookup_popup_ui_scale_hint": "Масштабирует содержимое и кнопки окна поиска поверх размера интерфейса приложения; размер самого окна не меняется",
   "lookup_recent_searches": "Недавние запросы",
   "lookup_resume_restart_sentence": "Начинать предложение заново после поиска",
-  "lookup_resume_restart_sentence_hint": "When the dictionary closes, replay the looked-up sentence from its start instead of continuing mid-sentence"
+  "lookup_resume_restart_sentence_hint": "When the dictionary closes, replay the looked-up sentence from its start instead of continuing mid-sentence",
+  "lookup_selection_empty_hint": "Выделите текст в другом приложении и повторите попытку. Если он уже был выделен, это приложение не даёт Fushi его прочитать: скопируйте текст и ищите из буфера обмена.",
+  "lookup_selection_empty_title": "Текст не выделен",
+  "lookup_selection_failed_clipboard_busy": "Буфер обмена занят другим приложением. Повторите попытку чуть позже.",
+  "lookup_selection_failed_title": "Не удалось прочитать выделенный текст"
 }

@@ -1,4 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
     package="app.fushi.reader">
     <uses-permission android:name="android.permission.INTERNET"/>
     <!-- 互联 P2P 隧道监听默认网络变化（NetworkChangeChannel）。普通权限，不弹窗。 -->
@@ -55,8 +56,18 @@
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:enableOnBackInvokedCallback="true"
         android:requestLegacyExternalStorage="true"
-        xmlns:tools="http://schemas.android.com/tools"
         tools:replace="android:label">
+        <!-- glance-appwidget 合并进来的两个 trampoline Activity 只服务列表型小组件
+             （LazyColumn / LazyVerticalGrid 条目的 fill-in intent）。本 app 没有列表型
+             小组件，从不生成指向它们的合法 Intent；被别的程序空 Intent 拉起时库直接抛
+             IllegalArgumentException 带走整个进程（BUG-6299）。以后要用列表型小组件，
+             先删掉这两条（glance_trampoline_activity_guard_test.dart 会提醒）。 -->
+        <activity
+            android:name="androidx.glance.appwidget.action.ActionTrampolineActivity"
+            tools:node="remove" />
+        <activity
+            android:name="androidx.glance.appwidget.action.InvisibleActionTrampolineActivity"
+            tools:node="remove" />
         <activity
             android:name=".mihon.CloudflareChallengeActivity"
             android:exported="false"

@@ -42,9 +42,9 @@ interface SAnime : Serializable {
 
     /**
      * Source-private metadata (extensions-lib 17). The host does not interpret it.
-     * It survives within one bridge call (details -> episodes inside one
-     * `getAnimeEpisodeUpdate`), but is **not** carried across bridge calls: the
-     * host's anime wire format has no slot for it.
+     * The anime wire format has no slot for it, so across bridge calls the hosts keep
+     * it themselves: the Android host keeps the source's objects, the desktop sidecar
+     * snapshots it in `MihonMetadataCache` (BUG-6270).
      *
      * @since extensions-lib 17
      */

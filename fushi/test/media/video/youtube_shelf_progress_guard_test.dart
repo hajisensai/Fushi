@@ -98,7 +98,9 @@ void main() {
     expect(
       _flat(pageSrc).contains(
         _flat(
-          'onEpisodeCompleted: _remoteTrackingCompletion() ?? '
+          // 直播没有「看完一集」，不报。
+          'onEpisodeCompleted: _liveChannel ? null : '
+          '_remoteTrackingCompletion() ?? '
           // BUG-5356：本地链路的完成回调在建采集器那一刻按当时身份生成。
           '(hasLibraryRow ? _libraryTrackingCompletionFor() : null)',
         ),

@@ -13,6 +13,11 @@ import 'package:fushi_engine/ai/wire/ai_wire_stream.dart';
 /// Fushi 认得哪些模型不收推理档位。
 const String kOpenAiOfficialHost = 'api.openai.com';
 
+/// DeepSeek 官方 API 的 host：思考默认开、默认档位 high，关掉要发
+/// `thinking: {"type": "disabled"}`（官方「Thinking Mode」）。Fushi 认得关闭开关的
+/// OpenAI 兼容端点只有它（[OpenAiWireAdapter.canDisableReasoning]）。
+const String kDeepSeekOfficialHost = 'api.deepseek.com';
+
 /// OpenAI 官方端点上**不收** `reasoning_effort` 的模型名前缀（小写比较）。
 ///
 /// 收的是一个封闭的旧族（gpt-3.5 / gpt-4 / gpt-4o / gpt-4.1 / gpt-4.5、ChatGPT
@@ -122,15 +127,19 @@ class OpenAiWireAdapter implements AiWireAdapter {
     // `max_completion_tokens`（官方其余模型两者都认）；大量兼容端点却只认前者。
     _isOfficial(provider.baseUrl) ? 'max_completion_tokens' : 'max_tokens':
         maxTokens,
-    // 档位是否生效由 [acceptsReasoningEffort] 统一判：用户没选不发（大量兼容
-    // 端点不认识这个字段），所配模型明确不收也不发（BUG-5468：OpenAI 官方的
-    // 非推理模型对它回 400）。
-    if (acceptsReasoningEffort(
-          baseUrl: provider.baseUrl,
-          model: provider.model,
-        ) &&
-        provider.reasoningEffort != AiReasoningEffort.none)
-      'reasoning_effort': provider.reasoningEffort.storageKey,
+    // 实际生效的档位由 [AiWireReasoning.effectiveReasoningEffort] 统一判：「默认」
+    // 不发（大量兼容端点不认识这个字段），所配模型明确不收也不发（BUG-5468：
+    // OpenAI 官方的非推理模型对它回 400）；「关闭」只在认得开关的端点上发开关
+    // （BUG-6285）。
+    ...switch (effectiveReasoningEffort(provider)) {
+      AiReasoningEffort.off => const <String, Object?>{
+        'thinking': <String, String>{'type': 'disabled'},
+      },
+      final AiReasoningEffort level when level.isLevel => <String, Object?>{
+        'reasoning_effort': level.storageKey,
+      },
+      _ => const <String, Object?>{},
+    },
   };
 
   /// 判据是端点 host 而不是 presetId：presetId 只管 UI 显示（见
@@ -256,6 +265,12 @@ class OpenAiWireAdapter implements AiWireAdapter {
     return !_kOpenAiNonReasoningModelPrefixes.any(name.startsWith);
   }
 
+  /// 只有 DeepSeek 官方端点（[kDeepSeekOfficialHost]）：其余兼容端点关思考的写法
+  /// 各不相同（甚至没有），Fushi 不认得就不提供「关闭」，免得发出去不生效或 400。
+  @override
+  bool canDisableReasoning({required Uri baseUrl, required String model}) =>
+      baseUrl.host.toLowerCase() == kDeepSeekOfficialHost;
+
   @override
   AiWireStreamAccumulator streamAccumulator() => _OpenAiStreamAccumulator();
 
@@ -266,7 +281,7 @@ class OpenAiWireAdapter implements AiWireAdapter {
   bool mayThinkSilently(AiProviderConfig provider) =>
       _isOfficial(provider.baseUrl)
       ? acceptsReasoningEffort(baseUrl: provider.baseUrl, model: provider.model)
-      : provider.reasoningEffort != AiReasoningEffort.none;
+      : provider.reasoningEffort.isLevel;
 
   /// `POST {baseUrl}/audio/transcriptions`（OpenAI Whisper、Groq 等）。
   @override
@@ -288,9 +303,25 @@ class _OpenAiStreamAccumulator implements AiWireStreamAccumulator {
   String? _finishReason;
   Object? _usage;
   final List<_OpenAiToolCallSlot> _calls = <_OpenAiToolCallSlot>[];
+  bool _sawDone = false;
+
+  /// 有结束标记时参数解不开是模型写坏了（按 `_raw` 交给工具去报），没有标记时才
+  /// 是断在半截。参数为空串不算缺口：无参工具就是这样发的。
+  @override
+  AiWireStreamEnd get end {
+    if (_sawDone || _finishReason != null) return AiWireStreamEnd.marked;
+    final bool cut = _calls.any((_OpenAiToolCallSlot call) {
+      final String raw = call.arguments.toString();
+      return call.objectArguments == null &&
+          raw.trim().isNotEmpty &&
+          !isAiCompleteJson(raw);
+    });
+    return cut ? AiWireStreamEnd.broken : AiWireStreamEnd.unmarked;
+  }
 
   @override
   bool add(AiSseEvent event) {
+    if (event.data.trim() == '[DONE]') _sawDone = true;
     final Map<Object?, Object?>? chunk = aiSseJson(event.data);
     if (chunk == null) return false;
     final AiWireStreamError? error = aiStreamErrorOf(chunk);
@@ -306,7 +337,7 @@ class _OpenAiStreamAccumulator implements AiWireStreamAccumulator {
       if (index is int && index != 0) continue;
       _sawChoice = true;
       final Object? finish = choice['finish_reason'];
-      if (finish is String) _finishReason = finish;
+      if (finish is String && finish.isNotEmpty) _finishReason = finish;
       final Object? delta = choice['delta'];
       if (delta is! Map) continue;
       final Object? role = delta['role'];

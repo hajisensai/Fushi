@@ -218,7 +218,11 @@ void main() {
   test('EPUB + 字幕 + 音频走对齐落库：有声书行引用库根里的音频', () async {
     final File txt = File(p.join(tmp.path, 'neko.txt'))
       ..writeAsStringSync('吾輩は猫である。\n\n名前はまだ無い。\n');
-    final Uint8List epub = await TextToEpub.convert(file: txt, title: 'Neko');
+    final Uint8List epub = await TextToEpub.convert(
+      file: txt,
+      title: 'Neko',
+      language: BookLanguageEvidence.none,
+    );
     _write(p.join(root.path, 'Neko', 'Neko.epub'), epub);
     _writeText(p.join(root.path, 'Neko', 'neko.srt'), _kSrt);
     _write(p.join(root.path, 'Neko', 'neko.mp3'));
@@ -380,7 +384,11 @@ void main() {
     addTearDown(() => AudiobookStorage.audioDurationProbeMs = null);
     final File txt = File(p.join(tmp.path, 'neko.txt'))
       ..writeAsStringSync('吾輩は猫である。\n\n名前はまだ無い。\n\nどこで生れたかとんと見当がつかぬ。\n');
-    final Uint8List epub = await TextToEpub.convert(file: txt, title: 'Neko');
+    final Uint8List epub = await TextToEpub.convert(
+      file: txt,
+      title: 'Neko',
+      language: BookLanguageEvidence.none,
+    );
     final String book = p.join(root.path, 'Neko');
     _write(p.join(book, 'Neko.epub'), epub);
     _writeText(p.join(book, 'neko.srt'), _kSrt);
@@ -434,7 +442,11 @@ void main() {
     addTearDown(() => AudiobookStorage.audioDurationProbeMs = null);
     final File txt = File(p.join(tmp.path, 'neko.txt'))
       ..writeAsStringSync('吾輩は猫である。\n\n名前はまだ無い。\n\nどこで生れたかとんと見当がつかぬ。\n');
-    final Uint8List epub = await TextToEpub.convert(file: txt, title: 'Neko');
+    final Uint8List epub = await TextToEpub.convert(
+      file: txt,
+      title: 'Neko',
+      language: BookLanguageEvidence.none,
+    );
     final String book = p.join(root.path, 'Neko');
     _write(p.join(book, 'Neko.epub'), epub);
     _writeText(p.join(book, 'neko.srt'), _kSrt);
@@ -660,7 +672,11 @@ void main() {
     addTearDown(() => AudiobookStorage.audioDurationProbeMs = null);
     final File txt = File(p.join(tmp.path, 'neko.txt'))
       ..writeAsStringSync('吾輩は猫である。\n\n名前はまだ無い。\n\nどこで生れたかとんと見当がつかぬ。\n');
-    final Uint8List epub = await TextToEpub.convert(file: txt, title: 'Neko');
+    final Uint8List epub = await TextToEpub.convert(
+      file: txt,
+      title: 'Neko',
+      language: BookLanguageEvidence.none,
+    );
     final String book = p.join(root.path, 'Neko');
     _write(p.join(book, 'Neko.epub'), epub);
     _writeText(p.join(book, 'neko.srt'), srtV2);
@@ -723,7 +739,11 @@ void main() {
     addTearDown(() => AudiobookStorage.audioDurationProbeMs = null);
     final File txt = File(p.join(tmp.path, 'neko.txt'))
       ..writeAsStringSync('吾輩は猫である。\n\n名前はまだ無い。\n\nどこで生れたかとんと見当がつかぬ。\n');
-    final Uint8List epub = await TextToEpub.convert(file: txt, title: 'Neko');
+    final Uint8List epub = await TextToEpub.convert(
+      file: txt,
+      title: 'Neko',
+      language: BookLanguageEvidence.none,
+    );
     final String book = p.join(root.path, 'Neko');
     _write(p.join(book, 'Neko.epub'), epub);
     _writeText(p.join(book, 'neko.srt'), srtV2);

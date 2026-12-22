@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:fushi/src/lookup/browser_extension_crx.dart';
 import 'package:fushi/src/lookup/browser_extension_installer.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/browser_extension_host.dart';
 import 'package:fushi/src/models/module_id.dart';
 
 /// 浏览器扩展安装助手的业务步骤（准备扩展目录 / 连接检测），从
@@ -53,6 +55,9 @@ class BrowserExtensionPrepareResult {
   /// 解压出的扩展目录绝对路径（浏览器「加载已解压的扩展程序」选它）。
   final String directory;
 
+  /// 同一份扩展打成的 `.crx`（安卓版 Edge 从它安装）。
+  String get crxPath => browserExtensionCrxPath(directory);
+
   /// 本机 yomitan-api server 是否就绪；false = 端口被占用。
   final bool serverReady;
   final bool serverEnabled;
@@ -81,13 +86,14 @@ typedef BrowserExtensionExtractor =
 
 /// 准备扩展：幂等开启 yomitan-api server（token 为空才播种、绝不覆盖）→ 用当前
 /// server 真值解压扩展到本机（host/port/token 写进扩展默认配置，无需手填）。
+/// [extract] 默认走宿主的 `prepareBrowserExtensionCopy`（与启动刷新排队、写完再公布指纹）。
 Future<BrowserExtensionPrepareResult> prepareBrowserExtensionForInstall(
   AppModel appModel, {
-  BrowserExtensionExtractor extract = prepareBundledBrowserExtension,
+  BrowserExtensionExtractor? extract,
 }) async {
   // TODO-1266：装扩展即默认开启 yomitan-api server（省得装完 401 连不上）。
-  final bool serverReady = await appModel.browserExtensionHost
-      .ensureFushiApiServerForBrowserExtension();
+  final BrowserExtensionHost host = appModel.browserExtensionHost;
+  final bool serverReady = await host.ensureFushiApiServerForBrowserExtension();
   // 安卓把扩展解压到公共 Download（浏览器的文件夹选择器只看得到共享存储），
   // 写之前确保全文件访问权限（与真实路径目录选择器同一权限）。
   // 申请后必须复查：用户拒绝（或安卓 11+ 跳去系统设置页还没开）时写公共目录会抛
@@ -101,6 +107,7 @@ Future<BrowserExtensionPrepareResult> prepareBrowserExtensionForInstall(
     }
   }
   // TODO-1087：解压时注入当前 server 真值，扩展默认即连本机 app，无需手填。
+  extract ??= host.prepareBrowserExtensionCopy;
   final String dir = await extract(
     serverConfig: BrowserExtensionServerConfig(
       host: '127.0.0.1',

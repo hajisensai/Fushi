@@ -1061,6 +1061,7 @@
   function metadataSignature(state) {
     return [
       state.videoKey || '', state.secondaryLang || '', state.activeLang || '', Number(state.offsetMs) || 0,
+      state.hasVideo ? 1 : 0, state.availability || '',
       (state.tracks || []).map(function (track) {
         return [track.lang, track.signature].join('=');
       }).join('|'),
@@ -1130,6 +1131,14 @@
     if (document.activeElement !== offsetValueEl) offsetValueEl.value = formatOffsetSeconds(state.offsetMs);
   }
 
+  // 空列表说什么：站点明确说没有字幕 / 要登录时照实说，其余沿用通用提示。
+  function emptyListTextKey(state) {
+    if (!state || !state.hasVideo) return 'sp_empty_no_video';
+    if (state.availability === 'login') return 'sp_empty_login_required';
+    if (state.availability === 'none') return 'sp_empty_site_has_none';
+    return 'sp_empty_no_subtitles';
+  }
+
   function renderCues() {
     listEl.textContent = '';
     rows = [];
@@ -1138,7 +1147,7 @@
     if (!cues.length) {
       var empty = document.createElement('div');
       empty.className = 'empty';
-      empty.textContent = tr(currentState && currentState.hasVideo ? 'sp_empty_no_subtitles' : 'sp_empty_no_video');
+      empty.textContent = tr(emptyListTextKey(currentState));
       listEl.appendChild(empty);
       return;
     }

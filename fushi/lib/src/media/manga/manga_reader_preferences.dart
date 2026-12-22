@@ -301,6 +301,10 @@ class MangaReaderPreferences {
   final bool customColorFilter;
   final String colorFilterColor;
   final int colorFilterOpacity;
+
+  /// 阅读时的文字识别：`automatic` = 打开即识别；`manual` = 用户点了、或朗读要文字
+  /// 时才识别；`off` = 本作品停用，只有用户点「识别」才识别。`off` 是作品级选项，
+  /// 只由本书覆盖写入（面板在全局作用域不给这一档）。
   final String ocrTrigger;
 
   /// OCR 进度浮标完整 / 贴边 / 隐藏（见 [MangaOcrProgressBadgeStyle]）。
@@ -529,6 +533,7 @@ class MangaReaderPreferences {
       ocrTrigger: text('ocrTrigger', 'automatic', <String>{
         'automatic',
         'manual',
+        'off',
       }),
       ocrProgressBadge: MangaOcrProgressBadgeStyleKey.fromKey(
         text('ocrProgressBadge', 'full', <String>{'full', 'edge', 'hidden'}),

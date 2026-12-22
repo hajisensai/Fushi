@@ -76,6 +76,11 @@ String? normalizeSubtitleLanguageCode(String? tag) {
     'ind': 'id',
     'ara': 'ar',
     'tur': 'tr',
+    'pol': 'pl',
+    'ukr': 'uk',
+    'bul': 'bg',
+    'srp': 'sr',
+    'fas': 'fa',
   };
   final String? alias = aliases[base];
   if (alias != null) return alias;

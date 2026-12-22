@@ -278,6 +278,7 @@ void main() {
         'worksWithRelations': 28,
         'rows': 56,
         'bound': 2,
+        'partial': true,
       },
     );
     expect(

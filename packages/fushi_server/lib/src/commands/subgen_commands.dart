@@ -566,11 +566,15 @@ Future<ExitCode> runSubgen(
   int failures = 0;
   for (final SubgenGroup group in groups) {
     if (group.videos.isEmpty) continue;
-    final SubtitleWorkContext work = await _workContext(
+    final SubtitleWorkContext resolved = await _workContext(
       rt,
       group,
       options.title,
     );
+    // `--glossary` 指名这次用哪份表：盖过合集 / 单集里存着的选择。
+    final SubtitleWorkContext work = glossaryEntries == null
+        ? resolved
+        : resolved.withGlossary();
     io.err.writeln(
       tr(
         '作品: ${work.title}（${work.workKey}${work.hasScrapedData ? '，有刮削数据' : '，无刮削数据'}）'
@@ -838,7 +842,8 @@ Future<SubtitleWorkContext> _workContext(
   final SubtitleWorkContextLoader loader = SubtitleWorkContextLoader(rt.db);
   for (final String video in group.videos) {
     final SubtitleWorkContext? found = await loader.forVideoPath(video);
-    if (found != null) return found;
+    // 目录里各集可以各自选了专名表：按集带上，不拿第一集的选择套全组。
+    if (found != null) return loader.bindVideoPaths(found, group.videos);
   }
   final String name = title ?? p.basename(group.folder);
   return SubtitleWorkContext(

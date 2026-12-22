@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' show BooleanExpressionOperators, OrderingTerm;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/item_scrape/item_scrape_store.dart';
+import 'package:fushi_engine/mining/metadata/galgame_metadata_source.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/metadata/book_metadata_scraper.dart'
@@ -184,7 +185,7 @@ class ItemScrapeDetail {
 }
 
 /// `item_scrape_meta.source` 的显示名（品牌名，不进 i18n）：书籍刮削源按
-/// [BookScrapeSource.name]，游戏元数据源 key（bgm / vndb / dlsite）与脚本 / 控制通道
+/// [BookScrapeSource.name]，游戏元数据源 key 按 [GalgameMetadataSource]，脚本 / 控制通道
 /// 写入的常见源 key（anilist / mal / mangabaka …，大小写不敏感）各自映射成品牌写法；
 /// 手动写入（[ItemScrapeStore.manualSource]）与空值不显示（null）；不认识的 key
 /// 原样显示。
@@ -194,10 +195,10 @@ String? itemScrapeSourceLabel(String? source) {
   for (final BookScrapeSource s in BookScrapeSource.values) {
     if (s.name == raw) return s.label;
   }
+  final GalgameMetadataSource? game = GalgameMetadataSource.fromKey(raw);
+  if (game != null) return game.label;
   return switch (raw.toLowerCase()) {
-    'bgm' || 'bangumi' => BookScrapeSource.bangumi.label,
-    'dlsite' => BookScrapeSource.dlsite.label,
-    'vndb' => 'VNDB',
+    'bangumi' => BookScrapeSource.bangumi.label,
     'anilist' => 'AniList',
     'mal' || 'myanimelist' => 'MyAnimeList',
     'mangabaka' => 'MangaBaka',

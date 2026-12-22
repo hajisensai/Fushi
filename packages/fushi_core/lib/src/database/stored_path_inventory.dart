@@ -600,6 +600,8 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
   NotStoredPathText('book_tags', <String>['name'], _kPlain),
   NotStoredPathText('book_tombstones', <String>['book_key'], _kPlain),
   NotStoredPathText('bookmarks', <String>[
+    'custom_title',
+    'note',
     'book_uid',
     'label',
     'book_title',

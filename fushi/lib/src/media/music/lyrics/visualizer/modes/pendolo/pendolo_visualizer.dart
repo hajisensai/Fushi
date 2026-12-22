@@ -18,6 +18,8 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
+import 'package:fushi_engine/media/music/music_cover_source.dart'
+    show MusicCoverSource;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -259,12 +261,12 @@ class _PendoloStageState extends State<_PendoloStage>
   // ---- 封面 ----------------------------------------------------------------
 
   void _syncCover() {
-    final String? path = _tuning.showCover ? _c.coverPath : null;
-    if (path == _cover.path) return;
-    final ImageProvider? provider = lyricVisualizerCoverProvider(path);
+    final MusicCoverSource? cover = _tuning.showCover ? _c.cover : null;
+    if (cover == _cover.source) return;
+    final ImageProvider? provider = lyricVisualizerCoverProvider(cover);
     _cover.loadProvider(
       provider == null ? null : ResizeImage(provider, width: 512),
-      key: path,
+      key: cover,
     );
   }
 

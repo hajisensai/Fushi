@@ -138,13 +138,25 @@ void main() {
       ]);
       expect(store.activePresetId, isNull);
       expect(store.activePreset()!.id, 'a');
-      await store.setActivePresetId('b');
+      await store.setActivePresetId('b', selected: true);
       expect(store.activePresetId, 'b');
+      expect(store.hasSelectedVoice, isTrue);
       expect(store.activePreset()!.id, 'b');
-      await store.setActivePresetId('gone');
+      await store.setActivePresetId('gone', selected: true);
       expect(store.activePreset()!.id, 'a');
-      await store.setActivePresetId(null);
+      await store.setActivePresetId(null, selected: false);
       expect(store.activePresetId, isNull);
+      expect(store.hasSelectedVoice, isFalse);
+
+      // activeSelection + restoreActiveSelection 完整保留「是否手选」标记（BUG-6323）。
+      await store.setFallbackPresetId('a');
+      final TtsVoiceSelection fallback = store.activeSelection;
+      expect(fallback, (id: 'a', selected: false));
+      await store.setActivePresetId('b', selected: true);
+      expect(store.activeSelection, (id: 'b', selected: true));
+      await store.restoreActiveSelection(fallback);
+      expect(store.activePresetId, 'a');
+      expect(store.hasSelectedVoice, isFalse);
     });
 
     test('speed defaults to 1.0 and rejects non-positive', () async {

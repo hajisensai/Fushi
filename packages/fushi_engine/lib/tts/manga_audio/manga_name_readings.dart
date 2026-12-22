@@ -17,6 +17,8 @@ library;
 import 'dart:convert';
 
 import 'package:fushi_engine/ai/ai_chat_client.dart';
+import 'package:fushi_engine/text/setting_map.dart';
+import 'package:fushi_engine/tts/cast/cast_setting_map.dart';
 import 'package:fushi_engine/ai/ai_reply_json.dart';
 import 'package:fushi_engine/ai/web_search.dart';
 import 'package:fushi_engine/media/manga/manga_ruby.dart';
@@ -157,17 +159,18 @@ String buildMangaNameReadingUserPrompt({
   required List<MangaNameToRead> names,
   required List<({int page, List<MokuroBlock> blocks})> pages,
   required List<WebSearchHit> hits,
+  SettingMap settings = SettingMap.empty,
   List<CastTextSubstitution> substitutions = const <CastTextSubstitution>[],
 }) {
   final StringBuffer b = StringBuffer();
-  b.writeln('[work] ${jsonEncode(workTitle)}');
+  b.writeln('[work] ${jsonEncode(settings.mask(workTitle))}');
   b.writeln();
   b.writeln('[names]');
   for (final MangaNameToRead n in names) {
     final String? who = n.character;
     b.writeln(
-      '- ${jsonEncode(n.written)}'
-      '${who == null || who == n.written ? '' : ' (character: ${jsonEncode(who)})'}',
+      '- ${jsonEncode(settings.mask(n.written))}'
+      '${who == null || who == n.written ? '' : ' (character: ${jsonEncode(settings.mask(who))})'}',
     );
   }
   b.writeln();
@@ -199,8 +202,12 @@ String buildMangaNameReadingUserPrompt({
     b.writeln('[web search results]');
     for (int i = 0; i < hits.length; i++) {
       final WebSearchHit h = hits[i];
-      b.writeln('${i + 1}. ${jsonEncode(h.title)} — ${h.url}');
-      if (h.snippet.isNotEmpty) b.writeln('   ${jsonEncode(h.snippet)}');
+      b.writeln(
+        '${i + 1}. ${jsonEncode(settings.mask(h.title))} — ${settings.mask(h.url.toString())}',
+      );
+      if (h.snippet.isNotEmpty) {
+        b.writeln('   ${jsonEncode(settings.mask(h.snippet))}');
+      }
     }
   }
   return b.toString();
@@ -286,8 +293,9 @@ class MangaNameReadingFinder {
     this.ask,
     this.imageFor,
     this.search,
-    this.substitutions = const <CastTextSubstitution>[],
-  });
+    this.settings = SettingMap.empty,
+    List<CastTextSubstitution> substitutions = const <CastTextSubstitution>[],
+  }) : substitutions = settings.maskingTable(substitutions);
 
   final String workTitle;
   final List<MangaNameToRead> names;
@@ -303,6 +311,7 @@ class MangaNameReadingFinder {
   /// 取 [currentVolume] 第几页（0 起）的页图。
   final MangaAnnotateImageLoader? imageFor;
   final MangaNameReadingSearch? search;
+  final SettingMap settings;
   final List<CastTextSubstitution> substitutions;
 
   Future<MangaNameReadingResult> run() async {
@@ -356,6 +365,7 @@ class MangaNameReadingFinder {
       for (final String query in queries.take(
         kMangaNameReadingMaxSearchNames,
       )) {
+        if (settings.mask(query) != query) continue;
         final List<WebSearchHit> got = await search(query);
         for (final WebSearchHit h in got.take(kMangaNameReadingHitsPerName)) {
           if (seen.add(h.url.toString())) hits.add(h);
@@ -368,19 +378,34 @@ class MangaNameReadingFinder {
 
     final String reply;
     try {
-      reply = await ask(<AiChatMessage>[
-        AiChatMessage.system(kMangaNameReadingSystemPrompt, cacheable: true),
-        AiChatMessage.user(
-          buildMangaNameReadingUserPrompt(
-            workTitle: workTitle,
-            names: rest,
-            pages: pages,
-            hits: hits,
-            substitutions: substitutions,
-          ),
-          images: images,
+      final String user = buildMangaNameReadingUserPrompt(
+        workTitle: workTitle,
+        names: rest,
+        pages: pages,
+        hits: hits,
+        settings: settings,
+        substitutions: substitutions,
+      );
+      final String raw = await ask(<AiChatMessage>[
+        AiChatMessage.system(
+          settings.isEmpty
+              ? kMangaNameReadingSystemPrompt
+              : '$kMangaNameReadingSystemPrompt\n${settings.instruction}',
+          cacheable: true,
         ),
+        AiChatMessage.user(user, images: images),
       ]);
+      reply = settings.isEmpty
+          ? raw
+          : jsonEncode(
+              settings.restoreJson(
+                decodeAiJsonObject(raw),
+                maskedSource: user,
+                original: true,
+              ),
+            );
+    } on FormatException {
+      return MangaNameReadingResult(evidence: found, failure: 'bad_output');
     } on AiChatFailure catch (e) {
       return MangaNameReadingResult(evidence: found, failure: e.message);
     }

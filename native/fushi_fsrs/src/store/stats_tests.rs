@@ -150,7 +150,7 @@ fn subset(v: &View, keep: &[usize]) -> View {
 }
 
 fn agg(s: &Snapshot, v: &View, req: Value) -> Value {
-    aggregate(s, v, JST, false, &req)
+    aggregate(s, v, JST, false, &req, &HashMap::new())
 }
 
 #[test]
@@ -686,7 +686,7 @@ fn home_today_by_deck_and_recent_window() {
     );
     // 牌组子树：只数这些牌组里的卡。
     let sub = subset(&v, &[1]);
-    let r = aggregate(&s, &sub, JST, true, &json!({}));
+    let r = aggregate(&s, &sub, JST, true, &json!({}), &HashMap::new());
     assert_eq!(r["todayByDeck"], json!({"child": 1}));
 }
 
@@ -835,4 +835,30 @@ fn sources_count_series_notes_under_the_series_title() {
         json!([["video", "Solo", 3], ["video", "RWBY", 2], ["", "", 1]])
     );
     d.core.stats_release();
+}
+
+/// 宿主的视频库认得的笔记按库给的系列名计（BUG-6332）：两集没有系列的存量卡归进系列，卡上存的旧系列名被库里的盖过，
+/// 库里没有的照旧。
+#[test]
+fn library_series_titles_override_the_stored_source_titles() {
+    let c = mem_store();
+    c.execute_batch(
+        "INSERT INTO srs_notes_cache (id, profile_uid, note_type_id, guid, created_at, source_kind, source_title) VALUES
+           ('n1', 'p', 'T', 'g1', 1, 'video', 'RWBY - E1'), ('n2', 'p', 'T', 'g2', 2, 'video', 'RWBY - E2'),
+           ('n3', 'p', 'T', 'g3', 3, 'video', 'Old name'), ('n4', 'p', 'T', 'g4', 4, 'video', 'Solo');
+         INSERT INTO srs_cards_cache (id, profile_uid, note_id, template_id, deck_id, hidden, note_created_at) VALUES
+           ('c1', 'p', 'n1', 't', 'd', 0, 1), ('c2', 'p', 'n2', 't', 'd', 0, 2), ('c3', 'p', 'n3', 't', 'd', 0, 3),
+           ('c4', 'p', 'n4', 't', 'd', 0, 4);",
+    )
+    .unwrap();
+    let s = Snapshot::load(&c, "p").unwrap();
+    let req = json!({"now": 0, "utcOff": 0, "rollover": 0, "models": [], "range": "all"});
+    let titles = ["n1", "n2", "n3"].map(|n| (n.to_owned(), " RWBY ".to_owned()));
+    let r = report_with(&s, &req, titles.into_iter().collect()).unwrap();
+    assert_eq!(
+        r["sources"],
+        json!([["video", "RWBY", 3], ["video", "Solo", 1]])
+    );
+    let r = report_of(&s, &req).unwrap();
+    assert_eq!(r["sources"].as_array().unwrap().len(), 4);
 }

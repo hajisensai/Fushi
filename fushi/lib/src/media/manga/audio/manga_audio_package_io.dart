@@ -13,10 +13,13 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:archive/archive_io.dart';
+import 'package:fushi_compute/fushi_compute.dart'
+    show FfcSha256Hasher, ffcCrc32, ffcSha256Bytes;
+import 'package:fushi_core/fushi_core.dart'
+    show runIsolateJobWithRoots, runIsolateWithRoots, scratchSessionDirectory;
 import 'package:fushi_engine/tts/manga_audio/manga_audio_package.dart';
 import 'package:fushi_engine/utils/archive/native_zip.dart';
-import 'package:fushi_core/fushi_core.dart'
-    show runIsolateJobWithRoots, runIsolateWithRoots;
+import 'package:path/path.dart' as p;
 
 /// 导出 / 导入失败。[code] 稳定（路由的错误码、界面文案都按它分），[details] 是逐条
 /// 说明（缺失的文件、出错的卷）。
@@ -68,17 +71,26 @@ class MangaPackageCancelToken {
 }
 
 /// 一个要写进包里的条目：磁盘文件（[sourcePath]）或内存字节（[bytes]）二选一。
+/// 属于某一卷的磁盘文件带上 [volumeId]，写包时由工作 isolate 单遍读盘计算该卷的
+/// 文件摘要与字节数，避免先算摘要再写包之间文件被改（BUG-6322）。
 class MangaPackageZipEntry {
-  const MangaPackageZipEntry.file(this.name, String this.sourcePath)
-    : bytes = null;
+  const MangaPackageZipEntry.file(
+    this.name,
+    String this.sourcePath, {
+    this.volumeId,
+  }) : bytes = null;
 
   const MangaPackageZipEntry.bytes(this.name, Uint8List this.bytes)
-    : sourcePath = null;
+    : sourcePath = null,
+      volumeId = null;
 
   /// 包内路径（正斜杠）。
   final String name;
   final String? sourcePath;
   final Uint8List? bytes;
+
+  /// 所属卷的包内 id（如 `v1`）；非卷文件为 null。
+  final String? volumeId;
 }
 
 /// 包里 JSON 条目走 deflate，其余（页图、音频，本来就是压缩格式）stored。
@@ -86,16 +98,29 @@ bool _deflates(String name) => name.toLowerCase().endsWith('.json');
 
 /// 在工作 isolate 里把 [entries] 写成 zip [outputPath]（先写 `.part` 再改名，失败 /
 /// 取消删掉半成品）。[onBytes] 按写完的源字节回报进度。
+///
+/// 给了 [manifestTemplate] 时采用单遍读盘：每个磁盘文件只读一次，同时算 SHA-256、
+/// CRC-32 与实际写入字节数并写进 zip，全部条目写完后把带精确摘要的 `package.json`
+/// 作为最后一条写进 zip——从结构上杜绝「摘要与压缩包字节不一致」（BUG-6322）。
 Future<void> writeMangaAudioPackageZip({
   required String outputPath,
   required List<MangaPackageZipEntry> entries,
+  MangaAudioPackageManifest? manifestTemplate,
   void Function(int deltaBytes)? onBytes,
   MangaPackageCancelToken? cancel,
 }) async {
   final String partPath = '$outputPath.part';
   final File part = File(partPath);
   try {
-    await _runWorker<(String, List<String>, List<Object?>)>(
+    await _runWorker<
+      (
+        String,
+        List<String>,
+        List<Object?>,
+        List<String?>,
+        MangaAudioPackageManifest?,
+      )
+    >(
       _zipWorker,
       (
         partPath,
@@ -103,6 +128,8 @@ Future<void> writeMangaAudioPackageZip({
         <Object?>[
           for (final MangaPackageZipEntry e in entries) e.sourcePath ?? e.bytes,
         ],
+        <String?>[for (final MangaPackageZipEntry e in entries) e.volumeId],
+        manifestTemplate,
       ),
       onBytes: onBytes,
       cancel: cancel,
@@ -219,31 +246,227 @@ Future<void> _runWorker<A>(
   }
 }
 
-/// 写包的工作端：`(partPath, names, sources)`。失败时关掉编码器再抛（半成品由主 isolate 删）。
+/// 单遍读盘写一个文件条目：磁盘文件只读一次，SHA-256、CRC-32 与写入 zip 的字节
+/// 严格来自同一份字节序列，杜绝先算摘要再写包之间磁盘变动导致摘要失配（BUG-6322）。
+///
+/// 不超过 [kNativeZipInMemoryDeflateBytes] 的文件整文件读入内存一次完成；更大的
+/// 文件流式分块拷进本次调用独占的临时文件（边读边算 SHA-256 / CRC-32），再从临时
+/// 文件流式写进 zip，内存峰值有界。
+({int bytes, String sha256}) _addFileSinglePass(
+  ZipFileEncoder encoder,
+  File file,
+  String name, {
+  required bool computeSha256,
+}) {
+  final FileStat stat = file.statSync();
+  final int mtime = stat.modified.millisecondsSinceEpoch ~/ 1000;
+  final int mode = stat.mode;
+  final bool wantDeflate =
+      _deflates(name) &&
+      !kAlreadyCompressedExtensions.contains(p.extension(name).toLowerCase());
+
+  if (stat.size <= kNativeZipInMemoryDeflateBytes) {
+    final Uint8List bytes = file.readAsBytesSync();
+    final String digest = computeSha256 ? ffcSha256Bytes(bytes) : '';
+    if (wantDeflate && bytes.isNotEmpty) {
+      final ArchiveFile entry = nativeDeflatedArchiveFile(name, bytes)
+        ..lastModTime = mtime
+        ..mode = mode;
+      encoder.addArchiveFile(entry);
+    } else {
+      final int crc = bytes.isEmpty ? 0 : ffcCrc32(bytes);
+      final ArchiveFile entry = ArchiveFile(name, bytes.length, bytes)
+        ..compress = false
+        ..crc32 = crc
+        ..lastModTime = mtime
+        ..mode = mode;
+      encoder.addArchiveFile(entry);
+    }
+    return (bytes: bytes.length, sha256: digest);
+  }
+
+  final Directory tmpDir = scratchSessionDirectory().createTempSync(
+    'fushi_pkg_entry_',
+  );
+  final FfcSha256Hasher? hasher = computeSha256
+      ? FfcSha256Hasher.create()
+      : null;
+  try {
+    final File rawTmp = File(p.join(tmpDir.path, 'raw.bin'));
+    final File deflatedTmp = File(p.join(tmpDir.path, 'deflated.bin'));
+    int totalBytes = 0;
+    int crc = 0;
+    int deflatedBytes = 0;
+    final RandomAccessFile input = file.openSync();
+    final RandomAccessFile rawOut = rawTmp.openSync(mode: FileMode.writeOnly);
+    RandomAccessFile? deflateOut;
+    Sink<List<int>>? deflater;
+    try {
+      if (wantDeflate) {
+        deflateOut = deflatedTmp.openSync(mode: FileMode.writeOnly);
+        deflater = ZLibCodec(raw: true).encoder.startChunkedConversion(
+          _ChunkCallbackSink((List<int> chunk) {
+            deflateOut!.writeFromSync(chunk);
+            deflatedBytes += chunk.length;
+          }),
+        );
+      }
+      while (true) {
+        final Uint8List chunk = input.readSync(kNativeZipChunkBytes);
+        if (chunk.isEmpty) break;
+        totalBytes += chunk.length;
+        crc = ffcCrc32(chunk, crc);
+        hasher?.add(chunk);
+        rawOut.writeFromSync(chunk);
+        deflater?.add(chunk);
+      }
+      deflater?.close();
+    } finally {
+      input.closeSync();
+      rawOut.closeSync();
+      deflateOut?.closeSync();
+    }
+    final String digest = hasher == null ? '' : hasher.finishHex();
+    if (wantDeflate && totalBytes > 0 && deflatedBytes < totalBytes) {
+      final InputFileStream stream = InputFileStream(deflatedTmp.path);
+      try {
+        final ArchiveFile entry =
+            ArchiveFile(name, totalBytes, stream, ArchiveFile.DEFLATE)
+              ..crc32 = crc
+              ..lastModTime = mtime
+              ..mode = mode;
+        encoder.addArchiveFile(entry);
+      } finally {
+        stream.closeSync();
+      }
+    } else {
+      final InputFileStream stream = InputFileStream(rawTmp.path);
+      try {
+        final ArchiveFile entry = ArchiveFile.stream(name, totalBytes, stream)
+          ..compress = false
+          ..crc32 = crc
+          ..lastModTime = mtime
+          ..mode = mode;
+        encoder.addArchiveFile(entry);
+      } finally {
+        stream.closeSync();
+      }
+    }
+    return (bytes: totalBytes, sha256: digest);
+  } finally {
+    hasher?.close();
+    try {
+      tmpDir.deleteSync(recursive: true);
+    } on Object {
+      // 临时目录删不掉只占空间，不盖过真正的结果。
+    }
+  }
+}
+
+class _ChunkCallbackSink implements Sink<List<int>> {
+  _ChunkCallbackSink(this._onChunk);
+
+  final void Function(List<int> chunk) _onChunk;
+
+  @override
+  void add(List<int> chunk) {
+    if (chunk.isNotEmpty) _onChunk(chunk);
+  }
+
+  @override
+  void close() {}
+}
+
+/// 写包的工作端：`(partPath, names, sources, volumeIds, manifestTemplate)`。
+/// 失败时关掉编码器再抛（半成品由主 isolate 删）。
 void _zipWorker(
-  (String, List<String>, List<Object?>) request,
+  (
+    String,
+    List<String>,
+    List<Object?>,
+    List<String?>,
+    MangaAudioPackageManifest?,
+  )
+  request,
   void Function(Object? progress) emit,
 ) {
-  final (String partPath, List<String> names, List<Object?> sources) = request;
+  final (
+    String partPath,
+    List<String> names,
+    List<Object?> sources,
+    List<String?> volumeIds,
+    MangaAudioPackageManifest? manifestTemplate,
+  ) = request;
+  final Map<String, Map<String, String>> digestsByVolume =
+      <String, Map<String, String>>{};
+  final Map<String, int> bytesByVolume = <String, int>{};
   final ZipFileEncoder encoder = ZipFileEncoder();
   try {
     encoder.create(partPath);
     for (int i = 0; i < names.length; i++) {
       final String name = names[i];
       final Object? source = sources[i];
+      final String? volumeId = volumeIds[i];
       if (source is String) {
-        final File file = File(source);
-        final int size = file.lengthSync();
-        if (_deflates(name)) {
-          addFileNativeDeflate(encoder, file, name);
-        } else {
-          addFileStored(encoder, file, name);
+        final ({int bytes, String sha256}) added = _addFileSinglePass(
+          encoder,
+          File(source),
+          name,
+          computeSha256: manifestTemplate != null && volumeId != null,
+        );
+        if (volumeId != null) {
+          (digestsByVolume[volumeId] ??= <String, String>{})[name] =
+              added.sha256;
+          bytesByVolume[volumeId] =
+              (bytesByVolume[volumeId] ?? 0) + added.bytes;
         }
-        emit(size);
+        emit(added.bytes);
       } else if (source is Uint8List) {
         encoder.addArchiveFile(nativeDeflatedArchiveFile(name, source));
         emit(source.length);
       }
+    }
+    if (manifestTemplate != null) {
+      final MangaAudioPackageManifest finalManifest = MangaAudioPackageManifest(
+        version: manifestTemplate.version,
+        createdAt: manifestTemplate.createdAt,
+        app: manifestTemplate.app,
+        series: manifestTemplate.series,
+        volumes: <MangaAudioPackageVolume>[
+          for (final MangaAudioPackageVolume v in manifestTemplate.volumes)
+            MangaAudioPackageVolume(
+              id: v.id,
+              title: v.title,
+              series: v.series,
+              pageCount: v.pageCount,
+              blocks: v.blocks,
+              ocr: v.ocr,
+              content: v.content,
+              script: v.script,
+              scriptStale: v.scriptStale,
+              audio: v.audio,
+              drama: v.drama,
+              voices: v.voices,
+              files: MangaAudioPackageFiles(
+                count:
+                    (digestsByVolume[v.id] ?? const <String, String>{}).length,
+                bytes: bytesByVolume[v.id] ?? 0,
+                sha256: mangaAudioPackageFilesDigest(
+                  digestsByVolume[v.id] ?? const <String, String>{},
+                ),
+              ),
+            ),
+        ],
+      );
+      final Uint8List manifestBytes = Uint8List.fromList(
+        utf8.encode(finalManifest.encode()),
+      );
+      encoder.addArchiveFile(
+        nativeDeflatedArchiveFile(
+          kMangaAudioPackageManifestName,
+          manifestBytes,
+        ),
+      );
     }
     encoder.closeSync();
   } catch (_) {

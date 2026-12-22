@@ -6,6 +6,13 @@
 /// - **一句失败不让整卷失败，也不悄悄跳过**：失败的句子写一段按字数估长的静音占位
 ///   （`placeholder: true`），记进 [CastVoicingLedger]；只有取消与「占位静音都写不出」
 ///   这类整卷级问题才往外抛；
+/// - **但成品不能大半是静音**（判据只在 `tts_unvoiced.dart`，与小说制作同一份）：任务级
+///   引擎失败（凭据 / 额度 / 限流 / 参数配置……）、同一个声音连续
+///   [kTtsUnvoicedAbortStreak] 句失败（按声音分别计，别的声音成功不清零它的连败），或
+///   整卷生成里新出的句子一句都没配上（不论几句）/ 没配上的比新配上的多，都抛
+///   [TtsRenderStopped] 停下：什么都不提交，旧清单
+///   与它引用的音频原样可播，停下前这次失败的句子照常记账。整卷生成、补回（含按角色换种子
+///   重出）都走这一条；单句换种子本来就把失败原样抛给调用方；
 /// - 重跑时音频没变的句子（文字 / 声音 / 种子 / 整形版本都相同、文件还在）原样沿用，
 ///   不重录；整形版本由后端给（[MangaRenderBackend.shapeVersion]），历史清单没记版本的
 ///   句子按版本不符重出；
@@ -27,20 +34,32 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
+import 'package:fushi_engine/tts/manga_audio/manga_audio_batch.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_narrator.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render_plan.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_script.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
+import 'package:fushi_engine/tts/render/tts_unvoiced.dart';
 import 'package:fushi_engine/tts/tts_silence.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 
 /// 一句出不了声的原因（[code] 进未配音账本，界面按它出文案）。
 class MangaLineFailure implements Exception {
-  const MangaLineFailure(this.code, [this.detail]);
+  const MangaLineFailure(this.code, [this.detail])
+    : scope = TtsFailureScope.line;
+
+  /// 引擎失败（码记成 `tts_<码>`），影响范围随失败码（[TtsFailureCode.scope]）：任务级
+  /// 的失败让整次生成停下，不一句句占位下去。
+  MangaLineFailure.tts(TtsFailureCode code, [this.detail])
+    : code = 'tts_${code.name}',
+      scope = code.scope;
 
   final String code;
   final String? detail;
+
+  /// 影响范围：只这一句（占位、记账、接着做）还是整个任务（停下）。
+  final TtsFailureScope scope;
 
   @override
   String toString() => detail == null
@@ -333,9 +352,10 @@ class MangaAudioRenderer {
     );
     // 每句生效的演出指纹（开跑前整批算好，沿用判定与新出的清单行共用）。
     final List<String?> directions = List<String?>.filled(items.length, null);
-    final _AudioBatch batch = _AudioBatch(directory);
+    final MangaAudioBatch batch = MangaAudioBatch(directory);
     // 配上音的句子（沿用或新出），提交时才从账本出账：取消了它们仍是旧清单里的样子。
     final Set<String> resolved = <String>{};
+    final _UnvoicedWatch watch = _UnvoicedWatch();
     int produced = 0;
     int reused = 0;
     int done = 0;
@@ -372,6 +392,7 @@ class MangaAudioRenderer {
               ledger,
               batch,
               resolved,
+              watch,
               cancel,
             );
             if (!results[i]!.placeholder) produced++;
@@ -414,6 +435,11 @@ class MangaAudioRenderer {
         Error.throwWithStackTrace(error, fatalStack ?? StackTrace.current);
       }
       cancel.throwIfCancelled();
+      // 没有哪个声音连败到熔断线，但这次一句都没配上、或没配上的比新配上的多：换上去的
+      // 大半是静音，不提交。
+      if (ttsMostlyUnvoiced(failed: watch.counted, voiced: watch.voicedLines)) {
+        throw TtsRenderStopped(kTtsMostlyUnvoicedCode, causes: watch.causes);
+      }
 
       lines = <MangaRenderedLine>[
         for (final MangaRenderedLine? l in results) l!,
@@ -429,8 +455,7 @@ class MangaAudioRenderer {
         lineExtras: previous?.liveLineExtras,
         pageExtras: previous?.pageExtras,
       );
-      await batch.publish();
-      await manifest.save(manifestFile);
+      await batch.publishAndCommit(() => manifest.save(manifestFile));
       resolved.forEach(ledger.resolve);
       ledger.retainOnly(plan.lineIds);
     } finally {
@@ -456,18 +481,20 @@ class MangaAudioRenderer {
     String shape,
     String? direction,
     CastVoicingLedger ledger,
-    _AudioBatch batch,
+    MangaAudioBatch batch,
     Set<String> resolved,
+    _UnvoicedWatch watch,
     TtsRenderCancelToken cancel,
   ) async {
     try {
-      final ({String file, int durationMs}) r = await _produce(
+      final _ProducedAudio r = await _produce(
         item,
         mangaLineFileName(item.lineId),
         batch,
         cancel,
       );
       resolved.add(item.lineId);
+      if (!r.pause) watch.voiced(item);
       return item.rendered(
         file: r.file,
         durationMs: r.durationMs,
@@ -484,6 +511,7 @@ class MangaAudioRenderer {
         detail: failure.detail,
         now: _now(),
       );
+      watch.failed(item, failure);
       final String file = mangaPlaceholderFileName(item.lineId);
       final File target = File(_pathOf(file));
       int ms = entry.placeholderMs;
@@ -518,10 +546,10 @@ class MangaAudioRenderer {
   /// 按字数估长的停顿（与小说整书制作同一口径），算配好了、不进未配音账本；文件是
   /// WAV，扩展名随之换成 `.wav`。只有部分片段纯标点时照常合成，那几段由合成入口
   /// （`ttsSynthesizeSplittingOnReject`）写成静音、在句中留出停顿。
-  Future<({String file, int durationMs})> _produce(
+  Future<_ProducedAudio> _produce(
     MangaRenderItem item,
     String fileName,
-    _AudioBatch batch,
+    MangaAudioBatch batch,
     TtsRenderCancelToken cancel,
   ) async {
     cancel.throwIfCancelled();
@@ -584,7 +612,7 @@ class MangaAudioRenderer {
       await batch.drop(file);
       rethrow;
     }
-    return (file: file, durationMs: ms);
+    return (file: file, durationMs: ms, pause: pause);
   }
 
   /// 把异常归成一句级失败；取消原样抛出。
@@ -598,7 +626,7 @@ class MangaAudioRenderer {
     return switch (e) {
       MangaLineFailure() => e,
       TtsFailure(:final TtsFailureCode code, :final String? detail) =>
-        MangaLineFailure('tts_${code.name}', detail),
+        MangaLineFailure.tts(code, detail),
       TtsRenderFailure(:final String code, :final String? detail) =>
         MangaLineFailure(code, detail),
       _ => _internal(e, stack),
@@ -661,9 +689,10 @@ class MangaAudioRenderer {
       for (final Object plan in plans)
         if (plan is _BackfillPlan) plan.item,
     ];
-    final _AudioBatch batch = _AudioBatch(directory);
+    final MangaAudioBatch batch = MangaAudioBatch(directory);
     // 配上音的句子提交时要做的改动（清单 / 演出稿 / 账本），按请求顺序。
     final List<void Function()> commits = <void Function()>[];
+    final _UnvoicedWatch watch = _UnvoicedWatch();
     try {
       if (pending.isNotEmpty) {
         await backend.prepare(items: pending, cancel: cancel);
@@ -680,6 +709,7 @@ class MangaAudioRenderer {
             plan: plan,
             batch: batch,
             commits: commits,
+            watch: watch,
             cancel: cancel,
           ),
           final MangaBackfillStatus status => status,
@@ -769,8 +799,9 @@ class MangaAudioRenderer {
     required CastVoicingLedger ledger,
     required MangaBackfillRequest req,
     required _BackfillPlan plan,
-    required _AudioBatch batch,
+    required MangaAudioBatch batch,
     required List<void Function()> commits,
+    required _UnvoicedWatch watch,
     required TtsRenderCancelToken cancel,
   }) async {
     final _BackfillPlan(
@@ -782,7 +813,7 @@ class MangaAudioRenderer {
       :int seed,
     ) = plan;
     try {
-      final ({String file, int durationMs}) r = await _produce(
+      final _ProducedAudio r = await _produce(
         item,
         req.seed == null
             ? mangaLineFileName(req.lineId)
@@ -792,6 +823,7 @@ class MangaAudioRenderer {
       );
       final String shape = backend.shapeVersion;
       final String? direction = await _directionKeyOf(item);
+      if (!r.pause) watch.voiced(item);
       commits.add(() {
         script.replaceLine(
           req.lineId,
@@ -829,16 +861,17 @@ class MangaAudioRenderer {
       );
       if (req.seed != null && voicedBefore) {
         engineLog.log('MangaAudioRenderer.reroll', failure, StackTrace.current);
-        return MangaBackfillStatus.failed;
+      } else {
+        ledger.recordFailure(
+          lineId: req.lineId,
+          text: text,
+          voice: voice,
+          code: failure.code,
+          detail: failure.detail,
+          now: _now(),
+        );
       }
-      ledger.recordFailure(
-        lineId: req.lineId,
-        text: text,
-        voice: voice,
-        code: failure.code,
-        detail: failure.detail,
-        now: _now(),
-      );
+      watch.failed(item, failure);
       return MangaBackfillStatus.failed;
     }
   }
@@ -885,10 +918,10 @@ class MangaAudioRenderer {
     try {
       // 候选留在暂存文件里等用户定夺（[keepCandidate] 才改名、[discardCandidate] 删掉），
       // 所以不走批次的提交 / 回滚。
-      final ({String file, int durationMs}) r = await _produce(
+      final _ProducedAudio r = await _produce(
         item,
         mangaCandidateFileName(lineId, seed),
-        _AudioBatch(directory),
+        MangaAudioBatch(directory),
         cancel,
       );
       return MangaRegenerateCandidate(
@@ -923,7 +956,7 @@ class MangaAudioRenderer {
       await discardCandidate(candidate);
       return false;
     }
-    final _AudioBatch batch = _AudioBatch(directory)
+    final MangaAudioBatch batch = MangaAudioBatch(directory)
       ..adopt(candidate.file, candidate.stagedFile);
     // 等用户定夺时候选可能被别的操作（整卷生成 / 补回）的清扫删掉：没了就不保留，
     // 不能让清单这句挂上不存在 / 旧内容的文件。
@@ -978,11 +1011,10 @@ class MangaAudioRenderer {
     required TtsRenderCancelToken cancel,
   }) async {
     final String shape = backend.shapeVersion;
-    final Map<String, ({String file, int durationMs})> produced =
-        <String, ({String file, int durationMs})>{};
+    final Map<String, _ProducedAudio> produced = <String, _ProducedAudio>{};
     final Set<String> unchanged = <String>{};
     final Map<String, MangaLineFailure> failures = <String, MangaLineFailure>{};
-    final _AudioBatch batch = _AudioBatch(directory);
+    final MangaAudioBatch batch = MangaAudioBatch(directory);
     try {
       for (final MapEntry<String, MangaLocalAudio> e in bindings.entries) {
         final MangaScriptLine? line = script.lineById(e.key);
@@ -1027,8 +1059,7 @@ class MangaAudioRenderer {
         );
       }
       await batch.publish();
-      for (final MapEntry<String, ({String file, int durationMs})> e
-          in produced.entries) {
+      for (final MapEntry<String, _ProducedAudio> e in produced.entries) {
         final MangaLocalAudio audio = bindings[e.key]!;
         manifest.replaceLine(
           e.key,
@@ -1050,8 +1081,7 @@ class MangaAudioRenderer {
       await sweepUnreferenced(manifest);
       return MangaLocalBindOutcome(
         bound: <String, int>{
-          for (final MapEntry<String, ({String file, int durationMs})> e
-              in produced.entries)
+          for (final MapEntry<String, _ProducedAudio> e in produced.entries)
             e.key: e.value.durationMs,
         },
         unchanged: unchanged,
@@ -1192,103 +1222,58 @@ List<String> mangaUnreadRenderedLines({
   ];
 }
 
-/// 一次提交新出的音频（HBK-AUDIT-201 / 207）：目标文件名 → 暂存文件名（都相对
-/// [directory]）。出音频只写暂存文件（[mangaStagedFileName]，清单从不引用）；
-/// [publish] 把它们改名成目标文件（目标正被旧清单引用时整个换掉），调用方紧接着存
-/// 清单；[discard] 只删本批自己还没发布的暂存文件，绝不碰目标文件。
-class _AudioBatch {
-  _AudioBatch(this.directory);
+/// 出好的一句：`pause` = 整句纯标点出的停顿（没经过引擎，不能证明这个声音能用）。
+typedef _ProducedAudio = ({String file, int durationMs, bool pause});
 
-  final Directory directory;
-  final Map<String, String> _staged = <String, String>{};
+/// 一次生成 / 补回里没配上的句子：按声音的熔断（[TtsVoiceBreaker]）+ 失败汇总。判据
+/// 全在 `tts_unvoiced.dart`，这里只把一句的结果喂进去，到线了抛 [TtsRenderStopped]。
+class _UnvoicedWatch {
+  final TtsVoiceBreaker _breaker = TtsVoiceBreaker();
+  final List<({String? voice, String code})> _failures =
+      <({String? voice, String code})>[];
 
-  /// 目标 [file] 的暂存文件（记进本批）；同一目标再出一次复用同一个暂存文件。
-  File stage(String file) {
-    final String staged = mangaStagedFileName(file);
-    _staged[file] = staged;
-    return File(p.join(directory.path, staged));
-  }
+  /// 算进「这次大半没配上」的失败句数（不含与引擎无关的内容问题）。
+  int counted = 0;
 
-  /// 收下别处已经出好的暂存文件（单句候选）。
-  void adopt(String file, String staged) => _staged[file] = staged;
+  List<TtsUnvoicedCause> get causes => ttsUnvoicedCauses(_failures);
 
-  /// 这一句没出成：删它的暂存文件、不再记在本批。
-  Future<void> drop(String file) async {
-    final String? staged = _staged.remove(file);
-    if (staged == null) return;
-    final File f = File(p.join(directory.path, staged));
-    if (await f.exists()) await f.delete();
-  }
+  /// 这次真出了声音的句数（合成 / 剪辑 / 本地音频；纯标点的停顿不喂进来）。
+  int voicedLines = 0;
 
-  /// 本批的暂存文件都在吗（单句候选等用户定夺时可能被别的操作的清扫删掉）。
-  Future<bool> allStaged() async {
-    for (final String staged in _staged.values) {
-      if (!await File(p.join(directory.path, staged)).exists()) return false;
-    }
-    return true;
-  }
-
-  /// 暂存文件改名成目标文件，整批要么全换上、要么一个都不换：
-  /// - 先确认暂存文件都在，缺了（被别的操作清扫掉）就什么都不换、抛 [StateError]——
-  ///   不能拿旧文件冒充新音频去配新的时长 / 文本；
-  /// - 目标已存在（旧清单正引用）时先挪到备份名（[_backupName]）再换上新文件；中途
-  ///   有一步失败（Windows 上目标被占用等）就把已换上的逐个还原、往外抛，旧清单引用
-  ///   的音频保持原样，没发布的暂存文件留给 [discard]；
-  /// - 全部换上后删掉备份（删不掉的不引用，下次 `sweepUnreferenced` 清）。
-  Future<void> publish() async {
-    final List<MapEntry<String, String>> entries = _staged.entries.toList();
-    if (!await allStaged()) {
-      throw StateError('manga audio: staged file vanished before commit');
-    }
-    final List<({File target, File? backup, bool placed})> done =
-        <({File target, File? backup, bool placed})>[];
-    try {
-      for (final MapEntry<String, String> e in entries) {
-        final File target = File(p.join(directory.path, e.key));
-        File? backup;
-        if (await target.exists()) {
-          backup = File(p.join(directory.path, _backupName(e.key)));
-          if (await backup.exists()) await backup.delete();
-          await target.rename(backup.path);
-        }
-        done.add((target: target, backup: backup, placed: false));
-        await File(p.join(directory.path, e.value)).rename(target.path);
-        done[done.length - 1] = (target: target, backup: backup, placed: true);
-      }
-    } catch (_) {
-      for (final ({File target, File? backup, bool placed}) d
-          in done.reversed) {
-        try {
-          if (d.placed && await d.target.exists()) await d.target.delete();
-          if (d.backup case final File b) await b.rename(d.target.path);
-        } on FileSystemException catch (err, stack) {
-          engineLog.log('MangaAudioRenderer.publishRollback', err, stack);
-        }
-      }
-      rethrow;
-    }
-    _staged.clear();
-    for (final ({File target, File? backup, bool placed}) d in done) {
-      if (d.backup case final File b) {
-        try {
-          await b.delete();
-        } on FileSystemException catch (err, stack) {
-          engineLog.log('MangaAudioRenderer.publish', err, stack);
-        }
-      }
+  void voiced(MangaRenderItem item) {
+    voicedLines++;
+    if (item.assignedVoice case final String voice) {
+      _breaker.recordSuccess(voice);
     }
   }
 
-  /// 发布时目标文件的备份名（`p0b1.m4a` → `p0b1.prev.m4a`；清单从不引用）。
-  static String _backupName(String file) =>
-      '${p.withoutExtension(file)}.prev${p.extension(file)}';
-
-  /// 删掉本批还没发布的暂存文件（发布过的已不在表里）。
-  Future<void> discard() async {
-    for (final String staged in _staged.values.toList()) {
-      final File f = File(p.join(directory.path, staged));
-      if (await f.exists()) await f.delete();
+  /// 记一句失败；任务级失败或这句的声音连败到熔断线时抛 [TtsRenderStopped]。
+  void failed(MangaRenderItem item, MangaLineFailure failure) {
+    final String? voice = item.assignedVoice;
+    _failures.add((voice: voice, code: failure.code));
+    if (failure.scope == TtsFailureScope.task) {
+      throw TtsRenderStopped(
+        failure.code,
+        detail: failure.detail,
+        voice: voice,
+        causes: causes,
+      );
     }
-    _staged.clear();
+    // 没有可念的文字 / 本地音频文件不在：这一句自己的内容问题，与引擎好坏无关。
+    if (_kContentFailures.contains(failure.code)) return;
+    counted++;
+    if (voice != null && _breaker.recordFailure(voice)) {
+      throw TtsRenderStopped(
+        kTtsVoiceFailingCode,
+        detail: voice,
+        voice: voice,
+        causes: causes,
+      );
+    }
   }
+
+  static const Set<String> _kContentFailures = <String>{
+    'empty_text',
+    'local_audio_missing',
+  };
 }

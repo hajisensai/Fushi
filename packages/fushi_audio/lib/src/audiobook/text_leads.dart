@@ -114,6 +114,31 @@ bool textLeadsCueOnPage({
         ) <=
         0;
 
+/// 音频是否已离开显示的这一屏（文字领读下正文要不要跟到音频所在屏、被动播放要不要
+/// 替用户翻章）：播放位置**和**当前句都不属于本屏才算离开。
+///
+/// 两个判据各守一种「其实还在本屏」：
+/// * 位置在本屏（[textLeadsAudioOnPage]，含屏首容差）而当前句不在——停在上一屏末句
+///   句末、翻到下一屏原地续播（[TextLeadsPageAction.resumeHere]）时，位置落在新屏首句
+///   之前的静音里，当前句还是上一屏的末句（静音里不换句）。按当前句判会把正文拽回
+///   上一屏，回报的旧屏又把音频 seek 回旧屏首句，翻屏被整个撤销（BUG-6281）。
+/// * 当前句在本屏而位置不在——停在本屏屏末后按播放、播进下一屏首句之前的静音：位置已
+///   过本屏末句句末，当前句仍是本屏末句，此刻还不该翻屏。
+///
+/// 拖进度条 / ±N 秒 / 播进下一屏的句子后，两者都不在本屏，正文跟过去。
+bool textLeadsAudioLeftPage({
+  required AudioCue cue,
+  required int fileIndex,
+  required int effectiveMs,
+  required TextLeadsPageBounds bounds,
+}) =>
+    !textLeadsCueOnPage(cue: cue, bounds: bounds) &&
+    !textLeadsAudioOnPage(
+      fileIndex: fileIndex,
+      effectiveMs: effectiveMs,
+      bounds: bounds,
+    );
+
 /// 新的一屏上报后该做什么。
 enum TextLeadsPageAction {
   /// 不动（音频已在本屏且没有停在屏末等续播，或用户自己暂停着且音频已在本屏）。

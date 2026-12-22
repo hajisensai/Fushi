@@ -43,12 +43,18 @@ Map<String, Object?> buildSrsCompanionSnapshot({
   required bool canUndo,
   required bool busy,
   required bool twoButtons,
+  bool reviewEstimated = false,
+  String doneTitle = '',
+  String doneNote = '',
 }) => <String, Object?>{
   SrsCompanionKeys.deck: deck,
   SrsCompanionKeys.phase: phase,
   SrsCompanionKeys.newCount: newCount,
   SrsCompanionKeys.learnCount: learnCount,
   SrsCompanionKeys.reviewCount: reviewCount,
+  SrsCompanionKeys.reviewEstimated: reviewEstimated,
+  SrsCompanionKeys.doneTitle: doneTitle,
+  SrsCompanionKeys.doneNote: doneNote,
   SrsCompanionKeys.intervals: <String>[
     for (int i = 0; i < 4; i++) i < intervals.length ? intervals[i] : '',
   ],

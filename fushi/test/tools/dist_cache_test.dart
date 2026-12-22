@@ -9,6 +9,15 @@ import 'dart:io';
 import 'package:test/test.dart';
 
 const String _cacheScript = 'tool/dist_test/worker_cache.sh';
+
+/// How many entries the script keeps follows the free disk; the tests pin it,
+/// whatever disk they run on.
+const Map<String, String> _tightDisk = <String, String>{
+  'DIST_CACHE_ROOMY_GB': '999999999',
+};
+const Map<String, String> _roomyDisk = <String, String>{
+  'DIST_CACHE_ROOMY_GB': '0',
+};
 const String _crate = 'fushi_demo';
 const String _plat = 'macos';
 final String _keyA = 'a' * 40;
@@ -73,17 +82,17 @@ void main() {
     _plat,
   ];
 
-  ProcessResult native(String key, {String peer = '', String? dir}) =>
-      Process.runSync(bash, <String>[
-        script,
-        'native',
-        state,
-        _crate,
-        key,
-        _plat,
-        peer,
-        ...build(key),
-      ], workingDirectory: dir ?? checkout);
+  ProcessResult native(
+    String key, {
+    String peer = '',
+    String? dir,
+    Map<String, String> disk = _tightDisk,
+  }) => Process.runSync(
+    bash,
+    <String>[script, 'native', state, _crate, key, _plat, peer, ...build(key)],
+    workingDirectory: dir ?? checkout,
+    environment: disk,
+  );
 
   List<String> built() =>
       builds.existsSync() ? builds.readAsLinesSync() : <String>[];
@@ -160,6 +169,13 @@ void main() {
     expect(built(), <String>[_keyA, _keyB, _keyC, _keyD, _keyB]);
   });
 
+  test('a worker with plenty of free disk keeps more keys', () {
+    for (final String key in <String>[_keyA, _keyB, _keyC, _keyD, _keyA]) {
+      ok(native(key, disk: _roomyDisk));
+    }
+    expect(built(), <String>[_keyA, _keyB, _keyC, _keyD]);
+  });
+
   test('a secondary slot copies the peer slot\'s set instead of building', () {
     final String peer = makeCheckout('peer');
     ok(native(_keyA, dir: peer));
@@ -179,18 +195,23 @@ void main() {
 
   test('a failed build leaves no pointer and nothing cached', () {
     ok(native(_keyA));
-    final ProcessResult r = Process.runSync(bash, <String>[
-      script,
-      'native',
-      state,
-      _crate,
-      _keyB,
-      _plat,
-      '',
-      'bash',
-      '-c',
-      'exit 7',
-    ], workingDirectory: checkout);
+    final ProcessResult r = Process.runSync(
+      bash,
+      <String>[
+        script,
+        'native',
+        state,
+        _crate,
+        _keyB,
+        _plat,
+        '',
+        'bash',
+        '-c',
+        'exit 7',
+      ],
+      workingDirectory: checkout,
+      environment: _tightDisk,
+    );
     expect(r.exitCode, 7);
     expect(
       File('$checkout/.git/fushi-dist/native-$_crate.key').existsSync(),
@@ -206,14 +227,12 @@ void main() {
   });
 
   test('native-restore says whether this checkout has the key', () {
-    ProcessResult restore(String key) => Process.runSync(bash, <String>[
-      script,
-      'native-restore',
-      state,
-      _crate,
-      key,
-      _plat,
-    ], workingDirectory: checkout);
+    ProcessResult restore(String key) => Process.runSync(
+      bash,
+      <String>[script, 'native-restore', state, _crate, key, _plat],
+      workingDirectory: checkout,
+      environment: _tightDisk,
+    );
     expect(restore(_keyA).exitCode, 1);
     ok(native(_keyA));
     ok(native(_keyB));
@@ -224,18 +243,23 @@ void main() {
 
   test('the dependency warm-up runs once per key, A, B, A', () {
     final File runs = File('${home.path}/warm');
-    ProcessResult warm(String key) => Process.runSync(bash, <String>[
-      script,
-      'warm',
-      state,
-      key,
-      'bash',
-      '-c',
-      r'echo "$2" >> "$1"',
-      'warm',
-      runs.path.replaceAll(r'\', '/'),
-      key,
-    ], workingDirectory: checkout);
+    ProcessResult warm(String key) => Process.runSync(
+      bash,
+      <String>[
+        script,
+        'warm',
+        state,
+        key,
+        'bash',
+        '-c',
+        r'echo "$2" >> "$1"',
+        'warm',
+        runs.path.replaceAll(r'\', '/'),
+        key,
+      ],
+      workingDirectory: checkout,
+      environment: _tightDisk,
+    );
     ok(warm(_keyA));
     ok(warm(_keyB));
     final ProcessResult back = warm(_keyA);
@@ -245,15 +269,12 @@ void main() {
   });
 
   test('a failed warm-up is not remembered', () {
-    ProcessResult warm(String command) => Process.runSync(bash, <String>[
-      script,
-      'warm',
-      state,
-      _keyA,
-      'bash',
-      '-c',
-      command,
-    ], workingDirectory: checkout);
+    ProcessResult warm(String command) => Process.runSync(
+      bash,
+      <String>[script, 'warm', state, _keyA, 'bash', '-c', command],
+      workingDirectory: checkout,
+      environment: _tightDisk,
+    );
     expect(warm('exit 3').exitCode, 3);
     final ProcessResult again = warm('echo ran');
     ok(again);
@@ -303,11 +324,12 @@ void main() {
       ..setLastModifiedSync(base);
 
     ok(
-      Process.runSync(bash, <String>[
-        script,
-        'flutter-caches',
-        'fushi',
-      ], workingDirectory: checkout),
+      Process.runSync(
+        bash,
+        <String>[script, 'flutter-caches', 'fushi'],
+        workingDirectory: checkout,
+        environment: _tightDisk,
+      ),
     );
     List<String> names(String dir) =>
         Directory(dir)
@@ -348,15 +370,20 @@ void main() {
         'echo "rm: cannot remove: Device or resource busy" >&2; exit 1 ;; esac\n'
         'exec /bin/rm "\$@"\n',
       );
-    final ProcessResult r = Process.runSync(bash, <String>[
-      '-c',
-      r'chmod +x "$1/rm"; PATH="$(cd "$1" && pwd):$PATH"; shift; exec bash "$@"',
-      'run',
-      bin,
-      script,
-      'flutter-caches',
-      'fushi',
-    ], workingDirectory: checkout);
+    final ProcessResult r = Process.runSync(
+      bash,
+      <String>[
+        '-c',
+        r'chmod +x "$1/rm"; PATH="$(cd "$1" && pwd):$PATH"; shift; exec bash "$@"',
+        'run',
+        bin,
+        script,
+        'flutter-caches',
+        'fushi',
+      ],
+      workingDirectory: checkout,
+      environment: _tightDisk,
+    );
     expect(r.exitCode, 0, reason: '${r.stdout}\n${r.stderr}');
     expect('${r.stderr}', contains('warning: could not remove'));
     expect(
@@ -379,10 +406,12 @@ void main() {
       <String>['warm', state, 'nothex', 'true'],
       <String>['nope'],
     ]) {
-      final ProcessResult r = Process.runSync(bash, <String>[
-        script,
-        ...args,
-      ], workingDirectory: checkout);
+      final ProcessResult r = Process.runSync(
+        bash,
+        <String>[script, ...args],
+        workingDirectory: checkout,
+        environment: _tightDisk,
+      );
       expect(r.exitCode, 2, reason: args.join(' '));
     }
     expect(Directory('$checkout/native').existsSync(), isFalse);

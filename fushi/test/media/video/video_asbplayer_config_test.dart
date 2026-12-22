@@ -21,9 +21,8 @@ void main() {
     expect(VideoAsbplayerConfig.defaults.volumeSwipeGesture, isTrue);
   });
 
-  test('长步进 longSeekSeconds：默认 30、旧档缺键取默认、越界夹回 5..300', () {
+  test('长步进 longSeekSeconds：默认 30、旧档缺键取默认、越界夹回上限', () {
     expect(VideoAsbplayerConfig.defaults.longSeekSeconds, 30);
-    expect(VideoAsbplayerConfig.longSeekSecondsMin, 5);
     expect(VideoAsbplayerConfig.longSeekSecondsMax, 300);
     // 升级前写下的配置没有 longSeekSeconds 键。
     expect(
@@ -31,8 +30,9 @@ void main() {
       30,
     );
     expect(
-      VideoAsbplayerConfig.decode('{"longSeekSeconds":1}').longSeekSeconds,
-      5,
+      VideoAsbplayerConfig.decode('{"longSeekSeconds":3}').longSeekSeconds,
+      3,
+      reason: '长步进可以手填到 5 秒以下（Fsd_Daba52）',
     );
     expect(
       VideoAsbplayerConfig.decode('{"longSeekSeconds":9999}').longSeekSeconds,
@@ -213,6 +213,48 @@ void main() {
     );
   });
 
+  group('小数秒步进（Fsd_Daba52）', () {
+    test('0.125 秒原样往返，毫秒换算与读数一致', () {
+      final VideoAsbplayerConfig config = VideoAsbplayerConfig.decode(
+        VideoAsbplayerConfig.encode(
+          VideoAsbplayerConfig.defaults.copyWith(
+            seekSeconds: 0.125,
+            longSeekSeconds: 3,
+          ),
+        ),
+      );
+      expect(config.seekSeconds, 0.125);
+      expect(config.seekMs, 125);
+      expect('${config.seekSeconds}', '0.125');
+      expect(config.longSeekMs, 3000);
+      expect('${config.longSeekSeconds}', '3');
+    });
+
+    test('取整到毫秒、整秒恒为 int、越界夹取、非正数拒绝', () {
+      num? n(num raw) =>
+          VideoAsbplayerConfig.normalizeSeekStepSeconds(raw, max: 30);
+      expect(n(0.12549), 0.125);
+      expect(n(3.0), isA<int>());
+      expect(n(2.9999), isA<int>());
+      expect(n(0.0001), 0.001);
+      expect(n(31.5), 30);
+      expect(n(0), isNull);
+      expect(n(-1), isNull);
+      expect(n(double.nan), isNull);
+    });
+
+    test('读数与实际跳转在全部毫秒值上都对得上', () {
+      for (int ms = 1; ms <= 30000; ms++) {
+        final num seconds = VideoAsbplayerConfig.normalizeSeekStepSeconds(
+          ms / 1000,
+          max: 30,
+        )!;
+        expect(VideoAsbplayerConfig.seekStepMs(seconds), ms);
+        expect((double.parse('$seconds') * 1000).round(), ms);
+      }
+    });
+  });
+
   test('decode tolerates empty and clamps unsupported values', () {
     expect(VideoAsbplayerConfig.decode('').seekSeconds, 3);
 
@@ -220,7 +262,7 @@ void main() {
       '{"seekSeconds":0,"speedStep":2,"pauseAtSubtitleEnd":true}',
     );
 
-    expect(decoded.seekSeconds, 1);
+    expect(decoded.seekSeconds, 3, reason: '0 不是步进，回默认');
     expect(decoded.speedStep, 0.5);
     expect(decoded.longPressSpeed, 2.0);
     // 旧档无 doubleTapSeekSeconds 键 → 回默认 0=关。

@@ -8,11 +8,13 @@ import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/item_scrape/item_scrape_store.dart';
 import 'package:fushi_engine/media/metadata/books/rakuten_books.dart';
 
 import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/src/media/media_source.dart';
 import 'package:fushi/src/media/metadata/book_metadata_scrape_facade.dart';
+import 'package:fushi/src/media/metadata/book_metadata_scraper.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/ctl_book_metadata_routes.dart';
@@ -284,4 +286,141 @@ void main() {
     expect(now.coverSha, isNull);
     expect(now.overrideTitle, '用户改的名');
   });
+
+  test('BUG-6325：已有系列共用横幅 → book.scrape.apply 换横幅 → 撤销还原原共用横幅', () async {
+    await seedBook(db, '横幅书');
+    final Directory itemImagesDir = Directory('${thumbs.path}/item_images')
+      ..createSync(recursive: true);
+    final ItemScrapeStore itemStore = ItemScrapeStore(
+      db,
+      imagesDirectory: itemImagesDir,
+    );
+    final ItemScrapeKey key = (await itemScrapeKeyForBook(
+      db,
+      await item('横幅书'),
+    ))!;
+    // 写入执行前的系列共用横幅（shared = true）。
+    final File oldBannerFile = image(42);
+    const String oldBannerUrl = 'https://img/series_banner_42.jpg';
+    final String? seededPath = await itemStore.writeScrapedSharedImageFromFile(
+      key,
+      MediaImageKind.backdrop,
+      oldBannerFile,
+      sourceUrl: oldBannerUrl,
+    );
+    expect(seededPath, isNotNull);
+    final List<int> oldBytes = File(seededPath!).readAsBytesSync();
+
+    // 注入返回带 backdropUrl 候选的门面，且共用同一 itemImagesDir。
+    bookMetadataFacadeFactory = ({RakutenBooksCredentials? rakuten}) =>
+        BookMetadataScrapeFacade(
+          scraper: _BackdropScraper(
+            backdropUrl: 'https://img/new_banner_99.jpg',
+          ),
+          downloadImage: fakeDownloader(thumbs),
+          itemImagesDirectory: itemImagesDir,
+        );
+
+    final OpInvocation applied = await run(
+      'book.scrape.apply',
+      <String, Object?>{
+        'key': 'book:横幅书',
+        'id': '21',
+        'fields': <String>['details'],
+      },
+    );
+    final ItemImageRow? afterRow = await itemStore.firstImage(
+      key,
+      MediaImageKind.backdrop,
+    );
+    expect(afterRow, isNotNull);
+    expect(afterRow!.sourceUrl, 'https://img/new_banner_99.jpg');
+    expect(isItemSharedImageRow(afterRow), isFalse);
+
+    expect(await undo(applied), OpUndoStatus.done);
+    final ItemImageRow? restoredRow = await itemStore.firstImage(
+      key,
+      MediaImageKind.backdrop,
+    );
+    expect(restoredRow, isNotNull);
+    expect(restoredRow!.sourceUrl, oldBannerUrl);
+    expect(restoredRow.userChosen, isFalse);
+    expect(isItemSharedImageRow(restoredRow), isTrue);
+    expect(
+      File(rootRegistry.resolve(restoredRow.path)).readAsBytesSync(),
+      oldBytes,
+    );
+  });
+
+  test('BUG-6325：执行前无横幅 → book.scrape.apply 写横幅 → 撤销清除；用户后改横幅则保留', () async {
+    await seedBook(db, '新横幅');
+    final Directory itemImagesDir = Directory('${thumbs.path}/item_images2')
+      ..createSync(recursive: true);
+    final ItemScrapeStore itemStore = ItemScrapeStore(
+      db,
+      imagesDirectory: itemImagesDir,
+    );
+    final ItemScrapeKey key = (await itemScrapeKeyForBook(
+      db,
+      await item('新横幅'),
+    ))!;
+    bookMetadataFacadeFactory = ({RakutenBooksCredentials? rakuten}) =>
+        BookMetadataScrapeFacade(
+          scraper: _BackdropScraper(
+            backdropUrl: 'https://img/new_banner_77.jpg',
+          ),
+          downloadImage: fakeDownloader(thumbs),
+          itemImagesDirectory: itemImagesDir,
+        );
+
+    final OpInvocation first = await run('book.scrape.apply', <String, Object?>{
+      'key': 'book:新横幅',
+      'id': '21',
+      'fields': <String>['details'],
+    });
+    expect(await itemStore.firstImage(key, MediaImageKind.backdrop), isNotNull);
+    expect(await undo(first), OpUndoStatus.done);
+    expect(await itemStore.firstImage(key, MediaImageKind.backdrop), isNull);
+
+    // 再次写回后，用户手动选了新横幅：撤销恢复文字资料，但不覆盖用户选的横幅。
+    final OpInvocation second = await run(
+      'book.scrape.apply',
+      <String, Object?>{
+        'key': 'book:新横幅',
+        'id': '21',
+        'fields': <String>['details'],
+      },
+    );
+    await itemStore.setUserImageFromFile(
+      key,
+      MediaImageKind.backdrop,
+      image(88),
+      sourceUrl: 'https://img/user_88.jpg',
+    );
+    expect(await undo(second), OpUndoStatus.done);
+    final ItemImageRow? userRow = await itemStore.firstImage(
+      key,
+      MediaImageKind.backdrop,
+    );
+    expect(userRow, isNotNull);
+    expect(userRow!.userChosen, isTrue);
+    expect(userRow.sourceUrl, 'https://img/user_88.jpg');
+  });
+}
+
+class _BackdropScraper extends BookMetadataScraper {
+  _BackdropScraper({required this.backdropUrl});
+
+  final String backdropUrl;
+
+  @override
+  Future<BookScrapeCandidate?> fetchById(String subjectId) async =>
+      BookScrapeCandidate(
+        subjectId: subjectId,
+        title: '候选标题',
+        coverUrl: 'https://img/$subjectId.jpg',
+        source: BookScrapeSource.bangumi,
+        summary: 'scraped summary',
+        backdropUrl: backdropUrl,
+      );
 }

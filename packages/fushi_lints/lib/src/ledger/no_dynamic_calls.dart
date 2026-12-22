@@ -47,7 +47,7 @@ abstract final class DynamicCalls {
     Allowance(
       'fushi/lib/src/media/video/video_player_controller.dart',
       DynamicCalls.callKind,
-      24,
+      22,
       'media_kit 的 NativePlayer 句柄按 dynamic 持有，mpv 命令 / 属性读写走 dynamic 调用',
     ),
     Allowance(

@@ -166,7 +166,7 @@ void main() {
     );
   }
 
-  test('BUG-6288：首次断连和冷却期空查均标离线，不污染本机缓存、历史或恢复后的结果', () async {
+  test('BUG-6341：首次断连和冷却期空查均标离线，不污染本机缓存、历史或恢复后的结果', () async {
     hostDown = true;
     const String missing = 'らしの';
     final LookupQuery query = LookupQuery(rawTerm: missing, maxTerms: maxTerms);

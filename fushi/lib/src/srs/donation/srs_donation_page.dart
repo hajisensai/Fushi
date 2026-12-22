@@ -161,27 +161,6 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
     donatedBefore: _donatedKnown ?? true,
   );
 
-  /// 这次捐赠的内容计划（null = 不带）。还没选过的新捐赠者按下「捐赠」即记成「包含」：页上的同意文案就是同意。
-  Future<SrsDonationContentPlan?> _contentPlan() async {
-    final String? recipient = ref.read(srsDonationContentRecipientProvider);
-    final SrsDonationPrefsState prefs = ref.read(srsDonationPrefsProvider);
-    final bool include = srsDonationIncludesContent(
-      available: recipient != null,
-      choice: prefs.contentChoice,
-      donatedBefore:
-          ref.read(srsDonationStatusProvider).valueOrNull?.donated ?? true,
-    );
-    if (!include || recipient == null) return null;
-    if (prefs.contentChoice == SrsDonationContentChoice.undecided) {
-      await updateSrsDonationPrefs(
-        ref,
-        (SrsDonationPrefs p) =>
-            p.setContentChoice(SrsDonationContentChoice.include),
-      );
-    }
-    return (recipient: recipient, excludedDeckIds: prefs.contentExcludedDecks);
-  }
-
   Future<void> _setContentChoice(SrsDonationContentChoice choice) =>
       updateSrsDonationPrefs(
         ref,
@@ -200,36 +179,26 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
   /// 还留着」（旧版本关掉时不删）的补删。
   Future<void> _turnContentOff() async {
     if (_busy != _Busy.none) return;
-    final SrsDonationStatus? status = ref
-        .read(srsDonationStatusProvider)
-        .valueOrNull;
-    final ({String donorId, String donorKey})? id = await ref.read(
-      srsDonationIdentityProvider.future,
+    final SrsDonationStatusNotifier notifier = ref.read(
+      srsDonationStatusProvider.notifier,
     );
-    if (!mounted) return;
-    // 服务端确认没捐过 / 没有复习库（没有捐赠身份）：服务端上不可能有这份数据。
-    if (id == null || (status != null && !status.donated)) {
-      setState(() => _contentDeleteError = null);
-      await _setContentChoice(SrsDonationContentChoice.exclude);
-      return;
-    }
-    setState(() {
-      _busy = _Busy.deletingContent;
-      _contentDeleteError = null;
-    });
-    // 只有网络这一步的失败归「删除失败」：偏好写入放在 try 外（同 [_donate]）。
-    final SrsDonationStatus after;
-    try {
-      after = await deleteSrsDonationContent(
-        client: ref.read(srsDonationClientProvider),
-        donorId: id.donorId,
-        donorKey: id.donorKey,
-        pendingRoot: ref.read(srsDonationPendingRootProvider),
+    final SrsDonationTurnOffResult result = await notifier.turnContentOff(
+      onDeleting: () {
+        if (!mounted) return;
+        setState(() {
+          _busy = _Busy.deletingContent;
+          _contentDeleteError = null;
+        });
+      },
+    );
+    if (result.deleteError != null) {
+      ErrorLogService.instance.log(
+        'SrsDonationPage.deleteContent',
+        result.deleteError!,
+        result.deleteStack,
       );
-    } catch (e, stack) {
-      ErrorLogService.instance.log('SrsDonationPage.deleteContent', e, stack);
       if (!mounted) return;
-      final String error = _errorText(e);
+      final String error = _errorText(result.deleteError!);
       setState(() {
         _busy = _Busy.none;
         _contentDeleteError = error;
@@ -240,11 +209,12 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
       );
       return;
     }
-    await ref.read(srsDonationStatusProvider.notifier).set(after);
-    await _setContentChoice(SrsDonationContentChoice.exclude);
     if (!mounted) return;
-    setState(() => _busy = _Busy.none);
-    if (status?.hasContent ?? true) {
+    setState(() {
+      _busy = _Busy.none;
+      _contentDeleteError = null;
+    });
+    if (result.showDeletedToast) {
       FushiToast.show(
         msg: t.srs_donation_content_deleted,
         severity: ToastSeverity.success,
@@ -253,10 +223,7 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
   }
 
   /// 已捐赠者的选择卡上「包含并更新捐赠」：记下选择，再整份重传（内容文件要与新 `.revlog` 同一次导出才对得齐）。
-  Future<void> _includeContentAndUpdate() async {
-    await _setContentChoice(SrsDonationContentChoice.include);
-    await _donate();
-  }
+  Future<void> _includeContentAndUpdate() => _donate(forceIncludeContent: true);
 
   Future<void> _pickExcludedDecks() async {
     final SrsDeckTree? tree = _decks;
@@ -326,7 +293,7 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
     }
   }
 
-  Future<void> _donate() async {
+  Future<void> _donate({bool forceIncludeContent = false}) async {
     final SrsDbStore? store = _store;
     if (store == null || _busy != _Busy.none) return;
     setState(() {
@@ -335,18 +302,17 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
       _error = null;
     });
     final AppModel app = ref.read(appProvider);
-    final SrsDonationContentPlan? content = await _contentPlan();
+    final SrsDonationStatusNotifier notifier = ref.read(
+      srsDonationStatusProvider.notifier,
+    );
     // 只有网络与服务端这一步的失败（[SrsDonationHttpException]，客户端把连不上 / 超时 / 非 2xx 都收成它）归
     // 「捐赠失败」。导出与加密走原生内核（复习库、age 加密），原生库缺失或 ABI 不符照常抛出、不被当成一次上传
-    // 失败吞掉；偏好写入也不在这个 try 里。
-    final SrsDonationStatus status;
+    // 失败吞掉；状态与偏好更新在 notifier 内部完成，页面中途关闭也能落地（BUG-5599 / BUG-6315）。
     try {
-      status = await runSrsDonation(
+      await notifier.donate(
         store: store,
-        client: ref.read(srsDonationClientProvider),
-        pendingRoot: ref.read(srsDonationPendingRootProvider),
         appVersion: resolveCurrentAppVersion(app.packageInfo.version),
-        content: content,
+        forceIncludeContent: forceIncludeContent,
         onPhase: (SrsDonationPhase phase) {
           if (!mounted) return;
           setState(
@@ -373,8 +339,6 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
       if (mounted) setState(() => _busy = _Busy.none);
       rethrow;
     }
-    await ref.read(srsDonationStatusProvider.notifier).set(status);
-    await updateSrsDonationPrefs(ref, (SrsDonationPrefs p) => p.clearSnooze());
     if (!mounted) return;
     setState(() => _busy = _Busy.none);
     FushiToast.show(msg: t.srs_donation_done, severity: ToastSeverity.success);
@@ -397,28 +361,29 @@ class _SrsDonationPageState extends ConsumerState<SrsDonationPage> {
     );
     if (!ok || !mounted) return;
     setState(() => _busy = _Busy.withdrawing);
-    // 只有网络这一步的失败归「撤回失败」：偏好写入放在 try 外（同 [_donate]）。
-    try {
-      await ref
-          .read(srsDonationClientProvider)
-          .withdraw(donorId: id.donorId, donorKey: id.donorKey);
-    } catch (e, stack) {
-      ErrorLogService.instance.log('SrsDonationPage.withdraw', e, stack);
+    final SrsDonationStatusNotifier notifier = ref.read(
+      srsDonationStatusProvider.notifier,
+    );
+    final SrsDonationWithdrawResult result = await notifier.withdraw(
+      donorId: id.donorId,
+      donorKey: id.donorKey,
+    );
+    if (result.withdrawError != null) {
+      ErrorLogService.instance.log(
+        'SrsDonationPage.withdraw',
+        result.withdrawError!,
+        result.withdrawStack,
+      );
       if (!mounted) return;
       setState(() => _busy = _Busy.none);
       FushiToast.show(
-        msg: t.srs_donation_withdraw_failed(error: _errorText(e)),
+        msg: t.srs_donation_withdraw_failed(
+          error: _errorText(result.withdrawError!),
+        ),
         severity: ToastSeverity.error,
       );
       return;
     }
-    await discardSrsDonationPendingUploads(
-      id.donorId,
-      pendingRoot: ref.read(srsDonationPendingRootProvider),
-    );
-    await ref
-        .read(srsDonationStatusProvider.notifier)
-        .set(const SrsDonationStatus.none());
     if (!mounted) return;
     setState(() => _busy = _Busy.none);
     FushiToast.show(

@@ -21,6 +21,7 @@ import 'package:fushi/src/ops/ctl_settings_model_routes.dart';
 import 'package:fushi/src/ops/ctl_settings_task_routes.dart';
 import 'package:fushi/src/ops/ctl_settings_values.dart';
 import 'package:fushi/src/ops/ctl_settings_wire.dart';
+import 'package:fushi/src/ops/ctl_write_outcome.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_preference_restore.dart';
@@ -694,11 +695,15 @@ Future<Object?> _runSetting(OpContext context, CtlCall call) async {
     default:
       break;
   }
-  return <String, Object?>{
-    ...settingsIndexEntryJson(entry, settings),
-    'ran': true,
-    if (result != null) 'result': result,
-  };
+  return ctlWriteOutcome(
+    <String, Object?>{
+      ...settingsIndexEntryJson(entry, settings),
+      'ran': true,
+      if (result != null) 'result': result,
+    },
+    failed: result is Map && result['ok'] == false,
+    partial: result is Map && result['partial'] == true,
+  );
 }
 
 // ── 功能模块 ────────────────────────────────────────────────────────────────

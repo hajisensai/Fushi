@@ -52,47 +52,55 @@ String statePrefFamilyDescriptor({
 /// 结案）：本表各族全部按「留在偏好表」定，不进 v183 迁移，判据与各族理由回写设计 §3.5。
 /// 今后新增的状态键族照同一判据定去向：按内容实体逐条增长的进专用状态表（不发版时随同一次
 /// 迁移搬），按小集合计数的留偏好表并在本表写明理由。
-const Map<String, StatePrefFamilyDisposition> kV183StatePrefFamilyDispositions =
-    <String, StatePrefFamilyDisposition>{
-      // ── 留在偏好表 ──
-      '*/last_picked_file': StatePrefFamilyDisposition(
-        StatePrefFamilyFate.keptInPreferences,
-        '导入页「上次选的文件」：一种导入类型一个键（有上界），值是本机外部路径，'
-        '不挂在任何内容实体上。',
-      ),
-      'tts_fallback_language_voices::': StatePrefFamilyDisposition(
-        StatePrefFamilyFate.keptInPreferences,
-        '按内容语言指定的 TTS 声音映射。每个 Profile 只在本机停放一份，不随内容实体增长。',
-      ),
-      'mining_tts_fallback_voice::': StatePrefFamilyDisposition(
-        StatePrefFamilyFate.keptInPreferences,
-        '每个 Profile 停放的 TTS 兜底声音（拍板台 olNAZUnEy6 方案 A）：按 Profile 计数，'
-        '设备本地，是切 Profile 时换回 live 设置键的停放值，本质是设置不是内容状态。',
-      ),
-      'music_scan_parser_revision::': StatePrefFamilyDisposition(
-        StatePrefFamilyFate.keptInPreferences,
-        '每个音乐来源的解析修订号：按来源计数、设备本地。丢了只会触发一次整源重新解析，'
-        '是可重算的扫描标记，日后若并进来源表也不需要迁移。',
-      ),
-      'srs_day_rollover_pending::': StatePrefFamilyDisposition(
-        StatePrefFamilyFate.keptInPreferences,
-        '每个 Profile 待补写的复习日界：按 Profile 计数、设备本地的一次性标记。',
-      ),
-      'srs_day_rollover_seen::': StatePrefFamilyDisposition(
-        StatePrefFamilyFate.keptInPreferences,
-        '每个 Profile 最后采纳的日界修改记录 id：按 Profile 计数、设备本地。',
-      ),
-      'sync_online_library_peer:': StatePrefFamilyDisposition(
-        StatePrefFamilyFate.keptInPreferences,
-        '互联在线源条目清单信箱（拍板台 mY5VWg1nD-）：按对端设备计数、设备本地。',
-      ),
-      'media_source_secret_': StatePrefFamilyDisposition(
-        StatePrefFamilyFate.keptInPreferences,
-        '来源凭据：登记为凭据（不进备份 / 快照 / 同步、控制口打码）。凭据该不该挪进系统'
-        '密钥库是另一件事，与 F5b 的状态表无关；挪进另一张 SQLite 表不改变它的暴露面。',
-      ),
-      '*_book_series_merge_declined_v1': StatePrefFamilyDisposition(
-        StatePrefFamilyFate.keptInPreferences,
-        '追番「不合并」名单：一个追踪站点一个键（有上界），值是本机系列卡 id，设备本地。',
-      ),
-    };
+const Map<String, StatePrefFamilyDisposition>
+kV183StatePrefFamilyDispositions = <String, StatePrefFamilyDisposition>{
+  // ── 留在偏好表 ──
+  '*/last_picked_file': StatePrefFamilyDisposition(
+    StatePrefFamilyFate.keptInPreferences,
+    '导入页「上次选的文件」：一种导入类型一个键（有上界），值是本机外部路径，'
+    '不挂在任何内容实体上。',
+  ),
+  'tts_fallback_language_voices::': StatePrefFamilyDisposition(
+    StatePrefFamilyFate.keptInPreferences,
+    '按内容语言指定的 TTS 声音映射。每个 Profile 只在本机停放一份，不随内容实体增长。',
+  ),
+  'mining_sentence_tts_voice::': StatePrefFamilyDisposition(
+    StatePrefFamilyFate.keptInPreferences,
+    '每个 Profile 停放的例句声音：按 Profile 计数、设备本地，与 mining_tts_fallback_voice:: 同理。',
+  ),
+  'mining_sentence_tts_language_voices::': StatePrefFamilyDisposition(
+    StatePrefFamilyFate.keptInPreferences,
+    '按内容语言指定的例句声音映射。每个 Profile 只在本机停放一份，不随内容实体增长。',
+  ),
+  'mining_tts_fallback_voice::': StatePrefFamilyDisposition(
+    StatePrefFamilyFate.keptInPreferences,
+    '每个 Profile 停放的 TTS 兜底声音（拍板台 olNAZUnEy6 方案 A）：按 Profile 计数，'
+    '设备本地，是切 Profile 时换回 live 设置键的停放值，本质是设置不是内容状态。',
+  ),
+  'music_scan_parser_revision::': StatePrefFamilyDisposition(
+    StatePrefFamilyFate.keptInPreferences,
+    '每个音乐来源的解析修订号：按来源计数、设备本地。丢了只会触发一次整源重新解析，'
+    '是可重算的扫描标记，日后若并进来源表也不需要迁移。',
+  ),
+  'srs_day_rollover_pending::': StatePrefFamilyDisposition(
+    StatePrefFamilyFate.keptInPreferences,
+    '每个 Profile 待补写的复习日界：按 Profile 计数、设备本地的一次性标记。',
+  ),
+  'srs_day_rollover_seen::': StatePrefFamilyDisposition(
+    StatePrefFamilyFate.keptInPreferences,
+    '每个 Profile 最后采纳的日界修改记录 id：按 Profile 计数、设备本地。',
+  ),
+  'sync_online_library_peer:': StatePrefFamilyDisposition(
+    StatePrefFamilyFate.keptInPreferences,
+    '互联在线源条目清单信箱（拍板台 mY5VWg1nD-）：按对端设备计数、设备本地。',
+  ),
+  'media_source_secret_': StatePrefFamilyDisposition(
+    StatePrefFamilyFate.keptInPreferences,
+    '来源凭据：登记为凭据（不进备份 / 快照 / 同步、控制口打码）。凭据该不该挪进系统'
+    '密钥库是另一件事，与 F5b 的状态表无关；挪进另一张 SQLite 表不改变它的暴露面。',
+  ),
+  '*_book_series_merge_declined_v1': StatePrefFamilyDisposition(
+    StatePrefFamilyFate.keptInPreferences,
+    '追番「不合并」名单：一个追踪站点一个键（有上界），值是本机系列卡 id，设备本地。',
+  ),
+};

@@ -450,6 +450,7 @@ class SettingsSchemaItem extends StatefulWidget
       min: stepper.min,
       max: stepper.max,
       format: stepper.format,
+      inputDecimals: stepper.inputDecimals,
       onChanged: (double next) async {
         await stepper.onChanged(settingsContext, next);
         settingsContext.refresh();

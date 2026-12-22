@@ -99,6 +99,79 @@ void main() {
       expect(got, isA<ArchiveFilesChoice>());
     });
 
+    testWidgets('归档标记同步勾选：默认不勾（只在本机），勾了才带 syncMark；只在归档档出现', (
+      WidgetTester tester,
+    ) async {
+      const DeleteArchiveOption withSync = DeleteArchiveOption(
+        deleteLabel: 'Delete entry',
+        archiveLabel: 'Files only',
+        description: 'archive-desc',
+        confirmLabel: 'Delete files',
+        syncLabel: 'sync-mark',
+        syncDescription: 'sync-desc',
+      );
+      for (final bool tick in <bool>[false, true]) {
+        DeleteConfirmChoice? got;
+        await open(
+          tester,
+          (DeleteConfirmChoice? c) => got = c,
+          option: withSync,
+        );
+        expect(find.text('sync-mark'), findsNothing);
+        await tester.tap(find.text('Files only'));
+        await tester.pumpAndSettle();
+        expect(find.text('sync-desc'), findsOneWidget);
+        if (tick) {
+          await tester.tap(find.text('sync-mark'));
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(find.text('Delete files'));
+        await tester.pumpAndSettle();
+        expect((got! as ArchiveFilesChoice).syncMark, tick);
+      }
+    });
+
+    testWidgets('本机没有同步通道：不摆归档标记同步勾选', (WidgetTester tester) async {
+      final FushiDatabase db = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      addTearDown(db.close);
+      useTallView(tester);
+      ArchiveFilesChoice? got;
+      await tester.pumpWidget(
+        app(
+          Builder(
+            builder: (BuildContext ctx) => TextButton(
+              onPressed: () async => got =
+                  await showDeleteOrArchiveConfirm(
+                        ctx,
+                        title: 'title',
+                        message: 'msg',
+                        db: db,
+                        archive: const DeleteArchiveOption(
+                          deleteLabel: 'Delete entry',
+                          archiveLabel: 'Files only',
+                          description: 'archive-desc',
+                          confirmLabel: 'Delete files',
+                          syncLabel: 'sync-mark',
+                        ),
+                      )
+                      as ArchiveFilesChoice?,
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Files only'));
+      await tester.pumpAndSettle();
+      expect(find.text('sync-mark'), findsNothing);
+      await tester.tap(find.text('Delete files'));
+      await tester.pumpAndSettle();
+      expect(got!.syncMark, isFalse);
+    });
+
     testWidgets('archive 为 null：没有分段，与 showDeleteScopeConfirm 同一个框', (
       WidgetTester tester,
     ) async {

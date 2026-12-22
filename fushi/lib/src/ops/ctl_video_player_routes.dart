@@ -15,6 +15,7 @@ import 'package:fushi/src/mining/video_mine_queue.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/ops/ctl_dictionary_json.dart' show buildCtlMineFields;
 import 'package:fushi/src/ops/ctl_video_player_support.dart';
+import 'package:fushi/src/ops/ctl_write_outcome.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
@@ -454,16 +455,20 @@ class _VideoPlayerCtl {
       retryFailed: true,
     );
     await _refreshPage(bookUid);
-    return <String, Object?>{
-      'bookUid': bookUid,
-      'succeeded': summary.succeeded,
-      'failed': summary.failed,
-      // 后端不可达、仍留作待办的张数（下次写入自动再试）。
-      'undelivered': summary.undelivered,
-      if (summary.firstError != null) 'firstError': summary.firstError,
-      // 写入的卡带回的提示（如「保存到」被主机退回默认，BUG-4287）。
-      'notice': ?summary.notice,
-    };
+    return ctlBatchOutcome(
+      <String, Object?>{
+        'bookUid': bookUid,
+        'succeeded': summary.succeeded,
+        'failed': summary.failed,
+        // 后端不可达、仍留作待办的张数（下次写入自动再试）。
+        'undelivered': summary.undelivered,
+        if (summary.firstError != null) 'firstError': summary.firstError,
+        // 写入的卡带回的提示（如「保存到」被主机退回默认，BUG-4287）。
+        'notice': ?summary.notice,
+      },
+      done: summary.succeeded,
+      failed: summary.failed + summary.undelivered,
+    );
   }
 
   /// `video mine-discard <id> --yes`：删掉一张暂存卡（行 + 媒体）。

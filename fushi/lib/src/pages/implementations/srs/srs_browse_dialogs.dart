@@ -40,6 +40,7 @@ enum SrsBrowseBatchAction {
   findReplace,
   reset,
   setDue,
+  reposition,
   changeNoteType,
   migrateToFushiCard,
   delete,
@@ -59,6 +60,7 @@ String srsBrowseBatchLabel(SrsBrowseBatchAction a) => switch (a) {
   SrsBrowseBatchAction.findReplace => t.srs_browse_find_replace,
   SrsBrowseBatchAction.reset => t.srs_card_reset,
   SrsBrowseBatchAction.setDue => t.srs_browse_set_due,
+  SrsBrowseBatchAction.reposition => t.srs_browse_reposition,
   SrsBrowseBatchAction.changeNoteType => t.srs_browse_change_note_type,
   SrsBrowseBatchAction.migrateToFushiCard => t.srs_migrate_fushi_action,
   SrsBrowseBatchAction.delete => t.srs_browse_delete_notes,
@@ -81,6 +83,7 @@ String srsBrowseSortLabel(SrsBrowseSort sort) => switch (sort.column) {
   SrsBrowseSortColumn.deck => t.srs_key_deck,
   SrsBrowseSortColumn.noteType => t.srs_note_type,
   SrsBrowseSortColumn.source => t.srs_browse_view_sources,
+  SrsBrowseSortColumn.position => t.srs_browse_sort_position,
 };
 
 /// 选排序列；选「指定字段」时接着选字段。返回 null = 取消。方向沿用 [current]。
@@ -110,7 +113,12 @@ Future<SrsBrowseSort?> pickSrsBrowseSort(
       );
   if (column == null || !context.mounted) return null;
   if (column != SrsBrowseSortColumn.field) {
-    return SrsBrowseSort(column: column, ascending: current.ascending);
+    return SrsBrowseSort(
+      column: column,
+      ascending: column == current.column
+          ? current.ascending
+          : column.initialAscending(current: current.ascending),
+    );
   }
   final String? field = await pickSrsBrowseField(
     context,

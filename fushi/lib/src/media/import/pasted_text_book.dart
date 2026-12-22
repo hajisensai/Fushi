@@ -54,6 +54,7 @@ Future<String> importPastedTextBook({
   final Uint8List bytes = await TextToEpub.convertTextInBackground(
     content: text,
     title: title,
+    language: BookLanguageEvidence.none,
   );
   return EpubImporter.import(
     db: db,

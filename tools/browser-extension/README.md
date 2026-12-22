@@ -27,11 +27,12 @@ Anki 能力——一切经本机 Fushi 桌面 App 内置的 Fushi API 服务器�
 | `video-target.js` | 隔离 | 视频页浮层「跟谁定位 / 用什么坐标系」：`fushiMainVideo()` 按全屏元素与可见面积挑正片（不是文档里第一个 `<video>`），`fushiFixedOrigin(parent)` 量出 fixed 浮层父级的包含块（站点给全屏容器 / body 加 transform 时不再是视口）；字幕覆盖层与通用悬浮按钮共用，不依赖任何站点 DOM |
 | `canvas-ocr.js` | 隔离 | canvas 渲染的网页阅读器（BookWalker 等）抓图取词：取不到文本节点、指针下是大块 canvas 时截取其可见像素（首选读 canvas 位图；被跨源污染 / WebGL 读回全透明时经 background `tabs.captureVisibleTab` 截可视区再裁，需 manifest `<all_urls>`）→ `ocrImage`（`POST /api/ocr/image`，app 用漫画 / 视频暂停帧同一套 OCR）→ 命中字交既有查词弹窗；结果（含失败）按画面缓存，翻页类输入 / 窗口重新获得焦点时作废 |
 | `touch-lookup.js` | 隔离 | 触屏点按/长按查词：单指点正文=查词（默认开）、长按≈0.5s=查词（默认关）；复用 content.js 的 `fushiLookupAtPoint`，零新增查词链路，只认 touch 主指针，绝不影响鼠标行为 |
+| `browser-capabilities.js` | SW / 扩展页 | 浏览器能力检测（sidePanel / tabCapture）与安卓判定，缺能力时各入口据此降级 |
 | `mobile-drawer.js` | 隔离 | 移动端字幕列表抽屉：安卓无 chrome.sidePanel，触屏视频页挂边缘 ☰ 钮 + 隐形手势带（点=开关、按住=拖宽自由停位）；横屏右挂仅全屏（页面态让位形态太杂已禁用）、竖屏底挂，内容为 iframe 内嵌 `side-panel.html?fushiEmbed=1`（选轨/跳转/偏移/制卡/查词全套复用）；全屏态压播放器让位并以 adopt 跟随其自重排，几何存 `mobileSubtitleDrawerGeom` |
 | `player-controls.js` | 隔离 | 播放器字幕控制：YouTube 优先挂入 `.ytp-right-controls`，Netflix 优先放在全屏按钮左侧，空间不足时浮到进度条上方，其余站点在视频右上角悬浮；菜单是字幕开关（覆盖层 / 替代原生 / 全轨叠加 / 底色 / 隐藏）+ 沉浸统计开关 + 选字幕轨子页 + 字幕列表 + 时轴偏移（±0.1 与手填秒数）+ 字幕外观快捷面板，全部写既有键或调既有执行端，不新增状态（见「播放器内嵌字幕控制」）。在 App 内浏览器里，悬浮按钮旁多一颗全屏按钮、菜单多一行「全屏」，都调页面脚本的 `window.fushiPageFullscreen.toggle`，真浏览器里不出现 |
 | `netflix-bridge.js` | MAIN | Netflix 专用：JSON.parse hook 抓整集字幕 + 官方 player.seek（避开 DRM M7375） |
 | `youtube-bridge.js` | MAIN | YouTube 专用：按 asbplayer 顺序读取播放器运行态 captionTracks（含 POT）→ Android Innertube → player response，并一次下载完整 srv3/json3 轨；只读、不改宿主 DOM |
-| `stream-bridge.js` | MAIN | 通用流媒体字幕桥（asb 移植）：TVer / Bilibili.tv / Hulu JP / Prime Video 整集字幕拦截 |
+| `stream-bridge.js` | MAIN | 通用流媒体字幕桥（asb 移植）：TVer / Bilibili（bilibili.com）/ Bilibili.tv / Hulu JP / Prime Video 整集字幕拦截 |
 | `THIRD_PARTY_LICENSES.md` | — | 随扩展分发的第三方版权与许可文本（当前含 asbplayer MIT） |
 | `subtitle-adapters.js` | 隔离 | 纯函数字幕解析器：WebVTT/SRT、TTML、Bilibili JSON + Netflix 取词/标题 |
 | `bridge-shim.js` | 隔离 | 垫掉 app 内 WebView 桥（`flutter_inappwebview.callHandler`）→ chrome 消息，复用 vendor/popup.js |
@@ -77,6 +78,18 @@ scripts/generate-content-css.mjs ──▶ 两处 vendor/content.css
    （`fetchWithAutoConfigRetry`；超时不重发）；连接诊断同理。心跳每分钟打一次状态端点，所以 ≤1 分钟自愈。
    设置页打开时也重读一次；状态卡在「恢复自动配置」能解决问题时（有手动覆盖）就地给出该按钮。
 
+### 安卓浏览器
+
+- **Vivaldi**：开发者模式 › 加载已解压，选公共 `Download/Fushi/fushi-browser-extension`。
+- **Edge Canary**：没有「加载已解压」，从 `.crx` 装：设置 › 关于 Microsoft Edge 连点版本号 → 开发者选项 ›
+  Extension install by crx。`browser_extension_crx.dart` 在解压目录旁边打出 `fushi-browser-extension.crx`
+  （CRX3 + ECDSA P-256，钥匙每台设备一把，所以重装 / 升级的扩展 ID 不变）。`.crx` 装上的扩展读不到磁盘上的
+  新 `fushi-defaults.js`，app 更新或改密钥后要重新安装。步骤来自第三方实测，未在真机验证。
+- 缺的 API（微软对照表）：`sidePanel`、`tabCapture`、`windows`、`commands`、`contextMenus`。能力判断只在
+  `browser-capabilities.js`（看 API 在不在，不看 UA）：没有 sidePanel → 菜单按钮改拉页内抽屉
+  `mobile-drawer.js`；没有 tabCapture → 不给 Netflix 录制；设置页「诊断」列出缺的功能。
+- 连另一台设备上的 Fushi：设置页填它的局域网地址 / 端口 / 密钥，并在那台的 Fushi API 设置里允许局域网访问。
+
 ## 自更新流水线
 
 ```
@@ -84,9 +97,12 @@ app 升级
   └─ 启动时 refreshBundledBrowserExtensionIfStale()：磁盘副本指纹 ≠ 内置 → 整目录重解压（新 build）
 浏览器侧（background.js + self-update.js 纯状态机）
   └─ SW 唤醒 / onStartup / onInstalled / 60s 心跳 / 每次查词响应 → 拿 server 下发的 extensionBuild
-       decide(remote, local, reloadedFor, recording)：
+       decide(remote, local, reloadedFor, recording, disk, packed)：
          remote == local        → clear（清 stale 提示/角标）
-         首见新 build           → chrome.runtime.reload()（从磁盘拉新；先置重注入标记）
+         从 .crx 安装            → stale（packed）：不看磁盘、不重载，提示重新安装 .crx
+         磁盘还不是新 build      → wait：不重载、不消耗机会，下次心跳再看（BUG-6330）
+         磁盘持续不是新 build    → stale（wrong-dir）：提示加载的不是 Fushi 维护的目录
+         磁盘已是新 build        → chrome.runtime.reload()（从磁盘拉新；先置重注入标记）
          已 reload 过仍不一致    → stale：图标「↑」角标 + action-popup 提示 + options「版本与更新」卡片
          录制中                 → 跳过本轮（reload 会杀 offscreen 录制）
   └─ reload 后：fushiReinjectPending → 向已打开页面补注 content script（无需手动刷新）
@@ -536,6 +552,7 @@ YouTube 的控制栏锚点与菜单已在离线播放器验证。Netflix 的测�
 | Netflix | JSON.parse hook + 官方 seek（netflix-bridge） | ✅ 已真站点验证（既有） |
 | YouTube | MAIN-world 运行态 captionTracks（POT）→ Android Innertube → player response；服务端 `/api/youtube/captions` 与 live 采样末级兜底 | 待本次真站点复验 |
 | TVer | JSON.parse hook（stream-bridge，asb tver-page 移植） | ⚠️ implemented_unverified |
+| bilibili.com | fetch / XHR 旁路读播放器自己的 `/x/player/(wbi/)v2` 响应（stream-bridge，本仓自加）；`need_login_subtitle` 时如实提示要登录，换分 P 清掉上一 P 的轨 | ⚠️ implemented_unverified（未登录响应形状已对真接口核对，登录后的清单未验） |
 | Bilibili.tv（国际站） | JSON.parse hook，srt/bbjson | ⚠️ implemented_unverified |
 | Hulu（日本） | XHR 响应旁路（ref_id + tracks） | ⚠️ implemented_unverified |
 | Prime Video | 捕获 GetVodPlaybackResources 重放 → TTML | ⚠️ implemented_unverified |

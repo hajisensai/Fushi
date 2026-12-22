@@ -28,7 +28,8 @@ typedef OpUndoRecorder =
 /// - `GET  /api/admin/ops?q=`：列出当前可用的操作（带 `q` 时按检索排序）。
 /// - `GET  /api/admin/ops/describe/:id`：完整描述（含不可用原因）。
 /// - `POST /api/admin/ops/call` `{id, args, yes?}`：以用户身份调用；`yes=true`
-///   等于用户在终端里把该操作的全部表态参数都敲上了。只在进程内有意义的操作拒绝。
+///   等于用户在终端里把该操作的全部表态参数都敲上了；不可恢复的删除
+///   （[OpSpec.irreversibleDelete]）没有它一律 400。只在进程内有意义的操作拒绝。
 ///   给了 [recordUndo] 时，可撤销操作（`op.undo != null`）执行前抓快照、执行后把撤销载荷
 ///   记进操作记录，结果（Map）里带 [kCtlOpsUndoActionIdKey]——CLI 的写操作与 AI 一样能撤销。
 List<CtlRoute> buildOpCatalogRoutes(
@@ -83,6 +84,12 @@ List<CtlRoute> buildOpCatalogRoutes(
     final Map<String, Object?> args = rawArgs == null
         ? const <String, Object?>{}
         : Map<String, Object?>.from(rawArgs as Map);
+    // 与逐条命令同一条规则：不可恢复的删除要用户表过态（`--yes`，或自己给了表态参数）。
+    if (op.decl.irreversibleDelete &&
+        call.optBool('yes') != true &&
+        !op.params.any((OpParam p) => p.userGate && args[p.name] == true)) {
+      throw CtlFailure.badRequest('$id 删除后不能恢复，确认请加 --yes（请求体 yes: true）');
+    }
     final OpInvocation result = await inv.invoke(
       id,
       args,

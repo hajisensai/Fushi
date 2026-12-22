@@ -44,6 +44,7 @@ class SrsTtsSound {
     this.lang,
     this.voices = const <String>[],
     this.speed,
+    this.sentence = false,
   });
 
   /// 要念的纯文字（已去标签 / 注音 / 实体）。
@@ -58,6 +59,9 @@ class SrsTtsSound {
   /// Anki `speed=`；null = 用 TTS 兜底倍速。
   final double? speed;
 
+  /// 念的是例句（`Sentence` 字段）：app 用例句声音念，其余用词语声音。
+  final bool sentence;
+
   /// 伪声音名（放进 `[sound:]`）：载荷是 base64url（不含 `]`、`&`、引号，HTML 属性与
   /// `[sound:]` 词法里都原样保留）。
   String get name {
@@ -66,6 +70,7 @@ class SrsTtsSound {
       if (lang != null) 'l': lang,
       if (voices.isNotEmpty) 'v': voices,
       if (speed != null) 's': speed,
+      if (sentence) 'e': true,
     };
     final String encoded = base64Url
         .encode(utf8.encode(jsonEncode(payload)))
@@ -102,6 +107,7 @@ class SrsTtsSound {
       speed: speed is num && speed.isFinite && speed > 0
           ? speed.toDouble()
           : null,
+      sentence: raw['e'] == true,
     );
   }
 
@@ -111,15 +117,17 @@ class SrsTtsSound {
       other.text == text &&
       other.lang == lang &&
       other.speed == speed &&
+      other.sentence == sentence &&
       _sameList(other.voices, voices);
 
   @override
-  int get hashCode => Object.hash(text, lang, speed, Object.hashAll(voices));
+  int get hashCode =>
+      Object.hash(text, lang, speed, sentence, Object.hashAll(voices));
 
   @override
   String toString() =>
       'SrsTtsSound(${text.length} chars, lang=$lang, voices=$voices, '
-      'speed=$speed)';
+      'speed=$speed, sentence=$sentence)';
 }
 
 bool _sameList(List<String> a, List<String> b) {
@@ -259,8 +267,10 @@ Map<String, String> srsFillTtsAudioFields(
       _ => null,
     };
     if (text == null) continue;
+    final bool sentence =
+        FushiFieldRole.ofFieldName(canonical) == FushiFieldRole.sentenceAudio;
     (out ??= Map<String, String>.of(fields))[e.key] =
-        '[sound:${SrsTtsSound(text: text).name}]';
+        '[sound:${SrsTtsSound(text: text, sentence: sentence).name}]';
   }
   return out ?? fields;
 }
@@ -289,10 +299,14 @@ String srsRenderTtsTags(
   if (!html.contains('[anki:tts')) return html;
   final String term = srsTtsSpeechText(_roleValue(fields, FushiFieldRole.term));
   final String reading = _roleValue(fields, FushiFieldRole.termReading);
+  final String example = srsTtsSpeechText(
+    _roleValue(fields, FushiFieldRole.sentence),
+  );
   return html.replaceAllMapped(_ttsTag, (Match m) {
     if (!enabled) return '';
     String text = srsTtsSpeechText(m.group(2)!);
     if (text.isEmpty) return '';
+    final bool sentence = example.isNotEmpty && text == example;
     if (term.isNotEmpty && text == term && srsTtsHasHan(text)) {
       final String? headword = srsTtsHeadwordText(term: term, reading: reading);
       if (headword == null) return '';
@@ -301,7 +315,7 @@ String srsRenderTtsTags(
     final Map<String, String> attrs = _ttsAttrs(m.group(1)!);
     final double? speed = double.tryParse(attrs['speed'] ?? '');
     return '[sound:${SrsTtsSound(text: text, lang: _nonEmpty(attrs['lang'] ?? ''), voices: <String>[for (final String v in (attrs['voices'] ?? '').split(','))
-      if (v.trim().isNotEmpty) v.trim()], speed: speed != null && speed.isFinite && speed > 0 ? speed : null).name}]';
+      if (v.trim().isNotEmpty) v.trim()], speed: speed != null && speed.isFinite && speed > 0 ? speed : null, sentence: sentence).name}]';
   });
 }
 

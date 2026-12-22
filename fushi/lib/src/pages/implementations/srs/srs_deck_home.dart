@@ -39,20 +39,28 @@ int _srsDeckToday(SrsDeckSummary d) =>
 /// 牌组今天还有没有活（有剩余，或到期数在等 RWKV）。
 bool _srsDeckHasWork(SrsDeckSummary d) => _srsDeckToday(d) > 0 || d.rwkvPending;
 
-/// 「18 待复习 · 2 学习中 · 4 新词」；RWKV 未就绪时到期一项写「准备中」；全零写「今天已完成」。
+/// 「18 待复习 · 2 学习中 · 4 新词」；RWKV 未就绪时到期一项写「准备中」；全零写「今天已完成」，
+/// 或归零的原因（[SrsReviewCell.emptyTitle]）。
 String _srsDeckMeta(SrsDeckSummary d) {
+  final SrsReviewCell review = SrsReviewCell.ofDeck(d);
   final List<String> parts = <String>[
     // 分钟上限决定到期数时（[SrsReviewCell.byMinutes]）：到期数是没用满就不截的全部到期卡，改写今天还剩的复习分钟。
     if (d.reviewCount > 0)
-      SrsReviewCell.ofDeck(d).byMinutes
+      review.byMinutes
           ? t.srs_home_meta_due_minutes(n: d.reviewMinutesLeft!)
-          : t.srs_home_meta_due(n: d.reviewCount),
+          : _srsDueText(review),
     if (d.rwkvPending) t.srs_home_meta_pending,
     if (d.learnCount > 0) t.srs_home_meta_learning(n: d.learnCount),
     if (d.newCount > 0) t.srs_home_meta_new(n: d.newCount),
   ];
-  return parts.isEmpty ? t.srs_home_deck_done : parts.join(' · ');
+  return parts.isEmpty
+      ? review.emptyTitle(t.srs_home_deck_done)
+      : parts.join(' · ');
 }
+
+/// 「18 待复习」；含 RWKV 牌组的卡时「18 待复习（估计）」。
+String _srsDueText(SrsReviewCell review) =>
+    review.describe(t.srs_home_meta_due(n: review.due));
 
 /// 牌组名首字（徽章里画）。
 String _srsDeckInitial(SrsDeckSummary d) =>
@@ -623,6 +631,8 @@ class _SrsTodayPlan extends StatelessWidget {
     final int remaining = data.todayNew + data.todayLearn + data.todayReview;
     final bool pending = data.rwkvPending;
     final bool allDone = remaining == 0 && !pending;
+    final SrsReviewCell review = SrsReviewCell.ofRoots(data.decks);
+    final String? note = review.note;
     final SrsHomeStats? s = stats;
     final int? minutes = s?.minutesFor(remaining);
     final SrsDeckSummary? target = data.firstRootWithWork;
@@ -638,7 +648,7 @@ class _SrsTodayPlan extends StatelessWidget {
         ? null
         : pending
         ? t.srs_home_meta_pending
-        : t.srs_home_all_done;
+        : review.emptyTitle(t.srs_home_all_done);
     final List<String> facts = <String>[
       if (minutes != null && !allDone) t.srs_home_minutes(n: minutes),
       if (s != null && s.doneToday > 0) t.srs_home_done_count(n: s.doneToday),
@@ -670,6 +680,12 @@ class _SrsTodayPlan extends StatelessWidget {
             ],
           ),
         if (facts.isNotEmpty) Text(facts.join(' · '), style: sub),
+        if (note != null)
+          Text(
+            note,
+            key: const ValueKey<String>('srs-home-today-review-note'),
+            style: sub,
+          ),
       ],
     );
     final Widget bar = _SrsTodayBar(
@@ -702,7 +718,7 @@ class _SrsTodayPlan extends StatelessWidget {
           colors.review,
           pending && data.todayReview == 0
               ? '${t.srs_home_meta_due(n: 0)} (${t.srs_home_meta_pending})'
-              : t.srs_home_meta_due(n: data.todayReview),
+              : _srsDueText(review),
         ),
         legendItem(colors.learn, t.srs_home_meta_learning(n: data.todayLearn)),
         legendItem(colors.fresh, t.srs_home_meta_new(n: data.todayNew)),
@@ -737,6 +753,7 @@ class _SrsTodayPlan extends StatelessWidget {
             ? t.srs_home_start_from(name: go.deck.name)
             : null,
         data: data,
+        review: review,
         stats: s,
         target: go,
         horizontal: horizontal,
@@ -801,6 +818,7 @@ class _SrsTodayPoster extends StatelessWidget {
     required this.minutes,
     required this.startFrom,
     required this.data,
+    required this.review,
     required this.stats,
     required this.target,
     required this.horizontal,
@@ -810,7 +828,7 @@ class _SrsTodayPoster extends StatelessWidget {
   final bool pending;
   final bool allDone;
 
-  /// 没有剩余时的大字文案（「准备中」/「今天全部完成」）。
+  /// 没有剩余时的大字文案（「准备中」/「今天全部完成」/ 归零的原因）。
   final String? title;
 
   /// 「约 N 分钟」；算不出或全部完成时为 null。
@@ -819,6 +837,9 @@ class _SrsTodayPoster extends StatelessWidget {
   /// 多个顶层牌组有活时「从「X」开始」；否则 null。
   final String? startFrom;
   final SrsDeckListData data;
+
+  /// 全部顶层牌组合计的到期一格。
+  final SrsReviewCell review;
   final SrsHomeStats? stats;
 
   /// 页头「开始复习」从哪个顶层牌组开始（取色用）；null = 今天没有活。
@@ -841,6 +862,7 @@ class _SrsTodayPoster extends StatelessWidget {
         .on(base)
         .copyWith(color: colors.onContainer.withValues(alpha: 0.85));
     final String? headline = title;
+    final String? note = review.note;
     final Widget figure = headline != null
         ? Text(
             headline,
@@ -855,7 +877,7 @@ class _SrsTodayPoster extends StatelessWidget {
                     .copyWith(color: colors.accent),
           )
         : FushiPosterFigure(
-            value: '$remaining',
+            value: review.mark(remaining),
             unit: t.widget_settings_unit_cards,
             colors: colors,
             size: horizontal
@@ -917,7 +939,7 @@ class _SrsTodayPoster extends StatelessWidget {
               label: pending && data.todayReview == 0
                   ? '${t.srs_home_meta_due(n: 0)} '
                         '(${t.srs_home_meta_pending})'
-                  : t.srs_home_meta_due(n: data.todayReview),
+                  : _srsDueText(review),
             ),
             FushiPosterChip(
               colors: colors,
@@ -928,6 +950,12 @@ class _SrsTodayPoster extends StatelessWidget {
               label: t.srs_home_meta_new(n: data.todayNew),
             ),
           ],
+        ),
+      if (note != null)
+        Text(
+          note,
+          key: const ValueKey<String>('srs-home-today-review-note'),
+          style: caption,
         ),
     ];
     return FushiPosterBlock(
@@ -1378,6 +1406,12 @@ class _SrsDeckDetail extends StatelessWidget {
                 style: small,
               ),
               Text(_srsDeckMeta(deck), style: small),
+              if (SrsReviewCell.ofDeck(deck).note case final String note)
+                Text(
+                  note,
+                  key: const ValueKey<String>('srs-home-detail-review-note'),
+                  style: small,
+                ),
             ],
           ),
         ),
@@ -1621,6 +1655,12 @@ class _SrsDeckPoster extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: caption,
               ),
+              if (SrsReviewCell.ofDeck(deck).note case final String note)
+                Text(
+                  note,
+                  key: const ValueKey<String>('srs-home-detail-review-note'),
+                  style: caption,
+                ),
             ],
           ),
         ),

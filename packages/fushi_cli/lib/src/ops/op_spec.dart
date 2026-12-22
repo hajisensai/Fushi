@@ -39,6 +39,8 @@ typedef OpHandler = Future<Object?> Function(OpArgs args);
 ///   确认）/ `readPath`（只读取、只登记）/ `scopedPath`（限定在 app 管理的根内）/
 ///   `entityRef`（根本不是路径）——默认拒绝；
 /// - id 是「装第三方代码」形状（[kCodeInstallOpId]）的操作必须声明 [installsCode]；
+/// - id 是「删东西」形状（[kDeletionOpId]）的操作不能声明成 [OpRisk.read]：
+///   [irreversibleDelete] 由风险级派生，漏标等于命令行不要求 `--yes`；
 /// - 声明了 [OpParamRole.remoteUrl] 参数（向调用方给的地址发请求，撤销收不回，
 ///   spec §5.2）、[OpParamRole.writePath] 参数（往调用方给的本机路径写文件）或
 ///   [installsCode]（装扩展 / 加仓库 = 执行不可信代码，D9）的操作，必须
@@ -59,6 +61,7 @@ class OpSpec {
     this.confirm = false,
     this.sensitiveResult = false,
     this.installsCode = false,
+    this.deletes = false,
     this.requiresReady = true,
     this.inProcessOnly = false,
     this.exposeToAgent = true,
@@ -85,6 +88,7 @@ class OpSpec {
        confirm = false,
        sensitiveResult = false,
        installsCode = false,
+       deletes = false,
        inProcessOnly = false;
 
   /// 点分域名（`url.import`），稳定，持久化进操作记录。
@@ -117,6 +121,10 @@ class OpSpec {
   /// 执行不可信代码（装扩展、加扩展仓库，spec D9）：声明了就必须先确认。
   final bool installsCode;
 
+  /// 删东西、但 method 不是 `DELETE`、id 里也看不出来（`library.video.archive` 删视频
+  /// 文件）。看得出来的（[kDeletionOpId]）不用写。
+  final bool deletes;
+
   /// app 未初始化完成时直接回 409（绝大多数操作都要 AppModel）。
   final bool requiresReady;
 
@@ -136,6 +144,13 @@ class OpSpec {
 
   /// AI 执行前要不要用户点确认：不可逆，或声明了强制确认。
   bool get needsConfirmation => risk == OpRisk.irreversible || confirm;
+
+  /// 不可恢复的删除：命令行一律要 `--yes` 才发出（`CtlCommandSpec.request`、`op call`）。
+  /// 只由声明派生——命令里不各自判断哪条要确认。删了能撤销的（[OpRisk.write]）不算。
+  bool get irreversibleDelete =>
+      !raw &&
+      risk == OpRisk.irreversible &&
+      (method == 'DELETE' || deletes || kDeletionOpId.hasMatch(id));
 
   /// 路由模式里的 `:name` 段名。
   List<String> get pathSegmentNames => <String>[
@@ -300,6 +315,14 @@ final RegExp kCodeInstallOpId = RegExp(
   r'(install|update|upgrade|add|import|sideload)[a-z0-9-]*$',
 );
 
+/// 「删东西」的操作 id 形状：动作段里有 delete / remove / clear / discard / revoke…
+/// （`anki.pending.discard-failed`、`web.history.clear`）。[OpSpec.irreversibleDelete]
+/// 按它认 `POST` 写法的删除；命中它却声明成只读的操作过不了 [validateOpSpec]。
+final RegExp kDeletionOpId = RegExp(
+  r'\.([a-z0-9]+-)*(delete|remove|clear|purge|discard|forget|revoke|uninstall'
+  r'|erase|wipe)(-[a-z0-9]+)*$',
+);
+
 /// 能装下一个地址 / 路径的参数类型（布尔 / 数字装不下，不管名字）。
 const Set<OpParamType> _addressCapableTypes = <OpParamType>{
   OpParamType.string,
@@ -385,6 +408,17 @@ void validateOpSpec(OpSpec spec) {
     throw ArgumentError(
       '${spec.id}：inPath 参数 $inPath 要与 ${spec.pattern} 的 :段 $segments 一致',
     );
+  }
+  if (!spec.raw &&
+      spec.risk == OpRisk.read &&
+      kDeletionOpId.hasMatch(spec.id)) {
+    throw ArgumentError(
+      '${spec.id}：删东西的操作不能是 read：能撤销标 write，不能撤销标 irreversible'
+      '（命令行据此要求 --yes）',
+    );
+  }
+  if (spec.deletes && spec.risk != OpRisk.irreversible) {
+    throw ArgumentError('${spec.id}：deletes 只标不可恢复的删除（risk: irreversible）');
   }
   if (kCodeInstallOpId.hasMatch(spec.id) && !spec.installsCode) {
     throw ArgumentError(

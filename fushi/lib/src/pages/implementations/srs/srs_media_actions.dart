@@ -9,6 +9,7 @@ import 'dart:ui' as ui;
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:share_plus/share_plus.dart' show XFile;
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/reader/illustration_zoom_viewer.dart';
@@ -21,7 +22,9 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/clipboard_image.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/misc/fushi_share.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/misc/platform_utils.dart';
 
 /// 用原图的 provider 取首帧（含内嵌图、原生 AVIF 解码）。不截卡面，缩放、裁剪、
 /// 出处胶囊都不影响复制结果。ImageStream 每次推给监听者的 ImageInfo 由它释放。
@@ -172,6 +175,34 @@ class SrsImageActions extends StatelessWidget {
 
 enum _VideoAction { expand, copy, save, speed, pip }
 
+/// 把媒体库里的 [file] 交给用户。桌面弹「另存为」并复制过去；手机上交给系统分享面板——那边的
+/// `FilePicker.saveFile` 不带 `bytes` 就抛 `ArgumentError`，带上又要把整段视频读进内存（BUG-6324）。
+///
+/// 返回是否已写到用户选的路径。手机上恒为 false：面板弹出来不等于存好了，结果由系统面板自己反馈。
+Future<bool> _saveMediaFile(File file) async {
+  final String fileName = p.basename(file.path);
+  if (!isDesktopPlatform) {
+    final bool shown = await FushiShare.shareFiles(<XFile>[
+      XFile(file.path, name: fileName),
+    ], subject: fileName);
+    if (!shown) {
+      FushiToast.show(msg: t.srs_action_failed, severity: ToastSeverity.error);
+    }
+    return false;
+  }
+  final String? path = await FilePicker.platform.saveFile(
+    dialogTitle: t.feedback_dev_video_save,
+    fileName: fileName,
+  );
+  if (path == null || path.isEmpty || p.equals(path, file.path)) return false;
+  if (await File(path).exists() &&
+      await FileSystemEntity.identical(path, file.path)) {
+    return false;
+  }
+  await file.copy(path);
+  return true;
+}
+
 /// 原生片段和 WebView 里的视频共用。复制的是当前画面，保存的是媒体库原文件。
 Future<void> showSrsVideoMenu(
   BuildContext context,
@@ -225,16 +256,7 @@ Future<void> showSrsVideoMenu(
         await _copyPicture(frame);
       case _VideoAction.save:
         if (file == null) return;
-        final String? path = await FilePicker.platform.saveFile(
-          dialogTitle: t.feedback_dev_video_save,
-          fileName: p.basename(file.path),
-        );
-        if (path == null || path.isEmpty || p.equals(path, file.path)) return;
-        if (await File(path).exists() &&
-            await FileSystemEntity.identical(path, file.path)) {
-          return;
-        }
-        await file.copy(path);
+        if (!await _saveMediaFile(file)) return;
         FushiToast.show(
           msg: t.feedback_dev_video_saved,
           severity: ToastSeverity.success,

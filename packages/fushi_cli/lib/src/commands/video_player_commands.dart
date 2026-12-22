@@ -122,6 +122,7 @@ const List<CtlCommandSpec> videoPlayerCommands = <CtlCommandSpec>[
     usage: '<暂存卡 id>',
     configure: _configureDiscard,
     build: _buildMineDiscard,
+    deletion: CtlDeletion.irreversible,
     render: _renderMineDiscard,
   ),
   CtlCommandSpec(
@@ -537,7 +538,6 @@ CtlRequestSpec _buildMineDiscard(CtlCommandContext context) {
   if (!RegExp(r'^[1-9]\d*$').hasMatch(id)) {
     throw CtlUsageError('暂存卡 id 必须是正整数：$id');
   }
-  if (!context.flag('yes')) throw const CtlUsageError('丢弃暂存卡需要 --yes 确认');
   return CtlRequestSpec.post(
     '/api/admin/video/mine-queue/$id/discard',
     body: <String, Object?>{..._bookQuery(context), 'confirm': true},

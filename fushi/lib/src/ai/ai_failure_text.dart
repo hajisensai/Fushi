@@ -27,6 +27,8 @@ String aiFailureText(String code) {
     // `kAiEndpointErrorCode`：服务端 2xx 回了一份错误体（多半是接口地址不对）。
     'endpoint_error' => t.ai_error_endpoint,
     'provider_not_configured' => t.ai_error_not_configured,
+    // 本机一侧没预料到的失败（回复解析 / 落盘抛异常），原因已进错误日志。
+    'unexpected' => t.ai_error_unexpected,
     // `kAiContextOverflowCode`：请求超出模型上下文窗口（反馈 GewyVIt5oo）。
     'context_overflow' => t.ai_error_context_overflow,
     // `kAiReasoningUnsupportedCode`：端点 / 模型不收推理档位（BUG-5468）。

@@ -1,5 +1,8 @@
 package eu.kanade.tachiyomi
 
+import eu.kanade.tachiyomi.source.model.SManga
+import mextensionserver.impl.HostReaderImageFormats
+
 import app.fushi.reader.BuildConfig
 
 /**
@@ -20,17 +23,16 @@ object AppInfo {
     fun getVersionName(): String = BuildConfig.VERSION_NAME
 
     /**
-     * Page formats the manga reader can display. Pages are rendered by the
-     * system WebView and sniffed by `manga_page_provider.dart`
-     * (`mangaImageContentType`), which recognises exactly these five.
+     * Page formats the manga reader can display (extensions-lib 1.5). One list for the
+     * desktop sidecar and this host: `mextensionserver.impl.HostReaderImageFormats`,
+     * copied in by `prepareAniyomiSourceApi`.
      */
-    fun getSupportedImageMimeTypes(): List<String> = SUPPORTED_IMAGE_MIME_TYPES
+    fun getSupportedImageMimeTypes(): List<String> = HostReaderImageFormats.mimeTypes
 
-    private val SUPPORTED_IMAGE_MIME_TYPES: List<String> = listOf(
-        "image/jpeg",
-        "image/png",
-        "image/gif",
-        "image/webp",
-        "image/avif",
-    )
+    /**
+     * Highest [SManga.ContentRating] the user allows (tachiyomix 1.7). Fushi has no
+     * content-rating preference, so every rating is allowed (what extensions saw before
+     * 1.7). Same answer as the desktop sidecar's `AppInfo`.
+     */
+    fun getMaxContentRating(): SManga.ContentRating = SManga.ContentRating.Adults
 }

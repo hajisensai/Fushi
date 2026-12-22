@@ -172,6 +172,9 @@ class CastTextSubstitution {
 
   final String source;
   final String replacement;
+
+  /// 只有命中时才解析回填，未用到的待填项不影响其他作品。
+  String get resolvedReplacement => replacement;
   final bool enabled;
   final CastSubstitutionKind kind;
 
@@ -440,7 +443,9 @@ class _SubstitutionMatcher {
         if (e.character == null) entry = e;
       }
     }
-    return entry == null || entry.isPendingName ? null : entry.replacement;
+    return entry == null || entry.isPendingName
+        ? null
+        : entry.resolvedReplacement;
   }
 
   String apply(

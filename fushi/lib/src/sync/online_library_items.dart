@@ -33,6 +33,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart'
     show DuplicatePolicy;
 import 'package:fushi_engine/epub/epub_importer.dart';
+import 'package:fushi_engine/media/import/generated_book_language.dart'
+    show declaredLanguageTag;
 import 'package:fushi_engine/media/manga/manga_storage.dart';
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi_engine/media/video/media_server_video_path.dart';
@@ -462,9 +464,7 @@ class OnlineLibraryApplier {
     final Uint8List bytes = await buildLnReaderOnlineEpubInBackground(
       LnReaderOnlineEpubRequest(
         title: title,
-        languageTag: language is String && language.isNotEmpty
-            ? language
-            : 'und',
+        languageTag: language is String ? declaredLanguageTag(language) : null,
         identifier: lnReaderBookIdentifier(
           descriptor.pluginId,
           descriptor.novelPath,

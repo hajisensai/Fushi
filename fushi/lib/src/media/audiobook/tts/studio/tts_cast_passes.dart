@@ -5,7 +5,9 @@
 /// 回复校验与并表都在这里，测试可以用假的 [TtsCastAsk] 端到端驱动。
 library;
 
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_prompt_roster.dart';
+import 'package:fushi_engine/tts/cast/cast_setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 
@@ -89,17 +91,49 @@ typedef TtsCastAsk = Future<TtsCastReply> Function(String system, String user);
 ///
 /// [onProgress] = 两遍都完成的章数 / 待标章数；[onPhase] = 当前阶段
 /// （[kTtsCastPhaseRoster] / [kTtsCastPhaseLines]）内完成的章数 / 待标章数。
-Future<void> runTtsCastPasses({
+///
+/// 每章做完经 [commit] 存盘：它把本章的改动（第一遍的角色表操作 / 第二遍的归属）应用到
+/// **最新落盘**的选角表上并返回合并结果，后面的章接着用它——标注要跑几十分钟，期间用户和
+/// 补回写进去的改动不能被开跑时的快照盖掉（BUG-6321）。返回最终的选角表。
+Future<TtsCast> runTtsCastPasses({
   required TtsCast cast,
   required Map<int, List<TtsPlanSentence>> bySection,
   required List<int> todo,
   required List<CastTextSubstitution> substitutions,
+  SettingMap settings = SettingMap.empty,
   required TtsCastAsk ask,
-  required Future<void> Function() save,
+  required Future<TtsCast> Function(void Function(TtsCast target) apply) commit,
   required void Function(int done, int total) onProgress,
   required bool Function() isCancelled,
   void Function(String phase, int done, int total)? onPhase,
 }) async {
+  TtsCast working = cast;
+  final List<CastTextSubstitution> promptTable = settings.maskingTable(
+    substitutions,
+  );
+  String instructions(String system) =>
+      settings.isEmpty ? system : '$system\n${settings.instruction}';
+
+  // 两遍都只返回操作与归属，不能要求模型复述原文。仅接受本次请求出现过的标记，
+  // 还原到原角色名后再执行原有别名消歧、声音关联和本地格式校验。
+  List<Object?> restore(List<Object?> items, String user) {
+    if (settings.isEmpty) return items;
+    try {
+      final Object? restored = settings.restoreJson(
+        items,
+        maskedSource: user,
+        original: true,
+      );
+      if (restored is List<Object?>) return restored;
+      throw const FormatException('Expected annotation list');
+    } on FormatException {
+      throw const TtsCastAnnotateFailure(
+        'bad_output',
+        'invalid setting placeholder',
+      );
+    }
+  }
+
   onProgress(0, todo.length);
   // 示例语言跟着正文走（BUG-5466）；惰性取文本，检测只读前两万字。
   final TtsCastScript script = detectTtsCastScript(
@@ -138,7 +172,8 @@ Future<void> runTtsCastPasses({
     final List<bool> flags = ttsCastDialogueFlags(sentences);
     final String where = 'roster, section $section';
     // 这一章的叙述者由这一遍重新登记（重标时不留上一次的）。
-    cast.clearNarrators(section);
+    working.clearNarrators(section);
+    final List<TtsRosterOp> sectionOps = <TtsRosterOp>[];
     // 只对当前这段正文生效的缩小（回复写坏、不是截断）：不带到后面的块。
     TtsCastWindow? retry;
     for (int pos = 0; pos < sentences.length;) {
@@ -152,23 +187,24 @@ Future<void> runTtsCastPasses({
         contextSentences: 0,
       );
       // 每次问都用最新角色表（缩小重问时看得到刚登记的人）。
-      final List<TtsCastCharacter> roster = _orderedRoster(cast);
+      final List<TtsCastCharacter> roster = _orderedRoster(working);
       final CastPromptRoster promptRoster = CastPromptRoster(
         roster: roster,
-        substitutions: substitutions,
+        settings: settings,
+        substitutions: promptTable,
       );
-      final TtsCastReply reply = await ask(
-        rosterSystem,
-        buildTtsRosterUserPrompt(
-          chunk,
-          roster: roster,
-          promptRoster: promptRoster,
-          substitutions: substitutions,
-        ),
+      final String user = buildTtsRosterUserPrompt(
+        chunk,
+        roster: roster,
+        promptRoster: promptRoster,
+        substitutions: promptTable,
       );
+      settings.counts(user);
+      final TtsCastReply reply = await ask(instructions(rosterSystem), user);
       final TtsRosterParseResult? parsed = parseTtsRosterReply(
         reply.text,
         promptRoster: promptRoster,
+        restoreItems: (List<Object?> items) => restore(items, user),
       );
       if (parsed == null) {
         if (!reply.truncated) {
@@ -190,7 +226,8 @@ Future<void> runTtsCastPasses({
           reply.text,
         );
       }
-      applyTtsRosterOps(cast, parsed.ops, section: section);
+      applyTtsRosterOps(working, parsed.ops, section: section);
+      sectionOps.addAll(parsed.ops);
       if (_replyComplete(parsed.end, reply)) {
         pos += chunk.sentences.length;
         retry = null;
@@ -209,7 +246,10 @@ Future<void> runTtsCastPasses({
         retry = null;
       }
     }
-    await save();
+    working = await commit((TtsCast fresh) {
+      fresh.clearNarrators(section);
+      applyTtsRosterOps(fresh, sectionOps, section: section);
+    });
     onPhase?.call(kTtsCastPhaseRoster, done + 1, todo.length);
   }
 
@@ -221,15 +261,16 @@ Future<void> runTtsCastPasses({
     final List<TtsPlanSentence> sentences = bySection[section]!;
     final List<bool> flags = ttsCastDialogueFlags(sentences);
     final String where = 'lines, section $section';
-    final List<TtsCastCharacter> roster = _orderedRoster(cast);
+    final List<TtsCastCharacter> roster = _orderedRoster(working);
     // 自称按章解析：索引带上这一章的第一人称叙述者。
     final TtsCastSpeakerIndex index = TtsCastSpeakerIndex(
       roster,
-      narrators: cast.narratorsOf(section),
+      narrators: working.narratorsOf(section),
     );
     final CastPromptRoster promptRoster = CastPromptRoster(
       roster: roster,
-      substitutions: substitutions,
+      settings: settings,
+      substitutions: promptTable,
     );
     final Map<String, TtsCastLine> annotated = <String, TtsCastLine>{};
     // 滚动上下文：前面最后几句已归属的台词。接着问时与不中断时模型在同一份编号
@@ -243,22 +284,22 @@ Future<void> runTtsCastPasses({
         pos,
         window: linesWindow,
       );
-      final TtsCastReply reply = await ask(
-        linesSystem,
-        buildTtsCastLinesUserPrompt(
-          chunk,
-          roster: roster,
-          promptRoster: promptRoster,
-          recent: recent,
-          narrators: index.narrators,
-          substitutions: substitutions,
-        ),
+      final String user = buildTtsCastLinesUserPrompt(
+        chunk,
+        roster: roster,
+        promptRoster: promptRoster,
+        recent: recent,
+        narrators: index.narrators,
+        substitutions: promptTable,
       );
+      settings.counts(user);
+      final TtsCastReply reply = await ask(instructions(linesSystem), user);
       final TtsCastParseResult? parsed = parseTtsCastReply(
         reply.text,
         chunk.sentences.length,
         speakers: index,
         promptRoster: promptRoster,
+        restoreItems: (List<Object?> items) => restore(items, user),
       );
       if (parsed == null) {
         if (!reply.truncated) {
@@ -312,11 +353,13 @@ Future<void> runTtsCastPasses({
         linesWindow = linesWindow.narrowedTo(chunk, n > half ? n : half);
       }
     }
-    cast.mergeLlm(section, annotated);
-    await save();
+    working = await commit(
+      (TtsCast fresh) => fresh.mergeLlm(section, annotated),
+    );
     onPhase?.call(kTtsCastPhaseLines, done + 1, todo.length);
     onProgress(done + 1, todo.length);
   }
+  return working;
 }
 
 /// 这一块的回复算不算答完：数组闭合了；或只是少了 `]`、输出又没被截断（模型自己

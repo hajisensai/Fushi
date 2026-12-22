@@ -23,8 +23,8 @@ import '../../tool/test_flow/ci_workflows.dart';
 /// 4. 白名单在合并前一定被检查到（拍板 infra-pr-merge-gate-prt-policy）：develop ruleset
 ///    唯一的必过项 `gate` 的两个写入方——本机门 `fushi/tool/local_gate.dart` 与 main.yml 的
 ///    `gate-status`——写 `gate` 前都按同一份 ALLOWED_AUTHORS（从 base 分支读）与同一个标签
-///    判作者，名单外又没许可就不写 `gate`。pr-merge-gate.yml 自己的 author-allowlist 靠
-///    pull_request_target 触发，要仓库 Actions 事件策略显式放开才会跑，只是可见的提示。
+///    判作者，名单外又没许可就不写 `gate`。pr-merge-gate.yml 自己的 author-allowlist 用
+///    pull_request 触发，只是 PR 页上可见的提示。
 File _workflowFile() {
   // 测试的 cwd 是 fushi/，workflow 在仓库根。
   final File file = File('../.github/workflows/pr-merge-gate.yml');
@@ -188,10 +188,15 @@ void main() {
     );
     expect(
       yaml,
-      contains('pull_request_target:'),
+      matches(RegExp(r'^  pull_request:$', multiLine: true)),
+      reason: '作者与标签都在 pull_request 事件里，fork PR 也会触发',
+    );
+    expect(
+      yaml,
+      isNot(matches(RegExp(r'^  pull_request_target:', multiLine: true))),
       reason:
-          'fork PR 的 pull_request 事件拿不到仓库上下文，必须用 '
-          'pull_request_target——而本门要挡的恰恰就是 fork PR',
+          'GitHub 自 2026-12-02 起对公开仓库默认拦 pull_request_target，'
+          '换回去每次都是 startup_failure，提示一次也出不来',
     );
   });
 }

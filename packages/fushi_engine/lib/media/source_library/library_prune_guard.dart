@@ -102,9 +102,7 @@ String? libraryRootSkipReason({
 /// 判失效；子挂载点（`/media/disk2`）掉线后留下的是一个空目录 → 这里拦住，不把那块盘
 /// 上的条目整批删掉。整个库根为空另由 [libraryRootSkipReason] 拦。
 bool isPathInDetachedSubtree(String entryPath, String rootPath) {
-  final String root = p.normalize(rootPath);
-  String dir = p.dirname(p.normalize(entryPath));
-  while (p.isWithin(root, dir)) {
+  for (final String dir in directoriesBetween(entryPath, rootPath)) {
     final Directory d = Directory(dir);
     if (d.existsSync()) {
       try {
@@ -113,9 +111,18 @@ bool isPathInDetachedSubtree(String entryPath, String rootPath) {
         return true;
       }
     }
-    final String parent = p.dirname(dir);
-    if (parent == dir) break;
-    dir = parent;
   }
   return false;
+}
+
+/// [entryPath] 的各级上级目录，从最近的一级往上，到 [rootPath]（不含）为止。纯字符串：护栏 3
+/// 的同步判据（[isPathInDetachedSubtree]）与归档标记落地的异步判据（`video_archive_sync.dart`）
+/// 按同一个次序看。
+Iterable<String> directoriesBetween(String entryPath, String rootPath) sync* {
+  final String root = p.normalize(rootPath);
+  String dir = p.dirname(p.normalize(entryPath));
+  while (p.isWithin(root, dir)) {
+    yield dir;
+    dir = p.dirname(dir);
+  }
 }

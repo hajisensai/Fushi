@@ -13,6 +13,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
+import 'package:fushi/src/creator/mining_tts_fallback.dart' show TtsVoiceUse;
 import 'package:fushi/src/pages/implementations/srs/srs_field_editors.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_note_editor_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_rich_text_controller.dart';
@@ -584,8 +585,8 @@ void main() {
         pickImage: (_) async => null,
         pickAudio: (_) async => null,
         pasteImage: () async => null,
-        synthesizeSpeech: (String text) async {
-          spoken.add(text);
+        synthesizeSpeech: (String text, TtsVoiceUse use) async {
+          spoken.add('${use.name}:$text');
           return (name: 'tts_term_audio.wav', bytes: speech);
         },
       ),
@@ -597,7 +598,7 @@ void main() {
     await tester.tap(_key('srs-sound-tts-SentenceAudio'));
     await _settleMediaAdd(tester, 'srs-sound-tts-SentenceAudio');
     await _save(tester);
-    expect(spoken, <String>['毎日図書館に通っています&。']);
+    expect(spoken, <String>['sentence:毎日図書館に通っています&。']);
     final String name = SrsMediaStore.contentName('tts_term_audio.wav', speech);
     expect(
       await _field(tester, env.store, note, 'SentenceAudio'),
@@ -619,7 +620,7 @@ void main() {
         pickImage: (_) async => null,
         pickAudio: (_) async => null,
         pasteImage: () async => null,
-        synthesizeSpeech: (String text) async => null,
+        synthesizeSpeech: (String text, TtsVoiceUse use) async => null,
       ),
     );
     expect(_key('srs-sound-tts-SentenceAudio'), findsNothing);

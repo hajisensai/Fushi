@@ -165,6 +165,15 @@ void main() {
   ) async {
     await _pump(tester, _sample(phase: SrsCompanionPhases.done));
     expect(find.text(t.srs_review_done), findsOneWidget);
+    // The review page says why nothing is left; the panel repeats it.
+    await _pump(tester, <String, Object?>{
+      ..._sample(phase: SrsCompanionPhases.done),
+      SrsCompanionKeys.doneTitle: t.srs_review_limit_reached_title,
+      SrsCompanionKeys.doneNote: t.srs_review_limit_reached_note(n: 730),
+    });
+    expect(find.text(t.srs_review_done), findsNothing);
+    expect(find.text(t.srs_review_limit_reached_title), findsOneWidget);
+    expect(find.text(t.srs_review_limit_reached_note(n: 730)), findsOneWidget);
     await _pump(tester, _sample(phase: SrsCompanionPhases.unavailable));
     expect(find.text(t.second_screen_now_on_top), findsOneWidget);
     // No phase reads as loading (a spinner: do not settle).
@@ -192,6 +201,37 @@ void main() {
         .whereType<CompanionOpenOnMainMessage>()
         .single;
     expect(open.link, kCompanionReviewLink);
+  });
+
+  testWidgets('not reviewing: estimated counts, the daily limit, and why '
+      'nothing is left', (WidgetTester tester) async {
+    CompanionDailySummary summary(int due, int eligible) =>
+        CompanionDailySummary(
+          dayKey: 'd',
+          srsDue: CompanionSrsDue(
+            newCount: 0,
+            learnCount: 0,
+            reviewCount: due,
+            reviewEstimated: true,
+            reviewEligible: eligible,
+          ),
+        );
+    await _pump(tester, null, summary: summary(400, 1130));
+    expect(
+      find.text(
+        t.srs_count_review_estimated_value(
+          n: t.second_screen_summary_cards_due(n: 400),
+        ),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text(t.srs_review_capped_note(total: 1130, n: 400)),
+      findsOneWidget,
+    );
+    await _pump(tester, null, summary: summary(0, 0));
+    expect(find.text(t.srs_review_above_target_title), findsOneWidget);
+    expect(find.text(t.widget_label_all_caught_up), findsNothing);
   });
 
   testWidgets('not reviewing, no summary yet: Review on top only', (

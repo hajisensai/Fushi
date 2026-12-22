@@ -259,7 +259,7 @@ class CommonBackgroundScene extends LyricVisualizerBackgroundScene {
     }
     _primary.target(context.palette.primary, immediate: !context.motion);
     _secondary.target(context.palette.secondary, immediate: !context.motion);
-    _cover.select(coverPath: _useCover ? context.coverPath : null);
+    _cover.select(cover: _useCover ? context.cover : null);
   }
 
   @override

@@ -21,6 +21,7 @@ import 'package:fushi_core/fushi_core.dart'
     show
         LocalFileDeleteReport,
         RootedPath,
+        StorageRootId,
         StoredPath,
         kInboxImportsArea,
         kPickedVideoCopiesArea,
@@ -46,6 +47,8 @@ import 'package:fushi_engine/media/video/dvd/dvd_disc.dart' show isDvdTitlePath;
 import 'package:fushi_engine/media/video/dvd/dvd_title_path.dart'
     show dvdDiscRootForTitlePath, dvdTitleNumberForPath, dvdTitlePath;
 import 'package:fushi_engine/foundation/engine_paths.dart' show enginePaths;
+import 'package:fushi_engine/foundation/storage_area.dart'
+    show EngineStorageArea;
 import 'package:fushi_engine/sync/ttu_filename.dart' show sanitizeTtuFilename;
 import 'package:fushi_engine/media/video/video_sidecar.dart'
     show listSidecarSubtitles;
@@ -79,6 +82,42 @@ bool isLocalVideoFilePath(String path) {
   final Uri? uri = Uri.tryParse(trimmed);
   if (uri != null && uri.scheme.length > 1) return false;
   return p.isAbsolute(trimmed);
+}
+
+/// `remote_videos` 下第三方视频扩展源的下载子目录名。落在这里的文件是从扩展源下载的，
+/// 不是配对设备上那一份的副本（见 [isDownloadedPeerVideoCopy]）。
+const String kAnimeSourceDownloadsDirName = 'anime_sources';
+
+/// 纯函数：[row] 是不是**从远端下载到本机的副本**——它引用的每一个文件都落在 app 自己的
+/// 受管下载区 [EngineStorageArea.remoteVideos] 里（BUG-6294）。
+///
+/// 判据是落盘事实，不是 id：`bookUid` 只由文件名派生（`singleVideoBookUid`），两台设备各自
+/// 导入同名文件（或同一个 NAS 目录）得到同一个 id，「id 在对端清单里」推不出「本机这份是
+/// 下载来的」。凡是要把一行当副本删掉文件的入口都必须先过这里。
+///
+/// 任何一个文件在别处（用户自己的来源目录、外部路径、流地址、读不出的路径）就不是副本，
+/// 宁可少给入口也不碰用户的原件。
+bool isDownloadedPeerVideoCopy(VideoBookRow row) {
+  final StoredPath? primary = row.videoPath;
+  if (primary == null || !_isPeerDownloadPath(primary)) return false;
+  return (row.playlistJson ?? const <StoredPlaylistEntry>[]).every(
+    (StoredPlaylistEntry entry) => _isPeerDownloadPath(entry.path),
+  );
+}
+
+bool _isPeerDownloadPath(StoredPathElement path) {
+  if (path is! RootedPath) return false;
+  const EngineStorageArea area = EngineStorageArea.remoteVideos;
+  // `androidAltDocuments`（Android 落选的书库候选根）与 `documents` 同布局。
+  if (path.root != area.root &&
+      path.root != StorageRootId.androidAltDocuments) {
+    return false;
+  }
+  return p.posix.isWithin(area.relativePath, path.rel) &&
+      !p.posix.isWithin(
+        p.posix.join(area.relativePath, kAnimeSourceDownloadsDirName),
+        path.rel,
+      );
 }
 
 /// 播放列表（`playlistJson`）各集在本机的路径，下标即集号；没有播放列表 → 空表。读不出

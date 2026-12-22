@@ -121,7 +121,7 @@ void main() {
       <String>['logs']: ('GET', '/api/admin/logs'),
       <String>['pairing']: ('GET', '/api/admin/pairing'),
       <String>['pairing', 'link']: ('POST', '/api/admin/pairing/link'),
-      <String>['pairing', 'revoke', 'peer 1']: (
+      <String>['pairing', 'revoke', 'peer 1', '--yes']: (
         'DELETE',
         '/api/admin/pairing/peers/peer%201',
       ),
@@ -131,14 +131,12 @@ void main() {
       ),
       <String>['libraries', 'ls']: ('GET', '/api/admin/libraries'),
       <String>['libraries', 'contents']: ('GET', '/api/admin/library/contents'),
-      <String>['libraries', 'contents', 'rm', 'book', 'Some Book']: (
+      <String>['libraries', 'contents', 'rm', 'book', 'Some Book', '--yes']: (
         'DELETE',
         '/api/admin/library/contents/books/Some%20Book',
       ),
-      <String>['libraries', 'contents', 'rm', 'video', 'video/a.mkv']: (
-        'DELETE',
-        '/api/admin/library/contents/videos/video%2Fa.mkv',
-      ),
+      <String>['libraries', 'contents', 'rm', 'video', 'video/a.mkv', '--yes']:
+          ('DELETE', '/api/admin/library/contents/videos/video%2Fa.mkv'),
       <String>['jobs', 'rm', 'j1', '--yes']: ('DELETE', '/api/admin/jobs/j1'),
       <String>['tasks']: ('GET', '/api/admin/tasks'),
       <String>['tasks', 'get', 't 1']: ('GET', '/api/admin/tasks/t%201'),
@@ -221,7 +219,10 @@ void main() {
     });
 
     test('libraries rm --purge 走 query', () async {
-      expect(await ctl(<String>['libraries', 'rm', 'lib1', '--purge']), 0);
+      expect(
+        await ctl(<String>['libraries', 'rm', 'lib1', '--purge', '--yes']),
+        0,
+      );
       expect(admin.seen.single.query, <String, String>{'purge': 'true'});
     });
 
@@ -238,6 +239,26 @@ void main() {
         expect(admin.seen.single.query, <String, String>{'confirm': 'true'});
         admin.seen.clear();
       }
+    });
+
+    test('端点声明不可逆的删除：没给 --yes 退 64、不发请求', () async {
+      for (final List<String> args in <List<String>>[
+        <String>['pairing', 'revoke', 'p1'],
+        <String>['libraries', 'rm', 'lib1', '--purge'],
+        <String>['libraries', 'contents', 'rm', 'book', 'b'],
+        <String>['backup', 'rm', 'b.zip'],
+        <String>['profiles', 'rm', '2'],
+        <String>['videos', 'rm', 'v1'],
+        <String>['anki', 'logout', '--discard-unsynced'],
+        <String>['raw', 'DELETE', '/api/admin/profiles/2'],
+        <String>['host', 'DELETE', 'library/videos/v1'],
+      ]) {
+        expect(await ctl(args), 64, reason: args.join(' '));
+        expect('$err', contains('--yes'));
+        expect(admin.seen, isEmpty, reason: args.join(' '));
+      }
+      expect(await ctl(<String>['libraries', 'rm', 'lib1']), 0);
+      expect(await ctl(<String>['anki', 'logout']), 0);
     });
 
     test('scan 的 prune 三态：不给就不发，给了按值发', () async {
@@ -307,10 +328,10 @@ void main() {
       await ctl(<String>['lib']);
       await ctl(<String>['dl', 'rm', 'd1', '--yes']);
       await ctl(<String>['sub']);
-      await ctl(<String>['pair', 'revoke', 'p1']);
+      await ctl(<String>['pair', 'revoke', 'p1', '--yes']);
       await ctl(<String>['indexers']);
       await ctl(<String>['config', 'get']);
-      await ctl(<String>['profile', 'rm', '2']);
+      await ctl(<String>['profile', 'rm', '2', '--yes']);
       expect(
         admin.seen.map((_Seen s) => '${s.method} ${s.path}').toList(),
         <String>[
@@ -350,7 +371,7 @@ void main() {
     });
 
     test('anki logout / landing / config', () async {
-      await ctl(<String>['anki', 'logout', '--discard-unsynced']);
+      await ctl(<String>['anki', 'logout', '--discard-unsynced', '--yes']);
       await ctl(<String>['anki', 'landing', 'off']);
       await ctl(<String>['anki', 'config', '{"deck":"Mining"}']);
       expect(
@@ -758,7 +779,7 @@ void main() {
 
     test('ok:false → 1', () async {
       admin.nextBody = <String, Object?>{'ok': false};
-      expect(await ctl(<String>['pairing', 'revoke', 'ghost']), 1);
+      expect(await ctl(<String>['pairing', 'revoke', 'ghost', '--yes']), 1);
     });
 
     test('4xx 透出服务端 error，401 → 77', () async {
@@ -872,7 +893,7 @@ void main() {
             'GET',
             '/api/admin/host/library/books/k%201/progress',
           ),
-          <String>['videos', 'rm', 'v1']: (
+          <String>['videos', 'rm', 'v1', '--yes']: (
             'DELETE',
             '/api/admin/host/library/videos/v1',
           ),
@@ -1453,7 +1474,7 @@ void main() {
             '/api/downloads/d1/subtitles',
           ),
           <String>['videos']: ('GET', '/api/library/videos'),
-          <String>['videos', 'rm', 'video/x']: (
+          <String>['videos', 'rm', 'video/x', '--yes']: (
             'DELETE',
             '/api/library/videos/video%2Fx',
           ),

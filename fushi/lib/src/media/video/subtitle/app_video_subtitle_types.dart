@@ -154,6 +154,23 @@ class AppVideoSubtitleTarget {
   /// 作品身份没有刮削数据：UI 提示「建议先刮削」（只对视频有意义）。
   bool get missingScrapedData => !isMusic && !work.hasScrapedData;
 
+  /// 换一份作品上下文（改了专名表选择）的副本，其余不变。
+  AppVideoSubtitleTarget withWork(SubtitleWorkContext work) =>
+      AppVideoSubtitleTarget(
+        title: title,
+        work: work,
+        episodes: episodes,
+        unavailable: unavailable,
+        collectionId: collectionId,
+        bookUid: bookUid,
+        sink: sink,
+        trackCounts: trackCounts,
+        frameSource: frameSource,
+        wholeSeason: _wholeSeason,
+        key: _key,
+        settingScopes: _settingScopes,
+      );
+
   /// 音乐库目标（曲目 / 专辑 / 来源）。
   bool get isMusic => sink?.domain == AppSubtitleTargetDomain.music;
 }

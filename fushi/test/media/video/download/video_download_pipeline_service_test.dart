@@ -48,6 +48,7 @@ import 'package:fushi_engine/media/video/subtitle/subtitle_alignment_backup.dart
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart';
+import 'package:fushi_engine/updates/notice_sync_identity.dart';
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi_engine/updates/update_feed_port.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -2543,6 +2544,19 @@ void main() {
     expect(draft.notificationGroup, 'collection:${detail['collectionId']}');
     expect(detail['imagePath'], draft.imagePath);
     expect(detail['publishedAt'], publishedAt);
+    // 跨设备认同一集：作品的外部身份 + 季 / 集，随任务的元数据身份走。
+    final VideoDownloadJobRow job = (await environment.database
+        .getVideoDownloadJob(jobId))!;
+    expect(
+      detail[kNoticeDetailWorkKey],
+      noticeEpisodeWork(
+        provider: job.metadataProvider,
+        externalId: job.externalId,
+        season: 1,
+        episode: 2,
+      ),
+    );
+    expect(detail[kNoticeDetailWorkKey], isNotNull);
     // 抽的那帧顺手就是这集的书架封面。
     final VideoBookRow? book = await environment.database.getVideoBookByBookUid(
       detail['bookUid'] as String,

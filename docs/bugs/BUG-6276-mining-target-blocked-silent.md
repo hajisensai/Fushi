@@ -1,0 +1,6 @@
+## BUG-6276 · mining-target-blocked-silent
+- **报告**：2026-12-18（测 BUG-6273 时在 Windows 实机遇到：复习库还没升级到新代时，设置 › 查词弹窗按钮 ›「添加制卡按钮」点了什么都不发生）
+- **真实性**：✅ 真 bug。卡落进 Fushi 复习时，读制卡落点的 `srsMiningChoicesProvider`（`fushi/lib/src/srs/srs_providers.dart`）在复习库换代途中抛 `SrsStoreNotMigrated` 等代际状态错误；读它的四处各自处理、都不说原因：`_loadPopupMiningSchemeTarget`（`settings_schema_card_creation.dart`）把异常抛进没人接的 `_editScheme`（`popup_header_buttons_list.dart`）→ 编辑器不开、无提示；两处「高级制卡」开窗（`base_source_page.dart` 的 `_openAdvancedMiningDialog`、`dictionary_page_mixin.dart`）同样抛出 → 对话框不开、无提示；设置页「Fushi 复习」分区（`anki_settings_page.dart` `_buildSrsMiningRows`）用 `valueOrNull` → 牌组 / 笔记类型行静默消失。
+- **[x] ① 已修复** — 唯一出口 `fushi/lib/src/srs/srs_mining_target_blocked.dart`：把代际状态错误当成一次没写进复习的制卡结果（`srsGenerationMineFailure`，BUG-5085 的分类码），文案与「打开复习」动作都从它派生（`mineFailureMessage` / `mineFailureToastAction`），与点「+」制卡失败说同一句话。开窗入口（添加 / 编辑制卡按钮、两处高级制卡）先过 `ensureSrsMiningTargetReadable`（provider 接线在 `srs_providers.dart`，提示本体 `readSrsMiningTargetOrNotify` 留在叶子文件、不进 import 环）：库在换代途中就出同款制卡失败提示、不开窗；设置页分区用 `srsMiningTargetBlockedNotice` 出说明横幅 +「打开复习」。别的错误不在这里吞。远端制卡（落在另一台机器）不看本机库。
+- **[x] ② 已加自动化测试** — `fushi/test/srs/srs_mining_target_blocked_test.dart`：分类（要升级 → `srsNeedsMigration`，别的错误 → null）、开窗前检查（要升级 → 不放行 + 失败提示带「打开复习」且点下走同一动作；落 Anki 不读复习库；读得出来放行；别的错误照抛）、设置横幅（有 / 没装「打开复习」两种）、「添加制卡按钮」在落点读不出来时不开编辑器。
+- **备注**：

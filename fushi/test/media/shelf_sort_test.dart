@@ -1,6 +1,8 @@
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:fushi_engine/media/collections/book_series_key.dart'
+    show BookVolumeOrder;
 import 'package:fushi_engine/media/collections/shelf_sort.dart';
 
 /// 排序交互重设计层次 A：排序模式纯函数（naturalCompare + compareShelfSortKeys）。
@@ -90,6 +92,25 @@ void main() {
   });
 
   group('compareShelfSortKeys', () {
+    test('书架「名称」传按卷号的比法：带 CRC 的第 1 卷不排到第 2 卷后（反馈 vnlIdau7AL）', () {
+      const List<String> titles = <String>[
+        '志乃と恋 10 [aaaaaaaa]',
+        '志乃と恋 2 [bbbbbbbb]',
+        '志乃と恋 [cccccccc]',
+      ];
+      final BookVolumeOrder order = BookVolumeOrder(titles);
+      final List<String> sorted = List<String>.of(titles)
+        ..sort(
+          (String a, String b) => compareShelfSortKeys(
+            _key(title: a, tieKey: a),
+            _key(title: b, tieKey: b),
+            ShelfSortMode.title,
+            compareTitles: order.compare,
+          ),
+        );
+      expect(sorted, titles.reversed);
+    });
+
     test('recent：recentScore 大者在前，退 importedAt，再退名称', () {
       expect(
         compareShelfSortKeys(

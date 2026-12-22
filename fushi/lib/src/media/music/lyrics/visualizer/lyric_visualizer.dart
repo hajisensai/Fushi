@@ -11,6 +11,8 @@ library;
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show mapEquals;
+import 'package:fushi_engine/media/music/music_cover_source.dart'
+    show MusicCoverSource;
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -574,7 +576,7 @@ class LyricVisualizerContext {
     required this.seed,
     required this.motion,
     this.fontScale = 1,
-    this.coverPath,
+    this.cover,
     this.title,
     this.artist,
     this.album,
@@ -609,7 +611,9 @@ class LyricVisualizerContext {
 
   /// 歌词字号倍数。
   final double fontScale;
-  final String? coverPath;
+
+  /// 本首封面的来源（目录 / 在线 / 内嵌）；null = 没有封面。
+  final MusicCoverSource? cover;
   final String? title;
   final String? artist;
   final String? album;
@@ -692,7 +696,7 @@ class LyricVisualizerContext {
     int? seed,
     bool? motion,
     double? fontScale,
-    String? coverPath,
+    MusicCoverSource? cover,
     String? title,
     String? artist,
     String? album,
@@ -714,7 +718,7 @@ class LyricVisualizerContext {
     seed: seed ?? this.seed,
     motion: motion ?? this.motion,
     fontScale: fontScale ?? this.fontScale,
-    coverPath: coverPath ?? this.coverPath,
+    cover: cover ?? this.cover,
     title: title ?? this.title,
     artist: artist ?? this.artist,
     album: album ?? this.album,
@@ -741,7 +745,7 @@ class LyricVisualizerContext {
       other.seed == seed &&
       other.motion == motion &&
       other.fontScale == fontScale &&
-      other.coverPath == coverPath &&
+      other.cover == cover &&
       other.title == title &&
       other.artist == artist &&
       other.album == album &&
@@ -763,7 +767,7 @@ class LyricVisualizerContext {
     seed,
     motion,
     fontScale,
-    coverPath,
+    cover,
     title,
     artist,
     album,

@@ -86,9 +86,10 @@ const SrsCustomStudy _custom = SrsCustomStudy(
   states: <SrsCustomStudyState>{SrsCustomStudyState.due},
   tags: <String>['t'],
   source: 'book::k',
+  notes: <String>['n1', 'n2'],
 );
 const String _customJson =
-    '{"mode":"filter","since":7,"days":2,"limit":30,"states":["due"],"tags":["t"],"source":"book::k"}';
+    '{"mode":"filter","since":7,"days":2,"limit":30,"states":["due"],"tags":["t"],"source":"book::k","notes":["n1","n2"]}';
 
 const SrsNoteTypeChangeRequest _typeChange = (
   noteIds: <String>['n1'],

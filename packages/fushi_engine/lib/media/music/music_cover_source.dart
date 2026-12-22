@@ -8,6 +8,22 @@ import 'package:fushi_core/fushi_core.dart';
 /// 封面来源：目录 / 远程封面路径，或「从这个音频文件读内嵌封面」。
 typedef MusicCoverSource = ({String? coverPath, String? embeddedFromPath});
 
+/// 空串当没有；两样都没有回 null（消费方据此判断「有没有封面」，不各自再判空）。
+MusicCoverSource? musicCoverSourceOrNull({
+  String? coverPath,
+  String? embeddedFromPath,
+}) {
+  final String? file = coverPath == null || coverPath.isEmpty
+      ? null
+      : coverPath;
+  final String? embedded = embeddedFromPath == null || embeddedFromPath.isEmpty
+      ? null
+      : embeddedFromPath;
+  return file == null && embedded == null
+      ? null
+      : (coverPath: file, embeddedFromPath: embedded);
+}
+
 /// 纯规则：[albumEmbeddedPath] 是 [MusicAlbumRow.coverTrackUid] 那首的路径（调用方已查好，查不到为 null）。
 MusicCoverSource musicCoverSourceOf({
   MusicTrackRow? track,

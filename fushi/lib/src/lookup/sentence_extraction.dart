@@ -145,8 +145,7 @@ const String kTrailingSentenceChars = '。、！？…‥」』）)】〉》〕�
 /// Walking back from `cursor - 1` directly would land on that `」`, find the
 /// `。` right before it and yield a one-character "sentence"; anchoring on the
 /// delimiter itself yields the real previous sentence `[start, cursor)`. The
-/// single previous-sentence step behind the captured-context sentence list and
-/// the manga mining sentence cut, so both see the same neighbours.
+/// previous-sentence step behind the captured-context sentence list.
 int previousSentenceStart(String text, int cursor) {
   int anchor = cursor - 1;
   while (anchor > 0 &&

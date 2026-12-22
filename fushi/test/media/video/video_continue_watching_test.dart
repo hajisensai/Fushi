@@ -213,6 +213,43 @@ void main() {
     );
   });
 
+  test('直播频道不进继续观看：没有断点也没有下一集；同组的点播条目照常', () {
+    VideoBookRow channel(String uid, String url, {int positionMs = 0}) =>
+        VideoBookRow(
+          bookUid: uid,
+          title: uid,
+          videoPath: rootRegistry.toStored(url),
+          lastPositionMs: positionMs,
+          currentEpisode: 0,
+          lastPlayedAt: 900,
+        );
+    final List<VideoContinueCandidate> items = selectVideoContinueCandidates(
+      local: <VideoBookRow>[
+        // 旧版本按滑动窗口时长误记过断点的台也不进。
+        channel('video/iptv/s-a', 'http://tv/a.m3u8', positionMs: 45000),
+        channel('video/iptv/s-b', 'http://tv/b.m3u8'),
+        channel('video/iptv/s-loose', 'http://tv/l.m3u8', positionMs: 45000),
+        channel('video/iptv/s-film', 'http://tv/film.mp4', positionMs: 45000),
+      ],
+      remote: const <RemoteVideoInfo>[],
+      inputs: _inputs(
+        collectionIdByUid: const <String, int>{
+          'video/iptv/s-a': 1,
+          'video/iptv/s-b': 1,
+        },
+        collectionsById: <int, MediaCollectionRow>{1: _collection(1, 'News')},
+      ),
+    );
+    expect(
+      items.single,
+      isA<VideoContinueLocalCandidate>().having(
+        (VideoContinueLocalCandidate c) => c.book.bookUid,
+        'bookUid',
+        'video/iptv/s-film',
+      ),
+    );
+  });
+
   test('速览「最近」：其余候选在前，再接最近播放的其它条目，已在继续观看里的合集不重复', () {
     final MediaCollectionRow a = _collection(1, 'A');
     final MediaCollectionRow b = _collection(2, 'B');

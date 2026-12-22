@@ -65,6 +65,7 @@ const List<CtlCommandGroup> shelfCommandGroups = <CtlCommandGroup>[
         summary: '把条目移出合集（移空后合集自动删除）',
         usage: '<id> <key...>',
         build: _buildCollectionRemove,
+        deletion: CtlDeletion.recoverable,
         render: _renderStatusResults,
       ),
       CtlCommandSpec(
@@ -126,6 +127,7 @@ const List<CtlCommandGroup> shelfCommandGroups = <CtlCommandGroup>[
         summary: '从条目或合集摘标签',
         usage: '<key|collection:id> <tag...>',
         build: _buildTagRemove,
+        deletion: CtlDeletion.recoverable,
         render: _renderStatusResults,
       ),
     ],
@@ -151,8 +153,9 @@ const List<CtlCommandGroup> shelfCommandGroups = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'rm',
-        summary: '删除书签',
+        summary: '删除书签（需 --yes）',
         usage: '<id>',
+        configure: _configureYes,
         build: _buildBookmarkRm,
         render: _renderDeleted,
       ),
@@ -172,8 +175,9 @@ const List<CtlCommandGroup> shelfCommandGroups = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'rm',
-        summary: '删除一条收藏句',
+        summary: '删除一条收藏句（需 --yes）',
         usage: '<id>',
+        configure: _configureYes,
         build: _buildFavoriteRm,
         render: _renderDeleted,
       ),
@@ -182,6 +186,7 @@ const List<CtlCommandGroup> shelfCommandGroups = <CtlCommandGroup>[
         summary: '清空全部收藏句（需 --yes）',
         configure: _configureYes,
         build: _buildFavoriteClear,
+        deletion: CtlDeletion.irreversible,
       ),
       CtlCommandSpec(
         name: 'export',
@@ -201,12 +206,6 @@ const String _root = '/api/admin/library';
 
 void _configureYes(ArgParser parser) =>
     parser.addFlag('yes', abbr: 'y', negatable: false, help: '确认（必需）');
-
-void _requireYes(CtlCommandContext context) {
-  if (!context.flag('yes')) {
-    throw const CtlUsageError('这一步不可撤销，确认请加 --yes');
-  }
-}
 
 /// 正整数 id 位置参数。
 int _idArg(CtlCommandContext context, int index, String name) {
@@ -356,7 +355,6 @@ CtlRequestSpec _buildCollectionRename(CtlCommandContext context) =>
 
 CtlRequestSpec _buildCollectionRm(CtlCommandContext context) {
   final int id = _idArg(context, 0, 'id');
-  _requireYes(context);
   return CtlRequestSpec(
     'DELETE',
     _collectionPath(id),
@@ -466,7 +464,6 @@ CtlRequestSpec _buildTagEdit(CtlCommandContext context) {
 
 CtlRequestSpec _buildTagRm(CtlCommandContext context) {
   final int id = _idArg(context, 0, 'id');
-  _requireYes(context);
   return CtlRequestSpec(
     'DELETE',
     '$_root/tags/$id',
@@ -598,13 +595,11 @@ CtlRequestSpec _buildFavoriteRm(CtlCommandContext context) =>
       '$_root/favorites/${Uri.encodeComponent(context.positional(0, 'id'))}',
     );
 
-CtlRequestSpec _buildFavoriteClear(CtlCommandContext context) {
-  _requireYes(context);
-  return const CtlRequestSpec.post(
-    '$_root/favorites/clear',
-    body: <String, Object?>{'confirm': true},
-  );
-}
+CtlRequestSpec _buildFavoriteClear(CtlCommandContext context) =>
+    const CtlRequestSpec.post(
+      '$_root/favorites/clear',
+      body: <String, Object?>{'confirm': true},
+    );
 
 void _configureFavoriteExport(ArgParser parser) => parser
   ..addOption(

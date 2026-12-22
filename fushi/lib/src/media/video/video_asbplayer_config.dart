@@ -33,9 +33,27 @@ class VideoAsbplayerConfig {
     10,
   ];
 
-  /// 长步进秒数的合法区间（[longSeekSeconds]）。decode 与设置页 stepper 共用。
-  static const int longSeekSecondsMin = 5;
+  /// 两种步进能取的最小秒数：播放器定位的最小单位 1 毫秒。
+  static const double seekStepSecondsMin = 0.001;
+
+  /// 步进秒数保留的小数位数（精确到毫秒，与播放器定位精度一致）。
+  static const int seekStepDecimals = 3;
+
+  /// 短 / 长步进秒数的上限。decode 与设置页共用。
+  static const int seekSecondsMax = 30;
   static const int longSeekSecondsMax = 300;
+
+  /// 步进秒数的唯一归一入口：取整到毫秒、夹进
+  /// [[seekStepSecondsMin], [max]]；整秒存成 int，界面文案才会是「3s」而不是「3.0s」。
+  /// 非正数 / 非有限值不是步进，返回 null。
+  static num? normalizeSeekStepSeconds(num raw, {required int max}) {
+    if (!raw.isFinite || raw <= 0) return null;
+    final int ms = (raw.clamp(seekStepSecondsMin, max) * 1000).round();
+    return ms % 1000 == 0 ? ms ~/ 1000 : ms / 1000;
+  }
+
+  /// 步进秒数 → 实际跳转毫秒（所有执行步进的地方共用这一处换算）。
+  static int seekStepMs(num seconds) => (seconds * 1000).round();
 
   static const VideoAsbplayerConfig defaults = VideoAsbplayerConfig(
     seekSeconds: 3,
@@ -51,12 +69,21 @@ class VideoAsbplayerConfig {
     holdSeekForwardSpeed: true,
   );
 
-  final int seekSeconds;
+  /// 短步进秒数，默认 3；可带小数（精确到毫秒），整秒恒为 int。合法区间
+  /// [seekStepSecondsMin]..[seekSecondsMax]。
+  final num seekSeconds;
+
+  /// 短步进实际跳的毫秒数。
+  int get seekMs => seekStepMs(seekSeconds);
 
   /// 第二档「长步进」秒数（快捷键 `videoLongSeekBackward/Forward`、控制条
   /// `VideoControlItem.longSeekBackward/Forward`）。默认 30，合法区间
-  /// [longSeekSecondsMin]..[longSeekSecondsMax]；旧档无此键时取默认。
-  final int longSeekSeconds;
+  /// [seekStepSecondsMin]..[longSeekSecondsMax]；旧档无此键时取默认。可带小数，
+  /// 整秒恒为 int（同 [seekSeconds]）。
+  final num longSeekSeconds;
+
+  /// 长步进实际跳的毫秒数。
+  int get longSeekMs => seekStepMs(longSeekSeconds);
   final double speedStep;
   final double longPressSpeed;
 
@@ -99,8 +126,8 @@ class VideoAsbplayerConfig {
   final bool holdSeekForwardSpeed;
 
   VideoAsbplayerConfig copyWith({
-    int? seekSeconds,
-    int? longSeekSeconds,
+    num? seekSeconds,
+    num? longSeekSeconds,
     double? speedStep,
     int? doubleTapSeekSeconds,
     double? longPressSpeed,
@@ -151,15 +178,17 @@ class VideoAsbplayerConfig {
       final Object? raw = jsonDecode(json);
       if (raw is! Map<String, dynamic>) return defaults;
       return VideoAsbplayerConfig(
-        seekSeconds: _readInt(
+        seekSeconds: _readSeekStep(
           raw['seekSeconds'],
           defaults.seekSeconds,
-        ).clamp(1, 30),
+          max: seekSecondsMax,
+        ),
         // 旧档无此键 → 默认 30；越界值夹回合法区间。
-        longSeekSeconds: _readInt(
+        longSeekSeconds: _readSeekStep(
           raw['longSeekSeconds'],
           defaults.longSeekSeconds,
-        ).clamp(longSeekSecondsMin, longSeekSecondsMax),
+          max: longSeekSecondsMax,
+        ),
         speedStep: _readDouble(
           raw['speedStep'],
           defaults.speedStep,
@@ -196,10 +225,8 @@ class VideoAsbplayerConfig {
     }
   }
 
-  static int _readInt(Object? raw, int fallback) {
-    if (raw is num) return raw.round();
-    return fallback;
-  }
+  static num _readSeekStep(Object? raw, num fallback, {required int max}) =>
+      (raw is num ? normalizeSeekStepSeconds(raw, max: max) : null) ?? fallback;
 
   static double _readDouble(Object? raw, double fallback) {
     if (raw is num) return raw.toDouble();

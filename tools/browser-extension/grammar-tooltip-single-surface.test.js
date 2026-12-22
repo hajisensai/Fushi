@@ -493,6 +493,31 @@ test('BUG-2734：注入值大于 innerHeight / 非法时不放大视口', () => 
   }
 });
 
+test('反馈 7IckviGExW：变形说明逐字进浮层，空格与换行不丢', () => {
+  // 全部内置变形表的英文原文 + 各界面语言译文都走一遍真 createDeinflectionTag。
+  const dir = path.join(__dirname, '..', '..', 'fushi', 'assets', 'transforms');
+  const texts = new Set();
+  for (const file of fs.readdirSync(dir)) {
+    if (!file.endsWith('.json')) continue;
+    const { transforms } = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+    for (const t of Object.values(transforms || {})) if (t.description) texts.add(t.description);
+  }
+  for (const file of fs.readdirSync(path.join(dir, 'i18n'))) {
+    const table = JSON.parse(fs.readFileSync(path.join(dir, 'i18n', file), 'utf8'));
+    Object.values(table).forEach((v) => texts.add(v));
+  }
+  assert.ok([...texts].some((t) => t.includes('an indirect way of saying')));
+  const env = loadTooltip();
+  for (const text of texts) {
+    const tag = realTag(env, 'x', text);
+    env.ctx.showGrammarTooltip(tag, true);
+    assert.strictEqual(tooltipOf(env).querySelector('.grammar-tooltip-body').textContent, text);
+  }
+  const css = fs.readFileSync(path.join(__dirname, 'vendor', 'popup.css'), 'utf8');
+  assert.match(css, /\.grammar-tooltip-body \{[^}]*white-space: pre-wrap;/,
+    '说明里的换行靠 pre-wrap 保留');
+});
+
 /**
  * 让浮层量出给定尺寸：浮层是懒创建的，先跑一次拿到节点再钉死它的 rect，
  * 返回一个取当前浮层的 getter。

@@ -89,6 +89,7 @@ abstract final class BackupMergeDatabaseHandle {
       'compareSyncStamps',
       'isWebHistorySuppressed',
       'kActivityMediaGame',
+      'kRemoteMangaIndexMetadata',
       'newerSyncStamp',
       'syncStampNewer',
       'syncStampNewerSql',
@@ -150,8 +151,10 @@ abstract final class BackupMergeDatabaseHandle {
       'HostedManifestKind',
       'ManifestKind',
       'MediaLinksManifestKind',
+      'NoticeStatesManifestKind',
       'OnlineLibraryManifestKind',
       'TagsManifestKind',
+      'VideoArchiveMarksManifestKind',
     },
     'package:fushi_engine/sync/kinds/sync_kind.dart': <String>{
       'SyncKind',

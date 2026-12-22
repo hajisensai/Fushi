@@ -5,11 +5,13 @@
 library;
 
 import 'dart:async';
+import 'dart:io' show IOException;
 import 'dart:math' as math;
 
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatFailure;
 import 'package:fushi_engine/epub/epub_book.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_line_direction.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/cast/cast_name_referent_pass.dart';
@@ -234,12 +236,13 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     String message;
     try {
       final CastNameReferentSummary done = await runTtsCastNameReferents(
+        settings: await SettingMap.load(),
         cast: _cast,
         plan: plan,
         table: series.substitutions,
         roster: series.roster,
         ask: asker.ask,
-        save: _saveCast,
+        commit: _updateCast,
       );
       message = done.failure == null
           ? t.tts_name_referents_done(
@@ -249,6 +252,10 @@ class _TtsStudioPageState extends State<TtsStudioPage>
           : t.tts_name_referents_failed(code: done.failure!);
     } on AiChatFailure catch (e) {
       message = t.tts_name_referents_failed(code: aiFailureText(e.message));
+    } on FormatException {
+      message = t.tts_name_referents_failed(code: 'invalid_setting_map');
+    } on IOException {
+      message = t.tts_name_referents_failed(code: 'io_error');
     } finally {
       asker.close();
     }
@@ -606,34 +613,28 @@ class _TtsStudioPageState extends State<TtsStudioPage>
   }
 
   /// 单句重生成 = 换种子重录（设计 §6）：给选中的句写下新种子。支持种子的引擎按新
-  /// 种子算缓存键、自然重合成；不支持的照旧靠任务开始时丢掉这些句的缓存。选角表从
-  /// 盘上重读再改（标注 / 补回可能在别处改过它），只动这几句的种子。
+  /// 种子算缓存键、自然重合成；不支持的照旧靠任务开始时丢掉这些句的缓存。走串行
+  /// 读-改-写（[TtsCastStore.update]），只动这几句的种子，不覆盖并发的标注 / 补回。
   Future<void> _reseedSelected() async {
     final TtsBookPlan? plan = _plan;
     if (plan == null) return;
-    try {
-      final TtsCastStore store = ttsCastStoreFor(widget.appModel);
-      final TtsCast fresh = await store.load(widget.bookKey);
-      final math.Random random = math.Random();
-      for (final int index in _regenSelected) {
-        if (index < 0 || index >= plan.length) continue;
-        final TtsPlanSentence s = plan.sentences[index];
-        fresh.setLineSeed(
-          s.section,
-          s.matchStart,
-          random.nextInt(CastLineLimits.maxSeed),
-        );
+    final math.Random random = math.Random();
+    final List<({int section, int matchStart, int seed})> seeds =
+        <({int section, int matchStart, int seed})>[
+          for (final int index in _regenSelected)
+            if (index >= 0 && index < plan.length)
+              (
+                section: plan.sentences[index].section,
+                matchStart: plan.sentences[index].matchStart,
+                seed: random.nextInt(CastLineLimits.maxSeed),
+              ),
+        ];
+    if (seeds.isEmpty) return;
+    await _updateCast((TtsCast fresh) {
+      for (final ({int section, int matchStart, int seed}) s in seeds) {
+        fresh.setLineSeed(s.section, s.matchStart, s.seed);
       }
-      await store.save(widget.bookKey, fresh);
-      if (!mounted) return;
-      setState(() {
-        fresh.series = _cast.series;
-        _cast = fresh;
-      });
-    } catch (e, stack) {
-      ErrorLogService.instance.log('TtsStudio.reseed', e, stack);
-      FushiToast.show(msg: t.audiobook_studio_failure_internal);
-    }
+    }, logSource: 'TtsStudio.reseed');
   }
 
   /// 读不出的选角表 / 系列档案按空处理（记日志），不挡制作台其它功能。
@@ -694,12 +695,23 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     }
   }
 
-  Future<void> _saveCast() async {
+  /// 改选角表：在最新落盘的选角表上做 [edit]（[TtsCastStore.update] 串行
+  /// 读-改-写：后台补回 / 标注同时写入时谁也不覆盖谁），再换上存盘后的选角表。
+  Future<TtsCast?> _updateCast(
+    void Function(TtsCast cast) edit, {
+    String logSource = 'TtsStudio.saveCast',
+  }) async {
     try {
-      await ttsCastStoreFor(widget.appModel).save(widget.bookKey, _cast);
+      final TtsCast fresh = await ttsCastStoreFor(
+        widget.appModel,
+      ).update(widget.bookKey, edit);
+      fresh.series = _series?.voices ?? _cast.series;
+      if (mounted) setState(() => _cast = fresh);
+      return fresh;
     } catch (e, stack) {
-      ErrorLogService.instance.log('TtsStudio.saveCast', e, stack);
+      ErrorLogService.instance.log(logSource, e, stack);
       FushiToast.show(msg: t.audiobook_studio_failure_internal);
+      return null;
     }
   }
 
@@ -830,25 +842,40 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       ],
     );
     if (picked == null || !mounted || _castLocked) return;
+    final String? presetId = picked.isEmpty ? null : picked;
+    final SeriesCastProfile? series = _series;
+    final TtsVoiceScope scope = _voiceScope;
     bool seriesChanged = false;
     setState(() {
       seriesChanged = setTtsCastVoice(
         cast: _cast,
-        series: _series,
+        series: series,
         speaker: speaker,
-        presetId: picked.isEmpty ? null : picked,
-        scope: _voiceScope,
+        presetId: presetId,
+        scope: scope,
       );
     });
-    await _saveCast();
+    await _updateCast((TtsCast fresh) {
+      if (seriesChanged) {
+        fresh.voices.remove(speaker);
+      } else {
+        setTtsCastVoice(
+          cast: fresh,
+          series: null,
+          speaker: speaker,
+          presetId: presetId,
+          scope: TtsVoiceScope.book,
+        );
+      }
+    });
     if (seriesChanged) {
       await _updateSeries(
         (SeriesCastProfile fresh) => setTtsCastVoice(
           cast: _cast,
           series: fresh,
           speaker: speaker,
-          presetId: picked.isEmpty ? null : picked,
-          scope: _voiceScope,
+          presetId: presetId,
+          scope: scope,
         ),
       );
     }
@@ -873,7 +900,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
         to: to,
       ),
     );
-    await _saveCast();
+    await _updateCast((TtsCast fresh) => fresh.renameSpeaker(from, to));
     await _updateSeries(
       (SeriesCastProfile fresh) => fresh.renameCharacter(from, to),
     );
@@ -964,7 +991,11 @@ class _TtsStudioPageState extends State<TtsStudioPage>
           ..addAll(next),
       );
     } else {
-      await _saveCast();
+      await _updateCast(
+        (TtsCast fresh) => fresh.retryVoices
+          ..clear()
+          ..addAll(next),
+      );
     }
   }
 
@@ -1194,7 +1225,9 @@ class _TtsStudioPageState extends State<TtsStudioPage>
         to: target,
       ),
     );
-    await _saveCast();
+    await _updateCast(
+      (TtsCast fresh) => fresh.renameSpeaker(kTtsUnknown, target),
+    );
     await _updateSeries(
       (SeriesCastProfile fresh) => fresh.renameCharacter(kTtsUnknown, target),
     );
@@ -1226,10 +1259,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
           initialSection: initial,
           reviewOnly: reviewOnly,
           cast: _cast,
-          onChanged: () async {
-            if (mounted) setState(() {});
-            await _saveCast();
-          },
+          onUpdate: _updateCast,
         ),
       ),
     );

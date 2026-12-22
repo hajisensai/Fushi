@@ -12,7 +12,7 @@
 //      只能出现在挂了审批门的 job 里；
 //   2. 发布 job 的环境表达式逐字相同（两条 workflow 同 tag 都停在门口，批两次 = 一次完整发版）；
 //   3. 发布 job 取包的 artifact 保留期盖住 30 天审批窗口。
-// 流程文档：docs/agent/build.md「正式版预构建与审批发布」。
+// 流程文档：docs/agent/release.md「正式版预构建与审批发布」。
 
 import 'package:test/test.dart';
 

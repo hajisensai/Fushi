@@ -8,6 +8,9 @@
 /// - [deck] String: the deck title as the top screen shows it.
 /// - [phase] String: one of [SrsCompanionPhases].
 /// - [newCount] / [learnCount] / [reviewCount] int: remaining counts.
+/// - [reviewEstimated] bool: [reviewCount] includes estimated (RWKV) cards.
+/// - [doneTitle] / [doneNote] String: what the top screen's finished page
+///   says (why nothing is left); empty until the session is finished.
 /// - [intervals] `List<String>` (4 entries, ratings 1..4): the answer
 ///   buttons' next-interval labels exactly as the top screen shows them;
 ///   empty strings when the page hides / cannot compute them.
@@ -21,6 +24,9 @@ abstract final class SrsCompanionKeys {
   static const String newCount = 'newCount';
   static const String learnCount = 'learnCount';
   static const String reviewCount = 'reviewCount';
+  static const String reviewEstimated = 'reviewEstimated';
+  static const String doneTitle = 'doneTitle';
+  static const String doneNote = 'doneNote';
   static const String intervals = 'intervals';
   static const String canUndo = 'canUndo';
   static const String busy = 'busy';

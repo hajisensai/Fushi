@@ -80,6 +80,11 @@ abstract interface class AiWireAdapter {
   /// 所配端点 + 模型收不收推理档位字段：推理档位设置是否有意义的唯一判据。
   bool acceptsReasoningEffort({required Uri baseUrl, required String model});
 
+  /// 所配端点能不能**显式关掉**思考：推理档位「关闭」（[AiReasoningEffort.off]）
+  /// 提不提供、发不发的唯一判据。只有认得这家关闭开关的才是 true；「不发推理字段」
+  /// 只是厂商默认，不算关闭（BUG-6285）。
+  bool canDisableReasoning({required Uri baseUrl, required String model});
+
   /// 语音转录端点；这家协议没有转录端点为 null。
   Uri? transcriptionUri(Uri baseUrl);
 }
@@ -104,3 +109,29 @@ String aiSystemText(List<AiChatMessage> messages) => messages
     .where((AiChatMessage m) => m.isSystem)
     .map((AiChatMessage m) => m.content)
     .join('\n\n');
+
+/// 这次请求实际生效的推理档位：载荷构造与 `effectiveAiReasoningEffort` 共用这一处。
+/// - [AiReasoningEffort.off]：这家认得关闭开关（[AiWireAdapter.canDisableReasoning]）
+///   才是 off，否则按 [AiReasoningEffort.none]（不发）；
+/// - 档位（[AiReasoningEffort.isLevel]）：所配模型收（[AiWireAdapter.acceptsReasoningEffort]）
+///   才发，否则 none——档位跟着提供商存，换到不收的模型期间只是不生效，不会让请求 400。
+extension AiWireReasoning on AiWireAdapter {
+  AiReasoningEffort effectiveReasoningEffort(AiProviderConfig provider) {
+    final AiReasoningEffort stored = provider.reasoningEffort;
+    if (stored == AiReasoningEffort.off) {
+      return canDisableReasoning(
+            baseUrl: provider.baseUrl,
+            model: provider.model,
+          )
+          ? AiReasoningEffort.off
+          : AiReasoningEffort.none;
+    }
+    return stored.isLevel &&
+            acceptsReasoningEffort(
+              baseUrl: provider.baseUrl,
+              model: provider.model,
+            )
+        ? stored
+        : AiReasoningEffort.none;
+  }
+}

@@ -24,6 +24,11 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const {
+  assertBuildersDelegate,
+  exportedOutputs,
+  loadGlossaryExporter,
+} = require('../pages/_popup_glossary_export_host.js');
 
 const popupSrc = fs.readFileSync(
   path.resolve(__dirname, '..', '..', 'assets', 'popup', 'popup.js'),
@@ -49,13 +54,30 @@ vm.runInContext(
 );
 const rewriteExportedGlossaryAnchors = context.__fn;
 
-// ---- 两个导出构建器都必须在序列化前调用它（调用点源级判据） ----------------
-const callSites = popupSrc.match(/rewriteExportedGlossaryAnchors\(tempDiv\);/g) || [];
-assert.ok(
-  callSites.length >= 2,
-  `both export builders (constructGlossaryHtml / constructSingleGlossaryHtml) must call ` +
-  `rewriteExportedGlossaryAnchors(tempDiv); found ${callSites.length} call site(s)`,
-);
+// ---- 两份导出字段里的交叉引用都已改写（真执行 constructGlossaryFields） ------
+{
+  const exporter = loadGlossaryExporter({
+    expression: 'belong', reading: '',
+    glossaries: [{
+      dictionary: 'D', definitionTags: '', termTags: '',
+      content: { tag: 'div', content: [
+        { tag: 'a', href: 'entry://belong', content: 'belong' },
+        { tag: 'a', href: '/kindred_1', content: 'kindred' },
+        { tag: 'a', href: 'https://example.com/x', content: 'site' },
+      ] },
+    }],
+    frequencies: [], pitches: [],
+  });
+  assertBuildersDelegate(exporter);
+  for (const { name, html } of exportedOutputs(exporter, 'D')) {
+    const hrefs = [...html.matchAll(/ href="([^"]*)"/g)].map((m) => m[1]);
+    assert.deepStrictEqual(
+      hrefs,
+      ['fushi://lookup?word=belong', 'fushi://lookup?word=kindred', 'https://example.com/x'],
+      `${name} must carry rewritten cross references; got ${html}`,
+    );
+  }
+}
 
 // ---- 最小 fake DOM：querySelectorAll('a[href]') + 锚点三方法 + childNodes ------
 function textNode(text) {

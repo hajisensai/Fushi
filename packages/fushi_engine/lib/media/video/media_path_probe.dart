@@ -36,6 +36,9 @@
 //     「暂不可用」，所以无时限：卷卡着就等它恢复（[whenMediaVolumeRecovered]）再问，
 //     永远给出真实的「在 / 不在」。同样异步、不占 UI，并共用同路径合并、同卷并发上限与
 //     卡住标记，不往卡住的挂载上叠 stat。
+//
+// 目录的问法 [probeMediaDirectory] 是 [probeMediaPath] 的同类（有界、推测性路径专用），
+// 与文件探测共用同一套并发上限与卡住标记。
 
 import 'dart:async';
 import 'dart:io';
@@ -54,6 +57,21 @@ enum MediaPathPresence {
   missing,
 
   /// 卷没在时限内答复（网络盘卡住 / 探测出错）：暂时不知道，按「暂不可用」处理。
+  unavailable,
+}
+
+/// 目录探测 [probeMediaDirectory] 的四态结果。
+enum MediaDirectoryState {
+  /// 目录在，里面有东西。
+  populated,
+
+  /// 目录在，是空的（网络盘 / 移动硬盘没挂时留下的挂载点就是这样）。
+  empty,
+
+  /// 卷答复了：没有这个目录。
+  missing,
+
+  /// 卷没在时限内答复，或目录列不出来（没权限 / IO 错误）：不知道。
   unavailable,
 }
 
@@ -87,11 +105,15 @@ class _VolumeStalledSkip implements Exception {
 /// 路径 → 正在飞的底层 stat。完成即移除。
 final Map<String, Future<bool>> _inFlight = <String, Future<bool>>{};
 
+/// 目录 → 正在飞的底层目录探测。完成即移除。
+final Map<String, Future<MediaDirectoryState>> _directoriesInFlight =
+    <String, Future<MediaDirectoryState>>{};
+
 /// 卷键 → 该卷上已超时、尚未返回的 stat 个数。
 final Map<String, int> _stalledVolumes = <String, int>{};
 
 /// 已经记过「卡住」的 stat（同一个 Future 只记一次）。
-final Set<Future<bool>> _stalledQueries = <Future<bool>>{};
+final Set<Future<Object?>> _stalledQueries = <Future<Object?>>{};
 
 /// 卷键 → 等它恢复的调用方。
 final Map<String, List<Completer<void>>> _recoveryWaiters =
@@ -103,6 +125,7 @@ final Map<String, List<Completer<void>>> _recoveryWaiters =
 void debugOverrideMediaPathExists(MediaPathExistsQuery? query) {
   _existsQuery = query ?? _defaultExists;
   _inFlight.clear();
+  _directoriesInFlight.clear();
   _volumeActive.clear();
   for (final List<Completer<void>> queued in _volumeQueue.values) {
     for (final Completer<void> slot in queued) {
@@ -171,19 +194,72 @@ Future<MediaPathPresence> probeMediaPath(
   Duration timeout = kMediaPathProbeTimeout,
 }) async {
   if (path.isEmpty) return MediaPathPresence.missing;
-  final String volume = mediaVolumeKeyOf(path);
+  final bool? exists = await _askBounded<bool>(
+    _inFlight,
+    path,
+    mediaVolumeKeyOf(path),
+    _existsQuery,
+    timeout,
+  );
+  return switch (exists) {
+    true => MediaPathPresence.present,
+    false => MediaPathPresence.missing,
+    null => MediaPathPresence.unavailable,
+  };
+}
+
+/// 有界异步探测目录 [path] 在不在、空不空（见文件头）。永不抛异常、永不同步碰文件系统；
+/// 只取第一个条目，不整份列目录。用途同 [probeMediaPath]：只给推测性路径。
+Future<MediaDirectoryState> probeMediaDirectory(
+  String path, {
+  Duration timeout = kMediaPathProbeTimeout,
+}) async {
+  if (path.isEmpty) return MediaDirectoryState.missing;
+  return await _askBounded<MediaDirectoryState>(
+        _directoriesInFlight,
+        path,
+        // 目录可能就是卷根本身（`/mnt/nas`）：按它里面的路径取卷键，与该卷上的文件同键。
+        mediaVolumeKeyOf(
+          path.endsWith('/') || path.endsWith(r'\') ? '${path}_' : '$path/_',
+        ),
+        _directoryState,
+        timeout,
+      ) ??
+      MediaDirectoryState.unavailable;
+}
+
+Future<MediaDirectoryState> _directoryState(String path) async {
+  final Directory dir = Directory(path);
+  if (!await dir.exists()) return MediaDirectoryState.missing;
+  return await dir.list(followLinks: false).isEmpty
+      ? MediaDirectoryState.empty
+      : MediaDirectoryState.populated;
+}
+
+/// 有界地问卷 [volume] 上的 [path] 一次；卷卡着 / 超时 / 探测出错答 null（暂不可用）。
+Future<T?> _askBounded<T extends Object>(
+  Map<String, Future<T>> inFlight,
+  String path,
+  String volume,
+  Future<T> Function(String path) ask,
+  Duration timeout,
+) async {
   // 卷卡着：不再往卡住的挂载上压新的 stat，直接答「暂不可用」。
-  if (_stalledVolumes.containsKey(volume)) return MediaPathPresence.unavailable;
-  final Future<bool> query = _inFlight[path] ??= _startQuery(path, volume);
+  if (_stalledVolumes.containsKey(volume)) return null;
+  final Future<T> query = inFlight[path] ??= _startQuery<T>(
+    inFlight,
+    path,
+    volume,
+    ask,
+  );
   try {
-    final bool exists = await query.timeout(timeout);
-    return exists ? MediaPathPresence.present : MediaPathPresence.missing;
+    return await query.timeout(timeout);
   } on TimeoutException {
     _markStalled(volume, query);
-    return MediaPathPresence.unavailable;
+    return null;
   } catch (_) {
     // 探测本身出错（权限 / 驱动异常）：说明不了文件不在，按暂不可用。
-    return MediaPathPresence.unavailable;
+    return null;
   }
 }
 
@@ -203,7 +279,12 @@ Future<bool> awaitMediaPathExists(String path) async {
       await whenMediaVolumeRecovered(path);
       continue; // 恢复后可能又被别的 stat 卡住：重新看一眼再发。
     }
-    final Future<bool> query = _inFlight[path] ??= _startQuery(path, volume);
+    final Future<bool> query = _inFlight[path] ??= _startQuery<bool>(
+      _inFlight,
+      path,
+      volume,
+      _existsQuery,
+    );
     try {
       try {
         return await query.timeout(kMediaPathProbeTimeout);
@@ -221,18 +302,27 @@ Future<bool> awaitMediaPathExists(String path) async {
   }
 }
 
-Future<bool> _startQuery(String path, String volume) {
-  final Future<bool> query = _runWithVolumeSlot(volume, path);
+Future<T> _startQuery<T>(
+  Map<String, Future<T>> inFlight,
+  String path,
+  String volume,
+  Future<T> Function(String path) ask,
+) {
+  final Future<T> query = _runWithVolumeSlot<T>(volume, path, ask);
   // 完成（不论成败）即让出在飞位；吞掉这条派生链上的错误，真正的错误由 await 方处理。
   unawaited(
     query.then<void>((_) {}, onError: (Object _) {}).whenComplete(() {
-      if (identical(_inFlight[path], query)) _inFlight.remove(path);
+      if (identical(inFlight[path], query)) inFlight.remove(path);
     }),
   );
   return query;
 }
 
-Future<bool> _runWithVolumeSlot(String volume, String path) async {
+Future<T> _runWithVolumeSlot<T>(
+  String volume,
+  String path,
+  Future<T> Function(String path) ask,
+) async {
   if ((_volumeActive[volume] ?? 0) >= kMediaProbeConcurrencyPerVolume) {
     final Completer<void> slot = Completer<void>();
     (_volumeQueue[volume] ??= <Completer<void>>[]).add(slot);
@@ -246,7 +336,7 @@ Future<bool> _runWithVolumeSlot(String volume, String path) async {
     _volumeActive[volume] = (_volumeActive[volume] ?? 0) + 1;
   }
   try {
-    return await _existsQuery(path);
+    return await ask(path);
   } finally {
     _releaseVolumeSlot(volume);
   }
@@ -271,7 +361,7 @@ void _releaseVolumeSlot(String volume) {
   }
 }
 
-void _markStalled(String volume, Future<bool> query) {
+void _markStalled(String volume, Future<Object?> query) {
   if (!_stalledQueries.add(query)) return;
   _stalledVolumes[volume] = (_stalledVolumes[volume] ?? 0) + 1;
   unawaited(

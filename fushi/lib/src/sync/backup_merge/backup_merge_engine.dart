@@ -37,6 +37,7 @@ import 'package:fushi_core/fushi_core.dart'
         compareSyncStamps,
         isWebHistorySuppressed,
         kActivityMediaGame,
+        kRemoteMangaIndexMetadata,
         newerSyncStamp,
         syncStampNewer,
         syncStampNewerSql,
@@ -81,8 +82,10 @@ import 'package:fushi_engine/sync/kinds/manifest_kind.dart'
         HostedManifestKind,
         ManifestKind,
         MediaLinksManifestKind,
+        NoticeStatesManifestKind,
         OnlineLibraryManifestKind,
-        TagsManifestKind;
+        TagsManifestKind,
+        VideoArchiveMarksManifestKind;
 import 'package:fushi_engine/sync/kinds/sync_kind.dart'
     show SyncKind, SyncKindId, kSyncKinds;
 import 'package:fushi_engine/sync/local_audio_library_store.dart'
@@ -780,6 +783,10 @@ class BackupMergeEngine extends BackupMergePreviewer {
           throw StateError('online library is not merged from backups');
         case BookFinishMarksManifestKind():
           throw StateError('book finish marks are not merged from backups');
+        case NoticeStatesManifestKind():
+          throw StateError('notice states are not merged from backups');
+        case VideoArchiveMarksManifestKind():
+          throw StateError('video archive marks are not merged from backups');
       }
     }
   }
@@ -1318,9 +1325,16 @@ class BackupMergeEngine extends BackupMergePreviewer {
     final ({String sql, String excluded}) guard = _notBlockedBookKey(
       's.book_key',
     );
+    // 网络漫画的索引占位行（正文从没下载过）只有来源能给它内容：来源在本机没有对应行时
+    // 不搬，否则落成一张永远打不开、还占着书名的卡片（同视频 TODO-1261 的空壳）。
+    final String notOrphanPlaceholder =
+        "NOT (s.format = 'manga' AND s.source_metadata IS NOT NULL "
+        "AND s.source_metadata = '$kRemoteMangaIndexMetadata' "
+        'AND $_mappedSourceIdSql IS NULL)';
     final String where =
         'NOT EXISTS (SELECT 1 FROM epub_books AS t '
         'WHERE t.book_key = s.book_key) '
+        'AND $notOrphanPlaceholder '
         'AND ${guard.sql}';
     final List<String> privateKeys = await _privateSourceKeysToInsert(
       'epub_books',
@@ -3165,6 +3179,15 @@ BackupMergeCoverage backupMergeCoverageOf(SyncKindId id) => switch (id) {
     'which bookContent copies row-wise for books this device lacks; books '
     'both sides already have keep their local mark (the kernel lands into '
     'epub_books, the direct-write table bookContent owns)',
+  ),
+  SyncKindId.noticeStates => const BackupMergeExcluded(
+    'device-local tables on both sides (sync_baselines ledger, '
+    'update_feed_entries projection): neither travels in a backup',
+  ),
+  SyncKindId.videoArchiveMarks => const BackupMergeExcluded(
+    'archived_at travels row-wise with the video_books rows this device lacks '
+    '(videoFiles); the sync ledger is a device-local preference that never '
+    'leaves the device in a backup, and the marks come back from sync peers',
   ),
   SyncKindId.videoMetadata => const BackupMergeOwnStep(
     'scrape metadata rides on the video_books rows',

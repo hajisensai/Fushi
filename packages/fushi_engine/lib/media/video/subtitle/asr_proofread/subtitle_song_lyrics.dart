@@ -23,6 +23,7 @@ import 'package:fushi_compute/fushi_compute.dart'
     show fullwidthAsciiToHalfwidth, katakanaToHiragana;
 import 'package:crypto/crypto.dart';
 import 'package:fushi_core/fushi_core.dart' show fushiDebugPrint;
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatCompletion;
 import 'package:fushi_engine/ai/web_search.dart';
 import 'package:fushi_engine/media/music/lrclib_client.dart';
@@ -165,7 +166,11 @@ class SubtitleSongQuery {
     this.artist,
     this.evidenceLines = const <String>[],
     this.language = VideoSubtitleLanguage.japanese,
+    this.settings = SettingMap.empty,
   });
+
+  /// 抽歌词的请求按它遮盖网页正文。
+  final SettingMap settings;
 
   /// 作品名（[VideoSubtitleLanguage.workTitle]：日语取日文原名优先）。
   final String workTitle;
@@ -347,6 +352,11 @@ Future<List<String>> extractLyricsFromPage({
   required SubtitleAiUsageTally usage,
 }) async {
   final bool zh = query.isMandarin;
+  final String pageText = query.settings.mask(page.text);
+  final String pageUrl = query.settings.mask(page.url.toString());
+  final String prefix = zh
+      ? kSubtitleLyricsExtractPromptZh
+      : kSubtitleLyricsExtractPrompt;
   final String heard = query.sungLines.take(4).map(stripSongMark).join(' / ');
   final String song = query.title == null
       ? (zh
@@ -356,12 +366,12 @@ Future<List<String>> extractLyricsFromPage({
   final AiChatCompletion reply = await completer.complete(
     zh
         ? '${SubtitleLyricsLabelsZh.song}: $song\n'
-              '${SubtitleLyricsLabelsZh.url}: ${page.url}\n\n'
-              '${SubtitleLyricsLabelsZh.pageText}\n${page.text}'
-        : '曲: $song\nURL: ${page.url}\n\nページ本文:\n${page.text}',
-    stablePrefix: zh
-        ? kSubtitleLyricsExtractPromptZh
-        : kSubtitleLyricsExtractPrompt,
+              '${SubtitleLyricsLabelsZh.url}: $pageUrl\n\n'
+              '${SubtitleLyricsLabelsZh.pageText}\n$pageText'
+        : '曲: $song\nURL: $pageUrl\n\nページ本文:\n$pageText',
+    stablePrefix: query.settings.isEmpty
+        ? prefix
+        : '$prefix\n${query.settings.instruction}',
   );
   usage.addCall(reply.usage);
   final AiLineReply parsed = parseAiLineReply(reply);
@@ -372,7 +382,7 @@ Future<List<String>> extractLyricsFromPage({
   ];
   if (lines.length == 1 && lines.first == 'NONE') return const <String>[];
   // 只收页面里确实有的行：模型「凭记忆补写」的歌词不能进字幕。
-  final String haystack = normalizeLyricsForMatch(page.text);
+  final String haystack = normalizeLyricsForMatch(pageText);
   return <String>[
     for (final String l in lines)
       if (normalizeLyricsForMatch(l).isNotEmpty &&
@@ -498,11 +508,13 @@ class SubtitleLyricsPassResult {
 class SubtitleLyricsPass {
   SubtitleLyricsPass({
     required this.completer,
+    this.settings = SettingMap.empty,
     required this.finder,
     this.language = VideoSubtitleLanguage.japanese,
   });
 
   final AiTextCompleter completer;
+  final SettingMap settings;
   final SubtitleLyricsFinder finder;
 
   /// 选认歌 / 对齐 / 抽歌词的提示词与搜索词。
@@ -530,7 +542,6 @@ class SubtitleLyricsPass {
     final Map<String, Object?> cache = _readCache(cacheFile);
     final List<SubtitleDraftCue> out = List<SubtitleDraftCue>.of(cues);
     int filled = 0;
-    bool dirty = false;
     for (final SubtitleSongSpan span in spans) {
       throwIfSubtitleCancelled(cancel);
       final String key = _spanKey(cues, span, workTitle);
@@ -573,7 +584,14 @@ class SubtitleLyricsPass {
           'usage': spanUsage.toJson(),
         };
         cache[key] = entry;
-        dirty = true;
+        // 每段一问完就落盘：后面的段请求失败时，这一段付过的费不白花。
+        await writeSubtitleJobFileAtomic(
+          cacheFile,
+          const JsonEncoder.withIndent(' ').convert(<String, Object?>{
+            'version': kSubtitleLyricsVersion,
+            'spans': cache,
+          }),
+        );
       }
       final Object? reps = entry['replacements'];
       final Object? source = entry['source'];
@@ -582,19 +600,11 @@ class SubtitleLyricsPass {
       reps.forEach((Object? k, Object? v) {
         final int? i = int.tryParse('$k');
         if (i == null || i < 0 || i >= out.length || v is! String) return;
+        if (!settings.keepsMarkers(cues[i].text, v)) return;
         out[i] = out[i].copyWith(text: v, origin: 'lyrics:$source');
         any = true;
       });
       if (any) filled++;
-    }
-    if (dirty) {
-      await writeSubtitleJobFileAtomic(
-        cacheFile,
-        const JsonEncoder.withIndent(' ').convert(<String, Object?>{
-          'version': kSubtitleLyricsVersion,
-          'spans': cache,
-        }),
-      );
     }
     return SubtitleLyricsPassResult(
       cues: out,
@@ -626,8 +636,9 @@ class SubtitleLyricsPass {
       title: song?.$1,
       artist: song?.$2,
       sungLines: sung,
-      evidenceLines: span.evidenceLines,
+      evidenceLines: span.evidenceLines.map(settings.mask).toList(),
       language: language,
+      settings: settings,
     );
     final List<SubtitleLyricsCandidate> candidates = await finder.find(
       query,
@@ -635,8 +646,13 @@ class SubtitleLyricsPass {
       usage: usage,
       cancel: cancel,
     );
-    for (final SubtitleLyricsCandidate candidate in candidates) {
+    for (final SubtitleLyricsCandidate found in candidates) {
       throwIfSubtitleCancelled(cancel);
+      // 对齐与「逐字来自歌词」的校验用同一份遮盖后的歌词，含占位词的行才对得上。
+      final SubtitleLyricsCandidate candidate = SubtitleLyricsCandidate(
+        source: found.source,
+        lines: <String>[for (final String l in found.lines) settings.mask(l)],
+      );
       final Map<int, String> mapped = await align(
         cues: cues,
         span: span,
@@ -685,7 +701,7 @@ class SubtitleLyricsPass {
         for (final String s in sung) '  $s',
         if (span.evidenceLines.isNotEmpty) ...<String>[
           _zh ? SubtitleLyricsLabelsZh.evidence : '既存字幕の歌詞行:',
-          for (final String s in span.evidenceLines) '  $s',
+          for (final String s in span.evidenceLines) '  ${settings.mask(s)}',
         ],
       ].join('\n'),
       absorb: (List<String> lines) {
@@ -735,6 +751,7 @@ class SubtitleLyricsPass {
         if (songLabel != null)
           '${_zh ? SubtitleLyricsLabelsZh.song : '曲'}: $songLabel',
         _zh ? SubtitleLyricsLabelsZh.lyrics : '歌詞:',
+        if (!settings.isEmpty) settings.instruction,
         for (final String l in candidate.lines) '  $l',
         '',
         _zh ? SubtitleLyricsLabelsZh.sungLines : '歌唱行:',
@@ -750,6 +767,7 @@ class SubtitleLyricsPass {
           if (id == null || !ids.contains(id) || got.containsKey(id)) continue;
           final String text = r!.$2.trim();
           if (text.isEmpty) continue;
+          if (!settings.keepsMarkers(cues[id].text, text)) continue;
           got[id] = text;
           added++;
         }

@@ -116,6 +116,10 @@ class FavoriteBatchMiningRunner {
           item,
           fields,
           await _textContext(item),
+          // 挂了有声书却没取到这句的原声：不拿朗读声音顶替。
+          originalAudioMissed:
+              reason == FavoriteTextOnlyReason.audioRangeUnresolved ||
+              reason == FavoriteTextOnlyReason.audioFileMissing,
           textOnlyReason: reason,
         ),
     };
@@ -288,11 +292,12 @@ class FavoriteBatchMiningRunner {
     FavoriteMiningItem item,
     Map<String, String> fields,
     _TextContext context, {
+    bool originalAudioMissed = false,
     FavoriteTextOnlyReason? textOnlyReason,
   }) async {
     final MineOutcome outcome = await repo.mineEntry(
       rawPayloadJson: jsonEncode(fields),
-      context: context.toAnki(item),
+      context: context.toAnki(item, originalAudioMissed: originalAudioMissed),
     );
     return _land(
       item,
@@ -563,7 +568,10 @@ class _TextContext {
     sentenceAudioPath: path,
   );
 
-  AnkiMiningContext toAnki(FavoriteMiningItem item) => AnkiMiningContext(
+  AnkiMiningContext toAnki(
+    FavoriteMiningItem item, {
+    required bool originalAudioMissed,
+  }) => AnkiMiningContext(
     sentence: item.sentence,
     cueSentence: sentenceAudioPath != null && item.sentence.isNotEmpty
         ? item.sentence
@@ -574,6 +582,7 @@ class _TextContext {
     documentTitle: documentTitle.isEmpty ? null : documentTitle,
     coverPath: coverPath,
     sentenceAudioPath: sentenceAudioPath,
+    originalSentenceAudioMissed: originalAudioMissed,
     source: ankiMiningSourceOf(item),
     bookTitleTag: tagTitle
         ? BaseAnkiRepository.sanitizeTitleTag(titleTag)

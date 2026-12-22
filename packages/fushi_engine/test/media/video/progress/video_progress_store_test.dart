@@ -88,6 +88,23 @@ void main() {
       expect((await store.readAll()), isEmpty);
     });
 
+    test('直播频道播出来：只记播放时刻，没有断点也不动断点戳', () async {
+      await store.recordLivePlay(key);
+      final VideoProgress p = await store.read(key);
+      expect(p.playedAt, now);
+      expect(p.position, (positionMs: 0, updatedAtMs: 0));
+      expect(p.completedAt, isNull);
+    });
+
+    test('直播频道播出来：旧版本误记的断点归零并盖新戳', () async {
+      await store.putPosition(key, positionMs: 45000, at: 500);
+      now = 2000000;
+      await store.recordLivePlay(key);
+      final VideoProgress p = await store.read(key);
+      expect(p.position, (positionMs: 0, updatedAtMs: 2000000));
+      expect(p.playedAt, 2000000);
+    });
+
     test('同一条目连拍：在途时只保留最新的待写值，最终落最后一拍', () async {
       final List<Future<int?>> writes = <Future<int?>>[
         for (int i = 1; i <= 5; i++)

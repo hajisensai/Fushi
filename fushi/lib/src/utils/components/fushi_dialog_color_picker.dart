@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/components/fushi_intrinsic_size.dart';
+
 /// 对话框里内嵌的整块取色器（色板 + 色相条 + Hex 输入），按对话框**实际给到的**
 /// 内容区尺寸自适应排版（反馈 PM-iIH9G0b）。
 ///
@@ -76,19 +78,28 @@ class FushiDialogColorPicker extends StatelessWidget {
   Widget build(BuildContext context) {
     final Size screen = MediaQuery.sizeOf(context);
     final bool landscape = screen.width > screen.height;
-    // 首选宽度只用于对话框的 IntrinsicWidth 量宽；真正的宽高以下面
+    // 首选宽度与固有高只用于对话框的 IntrinsicWidth 量宽；真正的宽高以下面
     // LayoutBuilder 拿到的约束为准（对话框会把超出的首选宽度夹回去）。
     final double preferredWidth = landscape && compactHeight(context)
         ? preferredPaletteExtent + sideControlsWidth
         : preferredPaletteExtent;
     return SizedBox(
       width: preferredWidth,
-      child: LayoutBuilder(
-        builder: (BuildContext layoutContext, BoxConstraints constraints) {
-          return SingleChildScrollView(
-            child: _buildSized(layoutContext, constraints, landscape),
-          );
-        },
+      child: FushiIntrinsicSize(
+        // 对话框正文常是「说明 + 取色器」的列，列量宽时会问每个子节点的固有
+        // 高；LayoutBuilder 不支持固有尺寸（BUG-6274）。这里按竖排全尺寸回答
+        // （色板首选边长 + 色相条 / Hex 行），真正的宽高仍由下面按约束排。
+        width: preferredWidth,
+        height:
+            preferredPaletteExtent + portraitChromeHeight(context, enableAlpha),
+        answersDryLayout: false,
+        child: LayoutBuilder(
+          builder: (BuildContext layoutContext, BoxConstraints constraints) {
+            return SingleChildScrollView(
+              child: _buildSized(layoutContext, constraints, landscape),
+            );
+          },
+        ),
       ),
     );
   }

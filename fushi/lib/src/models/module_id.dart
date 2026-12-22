@@ -459,8 +459,8 @@ enum BrowserExtensionInstallFlow {
   desktop,
 
   /// 安卓：Vivaldi（官方帮助页写明安卓版支持「开发者模式 › Load unpacked」选文件夹），
-  /// 扩展目录解压到公共 Download 下，浏览器的文件夹选择器才选得到。Chrome 安卓版
-  /// 不支持扩展；Firefox 安卓版只认 AMO 签名的扩展，本扩展也没有 gecko 清单。
+  /// 扩展目录解压到公共 Download 下，浏览器的文件夹选择器才选得到。Edge 安卓版
+  /// Canary 从同目录的 `.crx` 装（开发者选项）。Chrome 安卓版不支持扩展；Firefox 安卓版只认 AMO 签名的扩展，本扩展也没有 gecko 清单。
   android,
 }
 

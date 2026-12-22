@@ -102,8 +102,21 @@ sealed class MangaOcrPageCacheStore<R extends Object> {
   /// 第 [pageIndex] 页的缓存结果；没有 / 页图变了 / 损坏都返回 null。
   Future<R?> read(int pageIndex);
 
-  /// 写第 [pageIndex] 页的结果（原子写）。
-  Future<void> write(int pageIndex, R result);
+  /// 跑 [compute] 识别第 [pageIndex] 页并落缓存（原子写），交回结果。
+  ///
+  /// 页图身份在 [compute] 读页图之前取：识别要几秒到几十秒，期间书目录可能被就地
+  /// 换成新版本，识别完再取就把旧图的结果记成同名新图的缓存。先取的身份至多让这份
+  /// 缓存不命中、那一页重认。缓存只有这一个写口，不接受「没有来源身份」的结果。
+  Future<R> fill(int pageIndex, Future<R> Function() compute) async {
+    if (!_inRange(pageIndex)) return compute();
+    final MangaOcrPageKey source = await MangaOcrPageKey.of(pages[pageIndex]);
+    final R result = await compute();
+    await _write(pageIndex, result, source);
+    return result;
+  }
+
+  /// 写第 [pageIndex] 页的结果（原子写），[source] = 识别的那张图的身份。
+  Future<void> _write(int pageIndex, R result, MangaOcrPageKey source);
 
   /// 结果 → 这一页的 mokuro 页（manga.json 与 UI 热替换用的统一形态）。
   MokuroImage toImage(int pageIndex, R result);
@@ -176,10 +189,12 @@ final class MangaOcrFilePageCache extends MangaOcrPageCacheStore<OcrPageResult>
   }
 
   @override
-  Future<void> write(int pageIndex, OcrPageResult result) async {
-    if (!_inRange(pageIndex)) return;
+  Future<void> _write(
+    int pageIndex,
+    OcrPageResult result,
+    MangaOcrPageKey key,
+  ) async {
     await directory.create(recursive: true);
-    final MangaOcrPageKey key = await MangaOcrPageKey.of(pages[pageIndex]);
     await writeTextFileAtomically(
       pageFile(pageIndex),
       jsonEncode(<String, Object?>{
@@ -260,8 +275,11 @@ final class MangaOcrImagePageCache extends MangaOcrPageCacheStore<MokuroImage> {
   }
 
   @override
-  Future<void> write(int pageIndex, MokuroImage result) async {
-    if (!_inRange(pageIndex)) return;
+  Future<void> _write(
+    int pageIndex,
+    MokuroImage result,
+    MangaOcrPageKey key,
+  ) async {
     await directory.create(recursive: true);
     final Map<String, Object?> pageJson =
         (mangaPayloadToJson(
@@ -270,7 +288,6 @@ final class MangaOcrImagePageCache extends MangaOcrPageCacheStore<MokuroImage> {
                     as List<Object?>)
                 .single
             as Map<String, Object?>;
-    final MangaOcrPageKey key = await MangaOcrPageKey.of(pages[pageIndex]);
     final String json = jsonEncode(<String, Object?>{
       'fingerprint': _fingerprintJson(key),
       'geometry_version': 3,

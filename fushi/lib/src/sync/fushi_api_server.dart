@@ -186,7 +186,8 @@ class FushiApiServer {
     ExtensionFavoriteHandler? onExtensionFavorite,
     ExtensionVideoFavoriteHandler? onExtensionVideoFavorite,
     void Function()? onExtensionSeen,
-    void Function(String build, String? version)? onExtensionReport,
+    void Function(String build, String? version, bool? packed)?
+    onExtensionReport,
     Future<VideoSubtitleRegistry?> Function()? subtitleRegistryProvider,
     String Function()? extensionTestPageProvider,
     ExtensionFontApi? fontApi,
@@ -277,7 +278,8 @@ class FushiApiServer {
   // BUG-1079：扩展经 /api/extension/status 请求体自报「浏览器中实际加载的 build」
   // （+ manifest version）。app 侧记录后与内置指纹比对，不一致时在扩展管理页给出
   // 更新提示。旧扩展发 '{}'（无 build 字段）时不回调——行为等同现状（向后兼容）。
-  final void Function(String build, String? version)? _onExtensionReport;
+  final void Function(String build, String? version, bool? packed)?
+  _onExtensionReport;
 
   /// 新手引导「试一试」页的 HTML 供给器：请求到达时才生成（例句随用户已装词典的
   /// 词头语言走，文案随当前 app 语言走）。未注入时该路由 404。
@@ -796,7 +798,8 @@ class FushiApiServer {
   /// 从磁盘拉新——把「只有查词才检查更新」升级为「启动即主动检查」。null（指纹
   /// 尚未算好 / 旧 app）时省略该字段，向后兼容。
   ///
-  /// BUG-1079：请求体可携带扩展自报的 `{build, version}`（浏览器中实际加载的版本），
+  /// BUG-1079：请求体可携带扩展自报的 `{build, version, packed}`（浏览器中实际加载的
+  /// 版本；packed = 从 .crx 安装，不会自更新，不知道时省略），
   /// 有非空 build 时经 [_onExtensionReport] 记到 app 侧。旧扩展发 '{}' / 空 body /
   /// 非法 JSON 一律容错——不回调、不报错，响应与现状完全一致（向后兼容）。
   Future<shelf.Response> _handleExtensionStatus(shelf.Request request) async {
@@ -804,11 +807,13 @@ class FushiApiServer {
     final Object? reportedBuild = body?['build'];
     if (reportedBuild is String && reportedBuild.isNotEmpty) {
       final Object? reportedVersion = body?['version'];
+      final Object? reportedPacked = body?['packed'];
       _onExtensionReport?.call(
         reportedBuild,
         reportedVersion is String && reportedVersion.isNotEmpty
             ? reportedVersion
             : null,
+        reportedPacked is bool ? reportedPacked : null,
       );
     }
     final String? extensionBuild = _extensionBuildProvider?.call();

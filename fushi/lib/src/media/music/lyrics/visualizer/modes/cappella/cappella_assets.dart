@@ -73,7 +73,10 @@ class CappellaAssetPack extends ChangeNotifier implements CappellaImagePool {
     for (final File f in files.take(kCappellaMaxPackImages)) {
       final LyricVisualizerImageLoader loader = LyricVisualizerImageLoader()
         ..addListener(_changed);
-      loader.loadProvider(FileImage(f), key: f.path);
+      loader.loadProvider(
+        FileImage(f),
+        key: (coverPath: f.path, embeddedFromPath: null),
+      );
       _loaders.add(loader);
     }
     if (_loaders.isNotEmpty) notifyListeners();

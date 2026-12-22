@@ -53,12 +53,12 @@ void main() {
   const String key = '0123456789abcdef';
   const String id = '20261124-030000-000-fushi-scheduled';
 
-  test('ls / rm 一份 / rm 整台 --yes 对应的请求', () async {
+  test('ls / rm 一份 / rm 整台（都带 --yes）对应的请求', () async {
     expect(await ctl(<String>[]), 0, reason: '$err');
     expect(await ctl(<String>['ls']), 0, reason: '$err');
-    expect(await ctl(<String>['rm', key, id]), 0, reason: '$err');
+    expect(await ctl(<String>['rm', key, id, '--yes']), 0, reason: '$err');
     expect(await ctl(<String>['rm', key, '--yes']), 0, reason: '$err');
-    expect(await ctl(<String>['rm', 'a/b', id]), 0, reason: '$err');
+    expect(await ctl(<String>['rm', 'a/b', id, '--yes']), 0, reason: '$err');
     expect(seen, <String>[
       'GET /api/admin/device-backups',
       'GET /api/admin/device-backups',
@@ -68,8 +68,9 @@ void main() {
     ]);
   });
 
-  test('删整台没给 --yes、参数不对：用法错误 64，不发请求', () async {
+  test('没给 --yes（整台 / 一份）、参数不对：用法错误 64，不发请求', () async {
     expect(await ctl(<String>['rm', key]), 64);
+    expect(await ctl(<String>['rm', key, id]), 64);
     expect(err.toString(), contains('--yes'));
     expect(await ctl(<String>['rm']), 64);
     expect(await ctl(<String>['rm', key, id, 'extra']), 64);

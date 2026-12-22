@@ -89,7 +89,7 @@ function makeMasonryBody(sandbox, skipped) {
   assert.strictEqual(skipped.entry.__fushiRenderSkipped, false);
   assert.ok(skipped.reads() > 0, '滚进视口后应当就地铺 masonry');
   assert.strictEqual(skipped.body.style.position, 'relative');
-  assert.ok(skipped.items.every((it) => it.style.position === 'absolute' && it.style.transform),
+  assert.ok(skipped.items.every((it) => it.style.position === 'absolute' && /px$/.test(it.style.top)),
     '滚进视口的词条每张卡都应被摆位');
 }
 

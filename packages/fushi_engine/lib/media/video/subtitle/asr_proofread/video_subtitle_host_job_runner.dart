@@ -773,9 +773,15 @@ class VideoSubtitleHostJobRunner implements HostJobRunner {
       }
       // 播放列表各集、同一张盘上的各条 title 共用这一行的作品上下文与专名表（同一部
       // 作品）。
+      final SubtitleWorkContext fallback = _fallbackWork(
+        path,
+        params.title,
+        useFolder: true,
+      );
       final SubtitleWorkContext work =
           await loader?.forBook(videoId) ??
-          _fallbackWork(path, params.title, useFolder: true);
+          await loader?.bindBook(fallback, videoId) ??
+          fallback;
       // 管线的 wholeSeason 只决定「已有目标字幕的集跳过」（skipExisting 同义）。
       return _Target(
         videos: <String>[path],

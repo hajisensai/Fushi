@@ -77,6 +77,8 @@ bool isMangaVolumeOcrScheduled({
 /// [requiredEngine] 非 null 时只在偏好解析到它时才排（否则
 /// [MangaReaderVolumeOcrNotApplicable]，不弹任何同意框）——已识别本地卷的行几何
 /// 升级只能交给本地引擎（BUG-2813）。
+///
+/// [automatic] = 阅读器自动排的、不是用户点的（[MangaOcrBackgroundJob.readerAutomatic]）。
 Future<MangaReaderVolumeOcrOutcome> startMangaReaderVolumeOcr({
   required String bookKey,
   required String imageDirPath,
@@ -89,6 +91,7 @@ Future<MangaReaderVolumeOcrOutcome> startMangaReaderVolumeOcr({
   required String lensLanguage,
   required Future<bool> Function() confirmLensUpload,
   MangaOcrEngineId? requiredEngine,
+  bool automatic = false,
   MangaOcrEventsBuilder buildEvents = mangaOcrBackgroundEvents,
 }) async {
   bool scheduled() => isMangaVolumeOcrScheduled(
@@ -137,6 +140,7 @@ Future<MangaReaderVolumeOcrOutcome> startMangaReaderVolumeOcr({
         bookKey: bookKey,
         spec: spec,
         buildEvents: buildEvents,
+        readerAutomatic: automatic,
       ),
       mangaJsonPath: mangaJsonPath,
     ),

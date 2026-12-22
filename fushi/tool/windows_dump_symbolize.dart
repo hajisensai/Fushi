@@ -17,7 +17,7 @@
 // after `-debug.` / the build number). Engine (flutter_windows.dll, which also
 // holds the Dart VM and GC) — the pdb inside the patched-engine zip named by
 // ci/patches/flutter-engine/<flutter version>/artifacts.json; see
-// docs/agent/build.md「Windows 卡死 / 崩溃 dump 的符号」.
+// docs/agent/release.md「Windows 卡死 / 崩溃 dump 的符号」.
 import 'dart:io';
 import 'dart:typed_data';
 

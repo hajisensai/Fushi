@@ -468,10 +468,11 @@ const Set<String> _kAges = <String>{'child', 'teen', 'adult', 'elderly'};
 TtsRosterParseResult? parseTtsRosterReply(
   String reply, {
   CastPromptRoster? promptRoster,
+  List<Object?> Function(List<Object?> items)? restoreItems,
 }) {
   final _ReplyArray? found = _replyJsonArray(_stripFences(reply));
   if (found == null) return null;
-  final List<Object?> array = found.items;
+  final List<Object?> array = restoreItems?.call(found.items) ?? found.items;
   final List<TtsRosterOp> ops = <TtsRosterOp>[];
   for (final Object? entry in array) {
     if (entry is! Map) continue;
@@ -991,10 +992,11 @@ TtsCastParseResult? parseTtsCastReply(
   int lineCount, {
   required TtsCastSpeakerIndex speakers,
   CastPromptRoster? promptRoster,
+  List<Object?> Function(List<Object?> items)? restoreItems,
 }) {
   final _ReplyArray? found = _replyJsonArray(_stripFences(reply));
   if (found == null) return null;
-  final List<Object?> array = found.items;
+  final List<Object?> array = restoreItems?.call(found.items) ?? found.items;
   final Map<int, TtsCastLabel> byIndex = <int, TtsCastLabel>{};
   int covered = 0;
   bool ascending = true;

@@ -10,6 +10,7 @@ library;
 import 'package:fushi/src/mining/metadata/galgame_metadata_adapter.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_draft.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_service.dart';
+import 'package:fushi_core/fushi_core.dart' show GalgameSourceRow;
 import 'package:fushi_engine/mining/metadata/galgame_metadata_source.dart';
 
 /// 一次搜索的结果：候选列表 + 各源失败原因（部分失败时用于给用户可读提示）。
@@ -51,10 +52,25 @@ class GalgameScrapeController {
   String? externalUrl(GalgameMetadataSource source, String externalId) =>
       adapterFor(source)?.externalUrl(externalId);
 
+  /// 一条已绑定资料的条目页：源能从 ID 推出地址就用它，推不出的（IGDB）用资料里存下的
+  /// 地址；都没有返回 null。
+  String? pageUrlOf(GalgameSourceRow row) {
+    final GalgameMetadataSource? source = GalgameMetadataSource.fromKey(
+      row.source,
+    );
+    final String? id = row.externalId?.trim();
+    if (source == null || id == null || id.isEmpty) return null;
+    return externalUrl(source, id) ??
+        GalgameMetadataDraft.decode(row.dataJson).pageUrl;
+  }
+
   /// 按用户输入搜索候选。
   ///
-  /// [sources] 限定参与的源（默认全部）。输入被某源识别为 ID 时**只**查那个源并直接
-  /// 取详情（省一次搜索往返，也避免把 ID 当关键词搜出一堆无关条目）。
+  /// [sources] 限定参与的源（默认全部已启用的；要凭据又没配置的源不参与，名字不会发给它）。
+  /// 点名了没配置的源时照样带上它，由它报「没配置」，不当成「搜不到」。
+  ///
+  /// 输入被某源识别为 ID 时**只**查那个源并直接取详情（省一次搜索往返，也避免把 ID 当
+  /// 关键词搜出一堆无关条目）。
   Future<GalgameScrapeSearchResult> search(
     String query, {
     Set<GalgameMetadataSource>? sources,
@@ -66,7 +82,9 @@ class GalgameScrapeController {
     }
     final List<GalgameMetadataAdapter> used = <GalgameMetadataAdapter>[
       for (final GalgameMetadataAdapter a in _adapters)
-        if (sources == null || sources.contains(a.source)) a,
+        if (sources?.contains(a.source) ??
+            (a is! CredentialedGalgameMetadataAdapter || a.isEnabled))
+          a,
     ];
 
     // 输入即 ID：直接取详情包成单条候选。

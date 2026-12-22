@@ -2,7 +2,7 @@ name: Set up Fushi Flutter
 description: Install the SDK selected by fushi/.fvmrc in the checked-out source.
 inputs:
   cache:
-    description: Cache the SDK (disabled on runners that cache only pub packages).
+    description: Cache the SDK (never on macOS; disabled on runners that cache only pub packages).
     default: 'true'
   pub-cache:
     description: Cache pub packages.
@@ -39,5 +39,7 @@ runs:
         FUSHI_CI_EFFECT: none
       with:
         flutter-version: ${{ steps.pin.outputs.version }}
-        cache: ${{ inputs.cache }}
+        # macOS 不缓存 SDK：那一条占 2 GB（仓库上限 10 GB）。2026-12-22 实测本步骤命中
+        # 38～101 s（中位约 67 s）、现下 90～119 s，未命中还要再花 28～62 s 回存。
+        cache: ${{ inputs.cache == 'true' && runner.os != 'macOS' }}
         pub-cache: ${{ inputs.pub-cache }}

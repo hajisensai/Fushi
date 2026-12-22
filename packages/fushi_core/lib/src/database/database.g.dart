@@ -1493,7 +1493,9 @@ class VideoBookRecord extends DataClass implements Insertable<VideoBookRecord> {
   /// 服务端对账 / 死条目清理都不把它当缺失条目处置。文件重新出现（重扫或重新导入认回
   /// 这一行）时由入库单一入口清掉（[VideoLibraryIntake]），用户也可以手动「取消归档」。
   ///
-  /// 设备本地（与 [videoPath] 同理：本机有没有原件是本机事实），不进任何同步 wire。
+  /// 设备本地（与 [videoPath] 同理：本机有没有原件是本机事实），本列不进任何同步 wire。用户
+  /// 可以选择把「归档 / 取消归档」这个标记同步到其他设备，那是另一个独立字段（同步账本
+  /// `video_archive_marks.dart`）：对端没有原件的条目才据它落这一列。
   final int? archivedAt;
   const VideoBookRecord({
     this.videoGroupingMode,
@@ -72150,7 +72152,7 @@ class UpdateFeedEntryRow extends DataClass
   /// mangaExtension / appRelease）。开关按域过滤、UI 按域分组都读它。
   final String kind;
 
-  /// 域内身份。番剧 = `'<合集id>|<集号>'`；漫画章 = `'<bookUid>|<chapterKey>'`；
+  /// 域内身份（只在本机稳定）。番剧 = `'<合集id>|<视频 uid>'`；漫画章 = `'<bookUid>|<chapterKey>'`；
   /// 扩展 = `'<pkgName>|<versionCode>'`；app = 版本串。带版本/集号是**刻意**的：
   /// 同一作品的下一集是另一条事件，不该复用上一条的已读状态。
   final String targetKey;

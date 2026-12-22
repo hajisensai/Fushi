@@ -1255,8 +1255,9 @@ extension _VideoLayout on _VideoFushiPageState {
         );
         unawaited(controller.seekMs(d.inMilliseconds));
       },
-      onSeekRelative: (int seconds) =>
-          unawaited(controller.seekRelative(seconds * 1000)),
+      onSeekRelative: (num seconds) => unawaited(
+        controller.seekRelative(VideoAsbplayerConfig.seekStepMs(seconds)),
+      ),
       seekSeconds: _asbConfig.seekSeconds,
       longSeekSeconds: _asbConfig.longSeekSeconds,
     );

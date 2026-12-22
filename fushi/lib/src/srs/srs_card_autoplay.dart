@@ -232,6 +232,7 @@ class _DefaultSrsCardAudioOutput implements SrsCardAudioOutput {
         () => DesktopAudioPlayback.playFileToEnd(
           path,
           volume: _ref.read(srsReviewVolumeProvider),
+          learning: true,
         ),
         // 走片段时停掉共用播放器里还在响的上一段（同一时刻只出一路声音，#10）。
         stopAudio: DesktopAudioPlayback.stop,
@@ -254,9 +255,13 @@ SrsCardAudioOutput srsDefaultCardAudioOutput(Ref ref) =>
 
 /// 一段一段播一组音频；新的 [play] / [cancel] 打断上一组。
 class SrsCardAudioSequencer {
-  SrsCardAudioSequencer(this._output);
+  SrsCardAudioSequencer(this._output, {this.onPlayingChanged});
 
   final SrsCardAudioOutput _output;
+
+  /// 序列起止（整组算一段，段与段之间不报）。生产接到
+  /// `DesktopAudioPlayback.holdLearningSequence`。
+  final void Function(bool playing)? onPlayingChanged;
 
   /// 当前序列的代号；每次 [play] / [cancel] 自增，旧序列据此知道自己被取代了。
   int _generation = 0;
@@ -266,6 +271,12 @@ class SrsCardAudioSequencer {
   @visibleForTesting
   bool get isPlaying => _playing;
 
+  void _setPlaying(bool playing) {
+    if (_playing == playing) return;
+    _playing = playing;
+    onPlayingChanged?.call(playing);
+  }
+
   /// 依次播放 [names]（空 = 什么都不做，但仍打断上一组）。
   Future<void> play(List<String> names) async {
     final int generation = ++_generation;
@@ -273,7 +284,7 @@ class SrsCardAudioSequencer {
       await _stopIfPlaying();
       return;
     }
-    _playing = true;
+    _setPlaying(true);
     try {
       for (final String name in names) {
         if (generation != _generation) return;
@@ -289,7 +300,7 @@ class SrsCardAudioSequencer {
         if (!finished) break;
       }
     } finally {
-      if (generation == _generation) _playing = false;
+      if (generation == _generation) _setPlaying(false);
     }
   }
 
@@ -301,7 +312,7 @@ class SrsCardAudioSequencer {
 
   Future<void> _stopIfPlaying() async {
     if (!_playing) return;
-    _playing = false;
+    _setPlaying(false);
     await _output.stop();
   }
 }

@@ -1,0 +1,10 @@
+## BUG-6271 · flatpak-mpv-hwdec-screenshot
+- **报告**：2026-12-17（用户：Discord 用户反馈，Linux Flatpak 3.4.2-debug.38218，高级制卡「查词时的帧」缩略图是空白灰框；同一现象的「失败无声」部分是 BUG-6269）
+- **真实性**：✅ 真 bug。报告人的视频诊断日志：`Using hardware decoding (vaapi)`、`VO: [libmpv] 1920x1080 vaapi[nv12]`，查词后紧接着 `[cplayer] Input image format vaapi not supported by libswscale. / libswscale initialization failed. / Error when converting image.`
+  - 根因：Flatpak BaseApp 从源码编 mpv **v0.41.0**（`tool/linux/flatpak/baseapp/app.fushi.reader.BaseApp.yml` 的 `mpv` 模块）。v0.41.0 的 `player/screenshot.c` `screenshot_get` 用 `image->fmt.flags & MP_IMGFLAG_HWACCEL` 判断「是不是硬解帧」，硬解帧不带这个标志，于是跳过 `mp_image_hw_download`，直接拿 VA-API / NVDEC 帧去 swscale 转换，失败返回空。上游 mpv #17185（重复 #17253，「最后正常版本 v0.40.0」），修复 mpv PR #17186 / 提交 `c66204b69ba201cf6611daae7e515442eed4b9cd`（改成 `IMGFMT_IS_HWACCEL(image->imgfmt)`），v0.41.0 不含、v0.42.0 含，没有 0.41.x 修复版。
+  - 只有 Flatpak 中招：media_kit 的 Linux 插件不开 render advanced control，mpv 走「软件截图」这条路；Flatpak 又显式开了 VA-API（`-Dvaapi=enabled`）。Windows / Android / macOS / iOS 随包 libmpv 都是 mpv 提交 `36abaa32`（各 `third_party/media_kit_libs_*_video` 的 provenance `mpv_commit`），在修复之后；Linux Docker 包用 Debian 的 libmpv（mpv 0.40），没有这个回归。
+  - 机制：Flatpak 的 mpv 版本与其余四端各钉各的，没有任何东西让它跟上，于是其余四端早已越过的上游修复在 Flatpak 上缺席。
+  - 后果：「查词时的帧」缩略图空白；制卡时引擎静默改用字幕开头那一帧（BUG-6269 备注）；点前后挪帧（走 ffmpeg 抽帧）能出图。
+- **[x] ① 已修复** — Flatpak BaseApp 的 mpv 改用与其余四端相同的上游提交 `36abaa32d00a7229ee206aae12dc0e97e7962dca`（git 源，钉提交）；该提交要求 libplacebo ≥ 7.360.1，libplacebo 同步到 v7.360.1（`cee9b076`，与 Darwin / Android 随包一致）；新版 mpv 找到 libcurl 时默认改走 libcurl 网络后端，其余四端都没编它，Flatpak 加 `-Dlibcurl=disabled` 保持一致。
+- **[x] ② 已加自动化测试** — `fushi/test/build/libmpv_commit_parity_guard_test.dart`：Windows / Android / macOS / iOS provenance 的 `mpv_commit` 与 Flatpak BaseApp `mpv` 模块的 git 提交必须同一个，Flatpak 不得改回 tag / 压缩包源，谁只升一端就红。
+- **备注**：Flatpak 的 mpv 不打 Fushi 自己的 mpv 补丁（光盘导航、DV 重整、hwdec 裁切等，其余四端经 `tool/bluray/` 打），这是既有差异，与本 bug 无关，未在此处理。BaseApp 由 CI 的 `flatpak-baseapp` 作业重编（含 WebKit，数小时），本机未编；改动合入后首个 release-desktop 运行会重建 BaseApp，需在真 GPU（Steam Deck / VA-API 机器）上复测「查词时的帧」。

@@ -112,7 +112,7 @@ void main() {
     final String flat = slotButtonBuilder.replaceAll(RegExp(r'\s+'), '');
     for (final String expected in <String>[
       // 短 / 长四键共用一个分支：秒数与毫秒步长按 long 取对应配置。
-      'finalintseconds=long?_asbConfig.longSeekSeconds:_asbConfig.seekSeconds;',
+      'finalnumseconds=long?_asbConfig.longSeekSeconds:_asbConfig.seekSeconds;',
       'finalintstepMs=long?_asbLongSeekMs:_asbSeekMs;',
       't.video_bottom_seek_forward_seconds_label(seconds:seconds)',
       't.video_bottom_seek_back_seconds_label(seconds:seconds)',

@@ -36,6 +36,22 @@ Set<String> _allDescriptions({bool includeNames = false}) {
   return out;
 }
 
+/// 英文术语名；词缀记号（`-bar` / `mal-` / `ka-...-an` / `mag- + rep1`、他加禄语
+/// 连接词 `ng`）与非拉丁字母的名称是语言本身的形式，不翻译。
+bool _isEnglishName(String name) =>
+    RegExp('[A-Za-z]').hasMatch(name) &&
+    name != 'ng' &&
+    !RegExp(r'^(\S+-|-\S+|\S+-\.\.\.-\S+)( \+ rep1)?$').hasMatch(name);
+
+/// `i18n/` 下已有译文资产的界面语言标签。
+List<String> _translatedTags() => <String>[
+  for (final FileSystemEntity e in Directory(
+    '$_kTransformsDir/i18n',
+  ).listSync())
+    if (e is File && e.path.endsWith('.json'))
+      e.uri.pathSegments.last.replaceAll('.json', ''),
+]..sort();
+
 Map<String, String> _loadTable(String tag) {
   final File f = File('$_kTransformsDir/i18n/$tag.json');
   expect(f.existsSync(), isTrue, reason: '找不到译文资产 ${f.path}');
@@ -225,50 +241,139 @@ void main() {
       expect(TransformDescriptionCatalog.localize('comparative'), '比较级');
     });
 
-    test('zh-CN.json 的每个键都还是现存的英文原文', () {
-      final Set<String> descriptions = _allDescriptions(includeNames: true);
-      expect(descriptions, isNotEmpty, reason: '没读到任何 transforms 说明，判据失效');
-      final Map<String, String> table = _loadTable('zh-CN');
-      final List<String> stale = table.keys
-          .where((String k) => !descriptions.contains(k))
-          .toList();
-      expect(
-        stale,
-        isEmpty,
-        reason:
-            '这些键在 assets/transforms/*.json 里已经不存在了（上游改了原文？）。'
-            '译文查不到就会静默回落英文，请重新对齐：\n'
-            '${stale.map((String s) => s.split('\n').first).join('\n')}',
-      );
+    // 判据对 i18n/ 下**每一份**译文资产都成立，新增语言自动进守卫。
+    final List<String> tags = _translatedTags();
+
+    test('译文资产清单包含简体中文与日语', () {
+      expect(tags, containsAll(<String>['ja', 'zh-CN']));
     });
 
-    test('每条英文说明都有中文译文', () {
-      final Set<String> descriptions = _allDescriptions();
-      final Map<String, String> table = _loadTable('zh-CN');
-      final List<String> missing = descriptions
-          .where((String d) => !table.containsKey(d))
+    for (final String tag in tags) {
+      test('$tag.json 的每个键都还是现存的英文原文', () {
+        final Set<String> descriptions = _allDescriptions(includeNames: true);
+        expect(descriptions, isNotEmpty, reason: '没读到任何 transforms 说明，判据失效');
+        final Map<String, String> table = _loadTable(tag);
+        final List<String> stale = table.keys
+            .where((String k) => !descriptions.contains(k))
+            .toList();
+        expect(
+          stale,
+          isEmpty,
+          reason:
+              '这些键在 assets/transforms/*.json 里已经不存在了（上游改了原文？）。'
+              '译文查不到就会静默回落英文，请重新对齐：\n'
+              '${stale.map((String s) => s.split('\n').first).join('\n')}',
+        );
+      });
+
+      test('$tag：每条英文说明都有译文', () {
+        final Set<String> descriptions = _allDescriptions();
+        final Map<String, String> table = _loadTable(tag);
+        final List<String> missing = descriptions
+            .where((String d) => !table.containsKey(d))
+            .toList();
+        expect(
+          missing,
+          isEmpty,
+          reason:
+              '这些说明还没有 $tag 译文（弹窗上会显示英文）：\n'
+              '${missing.map((String s) => s.split('\n').first).join('\n')}',
+        );
+      });
+
+      test('$tag：译文非空，且不是照抄英文', () {
+        final Map<String, String> table = _loadTable(tag);
+        final List<String> bad = <String>[
+          for (final MapEntry<String, String> e in table.entries)
+            if (e.value.trim().isEmpty || e.value == e.key) e.key,
+        ];
+        expect(
+          bad,
+          isEmpty,
+          reason:
+              '空译文或与英文逐字相同 = 没翻：\n'
+              '${bad.map((String s) => s.split('\n').first).join('\n')}',
+        );
+      });
+
+      test('$tag：译文自身不是别的键（重复本地化不会二次替换）', () {
+        final Map<String, String> table = _loadTable(tag);
+        expect(table.values.where(table.containsKey), isEmpty);
+      });
+    }
+
+    // 反馈 7IckviGExW：日语界面的标签与说明都要是日语。遍历全部语言的变形表
+    // （含西语），新增变形规则没补日语译名就红。
+    test('日语界面：各语言的英文变形名都有日语译名', () {
+      final Map<String, String> table = _loadTable('ja');
+      final List<String> missing = _allDescriptions(includeNames: true)
+          .where(_isEnglishName)
+          .where((String n) => !table.containsKey(n))
           .toList();
-      expect(
-        missing,
-        isEmpty,
-        reason:
-            '这些说明还没有中文译文（弹窗上会显示英文）：\n'
-            '${missing.map((String s) => s.split('\n').first).join('\n')}',
-      );
+      expect(missing, isEmpty, reason: '这些变形名在日语界面会显示英文');
+      expect(table['preterite'], '点過去');
+      expect(table['kansai-ben'], '関西弁');
     });
 
-    test('译文非空，且不是照抄英文', () {
-      final Map<String, String> table = _loadTable('zh-CN');
-      final List<String> bad = <String>[
-        for (final MapEntry<String, String> e in table.entries)
-          if (e.value.trim().isEmpty || e.value == e.key) e.key,
-      ];
+    test('日语说明：活用形术语与英文原文标注的一致', () {
+      final RegExp form = RegExp('未然形|連用形|終止形|連体形|仮定形|命令形');
+      // 原文标错的一条：「さす」接一段动词的未然形（食べ＋さす），不是終止形；
+      // 日语译文按正确的语法写。
+      const Set<String> corrected = <String>{'short causative'};
+      final Map<String, String> table = _loadTable('ja');
+      final Map<String, dynamic> transforms =
+          (jsonDecode(File('$_kTransformsDir/ja.json').readAsStringSync())
+                  as Map<String, dynamic>)['transforms']
+              as Map<String, dynamic>;
+      int checked = 0;
+      for (final dynamic value in transforms.values) {
+        final Map<String, dynamic> transform = value as Map<String, dynamic>;
+        final String english = transform['description'] as String;
+        final Set<String> source = <String>{
+          for (final RegExpMatch m in form.allMatches(english)) m.group(0)!,
+        };
+        if (source.isEmpty) continue;
+        final Set<String> translated = <String>{
+          for (final RegExpMatch m in form.allMatches(table[english]!))
+            m.group(0)!,
+        };
+        if (corrected.contains(transform['name'])) {
+          expect(translated, <String>{'未然形'});
+          continue;
+        }
+        expect(
+          translated.containsAll(source),
+          isTrue,
+          reason: '${transform['name']}: $source / $translated',
+        );
+        checked++;
+      }
+      expect(checked, greaterThan(25));
+    });
+
+    // 同一条反馈称英文说明缺空格（indirectway / ofverbs / asi-adjective）。资产与
+    // 显示链路里空格都在：那几处是窄屏软换行点，行尾空格不可见。钉住原文与逐字透传。
+    test('英文界面：-たい 的说明逐字透传，词间空格与换行都在', () {
+      TransformDescriptionCatalog.clear();
+      final Map<String, dynamic> transforms =
+          (jsonDecode(File('$_kTransformsDir/ja.json').readAsStringSync())
+                  as Map<String, dynamic>)['transforms']
+              as Map<String, dynamic>;
+      final Map<String, dynamic> tai =
+          transforms.values.firstWhere(
+                (dynamic t) => (t as Map<String, dynamic>)['name'] == '-たい',
+              )
+              as Map<String, dynamic>;
+      final Map<String, String> wire = deinflectionTagsToJson(<DeinflectionTag>[
+        (name: '-たい', description: tai['description'] as String),
+      ]).single;
       expect(
-        bad,
-        isEmpty,
-        reason:
-            '空译文或与英文逐字相同 = 没翻：\n'
-            '${bad.map((String s) => s.split('\n').first).join('\n')}',
+        wire['description'],
+        '1. Expresses the feeling of desire or hope.\n'
+        '2. Used in ...たいと思います, an indirect way of saying what the speaker '
+        'intends to do.\n'
+        'Usage: Attach たい to the continuative form (連用形) of verbs. '
+        'たい itself conjugates as i-adjective.',
       );
     });
   });

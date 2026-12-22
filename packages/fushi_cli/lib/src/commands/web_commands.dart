@@ -52,6 +52,7 @@ const List<CtlCommandGroup> webCommandGroups = <CtlCommandGroup>[
         summary: '清除浏览历史：--range 按时间范围，或 --id 删指定条目（不可恢复，需 --yes）',
         configure: _configureHistoryClear,
         build: _buildHistoryClear,
+        deletion: CtlDeletion.irreversible,
         render: _renderHistoryClear,
       ),
       CtlCommandSpec(
@@ -92,6 +93,8 @@ const List<CtlCommandGroup> webCommandGroups = <CtlCommandGroup>[
         usage: '<id>',
         configure: _configureYes,
         build: _buildBookmarkRm,
+        // 能撤销（原样重建）；非空文件夹由路由要求 confirm。
+        deletion: CtlDeletion.recoverable,
         render: _renderBookmarkRm,
       ),
       CtlCommandSpec(
@@ -137,6 +140,7 @@ const List<CtlCommandGroup> webCommandGroups = <CtlCommandGroup>[
         summary: '从白名单删一个站点',
         usage: '<站点>',
         build: _buildDisallow,
+        deletion: CtlDeletion.recoverable,
         render: renderWebAdblock,
       ),
       CtlCommandSpec(
@@ -217,7 +221,6 @@ CtlRequestSpec _buildHistoryClear(CtlCommandContext c) {
   if ((range == null) == ids.isEmpty) {
     throw const CtlUsageError('--range 与 --id 二选一');
   }
-  if (!c.flag('yes')) throw const CtlUsageError('清除浏览历史不可恢复，请加 --yes');
   return CtlRequestSpec.post(
     '$_root/history/clear',
     body: <String, Object?>{

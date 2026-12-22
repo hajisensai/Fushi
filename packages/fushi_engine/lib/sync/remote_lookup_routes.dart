@@ -251,9 +251,10 @@ class RemoteLookupRoutes {
       found.contentType,
       issuer: issuer,
     );
-    final Uri url = request.requestedUri.replace(
-      path: '/api/lookup/audio/file',
-      queryParameters: <String, String>{'id': id},
+    final Uri url = remoteAudioFileUrl(
+      request.requestedUri,
+      id,
+      choice: wordAudio.choice,
     );
     return jsonResponse(<String, dynamic>{
       'type': 'audioResult',
@@ -283,7 +284,8 @@ class RemoteLookupRoutes {
   }
 
   /// 单词音频「选择音频源」菜单：`POST /api/lookup/audio/list`（请求体 = [WordAudioRequest]）
-  /// → `{type:'audioSourceList', audioSources:[{name, variant, url}]}`，每项与
+  /// → `{type:'audioSourceList', audioSources:[{name, variant, url, sourceIndex,
+  /// variantIndex}]}`（后两个是 [WordAudioChoiceRef] 的身份，-1 = 不对应已配置源），每项与
   /// [audioLookup] 一样签发免鉴权的短命取字节 URL。service 没实现
   /// [FushiRemoteAudioListService] 时回落成默认源单项（名字留空，弹窗按「默认」显示）。
   /// [issuer] 同 [audioLookup]。
@@ -319,18 +321,19 @@ class RemoteLookupRoutes {
           <String, String>{
             'name': choice.name,
             'variant': choice.variant,
-            'url': request.requestedUri
-                .replace(
-                  path: '/api/lookup/audio/file',
-                  queryParameters: <String, String>{
-                    'id': audioTokens.mint(
-                      choice.audio.bytes,
-                      choice.audio.contentType,
-                      issuer: issuer,
-                    ),
-                  },
-                )
-                .toString(),
+            WordAudioChoiceRef.sourceIndexKey:
+                '${choice.choice?.sourceIndex ?? -1}',
+            WordAudioChoiceRef.variantIndexKey:
+                '${choice.choice?.variantIndex ?? 0}',
+            'url': remoteAudioFileUrl(
+              request.requestedUri,
+              audioTokens.mint(
+                choice.audio.bytes,
+                choice.audio.contentType,
+                issuer: issuer,
+              ),
+              choice: choice.choice,
+            ).toString(),
           },
       ],
     });
@@ -404,6 +407,7 @@ class RemoteLookupRoutes {
   /// BUG-2189：制卡时把 `fields.audio` 里本机签发的短命 token 换成自包含 `data:` URI
   /// （见 [resolveRemoteMineWordAudio]）。token 仍活 → 直接取字节；已被 prune（批量
   /// 队列几十分钟后才生成）→ 按同一个 [WordAudioRequest] 重走 [FushiRemoteLookupService.lookupAudio]。
+  /// 选过的那条发音（[WordAudioRequest.choice]）已给不出时退回音频源顺序。
   /// 音频库没这个词 → null，调用方保留原引用让既有 404 诊断浮出。
   Future<String?> resolveMineWordAudio(
     String tokenId,
@@ -417,7 +421,11 @@ class RemoteLookupRoutes {
     }
     final FushiRemoteLookupService? service = lookup;
     if (service == null || request.isEmpty) return null;
-    final RemoteAudioLookup? found = await service.lookupAudio(request);
+    final RemoteAudioLookup? found =
+        await service.lookupAudio(request) ??
+        (request.choice == null
+            ? null
+            : await service.lookupAudio(request.withChoice(null)));
     return found == null ? null : remoteAudioLookupToDataUri(found);
   }
 

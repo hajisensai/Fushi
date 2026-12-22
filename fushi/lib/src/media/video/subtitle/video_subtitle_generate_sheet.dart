@@ -32,6 +32,7 @@ import 'package:fushi/src/ai/ai_web_search_consent.dart';
 import 'package:fushi/src/ai/ai_failure_text.dart';
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart';
 import 'package:fushi/src/media/video/subtitle/video_subtitle_glossary_page.dart';
+import 'package:fushi/src/media/video/subtitle/video_subtitle_glossary_selector.dart';
 import 'package:fushi/src/media/video/subtitle/video_subtitle_model_ports.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
@@ -368,7 +369,9 @@ class VideoSubtitleGenerateSheet extends StatefulWidget {
 class _VideoSubtitleGenerateSheetState extends State<VideoSubtitleGenerateSheet>
     with StateResourceScope<VideoSubtitleGenerateSheet> {
   AppVideoSubtitleService get _service => widget.service;
-  AppVideoSubtitleTarget get _target => widget.target;
+
+  /// 这次生成的目标；在面板里改选专名表后换成带新选择的一份。
+  late AppVideoSubtitleTarget _target = widget.target;
 
   // 每次新任务默认本机识别。只在接回已有任务时沿用它的引擎。
   bool _cloud = false;
@@ -804,12 +807,25 @@ class _VideoSubtitleGenerateSheetState extends State<VideoSubtitleGenerateSheet>
           service: _service,
           target: _target,
           candidate: useCandidate ? job?.glossaryFailure?.candidate : null,
+          glossaryKey: useCandidate ? job?.glossaryFailure?.glossaryKey : null,
           openAiSettings: widget.openAiSettings,
           language: _language,
         ),
       ),
     );
     if (mounted && _proofread) unawaited(_refreshEstimate());
+  }
+
+  Future<void> _selectGlossary() async {
+    final AppVideoSubtitleTarget? next =
+        await showVideoSubtitleGlossarySelector(
+          context: context,
+          service: _service,
+          target: _target,
+        );
+    if (next == null || !mounted) return;
+    setState(() => _target = next);
+    if (_proofread) unawaited(_refreshEstimate());
   }
 
   /// 这次要不要带画面（[resolveVideoSubtitleAiFrames]）；用户点了「不发画面」时开关
@@ -1418,6 +1434,21 @@ class _VideoSubtitleGenerateSheetState extends State<VideoSubtitleGenerateSheet>
                             onPressed: () => unawaited(_openGlossary()),
                           ),
                         ),
+                        // 没入库的文件 / 流 / 音乐没有可记选择的身份，不出。
+                        if (canSelectVideoSubtitleGlossary(_target))
+                          FushiPressScale(
+                            child: FushiOutlinedButton.icon(
+                              key: const ValueKey<String>(
+                                'video-subtitle-ai-glossary-select',
+                              ),
+                              icon: const FushiIcon(
+                                FushiIcons.checklist,
+                                size: 18,
+                              ),
+                              label: Text(t.video_subtitle_glossary_select),
+                              onPressed: () => unawaited(_selectGlossary()),
+                            ),
+                          ),
                       ],
                     ],
                   ),
