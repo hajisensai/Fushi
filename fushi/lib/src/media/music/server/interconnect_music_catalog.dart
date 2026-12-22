@@ -152,16 +152,19 @@ class InterconnectMusicCatalog extends ChangeNotifier {
   final Set<String> _cacheChecked = <String>{};
   List<MusicDeviceLibrary> _devices = const <MusicDeviceLibrary>[];
   Future<void>? _refreshing;
+  bool _again = false;
   bool _forceAgain = false;
 
   /// 当前列得出的设备曲库，按配对顺序。
   List<MusicDeviceLibrary> get devices => _devices;
 
   /// 重新探测设备、按需重取目录。[force] = 不用探测缓存（点了离线设备的条目、配对 / 设置变了）。
-  /// 同时只跑一轮；跑着时来的强制请求在这一轮之后补一轮。
+  /// 同时只跑一轮；跑着时来的请求（设置 / 配对可能刚变过，在跑的那轮用的是旧的）在这一轮之后
+  /// 补一轮，没过期的探测结果与目录照样复用。
   Future<void> refresh({bool force = false}) {
     final Future<void>? running = _refreshing;
     if (running != null) {
+      _again = true;
       _forceAgain = _forceAgain || force;
       return running;
     }
@@ -171,17 +174,18 @@ class InterconnectMusicCatalog extends ChangeNotifier {
   }
 
   Future<void> _run(bool force) async {
-    bool again = force;
+    bool forced = force;
     do {
+      _again = false;
       _forceAgain = false;
       try {
-        await _refresh(force: again);
+        await _refresh(force: forced);
       } on Object catch (e, st) {
         // 配对表读不出来 / 缓存目录不可用：保持现状，下次再试；不影响本机曲库。
         ErrorLogService.instance.log('InterconnectMusicCatalog.refresh', e, st);
       }
-      again = _forceAgain;
-    } while (again);
+      forced = _forceAgain;
+    } while (_again);
   }
 
   Future<void> _refresh({required bool force}) async {
@@ -475,7 +479,7 @@ MusicDeviceLibrary musicDeviceLibraryOf({
             artist: t.artist,
             album: t.album,
             durationMs: t.durationMs,
-            coverRef: t.coverRef,
+            coverRef: musicHostCoverRefOf(t.coverRef, nsfw: t.nsfw),
             albumId: t.albumId,
             createdAt: 0,
             updatedAt: 0,

@@ -28,6 +28,8 @@ import 'package:fushi_engine/media/music/lyrics/music_lyrics_sources.dart';
 import 'package:fushi_engine/media/music/music_cover_source.dart';
 import 'package:fushi_engine/media/music/metadata/music_video_match.dart'
     show MusicVideoKind, kMusicVideoExtensions, parseAnimeEpisodeMusicVideoRef;
+import 'package:fushi_engine/media/music/server/music_server.dart'
+    show musicHostAlbumCoverRef, musicHostTrackCoverRef, parseMusicHostCoverRef;
 import 'package:fushi_engine/media/video/dvd/dvd_ffmpeg_input.dart'
     show DvdTitleInput, encodeDvdTitleInput;
 import 'package:fushi_engine/media/video/dvd/dvd_title_path.dart'
@@ -269,26 +271,31 @@ class EngineMusicLibraryHost {
     final Map<String, _AlbumAgg> agg = await _albumAggregates(db);
     final List<MusicAlbumRow> rows = await db.listMusicAlbums();
     final Set<String> hidden = await _ids(db, _hiddenAlbums);
+    final Set<String> nsfw = await db.nsfwEntryKeys(TagHostKind.musicAlbum);
     return <RemoteMusicAlbum>[
       for (final MusicAlbumRow a in rows)
         if (!hidden.contains(a.albumUid) &&
             (onlyUids == null || onlyUids.contains(a.albumUid)))
-          _albumDto(a, agg[a.albumUid]),
+          _albumDto(a, agg[a.albumUid], nsfw: nsfw.contains(a.albumUid)),
     ];
   }
 
-  RemoteMusicAlbum _albumDto(MusicAlbumRow a, _AlbumAgg? agg) =>
-      RemoteMusicAlbum(
-        id: a.albumUid,
-        title: a.title,
-        artist: a.albumArtistCredit,
-        artistId: agg?.albumArtistUid,
-        year: agg?.year ?? _yearOf(a.releaseDate),
-        trackCount: agg?.count,
-        durationMs: agg?.durationMs,
-        coverRef: musicHostAlbumCoverRef(a.albumUid),
-        updatedAt: a.updatedAt,
-      );
+  RemoteMusicAlbum _albumDto(
+    MusicAlbumRow a,
+    _AlbumAgg? agg, {
+    required bool nsfw,
+  }) => RemoteMusicAlbum(
+    id: a.albumUid,
+    title: a.title,
+    artist: a.albumArtistCredit,
+    artistId: agg?.albumArtistUid,
+    year: agg?.year ?? _yearOf(a.releaseDate),
+    trackCount: agg?.count,
+    durationMs: agg?.durationMs,
+    coverRef: musicHostAlbumCoverRef(a.albumUid),
+    updatedAt: a.updatedAt,
+    nsfw: nsfw,
+  );
 
   /// 一张专辑的曲目（按碟号 / 轨号）。
   Future<List<RemoteMusicTrack>> albumTracks(String albumUid) async {
@@ -681,16 +688,13 @@ class EngineMusicLibraryHost {
   /// 曲目的内嵌封面。都没有为 null。
   Future<MusicHostCover?> cover(String ref) async {
     final FushiDatabase db = _db;
-    String? albumUid;
-    String? trackUid;
-    if (ref.startsWith(_kAlbumCoverPrefix)) {
-      albumUid = ref.substring(_kAlbumCoverPrefix.length);
-    } else if (ref.startsWith(_kTrackCoverPrefix)) {
-      trackUid = ref.substring(_kTrackCoverPrefix.length);
+    var (:String? albumUid, :String? trackUid, nsfw: _) =
+        parseMusicHostCoverRef(ref);
+    if (trackUid != null) {
       final MusicTrackRow? target = await _publicTrack(db, trackUid);
       if (target == null) return null;
       albumUid = target.albumUid;
-    } else {
+    } else if (albumUid == null) {
       return null;
     }
     if (albumUid != null && await _hidden(db, _hiddenAlbums, albumUid)) {
@@ -1079,6 +1083,7 @@ class EngineMusicLibraryHost {
       final MusicAlbumRow? a = await db.getMusicAlbum(uid);
       if (a != null) albumRows[uid] = a;
     }
+    final Set<String> nsfw = await db.nsfwEntryKeys(TagHostKind.musicAlbum);
     final Set<String> withVideos = await _tracksWithVideos(db, <String>[
       for (final MusicTrackRow t in rows) t.trackUid,
     ]);
@@ -1089,6 +1094,7 @@ class EngineMusicLibraryHost {
           t.albumUid == null ? null : albumRows[t.albumUid],
           hasVideos: withVideos.contains(t.trackUid),
           artistIds: artists[t.trackUid] ?? const <String>[],
+          nsfw: nsfw.contains(t.albumUid),
         ),
     ];
   }
@@ -1098,6 +1104,7 @@ class EngineMusicLibraryHost {
     MusicAlbumRow? album, {
     required bool hasVideos,
     required List<String> artistIds,
+    required bool nsfw,
   }) {
     final String ext = p
         .extension(rootRegistry.localPathOrEmpty(t.path))
@@ -1129,6 +1136,7 @@ class EngineMusicLibraryHost {
       hasVideos: hasVideos,
       updatedAt: t.fileMtimeAt,
       artistIds: artistIds,
+      nsfw: nsfw,
     );
   }
 
@@ -1249,6 +1257,8 @@ class EngineMusicLibraryHost {
         unplayableReason: t.unplayableReason,
         hasVideos: t.hasVideos,
         updatedAt: t.updatedAt,
+        artistIds: t.artistIds,
+        nsfw: t.nsfw,
       );
 
   static int _trackOrder(MusicTrackRow a, MusicTrackRow b) {
@@ -1296,17 +1306,6 @@ String musicVideoRowLabel(MusicVideoRow row) => switch (row.kind) {
   MusicVideoKind.youtube => youtubeVideoIdOrNull(row.ref) ?? row.ref,
   _ => row.ref,
 };
-
-const String _kAlbumCoverPrefix = 'a:';
-const String _kTrackCoverPrefix = 't:';
-
-/// 专辑封面的 wire 引用。
-String musicHostAlbumCoverRef(String albumUid) =>
-    '$_kAlbumCoverPrefix$albumUid';
-
-/// 没有专辑的散曲的内嵌封面引用。
-String musicHostTrackCoverRef(String trackUid) =>
-    '$_kTrackCoverPrefix$trackUid';
 
 /// 曲目字节从哪来。
 enum MusicHostTrackOrigin { localFile, networkSource, discTitle, cdda }

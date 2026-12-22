@@ -15,6 +15,8 @@
 import 'package:collection/collection.dart';
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/music/server/music_server.dart'
+    show parseFushiHostMusicCoverPath, parseMusicHostCoverRef;
 
 /// 一次性读出的 NSFW 标记快照（几次批查）。只读，读完不随库变化——app 端按表变更
 /// 重新加载。
@@ -184,11 +186,24 @@ class MediaNsfwSnapshot {
 
   /// 一张音乐封面（[coverPath] 封面文件 / 地址，或从 [embeddedFromPath] 音频文件读的
   /// 内嵌封面）是否属于 NSFW 专辑。
-  bool isMusicCoverNsfw({String? coverPath, String? embeddedFromPath}) =>
-      _musicCoverSources.isNotEmpty &&
-      ((coverPath != null && _musicCoverSources.contains(coverPath)) ||
-          (embeddedFromPath != null &&
-              _musicCoverSources.contains(embeddedFromPath)));
+  ///
+  /// 互联设备上的封面不在本机曲库表里，按占位地址认：host 标了 NSFW（引用上带记号），或本机
+  /// 把同一张专辑（两端 uid 一致）标了 NSFW——旧版本 host 不给标记时靠后一条。
+  bool isMusicCoverNsfw({String? coverPath, String? embeddedFromPath}) {
+    if (coverPath != null) {
+      if (_musicCoverSources.contains(coverPath)) return true;
+      final String? hostRef = parseFushiHostMusicCoverPath(coverPath)?.trackUid;
+      if (hostRef != null) {
+        final (:String? albumUid, trackUid: _, :bool nsfw) =
+            parseMusicHostCoverRef(hostRef);
+        if (nsfw || (albumUid != null && isMusicAlbumNsfw(albumUid))) {
+          return true;
+        }
+      }
+    }
+    return embeddedFromPath != null &&
+        _musicCoverSources.contains(embeddedFromPath);
+  }
 
   /// 一首曲目 / 一张专辑的封面要不要按 NSFW 处理：所在专辑（[albumUid]）被标
   /// NSFW，或封面图源（[coverPath] / [embeddedFromPath]）属于 NSFW 专辑。服务器 /

@@ -83,7 +83,7 @@ class MusicArtistDevices {
 
   final List<MusicDeviceSource> devices;
 
-  /// 各设备上的专辑数之和（设备没给时为 0）。
+  /// 各设备上、本机没有的专辑数，几台设备上的同一张（同一 uid）只算一次；都没给时为 0。
   final int albumCount;
   final String? coverUrl;
 

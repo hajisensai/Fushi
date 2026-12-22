@@ -1,6 +1,8 @@
 /// 曲库页一次读出的快照 + 行 → 播放项的换算（纯 Dart，可单测）。
 library;
 
+import 'dart:math' as math;
+
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/music_cover_source.dart';
@@ -200,7 +202,8 @@ class MusicLibrarySnapshot {
   /// 搜索都读这一份，不各自再并。只在内存里，不写库。
   ///
   /// - 本机曲库已有的曲目（同一 uid）不重复列；曲目全都在本机的专辑也不列；
-  /// - 几台设备有同一首时列第一台连得上的；
+  /// - 几台设备有同一首时列第一台连得上的；同一张专辑也只列一张，归属同一规则，且只归给有曲目
+  ///   由它列出的设备；
   /// - 本机上了锁的专辑 / 曲目（[visibility]，按同一 uid 认）在设备那份里也不列；
   /// - 用户「加入音乐库」过的设备曲目补上来源设备（在线与否跟着设备走）。
   MusicLibrarySnapshot withDevices(
@@ -230,16 +233,31 @@ class MusicLibrarySnapshot {
         <String, List<MusicRemoteEntry>>{};
     final Map<String, List<MusicDeviceSource>> artistSources =
         <String, List<MusicDeviceSource>>{};
-    final List<MusicServerAlbumRef> albumRefs = <MusicServerAlbumRef>[];
+    // 设备 → 有曲目由它列出的专辑；设备 → 知道曲目的专辑（旧版本设备只取前若干张的曲目）。
+    final Map<String, Set<String>> claimedAlbums = <String, Set<String>>{};
+    final Map<String, Set<String>> knownAlbums = <String, Set<String>>{};
+    final Map<(String, String), String> freshCovers =
+        <(String, String), String>{};
+    final Map<String, Set<String>> artistAlbums = <String, Set<String>>{};
     for (final MusicDeviceLibrary d in devices) {
-      // 专辑 uid → 这台设备上有没有一首是本机没有的。
-      final Map<String, bool> albumHasNew = <String, bool>{};
+      final Set<String> claimed = claimedAlbums[d.device.hostId] = <String>{};
+      final Set<String> known = knownAlbums[d.device.hostId] = <String>{};
       for (final MusicDeviceTrack t in d.tracks) {
         final String uid = t.row.trackUid;
         final String? album = t.row.albumId;
         final bool local = _trackByUid.containsKey(uid);
         if (album != null) {
-          albumHasNew[album] = (albumHasNew[album] ?? false) || !local;
+          known.add(album);
+          if (!local && owner[uid] == d.device.hostId) claimed.add(album);
+          if (!albumByUid.containsKey(album) &&
+              !visibility.hidesMusicAlbum(album)) {
+            for (final String artist in t.artistIds) {
+              (artistAlbums[artist] ??= <String>{}).add(album);
+            }
+          }
+        }
+        if (t.row.coverRef case final String cover) {
+          freshCovers[(d.device.hostId, uid)] = cover;
         }
         if (local ||
             owner[uid] != d.device.hostId ||
@@ -262,15 +280,26 @@ class MusicLibrarySnapshot {
           if (!sources.contains(d.device)) sources.add(d.device);
         }
       }
-      for (final MusicServerAlbum a in d.albums) {
-        if (visibility.hidesMusicAlbum(a.id) || albumHasNew[a.id] == false) {
-          continue;
+    }
+    bool lists(MusicDeviceLibrary d, MusicServerAlbum a) =>
+        !visibility.hidesMusicAlbum(a.id) &&
+        (claimedAlbums[d.device.hostId]!.contains(a.id) ||
+            !knownAlbums[d.device.hostId]!.contains(a.id));
+    final Map<String, String> albumOwner = <String, String>{};
+    for (final bool online in const <bool>[true, false]) {
+      for (final MusicDeviceLibrary d in devices) {
+        if (d.device.online != online) continue;
+        for (final MusicServerAlbum a in d.albums) {
+          if (lists(d, a)) albumOwner.putIfAbsent(a.id, () => d.device.hostId);
         }
-        albumRefs.add(
-          MusicServerAlbumRef(browser: d.browser, album: a, device: d.device),
-        );
       }
     }
+    final List<MusicServerAlbumRef> albumRefs = <MusicServerAlbumRef>[
+      for (final MusicDeviceLibrary d in devices)
+        for (final MusicServerAlbum a in d.albums)
+          if (albumOwner[a.id] == d.device.hostId)
+            MusicServerAlbumRef(browser: d.browser, album: a, device: d.device),
+    ];
 
     // 艺人：同一位（uid 由名字派生）并成一行；只在设备上有的补一行现造的。
     final Set<String> localArtists = <String>{
@@ -287,7 +316,10 @@ class MusicLibrarySnapshot {
         final MusicArtistDevices? prev = artistInfo[a.id];
         artistInfo[a.id] = MusicArtistDevices(
           devices: sources,
-          albumCount: (prev?.albumCount ?? 0) + (a.albumCount ?? 0),
+          // 按专辑 uid 去重数，几台设备上的同一张只算一次；曲目没带专辑时用设备报的数。
+          albumCount:
+              artistAlbums[a.id]?.length ??
+              math.max(prev?.albumCount ?? 0, a.albumCount ?? 0),
           coverUrl:
               prev?.coverUrl ?? d.browser.coverUri(a.coverRef)?.toString(),
         );
@@ -313,7 +345,13 @@ class MusicLibrarySnapshot {
           if (r.kind == MusicRemoteTrackKind.fushiHost &&
               byHost[r.track.sourceKey] != null)
             MusicRemoteEntry(
-              r.track,
+              // 封面引用取设备此刻给的（加进曲库之后设备可能把专辑标了 NSFW）。
+              switch (freshCovers[(r.track.sourceKey, r.trackUid)]) {
+                final String cover => r.track.copyWith(
+                  coverRef: Value<String?>(cover),
+                ),
+                null => r.track,
+              },
               server: r.server,
               device: byHost[r.track.sourceKey],
             )

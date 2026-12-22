@@ -1,9 +1,11 @@
 // 已配对设备的音乐并进本机曲库（反馈 OS0rqfT2Yf）：目录取一份、离线留着、取消配对就删；快照一次
 // 并齐曲目 / 专辑 / 艺人，不写数据库；离线设备的曲目不进播放队列。
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/music_library_data.dart';
@@ -15,6 +17,7 @@ import 'package:fushi/src/media/music/server/music_server_play_item.dart'
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart';
+import 'package:fushi_engine/privacy/media_nsfw.dart';
 
 const String _prefix = '/api/library/music';
 
@@ -23,6 +26,9 @@ class _Host {
   bool online = true;
   bool music = true;
   bool legacy = false;
+
+  /// 非空时探测停在这里等它完成。
+  Future<void>? hold;
   final List<String> calls = <String>[];
 
   List<Map<String, Object?>> albums = <Map<String, Object?>>[
@@ -116,6 +122,7 @@ class _Transport implements InterconnectMusicTransport {
     required Duration timeout,
   }) async {
     host.calls.add('capabilities');
+    await host.hold;
     if (!host.online) return null;
     return <String, Object?>{
       if (host.music) 'music': <String, Object?>{'v': 1},
@@ -324,6 +331,67 @@ void main() {
     expect(cacheFiles(), isEmpty);
   });
 
+  test('正在探测时关掉这台设备：不会再被这一轮发布出来，缓存也不留', () async {
+    final (:InterconnectMusicHosts hosts, :InterconnectMusicCatalog catalog) =
+        build();
+    final String hostId = (await hosts.pairedHosts())!.keys.single;
+    final Completer<void> gate = Completer<void>();
+    host.hold = gate.future;
+    final Future<void> running = catalog.refresh();
+    while (host.calls.isEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    hidden.add(hostId);
+    // 设置页关掉时发的是不强制的刷新。
+    unawaited(catalog.refresh());
+    gate.complete();
+    await running;
+    expect(catalog.devices, isEmpty);
+    expect(cacheFiles(), isEmpty);
+  });
+
+  test('设备标了 NSFW 的专辑：专辑卡与曲目封面都认得出；没给标记时按本机同一 uid 认', () async {
+    host.albums.single['nsfw'] = true;
+    host.tracks = <Map<String, Object?>>[
+      <String, Object?>{
+        ..._trackJson('d1', album: 'al1'),
+        'coverRef': 'a:al1',
+        'nsfw': true,
+      },
+      <String, Object?>{..._trackJson('d2', album: 'al2'), 'coverRef': 'a:al2'},
+    ];
+    final InterconnectMusicCatalog catalog = build().catalog;
+    await catalog.refresh();
+    final MusicLibrarySnapshot snap = MusicLibrarySnapshot.empty.withDevices(
+      catalog.devices,
+    );
+    String? coverOf(int i) => snap.deviceTracks[i]
+        .playItem(const <String, MusicAlbumRow>{})
+        ?.coverPath;
+    final MusicServerAlbumRef album = snap.deviceAlbums.single;
+    final String albumCover = album.browser
+        .coverUri(album.album.coverRef)!
+        .toString();
+    MediaNsfwSnapshot marks = await MediaNsfwSnapshot.load(db);
+    expect(marks.isMusicCoverNsfw(coverPath: albumCover), isTrue);
+    expect(marks.isMusicCoverNsfw(coverPath: coverOf(0)), isTrue);
+    expect(marks.isMusicCoverNsfw(coverPath: coverOf(1)), isFalse);
+
+    await db.setMediaNsfw(TagHostKind.musicAlbum, 'al2', true);
+    marks = await MediaNsfwSnapshot.load(db);
+    expect(marks.isMusicCoverNsfw(coverPath: coverOf(1)), isTrue);
+
+    // 记号只在本机用：向设备取图时去掉。
+    host.calls.clear();
+    await expectLater(
+      (album.browser as InterconnectMusicBrowser).coverBytes(
+        album.album.coverRef!,
+      ),
+      throwsA(isA<InterconnectMusicHostError>()),
+    );
+    expect(host.calls.single, endsWith('/covers/a%3Aal1'));
+  });
+
   test('离线设备的封面不逐张重探', () async {
     final InterconnectMusicHosts hosts = build().hosts;
     host.online = false;
@@ -371,6 +439,47 @@ void main() {
         ],
         <String>['on/both', 'on/only'],
       );
+    });
+
+    test('几台设备有同一张专辑：只列一张、归连得上的那台，艺人专辑数只算一次', () {
+      final InterconnectMusicHosts hosts = build().hosts;
+      MusicDeviceLibrary having(
+        String id,
+        Map<String, String> tracks, {
+        bool online = true,
+      }) => MusicDeviceLibrary(
+        device: MusicDeviceSource(hostId: id, name: id, online: online),
+        browser: hosts.browserHandle(id, id),
+        albums: <MusicServerAlbum>[
+          for (final String album in tracks.values.toSet())
+            MusicServerAlbum(id: album, title: album),
+        ],
+        artists: const <MusicServerArtist>[
+          MusicServerArtist(id: 'ar1', name: 'Aimer', albumCount: 1),
+        ],
+        tracks: <MusicDeviceTrack>[
+          for (final MapEntry<String, String> e in tracks.entries)
+            (
+              row: _deviceRow(e.key).copyWith(albumId: Value<String?>(e.value)),
+              artistIds: const <String>['ar1'],
+            ),
+        ],
+      );
+      final MusicLibrarySnapshot snap = MusicLibrarySnapshot.empty.withDevices(
+        <MusicDeviceLibrary>[
+          having('off', <String, String>{'x': 'al1'}, online: false),
+          having('on', <String, String>{'x': 'al1'}),
+          having('third', <String, String>{'x': 'al1', 'y': 'al2'}),
+        ],
+      );
+      expect(
+        <String>[
+          for (final MusicServerAlbumRef a in snap.deviceAlbums)
+            '${a.device!.hostId}/${a.album.id}',
+        ],
+        <String>['on/al1', 'third/al2'],
+      );
+      expect(snap.artistDevices['ar1']!.albumCount, 2);
     });
 
     test('同一位艺人并成一行，本机那行保留', () {

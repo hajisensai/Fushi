@@ -792,7 +792,9 @@ class InterconnectMusicBrowser
   /// 封面字节（[coverRef] 来自曲目 / 专辑的 `coverRef`）。
   @override
   Future<Uint8List> coverBytes(String coverRef) async {
-    final String path = '$kRemoteMusicRoutePrefix/covers/${_seg(coverRef)}';
+    final String path =
+        '$kRemoteMusicRoutePrefix/covers/'
+        '${_seg(musicHostCoverRefWithoutMark(coverRef))}';
     final InterconnectMusicResponse res = await _read(
       'GET',
       path,
@@ -1101,7 +1103,7 @@ class InterconnectMusicBrowser
       bitDepth: t.bitDepth,
       channels: t.channels,
       sizeBytes: t.sizeBytes,
-      coverRef: t.coverRef,
+      coverRef: musicHostCoverRefOf(t.coverRef, nsfw: t.nsfw),
       playlistEntryId: t.playlistEntryId,
     );
   }
@@ -1114,7 +1116,7 @@ class InterconnectMusicBrowser
     year: a.year,
     trackCount: a.trackCount,
     durationMs: a.durationMs,
-    coverRef: a.coverRef,
+    coverRef: musicHostCoverRefOf(a.coverRef, nsfw: a.nsfw),
   );
 
   static MusicServerArtist _artist(RemoteMusicArtist a) => MusicServerArtist(

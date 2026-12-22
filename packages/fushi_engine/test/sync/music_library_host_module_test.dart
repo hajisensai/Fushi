@@ -13,6 +13,8 @@ import 'package:fushi_engine/media/music/host/engine_music_library_host.dart';
 import 'package:fushi_engine/media/music/host/music_stream_materializer.dart';
 import 'package:fushi_engine/media/music/metadata/music_video_match.dart'
     show MusicVideoKind;
+import 'package:fushi_engine/media/music/server/music_server.dart'
+    show musicHostCoverRefOf;
 import 'package:fushi_engine/sync/fushi_sync_server.dart';
 import 'package:fushi_engine/sync/library_media_streams.dart';
 import 'package:fushi_engine/sync/remote_music_dto.dart';
@@ -791,6 +793,24 @@ void main() {
     expect(
       (await _send(server, 'GET', '/api/library/music/covers/a:alb2')).status,
       404,
+    );
+  });
+
+  test('专辑标 NSFW：专辑与它的曲目都带标记；带记号的封面引用照样取得到', () async {
+    Future<Object?> nsfwOf(String path, String id) async => _items(
+      await _send(server, 'GET', '/api/library/music/$path'),
+    ).firstWhere((Map<String, Object?> i) => i['id'] == id)['nsfw'];
+    expect(await nsfwOf('albums', 'alb1'), isNull);
+    await db.setMediaNsfw(TagHostKind.musicAlbum, 'alb1', true);
+    expect(await nsfwOf('albums', 'alb1'), isTrue);
+    expect(await nsfwOf('tracks', 't1'), isTrue);
+    expect(await nsfwOf('tracks', 'net'), isNull);
+    final String marked = Uri.encodeComponent(
+      musicHostCoverRefOf('a:alb1', nsfw: true)!,
+    );
+    expect(
+      (await _send(server, 'GET', '/api/library/music/covers/$marked')).status,
+      200,
     );
   });
 
