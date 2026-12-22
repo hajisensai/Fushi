@@ -8,7 +8,8 @@ import 'package:fushi_engine/anki_sync/pending_mine_store.dart';
 import 'package:fushi_engine/sync/forwarded_mine_materialize.dart';
 import 'package:fushi_engine/sync/forwarded_mine_payload.dart';
 import 'package:fushi_engine/sync/local_directory_asset_store.dart';
-import 'package:fushi_engine/sync/sync_asset_store.dart' show AssetEntry;
+import 'package:fushi_engine/sync/sync_asset_store.dart'
+    show AssetEntry, SyncAssetSameName;
 
 /// 把一张卡落进本机 Anki 的回调（`rawPayloadJson` + 已还原的 context）。
 typedef AnkiLandingMine =

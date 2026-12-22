@@ -32,6 +32,8 @@ import 'package:fushi_engine/srs/srs_browse.dart';
 import 'package:fushi_engine/srs/srs_ctl_ops.dart'
     show srsPendingResolveOp, srsModelOps;
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/srs_rebuild_ctl.dart';
+import 'package:fushi_engine/srs/srs_rebuild_service.dart';
 import 'package:fushi_engine/srs/srs_duplicate_notes.dart';
 import 'package:fushi_engine/srs/srs_note_batch_edit.dart';
 import 'package:fushi_engine/srs/srs_stats.dart';
@@ -62,6 +64,7 @@ class SrsCtlHost {
     required this.open,
     this.libraryDir,
     this.retainedCopy = const SrsNativeRetainedCopyBackend(),
+    this.rebuild,
   });
 
   /// 取这次调用作用的库。[profile] = 调用方给的 [kSrsCtlProfileParam]（没给 = null）；撤销时是执行那次
@@ -74,6 +77,9 @@ class SrsCtlHost {
 
   /// 保留副本命令的执行端（测试换成假的）。
   final SrsRetainedCopyBackend retainedCopy;
+
+  /// [target] 这份库的安全重建（`srs_rebuild_service.dart`）；宿主没接 / 此刻做不了 = null（回 422）。
+  final SrsRebuildService? Function(SrsCtlTarget target)? rebuild;
 }
 
 /// 保留副本路由要的目录（宿主没有 → 422）。
@@ -123,6 +129,13 @@ List<CtlRoute> srsCtlRoutes(
     availability: availability,
   ).route,
   for (final FushiOp op in srsModelOps(
+    host,
+    idPrefix: idPrefix,
+    scopeParams: scopeParams,
+    availability: availability,
+  ))
+    op.route,
+  for (final FushiOp op in srsRebuildOps(
     host,
     idPrefix: idPrefix,
     scopeParams: scopeParams,

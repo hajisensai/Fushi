@@ -377,6 +377,7 @@ main{grid-column:1;padding:4px 16px 48px}
 <div id="srs-retained"></div>
 <div id="srs-profiles" style="margin-top:12px"></div>
 </div>
+<div id="srs-rebuild"></div>
 <h3 class="kit-section-title">待确认的设备</h3>
 <div class="card">
 <p class="kit-supporting">本机开始提供某份配置文件之后才第一次同步过来的设备，它的普通修改照常生效，删除与彻底清除先扣在本机，确认是你自己的设备后再生效。拒绝 = 继续扣着，之后仍可改为信任。</p>
@@ -1213,6 +1214,50 @@ function renderSrsRetained(r){
     loadSrs();
   });
 }
+// 复习库安全重建（拍板 pr5320-ask2，engine srs_rebuild_ctl.dart）：每份提供中的配置文件一块。别的设备重建好的库：这里没有独有内容时服务端
+// 自动跟过去，有就停在 found.missing、报条数，由管理员在这里确认。旧库一律保留，删除一定先确认、带 confirm: true 才发。
+const SRS_REBUILD_STEP = {check:T('检查同步位置'), build:T('另建一份'), upload:T('上传'), verify:T('读回来核对'), media:T('核对媒体文件'), switching:T('切换')};
+const SRS_REBUILD_END = {switched:T('已切换到重建好的库'), waiting:T('同步位置还没准备好，没有切换'), needsConfirmation:T('等你确认'), alreadyRebuilt:T('别的设备已经重建过这份库，切换过去即可'), busy:T('没来得及做完，再试一次会接着做'), cancelled:T('已取消'), failed:T('出错')};
+const srsRebuildMissing = (m)=>T('笔记 {0}、修改 {1}、复习 {2}、查词 {3}、与它不同 {4}', m.notes, m.edits, m.reviews, m.lookups, m.changed);
+function renderSrsRebuild(rows){
+  const box = $('#srs-rebuild');
+  if (!rows.length) { box.innerHTML=''; return; }
+  const btn = (act, uid, label, cls='text-button', id='')=>`<button class="${cls}" data-srs-rebuild="${act}" data-uid="${esc(uid)}" data-id="${esc(id)}">${esc(label)}</button>`;
+  box.innerHTML = `<h3 class="kit-section-title">${esc(T('安全重建'))}</h3><div class="card"><p class="kit-supporting">${esc(T('从现在生效的内容另建一份干净的复习库，上传并读回来核对之后才切换过去，旧库保留在本机。期间远程复习与制卡照常。'))}</p>${rows.map(([p, r])=>{
+    const kv = [], acts = [], f = r.found, res = r.result || {};
+    if (r.running) { kv.push([T('进行中'), (SRS_REBUILD_STEP[r.step]||'…') + (r.total ? ` ${r.done}/${r.total}` : '')]); acts.push(btn('cancel', p.uid, T('取消'))); }
+    else {
+      if (res.state) kv.push([T('上次结果'), (SRS_REBUILD_END[res.state]||res.state) + (res.error ? T('：') + res.error : '')]);
+      (res.blocked||[]).forEach(b=>kv.push([b.location, b.detail || b.reason]));
+      if (res.missingMedia && res.missingMedia.count) kv.push([T('原本就缺、没有带过去的媒体文件'), res.missingMedia.count + T('：') + res.missingMedia.names.join(', ')]);
+      if (f) {
+        kv.push([T('别的设备重建好的库'), T('{0} · {1} 条笔记', f.device||'?', f.notes) + ' · ' + fmtTime(f.at)]);
+        if (f.missing) kv.push([T('这里有它没有的内容'), srsRebuildMissing(f.missing)]);
+        acts.push(btn(f.missing ? 'follow-missing' : 'follow', p.uid, T('切换过去'), 'primary-button'));
+      } else acts.push(btn('start', p.uid, r.unfinished ? T('接着重建') : T('开始重建')));
+      if (r.unfinished) acts.push(btn('cancel', p.uid, T('丢掉做到一半的')));
+    }
+    const kept = (r.retained||[]).map(k=>`<div class="setting-row"><div class="setting-copy"><strong>${esc(T('保留的旧库'))}</strong><small>${esc(T('{0} 条笔记 · 约 {1}', k.notes, fmtBytes(k.bytes)))}</small></div><div class="setting-trail">${r.running ? '' : (k.revertable ? btn('revert', p.uid, T('换回'), 'text-button', k.collection) : '') + btn('discard', p.uid, T('删除'), 'plain-button danger-button', k.collection)}</div></div>`).join('');
+    return `<strong>${esc(p.name||p.uid)}</strong><div class="kv-grid">${kvHtml(kv)}</div><div class="action-row">${acts.join('')}</div>${kept ? `<div class="setting-list">${kept}</div>` : ''}`;
+  }).join('')}</div>`;
+  const by = Object.fromEntries(rows.map(([p, r])=>[p.uid, r]));
+  const ASK = {
+    start: ()=>T('开始安全重建？核对通过之前什么都不会换；换过去之后其它设备会各自询问是否跟过去。'),
+    follow: ()=>T('切换到别的设备重建好的库？旧库保留在本机。'),
+    'follow-missing': (r)=>T('这里有它没有的内容（{0}）。切换之后这些内容只留在保留的旧库里。仍要切换？', srsRebuildMissing(r.found.missing)),
+    revert: ()=>T('换回这份旧库？切换之后的复习留在被换下的那份里，它会反过来保留。'),
+    discard: ()=>T('永久删除这份保留的旧库？删除后不能再换回去，只在旧库里的内容随之消失。'),
+  };
+  box.querySelectorAll('[data-srs-rebuild]').forEach(el=>el.onclick = guard(async()=>{
+    const act = el.dataset.srsRebuild, body = {profile: el.dataset.uid};
+    if (ASK[act] && !await ask(ASK[act](by[el.dataset.uid]), act==='discard' || act==='follow-missing')) return;
+    if (el.dataset.id) body.collection = el.dataset.id;
+    if (act === 'discard') body.confirm = true;
+    if (act === 'follow-missing') body.allowMissing = true;
+    await post('srs/rebuild/' + (act === 'follow-missing' ? 'follow' : act), body);
+    loadSrs();
+  }));
+}
 let srsFormKey = null;
 // 待确认 / 已拒绝的设备（服务端开库后第一次同步过来的；删除与彻底清除在本机扣着，engine srs_devices.dart）。
 function renderSrsDevices(devs){
@@ -1314,6 +1359,7 @@ async function loadSrs(){
   renderSrsMigration(st.generation);
   renderSrsDevices(devs);
   renderSrsRetained(retained);
+  renderSrsRebuild((await Promise.all((st.profiles||[]).filter(p=>p.state==='ready').map(p=>api('srs/rebuild?profile='+encodeURIComponent(p.uid)).then(r=>[p, r]).catch(()=>null)))).filter(Boolean));
   const served = {}; (st.profiles||[]).forEach(p=>served[p.uid]=p);
   const list = found.profiles || [];
   const key = JSON.stringify([list.map(p=>[p.uid,p.name,p.served,p.missing]), st.config, ac.enabled, ac.bind, ac.port, ac.apiKeySet, ac.profileKeysSet]);

@@ -1,0 +1,127 @@
+/// 复习库安全重建的控制通道操作（`SrsRebuildOps`）：app 与无头服务端同一份，真正做事的是宿主给的 [SrsRebuildService]。
+///
+/// 重建 / 跟过去在后台跑，命令立刻返回，进度与结果由 `srs.rebuild.status` 读。
+library;
+
+import 'dart:async';
+
+import 'package:fushi_cli/fushi_cli.dart';
+import 'package:fushi_engine/srs/srs_ctl_ops.dart';
+import 'package:fushi_engine/srs/srs_ctl_routes.dart';
+import 'package:fushi_engine/srs/srs_library_rebuild.dart';
+import 'package:fushi_engine/srs/srs_rebuild_service.dart';
+
+Iterable<FushiOp> srsRebuildOps(
+  SrsCtlHost host, {
+  required String idPrefix,
+  required List<OpParam> scopeParams,
+  OpAvailability Function()? availability,
+}) {
+  FushiOp bind(
+    OpSpec spec,
+    Future<Object?> Function(
+      OpArgs args,
+      SrsCtlTarget target,
+      SrsRebuildService service,
+    )
+    body,
+  ) => srsScopedSpec(spec, idPrefix, scopeParams).bind(
+    availability: availability,
+    gates: <OpParam, OpGateRule>{
+      if (spec.params.contains(SrsRebuildOps.confirm))
+        SrsRebuildOps.confirm: OpGateRule(
+          // 用户自己发起的重建 / 切换就是用户的意图，旧库都还在；删旧库收不回来，谁发起都要明说。
+          modelOnly: !spec.irreversibleDelete,
+          refusal: () => const CtlFailure.rejected(
+            'confirmation_required: the user has to confirm this (confirm: true)',
+          ),
+        ),
+    },
+    handler: (OpArgs args) async {
+      final SrsCtlTarget target = await srsCtlOpen(host, args);
+      final SrsRebuildService? service = host.rebuild?.call(target);
+      if (service == null) {
+        throw const CtlFailure.rejected(
+          'the review library cannot be rebuilt here',
+        );
+      }
+      try {
+        return await body(args, target, service);
+      } on SrsRebuildInProgress catch (e) {
+        throw CtlFailure.conflict('$e');
+      } on SrsRebuildNothingFound catch (e) {
+        throw CtlFailure.notFound('$e');
+      }
+    },
+  );
+
+  /// 点名的旧库不在（或换不回去）= 404，不落成内核的原文错误。
+  Future<void> requireKept(
+    SrsCtlTarget target,
+    String collection, {
+    bool revertable = false,
+  }) async {
+    final SrsRebuildState s = await srsRebuildState(target.store);
+    if (!s.retained.any(
+      (SrsRetainedLibrary r) =>
+          r.collection == collection && (!revertable || r.revertable),
+    )) {
+      throw CtlFailure.notFound('no such kept library: $collection');
+    }
+  }
+
+  return <FushiOp>[
+    bind(
+      SrsRebuildOps.status,
+      (OpArgs _, SrsCtlTarget target, SrsRebuildService s) =>
+          s.statusJson(target.store),
+    ),
+    bind(SrsRebuildOps.start, (
+      OpArgs _,
+      SrsCtlTarget _,
+      SrsRebuildService s,
+    ) async {
+      unawaited(s.start());
+      return s.job.toJson();
+    }),
+    bind(SrsRebuildOps.follow, (
+      OpArgs args,
+      SrsCtlTarget _,
+      SrsRebuildService s,
+    ) async {
+      unawaited(
+        s.follow(
+          allowMissing: args.boolean(SrsRebuildOps.allowMissing) ?? false,
+        ),
+      );
+      return s.job.toJson();
+    }),
+    bind(SrsRebuildOps.cancel, (
+      OpArgs _,
+      SrsCtlTarget target,
+      SrsRebuildService s,
+    ) async {
+      await s.cancel();
+      return s.statusJson(target.store);
+    }),
+    bind(SrsRebuildOps.revert, (
+      OpArgs args,
+      SrsCtlTarget target,
+      SrsRebuildService s,
+    ) async {
+      final String id = args.requiredText(SrsRebuildOps.requiredCollection);
+      await requireKept(target, id, revertable: true);
+      await s.revert(id);
+      return s.statusJson(target.store);
+    }),
+    bind(SrsRebuildOps.discard, (
+      OpArgs args,
+      SrsCtlTarget target,
+      SrsRebuildService s,
+    ) async {
+      final String? id = args.text(SrsRebuildOps.collection);
+      if (id != null) await requireKept(target, id);
+      return <String, Object?>{'discarded': await s.discard(id)};
+    }),
+  ];
+}

@@ -3,6 +3,7 @@
 // 同一个库里；旧位置目录一个字节都不动。
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:fushi_engine/srs/srs_builtin.dart';
@@ -617,6 +618,18 @@ void main() {
     expect((await srsSiblingSeal(store)).unreadable, isNotNull);
   });
 
+  test('媒体清单说明不了加不加密：只有它和明文段照常，认不出的文件仍拦下', () async {
+    final SrsMemoryLocationStore root = SrsMemoryLocationStore();
+    Uint8List file(String magic) =>
+        Uint8List.fromList(<int>[...latin1.encode(magic), 1, 0, 0, 0]);
+    await root.put('meta.json', utf8.encode('{"v":4}'));
+    await root.put('devices/d1/seg-000000000001-a.bin', file('FSG4'));
+    await root.put('devices/d1/mf-000000000001-b.bin', file('FMF4'));
+    expect((await srsRootSeal(root)).seal, SrsRootSeal.plain);
+    await root.put('devices/d1/mf-000000000002-c.bin', file('XXXX'));
+    expect((await srsRootSeal(root)).seal, SrsRootSeal.unknown);
+  });
+
   test('明文位置照常：别的库都看得清', () async {
     final SrsDbStore a = await device('a');
     await addNote(a, '猫');
@@ -712,14 +725,14 @@ void main() {
       ], kept: SrsPurgeKept.clear)).keptLibraries,
       0,
     );
-    expect(
-      await a.purgeAllLookups(kept: SrsPurgeKept.leave),
-      (cleared: 0, keptLibraries: 1),
-    );
-    expect(
-      await a.purgeAllLookups(kept: SrsPurgeKept.clear),
-      (cleared: 0, keptLibraries: 0),
-    );
+    expect(await a.purgeAllLookups(kept: SrsPurgeKept.leave), (
+      cleared: 0,
+      keptLibraries: 1,
+    ));
+    expect(await a.purgeAllLookups(kept: SrsPurgeKept.clear), (
+      cleared: 0,
+      keptLibraries: 0,
+    ));
     final SrsRebuildState s = await srsRebuildState(a);
     expect(s.retained.single.notes, 1);
     expect(s.retained.single.revertable, isTrue);

@@ -503,6 +503,46 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '删除前一直保留（不会自动到期）': 'Kept until you delete it (never expires on its own)',
   '自动删除没做成': 'Automatic deletion did not happen',
   '删除保留副本': 'Delete retained copy',
+  '检查同步位置': 'Checking sync locations',
+  '另建一份': 'Building the copy',
+  '读回来核对': 'Reading back to verify',
+  '核对媒体文件': 'Verifying media files',
+  '切换': 'Switching',
+  '已切换到重建好的库': 'Switched to the rebuilt library',
+  '同步位置还没准备好，没有切换': 'A sync location is not ready; nothing was switched',
+  '等你确认': 'Waiting for your confirmation',
+  '别的设备已经重建过这份库，切换过去即可':
+      'Another device already rebuilt this library; switch to it instead',
+  '没来得及做完，再试一次会接着做': 'Not finished; try again to continue',
+  '笔记 {0}、修改 {1}、复习 {2}、查词 {3}、与它不同 {4}':
+      'notes {0}, edits {1}, reviews {2}, lookups {3}, different {4}',
+  '安全重建': 'Safe rebuild',
+  '进行中': 'In progress',
+  '从现在生效的内容另建一份干净的复习库，上传并读回来核对之后才切换过去，旧库保留在本机。期间远程复习与制卡照常。':
+      'Builds a clean review library from the current content, uploads it and reads it back to verify, and only then switches. The old library is kept here. Remote review and card creation keep working meanwhile.',
+  '上次结果': 'Last result',
+  '原本就缺、没有带过去的媒体文件':
+      'Media files that were already missing and were not carried over',
+  '别的设备重建好的库': 'Rebuilt on another device',
+  '{0} · {1} 条笔记': '{0} · {1} notes',
+  '这里有它没有的内容': 'Content it does not have',
+  '切换过去': 'Switch to it',
+  '接着重建': 'Continue rebuild',
+  '开始重建': 'Start rebuild',
+  '丢掉做到一半的': 'Drop the unfinished one',
+  '保留的旧库': 'Kept old library',
+  '{0} 条笔记 · 约 {1}': '{0} notes · about {1}',
+  '换回': 'Go back to it',
+  '开始安全重建？核对通过之前什么都不会换；换过去之后其它设备会各自询问是否跟过去。':
+      'Start a safe rebuild? Nothing is switched until everything is verified. After the switch, each of your other devices asks whether to follow.',
+  '切换到别的设备重建好的库？旧库保留在本机。':
+      'Switch to the library rebuilt on another device? The old library is kept here.',
+  '这里有它没有的内容（{0}）。切换之后这些内容只留在保留的旧库里。仍要切换？':
+      'This library has content the rebuilt one lacks ({0}). After switching, it exists only in the kept old library. Switch anyway?',
+  '换回这份旧库？切换之后的复习留在被换下的那份里，它会反过来保留。':
+      'Go back to this old library? Reviews made since the switch stay in the one being left, which is kept in turn.',
+  '永久删除这份保留的旧库？删除后不能再换回去，只在旧库里的内容随之消失。':
+      'Permanently delete this kept old library? You can no longer go back to it, and content that exists only there is lost.',
   '已损坏（不是可读的 SQLite 文件），不能再用它退回旧版本；当前复习库不受影响':
       'Damaged (not a readable SQLite file): it can no longer be used to go back to the old version. The current review library is not affected.',
   '立即删除旧版本保留副本？不可撤销：删除后不能再退回旧版本，彻底清除过的内容在旧库里的原文也随之消失。删除前会先核对新库完好，核对不过不删。':

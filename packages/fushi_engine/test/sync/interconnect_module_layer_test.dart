@@ -51,7 +51,7 @@ const String _peerToken = 'peer-token-1';
 /// `torrentEngine.leaseOwnerByPeer`：租约按 peerId 认主、点名查询分清「没有」与「有、但不归
 /// 你」（BUG-5589 / PR #5266），由 BT 引擎模块的路由层宣告，只增不改。
 const String _kLegacyCapabilitiesJson =
-    '{"srsChangesV1":true,"mangaOcr":{"supported":false,"modelsReady":fal'
+    '{"srsChangesV1":true,"srsRebuildV1":true,"mangaOcr":{"supported":false,"modelsReady":fal'
     'se},"jobs":{"kinds":[]},"downloads":{"supported":true,"backend":"emb'
     'edded","kinds":["video"],"deleteFilesParam":true,"conditionalRestore":true},'
     '"torrentEngine":{"'

@@ -37,6 +37,9 @@ const Set<String> _kSrsSegmentMagics = <String>{
   'FSRL',
 };
 
+/// 媒体清单（`mf-*.bin`，内核 `gen4/manifest.rs`）：按协议在加密位置上也不加密，说明不了什么。
+const String _kSrsMediaManifestMagic = 'FMF4';
+
 /// 集合根 [root] 加不加密；[what] = 说得清楚的依据 / 说不清的那个文件，`kdf` = 能用的加密参数。
 ///
 /// 段只看每台设备每一类（`seg-` / `rly-` / `hrt-`…）名字最大的那个：开加密之后写的段都是密封的。
@@ -83,9 +86,11 @@ Future<({SrsRootSeal seal, SrsKdf? kdf, String what})> srsRootSeal(
     for (final String name in last.values) {
       final String path = 'devices/${d.name}/$name';
       final Uint8List? head = await root.get(path);
-      if (head == null ||
-          head.length < 6 ||
-          !_kSrsSegmentMagics.contains(latin1.decode(head.sublist(0, 4)))) {
+      final String magic = head == null || head.length < 6
+          ? ''
+          : latin1.decode(head.sublist(0, 4));
+      if (magic == _kSrsMediaManifestMagic) continue;
+      if (head == null || !_kSrsSegmentMagics.contains(magic)) {
         unknown ??= path;
       } else if (head[5] & 1 != 0) {
         return answer(SrsRootSeal.sealed, path);
