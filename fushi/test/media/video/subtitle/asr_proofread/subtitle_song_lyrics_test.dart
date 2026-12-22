@@ -6,6 +6,8 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_draft.d
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_evidence.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_pipeline_cancel.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_song_lyrics.dart';
+import 'package:fushi_engine/ai/web_search.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:path/path.dart' as p;
 
 import '../../../../helpers/fake_ai_text_completer.dart';
@@ -206,6 +208,58 @@ void main() {
       <String>[for (final SubtitleDraftCue c in again.cues) c.text],
       <String>[for (final SubtitleDraftCue c in r.cues) c.text],
     );
+  });
+
+  test('含占位词的歌词行照样对得上、能写回；写坏标记的行保留识别稿', () async {
+    final SettingMap settings = SettingMap.parse(
+      'id\tsource\treplacement\nSKY\t空\t海',
+    );
+    final SubtitleLyricsPassResult r =
+        await SubtitleLyricsPass(
+          settings: settings,
+          completer: FakeAiCompleter((String prompt, int call) {
+            expect(prompt, isNot(contains('空へ')));
+            if (!prompt.startsWith(kSubtitleLyricsAlignPrompt)) {
+              return _answer(prompt, call);
+            }
+            return '1\t君の声が聞こえる\n2\t[[SETTING_SKY]]へ飛んでいく\n'
+                '3\t[[SETTING_SKY]]へ飛んでいく\n$kAiLineReplyEnd';
+          }),
+          finder: _FakeFinder(<SubtitleLyricsCandidate>[_candidate]),
+        ).run(
+          cues: <SubtitleDraftCue>[
+            for (final SubtitleDraftCue c in _cues)
+              c.copyWith(text: settings.mask(c.text)),
+          ],
+          workTitle: 'w',
+          cacheFile: File(p.join(tmp.path, 'lyrics.json')),
+        );
+    expect(r.filledSpans, 1);
+    expect(r.cues[2].text, '♪[[SETTING_SKY]]へ飛んでいく');
+    expect(r.cues[3].text, '♪明日もまた会おう');
+  });
+
+  test('抽歌词：网页正文按占位表遮盖后才送出，抄回的行仍按页面核对', () async {
+    final FakeAiCompleter ai = FakeAiCompleter(
+      (String prompt, int call) =>
+          '[[SETTING_SKY]]へ飛んでいく\n作った行\n$kAiLineReplyEnd',
+    );
+    final List<String> lines = await extractLyricsFromPage(
+      page: WebSearchPage(
+        url: Uri.parse('https://example.com/lyrics'),
+        title: '空',
+        text: '空へ飛んでいく',
+      ),
+      query: SubtitleSongQuery(
+        workTitle: 'w',
+        sungLines: const <String>[],
+        settings: SettingMap.parse('id\tsource\treplacement\nSKY\t空\t海'),
+      ),
+      completer: ai,
+      usage: SubtitleAiUsageTally(),
+    );
+    expect(ai.prompts.single, isNot(contains('空へ')));
+    expect(lines, <String>['[[SETTING_SKY]]へ飛んでいく']);
   });
 
   test('认不出歌、候选全不过校验：原样返回，结果也缓存', () async {

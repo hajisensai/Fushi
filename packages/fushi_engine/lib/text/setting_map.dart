@@ -155,14 +155,30 @@ class SettingMap {
     String output, {
     bool original = false,
   }) {
-    final Map<String, int> expected = counts(maskedSource);
-    final Map<String, int> actual = counts(output);
-    if (actual.length != expected.length ||
-        expected.keys.any((String key) => expected[key] != actual[key])) {
+    if (!keepsMarkers(maskedSource, output)) {
       throw const FormatException('Setting marker count mismatch');
     }
     return restore(output, original: original);
   }
+
+  /// 模型改写的 [output] 是否逐个保留了 [maskedSource] 的标记（种类与次数都相同、
+  /// 没有损坏或未知的）。模型写坏标记是正常会发生的回复，调用方据此弃用这一处改写、
+  /// 保留底本；不涉及回填词，缺回填词由 [substitute] 在请求之前报出。
+  bool keepsMarkers(String maskedSource, String output) {
+    if (isEmpty) return true;
+    final Map<String, int> expected = counts(maskedSource);
+    final Map<String, int> actual;
+    try {
+      actual = counts(output);
+    } on FormatException {
+      return false;
+    }
+    return actual.length == expected.length &&
+        expected.keys.every((String key) => expected[key] == actual[key]);
+  }
+
+  /// 本地直接换词（不经模型）。命中的条目没填回填词时抛 [FormatException]。
+  String substitute(String text) => isEmpty ? text : restore(mask(text));
 
   /// 结构化标注不是逐字稿，可省略原文，但不能从别的请求引入标记。
   Object? restoreJson(

@@ -184,6 +184,7 @@ Future<void> runTtsCastPasses({
       final List<TtsCastCharacter> roster = _orderedRoster(cast);
       final CastPromptRoster promptRoster = CastPromptRoster(
         roster: roster,
+        settings: settings,
         substitutions: promptTable,
       );
       final String user = buildTtsRosterUserPrompt(
@@ -258,6 +259,7 @@ Future<void> runTtsCastPasses({
     );
     final CastPromptRoster promptRoster = CastPromptRoster(
       roster: roster,
+      settings: settings,
       substitutions: promptTable,
     );
     final Map<String, TtsCastLine> annotated = <String, TtsCastLine>{};

@@ -778,6 +778,14 @@ class VideoSubtitlePipeline {
       }
     }
 
+    // 占位标记逐句守恒，所以最终要回填的词就是各集底本里命中的词：缺回填词在花钱
+    // 请求之前就报出来，不等到全部校对完才失败。
+    for (final _Episode e in pending) {
+      for (final SubtitleDraftCue c in e.drafts) {
+        settings.substitute(c.text);
+      }
+    }
+
     // 2. S0 专名表（每作品一次；ASR 文本只作身份确认，先长后短取样）。
     if (aiConfig != null && pending.isNotEmpty) {
       throwIfSubtitleCancelled(cancel);

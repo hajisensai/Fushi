@@ -315,6 +315,7 @@ class MangaAnnotateRunner {
     }
     final CastPromptRoster promptRoster = CastPromptRoster(
       roster: workingRoster.values,
+      settings: settings,
       substitutions: substitutions,
     );
     final ({String? reply, String? code, String? detail, bool fatal}) r =
@@ -369,6 +370,7 @@ class MangaAnnotateRunner {
     }
     final CastPromptRoster promptRoster = CastPromptRoster(
       roster: workingRoster.values,
+      settings: settings,
       substitutions: substitutions,
     );
     final ({String? reply, String? code, String? detail, bool fatal}) r =
@@ -438,6 +440,7 @@ class MangaAnnotateRunner {
       final MangaScene scene = scenes[i];
       final CastPromptRoster promptRoster = CastPromptRoster(
         roster: workingRoster.values,
+        settings: settings,
         substitutions: substitutions,
       );
       final ({String? reply, String? code, String? detail, bool fatal}) r =

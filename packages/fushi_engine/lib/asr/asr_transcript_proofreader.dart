@@ -239,6 +239,10 @@ class AsrTranscriptProofreader {
     void Function(int doneBatches, int totalBatches)? onProgress,
   }) async {
     final SettingMap map = settings ?? await SettingMap.load();
+    // 没采用 AI 回复的行也要换词，否则同一份稿里新旧用词混杂；缺回填词在请求之前报出。
+    final List<String> texts = <String>[
+      for (final AsrCue cue in cues) map.substitute(cue.text),
+    ];
     final List<(int, int)> ranges = <(int, int)>[
       for (int lo = 0; lo < cues.length; lo += batchSize)
         (lo, math.min(lo + batchSize, cues.length)),
@@ -302,12 +306,12 @@ class AsrTranscriptProofreader {
     final List<AsrCue> out = List<AsrCue>.of(cues);
     int changed = 0;
     for (final Map<int, String>? fix in fixes) {
-      if (fix == null) continue;
-      fix.forEach((int i, String text) {
-        if (text == cues[i].text) return;
-        out[i] = asrCueWithProofreadText(cues[i], text);
-        changed++;
-      });
+      fix?.forEach((int i, String text) => texts[i] = text);
+    }
+    for (int i = 0; i < cues.length; i++) {
+      if (texts[i] == cues[i].text) continue;
+      out[i] = asrCueWithProofreadText(cues[i], texts[i]);
+      changed++;
     }
     return AsrTranscriptProofreadOutcome(
       cues: List<AsrCue>.unmodifiable(out),
@@ -376,10 +380,13 @@ class AsrTranscriptProofreader {
     usage.addCall(reply.usage);
     final _BatchVerdict verdict = _validateReply(reply.text, targets);
     if (verdict is _BatchApplied && !map.isEmpty) {
-      verdict.fix.updateAll(
-        (int id, String text) =>
-            map.restoreChecked(map.mask(cues[id].text), text),
-      );
+      // 标记对不上说明这批漏字或串句，与编号对不上同样整批放弃。
+      for (final MapEntry<int, String> e in verdict.fix.entries) {
+        if (!map.keepsMarkers(map.mask(cues[e.key].text), e.value)) {
+          return const _BatchSkipped('setting_marker_mismatch');
+        }
+      }
+      verdict.fix.updateAll((int _, String text) => map.restore(text));
     }
     return verdict;
   }

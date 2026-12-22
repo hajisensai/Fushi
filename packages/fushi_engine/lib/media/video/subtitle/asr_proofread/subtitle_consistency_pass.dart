@@ -312,8 +312,11 @@ class SubtitleConsistencyPass {
       final int? i = int.tryParse(e.key);
       final Object? v = e.value;
       if (i == null || i < 0 || i >= out.length) continue;
-      if (v is String) settings.restoreChecked(cues[i].text, v);
-      if (v is String && v.trim().isNotEmpty && v != out[i].text) {
+      // 写坏占位标记的改写弃用，这一句保留 S3 的稿。
+      if (v is String &&
+          v.trim().isNotEmpty &&
+          v != out[i].text &&
+          settings.keepsMarkers(cues[i].text, v)) {
         out[i] = out[i].copyWith(text: fullWidthSubtitlePunctuation(v));
         changed++;
       }
@@ -381,8 +384,7 @@ class SubtitleConsistencyPass {
           final int? id = record == null ? null : int.tryParse(record.$1);
           if (id == null || id < from || !flagged.containsKey(id)) continue;
           if (!chunk.contains(id) || answered.containsKey('$id')) continue;
-          settings.restoreChecked(cues[id].text, record!.$2);
-          answered['$id'] = record.$2;
+          answered['$id'] = record!.$2;
           added++;
           if (id >= next) next = id + 1;
         }

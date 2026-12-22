@@ -249,10 +249,8 @@ class SubtitleProofreader {
       String text = c.text;
       for (final Map<String, Object?>? fix in fixes) {
         final Object? v = fix?['$i'];
-        if (v is String) {
-          settings.restoreChecked(c.text, v);
-          text = v;
-        }
+        // 写坏占位标记的改写（漏掉、多出、串到别的句）弃用，这一句保留原稿。
+        if (v is String && settings.keepsMarkers(c.text, v)) text = v;
       }
       text = fullWidthSubtitlePunctuation(text);
       if (text != c.text) changed++;
@@ -345,8 +343,7 @@ class SubtitleProofreader {
           final int? id = record == null ? null : int.tryParse(record.$1);
           if (id == null || id < from || id >= hi) continue;
           if (got.containsKey('$id')) continue;
-          settings.restoreChecked(cues[id].text, record!.$2);
-          got['$id'] = record.$2;
+          got['$id'] = record!.$2;
           added++;
           if (id >= next) next = id + 1;
         }

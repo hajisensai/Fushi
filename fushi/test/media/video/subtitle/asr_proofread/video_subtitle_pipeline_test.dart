@@ -231,35 +231,41 @@ void main() {
     expect(rec.calls, hasLength(1));
   });
 
-  test('校对丢失占位符时不写批缓存和字幕', () async {
-    final _FakeRecognizer rec = _FakeRecognizer(drafts);
+  test('校对写坏占位符：那一句保留原稿，其余修正照用，整季不中断', () async {
+    final _FakeRecognizer rec = _FakeRecognizer({
+      'ep01.mkv': _lines(['足す前の行', '秘密の行', '直す前の行']),
+    });
     final FakeAiCompleter ai = FakeAiCompleter(
       (String prompt, int call) => prompt.startsWith('あなたは日本語アニメ字幕の校正者')
-          ? '1\t別の言葉\nEND'
+          ? '0\t[[SETTING_WORD]]を足した\n1\t\n2\t直した行\nEND'
           : _answer(prompt, call),
     );
+    await pipeline(
+      rec,
+      ai: ai,
+      settings: SettingMap.parse('id\tsource\treplacement\nWORD\t秘密\t甲'),
+    ).run(videoPaths: [video('ep01.mkv')], work: work);
+    final String output = File(video('ep01.ja.srt')).readAsStringSync();
+    expect(output, contains('足す前の行'));
+    expect(output, contains('甲の行'));
+    expect(output, contains('直した行'));
+    expect(output, isNot(contains('足した')));
+    expect(output, isNot(contains('SETTING_')));
+  });
+
+  test('命中的条目没填回填词：专名表与校对请求之前就报错', () async {
+    final FakeAiCompleter ai = FakeAiCompleter(_answer);
     await expectLater(
       pipeline(
-        rec,
+        _FakeRecognizer({
+          'ep01.mkv': _lines(['秘密の行', 'はい', 'いいえ']),
+        }),
         ai: ai,
-        settings: SettingMap.parse(
-          'id\tsource\treplacement\nWORD\tこんにちは\tおはよう',
-        ),
+        settings: SettingMap.parse('id\tsource\treplacement\nWORD\t秘密\t'),
       ).run(videoPaths: [video('ep01.mkv')], work: work),
       throwsFormatException,
     );
-    expect(File(video('ep01.ja.srt')).existsSync(), isFalse);
-    expect(
-      File(
-        p.join(
-          jobs.path,
-          videoSubtitleJobId(video('ep01.mkv')),
-          'proofread',
-          '00000.json',
-        ),
-      ).existsSync(),
-      isFalse,
-    );
+    expect(ai.calls, 0);
   });
 
   final List<String> season = <String>['ep01.mkv', 'ep02.mkv', 'op.mkv'];

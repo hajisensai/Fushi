@@ -100,15 +100,29 @@ void main() {
     ).proofread(input);
     expect(result.cues.first.text, '新词。');
     _expectWellFormed(result.cues.first);
+    final AsrTranscriptProofreadOutcome shifted =
+        await AsrTranscriptProofreader(
+          settings: settings,
+          completer: FakeAiCompleter(
+            (String prompt, int call) => '{"0":"乙","1":"[[SETTING_WORD]]"}',
+          ),
+        ).proofread(input);
+    expect(shifted.skippedBatches, 1);
+    // 整批放弃 AI 改写，但本地换词照做，不留新旧混杂的稿。
+    expect(shifted.cues.map((AsrCue c) => c.text), <String>['新词', '乙']);
+    _expectWellFormed(shifted.cues.first);
+  });
+
+  test('命中的条目没填回填词：请求之前就报错', () async {
+    final FakeAiCompleter ai = FakeAiCompleter(_addPeriods);
     await expectLater(
       AsrTranscriptProofreader(
-        settings: settings,
-        completer: FakeAiCompleter(
-          (String prompt, int call) => '{"0":"乙","1":"[[SETTING_WORD]]"}',
-        ),
-      ).proofread(input),
+        settings: SettingMap.parse('id\tsource\treplacement\nWORD\t甲\t'),
+        completer: ai,
+      ).proofread([_cue(0, '甲')]),
       throwsFormatException,
     );
+    expect(ai.calls, 0);
   });
 
   group('asrCueWithProofreadText', () {

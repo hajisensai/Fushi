@@ -166,7 +166,11 @@ class SubtitleSongQuery {
     this.artist,
     this.evidenceLines = const <String>[],
     this.language = VideoSubtitleLanguage.japanese,
+    this.settings = SettingMap.empty,
   });
+
+  /// 抽歌词的请求按它遮盖网页正文。
+  final SettingMap settings;
 
   /// 作品名（[VideoSubtitleLanguage.workTitle]：日语取日文原名优先）。
   final String workTitle;
@@ -348,6 +352,11 @@ Future<List<String>> extractLyricsFromPage({
   required SubtitleAiUsageTally usage,
 }) async {
   final bool zh = query.isMandarin;
+  final String pageText = query.settings.mask(page.text);
+  final String pageUrl = query.settings.mask(page.url.toString());
+  final String prefix = zh
+      ? kSubtitleLyricsExtractPromptZh
+      : kSubtitleLyricsExtractPrompt;
   final String heard = query.sungLines.take(4).map(stripSongMark).join(' / ');
   final String song = query.title == null
       ? (zh
@@ -357,12 +366,12 @@ Future<List<String>> extractLyricsFromPage({
   final AiChatCompletion reply = await completer.complete(
     zh
         ? '${SubtitleLyricsLabelsZh.song}: $song\n'
-              '${SubtitleLyricsLabelsZh.url}: ${page.url}\n\n'
-              '${SubtitleLyricsLabelsZh.pageText}\n${page.text}'
-        : '曲: $song\nURL: ${page.url}\n\nページ本文:\n${page.text}',
-    stablePrefix: zh
-        ? kSubtitleLyricsExtractPromptZh
-        : kSubtitleLyricsExtractPrompt,
+              '${SubtitleLyricsLabelsZh.url}: $pageUrl\n\n'
+              '${SubtitleLyricsLabelsZh.pageText}\n$pageText'
+        : '曲: $song\nURL: $pageUrl\n\nページ本文:\n$pageText',
+    stablePrefix: query.settings.isEmpty
+        ? prefix
+        : '$prefix\n${query.settings.instruction}',
   );
   usage.addCall(reply.usage);
   final AiLineReply parsed = parseAiLineReply(reply);
@@ -373,7 +382,7 @@ Future<List<String>> extractLyricsFromPage({
   ];
   if (lines.length == 1 && lines.first == 'NONE') return const <String>[];
   // 只收页面里确实有的行：模型「凭记忆补写」的歌词不能进字幕。
-  final String haystack = normalizeLyricsForMatch(page.text);
+  final String haystack = normalizeLyricsForMatch(pageText);
   return <String>[
     for (final String l in lines)
       if (normalizeLyricsForMatch(l).isNotEmpty &&
@@ -585,7 +594,7 @@ class SubtitleLyricsPass {
       reps.forEach((Object? k, Object? v) {
         final int? i = int.tryParse('$k');
         if (i == null || i < 0 || i >= out.length || v is! String) return;
-        settings.restoreChecked(cues[i].text, v);
+        if (!settings.keepsMarkers(cues[i].text, v)) return;
         out[i] = out[i].copyWith(text: v, origin: 'lyrics:$source');
         any = true;
       });
@@ -632,6 +641,7 @@ class SubtitleLyricsPass {
       sungLines: sung,
       evidenceLines: span.evidenceLines.map(settings.mask).toList(),
       language: language,
+      settings: settings,
     );
     final List<SubtitleLyricsCandidate> candidates = await finder.find(
       query,
@@ -639,8 +649,13 @@ class SubtitleLyricsPass {
       usage: usage,
       cancel: cancel,
     );
-    for (final SubtitleLyricsCandidate candidate in candidates) {
+    for (final SubtitleLyricsCandidate found in candidates) {
       throwIfSubtitleCancelled(cancel);
+      // 对齐与「逐字来自歌词」的校验用同一份遮盖后的歌词，含占位词的行才对得上。
+      final SubtitleLyricsCandidate candidate = SubtitleLyricsCandidate(
+        source: found.source,
+        lines: <String>[for (final String l in found.lines) settings.mask(l)],
+      );
       final Map<int, String> mapped = await align(
         cues: cues,
         span: span,
@@ -740,7 +755,7 @@ class SubtitleLyricsPass {
           '${_zh ? SubtitleLyricsLabelsZh.song : '曲'}: $songLabel',
         _zh ? SubtitleLyricsLabelsZh.lyrics : '歌詞:',
         if (!settings.isEmpty) settings.instruction,
-        for (final String l in candidate.lines) '  ${settings.mask(l)}',
+        for (final String l in candidate.lines) '  $l',
         '',
         _zh ? SubtitleLyricsLabelsZh.sungLines : '歌唱行:',
         for (final int i in span.cueIndexes)
@@ -755,7 +770,7 @@ class SubtitleLyricsPass {
           if (id == null || !ids.contains(id) || got.containsKey(id)) continue;
           final String text = r!.$2.trim();
           if (text.isEmpty) continue;
-          settings.restoreChecked(cues[id].text, text);
+          if (!settings.keepsMarkers(cues[id].text, text)) continue;
           got[id] = text;
           added++;
         }
