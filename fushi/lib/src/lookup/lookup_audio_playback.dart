@@ -120,12 +120,26 @@ Future<void> playLookupAudio(
 /// [request] 的其余字段只影响 TTS 兜底（BUG-5946：整个词条上下文是一个值，见
 /// [WordAudioRequest]）：命中原文决定念什么（反馈 WJFhjUGaTn，[wordAudioTtsText]），
 /// 词典名决定系统语音用什么语言念（[wordAudioTtsLanguageTag]）。
+///
+/// 带 [WordAudioRequest.choice]（用户在「选择音频源」里明确选过，反馈 JIzK04ifXB）时只
+/// 重新解析那一条：给不出就回 null，不悄悄换成别的源——退到哪里由调用方定。
 Future<String?> resolveLookupAudioUrl(
   LookupAudioHost host,
   WordAudioRequest request, {
   bool ttsFallback = true,
   ProfileSettingsView? profileView,
 }) async {
+  final WordAudioChoiceRef? choice = request.choice;
+  if (choice != null) {
+    final WordAudioCandidate? chosen = await _buildLookupAudioResolver(host)
+        .resolveChoice(
+          expression: request.expression,
+          reading: request.reading,
+          sources: _lookupAudioSourceConfigs(host, profileView),
+          choice: choice,
+        );
+    return chosen?.ref;
+  }
   final String? configured = await _buildLookupAudioResolver(host)
       .resolveConfigured(
         expression: request.expression,
@@ -278,16 +292,17 @@ String lookupAudioSourceDisplayName(AudioSourceConfig source) {
 }
 
 /// 「选择音频源」候选的 wire key：源在 `audioSourceConfigs` 里的下标（十进制串）。
-/// 弹窗 ♪ 菜单（popup.js）不认这个键、原样忽略；「高级制卡」靠它区分两个显示名
-/// 相同的源（没起名、同 host 的两个模板源），并在确认时只刷新选中的那一个源。
+/// 与变体名、变体次序一起构成一条发音的身份（[WordAudioChoiceRef]）：弹窗制卡与「高级
+/// 制卡」都靠它在制卡那一刻只重新解析选中的那一个源；显示名会撞（没起名、同 host 的
+/// 两个模板源）。
 /// 不对应任何已配置源（TTS 兜底、别的设备给的结果）时为 `-1`。
-const String kWordAudioChoiceSourceIndexKey = 'sourceIndex';
+const String kWordAudioChoiceSourceIndexKey = WordAudioChoiceRef.sourceIndexKey;
 
 /// 「选择音频源」候选的 wire key：源种类（[AudioSourceKind.name]）；不对应已配置源时为空串。
 const String kWordAudioChoiceKindKey = 'kind';
 
 /// 「选择音频源」菜单的弹窗桥返回值（`listWordAudioSources`）：每项
-/// `{name, variant, url, sourceIndex, kind}`，`url` 已经过 [audioRefToWebViewUrl]，
+/// `{name, variant, url, sourceIndex, variantIndex, kind}`，`url` 已经过 [audioRefToWebViewUrl]，
 /// 弹窗 `<audio>` 可直接播放。转不出可播 URL 的候选（本地文件已不在）直接跳过。
 Future<List<Map<String, String>>> listWordAudioWebViewChoices(
   LookupAudioHost host,
@@ -345,6 +360,7 @@ Future<List<Map<String, String>>> _webViewChoicesOf(
           'variant': candidates[i].variant,
           'url': urls[i]!,
           kWordAudioChoiceSourceIndexKey: '${candidates[i].sourceIndex}',
+          WordAudioChoiceRef.variantIndexKey: '${candidates[i].variantIndex}',
           kWordAudioChoiceKindKey: candidates[i].source.kind.name,
         },
   ];

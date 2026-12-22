@@ -1896,7 +1896,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         sendResponse({ ok: !!(data && data.url), url: (data && data.url) || null, contentType: (data && data.contentType) || null });
       } else if (msg.type === 'lookupAudioList') {
         // 「选择音频源」菜单：POST /api/lookup/audio/list，请求体同上（msg.request 原样转发）→
-        // {audioSources:[{name, variant, url}]}，url 同为免鉴权短命 /api/lookup/audio/file?id=。
+        // {audioSources:[{name, variant, url, sourceIndex, variantIndex}]}（后两个是制卡时找回
+        // 同一条发音的身份，旧 app 不带就不补），url 同为免鉴权短命 /api/lookup/audio/file?id=。
         // 旧 app 无该端点 → !r.ok → 空列表（popup.js 按「暂无发音」处理）。
         const r = await fushiRequest(({ base, token, profileId }) => fetch(base + '/api/lookup/audio/list', {
           method: 'POST',
@@ -1912,6 +1913,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             name: typeof s.name === 'string' ? s.name : '',
             variant: typeof s.variant === 'string' ? s.variant : '',
             url: s.url,
+            ...(typeof s.sourceIndex === 'string'
+              ? { sourceIndex: s.sourceIndex, variantIndex: String(s.variantIndex || '0') } : {}),
           })),
         });
       } else if (msg.type === 'lookupLemmas') {

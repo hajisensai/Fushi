@@ -169,6 +169,7 @@ function loadBackground({ saved, profiles, activeProfileId } = {}) {
       respHeaders.set('x-fushi-profile-active', String(found ? requested : app.activeProfileId));
     }
     let body = { duplicate: false };
+    if (u.pathname === '/api/lookup/audio/list') body = { audioSources: app.audioSources || [] };
     if (u.pathname === '/api/extension/profiles') body = { profiles: app.profiles, activeProfileId: app.activeProfileId };
     if (u.pathname === '/api/extension/status') body = { app: 'fushi', ready: true };
     return {
@@ -218,6 +219,18 @@ test('选了配置：查词 / 制卡 / 查重 / 音频 / 在 Anki 中打开 / �
     assert.deepEqual(bg.api(p).map((c) => c.profile), [2], p);
   }
   assert.deepEqual(bg.api('/api/extension/favorite').map((c) => c.profile), [null], '与配置无关的端点不带头');
+});
+
+// 反馈 JIzK04ifXB：制卡靠身份找回选过的发音；旧 app 不带时不能补成 0（会被当成第一个源）。
+test('lookupAudioList：候选的身份原样带回，旧 app 没有就不补', async () => {
+  const bg = loadBackground();
+  await settle();
+  bg.app.audioSources = [
+    { name: 'Forvo', variant: 'bob', url: 'http://h/1', sourceIndex: '3', variantIndex: '1' },
+    { name: 'Old', variant: '', url: 'http://h/2' },
+  ];
+  const r = await bg.send({ type: 'lookupAudioList', request: { expression: '猫' } });
+  assert.deepEqual(plain(r.audioSources), bg.app.audioSources);
 });
 
 test('选择即时生效：fushiSelectProfile 后下一条请求就带新配置；选回跟随 Fushi 即不带', async () => {

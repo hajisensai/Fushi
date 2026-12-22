@@ -12,6 +12,7 @@ import 'package:fushi/src/utils/misc/local_audio_db.dart'
     show LocalAudioUnavailableError;
 import 'package:fushi/src/utils/misc/word_audio_cache.dart'
     show cacheWordAudioBytes, sniffWordAudioExtension;
+import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 
 /// 弱网下的连接超时上限：从 5s 放宽到 8s，减少慢握手被误判为失败（TODO-1057）。
@@ -84,19 +85,29 @@ class UnrecognizedRemoteAudioResponse implements Exception {
 /// 「选择音频源」菜单里的一项：哪个已配置源（[sourceIndex] 是它在
 /// `audioSourceConfigs` 里的下标）、该源内的变体名（远端列表条目名，可空）、
 /// 解析出的音频引用（远程 URL 或本地文件路径，与 [WordAudioResolver.resolveConfigured]
-/// 返回值同形）。
+/// 返回值同形）。[choiceRef] 是它跨重新解析的身份。
 class WordAudioCandidate {
   const WordAudioCandidate({
     required this.source,
     required this.sourceIndex,
     required this.variant,
     required this.ref,
+    this.variantIndex = 0,
   });
 
   final AudioSourceConfig source;
   final int sourceIndex;
   final String variant;
   final String ref;
+
+  /// 同一源里同名变体的第几条（见 [WordAudioChoiceRef.variantIndex]）。
+  final int variantIndex;
+
+  WordAudioChoiceRef get choiceRef => WordAudioChoiceRef(
+    sourceIndex: sourceIndex,
+    variant: variant,
+    variantIndex: variantIndex,
+  );
 }
 
 typedef RemoteAudioQuery =
@@ -303,9 +314,59 @@ class WordAudioResolver {
     return _listSourceAt(sources, sourceIndex, expression, reading);
   }
 
-  /// 第 [i] 个源的候选。本地库的 dbIndex = 它之前启用的本地库个数（与
-  /// [resolveConfigured] 的计数一致）。
+  /// 重新解析用户选过的那一条（[choice]），只查它那一个源；源已停用 / 不再给出这一条
+  /// 时返回 null。
+  Future<WordAudioCandidate?> resolveChoice({
+    required String expression,
+    required String reading,
+    required List<AudioSourceConfig> sources,
+    required WordAudioChoiceRef choice,
+  }) async {
+    final List<WordAudioCandidate> candidates = await listConfiguredSource(
+      expression: expression,
+      reading: reading,
+      sources: sources,
+      sourceIndex: choice.sourceIndex,
+    );
+    for (final WordAudioCandidate c in candidates) {
+      if (c.choiceRef == choice) return c;
+    }
+    return null;
+  }
+
+  /// 第 [i] 个源的候选，并给同名变体编上次序（[WordAudioCandidate.variantIndex]）：
+  /// 全量列表与单源重新解析都经过这里，两边的身份才对得上。
   Future<List<WordAudioCandidate>> _listSourceAt(
+    List<AudioSourceConfig> sources,
+    int i,
+    String expression,
+    String reading,
+  ) async {
+    final Map<String, int> seen = <String, int>{};
+    return <WordAudioCandidate>[
+      for (final WordAudioCandidate c in await _resolveSourceAt(
+        sources,
+        i,
+        expression,
+        reading,
+      ))
+        WordAudioCandidate(
+          source: c.source,
+          sourceIndex: c.sourceIndex,
+          variant: c.variant,
+          ref: c.ref,
+          variantIndex: seen.update(
+            c.variant,
+            (int n) => n + 1,
+            ifAbsent: () => 0,
+          ),
+        ),
+    ];
+  }
+
+  /// 第 [i] 个源的原始候选。本地库的 dbIndex = 它之前启用的本地库个数（与
+  /// [resolveConfigured] 的计数一致）。
+  Future<List<WordAudioCandidate>> _resolveSourceAt(
     List<AudioSourceConfig> sources,
     int i,
     String expression,

@@ -1180,6 +1180,12 @@ html.global-lookup .mine-button:not(:disabled) {
     outline: none;
 }
 
+/* 本轮为这个词选过的发音（制卡用它）。 */
+.fushi-audio-menu-item[aria-checked="true"] {
+    background: color-mix(in srgb, var(--md-primary, var(--primary-color)) 14%, transparent);
+    color: var(--md-primary, var(--primary-color));
+}
+
 .fushi-audio-menu-item[aria-disabled="true"] {
     cursor: default;
     opacity: 0.6;
@@ -1269,7 +1275,8 @@ html.global-lookup .mine-button:not(:disabled) {
 }
 
 .fushi-audio-menu.is-eink .fushi-audio-menu-item:hover,
-.fushi-audio-menu.is-eink .fushi-audio-menu-item:focus-visible {
+.fushi-audio-menu.is-eink .fushi-audio-menu-item:focus-visible,
+.fushi-audio-menu.is-eink .fushi-audio-menu-item[aria-checked="true"] {
     background: var(--text-color);
     color: var(--background-color);
 }
@@ -3898,6 +3905,11 @@ html.fushi-m3e .fushi-audio-menu-item:focus-visible {
     background: var(--md-sys-color-tertiary-container);
 }
 
+html.fushi-m3e .fushi-audio-menu-item[aria-checked="true"] {
+    color: var(--md-sys-color-on-secondary-container);
+    background: var(--md-sys-color-secondary-container);
+}
+
 html.fushi-m3e .fushi-audio-menu-item[aria-disabled="true"] {
     color: inherit;
     background: transparent;
@@ -4858,12 +4870,12 @@ html.fushi-apple:not(.eink)[data-theme="dark"] .header-buttons > .inline-action-
  * 不写 @media / @supports：generate-content-css.mjs 不处理嵌套 at-rule。
  * ===================================================================== */
 
-/* ── 标题行粘顶：仅在目录功能启用（html.fushi-toc-enabled）且非多列 masonry 时生效。
-   多列 masonry 的卡片是 position:absolute 的 <details>，Chromium (WebView2) 对其内部
-   <summary style="position:sticky"> 偏移计算错误，会把页面 scrollTop 叠到所有展开卡片的
-   标题栏上导致向下错位并遮挡正文（BUG-6244）。 ── */
-html.fushi-toc-enabled .glossary-section > .category-body:not([data-masonry-cols]) > .glossary-group > .dict-label,
-html.fushi-toc-enabled .glossary-section > .category-body[data-masonry-cols="1"] > .glossary-group > .dict-label {
+/* ── 标题行粘顶：多列（masonry 接管后 body 带 data-masonry-cols）恒开，每列当前词典的标题
+   各自粘在本列顶上、停在本卡底边，同列下一本接上（qm9Vw-nIXh）；单列随目录功能启用
+   （html.fushi-toc-enabled）。前提是卡片用 left / top 摆位：sticky 不看 transform，用
+   translate 摆位的卡片标题会被推下整个 scrollTop 盖住正文（BUG-6244）。 ── */
+.glossary-section > .category-body[data-masonry-cols] > .glossary-group > .dict-label,
+html.fushi-toc-enabled .glossary-section > .category-body > .glossary-group > .dict-label {
     position: sticky;
     top: var(--fushi-sticky-top, 0px);
     z-index: 3;
@@ -4871,6 +4883,7 @@ html.fushi-toc-enabled .glossary-section > .category-body[data-masonry-cols="1"]
 
 .glossary-section > .category-body > .glossary-group > .dict-label.fushi-stuck {
     background-color: var(--background-color);
+    opacity: 1;
 }
 
 /* 词条头「目录」按钮只露第一个词条的那颗（总目录本来就覆盖全部词条）。 */

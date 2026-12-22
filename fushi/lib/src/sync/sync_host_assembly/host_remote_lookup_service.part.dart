@@ -599,6 +599,7 @@ class _HostRemoteLookupService
             name: lookupAudioSourceDisplayName(candidates[i].source),
             variant: candidates[i].variant,
             audio: audios[i]!,
+            choice: candidates[i].choiceRef,
           ),
     ];
     if (choices.isNotEmpty) return choices;

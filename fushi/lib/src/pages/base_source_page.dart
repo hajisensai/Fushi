@@ -1527,6 +1527,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
           wordAudio: expression.isEmpty
               ? null
               : buildAdvancedMiningWordAudioSection(
+                  initialChoice: wordAudio.choice,
                   listChoices: () async =>
                       await webViewKey.webViewState?.listWordAudioChoices(
                         wordAudio,
