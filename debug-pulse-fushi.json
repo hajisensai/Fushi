@@ -1,12 +1,43 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-22T10:33:09Z",
+ "generatedAt": "2026-12-22T11:26:10Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "8122105a8d91cd69ce514320862d9af441142808",
-  "seq": 38619
+  "sha": "1fb37095b4df45b4ddeaafe57ed070db2d5a6ecf",
+  "seq": 38620
  },
  "builds": [
+  {
+   "seq": 38619,
+   "version": "3.4.2",
+   "sha": "8122105a8d91cd69ce514320862d9af441142808",
+   "unknown": false,
+   "publishedAt": "2026-12-22T11:25:55Z",
+   "testflight": false,
+   "baseSeq": 38544,
+   "prs": [
+    5478
+   ],
+   "direct": [],
+   "truncated": false,
+   "platforms": {
+    "android": {
+     "state": "ok"
+    },
+    "windows": {
+     "state": "built",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51033744066"
+    },
+    "macos": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51033744066"
+    },
+    "ios": {
+     "state": "building",
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51033744066"
+    }
+   }
+  },
   {
    "seq": 38544,
    "version": "3.4.2",
@@ -116,81 +147,35 @@
      "state": "ok"
     }
    }
-  },
-  {
-   "seq": 38527,
-   "version": "3.4.2",
-   "sha": "63226bf58236b663cf25c9082bcf1089b425465d",
-   "unknown": false,
-   "publishedAt": "2026-12-21T11:30:35Z",
-   "testflight": false,
-   "baseSeq": 38407,
-   "prs": [
-    5463
-   ],
-   "direct": [
-    {
-     "sha": "5f198af5f54247747b839f1a5991b586fd4f217c",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on 83bb8aa08 [skip ci]"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
-    },
-    "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50785578782"
-    },
-    "macos": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50785578782"
-    },
-    "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50785578782"
-    }
-   }
   }
  ],
  "pending": {
-  "headSha": "8122105a8d91cd69ce514320862d9af441142808",
-  "headSeq": 38619,
-  "prs": [
-   5478
+  "headSha": "1fb37095b4df45b4ddeaafe57ed070db2d5a6ecf",
+  "headSeq": 38620,
+  "prs": [],
+  "direct": [
+   {
+    "sha": "1fb37095b4df45b4ddeaafe57ed070db2d5a6ecf",
+    "subject": "chore(bugs): settle BUG numbers and rebuild index on 8122105a8 [skip ci]"
+   }
   ],
-  "direct": [],
   "truncated": false,
   "platforms": {
    "android": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51033744055"
+    "state": "none"
    },
    "windows": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51033744066"
+    "state": "none"
    },
    "macos": {
-    "state": "building",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51033744066"
+    "state": "none"
    },
    "ios": {
-    "state": "queued",
-    "url": "https://github.com/hajisensai/Fushi/actions/runs/51033744066"
+    "state": "none"
    }
   }
  },
  "prs": {
-  "5463": {
-   "number": 5463,
-   "title": "修复九项历史反馈：跨配置文件保护、复习导入与同步、换库和播放",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-21T10:59:00Z",
-   "additions": 29936,
-   "deletions": 4653,
-   "labels": []
-  },
   "5466": {
    "number": 5466,
    "title": "fix(feedback): 补齐通过集成 PR 合入的子 PR 反馈关联",
