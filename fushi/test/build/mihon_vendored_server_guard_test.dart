@@ -833,6 +833,25 @@ void main() {
     expect(strays, isEmpty, reason: '这些文件自己造了模型对象，补不回缓存的非 wire 字段：$strays');
   });
 
+  // BUG-5713 起 sidecar 的 /source-data/clear 不加载扩展，只按 sourceId 清偏好；缓存里
+  // 源自己的 memo 等快照（BUG-6270）因此靠宿主随后退掉整个进程一起消失。
+  test('桌面清源数据后必须退掉 sidecar 进程（内存里的 memo 快照随之消失）', () {
+    final String clear = methodBody(
+      maskComments(
+        _read('lib/src/media/manga/mihon/desktop_mihon_runtime.dart'),
+      ),
+      'Future<void> clearSourceData(',
+    );
+    final int request = clear.indexOf("'/source-data/clear'");
+    final int retire = clear.indexOf('await _restart();');
+    expect(request, isNonNegative);
+    expect(
+      retire,
+      greaterThan(request),
+      reason: 'sidecar 不清 MihonMetadataCache；不退进程，清完数据源还能拿回旧 memo',
+    );
+  });
+
   // manga-28：桌面以前每次调 sidecar 都带整个 APK 的 base64。
   test('APK 按摘要传：调用只带 apkSha256，本体经 PUT /apk 每进程传一次', () {
     final String runtime = maskComments(

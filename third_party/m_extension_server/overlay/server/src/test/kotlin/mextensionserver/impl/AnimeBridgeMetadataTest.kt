@@ -1,5 +1,6 @@
 package mextensionserver.impl
 
+import android.content.pm.PackageInfo
 import eu.kanade.tachiyomi.animesource.AnimeCatalogueSource
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
 import eu.kanade.tachiyomi.animesource.model.AnimesPage
@@ -14,6 +15,8 @@ import mextensionserver.model.EpisodeData
 import mextensionserver.model.JAnime
 import okhttp3.Request
 import okhttp3.Response
+import java.io.File
+import java.net.URLClassLoader
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -61,11 +64,18 @@ class AnimeBridgeMetadataTest {
     }
 
     @Test
-    fun `clearing a source's data drops its anime snapshots`() {
+    fun `unloading an anime extension drops its snapshots`() {
         val source = RecordingSource()
         invoke<Any>("invokeGetPopularAnime", source, 1, Int::class.javaPrimitiveType!!)
+        assertEquals(LISTING_MEMO, wireAnime().toSAnime(source).memo)
 
-        MihonMetadataCache.remove(source)
+        MExtensionServerLoader
+            .LoadedExtension(
+                sources = listOf(source),
+                packageInfo = PackageInfo(),
+                jarFile = File.createTempFile("anime-extension", ".jar"),
+                classLoader = URLClassLoader(emptyArray()),
+            ).close()
 
         val anime = wireAnime().toSAnime(source)
         assertEquals(JsonObject(emptyMap()), anime.memo)

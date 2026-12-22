@@ -23,6 +23,9 @@ keiyoushi 在 2026-12-15 把全部扩展迁到新的 `keiyoushi.source` 内核�
 - Android：Mihon pin 升到 `2e4a8e036cf08228d837c6276b45acd22b894ea3`，`MihonChannelHandler` 用回调式更新与按位置的页号。
 - 新工具 `tool/mihon/extract_extension_abi_refs.py`：只读 dex / class 表，从 APK 或宿主 jar 抽出 `eu/kanade/tachiyomi/*` 的类与成员引用，生成 `manga-extension-abi-refs.txt`（1731 个 keiyoushi APK ∪ develop 宿主 jar 的公开类与成员，旧扩展的链接面不丢）。类引用（父类、实现的接口、强转目标）与「经扩展自己的类调到的继承成员」也算：缺了同样让扩展加载失败。单测 `extract_extension_abi_refs_test.py` 由 `ci-config-gate.yml` 跑。
 
+- 卸载扩展实例时按源清缓存：`MExtensionServerLoader.LoadedExtension.close` 原来只挑漫画 `Source`，缓存开始存视频快照后视频源会被漏掉（快照连同扩展的类加载器一直留着），改为所有源都清。
+- 「清数据」不残留 memo：`/source-data/clear` 自 BUG-5713 起不加载扩展、不碰缓存，但桌面宿主 `DesktopMihonRuntime.clearSourceData` 随后总会退掉 sidecar 进程，快照随进程消失；Android `clearSourceData` 先 `loader.invalidate`，条目缓存挂在扩展实例上一起丢弃。所以不另加按 sourceId 的清理入口，由 `mihon_vendored_server_guard_test` 守住「清完必退进程」。
+
 ### 验证
 
 - sidecar `:server:test`：31 个测试类 / 142 例全绿；修复前的 develop jar 上 `MangaExtensionAbiTest` 报缺 35 项。

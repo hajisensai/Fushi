@@ -186,7 +186,13 @@ internal object MihonMetadataCache {
         episode.memo = snapshot.memo
     }
 
-    /** Drops every entry of [source] (a manga [Source] or an [AnimeSource]). */
+    /**
+     * Drops every entry of [source] (a manga [Source] or an [AnimeSource]).
+     *
+     * Clearing a source's data does not come here: `/source-data/clear` never loads the
+     * extension (BUG-5713), and the host retires this process right after it
+     * (`DesktopMihonRuntime.clearSourceData`), which takes every snapshot with it.
+     */
     fun remove(source: Any) {
         synchronized(lock) {
             entries.keys.removeAll { it.source === source }

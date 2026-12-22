@@ -108,8 +108,8 @@ released 2026-09-14; feedback gRSPNbJjqT was a lib-17 APK refused at inspect):
                         are spelled out by hand
   model/Hoster.kt       overlay copy of upstream's with `memo` + the lib-16
                         constructor kept
-  SAnime / SEpisode     + `memo` (not serialised; not carried across bridge
-                        calls -- the wire format has no slot for it)
+  SAnime / SEpisode     + `memo` (not serialised; the wire format has no slot
+                        for it, impl/MihonMetadataCache.kt keeps it across calls)
   AnimeSource           + getAnimeEpisodeUpdate / getAnimeSeasonUpdate,
                         supportsRelatedAnime, getRelatedAnimeList(anime)
   AnimeHttpSource       request / parse helpers abstract -> open (lib 17 made
