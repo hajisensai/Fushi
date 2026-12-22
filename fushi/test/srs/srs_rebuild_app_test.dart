@@ -274,7 +274,8 @@ void main() {
     final String old = kept.retained.single.collection;
     for (final Future<void> Function() act in <Future<void> Function()>[
       () => c.revert(seen, old),
-      () => c.clearPending(seen, old, reviewed: 'x'),
+      () => c.clearPending(seen, reviewed: 'x'),
+      () => c.keepPending(seen, reviewed: 'x'),
       () => c.discard(seen, <String>[old]),
       () => c.cancel(seen),
     ]) {

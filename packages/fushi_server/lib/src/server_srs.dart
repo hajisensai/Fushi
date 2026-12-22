@@ -437,12 +437,12 @@ class ServerSrsProfile {
     openStore: () async =>
         store ?? (throw const SrsUnavailableException('srs store closed')),
     run:
-        (
-          Future<SrsRebuildOutcome> Function(SrsLibraryRebuild rebuild) body, {
+        <T>(
+          Future<T> Function(SrsLibraryRebuild rebuild) body, {
           required void Function(SrsRebuildProgress progress) onProgress,
           required bool Function() shouldStop,
         }) async {
-          late SrsRebuildOutcome out;
+          late T out;
           await _owner._rounds.run(() async {
             final SrsDbStore? s = store;
             if (s == null || _closed) {

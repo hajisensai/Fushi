@@ -1002,8 +1002,8 @@ class SrsSyncScheduler {
 
   /// 对着此刻启用着的全部位置跑一次安全重建（或跟到别的设备重建好的）：[channels]（同步通道，调用方认好身份）+ 本机当互联主机时的
   /// 目录 + 用户加的文件夹。调用方先拿通道锁。整个过程排在同步队列里，期间别的轮次等它；作答写本机库，不经过这里。
-  Future<SrsRebuildOutcome> runRebuild(
-    Future<SrsRebuildOutcome> Function(SrsLibraryRebuild rebuild) body, {
+  Future<T> runRebuild<T>(
+    Future<T> Function(SrsLibraryRebuild rebuild) body, {
     required SrsDbStore store,
     required List<SrsRebuildLocation> channels,
     required void Function(SrsRebuildProgress progress) onProgress,
@@ -1011,7 +1011,7 @@ class SrsSyncScheduler {
     Directory? mediaRoot,
     String profileName = '',
   }) => _serially(() async {
-    final SrsRebuildOutcome out = await body(
+    final T out = await body(
       SrsLibraryRebuild(
         store: store,
         locations: await _rebuildLocations(channels),
@@ -1024,6 +1024,9 @@ class SrsSyncScheduler {
     if (out is SrsRebuildSwitched) {
       _mediaReconciledAt.clear();
       _mediaReconciledContent.clear();
+    }
+    // 不是重建任务的（清掉待处理的）：先同步过一轮，再改了内容。
+    if (out is SrsRebuildSwitched || out is! SrsRebuildOutcome) {
       _onDataChanged();
     }
     return out;

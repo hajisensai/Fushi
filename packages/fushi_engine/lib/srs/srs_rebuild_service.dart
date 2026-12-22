@@ -21,8 +21,8 @@ const String kSrsRebuildCapability = 'srsRebuildV1';
 
 /// 在宿主的同步互斥里跑一次 [body]。
 typedef SrsRebuildRunner =
-    Future<SrsRebuildOutcome> Function(
-      Future<SrsRebuildOutcome> Function(SrsLibraryRebuild rebuild) body, {
+    Future<T> Function<T>(
+      Future<T> Function(SrsLibraryRebuild rebuild) body, {
       required void Function(SrsRebuildProgress progress) onProgress,
       required bool Function() shouldStop,
     });
@@ -273,7 +273,7 @@ class SrsRebuildService {
     SrsRebuildEnd end;
     bool switched = false;
     try {
-      final SrsRebuildOutcome o = await _run(
+      final SrsRebuildOutcome o = await _run<SrsRebuildOutcome>(
         (SrsLibraryRebuild r) async {
           // 排队等同步锁期间换了配置 / 换了库：这一次是对着原来那份确认的。
           if (srsRebuildTargetOf(r.store) != at)
@@ -367,21 +367,35 @@ class SrsRebuildService {
     _onChanged?.call();
   }
 
-  /// 旧库 [collection] 里等用户决定的，他看过之后清掉（[srsClearPending]）；返回几条。
-  Future<int> clearPending(
-    SrsRebuildTarget at,
-    String collection, {
+  /// [at] 这份库里等用户决定的清掉（先同步，再照最新的内容核对 [reviewed]，[SrsLibraryRebuild.clearPending]）；返回几条。
+  Future<int> clearPending(SrsRebuildTarget at, {String? reviewed}) async {
+    if (_job.running) throw const SrsRebuildInProgress();
+    try {
+      return await _run<int>(
+        (SrsLibraryRebuild r) async {
+          if (srsRebuildTargetOf(r.store) != at) {
+            throw const SrsRebuildChanged();
+          }
+          return r.clearPending(reviewed: reviewed);
+        },
+        onProgress: (SrsRebuildProgress _) {},
+        shouldStop: () => false,
+      );
+    } finally {
+      // 没清成也同步过一轮：条数可能变了。
+      _onChanged?.call();
+    }
+  }
+
+  /// [at] 这份库里等用户决定的留着、不再问（[srsKeepPending]）；返回几条。
+  Future<int> keepPending(
+    SrsRebuildTarget at, {
     required String reviewed,
   }) async {
     if (_job.running) throw const SrsRebuildInProgress();
     late int n;
     await _exclusive(() async {
-      n = await srsClearPending(
-        await _openStore(),
-        at,
-        collection,
-        reviewed: reviewed,
-      );
+      n = await srsKeepPending(await _openStore(), at, reviewed: reviewed);
     });
     _onChanged?.call();
     return n;
@@ -471,6 +485,10 @@ class SrsRebuildService {
     final SrsRebuildManifest? f = _found;
     return <String, Object?>{
       'collection': s.own.collection,
+      if (s.pending > 0) ...<String, Object?>{
+        'pending': s.pending,
+        'review': s.review,
+      },
       ..._job.toJson(),
       'unfinished': !_job.running && s.stagingUid != null,
       if (f != null)

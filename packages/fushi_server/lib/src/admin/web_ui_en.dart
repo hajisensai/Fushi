@@ -553,10 +553,18 @@ const Map<String, String> kWebUiEnglish = <String, String>{
       'Go back to this old library? Reviews made since the switch stay in the one being left, which is kept in turn.',
   '这份旧库里有 {0} 条待处理：现在的库里已经彻底清除，这里有更新的内容，没有自动清。':
       '{0} pending in this old library: permanently purged in the current library, but there is newer content here, so nothing was cleared automatically.',
-  '清掉待处理的': 'Clear pending',
-  '换回的同时会把它们清掉，之后也会从其它设备上清掉。':
-      ' Going back clears them here, and then on your other devices too.',
-  '现在清掉？不可撤销。': ' Clear them now? This cannot be undone.',
+  '待处理': 'Pending',
+  '{0} 条在换下去的那份库里彻底清除过，这里有更新的内容，没有自动清。':
+      '{0} items were purged in the library you came back from, but have newer contents here, so nothing was cleared automatically.',
+  '同步后清掉待处理的': 'Sync, then clear pending',
+  '留着，不再提醒': 'Keep them, stop asking',
+  '留下了 {0} 条': 'Kept {0} items',
+  '内容又变了，请重新看一遍': 'The contents changed again, please check once more',
+  '换回不会清掉它们：换过去先同步一轮，再按最新的内容请你决定。':
+      ' Going back does not clear them: after switching, the library is synced and you decide based on the latest contents.',
+  '已同步。{0} 条在换下去的那份库里彻底清除过，这里有更新的内容。清掉会同步到使用这份库的其它设备，在那里也会消失，不能恢复。现在清掉？':
+      'Synced. {0} items were purged in the library you came back from, but have newer contents here. Clearing them also removes them on the other devices using this library and cannot be undone. Clear them now?',
+  '已清掉 {0} 条': 'Cleared {0} items',
   '永久删除这份保留的旧库？删除后不能再换回去，只在旧库里的内容随之消失。如果它是换回旧库时放弃的重建库，本机以后再也不能换到它，即使别的设备还在用。':
       'Permanently delete this kept old library? You can no longer go back to it, and content that exists only there is lost. If it is a rebuilt library you went back from, this server can never switch to it again, even while other devices keep using it.',
   '已损坏（不是可读的 SQLite 文件），不能再用它退回旧版本；当前复习库不受影响':

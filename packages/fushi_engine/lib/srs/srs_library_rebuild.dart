@@ -313,8 +313,8 @@ class SrsRetainedLibrary {
   /// 在库文件里大约占多少（几份集合混在一个文件里，按操作数分摊的估算）。
   final int bytes;
 
-  /// 等用户决定的几条：现在的库里已经彻底清除，这一份里却有那次清除没见过的新内容，没有替用户清。清掉
-  /// （[srsClearPending]）或删掉这一份；换回它之前要先确认，确认即清掉。
+  /// 等用户决定的几条：现在的库里已经彻底清除，这一份里却有那次清除没见过的新内容，没有替用户清。换回它之前
+  /// 要先确认；换回只换不清，之后见 [SrsRebuildState.pending]。
   final int pending;
 
   /// 给用户看过的就是这 [pending] 条的确认码；没有为 null。
@@ -337,9 +337,18 @@ class SrsRebuildState {
     this.stagingUid,
     this.receiving = false,
     this.offer,
+    this.pending = 0,
+    this.review,
     this.turnedAway = const <String>{},
     this.leftover = false,
   });
+
+  /// 换过来的这份库里等用户决定的几条：在换下去的那份里彻底清除过，这里却有那次清除没见过的新内容，没有替用户清
+  /// （[SrsLibraryRebuild.clearPending] / [srsKeepPending]）。
+  final int pending;
+
+  /// 给用户看过的就是这 [pending] 条的确认码；没有为 null。
+  final String? review;
 
   final String profile;
 
@@ -387,7 +396,7 @@ typedef SrsRebuildTarget = ({String profile, String collection});
 SrsRebuildTarget srsRebuildTargetOf(SrsDbStore store) =>
     (profile: store.profileUid, collection: store.sync2Collection ?? '');
 
-/// 那份旧库里有 [pending] 条等用户决定的，没带确认码、或看过之后又变了：看过再带着 [review] 来。
+/// 库里有 [pending] 条等用户决定的，没带确认码、或看过之后又变了：看过再带着 [review] 来。
 class SrsRebuildPending extends SrsRebuildChanged {
   const SrsRebuildPending(this.pending, this.review);
 
@@ -396,9 +405,22 @@ class SrsRebuildPending extends SrsRebuildChanged {
 
   @override
   String toString() =>
-      '$pending item(s) purged in the current library have newer contents in '
-      'this kept library; show that to the user, then repeat with review=$review '
-      '(they are then cleared there too)';
+      '$pending item(s) of this library were purged in another copy of it but '
+      'have newer contents here; show that to the user, then repeat with '
+      'review=$review';
+}
+
+/// 清掉等用户决定的之前要先同步一轮，没同步成：什么都没清，照旧等着。
+class SrsRebuildUnsynced implements Exception {
+  const SrsRebuildUnsynced(this.blocked);
+
+  /// 没同步成的位置；空 = 没有启用着的同步位置。
+  final List<SrsRebuildBlocked> blocked;
+
+  @override
+  String toString() =>
+      'nothing was cleared and the items stay pending: the library could not be '
+      'synced first (${blocked.isEmpty ? 'no sync location is enabled' : blocked.join('; ')})';
 }
 
 /// 请求里点名的（或确认的）那一份不是现在这份：换了配置或库、发现的重建库换了，或看过之后内容 / 作者变了。要重新看过再来。
@@ -460,6 +482,8 @@ Future<SrsRebuildState> srsRebuildState(SrsDbStore store) async {
       stagingUid: staging?['uid'] as String?,
       receiving: staging?['mode'] == 'receive',
       offer: offer == null ? null : SrsRebuildManifest.fromSigned(offer),
+      pending: s['pending']! as int,
+      review: s['review'] as String?,
       turnedAway: (s['turnedAway']! as List<Object?>).cast<String>().toSet(),
       leftover: s['leftover']! as bool,
     );
@@ -575,7 +599,7 @@ Future<void> srsPublishOwnRebuild(
 
 /// 换回保留着的旧集合 [collection]。重建库随之留在本机（可以再换过去）；之后在重建库里的复习不在旧库里。
 /// 放弃的那份重建库不会再被提起（[SrsRebuildState.turnedAway]）。它有等用户决定的（[SrsRetainedLibrary.pending]）时要带着他看过的
-/// 那一份的 [reviewed]，换的同时清掉；没带或又变了 = [SrsRebuildPending]，什么都不改。
+/// 那一份的 [reviewed]；没带或又变了 = [SrsRebuildPending]，什么都不改。只换不清（[SrsLibraryRebuild.clearPending]）。
 Future<void> srsRevertRebuild(
   SrsDbStore store,
   SrsRebuildTarget at,
@@ -630,24 +654,33 @@ Future<int> srsDiscardRetained(
   );
 }
 
-/// 用户看过（[SrsRetainedLibrary.review]）、决定清掉：旧库 [collection] 里等他决定的那几条照现在的库清掉；返回几条。
-Future<int> srsClearPending(
+/// 用户看过（[reviewed] = [SrsRebuildState.review]）、决定留着现在这份库里等他决定的：什么都不清，也不再问；返回几条。
+Future<int> srsKeepPending(
   SrsDbStore store,
-  SrsRebuildTarget at,
-  String collection, {
+  SrsRebuildTarget at, {
   required String reviewed,
 }) async {
   _requireTarget(store, at);
+  return _decidePending(store, 'kept', reviewed: reviewed, keep: true);
+}
+
+Future<int> _decidePending(
+  SrsDbStore store,
+  String answer, {
+  String? reviewed,
+  bool keep = false,
+}) async {
   final Map<String, Object?> r = (await store.sync2Command(
     SrsKernelOp.collectionRebuildClear,
     <String, Object?>{
-      'collection': collection,
-      'reviewed': reviewed,
+      'collection': store.sync2Collection,
+      'reviewed': ?reviewed,
+      if (keep) 'keep': true,
       'now': store.now().$1,
     },
   )).map;
   _requireReviewed(r);
-  return r['cleared']! as int;
+  return r[answer]! as int;
 }
 
 /// 内核说要先给用户看：[SrsRebuildPending]。
@@ -689,6 +722,39 @@ class SrsLibraryRebuild {
 
   final SrsDbStore store;
   final List<SrsRebuildLocation> locations;
+
+  /// 清掉现在这份库里等用户决定的（[SrsRebuildState.pending]），返回几条。清掉会同步给别的设备、连它们后来写的一起带走，所以先和全部
+  /// 位置同步一轮（没同步成抛 [SrsRebuildUnsynced]，什么都没清），再照同步之后的内容核对 [reviewed]：没带、或同步之后变了就抛
+  /// [SrsRebuildPending]，给用户看过再来。
+  Future<int> clearPending({String? reviewed}) async {
+    final List<SrsRebuildBlocked> blocked = <SrsRebuildBlocked>[];
+    bool any = false;
+    for (final SrsRebuildLocation l in locations) {
+      if (!l.wantsOps) continue;
+      any = true;
+      try {
+        _check(
+          await srsRunLocationRound(
+            await l.open(),
+            store,
+            l.id,
+            locationKey: l.key,
+            archive: l.archive,
+            shouldStop: shouldStop,
+          ),
+          'sync',
+        );
+      } on _NotVerified catch (e) {
+        blocked.add(SrsRebuildBlocked(l, e.reason, e.message));
+      } on Exception catch (e) {
+        blocked.add(SrsRebuildBlocked(l, SrsRebuildBlock.offline, '$e'));
+      }
+    }
+    if (!any || blocked.isNotEmpty || (shouldStop?.call() ?? false)) {
+      throw SrsRebuildUnsynced(blocked);
+    }
+    return _decidePending(store, 'cleared', reviewed: reviewed);
+  }
 
   /// 本机媒体目录；null = 本机不管媒体，做媒体的位置只能从它自己的旧目录里搬。
   final Directory? mediaRoot;

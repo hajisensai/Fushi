@@ -139,8 +139,8 @@ class SrsRebuildController extends ChangeNotifier {
   late final SrsRebuildService service = SrsRebuildService(
     openStore: _requireStore,
     run:
-        (
-          Future<SrsRebuildOutcome> Function(SrsLibraryRebuild rebuild) body, {
+        <T>(
+          Future<T> Function(SrsLibraryRebuild rebuild) body, {
           required void Function(SrsRebuildProgress progress) onProgress,
           required bool Function() shouldStop,
         }) => _exclusive(() async {
@@ -396,17 +396,21 @@ class SrsRebuildController extends ChangeNotifier {
     _onLibrariesChanged?.call();
   }
 
-  /// 保留的旧库 [collection] 里等用户决定的，看过（[reviewed]）之后清掉。
-  Future<int> clearPending(
-    SrsRebuildTarget at,
-    String collection, {
+  /// [at] 这份库里等用户决定的：先同步，看过最新的（[reviewed]）才清掉。
+  Future<int> clearPending(SrsRebuildTarget at, {String? reviewed}) async {
+    try {
+      return await service.clearPending(at, reviewed: reviewed);
+    } finally {
+      _onLibrariesChanged?.call();
+    }
+  }
+
+  /// [at] 这份库里等用户决定的留着、不再问。
+  Future<int> keepPending(
+    SrsRebuildTarget at, {
     required String reviewed,
   }) async {
-    final int n = await service.clearPending(
-      at,
-      collection,
-      reviewed: reviewed,
-    );
+    final int n = await service.keepPending(at, reviewed: reviewed);
     _onLibrariesChanged?.call();
     return n;
   }

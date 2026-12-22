@@ -53,11 +53,6 @@ class SrsRebuildSection extends ConsumerWidget {
             in state?.retained ?? const <SrsRetainedLibrary>[])
           if (r.revertable) r,
       ];
-      final List<SrsRetainedLibrary> waiting = <SrsRetainedLibrary>[
-        for (final SrsRetainedLibrary r
-            in state?.retained ?? const <SrsRetainedLibrary>[])
-          if (r.pending > 0) r,
-      ];
       // 写动作只对界面上这份库做。
       final SrsRebuildTarget? at = state?.target;
       final bool unfinished = !job.running && state?.stagingUid != null;
@@ -125,27 +120,35 @@ class SrsRebuildSection extends ConsumerWidget {
                       () => controller.resumeFollow(context),
                     ),
                   ),
-                if (!job.running && at != null)
-                  for (final SrsRetainedLibrary r in waiting)
-                    AdaptiveSettingsRow(
-                      key: ValueKey<String>(
-                        'srs_rebuild_pending_${r.collection}',
-                      ),
-                      title: t.srs_rebuild_pending_title,
-                      subtitle: srsKeptLibraryText(context, r),
-                      subtitleMaxLines: 3,
-                      icon: FushiIcons.deleteSweep,
-                      showIcon: true,
-                      onTap: () => srsRunLogged(
-                        'SrsRebuild.clearPending',
-                        () => confirmAndClearSrsPending(
-                          context,
-                          controller,
-                          at,
-                          r,
-                        ),
-                      ),
+                if (state?.review case final String review
+                    when !job.running && at != null) ...<Widget>[
+                  AdaptiveSettingsRow(
+                    key: const ValueKey<String>('srs_rebuild_pending_clear'),
+                    title: t.srs_rebuild_pending_title,
+                    subtitle:
+                        '${t.srs_rebuild_pending_status(count: state!.pending)}'
+                        ' · ${t.srs_rebuild_pending_hint}',
+                    subtitleMaxLines: 4,
+                    icon: FushiIcons.deleteSweep,
+                    showIcon: true,
+                    onTap: () => srsRunLogged(
+                      'SrsRebuild.clearPending',
+                      () => confirmAndClearSrsPending(context, controller, at),
                     ),
+                  ),
+                  AdaptiveSettingsRow(
+                    key: const ValueKey<String>('srs_rebuild_pending_keep'),
+                    title: t.srs_rebuild_pending_keep,
+                    subtitle: t.srs_rebuild_pending_keep_hint,
+                    subtitleMaxLines: 3,
+                    icon: FushiIcons.verified,
+                    showIcon: true,
+                    onTap: () => srsRunLogged(
+                      'SrsRebuild.keepPending',
+                      () => keepSrsPending(controller, at, review),
+                    ),
+                  ),
+                ],
                 if (!job.running && at != null)
                   for (final SrsRetainedLibrary r in back)
                     AdaptiveSettingsRow(

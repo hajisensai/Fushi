@@ -51,6 +51,8 @@ Iterable<FushiOp> srsRebuildOps(
         throw CtlFailure.conflict('$e');
       } on SrsRebuildChanged catch (e) {
         throw CtlFailure.conflict('$e');
+      } on SrsRebuildUnsynced catch (e) {
+        throw CtlFailure.conflict('$e');
       } on SrsRebuildNothingFound catch (e) {
         throw CtlFailure.notFound('$e');
       }
@@ -127,15 +129,24 @@ Iterable<FushiOp> srsRebuildOps(
       SrsCtlTarget target,
       SrsRebuildService s,
     ) async {
-      final String id = args.requiredText(SrsRebuildOps.keptCollection);
-      await requireKept(target, id);
-      return <String, Object?>{
-        'cleared': await s.clearPending(
-          srsRebuildTargetOf(target.store),
-          id,
-          reviewed: args.requiredText(SrsRebuildOps.requiredPendingReview),
-        ),
-      };
+      final SrsRebuildTarget at = srsRebuildTargetOf(target.store);
+      if (args.requiredText(SrsRebuildOps.current) != at.collection) {
+        throw const SrsRebuildChanged();
+      }
+      final String? review = args.text(SrsRebuildOps.pendingReview);
+      try {
+        if (args.boolean(SrsRebuildOps.keep) == true) {
+          return <String, Object?>{
+            'kept': await s.keepPending(at, reviewed: review ?? ''),
+          };
+        }
+        return <String, Object?>{
+          'cleared': await s.clearPending(at, reviewed: review),
+        };
+      } on SrsRebuildPending catch (e) {
+        // 要先给用户看：什么都没改，带着这个 review 再来。
+        return <String, Object?>{'pending': e.pending, 'review': e.review};
+      }
     }),
     bind(SrsRebuildOps.discard, (
       OpArgs args,

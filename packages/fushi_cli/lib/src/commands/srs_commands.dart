@@ -305,13 +305,13 @@ const List<CtlCommandSpec> _sharedSrsCommands = <CtlCommandSpec>[
   CtlCommandSpec(
     name: 'rebuild-clear',
     summary:
-        '清掉一份保留的旧库里待处理的：现在的库里已经彻底清除、那里却有更新的内容，所以没有自动清；看过 rebuild-status 之后带 --review <确认码>（需 --yes）',
+        '清掉现在这份库里待处理的（在换下去的那份里彻底清除过、这里却有更新的内容）：先同步一轮，不带 --review 只报最新的条数与确认码；清掉会同步到其它设备。--keep = 留着、不再问（需 --yes）',
     summaryEn:
-        'Clear the pending items of a kept library: purged in the current library, but with newer contents there, so not cleared automatically; pass --review <code> from rebuild-status (needs --yes)',
-    usage: '<库标识> --review <确认码> --yes',
-    usageEn: '<collection id> --review <code> --yes',
+        'Clear the pending items of the current library (purged in the library you came back from, but with newer contents here): syncs first; without --review it only reports the latest count and code; clearing also reaches your other devices. --keep keeps them and stops asking (needs --yes)',
+    usage: '<现在的库标识> [--review <确认码>] [--keep] --yes',
+    usageEn: '<current collection id> [--review <code>] [--keep] --yes',
     op: SrsRebuildOps.clear,
-    configure: _configureKeptReview,
+    configure: _configureClear,
     call: _callClear,
     localizedRender: _renderCleared,
   ),
@@ -1311,26 +1311,36 @@ CtlOpCall _callRevert(CtlCommandContext c) => CtlOpCall(
 );
 
 void _configureKeptReview(ArgParser parser) {
-  parser.addOption(
-    'review',
-    help: 'rebuild-status 给这份旧库的确认码：看过待处理的条数、同意在那里也清掉',
-  );
+  parser.addOption('review', help: 'rebuild-status 给那份库的确认码：看过待处理的条数（换回只换不清）');
+}
+
+void _configureClear(ArgParser parser) {
+  _configureKeptReview(parser);
+  parser.addFlag('keep', negatable: false, help: '留着、不再问');
+  _configureYes(parser);
 }
 
 CtlOpCall _callClear(CtlCommandContext c) => CtlOpCall(
   args: <String, Object?>{
-    SrsRebuildOps.keptCollection.name: c.positional(
-      0,
-      c.text('库标识', 'collection id'),
-    ),
-    SrsRebuildOps.requiredPendingReview.name: ?c.option('review'),
+    SrsRebuildOps.current.name: c.positional(0, c.text('库标识', 'collection id')),
+    SrsRebuildOps.pendingReview.name: ?c.option('review'),
+    if (c.flag('keep')) SrsRebuildOps.keep.name: true,
     ..._profileArg(c),
   },
 );
 
 String _renderCleared(Object? data, CtlTranslate tr) {
-  final Object? n = (data! as Map<Object?, Object?>)['cleared'];
-  return tr('已在旧库里清掉 $n 条', 'Cleared $n item(s) in the kept library');
+  final Map<Object?, Object?> v = data! as Map<Object?, Object?>;
+  if (v['review'] case final Object code) {
+    return tr(
+      '待处理 ${v['pending']} 条，什么都没改。看过之后带 --review $code 再来：清掉会同步到使用这份库的其它设备，不能恢复；要留着就再加 --keep',
+      '${v['pending']} pending, nothing was changed. After checking, repeat with --review $code: clearing also removes them on the other devices using this library and cannot be undone; add --keep to keep them instead',
+    );
+  }
+  if (v['kept'] case final Object n) {
+    return tr('留下了 $n 条，不再问', 'Kept $n item(s); they are no longer pending');
+  }
+  return tr('已清掉 ${v['cleared']} 条', 'Cleared ${v['cleared']} item(s)');
 }
 
 CtlOpCall _callDiscard(CtlCommandContext c) => CtlOpCall(
@@ -1413,6 +1423,14 @@ String _renderRebuild(Object? data, CtlTranslate tr) {
       );
     }
   }
+  if (v['pending'] case final int n when n > 0) {
+    out.add(
+      tr(
+        '待处理 $n 条：在换下去的那份库里彻底清除过，这份里有更新的内容，没有自动清。rebuild-clear ${v['collection']} --yes 先同步再给你看最新的条数，清掉会同步到其它设备',
+        '$n pending: purged in the library you came back from, but newer contents are here, so nothing was cleared automatically. rebuild-clear ${v['collection']} --yes syncs first and shows the latest count; clearing also reaches your other devices',
+      ),
+    );
+  }
   if (v['found'] case final Map<Object?, Object?> f) {
     out.add(
       tr(
@@ -1432,8 +1450,8 @@ String _renderRebuild(Object? data, CtlTranslate tr) {
     if (r['pending'] case final int n when n > 0) {
       out.add(
         tr(
-          '  待处理 $n 条：现在的库里已经彻底清除，这份里有更新的内容，没有自动清。清掉：rebuild-clear ${r['collection']} --review ${r['review']} --yes；换回它也要带同一个 --review（换的同时清掉）；或 rebuild-discard 删掉整份',
-          '  $n pending: purged in the current library, but this one has newer contents, so nothing was cleared automatically. Clear: rebuild-clear ${r['collection']} --review ${r['review']} --yes; going back to it needs the same --review (clears them); or delete it with rebuild-discard',
+          '  待处理 $n 条：现在的库里已经彻底清除，这份里有更新的内容，没有自动清。要处理先换回它：rebuild-revert ${r['collection']} --review ${r['review']}（只换不清，换过去之后再 rebuild-clear）；或 rebuild-discard 删掉整份',
+          '  $n pending: purged in the current library, but this one has newer contents, so nothing was cleared automatically. To decide, go back to it first: rebuild-revert ${r['collection']} --review ${r['review']} (clears nothing; then use rebuild-clear); or delete it with rebuild-discard',
         ),
       );
     }

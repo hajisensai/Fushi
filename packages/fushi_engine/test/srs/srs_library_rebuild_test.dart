@@ -869,7 +869,7 @@ void main() {
     ], containsAll(<String>[old, first.manifest.collection]));
   });
 
-  test('保留的重建库里有清除没见过的新内容：报条数，看过才换回去，也可以只清掉', () async {
+  test('保留的重建库里有清除没见过的新内容：报条数，看过才换回去，只换不清；同步之后再看过才清', () async {
     for (final bool clear in <bool>[false, true]) {
       final SrsFolderLocation at = folder('cloud-$clear', media: false);
       final SrsDbStore a = await device('a$clear');
@@ -911,25 +911,55 @@ void main() {
         throwsA(isA<SrsRebuildPending>()),
       );
       expect(await collection(a), old);
-      if (clear) {
+      await srsRevertRebuild(a, here, kept.collection, reviewed: kept.review);
+      final SrsRebuildState seen = await srsRebuildState(a);
+      expect(seen.pending, kept.pending);
+      expect(seen.review, isNotNull);
+      final SrsRebuildTarget now = srsRebuildTargetOf(a);
+      // 位置打不开（或一个都没有）：什么都不清，照旧等着。
+      for (final List<SrsRebuildLocation> none in <List<SrsRebuildLocation>>[
+        <SrsRebuildLocation>[],
+        <SrsRebuildLocation>[
+          SrsRebuildLocation(
+            id: at.locationId,
+            media: false,
+            open: () async => throw const SocketException('offline'),
+          ),
+        ],
+      ]) {
         await expectLater(
-          srsClearPending(a, here, kept.collection, reviewed: 'other'),
+          job(a, none).clearPending(reviewed: seen.review),
+          throwsA(isA<SrsRebuildUnsynced>()),
+        );
+        expect((await srsRebuildState(a)).review, seen.review);
+      }
+      if (!clear) {
+        await expectLater(
+          srsKeepPending(a, now, reviewed: 'other'),
           throwsA(isA<SrsRebuildPending>()),
         );
         expect(
-          await srsClearPending(
-            a,
-            here,
-            kept.collection,
-            reviewed: kept.review!,
-          ),
-          kept.pending,
+          await srsKeepPending(a, now, reviewed: seen.review!),
+          seen.pending,
         );
-        expect((await srsRebuildState(a)).retained.single.pending, 0);
-        await srsRevertRebuild(a, here, kept.collection);
       } else {
-        await srsRevertRebuild(a, here, kept.collection, reviewed: kept.review);
+        final SrsLibraryRebuild j = job(a, <SrsRebuildLocation>[
+          SrsRebuildLocation.folder(at),
+        ]);
+        String? review;
+        await expectLater(
+          j.clearPending(),
+          throwsA(
+            isA<SrsRebuildPending>().having(
+              (SrsRebuildPending e) => review = e.review,
+              'review',
+              isNotNull,
+            ),
+          ),
+        );
+        expect(await j.clearPending(reviewed: review), seen.pending);
       }
+      expect((await srsRebuildState(a)).pending, 0);
       expect(await collection(a), done.manifest.collection);
     }
   });

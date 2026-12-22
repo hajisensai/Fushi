@@ -209,16 +209,16 @@ void main() {
     await ctl('POST', '/api/admin/srs/rebuild/revert', <String, Object?>{
       'collection': old,
     });
-    // 没有待处理的：状态里不列，清掉 0 条；点名的不在就是 404。
+    // 没有待处理的：状态里不列，清掉 0 条；点名的不是现在的库就是 409。
     final Map<String, Object?> s = await ctl('GET', '/api/admin/srs/rebuild');
+    expect(s, isNot(contains('pending')));
     expect(
       (s['retained']! as List<Object?>).single,
       isNot(contains('pending')),
     );
     expect(
       await ctl('POST', '/api/admin/srs/rebuild/clear', <String, Object?>{
-        'collection': done.manifest.collection,
-        'review': 'x',
+        'collection': old,
         'confirm': true,
       }),
       containsPair('cleared', 0),
@@ -228,9 +228,13 @@ void main() {
         routes,
         'POST',
         '/api/admin/srs/rebuild/clear',
-        <String, Object?>{'collection': old, 'review': 'x', 'confirm': true},
+        <String, Object?>{
+          'collection': done.manifest.collection,
+          'review': 'x',
+          'confirm': true,
+        },
       )).status,
-      404,
+      409,
     );
     await ctl('POST', '/api/admin/srs/rebuild/discard', <String, Object?>{
       'collection': done.manifest.collection,
