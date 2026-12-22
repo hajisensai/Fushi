@@ -1,6 +1,5 @@
 // tests-for-changes: fushi/lib/**
-// tests-for-changes: packages/fushi_audio/lib/**
-// tests-for-changes: packages/fushi_engine/lib/**
+// tests-for-changes: packages/*/lib/**
 
 import 'dart:io';
 
@@ -8,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:path/path.dart' as p;
 
 import '../helpers/scan_scale.dart';
 import '../helpers/source_corpus.dart';
@@ -37,10 +37,17 @@ import '../helpers/storage_derivation_scan.dart';
 /// 别的文件转一手再拼的写法它认不出，那要靠取根函数的返回类型封堵（另一条流）；这类
 /// 已知落点逐个登记在登记表里。
 void main() {
-  const List<String> scanRoots = <String>[
+  // app 加仓内全部包（新包自动纳入）；服务端有自己的一份（`packages/fushi_server/test`
+  // 同名守卫，判据相同、登记表不同）。
+  final List<String> scanRoots = <String>[
     'lib',
-    '../packages/fushi_engine/lib',
-    '../packages/fushi_audio/lib',
+    for (final FileSystemEntity package in Directory(
+      '../packages',
+    ).listSync()..sort((a, b) => a.path.compareTo(b.path)))
+      if (package is Directory &&
+          p.basename(package.path) != 'fushi_server' &&
+          Directory(p.join(package.path, 'lib')).existsSync())
+        '../packages/${p.basename(package.path)}/lib',
   ];
 
   late final List<SourceFile> sources = <SourceFile>[
@@ -54,7 +61,7 @@ void main() {
   test('扫描规模哨兵（cwd = fushi/）', () {
     expectScanScale(
       sources.length,
-      what: 'fushi/lib + fushi_engine/lib + fushi_audio/lib 下的 .dart',
+      what: 'fushi/lib + packages/*/lib（除 fushi_server）下的 .dart',
       atLeast: 3600,
       measured: 4500,
     );
@@ -1149,7 +1156,59 @@ DerivationCounts _knownRootDerivations() =>
       _platformPublicDirectories,
       _systemTempFixedNames,
       _temporaryWorkFiles,
+      _databaseFamilyLayout,
+      _packageScratch,
     ]);
+
+/// fushi_core 里主库一家的布局：主库 / 复习库文件名、开库锁与还原待决标记、还原点目录
+/// （都在 support 根下，登记在 `AppStorageArea` 的主库、还原点等区域；核心包在最底层，
+/// 反过来引用不到登记表，名字常量由登记表引用它）。
+const DerivationCounts _databaseFamilyLayout = <String, Map<String, int>>{
+  '../packages/fushi_core/lib/src/database/database.dart': <String, int>{
+    'fushiDatabasePathIn（表达式）': 1,
+    '_rejectPreRenameDatabase（表达式）': 1,
+    'FushiDatabase._bindsDefinedRootsOnOpen（表达式）': 1,
+  },
+  '../packages/fushi_core/lib/src/database/database_swap.dart': <String, int>{
+    'databaseOpenLockPath（表达式）': 1,
+    'DatabaseOpenLock.acquireShared（表达式）': 1,
+  },
+  '../packages/fushi_core/lib/src/database/restore_points.dart': <String, int>{
+    'RestorePointStore.root（表达式）': 1,
+    'RestorePointStore._missingProbedDatabases（表达式）': 1,
+    'RestorePointStore.companionSrsPoint（表达式）': 1,
+    'RestorePointStore.settleBeforeOpen（表达式）': 1,
+    'RestorePointStore._cleanResidue（表达式）': 1,
+    'RestorePointStore.createPreOperationPoint（表达式）': 1,
+    'RestorePointStore.rollback（表达式）': 1,
+    'RestorePointStore._rollbackLocked（表达式）': 1,
+    'RestorePointStore._livePathOf（表达式）': 1,
+  },
+};
+
+/// 其余包里落在专属临时根的：临时根自身的布局、交给 Anki 的媒体暂存（目录已登记）、词典
+/// 下载的临时文件。`SrsIds._cardName` 是误命中：拼的是 UUID 的名字，不是路径。
+const DerivationCounts _packageScratch = <String, Map<String, int>>{
+  '../packages/fushi_core/lib/src/utils/scratch_root.dart': <String, int>{
+    'linuxScratchRootPath（固定名 fushi_scratch）': 1,
+    'scratchRootPath（表达式）': 1,
+    'scratchSessionsRootPath（表达式）': 1,
+  },
+  '../packages/fushi_anki/lib/src/anki_local_media.dart': <String, int>{
+    'writeAnkiMediaStagingFile（拼名）': 1,
+    '_landStagingFile（拼名 .…）': 1,
+  },
+  '../packages/fushi_anki/lib/src/anki_models.dart': <String, int>{
+    'ankiDictionaryMediaCacheDirPath（拼名）': 1,
+  },
+  '../packages/fushi_anki/lib/src/ankidroid/anki_repository.dart':
+      <String, int>{'AnkiRepository._addDictionaryMedia（拼名）': 1},
+  '../packages/fushi_dictionary/lib/src/formats/dictionary_downloader.dart':
+      <String, int>{'DictionaryDownloader.download（表达式）': 1},
+  '../packages/fushi_srs/lib/src/ids.dart': <String, int>{
+    'SrsIds._cardName（拼名）': 1,
+  },
+};
 
 /// 根自己的布局，不是根下面的区域：`AppPaths` 从平台目录 / 数据根解析出 documents 根与
 /// support 根（容器目录 `Fushi` / 旧名 `Hibiki`、数据根下的 `documents` / `support` 两半、
