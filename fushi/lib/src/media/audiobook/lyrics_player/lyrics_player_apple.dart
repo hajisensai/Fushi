@@ -27,7 +27,10 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
-    show FushiAppleSlider, fushiAppleSliderTrackInset;
+    show
+        FushiAppleSlider,
+        fushiAppleSliderThumbHeight,
+        fushiAppleSliderTrackInset;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 
@@ -1507,7 +1510,13 @@ class _LyricsScrubberState extends State<_LyricsScrubber>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         SizedBox(
-          height: widget.trackHeight,
+          // 下面还有时间文字时，带子至少容得下圆钮。
+          height: widget.showTimes
+              ? math.max(
+                  widget.trackHeight,
+                  fushiAppleSliderThumbHeight(context),
+                )
+              : widget.trackHeight,
           child: Stack(
             clipBehavior: Clip.none,
             children: <Widget>[

@@ -723,6 +723,11 @@ _AppleSliderMetrics _appleSliderMetrics(BuildContext context) {
 double fushiAppleSliderTrackInset(BuildContext context) =>
     _appleSliderMetrics(context).thumbRadius;
 
+/// [FushiAppleSlider] 圆钮的高：把滑块压进更矮的行时，行高不能小于它，否则圆钮
+/// 会盖到上下的内容。
+double fushiAppleSliderThumbHeight(BuildContext context) =>
+    _appleSliderMetrics(context).thumbRadius * 1.6;
+
 /// 无界宽宿主里滑块的宽（与 Material Slider 的最小轨道宽同值）。
 const double _kAppleSliderUnboundedWidth = 144;
 

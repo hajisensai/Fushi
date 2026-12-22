@@ -13,54 +13,59 @@ extension _AppleWorkbenchSidebar on _TexthookerPageState {
       key: const ValueKey<String>('game-apple-sidebar'),
       grouped: true,
       borderRadius: metrics.groupBorderRadius,
-      child: LayoutBuilder(
-        builder: (BuildContext context, BoxConstraints box) {
-          final List<Widget> scrolling = _appleSessionSections(context, w);
-          return Column(
-            key: const ValueKey<String>('game-session-actions'),
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
-                child: _buildAppleSessionCard(context, w),
-              ),
-              Expanded(
-                // 侧栏中段是次级滚动区：通知不冒泡到页头、不认领主滚动控制器
-                // （台词列表才是主滚动，同 M3E 侧栏）。
-                child: NotificationListener<Notification>(
-                  onNotification: (Notification n) =>
-                      n is ScrollNotification || n is ScrollMetricsNotification,
-                  child: SingleChildScrollView(
-                    key: const ValueKey<String>('game-session-side'),
-                    primary: false,
-                    padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-                    child: FushiEntranceScope(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: <Widget>[
-                          for (int i = 0; i < scrolling.length; i++)
-                            FushiStaggeredEntrance(
-                              index: i,
-                              child: scrolling[i],
-                            ),
-                        ],
+      child: FushiAppleElevatedScope(
+        child: LayoutBuilder(
+          builder: (BuildContext context, BoxConstraints box) {
+            final List<Widget> scrolling = _appleSessionSections(context, w);
+            return Column(
+              key: const ValueKey<String>('game-session-actions'),
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 10, 10, 0),
+                  child: _buildAppleSessionCard(context, w),
+                ),
+                Expanded(
+                  // 侧栏中段是次级滚动区：通知不冒泡到页头、不认领主滚动控制器
+                  // （台词列表才是主滚动，同 M3E 侧栏）。
+                  child: NotificationListener<Notification>(
+                    onNotification: (Notification n) =>
+                        n is ScrollNotification ||
+                        n is ScrollMetricsNotification,
+                    child: SingleChildScrollView(
+                      key: const ValueKey<String>('game-session-side'),
+                      primary: false,
+                      padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+                      child: FushiEntranceScope(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: <Widget>[
+                            for (int i = 0; i < scrolling.length; i++)
+                              FushiStaggeredEntrance(
+                                index: i,
+                                child: scrolling[i],
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-              if (_hookCapture)
-                ConstrainedBox(
-                  constraints: BoxConstraints(maxHeight: box.maxHeight * 0.45),
-                  child: SingleChildScrollView(
-                    primary: false,
-                    padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-                    child: _buildAppleLookupSection(context, w),
+                if (_hookCapture)
+                  ConstrainedBox(
+                    constraints: BoxConstraints(
+                      maxHeight: box.maxHeight * 0.45,
+                    ),
+                    child: SingleChildScrollView(
+                      primary: false,
+                      padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+                      child: _buildAppleLookupSection(context, w),
+                    ),
                   ),
-                ),
-            ],
-          );
-        },
+              ],
+            );
+          },
+        ),
       ),
     );
   }

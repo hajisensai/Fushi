@@ -124,12 +124,18 @@ class FushiAppleColors extends ThemeExtension<FushiAppleColors> {
   final Color warning;
 
   @override
-  FushiAppleColors copyWith({Color? accent}) => FushiAppleColors(
+  FushiAppleColors copyWith({
+    Color? accent,
+    Color? secondaryGroupedBackground,
+    Color? tertiaryGroupedBackground,
+  }) => FushiAppleColors(
     accent: accent ?? this.accent,
     onAccent: accent == null ? onAccent : appleOnAccent(accent),
     groupedBackground: groupedBackground,
-    secondaryGroupedBackground: secondaryGroupedBackground,
-    tertiaryGroupedBackground: tertiaryGroupedBackground,
+    secondaryGroupedBackground:
+        secondaryGroupedBackground ?? this.secondaryGroupedBackground,
+    tertiaryGroupedBackground:
+        tertiaryGroupedBackground ?? this.tertiaryGroupedBackground,
     label: label,
     secondaryLabel: secondaryLabel,
     tertiaryLabel: tertiaryLabel,
@@ -188,6 +194,34 @@ FushiAppleColors appleColorsOfTheme(ThemeData theme) =>
     // 没挂 Apple 色板 = 不是 Apple 设计（Fushi / 墨水屏 / 裸主题）：Apple 内容层
     // 在这里取 Fushi 的色调面（[FushiAppleColors.fromScheme]）。
     FushiAppleColors.fromScheme(theme.colorScheme);
+
+/// 浮起面（iOS 的 `UIUserInterfaceLevel.elevated`）：[child] 摆在比页面底亮的
+/// 面板上（玻璃侧栏）时，深色的分组底整体抬一级，否则分组比面板还暗、分不出组。
+/// 浅色的分组底本来就比面板亮，不变；没挂 Apple 色板的主题不变。
+class FushiAppleElevatedScope extends StatelessWidget {
+  const FushiAppleElevatedScope({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final FushiAppleColors? base = theme.extension<FushiAppleColors>();
+    if (base == null || theme.brightness != Brightness.dark) return child;
+    return Theme(
+      data: theme.copyWith(
+        // 同类型的后一份替换前一份。
+        extensions: theme.extensions.values.followedBy(<FushiAppleColors>[
+          base.copyWith(
+            secondaryGroupedBackground: base.tertiaryGroupedBackground,
+            tertiaryGroupedBackground: const Color(0xFF3A3A3C),
+          ),
+        ]),
+      ),
+      child: child,
+    );
+  }
+}
 
 /// 「恒深色」的 Apple 系统色：漫画阅读器 chrome、视频控件、页图上的空状态这类
 /// 永远压在黑底 / 画面上的控件层，不随 app 亮暗换色——浅色 app 里照样要深色档
