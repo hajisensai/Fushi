@@ -641,7 +641,7 @@ class MangaReaderChromeLayer extends StatelessWidget {
     final MangaReaderOcrController ocr = host.chromeHostOcr;
     if (ocr.volumeNoEngine &&
         !ocr.volumeSettled &&
-        host.chromeHostReaderPreferences.ocrTrigger != 'manual') {
+        host.chromeHostReaderPreferences.ocrTrigger == 'automatic') {
       return MangaOcrErrorNotice(
         key: const ValueKey<String>('manga_ocr_no_engine_notice'),
         text: t.manga_reader_ocr_unavailable_short,
@@ -908,7 +908,7 @@ class MangaReaderChromeLayer extends StatelessWidget {
           onPressed: host.chromeHostShowReaderSettings,
         );
       case MangaControlItem.ocrVolume:
-        // 默认进入即整卷识别；只有触发方式设成「手动」时才给这个入口。
+        // 默认进入即整卷识别；触发方式设成「手动」或本作品停用时才给这个入口。
         if (!ocr.showManualVolumeAction) return null;
         return MangaChromeAction(
           key: const ValueKey<String>('manga_reader_ocr_volume_button'),

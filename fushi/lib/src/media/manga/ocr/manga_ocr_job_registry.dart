@@ -662,6 +662,24 @@ class MangaOcrJobRegistry {
     if (running != null) await _stop(running);
   }
 
+  /// 作品停用了阅读时的文字识别：停掉这本书由阅读器自动排的任务（各章都算，运行中
+  /// 与排队中），返回有没有停到。已识别的页在逐页缓存里保留；用户点出来的、下载 /
+  /// 导入钩子排的、用户暂停着的都不动。
+  bool cancelReaderAutomatic(String bookKey) {
+    final List<_QueuedJob>? queue = _queued[bookKey];
+    final int before = queue?.length ?? 0;
+    queue?.removeWhere((_QueuedJob queued) => queued.job.readerAutomatic);
+    final bool dropped = (queue?.length ?? 0) != before;
+    if (queue != null && queue.isEmpty) _queued.remove(bookKey);
+    final MangaOcrRunningJob? running = _jobs[bookKey];
+    final bool stop = running != null && running.job.readerAutomatic;
+    if (stop) _jobs.remove(bookKey);
+    if (!dropped && !stop) return false;
+    _notifyChanged();
+    if (stop) unawaited(_stop(running));
+    return true;
+  }
+
   /// 退出 app / 切换 Profile 等整体拆栈：把所有任务真停掉。
   ///
   /// 排队者也一并放弃（与 [cancel] 同理，BUG-2513）：只停运行中的，它一结束

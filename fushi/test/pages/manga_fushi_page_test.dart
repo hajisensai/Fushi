@@ -1068,6 +1068,85 @@ void main() {
     });
   });
 
+  testWidgets('反馈 YFy_VDxXbL：本书覆盖停用文字识别 → 打开不识别，工具栏给「识别本卷」', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    await db.prefsCore.load();
+    addTearDown(db.close);
+    // 全局是「打开即识别」，只有这本书停用。
+    final _AutoOcrAppModel appModel = _AutoOcrAppModel(
+      db,
+      engine: 'system_ocr',
+    );
+    final _FakeVolumeRunner runner = _FakeVolumeRunner();
+    addTearDown(runner.close);
+    final MangaOcrJobRegistry registry = MangaOcrJobRegistry();
+    final Directory bookDir = Directory.systemTemp.createTempSync(
+      'manga_ocr_off_',
+    );
+    addTearDown(() {
+      if (bookDir.existsSync()) bookDir.deleteSync(recursive: true);
+    });
+    File(p.join(bookDir.path, 'manga.json')).writeAsStringSync(_mangaJson());
+    Directory(p.join(bookDir.path, 'images')).createSync();
+    File(p.join(bookDir.path, 'images', 'p001.jpg')).writeAsBytesSync(<int>[1]);
+    const String bookKey = 'ocr off book';
+
+    await tester.runAsync(() async {
+      await db.insertEpubBook(
+        EpubBooksCompanion.insert(
+          bookKey: bookKey,
+          title: bookKey,
+          epubPath: 'manga.json',
+          extractDir: rootRegistry.toStored(bookDir.path),
+          chapterCount: 1,
+          chaptersJson: '[]',
+          importedAt: DateTime.now().millisecondsSinceEpoch,
+          format: const Value<String>('manga'),
+        ),
+      );
+      final String uid = (await db.getEpubBook(bookKey))!.uid;
+      await db.setMangaReaderOverride(uid, <String, Object?>{
+        'ocrTrigger': 'off',
+      });
+      await tester.pumpWidget(
+        _harness(
+          appModel,
+          _item(bookKey),
+          bookKey,
+          extraOverrides: <Override>[
+            mangaOcrJobRegistryProvider.overrideWithValue(registry),
+            mangaOcrServiceProvider.overrideWithValue(
+              _FakeMangaOcrService(ready: false),
+            ),
+          ],
+          ocrEngines: MangaOcrWizardEngines(
+            service: _FakeMangaOcrService(ready: false),
+            systemOcrRunner: runner,
+          ),
+        ),
+      );
+      await _untilContentReady(tester);
+      for (int i = 0; i < 10; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await tester.pump();
+      }
+    });
+    await tester.pump();
+
+    expect(runner.requests, isEmpty);
+    expect(registry.running(bookKey), isNull);
+    expect(registry.queuedDirectories(bookKey), isEmpty);
+    expect(
+      find.byKey(const ValueKey<String>('manga_reader_ocr_volume_button')),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('BUG-4705：系统 OCR 报 model_unavailable → 弹本地化引导弹窗（指向本机模型），不甩原始异常', (
     WidgetTester tester,
   ) async {
