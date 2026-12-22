@@ -86,3 +86,19 @@ class UninterruptibleTaskRegistry extends ChangeNotifier {
     }
   }
 }
+
+/// 起止不在一个函数里的任务的登记位：反复 [begin] 只登记一项，[end] 可重复调。
+class UninterruptibleTaskHold {
+  UninterruptibleTaskHold(this.kind);
+
+  final UninterruptibleTaskKind kind;
+  UninterruptibleTask? _task;
+
+  void begin() => _task ??= UninterruptibleTaskRegistry.instance.begin(kind);
+
+  void end() {
+    final UninterruptibleTask? task = _task;
+    _task = null;
+    if (task != null) UninterruptibleTaskRegistry.instance.end(task);
+  }
+}
