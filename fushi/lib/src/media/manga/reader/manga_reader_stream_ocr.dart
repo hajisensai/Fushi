@@ -99,28 +99,26 @@ Future<MangaStreamOcrSetup> prepareMangaStreamOcr({
 Future<MangaStreamOcrSetup> prepareOfflinePageOcr({
   required String imageDirPath,
   required MangaOcrWizardEngines engines,
-  required MangaOcrEnginePreference preference,
-  required String language,
 }) async {
-  const MangaOcrEngineId local = MangaOcrEngineId.localOnnx;
-  const MangaOcrEngineId system = MangaOcrEngineId.systemOcr;
-  final List<MangaOcrEngineId> order =
-      preference == MangaOcrEnginePreference.systemOcr
-      ? const <MangaOcrEngineId>[system, local]
-      : const <MangaOcrEngineId>[local, system];
-  for (final MangaOcrEngineId engine in order) {
-    final MangaOcrEngineAvailability availability = await probeMangaOcrEngines(
-      engines,
-      only: mangaOcrProbeTargetFor(MangaOcrEnginePreference.of(engine)),
-    );
-    if (!availability.isUsable(engine)) continue;
-    return _prepareEngine(
-      engine,
+  final MangaOcrWizardEngines offline = engines.withoutAiRefinement();
+  final MangaOcrEnginePreference preference =
+      MangaOcrEnginePreferenceKey.fromKey(
+        offline.initialEnginePreference ?? kDefaultMangaOcrEnginePreference.key,
+      );
+  const MangaOcrEnginePreference local = MangaOcrEnginePreference.localOnnx;
+  const MangaOcrEnginePreference system = MangaOcrEnginePreference.systemOcr;
+  final List<MangaOcrEnginePreference> order = preference == system
+      ? const <MangaOcrEnginePreference>[system, local]
+      : const <MangaOcrEnginePreference>[local, system];
+  for (final MangaOcrEnginePreference candidate in order) {
+    final MangaStreamOcrSetup setup = await prepareMangaStreamOcr(
       imageDirPath: imageDirPath,
-      engines: engines,
-      lensLanguage: language,
+      engines: offline,
+      preference: candidate,
+      lensLanguage: offline.initialLensLanguage ?? 'ja',
       confirmLensUpload: () async => false,
     );
+    if (setup is MangaStreamOcrReady) return setup;
   }
   return const MangaStreamOcrNoEngine();
 }
