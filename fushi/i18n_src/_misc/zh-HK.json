@@ -480,6 +480,7 @@
   "field_fallback_used": "$field 欄位使用 $secondField 作為備選搜尋詞。",
   "file_count": "$count 個檔案",
   "file_picker_copy_in_progress": "Preparing the selected file…",
+  "file_picker_dialog_failed": "檔案選擇視窗出錯，詳情已記入錯誤日誌。",
   "focus_navigation_enabled": "鍵盤／手掣焦點導覽",
   "focus_navigation_enabled_hint": "以方向鍵或手掣移動焦點並顯示焦點環。",
   "folder_picker_permission_required": "瀏覽資料夾需要存儲權限",

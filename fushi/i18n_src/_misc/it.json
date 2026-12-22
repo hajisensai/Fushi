@@ -480,6 +480,7 @@
   "field_fallback_used": "Il campo $field ha usato $secondField come termine di ricerca di riserva.",
   "file_count": "$count file",
   "file_picker_copy_in_progress": "Preparing the selected file…",
+  "file_picker_dialog_failed": "La finestra di selezione file ha riscontrato un errore. I dettagli sono nel registro errori.",
   "focus_navigation_enabled": "Navigazione del focus con tastiera e gamepad",
   "focus_navigation_enabled_hint": "Sposta il focus con i tasti freccia o un gamepad e mostra un anello di focus.",
   "folder_picker_permission_required": "Il permesso di archiviazione è necessario per sfogliare le cartelle",

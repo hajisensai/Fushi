@@ -480,6 +480,7 @@
   "field_fallback_used": "$field alanı yedek arama terimi olarak $secondField kullandı.",
   "file_count": "$count dosya",
   "file_picker_copy_in_progress": "Preparing the selected file…",
+  "file_picker_dialog_failed": "Dosya penceresinde bir hata oluştu. Ayrıntılar hata günlüğünde.",
   "focus_navigation_enabled": "Klavye ve oyun kumandası odak gezinmesi",
   "focus_navigation_enabled_hint": "Odağı ok tuşları veya bir oyun kumandasıyla taşıyın ve bir odak halkası gösterin.",
   "folder_picker_permission_required": "Klasörlere göz atmak için depolama izni gereklidir",

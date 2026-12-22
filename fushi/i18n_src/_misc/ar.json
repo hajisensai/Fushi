@@ -480,6 +480,7 @@
   "field_fallback_used": "استخدم حقل $field حقل $secondField كمصطلح بحث بديل.",
   "file_count": "$count ملفات",
   "file_picker_copy_in_progress": "Preparing the selected file…",
+  "file_picker_dialog_failed": "حدث خطأ في نافذة الملفات. التفاصيل في سجل الأخطاء.",
   "focus_navigation_enabled": "تنقّل التركيز بلوحة المفاتيح ووحدة التحكم",
   "focus_navigation_enabled_hint": "حرّك التركيز بمفاتيح الأسهم أو وحدة التحكم واعرض حلقة تركيز.",
   "folder_picker_permission_required": "يلزم إذن التخزين لتصفح المجلدات",

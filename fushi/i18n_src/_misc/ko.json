@@ -480,6 +480,7 @@
   "field_fallback_used": "$field 필드가 $secondField을(를) 대체 검색어로 사용했습니다.",
   "file_count": "$count개 파일",
   "file_picker_copy_in_progress": "Preparing the selected file…",
+  "file_picker_dialog_failed": "파일 선택 창에서 오류가 발생했습니다. 자세한 내용은 오류 로그에 있습니다.",
   "focus_navigation_enabled": "키보드/게임패드 포커스 내비게이션",
   "focus_navigation_enabled_hint": "방향키나 게임패드로 포커스를 이동하고 포커스 링을 표시합니다.",
   "folder_picker_permission_required": "폴더를 탐색하려면 저장소 권한이 필요합니다",

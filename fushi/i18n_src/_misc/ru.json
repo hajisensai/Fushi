@@ -480,6 +480,7 @@
   "field_fallback_used": "Поле $field использовало $secondField в качестве резервного запроса.",
   "file_count": "$count файлов",
   "file_picker_copy_in_progress": "Preparing the selected file…",
+  "file_picker_dialog_failed": "В окне выбора файлов произошла ошибка. Подробности записаны в журнал ошибок.",
   "focus_navigation_enabled": "Навигация фокусом (клавиатура/геймпад)",
   "focus_navigation_enabled_hint": "Перемещайте фокус стрелками или геймпадом с отображением рамки фокуса.",
   "folder_picker_permission_required": "Для просмотра папок необходимо разрешение на доступ к хранилищу",

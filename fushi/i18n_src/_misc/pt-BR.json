@@ -480,6 +480,7 @@
   "field_fallback_used": "O campo $field usou $secondField como termo de busca alternativo.",
   "file_count": "$count arquivos",
   "file_picker_copy_in_progress": "Preparing the selected file…",
+  "file_picker_dialog_failed": "A janela de arquivos encontrou um erro. Os detalhes estão no log de erros.",
   "focus_navigation_enabled": "Navegação por foco com teclado e controle",
   "focus_navigation_enabled_hint": "Mova o foco com as setas ou um controle e mostre um anel de foco.",
   "folder_picker_permission_required": "Permissão de armazenamento é necessária para navegar pelas pastas",

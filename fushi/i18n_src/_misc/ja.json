@@ -480,6 +480,7 @@
   "field_fallback_used": "$field フィールドは $secondField をフォールバック検索語として使用しました。",
   "file_count": "$count ファイル",
   "file_picker_copy_in_progress": "Preparing the selected file…",
+  "file_picker_dialog_failed": "ファイル選択ウィンドウでエラーが発生しました。詳しくはエラーログにあります。",
   "focus_navigation_enabled": "キーボード／ゲームパッドでのフォーカス移動",
   "focus_navigation_enabled_hint": "矢印キーやゲームパッドでフォーカスを移動し、フォーカスリングを表示します。",
   "folder_picker_permission_required": "フォルダを参照するにはストレージ権限が必要です",

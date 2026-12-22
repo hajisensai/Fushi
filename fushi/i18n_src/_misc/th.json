@@ -480,6 +480,7 @@
   "field_fallback_used": "ฟิลด์ $field ใช้ $secondField เป็นคำค้นสำรอง",
   "file_count": "$count ไฟล์",
   "file_picker_copy_in_progress": "Preparing the selected file…",
+  "file_picker_dialog_failed": "หน้าต่างเลือกไฟล์เกิดข้อผิดพลาด ดูรายละเอียดได้ในบันทึกข้อผิดพลาด",
   "focus_navigation_enabled": "นำทางโฟกัสด้วยคีย์บอร์ด/เกมแพด",
   "focus_navigation_enabled_hint": "ย้ายโฟกัสด้วยปุ่มลูกศรหรือเกมแพด พร้อมแสดงวงโฟกัส",
   "folder_picker_permission_required": "ต้องมีสิทธิ์การเข้าถึงพื้นที่จัดเก็บเพื่อเรียกดูโฟลเดอร์",

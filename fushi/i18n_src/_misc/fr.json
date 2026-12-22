@@ -480,6 +480,7 @@
   "field_fallback_used": "Le champ $field a utilisé $secondField comme terme de recherche de secours.",
   "file_count": "$count fichiers",
   "file_picker_copy_in_progress": "Preparing the selected file…",
+  "file_picker_dialog_failed": "La fenêtre de sélection de fichiers a rencontré une erreur. Les détails se trouvent dans le journal des erreurs.",
   "focus_navigation_enabled": "Navigation au focus clavier/manette",
   "focus_navigation_enabled_hint": "Déplacez le focus avec les flèches ou une manette et affichez un cadre de focus.",
   "folder_picker_permission_required": "L'autorisation de stockage est nécessaire pour parcourir les dossiers",

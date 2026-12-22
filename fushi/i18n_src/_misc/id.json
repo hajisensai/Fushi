@@ -480,6 +480,7 @@
   "field_fallback_used": "Field $field menggunakan $secondField sebagai kata pencarian cadangan.",
   "file_count": "$count file",
   "file_picker_copy_in_progress": "Preparing the selected file…",
+  "file_picker_dialog_failed": "Dialog file mengalami galat. Detailnya ada di log galat.",
   "focus_navigation_enabled": "Navigasi fokus keyboard & gamepad",
   "focus_navigation_enabled_hint": "Pindahkan fokus dengan tombol panah atau gamepad dan tampilkan cincin fokus.",
   "folder_picker_permission_required": "Izin penyimpanan diperlukan untuk menelusuri folder",

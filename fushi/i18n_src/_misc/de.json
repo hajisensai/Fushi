@@ -480,6 +480,7 @@
   "field_fallback_used": "Das Feld $field hat $secondField als Ersatz-Suchbegriff verwendet.",
   "file_count": "$count Dateien",
   "file_picker_copy_in_progress": "Preparing the selected file…",
+  "file_picker_dialog_failed": "Im Dateidialog ist ein Fehler aufgetreten. Details stehen im Fehlerprotokoll.",
   "focus_navigation_enabled": "Fokusnavigation per Tastatur & Gamepad",
   "focus_navigation_enabled_hint": "Fokus mit Pfeiltasten oder Gamepad bewegen und einen Fokusrahmen anzeigen.",
   "folder_picker_permission_required": "Speicherberechtigung erforderlich, um Ordner zu durchsuchen",
