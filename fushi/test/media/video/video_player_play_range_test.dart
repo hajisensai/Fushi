@@ -11,6 +11,7 @@ import 'package:fushi/src/media/range_playback.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
+import '../../helpers/best_known_position.dart';
 import '../../helpers/fake_seek_backend.dart';
 
 AudioCue _cue(int i, int s, int e) => AudioCue()
@@ -158,8 +159,7 @@ void main() {
     });
     tearDown(() => c.dispose());
 
-    // 扩展类型运行时就是毫秒数，直接比，不拆包。
-    Object? target() => c.resumePositionMs;
+    int? target() => bestKnownMs(c.resumePositionMs);
 
     test('试听多次后结束：回到第一次试听前的位置', () async {
       await c.previewRangeMs(1000, 2500);
