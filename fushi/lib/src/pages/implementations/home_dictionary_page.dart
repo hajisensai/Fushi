@@ -2710,7 +2710,14 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
                                 ),
                             onFavoriteCheck: onFavoriteCheck,
                           ),
-                          sentences: null,
+                          sentences: PopupSentenceBridge(
+                            onCopySentence: PopupSentenceBridge.copyHandlerOf(
+                              () => _resultLookupContext?.sentence,
+                            ),
+                            onAppendSentence: null,
+                            onSetSentenceContext: null,
+                            onClearSentenceDraft: null,
+                          ),
                           crossAppAudio: null,
                           input: null,
                           reading: null,

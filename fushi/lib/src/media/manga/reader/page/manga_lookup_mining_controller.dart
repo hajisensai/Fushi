@@ -294,7 +294,6 @@ final class MangaLookupMiningController {
         final MangaMiningSentence cut = cutMangaMiningSentence(
           sentence,
           data.mangaSentenceTapOffset,
-          data.text.length,
           MangaMiningSentenceScope.fromKey(_prefs.mangaMiningSentenceScope),
         );
         final String resolved =

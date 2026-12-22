@@ -44,6 +44,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
         DictionaryPopupRealmKeyWebView,
         DictionaryPopupWebViewState,
         OpenAdvancedMiningCallback,
+        PopupSentenceBridge,
         QueuedOverwriteReply,
         closePopupAfterAcceptedMine;
 import 'package:fushi/src/anki/advanced_mining_deck_section.dart';
@@ -1175,10 +1176,34 @@ mixin DictionaryPageMixin {
     return repo.openWordInAnki(expression, reading);
   }
 
-  /// 「复制当前句」的车道入口（与 reader 车道 [BaseSourcePageState.onCopySentenceFromPopup]
-  /// 对称）：回传本表面宿主级查词语境 [favoriteLookupContext] 的那一句，没有就空串。
-  Future<String> onCopySentenceFromPopup() async =>
-      favoriteLookupContext?.sentence ?? '';
+  /// 本次查词出自的那一句原文（弹窗栈最底层的语境）。默认取收藏语境
+  /// [favoriteLookupContext]；句子另有来源、又不想改变收藏行为的宿主只覆写这一个，
+  /// 逐层取句（[sentenceForPopupLayer]）不必各抄一份。没有句子返回 null 或空串。
+  @protected
+  String? get popupBaseSentence => favoriteLookupContext?.sentence;
+
+  /// 第 [index] 层弹窗的当前句：「复制当前句」与目录里「和原句有关」的标记共用。这一层
+  /// 的词是从释义正文点出来的，就是被点处那一句（[DictionaryPopupEntry.contextSentence]），
+  /// 否则是 [popupBaseSentence]。
+  @protected
+  String? sentenceForPopupLayer(
+    int index,
+    DictionaryPopupController controller,
+  ) {
+    final String nested = index < controller.entries.length
+        ? controller.entries[index].contextSentence.trim()
+        : '';
+    return nested.isNotEmpty ? nested : popupBaseSentence;
+  }
+
+  /// 第 [index] 层「复制当前句」的回调；这一层没有句子时为 null，弹窗不画按钮。
+  @protected
+  Future<String> Function()? copySentenceHandlerForLayer(
+    int index,
+    DictionaryPopupController controller,
+  ) => PopupSentenceBridge.copyHandlerOf(
+    () => sentenceForPopupLayer(index, controller),
+  );
 
   /// 把一次成功制卡计入统计（按 [dictionarySourceType]）。
   ///
@@ -1723,7 +1748,7 @@ mixin DictionaryPageMixin {
           onQueueOverwrite: (Map<String, String> fields) =>
               onQueueOverwrite(miningFieldsForLayer(index, controller, fields)),
           onOpenInAnki: onOpenInAnki,
-          onCopySentence: onCopySentenceFromPopup,
+          onCopySentence: copySentenceHandlerForLayer(index, controller),
           onFavoriteEntry: onFavoriteEntry,
           onFavoriteCheck: onFavoriteCheck,
           // TODO-270 E：支持草稿的表面（视频覆写 [onAppendSentenceToDraft] 返回非空）

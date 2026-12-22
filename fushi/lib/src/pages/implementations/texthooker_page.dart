@@ -1575,6 +1575,9 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
     });
   }
 
+  @override
+  String? get popupBaseSentence => _activeSentence;
+
   Map<String, String> _fieldsForMine(Map<String, String> fields) {
     final String? lineId = _activeLineId;
     final TexthookerLineEntry? line = lineId == null
@@ -3409,12 +3412,13 @@ class _TexthookerPageState extends ConsumerState<TexthookerPage>
                 String text,
                 Rect rect,
                 List<FushiRubySpan> rubySpans,
-                String _,
+                String contextSentence,
               ) => pushNestedPopup(
                 query: text,
                 selectionRect: rect,
                 controller: _popup,
                 rubySpans: rubySpans,
+                contextSentence: contextSentence,
               ),
           onPop: (int index) => popNestedPopupAt(index, _popup),
         ),

@@ -18,6 +18,7 @@ import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/pages/implementations/dictionary_page_mixin.dart';
+import 'package:fushi/src/pages/implementations/dictionary_popup_layer.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show MinePopupResult;
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
@@ -242,6 +243,14 @@ void main() {
       expect(lookup.isOpen, isTrue);
       expect(lookup.debugQueries, <String>['通う']);
       expect(lookup.debugVisibleDepth, 1);
+
+      // BUG-6307：「复制当前句」给卡上那一句，不再是点了没内容的按钮。
+      final Future<String> Function()? copy = tester
+          .widget<DictionaryPopupLayer>(
+            find.byType(DictionaryPopupLayer, skipOffstage: false).first,
+          )
+          .onCopySentence;
+      expect(await copy?.call(), contains('通う'));
 
       // 弹窗释义里点词 → 嵌套第二层。
       await lookup.pushNested('図書館', const Rect.fromLTWH(40, 200, 20, 20));

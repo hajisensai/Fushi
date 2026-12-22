@@ -162,6 +162,10 @@ const walkerFn = extract(
   /function createGlossaryTextWalker\(root\) \{[\s\S]*?\n\}/,
   'createGlossaryTextWalker(root)',
 );
+const wrapPiecesFn = extract(
+  /function __fushiWrapTextNodePieces\(piecesByNode, makeMark\) \{[\s\S]*?\n\}/,
+  '__fushiWrapTextNodePieces(piecesByNode, makeMark)',
+);
 const applyFn = extract(
   /function applyGlossarySelectionHighlight\(root, spans\) \{[\s\S]*?\n\}/,
   'applyGlossarySelectionHighlight(root, spans)',
@@ -182,7 +186,7 @@ const context = {
 };
 vm.createContext(context);
 vm.runInContext(
-  markClass + '\n' + markStyle + '\n' + walkerFn + '\n' + applyFn +
+  markClass + '\n' + markStyle + '\n' + walkerFn + '\n' + wrapPiecesFn + '\n' + applyFn +
   '\nthis.__apply = applyGlossarySelectionHighlight;' +
   '\nthis.__markClass = GLOSSARY_SELECTION_MARK_CLASS;' +
   '\nthis.__markStyle = GLOSSARY_SELECTION_MARK_STYLE;',

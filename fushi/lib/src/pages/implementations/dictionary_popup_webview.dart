@@ -737,8 +737,18 @@ final class PopupSentenceBridge {
   /// 视频 E 后续复用同一入口）。
   final Future<int> Function()? onAppendSentence;
 
-  /// 取本次查词所在的句子，未接线的宿主不显示复制按钮。
+  /// 取本次查词所在的句子；为 null 时不显示复制按钮。宿主一律经 [copyHandlerOf] 给值。
   final Future<String> Function()? onCopySentence;
+
+  /// [onCopySentence] 的唯一构造口：此刻 [sentenceOf] 取不到非空句子就是 null。给一个恒
+  /// 返回空串的回调，按钮照画、点了只提示没有内容（BUG-6307）。点按时再取一次，读到的是
+  /// 当时的句子。
+  static Future<String> Function()? copyHandlerOf(
+    String? Function() sentenceOf,
+  ) {
+    String read() => sentenceOf()?.trim() ?? '';
+    return read().isEmpty ? null : () async => read();
+  }
 
   /// TODO-393「上 N 句 / 下 N 句」上下文选择：popup 点「上 N 句 / 下 N 句」经
   /// `setSentenceContext` JS 处理器触发本回调，[prevCount]/[nextCount] 是当前句之前/

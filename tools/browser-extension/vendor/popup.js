@@ -2300,6 +2300,39 @@ function collectGlossarySelectionSpans() {
     return spans;
 }
 
+// 在多个文本节点上按字符区间包成 <mark>（制卡选区高亮与内容内搜索回退共用）。
+// 节点表先按文本节点归组，同一文本节点内的多个片段按 start 升序排序后**从后往前**
+// splitText——每次 splitText 都会截短当前节点，先切后面的片段绝不会让前面片段的
+// 偏移越界（BUG-6257）。
+// piecesByNode: Map<Text, Array<{ start: number, end: number, onWrap?: (mark: Element) => void }>>
+function __fushiWrapTextNodePieces(piecesByNode, makeMark) {
+    let wrapped = 0;
+    for (const [node, list] of piecesByNode) {
+        if (!node || typeof node.splitText !== 'function' || !node.parentNode) continue;
+        const sorted = list
+            .filter((p) => p && p.end > p.start)
+            .sort((a, b) => a.start - b.start || a.end - b.end);
+        for (let i = sorted.length - 1; i >= 0; i--) {
+            const piece = sorted[i];
+            let target = node;
+            const len = target.nodeValue ? target.nodeValue.length : 0;
+            const from = Math.max(0, Math.min(piece.start, len));
+            const to = Math.max(from, Math.min(piece.end, len));
+            if (to <= from || !target.parentNode) continue;
+            if (to < len) target.splitText(to);
+            if (from > 0) target = target.splitText(from);
+            const parent = target.parentNode;
+            if (!parent) continue;
+            const mark = makeMark(piece);
+            parent.insertBefore(mark, target);
+            mark.appendChild(target);
+            if (typeof piece.onWrap === 'function') piece.onWrap(mark);
+            wrapped++;
+        }
+    }
+    return wrapped;
+}
+
 // 在导出树上按字符区间落 <mark>。校验不过就整棵树放弃高亮（返回 false），
 // 绝不落在错误的位置上。
 function applyGlossarySelectionHighlight(root, spans) {
@@ -2319,37 +2352,23 @@ function applyGlossarySelectionHighlight(root, spans) {
     const usable = spans.filter(span => flow.slice(span.start, span.end) === span.text);
     if (!usable.length) return false;
 
-    let marked = false;
-    // 节点表是**先收集后修改**的：splitText 只在父节点里插入新的兄弟节点，不动
-    // 表里已有节点的身份与内容，所以节点之间的处理顺序无关紧要。真正有顺序要求的
-    // 是**同一个文本节点内的多个片段**（下面那层循环）——每次 splitText 都会截短
-    // 当前节点，先切前面的片段会让后面片段的偏移失效，故从后往前切。
+    const piecesByNode = new Map();
     for (let i = nodes.length - 1; i >= 0; i--) {
         const entry = nodes[i];
         const pieces = [];
         for (const span of usable) {
             const from = Math.max(span.start, entry.start);
             const to = Math.min(span.end, entry.end);
-            if (to > from) pieces.push([from - entry.start, to - entry.start]);
+            if (to > from) pieces.push({ start: from - entry.start, end: to - entry.start });
         }
-        if (!pieces.length) continue;
-        pieces.sort((a, b) => a[0] - b[0]);
-        for (let p = pieces.length - 1; p >= 0; p--) {
-            const [from, to] = pieces[p];
-            let target = entry.node;
-            if (to < target.nodeValue.length) target.splitText(to);
-            if (from > 0) target = target.splitText(from);
-            const parent = target.parentNode;
-            if (!parent) continue;
-            const mark = document.createElement('mark');
-            mark.className = GLOSSARY_SELECTION_MARK_CLASS;
-            mark.setAttribute('style', GLOSSARY_SELECTION_MARK_STYLE);
-            parent.insertBefore(mark, target);
-            mark.appendChild(target);
-            marked = true;
-        }
+        if (pieces.length) piecesByNode.set(entry.node, pieces);
     }
-    return marked;
+    return __fushiWrapTextNodePieces(piecesByNode, () => {
+        const mark = document.createElement('mark');
+        mark.className = GLOSSARY_SELECTION_MARK_CLASS;
+        mark.setAttribute('style', GLOSSARY_SELECTION_MARK_STYLE);
+        return mark;
+    }) > 0;
 }
 
 // 制卡时取用：只认属于当前词条、且落在这一条义项里的选区段。
@@ -15561,32 +15580,31 @@ function __fushiFindHitRect(hit) {
     return r && (r.width || r.height) ? r : null;
 }
 
-// WebKit 不画 user-select:none 文字上的 ::highlight（BUG-2607）：这种命中退回包 <mark>。
+// WebKit 不画 user-select:none 文字上的 ::highlight（BUG-2607）：任一片段落在
+// user-select:none 之下就整体退回包 <mark>。
 function __fushiFindNeedsMark(hit) {
-    const parent = hit.pieces[0] && hit.pieces[0].node.parentElement;
-    if (!parent) return false;
-    try {
-        const cs = getComputedStyle(parent);
-        return cs && (cs.userSelect === 'none' || cs.webkitUserSelect === 'none');
-    } catch (_) {
-        return false;
-    }
+    if (!hit || !hit.pieces || !hit.pieces.length) return false;
+    return hit.pieces.some((p) => {
+        const parent = p && p.node && p.node.parentElement;
+        if (!parent) return false;
+        try {
+            const cs = getComputedStyle(parent);
+            return !!(cs && (cs.userSelect === 'none' || cs.webkitUserSelect === 'none'));
+        } catch (_) {
+            return false;
+        }
+    });
 }
 
-function __fushiFindWrapMarks(hit) {
-    hit.marks = [];
-    for (let i = hit.pieces.length - 1; i >= 0; i--) {
-        const p = hit.pieces[i];
-        let target = p.node;
-        if (typeof target.splitText !== 'function' || !target.parentNode) continue;
-        if (p.end < target.nodeValue.length) target.splitText(p.end);
-        if (p.start > 0) target = target.splitText(p.start);
-        const mark = document.createElement('mark');
-        mark.className = 'fushi-find-mark';
-        target.parentNode.insertBefore(mark, target);
-        mark.appendChild(target);
-        hit.marks.unshift(mark);
+// 找命中所在的宿主元素：start === 0 包 <mark> 后原文本节点会被移进 <mark.fushi-find-mark>
+// 里，直接读 node.parentElement 会拿到即将被摘掉的 <mark>；往上爬出包装层保证拆包后仍连通。
+function __fushiFindAnchorElement(hit) {
+    if (!hit || !hit.pieces || !hit.pieces.length) return null;
+    let el = hit.pieces[0].node && hit.pieces[0].node.parentElement;
+    while (el && el.classList && el.classList.contains('fushi-find-mark')) {
+        el = el.parentElement;
     }
+    return el || null;
 }
 
 function __fushiFindClearPaint() {
@@ -15616,13 +15634,62 @@ function __fushiFindPaint() {
     const find = __fushiFind;
     if (!find) return;
     const useHighlights = __fushiFindHighlightsSupported();
+    const markedNodes = new Set();
+    const needsMark = find.hits.map((hit) => {
+        if (!hit.pieces.length) return false;
+        const yes = !useHighlights || !!hit.marks || __fushiFindNeedsMark(hit);
+        if (yes) for (const p of hit.pieces) markedNodes.add(p.node);
+        return yes;
+    });
+    // 同一文本节点只要有一处退回 <mark>，同节点上的其他命中也一并走 <mark>：
+    // splitText 会切分该文本节点，不能让同节点上的 ::highlight Range 引用到失效偏移。
+    if (useHighlights && markedNodes.size) {
+        let changed = true;
+        while (changed) {
+            changed = false;
+            find.hits.forEach((hit, i) => {
+                if (needsMark[i] || !hit.pieces.length) return;
+                if (hit.pieces.some((p) => markedNodes.has(p.node))) {
+                    needsMark[i] = true;
+                    for (const p of hit.pieces) markedNodes.add(p.node);
+                    changed = true;
+                }
+            });
+        }
+    }
+    const piecesByNode = new Map();
+    const newlyMarked = [];
+    find.hits.forEach((hit, i) => {
+        if (!needsMark[i] || !hit.pieces.length || hit.marks) return;
+        hit.marks = new Array(hit.pieces.length);
+        newlyMarked.push(hit);
+        hit.pieces.forEach((p, pieceIdx) => {
+            let bucket = piecesByNode.get(p.node);
+            if (!bucket) {
+                bucket = [];
+                piecesByNode.set(p.node, bucket);
+            }
+            bucket.push({
+                start: p.start,
+                end: p.end,
+                onWrap: (mark) => { hit.marks[pieceIdx] = mark; },
+            });
+        });
+    });
+    if (piecesByNode.size) {
+        __fushiWrapTextNodePieces(piecesByNode, () => {
+            const mark = document.createElement('mark');
+            mark.className = 'fushi-find-mark';
+            return mark;
+        });
+        for (const hit of newlyMarked) hit.marks = hit.marks.filter(Boolean);
+    }
     const all = [];
     let current = null;
     find.hits.forEach((hit, i) => {
         if (!hit.pieces.length) return;
-        if (!useHighlights || __fushiFindNeedsMark(hit)) {
-            if (!hit.marks) __fushiFindWrapMarks(hit);
-            for (const m of hit.marks) m.classList.toggle('is-current', i === find.index);
+        if (needsMark[i]) {
+            for (const m of hit.marks || []) m.classList.toggle('is-current', i === find.index);
             return;
         }
         const range = __fushiFindRange(hit);
@@ -15847,7 +15914,7 @@ function __fushiFindRun(opts) {
 
 function __fushiFindReveal(hit) {
     if (!hit || !hit.pieces.length) return;
-    const host = hit.pieces[0].node.parentElement;
+    const host = __fushiFindAnchorElement(hit);
     __fushiTocEnsureVisible(host);
     const go = () => {
         const rect = __fushiFindHitRect(hit);
@@ -16063,7 +16130,7 @@ function __fushiFindClose(opts) {
     const find = __fushiFind;
     if (!find) return;
     const anchorHit = opts && opts.keepPosition && find.index >= 0 ? find.hits[find.index] : null;
-    const anchorEl = anchorHit && anchorHit.pieces[0] ? anchorHit.pieces[0].node.parentElement : null;
+    const anchorEl = __fushiFindAnchorElement(anchorHit);
     __fushiFindClearPaint();
     __fushiFindClearFolds();
     __fushiFindRemoveCounts();
