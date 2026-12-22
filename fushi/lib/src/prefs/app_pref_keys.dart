@@ -204,6 +204,14 @@ const PrefKey<double> kMusicLyricsBackdropBlurPref = PrefKey<double>(
   kind: PrefKind.setting,
 );
 
+/// 无逐字时间的歌词是否沿整行时间渐进填色。关闭时整句一起点亮。
+const PrefKey<bool> kMusicLyricsLineSweepPref = PrefKey<bool>(
+  'music_lyrics_line_sweep',
+  defaultValue: true,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
 /// 逐字高亮：有逐字时间轴时按字擦色；false = 当前行整行一起亮。
 const PrefKey<bool> kMusicLyricsSyllableHighlightPref = PrefKey<bool>(
   'music_lyrics_syllable_highlight',
@@ -265,6 +273,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kMusicLyricsAlignPref,
   kMusicLyricsInactiveLinesPref,
   kMusicLyricsSyllableHighlightPref,
+  kMusicLyricsLineSweepPref,
   kMusicLyricsBackdropBlurPref,
   kAudiobookImagePauseSecPref,
   kPopupHeaderButtonsPref,
