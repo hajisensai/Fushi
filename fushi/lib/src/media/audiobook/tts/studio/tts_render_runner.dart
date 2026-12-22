@@ -203,7 +203,6 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     // 实际下发的演出参数（种子）取决于引擎声明的能力，缓存键要跟着它算。
     final TtsCast cast = bundle.cast;
     final CastVoicingStore voicingStore = ttsVoicingStoreFor(appModel);
-    final CastVoicingLedger ledger = await voicingStore.load(job.bookKey);
     final TtsRenderKeying keying = await TtsRenderKeying.open(
       tts: tts,
       // 声音预设 + 声音包（`pack:<packId>/<group>`）：选角表里两类 id 都可能出现。
@@ -223,7 +222,6 @@ class AppTtsRenderRunner implements TtsRenderRunner {
         plan: plan,
         chapters: chapters,
         cast: cast,
-        ledger: ledger,
         voicingStore: voicingStore,
         keying: keying,
         tts: tts,
@@ -243,7 +241,6 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     required TtsBookPlan plan,
     required List<TtsRenderChapter> chapters,
     required TtsCast cast,
-    required CastVoicingLedger ledger,
     required CastVoicingStore voicingStore,
     required TtsRenderKeying keying,
     required TtsServices tts,
@@ -348,20 +345,24 @@ class AppTtsRenderRunner implements TtsRenderRunner {
       workDir: workDir,
       persistDir: persistDir,
     );
-    // 账本在入库成功后才落盘：入库失败时旧成品还在，账本得和它对得上。
-    reconcileTtsVoicingLedger(
-      ledger: ledger,
-      renderedLineIds: <String>{
-        for (final TtsRenderChapter c in chapters)
-          for (final int i in c.planIndices)
-            ttsSentenceLineId(plan.sentences[i]),
-      },
-      liveLineIds: <String>{
-        for (final TtsPlanSentence s in plan.sentences) ttsSentenceLineId(s),
-      },
-      failures: rendered.unvoiced,
+    // 账本在入库成功后才按最新盘上状态串行对账落盘：入库失败时旧成品还在，且不覆盖
+    // 渲染期间并发补回写进去的变更（BUG-6321）。
+    final Set<String> renderedLineIds = <String>{
+      for (final TtsRenderChapter c in chapters)
+        for (final int i in c.planIndices) ttsSentenceLineId(plan.sentences[i]),
+    };
+    final Set<String> liveLineIds = <String>{
+      for (final TtsPlanSentence s in plan.sentences) ttsSentenceLineId(s),
+    };
+    await voicingStore.update(
+      job.bookKey,
+      (CastVoicingLedger fresh) => reconcileTtsVoicingLedger(
+        ledger: fresh,
+        renderedLineIds: renderedLineIds,
+        liveLineIds: liveLineIds,
+        failures: rendered.unvoiced,
+      ),
     );
-    await voicingStore.save(job.bookKey, ledger);
     job.unvoiced = rendered.unvoiced.length;
     onProgress(TtsRenderJobPhase.importing, 1, 1);
 
