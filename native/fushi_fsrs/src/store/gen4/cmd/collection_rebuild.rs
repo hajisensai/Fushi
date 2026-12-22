@@ -379,6 +379,16 @@ impl Scan<'_, '_> {
     }
 
     fn entity(&mut self, kind: EntKind, canon: &Ref) -> Result<(), String> {
+        self.entity_in(kind, canon, None)
+    }
+
+    /// [Scan::entity]，但只看 [keep] 留下的写入（按操作主键）。
+    fn entity_in(
+        &mut self,
+        kind: EntKind,
+        canon: &Ref,
+        keep: Option<&dyn Fn(i64) -> bool>,
+    ) -> Result<(), String> {
         let id = Key::of(&canon.text());
         let name = canon.text();
         let kind_tag = [kind as u8];
@@ -399,7 +409,11 @@ impl Scan<'_, '_> {
             };
             self.put(what, &[&kind_tag, name.as_bytes()], &body, self.wall(k)?, 0)?;
         }
-        for w in self.ix.class_winners(kind, canon)? {
+        let winners = match keep {
+            None => self.ix.class_winners(kind, canon)?,
+            Some(f) => self.ix.class_winners_in(kind, canon, f)?,
+        };
+        for w in winners {
             self.unresolved += u64::from(w.conflict);
             let (machine, anchored) = match self.body(w.k)? {
                 Body4::Edit(e) => (e.machine, e.anchored),
@@ -418,7 +432,10 @@ impl Scan<'_, '_> {
             self.put(What::Edit, &parts, &body, self.wall(w.k)?, 1)?;
         }
         if kind == EntKind::Note {
-            let tags = self.ix.class_tags(canon)?;
+            let tags = match keep {
+                None => self.ix.class_tags(canon)?,
+                Some(f) => self.ix.class_tags_in(canon, f)?,
+            };
             if !tags.is_empty() {
                 let at = self.ix.tag_time(canon)?;
                 for (i, tag) in tags.iter().enumerate() {
@@ -1655,7 +1672,7 @@ pub fn receive(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value, Strin
 
 // ---------------------------------------------------------------------- 状态
 
-/// `collection_rebuild_state`：暂存集合（没有 = null）、保留着的旧集合、本机记着被取代的集合；`pending` / `review` = 现在这份库里等
+/// `collection_rebuild_state`：暂存集合（没有 = null）、保留着的旧集合、本机记着被取代的集合；`pending` / `shared` / `review`（[carry::Ask]）= 现在这份库里等
 /// 用户决定的（保留着的那些各有各的）。
 pub fn state(t: &Truth<'_>, profile: &str) -> Result<Value, String> {
     snapshot(t, |t| {
@@ -1695,12 +1712,9 @@ pub fn state(t: &Truth<'_>, profile: &str) -> Result<Value, String> {
                 .map_err(sql)?;
             // 占用只能估：同一个文件里几份集合的页混着放，按操作数分摊。
             let bytes = (file as f64 * ops_of(t, col)? as f64 / ops.max(1) as f64) as i64;
-            let (pending, review) = match carry::pending_review(t, col, &id)? {
-                Some((n, code)) => (n, Some(code)),
-                None => (0, None),
-            };
+            let ask = carry::pending_review(t, col, &id)?;
             retained.push(json!({
-                "pending": pending, "review": review,
+                "pending": ask.count, "shared": ask.shared, "review": ask.code,
                 "uid": uid, "collection": id.text(), "dir": dir, "at": at,
                 "revertable": !uid.starts_with(MERGED_PREFIX), "notes": notes, "bytes": bytes,
             }));
@@ -1712,9 +1726,9 @@ pub fn state(t: &Truth<'_>, profile: &str) -> Result<Value, String> {
         // 别再提的：放弃过的，与已经绑在这个库文件别处（保留着的、别的 profile 的）、收不下来的。
         let mut away: BTreeSet<String> = declined(t)?.into_iter().map(|(c, _)| c).collect();
         let (own, staged) = (t.binding_of(profile)?, t.binding_of(&staging_uid(profile))?);
-        let (pending, review) = match &own {
-            Some(b) => carry::pending_review(t, b.col, &b.collection)?.unzip(),
-            None => (None, None),
+        let ask = match &own {
+            Some(b) => carry::pending_review(t, b.col, &b.collection)?,
+            None => carry::Ask::default(),
         };
         let own = own.map_or(0, |b| b.col);
         let staged = staged.map(|b| b.collection);
@@ -1727,7 +1741,7 @@ pub fn state(t: &Truth<'_>, profile: &str) -> Result<Value, String> {
         Ok(json!({
             "staging": staging, "retained": retained, "superseded": superseded,
             "turnedAway": away, "leftover": trash(t)?.is_some(),
-            "pending": pending.unwrap_or(0), "review": review,
+            "pending": ask.count, "shared": ask.shared, "review": ask.code,
         }))
     })
 }
@@ -2040,7 +2054,7 @@ pub fn switch(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
 }
 
 /// `collection_rebuild_revert {collection}`：换回保留着的旧集合，现在的集合反过来留着。旧集合不再算被取代；现在的集合记成放弃了的
-/// （文件头「换回是用户的决定」）；那份里有等用户决定的清除（[carry::pending]）时先回 `{"reason": "review", "pending", "review"}`，
+/// （文件头「换回是用户的决定」）；那份里有等用户决定的清除（[carry::pending]）时先回 `{"reason": "review", "pending", "shared", "review"}`，
 /// 带着 `reviewed` 再来才换。只换不清：保留期间别的设备可能又写过，先换过去同步，再照最新的内容问（[clear_pending]）。现在的集合取代过的那些改记在换回的这份名下。换到一份放弃过的 = 反悔：原来的取代关系照旧恢复。
 pub fn revert(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, String> {
     const OP: &str = "collection_rebuild_revert";
@@ -2115,15 +2129,14 @@ fn shown_pending(
     id: &Id,
     req: &Value,
 ) -> Result<Result<usize, Value>, String> {
-    let Some((n, code)) = carry::pending_review(t, col, id)? else {
-        return Ok(Ok(0));
-    };
-    if req["reviewed"] != json!(code) {
+    let ask = carry::pending_review(t, col, id)?;
+    if ask.count > 0 && req["reviewed"] != json!(ask.code) {
         return Ok(Err(json!({
-            "switched": false, "reason": "review", "pending": n, "review": code,
+            "switched": false, "reason": "review",
+            "pending": ask.count, "shared": ask.shared, "review": ask.code,
         })));
     }
-    Ok(Ok(n))
+    Ok(Ok(ask.count))
 }
 
 /// `collection_rebuild_clear {collection, reviewed, keep?}`：现在的库里等用户决定的那几条清掉（清的那份里清完又写过的换成那边现在

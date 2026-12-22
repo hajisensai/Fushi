@@ -850,7 +850,7 @@ fn aborting_drops_only_the_staged_library() {
     assert_eq!(
         s,
         json!({"staging": null, "retained": [], "superseded": [],
-            "turnedAway": [], "leftover": false, "pending": 0, "review": null})
+            "turnedAway": [], "leftover": false, "pending": 0, "shared": 0, "review": null})
     );
 }
 
@@ -2696,11 +2696,8 @@ fn a_purge_finds_the_same_note_under_another_identity() {
                 assert_eq!(text(&mut b, id), None, "{cell}");
             }
             let row = kept_of(b.h, &v["collection"]);
-            let want = match (unseen, merged_kept) {
-                (false, _) => 0,
-                (true, true) => 1,
-                (true, false) => 2,
-            };
+            // 保留的那份跟着现在的库认得出两个 ID 是一条，不论谁先认出来。
+            let want = i64::from(unseen);
             assert_eq!(row["pending"], json!(want), "{cell}: {row}");
             assert_eq!(bytes_left(&mut b, SECRET) > 0, unseen, "{cell}");
             assert_eq!(bytes_left(&mut b, "newer-there") > 0, unseen, "{cell}");
@@ -2708,7 +2705,7 @@ fn a_purge_finds_the_same_note_under_another_identity() {
     }
 }
 
-/// 只清了其中一个，而保留的库里它和还活着的那个是同一条：清它会带走活着的，所以问，不自己动手。
+/// 只清了其中一个，而保留的库里它和还活着的那个是同一条：清掉的清干净，活着的那份还在。
 #[test]
 fn a_purge_does_not_take_a_live_note_merged_with_it_in_the_kept_library() {
     let twins = twins();
@@ -2739,5 +2736,186 @@ fn a_purge_does_not_take_a_live_note_merged_with_it_in_the_kept_library() {
     purge_notes(c.h, T1 + 18, &[&ids[1]]);
     sync_all(&[&c, &b], &mut old, T1 + 19, Opts::default());
     let row = kept_of(b.h, &v["collection"]);
-    assert_eq!(row["pending"], json!(1), "{row}");
+    assert_eq!(row["pending"], json!(0), "{row}");
+    let mut b = b;
+    assert_eq!(bytes_left(&mut b, SECRET), 0);
+    revert_seen(b.h, T1 + 22, &v["collection"]);
+    let canon = crate::gen4_ids::rules::note(crate::gen4_ids::rules::CANONICAL, "g").text();
+    assert_eq!(field(&mut b, &canon, "f/fa").as_deref(), Some(LAST));
+}
+
+/// 同一条笔记的两个 ID 分开着：N0 有效，N1 在旧库里清掉又重写成「新文本」；换到重建库，那里的 N1 有清除没见过的内容。
+/// [order] = 什么时候认出两个 ID 是一条：先归一再重建（重建库里只剩规范 ID 一份）/ 换过去之后别的设备才同步来 / 那之后又重建一次。
+fn pending_twin(order: &str) -> (Dev, Value) {
+    let ids = twins().map(|i| i.text());
+    let mut a = device("rbtwa");
+    let entity = |i: &Id| Body4::Entity {
+        kind: EntKind::Note,
+        id: Key::Uuid(*i),
+        data: json!({"createdAt": 1, "guid": "g"}).to_string(),
+    };
+    write_native(&mut a, T1 + 2, twins().iter().map(entity).collect());
+    write_set(&mut a, T1 + 3, &ids[0], "f/other", "only-in-n0");
+    write_set(&mut a, T1 + 3, &ids[1], "f/fa", SECRET);
+    let (mut b, mut c) = (Dev::new("rbtwb"), Dev::new("rbtwc"));
+    let mut old = Loc::new();
+    sync_all(&[&a, &b, &c], &mut old, T1 + 4, Opts::default());
+    for d in [&a, &b, &c] {
+        trust_everyone(d, T1 + 5);
+    }
+    if order == "before the rebuild" {
+        write_salts(&mut a, T1 + 5);
+        sync_all(&[&a, &b, &c], &mut old, T1 + 5, Opts::default());
+    }
+    let v = begin_ok(a.h, T1 + 6);
+    let mut new = Loc::new();
+    stage_round(&a, &mut new, T1 + 7);
+    switch_ok(a.h, T1 + 8, &v["digest"]);
+    write_set(&mut a, T1 + 9, &ids[1], "f/fa", "newer-there");
+    round(&a, &mut new, "loc", T1 + 10, Opts::default());
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 11);
+    switch_reviewed(&b, T1 + 13, &got);
+    revert_seen(b.h, T1 + 14, &v["source"]);
+    // 只点名 N1 的清除（写它的那台没认出两个 ID 是一条），再重写。
+    let purge = Body4::Purge {
+        kind: EntKind::Note,
+        entity: Key::of(&ids[1]),
+    };
+    write_native(&mut c, T1 + 15, vec![purge]);
+    write_set(&mut c, T1 + 16, &ids[1], "f/fa", "新文本");
+    sync_all(&[&c, &b], &mut old, T1 + 17, Opts::default());
+    revert_seen(b.h, T1 + 19, &v["collection"]);
+    if order != "before the rebuild" {
+        write_salts(&mut a, T1 + 20);
+        sync_all(&[&a, &b], &mut new, T1 + 21, Opts::default());
+    }
+    let now = field(&mut b, &ids[1], "f/fa");
+    assert_eq!(now.as_deref(), Some("newer-there"));
+    if order != "then rebuilt again" {
+        return (b, v["collection"].clone());
+    }
+    let v2 = begin_ok(b.h, T1 + 22);
+    let mut third = Loc::new();
+    stage_round(&b, &mut third, T1 + 22);
+    switch_reviewed(&b, T1 + 23, v2["digest"].as_str().unwrap());
+    (b, v2["collection"].clone())
+}
+
+fn write_set(d: &mut Dev, now: i64, note: &str, key: &str, value: &str) {
+    let edit = Edit4 {
+        kind: EntKind::Note,
+        entity: Key::of(note),
+        key: key.to_owned(),
+        value: json!(value).to_string(),
+        machine: false,
+        anchored: false,
+        stamp: None,
+    };
+    write_native(d, now, vec![Body4::Edit(edit)]);
+}
+
+fn field(d: &mut Dev, note: &str, key: &str) -> Option<String> {
+    d.direct(|t, col| {
+        let mut ix = Index::new(t, col);
+        let canon = ix.canonical(&Ref::of(&Key::of(note)))?;
+        ix.class_value(EntKind::Note, &canon, key)
+    })
+    .and_then(|v| serde_json::from_str(&v).ok())
+}
+
+/// 等用户决定的那条和仍有效的笔记认成了同一条（三种次序，[pending_twin]）：清掉时照样把清完又写的写回来，有效的那份也还在；清之前
+/// 报得出会改到有效的笔记。
+#[test]
+fn clearing_a_note_merged_with_a_live_one_keeps_what_is_still_valid() {
+    for order in [
+        "after going back",
+        "before the rebuild",
+        "then rebuilt again",
+    ] {
+        let (mut b, current) = pending_twin(order);
+        let s = run(b.h, "collection_rebuild_state", T1 + 24, json!({}));
+        assert_eq!(s["pending"], json!(1), "{order}: {s}");
+        assert_eq!(s["shared"], json!(1), "{order}: {s}");
+        run(
+            b.h,
+            "collection_rebuild_clear",
+            T1 + 25,
+            json!({"collection": current, "reviewed": s["review"]}),
+        );
+        let canon = crate::gen4_ids::rules::note(crate::gen4_ids::rules::CANONICAL, "g").text();
+        let now = field(&mut b, &canon, "f/fa");
+        assert_eq!(now.as_deref(), Some("新文本"), "{order}");
+        let other = field(&mut b, &canon, "f/other");
+        assert_eq!(other.as_deref(), Some("only-in-n0"), "{order}");
+        assert_eq!(bytes_left(&mut b, "newer-there"), 0, "{order}");
+        assert_eq!(bytes_left(&mut b, SECRET), 0, "{order}");
+        let s = run(b.h, "collection_rebuild_state", T1 + 26, json!({}));
+        assert_eq!(s["pending"], json!(0), "{order}: {s}");
+    }
+}
+
+/// 清除处置完之后，现在的库才认出清掉的和有效的是同一条：不是新的一次清除，照常写，也不再问。
+#[test]
+fn recognizing_a_cleared_note_as_a_live_one_later_is_not_a_new_purge() {
+    let ids = twins().map(|i| i.text());
+    let mut a = device("rbrea");
+    let entity = |i: &Id| Body4::Entity {
+        kind: EntKind::Note,
+        id: Key::Uuid(*i),
+        data: json!({"createdAt": 1, "guid": "g"}).to_string(),
+    };
+    write_native(&mut a, T1 + 2, twins().iter().map(entity).collect());
+    write_set(&mut a, T1 + 3, &ids[0], "f/other", "only-in-n0");
+    write_set(&mut a, T1 + 3, &ids[1], "f/fa", SECRET);
+    let v = begin_ok(a.h, T1 + 5);
+    switch_ok(a.h, T1 + 6, &v["digest"]);
+    for (kept, now) in [(false, T1 + 7), (true, T1 + 8)] {
+        run(
+            a.h,
+            "purge",
+            now,
+            json!({"kind": "note", "entities": [&ids[1]], "kept": kept}),
+        );
+    }
+    write_salts(&mut a, T1 + 9);
+    a.write(T1 + 10, N1, "after");
+    assert_eq!(kept_row(a.h)["pending"], json!(0));
+    let other = field(&mut a, &ids[1], "f/other");
+    assert_eq!(other.as_deref(), Some("only-in-n0"));
+}
+
+/// 重建的那台先认出两个 ID 是一条（重建库里只剩规范 ID）、跟过来的这台的旧库里还分开着：在重建库里清掉，旧库里两份一样清到。
+#[test]
+fn a_purge_of_the_rebuilt_note_reaches_the_kept_library_that_never_merged_it() {
+    let ids = twins().map(|i| i.text());
+    let mut a = device("rbnma");
+    let entity = |i: &Id| Body4::Entity {
+        kind: EntKind::Note,
+        id: Key::Uuid(*i),
+        data: json!({"createdAt": 1, "guid": "g"}).to_string(),
+    };
+    write_native(&mut a, T1 + 2, twins().iter().map(entity).collect());
+    write_set(&mut a, T1 + 3, &ids[0], "f/other", SECRET);
+    write_set(&mut a, T1 + 3, &ids[1], "f/fa", SECRET);
+    let mut b = Dev::new("rbnmb");
+    let mut old = Loc::new();
+    sync_all(&[&a, &b], &mut old, T1 + 4, Opts::default());
+    trust_everyone(&a, T1 + 5);
+    trust_everyone(&b, T1 + 5);
+    write_salts(&mut a, T1 + 6);
+    let v = begin_ok(a.h, T1 + 7);
+    let mut new = Loc::new();
+    stage_round(&a, &mut new, T1 + 8);
+    switch_ok(a.h, T1 + 9, &v["digest"]);
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 10);
+    switch_reviewed(&b, T1 + 12, &got);
+    let canon = crate::gen4_ids::rules::note(crate::gen4_ids::rules::CANONICAL, "g").text();
+    purge_notes(a.h, T1 + 14, &[&canon]);
+    sync_all(&[&a, &b], &mut new, T1 + 15, Opts::default());
+    assert_eq!(field(&mut b, &canon, "f/fa"), None);
+    let row = kept_row(b.h);
+    assert!(
+        row["pending"] != json!(0) || bytes_left(&mut b, SECRET) == 0,
+        "{row}"
+    );
 }
