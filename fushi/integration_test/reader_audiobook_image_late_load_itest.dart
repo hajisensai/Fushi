@@ -50,7 +50,11 @@ import 'test_helpers.dart';
 ///
 /// 本测试在真实 Windows WebView2 阅读器里走生产路径复现：
 ///   - 自造一本单章 EPUB（纯日文正文 + 中段一张真实体量 PNG 插图，EPUB 内资源，
-///     阅读器资源清洗器自动加 `loading="lazy"`），[EpubImporter.import] 导入；
+///     EPUB 内资源），[EpubImporter.import] 导入；
+///   - 自 BUG-3519（commit 7563112806）起插图一律 eager 加载（剥掉 `loading="lazy"`），
+///     阅读器又在章节 `load` 事件之后才初始化，所以开书时插图必然已经 load 完，
+///     「恢复之后插图才迟到 load」在正文内插图上不再发生。本测试据此把「开书时插图已
+///     加载」当作契约来断言（回归即红），② 只在真出现迟到 load 时才判；
 ///   - 静音 m4a + 每段一条 sasayaki 编码 cue（`fushi-cue://s=0&ns=…&ne=…`，text=该段
 ///     正文），跟随音频开；音频位置写在插图前若干页的那段 → 开书起点 = 音频 cue
 ///     （BUG-2390 音频为主）→ `restoreToCharOffset` 登记恢复锚；
@@ -62,11 +66,12 @@ import 'test_helpers.dart';
 /// 判据（bug 即红）：
 ///   ① 跟读把页推过恢复页 P0 之后，任一采样的页位置都不得回退超过半页（音频单调前进，
 ///      视口只能前进；回退——尤其回到 P0——就是被恢复锚拽回）；
-///   ② 插图 load 那一刻（产品 load 回调执行前后）视口不得被挪到更早的页；
-///   ③ 图片暂停变体：暂停窗口内、插图 load 完成之后，插图必须保持在视口内（被拽回
-///      恢复页 = 插图被跳过）。
-/// 「插图始终没 load / 播放没推进过插图 / 开书时插图已加载」属于本轮不成立（几何或
-/// 环境问题），同样让测试失败，但消息里标明「不成立」，与 bug 判据区分开。
+///   ② 若仍观测到插图 load 事件（eager 契约之外），那一刻（产品 load 回调执行前后）
+///      视口不得被挪到更早的页；没有 load 事件是预期，不算失败；
+///   ③ 图片暂停变体：暂停窗口内插图必须保持在视口内（被拽回恢复页 = 插图被跳过）；
+///   ④ 开书时插图已加载（BUG-3519 eager 契约）。
+/// 「播放没推进过插图 / 图片暂停从未触发」属于本轮不成立（几何或环境问题），同样让
+/// 测试失败，但消息里标明「不成立」，与 bug 判据区分开。
 ///
 /// 焦点驱动约束：全程不点击任何控件——开书走 [openBookViaProductionPath]（书卡 onTap
 /// 同一调用），播放走有声书控制器 API，观测走 debug JS 钩子。
@@ -92,8 +97,8 @@ const String _kImageId = 'late-illust';
 
 /// 几何参数：整章 [_kParagraphCount] 段；音频（= 开书起点）落在第 [_kRestoreIndex]
 /// 段；插图插在第 [_kImageAfterIndex] 段之后（0 基）。两者相隔 120 段（每段约 60~80
-/// 个可匹配字，≈ 8000+ 字、横排十页上下），即使 Chromium 懒加载距离取最大档
-/// （offline/slow-2G 8000px）开书时插图也尚未 load。
+/// 个可匹配字，≈ 8000+ 字、横排十页上下），开书页与插图页相距足够远，跟读要
+/// 逐页推进好几页才跨到插图。
 const int _kParagraphCount = 220;
 const int _kRestoreIndex = 60;
 const int _kImageAfterIndex = 180;
@@ -103,6 +108,9 @@ const int _kCueMs = 500;
 
 /// 跟读到插图后再播这么多句才停（覆盖图片暂停 + 恢复后的续读）。
 const int _kCuesPastImage = 14;
+
+/// The illustration's href inside the book (relative to the chapter).
+const String _kImageHref = 'images/late.png';
 
 /// 基础句（循环拼段；每段带唯一段号，保证 cue needle 在 JS 就近重定位时不撞车）。
 const List<String> _kBaseSentences = <String>[
@@ -157,7 +165,7 @@ Future<void> _closeReader(WidgetTester tester) async {
 }
 
 /// 自造单章 EPUB：h1 + [paragraphs]，第 [imageAfterIndex] 段之后插一张 EPUB 内
-/// PNG 插图（`<img src="images/late.png">`，由资源清洗器加 `loading="lazy"`）。
+/// PNG 插图（`<img src="images/late.png">`）。
 Uint8List _buildEpub({
   required String bookTitle,
   required String uid,
@@ -172,7 +180,7 @@ Uint8List _buildEpub({
     if (i == imageAfterIndex) {
       body.writeln(
         '  <div class="illust"><img id="$_kImageId" '
-        'src="images/late.png" alt="挿絵"/></div>',
+        'src="$_kImageHref" alt="挿絵"/></div>',
       );
     }
   }
@@ -500,282 +508,293 @@ Future<_PhaseResult> _runPhase(
     positionMs: cues[_kRestoreIndex].startMs + 100,
   );
 
-  // ── 开书 ──────────────────────────────────────────────────────────────
-  await openBookViaProductionPath(tester, bookKey);
-  await _waitFor(tester, _webViewShown, '$label WebView');
-  await _waitFor(tester, _contentReady, '$label content');
-  AudiobookPlayerController? ctrl;
-  for (int i = 0; i < 80; i++) {
-    await tester.pump(const Duration(milliseconds: 500));
-    final AudiobookPlayerController? c =
-        appModel.audiobookHost.audiobookSession.controller;
-    if (c != null && c.chapterCueCount > 0) {
-      ctrl = c;
-      break;
+  // The phase owns its reader: every exit (setup failure included) closes it,
+  // so the next phase never opens a second reader on top of this one.
+  try {
+    // ── 开书 ──────────────────────────────────────────────────────────────
+    await openBookViaProductionPath(tester, bookKey);
+    await _waitFor(tester, _webViewShown, '$label WebView');
+    await _waitFor(tester, _contentReady, '$label content');
+    AudiobookPlayerController? ctrl;
+    for (int i = 0; i < 80; i++) {
+      await tester.pump(const Duration(milliseconds: 500));
+      final AudiobookPlayerController? c =
+          appModel.audiobookHost.audiobookSession.controller;
+      if (c != null && c.chapterCueCount > 0) {
+        ctrl = c;
+        break;
+      }
     }
-  }
-  expect(ctrl, isNotNull, reason: '$tag audiobook controller must attach');
-  final AudiobookPlayerController controller = ctrl!;
-  debugPrint(
-    '$tag controller attached cueCount=${controller.chapterCueCount} '
-    'idx=${controller.currentCueIdx} follow=${controller.followAudio.value} '
-    'imagePauseSec=${controller.imagePauseSec}',
-  );
-  // 恢复落定 + 首轮 chrome inset 重锚跑完。
-  for (int i = 0; i < 6; i++) {
-    await tester.pump(const Duration(milliseconds: 500));
-  }
-
-  final Future<dynamic> Function(String)? runJs =
-      ReaderFushiPage.debugEvaluateJavascript;
-  expect(runJs, isNotNull, reason: '$tag debugEvaluateJavascript hook');
-
-  Future<Map<String, dynamic>?> sampleJs() async {
-    final dynamic raw = await ReaderFushiPage.debugEvaluateJavascript!(
-      _kSampleJs,
+    expect(ctrl, isNotNull, reason: '$tag audiobook controller must attach');
+    final AudiobookPlayerController controller = ctrl!;
+    debugPrint(
+      '$tag controller attached cueCount=${controller.chapterCueCount} '
+      'idx=${controller.currentCueIdx} follow=${controller.followAudio.value} '
+      'imagePauseSec=${controller.imagePauseSec}',
     );
-    if (raw is! String || raw == 'null') return null;
-    return jsonDecode(raw) as Map<String, dynamic>;
-  }
+    // 恢复落定 + 首轮 chrome inset 重锚跑完。
+    for (int i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 500));
+    }
 
-  final Object? probeSetupRaw = await runJs!(_kInstallProbeJs);
-  debugPrint('$tag probe install: $probeSetupRaw');
-  final Map<String, dynamic> probeSetup =
-      jsonDecode(probeSetupRaw as String) as Map<String, dynamic>;
-  expect(probeSetup['ok'], isTrue, reason: '$tag probe must find reader+img');
-  expect(
-    probeSetup['vertical'],
-    isFalse,
-    reason: '$tag reader must render horizontal-tb for this repro',
-  );
-  expect(
-    ReaderFushiSource.readerSettings?.isContinuousMode ?? false,
-    isFalse,
-    reason: '$tag reader must be in paginated mode',
-  );
+    final Future<dynamic> Function(String)? runJs =
+        ReaderFushiPage.debugEvaluateJavascript;
+    expect(runJs, isNotNull, reason: '$tag debugEvaluateJavascript hook');
 
-  final Map<String, dynamic>? s0 = await sampleJs();
-  expect(s0, isNotNull, reason: '$tag initial sample');
-  final double p0 = (s0!['pos'] as num).toDouble();
-  final double pageSize = (s0['ps'] as num).toDouble();
-  debugPrint(
-    '$tag RESTORE P0=$p0 pageSize=$pageSize (page≈${(p0 / pageSize).toStringAsFixed(2)}) '
-    'imgLoaded=${s0['loaded']} imgLeft=${s0['il']} lazy=${s0['lazy']} '
-    'anchor=${s0['anc']} cueIdx=${controller.currentCueIdx}',
-  );
-  if (p0 <= 0) {
-    result.failures.add(
-      '$tag setup: 开书没有落在音频 cue（第 $_kRestoreIndex 段）所在页，P0=$p0',
-    );
-    return result;
-  }
-  if (s0['loaded'] == true) {
-    result.failures.add(
-      '$tag setup: 开书时插图已加载（imgLeft=${s0['il']}，pageSize=$pageSize），'
-      '懒加载距离覆盖到了插图，无法复现「迟到 load」——需把插图放得更远',
-    );
-    return result;
-  }
+    Future<Map<String, dynamic>?> sampleJs() async {
+      final dynamic raw = await ReaderFushiPage.debugEvaluateJavascript!(
+        _kSampleJs,
+      );
+      if (raw is! String || raw == 'null') return null;
+      return jsonDecode(raw) as Map<String, dynamic>;
+    }
 
-  // ── 播放 + 采样 ───────────────────────────────────────────────────────
-  const int targetCue = _kImageAfterIndex + _kCuesPastImage;
-  final Duration budget = Duration(
-    milliseconds:
-        (targetCue - _kRestoreIndex) * _kCueMs + imagePauseSec * 1000 + 25000,
-  );
-  final List<_Sample> samples = <_Sample>[];
-  final Stopwatch sw = Stopwatch()..start();
-  final int startEpochMs = DateTime.now().millisecondsSinceEpoch;
-  unawaited(controller.play());
-  String? lastKey;
-  while (sw.elapsed < budget) {
-    await tester.pump(const Duration(milliseconds: 100));
-    final Map<String, dynamic>? m = await sampleJs();
-    if (m == null) continue;
-    final _Sample s = _Sample(
-      tMs: sw.elapsedMilliseconds,
-      cueIdx: controller.currentCueIdx,
-      playing: controller.isPlaying,
-      imagePaused: controller.isImagePaused,
-      pos: (m['pos'] as num).toDouble(),
-      pageSize: (m['ps'] as num).toDouble(),
-      loaded: m['loaded'] as bool?,
-      visFrac: (m['vis'] as num?)?.toDouble() ?? 0,
-      imgLeft: (m['il'] as num?)?.toInt(),
-      imgWidth: (m['iw'] as num?)?.toInt(),
-      lazy: m['lazy'] as String?,
-      anchor: m['anc'],
-      probeAlive: m['probe'] == true,
+    final Object? probeSetupRaw = await runJs!(_kInstallProbeJs);
+    debugPrint('$tag probe install: $probeSetupRaw');
+    final Map<String, dynamic> probeSetup =
+        jsonDecode(probeSetupRaw as String) as Map<String, dynamic>;
+    expect(probeSetup['ok'], isTrue, reason: '$tag probe must find reader+img');
+    expect(
+      probeSetup['vertical'],
+      isFalse,
+      reason: '$tag reader must render horizontal-tb for this repro',
     );
-    samples.add(s);
-    final String key =
-        '${s.pos.round()}|${s.loaded}|${s.imageVisible}|${s.cueIdx}|'
-        '${s.imagePaused}|${s.playing}';
-    if (key != lastKey) {
-      lastKey = key;
-      final String line = s.describe(p0);
+    expect(
+      ReaderFushiSource.readerSettings?.isContinuousMode ?? false,
+      isFalse,
+      reason: '$tag reader must be in paginated mode',
+    );
+
+    final Map<String, dynamic>? s0 = await sampleJs();
+    expect(s0, isNotNull, reason: '$tag initial sample');
+    final double p0 = (s0!['pos'] as num).toDouble();
+    final double pageSize = (s0['ps'] as num).toDouble();
+    debugPrint(
+      '$tag RESTORE P0=$p0 pageSize=$pageSize (page≈${(p0 / pageSize).toStringAsFixed(2)}) '
+      'imgLoaded=${s0['loaded']} imgLeft=${s0['il']} lazy=${s0['lazy']} '
+      'anchor=${s0['anc']} cueIdx=${controller.currentCueIdx}',
+    );
+    if (p0 <= 0) {
+      result.failures.add(
+        '$tag setup: 开书没有落在音频 cue（第 $_kRestoreIndex 段）所在页，P0=$p0',
+      );
+      return result;
+    }
+    // BUG-3519 (commit 7563112806): illustrations load eagerly and the reader
+    // initialises after the chapter's `load` event, so the illustration is
+    // already loaded when the book opens. A late load can no longer pull the
+    // page back to the restore anchor; this checks the contract that makes it so.
+    if (s0['loaded'] != true) {
+      result.failures.add(
+        '$tag illustration not loaded at open (imgLeft=${s0['il']}, '
+        'loading=${s0['lazy']}): eager loading (BUG-3519) regressed',
+      );
+      return result;
+    }
+
+    // ── 播放 + 采样 ───────────────────────────────────────────────────────
+    const int targetCue = _kImageAfterIndex + _kCuesPastImage;
+    final Duration budget = Duration(
+      milliseconds:
+          (targetCue - _kRestoreIndex) * _kCueMs + imagePauseSec * 1000 + 25000,
+    );
+    final List<_Sample> samples = <_Sample>[];
+    final Stopwatch sw = Stopwatch()..start();
+    final int startEpochMs = DateTime.now().millisecondsSinceEpoch;
+    unawaited(controller.play());
+    String? lastKey;
+    while (sw.elapsed < budget) {
+      await tester.pump(const Duration(milliseconds: 100));
+      final Map<String, dynamic>? m = await sampleJs();
+      if (m == null) continue;
+      final _Sample s = _Sample(
+        tMs: sw.elapsedMilliseconds,
+        cueIdx: controller.currentCueIdx,
+        playing: controller.isPlaying,
+        imagePaused: controller.isImagePaused,
+        pos: (m['pos'] as num).toDouble(),
+        pageSize: (m['ps'] as num).toDouble(),
+        loaded: m['loaded'] as bool?,
+        visFrac: (m['vis'] as num?)?.toDouble() ?? 0,
+        imgLeft: (m['il'] as num?)?.toInt(),
+        imgWidth: (m['iw'] as num?)?.toInt(),
+        lazy: m['lazy'] as String?,
+        anchor: m['anc'],
+        probeAlive: m['probe'] == true,
+      );
+      samples.add(s);
+      final String key =
+          '${s.pos.round()}|${s.loaded}|${s.imageVisible}|${s.cueIdx}|'
+          '${s.imagePaused}|${s.playing}';
+      if (key != lastKey) {
+        lastKey = key;
+        final String line = s.describe(p0);
+        result.timeline.add(line);
+        debugPrint('$tag $line');
+      }
+      if (s.cueIdx >= targetCue && !s.imagePaused) break;
+    }
+    await controller.pause();
+    await tester.pump(const Duration(milliseconds: 300));
+
+    // ── 探针事件 ──────────────────────────────────────────────────────────
+    final Object? probeRaw = await runJs(_kReadProbeJs);
+    final Map<String, dynamic>? probe = probeRaw is String && probeRaw != 'null'
+        ? jsonDecode(probeRaw) as Map<String, dynamic>
+        : null;
+    final List<dynamic> events =
+        (probe?['events'] as List<dynamic>?) ?? <dynamic>[];
+    final List<dynamic> scrolls =
+        (probe?['scrolls'] as List<dynamic>?) ?? <dynamic>[];
+    for (final dynamic e in events) {
+      final Map<String, dynamic> ev = e as Map<String, dynamic>;
+      final int rel = (ev['t'] as num).toInt() - startEpochMs;
+      final String line =
+          'IMG-LOAD t=${rel}ms phase=${ev['phase']} pos=${ev['pos']} '
+          'natural=${ev['nw']}x${ev['nh']} id=${ev['id']} '
+          'wrapped=${ev['wrapped']}';
       result.timeline.add(line);
       debugPrint('$tag $line');
     }
-    if (s.cueIdx >= targetCue && !s.imagePaused) break;
-  }
-  await controller.pause();
-  await tester.pump(const Duration(milliseconds: 300));
-
-  // ── 探针事件 ──────────────────────────────────────────────────────────
-  final Object? probeRaw = await runJs(_kReadProbeJs);
-  final Map<String, dynamic>? probe = probeRaw is String && probeRaw != 'null'
-      ? jsonDecode(probeRaw) as Map<String, dynamic>
-      : null;
-  final List<dynamic> events =
-      (probe?['events'] as List<dynamic>?) ?? <dynamic>[];
-  final List<dynamic> scrolls =
-      (probe?['scrolls'] as List<dynamic>?) ?? <dynamic>[];
-  for (final dynamic e in events) {
-    final Map<String, dynamic> ev = e as Map<String, dynamic>;
-    final int rel = (ev['t'] as num).toInt() - startEpochMs;
-    final String line =
-        'IMG-LOAD t=${rel}ms phase=${ev['phase']} pos=${ev['pos']} '
-        'natural=${ev['nw']}x${ev['nh']} id=${ev['id']} '
-        'wrapped=${ev['wrapped']}';
-    result.timeline.add(line);
-    debugPrint('$tag $line');
-  }
-  final StringBuffer scrollTrail = StringBuffer();
-  for (final dynamic e in scrolls) {
-    final Map<String, dynamic> sc = e as Map<String, dynamic>;
-    scrollTrail.write(
-      '${(sc['t'] as num).toInt() - startEpochMs}:${sc['pos']} ',
-    );
-  }
-  debugPrint('$tag body scroll trail (t:pos) = $scrollTrail');
-
-  // ── 判据 ──────────────────────────────────────────────────────────────
-  expect(
-    samples.length,
-    greaterThan(20),
-    reason: '$tag sampling must actually run',
-  );
-  final int maxCue = samples.fold<int>(
-    -1,
-    (int a, _Sample s) => s.cueIdx > a ? s.cueIdx : a,
-  );
-  if (maxCue <= _kImageAfterIndex) {
-    result.failures.add(
-      '$tag 播放没有推进过插图（最大 cue=$maxCue，插图在第 $_kImageAfterIndex 段后）'
-      '——音频未真正播放，本轮不成立',
-    );
-  }
-
-  // ① 跟读推过 P0 之后页位置不得回退。
-  double maxPos = p0;
-  _Sample? maxAt;
-  for (final _Sample s in samples) {
-    if (s.pos > maxPos + 1) {
-      maxPos = s.pos;
-      maxAt = s;
-      continue;
-    }
-    if (maxPos > p0 + 1 && s.pos < maxPos - s.pageSize * 0.5) {
-      final bool atP0 = (s.pos - p0).abs() <= 2;
-      result.failures.add(
-        '$tag ① 跟读推进后页位置回退：已到 pos=${maxPos.toStringAsFixed(1)}'
-        '（${maxAt?.describe(p0)}）后回到 pos=${s.pos.toStringAsFixed(1)}'
-        '${atP0 ? '＝恢复页 P0（被恢复锚拽回）' : ''}；'
-        '回退那一帧：${s.describe(p0)}',
-      );
-      break;
-    }
-  }
-
-  // ② 插图 load 那一刻视口不得被挪到更早的页。
-  final List<Map<String, dynamic>> loadEvents = events
-      .cast<Map<String, dynamic>>()
-      .where((Map<String, dynamic> e) => e['id'] == _kImageId)
-      .toList();
-  final Map<String, dynamic>? before = loadEvents
-      .where((Map<String, dynamic> e) => e['phase'] == 'before-product-handler')
-      .firstOrNull;
-  final Map<String, dynamic>? after = loadEvents
-      .where((Map<String, dynamic> e) => e['phase'] == 'after-product-handler')
-      .firstOrNull;
-  if (before == null || after == null) {
-    result.failures.add(
-      '$tag 本轮不成立：插图 load 探针未触发（before=$before after=$after），'
-      '插图在本轮始终没有 load 或探针失效',
-    );
-  } else {
-    final double pb = (before['pos'] as num).toDouble();
-    final double pa = (after['pos'] as num).toDouble();
-    debugPrint(
-      '$tag ② load moment: pos before product handler=$pb, after=$pa, P0=$p0',
-    );
-    if (pa < pb - pageSize * 0.5) {
-      result.failures.add(
-        '$tag ② 插图 load 回调把视口从 pos=$pb 拽到 pos=$pa'
-        '${(pa - p0).abs() <= 2 ? '＝恢复页 P0' : ''}（迟到图片重锚仍按开书恢复锚生效）',
+    final StringBuffer scrollTrail = StringBuffer();
+    for (final dynamic e in scrolls) {
+      final Map<String, dynamic> sc = e as Map<String, dynamic>;
+      scrollTrail.write(
+        '${(sc['t'] as num).toInt() - startEpochMs}:${sc['pos']} ',
       );
     }
-  }
+    debugPrint('$tag body scroll trail (t:pos) = $scrollTrail');
 
-  // ③ 图片暂停变体：暂停窗口内、插图 load 完成之后，插图保持可见。插图经 Dart 拦截层
-  // 回传、解码需要时间，load 之前的 0 尺寸占位帧不计；load 后留 300ms 给重排 / 重锚落定。
-  if (imagePauseSec > 0) {
-    final List<_Sample> paused = samples
-        .where((_Sample s) => s.imagePaused)
-        .toList();
-    if (paused.isEmpty) {
-      result.failures.add('$tag 本轮不成立：③ 图片暂停从未触发（跨图检测未命中）');
-    } else {
-      final _Sample? firstLoaded = paused
-          .where((_Sample s) => s.loaded == true)
-          .firstOrNull;
-      if (firstLoaded == null) {
+    // ── 判据 ──────────────────────────────────────────────────────────────
+    expect(
+      samples.length,
+      greaterThan(20),
+      reason: '$tag sampling must actually run',
+    );
+    final int maxCue = samples.fold<int>(
+      -1,
+      (int a, _Sample s) => s.cueIdx > a ? s.cueIdx : a,
+    );
+    if (maxCue <= _kImageAfterIndex) {
+      result.failures.add(
+        '$tag 播放没有推进过插图（最大 cue=$maxCue，插图在第 $_kImageAfterIndex 段后）'
+        '——音频未真正播放，本轮不成立',
+      );
+    }
+
+    // ① 跟读推过 P0 之后页位置不得回退。
+    double maxPos = p0;
+    _Sample? maxAt;
+    for (final _Sample s in samples) {
+      if (s.pos > maxPos + 1) {
+        maxPos = s.pos;
+        maxAt = s;
+        continue;
+      }
+      if (maxPos > p0 + 1 && s.pos < maxPos - s.pageSize * 0.5) {
+        final bool atP0 = (s.pos - p0).abs() <= 2;
         result.failures.add(
-          '$tag 本轮不成立：③ 图片暂停窗口内插图始终没 load（${paused.length} 帧）',
+          '$tag ① 跟读推进后页位置回退：已到 pos=${maxPos.toStringAsFixed(1)}'
+          '（${maxAt?.describe(p0)}）后回到 pos=${s.pos.toStringAsFixed(1)}'
+          '${atP0 ? '＝恢复页 P0（被恢复锚拽回）' : ''}；'
+          '回退那一帧：${s.describe(p0)}',
         );
+        break;
+      }
+    }
+
+    // ② 插图 load 那一刻视口不得被挪到更早的页。
+    final List<Map<String, dynamic>> loadEvents = events
+        .cast<Map<String, dynamic>>()
+        .where((Map<String, dynamic> e) => e['id'] == _kImageId)
+        .toList();
+    final Map<String, dynamic>? before = loadEvents
+        .where(
+          (Map<String, dynamic> e) => e['phase'] == 'before-product-handler',
+        )
+        .firstOrNull;
+    final Map<String, dynamic>? after = loadEvents
+        .where(
+          (Map<String, dynamic> e) => e['phase'] == 'after-product-handler',
+        )
+        .firstOrNull;
+    // ② Tripwire: with eager loading no load event happens after open. If one
+    // ever does again, the page must not be pulled back at that moment.
+    if (before == null || after == null) {
+      debugPrint('$tag ② no late illustration load (expected since BUG-3519)');
+    } else {
+      final double pb = (before['pos'] as num).toDouble();
+      final double pa = (after['pos'] as num).toDouble();
+      debugPrint(
+        '$tag ② load moment: pos before product handler=$pb, after=$pa, P0=$p0',
+      );
+      if (pa < pb - pageSize * 0.5) {
+        result.failures.add(
+          '$tag ② 插图 load 回调把视口从 pos=$pb 拽到 pos=$pa'
+          '${(pa - p0).abs() <= 2 ? '＝恢复页 P0' : ''}（迟到图片重锚仍按开书恢复锚生效）',
+        );
+      }
+    }
+
+    // ③ 图片暂停变体：暂停窗口内、插图 load 完成之后，插图保持可见。插图经 Dart 拦截层
+    // 回传、解码需要时间，load 之前的 0 尺寸占位帧不计；load 后留 300ms 给重排 / 重锚落定。
+    if (imagePauseSec > 0) {
+      final List<_Sample> paused = samples
+          .where((_Sample s) => s.imagePaused)
+          .toList();
+      if (paused.isEmpty) {
+        result.failures.add('$tag 本轮不成立：③ 图片暂停从未触发（跨图检测未命中）');
       } else {
-        final List<_Sample> settled = paused
-            .where((_Sample s) => s.tMs >= firstLoaded.tMs + 300)
-            .toList();
-        final List<_Sample> hidden = settled
-            .where((_Sample s) => !s.imageVisible)
-            .toList();
-        debugPrint(
-          '$tag ③ image pause window: ${paused.length} samples, '
-          'image loaded at t=${firstLoaded.tMs}ms, ${settled.length} settled, '
-          '${hidden.length} with image off-screen',
-        );
-        if (settled.isNotEmpty && hidden.isNotEmpty) {
+        final _Sample? firstLoaded = paused
+            .where((_Sample s) => s.loaded == true)
+            .firstOrNull;
+        if (firstLoaded == null) {
           result.failures.add(
-            '$tag ③ 图片暂停窗口内插图 load 后不在视口'
-            '（${hidden.length}/${settled.length} 帧不可见，插图被跳过）；'
-            '首个不可见帧：${hidden.first.describe(p0)}',
+            '$tag 本轮不成立：③ 图片暂停窗口内插图始终没 load（${paused.length} 帧）',
           );
+        } else {
+          final List<_Sample> settled = paused
+              .where((_Sample s) => s.tMs >= firstLoaded.tMs + 300)
+              .toList();
+          final List<_Sample> hidden = settled
+              .where((_Sample s) => !s.imageVisible)
+              .toList();
+          debugPrint(
+            '$tag ③ image pause window: ${paused.length} samples, '
+            'image loaded at t=${firstLoaded.tMs}ms, ${settled.length} settled, '
+            '${hidden.length} with image off-screen',
+          );
+          if (settled.isNotEmpty && hidden.isNotEmpty) {
+            result.failures.add(
+              '$tag ③ 图片暂停窗口内插图 load 后不在视口'
+              '（${hidden.length}/${settled.length} 帧不可见，插图被跳过）；'
+              '首个不可见帧：${hidden.first.describe(p0)}',
+            );
+          }
         }
       }
     }
+
+    final _Sample? firstLoadedSample = samples
+        .where((_Sample s) => s.loaded == true)
+        .firstOrNull;
+    debugPrint(
+      '$tag SUMMARY P0=$p0 pageSize=$pageSize maxPos=$maxPos '
+      'maxCue=$maxCue imageFirstSeenLoaded='
+      '${firstLoadedSample?.describe(p0) ?? 'never'} '
+      'loadEvents=${loadEvents.length} failures=${result.failures.length}',
+    );
+    return result;
+  } finally {
+    await _closeReader(tester);
   }
-
-  final _Sample? firstLoadedSample = samples
-      .where((_Sample s) => s.loaded == true)
-      .firstOrNull;
-  debugPrint(
-    '$tag SUMMARY P0=$p0 pageSize=$pageSize maxPos=$maxPos '
-    'maxCue=$maxCue imageFirstSeenLoaded='
-    '${firstLoadedSample?.describe(p0) ?? 'never'} '
-    'loadEvents=${loadEvents.length} failures=${result.failures.length}',
-  );
-
-  await _closeReader(tester);
-  return result;
 }
 
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets(
-    'audiobook follow + lazy illustration: a late image load must not yank '
+    'audiobook follow + late illustration: a late image load must not yank '
     'the page back to the restore anchor (horizontal paginated)',
     timeout: const Timeout(Duration(minutes: 15)),
     (WidgetTester tester) async {

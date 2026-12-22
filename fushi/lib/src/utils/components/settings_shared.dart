@@ -12,8 +12,7 @@ import 'package:flutter/rendering.dart'
         BoxHitTestResult,
         ContainerBoxParentData,
         ContainerRenderObjectMixin,
-        RenderBoxContainerDefaultsMixin,
-        RenderProxyBox;
+        RenderBoxContainerDefaultsMixin;
 import 'package:flutter/services.dart';
 import 'package:fushi/src/shortcuts/gamepad_forwarding_action.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -35,6 +34,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/components/fushi_focusable.dart';
+import 'package:fushi/src/utils/components/fushi_intrinsic_size.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -1097,33 +1097,6 @@ class AdaptiveSettingsRow extends StatelessWidget {
         (leading != null || settingsRowIconShown(context, showIcon, icon))
         ? 42.0
         : 0.0;
-    // BUG-3501：LayoutBuilder 不支持 intrinsic 测量（release 恒答 0、debug 抛错），
-    // 而 Material AlertDialog 把正文包在 IntrinsicWidth 里——设置行直接当对话框正文
-    // 时对话框被量成只有标题 / 按钮那么宽。这里替 LayoutBuilder 回答：宽度按「行内
-    // 布局舒展时」估（标题舒展宽 + trailing），最小宽按堆叠布局；高度只是给父级算
-    // 交叉轴用的估值（单行行高），真正的高度仍由布局决定。
-    final double labelPreferred = (kSettingsRowIntrinsicLabelWidth * textScale)
-        .clamp(
-          kSettingsRowIntrinsicLabelWidth,
-          2 * kSettingsRowIntrinsicLabelWidth,
-        );
-    final double trailingPreferred = trailing == null
-        ? 0
-        : (tokens.spacing.gap + 4) +
-              (declaredTrailingWidth ?? kSettingsRowIntrinsicTrailingWidth);
-    final double intrinsicMax =
-        2 * horizontalInset + iconExtra + labelPreferred + trailingPreferred;
-    final double intrinsicMin =
-        2 * horizontalInset +
-        iconExtra +
-        (kSettingsRowLabelMinWidth * textScale).clamp(
-          kSettingsRowLabelMinWidth,
-          2 * kSettingsRowLabelMinWidth,
-        );
-    final double intrinsicHeight =
-        tokens.density.controlHeight +
-        tokens.spacing.gap +
-        2 * tokens.spacing.rowVertical;
     final Widget layout = LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         // BUG-1184：flexible trailing 此前被排除在堆叠判定外（`!trailingFlexible`），
@@ -1153,10 +1126,15 @@ class AdaptiveSettingsRow extends StatelessWidget {
         );
       },
     );
-    final Widget content = _SettingsRowIntrinsics(
-      minWidth: intrinsicMin,
-      maxWidth: intrinsicMax,
-      height: intrinsicHeight,
+    // BUG-3501：LayoutBuilder 不支持 intrinsic 测量（release 恒答 0、debug 抛错），
+    // 而 AlertDialog 把正文包在 IntrinsicWidth 里——由 [settingsRowIntrinsicSize]
+    // 替它回答。
+    final Widget content = settingsRowIntrinsicSize(
+      context,
+      horizontalInset: horizontalInset,
+      iconExtra: iconExtra,
+      hasTrailing: trailing != null,
+      trailingWidth: declaredTrailingWidth,
       child: layout,
     );
 
@@ -1291,85 +1269,53 @@ class AdaptiveSettingsRow extends StatelessWidget {
   }
 }
 
-/// 替 [AdaptiveSettingsRow] 里的 LayoutBuilder 回答 intrinsic 尺寸（BUG-3501）。
+/// 替 [AdaptiveSettingsRow] 形态的行回答 intrinsic 尺寸（BUG-3501 / BUG-6274）。
 ///
-/// 布局 / 绘制 / 命中全部原样交给子树；只有 intrinsic 查询不往下问（往下问就撞上
-/// LayoutBuilder：release 答 0、debug 抛「LayoutBuilder does not support returning
-/// intrinsic dimensions」）。
-class _SettingsRowIntrinsics extends SingleChildRenderObjectWidget {
-  const _SettingsRowIntrinsics({
-    required this.minWidth,
-    required this.maxWidth,
-    required this.height,
-    required super.child,
-  });
-
-  final double minWidth;
-  final double maxWidth;
-  final double height;
-
-  @override
-  _RenderSettingsRowIntrinsics createRenderObject(BuildContext context) =>
-      _RenderSettingsRowIntrinsics(
-        minWidth: minWidth,
-        maxWidth: maxWidth,
-        height: height,
+/// 行内部按约束决定行内 / 堆叠（LayoutBuilder），而 AlertDialog 把正文包在
+/// IntrinsicWidth 里量宽：LayoutBuilder 不支持 intrinsic 查询（release 答 0、debug
+/// 抛「LayoutBuilder does not support returning intrinsic dimensions」）。这里按
+/// 「行内布局舒展时」估宽（[horizontalInset] 两侧 + [iconExtra] + 标题舒展宽 +
+/// 间距 + trailing），最小宽按堆叠布局；高度只是给父级算交叉轴用的估值（单行
+/// 行高），真正的高度仍由布局决定，所以 dry layout 照旧交给子树。
+///
+/// [AdaptiveSettingsRow] 本身与外层再按约束挑行形态的行（分段行、Apple 选择行）
+/// 共用这一份估值，同一行在两层回答的尺寸一致。
+Widget settingsRowIntrinsicSize(
+  BuildContext context, {
+  required double horizontalInset,
+  required double iconExtra,
+  required bool hasTrailing,
+  required double? trailingWidth,
+  required Widget child,
+}) {
+  final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+  final double textScale = MediaQuery.textScalerOf(context).scale(1);
+  final double labelPreferred = (kSettingsRowIntrinsicLabelWidth * textScale)
+      .clamp(
+        kSettingsRowIntrinsicLabelWidth,
+        2 * kSettingsRowIntrinsicLabelWidth,
       );
-
-  @override
-  void updateRenderObject(
-    BuildContext context,
-    _RenderSettingsRowIntrinsics renderObject,
-  ) {
-    renderObject
-      ..minWidth = minWidth
-      ..maxWidth = maxWidth
-      ..height = height;
-  }
-}
-
-class _RenderSettingsRowIntrinsics extends RenderProxyBox {
-  _RenderSettingsRowIntrinsics({
-    required double minWidth,
-    required double maxWidth,
-    required double height,
-  }) : _minWidth = minWidth,
-       _maxWidth = maxWidth,
-       _height = height;
-
-  double _minWidth;
-  set minWidth(double v) {
-    if (v == _minWidth) return;
-    _minWidth = v;
-    markNeedsLayout();
-  }
-
-  double _maxWidth;
-  set maxWidth(double v) {
-    if (v == _maxWidth) return;
-    _maxWidth = v;
-    markNeedsLayout();
-  }
-
-  double _height;
-  set height(double v) {
-    if (v == _height) return;
-    _height = v;
-    markNeedsLayout();
-  }
-
-  @override
-  double computeMinIntrinsicWidth(double height) => _minWidth;
-
-  @override
-  double computeMaxIntrinsicWidth(double height) =>
-      _maxWidth < _minWidth ? _minWidth : _maxWidth;
-
-  @override
-  double computeMinIntrinsicHeight(double width) => _height;
-
-  @override
-  double computeMaxIntrinsicHeight(double width) => _height;
+  final double trailingPreferred = !hasTrailing
+      ? 0
+      : (tokens.spacing.gap + 4) +
+            (trailingWidth ?? kSettingsRowIntrinsicTrailingWidth);
+  final double intrinsicMin =
+      2 * horizontalInset +
+      iconExtra +
+      (kSettingsRowLabelMinWidth * textScale).clamp(
+        kSettingsRowLabelMinWidth,
+        2 * kSettingsRowLabelMinWidth,
+      );
+  return FushiIntrinsicSize(
+    width: 2 * horizontalInset + iconExtra + labelPreferred + trailingPreferred,
+    minWidth: intrinsicMin,
+    height:
+        tokens.density.controlHeight +
+        tokens.spacing.gap +
+        2 * tokens.spacing.rowVertical,
+    answersDryLayout: false,
+    child: child,
+  );
 }
 
 /// 折叠分组头：[label]（标题，自带两侧 padding）+ [trailing]（摘要 + 箭头）横排。
@@ -2147,89 +2093,100 @@ class AdaptiveSettingsSegmentedRow<T extends Object> extends StatelessWidget {
       child: child,
     );
 
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final SettingsSegmentedPlacement placement = settingsSegmentedPlacement(
-          labelCount: segments.length,
-          inlineWidth: inlineWidth,
-          minContentWidth: minContentWidth,
-          rowWidth: constraints.maxWidth,
-          rowInset: rowInset,
-          leadingWidth: iconExtra,
-        );
-        switch (placement) {
-          case SettingsSegmentedPlacement.inline:
-            return AdaptiveSettingsRow(
-              title: title,
-              subtitle: subtitle,
-              icon: icon,
-              showIcon: showIcon,
-              animateSubtitle: true,
-              trailingWidth: inlineWidth,
-              trailing: apple
-                  ? AppleSettingsSegmentedControl(
-                      semanticLabel: title,
-                      labels: fitLabels,
-                      tooltips: menuLabels,
-                      icons: icons,
-                      selectedIndex: currentIndex < 0 ? null : currentIndex,
-                      onChanged: selectAt,
-                    )
-                  : gamepad(_segmentedButton(context), 'settings-segmented'),
-            );
-          case SettingsSegmentedPlacement.below:
-            return AdaptiveSettingsRow(
-              title: title,
-              subtitle: subtitle,
-              icon: icon,
-              showIcon: showIcon,
-              animateSubtitle: true,
-              controlBelow: true,
-              // 有界宽下两套分段都撑满（胶囊 / iOS 分段的 fill），各段等宽或按
-              // 内容分宽，永远铺满整行。
-              trailing: SizedBox(
-                key: const ValueKey<String>('settings-segmented-below'),
-                width: double.infinity,
-                child: Semantics(
-                  container: true,
-                  label: title,
-                  child: gamepad(
-                    _segmentedButton(context),
-                    apple ? 'settings-apple-segmented' : 'settings-segmented',
-                  ),
-                ),
-              ),
-            );
-          case SettingsSegmentedPlacement.menu:
-            if (apple) {
+    return settingsRowIntrinsicSize(
+      // 三档摆放都是一行 [AdaptiveSettingsRow]：固有尺寸按行内档（分段在行右侧，
+      // 宽 [inlineWidth]）的行估值回答，对话框的 IntrinsicWidth 不再问到
+      // LayoutBuilder（BUG-6274）。
+      context,
+      horizontalInset: rowInset,
+      iconExtra: iconExtra,
+      hasTrailing: true,
+      trailingWidth: inlineWidth,
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final SettingsSegmentedPlacement placement =
+              settingsSegmentedPlacement(
+                labelCount: segments.length,
+                inlineWidth: inlineWidth,
+                minContentWidth: minContentWidth,
+                rowWidth: constraints.maxWidth,
+                rowInset: rowInset,
+                leadingWidth: iconExtra,
+              );
+          switch (placement) {
+            case SettingsSegmentedPlacement.inline:
               return AdaptiveSettingsRow(
                 title: title,
                 subtitle: subtitle,
                 icon: icon,
                 showIcon: showIcon,
                 animateSubtitle: true,
-                trailing: GlassSettingsPopUpButton(
-                  semanticLabel: title,
-                  labels: menuLabels,
-                  icons: icons,
-                  selectedIndex: currentIndex < 0 ? null : currentIndex,
-                  onChanged: selectAt,
+                trailingWidth: inlineWidth,
+                trailing: apple
+                    ? AppleSettingsSegmentedControl(
+                        semanticLabel: title,
+                        labels: fitLabels,
+                        tooltips: menuLabels,
+                        icons: icons,
+                        selectedIndex: currentIndex < 0 ? null : currentIndex,
+                        onChanged: selectAt,
+                      )
+                    : gamepad(_segmentedButton(context), 'settings-segmented'),
+              );
+            case SettingsSegmentedPlacement.below:
+              return AdaptiveSettingsRow(
+                title: title,
+                subtitle: subtitle,
+                icon: icon,
+                showIcon: showIcon,
+                animateSubtitle: true,
+                controlBelow: true,
+                // 有界宽下两套分段都撑满（胶囊 / iOS 分段的 fill），各段等宽或按
+                // 内容分宽，永远铺满整行。
+                trailing: SizedBox(
+                  key: const ValueKey<String>('settings-segmented-below'),
+                  width: double.infinity,
+                  child: Semantics(
+                    container: true,
+                    label: title,
+                    child: gamepad(
+                      _segmentedButton(context),
+                      apple ? 'settings-apple-segmented' : 'settings-segmented',
+                    ),
+                  ),
                 ),
               );
-            }
-            return SettingsChoiceMenuRow(
-              title: title,
-              subtitle: subtitle,
-              icon: icon,
-              showIcon: showIcon,
-              labels: menuLabels,
-              selectedIndex: currentIndex < 0 ? null : currentIndex,
-              onChanged: selectAt,
-              // 分段条整条禁用（每段 enabled=false）时，换成菜单行也要同样置灰。
-              enabled: enabled,
-            );
-        }
-      },
+            case SettingsSegmentedPlacement.menu:
+              if (apple) {
+                return AdaptiveSettingsRow(
+                  title: title,
+                  subtitle: subtitle,
+                  icon: icon,
+                  showIcon: showIcon,
+                  animateSubtitle: true,
+                  trailing: GlassSettingsPopUpButton(
+                    semanticLabel: title,
+                    labels: menuLabels,
+                    icons: icons,
+                    selectedIndex: currentIndex < 0 ? null : currentIndex,
+                    onChanged: selectAt,
+                  ),
+                );
+              }
+              return SettingsChoiceMenuRow(
+                title: title,
+                subtitle: subtitle,
+                icon: icon,
+                showIcon: showIcon,
+                labels: menuLabels,
+                selectedIndex: currentIndex < 0 ? null : currentIndex,
+                onChanged: selectAt,
+                // 分段条整条禁用（每段 enabled=false）时，换成菜单行也要同样置灰。
+                enabled: enabled,
+              );
+          }
+        },
+      ),
     );
   }
 
@@ -2917,54 +2874,66 @@ class FushiSegmentedStrip<T extends Object> extends StatelessWidget {
       (ButtonSegment<T> s) => s.value == selected,
     );
 
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final double available = constraints.maxWidth;
-        // BUG-1719: fits => pin the strip to the estimated equal-width total
-        // (>= its real intrinsic width) with a tight SizedBox instead of
-        // handing the framework loose constraints: under a too-tight bounded
-        // width the framework clamps every cell BELOW the widest label, the
-        // label wraps and the whole strip grows 8px taller than its siblings
-        // (the capture-workbench top bar visibly sank on tab switch). Priority:
-        // uniform-floor width, then natural width, then horizontal scroll --
-        // in every tier a cell is never narrower than the widest label, so the
-        // strip's geometry is stable across hosts and window widths.
-        final double? target =
-            !available.isFinite || preferredWidth <= available
-            ? preferredWidth
-            : (naturalWidth <= available ? naturalWidth : null);
-        if (target != null) {
-          // 胶囊分段（MD3）自带 IntrinsicWidth、按最宽段等宽排：给它「至少
-          // target、至多可用宽」，估宽与真实文字度量的细小差（字距等）由控件
-          // 自己吸收，不会被钉窄截断。Material 系分段仍钉死宽度（BUG-1719）。
-          final Widget sized = metrics == SegmentedStripMetrics.pill
-              ? ConstrainedBox(
-                  constraints: BoxConstraints(
-                    minWidth: target,
-                    maxWidth: available.isFinite ? available : double.infinity,
-                  ),
-                  child: strip,
-                )
-              : SizedBox(width: target, child: strip);
-          return Align(alignment: alignment, child: sized);
-        }
-        // 装不下就横向滚动，且桌面端要能用鼠标左键拖着滚（默认 dragDevices 不含
-        // mouse，否则只有滚轮能动）。段内只有点击目标、没有横拖手势，不存在竞技场
-        // 之争。
-        // 滚动兜底带两侧渐隐 + 选中段自动滚入可视区（可发现性：此前被截断的
-        // 尾部分段没有任何「还有更多」的提示，用户以为 tab 没了）。
-        return HorizontalDragScrollable(
-          child: _SegmentedStripScroller(
-            strip: strip,
-            segmentLabels: segmentLabels,
-            segmentHasIcon: segmentHasIcon,
-            metrics: metrics,
-            selectedIndex: selectedIndex,
-            fontSize: fontSize,
-            textScale: textScale,
-          ),
-        );
-      },
+    return FushiIntrinsicSize(
+      // 固有尺寸与下面 LayoutBuilder 的取值同源：无界宽按 [preferredWidth]，再窄
+      // 也能横向滚动（最小 0）；高度是单行控件高的估值。对话框的 IntrinsicWidth
+      // 因此不再问到 LayoutBuilder（BUG-6274）。有界高下 Align 会撑满高度，估值
+      // 不足以当 dry layout，dry layout 照旧交给子树。
+      width: preferredWidth,
+      minWidth: 0,
+      height: FushiDesignTokens.of(context).density.controlHeight,
+      answersDryLayout: false,
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final double available = constraints.maxWidth;
+          // BUG-1719: fits => pin the strip to the estimated equal-width total
+          // (>= its real intrinsic width) with a tight SizedBox instead of
+          // handing the framework loose constraints: under a too-tight bounded
+          // width the framework clamps every cell BELOW the widest label, the
+          // label wraps and the whole strip grows 8px taller than its siblings
+          // (the capture-workbench top bar visibly sank on tab switch). Priority:
+          // uniform-floor width, then natural width, then horizontal scroll --
+          // in every tier a cell is never narrower than the widest label, so the
+          // strip's geometry is stable across hosts and window widths.
+          final double? target =
+              !available.isFinite || preferredWidth <= available
+              ? preferredWidth
+              : (naturalWidth <= available ? naturalWidth : null);
+          if (target != null) {
+            // 胶囊分段（MD3）自带 IntrinsicWidth、按最宽段等宽排：给它「至少
+            // target、至多可用宽」，估宽与真实文字度量的细小差（字距等）由控件
+            // 自己吸收，不会被钉窄截断。Material 系分段仍钉死宽度（BUG-1719）。
+            final Widget sized = metrics == SegmentedStripMetrics.pill
+                ? ConstrainedBox(
+                    constraints: BoxConstraints(
+                      minWidth: target,
+                      maxWidth: available.isFinite
+                          ? available
+                          : double.infinity,
+                    ),
+                    child: strip,
+                  )
+                : SizedBox(width: target, child: strip);
+            return Align(alignment: alignment, child: sized);
+          }
+          // 装不下就横向滚动，且桌面端要能用鼠标左键拖着滚（默认 dragDevices 不含
+          // mouse，否则只有滚轮能动）。段内只有点击目标、没有横拖手势，不存在竞技场
+          // 之争。
+          // 滚动兜底带两侧渐隐 + 选中段自动滚入可视区（可发现性：此前被截断的
+          // 尾部分段没有任何「还有更多」的提示，用户以为 tab 没了）。
+          return HorizontalDragScrollable(
+            child: _SegmentedStripScroller(
+              strip: strip,
+              segmentLabels: segmentLabels,
+              segmentHasIcon: segmentHasIcon,
+              metrics: metrics,
+              selectedIndex: selectedIndex,
+              fontSize: fontSize,
+              textScale: textScale,
+            ),
+          );
+        },
+      ),
     );
   }
 }
@@ -3204,34 +3173,46 @@ class AdaptiveSettingsPickerRow<T> extends StatelessWidget {
         option.label,
     ];
     void pick(int index) => onChanged(options[index].value);
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        final bool useSegments = settingsChoiceUsesSegments(
-          labels: labels,
-          controlWidth: appleSegmentedControlWidth(labels),
-          rowWidth: constraints.maxWidth,
-        );
-        return AdaptiveSettingsRow(
-          title: title,
-          subtitle: subtitle,
-          icon: icon,
-          showIcon: showIcon,
-          trailing: useSegments
-              ? AppleSettingsSegmentedControl(
-                  semanticLabel: title,
-                  labels: labels,
-                  selectedIndex: _selectedIndex,
-                  onChanged: pick,
-                )
-              : GlassSettingsPopUpButton(
-                  semanticLabel: title,
-                  labels: labels,
-                  selectedIndex: _selectedIndex,
-                  placeholder: placeholder,
-                  onChanged: pick,
-                ),
-        );
-      },
+    return settingsRowIntrinsicSize(
+      // 外层按行宽挑分段 / 弹出按钮，结果总是一行 [AdaptiveSettingsRow]：固有
+      // 尺寸按同一份行估值回答，对话框的 IntrinsicWidth 不再问到 LayoutBuilder
+      // （BUG-6274）。
+      context,
+      horizontalInset:
+          settingsAppleFormRowInset(context) ??
+          FushiDesignTokens.of(context).spacing.rowHorizontal,
+      iconExtra: settingsRowIconShown(context, showIcon, icon) ? 42.0 : 0.0,
+      hasTrailing: true,
+      trailingWidth: null,
+      child: LayoutBuilder(
+        builder: (BuildContext context, BoxConstraints constraints) {
+          final bool useSegments = settingsChoiceUsesSegments(
+            labels: labels,
+            controlWidth: appleSegmentedControlWidth(labels),
+            rowWidth: constraints.maxWidth,
+          );
+          return AdaptiveSettingsRow(
+            title: title,
+            subtitle: subtitle,
+            icon: icon,
+            showIcon: showIcon,
+            trailing: useSegments
+                ? AppleSettingsSegmentedControl(
+                    semanticLabel: title,
+                    labels: labels,
+                    selectedIndex: _selectedIndex,
+                    onChanged: pick,
+                  )
+                : GlassSettingsPopUpButton(
+                    semanticLabel: title,
+                    labels: labels,
+                    selectedIndex: _selectedIndex,
+                    placeholder: placeholder,
+                    onChanged: pick,
+                  ),
+          );
+        },
+      ),
     );
   }
 

@@ -31,6 +31,7 @@ import 'package:fushi/src/shortcuts/shortcut_surface.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/playback/starts_playback.dart';
+import 'package:fushi/src/media/video/native_frame_capture.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart';
 import 'package:fushi/src/srs/srs_card_video_channel.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
@@ -121,8 +122,23 @@ class _MediaKitSrsCardVideoPlayer
 
   final Player _player;
 
+  /// libmpv 拒绝截帧时抛 [VideoFrameCaptureFailure]：调用方（复制画面）的错误提示与
+  /// 日志带上原因，而不是一句「没有图片」。
   @override
-  Future<Uint8List?> captureFrame() => _player.screenshot(format: 'image/png');
+  Future<Uint8List?> captureFrame() async {
+    final PlatformPlayer? native = _player.platform;
+    if (native is! NativePlayer) return _player.screenshot(format: 'image/png');
+    final VideoFrameCapture capture = await captureNativeVideoFrame(
+      native,
+      format: 'image/png',
+      synchronized: true,
+      includeLibassSubtitles: false,
+    );
+    final VideoFrameCaptureFailure? failure = capture.failure;
+    if (failure != null) throw failure;
+    return capture.bytes;
+  }
+
   @override
   Future<void> setSpeed(double rate) => _player.setRate(rate);
   late final VideoController _controller;

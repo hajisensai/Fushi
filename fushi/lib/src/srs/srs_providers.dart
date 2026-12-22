@@ -44,6 +44,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 
 import 'package:fushi/src/srs/srs_mining_choices.dart';
+import 'package:fushi/src/srs/srs_mining_target_blocked.dart'
+    show readSrsMiningTargetOrNotify;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart'
@@ -355,6 +357,15 @@ srsMiningChoicesProvider = FutureProvider<SrsMiningChoices?>((Ref ref) async {
     schemeFieldsByType: schemeFields,
   );
 });
+
+/// 开窗前（制卡按钮编辑器、高级制卡）确认制卡落点读得出来：卡落进 Fushi 复习且库在换代途中时出提示、返回 false，
+/// 调用方就不开窗（BUG-6276，见 [readSrsMiningTargetOrNotify]）。卡落进 Anki 时不读复习库，直接返回 true。
+Future<bool> ensureSrsMiningTargetReadable(WidgetRef ref) async {
+  if (!ref.read(miningDestinationProvider).landsInLocalReview) return true;
+  return readSrsMiningTargetOrNotify(
+    () => ref.read(srsMiningChoicesProvider.future),
+  );
+}
 
 /// FSRS 排程内核。原生库加载不了抛 `NativeLibraryUnavailableError`（带库名与试过的路径）。
 final Provider<FsrsEngine> srsEngineProvider = Provider<FsrsEngine>(

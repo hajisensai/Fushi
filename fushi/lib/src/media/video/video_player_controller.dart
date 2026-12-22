@@ -32,6 +32,7 @@ import 'package:fushi/src/media/video/video_hdr_output.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart';
 import 'package:fushi/src/media/video/video_playable_end.dart';
 import 'package:fushi/src/media/video/mpv_cache_snapshot.dart';
+import 'package:fushi/src/media/video/native_frame_capture.dart';
 import 'package:fushi/src/media/video/native_seek_event_source.dart';
 import 'package:fushi/src/media/video/raw_video_frame.dart';
 import 'package:fushi/src/media/video/seek_tracker.dart';
@@ -1846,14 +1847,65 @@ class VideoPlayerController extends ChangeNotifier
 
   bool get muted => _muted;
 
-  /// 截取当前解码帧为 JPEG 字节（制卡截图用）。未 [load] 返回 null。
+  /// 截取当前解码帧为 JPEG 字节（制卡截图用）。未 [load] / 截帧失败返回 null（libmpv
+  /// 拒绝的原因进错误日志，见 [_captureNativeFrame]）。
   /// 播放器自绘的轨道没有 Flutter 文本 cue，只能在抓取当前帧时一起截下。
   Future<Uint8List?> screenshot({bool includePlayerSubtitles = false}) async {
-    return _player?.screenshot(
+    final Player? player = _player;
+    if (player == null) return null;
+    final bool subtitles =
+        includePlayerSubtitles && isPlayerRenderedSubtitleActive;
+    if (!hasNativePlayer) {
+      return player.screenshot(
+        format: 'image/jpeg',
+        includeLibassSubtitles: subtitles,
+      );
+    }
+    return _captureNativeFrame(
+      _FrameCaptureUse.still,
       format: 'image/jpeg',
-      includeLibassSubtitles:
-          includePlayerSubtitles && isPlayerRenderedSubtitleActive,
+      synchronized: true,
+      includeLibassSubtitles: subtitles,
     );
+  }
+
+  /// 本次 load 里已记过「截帧被 libmpv 拒绝」的用途：智能遮布每秒都在抽帧，同一个
+  /// 原因每次 load 每种用途只记一条。
+  final Set<_FrameCaptureUse> _frameCaptureFailuresLogged =
+      <_FrameCaptureUse>{};
+  int _frameCaptureFailuresLoadToken = -1;
+
+  /// libmpv 截帧的唯一入口（制卡截图 / 暂停 OCR / 智能遮布）：结果码不丢，被拒时
+  /// 连同 `hwdec-current` 进错误日志（每次 load 每种用途一条），调用方照旧拿 null。
+  Future<Uint8List?> _captureNativeFrame(
+    _FrameCaptureUse use, {
+    required String format,
+    required bool synchronized,
+    required bool includeLibassSubtitles,
+    Uint8List? Function(int width, int height, int stride, Uint8List bgra)?
+    rawTransform,
+  }) async {
+    final PlatformPlayer? native = _player?.platform;
+    if (native is! NativePlayer) return null;
+    final int loadToken = _loadToken;
+    final VideoFrameCapture capture = await captureNativeVideoFrame(
+      native,
+      format: format,
+      synchronized: synchronized,
+      includeLibassSubtitles: includeLibassSubtitles,
+      rawTransform: rawTransform,
+    );
+    final VideoFrameCaptureFailure? failure = capture.failure;
+    if (failure != null) {
+      if (_frameCaptureFailuresLoadToken != loadToken) {
+        _frameCaptureFailuresLoadToken = loadToken;
+        _frameCaptureFailuresLogged.clear();
+      }
+      if (_frameCaptureFailuresLogged.add(use)) {
+        ErrorLogService.instance.log('video.frameCapture.${use.name}', failure);
+      }
+    }
+    return capture.bytes;
   }
 
   /// 截取当前帧并合成 libmpv 自绘的字幕（mpv `screenshot-raw subtitles`），不透明 RGBA
@@ -1882,15 +1934,14 @@ class VideoPlayerController extends ChangeNotifier
     // 公开的 Player.screenshot 不透传 synchronized，只能直接调 NativePlayer。截帧在
     // 辅助 isolate 上跑，句柄销毁前会等它（media_kit 补丁登记进
     // `_offThreadNativeCalls`）。
-    final dynamic native = player.platform;
-    if (native == null) return null;
-    final Object? bytes = await native.screenshot(
+    final Uint8List? bytes = await _captureNativeFrame(
+      _FrameCaptureUse.ocr,
       format: kRawVideoFrameFormat,
       includeLibassSubtitles: true,
       synchronized: false,
-      fushiRawTransform: rawVideoFrameRgbaTransform,
+      rawTransform: rawVideoFrameRgbaTransform,
     );
-    return parseRawVideoFrameRgba(bytes as Uint8List?);
+    return parseRawVideoFrameRgba(bytes);
   }
 
   /// 截取当前解码帧在整帧比例矩形 [fraction] 内的一块 RGBA 像素（只有视频，不合成
@@ -1903,15 +1954,14 @@ class VideoPlayerController extends ChangeNotifier
   Future<RawVideoFrameCrop?> captureRawFrameCrop(Rect fraction) async {
     final Player? player = _player;
     if (player == null || !hasNativePlayer) return null;
-    final dynamic native = player.platform;
-    if (native == null) return null;
-    final Object? bytes = await native.screenshot(
+    final Uint8List? bytes = await _captureNativeFrame(
+      _FrameCaptureUse.mask,
       format: kRawVideoFrameFormat,
       includeLibassSubtitles: false,
       synchronized: false,
-      fushiRawTransform: rawVideoFrameCropTransform(fraction),
+      rawTransform: rawVideoFrameCropTransform(fraction),
     );
-    return parseRawVideoFrameCrop(bytes as Uint8List?);
+    return parseRawVideoFrameCrop(bytes);
   }
 
   /// 把播放器轴 `[startMs, endMs]` 这段**已缓冲**的远端流原样落成本地文件
@@ -7658,4 +7708,16 @@ final class NativeProxySetupException implements Exception {
 
   @override
   String toString() => 'Unable to configure native network proxy: $cause';
+}
+
+/// libmpv 截帧的用途，作错误日志来源的后缀（`video.frameCapture.<name>`）。
+enum _FrameCaptureUse {
+  /// 制卡截图（[VideoPlayerController.screenshot]）。
+  still,
+
+  /// 暂停 OCR（[VideoPlayerController.captureFrameWithSubtitles]）。
+  ocr,
+
+  /// 智能遮布抽帧（[VideoPlayerController.captureRawFrameCrop]）。
+  mask,
 }

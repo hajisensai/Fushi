@@ -43,11 +43,46 @@ class SettingsSearchEntry {
   /// 状态变化；搜索要按用户此刻看到的那句匹配）。
   final String? _resolvedSubtitle;
 
-  /// 选择类行的选项标签（分段 / 下拉）：搜「竖排」能直达排版方向那一行。
+  /// 选择类行的选项标签（分段 / 下拉）：搜「竖排」能直达排版方向那一行。打开子页的导航行还收着
+  /// 折进它的同名行的搜索词（[withFoldedRow]）。
   final List<String> optionLabels;
 
   /// 打分与高亮用的说明文字。
   String? get subtitle => _resolvedSubtitle ?? item.subtitle;
+
+  /// 把子页里一条与页名同名的行折进来（见 `_flattenPageInto`）：那一行自己不再出结果，但它的
+  /// 每个搜索词——说明、分区标题、选项标签——都并进来，折叠前搜得到的折叠后照样搜得到。
+  SettingsSearchEntry withFoldedRow({
+    String? subtitle,
+    String? sectionTitle,
+    List<String> optionLabels = const <String>[],
+  }) {
+    final Set<String> known = <String>{
+      title,
+      ?this.subtitle,
+      ...this.optionLabels,
+    };
+    final List<String> extra = <String>[
+      for (final String? term in <String?>[
+        subtitle,
+        sectionTitle,
+        ...optionLabels,
+      ])
+        if (term != null && term.isNotEmpty && known.add(term)) term,
+    ];
+    if (extra.isEmpty) return this;
+    return SettingsSearchEntry(
+      destination: destination,
+      item: item,
+      sectionTitle: this.sectionTitle,
+      isBodyEntry: isBodyEntry,
+      hasRevealTarget: hasRevealTarget,
+      subPagePath: subPagePath,
+      resolvedTitle: _resolvedTitle,
+      resolvedSubtitle: _resolvedSubtitle,
+      optionLabels: <String>[...this.optionLabels, ...extra],
+    );
+  }
 
   /// 标题没命中、但说明或选项命中时，结果行里额外露出的那句（高亮用）；
   /// 标题已命中时返回 null（不重复占行）。
@@ -162,6 +197,7 @@ List<SettingsSearchEntry> flattenVisibleSettings(
       context: context,
       subPagePath: const <SettingsItem>[],
       pageTitle: null,
+      pageEntryIndex: null,
     );
   }
   return entries;
@@ -173,6 +209,12 @@ const int _kSubPageMaxDepth = 3;
 /// 展平一页（顶层分类或子页）的可见行；遇到带 [SettingsNavigationItem.child] 的
 /// 导航行就递归进子页——子页的行也是 schema item，与顶层行同等进索引，面包屑
 /// 变成「分类 › 子页 › 分区」。
+///
+/// [pageEntryIndex]：打开本子页的那条导航行在 [entries] 里的下标（顶层分类 / 导航行
+/// 不可搜时为 null）。子页里与导航行同名的行（配置项或正文条目）就是这一页本身（典型：
+/// 子页只有一块自绘列表，`searchTitle` 写的就是页名），导航行已经代表它，不再重复进
+/// 索引——否则搜页名会出两条一模一样的结果（BUG-6280「查词弹窗按钮」）。被折的行
+/// 的说明、分区标题与选项标签并进导航行（[SettingsSearchEntry.withFoldedRow]），搜它们仍能命中。
 void _flattenPageInto(
   List<SettingsSearchEntry> entries, {
   required SettingsDestination root,
@@ -180,10 +222,18 @@ void _flattenPageInto(
   required SettingsContext context,
   required List<SettingsItem> subPagePath,
   required String? pageTitle,
+  required int? pageEntryIndex,
 }) {
   // Body forms use the same recursive navigation path as schema controls.
   for (final SettingsBodySearchEntry bodyEntry in page.bodySearchEntries) {
     if (!bodyEntry.isVisible(context)) continue;
+    if (pageEntryIndex != null &&
+        bodyEntry.title == entries[pageEntryIndex].title) {
+      entries[pageEntryIndex] = entries[pageEntryIndex].withFoldedRow(
+        subtitle: bodyEntry.subtitle,
+      );
+      continue;
+    }
     entries.add(
       SettingsSearchEntry(
         destination: root,
@@ -204,7 +254,16 @@ void _flattenPageInto(
     final String? sectionTitle = _joinBreadcrumb(pageTitle, section.title);
     for (final SettingsItem item in section.items) {
       final String title = settingsItemSearchTitle(item, context);
-      if (title.isNotEmpty) {
+      int? itemEntryIndex;
+      if (pageEntryIndex != null && title == entries[pageEntryIndex].title) {
+        entries[pageEntryIndex] = entries[pageEntryIndex].withFoldedRow(
+          subtitle: item.resolveSubtitle(context),
+          sectionTitle: section.title,
+          optionLabels: _optionLabelsOf(item, context),
+        );
+        itemEntryIndex = pageEntryIndex;
+      } else if (title.isNotEmpty) {
+        itemEntryIndex = entries.length;
         entries.add(
           SettingsSearchEntry(
             destination: root,
@@ -241,6 +300,7 @@ void _flattenPageInto(
         context: context,
         subPagePath: <SettingsItem>[...subPagePath, item],
         pageTitle: _joinBreadcrumb(pageTitle, child.title),
+        pageEntryIndex: itemEntryIndex,
       );
     }
   }

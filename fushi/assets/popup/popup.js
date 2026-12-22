@@ -1250,8 +1250,18 @@ window.__fushiRefreshIcons = function () {
 // 由 popup.css 用两条矩形画十字）；Apple：SF 字形 plus / checkmark / checkmark + arrow.uturn.left
 // 角标（用户 2026-11-26「按钮都切换 SF」只针对 Apple 设计系统）。state 由 setMineState 写进
 // data-mine-glyph（'add' | 'mined' | 'latest'），这里只负责画。
+//
+// 制卡方案按钮（拍板台 b1JDe8McbS，带 data-mine-scheme-label）也由这里画：「+」与方案按钮
+// 是同一个画法入口，setMineState 与设计系统翻转后的 __fushiRefreshIcons 走的都是它。
+// BUG-6279：曾经方案按钮另有一个画法函数、只由 setMineState 调，__fushiRefreshIcons 按
+// data-mine-glyph 认出它后调的却是本函数——Material ↔ Apple 一翻转「+名字」就只剩「+」
+// （Apple 下变成 SF plus 图标），名字丢了。按钮自己带着名字，谁来重画都画得对。
 function __fushiPaintMineGlyph(button) {
     const glyph = button.dataset.mineGlyph || 'add';
+    if (button.dataset.mineSchemeLabel !== undefined) {
+        __fushiPaintSchemeGlyph(button, glyph, button.dataset.mineSchemeLabel);
+        return;
+    }
     if (__fushiAppleIcons()) {
         button.dataset.icon = glyph;
         button.innerHTML = iconSvg(glyph);
@@ -1263,10 +1273,16 @@ function __fushiPaintMineGlyph(button) {
 
 // 制卡方案按钮（拍板台 b1JDe8McbS）的字形：与「+」同一套三态（+ / ✓ / ✓↩），后面跟方案名。
 // 文字按钮（两套设计系统都是），不换 SVG：方案名本身就是按钮的主体。
-function __fushiPaintSchemeGlyph(button, label) {
-    const glyph = button.dataset.mineGlyph || 'add';
+// 名字放进自己的 .mine-scheme-label 块：按钮仍是 inline-flex 居中盒，省略号由名字块收
+// （弹性盒的匿名文字项不吃 text-overflow，见 popup.css BUG-6275 段）。
+function __fushiPaintSchemeGlyph(button, glyph, label) {
     const mark = glyph === 'latest' ? '✓↩︎' : (glyph === 'mined' ? '✓' : '+');
-    button.textContent = mark + (label || '');
+    delete button.dataset.icon;
+    button.textContent = mark;
+    const name = document.createElement('span');
+    name.className = 'mine-scheme-label';
+    name.textContent = label || '';
+    button.appendChild(name);
     button.setAttribute('aria-label', label || '');
 }
 
@@ -8089,9 +8105,6 @@ function createEntryHeader(entry, idx) {
             ? { expression, reading, overrides: schemeOverrides }
             : { expression, reading };
         const idleTip = () => (scheme ? scheme.label : fushiMineShortcutHint());
-        const paintGlyph = scheme
-            ? (button) => __fushiPaintSchemeGlyph(button, scheme.label)
-            : __fushiPaintMineGlyph;
         let queuedLocally = false;
         // 本按钮那次后台写卡的凭据（宿主 queued 回包的 queuedToken），结局推来时凭它认领。
         let queuedToken = null;
@@ -8134,7 +8147,7 @@ function createEntryHeader(entry, idx) {
             // TODO-1338：给 ↩ 追加 VS15(U+FE0E) 强制「文本呈现」，杜绝系统把 U+21A9 走彩色
             // emoji 回退变乱码（字体隔离在 popup.css .mine-button 单色符号栈里，此处是双保险）。
             mineButton.dataset.mineGlyph = isMined ? (latest ? 'latest' : 'mined') : (queued ? 'mined' : 'add');
-            paintGlyph(mineButton);
+            __fushiPaintMineGlyph(mineButton);
             if (isMined || queued) {
                 mineButton.classList.add('duplicate');
             } else {
@@ -8481,7 +8494,9 @@ function createEntryHeader(entry, idx) {
             expression, reading, frequencies, pitches, rules, matched, idx, lastSelection);
         // 初始字形（未制卡）：Apple 下立即画 SF plus，查重回来后 setMineState 再改。
         mineButton.dataset.mineGlyph = 'add';
-        paintGlyph(mineButton);
+        // 方案名随按钮走（BUG-6279）：任何重画入口都按它画「+名字」。
+        if (scheme) mineButton.dataset.mineSchemeLabel = scheme.label || '';
+        __fushiPaintMineGlyph(mineButton);
         if (scheme) {
             // 方案按钮换掉 `.mine-button`：快捷键 / 高级制卡回点 / 宿主刷新只认一键「+」那颗。
             mineButton.className = 'inline-action-button mine-scheme-button';

@@ -50,6 +50,7 @@
   "popup_advanced_mining_image_first_frame": "Erstes Bild ${time}",
   "popup_advanced_mining_image_frame_back": "Vorheriges Bild",
   "popup_advanced_mining_image_frame_forward": "Nächstes Bild",
+  "popup_advanced_mining_image_frame_unavailable": "Dieses Bild konnte nicht erfasst werden",
   "popup_advanced_mining_image_last_frame": "Letztes Bild ${time}",
   "popup_advanced_mining_image_mode_animated": "Animiert",
   "popup_advanced_mining_image_mode_clip": "Videoclip",
