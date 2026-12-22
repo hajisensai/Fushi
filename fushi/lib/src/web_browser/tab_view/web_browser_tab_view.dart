@@ -1104,18 +1104,7 @@ class WebBrowserTabViewState extends ConsumerState<WebBrowserTabView>
     }
   }
 
-  Future<String?> _userAgent() async {
-    final InAppWebViewController? controller = _controller;
-    if (controller == null) return null;
-    try {
-      final Object? ua = await controller.evaluateJavascript(
-        source: 'navigator.userAgent',
-      );
-      return ua is String ? ua : null;
-    } on Object {
-      return null;
-    }
-  }
+  Future<String?> _userAgent() => readWebViewUserAgent(_controller);
 
   /// 「对图片 OCR 查词」：取图（同一套 cookie / Referer）→ 系统 OCR → 全屏选取页
   /// 点字查词。与悬浮球「拍照查词」同一条链路（[ScreenOcrPickerPage]）。

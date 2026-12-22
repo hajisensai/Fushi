@@ -20,6 +20,7 @@ class BrowserSiteCookie {
     this.httpOnly = false,
     this.expiresAt,
     this.sameSite,
+    this.userAgent,
   });
 
   final String name;
@@ -40,6 +41,10 @@ class BrowserSiteCookie {
   /// 回灌进 WebView 时原样带上的 SameSite（null = 不指定，WebView 按默认）。扩展线格式不带它；
   /// 从另一个 WebView 环境读出来的 cookie（[BrowserSiteCookie.fromWebViewCookie]）带。
   final HTTPCookieSameSitePolicy? sameSite;
+
+  /// 送来这条 cookie 的系统浏览器的 UA（见 [MangaCookie.userAgent]）；从别的 WebView
+  /// 环境读出来的为 null。
+  final String? userAgent;
 
   /// 从一个 WebView 环境读出来的 cookie（`CookieManager.getAllCookies`，Windows fork 走 CDP
   /// `Storage.getCookies`）。Chromium 的约定：域 cookie 的 domain 带前导 `.`，host-only cookie
@@ -71,7 +76,9 @@ class BrowserSiteCookie {
 
   /// 扩展线格式：`{name, value, domain, path, secure, httpOnly, hostOnly,
   /// expirationDate(秒)}`。字段缺失 / 形状不对 → null（丢弃该条，不整批失败）。
-  static BrowserSiteCookie? fromJson(Object? json) {
+  ///
+  /// [userAgent]：回传这批 cookie 的那个请求自己的 `User-Agent`，即该浏览器的 UA。
+  static BrowserSiteCookie? fromJson(Object? json, {String? userAgent}) {
     if (json is! Map) return null;
     final String name = json['name']?.toString().trim() ?? '';
     if (name.isEmpty) return null;
@@ -93,6 +100,7 @@ class BrowserSiteCookie {
       hostOnly: hostOnly,
       httpOnly: json['httpOnly'] == true,
       expiresAt: expiresAt,
+      userAgent: userAgent,
     );
   }
 
@@ -276,6 +284,7 @@ List<MangaCookie> browserCookiesForSite(
         secure: cookie.secure,
         hostOnly: cookie.hostOnly,
         expiresAt: cookie.expiresAt,
+        userAgent: cookie.userAgent,
       ),
     )
     .toList(growable: false);

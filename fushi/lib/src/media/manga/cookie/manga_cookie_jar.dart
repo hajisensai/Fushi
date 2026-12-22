@@ -19,6 +19,7 @@ class MangaCookie {
     this.secure = false,
     this.hostOnly = false,
     this.expiresAt,
+    this.userAgent,
   });
 
   factory MangaCookie.fromJson(Map<String, Object?> json) => MangaCookie(
@@ -29,6 +30,7 @@ class MangaCookie {
     secure: json['secure'] == true,
     hostOnly: json['hostOnly'] == true,
     expiresAt: (json['expiresAt'] as num?)?.toInt(),
+    userAgent: json['userAgent']?.toString(),
   );
 
   final String name;
@@ -52,6 +54,26 @@ class MangaCookie {
   /// 过期时刻（毫秒时间戳）；null = 会话 cookie，随文件保留直到被替换。
   final int? expiresAt;
 
+  /// 拿到这条 cookie 的那个浏览器的 UA；null = 不知道（运行时自己收到的 cookie）。
+  ///
+  /// cookie 与 UA 是**同一份身份**：`cf_clearance` 只认解题时的 UA，而解题时的 UA 又
+  /// 必须是浏览器引擎自己的——让 WebKit 冒充 Chrome 去解题，Cloudflare 照样发一条
+  /// `cf_clearance`，但那条是废的，下一个请求立刻再被拦（BUG-6371）。所以 UA 由浏览器
+  /// 定、跟着 cookie 存，发请求的一方照它发，而不是反过来让浏览器迁就请求方。
+  final String? userAgent;
+
+  /// 同一条 cookie，换上 [userAgent]。
+  MangaCookie withUserAgent(String? userAgent) => MangaCookie(
+    name: name,
+    value: value,
+    domain: domain,
+    path: path,
+    secure: secure,
+    hostOnly: hostOnly,
+    expiresAt: expiresAt,
+    userAgent: userAgent,
+  );
+
   /// 去掉前导点的规范域，用于匹配与去重。
   String get canonicalDomain => canonicalizeDomain(domain);
 
@@ -59,7 +81,7 @@ class MangaCookie {
 
   bool isExpiredAt(int nowMs) => expiresAt != null && expiresAt! <= nowMs;
 
-  /// 与 [other] 的**全部**持久化字段都相同（值、域、路径、标志位、过期时刻）。
+  /// 与 [other] 的**全部**持久化字段都相同（值、域、路径、标志位、过期时刻、UA）。
   ///
   /// 合并判「有没有变化」必须看全字段：只比值的话，服务端同值续期（同名同值、
   /// 只把 `Expires` / `Max-Age` 往后推）会被当成无变化丢掉，jar 里留着旧的过期
@@ -71,7 +93,8 @@ class MangaCookie {
       path == other.path &&
       secure == other.secure &&
       hostOnly == other.hostOnly &&
-      expiresAt == other.expiresAt;
+      expiresAt == other.expiresAt &&
+      userAgent == other.userAgent;
 
   /// 这条 cookie 该不该发给 [host]。
   ///
@@ -88,6 +111,7 @@ class MangaCookie {
     'secure': secure,
     if (hostOnly) 'hostOnly': true,
     if (expiresAt != null) 'expiresAt': expiresAt,
+    if (userAgent != null) 'userAgent': userAgent,
   };
 
   static String canonicalizeDomain(String domain) {
@@ -243,15 +267,26 @@ class MangaCookieJar {
         .join('; ');
   }
 
-  /// 是否已持有对 [url] 生效的 Cloudflare 放行 cookie。
-  bool hasClearanceFor(Uri url) => clearanceValueFor(url) != null;
-
-  /// 对 [url] 生效的 `cf_clearance` 的**值**；没有返回 null。调用方用它判断
-  /// 「排队解题期间 jar 是否已被别的调用换上新放行 cookie」——值变了直接重试，
-  /// 不必再弹解题页。
-  String? clearanceValueFor(Uri url) {
+  /// 对 [url] 生效的 `cf_clearance`；没有返回 null。解题页拿它当「已被拒的旧放行」。
+  MangaCookie? clearanceFor(Uri url) {
     for (final MangaCookie cookie in cookiesFor(url)) {
-      if (cookie.name == kCloudflareClearanceCookie) return cookie.value;
+      if (cookie.name == kCloudflareClearanceCookie) return cookie;
+    }
+    return null;
+  }
+
+  /// 发给 [url] 的请求该用的 UA；[chosen] 是请求方自己指定的（null = 没指定）。
+  /// 返回 null = jar 没有意见，用请求方的默认值。
+  ///
+  /// 带着 `cf_clearance` 时没得选：必须是解题那个浏览器的 UA，换一个就再被拦。
+  /// 普通会话 cookie 只在请求方没自己指定时补上登录时的 UA——源可能靠 UA 选移动版 /
+  /// 桌面版页面，硬改会让它解析不出内容。
+  String? userAgentFor(Uri url, {String? chosen}) {
+    final String? clearance = clearanceFor(url)?.userAgent;
+    if (clearance != null) return clearance;
+    if (chosen != null) return chosen;
+    for (final MangaCookie cookie in cookiesFor(url)) {
+      if (cookie.userAgent != null) return cookie.userAgent;
     }
     return null;
   }
@@ -360,7 +395,10 @@ class MangaCookieJar {
     );
     for (final MangaCookie cookie in valid) {
       if (!cookie.isExpiredAt(now)) {
-        merged[keyOf(cookie)] = cookie;
+        // 运行时不知道 UA：它收到的续期 / 轮转是带着原条目的 UA 请求换来的，身份不变。
+        merged[keyOf(cookie)] = cookie.userAgent == null
+            ? cookie.withUserAgent(merged[keyOf(cookie)]?.userAgent)
+            : cookie;
       } else if (expiredDeletes) {
         merged.remove(keyOf(cookie));
       }

@@ -19,6 +19,9 @@ const String kWebNovelPageHtmlScript =
 /// 一次无界面取页的时间上限（含等待 SPA 渲染）。
 const Duration kWebNovelFetchTimeout = Duration(seconds: 45);
 
+/// 只读 UA 的无界面 WebView 的时间上限（不联网）。
+const Duration kWebNovelUserAgentTimeout = Duration(seconds: 10);
+
 /// 取页失败（加载错误、超时、页面没有内容）。
 class WebNovelFetchException implements Exception {
   const WebNovelFetchException(this.message);
@@ -29,8 +32,9 @@ class WebNovelFetchException implements Exception {
   String toString() => 'WebNovelFetchException: $message';
 }
 
-/// 取回的一页：整页 HTML 的 UTF-8 字节 + 最终地址（跟随重定向后）。
-typedef WebNovelFetchedPage = ({Uint8List html, Uri url});
+/// 取回的一页：整页 HTML 的 UTF-8 字节 + 最终地址（跟随重定向后）+ 取它的浏览器的 UA
+/// （取正文图要带同一个，见 `MangaCookie.userAgent`；读不到为 null）。
+typedef WebNovelFetchedPage = ({Uint8List html, Uri url, String? userAgent});
 
 /// 从一个已加载的 WebView 取当前文档的 HTML（UTF-8 字节，交给 Rust 提取）。
 Future<Uint8List> webNovelPageHtml(InAppWebViewController controller) async {
@@ -47,6 +51,9 @@ Future<Uint8List> webNovelPageHtml(InAppWebViewController controller) async {
 /// [HeadlessWebNovelPageFetcher]。
 abstract interface class WebNovelPageFetcher {
   Future<WebNovelFetchedPage> fetch(Uri url);
+
+  /// 这个浏览器的 UA：不取页、只补取图时用；读不到为 null。
+  Future<String?> userAgent();
 }
 
 /// 用无界面 WebView 打开章节页再取 HTML：与浏览器页、网页漫画无界面扫图同一个
@@ -112,12 +119,52 @@ class HeadlessWebNovelPageFetcher implements WebNovelPageFetcher {
       );
       final WebUri? current = await controller.getUrl();
       final Uint8List html = await webNovelPageHtml(controller);
-      return (html: html, url: current ?? url);
+      return (
+        html: html,
+        url: current ?? url,
+        userAgent: await readWebViewUserAgent(controller),
+      );
     } finally {
       try {
         await webView.dispose();
       } on Object {
         // renderer 已死时 dispose 可能抛；结果已经拿到或已失败。
+      }
+    }
+  }
+
+  @override
+  Future<String?> userAgent() async {
+    final Completer<InAppWebViewController> created =
+        Completer<InAppWebViewController>();
+    HeadlessInAppWebView? webView;
+    try {
+      // 空白页，不联网。
+      webView = HeadlessInAppWebView(
+        webViewEnvironment: await MangaWebViewEnvironment.obtain(),
+        initialSettings: InAppWebViewSettings(javaScriptEnabled: true),
+        onCreateWindow:
+            (InAppWebViewController controller, CreateWindowAction a) =>
+                declineWebViewNewWindow(controller, a),
+        onWebViewCreated: (InAppWebViewController controller) {
+          if (!created.isCompleted) created.complete(controller);
+        },
+        // 接管即可：下面的超时按读不到处理。
+        onRenderProcessGone:
+            (InAppWebViewController _, RenderProcessGoneDetail __) {},
+        onWebContentProcessDidTerminate: (InAppWebViewController _) {},
+      );
+      await webView.run();
+      return await created.future
+          .then(readWebViewUserAgent)
+          .timeout(kWebNovelUserAgentTimeout);
+    } on Object {
+      return null;
+    } finally {
+      try {
+        await webView?.dispose();
+      } on Object {
+        // 同 [fetch]。
       }
     }
   }

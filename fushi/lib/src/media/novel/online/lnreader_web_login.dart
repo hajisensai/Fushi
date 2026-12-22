@@ -8,7 +8,6 @@ import 'package:fushi/src/sync/desktop_lookup_service.dart';
 import 'package:fushi/src/media/manga/cookie/manga_cookie_jar.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_web_login_page.dart';
 import 'package:fushi/src/media/novel/online/lnreader_cloudflare.dart';
-import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/models/module_id.dart';
@@ -20,7 +19,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
 /// 小说源能不能在 app 里登录，以及登录页要打开哪个地址；不能则返回 null。
 ///
-/// LNReader 插件的请求全部经宿主的 [LnReaderFetchBridge] 发出，桥给每个请求带上
+/// LNReader 插件的请求全部经宿主的 `LnReaderFetchBridge` 发出，桥给每个请求带上
 /// 小说源自己的持久 jar（[LnReaderCloudflare.jar]）里匹配的 cookie。所以登录 =
 /// 在 WebView 里登录源站、把整站 cookie 写进这份 jar——与漫画源桌面 sidecar 同一套
 /// 登录页（[MihonWebLoginPage]），只是 jar 换成小说源的。
@@ -40,8 +39,8 @@ Uri? lnReaderLoginTarget({
 
 /// 小说源的登录页：漫画源同一个 [MihonWebLoginPage]，jar 换成小说源自己的。
 ///
-/// - UA 用桥的 [LnReaderFetchBridge.defaultUserAgent]：站点把会话或
-///   `cf_clearance` 绑在 UA 上时，换了 UA 的请求不认这份会话。
+/// - 站点把会话或 `cf_clearance` 绑在 UA 上时，换了 UA 的请求不认这份会话：登录页把
+///   浏览器的 UA 随 cookie 一起存进 [jar]，桥照它发（[MangaCookieJar.userAgentFor]）。
 /// - 「从浏览器导入」只在有 Fushi 浏览器扩展的平台（桌面）给。
 ///
 /// 写进 [jar] 即生效：[jar] 是出站桥唯一的 cookie 存储，登完（含「从浏览器导入」
@@ -58,7 +57,6 @@ MihonWebLoginPage buildLnReaderWebLoginPage({
   sourceName: plugin.name,
   baseUrl: target,
   jar: jar,
-  userAgent: LnReaderFetchBridge.defaultUserAgent,
   browserImportAvailable: browserExtensionSupportedOn(isDesktop: isDesktop),
   cookieReader: cookieReader,
   webViewBuilder: webViewBuilder,

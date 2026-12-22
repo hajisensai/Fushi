@@ -25,6 +25,36 @@ class SourceCookieInjectionTest {
             "Ii8iLCJzZWN1cmUiOnRydWUsImhvc3RPbmx5Ijp0cnVlLCJleHBpcmVzQXQiOjE3ODkwMDAwMDAwMDB9LHsibmFtZSI6ImNz" +
             "cmYiLCJ2YWx1ZSI6Ing7eSx6IiwiZG9tYWluIjoiYm9va3dhbGtlci5qcCIsInBhdGgiOiIvIiwic2VjdXJlIjpmYWxzZX1d"
 
+    /** Host -> sidecar only: what a browser's clearance looks like (BUG-6371). */
+    private val hostWire =
+        "W3sibmFtZSI6ImNmX2NsZWFyYW5jZSIsInZhbHVlIjoidG9rIiwiZG9tYWluIjoic29yYXJhdy5leGFtcGxlIiwicGF0aCI6" +
+            "Ii8iLCJzZWN1cmUiOnRydWUsImV4cGlyZXNBdCI6NDEwMjQ0NDgwMDAwMCwidXNlckFnZW50IjoiTW96aWxsYS81LjAgKFgx" +
+            "MTsgTGludXggeDg2XzY0KSBBcHBsZVdlYktpdC82MDUuMS4xNSAoS0hUTUwsIGxpa2UgR2Vja28pIFZlcnNpb24vMjYuMCBT" +
+            "YWZhcmkvNjA1LjEuMTUifV0="
+
+    @Test
+    fun `the host's user agent travels with its cookie`() {
+        val (cookie, userAgent) = SourceCookieInjection.decodeHostCookies(hostWire).single()
+
+        assertEquals("cf_clearance", cookie.name)
+        assertEquals("soraraw.example", cookie.domain)
+        assertEquals(
+            "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15",
+            userAgent,
+        )
+        // Cookies without one keep working and simply leave the source's own in place.
+        assertTrue(SourceCookieInjection.decodeHostCookies(wire).all { it.userAgent == null })
+    }
+
+    @Test
+    fun `a user agent OkHttp would refuse as a header is ignored`() {
+        val payload =
+            java.util.Base64.getEncoder().encodeToString(
+                """[{"name":"cf_clearance","value":"x","domain":"a.test","userAgent":"bad\nvalue"}]""".toByteArray(),
+            )
+        assertNull(SourceCookieInjection.decodeHostCookies(payload).single().userAgent)
+    }
+
     /** host-only + secure + persistent: the three attributes a flat header loses. */
     private fun loginCookie() =
         Cookie

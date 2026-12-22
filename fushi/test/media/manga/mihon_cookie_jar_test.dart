@@ -30,12 +30,83 @@ void main() {
     String value = 'v',
     String domain = 'bookwalker.jp',
     int? expiresAt,
+    String? userAgent,
   }) => MangaCookie(
     name: name,
     value: value,
     domain: domain,
     expiresAt: expiresAt,
+    userAgent: userAgent,
   );
+
+  // BUG-6371：cookie 与拿到它的浏览器的 UA 是同一份身份。
+  group('cookie 携带浏览器的 UA', () {
+    final Uri site = Uri.parse('https://bookwalker.jp/');
+
+    test('落盘后另一个实例读得回来', () async {
+      await jar().replaceForHost('bookwalker.jp', <MangaCookie>[
+        cookie(kCloudflareClearanceCookie, userAgent: 'WebKit/1'),
+      ]);
+      final MihonCookieJar reopened = jar();
+      await reopened.ensureLoaded();
+      expect(reopened.clearanceFor(site)?.userAgent, 'WebKit/1');
+    });
+
+    test('放行 cookie 的 UA 压过请求方自选的；会话 cookie 的只补缺省', () async {
+      final MihonCookieJar store = jar();
+      expect(store.userAgentFor(site), isNull);
+      expect(store.userAgentFor(site, chosen: 'Plugin/1'), 'Plugin/1');
+
+      await store.replaceForHost('bookwalker.jp', <MangaCookie>[
+        cookie('session', userAgent: 'Login/1'),
+      ]);
+      expect(store.userAgentFor(site), 'Login/1');
+      expect(store.userAgentFor(site, chosen: 'Plugin/1'), 'Plugin/1');
+
+      await store.replaceForHost('bookwalker.jp', <MangaCookie>[
+        cookie('session', userAgent: 'Login/1'),
+        cookie(kCloudflareClearanceCookie, userAgent: 'WebKit/1'),
+      ]);
+      expect(store.userAgentFor(site, chosen: 'Plugin/1'), 'WebKit/1');
+      expect(
+        store.userAgentFor(Uri.parse('https://elsewhere.example/')),
+        isNull,
+      );
+    });
+
+    test('放行过期后不再指定 UA', () async {
+      final MihonCookieJar store = jar();
+      await store.replaceForHost('bookwalker.jp', <MangaCookie>[
+        cookie(
+          kCloudflareClearanceCookie,
+          expiresAt: now + 1000,
+          userAgent: 'WebKit/1',
+        ),
+      ]);
+      expect(store.userAgentFor(site), 'WebKit/1');
+      now += 2000;
+      expect(store.userAgentFor(site), isNull);
+    });
+
+    test('运行时回传的同名 cookie 不带 UA：沿用原来的，不清掉', () async {
+      final MihonCookieJar store = jar();
+      await store.replaceForHost('bookwalker.jp', <MangaCookie>[
+        cookie(kCloudflareClearanceCookie, userAgent: 'WebKit/1'),
+      ]);
+      expect(
+        await store.mergeFromRuntime(<MangaCookie>[
+          cookie(kCloudflareClearanceCookie),
+        ]),
+        isFalse,
+        reason: '同值回传不算变化，不该每个请求都写盘',
+      );
+      await store.mergeFromRuntime(<MangaCookie>[
+        cookie(kCloudflareClearanceCookie, value: 'renewed'),
+      ]);
+      expect(store.clearanceFor(site)?.value, 'renewed');
+      expect(store.clearanceFor(site)?.userAgent, 'WebKit/1');
+    });
+  });
 
   group('持久化与域匹配', () {
     test('写入后另一个实例读得回来（进程重启不掉登录）', () async {
@@ -460,6 +531,30 @@ void main() {
       expect(decoded[1].hostOnly, isFalse);
       // 会话 cookie 不带过期时刻。
       expect(decoded[1].expiresAt, isNull);
+    });
+
+    test('UA 随 cookie 发给 sidecar 的那一份（跨语言契约，BUG-6371）', () {
+      // 与 `SourceCookieInjectionTest.kt` 的 `hostWire` 逐字节相同，同上理由。
+      const String toKotlin =
+          'W3sibmFtZSI6ImNmX2NsZWFyYW5jZSIsInZhbHVlIjoidG9rIiwiZG9tYWluIjoic29yYXJhdy5leGFtcGxlIiwicGF0aCI6'
+          'Ii8iLCJzZWN1cmUiOnRydWUsImV4cGlyZXNBdCI6NDEwMjQ0NDgwMDAwMCwidXNlckFnZW50IjoiTW96aWxsYS81LjAgKFgx'
+          'MTsgTGludXggeDg2XzY0KSBBcHBsZVdlYktpdC82MDUuMS4xNSAoS0hUTUwsIGxpa2UgR2Vja28pIFZlcnNpb24vMjYuMCBT'
+          'YWZhcmkvNjA1LjEuMTUifV0=';
+      expect(
+        encodeMihonCookieWire(const <MangaCookie>[
+          MangaCookie(
+            name: kCloudflareClearanceCookie,
+            value: 'tok',
+            domain: 'soraraw.example',
+            secure: true,
+            expiresAt: 4102444800000,
+            userAgent:
+                'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 '
+                '(KHTML, like Gecko) Version/26.0 Safari/605.1.15',
+          ),
+        ]),
+        toKotlin,
+      );
     });
 
     test('坏载荷降级成空表，不抛', () {

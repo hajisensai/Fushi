@@ -164,7 +164,6 @@ void main() {
       'novel.site',
     );
     expect(challenge?.url.toString(), '$base/cf');
-    expect(challenge?.userAgent, 'PluginUA/1');
     expect(cloudflare.challengeFor('other.plugin'), isNull);
 
     await fetch.perform(<String, Object?>{
@@ -216,6 +215,53 @@ void main() {
     expect(cookie, contains('cf_clearance=solved'));
     expect(cookie, contains('session=abc'));
     expect(cookie, isNot(contains('stale')));
+  });
+
+  // BUG-6371：放行只认解题浏览器的 UA；每一跳按目标站重算，不带到别的站去。
+  test('带放行 cookie 的请求用解题浏览器的 UA，跳到别的站就换回来', () async {
+    final LnReaderCloudflare cloudflare = await newCloudflare();
+    await cloudflare.jar.replaceForHost('127.0.0.1', const <MangaCookie>[
+      MangaCookie(
+        name: 'cf_clearance',
+        value: 'solved',
+        domain: '127.0.0.1',
+        userAgent: 'WebKit/1',
+      ),
+    ]);
+    final LnReaderFetchBridge fetch = LnReaderFetchBridge(
+      clientFactory: HttpClient.new,
+      isBlockedHost: (String _) => false,
+      isBlockedAddress: (InternetAddress _) => false,
+      cloudflare: cloudflare,
+    );
+    addTearDown(fetch.close);
+    await fetch.perform(<String, Object?>{
+      'url': '$base/redirect-local',
+      'headers': <String, Object?>{'User-Agent': 'PluginUA/1'},
+    });
+    expect(seenHeaders.map((HttpHeaders h) => h.value('user-agent')), <String>[
+      'WebKit/1',
+      'PluginUA/1',
+    ]);
+    expect(seenHeaders.last.value('cookie'), isNull);
+  });
+
+  test('插件自带 Cookie 时 UA 也照插件的，不掺浏览器的', () async {
+    final LnReaderCloudflare cloudflare = await newCloudflare();
+    await cloudflare.jar.replaceForHost('127.0.0.1', const <MangaCookie>[
+      MangaCookie(
+        name: 'cf_clearance',
+        value: 'solved',
+        domain: '127.0.0.1',
+        userAgent: 'WebKit/1',
+      ),
+    ]);
+    await cloudflareBridge(cloudflare).perform(<String, Object?>{
+      'url': '$base/echo',
+      'headers': <String, Object?>{'Cookie': 'a=b', 'User-Agent': 'PluginUA/1'},
+    });
+    expect(seenHeaders.last.value('cookie'), 'a=b');
+    expect(seenHeaders.last.value('user-agent'), 'PluginUA/1');
   });
 
   // 审查（PR #2986）：桥曾把 Set-Cookie 另存进程内、且同名优先于 jar。「从浏览器

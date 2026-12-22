@@ -9,6 +9,8 @@ package eu.kanade.tachiyomi.network
  */
 
 import android.content.Context
+import eu.kanade.tachiyomi.network.interceptor.ClearanceUserAgentInterceptor
+import eu.kanade.tachiyomi.network.interceptor.ClearanceUserAgents
 import eu.kanade.tachiyomi.network.interceptor.CloudflareInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UncaughtExceptionInterceptor
 import eu.kanade.tachiyomi.network.interceptor.UserAgentInterceptor
@@ -25,6 +27,8 @@ class NetworkHelper(
 ) {
     val cookieJar = MemoryCookieJar()
 
+    val clearanceUserAgents = ClearanceUserAgents()
+
     val client by lazy {
         // A running HTTP/2 connection can accept new streams without consulting
         // ProxySelector. Keep calls independent so host policy changes apply to
@@ -35,6 +39,7 @@ class NetworkHelper(
                 .cookieJar(cookieJar)
                 .addInterceptor(UncaughtExceptionInterceptor())
                 .addInterceptor(UserAgentInterceptor(::defaultUserAgentProvider))
+                .addInterceptor(ClearanceUserAgentInterceptor(clearanceUserAgents))
                 .addInterceptor(CloudflareInterceptor())
                 .addInterceptor(
                     HttpLoggingInterceptor().apply {

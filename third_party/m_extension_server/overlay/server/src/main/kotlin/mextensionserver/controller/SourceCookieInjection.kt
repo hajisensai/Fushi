@@ -102,10 +102,12 @@ object SourceCookieInjection {
         source: Any?,
     ) {
         val header = headerOf(session, COOKIE_HEADER) ?: return
-        val cookies = decodeCookies(header)
+        val cookies = decodeHostCookies(header)
         if (cookies.isEmpty()) return
-        val jar = networkOf(source)?.cookieJar ?: return
-        cookies.forEach { cookie ->
+        val network = networkOf(source) ?: return
+        val jar = network.cookieJar
+        cookies.forEach { (cookie, userAgent) ->
+            network.clearanceUserAgents.bind(cookie, userAgent)
             jar.addAll(
                 HttpUrl
                     .Builder()
@@ -192,8 +194,22 @@ object SourceCookieInjection {
         return Base64.getEncoder().encodeToString(mapper.writeValueAsBytes(payload))
     }
 
+    /**
+     * A cookie from the host, with the User-Agent of the browser it came from.
+     *
+     * Only this direction carries `userAgent`: the host owns the session and keeps the
+     * User-Agent it already has for a cookie this process hands back.
+     */
+    data class HostCookie(
+        val cookie: Cookie,
+        val userAgent: String?,
+    )
+
     /** Inverse of [encodeCookies]; a malformed payload means "no cookies". */
-    fun decodeCookies(raw: String): List<Cookie> =
+    fun decodeCookies(raw: String): List<Cookie> = decodeHostCookies(raw).map { it.cookie }
+
+    /** [decodeCookies] plus each cookie's [HostCookie.userAgent]. */
+    fun decodeHostCookies(raw: String): List<HostCookie> =
         try {
             val decoded = String(Base64.getDecoder().decode(raw), Charsets.UTF_8)
             val nodes = jsonMapper.readTree(decoded)
@@ -211,6 +227,12 @@ object SourceCookieInjection {
                     if (name.isEmpty() || domain.isEmpty()) {
                         null
                     } else {
+                        // OkHttp throws on a header value outside printable ASCII.
+                        val userAgent =
+                            node
+                                .path("userAgent")
+                                .asText("")
+                                .takeIf { it.isNotBlank() && it.all { char -> char in ' '..'~' } }
                         Cookie
                             .Builder()
                             .name(name)
@@ -226,6 +248,7 @@ object SourceCookieInjection {
                                 val expiresAt = node.path("expiresAt")
                                 if (expiresAt.isNumber) expiresAt(expiresAt.asLong())
                             }.build()
+                            .let { HostCookie(it, userAgent) }
                     }
                 }
             }

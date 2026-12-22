@@ -43,12 +43,20 @@ Future<List<List<TokenizedSegment>>> _noopTokenize(List<String> texts) async =>
         <TokenizedSegment>[(text: text, reading: '')],
     ];
 
-Future<HttpClientResponse> _post(int port, String path, Object body) async {
+Future<HttpClientResponse> _post(
+  int port,
+  String path,
+  Object body, {
+  String? userAgent,
+}) async {
   final HttpClient c = HttpClient();
   final HttpClientRequest req = await c.postUrl(
     Uri.parse('http://127.0.0.1:$port$path'),
   );
   req.headers.contentType = ContentType.json;
+  if (userAgent != null) {
+    req.headers.set(HttpHeaders.userAgentHeader, userAgent);
+  }
   req.write(jsonEncode(body));
   return req.close();
 }
@@ -128,6 +136,7 @@ void main() {
           <String, Object?>{'value': 'no-name'},
         ],
       },
+      userAgent: 'Browser/1',
     );
     expect(resp.statusCode, 200);
     expect((await _json(resp))['count'], 3);
@@ -155,6 +164,10 @@ void main() {
     expect(forJar.map((MangaCookie c) => c.name).toSet(), <String>{
       'session',
       'member',
+    });
+    // BUG-6371：回传请求就是那个浏览器发的，它的 UA 跟着 cookie 走。
+    expect(forJar.map((MangaCookie c) => c.userAgent).toSet(), <String>{
+      'Browser/1',
     });
   });
 

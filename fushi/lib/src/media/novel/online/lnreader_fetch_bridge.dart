@@ -133,7 +133,8 @@ class LnReaderFetchBridge {
   /// 主机拦截判据；生产恒为 [isLnReaderBlockedHost]，测试（本地回环服务器）注入。
   final bool Function(String host) isBlockedHost;
 
-  /// LNReader app 默认带的桌面 Chrome UA；插件自己给了就用插件的。
+  /// LNReader app 默认带的桌面 Chrome UA；插件自己给了就用插件的，带着浏览器里拿来的
+  /// 会话时用那个浏览器的（[MangaCookieJar.userAgentFor]）。
   static const String defaultUserAgent =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
@@ -195,10 +196,12 @@ class LnReaderFetchBridge {
     Uint8List? body = rawBody is String && rawBody.isNotEmpty
         ? base64Decode(rawBody)
         : null;
+    final String? pluginUserAgent = headers['user-agent'];
     defaultHeaders.forEach(
       (String name, String value) => headers.putIfAbsent(name, () => value),
     );
     final bool pluginCookie = headers.containsKey('cookie');
+    final String requestUserAgent = headers['user-agent']!;
     // 宿主脚本给每个请求标上发起的插件（挑战按插件记，页面才知道该给谁弹验证）。
     final String? pluginId = rawRequest['plugin']?.toString();
     final LnReaderCloudflare cloudflare = this.cloudflare;
@@ -223,6 +226,10 @@ class LnReaderFetchBridge {
         } else {
           headers['cookie'] = cookie;
         }
+        // 每一跳重算：会话属于哪个站，UA 就跟到哪个站。
+        headers['user-agent'] =
+            cloudflare.jar.userAgentFor(current, chosen: pluginUserAgent) ??
+            requestUserAgent;
       }
       headers.forEach((String name, String value) {
         if (_managedRequestHeaders.contains(name)) return;
@@ -270,13 +277,7 @@ class LnReaderFetchBridge {
         headers: response.headers,
         body: bytes,
       )) {
-        cloudflare.record(
-          pluginId,
-          LnReaderCloudflareChallenge(
-            url: current,
-            userAgent: headers['user-agent']!,
-          ),
-        );
+        cloudflare.record(pluginId, LnReaderCloudflareChallenge(url: current));
       } else {
         cloudflare.clear(pluginId, current.host);
       }
@@ -408,7 +409,7 @@ MangaCookie? parseLnReaderSetCookie(String raw, Uri uri, {required int nowMs}) {
 ///
 /// 只带插件头时出去的是 Dart 默认 UA（`Dart/x (dart:io)`）且没有 Referer，防盗链
 /// / 查 UA 的图床一律 403，列表整页占位图；`cf_clearance` 又绑定解题时的 UA，所以
-/// UA 必须与宿主桥（[LnReaderFetchBridge.defaultUserAgent]）逐字节一致。
+/// UA 与宿主桥走同一条规则（[MangaCookieJar.userAgentFor]）。
 Map<String, String> lnReaderImageHeaders({
   required Uri uri,
   String? referer,
@@ -436,6 +437,24 @@ Map<String, String> lnReaderImageHeaders({
       headers['Cookie'] = cookies
           .map((MangaCookie cookie) => '${cookie.name}=${cookie.value}')
           .join('; ');
+      final String? chosen = pluginHeaders.entries
+          .where(
+            (MapEntry<String, String> header) =>
+                header.key.toLowerCase() == 'user-agent',
+          )
+          .map((MapEntry<String, String> header) => header.value)
+          .firstOrNull;
+      final String? userAgent = cloudflare?.jar.userAgentFor(
+        uri,
+        chosen: chosen,
+      );
+      if (userAgent != null) {
+        headers
+          ..removeWhere(
+            (String key, String _) => key.toLowerCase() == 'user-agent',
+          )
+          ..['User-Agent'] = userAgent;
+      }
     }
   }
   return headers;
