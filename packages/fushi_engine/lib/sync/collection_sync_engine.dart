@@ -34,7 +34,7 @@ import 'package:fushi_core/fushi_core.dart';
 /// - **成员 pinned**（v159，AI 库管家设计稿 §7）：「用户亲手放进来、AI 不再移出」
 ///   随成员条目走，合并取或（单调只升不降），缺字段按 false；成员被移出后跟着成员
 ///   一起消失，用户再加回来重新置位。
-/// - **作品默认内容语言**（v188，[CollectionManifestEntry.contentLanguage]）：值与戳整份
+/// - **作品默认内容语言**（v189，[CollectionManifestEntry.contentLanguage]）：值与戳整份
 ///   LWW，新者胜（[_newerContentLanguage]）；只动合集这一层，单集自己的语言不参与同步。
 /// - **合集删除墓碑**（deletedAt，清单 entry 级）防复活；与成员墓碑同一基线
 ///   规则：晚于基线 ⇒ 删除生效；早于基线且对端活着 ⇒ 对端重建了，合集复活。
@@ -760,7 +760,7 @@ class CollectionSyncEngine {
     for (final String tn in m.tagNames) {
       if (!localTags.contains(tn)) return false;
     }
-    // 作品默认内容语言一致？（v188；空壳没有合集行可承载，忽略）
+    // 作品默认内容语言一致？（v189；空壳没有合集行可承载，忽略）
     if ((m.members.isNotEmpty || m.createdEmptyAt != null) &&
         (l.contentLanguage.language != m.contentLanguage ||
             l.contentLanguage.updatedAt != m.contentLanguageUpdatedAt)) {
@@ -1616,7 +1616,7 @@ class _FoldGroup {
   // BUG-5715：各活文件「空合集」标记里最新的那只（原始戳，[newerSyncStamp]）；留不留由
   // [CollectionSyncEngine._prune] 对照折叠后的移出墓碑裁决。
   int? _createdEmptyAt;
-  // v188：各活文件里最新的作品默认内容语言（与折叠顺序无关）。
+  // v189：各活文件里最新的作品默认内容语言（与折叠顺序无关）。
   _ContentLanguage _contentLanguage = (language: null, updatedAt: 0);
 
   void observe(_NormalizedEntry e, int fileTime) {

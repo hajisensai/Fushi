@@ -1128,7 +1128,7 @@ class BackupMergeEngine extends BackupMergePreviewer {
   /// 归属（0）的行落进当前激活 Profile。
   Future<void> _mergeGalgameSessions() async {
     final String profileId = await _mappedProfileId('pm');
-    // v188：来源（手动补记）随行带过来，否则补记会在这台设备上变成正常游玩。
+    // v189：来源（手动补记）随行带过来，否则补记会在这台设备上变成正常游玩。
     final String deviceId =
         await _srcColumnExists('galgame_sessions', 'device_id')
         ? 's.device_id'

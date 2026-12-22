@@ -2280,26 +2280,6 @@
             "dsl_features": []
           },
           {
-            "name": "content_language",
-            "getter_name": "contentLanguage",
-            "moor_type": "string",
-            "nullable": true,
-            "customConstraints": null,
-            "default_dart": null,
-            "default_client_dart": null,
-            "dsl_features": []
-          },
-          {
-            "name": "content_language_updated_at",
-            "getter_name": "contentLanguageUpdatedAt",
-            "moor_type": "int",
-            "nullable": true,
-            "customConstraints": null,
-            "default_dart": null,
-            "default_client_dart": null,
-            "dsl_features": []
-          },
-          {
             "name": "origin",
             "getter_name": "origin",
             "moor_type": "string",
@@ -8865,16 +8845,6 @@
           {
             "name": "game_title",
             "getter_name": "gameTitle",
-            "moor_type": "string",
-            "nullable": false,
-            "customConstraints": null,
-            "default_dart": "const CustomExpression('\\'\\'')",
-            "default_client_dart": null,
-            "dsl_features": []
-          },
-          {
-            "name": "device_id",
-            "getter_name": "deviceId",
             "moor_type": "string",
             "nullable": false,
             "customConstraints": null,
@@ -22658,7 +22628,7 @@
       "sql": [
         {
           "dialect": "sqlite",
-          "sql": "CREATE TABLE IF NOT EXISTS \"media_collections\" (\"id\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \"source_folder_path\" TEXT NULL, \"name\" TEXT NOT NULL, \"collection_type\" TEXT NOT NULL DEFAULT 'collection', \"cover_source\" TEXT NULL, \"cover_path\" TEXT NULL, \"sort_order\" INTEGER NOT NULL DEFAULT 0, \"created_at\" INTEGER NOT NULL, \"order_updated_at\" INTEGER NOT NULL DEFAULT 0, \"anilist_id\" INTEGER NULL, \"audio_track_id\" TEXT NULL, \"subtitle_delay_ms\" INTEGER NULL, \"secondary_subtitle_delay_ms\" INTEGER NULL, \"subtitle_language\" TEXT NULL, \"subtitle_release_group\" TEXT NULL, \"content_language\" TEXT NULL, \"content_language_updated_at\" INTEGER NULL, \"origin\" TEXT NOT NULL DEFAULT 'user', \"organize_key\" TEXT NULL, \"organize_aliases\" TEXT NOT NULL DEFAULT '');"
+          "sql": "CREATE TABLE IF NOT EXISTS \"media_collections\" (\"id\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \"source_folder_path\" TEXT NULL, \"name\" TEXT NOT NULL, \"collection_type\" TEXT NOT NULL DEFAULT 'collection', \"cover_source\" TEXT NULL, \"cover_path\" TEXT NULL, \"sort_order\" INTEGER NOT NULL DEFAULT 0, \"created_at\" INTEGER NOT NULL, \"order_updated_at\" INTEGER NOT NULL DEFAULT 0, \"anilist_id\" INTEGER NULL, \"audio_track_id\" TEXT NULL, \"subtitle_delay_ms\" INTEGER NULL, \"secondary_subtitle_delay_ms\" INTEGER NULL, \"subtitle_language\" TEXT NULL, \"subtitle_release_group\" TEXT NULL, \"origin\" TEXT NOT NULL DEFAULT 'user', \"organize_key\" TEXT NULL, \"organize_aliases\" TEXT NOT NULL DEFAULT '');"
         }
       ]
     },
@@ -23288,7 +23258,7 @@
       "sql": [
         {
           "dialect": "sqlite",
-          "sql": "CREATE TABLE IF NOT EXISTS \"galgame_sessions\" (\"id\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \"game_id\" TEXT NOT NULL, \"start_ms\" INTEGER NOT NULL, \"end_ms\" INTEGER NOT NULL, \"duration_seconds\" INTEGER NOT NULL, \"date_key\" TEXT NOT NULL, \"profile_id\" INTEGER NOT NULL DEFAULT 0, \"game_title\" TEXT NOT NULL DEFAULT '', \"device_id\" TEXT NOT NULL DEFAULT '');"
+          "sql": "CREATE TABLE IF NOT EXISTS \"galgame_sessions\" (\"id\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \"game_id\" TEXT NOT NULL, \"start_ms\" INTEGER NOT NULL, \"end_ms\" INTEGER NOT NULL, \"duration_seconds\" INTEGER NOT NULL, \"date_key\" TEXT NOT NULL, \"profile_id\" INTEGER NOT NULL DEFAULT 0, \"game_title\" TEXT NOT NULL DEFAULT '');"
         }
       ]
     },

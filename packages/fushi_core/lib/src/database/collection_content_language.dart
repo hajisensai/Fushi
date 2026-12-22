@@ -4,7 +4,7 @@ import 'database.dart';
 import 'media_kind.dart';
 
 /// 「条目声明的内容语言」：单集自己的值 > 所在作品的默认语言（`media_collections.
-/// content_language`，schema v188，反馈 b-dEyxLcFh）。
+/// content_language`，schema v189，反馈 b-dEyxLcFh）。
 ///
 /// 全链优先级（高 → 低），前两档在这里，后两档归调用方（`resolveContentLanguage`）：
 /// 1. 单集：条目行自己的 `language`。用户在条目菜单里选的，或（只有 EPUB）导入时从

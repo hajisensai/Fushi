@@ -1,10 +1,6 @@
 // v188 段 1（反馈 8li6TW_S6h，阅读器书签可编辑标题与备注）：`bookmarks` 加
 // `custom_title` / `note` / `text_edited_at` 三列。
 //
-// 段 2（反馈 b-dEyxLcFh）：`media_collections` 加作品级内容语言与它的改动戳。
-//
-// 段 3（反馈 9NDvo0LHas）：`galgame_sessions` 加来源 `device_id`。
-//
 // 从 v187 的发布形状（`drift_schemas/drift_schema_v187.json` 的建表语句）升上来核对：存量
 // 书签与正文批注的锚点、label 原样，新列为 NULL / NULL / 0；重跑幂等、不清用户写的内容。
 import 'dart:convert';
@@ -103,73 +99,6 @@ void main() {
     expect(row.customTitle, '起的名');
     expect(row.note, '备注');
     expect(row.textEditedAt, 77);
-    await again.close();
-  });
-
-  test('段 2：存量合集的作品语言是 NULL / NULL；重跑不清用户设的', () async {
-    final raw.Database old = raw.sqlite3.open(path);
-    expect(
-      old
-          .select("PRAGMA table_info('media_collections')")
-          .map((raw.Row r) => r['name']),
-      isNot(contains('content_language')),
-    );
-    old.execute(
-      'INSERT INTO media_collections (name, collection_type, created_at) '
-      "VALUES ('S', 'playlist', 1)",
-    );
-    old.close();
-
-    final FushiDatabase first = open();
-    final MediaCollectionRow row =
-        (await first.getAllMediaCollections()).single;
-    expect(row.name, 'S');
-    expect(row.contentLanguage, isNull);
-    expect(row.contentLanguageUpdatedAt, isNull);
-    await first.updateMediaCollectionContentLanguage(row.id, 'ja', nowMs: 9);
-    await first.customStatement('PRAGMA user_version = 187');
-    await first.close();
-
-    final FushiDatabase again = open();
-    final MediaCollectionRow kept =
-        (await again.getAllMediaCollections()).single;
-    expect(kept.contentLanguage, 'ja');
-    expect(kept.contentLanguageUpdatedAt, 9);
-    await again.close();
-  });
-
-  test('段 3：存量游玩会话的来源是空串；重跑不清补记的来源', () async {
-    final raw.Database old = raw.sqlite3.open(path);
-    expect(
-      old
-          .select("PRAGMA table_info('galgame_sessions')")
-          .map((raw.Row r) => r['name']),
-      isNot(contains('device_id')),
-    );
-    old.execute(
-      'INSERT INTO galgame_sessions (game_id, start_ms, end_ms, '
-      "duration_seconds, date_key) VALUES ('g1', 1000, 61000, 60, '2026-12-01')",
-    );
-    old.close();
-
-    final FushiDatabase first = open();
-    final GalgameSessionRow row = await first
-        .select(first.galgameSessions)
-        .getSingle();
-    expect(row.deviceId, '');
-    expect(StudyEntryOrigin.of(row.deviceId), StudyEntryOrigin.recorded);
-    expect((row.startMs, row.endMs, row.durationSeconds), (1000, 61000, 60));
-    await first.customStatement(
-      "UPDATE galgame_sessions SET device_id = 'manual:x'",
-    );
-    await first.customStatement('PRAGMA user_version = 187');
-    await first.close();
-
-    final FushiDatabase again = open();
-    expect(
-      (await again.select(again.galgameSessions).getSingle()).deviceId,
-      'manual:x',
-    );
     await again.close();
   });
 }

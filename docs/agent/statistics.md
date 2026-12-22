@@ -70,7 +70,7 @@
 统计中心四个 tab 的范围条行尾 / 空数据态顶部都有「补记学习」（`stat_manual_entry_dialog.dart`），写入只经引擎 `saveManualStudyEntry`（`packages/fushi_engine/lib/stats/manual_study_entry.dart`）。
 
 - **来源标识**只有一处：`device_id`，解读只经 `StudyEntryOrigin.of`——`manual:<补记 id>` 手动补记、`import:<来源>` 文件导入、其余是计时器记下的。不另开列：段会经旧版对端来回传，旧端不认识的列会丢，补记随后就会漏进排行榜。每次补记一个独立 id，所以不与别的会话归并、能单独撤销（撤销 = 会话列表里删这一行，同一个 DAO 入口）。
-- **游戏**：时长照旧只有 `galgame_sessions` 一本账（v188 加 `device_id`），字数进同 `device_id` 的段；只能选库里的游戏。书 / 视频可以只填标题，`media_key` = `manual:<随机 id>`，同名再补记沿用。
+- **游戏**：时长照旧只有 `galgame_sessions` 一本账（v189 加 `device_id`），字数进同 `device_id` 的段；只能选库里的游戏。书 / 视频可以只填标题，`media_key` = `manual:<随机 id>`，同名再补记沿用。
 - **查重**：同一部作品同一时段已有记录 → 拒绝；别的作品占着 → 提示，用户确认才写。legacy 按天行没有时刻，查不到；正在进行、还没落库的游玩会话也查不到。
 - **墓碑**：清空过这部作品之后补更早的时段会被墓碑压掉，直接告诉用户，不写。
 - **排行榜不上报**：`buildLocalShelf` 用 `loadStatFacts(includeManual: false)` 取字数 / 时长 / 每日字数 / 最后活跃；「作品归哪个 Profile」的判定仍把补记算进去。其它消费方（统计页、目标、日历、小组件）照常算补记。

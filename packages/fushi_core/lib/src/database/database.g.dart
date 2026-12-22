@@ -10847,7 +10847,7 @@ class MediaCollectionRow extends DataClass
   /// nullable 无 default → 旧库既有行全 NULL = 行为与旧版一致。
   final String? subtitleReleaseGroup;
 
-  /// 整部作品的默认内容语言（BCP-47，schema v188，反馈 b-dEyxLcFh）。成员没有自己的
+  /// 整部作品的默认内容语言（BCP-47，schema v189，反馈 b-dEyxLcFh）。成员没有自己的
   /// 内容语言（`EpubBooks` / `SrtBooks` / `VideoBooks` 的 `language` 为空）时继承它，
   /// 读取一律经 [WorkContentLanguages]，不往成员行里写。NULL = 没设。
   ///
@@ -43696,7 +43696,7 @@ class GalgameSessionRow extends DataClass
   /// 行，统计页 / 会话流靠它显示名字而不是裸 id。
   final String gameTitle;
 
-  /// v188（反馈 9NDvo0LHas）：这次游玩从哪来，解读只经 [StudyEntryOrigin.of]，与
+  /// v189（反馈 9NDvo0LHas）：这次游玩从哪来，解读只经 [StudyEntryOrigin.of]，与
   /// [StudySegments.deviceId] 同律。空串 = 计时器记下的；`manual:<id>` = 统计中心手动
   /// 补记的，同一次补记的字数段带同一个值。游玩会话不出本机，不记真实设备 id。
   final String deviceId;

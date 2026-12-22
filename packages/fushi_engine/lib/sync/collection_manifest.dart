@@ -216,7 +216,7 @@ class CollectionManifestEntry {
   /// 这个字段：照旧把无成员活条目当壳剪掉，不受影响（旧版本来就同步不了空合集）。
   final int? createdEmptyAt;
 
-  /// 整部作品的默认内容语言（schema v188，反馈 b-dEyxLcFh）与它的改动戳。整值 LWW：
+  /// 整部作品的默认内容语言（schema v189，反馈 b-dEyxLcFh）与它的改动戳。整值 LWW：
   /// 戳新者连值带戳整份胜出（[compareSyncStamps]），「戳 > 0 而值为 null」= 用户清掉了。
   /// 戳 0 = 没设过 / 旧对端没说，永远输给说了的。wire 只增字段，没设过时两个键都不写。
   /// 只管作品这一层：单集自己的语言不进清单，合并也不会改它。
@@ -329,7 +329,7 @@ class CollectionManifestEntry {
         final int at when at >= 0 => at,
         _ => null,
       },
-      // v188 additive 字段：戳缺 / 非法按 0（没设过），此时值也不认——没有戳的值无从比较。
+      // v189 additive 字段：戳缺 / 非法按 0（没设过），此时值也不认——没有戳的值无从比较。
       contentLanguage: _positiveStamp(json['contentLanguageUpdatedAt']) == 0
           ? null
           : _nonEmptyString(json['contentLanguage']),
@@ -403,7 +403,7 @@ class CollectionManifestEntry {
       if (autoPruned) 'autoPruned': true,
       // BUG-5715：缺省不写 key，非空合集的 JSON 与加字段前逐字节相同。
       if (createdEmptyAt != null) 'createdEmptyAt': createdEmptyAt,
-      // v188：没设过不写 key。
+      // v189：没设过不写 key。
       if (contentLanguageUpdatedAt > 0) ...<String, dynamic>{
         'contentLanguage': ?contentLanguage,
         'contentLanguageUpdatedAt': contentLanguageUpdatedAt,

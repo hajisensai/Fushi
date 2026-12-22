@@ -1249,7 +1249,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
     ),
   );
 
-  /// 设 / 清整部作品的默认内容语言（schema v188）。只写合集这一行：成员没有自己的
+  /// 设 / 清整部作品的默认内容语言（schema v189）。只写合集这一行：成员没有自己的
   /// 语言时读取侧继承（[WorkContentLanguages]），成员已设的值不动。[language] 为 null
   /// = 清除；清除同样推进戳，才能跨端胜过对端的旧值。
   ///
