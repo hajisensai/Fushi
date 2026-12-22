@@ -998,6 +998,29 @@ fn a_write_outside_the_cache_layer_still_invalidates_the_stats_cache() {
     );
 }
 
+/// 浏览与统计命令带着没见过的 `seriesRev` 来：先要整表（`needSeries`），给过一次两边都不再要（`store/series.rs`）。
+#[test]
+fn browse_and_stats_ask_once_for_a_new_series_revision() {
+    let m = migrated();
+    let mut sreq = stats_req();
+    sreq["now"] = json!(T1);
+    let plain = g4(m.h, "stats_rows", T1, sreq.clone());
+    let need = json!({"needSeries": true});
+    let mut breq = browse_req(json!({"now": T1, "seriesRev": "r1"}));
+    assert_eq!(g4(m.h, "browse_query", T1, breq.clone()), need);
+    breq["series"] = json!({"nope": "Series"});
+    assert_eq!(
+        g4(m.h, "browse_query", T1, breq.clone())["gen"].is_u64(),
+        true
+    );
+    breq.as_object_mut().unwrap().remove("series");
+    assert_eq!(g4(m.h, "browse_query", T1, breq)["gen"].is_u64(), true);
+    sreq["seriesRev"] = json!("r1");
+    assert_eq!(g4(m.h, "stats_rows", T1, sreq.clone()), plain);
+    sreq["seriesRev"] = json!("r2");
+    assert_eq!(g4(m.h, "stats_rows", T1, sreq), need);
+}
+
 /// 同一个目录开 Primary 与 Secondary：Secondary 先把统计原料读进它自己的缓存，Primary 作答一次；Secondary 的写入代数
 /// 没动，再读时靠缓存层代号认出别的进程的写入，拿到新的复习（去掉缓存键里的缓存层代号这条就红）。
 #[test]

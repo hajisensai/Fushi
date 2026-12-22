@@ -6,7 +6,7 @@ import 'package:fushi/src/media/collections/collection_continue.dart'
 import 'package:fushi/src/media/collections/collection_episode_slot.dart'
     show remoteEpisodesMirroredLocally;
 import 'package:fushi/src/media/privacy/media_visibility.dart';
-import 'package:fushi/src/media/video/video_folder_collection_policy.dart'
+import 'package:fushi_engine/media/video/video_folder_collection_policy.dart'
     show applyVideoFolderCollectionPolicy;
 import 'package:fushi/src/media/video/video_home_layout.dart';
 import 'package:fushi/src/media/video/video_library_memo.dart'

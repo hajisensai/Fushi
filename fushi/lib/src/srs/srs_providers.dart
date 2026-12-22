@@ -23,6 +23,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart'
     show ResultSetImplementation, TableUpdateQuery;
+import 'package:fushi_engine/media/video/video_series_index.dart';
 import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'package:flutter/foundation.dart'
     show ChangeNotifier, ValueListenable, ValueNotifier, visibleForTesting;
@@ -380,6 +381,17 @@ final FutureProvider<SrsStorage?> srsStorageProvider =
       return ref.read(appProvider).srsStorage.acquire();
     });
 
+/// 复习出处的系列名来源：本机视频库（反馈 MCJLSBR5Wg，BUG-6332）。
+final Provider<VideoSeriesIndexSource> srsVideoSeriesIndexProvider =
+    Provider<VideoSeriesIndexSource>((Ref ref) {
+      final AppModel app = ref.read(appProvider);
+      final VideoSeriesIndexSource source = VideoSeriesIndexSource(
+        () => app.database,
+      );
+      ref.onDispose(source.dispose);
+      return source;
+    });
+
 /// 各配置的复习副本登记处（见 srs_profile_stores.dart）：App 激活配置的副本经它打开，浏览器扩展
 /// 按所选（非激活）配置制卡时经它在同一个 srs.db 句柄上取那个配置的副本。进程级常驻。
 final Provider<SrsProfileStores> srsProfileStoresProvider =
@@ -391,6 +403,7 @@ final Provider<SrsProfileStores> srsProfileStoresProvider =
           deviceId: () => SyncRepository(app.database).getOrCreateDeviceId(),
           supportRoot: () => ref.read(srsSupportRootProvider)(),
           engine: () => ref.read(srsEngineProvider),
+          series: () => ref.read(srsVideoSeriesIndexProvider),
         ),
       );
     });
@@ -532,6 +545,7 @@ srsStoreProvider = FutureProvider<SrsDbStore?>((Ref ref) async {
       fallbackRolloverHour: rolloverHour,
       // 释义样式去重：共享样式文件与卡片媒体同目录（随媒体同步 / 备份走）。
       styles: SrsStyleStore(SrsStyleStore.directoryFor(support, profileUid)),
+      series: ref.read(srsVideoSeriesIndexProvider),
     ),
   );
   // 后台维护在 store 换掉（切 profile / 关模块）或副本开始作废时停下，下次从断点续。（协议 3 的存量样式去重

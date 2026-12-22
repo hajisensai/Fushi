@@ -48,6 +48,12 @@ const String _kFullHashPrefix = 'sha256:';
 bool isFullVideoContentHash(String fingerprint) =>
     fingerprint.startsWith(_kFullHashPrefix);
 
+/// [fingerprint] 里整文件 SHA-256 的十六进制（制卡写进出处的就是它，不带算法前缀）；没有整文件哈希时 null。
+String? fullVideoContentHashOf(String? fingerprint) =>
+    fingerprint != null && isFullVideoContentHash(fingerprint)
+    ? fingerprint.substring(_kFullHashPrefix.length)
+    : null;
+
 /// 一个文件此刻的内容指纹。
 @immutable
 class VideoContentFingerprint {

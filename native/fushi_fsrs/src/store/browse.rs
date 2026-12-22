@@ -37,6 +37,7 @@ use crate::registers::{self, StoredEdit};
 use crate::search::{self, Corpus, DUE_NONE, Needs};
 use crate::store::SrsCore;
 use crate::store::queue::{Dirty, LEARN_AHEAD_MS};
+use crate::store::series::SeriesIndex;
 #[cfg(test)]
 use crate::store::sync2::sql;
 
@@ -309,6 +310,14 @@ pub(crate) fn source_key(v: &Value) -> Option<(String, String)> {
         Some(series) => (format!("{}::{series}", item.1), item.1),
         None => item,
     })
+}
+
+/// 出处按宿主的系列表定好系列名（`store/series.rs`）；没有表就原样。
+fn with_series(series: Option<&SeriesIndex>, source: Value) -> Value {
+    match series {
+        Some(s) => s.apply(source),
+        None => source,
+    }
 }
 
 /// 出处的系列名（`SrsSourceRef.seriesTitle`：字符串、去两侧空白后非空；否则没有系列）。
@@ -1505,6 +1514,8 @@ pub(crate) struct Sessions {
     owners: HashMap<String, HashSet<String>>,
     /// 整份建会话的次数（`browse_stats`）。
     built: u64,
+    /// 下一条命令用的系列表（`store/series.rs`；命令层按请求定）。
+    series: Option<Arc<SeriesIndex>>,
 }
 
 /// 一个 profile 的浏览会话。
@@ -1534,6 +1545,8 @@ pub(crate) struct Session {
     stamp: i64,
     /// RWKV 回忆率表（[Recall]）。
     recall: Recall,
+    /// 已装的出处按哪份系列表定的系列名（[Session::set_series]）。
+    series: Option<Arc<SeriesIndex>>,
 }
 
 /// 按笔记读修改记录（[notes] = None：本 profile 全部笔记；[keys] 非空 = 只读这几个原样的字段键），每条笔记的记录
@@ -1848,6 +1861,7 @@ impl Session {
             detail: HashMap::new(),
             stamp: 0,
             recall: Recall::default(),
+            series: None,
         };
         src.notes(None, &mut |n| {
             s.note_at.insert(n.id.clone(), s.notes.len() as u32);
@@ -2052,9 +2066,23 @@ impl Session {
         }
     }
 
-    /// 从修改记录读出处寄存器（[notes] = None：全部笔记）。
+    /// 换系列表：装过的出处作废（系列名由这份表定），结果要重算；版本没变什么都不做。
+    fn set_series(&mut self, series: Option<&Arc<SeriesIndex>>) {
+        if self.series.as_ref().map(|s| s.rev()) == series.map(|s| s.rev()) {
+            return;
+        }
+        self.series = series.cloned();
+        self.sources = false;
+        self.detail.clear();
+        for r in &mut self.results {
+            r.stale = true;
+        }
+    }
+
+    /// 从修改记录读出处寄存器（[notes] = None：全部笔记），系列名按 [Session::series] 定。
     fn load_sources(&mut self, src: &dyn Source, notes: Option<&[String]>) -> Result<(), String> {
         self.for_notes(notes, |n| n.source = None);
+        let series = self.series.clone();
         src.edits(notes, &["source".to_owned()], &mut |id, stored| {
             let (_, _, source) = registers::note_browse_detail(stored)?;
             let Some(&slot) = self.note_at.get(id) else {
@@ -2063,7 +2091,7 @@ impl Session {
             self.notes[slot as usize]
                 .as_mut()
                 .expect("indexed note")
-                .source = (!source.is_null()).then_some(source);
+                .source = (!source.is_null()).then(|| with_series(series.as_deref(), source));
             Ok(())
         })
     }
@@ -2098,6 +2126,7 @@ impl Session {
                 },
             );
         }
+        let series = self.series.clone();
         let detail = &mut self.detail;
         src.edits(Some(&missing), &[], &mut |id, stored| {
             let (values, modified, source) = registers::note_browse_detail(stored)?;
@@ -2109,7 +2138,7 @@ impl Session {
                         .filter_map(|(id, raw)| Some((id, FieldDigest::of(&raw)?)))
                         .collect(),
                     modified,
-                    source,
+                    source: with_series(series.as_deref(), source),
                 };
             }
             Ok(())
@@ -3333,6 +3362,11 @@ impl Sessions {
         json!({"released": last})
     }
 
+    /// 之后的命令用哪份系列表（`store/series.rs`）。
+    pub(crate) fn set_series(&mut self, series: Option<Arc<SeriesIndex>>) {
+        self.series = series;
+    }
+
     /// `browse_stats`：会话在不在、整份建会话的次数、这个会话整份建语料的次数、持有者。
     pub(crate) fn stats(&self, key: &str) -> Value {
         let mut owners: Vec<&String> = self.owners.get(key).into_iter().flatten().collect();
@@ -3368,6 +3402,7 @@ impl Sessions {
         let Sessions {
             live: sessions,
             built,
+            series,
             ..
         } = self;
         let (dirty, stamp) = refresh(sessions.get(key))?;
@@ -3393,6 +3428,7 @@ impl Sessions {
         }
         let s = sessions.get_mut(key).expect("session");
         s.stamp = stamp;
+        s.set_series(series.as_ref());
         let out = match op {
             "browse_query" => {
                 // 同一条查询、会话也没变（预览返回之类没有写入的刷新）：直接给回上次的结果。

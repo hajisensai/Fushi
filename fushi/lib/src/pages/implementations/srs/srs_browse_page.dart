@@ -1001,7 +1001,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
   }
 
   /// 出处视图「只复习这一作」：在这部作品的卡所在牌组的最近公共祖先上开一轮自定义学习，只出这部作品今天到期的
-  /// 复习卡与学习卡（内核 study.rs `CustomStudy` 的 `source`，按笔记缓存行的出处键查；不建筛选牌组、不挪卡）。
+  /// 复习卡与学习卡（内核 study.rs `CustomStudy` 的 `notes`：出处视图里这一组此刻的笔记；不建筛选牌组、不挪卡）。
   /// 卡分在几个顶层牌组里时让用户挑一个。
   Future<void> _reviewSource(SrsBrowseSourceGroup group) async {
     final String? key = group.key;
@@ -1026,6 +1026,14 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
       );
       if (deckId == null || !mounted) return;
     }
+    final SrsBrowseSession session = SrsBrowseSession(store);
+    final List<String> notes;
+    try {
+      notes = await session.noteIdsOfSource(key);
+    } finally {
+      await session.close();
+    }
+    if (!mounted) return;
     final SrsCustomStudy custom = SrsCustomStudy(
       mode: SrsCustomStudyMode.filter,
       sinceMs: store.now().$1,
@@ -1035,6 +1043,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
         SrsCustomStudyState.learning,
       },
       source: key,
+      notes: notes,
     );
     final String id = deckId;
     await srsPushPage<void>(

@@ -46,6 +46,7 @@ use super::files::{self, OpenError, OpenMode};
 use super::migrate;
 use super::schema::{self, sql};
 use super::truth::Truth;
+use crate::store::series::SeriesIndex;
 use crate::store::stats::Snapshot;
 use crate::store::{CLOSED, MmapRole};
 
@@ -269,6 +270,10 @@ pub struct G4Core {
     pub(super) study: Arc<crate::store::queue::StudyHub>,
     /// 统计原料缓存（最近一份）。
     pub(super) stats: Mutex<Option<StatsEntry>>,
+    /// 宿主给的系列表（`store/series.rs`），浏览会话与统计共用；一个打开的库文件只有一个宿主。
+    pub(super) series: Mutex<Option<Arc<SeriesIndex>>>,
+    /// 统计按系列计时读过的出处身份（`cmd/stats.rs` `series_titles`），`stats_release` 丢掉。
+    pub(super) stats_media: Mutex<super::cmd::stats::MediaMemo>,
     /// 写入代数：每条写命令提交之后 +1（模块文件头）。
     pub(super) writes: AtomicU64,
     bulk: Mutex<Bulk>,
@@ -409,6 +414,8 @@ impl G4Core {
             browse: Mutex::new(Browse::new()),
             study,
             stats: Mutex::new(None),
+            series: Mutex::new(None),
+            stats_media: Mutex::default(),
             writes: AtomicU64::new(0),
             bulk: Mutex::new(Bulk::default()),
             refresh: Mutex::new(super::refresh::Refresh::new()),

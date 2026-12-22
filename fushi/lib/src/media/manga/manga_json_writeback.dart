@@ -21,13 +21,13 @@
 ///      章节引导重写随「先下载再读」一起删除）
 ///    - `library/manga_chapter_storage.dart` 的 `deleteChapterDownload`（删章目录）
 ///    - `manga_ocr_wizard_dialog.dart` 的 `_writeManagedMangaJson`（向导对已入库书落盘）
+///    - 引擎 `MangaImporter` 的就地重建（来源里的卷变了：并进旧 OCR 后整目录换新）
 ///
 ///    其中向导那条是**整份覆写**：不进锁就会整段吞掉几何回填刚落盘的改动。
 /// 2. **原子落盘**：先写 `<path>.tmp` 再 rename **直接覆盖**（不 delete），崩溃/断电
 ///    不会留下截断的 manga.json，也不会留下「目标暂时不存在」的窗口。
 library;
 
-import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
@@ -37,31 +37,8 @@ import 'package:fushi_engine/media/manga/manga_pdf_text_layer.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
-/// 进程内 per-path 写锁（规范化路径 → 链尾 Future）。
-final Map<String, Future<void>> _mangaJsonWriteChains =
-    <String, Future<void>>{};
-
-/// 同一 manga.json 的写操作串行化执行 [action]。
-///
-/// 链尾登记在第一个 `await` 之前**同步**完成，故并发调用严格排队；用
-/// `whenComplete` 而非 `then` ⇒ 失败**不毒化链**（异常原样传给各自调用方，后继者
-/// 照常放行）；清理链尾时用 `identical` 判定，避免误删后来者登记的链尾。
-Future<T> runExclusiveOnMangaJson<T>(
-  String mangaJsonPath,
-  Future<T> Function() action,
-) {
-  final String key = p.canonicalize(mangaJsonPath);
-  final Future<void> previous =
-      _mangaJsonWriteChains[key] ?? Future<void>.value();
-  final Completer<void> gate = Completer<void>();
-  _mangaJsonWriteChains[key] = gate.future;
-  return previous.then((_) => action()).whenComplete(() {
-    gate.complete();
-    if (identical(_mangaJsonWriteChains[key], gate.future)) {
-      _mangaJsonWriteChains.remove(key);
-    }
-  });
-}
+export 'package:fushi_engine/media/manga/manga_json_lock.dart'
+    show runExclusiveOnMangaJson;
 
 /// 整份 manga.json 的解析下放后台 isolate（几 MB 的 JSON 在 UI isolate 上解析是
 /// 一次可见的卡顿）。顶层函数：闭包只捕获 [source]，恒可发送。
