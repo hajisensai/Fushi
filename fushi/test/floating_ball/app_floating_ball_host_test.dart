@@ -16,6 +16,7 @@ import 'package:fushi/src/floating_ball/floating_ball_config.dart';
 import 'package:fushi/src/floating_ball/floating_ball_scene.dart';
 import 'package:fushi/src/lookup/global_lookup_channel.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
+import 'package:fushi/src/lookup/global_lookup_render.dart' show OverlayNotice;
 import 'package:fushi/src/lookup/main_window_excursion.dart'
     show LookupCardSuspension, OverlayExcursionContext;
 import 'package:fushi/src/lookup/overlay_bridge_handlers.dart'
@@ -1559,6 +1560,26 @@ void main() {
         expect(DesktopLookupService.instance.pendingText, isNull);
       });
 
+      // BUG-6296：球上的动作没有结果可给时必须说出来，不许静默返回。
+      testWidgets('剪贴板没有文字：覆盖窗里提示，不唤起主窗', (WidgetTester tester) async {
+        mockClipboard(tester, '  ');
+        await pumpHost(tester);
+        await tapAction(tester, 'clipboard');
+        expect(target.log, <String>['notice']);
+        expect(target.notices.single.title, t.floating_ball_clipboard_empty);
+      });
+
+      for (final String id in <String>['popup_lookup', 'screen_ocr']) {
+        testWidgets('$id：覆盖窗没起来时唤起主窗说明', (WidgetTester tester) async {
+          target.overlayAvailable = false;
+          await pumpHost(tester);
+          await tapAction(tester, id);
+          expect(target.log, <String>['front']);
+          await tester.pump();
+          expect(find.text(t.lookup_overlay_unavailable), findsOneWidget);
+        });
+      }
+
       testWidgets('剪贴板：覆盖窗不可用时退回主窗，走整句查词路径', (WidgetTester tester) async {
         target.overlayAvailable = false;
         mockClipboard(tester, ' 猫が好き ');
@@ -2712,6 +2733,15 @@ class _RecordingActionTarget extends DesktopSystemBallActionTarget {
 
   @override
   Future<void> lookupSelection() async => log.add('selection');
+
+  final List<OverlayNotice> notices = <OverlayNotice>[];
+
+  @override
+  Future<bool> showNotice(OverlayNotice notice) async {
+    log.add('notice');
+    notices.add(notice);
+    return true;
+  }
 
   @override
   Future<bool> lookupWholeText(

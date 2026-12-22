@@ -36,6 +36,7 @@
   "lookup_hover_leave_resume_hint": "Sau khi tra từ bằng di chuột, di con trỏ ra khỏi phụ đề và cửa sổ tra từ sẽ đóng nó và tiếp tục phát",
   "lookup_idle_hint": "Nhập ở trên, dán từ bộ nhớ tạm, hoặc chọn một từ gần đây.",
   "lookup_idle_title": "Tra một từ",
+  "lookup_overlay_unavailable": "Cửa sổ tra từ chưa khởi động. Hãy khởi động lại Fushi rồi thử lại.",
   "lookup_page_auto_show_keyboard": "Tập trung vào ô tìm kiếm khi mở Tra từ",
   "lookup_page_auto_show_keyboard_hint": "Opening Lookup or clearing a search puts the cursor in the search box (on phones this pops up the keyboard). When off, tap the search box to type",
   "lookup_page_hide_keyboard": "Ẩn bàn phím",
@@ -47,5 +48,9 @@
   "lookup_popup_ui_scale_hint": "Phóng to/thu nhỏ nội dung và nút trong cửa sổ tra từ, cộng thêm vào kích thước giao diện ứng dụng; kích thước cửa sổ không đổi",
   "lookup_recent_searches": "Tìm kiếm gần đây",
   "lookup_resume_restart_sentence": "Phát lại từ đầu câu sau khi tra từ",
-  "lookup_resume_restart_sentence_hint": "When the dictionary closes, replay the looked-up sentence from its start instead of continuing mid-sentence"
+  "lookup_resume_restart_sentence_hint": "When the dictionary closes, replay the looked-up sentence from its start instead of continuing mid-sentence",
+  "lookup_selection_empty_hint": "Hãy chọn văn bản trong ứng dụng khác rồi thử lại. Nếu đã chọn rồi thì ứng dụng đó không cho Fushi đọc: hãy sao chép văn bản và tra từ bảng nhớ tạm.",
+  "lookup_selection_empty_title": "Chưa chọn văn bản",
+  "lookup_selection_failed_clipboard_busy": "Ứng dụng khác đang dùng bảng nhớ tạm. Hãy thử lại sau giây lát.",
+  "lookup_selection_failed_title": "Không đọc được văn bản đã chọn"
 }

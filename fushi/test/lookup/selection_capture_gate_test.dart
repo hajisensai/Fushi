@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/lookup/selection_capture_ffi.dart';
 
@@ -69,5 +70,64 @@ void main() {
       () async => 'after',
     ).timeout(const Duration(seconds: 2));
     expect(after, 'after');
+  });
+
+  // BUG-6296：剪贴板被别的程序短暂占着时，引擎读写抛 PlatformException。旧实现让
+  // 它直接冒出去——选中了也查不到词，用户原来的剪贴板还停在被清空的状态。
+  group('剪贴板事务', () {
+    final TestDefaultBinaryMessenger messenger =
+        TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
+    late String clipboard;
+    late int readsUntilFree;
+
+    setUp(() {
+      clipboard = '用户原来的内容';
+      readsUntilFree = 0;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (
+        MethodCall call,
+      ) async {
+        if (call.method == 'Clipboard.setData') {
+          clipboard =
+              (call.arguments as Map<Object?, Object?>)['text']! as String;
+        }
+        if (call.method != 'Clipboard.getData') return null;
+        if (readsUntilFree > 0) {
+          readsUntilFree--;
+          throw PlatformException(code: 'Clipboard error');
+        }
+        return <String, Object?>{'text': clipboard};
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+    });
+
+    test('轮询中途读不到就接着读，读到选区并还原剪贴板', () async {
+      final String? text = await SelectionCapture.debugCaptureViaClipboard(() {
+        clipboard = '猫';
+        readsUntilFree = 3;
+      });
+      expect(text, '猫');
+      expect(clipboard, '用户原来的内容');
+    });
+
+    test('一直读不到：报剪贴板被占用，仍还原剪贴板', () async {
+      await expectLater(
+        SelectionCapture.debugCaptureViaClipboard(() => readsUntilFree = 1000),
+        throwsA(
+          isA<SelectionCaptureException>().having(
+            (SelectionCaptureException e) => e.failure,
+            'failure',
+            SelectionCaptureFailure.clipboardBusy,
+          ),
+        ),
+      );
+      expect(clipboard, '用户原来的内容');
+    });
+
+    test('没有选中文字：返回 null，不算失败', () async {
+      expect(await SelectionCapture.debugCaptureViaClipboard(() {}), isNull);
+      expect(clipboard, '用户原来的内容');
+    });
   });
 }

@@ -36,6 +36,7 @@
   "lookup_hover_leave_resume_hint": "Nach einem Hover-Nachschlagen schließt das Wegbewegen des Zeigers vom Untertitel und vom Nachschlagefenster dieses und setzt die Wiedergabe fort",
   "lookup_idle_hint": "Oben eingeben, aus der Zwischenablage einfügen oder ein zuletzt gesuchtes Wort wählen.",
   "lookup_idle_title": "Wort nachschlagen",
+  "lookup_overlay_unavailable": "Das Nachschlagefenster wurde nicht gestartet. Starte Fushi neu und versuche es erneut.",
   "lookup_page_auto_show_keyboard": "Suche beim Öffnen von „Nachschlagen“ fokussieren",
   "lookup_page_auto_show_keyboard_hint": "Opening Lookup or clearing a search puts the cursor in the search box (on phones this pops up the keyboard). When off, tap the search box to type",
   "lookup_page_hide_keyboard": "Tastatur ausblenden",
@@ -47,5 +48,9 @@
   "lookup_popup_ui_scale_hint": "Skaliert Popup-Inhalt und Schaltflächen zusätzlich zur App-UI-Größe; die Größe des Popup-Fensters bleibt gleich",
   "lookup_recent_searches": "Letzte Suchen",
   "lookup_resume_restart_sentence": "Satz nach dem Nachschlagen neu starten",
-  "lookup_resume_restart_sentence_hint": "When the dictionary closes, replay the looked-up sentence from its start instead of continuing mid-sentence"
+  "lookup_resume_restart_sentence_hint": "When the dictionary closes, replay the looked-up sentence from its start instead of continuing mid-sentence",
+  "lookup_selection_empty_hint": "Wähle in der anderen App Text aus und versuche es erneut. War er bereits ausgewählt, lässt die App Fushi ihn nicht lesen: Kopiere den Text und schlage stattdessen die Zwischenablage nach.",
+  "lookup_selection_empty_title": "Kein Text ausgewählt",
+  "lookup_selection_failed_clipboard_busy": "Eine andere App verwendet gerade die Zwischenablage. Versuche es gleich noch einmal.",
+  "lookup_selection_failed_title": "Der ausgewählte Text konnte nicht gelesen werden"
 }

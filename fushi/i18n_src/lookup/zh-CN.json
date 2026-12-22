@@ -36,6 +36,7 @@
   "lookup_hover_leave_resume_hint": "鼠标离开字幕与查词窗即关闭查词窗并继续播放",
   "lookup_idle_hint": "在上方输入、粘贴剪贴板，或从最近查过的词里挑一个。",
   "lookup_idle_title": "查一个词",
+  "lookup_overlay_unavailable": "查词窗口没有启动，请重启 Fushi 后再试。",
   "lookup_page_auto_show_keyboard": "进入查词页时自动聚焦搜索框",
   "lookup_page_auto_show_keyboard_hint": "打开查词页或清空查询后自动聚焦（手机上会弹出键盘）",
   "lookup_page_hide_keyboard": "收起键盘",
@@ -47,5 +48,9 @@
   "lookup_popup_ui_scale_hint": "在界面大小之上单独缩放弹窗内容与按钮，弹窗窗口尺寸不变",
   "lookup_recent_searches": "最近搜索",
   "lookup_resume_restart_sentence": "查词后从句首重播",
-  "lookup_resume_restart_sentence_hint": "关闭弹窗后从被查词所在句的开头重播"
+  "lookup_resume_restart_sentence_hint": "关闭弹窗后从被查词所在句的开头重播",
+  "lookup_selection_empty_hint": "先在其他应用里选中文字再试。如果已经选中了，说明那个应用不让 Fushi 读取：复制文字后改用剪贴板查词。",
+  "lookup_selection_empty_title": "没有选中文字",
+  "lookup_selection_failed_clipboard_busy": "剪贴板正被其他应用占用，稍后再试。",
+  "lookup_selection_failed_title": "读取选中的文字失败"
 }

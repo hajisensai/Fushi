@@ -29,6 +29,7 @@ import 'package:fushi/src/lookup/captured_context_sentences.dart';
 import 'package:fushi/src/lookup/global_lookup_channel.dart';
 import 'package:fushi/src/lookup/global_lookup_layout.dart';
 import 'package:fushi/src/lookup/global_lookup_log.dart';
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/lookup/global_lookup_render.dart';
 import 'package:fushi/src/lookup/global_lookup_stack.dart';
 import 'package:fushi/src/lookup/lookup_match_measure.dart'
@@ -63,6 +64,7 @@ import 'package:fushi/src/reader/popup_swipe_close_script.dart'
     show popupSideSwipeDismissAllowed, popupTopPullDismissAllowed;
 import 'package:fushi/src/utils/misc/dictionary_external_link.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/swipe_dismiss_threshold.dart'
     show swipeDismissThreshold;
 import 'package:fushi/src/shortcuts/global_external_lookup_route.dart';
@@ -417,6 +419,9 @@ class GlobalLookupController {
   // 根卡顶部的源文本条状态；其他根查词为 null。每次根查词重置（_lookupExternal），
   // 条上点字（sourceStripLookup）换起点后更新。
   SourceLookupStrip? _rootSourceStrip;
+
+  /// 当前根卡是一句提示而不是查词结果时的内容（见 [showNotice]）；普通查词为 null。
+  OverlayNotice? _rootNotice;
   // 拍板台 rf--UcsGta-overlay：这次根查词「抓取上下文」切好的前后句（热键查词开了抓取
   // 上下文才有）。唯一用途是卡上「高级制卡」转交主窗时随词带过去，让主窗的高级制卡
   // 对话框能加减前后句。每次根查词重置（_lookupExternal）。
@@ -453,7 +458,8 @@ class GlobalLookupController {
     final GlobalLookupRoute? route = _activeRoute;
     final bool live = route != null && GlobalLookupChannel.isRouteValid(route);
     _lookupEvents.sync(<LookupEventSurface<(int, String)>>[
-      if (live)
+      // 提示卡上没有查词，不进查词事件。
+      if (live && _rootNotice == null)
         for (final GlobalLookupFrame frame in _stack.frames)
           if (_frameResults[frame.id] case final DictionarySearchResult r)
             (
@@ -1250,12 +1256,22 @@ class GlobalLookupController {
         glog('hotkey: appModel null — abort');
         return;
       }
+      final bool permissionPaneShownBefore = _macAccessibilityPrompted;
       if (Platform.isMacOS && !await _ensureMacAccessibilityForSelection()) {
         // Showing the permission pane changes the foreground application, so
         // capturing now would read the wrong app. The user can press the same
         // hotkey again after granting access.
-        if (_isCurrentRoute) {
-          glog('hotkey: macOS Accessibility permission required — abort');
+        if (!_isCurrentRoute) return;
+        glog('hotkey: macOS Accessibility permission required — abort');
+        // The pane opens once and is itself the feedback; every later press
+        // says on screen why nothing was looked up.
+        if (permissionPaneShownBefore) {
+          shown = await _showNoticeOnRoute(
+            OverlayNotice(
+              title: t.lookup_selection_failed_title,
+              hint: t.lookup_accessibility_permission_missing,
+            ),
+          );
         }
         return;
       }
@@ -1319,12 +1335,33 @@ class GlobalLookupController {
         // stillWanted：剪贴板捕获是串行的全局事务（见 SelectionCapture 的闸门）。
         // 手柄按钮/鼠标侧键比键盘热键容易连击，排队期间本次若已被新触发取代，就
         // 别再去动一次剪贴板——反正结果下一行就会被丢弃。
-        text =
-            (await SelectionCapture.captureForegroundSelection(
-                      stillWanted: () => _isCurrentRoute,
-                    ) ??
-                    '')
-                .trim();
+        try {
+          text =
+              (await SelectionCapture.captureForegroundSelection(
+                        stillWanted: () => _isCurrentRoute,
+                      ) ??
+                      '')
+                  .trim();
+        } on SelectionCaptureException catch (e, st) {
+          ErrorLogService.instance.log(
+            'GlobalLookupController.captureSelection',
+            e,
+            st,
+          );
+          if (!_isCurrentRoute) return;
+          final OverlayNotice notice = selectionCaptureFailureNotice(e);
+          if (overlay) {
+            shown = await _showNoticeOnRoute(notice);
+          } else {
+            // The main window is already in front (see above).
+            model.requestHomeDictionaryTab(focusSearch: true);
+            FushiToast.show(
+              msg: '${notice.title}\n${notice.hint}',
+              severity: ToastSeverity.error,
+            );
+          }
+          return;
+        }
         if (!_isCurrentRoute) return;
         sentence = '';
         sentences = null;
@@ -1349,7 +1386,13 @@ class GlobalLookupController {
         return;
       }
       if (text.isEmpty) {
-        glog('hotkey: empty selection — abort');
+        glog('hotkey: empty selection — notice');
+        shown = await _showNoticeOnRoute(
+          OverlayNotice(
+            title: t.lookup_selection_empty_title,
+            hint: t.lookup_selection_empty_hint,
+          ),
+        );
         return;
       }
       // 选区与剪贴板同属「没有被点字位置的整段文字」：卡片顶部源文本条显示选区全文、
@@ -1368,11 +1411,57 @@ class GlobalLookupController {
         capturedContext: sentences,
       );
     } on Exception catch (e, st) {
-      glog('hotkey: EXCEPTION $e\n$st');
+      ErrorLogService.instance.log('GlobalLookupController.trigger', e, st);
     } finally {
       if (!shown) _endAbortedRoute(route);
     }
   }
+
+  /// 取词失败的提示文案。
+  @visibleForTesting
+  static OverlayNotice selectionCaptureFailureNotice(
+    SelectionCaptureException error,
+  ) => OverlayNotice(
+    title: t.lookup_selection_failed_title,
+    hint: switch (error.failure) {
+      SelectionCaptureFailure.clipboardBusy =>
+        t.lookup_selection_failed_clipboard_busy,
+      SelectionCaptureFailure.unavailable ||
+      SelectionCaptureFailure.native => '${error.cause ?? error}',
+    },
+  );
+
+  /// 在覆盖窗里（光标处）给一句提示，不抢前台：用户在别的程序里，主窗的提示他看不到。
+  /// 与查词卡同一个窗口、同一套路由与关闭方式（Esc / 点卡外 / 下一次查词）。覆盖窗接不了
+  /// 时返回 false，由调用方退回主窗。
+  Future<bool> showNotice(OverlayNotice notice) async {
+    if (!isAvailable || _appModel == null) return false;
+    final GlobalLookupRoute route = GlobalLookupRoute.desktop(
+      lookupEpoch: ++_desktopLookupEpoch,
+    );
+    return GlobalLookupChannel.runWithRoute(route, () async {
+      _activateRoute(route);
+      bool shown = false;
+      try {
+        shown = await _showNoticeOnRoute(notice);
+        return shown;
+      } finally {
+        if (!shown) _endAbortedRoute(route);
+      }
+    });
+  }
+
+  /// [showNotice] 的本体，跑在调用方已激活的路由上。
+  Future<bool> _showNoticeOnRoute(OverlayNotice notice) => _lookupExternal(
+    '',
+    sentence: '',
+    physicalPlacement: null,
+    autoRead: false,
+    pendingSearch: Future<DictionarySearchResult>.value(
+      DictionarySearchResult(searchTerm: ''),
+    ),
+    notice: notice,
+  );
 
   /// Returns whether macOS can read/capture the foreground app's selection.
   /// The permission request is only made after an explicit global-lookup
@@ -1890,6 +1979,8 @@ class GlobalLookupController {
     // 整段文字查词的源文本条（[lookupWholeText] / 热键选区）；[text] 恰是它的
     // `scan.query`。其余查词为 null。
     SourceLookupStrip? sourceStrip,
+    // 非 null = 这张卡只显示一句提示（[showNotice]），不是一次查词。
+    OverlayNotice? notice,
   }) async {
     final AppModel? model = _appModel;
     if (model == null) {
@@ -1927,6 +2018,7 @@ class GlobalLookupController {
       }
       _currentSentence = sentence;
       _rootSourceStrip = sourceStrip;
+      _rootNotice = notice;
       _currentCapturedContext = capturedContext;
       _currentMiningHandler = miningHandler;
       _currentHostModule = hostModule;
@@ -1972,7 +2064,7 @@ class GlobalLookupController {
       // its iframe shows popup.js's own no-results card (see _resetStackRoot).
       _resetStackRoot(text, result);
       _settleRootSourceStrip(model, result);
-      _recordLookupCount();
+      if (notice == null) _recordLookupCount();
 
       // TODO-1095 — a fresh lookup must reset the host route/bbox/content gate.
       // Do not send beginLookup as a separate RenderJson call here: on a cold or
@@ -2182,6 +2274,7 @@ class GlobalLookupController {
       return true;
     } on Exception catch (e, st) {
       // 业务失败（查词 / 渲染 / 窗口通道）：收起卡片，这次查词算没成。
+      ErrorLogService.instance.log('GlobalLookupController.lookup', e, st);
       await _abandonFailedLookup(e, st);
       return false;
     } catch (e, st) {
@@ -3361,6 +3454,7 @@ class GlobalLookupController {
           sourceStrip: frame.id == kGlobalLookupRootFrameId
               ? _visibleRootSourceStrip
               : null,
+          notice: frame.id == kGlobalLookupRootFrameId ? _rootNotice : null,
         ),
       );
     }

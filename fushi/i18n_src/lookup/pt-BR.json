@@ -36,6 +36,7 @@
   "lookup_hover_leave_resume_hint": "Após uma consulta por hover, mover o ponteiro para longe da legenda e da janela de consulta a fecha e retoma a reprodução",
   "lookup_idle_hint": "Digite acima, cole da área de transferência ou escolha uma palavra recente.",
   "lookup_idle_title": "Consultar uma palavra",
+  "lookup_overlay_unavailable": "A janela de consulta não foi iniciada. Reinicie o Fushi e tente de novo.",
   "lookup_page_auto_show_keyboard": "Focar a busca ao abrir Consultar",
   "lookup_page_auto_show_keyboard_hint": "Opening Lookup or clearing a search puts the cursor in the search box (on phones this pops up the keyboard). When off, tap the search box to type",
   "lookup_page_hide_keyboard": "Ocultar teclado",
@@ -47,5 +48,9 @@
   "lookup_popup_ui_scale_hint": "Dimensiona o conteúdo e os botões do pop-up além do tamanho da interface do app; o tamanho da janela do pop-up não muda",
   "lookup_recent_searches": "Buscas recentes",
   "lookup_resume_restart_sentence": "Reiniciar a frase após a consulta",
-  "lookup_resume_restart_sentence_hint": "When the dictionary closes, replay the looked-up sentence from its start instead of continuing mid-sentence"
+  "lookup_resume_restart_sentence_hint": "When the dictionary closes, replay the looked-up sentence from its start instead of continuing mid-sentence",
+  "lookup_selection_empty_hint": "Selecione o texto no outro app e tente de novo. Se já estava selecionado, esse app não deixa o Fushi lê-lo: copie o texto e pesquise a área de transferência.",
+  "lookup_selection_empty_title": "Nenhum texto selecionado",
+  "lookup_selection_failed_clipboard_busy": "Outro app está usando a área de transferência. Tente de novo em instantes.",
+  "lookup_selection_failed_title": "Não foi possível ler o texto selecionado"
 }
