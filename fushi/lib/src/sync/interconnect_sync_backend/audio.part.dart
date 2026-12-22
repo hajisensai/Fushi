@@ -116,12 +116,10 @@ mixin _AudioEndpoints on _InterconnectSession {
   /// 把本地 [file] 推送到对端 host，导入 bookKey 为 [bookKey] 的有声书。
   /// [presentSinceAt] 同 [putRemoteBook]（删除墓碑闸门，反馈 Et3pmRzo0k）。
   ///
-  /// 返回 host 导入后这本书的内容版本（响应头 [kAssetContentRevisionHeader]）；旧 host
-  /// 不回 → null（调用方要的话再读一次清单）。
-  ///
   /// [expected] 非 null 时作为前提发给 host（[kExpectedContentRevisionHeader]）。host 那本
-  /// 正在播、或已不是那一版时抛 [SyncPushDeferredError]，host 那份没动。
-  Future<String?> putRemoteAudiobook(
+  /// 正在播（423）、或已不是那一版（412）时返回 [AudiobookPushDeferred]：host 那份没动，
+  /// 不是失败；其余非成功应答照旧抛。
+  Future<AudiobookPushResult> putRemoteAudiobook(
     String bookKey,
     File file, {
     int? presentSinceAt,
@@ -154,14 +152,16 @@ mixin _AudioEndpoints on _InterconnectSession {
     );
     final _HostReply res = await _sendUnbounded(req);
     if (res.statusCode == 423 || res.statusCode == 412) {
-      throw SyncPushDeferredError(
+      return AudiobookPushDeferred(
         'PUT /api/library/audiobooks/$bookKey deferred: '
         'HTTP ${res.statusCode}',
       );
     }
     _checkReply(res, 'PUT /api/library/audiobooks/$bookKey');
     final String? revision = res.header(kAssetContentRevisionHeader)?.trim();
-    return revision == null || revision.isEmpty ? null : revision;
+    return AudiobookPushed(
+      hostRevision: revision == null || revision.isEmpty ? null : revision,
+    );
   }
 
   /// 通知对端 host 删除 bookKey 为 [bookKey] 的有声书。

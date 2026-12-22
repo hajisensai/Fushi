@@ -118,17 +118,51 @@ Future<void> _seedHostBookWithContent({
 /// 构造并认证一个 [InterconnectSyncBackend]，fake probe 总返回 true。配对写进 [db]
 /// （省略时另开一个库）：要按 host 记账（有声书版本记录等）的用例传本机库——产品里
 /// 会话与同步编排读写的是同一个库，host 键在那里按配对账本规范化（批 3 B5）。
+/// 旧 host：PUT 应答不带内容版本；推过之后读有声书清单一律失败。
+class _OldHostListFailsAfterPush extends InterconnectSyncBackend {
+  _OldHostListFailsAfterPush(super.probe) : super.withProbe();
+
+  bool _pushed = false;
+
+  @override
+  Future<AudiobookPushResult> putRemoteAudiobook(
+    String bookKey,
+    File file, {
+    int? presentSinceAt,
+    AudiobookExpectedContent? expected,
+    SyncTransferProgress? onProgress,
+  }) async {
+    await super.putRemoteAudiobook(
+      bookKey,
+      file,
+      presentSinceAt: presentSinceAt,
+      expected: expected,
+      onProgress: onProgress,
+    );
+    _pushed = true;
+    return const AudiobookPushed(hostRevision: null);
+  }
+
+  @override
+  Future<List<RemoteAudiobookInfo>> listRemoteAudiobooks() async {
+    if (_pushed) throw SyncBackendError('list failed');
+    return super.listRemoteAudiobooks();
+  }
+}
+
 Future<InterconnectSyncBackend> _buildClientBackend({
   required String base,
   required String token,
   FushiDatabase? db,
+  InterconnectSyncBackend Function(FushiProbe probe) create =
+      InterconnectSyncBackend.withProbe,
 }) async {
   final SyncRepository repo = SyncRepository(db ?? _memDb());
   await repo.setFushiClientUrls(<FushiClientUrl>[
     FushiClientUrl(url: base, enabled: true),
   ]);
   await repo.applyManualFushiClientToken(token);
-  final InterconnectSyncBackend backend = InterconnectSyncBackend.withProbe(
+  final InterconnectSyncBackend backend = create(
     (String u, String t) async => true,
   );
   await backend.restoreAuth(repo);
@@ -1780,9 +1814,9 @@ void main() {
         srtBookUid: 'srtbook_epub_HostAudioBook',
         outputFile: pkg,
       );
-      await expectLater(
-        backend.putRemoteAudiobook('HostAudioBook', pkg),
-        throwsA(isA<SyncPushDeferredError>()),
+      expect(
+        await backend.putRemoteAudiobook('HostAudioBook', pkg),
+        isA<AudiobookPushDeferred>(),
       );
       expect(hostPlayer.released, isEmpty);
       final AudiobookRow hostAfter = (await hostDb.getAudiobookByBookKey(
@@ -1832,13 +1866,13 @@ void main() {
         srtBookUid: 'srtbook_epub_HostAudioBook',
         outputFile: pkg,
       );
-      await expectLater(
-        backend.putRemoteAudiobook(
+      expect(
+        await backend.putRemoteAudiobook(
           'HostAudioBook',
           pkg,
           expected: AudiobookExpectedContent(seen),
         ),
-        throwsA(isA<SyncPushDeferredError>()),
+        isA<AudiobookPushDeferred>(),
       );
       expect(
         rootRegistry.localPathOrEmpty(
@@ -2000,12 +2034,47 @@ void main() {
         srtBookUid: 'srtbook_epub_ReplyBook',
         outputFile: pkg,
       );
-      final String? replied = await backend.putRemoteAudiobook(
+      final AudiobookPushResult pushed = await backend.putRemoteAudiobook(
         'ReplyBook',
         pkg,
       );
+      final String? replied = (pushed as AudiobookPushed).hostRevision;
       expect(replied, isNotNull);
       expect(replied, await _hostRevision(backend, 'ReplyBook'));
+    });
+
+    test('旧 host 不回版本、推完读清单又失败：记错误，推过的算数，其余书照推，旧对齐记录作废', () async {
+      final FushiDatabase localDb = _memDb();
+      addTearDown(localDb.close);
+      for (final String key in <String>['OldHostA', 'OldHostB']) {
+        await _seedLocalAudiobook(
+          localDb,
+          work,
+          bookKey: key,
+          root: Directory(p.join(work.path, 'root_$key'))
+            ..createSync(recursive: true),
+          tracks: <String>['$key.mp3'],
+        );
+      }
+      final InterconnectSyncBackend backend = await _buildClientBackend(
+        base: serverBase,
+        token: token,
+        db: localDb,
+        create: _OldHostListFailsAfterPush.new,
+      );
+      final SyncOrchestrator orch = _audioOrchestrator(
+        db: localDb,
+        backend: backend,
+        tmp: Directory(p.join(work.path, 'tmp_old_host'))..createSync(),
+        syncAudioBookFiles: true,
+      );
+      final SyncRunReport report = await _runAudiobookFiles(orch);
+      expect(report.audiobooksExported, 2);
+      expect(report.errors, hasLength(2), reason: '${report.errors}');
+      expect(report.errors, everyElement(contains('list failed')));
+      expect(await hostDb.getAudiobookByBookKey('OldHostA'), isNotNull);
+      expect(await hostDb.getAudiobookByBookKey('OldHostB'), isNotNull);
+      expect(await _records(localDb, backend), isEmpty);
     });
 
     // ── BUG-2551 自愈：union 的两侧都按「音频文件在不在」判，坏书不再是吸收态 ──

@@ -1,4 +1,4 @@
-## BUG-6283 · Windows 选文件夹对话框起始目录不存在时整个不弹（本地 Irodori 安装位置选不了）
+## BUG-6363 · Windows 选文件夹对话框起始目录不存在时整个不弹（本地 Irodori 安装位置选不了）
 - **报告**：2026-12-19（用户：Windows 上「本地 Irodori-TTS」页点安装位置没反应，选不了文件夹）
 - **真实性**：✅ 真 bug。错误日志里每点一次一条 `UncaughtZone` `Error 0x80070002: The system cannot find the file specified.`，栈
   `FilePickerWindows._checkHr` ← `_showDirectoryDialog`（`ci/patches/hosted/file_picker-8.3.7/lib/src/windows/file_picker_windows.dart:178`）

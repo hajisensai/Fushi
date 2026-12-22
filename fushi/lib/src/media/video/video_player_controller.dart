@@ -6772,10 +6772,14 @@ class VideoPlayerController extends ChangeNotifier
     return clearAbLoop();
   }
 
+  /// 把用户此刻所在的位置记下来以后再用（播放器轴毫秒）：A-B 端点、制卡试听的归位点。
+  /// 有未落地的 seek 取它的目标（见 [resumePositionMs]）；无位置时为 null。
+  // 汇点：记下的位置。
+  int? _rememberedPositionMs() => resumePositionMs?.sinkMs;
+
   /// 在当前位置标 A（清掉旧 B，重新等 B）。无位置时返回 false。
   bool setAbLoopA() {
-    // 汇点：A-B 端点（播放器轴上的记下的位置）。
-    final int? now = resumePositionMs?.sinkMs;
+    final int? now = _rememberedPositionMs();
     if (now == null) return false;
     _abLoopAMs = now;
     _abLoopBMs = null;
@@ -6787,8 +6791,7 @@ class VideoPlayerController extends ChangeNotifier
   /// 在当前位置标 B 并开始循环。没有 A、无位置或 B 不晚于 A 时返回 false。
   bool setAbLoopB() {
     final int? a = _abLoopAMs;
-    // 汇点：A-B 端点。
-    final int? now = resumePositionMs?.sinkMs;
+    final int? now = _rememberedPositionMs();
     if (a == null || now == null || now <= a) return false;
     _abLoopBMs = now;
     // 此刻就在 [A, B) 的尾部：直接武装，下一拍越过 B 即回绕。
@@ -7196,8 +7199,7 @@ class VideoPlayerController extends ChangeNotifier
   @startsPlayback
   Future<RangePlayback> previewRangeMs(int startMs, int endMs) {
     if (endMs > startMs) {
-      // 在途的 seek（用户刚点了跳转）取它的目标，不取滞后的旧位置。汇点：要放回去的位置。
-      _previewReturnMs ??= resumePositionMs?.sinkMs ?? positionMs;
+      _previewReturnMs ??= _rememberedPositionMs();
     }
     _previewSeekIssuing = true;
     try {

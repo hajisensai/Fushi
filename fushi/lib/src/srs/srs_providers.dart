@@ -361,7 +361,7 @@ srsMiningChoicesProvider = FutureProvider<SrsMiningChoices?>((Ref ref) async {
 });
 
 /// 开窗前（制卡按钮编辑器、高级制卡）确认制卡落点读得出来：卡落进 Fushi 复习且库在换代途中时出提示、返回 false，
-/// 调用方就不开窗（BUG-6276，见 [readSrsMiningTargetOrNotify]）。卡落进 Anki 时不读复习库，直接返回 true。
+/// 调用方就不开窗（BUG-6357，见 [readSrsMiningTargetOrNotify]）。卡落进 Anki 时不读复习库，直接返回 true。
 Future<bool> ensureSrsMiningTargetReadable(WidgetRef ref) async {
   if (!ref.read(miningDestinationProvider).landsInLocalReview) return true;
   return readSrsMiningTargetOrNotify(

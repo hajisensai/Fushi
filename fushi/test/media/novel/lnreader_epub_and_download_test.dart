@@ -136,7 +136,7 @@ void main() {
     expect(stripLnReaderHtml('一行<br>二行&amp;<p>三</p>'), '一行\n二行&三');
   });
 
-  // BUG-6229：语言未知不写 `und` 进文档：写了就挡住阅读器给没声明语言的章节标会话语言。
+  // BUG-6354：语言未知不写 `und` 进文档：写了就挡住阅读器给没声明语言的章节标会话语言。
   test('语言未知：dc:language 写 und，章节与目录不标 lang', () {
     final Archive archive = _unzip(
       LnReaderEpubAssembler.build(

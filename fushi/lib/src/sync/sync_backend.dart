@@ -29,11 +29,26 @@ class SyncBackendError implements Exception {
   String toString() => 'SyncBackendError: $message';
 }
 
-/// host 拒收一份推送、它那份原样没动（HTTP 423：正装在它的播放器里；412：推送方判定
-/// 之后 host 又改过，见 `kExpectedContentRevisionHeader`）。不是失败：下一轮按新的
-/// 清单重新判定。
-class SyncPushDeferredError extends SyncBackendError {
-  SyncPushDeferredError(super.message);
+/// 一次有声书推送的结果。真正的失败（断流、坏包、鉴权、被删）照旧抛异常。
+sealed class AudiobookPushResult {
+  const AudiobookPushResult();
+}
+
+/// host 收下并导入了。
+final class AudiobookPushed extends AudiobookPushResult {
+  const AudiobookPushed({required this.hostRevision});
+
+  /// host 导入后这本书的内容版本（响应头 `kAssetContentRevisionHeader`）；旧 host 不回
+  /// → null（调用方要的话再读一次清单）。
+  final String? hostRevision;
+}
+
+/// host 拒收、它那份原样没动（HTTP 423：正装在它的播放器里；412：推送方判定之后 host
+/// 又改过，见 `kExpectedContentRevisionHeader`）。不是失败：下一轮按新的清单重新判定。
+final class AudiobookPushDeferred extends AudiobookPushResult {
+  const AudiobookPushDeferred(this.reason);
+
+  final String reason;
 }
 
 /// 对端明确回了 HTTP 404（资源不存在）。是 [SyncBackendError] 的子类，既有按

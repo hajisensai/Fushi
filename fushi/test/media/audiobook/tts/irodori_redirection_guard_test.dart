@@ -6,7 +6,7 @@ import 'package:path/path.dart' as p;
 
 import '../../../helpers/redirection_guard.dart';
 
-/// BUG-6286：旧版装的 Irodori 环境经 uv 的次版本 junction 找解释器。能不能用由「本进程
+/// BUG-6366：旧版装的 Irodori 环境经 uv 的次版本 junction 找解释器。能不能用由「本进程
 /// 穿不穿得过这条 junction」决定——在真开了 RedirectionGuard 的进程里判不可用，正常进程
 /// 里照常可用（不逼所有现有 Windows 安装重建）。
 void main() {

@@ -588,7 +588,7 @@ void main() {
       expect(File(tokensPath).readAsStringSync(), originalTokens);
     });
 
-    group('没跑完的校对留下已付费的批（BUG-6285）', () {
+    group('没跑完的校对留下已付费的批（BUG-6365）', () {
       File partial() => File(p.join(dir.path, kAsrProofreadPartialFileName));
 
       AsrTranscriptProofreader reader(AiTextCompleter ai) =>

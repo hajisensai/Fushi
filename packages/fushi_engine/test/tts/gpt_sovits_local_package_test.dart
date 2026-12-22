@@ -466,7 +466,7 @@ void main() {
       );
       expect(await engine.useExisting(dir.path), isTrue);
       // 起不来不再静默放行（那样每一句都按「连不上」写成静音）：抛任务级失败，
-      // 原因是服务的失败（BUG-6286）。
+      // 原因是服务的失败（BUG-6366）。
       final Matcher unavailable = throwsA(
         isA<TtsFailure>()
             .having(

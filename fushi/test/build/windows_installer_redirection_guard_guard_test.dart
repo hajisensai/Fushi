@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
-/// BUG-6286 回归守卫：安装器不得把 RedirectionGuard 漏给它拉起的 fushi.exe。
+/// BUG-6366 回归守卫：安装器不得把 RedirectionGuard 漏给它拉起的 fushi.exe。
 ///
 /// Inno Setup 6.7 起 `[Setup] RedirectionGuard` 默认 `yes`：Setup 给自己开这项缓解，
 /// 子进程继承；不提权的安装（`PrivilegesRequired=lowest`）连 `[Run]` 的 postinstall
@@ -47,7 +47,7 @@ void main() {
       'no',
       reason:
           'Inno 默认 yes，且不提权时 [Run] postinstall 拉起的 fushi.exe 会继承，'
-          'app 与它起的服务就走不了用户目录里的 junction（BUG-6286）',
+          'app 与它起的服务就走不了用户目录里的 junction（BUG-6366）',
     );
   });
 }

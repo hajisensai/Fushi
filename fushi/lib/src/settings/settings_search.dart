@@ -213,7 +213,7 @@ const int _kSubPageMaxDepth = 3;
 /// [pageEntryIndex]：打开本子页的那条导航行在 [entries] 里的下标（顶层分类 / 导航行
 /// 不可搜时为 null）。子页里与导航行同名的行（配置项或正文条目）就是这一页本身（典型：
 /// 子页只有一块自绘列表，`searchTitle` 写的就是页名），导航行已经代表它，不再重复进
-/// 索引——否则搜页名会出两条一模一样的结果（BUG-6280「查词弹窗按钮」）。被折的行
+/// 索引——否则搜页名会出两条一模一样的结果（BUG-6361「查词弹窗按钮」）。被折的行
 /// 的说明、分区标题与选项标签并进导航行（[SettingsSearchEntry.withFoldedRow]），搜它们仍能命中。
 void _flattenPageInto(
   List<SettingsSearchEntry> entries, {

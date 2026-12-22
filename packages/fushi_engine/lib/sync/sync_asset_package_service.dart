@@ -416,6 +416,28 @@ class SyncAssetPackageService {
     return outputFile;
   }
 
+  /// 后台同步用的 [importAudioDatabasePackage]：本机这本书已不是 [expected] 那一版、或正装
+  /// 在播放器里时**返回**拒绝的原因（本机那份没动，下一轮重新判，不是失败）；装好了返回
+  /// null。坏包、断流、磁盘满等真正的失败照旧抛。
+  Future<AudiobookInstallRefused?> installAudioDatabasePackageIfUnchanged({
+    required File packageFile,
+    required Directory audioDatabaseRoot,
+    required String bookKeyOverride,
+    required AudiobookExpectedContent expected,
+  }) async {
+    try {
+      await importAudioDatabasePackage(
+        packageFile: packageFile,
+        audioDatabaseRoot: audioDatabaseRoot,
+        bookKeyOverride: bookKeyOverride,
+        expected: expected,
+      );
+      return null;
+    } on AudiobookInstallRefused catch (refused) {
+      return refused;
+    }
+  }
+
   /// Imports an audiobook package. [bookKeyOverride] re-keys the imported
   /// audiobook + cues AND the SRT book's bookKey to the importing device's own
   /// book. Cross-device sync needs this because bookKey = sanitized title is
@@ -884,7 +906,7 @@ class SyncAssetPackageService {
             uid: uid,
             bookKey: priorSrt.bookKey,
           );
-    // 包里不带正文语言（只有 cue）：与本机导入同一个判据按 cue 文字定（BUG-6229）。
+    // 包里不带正文语言（只有 cue）：与本机导入同一个判据按 cue 文字定（BUG-6354）。
     final String? bodyLanguage = priorBody != null
         ? null
         : resolveGeneratedBookLanguage(
@@ -1029,9 +1051,9 @@ class SyncAssetPackageService {
   /// （含上次安装被杀留下的半份）以待删登记给受管文件回收器；与换行同一个事务，回滚就
   /// 一起作废，回收器删之前还会对全库路径列核对。
   ///
-  /// 要抢在改行之前登记：改行会让库触发器把旧文件逐个释放，回收器按释放先后处理；目录排在
-  /// 它自己的文件后面的话，先删掉的文件会刷新目录的修改时刻，回收器就把目录当成「释放后又
-  /// 被写过」作废，里面没登记的文件（token sidecar）从此没人删。
+  /// 要和改行同一个事务：改行会让库触发器把旧文件逐个释放，目录晚一步登记的话，中间跑的一轮
+  /// 回收先删掉文件、刷新目录的修改时刻，目录就被当成「释放后又被写过」作废，里面没登记的
+  /// 文件（token sidecar）从此没人删。同一轮里目录先于文件由回收器保证。
   ///
   /// 本机改写同步装来的书（制作台补章入库）换掉安装目录时也用它，纪律相同。
   ///

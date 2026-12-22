@@ -10,7 +10,7 @@ import 'package:fushi/src/models/content_font_chain.dart' show htmlLanguageTag;
 import 'package:fushi/src/reader/reader_resource_sanitizer.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 
-/// BUG-6227：渲染正文的 WebView 文档必须带**生效的** `lang`。
+/// BUG-6352：渲染正文的 WebView 文档必须带**生效的** `lang`。
 ///
 /// 章节一律当 text/html 下发，HTML 解析器不认 `xml:lang`；本仓生成的字幕书 / 有声书
 /// EPUB 与大量真书只写 `xml:lang`，阅读器又从不把本书的内容语言标进文档。语言未知时字体链

@@ -32,7 +32,7 @@ bool ttsUsesWideLayout(double width) => width >= kTtsWideMinWidth;
 /// 页面主滚动只归内容栏：侧栏整体包 [PrimaryScrollController.none]。外层设置页壳
 /// （`SettingsKitScaffold`）把页面主滚动控制器以全平台继承下发，侧栏列表与内容
 /// 都没写 controller 时两边会同时认领它 → 一个 controller 挂两个 ScrollPosition，
-/// 桌面 Scrollbar 报错（BUG-6277，与 `MaterialSupportingPaneLayout` 同一处理）。
+/// 桌面 Scrollbar 报错（BUG-6358，与 `MaterialSupportingPaneLayout` 同一处理）。
 class TtsTwoPaneLayout extends StatelessWidget {
   const TtsTwoPaneLayout({
     required this.sidebar,

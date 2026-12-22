@@ -344,30 +344,38 @@ final class ManagedFileKeeper {
   /// 回收待删（见库文档）：键集分页走一遍释放时刻不晚于本轮开始的全部待删，每个键一轮只
   /// 看一次（改名的墓碑换了键，可能在游标后面再出现，用 `seen` 挡掉）。本会话删失败过的键先跳过；这一轮有新的回收工作时再连同它们一起重试一次（只剩它们时不重试：那是
   /// 自己记失败的写唤醒的，原地重试就成了忙等）。
+  ///
+  /// 目录先于文件：删掉目录里的一个文件会刷新目录的修改时刻，之后再轮到这个目录就会被当成
+  /// 「释放后又被写过」作废，里面没登记的文件从此没人删。先后不能靠释放时刻排：目录由
+  /// [ManagedFileLedger.discard] 按 Dart 的钟记，目录里的文件由库触发器按 SQLite 的钟记，
+  /// 同一个事务里两只钟能差出先后。
   Future<ManagedReclaimReport> _reclaimUnlocked() async {
     final ManagedReclaimReport report = ManagedReclaimReport();
     final int horizon = _now();
     final List<ManagedFileRow> retry = <ManagedFileRow>[];
     final Set<ManagedFileKey> seen = <ManagedFileKey>{};
     bool newWork = false;
-    ManagedFileRow? cursor;
-    while (!_stopped) {
-      final List<ManagedFileRow> rows = await _ledger.pendingDeletions(
-        releasedBy: horizon,
-        after: cursor,
-        limit: _kReclaimPage,
-      );
-      if (rows.isEmpty) break;
-      cursor = rows.last;
-      final List<ManagedFileRow> fresh = <ManagedFileRow>[];
-      for (final ManagedFileRow row in rows) {
-        final ManagedFileKey? key = _keyOf(row);
-        if (key == null || !seen.add(key)) continue;
-        (_failedThisSession.contains(key) ? retry : fresh).add(row);
+    for (final bool isDir in const <bool>[true, false]) {
+      ManagedFileRow? cursor;
+      while (!_stopped) {
+        final List<ManagedFileRow> rows = await _ledger.pendingDeletions(
+          releasedBy: horizon,
+          isDir: isDir,
+          after: cursor,
+          limit: _kReclaimPage,
+        );
+        if (rows.isEmpty) break;
+        cursor = rows.last;
+        final List<ManagedFileRow> fresh = <ManagedFileRow>[];
+        for (final ManagedFileRow row in rows) {
+          final ManagedFileKey? key = _keyOf(row);
+          if (key == null || !seen.add(key)) continue;
+          (_failedThisSession.contains(key) ? retry : fresh).add(row);
+        }
+        if (fresh.isEmpty) continue;
+        newWork = true;
+        await _reclaimPage(fresh, report, seen);
       }
-      if (fresh.isEmpty) continue;
-      newWork = true;
-      await _reclaimPage(fresh, report, seen);
     }
     if (!newWork) return report;
     for (int i = 0; i < retry.length && !_stopped; i += _kReclaimPage) {

@@ -237,7 +237,7 @@ void main() {
     });
   }
 
-  // BUG-6288：截断的应答里工具参数可能只有半截（解析成 `{}` / `_raw`），不能交给
+  // BUG-6368：截断的应答里工具参数可能只有半截（解析成 `{}` / `_raw`），不能交给
   // 调用方去执行。
   for (final MapEntry<AiWireProtocol, (String, String)> e in _stops.entries) {
     final AiWireProtocol protocol = e.key;

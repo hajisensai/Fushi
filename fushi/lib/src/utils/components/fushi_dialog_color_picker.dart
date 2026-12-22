@@ -87,7 +87,7 @@ class FushiDialogColorPicker extends StatelessWidget {
       width: preferredWidth,
       child: FushiIntrinsicSize(
         // 对话框正文常是「说明 + 取色器」的列，列量宽时会问每个子节点的固有
-        // 高；LayoutBuilder 不支持固有尺寸（BUG-6274）。这里按竖排全尺寸回答
+        // 高；LayoutBuilder 不支持固有尺寸（BUG-6355）。这里按竖排全尺寸回答
         // （色板首选边长 + 色相条 / Hex 行），真正的宽高仍由下面按约束排。
         width: preferredWidth,
         height:

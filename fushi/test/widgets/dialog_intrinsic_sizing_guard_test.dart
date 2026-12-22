@@ -1,7 +1,7 @@
 // tests-for-changes: fushi/lib/src/utils/components/**
 // tests-for-changes: fushi/lib/src/utils/adaptive/**
 //
-// BUG-6274 按类守卫：会进对话框正文的公共控件必须能回答固有尺寸。
+// BUG-6355 按类守卫：会进对话框正文的公共控件必须能回答固有尺寸。
 //
 // Flutter 的 AlertDialog（因而 FushiAlertDialog 的 MD3 分支）与 FushiAlertDialog
 // 的 Apple sheet 都把正文包进 IntrinsicWidth；正文里任何一层裸 LayoutBuilder 在
@@ -465,9 +465,8 @@ const Map<String, int> _pageLevelLayoutBuilders = <String, int>{
   // 跑马灯（_MarqueeIntrinsics，带基线）。
   'lib/src/utils/components/fushi_marquee.dart': 1,
   // Apple 开关圆钮（在定尺寸的开关轨道里）、Apple 滑条 / 区间滑条、Apple 分段
-  // 主形态与分段控件本体（FushiIntrinsicSize）；分段滑块的透镜按实际高度画，在
-  // Positioned 里，Stack 求固有尺寸时不问它。
-  'lib/src/utils/components/glass/fushi_glass_toggles.dart': 6,
+  // 主形态与分段控件本体（FushiIntrinsicSize）。
+  'lib/src/utils/components/glass/fushi_glass_toggles.dart': 5,
   // 设置行、分段行、分段条、Apple 选择行（FushiIntrinsicSize /
   // settingsRowIntrinsicSize）；MD3 选择行的下拉、滑条行的 trailing 与紧凑档
   // 标题都在 AdaptiveSettingsRow 之内。

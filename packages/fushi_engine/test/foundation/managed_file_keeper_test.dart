@@ -3,6 +3,7 @@
 // 墓碑扫描）。真实临时目录 + 内存库。
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' show max;
 
 import 'package:drift/drift.dart' show QueryRow, Variable;
 import 'package:drift/native.dart';
@@ -34,11 +35,28 @@ void main() {
 
   File file(String root, String rel) => File(p.join(root, rel));
 
+  /// 库触发器记释放时刻用的钟（毫秒，与 `managed_file_triggers.dart` 同一表达式）。
+  Future<int> databaseNow() async =>
+      (await db
+              .customSelect(
+                "SELECT CAST((julianday('now') - 2440587.5) * 86400000 AS "
+                'INTEGER) AS ms',
+              )
+              .getSingle())
+          .read<int>('ms');
+
   Future<File> write(String root, String rel, {DateTime? modified}) async {
     final File f = file(root, rel);
     await f.parent.create(recursive: true);
     await f.writeAsString(rel);
     if (modified != null) await f.setLastModified(modified);
+    // 释放时刻由库触发器按 SQLite 的钟记，它按浮点儒略日截断，常比文件系统的钟早 1 毫秒：
+    // 写完紧接着删行会被判成「释放后又写过」。等库的钟走到这次写入（文件与所在目录）再返回。
+    final int written = <int>[
+      (await f.stat()).modified.millisecondsSinceEpoch,
+      (await f.parent.stat()).modified.millisecondsSinceEpoch,
+    ].reduce(max);
+    while (modified == null && await databaseNow() < written) {}
     return f;
   }
 
@@ -409,6 +427,38 @@ void main() {
       reason: '墓碑也删掉了',
     );
     expect(await rows(), isEmpty);
+  });
+
+  test('目录与它里面的文件一起待删：目录登记得晚也先处理，没登记的文件跟着目录走', () async {
+    const String rel = 'audiobooks/b/rev-1';
+    final File audio = await write(documents, '$rel/a.mp3');
+    final File sidecar = await write(documents, '$rel/a.tokens.jsonl');
+    await db.customStatement(
+      'INSERT INTO srt_books (uid, title, audio_paths_json, srt_path, '
+      'imported_at, book_key, audiobook_id) VALUES '
+      "('u', 'u', '[\"fushi-root://documents/$rel/a.mp3\"]', "
+      "'fushi-ext:E:/s/u.srt', 1, '', 'srt:u')",
+    );
+    await keeper.runPass();
+    expect(await state('$rel/a.mp3'), 'live');
+    await db.customStatement("UPDATE srt_books SET audio_paths_json = '[]'");
+    // 目录的释放时刻记得比文件晚（两只钟），但早于删文件会刷出来的修改时刻。
+    final int released = DateTime.now().millisecondsSinceEpoch;
+    await db.customStatement(
+      'UPDATE managed_files SET state_since = ?',
+      <Object>[released - 1],
+    );
+    await ManagedFileLedger(
+      db,
+      _areas,
+      now: () => released,
+    ).discard(rootRegistry.toStored(p.join(documents, rel)), isDir: true);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await keeper.runPass();
+    expect(audio.existsSync(), isFalse);
+    expect(sidecar.existsSync(), isFalse);
+    expect(Directory(p.join(documents, rel)).existsSync(), isFalse);
+    expect(await rows(), everyElement(isNot(contains(rel))));
   });
 
   test('墓碑删到一半失败后 mtime 被刷新：下一轮照样接着删，不当同名覆盖作废', () async {

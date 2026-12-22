@@ -6,11 +6,11 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
-/// 系统文件 / 文件夹对话框出错时告诉用户（BUG-6284）。
+/// 系统文件 / 文件夹对话框出错时告诉用户（BUG-6364）。
 ///
 /// 选择器出错以前只有两种结局：file_picker 抛出的异常落进调用方 `unawaited(...)` 起的
 /// Future，只进错误日志；安卓 SAF 通道出错则直接当「取消」返回 null，连日志都没有。两种
-/// 在界面上都是「点了没反应」（BUG-6283 就是这样被用户撞上的）。七十多个调用点逐个补
+/// 在界面上都是「点了没反应」（BUG-6363 就是这样被用户撞上的）。七十多个调用点逐个补
 /// 提示既补不全、也拦不住新增的，所以收在选择器这一层一次：
 ///
 /// - [reportFilePickerFailure] 是唯一的上报口：记错误日志、弹一条错误提示。安卓 SAF 通道

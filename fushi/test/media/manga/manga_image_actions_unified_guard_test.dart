@@ -1,9 +1,12 @@
 import 'dart:io';
 
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/manga_reader_preferences.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_settings_sheet.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 
 /// 漫画阅读器的「保存 / 分享 / 复制图片」与小说正文、插图册、缩放看图共用
@@ -11,6 +14,25 @@ import '../../helpers/source_guard.dart';
 /// 手机写系统相册、桌面另存为）。旧实现把页图复制进 app 自己的
 /// `<书目录>/saved/...` 并受「保存目录」设置控制——用户 2026-10-25 拍板统一，
 /// 这里钉住不许长回第二份保存实现。
+List<MethodInvocation> _callsIn(AstNode root, String name) {
+  final _CallsNamed finder = _CallsNamed(name);
+  root.accept(finder);
+  return finder.calls;
+}
+
+class _CallsNamed extends RecursiveAstVisitor<void> {
+  _CallsNamed(this.name);
+
+  final String name;
+  final List<MethodInvocation> calls = <MethodInvocation>[];
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (node.methodName.name == name) calls.add(node);
+    super.visitMethodInvocation(node);
+  }
+}
+
 void main() {
   String read(String path) =>
       maskComments(File(path).readAsStringSync().replaceAll('\r\n', '\n'));
@@ -44,11 +66,20 @@ void main() {
       'Future<void> _runPageImageAction(',
       'Future<void> _setPageAsCover(int pageIndex)',
     );
+    // 动作本体只有全局 runImageAction 一份：恰好一次、等它做完，原样传入动作与页图。
+    final List<MethodInvocation> runs = _callsIn(
+      DartSource.file(actionsPath).body('_runPageImageAction'),
+      'runImageAction',
+    );
+    expect(runs, hasLength(1));
+    expect(runs.single.realTarget, isNull, reason: '全局函数，不是某个对象的方法');
+    expect(runs.single.parent, isA<AwaitExpression>());
     expect(
-      runner,
-      contains(
-        'await runImageAction(_host.pageActionsHostContext, action, file);',
-      ),
+      runs.single.argumentList.arguments
+          .skip(1)
+          .map((Argument a) => a.toSource())
+          .toList(),
+      <String>['action', 'file'],
     );
     expect(runner, isNot(contains('.copy(')), reason: '不得自己复制文件落盘');
     // BUG-4717（反馈 NfaXdQeLyD）：取右键落点那一页，不是当前跨页主页。

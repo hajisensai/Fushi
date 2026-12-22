@@ -1,4 +1,4 @@
-// BUG-6284：系统文件 / 文件夹对话框出错时界面毫无反应——file_picker 抛的异常只落进
+// BUG-6364：系统文件 / 文件夹对话框出错时界面毫无反应——file_picker 抛的异常只落进
 // 调用方 unawaited 的 Future、进错误日志；安卓 SAF 通道出错直接当取消。修法是在
 // FilePicker.platform 最外层装 FilePickerFailureNotice，出错经唯一上报口记日志、提示
 // 用户，再按「没选到」返回 null。这里钉住：三个选择方法出错各上报一次、返回 null；

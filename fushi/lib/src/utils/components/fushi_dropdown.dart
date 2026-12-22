@@ -111,7 +111,7 @@ class _GamepadMenuDropdownState<T> extends State<GamepadMenuDropdown<T>> {
   /// MenuAnchor 路径的触发器：打开菜单时按它**实际渲染的宽**钉菜单宽（MD3 Exposed Dropdown：
   /// 菜单与触发器同宽）。不用 `LayoutBuilder` 量父级约束——`LayoutBuilder` 不支持固有尺寸，
   /// 放进会量固有尺寸的父级（`AlertDialog` 的 `IntrinsicWidth`、`IntrinsicHeight` 行）里
-  /// debug 下断言、布局整块失败（BUG-6274：桌面端制卡按钮编辑器打不开）。
+  /// debug 下断言、布局整块失败（BUG-6355：桌面端制卡按钮编辑器打不开）。
   final GlobalKey _materialAnchorKey = GlobalKey(
     debugLabel: 'gamepadDropdownMaterialAnchor',
   );

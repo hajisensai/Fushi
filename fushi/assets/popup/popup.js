@@ -1297,7 +1297,7 @@ window.__fushiRefreshIcons = function () {
 //
 // 制卡方案按钮（拍板台 b1JDe8McbS，带 data-mine-scheme-label）也由这里画：「+」与方案按钮
 // 是同一个画法入口，setMineState 与设计系统翻转后的 __fushiRefreshIcons 走的都是它。
-// BUG-6279：曾经方案按钮另有一个画法函数、只由 setMineState 调，__fushiRefreshIcons 按
+// BUG-6360：曾经方案按钮另有一个画法函数、只由 setMineState 调，__fushiRefreshIcons 按
 // data-mine-glyph 认出它后调的却是本函数——Material ↔ Apple 一翻转「+名字」就只剩「+」
 // （Apple 下变成 SF plus 图标），名字丢了。按钮自己带着名字，谁来重画都画得对。
 function __fushiPaintMineGlyph(button) {
@@ -1318,7 +1318,7 @@ function __fushiPaintMineGlyph(button) {
 // 制卡方案按钮（拍板台 b1JDe8McbS）的字形：与「+」同一套三态（+ / ✓ / ✓↩），后面跟方案名。
 // 文字按钮（两套设计系统都是），不换 SVG：方案名本身就是按钮的主体。
 // 名字放进自己的 .mine-scheme-label 块：按钮仍是 inline-flex 居中盒，省略号由名字块收
-// （弹性盒的匿名文字项不吃 text-overflow，见 popup.css BUG-6275 段）。
+// （弹性盒的匿名文字项不吃 text-overflow，见 popup.css BUG-6356 段）。
 function __fushiPaintSchemeGlyph(button, glyph, label) {
     const mark = glyph === 'latest' ? '✓↩︎' : (glyph === 'mined' ? '✓' : '+');
     delete button.dataset.icon;
@@ -4163,13 +4163,9 @@ function createCardSentenceEditor(onInput) {
     let loaded = false;
     let touched = false;
     const request = (on) => Promise.resolve()
-        .then(() => __fushiPopupBridge.callHandler('cardTextInput', on))
-        .catch((err) => {
-            console.error('cardTextInput failed', err);
-            return null;
-        });
-    const borrow = async () => {
-        const reply = await request(true);
+        .then(() => __fushiPopupBridge.callHandler('cardTextInput', on));
+    const reportFailure = (err) => console.error('cardTextInput failed', err);
+    const onBorrowed = (reply) => {
         if (!active) return;
         if (!loaded && reply && typeof reply.sentence === 'string') {
             loaded = true;
@@ -4177,6 +4173,19 @@ function createCardSentenceEditor(onInput) {
         }
         field.focus();
         onInput();
+    };
+    // 借不到键盘：句子框照样可用（已有的字能改、面板能提交），只是没有宿主给的原句。
+    const borrow = () => {
+        request(true)
+            .catch((err) => {
+                reportFailure(err);
+                return null;
+            })
+            .then(onBorrowed)
+            .catch(reportFailure);
+    };
+    const giveBack = () => {
+        request(false).catch(reportFailure);
     };
     field.addEventListener('input', () => {
         touched = true;
@@ -4197,7 +4206,7 @@ function createCardSentenceEditor(onInput) {
             if (!active) return;
             active = false;
             field.blur();
-            request(false);
+            giveBack();
         },
     };
 }
@@ -8937,7 +8946,7 @@ function createEntryHeader(entry, idx) {
             expression, reading, frequencies, pitches, rules, matched, idx, lastSelection);
         // 初始字形（未制卡）：Apple 下立即画 SF plus，查重回来后 setMineState 再改。
         mineButton.dataset.mineGlyph = 'add';
-        // 方案名随按钮走（BUG-6279）：任何重画入口都按它画「+名字」。
+        // 方案名随按钮走（BUG-6360）：任何重画入口都按它画「+名字」。
         if (scheme) mineButton.dataset.mineSchemeLabel = scheme.label || '';
         __fushiPaintMineGlyph(mineButton);
         if (scheme) {
@@ -15983,7 +15992,7 @@ function __fushiLemmaRequest(texts) {
             if (!tokens || tokens.length !== sent.length) { state.off = true; return; }
             for (let i = 0; i < sent.length; i++) {
                 const list = Array.isArray(tokens[i]) ? tokens[i] : [];
-                // 第三项是候选原形数组；BUG-6283 之前的宿主每个词元只回一个原形字符串。
+                // 第三项是候选原形数组；BUG-6363 之前的宿主每个词元只回一个原形字符串。
                 state.tokens.set(sent[i], list.filter((t) => Array.isArray(t) && t.length === 3)
                     .map((t) => ({
                         start: t[0] | 0,

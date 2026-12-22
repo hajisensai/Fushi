@@ -159,7 +159,7 @@ String localServiceFailureReason(LocalServiceProcess server) =>
 /// 起不来时先看端口上是不是已有这个服务在答话（用户自己起的）：有就照常用它；没有就抛
 /// 任务级 [TtsFailureCode.localServiceUnavailable]（detail 是原因）。以前这里不报、照常
 /// 发请求，连不上的每一句都按「网络错误」写成静音占位，制作「成功」却一句没出声
-/// （BUG-6286）。
+/// （BUG-6366）。
 Future<void> ensureManagedLocalService({
   required LocalServiceProcess server,
   required int port,

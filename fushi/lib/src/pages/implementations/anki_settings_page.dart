@@ -678,7 +678,7 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
     );
     final SrsMiningChoices? choices = async.valueOrNull;
     if (choices == null) {
-      // BUG-6276：复习库在换代途中时牌组 / 笔记类型读不出来，说清楚原因并给「打开复习」，
+      // BUG-6357：复习库在换代途中时牌组 / 笔记类型读不出来，说清楚原因并给「打开复习」，
       // 而不是让这几行静默消失。
       final Widget? blocked = srsMiningTargetBlockedNotice(async);
       final FushiSpacingTokens spacing = FushiDesignTokens.of(context).spacing;

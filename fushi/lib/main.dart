@@ -514,7 +514,7 @@ void main([List<String> args = const <String>[]]) {
       installWindowsOwnedFilePicker();
       // BUG-5967：安卓 / iOS 选择器把选中文件复制进缓存期间弹「正在准备所选文件…」。
       installFilePickerCopyNotice();
-      // BUG-6284：选择器出错不再「点了没反应」——记日志并提示。包在最外层，须在上面两层之后。
+      // BUG-6364：选择器出错不再「点了没反应」——记日志并提示。包在最外层，须在上面两层之后。
       installFilePickerFailureNotice();
       // BUG-3315：按 DXGI 显卡身份判定 NVDEC 能否硬解 H.264 High 10，确认支持才在
       // auto-safe 候选表末尾加 nvdec-copy（resolvePlatformHwdec 同步读这份装配值）。

@@ -16,6 +16,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 void main() {
   final String window = File(
     'windows/runner/floating_lyric_window.cpp',
@@ -87,17 +89,21 @@ void main() {
     );
     // 行距门现在有两个入口：注音（has_ruby）和 hook 模式下用户自定的行高。两个入口
     // 都必须在同一个 if 里，且必须都是有条件的——无条件改行距会让所有老浮窗观感变化。
+    const String gateReason =
+        '加高行距必须同时挂在 has_ruby 与 hook_text_mode_ 两个门后；'
+        '任一入口无条件化都会改到歌词条 / 剪贴板窗';
+    final String code = maskComments(window);
     final Match? spacingGate = RegExp(
-      r'if \(text_layout_ != nullptr &&\s*\(has_ruby \|\|'
-      r'[\s\S]{0,80}?hook_text_mode_ &&[\s\S]{0,80}?style_\.line_height'
-      r'[\s\S]{0,1300}?SetLineSpacing',
-    ).firstMatch(window);
+      r'if \(text_layout_ != nullptr &&\s*\(has_ruby \|\|\s*'
+      r'\(hook_text_mode_ && std::abs\(style_\.line_height - 1\.0\) > 0\.001\)\)\)\s*\{',
+    ).firstMatch(code);
+    expect(spacingGate, isNotNull, reason: gateReason);
+    // 全文件唯一的改行距调用就在这个 if 的花括号里，不靠数字符。
+    expect('SetLineSpacing('.allMatches(code), hasLength(1));
     expect(
-      spacingGate,
-      isNotNull,
-      reason:
-          '加高行距必须同时挂在 has_ruby 与 hook_text_mode_ 两个门后；'
-          '任一入口无条件化都会改到歌词条 / 剪贴板窗',
+      balancedBlockFrom(code, spacingGate!.start, what: '行距门'),
+      contains('SetLineSpacing('),
+      reason: gateReason,
     );
     // 可配置化不得顺手改观感：默认行高必须是 1.0（恒等），没动过这个设置的用户
     // 排版逐像素等于改造前。守卫只放宽正则不补这条，就是给「默认值悄悄变了」开门。

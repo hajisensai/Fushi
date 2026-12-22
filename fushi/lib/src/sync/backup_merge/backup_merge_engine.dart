@@ -1129,23 +1129,22 @@ class BackupMergeEngine extends BackupMergePreviewer {
   Future<void> _mergeGalgameSessions() async {
     final String profileId = await _mappedProfileId('pm');
     // v189：来源（手动补记）随行带过来，否则补记会在这台设备上变成正常游玩。
-    final String deviceId =
-        await _srcColumnExists('galgame_sessions', 'device_id')
-        ? 's.device_id'
-        : "''";
-    await _target.write(
+    await _writeWithAddedColumn(
       BackupMergeTable.galgameSessions,
-      'INSERT INTO galgame_sessions '
-      '(game_id, start_ms, end_ms, duration_seconds, date_key, profile_id, '
-      'device_id) '
-      'SELECT m.dst_id, s.start_ms, s.end_ms, s.duration_seconds, s.date_key, '
-      '$profileId, $deviceId '
-      'FROM $_srcAlias.galgame_sessions AS s '
-      'JOIN $_gameMapTable AS m ON m.src_id = s.game_id '
-      '${_profileMapJoin('s', 'pm')}'
-      'WHERE NOT EXISTS (SELECT 1 FROM galgame_sessions AS t '
-      'WHERE t.game_id = m.dst_id AND t.start_ms = s.start_ms '
-      'AND t.end_ms = s.end_ms)',
+      column: 'device_id',
+      missing: "''",
+      (String deviceId) =>
+          'INSERT INTO galgame_sessions '
+          '(game_id, start_ms, end_ms, duration_seconds, date_key, profile_id, '
+          'device_id) '
+          'SELECT m.dst_id, s.start_ms, s.end_ms, s.duration_seconds, s.date_key, '
+          '$profileId, $deviceId '
+          'FROM $_srcAlias.galgame_sessions AS s '
+          'JOIN $_gameMapTable AS m ON m.src_id = s.game_id '
+          '${_profileMapJoin('s', 'pm')}'
+          'WHERE NOT EXISTS (SELECT 1 FROM galgame_sessions AS t '
+          'WHERE t.game_id = m.dst_id AND t.start_ms = s.start_ms '
+          'AND t.end_ms = s.end_ms)',
     );
   }
 
@@ -1431,7 +1430,20 @@ class BackupMergeEngine extends BackupMergePreviewer {
     };
   }
 
-  /// src(备份)库的 [table] 是否有 [column] 列。
+  /// 写 [table]，其中 [column] 是后来的版本才加的列：备份里有就取源行 `s` 的值，旧备份没有
+  /// 就取 [missing]（SQL 表达式）。[sql] 收到该用的表达式、给出整条写入语句。
+  Future<void> _writeWithAddedColumn(
+    BackupMergeTable table,
+    String Function(String value) sql, {
+    required String column,
+    required String missing,
+  }) async {
+    final bool present = await _srcColumnExists(table.sql, column);
+    await _target.write(table, sql(present ? 's.$column' : missing));
+  }
+
+  /// src(备份)库的 [table] 是否有 [column] 列。合并写入的表用 [BackupMergeTable.sql]
+  /// 点名，不另写一份表名。
   Future<bool> _srcColumnExists(String table, String column) async {
     final List<QueryRow> rows = await _target
         .select("SELECT * FROM pragma_table_info('$table', '$_srcAlias')")
@@ -2033,7 +2045,7 @@ class BackupMergeEngine extends BackupMergePreviewer {
     ];
     // v178 前的备份没有 lookups 列：按 0 并入（那时查词全在按天计数表里）。
     final bool srcHasLookups = await _srcColumnExists(
-      'study_segments',
+      BackupMergeTable.studySegments.sql,
       'lookups',
     );
     String srcCol(String c) => switch (c) {
@@ -2633,7 +2645,7 @@ class BackupMergeEngine extends BackupMergePreviewer {
         'source_cover',
       ];
       final bool srcHasSnapshot = await _srcColumnExists(
-        'music_play_events',
+        BackupMergeTable.musicPlayEvents.sql,
         'source_cover',
       );
       final String extraCols = srcHasSnapshot

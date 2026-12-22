@@ -114,7 +114,7 @@ String aiVideoIdentityCapabilityKey(AiProviderConfig provider) => <String>[
 
 /// 能力键里的推理档位那一段。
 ///
-/// BUG-6285 之前界面的「关闭」存成 `none`（不写字段），账本里记的就是 `none`；同一份
+/// BUG-6365 之前界面的「关闭」存成 `none`（不写字段），账本里记的就是 `none`；同一份
 /// 配置升级后读回 [AiReasoningEffort.off]。所以「关闭」沿用 `none` 这个键值，升级不
 /// 作废旧结论；端点关不掉思考时「默认」与「关闭」发出的请求相同，也是 `none`。只有关得
 /// 掉的端点上由用户改选的「默认」（真去思考）是另一种能力，记成 `default`。

@@ -370,7 +370,7 @@ abstract final class StatFactReads {
     Allowance(
       'fushi/lib/src/sync/backup_merge/backup_merge_engine.dart',
       'galgame_sessions',
-      2,
+      1,
       _backupMerge,
     ),
     Allowance(
