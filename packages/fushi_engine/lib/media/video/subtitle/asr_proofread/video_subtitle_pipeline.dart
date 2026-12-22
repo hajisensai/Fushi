@@ -745,6 +745,8 @@ class VideoSubtitlePipeline {
 
     final VideoSubtitleAiConfig? aiConfig = ai;
     SubtitleGlossary? glossary;
+    final Map<String, SubtitleGlossary> glossaries =
+        <String, SubtitleGlossary>{};
     bool glossaryRegenerated = false;
     SubtitleGlossaryBuildResult? glossaryBuild;
 
@@ -775,32 +777,59 @@ class VideoSubtitlePipeline {
         ...episodes.where((_Episode e) => !e.isShort),
         ...episodes.where((_Episode e) => e.isShort),
       ];
-      final String glossaryKey = language.glossaryKey(work.workKey);
-      final SubtitleGlossary? existing = await aiConfig.glossaryStore.load(
-        glossaryKey,
-      );
-      final SubtitleGlossaryBuildResult built =
-          await SubtitleGlossaryBuilder(
-            completer: completer!,
-            webKnowledge: aiConfig.webKnowledge,
-            language: language,
-            clock: _clock,
-          ).build(
-            context: work,
-            episodeTexts: <List<String>>[
-              for (final _Episode e in ordered)
-                <String>[for (final SubtitleDraftCue c in e.drafts) c.text],
-            ],
-            existing: existing,
-            force: aiConfig.regenerateGlossary,
-            cancel: cancel,
+      // 同一张表的集一起走一次 S0；没有单独选表的集都在作品那一组（通常只有一组）。
+      final List<String> keys = <String>{
+        for (final _Episode e in pending) work.glossaryKeyFor(e.video),
+      }.toList();
+      for (int k = 0; k < keys.length; k++) {
+        final String key = keys[k];
+        final String storeKey = language.glossaryKey(key);
+        final SubtitleGlossaryBuildResult built;
+        try {
+          built =
+              await SubtitleGlossaryBuilder(
+                completer: completer!,
+                webKnowledge: aiConfig.webKnowledge,
+                language: language,
+                clock: _clock,
+              ).build(
+                context: work,
+                episodeTexts: <List<String>>[
+                  for (final _Episode e in ordered)
+                    if (work.glossaryKeyFor(e.video) == key)
+                      <String>[
+                        for (final SubtitleDraftCue c in e.drafts) c.text,
+                      ],
+                ],
+                existing: await aiConfig.glossaryStore.load(storeKey),
+                force: aiConfig.regenerateGlossary,
+                reuseExisting: !work.ownsGlossary(key),
+                cancel: cancel,
+              );
+        } on SubtitleGlossaryValidationFailure catch (e, stack) {
+          Error.throwWithStackTrace(e.withGlossaryKey(key), stack);
+        }
+        usage.addTally(built.usage);
+        glossaries[key] = built.glossary;
+        glossaryRegenerated = glossaryRegenerated || built.regenerated;
+        // 结果里报作品那张；整季全都单独选了表时报第一张。身份警告任一张有就报。
+        if (glossary == null || key == work.effectiveGlossaryKey) {
+          glossary = built.glossary;
+        }
+        if (glossaryBuild == null || built.identityUnverified) {
+          glossaryBuild = built;
+        }
+        if (built.regenerated) {
+          await aiConfig.glossaryStore.save(storeKey, built.glossary);
+        }
+        // 报 1 = 全部表写完，之后用户可以放心改表（`AppVideoSubtitleJob`）。
+        if (k + 1 < keys.length) {
+          report(
+            VideoSubtitleStage.glossary,
+            (k + 1) / keys.length,
+            'glossary ${k + 1}/${keys.length}',
           );
-      usage.addTally(built.usage);
-      glossary = built.glossary;
-      glossaryRegenerated = built.regenerated;
-      glossaryBuild = built;
-      if (built.regenerated) {
-        await aiConfig.glossaryStore.save(glossaryKey, built.glossary);
+        }
       }
       report(VideoSubtitleStage.glossary, 1, 'glossary ready');
     }
@@ -811,7 +840,9 @@ class VideoSubtitlePipeline {
     for (int k = 0; k < pending.length; k++) {
       throwIfSubtitleCancelled(cancel);
       final _Episode e = pending[k];
-      if (aiConfig == null || glossary == null) {
+      final SubtitleGlossary? episodeGlossary =
+          glossaries[work.glossaryKeyFor(e.video)];
+      if (aiConfig == null || episodeGlossary == null) {
         e.workingCues = e.drafts;
         continue;
       }
@@ -823,7 +854,7 @@ class VideoSubtitlePipeline {
           ).proofread(
             cues: e.drafts,
             title: workTitle,
-            glossary: glossary,
+            glossary: episodeGlossary,
             cacheDir: Directory(
               p.join(e.dir.path, VideoSubtitleJobFiles.proofreadDir),
             ),
@@ -860,7 +891,7 @@ class VideoSubtitlePipeline {
           ).run(
             cues: proofread.cues,
             title: workTitle,
-            glossary: glossary,
+            glossary: episodeGlossary,
             cacheFile: File(
               p.join(e.dir.path, VideoSubtitleJobFiles.consistency),
             ),

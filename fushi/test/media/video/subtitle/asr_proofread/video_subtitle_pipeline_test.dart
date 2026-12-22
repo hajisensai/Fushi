@@ -268,6 +268,51 @@ void main() {
     expect(again.usage.calls, ai.calls - 1);
   });
 
+  test('选了共用的专名表：别的作品的表原样复用、不重新生成；整季里单独选表的集用自己那张', () async {
+    // 别的作品的表：资料指纹与本作品对不上。
+    const SubtitleGlossary shared = SubtitleGlossary(
+      entries: <SubtitleGlossaryEntry>[SubtitleGlossaryEntry(ja: '共用表の名')],
+      sourceFingerprint: 'other-work',
+    );
+    const SubtitleGlossary own = SubtitleGlossary(
+      entries: <SubtitleGlossaryEntry>[SubtitleGlossaryEntry(ja: '単独表の名')],
+      sourceFingerprint: 'episode',
+    );
+    await store.save('collection:99', shared);
+    await store.save('book:ep02', own);
+    final List<String> proofreadPrompts = <String>[];
+    final FakeAiCompleter ai = FakeAiCompleter((String prompt, int call) {
+      expect(prompt, isNot(contains('誤認識されやすい固有名詞の表')));
+      if (prompt.startsWith('あなたは日本語アニメ字幕の校正者')) {
+        proofreadPrompts.add(prompt);
+      }
+      return _answer(prompt, call);
+    });
+    final VideoSubtitlePipelineResult r =
+        await pipeline(_FakeRecognizer(drafts), ai: ai).run(
+          videoPaths: <String>[video('ep01.mkv'), video('ep02.mkv')],
+          work: work.withGlossary(
+            glossaryKey: 'collection:99',
+            episodeGlossaryKeys: <String, String>{
+              video('ep02.mkv'): 'book:ep02',
+            },
+          ),
+          wholeSeason: true,
+        );
+    expect(proofreadPrompts, hasLength(2));
+    expect(proofreadPrompts.first, contains('共用表の名'));
+    expect(proofreadPrompts.first, isNot(contains('単独表の名')));
+    expect(proofreadPrompts.last, contains('単独表の名'));
+    expect(proofreadPrompts.last, isNot(contains('共用表の名')));
+    expect(r.glossaryRegenerated, isFalse);
+    expect(r.glossary!.entries.single.ja, '共用表の名');
+    expect(
+      (await store.load('collection:99'))!.sourceFingerprint,
+      'other-work',
+    );
+    expect(await store.load('collection:7'), isNull);
+  });
+
   test('AI 请求失败（额度）：抛 SubtitleAiRequestFailure，缓存保留，重跑即续', () async {
     final FakeAiCompleter failing = FakeAiCompleter((String prompt, int call) {
       if (prompt.startsWith('あなたは日本語アニメ字幕の校正者')) {

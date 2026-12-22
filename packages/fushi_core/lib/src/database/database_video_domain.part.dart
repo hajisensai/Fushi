@@ -4366,6 +4366,10 @@ mixin _FushiDbVideoDomain
           ))
           .getSingleOrNull();
 
+  /// 全部专名表行（给「共用哪份专名表」的选择列表）。
+  Future<List<VideoSubtitleGlossaryRow>> getAllVideoSubtitleGlossaries() =>
+      select(videoSubtitleGlossaries).get();
+
   /// 整行写入 / 覆盖一部作品的专名表（JSON 是整份快照，覆盖是有意的）。
   Future<void> upsertVideoSubtitleGlossary(
     VideoSubtitleGlossariesCompanion row,
