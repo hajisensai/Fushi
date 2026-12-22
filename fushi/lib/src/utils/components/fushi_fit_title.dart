@@ -2,7 +2,8 @@ import 'package:material_ui/material_ui.dart';
 
 // =============================================================================
 // 装满盒子的标题大字（W 原型 `fit()`）：整段标题按盒子二分取能放下的最大字号，
-// 可以换行、完整显示，不出血、不裁成半个字；连最小字号都放不下就不画。
+// 可以换行、完整显示，不出血、不裁成半个字；连最小字号都放不下整段时按最小字号
+// 排到盒底、末行整字省略（「…」）——同一面墙上长标题与短标题一样有大字。
 //
 // 色块（[FushiCoverBlock]）的大字水印与唱片色块的标题都用它。画出来的（
 // [CustomPaint] + [TextPainter]），不是 [Text]：作水印时不进语义树、不参与命中、
@@ -22,6 +23,9 @@ enum FushiFitTitleAlign {
 /// 原型 `.big > span { padding-top: .1em }`：字号判据里标题顶上留的气口（× 字号）。
 const double kFushiFitTitleTopPad = 0.1;
 
+/// 大字的行高（× 字号，W 原型 `.big`）。
+const double kFushiFitTitleLineHeight = 0.92;
+
 /// 大字的默认字形：字重 w900、行高 0.92、字距 -0.04em（W 原型 `.big`）。
 /// [fontSize] 与 [color] 由调用方给；字体继承 [base]。
 TextStyle fushiFitTitleStyle(
@@ -32,7 +36,7 @@ TextStyle fushiFitTitleStyle(
   TextStyle(
     fontSize: fontSize,
     fontWeight: FontWeight.w900,
-    height: 0.92,
+    height: kFushiFitTitleLineHeight,
     letterSpacing: -0.04 * fontSize,
     color: color,
     decoration: TextDecoration.none,
@@ -43,17 +47,20 @@ TextPainter _layoutFitTitle(
   String text,
   TextStyle style,
   double maxWidth,
-  TextDirection direction,
-) => TextPainter(
+  TextDirection direction, {
+  int? maxLines,
+}) => TextPainter(
   text: TextSpan(text: text, style: style),
   textDirection: direction,
+  maxLines: maxLines,
+  ellipsis: maxLines == null ? null : '\u2026',
   textAlign: TextAlign.start,
   textScaler: TextScaler.noScaling,
 )..layout(maxWidth: maxWidth);
 
 /// [text] 按 [style]（字号由本函数定）排进 [box] 时能用的最大字号（在
 /// [minSize]～[maxSize] 之间二分 12 次，与原型同一判据：排完的总高不超过盒高、
-/// 每行都不超过盒宽）。最小字号也放不下时返回 null（调用方不画）。
+/// 每行都不超过盒宽）。最小字号也放不下时返回 null（[FushiFitTitle] 改排最小字号 + 省略）。
 ///
 /// 高度判据与原型一致地计入 `span` 的 `padding-top: .1em`（排完的总高 +
 /// 0.1 × 字号 ≤ 盒高），字形顶上留出那一点气口。
@@ -243,6 +250,18 @@ double? _computeFitTitleFontSize({
   return lo;
 }
 
+/// 一行 [fontSize] 的装盒大字要占的盒高（含顶上的气口）。
+double fushiFitTitleLineExtent(double fontSize) =>
+    fontSize * (kFushiFitTitleLineHeight + kFushiFitTitleTopPad);
+
+/// 整段放不下 [fontSize] 时，[boxHeight] 高的盒子排得下几整行（判据与
+/// [fushiFitTitleFontSize] 同样计入顶上的气口）；一行都放不下为 0。
+int _fitTitleLines(TextStyle style, double fontSize, double boxHeight) {
+  final double line = fontSize * (style.height ?? 1);
+  if (line <= 0) return 0;
+  return ((boxHeight - fontSize * kFushiFitTitleTopPad + 0.01) / line).floor();
+}
+
 /// 画装盒大字的画笔。[style] 已含最终字号；[shift] 是悬停横移（可空），沿阅读
 /// 方向为正（往末端），RTL 下自动翻转。
 class FushiFitTitlePainter extends CustomPainter {
@@ -252,6 +271,7 @@ class FushiFitTitlePainter extends CustomPainter {
     required this.direction,
     required this.align,
     this.shift,
+    this.maxLines,
   }) : super(repaint: shift);
 
   final String text;
@@ -260,6 +280,9 @@ class FushiFitTitlePainter extends CustomPainter {
   final FushiFitTitleAlign align;
   final Animation<double>? shift;
 
+  /// 非 null = 整段放不下，最多排这么多行、末行省略。
+  final int? maxLines;
+
   /// 大字在画布（尺寸 [size]）里的外框（含当前横移）；测试用来量位置与镜像。
   Rect titleRect(Size size) {
     final TextPainter painter = _layoutFitTitle(
@@ -267,6 +290,7 @@ class FushiFitTitlePainter extends CustomPainter {
       style,
       size.width,
       direction,
+      maxLines: maxLines,
     );
     final Rect rect = _origin(size, painter) & painter.size;
     painter.dispose();
@@ -293,6 +317,7 @@ class FushiFitTitlePainter extends CustomPainter {
       style,
       size.width,
       direction,
+      maxLines: maxLines,
     );
     painter.paint(canvas, _origin(size, painter));
     painter.dispose();
@@ -304,6 +329,7 @@ class FushiFitTitlePainter extends CustomPainter {
       old.style != style ||
       old.direction != direction ||
       old.align != align ||
+      old.maxLines != maxLines ||
       old.shift != shift;
 
   @override
@@ -311,7 +337,8 @@ class FushiFitTitlePainter extends CustomPainter {
 }
 
 /// 铺满父级盒子的装盒大字。字号在 [minSize]～[maxSize] 里取盒子放得下的最大值；
-/// 放不下 [minSize] 时什么都不画（[SizedBox.shrink]）。
+/// 整段放不下 [minSize] 时按 [minSize] 排、末行省略；盒子连一行 [minSize] 都容不下
+/// 才什么都不画（[SizedBox.shrink]）。
 ///
 /// [semantic] 为 false（水印）时整块不进语义树；为 true（它就是标题，如唱片色块）
 /// 时读一遍 [text]。
@@ -366,7 +393,11 @@ class FushiFitTitle extends StatelessWidget {
           maxSize: maxSize,
           direction: dir,
         );
-        if (size == null) {
+        // 整段放不下：按最小字号排到放得下的行数，末行省略。
+        final int? lines = size == null
+            ? _fitTitleLines(probe, minSize, box.height)
+            : null;
+        if (text.trim().isEmpty || lines == 0) {
           return semantic
               ? Semantics(label: text, child: const SizedBox.expand())
               : const SizedBox.shrink();
@@ -375,10 +406,13 @@ class FushiFitTitle extends StatelessWidget {
           size: box,
           painter: FushiFitTitlePainter(
             text: text,
-            style: fushiFitTitleStyle(base, fontSize: size, color: color),
+            style: size == null
+                ? probe
+                : fushiFitTitleStyle(base, fontSize: size, color: color),
             direction: dir,
             align: align,
             shift: shift,
+            maxLines: lines,
           ),
         );
         return IgnorePointer(

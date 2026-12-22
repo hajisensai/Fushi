@@ -30,6 +30,8 @@ import 'package:fushi/src/media/music/music_online_sources.dart';
 import 'package:fushi/src/media/music/plugin/music_plugin_gate.dart';
 import 'package:fushi/src/media/music/server/music_servers.dart';
 import 'package:fushi/src/media/music/server/youtube_music_gate.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart'
+    show MediaLockSession;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_providers.dart';
 import 'package:fushi/src/pages/implementations/music/music_plugin_settings.dart'
@@ -150,7 +152,22 @@ class _MusicOnlineSourcesViewState extends ConsumerState<MusicOnlineSourcesView>
     // 插件装 / 卸 / 启停都会改变「来源」列表：本页的拖放落点装上的插件要立刻出现。
     ownSubscription(
       _app.musicHost.musicPluginManager.changes.listen((_) {
-        if (mounted) setState(() => _rows = null);
+        // 刚上锁的来源立刻拿掉；其余行留到新列表读完再换——清成加载态会让列表
+        // 重挂、滚动位置弹回顶部。
+        final List<MusicOrderedSource>? rows = _rows;
+        if (mounted && rows != null && !MediaLockSession.instance.isUnlocked) {
+          final MusicPluginManager manager = _app.musicHost.musicPluginManager;
+          setState(
+            () => _rows = <MusicOrderedSource>[
+              for (final MusicOrderedSource r in rows)
+                if (r.source case final MusicPluginOnlineSource p
+                    when manager.isLocked(p.manifest.id))
+                  ...<MusicOrderedSource>[]
+                else
+                  r,
+            ],
+          );
+        }
         unawaited(_load());
       }),
     );

@@ -33,7 +33,10 @@ import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/privacy/media_lock_dialogs.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart'
     show MusicPlayItem;
+import 'package:fushi/src/utils/components/fushi_continue_blocks.dart'
+    show FushiBlockSectionTitle, FushiContinueBlocks;
 import 'package:fushi/src/utils/components/fushi_continue_hero.dart';
+import 'package:fushi/src/utils/components/fushi_section_title.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
@@ -548,15 +551,26 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     listenTo(MusicDiscArtIndex.instance.albums, _onDiscArtChanged);
     // 「在线 › 插件」/ 来源页拖放装上、卸掉、启停的插件：推荐页签与搜索来源跟着变。
     if (widget.snapshotLoader == null && isMusicPluginSourcesUsable) {
+      _hiddenPlugins = _hiddenPluginIds();
       ownSubscription(
         _app.musicHost.musicPluginManager.changes.listen((_) {
           if (!mounted) return;
-          setState(() {
-            _onlineSources = const <MusicOrderedSource>[];
-            _pluginSources = const <MusicPluginManifest>[];
-          });
-          _publishSearchInputs();
-          _onLockSessionChanged();
+          final Set<String> hidden = _hiddenPluginIds();
+          final bool newlyHidden = hidden.difference(_hiddenPlugins).isNotEmpty;
+          _hiddenPlugins = hidden;
+          // 只有来源新上了锁才先清空再重读（上锁的内容一帧都不多留）；装卸 / 启停 /
+          // 中继目录变化照旧显示着旧内容等新内容换上——清空会把整页换成加载态，
+          // 滚动视图重挂、位置弹回顶部。
+          if (newlyHidden) {
+            setState(() {
+              _onlineSources = const <MusicOrderedSource>[];
+              _pluginSources = const <MusicPluginManifest>[];
+            });
+            _publishSearchInputs();
+            _onLockSessionChanged();
+          } else {
+            unawaited(_reload());
+          }
           unawaited(_reloadOnlineSources());
         }),
       );
@@ -592,7 +606,17 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     unawaited(_reloadOnlineSources());
   }
 
+  /// 此刻藏着的（上了锁、本次会话没解锁）插件来源；[_hiddenPlugins] 是上次变化后
+  /// 的那份，用来认出「刚上锁」。
+  Set<String> _hiddenPlugins = const <String>{};
+  Set<String> _hiddenPluginIds() => MediaLockSession.instance.isUnlocked
+      ? const <String>{}
+      : MusicPluginLock.lockedIdsIn(_app.musicHost.musicPluginManager.rootDir);
+
   void _onLockSessionChanged() {
+    if (widget.snapshotLoader == null && isMusicPluginSourcesUsable) {
+      _hiddenPlugins = _hiddenPluginIds();
+    }
     if (!MediaLockSession.instance.isUnlocked) {
       setState(() {
         _snapshot = null;
@@ -1806,12 +1830,16 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: <Widget>[
                   ?leading,
+                  // 与上面「继续收听」同一种区块标题：色块版式都用
+                  // [FushiBlockSectionTitle]，其余版式用通用区块标题。
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Text(
-                      t.music_server_recently_added,
-                      style: Theme.of(context).textTheme.titleLarge,
-                    ),
+                    child: FushiContinueBlocks.active(context)
+                        ? FushiBlockSectionTitle(t.music_server_recently_added)
+                        : FushiSectionTitle(
+                            t.music_server_recently_added,
+                            padding: EdgeInsets.zero,
+                          ),
                   ),
                 ],
               )

@@ -72,6 +72,31 @@ void main() {
     );
   });
 
+  testWidgets('scroll extent does not depend on which rows are built', (
+    WidgetTester tester,
+  ) async {
+    final ScrollController controller = ScrollController();
+    addTearDown(controller.dispose);
+    await tester.pumpWidget(
+      host(controller: controller, builds: <int, int>{}, width: 900),
+    );
+    await tester.pumpAndSettle();
+    final double extent = controller.position.maxScrollExtent;
+    expect(extent, greaterThan(1000));
+    for (double at = 0; at < extent; at += 400) {
+      controller.jumpTo(at);
+      await tester.pump();
+      expect(
+        controller.position.maxScrollExtent,
+        moreOrLessEquals(extent, epsilon: 0.01),
+      );
+      expect(controller.offset, at);
+    }
+    controller.jumpTo(extent);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey<String>('cell-a-119')), findsOneWidget);
+  });
+
   testWidgets('width change and parent rebuild still rebuild cells', (
     WidgetTester tester,
   ) async {

@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart'
     show PointerDeviceKind, PointerEnterEvent, PointerHoverEvent;
+import 'package:flutter/rendering.dart' show PipelineOwner, RenderProxyBox;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -23,7 +24,7 @@ import 'package:fushi/src/utils/misc/backdrop_subject.dart';
 //
 // 一块圆角色块，底色取封面色（[coverColorSchemeCache]，MD3 / Apple 都取），
 // 文字区上半垫一层装满盒子的大字水印（[FushiFitTitle]：整段标题取放得下的最大
-// 字号、可换行、完整显示，放不下最小字号就不画；只给带封面的媒体块，调用方可用
+// 字号、可换行，最小字号也放不下整段时末行省略；盒子让开前景标题；只给带封面的媒体块，调用方可用
 // [FushiCoverBlock.watermark] 关掉），前景是倾斜的封面（视频 / 书 / 漫画 / 专辑 /
 // 游戏各一种摆法；没封面时按标题生成 [FushiGeneratedCover]）+ 标题 + 副行 +
 // 进度条。给了 [FushiCoverBlock.disc] 时换成「唱片从封套里滑出半张」摆法（文字区
@@ -893,9 +894,13 @@ class _FushiCoverBlockState extends State<FushiCoverBlock>
         ? ltrGeo.mirrored(size.width)
         : ltrGeo;
     return <Widget>[
-      if (_showWatermark) _buildWatermark(colors, size, ltrGeo.text, direction),
-      ..._buildArt(context, colors, geo, direction),
-      _buildText(context, colors, size, geo.text, geo.titleLines),
+      _buildLayers(
+        size: size,
+        textRect: geo.text,
+        watermark: _buildWatermark(colors, size, direction),
+        art: _buildArt(context, colors, geo, direction),
+        text: _buildText(context, colors, size, geo.titleLines),
+      ),
     ];
   }
 
@@ -904,13 +909,13 @@ class _FushiCoverBlockState extends State<FushiCoverBlock>
     BuildContext context,
     FushiCoverBlockColors colors,
     Size size,
-    Rect rect,
     int titleLines,
-  ) => Positioned.fromRect(
-    rect: rect,
+  ) => _AnchoredBox(
+    anchor: _textAnchor,
     child: KeyedSubtree(
       key: widget.metaKey,
       child: _BlockText(
+        titleAnchor: _titleAnchor,
         title: widget.title,
         subtitle: widget.subtitle,
         leadingIcon: widget.leadingIcon,
@@ -962,50 +967,74 @@ class _FushiCoverBlockState extends State<FushiCoverBlock>
         ? FushiGeneratedCover(title: widget.title)
         : widget.covers.first;
     return <Widget>[
-      if (_showWatermark) _buildWatermark(colors, size, ltrGeo.text, direction),
-      _posed(geo.disc, _DiscFace(child: widget.disc!)),
-      _posed(
-        geo.cover,
-        _CoverCard(radius: 12, overlay: widget.coverOverlay, child: cover),
-        animation: _coverPose,
+      _buildLayers(
+        size: size,
+        textRect: geo.text,
+        watermark: _buildWatermark(colors, size, direction),
+        art: <Widget>[
+          _posed(geo.disc, _DiscFace(child: widget.disc!)),
+          _posed(
+            geo.cover,
+            _CoverCard(radius: 12, overlay: widget.coverOverlay, child: cover),
+            animation: _coverPose,
+          ),
+        ],
+        text: _buildText(context, colors, size, geo.titleLines),
       ),
-      _buildText(context, colors, size, geo.text, geo.titleLines),
     ];
   }
 
-  /// 大字水印：纯装饰，不进语义、不参与命中。装在文字区上半的盒子里
-  /// （[FushiFitTitle]：整段标题取放得下的最大字号、可换行、完整显示），连最小
-  /// 字号都放不下就不画——不再出血裁成半个字（设计稿 G2）。[ltrText] 是未镜像的
-  /// 文字区，盒子按 LTR 量出来再镜像。
+  /// 文字区与前景标题的盒子（[_BlockLayersDelegate] 从中量标题顶边）。
+  final _BoxAnchor _textAnchor = _BoxAnchor();
+  final _BoxAnchor _titleAnchor = _BoxAnchor();
+
+  /// 自下而上三层：大字水印、封面 / 背景图、文字区。水印画在最底下，几何却要等
+  /// 文字区排完——盒底落在前景标题顶上，见 [_BlockLayersDelegate]。
+  Widget _buildLayers({
+    required Size size,
+    required Rect textRect,
+    required Widget watermark,
+    required List<Widget> art,
+    required Widget text,
+  }) => Positioned.fill(
+    child: CustomMultiChildLayout(
+      delegate: _BlockLayersDelegate(
+        textRect: textRect,
+        minWatermarkHeight: fushiFitTitleLineExtent(_watermarkMinSize(size)),
+        textAnchor: _textAnchor,
+        titleAnchor: _titleAnchor,
+      ),
+      children: <Widget>[
+        if (_showWatermark)
+          LayoutId(id: _BlockLayer.watermark, child: watermark),
+        LayoutId(
+          id: _BlockLayer.art,
+          child: Stack(clipBehavior: Clip.none, children: art),
+        ),
+        LayoutId(id: _BlockLayer.text, child: text),
+      ],
+    ),
+  );
+
+  static double _watermarkMinSize(Size size) =>
+      math.max(22, size.height * 0.12);
+
+  /// 大字水印：纯装饰，不进语义、不参与命中。装在文字区上半、前景标题之上的盒子里
+  /// （[FushiFitTitle]：整段标题取放得下的最大字号、可换行）；最小字号都放不下整段
+  /// 时按最小字号排、末行整字省略，不出血裁成半个字（设计稿 G2）。
   Widget _buildWatermark(
     FushiCoverBlockColors colors,
     Size size,
-    Rect ltrText,
     TextDirection direction,
-  ) {
-    final double h = size.height;
-    final Rect ltrBox = Rect.fromLTRB(
-      ltrText.left,
-      h * 0.05,
-      ltrText.right,
-      h * 0.62,
-    );
-    final Rect box = direction == TextDirection.rtl
-        ? _mirrorRect(ltrBox, size.width)
-        : ltrBox;
-    return Positioned.fromRect(
-      rect: box,
-      child: FushiFitTitle(
-        text: widget.title,
-        color: colors.accent.withValues(alpha: colors.watermarkOpacity),
-        maxSize: h * 0.5,
-        minSize: math.max(22, h * 0.12),
-        align: FushiFitTitleAlign.top,
-        shift: _watermark,
-        direction: direction,
-      ),
-    );
-  }
+  ) => FushiFitTitle(
+    text: widget.title,
+    color: colors.accent.withValues(alpha: colors.watermarkOpacity),
+    maxSize: size.height * 0.5,
+    minSize: _watermarkMinSize(size),
+    align: FushiFitTitleAlign.top,
+    shift: _watermark,
+    direction: direction,
+  );
 
   List<Widget> _buildArt(
     BuildContext context,
@@ -1773,6 +1802,112 @@ class _CoverCard extends StatelessWidget {
   }
 }
 
+enum _BlockLayer { watermark, art, text }
+
+/// 记住某个子树此刻的 [RenderBox]，供 [_BlockLayersDelegate] 排版时量相对位置。
+class _BoxAnchor {
+  RenderBox? box;
+}
+
+class _AnchoredBox extends SingleChildRenderObjectWidget {
+  const _AnchoredBox({required this.anchor, required super.child});
+
+  final _BoxAnchor anchor;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      _RenderAnchoredBox(anchor);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant _RenderAnchoredBox renderObject,
+  ) => renderObject.anchor = anchor;
+}
+
+class _RenderAnchoredBox extends RenderProxyBox {
+  _RenderAnchoredBox(this._anchor);
+
+  _BoxAnchor _anchor;
+  set anchor(_BoxAnchor value) {
+    if (identical(value, _anchor)) return;
+    _release();
+    _anchor = value;
+    if (attached) _anchor.box = this;
+  }
+
+  void _release() {
+    if (identical(_anchor.box, this)) _anchor.box = null;
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _anchor.box = this;
+  }
+
+  @override
+  void detach() {
+    _release();
+    super.detach();
+  }
+}
+
+/// 色块三层的几何：先排文字区，再把大字水印放进「块顶 → 前景标题顶」之间，两者
+/// 不叠字（盒底仍不低于块高的 62%）。标题上方不足一行最小字号时盒子仍留一行高，
+/// 同一面墙上每块都有水印。
+class _BlockLayersDelegate extends MultiChildLayoutDelegate {
+  _BlockLayersDelegate({
+    required this.textRect,
+    required this.minWatermarkHeight,
+    required this.textAnchor,
+    required this.titleAnchor,
+  });
+
+  final Rect textRect;
+  final double minWatermarkHeight;
+  final _BoxAnchor textAnchor;
+  final _BoxAnchor titleAnchor;
+
+  @override
+  void performLayout(Size size) {
+    layoutChild(_BlockLayer.art, BoxConstraints.tight(size));
+    positionChild(_BlockLayer.art, Offset.zero);
+    // 高度给松约束（文字区自己撑满）：紧约束会让它成为重排边界，标题 / 字号变了
+    // 只有它自己重排，水印还按旧的标题位置摆。
+    layoutChild(
+      _BlockLayer.text,
+      BoxConstraints.tightFor(
+        width: textRect.width,
+      ).copyWith(maxHeight: textRect.height),
+    );
+    positionChild(_BlockLayer.text, textRect.topLeft);
+    if (!hasChild(_BlockLayer.watermark)) return;
+    final double top = size.height * 0.05;
+    double bottom = size.height * 0.62;
+    final RenderBox? text = textAnchor.box;
+    final RenderBox? title = titleAnchor.box;
+    if (text != null && title != null) {
+      final double titleTop =
+          textRect.top + title.localToGlobal(Offset.zero, ancestor: text).dy;
+      bottom = math.min(bottom, titleTop);
+    }
+    final double height = math.max(bottom - top, minWatermarkHeight);
+    layoutChild(
+      _BlockLayer.watermark,
+      BoxConstraints.tight(Size(textRect.width, height)),
+    );
+    positionChild(_BlockLayer.watermark, Offset(textRect.left, top));
+  }
+
+  @override
+  bool shouldRelayout(_BlockLayersDelegate oldDelegate) =>
+      textRect != oldDelegate.textRect ||
+      minWatermarkHeight != oldDelegate.minWatermarkHeight ||
+      textAnchor != oldDelegate.textAnchor ||
+      titleAnchor != oldDelegate.titleAnchor;
+}
+
 /// 前景文字区（设计稿 `.vb .meta` / `.bk .txt` / `.gb .txt`），底对齐，自上而下：
 /// 状态 chip → logo 或标题 → 署名 → 副行 → 概览 → 底行（大数字 · 信息 chip ·
 /// 进度条 · 主按钮）→ 附加件。
@@ -1783,6 +1918,7 @@ class _CoverCard extends StatelessWidget {
 /// `.vb.hero` 两组规则）。
 class _BlockText extends StatelessWidget {
   const _BlockText({
+    required this.titleAnchor,
     required this.title,
     required this.subtitle,
     required this.leadingIcon,
@@ -1804,6 +1940,8 @@ class _BlockText extends StatelessWidget {
     required this.compact,
   });
 
+  /// 标题那一格的盒子，供水印让开它（[_BlockLayersDelegate]）。
+  final _BoxAnchor titleAnchor;
   final String title;
   final String? subtitle;
   final IconData? leadingIcon;
@@ -1977,13 +2115,16 @@ class _BlockText extends StatelessWidget {
                 if (eyebrowShown)
                   _BlockChip(label: eyebrow!, colors: colors, ghost: false),
                 Flexible(
-                  child: _BlockTitle(
-                    title: title,
-                    logo: logo,
-                    style: titleStyle,
-                    maxLines: titleLines,
-                    logoMaxHeight: logoMaxHeight,
-                    slotted: titleSlot,
+                  child: _AnchoredBox(
+                    anchor: titleAnchor,
+                    child: _BlockTitle(
+                      title: title,
+                      logo: logo,
+                      style: titleStyle,
+                      maxLines: titleLines,
+                      logoMaxHeight: logoMaxHeight,
+                      slotted: titleSlot,
+                    ),
                   ),
                 ),
                 if (shown.contains('byline'))

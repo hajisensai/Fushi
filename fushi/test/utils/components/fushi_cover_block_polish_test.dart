@@ -165,6 +165,58 @@ void main() {
       semantics.dispose();
     });
 
+    // 同一面墙上长短标题都要有大字，且不压在前景标题上。
+    for (final (String name, FushiCoverBlockSize blockSize, Size size)
+        in <(String, FushiCoverBlockSize, Size)>[
+          ('规整块', FushiCoverBlockSize.regular, const Size(480, 204)),
+          ('半高块', FushiCoverBlockSize.half, const Size(330, 125)),
+          ('首块', FushiCoverBlockSize.hero, const Size(900, 264)),
+        ]) {
+      for (final bool disc in <bool>[false, true]) {
+        testWidgets('$name${disc ? '（唱片）' : ''}：长标题也有水印，不压前景标题', (
+          WidgetTester tester,
+        ) async {
+          for (final String title in <String>[
+            'CPK! Remix',
+            'TVアニメ「ブルーアーカイブ The Animation」オリジナルサウンドトラック',
+            'Blue Archive Original Soundtrack Vol.1 ~Everyday Miracles~ '
+                'Special Edition with Bonus Tracks and Commentary Disc '
+                'Remastered for the Fifth Anniversary Collection',
+          ]) {
+            await pumpBlock(
+              tester,
+              FushiCoverBlock(
+                title: title,
+                subtitle: 'Artist',
+                size: blockSize,
+                art: FushiCoverBlockArt.square,
+                covers: const <Widget>[ColoredBox(color: Colors.teal)],
+                disc: disc ? const ColoredBox(color: Colors.black) : null,
+              ),
+              size: size,
+            );
+            expect(fitPaint(title), findsOneWidget, reason: title);
+            final Rect canvas = tester.getRect(fitPaint(title));
+            final FushiFitTitlePainter painter =
+                tester.widget<CustomPaint>(fitPaint(title)).painter!
+                    as FushiFitTitlePainter;
+            final Rect mark = painter
+                .titleRect(canvas.size)
+                .shift(canvas.topLeft);
+            expect(mark.width, greaterThan(0));
+            expect(mark.bottom, lessThanOrEqualTo(canvas.bottom + 0.5));
+            final Rect foreground = tester.getRect(find.text(title));
+            // 标题上方不足一行时盒子保底一行高，允许擦边（< 一行的四分之一）。
+            expect(
+              mark.bottom,
+              lessThanOrEqualTo(foreground.top + 6),
+              reason: title,
+            );
+          }
+        });
+      }
+    }
+
     testWidgets('没封面（生成封面）或调用方关掉时不画水印', (WidgetTester tester) async {
       await pumpBlock(
         tester,

@@ -34,7 +34,7 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 // 与封面色块（`FushiCoverBlock`）同一套配色（[FushiCoverBlockColors.resolve]
 // 的 HSL：只取色相、明度钉死，两套主题下前景都可读），但色相不从封面取，而是
 // 由调用点按稳定的键（牌组 id、词条）折叠出来（[fushiPosterHue]）。左上 / 左下
-// 装满半块盒子的 900 字重大字水印（G2：不出血、放不下就不画）；悬停时水印沿 X 滑开、整块抬升
+// 装满半块盒子的 900 字重大字水印（G2：不出血，放不下整段时末行省略）；悬停时水印沿 X 滑开、整块抬升
 // （[FushiHoverLift]），时长只取 [FushiMotion]。本组件只管视觉：点按 / 焦点 /
 // 菜单由调用点的原有外壳负责。
 // =============================================================================
@@ -245,7 +245,7 @@ class _PosterWatermark extends StatelessWidget {
   Widget build(BuildContext context) {
     final bool top = edge == FushiPosterWatermarkEdge.top;
     // 装盒大字（设计稿 G2）：整段水印在贴 [edge] 那半块盒子里取放得下的最大字号
-    // （上限 [fontSize]）、可换行、完整显示，连最小字号都放不下就不画——不再出血
+    // （上限 [fontSize]）、可换行；整段放不下时按最小字号排、末行省略，不出血
     // 裁成半个字。盒子起始边按阅读方向（EdgeInsetsDirectional），RTL 下贴右边起；
     // 画出来的装饰大字（不是 Text）：不进语义、不进文字查找，标题只读一遍。
     return Positioned.fill(
