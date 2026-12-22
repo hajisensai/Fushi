@@ -48,7 +48,7 @@ const List<CtlCommandGroup> libraryCommandGroups = <CtlCommandGroup>[
         usage: '<video:key...>',
         configure: _configureArchive,
         op: LibraryArchiveOps.archive,
-        call: _callArchive,
+        call: _callArchiveTargets,
         render: _renderArchived,
       ),
       CtlCommandSpec(
@@ -321,9 +321,6 @@ CtlRequestSpec _buildScrapeMeta(CtlCommandContext context) {
     case 'get':
       return CtlRequestSpec.get(path);
     case 'clear':
-      if (!context.flag('yes')) {
-        throw const CtlUsageError('clear 会删除背景 / logo 图片文件，确认请加 --yes');
-      }
       return CtlRequestSpec.delete(path);
     case 'set':
       final Map<String, Object?> body = <String, Object?>{
@@ -540,9 +537,6 @@ void _configureRm(ArgParser parser) => parser
 
 CtlRequestSpec _buildRm(CtlCommandContext context) {
   final String key = context.positional(0, 'key');
-  if (!context.flag('yes')) {
-    throw const CtlUsageError('删除不可撤销，确认请加 --yes');
-  }
   return CtlRequestSpec(
     'DELETE',
     libraryItemPath(key),
@@ -604,13 +598,6 @@ CtlOpCall _callArchiveTargets(CtlCommandContext context) {
       if (context.flag('sync')) LibraryArchiveOps.syncArchive.name: true,
     },
   );
-}
-
-CtlOpCall _callArchive(CtlCommandContext context) {
-  if (!context.flag('yes')) {
-    throw const CtlUsageError('删掉的文件不能恢复，确认请加 --yes');
-  }
-  return _callArchiveTargets(context);
 }
 
 String _renderArchived(Object? data) {
@@ -1008,7 +995,6 @@ void _configureSourceRm(ArgParser parser) => parser
 
 CtlRequestSpec _buildSourceRm(CtlCommandContext context) {
   final int id = _sourceId(context);
-  if (!context.flag('yes')) throw const CtlUsageError('移除来源请加 --yes');
   final int? migrateTo = context.intOption('migrate-to');
   return CtlRequestSpec(
     'DELETE',

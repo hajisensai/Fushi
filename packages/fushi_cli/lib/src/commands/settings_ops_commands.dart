@@ -299,7 +299,6 @@ CtlRequestSpec _buildAudioSet(CtlCommandContext context) {
 
 CtlRequestSpec _buildAudioRm(CtlCommandContext context) {
   final String id = context.positional(0, 'id');
-  _requireYes(context, '删除音频来源');
   return CtlRequestSpec.delete(
     '${_settingPath(_audioItems)}/items/${Uri.encodeComponent(id)}',
     query: const <String, String>{'confirm': 'true'},

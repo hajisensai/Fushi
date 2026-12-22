@@ -120,8 +120,9 @@ const List<CtlCommandGroup> readerCommandGroups = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'job-rm',
-        summary: '从列表移除已结束的转录任务（不删文件）',
+        summary: '从列表移除已结束的转录任务（不删文件；需 --yes）',
         usage: '<id>',
+        configure: _configureYes,
         build: _buildJobRemove,
       ),
     ],
@@ -445,6 +446,9 @@ CtlRequestSpec _buildJobCancel(CtlCommandContext context) =>
 
 CtlRequestSpec _buildJobRetry(CtlCommandContext context) =>
     CtlRequestSpec.post('${_jobPath(context)}/retry');
+
+void _configureYes(ArgParser parser) =>
+    parser.addFlag('yes', abbr: 'y', negatable: false, help: '确认移除（必需）');
 
 CtlRequestSpec _buildJobRemove(CtlCommandContext context) =>
     CtlRequestSpec.delete(_jobPath(context));

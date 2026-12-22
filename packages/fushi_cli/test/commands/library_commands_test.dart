@@ -1026,6 +1026,7 @@ void main() {
     test('rm 走 DELETE bookmarks/<id>；渲染位置', () {
       final CtlRequestSpec rm = _build('rm', const <String>[
         '12',
+        '--yes',
       ], group: 'bookmark');
       expect(rm.method, 'DELETE');
       expect(rm.path, '/api/admin/library/bookmarks/12');
@@ -1058,7 +1059,7 @@ void main() {
         <String, String>{'key': 'book:x', 'limit': '3'},
       );
       expect(
-        _build('rm', const <String>['hl_1_2'], group: 'favorite').path,
+        _build('rm', const <String>['hl_1_2', '--yes'], group: 'favorite').path,
         '/api/admin/library/favorites/hl_1_2',
       );
       expect(
@@ -1241,7 +1242,10 @@ void main() {
         '/api/admin/library/audiobook/jobs/1-0/retry',
       );
       expect(
-        _build('job-rm', const <String>['1-0'], group: 'audiobook').method,
+        _build('job-rm', const <String>[
+          '1-0',
+          '--yes',
+        ], group: 'audiobook').method,
         'DELETE',
       );
     });

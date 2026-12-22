@@ -60,6 +60,7 @@ abstract final class LibraryArchiveOps {
         'entry is not archived. Remote streams and disc titles cannot be '
         'archived. The files cannot be restored.',
     risk: OpRisk.irreversible,
+    deletes: true,
     params: <OpParam>[keys, collections, syncArchive],
   );
 

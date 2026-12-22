@@ -329,9 +329,11 @@ void main() {
       expect(await sync(<String>['peers', '--json']), 0);
       expect(out.toString(), isNot(contains('secret')));
       expect(out.toString(), contains('https://h:1'));
-      expect(await sync(<String>['forget', 'https://h:1']), 0);
+      expect(await sync(<String>['forget', 'https://h:1']), 64);
+      expect(await store.load(), hasLength(1));
+      expect(await sync(<String>['forget', 'https://h:1', '--yes']), 0);
       expect(await store.load(), isEmpty);
-      expect(await sync(<String>['forget', 'https://h:1']), 1);
+      expect(await sync(<String>['forget', 'https://h:1', '--yes']), 1);
     });
   });
 

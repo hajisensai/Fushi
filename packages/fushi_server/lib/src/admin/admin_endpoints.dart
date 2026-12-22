@@ -478,6 +478,7 @@ abstract final class AdminEndpoints {
     paths: CtlPathStyle.span,
     summary:
         'Delete one book, manga, PDF or subtitle book that a paired device sent (id = bookKey from server.library.contents). Paired devices delete it too on their next sync. Items from library roots or downloads answer 409.',
+    risk: OpRisk.irreversible,
     params: <OpParam>[_id],
     exposeToAgent: false,
   );
@@ -488,7 +489,30 @@ abstract final class AdminEndpoints {
     paths: CtlPathStyle.span,
     summary:
         'Delete one video that a paired device sent (id from server.library.contents). Paired devices delete it too on their next sync. Items from library roots or downloads answer 409.',
+    risk: OpRisk.irreversible,
     params: <OpParam>[_id],
+    exposeToAgent: false,
+  );
+
+  /// `libraries rm --purge`：与 [ServerOps.libraryRemove] 同一条路由，多带 `purge`——移除前
+  /// 回收文件已消失的条目及其资料，加回库根也找不回来，所以另立一条不可逆的声明（只给
+  /// CLI，助手的那条仍是可撤销的「只改配置」）。
+  static const OpSpec libraryRemovePurge = OpSpec(
+    id: 'server.admin.library.purge',
+    method: 'DELETE',
+    pattern: '/api/admin/libraries/:id',
+    paths: CtlPathStyle.span,
+    summary:
+        'Remove a library root after deleting the records of its missing files (no files are deleted). The records cannot be restored.',
+    risk: OpRisk.irreversible,
+    params: <OpParam>[
+      _id,
+      OpParam.boolean(
+        'purge',
+        description: 'true = delete records of missing files first.',
+        required: true,
+      ),
+    ],
     exposeToAgent: false,
   );
 
@@ -586,6 +610,7 @@ abstract final class AdminEndpoints {
     pattern: '/api/admin/pairing/peers/:id',
     paths: CtlPathStyle.span,
     summary: 'Revoke a paired peer.',
+    risk: OpRisk.irreversible,
     params: <OpParam>[_id],
     exposeToAgent: false,
   );
@@ -640,6 +665,7 @@ abstract final class AdminEndpoints {
     pattern: '$_indexers/bt-sites/:id',
     paths: CtlPathStyle.span,
     summary: 'Remove a user BT site.',
+    risk: OpRisk.irreversible,
     params: <OpParam>[_id],
     exposeToAgent: false,
   );
@@ -687,6 +713,25 @@ abstract final class AdminEndpoints {
     pattern: '/api/admin/anki/logout',
     paths: CtlPathStyle.span,
     summary: 'Sign the server Anki collection out of AnkiWeb.',
+    exposeToAgent: false,
+  );
+
+  /// `anki logout --discard-unsynced`：同一条路由，丢掉还没同步的卡，找不回来。
+  static const OpSpec ankiLogoutDiscard = OpSpec(
+    id: 'server.admin.anki.discard-unsynced',
+    method: 'POST',
+    pattern: '/api/admin/anki/logout',
+    paths: CtlPathStyle.span,
+    summary:
+        'Sign out of AnkiWeb and discard cards that have not been synced yet.',
+    risk: OpRisk.irreversible,
+    params: <OpParam>[
+      OpParam.boolean(
+        'discardUnsynced',
+        description: 'true = drop unsynced cards.',
+        required: true,
+      ),
+    ],
     exposeToAgent: false,
   );
   static const OpSpec ankiRefresh = OpSpec(
@@ -746,6 +791,7 @@ abstract final class AdminEndpoints {
     pattern: '/api/admin/profiles/:id',
     paths: CtlPathStyle.span,
     summary: 'Delete a parked profile.',
+    risk: OpRisk.irreversible,
     params: <OpParam>[_id],
     exposeToAgent: false,
   );
@@ -846,6 +892,7 @@ abstract final class AdminEndpoints {
     pattern: '$kAdminBackupsPath/:name',
     paths: CtlPathStyle.span,
     summary: 'Delete a backup archive.',
+    risk: OpRisk.irreversible,
     params: <OpParam>[_name],
     exposeToAgent: false,
   );
@@ -889,6 +936,7 @@ abstract final class AdminEndpoints {
     summary:
         'Delete one device backup (<device key>/<id>) or all backups of one '
         'device (<device key>).',
+    risk: OpRisk.irreversible,
     params: <OpParam>[_deviceBackupPath],
     exposeToAgent: false,
   );
@@ -974,6 +1022,7 @@ abstract final class AdminEndpoints {
     pattern: '$kAdminDictionariesPath/:name',
     paths: CtlPathStyle.span,
     summary: 'Delete one dictionary.',
+    risk: OpRisk.irreversible,
     params: <OpParam>[_name],
     exposeToAgent: false,
   );
@@ -999,6 +1048,7 @@ abstract final class AdminEndpoints {
     summary:
         'Delete one progress-only record (kind: book / audiobook / video / '
         'manga_chapters).',
+    risk: OpRisk.irreversible,
     params: <OpParam>[
       OpParam.string(
         'kind',

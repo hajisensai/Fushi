@@ -373,7 +373,6 @@ CtlRequestSpec _buildConfigItems(CtlCommandContext context) {
       return CtlRequestSpec.put('$base/${Uri.encodeComponent(id)}', body: body);
     case 'rm':
       final String id = context.positional(2, 'id');
-      _requireYes(context, '删除记录');
       return CtlRequestSpec.delete(
         '$base/${Uri.encodeComponent(id)}',
         query: const <String, String>{'confirm': 'true'},
@@ -628,7 +627,6 @@ CtlRequestSpec _buildProfileCopy(CtlCommandContext context) =>
 
 CtlRequestSpec _buildProfileRm(CtlCommandContext context) {
   final String ref = context.positional(0, 'id');
-  _requireYes(context, '删除 Profile');
   return CtlRequestSpec.delete(
     _profilePath(ref),
     query: const <String, String>{'confirm': 'true'},

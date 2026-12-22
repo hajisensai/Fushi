@@ -347,7 +347,12 @@ class DictCliModule extends CliModule {
 
   @override
   void register(ArgParser parser) {
-    addJsonFlag(parser.addCommand('dict'));
+    addJsonFlag(parser.addCommand('dict')).addFlag(
+      'yes',
+      abbr: 'y',
+      negatable: false,
+      help: tr('dict rm：确认删除', 'dict rm: confirm the deletion'),
+    );
   }
 
   @override
@@ -356,12 +361,12 @@ class DictCliModule extends CliModule {
 词典（离线；改动在 serve 重启后进引擎）：
   dict ls [--json]                 列出服务端词典库
   dict add <词典包.zip> [--json]    导入一本词典（同名视为更新，保留排序与隐藏设置）
-  dict rm <词典名> [--json]         删除一本词典（元数据 + 资源目录）''',
+  dict rm <词典名> --yes [--json]   删除一本词典（元数据 + 资源目录，不能恢复）''',
     '''
 Dictionaries (offline; changes reach the engine after serve restarts):
   dict ls [--json]                 list the server dictionary library
   dict add <package.zip> [--json]  import a dictionary (the same name counts as an update, keeping sort order and hidden settings)
-  dict rm <name> [--json]          delete a dictionary (metadata + resource directory)''',
+  dict rm <name> --yes [--json]    delete a dictionary (metadata + resource directory; cannot be undone)''',
   );
 
   @override
@@ -388,6 +393,9 @@ Dictionaries (offline; changes reach the engine after serve restarts):
         return ctx.withRuntime((ServerRuntime rt) => _add(rt, archive, io));
       case 'rm':
         if (rest.length != 2) return _usageError(io);
+        if (!command.flag('yes')) {
+          return io.fail(kExitUsage, irreversibleDeleteRefusal(tr));
+        }
         return ctx.withRuntime((ServerRuntime rt) => _remove(rt, rest[1], io));
       default:
         return _usageError(io);

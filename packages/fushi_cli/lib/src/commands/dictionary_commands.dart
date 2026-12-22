@@ -230,6 +230,7 @@ const List<CtlCommandGroup> dictionaryCommandGroups = <CtlCommandGroup>[
         usage: '[id]',
         configure: _configureAnkiDiscard,
         build: _buildAnkiDiscard,
+        deletion: CtlDeletion.irreversible,
         render: _renderAnkiDiscard,
       ),
       CtlCommandSpec(
@@ -512,7 +513,6 @@ CtlRequestSpec _buildDictPositionPut(CtlCommandContext c, String field) {
 
 CtlRequestSpec _buildDictRm(CtlCommandContext c) {
   final String name = c.joinedRest(0, 'name');
-  if (!c.flag('yes')) throw const CtlUsageError('删除词典需要 --yes 确认');
   return CtlRequestSpec.delete(
     _dictPath(name),
     query: const <String, String>{'confirm': 'true'},
@@ -910,7 +910,6 @@ CtlRequestSpec _buildAnkiRetry(CtlCommandContext c) => CtlRequestSpec.post(
 );
 
 CtlRequestSpec _buildAnkiDiscard(CtlCommandContext c) {
-  if (!c.flag('yes')) throw const CtlUsageError('丢弃待发卡片需要 --yes 确认');
   final String? id = c.optionalPositional(0);
   if (c.flag('failed')) {
     if (id != null) throw const CtlUsageError('--failed 与 <id> 不能同时给');
