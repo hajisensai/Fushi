@@ -51,6 +51,7 @@ void openMediaServerDetail(
   Navigator.of(context, rootNavigator: true).push<void>(
     adaptivePageRoute<void>(
       context: context,
+      zoomFromCard: true,
       builder: (_) => MediaServerDetailView(
         session: session,
         item: item,

@@ -1316,6 +1316,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
       Navigator.of(context).push<void>(
         adaptivePageRoute<void>(
           context: context,
+          zoomFromCard: true,
           builder: (_) => MusicAlbumPage(
             album: album,
             tracks: snap.tracksOfAlbum(album.albumUid),
@@ -1340,6 +1341,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     await Navigator.of(context).push<void>(
       adaptivePageRoute<void>(
         context: context,
+        zoomFromCard: true,
         builder: (_) => MusicTrackListPage(
           title: artist.name,
           tracks: tracks,

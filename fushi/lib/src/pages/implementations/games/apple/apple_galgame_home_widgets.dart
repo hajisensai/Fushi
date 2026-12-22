@@ -14,11 +14,10 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/adaptive/fushi_zoom_route.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
-import 'package:fushi/src/pages/implementations/games/galgame_detail_route.dart'
-    show galgameCoverHeroTag;
 import 'package:fushi/src/pages/implementations/games/galgame_home_cover_art.dart';
 import 'package:fushi/src/pages/implementations/games/galgame_home_model.dart';
 import 'package:fushi/src/pages/implementations/games/galgame_play_status_style.dart';
@@ -79,13 +78,12 @@ class AppleGalgameLift extends StatelessWidget {
 }
 
 /// 平放的游戏封面：连续曲率圆角 + 双层柔影（悬停加深），与库页 / 音乐 Apple 档
-/// 同一种材质。[heroTag] 非 null 时挂详情封面的共享元素（拍板点 8）。
+/// 同一种材质。
 class AppleGalgameFlatCover extends StatelessWidget {
   const AppleGalgameFlatCover({
     required this.game,
     required this.width,
     this.hovering = false,
-    this.heroTag,
     this.decodeWidth = kActivityCoverDecodePixelWidth,
     super.key,
   });
@@ -93,7 +91,6 @@ class AppleGalgameFlatCover extends StatelessWidget {
   final GalgameEntry game;
   final double width;
   final bool hovering;
-  final String? heroTag;
   final int decodeWidth;
 
   @override
@@ -102,11 +99,9 @@ class AppleGalgameFlatCover extends StatelessWidget {
       context,
       ShelfCoverMaterial.gameCase,
     );
-    Widget art = shape.clip(
+    final Widget art = shape.clip(
       child: GalgameCoverArt(game: game, decodeWidth: decodeWidth),
     );
-    final String? tag = heroTag;
-    if (tag != null) art = Hero(tag: tag, child: art);
     return SizedBox(
       width: width,
       height: width / kShelfGameCaseAspectRatio,
@@ -273,11 +268,7 @@ class AppleGalgameHeroCard extends StatelessWidget {
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: <Widget>[
-                    AppleGalgameFlatCover(
-                      game: game,
-                      width: coverW,
-                      heroTag: galgameCoverHeroTag(game.id),
-                    ),
+                    AppleGalgameFlatCover(game: game, width: coverW),
                     SizedBox(width: pad),
                     Expanded(
                       child: Column(
@@ -351,156 +342,170 @@ class AppleGalgameHeroCard extends StatelessWidget {
               ),
             );
             return AppleGalgameLift(
-              builder: (BuildContext context, bool hovering) => SizedBox(
-                height: height,
-                child: Stack(
-                  children: <Widget>[
-                    Positioned.fill(
-                      child: DecoratedBox(
-                        decoration: ShapeDecoration(
-                          shape: RoundedSuperellipseBorder(
-                            borderRadius: radius,
-                          ),
-                          shadows: <BoxShadow>[
-                            BoxShadow(
-                              color: Colors.black.withValues(
-                                alpha: hovering ? 0.24 : 0.12,
+              builder: (BuildContext context, bool hovering) => FushiZoomSource(
+                id: 'apple-galgame-hero-${game.id}',
+                borderRadius: radius,
+                child: Builder(
+                  builder: (BuildContext blockContext) => SizedBox(
+                    height: height,
+                    child: Stack(
+                      children: <Widget>[
+                        Positioned.fill(
+                          child: DecoratedBox(
+                            decoration: ShapeDecoration(
+                              shape: RoundedSuperellipseBorder(
+                                borderRadius: radius,
                               ),
-                              blurRadius: hovering ? 26 : 16,
-                              offset: Offset(0, hovering ? 10 : 6),
-                            ),
-                          ],
-                        ),
-                        child: _appleGalgameCardShell(
-                          focusId: FushiFocusId(
-                            'game-dashboard-hero-${game.id}',
-                          ),
-                          semanticLabel: '$primary · ${game.displayName}',
-                          radius: radius,
-                          onTap: onLaunch,
-                          onLongPress: onMenu,
-                          child: visual,
-                        ),
-                      ),
-                    ),
-                    PositionedDirectional(
-                      start: pad + coverW + pad,
-                      end: pad,
-                      bottom: pad + sessionH,
-                      height: buttonsH,
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: AlignmentDirectional.centerStart,
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            AppleCapsuleButton(
-                              key: launchKey,
-                              icon: FushiIcons.play,
-                              label: primary,
-                              onTap: onLaunch,
-                              background: Colors.white,
-                              foreground: Colors.black,
-                            ),
-                            SizedBox(width: 8 * k),
-                            AppleCapsuleButton(
-                              key: detailKey,
-                              icon: null,
-                              label: t.game_view_detail,
-                              onTap: onDetail,
-                              background: Colors.white.withValues(alpha: 0.2),
-                              foreground: on,
-                            ),
-                            SizedBox(width: 8 * k),
-                            // 直径 30，与旁边的胶囊同高。
-                            FushiIconButton(
-                              key: moreKey,
-                              icon: FushiIcons.moreHoriz,
-                              tooltip: t.common_more_actions,
-                              onTap: onMenu,
-                              size: 16 * k,
-                              padding: EdgeInsets.all(7 * k),
-                              backgroundColor: Colors.white.withValues(
-                                alpha: 0.2,
-                              ),
-                              enabledColor: on,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    if (workbench != null)
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        bottom: 0,
-                        height: sessionH,
-                        child: FushiFocusable(
-                          key: sessionKey,
-                          onTap: workbench,
-                          borderRadius: BorderRadius.vertical(
-                            bottom: radius.bottomLeft,
-                          ),
-                          ringPosition: DecorationPosition.foreground,
-                          child: Column(
-                            children: <Widget>[
-                              FushiDividerControl(
-                                height: fushiHairline(context),
-                                color: Colors.white.withValues(alpha: 0.16),
-                              ),
-                              Expanded(
-                                child: Padding(
-                                  padding: EdgeInsets.symmetric(
-                                    horizontal: pad,
+                              shadows: <BoxShadow>[
+                                BoxShadow(
+                                  color: Colors.black.withValues(
+                                    alpha: hovering ? 0.24 : 0.12,
                                   ),
-                                  child: Row(
-                                    children: <Widget>[
-                                      Container(
-                                        width: 7 * k,
-                                        height: 7 * k,
-                                        decoration: BoxDecoration(
-                                          color: appleColorsOf(
-                                            context,
-                                          ).destructive,
-                                          shape: BoxShape.circle,
-                                        ),
+                                  blurRadius: hovering ? 26 : 16,
+                                  offset: Offset(0, hovering ? 10 : 6),
+                                ),
+                              ],
+                            ),
+                            child: _appleGalgameCardShell(
+                              focusId: FushiFocusId(
+                                'game-dashboard-hero-${game.id}',
+                              ),
+                              semanticLabel: '$primary · ${game.displayName}',
+                              radius: radius,
+                              onTap: onLaunch,
+                              onLongPress: onMenu,
+                              child: visual,
+                            ),
+                          ),
+                        ),
+                        PositionedDirectional(
+                          start: pad + coverW + pad,
+                          end: pad,
+                          bottom: pad + sessionH,
+                          height: buttonsH,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: AlignmentDirectional.centerStart,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: <Widget>[
+                                AppleCapsuleButton(
+                                  key: launchKey,
+                                  icon: FushiIcons.play,
+                                  label: primary,
+                                  onTap: onLaunch,
+                                  background: Colors.white,
+                                  foreground: Colors.black,
+                                ),
+                                SizedBox(width: 8 * k),
+                                AppleCapsuleButton(
+                                  key: detailKey,
+                                  icon: null,
+                                  label: t.game_view_detail,
+                                  onTap: FushiZoomSource.opener(
+                                    blockContext,
+                                    onDetail,
+                                  ),
+                                  background: Colors.white.withValues(
+                                    alpha: 0.2,
+                                  ),
+                                  foreground: on,
+                                ),
+                                SizedBox(width: 8 * k),
+                                // 直径 30，与旁边的胶囊同高。
+                                FushiIconButton(
+                                  key: moreKey,
+                                  icon: FushiIcons.moreHoriz,
+                                  tooltip: t.common_more_actions,
+                                  onTap: FushiZoomSource.opener(
+                                    blockContext,
+                                    onMenu,
+                                  ),
+                                  size: 16 * k,
+                                  padding: EdgeInsets.all(7 * k),
+                                  backgroundColor: Colors.white.withValues(
+                                    alpha: 0.2,
+                                  ),
+                                  enabledColor: on,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (workbench != null)
+                          Positioned(
+                            left: 0,
+                            right: 0,
+                            bottom: 0,
+                            height: sessionH,
+                            child: FushiFocusable(
+                              key: sessionKey,
+                              onTap: workbench,
+                              borderRadius: BorderRadius.vertical(
+                                bottom: radius.bottomLeft,
+                              ),
+                              ringPosition: DecorationPosition.foreground,
+                              child: Column(
+                                children: <Widget>[
+                                  FushiDividerControl(
+                                    height: fushiHairline(context),
+                                    color: Colors.white.withValues(alpha: 0.16),
+                                  ),
+                                  Expanded(
+                                    child: Padding(
+                                      padding: EdgeInsets.symmetric(
+                                        horizontal: pad,
                                       ),
-                                      SizedBox(width: 6 * k),
-                                      Expanded(
-                                        child: Text(
-                                          t.game_capture_active,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: appleTextStyle(
-                                            context,
-                                            size: 13 * k,
+                                      child: Row(
+                                        children: <Widget>[
+                                          Container(
+                                            width: 7 * k,
+                                            height: 7 * k,
+                                            decoration: BoxDecoration(
+                                              color: appleColorsOf(
+                                                context,
+                                              ).destructive,
+                                              shape: BoxShape.circle,
+                                            ),
+                                          ),
+                                          SizedBox(width: 6 * k),
+                                          Expanded(
+                                            child: Text(
+                                              t.game_capture_active,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: appleTextStyle(
+                                                context,
+                                                size: 13 * k,
+                                                color: onSoft,
+                                              ),
+                                            ),
+                                          ),
+                                          Text(
+                                            t.game_capture_workbench,
+                                            style: appleTextStyle(
+                                              context,
+                                              size: 13 * k,
+                                              weight: FontWeight.w600,
+                                              color: on,
+                                            ),
+                                          ),
+                                          FushiIcon(
+                                            FushiIcons.chevronRight,
+                                            size: 14 * k,
                                             color: onSoft,
                                           ),
-                                        ),
+                                        ],
                                       ),
-                                      Text(
-                                        t.game_capture_workbench,
-                                        style: appleTextStyle(
-                                          context,
-                                          size: 13 * k,
-                                          weight: FontWeight.w600,
-                                          color: on,
-                                        ),
-                                      ),
-                                      FushiIcon(
-                                        FushiIcons.chevronRight,
-                                        size: 14 * k,
-                                        color: onSoft,
-                                      ),
-                                    ],
+                                    ),
                                   ),
-                                ),
+                                ],
                               ),
-                            ],
+                            ),
                           ),
-                        ),
-                      ),
-                  ],
+                      ],
+                    ),
+                  ),
                 ),
               ),
             );
@@ -570,12 +575,7 @@ class AppleGalgameShelfTile extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            AppleGalgameFlatCover(
-              game: game,
-              width: width,
-              hovering: hovering,
-              heroTag: galgameCoverHeroTag(game.id),
-            ),
+            AppleGalgameFlatCover(game: game, width: width, hovering: hovering),
             SizedBox(height: _titleGap * k),
             SizedBox(
               height: appleLineExtent(context, _titleSize * k),

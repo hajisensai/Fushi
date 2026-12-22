@@ -63,9 +63,14 @@ Future<MusicPluginManifest?> _manifestOf(AppModel app, String pluginId) async {
   return null;
 }
 
-Future<void> _push(BuildContext context, Widget page) => Navigator.of(
-  context,
-).push<void>(adaptivePageRoute<void>(context: context, builder: (_) => page));
+Future<void> _push(BuildContext context, Widget page) =>
+    Navigator.of(context).push<void>(
+      adaptivePageRoute<void>(
+        context: context,
+        zoomFromCard: true,
+        builder: (_) => page,
+      ),
+    );
 
 /// 多个歌手时先让用户挑一个；一个就直接返回。
 Future<int?> _pickArtist(BuildContext context, List<String> names) async {

@@ -176,9 +176,14 @@ class _MusicPluginManagementPage extends StatelessWidget {
   );
 }
 
-Future<void> _push(BuildContext context, Widget page) => Navigator.of(
-  context,
-).push<void>(adaptivePageRoute<void>(context: context, builder: (_) => page));
+Future<void> _push(BuildContext context, Widget page) =>
+    Navigator.of(context).push<void>(
+      adaptivePageRoute<void>(
+        context: context,
+        zoomFromCard: true,
+        builder: (_) => page,
+      ),
+    );
 
 /// 一组插件曲目交给音乐引擎（不可播放的跳过；起点按跳过后的位置换算）。
 void _playTracks(
