@@ -22,6 +22,7 @@ import 'package:fushi_engine/models/dictionary_directory.dart';
 import 'package:fushi_server/src/commands/cli_module.dart';
 import 'package:fushi_server/src/dictionary_host.dart';
 import 'package:fushi_cli/cli_output.dart';
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_server/src/server_runtime.dart';
 import 'package:path/path.dart' as p;
 
@@ -313,7 +314,10 @@ Future<void> _moveDirectory(Directory from, Directory to) async {
     await from.rename(to.path);
   } on FileSystemException {
     // 跨文件系统（临时目录在 tmpfs）改名失败：逐文件复制。
-    await for (final FileSystemEntity e in from.list(recursive: true)) {
+    await for (final FileSystemEntity e in listTree(
+      from.path,
+      followLinks: true,
+    )) {
       final String rel = p.relative(e.path, from: from.path);
       if (e is Directory) {
         await Directory(p.join(to.path, rel)).create(recursive: true);

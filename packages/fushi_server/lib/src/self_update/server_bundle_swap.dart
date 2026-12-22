@@ -11,6 +11,7 @@
 /// [cleanupAfterServerUpdate] 删除（此刻它们可能还被本进程占着）。
 library;
 
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'dart:convert';
 import 'dart:io';
 
@@ -97,7 +98,10 @@ Future<void> swapServerBundle({
   Future<void> Function(int step)? debugAfterStep,
 }) async {
   final List<String> rels = <String>[
-    for (final FileSystemEntity e in newBundle.listSync(recursive: true))
+    for (final FileSystemEntity e in listTreeSync(
+      newBundle.path,
+      followLinks: true,
+    ))
       if (e is File) p.relative(e.path, from: newBundle.path),
   ]..sort();
   if (rels.isEmpty) {

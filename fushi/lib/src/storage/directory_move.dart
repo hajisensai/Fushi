@@ -1,3 +1,4 @@
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
@@ -54,10 +55,7 @@ Future<void> moveDirectoryMerging(
 /// [directory] 是否存在且至少含一个文件（空目录树不算「有内容」）。
 Future<bool> directoryHasFiles(Directory directory) async {
   if (!await directory.exists()) return false;
-  await for (final FileSystemEntity entity in directory.list(
-    recursive: true,
-    followLinks: false,
-  )) {
+  await for (final FileSystemEntity entity in listTree(directory.path)) {
     if (entity is File) return true;
   }
   return false;

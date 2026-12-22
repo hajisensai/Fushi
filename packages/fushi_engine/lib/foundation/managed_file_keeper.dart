@@ -40,6 +40,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_platform_hooks.dart';
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/storage/storage_ledger_view.dart';
 import 'package:fushi_engine/storage/storage_tree_walk.dart';
 
@@ -718,10 +719,7 @@ final class ManagedFileKeeper {
       final FileStat self = await dir.stat();
       if (self.type == FileSystemEntityType.notFound) return _now();
       int newest = self.modified.millisecondsSinceEpoch;
-      await for (final FileSystemEntity e in dir.list(
-        recursive: true,
-        followLinks: false,
-      )) {
+      await for (final FileSystemEntity e in listTree(dir.path)) {
         final FileStat stat = await e.stat();
         if (stat.type == FileSystemEntityType.notFound) return _now();
         final int at = stat.modified.millisecondsSinceEpoch;

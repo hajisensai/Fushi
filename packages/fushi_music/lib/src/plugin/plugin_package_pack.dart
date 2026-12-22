@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
+import 'package:fushi_core/storage/long_path_tree.dart';
 
 /// 把一个已安装插件的目录（`<插件根>/<id>/`，含 `files.json` / `signature.json`）原样打回
 /// `.fushiplug` 包，供互联「来源共享」把 host 上装好的插件发给自己的其它设备。
@@ -14,7 +15,7 @@ Future<Uint8List?> packInstalledPluginDirectory(Directory dir) async {
   final String root = dir.absolute.path;
   final Archive archive = Archive();
   final List<File> files = <File>[
-    for (final FileSystemEntity e in dir.listSync(recursive: true))
+    for (final FileSystemEntity e in listTreeSync(dir.path, followLinks: true))
       if (e is File) e,
   ]..sort((File a, File b) => a.path.compareTo(b.path));
   for (final File file in files) {

@@ -1009,10 +1009,7 @@ class _DataRootWidgetState extends State<_DataRootWidget> {
     if (!dir.existsSync()) return false;
     // followLinks: false —— 用户挑的目录可能含 shell junction（ACL 全拒），追进去
     // listSync 直接 errno 5 硬炸（TODO-1226）。
-    for (final FileSystemEntity e in dir.listSync(
-      recursive: true,
-      followLinks: false,
-    )) {
+    for (final FileSystemEntity e in listTreeSync(dir.path)) {
       if (e is File) return true;
     }
     return false;

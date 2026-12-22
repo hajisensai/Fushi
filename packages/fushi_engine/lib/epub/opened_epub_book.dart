@@ -10,6 +10,7 @@ import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/epub/epub_extract_root.dart';
 import 'package:fushi_engine/epub/epub_image_index_cache.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
+import 'package:fushi_engine/storage/long_path_tree.dart';
 
 /// 一本已导入书是从哪条路打开的（[OpenedEpubBook.source]）。
 enum EpubOpenSource {
@@ -368,7 +369,9 @@ final class OpenedEpubBook {
   }) {
     final Directory dir = Directory(root.directory);
     final List<File> htmlFiles = dir.existsSync()
-        ? (dir.listSync(recursive: true).whereType<File>().where((File f) {
+        ? (listTreeSync(dir.path, followLinks: true).whereType<File>().where((
+              File f,
+            ) {
               final String ext = p.extension(f.path).toLowerCase();
               return ext == '.html' || ext == '.xhtml' || ext == '.htm';
             }).toList()

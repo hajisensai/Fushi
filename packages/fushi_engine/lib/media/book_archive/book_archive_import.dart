@@ -24,6 +24,7 @@ import 'package:path/path.dart' as p;
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 import 'package:fushi_engine/utils/archive/archive_volumes.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+import 'package:fushi_engine/storage/long_path_tree.dart';
 
 /// 包里算「一本书」的条目扩展名（带点、小写）。
 ///
@@ -369,10 +370,7 @@ class BookArchiveImporter {
           final Directory unpacked = Directory(unpackDir);
           final List<String> files = <String>[
             if (unpacked.existsSync())
-              for (final FileSystemEntity entity in unpacked.listSync(
-                recursive: true,
-                followLinks: false,
-              ))
+              for (final FileSystemEntity entity in listTreeSync(unpacked.path))
                 if (entity is File) p.relative(entity.path, from: unpackDir),
           ];
           // 按解出来的内容定性（与按条目名的预判同一条规则）：有书导书；只有页图是一卷
