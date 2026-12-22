@@ -244,6 +244,7 @@
   "sync_peer_gap_dim_deletion_tombstones": "Auf dem Host vorgenommene Löschungen",
   "sync_peer_gap_dim_local_audio": "Lokales Audio (nur nach Anzeigename zugeordnet)",
   "sync_peer_gap_dim_media_links": "Werkverknüpfungen",
+  "sync_peer_gap_dim_notice_states": "Gelesene und gelöschte Benachrichtigungen",
   "sync_peer_gap_dim_online_library": "Aus Online-Quellen hinzugefügte Bibliothekseinträge (Manga, Romane, Videos, Musik)",
   "sync_peer_gap_dim_pdf_books": "PDF-Bücher",
   "sync_peer_gap_dim_progress_only": "Progress of items the host does not have",

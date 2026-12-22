@@ -151,6 +151,7 @@ abstract final class BackupMergeDatabaseHandle {
       'HostedManifestKind',
       'ManifestKind',
       'MediaLinksManifestKind',
+      'NoticeStatesManifestKind',
       'OnlineLibraryManifestKind',
       'TagsManifestKind',
     },

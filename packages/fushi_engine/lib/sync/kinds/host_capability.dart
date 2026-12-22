@@ -84,7 +84,10 @@ enum HostCapability {
 
   /// host 替配对 client 记住它库里没有的在线源章节式漫画的每章状态
   /// （`ProgressOnlyMangaChapterHost`）。
-  progressOnlyMangaChapters(kLiveLibraryProgressOnlyMangaChaptersCapability);
+  progressOnlyMangaChapters(kLiveLibraryProgressOnlyMangaChaptersCapability),
+
+  /// host 收发更新中心通知的已读 / 清除状态（`NoticeStateSyncHost`）。
+  noticeStates('noticeStates');
 
   const HostCapability(this.wireKey);
 

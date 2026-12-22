@@ -54,6 +54,7 @@ final class LibraryHostModules {
     required this.tags,
     required this.mediaLinks,
     required this.bookFinishMarks,
+    required this.noticeStates,
     required this.manifestBodies,
     required this.streamVideos,
     required this.onlineItems,
@@ -157,6 +158,9 @@ final class LibraryHostModules {
   /// 书的读完标记清单（BUG-5948）。
   final HostSlot<BookFinishMarkSyncHost> bookFinishMarks;
 
+  /// 通知的已读 / 清除状态清单（反馈 Zb7o3jYFLb）。
+  final HostSlot<NoticeStateSyncHost> noticeStates;
+
   /// 清单体的引擎侧整包编码。
   final HostSlot<HostManifestBodyHost> manifestBodies;
 
@@ -201,6 +205,7 @@ final class LibraryHostModules {
     HostSlotEntry('library.tags', tags),
     HostSlotEntry('library.mediaLinks', mediaLinks),
     HostSlotEntry('library.bookFinishMarks', bookFinishMarks),
+    HostSlotEntry('library.noticeStates', noticeStates),
     HostSlotEntry('library.manifestBodies', manifestBodies),
     HostSlotEntry('library.streamVideos', streamVideos),
     HostSlotEntry('library.onlineItems', onlineItems),

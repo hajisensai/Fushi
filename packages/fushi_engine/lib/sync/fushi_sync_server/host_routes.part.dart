@@ -189,6 +189,12 @@ final class _HostFeatures {
         () => _m?.bookFinishMarks.valueOrNull,
       );
 
+  late final InterconnectFeature<NoticeStateSyncHost> noticeStates =
+      InterconnectFeature<NoticeStateSyncHost>(
+        'noticeStates',
+        () => _m?.noticeStates.valueOrNull,
+      );
+
   late final InterconnectFeature<OnlineLibrarySyncHost> onlineItems =
       InterconnectFeature<OnlineLibrarySyncHost>(
         'onlineItems',
@@ -1111,6 +1117,31 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
                   kBookFinishMarksManifestKind,
                   read: host.getBookFinishMarkManifest,
                   merge: host.mergeBookFinishMarkManifest,
+                ),
+          ),
+        ],
+      ),
+      // 通知的已读 / 清除状态清单（反馈 Zb7o3jYFLb）。老 host 没有这条路由 → client 记
+      // 「对端版本过旧」。
+      _HostModule(
+        'libraryNoticeStates',
+        capabilities: <InterconnectCapability>[
+          _liveFeature(
+            _syncCapability(SyncKindId.noticeStates),
+            f.noticeStates,
+          ),
+        ],
+        routes: <InterconnectRoute<Object?>>[
+          _of(
+            _syncPath(SyncKindId.noticeStates),
+            f.noticeStates,
+            (InterconnectRequest r, NoticeStateSyncHost host) =>
+                _handleLibraryManifest(
+                  r.raw,
+                  r.upperMethod,
+                  kNoticeStatesManifestKind,
+                  read: host.getNoticeStateManifest,
+                  merge: host.mergeNoticeStateManifest,
                 ),
           ),
         ],

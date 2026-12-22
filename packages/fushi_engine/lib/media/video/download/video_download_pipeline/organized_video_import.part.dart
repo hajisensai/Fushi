@@ -569,6 +569,13 @@ final class _OrganizedVideoImport {
             'bookUid': uid,
             if (imagePath != null) 'imagePath': imagePath,
             if (item.publishedAt != null) 'publishedAt': item.publishedAt,
+            // 跨设备认「同一集」用：别的设备下的可能是另一个发布组的文件。
+            kNoticeDetailWorkKey: ?noticeEpisodeWork(
+              provider: job.metadataProvider,
+              externalId: job.externalId,
+              season: file?.season,
+              episode: file?.episode,
+            ),
           }),
           imagePath: imagePath,
           publishedAt: item.publishedAt,

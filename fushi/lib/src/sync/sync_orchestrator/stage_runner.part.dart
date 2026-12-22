@@ -542,6 +542,14 @@ extension _SyncOrchestratorStages on SyncOrchestrator {
       SyncKindId.bookFinishMarks,
       live: false,
     ),
+    SyncStageId.noticeStatesLive => _manifestStageSpec(
+      SyncKindId.noticeStates,
+      live: true,
+    ),
+    SyncStageId.noticeStatesCloud => _manifestStageSpec(
+      SyncKindId.noticeStates,
+      live: false,
+    ),
     SyncStageId.videoMetadataLive => _SyncStageSpec(
       label: 'video metadata live sync',
       timing: 'collections+tags+metadata',

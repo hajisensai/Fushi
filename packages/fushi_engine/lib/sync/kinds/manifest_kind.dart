@@ -1,5 +1,5 @@
 /// 清单类同步种类（架构重构 B2，manifest-kind-kernel）：一份能整份交换的规范化 JSON
-/// 清单——合集、标签、作品图谱、在线源条目、书的读完标记。
+/// 清单——合集、标签、作品图谱、在线源条目、书的读完标记、通知的已读 / 清除状态。
 ///
 /// 「编解码、host 上存的形状、云盘上按设备分文件的命名、本机清单怎么读、LWW 种类怎么并」
 /// **只在这里写一遍**：
@@ -21,6 +21,7 @@ import 'package:fushi_engine/sync/collection_sync_engine.dart'
     show loadLocalCollectionManifest;
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
+import 'package:fushi_engine/sync/notice_state_sync.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart';
 import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/sync_manifest_codec.dart';
@@ -280,6 +281,47 @@ final class BookFinishMarksManifestKind
       bookFinishMarkManifestCovers(remote, local);
 }
 
+/// 更新中心通知的已读 / 清除状态（`notice_state_sync.dart`，反馈 Zb7o3jYFLb）：每条通知按
+/// 与设备无关的标识带两只只增不减的戳，各取较新的。
+final class NoticeStatesManifestKind
+    extends LwwManifestKind<NoticeStateManifest> {
+  const NoticeStatesManifestKind();
+
+  @override
+  SyncKindId get id => SyncKindId.noticeStates;
+
+  @override
+  String get fileStem => 'notice-states';
+
+  @override
+  String get liveStageLabel => 'notice states live sync';
+
+  @override
+  String get cloudStageLabel => 'notice states cloud sync';
+
+  @override
+  bool isEmpty(NoticeStateManifest manifest) => manifest.states.isEmpty;
+
+  @override
+  Future<NoticeStateManifest> loadLocal(FushiDatabase db) =>
+      loadLocalNoticeStateManifest(db);
+
+  /// 账本（`notice.*` 维度）与它投影到的更新中心条目。
+  @override
+  Set<String> get landingTables => const <String>{
+    'sync_baselines',
+    'update_feed_entries',
+  };
+
+  @override
+  Future<int> apply(FushiDatabase db, NoticeStateManifest remote) =>
+      applyNoticeStateManifest(db, remote);
+
+  @override
+  bool covers(NoticeStateManifest remote, NoticeStateManifest local) =>
+      noticeStateManifestCovers(remote, local);
+}
+
 /// 合集（`collection_sync_engine.dart`）：成员并集 + 移出 / 删除墓碑按因果基线裁决 + 手动序
 /// 整合集 LWW。并入要基线，不是 LWW（client 的轮次与 host 的两步合并各自持基线）。
 final class CollectionsManifestKind
@@ -354,6 +396,8 @@ const OnlineLibraryManifestKind kOnlineLibraryManifestKind =
     OnlineLibraryManifestKind();
 const BookFinishMarksManifestKind kBookFinishMarksManifestKind =
     BookFinishMarksManifestKind();
+const NoticeStatesManifestKind kNoticeStatesManifestKind =
+    NoticeStatesManifestKind();
 
 /// 登记表里全部清单类种类（[SyncKind.manifest] 不为空的那些，按表序）。
 List<ManifestKind<CanonicalJsonManifest>> get kManifestKinds =>
@@ -376,6 +420,7 @@ extension ManifestKindCodec<M extends CanonicalJsonManifest>
             BookFinishMarksManifestKind() => BookFinishMarkManifest.fromJson(
               json,
             ),
+            NoticeStatesManifestKind() => NoticeStateManifest.fromJson(json),
           }
           as M;
 

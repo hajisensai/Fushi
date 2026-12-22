@@ -78,6 +78,7 @@ import 'package:fushi_engine/media/video/video_library_naming.dart'
     show videoEpisodeToken;
 import 'package:fushi_engine/media/video/video_sidecar.dart'
     show listSidecarSubtitles;
+import 'package:fushi_engine/updates/notice_sync_identity.dart';
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi_engine/updates/update_feed_port.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';

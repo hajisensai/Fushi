@@ -117,6 +117,7 @@ import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/collection_sync_engine.dart';
 import 'package:fushi_engine/sync/book_finish_mark_sync.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
+import 'package:fushi_engine/sync/notice_state_sync.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart';
 import 'package:fushi_engine/sync/tag_sync.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
@@ -623,6 +624,7 @@ final class LocalLibraryHostService implements FushiLibraryHostService {
     tags: HostProvided<TagSyncHost>(syncState),
     mediaLinks: HostProvided<MediaLinkSyncHost>(syncState),
     bookFinishMarks: HostProvided<BookFinishMarkSyncHost>(syncState),
+    noticeStates: HostProvided<NoticeStateSyncHost>(syncState),
     manifestBodies: HostProvided<HostManifestBodyHost>(syncState),
     streamVideos: HostProvided<StreamVideoSyncHost>(videos),
     onlineItems: HostProvided<OnlineLibrarySyncHost>(onlineItems),
