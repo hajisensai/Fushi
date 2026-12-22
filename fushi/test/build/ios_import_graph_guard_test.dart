@@ -35,6 +35,7 @@ const List<String> kRestrictedPaths = <String>[
   'fushi/lib/src/ops/ctl_online_routes.dart',
   'fushi/lib/src/ops/ctl_online_filters.dart',
   'fushi/lib/src/ops/op_descriptions_online.dart',
+  'fushi/lib/src/ops/op_descriptions_online_downloads.dart',
   'fushi/lib/src/media/novel/online/',
   'packages/fushi_music/lib/src/plugin/',
   'fushi/lib/src/media/music/plugin/',

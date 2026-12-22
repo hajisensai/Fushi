@@ -8,10 +8,10 @@ import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_task_status.dart';
 
-/// 在线源（扩展仓库 / 扩展 / 在线漫画·小说·视频源 / 发现源）以及同一路由文件里的
-/// 播放遥控、顶层导航的操作描述（spec `docs/specs/2026-10-26-ai-operations-agent-design.md`
+/// 在线源（扩展仓库 / 扩展 / 在线漫画·小说·视频源 / 发现源）的
+/// 操作描述（spec `docs/specs/2026-10-26-ai-operations-agent-design.md`
 /// §4、§5.2、D9）。路由在 `ctl_online_routes.dart`；在线源的两个下载队列（漫画章节 /
-/// 视频源剧集）与 CLI 小说下载任务归 `op_descriptions_downloads.dart`。
+/// 视频源剧集）与 CLI 小说下载任务归 `op_descriptions_online_downloads.dart`。
 ///
 /// - 装扩展、更新扩展、添加仓库一律 `confirm: true`（D9）。
 /// - 一条路由服务三个生态（`kind`），风险级按最坏的那个生态定。卸载扩展三个生态都
