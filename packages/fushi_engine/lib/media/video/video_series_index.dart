@@ -12,6 +12,7 @@ import 'package:crypto/crypto.dart' show sha256;
 import 'package:drift/drift.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/video_content_fingerprint.dart';
 import 'package:fushi_engine/media/video/video_folder_collection_policy.dart';
 import 'package:fushi_engine/srs/srs_series_index.dart';
@@ -72,12 +73,12 @@ class VideoSeriesIndexSource implements SrsSeriesIndexSource {
   FushiDatabase? _watched;
   StreamSubscription<void>? _updates;
 
-  /// 相关的表每写一次 +1。
+  /// 视频行以外的相关表每写一次 +1；视频行走书库行读缓存的版本号。
   int _writes = 0;
-  ({int writes, Future<SrsSeriesIndex> index})? _held;
+  ({int writes, int books, Future<SrsSeriesIndex> index})? _held;
 
   @override
-  Future<SrsSeriesIndex> current() {
+  Future<SrsSeriesIndex> current() async {
     final FushiDatabase db = _database();
     if (!identical(db, _watched)) {
       unawaited(_updates?.cancel());
@@ -87,7 +88,6 @@ class VideoSeriesIndexSource implements SrsSeriesIndexSource {
           .tableUpdates(
             TableUpdateQuery.onAllTables(
               <ResultSetImplementation<dynamic, dynamic>>[
-                db.videoBooks,
                 db.mediaCollections,
                 db.mediaCollectionItems,
                 db.mediaSources,
@@ -100,11 +100,15 @@ class VideoSeriesIndexSource implements SrsSeriesIndexSource {
           )
           .listen((_) => _writes++);
     }
-    final ({int writes, Future<SrsSeriesIndex> index})? held = _held;
-    if (held != null && held.writes == _writes) return held.index;
-    final int writes = _writes;
+    final int books = (await VideoLibraryProjection.of(db).current()).revision;
+    // 对齐视频行期间换了库：按新库重来。
+    if (!identical(db, _watched)) return current();
+    final ({int writes, int books, Future<SrsSeriesIndex> index})? held = _held;
+    if (held != null && held.writes == _writes && held.books == books) {
+      return held.index;
+    }
     final Future<SrsSeriesIndex> index = _load(db);
-    _held = (writes: writes, index: index);
+    _held = (writes: _writes, books: books, index: index);
     // 没读成的不留着：下一条命令重读。
     index.then<void>(
       (_) {},
@@ -141,7 +145,7 @@ Future<SrsSeriesIndex> _loadInBackground(FushiSharedConnection connection) =>
 /// 从库里读一份（[VideoSeriesIndexSource] 在后台 isolate 里调）。
 Future<SrsSeriesIndex> loadVideoSeriesIndex(FushiDatabase db) async {
   final Map<String, String> titles = buildVideoSeriesTitles(
-    books: await db.allVideoBooks(),
+    books: await VideoLibraryProjection.of(db).rows(),
     collections: await db.getAllMediaCollections(),
     items: await db.getLibraryVideoMemberRows(),
     sources: await db.getMediaSourcesByKind('video'),

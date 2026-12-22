@@ -118,12 +118,6 @@ class _Session implements DuckingAudioSession {
 
 const AudioSessionConfiguration _spoken = AudioSessionConfiguration.speech();
 
-Future<void> _settle() async {
-  for (int i = 0; i < 30; i++) {
-    await Future<void>.delayed(Duration.zero);
-  }
-}
-
 void main() {
   late List<String> log;
   late _Player player;
@@ -162,11 +156,11 @@ void main() {
       'a.mp3',
       learning: true,
     );
-    await _settle();
+    await pumpEventQueue();
     expect(log, <String>['configure:duck', 'play'], reason: '还在播，保持压低');
     player.finish();
     expect(await done, isTrue);
-    await _settle();
+    await pumpEventQueue();
     expect(log.sublist(2), <String>[
       'player.stop',
       'deactivate',
@@ -176,43 +170,43 @@ void main() {
 
   test('从没配置过会话：还原成 audio_session 的缺省配置', () async {
     await DesktopAudioPlayback.playFile('a.mp3', learning: true);
-    await _settle();
+    await pumpEventQueue();
     player.finish();
-    await _settle();
+    await pumpEventQueue();
     expect(log.last, restored(const AudioSessionConfiguration.music()));
   });
 
   test('系统打断（来电）与主动 stop 都恢复', () async {
     await DesktopAudioPlayback.playFile('a.mp3', learning: true);
-    await _settle();
+    await pumpEventQueue();
     player.interrupt();
-    await _settle();
+    await pumpEventQueue();
     expect(log.where((String e) => e == 'deactivate'), hasLength(1));
 
     log.clear();
     await DesktopAudioPlayback.playFile('b.mp3', learning: true);
-    await _settle();
+    await pumpEventQueue();
     await DesktopAudioPlayback.stop();
     expect(log, contains('deactivate'));
-    await _settle();
+    await pumpEventQueue();
     expect(log.where((String e) => e == 'deactivate'), hasLength(1));
   });
 
   test('下一段顶掉上一段：压低不松开，只在最后一段播完恢复一次', () async {
     await DesktopAudioPlayback.playFile('a.mp3', learning: true);
-    await _settle();
+    await pumpEventQueue();
     await DesktopAudioPlayback.playFile('b.mp3', learning: true);
-    await _settle();
+    await pumpEventQueue();
     expect(log, isNot(contains('deactivate')));
     player.finish();
-    await _settle();
+    await pumpEventQueue();
     expect(log.where((String e) => e == 'configure:duck'), hasLength(1));
     expect(log.where((String e) => e == 'deactivate'), hasLength(1));
   });
 
   test('加载失败不留下压低', () async {
     await DesktopAudioPlayback.playFile('a.mp3', learning: true);
-    await _settle();
+    await pumpEventQueue();
     player.failLoad = true;
     expect(
       await DesktopAudioPlayback.playFile('b.opus', learning: true),
@@ -226,18 +220,18 @@ void main() {
       ..current = _spoken
       ..failDeactivate = true;
     await DesktopAudioPlayback.playFile('a.mp3', learning: true);
-    await _settle();
+    await pumpEventQueue();
     player.finish();
-    await _settle();
+    await pumpEventQueue();
     expect(log.last, restored(_spoken));
   });
 
   test('关着 / 不是学习语音 / Android / app 内有媒体在播：不碰会话', () async {
     Future<void> playOnce({required bool learning}) async {
       await DesktopAudioPlayback.playFile('a.mp3', learning: learning);
-      await _settle();
+      await pumpEventQueue();
       player.finish();
-      await _settle();
+      await pumpEventQueue();
       expect(log, <String>['play']);
       log.clear();
       player.emit(false, ProcessingState.idle);
@@ -257,21 +251,21 @@ void main() {
   test('压低期间有声书 / 视频开播：不停用共用会话', () async {
     session.current = _spoken;
     await DesktopAudioPlayback.playFile('a.mp3', learning: true);
-    await _settle();
+    await pumpEventQueue();
     mediaActive = true;
     player.finish();
-    await _settle();
+    await pumpEventQueue();
     expect(log, isNot(contains('deactivate')));
     expect(log.last, restored(_spoken));
   });
 
   test('压低期间别的媒体重新配置了会话：不停用也不盖回旧配置', () async {
     await DesktopAudioPlayback.playFile('a.mp3', learning: true);
-    await _settle();
+    await pumpEventQueue();
     await session.configure(_spoken);
     log.clear();
     player.finish();
-    await _settle();
+    await pumpEventQueue();
     expect(log, <String>['player.stop']);
   });
 
@@ -296,23 +290,23 @@ void main() {
           DesktopAudioPlayback.holdLearningSequence(log, active: playing),
     );
     final Future<void> done = sequencer.play(<String>['a', 'b']);
-    await _settle();
+    await pumpEventQueue();
     player.finish();
-    await _settle();
+    await pumpEventQueue();
     expect(log.where((String e) => e == 'play'), hasLength(2));
     expect(log, isNot(contains('deactivate')));
     player.finish();
     await done;
-    await _settle();
+    await pumpEventQueue();
     expect(log.where((String e) => e == 'configure:duck'), hasLength(1));
     expect(log.where((String e) => e == 'deactivate'), hasLength(1));
 
     // 换卡取消到一半的序列也恢复。
     log.clear();
     unawaited(sequencer.play(<String>['a', 'b']));
-    await _settle();
+    await pumpEventQueue();
     await sequencer.cancel();
-    await _settle();
+    await pumpEventQueue();
     expect(log.where((String e) => e == 'deactivate'), hasLength(1));
     expect(log.where((String e) => e == 'play'), hasLength(1));
   });

@@ -5,6 +5,8 @@ import 'package:fushi/src/models/library_landing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/drag_drop/drop_surface_scope.dart';
+import 'package:fushi_core/fushi_core.dart'
+    show MediaKind, StoredPath, rootRegistry;
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
@@ -18,7 +20,8 @@ import 'package:fushi/src/pages/implementations/youtube_subscriptions_page.dart'
 import 'package:fushi/src/pages/implementations/video_library_drop_port.dart';
 import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart';
 import 'package:fushi/src/pages/implementations/home_video_page.dart';
-import 'package:fushi/src/pages/implementations/iptv_import_flow.dart';
+import 'package:fushi/src/media/media_cover_source.dart';
+import 'package:fushi/src/media/video/iptv_playlist_import_dialog.dart';
 import 'package:fushi/src/pages/implementations/iptv_library_page.dart';
 import 'package:fushi/src/pages/implementations/library_online_sources_view.dart';
 import 'package:fushi/src/pages/implementations/media_library_shell.dart';
@@ -684,6 +687,10 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
               repository: widget.repository,
               prefs: ref.watch(preferencesRepositoryProvider),
               openChannel: openLocalVideoBook,
+              channelLogo: (StoredPath? coverPath) => resolveMediaCoverImage(
+                kind: MediaKind.video,
+                localPath: rootRegistry.tryResolveNullable(coverPath),
+              ),
               onImport: () async {
                 if (await runIptvPlaylistImport(context, widget.repository)) {
                   widget.onLibraryChanged();

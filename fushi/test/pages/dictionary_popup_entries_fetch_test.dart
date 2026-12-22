@@ -57,7 +57,7 @@ void main() {
     expect(renderAt, lessThan(fetchAt));
   });
 
-  test('BUG-6288：复用 WebView 时每次空查都刷新本次不可达或未命中提示', () {
+  test('BUG-6341：复用 WebView 时每次空查都刷新本次不可达或未命中提示', () {
     String emptyJs(bool unreachable) => buildPopupEntriesJs(
       DictionarySearchResult(searchTerm: 'x', remoteUnreachable: unreachable),
       selection: _allVisible,
