@@ -167,9 +167,8 @@ Widget _appleModernArtwork(
   ),
 );
 
-/// 主控键：−10 秒 / [重播] / 上一句 / 播放 / 下一句 / +10 秒。侧键是实色圆底
-/// （新版布局的「实心圆」），播放键保持 Apple 原样的无底白色大字形。按下带
-/// [FushiPressScale] 缩放。
+/// 主控键：−10 秒 / [重播] / 上一句 / 播放 / 下一句 / +10 秒，都是无底字形，
+/// 播放键的字形更大。
 List<Widget> _appleModernTransport(
   LyricsPlayerData data,
   LyricsPlayerCallbacks callbacks, {
@@ -185,15 +184,13 @@ List<Widget> _appleModernTransport(
     required IconData icon,
     required String tooltip,
     required VoidCallback onPressed,
-  }) => FushiPressScale(
-    child: _LyricsIconButton(
-      key: key,
-      icon: icon,
-      diameter: side,
-      iconSize: sideIcon,
-      tooltip: tooltip,
-      onPressed: onPressed,
-    ),
+  }) => _LyricsIconButton(
+    key: key,
+    icon: icon,
+    diameter: side,
+    iconSize: sideIcon,
+    tooltip: tooltip,
+    onPressed: onPressed,
   );
   final ValueChanged<int>? seekBy = relativeSeek
       ? callbacks.onSeekRelative
@@ -208,15 +205,13 @@ List<Widget> _appleModernTransport(
         onPressed: () => seekBy(-10),
       ),
     if (onReplay != null)
-      FushiPressScale(
-        child: _LyricsIconButton(
-          key: const ValueKey<String>('lyrics_replay_cue_button'),
-          icon: CupertinoIcons.arrow_counterclockwise,
-          diameter: side,
-          iconSize: sideIcon - 2,
-          tooltip: t.lyrics_sentence_replay,
-          onPressed: onReplay,
-        ),
+      _LyricsIconButton(
+        key: const ValueKey<String>('lyrics_replay_cue_button'),
+        icon: CupertinoIcons.arrow_counterclockwise,
+        diameter: side,
+        iconSize: sideIcon - 2,
+        tooltip: t.lyrics_sentence_replay,
+        onPressed: onReplay,
       ),
     sideButton(
       key: const ValueKey<String>('lyrics_previous_cue_button'),
@@ -224,16 +219,13 @@ List<Widget> _appleModernTransport(
       tooltip: t.floating_lyric_previous,
       onPressed: callbacks.onPreviousCue,
     ),
-    FushiPressScale(
-      child: _LyricsIconButton(
-        key: const ValueKey<String>('lyrics_play_button'),
-        icon: playing ? CupertinoIcons.pause_fill : CupertinoIcons.play_fill,
-        iconKey: ValueKey<bool>(playing),
-        diameter: play,
-        iconSize: (play * (playing ? 0.66 : 0.6)).roundToDouble(),
-        tooltip: playing ? t.pause : t.play,
-        onPressed: callbacks.onPlayPause,
-      ),
+    _LyricsIconButton(
+      key: const ValueKey<String>('lyrics_play_button'),
+      icon: playing ? CupertinoIcons.pause_fill : CupertinoIcons.play_fill,
+      diameter: play,
+      iconSize: (play * (playing ? 0.66 : 0.6)).roundToDouble(),
+      tooltip: playing ? t.pause : t.play,
+      onPressed: callbacks.onPlayPause,
     ),
     sideButton(
       key: const ValueKey<String>('lyrics_next_cue_button'),
@@ -251,7 +243,7 @@ List<Widget> _appleModernTransport(
   ];
 }
 
-/// 进度细线（只看不点）：Niratan 轨道配色的 3dp 胶囊，每秒刷新一次。跳转落点
+/// 进度细线（只看不点）：公共 [FushiAppleLinearProgress]，3dp 高、每秒刷新一次。跳转落点
 /// 刻度比线高，上下溢出画，不改线占的高度（与有声书迷你播放条同一口径）。
 class _AppleModernProgressLine extends StatelessWidget {
   const _AppleModernProgressLine({required this.clock, this.jumpMarks});
@@ -263,39 +255,32 @@ class _AppleModernProgressLine extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final Widget line = LyricsClockSecondsBuilder(
-      clock: clock,
-      builder: (BuildContext context, Duration position, Duration total) =>
-          CustomPaint(
-            size: Size.infinite,
-            painter: _TrackPainter(
-              fraction: total.inSeconds > 0
-                  ? (position.inSeconds / total.inSeconds).clamp(0.0, 1.0)
-                  : 0,
-              thickness: 3,
-              fillAlpha: 0.72,
-              focusColor: null,
-            ),
-          ),
-    );
-    final ({List<double> back, List<double> forward})? marks = jumpMarks;
-    if (marks == null || (marks.back.isEmpty && marks.forward.isEmpty)) {
-      return line;
-    }
     return Stack(
       clipBehavior: Clip.none,
       children: <Widget>[
-        Positioned.fill(child: line),
+        Positioned.fill(
+          child: ExcludeSemantics(
+            child: LyricsClockSecondsBuilder(
+              clock: clock,
+              builder:
+                  (BuildContext context, Duration position, Duration total) =>
+                      FushiAppleLinearProgress(
+                        value: total.inSeconds > 0
+                            ? position.inSeconds / total.inSeconds
+                            : 0,
+                        height: 3,
+                        color: Colors.white.withValues(alpha: 0.72),
+                        trackColor: Colors.white.withValues(alpha: 0.2),
+                      ),
+            ),
+          ),
+        ),
         Positioned(
           left: 0,
           right: 0,
           top: -4,
           bottom: -4,
-          child: FushiJumpProgressMarks(
-            back: marks.back,
-            forward: marks.forward,
-            tickHeight: 11,
-          ),
+          child: _AppleJumpMarks(marks: jumpMarks, tickHeight: 11),
         ),
       ],
     );
@@ -409,7 +394,7 @@ class _AppleModernWideChrome extends StatelessWidget {
             ),
           ),
         ),
-        // 整宽进度线：Niratan 胶囊轨道（悬停 / 拖动 / 键盘焦点加粗）。
+        // 整宽进度线。
         Positioned.fromRect(
           rect: g.seekBand,
           child: _LyricsScrubber(
@@ -539,16 +524,14 @@ class _AppleModernInfoIsland extends StatelessWidget {
 }
 
 /// 宽屏右下动作钮的槽位（无实色底，用户 2026-11-04「cupertino 新版底部键全部都
-/// 不要有实心底」）：只定尺寸、居中、按下缩放。
+/// 不要有实心底」）：只定尺寸、居中；按压反馈由里面的键自己给。
 Widget _appleModernTile(
   Widget child, {
   double width = kLyricsModernTileWidth,
-}) => FushiPressScale(
-  child: SizedBox(
-    width: width,
-    height: kLyricsModernTileHeight,
-    child: Center(child: child),
-  ),
+}) => SizedBox(
+  width: width,
+  height: kLyricsModernTileHeight,
+  child: Center(child: child),
 );
 
 /// 右岛：全部次要动作（按用户布局的显示顺序）+ ⋯ + 关闭。默认平铺；放不下时按
@@ -899,61 +882,57 @@ class _AppleModernMiniContent extends StatelessWidget {
                 ),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Semantics(
-                    button: true,
-                    label: t.lyrics_controls_expand,
-                    child: GestureDetector(
-                      key: const ValueKey<String>('lyrics_modern_mini_info'),
-                      behavior: HitTestBehavior.opaque,
-                      onTap: onExpand,
-                      child: LayoutBuilder(
-                        builder: (BuildContext context, BoxConstraints c) {
-                          final bool compact = c.maxWidth < 96;
-                          return LyricsClockSecondsBuilder(
-                            clock: data.clock,
-                            builder:
-                                (
-                                  BuildContext context,
-                                  Duration position,
-                                  Duration total,
-                                ) {
-                                  final String elapsed = formatLyricsPlayerTime(
-                                    position,
-                                  );
-                                  final String left = lyricsRemainingText(
-                                    position,
-                                    total,
-                                  );
-                                  return Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: <Widget>[
-                                      if (!compact && label.isNotEmpty)
-                                        Text(
-                                          label,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: _AppleModernText.of(
-                                            context,
-                                          ).miniLabel,
-                                        ),
-                                      if (compact) ...<Widget>[
-                                        Text(elapsed, style: timeStyle),
-                                        Text(left, style: timeStyle),
-                                      ] else
-                                        Text(
-                                          '$elapsed · $left',
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: timeStyle,
-                                        ),
-                                    ],
-                                  );
-                                },
-                          );
-                        },
-                      ),
+                  child: FushiPlainButton(
+                    key: const ValueKey<String>('lyrics_modern_mini_info'),
+                    semanticLabel: t.lyrics_controls_expand,
+                    borderRadius: FushiAppleRadii.ios.highlightRadius,
+                    onPressed: onExpand,
+                    child: LayoutBuilder(
+                      builder: (BuildContext context, BoxConstraints c) {
+                        final bool compact = c.maxWidth < 96;
+                        return LyricsClockSecondsBuilder(
+                          clock: data.clock,
+                          builder:
+                              (
+                                BuildContext context,
+                                Duration position,
+                                Duration total,
+                              ) {
+                                final String elapsed = formatLyricsPlayerTime(
+                                  position,
+                                );
+                                final String left = lyricsRemainingText(
+                                  position,
+                                  total,
+                                );
+                                return Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: <Widget>[
+                                    if (!compact && label.isNotEmpty)
+                                      Text(
+                                        label,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: _AppleModernText.of(
+                                          context,
+                                        ).miniLabel,
+                                      ),
+                                    if (compact) ...<Widget>[
+                                      Text(elapsed, style: timeStyle),
+                                      Text(left, style: timeStyle),
+                                    ] else
+                                      Text(
+                                        '$elapsed · $left',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: timeStyle,
+                                      ),
+                                  ],
+                                );
+                              },
+                        );
+                      },
                     ),
                   ),
                 ),

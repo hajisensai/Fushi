@@ -259,8 +259,9 @@ class VideoAppleChromeBackdrop extends StatelessWidget {
   }
 }
 
-/// 播放器上的玻璃圆钮（小窗居中三键、侧边锁）：无填充色，靠玻璃 + 白色 SF 字形；
-/// 按下变淡、可 Tab 聚焦、Enter 触发（[FushiPlainButton]）。
+/// 播放器上的玻璃圆钮（小窗居中三键、侧边锁）：库的 [GlassButton]（按压高光、Tab
+/// 聚焦、Enter 触发都由它做），无填充色，靠玻璃 + 白色 SF 字形。字形在玻璃里面，
+/// 控制条显隐时由库跟着玻璃一起淡。
 class VideoGlassCircleButton extends StatelessWidget {
   const VideoGlassCircleButton({
     super.key,
@@ -283,25 +284,30 @@ class VideoGlassCircleButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox.square(
-      dimension: size,
-      child: VideoGlassSurface(
-        enabled: true,
-        child: FushiTooltip(
-          message: tooltip,
-          child: FushiPlainButton(
-            onPressed: onPressed,
-            semanticLabel: tooltip,
-            borderRadius: BorderRadius.circular(size / 2),
-            child: SizedBox.square(
-              dimension: size,
-              child: Center(
-                child: FushiIcon(
-                  icon,
-                  size: iconSize ?? size * 0.46,
-                  color: Colors.white,
-                ),
-              ),
+    return FushiTooltip(
+      message: tooltip,
+      excludeFromSemantics: true,
+      child: FushiAppleDarkTier(
+        child: Builder(
+          builder: (BuildContext context) => GlassButton.custom(
+            onTap: onPressed ?? () {},
+            enabled: onPressed != null,
+            width: size,
+            height: size,
+            shape: const LiquidOval(),
+            // 玻璃口径与 [VideoChromeGlass] 相同；isStationary 让磨砂档照样模糊
+            // 画面（库对可交互件默认省掉这层模糊）。
+            settings: videoChromeGlassSettings(context),
+            quality: fushiGlassQuality(context),
+            useOwnLayer: true,
+            platformViewBackdrop: fushiGlassOverPlatformView(context),
+            isStationary: true,
+            interactionScale: fushiMotionEnabled(context) ? null : 1,
+            label: tooltip,
+            child: FushiIcon(
+              icon,
+              size: iconSize ?? size * 0.46,
+              color: Colors.white,
             ),
           ),
         ),

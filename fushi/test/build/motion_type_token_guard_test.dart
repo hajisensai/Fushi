@@ -1085,10 +1085,6 @@ _registeredUngatedMotion = <String, ({int count, String why})>{
     count: 1,
     why: '_PopupEntranceFade：!fushiMotionEnabled 时 build 直接满不透明',
   ),
-  'lib/src/pages/implementations/games/apple/apple_workbench_lines.part.dart': (
-    count: 1,
-    why: '左滑跟手；松手落位的 animateTo 时长经 fushiMotionDuration',
-  ),
   'lib/src/pages/implementations/games/galgame_home_blocks.dart': (
     count: 1,
     why: '呼吸点只在 fushiMotionEnabled 时 repeat',
@@ -1267,7 +1263,7 @@ const Map<String, int> _lyricsContentFontBudget = <String, int>{
 /// 2026-10-05 存量：`Curves.` 每文件出现次数（只许减少）。
 const Map<String, int> _curveBudget = <String, int>{
   'lib/src/focus/fushi_focus_scroll.dart': 3,
-  'lib/src/media/audiobook/lyrics_player/lyrics_player_apple.dart': 2,
+  'lib/src/media/audiobook/lyrics_player/lyrics_player_apple.dart': 1,
   'lib/src/media/video/video_apple_chrome.dart': 1,
   'lib/src/media/video/video_subtitle_overlay.dart': 1,
   'lib/src/pages/implementations/reader_fushi_page.dart': 1,

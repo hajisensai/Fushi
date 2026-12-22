@@ -476,13 +476,7 @@ class _AppleMusicErrorBlock extends StatelessWidget {
     final double pad = appleMusicPagePadding(context);
     return Padding(
       padding: EdgeInsets.fromLTRB(pad, 16 * k, pad, 0),
-      child: DecoratedBox(
-        decoration: ShapeDecoration(
-          color: c.secondaryGroupedBackground,
-          shape: RoundedSuperellipseBorder(
-            borderRadius: BorderRadius.circular(m.groupRadius),
-          ),
-        ),
+      child: FushiAppleGroupSurface(
         child: Padding(
           padding: EdgeInsets.symmetric(horizontal: 14 * k, vertical: 12 * k),
           child: Row(
@@ -736,13 +730,8 @@ class _AppleMusicChartCard extends ConsumerWidget {
     final List<MusicPluginTrack> top = playlist.previewTracks
         .take(_rows)
         .toList();
-    final Widget card = DecoratedBox(
-      decoration: ShapeDecoration(
-        color: c.secondaryGroupedBackground,
-        shape: RoundedSuperellipseBorder(
-          borderRadius: BorderRadius.circular(radius),
-        ),
-      ),
+    final Widget card = FushiAppleGroupSurface(
+      borderRadius: BorderRadius.circular(radius),
       child: Padding(
         padding: EdgeInsets.fromLTRB(14 * k, 12 * k, 14 * k, 6 * k),
         child: Column(

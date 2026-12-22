@@ -718,6 +718,11 @@ _AppleSliderMetrics _appleSliderMetrics(BuildContext context) {
   return (thumbRadius: 15, track: 6, height: 44);
 }
 
+/// [FushiAppleSlider] 轨道两端各让出的宽（一个圆钮半径）：叠在滑块上的标记按它
+/// 内缩，才与滑块落在同一段轨道上。
+double fushiAppleSliderTrackInset(BuildContext context) =>
+    _appleSliderMetrics(context).thumbRadius;
+
 /// 无界宽宿主里滑块的宽（与 Material Slider 的最小轨道宽同值）。
 const double _kAppleSliderUnboundedWidth = 144;
 

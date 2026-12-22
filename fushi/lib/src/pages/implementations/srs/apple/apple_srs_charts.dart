@@ -3,7 +3,7 @@
 /// 见 `utils/components/apple/apple_bar_chart.dart`；2026-11-24 用户拍板方案 A）。
 ///
 /// 只被复习首页的 Apple 布局（`srs/apple/*.part.dart`）使用；M3E 不经过这里。
-/// 本文件只画内容层图形（柱、环、方格、数字），不是系统控件，没有 M3E 分支；
+/// 本文件只有内容层图形（环、方格、数字），没有 M3E 分支；环是库的进度环；
 /// 颜色一律取 Apple 系统色（[AppleSrsSystemColors] / `appleColorsOf`）。
 ///
 /// 动效：环从 0 转到当前值、柱从底部长出，时长取 [fushiMotionDuration]（减弱动效
@@ -13,6 +13,8 @@ library;
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart' show PointerHoverEvent;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassProgressIndicator;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -141,7 +143,8 @@ TextStyle appleSrsRounded(BuildContext context, TextStyle base) {
 }
 
 /// 「今日」单环（拍板点 9，Activity 式）：[value]（0–1）一圈 [color] 圆头弧，
-/// 底下同色 18% 轨道；入场从 0 转到当前值，值变化时从旧值转到新值。
+/// 底下同色 18% 轨道，画的是库的 [GlassProgressIndicator.circular]；入场从 0 转到
+/// 当前值，值变化时从旧值转到新值（公共的 FushiAppleProgressRing 没有入场转动）。
 class AppleSrsRing extends StatelessWidget {
   const AppleSrsRing({
     super.key,
@@ -165,48 +168,24 @@ class AppleSrsRing extends StatelessWidget {
     tween: Tween<double>(begin: 0, end: value.clamp(0.0, 1.0)),
     duration: fushiMotionDuration(context, FushiMotion.long),
     curve: FushiMotion.enter,
-    builder: (BuildContext context, double v, Widget? inner) => CustomPaint(
-      painter: _AppleRingPainter(progress: v, color: color, stroke: stroke),
-      child: SizedBox.square(
-        dimension: size,
-        child: Center(child: inner),
-      ),
+    builder: (BuildContext context, double v, Widget? inner) => Stack(
+      alignment: Alignment.center,
+      children: <Widget>[
+        // 库的默认读屏标签是英文；数值由环心内容 / 调用方的语义报。
+        ExcludeSemantics(
+          child: GlassProgressIndicator.circular(
+            value: v,
+            size: size,
+            strokeWidth: stroke,
+            color: color,
+            backgroundColor: color.withValues(alpha: 0.18),
+          ),
+        ),
+        ?inner,
+      ],
     ),
     child: child,
   );
-}
-
-class _AppleRingPainter extends CustomPainter {
-  const _AppleRingPainter({
-    required this.progress,
-    required this.color,
-    required this.stroke,
-  });
-
-  final double progress;
-  final Color color;
-  final double stroke;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final Rect rect = (Offset.zero & size).deflate(stroke / 2);
-    final Paint track = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = stroke
-      ..color = color.withValues(alpha: 0.18);
-    canvas.drawArc(rect, 0, math.pi * 2, false, track);
-    if (progress <= 0) return;
-    final Paint arc = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = stroke
-      ..strokeCap = StrokeCap.round
-      ..color = color;
-    canvas.drawArc(rect, -math.pi / 2, math.pi * 2 * progress, false, arc);
-  }
-
-  @override
-  bool shouldRepaint(_AppleRingPainter old) =>
-      old.progress != progress || old.color != color || old.stroke != stroke;
 }
 
 /// 学习日历热力图（拍板点 5）：近 [weeks] 周（手机 16、宽屏 26），每列一周

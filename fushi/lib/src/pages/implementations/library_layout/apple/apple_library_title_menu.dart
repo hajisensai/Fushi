@@ -5,10 +5,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart' show FushiFocusId;
 import 'package:fushi/src/focus/fushi_focus_target.dart';
+import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiPopupMenuItem;
-import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
+    show FushiPlainButton;
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
     show fushiMenuAnchorPosition, showFushiMenu;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -37,7 +39,7 @@ class AppleLibraryTitleMenuEntry {
 ///
 /// 菜单走设计系统分派的 [showFushiMenu]（Apple 下是玻璃菜单面板、中性灰无
 /// 强调色）。标题是一个焦点停靠点，Enter / 手柄 A 打开菜单。
-class AppleLibraryTitleMenu extends StatelessWidget {
+class AppleLibraryTitleMenu extends StatefulWidget {
   const AppleLibraryTitleMenu({
     required this.title,
     required this.titleStyle,
@@ -58,7 +60,22 @@ class AppleLibraryTitleMenu extends StatelessWidget {
   /// 「调整页签顺序…」；null = 当前组不可调（不出这一项）。
   final VoidCallback? onReorder;
 
+  @override
+  State<AppleLibraryTitleMenu> createState() => _AppleLibraryTitleMenuState();
+}
+
+class _AppleLibraryTitleMenuState extends State<AppleLibraryTitleMenu> {
+  final FocusNode _focusNode = FocusNode(debugLabel: 'apple-library-title');
+
+  @override
+  void dispose() {
+    _focusNode.dispose();
+    super.dispose();
+  }
+
   Future<void> _open(BuildContext context) async {
+    final List<AppleLibraryTitleMenuEntry> entries = widget.entries;
+    final VoidCallback? onReorder = widget.onReorder;
     final int? picked = await showFushiMenu<int>(
       context: context,
       // 锚在标题底边（与改造前同位），换算交给菜单路由的 Overlay。
@@ -96,45 +113,29 @@ class AppleLibraryTitleMenu extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiAppleColors apple = appleColorsOf(context);
-    final double fontSize = titleStyle.fontSize ?? 17;
+    final double fontSize = widget.titleStyle.fontSize ?? 17;
     return Builder(
-      builder: (BuildContext anchor) => Actions(
-        actions: <Type, Action<Intent>>{
-          ActivateIntent: CallbackAction<ActivateIntent>(
-            onInvoke: (ActivateIntent intent) {
-              unawaited(_open(anchor));
-              return null;
-            },
-          ),
-        },
-        child: FushiFocusTarget(
-          id: FushiFocusId('$focusIdPrefix-title-menu'),
-          child: Semantics(
-            button: true,
-            child: FushiPressScale(
-              child: MouseRegion(
-                cursor: SystemMouseCursors.click,
-                child: GestureDetector(
-                  key: ValueKey<String>('$focusIdPrefix-title-menu'),
-                  behavior: HitTestBehavior.opaque,
-                  onTap: () => unawaited(_open(anchor)),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.center,
-                    children: <Widget>[
-                      Flexible(child: title),
-                      const SizedBox(width: 4),
-                      FushiIcon(
-                        FushiIcons.expandMore,
-                        size: (fontSize * 0.7).clamp(14.0, 24.0),
-                        color: apple.tertiaryLabel,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ],
-                  ),
-                ),
+      builder: (BuildContext anchor) => FushiFocusRegistration(
+        id: FushiFocusId('${widget.focusIdPrefix}-title-menu'),
+        focusNode: _focusNode,
+        child: FushiPlainButton(
+          key: ValueKey<String>('${widget.focusIdPrefix}-title-menu'),
+          focusNode: _focusNode,
+          onPressed: () => unawaited(_open(anchor)),
+          borderRadius: FushiAppleRadii.of(context).selectionRadius,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Flexible(child: widget.title),
+              const SizedBox(width: 4),
+              FushiIcon(
+                FushiIcons.expandMore,
+                size: (fontSize * 0.7).clamp(14.0, 24.0),
+                color: apple.tertiaryLabel,
+                fontWeight: FontWeight.w700,
               ),
-            ),
+              const SizedBox(width: 6),
+            ],
           ),
         ),
       ),

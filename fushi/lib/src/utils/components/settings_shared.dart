@@ -52,7 +52,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
     show FushiAppleSwitch, FushiSegmentedButton;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show GlassStepper;
+    show GlassDivider, GlassStepper;
 
 class SettingsSectionHeader extends StatelessWidget {
   const SettingsSectionHeader(this.text, {super.key, this.padding});
@@ -760,12 +760,11 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
             ? metrics.iconTileSize + tokens.spacing.gap + 4
             : 0;
         result.add(
-          Container(
+          GlassDivider(
             height: fushiHairline(context),
-            margin: EdgeInsetsDirectional.only(
-              start: metrics.rowHorizontal + iconInset,
-              end: metrics.rowHorizontal,
-            ),
+            thickness: fushiHairline(context),
+            indent: metrics.rowHorizontal + iconInset,
+            endIndent: metrics.rowHorizontal,
             color: appleColorsOf(context).separator,
           ),
         );
