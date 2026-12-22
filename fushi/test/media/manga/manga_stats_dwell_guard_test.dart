@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../helpers/dart_decl_ast.dart';
 import '../../helpers/source_guard.dart';
 
 /// 漫画阅读统计的接线守卫（源码语料层，同 `manga_routing_guard_test.dart` 纪律——
@@ -285,15 +286,33 @@ void main() {
       2,
       reason: '页面里只有定义 + 装载链宿主出口（loaderHostPresentLoadFailure）一处转发',
     );
-    final String loader = maskComments(
-      File(
-        'lib/src/media/manga/reader/page/manga_chapter_loader.dart',
-      ).readAsStringSync().replaceAll('\r\n', '\n'),
-    );
+    const String loaderPath =
+        'lib/src/media/manga/reader/page/manga_chapter_loader.dart';
+    final DartSource loader = DartSource.file(loaderPath);
+    const String failureCall = '_host.loaderHostPresentLoadFailure(';
+    const Map<String, int> exits = <String, int>{
+      'loadBook': 2, // 缺书架行、按卷取回失败。
+      '_loadLocalPayload': 1, // 缺本地漫画清单。
+      '_presentPayload': 1, // 定位页越界。
+      '_loadOnlineBookFromShelf': 1, // 在线开章失败。
+    };
+    for (final MapEntry<String, int> exit in exits.entries) {
+      final String method = loader.bodyCode(
+        exit.key,
+        owner: 'MangaChapterLoader',
+      );
+      expect(
+        failureCall.allMatches(method).length,
+        exit.value,
+        reason: exit.key,
+      );
+    }
     expect(
-      '_host.loaderHostPresentLoadFailure('.allMatches(loader).length,
-      4,
-      reason: '书行缺失 / manga.json 缺失 / 定位页越界 / 书架开章抛错四个失败点',
+      failureCall
+          .allMatches(maskComments(File(loaderPath).readAsStringSync()))
+          .length,
+      exits.values.reduce((int a, int b) => a + b),
+      reason: '每个失败出口都应经宿主结算原章节',
     );
   });
 
