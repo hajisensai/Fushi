@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:fushi_compute/aacs.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 
 /// Why an aligned unit could not be decrypted.
@@ -124,7 +125,7 @@ final class AacsContentDecoder {
     if (keys.isEmpty) {
       throw const FormatException('AACS disc has no usable unit keys');
     }
-    return AacsContentDecoder._(FushiComputeCrypto.instance.openAacs(keys));
+    return AacsContentDecoder._(FushiComputeAacs.instance.open(keys));
   }
 
   factory AacsContentDecoder.fromVolumeUniqueKey({

@@ -9,6 +9,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' as hash;
+import 'package:fushi_compute/aacs.dart';
 import 'package:fushi_compute/fushi_compute.dart';
 import 'package:test/test.dart';
 
@@ -36,7 +37,7 @@ void main() {
         .cast<String>();
     final Uint8List stream = aacsMixedStream();
     expect(_sha(stream), expected['ciphertext_sha256'], reason: 'ciphertext');
-    final AacsNativeDecoder decoder = FushiComputeCrypto.instance.openAacs(
+    final AacsNativeDecoder decoder = FushiComputeAacs.instance.open(
       aacsKeys().sublist(0, 3),
     );
     final List<String> outcomes = <String>[];
@@ -76,8 +77,8 @@ void main() {
 
   group('AACS failure classes', () {
     test('all-zero unit (read error fill) is an invalid clear unit', () {
-      final AacsUnitsResult result = FushiComputeCrypto.instance
-          .openAacs(aacsKeys().sublist(0, 1))
+      final AacsUnitsResult result = FushiComputeAacs.instance
+          .open(aacsKeys().sublist(0, 1))
           .decryptUnits(Uint8List(2 * kAacsUnit));
       expect(result.outcome, AacsUnitOutcome.clearUnitInvalid);
       expect(result.unitsDone, 0);
@@ -91,8 +92,8 @@ void main() {
       final Uint8List batch = Uint8List(2 * kAacsUnit)
         ..setAll(0, encryptAacsUnit(keys[0], plainAacsUnit(8)))
         ..setAll(kAacsUnit, bad);
-      final AacsUnitsResult result = FushiComputeCrypto.instance
-          .openAacs(<Uint8List>[keys[0]])
+      final AacsUnitsResult result = FushiComputeAacs.instance
+          .open(<Uint8List>[keys[0]])
           .decryptUnits(batch);
       expect(result.outcome, AacsUnitOutcome.unitCorrupt);
       expect(result.unitsDone, 1);
@@ -100,7 +101,7 @@ void main() {
 
     test('state carries across calls: a later batch failing is corrupt', () {
       final List<Uint8List> keys = aacsKeys();
-      final AacsNativeDecoder decoder = FushiComputeCrypto.instance.openAacs(
+      final AacsNativeDecoder decoder = FushiComputeAacs.instance.open(
         <Uint8List>[keys[0]],
       );
       expect(
@@ -115,7 +116,7 @@ void main() {
 
     test('first encrypted unit with the wrong key stays a key mismatch', () {
       final List<Uint8List> keys = aacsKeys();
-      final AacsNativeDecoder decoder = FushiComputeCrypto.instance.openAacs(
+      final AacsNativeDecoder decoder = FushiComputeAacs.instance.open(
         <Uint8List>[keys[0]],
       );
       // 明文单元成功不证明 key 对。
@@ -134,8 +135,8 @@ void main() {
       final List<Uint8List> keys = aacsKeys();
       final Uint8List unit = encryptAacsUnit(keys[0], plainAacsUnit(5))
         ..fillRange(2048, 4096, 0);
-      final AacsUnitsResult result = FushiComputeCrypto.instance
-          .openAacs(<Uint8List>[keys[0]])
+      final AacsUnitsResult result = FushiComputeAacs.instance
+          .open(<Uint8List>[keys[0]])
           .decryptUnits(unit);
       expect(result.outcome, AacsUnitOutcome.unitCorrupt);
     });
@@ -148,8 +149,8 @@ void main() {
       ..setAll(kAacsUnit, encryptAacsUnit(keys[3], plainAacsUnit(2)))
       ..setAll(2 * kAacsUnit, encryptAacsUnit(keys[0], plainAacsUnit(3)));
     final Uint8List original = Uint8List.fromList(batch);
-    final AacsUnitsResult result = FushiComputeCrypto.instance
-        .openAacs(<Uint8List>[keys[0]])
+    final AacsUnitsResult result = FushiComputeAacs.instance
+        .open(<Uint8List>[keys[0]])
         .decryptUnits(batch);
     // 第 0 单元已用这把 key 解开：第 1 单元解不开判数据损坏。
     expect(result.outcome, AacsUnitOutcome.unitCorrupt);
@@ -167,12 +168,17 @@ void main() {
 
   test('AACS rejects partial units and empty key sets', () {
     final FushiComputeCrypto crypto = FushiComputeCrypto.instance;
-    final AacsNativeDecoder decoder = crypto.openAacs(<Uint8List>[key16(1)]);
+    final AacsNativeDecoder decoder = FushiComputeAacs.instance.open(
+      <Uint8List>[key16(1)],
+    );
     expect(() => decoder.decryptUnits(Uint8List(6143)), throwsArgumentError);
     expect(() => decoder.decryptUnits(Uint8List(0)), throwsArgumentError);
-    expect(() => crypto.openAacs(<Uint8List>[]), throwsArgumentError);
     expect(
-      () => crypto.openAacs(<Uint8List>[Uint8List(15)]),
+      () => FushiComputeAacs.instance.open(<Uint8List>[]),
+      throwsArgumentError,
+    );
+    expect(
+      () => FushiComputeAacs.instance.open(<Uint8List>[Uint8List(15)]),
       throwsArgumentError,
     );
   });

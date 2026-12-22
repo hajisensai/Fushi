@@ -1,7 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:fushi_core/sha256_digest.dart';
-import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_compute/torrent_metainfo.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 
 const int kMaximumTorrentMetainfoBytes = 16 * 1024 * 1024;

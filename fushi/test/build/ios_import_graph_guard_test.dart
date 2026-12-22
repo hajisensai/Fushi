@@ -5,6 +5,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../../tool/import_graph.dart';
+
 /// App Store 2.5.19（build 32563 拒审，2026-12-01）：受限能力的实现不许进 iOS 二进制。
 ///
 /// Dart AOT 只编根库可达的代码，所以「从 `lib/main_ios.dart` 出发经 import / export / part
@@ -89,65 +91,16 @@ const List<String> kRestrictedPaths = <String>[
 /// 待拆的存量（每行一个文件）。只减不增；空了就删掉这份基线文件。
 final File _pendingFile = File('test/build/ios_import_graph_pending.txt');
 
-final RegExp _directive = RegExp(
-  r'^(?:import|export|part)\s+([^;]*);',
-  multiLine: true,
-);
-final RegExp _uri = RegExp("'([^']+)'");
-
-Map<String, String> _packageRoots() => <String, String>{
-  'package:fushi/': 'fushi/lib/',
-  for (final Directory dir in Directory(
-    '../packages',
-  ).listSync().whereType<Directory>())
-    if (Directory('${dir.path}/lib').existsSync())
-      'package:${_name(dir.path)}/': 'packages/${_name(dir.path)}/lib/',
-};
-
-String _name(String path) => path.replaceAll(r'\', '/').split('/').last;
-
-/// 仓库内的直接依赖；条件 import 的每个分支都算（宁可多算）。
-Iterable<String> _dependencies(String file, Map<String, String> roots) sync* {
-  final String source = File('../$file').readAsStringSync();
-  for (final RegExpMatch directive in _directive.allMatches(source)) {
-    for (final RegExpMatch match in _uri.allMatches(directive[1]!)) {
-      final String uri = match[1]!;
-      String? target;
-      for (final MapEntry<String, String> root in roots.entries) {
-        if (uri.startsWith(root.key)) {
-          target = root.value + uri.substring(root.key.length);
-        }
-      }
-      if (target == null && !uri.contains(':')) {
-        target = Uri.parse(file).resolve(uri).path;
-      }
-      if (target != null && File('../$target').existsSync()) yield target;
-    }
-  }
-}
-
-/// 可达文件 → 把它带进来的那个文件（入口为 null）。
-Map<String, String?> _reachable(String entry) {
-  final Map<String, String> roots = _packageRoots();
-  final Map<String, String?> parent = <String, String?>{entry: null};
-  final List<String> queue = <String>[entry];
-  for (int i = 0; i < queue.length; i++) {
-    for (final String next in _dependencies(queue[i], roots)) {
-      if (parent.containsKey(next)) continue;
-      parent[next] = queue[i];
-      queue.add(next);
-    }
-  }
-  return parent;
-}
-
 bool _isRestricted(String file) => kRestrictedPaths.any(
   (String path) => path.endsWith('/') ? file.startsWith(path) : file == path,
 );
 
 void main() {
   test('iOS 根库走不到受限实现', () {
-    final Map<String, String?> reachable = _reachable(kIosEntry);
+    final Map<String, String?> reachable = reachableDartFiles(
+      kIosEntry,
+      repo: '..',
+    );
     // 防空转：解析坏了会「一个都没碰到」而假绿。
     expect(reachable.length, greaterThan(2000));
     expect(reachable, contains('fushi/lib/src/models/app_model.dart'));

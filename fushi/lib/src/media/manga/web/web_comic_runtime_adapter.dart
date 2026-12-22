@@ -9,6 +9,7 @@ import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart'
 import 'package:fushi/src/media/manga/web/web_comic_chapter.dart';
 import 'package:fushi/src/media/manga/web/web_comic_scan.dart';
 import 'package:fushi/src/media/manga/web/web_comic_scanner.dart';
+import 'package:fushi/src/media/manga/web/web_comic_site_names.dart';
 import 'package:fushi/src/media/manga/web/web_comic_site_rule.dart';
 import 'package:fushi/src/utils/net/local_host_guard.dart'
     show guardLnReaderConnections, isLnReaderBlockedHost;
@@ -101,8 +102,13 @@ class WebComicLibraryAdapter
 
   @override
   Future<String?> sourceLabel(OnlineMangaLibraryEntry entry) async {
-    final WebComicRuleSet rules = await _rules();
     final Uri? url = Uri.tryParse(entry.series.raw['url']?.toString() ?? '');
+    // 规则表不随 iOS 包走（见 web_comic_site_names.dart），存量条目的来源名改查名称表。
+    if (!isSupportedOnThisPlatform) {
+      return (url == null ? null : webComicSiteNameOf(url.host)) ??
+          entry.sourceId;
+    }
+    final WebComicRuleSet rules = await _rules();
     final WebComicSiteRule? rule = url == null ? null : rules.matchChapter(url);
     return rule?.name ?? entry.sourceId;
   }

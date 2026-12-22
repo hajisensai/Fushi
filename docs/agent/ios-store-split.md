@@ -34,3 +34,12 @@
   `downloads_ops_feature.dart`（操作路由与设置正文）。
 - iOS 上宿主步骤 `n1/legacy_plans_final` 是 `AbsentHostStep`：跳过、不记账本，旧计划文件原样留着。它**不能**写成
   `PendingHostStep`——登记位已是 implemented，执行器会在构造期抛错，app 每次启动都初始化失败。
+
+## Dart 之外
+
+| 内容 | 怎么不进 iOS 包 |
+|---|---|
+| 资源 | `fushi/pubspec.yaml` 的条目写 `platforms:`（不含 `ios`）；iOS 上的公共代码不许读这些资源 |
+| 原生代码 | cargo feature：`native/fushi_ios_umbrella` 依赖时关掉。不编的绑定文件 / 源码目录登记在 `native/crates.json` 的 `platforms.ios.without`，`verify_abi.sh --ios` 据此核对「该有的都在、不该有的不在」。`NativeFn` 整域一次性查符号，所以只在部分平台有的符号要单独一个 Dart 库 |
+| 文案 | iOS 构建用 `gen_i18n.dart --entry=lib/main_ios.dart`：只留可达代码点名的 key，漏了就编译失败。本地跑过之后不带 `--entry` 再跑一次即恢复全量 |
+| 产物 | `tool/ios_store_scan.py <ipa>` 在传 TestFlight 之前扫成品包：受限库 URI（取自守卫的 `kRestrictedPaths`）、域名与符号、资源路径，命中即失败。加规则要写理由，并确认它在拆分前的包上真能命中 |
