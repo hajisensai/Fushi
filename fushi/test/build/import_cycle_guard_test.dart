@@ -375,7 +375,7 @@ const List<String> kLeafEntries = <String>[
   'lib/src/media/video/subtitle/subtitle_generate_link.dart',
   'lib/src/settings/popup_header_buttons_list.dart',
   'lib/src/srs/srs_mining_choices.dart',
-  // 复习库换代途中的统一提示只收「读落点」的回调，provider 接线在 srs_providers.dart（BUG-6276）。
+  // 复习库换代途中的统一提示只收「读落点」的回调，provider 接线在 srs_providers.dart（BUG-6357）。
   'lib/src/srs/srs_mining_target_blocked.dart',
   'lib/src/sync/sync_auto_trigger.dart',
   'lib/src/media/panorama/panorama_library.dart',

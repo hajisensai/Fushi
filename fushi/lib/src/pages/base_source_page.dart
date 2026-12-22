@@ -1495,7 +1495,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     required WordAudioRequest wordAudio,
   }) async {
     if (!mounted) return;
-    // BUG-6276：复习库在换代途中时卡写不进复习，不开窗，出与制卡失败同一条提示（「打开复习」）。
+    // BUG-6357：复习库在换代途中时卡写不进复习，不开窗，出与制卡失败同一条提示（「打开复习」）。
     if (!await ensureSrsMiningTargetReadable(ref) || !mounted) return;
     await runWithLookupPopupHidden<void>(() async {
       final AdvancedMiningDeckSection deck =

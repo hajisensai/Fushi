@@ -36,7 +36,7 @@ DisableProgramGroupPage=yes
 ; 「覆盖用户选择」的风险。
 UsePreviousGroup=no
 PrivilegesRequired=lowest
-; BUG-6286：Inno 6.7 起 Setup 默认给自己开 RedirectionGuard（拒走非管理员建的
+; BUG-6366：Inno 6.7 起 Setup 默认给自己开 RedirectionGuard（拒走非管理员建的
 ; junction / 符号链接），而且子进程会继承——包括 [Run] 里 postinstall 拉起的 fushi.exe
 ; （装完「启动 Fushi」与每次应用内更新后的重启）。官方 7.1.1 / 6.7.4 只修了「要提权的
 ; 安装」，PrivilegesRequired=lowest 这种不提权的仍然继承（is7-whatsnew：

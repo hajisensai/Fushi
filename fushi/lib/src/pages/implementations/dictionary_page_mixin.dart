@@ -483,7 +483,7 @@ mixin DictionaryPageMixin {
     // 本 mixin 没有 State 的 mounted 语义可借（mounted 是抽象成员），按 lint 的要求
     // 用 BuildContext 自己的 mounted 判断跨 await 之后还能不能弹窗。
     final BuildContext dialogContext = context;
-    // BUG-6276：卡落进本机复习而复习库在换代途中时不开窗，出与制卡失败同一条提示（「打开复习」）。
+    // BUG-6357：卡落进本机复习而复习库在换代途中时不开窗，出与制卡失败同一条提示（「打开复习」）。
     // 远端制卡（popupResourceSource）落在另一台机器上，不看本机的库。
     if (popupResourceSource == null &&
         (!await ensureSrsMiningTargetReadable(ref) || !dialogContext.mounted)) {

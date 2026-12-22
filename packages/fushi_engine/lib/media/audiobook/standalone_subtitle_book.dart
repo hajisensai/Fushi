@@ -88,7 +88,7 @@ class StandaloneSubtitleBookImport {
 ///
 /// [language]：调用方手上的语言证据（用户选的 / 来源元数据）。正文的语言由
 /// [resolveGeneratedBookLanguage] 在它之上再看字幕文件名标记与 cue 文字定，写进正文
-/// EPUB 的 `dc:language`（= 本书的语言列）；判不出就标未知，不默认日语（BUG-6229）。
+/// EPUB 的 `dc:language`（= 本书的语言列）；判不出就标未知，不默认日语（BUG-6354）。
 ///
 /// 字幕解析出 0 条 cue 时与对话框历史行为一致：不生成正文，仍落一条只有字幕
 /// 与音频的书（`bookKey` 为空串）。需要「0 条即失败」语义的调用方（转录产物）

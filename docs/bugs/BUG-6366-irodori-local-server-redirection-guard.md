@@ -1,4 +1,4 @@
-## BUG-6286 · irodori-local-server-redirection-guard
+## BUG-6366 · irodori-local-server-redirection-guard
 - **报告**：2026-12-20（用户：Windows，已装 3.4.2-debug.38332；`fushi_cli models start irodori` 每次 `start_failed`，日志尾 `error: uv trampoline failed to spawn Python child process | Caused by: entity not found (os error 2)`；漫画整卷制作时每句 Irodori 都成了 `tts_network` 静音占位，`models status irodori` 却报 `ready: true`）
 - **真实性**：✅ 真 bug，两层。
   1. **为什么起不来**：app 是被 Inno 安装器拉起的。安装日志：`Inno Setup version 6.7.1`、`RedirectionGuard status for current process: Enabled in enforcing mode`，以「Original user」`Exec` fushi.exe——正是在跑的那个 fushi.exe 的启动时刻。Inno 6.7 起 Setup 默认给自己开 RedirectionGuard（`fushi/windows/installer/fushi.iss` 的 `[Setup]` 没写 `RedirectionGuard`，默认 yes），子进程继承；官方 7.1.1 / 6.7.4 只修了提权安装，`PrivilegesRequired=lowest`（`fushi.iss:38`）的仍继承。实测：`GetProcessMitigationPolicy(ProcessRedirectionTrustPolicy)` 对在跑的 fushi.exe 返回 Enforce，它名下的 msedgewebview2.exe 也是；以 fushi.exe 为父进程（`PROC_THREAD_ATTRIBUTE_PARENT_PROCESS`）起的 cmd 走 `python\cpython-3.12-windows-x86_64-none` 报「The path cannot be traversed because it contains an untrusted mount point」（448），走 `cpython-3.12.14-…` 正常；同一条 venv 命令在这个父进程下复现原报错。

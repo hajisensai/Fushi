@@ -642,7 +642,7 @@ html {
     align-items: center;
     flex-shrink: 0;
     margin-left: auto;
-    /* BUG-6278：按钮组整组换到词头下一行后仍可能比弹窗宽（窄弹窗、多颗「+名字」方案按钮、
+    /* BUG-6359：按钮组整组换到词头下一行后仍可能比弹窗宽（窄弹窗、多颗「+名字」方案按钮、
        「⋯」就地展开），单行不折 = 最右的按钮被弹窗右缘裁掉。组宽封顶为词头行宽，放不下的
        按钮折到下一行、仍右对齐；三套设计系统都不得再写 nowrap（守卫
        popup_mine_scheme_button_width_guard_test）。 */
@@ -747,7 +747,7 @@ html {
     transform: none;
 }
 
-/* BUG-6275：「+名字」是文字按钮，宽度跟着名字走，封顶 10em，再长就省略号收尾（完整名字在
+/* BUG-6356：「+名字」是文字按钮，宽度跟着名字走，封顶 10em，再长就省略号收尾（完整名字在
    提示与 aria-label 里）。三套设计系统的头部规则都把 .inline-action-button 画成定宽图标
    按钮，所以每一层都要给方案按钮单独放开宽度（M3E 见 `html.fushi-m3e … .mine-scheme-button`，
    Apple 见 `html.fushi-apple … .mine-scheme-button`）。按钮本身仍是与其余头部按钮同款的
@@ -2878,7 +2878,7 @@ html.global-lookup[data-theme="dark"] body {
    焦点环 = 强调色半透明 3px 环（macOS 键盘焦点环），落在圆外缘。
    根选择器见下方「Apple 设计系统视觉层」段头。 */
 html.fushi-apple:not(.eink) .header-buttons {
-    /* 列间 0：44pt 命中区已自带间距。折行（BUG-6278）时行间补回 12px——按钮用
+    /* 列间 0：44pt 命中区已自带间距。折行（BUG-6359）时行间补回 12px——按钮用
        margin-block:-6px 把 44pt 命中区压成 32pt 行高，行间不留空两行命中区就会叠在一起。 */
     gap: 12px 0;
 }
@@ -3575,7 +3575,7 @@ html.fushi-m3e .header-buttons > .inline-action-button {
     outline: none;
 }
 
-/* BUG-6275：方案按钮是「+名字」文字按钮，不吃上面的定宽圆形：定宽 = 名字被两头裁掉
+/* BUG-6356：方案按钮是「+名字」文字按钮，不吃上面的定宽圆形：定宽 = 名字被两头裁掉
    （「Audio video」只剩「udio vid」）。改成同高的 M3E 药丸：宽度跟名字走（封顶与省略号在
    基础层 `.inline-action-button.mine-scheme-button`），静息圆角取高度一半的真实像素——按下
    收到 corner-medium 的弹簧过冲从真实几何半径起插，不会钳成直角（同 BUG-3308）。本规则
@@ -3610,7 +3610,7 @@ html.fushi-m3e .header-buttons > .mine-button:where(:not(.duplicate)) {
     background-color: var(--md-sys-color-primary);
 }
 
-/* 方案按钮的制卡态与「+」同口径（BUG-6275 同类：M3E 层原先没有方案按钮的规则，已制卡 /
+/* 方案按钮的制卡态与「+」同口径（BUG-6356 同类：M3E 层原先没有方案按钮的规则，已制卡 /
    最新可改都被上面的 secondaryContainer 盖掉，只剩字形区分）。 */
 html.fushi-m3e .header-buttons > .mine-button.duplicate,
 html.fushi-m3e .header-buttons > .mine-scheme-button.duplicate {

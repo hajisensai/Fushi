@@ -570,7 +570,7 @@ class AppMangaRenderBackend implements MangaRenderBackend {
       // worker 起不来 / 中途退出：整批没出的片段都是这一句的失败（不悄悄漏掉）。
       _batchFailures[key] = switch (failure) {
         // 与声音包逐句合成同一份映射（没装 / 中途退出 / 一直没就绪 = 本机服务不可用，
-        // BUG-6286）。
+        // BUG-6366）。
         final IrodoriBatchFailure f => _ttsLineFailure(
           irodoriBatchFailureAsTts(f),
         ),

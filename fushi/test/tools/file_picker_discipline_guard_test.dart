@@ -54,7 +54,7 @@ const String kPickerImpl =
 /// - BUG-5967 `FilePickerCopyNotice`：只接管 `onFileLoading`（安卓 / iOS 把选中文件复制进
 ///   缓存期间弹「正在准备所选文件…」，调用方自己的回调照常收到），只在注册实现是会复制、
 ///   会报进度的 `FilePickerIO` 时装。
-/// - BUG-6284 `FilePickerFailureNotice`：一个参数都不改（`rewrites` 为空），只在 `inner.*`
+/// - BUG-6364 `FilePickerFailureNotice`：一个参数都不改（`rewrites` 为空），只在 `inner.*`
 ///   抛出时经唯一上报口记日志、提示用户，再按「没选到」返回 null；所有平台都装，唯一的门是
 ///   「已经装过就不再套一层」。
 ///

@@ -898,7 +898,7 @@ SettingsSection _ankiDeliverySection() => SettingsSection(
 );
 
 /// 按当前「卡落进哪」读制卡方案编辑器的落点。卡落进 Fushi 复习而复习库在换代途中时出与制卡失败同一条提示、
-/// 返回 null（不开编辑器，BUG-6276），见 [ensureSrsMiningTargetReadable]。
+/// 返回 null（不开编辑器，BUG-6357），见 [ensureSrsMiningTargetReadable]。
 Future<PopupMiningSchemeTarget?> _loadPopupMiningSchemeTarget(
   WidgetRef ref,
 ) async {

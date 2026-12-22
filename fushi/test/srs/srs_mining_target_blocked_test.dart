@@ -1,4 +1,4 @@
-// BUG-6276：卡落进 Fushi 复习、复习库在换代途中（要升级……）时，读制卡落点的地方不再静默：开窗入口
+// BUG-6357：卡落进 Fushi 复习、复习库在换代途中（要升级……）时，读制卡落点的地方不再静默：开窗入口
 // （添加制卡按钮、高级制卡）不开窗、出与制卡失败同一条提示；设置页「Fushi 复习」分区出说明横幅 +「打开复习」。
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';

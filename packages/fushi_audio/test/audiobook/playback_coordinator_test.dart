@@ -1262,7 +1262,7 @@ void main() {
           h.coord.onImageDwellTimerFired(1);
         },
         // 续播那次通知不 reveal：当前句还是上一屏末句（cues[1]），但位置已在新屏
-        // 开头——reveal 会把正文拽回上一屏、撤销这次翻屏（BUG-6281）。
+        // 开头——reveal 会把正文拽回上一屏、撤销这次翻屏（BUG-6362）。
         commands: const <PlaybackCommand>[
           ReleaseImageChapterDwell(),
           NotifyCueListeners(NoReveal()),

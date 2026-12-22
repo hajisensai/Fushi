@@ -151,7 +151,7 @@ class AiChatTextCompleter implements AiTextCompleter {
       // reply_incomplete。思考把额度用光（[kAiOutputLimitCode]）同样是空正文，
       // 口径不变（BUG-5469 只把它从 empty_response 里分出来）——但连续
       // [kAiOutputLimitStreakLimit] 次是推理设置问题：重试与后面的批都会一样、每次都
-      // 按输出上限计费（转录校对还会跳过这批接着发下一批），整次停下（BUG-6285）。
+      // 按输出上限计费（转录校对还会跳过这批接着发下一批），整次停下（BUG-6365）。
       if (failure.message == kAiOutputLimitCode &&
           _outputLimitStreak.recordOutputLimit()) {
         throw const SubtitleAiRequestFailure(kAiOutputLimitCode);

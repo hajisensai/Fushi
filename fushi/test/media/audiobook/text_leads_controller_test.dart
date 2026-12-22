@@ -89,7 +89,7 @@ void main() {
     expect(player.seeks.length, seeksBefore, reason: '续播不 seek');
   });
 
-  test('BUG-6281：原地续播时当前句还是上一屏末句，正文不被拽回上一屏', () async {
+  test('BUG-6362：原地续播时当前句还是上一屏末句，正文不被拽回上一屏', () async {
     final (AudiobookPlayerController c, _HangingAudioPlayer player) =
         await setUpPlaying();
     await c.onReaderPageBounds(page1);

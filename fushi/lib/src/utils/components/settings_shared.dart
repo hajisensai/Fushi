@@ -1273,7 +1273,7 @@ class AdaptiveSettingsRow extends StatelessWidget {
   }
 }
 
-/// 替 [AdaptiveSettingsRow] 形态的行回答 intrinsic 尺寸（BUG-3501 / BUG-6274）。
+/// 替 [AdaptiveSettingsRow] 形态的行回答 intrinsic 尺寸（BUG-3501 / BUG-6355）。
 ///
 /// 行内部按约束决定行内 / 堆叠（LayoutBuilder），而 AlertDialog 把正文包在
 /// IntrinsicWidth 里量宽：LayoutBuilder 不支持 intrinsic 查询（release 答 0、debug
@@ -2100,7 +2100,7 @@ class AdaptiveSettingsSegmentedRow<T extends Object> extends StatelessWidget {
     return settingsRowIntrinsicSize(
       // 三档摆放都是一行 [AdaptiveSettingsRow]：固有尺寸按行内档（分段在行右侧，
       // 宽 [inlineWidth]）的行估值回答，对话框的 IntrinsicWidth 不再问到
-      // LayoutBuilder（BUG-6274）。
+      // LayoutBuilder（BUG-6355）。
       context,
       horizontalInset: rowInset,
       iconExtra: iconExtra,
@@ -2881,7 +2881,7 @@ class FushiSegmentedStrip<T extends Object> extends StatelessWidget {
     return FushiIntrinsicSize(
       // 固有尺寸与下面 LayoutBuilder 的取值同源：无界宽按 [preferredWidth]，再窄
       // 也能横向滚动（最小 0）；高度是单行控件高的估值。对话框的 IntrinsicWidth
-      // 因此不再问到 LayoutBuilder（BUG-6274）。有界高下 Align 会撑满高度，估值
+      // 因此不再问到 LayoutBuilder（BUG-6355）。有界高下 Align 会撑满高度，估值
       // 不足以当 dry layout，dry layout 照旧交给子树。
       width: preferredWidth,
       minWidth: 0,
@@ -3180,7 +3180,7 @@ class AdaptiveSettingsPickerRow<T> extends StatelessWidget {
     return settingsRowIntrinsicSize(
       // 外层按行宽挑分段 / 弹出按钮，结果总是一行 [AdaptiveSettingsRow]：固有
       // 尺寸按同一份行估值回答，对话框的 IntrinsicWidth 不再问到 LayoutBuilder
-      // （BUG-6274）。
+      // （BUG-6355）。
       context,
       horizontalInset:
           settingsAppleFormRowInset(context) ??

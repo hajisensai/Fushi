@@ -113,7 +113,7 @@ abstract class HomeDictionarySearchDebug {
   /// 直接走 HomeDictionaryPage 的生产 `_pushNestedPopup` 路径打开 app 内查词浮层。
   /// [selectionRect] 是被查词的屏幕矩形（缺省为左上角附近的固定点），用来把浮卡摆到
   /// 指定位置（如软键盘避让的真机复测要让卡片落在屏幕下半）。
-  /// 前提：结果区已挂载（先 [debugSearch]），浮层挂在结果区之后（BUG-6228）。
+  /// 前提：结果区已挂载（先 [debugSearch]），浮层挂在结果区之后（BUG-6353）。
   Future<int> debugOpenPopup(String term, {Rect? selectionRect});
 
   /// 走同一条生产路径在当前栈顶之上再压一层**嵌套**浮层（不复用常驻热槽，与用户在
@@ -2439,11 +2439,11 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
   @override
   Future<int> debugOpenPopup(String term, {Rect? selectionRect}) {
     // 浮层由结果区 build 的帧后回调挂到根 Overlay（_syncPopupOverlay）；结果区不在时
-    // 查词照跑、浮层却永远挂不上（BUG-6228）。钩子前提不满足就直接报错。
+    // 查词照跑、浮层却永远挂不上（BUG-6353）。钩子前提不满足就直接报错。
     if (!_hasActiveQuery || (_result?.entries.isEmpty ?? true)) {
       throw StateError(
         'debugOpenPopup needs the result area mounted: call debugSearch '
-        'first (BUG-6228)',
+        'first (BUG-6353)',
       );
     }
     return _pushNestedPopup(

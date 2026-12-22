@@ -228,7 +228,7 @@ class MangaAnnotateRunner {
         detail: e.message,
         // 空回复只记这一页失败，不中止整卷。思考把输出额度用光（BUG-5469）单独
         // 一次也一样；连续 [kAiOutputLimitStreakLimit] 次是推理设置问题，后面每页都会
-        // 一样、每页都按输出上限计费，整卷中止（BUG-6285）。
+        // 一样、每页都按输出上限计费，整卷中止（BUG-6365）。
         fatal: e.message == kAiOutputLimitCode
             ? _outputLimitStreak.recordOutputLimit()
             : !e.isTransient && e.message != 'empty_response',

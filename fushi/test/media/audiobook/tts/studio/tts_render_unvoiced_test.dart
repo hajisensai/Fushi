@@ -79,7 +79,7 @@ void main() {
           TtsFailureCode.rateLimited,
           TtsFailureCode.unsupportedParameter,
           TtsFailureCode.irodoriServerNeedsV5,
-          // 本机托管服务起不来：每一句都一样（BUG-6286）。
+          // 本机托管服务起不来：每一句都一样（BUG-6366）。
           TtsFailureCode.localServiceUnavailable,
           TtsFailureCode.quotaExceeded,
           TtsFailureCode.planRequired,

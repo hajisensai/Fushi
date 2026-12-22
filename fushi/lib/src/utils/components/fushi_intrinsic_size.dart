@@ -8,7 +8,7 @@ import 'package:material_ui/material_ui.dart';
 /// 恒答 0）。而 [AlertDialog]（因而 FushiAlertDialog 的两套设计系统）把正文包在
 /// [IntrinsicWidth] 里量宽，[Column] 量交叉轴时还会问每个非弹性子节点的固有高度。
 /// 会进对话框正文的公共控件只要内部有一层 LayoutBuilder，对话框就布局失败
-/// （BUG-6274 / BUG-3501 / BUG-4285 / BUG-4642 同一类）。
+/// （BUG-6355 / BUG-3501 / BUG-4285 / BUG-4642 同一类）。
 ///
 /// 做法：控件在 build 期就能算出自己的「自然尺寸」（文字估宽、控件固定高等），
 /// 用本组件把它们交给固有尺寸查询；布局 / 绘制 / 命中原样交给子树，查询**不再

@@ -561,7 +561,7 @@ void main() {
       expect(prefs.aiProviders.single.model, 'gpt-4o-mini');
     });
 
-    // BUG-6285：「不发推理字段」曾标成「关闭」，DeepSeek 却按默认 high 思考。
+    // BUG-6365：「不发推理字段」曾标成「关闭」，DeepSeek 却按默认 high 思考。
     testWidgets('不发推理字段的档位标「默认」；DeepSeek 存着的仍是 none', (
       WidgetTester tester,
     ) async {

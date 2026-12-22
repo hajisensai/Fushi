@@ -430,7 +430,7 @@ void main() {
             IrodoriBatchFailure.loadFailed ||
             IrodoriBatchFailure.protocolMismatch ||
             IrodoriBatchFailure.timeout:
-          // BUG-6286：以前是逐句的 serverError，每一句都写成静音占位。
+          // BUG-6366：以前是逐句的 serverError，每一句都写成静音占位。
           expect(t.code, TtsFailureCode.localServiceUnavailable);
           expect(t.code.scope, TtsFailureScope.task);
           expect(t.detail, f.name);

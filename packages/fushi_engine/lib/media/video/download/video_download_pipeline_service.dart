@@ -118,7 +118,7 @@ const String videoDownloadMissingBackendTaskError =
 
 /// 下载后端此刻答不上来（[TorrentBackendUnreachable]：重启中、断连、对端报错）。任务
 /// 原地等后端回来再按 info hash 对账，不计重试次数、不进终态——「答不上来」不是任务
-/// 的失败（BUG-6278）。
+/// 的失败（BUG-6359）。
 const String videoDownloadBackendUnreachableError =
     'The download backend is unreachable; waiting for it to come back';
 
@@ -630,7 +630,7 @@ List<String> videoDownloadJobReleaseAudioPaths({
 /// 不在 / 根本没有管线可问——是 [retained]。任务行照删（离线后端不能让任务删不掉），
 /// 但 retained 会随 [VideoDownloadJobDeleteIncomplete] 报给调用方：任务行一旦删了，
 /// 留在后端的种子就再没有任何记录指向它，静默成功等于制造一个永远做种、永远占盘的
-/// 孤儿（BUG-6279：fushi_host 删 7 个已完成任务，种子全留在 host 引擎里）。
+/// 孤儿（BUG-6360：fushi_host 删 7 个已完成任务，种子全留在 host 引擎里）。
 final class VideoDownloadBackendTorrentFate {
   /// 后端里已没有这颗种子（本次摘掉，或确证本来就不在）。
   const VideoDownloadBackendTorrentFate.removed() : retainedReason = null;
@@ -3354,7 +3354,7 @@ class VideoDownloadPipelineService implements VideoDownloadTaskSnapshotSource {
     } on VideoDownloadPipelineActionRequired catch (error) {
       await _markNeedsAttention(job, _safeError(error.message));
     } on TorrentBackendUnreachable catch (error) {
-      // 后端答不上来不是任务失败：任何阶段都原地等它回来（BUG-6278）。此前走下面的
+      // 后端答不上来不是任务失败：任何阶段都原地等它回来（BUG-6359）。此前走下面的
       // 通用重试，6 次指数退避约 5 分钟就进终态 failed，服务端重启一次就把任务判死。
       await _waitForBackend(
         job,

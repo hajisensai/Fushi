@@ -69,7 +69,7 @@ enum AiWireProtocol {
 ///
 /// - [none]（界面「默认」）：请求里不带任何推理字段，想不想、想多深全由厂商默认定——
 ///   DeepSeek、Gemini 2.5 起、思考常开的 Claude 默认都会思考，所以它**不等于关闭**
-///   （BUG-6285：界面曾把它标成「关闭」，DeepSeek 按默认 high 思考把输出额度想光）。
+///   （BUG-6365：界面曾把它标成「关闭」，DeepSeek 按默认 high 思考把输出额度想光）。
 ///   大量 OpenAI 兼容端点不认识 `reasoning_effort`，无条件发会让本来能用的服务直接
 ///   400，所以默认是它。
 /// - [off]（界面「关闭」）：显式关掉思考，发这家协议的关闭开关。只在适配器认得开关的
@@ -541,7 +541,7 @@ class AiProviderConfig {
       protocol: AiWireProtocol.fromStorageKey(json['protocol'] as String?),
       reasoningEffort: json.containsKey('reasoningEffort')
           ? AiReasoningEffort.fromStorageKey(json['reasoningEffort'] as String?)
-          // 旧数据（BUG-6285 之前）不写「不发字段」那一档，界面把它标成「关闭」：
+          // 旧数据（BUG-6365 之前）不写「不发字段」那一档，界面把它标成「关闭」：
           // 用户看到、选的都是关闭，读回成 [AiReasoningEffort.off]。端点关不掉
           // 思考时 off 与 none 一样什么都不发（`effectiveReasoningEffort`），只有
           // 认得关闭开关的端点（DeepSeek）上才真去关——兑现当初界面上的「关闭」。

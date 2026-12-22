@@ -1,4 +1,4 @@
-## BUG-6285 · ai-reasoning-off-not-off
+## BUG-6365 · ai-reasoning-off-not-off
 - **报告**：2026-12-20（用户：漫画演出稿「标注本卷」用 DeepSeek `deepseek-flash`，大半页报「模型还没写出回复就用完了全部输出额度，请调低推理强度」，同时耗掉大量 DeepSeek token；该提供商的「推理」设置本来就是「关闭」）
 - **真实性**：✅ 真 bug。用户一卷 182 页的失败账本：一次运行（约 1 小时 47 分）记了 133 次失败尝试，其中 129 次 `ai_failed / output_limit`（逐页 + 整场复核），每次都按 8192 输出上限计费，约 106 万输出 token 没换来一行标注。
   - 根因一：界面「推理：关闭」其实是 `AiReasoningEffort.none` =「请求里不带推理字段」（修复前 `packages/fushi_engine/lib/ai/ai_provider_config.dart:68-76`、`openai_wire_adapter.dart:128-133`、界面标签 `ai_provider_settings_section.dart:1902-1906` → `ai_provider_reasoning_none`「Off」）。不带字段只是厂商默认：DeepSeek 官方「Thinking Mode」思考默认开、默认档位 high，关掉要发 `thinking: {"type": "disabled"}`；Fushi 从来不发，任何档位都关不掉 DeepSeek 的思考，`ai_error_output_limit` 叫用户「调低推理强度」时用户已经在最低的「关闭」上。同类：Gemini 2.5 起、思考常开的 Claude 不发字段也照样思考，「关闭」在这些协议上同样名不副实。

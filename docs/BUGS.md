@@ -46,12 +46,77 @@
 
 <!-- BUGS-INDEX:BEGIN（自动生成，勿手改；只由 develop 上的 bug-number-settle.yml 重建，PR 不改这里）-->
 
-> 共 5542 条。点号进各自文件。
+> 共 5611 条。点号进各自文件。
 
 | BUG | 修复 | 测试 | 标题 |
 |---|:--:|:--:|---|
+| [BUG-6369](bugs/BUG-6369-settings-jump-bar-lazy-loop.md) | ✅ | ✅ | 设置页分组跳转条与懒加载列表互相推，停着也无休止重排 |
+| [BUG-6368](bugs/BUG-6368-manga-audio-uncovered-ocr-blocks-unreported.md) | ✅ | ✅ | manga-audio-uncovered-ocr-blocks-unreported |
+| [BUG-6367](bugs/BUG-6367-manga-audio-silent-render-passes-done.md) | ✅ | ✅ | manga-audio-silent-render-passes-done |
+| [BUG-6366](bugs/BUG-6366-irodori-local-server-redirection-guard.md) | ✅ | ✅ | irodori-local-server-redirection-guard |
+| [BUG-6365](bugs/BUG-6365-ai-reasoning-off-not-off.md) | ✅ | ✅ | ai-reasoning-off-not-off |
+| [BUG-6364](bugs/BUG-6364-file-picker-failure-silent.md) | ✅ | ✅ | 文件 / 文件夹选择器出错时界面无提示（只进错误日志，安卓 SAF 连日志都没有） |
+| [BUG-6363](bugs/BUG-6363-windows-folder-dialog-missing-start.md) | ✅ | ✅ | Windows 选文件夹对话框起始目录不存在时整个不弹（本地 Irodori 安装位置选不了） |
+| [BUG-6362](bugs/BUG-6362-vn-text-leads-resume-snaps-back.md) | ✅ | ✅ | VN 文字领读：停在屏末后翻屏续播，正文被拽回上一屏、音频从上一屏首句重播 |
+| [BUG-6361](bugs/BUG-6361-settings-search-subpage-duplicate-result.md) | ✅ | ✅ | settings-search-subpage-duplicate-result |
+| [BUG-6360](bugs/BUG-6360-popup-scheme-button-label-lost-on-design-flip.md) | ✅ | ✅ | popup-scheme-button-label-lost-on-design-flip |
+| [BUG-6359](bugs/BUG-6359-popup-header-buttons-overflow-right-edge.md) | ✅ | ✅ | popup-header-buttons-overflow-right-edge |
+| [BUG-6358](bugs/BUG-6358-settings-shared-scroll-controller.md) | ✅ | ✅ | 桌面宽屏设置主从左栏分类列表与右栏滚动视图共用 tab 主滚动控制器，Scrollbar 报多 ScrollPosition |
+| [BUG-6357](bugs/BUG-6357-mining-target-blocked-silent.md) | ✅ | ✅ | mining-target-blocked-silent |
+| [BUG-6356](bugs/BUG-6356-m3e-mining-button-label-clipped.md) | ✅ | ✅ | m3e-mining-button-label-clipped |
+| [BUG-6355](bugs/BUG-6355-dropdown-dialog-intrinsics.md) | ✅ | ✅ | 桌面端对话框里的 FushiDropdown 让整个对话框布局失败（debug 打不开制卡按钮编辑器） |
+| [BUG-6354](bugs/BUG-6354-generated-book-language-hardcoded-ja.md) | ✅ | ✅ | generated-book-language-hardcoded-ja |
+| [BUG-6353](bugs/BUG-6353-vertical-baseline-font-patch-all-platforms.md) | ✅ | ✅ | vertical-baseline-font-patch-all-platforms |
+| [BUG-6352](bugs/BUG-6352-reader-content-language-not-effective.md) | ✅ | ✅ | reader-content-language-not-effective |
 | [BUG-6343](bugs/BUG-6343-home-collage-continue-block-in-widget-cell.md) | ✅ | ✅ | 首页「继续」在拼贴布局下错位、留白、条目重复 |
 | [BUG-6341](bugs/BUG-6341-remote-dictionary-empty-unreachable.md) | ✅ | ✅ | 查词服务器全部断连且本机无结果时误报未找到词条 |
+| [BUG-6340](bugs/BUG-6340-windows-long-path-recursive-listing.md) | 🚧 | 🚧 | windows-long-path-recursive-listing |
+| [BUG-6339](bugs/BUG-6339-manga-audio-pages-shift-on-volume-update.md) | 🚧 | 🚧 | 漫画卷就地更新后有声漫画的演出稿与成品仍按旧页号对页 |
+| [BUG-6338](bugs/BUG-6338-video-archive-unattributed-root-android.md) | ✅ | ✅ | 没有来源归属的视频在安卓上原件已删也不采用同步来的归档标记 |
+| [BUG-6337](bugs/BUG-6337-video-archive-settle-sync-probe-under-lock.md) | ✅ | ✅ | 视频归档标记落地时在主 isolate、同步状态锁内同步探测原件，网络盘卡住就连界面和互联 host 一起冻结 |
+| [BUG-6336](bugs/BUG-6336-overwrite-card-drops-game-origin.md) | ✅ | ✅ | 覆写卡片漏带游戏出处 |
+| [BUG-6335](bugs/BUG-6335-generated-book-language-html-sample-and-script.md) | ✅ | ✅ | 生成的书判语言时被网页样式和同字母语言带偏 |
+| [BUG-6334](bugs/BUG-6334-music-backup-filename-portability.md) | ✅ | ✅ | 含特殊文件名或链接的曲库做不了加密音乐备份，换系统恢复不出来 |
+| [BUG-6333](bugs/BUG-6333-cli-irreversible-delete-no-yes.md) | ✅ | ✅ | 命令行里部分不可恢复的删除不要求 --yes |
+| [BUG-6332](bugs/BUG-6332-srs-source-series-not-from-library.md) | ✅ | ✅ | 复习出处的系列只看卡上存的名字，旧卡与散开的视频仍按集分组 |
+| [BUG-6331](bugs/BUG-6331-ai-library-review-skips-truncated-segment.md) | 🚧 | 🚧 | AI 自动整理书库：回复没动手就被截断，这一段仍算做完 |
+| [BUG-6330](bugs/BUG-6330-browser-extension-update-published-before-disk.md) | ✅ | ✅ | 浏览器扩展自动更新在磁盘副本就绪前就公布新指纹并耗掉唯一一次重载 |
+| [BUG-6329](bugs/BUG-6329-manga-source-volume-changes-ignored.md) | ✅ | ✅ | 已入库的漫画卷在来源里加页 / 换图后重扫不更新 |
+| [BUG-6328](bugs/BUG-6328-manga-audio-uncovered-kind-ignores-language.md) | ✅ | ✅ | 英文等非中日韩漫画漏念的台词被当成杂讯 |
+| [BUG-6327](bugs/BUG-6327-manga-audio-short-volume-all-silent.md) | ✅ | ✅ | 不足 12 句的漫画卷或小说章，新出的句子全失败仍替换旧音频 |
+| [BUG-6326](bugs/BUG-6326-write-op-failure-reported-ok.md) | ✅ | ✅ | 写操作有失败项，命令行仍报成功 |
+| [BUG-6325](bugs/BUG-6325-scrape-undo-keeps-new-banner.md) | ✅ | ✅ | 撤销刮削写回后，原来的横幅没有还原 |
+| [BUG-6324](bugs/BUG-6324-srs-video-save-throws-on-mobile.md) | ✅ | ✅ | 手机上保存复习卡片里的视频片段直接失败 |
+| [BUG-6323](bugs/BUG-6323-voice-undo-marks-fallback-selected.md) | ✅ | ✅ | 撤销默认声音后，自动回落的声音变成用户手选 |
+| [BUG-6322](bugs/BUG-6322-manga-package-export-digest-mismatch.md) | ✅ | ✅ | 有声漫画导出期间成品被改，打出来的包自己校验不过 |
+| [BUG-6321](bugs/BUG-6321-tts-cast-voicing-lost-update.md) | ✅ | ✅ | 小说有声书的选角表与未配音账本被并发任务互相覆盖 |
+| [BUG-6320](bugs/BUG-6320-curator-undo-overwritten-by-run.md) | ✅ | ✅ | 库管家跑的过程中撤销上一趟，撤销记录被整份状态覆盖 |
+| [BUG-6319](bugs/BUG-6319-manga-drama-rerun-destroys-old-result.md) | ✅ | ✅ | 漫画广播剧重做中途取消或失败，把旧成品一起毁掉 |
+| [BUG-6318](bugs/BUG-6318-ai-stream-cut-as-complete.md) | ✅ | ✅ | AI 流式应答没写完就结束，被当成完整结果 |
+| [BUG-6317](bugs/BUG-6317-ttu-rebuild-language-default-ja.md) | ✅ | ✅ | ttu-rebuild-language-default-ja |
+| [BUG-6316](bugs/BUG-6316-pending-destination-card-dropped-before-landing.md) | ✅ | ✅ | 复习后台制卡还没写完就删掉持久暂存，退出或写入失败时卡丢失 |
+| [BUG-6315](bugs/BUG-6315-srs-donation-lost-after-page-closed.md) | ✅ | ✅ | 捐赠上传 / 撤回 / 关掉内容期间离开捐赠页，服务端成功了本机状态却没落地 |
+| [BUG-6314](bugs/BUG-6314-managed-subtitle-same-name-overwrite.md) | ✅ | ✅ | 同一视频导入同名主副字幕、多集各集导入同名字幕时互相覆盖受管副本 |
+| [BUG-6313](bugs/BUG-6313-lyric-ai-theme-before-lyrics.md) | ✅ | ✅ | 歌词动画 AI 主题在歌词加载完之前自动生成，有歌词的歌被当成纯音乐缓存 |
+| [BUG-6312](bugs/BUG-6312-lyric-ai-theme-stuck-loading.md) | ✅ | ✅ | 歌词动画 AI 主题：回复字段类型不对或落盘失败时一直停在生成中 |
+| [BUG-6311](bugs/BUG-6311-mihon-store-refresh-revives-removed.md) | ✅ | ✅ | Mihon 仓库刷新期间删除或改地址的仓库被这一轮刷新写回 |
+| [BUG-6310](bugs/BUG-6310-youtube-subscribe-late-revive.md) | ✅ | ✅ | YouTube 订阅：同一频道连点两次添加，退订后迟到的那次又把它加回来 |
+| [BUG-6309](bugs/BUG-6309-dict-browse-retry-history.md) | ✅ | ✅ | 词典浏览打开词条失败后重试丢了后退历史 |
+| [BUG-6308](bugs/BUG-6308-immersion-mine-hardcoded-chinese.md) | ✅ | ✅ | 网页视频制卡失败时，非中文界面显示中文原因 |
+| [BUG-6307](bugs/BUG-6307-copy-sentence-dead-button.md) | ✅ | ✅ | 「复制当前句」按钮在多数查词界面点了没有内容 |
+| [BUG-6306](bugs/BUG-6306-lookup-purge-word-exact-match.md) | ✅ | ✅ | 按单词清除查词记录：写法和记录不逐字相同就一条都清不掉 |
+| [BUG-6305](bugs/BUG-6305-manga-mining-sentence-crosses-half-width.md) | ✅ | ✅ | 漫画制卡例句越过半角 ! ? 取到下一句 |
+| [BUG-6304](bugs/BUG-6304-popup-find-same-node-marks.md) | ✅ | ✅ | 弹窗内搜索：同一段文字里命中两处时，后面的高亮抛错或标错位置 |
+| [BUG-6303](bugs/BUG-6303-macos-coreaudio-fallback-avfoundation.md) | ✅ | ✅ | macOS 音乐共享输出 coreaudio 打不开时没有第二个输出可退 |
+| [BUG-6302](bugs/BUG-6302-music-same-name-lrc-fails-playback.md) | ✅ | ✅ | 歌曲旁边有同名 lrc 就报「Can not open external file」、播放失败 |
+| [BUG-6301](bugs/BUG-6301-monet-cover-shows-custom-portrait.md) | ✅ | ✅ | 莫奈肖像选「封面」却显示之前导入的自定义图 |
+| [BUG-6300](bugs/BUG-6300-drive-same-name-files-survive-overwrite.md) | ✅ | ✅ | Google Drive 同名文件只删一份：覆盖写 / 删除留下旧副本，之后按名读可能读到旧内容 |
+| [BUG-6299](bugs/BUG-6299-glance-trampoline-activity-empty-intent-crash.md) | ✅ | ✅ | Glance 的 trampoline Activity 被空 Intent 拉起导致进程崩溃 |
+| [BUG-6298](bugs/BUG-6298-tool-page-bottom-bar-hidden-by-soft-keyboard.md) | ✅ | ✅ | 工具页底部的保存 / 取消键被软键盘盖住 |
+| [BUG-6297](bugs/BUG-6297-apple-notification-permission-never-requested.md) | ✅ | ✅ | iOS / macOS 系统通知权限从未申请，「系统通知」开关打不开 |
+| [BUG-6296](bugs/BUG-6296-desktop-selection-lookup-silent.md) | ✅ | ✅ | 桌面应用外查词没选中文字或取词失败时没有任何提示 |
+| [BUG-6295](bugs/BUG-6295-reader-audiobook-panel-toc-cue-scan-anr.md) | ✅ | ✅ | 阅读中打开有声书面板时主线程逐目录项扫描全书字幕导致无响应 |
+| [BUG-6294](bugs/BUG-6294-collection-delete-local-copy-deletes-own-original.md) | ✅ | ✅ | 合集详情页「删除本机副本」会删掉用户自己导入的原片 |
 | [BUG-6293](bugs/BUG-6293-remote-manga-index-placeholder-lifecycle.md) | ✅ | ✅ | 网络漫画索引占位行的生命周期没有收口 |
 | [BUG-6292](bugs/BUG-6292-music-folder-playlist-missing-tracks.md) | ✅ | ✅ | 按目录生成歌单漏歌：按来源选曲且已登记目录不重扫 |
 | [BUG-6291](bugs/BUG-6291-karaoke-preview-tap-looks-up.md) | ✅ | ✅ | 歌词页滑动预览后点字不跳行、变成查词 |
@@ -73,6 +138,10 @@
 | [BUG-6275](bugs/BUG-6275-anki-auto-reposition-overwrites-synced-progress.md) | ✅ | ✅ | anki-auto-reposition-overwrites-synced-progress |
 | [BUG-6274](bugs/BUG-6274-dist-mac-orphan-tester-holds-swept-tmp.md) | ✅ | ✅ | dist-mac-orphan-tester-holds-swept-tmp |
 | [BUG-6273](bugs/BUG-6273-mining-button-card-type-builtin.md) | ✅ | ✅ | 制卡按钮的卡型下拉在内置笔记类型上只有「单词卡 / 单词 + 例句」 |
+| [BUG-6272](bugs/BUG-6272-anime-group-text-filter-name.md) | ✅ | ✅ | 视频源分组里的文本过滤条件被填成它自己的名字 |
+| [BUG-6271](bugs/BUG-6271-flatpak-mpv-hwdec-screenshot.md) | ✅ | ✅ | flatpak-mpv-hwdec-screenshot |
+| [BUG-6270](bugs/BUG-6270-tachiyomix-17-manga-abi.md) | ✅ | ✅ | keiyoushi 漫画源全部报 `SManga$ContentRating`：宿主缺 tachiyomix 1.7 ABI |
+| [BUG-6269](bugs/BUG-6269-video-frame-capture-failure-silent.md) | ✅ | ✅ | video-frame-capture-failure-silent |
 | [BUG-6252](bugs/BUG-6252-audio-profile-copy-ownership.md) | ✅ | ✅ | 非活动配置引用的音频库副本被当作孤儿回收 |
 | [BUG-6251](bugs/BUG-6251-feedback-decision-read-amplification.md) | ✅ | ✅ | 反馈巡检逐条扫描拍板表，放大 D1 读取量 |
 | [BUG-6250](bugs/BUG-6250-lyrics-illustration-state.md) | ✅ | ✅ | 歌词插图已看状态未分享给图集，跳读也解锁插图 |
@@ -716,7 +785,7 @@
 | [BUG-5602](bugs/BUG-5602-video-page-failed-mount-orphan-ref-read.md) | ✅ | ✅ | 视频库页 initState 半途抛错后，后台自动刮削在停用的元素上读 ref |
 | [BUG-5601](bugs/BUG-5601-media-server-series-ghost-collections.md) | ✅ | ✅ | media-server-series-ghost-collections |
 | [BUG-5600](bugs/BUG-5600-jellyfin-show-in-library-hides-cloud-videos.md) | ✅ | ✅ | 开了 Jellyfin「显示在视频库」后云盘远端视频全部消失 |
-| [BUG-5599](bugs/BUG-5599-srs-donation-set-before-mounted.md) | 🚧 | 🚧 | srs-donation-set-before-mounted |
+| [BUG-5599](bugs/BUG-5599-srs-donation-set-before-mounted.md) | ✅ | ✅ | srs-donation-set-before-mounted |
 | [BUG-5598](bugs/BUG-5598-apple-popup-native-material-default-tint.md) | 🚧 | 🚧 | apple-popup-native-material-default-tint |
 | [BUG-5597](bugs/BUG-5597-tts-srs-modules-in-max-import-cycle.md) | 🚧 | 🚧 | tts-srs-modules-in-max-import-cycle |
 | [BUG-5596](bugs/BUG-5596-video-volume-popover-thumb-offset.md) | ✅ | ✅ | video-volume-popover-thumb-offset |
@@ -1298,7 +1367,7 @@
 | [BUG-4969](bugs/BUG-4969-interconnect-book-download-progress-lost.md) | ✅ | ✅ | 从对端下书：EPUB 落地后进度看不到、卡片换位，后台任务里也看不到 |
 | [BUG-4968](bugs/BUG-4968-flatpak-baseapp-state-dir-cross-fs.md) | ✅ | ✅ | CI flatpak-baseapp 未命中缓存时 flatpak-builder 报 state dir 与 target dir 不在同一文件系统 |
 | [BUG-4967](bugs/BUG-4967-caption-strip-blank-tap-chrome.md) | ✅ | ✅ | Windows 阅读器顶部标题行空白处单击不唤出/收起悬浮控制栏 |
-| [BUG-4966](bugs/BUG-4966-audiobook-first-seek-dropped-before-play.md) | 🚧 | 🚧 | 有声书刚打开时拖进度条拖不动，要先播一下才能拖 |
+| [BUG-4966](bugs/BUG-4966-audiobook-first-seek-dropped-before-play.md) | — | — | 有声书刚打开时拖进度条拖不动，要先播一下才能拖 |
 | [BUG-4965](bugs/BUG-4965-heavy-offload-followed-foreign-worktree-run.md) | 🚧 | 🚧 | heavy.dart 排队时「另一台机器接走」后跟随了别的工作区的 dist 运行，报出不属于本工作区的 PASSED |
 | [BUG-4964](bugs/BUG-4964-android-security-malware-kill-misreport.md) | ✅ | ✅ | Android 安全组件按「恶意软件」杀进程被误报为闪退 |
 | [BUG-4963](bugs/BUG-4963-anidb-encrypted-stale-tag-reply-key-mismatch.md) | ✅ | ✅ | AniDB 加密会话里迟到的旧 tag 回包被误判成 Key 不一致，哈希识别整轮停用 |
