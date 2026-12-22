@@ -1135,6 +1135,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'peer id + request id chosen by the peer',
   '../packages/fushi_engine/lib/tts/local/irodori_batch_worker.dart#_RunningJob.lines':
       'line id from the batch request',
+  '../packages/fushi_engine/lib/tts/local/irodori_voice_pack_provider.dart#IrodoriRenderWindow._pending':
+      'sentence cache key (sha256 of voice identity, direction and text)',
   '../packages/fushi_engine/lib/tts/tts_synthesis_scheduler.dart#TtsSynthesisScheduler._inFlight':
       'sentence index of the open text',
   '../packages/fushi_engine/lib/tts/tts_synthesis_scheduler.dart#TtsSynthesisScheduler._prefetchFailed':
@@ -1326,8 +1328,6 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'widget rebuild generation used in a ValueKey',
   'lib/src/lookup/global_lookup_controller.dart#GlobalLookupController._nextFrameId:_frameSeq(interpolated)':
       'popup frame id within the lookup stack, in process',
-  'lib/src/media/manga/audio/manga_audio_render_backend.dart#AppMangaRenderBackend.prepare:_batchSeq(interpolated)':
-      'batch work directory name under the render cache',
   'lib/src/media/manga/discovery/manga_discovery_page.dart#_MangaDiscoveryPageState._buildSelectedSource:_generation(interpolated)':
       'widget rebuild generation used in a ValueKey',
   'lib/src/media/manga/mihon/android_mihon_runtime.dart#AndroidMihonRuntime.fetchImage:_imageRequestSequence(interpolated)':

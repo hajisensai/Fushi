@@ -67,7 +67,7 @@ import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_retry.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
-import 'package:fushi_engine/tts/tts_reject_split.dart';
+import 'package:fushi_engine/tts/local/irodori_voice_pack_provider.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/asr_host/asr_host.dart';
@@ -724,82 +724,96 @@ class AppTtsRenderRunner implements TtsRenderRunner {
       // 同一份声音被限流后的冷却截止时刻：一路拿到 429，同池其它路在发下一个请求前
       // 也等到这里（按服务端 Retry-After / 退避算出），不在冷却期里继续打服务端。
       DateTime? cooldownUntil;
+      IrodoriRenderLine lineFor(String key) {
+        final TtsChapterSentence<_SentenceVoice> item = byKey[key]!;
+        return (
+          key: key,
+          provider: item.voice.provider,
+          text: item.text,
+          direction: item.direction,
+        );
+      }
+
       Future<void> worker() async {
-        bool pendingGap = false;
-        while (firstError == null && !chapterCancel.isCancelled) {
-          if (next >= voiceKeys.length) return;
-          // 每句间隔：上一个请求真的发出去了（不是命中缓存）才等。
-          if (pendingGap) {
-            pendingGap = false;
-            try {
-              await ttsCancellableDelay(voice.gap, chapterCancel);
-            } on TtsFailure {
-              return;
-            }
-          }
-          final DateTime? until = cooldownUntil;
-          if (until != null) {
-            final Duration wait = until.difference(DateTime.now());
-            if (wait > Duration.zero) {
+        final IrodoriRenderWindow window = IrodoriRenderWindow(cache);
+        try {
+          bool pendingGap = false;
+          while (firstError == null && !chapterCancel.isCancelled) {
+            if (next >= voiceKeys.length) return;
+            // 每句间隔：上一个请求真的发出去了（不是命中缓存）才等。
+            if (pendingGap) {
+              pendingGap = false;
               try {
-                await ttsCancellableDelay(wait, chapterCancel);
+                await ttsCancellableDelay(voice.gap, chapterCancel);
               } on TtsFailure {
                 return;
               }
             }
-          }
-          if (firstError != null || chapterCancel.isCancelled) return;
-          if (next >= voiceKeys.length) return;
-          final String key = voiceKeys[next++];
-          await gate.acquire();
-          try {
-            if (firstError != null || chapterCancel.isCancelled) return;
-            // 在线引擎的临时失败（断连 / 超时 / 429 / 5xx）先有限次退避重试，
-            // 与朗读调度共用 ttsWithRetry；429 的处理按任务的「被限流时」
-            // （[ttsRenderRetryPolicy]）。用尽仍失败才判整章失败。
-            results[key] = await ttsWithRetry(
-              () => cache.obtain(key, (String outputPath) {
-                pendingGap = voice.gap > Duration.zero;
-                return ttsSynthesizeSplittingOnReject(
-                  voice.provider,
-                  byKey[key]!.text,
-                  outputPath: outputPath,
-                  cancel: chapterCancel,
-                  direction: byKey[key]!.direction,
-                );
-              }),
-              cancel: chapterCancel,
-              policy: retryPolicy,
-              onRetry: (int retry, TtsFailure failure, Duration delay) {
-                if (failure.code != TtsFailureCode.rateLimited) return;
-                final DateTime end = DateTime.now().add(delay);
-                final DateTime? current = cooldownUntil;
-                if (current == null || end.isAfter(current)) {
-                  cooldownUntil = end;
+            final DateTime? until = cooldownUntil;
+            if (until != null) {
+              final Duration wait = until.difference(DateTime.now());
+              if (wait > Duration.zero) {
+                try {
+                  await ttsCancellableDelay(wait, chapterCancel);
+                } on TtsFailure {
+                  return;
                 }
-              },
-            );
-            breaker.recordSuccess();
-            onSentencesDone(occurrences[key]!);
-          } catch (e, stack) {
-            // 这一句没配上：占位记账，接着做别的句子；连续失败到熔断线才判
-            // 引擎不可用、整章失败。
-            if (!chapterCancel.isCancelled &&
-                ttsFailureIsPerLine(e) &&
-                !breaker.recordFailure()) {
-              failures[key] = e;
+              }
+            }
+            if (firstError != null || chapterCancel.isCancelled) return;
+            if (next >= voiceKeys.length) return;
+            final String key = voiceKeys[next++];
+            await gate.acquire();
+            try {
+              if (firstError != null || chapterCancel.isCancelled) return;
+              // 在线引擎的临时失败（断连 / 超时 / 429 / 5xx）先有限次退避重试，
+              // 与朗读调度共用 ttsWithRetry；429 的处理按任务的「被限流时」
+              // （[ttsRenderRetryPolicy]）。用尽仍失败才判整章失败。
+              results[key] = await ttsWithRetry(
+                () => cache.obtain(key, (String outputPath) {
+                  pendingGap = voice.gap > Duration.zero;
+                  return window.synthesize(
+                    lineFor(key),
+                    outputPath: outputPath,
+                    cancel: chapterCancel,
+                    following: () => voiceKeys.skip(next).map(lineFor),
+                  );
+                }),
+                cancel: chapterCancel,
+                policy: retryPolicy,
+                onRetry: (int retry, TtsFailure failure, Duration delay) {
+                  if (failure.code != TtsFailureCode.rateLimited) return;
+                  final DateTime end = DateTime.now().add(delay);
+                  final DateTime? current = cooldownUntil;
+                  if (current == null || end.isAfter(current)) {
+                    cooldownUntil = end;
+                  }
+                },
+              );
+              breaker.recordSuccess();
               onSentencesDone(occurrences[key]!);
-              continue;
+            } catch (e, stack) {
+              // 这一句没配上：占位记账，接着做别的句子；连续失败到熔断线才判
+              // 引擎不可用、整章失败。
+              if (!chapterCancel.isCancelled &&
+                  ttsFailureIsPerLine(e) &&
+                  !breaker.recordFailure()) {
+                failures[key] = e;
+                onSentencesDone(occurrences[key]!);
+                continue;
+              }
+              if (firstError == null) {
+                firstError = e;
+                firstStack = stack;
+                chapterCancel.cancel();
+              }
+              return;
+            } finally {
+              gate.release();
             }
-            if (firstError == null) {
-              firstError = e;
-              firstStack = stack;
-              chapterCancel.cancel();
-            }
-            return;
-          } finally {
-            gate.release();
           }
+        } finally {
+          await window.close();
         }
       }
 

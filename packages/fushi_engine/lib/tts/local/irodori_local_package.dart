@@ -296,11 +296,13 @@ const IrodoriManifest kIrodoriV4Manifest = IrodoriManifest(
   dependencies: <IrodoriSourceArchive>[
     IrodoriSourceArchive(
       repo: 'Aratako/Irodori-TTS',
-      commit: '89f9d8fbd4d51ea019867ee1197725ede1df13c5',
+      // v4 基线之后仅引入批量采样与跨请求推理。服务端 uv.lock 仍指向原基线，
+      // lockedRequirement 必须匹配其导出行，安装时才会替换成本地校验过的源码。
+      commit: 'd03a5670400efbc1c41f029a9952ef55a8767b2e',
       dirName: 'irodori-tts',
-      size: 536407,
+      size: 538347,
       sha256:
-          '3697a48ef320368404b353ff1323680ab2c4b5a03bbde7ee09a6871190a68422',
+          'f4903dce7a45631ec3df408559299581d116aac336a4f77bbec080ea2335d6d4',
       lockedRequirement:
           'irodori-tts @ git+https://github.com/Aratako/Irodori-TTS.git'
           '@89f9d8fbd4d51ea019867ee1197725ede1df13c5',
@@ -929,7 +931,7 @@ class IrodoriInstaller extends EngineChangeNotifier {
       }
       if (_cancelled) return _cancel();
 
-      // ② 源码（服务本体 + 三个 git 依赖，按锁文件的 commit）。
+      // ② 源码（服务本体 + 三个 git 依赖，按清单的 commit）。
       final IrodoriInstallState? state = layout.readState();
       final bool environmentReady =
           state != null &&
