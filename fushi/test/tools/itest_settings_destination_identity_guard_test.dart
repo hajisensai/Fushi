@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';

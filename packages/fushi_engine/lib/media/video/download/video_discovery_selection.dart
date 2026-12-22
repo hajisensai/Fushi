@@ -8,6 +8,7 @@ library;
 
 import 'dart:convert';
 
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_policy.dart';
 import 'package:crypto/crypto.dart';
 import 'package:meta/meta.dart' show immutable;
 import 'package:fushi_core/fushi_core.dart'

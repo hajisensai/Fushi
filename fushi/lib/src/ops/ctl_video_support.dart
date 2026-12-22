@@ -3,12 +3,11 @@ library;
 
 import 'dart:async';
 
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_policy.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart'
     show VideoDiscoveryCategory;
-import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show VideoDownloadSubtitlePolicy;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataMediaKind, VideoMetadataProviderKind, VideoMetadataWork;
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart'

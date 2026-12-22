@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
+import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:fushi_platform/fushi_channels.dart';
 import 'package:material_ui/material_ui.dart';
@@ -273,7 +274,6 @@ import 'package:fushi/src/pages/implementations/feedback/crash_report_prompt.dar
 import 'package:fushi/src/pages/implementations/feedback/feedback_common.dart'
     show openFeedbackTicket, showFeedbackReplyNotice;
 import 'package:fushi/src/floating_ball/floating_ball_scene.dart';
-import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/external_video.dart';
 import 'package:fushi_engine/srs/srs_op_ledger.dart';
 import 'package:fushi_engine/stats/stat_facts.dart' show StatFactsService;
@@ -2032,9 +2032,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       // closeDatabase()，它们关库后要在文件层动整个 DB 目录，放行一个仍在飞的
       // `_process` 是数据安全问题（BUG-1505）。退出路径不同——进程马上就没了。
       await appModel
-          .closeDatabase(
-            pipelineDrainTimeout: VideoDownloadPipelineService.stopDrainTimeout,
-          )
+          .closeDatabase(pipelineDrainTimeout: kVideoDownloadStopDrainTimeout)
           .timeout(_closeDatabaseOnExitTimeout);
     });
     debugPrint(

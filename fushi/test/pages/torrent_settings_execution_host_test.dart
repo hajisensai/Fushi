@@ -1,3 +1,4 @@
+import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:drift/drift.dart' hide isNull;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';

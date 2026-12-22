@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi/src/pages/implementations/browse_navigation.dart';
 import 'package:test/test.dart';
 
 void main() {

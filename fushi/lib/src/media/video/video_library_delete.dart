@@ -20,17 +20,13 @@
 /// 做同名歧义复核——行一删，这两个判据就都没了。
 library;
 
+import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
 import 'package:fushi_core/fushi_core.dart'
     show
         FushiDatabase,
         LocalFileDeleteReport,
         VideoBookRow,
         VideoStatisticsIdentity;
-import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show
-        VideoDownloadPipelineService,
-        prepareVideoDownloadJobsForLocalDelete,
-        reconcileVideoDownloadJobsAfterLocalDelete;
 import 'package:fushi_engine/media/video/bluray/bluray_library_title.dart'
     show
         BlurayExtraDeletionTombstone,
@@ -89,7 +85,7 @@ typedef VideoLibraryDeleteProgress = ({
 Future<VideoLibraryDeleteResult> deleteVideoBooksWithDecision({
   required VideoBookRepository repo,
   required FushiDatabase database,
-  required VideoDownloadPipelineService? pipeline,
+  required VideoDownloadJobController? pipeline,
   required Iterable<String> bookUids,
   required DeleteDecision decision,
   bool compactDatabase = true,
@@ -208,7 +204,7 @@ Future<VideoLibraryDeleteResult> deleteVideoBooksWithDecision({
 /// 对账下载任务。[onReport] 收逐条删除结果。
 LocalVideoFileDeleteHooks _localFileDeleteHooks({
   required FushiDatabase database,
-  required VideoDownloadPipelineService? pipeline,
+  required VideoDownloadJobController? pipeline,
   required void Function(LocalFileDeleteReport report) onReport,
 }) => LocalVideoFileDeleteHooks(
   beforeDelete: (List<String> candidates) async {
@@ -243,7 +239,7 @@ LocalVideoFileDeleteHooks _localFileDeleteHooks({
 /// 任务按同一条归属判据摘掉这些文件或整个作废，`deleteFiles` 的既有语义不变。
 Future<VideoArchiveResult> archiveVideoBooksKeepingRecord({
   required FushiDatabase database,
-  required VideoDownloadPipelineService? pipeline,
+  required VideoDownloadJobController? pipeline,
   required Iterable<String> bookUids,
 }) async {
   final List<String> requested = bookUids.toList(growable: false);

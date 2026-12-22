@@ -1,3 +1,4 @@
+import 'package:fushi/src/pages/implementations/browse_navigation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';

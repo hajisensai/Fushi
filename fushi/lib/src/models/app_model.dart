@@ -3,6 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
+import 'package:fushi/src/restricted/downloads_feature.dart';
+import 'package:fushi/src/models/download_center.dart';
 import 'package:fushi/src/sync/interconnect_network_check.dart'
     show InterconnectNetworkCheckServices;
 import 'package:fushi/src/sync/sync_host_assembly.dart';
@@ -34,7 +37,6 @@ import 'package:fushi/src/utils/misc/build_version.dart'
     show resolveCurrentAppVersion;
 import 'package:fushi/src/updates/app_update_check.dart';
 import 'package:fushi/src/models/app_updates_host.dart';
-import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi/src/models/discovery_host.dart';
 import 'package:fushi/src/models/online_sources_host.dart';
 import 'package:fushi/src/models/audiobook_session_host.dart';
@@ -258,7 +260,6 @@ import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_client.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_volume_downloader.dart';
 import 'package:fushi_engine/utils/net/download_timeouts.dart';
-import 'package:fushi/src/media/torrent/video_download_legacy_importer.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart'
     show AudiobookshelfApi;
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
@@ -266,7 +267,6 @@ import 'package:fushi/src/media/audiobook/remote/audiobookshelf_remote_playback.
 import 'package:fushi/src/media/discovery/audiobookshelf_server_config.dart';
 import 'package:fushi/src/media/video/video_specs_service.dart';
 import 'package:fushi/src/media/video/metadata/video_scrape_runtime.dart';
-import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/library/video_library_maintenance.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sync.dart';
@@ -578,11 +578,11 @@ final Provider<AppUpdatesHost> appUpdatesProvider = Provider<AppUpdatesHost>(
       ref.watch(appProvider.select((AppModel m) => m.appUpdates)),
 );
 
-/// 进程级的下载中心（[DownloadCenterHost]）：下载根、下载流水线运行时、内置引擎。依赖方跟着
+/// 进程级的下载中心（[DownloadCenter]）：下载根、下载流水线运行时、内置引擎。依赖方跟着
 /// 它的通知重建（下载根换了、运行时起来 / 重建了、下载中心启动完成）。
-final Provider<DownloadCenterHost> downloadCenterProvider =
-    Provider<DownloadCenterHost>(
-      (Ref<DownloadCenterHost> ref) => _followService(
+final Provider<DownloadCenter> downloadCenterProvider =
+    Provider<DownloadCenter>(
+      (Ref<DownloadCenter> ref) => _followService(
         ref,
         ref.watch(appProvider.select((AppModel m) => m.downloadCenter)),
       ),
@@ -1281,17 +1281,11 @@ class AppModel
         database: session.database,
         databaseDirectory: _databaseDirectory.path,
         platformSupportDirectory: platformSupportDirectory.path,
-        animeDownloadsDirectory: animeDownloadsDirectory,
-        resolveLegacyDownloadBackend: () =>
-            downloadCenter.legacyDownloadBackend(session.database),
-        resolveLegacySubscriptionTargetSourceId:
-            DownloadCenterHost.legacySubscriptionTargetSourceId,
-        onLegacyImportIssue: (LegacyImportIssue issue) =>
-            ErrorLogService.instance.log(
-              'AppModel.videoDownloadLegacyImport.${issue.kind.name}',
-              '${issue.fileName}: ${issue.message}',
-              StackTrace.current,
-            ),
+        legacyDownloadImport: downloadsFeature.orNull?.legacyDownloadImportStep(
+          database: session.database,
+          downloadCenter: downloadCenter,
+          animeDownloadsDirectory: animeDownloadsDirectory,
+        ),
       ),
     );
     final HostStepReport report = await session.whileOpen(runner.run());
@@ -1700,16 +1694,18 @@ class AppModel
     ),
   );
 
-  /// 下载中心域（[DownloadCenterHost]）：下载根、视频下载流水线运行时、内置 libtorrent 引擎、
+  /// 下载中心域（[DownloadCenter]）：下载根、视频下载流水线运行时、内置 libtorrent 引擎、
   /// 下载后端落点 / 认领、互联代下载与借出引擎。进程级；依赖经 [DownloadCenterContext]
   /// （本类实现）现取，它的通知接到本模型的全局广播。Riverpod 侧经 [downloadCenterProvider] 取。
   @override
-  late final DownloadCenterHost downloadCenter = createDownloadCenter()
+  late final DownloadCenter downloadCenter = createDownloadCenter()
     ..addListener(notifyListeners);
 
   /// 建 [downloadCenter] 的实例（测试替身覆写它，换成覆写了个别成员的子类）。
   @protected
-  DownloadCenterHost createDownloadCenter() => DownloadCenterHost(this);
+  DownloadCenter createDownloadCenter() =>
+      downloadsFeature.orNull?.createDownloadCenter(this) ??
+      DownloadCenter(this);
 
   /// 发现域（[DiscoveryHost]）：发现源注册表与自配源写回口、BT 站管理、停用清单、发现直链
   /// 下载队列与落点、发现导入执行器、Audiobookshelf 共享协议层注册表。依赖经
@@ -6682,7 +6678,7 @@ class AppModel
     _remoteDictionaryCatalogLifecycle?.dispose();
     _remoteDictionaryCatalogLifecycle = null;
     // 下载中心：停网络监视、撤退出 flush、投递内置引擎宿主的关闭（存 resume）、收掉查字幕
-    // 按需建的 registry（见 [DownloadCenterHost.dispose]）。
+    // 按需建的 registry（见 [DownloadCenter.dispose]）。
     downloadCenter.dispose();
     super.dispose();
   }

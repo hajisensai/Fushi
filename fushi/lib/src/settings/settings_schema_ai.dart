@@ -44,8 +44,6 @@ import 'package:fushi/src/media/library_curate/library_agent_review_state.dart'
 import 'package:fushi/src/media/collections/library_organize_runner.dart'
     show runLibraryCurateInteractive;
 import 'package:fushi/src/pages/implementations/library_organize_history_page.dart';
-import 'package:fushi/src/pages/implementations/torrent_settings_section.dart'
-    show kDownloadExecutionHostSettingsItemId;
 import 'package:fushi/src/settings/ai_field_prompt_variants_cli.dart';
 import 'package:fushi/src/settings/settings_actions.dart' show pushSettingsPage;
 import 'package:fushi/src/settings/settings_context.dart';

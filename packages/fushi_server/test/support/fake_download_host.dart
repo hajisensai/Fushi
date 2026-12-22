@@ -1,3 +1,4 @@
+import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'

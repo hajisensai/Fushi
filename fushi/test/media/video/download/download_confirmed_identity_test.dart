@@ -1,13 +1,12 @@
 // 下载任务确认过的身份 → 库里的哪部作品（BUG-2796）：下载管线的 scrape 阶段
 // 与库内补刮 / 整源刮削共用这一个判据。
+import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/metadata/download_confirmed_identity.dart';
-import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show kManualVideoDownloadResourceProvider;
 import 'package:fushi_engine/media/video/discovery/video_media_reference_codec.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart';

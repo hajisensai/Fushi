@@ -3,6 +3,7 @@ import 'dart:convert' show jsonEncode;
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_policy.dart';
 import 'package:fushi_core/entity_write_gate.dart';
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart' show Value;
@@ -92,8 +93,6 @@ part 'video_download_pipeline/library_video_stages.part.dart';
 part 'video_download_pipeline/legacy_video_stages.part.dart';
 part 'video_download_pipeline/discovery_pack_stages.part.dart';
 part 'video_download_pipeline/organized_video_import.part.dart';
-
-enum VideoDownloadSubtitlePolicy { none, bestEffort, required }
 
 /// 自动选字幕时最多真下几条候选来做时长校验（BUG-1697）。
 ///
@@ -865,14 +864,6 @@ typedef DownloadEmbeddedCheckpoint =
 /// 「只下载」任务完成后的后续（有声书：排进转录后入库队列）。
 typedef DownloadOnlyCompletedHandler =
     Future<void> Function(DiscoveryMediaKind kind, List<String> paths);
-
-/// 发布里随附的纯音频（CD / OST）交给音乐库。
-typedef DownloadReleaseAudioHandOff =
-    Future<void> Function(MediaSourceRow source, List<String> audioPaths);
-
-/// 存量补搬把外挂件搬走后，按搬走前的路径重扫所在音乐来源。
-typedef DownloadReleaseCompanionsRelocated =
-    Future<void> Function(List<String> movedFromPaths);
 
 /// 管线向宿主要的能力（架构重构 N4，审计 app-server-download-runtime-fork）。
 ///
@@ -2684,14 +2675,6 @@ class VideoDownloadPipelineService
     _running = true;
     unawaited(_drain().whenComplete(() => _running = false));
   }
-
-  /// 单轮 `_drain` 收尾的等待上界。`_disposed` 只让 `_drain` 的循环条件提前结束，
-  /// **当前那一个 `await _process(job)` 仍要跑完**——它做网络 + 文件 + Drift 工作，
-  /// 时长不可控。此前这里是裸 `while (_running)` 无界忙等，而 `dispose()` 挂在
-  /// `AppModel.closeDatabase()` → 退出路径上，等于让一个在飞的下载决定 app 什么时候
-  /// 能关掉（BUG-192 遗留的最后一个无界点）。放行不丢数据：job 状态机是租约式的，
-  /// 未完成的 claim 到期后由下次启动重新领取。
-  static const Duration stopDrainTimeout = Duration(milliseconds: 1500);
 
   /// [drainTimeout] 为 null = **等到它自己收尾**（默认，也是历史行为）。
   ///

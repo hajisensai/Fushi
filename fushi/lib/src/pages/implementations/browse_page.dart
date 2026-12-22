@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:fushi/src/pages/implementations/browse_navigation.dart';
+import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
 import 'package:flutter/foundation.dart' show listEquals;
@@ -139,10 +141,6 @@ class BrowsePage extends ConsumerStatefulWidget {
   ConsumerState<BrowsePage> createState() => _BrowsePageState();
 }
 
-/// 「浏览」的页签。**用枚举而不是下标**：页签随平台 / 模块开关增减，跨页跳转
-/// （视频发现详情「管理订阅」等）若按下标就会在页签少一个时静默落错页。
-enum BrowseTab { discover, sources, extensions, downloads }
-
 /// 顶层页签接力（二级标签越界横滑）时，目标页签的二级标签要不要按衔接方向
 /// 重新落端（往后落首段、往前落末段）。
 ///
@@ -173,30 +171,6 @@ Widget debugBrowseSwipeSections<T extends Object>({
   onEdgeOverscroll: (int _) {},
   trailing: trailing,
 );
-
-/// 「下载」页签里的两段。
-enum BrowseDownloadsSection { tasks, subscriptions }
-
-/// 一次「切到浏览某页签」的请求（见 [BrowsePage.navigationRequest]）。构造器刻意
-/// 不是 const：每次跳转都是新对象，同一页签连续请求两次也能被识别成两次。
-class BrowseNavigationRequest {
-  BrowseNavigationRequest(
-    this.tab, {
-    this.downloadsSection = BrowseDownloadsSection.tasks,
-    this.downloadsWorkFocus,
-  });
-
-  final BrowseTab tab;
-  final BrowseDownloadsSection downloadsSection;
-
-  /// 落到下载任务时只看某部作品（发现详情页「任务」）；null = 看全部。
-  final DownloadTaskWorkFocus? downloadsWorkFocus;
-}
-
-/// 非页面代码（桌面小组件深链等）想把浏览页切到某页签时写这里；首页挂载后监听它，
-/// 转成 [BrowseNavigationRequest] 并清空（用后即清，同 `HomePage._openBrowseTab`）。
-final ValueNotifier<BrowseNavigationRequest?> externalBrowseRequest =
-    ValueNotifier<BrowseNavigationRequest?>(null);
 
 class _BrowsePageState extends ConsumerState<BrowsePage>
     with TickerProviderStateMixin {

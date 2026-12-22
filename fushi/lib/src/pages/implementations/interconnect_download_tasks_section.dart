@@ -9,6 +9,7 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/discovery/discovery_labels.dart';
@@ -21,8 +22,6 @@ import 'package:fushi_core/fushi_core.dart'
         LocalFileDeleteFailure,
         LocalFileDeleteReport,
         deleteLocalFiles;
-import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show VideoDownloadPipelineService;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/sync/deletion_propagation.dart'
     show DeleteDecision, DeleteScope;
@@ -114,7 +113,7 @@ bool canDeleteCompletedDownloadFiles(InterconnectDownloadTask task) =>
 /// [releaseHandles] 只给测试替换（缺省是 [MediaHandleRegistry.releaseHolding]）。
 Future<bool> deleteCompletedInterconnectDownloadFiles({
   required FushiDatabase database,
-  required VideoDownloadPipelineService? pipeline,
+  required VideoDownloadJobController? pipeline,
   required InterconnectDownloadManager manager,
   required InterconnectDownloadTask task,
   required void Function(VideoLibraryDeleteResult result) report,

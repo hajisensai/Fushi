@@ -10,7 +10,7 @@ import 'package:fushi/src/leaderboard/leaderboard_paired_login.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/updates/host_self_update_service.dart';
-import 'package:fushi/src/models/download_center_host.dart';
+import 'package:fushi/src/models/download_center.dart';
 import 'package:fushi/src/models/online_sources_host.dart';
 import 'package:fushi/src/models/audiobook_session_host.dart';
 import 'package:fushi/src/models/music_host.dart';
@@ -336,7 +336,7 @@ class SyncHostAssembly extends ChangeNotifier
   DictionaryRepository get _dictRepo => _context.dictRepo;
   DictionaryLookupService get _dictionaryLookup => _context.dictionaryLookup;
   MediaHistoryRepository get _mediaHistory => _context.mediaHistoryRepo;
-  DownloadCenterHost get _downloadCenter => _context.downloadCenter;
+  DownloadCenter get _downloadCenter => _context.downloadCenter;
   OnlineSourcesHost get _onlineSources => _context.onlineSourcesHost;
   MusicHost get _musicHost => _context.musicHost;
   AudiobookSessionHost get _audiobookHost => _context.audiobookHost;

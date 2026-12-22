@@ -11,6 +11,7 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_policy.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart'
     show DiscoveryMediaKind;

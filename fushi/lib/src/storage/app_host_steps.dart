@@ -19,7 +19,6 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/host_steps.dart';
 
 import 'package:fushi/src/media/novel/online/lnreader_legacy_state.dart';
-import 'package:fushi/src/media/torrent/video_download_legacy_importer.dart';
 import 'package:fushi/src/storage/app_layout_step.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/misc/app_icon_preferences.dart'
@@ -31,18 +30,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// [databaseDirectory] 是数据根（support 根：`AppStorageArea.lnreader` 与本地发音库目录由它
 /// 派生）；[platformSupportDirectory] 是平台 support 根（窗口图标目录由它派生）；
 /// [removeRetiredIconPathPref] 删 v182 存自选图标路径的 SharedPreferences 键（缺省走
-/// SharedPreferences，测试注入）；[animeDownloadsDirectory] 是下载数据根（`AppStorageArea.animeDownloads`，旧 JSON 计划
-/// 在它的 `plans/` / `subscriptions/` 下）；[resolveLegacyDownloadBackend] 解析这一跳的
-/// 下载后端，[resolveLegacySubscriptionTargetSourceId] 解析旧订阅并入新订阅服务时的落地
-/// 来源；[onLegacyImportIssue] 收旧计划导入的问题（宿主记日志）。
+/// SharedPreferences，测试注入）；[legacyDownloadImport] 是旧 JSON 下载计划 / 订阅的最后一次导入
+/// （实现随下载中心在 `src/restricted/full/` 装进来）。没有下载中心的构建给 null：没有东西能跑这些
+/// 计划，该步骤跳过、不记账本，磁盘上的旧计划文件原样留着。
 List<HostStep> appHostSteps({
   required String databaseDirectory,
   required String platformSupportDirectory,
-  required Directory animeDownloadsDirectory,
-  required LegacyDownloadBackendResolver resolveLegacyDownloadBackend,
-  required LegacySubscriptionTargetResolver
-  resolveLegacySubscriptionTargetSourceId,
-  void Function(LegacyImportIssue issue)? onLegacyImportIssue,
+  required HostStep? legacyDownloadImport,
   Future<void> Function()? removeRetiredIconPathPref,
 }) => <HostStep>[
   AppLayoutStep(
@@ -54,12 +48,8 @@ List<HostStep> appHostSteps({
   LnReaderLegacyImportStep(
     root: Directory(AppStorageArea.lnreader.pathUnder(databaseDirectory)),
   ),
-  VideoDownloadLegacyImportStep(
-    baseDirectory: animeDownloadsDirectory,
-    resolveBackend: resolveLegacyDownloadBackend,
-    resolveSubscriptionTargetSourceId: resolveLegacySubscriptionTargetSourceId,
-    onIssue: onLegacyImportIssue,
-  ),
+  legacyDownloadImport ??
+      const PendingHostStep(V183HostStepId.n1LegacyPlansFinal),
 ];
 
 /// v182 的 `app_icon_custom_path`（SharedPreferences）：自选图标落点改由登记区域派生后删掉。
@@ -75,21 +65,13 @@ HostStepRunner buildAppHostStepRunner({
   required FushiDatabase database,
   required String databaseDirectory,
   required String platformSupportDirectory,
-  required Directory animeDownloadsDirectory,
-  required LegacyDownloadBackendResolver resolveLegacyDownloadBackend,
-  required LegacySubscriptionTargetResolver
-  resolveLegacySubscriptionTargetSourceId,
-  void Function(LegacyImportIssue issue)? onLegacyImportIssue,
+  required HostStep? legacyDownloadImport,
 }) => HostStepRunner(
   db: database,
   side: HostStepSide.app,
   steps: appHostSteps(
     databaseDirectory: databaseDirectory,
     platformSupportDirectory: platformSupportDirectory,
-    animeDownloadsDirectory: animeDownloadsDirectory,
-    resolveLegacyDownloadBackend: resolveLegacyDownloadBackend,
-    resolveLegacySubscriptionTargetSourceId:
-        resolveLegacySubscriptionTargetSourceId,
-    onLegacyImportIssue: onLegacyImportIssue,
+    legacyDownloadImport: legacyDownloadImport,
   ),
 );

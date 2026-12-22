@@ -136,12 +136,6 @@ String downloadExecutionHostIdOf(
   _ => '',
 };
 
-/// 「下载执行设备」那一行的设置项 id（搜索落点 / 跨页跳转的定位挂点）。
-///
-/// 「AI › AI 下视频」里的「交给互联电脑办」是指向这一行的链接（反馈 sOLqsIv6R9：
-/// 同一偏好只在下载页渲染一份控件），跳转时把它写进 `SettingsSearchReveal`。
-const String kDownloadExecutionHostSettingsItemId = 'downloads.execution_host';
-
 /// 下载目录不可用原因的人读文案。设置页与控制通道共用。
 String downloadSaveRootIssueMessage(DownloadSaveRootIssue issue) {
   switch (issue) {
