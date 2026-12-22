@@ -14,27 +14,36 @@ import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_section_title.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
-import 'package:fushi/src/web_adblock/web_adblock_service.dart';
 import 'package:fushi/src/web_browser/web_browser_prefs.dart';
+
+/// RSS does not need the application model or a running filter engine.
+typedef FilterSubscriptionCommand =
+    Future<Map<String, Object?>> Function(
+      String action, {
+      String? url,
+      String? text,
+    });
 
 /// Two explicit subscription surfaces share their add, update and remove flows.
 /// News loads only on request. A remote rule change always requires a preview.
 class WebBrowserFeedsPage extends StatefulWidget {
   const WebBrowserFeedsPage.news({required this.prefs, this.onOpen, super.key})
-    : service = null;
-  const WebBrowserFeedsPage.filters({required this.service, super.key})
-    : prefs = null,
-      onOpen = null;
+    : subscription = null;
+  const WebBrowserFeedsPage.filters({
+    required FilterSubscriptionCommand this.subscription,
+    super.key,
+  }) : prefs = null,
+       onOpen = null;
   final PrefStore? prefs;
   final WebBrowserPageOpenCallback? onOpen;
-  final WebAdblockService? service;
+  final FilterSubscriptionCommand? subscription;
 
   @override
   State<WebBrowserFeedsPage> createState() => _FeedsState();
 }
 
 class _FeedsState extends State<WebBrowserFeedsPage> {
-  bool get filters => widget.service != null;
+  bool get filters => widget.subscription != null;
   bool _busy = false;
   List<_Source> _sources = const <_Source>[];
   Uri? _active;
@@ -83,9 +92,7 @@ class _FeedsState extends State<WebBrowserFeedsPage> {
       _sources = _news();
       return;
     }
-    final Map<String, Object?> data = await widget.service!.subscription(
-      'list',
-    );
+    final Map<String, Object?> data = await widget.subscription!('list');
     _sources = <_Source>[
       for (final Object? row in (data['sources']! as List<Object?>))
         if (row case {
@@ -111,11 +118,7 @@ class _FeedsState extends State<WebBrowserFeedsPage> {
     String? title,
   }) async {
     if (filters) {
-      await widget.service!.subscription(
-        action,
-        url: url.toString(),
-        text: text,
-      );
+      await widget.subscription!(action, url: url.toString(), text: text);
     } else {
       final List<_Source> next = _news()
         ..removeWhere((_Source s) => s.url == url);
@@ -161,7 +164,7 @@ class _FeedsState extends State<WebBrowserFeedsPage> {
     }
     final String text = await fetchBrowserSource(url);
     if (!mounted) return;
-    final Map<String, Object?> data = await widget.service!.subscription(
+    final Map<String, Object?> data = await widget.subscription!(
       'preview',
       url: url.toString(),
       text: text,

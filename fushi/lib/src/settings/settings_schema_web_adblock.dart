@@ -54,8 +54,9 @@ SettingsSection buildWebAdblockSection() {
           await Navigator.of(c.context).push<void>(
             adaptivePageRoute<void>(
               context: c.context,
-              builder: (BuildContext _) =>
-                  WebBrowserFeedsPage.filters(service: target),
+              builder: (BuildContext _) => WebBrowserFeedsPage.filters(
+                subscription: target.subscription,
+              ),
             ),
           );
         },
