@@ -18,11 +18,22 @@ enum SrsNewCardOrder {
   position('position'),
 
   /// 按牌组列表先后，组内按位置。
-  deck('deck');
+  deck('deck'),
+
+  /// 词频 + 等待：每 4 张新卡里 1 张取等得最久的（笔记创建时刻最早，同一时刻按卡 ID；有没有名次都算），其余按
+  /// [frequency]。只决定取哪些，不改每日上限、不写卡片位置。规则只在 Rust（`store/study.rs` `NewOrder`）；加它之前
+  /// 的版本读到这个值按 [frequency]。
+  frequencyWaiting('frequencyWaiting');
 
   const SrsNewCardOrder(this.wire);
 
   final String wire;
+
+  /// 有词频名次的卡按名次出、位置只排没有名次的（[frequencyWaiting] 除去等待那一份也是）。
+  bool get ranksByFrequency => switch (this) {
+    frequency || frequencyWaiting => true,
+    position || deck => false,
+  };
 
   /// 缺省与不认识的值（更新版本加的新顺序）都按 [frequency]。
   static SrsNewCardOrder fromWire(String? wire) {

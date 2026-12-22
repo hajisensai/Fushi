@@ -4,7 +4,9 @@ import 'package:args/args.dart';
 
 import 'package:fushi_cli/src/cli_output.dart' show jsonLine, tr;
 import 'package:fushi_cli/src/ctl_commands.dart';
+import 'package:fushi_cli/src/ops/fushi_op.dart';
 import 'package:fushi_cli/src/ops/op_routes.dart';
+import 'package:fushi_cli/src/ops/specs/srs_deck_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_model_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_pending_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_rebuild_ops.dart';
@@ -62,6 +64,30 @@ const List<CtlCommandSpec> _sharedSrsCommands = <CtlCommandSpec>[
     summaryEn: "Decks (parents first) with today's new / learning / due counts",
     build: _buildDecks,
     localizedRender: _renderDecks,
+  ),
+  CtlCommandSpec(
+    name: 'deck-order',
+    summary: '看一个牌组的出卡顺序设置：新卡顺序、新卡与复习、复习顺序',
+    summaryEn:
+        'Card order settings of a deck: new card order, new / review mix, review order',
+    usage: '<牌组全名或 id>',
+    usageEn: '<deck name or id>',
+    op: SrsDeckOps.order,
+    call: _readDeckOrder,
+    render: renderCtlJson,
+  ),
+  CtlCommandSpec(
+    name: 'set-deck-order',
+    summary: '改一个牌组的出卡顺序设置（没给的不动），可撤销',
+    summaryEn:
+        'Change the card order settings of a deck, omitted ones are kept (undoable)',
+    usage: '<牌组全名或 id> [--new-order <值>] [--new-mix <值>] [--review-order <值>]',
+    usageEn:
+        '<deck name or id> [--new-order <value>] [--new-mix <value>] [--review-order <value>]',
+    op: SrsDeckOps.updateOrder,
+    configure: _configureDeckOrder,
+    call: _writeDeckOrder,
+    render: renderCtlJson,
   ),
   CtlCommandSpec(
     name: 'notes',
@@ -343,6 +369,7 @@ void addCtlSrsOptions(ArgParser parser) {
   _configureYes(parser, tr);
   _configureResolve(parser, tr);
   _allPendingOption(parser, tr);
+  _configureDeckOrder(parser, tr);
   _batchOptions(parser, tr, CtlSurface.server.srsQueryOption);
   _valueOption(parser, tr);
   _replaceOptions(parser, tr);
@@ -401,6 +428,70 @@ void _configureResolve(ArgParser parser, [CtlTranslate tr = _zh]) {
       'current = confirm the value in effect, replaced = restore the overwritten one',
     ),
   );
+}
+
+/// 出卡顺序的选项 → 操作参数；可选值取自操作声明。
+const Map<String, OpParam> _deckOrderOptions = <String, OpParam>{
+  'new-order': SrsDeckOps.newOrder,
+  'new-mix': SrsDeckOps.newMix,
+  'review-order': SrsDeckOps.reviewOrder,
+};
+
+void _configureDeckOrder(ArgParser parser, [CtlTranslate tr = _zh]) {
+  void add(String name, String help) => parser.addOption(
+    name,
+    allowed: _deckOrderOptions[name]!.enumValues,
+    help: help,
+  );
+  add(
+    'new-order',
+    tr(
+      '新卡顺序：按词频 / 按位置 / 按牌组 / 词频 + 等待（每 4 张里 1 张取加入得最早的）',
+      'New card order: by frequency / position / deck, or frequency + waiting (1 in 4 is the oldest)',
+    ),
+  );
+  add(
+    'new-mix',
+    tr('新卡在复习之后 / 之前 / 穿插', 'New cards after / before / mixed with reviews'),
+  );
+  add('review-order', tr('复习顺序', 'Review order'));
+}
+
+CtlOpCall _readDeckOrder(CtlCommandContext c) => CtlOpCall(
+  args: <String, Object?>{SrsDeckOps.deck.name: _deckArg(c), ..._profileArg(c)},
+);
+
+CtlOpCall _writeDeckOrder(CtlCommandContext c) {
+  final Map<String, Object?> values = <String, Object?>{
+    for (final MapEntry<String, OpParam> o in _deckOrderOptions.entries)
+      o.value.name: ?c.option(o.key),
+  };
+  final String deck = _deckArg(c);
+  if (values.isEmpty) {
+    final String options = <String>[
+      for (final String o in _deckOrderOptions.keys) '--$o',
+    ].join(' / ');
+    throw CtlUsageError(
+      c.text('至少给一项：$options', 'Give at least one of $options'),
+    );
+  }
+  return CtlOpCall(
+    recordUndo: true,
+    args: <String, Object?>{
+      SrsDeckOps.deck.name: deck,
+      ...values,
+      ..._profileArg(c),
+    },
+  );
+}
+
+/// 牌组名可以带空格，剩下的位置参数合起来就是一个名字。
+String _deckArg(CtlCommandContext c) {
+  final String deck = c.rest.join(' ').trim();
+  if (deck.isEmpty) {
+    throw CtlUsageError(c.text('请指定牌组（全名或 id）', 'Provide a deck (name or id)'));
+  }
+  return deck;
 }
 
 void _allPendingOption(ArgParser parser, CtlTranslate tr) {

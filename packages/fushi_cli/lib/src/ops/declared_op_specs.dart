@@ -11,6 +11,7 @@ import 'package:fushi_cli/src/ops/specs/remote_debug_ops.dart';
 import 'package:fushi_cli/src/ops/specs/restore_point_ops.dart';
 import 'package:fushi_cli/src/ops/specs/server_storage_ops.dart';
 import 'package:fushi_cli/src/ops/specs/server_task_ops.dart';
+import 'package:fushi_cli/src/ops/specs/srs_deck_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_model_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_pending_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_rebuild_ops.dart';
@@ -93,6 +94,8 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'SrsRebuildOps.revert': SrsRebuildOps.revert,
   'SrsRebuildOps.clear': SrsRebuildOps.clear,
   'SrsRebuildOps.discard': SrsRebuildOps.discard,
+  'SrsDeckOps.order': SrsDeckOps.order,
+  'SrsDeckOps.updateOrder': SrsDeckOps.updateOrder,
   'SrsModelOps.templates': SrsModelOps.templates,
   'SrsModelOps.styling': SrsModelOps.styling,
   'SrsModelOps.updateTemplates': SrsModelOps.updateTemplates,

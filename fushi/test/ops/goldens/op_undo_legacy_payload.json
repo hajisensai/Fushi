@@ -833,6 +833,12 @@
     "scoped": "superseded",
     "byId": "superseded"
   },
+  "srs.deck.order.update": {
+    "empty": "superseded",
+    "snapshot": "superseded",
+    "scoped": "superseded",
+    "byId": "superseded"
+  },
   "srs.duplicates.dismiss": {
     "empty": "superseded",
     "snapshot": "superseded",

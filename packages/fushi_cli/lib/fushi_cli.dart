@@ -51,6 +51,7 @@ export 'src/ops/specs/remote_debug_ops.dart';
 export 'src/ops/specs/restore_point_ops.dart';
 export 'src/ops/specs/server_storage_ops.dart';
 export 'src/ops/specs/server_task_ops.dart';
+export 'src/ops/specs/srs_deck_ops.dart';
 export 'src/ops/specs/srs_model_ops.dart';
 export 'src/ops/specs/srs_pending_ops.dart';
 export 'src/ops/specs/srs_rebuild_ops.dart';
