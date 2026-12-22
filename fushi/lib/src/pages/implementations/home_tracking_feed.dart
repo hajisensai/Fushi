@@ -204,14 +204,6 @@ IconData homeTrackingFeedIcon(HomeTrackingFeedState state) => switch (state) {
   HomeTrackingFeedState.sending => FushiIcons.sync,
 };
 
-/// Hue of the collage block: green when sent, red when failing, amber while
-/// waiting (the problems block keeps its red, `homeTrackingPosterHue`).
-double homeTrackingFeedHue(HomeTrackingFeedState state) => switch (state) {
-  HomeTrackingFeedState.synced => 140,
-  HomeTrackingFeedState.failed => 350,
-  HomeTrackingFeedState.sending => 45,
-};
-
 /// The line under the hero's title: the sites and when, or for a failing
 /// update the sites and that it retries, or for a queued one how many wait.
 String homeTrackingFeedMetaLine(HomeTrackingFeed feed, DateTime now) {
@@ -396,15 +388,11 @@ class HomeTrackingFeedCard extends StatelessWidget {
     required this.feed,
     required this.coverOf,
     required this.onOpen,
-    required this.poster,
   });
 
   final HomeTrackingFeed feed;
   final HomeTrackingCoverOf coverOf;
   final VoidCallback onOpen;
-
-  /// Collage block look instead of the section card.
-  final bool poster;
 
   @override
   Widget build(BuildContext context) {
@@ -417,9 +405,6 @@ class HomeTrackingFeedCard extends StatelessWidget {
         tapKey: const ValueKey<String>('home-tracking-panel-open'),
         title: title,
         icon: homeTrackingFeedIcon(feed.state),
-        hueKey: HomeWidgetKind.tracking.id,
-        hue: homeTrackingFeedHue(feed.state),
-        poster: poster,
         dense: homeWidgetIsDense(c.maxHeight),
         attention: feed.state == HomeTrackingFeedState.failed,
         onTap: onOpen,
@@ -1296,8 +1281,7 @@ class _SendCover extends StatelessWidget {
                   size: 13,
                   color: problem
                       ? Theme.of(context).colorScheme.onError
-                      : (style.colors?.container ??
-                            Theme.of(context).colorScheme.onPrimary),
+                      : Theme.of(context).colorScheme.onPrimary,
                 ),
               ),
             ),

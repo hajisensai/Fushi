@@ -9,8 +9,9 @@ import android.net.Uri
 import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import androidx.glance.ColorFilter
 import androidx.glance.GlanceId
@@ -24,12 +25,8 @@ import androidx.glance.action.ActionParameters
 import androidx.glance.action.actionParametersOf
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
-import androidx.glance.appwidget.LinearProgressIndicator
-import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
-import androidx.glance.appwidget.cornerRadius
-import androidx.glance.background
 import androidx.glance.layout.Alignment
 import androidx.glance.layout.Box
 import androidx.glance.layout.Column
@@ -39,12 +36,14 @@ import androidx.glance.layout.fillMaxHeight
 import androidx.glance.layout.fillMaxSize
 import androidx.glance.layout.fillMaxWidth
 import androidx.glance.layout.height
+import androidx.glance.layout.padding
 import androidx.glance.layout.size
 import androidx.glance.layout.width
 import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextAlign
 import androidx.glance.text.TextStyle
+import androidx.glance.unit.ColorProvider
 import androidx.media.MediaBrowserServiceCompat
 import app.fushi.reader.R
 
@@ -66,27 +65,8 @@ private const val CMD_PREVIOUS = "previous"
 /** A snapshot older than this that claims "playing" with no live session is treated as paused. */
 private const val STALE_PLAYING_MS = 15_000L
 
-/**
- * Widths x heights this widget lays out for. Glance picks the largest entry that fits the real
- * size, so the thresholds in [NowPlayingContent] are these numbers: a row of controls only (2x1),
- * a one-line card (4x1) and a card with progress (4x2).
- */
-private val NOW_PLAYING_SIZES: SizeMode = SizeMode.Responsive(
-    setOf(
-        DpSize(120.dp, 40.dp),
-        DpSize(170.dp, 40.dp),
-        DpSize(260.dp, 40.dp),
-        DpSize(320.dp, 40.dp),
-        DpSize(170.dp, 110.dp),
-        DpSize(260.dp, 110.dp),
-        DpSize(320.dp, 110.dp),
-    ),
-)
-
 class NowPlayingWidget : FushiGlanceWidget() {
     override val options: Set<WidgetOption> = setOf(WidgetOption.PRIVACY)
-
-    override val sizeMode: SizeMode = NOW_PLAYING_SIZES
 
     @Composable
     override fun Content(context: Context, snapshot: WidgetSnapshot?, cfg: WidgetConfig) {
@@ -96,10 +76,9 @@ class NowPlayingWidget : FushiGlanceWidget() {
             return
         }
         val hide = cfg.hideTitles(snapshot)
-        val bitmap = remember(np.cover, hide) { if (hide) null else WidgetBitmaps.load(np.cover, 256) }
         // Decide once per render: the session either answers (controls run natively) or not (open app).
         val live = remember(snapshot.generatedAt, np.updatedAt, np.playing) { NowPlayingControl.isAvailable(context) }
-        NowPlayingContent(snapshot, np, bitmap, hide, live)
+        NowPlayingContent(snapshot, np, hide, live)
     }
 }
 
@@ -108,7 +87,7 @@ private fun NowPlayingEmpty(snapshot: WidgetSnapshot?) {
     val size = LocalSize.current
     val title = snapshot.label("nowPlaying")
     val empty = snapshot.label("nothingPlaying")
-    WidgetRoot(url = WidgetLinks.TAB_MUSIC) {
+    WidgetRoot(url = WidgetLinks.TAB_MUSIC, padding = npPadding(size.height)) {
         if (size.height < 100.dp) {
             Row(modifier = GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
                 Image(
@@ -127,14 +106,10 @@ private fun NowPlayingEmpty(snapshot: WidgetSnapshot?) {
                 }
             }
         } else {
-            Column(modifier = GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                Label(title, GlanceTheme.colors.primary)
-                Spacer(GlanceModifier.height(4.dp))
-                Text(
-                    empty,
-                    maxLines = 2,
-                    style = TextStyle(color = GlanceTheme.colors.onSurface, fontSize = 15.sp, fontWeight = FontWeight.Bold),
-                )
+            Column(modifier = GlanceModifier.fillMaxSize()) {
+                CardTitle(title, R.drawable.ic_widget_play)
+                Spacer(GlanceModifier.defaultWeight())
+                Title(empty)
             }
         }
     }
@@ -144,7 +119,6 @@ private fun NowPlayingEmpty(snapshot: WidgetSnapshot?) {
 private fun NowPlayingContent(
     snapshot: WidgetSnapshot,
     np: WidgetNowPlaying,
-    bitmap: android.graphics.Bitmap?,
     hide: Boolean,
     live: Boolean,
 ) {
@@ -160,10 +134,11 @@ private fun NowPlayingContent(
     val title = if (hide) kindLabel else np.title
     val subtitle = if (hide) "" else np.subtitle
     val media = WidgetMedia(np.kind, "", np.title, np.subtitle, 0f, np.cover)
+    val aspect = remember(np.cover, hide) { (if (hide) null else WidgetCovers.aspect(np.cover)) ?: 1f }
     val body: Action = openLink(context, np.link)
     val controls = controlsFor(body, snapshot, np, playing, live)
 
-    WidgetRoot(url = null, action = body) {
+    WidgetRoot(url = null, action = body, padding = npPadding(size.height)) {
         if (size.height < 100.dp) {
             if (size.width < 200.dp) {
                 // 2x1: controls only.
@@ -172,62 +147,81 @@ private fun NowPlayingContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    ControlsRow(controls, if (size.width < 150.dp) 2 else 3)
+                    ControlsRow(controls, if (size.width < 172.dp) 2 else 3)
                 }
             } else {
                 // 4x1: cover, text, controls.
+                val coverH = min(size.height - npPadding(size.height) * 2, 64.dp)
                 Row(modifier = GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
-                    Cover(media, bitmap, GlanceModifier.size(44.dp), glyphSize = 20, hidden = hide)
-                    Spacer(GlanceModifier.width(8.dp))
+                    Cover(media, coverH * aspect, coverH, hide)
+                    Spacer(GlanceModifier.width(12.dp))
                     Column(modifier = GlanceModifier.defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
-                        Title(title, size = 13, maxLines = 1)
-                        if (subtitle.isNotEmpty()) Label(subtitle, size = 11)
+                        Title(title, size = 14, maxLines = 1)
+                        if (subtitle.isNotEmpty()) Label(subtitle)
                     }
-                    ControlsRow(controls, if (size.width < 300.dp) 2 else 3)
+                    ControlsRow(controls, if (size.width < 320.dp) 2 else 3)
                 }
             }
         } else {
-            // 4x2: header, progress, controls (3 children).
-            Column(modifier = GlanceModifier.fillMaxSize()) {
-                Row(modifier = GlanceModifier.fillMaxWidth().defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
-                    if (size.width >= 250.dp) {
-                        Cover(media, bitmap, GlanceModifier.size(56.dp), glyphSize = 24, hidden = hide)
-                        Spacer(GlanceModifier.width(10.dp))
-                    }
-                    Column(modifier = GlanceModifier.defaultWeight(), verticalAlignment = Alignment.CenterVertically) {
-                        Label(snapshot.label("nowPlaying"), GlanceTheme.colors.primary, size = 11)
-                        Title(title, size = 15, maxLines = 1)
-                        if (subtitle.isNotEmpty()) Label(subtitle, size = 12)
-                    }
-                }
-                ProgressRow(shown, np.durationMs)
-                Row(
-                    modifier = GlanceModifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    ControlsRow(controls, 3)
-                }
+            NowPlayingCard(snapshot, np, media, aspect, title, subtitle, shown, hide, controls)
+        }
+    }
+}
+
+/** One-row widgets get tighter padding so the 48dp buttons still fit. */
+private fun npPadding(height: Dp): Dp = if (height < 100.dp) 8.dp else CARD_PADDING
+
+/** 4x2 and up: the upright cover on the left; what is playing, progress and controls beside it. */
+@Composable
+private fun NowPlayingCard(
+    s: WidgetSnapshot,
+    np: WidgetNowPlaying,
+    media: WidgetMedia,
+    aspect: Float,
+    title: String,
+    subtitle: String,
+    shown: Long,
+    hide: Boolean,
+    controls: List<Control>,
+) {
+    val size = sizeClass()
+    // Everything else first: title, progress and the button row.
+    val room = size.innerH.value - lineH(16) - lineH(12) - MIN_TOUCH.value
+    val showLabel = room >= TITLE_HEIGHT.value
+    val showSubtitle = subtitle.isNotEmpty() && room >= TITLE_HEIGHT.value + lineH(13)
+    val titleLines = if (room >= TITLE_HEIGHT.value + lineH(13) + lineH(16) + 8f) 2 else 1
+    Row(modifier = GlanceModifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+        if (size.width >= 250.dp) {
+            // The text side keeps the width its three buttons need.
+            val coverW = min(min(size.innerH, 200.dp) * aspect, size.innerW - 16.dp - CONTROLS_W)
+            Cover(media, coverW, coverW / aspect, hide)
+            Spacer(GlanceModifier.width(16.dp))
+        }
+        Column(modifier = GlanceModifier.defaultWeight().fillMaxHeight()) {
+            if (showLabel) CardTitle(s.label("nowPlaying"))
+            Title(title, size = 16, maxLines = titleLines)
+            if (showSubtitle) Label(subtitle, size = 13)
+            Spacer(GlanceModifier.defaultWeight())
+            ProgressRow(shown, np.durationMs)
+            Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                ControlsRow(controls, 3)
             }
         }
     }
 }
 
+private val CONTROLS_W: Dp = 152.dp
+
 /** Elapsed - bar - remaining. The bar is omitted while the duration is unknown. */
 @Composable
 private fun ProgressRow(positionMs: Long, durationMs: Long) {
     Row(modifier = GlanceModifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Label(formatClock(positionMs), size = 11)
+        Label(formatClock(positionMs))
         Spacer(GlanceModifier.width(6.dp))
         if (durationMs > 0) {
-            LinearProgressIndicator(
-                progress = (positionMs.toFloat() / durationMs).coerceIn(0f, 1f),
-                modifier = GlanceModifier.defaultWeight(),
-                color = GlanceTheme.colors.primary,
-                backgroundColor = GlanceTheme.colors.secondaryContainer,
-            )
+            Bar(positionMs.toFloat() / durationMs, GlanceModifier.defaultWeight())
             Spacer(GlanceModifier.width(6.dp))
-            Label("-" + formatClock((durationMs - positionMs).coerceAtLeast(0L)), size = 11)
+            Label("-" + formatClock((durationMs - positionMs).coerceAtLeast(0L)))
         } else {
             Spacer(GlanceModifier.defaultWeight())
         }
@@ -240,11 +234,12 @@ private fun ProgressRow(positionMs: Long, durationMs: Long) {
 
 private class Control(
     val icon: Int?,
-    /** Short text drawn instead of an icon ("-30" / "+30" for second-based audiobook skips). */
+    /** Seconds drawn inside a turning arrow instead of [icon] (second-based audiobook skips). */
     val text: String?,
     val description: String,
     val action: Action,
     val primary: Boolean = false,
+    val forward: Boolean = false,
 )
 
 /**
@@ -280,12 +275,12 @@ private fun controlsFor(
     if (!showSkips) return listOf(play)
     val n = np.skipSeconds
     val back = if (audiobook && n > 0) {
-        Control(null, "-$n", s.template("skipBack", "n" to n.toString()), act(CMD_PREVIOUS))
+        Control(null, "$n", s.template("skipBack", "n" to n.toString()), act(CMD_PREVIOUS))
     } else {
         Control(R.drawable.ic_widget_skip_previous, null, s.label("previous"), act(CMD_PREVIOUS))
     }
     val forward = if (audiobook && n > 0) {
-        Control(null, "+$n", s.template("skipForward", "n" to n.toString()), act(CMD_NEXT))
+        Control(null, "$n", s.template("skipForward", "n" to n.toString()), act(CMD_NEXT), forward = true)
     } else {
         Control(R.drawable.ic_widget_skip_next, null, s.label("next"), act(CMD_NEXT))
     }
@@ -307,35 +302,45 @@ private fun ControlsRow(controls: List<Control>, slots: Int) {
 
 @Composable
 private fun ControlButton(c: Control) {
-    Box(
-        modifier = GlanceModifier.size(MIN_TOUCH).clickable(c.action),
-        contentAlignment = Alignment.Center,
-    ) {
-        val bg = if (c.primary) GlanceTheme.colors.primary else GlanceTheme.colors.secondaryContainer
-        val fg = if (c.primary) GlanceTheme.colors.onPrimary else GlanceTheme.colors.onSecondaryContainer
+    if (c.primary) {
         Box(
-            modifier = GlanceModifier.size(if (c.primary) 40.dp else 34.dp)
-                .cornerRadius(if (c.primary) 20.dp else 17.dp)
-                .background(bg),
+            modifier = GlanceModifier.width(56.dp).height(MIN_TOUCH).clickable(c.action),
             contentAlignment = Alignment.Center,
         ) {
-            if (c.icon != null) {
-                Image(
-                    provider = ImageProvider(c.icon),
-                    contentDescription = c.description,
-                    colorFilter = ColorFilter.tint(fg),
-                    modifier = GlanceModifier.size(if (c.primary) 24.dp else 20.dp),
-                )
-            } else {
-                Text(
-                    c.text.orEmpty(),
-                    maxLines = 1,
-                    style = TextStyle(color = fg, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
-                )
+            Box(
+                modifier = GlanceModifier.width(56.dp).height(40.dp).fill(GlanceTheme.colors.primary, 20.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                ControlIcon(c.icon ?: R.drawable.ic_widget_play, c.description, GlanceTheme.colors.onPrimary, 24.dp)
             }
+        }
+        return
+    }
+    // The side buttons are bare glyphs: play is the only filled control.
+    val ink = GlanceTheme.colors.onSurface
+    Box(modifier = GlanceModifier.size(MIN_TOUCH).clickable(c.action), contentAlignment = Alignment.Center) {
+        if (c.icon != null) {
+            ControlIcon(c.icon, c.description, ink, 26.dp)
+        } else {
+            // Skip by seconds: the number stands inside the turning arrow.
+            ControlIcon(if (c.forward) R.drawable.ic_widget_forward else R.drawable.ic_widget_replay, c.description, ink, 32.dp)
+            Text(
+                c.text.orEmpty(),
+                maxLines = 1,
+                modifier = GlanceModifier.padding(top = 3.dp),
+                style = TextStyle(color = ink, fontSize = 9.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
+            )
         }
     }
 }
+
+@Composable
+private fun ControlIcon(icon: Int, description: String, color: ColorProvider, size: Dp) = Image(
+    provider = ImageProvider(icon),
+    contentDescription = description,
+    colorFilter = ColorFilter.tint(color),
+    modifier = GlanceModifier.size(size),
+)
 
 // ---------------------------------------------------------------------------
 // Time helpers

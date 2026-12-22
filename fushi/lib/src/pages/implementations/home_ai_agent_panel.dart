@@ -11,6 +11,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
+    show isEinkTheme;
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/ai/agent/ai_agent_controller.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -72,14 +74,7 @@ final Provider<bool> homeAiAgentAutoDefaultProvider = Provider<bool>((Ref ref) {
 /// 首页 AI 助手小组件（1×1…3×2，提示文字按格子高度放几行）。可不可用由首页按
 /// [homeAiAgentWidgetAvailableProvider] 决定。
 class HomeAiAgentPanel extends StatelessWidget {
-  const HomeAiAgentPanel({
-    super.key,
-    this.poster = false,
-    this.opener = openAiAgent,
-  });
-
-  /// true = 海报色块外观。
-  final bool poster;
+  const HomeAiAgentPanel({super.key, this.opener = openAiAgent});
 
   /// 打开 AI 浮层的入口（默认 [openAiAgent]；测试注入）。
   final HomeAiAgentOpener opener;
@@ -87,24 +82,12 @@ class HomeAiAgentPanel extends StatelessWidget {
   /// 输入框最少要这么宽才放（再窄退回提示行）。
   static const double _kInputMinWidth = 160;
 
-  /// 块内的真输入框：海报色块是一条半透明胶囊（拼贴设计稿 H7，桌面上空着时尾部
-  /// 挂「呼出 AI 助手」的快捷键），分区卡是无底的一行。
+  /// 块内的真输入框：一条浅底胶囊，桌面上空着时尾部挂「呼出 AI 助手」的快捷键。
   Widget _buildInput(
     BuildContext context,
     HomeWidgetStyle style,
     TextStyle base,
   ) {
-    final Color? onBlock = style.colors?.onContainer;
-    if (onBlock == null) {
-      return HomeAiAgentInput(
-        key: const ValueKey<String>('home-ai-agent-panel-input'),
-        textStyle: context.fushiType.bodyMedium.copyWith(
-          color: style.foreground,
-        ),
-        hintColor: style.muted,
-        opener: opener,
-      );
-    }
     return Consumer(
       builder: (BuildContext context, WidgetRef ref, Widget? _) {
         final AppModel app = ref.watch(appProvider);
@@ -118,7 +101,9 @@ class HomeAiAgentPanel extends StatelessWidget {
           key: const ValueKey<String>('home-ai-agent-panel-input'),
           decoration: ShapeDecoration(
             shape: const StadiumBorder(),
-            color: onBlock.withValues(alpha: 0.12),
+            color: isEinkTheme(context)
+                ? null
+                : style.foreground.withValues(alpha: 0.07),
           ),
           child: Padding(
             padding: const EdgeInsetsDirectional.only(
@@ -130,12 +115,12 @@ class HomeAiAgentPanel extends StatelessWidget {
             child: HomeAiAgentInput(
               textStyle: FushiPosterText.caption
                   .on(base)
-                  .copyWith(color: onBlock),
+                  .copyWith(color: style.foreground),
               hintColor: style.muted,
               shortcutLabel: shortcut,
               shortcutStyle: FushiPosterText.badge
                   .on(base)
-                  .copyWith(color: onBlock.withValues(alpha: 0.6)),
+                  .copyWith(color: style.muted),
               opener: opener,
             ),
           ),
@@ -154,13 +139,7 @@ class HomeAiAgentPanel extends StatelessWidget {
           tapKey: const ValueKey<String>('home-ai-agent-panel-open'),
           title: t.ai_agent_title,
           icon: FushiIcons.aiAssistant,
-          hueKey: HomeWidgetKind.aiAgent.id,
-          poster: poster,
           dense: dense,
-          // 拼贴色块的幽灵大字只用「AI」两个字母，装进末端半块（不再是被截断的
-          // 「AI 助手」）。
-          watermark: 'AI',
-          watermarkStartFactor: 0.55,
           onTap: () => unawaited(opener(context)),
           child: LayoutBuilder(
             builder: (BuildContext context, BoxConstraints box) {
@@ -325,7 +304,7 @@ class _HomeAiAgentInputState extends State<HomeAiAgentInput> {
           onPressed: () => unawaited(_submit()),
           color: widget.textStyle.color,
           icon: FushiIcon(
-            fushiStyleBySkin<_AgentPanelSkin>(
+            fushiStyleByContentSkin<_AgentPanelSkin>(
               context,
               material: () => _AgentPanelSkin.material,
               apple: () => _AgentPanelSkin.apple,

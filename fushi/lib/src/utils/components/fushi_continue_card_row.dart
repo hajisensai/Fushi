@@ -822,9 +822,22 @@ class CoverColorSchemeCache {
 /// [builder]：没给图 / 还没算好 / 无可用像素 / 失败 / 墨水屏 / Apple 设计系统时
 /// 传 null，调用方用自己的中性色。「继续」取色卡与音乐「最近播放」格子都用它。
 class FushiCoverTint extends StatefulWidget {
-  const FushiCoverTint({required this.image, required this.builder, super.key});
+  const FushiCoverTint({
+    required this.image,
+    required this.builder,
+    this.brightness,
+    this.allSkins = false,
+    super.key,
+  });
 
   final ImageProvider? image;
+
+  /// 取哪一档配色；null = 跟主题。首页「继续」主卡恒取深色档。
+  final Brightness? brightness;
+
+  /// true = Apple 设计系统下也取色（首页「继续」主卡两套设计系统同一份）；墨水屏
+  /// 恒不取色。
+  final bool allSkins;
   final Widget Function(BuildContext context, ColorScheme? scheme) builder;
 
   @override
@@ -850,7 +863,8 @@ class _FushiCoverTintState extends State<FushiCoverTint> {
 
   void _resolve() {
     final ImageProvider? image = widget.image;
-    final Brightness brightness = Theme.of(context).brightness;
+    final Brightness brightness =
+        widget.brightness ?? Theme.of(context).brightness;
     if (image == _resolvedFor && brightness == _resolvedBrightness) return;
     _resolvedFor = image;
     _resolvedBrightness = brightness;
@@ -870,7 +884,8 @@ class _FushiCoverTintState extends State<FushiCoverTint> {
 
   @override
   Widget build(BuildContext context) {
-    final bool plain = isEinkTheme(context) || isGlassDesign(context);
+    final bool plain =
+        isEinkTheme(context) || (!widget.allSkins && isGlassDesign(context));
     return widget.builder(context, plain ? null : _scheme);
   }
 }

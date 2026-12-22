@@ -28,13 +28,11 @@ class HomePendingCardsPanel extends StatelessWidget {
     super.key,
     required this.count,
     required this.onOpen,
-    this.poster = false,
   });
 
   /// 待发张数；null = 还没读到。
   final int? count;
   final VoidCallback onOpen;
-  final bool poster;
 
   @override
   Widget build(BuildContext context) {
@@ -47,8 +45,6 @@ class HomePendingCardsPanel extends StatelessWidget {
           tapKey: const ValueKey<String>('home-pending-cards-panel-open'),
           title: t.anki_pending_mines_title,
           icon: FushiIcons.cloudUpload,
-          hueKey: HomeWidgetKind.pendingCards.id,
-          poster: poster,
           dense: dense,
           semanticLabel: n == null
               ? t.anki_pending_mines_title

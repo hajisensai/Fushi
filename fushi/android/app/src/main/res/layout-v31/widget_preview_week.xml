@@ -3,25 +3,73 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_preview_bg"
-    android:orientation="vertical"
-    android:padding="12dp">
+    android:padding="16dp"
+    android:orientation="vertical">
+    <TextView android:layout_width="wrap_content" android:layout_height="20dp"
+        android:drawablePadding="6dp" android:gravity="center_vertical" android:drawableStart="@drawable/ic_widget_stats" android:drawableTint="@color/widget_preview_sub"
+        android:text="This week" android:textSize="13sp" android:textColor="@color/widget_preview_sub" android:fontFamily="sans-serif-medium" />
     <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-        android:text="Study time" android:textSize="12sp" android:textColor="@android:color/system_accent1_600" />
-    <LinearLayout android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
-        android:gravity="bottom" android:orientation="horizontal">
-        <FrameLayout android:layout_width="0dp" android:layout_height="24dp" android:layout_weight="1"
-            android:layout_marginHorizontal="4dp" android:background="@drawable/widget_preview_bar" />
-        <FrameLayout android:layout_width="0dp" android:layout_height="34dp" android:layout_weight="1"
-            android:layout_marginHorizontal="4dp" android:background="@drawable/widget_preview_bar" />
-        <FrameLayout android:layout_width="0dp" android:layout_height="46dp" android:layout_weight="1"
-            android:layout_marginHorizontal="4dp" android:background="@drawable/widget_preview_bar" />
-        <FrameLayout android:layout_width="0dp" android:layout_height="18dp" android:layout_weight="1"
-            android:layout_marginHorizontal="4dp" android:background="@drawable/widget_preview_bar" />
-        <FrameLayout android:layout_width="0dp" android:layout_height="40dp" android:layout_weight="1"
-            android:layout_marginHorizontal="4dp" android:background="@drawable/widget_preview_bar" />
-        <FrameLayout android:layout_width="0dp" android:layout_height="10dp" android:layout_weight="1"
-            android:layout_marginHorizontal="4dp" android:background="@drawable/widget_preview_bar" />
-        <FrameLayout android:layout_width="0dp" android:layout_height="30dp" android:layout_weight="1"
-            android:layout_marginHorizontal="4dp" android:background="@drawable/widget_preview_bar" />
+        android:text="9h 40m" android:textSize="26sp" android:textColor="@color/widget_preview_ink" android:textStyle="bold" />
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:orientation="horizontal"
+        android:layout_weight="1">
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:orientation="horizontal"
+            android:layout_weight="1" android:gravity="bottom|center_horizontal">
+            <FrameLayout android:layout_width="14dp" android:layout_height="34dp"
+                android:background="@drawable/widget_preview_bar" />
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:orientation="horizontal"
+            android:layout_weight="1" android:gravity="bottom|center_horizontal">
+            <FrameLayout android:layout_width="14dp" android:layout_height="20dp"
+                android:background="@drawable/widget_preview_bar" />
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:orientation="horizontal"
+            android:layout_weight="1" android:gravity="bottom|center_horizontal">
+            <FrameLayout android:layout_width="14dp" android:layout_height="50dp"
+                android:background="@drawable/widget_preview_bar" />
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:orientation="horizontal"
+            android:layout_weight="1" android:gravity="bottom|center_horizontal">
+            <FrameLayout android:layout_width="14dp" android:layout_height="66dp"
+                android:background="@drawable/widget_preview_bar" />
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:orientation="horizontal"
+            android:layout_weight="1" android:gravity="bottom|center_horizontal">
+            <FrameLayout android:layout_width="14dp" android:layout_height="58dp"
+                android:background="@drawable/widget_preview_bar" />
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:orientation="horizontal"
+            android:layout_weight="1" android:gravity="bottom|center_horizontal">
+            <FrameLayout android:layout_width="14dp" android:layout_height="38dp"
+                android:background="@drawable/widget_preview_bar" />
+        </LinearLayout>
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:orientation="horizontal"
+            android:layout_weight="1" android:gravity="bottom|center_horizontal">
+            <FrameLayout android:layout_width="14dp" android:layout_height="44dp"
+                android:background="@drawable/widget_preview_bar_today" />
+        </LinearLayout>
     </LinearLayout>
 </LinearLayout>
