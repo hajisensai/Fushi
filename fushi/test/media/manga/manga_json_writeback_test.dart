@@ -141,15 +141,56 @@ void main() {
         'Future<MokuroPayload> writeMangaJsonAtomically(',
       );
       expect(start, greaterThan(0));
-      final int end = body.indexOf('\n}', start);
-      expect(end, greaterThan(start));
       expect(
-        body.substring(start, end),
+        body.substring(start),
         isNot(contains('.delete()')),
         reason:
             'rename 已能覆盖已存在目标（Windows 实测 RENAME_OVER_EXISTING: OK）；'
             '先 delete 再 rename 会开出一个目标不存在的窗口',
       );
+    });
+  });
+
+  group('patchMangaJsonPages', () {
+    MokuroImage patched(MokuroImage page, String text) => MokuroImage(
+      url: page.url,
+      size: page.size,
+      blocks: <MokuroBlock>[
+        _block(const MokuroRect.fromLTRB(0, 0, 50, 50), text),
+      ],
+    );
+
+    test('只换盘上没变的页，回报盘上序号；其余页与署名原样', () async {
+      final File file = _writeTempMangaJson();
+      final MokuroPayload before = parseMangaJson(file.readAsStringSync());
+      final List<({int pageIndex, MokuroImage page})> written =
+          await patchMangaJsonPages(file.path, <MangaJsonPagePatch>[
+            (base: 'stale', page: patched(before.images[0], 'x')),
+            (
+              base: mangaPageSignature(before.images[1]),
+              page: patched(before.images[1], '改寫'),
+            ),
+          ]);
+      expect(written.single.pageIndex, 1);
+      final MokuroPayload after = parseMangaJson(file.readAsStringSync());
+      expect(after.images[0].blocks, isEmpty);
+      expect(after.images[1].blocks.single.lines, <String>['改寫']);
+      expect(after.ocr!.engineSignature, 'sig-abc');
+      expect(File('${file.path}.tmp').existsSync(), isFalse);
+    });
+
+    test('一页都没换 / 文件不在：不写', () async {
+      final File file = _writeTempMangaJson();
+      final MokuroPayload before = parseMangaJson(file.readAsStringSync());
+      final String source = file.readAsStringSync();
+      final List<MangaJsonPagePatch> stale = <MangaJsonPagePatch>[
+        (base: 'stale', page: patched(before.images[0], 'x')),
+      ];
+      expect(await patchMangaJsonPages(file.path, stale), isEmpty);
+      expect(file.readAsStringSync(), source);
+      final String missing = p.join(file.parent.path, 'none.json');
+      expect(await patchMangaJsonPages(missing, stale), isEmpty);
+      expect(File(missing).existsSync(), isFalse);
     });
   });
 
@@ -184,7 +225,48 @@ void main() {
       final int lock = fn.indexOf('runExclusiveOnMangaJson');
       expect(lock, greaterThan(0));
       expect(fn.indexOf('mergeMangaOcrResult('), greaterThan(lock));
-      expect(fn.indexOf('writeMangaJsonAtomically('), greaterThan(lock));
+      expect(fn.indexOf('_mergeAndReplace('), greaterThan(lock));
+    });
+
+    test('按页回写 / 文字层回写的调用方也持锁', () {
+      for (final (String path, String write) in const <(String, String)>[
+        (
+          'lib/src/media/manga/ocr/manga_ai_ocr_stream.dart',
+          'await patchMangaJsonPages(',
+        ),
+        (
+          'lib/src/media/manga/pdf_text_layer_backfill.dart',
+          'return applyPdfTextLayerToMangaJson(',
+        ),
+      ]) {
+        final String body = File(path).readAsStringSync();
+        final int at = body.indexOf(write);
+        expect(at, greaterThan(0), reason: path);
+        expect(
+          body.lastIndexOf('runExclusiveOnMangaJson', at),
+          greaterThan(0),
+          reason: path,
+        );
+      }
+    });
+
+    test('UI isolate 上不整份编解码 manga.json：阅读器侧只经后台入口', () {
+      final RegExp onUi = RegExp(
+        r'parseMangaJson\(\s*await |mangaPayloadToJson\(',
+      );
+      final List<String> offenders = <String>[
+        for (final FileSystemEntity f in Directory(
+          'lib/src/media/manga',
+        ).listSync(recursive: true))
+          if (f is File &&
+              f.path.endsWith('.dart') &&
+              p.basename(f.path) != 'manga_json_writeback.dart' &&
+              // 已整段在后台 isolate 里跑的批量探测。
+              p.basename(f.path) != 'manga_ocr_status.dart' &&
+              onUi.hasMatch(f.readAsStringSync()))
+            p.basename(f.path),
+      ];
+      expect(offenders, isEmpty);
     });
 
     test('每处 writeMangaJsonAtomically 调用都由 runExclusiveOnMangaJson 包住', () {

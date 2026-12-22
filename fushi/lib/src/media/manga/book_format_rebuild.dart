@@ -194,9 +194,8 @@ abstract final class BookFormatRebuild {
     void Function(int done, int total)? onProgress,
   }) async {
     final String bookDir = rootRegistry.localPathOrEmpty(row.extractDir);
-    final ({int pageCount, String coverRel})? reused = _reusableMangaArtifacts(
-      bookDir,
-    );
+    final ({int pageCount, String coverRel})? reused =
+        await _reusableMangaArtifactsOffUi(bookDir);
     final ({int pageCount, String coverRel}) artifacts =
         reused ??
         await _buildMangaArtifacts(
@@ -227,6 +226,11 @@ abstract final class BookFormatRebuild {
       );
     });
   }
+
+  /// [_reusableMangaArtifacts] 放进后台 isolate（整份解析 + 逐页探文件）。
+  static Future<({int pageCount, String coverRel})?>
+  _reusableMangaArtifactsOffUi(String bookDir) =>
+      runIsolateWithRoots(() => _reusableMangaArtifacts(bookDir));
 
   /// 书目录里已有的漫画产物还能不能直接用：`manga.json` 解析得通、有页、且它引用的
   /// 每一张页图都还在。能用就返回页数与封面相对路径，否则 null（要重建）。

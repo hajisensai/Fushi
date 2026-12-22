@@ -21,11 +21,11 @@
 library;
 
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/media/manga/manga_json_background.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
@@ -172,7 +172,7 @@ class MangaOcrVolume {
     );
     await writeTextFileAtomically(
       output,
-      jsonEncode(mangaPayloadToJson(payload)),
+      await encodeMangaJsonInBackground(payload),
     );
     return output.path;
   }

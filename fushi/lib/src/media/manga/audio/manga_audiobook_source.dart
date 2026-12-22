@@ -16,6 +16,7 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
     show attachAsrCueTokenTiming, parseCuesForFormat;
+import 'package:fushi_engine/media/manga/manga_json_background.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart'
@@ -163,7 +164,7 @@ class MangaAudiobookSourceService {
     );
     if (!await json.exists()) return null;
     try {
-      return parseMangaJson(await json.readAsString());
+      return await readMangaJsonInBackground(json.path);
     } on Object catch (e, stack) {
       // 坏文件：界面显示「本卷还没有可用的 OCR」，不在这里重试或修复。
       ErrorLogService.instance.log(

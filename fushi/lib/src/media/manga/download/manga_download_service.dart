@@ -1692,8 +1692,8 @@ class MangaDownloadService {
     );
     if (current == null || !current.autoOcr) return;
     try {
-      final MokuroPayload existing = parseMangaJson(
-        await mangaJson.readAsString(),
+      final MokuroPayload existing = await readMangaJsonInBackground(
+        mangaJson.path,
       );
       if (existing.images.isNotEmpty &&
           existing.images.every(

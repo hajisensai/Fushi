@@ -27,8 +27,13 @@ export 'package:fushi/src/media/manga/ocr/manga_auto_ocr.dart'
 /// 结果」去丢缓存重跑。
 enum MangaOcrResultState { empty, hasResult, unreadable }
 
-/// 读 [mangaJson] 的识别状态（见 [MangaOcrResultState]）。
-Future<MangaOcrResultState> readMangaOcrResultState(File mangaJson) async {
+/// 读 [mangaJson] 的识别状态（见 [MangaOcrResultState]）。整份解析在后台 isolate 里，
+/// 只带回这个枚举。
+Future<MangaOcrResultState> readMangaOcrResultState(File mangaJson) =>
+    runIsolateWithRoots(() => _readOcrResultState(mangaJson));
+
+/// [readMangaOcrResultState] 的本体，批量探测（已在后台 isolate 里）直接调。
+Future<MangaOcrResultState> _readOcrResultState(File mangaJson) async {
   try {
     return mangaOcrResultStateOf(
       parseMangaJson(await mangaJson.readAsString()),
@@ -70,7 +75,7 @@ Future<Set<String>> _ocrCompletedChapterKeys(
   final List<MangaOcrResultState> states =
       await Future.wait(<Future<MangaOcrResultState>>[
         for (final String key in keys)
-          readMangaOcrResultState(
+          _readOcrResultState(
             mangaChapterJsonFile(mangaChapterDirectory(bookDir, key)),
           ),
       ]);
@@ -224,7 +229,7 @@ Future<MangaOcrResultState?> _probeOcrUnit(_OcrUnitProbe probe) async {
   final String? bookDir = probe.bookDir;
   final String? chapterKey = probe.chapterKey;
   if (bookDir == null || chapterKey == null) {
-    return readMangaOcrResultState(File(probe.mangaJsonPath));
+    return _readOcrResultState(File(probe.mangaJsonPath));
   }
   // 「已下载」的判据本身就要解析这一章的 `manga.json`（见
   // [readDownloadedChapterPayload]）：判过关的 payload 直接拿来定识别状态。

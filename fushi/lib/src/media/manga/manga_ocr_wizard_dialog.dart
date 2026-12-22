@@ -270,7 +270,8 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
       appModel: appModel,
     );
     if (dir == null || !mounted) return;
-    final MangaOcrFolderStatus status = checkOcrFolder(dir);
+    final MangaOcrFolderStatus status = await _checkOcrFolderOffUi(dir);
+    if (!mounted) return;
     setState(() {
       _imageDir = dir;
       _folderStatus = status;
@@ -538,8 +539,8 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
     }
     final String source = await File(resultPath).readAsString();
     final MokuroPayload payload = external
-        ? parseMokuro(source)
-        : parseMangaJson(source);
+        ? await parseMokuroOffUi(source)
+        : await parseMangaJsonOffUi(source);
     if (payload.images.isEmpty) {
       throw const MangaImportException('OCR result has no pages');
     }
@@ -1048,6 +1049,10 @@ MangaOcrFolderStatus checkOcrFolder(String dirPath) {
       ? MangaOcrFolderStatus.noImages
       : MangaOcrFolderStatus.valid;
 }
+
+/// [checkOcrFolder] 放进后台 isolate（目录枚举 + 整份 `manga.json` 解析）。
+Future<MangaOcrFolderStatus> _checkOcrFolderOffUi(String dirPath) =>
+    runIsolateWithRoots(() => checkOcrFolder(dirPath));
 
 /// 已入库书目录的判定：页数与 OCR 完成度都以 `manga.json` 为准。
 ///

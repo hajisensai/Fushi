@@ -13,6 +13,7 @@ import 'dart:io';
 
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/manga/manga_json_background.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart'
     show FfmpegBackend, FfmpegRunResult, resolveFfmpegBackend;
@@ -108,10 +109,9 @@ Future<MangaAudioVolume?> loadMangaAudioVolume(
     p.join(rootRegistry.localPathOrEmpty(row.extractDir), row.epubPath),
   );
   if (!await json.exists()) return null;
-  final String raw = await json.readAsString();
   final MokuroPayload payload;
   try {
-    payload = await runIsolateWithRoots(() => parseMangaJson(raw));
+    payload = await readMangaJsonInBackground(json.path);
   } on FormatException {
     return null;
   }

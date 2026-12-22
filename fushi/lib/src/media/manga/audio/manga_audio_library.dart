@@ -22,8 +22,9 @@ import 'package:crypto/crypto.dart' show sha1;
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/manga/manga_json_background.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart'
-    show MokuroPayload, parseMangaJson;
+    show MokuroPayload;
 import 'package:fushi_engine/tts/manga_audio/manga_audio_render.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_validate.dart'
     show mangaPayloadOcrSignature;
@@ -283,7 +284,7 @@ Future<MangaAudioManifestCheck> checkMangaAudioManifest(
     if (await mangaJson.exists()) {
       MokuroPayload? payload;
       try {
-        payload = parseMangaJson(await mangaJson.readAsString());
+        payload = await readMangaJsonInBackground(mangaJson.path);
       } on Object {
         // 读不出本卷的 manga.json：不拿它否决导入，播放时阅读器还会再核一次页数。
       }

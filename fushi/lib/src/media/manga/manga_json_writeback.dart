@@ -17,6 +17,8 @@
 ///    - 本文件的 [persistMangaOcrResult]：整卷 OCR 结果的**唯一**落盘口，注册表的
 ///      `_ingest`（BUG-2449 起任务归 app 级注册表）与向导的 `_applyOcrToManagedBook`
 ///      都走它
+///    - `ocr/manga_ai_ocr_stream.dart` 的大模型回写（[patchMangaJsonPages]）与
+///      `pdf_text_layer_backfill.dart` 的文字层提取（[applyPdfTextLayerToMangaJson]）
 ///    - `download/manga_download_service.dart` 的 `_download`（章下载完成后写章
 ///      `manga.json`；2026-09-12 起阅读器不再写任何 manga.json——在线几何回填与
 ///      章节引导重写随「先下载再读」一起删除）
@@ -38,6 +40,8 @@ import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
     show readAtomicallyWrittenTextFileIfExists;
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
+export 'package:fushi_engine/media/manga/manga_json_background.dart'
+    show readMangaJsonInBackground;
 export 'package:fushi_engine/media/manga/manga_json_lock.dart'
     show runExclusiveOnMangaJson;
 
@@ -67,13 +71,132 @@ Future<MokuroPayload> parseMokuroOffUi(String source) =>
 /// 覆写前把磁盘上旧文件里的 PDF 文字层块并进来（[preservePdfTextLayer]）：OCR /
 /// 向导 / 大模型识别产出的 payload 都不带文字层，直接覆写会把它冲掉。返回实际
 /// 落盘的 payload（调用方拿它刷新显示，而不是自己手里那份）。
+///
+/// 读旧文件、合并、编码、落盘整段在后台 isolate 里（几 MB 的 JSON 编码是几十毫秒的
+/// UI 停顿）；锁是进程内按 isolate 的，由调用方在主 isolate 上持有。
 Future<MokuroPayload> writeMangaJsonAtomically(
   String mangaJsonPath,
   MokuroPayload payload,
-) async {
+) => runIsolateWithRoots<MokuroPayload>(
+  () async => _mergeAndReplace(
+    mangaJsonPath,
+    payload,
+    existing: await _readPdfTextLayerSource(mangaJsonPath),
+  ),
+  debugName: 'manga-json-write',
+);
+
+/// 整卷 OCR 结果 [result] 并进书根 [mangaJsonPath] 并落盘：读书现在的页表 → 按页身份
+/// 与 [sources]（任务起跑时的页图快照）合并（[mergeMangaOcrResult]）→ 原子写，整段持
+/// 写锁、在一个后台 isolate 里跑完。返回的 `written` 是实际落盘的整卷（含 PDF 文字层）。
+/// 书根 manga.json 还不存在时结果原样落盘。
+Future<({MokuroPayload written, MangaOcrVolumeMerge merge})>
+persistMangaOcrResult(
+  String mangaJsonPath,
+  MokuroPayload result, {
+  required MangaPageSnapshot sources,
+}) =>
+    runExclusiveOnMangaJson<
+      ({MokuroPayload written, MangaOcrVolumeMerge merge})
+    >(
+      mangaJsonPath,
+      () =>
+          runIsolateWithRoots<
+            ({MokuroPayload written, MangaOcrVolumeMerge merge})
+          >(() async {
+            // 不存在由锁里那次打开判，不在锁外先 exists（BUG-5651）。
+            final String? source = await readAtomicallyWrittenTextFileIfExists(
+              File(mangaJsonPath),
+            );
+            final MokuroPayload? current = source == null
+                ? null
+                : parseMangaJson(source);
+            final MangaOcrVolumeMerge merge = await mergeMangaOcrResult(
+              volume: current,
+              result: result,
+              sources: sources,
+            );
+            return (
+              written: await _mergeAndReplace(
+                mangaJsonPath,
+                merge.payload,
+                existing: current,
+              ),
+              merge: merge,
+            );
+          }, debugName: 'manga-json-ocr-result'),
+    );
+
+/// 要换进书根 manga.json 的一页：盘上同 url 的页签名（[mangaPageSignature]）仍是
+/// [base] 才换成 [page]。
+typedef MangaJsonPagePatch = ({String base, MokuroImage page});
+
+/// 一次读改写书根 [mangaJsonPath]：[patches] 里盘上那页没变的才换上，返回实际换上的页
+/// 与它在**盘上**的序号（一页都没换、文件不在就不写，返回空表）。
+///
+/// 读、解析、比对、编码、落盘都在一个后台 isolate 里，进出边界的只有补丁页；整卷页表
+/// 不过 UI isolate（以前每批冲刷都在那里整份解析再整份编码，796 页的卷停顿约 100 ms）。
+/// **调用方必须已持有 [runExclusiveOnMangaJson] 的锁。**
+Future<List<({int pageIndex, MokuroImage page})>> patchMangaJsonPages(
+  String mangaJsonPath,
+  List<MangaJsonPagePatch> patches,
+) => runIsolateWithRoots<List<({int pageIndex, MokuroImage page})>>(() async {
+  final List<({int pageIndex, MokuroImage page})> written =
+      <({int pageIndex, MokuroImage page})>[];
+  final File file = File(mangaJsonPath);
+  if (!await file.exists()) return written;
+  final MokuroPayload current = parseMangaJson(await file.readAsString());
+  final Map<String, int> indexByUrl = <String, int>{
+    for (int i = 0; i < current.images.length; i++) current.images[i].url: i,
+  };
+  final List<MokuroImage> images = List<MokuroImage>.of(current.images);
+  for (final MangaJsonPagePatch patch in patches) {
+    final int? index = indexByUrl[patch.page.url];
+    if (index == null || mangaPageSignature(images[index]) != patch.base) {
+      continue;
+    }
+    images[index] = patch.page;
+    written.add((pageIndex: index, page: patch.page));
+  }
+  if (written.isEmpty) return written;
+  await _mergeAndReplace(
+    mangaJsonPath,
+    MokuroPayload(images: images, ocr: current.ocr),
+    existing: current,
+  );
+  return written;
+}, debugName: 'manga-json-patch');
+
+/// 把逐页字表 [pages] 套进书根 [mangaJsonPath] 并落盘（[applyPdfTextLayer]），返回
+/// 落盘后的整卷。**调用方必须已持有 [runExclusiveOnMangaJson] 的锁。**
+Future<MokuroPayload> applyPdfTextLayerToMangaJson(
+  String mangaJsonPath,
+  List<List<PdfTextLayerGlyph>> pages,
+) => runIsolateWithRoots<MokuroPayload>(() async {
+  final MokuroPayload current = parseMangaJson(
+    await File(mangaJsonPath).readAsString(),
+  );
+  return _mergeAndReplace(
+    mangaJsonPath,
+    applyPdfTextLayer(current, pages),
+    existing: current,
+  );
+}, debugName: 'manga-json-pdf-text');
+
+/// 一页的内容签名（url + 尺寸 + 全部块）：判断「盘上这页是不是我们重读的那份」。
+String mangaPageSignature(MokuroImage page) =>
+    jsonEncode(mangaPayloadToJson(MokuroPayload(images: <MokuroImage>[page])));
+
+/// 全仓唯一把整卷写到书根 manga.json 的地方（在后台 isolate 里被调）：并进 [existing]
+/// 的 PDF 文字层、编码、写 `.tmp`、rename 覆盖。
+Future<MokuroPayload> _mergeAndReplace(
+  String mangaJsonPath,
+  MokuroPayload payload, {
+  required MokuroPayload? existing,
+}) async {
   final MokuroPayload merged = preservePdfTextLayer(
     incoming: payload,
-    existing: await _readPdfTextLayerSource(mangaJsonPath),
+    existing: existing,
   );
   final File temporary = File('$mangaJsonPath.tmp');
   await temporary.writeAsString(
@@ -83,34 +206,6 @@ Future<MokuroPayload> writeMangaJsonAtomically(
   await temporary.rename(mangaJsonPath);
   return merged;
 }
-
-/// 整卷 OCR 结果 [result] 并进书根 [mangaJsonPath] 并落盘：读书现在的页表 → 按页身份
-/// 与 [sources]（任务起跑时的页图快照）合并（[mergeMangaOcrResult]）→ 原子写，整段持
-/// 写锁。返回的 `written` 是实际落盘的整卷（含 PDF 文字层）。书根 manga.json 还不
-/// 存在时结果原样落盘。
-Future<({MokuroPayload written, MangaOcrVolumeMerge merge})>
-persistMangaOcrResult(
-  String mangaJsonPath,
-  MokuroPayload result, {
-  required MangaPageSnapshot sources,
-}) =>
-    runExclusiveOnMangaJson<
-      ({MokuroPayload written, MangaOcrVolumeMerge merge})
-    >(mangaJsonPath, () async {
-      // 不存在由锁里那次打开判，不在锁外先 exists（BUG-5651）。
-      final String? current = await readAtomicallyWrittenTextFileIfExists(
-        File(mangaJsonPath),
-      );
-      final MangaOcrVolumeMerge merge = await mergeMangaOcrResult(
-        volume: current == null ? null : await parseMangaJsonOffUi(current),
-        result: result,
-        sources: sources,
-      );
-      return (
-        written: await writeMangaJsonAtomically(mangaJsonPath, merge.payload),
-        merge: merge,
-      );
-    });
 
 /// 磁盘上的旧 manga.json，只在它带文字层时才解析（大多数漫画没有，省一次整份
 /// JSON 解析）。读 / 解析失败按「没有」处理：覆写本来就会替换它。
