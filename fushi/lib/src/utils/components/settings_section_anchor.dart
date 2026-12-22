@@ -1,4 +1,5 @@
-import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+import 'package:flutter/rendering.dart'
+    show RenderAbstractViewport, RenderSliverMultiBoxAdaptor;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:fushi/src/focus/fushi_focus_scroll.dart';
@@ -35,19 +36,59 @@ bool _revealBelowOcclusion(
     object,
   );
   if (viewport == null) return false;
-  final ScrollPosition position = scrollable.position;
-  final double reveal = viewport.getOffsetToReveal(object, 0).offset;
+  _scrollBelowOcclusion(
+    target,
+    position: scrollable.position,
+    reveal: viewport.getOffsetToReveal(object, 0).offset,
+    occlusion: occlusion,
+    duration: duration,
+    gap: gap,
+  );
+  return true;
+}
+
+/// 让滚动内容里 [reveal] 处落到视口顶 + [occlusion] + [gap]。
+void _scrollBelowOcclusion(
+  BuildContext context, {
+  required ScrollPosition position,
+  required double reveal,
+  required double occlusion,
+  required Duration duration,
+  double gap = 8,
+}) {
   final double to = (reveal - occlusion - gap).clamp(
     position.minScrollExtent,
     position.maxScrollExtent,
   );
-  final Duration gated = fushiMotionDuration(target, duration);
+  final Duration gated = fushiMotionDuration(context, duration);
   if (gated == Duration.zero) {
     position.jumpTo(to);
   } else {
     position.animateTo(to, duration: gated, curve: FushiMotion.standard);
   }
-  return true;
+}
+
+/// 分组在滚动内容里的位置（[offset] = 顶边的内容坐标，不随滚动变）。
+typedef _SectionPlace = ({ScrollableState scrollable, double offset});
+
+/// 懒加载列表滚远后回收掉的分组：分组还在，只是没建出来。
+class _UnloadedSection {
+  _UnloadedSection({
+    required this.id,
+    required this.title,
+    required this.place,
+  });
+
+  final String id;
+  final String title;
+  final _SectionPlace place;
+
+  ScrollPosition get _position => place.scrollable.position;
+
+  /// 顶边相对视口顶（口径同 [SettingsSectionSpy._topOf]）。
+  double get top => place.offset - _position.pixels;
+
+  bool get onScreen => top >= 0 && top < _position.viewportDimension;
 }
 
 /// 设置页内的分组锚点登记 + 滚动高亮（scroll spy）。
@@ -60,6 +101,11 @@ bool _revealBelowOcclusion(
 /// 就自动出现在分组跳转条里。
 ///
 /// 分组顺序按**真实几何位置**排（不是构建顺序），每帧布局后重算一次。
+///
+/// 懒加载列表会把滚远的分组回收掉，那不等于分组没了：spy 按最后的位置记着它
+/// （[_UnloadedSection]），重新建出来时认回去。只认「已挂载」的话，跳转条会随滚动
+/// 出现 / 消失；而它一出现就把正文往下推，刚好卡在加载边缘的分组又被推出去回收，
+/// 跳转条再消失——停在那里也会无休止地重排。
 class SettingsSectionSpy extends ChangeNotifier {
   SettingsSectionSpy({this.activationOffset = 72});
 
@@ -68,6 +114,7 @@ class SettingsSectionSpy extends ChangeNotifier {
 
   final Map<String, _SettingsSectionAnchorState> _anchors =
       <String, _SettingsSectionAnchorState>{};
+  final List<_UnloadedSection> _unloaded = <_UnloadedSection>[];
   List<(String, String)> _sections = const <(String, String)>[];
   ScrollController? _controller;
   String? _activeId;
@@ -77,7 +124,7 @@ class SettingsSectionSpy extends ChangeNotifier {
   /// 当前活跃分组 id（无分组 / 都在视口下方时为 null）。
   String? get activeId => _activeId;
 
-  /// 页内全部已挂载分组 (id, 标题)，按位置从上到下。
+  /// 页内的分组 (id, 标题)，按位置从上到下；含建出来过、又被懒加载列表回收的。
   List<(String, String)> get sections => _sections;
 
   void attach(ScrollController controller) {
@@ -93,6 +140,16 @@ class SettingsSectionSpy extends ChangeNotifier {
 
   void _unregister(_SettingsSectionAnchorState anchor) {
     if (identical(_anchors[anchor.id], anchor)) _anchors.remove(anchor.id);
+    // 不在懒加载列表里的分组，卸载就是没了。
+    if (anchor.place case final _SectionPlace place when anchor.lazy) {
+      _unloaded.add(
+        _UnloadedSection(
+          id: anchor.id,
+          title: anchor.widget.title,
+          place: place,
+        ),
+      );
+    }
     _scheduleOrder();
   }
 
@@ -112,6 +169,14 @@ class SettingsSectionSpy extends ChangeNotifier {
     SchedulerBinding.instance.ensureVisualUpdate();
   }
 
+  /// 回收掉、滚动视图还在的分组。
+  _UnloadedSection? _unloadedOf(String id) {
+    for (final _UnloadedSection s in _unloaded) {
+      if (s.id == id && s.place.scrollable.mounted) return s;
+    }
+    return null;
+  }
+
   double? _topOf(_SettingsSectionAnchorState anchor) {
     if (!anchor.mounted) return null;
     final RenderObject? box = anchor.context.findRenderObject();
@@ -122,22 +187,59 @@ class SettingsSectionSpy extends ChangeNotifier {
     return box.localToGlobal(Offset.zero, ancestor: viewport).dy;
   }
 
+  /// 刚建出来的 [anchor] 是不是之前回收掉的那个分组：同一个滚动视图里标题相同，
+  /// 或位置没动（标题带数量，回收期间数量变了）。是就接着用原来的 id。
+  void _reclaim(_SettingsSectionAnchorState anchor, _SectionPlace place) {
+    double distance(_UnloadedSection s) =>
+        (s.place.offset - place.offset).abs();
+    final List<_UnloadedSection> here =
+        <_UnloadedSection>[
+          for (final _UnloadedSection s in _unloaded)
+            if (identical(s.place.scrollable, place.scrollable)) s,
+        ]..sort(
+          (_UnloadedSection a, _UnloadedSection b) =>
+              distance(a).compareTo(distance(b)),
+        );
+    final _UnloadedSection? match =
+        here
+            .where((_UnloadedSection s) => s.title == anchor.widget.title)
+            .firstOrNull ??
+        here
+            .where((_UnloadedSection s) => distance(s) < activationOffset)
+            .firstOrNull;
+    if (match == null) return;
+    _unloaded.remove(match);
+    _anchors.remove(anchor.id);
+    anchor.id = match.id;
+    _anchors[anchor.id] = anchor;
+  }
+
   void _recomputeOrder() {
-    final List<(double, _SettingsSectionAnchorState)> placed =
-        <(double, _SettingsSectionAnchorState)>[];
-    for (final _SettingsSectionAnchorState anchor in _anchors.values) {
+    _unloaded.removeWhere((_UnloadedSection s) => !s.place.scrollable.mounted);
+    final List<(double, String, String)> placed = <(double, String, String)>[];
+    for (final _SettingsSectionAnchorState anchor in _anchors.values.toList()) {
       final double? top = _topOf(anchor);
-      if (top != null) placed.add((top, anchor));
+      if (top == null) continue;
+      final ScrollableState scrollable = Scrollable.of(anchor.context);
+      final _SectionPlace place = (
+        scrollable: scrollable,
+        offset: top + scrollable.position.pixels,
+      );
+      if (anchor.place == null) _reclaim(anchor, place);
+      anchor.place = place;
+      placed.add((top, anchor.id, anchor.widget.title));
+    }
+    // 布局之后本该在屏幕上却没建出来：分组真的被删了。
+    _unloaded.removeWhere((_UnloadedSection s) => s.onScreen);
+    for (final _UnloadedSection s in _unloaded) {
+      placed.add((s.top, s.id, s.title));
     }
     placed.sort(
-      (
-        (double, _SettingsSectionAnchorState) a,
-        (double, _SettingsSectionAnchorState) b,
-      ) => a.$1.compareTo(b.$1),
+      ((double, String, String) a, (double, String, String) b) =>
+          a.$1.compareTo(b.$1),
     );
     final List<(String, String)> next = <(String, String)>[
-      for (final (double _, _SettingsSectionAnchorState anchor) in placed)
-        (anchor.id, anchor.widget.title),
+      for (final (double _, String id, String title) in placed) (id, title),
     ];
     final bool changed =
         next.length != _sections.length ||
@@ -156,13 +258,15 @@ class SettingsSectionSpy extends ChangeNotifier {
     String? active;
     for (final (String id, String _) in _sections) {
       final _SettingsSectionAnchorState? anchor = _anchors[id];
-      if (anchor == null) continue;
-      final double? top = _topOf(anchor);
+      final _UnloadedSection? unloaded = _unloadedOf(id);
+      final double? top = anchor != null ? _topOf(anchor) : unloaded?.top;
       if (top == null) continue;
+      // 滚到了回收掉的分组这里：布局完核对它是建出来了还是没了。
+      if (unloaded?.onScreen ?? false) _scheduleOrder();
       // 浮动工具区 / 叠放页头盖着视口顶的那一段：「到顶」判据跟着下移。
-      final double chrome = anchor.mounted
-          ? _floatingHeaderOcclusionOf(anchor.context)
-          : 0;
+      final double chrome = _floatingHeaderOcclusionOf(
+        anchor?.context ?? unloaded!.place.scrollable.context,
+      );
       if (top <= activationOffset + chrome) {
         active = id;
       } else {
@@ -188,6 +292,20 @@ class SettingsSectionSpy extends ChangeNotifier {
   /// [duration] 在这里经 fushiMotionDuration 门控（eink / 减弱动态效果下归零）。
   void jumpTo(String id, {required Duration duration}) {
     final _SettingsSectionAnchorState? anchor = _anchors[id];
+    if (_unloadedOf(id) case final _UnloadedSection unloaded
+        when anchor == null) {
+      final BuildContext context = unloaded.place.scrollable.context;
+      _scrollBelowOcclusion(
+        context,
+        position: unloaded.place.scrollable.position,
+        reveal: unloaded.place.offset,
+        occlusion: _floatingHeaderOcclusionOf(context),
+        duration: duration,
+      );
+      _activeId = id;
+      notifyListeners();
+      return;
+    }
     if (anchor == null || !anchor.mounted) return;
     // 在浮动工具区下：落到工具区可见下沿之下，而不是被胶囊挡住的视口顶。
     // 不在工具区下但页头叠放在正文上（独立设置页）：落到页头下沿之下。
@@ -287,11 +405,21 @@ class _SettingsSectionAnchor extends StatefulWidget {
 }
 
 class _SettingsSectionAnchorState extends State<_SettingsSectionAnchor> {
-  late final String id = 'settings-section-${identityHashCode(this)}';
+  /// 重新建出来的分组沿用回收前的 id（[SettingsSectionSpy._reclaim]）。
+  late String id = 'settings-section-${identityHashCode(this)}';
+
+  /// 最近一次布局后的位置；null = 还没布局过。
+  _SectionPlace? place;
+
+  /// 在懒加载列表里：滚远了会被回收，卸载不代表分组没了。
+  late final bool lazy;
 
   @override
   void initState() {
     super.initState();
+    lazy =
+        context.findAncestorRenderObjectOfType<RenderSliverMultiBoxAdaptor>() !=
+        null;
     widget.spy._register(this);
   }
 
