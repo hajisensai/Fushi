@@ -25,6 +25,7 @@ import 'package:fushi/src/utils/misc/fushi_audio_handler.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/privacy/media_nsfw.dart';
 import 'package:fushi_engine/privacy/media_lock.dart';
+import 'package:path/path.dart' as p;
 
 import '../../helpers/listenable_wait.dart';
 
@@ -134,7 +135,7 @@ void main() {
     blur = ValueNotifier<bool>(false);
     nsfw = StreamController<MediaNsfwSnapshot>.broadcast();
     locks = StreamController<MediaLockSnapshot>.broadcast();
-    embeddedDir = Directory('${tmp.path}/embedded');
+    embeddedDir = Directory(p.join(tmp.path, 'embedded'));
     embedded = Completer<Uint8List?>();
     session = MusicSession(
       embeddedCovers: MusicEmbeddedCoverFiles(
