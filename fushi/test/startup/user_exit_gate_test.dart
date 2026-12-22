@@ -1,3 +1,4 @@
+// tests-for-changes: fushi/lib/src/**
 // 反馈 _WYL9ysVGs：导入牌组时误关窗口没有确认。退出前问一句的闸门与「进行中的不可
 // 中断任务」登记点。
 import 'dart:async';
@@ -15,6 +16,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi_engine/srs/apkg/srs_apkg_import.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/source_corpus.dart';
 import '../helpers/source_guard.dart';
 
 const Key _quit = ValueKey<String>('exit-guard-quit');
@@ -281,14 +283,9 @@ void main() {
     });
 
     test('每个任务种类都有执行体登记', () {
-      final String sources = Directory('lib/src')
-          .listSync(recursive: true)
-          .whereType<File>()
-          .where((File f) => f.path.endsWith('.dart'))
-          .where(
-            (File f) => !f.path.replaceAll(r'\', '/').contains('/startup/'),
-          )
-          .map((File f) => f.readAsStringSync())
+      final String sources = dartSourcesUnder('lib/src')
+          .where((SourceFile f) => !f.path.contains('/startup/'))
+          .map((SourceFile f) => f.text)
           .where((String s) => s.contains('UninterruptibleTaskRegistry'))
           .join('\n');
       for (final UninterruptibleTaskKind kind

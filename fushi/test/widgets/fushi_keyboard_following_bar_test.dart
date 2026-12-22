@@ -1,5 +1,4 @@
-import 'dart:io';
-
+import 'package:analyzer/dart/ast/ast.dart' show Expression;
 import 'package:flutter/services.dart' show MethodCall, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -7,6 +6,8 @@ import 'package:fushi/src/utils/components/fushi_masthead_scaffold.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_soft_keyboard.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../helpers/dart_decl_ast.dart';
 
 /// BUG-6298：Scaffold 的 `bottomNavigationBar` 不避让软键盘，挂在上面的保存 / 取消键
 /// 被键盘盖住。共享外壳统一让它跟到键盘上沿。
@@ -158,19 +159,19 @@ void main() {
       'fushi_material_components.dart',
       'fushi_masthead_scaffold.dart',
     ]) {
-      final String source = File(
+      final DartSource source = DartSource.file(
         'lib/src/utils/components/$name',
-      ).readAsStringSync();
-      for (final RegExpMatch m in RegExp(
-        r'[^\w.]Scaffold\((.*?)\n\s*body:',
-        dotAll: true,
-      ).allMatches(source)) {
-        final String args = m.group(1)!;
-        if (!args.contains('bottomNavigationBar:')) continue;
+      );
+      for (final Expression scaffold in callsNamed(source.unit, 'Scaffold')) {
+        final Expression? bar = namedArgumentOf(
+          scaffold,
+          'bottomNavigationBar',
+        );
+        if (bar == null) continue;
         forwarded++;
         expect(
-          args,
-          contains('bottomNavigationBar: FushiKeyboardFollowingBar.wrap('),
+          bar.toSource(),
+          startsWith('FushiKeyboardFollowingBar.wrap('),
           reason: name,
         );
       }
