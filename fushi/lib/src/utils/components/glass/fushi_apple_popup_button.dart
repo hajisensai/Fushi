@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
@@ -207,7 +208,7 @@ class FushiApplePopUpButtonFace extends StatelessWidget {
           : AlignmentDirectional.center,
       decoration: BoxDecoration(
         color: paintFill ? fillOf(context, active: active) : null,
-        borderRadius: BorderRadius.circular(999),
+        borderRadius: FushiAppleRadii.of(context).capsuleRadius,
       ),
       child: row,
     );

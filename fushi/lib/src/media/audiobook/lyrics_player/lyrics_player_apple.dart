@@ -54,6 +54,7 @@ class AppleLyricsPlayerDesign extends LyricsPlayerDesign {
       return LyricsShellAppleWideLayout(
         size,
         padding,
+        styles: kLyricsPlayerAppleTextStyles,
         mirror: mirrorProgress,
         textScaler: scaler,
         textDirection: direction,
@@ -62,6 +63,7 @@ class AppleLyricsPlayerDesign extends LyricsPlayerDesign {
     return LyricsShellAppleNarrowLayout(
       size,
       padding,
+      styles: kLyricsPlayerAppleTextStyles,
       textScaler: scaler,
       textDirection: direction,
     ).lyricsRect;
@@ -96,6 +98,7 @@ class AppleLyricsPlayerDesign extends LyricsPlayerDesign {
               layout: LyricsShellAppleWideLayout(
                 size,
                 padding,
+                styles: kLyricsPlayerAppleTextStyles,
                 mirror: mirrorProgress,
                 textScaler: scaler,
                 textDirection: direction,
@@ -108,6 +111,7 @@ class AppleLyricsPlayerDesign extends LyricsPlayerDesign {
               layout: LyricsShellAppleNarrowLayout(
                 size,
                 padding,
+                styles: kLyricsPlayerAppleTextStyles,
                 textScaler: scaler,
                 textDirection: direction,
               ),
@@ -471,6 +475,29 @@ const TextStyle _kMetricStyle = TextStyle(
   fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
 );
 
+const TextStyle _kTitleStyle = TextStyle(
+  fontSize: 15,
+  fontWeight: FontWeight.w700,
+  height: 1.25,
+  color: Color(0xF0FFFFFF), // 白 0.94
+);
+
+const TextStyle _kTimeStyle = TextStyle(
+  fontSize: 11,
+  fontWeight: FontWeight.w600,
+  height: 1.2,
+  color: Color(0x85FFFFFF), // 白 0.52
+  fontFeatures: <FontFeature>[FontFeature.tabularFigures()],
+);
+
+/// 外壳几何按这几行实际用的字形量高（见 [LyricsShellAppleTextStyles]）。
+const LyricsShellAppleTextStyles kLyricsPlayerAppleTextStyles =
+    LyricsShellAppleTextStyles(
+      title: _kTitleStyle,
+      metric: _kMetricStyle,
+      time: _kTimeStyle,
+    );
+
 /// 书名 + 读数（Niratan `lyricsPlayerMetadata`）。
 class _WideMetadata extends StatelessWidget {
   const _WideMetadata({required this.title, required this.clock});
@@ -488,12 +515,7 @@ class _WideMetadata extends StatelessWidget {
           title,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.w700,
-            height: 1.25,
-            color: Colors.white.withValues(alpha: 0.94),
-          ),
+          style: _kTitleStyle,
         ),
         const SizedBox(height: 6),
         // 读数每秒变一次：只重建这一小块，不经整个覆盖层。
@@ -916,12 +938,7 @@ class _NarrowHeader extends StatelessWidget {
           title,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            fontSize: 15,
-            fontWeight: FontWeight.w700,
-            height: 1.25,
-            color: Colors.white.withValues(alpha: 0.94),
-          ),
+          style: _kTitleStyle,
         ),
         const SizedBox(height: 2),
         _PeriodicRebuild(
@@ -1560,13 +1577,6 @@ class _LyricsScrubberState extends State<_LyricsScrubber>
         : 0;
     final bool active = _hovered || _focused || _dragFraction != null;
     final Color focusColor = appleColorsOf(context).accent;
-    final TextStyle timeStyle = TextStyle(
-      fontSize: 11,
-      fontWeight: FontWeight.w600,
-      height: 1.2,
-      color: Colors.white.withValues(alpha: 0.52),
-      fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-    );
     final Duration remaining = duration - shown;
     return Semantics(
       slider: true,
@@ -1660,11 +1670,11 @@ class _LyricsScrubberState extends State<_LyricsScrubber>
             const SizedBox(height: 5),
             Row(
               children: <Widget>[
-                Text(formatLyricsPlayerTime(shown), style: timeStyle),
+                Text(formatLyricsPlayerTime(shown), style: _kTimeStyle),
                 const Spacer(),
                 Text(
                   '-${formatLyricsPlayerTime(remaining.isNegative ? Duration.zero : remaining)}',
-                  style: timeStyle,
+                  style: _kTimeStyle,
                 ),
               ],
             ),

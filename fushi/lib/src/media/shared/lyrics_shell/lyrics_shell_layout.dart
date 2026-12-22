@@ -21,6 +21,25 @@ bool lyricsPlayerIsWide(Size size) =>
 double _clampD(double value, double lo, double hi) =>
     math.min(math.max(value, lo), hi);
 
+/// 外壳定高区（顶栏、进度条）里各行文字的字形。由画这些文字的页面给出，几何按它量行高，
+/// 不在这里另抄一份字号。
+class LyricsShellAppleTextStyles {
+  const LyricsShellAppleTextStyles({
+    required this.title,
+    required this.metric,
+    required this.time,
+  });
+
+  /// 书名 / 曲名。
+  final TextStyle title;
+
+  /// 书名下的读数行。
+  final TextStyle metric;
+
+  /// 进度条下的已播 / 剩余时间。
+  final TextStyle time;
+}
+
 /// 宽屏双栏几何（Niratan `ReaderLyricsLayoutMetrics` + `playerPanel*` 系列）。
 class LyricsShellAppleWideLayout {
   /// [mirror] = 左右互换进度：0 = 面板在左、歌词在右；1 = 歌词在左、面板在右；
@@ -29,6 +48,7 @@ class LyricsShellAppleWideLayout {
     Size size,
     EdgeInsets padding, {
     double mirror = 0,
+    required LyricsShellAppleTextStyles styles,
     TextScaler textScaler = TextScaler.noScaling,
     TextDirection textDirection = TextDirection.ltr,
   }) {
@@ -59,6 +79,7 @@ class LyricsShellAppleWideLayout {
     final double metadataHeight = _clampD(availH * 0.1, 50, 72);
     final double scrubberHeight =
         LyricsShellAppleNarrowLayout.measureScrubberHeight(
+          styles: styles,
           textScaler: textScaler,
           textDirection: textDirection,
         );
@@ -148,16 +169,12 @@ class LyricsShellAppleNarrowLayout {
   }
 
   static double measureScrubberHeight({
+    required LyricsShellAppleTextStyles styles,
     TextScaler textScaler = TextScaler.noScaling,
     TextDirection textDirection = TextDirection.ltr,
   }) {
-    const TextStyle timeStyle = TextStyle(
-      fontSize: 11,
-      fontWeight: FontWeight.w600,
-      height: 1.2,
-    );
     final double timeLine = _measureLineHeight(
-      timeStyle,
+      styles.time,
       textScaler: textScaler,
       textDirection: textDirection,
     );
@@ -165,26 +182,17 @@ class LyricsShellAppleNarrowLayout {
   }
 
   static double measureHeaderHeight({
+    required LyricsShellAppleTextStyles styles,
     TextScaler textScaler = TextScaler.noScaling,
     TextDirection textDirection = TextDirection.ltr,
   }) {
-    const TextStyle titleStyle = TextStyle(
-      fontSize: 15,
-      fontWeight: FontWeight.w700,
-      height: 1.25,
-    );
-    const TextStyle metricStyle = TextStyle(
-      fontSize: 11,
-      fontWeight: FontWeight.w500,
-      height: 1.25,
-    );
     final double titleLine = _measureLineHeight(
-      titleStyle,
+      styles.title,
       textScaler: textScaler,
       textDirection: textDirection,
     );
     final double metricLine = _measureLineHeight(
-      metricStyle,
+      styles.metric,
       textScaler: textScaler,
       textDirection: textDirection,
     );
@@ -197,6 +205,7 @@ class LyricsShellAppleNarrowLayout {
   factory LyricsShellAppleNarrowLayout(
     Size size,
     EdgeInsets padding, {
+    required LyricsShellAppleTextStyles styles,
     TextScaler textScaler = TextScaler.noScaling,
     TextDirection textDirection = TextDirection.ltr,
   }) {
@@ -204,10 +213,12 @@ class LyricsShellAppleNarrowLayout {
     final double h = math.max(size.height, 1);
     final double headerTop = padding.top + 8;
     final double headerHeight = measureHeaderHeight(
+      styles: styles,
       textScaler: textScaler,
       textDirection: textDirection,
     );
     final double scrubberHeight = measureScrubberHeight(
+      styles: styles,
       textScaler: textScaler,
       textDirection: textDirection,
     );

@@ -1,11 +1,12 @@
 // 视频字幕、波形对轴、有声书跳转、歌词外壳与卡拉 OK 在窄屏 / 系统大字号下文字不裁切
 // （PR #5431）。
 import 'dart:async';
-import 'dart:ui' as ui;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump.dart';
+import 'package:fushi/src/media/audiobook/lyrics_player/lyrics_player_apple.dart'
+    show kLyricsPlayerAppleTextStyles;
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_appearance.dart';
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_line_layout.dart';
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_lyrics_view.dart';
@@ -433,12 +434,14 @@ void main() {
               LyricsShellAppleNarrowLayout(
                 narrowSize,
                 safePad,
+                styles: kLyricsPlayerAppleTextStyles,
                 textScaler: TextScaler.noScaling,
               );
           final LyricsShellAppleNarrowLayout scaled =
               LyricsShellAppleNarrowLayout(
                 narrowSize,
                 safePad,
+                styles: kLyricsPlayerAppleTextStyles,
                 textScaler: const TextScaler.linear(2.0),
               );
 

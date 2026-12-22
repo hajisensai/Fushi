@@ -401,55 +401,44 @@ class HomeStudyHeader extends StatelessWidget {
       ),
     );
     final String? setLabel = setGoalLabel;
+    final Widget trailingRow = setLabel == null
+        ? time
+        : Row(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              time,
+              SizedBox(width: tokens.spacing.gap),
+              FushiTextButton(onPressed: onEditGoal, child: Text(setLabel)),
+            ],
+          );
     final Widget row = Padding(
       padding: EdgeInsets.symmetric(vertical: tokens.spacing.gap / 2),
       child: Row(
         children: <Widget>[
           HomeGoalRing(fraction: fraction, size: 52),
           SizedBox(width: tokens.spacing.card),
-          // 只有纯数字（字数 + 今日时长）时保持单行并按需等比缩小；带可点「设目标」
-          // 按钮时改走 Wrap，避免把交互按钮塞进 FittedBox 压扁命中区或裁切文案。
+          // 字数与时长恒在同一行（用户：「每日目标的同一行右侧加上今日时长」）：
+          // 放得下时两端对齐（时长贴右）；极窄屏（320）放不下时整行等比缩小，
+          // 两个数字一起缩，不折行、不省略号截断、也不会只把其中一个压成小字。
           Expanded(
-            child: setLabel != null
-                ? Wrap(
-                    spacing: tokens.spacing.card,
-                    runSpacing: tokens.spacing.gap / 2,
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
+            child: LayoutBuilder(
+              builder: (BuildContext context, BoxConstraints c) => FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: AlignmentDirectional.centerStart,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minWidth: c.maxWidth),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: <Widget>[
                       valueText,
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: <Widget>[
-                          time,
-                          SizedBox(width: tokens.spacing.gap),
-                          FushiTextButton(
-                            onPressed: onEditGoal,
-                            child: Text(setLabel),
-                          ),
-                        ],
-                      ),
+                      SizedBox(width: tokens.spacing.card),
+                      trailingRow,
                     ],
-                  )
-                : LayoutBuilder(
-                    builder: (BuildContext context, BoxConstraints c) =>
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: AlignmentDirectional.centerStart,
-                          child: ConstrainedBox(
-                            constraints: BoxConstraints(minWidth: c.maxWidth),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: <Widget>[
-                                valueText,
-                                SizedBox(width: tokens.spacing.card),
-                                time,
-                              ],
-                            ),
-                          ),
-                        ),
                   ),
+                ),
+              ),
+            ),
           ),
         ],
       ),

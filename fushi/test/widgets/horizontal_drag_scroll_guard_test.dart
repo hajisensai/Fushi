@@ -73,6 +73,10 @@ void main() {
   ///
   /// 每条豁免都必须写清理由——豁免不是「先跳过以后再说」，而是有对抗性证据的决定。
   const Map<String, String> exemptions = <String, String>{
+    // 复习卡正文整体在 FushiSelectionArea 里，鼠标按住横拖 = 选字；`<pre>` / 不换行段落
+    // 放开拖动滚动后，这几行就再也选不了字。平移退路：触控板横滑、Shift + 滚轮。
+    'lib/src/pages/implementations/srs/srs_html_card_view.dart':
+        '卡面文字可选，鼠标横拖是选字；平移走触控板或 Shift + 滚轮',
     // cue strip 自带 onHorizontalDrag「拖字幕块调延迟」。GestureDetector 的横拖
     // 不受 ScrollBehavior.dragDevices 约束，故现状是「鼠标拖字幕块有效、拖空白
     // 无反应」；放开滚动拖动会让两个 HorizontalDragGestureRecognizer 进同一个
