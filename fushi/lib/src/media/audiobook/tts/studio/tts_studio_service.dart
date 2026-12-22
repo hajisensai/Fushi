@@ -18,7 +18,7 @@ import 'package:fushi/src/media/audiobook/tts/studio/tts_render_runner.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_volume_busy.dart'
-    show kMangaPackageImportingCode, mangaVolumeImportBlocker;
+    show mangaVolumePackageAdmissionCode;
 import 'package:fushi/src/storage/app_storage_areas.dart';
 
 TtsRenderQueue? _queue;
@@ -33,10 +33,8 @@ TtsRenderQueue ttsRenderQueueFor(AudioProductionHost appModel) {
     ),
     workRoot: ttsRenderWorkRoot(appModel),
     runner: AppTtsRenderRunner(appModel: appModel),
-    // 正在导入导出包的漫画卷不收新任务：导入落库时再生成同一卷会和它抢着写成品与登记。
-    admission: (String bookKey) => mangaVolumeImportBlocker(bookKey) == null
-        ? null
-        : kMangaPackageImportingCode,
+    // 正在导入或导出包的漫画卷不收新任务：避免和导入落库抢写，或导出期间改动成品。
+    admission: (String bookKey) => mangaVolumePackageAdmissionCode(bookKey),
   );
   _queue = queue;
   queue.load();

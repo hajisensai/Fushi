@@ -7,11 +7,12 @@
 /// （[MangaAudioPackageTask.markCommitting]）后拒绝取消——半途停下会留下「书已建、
 /// 成品没登记」的残局。
 ///
-/// 导入任务从起任务那一刻到结束都「占住」它要写的卷（[MangaAudioPackageTask.claims]：
-/// 本机已有的卷按书键、要新建的卷按内容签名，新建出来后再补上书键）。卷忙不忙的唯一
-/// 判据（`manga_audio_volume_busy.dart`）据此把「正在导入」算进去：标注 / 生成 / 导出 /
-/// 再导入都不能碰正在导入的卷；同一个包、或要写同一卷的两次导入不能并发（否则两边都
-/// 判「新建」、各建一卷重复的）。
+/// 导出 / 导入任务从起任务那一刻到结束都「占住」它涉及的卷
+/// （[MangaAudioPackageTask.claims]：本机已有的卷按书键、导入要新建的卷按内容签名，
+/// 新建出来后再补上书键）。卷忙不忙的唯一判据（`manga_audio_volume_busy.dart`）据此把
+/// 「正在导入」与「正在导出」都算进去：标注 / 生成 / 导出 / 导入都不能和同一卷上的
+/// 导出或导入并发（导出期间改动成品文件会让压缩包与摘要不一致，BUG-6322；同一个包或
+/// 同一卷的两次导入并发会各建一卷重复的）。
 library;
 
 import 'dart:async';
@@ -46,7 +47,7 @@ class MangaAudioPackageTask extends ChangeNotifier {
   final int createdAt;
   final MangaPackageCancelToken cancelToken = MangaPackageCancelToken();
 
-  /// 导入任务占住的卷（[mangaPackageBookClaim] / [mangaPackageContentClaim]）；导出为空。
+  /// 导出 / 导入任务占住的卷（[mangaPackageBookClaim] / [mangaPackageContentClaim]）。
   final Set<String> _claims = <String>{};
   Set<String> get claims => Set<String>.unmodifiable(_claims);
 
@@ -116,7 +117,7 @@ class MangaAudioPackageTask extends ChangeNotifier {
   };
 }
 
-/// 导入任务占住本机已有的一卷（按书键）。
+/// 导出 / 导入任务占住本机已有的一卷（按书键）。
 String mangaPackageBookClaim(String bookKey) => 'book:$bookKey';
 
 /// 导入任务占住包里要新建的一卷（按页数与 OCR 的内容签名：同一卷不管在哪个包里都一样）。
@@ -175,16 +176,63 @@ class MangaAudioPackageTasks extends ChangeNotifier {
     return null;
   }
 
-  /// 与「导入 [path]、占住 [claims]」冲突的在跑导入：同一个包文件，或要写同一卷。
+  /// 正在导出、占住了 [bookKey] 这一卷的任务（[except] = 不算这个任务自己）。
+  MangaAudioPackageTask? exportingVolume(
+    String bookKey, {
+    MangaAudioPackageTask? except,
+  }) {
+    final String claim = mangaPackageBookClaim(bookKey);
+    for (final MangaAudioPackageTask task in _tasks.values) {
+      if (task.kind == MangaAudioPackageTaskKind.export &&
+          !task.isTerminal &&
+          !identical(task, except) &&
+          task._claims.contains(claim)) {
+        return task;
+      }
+    }
+    return null;
+  }
+
+  /// 正在导入或导出、占住了 [bookKey] 这一卷的任务（优先返回导入；[except] = 不算自己）。
+  MangaAudioPackageTask? claimingVolume(
+    String bookKey, {
+    MangaAudioPackageTask? except,
+  }) =>
+      importingVolume(bookKey, except: except) ??
+      exportingVolume(bookKey, except: except);
+
+  /// 与「导入 [path]、占住 [claims]」冲突的在跑任务：同一个包文件的导入，或任何
+  /// 占住同一卷的在跑导入 / 导出。
   MangaAudioPackageTask? activeImportOverlapping(
     String path,
     Set<String> claims,
   ) {
     for (final MangaAudioPackageTask task in _tasks.values) {
-      if (task.kind != MangaAudioPackageTaskKind.import || task.isTerminal) {
-        continue;
+      if (task.isTerminal) continue;
+      if (task.kind == MangaAudioPackageTaskKind.import &&
+          p.equals(task.path, path)) {
+        return task;
       }
-      if (p.equals(task.path, path) || task._claims.any(claims.contains)) {
+      if (task._claims.any(claims.contains)) {
+        return task;
+      }
+    }
+    return null;
+  }
+
+  /// 与「导出到 [path]、占住 [claims]」冲突的在跑任务：往同一目标文件写的导出，或任何
+  /// 占住同一卷的在跑导入 / 导出。
+  MangaAudioPackageTask? activeExportOverlapping(
+    String path,
+    Set<String> claims,
+  ) {
+    for (final MangaAudioPackageTask task in _tasks.values) {
+      if (task.isTerminal) continue;
+      if (task.kind == MangaAudioPackageTaskKind.export &&
+          p.equals(task.path, path)) {
+        return task;
+      }
+      if (task._claims.any(claims.contains)) {
         return task;
       }
     }
@@ -195,13 +243,14 @@ class MangaAudioPackageTasks extends ChangeNotifier {
   /// [run] 抛 [MangaAudioPackageCancelled] = 取消；[MangaAudioPackageException] = 失败
   /// （带原因码）；别的异常 = 失败（`internal`）。
   ///
-  /// 同一个目标文件已有导出在写时同步抛 [MangaAudioPackageException]
-  /// （`export_running`）：两个任务往同一个 `.part` 写会互相毁掉对方的包。判据放在
-  /// 任务表这里，界面与控制通道起任务都过这一道。
+  /// 同一个目标文件已有导出在写、或要导出的卷正被别的导出 / 导入占住时同步抛
+  /// [MangaAudioPackageException]（`export_running` / `import_running`）：判据与占卷
+  /// 在同一个同步段里，不会并发写同一个 `.part` 或在导出时改动源文件（BUG-6322）。
   ///
   /// 导入任务带上它要写的卷 [claims]（`mangaPackageImportClaims`）：与在跑的导入是
-  /// 同一个包、或占住的卷有重叠时同步抛 [MangaAudioPackageException]
-  /// （`import_running`）——判据与占卷在同一个同步段里，两次导入不会都判成可以。
+  /// 同一个包、或与在跑的导入 / 导出占住的卷有重叠时同步抛
+  /// [MangaAudioPackageException]（`import_running` / `export_running`）——判据与占卷
+  /// 在同一个同步段里，两次导入不会都判成可以，也不会和导出抢同一卷。
   MangaAudioPackageTask start({
     required MangaAudioPackageTaskKind kind,
     required String path,
@@ -209,16 +258,41 @@ class MangaAudioPackageTasks extends ChangeNotifier {
     run,
     Set<String> claims = const <String>{},
   }) {
-    if (kind == MangaAudioPackageTaskKind.export &&
-        activeExportTo(path) != null) {
-      throw MangaAudioPackageException('export_running', '已经在往 $path 导出');
-    }
-    if (kind == MangaAudioPackageTaskKind.import &&
-        activeImportOverlapping(path, claims) != null) {
-      throw const MangaAudioPackageException(
-        'import_running',
-        '这个包或包里的卷已经在导入，等它结束',
+    if (kind == MangaAudioPackageTaskKind.export) {
+      final MangaAudioPackageTask? conflict = activeExportOverlapping(
+        path,
+        claims,
       );
+      if (conflict != null) {
+        if (conflict.kind == MangaAudioPackageTaskKind.import) {
+          throw const MangaAudioPackageException(
+            'import_running',
+            '导出里的卷正在导入，等它结束',
+          );
+        }
+        throw MangaAudioPackageException(
+          'export_running',
+          p.equals(conflict.path, path) ? '已经在往 $path 导出' : '导出里的卷正在导出，等它结束',
+        );
+      }
+    }
+    if (kind == MangaAudioPackageTaskKind.import) {
+      final MangaAudioPackageTask? conflict = activeImportOverlapping(
+        path,
+        claims,
+      );
+      if (conflict != null) {
+        if (conflict.kind == MangaAudioPackageTaskKind.export) {
+          throw const MangaAudioPackageException(
+            'export_running',
+            '包里的卷正在导出，等它结束',
+          );
+        }
+        throw const MangaAudioPackageException(
+          'import_running',
+          '这个包或包里的卷已经在导入，等它结束',
+        );
+      }
     }
     final int now = _now().millisecondsSinceEpoch;
     final MangaAudioPackageTask task = _tasks.add(
@@ -230,7 +304,7 @@ class MangaAudioPackageTasks extends ChangeNotifier {
       ),
       kind: 'manga-pkg-${kind.name}',
     );
-    if (kind == MangaAudioPackageTaskKind.import) task._claims.addAll(claims);
+    task._claims.addAll(claims);
     notifyListeners();
     unawaited(() async {
       try {
