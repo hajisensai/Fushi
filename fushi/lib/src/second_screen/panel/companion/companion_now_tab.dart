@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/pages/implementations/srs/srs_ui.dart'
+    show SrsReviewCell;
 import 'package:fushi/src/pages/implementations/stat_shared.dart'
     show formatStatTime;
 import 'package:fushi/src/second_screen/companion/companion_protocol.dart';
@@ -359,6 +361,14 @@ class _TimeTile extends StatelessWidget {
   }
 }
 
+/// The review count of the daily summary, worded like the deck list
+/// (estimate mark, why nothing is left).
+SrsReviewCell companionSrsReviewCell(CompanionSrsDue due) => SrsReviewCell(
+  due: due.reviewCount,
+  estimated: due.reviewEstimated,
+  eligible: due.reviewEligible,
+);
+
 class _ReviewCard extends StatelessWidget {
   const _ReviewCard({required this.due, required this.onReview});
 
@@ -369,6 +379,8 @@ class _ReviewCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final bool anyDue = due.total > 0;
+    final SrsReviewCell review = companionSrsReviewCell(due);
+    final String? note = review.note;
     return FushiCard(
       padding: const EdgeInsets.all(14),
       child: Row(
@@ -379,8 +391,10 @@ class _ReviewCard extends StatelessWidget {
               children: <Widget>[
                 Text(
                   anyDue
-                      ? t.second_screen_summary_cards_due(n: due.total)
-                      : t.widget_label_all_caught_up,
+                      ? review.describe(
+                          t.second_screen_summary_cards_due(n: due.total),
+                        )
+                      : review.emptyTitle(t.widget_label_all_caught_up),
                   style: theme.textTheme.titleMedium,
                 ),
                 if (anyDue)
@@ -390,6 +404,13 @@ class _ReviewCard extends StatelessWidget {
                       learnCount: due.learnCount,
                       reviewCount: due.reviewCount,
                     ),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                if (note != null)
+                  Text(
+                    note,
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: theme.colorScheme.onSurfaceVariant,
                     ),

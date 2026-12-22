@@ -142,6 +142,8 @@ class _AppleSrsTodayCard extends StatelessWidget {
     final int remaining = data.todayNew + data.todayLearn + data.todayReview;
     final bool pending = data.rwkvPending;
     final bool allDone = remaining == 0 && !pending;
+    final SrsReviewCell review = SrsReviewCell.ofRoots(data.decks);
+    final String? note = review.note;
     final SrsHomeStats? st = stats;
     final int? minutes = st?.minutesFor(remaining);
     final double progress =
@@ -165,7 +167,7 @@ class _AppleSrsTodayCard extends StatelessWidget {
             spacing: 4 * s,
             children: <Widget>[
               Text(
-                '$remaining',
+                review.mark(remaining),
                 key: const ValueKey<String>('srs-home-today-remaining'),
                 style: _appleSrsFigure(context, 40),
               ),
@@ -184,7 +186,9 @@ class _AppleSrsTodayCard extends StatelessWidget {
                 FushiIcon(FushiIcons.check, size: 24 * s, color: system.green),
               Flexible(
                 child: Text(
-                  allDone ? t.srs_home_all_done : t.srs_home_meta_pending,
+                  allDone
+                      ? review.emptyTitle(t.srs_home_all_done)
+                      : t.srs_home_meta_pending,
                   key: const ValueKey<String>('srs-home-today-title'),
                   style: _appleSrsFigure(context, 22),
                 ),
@@ -199,7 +203,7 @@ class _AppleSrsTodayCard extends StatelessWidget {
           color: system.green,
           label: pending && data.todayReview == 0
               ? t.srs_home_meta_pending
-              : t.srs_home_meta_due(n: data.todayReview),
+              : _srsDueText(review),
         ),
         _AppleSrsLegendDot(
           color: system.red,
@@ -245,6 +249,12 @@ class _AppleSrsTodayCard extends StatelessWidget {
               if (facts.isNotEmpty)
                 Text(facts.join(' · '), style: m.footnoteStyle(context)),
               if (!allDone) legend,
+              if (note != null)
+                Text(
+                  note,
+                  key: const ValueKey<String>('srs-home-today-review-note'),
+                  style: m.footnoteStyle(context),
+                ),
             ],
           ),
         ),
@@ -388,6 +398,12 @@ class _AppleSrsDeckCard extends StatelessWidget {
                 ),
               ),
               Text(_srsDeckMeta(deck), style: m.footnoteStyle(context)),
+              if (SrsReviewCell.ofDeck(deck).note case final String note)
+                Text(
+                  note,
+                  key: const ValueKey<String>('srs-home-detail-review-note'),
+                  style: m.footnoteStyle(context),
+                ),
               Text(
                 d == null
                     ? t.srs_home_deck_cards(n: deck.totalCards)

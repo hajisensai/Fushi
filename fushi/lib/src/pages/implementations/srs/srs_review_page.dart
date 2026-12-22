@@ -393,6 +393,20 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
   /// 牌组按分钟计复习上限时今天还剩的复习分钟（[SrsDeckSummary.reviewMinutesLeft]），顶栏到期一格显示它。
   int? _reviewMinutesLeft;
 
+  /// 到期数含 RWKV 牌组的卡（[SrsDeckSummary.rwkvScheduled]），是估计值。准备中时它们没算进来，不算。
+  bool _reviewEstimated = false;
+
+  /// 每日上限截断前的合格数（[SrsDeckSummary.reviewEligible]）。
+  int? _reviewEligible;
+
+  /// 到期一格：顶栏、伴屏与「复习完」页的原因说明同一份。
+  SrsReviewCell get _reviewCell => SrsReviewCell(
+    due: _reviewCount,
+    minutesLeft: _reviewMinutesLeft,
+    estimated: _reviewEstimated,
+    eligible: _reviewEligible,
+  );
+
   /// 牌组当前的全名（随计数一起现读；复习中在牌组设置里改了名立即换标题）。
   String? _deckTitle;
 
@@ -662,6 +676,9 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     _learnCount = sum?.learnCount ?? 0;
     _reviewCount = sum?.reviewCount ?? 0;
     _reviewMinutesLeft = sum?.reviewMinutesLeft;
+    final bool pending = sum?.rwkvPending ?? false;
+    _reviewEstimated = sum != null && SrsReviewCell.ofDeck(sum).showsEstimate;
+    _reviewEligible = pending ? null : sum?.reviewEligible;
     _deckTitle = sum?.fullName;
     _syncPresence();
   }
@@ -1313,6 +1330,9 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       newCount: _newCount,
       learnCount: _learnCount,
       reviewCount: _reviewCount,
+      reviewEstimated: _reviewCell.showsEstimate,
+      doneTitle: _finished ? _finishedText.title : '',
+      doneNote: _finished ? _finishedText.reason ?? '' : '',
       // 与评分按钮上显示的同一份间隔文案（关了「显示间隔」就是空串）。
       intervals: <String>[
         for (int rating = 1; rating <= 4; rating++)
@@ -2208,12 +2228,7 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       return '${t.srs_custom_study_left} ${custom.left} · '
           '${t.srs_count_learn} ${custom.learn}';
     }
-    final String review =
-        SrsReviewCell(
-          due: _reviewCount,
-          minutesLeft: _reviewMinutesLeft,
-        ).label() ??
-        '';
+    final String review = _reviewCell.label() ?? '';
     return '${t.srs_count_new} $_newCount · ${t.srs_count_learn} $_learnCount · '
         '$review';
   }
@@ -2669,6 +2684,8 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
                       learnCount: _learnCount,
                       reviewCount: _reviewCount,
                       reviewMinutesLeft: _reviewMinutesLeft,
+                      reviewEstimated: _reviewEstimated,
+                      reviewEligible: _reviewEligible,
                       dense: true,
                     )
                   : null,
@@ -2856,7 +2873,21 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     );
   }
 
+  /// 「复习完」页的标题与说明。RWKV 牌组归零只是「没答过的卡估计都高于目标」，不等于今天做完了；上限用完时还有合格
+  /// 的卡没出。又排得出卡（[_moreDue]）而数字是估计时说明它会变。自定义学习不看上限与估计，照旧。
+  ({String title, String? reason}) get _finishedText {
+    if (widget.custom != null) return (title: t.srs_review_done, reason: null);
+    final SrsReviewCell review = _reviewCell;
+    return (
+      title: review.emptyTitle(t.srs_review_done),
+      reason:
+          review.note ??
+          (review.showsEstimate ? t.srs_count_review_estimated_tip : null),
+    );
+  }
+
   Widget _buildFinished(BuildContext context) {
+    final ({String title, String? reason}) text = _finishedText;
     final NavigatorState navigator = Navigator.of(context);
     return FushiEntranceScope(
       child: Center(
@@ -2865,8 +2896,9 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
           child: FushiPlaceholderMessage(
             key: const ValueKey<String>('srs-review-finished'),
             icon: FushiIcons.success,
-            message: t.srs_review_done,
+            message: text.title,
             detail: t.srs_review_done_detail(n: _reviewedThisSession),
+            details: <String>[?text.reason],
             action: _finishedActions(<Widget>[
               if (_canUndo)
                 FushiOutlinedButton.icon(

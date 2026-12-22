@@ -29,6 +29,8 @@ import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart'
     show FushiButtonMetrics, FushiButtonSize;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
+    show FushiTooltip;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -234,14 +236,15 @@ class _HomeSrsBody extends StatelessWidget {
         ),
       );
     } else if (!d.hasWorkToday && !d.rwkvPending) {
-      content = Row(
+      final SrsReviewCell review = SrsReviewCell.ofRoots(d.decks);
+      final Widget done = Row(
         key: const ValueKey<String>('done'),
         spacing: 6,
         children: <Widget>[
           FushiIcon(FushiIcons.check, size: 18, color: style.accent),
           Expanded(
             child: Text(
-              t.home_srs_panel_done,
+              review.emptyTitle(t.home_srs_panel_done),
               key: const ValueKey<String>('home-srs-panel-done'),
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
@@ -253,9 +256,22 @@ class _HomeSrsBody extends StatelessWidget {
           ),
         ],
       );
+      // 归零的原因（上限用完 / 都高于目标）格子里放不下整句，挂在提示与读屏上。
+      final String? note = review.note;
+      content = note == null
+          ? done
+          : FushiTooltip(
+              key: const ValueKey<String>('done-note'),
+              message: note,
+              child: done,
+            );
     } else {
+      final SrsReviewCell review = SrsReviewCell.ofRoots(d.decks);
       final int remaining = d.todayNew + d.todayLearn + d.todayReview;
-      final String counted = t.srs_home_deck_cards(n: remaining);
+      final String plain = t.srs_home_deck_cards(n: remaining);
+      // 含 RWKV 牌组的卡时总数也是估计：大字前加「≈」，读屏写「（估计）」。
+      final String counted = review.describe(plain);
+      final String value = review.mark(remaining);
       final SrsDueCosts? c = cost;
       // RWKV 还没给出到期数（rwkvPending）时复习数不全，估出来的用时会偏少：不估算。
       final ({String short, String long})? etaText =
@@ -270,12 +286,12 @@ class _HomeSrsBody extends StatelessWidget {
               style: caption,
               color: style.muted,
             );
-      final String? unit = homePosterUnitOf(counted, '$remaining');
+      final String? unit = homePosterUnitOf(plain, '$remaining');
       final Widget figure = Semantics(
         key: const ValueKey<String>('home-srs-panel-remaining'),
         label: counted,
         excludeSemantics: true,
-        child: HomeWidgetFigure(value: '$remaining', unit: unit),
+        child: HomeWidgetFigure(value: value, unit: unit),
       );
       // 窄格放不下「做完还要多久」那一行时，把短写法并进大字后的单位（「张 · 12分」），不整个丢掉。
       final Widget? figureWithEta = etaText == null
@@ -285,7 +301,7 @@ class _HomeSrsBody extends StatelessWidget {
               label: '$counted, ${t.srs_due_eta_to_finish(eta: etaText.long)}',
               excludeSemantics: true,
               child: HomeWidgetFigure(
-                value: '$remaining',
+                value: value,
                 unit: <String>[?unit, etaText.short].join(' · '),
               ),
             );
@@ -365,6 +381,8 @@ class _HomeSrsBody extends StatelessWidget {
                       learnCount: d.todayLearn,
                       reviewCount: d.todayReview,
                       reviewPending: d.rwkvPending,
+                      reviewEstimated: review.estimated,
+                      reviewEligible: review.eligible,
                       dense: true,
                     ),
                   ],
