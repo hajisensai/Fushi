@@ -291,7 +291,7 @@ abstract final class DownloadOps {
   static const OpParam metadataProvider = OpParam.string(
     'metadataProvider',
     description:
-        'Identity provider of externalId (anidb, mal, tmdb; case-insensitive), '
+        'Identity provider of externalId (anidb, mal, tmdb, bangumi; case-insensitive), '
         'given together with externalId.',
   );
 
@@ -791,3 +791,12 @@ abstract final class InterconnectDownloadOps {
     ],
   );
 }
+
+/// Scraping identities accepted by the CLI and exposed by the app's tool schema.
+/// The settings parity test checks these keys against the engine registry.
+const List<String> videoMetadataProviderKeys = <String>[
+  'anidb',
+  'mal',
+  'tmdb',
+  'bangumi',
+];

@@ -5,6 +5,7 @@ import 'package:fushi/src/media/video/disc/disc_session_launcher.dart';
 
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/media/video/metadata/video_metadata_provider_label.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/media/collections/collection_detail_layout.dart';
 import 'package:fushi/src/media/collections/collection_episode_slot.dart';
@@ -709,7 +710,7 @@ class _StandaloneVideoWorkDetailState
                   in _credits?.identities ??
                       const <VideoMetadataIdentitySummary>[])
                 MediaDetailChip(
-                  '${id.provider.toUpperCase()}: ${id.externalId}',
+                  '${videoMetadataShortLabel(id.provider)}: ${id.externalId}',
                   icon: FushiIcons.link,
                 ),
             ],

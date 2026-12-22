@@ -3270,7 +3270,7 @@
           {
             "name": "metadataProvider",
             "type": "string",
-            "description": "Identity provider of externalId (anidb, mal, tmdb; case-insensitive), given together with externalId."
+            "description": "Identity provider of externalId (anidb, mal, tmdb, bangumi; case-insensitive), given together with externalId."
           },
           {
             "name": "externalId",
@@ -3328,7 +3328,7 @@
           },
           "metadataProvider": {
             "type": "string",
-            "description": "Identity provider of externalId (anidb, mal, tmdb; case-insensitive), given together with externalId."
+            "description": "Identity provider of externalId (anidb, mal, tmdb, bangumi; case-insensitive), given together with externalId."
           },
           "externalId": {
             "type": "string",
@@ -20807,11 +20807,12 @@
           {
             "name": "provider",
             "type": "string",
-            "description": "identity: anidb, mal or tmdb.",
+            "description": "identity: anidb, mal, tmdb or bangumi.",
             "enum": [
               "anidb",
               "mal",
-              "tmdb"
+              "tmdb",
+              "bangumi"
             ]
           },
           {
@@ -20853,11 +20854,12 @@
           },
           "provider": {
             "type": "string",
-            "description": "identity: anidb, mal or tmdb.",
+            "description": "identity: anidb, mal, tmdb or bangumi.",
             "enum": [
               "anidb",
               "mal",
-              "tmdb"
+              "tmdb",
+              "bangumi"
             ]
           },
           "externalId": {
@@ -21644,7 +21646,7 @@
     "video.work.candidates": {
       "describe": {
         "id": "video.work.candidates",
-        "summary": "Search metadata candidates (AniDB / MAL / TMDB) for a work, like the \"re-scrape\" search box. Read-only.",
+        "summary": "Search metadata candidates (AniDB / MAL / TMDB / Bangumi) for a work, like the \"re-scrape\" search box. Read-only.",
         "method": "GET",
         "path": "/api/admin/video/works/:id/candidates",
         "risk": "read",
@@ -21668,7 +21670,8 @@
             "enum": [
               "anidb",
               "mal",
-              "tmdb"
+              "tmdb",
+              "bangumi"
             ]
           },
           {
@@ -21699,7 +21702,8 @@
             "enum": [
               "anidb",
               "mal",
-              "tmdb"
+              "tmdb",
+              "bangumi"
             ]
           },
           "type": {
@@ -21776,12 +21780,13 @@
           {
             "name": "provider",
             "type": "string",
-            "description": "anidb, mal or tmdb.",
+            "description": "anidb, mal, tmdb or bangumi.",
             "required": true,
             "enum": [
               "anidb",
               "mal",
-              "tmdb"
+              "tmdb",
+              "bangumi"
             ]
           },
           {
@@ -21815,11 +21820,12 @@
           },
           "provider": {
             "type": "string",
-            "description": "anidb, mal or tmdb.",
+            "description": "anidb, mal, tmdb or bangumi.",
             "enum": [
               "anidb",
               "mal",
-              "tmdb"
+              "tmdb",
+              "bangumi"
             ]
           },
           "externalId": {

@@ -214,9 +214,9 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         summaryEn:
             'Start a download or only list torrent files with --list-files',
         usage:
-            '--title t (<magnet> | --magnet m | --torrent <路径|URL>) [--select <正则>]... [--index n]... [--year y] [--provider anidb|mal|tmdb --external-id id] [--media-kind movie|tv] [--subtitle-policy none|bestEffort|required] | --torrent <路径|URL> --list-files',
+            '--title t (<magnet> | --magnet m | --torrent <路径|URL>) [--select <正则>]... [--index n]... [--year y] [--provider anidb|mal|tmdb|bangumi --external-id id] [--media-kind movie|tv] [--subtitle-policy none|bestEffort|required] | --torrent <路径|URL> --list-files',
         usageEn:
-            '--title t (<magnet> | --magnet m | --torrent <path|URL>) [--select <regex>]... [--index n]... [--year y] [--provider anidb|mal|tmdb --external-id id] [--media-kind movie|tv] [--subtitle-policy none|bestEffort|required] | --torrent <path|URL> --list-files',
+            '--title t (<magnet> | --magnet m | --torrent <path|URL>) [--select <regex>]... [--index n]... [--year y] [--provider anidb|mal|tmdb|bangumi --external-id id] [--media-kind movie|tv] [--subtitle-policy none|bestEffort|required] | --torrent <path|URL> --list-files',
         run: _downloadAdd,
       ),
       CtlCommandSpec(
