@@ -1,5 +1,12 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' show Random;
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart' show sha256;
+import 'package:fushi/src/sync/remote_cover_fetcher.dart';
+import 'package:fushi/src/sync/sync_obfuscator.dart';
 
 import 'package:fushi_core/fushi_core.dart'
     show
@@ -44,6 +51,7 @@ class CloudRemoteBookClient implements RemoteBookClient {
     required this.backendType,
     required this.rootFolderId,
     this.database,
+    String? coverAccount,
     this.contentProbeConcurrency = 4,
     this.contentProbeRetries = 1,
     this.contentProbeRetryBackoff = const Duration(milliseconds: 300),
@@ -51,6 +59,11 @@ class CloudRemoteBookClient implements RemoteBookClient {
     CloudContentSniffCacheStore? contentSniffCache,
   }) : assert(contentProbeConcurrency >= 1),
        assert(contentProbeRetries >= 0),
+       _coverScope = _coverKey(<String>[
+         backendType.name,
+         rootFolderId,
+         coverAccount ?? _sessionKey(),
+       ]),
        _contentRangeReader =
            contentRangeReader ?? plainAssetRangeReaderOf(backend),
        _contentSniffCache =
@@ -64,6 +77,17 @@ class CloudRemoteBookClient implements RemoteBookClient {
 
   /// 远端存储后端；务必是 `resolveSyncBackend` 的产物（带解混淆装饰层）。
   final SyncBackend backend;
+
+  // The shared catalogue may outlive a particular client. Only accept an
+  // entry from this authenticated account and root. Unknown accounts get
+  // a session-only namespace, never a backend-wide anonymous cache.
+  final String _coverScope;
+  CloudBookCover? coverFor(RemoteBookInfo book) {
+    if (book is! _CloudBook || book.scope != _coverScope) return null;
+    final AssetEntry? asset = book.cover;
+    if (asset == null) return null;
+    return CloudBookCover._(backend, _coverScope, book.downloadId, asset);
+  }
 
   /// [backend] 背后的云盘类型。只用于把清单缓存分槽——换后端类型（Drive→WebDAV）
   /// 之后两边的书库毫无关系，必须落在不同槽里（BUG-1202）。由构造方
@@ -116,7 +140,9 @@ class CloudRemoteBookClient implements RemoteBookClient {
     backend.cacheBookFolderIds(bookFolders);
 
     final CloudLegacyMangaSniffer? sniffer = await _openLegacyMangaSniffer();
+    final Map<String, AssetEntry> covers = <String, AssetEntry>{};
     final List<CloudBookContentKind?> contentKinds = await _probeContentBounded(
+      covers,
       bookFolders,
       sniffer,
     );
@@ -126,7 +152,9 @@ class CloudRemoteBookClient implements RemoteBookClient {
 
     return <RemoteBookInfo>[
       for (int i = 0; i < bookFolders.length; i++)
-        RemoteBookInfo(
+        _CloudBook(
+          scope: _coverScope,
+          cover: contentKinds[i] == null ? null : covers[bookFolders[i].id],
           // 文件夹名是 sanitizeTtuFilename(title)（`:` → `%3A` 等），必须反解成
           // raw title：下游（书架去重 / 同步 diff / 卡片标题）都按 raw title 再各自
           // 派生 key；直接给文件夹名会被二次 sanitize 成 `%253A`，与本地 bookKey
@@ -145,9 +173,6 @@ class CloudRemoteBookClient implements RemoteBookClient {
           // folderId 复用为 downloadId：getRemoteBook 据此 listChildren 取 .epub。
           // 去重按 title 进行（dedupeRemoteBooks），bookKey=folderId 不污染去重。
           bookKey: bookFolders[i].id,
-          hasEmbeddedCover: false,
-          coverUrl: null,
-          hasAudiobook: false,
         ),
     ];
   }
@@ -169,6 +194,7 @@ class CloudRemoteBookClient implements RemoteBookClient {
   }
 
   Future<List<CloudBookContentKind?>> _probeContentBounded(
+    Map<String, AssetEntry> covers,
     List<SyncFileRef> folders,
     CloudLegacyMangaSniffer? sniffer,
   ) async {
@@ -186,6 +212,7 @@ class CloudRemoteBookClient implements RemoteBookClient {
         if (index >= folders.length) return;
         next += 1;
         results[index] = await _remoteFolderContentKind(
+          covers,
           folders[index].id,
           sniffer,
         );
@@ -217,11 +244,23 @@ class CloudRemoteBookClient implements RemoteBookClient {
   /// 中央目录判一次（旧版本把漫画包也传成 `.epub`，反馈 ecNgkRQcTk）；判不出时维持
   /// EPUB。
   Future<CloudBookContentKind?> _remoteFolderContentKind(
+    Map<String, AssetEntry> covers,
     String folderId,
     CloudLegacyMangaSniffer? sniffer,
   ) async {
     final List<AssetEntry>? files = await _listFolderFiles(folderId);
     if (files == null) return null;
+    // Reuse this exact directory listing. Never infer a path from the
+    // title, and never use the book payload as a fallback.
+    for (final AssetEntry entry in files) {
+      if (_coverNames.contains(entry.name.toLowerCase()) &&
+          entry.id.isNotEmpty &&
+          (entry.sizeBytes ?? 1) > 0 &&
+          (entry.sizeBytes ?? 0) <= _maxCoverBytes) {
+        covers[folderId] = entry;
+        break;
+      }
+    }
     final CloudBookContentKind? byName = cloudBookContentKindOf(<String>[
       for (final AssetEntry e in files) e.name,
     ]);
@@ -373,4 +412,73 @@ class CloudRemoteBookClient implements RemoteBookClient {
     String bookKey,
     RemoteBookProgress progress,
   ) async {}
+}
+
+const int _maxCoverBytes = 8 * 1024 * 1024;
+const Set<String> _coverNames = <String>{
+  'cover_1_6.jpeg',
+  'cover_1_6.jpg',
+  'cover_1_6.png',
+  'cover_1_6.gif',
+  'cover_1_6.webp',
+  'cover_1_6.bmp',
+};
+
+String _sessionKey() {
+  final Random random = Random.secure();
+  return base64Url.encode(
+    List<int>.generate(16, (int _) => random.nextInt(256)),
+  );
+}
+
+String _coverKey(List<Object?> parts) =>
+    sha256.convert(utf8.encode(jsonEncode(parts))).toString();
+
+/// The sidecar belongs to this in-memory catalogue entry only. Never
+/// serialize a storage handle in an interconnect response.
+class _CloudBook extends RemoteBookInfo {
+  const _CloudBook({
+    required super.title,
+    required super.hasContent,
+    required super.bookKey,
+    required super.format,
+    required super.hasMangaContent,
+    required this.scope,
+    required this.cover,
+  });
+  final String scope;
+  final AssetEntry? cover;
+}
+
+/// A capability bound to exactly one sidecar from a linked book folder.
+class CloudBookCover implements RemoteCoverFetcher {
+  CloudBookCover._(
+    this._backend,
+    this.coverCacheNamespace,
+    String folder,
+    AssetEntry entry,
+  ) : _entry = entry,
+      key = _coverKey(<Object?>[
+        folder,
+        entry.id,
+        entry.revision,
+        entry.modifiedAt,
+        entry.sizeBytes,
+      ]);
+
+  final SyncBackend _backend;
+  final AssetEntry _entry;
+  final String key;
+  @override
+  final String coverCacheNamespace;
+
+  @override
+  Future<Uint8List> fetchRemoteCover(String coverUrl) async {
+    if (coverUrl != key) throw ArgumentError('Unbound book cover');
+    final Uint8List? data = await _backend.getBytesAsset(_entry.id);
+    if (data == null || data.isEmpty || data.length > _maxCoverBytes) {
+      throw const FormatException('Missing or oversized cloud book cover');
+    }
+    return SyncObfuscator.deobfuscateBytes(data);
+  }
 }

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi/src/sync/interconnect_role.dart'
     show authenticatedInterconnectClient;
@@ -72,7 +74,23 @@ Future<RemoteBookClient?> resolveShelfCloudRemoteBookClient(
       ? await backend.findOrCreateRootFolder()
       : await _knownRootFolderId(syncRepo, backend);
   if (rootFolderId == null) return null;
+  final String? account = await backend.currentEmail;
+  final String? server = switch (type) {
+    SyncBackendType.webDav => await syncRepo.getWebDavUrl(),
+    SyncBackendType.ftp => jsonEncode([
+      await syncRepo.getFtpHost(),
+      await syncRepo.getFtpPort(),
+    ]),
+    SyncBackendType.sftp => jsonEncode([
+      await syncRepo.getSftpHost(),
+      await syncRepo.getSftpPort(),
+    ]),
+    _ => null,
+  };
   return CloudRemoteBookClient(
+    coverAccount: account == null || account.isEmpty
+        ? null
+        : jsonEncode([server, account]),
     backend: backend,
     backendType: type,
     rootFolderId: rootFolderId,
