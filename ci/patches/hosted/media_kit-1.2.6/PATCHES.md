@@ -374,3 +374,19 @@ Regression tests: `fushi/test/third_party/media_kit_seek_events_test.dart`
 Windows Debug build) and the pure pipeline cases in
 `fushi/test/media/video/seek_tracker_test.dart`. Remove when upstream exposes
 seek / playback-restart events.
+
+## BUG-6302: no sidecar auto-loading
+
+`lib/src/player/native/player/real.dart` adds `sub-auto=no` and
+`cover-art-auto=no` to the properties set on every player at creation. libmpv's
+defaults (`exact`) attach files named like the media: a `song.lrc` FFmpeg cannot
+parse (NetEase exports start with JSON lines) logs `Can not open external file`
+at error level, which `stream.error` reports exactly like a media that failed to
+open -- the music player showed "playback failed" and `just_audio_media_kit`
+failed the load. Fushi attaches every external track explicitly (`sub-add`,
+`audio-add`, `video-add`), so the default belongs here, where it also covers
+players created by third-party packages, and not in each backend.
+
+Regression test: `fushi/test/third_party/media_kit_sidecar_autoload_test.dart`
+(real libmpv; `FUSHI_TEST_LIBMPV` or a Windows Debug build). Keep unless
+upstream makes auto-loading opt-in.
