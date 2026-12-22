@@ -543,11 +543,7 @@ void main() {
       platform: MusicOutputPlatform.macos,
       exclusiveAllowed: false,
     );
-    expect(
-      macShared['ao'],
-      'coreaudio,avfoundation',
-      reason: 'macOS 共享模式允许 coreaudio 初始化失败时退回 avfoundation',
-    );
+    expect(macShared['ao'], 'coreaudio');
     expect(macShared['audio-exclusive'], 'no');
     expect(
       musicMpvProperties(
@@ -556,8 +552,10 @@ void main() {
           replayGain: MusicReplayGainMode.off,
         ),
         platform: MusicOutputPlatform.macos,
+        macosAvfoundation: true,
       )['ao'],
-      'coreaudio,avfoundation',
+      'avfoundation',
+      reason: 'AO 回退由恢复状态机逐级决定，ao 恒只写一个',
     );
     expect(
       musicMpvProperties(
