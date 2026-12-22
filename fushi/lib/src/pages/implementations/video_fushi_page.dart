@@ -12342,9 +12342,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       case VideoControlItem.longSeekForward:
         return videoControlItemIcon(item);
       case VideoControlItem.frameBackward:
-        return Icons.arrow_left;
+        return FushiIcons.stepBackward;
       case VideoControlItem.frameForward:
-        return Icons.arrow_right;
+        return FushiIcons.stepForward;
       case VideoControlItem.previousCue:
         return Icons.skip_previous;
       case VideoControlItem.nextCue:
@@ -13035,7 +13035,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     VideoPlayerController controller, {
     required bool forward,
   }) {
-    final IconData icon = forward ? Icons.arrow_right : Icons.arrow_left;
+    final IconData icon = forward
+        ? FushiIcons.stepForward
+        : FushiIcons.stepBackward;
     final String tooltip = forward
         ? t.shortcut_action_video_next_frame
         : t.shortcut_action_video_previous_frame;

@@ -27,8 +27,8 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
 /// 「玻璃」设计系统的设置渲染器：桌面 / 宽屏是 macOS 26「系统设置」，窄屏 /
 /// 触屏是 iOS 26「设置」。
 ///
-/// - 分类列表：宽屏主从（`pushRoutes: false`）是 macOS 侧栏——单色强调色图标 +
-///   单行标题、行高 32、圆角 8，选中行 = 强调色实底 + onAccent 前景，分组只留
+/// - 分类列表：行首是 iPhone「设置」的彩色圆角图标（[SettingsAppleCategoryIcon]）。
+///   宽屏主从（`pushRoutes: false`）是侧栏——图标 + 单行标题、行高 32、圆角 8，选中行 = 强调色实底 + onAccent 前景，分组只留
 ///   一行克制的小灰字；没有卡片外框，直接坐在页面底上。窄屏 push 列表是 iOS
 ///   inset grouped 分组卡（图标 + 标题 + chevron，不显示摘要）。
 /// - 详情：内容列全宽（只留常规左右留白），分组标题在卡片
@@ -114,8 +114,7 @@ class GlassSettingsRenderer implements SettingsRenderer {
   }
 
   /// iOS「设置」首页的分组分类列表（不含滚动容器）：每组一张 inset grouped
-  /// 卡，行 = 标题 + chevron（不带行首图标，用户 2026-11-24「这排图标好丑」），
-  /// 点进去 push 详情页。设置主页的
+  /// 卡，行 = 彩色圆角图标 + 标题 + chevron，点进去 push 详情页。设置主页的
   /// 窄屏布局把它和大标题、搜索框放进同一个滚动视图。
   @override
   Widget buildDestinationGroups({
@@ -135,11 +134,15 @@ class GlassSettingsRenderer implements SettingsRenderer {
             title: group.id.title(context),
             children: <Widget>[
               for (final SettingsDestination destination in group.destinations)
-                AdaptiveSettingsNavigationRow(
+                AdaptiveSettingsRow(
                   key: ValueKey<SettingsDestinationId>(destination.id),
                   title: destination.title,
-                  icon: destination.icon,
-                  showIcon: false,
+                  leading: SettingsAppleCategoryIcon(
+                    icon: destination.icon,
+                    tone: settingsIconToneFor(destination.id),
+                    size: 29,
+                  ),
+                  trailing: const FushiAppleChevron(),
                   onTap: () {
                     onDestinationSelected(destination.id);
                     Navigator.of(context).push(
@@ -426,8 +429,8 @@ class GlassSettingsRenderer implements SettingsRenderer {
 }
 
 /// macOS「系统设置」侧栏的分类列表（不含滚动容器）：分组之间留 14 的空隙，
-/// 组首一行克制的 11 号 semibold 灰字；行 = 单行标题，不带行首图标（用户
-/// 2026-11-24 截图「这排图标好丑，要么直接去掉吧」），标题与组标题同一左缘。
+/// 组首一行克制的 11 号 semibold 灰字；行 = 彩色圆角图标 + 单行标题，图标与
+/// 组标题同一左缘（用户 2026-12-22「以 iphone 为准」，取代 2026-11-24 去掉图标）。
 class GlassSettingsSidebarList extends StatelessWidget {
   const GlassSettingsSidebarList({
     required this.destinations,
@@ -474,6 +477,11 @@ class GlassSettingsSidebarList extends StatelessWidget {
                     in groups[g].destinations)
                   GlassSettingsSidebarRow(
                     key: ValueKey<SettingsDestinationId>(destination.id),
+                    leading: SettingsAppleCategoryIcon(
+                      icon: destination.icon,
+                      tone: settingsIconToneFor(destination.id),
+                      size: 20,
+                    ),
                     title: destination.title,
                     selected: destination.id == selectedDestinationId,
                     onTap: () => onDestinationSelected(destination.id),
@@ -500,12 +508,16 @@ class GlassSettingsSidebarRow extends StatefulWidget {
     required this.title,
     required this.onTap,
     super.key,
+    this.leading,
     this.icon,
     this.subtitle,
     this.selected = false,
-  });
+  }) : assert(leading == null || icon == null);
 
-  /// 行首强调色单色图标；null = 纯文字行（设置分类列表），标题从行内边距起。
+  /// 自带配色的行首件（设置分类列表的彩色图标）。
+  final Widget? leading;
+
+  /// 行首强调色单色图标；与 [leading] 都为 null = 纯文字行，标题从行内边距起。
   final IconData? icon;
   final String title;
   final String? subtitle;
@@ -576,7 +588,7 @@ class _GlassSettingsSidebarRowState extends State<GlassSettingsSidebarRow>
               iconSize: 16,
               child: FushiIcon(icon),
             ),
-            null => null,
+            null => widget.leading,
           },
           title: Text(
             widget.title,

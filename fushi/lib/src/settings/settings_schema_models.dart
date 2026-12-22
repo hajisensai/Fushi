@@ -1,4 +1,4 @@
-import 'package:material_ui/material_ui.dart' show BuildContext;
+import 'package:material_ui/material_ui.dart' show BuildContext, Icons;
 
 import 'package:fushi/src/asr_host/asr_host.dart';
 import 'package:fushi/src/creator/mining_tts_fallback.dart';
@@ -44,7 +44,7 @@ SettingsDestination buildModelsDestination() {
     id: SettingsDestinationId.models,
     title: t.settings_destination_models,
     summary: t.settings_destination_models_summary,
-    icon: FushiIcons.modelTraining,
+    icon: Icons.memory,
     sections: <SettingsSection>[
       SettingsSection(
         id: 'models.section.kinds',

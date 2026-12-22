@@ -2627,7 +2627,10 @@ kFushiSymbolAppleMap = <int, (IconData, IconData)>{
     CupertinoIcons.line_horizontal_3_decrease,
   ),
   0xe3a5: (CupertinoIcons.circle_grid_3x3, CupertinoIcons.circle_grid_3x3_fill),
-  0xe3ab: (CupertinoIcons.sun_max, CupertinoIcons.sun_max_fill),
+  0xe3ab: (
+    CupertinoIcons.circle_lefthalf_fill,
+    CupertinoIcons.circle_lefthalf_fill,
+  ),
   0xe3ad: (CupertinoIcons.photo, CupertinoIcons.photo_fill),
   0xe3b9: (
     CupertinoIcons.square_split_2x1,
@@ -2695,14 +2698,8 @@ kFushiSymbolAppleMap = <int, (IconData, IconData)>{
     CupertinoIcons.arrow_right_to_line,
     CupertinoIcons.arrow_right_to_line,
   ),
-  0xe5de: (
-    CupertinoIcons.arrowtriangle_left_fill,
-    CupertinoIcons.arrowtriangle_left_fill,
-  ),
-  0xe5df: (
-    CupertinoIcons.arrowtriangle_right_fill,
-    CupertinoIcons.arrowtriangle_right_fill,
-  ),
+  0xe5de: (CupertinoIcons.chevron_left, CupertinoIcons.chevron_left),
+  0xe5df: (CupertinoIcons.chevron_right, CupertinoIcons.chevron_right),
   0xe5fa: (
     CupertinoIcons.doc_text_viewfinder,
     CupertinoIcons.doc_text_viewfinder,

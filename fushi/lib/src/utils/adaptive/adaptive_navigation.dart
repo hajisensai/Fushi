@@ -695,24 +695,28 @@ class _MaterialNavCluster extends StatelessWidget {
               // 胶囊自成一个遍历组，与搜索圆钮按两者的布局盒排 Tab 序，不随
               // 胶囊里相机模式条的滚动翻转（同 MD3 悬浮底栏，见
               // [_MaterialFloatingBar]）。
-              FocusTraversalGroup(
-                child: _AppleNavOverflowCapsule(
-                  width: minimized ? _kGlassNavBarMinimizedWidth : fullWidth,
-                  minimized: minimized,
-                  duration: duration,
-                  curve: curve,
-                  children: <Widget>[
-                    layer(
-                      shown: !minimized,
-                      width: innerFull,
-                      child: minimized ? const SizedBox.shrink() : fullRow,
-                    ),
-                    layer(
-                      shown: minimized,
-                      width: innerMini,
-                      child: minimized ? miniCell : const SizedBox.shrink(),
-                    ),
-                  ],
+              // 宽度动画途中窗口变窄时，动画里的旧宽度不能超过此刻放得下的宽度。
+              ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: fullWidth),
+                child: FocusTraversalGroup(
+                  child: _AppleNavOverflowCapsule(
+                    width: minimized ? _kGlassNavBarMinimizedWidth : fullWidth,
+                    minimized: minimized,
+                    duration: duration,
+                    curve: curve,
+                    children: <Widget>[
+                      layer(
+                        shown: !minimized,
+                        width: innerFull,
+                        child: minimized ? const SizedBox.shrink() : fullRow,
+                      ),
+                      layer(
+                        shown: minimized,
+                        width: innerMini,
+                        child: minimized ? miniCell : const SizedBox.shrink(),
+                      ),
+                    ],
+                  ),
                 ),
               ),
               if (!searchLeading) const Spacer(),

@@ -469,22 +469,21 @@ class FushiAppleDarkTier extends StatelessWidget {
     final Color accent =
         theme.extension<FushiAppleColors>()?.accent ??
         theme.colorScheme.primary;
-    final int argb = accent.toARGB32();
-    final bool monochrome = argb == 0xFF000000 || argb == 0xFFFFFFFF;
+    final Color darkAccent = appleDarkTierAccent(accent);
     // 浅色主题的字阶把黑色字色烤进了每一档；ThemeData 工厂里显式传入的字色
     // 优先于按亮度合并的默认字色，所以先换成深色档的 label 白。
     const Color label = Color(0xFFFFFFFF);
     final ThemeData rebuilt = buildFushiThemeData(
       scheme: theme.colorScheme.copyWith(
         brightness: Brightness.dark,
-        primary: monochrome ? accent : appleDarkTierAccent(accent),
+        primary: darkAccent,
       ),
       textTheme: theme.textTheme.apply(bodyColor: label, displayColor: label),
       glass:
           theme.extension<FushiGlassTheme>()?.material ??
           FushiGlassMaterial.off,
       glassDesign: true,
-      monochromeAccent: monochrome,
+      appleAccent: darkAccent,
       // 外壳样式必须传回工厂（BUG-5208）：工厂缺省 `const FushiShellTheme()`
       // 不只产出同类扩展，平滑圆角还烤进菜单 / 对话框 / 卡片等组件形状，事后
       // 合并扩展救不回来。

@@ -4301,8 +4301,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
       textTheme: appModel.textTheme,
       designSystemInputs:
           appModel.themeNotifier.designSystemPreference.designSystemInputs,
-      monochromeAccent: appModel.themeNotifier.appThemeKey == 'system-theme',
       shell: appModel.themeNotifier.shellTheme,
+      appleAccent: appModel.themeNotifier.exactSystemAccent,
       // 歌词模式：弹窗跟歌词页同一份封面取色 scheme（MD3）；退出后这里回到 null，
       // 弹窗恢复 app ColorScheme。
       lyricsCoverScheme: _lyrics.mode ? _lyrics.themeHost?.coverScheme : null,

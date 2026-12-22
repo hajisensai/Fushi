@@ -824,6 +824,8 @@ final class _VideoAppleChromeSkin extends _VideoChromeSkin {
     fontSize: 15 * s._videoUiScale,
     fontWeight: FontWeight.w600,
     letterSpacing: -0.2,
+    // 标题不在玻璃上，白画面里只靠顶部暗化不够读。
+    shadows: const <Shadow>[Shadow(color: Color(0x99000000), blurRadius: 6)],
   );
 
   /// 透明液态玻璃圆钮 + 白色字形（玻璃垫在背后，圆底换成透明只留裁切）。

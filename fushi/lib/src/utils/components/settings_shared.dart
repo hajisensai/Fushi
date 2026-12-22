@@ -39,11 +39,12 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_option_selection_page.dart';
+import 'package:fushi/src/utils/components/apple/apple_text_style.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_popup_button.dart'
     show FushiApplePopUpButtonFace;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
-    show FushiIconButtonControl, FushiPlainButton, fushiClearGlassSettings;
+    show FushiIconButtonControl, FushiPlainButton;
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
@@ -52,7 +53,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
     show FushiAppleSwitch, FushiSegmentedButton;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show GlassDivider, GlassStepper;
+    show GlassBodyMode, GlassDivider, GlassStepper, LiquidGlassSettings;
 
 class SettingsSectionHeader extends StatelessWidget {
   const SettingsSectionHeader(this.text, {super.key, this.padding});
@@ -3861,6 +3862,23 @@ class _KeyboardStepper extends StatelessWidget {
     );
   }
 
+  /// iOS `UIStepper` 是压在分组卡片上的一枚平灰胶囊（tertiaryFill），没有描边、
+  /// 高光与折射。
+  static LiquidGlassSettings _stepperFill(BuildContext context) =>
+      LiquidGlassSettings(
+        bodyMode: GlassBodyMode.clear,
+        glassColor: appleColorsOf(context).tertiaryFill,
+        blur: 0,
+        thickness: 0,
+        lightIntensity: 0,
+        ambientStrength: 0,
+        fresnelStrength: 0,
+        chromaticAberration: 0,
+        rimLight: 0,
+        rimShade: 0,
+        shadowElevation: 0,
+      );
+
   @override
   Widget build(BuildContext context) {
     final double clampedUp = (value + step).clamp(min, max);
@@ -3895,7 +3913,12 @@ class _KeyboardStepper extends StatelessWidget {
                     textAlign: TextAlign.center,
                     softWrap: false,
                     maxLines: 1,
-                    style: Theme.of(context).textTheme.bodyLarge,
+                    // 读数与行标题同号、次要灰（iOS 行尾读数）。
+                    style: appleTextStyle(
+                      context,
+                      size: FushiAppleMetrics.of(context).titleSize,
+                      color: appleColorsOf(context).secondaryLabel,
+                    ),
                   ),
                 ),
               ),
@@ -3912,8 +3935,7 @@ class _KeyboardStepper extends StatelessWidget {
                       kSettingsStepperValueWidth -
                       4,
                   quality: fushiGlassQuality(context),
-                  // 库默认 settings 带一层白色填充；步进器是控件层，取无色透明玻璃。
-                  settings: fushiClearGlassSettings(context),
+                  settings: _stepperFill(context),
                   onChanged: (double next) => onChanged(next.clamp(min, max)),
                 ),
               ),

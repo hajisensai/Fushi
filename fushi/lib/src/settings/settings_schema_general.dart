@@ -24,7 +24,7 @@ SettingsDestination buildGeneralDestination() {
     id: SettingsDestinationId.general,
     title: t.settings_section_general,
     summary: t.settings_general_summary,
-    icon: FushiIcons.settings,
+    icon: FushiIcons.settingsGear,
     sections: <SettingsSection>[
       SettingsSection(
         id: 'general.section.language',

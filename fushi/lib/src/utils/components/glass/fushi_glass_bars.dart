@@ -681,33 +681,21 @@ double fushiAppleLargeTitleBand(BuildContext context) => _isDesktopBar(context)
 
 /// iOS 大标题行（`prefersLargeTitles`，与库 `GlassLargeTitle` 同字阶：iOS 34 /
 /// 桌面 26 bold，靠前）：滚动时随内容上移收进导航栏、换成居中 17pt 小标题。
-/// [badge] 是标题前的形状图标（设置分类图标等）。
 class FushiAppleLargeTitle extends StatelessWidget {
-  const FushiAppleLargeTitle({required this.title, this.badge, super.key});
+  const FushiAppleLargeTitle({required this.title, super.key});
 
   final String title;
-  final Widget? badge;
 
   @override
-  Widget build(BuildContext context) {
-    final Widget? lead = badge;
-    return Semantics(
-      header: true,
-      child: Row(
-        children: <Widget>[
-          if (lead != null) ...<Widget>[lead, const SizedBox(width: 10)],
-          Expanded(
-            child: Text(
-              title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: _glassLargeTitleStyle(context),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+  Widget build(BuildContext context) => Semantics(
+    header: true,
+    child: Text(
+      title,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: _glassLargeTitleStyle(context),
+    ),
+  );
 }
 
 /// 大标题收起进度（0 = 大标题完全露出，1 = 已收进导航栏）对应的两段淡变：

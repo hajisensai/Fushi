@@ -552,7 +552,8 @@ class _AppleSidebarTabsShellState extends State<AppleSidebarTabsShell>
               child: FushiIcon(
                 toTabBar ? FushiIcons.menuOpen : FushiIcons.menu,
                 size: 20,
-                color: apple.accent,
+                // 工具栏按钮用单色；强调色只留给选中项与主要操作（HIG Color）。
+                color: apple.label,
               ),
             ),
           ),

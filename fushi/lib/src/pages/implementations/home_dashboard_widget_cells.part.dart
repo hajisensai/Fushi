@@ -230,57 +230,78 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     child: LayoutBuilder(
       builder: (BuildContext context, BoxConstraints c) {
         final _ContinueEntry first = entries.first;
-        Widget hero(double _) => FushiContinueOrientedEntry(
-          entry: _continueMainEntry(tokens, appModel, first),
-          builder: (FushiContinueEntry main) => HomeContinueHeroCard(
-            entry: main,
-            actionLabel: _resumeActionLabel(first),
-            actionIcon: FushiIcons.play,
-            tintImage: _continueTintImage(appModel, first),
-          ),
+        final FushiContinueEntry portrait = _continueMainEntry(
+          tokens,
+          appModel,
+          first,
+        );
+        Widget hero(FushiContinueEntry main) => HomeContinueHeroCard(
+          entry: main,
+          actionLabel: _resumeActionLabel(first),
+          actionIcon: FushiIcons.play,
+          tintImage: _continueTintImage(appModel, first),
         );
         final _ContinueSplit split = _continueSplitFor(
           c.biggest,
           entries.length,
           minSide: _kContinueMiniSideMin,
         );
-        if (split == _ContinueSplit.none) return hero(c.maxHeight);
-        return _heroWithSide(
-          area: c.biggest,
-          sideways: split == _ContinueSplit.side,
-          hero: hero,
-          side: (Size area) =>
-              _miniListRows(area.height, min: _kContinueSideRowMin) == 1
-              ? _continueMiniRow(tokens, appModel, entries, area.height)
-              : _widgetMiniList(
-                  tokens: tokens,
-                  appModel: appModel,
-                  key: const ValueKey<String>('home-continue-list'),
-                  keyPrefix: 'home-continue-item',
-                  indexOffset: 1,
-                  entries: entries.sublist(1),
-                  area: area,
-                  rowMin: _kContinueSideRowMin,
-                  showProgress: true,
-                  subtitleOf: (_ContinueEntry e) =>
-                      e.badgeLabel ?? _continueMetaLine(e),
-                ),
+        // 封面横竖决定主卡占多宽，所以朝向探测包在分割外面。
+        return FushiContinueOrientedEntry(
+          entry: portrait,
+          builder: (FushiContinueEntry main) {
+            if (split == _ContinueSplit.none) return hero(main);
+            return _heroWithSide(
+              area: c.biggest,
+              sideways: split == _ContinueSplit.side,
+              heroWidth: main.still
+                  ? null
+                  : homeContinueHeroPortraitWidth(
+                      context,
+                      height: c.maxHeight,
+                      coverAspectRatio: main.coverAspectRatio,
+                    ),
+              hero: (double _) => hero(main),
+              side: (Size area) =>
+                  _miniListRows(area.height, min: _kContinueSideRowMin) == 1
+                  ? _continueMiniRow(tokens, appModel, entries, area.height)
+                  : _widgetMiniList(
+                      tokens: tokens,
+                      appModel: appModel,
+                      key: const ValueKey<String>('home-continue-list'),
+                      keyPrefix: 'home-continue-item',
+                      indexOffset: 1,
+                      entries: entries.sublist(1),
+                      area: area,
+                      rowMin: _kContinueSideRowMin,
+                      showProgress: true,
+                      subtitleOf: (_ContinueEntry e) =>
+                          e.badgeLabel ?? _continueMetaLine(e),
+                    ),
+            );
+          },
         );
       },
     ),
   );
 
   /// 主卡 + 其余条目两段的分割：[sideways] 时左右（主卡占约 55%），否则上下（主卡占
-  /// 约 60%）。[hero] 拿到主卡那段的高度，[side] 拿到其余条目那段的尺寸。
+  /// 约 60%）。[heroWidth] 是左右分时主卡想要的宽度，夹在两档占比之间；null 取默认
+  /// 占比。[hero] 拿到主卡那段的高度，[side] 拿到其余条目那段的尺寸。
   Widget _heroWithSide({
     required Size area,
     required bool sideways,
     required Widget Function(double height) hero,
     required Widget Function(Size area) side,
+    double? heroWidth,
   }) {
     const double gap = kFushiCoverBlockSpacing;
     if (sideways) {
-      final double heroWidth = (area.width - gap) * _kContinueHeroShare;
+      final double room = area.width - gap;
+      heroWidth = (heroWidth ?? room * _kContinueHeroShare).clamp(
+        room * _kContinueHeroShareMin,
+        room * _kContinueHeroShareMax,
+      );
       return Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
@@ -2249,6 +2270,8 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
 
 /// 「继续」主卡在左右分割里占的宽度比例 / 上下分割里占的高度比例。
 const double _kContinueHeroShare = 0.55;
+const double _kContinueHeroShareMin = 0.45;
+const double _kContinueHeroShareMax = 0.64;
 const double _kContinueHeroStackShare = 0.6;
 
 /// 「继续」上下分割时主卡至少多高（再矮就只放主卡）。

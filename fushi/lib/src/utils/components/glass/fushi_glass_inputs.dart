@@ -1770,15 +1770,11 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
       final String? rowHelper = rowScope.helper;
       // 数值字段：窄框（macOS 带框、iOS 无框右对齐文字）+ 框外单位 / 尾部钮。
       late final Widget numericField = Row(
-        mainAxisAlignment: MainAxisAlignment.end,
+        mainAxisSize: MainAxisSize.min,
         children: <Widget>[
-          Flexible(
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: desktop ? 72 * macScale : 96,
-              ),
-              child: desktop ? buildShell() : buildField(),
-            ),
+          SizedBox(
+            width: desktop ? 60 * macScale : 96,
+            child: desktop ? buildShell() : buildField(),
           ),
           if (suffix != null) ...<Widget>[
             SizedBox(width: (desktop ? 6 * macScale : 6)),
@@ -1808,6 +1804,7 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
         counter: counter,
         multiline: multiline,
         focused: enabled && focused,
+        inlineControl: numericFormRow,
       );
     }
 
@@ -1880,6 +1877,10 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
   /// 落到行上时画一圈强调色描边（与 [FushiAppleRow] 的焦点描边同口径），触屏点
   /// 进来只有光标。macOS 档：[field] 是 NSTextField 式小框（自带聚焦环），左边
   /// 是行标题。说明 / 错误 / 计数排在行内下方，与行文字左对齐。
+  ///
+  /// [inlineControl]（数值窄框）与开关 / 步进行同一种排法：标题和说明叠在左列，
+  /// 控件在右侧整行竖直居中。说明若排在整行下方，比文字高的框会把标题撑开、说明
+  /// 掉得很远。
   Widget _buildFormRow(
     BuildContext context, {
     required Widget field,
@@ -1890,11 +1891,24 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
     required Widget? counter,
     required bool multiline,
     required bool focused,
+    bool inlineControl = false,
   }) {
     final FushiAppleMetrics metrics = FushiAppleMetrics.of(context);
     final FushiAppleColors apple = appleColorsOf(context);
     final bool desktop = metrics.desktop;
     final double scale = metrics.scale;
+    final Widget? note = helperOrError == null && counter == null
+        ? null
+        : Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Expanded(child: helperOrError ?? const SizedBox.shrink()),
+              if (counter != null) ...<Widget>[
+                const SizedBox(width: 8),
+                counter,
+              ],
+            ],
+          );
     final Widget? title = label == null
         ? null
         // 标题按内容宽，最多占一段定宽（长标题换行），其余给输入。
@@ -1925,7 +1939,7 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
               ? (desktop ? 8 * scale : 11)
               : (desktop ? 4 * scale : 6),
         ),
-        prefix: leading == null && title == null
+        prefix: inlineControl || (leading == null && title == null)
             ? null
             : Row(
                 mainAxisSize: MainAxisSize.min,
@@ -1939,22 +1953,37 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
               ),
         // 错误文字也走 helper：字段自带 errorStyle / 行数限制与计数，库的 error
         // 槽只排一段定样式的文字。
-        helper: helperOrError == null && counter == null
+        helper: inlineControl || note == null
             ? null
             : Padding(
                 padding: EdgeInsets.only(top: 4 * scale),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Expanded(child: helperOrError ?? const SizedBox.shrink()),
-                    if (counter != null) ...<Widget>[
-                      const SizedBox(width: 8),
-                      counter,
-                    ],
-                  ],
-                ),
+                child: note,
               ),
-        child: field,
+        child: inlineControl
+            ? Row(
+                children: <Widget>[
+                  if (leading != null) leading,
+                  Expanded(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        if (label != null)
+                          DefaultTextStyle.merge(
+                            style: metrics
+                                .titleStyle(context)
+                                .copyWith(color: labelColor),
+                            child: label,
+                          ),
+                        if (note != null) note,
+                      ],
+                    ),
+                  ),
+                  SizedBox(width: (desktop ? 12 : 16) * scale),
+                  field,
+                ],
+              )
+            : field,
       ),
     );
     // Opacity 层恒在：按 enabled 增删会让内层输入框重挂。

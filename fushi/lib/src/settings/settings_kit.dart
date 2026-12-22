@@ -23,7 +23,7 @@ import 'package:fushi/src/settings/settings_kit_core.dart';
 /// 到 error 容器，error 角色是固定的红、**不随主题种子色变化**——分类图标用它，
 /// 换主题时就只有那一枚还是红的（2026-10-09 用户截图「视频图标不变色」）。
 SettingsIconTone settingsIconToneFor(SettingsDestinationId id) => switch (id) {
-  SettingsDestinationId.general => SettingsIconTone.blue,
+  SettingsDestinationId.general => SettingsIconTone.gray,
   SettingsDestinationId.appearance => SettingsIconTone.purple,
   SettingsDestinationId.navigation => SettingsIconTone.teal,
   SettingsDestinationId.floatingBall => SettingsIconTone.pink,

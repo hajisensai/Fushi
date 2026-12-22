@@ -110,7 +110,14 @@ class FushiAppleNotice extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final String? text = message;
-    if (text == null || backgroundColor != null || textColor != null) {
+    // 普通提示（info / neutral）图标与边框一律中性，强调色只给动作。库的动作字跟着
+    // 类型色走（中性就是灰字），带动作时改用 [_panel]。
+    final bool plain =
+        type == GlassToastType.info || type == GlassToastType.neutral;
+    if (text == null ||
+        backgroundColor != null ||
+        textColor != null ||
+        (plain && action != null)) {
       return _panel(context);
     }
     return LayoutBuilder(
@@ -121,7 +128,7 @@ class FushiAppleNotice extends StatelessWidget {
         return GlassToast(
           message: text,
           icon: _icon,
-          type: type,
+          type: plain ? GlassToastType.neutral : type,
           action: action,
           settings: fushiDialogGlassSettings(context),
           quality: fushiGlassQuality(context, prominent: true),
@@ -171,8 +178,7 @@ class FushiAppleNotice extends StatelessWidget {
     final GlassToastAction? action = this.action;
     final String? text = message;
     final Color accent = switch (type) {
-      GlassToastType.neutral => apple.secondaryLabel,
-      GlassToastType.info => apple.accent,
+      GlassToastType.neutral || GlassToastType.info => apple.secondaryLabel,
       GlassToastType.success => apple.success,
       GlassToastType.warning => apple.warning,
       GlassToastType.error => apple.destructive,

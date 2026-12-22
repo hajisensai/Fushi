@@ -346,7 +346,8 @@ extension _VideoAppleChrome on _VideoFushiPageState {
     return VideoGlassSurface(
       enabled: true,
       radius: math.min(height / 2, kVideoAppleCapsuleMaxRadius),
-      padding: EdgeInsets.symmetric(horizontal: 6 * k),
+      // 首尾按钮让开胶囊圆头，不贴着弧边。
+      padding: EdgeInsets.symmetric(horizontal: 14 * k),
       child: VideoAppleBarRow(
         gap: 6 * k,
         minLaneWidth: lane ? 120 * k : 0,

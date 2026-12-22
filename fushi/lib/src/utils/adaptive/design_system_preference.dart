@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show VoidCallback, debugPrint;
 import 'package:fushi_core/fushi_core.dart';
-import 'package:material_ui/material_ui.dart' show ColorScheme, TextTheme;
+import 'package:material_ui/material_ui.dart'
+    show Color, ColorScheme, TextTheme;
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -162,7 +163,7 @@ final class DesignSystemPreference {
     required TextTheme textTheme,
     required bool eink,
     required FushiShellTheme shell,
-    required bool monochromeAccent,
+    Color? appleAccent,
   }) => FushiThemeDataInputs(
     scheme: scheme,
     textTheme: textTheme,
@@ -170,7 +171,7 @@ final class DesignSystemPreference {
     glass: designSystemInputs.glass,
     glassDesign: designSystemInputs.glassDesign,
     shell: shell,
-    monochromeAccent: monochromeAccent,
+    appleAccent: appleAccent,
   );
 
   /// 全局行是早年的隐藏取值时要做的那次「比较后写」；已经是合法值 = null。纯计算：读侧

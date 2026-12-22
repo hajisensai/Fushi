@@ -16,7 +16,10 @@ import 'package:fushi/src/reader/reader_status_bar.dart'
         kReaderStatusBarTrailingGap,
         readerStatusBarTextStyle;
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart'
+    show FushiAppleFloatingSurface;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
@@ -703,8 +706,41 @@ class _ReaderStatusFooterState extends State<ReaderStatusFooter>
   /// 悬浮胶囊左右内边距（单侧）。
   static const double _pillPadding = 12;
 
-  /// 悬浮形态的读数胶囊（底色 / 全圆角 / 轻阴影，静息态更透明）。
-  Widget _pill(BuildContext context, Widget child) {
+  /// 悬浮形态的读数胶囊。Material：底色 / 全圆角 / 轻阴影，静息态更透明。
+  Widget _pill(BuildContext context, Widget child) => FushiSkinSwitch(
+    material: (BuildContext context) => _materialPill(context, child),
+    apple: (BuildContext context) => _applePill(context, child),
+  );
+
+  /// Apple：控制栏在场时与顶栏同一种悬浮胶囊；静息态（控制栏收起）底板淡掉、只留
+  /// 读数文字，与「图书」收起后只剩页码一致。底板垫在读数背后，读数不随之重挂。
+  Widget _applePill(BuildContext context, Widget child) {
+    return Stack(
+      key: const ValueKey<String>('fushi_status_footer_pill'),
+      children: <Widget>[
+        Positioned.fill(
+          child: IgnorePointer(
+            child: AnimatedOpacity(
+              opacity: widget.resting ? 0 : 1,
+              duration: fushiMotionDuration(context, FushiMotion.short),
+              curve: FushiMotion.standard,
+              child: FushiAppleFloatingSurface(
+                shape: const StadiumBorder(),
+                tint: widget.backgroundColor,
+                child: const SizedBox.expand(),
+              ),
+            ),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: _pillPadding),
+          child: child,
+        ),
+      ],
+    );
+  }
+
+  Widget _materialPill(BuildContext context, Widget child) {
     final bool resting = widget.resting;
     return AnimatedContainer(
       key: const ValueKey<String>('fushi_status_footer_pill'),

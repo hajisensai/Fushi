@@ -297,8 +297,41 @@ class _HomeAiAgentInputState extends State<HomeAiAgentInput> {
     return KeyEventResult.handled;
   }
 
+  double _textWidth(BuildContext context, String text, TextStyle style) {
+    final TextPainter painter = TextPainter(
+      text: TextSpan(
+        text: text,
+        style: DefaultTextStyle.of(context).style.merge(style),
+      ),
+      textDirection: Directionality.of(context),
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    )..layout();
+    final double width = painter.width;
+    painter.dispose();
+    return width;
+  }
+
+  /// 提示语与快捷键并排放得下才画快捷键：提示语说明这一格是做什么的，先保它完整。
+  bool _shortcutFits(BuildContext context, String shortcut, double maxWidth) {
+    final TextStyle shortcutStyle = widget.shortcutStyle ?? widget.textStyle;
+    return _textWidth(context, t.ai_agent_input_hint, widget.textStyle) +
+            _textWidth(context, shortcut, shortcutStyle) +
+            _kShortcutGap * 2 +
+            // 输入框给光标留的宽。
+            4 <=
+        maxWidth;
+  }
+
+  static const double _kShortcutGap = 10;
+
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (BuildContext context, BoxConstraints box) =>
+        _buildRow(context, box.maxWidth),
+  );
+
+  Widget _buildRow(BuildContext context, double maxWidth) {
     final String? shortcut = widget.shortcutLabel;
     final Widget trailing;
     if (_hasText) {
@@ -318,10 +351,10 @@ class _HomeAiAgentInputState extends State<HomeAiAgentInput> {
           ),
         ),
       );
-    } else if (shortcut != null) {
+    } else if (shortcut != null && _shortcutFits(context, shortcut, maxWidth)) {
       trailing = Padding(
         key: const ValueKey<String>('home-ai-agent-panel-shortcut-slot'),
-        padding: const EdgeInsetsDirectional.only(start: 10, end: 10),
+        padding: const EdgeInsets.symmetric(horizontal: _kShortcutGap),
         child: Text(
           shortcut,
           key: const ValueKey<String>('home-ai-agent-panel-shortcut'),

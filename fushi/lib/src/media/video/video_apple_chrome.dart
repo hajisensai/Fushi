@@ -15,7 +15,8 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 //   进度条与按钮行都在胶囊里；按钮无底、白色字形；
 // - 顶栏的返回键是一枚玻璃圆钮，右上角的一组动作收进一枚玻璃胶囊；
 // - 画面上的 OSD（跳转提示、音量 / 亮度 HUD、长按倍速、小窗三键）都是玻璃；
-// - 背后不再铺 MD3 那种重黑渐变，只留很淡的顶 / 底暗化，可读性靠玻璃自己。
+// - 可读性靠玻璃自带的压暗填充（[kVideoAppleGlassDim]），顶 / 底再各铺一段暗化
+//   渐变托住玻璃外的标题。
 //
 // 播放器 chrome 永远压在画面上，所以这里的玻璃一律经 [FushiAppleDarkTier] 取深色档
 // （浅色 app 里同样是深色玻璃 + 白字）。MD3 / 墨水屏下本文件的组件全部退化成
@@ -34,6 +35,14 @@ const double kVideoAppleCapsuleBottomPadding = 2;
 /// 胶囊圆角上限（AVKit 底栏是大圆角矩形，不是整条药丸）。
 const double kVideoAppleCapsuleMaxRadius = 28;
 
+/// 播放器玻璃的压暗填充。画面随时可能是大片白（片头、课件），通用透明玻璃只有
+/// 14% / 22% 黑，白字压上去只剩约 2:1；HIG（Materials）对亮内容上的透明玻璃要求
+/// 另加约 35% 的压暗层，这里与玻璃自身的填充合成一档，纯白画面上白字仍 ≥4.5:1。
+const Color kVideoAppleGlassDim = Color(0x8C000000);
+
+/// 顶 / 底暗化渐变最深处：标题与窗口按钮不在玻璃上，只靠它压暗。
+const Color _kVideoAppleScrim = Color(0x73000000);
+
 /// 播放器 chrome 的玻璃 settings：压在画面上的控件层，取透明液态玻璃
 /// （[fushiClearGlassSettings]，[bar] = 大面积浮动条）。iOS / macOS 上画面可能是
 /// 原生平台视图（着色器采不到像素），换成带实色兜底的
@@ -45,7 +54,10 @@ LiquidGlassSettings videoChromeGlassSettings(
   if (fushiGlassOverPlatformView(context)) {
     return fushiGlassSettingsOverPlatformView(context);
   }
-  return fushiClearGlassSettings(context, bar: bar);
+  return fushiClearGlassSettings(
+    context,
+    bar: bar,
+  ).copyWith(glassColor: kVideoAppleGlassDim);
 }
 
 /// 一块填满父约束的播放器玻璃（深色档）。[radius] 为 null 时取短边一半（药丸 /
@@ -149,7 +161,7 @@ class VideoAppleCapsuleGeometry {
   double get radius => math.min(height / 2, kVideoAppleCapsuleMaxRadius);
 }
 
-/// Apple 设计系统下播放器 chrome 的背景层：很淡的顶 / 底暗化 + 底栏玻璃胶囊。
+/// Apple 设计系统下播放器 chrome 的背景层：顶 / 底暗化 + 底栏玻璃胶囊。
 ///
 /// 挂在 media_kit 控制条**下面**（controls Stack 里排在 `AdaptiveVideoControls`
 /// 之前），于是按钮与进度条画在玻璃之上、玻璃采样的是画面。显隐跟随控制条真实
@@ -204,8 +216,8 @@ class VideoAppleChromeBackdrop extends StatelessWidget {
         child: Stack(
           fit: StackFit.expand,
           children: <Widget>[
-            // AVKit 的顶 / 底暗化：只有一层很淡的黑，压住高亮画面让白字不发虚，
-            // 不是 MD3 那种 38% 的重渐变。
+            // AVKit 的顶 / 底暗化：贴边最深、往画面里很快淡尽，压住高亮画面让
+            // 玻璃外的标题也读得清。
             if (showTopScrim)
               const FushiGlassPresenceFade(
                 child: Align(
@@ -218,7 +230,7 @@ class VideoAppleChromeBackdrop extends StatelessWidget {
                         gradient: LinearGradient(
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
-                          colors: <Color>[Color(0x33000000), Color(0x00000000)],
+                          colors: <Color>[_kVideoAppleScrim, Color(0x00000000)],
                         ),
                       ),
                     ),
@@ -237,7 +249,7 @@ class VideoAppleChromeBackdrop extends StatelessWidget {
                         gradient: LinearGradient(
                           begin: Alignment.topCenter,
                           end: Alignment.bottomCenter,
-                          colors: <Color>[Color(0x00000000), Color(0x3D000000)],
+                          colors: <Color>[Color(0x00000000), _kVideoAppleScrim],
                         ),
                       ),
                     ),

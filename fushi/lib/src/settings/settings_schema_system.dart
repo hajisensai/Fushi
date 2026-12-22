@@ -197,7 +197,7 @@ SettingsDestination buildSystemDestination() {
     id: SettingsDestinationId.system,
     title: t.settings_destination_system_about,
     summary: t.settings_destination_system_summary,
-    icon: FushiIcons.system,
+    icon: FushiIcons.info,
     // 本页只留「应用本身」的事：更新、通知、后台任务、网络、隐私、诊断、关于。
     // 语言 / 快捷键 / 小内存等日常偏好归「通用」，启动页归「导航与首页」，
     // 内置浏览器是独立一级分类——它们以顶层 builder 从本文件导出。
