@@ -988,6 +988,18 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     _forceRefreshRemoteBooks();
   }
 
+  ImageProvider? _cloudBookThumbnail(RemoteBookInfo book) {
+    final RemoteBookClient? client = _remoteBookOwnerOf(book);
+    if (client is! CloudRemoteBookClient) return null;
+    final CloudBookCover? cover = client.coverFor(book);
+    if (cover == null) return null;
+    return ResizeImage(
+      RemoteCoverImage(cover.key, cover, cacheKey: cover.key),
+      width: 480,
+      allowUpscaling: false,
+    );
+  }
+
   /// 远端书长按菜单头部模糊垫底与封面宽高比的图源：与 [_buildRemoteBookCover]
   /// 同一选链（本地已下载封面 → 互联钉扎客户端拉的远端封面），都没有时为 null。
   ImageProvider? _remoteBookCoverBackdrop(RemoteBookInfo book) {
@@ -995,6 +1007,8 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     if (coverPath != null && File(coverPath).existsSync()) {
       return resizedFileImage(File(coverPath));
     }
+    final ImageProvider? thumbnail = _cloudBookThumbnail(book);
+    if (thumbnail != null) return thumbnail;
     final String? coverUrl = book.coverUrl;
     final RemoteCoverFetcher? fetcher = remoteCoverFetcherFor(
       _remoteBookOwnerOf(book),
@@ -1021,6 +1035,17 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
       );
     }
     final String? coverUrl = book.coverUrl;
+    final ImageProvider? thumbnail = _cloudBookThumbnail(book);
+    if (thumbnail != null) {
+      return Image(
+        image: thumbnail,
+        key: ValueKey<String>('remote_book_cover_$safeKey'),
+        alignment: Alignment.topCenter,
+        fit: _bookCardCoverFit,
+        errorBuilder: (_, __, ___) =>
+            _coverPlaceholderIcon(Icons.menu_book_outlined),
+      );
+    }
     // TODO-1235（TODO-961 回归）：封面走互联同款钉扎客户端拉取，不再用 Image.network
     // （Flutter 内部 HttpClient 无 badCertificateCallback，https 自签握手必失败）。
     final RemoteCoverFetcher? fetcher = remoteCoverFetcherFor(
