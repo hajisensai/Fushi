@@ -12,6 +12,7 @@ import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_sync.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
+import 'package:fushi_engine/srs/sync2/srs_location_siblings.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
@@ -72,6 +73,7 @@ Future<SrsSync2Report> srsRunLocationRound(
   SrsDbStore store,
   String directoryKey, {
   SrsLocationKey? locationKey,
+  bool archive = false,
   Future<void> Function(SrsDbStore store)? publishDeviceInfo,
   void Function(int done, int total)? onFetchProgress,
   void Function()? onUploadStart,
@@ -81,6 +83,13 @@ Future<SrsSync2Report> srsRunLocationRound(
 }) async {
   final String dir = await srsLocationDir(store);
   if (publishDeviceInfo != null) await publishDeviceInfo(store);
+  final SrsSync2Report? refused = await srsRebuiltPlainGate(
+    backend.store,
+    dir,
+    backend.location(dir, folder: kSrs4Root),
+    key: locationKey,
+  );
+  if (refused != null) return refused;
   bool rooted = false;
   final SrsSync2Report r = await srsSync2Round(
     host: store,
@@ -91,6 +100,7 @@ Future<SrsSync2Report> srsRunLocationRound(
     nowMs: () => store.now().$1,
     bootClockMs: store.trustedClock.bootNowMs,
     key: locationKey,
+    archive: archive,
     onFetchProgress: onFetchProgress,
     onUploadStart: onUploadStart,
     beforeUpload: beforeUpload,
@@ -100,7 +110,7 @@ Future<SrsSync2Report> srsRunLocationRound(
   );
   // 内核 `location_root` 认过这个位置的根（新根 `v4/` 在用、旧根围栏已立）才清 v3.0.x 写入者目录；没过（协议 1
   // 位置、需要更新、密钥不对、meta 读不到）一个不碰。
-  if (rooted && !(shouldStop?.call() ?? false)) {
+  if (rooted && !archive && !(shouldStop?.call() ?? false)) {
     onStep?.call('legacy_writers');
     await srsSweepLegacyWriters(backend.store, dir, r);
   }
@@ -129,7 +139,7 @@ Future<List<AssetEntry>> _srsLegacyWriters(
 ) async {
   final List<AssetEntry> locations;
   try {
-    final String ns = await store.ensureNamespace(kSrsSync2Namespace);
+    final String ns = await store.ensureNamespace(srsNamespaceOfDir(dir));
     locations = <AssetEntry>[
       for (final AssetEntry e in await store.listChildren(ns))
         if (e.isFolder && e.name == dir) e,

@@ -87,6 +87,7 @@ import 'package:fushi/src/srs/srs_home_stats.dart';
 import 'package:fushi/src/utils/components/section_visibility.dart';
 import 'package:fushi/src/srs/srs_media_check.dart' show takeSrsMediaCheck;
 import 'package:fushi/src/srs/srs_providers.dart';
+import 'package:fushi/src/srs/srs_kept_libraries.dart';
 import 'package:fushi/src/srs/srs_retained_copy.dart';
 import 'package:fushi/src/srs/srs_remote_store_client.dart'
     show
@@ -478,25 +479,30 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
         ? await askSrsPurgeRetainedCopy(context, retained)
         : SrsPurgeRetainedChoice.keep;
     if (retainedChoice == null || !mounted) return;
+    SrsPurgeKept? purgeKept;
+    if (mode == _DeckDeleteMode.purge) {
+      purgeKept = await askSrsPurgeKept(context, before);
+      if (purgeKept == null || !mounted) return;
+    }
     // 从根容器取（上面的 [container]）：删除途中本页可能被销毁（复习 tab 不常驻），之后不能再碰 ref（BUG-6315）。
     final SrsDeckDeleteController deleter = container.read(
       srsDeckDeleteControllerProvider,
     );
     final SrsDbStore? store = await container.read(srsStoreProvider.future);
     if (store == null) return;
-    final bool purge = mode == _DeckDeleteMode.purge;
-    final Directory? mediaRoot = purge
+    final Directory? mediaRoot = purgeKept != null
         ? (await container.read(srsMediaStoreProvider.future))?.root
         : null;
     // 删除按块进行（BUG-3543）：行里显示进度、不可点，界面其余部分照常可用。删除由 app 级
     // 控制器跑完并让列表重读，与本页在不在无关。
-    await deleter.delete(
+    final int keptLibraries = await deleter.delete(
       store,
       deck.deck.id,
       deleteCards: mode != _DeckDeleteMode.moveCards,
-      purgeNow: purge,
+      purge: purgeKept,
       mediaRoot: mediaRoot,
     );
+    noteSrsPurgeKept(keptLibraries);
     if (await settleSrsPurgeRetainedCopy(
       retainedChoice,
       retainedBackend,

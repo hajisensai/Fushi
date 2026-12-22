@@ -12,6 +12,7 @@
 /// - `POST /api/admin/srs/conflicts/fields/resolve`    被覆盖的设置 / 标志：`kind` / `entity` / `key` / `keep`；
 /// - `POST /api/admin/srs/duplicates/merge`            合并重复笔记：`keep` / `absorb`；
 /// - `POST /api/admin/srs/duplicates/dismiss`          标记不是重复：`notes`；
+/// - `GET  /api/admin/srs/rebuild`、`POST …/rebuild/start|follow|cancel|revert|discard`  安全重建（拍板 pr5320-ask2）；
 /// - `POST /api/admin/srs/notes/batch/card-type|set-field|find-replace`  批量改笔记（`dryRun` 预演）。
 ///
 /// 服务端一个进程持有多份 profile 的库：每个端点都认 `profile`（query 或 body，profile uid）。没给时只有
@@ -55,6 +56,7 @@ SrsCtlHost serverSrsCtlHost(ServerSrs? Function() srs) => SrsCtlHost(
   },
   // 旧版本保留副本（D32）：服务端的复习库目录 = 数据目录的 support（`srs4.db` / 封存的 `srs.db` 所在）。
   libraryDir: () => srs()?.support.path,
+  rebuild: (SrsCtlTarget target) => srs()?.profile(target.profile!)?.rebuild,
 );
 
 /// 取不到库的拒绝：短码既是 `reason` 也是消息（与 admin_srs.dart 的错误体同形）。

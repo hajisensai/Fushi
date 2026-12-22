@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart'
-    show kSrsSync2Namespace;
+    show kSrsNamespaces;
 import 'package:fushi_engine/sync/sync_reserved_namespaces.dart';
 import 'package:fushi_engine/sync/sync_root_folder.dart';
 import 'package:fushi_engine/storage/storage_tree_walk.dart';
@@ -132,7 +132,7 @@ Future<InterconnectSyncDataUsage> measureInterconnectSyncData(
       final String name = p.basename(child.path);
       if (child is! Directory) {
         other += bytes;
-      } else if (name == kSrsSync2Namespace) {
+      } else if (kSrsNamespaces.contains(name)) {
         srs += bytes;
       } else if (isReservedSyncNamespaceName(name)) {
         shared += bytes;

@@ -52,13 +52,19 @@ import 'package:fushi_engine/srs/srs_profile_data.dart'
         SrsProfileMergeFinish,
         srsEditMetaSet,
         srsFinishProfileMerge;
+import 'package:fushi_engine/srs/srs_library_rebuild.dart'
+    show srsPublishOwnRebuild;
 import 'package:fushi_engine/srs/srs_profile_merge.dart';
+import 'package:fushi_engine/srs/srs_rebuild_manifest.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart'
     show
+        kSrsLocationJsonMaxBytes,
         kSrsSync2Folder,
-        kSrsSync2Namespace,
+        kSrsNamespaces,
+        srsIsRebuiltDir,
         kSrsSync2V1Folder,
-        srsLocationDirOf;
+        srsLocationDirOf,
+        srsNamespaceOfDir;
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart' show kSrs4Root;
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsKernelIds, SrsKernelOp;
@@ -84,9 +90,6 @@ const String kSrsProfileInfoName = 'profile.json';
 /// `{"v": 1, "collection": <并入方集合标识>, "dir": <并入方目录名>}`）。放在集合目录这一级、不在 `v4/` 里：同步一轮只读
 /// `v4/` / `v3/` / `v2/`，旧版本列目录时也只认文件夹，都不会把它当成别的东西。见文件头「吸收方向的发现」。
 const String kSrsJoinHintPrefix = 'joined-into-';
-
-/// 位置上读来的说明 / meta / 提示文件最多读多大（外来数据，不可信）：都是几十字节的 JSON。
-const int kSrsLocationJsonMaxBytes = 64 * 1024;
 
 /// 集合目录 [dirs] 各自的旧根 `v3/devices/` 里墓碑 head 的「设备」，与 [dirs] 逐项对应。新代每轮立旧根围栏时一并写它，
 /// 让协议 3 的旧版本读到「要升级」就停下；它不是任何设备，[srsListRemoteProfiles] 不把它算成写入者——否则每个新代集合都像
@@ -145,6 +148,7 @@ class SrsRemoteProfile {
     this.collection,
     this.joinHints = const <SrsJoinHint>[],
     this.retiredWriters = const <String>{},
+    this.rebuild,
   });
 
   /// 显示名：[names] 的第一个（最近改动过的说明文件报的名字），没有时用 uid。
@@ -160,6 +164,9 @@ class SrsRemoteProfile {
 
   /// 目录里的并入提示（[kSrsJoinHintPrefix]）：别的集合已经把这个集合并了进去。
   final List<SrsJoinHint> joinHints;
+
+  /// 重建出来的集合的清单（srs_rebuild_manifest.dart）；别的集合、与别人正在建还没切换的为 null。
+  final SrsRebuildManifest? rebuild;
 
   /// 目录里的写入者（`<deviceId>#<化身号>`）。含 [retiredWriters]。
   final List<String> writers;
@@ -275,16 +282,49 @@ SrsProfileLinkDecision srsDecideProfileLink({
   bool own(String w) =>
       srsWriterOfDevice(w, deviceId) ||
       (v2Device != null && w == srsV2WriterName(v2Device));
+  bool contested = false;
   if (ownCollection != null) {
+    // 重建（拍板 pr5320-ask2）：还没切换过的重建库（没有清单）不是候选；原来那一代与重建出来的之间不并入（内核
+    // `refuse_join` 同一条规则），只有本机是空的、整个换绑过去时才可以。跟到取代了**本机**集合的那一份不走关联，走恢复
+    // （[srsPickRebuild]）。
+    //
+    // 别的目录里的清单只是那边自己说的（验签也说明不了什么：还没关联的设备谁都不认识），不能让它把别的候选悄悄排除掉——
+    // 谁都能放一份假的把真库藏起来。它说被取代的那份照样是候选，并且一律交给用户在全部候选里选（[contested]）。只有本机自己
+    // 所在的目录里那份算数。
+    Set<String> replaced(bool Function(SrsRemoteProfile r) of) => <String>{
+      for (final SrsRemoteProfile r in remote)
+        if (of(r))
+          for (final SrsCollectionRef s
+              in r.rebuild?.supersedes ?? const <SrsCollectionRef>[])
+            s.collection,
+    };
+    final Set<String> superseded = replaced(
+      (SrsRemoteProfile r) => r.uid == localUid,
+    );
+    final Set<String> claimed = replaced(
+      (SrsRemoteProfile r) => r.uid != localUid,
+    );
+    final bool rebuilt = srsIsRebuiltDir(localUid);
+    bool joinable(SrsRemoteProfile r) {
+      if (superseded.contains(r.collection)) return false;
+      if (!srsIsRebuiltDir(r.uid)) return !rebuilt;
+      return r.rebuild != null && (rebuilt || !localHasNotes);
+    }
+
     remote = <SrsRemoteProfile>[
       for (final SrsRemoteProfile r in remote)
         if (r.uid == localUid ||
-            (r.collection != null &&
+            (joinable(r) &&
+                r.collection != null &&
                 r.collection != ownCollection &&
                 !joined.contains(r.collection) &&
                 !otherLocalCollections.contains(r.collection)))
           r,
     ];
+    contested = remote.any(
+      (SrsRemoteProfile r) =>
+          r.uid != localUid && claimed.contains(r.collection),
+    );
     final SrsRemoteProfile? self = remote
         .where((SrsRemoteProfile r) => r.uid == localUid)
         .firstOrNull;
@@ -331,7 +371,10 @@ SrsProfileLinkDecision srsDecideProfileLink({
       if (r.names.contains(localName)) r,
   ];
   final List<SrsRemoteProfile> pool;
-  if (byName.isNotEmpty) {
+  if (contested) {
+    // 名字也是各自报的：不按它缩小范围。
+    pool = foreign;
+  } else if (byName.isNotEmpty) {
     pool = byName;
   } else if (localProfileCount == 1 &&
       foreign.every((SrsRemoteProfile r) => r.names.length <= 1)) {
@@ -347,6 +390,9 @@ SrsProfileLinkDecision srsDecideProfileLink({
     for (final SrsRemoteProfile r in pool)
       if (hasData(r)) r,
   ]..sort((SrsRemoteProfile a, SrsRemoteProfile b) => a.uid.compareTo(b.uid));
+  if (contested) {
+    return SrsProfileLinkChoose(withData.isEmpty ? pool : withData);
+  }
   if (withData.isEmpty) {
     // 候选全是只有内置行的空 profile：本机有笔记就等它们来采用本机；本机也没有，就全体收敛到 uid 最小的那个
     // （只让较大的一边采用，不会互相采用来回翻）。
@@ -372,11 +418,13 @@ Future<List<SrsRemoteProfile>> srsListRemoteProfiles(
   Directory? tempDir,
   Set<String>? onlyDirs,
 }) async {
-  final String ns = await store.ensureNamespace(kSrsSync2Namespace);
   final List<SrsRemoteProfile> out = <SrsRemoteProfile>[];
   final List<AssetEntry> folders = <AssetEntry>[
-    for (final AssetEntry p in await store.listChildren(ns))
-      if (p.isFolder) p,
+    for (final String ns in kSrsNamespaces)
+      for (final AssetEntry p in await store.listChildren(
+        await store.ensureNamespace(ns),
+      ))
+        if (p.isFolder && srsNamespaceOfDir(p.name) == ns) p,
   ];
   final List<String> tombstones = srsTombstoneDevices(<String>[
     for (final AssetEntry p in folders) p.name,
@@ -555,6 +603,9 @@ Future<List<SrsRemoteProfile>> srsListRemoteProfiles(
         collection: v4Collection ?? v3Collection,
         joinHints: hints,
         retiredWriters: retired,
+        rebuild: srsIsRebuiltDir(p.name)
+            ? await srsReadRebuildManifest(store, p.id, p.name)
+            : null,
       ),
     );
   }
@@ -617,7 +668,7 @@ Future<void> srsWriteJoinHint(
   required String dir,
   Directory? tempDir,
 }) async {
-  final String ns = await store.ensureNamespace(kSrsSync2Namespace);
+  final String ns = await store.ensureNamespace(srsNamespaceOfDir(targetDir));
   final String target = await store.ensureFolder(ns, targetDir);
   final String name = '$kSrsJoinHintPrefix$collection.json';
   await store.deleteAssetsNamed(target, name);
@@ -708,11 +759,9 @@ Future<void> srsPublishProfileInfo(
   String? mergingInto,
   Directory? tempDir,
 }) async {
-  final String ns = await store.ensureNamespace(kSrsSync2Namespace);
-  final String profile = await store.ensureFolder(
-    ns,
-    dir ?? srsLocationDirOf(profileUid),
-  );
+  final String folder = dir ?? srsLocationDirOf(profileUid);
+  final String ns = await store.ensureNamespace(srsNamespaceOfDir(folder));
+  final String profile = await store.ensureFolder(ns, folder);
   final String v4 = await store.ensureFolder(profile, kSrs4Root);
   final String devices = await store.ensureFolder(v4, 'devices');
   final String writer = await store.ensureFolder(devices, writerId);
@@ -767,9 +816,9 @@ Future<void> srsRemoveOwnProfileFolder(
   String? v2Device,
   String? v4Device,
 }) async {
-  final String ns = await store.ensureNamespace(kSrsSync2Namespace);
   AssetEntry? profile;
   final String folder = dir ?? srsLocationDirOf(profileUid);
+  final String ns = await store.ensureNamespace(srsNamespaceOfDir(folder));
   for (final AssetEntry e in await store.listChildren(ns)) {
     if (e.isFolder && e.name == folder) profile = e;
   }
@@ -947,6 +996,9 @@ class SrsDbProfileLinker implements SrsProfileLinker {
 
   /// 位置 → 上次确认补齐并入提示时的观察（那组 `Join` + 位置上当时在的那几个旧目录，[_publishJoinHints]）。
   final Map<String, String> _hinted = <String, String>{};
+
+  /// 本进程里已经确认过重建清单在的（`位置|目录`）。
+  final Set<String> _rebuildPublished = <String>{};
 
   /// 已经记过的写提示失败（`位置|目标目录|错误`）：同一个失败每个进程只记一次日志，不每轮刷（每一轮照样重试；
   /// 错误变了再记）。
@@ -1433,6 +1485,10 @@ class SrsDbProfileLinker implements SrsProfileLinker {
       _published[directoryKey] = sig;
     }
     await _publishJoinHints(backend, store, directoryKey);
+    if (!_rebuildPublished.contains('$directoryKey|$dir')) {
+      await srsPublishOwnRebuild(backend, store, profileName: name);
+      _rebuildPublished.add('$directoryKey|$dir');
+    }
   }
 
   /// [publish] 里按本机集合的 `Join` 补写并入提示（[_ensureJoinHints]）。完整列目录（要下载每个写入者的说明文件）
@@ -1447,10 +1503,14 @@ class SrsDbProfileLinker implements SrsProfileLinker {
     final _SrsOwnCollection own = await _ownCollection(store);
     final List<String> targets = _hintTargets(own);
     if (targets.isEmpty) return;
-    final String ns = await backend.ensureNamespace(kSrsSync2Namespace);
     final Set<String> present = <String>{
-      for (final AssetEntry e in await backend.listChildren(ns))
-        if (e.isFolder) e.name,
+      for (final String name in <String>{
+        for (final t in targets) srsNamespaceOfDir(t),
+      })
+        for (final AssetEntry e in await backend.listChildren(
+          await backend.ensureNamespace(name),
+        ))
+          if (e.isFolder) e.name,
     };
     final String sig = <String>[
       own.collection,

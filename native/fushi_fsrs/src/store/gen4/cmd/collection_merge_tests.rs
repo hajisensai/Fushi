@@ -289,6 +289,62 @@ fn reviews(h: *mut SrsCoreHandle, profile: &str) -> i64 {
         .unwrap()
 }
 
+/// 被并入的库重建过：保留着的旧库改挂到共享库名下（看得见、删得掉、换不回去），做到一半的重建丢掉，不留没有主人的集合。
+#[test]
+fn a_merge_takes_the_kept_libraries_of_the_merged_one_along() {
+    let l = lib("cm-kept", true);
+    let v = run(
+        l.h,
+        A,
+        "collection_rebuild_begin",
+        T1 + 70_000,
+        json!({}),
+        &[],
+    );
+    let sw = json!({"verified": v["digest"]});
+    let s = run(l.h, A, "collection_rebuild_switch", T1 + 70_001, sw, &[]);
+    assert_eq!(s["switched"], json!(true), "{s}");
+    run(
+        l.h,
+        A,
+        "collection_rebuild_begin",
+        T1 + 70_002,
+        json!({}),
+        &[],
+    );
+    let m = merge(&l, json!({}));
+    assert_eq!(m["merged"], json!(true), "{m}");
+    let s = run(l.h, B, "collection_rebuild_state", T1, json!({}), &[]);
+    assert_eq!(s["retained"][0]["collection"], v["source"], "{s}");
+    assert_eq!(s["retained"][0]["revertable"], json!(false), "{s}");
+    let one = json!({"collection": v["source"]});
+    let e = try_run(l.h, B, "collection_rebuild_revert", T1 + 130_000, one, &[]);
+    assert!(e.unwrap_err().contains("not kept"));
+    let r = run(
+        l.h,
+        B,
+        "collection_rebuild_discard",
+        T1 + 130_001,
+        json!({"collections": [v["source"]]}),
+        &[],
+    );
+    assert_eq!(r["discarded"], json!([v["source"]]), "{r}");
+    ffsrs_store_close(l.h);
+    let c = G4Core::open(&l.dir.0, OpenMode::Primary).unwrap();
+    let uids: Vec<String> = c
+        .read(|t| {
+            let mut s = t
+                .conn()
+                .prepare("SELECT profile_uid FROM collections")
+                .unwrap();
+            let r = s.query_map([], |r| r.get(0)).unwrap();
+            Ok(r.map(Result::unwrap).collect())
+        })
+        .unwrap();
+    c.close();
+    assert_eq!(uids, vec![B.to_owned()]);
+}
+
 #[test]
 fn preview_lists_the_notes_whose_content_differs() {
     let l = lib("cm-preview", true);

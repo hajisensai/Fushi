@@ -60,6 +60,13 @@ const List<(String, String)> kDataRoutes = <(String, String)>[
   ('POST', 'srs/notes/batch/card-type'),
   ('POST', 'srs/notes/batch/set-field'),
   ('POST', 'srs/notes/batch/find-replace'),
+  ('GET', 'srs/rebuild'),
+  ('POST', 'srs/rebuild/start'),
+  ('POST', 'srs/rebuild/follow'),
+  ('POST', 'srs/rebuild/cancel'),
+  ('POST', 'srs/rebuild/revert'),
+  ('POST', 'srs/rebuild/clear'),
+  ('POST', 'srs/rebuild/discard'),
 ];
 
 void main() {
@@ -302,6 +309,16 @@ void main() {
         path,
         body: path == 'srs/conflicts/pending/resolve'
             ? const <String, Object?>{'decision': 'keep', 'all': true}
+            : path == 'srs/rebuild/clear'
+            ? const <String, Object?>{
+                'collection': 'x',
+                'review': 'x',
+                'confirm': true,
+              }
+            : path == 'srs/rebuild/follow' ||
+                  path == 'srs/rebuild/revert' ||
+                  path == 'srs/rebuild/discard'
+            ? const <String, Object?>{'collection': 'x', 'confirm': true}
             : method == 'POST'
             ? const <String, Object?>{}
             : null,
@@ -600,6 +617,13 @@ void main() {
       'server.srs.model.styling',
       'server.srs.model.templates.update',
       'server.srs.model.styling.update',
+      'server.srs.rebuild.status',
+      'server.srs.rebuild.start',
+      'server.srs.rebuild.follow',
+      'server.srs.rebuild.cancel',
+      'server.srs.rebuild.revert',
+      'server.srs.rebuild.clear',
+      'server.srs.rebuild.discard',
       'server.srs.retained.status',
       'server.srs.retained.delete',
       'server.srs.decks.list',
@@ -659,6 +683,12 @@ void main() {
             expect(<String>{
               'server.srs.conflict.held.keep',
               'server.srs.retained.delete',
+              'server.srs.rebuild.start',
+              'server.srs.rebuild.follow',
+              'server.srs.rebuild.cancel',
+              'server.srs.rebuild.revert',
+              'server.srs.rebuild.clear',
+              'server.srs.rebuild.discard',
             }, contains(op.id));
             expect(op.spec.needsConfirmation, isTrue);
             expect(op.spec.gateParams.map((OpParam p) => p.name), <String>[

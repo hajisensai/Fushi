@@ -13,6 +13,7 @@ import 'package:fushi_cli/src/ops/specs/server_storage_ops.dart';
 import 'package:fushi_cli/src/ops/specs/server_task_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_model_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_pending_ops.dart';
+import 'package:fushi_cli/src/ops/specs/srs_rebuild_ops.dart';
 import 'package:fushi_cli/src/ops/specs/subscription_ops.dart';
 import 'package:fushi_cli/src/ops/specs/tts_studio_ops.dart';
 import 'package:fushi_cli/src/ops/specs/url_import_ops.dart';
@@ -85,6 +86,13 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'ProfileComboOps.workSplit': ProfileComboOps.workSplit,
   'ProfileComboOps.workRestore': ProfileComboOps.workRestore,
   'SrsPendingOps.resolve': SrsPendingOps.resolve,
+  'SrsRebuildOps.status': SrsRebuildOps.status,
+  'SrsRebuildOps.start': SrsRebuildOps.start,
+  'SrsRebuildOps.follow': SrsRebuildOps.follow,
+  'SrsRebuildOps.cancel': SrsRebuildOps.cancel,
+  'SrsRebuildOps.revert': SrsRebuildOps.revert,
+  'SrsRebuildOps.clear': SrsRebuildOps.clear,
+  'SrsRebuildOps.discard': SrsRebuildOps.discard,
   'SrsModelOps.templates': SrsModelOps.templates,
   'SrsModelOps.styling': SrsModelOps.styling,
   'SrsModelOps.updateTemplates': SrsModelOps.updateTemplates,

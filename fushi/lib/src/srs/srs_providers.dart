@@ -28,6 +28,7 @@ import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'package:flutter/foundation.dart'
     show ChangeNotifier, ValueListenable, ValueNotifier, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:meta/meta.dart' show useResult;
 import 'package:fushi_engine/srs/srs_miner.dart';
 import 'package:fushi_engine/srs/srs_collection_binding.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -979,16 +980,18 @@ class SrsDeckDeleteController extends ChangeNotifier {
   /// 同一个牌组已经在删时直接返回。
   /// 失败原样抛出（调用方记日志）；成功或失败都让列表重读（失败也可能已提交了前几块）。
   ///
-  /// [purgeNow]（只在 [deleteCards] 时有意义）：删完立刻彻底清除这些笔记（v2 `Purge` 操作，各设备一起
-  /// 清内容）与不再被引用的媒体（[mediaRoot]），不可恢复（见 srs_purge.dart）。
-  Future<void> delete(
+  /// [purge]（只在 [deleteCards] 时有意义；null = 不清除）：删完立刻彻底清除这些笔记（v2 `Purge` 操作，各设备一起
+  /// 清内容）与不再被引用的媒体（[mediaRoot]），不可恢复（见 srs_purge.dart）；它的值 = 安全重建之后保留着的旧库里清不清。
+  /// 返回还有几份旧库没清（调用方提示用户）。
+  @useResult
+  Future<int> delete(
     SrsDbStore store,
     String deckId, {
     bool deleteCards = false,
-    bool purgeNow = false,
+    SrsPurgeKept? purge,
     Directory? mediaRoot,
   }) async {
-    if (_disposed || _deleting.containsKey(deckId)) return;
+    if (_disposed || _deleting.containsKey(deckId)) return 0;
     final ValueNotifier<double?> progress = ValueNotifier<double?>(null);
     _deleting[deckId] = progress;
     _notify();
@@ -1000,10 +1003,17 @@ class SrsDeckDeleteController extends ChangeNotifier {
           if (!_disposed && total > 0) progress.value = done / total;
         },
       );
-      if (purgeNow && deletedNotes.isNotEmpty) {
-        await srsPurgeNotesNow(store, deletedNotes, mediaRoot: mediaRoot);
+      int kept = 0;
+      if (purge != null && deletedNotes.isNotEmpty) {
+        kept = (await srsPurgeNotesNow(
+          store,
+          deletedNotes,
+          mediaRoot: mediaRoot,
+          kept: purge,
+        )).keptLibraries;
       }
       _deleted.add(deckId);
+      return kept;
     } catch (_) {
       if (identical(_deleting[deckId], progress)) {
         _deleting.remove(deckId);

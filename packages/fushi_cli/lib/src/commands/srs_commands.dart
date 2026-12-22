@@ -7,6 +7,7 @@ import 'package:fushi_cli/src/ctl_commands.dart';
 import 'package:fushi_cli/src/ops/op_routes.dart';
 import 'package:fushi_cli/src/ops/specs/srs_model_ops.dart';
 import 'package:fushi_cli/src/ops/specs/srs_pending_ops.dart';
+import 'package:fushi_cli/src/ops/specs/srs_rebuild_ops.dart';
 
 /// app 与 server admin 共用 engine 的 SRS 路由和同一份命令声明。
 /// server 另外还有配置面命令（在服务端登记）；桌面端单独提供制卡历史导入，
@@ -249,6 +250,83 @@ const List<CtlCommandSpec> _sharedSrsCommands = <CtlCommandSpec>[
     serverUsage: '[status]',
     build: _buildRetained,
     localizedRender: _renderRetained,
+  ),
+  // 安全重建（拍板 pr5320-ask2）：在后台跑，进度与结果看 rebuild-status。
+  CtlCommandSpec(
+    name: 'rebuild-status',
+    summary: '安全重建：进度与结果、别的设备重建好的库、保留着的旧库（占用）',
+    summaryEn:
+        'Safe rebuild: progress and result, a library rebuilt on another device, kept old libraries (size)',
+    op: SrsRebuildOps.status,
+    call: _callRebuild,
+    localizedRender: _renderRebuild,
+  ),
+  CtlCommandSpec(
+    name: 'rebuild',
+    summary: '安全重建复习库：另建一份、传到并核对每个启用的同步位置之后才切换，旧库保留；做到一半的接着做',
+    summaryEn:
+        'Safely rebuild the review library: build a copy, upload it to and verify it at every enabled sync location, then switch; the old library is kept. Resumes an unfinished one',
+    op: SrsRebuildOps.start,
+    call: _callRebuild,
+    localizedRender: _renderRebuild,
+  ),
+  CtlCommandSpec(
+    name: 'rebuild-follow',
+    summary:
+        '切换到别的设备重建好的库；这里有它没有的内容、或里面有不信任的设备写的东西时先报出来，看过之后带 --review <确认码> 再来',
+    summaryEn:
+        'Switch to the library rebuilt on another device; content it lacks and authors not trusted here are reported first, then repeat with --review <code>',
+    op: SrsRebuildOps.follow,
+    configure: _configureFollow,
+    call: _callFollow,
+    localizedRender: _renderRebuild,
+  ),
+  CtlCommandSpec(
+    name: 'rebuild-cancel',
+    summary: '取消在跑的重建，或丢掉做到一半的；现在的库不受影响',
+    summaryEn:
+        'Cancel the running rebuild or drop an unfinished one; the current library is not affected',
+    op: SrsRebuildOps.cancel,
+    call: _callRebuild,
+    localizedRender: _renderRebuild,
+  ),
+  CtlCommandSpec(
+    name: 'rebuild-revert',
+    summary: '换回保留着的旧库；切换之后的复习留在被换下的那份里，它反过来保留',
+    summaryEn:
+        'Go back to a kept old library; reviews made since the switch stay in the one being left, which is kept in turn',
+    usage: '<库标识>',
+    usageEn: '<collection id>',
+    op: SrsRebuildOps.revert,
+    configure: _configureKeptReview,
+    call: _callRevert,
+    localizedRender: _renderRebuild,
+  ),
+  CtlCommandSpec(
+    name: 'rebuild-clear',
+    summary:
+        '清掉现在这份库里待处理的（在换下去的那份里彻底清除过、这里却有更新的内容）：先同步一轮，不带 --review 只报最新的条数与确认码；清掉会同步到其它设备。--keep = 留着、不再问（需 --yes）',
+    summaryEn:
+        'Clear the pending items of the current library (purged in the library you came back from, but with newer contents here): syncs first; without --review it only reports the latest count and code; clearing also reaches your other devices. --keep keeps them and stops asking (needs --yes)',
+    usage: '<现在的库标识> [--review <确认码>] [--keep] --yes',
+    usageEn: '<current collection id> [--review <code>] [--keep] --yes',
+    op: SrsRebuildOps.clear,
+    configure: _configureClear,
+    call: _callClear,
+    localizedRender: _renderCleared,
+  ),
+  CtlCommandSpec(
+    name: 'rebuild-discard',
+    summary: '永久删除保留着的旧库（不给标识 = 全部；需 --yes）；换回时放弃的重建库删掉后，本机再也不能换到它',
+    summaryEn:
+        'Permanently delete kept old libraries (all when no id is given; needs --yes); '
+        'once a rebuilt library you went back from is deleted, this device can never switch to it again',
+    usage: '[库标识] --yes',
+    usageEn: '[collection id] --yes',
+    op: SrsRebuildOps.discard,
+    configure: _configureYes,
+    call: _callDiscard,
+    localizedRender: _renderDiscarded,
   ),
 ];
 
@@ -1202,4 +1280,186 @@ CtlOpCall _writeModel(CtlCommandContext c) {
     recordUndo: true,
     args: <String, Object?>{SrsModelOps.model.name: model, ..._profileArg(c)},
   );
+}
+
+CtlOpCall _callRebuild(CtlCommandContext c) => CtlOpCall(args: _profileArg(c));
+
+void _configureFollow(ArgParser parser) {
+  parser.addOption(
+    'review',
+    help: 'rebuild-status 给的确认码：看过这里独有的条数与不信任的设备、仍要切换',
+  );
+}
+
+CtlOpCall _callFollow(CtlCommandContext c) => CtlOpCall(
+  args: <String, Object?>{
+    SrsRebuildOps.found.name: c.positional(0, c.text('库标识', 'collection id')),
+    SrsRebuildOps.review.name: ?c.option('review'),
+    ..._profileArg(c),
+  },
+);
+
+CtlOpCall _callRevert(CtlCommandContext c) => CtlOpCall(
+  args: <String, Object?>{
+    SrsRebuildOps.requiredCollection.name: c.positional(
+      0,
+      c.text('库标识', 'collection id'),
+    ),
+    SrsRebuildOps.pendingReview.name: ?c.option('review'),
+    ..._profileArg(c),
+  },
+);
+
+void _configureKeptReview(ArgParser parser) {
+  parser.addOption('review', help: 'rebuild-status 给那份库的确认码：看过待处理的条数（换回只换不清）');
+}
+
+void _configureClear(ArgParser parser) {
+  _configureKeptReview(parser);
+  parser.addFlag('keep', negatable: false, help: '留着、不再问');
+  _configureYes(parser);
+}
+
+CtlOpCall _callClear(CtlCommandContext c) => CtlOpCall(
+  args: <String, Object?>{
+    SrsRebuildOps.current.name: c.positional(0, c.text('库标识', 'collection id')),
+    SrsRebuildOps.pendingReview.name: ?c.option('review'),
+    if (c.flag('keep')) SrsRebuildOps.keep.name: true,
+    ..._profileArg(c),
+  },
+);
+
+/// 待处理的里和仍有效的笔记认成同一条的有几条（没有 = 空）：清掉也会改到那条笔记。
+String _sharedNote(Object? shared, CtlTranslate tr) => switch (shared) {
+  final int n when n > 0 => tr(
+    '。其中 $n 条已和仍然有效的笔记认成同一条，清掉也会改到那条笔记：分不开的内容换成清除那份库里的版本，那里没有的就会消失',
+    '. $n of them are now the same note as one that is still valid; clearing changes that note too: contents that cannot be told apart are replaced by the version of the library that purged them, or removed if it has none',
+  ),
+  _ => '',
+};
+
+String _renderCleared(Object? data, CtlTranslate tr) {
+  final Map<Object?, Object?> v = data! as Map<Object?, Object?>;
+  if (v['review'] case final Object code) {
+    return '${tr('待处理 ${v['pending']} 条，什么都没改。看过之后带 --review $code 再来：清掉会同步到使用这份库的其它设备，不能恢复；要留着就再加 --keep', '${v['pending']} pending, nothing was changed. After checking, repeat with --review $code: clearing also removes them on the other devices using this library and cannot be undone; add --keep to keep them instead')}${_sharedNote(v['shared'], tr)}';
+  }
+  if (v['kept'] case final Object n) {
+    return tr('留下了 $n 条，不再问', 'Kept $n item(s); they are no longer pending');
+  }
+  return tr('已清掉 ${v['cleared']} 条', 'Cleared ${v['cleared']} item(s)');
+}
+
+CtlOpCall _callDiscard(CtlCommandContext c) => CtlOpCall(
+  args: <String, Object?>{
+    if (c.rest.isNotEmpty) SrsRebuildOps.collection.name: c.rest.first,
+    ..._profileArg(c),
+  },
+);
+
+String _renderDiscarded(Object? data, CtlTranslate tr) {
+  final Object? n = (data! as Map<Object?, Object?>)['discarded'];
+  return tr('已删除 $n 份保留的旧库', 'Deleted $n kept old library(ies)');
+}
+
+String _missingText(Object? missing, CtlTranslate tr) {
+  final Map<Object?, Object?> m = missing! as Map<Object?, Object?>;
+  return tr(
+    '笔记 ${m['notes']}、修改 ${m['edits']}、复习 ${m['reviews']}、查词 ${m['lookups']}、与它不同 ${m['changed']}、拿掉过会回来的 ${m['returning']}、彻底清除后又写过要换掉的 ${m['rewritten']}',
+    'notes ${m['notes']}, edits ${m['edits']}, reviews ${m['reviews']}, lookups ${m['lookups']}, different ${m['changed']}, removed here but coming back ${m['returning']}, purged then rewritten and replaced ${m['rewritten']}',
+  );
+}
+
+String _renderRebuild(Object? data, CtlTranslate tr) {
+  final Map<Object?, Object?> v = data! as Map<Object?, Object?>;
+  final List<String> out = <String>[];
+  if (v['running'] == true) {
+    final Object? total = v['total'];
+    out.add(
+      tr(
+        '在跑：${v['step'] ?? v['action']}${total == null ? '' : ' ${v['done']}/$total'}'
+            '${v['location'] == null ? '' : ' @ ${v['location']}'}（进度看 rebuild-status）',
+        'Running: ${v['step'] ?? v['action']}${total == null ? '' : ' ${v['done']}/$total'}'
+            '${v['location'] == null ? '' : ' @ ${v['location']}'} (poll rebuild-status)',
+      ),
+    );
+  } else if (v['unfinished'] == true) {
+    out.add(
+      tr(
+        '有一份做到一半：rebuild 接着做，rebuild-cancel 丢掉',
+        'An unfinished one is kept: rebuild resumes it, rebuild-cancel drops it',
+      ),
+    );
+  }
+  if (v['result'] case final Map<Object?, Object?> r) {
+    out.add(tr('结果：${r['state']}', 'Result: ${r['state']}'));
+    if (r['error'] != null) out.add('  ${r['error']}');
+    for (final Object? b in r['blocked'] as List<Object?>? ?? <Object?>[]) {
+      final Map<Object?, Object?> x = b! as Map<Object?, Object?>;
+      out.add('  ${x['location']}: ${x['reason']} ${x['detail']}');
+    }
+    if (r['review'] case final Object code) {
+      final List<String> people = <String>[
+        for (final Object? a in r['untrusted'] as List<Object?>? ?? <Object?>[])
+          if (a case final Map<Object?, Object?> x)
+            '${x['name'] == '' ? '?' : x['name']} (${x['trust']})',
+      ];
+      out.addAll(<String>[
+        tr(
+          '  这里有它没有的：${_missingText(r['missing'], tr)}（切换之后只留在保留的旧库里）',
+          '  Content it lacks: ${_missingText(r['missing'], tr)} (kept only in the old library after switching)',
+        ),
+        if (people.isNotEmpty)
+          tr(
+            '  里面有不信任的设备写的内容：${people.join(', ')}（切换之后仍待确认，它们的删除不生效）',
+            '  Written in it by devices not trusted here: ${people.join(', ')} (still unconfirmed after switching; their deletions do not take effect)',
+          ),
+        tr(
+          '  看过之后切换：rebuild-follow ${r['collection']} --review $code',
+          '  To switch after checking: rebuild-follow ${r['collection']} --review $code',
+        ),
+      ]);
+    }
+    if (r['missingMedia'] case final Map<Object?, Object?> m
+        when m['count'] != 0) {
+      out.add(
+        tr(
+          '  ${m['count']} 个媒体文件原本就缺，没有带过去：${(m['names']! as List<Object?>).join(', ')}',
+          '  ${m['count']} media files were already missing and were not carried over: ${(m['names']! as List<Object?>).join(', ')}',
+        ),
+      );
+    }
+  }
+  if (v['pending'] case final int n when n > 0) {
+    out.add(
+      '${tr('待处理 $n 条：在换下去的那份库里彻底清除过，这份里有更新的内容，没有自动清。rebuild-clear ${v['collection']} --yes 先同步再给你看最新的条数，清掉会同步到其它设备', '$n pending: purged in the library you came back from, but newer contents are here, so nothing was cleared automatically. rebuild-clear ${v['collection']} --yes syncs first and shows the latest count; clearing also reaches your other devices')}${_sharedNote(v['shared'], tr)}',
+    );
+  }
+  if (v['found'] case final Map<Object?, Object?> f) {
+    out.add(
+      tr(
+        '别的设备重建好的库：${f['device']}，${f['notes']} 条笔记（rebuild-follow ${f['collection']} 切换过去）',
+        'Rebuilt on another device: ${f['device']}, ${f['notes']} notes (rebuild-follow ${f['collection']} switches to it)',
+      ),
+    );
+  }
+  for (final Object? k in v['retained'] as List<Object?>? ?? <Object?>[]) {
+    final Map<Object?, Object?> r = k! as Map<Object?, Object?>;
+    out.add(
+      tr(
+        '保留的旧库 ${r['collection']}：${r['notes']} 条笔记，约 ${r['bytes']} 字节${r['revertable'] == true ? '' : '（不能换回）'}',
+        'Kept old library ${r['collection']}: ${r['notes']} notes, about ${r['bytes']} bytes${r['revertable'] == true ? '' : ' (cannot be restored)'}',
+      ),
+    );
+    if (r['pending'] case final int n when n > 0) {
+      out.add(
+        '${tr('  待处理 $n 条：现在的库里已经彻底清除，这份里有更新的内容，没有自动清。要处理先换回它：rebuild-revert ${r['collection']} --review ${r['review']}（只换不清，换过去之后再 rebuild-clear）；或 rebuild-discard 删掉整份', '  $n pending: purged in the current library, but this one has newer contents, so nothing was cleared automatically. To decide, go back to it first: rebuild-revert ${r['collection']} --review ${r['review']} (clears nothing; then use rebuild-clear); or delete it with rebuild-discard')}${_sharedNote(r['shared'], tr)}',
+      );
+    }
+  }
+  return out.isEmpty
+      ? tr(
+          '没有在跑的重建，也没有保留的旧库',
+          'No rebuild is running and no old library is kept',
+        )
+      : out.join('\n');
 }

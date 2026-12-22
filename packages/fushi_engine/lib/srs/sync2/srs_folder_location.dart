@@ -17,8 +17,10 @@ import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_sync.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
+import 'package:fushi_engine/srs/sync2/srs_location_siblings.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
+import 'package:fushi_engine/sync/local_directory_asset_store.dart';
 import 'package:path/path.dart' as p;
 
 /// 一个文件夹位置的配置（设备本地：路径只在这台设备上有意义）。
@@ -74,16 +76,18 @@ class SrsFolderLocation {
 /// [location] 在磁盘上协议 3 的集合根（`<文件夹>/fushi-srs/<dir>/v3/`；新代只读它的 `meta.json` 并改写成围栏，存量
 /// 集合的媒体仍在这里）。[dir] = 集合的位置目录名（内核 `identity` 的 `dir`，[srsFolderLocationDir]）。
 Directory srsFolderCollectionRoot(SrsFolderLocation location, String dir) =>
-    Directory(p.join(location.path, kSrsSync2Namespace, dir, kSrsSync2Folder));
+    Directory(
+      p.join(location.path, srsNamespaceOfDir(dir), dir, kSrsSync2Folder),
+    );
 
 /// [location] 在磁盘上新代的集合根（`<文件夹>/fushi-srs/<dir>/v4/`）。
 Directory srsFolderNewRoot(SrsFolderLocation location, String dir) =>
-    Directory(p.join(location.path, kSrsSync2Namespace, dir, kSrs4Root));
+    Directory(p.join(location.path, srsNamespaceOfDir(dir), dir, kSrs4Root));
 
 /// [location] 上协议 1 的旧集合根（`<文件夹>/fushi-srs/<dir>/v2/`，迁移之后只剩围栏）。
 Directory srsFolderV1CollectionRoot(SrsFolderLocation location, String dir) =>
     Directory(
-      p.join(location.path, kSrsSync2Namespace, dir, kSrsSync2V1Folder),
+      p.join(location.path, srsNamespaceOfDir(dir), dir, kSrsSync2V1Folder),
     );
 
 /// 这个 profile 的集合在位置上的目录名：内核 `identity` 回包的 `dir`（设计 §5.1），不按 profile uid 拼。
@@ -153,6 +157,13 @@ Future<SrsFolderSyncReport> srsSyncFolderLocation({
   // 媒体所在的根（新根 meta 的 `media`）。
   SrsLocationStore mediaAt(String? media) =>
       media == kSrsSync2Folder ? root : root4;
+  final SrsSync2Report? refused = await srsRebuiltPlainGate(
+    LocalDirectoryAssetStore(Directory(location.path)),
+    dir,
+    root4,
+    key: key,
+  );
+  if (refused != null) return SrsFolderSyncReport(ops: refused);
   SrsSync2Report? ops;
   // 发段之前那一步传上去的媒体数（并进下面完整对账的结果）。
   int uploadedEarly = 0;

@@ -389,6 +389,8 @@ pub struct Index<'t, 'c> {
     pub(super) regs: BTreeSet<Reg>,
     ents: BTreeSet<Ref>,
     logs: BTreeSet<Ref>,
+    /// 这个集合是不是重建出来的（[Index::rebuilt]，目录名不变，会话里问一次）。
+    pub(super) rebuilt: std::cell::OnceCell<bool>,
     /// 这一批碰过的实体（种类, ID）：清除与扣住要重看。
     pub(super) touched: BTreeSet<(i64, Ref)>,
     /// 标签操作变了的笔记、绑定变了的媒体名。
@@ -463,6 +465,7 @@ impl<'t, 'c> Index<'t, 'c> {
             regs: BTreeSet::new(),
             ents: BTreeSet::new(),
             logs: BTreeSet::new(),
+            rebuilt: std::cell::OnceCell::new(),
             touched: BTreeSet::new(),
             notes: BTreeSet::new(),
             names: BTreeSet::new(),

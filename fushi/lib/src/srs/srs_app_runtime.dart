@@ -50,17 +50,20 @@ import 'package:fushi/src/srs/srs_app_host.dart';
 import 'package:fushi/src/srs/srs_legacy_backup_cleanup.dart';
 import 'package:fushi/src/srs/srs_directory_key.dart';
 import 'package:fushi/src/srs/srs_interconnect_watch.dart';
+import 'package:fushi_engine/srs/srs_library_rebuild.dart';
 import 'package:fushi_engine/srs/srs_remote_store.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_engine/srs/srs_note_conflict_resolve.dart';
 import 'package:fushi_engine/srs/srs_optimization_scheduler.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
+import 'package:fushi/src/srs/srs_rebuild_app.dart';
 import 'package:fushi/src/srs/srs_sync_scheduler.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_remote_channel.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi/src/sync/sync_settings_schema.dart' show syncBackendLabel;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
@@ -128,6 +131,7 @@ srsAppRuntimeProvider = Provider<SrsAppRuntime?>((Ref ref) {
       // 拉进来的修改 / 媒体可能刚好凑齐了消解伪冲突的条件（BUG-5551）。
       runtime.reconcileMediaRefConflicts();
     },
+    noteLibrariesChanged: () => ref.invalidate(srsRebuildStateProvider),
     // 同步前的 profile 关联（铁律 E）：采用目录里已有的 uid 后按新身份重开 store。
     profileLinker: SrsDbProfileLinker(
       db: app.database,
@@ -194,7 +198,9 @@ class SrsAppRuntime {
     Future<SrsDbStore?> Function()? readRemoteStore,
     SrsProfileLinker? profileLinker,
     SrsProfileDepartures? departures,
-  }) : _profileLinker = profileLinker,
+    void Function()? noteLibrariesChanged,
+  }) : _noteLibrariesChanged = noteLibrariesChanged,
+       _profileLinker = profileLinker,
        _departures = departures,
        _readStore = readStore,
        _readRemoteStore = readRemoteStore ?? readStore,
@@ -238,6 +244,39 @@ class SrsAppRuntime {
   /// 同步一轮带来了变化（[SrsSyncScheduler] 的 `onDataChanged`）：补库外的那部分（媒体）与拉入之后的收尾。
   final void Function() _noteSyncRoundChanged;
   final SrsProfileLinker? _profileLinker;
+
+  /// 保留着的旧库、做到一半的重建变了：界面重读。
+  final void Function()? _noteLibrariesChanged;
+
+  /// 安全重建（srs_rebuild_app.dart）。
+  late final SrsRebuildController rebuild = SrsRebuildController(
+    readStore: _readStore,
+    readMediaRoot: () async => (await _readMedia())?.root,
+    sync: () => sync,
+    channels: rebuildChannels,
+    profileName: (SrsDbStore store) async {
+      final int? id = await profileIdOfSrsLibrary(
+        app.database,
+        store.profileUid,
+      );
+      return id == null
+          ? ''
+          : (await app.database.getProfileById(id))?.name ?? '';
+    },
+    prefs: () => app.prefsRepo,
+    dialogContext: () => app.navigatorKey.currentContext,
+    canAsk: () => homeShellTabNotifier.value == HomeTab.srs && !_reviewing(),
+    onLibrariesChanged: () => _noteLibrariesChanged?.call(),
+  );
+
+  /// 重建要核对的同步通道（调用方已在同步锁里）。
+  Future<List<SrsRebuildLocation>> rebuildChannels() =>
+      srsRebuildChannelLocations(
+        SyncRepository(app.database),
+        disabled: app.prefsRepo.srsDisabledLocations.contains,
+        keyOf: (String id) => app.prefsRepo.srsLocationKeys[id],
+        typeLabel: syncBackendLabel,
+      );
 
   /// 离开通知的收发（null = 不收发，测试）。
   final SrsProfileDepartures? _departures;
@@ -284,6 +323,9 @@ class SrsAppRuntime {
     peerJoined: srsChannelPeerJoined,
     // 经互联 host 的那一路（进复习 tab 只为它的缺口补跑这一路，见 [SrsSyncScheduler.hasHostLaneGap]）。
     viaHost: (SyncAssetStore backend) => interconnectHostOf(backend) != null,
+    // 别的设备安全重建好的库：发现了在复习页问用户（srs_rebuild_app.dart）。
+    onLocationSynced: (String id, SyncAssetStore location, SrsDbStore store) =>
+        rebuild.look(id, location, store),
   );
 
   /// 互联快速通道（srs_interconnect_watch.dart）：长轮询所连 host，有新数据立刻同步这一条通道。
@@ -580,6 +622,7 @@ class SrsAppRuntime {
     interconnectWatch.stop();
     localPush.dispose();
     cloudPush.dispose();
+    rebuild.dispose();
     sync.dispose();
     if (identical(syncChannelPostRunHook, _postRunHook)) {
       syncChannelPostRunHook = null;
@@ -660,6 +703,7 @@ class SrsAppRuntime {
     _maybeShowProfileConflict(tabEntry: true);
     _leaveNoticesDeferred = false;
     _maybeShowLeaveNotices();
+    rebuild.maybeAsk();
     unawaited(
       _syncOnTabEntry().catchError((Object e, StackTrace stack) {
         ErrorLogService.instance.log('SrsAppRuntime.tabSync', e, stack);
@@ -719,6 +763,7 @@ class SrsAppRuntime {
     if (now == 0) {
       localPush.flush();
       cloudPush.flush();
+      rebuild.maybeAsk();
     }
   }
 

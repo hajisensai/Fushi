@@ -72,7 +72,9 @@ void main() {
     int purged = 0;
     await measure(
       'purge',
-      () => s.sync2PurgeMany(SrsEntityKind.note, <String>[notes[purged++]]),
+      () => s.sync2PurgeMany(SrsEntityKind.note, <String>[
+        notes[purged++],
+      ], kept: SrsPurgeKept.leave),
     );
     // 导出 / 导入按文件（内核直接读写，G11-3）。
     final Directory tmp = Directory.systemTemp.createTempSync('srs_cost_');

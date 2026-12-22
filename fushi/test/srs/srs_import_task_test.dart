@@ -407,7 +407,7 @@ void main() {
       final Future<void> deleting = c.delete(store, deck);
       expect(c.isDeleting(deck), isTrue);
       expect(c.deleting.keys, <String>[deck]);
-      await c.delete(store, deck); // 已经在删：直接返回
+      expect(await c.delete(store, deck), 0, reason: '已经在删：直接返回');
       await deleting;
       expect(dataChanged, 1);
       expect(c.isDeleting(deck), isTrue, reason: '列表重读掉它之前保持删除中');

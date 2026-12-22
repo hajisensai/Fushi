@@ -41,6 +41,7 @@ final class SrsCoreException implements Exception {
       SrsProfileUnboundException.tryParse(code, message) ??
       SrsCoreReadOnlyException.tryParse(code, message) ??
       SrsOpTooLargeException.tryParse(code, message) ??
+      SrsReplacedLibraryException.tryParse(code, message) ??
       SrsCoreException(code, message);
 
   @override
@@ -185,6 +186,27 @@ final class SrsOpTooLargeException extends SrsCoreException {
 
   @override
   String toString() => 'SrsOpTooLargeException: $message';
+}
+
+/// 要导入 / 并进来的是安全重建之前的那一份（native/fushi_fsrs/src/store/gen4/cmd/collection_rebuild.rs `refuse_join`、
+/// identity.rs 的「已经绑着」）：两代之间不并入。界面据此告诉用户换回保留的旧库，或导进一个空的 profile。改内核那几句要同步改
+/// [_markers]。
+final class SrsReplacedLibraryException extends SrsCoreException {
+  const SrsReplacedLibraryException(super.code, super.message);
+
+  static const List<String> _markers = <String>[
+    'was replaced by a rebuilt library',
+    'are an original and a rebuilt library',
+    'already bound to profile rebuild-',
+  ];
+
+  static SrsReplacedLibraryException? tryParse(int code, String message) =>
+      _markers.any(message.contains)
+      ? SrsReplacedLibraryException(code, message)
+      : null;
+
+  @override
+  String toString() => 'SrsReplacedLibraryException: $message';
 }
 
 /// 库目录的代际状态（native/fushi_fsrs/src/store/gen4/migrate.rs `GenState` 的线上名）。
