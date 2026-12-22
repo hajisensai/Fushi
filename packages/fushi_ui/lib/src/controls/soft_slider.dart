@@ -59,13 +59,19 @@ class _FushiSoftSliderState extends State<FushiSoftSlider>
   );
   bool _dragging = false;
 
-  double get _fraction =>
-      (widget.value - widget.min) / (widget.max - widget.min);
+  /// 最近一次报给宿主的值。宿主要到下一帧才把它传回来，所以结束时报这个。
+  late double _sent = widget.value;
+
+  double get _fraction => widget.max > widget.min
+      ? ((widget.value - widget.min) / (widget.max - widget.min)).clamp(0, 1)
+      : 0;
 
   @override
   void didUpdateWidget(FushiSoftSlider oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _sent = widget.value;
     _at.animateTo(_fraction);
+    if (widget.onChanged == null && _dragging) _letGo();
   }
 
   double _snap(double f) {
@@ -78,7 +84,9 @@ class _FushiSoftSliderState extends State<FushiSoftSlider>
 
   void _emit(double fraction) {
     final double v = _valueAt(_snap(fraction));
-    if (v != widget.value) widget.onChanged?.call(v);
+    if (v == _sent) return;
+    _sent = v;
+    widget.onChanged?.call(v);
   }
 
   void _dragTo(Offset p) {
@@ -99,19 +107,33 @@ class _FushiSoftSliderState extends State<FushiSoftSlider>
 
   void _end() {
     if (!_dragging) return;
+    _letGo();
+    _finish();
+  }
+
+  void _finish() {
+    widget.onChangeEnd?.call(_sent);
+    settleAfterHost(() => _sent = widget.value);
+  }
+
+  void _tap(Offset p) {
+    _emit((p.dx - _inset) / (context.size!.width - _inset * 2));
+    _finish();
+  }
+
+  void _letGo() {
     _dragging = false;
     _at.spring = FushiSprings.lead;
     _over
       ..spring = FushiSprings.release
       ..animateTo(0);
     _grab.animateTo(0);
-    widget.onChangeEnd?.call(widget.value);
   }
 
   void _step(int direction) {
     final double by = widget.divisions == null ? 0.05 : 1 / widget.divisions!;
     _emit(_fraction + direction * by);
-    widget.onChangeEnd?.call(widget.value);
+    _finish();
   }
 
   Offset _thumb(Size size) => Offset(
@@ -204,12 +226,8 @@ class _FushiSoftSliderState extends State<FushiSoftSlider>
         onStep: _step,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTapDown: enabled
-              ? (TapDownDetails d) => _dragTo(d.localPosition)
-              : null,
-          onTapUp: enabled
-              ? (_) => widget.onChangeEnd?.call(widget.value)
-              : null,
+          // 松手才算数：上下滚页面时手指碰到滑杆不会改值。
+          onTapUp: enabled ? (TapUpDetails d) => _tap(d.localPosition) : null,
           onHorizontalDragStart: enabled
               ? (DragStartDetails d) => _start(d.localPosition)
               : null,

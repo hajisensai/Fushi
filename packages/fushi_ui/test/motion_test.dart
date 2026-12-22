@@ -74,6 +74,19 @@ void main() {
     expect(frames, settled);
   });
 
+  testWidgets('停下的那一帧里又被拨动，就接着动', (WidgetTester tester) async {
+    final SpringDriver driver = SpringDriver(tester);
+    addTearDown(driver.dispose);
+    final SpringValue first = driver.create(0, FushiSprings.lead);
+    final SpringValue second = driver.create(0, FushiSprings.lead);
+    driver.addListener(() {
+      if (first.isResting && second.target == 0) second.animateTo(10);
+    });
+    first.animateTo(10);
+    await tester.pumpAndSettle();
+    expect(second.value, 10);
+  });
+
   test('宽度分档的四个分界值', () {
     FushiWidthClass at(double w) => FushiWidthClass.of(w);
     expect(at(0), FushiWidthClass.compact);

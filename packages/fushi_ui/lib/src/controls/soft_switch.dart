@@ -40,8 +40,13 @@ class _FushiSoftSwitchState extends State<FushiSoftSwitch>
   @override
   void didUpdateWidget(FushiSoftSwitch oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.value != widget.value) _at.animateTo(widget.value ? 1 : 0);
+    if (oldWidget.value != widget.value ||
+        (oldWidget.onChanged != null && widget.onChanged == null)) {
+      _settle();
+    }
   }
+
+  void _settle() => _at.animateTo(widget.value ? 1 : 0);
 
   void _toggle() => widget.onChanged?.call(!widget.value);
 
@@ -123,7 +128,10 @@ class _FushiSoftSwitchState extends State<FushiSoftSwitch>
               ? (DragEndDetails d) {
                   final bool on = _dragFrom + d.primaryVelocity! / 900 > 0.5;
                   _at.animateTo(on ? 1 : 0);
-                  if (on != widget.value) widget.onChanged!(on);
+                  if (on != widget.value) {
+                    widget.onChanged!(on);
+                    settleAfterHost(_settle);
+                  }
                 }
               : null,
           child: SoftSurface(

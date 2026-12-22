@@ -54,6 +54,13 @@ class _FushiSoftDialState extends State<FushiSoftDial>
     driver.addListener(_count);
   }
 
+  @override
+  void didUpdateWidget(FushiSoftDial oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 拨到一半被停用，手势不会再通知结束。
+    if (widget.onChanged == null && _reach != null) _end();
+  }
+
   void _add(int steps) {
     final int next = (widget.value + steps * widget.step).clamp(
       widget.min,
@@ -166,7 +173,8 @@ class _FushiSoftDialState extends State<FushiSoftDial>
               : null,
           onHorizontalDragStart: enabled ? (_) => _start() : null,
           onHorizontalDragUpdate: enabled
-              ? (DragUpdateDetails d) => _pullTo(_reach! + d.primaryDelta!)
+              ? (DragUpdateDetails d) =>
+                    _pullTo((_reach ?? 0) + d.primaryDelta!)
               : null,
           onHorizontalDragEnd: enabled ? (_) => _end() : null,
           onHorizontalDragCancel: enabled ? _end : null,
@@ -177,6 +185,8 @@ class _FushiSoftDialState extends State<FushiSoftDial>
               width: widget.width,
               height: 52,
               child: Row(
+                // 减在左、加在右，和拨的方向一致，不随语言方向翻转。
+                textDirection: TextDirection.ltr,
                 children: <Widget>[
                   _sign(p, plus: false),
                   Expanded(

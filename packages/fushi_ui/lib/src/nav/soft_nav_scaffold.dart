@@ -76,7 +76,13 @@ class _FushiSoftNavScaffoldState extends State<FushiSoftNavScaffold>
   @override
   void didUpdateWidget(FushiSoftNavScaffold oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.items.length != widget.items.length) _climb = <SpringValue>[];
+    if (oldWidget.items.length != widget.items.length) {
+      _climb.forEach(driver.remove);
+      _climb = <SpringValue>[];
+      _sliding = null;
+      _focused = -1;
+      focusRing.jumpTo(0);
+    }
     if (_sliding == null && oldWidget.selected != widget.selected) {
       _selection.moveTo(widget.selected.toDouble());
       _lobes.kick(14);
@@ -114,6 +120,7 @@ class _FushiSoftNavScaffoldState extends State<FushiSoftNavScaffold>
         size: size,
         safe: MediaQuery.paddingOf(context),
         count: widget.items.length,
+        rtl: isRtl,
       );
       return Stack(
         fit: StackFit.expand,
@@ -208,8 +215,9 @@ class _FushiSoftNavScaffoldState extends State<FushiSoftNavScaffold>
     if (at == null) return;
     setState(() => _sliding = null);
     _choose(at);
-    // 宿主没有接受这次选择时，选中团要自己回去。
-    _selection.moveTo(widget.selected.toDouble());
+    settleAfterHost(() {
+      if (_sliding == null) _selection.moveTo(widget.selected.toDouble());
+    });
   }
 
   void _choose(int i) {
@@ -327,7 +335,11 @@ class _FushiSoftNavScaffoldState extends State<FushiSoftNavScaffold>
     }
     return FushiSoftTooltip(
       message: item.label,
-      side: width.hasSideNavigation ? AxisDirection.right : AxisDirection.up,
+      side: !width.hasSideNavigation
+          ? AxisDirection.up
+          : isRtl
+          ? AxisDirection.left
+          : AxisDirection.right,
       child: button,
     );
   }
@@ -340,6 +352,7 @@ class _NavMetrics {
     required this.size,
     required this.safe,
     required this.count,
+    required this.rtl,
   });
 
   static const double _railWidth = 56;
@@ -349,6 +362,11 @@ class _NavMetrics {
   final Size size;
   final EdgeInsets safe;
   final int count;
+
+  /// 右到左语言：整套镜像，侧栏在右边。
+  final bool rtl;
+
+  double get _sideInset => rtl ? safe.right : safe.left;
 
   double get _barCell => math.min(72, (size.width - 36) / count);
   double get _railCell =>
@@ -367,7 +385,7 @@ class _NavMetrics {
     final double w = lerpDouble(_railWidth, _labelledWidth, labels)!;
     return Rect.fromCenter(
       center: Offset(
-        safe.left + _margin + w / 2,
+        _sideInset + _margin + w / 2,
         safe.top +
             (size.height - safe.vertical) / 2 +
             (i - (count - 1) / 2) * _railCell,
@@ -389,20 +407,22 @@ class _NavMetrics {
         ? a.center + Offset(dx.sign * walked, 0)
         : Offset(b.center.dx, a.center.dy + dy.sign * (walked - dx.abs()));
     return Rect.fromCenter(
-      center: center,
+      center: rtl ? Offset(size.width - center.dx, center.dy) : center,
       width: lerpDouble(a.width, b.width, t.clamp(0, 1))!,
       height: lerpDouble(a.height, b.height, t.clamp(0, 1))!,
     );
   }
 
-  EdgeInsets insets(FushiWidthClass width) => !width.hasSideNavigation
-      ? EdgeInsets.only(bottom: math.max(safe.bottom, 10) + 78)
-      : EdgeInsets.only(
-          left:
-              safe.left +
-              _margin * 2 +
-              (width.hasNavigationLabels ? _labelledWidth : _railWidth),
-        );
+  EdgeInsets insets(FushiWidthClass width) {
+    if (!width.hasSideNavigation) {
+      return EdgeInsets.only(bottom: math.max(safe.bottom, 10) + 78);
+    }
+    final double side =
+        _sideInset +
+        _margin * 2 +
+        (width.hasNavigationLabels ? _labelledWidth : _railWidth);
+    return rtl ? EdgeInsets.only(right: side) : EdgeInsets.only(left: side);
+  }
 
   Size cell(FushiWidthClass width) => width.hasSideNavigation
       ? Size(_railWidth, _railCell)
@@ -413,10 +433,11 @@ class _NavMetrics {
       other is _NavMetrics &&
       other.size == size &&
       other.safe == safe &&
-      other.count == count;
+      other.count == count &&
+      other.rtl == rtl;
 
   @override
-  int get hashCode => Object.hash(size, safe, count);
+  int get hashCode => Object.hash(size, safe, count, rtl);
 }
 
 /// 图标和文字跟着弹簧走，只改绘制位置，不重新布局。
@@ -446,7 +467,9 @@ class _NavFlow extends FlowDelegate {
       final Size s = context.getChildSize(i)!;
       final double x = lerpDouble(
         cells[i].center.dx,
-        cells[i].left + _NavMetrics._railWidth / 2,
+        metrics.rtl
+            ? cells[i].right - _NavMetrics._railWidth / 2
+            : cells[i].left + _NavMetrics._railWidth / 2,
         labels,
       )!;
       context.paintChild(
@@ -464,7 +487,9 @@ class _NavFlow extends FlowDelegate {
         metrics.count + i,
         opacity: labels,
         transform: Matrix4.translationValues(
-          cells[i].left + _NavMetrics._railWidth - 6,
+          metrics.rtl
+              ? cells[i].right - _NavMetrics._railWidth + 6 - _labelWidth
+              : cells[i].left + _NavMetrics._railWidth - 6,
           cells[i].center.dy - context.getChildSize(i)!.height / 2,
           0,
         ),

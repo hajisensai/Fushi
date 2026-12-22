@@ -50,7 +50,8 @@
 ## 键盘、手柄与读屏
 
 - 每个控件都能用 Tab 走到，回车、空格、手柄确认都能触发，焦点环由 `SoftControlState` 统一画。
-- 滑杆、拨钮、分段用左右键调。
+- 滑杆、拨钮、分段用左右键调。滑杆点一下要松手才改值，上下滚页面碰到它不会改。
+- 右到左语言：导航整套镜像，侧栏在右边；分段、按钮组跟着翻，方向键按看到的方向走。滑杆和拨钮不翻，左边永远是小。
 - 命中区不小于 48。纯图标的控件必须给名字，名字进读屏，鼠标停住时由 `FushiSoftTooltip` 显示。
 
 ## 用现成的，还是自己画
@@ -74,7 +75,7 @@
 | `src/controls/` | 按钮、按钮组、开关、分段、滑杆、拨钮、提示泡 |
 | `src/nav/` | 导航骨架 |
 
-写一个新控件：`State` 混入 `SoftControlState`，用 `driver.create` 建弹簧，在 `SoftSurface.bodies` 里按弹簧当前值返回 `SoftBody`，手势只改弹簧的目标。不要在每帧 `setState`。
+写一个新控件：`State` 混入 `SoftControlState`，用 `driver.create` 建弹簧，在 `SoftSurface.bodies` 里按弹簧当前值返回 `SoftBody`，手势只改弹簧的目标。不要在每帧 `setState`。选择类控件松手后调 `settleAfterHost`，宿主没接受就自己回去；拖到一半被停用、条目变少，都要在 `didUpdateWidget` 里收尾。
 
 着色器的限制：一个身体最多融 12 块；只用 `vec4` 数组，循环边界是常量，下标只用循环变量。启动时等一次 `SoftBodyProgram.instance.ensureLoaded()`，第一帧就是软体。
 

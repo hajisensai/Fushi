@@ -14,6 +14,7 @@ class SpringDriver extends ChangeNotifier {
   final List<SpringValue> _values = <SpringValue>[];
   Duration _last = Duration.zero;
   bool _disposed = false;
+  bool _woken = false;
 
   /// 安静模式：忽略各自的手感，统一用 [FushiSprings.quiet]。
   bool quiet = false;
@@ -43,9 +44,13 @@ class SpringDriver extends ChangeNotifier {
     return v;
   }
 
+  /// 不再用的弹簧要还回来，否则会一直被推进。
+  void remove(SpringValue value) => _values.remove(value);
+
   /// 有东西变了（弹簧之外的输入也可以叫它），至少再画一帧。
   void wake() {
     if (_disposed) return;
+    _woken = true;
     if (!_ticker.isActive) {
       _last = Duration.zero;
       _ticker.start();
@@ -56,6 +61,7 @@ class SpringDriver extends ChangeNotifier {
     final double dt = (elapsed - _last).inMicroseconds / 1e6;
     _last = elapsed;
     _frameTime = dt;
+    _woken = false;
     bool moving = false;
     for (final SpringValue v in _values) {
       if (v.advance(dt, override: quiet ? FushiSprings.quiet : null)) {
@@ -63,7 +69,8 @@ class SpringDriver extends ChangeNotifier {
       }
     }
     notifyListeners();
-    if (!moving && !_held && _ticker.isActive) _ticker.stop();
+    // 监听者可能刚在这一帧里又拨动了弹簧，那就不能停。
+    if (!moving && !_held && !_woken && _ticker.isActive) _ticker.stop();
   }
 
   @override

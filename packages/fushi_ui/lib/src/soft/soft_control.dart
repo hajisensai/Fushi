@@ -31,6 +31,18 @@ mixin SoftControlState<T extends StatefulWidget>
     super.dispose();
   }
 
+  bool get isRtl => Directionality.of(context) == TextDirection.rtl;
+
+  /// 等宿主处理完这次操作再对齐到它给的值。宿主接受了就是空操作，
+  /// 没接受就让控件自己回去。
+  void settleAfterHost(VoidCallback settle) {
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) {
+        if (mounted) settle();
+      })
+      ..ensureVisualUpdate();
+  }
+
   /// 接上焦点、快捷键与指针。[onActivate] 给回车 / 空格 / 手柄确认；
   /// [onStep] 给方向键（+1 / −1），不处理就留空，让焦点正常移走。
   Widget interactive({
@@ -82,8 +94,9 @@ mixin SoftControlState<T extends StatefulWidget>
           behavior: HitTestBehavior.opaque,
           onPointerDown: enabled ? _down : null,
           onPointerMove: enabled ? _move : null,
-          onPointerUp: enabled ? (_) => touch.release() : null,
-          onPointerCancel: enabled ? (_) => touch.release() : null,
+          // 按着的时候被停用，松手也要能弹回来。
+          onPointerUp: (_) => touch.release(),
+          onPointerCancel: (_) => touch.release(),
           child: child,
         ),
       ),

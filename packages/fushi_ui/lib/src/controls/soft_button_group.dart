@@ -51,7 +51,12 @@ class _FushiSoftButtonGroupState extends State<FushiSoftButtonGroup>
   @override
   void didUpdateWidget(FushiSoftButtonGroup oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.actions.length != widget.actions.length) _grow = _makeGrow();
+    if (oldWidget.actions.length != widget.actions.length) {
+      _grow.forEach(driver.remove);
+      _grow = _makeGrow();
+      _focused = -1;
+      focusRing.jumpTo(0);
+    }
   }
 
   void _squeeze(int? pressed) {
@@ -68,7 +73,8 @@ class _FushiSoftButtonGroupState extends State<FushiSoftButtonGroup>
   }
 
   Rect _cell(int i) => Rect.fromLTWH(
-    i * FushiSoftButtonGroup.cellWidth,
+    (isRtl ? widget.actions.length - 1 - i : i) *
+        FushiSoftButtonGroup.cellWidth,
     0,
     FushiSoftButtonGroup.cellWidth,
     FushiSoftButton.height,

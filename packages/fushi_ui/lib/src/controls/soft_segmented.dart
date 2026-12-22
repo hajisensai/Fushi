@@ -114,7 +114,9 @@ class _FushiSoftSegmentedState<T> extends State<FushiSoftSegmented<T>>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.segments.length != widget.segments.length) {
       _keys = _makeKeys();
+      _dragging = null;
     }
+    if (widget.onChanged == null) _dragging = null;
     if (_dragging == null) _selection.moveTo(_index.toDouble());
   }
 
@@ -175,7 +177,11 @@ class _FushiSoftSegmentedState<T> extends State<FushiSoftSegmented<T>>
   void _endSlide() {
     final int? at = _dragging;
     setState(() => _dragging = null);
-    if (at != null) _pick(at);
+    if (at == null) return;
+    _pick(at);
+    settleAfterHost(() {
+      if (_dragging == null) _selection.moveTo(_index.toDouble());
+    });
   }
 
   @override
@@ -184,7 +190,7 @@ class _FushiSoftSegmentedState<T> extends State<FushiSoftSegmented<T>>
     final bool enabled = widget.onChanged != null;
     return interactive(
       enabled: enabled,
-      onStep: (int d) => _pick(_index + d),
+      onStep: (int d) => _pick(_index + (isRtl ? -d : d)),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         excludeFromSemantics: true,
