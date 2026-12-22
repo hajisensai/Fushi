@@ -427,8 +427,8 @@
     "POST /api/admin/srs/notes/batch/set-field",
     "POST /api/admin/srs/notes/batch/find-replace",
     "POST /api/admin/srs/conflicts/pending/resolve",
-    "GET /api/admin/srs/deck/order",
-    "POST /api/admin/srs/deck/order",
+    "GET /api/admin/srs/deck-order",
+    "POST /api/admin/srs/deck-order",
     "GET /api/admin/srs/model/templates",
     "GET /api/admin/srs/model/styling",
     "POST /api/admin/srs/model/templates",
@@ -16999,7 +16999,7 @@
         "id": "srs.deck.order",
         "summary": "Read the card order settings of a deck (newOrder, newMix, reviewOrder) and which deck they are inherited from.",
         "method": "GET",
-        "path": "/api/admin/srs/deck/order",
+        "path": "/api/admin/srs/deck-order",
         "risk": "read",
         "params": [
           {
@@ -17029,7 +17029,7 @@
         "id": "srs.deck.order.update",
         "summary": "Change the card order settings of a deck. Omitted settings are kept. A deck that inherits its settings is rejected: change the deck it inherits from. Undo writes the old values back.",
         "method": "POST",
-        "path": "/api/admin/srs/deck/order",
+        "path": "/api/admin/srs/deck-order",
         "risk": "write",
         "undoable": true,
         "params": [

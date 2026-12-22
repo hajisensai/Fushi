@@ -41,7 +41,7 @@ abstract final class SrsDeckOps {
   static const OpSpec order = OpSpec(
     id: 'srs.deck.order',
     method: 'GET',
-    pattern: '/api/admin/srs/deck/order',
+    pattern: '/api/admin/srs/deck-order',
     summary:
         'Read the card order settings of a deck (newOrder, newMix, '
         'reviewOrder) and which deck they are inherited from.',
@@ -50,7 +50,7 @@ abstract final class SrsDeckOps {
   static const OpSpec updateOrder = OpSpec(
     id: 'srs.deck.order.update',
     method: 'POST',
-    pattern: '/api/admin/srs/deck/order',
+    pattern: '/api/admin/srs/deck-order',
     summary:
         'Change the card order settings of a deck. Omitted settings are kept. '
         'A deck that inherits its settings is rejected: change the deck it '
