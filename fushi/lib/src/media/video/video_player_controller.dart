@@ -6056,7 +6056,6 @@ class VideoPlayerController extends ChangeNotifier
   VoidCallback? onUserPlaybackStart;
 
   /// 只下发播放，不算用户起播。
-  @startsPlayback
   Future<void> _startPlayback() async {
     _notePlaybackIntent(true);
     await _player?.play();

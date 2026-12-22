@@ -50,6 +50,7 @@ Future<_Rig> _open(WidgetTester tester, {required bool playing}) async {
       } else if (js.contains('__fushiWebVideo.pause()')) {
         platform.applySnapshot(_state(paused: true));
       }
+      return null;
     },
   );
   final VideoPlayerController controller = VideoPlayerController();
