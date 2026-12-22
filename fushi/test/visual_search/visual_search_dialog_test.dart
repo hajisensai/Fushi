@@ -1,3 +1,5 @@
+// 「上传只有确认框这一个出口」扫整棵 lib。
+// tests-for-changes: fushi/lib/**
 import 'dart:async';
 import 'dart:io';
 

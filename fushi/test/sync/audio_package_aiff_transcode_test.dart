@@ -133,9 +133,9 @@ void main() {
       expect(File(expected[2]).readAsStringSync(), 'pcm:a.flac');
       expect(File(expected[3]).readAsStringSync(), 'fLaC<pcm:c.AIF>');
       expect(
-        Directory(
-          dir,
-        ).listSync().map((FileSystemEntity e) => p.basename(e.path)),
+        targetRoot()
+            .listSync(recursive: true)
+            .map((FileSystemEntity e) => p.basename(e.path)),
         isNot(anyOf(contains('a.aiff'), contains('c.AIF'))),
         reason: '解出来的 AIFF 转完即删',
       );

@@ -390,6 +390,12 @@ kUnscopedListings = <String, UnscopedListing>{
     reason: _fixture,
   ),
   'tool/bug.dart': (sites: 6, reason: _toolRuntime),
+  'fushi/test/visual_search/visual_search_dialog_test.dart': (
+    sites: 1,
+    reason:
+        'cropFiles 列 scratchSessionDirectory()：本测试进程的会话临时目录（经 lib 函数，数据流'
+        '追不到 systemTemp），比对裁切前后留没留在途文件，不是仓库树',
+  ),
 };
 
 const Map<String, BroadScope> kBroadScopeGlobs = <String, BroadScope>{
