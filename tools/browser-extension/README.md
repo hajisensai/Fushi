@@ -27,6 +27,7 @@ Anki 能力——一切经本机 Fushi 桌面 App 内置的 Fushi API 服务器�
 | `video-target.js` | 隔离 | 视频页浮层「跟谁定位 / 用什么坐标系」：`fushiMainVideo()` 按全屏元素与可见面积挑正片（不是文档里第一个 `<video>`），`fushiFixedOrigin(parent)` 量出 fixed 浮层父级的包含块（站点给全屏容器 / body 加 transform 时不再是视口）；字幕覆盖层与通用悬浮按钮共用，不依赖任何站点 DOM |
 | `canvas-ocr.js` | 隔离 | canvas 渲染的网页阅读器（BookWalker 等）抓图取词：取不到文本节点、指针下是大块 canvas 时截取其可见像素（首选读 canvas 位图；被跨源污染 / WebGL 读回全透明时经 background `tabs.captureVisibleTab` 截可视区再裁，需 manifest `<all_urls>`）→ `ocrImage`（`POST /api/ocr/image`，app 用漫画 / 视频暂停帧同一套 OCR）→ 命中字交既有查词弹窗；结果（含失败）按画面缓存，翻页类输入 / 窗口重新获得焦点时作废 |
 | `touch-lookup.js` | 隔离 | 触屏点按/长按查词：单指点正文=查词（默认开）、长按≈0.5s=查词（默认关）；复用 content.js 的 `fushiLookupAtPoint`，零新增查词链路，只认 touch 主指针，绝不影响鼠标行为 |
+| `browser-capabilities.js` | SW / 扩展页 | 浏览器能力检测（sidePanel / tabCapture）与安卓判定，缺能力时各入口据此降级 |
 | `mobile-drawer.js` | 隔离 | 移动端字幕列表抽屉：安卓无 chrome.sidePanel，触屏视频页挂边缘 ☰ 钮 + 隐形手势带（点=开关、按住=拖宽自由停位）；横屏右挂仅全屏（页面态让位形态太杂已禁用）、竖屏底挂，内容为 iframe 内嵌 `side-panel.html?fushiEmbed=1`（选轨/跳转/偏移/制卡/查词全套复用）；全屏态压播放器让位并以 adopt 跟随其自重排，几何存 `mobileSubtitleDrawerGeom` |
 | `player-controls.js` | 隔离 | 播放器字幕控制：YouTube 优先挂入 `.ytp-right-controls`，Netflix 优先放在全屏按钮左侧，空间不足时浮到进度条上方，其余站点在视频右上角悬浮；菜单是字幕开关（覆盖层 / 替代原生 / 全轨叠加 / 底色 / 隐藏）+ 沉浸统计开关 + 选字幕轨子页 + 字幕列表 + 时轴偏移（±0.1 与手填秒数）+ 字幕外观快捷面板，全部写既有键或调既有执行端，不新增状态（见「播放器内嵌字幕控制」）。在 App 内浏览器里，悬浮按钮旁多一颗全屏按钮、菜单多一行「全屏」，都调页面脚本的 `window.fushiPageFullscreen.toggle`，真浏览器里不出现 |
 | `netflix-bridge.js` | MAIN | Netflix 专用：JSON.parse hook 抓整集字幕 + 官方 player.seek（避开 DRM M7375） |
@@ -76,6 +77,18 @@ scripts/generate-content-css.mjs ──▶ 两处 vendor/content.css
    重读磁盘当前内容（`auto-config.js` 解析），**未被用户手动覆盖的字段**变了才更新内存并重试一次
    （`fetchWithAutoConfigRetry`；超时不重发）；连接诊断同理。心跳每分钟打一次状态端点，所以 ≤1 分钟自愈。
    设置页打开时也重读一次；状态卡在「恢复自动配置」能解决问题时（有手动覆盖）就地给出该按钮。
+
+### 安卓浏览器
+
+- **Vivaldi**：开发者模式 › 加载已解压，选公共 `Download/Fushi/fushi-browser-extension`。
+- **Edge Canary**：没有「加载已解压」，从 `.crx` 装：设置 › 关于 Microsoft Edge 连点版本号 → 开发者选项 ›
+  Extension install by crx。`browser_extension_crx.dart` 在解压目录旁边打出 `fushi-browser-extension.crx`
+  （CRX3 + ECDSA P-256，钥匙每台设备一把，所以重装 / 升级的扩展 ID 不变）。`.crx` 装上的扩展读不到磁盘上的
+  新 `fushi-defaults.js`，app 更新或改密钥后要重新安装。步骤来自第三方实测，未在真机验证。
+- 缺的 API（微软对照表）：`sidePanel`、`tabCapture`、`windows`、`commands`、`contextMenus`。能力判断只在
+  `browser-capabilities.js`（看 API 在不在，不看 UA）：没有 sidePanel → 菜单按钮改拉页内抽屉
+  `mobile-drawer.js`；没有 tabCapture → 不给 Netflix 录制；设置页「诊断」列出缺的功能。
+- 连另一台设备上的 Fushi：设置页填它的局域网地址 / 端口 / 密钥，并在那台的 Fushi API 设置里允许局域网访问。
 
 ## 自更新流水线
 
