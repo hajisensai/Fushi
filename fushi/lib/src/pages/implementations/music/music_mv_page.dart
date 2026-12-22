@@ -39,8 +39,8 @@ import 'package:fushi/src/media/music/metadata/music_video_service.dart';
 import 'package:fushi/src/media/music/music_local_video.dart';
 import 'package:fushi/src/media/music/mpv_music_output_backend.dart'
     show musicEdlUri;
-import 'package:fushi/src/media/music/plugin/music_online_mv_video_client.dart';
-import 'package:fushi/src/media/music/plugin/music_plugins.dart'
+import 'package:fushi/src/media/music/plugin_client/music_online_mv_video_client.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugins.dart'
     show MusicPluginStreamUnavailable;
 import 'package:fushi/src/media/music/server/interconnect_music_client.dart';
 import 'package:fushi/src/media/music/server/youtube_music_gate.dart'

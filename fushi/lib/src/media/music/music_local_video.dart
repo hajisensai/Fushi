@@ -21,7 +21,7 @@ import 'package:fushi/src/media/music/music_format_badge.dart';
 import 'package:fushi/src/media/music/music_library_data.dart'
     show musicPlayItemOf;
 import 'package:fushi/src/media/music/music_remote_media.dart';
-import 'package:fushi/src/media/music/plugin/music_plugins.dart'
+import 'package:fushi/src/media/music/plugin_client/music_plugins.dart'
     show MusicPluginStreamUnavailable;
 import 'package:fushi/src/media/video/external_video_ingest.dart';
 import 'package:fushi_core/fushi_core.dart';

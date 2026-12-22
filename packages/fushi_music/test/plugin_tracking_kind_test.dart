@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:test/test.dart';
 
 import 'plugin_host_test.dart'
@@ -73,7 +74,7 @@ void main() {
     if (root.existsSync()) root.deleteSync(recursive: true);
   });
 
-  MusicPluginManager makeManager() => MusicPluginManager(
+  LocalMusicPluginManager makeManager() => LocalMusicPluginManager(
     ensureWritable: (String _) {},
     rootDir: root,
     vaultKey: testVaultKey,
@@ -144,7 +145,7 @@ void main() {
 
   test('music manager refuses a tracking-kind package at inspect and '
       'install', () async {
-    final MusicPluginManager m = makeManager();
+    final LocalMusicPluginManager m = makeManager();
     final Uint8List zip = trackingZip();
     await expectLater(
       m.inspect(zip),
@@ -171,7 +172,7 @@ void main() {
       'folder', () async {
     await installDirect(trackingZip());
     expect(Directory('${root.path}/$trackingId').existsSync(), isTrue);
-    final MusicPluginManager m = makeManager();
+    final LocalMusicPluginManager m = makeManager();
     expect(await m.list(), isEmpty);
     await expectLater(
       m.instance(trackingId),

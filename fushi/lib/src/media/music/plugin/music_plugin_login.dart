@@ -18,7 +18,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:fushi/src/media/manga/cookie/manga_web_view_environment.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/pages/implementations/music/music_plugin_settings.dart';
+import 'package:fushi/src/pages/implementations/music/music_plugin_labels.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -45,28 +45,6 @@ String musicPluginHostPlatform() {
   if (Platform.isLinux) return 'linux';
   if (Platform.isIOS) return 'ios';
   return 'windows';
-}
-
-/// 打开登录页；返回 true = 登录成功。经互联中继用的插件（清单里没有 login）不在本机登录：
-/// 提示去代跑它的那台设备上登录。
-Future<bool> openMusicPluginLogin(
-  BuildContext context, {
-  required AppModel appModel,
-  required MusicPluginManifest manifest,
-}) async {
-  if (!manifest.can(MusicPluginCapability.login)) {
-    FushiToast.show(msg: t.music_plugin_relay_login_hint(name: manifest.name));
-    return false;
-  }
-  final bool? ok = await Navigator.of(context).push<bool>(
-    adaptivePageRoute<bool>(
-      context: context,
-      builder: (_) =>
-          MusicPluginLoginPage(appModel: appModel, manifest: manifest),
-    ),
-  );
-  if (ok ?? false) appModel.musicHost.onMusicPluginAccountChanged(manifest.id);
-  return ok ?? false;
 }
 
 class MusicPluginLoginPage extends StatelessWidget {

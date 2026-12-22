@@ -438,15 +438,15 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'persistent track key',
   'lib/src/media/music/music_routing_backend.dart#MusicRoutingBackend._children':
       'static output backend ids',
-  'lib/src/media/music/plugin/music_plugin_favorites.dart#MusicPluginFavorites._playlists':
+  'lib/src/media/music/plugin_client/music_plugin_favorites.dart#MusicPluginFavorites._playlists':
       'music plugin id',
-  'lib/src/media/music/plugin/music_plugin_favorites.dart#MusicPluginFavorites._plugins':
+  'lib/src/media/music/plugin_client/music_plugin_favorites.dart#MusicPluginFavorites._plugins':
       'music plugin id',
-  'lib/src/media/music/plugin/music_plugin_relay_client.dart#InterconnectMusicPluginRelay._catalog':
+  'lib/src/media/music/plugin_client/music_plugin_relay_client.dart#InterconnectMusicPluginRelay._catalog':
       'plugin id from the paired host',
-  'lib/src/media/music/plugin/music_plugin_relay_client.dart#InterconnectMusicPluginRelayTransport._channels':
+  'lib/src/media/music/plugin_client/music_plugin_relay_client.dart#InterconnectMusicPluginRelayTransport._channels':
       'paired host key',
-  'lib/src/media/music/plugin/music_plugin_relay_client.dart#InterconnectMusicPluginRelayTransport._refs':
+  'lib/src/media/music/plugin_client/music_plugin_relay_client.dart#InterconnectMusicPluginRelayTransport._refs':
       'paired host key',
   'lib/src/media/music/server/interconnect_music_client.dart#InterconnectMusicHosts._browsers':
       'paired host key',
@@ -614,7 +614,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'source primary key (database)',
   'lib/src/pages/implementations/music/music_plugin_browse_pages.dart#_browseSchemaCache':
       'music plugin id + page key',
-  'lib/src/pages/implementations/music/music_plugin_login.dart#_MusicPluginLoginPageState._fields':
+  'lib/src/media/music/plugin/music_plugin_login.dart#_MusicPluginLoginPageState._fields':
       'form field ids from the plugin manifest',
   'lib/src/pages/implementations/music/music_unified_search.dart#_MusicSearchOverviewState._best':
       'music plugin id',
@@ -1269,7 +1269,7 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'persisted render job id is <milliseconds>-<seq>: time-based',
   '../packages/fushi_music/lib/src/plugin/plugin_instance.dart#MusicPluginInstance._storageWrite:_storageWrites(interpolated)':
       'temporary file name suffix',
-  '../packages/fushi_music/lib/src/plugin/plugin_manager.dart#MusicPluginManager._writeEnabled:_stateWrites(interpolated)':
+  '../packages/fushi_music/lib/src/plugin/plugin_manager.dart#LocalMusicPluginManager._writeEnabled:_stateWrites(interpolated)':
       'temporary file name suffix',
   '../packages/fushi_music/lib/src/scan_wire.dart#_Reader._need:_pos(interpolated)':
       'byte offset of a parser, printed in an error message',

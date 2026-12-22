@@ -2,7 +2,6 @@ import 'dart:io';
 
 import 'plugin_manager.dart';
 import 'plugin_models.dart';
-import 'plugin_net_guard.dart';
 import 'plugin_result_cache.dart';
 import 'plugin_runtime.dart';
 

@@ -135,7 +135,7 @@ const Map<String, String> _nonModelDownloads = <String, String>{
   'lib/src/media/manga/online/mokuro_moe_volume_downloader.dart': '在线漫画卷',
   'lib/src/media/metadata/book_art_scrape_service.dart':
       '书 / 漫画 / 游戏的封面与横幅图片（含 AniList 横幅回落，#5062）',
-  'lib/src/media/music/plugin/music_plugin_download.dart': '音乐插件曲目',
+  'lib/src/media/music/plugin_client/music_plugin_download.dart': '音乐插件曲目',
   'lib/src/media/music/server/music_server_downloads.dart': '音乐服务器曲目',
   'lib/src/media/novel/online/lnreader_online_book.dart': '在线轻小说章节 / 整本 EPUB',
   'lib/src/media/novel/web/web_novel_library.dart': '网络小说章节 / 插图',

@@ -1,32 +1,26 @@
 import 'package:fushi_cli/fushi_cli.dart';
 
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_music/fushi_music.dart';
 
 import 'package:fushi/src/media/music/disc/music_disc_import.dart';
 import 'package:fushi/src/ops/op_database_restore.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 
-/// 音乐库导入 / 导出（音频文件、光盘、插件、歌词、音频 CD）的操作描述；路由见
+/// 音乐库导入 / 导出（音频文件、光盘、歌词、音频 CD）的操作描述；路由见
 /// `ctl_music_import_routes.dart`。
 ///
-/// 撤销交给登记服务和插件管理器执行条件恢复：
-/// - 加光盘 = 把这次新登记的盘从曲库移除（盘上文件不动；之前已在曲库里的盘不碰）；
-/// - 启停插件 = 拨回原来的状态。
+/// 撤销交给登记服务执行条件恢复：加光盘 = 把这次新登记的盘从曲库移除（盘上文件不动；之前
+/// 已在曲库里的盘不碰）。
 ///
 /// irreversible：
 /// - 导入音频文件：已被音乐来源覆盖的文件触发来源重扫（按磁盘现状增删曲目，与
 ///   `music.scan` 同理没有前态）；
 /// - 章节导入：重新导入只改盘上事实、不在这轮选择里的曲目软删，前一轮的曲目名可能是
 ///   MusicBrainz 结论，写不回；
-/// - 移除光盘 / 卸载插件：删登记 / 删插件包、存储与凭据；
-/// - 装插件：执行不可信代码（spec D9：装扩展一律先确认）；
+/// - 移除光盘：删登记；
 /// - 导出歌词：写用户磁盘（`overwrite` 覆盖已有文件）；
 /// - 抓音频 CD：写数据目录并导入曲库，取消也不删已抓的轨。
-List<OpDescription> describeMusicImportOps(
-  OpDescribeKit kit, {
-  MusicPluginManager Function()? plugins,
-}) {
+List<OpDescription> describeMusicImportOps(OpDescribeKit kit) {
   return <OpDescription>[
     OpDescription(
       id: 'music.import',
@@ -150,117 +144,6 @@ List<OpDescription> describeMusicImportOps(
       ],
     ),
     OpDescription(
-      id: 'music.plugin.list',
-      method: 'GET',
-      pattern: '$_root/plugins',
-      summary:
-          'Music plugins installed on this device (id, name, version, '
-          'capabilities, permissions, signer, enabled).',
-    ),
-    OpDescription(
-      id: 'music.plugin.inspect',
-      method: 'POST',
-      pattern: '$_root/plugins/inspect',
-      summary:
-          'Check a music plugin package (.fushiplug / .zip) without installing: '
-          'manifest, permissions, network domains, signer, digest, and whether '
-          'the signer differs from the installed copy.',
-      params: const <OpParam>[_packagePathParam],
-    ),
-    OpDescription(
-      id: 'music.plugin.install',
-      method: 'POST',
-      pattern: '$_root/plugins/install',
-      summary:
-          'Install (or upgrade) a music plugin package after the user reviewed '
-          'music.plugin.inspect. A changed signer clears the old login and '
-          'storage. Runs third-party code.',
-      risk: OpRisk.irreversible,
-      installsCode: true,
-      params: const <OpParam>[
-        _packagePathParam,
-        OpParam.string(
-          'digest',
-          description:
-              'Digest from music.plugin.inspect; refuses if the file changed.',
-        ),
-        OpParam.userGate(
-          'confirm',
-          description: 'User reviewed the package and agreed to install it.',
-        ),
-      ],
-    ),
-    OpDescription(
-      id: 'music.plugin.enable',
-      method: 'PUT',
-      pattern: '$_root/plugins/:id/enabled',
-      summary: 'Enable or disable an installed music plugin.',
-      risk: OpRisk.write,
-      params: const <OpParam>[
-        _pluginIdParam,
-        OpParam.boolean(
-          'enabled',
-          description: 'true = enable, false = disable.',
-          required: true,
-        ),
-      ],
-      undo: opCustomUndo(
-        payloadOf:
-            (CtlCall call, Map<String, Object?> before, Object? result) =>
-                <String, Object?>{
-                  'id': call.params['id'],
-                  if (result is Map) 'previous': result['previous'],
-                  if (result is Map) 'enabled': result['enabled'],
-                  if (result is Map) 'digest': result['digest'],
-                },
-        describe: (Map<String, Object?> p) =>
-            'plugin ${p['id']} enabled=${p['enabled']}',
-        ownedFields: const <String>{'enabled'},
-        restore: ConditionalRestore((
-          Map<String, Object?> payload,
-          Set<String> ownedFields,
-        ) async {
-          final Object? expected = payload[ownedFields.single];
-          final Object? previous = payload['previous'];
-          final Object? id = payload['id'];
-          if (id is! String ||
-              expected is! bool ||
-              previous is! bool ||
-              !payload.containsKey('digest')) {
-            return const OpUndoOutcome.superseded();
-          }
-          final MusicPluginManager manager =
-              plugins?.call() ?? kit.context.music.musicPluginManager;
-          final InstalledMusicPlugin? changed = await manager
-              .changeInstalledEnabled(
-                id,
-                previous,
-                expected: expected,
-                expectedDigest: payload['digest'] as String?,
-              );
-          return changed == null
-              ? const OpUndoOutcome.superseded()
-              : const OpUndoOutcome.done();
-        }),
-      ),
-    ),
-    OpDescription(
-      id: 'music.plugin.uninstall',
-      method: 'DELETE',
-      pattern: '$_root/plugins/:id',
-      summary:
-          'Uninstall a music plugin: deletes its package, storage and saved '
-          'login.',
-      risk: OpRisk.irreversible,
-      params: const <OpParam>[
-        _pluginIdParam,
-        OpParam.userGate(
-          'confirm',
-          description: 'User confirmed uninstalling the plugin.',
-        ),
-      ],
-    ),
-    OpDescription(
       id: 'music.lyrics.export',
       method: 'POST',
       pattern: '$_root/tracks/:uid/lyrics/export',
@@ -331,19 +214,6 @@ const OpParam _discUidParam = OpParam.string(
   description: 'Disc uid from music.disc.list.',
   required: true,
   inPath: true,
-);
-
-const OpParam _pluginIdParam = OpParam.string(
-  'id',
-  description: 'Plugin id from music.plugin.list.',
-  required: true,
-  inPath: true,
-);
-
-const OpParam _packagePathParam = OpParam.readPath(
-  'path',
-  description: 'Absolute path of the .fushiplug / .zip package.',
-  required: true,
 );
 
 Future<OpTaskStatus> _audioCdTaskStatus(

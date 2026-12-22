@@ -1,5 +1,6 @@
 import 'package:fushi_cli/fushi_cli.dart';
 
+import 'package:fushi/src/restricted/music_plugin_ops_feature.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_descriptions_data.dart';
@@ -49,6 +50,7 @@ List<OpDescription> buildAppOpDescriptions(OpDescribeKit kit) =>
       ...describeDataOps(kit),
       ...describeMusicOps(kit),
       ...describeMusicImportOps(kit),
+      ...?musicPluginOpsFeature.orNull?.describe(kit),
       ...describeSrsOps(kit),
       ...describeSrsMinedImportOps(kit),
       ...describeTtsOps(kit),

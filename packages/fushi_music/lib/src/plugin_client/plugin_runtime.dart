@@ -1,9 +1,43 @@
 import 'plugin_models.dart';
 
+/// 插件日志出口（宿主接到 app 日志；插件日志是不可信文本，只当诊断看）。
+typedef MusicPluginLogSink =
+    void Function(String pluginId, String level, String message);
+
+/// 插件 HTTP 请求失败（网络 / 超时 / 授权 / 超限）；[message] 原样交给插件。
+final class MusicPluginHttpException implements Exception {
+  const MusicPluginHttpException(this.message);
+
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+/// 取流的墙钟时限：播放路径在等它，超时即按取流失败处理（跳下一首）。
+const Duration kMusicPluginStreamTimeout = Duration(seconds: 30);
+
+/// 其余能力调用的墙钟时限（搜索 / 详情 / 登录轮询一步等）。
+const Duration kMusicPluginInvokeTimeout = Duration(seconds: 60);
+
+/// 能力 → 墙钟时限。
+Duration musicPluginInvokeTimeout(String method) =>
+    method == 'stream' ? kMusicPluginStreamTimeout : kMusicPluginInvokeTimeout;
+
+/// 插件抛出的错误 → 给用户看的一句话：只取第一行，去掉 `Error: ` 一类的 JS 错误类型前缀。
+String musicPluginErrorSummary(String raw) {
+  final String first = raw.split('\n').first.trim();
+  final String stripped = first.replaceFirst(
+    RegExp(r'^(Error|TypeError|RangeError|SyntaxError|ReferenceError): '),
+    '',
+  );
+  return stripped.isEmpty ? raw.trim() : stripped;
+}
+
 /// 一个插件「能被调用」的那一面：[MusicPluginSource] 只经它调能力、核对封面与媒体地址。
 ///
 /// 两种实现：
-/// - [MusicPluginInstance]：本机 JS 沙箱里跑的插件（带插件运行时的平台）；
+/// - `MusicPluginInstance`（`package:fushi_music/music_plugin_host.dart`）：本机 JS 沙箱里跑的插件（带插件运行时的平台）；
 /// - 经互联中继的插件（拍板台 wOMR4_Er7s 方案 b，`docs/specs/2026-11-16-interconnect-source-share.md`
 ///   §5）：没有插件运行时的设备（iOS）把调用转给已配对 host，由 host 上的实例代跑，
 ///   本机不执行第三方代码、不连插件的平台取流 / 调接口。封面图例外：host 只核对地址，图片仍由

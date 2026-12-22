@@ -35,7 +35,7 @@ import 'package:fushi_engine/media/music/lyrics/music_lyrics_sources.dart';
 
 export 'package:fushi_engine/media/music/lyrics/music_lyrics_sources.dart'
     show kMusicLyricsNoneFormat, preferredMusicLyricRow;
-import 'package:fushi/src/media/music/plugin/music_plugins.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugins.dart';
 
 /// 负缓存（在线没查到）的有效期。
 const Duration kLrclibNegativeCacheTtl = Duration(days: 7);

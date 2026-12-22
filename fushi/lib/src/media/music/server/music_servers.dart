@@ -19,8 +19,8 @@ import 'package:fushi_engine/media/music/apple_music/apple_music_personal_client
 import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:fushi_engine/media/music/server/subsonic_music_client.dart';
 import 'package:fushi_engine/media/music/server/subsonic_server_config.dart';
-import 'package:fushi_engine/media/music/youtube/youtube_music_client.dart';
 
+import 'package:fushi/src/restricted/youtube_music_feature.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/music/apple_music/apple_music_account.dart';
 import 'package:fushi/src/media/music/music_remote_tracks.dart'
@@ -76,7 +76,7 @@ Future<List<MusicServerBrowser>> loadMusicServerBrowsers(AppModel app) async {
     }
   }
   if (isYoutubeMusicSourceAvailable && app.prefsRepo.musicYoutubeEnabled) {
-    out.add(YoutubeMusicClient(displayName: 'YouTube'));
+    out.add(youtubeMusicFeature.required.createBrowser());
   }
   // 已配对、提供音乐库的互联 host（design-imusic-q2：与视频库 / 书库同级，跟着互联总开关走）。
   final InterconnectMusicHosts? hosts = InterconnectMusicHosts.instance;

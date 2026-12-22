@@ -5,6 +5,7 @@ import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart'
     show AiAgentActionsCompanion, FushiDatabase;
 
+import 'package:fushi/src/restricted/music_plugin_ops_feature.dart';
 import 'package:fushi/src/ai/agent/ai_agent_toolbox.dart'
     show redactAiAgentArgs;
 
@@ -130,6 +131,8 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ...buildGameHookCodeCtlRoutes(context),
     ...buildMusicCtlRoutes(context),
     ...buildMusicImportCtlRoutes(context),
+    // 本机插件管理：实现不在包里的构建（iOS）就没有这几条路由。
+    ...?musicPluginOpsFeature.orNull?.routes(context),
     ...buildSrsCtlRoutes(context),
     ...buildSrsMinedImportCtlRoutes(context),
     ...buildTtsCtlRoutes(context),

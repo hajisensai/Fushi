@@ -32,6 +32,9 @@ const List<String> kRestrictedPaths = <String>[
   'packages/fushi_music/lib/src/plugin/',
   'fushi/lib/src/media/music/plugin/',
   'fushi/lib/src/media/tracking/plugin/',
+  'fushi/lib/src/ops/ctl_music_plugin_routes.dart',
+  'fushi/lib/src/ops/op_descriptions_music_plugin.dart',
+  'packages/fushi_engine/lib/media/music/youtube/',
 ];
 
 /// 待拆的存量（每行一个文件）。只减不增；空了就删掉这份基线文件。

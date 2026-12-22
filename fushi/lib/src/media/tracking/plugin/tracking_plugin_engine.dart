@@ -17,6 +17,7 @@ import 'package:fushi/src/media/music/plugin/music_plugin_vault_key.dart';
 import 'package:fushi/src/media/tracking/plugin/tracking_plugin_models.dart';
 import 'package:fushi_engine/media/tracking/tracking_rate_gate.dart';
 import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 
 /// Secure-storage entry of the tracking vault's data key. Tracking has its
 /// own key: wiping or rotating one plugin system's key never touches the

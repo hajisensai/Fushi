@@ -6,9 +6,10 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
-import 'package:fushi/src/pages/implementations/music/music_plugin_settings.dart';
+import 'package:fushi/src/media/music/plugin/music_plugin_settings.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_music/fushi_music.dart';
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// BUG-4712：`.fushiplug` 插件包拖进插件管理类页面毫无反应。
@@ -33,7 +34,7 @@ MusicPluginPackageInfo _info() => const MusicPluginPackageInfo(
   files: <String>[],
 );
 
-class _FakeManager extends MusicPluginManager {
+class _FakeManager extends LocalMusicPluginManager {
   _FakeManager()
     : super(
         ensureWritable: (String _) {},

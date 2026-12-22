@@ -1092,7 +1092,7 @@ void main() {
         compactCode(read('lib/src/media/music/server/music_servers.dart')),
         contains(
           'if(isYoutubeMusicSourceAvailable&&app.prefsRepo.musicYoutubeEnabled)'
-          '{out.add(YoutubeMusicClient(',
+          '{out.add(youtubeMusicFeature.required.createBrowser());',
         ),
         reason: '在线来源清单里的 YouTube 浏览器只在门后建。',
       );
@@ -1225,14 +1225,14 @@ void main() {
   group('音乐在线音源插件（onlineMusicSource）', () {
     test('门只写在 music_plugin_gate.dart，消费端都只问它', () {
       final String gate = compactCode(
-        read('lib/src/media/music/plugin/music_plugin_gate.dart'),
+        read('lib/src/media/music/plugin_client/music_plugin_gate.dart'),
       );
       expect(
         gate,
         contains(
           'boolgetisMusicPluginSourcesAvailable=>'
           'StoreRestrictedCapability.onlineMusicSource.isAvailable&&'
-          'MusicPluginManager.isSupported;',
+          '(musicPluginFeature.orNull?.runtimeSupported??false);',
         ),
       );
       expect(gate, isNot(contains('Platform.isIOS')));
@@ -1270,13 +1270,13 @@ void main() {
       // iOS 也要能启停 / 排序；安装（拖放落点 + 安装按钮）仍只在本机能跑插件时出现。
       expect(
         compactCode(read('lib/src/settings/settings_schema_music.dart')),
-        isNot(contains('MusicPluginSettingsBody')),
+        isNot(contains('managementBody')),
       );
       // 歌词来源行住在 设置 › 音乐 › 歌词 子页（settings_schema_music_lyrics.dart）。
       final String musicSettings = compactCode(
         read('lib/src/settings/settings_schema_music_lyrics.dart'),
       );
-      expect(musicSettings, isNot(contains('MusicPluginSettingsBody')));
+      expect(musicSettings, isNot(contains('managementBody')));
       expect(
         musicSettings,
         contains(
@@ -1289,7 +1289,7 @@ void main() {
         musicSettings,
         contains(
           'body:(SettingsContextc)=>isMusicPluginSourcesAvailable'
-          '?MusicPluginDropTarget(',
+          '?musicPluginUiFeature.required.dropTarget(',
         ),
       );
       expect(
@@ -1353,7 +1353,9 @@ void main() {
         ),
       );
       expect(
-        compactCode(read('lib/src/media/music/plugin/music_plugins.dart')),
+        compactCode(
+          read('lib/src/media/music/plugin_client/music_plugins.dart'),
+        ),
         contains(
           'if(ref==null||host==null){throwconstMusicPluginStreamUnavailable(',
         ),
@@ -1384,14 +1386,14 @@ void main() {
     test('the gate is only in tracking_plugin_gate.dart and the app model '
         'creates the manager behind it', () {
       final String gate = compactCode(
-        read('lib/src/media/tracking/plugin/tracking_plugin_gate.dart'),
+        read('lib/src/media/tracking/tracking_plugin_gate.dart'),
       );
       expect(
         gate,
         contains(
           'boolgetisTrackingPluginsAvailable=>'
           'StoreRestrictedCapability.trackingPlugins.isAvailable&&'
-          'SharedTrackingPluginEngine.supported;',
+          '(trackingPluginFeature.orNull?.runtimeSupported??false);',
         ),
       );
       expect(gate, isNot(contains('Platform.isIOS')));
@@ -1404,7 +1406,7 @@ void main() {
     test('which implementation serves Bangumi is decided once, next to the '
         'gate (bundled plugin where plugins run, built-in Dart elsewhere)', () {
       final String gate = compactCode(
-        read('lib/src/media/tracking/plugin/tracking_plugin_gate.dart'),
+        read('lib/src/media/tracking/tracking_plugin_gate.dart'),
       );
       expect(
         gate,
@@ -1420,7 +1422,7 @@ void main() {
       final List<String> askers = <String>[
         for (final SourceFile entity in dartSourcesUnder('lib'))
           if (!entity.path.endsWith(
-                'media/tracking/plugin/tracking_plugin_gate.dart',
+                'media/tracking/tracking_plugin_gate.dart',
               ) &&
               RegExp(
                 r'^(?!\s*///).*\bisBangumiServedByPlugin\b',

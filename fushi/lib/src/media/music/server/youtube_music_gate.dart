@@ -1,7 +1,7 @@
 /// 音乐模块的 YouTube 内置音源（反馈 0tRY-D2JgG）在 app 侧的装配：合规门与起播期取流。
 ///
-/// 浏览器本体（搜索 / 播放路径 / 标题清洗）在 `fushi_engine/media/music/youtube/`；这里只放
-/// 依赖 app 的两样：
+/// 浏览器本体（搜索 / 标题清洗）与取流实现是商店受限代码，经 [youtubeMusicFeature] 登记；这里
+/// 只放两样：
 /// - **合规门**：iOS 不带这个来源。它与插件音源同一条理由（从未授权的第三方平台串流媒体，
 ///   App Store 审核指南 5.2.3），判据问 [StoreRestrictedCapability.onlineMusicSource]，不另写
 ///   `Platform.isIOS`；守卫见 `test/build/ios_store_compliance_guard_test.dart`。
@@ -10,12 +10,11 @@
 ///   拿不到流」路径：引擎跳下一首、原因带给界面）。
 library;
 
-import 'package:fushi_engine/media/video/youtube_source_resolver.dart';
-
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/music/plugin/music_plugins.dart'
+import 'package:fushi/src/media/music/plugin_client/music_plugins.dart'
     show MusicPluginStreamUnavailable;
 import 'package:fushi/src/models/store_compliance.dart';
+import 'package:fushi/src/restricted/youtube_music_feature.dart';
 
 /// YouTube 内置音源在目标平台上是否存在（测试显式注入平台用）。
 bool youtubeMusicSourceAvailableOn({required bool isIOS}) =>
@@ -25,29 +24,20 @@ bool youtubeMusicSourceAvailableOn({required bool isIOS}) =>
 bool get isYoutubeMusicSourceAvailable =>
     StoreRestrictedCapability.onlineMusicSource.isAvailable;
 
-/// 一首 YouTube 曲目此刻可播的地址、请求头与过期时刻（epoch 毫秒，未知为 null）。
-typedef MusicYoutubeStream = ({
-  String url,
-  Map<String, String> headers,
-  int? expiresAt,
-});
-
 /// 视频 id → 流（mpv 后端 / 制卡取流用；缺省 [resolveMusicYoutubeStream]，测试注入替身）。
 /// 失败抛 [MusicPluginStreamUnavailable]。
 typedef MusicYoutubeStreamResolver =
     Future<MusicYoutubeStream> Function(String videoId);
 
-/// 生产实现：过合规门后经 `youtube_explode_dart` 取最高码率 audio-only 流。
+/// 生产实现：过合规门后经 [youtubeMusicFeature] 取最高码率 audio-only 流。
 Future<MusicYoutubeStream> resolveMusicYoutubeStream(String videoId) async {
   if (!isYoutubeMusicSourceAvailable) {
     throw MusicPluginStreamUnavailable(t.music_server_youtube_unavailable);
   }
-  final YoutubeAudioStream s;
   try {
-    s = await resolveYoutubeAudioStream(videoId);
+    return await youtubeMusicFeature.required.resolveStream(videoId);
   } on Object catch (e) {
     // 取 manifest 失败（各 client 都 403 / 私享视频 / 限流超时）：这一首拿不到流，原因给界面。
     throw MusicPluginStreamUnavailable('$e');
   }
-  return (url: s.url, headers: s.httpHeaders, expiresAt: s.expiresAt);
 }

@@ -22,7 +22,7 @@ import 'package:fushi_engine/media/video/youtube_source_resolver.dart'
 import 'package:fushi_engine/privacy/media_nsfw.dart';
 import 'package:fushi_engine/privacy/media_lock.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
-import 'package:fushi/src/media/music/plugin/music_plugins.dart'
+import 'package:fushi/src/media/music/plugin_client/music_plugins.dart'
     show parseMusicPluginTrackPath;
 
 import 'package:fushi/src/media/audiobook/audiobook_session.dart';
@@ -34,7 +34,7 @@ import 'package:fushi/src/media/music/music_resume.dart';
 import 'package:fushi/src/media/music/music_resume_points_watch.dart';
 import 'package:fushi/src/media/video/video_episode_start_policy.dart';
 import 'package:fushi/src/media/music/apple_music/apple_music_favorites.dart';
-import 'package:fushi/src/media/music/plugin/music_plugin_favorites.dart';
+import 'package:fushi/src/media/music/plugin_client/music_plugin_favorites.dart';
 import 'package:fushi/src/media/music/server/music_server_favorites.dart'
     show MusicServerTrackFavorites;
 import 'package:fushi/src/media/music/server/music_server_loudness_measurer.dart'

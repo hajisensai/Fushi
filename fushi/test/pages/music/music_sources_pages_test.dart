@@ -34,7 +34,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:fushi_engine/media/music/server/subsonic_server_config.dart';
-import 'package:fushi_music/fushi_music.dart' show MusicPluginManager;
+import 'package:fushi_music/music_plugin_host.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -119,7 +119,7 @@ class _FakeBrowser implements MusicServerBrowser {
   void close() {}
 }
 
-MusicPluginManager _noPlugins() => MusicPluginManager(
+LocalMusicPluginManager _noPlugins() => LocalMusicPluginManager(
   ensureWritable: (String _) {},
   rootDir: Directory(
     '${Directory.systemTemp.path}/fushi-music-sources-test-no-plugins',

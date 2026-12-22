@@ -92,8 +92,16 @@ const Map<String, String> _notRouted = <String, String>{
   // ── 不是用户动作 ──────────────────────────────────────────────────────
   'lib/src/media/tracking/plugin/tracking_plugin_manager.dart#exportPackage':
       'internal: 追踪插件经互联共享时打包（interconnect_source_share_*）',
-  'lib/src/sync/interconnect_source_share_kinds.dart#exportPackage':
+  'lib/src/sync/shared_plugin_store.dart#exportPackage':
       'internal: 互联共享源 / 插件时的打包端口',
+  'lib/src/restricted/music_plugin_ui_feature.dart#pickAndInstall':
+      'covered: 登记槽的接口声明，实现是 pickAndInstallMusicPlugin，fushi_cli music plugin-install',
+  'lib/src/restricted/full/music_plugin_install.dart#pickAndInstall':
+      'covered: 登记槽的实现，转调 pickAndInstallMusicPlugin，fushi_cli music plugin-install',
+  'lib/src/media/music/plugin/music_shared_plugin_store.dart#exportPackage':
+      'internal: 上面这个端口的音乐插件实现',
+  'lib/src/media/tracking/plugin/tracking_shared_plugin_store.dart#exportPackage':
+      'internal: 上面这个端口的追踪插件实现',
   'exportPresetIconToFile': 'internal: 应用图标换肤的平台管线（main.dart / app_icon_apply）',
   'importLogin': 'internal: Bangumi 旧 token 迁移到插件追踪器',
   'lib/src/models/app_model.dart#importSyncedLocalAudioDb':
