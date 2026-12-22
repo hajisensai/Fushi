@@ -66,6 +66,14 @@ const PrefKey<bool> kReviewAppBadgePref = PrefKey<bool>(
   kind: PrefKind.setting,
 );
 
+/// 已经弹窗问过的重建库（集合标识，逗号分隔；srs_rebuild_app.dart）：这台设备问没问过，不同步、不随 Profile。
+const PrefKey<String> kSrsRebuildAskedPref = PrefKey<String>(
+  'srs_sync2_rebuild_asked',
+  defaultValue: '',
+  policy: PrefPolicy.unscoped,
+  kind: PrefKind.state,
+);
+
 /// iOS：播放单词发音 / 复习卡音频时压低其他 app 的声音（`learning_audio_ducking.dart`）。
 /// 只有 iOS 起作用，是这台设备与别的 app 怎么共用声音的事，不同步、不随 Profile。
 const PrefKey<bool> kLearningAudioDuckOthersPref = PrefKey<bool>(
@@ -296,6 +304,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   for (final LibraryLanding landing in LibraryLanding.values) landing.key,
   kDesktopCloseToTrayPref,
   kLearningAudioDuckOthersPref,
+  kSrsRebuildAskedPref,
   kYoutubeSubscriptionsPref,
   kIptvUnavailableChannelsPref,
   kFloatingBallSizePref,

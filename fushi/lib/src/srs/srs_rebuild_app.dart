@@ -24,6 +24,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/prefs/app_pref_keys.dart' show kSrsRebuildAskedPref;
 import 'package:fushi/src/srs/srs_directory_key.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/srs/srs_sync_scheduler.dart';
@@ -105,6 +106,7 @@ class SrsRebuildController extends ChangeNotifier {
     required bool Function() canAsk,
     void Function()? onLibrariesChanged,
     Future<T> Function<T>(Future<T> Function() body)? exclusive,
+    this.lookEvery = SrsRebuildService.kLookEvery,
   }) : _readStore = readStore,
        _readMediaRoot = readMediaRoot,
        _sync = sync,
@@ -131,6 +133,9 @@ class SrsRebuildController extends ChangeNotifier {
   final void Function()? _onLibrariesChanged;
   final Future<T> Function<T>(Future<T> Function() body) _exclusive;
 
+  /// 同一个位置隔多久才再看一次（测试给零）。
+  final Duration lookEvery;
+
   late final SrsRebuildService service = SrsRebuildService(
     openStore: _requireStore,
     run:
@@ -153,6 +158,7 @@ class SrsRebuildController extends ChangeNotifier {
     exclusive: (Future<void> Function() body) =>
         _exclusive(() => _sync().exclusively(body)),
     onChanged: _changed,
+    lookEvery: lookEvery,
     onError: (Object e, StackTrace stack) =>
         ErrorLogService.instance.log('SrsRebuild', e, stack),
   );
@@ -205,12 +211,9 @@ class SrsRebuildController extends ChangeNotifier {
     maybeAsk();
   }
 
-  /// 偏好：已经弹窗问过的重建库（集合标识）。
-  static const String kAskedPrefKey = 'srs_rebuild_asked';
-
-  Set<String> get _asked => switch (_prefs().getPref(kAskedPrefKey)) {
-    final List<Object?> l => <String>{for (final Object? x in l) '$x'},
-    _ => const <String>{},
+  Set<String> get _asked => <String>{
+    for (final String c in _prefs().get(kSrsRebuildAskedPref).split(','))
+      if (c.isNotEmpty) c,
   };
 
   bool _asking = false;
@@ -248,10 +251,10 @@ class SrsRebuildController extends ChangeNotifier {
         cancelLabel: t.srs_sync_profile_conflict_later,
         icon: FushiIcons.cloudSync,
       );
-      await _prefs().setPref(kAskedPrefKey, <String>[
-        ..._asked,
-        if (!_asked.contains(m.collection)) m.collection,
-      ]);
+      await _prefs().set(
+        kSrsRebuildAskedPref,
+        <String>{..._asked, m.collection}.join(','),
+      );
       if (ok) await _follow(m.collection);
     } finally {
       _asking = false;
