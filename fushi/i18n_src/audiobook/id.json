@@ -174,6 +174,7 @@
   "audiobook_studio_export_hint": "Satu file M4B dengan bab, sampul, dan subtitel",
   "audiobook_studio_export_running": "Mengekspor…",
   "audiobook_studio_export_unsupported": "Build ffmpeg ini tidak dapat menulis bab M4B",
+  "audiobook_studio_failure_audiobook_changed": "The audiobook changed while this was being made, so nothing was replaced. Retry to replace it, or remove this task to keep it.",
   "audiobook_studio_failure_book_missing": "File buku tidak dapat dibuka",
   "audiobook_studio_failure_cache_busy": "Beberapa kalimat sedang diputar dan tidak dapat dibuat ulang",
   "audiobook_studio_failure_encode_failed": "Pengodean audio gagal",

@@ -92,13 +92,21 @@ void main() {
 
   Future<void> revisions(Map<String, String> bookToHost) => db.setPref(
     kInterconnectAudiobookRevisionsPrefKey,
-    encodeRemoteAudiobookRevisions(<String, RemoteAudiobookRevisionRecord>{
-      for (final MapEntry<String, String> e in bookToHost.entries)
-        e.key: RemoteAudiobookRevisionRecord(
-          sourceId: '$kInterconnectRemoteLibrarySourceId|${e.value}',
-          revision: 'r',
-        ),
-    }),
+    bookToHost.entries
+        .fold(
+          RemoteAudiobookRevisionTable(),
+          (RemoteAudiobookRevisionTable table, MapEntry<String, String> e) =>
+              table..put(
+                e.key,
+                RemoteAudiobookRevisionRecord(
+                  sourceId: '$kInterconnectRemoteLibrarySourceId|${e.value}',
+                  revision: 'r',
+                  localRevision: 'l',
+                  conflictRevision: 'c',
+                ),
+              ),
+        )
+        .encode(),
   );
 
   Future<Map<String, int>> catalogRows() async => <String, int>{
@@ -122,12 +130,21 @@ void main() {
       b.sourceHost,
   };
 
+  Future<Map<String, Map<String, Object?>>> revisionJson() async {
+    final Object? raw = jsonDecode(
+      await db.getPref(kInterconnectAudiobookRevisionsPrefKey) ?? '{}',
+    );
+    return <String, Map<String, Object?>>{
+      for (final MapEntry<String, dynamic> e
+          in (raw as Map<String, dynamic>).entries)
+        e.key: (e.value as Map<String, dynamic>).cast<String, Object?>(),
+    };
+  }
+
   Future<Map<String, String>> revisionSources() async => <String, String>{
-    for (final MapEntry<String, RemoteAudiobookRevisionRecord> e
-        in decodeRemoteAudiobookRevisions(
-          await db.getPref(kInterconnectAudiobookRevisionsPrefKey) ?? '',
-        ).entries)
-      e.key: e.value.sourceId,
+    for (final MapEntry<String, Map<String, Object?>> e
+        in (await revisionJson()).entries)
+      e.key: e.value['source']! as String,
   };
 
   /// 在 [key] 名下把六类合并型状态各种一份。
@@ -147,6 +164,14 @@ void main() {
     expect(await revisionSources(), <String, String>{
       'book:1': '$kInterconnectRemoteLibrarySourceId|$key',
     });
+    // 换来源时整条记录原样保留（BUG-6282：本机版本、冲突一个都不能丢）。
+    final RemoteAudiobookRevisionRecord record =
+        RemoteAudiobookRevisionRecord.fromJson(
+          (await revisionJson())['book:1'],
+        )!;
+    expect(record.revision, 'r');
+    expect(record.localRevision, 'l');
+    expect(record.conflictRevision, 'c');
   }
 
   /// 直接写库（模拟升级前的旧版本落下的配对列表），绕开写口的归并。

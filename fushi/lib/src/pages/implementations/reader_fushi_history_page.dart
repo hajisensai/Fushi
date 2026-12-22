@@ -213,6 +213,8 @@ import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_remote_channel.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi/src/sync/manual_sync_ui.dart';
+import 'package:fushi/src/sync/sync_auto_trigger.dart'
+    show SyncAssetChannelScope;
 import 'package:fushi/src/sync/remote_audiobook_revision.dart';
 import 'package:fushi/src/sync/remote_audiobook_revision_store.dart';
 import 'package:fushi/src/sync/remote_download_progress_badge.dart';

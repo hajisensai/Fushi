@@ -16,6 +16,7 @@ import 'package:fushi/src/presence/presence_activity.dart';
 import 'package:fushi/src/presence/presence_hub.dart';
 import 'package:fushi/src/presence/presence_source_playback.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
+import 'package:fushi_engine/sync/sync_audiobook_playback.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_audio_handler.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart' show JumpSource;
@@ -39,7 +40,7 @@ import 'package:just_audio/just_audio.dart' show AudioSource;
 ///
 /// 唯一持有者：除本会话外，没有任何代码应当 `dispose()` 这个控制器。reader 页只读
 /// [controller] 引用喂给 play bar / 查词等 UI，不再拥有它。
-class AudiobookSession extends ChangeNotifier {
+class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
   AudiobookSession({
     required FushiAudioHandler? Function() audioHandler,
     required bool Function() showFloatingLyric,
@@ -298,6 +299,46 @@ class AudiobookSession extends ChangeNotifier {
   /// 是否有正在运行的后台听书会话。
   bool get isActive => _controller != null;
 
+  /// 正在装载或正在停掉的书（bookKey → 几个未完的操作，BUG-6282）。[_controller] 只在
+  /// 装载完成之后、停止开始之前非空，而这两头会话都还握着这本书的旧文件与旧 cue：装载要
+  /// 几秒，停止要等解码器放掉句柄、把断点按库里的 cue 落盘。
+  final Map<String, int> _transitioning = <String, int>{};
+
+  /// 在 [operation] 完成之前把 [bookKey] 记为占用（调用这一刻就生效，不等排队）。
+  Future<T> _whileHolding<T>(
+    String bookKey,
+    Future<T> Function() operation,
+  ) async {
+    if (bookKey.isEmpty) return operation();
+    _transitioning.update(bookKey, (int n) => n + 1, ifAbsent: () => 1);
+    try {
+      return await operation();
+    } finally {
+      final int left = _transitioning[bookKey]! - 1;
+      if (left == 0) {
+        _transitioning.remove(bookKey);
+      } else {
+        _transitioning[bookKey] = left;
+      }
+    }
+  }
+
+  @override
+  bool holdsAudiobook(String sessionBookKey) =>
+      sessionBookKey.isNotEmpty &&
+      ((isActive && _book?.bookKey == sessionBookKey) ||
+          _transitioning.containsKey(sessionBookKey));
+
+  @override
+  Future<void> releaseAudiobook(String sessionBookKey) =>
+      stopIfPlayingAny(<String>[sessionBookKey]);
+
+  /// 登记为同步的播放端口（[syncAudiobookPlayback]，BUG-6282）；[dispose] 时注销。
+  /// 只由进程级会话的宿主（`AudiobookSessionHost`）调。
+  void registerAsSyncPlayback() {
+    syncAudiobookPlayback = this;
+  }
+
   /// 当前是否有 reader 页 attach（决定 cue 同步是否驱动 WebView 高亮）。
   bool get hasReaderAttached => _reader != null;
 
@@ -342,8 +383,9 @@ class AudiobookSession extends ChangeNotifier {
     AudiobookRemotePlayback? remote,
     Future<void> Function()? onReleased,
     AudiobookSessionCompanionFactory? companion,
-  }) {
-    return _enqueueLifecycle<AudiobookPlayerController?>(
+  }) => _whileHolding(
+    info.bookKey,
+    () => _enqueueLifecycle<AudiobookPlayerController?>(
       () => _startInternal(
         info: info,
         audioFiles: audioFiles,
@@ -355,8 +397,8 @@ class AudiobookSession extends ChangeNotifier {
         onReleased: onReleased,
         companion: companion,
       ),
-    );
-  }
+    ),
+  );
 
   Future<AudiobookPlayerController?> _startInternal({
     required SessionBookInfo info,
@@ -397,7 +439,7 @@ class AudiobookSession extends ChangeNotifier {
     }
     if (existing != null) {
       // 切书：顶掉旧会话。
-      await _stopInternal();
+      await _stopHolding();
     }
 
     final AudiobookPlayerController controller = AudiobookPlayerController()
@@ -559,11 +601,12 @@ class AudiobookSession extends ChangeNotifier {
   /// 需要「资源真已释放」语义的调用方（如数据根迁移 TODO-1212，rename 前必须确认
   /// 音频文件句柄已放）才 await 全程。
   Future<void> stop() async {
-    await _enqueueLifecycle<void>(_stopInternal);
+    await _enqueueLifecycle<void>(_stopHolding);
   }
 
-  /// 当前正在播的书如果在 [bookKeys] 里，就先停掉会话并**真等到句柄放掉**
-  /// （[stop] 内部 `await disposeAndRelease()`）；否则空操作。
+  /// 正在播（或正在装载 / 正在停）的书如果在 [bookKeys] 里，就先停掉会话并**真等到句柄
+  /// 放掉**（[stop] 内部 `await disposeAndRelease()`）；否则空操作。排进生命周期队列之后
+  /// 再看是哪本：装载中的等它装完再停，期间已切到别的书就不停别人。
   ///
   /// 删除条目 + 「同时删除本地文件」的必经前置：不先停止引用就销毁实体，Windows 上
   /// 音频文件句柄还开着，`File.delete()` 直接 errno 32——用户看到「删除成功」，回头
@@ -573,11 +616,14 @@ class AudiobookSession extends ChangeNotifier {
   /// bookKey，纯字幕书是 srt_books 的 uid（见 `AudiobookSessionLauncher`）。调用方
   /// 两种都塞进来即可，多给的键不会误伤——只有当前正在播的那个才可能命中。
   Future<void> stopIfPlayingAny(Iterable<String> bookKeys) async {
-    final String? playing = _book?.bookKey;
-    if (!isActive || playing == null || playing.isEmpty) return;
-    if (!bookKeys.contains(playing)) return;
-    await stop();
+    if (!bookKeys.any(holdsAudiobook)) return;
+    await _enqueueLifecycle<void>(() async {
+      if (isActive && bookKeys.contains(_book?.bookKey)) await _stopHolding();
+    });
   }
+
+  Future<void> _stopHolding() =>
+      _whileHolding(_book?.bookKey ?? '', _stopInternal);
 
   Future<void> _stopInternal() async {
     final AudiobookPlayerController? controller = _controller;
@@ -1226,6 +1272,7 @@ class AudiobookSession extends ChangeNotifier {
   @override
   void dispose() {
     // 进程退出：随 AppModel.dispose 一起清。stop 不能 await（dispose 同步），直接拆。
+    if (identical(syncAudiobookPlayback, this)) syncAudiobookPlayback = null;
     final AudiobookPlayerController? controller = _controller;
     // BUG-2558：dispose 是同步的，停表必须走 detach()（零 DB IO，攒下的写交
     // ExitFlushRegistry.defer 在退出前统一 await）；在这里发起 stop() 就是无人 await

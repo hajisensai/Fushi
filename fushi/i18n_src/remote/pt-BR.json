@@ -2,6 +2,7 @@
   "remote_audio_source": "Áudio remoto",
   "remote_book_audiobook_download": "Baixar audiolivro do par",
   "remote_book_audiobook_download_failed": "Não foi possível baixar o audiolivro deste livro",
+  "remote_book_audiobook_keep_local": "Manter a versão deste dispositivo",
   "remote_book_audiobook_redownload": "Baixar audiolivro novamente do par",
   "remote_book_audiobook_redownloaded": "Audiolivro baixado novamente do par",
   "remote_book_audiobook_update_available": "Atualização no par",

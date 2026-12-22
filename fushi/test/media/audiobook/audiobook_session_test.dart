@@ -699,6 +699,58 @@ void main() {
     });
   });
 
+  // BUG-6282：装载要几秒、停止要等句柄放掉与断点落盘，这两段里会话都还握着这本书的旧
+  // 文件，同步不能切换它。
+  test('装载途中与停止途中都算占用；装载失败后撤销', () async {
+    final Completer<void> released = Completer<void>();
+    installPlatform();
+    final AudiobookSession session = makeSession();
+    addTearDown(session.dispose);
+    Future<AudiobookPlayerController?> start(
+      String key, {
+      Future<void> Function()? onReleased,
+      AudiobookRemotePlayback? remote,
+    }) => session.start(
+      info: SessionBookInfo(
+        bookKey: key,
+        audiobook: ab(key),
+        title: key,
+        mediaIdentifier: 'fushi://book/$key',
+      ),
+      audioFiles: <File>[makeFile('fushi-session-$key.mp3')],
+      prefs: prefs(),
+      persist: persist(),
+      onReleased: onReleased,
+      remote: remote,
+    );
+
+    final Future<void> starting = start('A', onReleased: () => released.future);
+    expect(session.isActive, isFalse);
+    expect(session.holdsAudiobook('A'), isTrue, reason: '还没装载完就算占用');
+    await starting;
+    expect(session.holdsAudiobook('A'), isTrue);
+
+    final Future<void> stopping = session.stop();
+    await pumpEventQueue();
+    expect(session.isActive, isFalse, reason: '前提：可见状态先清空');
+    expect(session.holdsAudiobook('A'), isTrue, reason: '资源还没放完');
+
+    // 装载中的书被要求放掉：等它装完再停，不是当成没在播。
+    final Future<void> second = start('B');
+    final Future<void> release = session.releaseAudiobook('B');
+    expect(session.holdsAudiobook('B'), isTrue);
+    released.complete();
+    await stopping;
+    expect(session.holdsAudiobook('A'), isFalse);
+    await second;
+    await release;
+    expect(session.isActive, isFalse);
+    expect(session.holdsAudiobook('B'), isFalse);
+
+    await expectLater(start('C', remote: _BrokenRemote()), throwsStateError);
+    expect(session.holdsAudiobook('C'), isFalse);
+  });
+
   test('stop disposes the controller and clears the session', () async {
     final AudiobookSession session = await startedSession('a');
     await session.stop();
@@ -1790,4 +1842,10 @@ class _StubStreamSource extends StreamAudioSource {
   @override
   Future<StreamAudioResponse> request([int? start, int? end]) =>
       throw UnimplementedError('fake platform never fetches');
+}
+
+/// 建不出音源的远端书：装载这一步就失败。
+class _BrokenRemote extends _StubRemote {
+  @override
+  List<AudioSource> buildSources() => throw StateError('no tracks');
 }

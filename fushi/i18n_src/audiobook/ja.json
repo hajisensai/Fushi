@@ -174,6 +174,7 @@
   "audiobook_studio_export_hint": "章・表紙・字幕付きの M4B ファイル 1 つ",
   "audiobook_studio_export_running": "エクスポート中…",
   "audiobook_studio_export_unsupported": "この ffmpeg ビルドでは M4B の章を書き込めません",
+  "audiobook_studio_failure_audiobook_changed": "The audiobook changed while this was being made, so nothing was replaced. Retry to replace it, or remove this task to keep it.",
   "audiobook_studio_failure_book_missing": "本のファイルを開けませんでした",
   "audiobook_studio_failure_cache_busy": "再生中の文があるため、一部を再生成できませんでした",
   "audiobook_studio_failure_encode_failed": "音声のエンコードに失敗しました",

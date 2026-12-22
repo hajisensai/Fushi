@@ -29,6 +29,13 @@ class SyncBackendError implements Exception {
   String toString() => 'SyncBackendError: $message';
 }
 
+/// host 拒收一份推送、它那份原样没动（HTTP 423：正装在它的播放器里；412：推送方判定
+/// 之后 host 又改过，见 `kExpectedContentRevisionHeader`）。不是失败：下一轮按新的
+/// 清单重新判定。
+class SyncPushDeferredError extends SyncBackendError {
+  SyncPushDeferredError(super.message);
+}
+
 /// 对端明确回了 HTTP 404（资源不存在）。是 [SyncBackendError] 的子类，既有按
 /// 基类捕获 / 重试的调用方行为不变；需要区分「不存在」的调用方按类型判断，
 /// 不要匹配 message 文本。

@@ -67,6 +67,32 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
         );
     if (hostById.isEmpty && progressOnly == null) return;
 
+    // 两端字幕不同（host 换了字幕而本机这份推迟到下一轮才拉、或停在冲突里）时，同一个全书
+    // 毫秒在两端指向不同的地方：会被读错的这一对断点本轮不交换，等内容对齐后再同步。只对
+    // 两端断点不同的书查本机 cue。
+    final Set<String> misaligned = <String>{};
+    for (final String key in localKeys) {
+      final RemoteAudiobookInfo? info = hostById[key];
+      final List<int>? hostDurations = info?.fileDurationsMs;
+      final int localMs = localPositions[key]?.positionMs ?? 0;
+      if (info == null || hostDurations == null || info.positionMs == localMs) {
+        continue;
+      }
+      final List<int> localDurations = await audiobookStoredFileDurations(
+        _db,
+        key,
+      );
+      if (localDurations.isNotEmpty &&
+          !audiobookPositionsInterchangeable(
+            localMs: localMs,
+            localDurationsMs: localDurations,
+            remoteMs: info.positionMs,
+            remoteDurationsMs: hostDurations,
+          )) {
+        misaligned.add(key);
+      }
+    }
+
     final InterconnectPlaybackPositionSync sync =
         InterconnectPlaybackPositionSync(
           db: _db,
@@ -82,7 +108,7 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
       localFromSnapshot: (String identity) =>
           localPositions[identity] ?? (positionMs: 0, updatedAtMs: 0),
       errorLabel: 'live audiobook progress',
-      localKeys: localKeys,
+      localKeys: localKeys.difference(misaligned),
       hostKeys: <String>{...hostById.keys, ...?progressOnly?.keys},
       titleOf: (String identity) {
         final String? title = hostById[identity]?.title;
@@ -229,9 +255,29 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
     // :126-130「remote-only EPUBs stay remote until the user explicitly
     // downloads them」）一致。历史 TODO-873 的 toPullFullBook 自动灌书路径已在此
     // 摘除——它把「开启同步有声书文件」误当成「自动把远端独有书拉进书架」。
+    //
+    // 两端都有音频的书按对齐记录判谁改过（BUG-6282）：只有本机改过 → 进推送，只有
+    // host 改过 → 进拉取（同一条拉取路径覆盖本机这份），都改过 → 报冲突、两边不动。
+    // 两个方向都把「判定时看到的那一版」当前提带到真正覆盖的那一刻（host 收包 / 本机
+    // 解包各自在写库事务里核对）：打包、传输要几分钟，期间被覆盖的那一端又改了的话，
+    // 「只有一边改过」就不成立了，那次改动不能丢（BUG-6282）。
+    // 以前只比「有没有」，两端都有就当已同步：本机补做了章节、换了字幕，host 和
+    // 其它设备永远停在第一次上传的那一版。
+    final _AudiobookUpdatePlan updates = await _planAudiobookUpdates(
+      report,
+      backend,
+      remoteAudiobooks: remoteAudiobooks,
+      bothHaveAudio: localKeys.intersection(remoteKeys),
+    );
+    final Map<String, RemoteAudiobookInfo> remoteByBookKey =
+        <String, RemoteAudiobookInfo>{
+          for (final RemoteAudiobookInfo r in remoteAudiobooks)
+            if (r.bookKey.isNotEmpty) r.bookKey: r,
+        };
     final List<String> toPullAudioOnly = <String>[
       for (final String key in diff.toPull)
         if (localBookKeys.contains(key)) key,
+      ...updates.pull.keys,
     ];
 
     // 删除意图先于推送（反馈 Et3pmRzo0k，同 [_syncBooksContentLive]）：host 上被「从
@@ -242,7 +288,11 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
     // （拉取照常）。
     final List<({String key, SrtBookRow? srt})> toPush =
         <({String key, SrtBookRow? srt})>[];
-    if (diff.toPush.isNotEmpty) {
+    final List<String> pushCandidates = <String>[
+      ...diff.toPush,
+      ...updates.push,
+    ];
+    if (pushCandidates.isNotEmpty) {
       final DeletionTombstoneEntries? hostTombstones =
           await _loadHostPushVetoTombstones(
             report,
@@ -250,7 +300,7 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
             'live push audiobooks',
           );
       if (hostTombstones != null) {
-        for (final String key in diff.toPush) {
+        for (final String key in pushCandidates) {
           // key 是 wire 身份（srt-backed 有声书 = 正文 bookKey）：经单一身份换算出它名下的
           // 配对行（v183 I1），不按 book_key 猜。
           final SrtBookRow? srt =
@@ -277,7 +327,8 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
     final int total = toPush.length + toPullAudioOnly.length;
     int index = 0;
 
-    // ── Push：本端独有 → 打包并上传 ─────────────────────────────────────────
+    // ── Push：本端独有或只有本端改过 → 打包并上传 ───────────────────────────
+    // 每推成功一本当场记对齐点：本轮之后被取消 / 中断，已推的那几本不会下一轮再推一次。
     for (final ({String key, SrtBookRow? srt}) item in toPush) {
       final String key = item.key;
       // 安全检查点：上一项已完整落地，这一项还没开始。
@@ -298,16 +349,35 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
           index++;
           continue;
         }
+        // host 自己正在播这本（[RemoteAudiobookInfo.inUse]）：它会拒收，不白打包、不白传，
+        // 下一轮再推。
+        final RemoteAudiobookInfo? remote = remoteByBookKey[key];
+        if (remote?.inUse ?? false) {
+          debugPrint(
+            '[SyncOrchestrator] audiobook "$key" is playing on the peer; '
+            'push deferred',
+          );
+          index++;
+          continue;
+        }
+        // 打包**之前**算本机版本：打包期间本机又改了，下一轮看到版本不同再推一次。
+        final String? localRevision = await localAudiobookContentRevision(
+          _db,
+          remoteAudiobookRevisionKeyForBook(key),
+        );
         tmp = _tmpFile('.fushiaudio');
         await _packages.exportAudioDatabasePackage(
           bookKey: key,
           srtBookUid: srt.uid,
           outputFile: tmp,
         );
-        await backend.putRemoteAudiobook(
+        final String? hostRevision = await backend.putRemoteAudiobook(
           key,
           tmp,
           presentSinceAt: srt.localAddedAt,
+          expected: remote == null
+              ? const AudiobookExpectedContent(null)
+              : AudiobookExpectedContent.fromWire(remote.contentRevision),
           onProgress: (double f, [int? b]) => _emit(
             SyncPhase.audiobooks,
             itemIndex: index,
@@ -317,13 +387,19 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
             fileBytes: b,
           ),
         );
-        // 推完 host 那份就是本机这份：以前从 host 下载时记的版本作废，否则书架会把
-        // 本机自己的推送报成「对端有更新」。
-        await forgetRemoteAudiobookRevisionAfterPush(
-          db: _db,
-          key: remoteAudiobookRevisionKeyForBook(key),
-        );
         report.audiobooksExported++;
+        await recordRemoteAudiobookPush(
+          db: _db,
+          client: backend,
+          key: remoteAudiobookRevisionKeyForBook(key),
+          hostRevision:
+              hostRevision ??
+              await _hostAudiobookRevisionAfterPush(report, backend, key),
+          localRevision: localRevision,
+        );
+      } on SyncPushDeferredError catch (e) {
+        // host 拒收、它那份没动（正在播 / 刚被改过）：不是失败，下一轮按新的清单重新判。
+        debugPrint('[SyncOrchestrator] push audiobook "$key" deferred: $e');
       } catch (e) {
         _noteDimensionError(report, 'live push audiobook "$key"', e);
       } finally {
@@ -332,7 +408,7 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
       index++;
     }
 
-    // ── Pull A（场景B）：远端有、本端有书但缺音频 → 下载并解包落盘 ────────────
+    // ── Pull A（场景B）：远端有、本端有书但缺音频，或只有远端改过 → 下载并解包落盘 ──
     //
     // B5trcDxSnf：补拉经 app 级下载任务表（[audiobookPullTasks]）——书架上正在手动
     // 拉同一本书的（补拉 / 重拉 / 整书下载的有声书阶段）这轮跳过，不并跑两条写同一
@@ -352,6 +428,16 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
           index++;
           continue;
         }
+        // 正装在播放器里的书这一轮不拉（[SyncAudiobookPlayback]），连下载都省掉；下载
+        // 期间才开始播的由安装点拒绝（见下面的 `refused`）。对齐记录不动，下一轮判定照旧
+        // 是「拉」，那时再拉。
+        if (audiobookPlayback?.holdsAudiobook(key) ?? false) {
+          debugPrint(
+            '[SyncOrchestrator] audiobook "$key" is in the player; pull deferred',
+          );
+          index++;
+          continue;
+        }
         final int itemIndex = index;
         _emit(
           SyncPhase.audiobooks,
@@ -359,6 +445,15 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
           itemTotal: total,
           title: key,
         );
+        // 覆盖的前提：本机仍是判定时那一版；补音频的书（本机没有音频）取此刻的。
+        final AudiobookExpectedContent expected = AudiobookExpectedContent(
+          updates.pull[key] ??
+              await localAudiobookContentRevision(
+                _db,
+                remoteAudiobookRevisionKeyForBook(key),
+              ),
+        );
+        AudiobookInstallRefused? refused;
         Future<void> pull({
           void Function(double fraction)? onProgress,
           void Function(int received, int? total)? onBytes,
@@ -390,6 +485,7 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
               packageFile: tmp,
               audioDatabaseRoot: _audioDatabaseRoot,
               bookKeyOverride: key,
+              expected: expected,
             );
             // 与书架手动下载同一个记录入口：记下这份包是 host 哪一版，之后 host 换了
             // 音频 / 字幕书架才会提示「对端有更新」。
@@ -399,6 +495,10 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
               key: remoteAudiobookRevisionKeyForBook(key),
               package: tmp,
             );
+          } on AudiobookInstallRefused catch (e) {
+            // 下载期间用户开始播这本 / 改了这本：本机那份没动，不算失败（任务卡上也不
+            // 写「下载失败」），下一轮重新判。
+            refused = e;
           } finally {
             _safeDelete(tmp);
           }
@@ -424,7 +524,13 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
               continue;
             }
           }
-          report.audiobooksImported++;
+          if (refused == null) {
+            report.audiobooksImported++;
+          } else {
+            debugPrint(
+              '[SyncOrchestrator] pull audiobook "$key" deferred: $refused',
+            );
+          }
         } catch (e) {
           _noteDimensionError(report, 'live pull audiobook "$key"', e);
         }
@@ -434,4 +540,125 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
       sweepActive = false;
     }
   }
+
+  /// 两端都有音频的书（[bothHaveAudio]，wire 身份 = bookKey）这一轮各该推、该拉还是
+  /// 不动：按对齐记录（`interconnect_audiobook_revisions`）、两端此刻的内容版本与指纹，
+  /// 交 [decideRemoteAudiobookUpdate] 判。该对齐的当场记下（不传输）；冲突记进记录（书架
+  /// 据此给出「保留本机这份」），**新**冲突另报一句，已报过的同一冲突不每轮再报。旧 host
+  /// 不报内容版本 → 什么都不判（与这项功能之前一样）。
+  Future<_AudiobookUpdatePlan> _planAudiobookUpdates(
+    SyncRunReport report,
+    InterconnectSyncBackend backend, {
+    required List<RemoteAudiobookInfo> remoteAudiobooks,
+    required Set<String> bothHaveAudio,
+  }) async {
+    final List<String> push = <String>[];
+    final Map<String, String> pull = <String, String>{};
+    final Map<String, RemoteAudiobookInfo> remoteByKey =
+        <String, RemoteAudiobookInfo>{
+          for (final RemoteAudiobookInfo r in remoteAudiobooks)
+            if (r.bookKey.isNotEmpty && (r.contentRevision ?? '').isNotEmpty)
+              r.bookKey: r,
+        };
+    final Set<String> candidates = bothHaveAudio.intersection(
+      remoteByKey.keys.toSet(),
+    );
+    if (candidates.isEmpty) {
+      return const _AudiobookUpdatePlan(
+        push: <String>[],
+        pull: <String, String>{},
+      );
+    }
+    final String sourceId = await remoteAudiobookRevisionSource(_db, backend);
+    final Map<String, RemoteAudiobookRevisionRecord> stored =
+        (await RemoteAudiobookRevisionStore(_db).load()).forSource(sourceId);
+    for (final String bookKey in candidates) {
+      final String key = remoteAudiobookRevisionKeyForBook(bookKey);
+      try {
+        final LocalAudiobookContent? local = await localAudiobookContent(
+          _db,
+          key,
+        );
+        if (local == null) continue;
+        final RemoteAudiobookInfo remote = remoteByKey[bookKey]!;
+        final String remoteRevision = remote.contentRevision!;
+        final RemoteAudiobookRevisionRecord? record = stored[key];
+        switch (decideRemoteAudiobookUpdate(
+          stored: record,
+          sourceId: sourceId,
+          localRevision: local.revision,
+          remoteRevision: remoteRevision,
+          localFingerprint: local.fingerprint,
+          remoteFingerprint: remote.contentFingerprint,
+        )) {
+          case RemoteAudiobookUpdate.none:
+            break;
+          case RemoteAudiobookUpdate.adopt:
+            await recordRemoteAudiobookAdopted(
+              db: _db,
+              client: backend,
+              key: key,
+              hostRevision: remoteRevision,
+              localRevision: local.revision,
+            );
+          case RemoteAudiobookUpdate.push:
+            push.add(bookKey);
+          case RemoteAudiobookUpdate.pull:
+            pull[bookKey] = local.revision;
+          case RemoteAudiobookUpdate.conflict:
+            if (record?.conflictRevision == remoteRevision) break;
+            await recordRemoteAudiobookConflict(
+              db: _db,
+              client: backend,
+              key: key,
+              hostRevision: remoteRevision,
+            );
+            report.errors.add(
+              'live audiobook "$bookKey": this device and the peer have '
+              'different versions and both changed since they last matched; '
+              'kept both. In the book\'s menu, choose "Download update" to use '
+              'the peer\'s version or "Keep this device\'s version" to send '
+              'yours.',
+            );
+        }
+      } catch (e) {
+        _noteDimensionError(report, 'live audiobook update "$bookKey"', e);
+      }
+    }
+    return _AudiobookUpdatePlan(push: push, pull: pull);
+  }
+
+  /// 旧 host 的 PUT 应答不带内容版本（[kAssetContentRevisionHeader]）：推完再读一次清单
+  /// 取 [bookKey] 此刻的版本，给 [recordRemoteAudiobookPush] 记对齐点（host 落盘后按它
+  /// 自己的路径 / 修改时刻重算，本机算不出来）。清单读失败 → null（记录删掉，下一轮当成
+  /// 没有记录重新对齐，不会误判成「host 改过」把刚推上去的再拉回来）。
+  Future<String?> _hostAudiobookRevisionAfterPush(
+    SyncRunReport report,
+    InterconnectSyncBackend backend,
+    String bookKey,
+  ) async {
+    try {
+      for (final RemoteAudiobookInfo r
+          in await backend.listRemoteAudiobooks()) {
+        if (r.bookKey == bookKey) return r.contentRevision;
+      }
+      return null;
+    } catch (e) {
+      _rethrowIfAbortsRound(e);
+      _noteDimensionError(report, 'live audiobook revision after push', e);
+      return null;
+    }
+  }
+}
+
+/// [_SyncOrchestratorAudiobooks._planAudiobookUpdates] 的结果：两端都有音频、只有
+/// 一端改过的书（wire 身份 = bookKey）。
+class _AudiobookUpdatePlan {
+  const _AudiobookUpdatePlan({required this.push, required this.pull});
+
+  /// 只有本机改过：推给 host。
+  final List<String> push;
+
+  /// 只有 host 改过：拉回本机。bookKey → 判定时本机的内容版本（覆盖的前提）。
+  final Map<String, String> pull;
 }

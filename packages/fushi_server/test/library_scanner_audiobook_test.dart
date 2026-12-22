@@ -803,7 +803,7 @@ void main() {
     await scan();
     final String? r1 = await revision();
     expect(r1, isNotNull);
-    expect(r1, startsWith('r1-'));
+    expect(r1, startsWith('r2-'));
 
     expect((await scan()).audiobooksUpdated, 0);
     expect(await revision(), r1, reason: '没变的重扫不写库，版本不变');

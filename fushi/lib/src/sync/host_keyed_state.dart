@@ -446,34 +446,16 @@ Future<void> _mergeAudiobookRevisions(
   final String raw =
       await db.getPref(kInterconnectAudiobookRevisionsPrefKey) ?? '';
   if (raw.isEmpty) return;
-  final Map<String, RemoteAudiobookRevisionRecord> records =
-      decodeRemoteAudiobookRevisions(raw);
+  final RemoteAudiobookRevisionTable table =
+      RemoteAudiobookRevisionTable.decode(raw);
   final Set<String> fromSources = <String>{
     for (final String from in merge.keys)
       '$kInterconnectRemoteLibrarySourceId|$from',
   };
   final String intoSource =
       '$kInterconnectRemoteLibrarySourceId|${merge.into.key}';
-  bool changed = false;
-  final Map<String, RemoteAudiobookRevisionRecord> next =
-      <String, RemoteAudiobookRevisionRecord>{};
-  for (final MapEntry<String, RemoteAudiobookRevisionRecord> e
-      in records.entries) {
-    if (!fromSources.contains(e.value.sourceId)) {
-      next[e.key] = e.value;
-      continue;
-    }
-    changed = true;
-    next[e.key] = RemoteAudiobookRevisionRecord(
-      sourceId: intoSource,
-      revision: e.value.revision,
-    );
-  }
-  if (!changed) return;
-  await db.setPref(
-    kInterconnectAudiobookRevisionsPrefKey,
-    encodeRemoteAudiobookRevisions(next),
-  );
+  if (!table.mergeSources(fromSources, intoSource)) return;
+  await db.setPref(kInterconnectAudiobookRevisionsPrefKey, table.encode());
 }
 
 /// 复习同步 v2 按位置身份（`interconnect:<host 键>`，开了混淆再加 `obfuscated:` 前缀）

@@ -2,6 +2,7 @@
   "remote_audio_source": "Remote audio",
   "remote_book_audiobook_download": "Download audiobook from peer",
   "remote_book_audiobook_download_failed": "Could not download audiobook for this book",
+  "remote_book_audiobook_keep_local": "Keep this device's version",
   "remote_book_audiobook_redownload": "Re-download audiobook from peer",
   "remote_book_audiobook_redownloaded": "Audiobook re-downloaded from peer",
   "remote_book_audiobook_update_available": "Update on peer",

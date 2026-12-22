@@ -174,6 +174,7 @@
   "audiobook_studio_export_hint": "帶章節、封面和字幕的 M4B 檔案",
   "audiobook_studio_export_running": "正在導出…",
   "audiobook_studio_export_unsupported": "目前的 ffmpeg 不支援寫入 M4B 章節",
+  "audiobook_studio_failure_audiobook_changed": "The audiobook changed while this was being made, so nothing was replaced. Retry to replace it, or remove this task to keep it.",
   "audiobook_studio_failure_book_missing": "無法開啟書籍檔案",
   "audiobook_studio_failure_cache_busy": "部分句子正在播放，無法重新生成",
   "audiobook_studio_failure_encode_failed": "音訊編碼失敗",
