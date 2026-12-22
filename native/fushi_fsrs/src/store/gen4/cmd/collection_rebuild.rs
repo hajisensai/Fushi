@@ -45,7 +45,8 @@
 //! 取消、换回、改收别的设备那份、删保留的旧库、删 profile 都要丢掉整份集合，几万条日志一个事务删要占写锁几秒。所以分两步：命令
 //! 自己的事务里只把它从 profile 名下摘走（[bury]：挂到 `rebuild-trash:` 名下、集合标识换掉），从那一刻起谁都看不见；内容由
 //! [sweep] 切成 [SLICE_MS] 左右的小事务删，删完再做字节层收尾，命令等它做完才回。中途进程没了，摘下来的还在那里
-//! （[state] 的 `leftover`），宿主下次调 `collection_rebuild_sweep`、或下一条丢集合的命令接着删。
+//! （[state] 与 `identity` 回包的 `leftover`）：主库每次开一份 profile 都先问 `identity`，宿主看到就在后台调
+//! `collection_rebuild_sweep` 接着删（不占开库的时间）；下一条丢集合的命令也会接着删。
 //!
 //! # 加密记忆跟着走
 //!
@@ -1181,11 +1182,11 @@ fn refuse(t: &Truth<'_>, items: &Items, s: &Staged, req: &Value) -> Result<Optio
         return Ok((!same).then(stale));
     }
     // 以下比的是切换之后的样子：两边的彻底清除都补过（[carry]，切换的写事务里现做）。
-    let plan = carry::plan(t, items, s)?;
+    let plan = carry::plan(t, s)?;
     let rewrites = plan.rewrites(t, items, s)?;
     plan.preview(t, items, s)?;
     let untrusted = s.untrusted(t)?;
-    let back = carry::returning(t, items, s.old.col)?;
+    let back = carry::returning(t, items, s.old.col, s.new.col, &plan)?;
     if gaps(items)?.0 == 0 && back.is_empty() && rewrites.is_empty() && untrusted.is_empty() {
         return Ok(None);
     }
@@ -1712,6 +1713,11 @@ fn trash(t: &Truth<'_>) -> Result<Option<i64>, String> {
     }
 }
 
+/// 有没有删到一半的（`identity` 回包给宿主）。
+pub fn leftover(t: &Truth<'_>) -> Result<bool, String> {
+    Ok(trash(t)?.is_some())
+}
+
 /// `collection_rebuild_sweep`：把摘下来的集合一段段删干净，段间放开写锁（文件头「丢掉一份集合」）。没有 = 什么都不做。
 pub fn sweep(c: &G4Core) -> Result<(), String> {
     let slice = Duration::from_millis(if cfg!(test) { 0 } else { SLICE_MS as u64 });
@@ -1883,7 +1889,7 @@ pub fn switch(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
     };
     // 核对之后才到的清除也在这里：[carry::plan] 在这个事务里现算。
     let items = Items::open()?;
-    let carried = carry::plan(t, &items, &s)?.apply(t, &items, &s, now)?;
+    let carried = carry::plan(t, &s)?.apply(t, &items, &s, now)?;
     carry::done(t)?;
     let (old, new, uid) = (s.old, s.new, staging_uid(profile));
     carry_seals(t, old.col, new.col)?;

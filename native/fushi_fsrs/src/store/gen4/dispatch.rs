@@ -567,7 +567,11 @@ fn run(
         // 改身份 / 别名 / 绑定的写：提交之后按刷新键记的缓存整份作废（`refresh.rs` 文件头「谁推进」）。`identity` 只在
         // 这次真的建了绑定时作废（已在 = 一次读，每轮同步都走）。
         "identity" => {
-            let v = identity(c, profile, req)?;
+            let mut v = identity(c, profile, req)?;
+            // 上次删到一半的集合：请宿主接着删（`cmd/collection_rebuild.rs`「丢掉一份集合」）。
+            if c.read(cmd::collection_rebuild::leftover)? {
+                v["leftover"] = json!(true);
+            }
             if v.get("bindingChanged").is_some() {
                 c.refresh_invalidate(profile);
             }
@@ -608,9 +612,7 @@ fn run(
             cmd::collection_rebuild::sweep(c)?;
             v
         }
-        "collection_rebuild_sign" => {
-            c.read(|t| cmd::collection_rebuild::sign(t, profile, req))?
-        }
+        "collection_rebuild_sign" => c.read(|t| cmd::collection_rebuild::sign(t, profile, req))?,
         "collection_rebuild_offer" => {
             c.read(|t| cmd::collection_rebuild::offer(t, profile, req))?
         }
@@ -644,8 +646,8 @@ fn run(
                 }
             })?;
             let tally = Tally::take(&mut v);
+            // 换下来的那份分批删由宿主接着调 `collection_rebuild_sweep`：这两条占着宿主的写锁，不能在这里删。
             c.refresh_note(profile, tally, true);
-            cmd::collection_rebuild::sweep(c)?;
             v
         }
         // ------------------------------------------------------------ profile 数据（cmd/profile_data.rs）

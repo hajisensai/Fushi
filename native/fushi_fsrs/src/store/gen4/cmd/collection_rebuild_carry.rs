@@ -2,12 +2,13 @@
 //!
 //! 清除只在它落进的那个集合里生效；重建之后同一份内容在另一个集合里还有一份，清除不跟过去，内容就从那边回来。三处补：
 //!
-//! 1. **切换到别的设备重建好的那份时**（[plan] / [apply]，[super::switch] 的写事务里现算现做，不靠之前的核对）：现在这份库里
-//!    已经清掉的——本机清的、受信设备同步来的——在新集合里再清一遍；反过来，新集合里受信设备清掉的，在就要留作旧库的这份里
-//!    也清掉（同一个集合里收到这条清除时的结果就是这样）。清除之后又写过东西的（[Gone::rewritten]），另一边的那份分不出是清除
-//!    之前的旧内容还是对方后来改的——时刻是各设备自己报的，不能拿来判——所以两边只要不同就一律清掉、换成清除那一边现在的内容，
-//!    并且一定先给用户看过（[Plan::rewrites]）。两边都清除后又写过的，哪边都没有清除之前的内容，按普通差异算。核对（[super::refuse]）先按同一份 [Plan] 把两侧的内容表改成清完之后的样子（[Plan::preview]）再比，用户看到
-//!    的差异就是切换之后的差异。
+//! 1. **切换到别的设备重建好的那份时**（[plan] / [apply]，[super::switch] 的写事务里现算现做，不靠之前的核对）：一边清掉过、另一边
+//!    没有清过的实体，另一边也清：本机清的、受信设备同步来的在新集合里清；新集合里受信设备清掉的，在就要留作旧库的这份里清（同一个
+//!    集合里收到这条清除时的结果就是这样）。清除之后又写过东西的（[Gone::rewritten]），另一边连历史一起清、换成清除那一边现在的
+//!    内容——不管眼下的内容是不是已经相同：历史里仍有清除之前的原文；另一边那份是旧内容还是对方后来改的也分不出（时刻是各设备自己
+//!    报的，不能拿来判），所以眼下不同的一定先给用户看过（[Plan::rewrites]）。两边都清过的互不再动：哪边都没有清除之前的内容，剩下的
+//!    是清除之后写的，按普通差异给用户看（[returning]）。核对（[super::refuse]）先按同一份 [Plan] 把两侧的内容表改成清完之后的样子
+//!    （[Plan::preview]）再比，用户看到的差异就是切换之后的差异。
 //! 2. **切换之后**（[settle]，每个写事务提交之前）：现在的库里又有内容被清除（不管哪台设备发的），保留着的旧集合一起清。本机
 //!    `purge` 命令不走这里：它自己问用户要不要连旧库一起清（[super::purge_kept]）。
 //! 3. 建暂存集合期间：[super::purge_kept] 与抹除计数。
@@ -24,6 +25,13 @@ use crate::store::gen4::derive::LOOKUP_TARGET;
 pub(super) struct Gone {
     pub(super) dead: BTreeSet<(i64, Ref)>,
     pub(super) rewritten: BTreeSet<(i64, Ref)>,
+}
+
+impl Gone {
+    /// 清过的全部。
+    fn all(&self) -> BTreeSet<(i64, Ref)> {
+        self.dead.union(&self.rewritten).cloned().collect()
+    }
 }
 
 pub(super) fn gone(ix: &mut Index<'_, '_>) -> Result<Gone, String> {
@@ -45,6 +53,33 @@ pub(super) fn gone(ix: &mut Index<'_, '_>) -> Result<Gone, String> {
             &mut out.dead
         };
         set.insert((kind as i64, canon));
+    }
+    Ok(out)
+}
+
+/// 集合 [col] 里有别的设备（受信）清过的实体。
+fn purged_by_others(t: &Truth<'_>, col: i64) -> Result<BTreeSet<(i64, Ref)>, String> {
+    let me = t.self_identity(col)?.map(|s| s.device);
+    let mut own = Vec::new();
+    for d in t.devices(col)? {
+        if Some(d.id) == me {
+            own.push(d.dev);
+        }
+    }
+    let ix = Index::new(t, col);
+    let mut stmt = t
+        .conn()
+        .prepare_cached("SELECT ekind, ent, k FROM purge_ix WHERE col = ?1 AND state = 1")
+        .map_err(sql)?;
+    let rows = stmt
+        .query_map([col], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)?)))
+        .map_err(sql)?;
+    let mut out = BTreeSet::new();
+    for r in rows {
+        let (kind, ent, k): (i64, Ref, i64) = r.map_err(sql)?;
+        if kind != LOOKUP_TARGET && !own.contains(&(k >> 40)) {
+            out.insert((kind, ix.canonical(&ent)?));
+        }
     }
     Ok(out)
 }
@@ -136,12 +171,16 @@ fn differs(
     Ok(out)
 }
 
-/// [from] 里清掉了、[to] 里还有的实体。
-fn left_in(t: &Truth<'_>, from: &Gone, to: i64) -> Result<Vec<(i64, Ref)>, String> {
+/// [erased]（在另一个集合里清过的实体）里，集合 [to] 里还有的、而 [to] 自己没有清过的（[there] = `gone(to)`）。
+fn left_in(
+    t: &Truth<'_>,
+    erased: &BTreeSet<(i64, Ref)>,
+    to: i64,
+    there: &BTreeSet<(i64, Ref)>,
+) -> Result<Vec<(i64, Ref)>, String> {
     let mut ix = Index::new(t, to);
-    let there = gone(&mut ix)?.dead;
-    let mut out = Vec::new();
-    for (k, id) in &from.dead {
+    let mut out = BTreeSet::new();
+    for (k, id) in erased {
         let (kind, canon) = (EntKind::ALL[*k as usize], ix.canonical(id)?);
         if there.contains(&(*k, canon.clone())) {
             continue;
@@ -150,10 +189,10 @@ fn left_in(t: &Truth<'_>, from: &Gone, to: i64) -> Result<Vec<(i64, Ref)>, Strin
             || !ix.class_winners(kind, &canon)?.is_empty()
             || (kind == EntKind::Note && !ix.class_tags(&canon)?.is_empty())
         {
-            out.push((*k, canon));
+            out.insert((*k, canon));
         }
     }
-    Ok(out)
+    Ok(out.into_iter().collect())
 }
 
 /// [from] 里清掉了、此刻也确实没有、[to] 里还有的查词。清掉它的作者不用再核：内容只在作者受信时才会落成空洞（`weigh.rs`），受信
@@ -175,36 +214,36 @@ fn lookups_left_in(t: &Truth<'_>, from: i64, to: i64) -> Result<Vec<Ref>, String
 
 /// 切换到收下来的 [s] 之前两边各要补清什么（文件头第 1 条）。自己建的那份不用：它就是照现在的库建的，之后的清除另有
 /// [super::Staged::current] 管。
-pub(super) fn plan(t: &Truth<'_>, items: &Items, s: &Staged) -> Result<Plan, String> {
+pub(super) fn plan(t: &Truth<'_>, s: &Staged) -> Result<Plan, String> {
     let mut p = Plan::default();
     if s.built() {
         return Ok(p);
     }
     let (old, new) = (s.old.col, s.new.col);
-    let mut ix = Index::new(t, old);
-    let here = gone(&mut ix)?;
-    p.new_dead = left_in(t, &here, new)?;
-    p.new_lookups = lookups_left_in(t, old, new)?;
+    let here = gone(&mut Index::new(t, old))?;
     let there = gone(&mut Index::new(t, new))?;
-    let both = |e: &(i64, Ref)| here.rewritten.contains(e) && there.rewritten.contains(e);
-    for e in here.rewritten.iter().filter(|e| !both(e)) {
-        if differs(t, items, old, new, e)? {
-            p.new_rewrite.push(e.clone());
-        }
-    }
-    p.old_dead = left_in(t, &there, old)?;
-    for e in there.rewritten.iter().filter(|e| !both(e)) {
-        // 旧集合这边也清掉了：没有要补的，新写的在新集合里。
-        if !here.dead.contains(e) && differs(t, items, new, old, e)? {
-            p.old_rewrite.push(e.clone());
-        }
-    }
+    let cleared_old = here.all();
+    // 收到一半时本机已经往新集合里清过一遍（[super::purge_kept]），之后才收到的那部分它没见过、还留着：只有别人在那里清过
+    // 之后写的才不动，本机清过的照样再清、清完再写过的照样写上。
+    let by_others = purged_by_others(t, new)?;
+    let cleared_new: BTreeSet<_> = there
+        .rewritten
+        .iter()
+        .filter(|e| by_others.contains(e))
+        .chain(&there.dead)
+        .cloned()
+        .collect();
+    p.new_dead = left_in(t, &here.dead, new, &cleared_new)?;
+    p.new_rewrite = left_in(t, &here.rewritten, new, &by_others)?;
+    p.new_lookups = lookups_left_in(t, old, new)?;
+    p.old_dead = left_in(t, &there.dead, old, &cleared_old)?;
+    p.old_rewrite = left_in(t, &there.rewritten, old, &cleared_old)?;
     p.old_lookups = lookups_left_in(t, new, old)?;
     Ok(p)
 }
 
 impl Plan {
-    /// 要换成清除那一边现在的内容的：每条是哪个实体、被换掉的那份的摘要。切换之前必须先给用户看过。
+    /// 要换成清除那一边现在的内容、而眼下两边不同的：每条是哪个实体、被换掉的那份的摘要。切换之前必须先给用户看过。
     pub(super) fn rewrites(
         &self,
         t: &Truth<'_>,
@@ -212,11 +251,12 @@ impl Plan {
         s: &Staged,
     ) -> Result<Vec<Value>, String> {
         let mut out = Vec::new();
-        for (list, col) in [
-            (&self.new_rewrite, s.new.col),
-            (&self.old_rewrite, s.old.col),
-        ] {
+        let (old, new) = (s.old.col, s.new.col);
+        for (list, from, col) in [(&self.new_rewrite, old, new), (&self.old_rewrite, new, old)] {
             for e in list {
+                if !differs(t, items, from, col, e)? {
+                    continue;
+                }
                 scan_one(t, items, col, SIDE_NEW, e)?;
                 out.push(json!([
                     e.0,
@@ -400,14 +440,12 @@ pub(in crate::store::gen4) fn settle(t: &Truth<'_>) -> Result<(), String> {
                         .any(|r| r.0 == col && r.1 == LOOKUP_TARGET && r.2 == *id)
                 })
                 .collect();
-            purge_there(t, k, &left_in(t, &g, k)?, &lookups, now)?;
-            let mut stale = Vec::new();
-            for e in &g.rewritten {
-                if differs(t, &items, col, k, e)? {
-                    stale.push(e.clone());
-                }
-            }
-            replace_there(t, &items, col, k, &stale, now)?;
+            // 旧集合自己以前清过、又写过的照样清：那可能就是这次清掉的内容（重建之前两边是同一份）。
+            let there = gone(&mut Index::new(t, k))?.dead;
+            let dead = left_in(t, &g.dead, k, &there)?;
+            let rewrite = left_in(t, &g.rewritten, k, &there)?;
+            purge_there(t, k, &dead, &lookups, now)?;
+            replace_there(t, &items, col, k, &rewrite, now)?;
         }
     }
     done(t)
@@ -429,9 +467,15 @@ fn now_ms() -> i64 {
         .map_or(0, |d| d.as_millis() as i64)
 }
 
-/// 1 侧多出来、而 0 侧明确拿掉过的：删掉的标签，与查词清除记录说不清是哪条的（`erased` 有之前清的）。返回这些行的键。
+/// 1 侧多出来、而 0 侧明确拿掉过的：这里清掉、对方也清过之后又写了的实体，删掉的标签，与查词清除记录说不清是哪条的（`erased` 有之前清的）。返回这些行的键。
 /// 对方后来新加的内容不算。
-pub(super) fn returning(t: &Truth<'_>, items: &Items, old: i64) -> Result<Vec<Vec<u8>>, String> {
+pub(super) fn returning(
+    t: &Truth<'_>,
+    items: &Items,
+    old: i64,
+    new: i64,
+    plan: &Plan,
+) -> Result<Vec<Vec<u8>>, String> {
     let ix = Index::new(t, old);
     let unclear = unclear_lookups_until(t, old)?;
     let mut tag_known = t
@@ -446,10 +490,19 @@ pub(super) fn returning(t: &Truth<'_>, items: &Items, old: i64) -> Result<Vec<Ve
              ORDER BY b.key",
         )
         .map_err(sql)?;
+    let mut out = Vec::new();
+    let there = gone(&mut Index::new(t, new))?.rewritten;
+    for e in &gone(&mut Index::new(t, old))?.dead {
+        // 切换时会清掉的不算。
+        if there.contains(e) && !plan.new_dead.contains(e) {
+            scan_one(t, items, new, SIDE_NEW, e)?;
+            out.push(summary(items, SIDE_NEW)?["digest"].to_string().into_bytes());
+        }
+    }
+    items.clear(SIDE_NEW)?;
     let mut rows = stmt
         .query([What::Tag as i64, What::Lookup as i64])
         .map_err(sql)?;
-    let mut out = Vec::new();
     while let Some(r) = rows.next().map_err(sql)? {
         let bytes: Vec<u8> = r.get(2).map_err(sql)?;
         let back = match Body4::decode(r.get(1).map_err(sql)?, BODY_FMT, &bytes) {

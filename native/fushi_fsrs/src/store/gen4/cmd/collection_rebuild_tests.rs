@@ -786,6 +786,8 @@ fn dropping_the_staged_library_always_scrubs_the_files() {
             T1 + 11,
             json!({"collection": s["retained"]}),
         );
+        // 换下来的那份由宿主接着删（写锁之外）。
+        run(d.h, "collection_rebuild_sweep", T1 + 11, json!({}));
     });
     begin_ok(d.h, T1 + 12);
     scrubbed("profile_purge", &mut || {
@@ -1671,4 +1673,241 @@ fn staged_and_kept_copies_are_not_counted_as_notes() {
     assert_eq!(count(), before);
     switch_ok(d.h, T1 + 5, &v["digest"]);
     assert_eq!(count(), before);
+}
+
+// ---------------------------------------------------------------------- 彻底清除的矩阵
+
+/// 内容此刻在哪一份里。
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Held {
+    /// 本机自己建的暂存。
+    Built,
+    /// 收下的暂存，清的时候什么都还没收到 / 已经收齐。
+    Receiving,
+    Received,
+    /// 保留的旧库。
+    Kept,
+    /// 等着删的。
+    Trash,
+}
+
+/// 清完之后。
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum After {
+    Gone,
+    /// 又写了，与清掉之前最后的样子不同 / 相同（历史里都有要清的原文）。
+    Rewritten,
+    Same,
+}
+
+const SECRET: &str = "secret-history";
+const LAST: &str = "last-text";
+
+/// 清掉 [N3] 与全部查词；[after] 要写的话再写。
+fn erase(d: &Dev, now: i64, kept: bool, after: After) {
+    for req in [
+        json!({"kind": "note", "entities": [N3], "kept": kept}),
+        json!({"kind": "lookup", "scope": "all", "kept": kept}),
+    ] {
+        run(d.h, "purge", now, req);
+    }
+    match after {
+        After::Gone => {}
+        After::Rewritten => d.write(now + 1, N3, "fresh"),
+        After::Same => d.write(now + 1, N3, LAST),
+    }
+}
+
+/// 换过去；要看的看过就确认。返回看过的数目。
+fn switch_reviewed(d: &Dev, now: i64, verified: &str) -> Value {
+    let mut s = switch_try(d.h, now, verified, None);
+    if s["reason"] == json!("review") {
+        let seen = s["missing"].clone();
+        s = switch_try(d.h, now + 1, verified, Some(&s["review"]));
+        assert_eq!(s["switched"], json!(true), "{s}");
+        return seen;
+    }
+    assert_eq!(s["switched"], json!(true), "{s}");
+    Value::Null
+}
+
+/// 彻底清除 × 内容在哪一份里 × 清完之后 × 谁清的 × 中途断没断：最后本机哪个集合里都没有清掉的原文（历史操作里也没有）、没有清掉的
+/// 查词，现在的库里是清除之后的样子，增量 == 重建。
+#[test]
+fn a_purge_reaches_every_copy_in_every_state() {
+    let mut cells = 0;
+    for held in [
+        Held::Built,
+        Held::Receiving,
+        Held::Received,
+        Held::Kept,
+        Held::Trash,
+    ] {
+        for after in [After::Gone, After::Rewritten, After::Same] {
+            for synced in [false, true] {
+                for crash in [false, true] {
+                    let cell = format!("{held:?} {after:?} synced={synced} crash={crash}");
+                    eprintln!("[matrix] {cell}");
+                    purge_cell(held, after, synced, crash, &cell);
+                    cells += 1;
+                }
+            }
+        }
+    }
+    assert_eq!(cells, 60);
+}
+
+fn purge_cell(held: Held, after: After, synced: bool, crash: bool, cell: &str) {
+    // b 是要查的那台，a 是同步过来清除的那台；互相信任。
+    let a = device("rbma");
+    a.write(T1 + 3, N3, SECRET);
+    a.write(T1 + 4, N3, LAST);
+    let mut b = Dev::new("rbmb");
+    let mut old = Loc::new();
+    sync_all(&[&a, &b], &mut old, T1 + 5, Opts::default());
+    trust_everyone(&a, T1 + 6);
+    let mut new = Loc::new();
+    let mut unclear = 0;
+    let die = |n: i32| {
+        let mut left = n;
+        hooked(move || {
+            left -= 1;
+            if left == 0 {
+                Err("stopped".to_owned())
+            } else {
+                Ok(())
+            }
+        });
+    };
+    match held {
+        Held::Built => {
+            if crash {
+                die(2);
+                err(b.h, "collection_rebuild_begin", T1 + 10, json!({}));
+                unhook();
+            } else {
+                begin_ok(b.h, T1 + 10);
+            }
+            if synced {
+                erase(&a, T1 + 11, false, after);
+                sync_all(&[&a, &b], &mut old, T1 + 13, Opts::default());
+            } else {
+                erase(&b, T1 + 11, false, after);
+            }
+            let v = begin_ok(b.h, T1 + 14);
+            switch_ok(b.h, T1 + 15, &v["digest"]);
+        }
+        Held::Receiving | Held::Received => {
+            let v = begin_ok(a.h, T1 + 10);
+            stage_round(&a, &mut new, T1 + 11);
+            switch_ok(a.h, T1 + 12, &v["digest"]);
+            run(
+                b.h,
+                "collection_rebuild_receive",
+                T1 + 13,
+                offer_from(a.h, &v),
+            );
+            if held == Held::Received {
+                stage_round(&b, &mut new, T1 + 14);
+            }
+            if synced {
+                erase(&a, T1 + 15, false, after);
+                round(&a, &mut new, "loc", T1 + 17, Opts::default());
+            } else {
+                erase(&b, T1 + 15, false, after);
+            }
+            if crash {
+                // 收到一半停下，照状态里的清单接着收。
+                let s = run(b.h, "collection_rebuild_state", T1, json!({}));
+                let offer = s["staging"]["offer"].clone();
+                run(b.h, "collection_rebuild_receive", T1 + 18, offer);
+            }
+            stage_round(&b, &mut new, T1 + 19);
+            let seen = switch_reviewed(&b, T1 + 20, &digest(b.h, &uid()));
+            if held == Held::Receiving && synced {
+                // 对方清掉的查词到这里时已经是空洞，说不出是哪条：不猜着删，算本机独有的给用户看，留在保留的旧库里。
+                assert_eq!(seen["lookups"], json!(1), "{cell}: {seen}");
+                unclear = 1;
+            }
+        }
+        Held::Kept | Held::Trash => {
+            let v = begin_ok(b.h, T1 + 10);
+            stage_round(&b, &mut new, T1 + 11);
+            switch_ok(b.h, T1 + 12, &v["digest"]);
+            let got = receive_all(&b, &a, &v, &mut new, T1 + 13);
+            switch_reviewed(&a, T1 + 15, &got);
+            sync_all(&[&a, &b], &mut new, T1 + 17, Opts::default());
+            let one = json!({"collections": [v["source"]]});
+            let trash = held == Held::Trash;
+            if trash && crash {
+                die(1);
+                err(b.h, "collection_rebuild_discard", T1 + 18, one.clone());
+                unhook();
+                let id = run(b.h, "identity", T1 + 18, json!({}));
+                assert_eq!(id["leftover"], json!(true), "{cell}");
+            }
+            if synced {
+                erase(&a, T1 + 19, false, after);
+                sync_all(&[&a, &b], &mut new, T1 + 21, Opts::default());
+            } else {
+                erase(&b, T1 + 19, true, after);
+            }
+            if trash {
+                if crash {
+                    run(b.h, "collection_rebuild_sweep", T1 + 22, json!({}));
+                } else {
+                    run(b.h, "collection_rebuild_discard", T1 + 22, one);
+                }
+                let id = run(b.h, "identity", T1 + 23, json!({}));
+                assert_eq!(id.get("leftover"), None, "{cell}");
+            }
+        }
+    }
+    let want = match after {
+        After::Gone => None,
+        After::Rewritten => Some("fresh"),
+        After::Same => Some(LAST),
+    };
+    assert_eq!(text(&mut b, N3).as_deref(), want, "{cell}");
+    assert_eq!(bytes_left(&mut b, SECRET), 0, "{cell}");
+    assert_eq!(
+        text(&mut b, N1).as_deref(),
+        Some("一"),
+        "{cell}：别的笔记还在"
+    );
+    let lookups = b.direct(|t, col| {
+        assert_rebuild_is_identity(t, col);
+        t.conn()
+            .query_row("SELECT COUNT(*) FROM lookup_ix", [], |r| r.get::<_, i64>(0))
+            .map_err(|e| e.to_string())
+    });
+    assert_eq!(lookups, unclear, "{cell}");
+}
+
+/// 两边各清过、又各写过：哪边都没有要清的原文，谁的新内容都不悄悄丢——先给用户看，本机的留在保留的旧库里。
+#[test]
+fn contents_written_after_both_sides_purged_are_never_dropped_silently() {
+    for (mine, theirs) in [(true, false), (false, true), (true, true)] {
+        let (a, mut b, v, mut new) = two_with_a_rebuilt("rbbp", |a| a.write(T1 + 3, N3, SECRET));
+        purge(a.h, T1 + 9, false);
+        if theirs {
+            a.write(T1 + 10, N3, "their-new");
+        }
+        round(&a, &mut new, "loc", T1 + 11, Opts::default());
+        purge(b.h, T1 + 12, false);
+        if mine {
+            b.write(T1 + 13, N3, "my-new");
+        }
+        let got = receive_all(&a, &b, &v, &mut new, T1 + 21);
+        let s = switch_try(b.h, T1 + 23, &got, None);
+        assert_eq!(s["reason"], json!("review"), "{mine} {theirs}: {s}");
+        if !mine {
+            assert_eq!(s["missing"]["returning"], json!(1), "{s}");
+        }
+        let s = switch_try(b.h, T1 + 24, &got, Some(&s["review"]));
+        assert_eq!(s["switched"], json!(true), "{s}");
+        assert_eq!(text(&mut b, N3).as_deref(), theirs.then_some("their-new"));
+        assert_eq!(bytes_left(&mut b, SECRET), 0);
+        assert_eq!(bytes_left(&mut b, "my-new") > 0, mine);
+    }
 }
