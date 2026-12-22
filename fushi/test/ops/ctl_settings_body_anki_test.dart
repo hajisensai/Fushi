@@ -1,16 +1,29 @@
 import 'dart:io';
 
+import 'package:drift/native.dart';
+import 'package:flutter/services.dart' show MethodCall, MethodChannel;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/anki/anki_settings_actions.dart';
+import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/anki/ankiconnect_port_repair.dart'
     show AnkiConnectPortWriteStatus;
+import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/dictionary_repository.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/ctl_settings_body_anki.dart';
 import 'package:fushi/src/ops/ctl_settings_body_items.dart';
+import 'package:fushi/src/ops/ctl_settings_routes.dart';
+import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/settings_index.dart' show guardSettingsCliInput;
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_anki/fushi_anki.dart';
-import 'package:fushi_cli/fushi_cli.dart' show CtlFailure;
+import 'package:fushi_cli/fushi_cli.dart' show CtlCall, CtlFailure, CtlRoute;
+import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:material_ui/material_ui.dart';
+
+import '../helpers/test_platform_services.dart';
 
 List<SettingsItem> _allItems() => <SettingsItem>[
   for (final CtlBodyPage page in buildCtlAnkiBodyPages()) ...page.items,
@@ -374,4 +387,226 @@ void main() {
       expect(lapisBackupMessage(null), t.anki_lapis_not_found);
     });
   });
+
+  group('BUG-6326：config run 透传嵌套 ok: false，Anki 动作失败不静默返回 0', () {
+    testWidgets(
+      'lapis_apply / lapis_backup / lapis_restore_factory / create_lapis / '
+      'reposition 的失败 / 部分失败在嵌套 result 与顶层都标出来',
+      (WidgetTester tester) async {
+        final Directory tmpDir = Directory.systemTemp.createTempSync(
+          'ctl_anki_body_test_',
+        );
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+              const MethodChannel('plugins.flutter.io/path_provider'),
+              (MethodCall call) async => tmpDir.path,
+            );
+        addTearDown(() {
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(
+                const MethodChannel('plugins.flutter.io/path_provider'),
+                null,
+              );
+          if (tmpDir.existsSync()) tmpDir.deleteSync(recursive: true);
+        });
+        final FushiDatabase db = FushiDatabase.forTesting(
+          NativeDatabase.memory(),
+        );
+        addTearDown(db.close);
+        final PreferencesRepository prefs = PreferencesRepository(db);
+        await tester.runAsync(prefs.loadFromDb);
+        final DictionaryRepository dictRepo = DictionaryRepository(db);
+        await tester.runAsync(dictRepo.loadFromDb);
+        addTearDown(dictRepo.dispose);
+        final AppModel appModel = AppModel(testPlatformServices())
+          ..wireDatabaseForTesting(db, dictionaryRepository: dictRepo)
+          ..wirePreferencesForTesting(prefs);
+        // 预配一个已选牌组 + 笔记类型，使 Lapis / Reposition 面板可见。
+        final _FailingAnkiRepo repo = _FailingAnkiRepo(
+          const AnkiSettings(
+            selectedDeckId: 1,
+            selectedDeckName: 'Mining',
+            selectedNoteTypeId: 2,
+            selectedNoteTypeName: 'Lapis',
+            availableDecks: <AnkiDeck>[AnkiDeck(id: 1, name: 'Mining')],
+            availableNoteTypes: <AnkiNoteType>[
+              AnkiNoteType(
+                id: 2,
+                name: 'Lapis',
+                fields: <String>['Expression', 'FreqSort'],
+              ),
+            ],
+            fieldMappings: <String, String>{
+              'Expression': '{expression}',
+              'FreqSort': '{frequency-harmonic-rank}',
+            },
+            repositionSource: AnkiRepositionSource.field,
+          ),
+        );
+        final AnkiViewModel vm = AnkiViewModel(repo);
+        late List<CtlRoute> routes;
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: <Override>[
+              appProvider.overrideWith((Ref ref) => appModel),
+              ankiViewModelProvider.overrideWith((Ref ref) => vm),
+            ],
+            child: MaterialApp(
+              navigatorKey: appModel.navigatorKey,
+              home: Consumer(
+                builder: (BuildContext context, WidgetRef ref, Widget? _) {
+                  routes = buildSettingsCtlRoutes(
+                    OpContext(ref: ref, focusMainWindow: () async {}),
+                  );
+                  return const SizedBox.shrink();
+                },
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        Future<Map<String, Object?>> runAction(
+          String suffix, {
+          Map<String, Object?> body = const <String, Object?>{},
+        }) async {
+          final CtlRoute route = routes.singleWhere(
+            (CtlRoute r) =>
+                r.method == 'POST' &&
+                r.pattern == '/api/admin/settings/:key/run',
+          );
+          final Object? raw = await tester.runAsync<Object?>(
+            () => route.invoke(
+              CtlCall(
+                method: 'POST',
+                path: '/api/admin/settings/$kCtlAnkiIdPrefix$suffix/run',
+                params: <String, String>{'key': '$kCtlAnkiIdPrefix$suffix'},
+                body: body,
+              ),
+            ),
+          );
+          return (raw! as Map<Object?, Object?>).cast<String, Object?>();
+        }
+
+        // 1. lapis_apply → notFound
+        final Map<String, Object?> applyRes = await runAction('lapis_apply');
+        expect(applyRes['ok'], isFalse);
+        expect((applyRes['result']! as Map)['result'], 'notFound');
+        expect((applyRes['result']! as Map)['ok'], isFalse);
+
+        // 2. lapis_backup → outcome == null
+        final Map<String, Object?> backupRes = await runAction('lapis_backup');
+        expect(backupRes['ok'], isFalse);
+        expect((backupRes['result']! as Map)['ok'], isFalse);
+
+        // 3. lapis_restore_factory → notFound
+        final Map<String, Object?> restoreRes = await runAction(
+          'lapis_restore_factory',
+          body: const <String, Object?>{'confirm': true},
+        );
+        expect(restoreRes['ok'], isFalse);
+        expect((restoreRes['result']! as Map)['result'], 'notFound');
+        expect((restoreRes['result']! as Map)['ok'], isFalse);
+
+        // 4. create_lapis → failed
+        final Map<String, Object?> createRes = await runAction('create_lapis');
+        expect(createRes['ok'], isFalse);
+        expect((createRes['result']! as Map)['outcome'], 'failed');
+        expect((createRes['result']! as Map)['ok'], isFalse);
+
+        // 5. reposition → 写成 1 张、失败 1 张：部分失败，不算整体失败
+        final Map<String, Object?> repoRes = await runAction(
+          'reposition',
+          body: const <String, Object?>{
+            'confirm': true,
+            'args': <String, Object?>{'source': 'field'},
+          },
+        );
+        expect(repoRes.containsKey('ok'), isFalse);
+        expect(repoRes['partial'], isTrue);
+        expect((repoRes['result']! as Map)['failed'], 1);
+        expect((repoRes['result']! as Map)['partial'], isTrue);
+      },
+    );
+  });
+}
+
+class _FailingAnkiRepo extends BaseAnkiRepository {
+  _FailingAnkiRepo(this._settings);
+
+  AnkiSettings _settings;
+
+  @override
+  bool get supportsNoteTypeEditing => true;
+
+  @override
+  bool get supportsDeckReposition => true;
+
+  @override
+  Future<AnkiSettings> loadSettings() async => _settings;
+
+  @override
+  Future<void> saveSettings(AnkiSettings settings) async {
+    _settings = settings;
+  }
+
+  @override
+  Future<AnkiFetchResult> fetchConfiguration() async =>
+      const AnkiFetchResult.error('offline');
+
+  @override
+  Future<bool> createDeck(String name) async => false;
+
+  @override
+  Future<bool> createNoteType(AnkiNoteTypeTemplate template) async => false;
+
+  @override
+  Future<AnkiNoteTypeDefinition?> readNoteTypeDefinition(
+    String modelName,
+  ) async => null;
+
+  @override
+  Future<List<AnkiCardInfo>> listNewCards(String deckName) async =>
+      <AnkiCardInfo>[
+        AnkiCardInfo(
+          cardId: 101,
+          noteId: 1,
+          ord: 0,
+          deckName: 'Mining',
+          modelName: 'Lapis',
+          queue: 0,
+          type: 0,
+          due: 5,
+          fields: <String, String>{'Expression': '猫', 'FreqSort': '10'},
+        ),
+        AnkiCardInfo(
+          cardId: 102,
+          noteId: 2,
+          ord: 0,
+          deckName: 'Mining',
+          modelName: 'Lapis',
+          queue: 0,
+          type: 0,
+          due: 1,
+          fields: <String, String>{'Expression': '犬', 'FreqSort': '20'},
+        ),
+      ];
+
+  @override
+  Future<AnkiCardDueWriteResult> setNewCardPositions(
+    List<AnkiCardDueUpdate> updates,
+  ) async => const AnkiCardDueWriteResult(
+    written: 1,
+    failures: <int, String>{102: 'invalidState'},
+  );
+
+  @override
+  Future<MineOutcome> mineEntry({
+    required String rawPayloadJson,
+    required AnkiMiningContext context,
+  }) async => const MineOutcome.notConfigured();
+
+  @override
+  Future<bool> isDuplicate(String expression, String reading) async => false;
 }

@@ -310,6 +310,17 @@ class _GeminiStreamAccumulator implements AiWireStreamAccumulator {
   final Map<Object?, Object?> _extra = <Object?, Object?>{};
   final Map<Object?, Object?> _top = <Object?, Object?>{};
 
+  /// 提示词被拦时没有候选、也就没有 `finishReason`，`blockReason` 就是收尾。
+  /// 函数调用整片到达，不会停在半截。
+  @override
+  AiWireStreamEnd get end {
+    final Object? feedback = _top['promptFeedback'];
+    final bool blocked = feedback is Map && feedback['blockReason'] != null;
+    return _finishReason != null || blocked
+        ? AiWireStreamEnd.marked
+        : AiWireStreamEnd.unmarked;
+  }
+
   @override
   bool add(AiSseEvent event) {
     final Map<Object?, Object?>? chunk = aiSseJson(event.data);
@@ -330,7 +341,7 @@ class _GeminiStreamAccumulator implements AiWireStreamAccumulator {
     if (first is! Map) return false;
     _sawCandidate = true;
     final Object? finish = first['finishReason'];
-    if (finish is String) _finishReason = finish;
+    if (finish is String && finish.isNotEmpty) _finishReason = finish;
     for (final MapEntry<Object?, Object?> e in first.entries) {
       if (e.key != 'content' && e.key != 'finishReason' && e.value != null) {
         _extra[e.key] = e.value;

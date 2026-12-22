@@ -12,6 +12,7 @@ import 'package:fushi/src/media/collections/collection_one_key_sort.dart'
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/ops/ctl_library_entries.dart';
 import 'package:fushi/src/ops/ctl_library_shelf.dart';
+import 'package:fushi/src/ops/ctl_write_outcome.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
 /// 合集「定序」路由：手动定序与一键排序（含 AI）。与合集的列出 / 详情 / 建删改 /
@@ -243,24 +244,29 @@ Map<String, Object?> collectionAiOutcomeJson(
   CollectionAiOrderOutcome outcome, {
   required bool dryRun,
   Map<String, String> keys = const <String, String>{},
-}) => <String, Object?>{
-  'id': collectionId,
-  'status': outcome.status.name,
-  'changed': outcome.changed,
-  'persisted': outcome.persisted,
-  'dryRun': dryRun,
-  if (outcome.failure != null) 'failure': outcome.failure,
-  'order': <Map<String, Object?>>[
-    for (final CollectionAiOrderEntry e in outcome.order)
-      <String, Object?>{
-        'key':
-            keys[_rawKey(e.mediaType, e.entryKey)] ??
-            _rawKey(e.mediaType, e.entryKey),
-        'title': e.title,
-        'ambiguous': e.ambiguous,
-      },
-  ],
-};
+}) => ctlWriteOutcome(
+  <String, Object?>{
+    'id': collectionId,
+    'status': outcome.status.name,
+    'changed': outcome.changed,
+    'persisted': outcome.persisted,
+    'dryRun': dryRun,
+    if (outcome.failure != null) 'failure': outcome.failure,
+    'order': <Map<String, Object?>>[
+      for (final CollectionAiOrderEntry e in outcome.order)
+        <String, Object?>{
+          'key':
+              keys[_rawKey(e.mediaType, e.entryKey)] ??
+              _rawKey(e.mediaType, e.entryKey),
+          'title': e.title,
+          'ambiguous': e.ambiguous,
+        },
+    ],
+  },
+  failed:
+      outcome.status == CollectionAiOrderStatus.failed ||
+      outcome.status == CollectionAiOrderStatus.invalidReply,
+);
 
 Future<void> _markManual(FushiDatabase db, int collectionId) => db.setPref(
   collectionDetailSortPrefKey(collectionId),

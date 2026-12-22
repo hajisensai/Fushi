@@ -13,6 +13,7 @@ import 'package:fushi/src/creator/fields/frequency_field.dart'
     show FrequencyField;
 import 'package:fushi/src/creator/fields/pitch_accent_field.dart'
     show PitchAccentField;
+import 'package:fushi/src/ops/ctl_write_outcome.dart';
 
 /// dictionary 域控制通道的纯函数部分：词典 / 查词结果 / Anki 配置的 JSON 投影、
 /// 按名定位词典、重排序与制卡字段拼装。不碰 [AppModel]，便于单测。
@@ -399,21 +400,26 @@ PendingMineRow resolveCtlPendingMine(List<PendingMineRow> rows, String query) {
 
 /// 一次补发结果的投影。
 Map<String, Object?> ctlFlushReportJson(PendingFlushReport report) =>
-    <String, Object?>{
-      'delivered': report.delivered,
-      'failed': report.failed,
-      'remaining': report.remaining,
-      'unreachable': report.unreachable,
-      'skipped': report.skipped,
-      'awaitingConfirmation': report.awaitingConfirmation,
-      // 停下 / 失败的原因：稳定码 + 后端原文（诊断用，不本地化）。
-      'stopErrorCode': report.stopOutcome?.errorCode,
-      'stopError': report.stopOutcome?.errorDetail,
-      'failureErrorCode': report.failureOutcome?.errorCode,
-      'failureError': report.failureOutcome?.errorDetail,
-      // 送达的卡带回的提示（如「保存到」被主机退回默认，BUG-4287）。
-      'notice': ?report.notice,
-    };
+    ctlWriteOutcome(
+      <String, Object?>{
+        'delivered': report.delivered,
+        'failed': report.failed,
+        'remaining': report.remaining,
+        'unreachable': report.unreachable,
+        'skipped': report.skipped,
+        'awaitingConfirmation': report.awaitingConfirmation,
+        // 停下 / 失败的原因：稳定码 + 后端原文（诊断用，不本地化）。
+        'stopErrorCode': report.stopOutcome?.errorCode,
+        'stopError': report.stopOutcome?.errorDetail,
+        'failureErrorCode': report.failureOutcome?.errorCode,
+        'failureError': report.failureOutcome?.errorDetail,
+        // 送达的卡带回的提示（如「保存到」被主机退回默认，BUG-4287）。
+        'notice': ?report.notice,
+      },
+      failed:
+          report.delivered == 0 && (report.failed > 0 || report.unreachable),
+      partial: report.failed > 0 || report.unreachable,
+    );
 
 /// 词典内容语言覆盖的取值：`auto`（或 `-`）= 恢复自动（null），其余当 BCP-47 码原样用。
 String? ctlParseLanguageOverride(String raw) {

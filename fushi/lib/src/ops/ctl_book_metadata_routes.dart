@@ -435,10 +435,15 @@ Map<String, BookArtSeriesPin> _pins(CtlCall call) {
 typedef BookMetadataFacadeFactory =
     BookMetadataScrapeFacade Function({RakutenBooksCredentials? rakuten});
 
-/// 测试接缝：路由用它造门面（测试注入离线 scraper / 下载桩）。
+/// 测试接缝：路由与撤销共用它造门面（测试注入离线 scraper / 下载桩 / 附加图目录）。
 @visibleForTesting
 BookMetadataFacadeFactory bookMetadataFacadeFactory =
     BookMetadataScrapeFacade.new;
+
+/// 构造当前配置（或测试注入）的 [BookMetadataScrapeFacade]。
+BookMetadataScrapeFacade createBookMetadataScrapeFacade({
+  RakutenBooksCredentials? rakuten,
+}) => bookMetadataFacadeFactory(rakuten: rakuten);
 
 /// 候选搜索路由（`?source=&query=`）。
 const String kBookMetadataCtlSearch = '/api/admin/book/scrape';

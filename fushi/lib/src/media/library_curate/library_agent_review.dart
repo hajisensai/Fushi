@@ -151,6 +151,12 @@ class LibraryAgentReviewer implements LibraryAgentAutoReviewer {
   Future<void> _save(LibraryAgentReviewState state) =>
       prefs.setLibraryAgentReviewState(state.encode());
 
+  /// 落盘的现值。一场会话要跑几分钟，期间用户可能重新打开开关（设置页写
+  /// [LibraryAgentReviewState.resumed]）：会话之后一律在现值上推进，不拿会话之前
+  /// 读到的那份整份写回（BUG-6320）。
+  LibraryAgentReviewState _load() =>
+      LibraryAgentReviewState.parse(prefs.libraryAgentReviewState);
+
   /// 跑一场会话；抛异常也按失败算（自动路径没人看着，不能因此无限重来）。
   Future<LibraryAgentReviewSessionResult?> _run(String prompt) async {
     try {
@@ -170,9 +176,7 @@ class LibraryAgentReviewer implements LibraryAgentAutoReviewer {
     try {
       final int startedAt = _now();
       final String providerKey = _providerKey();
-      LibraryAgentReviewState state = LibraryAgentReviewState.parse(
-        prefs.libraryAgentReviewState,
-      );
+      LibraryAgentReviewState state = _load();
       // 熔断时记下的提供商已经换掉了：用户改过设置，恢复。
       if (state.paused && state.pausedFor != providerKey) {
         state = state.resumed();
@@ -204,13 +208,13 @@ class LibraryAgentReviewer implements LibraryAgentAutoReviewer {
           if (result == null) return;
           await _save(
             libraryAgentReviewCompleted(result.stopCodes)
-                ? state
+                ? _load()
                       .finishIncremental(
                         newItems: newItems,
                         startedAtMs: startedAt,
                       )
                       .succeeded()
-                : state.failed(nowMs: _now(), providerKey: providerKey),
+                : _load().failed(nowMs: _now(), providerKey: providerKey),
           );
         case LibraryAgentReviewKind.full:
           await _reviewFull(state, startedAt, providerKey);
@@ -251,6 +255,7 @@ class LibraryAgentReviewer implements LibraryAgentAutoReviewer {
         libraryAgentReviewSegmentPrompt(cursor, total: total),
       );
       if (result == null) return;
+      state = _load();
       spent += result.totalTokens;
       if (!libraryAgentReviewCompleted(result.stopCodes)) {
         await _save(state.failed(nowMs: _now(), providerKey: providerKey));

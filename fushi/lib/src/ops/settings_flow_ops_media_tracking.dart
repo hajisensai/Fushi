@@ -4,6 +4,7 @@ import 'package:fushi/src/media/tracking/media_tracking_settings_body.dart';
 import 'package:fushi/src/media/tracking/page/tracking_row_facts.dart';
 import 'package:fushi/src/media/tracking/plugin/bangumi_token_migration.dart'
     show signInBundledBangumiWithToken;
+import 'package:fushi/src/ops/ctl_write_outcome.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -624,14 +625,17 @@ Map<String, Object?> _mappingRecord(MediaTrackingMappingRow m) =>
       'summary': trackingMappingSubtitle(m),
     };
 
-Map<String, Object?> _syncRecord(MediaTrackingSyncResult r) =>
-    <String, Object?>{
-      'success': r.isSuccess,
-      'succeeded': r.succeeded,
-      'failed': r.failed,
-      'pending': r.pending,
-      'unauthorized': r.unauthorized,
-    };
+Map<String, Object?> _syncRecord(MediaTrackingSyncResult r) => ctlWriteOutcome(
+  <String, Object?>{
+    'success': r.isSuccess,
+    'succeeded': r.succeeded,
+    'failed': r.failed,
+    'pending': r.pending,
+    'unauthorized': r.unauthorized,
+  },
+  failed: !r.isSuccess && r.succeeded == 0,
+  partial: !r.isSuccess,
+);
 
 String _required(Map<String, String> fields, String name) {
   final String value = (fields[name] ?? '').trim();

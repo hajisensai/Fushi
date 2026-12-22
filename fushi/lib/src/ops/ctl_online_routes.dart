@@ -60,6 +60,7 @@ import 'package:fushi/src/ops/ctl_online_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/media/video/video_library_delete.dart'
     show VideoLibraryDeleteResult;
+import 'package:fushi/src/ops/ctl_write_outcome.dart';
 import 'package:fushi/src/pages/implementations/interconnect_download_tasks_section.dart'
     show
         canDeleteCompletedDownloadFiles,
@@ -488,14 +489,19 @@ class _OnlineCtl {
     final OnlineSourceKind kind = _kind(call);
     final OnlineSourceHost<Object?, Object?> host = await _host(kind);
     await _hostErrors(host.refreshStores);
-    return <String, Object?>{
-      'kind': kind.name,
-      'available': host.extensionCatalog.length,
-      'errors': <String, String>{
-        for (final ExtensionStoreEntry s in host.extensionStores)
-          if (s.lastError case final String error) s.indexUrl: error,
-      },
+    final Map<String, String> errors = <String, String>{
+      for (final ExtensionStoreEntry s in host.extensionStores)
+        if (s.lastError case final String error) s.indexUrl: error,
     };
+    return ctlBatchOutcome(
+      <String, Object?>{
+        'kind': kind.name,
+        'available': host.extensionCatalog.length,
+        'errors': errors,
+      },
+      done: host.extensionStores.length - errors.length,
+      failed: errors.length,
+    );
   }
 
   // ── 扩展 ────────────────────────────────────────────────────────────────
@@ -636,12 +642,16 @@ class _OnlineCtl {
     final ExtensionBulkReport report = await _hostErrors(
       () => host.installUpdates(only: id == null ? null : <String>{id}),
     );
-    return <String, Object?>{
-      'kind': kind.name,
-      'installed': report.installed,
-      'skipped': report.skipped,
-      'failed': report.failed,
-    };
+    return ctlBatchOutcome(
+      <String, Object?>{
+        'kind': kind.name,
+        'installed': report.installed,
+        'skipped': report.skipped,
+        'failed': report.failed,
+      },
+      done: report.installed.length,
+      failed: report.failed.length,
+    );
   }
 
   Future<Object?> removeExtension(CtlCall call) async {
@@ -1862,13 +1872,13 @@ class _OnlineCtl {
       appModel: appModel,
       item: item,
     );
-    return <String, Object?>{
+    return ctlWriteOutcome(<String, Object?>{
       'id': id,
       'title': item.title,
       'started': result.started,
       if (result.started && result.summary != null) 'message': result.summary,
       if (result.failureReason != null) 'reason': result.failureReason,
-    };
+    }, failed: !result.started);
   }
 
   // ── 播放遥控 ────────────────────────────────────────────────────────────

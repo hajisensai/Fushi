@@ -1241,7 +1241,7 @@ class _CtlModelState {
     final TtsPresetStore store = _tts.store;
     await store.savePresets(<TtsVoicePreset>[...store.loadPresets(), preset]);
     if (call.optBool('use') == true) {
-      await store.setActivePresetId(preset.id);
+      await store.setActivePresetId(preset.id, selected: true);
     } else if (store.activePresetId == null) {
       await store.setFallbackPresetId(preset.id);
     }
@@ -1277,7 +1277,7 @@ class _CtlModelState {
   Future<Object?> activateVoice(String ref) async {
     final TtsPresetStore store = _tts.store;
     final TtsVoicePreset target = resolveCtlTtsPreset(store.loadPresets(), ref);
-    await store.setActivePresetId(target.id);
+    await store.setActivePresetId(target.id, selected: true);
     return _voiceResult('已设为默认', target.id);
   }
 

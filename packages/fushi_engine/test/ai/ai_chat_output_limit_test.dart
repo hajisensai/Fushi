@@ -124,8 +124,9 @@ Object? _toolCallBody(AiWireProtocol protocol, String stop) =>
       },
     };
 
-/// Anthropic 流：一个工具调用的参数只到 [json]，停止原因为 [stop]。
-String _anthropicToolStream(String json, String stop) {
+/// Anthropic 流：一个工具调用的参数只到 [json]，停止原因为 [stop]；[closed] 为假时
+/// 不发 `content_block_stop`（部分兼容端点在截断时就不关块）。
+String _anthropicToolStream(String json, String stop, {bool closed = true}) {
   final StringBuffer out = StringBuffer();
   for (final Map<String, Object?> e in <Map<String, Object?>>[
     <String, Object?>{
@@ -150,7 +151,7 @@ String _anthropicToolStream(String json, String stop) {
         'partial_json': json,
       },
     },
-    <String, Object?>{'type': 'content_block_stop', 'index': 0},
+    if (closed) <String, Object?>{'type': 'content_block_stop', 'index': 0},
     <String, Object?>{
       'type': 'message_delta',
       'delta': <String, Object?>{'stop_reason': stop},
@@ -260,16 +261,18 @@ void main() {
   }
 
   test('Anthropic 流：参数写到一半被截断 → output_limit；没截断却坏掉仍是 bad_response', () async {
-    Future<AiChatTurn> chat(String json, String stop) {
+    int sent = 0;
+    Future<AiChatTurn> chat(String json, String stop, {bool closed = true}) {
       final AiChatClient client = AiChatClient(
         rateLimiter: AiRateLimiter(),
-        client: MockClient(
-          (http.Request request) async => http.Response(
-            _anthropicToolStream(json, stop),
+        client: MockClient((http.Request request) async {
+          sent++;
+          return http.Response(
+            _anthropicToolStream(json, stop, closed: closed),
             200,
             headers: <String, String>{'content-type': 'text/event-stream'},
-          ),
-        ),
+          );
+        }),
       );
       addTearDown(client.close);
       return client.chat(
@@ -282,6 +285,13 @@ void main() {
       chat('{"id":"a', 'max_tokens'),
       _failsWith(kAiOutputLimitCode),
     );
+    // 块没关、参数停在半截，但停止原因说清了是到上限：不当成断流去重发（BUG-6318）。
+    sent = 0;
+    await expectLater(
+      chat('{"id":"a', 'max_tokens', closed: false),
+      _failsWith(kAiOutputLimitCode),
+    );
+    expect(sent, 1);
     await expectLater(chat('{"id":"a', 'tool_use'), _failsWith('bad_response'));
     final AiChatTurn ok = await chat('{"id":"a"}', 'tool_use');
     expect(ok.toolCalls.single.arguments, <String, Object?>{'id': 'a'});
