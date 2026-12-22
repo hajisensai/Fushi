@@ -27,6 +27,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/iptv/iptv_channel_lineup.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -89,7 +90,9 @@ class _IptvLibraryPageState extends State<IptvLibraryPage> {
   bool _stale = true;
   MediaVisibility? _visibility;
   int _loadToken = 0;
-  StreamSubscription<Set<TableUpdate>>? _updates;
+
+  /// 频道行（书库行读缓存）与归组两路变化。
+  final List<StreamSubscription<void>> _updates = <StreamSubscription<void>>[];
   Timer? _reload;
 
   final TextEditingController _searchText = TextEditingController();
@@ -107,16 +110,18 @@ class _IptvLibraryPageState extends State<IptvLibraryPage> {
     super.initState();
     _bindPrefs();
     final FushiDatabase db = widget.repository.database;
-    _updates = db
-        .tableUpdates(
-          TableUpdateQuery.allOf(<TableUpdateQuery>[
-            TableUpdateQuery.onTable(db.videoBooks),
-            TableUpdateQuery.onTable(db.videoProgressRecords),
-            TableUpdateQuery.onTable(db.mediaCollections),
-            TableUpdateQuery.onTable(db.mediaCollectionItems),
-          ]),
-        )
-        .listen((_) => _markStale());
+    _updates
+      ..add(VideoLibraryProjection.of(db).changes().listen((_) => _markStale()))
+      ..add(
+        db
+            .tableUpdates(
+              TableUpdateQuery.allOf(<TableUpdateQuery>[
+                TableUpdateQuery.onTable(db.mediaCollections),
+                TableUpdateQuery.onTable(db.mediaCollectionItems),
+              ]),
+            )
+            .listen((_) => _markStale()),
+      );
   }
 
   void _bindPrefs() {
@@ -153,7 +158,9 @@ class _IptvLibraryPageState extends State<IptvLibraryPage> {
   @override
   void dispose() {
     _reload?.cancel();
-    unawaited(_updates?.cancel());
+    for (final StreamSubscription<void> updates in _updates) {
+      unawaited(updates.cancel());
+    }
     _unavailable.changes.removeListener(_onUnavailableChanged);
     _search.dispose();
     _searchText.dispose();
