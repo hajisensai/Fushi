@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:fushi/src/models/bt_site_preferences.dart';
 import 'package:fushi/src/models/discovery_host.dart';
+import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
@@ -21,10 +22,11 @@ extension BtSiteHost on DiscoveryHost {
   /// 可用 BT 站」暂停的订阅（新站点下一次检查立刻接上，不等节流间隔）。
   Future<void> setBtSites(Iterable<BtSiteConfig> sites) async {
     await context.prefsRepo.setBtSites(sites);
-    await context.downloadCenter.reloadVideoDownloadPipelineRuntime();
+    final DownloadCenterHost downloads = context.downloadCenter;
+    await downloads.reloadVideoDownloadPipelineRuntime();
     await reloadDiscoverySources();
     final VideoDownloadSubscriptionService? subscriptions =
-        context.downloadCenter.videoDownloadSubscriptionService;
+        downloads.videoDownloadSubscriptionService;
     if (subscriptions != null) {
       unawaited(
         subscriptions.wakeBtSiteMissingSubscriptions().catchError(

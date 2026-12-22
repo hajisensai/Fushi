@@ -181,7 +181,7 @@
  "lib/src/settings/port_kill_confirm.dart": 1,
  "lib/src/settings/settings_actions.dart": 11,
  "lib/src/settings/settings_home_page.dart": 4,
- "lib/src/settings/settings_schema_ai.dart": 1,
+ "lib/src/settings/settings_schema_ai_video_download.dart": 1,
  "lib/src/settings/settings_schema_appearance.dart": 7,
  "lib/src/settings/settings_schema_downloads.dart": 1,
  "lib/src/settings/settings_schema_fields.dart": 2,
