@@ -456,16 +456,20 @@ extension _ReaderAudiobook on _ReaderFushiPageState {
     _reapplyLyricsReaderDetached();
   }
 
-  /// 独立 SRT 书的正文语言：`SrtBooks.language`（用户在卡菜单里指定）> 全局默认。
+  /// 独立 SRT 书的正文语言：`SrtBooks.language`（用户在卡菜单里指定）> 所在作品的
+  /// 默认语言 > 全局默认。
   ///
   /// 只对 standalone（无 EPUB backing）有意义——配对 SRT 书的正文由 EpubBooks 行
   /// 承载，语言在开书时就解析过了，这里不去覆盖它。
   Future<void> _applySrtBookLanguage(String uid) async {
     if (uid.isEmpty) return;
-    final SrtBookRow? row = await appModel.database.getSrtBookByUid(uid);
+    final String? declared = await declaredSrtBookContentLanguage(
+      appModel.database,
+      uid,
+    );
     if (!mounted) return;
     final bool changed = _session.setExplicitContentLanguage(
-      row?.language,
+      declared,
       globalDefault: appModel.prefsRepo.defaultContentLanguage,
     );
     appModel.currentLookupLanguage = _session.contentLanguage;

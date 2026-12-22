@@ -1249,6 +1249,64 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
     ),
   );
 
+  /// 设 / 清整部作品的默认内容语言（schema v189）。只写合集这一行：成员没有自己的
+  /// 语言时读取侧继承（[WorkContentLanguages]），成员已设的值不动。[language] 为 null
+  /// = 清除；清除同样推进戳，才能跨端胜过对端的旧值。
+  ///
+  /// 戳按 [localSyncStampAfter] 推进：同一毫秒内连改两次、或同步来过一个略快的戳时，
+  /// 用户这次改动仍然是最新的。
+  Future<void> updateMediaCollectionContentLanguage(
+    int id,
+    String? language, {
+    int? nowMs,
+  }) => _writableCollectionId(id).then(
+    (int id) => transaction(() async {
+      final MediaCollectionRow? row = await getMediaCollectionById(id);
+      if (row == null) return;
+      await setMediaCollectionContentLanguageState(
+        id,
+        language: language,
+        updatedAtMs: localSyncStampAfter(
+          row.contentLanguageUpdatedAt ?? 0,
+          nowMs: nowMs ?? DateTime.now().millisecondsSinceEpoch,
+        ),
+      );
+    }),
+  );
+
+  /// 同步应用 / 合集合并拆分专用：把作品级内容语言与它的戳原样落库（不写 now）。
+  Future<void> setMediaCollectionContentLanguageState(
+    int id, {
+    required String? language,
+    required int? updatedAtMs,
+  }) {
+    final String tag = language?.trim() ?? '';
+    return (update(
+      mediaCollections,
+    )..where((t) => t.id.equals(_persistedCollectionId(id)))).write(
+      MediaCollectionsCompanion(
+        contentLanguage: Value<String?>(tag.isEmpty ? null : tag),
+        contentLanguageUpdatedAt: Value<int?>(updatedAtMs),
+      ),
+    );
+  }
+
+  /// 成员从 [source] 搬进 / 拆进 [targetId]（合并、按季拆分、改派）时把作品级内容语言
+  /// 带过去，否则这些成员会悄悄失去继承值。目标自己设过（含设过又清掉）的不动。
+  Future<void> carryCollectionContentLanguage({
+    required int targetId,
+    required MediaCollectionRow source,
+  }) async {
+    if (source.contentLanguage == null || source.id == targetId) return;
+    final MediaCollectionRow? target = await getMediaCollectionById(targetId);
+    if (target == null || target.contentLanguageUpdatedAt != null) return;
+    await setMediaCollectionContentLanguageState(
+      targetId,
+      language: source.contentLanguage,
+      updatedAtMs: source.contentLanguageUpdatedAt,
+    );
+  }
+
   /// 新建合集，返回自增 id。sortOrder 默认排末尾（现有最大 +1，空表 0）。同事务清
   /// 同自然键的合集级删除墓碑（重建 = 撤销删除，仿插书清书墓碑 [insertEpubBook]
   /// 一律；不清成员墓碑——成员重加走 [addToCollection] 逐键清）。

@@ -301,6 +301,35 @@ void main() {
     expect((await db.getAllMediaCollections()).length, 1, reason: '不新建合集');
   });
 
+  testWidgets('批量内容语言：书、字幕书写自己的语言，合集写作品默认语言', (WidgetTester tester) async {
+    await seedEpub('looseKey', '散书');
+    await seedSrt('srtUid', '字幕书');
+    await seedEpub('memberKey', '成员书');
+    final int cid = await db.createMediaCollection('一套书');
+    await db.addToCollection(cid, MediaKind.epub, 'memberKey');
+
+    await pumpPage(tester);
+    await enterSelectionMode(tester);
+    await tester.tap(find.text('一套书'));
+    await tester.pumpAndSettle();
+    await tester.tap(epubCard('looseKey'));
+    await tester.pumpAndSettle();
+    await tester.tap(srtCard('srtUid'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey<String>('reader_shelf_batch_language')),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('日本語 (ja)'));
+    await tester.pumpAndSettle();
+
+    expect((await db.getMediaCollectionById(cid))!.contentLanguage, 'ja');
+    expect((await db.getEpubBook('looseKey'))!.language, 'ja');
+    expect((await db.getSrtBookByUid('srtUid'))!.language, 'ja');
+    expect((await db.getEpubBook('memberKey'))!.language, isNull);
+    expect(await declaredBookContentLanguage(db, 'memberKey'), 'ja');
+  });
+
   testWidgets('块4：选中合集 → 解散（deleteMediaCollection 不删 EPUB 本体）', (
     WidgetTester tester,
   ) async {

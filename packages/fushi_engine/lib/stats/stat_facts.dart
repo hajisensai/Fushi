@@ -496,6 +496,9 @@ const String kStatFactsIsolateDebugName = 'stat-facts';
 ///
 /// [scope]：只读一个域 / 一个媒体（见 [StatFactsScope]）。默认全域。
 ///
+/// [includeManual]：false = 不含手动补记的记录（[StudyEntryOrigin.manual]）。只有排行榜
+/// 上报传 false：手动补记没有计时器佐证，不进任何对外的数字；本机统计一律照算。
+///
 /// **共享与失效**：等价于 `StatFactsService.of(db).load(...)`——同一个库上的同一份请求
 /// 在库没有变化时只读一次、派生一次，所有调用方（首页、侧栏速览、统计页、小组件、
 /// 伴屏、互联 host、排行榜……）共用结果；在途的同一请求合并成一次。结果是只读的。
@@ -512,12 +515,14 @@ Future<StatFacts> loadStatFacts(
   int? profileId,
   StatReviewSource? reviewsFrom,
   StatFactsScope scope = StatFactsScope.all,
+  bool includeManual = true,
 }) => StatFactsService.of(db).load(
   activityLimit: activityLimit,
   includeCounters: includeCounters,
   profileId: profileId,
   reviewsFrom: reviewsFrom,
   scope: scope,
+  includeManual: includeManual,
 );
 
 /// 统计事实面的唯一持有者：一个库实例一个（[StatFactsService.of]），缓存最近的
@@ -604,6 +609,7 @@ final class StatFactsService {
     int? profileId,
     StatReviewSource? reviewsFrom,
     StatFactsScope scope = StatFactsScope.all,
+    bool includeManual = true,
   }) async {
     final StatFactsChangeStamp stamp = await StatFactsChangeStamp.read(_db);
     final int profile = profileId ?? await _db.resolveActiveProfileId();
@@ -623,6 +629,7 @@ final class StatFactsService {
       mediaKey: scope.mediaKey,
       title: scope.title,
       fromDateKey: scope.fromDateKey,
+      includeManual: includeManual,
       inline: debugStatFactsInline,
     );
     final _StatFactsEntry? hit = _entries.remove(key);
@@ -635,6 +642,7 @@ final class StatFactsService {
       activityLimit: activityLimit,
       includeCounters: includeCounters,
       scope: scope,
+      includeManual: includeManual,
       reviews: reviews,
     );
     final Future<StatFacts> facts = _computeStatFacts(
@@ -700,6 +708,7 @@ typedef _StatFactsKey = ({
   String? mediaKey,
   String? title,
   String? fromDateKey,
+  bool includeManual,
   // 执行位置（[StatFacts.derivedOnIsolate] 是结果的一部分；只有测试会切换）。
   bool inline,
 });
@@ -771,6 +780,7 @@ final class _StatLoad {
     required this.activityLimit,
     required this.includeCounters,
     required this.scope,
+    required this.includeManual,
     required this.reviews,
   });
 
@@ -778,6 +788,7 @@ final class _StatLoad {
   final int activityLimit;
   final bool includeCounters;
   final StatFactsScope scope;
+  final bool includeManual;
   final StatReviewGrid? reviews;
 }
 
@@ -850,6 +861,7 @@ Future<StatFacts> _loadStatFactsHere(
       ? db.getGalgameDailySecondsByGame(
           profileId: profile,
           fromDateKey: fromDateKey,
+          includeManual: request.includeManual,
         )
       : Future<List<(String, String, int)>>.value(<(String, String, int)>[]);
   // v113：已从库移除的游戏，其会话留着、名字在会话行的快照上。
@@ -874,6 +886,7 @@ Future<StatFacts> _loadStatFactsHere(
     mediaKind: scope.mediaKind,
     mediaKey: mediaKey,
     orTitle: fallbackTitle,
+    includeManual: request.includeManual,
   );
   // 最近游玩会话不随 activityLimit 门控：会话流（[StatFacts.sessions]）在统计页
   // 也要它——统计页传 0 只是不要 legacy 活动行。
@@ -881,6 +894,7 @@ Future<StatFacts> _loadStatFactsHere(
       ? db.getRecentGalgameSessions(
           limit: activityLimit <= 0 ? kRecentGameSessionsLimit : activityLimit,
           profileId: profile,
+          includeManual: request.includeManual,
         )
       : Future<List<GalgameSessionRow>>.value(<GalgameSessionRow>[]);
   // 计数面：四个来源一起挂进同一批并发读（统计页要，首页时间轴不要）。单媒体

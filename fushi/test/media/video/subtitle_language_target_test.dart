@@ -630,6 +630,25 @@ void main() {
       );
     });
 
+    test('本集没设语言时继承作品默认语言，胜过刮削原语言；设过的集不动', () async {
+      final VideoBookRow plain = await addVideo('video/ep1');
+      final VideoBookRow own = await addVideo('video/ep2', language: 'en');
+      final int cid = await db.createMediaCollection('S');
+      for (final VideoBookRow v in <VideoBookRow>[plain, own]) {
+        await db.addToCollection(cid, MediaKind.video, v.bookUid);
+      }
+      await addWork(collectionId: cid, lang: 'ko');
+      await db.updateMediaCollectionContentLanguage(cid, 'ja');
+      expect(
+        await resolveVideoSubtitleLanguageTarget(db, plain),
+        const SubtitleLanguageTarget('ja'),
+      );
+      expect(
+        await resolveVideoSubtitleLanguageTarget(db, own),
+        const SubtitleLanguageTarget('en'),
+      );
+    });
+
     test('刮削原语言：本集作品行 > 合集作品行；都没有走全局默认', () async {
       final VideoBookRow lone = await addVideo('video/lone');
       expect(

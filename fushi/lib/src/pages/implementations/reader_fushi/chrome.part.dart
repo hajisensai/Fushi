@@ -3702,7 +3702,8 @@ extension _ReaderChrome on _ReaderFushiPageState {
       );
       return;
     }
-    final EpubBookRow? book = await appModel.database.getEpubBook(
+    final String? bookLanguage = await declaredBookContentLanguage(
+      appModel.database,
       widget.bookKey,
     );
     if (!mounted) return;
@@ -3711,7 +3712,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
         tone: ImportTone.coral,
         context: context,
         audioPaths: List<String>.of(audio),
-        languageHint: asrLanguageHintFromBookLanguage(book?.language),
+        languageHint: asrLanguageHintFromBookLanguage(bookLanguage),
       ),
     );
     if (srtPath == null || !mounted) return;

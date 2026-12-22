@@ -10407,6 +10407,28 @@ class $MediaCollectionsTable extends MediaCollections
         type: DriftSqlType.string,
         requiredDuringInsert: false,
       );
+  static const VerificationMeta _contentLanguageMeta = const VerificationMeta(
+    'contentLanguage',
+  );
+  @override
+  late final GeneratedColumn<String> contentLanguage = GeneratedColumn<String>(
+    'content_language',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _contentLanguageUpdatedAtMeta =
+      const VerificationMeta('contentLanguageUpdatedAt');
+  @override
+  late final GeneratedColumn<int> contentLanguageUpdatedAt =
+      GeneratedColumn<int>(
+        'content_language_updated_at',
+        aliasedName,
+        true,
+        type: DriftSqlType.int,
+        requiredDuringInsert: false,
+      );
   static const VerificationMeta _originMeta = const VerificationMeta('origin');
   @override
   late final GeneratedColumn<String> origin = GeneratedColumn<String>(
@@ -10457,6 +10479,8 @@ class $MediaCollectionsTable extends MediaCollections
     secondarySubtitleDelayMs,
     subtitleLanguage,
     subtitleReleaseGroup,
+    contentLanguage,
+    contentLanguageUpdatedAt,
     origin,
     organizeKey,
     organizeAliases,
@@ -10576,6 +10600,24 @@ class $MediaCollectionsTable extends MediaCollections
         ),
       );
     }
+    if (data.containsKey('content_language')) {
+      context.handle(
+        _contentLanguageMeta,
+        contentLanguage.isAcceptableOrUnknown(
+          data['content_language']!,
+          _contentLanguageMeta,
+        ),
+      );
+    }
+    if (data.containsKey('content_language_updated_at')) {
+      context.handle(
+        _contentLanguageUpdatedAtMeta,
+        contentLanguageUpdatedAt.isAcceptableOrUnknown(
+          data['content_language_updated_at']!,
+          _contentLanguageUpdatedAtMeta,
+        ),
+      );
+    }
     if (data.containsKey('origin')) {
       context.handle(
         _originMeta,
@@ -10673,6 +10715,14 @@ class $MediaCollectionsTable extends MediaCollections
       subtitleReleaseGroup: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}subtitle_release_group'],
+      ),
+      contentLanguage: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}content_language'],
+      ),
+      contentLanguageUpdatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}content_language_updated_at'],
       ),
       origin: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
@@ -10797,6 +10847,18 @@ class MediaCollectionRow extends DataClass
   /// nullable 无 default → 旧库既有行全 NULL = 行为与旧版一致。
   final String? subtitleReleaseGroup;
 
+  /// 整部作品的默认内容语言（BCP-47，schema v189，反馈 b-dEyxLcFh）。成员没有自己的
+  /// 内容语言（`EpubBooks` / `SrtBooks` / `VideoBooks` 的 `language` 为空）时继承它，
+  /// 读取一律经 [WorkContentLanguages]，不往成员行里写。NULL = 没设。
+  ///
+  /// 与 [subtitleLanguage] 是两回事：那个是「要什么语言的字幕」，这个是「内容本身是
+  /// 什么语言」（字体链、查词、配置方案语言绑定）。
+  final String? contentLanguage;
+
+  /// [contentLanguage] 最后一次改动的毫秒戳（清除也算改动；NULL = 从没设过）。随合集
+  /// 清单跨端同步的 LWW 比较键；同步应用镜像对端的戳，不写 now。
+  final int? contentLanguageUpdatedAt;
+
   /// 合集由谁建 / 归谁管（schema v124，AI 整理库 spec
   /// `docs/specs/2026-10-20-ai-library-organize-design.md` §5.1）：
   /// `user`（用户或其它非整理器路径建的；整理器 / 导入器要移出它的成员或把它并掉时
@@ -10833,6 +10895,8 @@ class MediaCollectionRow extends DataClass
     this.secondarySubtitleDelayMs,
     this.subtitleLanguage,
     this.subtitleReleaseGroup,
+    this.contentLanguage,
+    this.contentLanguageUpdatedAt,
     required this.origin,
     this.organizeKey,
     required this.organizeAliases,
@@ -10881,6 +10945,14 @@ class MediaCollectionRow extends DataClass
     if (!nullToAbsent || subtitleReleaseGroup != null) {
       map['subtitle_release_group'] = Variable<String>(subtitleReleaseGroup);
     }
+    if (!nullToAbsent || contentLanguage != null) {
+      map['content_language'] = Variable<String>(contentLanguage);
+    }
+    if (!nullToAbsent || contentLanguageUpdatedAt != null) {
+      map['content_language_updated_at'] = Variable<int>(
+        contentLanguageUpdatedAt,
+      );
+    }
     map['origin'] = Variable<String>(origin);
     if (!nullToAbsent || organizeKey != null) {
       map['organize_key'] = Variable<String>(organizeKey);
@@ -10924,6 +10996,12 @@ class MediaCollectionRow extends DataClass
       subtitleReleaseGroup: subtitleReleaseGroup == null && nullToAbsent
           ? const Value.absent()
           : Value(subtitleReleaseGroup),
+      contentLanguage: contentLanguage == null && nullToAbsent
+          ? const Value.absent()
+          : Value(contentLanguage),
+      contentLanguageUpdatedAt: contentLanguageUpdatedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(contentLanguageUpdatedAt),
       origin: Value(origin),
       organizeKey: organizeKey == null && nullToAbsent
           ? const Value.absent()
@@ -10959,6 +11037,10 @@ class MediaCollectionRow extends DataClass
       subtitleReleaseGroup: serializer.fromJson<String?>(
         json['subtitleReleaseGroup'],
       ),
+      contentLanguage: serializer.fromJson<String?>(json['contentLanguage']),
+      contentLanguageUpdatedAt: serializer.fromJson<int?>(
+        json['contentLanguageUpdatedAt'],
+      ),
       origin: serializer.fromJson<String>(json['origin']),
       organizeKey: serializer.fromJson<String?>(json['organizeKey']),
       organizeAliases: serializer.fromJson<String>(json['organizeAliases']),
@@ -10985,6 +11067,10 @@ class MediaCollectionRow extends DataClass
       ),
       'subtitleLanguage': serializer.toJson<String?>(subtitleLanguage),
       'subtitleReleaseGroup': serializer.toJson<String?>(subtitleReleaseGroup),
+      'contentLanguage': serializer.toJson<String?>(contentLanguage),
+      'contentLanguageUpdatedAt': serializer.toJson<int?>(
+        contentLanguageUpdatedAt,
+      ),
       'origin': serializer.toJson<String>(origin),
       'organizeKey': serializer.toJson<String?>(organizeKey),
       'organizeAliases': serializer.toJson<String>(organizeAliases),
@@ -11007,6 +11093,8 @@ class MediaCollectionRow extends DataClass
     Value<int?> secondarySubtitleDelayMs = const Value.absent(),
     Value<String?> subtitleLanguage = const Value.absent(),
     Value<String?> subtitleReleaseGroup = const Value.absent(),
+    Value<String?> contentLanguage = const Value.absent(),
+    Value<int?> contentLanguageUpdatedAt = const Value.absent(),
     String? origin,
     Value<String?> organizeKey = const Value.absent(),
     String? organizeAliases,
@@ -11036,6 +11124,12 @@ class MediaCollectionRow extends DataClass
     subtitleReleaseGroup: subtitleReleaseGroup.present
         ? subtitleReleaseGroup.value
         : this.subtitleReleaseGroup,
+    contentLanguage: contentLanguage.present
+        ? contentLanguage.value
+        : this.contentLanguage,
+    contentLanguageUpdatedAt: contentLanguageUpdatedAt.present
+        ? contentLanguageUpdatedAt.value
+        : this.contentLanguageUpdatedAt,
     origin: origin ?? this.origin,
     organizeKey: organizeKey.present ? organizeKey.value : this.organizeKey,
     organizeAliases: organizeAliases ?? this.organizeAliases,
@@ -11075,6 +11169,12 @@ class MediaCollectionRow extends DataClass
       subtitleReleaseGroup: data.subtitleReleaseGroup.present
           ? data.subtitleReleaseGroup.value
           : this.subtitleReleaseGroup,
+      contentLanguage: data.contentLanguage.present
+          ? data.contentLanguage.value
+          : this.contentLanguage,
+      contentLanguageUpdatedAt: data.contentLanguageUpdatedAt.present
+          ? data.contentLanguageUpdatedAt.value
+          : this.contentLanguageUpdatedAt,
       origin: data.origin.present ? data.origin.value : this.origin,
       organizeKey: data.organizeKey.present
           ? data.organizeKey.value
@@ -11103,6 +11203,8 @@ class MediaCollectionRow extends DataClass
           ..write('secondarySubtitleDelayMs: $secondarySubtitleDelayMs, ')
           ..write('subtitleLanguage: $subtitleLanguage, ')
           ..write('subtitleReleaseGroup: $subtitleReleaseGroup, ')
+          ..write('contentLanguage: $contentLanguage, ')
+          ..write('contentLanguageUpdatedAt: $contentLanguageUpdatedAt, ')
           ..write('origin: $origin, ')
           ..write('organizeKey: $organizeKey, ')
           ..write('organizeAliases: $organizeAliases')
@@ -11127,6 +11229,8 @@ class MediaCollectionRow extends DataClass
     secondarySubtitleDelayMs,
     subtitleLanguage,
     subtitleReleaseGroup,
+    contentLanguage,
+    contentLanguageUpdatedAt,
     origin,
     organizeKey,
     organizeAliases,
@@ -11150,6 +11254,8 @@ class MediaCollectionRow extends DataClass
           other.secondarySubtitleDelayMs == this.secondarySubtitleDelayMs &&
           other.subtitleLanguage == this.subtitleLanguage &&
           other.subtitleReleaseGroup == this.subtitleReleaseGroup &&
+          other.contentLanguage == this.contentLanguage &&
+          other.contentLanguageUpdatedAt == this.contentLanguageUpdatedAt &&
           other.origin == this.origin &&
           other.organizeKey == this.organizeKey &&
           other.organizeAliases == this.organizeAliases);
@@ -11171,6 +11277,8 @@ class MediaCollectionsCompanion extends UpdateCompanion<MediaCollectionRow> {
   final Value<int?> secondarySubtitleDelayMs;
   final Value<String?> subtitleLanguage;
   final Value<String?> subtitleReleaseGroup;
+  final Value<String?> contentLanguage;
+  final Value<int?> contentLanguageUpdatedAt;
   final Value<String> origin;
   final Value<String?> organizeKey;
   final Value<String> organizeAliases;
@@ -11190,6 +11298,8 @@ class MediaCollectionsCompanion extends UpdateCompanion<MediaCollectionRow> {
     this.secondarySubtitleDelayMs = const Value.absent(),
     this.subtitleLanguage = const Value.absent(),
     this.subtitleReleaseGroup = const Value.absent(),
+    this.contentLanguage = const Value.absent(),
+    this.contentLanguageUpdatedAt = const Value.absent(),
     this.origin = const Value.absent(),
     this.organizeKey = const Value.absent(),
     this.organizeAliases = const Value.absent(),
@@ -11210,6 +11320,8 @@ class MediaCollectionsCompanion extends UpdateCompanion<MediaCollectionRow> {
     this.secondarySubtitleDelayMs = const Value.absent(),
     this.subtitleLanguage = const Value.absent(),
     this.subtitleReleaseGroup = const Value.absent(),
+    this.contentLanguage = const Value.absent(),
+    this.contentLanguageUpdatedAt = const Value.absent(),
     this.origin = const Value.absent(),
     this.organizeKey = const Value.absent(),
     this.organizeAliases = const Value.absent(),
@@ -11231,6 +11343,8 @@ class MediaCollectionsCompanion extends UpdateCompanion<MediaCollectionRow> {
     Expression<int>? secondarySubtitleDelayMs,
     Expression<String>? subtitleLanguage,
     Expression<String>? subtitleReleaseGroup,
+    Expression<String>? contentLanguage,
+    Expression<int>? contentLanguageUpdatedAt,
     Expression<String>? origin,
     Expression<String>? organizeKey,
     Expression<String>? organizeAliases,
@@ -11253,6 +11367,9 @@ class MediaCollectionsCompanion extends UpdateCompanion<MediaCollectionRow> {
       if (subtitleLanguage != null) 'subtitle_language': subtitleLanguage,
       if (subtitleReleaseGroup != null)
         'subtitle_release_group': subtitleReleaseGroup,
+      if (contentLanguage != null) 'content_language': contentLanguage,
+      if (contentLanguageUpdatedAt != null)
+        'content_language_updated_at': contentLanguageUpdatedAt,
       if (origin != null) 'origin': origin,
       if (organizeKey != null) 'organize_key': organizeKey,
       if (organizeAliases != null) 'organize_aliases': organizeAliases,
@@ -11275,6 +11392,8 @@ class MediaCollectionsCompanion extends UpdateCompanion<MediaCollectionRow> {
     Value<int?>? secondarySubtitleDelayMs,
     Value<String?>? subtitleLanguage,
     Value<String?>? subtitleReleaseGroup,
+    Value<String?>? contentLanguage,
+    Value<int?>? contentLanguageUpdatedAt,
     Value<String>? origin,
     Value<String?>? organizeKey,
     Value<String>? organizeAliases,
@@ -11296,6 +11415,9 @@ class MediaCollectionsCompanion extends UpdateCompanion<MediaCollectionRow> {
           secondarySubtitleDelayMs ?? this.secondarySubtitleDelayMs,
       subtitleLanguage: subtitleLanguage ?? this.subtitleLanguage,
       subtitleReleaseGroup: subtitleReleaseGroup ?? this.subtitleReleaseGroup,
+      contentLanguage: contentLanguage ?? this.contentLanguage,
+      contentLanguageUpdatedAt:
+          contentLanguageUpdatedAt ?? this.contentLanguageUpdatedAt,
       origin: origin ?? this.origin,
       organizeKey: organizeKey ?? this.organizeKey,
       organizeAliases: organizeAliases ?? this.organizeAliases,
@@ -11360,6 +11482,14 @@ class MediaCollectionsCompanion extends UpdateCompanion<MediaCollectionRow> {
         subtitleReleaseGroup.value,
       );
     }
+    if (contentLanguage.present) {
+      map['content_language'] = Variable<String>(contentLanguage.value);
+    }
+    if (contentLanguageUpdatedAt.present) {
+      map['content_language_updated_at'] = Variable<int>(
+        contentLanguageUpdatedAt.value,
+      );
+    }
     if (origin.present) {
       map['origin'] = Variable<String>(origin.value);
     }
@@ -11390,6 +11520,8 @@ class MediaCollectionsCompanion extends UpdateCompanion<MediaCollectionRow> {
           ..write('secondarySubtitleDelayMs: $secondarySubtitleDelayMs, ')
           ..write('subtitleLanguage: $subtitleLanguage, ')
           ..write('subtitleReleaseGroup: $subtitleReleaseGroup, ')
+          ..write('contentLanguage: $contentLanguage, ')
+          ..write('contentLanguageUpdatedAt: $contentLanguageUpdatedAt, ')
           ..write('origin: $origin, ')
           ..write('organizeKey: $organizeKey, ')
           ..write('organizeAliases: $organizeAliases')
@@ -43375,6 +43507,18 @@ class $GalgameSessionsTable extends GalgameSessions
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
+  static const VerificationMeta _deviceIdMeta = const VerificationMeta(
+    'deviceId',
+  );
+  @override
+  late final GeneratedColumn<String> deviceId = GeneratedColumn<String>(
+    'device_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -43385,6 +43529,7 @@ class $GalgameSessionsTable extends GalgameSessions
     dateKey,
     profileId,
     gameTitle,
+    deviceId,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -43456,6 +43601,12 @@ class $GalgameSessionsTable extends GalgameSessions
         gameTitle.isAcceptableOrUnknown(data['game_title']!, _gameTitleMeta),
       );
     }
+    if (data.containsKey('device_id')) {
+      context.handle(
+        _deviceIdMeta,
+        deviceId.isAcceptableOrUnknown(data['device_id']!, _deviceIdMeta),
+      );
+    }
     return context;
   }
 
@@ -43496,6 +43647,10 @@ class $GalgameSessionsTable extends GalgameSessions
       gameTitle: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}game_title'],
+      )!,
+      deviceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}device_id'],
       )!,
     );
   }
@@ -43540,6 +43695,11 @@ class GalgameSessionRow extends DataClass
   /// 里时恒为空串、读取端一律以库内当前显示名为准；游戏移除后 [gameId] 反查不到
   /// 行，统计页 / 会话流靠它显示名字而不是裸 id。
   final String gameTitle;
+
+  /// v189（反馈 9NDvo0LHas）：这次游玩从哪来，解读只经 [StudyEntryOrigin.of]，与
+  /// [StudySegments.deviceId] 同律。空串 = 计时器记下的；`manual:<id>` = 统计中心手动
+  /// 补记的，同一次补记的字数段带同一个值。游玩会话不出本机，不记真实设备 id。
+  final String deviceId;
   const GalgameSessionRow({
     required this.id,
     required this.gameId,
@@ -43549,6 +43709,7 @@ class GalgameSessionRow extends DataClass
     required this.dateKey,
     required this.profileId,
     required this.gameTitle,
+    required this.deviceId,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -43561,6 +43722,7 @@ class GalgameSessionRow extends DataClass
     map['date_key'] = Variable<String>(dateKey);
     map['profile_id'] = Variable<int>(profileId);
     map['game_title'] = Variable<String>(gameTitle);
+    map['device_id'] = Variable<String>(deviceId);
     return map;
   }
 
@@ -43574,6 +43736,7 @@ class GalgameSessionRow extends DataClass
       dateKey: Value(dateKey),
       profileId: Value(profileId),
       gameTitle: Value(gameTitle),
+      deviceId: Value(deviceId),
     );
   }
 
@@ -43591,6 +43754,7 @@ class GalgameSessionRow extends DataClass
       dateKey: serializer.fromJson<String>(json['dateKey']),
       profileId: serializer.fromJson<int>(json['profileId']),
       gameTitle: serializer.fromJson<String>(json['gameTitle']),
+      deviceId: serializer.fromJson<String>(json['deviceId']),
     );
   }
   @override
@@ -43605,6 +43769,7 @@ class GalgameSessionRow extends DataClass
       'dateKey': serializer.toJson<String>(dateKey),
       'profileId': serializer.toJson<int>(profileId),
       'gameTitle': serializer.toJson<String>(gameTitle),
+      'deviceId': serializer.toJson<String>(deviceId),
     };
   }
 
@@ -43617,6 +43782,7 @@ class GalgameSessionRow extends DataClass
     String? dateKey,
     int? profileId,
     String? gameTitle,
+    String? deviceId,
   }) => GalgameSessionRow(
     id: id ?? this.id,
     gameId: gameId ?? this.gameId,
@@ -43626,6 +43792,7 @@ class GalgameSessionRow extends DataClass
     dateKey: dateKey ?? this.dateKey,
     profileId: profileId ?? this.profileId,
     gameTitle: gameTitle ?? this.gameTitle,
+    deviceId: deviceId ?? this.deviceId,
   );
   GalgameSessionRow copyWithCompanion(GalgameSessionsCompanion data) {
     return GalgameSessionRow(
@@ -43639,6 +43806,7 @@ class GalgameSessionRow extends DataClass
       dateKey: data.dateKey.present ? data.dateKey.value : this.dateKey,
       profileId: data.profileId.present ? data.profileId.value : this.profileId,
       gameTitle: data.gameTitle.present ? data.gameTitle.value : this.gameTitle,
+      deviceId: data.deviceId.present ? data.deviceId.value : this.deviceId,
     );
   }
 
@@ -43652,7 +43820,8 @@ class GalgameSessionRow extends DataClass
           ..write('durationSeconds: $durationSeconds, ')
           ..write('dateKey: $dateKey, ')
           ..write('profileId: $profileId, ')
-          ..write('gameTitle: $gameTitle')
+          ..write('gameTitle: $gameTitle, ')
+          ..write('deviceId: $deviceId')
           ..write(')'))
         .toString();
   }
@@ -43667,6 +43836,7 @@ class GalgameSessionRow extends DataClass
     dateKey,
     profileId,
     gameTitle,
+    deviceId,
   );
   @override
   bool operator ==(Object other) =>
@@ -43679,7 +43849,8 @@ class GalgameSessionRow extends DataClass
           other.durationSeconds == this.durationSeconds &&
           other.dateKey == this.dateKey &&
           other.profileId == this.profileId &&
-          other.gameTitle == this.gameTitle);
+          other.gameTitle == this.gameTitle &&
+          other.deviceId == this.deviceId);
 }
 
 class GalgameSessionsCompanion extends UpdateCompanion<GalgameSessionRow> {
@@ -43691,6 +43862,7 @@ class GalgameSessionsCompanion extends UpdateCompanion<GalgameSessionRow> {
   final Value<String> dateKey;
   final Value<int> profileId;
   final Value<String> gameTitle;
+  final Value<String> deviceId;
   const GalgameSessionsCompanion({
     this.id = const Value.absent(),
     this.gameId = const Value.absent(),
@@ -43700,6 +43872,7 @@ class GalgameSessionsCompanion extends UpdateCompanion<GalgameSessionRow> {
     this.dateKey = const Value.absent(),
     this.profileId = const Value.absent(),
     this.gameTitle = const Value.absent(),
+    this.deviceId = const Value.absent(),
   });
   GalgameSessionsCompanion.insert({
     this.id = const Value.absent(),
@@ -43710,6 +43883,7 @@ class GalgameSessionsCompanion extends UpdateCompanion<GalgameSessionRow> {
     required String dateKey,
     this.profileId = const Value.absent(),
     this.gameTitle = const Value.absent(),
+    this.deviceId = const Value.absent(),
   }) : gameId = Value(gameId),
        startMs = Value(startMs),
        endMs = Value(endMs),
@@ -43724,6 +43898,7 @@ class GalgameSessionsCompanion extends UpdateCompanion<GalgameSessionRow> {
     Expression<String>? dateKey,
     Expression<int>? profileId,
     Expression<String>? gameTitle,
+    Expression<String>? deviceId,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -43734,6 +43909,7 @@ class GalgameSessionsCompanion extends UpdateCompanion<GalgameSessionRow> {
       if (dateKey != null) 'date_key': dateKey,
       if (profileId != null) 'profile_id': profileId,
       if (gameTitle != null) 'game_title': gameTitle,
+      if (deviceId != null) 'device_id': deviceId,
     });
   }
 
@@ -43746,6 +43922,7 @@ class GalgameSessionsCompanion extends UpdateCompanion<GalgameSessionRow> {
     Value<String>? dateKey,
     Value<int>? profileId,
     Value<String>? gameTitle,
+    Value<String>? deviceId,
   }) {
     return GalgameSessionsCompanion(
       id: id ?? this.id,
@@ -43756,6 +43933,7 @@ class GalgameSessionsCompanion extends UpdateCompanion<GalgameSessionRow> {
       dateKey: dateKey ?? this.dateKey,
       profileId: profileId ?? this.profileId,
       gameTitle: gameTitle ?? this.gameTitle,
+      deviceId: deviceId ?? this.deviceId,
     );
   }
 
@@ -43786,6 +43964,9 @@ class GalgameSessionsCompanion extends UpdateCompanion<GalgameSessionRow> {
     if (gameTitle.present) {
       map['game_title'] = Variable<String>(gameTitle.value);
     }
+    if (deviceId.present) {
+      map['device_id'] = Variable<String>(deviceId.value);
+    }
     return map;
   }
 
@@ -43799,7 +43980,8 @@ class GalgameSessionsCompanion extends UpdateCompanion<GalgameSessionRow> {
           ..write('durationSeconds: $durationSeconds, ')
           ..write('dateKey: $dateKey, ')
           ..write('profileId: $profileId, ')
-          ..write('gameTitle: $gameTitle')
+          ..write('gameTitle: $gameTitle, ')
+          ..write('deviceId: $deviceId')
           ..write(')'))
         .toString();
   }
@@ -69139,7 +69321,8 @@ class StudySegmentRow extends DataClass implements Insertable<StudySegmentRow> {
   final String uid;
 
   /// 产生本段的设备（`sync_device_id` 偏好，见 [FushiDatabase.getOrCreateStudyDeviceId]）。
-  /// 同步 v2 按 (uid) 并集时它是 provenance，不进任何合并判据。
+  /// 同步 v2 按 (uid) 并集时它是 provenance，不进任何合并判据。文件导入 / 手动补记的段
+  /// 在这里写来源身份而不是设备 id，解读只经 [StudyEntryOrigin.of]。
   final String deviceId;
 
   /// 'book' | 'video' | 'game'（[ActivityMediaKind.dbValue] 同值域）。
@@ -111573,6 +111756,8 @@ typedef $$MediaCollectionsTableCreateCompanionBuilder =
       Value<int?> secondarySubtitleDelayMs,
       Value<String?> subtitleLanguage,
       Value<String?> subtitleReleaseGroup,
+      Value<String?> contentLanguage,
+      Value<int?> contentLanguageUpdatedAt,
       Value<String> origin,
       Value<String?> organizeKey,
       Value<String> organizeAliases,
@@ -111594,6 +111779,8 @@ typedef $$MediaCollectionsTableUpdateCompanionBuilder =
       Value<int?> secondarySubtitleDelayMs,
       Value<String?> subtitleLanguage,
       Value<String?> subtitleReleaseGroup,
+      Value<String?> contentLanguage,
+      Value<int?> contentLanguageUpdatedAt,
       Value<String> origin,
       Value<String?> organizeKey,
       Value<String> organizeAliases,
@@ -111865,6 +112052,16 @@ class $$MediaCollectionsTableFilterComposer
 
   ColumnFilters<String> get subtitleReleaseGroup => $composableBuilder(
     column: $table.subtitleReleaseGroup,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get contentLanguage => $composableBuilder(
+    column: $table.contentLanguage,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get contentLanguageUpdatedAt => $composableBuilder(
+    column: $table.contentLanguageUpdatedAt,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -112149,6 +112346,16 @@ class $$MediaCollectionsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get contentLanguage => $composableBuilder(
+    column: $table.contentLanguage,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get contentLanguageUpdatedAt => $composableBuilder(
+    column: $table.contentLanguageUpdatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get origin => $composableBuilder(
     column: $table.origin,
     builder: (column) => ColumnOrderings(column),
@@ -112235,6 +112442,16 @@ class $$MediaCollectionsTableAnnotationComposer
 
   GeneratedColumn<String> get subtitleReleaseGroup => $composableBuilder(
     column: $table.subtitleReleaseGroup,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get contentLanguage => $composableBuilder(
+    column: $table.contentLanguage,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get contentLanguageUpdatedAt => $composableBuilder(
+    column: $table.contentLanguageUpdatedAt,
     builder: (column) => column,
   );
 
@@ -112492,6 +112709,8 @@ class $$MediaCollectionsTableTableManager
                 Value<int?> secondarySubtitleDelayMs = const Value.absent(),
                 Value<String?> subtitleLanguage = const Value.absent(),
                 Value<String?> subtitleReleaseGroup = const Value.absent(),
+                Value<String?> contentLanguage = const Value.absent(),
+                Value<int?> contentLanguageUpdatedAt = const Value.absent(),
                 Value<String> origin = const Value.absent(),
                 Value<String?> organizeKey = const Value.absent(),
                 Value<String> organizeAliases = const Value.absent(),
@@ -112511,6 +112730,8 @@ class $$MediaCollectionsTableTableManager
                 secondarySubtitleDelayMs: secondarySubtitleDelayMs,
                 subtitleLanguage: subtitleLanguage,
                 subtitleReleaseGroup: subtitleReleaseGroup,
+                contentLanguage: contentLanguage,
+                contentLanguageUpdatedAt: contentLanguageUpdatedAt,
                 origin: origin,
                 organizeKey: organizeKey,
                 organizeAliases: organizeAliases,
@@ -112532,6 +112753,8 @@ class $$MediaCollectionsTableTableManager
                 Value<int?> secondarySubtitleDelayMs = const Value.absent(),
                 Value<String?> subtitleLanguage = const Value.absent(),
                 Value<String?> subtitleReleaseGroup = const Value.absent(),
+                Value<String?> contentLanguage = const Value.absent(),
+                Value<int?> contentLanguageUpdatedAt = const Value.absent(),
                 Value<String> origin = const Value.absent(),
                 Value<String?> organizeKey = const Value.absent(),
                 Value<String> organizeAliases = const Value.absent(),
@@ -112551,6 +112774,8 @@ class $$MediaCollectionsTableTableManager
                 secondarySubtitleDelayMs: secondarySubtitleDelayMs,
                 subtitleLanguage: subtitleLanguage,
                 subtitleReleaseGroup: subtitleReleaseGroup,
+                contentLanguage: contentLanguage,
+                contentLanguageUpdatedAt: contentLanguageUpdatedAt,
                 origin: origin,
                 organizeKey: organizeKey,
                 organizeAliases: organizeAliases,
@@ -131725,6 +131950,7 @@ typedef $$GalgameSessionsTableCreateCompanionBuilder =
       required String dateKey,
       Value<int> profileId,
       Value<String> gameTitle,
+      Value<String> deviceId,
     });
 typedef $$GalgameSessionsTableUpdateCompanionBuilder =
     GalgameSessionsCompanion Function({
@@ -131736,6 +131962,7 @@ typedef $$GalgameSessionsTableUpdateCompanionBuilder =
       Value<String> dateKey,
       Value<int> profileId,
       Value<String> gameTitle,
+      Value<String> deviceId,
     });
 
 class $$GalgameSessionsTableFilterComposer
@@ -131784,6 +132011,11 @@ class $$GalgameSessionsTableFilterComposer
 
   ColumnFilters<String> get gameTitle => $composableBuilder(
     column: $table.gameTitle,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get deviceId => $composableBuilder(
+    column: $table.deviceId,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -131836,6 +132068,11 @@ class $$GalgameSessionsTableOrderingComposer
     column: $table.gameTitle,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get deviceId => $composableBuilder(
+    column: $table.deviceId,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$GalgameSessionsTableAnnotationComposer
@@ -131872,6 +132109,9 @@ class $$GalgameSessionsTableAnnotationComposer
 
   GeneratedColumn<String> get gameTitle =>
       $composableBuilder(column: $table.gameTitle, builder: (column) => column);
+
+  GeneratedColumn<String> get deviceId =>
+      $composableBuilder(column: $table.deviceId, builder: (column) => column);
 }
 
 class $$GalgameSessionsTableTableManager
@@ -131919,6 +132159,7 @@ class $$GalgameSessionsTableTableManager
                 Value<String> dateKey = const Value.absent(),
                 Value<int> profileId = const Value.absent(),
                 Value<String> gameTitle = const Value.absent(),
+                Value<String> deviceId = const Value.absent(),
               }) => GalgameSessionsCompanion(
                 id: id,
                 gameId: gameId,
@@ -131928,6 +132169,7 @@ class $$GalgameSessionsTableTableManager
                 dateKey: dateKey,
                 profileId: profileId,
                 gameTitle: gameTitle,
+                deviceId: deviceId,
               ),
           createCompanionCallback:
               ({
@@ -131939,6 +132181,7 @@ class $$GalgameSessionsTableTableManager
                 required String dateKey,
                 Value<int> profileId = const Value.absent(),
                 Value<String> gameTitle = const Value.absent(),
+                Value<String> deviceId = const Value.absent(),
               }) => GalgameSessionsCompanion.insert(
                 id: id,
                 gameId: gameId,
@@ -131948,6 +132191,7 @@ class $$GalgameSessionsTableTableManager
                 dateKey: dateKey,
                 profileId: profileId,
                 gameTitle: gameTitle,
+                deviceId: deviceId,
               ),
           withReferenceMapper: (p0) => p0
               .map((e) => (e.readTable(table), BaseReferences(db, table, e)))

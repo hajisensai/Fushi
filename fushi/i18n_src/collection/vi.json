@@ -23,6 +23,7 @@
   "collection_clear_confirm": "Xóa vĩnh viễn các bộ sưu tập đã chọn? Thao tác này không thể hoàn tác.",
   "collection_clear_scope": "Phạm vi xóa",
   "collection_collapse": "Thu gọn",
+  "collection_content_language_description": "Default language for the whole work. Items without their own language inherit it; items you set individually keep theirs. Automatic clears the default.",
   "collection_continue_progress": "Tiếp tục · Tập $n",
   "collection_cover_failed": "Không thể đặt ảnh bìa",
   "collection_cover_reset": "Đặt lại ảnh bìa mặc định",

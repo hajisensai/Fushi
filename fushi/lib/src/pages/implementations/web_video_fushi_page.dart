@@ -406,6 +406,9 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   @override
   Object? get popupBodyWebViewId => _session?.controller?.getViewId();
   VideoBookRow? _row;
+
+  /// 本集声明的内容语言：自己的 > 所在作品的默认语言（随 [_row] 一起读好）。
+  String? _contentLanguage;
   String? _failReason;
 
   /// 站点当前视频身份、它名下的字幕轨与当前选择（与原生播放器页的网页档同一份
@@ -890,6 +893,17 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       session.dispose();
       rethrow;
     }
+    // 读失败非致命：退回这一集自己的值。
+    final String? contentLanguage =
+        await declaredContentLanguage(
+          _appModel.database,
+          MediaKind.video,
+          row.bookUid,
+          own: row.language,
+        ).catchError((Object e, StackTrace st) {
+          debugPrint('[WebVideo] 读作品内容语言失败（非致命）: $e\n$st');
+          return row.language;
+        });
     if (!mounted) {
       session.dispose();
       return;
@@ -899,6 +913,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
     unawaited(_refreshMinePending());
     setState(() {
       _row = row;
+      _contentLanguage = contentLanguage;
       _session = session;
     });
     if (Platform.isWindows) _startIdleScheduler();
@@ -978,7 +993,7 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
       updatedKey: updatedKey,
       preferredLanguage: webVideoPreferredSubtitleLanguage(
         subtitleWorkbenchLanguage: _appModel.prefsRepo.jimakuDefaultLanguage,
-        bookLanguage: _row?.language,
+        bookLanguage: _contentLanguage,
         defaultContentLanguage: _appModel.defaultContentLanguage,
       ),
     );

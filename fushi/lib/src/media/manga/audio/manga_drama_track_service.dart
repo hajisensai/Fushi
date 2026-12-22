@@ -233,7 +233,10 @@ class MangaDramaTrackService {
     final MangaAudioScript script = await _source.loadScript(bookKey);
     final ({List<MangaDramaUnit> units, MangaDramaUnitSource source}) chosen =
         chooseMangaDramaUnits(script, payload);
-    final EpubBookRow? row = await appModel.database.getEpubBook(bookKey);
+    final String? declaredLanguage = await declaredBookContentLanguage(
+      appModel.database,
+      bookKey,
+    );
     return MangaDramaVolume(
       bookKey: bookKey,
       pageCount: payload.images.length,
@@ -241,7 +244,7 @@ class MangaDramaTrackService {
       unitSource: chosen.source,
       ocrSignature: mangaPayloadOcrSignature(payload),
       language:
-          AsrLanguage.fromBookLanguage(row?.language) ??
+          AsrLanguage.fromBookLanguage(declaredLanguage) ??
           AsrLanguage.fromTag(appModel.prefsRepo.asrTranscribeLanguage) ??
           AsrLanguage.japanese,
     );

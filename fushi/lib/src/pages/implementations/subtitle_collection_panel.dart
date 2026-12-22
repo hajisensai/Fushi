@@ -800,7 +800,9 @@ class _SubtitleCollectionPanelState extends State<SubtitleCollectionPanel> {
   /// 批量真正采用的语言：显式选择 → 视频自身语言链（BUG-1700）。
   String? get _effectiveLanguage => resolveSubtitleDownloadLanguage(
     explicitSubtitlePreference: _language,
-    videoContentLanguage: _members.isEmpty ? null : _members.first.language,
+    videoContentLanguage: _members.isEmpty
+        ? null
+        : _members.first.language ?? widget.collection.contentLanguage,
     globalDefaultContentLanguage: widget.globalDefaultContentLanguage,
   );
 

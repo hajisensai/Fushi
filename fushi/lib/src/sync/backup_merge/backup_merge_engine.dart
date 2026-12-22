@@ -1128,12 +1128,18 @@ class BackupMergeEngine extends BackupMergePreviewer {
   /// 归属（0）的行落进当前激活 Profile。
   Future<void> _mergeGalgameSessions() async {
     final String profileId = await _mappedProfileId('pm');
+    // v189：来源（手动补记）随行带过来，否则补记会在这台设备上变成正常游玩。
+    final String deviceId =
+        await _srcColumnExists('galgame_sessions', 'device_id')
+        ? 's.device_id'
+        : "''";
     await _target.write(
       BackupMergeTable.galgameSessions,
       'INSERT INTO galgame_sessions '
-      '(game_id, start_ms, end_ms, duration_seconds, date_key, profile_id) '
+      '(game_id, start_ms, end_ms, duration_seconds, date_key, profile_id, '
+      'device_id) '
       'SELECT m.dst_id, s.start_ms, s.end_ms, s.duration_seconds, s.date_key, '
-      '$profileId '
+      '$profileId, $deviceId '
       'FROM $_srcAlias.galgame_sessions AS s '
       'JOIN $_gameMapTable AS m ON m.src_id = s.game_id '
       '${_profileMapJoin('s', 'pm')}'

@@ -585,7 +585,7 @@ import 'package:fushi/src/pages/implementations/manual_download_task_dialog.dart
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/profile/book_profile_context.dart'
-    show videoProfileContext;
+    show resolveVideoProfileContext;
 import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi/src/profile/combo/work_combo_panel.dart'
@@ -2611,6 +2611,33 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 本次 _init 加载到的 video book 行（单视频 / 播放列表共用，远端为 null）。
   /// 缺失态删除序列复用其 coverPath / subtitleSource / videoPath。
   VideoBookRow? _bookRow;
+
+  /// 作品级默认内容语言（[_initVideo] 开头读好；读失败 / 没人设过时为 null）。整库一份、
+  /// 不只本集：播放中会原地换集，每集所在的作品不一定相同。
+  WorkContentLanguages? _workContentLanguages;
+
+  /// 正在播的这一集声明的内容语言：自己的 `VideoBooks.language` > 所在作品的默认语言。
+  /// 本页凡是要「这个视频是什么语言」的地方都读它，不直接读 `_bookRow.language`。
+  String? get _declaredContentLanguage =>
+      _workContentLanguages?.declaredFor(
+        _activeBookUid,
+        own: _bookRow?.language,
+        preferredCollectionId: widget.playlistCollectionId,
+      ) ??
+      _bookRow?.language;
+
+  /// 失败非致命：读不到就当没人设过作品语言，不打断视频加载。
+  Future<void> _loadWorkContentLanguages() async {
+    try {
+      _workContentLanguages = await WorkContentLanguages.load(
+        appModel.database,
+        MediaKind.video,
+      );
+    } catch (e, st) {
+      debugPrint('[VideoFushi] 读作品内容语言失败（非致命）: $e\n$st');
+    }
+  }
+
   String? _title;
 
   /// 播放列表（系列）名（TODO-761，方案 B）。本地仅当本视频是播放列表（多集，
@@ -4461,7 +4488,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       _resolvedSubtitleLanguageTag ??
       resolveSubtitleLanguageTarget(
         explicitSubtitlePreference: appModel.prefsRepo.jimakuDefaultLanguage,
-        videoContentLanguage: _bookRow?.language,
+        videoContentLanguage: _declaredContentLanguage,
         globalDefaultContentLanguage: appModel.defaultContentLanguage,
       )?.tag ??
       '';
@@ -4896,19 +4923,25 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 都无则维持当前活跃 profile。镜像 [_ReaderAudiobook._resolveAndApplyProfile]
   /// 的非致命范式：失败只记日志、不打断视频加载。
   Future<void> _resolveAndApplyVideoProfile() async {
-    // 语言级绑定要读 `video_books.language`。本方法与视频加载并行跑，那边的
-    // `_bookRow` 此刻还没赋值，所以这里自己读一次（主键查询）。远端视频没有本地
-    // 行 → language 为 null → 语言级整级跳过，落到 'video' 媒体类型绑定。
+    // 语言级绑定要读内容语言（这一集自己的 > 作品默认的）。本方法与视频加载并行跑，
+    // 那边的 `_bookRow` 此刻还没赋值，所以这里自己读一次。两档都没有（远端视频没有
+    // 本地行、也不在设了语言的合集里）→ null → 语言级整级跳过，落到 'video' 媒体
+    // 类型绑定。
     //
     // 查询失败必须与 enterWorkSession 一样非致命：这条链绝不能打断视频加载。
-    VideoBookRow? video;
+    ({ProfileMediaKind mediaType, String? languageTag}) profile = (
+      mediaType: ProfileMediaKind.video,
+      languageTag: null,
+    );
     try {
-      video = await widget.repo.getByBookUid(_activeBookUid);
+      profile = await resolveVideoProfileContext(
+        appModel.database,
+        _activeBookUid,
+        collectionId: widget.playlistCollectionId,
+      );
     } catch (e, st) {
       debugPrint('[VideoFushi] 读内容语言失败（非致命，退回媒体类型绑定）: $e\n$st');
     }
-    final ({ProfileMediaKind mediaType, String? languageTag}) profile =
-        videoProfileContext(video);
     await ref
         .read(profileViewModelProvider.notifier)
         .enterWorkSession(
@@ -5193,6 +5226,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     // /有声书同构），使看视频时的查词浮层 / 制卡按绑定 profile 生效。与视频
     // 加载并行、失败非致命（unawaited + 内部 try/catch）。
     unawaited(_resolveAndApplyVideoProfile());
+    // 挑字幕 / 音轨的目标语言在加载途中就要用，先读好。
+    await _loadWorkContentLanguages();
+    if (!mounted || !session.isCurrent) return;
     switch (_backend) {
       case RemoteDiscVideoPlaybackBackend(:final RemoteDiscMenuSource disc):
         await _initRemoteDisc(session, disc);

@@ -129,6 +129,7 @@ void main() {
   testWidgets('拆分（保留原合集）：逐季建合集 + 成员按季映射 + 前传/续作链，原合集成员不动', (
     WidgetTester tester,
   ) async {
+    await db.updateMediaCollectionContentLanguage(collectionId, 'ja');
     await pumpWide(tester);
 
     await openSplitDialog(tester);
@@ -153,8 +154,11 @@ void main() {
     expect(s1, isNotNull, reason: '第 1 季新合集必须建出');
     expect(s2, isNotNull);
     expect(extras, isNotNull);
-    expect(await membersOf(s1!.id), <String>['video/s1e1', 'video/s1e2']);
-    expect(await membersOf(s2!.id), <String>['video/s2e1']);
+    // 作品级内容语言跟着拆出来的集走，不会悄悄丢掉继承值。
+    expect(s1!.contentLanguage, 'ja');
+    expect(s2!.contentLanguage, 'ja');
+    expect(await membersOf(s1.id), <String>['video/s1e1', 'video/s1e2']);
+    expect(await membersOf(s2.id), <String>['video/s2e1']);
     expect(await membersOf(extras!.id), <String>['video/pv']);
 
     // 原合集保留且成员不动（成员多归属，拆分只是新增映射）。

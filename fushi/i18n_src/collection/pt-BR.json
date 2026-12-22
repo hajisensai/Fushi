@@ -23,6 +23,7 @@
   "collection_clear_confirm": "Excluir permanentemente as coleções selecionadas? Isso não pode ser desfeito.",
   "collection_clear_scope": "Escopo de limpeza",
   "collection_collapse": "Recolher",
+  "collection_content_language_description": "Default language for the whole work. Items without their own language inherit it; items you set individually keep theirs. Automatic clears the default.",
   "collection_continue_progress": "Continuar · EP $n",
   "collection_cover_failed": "Não foi possível definir a capa",
   "collection_cover_reset": "Restaurar capa padrão",

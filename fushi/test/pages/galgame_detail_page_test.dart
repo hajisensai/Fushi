@@ -234,6 +234,7 @@ void main() {
           dateKey: day,
           profileId: 1,
           gameTitle: '',
+          deviceId: '',
         );
     final List<GalgameSessionDay> days = groupGalgameSessionsByDay(
       <GalgameSessionRow>[

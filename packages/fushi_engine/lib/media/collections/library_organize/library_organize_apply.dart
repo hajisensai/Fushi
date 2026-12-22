@@ -192,6 +192,7 @@ Future<Set<int>> applyOrganizeActions(
           target.organizeKey,
           <String, Object?>{
             ...snapshot,
+            'targetLanguageCarried': ?await _carriedLanguage(db, target),
             if (a.reason != null) 'reason': a.reason,
           },
         );
@@ -737,7 +738,32 @@ Future<void> _undoMergeSnapshot(
       organizeAliases: decodeOrganizeAliases(target.organizeAliases)
         ..removeAll(returnedKeys),
     );
+    // 作品默认内容语言是合并带过来的（目标自己没设过，[_carriedLanguage]），且之后没人
+    // 改过：一并撤掉。按用户清除那样盖新戳——带过来的值可能已随合集清单同步出去，不盖戳
+    // 下一轮又会被对端的旧值写回来。
+    final Object? carried = payload['targetLanguageCarried'];
+    if (carried is Map &&
+        carried['language'] == target.contentLanguage &&
+        carried['at'] == target.contentLanguageUpdatedAt) {
+      await db.updateMediaCollectionContentLanguage(target.id, null);
+    }
   }
+}
+
+/// 刚做完的合并有没有给目标带来作品默认内容语言
+/// （[FushiDatabase.carryCollectionContentLanguage]）：[before] 是合并前的目标行，它从没设过、
+/// 现在有了，就返回带来的值与戳；否则 null。
+Future<Map<String, Object?>?> _carriedLanguage(
+  FushiDatabase db,
+  MediaCollectionRow before,
+) async {
+  if (before.contentLanguageUpdatedAt != null) return null;
+  final MediaCollectionRow? after = await db.getMediaCollectionById(before.id);
+  if (after == null || after.contentLanguageUpdatedAt == null) return null;
+  return <String, Object?>{
+    'language': after.contentLanguage,
+    'at': after.contentLanguageUpdatedAt,
+  };
 }
 
 /// 撤销移出 / 挪走：成员放回 [collectionId] 并钉住（用户否决了这次移出，但不接手

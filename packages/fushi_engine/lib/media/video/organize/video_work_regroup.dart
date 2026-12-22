@@ -228,6 +228,21 @@ Future<VideoRegroupResult> regroupVideoFiles(
       collectionType: 'playlist',
       origin: CollectionOrigin.ai,
     );
+    // 从同一部作品里拆出来的集，作品级内容语言跟着走。
+    final Set<int?> sources = <int?>{
+      for (final (_, int? from, _) in plan) from,
+    };
+    if (sources.length == 1 && sources.single != null) {
+      final MediaCollectionRow? source = await db.getMediaCollectionById(
+        sources.single!,
+      );
+      if (source != null) {
+        await db.carryCollectionContentLanguage(
+          targetId: targetId,
+          source: source,
+        );
+      }
+    }
     created = true;
   }
 

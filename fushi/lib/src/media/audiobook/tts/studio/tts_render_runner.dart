@@ -890,7 +890,9 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     if (!job.verify || !isAsrSupported) return skipped;
     const AsrAccelerationPreference preference = AsrAccelerationPreference.auto;
     final AsrLanguage language =
-        AsrLanguage.fromBookLanguage(row.language) ??
+        AsrLanguage.fromBookLanguage(
+          await declaredBookContentLanguage(appModel.database, row.bookKey),
+        ) ??
         AsrLanguage.fromTag(appModel.prefsRepo.asrTranscribeLanguage) ??
         AsrLanguage.japanese;
     final AsrTranscriptionService service = createAsrTranscriptionService();

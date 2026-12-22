@@ -23,6 +23,7 @@
   "collection_clear_confirm": "確定清空所選收藏？此操作不可撤銷。",
   "collection_clear_scope": "清空範圍",
   "collection_collapse": "折疊",
+  "collection_content_language_description": "Default language for the whole work. Items without their own language inherit it; items you set individually keep theirs. Automatic clears the default.",
   "collection_continue_progress": "繼續看 第$n集",
   "collection_cover_failed": "封面設定失敗",
   "collection_cover_reset": "回復預設封面",

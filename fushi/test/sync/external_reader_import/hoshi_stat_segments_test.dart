@@ -2,6 +2,7 @@ import 'package:test/test.dart';
 import 'package:fushi/src/sync/external_reader_import/external_reader_backup.dart';
 import 'package:fushi/src/sync/external_reader_import/hoshi_stat_segments.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/stats/study_span_split.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 
 StatCalendar _kCal = const StatCalendar(
@@ -45,15 +46,14 @@ void main() {
         _kCal = StatCalendar(dayResetHour: 0, weekStartDay: _kCal.weekStartDay),
   );
 
-  group('splitReadingSpanByLocalHour', () {
+  group('splitStudySpanByLocalHour', () {
     test('keeps a span inside one hour as a single piece', () {
-      final List<ExternalReaderSegmentPiece> pieces =
-          splitReadingSpanByLocalHour(
-            startAt: _ms(2026, 9, 1, 10, 5),
-            endAt: _ms(2026, 9, 1, 10, 50),
-            durationMs: 30 * 60000,
-            chars: 900,
-          );
+      final List<StudySpanPiece> pieces = splitStudySpanByLocalHour(
+        startAt: _ms(2026, 9, 1, 10, 5),
+        endAt: _ms(2026, 9, 1, 10, 50),
+        durationMs: 30 * 60000,
+        chars: 900,
+      );
       expect(pieces, hasLength(1));
       expect(pieces.single.durationMs, 30 * 60000);
       expect(pieces.single.chars, 900);
@@ -64,32 +64,25 @@ void main() {
       final int end = _ms(2026, 9, 1, 12, 30);
       const int duration = 100 * 60000 + 7;
       const int chars = 1001;
-      final List<ExternalReaderSegmentPiece> pieces =
-          splitReadingSpanByLocalHour(
-            startAt: start,
-            endAt: end,
-            durationMs: duration,
-            chars: chars,
-          );
+      final List<StudySpanPiece> pieces = splitStudySpanByLocalHour(
+        startAt: start,
+        endAt: end,
+        durationMs: duration,
+        chars: chars,
+      );
       expect(pieces, hasLength(3));
       expect(pieces.first.startAt, start);
       expect(pieces[1].startAt, _ms(2026, 9, 1, 11));
       expect(pieces.last.endAt, end);
       expect(
-        pieces.fold<int>(
-          0,
-          (int a, ExternalReaderSegmentPiece b) => a + b.durationMs,
-        ),
+        pieces.fold<int>(0, (int a, StudySpanPiece b) => a + b.durationMs),
         duration,
       );
       expect(
-        pieces.fold<int>(
-          0,
-          (int a, ExternalReaderSegmentPiece b) => a + b.chars,
-        ),
+        pieces.fold<int>(0, (int a, StudySpanPiece b) => a + b.chars),
         chars,
       );
-      for (final ExternalReaderSegmentPiece piece in pieces) {
+      for (final StudySpanPiece piece in pieces) {
         expect(
           piece.endAt - piece.startAt,
           greaterThanOrEqualTo(piece.durationMs),
@@ -102,13 +95,12 @@ void main() {
 
     test('zero-length span becomes one chars-only piece', () {
       final int at = _ms(2026, 9, 1, 8);
-      final List<ExternalReaderSegmentPiece> pieces =
-          splitReadingSpanByLocalHour(
-            startAt: at,
-            endAt: at,
-            durationMs: 0,
-            chars: 12,
-          );
+      final List<StudySpanPiece> pieces = splitStudySpanByLocalHour(
+        startAt: at,
+        endAt: at,
+        durationMs: 0,
+        chars: 12,
+      );
       expect(pieces.single.durationMs, 0);
       expect(pieces.single.chars, 12);
       expect(pieces.single.startAt, at);
