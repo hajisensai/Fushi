@@ -256,6 +256,35 @@ void main() {
       );
     });
 
+    test('短片分类没判完就失败：判出的留在缓存，续跑只问剩下的', () async {
+      final File cache = File(p.join(tmp.path, 'clip.json'));
+      Future<SubtitleClipClassification> run(AiTextCompleter ai) =>
+          SubtitleClipClassifier(completer: ai).classify(
+            clips: <String, List<String>>{
+              'a': <String>['ふわふわ'],
+              'b': <String>['おはよう'],
+            },
+            title: 'けいおん!',
+            cacheFile: cache,
+          );
+      await expectLater(
+        run(
+          FakeAiCompleter((String prompt, int call) {
+            if (call == 0) return 'a\tsong\nEND';
+            throw const SubtitleAiRequestFailure('output_limit');
+          }),
+        ),
+        throwsA(isA<SubtitleAiRequestFailure>()),
+      );
+      final FakeAiCompleter again = FakeAiCompleter(
+        (String prompt, int call) => 'b\tdialogue\nEND',
+      );
+      final SubtitleClipClassification r = await run(again);
+      expect(again.calls, 1);
+      expect(again.prompts.single, isNot(contains('ふわふわ')));
+      expect(r.kinds.keys, unorderedEquals(<String>['a', 'b']));
+    });
+
     test('S0：首次生成与身份重做共用同一个前缀（规则 + 资料），ASR 抽样只在本批', () async {
       int call = 0;
       final FakeAiCompleter ai = FakeAiCompleter((String prompt, int i) {

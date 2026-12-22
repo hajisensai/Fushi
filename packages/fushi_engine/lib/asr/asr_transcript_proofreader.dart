@@ -7,7 +7,9 @@
 ///   `transcript.tokens.jsonl` 按行号一一配对，行数一变下游
 ///   （`attachAsrCueTokenTiming`）一条都不挂；
 /// - 回复不合格（不是 JSON / id 集合不符 / 值不是字符串或为空）**整批放弃、保持原文**，
-///   不重试；只有请求本身失败才让整次运行失败。
+///   不重试；只有请求本身失败才让整次运行失败。已经答完的批记在
+///   [kAsrProofreadPartialFileName]，用户处理后重跑只问剩下的（与视频管线「暂停、
+///   缓存保留」同一口径）。
 ///
 /// 文件级入口 [proofreadAsrTranscriptFile] 在同目录留原稿备份
 /// （[kAsrRawTranscriptFileName] / [kAsrRawCueTokensFileName]），重跑总从原稿出发，
@@ -19,6 +21,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:fushi_asr_core/asr_core.dart'
     show
         AsrCue,
@@ -39,6 +42,11 @@ const String kAsrRawTranscriptFileName = 'transcript.raw.srt';
 
 /// 原稿逐 token sidecar 备份（与 `transcript.tokens.jsonl` 同目录）。
 const String kAsrRawCueTokensFileName = 'transcript.tokens.raw.jsonl';
+
+/// 没跑完的校对已经答完的批（与 `transcript.srt` 同目录，[AsrProofreadPartialStore]）。
+/// 整份校对成功写回后删掉。
+const String kAsrProofreadPartialFileName =
+    'transcript.proofread.partial.jsonl';
 
 /// [asrCueWithProofreadText] 做字符级 LCS 的单边长度上限；超过直接线性分配。
 const int kAsrProofreadLcsMaxChars = 2000;
@@ -200,6 +208,63 @@ final class _BatchSkipped extends _BatchVerdict {
   final String reason;
 }
 
+/// 没跑完的一次校对里已经付过费、回复合格的批：一行一条 `{"key": …, "reply": …}`。
+///
+/// 请求失败（额度用尽、断网、连续把输出额度想光）或取消都让整次运行停下、字幕不动；
+/// 不留下这些回复的话，前面几十批的费用就白花了，重跑还得从头再付一遍。
+///
+/// [keyOf] 是这一批完整提示词的摘要：稿子、批大小、规则、换词表、画面时刻任一变了就
+/// 对不上，自然重问；提供商 / 模型不进键——额度用尽后换一家接着校对正是要续的场景。
+class AsrProofreadPartialStore {
+  AsrProofreadPartialStore(this.file) : _replies = _read(file);
+
+  final File file;
+  final Map<String, String> _replies;
+
+  static String keyOf(String stablePrefix, String body) => sha256
+      .convert(utf8.encode(joinAiTextPrompt(stablePrefix, body)))
+      .toString();
+
+  String? replyFor(String key) => _replies[key];
+
+  /// 记下一批合格的回复。每条前后各一个换行：上一次写到一半被杀也只坏那一条。
+  Future<void> add(String key, String reply) async {
+    _replies[key] = reply;
+    await file.writeAsString(
+      '\n${jsonEncode(<String, String>{'key': key, 'reply': reply})}\n',
+      mode: FileMode.append,
+      flush: true,
+    );
+  }
+
+  /// 整份校对已写回，这些回复用不着了。
+  Future<void> clear() async {
+    _replies.clear();
+    if (file.existsSync()) await file.delete();
+  }
+
+  static Map<String, String> _read(File file) {
+    final Map<String, String> out = <String, String>{};
+    if (!file.existsSync()) return out;
+    final String source = utf8.decode(
+      file.readAsBytesSync(),
+      allowMalformed: true,
+    );
+    for (final String line in const LineSplitter().convert(source)) {
+      if (line.isEmpty) continue;
+      try {
+        final Object? row = jsonDecode(line);
+        if (row case {'key': final String key, 'reply': final String reply}) {
+          out[key] = reply;
+        }
+      } on FormatException {
+        // 写到一半的一条：当作没有，重问那一批。
+      }
+    }
+    return out;
+  }
+}
+
 /// 转录稿校对器。无状态，可复用。
 class AsrTranscriptProofreader {
   AsrTranscriptProofreader({
@@ -232,9 +297,11 @@ class AsrTranscriptProofreader {
   final void Function(String message)? log;
 
   /// 校对 [cues]。回复不合格的批保持原文；请求失败（[SubtitleAiRequestFailure]）
-  /// 等在途批结束后原样抛出；取消抛 [SubtitlePipelineCancelled]。
+  /// 等在途批结束后原样抛出；取消抛 [SubtitlePipelineCancelled]。[partial] 里已有的
+  /// 批不再请求，新答完的批随到随记。
   Future<AsrTranscriptProofreadOutcome> proofread(
     List<AsrCue> cues, {
+    AsrProofreadPartialStore? partial,
     SubtitleCancelToken cancel = const SubtitleNeverCancel(),
     void Function(int doneBatches, int totalBatches)? onProgress,
   }) async {
@@ -274,6 +341,7 @@ class AsrTranscriptProofreader {
             map,
             prefix,
             usage,
+            partial,
             cancel,
           );
           switch (verdict) {
@@ -329,6 +397,7 @@ class AsrTranscriptProofreader {
     SettingMap map,
     String prefix,
     SubtitleAiUsageTally usage,
+    AsrProofreadPartialStore? partial,
     SubtitleCancelToken cancel,
   ) async {
     final (int lo, int hi) = range;
@@ -369,16 +438,34 @@ class AsrTranscriptProofreader {
       ],
       frameTimesMs: <int>[for (final SubtitleReferenceFrame s in shots) s.atMs],
     );
+    final String stablePrefix = map.isEmpty
+        ? prefix
+        : '$prefix\n${map.instruction}';
+    final String key = AsrProofreadPartialStore.keyOf(stablePrefix, body);
+    final String? earlier = partial?.replyFor(key);
+    if (earlier != null) return _verdictOf(earlier, cues, targets, map);
     final AiChatCompletion reply = await completer.complete(
       body,
-      stablePrefix: map.isEmpty ? prefix : '$prefix\n${map.instruction}',
+      stablePrefix: stablePrefix,
       images: <AiChatImage>[
         for (final SubtitleReferenceFrame s in shots)
           AiChatImage(bytes: s.bytes, mimeType: 'image/jpeg'),
       ],
     );
     usage.addCall(reply.usage);
-    final _BatchVerdict verdict = _validateReply(reply.text, targets);
+    final _BatchVerdict verdict = _verdictOf(reply.text, cues, targets, map);
+    if (verdict is _BatchApplied) await partial?.add(key, reply.text);
+    return verdict;
+  }
+
+  /// 一批回复的判定与换词回填；刚收到的与上次留下的回复走同一条路。
+  _BatchVerdict _verdictOf(
+    String reply,
+    List<AsrCue> cues,
+    List<int> targets,
+    SettingMap map,
+  ) {
+    final _BatchVerdict verdict = _validateReply(reply, targets);
     if (verdict is _BatchApplied && !map.isEmpty) {
       // 标记对不上说明这批漏字或串句，与编号对不上同样整批放弃。
       for (final MapEntry<int, String> e in verdict.fix.entries) {
@@ -594,7 +681,8 @@ Future<bool> restoreAsrTranscriptOriginal(String srtPath) async {
 /// - 原稿备份只在不存在时写；校对输入优先读备份（重跑总从原稿出发）。
 /// - sidecar 解析失败或行数与 cue 数不等：当作没有 token 时间，且不写 sidecar
 ///   （也不删已有的）。
-/// - 请求失败 / 取消原样抛出，[srtPath] 与 sidecar 不动。
+/// - 请求失败 / 取消原样抛出，[srtPath] 与 sidecar 不动；已经答完的批留在同目录的
+///   [kAsrProofreadPartialFileName]，重跑只问剩下的。
 Future<AsrTranscriptProofreadFileOutcome> proofreadAsrTranscriptFile({
   required String srtPath,
   required AsrTranscriptProofreader proofreader,
@@ -641,8 +729,12 @@ Future<AsrTranscriptProofreadFileOutcome> proofreadAsrTranscriptFile({
             ),
         ];
 
+  final AsrProofreadPartialStore partial = AsrProofreadPartialStore(
+    File(p.join(p.dirname(srtPath), kAsrProofreadPartialFileName)),
+  );
   final AsrTranscriptProofreadOutcome result = await proofreader.proofread(
     input,
+    partial: partial,
     cancel: cancel,
     onProgress: onProgress,
   );
@@ -672,6 +764,7 @@ Future<AsrTranscriptProofreadFileOutcome> proofreadAsrTranscriptFile({
       utf8.encode(serializeAsrCueTokens(out)),
     );
   }
+  await partial.clear();
   return AsrTranscriptProofreadFileOutcome(
     result: result,
     tokenSidecarWritten: writeTokens,

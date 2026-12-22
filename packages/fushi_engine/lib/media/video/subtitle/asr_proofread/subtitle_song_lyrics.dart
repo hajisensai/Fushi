@@ -542,7 +542,6 @@ class SubtitleLyricsPass {
     final Map<String, Object?> cache = _readCache(cacheFile);
     final List<SubtitleDraftCue> out = List<SubtitleDraftCue>.of(cues);
     int filled = 0;
-    bool dirty = false;
     for (final SubtitleSongSpan span in spans) {
       throwIfSubtitleCancelled(cancel);
       final String key = _spanKey(cues, span, workTitle);
@@ -585,7 +584,14 @@ class SubtitleLyricsPass {
           'usage': spanUsage.toJson(),
         };
         cache[key] = entry;
-        dirty = true;
+        // 每段一问完就落盘：后面的段请求失败时，这一段付过的费不白花。
+        await writeSubtitleJobFileAtomic(
+          cacheFile,
+          const JsonEncoder.withIndent(' ').convert(<String, Object?>{
+            'version': kSubtitleLyricsVersion,
+            'spans': cache,
+          }),
+        );
       }
       final Object? reps = entry['replacements'];
       final Object? source = entry['source'];
@@ -599,15 +605,6 @@ class SubtitleLyricsPass {
         any = true;
       });
       if (any) filled++;
-    }
-    if (dirty) {
-      await writeSubtitleJobFileAtomic(
-        cacheFile,
-        const JsonEncoder.withIndent(' ').convert(<String, Object?>{
-          'version': kSubtitleLyricsVersion,
-          'spans': cache,
-        }),
-      );
     }
     return SubtitleLyricsPassResult(
       cues: out,

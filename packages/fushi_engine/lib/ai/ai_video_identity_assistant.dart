@@ -99,14 +99,38 @@ Future<List<String>> requestAiVideoSearchTitles({
 }
 
 /// [provider] 的能力键：判定 / 搜索词结论只在同一套提供商、协议、地址、模型、
-/// 推理档位下可复用。不含 API key——鉴权失败不缓存，改 key 后自然会重问。
+/// 推理档位（[_reasoningCapabilityKey]）下可复用。不含 API key——鉴权失败不缓存，改
+/// key 后自然会重问。
+///
+/// 补刮账本把它落盘比对，对不上就整份作废、对没认出的作品重新付费问一遍：同一份配置
+/// 升级前后必须逐字相同。
 String aiVideoIdentityCapabilityKey(AiProviderConfig provider) => <String>[
   provider.id,
   provider.protocol.storageKey,
   provider.baseUrl.toString(),
   provider.model.trim(),
-  provider.reasoningEffort.storageKey,
+  _reasoningCapabilityKey(provider),
 ].join('|');
+
+/// 能力键里的推理档位那一段。
+///
+/// BUG-6285 之前界面的「关闭」存成 `none`（不写字段），账本里记的就是 `none`；同一份
+/// 配置升级后读回 [AiReasoningEffort.off]。所以「关闭」沿用 `none` 这个键值，升级不
+/// 作废旧结论；端点关不掉思考时「默认」与「关闭」发出的请求相同，也是 `none`。只有关得
+/// 掉的端点上由用户改选的「默认」（真去思考）是另一种能力，记成 `default`。
+String _reasoningCapabilityKey(AiProviderConfig provider) =>
+    switch (provider.reasoningEffort) {
+      AiReasoningEffort.off => AiReasoningEffort.none.storageKey,
+      AiReasoningEffort.none =>
+        aiModelCanDisableReasoning(
+              protocol: provider.protocol,
+              baseUrl: provider.baseUrl,
+              model: provider.model,
+            )
+            ? 'default'
+            : AiReasoningEffort.none.storageKey,
+      final AiReasoningEffort level => level.storageKey,
+    };
 
 /// 生产装配：每次被问时**现取**偏好里的指派，未指派 / 不可用时
 /// [capabilityKey] 为 null，协调器据此完全不问 AI（不发请求）。

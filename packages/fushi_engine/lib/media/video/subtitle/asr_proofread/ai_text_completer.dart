@@ -121,6 +121,9 @@ class AiChatTextCompleter implements AiTextCompleter {
   final AiProviderConfig provider;
   final int maxTokens;
 
+  /// 连续的「思考把输出额度用光」：到上限整次停下（见 [complete]）。
+  final AiOutputLimitStreak _outputLimitStreak = AiOutputLimitStreak();
+
   @override
   Future<AiChatCompletion> complete(
     String prompt, {
@@ -128,7 +131,7 @@ class AiChatTextCompleter implements AiTextCompleter {
     List<AiChatImage> images = const <AiChatImage>[],
   }) async {
     try {
-      return await client.completeWithUsage(
+      final AiChatCompletion reply = await client.completeWithUsage(
         provider: provider,
         messages: <AiChatMessage>[
           if (stablePrefix.isNotEmpty)
@@ -137,6 +140,8 @@ class AiChatTextCompleter implements AiTextCompleter {
         ],
         maxTokens: maxTokens,
       );
+      _outputLimitStreak.recordReply();
+      return reply;
     } on AiChatFailure catch (failure) {
       if (failure.message == 'cancelled') {
         throw const SubtitlePipelineCancelled();
@@ -144,7 +149,13 @@ class AiChatTextCompleter implements AiTextCompleter {
       // 模型回了空正文：请求本身成功、token 也花了（用量未知），是「回复不合格」
       // 而不是「请求失败」——交给各阶段的重试循环当一次解析失败，3 次仍不行才报
       // reply_incomplete。思考把额度用光（[kAiOutputLimitCode]）同样是空正文，
-      // 口径不变（BUG-5469 只把它从 empty_response 里分出来）。
+      // 口径不变（BUG-5469 只把它从 empty_response 里分出来）——但连续
+      // [kAiOutputLimitStreakLimit] 次是推理设置问题：重试与后面的批都会一样、每次都
+      // 按输出上限计费（转录校对还会跳过这批接着发下一批），整次停下（BUG-6285）。
+      if (failure.message == kAiOutputLimitCode &&
+          _outputLimitStreak.recordOutputLimit()) {
+        throw const SubtitleAiRequestFailure(kAiOutputLimitCode);
+      }
       if (failure.message == 'empty_response' ||
           failure.message == kAiOutputLimitCode) {
         return const AiChatCompletion(text: '');

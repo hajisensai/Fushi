@@ -68,14 +68,9 @@ class AnthropicWireAdapter implements AiWireAdapter {
         'stream': true,
         // 思考常开的模型（Opus 5.5 等）思考深度只由档位控制，Opus 5.5 不发时按
         // `medium` 跑。用户没选不发；所配模型不收也不发（同 OpenAI 的 BUG-5468）。
-        if (acceptsReasoningEffort(
-              baseUrl: provider.baseUrl,
-              model: provider.model,
-            ) &&
-            provider.reasoningEffort != AiReasoningEffort.none)
-          'output_config': <String, Object?>{
-            'effort': provider.reasoningEffort.storageKey,
-          },
+        if (effectiveReasoningEffort(provider)
+            case final AiReasoningEffort level when level.isLevel)
+          'output_config': <String, Object?>{'effort': level.storageKey},
         if (system.isNotEmpty) 'system': _system(messages, system),
         'messages': _messages(messages, cacheTail: tools.isNotEmpty),
         if (tools.isNotEmpty)
@@ -334,6 +329,12 @@ class AnthropicWireAdapter implements AiWireAdapter {
   bool acceptsReasoningEffort({required Uri baseUrl, required String model}) =>
       baseUrl.host.toLowerCase() != kAnthropicOfficialHost ||
       _claudeModelAcceptsEffort(model);
+
+  /// 不提供「关闭」：思考常开的模型（Claude 5 / Opus 4.7 起）没有关掉的开关，
+  /// 不发 `thinking` 字段只是各模型的默认。
+  @override
+  bool canDisableReasoning({required Uri baseUrl, required String model}) =>
+      false;
 
   /// Anthropic 没有语音转录端点。
   @override

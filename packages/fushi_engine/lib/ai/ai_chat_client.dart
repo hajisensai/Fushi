@@ -84,19 +84,49 @@ bool aiModelAcceptsReasoningEffort({
   required String model,
 }) => protocol.adapter.acceptsReasoningEffort(baseUrl: baseUrl, model: model);
 
-/// 这次请求实际生效的推理档位：所配模型不收（[aiModelAcceptsReasoningEffort]）时
-/// 是 [AiReasoningEffort.none]，与存着的档位无关。
+/// 所配端点能不能显式关掉思考（[AiWireAdapter.canDisableReasoning]）：配置界面据此
+/// 决定推理档位里有没有「关闭」，载荷构造据此决定发不发关闭开关——同一份判据。
+bool aiModelCanDisableReasoning({
+  required AiWireProtocol protocol,
+  required Uri baseUrl,
+  required String model,
+}) => protocol.adapter.canDisableReasoning(baseUrl: baseUrl, model: model);
+
+/// 配置界面推理档位的可选项：「默认」（[AiReasoningEffort.none]）总在；端点认得
+/// 关闭开关才有「关闭」；所配模型收档位才有 low / medium / high。只剩「默认」时
+/// 界面不显示这一行。
+List<AiReasoningEffort> aiReasoningChoices({
+  required AiWireProtocol protocol,
+  required Uri baseUrl,
+  required String model,
+}) {
+  final bool canDisable = aiModelCanDisableReasoning(
+    protocol: protocol,
+    baseUrl: baseUrl,
+    model: model,
+  );
+  final bool acceptsLevels = aiModelAcceptsReasoningEffort(
+    protocol: protocol,
+    baseUrl: baseUrl,
+    model: model,
+  );
+  return <AiReasoningEffort>[
+    for (final AiReasoningEffort e in AiReasoningEffort.values)
+      if (e == AiReasoningEffort.none ||
+          (e == AiReasoningEffort.off && canDisable) ||
+          (e.isLevel && acceptsLevels))
+        e,
+  ];
+}
+
+/// 这次请求实际生效的推理档位（[AiWireReasoning.effectiveReasoningEffort]）：所配
+/// 模型不收档位、或端点不认得关闭开关时是 [AiReasoningEffort.none]，与存着的档位
+/// 无关。
 ///
 /// 档位跟着提供商存，换模型时不清：从推理模型换到非推理模型再换回来，用户选过的
 /// 档位还在；换到不收的模型期间它只是不生效，不会让请求 400。
 AiReasoningEffort effectiveAiReasoningEffort(AiProviderConfig provider) =>
-    aiModelAcceptsReasoningEffort(
-      protocol: provider.protocol,
-      baseUrl: provider.baseUrl,
-      model: provider.model,
-    )
-    ? provider.reasoningEffort
-    : AiReasoningEffort.none;
+    provider.protocol.adapter.effectiveReasoningEffort(provider);
 
 /// [AiChatClient.ping] 的输出上限：够任何模型吐出第一个 token，也给推理模型的
 /// 思考留了余量；正文被截断无所谓——测的是通路，不是回答。
@@ -194,6 +224,27 @@ bool isAiChatStopTruncated(String? stopReason) =>
 /// （`empty_response`），也不是临时性失败：原样重发只会在同一处再截一次，调用方要
 /// 缩小这次要的输出（把输入拆小），或请用户调低推理强度。
 const String kAiOutputLimitCode = 'output_limit';
+
+/// 逐页 / 逐批的长任务里连续几次 [kAiOutputLimitCode] 就整次停下（BUG-6285）。
+const int kAiOutputLimitStreakLimit = 2;
+
+/// 逐页 / 逐批跑很多次请求的长任务（漫画演出标注、字幕 / 转录校对）数连续的
+/// [kAiOutputLimitCode]。
+///
+/// 单独一次可能只是这一页 / 这一批特别密，记这一处失败、接着跑；连续
+/// [kAiOutputLimitStreakLimit] 次就是推理强度这类设置问题——后面每次都一样，每次都
+/// 按输出上限计费（BUG-6285：DeepSeek 默认 high 思考，一卷 120 页每页想光 8192
+/// token），该整次停下、让用户改设置。中间拿到任何一次正文就清零。
+class AiOutputLimitStreak {
+  int _count = 0;
+
+  /// 记一次 [kAiOutputLimitCode]；返回 true = 已连续 [kAiOutputLimitStreakLimit] 次，
+  /// 该整次停下。
+  bool recordOutputLimit() => ++_count >= kAiOutputLimitStreakLimit;
+
+  /// 拿到了正文（不管合不合格）：清零。
+  void recordReply() => _count = 0;
+}
 
 /// 正文为空的应答 → 失败：停止原因是截断时为 [kAiOutputLimitCode]，否则
 /// `empty_response`。三种协议与互联主机转发同一口径。

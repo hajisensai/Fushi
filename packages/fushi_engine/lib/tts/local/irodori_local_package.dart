@@ -192,6 +192,7 @@ class IrodoriManifest {
     required this.generation,
     required this.environmentSubdir,
     required this.pythonVersion,
+    required this.pythonRelease,
     required this.server,
     required this.dependencies,
     required this.models,
@@ -205,8 +206,21 @@ class IrodoriManifest {
   /// 空串 = 专属目录本身（v4 最早就装在那里，路径冻结不追改）。
   final String environmentSubdir;
 
-  /// `uv python install` 的版本（官方 `.python-version`）。
+  /// 官方 `.python-version`（次版本，如 `3.12`）。环境指纹按它算：钉死的 uv 只会把它
+  /// 解析成 [pythonRelease] 这一个补丁版本，所以两者对指纹是同一回事。
   final String pythonVersion;
+
+  /// 钉死的 uv 把 [pythonVersion] 解析成的补丁版本（`uv python list <次版本>
+  /// --only-downloads` 的最高一项）。`uv python install` 与 `uv venv` 都按它要解释器，
+  /// 不按次版本要：uv 对「只写次版本」的请求会让 `.venv` 经它建的次版本目录链接
+  /// （Windows 上是 junction，`cpython-3.12-windows-x86_64-none`）找基础解释器——
+  /// `.venv\Scripts\python.exe` 里写死的、`pyvenv.cfg` 的 `home` 都指向那个链接。开了
+  /// RedirectionGuard 的进程树（例如被 Inno 安装器拉起的 app）拒走非管理员建的
+  /// junction，venv 启动器就报 `uv trampoline failed to spawn Python child process`
+  /// 起不来（BUG-6286）。要补丁版本时 uv 直接用
+  /// 补丁目录，环境不经任何链接（已装的旧环境走不走得通由
+  /// [IrodoriInstallLayout.environmentIssue] 判）。
+  final String pythonRelease;
   final IrodoriSourceArchive server;
 
   /// 锁文件里的 git 依赖（不经 git 取源码）。
@@ -286,6 +300,7 @@ const IrodoriManifest kIrodoriV4Manifest = IrodoriManifest(
   generation: IrodoriServerModelVersion.v4,
   environmentSubdir: '',
   pythonVersion: '3.10',
+  pythonRelease: '3.10.21',
   server: IrodoriSourceArchive(
     repo: 'Aratako/Irodori-TTS-Server',
     commit: '61012c760f22f7b4a6c21c5c5f8f9e148120b6f9',
@@ -378,6 +393,7 @@ const IrodoriManifest kIrodoriV5Manifest = IrodoriManifest(
   generation: IrodoriServerModelVersion.v5,
   environmentSubdir: 'v5',
   pythonVersion: '3.12',
+  pythonRelease: '3.12.14',
   server: IrodoriSourceArchive(
     repo: 'Aratako/Irodori-TTS-Server',
     commit: '28e96954b99f00815287d2aefad7e7b4fe9e0687',
@@ -604,6 +620,102 @@ class IrodoriInstallLayout {
     }
     return true;
   }
+
+  String get _venvConfig => p.join(venvDir, 'pyvenv.cfg');
+
+  /// 本代 Python 环境能不能用；能用返回 null。引擎（就绪 / 按需拉起）与安装器（要不要
+  /// 重建环境）共用这一个判据，免得「状态说装好了、服务却起不来」。[backend] 非 null 时
+  /// 还要求装的是这个后端（安装器换后端要重建）。
+  IrodoriEnvironmentIssue? environmentIssue(
+    IrodoriCatalog catalog, {
+    IrodoriTorchBackend? backend,
+  }) {
+    final IrodoriInstallState? state = readState();
+    if (state == null || !File(venvPython).existsSync()) {
+      return IrodoriEnvironmentIssue.missing;
+    }
+    if (state.environmentRevision != catalog.environmentRevision(environment) ||
+        (backend != null && state.backend != backend)) {
+      return IrodoriEnvironmentIssue.outdated;
+    }
+    final String? home = readVenvHome();
+    if (home == null) return IrodoriEnvironmentIssue.missing;
+    // 旧版装的环境都经 uv 的次版本 junction 找解释器。正常启动的 app 走得通、服务照常
+    // 起得来，不要求重建；只有本进程真的走不通（开了 RedirectionGuard，子进程同样继承；
+    // 或链接悬空）才算坏。
+    if (_win && irodoriPathCrossesLink(root, home)) {
+      return irodoriInterpreterReachable(home)
+          ? null
+          : IrodoriEnvironmentIssue.linkedInterpreter;
+    }
+    if (!Directory(home).existsSync()) return IrodoriEnvironmentIssue.missing;
+    return null;
+  }
+
+  /// `.venv/pyvenv.cfg` 里的 `home`（基础解释器所在目录）；没有 / 读不了返回 null。
+  String? readVenvHome() {
+    try {
+      final File file = File(_venvConfig);
+      if (!file.existsSync()) return null;
+      for (final String line in const LineSplitter().convert(
+        file.readAsStringSync(),
+      )) {
+        final int eq = line.indexOf('=');
+        if (eq < 0 || line.substring(0, eq).trim() != 'home') continue;
+        final String value = line.substring(eq + 1).trim();
+        return value.isEmpty ? null : value;
+      }
+    } on FileSystemException {
+      return null;
+    }
+    return null;
+  }
+}
+
+/// 一代 Python 环境为什么不能用（[IrodoriInstallLayout.environmentIssue]）。持久化
+/// 不存；CLI `models status` 里的 `environmentIssue` 是 [name]。
+enum IrodoriEnvironmentIssue {
+  /// 没装 / 没装完 / 被删了（状态文件、`.venv` 解释器、`pyvenv.cfg` 或它指的基础解释器
+  /// 缺一样）。
+  missing,
+
+  /// 装的时候的环境清单与现在的不一致（app 升级换了 uv / 源码 commit），或安装器要换
+  /// 后端：要重建。
+  outdated,
+
+  /// Windows：`.venv` 经目录链接（uv 建的次版本 junction）找基础解释器，而本进程走不通
+  /// 这条链接（开了 RedirectionGuard，或链接悬空），服务起不来（BUG-6286），要按补丁
+  /// 版本重建。走得通的同一份环境照常可用，不报这一项。
+  linkedInterpreter,
+}
+
+/// 本进程此刻能不能打开 [home]（`pyvenv.cfg` 的 `home`）里的 Windows 基础解释器。
+///
+/// 直接做服务进程要做的那件事——穿过路径上的链接打开解释器：开了 RedirectionGuard 的
+/// 进程在这一步报 448，链接悬空则找不到文件。子进程继承同一项缓解，所以本进程的结论就是
+/// 服务进程的结论。
+bool irodoriInterpreterReachable(String home) {
+  try {
+    File(p.join(home, 'python.exe')).openSync().closeSync();
+    return true;
+  } on FileSystemException {
+    return false;
+  }
+}
+
+/// [path] 从 [root] 往下的那几级里有没有目录链接（Windows 的 junction / 符号链接，
+/// `FileSystemEntity.isLinkSync` 两种都认；只看本身、不解析，开了 RedirectionGuard
+/// 的进程里也读得到）。[root] 以上不看（用户自己的目录结构，不归安装管）；[path] 不在
+/// [root] 下时一路看到盘根。纯文件系统判断，测试直接调。
+bool irodoriPathCrossesLink(String root, String path) {
+  final String top = p.normalize(p.absolute(root));
+  String current = p.normalize(p.absolute(path));
+  // p.equals：Windows 上大小写不敏感（pyvenv.cfg 里的大小写未必与设置里的一致）。
+  while (!p.equals(current, top) && p.dirname(current) != current) {
+    if (FileSystemEntity.isLinkSync(current)) return true;
+    current = p.dirname(current);
+  }
+  return false;
 }
 
 /// 专属目录里记下的「装到哪一步了」。
@@ -932,12 +1044,8 @@ class IrodoriInstaller extends EngineChangeNotifier {
       if (_cancelled) return _cancel();
 
       // ② 源码（服务本体 + 三个 git 依赖，按清单的 commit）。
-      final IrodoriInstallState? state = layout.readState();
       final bool environmentReady =
-          state != null &&
-          state.environmentRevision == catalog.environmentRevision(manifest) &&
-          state.backend == backend &&
-          File(layout.venvPython).existsSync();
+          layout.environmentIssue(catalog, backend: backend) == null;
       if (!environmentReady) {
         for (final IrodoriSourceArchive archive in <IrodoriSourceArchive>[
           manifest.server,
@@ -1222,7 +1330,7 @@ class IrodoriInstaller extends EngineChangeNotifier {
       <String>[
         'python',
         'install',
-        manifest.pythonVersion,
+        manifest.pythonRelease,
         '--no-bin',
         '--no-registry',
         '--no-config',
@@ -1280,8 +1388,10 @@ class IrodoriInstaller extends EngineChangeNotifier {
       <String>[
         'venv',
         layout.venvDir,
+        // 要补丁版本：`.venv` 直接指补丁目录，不经 uv 的次版本链接（见
+        // [IrodoriManifest.pythonRelease]）。
         '--python',
-        manifest.pythonVersion,
+        manifest.pythonRelease,
         '--managed-python',
         '--no-python-downloads',
         '--clear',

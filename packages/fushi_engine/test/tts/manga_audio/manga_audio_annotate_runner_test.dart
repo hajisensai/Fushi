@@ -512,6 +512,53 @@ void main() {
     },
   );
 
+  // BUG-6285：DeepSeek 默认 high 思考，一卷 120 页每页都把 8192 输出额度想光、
+  // 每页都计费，界面却一页页接着发。
+  test('连续两页思考把输出额度用光 → 整卷中止，后面的页不再发', () async {
+    final _FakeAi ai = _FakeAi(
+      roster: '{"characters":[]}',
+      pageReplies: <int, Object>{
+        0: const AiChatFailure(kAiOutputLimitCode),
+        1: const AiChatFailure(kAiOutputLimitCode),
+        3: _pageReply(const <Map<String, Object?>>[]),
+      },
+    );
+    final List<String> log = <String>[];
+    final MangaAnnotateRunner runner = _runner(ai, log: log);
+    await expectLater(
+      runner.run(pages: <int>[0, 1, 2, 3], withRoster: false),
+      throwsA(
+        isA<MangaAnnotateAbort>().having(
+          (MangaAnnotateAbort a) => a.code,
+          'code',
+          kAiOutputLimitCode,
+        ),
+      ),
+    );
+    expect(ai.calls, hasLength(2));
+    expect(runner.ledger.failedPages, <int>[0, 1]);
+    expect(log, contains('save'));
+  });
+
+  test('中间拿到过回复：单独的额度用光只记这一页，整卷接着跑', () async {
+    final _FakeAi ai = _FakeAi(
+      roster: '{"characters":[]}',
+      pageReplies: <int, Object>{
+        0: const AiChatFailure(kAiOutputLimitCode),
+        1: 'not json at all',
+        3: const AiChatFailure(kAiOutputLimitCode),
+      },
+    );
+    final MangaAnnotateRunner runner = _runner(ai);
+    final MangaAnnotateRunSummary s = await runner.run(
+      pages: <int>[0, 1, 2, 3],
+      withRoster: false,
+      withReview: false,
+    );
+    expect(s.failedPages, <int>[0, 1, 3]);
+    expect(ai.calls, hasLength(3));
+  });
+
   test('取消：在途的那页请求立刻收场、不记账，后面的页不再发', () async {
     final Completer<void> cancel = Completer<void>();
     final List<http.Request> sent = <http.Request>[];
