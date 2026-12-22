@@ -20,6 +20,7 @@ import 'dart:async';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_feature.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
@@ -129,6 +130,7 @@ Future<TtsCast> annotateTtsCast({
       cast: cast,
       bySection: bySection,
       todo: todo,
+      settings: await SettingMap.load(),
       substitutions: series?.substitutions ?? const <CastTextSubstitution>[],
       ask: ask,
       save: () => store.save(bookKey, cast),

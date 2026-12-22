@@ -15,6 +15,7 @@ library;
 import 'dart:convert';
 
 import 'package:fushi_engine/ai/ai_reply_json.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_name_referents.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
@@ -85,7 +86,9 @@ String buildCastNameReferentUserPrompt({
   required Map<int, Set<String>> targets,
   required Map<String, List<String>> candidates,
   required Iterable<TtsCastCharacter> roster,
+  SettingMap settings = SettingMap.empty,
 }) {
+  String quoted(String value) => jsonEncode(settings.mask(value));
   final Map<String, TtsCastCharacter> byName = <String, TtsCastCharacter>{
     for (final TtsCastCharacter c in roster) c.name: c,
   };
@@ -95,18 +98,18 @@ String buildCastNameReferentUserPrompt({
   final StringBuffer b = StringBuffer();
   b.writeln('[shared names]');
   for (final String name in names) {
-    b.writeln('${jsonEncode(name)} may be:');
+    b.writeln('${quoted(name)} may be:');
     for (final String who in candidates[name] ?? const <String>[]) {
       final TtsCastCharacter? c = byName[who];
       final List<String> notes = <String>[
         if (c?.gender case final String g) g,
         if (c?.age case final String a) a,
         if (c != null && c.aliases.isNotEmpty)
-          'also called ${c.aliases.map(jsonEncode).join(', ')}',
-        if (c?.description case final String d) d,
+          'also called ${c.aliases.map(quoted).join(', ')}',
+        if (c?.description case final String d) settings.mask(d),
       ];
       b.writeln(
-        '- ${jsonEncode(who)}${notes.isEmpty ? '' : ' (${notes.join('; ')})'}',
+        '- ${quoted(who)}${notes.isEmpty ? '' : ' (${notes.join('; ')})'}',
       );
     }
   }
@@ -127,15 +130,15 @@ String buildCastNameReferentUserPrompt({
     if (previous != null && i != previous + 1) b.writeln('…');
     final String text = lines[i].text.replaceAll(RegExp(r'\s+'), ' ').trim();
     b.writeln(
-      '${i + 1} ${_speakerLabel(lines[i].speaker)}: '
-      '${jsonEncode(text.length > kCastNameReferentMaxLineChars ? '${text.substring(0, kCastNameReferentMaxLineChars)}…' : text)}',
+      '${i + 1} ${_speakerLabel(settings.mask(lines[i].speaker))}: '
+      '${quoted(text.length > kCastNameReferentMaxLineChars ? '${text.substring(0, kCastNameReferentMaxLineChars)}…' : text)}',
     );
     previous = i;
   }
   b.writeln();
   b.writeln('[resolve]');
   for (final int line in targets.keys.toList()..sort()) {
-    b.writeln('${line + 1}: ${targets[line]!.map(jsonEncode).join(', ')}');
+    b.writeln('${line + 1}: ${targets[line]!.map(quoted).join(', ')}');
   }
   return b.toString();
 }
@@ -146,9 +149,20 @@ Map<int, CastNameReferents>? parseCastNameReferentReply(
   String reply, {
   required Map<int, Set<String>> targets,
   required Map<String, List<String>> candidates,
+  SettingMap settings = SettingMap.empty,
+  String maskedSource = '',
 }) {
   final Map<String, Object?>? json = decodeAiJsonObject(reply);
-  final Object? list = json?['refs'];
+  final Object? list;
+  try {
+    list = settings.restoreJson(
+      json?['refs'],
+      maskedSource: maskedSource,
+      original: true,
+    );
+  } on FormatException {
+    return null;
+  }
   if (list is! List) return null;
   final Map<int, Map<String, String>> out = <int, Map<String, String>>{};
   for (final Object? raw in list) {
@@ -181,6 +195,7 @@ Future<CastNameReferentSummary> resolveCastNameReferents({
   required CastNameReferentAsk ask,
   required void Function(int line, CastNameReferents refs) onResolved,
   bool Function()? isCancelled,
+  SettingMap settings = SettingMap.empty,
 }) async {
   int resolved = 0;
   for (final Map<int, Set<String>> chunk in chunkCastNameReferentTargets(
@@ -189,17 +204,23 @@ Future<CastNameReferentSummary> resolveCastNameReferents({
     if (isCancelled?.call() ?? false) {
       return (asked: targets.length, resolved: resolved, failure: 'cancelled');
     }
+    final String user = buildCastNameReferentUserPrompt(
+      settings: settings,
+      lines: lines,
+      targets: chunk,
+      candidates: candidates,
+      roster: roster,
+    );
     final String reply = await ask(
-      kCastNameReferentSystemPrompt,
-      buildCastNameReferentUserPrompt(
-        lines: lines,
-        targets: chunk,
-        candidates: candidates,
-        roster: roster,
-      ),
+      settings.isEmpty
+          ? kCastNameReferentSystemPrompt
+          : '$kCastNameReferentSystemPrompt\n${settings.instruction}',
+      user,
     );
     final Map<int, CastNameReferents>? parsed = parseCastNameReferentReply(
       reply,
+      settings: settings,
+      maskedSource: user,
       targets: chunk,
       candidates: candidates,
     );

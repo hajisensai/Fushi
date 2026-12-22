@@ -13,6 +13,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/ai_text_completer.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_draft.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary.dart';
@@ -247,6 +248,7 @@ class SubtitleConsistencyResult {
 class SubtitleConsistencyPass {
   SubtitleConsistencyPass({
     required this.completer,
+    this.settings = SettingMap.empty,
     this.batchSize = 40,
     this.contextLines = 2,
     this.maxAttempts = 3,
@@ -254,6 +256,7 @@ class SubtitleConsistencyPass {
   });
 
   final AiTextCompleter completer;
+  final SettingMap settings;
   final int batchSize;
   final int contextLines;
   final int maxAttempts;
@@ -309,7 +312,11 @@ class SubtitleConsistencyPass {
       final int? i = int.tryParse(e.key);
       final Object? v = e.value;
       if (i == null || i < 0 || i >= out.length) continue;
-      if (v is String && v.trim().isNotEmpty && v != out[i].text) {
+      // 写坏占位标记的改写弃用，这一句保留 S3 的稿。
+      if (v is String &&
+          v.trim().isNotEmpty &&
+          v != out[i].text &&
+          settings.keepsMarkers(cues[i].text, v)) {
         out[i] = out[i].copyWith(text: fullWidthSubtitlePunctuation(v));
         changed++;
       }
@@ -346,10 +353,10 @@ class SubtitleConsistencyPass {
         return 'id=$i ${SubtitleConsistencyLabelsZh.before}: $ctx\n'
             '  ${SubtitleConsistencyLabelsZh.target}: ${cues[i].text}\n'
             '  ${SubtitleConsistencyLabelsZh.after}: $nxt\n'
-            '  ${SubtitleConsistencyLabelsZh.suspect}: ${flagged[i]!.join('、')}';
+            '  ${SubtitleConsistencyLabelsZh.suspect}: ${flagged[i]!.map(settings.mask).join('、')}';
       }
       return 'id=$i 前: $ctx\n  対象: ${cues[i].text}\n  後: $nxt\n'
-          '  疑い: ${flagged[i]!.join('、')}';
+          '  疑い: ${flagged[i]!.map(settings.mask).join('、')}';
     }
 
     // 同 S3：改动跨轮累积；回复按 id 升序只写改动的行，没写完时下一轮只问最后一条
@@ -358,11 +365,13 @@ class SubtitleConsistencyPass {
     int next = chunk.first;
     await runAiLineExchange(
       completer: completer,
-      stablePrefix: buildConsistencyStablePrefix(
-        title: title,
-        glossaryText: glossaryText,
-        language: language,
-      ),
+      stablePrefix:
+          buildConsistencyStablePrefix(
+            title: title,
+            glossaryText: settings.mask(glossaryText),
+            language: language,
+          ) +
+          (settings.isEmpty ? '' : '\n${settings.instruction}'),
       body: () => <String>[
         for (final int i in chunk)
           if (i >= next) lineFor(i),

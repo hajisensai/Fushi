@@ -27,6 +27,7 @@ import 'package:fushi_asr_core/asr_core.dart'
         parseAsrCueTokenTimings,
         serializeAsrCueTokens,
         serializeAsrCuesToSrt;
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/ai_text_completer.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_frame_reference.dart';
@@ -118,9 +119,11 @@ String buildAsrProofreadBatchBody({
   required List<int> contextBefore,
   required List<int> contextAfter,
   List<int> frameTimesMs = const <int>[],
+  SettingMap settings = SettingMap.empty,
 }) {
-  String section(List<int> ids) =>
-      jsonEncode(<String, String>{for (final int i in ids) '$i': cues[i].text});
+  String section(List<int> ids) => jsonEncode(<String, String>{
+    for (final int i in ids) '$i': settings.mask(cues[i].text),
+  });
   final StringBuffer sb = StringBuffer();
   if (contextBefore.isNotEmpty) {
     sb
@@ -202,6 +205,7 @@ class AsrTranscriptProofreader {
   AsrTranscriptProofreader({
     required this.completer,
     this.batchSize = 40,
+    this.settings,
     this.contextLines = 2,
     this.concurrency = 4,
     this.languageTag,
@@ -210,6 +214,7 @@ class AsrTranscriptProofreader {
   }) : assert(batchSize > 0 && contextLines >= 0 && concurrency > 0);
 
   final AiTextCompleter completer;
+  final SettingMap? settings;
   final int batchSize;
   final int contextLines;
 
@@ -233,6 +238,11 @@ class AsrTranscriptProofreader {
     SubtitleCancelToken cancel = const SubtitleNeverCancel(),
     void Function(int doneBatches, int totalBatches)? onProgress,
   }) async {
+    final SettingMap map = settings ?? await SettingMap.load();
+    // 没采用 AI 回复的行也要换词，否则同一份稿里新旧用词混杂；缺回填词在请求之前报出。
+    final List<String> texts = <String>[
+      for (final AsrCue cue in cues) map.substitute(cue.text),
+    ];
     final List<(int, int)> ranges = <(int, int)>[
       for (int lo = 0; lo < cues.length; lo += batchSize)
         (lo, math.min(lo + batchSize, cues.length)),
@@ -261,6 +271,7 @@ class AsrTranscriptProofreader {
           final _BatchVerdict verdict = await _batch(
             cues,
             ranges[index],
+            map,
             prefix,
             usage,
             cancel,
@@ -295,12 +306,12 @@ class AsrTranscriptProofreader {
     final List<AsrCue> out = List<AsrCue>.of(cues);
     int changed = 0;
     for (final Map<int, String>? fix in fixes) {
-      if (fix == null) continue;
-      fix.forEach((int i, String text) {
-        if (text == cues[i].text) return;
-        out[i] = asrCueWithProofreadText(cues[i], text);
-        changed++;
-      });
+      fix?.forEach((int i, String text) => texts[i] = text);
+    }
+    for (int i = 0; i < cues.length; i++) {
+      if (texts[i] == cues[i].text) continue;
+      out[i] = asrCueWithProofreadText(cues[i], texts[i]);
+      changed++;
     }
     return AsrTranscriptProofreadOutcome(
       cues: List<AsrCue>.unmodifiable(out),
@@ -315,6 +326,7 @@ class AsrTranscriptProofreader {
   Future<_BatchVerdict> _batch(
     List<AsrCue> cues,
     (int, int) range,
+    SettingMap map,
     String prefix,
     SubtitleAiUsageTally usage,
     SubtitleCancelToken cancel,
@@ -348,6 +360,7 @@ class AsrTranscriptProofreader {
     final String body = buildAsrProofreadBatchBody(
       cues: cues,
       targets: targets,
+      settings: map,
       contextBefore: <int>[
         for (int i = math.max(0, lo - contextLines); i < lo; i++) i,
       ],
@@ -358,14 +371,24 @@ class AsrTranscriptProofreader {
     );
     final AiChatCompletion reply = await completer.complete(
       body,
-      stablePrefix: prefix,
+      stablePrefix: map.isEmpty ? prefix : '$prefix\n${map.instruction}',
       images: <AiChatImage>[
         for (final SubtitleReferenceFrame s in shots)
           AiChatImage(bytes: s.bytes, mimeType: 'image/jpeg'),
       ],
     );
     usage.addCall(reply.usage);
-    return _validateReply(reply.text, targets);
+    final _BatchVerdict verdict = _validateReply(reply.text, targets);
+    if (verdict is _BatchApplied && !map.isEmpty) {
+      // 标记对不上说明这批漏字或串句，与编号对不上同样整批放弃。
+      for (final MapEntry<int, String> e in verdict.fix.entries) {
+        if (!map.keepsMarkers(map.mask(cues[e.key].text), e.value)) {
+          return const _BatchSkipped('setting_marker_mismatch');
+        }
+      }
+      verdict.fix.updateAll((int _, String text) => map.restore(text));
+    }
+    return verdict;
   }
 }
 

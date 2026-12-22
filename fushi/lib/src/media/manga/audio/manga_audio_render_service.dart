@@ -16,6 +16,9 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart'
     show FfmpegBackend, FfmpegRunResult, resolveFfmpegBackend;
+import 'package:fushi_engine/text/setting_map.dart';
+import 'package:fushi_engine/tts/cast/cast_setting_map.dart';
+import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_narrator.dart'
@@ -110,11 +113,6 @@ Future<MangaAudioVolume?> loadMangaAudioVolume(
   if (seriesKey != null) {
     series = await seriesCastStoreFor(appModel).load(seriesKey);
     script.series = series.voices;
-    // 系列用词替换表改生成端实际念的文字 / cue 文本；AI 文字输入另在标注流程替换，不改演出稿。
-    script.useSeriesText(
-      substitutions: series.substitutions,
-      roster: series.roster,
-    );
     // 合集派生的系列：展示名取合集名快照（档案落盘时一并记下）。
     if (series.title.isEmpty) {
       final int? id = seriesCollectionId(seriesKey);
@@ -124,12 +122,26 @@ Future<MangaAudioVolume?> loadMangaAudioVolume(
       if (collection != null) series.title = collection.name;
     }
   }
+  await applyMangaRenderSettings(script, series);
   return MangaAudioVolume(
     row: row,
     payload: payload,
     script: script,
     seriesKey: seriesKey,
     series: series,
+  );
+}
+
+/// 加载与修改系列表后都刷新生成用快照，无系列的单卷也使用本机占位表。
+Future<void> applyMangaRenderSettings(
+  MangaAudioScript script,
+  SeriesCastProfile? series,
+) async {
+  script.useSeriesText(
+    substitutions: (await SettingMap.load()).renderingTable(
+      series?.substitutions ?? const <CastTextSubstitution>[],
+    ),
+    roster: series?.roster ?? kTtsNoSeriesRoster,
   );
 }
 

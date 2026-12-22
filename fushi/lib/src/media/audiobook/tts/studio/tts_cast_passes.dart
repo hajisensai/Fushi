@@ -5,7 +5,9 @@
 /// 回复校验与并表都在这里，测试可以用假的 [TtsCastAsk] 端到端驱动。
 library;
 
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_prompt_roster.dart';
+import 'package:fushi_engine/tts/cast/cast_setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 
@@ -94,12 +96,39 @@ Future<void> runTtsCastPasses({
   required Map<int, List<TtsPlanSentence>> bySection,
   required List<int> todo,
   required List<CastTextSubstitution> substitutions,
+  SettingMap settings = SettingMap.empty,
   required TtsCastAsk ask,
   required Future<void> Function() save,
   required void Function(int done, int total) onProgress,
   required bool Function() isCancelled,
   void Function(String phase, int done, int total)? onPhase,
 }) async {
+  final List<CastTextSubstitution> promptTable = settings.maskingTable(
+    substitutions,
+  );
+  String instructions(String system) =>
+      settings.isEmpty ? system : '$system\n${settings.instruction}';
+
+  // 两遍都只返回操作与归属，不能要求模型复述原文。仅接受本次请求出现过的标记，
+  // 还原到原角色名后再执行原有别名消歧、声音关联和本地格式校验。
+  List<Object?> restore(List<Object?> items, String user) {
+    if (settings.isEmpty) return items;
+    try {
+      final Object? restored = settings.restoreJson(
+        items,
+        maskedSource: user,
+        original: true,
+      );
+      if (restored is List<Object?>) return restored;
+      throw const FormatException('Expected annotation list');
+    } on FormatException {
+      throw const TtsCastAnnotateFailure(
+        'bad_output',
+        'invalid setting placeholder',
+      );
+    }
+  }
+
   onProgress(0, todo.length);
   // 示例语言跟着正文走（BUG-5466）；惰性取文本，检测只读前两万字。
   final TtsCastScript script = detectTtsCastScript(
@@ -155,20 +184,21 @@ Future<void> runTtsCastPasses({
       final List<TtsCastCharacter> roster = _orderedRoster(cast);
       final CastPromptRoster promptRoster = CastPromptRoster(
         roster: roster,
-        substitutions: substitutions,
+        settings: settings,
+        substitutions: promptTable,
       );
-      final TtsCastReply reply = await ask(
-        rosterSystem,
-        buildTtsRosterUserPrompt(
-          chunk,
-          roster: roster,
-          promptRoster: promptRoster,
-          substitutions: substitutions,
-        ),
+      final String user = buildTtsRosterUserPrompt(
+        chunk,
+        roster: roster,
+        promptRoster: promptRoster,
+        substitutions: promptTable,
       );
+      settings.counts(user);
+      final TtsCastReply reply = await ask(instructions(rosterSystem), user);
       final TtsRosterParseResult? parsed = parseTtsRosterReply(
         reply.text,
         promptRoster: promptRoster,
+        restoreItems: (List<Object?> items) => restore(items, user),
       );
       if (parsed == null) {
         if (!reply.truncated) {
@@ -229,7 +259,8 @@ Future<void> runTtsCastPasses({
     );
     final CastPromptRoster promptRoster = CastPromptRoster(
       roster: roster,
-      substitutions: substitutions,
+      settings: settings,
+      substitutions: promptTable,
     );
     final Map<String, TtsCastLine> annotated = <String, TtsCastLine>{};
     // 滚动上下文：前面最后几句已归属的台词。接着问时与不中断时模型在同一份编号
@@ -243,22 +274,22 @@ Future<void> runTtsCastPasses({
         pos,
         window: linesWindow,
       );
-      final TtsCastReply reply = await ask(
-        linesSystem,
-        buildTtsCastLinesUserPrompt(
-          chunk,
-          roster: roster,
-          promptRoster: promptRoster,
-          recent: recent,
-          narrators: index.narrators,
-          substitutions: substitutions,
-        ),
+      final String user = buildTtsCastLinesUserPrompt(
+        chunk,
+        roster: roster,
+        promptRoster: promptRoster,
+        recent: recent,
+        narrators: index.narrators,
+        substitutions: promptTable,
       );
+      settings.counts(user);
+      final TtsCastReply reply = await ask(instructions(linesSystem), user);
       final TtsCastParseResult? parsed = parseTtsCastReply(
         reply.text,
         chunk.sentences.length,
         speakers: index,
         promptRoster: promptRoster,
+        restoreItems: (List<Object?> items) => restore(items, user),
       );
       if (parsed == null) {
         if (!reply.truncated) {

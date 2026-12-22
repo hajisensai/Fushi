@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:test/test.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/ai_text_completer.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_draft.dart';
@@ -180,6 +181,7 @@ void main() {
 
   VideoSubtitlePipeline pipeline(
     _FakeRecognizer recognizer, {
+    SettingMap? settings,
     AiTextCompleter? ai,
     SubtitleDisplaySplitter? splitter,
     SubtitleEvidenceSource? evidence,
@@ -190,10 +192,81 @@ void main() {
     evidence: evidence,
     ai: ai == null
         ? null
-        : VideoSubtitleAiConfig(completer: ai, glossaryStore: store),
+        : VideoSubtitleAiConfig(
+            completer: ai,
+            glossaryStore: store,
+            settings: settings,
+          ),
     displaySplitter: splitter,
     probeDurationMs: duration,
   );
+
+  test('占位稿经专名表、校对与一致性检查，回填后导出，换表不复用旧批次', () async {
+    final _FakeRecognizer rec = _FakeRecognizer({
+      'ep01.mkv': _lines(['秘密と結衣が来た', '秘密と秘密', 'おはよう']),
+    });
+    final FakeAiCompleter ai = FakeAiCompleter((String prompt, int call) {
+      expect(prompt, isNot(contains('秘密')));
+      if (prompt.startsWith('あなたは日本語アニメ「')) {
+        expect(prompt, contains('[[SETTING_WORD]]と結衣'));
+        return '0\t[[SETTING_WORD]]と唯が来た\nEND';
+      }
+      if (prompt.startsWith('あなたは日本語アニメ字幕の校正者')) {
+        expect(prompt, contains('[[SETTING_WORD]]と[[SETTING_WORD]]'));
+        return 'END';
+      }
+      return _answer(prompt, call);
+    });
+    for (final String value in ['甲', '乙']) {
+      await pipeline(
+        rec,
+        ai: ai,
+        settings: SettingMap.parse('id\tsource\treplacement\nWORD\t秘密\t$value'),
+      ).run(videoPaths: [video('ep01.mkv')], work: work);
+      final String output = File(video('ep01.ja.srt')).readAsStringSync();
+      expect(output, contains('$valueと唯が来た'));
+      expect(output, contains('$valueと$value'));
+      expect(output, isNot(contains('SETTING_')));
+    }
+    expect(rec.calls, hasLength(1));
+  });
+
+  test('校对写坏占位符：那一句保留原稿，其余修正照用，整季不中断', () async {
+    final _FakeRecognizer rec = _FakeRecognizer({
+      'ep01.mkv': _lines(['足す前の行', '秘密の行', '直す前の行']),
+    });
+    final FakeAiCompleter ai = FakeAiCompleter(
+      (String prompt, int call) => prompt.startsWith('あなたは日本語アニメ字幕の校正者')
+          ? '0\t[[SETTING_WORD]]を足した\n1\t\n2\t直した行\nEND'
+          : _answer(prompt, call),
+    );
+    await pipeline(
+      rec,
+      ai: ai,
+      settings: SettingMap.parse('id\tsource\treplacement\nWORD\t秘密\t甲'),
+    ).run(videoPaths: [video('ep01.mkv')], work: work);
+    final String output = File(video('ep01.ja.srt')).readAsStringSync();
+    expect(output, contains('足す前の行'));
+    expect(output, contains('甲の行'));
+    expect(output, contains('直した行'));
+    expect(output, isNot(contains('足した')));
+    expect(output, isNot(contains('SETTING_')));
+  });
+
+  test('命中的条目没填回填词：专名表与校对请求之前就报错', () async {
+    final FakeAiCompleter ai = FakeAiCompleter(_answer);
+    await expectLater(
+      pipeline(
+        _FakeRecognizer({
+          'ep01.mkv': _lines(['秘密の行', 'はい', 'いいえ']),
+        }),
+        ai: ai,
+        settings: SettingMap.parse('id\tsource\treplacement\nWORD\t秘密\t'),
+      ).run(videoPaths: [video('ep01.mkv')], work: work),
+      throwsFormatException,
+    );
+    expect(ai.calls, 0);
+  });
 
   final List<String> season = <String>['ep01.mkv', 'ep02.mkv', 'op.mkv'];
 
