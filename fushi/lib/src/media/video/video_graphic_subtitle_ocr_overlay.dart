@@ -11,9 +11,11 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/media/video/graphic_subtitle_ocr.dart';
+import 'package:fushi/src/media/video/subtitle_touch_lookup.dart';
 import 'package:fushi/src/media/video/video_pause_ocr_scope.dart';
 import 'package:fushi/src/media/video/video_graphic_subtitle_ocr_progress.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
@@ -130,6 +132,7 @@ class VideoGraphicSubtitleOcrOverlay extends StatefulWidget {
     required this.fit,
     required this.prepare,
     required this.onCharTap,
+    this.touchLookup = SubtitleTouchLookup.tapOnly,
     this.scope = VideoPauseOcrScope.graphicSubtitles,
     this.manualRequestSerial = 0,
     this.onEnableRequested,
@@ -166,6 +169,9 @@ class VideoGraphicSubtitleOcrOverlay extends StatefulWidget {
   /// 点中一个字：整句、句内字素下标、字在**全局**坐标系下的矩形。
   final void Function(String sentence, int graphemeIndex, Rect globalRect)
   onCharTap;
+
+  /// 触摸指针的查词手势，与文本字幕层同一份（[SubtitleTouchLookup]）。
+  final SubtitleTouchLookup touchLookup;
 
   /// 引擎不可用（自动识别每个会话只报一次，且只在图形字幕帧上报——普通视频的暂停
   /// 识别是顺带的，没配 OCR 的用户不该每看一部片都被提示一次）。手动识别
@@ -610,7 +616,10 @@ class _VideoGraphicSubtitleOcrOverlayState
             for (final Rect rect in rects)
               Positioned.fromRect(
                 rect: rect,
-                child: _CharHitBox(onTapUp: _handleCharTap),
+                child: _CharHitBox(
+                  onLookup: _handleCharTap,
+                  touchLookup: widget.touchLookup,
+                ),
               ),
             pill,
           ],
@@ -664,19 +673,44 @@ typedef _CharLayout = ({
 });
 
 class _CharHitBox extends StatelessWidget {
-  const _CharHitBox({required this.onTapUp});
+  const _CharHitBox({required this.onLookup, required this.touchLookup});
 
-  /// 点在这个字框里（全局坐标）；命中哪个字由覆盖层整层裁决。
-  final void Function(Offset globalPosition) onTapUp;
+  /// 在这个字框里触发查词（全局坐标）；命中哪个字由覆盖层整层裁决。
+  final void Function(Offset globalPosition) onLookup;
+
+  final SubtitleTouchLookup touchLookup;
 
   @override
   Widget build(BuildContext context) {
     return MouseRegion(
       cursor: SystemMouseCursors.click,
-      child: GestureDetector(
+      child: RawGestureDetector(
         behavior: HitTestBehavior.opaque,
-        onTapUp: (TapUpDetails details) => onTapUp(details.globalPosition),
+        gestures: <Type, GestureRecognizerFactory>{
+          _CharTapRecognizer:
+              GestureRecognizerFactoryWithHandlers<_CharTapRecognizer>(
+                _CharTapRecognizer.new,
+                (_CharTapRecognizer instance) => instance
+                  ..touchLookup = touchLookup
+                  ..onTapUp = (TapUpDetails details) =>
+                      onLookup(details.globalPosition),
+              ),
+          ...subtitleTouchLookupGestures(
+            touch: touchLookup,
+            lookupAt: (Offset globalPosition) =>
+                () => onLookup(globalPosition),
+          ),
+        },
       ),
     );
   }
+}
+
+/// 单击查词：触摸设成长按 / 双击触发时不收触摸指针（[SubtitleTouchLookup]）。
+class _CharTapRecognizer extends TapGestureRecognizer {
+  SubtitleTouchLookup touchLookup = SubtitleTouchLookup.tapOnly;
+
+  @override
+  bool isPointerAllowed(PointerDownEvent event) =>
+      touchLookup.tapLooksUp(event.kind) && super.isPointerAllowed(event);
 }

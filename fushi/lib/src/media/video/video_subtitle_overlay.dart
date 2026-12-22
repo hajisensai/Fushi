@@ -29,6 +29,7 @@ import 'package:fushi/src/media/video/ass_font_metrics.dart';
 import 'package:fushi/src/media/video/subtitle_font_names.dart';
 import 'package:fushi/src/media/video/subtitle_pos_mapping.dart';
 import 'package:fushi/src/media/video/subtitle_system_font_fallback.dart';
+import 'package:fushi/src/media/video/subtitle_touch_lookup.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_obscure_mode.dart';
 import 'package:fushi/src/media/video/video_subtitle_style.dart';
@@ -589,6 +590,7 @@ class VideoSubtitleOverlay extends StatefulWidget {
   const VideoSubtitleOverlay({
     required this.controller,
     this.onCharTap,
+    this.touchLookup = SubtitleTouchLookup.tapOnly,
     this.onCharHover,
     this.hoverAutoLookupEnabled = false,
     this.hoverLookupModifier = HoverLookupModifier.shift,
@@ -642,6 +644,10 @@ class VideoSubtitleOverlay extends StatefulWidget {
     AudioCue cue,
   )?
   onCharTap;
+
+  /// 触摸指针用哪个手势触发 [onCharTap]，以及落在字上但不查词的单击交给谁
+  /// （[SubtitleTouchLookup]）。鼠标恒为单击。
+  final SubtitleTouchLookup touchLookup;
 
   /// 桌面 Shift-鼠标悬停查词（TODO-756a，与阅读器 `onShiftHover` 同语义）。按住 Shift 时鼠标
   /// 在字幕字符上移动即回调 `(sentence, graphemeIndex, charRect)`——与 [onCharTap] **同一条
@@ -1183,6 +1189,19 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
       graphemeIndex: e.graphemeIndex,
       charRect: _globalRectOf(e.context),
       cue: e.cue,
+    );
+  }
+
+  /// 触摸长按 / 双击查词：按下时就取整份命中（句子 + 字 + cue），等手势成立时字幕
+  /// 可能已经换句，登记表下标届时指向的是另一句。
+  VoidCallback? _touchLookupAt(Offset globalPos) {
+    final SubtitleCharHit? hit = _charHitTest(globalPos);
+    if (hit == null) return null;
+    return () => widget.onCharTap?.call(
+      hit.sentence,
+      hit.graphemeIndex,
+      hit.charRect,
+      hit.cue,
     );
   }
 
@@ -2308,6 +2327,8 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
                 () => _SubtitleCharTapRecognizer(
                   hitTestChar: (Offset globalPosition) =>
                       _hitEntryIndexAt(globalPosition) >= 0,
+                  tapLooksUp: (PointerDeviceKind kind) =>
+                      widget.touchLookup.tapLooksUp(kind),
                 ),
                 (_SubtitleCharTapRecognizer instance) {
                   instance
@@ -2335,6 +2356,10 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
                     };
                 },
               ),
+          ...subtitleTouchLookupGestures(
+            touch: widget.touchLookup,
+            lookupAt: _touchLookupAt,
+          ),
         },
         child: content,
       );
@@ -5026,13 +5051,20 @@ class _GroupSlot {
 /// 兜底）表现为「有字幕在屏时点画面唤不出控制条」。门控只作用于竞技场，不改变 translucent
 /// 的命中 / hover hit-test 语义（media_kit 仍在命中路径里，桌面 hover 行为原样保留、BUG-198）。
 class _SubtitleCharTapRecognizer extends TapGestureRecognizer {
-  _SubtitleCharTapRecognizer({required this.hitTestChar});
+  _SubtitleCharTapRecognizer({
+    required this.hitTestChar,
+    required this.tapLooksUp,
+  });
 
   /// 按**全局**坐标判定按下点是否命中某字幕字符（与点击查词同一判据）。
   final bool Function(Offset globalPosition) hitTestChar;
 
+  /// 这类指针的单击是不是查词（触摸可设成长按 / 双击触发，见 [SubtitleTouchLookup]）。
+  final bool Function(PointerDeviceKind kind) tapLooksUp;
+
   @override
   bool isPointerAllowed(PointerDownEvent event) {
+    if (!tapLooksUp(event.kind)) return false;
     // 按下点未命中字符 → 不收指针 → 不进竞技场 → media_kit 控制条 onTap 独占胜出。
     if (!hitTestChar(event.position)) return false;
     return super.isPointerAllowed(event);

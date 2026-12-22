@@ -263,6 +263,15 @@ class MaterialDesktopVideoControlsThemeData {
   /// Null (upstream default) = no signal, behaviour identical to pub.dev.
   final Listenable? wakeSignal;
 
+  /// Optional [Listenable] the host fires to deliver one touch tap on the
+  /// picture (Fushi patch). A host overlay above the controls (tappable subtitle
+  /// words) absorbs pointers so the seek bar's raw [Listener] cannot see them;
+  /// when such a tap turns out not to be for the overlay, the host hands it back
+  /// here and the controls react exactly as to their own touch tap.
+  /// Null (upstream default) = no signal, behaviour identical to pub.dev.
+  /// See third_party/media_kit_video/PATCHES.md.
+  final Listenable? surfaceTapSignal;
+
   /// Optional host-driven "keep the controls up" hold (Fushi patch): while its
   /// value is `true` neither the pointer leaving the controls' [MouseRegion]
   /// nor the auto-hide timer hides the bar; when it drops back to `false` the
@@ -410,6 +419,7 @@ class MaterialDesktopVideoControlsThemeData {
     this.shiftSubtitlesOnControlsVisibilityChange = true,
     this.visibilityNotifier,
     this.wakeSignal,
+    this.surfaceTapSignal,
     this.holdVisible,
     this.onSeekStart,
     this.onSeekEnd,
@@ -476,6 +486,7 @@ class MaterialDesktopVideoControlsThemeData {
     bool? shiftSubtitlesOnControlsVisibilityChange,
     ValueNotifier<bool>? visibilityNotifier,
     Listenable? wakeSignal,
+    Listenable? surfaceTapSignal,
     ValueListenable<bool>? holdVisible,
     void Function()? onSeekStart,
     void Function(Duration)? onSeekEnd,
@@ -561,6 +572,7 @@ class MaterialDesktopVideoControlsThemeData {
               this.shiftSubtitlesOnControlsVisibilityChange,
       visibilityNotifier: visibilityNotifier ?? this.visibilityNotifier,
       wakeSignal: wakeSignal ?? this.wakeSignal,
+      surfaceTapSignal: surfaceTapSignal ?? this.surfaceTapSignal,
       holdVisible: holdVisible ?? this.holdVisible,
       onSeekStart: onSeekStart ?? this.onSeekStart,
       onSeekEnd: onSeekEnd ?? this.onSeekEnd,
@@ -629,6 +641,9 @@ class _MaterialDesktopVideoControlsState
   /// [MaterialDesktopVideoControlsThemeData.wakeSignal]); rebound whenever the
   /// theme hands over a different Listenable.
   Listenable? _wakeSignal;
+
+  /// Fushi patch: see [MaterialDesktopVideoControlsThemeData.surfaceTapSignal].
+  Listenable? _surfaceTapSignal;
 
   /// Fushi patch: the host hold currently bound (see
   /// [MaterialDesktopVideoControlsThemeData.holdVisible]).
@@ -725,6 +740,12 @@ class _MaterialDesktopVideoControlsState
       _wakeSignal = signal;
       _wakeSignal?.addListener(_onWakeSignal);
     }
+    final Listenable? surfaceTap = _theme(context).surfaceTapSignal;
+    if (!identical(surfaceTap, _surfaceTapSignal)) {
+      _surfaceTapSignal?.removeListener(_onSurfaceTapSignal);
+      _surfaceTapSignal = surfaceTap;
+      _surfaceTapSignal?.addListener(_onSurfaceTapSignal);
+    }
     // Fushi patch: (re)bind the host's hold, same lifecycle as the wake signal.
     final ValueListenable<bool>? hold = _theme(context).holdVisible;
     if (!identical(hold, _holdVisible)) {
@@ -740,6 +761,32 @@ class _MaterialDesktopVideoControlsState
   void _onHoldChanged() {
     if (_held) return;
     _onWakeSignal();
+  }
+
+  void _runTapAction(DesktopControlsTapAction action) {
+    // (if-chain, not a switch: this package's language version predates
+    // implicit case break.)
+    if (action == DesktopControlsTapAction.playOrPause) {
+      controller(context).player.playOrPause();
+    } else if (action == DesktopControlsTapAction.hideControls) {
+      onExit();
+    } else if (action == DesktopControlsTapAction.showControls ||
+        action == DesktopControlsTapAction.keepControlsAlive) {
+      onHover();
+    }
+  }
+
+  /// Fushi patch: the host handed a touch tap on the picture back to the
+  /// controls ([MaterialDesktopVideoControlsThemeData.surfaceTapSignal]).
+  void _onSurfaceTapSignal() {
+    if (!mounted) return;
+    _runTapAction(resolveDesktopControlsTap(
+      kind: PointerDeviceKind.touch,
+      inPlayPauseRegion: true,
+      controlsVisible: visible,
+      playAndPauseOnTap: _theme(context).playAndPauseOnTap,
+      touchTapTogglesControls: _theme(context).touchTapTogglesControls,
+    ));
   }
 
   /// Fushi patch (BUG-2453): host asked to wake the controls — same effect as
@@ -767,6 +814,8 @@ class _MaterialDesktopVideoControlsState
     // Fushi patch (BUG-2453): detach the host's wake-signal listener.
     _wakeSignal?.removeListener(_onWakeSignal);
     _wakeSignal = null;
+    _surfaceTapSignal?.removeListener(_onSurfaceTapSignal);
+    _surfaceTapSignal = null;
     _holdVisible?.removeListener(_onHoldChanged);
     _holdVisible = null;
     super.dispose();
@@ -1004,20 +1053,7 @@ class _MaterialDesktopVideoControlsState
                           viewId: View.of(context).viewId,
                         );
                   },
-                  onAction: (DesktopControlsTapAction action) {
-                    // (if-chain, not a switch: this package's language
-                    // version predates implicit case break.)
-                    if (action == DesktopControlsTapAction.playOrPause) {
-                      controller(context).player.playOrPause();
-                    } else if (action ==
-                        DesktopControlsTapAction.hideControls) {
-                      onExit();
-                    } else if (action ==
-                            DesktopControlsTapAction.showControls ||
-                        action == DesktopControlsTapAction.keepControlsAlive) {
-                      onHover();
-                    }
-                  },
+                  onAction: _runTapAction,
                   onTapUp: !_theme(context).toggleFullscreenOnDoublePress
                       ? null
                       : (e) {

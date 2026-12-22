@@ -5,11 +5,13 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:fushi_engine/ocr/ocr_types.dart' show OcrRgbaImage;
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_stream_ocr.dart'
     show MangaStreamOcrSetup;
 import 'package:fushi/src/media/video/graphic_subtitle_ocr.dart';
+import 'package:fushi/src/media/video/subtitle_touch_lookup.dart';
 import 'package:fushi/src/media/video/video_graphic_subtitle_ocr_overlay.dart';
 import 'package:fushi/src/media/video/video_graphic_subtitle_ocr_progress.dart';
 import 'package:fushi/src/media/video/video_pause_ocr_scope.dart';
@@ -96,6 +98,7 @@ Widget _overlay(
   int manualRequestSerial = 0,
   void Function(GraphicSubtitleOcrUnavailableReason reason)? onUnavailable,
   void Function(String sentence, int graphemeIndex, Rect globalRect)? onCharTap,
+  SubtitleTouchLookup touchLookup = SubtitleTouchLookup.tapOnly,
 }) {
   return MaterialApp(
     home: Scaffold(
@@ -107,6 +110,7 @@ Widget _overlay(
           fit: BoxFit.contain,
           prepare: _noPrepare,
           onCharTap: onCharTap ?? (_, _, _) {},
+          touchLookup: touchLookup,
           captureFrame: probe.capture,
           recognizeFrame: probe.recognize,
           scope: scope,
@@ -122,7 +126,7 @@ Widget _overlay(
 
 final Finder _hitBoxes = find.descendant(
   of: find.byType(VideoGraphicSubtitleOcrOverlay),
-  matching: find.byType(GestureDetector),
+  matching: find.byType(RawGestureDetector),
 );
 
 final Finder _pill = find.byKey(
@@ -889,6 +893,46 @@ void main() {
       await tester.tapAt(origin + const Offset(1530, 330) / 2);
       expect(taps, hasLength(2));
       expect(taps.last.$2, 9);
+      await tester.pump(kGraphicSubtitleOcrStatusHintDuration);
+    });
+
+    testWidgets('触摸触发方式与文本字幕同一份：长按查词时单击交给播放器', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final VideoPlayerController c = _pausedController(graphic: true);
+      addTearDown(c.dispose);
+      final _Probe probe = _Probe(frame: tiltedFrame);
+      int lookups = 0;
+      int forwarded = 0;
+      await tester.pumpWidget(
+        _overlay(
+          c,
+          probe,
+          onCharTap: (_, _, _) => lookups++,
+          touchLookup: SubtitleTouchLookup(
+            trigger: () => VideoSubtitleLookupTrigger.longPress,
+            onTap: () => forwarded++,
+          ),
+        ),
+      );
+      await tester.pump(kGraphicSubtitleOcrSettleDelay);
+      await tester.pump(const Duration(milliseconds: 500));
+      final Offset at =
+          tester.getTopLeft(find.byType(VideoGraphicSubtitleOcrOverlay)) +
+          upperEnd.center / 2;
+
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect((lookups, forwarded), (0, 1));
+
+      await tester.longPressAt(at);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect((lookups, forwarded), (1, 1));
+
+      await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect((lookups, forwarded), (2, 1));
       await tester.pump(kGraphicSubtitleOcrStatusHintDuration);
     });
 

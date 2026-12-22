@@ -37,6 +37,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/media/video/video_subtitle_obscure_mode.dart';
 import 'package:fushi/src/media/video/video_pause_ocr_scope.dart';
 import 'package:fushi/src/media/video/subtitle_style_preview.dart';
+import 'package:fushi/src/media/video/subtitle_touch_lookup.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart';
 import 'package:fushi/src/media/video/metadata/video_scrape_cleanup_action.dart';
 import 'package:fushi/src/media/video/metadata/video_scrape_cleanup_service.dart'
@@ -590,6 +591,43 @@ SettingsDestination buildVideoDestination() {
             },
             defaultValue:
                 VideoAsbplayerConfig.defaults.doubleTapTogglesPlayback,
+          ),
+          // 触屏在画面字幕上用哪个手势查词（反馈 3g6YdW5W91）。全平台可见：桌面触屏
+          // 同样消费；鼠标恒为单击。手势归属见 [SubtitleTouchLookup]。
+          SettingsSegmentedItem<VideoSubtitleLookupTrigger>(
+            id: 'video.playback.subtitle_lookup_trigger',
+            title: t.video_setting_subtitle_lookup_trigger,
+            subtitle: t.video_setting_subtitle_lookup_trigger_hint,
+            icon: FushiIcons.touch,
+            video: VideoPlacement(group: VideoGroup.playback, order: 92),
+            options: <SettingsSegmentOption<VideoSubtitleLookupTrigger>>[
+              SettingsSegmentOption<VideoSubtitleLookupTrigger>(
+                value: VideoSubtitleLookupTrigger.tap,
+                label: t.video_setting_subtitle_lookup_trigger_tap,
+              ),
+              SettingsSegmentOption<VideoSubtitleLookupTrigger>(
+                value: VideoSubtitleLookupTrigger.longPress,
+                label: t.video_setting_subtitle_lookup_trigger_long_press,
+              ),
+              SettingsSegmentOption<VideoSubtitleLookupTrigger>(
+                value: VideoSubtitleLookupTrigger.doubleTap,
+                label: t.video_setting_subtitle_lookup_trigger_double_tap,
+              ),
+            ],
+            selected: (SettingsContext settingsContext) =>
+                currentVideoAsbConfig(settingsContext).subtitleLookupTrigger,
+            onChanged:
+                (
+                  SettingsContext settingsContext,
+                  VideoSubtitleLookupTrigger value,
+                ) async {
+                  await commitVideoAsbConfig(
+                    settingsContext,
+                    (VideoAsbplayerConfig c) =>
+                        c.copyWith(subtitleLookupTrigger: value),
+                  );
+                },
+            defaultValue: VideoAsbplayerConfig.defaults.subtitleLookupTrigger,
           ),
           // 长按倍速 / 跳转步长 / 句末暂停都落在 videoAsbplayerConfig；无 host 时是
           // 全局默认（下次播放生效），host 在场经页面回调即时生效（与播放页内调一致）。
