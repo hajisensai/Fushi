@@ -819,8 +819,9 @@ class DictionaryLookupService implements LookupMatchSearchHost {
     }
 
     final DictionarySearchResult? localResult = await local;
-    if (localResult != null && !localResult.document.isEmpty)
+    if (localResult != null && !localResult.document.isEmpty) {
       return localResult;
+    }
     // BUG-6288：远端无响应与真实未命中分开。本次查询的判定不随后台重探变化，
     // 不能给缓存里的本机结果原地加上离线标记。
     if (reply?.unreachable == true || knownOffline) {
