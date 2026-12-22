@@ -91,7 +91,7 @@ class KaraokeLyricsAppearance {
         inactiveLines: display.inactiveLines,
         align: display.align,
         syllableHighlight: display.syllableHighlight,
-        lineLevelSweep: lineLevelSweep,
+        lineLevelSweep: display.lineLevelSweep,
         glow: glow,
         anchor: anchor,
         rowSpacing: rowSpacing,

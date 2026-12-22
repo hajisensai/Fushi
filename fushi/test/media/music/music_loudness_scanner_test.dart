@@ -155,7 +155,7 @@ void main() {
       ),
     );
     expect(args.join(' '), contains('-ss 61.500 -t 58.500 -i /m/full.flac'));
-    expect(args, contains('ebur128=peak=true'));
+    expect(args, contains('ebur128=peak=true:framelog=verbose'));
   });
 
   test('ReplayGain 增益：专辑 / 曲目模式互为回退，预放大后受峰值钳制', () {

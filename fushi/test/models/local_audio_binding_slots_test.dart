@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:drift/drift.dart' show DatabaseConnection;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/app_pref_mirrors.dart';
 import 'package:fushi/src/models/local_audio_manager.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/misc/local_audio_db.dart';
@@ -38,7 +39,7 @@ void main() {
   });
 
   tearDown(() async {
-    await LocalAudioDb.waitForPendingIndexing(present);
+    await LocalAudioDb.waitForPendingIndexing();
     await TtsChannel.instance.setLocalAudioDbs(<LocalAudioDbConfig>[]);
     prefs.dispose();
     await db.close();
@@ -51,6 +52,59 @@ void main() {
       jsonEncode(entries.map((LocalAudioDbEntry e) => e.toJson()).toList()),
     );
     await manager.bindForNativeHandler();
+  }
+
+  for (final bool popup in <bool>[false, true]) {
+    test(
+      'snapshot replay replaces and clears live audio slots (popup=$popup)',
+      () async {
+        final String other = path.join(root.path, 'other.db');
+        File(present).copySync(other);
+        final sqlite.Database audio = sqlite.sqlite3.open(other);
+        audio.execute("UPDATE entries SET source='other'");
+        audio.execute("UPDATE android SET source='other'");
+        audio.dispose();
+        registerAppPrefMirrors(
+          prefs.core,
+          dictionaryPopupProcess: popup,
+          applyOf: (AppPrefMirror mirror) => (PrefsSnapshotCause? cause) async {
+            if (mirror == AppPrefMirror.localAudioNativeLibraryHandle) {
+              await manager.bindForNativeHandler();
+            }
+          },
+        );
+        Future<String?> replay(PrefsSnapshotCause cause, String? file) async {
+          await prefs.setPref(
+            'local_audio_dbs',
+            jsonEncode([
+              if (file != null)
+                LocalAudioDbEntry(
+                  path: file,
+                  displayName: 'same',
+                  enabled: true,
+                ).toJson(),
+            ]),
+          );
+          await prefs.refreshFromDb(cause);
+          return (await TtsChannel.instance.queryLocalAudio(
+                'cat',
+                '',
+                dbIndex: 0,
+              ))?['source']
+              as String?;
+        }
+
+        expect(
+          await replay(PrefsSnapshotCause.profileSwitch, present),
+          'valid',
+        );
+        expect(await replay(PrefsSnapshotCause.settingsImport, other), 'other');
+        expect(await replay(PrefsSnapshotCause.profileSwitch, null), isNull);
+        expect(await replay(PrefsSnapshotCause.crossProcess, present), 'valid');
+        expect(await replay(PrefsSnapshotCause.backupRestore, other), 'other');
+        expect(await replay(PrefsSnapshotCause.reload, null), isNull);
+      },
+    );
   }
 
   test(

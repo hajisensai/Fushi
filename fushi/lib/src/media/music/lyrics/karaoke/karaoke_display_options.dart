@@ -70,6 +70,7 @@ class KaraokeLyricsDisplay {
     this.align = KaraokeLyricsAlign.defaultValue,
     this.inactiveLines = KaraokeInactiveLines.defaultValue,
     this.syllableHighlight = true,
+    this.lineLevelSweep = true,
     this.showTranslation = true,
     this.showRomanization = true,
     this.showRuby = true,
@@ -82,6 +83,7 @@ class KaraokeLyricsDisplay {
 
   /// 有逐字时间轴时按字擦色；false = 当前行到点整行一起亮。只有行时间的歌词不受影响。
   final bool syllableHighlight;
+  final bool lineLevelSweep;
   final bool showTranslation;
   final bool showRomanization;
   final bool showRuby;
@@ -93,6 +95,7 @@ class KaraokeLyricsDisplay {
       other.align == align &&
       other.inactiveLines == inactiveLines &&
       other.syllableHighlight == syllableHighlight &&
+      other.lineLevelSweep == lineLevelSweep &&
       other.showTranslation == showTranslation &&
       other.showRomanization == showRomanization &&
       other.showRuby == showRuby;
@@ -103,6 +106,7 @@ class KaraokeLyricsDisplay {
     align,
     inactiveLines,
     syllableHighlight,
+    lineLevelSweep,
     showTranslation,
     showRomanization,
     showRuby,

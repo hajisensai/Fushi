@@ -143,12 +143,14 @@ pub(crate) fn scrub(
 /// 测试注入：下一次 [attempt] 直接报错（模拟整理时空间不够）。按线程。
 #[cfg(test)]
 pub(crate) mod test_fail {
-    use std::cell::Cell;
+    use std::cell::{Cell, RefCell};
 
     thread_local! {
         pub(crate) static FAIL: Cell<bool> = const { Cell::new(false) };
         /// [super::attempt] 真正动手的次数。
         pub(crate) static ATTEMPTS: Cell<u32> = const { Cell::new(0) };
+        /// 仅显式打开探针的用例记录每次实际检查点的连接身份与 SQLite 忙等毫秒数。
+        pub(super) static CHECKPOINTS: RefCell<Option<Vec<(usize, i64)>>> = const { RefCell::new(None) };
     }
 }
 
@@ -177,6 +179,15 @@ fn attempt(conn: &Connection) -> Result<bool, String> {
 
 /// `wal_checkpoint(TRUNCATE)`：全部并回主库、WAL 截成 0 字节。被读者挡住（`busy`）= false。
 fn checkpoint_truncate(conn: &Connection) -> Result<bool, String> {
+    #[cfg(test)]
+    test_fail::CHECKPOINTS.with_borrow_mut(|trace| {
+        if let Some(rows) = trace {
+            let ms = conn
+                .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+                .unwrap();
+            rows.push((std::ptr::from_ref(conn) as usize, ms));
+        }
+    });
     let busy: i64 = conn
         .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))
         .map_err(sql)?;
@@ -185,7 +196,7 @@ fn checkpoint_truncate(conn: &Connection) -> Result<bool, String> {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, Instant};
+    use std::time::Duration;
 
     use super::*;
     use crate::store::gen4::schema::{BUSY_TIMEOUT, open};
@@ -209,27 +220,45 @@ mod tests {
             .unwrap();
         mark_due(&w).unwrap();
 
-        let started = Instant::now();
-        assert_eq!(
-            scrub(&w, Wait::No, None),
-            Ok(false),
-            "blocked by the reader"
-        );
-        let took = started.elapsed();
-        assert!(
-            took < BUSY_TIMEOUT / 5,
-            "did not wait for the reader: {took:?}"
-        );
-        assert!(due(&w).unwrap(), "still owed");
-        assert_eq!(state(&w).unwrap(), (true, None), "blocked is not an error");
-        let ms: i64 = w
-            .query_row("PRAGMA busy_timeout", [], |x| x.get(0))
-            .unwrap();
-        assert_eq!(Duration::from_millis(ms as u64), BUSY_TIMEOUT);
-
+        // 读者仍钉在写入标记之前的快照上。用真实检查点的忙等配置与次数验证
+        // Wait::No；墙钟还会包含磁盘刷写和进程被抢占的时间。
+        assert!(!due(&r).unwrap());
+        assert!(due(&w).unwrap());
+        assert_blocked_once(&w);
+        assert!(!r.is_autocommit());
+        assert!(!due(&r).unwrap());
         r.execute_batch("COMMIT").unwrap();
+
+        // 同一连接改持写锁，检查点也不能等它放手，或抢在它之前清掉欠账。
+        r.execute_batch("BEGIN IMMEDIATE").unwrap();
+        assert!(due(&r).unwrap());
+        assert_blocked_once(&w);
+        assert!(!r.is_autocommit());
+        r.execute_batch("ROLLBACK").unwrap();
+
         assert_eq!(scrub(&w, Wait::No, None), Ok(true));
         assert!(!due(&w).unwrap());
+        assert_eq!(timeout(&w), BUSY_TIMEOUT);
+    }
+
+    fn timeout(conn: &Connection) -> Duration {
+        let ms: u64 = conn
+            .query_row("PRAGMA busy_timeout", [], |r| r.get(0))
+            .unwrap();
+        Duration::from_millis(ms)
+    }
+
+    fn assert_blocked_once(w: &Connection) {
+        assert_eq!(timeout(w), BUSY_TIMEOUT);
+        let before = test_fail::ATTEMPTS.get();
+        test_fail::CHECKPOINTS.set(Some(Vec::new()));
+        let result = scrub(w, Wait::No, None);
+        let trace = test_fail::CHECKPOINTS.take().unwrap();
+        assert_eq!(result, Ok(false));
+        assert_eq!(test_fail::ATTEMPTS.get(), before + 1);
+        assert_eq!(trace, [(std::ptr::from_ref(w) as usize, 0)]);
+        assert_eq!(timeout(w), BUSY_TIMEOUT);
+        assert_eq!(state(w).unwrap(), (true, None), "blocked is not an error");
     }
 
     /// 拍板台 review-merge-1124-leftovers 第 5 条（关库取消在途命令）：存量库的整库 `VACUUM` 做到一半关库开始了，被

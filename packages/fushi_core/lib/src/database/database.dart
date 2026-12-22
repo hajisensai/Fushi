@@ -59,6 +59,7 @@ import 'media_source_util.dart'
     show
         decodeSourceConfig,
         encodeSourceConfig,
+        kRemoteMangaIndexMetadata,
         kSourceConfigMusicLockedKey,
         musicAlbumNameKey,
         musicTrackDirPrefix,

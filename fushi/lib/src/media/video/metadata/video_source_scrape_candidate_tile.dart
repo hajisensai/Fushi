@@ -61,7 +61,7 @@ class VideoSourceScrapeCandidateTile extends StatelessWidget {
             ? t.video_source_scrape_manual_tmdb_movie
             : t.video_source_scrape_manual_tmdb_tv
       else
-        candidate.lookup.provider.name.toUpperCase(),
+        videoMetadataShortLabel(candidate.lookup.provider.name),
       candidate.lookup.externalId,
       if (candidate.work.year != null) '${candidate.work.year}',
       if (original != null && original != candidate.work.title) original,

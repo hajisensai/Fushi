@@ -23,6 +23,11 @@ import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_schema_manga_ocr.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/fushi_localisations.dart';
+import 'package:fushi/src/utils/components/content_language_picker.dart'
+    show contentLanguageLabelOf;
+import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
+    show FushiChoiceOption, showFushiChoiceDialog;
 import 'package:fushi/src/utils/misc/playback_speed.dart';
 import 'package:fushi/i18n/strings.g.dart';
 
@@ -298,7 +303,11 @@ SettingsSection buildMiningTtsFallbackSection() => SettingsSection(
   id: 'models.section.tts',
   title: t.models_tts_card_fallback_section,
   footer: t.models_tts_usage,
-  items: <SettingsItem>[_miningTtsFallbackVoiceItem(), _ttsFallbackSpeedItem()],
+  items: <SettingsItem>[
+    _miningTtsFallbackVoiceItem(),
+    _languageVoicesItem(),
+    _ttsFallbackSpeedItem(),
+  ],
 );
 
 /// TTS 兜底发音的倍速：查词 ♪ / 自动发音与制卡单词音频一律生效（倍速是 TTS 声音
@@ -340,7 +349,7 @@ SettingsActionItem _miningTtsFallbackVoiceItem() => SettingsActionItem(
     final PreferencesRepository prefs = c.prefs;
     final TtsServices? tts = TtsServices.existing;
     if (tts == null &&
-        ttsFallbackVoiceOverrideOf(prefs)?.kind ==
+        ttsFallbackVoiceOverrideOf(prefs, contentLanguage: null)?.kind ==
             MiningTtsFallbackKind.preset) {
       return null;
     }
@@ -365,30 +374,13 @@ SettingsActionItem _miningTtsFallbackVoiceItem() => SettingsActionItem(
     run: (SettingsContext c, Map<String, String> args) async {
       final String? raw = args['value']?.trim();
       if (raw != null && raw.isNotEmpty) {
-        final MiningTtsFallbackVoice voice = switch (raw) {
-          MiningTtsFallbackVoice.systemWire =>
-            const MiningTtsFallbackVoice.system(),
-          MiningTtsFallbackVoice.noneWire =>
-            const MiningTtsFallbackVoice.none(),
-          _ => MiningTtsFallbackVoice.preset(
-            raw.startsWith(MiningTtsFallbackVoice.presetPrefix)
-                ? raw.substring(MiningTtsFallbackVoice.presetPrefix.length)
-                : raw,
-          ),
-        };
-        if (voice.kind == MiningTtsFallbackKind.preset) {
-          final TtsServices tts = TtsServices.of(c.appModel.prefsRepo);
-          final bool known = tts.store.loadPresets().any(
-            (TtsVoicePreset p) => p.id == voice.presetId,
-          );
-          if (!known) {
-            throw ArgumentError.value(raw, 'value', '没有这个朗读声音预设');
-          }
-        }
-        await setMiningTtsFallbackVoice(c.appModel.prefsRepo, voice);
+        await setMiningTtsFallbackVoice(
+          c.prefs,
+          _cliFallbackVoice(c.prefs, raw),
+        );
       }
       return <String, Object?>{
-        'value': miningTtsFallbackVoiceOf(c.appModel.prefsRepo).wire,
+        'value': miningTtsFallbackVoiceOf(c.prefs, contentLanguage: null).wire,
       };
     },
   ),
@@ -398,9 +390,126 @@ SettingsActionItem _miningTtsFallbackVoiceItem() => SettingsActionItem(
         await showMiningTtsFallbackVoicePicker(
           settingsContext.context,
           TtsServices.of(prefs),
-          current: miningTtsFallbackVoiceOf(prefs),
+          current: miningTtsFallbackVoiceOf(prefs, contentLanguage: null),
         );
     if (picked != null) await setMiningTtsFallbackVoice(prefs, picked);
     settingsContext.refresh();
+  },
+);
+
+/// 只接受本机已有预设的 ID。CLI 应答只用声音 wire，不能序列化含密钥的预设。
+MiningTtsFallbackVoice _cliFallbackVoice(PrefStore prefs, String raw) {
+  if (raw == MiningTtsFallbackVoice.systemWire) {
+    return const MiningTtsFallbackVoice.system();
+  }
+  if (raw == MiningTtsFallbackVoice.noneWire) {
+    return const MiningTtsFallbackVoice.none();
+  }
+  final String id = raw.startsWith(MiningTtsFallbackVoice.presetPrefix)
+      ? raw.substring(MiningTtsFallbackVoice.presetPrefix.length)
+      : raw;
+  if (id.isEmpty ||
+      !TtsPresetStore(
+        prefs,
+      ).loadPresets().any((TtsVoicePreset p) => p.id == id)) {
+    throw ArgumentError('没有这个本机朗读声音预设');
+  }
+  return MiningTtsFallbackVoice.preset(id);
+}
+
+SettingsActionItem _languageVoicesItem() => SettingsActionItem(
+  id: 'models.tts_fallback_languages',
+  title: t.models_tts_fallback_languages,
+  subtitle: t.models_tts_fallback_languages_hint,
+  cli: SettingsCliAction(
+    params: const <SettingsCliParam>[
+      SettingsCliParam('language', help: '内容语言标签，如 en-US、ja；同一主语言共用声音'),
+      SettingsCliParam(
+        'value',
+        required: false,
+        help:
+            'system | none | 本机朗读声音预设 ID（可加 preset: 前缀）| inherit（清除该语言设置）；省略只读',
+      ),
+    ],
+    run: (SettingsContext c, Map<String, String> args) async {
+      final String? language = ttsFallbackLanguageKey(args['language']);
+      if (language == null) throw ArgumentError('请指定有效的内容语言');
+      final PreferencesRepository prefs = c.prefs;
+      final String? raw = args['value']?.trim();
+      if (raw != null) {
+        await setTtsLanguageVoice(
+          prefs,
+          language,
+          raw == 'inherit' ? null : _cliFallbackVoice(prefs, raw),
+        );
+      }
+      return <String, Object?>{
+        'language': language,
+        'value': ttsLanguageVoices(prefs)[language]?.wire ?? 'inherit',
+        'lookup': effectiveLookupTtsFallbackVoice(
+          prefs,
+          lookupLanguage: language,
+        ).wire,
+        'mining': miningTtsFallbackVoiceOf(
+          prefs,
+          contentLanguage: language,
+        ).wire,
+      };
+    },
+  ),
+  icon: FushiIcons.voice,
+  onTap: (SettingsContext c) async {
+    final PreferencesRepository prefs = c.prefs;
+    final TtsServices services = TtsServices.of(prefs);
+    final Map<String, MiningTtsFallbackVoice> choices = ttsLanguageVoices(
+      prefs,
+    );
+    final String? current = ttsFallbackLanguageKey(prefs.lookupLanguage);
+    final Set<String> tags = <String>{
+      ?current,
+      ...choices.keys,
+      'ja',
+      'en',
+      'zh',
+      'ko',
+      for (final String locale in FushiLocalisations.localeNames.keys)
+        ?ttsFallbackLanguageKey(locale),
+    };
+    final List<TtsVoicePreset> presets = services.store.loadPresets();
+    final String? tag = await showFushiChoiceDialog<String>(
+      context: c.context,
+      title: t.models_tts_fallback_languages,
+      icon: FushiIcons.voice,
+      selected: current ?? '',
+      options: <FushiChoiceOption<String>>[
+        for (final String key in tags)
+          FushiChoiceOption<String>(
+            value: key,
+            label: contentLanguageLabelOf(key),
+            subtitle: choices[key] == null
+                ? t.models_tts_fallback_inherit
+                : miningTtsFallbackSummary(
+                    choice: choices[key]!,
+                    presets: presets,
+                    descriptorOf: (String id) => services.registry[id],
+                    systemEngineName: systemTtsEngineName(),
+                  ),
+          ),
+      ],
+    );
+    if (tag == null || !c.context.mounted) return;
+    final MiningTtsFallbackVoice? picked =
+        await showMiningTtsFallbackVoicePicker(
+          c.context,
+          services,
+          languageLabel: contentLanguageLabelOf(tag),
+          inheritsGeneral: !choices.containsKey(tag),
+          current:
+              choices[tag] ??
+              miningTtsFallbackVoiceOf(prefs, contentLanguage: null),
+          onInherit: () => setTtsLanguageVoice(prefs, tag, null),
+        );
+    if (picked != null) await setTtsLanguageVoice(prefs, tag, picked);
+    c.refresh();
   },
 );

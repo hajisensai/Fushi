@@ -180,8 +180,85 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
           .not() &
       videoDownloadJobs.targetSourceRebindable;
 
+  /// 正文从没下载过的网络漫画占位行的 uid（[kRemoteMangaIndexMetadata]）。
+  Future<Set<String>> mangaIndexPlaceholderUids() async =>
+      (await (selectOnly(epubBooks)
+                ..addColumns(<Expression<Object>>[epubBooks.uid])
+                ..where(
+                  epubBooks.sourceMetadata.equals(kRemoteMangaIndexMetadata) &
+                      epubBooks.format.equals(BookFormat.manga.dbValue),
+                ))
+              .map((TypedResult r) => r.read(epubBooks.uid)!)
+              .get())
+          .toSet();
+
+  /// 占位行 [bookKey] 的正文已经落位：撤掉占位标记，它从此是普通漫画行。别的
+  /// `sourceMetadata`（在线描述符、系列声明等）不碰。
+  Future<void> clearMangaIndexPlaceholder(String bookKey) =>
+      (update(epubBooks)..where(
+            (t) =>
+                t.bookKey.equals(bookKey) &
+                t.sourceMetadata.equals(kRemoteMangaIndexMetadata),
+          ))
+          .write(
+            const EpubBooksCompanion(sourceMetadata: Value<String?>(null)),
+          );
+
+  /// 来源 [sourceId] 即将移除：它名下还没下载过的占位行失去唯一能给它内容的地方。没有
+  /// 用户数据的直接删（没有正文，留下只是一张永远打不开、还占着书名的卡片）；带着用户
+  /// 数据的撤掉占位标记，变回普通的内容缺失行，重新导入同名卷即恢复。
+  Future<void> _settleMangaIndexPlaceholders(int sourceId) async {
+    final FushiDatabase db = this as FushiDatabase;
+    final List<EpubBookRow> rows =
+        await (select(epubBooks)..where(
+              (t) =>
+                  t.sourceId.equals(sourceId) &
+                  t.sourceMetadata.equals(kRemoteMangaIndexMetadata),
+            ))
+            .get();
+    for (final EpubBookRow row in rows) {
+      final bool untouched =
+          row.chapterCount == 0 &&
+          !await _inUserCollection(row.uid) &&
+          await db.canUndoBookInsert(
+            row.bookKey,
+            uid: row.uid,
+            importedAt: row.importedAt,
+          );
+      if (untouched) {
+        await db.deleteEpubBook(row.bookKey);
+      } else {
+        await clearMangaIndexPlaceholder(row.bookKey);
+      }
+    }
+  }
+
+  /// 书 [bookUid] 是否在用户的合集里：成员是用户亲手放的，或合集不是规则归组器自动建的
+  /// （扫描收尾自动按系列归的组不算用户数据，重扫会照样归出来）。
+  Future<bool> _inUserCollection(String bookUid) async =>
+      await (select(mediaCollectionItems).join(<Join>[
+              innerJoin(
+                mediaCollections,
+                mediaCollections.id.equalsExp(
+                  mediaCollectionItems.collectionId,
+                ),
+              ),
+            ])
+            ..where(
+              mediaCollectionItems.mediaType.equals(MediaKind.epub.dbValue) &
+                  mediaCollectionItems.entryKey.equals(bookUid) &
+                  (mediaCollectionItems.pinnedByUser |
+                      mediaCollections.origin
+                          .equals(CollectionOrigin.rule.dbValue)
+                          .not()),
+            )
+            ..limit(1))
+          .getSingleOrNull() !=
+      null;
+
   /// 删除来源：依赖 FK onDelete:setNull，归属本来源的 video_books / epub_books
-  /// 自动把 source_id 归 NULL（条目保留，不连坐删）。返回删除行数。
+  /// 自动把 source_id 归 NULL（条目保留，不连坐删）。返回删除行数。例外是还没下载过的
+  /// 网络漫画占位行，见 [_settleMangaIndexPlaceholders]。
   ///
   /// 保留下来的条目（以及别的来源下、因同根取 id 小者而写成本来源形态的行）里的
   /// `fushi-src://<id>/…` 在同一事务里按去掉本来源后的根重新判根
@@ -242,6 +319,7 @@ mixin _FushiDbLibrary on _$FushiDatabase, _FushiDbTagsSync, _FushiDbMediaLinks {
         ),
       );
     }
+    await _settleMangaIndexPlaceholders(id);
     if (source != null && source.isPrivate) {
       // 隐私来源：移除来源保留条目，FK 随后把 source_id 清空，条目就不再「属于
       // 隐私来源」。先把每个条目逐一标成作品级私密，用户的「别上排行榜」意图

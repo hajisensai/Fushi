@@ -223,6 +223,13 @@ void main() {
         chart.segments.fold<int>(0, (int n, SrsDonutSegment s) => n + s.value),
         30,
       );
+      expect(
+        find.byKey(
+          const ValueKey<String>('srs-source-language-null'),
+          skipOffstage: false,
+        ),
+        findsOneWidget,
+      );
       for (final String key in kSectionKeys) {
         expect(
           find.byKey(ValueKey<String>(key), skipOffstage: false),
@@ -362,7 +369,17 @@ void main() {
     await _settle(tester);
     expect(find.textContaining('· 999 reviews'), findsOneWidget);
 
-    final Finder deck = find.byType(DropdownMenu<String>);
+    final Finder deck = find.descendant(
+      of: find.byWidgetPredicate(
+        (Widget widget) =>
+            widget.key is ValueKey<String> &&
+            (widget.key! as ValueKey<String>).value.startsWith(
+              'srs-stats-deck-',
+            ),
+      ),
+      matching: find.byType(DropdownMenu<String>),
+    );
+    expect(deck, findsOneWidget);
     await tester.ensureVisible(deck);
     await tester.tap(deck);
     await tester.pumpAndSettle();

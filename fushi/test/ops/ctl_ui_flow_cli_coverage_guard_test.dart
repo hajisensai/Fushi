@@ -130,6 +130,8 @@ const Map<String, String> _notRouted = <String, String>{
   // ── 待补（docs/bugs/BUG-*-cli-ui-only-ops-gaps.md 盘点清单） ────────────────────────────────────────
   'lib/src/media/music/music_audio_intake_port.dart#importMusicFiles':
       'covered: 端口接口声明；实现 MusicAudioIntake.importMusicFiles 经 fushi_cli music import 调用',
+  'importMusicFolder':
+      'covered: 音乐页「添加文件夹」，与 music.source.add 同走 addLocalFolderAsSource（登记即扫描）；已登记的目录对应 music.scan',
   'importFiles': 'pending cli-ui-only-ops-gaps: 歌词可视化素材包导入图片',
   'importIptvChannels': 'pending cli-ui-only-ops-gaps: IPTV 播放列表导入频道',
   'pickAndApplyVideoFrameCover': 'pending cli-ui-only-ops-gaps: 视频取帧当封面',

@@ -201,6 +201,19 @@ void main() {
       expect(req.subtitlePolicy, VideoDownloadSubtitlePolicy.bestEffort);
     });
 
+    test('显式 Bangumi 身份按可选主源传给下载宿主', () async {
+      final _RecordingHost host = _RecordingHost();
+      final shelf.Response reply = await _post(host, <String, Object?>{
+        'magnet': 'magnet:?x',
+        'title': 't',
+        'metadataProvider': 'Bangumi',
+        'externalId': '123',
+      });
+      expect(reply.statusCode, 200);
+      expect(host.requests.single.metadataProvider, 'bangumi');
+      expect(host.requests.single.externalId, '123');
+    });
+
     test('老客户端只发 magnet/title：扩展字段全是 null（旧行为）', () async {
       final _RecordingHost host = _RecordingHost();
       expect(
@@ -299,7 +312,7 @@ void main() {
         <String, Object?>{
           'magnet': 'magnet:?x',
           'title': 't',
-          'metadataProvider': 'bangumi',
+          'metadataProvider': 'unsupported-provider',
           'externalId': '1',
         },
         'metadataProvider must be one of',

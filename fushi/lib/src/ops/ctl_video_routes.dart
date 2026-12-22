@@ -41,7 +41,7 @@ import 'package:fushi/src/ops/op_context.dart';
 /// 刮削（`/video/works`、`/video/scrape`）——全部经 HomePage 登记的
 /// [VideoScrapeRuntime]（同一个任务控制器、同一把全应用刮削互斥门、同一份
 /// 待确认清单），与库页按钮 / 待确认队列 / 互联 host 代刮走同一条
-/// `rescrapeWorkWithLookup` / `scrapeSource` 管线；资料源只收 AniDB / MAL / TMDB，
+/// `rescrapeWorkWithLookup` / `scrapeSource` 管线；资料源只收 AniDB / MAL / TMDB / Bangumi，
 /// AniDB 的客户端登记、限流与缓存都在协调器里，这里不绕开任何一道。
 ///
 /// 发现（`/video/discovery`：搜作品 → 搜资源 → 入队下载）已迁到 [OpSpec]，实现在
@@ -432,7 +432,7 @@ class _VideoCtl {
         final VideoMetadataLookup? confirmed = await VideoMetadataDatabaseStore(
           _db,
         ).confirmedLookup(unit.work);
-        // 只有生产主源身份才按身份直取；历史 provider（Bangumi / AniList…）的
+        // 只有生产主源身份才按身份直取；历史 provider（AniList…）的
         // 旧身份不得触发退役 provider 的网络请求，按未识别处理。
         final bool byIdentity =
             confirmed != null &&

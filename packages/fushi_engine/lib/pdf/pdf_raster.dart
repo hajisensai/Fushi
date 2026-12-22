@@ -24,6 +24,7 @@ import 'package:fushi_compute/fushi_compute.dart'
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 import 'package:fushi_engine/foundation/engine_log.dart' show engineLog;
 import 'package:fushi_engine/pdf/src/pdf_document_open.dart';
+import 'package:fushi_engine/ocr/ocr_types.dart' show OcrRgbaImage;
 import 'package:meta/meta.dart';
 import 'package:path/path.dart' as p;
 import 'package:pdfrx_engine/pdfrx_engine.dart';
@@ -210,6 +211,33 @@ final class _RenderedPixels {
   final int width;
   final int height;
 }
+
+/// 原始渲染已应用 PDF 自带旋转。限制长边，避免窄长扫描页分配过大。
+Future<OcrRgbaImage?> renderPdfOcrImage(PdfPage page) async {
+  if (page.width <= 0 || page.height <= 0) return null;
+  final double width = math.min(
+    kPdfPageRasterWidth,
+    2400.0 * page.width / page.height,
+  );
+  final _RenderedPixels? pixels = await _renderBgra(page, width);
+  return pixels == null ? null : _rgbaInBackground(pixels);
+}
+
+Future<OcrRgbaImage> _rgbaInBackground(_RenderedPixels pixels) =>
+    runIsolateWithRoots(
+      () => OcrRgbaImage(
+        width: pixels.width,
+        height: pixels.height,
+        rgba: FushiComputeImage.instance.bgraToRgba8(
+          pixels.bgra.materialize().asUint8List(),
+          stride: pixels.width * 4,
+          x: 0,
+          y: 0,
+          width: pixels.width,
+          height: pixels.height,
+        ),
+      ),
+    );
 
 Future<_RenderedPixels?> _renderBgra(PdfPage page, double targetWidth) async {
   final double scale = page.width > 0 ? targetWidth / page.width : 1.0;

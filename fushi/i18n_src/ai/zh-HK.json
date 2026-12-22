@@ -37,6 +37,7 @@
   "ai_agent_remote_not_ready": "$device 還沒準備好，請稍後再試。",
   "ai_agent_remote_unreachable": "連不上下載執行裝置 $device。",
   "ai_agent_remote_unsupported": "$device 不支援 AI 助手，請更新那部裝置上的 Fushi。",
+  "ai_agent_reply_truncated": "回覆未寫完：已達到單次輸出上限。傳送「繼續」可以接著寫。",
   "ai_agent_risk_irreversible": "不可撤銷",
   "ai_agent_screen_image_chip": "螢幕截圖",
   "ai_agent_screen_text_chip": "螢幕文字（${n} 字）",

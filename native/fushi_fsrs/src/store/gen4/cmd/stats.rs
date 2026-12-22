@@ -37,8 +37,8 @@ use crate::store::stats::{self, Snapshot};
 /// 可见卡（连同笔记行的创建时刻与出处）：列与 `stats::Snapshot::load` 的第一条查询一一对应。
 const CARDS: &str = "SELECT c.id, c.note_id, c.deck_id, c.queue, c.scheduled_days, c.suspended, \
      c.buried_until_day, c.scheduler, c.due_day, c.due_at, c.stability, c.difficulty, c.last_reviewed_at, c.lapses, \
-     c.reps, COALESCE(n.created_at, c.note_created_at), c.last_log_id, n.source_kind, n.source_title \
-     FROM cards c LEFT JOIN notes n ON n.col = c.col AND n.id = c.note_id \
+     c.reps, COALESCE(n.created_at, c.note_created_at), c.last_log_id, n.source_kind, n.source_title, l.language \
+     FROM cards c LEFT JOIN notes n ON n.col = c.col AND n.id = c.note_id LEFT JOIN note_languages l ON l.col=c.col AND l.note=c.note_id \
      WHERE c.col = ?1 AND c.hidden = 0 ORDER BY c.id";
 
 /// 有效复习投影，按发生时刻：列与 `stats::Snapshot::load` 的第二条查询一一对应。

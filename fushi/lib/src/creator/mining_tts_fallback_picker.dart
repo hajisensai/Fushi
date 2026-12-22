@@ -102,12 +102,14 @@ String miningTtsFallbackSummary({
   }
 }
 
-/// 设置页「兜底声音」一行的副标题：显示**实际生效**的值。
+/// 设置页通用「兜底声音」一行的副标题：显示通用设置的**生效值**，与点开后读写的是
+/// 同一个值。按语言指定的声音只在「按语言指定兜底声音」里显示，不混进这一行。
 ///
 /// 一项偏好管两条链：制卡没设过 = 系统语音；查词没设过按 [lookupLanguage] 取出厂值
 /// （[defaultLookupTtsFallbackVoiceFor]：英语 = 系统语音，其余不兜底）。两者相同时
-/// 只显示一个值；没设过且当前查词语言下查词不兜底时，另起一行说明查词的生效值，
-/// 免得副标题写着「系统语音」而查词 ♪ 却是「暂无发音」。
+/// 只显示一个值；没设过（通用与 [lookupLanguage] 的专用声音都没有）且当前查词语言下
+/// 查词不兜底时，另起一行说明查词的生效值，免得副标题写着「系统语音」而查词 ♪ 却是
+/// 「暂无发音」。
 String ttsFallbackVoiceSettingSummary({
   required PrefStore prefs,
   required String? lookupLanguage,
@@ -116,15 +118,17 @@ String ttsFallbackVoiceSettingSummary({
   required String? systemEngineName,
 }) {
   final String summary = miningTtsFallbackSummary(
-    choice: miningTtsFallbackVoiceOf(prefs),
+    choice: miningTtsFallbackVoiceOf(prefs, contentLanguage: null),
     presets: presets,
     descriptorOf: descriptorOf,
     systemEngineName: systemEngineName,
   );
-  final bool lookupDiffers =
-      effectiveLookupTtsFallbackVoice(prefs, lookupLanguage: lookupLanguage) !=
-      miningTtsFallbackVoiceOf(prefs);
-  return lookupDiffers
+  final bool lookupOffByDefault =
+      ttsFallbackVoiceOverrideOf(prefs, contentLanguage: lookupLanguage) ==
+          null &&
+      defaultLookupTtsFallbackVoiceFor(lookupLanguage).kind ==
+          MiningTtsFallbackKind.none;
+  return lookupOffByDefault
       ? '$summary\n${t.models_tts_fallback_lookup_default_off}'
       : summary;
 }
@@ -134,6 +138,9 @@ Future<MiningTtsFallbackVoice?> showMiningTtsFallbackVoicePicker(
   BuildContext context,
   TtsServices services, {
   required MiningTtsFallbackVoice current,
+  String? languageLabel,
+  bool inheritsGeneral = false,
+  Future<void> Function()? onInherit,
 }) async {
   final List<TtsVoicePreset> presets = services.store.loadPresets();
   final TtsVoicePreview preview = TtsVoicePreview();
@@ -148,15 +155,26 @@ Future<MiningTtsFallbackVoice?> showMiningTtsFallbackVoicePicker(
       final String? id = MiningTtsFallbackVoice.parse(wire).presetId;
       return id == null ? null : button(id);
     },
-    title: t.models_tts_fallback_voice,
+    title: languageLabel ?? t.models_tts_fallback_voice,
     icon: FushiIcons.voice,
-    selected: current.wire,
-    options: miningTtsFallbackChoiceOptions(
-      presets: presets,
-      descriptorOf: (String id) => services.registry[id],
-      systemEngineName: systemTtsEngineName(),
-    ),
+    selected: inheritsGeneral ? '#inherit' : current.wire,
+    options: <FushiChoiceOption<String>>[
+      if (onInherit != null)
+        FushiChoiceOption<String>(
+          value: '#inherit',
+          label: t.models_tts_fallback_inherit,
+        ),
+      ...miningTtsFallbackChoiceOptions(
+        presets: presets,
+        descriptorOf: (String id) => services.registry[id],
+        systemEngineName: systemTtsEngineName(),
+      ),
+    ],
   ).whenComplete(preview.dispose);
+  if (picked == '#inherit' && onInherit != null) {
+    await onInherit();
+    return null;
+  }
   if (picked == null) return null;
   if (picked == kMiningTtsFallbackManageValue) {
     if (context.mounted) await openTtsVoiceSettingsPage(context, services);

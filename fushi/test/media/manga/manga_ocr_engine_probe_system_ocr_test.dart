@@ -16,6 +16,7 @@ import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
 import 'package:fushi/src/media/manga/ocr/system_ocr_manga_service.dart';
 import 'package:fushi/src/ocr/system_ocr_channel.dart';
+import 'package:fushi/src/media/manga/reader/manga_reader_stream_ocr.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/ocr_types.dart' show OcrRgbaImage;
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
@@ -123,6 +124,26 @@ MangaOcrEngineId? _resolve(
 );
 
 void main() {
+  test('扫描页沿用引擎语言，本机模型不可用时走系统 OCR，不询问或启用远程重读', () async {
+    final _FakeSystemOcr system = _FakeSystemOcr();
+    final MangaStreamOcrSetup setup = await prepareOfflinePageOcr(
+      imageDirPath: '.',
+      engines: MangaOcrWizardEngines(
+        service: _FakeOcrService(modelsReady: false),
+        systemOcrRunner: system,
+        initialEnginePreference: MangaOcrEnginePreference.googleLens.key,
+        initialLensLanguage: 'zh',
+        decideAiDefault: () async => fail('offline'),
+        aiRefinerFactory: () => fail('offline'),
+      ),
+    );
+    expect(setup, isA<MangaStreamOcrReady>());
+    final MangaStreamOcrReady ready = setup as MangaStreamOcrReady;
+    addTearDown(ready.recognizer.close);
+    expect(ready.engine, MangaOcrEngineId.systemOcr);
+    expect(ready.ai, isNull);
+    expect(system.statusLanguages, <String>['zh']);
+  });
   test('auto 在本地模型未就绪、系统 OCR 可用时落到系统 OCR', () async {
     final MangaOcrEngineAvailability availability = await probeMangaOcrEngines(
       _engines(systemOcr: _FakeSystemOcr()),

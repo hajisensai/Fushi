@@ -1,7 +1,7 @@
 /// 视频来源规范刮削的全局配置与稳定偏好键。
 ///
 /// 来源自己的开关落 v77 的 `video_source_scrape_settings`；其中
-/// `provider_override` 是该来源的主资料源覆盖（`mal` / `tmdb`，NULL = 跟随
+/// `provider_override` 是该来源的主资料源覆盖（`anidb` / `bangumi` / `mal` / `tmdb`，NULL = 跟随
 /// 全局 [kVideoMetadataPrimaryProviderPref]）。网络凭据与 AniDB client
 /// identity 仍放 Preferences，避免混进
 /// `media_sources.config_json`（该列只属于网络来源连接参数）。
@@ -56,13 +56,14 @@ const bool kVideoAniDbHashEnabledDefault = true;
 const String kVideoMetadataPrimaryProviderPref =
     'video_metadata_primary_provider';
 
-/// 用户可选的主资料源全集。注册进生产 registry 的就是这三家；其余枚举值
-/// （Bangumi / Douban / AniList / Fanart）只是历史身份兼容，不可选。
+/// 用户可选的主资料源全集。注册进生产 registry 的就是这四家；其余枚举值
+/// （Douban / AniList / Fanart）只是历史身份兼容，不可选。
 const List<VideoMetadataProviderKind> kSelectableVideoMetadataProviders =
     <VideoMetadataProviderKind>[
       VideoMetadataProviderKind.anidb,
       VideoMetadataProviderKind.mal,
       VideoMetadataProviderKind.tmdb,
+      VideoMetadataProviderKind.bangumi,
     ];
 
 /// 默认主源（Shoko 形态）。
@@ -70,7 +71,7 @@ const VideoMetadataProviderKind kDefaultVideoMetadataPrimaryProvider =
     VideoMetadataProviderKind.anidb;
 
 /// 把偏好值 / `provider_override` 列值解析成可选主源；非法或历史值（如旧
-/// `bangumi` override）返回 `null`，由调用方回落到全局默认。
+/// `douban` override）返回 `null`，由调用方回落到全局默认。
 VideoMetadataProviderKind? parseSelectableVideoMetadataProvider(String? value) {
   final VideoMetadataProviderKind? kind = VideoMetadataProviderKind.values
       .asNameMap()[value?.trim()];
@@ -85,6 +86,7 @@ VideoMetadataProviderKind? videoMetadataFallbackProvider(
   VideoMetadataProviderKind primary,
 ) => switch (primary) {
   VideoMetadataProviderKind.anidb => VideoMetadataProviderKind.tmdb,
+  VideoMetadataProviderKind.bangumi ||
   VideoMetadataProviderKind.mal => VideoMetadataProviderKind.tmdb,
   VideoMetadataProviderKind.tmdb => VideoMetadataProviderKind.mal,
   _ => null,

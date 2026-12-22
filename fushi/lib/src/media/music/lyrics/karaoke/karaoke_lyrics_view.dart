@@ -3,22 +3,27 @@
 /// - 时间：每帧读调用方给的 [FushiPlaybackClock]（已插值），**逐帧不跨 FFI**；
 /// - 只有当前行组的画家挂在逐帧通知上（[RepaintBoundary] 隔开），其它行静态；
 /// - 滚动：当前行停在视口 [KaraokeLyricsAppearance.anchor] 处，弹簧过去（[FushiSprings]）；
-///   拖动进入预览（暂停自动居中、高亮预览行），松手跳到预览行，[kKaraokeResumeAutoScroll]
-///   后恢复自动居中；
+///   拖动只预览，点行才跳转；返回当前行仅恢复跟随，不改变播放进度。
 /// - 减弱动态效果 / 墨水屏（[fushiMotionEnabled]）：不上浮、不辉光、不呼吸、不弹簧，直接跳；
 ///   高对比度与上述情形下自动关非当前行模糊。
 library;
 
-import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
-import 'package:flutter/gestures.dart' show PointerDeviceKind;
+import 'package:flutter/gestures.dart'
+    show
+        PointerDeviceKind,
+        PointerScrollEvent,
+        PointerSignalEvent,
+        GestureBinding;
 import 'package:flutter/physics.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_appearance.dart';
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_line_layout.dart';
@@ -38,9 +43,6 @@ export 'package:fushi/src/media/music/lyrics/karaoke/karaoke_appearance.dart'
 
 /// 行组绘制计数（测试 / profile 用：断言只有当前行组逐帧重绘）。
 int karaokeDebugRowPaintCount = 0;
-
-/// 拖动预览松手后多久恢复自动居中。
-const Duration kKaraokeResumeAutoScroll = Duration(seconds: 3);
 
 /// 长按（或 [KaraokeLyricsView.tapLooksUp] 时点按）命中的音节。
 @immutable
@@ -186,7 +188,6 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
   int _current = -1;
   int? _preview;
   bool _holdAutoScroll = false;
-  Timer? _resumeTimer;
   double _viewportHeight = 0;
   double? _lastTarget;
   bool _motion = true;
@@ -300,6 +301,8 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
       _bindCursor(widget.cursor);
     }
     if (!identical(oldWidget.timeline, widget.timeline)) {
+      _preview = null;
+      _holdAutoScroll = false;
       _rows = karaokeRows(widget.timeline);
       _layoutKey = null;
       _lastTarget = null;
@@ -401,17 +404,21 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
     return best;
   }
 
-  void _onDragStart(DragStartDetails _) {
-    _resumeTimer?.cancel();
+  void _onDragStart(DragStartDetails _) => _beginPreview();
+  void _beginPreview() {
     _scroll.stop();
     setState(() {
       _holdAutoScroll = true;
-      _preview = widget.timeline.isSynced ? _rowAtAnchor() : null;
+      _preview = widget.timeline.isSynced && _layouts.isNotEmpty
+          ? _rowAtAnchor()
+          : null;
     });
   }
 
-  void _onDragUpdate(DragUpdateDetails d) {
-    _scroll.value = (_scroll.value - d.delta.dy).clamp(
+  void _onDragUpdate(DragUpdateDetails d) => _scrollBy(-d.delta.dy);
+
+  void _scrollBy(double delta) {
+    _scroll.value = (_scroll.value + delta).clamp(
       _minScroll,
       _maxScroll < _minScroll ? _minScroll : _maxScroll,
     );
@@ -421,18 +428,23 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
     }
   }
 
-  void _onDragEnd(DragEndDetails _) {
-    final int? p = _preview;
-    if (p != null && widget.onSeek != null && widget.timeline.isSynced) {
-      widget.onSeek!(_seekPositionOf(_rows[p].main));
-    }
-    setState(() => _preview = null);
-    _resumeTimer = Timer(kKaraokeResumeAutoScroll, () {
-      if (!mounted) return;
+  void _resumeFollowing() {
+    if (!_holdAutoScroll || !widget.timeline.isSynced) return;
+    setState(() {
+      _preview = null;
       _holdAutoScroll = false;
-      _lastTarget = _scroll.value;
-      _autoScroll();
     });
+    _lastTarget = _scroll.value;
+    _autoScroll();
+  }
+
+  void _seekRow(int row) {
+    if (!widget.timeline.isSynced || widget.onSeek == null) return;
+    final int lineIndex = _rows[row].main;
+    final LyricLine line = widget.timeline.lines[lineIndex];
+    if (line.endMs <= line.startMs) return;
+    _resumeFollowing();
+    widget.onSeek!(_seekPositionOf(lineIndex));
   }
 
   int _seekPositionOf(int lineIndex) => karaokeSeekPositionForLine(
@@ -561,12 +573,16 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
       return;
     }
     dispatchClaimedMouseAction(event, () {
-      onSeek(_seekPositionOf(_rows[row].main));
+      _seekRow(row);
       return true;
     });
   }
 
   void _onRowTap(BuildContext rowContext, int row, Offset local) {
+    if (_preview != null && widget.onSeek != null) {
+      _seekRow(row);
+      return;
+    }
     if (widget.tapLooksUp && widget.onLookup != null) {
       final KaraokeLookupHit? hit = _hitAt(rowContext, row, local);
       if (hit != null) {
@@ -575,12 +591,11 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
       }
     }
     if (!widget.timeline.isSynced) return;
-    widget.onSeek?.call(_seekPositionOf(_rows[row].main));
+    _seekRow(row);
   }
 
   @override
   void dispose() {
-    _resumeTimer?.cancel();
     _ticker.dispose();
     _scroll.dispose();
     _position.dispose();
@@ -618,22 +633,57 @@ class _KaraokeLyricsViewState extends State<KaraokeLyricsView>
               style: style,
             ),
         ];
-        return GestureDetector(
-          behavior: HitTestBehavior.translucent,
-          onVerticalDragStart: _onDragStart,
-          onVerticalDragUpdate: _onDragUpdate,
-          onVerticalDragEnd: _onDragEnd,
-          child: ClipRect(
-            child: Flow(
-              delegate: _KaraokeFlowDelegate(
-                scroll: _scroll,
-                tops: _tops,
-                sizes: <Size>[for (final _RowLayout l in _layouts) l.size],
-                padding: a.horizontalPadding,
+        return Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            Listener(
+              onPointerSignal: (PointerSignalEvent e) {
+                if (e is PointerScrollEvent &&
+                    e.scrollDelta.dy != 0 &&
+                    _rows.isNotEmpty) {
+                  GestureBinding.instance.pointerSignalResolver.register(e, (
+                    PointerSignalEvent _,
+                  ) {
+                    if (!mounted) return;
+                    _beginPreview();
+                    _scrollBy(e.scrollDelta.dy);
+                  });
+                }
+              },
+              // 不接 onVerticalDragCancel：它只表示「这次按下没有成为拖动」（点按、长按都会
+              // 触发，且先于行的 onTapUp），已接受的拖动被系统打断走的是 onEnd。在这里
+              // 收预览会让预览后的点行丢掉预览态。预览只由点行、「回到当前行」和换
+              // 时间轴结束。
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onVerticalDragStart: _onDragStart,
+                onVerticalDragUpdate: _onDragUpdate,
+                child: ClipRect(
+                  child: Flow(
+                    delegate: _KaraokeFlowDelegate(
+                      scroll: _scroll,
+                      tops: _tops,
+                      sizes: <Size>[
+                        for (final _RowLayout l in _layouts) l.size,
+                      ],
+                      padding: a.horizontalPadding,
+                    ),
+                    children: children,
+                  ),
+                ),
               ),
-              children: children,
             ),
-          ),
+            if (_preview != null && synced)
+              PositionedDirectional(
+                bottom: 8,
+                end: 8,
+                child: FushiFilledButton.tonal(
+                  key: const ValueKey<String>('karaoke-follow-current'),
+                  onPressed: _resumeFollowing,
+                  child: Text(t.music_lyrics_follow_current),
+                ),
+              ),
+          ],
         );
       },
     );

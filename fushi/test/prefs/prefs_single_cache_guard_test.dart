@@ -545,7 +545,7 @@ void main() {
         'shortcuts.registry | everyProcess | $base',
         'dictionary.metadataFollowsProfile | everyProcess | profileSwitch',
         'workSession.mirrorMainProcess | popupProcessOnly | crossProcess',
-        'localAudio.nativeLibraryHandle | popupProcessOnly | crossProcess',
+        'localAudio.nativeLibraryHandle | everyProcess | $base',
         'fonts.appFontChains | mainProcessOnly | $base,workOverlay',
         'dictionary.lookupViewLoadSet | everyProcess | workOverlay',
       ]);

@@ -81,6 +81,7 @@ fn fixture(
                 added_at: 0,
                 last_log: None,
                 src: c.src,
+                language: String::new(),
             })
             .collect(),
         extra: Vec::new(),

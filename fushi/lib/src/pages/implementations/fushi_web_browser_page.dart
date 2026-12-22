@@ -1913,6 +1913,12 @@ class FushiWebBrowserPageState extends ConsumerState<FushiWebBrowserPage>
           onSelected: () => _openDataPage(WebBrowserDataPage.history),
         ),
         WebBrowserMenuItem(
+          id: 'feeds',
+          icon: FushiIcons.subscriptions,
+          label: t.web_browser_feeds,
+          onSelected: () => _openDataPage(WebBrowserDataPage.feeds),
+        ),
+        WebBrowserMenuItem(
           id: 'bookmarks',
           icon: FushiIcons.bookmarks,
           label: t.web_browser_menu_bookmarks,

@@ -1016,7 +1016,7 @@ void _configureDlAdd(ArgParser parser) {
     ..addOption('year', help: '作品年份（视频任务）')
     ..addOption(
       'provider',
-      allowed: <String>['anidb', 'mal', 'tmdb'],
+      allowed: videoMetadataProviderKeys,
       help: '作品资料源（配合 --external-id，入库后按这个身份刮削）',
     )
     ..addOption('external-id', help: '作品在 --provider 上的 id')

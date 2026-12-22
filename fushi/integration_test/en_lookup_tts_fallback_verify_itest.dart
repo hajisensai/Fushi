@@ -571,7 +571,10 @@ void main() {
             await driver.activate();
             await tester.pump(const Duration(seconds: 1));
             expect(
-              miningTtsFallbackVoiceOf(appModel.prefsRepo).kind,
+              miningTtsFallbackVoiceOf(
+                appModel.prefsRepo,
+                contentLanguage: null,
+              ).kind,
               MiningTtsFallbackKind.none,
               reason: '选择器必须把偏好写成「不使用」',
             );

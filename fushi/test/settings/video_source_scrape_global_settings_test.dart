@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:fushi_cli/fushi_cli.dart' show videoMetadataProviderKeys;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
@@ -35,47 +36,64 @@ void main() {
   //
   // 但那条测试真正护住的不变式没变，只是被「不给选」连带写死了：**作品资料源
   // 只有白名单里这几家**。所以这里改成钉住可选范围与历史值的处置——退役的
-  // Bangumi / Douban / AniList 不得借「可选」回潮。2026-09-20 用户拍板对齐 Shoko
+  // Douban / AniList 不得借「可选」回潮。2026-09-20 用户拍板对齐 Shoko
   // 后 AniDB 升格为默认主源（HTTP anime XML 资料链 + TMDB 补充），MAL 仍可选。
-  test('primary metadata source is selectable: AniDB (default), MAL, TMDB', () {
-    expect(kSelectableVideoMetadataProviders, <VideoMetadataProviderKind>[
-      VideoMetadataProviderKind.anidb,
-      VideoMetadataProviderKind.mal,
-      VideoMetadataProviderKind.tmdb,
-    ], reason: '作品资料源只有这三家；加第四家是 provider 边界变更，要先过用户');
-    expect(
-      kDefaultVideoMetadataPrimaryProvider,
-      VideoMetadataProviderKind.anidb,
-    );
-
-    // 下拉的选项必须**由白名单生成**，不能另抄一份可选值——抄一份就会出现
-    // 「白名单收窄了、UI 还给得出旧值」这种两套真相。
-    final SettingsSegmentedItem<String> primary =
-        item('video.library.metadata_primary_provider')
-            as SettingsSegmentedItem<String>;
-    expect(
-      primary.options.map((SettingsSegmentOption<String> o) => o.value),
-      kSelectableVideoMetadataProviders.map(
-        (VideoMetadataProviderKind k) => k.name,
-      ),
-    );
-
-    // 已退役资料源的历史持久化值必须回落默认，不得被当成合法主源复活。
-    for (final String retired in <String>[
-      'bangumi',
-      'douban',
-      'anilist',
-      'fanart',
-      '',
-      'nonsense',
-    ]) {
+  test(
+    'primary metadata source is selectable: AniDB (default), MAL, TMDB, Bangumi',
+    () {
+      expect(kSelectableVideoMetadataProviders, <VideoMetadataProviderKind>[
+        VideoMetadataProviderKind.anidb,
+        VideoMetadataProviderKind.mal,
+        VideoMetadataProviderKind.tmdb,
+        VideoMetadataProviderKind.bangumi,
+      ]);
       expect(
-        parseSelectableVideoMetadataProvider(retired),
-        isNull,
-        reason: '$retired 不是可选主源，历史值必须回落全局默认',
+        videoMetadataProviderKeys,
+        kSelectableVideoMetadataProviders.map(
+          (VideoMetadataProviderKind k) => k.name,
+        ),
       );
-    }
-  });
+      expect(
+        kDefaultVideoMetadataPrimaryProvider,
+        VideoMetadataProviderKind.anidb,
+      );
+
+      // 下拉的选项必须**由白名单生成**，不能另抄一份可选值——抄一份就会出现
+      // 「白名单收窄了、UI 还给得出旧值」这种两套真相。
+      final SettingsSegmentedItem<String> primary =
+          item('video.library.metadata_primary_provider')
+              as SettingsSegmentedItem<String>;
+      expect(
+        primary.options.map((SettingsSegmentOption<String> o) => o.value),
+        kSelectableVideoMetadataProviders.map(
+          (VideoMetadataProviderKind k) => k.name,
+        ),
+      );
+
+      expect(
+        primary.options
+            .singleWhere(
+              (SettingsSegmentOption<String> o) => o.value == 'bangumi',
+            )
+            .label,
+        'Bangumi',
+      );
+      // 已退役资料源的历史持久化值必须回落默认，不得被当成合法主源复活。
+      for (final String retired in <String>[
+        'douban',
+        'anilist',
+        'fanart',
+        '',
+        'nonsense',
+      ]) {
+        expect(
+          parseSelectableVideoMetadataProvider(retired),
+          isNull,
+          reason: '$retired 不是可选主源，历史值必须回落全局默认',
+        );
+      }
+    },
+  );
 
   test('AniDB identity, TMDB key, and locale are reachable from settings', () {
     final Map<String, bool> expectedSecret = <String, bool>{

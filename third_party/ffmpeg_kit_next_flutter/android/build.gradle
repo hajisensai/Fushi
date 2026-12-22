@@ -59,6 +59,7 @@ android {
 }
 
 dependencies {
+    testImplementation 'junit:junit:4.13.2'
     implementation 'androidx.activity:activity:1.8.1'
     implementation 'androidx.annotation:annotation:1.5.0'
     // Fushi: the vendored AAR via flatDir instead of a local Maven repository.

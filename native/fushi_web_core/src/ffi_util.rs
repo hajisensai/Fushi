@@ -79,7 +79,7 @@ fn into_c_string(s: String) -> *mut c_char {
 
 /// C ABI 版本（握手）：Dart 侧加载时比对 `NativeLibrarySpec.abiVersion`，不一致视为库不可用。
 /// 改了任何导出函数的签名 / 语义就加一，并同步 Dart 侧常量与 `native/crates.json` 的 `abi_symbol`。
-pub const ABI_VERSION: i32 = 1;
+pub const ABI_VERSION: i32 = 2;
 
 /// 见 [ABI_VERSION]。
 #[no_mangle]

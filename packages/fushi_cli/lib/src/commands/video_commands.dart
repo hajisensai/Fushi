@@ -1,4 +1,6 @@
 import 'package:args/args.dart';
+import 'package:fushi_cli/src/ops/specs/download_ops.dart'
+    show videoMetadataProviderKeys;
 
 import 'package:fushi_cli/src/ctl_commands.dart';
 import 'package:fushi_cli/src/commands/settings_ops_commands.dart'
@@ -62,7 +64,7 @@ const List<CtlCommandGroup> videoCommandGroups = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'candidates',
-        summary: '为一部作品手动搜资料源候选（AniDB / MAL / TMDB）',
+        summary: '为一部作品手动搜资料源候选（AniDB / MAL / TMDB / Bangumi）',
         usage: '<workId>',
         configure: _configureCandidates,
         build: _buildCandidates,
@@ -70,7 +72,7 @@ const List<CtlCommandGroup> videoCommandGroups = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'identify',
-        summary: '手动指定作品身份并重刮（--provider anidb|mal|tmdb --id <数字>）',
+        summary: '手动指定作品身份并重刮（--provider anidb|mal|tmdb|bangumi --id <数字>）',
         usage: '<workId>',
         configure: _configureIdentify,
         build: _buildIdentify,
@@ -88,7 +90,7 @@ const List<CtlCommandGroup> videoCommandGroups = <CtlCommandGroup>[
 ];
 
 /// 刮削白名单（CLAUDE.md「动画刮削参考与 provider 边界」）。
-const List<String> _providers = <String>['anidb', 'mal', 'tmdb'];
+final String _providerHelp = videoMetadataProviderKeys.join(' | ');
 
 /// 路径段编码（作品 id 含 `:`，bookUid 可能含任意字符）。
 String _seg(String raw) => Uri.encodeComponent(raw);
@@ -108,11 +110,11 @@ String _workId(CtlCommandContext context) {
 
 String _provider(String? raw) {
   if (raw == null) {
-    throw const CtlUsageError('缺少 --provider（anidb | mal | tmdb）');
+    throw CtlUsageError('缺少 --provider（$_providerHelp）');
   }
   final String name = raw.toLowerCase();
-  if (!_providers.contains(name)) {
-    throw CtlUsageError('不支持的资料源：$raw（anidb | mal | tmdb）');
+  if (!videoMetadataProviderKeys.contains(name)) {
+    throw CtlUsageError('不支持的资料源：$raw（$_providerHelp）');
   }
   return name;
 }
@@ -338,7 +340,7 @@ String _renderRelations(Object? data) {
 
 void _configureConfirm(ArgParser parser) {
   parser
-    ..addOption('provider', help: '手动指定身份的资料源：anidb | mal | tmdb')
+    ..addOption('provider', help: '手动指定身份的资料源：$_providerHelp')
     ..addOption('id', help: '手动指定身份：该资料源上的作品 id（正整数）')
     ..addOption('type', help: 'tv | movie（TMDB 的剧集 / 电影是两个 id 空间）')
     ..addFlag('skip', negatable: false, help: '跳过这部作品（留在待确认清单里）')
@@ -449,7 +451,7 @@ String _renderConfirm(Object? data) {
 
 void _configureCandidates(ArgParser parser) {
   parser
-    ..addOption('provider', help: '只搜这个资料源（anidb | mal | tmdb；缺省按主源链搜到有结果为止）')
+    ..addOption('provider', help: '只搜这个资料源（$_providerHelp；缺省按主源链搜到有结果为止）')
     ..addOption('type', help: '只按这个形态搜：tv | movie（缺省按作品形态）')
     ..addOption('query', abbr: 'q', help: '搜索词（缺省用作品标题；也可直接给 anidb:123 这类身份）');
 }
@@ -488,7 +490,7 @@ String _renderCandidates(Object? data) {
 
 void _configureIdentify(ArgParser parser) {
   parser
-    ..addOption('provider', help: '资料源：anidb | mal | tmdb')
+    ..addOption('provider', help: '资料源：$_providerHelp')
     ..addOption('id', help: '该资料源上的作品 id（正整数）')
     ..addOption('type', help: 'tv | movie（TMDB 的剧集 / 电影是两个 id 空间）')
     ..addFlag('wait', defaultsTo: true, help: '等重刮结束（--no-wait 只入队）');

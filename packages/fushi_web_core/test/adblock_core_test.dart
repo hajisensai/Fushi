@@ -34,6 +34,42 @@ void main() {
     return core;
   }
 
+  test(
+    'custom subscription commits only after confirmation and supports undo',
+    () async {
+      final AdblockCore core = openOnly('none', contentBlocking: true);
+      addTearDown(core.close);
+      const String url = 'https://source.test/list';
+      const String text =
+          '||ads.example.org^\nnews.test##.popup\n##+js(ignored)';
+      final Map<String, Object?> preview = await core.subscription(
+        'preview',
+        url: url,
+        text: text,
+      );
+      expect(preview['count'], 2);
+      expect(preview['ignored'], 1);
+      expect(core.snapshot().isActive, isFalse);
+      await core.subscription('apply', url: url, text: text);
+      AdblockDecision check() => core.check(
+        'https://ads.example.org/banner.png',
+        sourceUrl: 'https://news.test/',
+        pageUrl: 'https://news.test/',
+        type: AdblockRequestType.image,
+      );
+      expect(check(), AdblockDecision.block);
+      expect(core.contentBlockersJson(), isNotEmpty);
+      await core.subscription('apply', url: url, text: '##.cookies');
+      expect(check(), AdblockDecision.allow);
+      await core.subscription('rollback', url: url);
+      expect(check(), AdblockDecision.block);
+      await core.subscription('disable', url: url);
+      expect(check(), AdblockDecision.allow);
+      await core.subscription('delete', url: url);
+      expect((await core.subscription('list'))['sources'], isEmpty);
+    },
+  );
+
   test('library is a hard dependency and reports its version', () {
     final FushiWebCoreLibrary lib = FushiWebCoreLibrary.instance;
     expect(lib.version(), matches(RegExp(r'^\d+\.\d+\.\d+$')));

@@ -94,8 +94,8 @@ class CtlVideoWorkTarget extends CtlVideoScrapeTarget {
   final CtlVideoWorkId workId;
 }
 
-/// 手动指定 / 候选过滤可用的资料源：只收刮削白名单（AniDB / MAL / TMDB），
-/// 历史 provider（Bangumi / AniList / Douban…）一律拒绝。
+/// 手动指定 / 候选过滤可用的资料源：只收刮削白名单（AniDB / MAL / TMDB / Bangumi），
+/// 历史 provider（AniList / Douban…）一律拒绝。
 VideoMetadataProviderKind parseCtlVideoProvider(String raw) {
   final String name = raw.trim().toLowerCase();
   for (final VideoMetadataProviderKind kind

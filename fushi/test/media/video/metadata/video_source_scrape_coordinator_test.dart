@@ -665,7 +665,7 @@ void main() {
   });
 
   test(
-    'AniDB migration keeps retired provider ids as inert cross references',
+    'AniDB refresh retains stored references regardless of provider selectability',
     () async {
       final SourceLibraryRow source = await _createMovieSource(
         db,
@@ -680,6 +680,7 @@ void main() {
 <movie>
   <title>Movie</title>
   <uniqueid type="tmdb" default="true">100</uniqueid>
+  <uniqueid type="mal" default="false">400</uniqueid>
   <uniqueid type="bangumi" default="false">200</uniqueid>
   <uniqueid type="anilist" default="false">300</uniqueid>
 </movie>
@@ -721,6 +722,7 @@ void main() {
         <String>{
           'anidb:1:true',
           'tmdb:99:false',
+          'mal:400:false',
           'bangumi:200:false',
           'anilist:300:false',
         },

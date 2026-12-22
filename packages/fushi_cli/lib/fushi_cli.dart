@@ -58,3 +58,5 @@ export 'src/ops/specs/url_import_ops.dart';
 export 'src/ops/specs/video_discovery_ops.dart';
 export 'src/ops/specs/web_search_ops.dart';
 export 'src/ops/op_undo_kit.dart';
+
+export 'src/commands/game_commands.dart' show gameMetadataSourceKeys;

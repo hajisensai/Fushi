@@ -51,6 +51,8 @@ import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.da
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
+import 'package:fushi_engine/media/video/metadata/absolute_episode_alignment.dart'
+    show resolveAbsoluteEpisodeOverrides;
 import 'package:fushi_engine/media/video/metadata/zero_based_episode_alignment.dart';
 import 'package:fushi_engine/media/video/metadata/download_confirmed_identity.dart';
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart'
@@ -411,7 +413,8 @@ class VideoSourceScrapeCoordinator
         if (result != null)
           VideoSourceScrapeConfirmationCandidate(
             lookup:
-                lookup.provider == VideoMetadataProviderKind.mal ||
+                lookup.provider == VideoMetadataProviderKind.bangumi ||
+                    lookup.provider == VideoMetadataProviderKind.mal ||
                     lookup.provider == VideoMetadataProviderKind.anidb
                 ? VideoMetadataLookup(
                     provider: lookup.provider,
@@ -1502,7 +1505,7 @@ class VideoSourceScrapeCoordinator
     // 已确认 / 已落库 / NFO 默认身份只要来自**仍可选的生产主源**（AniDB / MAL /
     // TMDB）就是有效的规范绑定，不因用户切换默认主源而被静默换源重识别（对齐
     // 2026-09-20 默认从 MAL 切到 AniDB：存量 MAL 作品保持身份，由仍注册的 MAL
-    // provider 续刮）。只有退役 provider（bangumi / douban / anilist …）才算旧身份。
+    // provider 续刮）。只有退役 provider（douban / anilist …）才算旧身份。
     bool acceptsCanonical(VideoMetadataLookup lookup) =>
         chain.contains(lookup.provider) ||
         kSelectableVideoMetadataProviders.contains(lookup.provider);
@@ -1578,9 +1581,9 @@ class VideoSourceScrapeCoordinator
             : changedIdentity ||
                   nfoLookups.any(
                     (VideoMetadataLookup lookup) =>
-                        lookup.provider == VideoMetadataProviderKind.mal ||
-                        lookup.provider == VideoMetadataProviderKind.tmdb ||
-                        lookup.provider == VideoMetadataProviderKind.anidb,
+                        kSelectableVideoMetadataProviders.contains(
+                          lookup.provider,
+                        ),
                   ));
     if (conflictingNfo) {
       warnings.add(
@@ -1700,7 +1703,12 @@ class VideoSourceScrapeCoordinator
         selectedProvider == VideoMetadataProviderKind.anidb;
     // 跨站映射一对多（Fribb 把一个 AniDB 作品映到多个 MAL 条目）：AniDB 身份本身
     // 已经成立，只是 MAL 那边要选——把各候选拉出来交 AI / 人工，不再让作品悬空。
+    // Bangumi 无可核实的 AniDB → subject 唯一映射。仍保存哈希证据，但不得由
+    // MAL ID 或离线标题映射跳过用户选定的 Bangumi 主源。
+    final bool canMapHash =
+        selectedProvider != VideoMetadataProviderKind.bangumi;
     final bool hashMappingAmbiguous =
+        canMapHash &&
         !anidbPrimary &&
         hashDecidesIdentity &&
         hashEvidence.animeId != null &&
@@ -1744,7 +1752,7 @@ class VideoSourceScrapeCoordinator
         ),
       );
     }
-    final VideoMetadataLookup? hashLookup = !hashDecidesIdentity
+    final VideoMetadataLookup? hashLookup = !canMapHash || !hashDecidesIdentity
         ? null
         : anidbPrimary && hashEvidence.animeId != null
         ? VideoMetadataLookup(
@@ -1768,7 +1776,10 @@ class VideoSourceScrapeCoordinator
     // 离线标题索引阶段（A2）：没有任何已知身份时，先拿标题去 AniDB 标题包做
     // 唯一精确命中，再经 Fribb 换成链上两家的 id。命中后按 id 直拉，不发搜索。
     AnimeOfflineIdentity? offline;
-    if (hashDecidesIdentity && hashLookup == null && !hashMappingAmbiguous) {
+    if (canMapHash &&
+        hashDecidesIdentity &&
+        hashLookup == null &&
+        !hashMappingAmbiguous) {
       final _OfflineIdentification? identified = await _identifyOffline(
         searchTitles,
         kind,
@@ -2121,6 +2132,18 @@ class VideoSourceScrapeCoordinator
         metadata,
         expansion?.primarySeasonNumber ?? seasonNumber,
       );
+      // 多季扩展自己折算总集号；没有扩展的单条目资料源（Bangumi）按它给出的
+      // 「条目内集号 ↔ 总集号」对应折算。
+      if (expansion == null && metadata.seasons.length == 1) {
+        episodeOverrides = <String, (int, int)>{
+          ...episodeOverrides,
+          ...resolveAbsoluteEpisodeOverrides(
+            members: localWork.members,
+            season: metadata.seasons.single,
+            existingOverrides: episodeOverrides,
+          ),
+        };
+      }
       if (expansion != null && expansion.extraSeasons.isNotEmpty) {
         metadata = metadata.copyWith(
           seasons:
@@ -4477,23 +4500,24 @@ class VideoSourceScrapeCoordinator
     Iterable<VideoMetadataLookup> persisted,
   ) {
     final List<VideoMetadataId> ids = <VideoMetadataId>[...primary.ids];
-    final Set<String> keys = <String>{
-      for (final VideoMetadataId id in ids)
-        '${id.type.trim().toLowerCase()}\u0000${id.value.trim()}',
+    // 是否可选为主源与是否保留旧交叉引用是两件事。当前作品返回的同源
+    // 身份优先，尤其不能把旧主键也写成 primary。TMDB 的 movie/tv 命名
+    // 空间及 episode group 已由 _preserveTmdbIdentity 单独判定。
+    final Set<String> authoritative = <String>{
+      primary.provider.name,
+      for (final VideoMetadataId id in ids) id.type.trim().toLowerCase(),
     };
+    final Set<(VideoMetadataProviderKind, String)> seen =
+        <(VideoMetadataProviderKind, String)>{};
     for (final VideoMetadataLookup lookup in persisted) {
       if (lookup.provider == VideoMetadataProviderKind.local ||
           lookup.provider == VideoMetadataProviderKind.mediaserver ||
-          lookup.provider == VideoMetadataProviderKind.anidb ||
-          lookup.provider == VideoMetadataProviderKind.mal ||
-          lookup.provider == VideoMetadataProviderKind.tmdb) {
+          lookup.provider == VideoMetadataProviderKind.tmdb ||
+          authoritative.contains(lookup.provider.name)) {
         continue;
       }
       final String value = lookup.externalId.trim();
-      final String key = '${lookup.provider.name}\u0000$value';
-      if (value.isEmpty || !keys.add(key)) continue;
-      // Retired providers remain inert database cross references only. They
-      // are never added to the resolver registry or contacted over network.
+      if (value.isEmpty || !seen.add((lookup.provider, value))) continue;
       ids.add(VideoMetadataId(type: lookup.provider.name, value: value));
     }
     return ids.length == primary.ids.length
@@ -4528,8 +4552,10 @@ class VideoSourceScrapeCoordinator
       return _HydratedWork(metadata: work, complete: false);
     }
     bool complete = true;
-    bool incompleteMalEpisodes = false;
-    final bool isMal = provider.providerKind == VideoMetadataProviderKind.mal;
+    bool incompleteEpisodeList = false;
+    final bool needsCompleteEpisodeList =
+        provider.providerKind == VideoMetadataProviderKind.mal ||
+        provider.providerKind == VideoMetadataProviderKind.bangumi;
     List<VideoMetadataExtra> extras = work.extras;
     try {
       final List<VideoMetadataExtra> fetched =
@@ -4556,7 +4582,9 @@ class VideoSourceScrapeCoordinator
       final List<VideoMetadataSeason> fetched = await provider.fetchSeasons(
         lookup,
       );
-      if (isMal && fetched.isEmpty) incompleteMalEpisodes = true;
+      if (needsCompleteEpisodeList && fetched.isEmpty) {
+        incompleteEpisodeList = true;
+      }
       if (fetched.isNotEmpty) seasons = fetched;
     } catch (error) {
       complete = false;
@@ -4575,7 +4603,9 @@ class VideoSourceScrapeCoordinator
           lookup,
           seasonNumber: season.seasonNumber,
         );
-        if (isMal && fetched.isEmpty) incompleteMalEpisodes = true;
+        if (needsCompleteEpisodeList && fetched.isEmpty) {
+          incompleteEpisodeList = true;
+        }
         if (fetched.isNotEmpty) episodes = fetched;
       } catch (error) {
         complete = false;
@@ -4593,7 +4623,7 @@ class VideoSourceScrapeCoordinator
         ),
       );
     }
-    if (isMal) {
+    if (needsCompleteEpisodeList) {
       final Set<(int, int)> episodeKeys = <(int, int)>{};
       for (final VideoMetadataSeason season in hydrated) {
         final Set<int> seasonEpisodes = <int>{
@@ -4607,22 +4637,22 @@ class VideoSourceScrapeCoordinator
         if (seasonEpisodes.isEmpty ||
             (season.episodeCount != null &&
                 seasonEpisodes.length < season.episodeCount!)) {
-          incompleteMalEpisodes = true;
+          incompleteEpisodeList = true;
         }
       }
       if (hydrated.isEmpty ||
           episodeKeys.isEmpty ||
           (work.episodeCount != null &&
               episodeKeys.length < work.episodeCount!)) {
-        incompleteMalEpisodes = true;
+        incompleteEpisodeList = true;
       }
-      if (incompleteMalEpisodes) {
+      if (incompleteEpisodeList) {
         complete = false;
         warnings.add(
           SourceScrapeIssue(
             workTitle: localTitle,
             message:
-                'MAL 季集资料不完整：实际取得 ${episodeKeys.length} 集'
+                '${provider.providerKind == VideoMetadataProviderKind.mal ? 'MAL' : 'Bangumi'} 季集资料不完整：实际取得 ${episodeKeys.length} 集'
                 '${work.episodeCount == null ? '' : '，作品声明 ${work.episodeCount} 集'}。'
                 '保留已有季集记录，并尝试 TMDB 补充；空响应或缺集不作为删除依据。',
           ),
@@ -6197,7 +6227,7 @@ class _EffectiveSourceSettings {
     return _EffectiveSourceSettings(
       enabled: row?.enabled ?? true,
       // 来源级 provider_override：anidb / mal / tmdb 覆盖全局主源；NULL 或历史值
-      // （bangumi / douban / anilist）回落全局默认。
+      // （douban / anilist）回落全局默认。
       provider:
           parseSelectableVideoMetadataProvider(row?.providerOverride) ??
           primaryProvider,

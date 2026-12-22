@@ -29,6 +29,7 @@ import 'package:fushi/src/prefs/app_pref_keys.dart'
         kMusicLyricsFontScalePref,
         kMusicLyricsInactiveLinesPref,
         kMusicLyricsSyllableHighlightPref,
+        kMusicLyricsLineSweepPref,
         kSrsReviewTtsPref;
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi_engine/sync/local_audio_library_store.dart'
@@ -7209,6 +7210,12 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  bool get musicLyricsLineSweep => get(kMusicLyricsLineSweepPref);
+  Future<void> setMusicLyricsLineSweep(bool value) async {
+    await set(kMusicLyricsLineSweepPref, value);
+    notifyListeners();
+  }
+
   /// 歌词显示偏好的一份快照：歌词页 / MV 页 / 卡拉 OK 页 / 设置页预览都经
   /// `KaraokeLyricsAppearance.withDisplay` 消费它，不各自读单项。
   KaraokeLyricsDisplay get musicLyricsDisplay => KaraokeLyricsDisplay(
@@ -7216,6 +7223,7 @@ class PreferencesRepository extends ChangeNotifier
     align: musicLyricsAlign,
     inactiveLines: musicLyricsInactiveLines,
     syllableHighlight: musicLyricsSyllableHighlight,
+    lineLevelSweep: musicLyricsLineSweep,
     showTranslation: musicLyricsShowTranslation,
     showRomanization: musicLyricsShowRomanization,
     showRuby: musicLyricsShowRuby,

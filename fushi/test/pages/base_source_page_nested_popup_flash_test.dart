@@ -33,8 +33,10 @@ import '../helpers/fake_dictionary_lookup.dart';
 /// assert that lifecycle via [debugPopupStack] + [debugFirePopupRendered] (the
 /// fake test WebView never fires real lifecycle callbacks).
 class NestedFlashAppModel extends AppModel {
-  NestedFlashAppModel({this.results = const <DictionaryEntry>[]})
-    : super(testPlatformServices()) {
+  NestedFlashAppModel({
+    this.results = const <DictionaryEntry>[],
+    this.offline = false,
+  }) : super(testPlatformServices()) {
     wirePreferencesForTesting(fixedTestPrefs());
     themeNotifier = _NestedFlashAppModelTheme();
   }
@@ -43,6 +45,7 @@ class NestedFlashAppModel extends AppModel {
   /// must wait for render; empty -> the "no results" Flutter placeholder shows
   /// immediately (no WebView render to wait for).
   final List<DictionaryEntry> results;
+  final bool offline;
 
   @override
   int get maximumTerms => 10;
@@ -70,7 +73,11 @@ class NestedFlashAppModel extends AppModel {
     bool useCache = true,
     bool allowRemoteLookup = true,
   }) async {
-    return DictionarySearchResult(searchTerm: query.rawTerm, entries: results);
+    return DictionarySearchResult(
+      searchTerm: query.rawTerm,
+      entries: results,
+      remoteUnreachable: offline,
+    );
   }
 
   @override
@@ -460,6 +467,22 @@ void main() {
       find.text(dictionaryPopupNoResultsMessage('missing')),
       findsOneWidget,
     );
+  });
+
+  testWidgets('BUG-6341：断连时空态提示互联不可达，不误报未找到词条', (WidgetTester tester) async {
+    final NestedFlashAppModel appModel = NestedFlashAppModel(offline: true);
+    await ensureMemoryPrefs(appModel, tester: tester);
+    final GlobalKey<NestedFlashHostPageState> hostKey =
+        GlobalKey<NestedFlashHostPageState>();
+    await tester.pumpWidget(
+      buildNestedFlashApp(appModel: appModel, hostKey: hostKey),
+    );
+    await tester.pump();
+    await tester.pump();
+    await hostKey.currentState!.deferredTopSearch('missing');
+    await tester.pump();
+    expect(find.text(t.sync_err_peer_unreachable), findsOneWidget);
+    expect(find.text(dictionaryPopupNoResultsMessage('missing')), findsNothing);
   });
 
   // ── TODO-058 fail-safe：popupRendered 永不发也不卡死 ──────────────────────

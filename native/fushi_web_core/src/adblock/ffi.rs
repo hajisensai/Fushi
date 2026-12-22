@@ -184,6 +184,25 @@ pub unsafe extern "C" fn fwc_adblock_set_allowlist(
     })
 }
 
+/// Preview or change a user-approved text subscription on a background isolate.
+///
+/// # Safety
+/// Same pointer and length contract as fwc_adblock_set_allowlist.
+#[no_mangle]
+pub unsafe extern "C" fn fwc_adblock_subscription(
+    core: *const AdblockCore,
+    raw: *const u8,
+    raw_len: usize,
+    out_len: *mut usize,
+) -> *mut u8 {
+    guarded(core, out_len, |c| {
+        let response = c
+            .subscription(bytes_in(raw, raw_len))
+            .unwrap_or_else(|e| serde_json::json!({"error":e}));
+        serde_json::to_vec(&response).unwrap_or_default()
+    })
+}
+
 /// 条件还原一项设置。成功返回新快照，冲突返回 false，非法输入返回 NULL。
 ///
 /// # Safety

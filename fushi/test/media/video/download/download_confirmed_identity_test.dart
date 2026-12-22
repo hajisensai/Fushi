@@ -307,6 +307,31 @@ void main() {
       );
     });
 
+    test('手动 Bangumi 主源贯通下载和入库补刮', () async {
+      final VideoBookRow movie = await book('liz');
+      await manualJob(
+        'm1',
+        file: 'liz',
+        provider: 'bangumi',
+        externalId: '35677',
+      );
+      final VideoDownloadJobRow row = (await db.getVideoDownloadJob('m1'))!;
+      expect(
+        videoDownloadJobConfirmedLookups(
+          row,
+        ).map((VideoMetadataLookup l) => (l.provider, l.externalId)),
+        <(VideoMetadataProviderKind, String)>[
+          (VideoMetadataProviderKind.bangumi, '35677'),
+        ],
+      );
+      expect(
+        (await downloadConfirmedLookupListsForWorks(db, <VideoSourceScrapeWork>[
+          bookWork(movie),
+        ])).values.single.single.provider,
+        VideoMetadataProviderKind.bangumi,
+      );
+    });
+
     test('发现页快照里的 AniDB 交叉引用仍不算确认身份（只认 MAL / TMDB）', () async {
       final VideoBookRow ep1 = await book('ep1');
       await job('j1', files: <String>['ep1'], anidbId: 18060);

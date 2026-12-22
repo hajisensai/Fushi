@@ -2397,6 +2397,18 @@ function collectText(node) {
   return node.textContent || '';
 }
 
+{
+  const ctx = loadPopup();
+  ctx.window.__fushiLookupLanguage = 'ja';
+  ctx.window.__fushiDictionaryLanguages = { A: 'zh' };
+  assert.equal(ctx.miningSourceLanguage('A', { A: '' }), '');
+  ctx.window.__fushiSourceLanguages = { A: 'es-MX', B: 'es', C: 'ja' };
+  assert.equal(ctx.miningSourceLanguage('', { A: '', B: '' }), 'es');
+  assert.equal(ctx.miningSourceLanguage('', { A: '', C: '' }), '');
+  assert.equal(ctx.miningSourceLanguage('C', { A: '', C: '' }), 'ja');
+  assert.equal(ctx.miningSourceLanguage('missing', { A: '' }), '');
+}
+
 function sampleKanji() {
   return {
     character: '水',

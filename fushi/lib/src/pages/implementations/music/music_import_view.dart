@@ -40,6 +40,7 @@ const Set<String> kMusicDiscImportFormats = <String>{'iso', 'bdmv'};
 /// 网络共享。[audioCdSupported] = false 时（移动端）没有音频 CD 块。
 ImportSurfaceSpec musicImportSurfaceSpec({
   required Future<void> Function() onAddFolder,
+  Future<void> Function()? onFolderPlaylist,
   required Future<void> Function() onAddAudioFiles,
   required Future<void> Function() onAddDisc,
   required Future<void> Function() onReadCd,
@@ -67,6 +68,18 @@ ImportSurfaceSpec musicImportSurfaceSpec({
         enabled: enabled,
         onTap: onAddFolder,
       ),
+      if (onFolderPlaylist != null)
+        ImportMethod(
+          id: 'music-folder-playlist',
+          kind: ImportMethodKind.audiobook,
+          icon: FushiIcons.playlist,
+          label: t.music_folder_playlist,
+          description: t.music_folder_playlist_hint,
+          destination: ImportDestination.pickFolder,
+          reportsProgress: true,
+          enabled: enabled,
+          onTap: onFolderPlaylist,
+        ),
       ImportMethod(
         id: 'music-add-audio-files',
         // 「音频文件」没有专属方式类型，取 t1（与有声书同为音频，同色）。
@@ -137,6 +150,7 @@ class MusicImportView extends StatelessWidget {
   const MusicImportView({
     required this.sourcesKey,
     required this.onAddFolder,
+    this.onFolderPlaylist,
     required this.onAddAudioFiles,
     required this.onAddDiscFolder,
     required this.onAddDiscImages,
@@ -152,6 +166,7 @@ class MusicImportView extends StatelessWidget {
   /// `addSource` / `addNetworkSource`。
   final GlobalKey<MediaSourcesViewState> sourcesKey;
   final Future<void> Function() onAddFolder;
+  final Future<void> Function()? onFolderPlaylist;
   final Future<void> Function() onAddAudioFiles;
   final Future<void> Function() onAddDiscFolder;
   final Future<void> Function() onAddDiscImages;
@@ -201,6 +216,7 @@ class MusicImportView extends StatelessWidget {
   Widget build(BuildContext context) {
     final ImportSurfaceSpec spec = musicImportSurfaceSpec(
       onAddFolder: onAddFolder,
+      onFolderPlaylist: onFolderPlaylist,
       onAddAudioFiles: onAddAudioFiles,
       onAddDisc: () => _addDisc(context),
       onReadCd: onReadCd,

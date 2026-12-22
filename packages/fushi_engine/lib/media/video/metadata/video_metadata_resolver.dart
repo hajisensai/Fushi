@@ -17,6 +17,7 @@ import 'package:fushi_engine/media/video/scraper/title_normalizer.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/media/video/metadata/anidb_video_metadata_provider.dart';
 import 'package:fushi_engine/media/video/metadata/mal_video_metadata_provider.dart';
+import 'package:fushi_engine/media/video/metadata/bangumi_video_metadata_provider.dart';
 import 'package:fushi_engine/media/video/metadata/tmdb_video_metadata_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
@@ -136,7 +137,7 @@ class VideoMetadataProviderRegistry {
     required String locale,
     required bool followOriginalLanguage,
   }) => VideoMetadataProviderRegistry(<VideoMetadataProvider>[
-    // 三个 provider 拿同一个资料语言：标题、简介、海报必须同一种语言，
+    // 所有 provider 拿同一个资料语言：标题、简介、海报必须同一种语言，
     // 任一处漏传就是「刮削不同语言」。
     // AniDB HTTP 资料链（Shoko 的主源）：吃 **HTTP** 身份，不是 UDP 身份——
     // 随包 `fushiplayer` / `fushiplayerhttp` 分别登记 UDP / HTTP（BUG-2623）。
@@ -160,6 +161,10 @@ class VideoMetadataProviderRegistry {
     ),
     TmdbVideoMetadataProvider(
       apiKey: config.tmdbApiKey,
+      language: locale,
+      followOriginalLanguage: followOriginalLanguage,
+    ),
+    BangumiVideoMetadataProvider(
       language: locale,
       followOriginalLanguage: followOriginalLanguage,
     ),
@@ -548,7 +553,8 @@ class VideoMetadataResolver {
     // reject a known AniDB identity (continuation seasons routinely differ).
     // MAL has one anime ID namespace across movie/TV. A known MAL identity
     // supplies its actual type; TMDB IDs remain locked to /movie or /tv.
-    if (lookup.provider != VideoMetadataProviderKind.mal &&
+    if (lookup.provider != VideoMetadataProviderKind.bangumi &&
+        lookup.provider != VideoMetadataProviderKind.mal &&
         work.kind != request.mediaKind) {
       return VideoMetadataResolution(
         status: VideoMetadataResolutionStatus.notFound,
@@ -651,7 +657,8 @@ class VideoMetadataResolver {
     if (seasonNumber == null || work.kind == VideoMetadataMediaKind.movie) {
       return work;
     }
-    if (provider.providerKind == VideoMetadataProviderKind.anidb ||
+    if (provider.providerKind == VideoMetadataProviderKind.bangumi ||
+        provider.providerKind == VideoMetadataProviderKind.anidb ||
         provider.providerKind == VideoMetadataProviderKind.mal) {
       final int? inferred = _inferredSeasonNumber(work);
       // AniDB and MAL IDs each represent one independently titled anime entry. Many
@@ -870,7 +877,8 @@ List<VideoMetadataLookup> parseExplicitVideoMetadataIds(
         'bangumi' || 'bgm' => VideoMetadataProviderKind.bangumi,
         _ => VideoMetadataProviderKind.anilist,
       };
-      if ((provider == VideoMetadataProviderKind.mal ||
+      if ((provider == VideoMetadataProviderKind.bangumi ||
+              provider == VideoMetadataProviderKind.mal ||
               provider == VideoMetadataProviderKind.anidb ||
               provider == VideoMetadataProviderKind.tmdb) &&
           !RegExp(r'^[0-9]+$').hasMatch(id)) {

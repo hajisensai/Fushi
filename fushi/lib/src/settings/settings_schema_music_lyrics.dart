@@ -238,6 +238,16 @@ SettingsDestination buildMusicLyricsDestination() => SettingsDestination(
               _prefs(c).setMusicLyricsInactiveLines(v),
         ),
         SettingsSwitchItem(
+          id: 'music.lyrics_line_sweep',
+          title: t.music_lyrics_line_sweep_title,
+          subtitle: t.music_lyrics_line_sweep_hint,
+          icon: FushiIcons.lyrics,
+          defaultValue: true,
+          value: (SettingsContext c) => _prefs(c).musicLyricsLineSweep,
+          onChanged: (SettingsContext c, bool v) =>
+              _prefs(c).setMusicLyricsLineSweep(v),
+        ),
+        SettingsSwitchItem(
           id: 'music.lyrics_syllable_highlight',
           title: t.music_lyrics_syllable_highlight_title,
           subtitle: t.music_lyrics_syllable_highlight_hint,

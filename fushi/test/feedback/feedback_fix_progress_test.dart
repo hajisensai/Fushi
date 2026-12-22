@@ -379,13 +379,36 @@ void main() {
   });
 
   group('平台键只认官方发布回填的平台', () {
-    test('四个回填平台原样返回；Linux / 未知平台为 null', () {
-      for (final String os in <String>['android', 'windows', 'macos', 'ios']) {
+    test('五个回填平台原样返回；未知平台为 null', () {
+      for (final String os in <String>[
+        'android',
+        'windows',
+        'macos',
+        'ios',
+        'linux',
+      ]) {
         expect(feedbackPlatformKeyFor(os), os);
       }
-      for (final String os in <String>['linux', 'fuchsia', '']) {
+      for (final String os in <String>['fuchsia', '']) {
         expect(feedbackPlatformKeyFor(os), isNull, reason: os);
       }
+    });
+
+    test('Linux 版只按 Linux 实际发布的版本显示更新或已安装', () {
+      final FeedbackFix fix = _fix(
+        releases: <String, Map<String, String>>{
+          'stable': <String, String>{'linux': '2.3.1', 'windows': '2.2.0'},
+        },
+      );
+      final String? platform = feedbackPlatformKeyFor('linux');
+      expect(
+        _progress(fix, platform: platform),
+        isA<FeedbackFixUpdateAvailable>(),
+      );
+      expect(
+        _progress(fix, platform: platform, local: '2.3.1'),
+        isA<FeedbackFixInstalled>(),
+      );
     });
 
     test('本机平台键与纯函数同口径', () {

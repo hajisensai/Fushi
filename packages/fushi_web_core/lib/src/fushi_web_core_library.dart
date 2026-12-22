@@ -15,7 +15,7 @@ export 'package:fushi_ffi_view/native_library.dart'
 const String kFushiWebCoreLibEnv = 'FUSHI_WEB_CORE_LIB';
 
 /// Dart 绑定期望的 C ABI 版本，与 native/fushi_web_core/src/ffi_util.rs 的 `ABI_VERSION` 一致。
-const int kFushiWebCoreAbiVersion = 1;
+const int kFushiWebCoreAbiVersion = 2;
 
 /// fushi_web_core 原生库的 spec（登记表 `native/crates.json`；加载规则见 [NativeLibraryLoader]）。
 ///

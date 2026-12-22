@@ -1042,7 +1042,7 @@ SettingsDestination buildVideoDestination() {
             },
             defaultValue: true,
           ),
-          // 主资料源二选一；另一源恒为兜底（MAL ↔ TMDB）。来源级可在来源
+          // 主资料源由引擎的可选清单生成，默认 AniDB。来源级可在来源
           // 刮削设置里覆盖。改后经 commitVideoMetadataRuntimePreference 重建
           // 刮削快照，下一批即用新主源。
           SettingsSegmentedItem<String>(

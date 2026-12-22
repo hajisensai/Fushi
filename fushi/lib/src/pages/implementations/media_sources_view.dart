@@ -1241,6 +1241,28 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
         // 只写一列、不碰扫描状态：不随全局忙置灰——慢速网络来源扫描途中也要能关掉。
         onTap: () => _toggleAutoScan(row),
       ),
+      if (row.mediaKind == SourceLibraryKind.manga.dbValue &&
+          row.transport != 'local')
+        _SourceRowMenuAction(
+          key: ValueKey<String>('media-source-manga-index-${row.id}'),
+          label: sourceIndexesManga(row.configJson)
+              ? t.media_source_manga_full
+              : t.media_source_manga_index,
+          icon: FushiIcons.link,
+          onTap: rowBlocked
+              ? null
+              : () async {
+                  await _db.updateMediaSourceConfigJson(
+                    row.id,
+                    configWithMangaIndex(
+                      row.configJson,
+                      !sourceIndexesManga(row.configJson),
+                    ),
+                  );
+                  await _reloadRow(row.id);
+                },
+          disabledReason: rowBlockedReason,
+        ),
       // 引用原地（拍板台 1DaVBFXQEIa）：书籍来源的有声书音频留在来源文件夹、不复制进
       // 数据目录。只在它真能生效的来源上给入口（本地、非 iOS 书签来源；判据与扫描同一个
       // [sourceReferencesAudioInPlace]，这里先按「打开后」的配置问一遍）。
@@ -2061,8 +2083,10 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
     final _NetworkSourceResult? result =
         await showAppDialog<_NetworkSourceResult>(
           context: context,
-          builder: (BuildContext ctx) =>
-              _NetworkSourceFormDialog(transports: transports),
+          builder: (BuildContext ctx) => _NetworkSourceFormDialog(
+            transports: transports,
+            manga: kind == SourceLibraryKind.manga,
+          ),
         );
     if (!mounted || result == null) return;
 
@@ -2081,6 +2105,18 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
         msg: t.media_source_root_already_added(path: norm),
         severity: ToastSeverity.warning,
       );
+      // 重复添加时也尊重显式的「仅索引」，不能转身按旧配置下完整库。
+      // 未勾选是表单默认值，不用它关闭已有来源的按需读取。
+      if (result.indexOnly && !sourceIndexesManga(row.configJson)) {
+        await _db.updateMediaSourceConfigJson(
+          row.id,
+          configWithMangaIndex(row.configJson, true),
+        );
+        final SourceLibraryRow? updated = await _db.getMediaSourceById(row.id);
+        if (!mounted || updated == null) return;
+        await _rescan(updated);
+        return;
+      }
       await _rescan(row);
       return;
     }
@@ -2096,6 +2132,7 @@ class MediaSourcesViewState extends ConsumerState<MediaSourcesView>
       // AList：站点根单独存（rootPath 是 `<根>/d/<目录>`，根带子路径时从
       // rootPath 反推不唯一）。其它 transport 为 null，encodeSourceConfig 会丢。
       'baseUrl': result.baseUrl,
+      if (result.indexOnly) kSourceMangaIndexKey: true,
     });
 
     final int newId = await _db.insertMediaSource(
@@ -3011,7 +3048,9 @@ enum _FolderImportChoice { asSource, once }
 
 /// 网络来源表单返回值（连接参数 + 凭据；凭据不落 configJson）。
 class _NetworkSourceResult {
+  final bool indexOnly;
   const _NetworkSourceResult({
+    required this.indexOnly,
     required this.transport,
     required this.host,
     required this.port,
@@ -3043,7 +3082,9 @@ class _NetworkSourceResult {
 /// 账号可空 = 游客）+ 远端根路径 + 可选显示名，附「测试连接」（复用 sync 后端 /
 /// AList API）。
 class _NetworkSourceFormDialog extends StatefulWidget {
+  final bool manga;
   const _NetworkSourceFormDialog({
+    required this.manga,
     this.transports = const <String>['sftp', 'ftp', 'webdav'],
   });
 
@@ -3056,6 +3097,7 @@ class _NetworkSourceFormDialog extends StatefulWidget {
 }
 
 class _NetworkSourceFormDialogState extends State<_NetworkSourceFormDialog> {
+  bool _indexOnly = false;
   late String _transport = widget.transports.first;
   final TextEditingController _hostController = TextEditingController();
   final TextEditingController _portController = TextEditingController(
@@ -3251,6 +3293,7 @@ class _NetworkSourceFormDialogState extends State<_NetworkSourceFormDialog> {
       Navigator.pop(
         context,
         _NetworkSourceResult(
+          indexOnly: _indexOnly,
           transport: 'alist',
           host: u.host,
           port: u.hasPort ? u.port : (u.scheme == 'https' ? 443 : 80),
@@ -3273,6 +3316,7 @@ class _NetworkSourceFormDialogState extends State<_NetworkSourceFormDialog> {
       Navigator.pop(
         context,
         _NetworkSourceResult(
+          indexOnly: _indexOnly,
           transport: 'webdav',
           host: u.host,
           port: u.hasPort ? u.port : (u.scheme == 'https' ? 443 : 80),
@@ -3288,6 +3332,7 @@ class _NetworkSourceFormDialogState extends State<_NetworkSourceFormDialog> {
     Navigator.pop(
       context,
       _NetworkSourceResult(
+        indexOnly: _indexOnly,
         transport: _transport,
         // 主机名同样折全角：FTP/SFTP 的 host 常是 `ssh.example.com` 或局域网 IP，
         // 中文输入法把点转成句号后会原样存库（BUG-1807）。
@@ -3397,6 +3442,29 @@ class _NetworkSourceFormDialogState extends State<_NetworkSourceFormDialog> {
                       controller: _labelController,
                       labelText: t.media_source_network_label_optional,
                     ),
+                    if (widget.manga)
+                      Row(
+                        children: <Widget>[
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: <Widget>[
+                                Text(t.media_source_manga_index),
+                                Text(
+                                  t.media_source_manga_index_hint,
+                                  style: Theme.of(context).textTheme.bodySmall,
+                                ),
+                              ],
+                            ),
+                          ),
+                          adaptiveSwitch(
+                            context: context,
+                            value: _indexOnly,
+                            onChanged: (bool next) =>
+                                setState(() => _indexOnly = next),
+                          ),
+                        ],
+                      ),
                   ],
                 ),
               ],

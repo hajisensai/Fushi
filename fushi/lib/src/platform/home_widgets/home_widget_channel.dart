@@ -97,3 +97,12 @@ class HomeWidgetChannel {
     }
   }
 }
+
+/// 仅 iOS。授权请求只来自设置开关，生命周期刷新从不主动请求授权。
+extension ReviewBadgeChannel on HomeWidgetChannel {
+  Future<bool> requestReviewBadge() async =>
+      await _call<bool>('requestReviewBadge') ?? false;
+
+  Future<void> setReviewBadge(int count) =>
+      _call<void>('setReviewBadge', <String, Object?>{'count': count});
+}

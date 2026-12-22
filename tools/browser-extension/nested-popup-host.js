@@ -362,7 +362,7 @@
       // 绝不出现「半透明却不模糊」——那会让背后的网页和父层文字清清楚楚地透出来（2026-10-04 录屏）。
       layer.data.glassBackdrop = glass;
       layer.data.i18nCtx = window.i18nCtx || FUSHI_CTX_I18N;
-      layer.data.sentenceContextPreviewEnabled = withContext(layer, () => !!fushiCurrentCueLocation());
+      layer.data.sentenceContextPreviewEnabled = withContext(layer, () => fushiLookupIsPageOrigin() || !!fushiCurrentCueLocation());
       let entries = [];
       try { entries = JSON.parse(layer.data.popupJson); } catch (_) { return; }
       layer.data.queuedExpressions = entries.filter(entry => withContext(layer, () => window.fushiIsEntryQueued(entry))).map(entry => entry.expression);

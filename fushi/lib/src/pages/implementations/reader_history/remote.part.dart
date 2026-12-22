@@ -988,21 +988,31 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     _forceRefreshRemoteBooks();
   }
 
-  /// 远端书长按菜单头部模糊垫底与封面宽高比的图源：与 [_buildRemoteBookCover]
-  /// 同一选链（本地已下载封面 → 互联钉扎客户端拉的远端封面），都没有时为 null。
+  /// 所有远端来源只决定图源，卡片与长按菜单共用，布局不按后端分叉。
+  ImageProvider? _remoteBookNetworkCover(RemoteBookInfo book) {
+    final RemoteBookClient? client = _remoteBookOwnerOf(book);
+    if (client is CloudRemoteBookClient) {
+      final CloudBookCover? cover = client.coverFor(book);
+      if (cover == null) return null;
+      return ResizeImage(
+        RemoteCoverImage(cover.key, cover, cacheKey: cover.key),
+        width: 480,
+        allowUpscaling: false,
+      );
+    }
+    // TODO-1235：互联仍走钉扎客户端，按来源和书名缓存。
+    final String? coverUrl = book.coverUrl;
+    final RemoteCoverFetcher? fetcher = remoteCoverFetcherFor(client);
+    if (coverUrl == null || coverUrl.isEmpty || fetcher == null) return null;
+    return RemoteCoverImage(coverUrl, fetcher, cacheKey: book.title);
+  }
+
   ImageProvider? _remoteBookCoverBackdrop(RemoteBookInfo book) {
     final String? coverPath = book.coverPath;
     if (coverPath != null && File(coverPath).existsSync()) {
       return resizedFileImage(File(coverPath));
     }
-    final String? coverUrl = book.coverUrl;
-    final RemoteCoverFetcher? fetcher = remoteCoverFetcherFor(
-      _remoteBookOwnerOf(book),
-    );
-    if (coverUrl != null && coverUrl.isNotEmpty && fetcher != null) {
-      return RemoteCoverImage(coverUrl, fetcher, cacheKey: book.title);
-    }
-    return null;
+    return _remoteBookNetworkCover(book);
   }
 
   Widget _buildRemoteBookCover(RemoteBookInfo book) {
@@ -1020,16 +1030,10 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         fit: _bookCardCoverFit,
       );
     }
-    final String? coverUrl = book.coverUrl;
-    // TODO-1235（TODO-961 回归）：封面走互联同款钉扎客户端拉取，不再用 Image.network
-    // （Flutter 内部 HttpClient 无 badCertificateCallback，https 自签握手必失败）。
-    final RemoteCoverFetcher? fetcher = remoteCoverFetcherFor(
-      _remoteBookOwnerOf(book),
-    );
-    if (coverUrl != null && coverUrl.isNotEmpty && fetcher != null) {
+    final ImageProvider? image = _remoteBookNetworkCover(book);
+    if (image != null) {
       return Image(
-        // BUG-847：按稳定书 identifier（title）磁盘缓存，冷启动/滚动不重下。
-        image: RemoteCoverImage(coverUrl, fetcher, cacheKey: book.title),
+        image: image,
         key: ValueKey<String>('remote_book_cover_$safeKey'),
         alignment: Alignment.topCenter,
         fit: _bookCardCoverFit,

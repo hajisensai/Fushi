@@ -11,6 +11,26 @@ import 'package:fushi_server/src/admin/web_ui_device_backups.dart';
 const Map<String, String> kWebUiEnglish = <String, String>{
   // 「设备备份」页（web_ui_device_backups.dart）。
   ...kDeviceBackupsWebUiEnglish,
+  '高级制卡': 'Advanced mining',
+  '填写词条，粘贴字幕或例句。预览会合并前后文，确认后才写入。':
+      'Enter a term and paste subtitles or a sentence. The preview combines surrounding lines. Confirm to create the card.',
+  '读取可用落点': 'Load destinations',
+  '本次落点': 'Destination for this card',
+  '使用服务端默认落点': 'Server default',
+  '词条': 'Term',
+  '读音': 'Reading',
+  '释义': 'Definition',
+  '前文': 'Before',
+  '当前例句': 'Current sentence',
+  '后文': 'After',
+  '卡片内容预览': 'Card content preview',
+  '清空草稿': 'Clear draft',
+  '确认制卡': 'Create card',
+  '已创建卡片': 'Card created',
+  '已存在相同卡片，草稿已保留': 'Duplicate card. Draft kept.',
+  '制卡失败，请检查落点和笔记类型': 'Could not create card. Check destination and note type.',
+  '所选落点不可用，卡片已写入默认落点':
+      'Selected destination unavailable. Card created at the default destination.',
   // ── 导航与通用 ──
   '状态': 'Status',
   '配对': 'Pairing',

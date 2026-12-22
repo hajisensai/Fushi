@@ -270,6 +270,7 @@ void main() {
     // 外加新入口「网络共享」；常驻来源区（互联块 + 添加来源）搬进本页。
     for (final String id in <String>[
       'music-add-folder',
+      'music-folder-playlist',
       'music-add-audio-files',
       'music-add-disc',
       'music-read-cd',

@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/models/library_landing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/media/music/music_folder_playlist.dart';
 import 'package:fushi_engine/media/music/music_cover_source.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
@@ -40,14 +41,13 @@ import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
 import 'package:fushi/src/media/music/music_format_badge.dart';
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/media/music/music_audio_intake.dart'
-    show MusicAudioIntake, MusicAudioIntakeResult;
+    show MusicAudioIntake, MusicAudioIntakeResult, MusicFolderImport;
 import 'package:fushi/src/media/music/music_disc_art.dart'
     show MusicDiscArtIndex, shareMusicDiscArtAcrossVersions;
 import 'package:fushi/src/media/music/music_file_drop.dart';
 import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
 import 'package:fushi/src/media/music/music_library_data.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
-import 'package:fushi/src/media/source_library/add_local_folder_source.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -845,7 +845,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     ),
   );
 
-  Future<void> _addFolder() async {
+  Future<void> _addFolder({bool playlist = false}) async {
     final String? path = await pickRealDirectoryPath(
       context: context,
       appModel: _app,
@@ -856,21 +856,33 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     if (locked == null || !mounted) return;
     setState(() => _scanning = true);
     try {
-      final AddLocalFolderResult result = await addLocalFolderAsSource(
-        db: _app.database,
-        // 音乐来源不扫书，没有有声书要转录。
-        transcribeAudiobook: null,
-        kind: SourceLibraryKind.music,
-        path: path,
-        locked: locked,
-      );
-      if (locked) {
+      final MusicFolderImport result = await MusicAudioIntake(
+        _app.database,
+      ).importMusicFolder(path, locked: locked, reuseCovering: playlist);
+      final String? error = result.error;
+      if (playlist && !locked && mounted) {
+        final MusicPlaylistRow? created = await createMusicFolderPlaylist(
+          _app.database,
+          root: result.rootPath,
+        );
+        if (created != null) {
+          FushiToast.show(
+            msg: t.music_action_playlist_created(name: created.name),
+          );
+        } else if (error == null) {
+          FushiToast.show(msg: t.music_library_search_empty);
+        }
+        // 有文件没读到时歌单可能不全，建成了也要说。
+        if (error != null) _reportScanError(error);
+      } else if (locked) {
         FushiToast.show(
           msg: MediaLockSession.instance.isUnlocked
               ? t.media_lock_marked_toast
               : t.media_lock_marked_hidden_toast,
         );
-      } else if (result.outcome == AddLocalFolderOutcome.duplicate) {
+      } else if (error != null) {
+        _reportScanError(error);
+      } else if (result.alreadyCovered) {
         FushiToast.show(msg: t.music_folder_duplicate);
       } else {
         await _reportScan();
@@ -911,14 +923,16 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
       _app.database,
     ).importMusicFiles(paths);
     if (result.errors.isNotEmpty) {
-      FushiToast.show(
-        msg: t.music_scan_failed(error: result.errors.first),
-        severity: ToastSeverity.warning,
-      );
+      _reportScanError(result.errors.first);
     } else {
       await _reportScan();
     }
   }
+
+  void _reportScanError(String error) => FushiToast.show(
+    msg: t.music_scan_failed(error: error),
+    severity: ToastSeverity.warning,
+  );
 
   /// 拖进音乐页（曲库各分区与导入视图同一个处理，拍板台 left3568）：目录登记成音乐来源
   /// 并扫描，曲目文件（纯音频 + MV 视频容器）导入曲库，其余给「本页收什么」的提示
@@ -943,14 +957,12 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     try {
       bool scannedFolder = false;
       for (final String folder in plan.folders) {
-        final AddLocalFolderResult result = await addLocalFolderAsSource(
-          db: _app.database,
-          // 音乐来源不扫书，没有有声书要转录。
-          transcribeAudiobook: null,
-          kind: SourceLibraryKind.music,
-          path: folder,
-        );
-        if (result.outcome == AddLocalFolderOutcome.duplicate) {
+        final MusicFolderImport result = await MusicAudioIntake(
+          _app.database,
+        ).importMusicFolder(folder);
+        if (result.error case final String error) {
+          _reportScanError(error);
+        } else if (result.alreadyCovered) {
           FushiToast.show(msg: t.music_folder_duplicate);
         } else {
           scannedFolder = true;
@@ -1075,6 +1087,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     key: const ValueKey<String>('music-import-view'),
     sourcesKey: _sourcesKey,
     onAddFolder: _addFolder,
+    onFolderPlaylist: () => _addFolder(playlist: true),
     onAddAudioFiles: _addAudioFiles,
     onAddDiscFolder: _addDisc,
     onAddDiscImages: _addDiscImages,

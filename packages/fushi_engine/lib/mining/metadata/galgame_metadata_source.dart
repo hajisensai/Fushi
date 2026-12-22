@@ -15,7 +15,10 @@ enum GalgameMetadataSource {
 
   /// DLsite（同人 / 商业游戏商店），`https://www.dlsite.com`。外部 ID 是作品编号
   /// （`RJ01014447` / `VJ01000001`）。
-  dlsite(key: 'dlsite', label: 'DLsite');
+  dlsite(key: 'dlsite', label: 'DLsite'),
+
+  /// NextMoe Catalog v2 作品。nm 前缀与 Bangumi 的纯数字 ID 消歧。
+  nextmoe(key: 'nextmoe', label: 'NextMoe');
 
   const GalgameMetadataSource({required this.key, required this.label});
 

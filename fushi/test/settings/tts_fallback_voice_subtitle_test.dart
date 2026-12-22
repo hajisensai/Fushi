@@ -4,6 +4,7 @@
 // 只读 `TtsServices.existing`，于是英语用户打开设置只看到静态说明，看不到「系统语音」。
 // 这里在 TtsServices 从未创建的进程里直接求值生产的设置项副标题。
 import 'package:flutter/widgets.dart';
+import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -96,5 +97,80 @@ void main() {
     });
     expect(subtitleOf(ctx), t.models_tts_fallback_off);
     expect(TtsServices.existing, isNull, reason: '求值副标题不应顺手建出 TTS 服务');
+  });
+
+  testWidgets('当前查词语言有专用声音时，通用一行仍显示通用值', (WidgetTester tester) async {
+    final (SettingsContext ctx, _) = await pumpContext(tester);
+    await tester.runAsync(() async {
+      await ctx.prefs.setDefaultContentLanguage('ja');
+      await setTtsLanguageVoice(
+        ctx.prefs,
+        'ja',
+        const MiningTtsFallbackVoice.preset('only-for-ja'),
+      );
+      await setMiningTtsFallbackVoice(
+        ctx.prefs,
+        const MiningTtsFallbackVoice.none(),
+      );
+    });
+    // 专用声音是预设也不该让通用一行回落静态说明（TtsServices 没建）。
+    expect(TtsServices.existing, isNull);
+    expect(subtitleOf(ctx), t.models_tts_fallback_off);
+  });
+
+  testWidgets('CLI 按语言读取、覆盖及清除，只返回声音标识，拒绝未知预设', (WidgetTester tester) async {
+    final (SettingsContext ctx, _) = await pumpContext(tester);
+    final SettingsCliAction action = buildMiningTtsFallbackSection().items
+        .whereType<SettingsActionItem>()
+        .singleWhere(
+          (SettingsActionItem row) => row.id == 'models.tts_fallback_languages',
+        )
+        .cli!;
+    expect(action.params.map((SettingsCliParam p) => p.name), <String>[
+      'language',
+      'value',
+    ]);
+    Future<Object?> run(String tag, [String? value]) =>
+        action.run!(ctx, <String, String>{'language': tag, 'value': ?value});
+    await tester.runAsync(() async {
+      await TtsPresetStore(ctx.prefs).savePresets(const <TtsVoicePreset>[
+        TtsVoicePreset(
+          id: 'local',
+          providerId: 'test',
+          name: 'Hidden',
+          secrets: <String, String>{'key': 'private'},
+        ),
+      ]);
+      expect(await run('ja'), <String, Object?>{
+        'language': 'ja',
+        'value': 'inherit',
+        'lookup': 'none',
+        'mining': 'system',
+      });
+      expect(await run('ja-JP', 'local'), <String, Object?>{
+        'language': 'ja',
+        'value': 'preset:local',
+        'lookup': 'preset:local',
+        'mining': 'preset:local',
+      });
+      expect(await run('ja', 'preset:local'), await run('ja_JP'));
+      await expectLater(run('ja', 'missing'), throwsArgumentError);
+      await expectLater(run('und', 'system'), throwsArgumentError);
+      expect(ttsLanguageVoices(ctx.prefs)['ja']?.presetId, 'local');
+      await run('en', 'none');
+      await run('ja', 'system');
+      expect(
+        ttsLanguageVoices(ctx.prefs)['ja'],
+        const MiningTtsFallbackVoice.system(),
+      );
+      await run('ja', 'inherit');
+      expect(ttsLanguageVoices(ctx.prefs), <String, MiningTtsFallbackVoice>{
+        'en': const MiningTtsFallbackVoice.none(),
+      });
+      expect(
+        ttsFallbackVoiceOverrideOf(ctx.prefs, contentLanguage: null),
+        isNull,
+      );
+    });
   });
 }
