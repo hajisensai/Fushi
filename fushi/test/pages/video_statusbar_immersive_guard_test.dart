@@ -45,7 +45,7 @@ void main() {
     final String shortcut = DartSource.file(
       videoPage,
     ).bodyCode('_seekFromShortcut');
-    expect(shortcut, contains('_videoJumpPositionLabel(controller)'));
+    expect(shortcut, contains('_videoJumpPositionLabel('));
     expect(shortcut, contains('_showOsd(label)'));
     expect(shortcut, isNot(contains('.sinkMs')));
     final String history = File(

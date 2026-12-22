@@ -191,6 +191,7 @@ void main() {
       final File dest = File(p.join(tmp.path, 'exported.mp4'));
       picker.path = dest.path;
       await save(tester);
+      // 屏障：文件已写完，走哪个出口在这之前就定了。
       await pumpRealUntil(
         tester,
         () => dest.existsSync() && dest.lengthSync() == 6,
