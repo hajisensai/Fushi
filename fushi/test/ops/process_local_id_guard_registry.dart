@@ -1237,7 +1237,7 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
   'lib/src/diagnostics/manga_page_diag.dart#MangaPageDiag.probe:_active(interpolated)':
       'diagnostic gauge (in-flight page requests), printed in a memory timeline line',
   // 给 Mihon 运行时的翻页请求号：一次阅读会话内配对请求 / 回调，不出进程。
-  'lib/src/media/manga/library/online_manga_runtime_adapter.dart#MihonLibraryAdapter.mihonPageRequestId:_nextPageRequestId(interpolated)':
+  'lib/src/media/manga/mihon/mihon_library_adapter.dart#MihonLibraryAdapter.mihonPageRequestId:_nextPageRequestId(interpolated)':
       'request id pairing page requests with the source runtime, in process',
   // hook 事件流的序号：界面按它去重 / 排序，操作层回包不带它。
   'lib/src/mining/gal_hook_session_controller.dart#GalHookSessionController._record:_eventId(id)':

@@ -141,7 +141,7 @@ void main() {
           '（形态可换，个数不能变）',
     );
     expect(source, contains('MediaDiscoveryPage('));
-    expect(source, contains('MangaDiscoveryPage('));
+    expect(source, contains('mihonPagesFeature.required.mangaDiscovery('));
     expect(source, contains('VideoDiscoveryPage('));
     expect(source, contains('embedded: true'));
     expect(

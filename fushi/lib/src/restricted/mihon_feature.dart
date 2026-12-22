@@ -31,7 +31,7 @@ abstract interface class MihonExtensionHostContract<
   I,
   P extends VerifiedInstallProposal
 >
-    implements VerifiedInstallSourceHost<C, I, P> {
+    extends VerifiedInstallSourceHost<C, I, P> {
   /// 宿主握着的这一代连接。
   FushiDatabase get database;
 

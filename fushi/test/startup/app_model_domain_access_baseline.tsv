@@ -35,7 +35,7 @@ lib/src/lookup/global_lookup_controller.dart	25
 lib/src/lookup/lookup_audio_playback.dart	1
 lib/src/lookup/overlay_bridge_handlers.dart	3
 lib/src/lookup/popup_dictionary_entry.dart	4
-lib/src/media/acquisition/media_acquisition_backends.dart	6
+lib/src/media/acquisition/media_acquisition_backends.dart	3
 lib/src/media/audiobook/asr_transcribe_sheet.dart	4
 lib/src/media/audiobook/audiobook_import_dialog.dart	1
 lib/src/media/audiobook/audiobook_material_library_dialog.dart	4
@@ -70,6 +70,7 @@ lib/src/media/manga/library/manga_series_page.dart	13
 lib/src/media/manga/manga_library_page.dart	1
 lib/src/media/manga/manga_ocr_provider.dart	3
 lib/src/media/manga/manga_ocr_wizard_engines_assembly.dart	12
+lib/src/media/manga/mihon/mihon_manga_acquisition_backend.dart	3
 lib/src/media/manga/ocr/ocr_llm_default_consent.dart	4
 lib/src/media/manga/online/mokuro_moe_catalog_page.dart	1
 lib/src/media/manga/online/mokuro_moe_source_row.dart	3
@@ -116,8 +117,9 @@ lib/src/ops/ctl_library_routes.dart	3
 lib/src/ops/ctl_media_links_routes.dart	1
 lib/src/ops/ctl_music_import_routes.dart	3
 lib/src/ops/ctl_music_routes.dart	2
-lib/src/ops/ctl_online_routes.dart	18
+lib/src/ops/ctl_online_routes.dart	12
 lib/src/ops/ctl_page_backdrop_routes.dart	1
+lib/src/ops/ctl_playback_routes.dart	6
 lib/src/ops/ctl_settings_ai_routes.dart	3
 lib/src/ops/ctl_settings_body_downloads.dart	13
 lib/src/ops/ctl_settings_body_music_effects.dart	9
