@@ -19,7 +19,7 @@ OUT="$(cd "${OUT}" && pwd)"
 KIT="${WORK}/ffmpeg-kit-next"
 bash "${HERE}/prepare_kit.sh" "${KIT}"
 
-# DVD (tool/dvd): shared libdvdcss / libdvdread / libdvdnav per slice; kit patch
+# DVD (tool/dvd): shared libdvdread / libdvdnav (no libdvdcss on iOS) per slice; kit patch
 # 0003 links them (FUSHI_DVD_ROOT) and libmpv links the same frameworks.
 DVD="${WORK}/dvd"
 for target in ios-arm64 ios-simulator-arm64 ios-simulator-x86_64; do

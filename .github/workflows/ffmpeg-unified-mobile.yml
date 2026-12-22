@@ -26,6 +26,10 @@ on:
         description: "Build iOS"
         type: boolean
         default: true
+      ios_dvd_only:
+        description: "iOS: only libdvdread / libdvdnav xcframeworks (tool/dvd), not FFmpeg"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -196,8 +200,18 @@ jobs:
 
       - name: Build unified FFmpeg (FFmpegKitNext ios.sh)
         id: ios_build
-        if: ${{ success() && steps.ios_sdk.outcome == 'success' }}
+        if: ${{ success() && steps.ios_sdk.outcome == 'success' && !inputs.ios_dvd_only }}
         run: bash tool/ffmpeg-unified/mobile/build_ios.sh "$RUNNER_TEMP/work" "$RUNNER_TEMP/out"
+
+      - name: Build the DVD xcframeworks only (tool/dvd)
+        if: ${{ success() && steps.ios_sdk.outcome == 'success' && inputs.ios_dvd_only }}
+        run: |
+          set -euo pipefail
+          for target in ios-arm64 ios-simulator-arm64 ios-simulator-x86_64; do
+            bash tool/dvd/platforms/build_cross.sh "$target" "$RUNNER_TEMP/dvd" "$RUNNER_TEMP/out"
+          done
+          bash tool/dvd/platforms/make_xcframeworks.sh ios "$RUNNER_TEMP/dvd" "$RUNNER_TEMP/xc"
+          (cd "$RUNNER_TEMP/xc" && zip -qry "$RUNNER_TEMP/out/dvd-ios-xcframeworks.zip" ./libdvd*.xcframework)
 
       - name: Verify outputs
         if: ${{ !cancelled() && steps.ios_build.outcome == 'success' }}

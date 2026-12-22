@@ -4,7 +4,7 @@
 // ① `tool/dvd/recipe.env` 是 libdvdcss / libdvdread / libdvdnav 的唯一版本真相源，
 //    每个库都有 VideoLAN 官方 tarball URL + 64 位 SHA256，构建脚本先校验散列再解包；
 // ② libdvdread 直接链接 libdvdcss（meson `-Dlibdvdcss=enabled`，即 `--with-libdvdcss`），
-//    构建后用 config.h 证明真的链上了——否则加密盘静默读不出；
+//    构建后用 config.h 证明真的链上了——否则加密盘静默读不出；iOS 例外，不带 libdvdcss；
 // ③ 只此一份：Windows 的 DVD 库装进统一 FFmpeg 的私有前缀，FFmpeg
 //    （`--enable-libdvdnav --enable-libdvdread`）与 libmpv（`-Ddvdnav=enabled`）链同一组，
 //    打包时三个 DLL 必须从该前缀解析且各一份；
@@ -24,20 +24,35 @@ Map<String, String> _recipe() => <String, String>{
 };
 
 void main() {
-  test('libdvdcss ships on all five platforms, iOS included (2026-10-24)', () {
-    // Owner decision (docs/specs/2026-10-24-dvd-original-menu.md, D6). The
-    // App Store fallback is reserved in store_compliance.dart, not scattered.
-    expect(dvdCssDecryptionAvailableOn(isIOS: true), isTrue);
+  test('iOS ships no libdvdcss; every other platform does (2026-12-22)', () {
+    expect(dvdCssDecryptionAvailableOn(isIOS: true), isFalse);
     expect(dvdCssDecryptionAvailableOn(isIOS: false), isTrue);
     final String cross = File(
       '../tool/dvd/platforms/build_cross.sh',
     ).readAsStringSync();
-    expect(cross, contains('-DFUSHI_DVDCSS_NO_DRIVE'));
+    expect(cross, contains('-DFUSHI_NO_DVDCSS'));
+    expect(cross, contains('export DVD_WITHOUT_DVDCSS=1'));
+    // Neither linked nor dlopened: the upstream fallback is compiled out.
     expect(
       File(
-        '../tool/dvd/patches/libdvdcss/0001-no-drive-ioctls.patch',
+        '../tool/dvd/patches/libdvdread/0001-no-dvdcss.patch',
       ).readAsStringSync(),
-      contains('#elif defined( FUSHI_DVDCSS_NO_DRIVE )'),
+      contains('+#ifdef FUSHI_NO_DVDCSS'),
+    );
+    const String kit = '../third_party/ffmpeg_kit_next_flutter/ios';
+    expect(
+      File('$kit/ffmpeg_kit_next_flutter.podspec').readAsStringSync(),
+      isNot(contains('libdvdcss')),
+    );
+    expect(
+      File('../tool/vendored_binaries.json').readAsStringSync(),
+      isNot(contains('ios/ffmpeg_kit_next_flutter/Frameworks/libdvdcss')),
+    );
+    expect(
+      Directory(
+        '$kit/ffmpeg_kit_next_flutter/Frameworks/libdvdcss.xcframework',
+      ).existsSync(),
+      isFalse,
     );
   });
 
