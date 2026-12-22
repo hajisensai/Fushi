@@ -75,6 +75,12 @@ const String kBookDisplayTitleAtHeader = 'X-Fushi-Book-Display-Title-At';
 /// 着」处理（与删除确认候选的 null 语义一致）。
 const String kPeerPushPresentSinceHeader = 'X-Fushi-Present-Since';
 
+/// 资产包 `PUT`（目前是 `/api/library/audiobooks/<identity>`）成功后的**响应头**：host
+/// 导入后这一项的内容版本（与清单的 [RemoteAudiobookInfo.contentRevision] 同值，ASCII）。
+/// 推送方据此当场记下「两端对齐」，不必推完再拉一次清单（BUG-6282）。新 header，无改名前
+/// 旧名；旧 host 不回 = null，推送方退回读清单。
+const String kAssetContentRevisionHeader = 'X-Fushi-Content-Revision';
+
 // ── 视频 / 字幕 push 的元数据 header ─────────────────────────────────────────
 
 /// `PUT /api/library/videos/<id>` 的视频标题（`Uri.encodeComponent` 编码）。
@@ -305,6 +311,8 @@ class RemoteAudiobookInfo {
     this.importedAt,
     this.hasAudio,
     this.contentRevision,
+    this.contentFingerprint,
+    this.contentAudioSignatures,
     this.locked = false,
   });
 
@@ -355,6 +363,16 @@ class RemoteAudiobookInfo {
   /// null = 旧 host 不下发（未知，消费方不得据此提示更新）。
   final String? contentRevision;
 
+  /// host 上这本 EPUB 有声书的**内容指纹**（`audiobookContentFingerprint`）：两台设备上
+  /// 同一份内容算出同一个值；[contentRevision] 含 host 自己的路径与修改时刻，只能跟
+  /// host 自己上一次的值比。client 在内容版本说不清谁改过时拿它与本机的比（BUG-6282）。
+  /// null = 旧 host 不下发 / 独立字幕书（未知）。
+  final String? contentFingerprint;
+
+  /// 同一指纹的逐音频文件签名（按文件序）：client 据此判断一端是不是另一端加了章节的
+  /// 扩充（`audiobookExtends`）。null 同 [contentFingerprint]。
+  final List<String>? contentAudioSignatures;
+
   /// 传输/URL 身份键：srt-backed=bookKey；纯 SRT（bookKey 空）=uid。
   String get identity => bookKey.isNotEmpty ? bookKey : (uid ?? '');
 
@@ -372,6 +390,9 @@ class RemoteAudiobookInfo {
     if (importedAt != null) 'importedAt': importedAt,
     if (hasAudio != null) 'hasAudio': hasAudio,
     if (contentRevision != null) 'contentRevision': contentRevision,
+    if (contentFingerprint != null) 'contentFingerprint': contentFingerprint,
+    if (contentAudioSignatures != null)
+      'contentAudioSignatures': contentAudioSignatures,
     if (locked) 'locked': true,
   };
 
@@ -396,6 +417,17 @@ class RemoteAudiobookInfo {
                 (json['contentRevision']! as String).isNotEmpty)
             ? json['contentRevision']! as String
             : null,
+        contentFingerprint:
+            (json['contentFingerprint'] is String &&
+                (json['contentFingerprint']! as String).isNotEmpty)
+            ? json['contentFingerprint']! as String
+            : null,
+        contentAudioSignatures: switch (json['contentAudioSignatures']) {
+          final List<Object?> list
+              when list.every((Object? e) => e is String) =>
+            List<String>.unmodifiable(list.cast<String>()),
+          _ => null,
+        },
         locked: json['locked'] == true,
       );
 }

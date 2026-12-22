@@ -117,7 +117,16 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
           final shelf.Response? refused = await refuseUploaded?.call(tmp);
           if (refused != null) return refused;
           await import(tmp);
-          return shelf.Response(200);
+          // 导入后的内容版本回给推送方（[kAssetContentRevisionHeader]）：它据此当场记下
+          // 两端对齐，不必再拉一次清单。算不出（没装版本能力 / 查无此项）就不回。
+          final String? revision = await contentVersion?.call();
+          return shelf.Response(
+            200,
+            headers: <String, String>{
+              if (revision != null && revision.isNotEmpty)
+                kAssetContentRevisionHeader: revision,
+            },
+          );
         } catch (e) {
           try {
             await sink.close();

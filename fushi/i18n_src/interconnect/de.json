@@ -239,7 +239,7 @@
   "interconnect_unpair_forget_dictionaries": "Auch die Wörterbucheinstellungen vergessen",
   "interconnect_unpair_forget_dictionaries_desc": "Entfernt Reihenfolge und Ein/Aus-Einstellungen der Wörterbücher von $name von diesem Gerät. Behalte sie, um beim erneuten Koppeln alles wiederherzustellen.",
   "interconnect_upload_audiobook_files": "Hörbuchdateien hochladen",
-  "interconnect_upload_audiobook_files_hint": "Audio- und Untertitelpakete der Hörbücher dieses Geräts zum Interconnect-Peer synchronisieren (groß).",
+  "interconnect_upload_audiobook_files_hint": "Hörbuch-Audio und -Untertitel in beide Richtungen mit dem Interconnect-Peer synchronisieren: neue oder geänderte Hörbücher dieses Geräts senden und Änderungen für vorhandene Bücher herunterladen (groß). Auf jedem Gerät einschalten.",
   "interconnect_upload_content": "Buchdateien hochladen",
   "interconnect_upload_content_hint": "Bücher und Leseinhalte dieses Geräts zum Interconnect-Peer synchronisieren.",
   "interconnect_upload_manga_content": "Manga-Dateien hochladen",

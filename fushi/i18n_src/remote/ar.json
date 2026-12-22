@@ -2,6 +2,7 @@
   "remote_audio_source": "صوت بعيد",
   "remote_book_audiobook_download": "تنزيل الكتاب الصوتي من النظير",
   "remote_book_audiobook_download_failed": "تعذّر تنزيل الكتاب الصوتي لهذا الكتاب",
+  "remote_book_audiobook_keep_local": "الاحتفاظ بنسخة هذا الجهاز",
   "remote_book_audiobook_redownload": "إعادة تنزيل الكتاب الصوتي من الجهاز المقترن",
   "remote_book_audiobook_redownloaded": "أُعيد تنزيل الكتاب الصوتي من الجهاز المقترن",
   "remote_book_audiobook_update_available": "يوجد تحديث على الجهاز المقترن",

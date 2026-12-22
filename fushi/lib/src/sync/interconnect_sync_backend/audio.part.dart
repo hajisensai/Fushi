@@ -115,7 +115,10 @@ mixin _AudioEndpoints on _InterconnectSession {
 
   /// 把本地 [file] 推送到对端 host，导入 bookKey 为 [bookKey] 的有声书。
   /// [presentSinceAt] 同 [putRemoteBook]（删除墓碑闸门，反馈 Et3pmRzo0k）。
-  Future<void> putRemoteAudiobook(
+  ///
+  /// 返回 host 导入后这本书的内容版本（响应头 [kAssetContentRevisionHeader]）；旧 host
+  /// 不回 → null（调用方要的话再读一次清单）。
+  Future<String?> putRemoteAudiobook(
     String bookKey,
     File file, {
     int? presentSinceAt,
@@ -140,6 +143,8 @@ mixin _AudioEndpoints on _InterconnectSession {
     );
     final _HostReply res = await _sendUnbounded(req);
     _checkReply(res, 'PUT /api/library/audiobooks/$bookKey');
+    final String? revision = res.header(kAssetContentRevisionHeader)?.trim();
+    return revision == null || revision.isEmpty ? null : revision;
   }
 
   /// 通知对端 host 删除 bookKey 为 [bookKey] 的有声书。

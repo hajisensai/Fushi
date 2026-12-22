@@ -5,6 +5,8 @@ import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_audio/fushi_audio.dart' show AudiobookStorage;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/audiobook_content_fingerprint.dart';
+import 'package:fushi_engine/sync/audiobook_content_revision.dart';
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
 
@@ -129,6 +131,68 @@ void main() {
         ).listSync().map((FileSystemEntity e) => p.basename(e.path)),
         isNot(anyOf(contains('a.aiff'), contains('c.AIF'))),
         reason: '解出来的 AIFF 转完即删',
+      );
+    },
+  );
+
+  test(
+    'BUG-6282: content fingerprint survives the AIFF → FLAC conversion',
+    () async {
+      // 发送端：两轨（一条 AIFF），每轨一句 cue。
+      final File package = await () async {
+        await exportReferenceBook(<String>['a.aiff', 'b.mp3']);
+        await sourceDb.replaceCuesForBook('aiff-book', <AudioCuesCompanion>[
+          for (int i = 0; i < 2; i++)
+            AudioCuesCompanion.insert(
+              bookKey: 'aiff-book',
+              chapterHref: 'ch$i.xhtml',
+              sentenceIndex: 0,
+              textFragmentId: 'f$i',
+              cueText: 'line $i',
+              startMs: 0,
+              endMs: 1000 + i,
+              audioFileIndex: i,
+            ),
+        ]);
+        return SyncAssetPackageService(db: sourceDb).exportAudioDatabasePackage(
+          bookKey: 'aiff-book',
+          srtBookUid: 'srtbook_epub_aiff-book',
+          outputFile: File(p.join(temp.path, 'book2.fushiaudio')),
+        );
+      }();
+      await SyncAssetPackageService(db: targetDb).importAudioDatabasePackage(
+        packageFile: package,
+        audioDatabaseRoot: targetRoot(),
+      );
+
+      Future<AudiobookContentFingerprint> printOf(FushiDatabase db) async {
+        final AudiobookRow book = (await db.getAudiobookByBookKey(
+          'aiff-book',
+        ))!;
+        final SrtBookRow srt = (await db.getSrtBookByUid(
+          'srtbook_epub_aiff-book',
+        ))!;
+        return audiobookContentFingerprint(
+          db,
+          audiobook: book,
+          srtBook: srt,
+          revision: (await audiobookContentState(
+            audiobook: book,
+            srtBook: srt,
+          )).revision,
+        );
+      }
+
+      final AudiobookContentFingerprint sent = await printOf(sourceDb);
+      final AudiobookContentFingerprint received = await printOf(targetDb);
+      expect(transcoded, <String>['a.aiff'], reason: '收端确实换了容器、文件大小不同');
+      expect(received.fingerprint, sent.fingerprint);
+      expect(received.audioSignatures, sent.audioSignatures);
+      expect(sent.audioSignatures, hasLength(2));
+      expect(
+        sent.audioSignatures.toSet(),
+        hasLength(2),
+        reason: '不同的 cue → 不同的逐文件签名',
       );
     },
   );

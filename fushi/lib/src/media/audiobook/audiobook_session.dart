@@ -16,6 +16,7 @@ import 'package:fushi/src/presence/presence_activity.dart';
 import 'package:fushi/src/presence/presence_hub.dart';
 import 'package:fushi/src/presence/presence_source_playback.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
+import 'package:fushi/src/sync/sync_audiobook_playback.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_audio_handler.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart' show JumpSource;
@@ -39,7 +40,7 @@ import 'package:just_audio/just_audio.dart' show AudioSource;
 ///
 /// 唯一持有者：除本会话外，没有任何代码应当 `dispose()` 这个控制器。reader 页只读
 /// [controller] 引用喂给 play bar / 查词等 UI，不再拥有它。
-class AudiobookSession extends ChangeNotifier {
+class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
   AudiobookSession({
     required FushiAudioHandler? Function() audioHandler,
     required bool Function() showFloatingLyric,
@@ -297,6 +298,20 @@ class AudiobookSession extends ChangeNotifier {
 
   /// 是否有正在运行的后台听书会话。
   bool get isActive => _controller != null;
+
+  @override
+  bool holdsAudiobook(String sessionBookKey) =>
+      isActive && sessionBookKey.isNotEmpty && _book?.bookKey == sessionBookKey;
+
+  @override
+  Future<void> releaseAudiobook(String sessionBookKey) =>
+      stopIfPlayingAny(<String>[sessionBookKey]);
+
+  /// 登记为同步的播放端口（[syncAudiobookPlayback]，BUG-6282）；[dispose] 时注销。
+  /// 只由进程级会话的宿主（`AudiobookSessionHost`）调。
+  void registerAsSyncPlayback() {
+    syncAudiobookPlayback = this;
+  }
 
   /// 当前是否有 reader 页 attach（决定 cue 同步是否驱动 WebView 高亮）。
   bool get hasReaderAttached => _reader != null;
@@ -1226,6 +1241,7 @@ class AudiobookSession extends ChangeNotifier {
   @override
   void dispose() {
     // 进程退出：随 AppModel.dispose 一起清。stop 不能 await（dispose 同步），直接拆。
+    if (identical(syncAudiobookPlayback, this)) syncAudiobookPlayback = null;
     final AudiobookPlayerController? controller = _controller;
     // BUG-2558：dispose 是同步的，停表必须走 detach()（零 DB IO，攒下的写交
     // ExitFlushRegistry.defer 在退出前统一 await）；在这里发起 stop() 就是无人 await

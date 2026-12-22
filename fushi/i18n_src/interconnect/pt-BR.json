@@ -239,7 +239,7 @@
   "interconnect_unpair_forget_dictionaries": "Também esquecer as configurações de dicionário dele",
   "interconnect_unpair_forget_dictionaries_desc": "Remove deste dispositivo a ordem e as configurações de ativação dos dicionários de $name. Mantenha-as para restaurar tudo se parear novamente.",
   "interconnect_upload_audiobook_files": "Upload de arquivos de audiobook",
-  "interconnect_upload_audiobook_files_hint": "Sincronizar áudio e pacotes de legendas de audiobook deste dispositivo para o par da interconexão (grande).",
+  "interconnect_upload_audiobook_files_hint": "Sincroniza nos dois sentidos o áudio e as legendas de audiobooks com o par da interconexão: envia os audiobooks novos ou alterados deste dispositivo e baixa as alterações dos livros que você já tem (grande). Ative em cada dispositivo.",
   "interconnect_upload_content": "Upload de arquivos de livros",
   "interconnect_upload_content_hint": "Sincronizar livros e conteúdo de leitura deste dispositivo para o par da interconexão.",
   "interconnect_upload_manga_content": "Enviar arquivos de mangá",

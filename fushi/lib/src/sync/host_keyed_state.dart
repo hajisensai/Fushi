@@ -464,10 +464,7 @@ Future<void> _mergeAudiobookRevisions(
       continue;
     }
     changed = true;
-    next[e.key] = RemoteAudiobookRevisionRecord(
-      sourceId: intoSource,
-      revision: e.value.revision,
-    );
+    next[e.key] = e.value.withSource(intoSource);
   }
   if (!changed) return;
   await db.setPref(

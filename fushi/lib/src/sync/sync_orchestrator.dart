@@ -61,13 +61,25 @@ import 'package:fushi/src/sync/interconnect_source_share_kinds.dart'
     show sourceSharePluginStores, sourceSharePrefWriter, SharedPluginStore;
 import 'package:fushi/src/sync/interconnect_source_share_sync.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
+import 'package:fushi/src/sync/sync_audiobook_playback.dart';
 import 'package:fushi/src/sync/sync_audiobook_pull_tasks.dart';
 import 'package:fushi/src/sync/remote_audiobook_revision.dart'
-    show remoteAudiobookRevisionKeyForBook;
+    show
+        RemoteAudiobookRevisionRecord,
+        RemoteAudiobookUpdate,
+        decideRemoteAudiobookUpdate,
+        remoteAudiobookRevisionKeyForBook;
 import 'package:fushi/src/sync/remote_audiobook_revision_store.dart'
     show
-        forgetRemoteAudiobookRevisionAfterPush,
-        recordRemoteAudiobookPackageDownload;
+        LocalAudiobookContent,
+        RemoteAudiobookRevisionStore,
+        localAudiobookContent,
+        localAudiobookContentRevision,
+        recordRemoteAudiobookAdopted,
+        recordRemoteAudiobookConflict,
+        recordRemoteAudiobookPackageDownload,
+        recordRemoteAudiobookPush,
+        remoteAudiobookRevisionSource;
 import 'package:fushi_engine/sync/override_title_lookup.dart';
 import 'package:fushi_engine/sync/interconnect_service_config.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
@@ -950,6 +962,7 @@ class SyncOrchestrator {
     this.pendingMineRelay,
     this.cancellation = SyncCancellation.never,
     this.audiobookPullTasks,
+    this.audiobookPlayback,
     AggregatePeerSnapshotCache? remoteManifestMirror,
   }) : _db = db,
        _manifestMirror =
@@ -1086,6 +1099,11 @@ class SyncOrchestrator {
   /// B5trcDxSnf）：拉之前跳过已有在跑任务的书、自己登记成任务。null = 不登记
   /// （测试 / 无界面宿主），行为与从前一致。
   final SyncAudiobookPullTasks? audiobookPullTasks;
+
+  /// sweep 拉有声书覆盖本机这份之前问「这本书在不在播放器里」的端口
+  /// （[SyncAudiobookPlayback]，BUG-6282）：在播的这一轮不拉，下一轮再拉。null = 没有
+  /// 在播的书（测试 / 无界面宿主）。
+  final SyncAudiobookPlayback? audiobookPlayback;
 
   /// 安全检查点：已取消则抛 [SyncCancelledException]。
   ///
