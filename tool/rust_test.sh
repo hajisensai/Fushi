@@ -82,6 +82,12 @@ if [ -z "$jobs" ]; then
   [ "$jobs" -ge 1 ] || jobs=1
 fi
 
+# The tests create their databases in the system temp directory. On hosted
+# Windows runners that is on the system drive; use the job's work drive.
+if [ "${GITHUB_ACTIONS:-}" = true ] && [ "${RUNNER_OS:-}" = Windows ]; then
+  export TMP="$RUNNER_TEMP" TEMP="$RUNNER_TEMP"
+fi
+
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
 

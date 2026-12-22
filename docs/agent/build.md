@@ -720,7 +720,7 @@ Linux 静态 torrent bridge。规则：
 - 回放最近 80 个已合并 PR：72 个会触发主门，其中 50 个走快门、22 个走全量。
 - 守卫：`fushi/test/build/pr_tiered_gate_guard_test.dart`（两层互斥、判不出来一律全量、全量 pattern 加 `apk_only` 盖住 R8 门、合并后的全量兜底还在）。
 - **2026-12-22 收窄全量触发面**：近 32 小时 9 片单测占全仓 runner 分钟的 29%，45 次 PR 运行有 33 次判全量，其中 7 次只因为 `ci/ios_sdk.py`、`tool/feedback_link.mjs`、Kotlin 源码、耗时表这类进不了 `flutter_tester` 的文件。现在 Android 源码（`apk_only`）只拆出 Android job；根 `tool/`、`ci/` 的设备脚本、`fushi/tool/dist_test/`、`suite_timings.json`、原生目录的 `.md` 走快门，由按路径点名的守卫和 `ci-config-gate.yml` 覆盖。包测试会读 `fushi/android/`、`tool/`、`ci/`，这些路径改动时仍跑全部包测试。
-- **同日 `native-fsrs-gate.yml`**：编译只占 2～4 分钟，慢的是跑测试。CI 上 `tool/rust_test.sh` 用满核（原来 4 核只开 3 个进程）；linux-x86_64 只跑 `id_audit` 构建，默认构建由另外三格覆盖；Windows 的临时目录换到工作盘；Android 只编 armeabi-v7a / x86_64，arm64 由 `main.yml` 编。
+- **同日 `native-fsrs-gate.yml`**：编译只占 2～4 分钟，慢的是跑测试。CI 上 `tool/rust_test.sh` 用满核（原来 4 核只开 3 个进程）；linux-x86_64 只跑 `id_audit` 构建（独立 job），默认构建由另外三格覆盖；Windows 的临时目录换到工作盘；Android 只编 armeabi-v7a / x86_64，arm64 由 `main.yml` 编。
 - **iOS 发布的两次出包没有合并**：签名那次会按描述文件删 entitlement，缺小组件描述文件时还会摘掉小组件扩展，拿它的归档改成侧载包会改变侧载用户拿到的功能。
 - **全量单测与本机门分摊（2026-12-09）**：全量的第 i 片是一个工作单元，做完记成 PR 头提交上的 commit status `unit-tests/<i>-of-6`=success（描述带整个分区的 digest，换表 / 片数 / 测试树不混算）。`plan` 只读选一次耗时表（优先沿用最早的 `unit-tests/table`），各片按同一快照分区。第 0 片通过后若仍无记录才写入，和本机门并发时只共享同一 digest 的结果；分片开跑前查自己的单元，已绿（本机门跑过）就跳过准备与测试，自己跑绿了写 success。全量时 `unit-tests` 检出 PR 头提交（不是合并引用：status 挂在头提交上，本机门测的也是它），fork PR 照旧。全量时 `ci-required` 内的 `units-green` 步骤（无检出，只读状态，分片总数来自矩阵）按 status 核「每个单元对同一 digest 都是 success」，它红 `gate-status` 就不写 `gate`。两边都只写 success，红了归跑的一方。实现与纯函数：`fushi/tool/test_flow/unit_status.dart`、`fushi/tool/unit_status_ci.dart`；本机门一侧见 [rules-detail.md](rules-detail.md#合并走集成-prdevelop-有必过检查)。
 
