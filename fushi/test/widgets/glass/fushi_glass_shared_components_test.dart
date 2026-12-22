@@ -19,13 +19,14 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 
 // 共享组件层「玻璃」设计系统分支的契约：
-// ① MD3 下树里没有任何 liquid_glass_widgets 组件（MD3 路径零回归）；内容层
-//    （列表行、设置分组）在 Fushi 设计下也是 Apple 实色实现，同样不是玻璃；
+// ① MD3 下控件是 Material 原件、树里没有玻璃渲染层（MD3 路径零回归）；内容层
+//    （列表行、设置分组）在 Fushi 设计下也是 Apple 实色实现：只允许库的行 /
+//    容器 / 分隔线，且一律是实色面；
 // ② 玻璃下控件 / 浮层是 liquid 组件族、MD3 控件不出现；内容层（卡片、列表
 //    行、设置分组、分隔线）按 Apple 26 规则是实色，不是玻璃；
 // ③ 玻璃下焦点 + Enter 仍经同一条 ActivateIntent 链路激活；
 // ④ 切换设计系统时，带 key 的导航节点与工具条里带 GlobalKey 的动作 Element
-//    不被重建（结构恒定，见 FushiGlassBackdrop / _NavSurfaceBackdrop）。
+//    不被重建（结构恒定，见 _NavSurfaceBackdrop）。
 void main() {
   ThemeData theme({required bool glass}) => buildFushiThemeData(
     scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
@@ -177,9 +178,24 @@ void main() {
     WidgetTester tester,
   ) async {
     await pumpGallery(tester, glass: false);
-    expect(liquidWidgets(), findsNothing);
     // 内容层（列表行 / 设置分组，`usesAppleContentLayer`）在 Fushi 设计下也是 Apple
-    // 实色实现（2026-12-15 用户），仍不是玻璃组件；控件层照旧是 MD3。
+    // 实色实现（2026-12-15 用户）：库组件只许出现这几种，容器一律实色面，没有
+    // 玻璃渲染层（AdaptiveGlass 等不在名单里）；控件层照旧是 MD3。
+    const Set<Type> solidContent = <Type>{
+      GlassListTile,
+      GlassContainer,
+      GlassDivider,
+      InheritedLiquidGlass,
+    };
+    expect(<Type>{
+      for (final Element e in liquidWidgets().evaluate())
+        if (!solidContent.contains(e.widget.runtimeType)) e.widget.runtimeType,
+    }, isEmpty);
+    for (final GlassContainer c in tester.widgetList<GlassContainer>(
+      find.byType(GlassContainer),
+    )) {
+      expect(solidSurface(c), isTrue);
+    }
     expect(find.byType(FushiAppleRow), findsWidgets);
     expect(find.byType(FushiAppleGroupSurface), findsWidgets);
     // MD3 原控件照旧在。
@@ -204,11 +220,29 @@ void main() {
     WidgetTester tester,
   ) async {
     await pumpGallery(tester, glass: true);
-    // 内容层实色：卡片 / 设置分组 = FushiAppleGroupSurface，列表行 =
-    // FushiAppleRow，没有 GlassCard / GlassListTile / 玻璃分隔线。
+    // 内容层实色：卡片 / 设置分组 = FushiAppleGroupSurface（库容器的实色面），
+    // 列表行 = FushiAppleRow + GlassListTile 排版，行间是 GlassDivider。
     expect(find.byType(GlassCard), findsNothing);
-    expect(find.byType(GlassListTile), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(FushiAppleRow),
+        matching: find.byType(GlassListTile),
+      ),
+      findsWidgets,
+    );
     expect(find.byType(FushiAppleGroupSurface), findsWidgets);
+    for (final Element e
+        in find.byType(FushiAppleGroupSurface).evaluate().toList()) {
+      final GlassContainer surface = tester.widget<GlassContainer>(
+        find
+            .descendant(
+              of: find.byElementPredicate((Element o) => identical(o, e)),
+              matching: find.byType(GlassContainer),
+            )
+            .first,
+      );
+      expect(solidSurface(surface), isTrue);
+    }
     // 卡片点击面 / 设置行 / 列表行都是 FushiAppleRow；列表项本身也在其中。
     expect(find.byType(FushiAppleRow), findsWidgets);
     expect(
@@ -257,7 +291,7 @@ void main() {
       find.descendant(of: overflow, matching: find.byType(IconButton)),
       findsNothing,
     );
-    expect(find.byType(GlassDivider), findsNothing);
+    expect(find.byType(GlassDivider), findsWidgets);
     expect(find.byType(GlassButton), findsWidgets);
 
     expect(find.byType(Switch), findsNothing);
@@ -627,3 +661,17 @@ void main() {
 /// 传入的原始图标找它。
 Finder _fushiIcon(IconData icon) =>
     find.byWidgetPredicate((Widget w) => w is FushiIcon && w.icon == icon);
+
+/// 库的容器不公开自己的 surfaceStyle，读它传给子树的那一份。
+bool solidSurface(GlassContainer container) =>
+    (find
+                .descendant(
+                  of: find.byWidget(container),
+                  matching: find.byType(InheritedGlassSurfaceStyle),
+                )
+                .evaluate()
+                .first
+                .widget
+            as InheritedGlassSurfaceStyle)
+        .surfaceStyle ==
+    GlassSurfaceStyle.solid;

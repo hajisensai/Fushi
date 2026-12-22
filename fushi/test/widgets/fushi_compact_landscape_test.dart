@@ -11,6 +11,8 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_page_title_metrics.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassContainer, GlassDialog;
 import 'package:material_ui/material_ui.dart';
 
 /// 横屏手机（Xiaomi 2311DRK48C 横放，反馈设备 407x904 转 90°）。
@@ -223,9 +225,16 @@ void main() {
             TextButton(onPressed: () {}, child: const Text('OK')),
           ],
         ),
-        surface: find.byType(FushiAppleDialogPanel),
+        // 纯文字 alert 是库的 GlassDialog，面板是它里面的玻璃容器。
+        surface: find
+            .descendant(
+              of: find.byType(GlassDialog),
+              matching: find.byType(GlassContainer),
+            )
+            .first,
       );
-      expect(size.width, lessThanOrEqualTo(300));
+      // 库 iOS 26 / 27 alert 的定宽，横屏不跟着变宽。
+      expect(size.width, 320);
     });
   });
 

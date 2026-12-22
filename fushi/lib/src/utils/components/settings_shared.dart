@@ -2777,7 +2777,7 @@ class _GlassSettingsPopUpButtonState extends State<GlassSettingsPopUpButton> {
                         style: metrics
                             .subtitleStyle(context)
                             .copyWith(
-                              fontSize: 17,
+                              fontSize: metrics.titleSize,
                               color: apple.secondaryLabel,
                             ),
                         maxLines: 1,

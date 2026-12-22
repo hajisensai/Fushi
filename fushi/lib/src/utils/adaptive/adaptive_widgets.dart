@@ -29,7 +29,9 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show
         GlassContainer,
         GlassModalSheet,
+        GlassModalSheetController,
         GlassSheetDetent,
+        GlassSheetState,
         LiquidRoundedSuperellipse;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 
@@ -228,8 +230,9 @@ Widget adaptiveIndicator({
 
 /// 全应用唯一的底部弹层入口（同一 API 按设计系统 / 宽度自适应）：
 /// - Apple 窄屏：库的 [GlassModalSheet]，高度跟随内容、封顶 92% 屏高
-///   （[isScrollControlled] 为 false 时 9/16）、随软键盘抬升；宽屏：居中的玻璃
-///   面板（[_AppleDesktopSheet]）；
+///   （[isScrollControlled] 为 false 时 9/16）、随软键盘抬升；[expandable] 时停在
+///   半屏（55%）与 92% 两档：上拉展开、下拉收回再下拉关闭，软键盘弹出
+///   时自动展开；宽屏：居中的玻璃面板（[_AppleDesktopSheet]）；
 /// - Material（M3 Expressive）窄屏（< 600）：上两角 28 的底部弹层，自绘拖动条
 ///   （48 交互区 + 32×4 横条）、弹簧进出、软键盘弹出时整体抬升、高度封顶 92%
 ///   屏高（不压进状态栏）；[expandable] 时两档高度——先停在半屏（55%），拖动条
@@ -344,12 +347,26 @@ Future<T?> adaptiveModalSheet<T>({
     final CapturedThemes themes = captureFor(useRootNavigator ?? false);
     final MaterialLocalizations l10n = MaterialLocalizations.of(context);
     final Color expanded = appleColorsOf(context).secondaryGroupedBackground;
+    // 两档停靠才有要切换的档位；随内容的单档不需要。
+    final GlassModalSheetController? detents = expandable
+        ? GlassModalSheetController()
+        : null;
     return GlassModalSheet.show<T>(
       context: context,
       useRootNavigator: useRootNavigator ?? false,
       routeSettings: routeSettings,
-      detents: const <GlassSheetDetent>{GlassSheetDetent.fitted},
-      fullSize: isScrollControlled ? 0.92 : 9 / 16,
+      controller: detents,
+      // 库的 fitted 只能单独用：能上拉的弹层停在半屏 / 全高两档，内容撑满当前档。
+      detents: expandable
+          ? const <GlassSheetDetent>{
+              GlassSheetDetent.medium,
+              GlassSheetDetent.large,
+            }
+          : const <GlassSheetDetent>{GlassSheetDetent.fitted},
+      halfSize: kFushiSheetHalfFraction,
+      fullSize: expandable || isScrollControlled
+          ? kFushiSheetFullFraction
+          : 9 / 16,
       isDismissible: isDismissible,
       dismissible: isDismissible,
       showDragIndicator: showDragHandle,
@@ -371,6 +388,7 @@ Future<T?> adaptiveModalSheet<T>({
         _AppleSheetContent(
           dragHandle: showDragHandle,
           safeArea: useSafeArea,
+          detents: detents,
           child: Builder(builder: builder),
         ),
       ),
@@ -452,25 +470,54 @@ Future<T?> adaptiveModalSheet<T>({
 /// [GlassModalSheet] 的内容外壳，补库不管的几件事：给叠在内容上方的拖动条让位、
 /// 随软键盘抬升、[safeArea] 时避开左右安全区，以及透明 Material（弹层里依赖
 /// Material 祖先的子组件照常工作）。只管布局，不画东西。
-class _AppleSheetContent extends StatelessWidget {
+class _AppleSheetContent extends StatefulWidget {
   const _AppleSheetContent({
     required this.dragHandle,
     required this.safeArea,
+    required this.detents,
     required this.child,
   });
 
   final bool dragHandle;
   final bool safeArea;
+
+  /// 半屏 / 全高两档弹层的控制器；null = 高度随内容的单档弹层。
+  final GlassModalSheetController? detents;
   final Widget child;
 
+  @override
+  State<_AppleSheetContent> createState() => _AppleSheetContentState();
+}
+
+class _AppleSheetContentState extends State<_AppleSheetContent> {
   /// 库拖动条占的高度：上边距 5 + 条 5，下面再留出与内容的间隔。
   static const double _dragHandleExtent = 22;
+
+  bool _keyboardShown = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final bool shown = MediaQuery.viewInsetsOf(context).bottom > 0;
+    if (shown == _keyboardShown) return;
+    _keyboardShown = shown;
+    final GlassModalSheetController? detents = widget.detents;
+    if (!shown || detents == null) return;
+    // 半屏档减去软键盘就没多少地方了：与 UIKit 一样升到全高档。
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || detents.currentState != GlassSheetState.half) return;
+      detents.snapToState(
+        GlassSheetState.full,
+        animate: fushiMotionEnabled(context),
+      );
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
     return Padding(
       padding: EdgeInsets.only(
-        top: dragHandle ? _dragHandleExtent : 0,
+        top: widget.dragHandle ? _dragHandleExtent : 0,
         bottom: MediaQuery.viewInsetsOf(context).bottom,
       ),
       child: MediaQuery.removeViewInsets(
@@ -479,9 +526,9 @@ class _AppleSheetContent extends StatelessWidget {
         child: SafeArea(
           top: false,
           bottom: false,
-          left: safeArea,
-          right: safeArea,
-          child: Material(type: MaterialType.transparency, child: child),
+          left: widget.safeArea,
+          right: widget.safeArea,
+          child: Material(type: MaterialType.transparency, child: widget.child),
         ),
       ),
     );

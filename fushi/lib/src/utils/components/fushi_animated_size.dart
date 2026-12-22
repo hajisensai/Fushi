@@ -38,8 +38,7 @@ class FushiAnimatedSize extends StatefulWidget {
   State<FushiAnimatedSize> createState() => _FushiAnimatedSizeState();
 }
 
-class _FushiAnimatedSizeState extends State<FushiAnimatedSize>
-    with SingleTickerProviderStateMixin {
+class _FushiAnimatedSizeState extends State<FushiAnimatedSize> {
   final GlobalKey _childKey = GlobalKey();
 
   @override
@@ -52,7 +51,6 @@ class _FushiAnimatedSizeState extends State<FushiAnimatedSize>
       return child;
     }
     return _ResumingAnimatedSize(
-      vsync: this,
       duration: duration,
       curve: widget.curve,
       alignment: widget.alignment,
@@ -63,8 +61,46 @@ class _FushiAnimatedSizeState extends State<FushiAnimatedSize>
   }
 }
 
-class _ResumingAnimatedSize extends SingleChildRenderObjectWidget {
+/// Owns the ticker for exactly as long as its render object lives: turning
+/// motion off and on again builds a new render object (and controller), so the
+/// ticker cannot belong to [_FushiAnimatedSizeState], which outlives both.
+class _ResumingAnimatedSize extends StatefulWidget {
   const _ResumingAnimatedSize({
+    required this.duration,
+    required this.curve,
+    required this.alignment,
+    required this.clipBehavior,
+    required this.onEnd,
+    required this.child,
+  });
+
+  final Duration duration;
+  final Curve curve;
+  final AlignmentGeometry alignment;
+  final Clip clipBehavior;
+  final VoidCallback? onEnd;
+  final Widget child;
+
+  @override
+  State<_ResumingAnimatedSize> createState() => _ResumingAnimatedSizeState();
+}
+
+class _ResumingAnimatedSizeState extends State<_ResumingAnimatedSize>
+    with SingleTickerProviderStateMixin {
+  @override
+  Widget build(BuildContext context) => _ResumingAnimatedSizeBox(
+    vsync: this,
+    duration: fushiMotionDuration(context, widget.duration),
+    curve: widget.curve,
+    alignment: widget.alignment,
+    clipBehavior: widget.clipBehavior,
+    onEnd: widget.onEnd,
+    child: widget.child,
+  );
+}
+
+class _ResumingAnimatedSizeBox extends SingleChildRenderObjectWidget {
+  const _ResumingAnimatedSizeBox({
     required this.vsync,
     required this.duration,
     required this.curve,
@@ -85,7 +121,7 @@ class _ResumingAnimatedSize extends SingleChildRenderObjectWidget {
   RenderAnimatedSize createRenderObject(BuildContext context) =>
       _RenderResumingAnimatedSize(
         vsync: vsync,
-        duration: duration,
+        duration: fushiMotionDuration(context, duration),
         curve: curve,
         alignment: alignment,
         textDirection: Directionality.maybeOf(context),
@@ -100,7 +136,7 @@ class _ResumingAnimatedSize extends SingleChildRenderObjectWidget {
   ) {
     renderObject
       ..vsync = vsync
-      ..duration = duration
+      ..duration = fushiMotionDuration(context, duration)
       ..curve = curve
       ..alignment = alignment
       ..textDirection = Directionality.maybeOf(context)

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoIcons;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/lyrics/karaoke/karaoke_lyrics_view.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_page.dart'
@@ -16,7 +17,8 @@ import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart'
     show FushiGlassScope;
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
-    show FushiAppleMenuCheck, FushiMenuAnchor;
+    show FushiMenuAnchor;
+import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_player.dart'
     show FushiPlaybackClock, fushiAppleTrackPlayedColor;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
@@ -237,17 +239,20 @@ void main() {
     await tester.pumpWidget(appleHost(Center(child: moreMenu())));
     await tester.tap(find.byKey(const ValueKey<String>('more')));
     await tester.pumpAndSettle();
-    Iterable<FushiAppleMenuCheck> checks(String key) =>
-        tester.widgetList<FushiAppleMenuCheck>(
-          find.descendant(
-            of: find.byKey(ValueKey<String>(key)),
-            matching: find.byType(FushiAppleMenuCheck),
-          ),
-        );
-    expect(checks('loop').single.checked, isTrue);
-    expect(checks('desktop').single.checked, isFalse);
-    // 同组有勾选项：普通行也让出 ✓ 列（未勾），文字左缘对齐。
-    expect(checks('earlier').single.checked, isFalse);
+    Finder check(String key) => find.descendant(
+      of: find.byKey(ValueKey<String>(key)),
+      matching: find.byWidgetPredicate(
+        (Widget w) => w is FushiIcon && w.icon == CupertinoIcons.checkmark,
+      ),
+    );
+    expect(check('loop'), findsOneWidget);
+    expect(check('desktop'), findsNothing);
+    expect(check('earlier'), findsNothing);
+    // 同组有勾选项：未勾的行也让出 ✓ 列，文字左缘对齐。
+    expect(
+      tester.getTopLeft(find.text('Desktop lyrics')).dx,
+      tester.getTopLeft(find.text('Loop current line')).dx,
+    );
   });
 
   testWidgets('Apple ⋯ menu flips above the button when room below is short', (

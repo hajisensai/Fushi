@@ -50,9 +50,19 @@ Future<void> _pump(
   await tester.pump();
 }
 
-/// 字段自己的 Apple 输入框壳（实色填充 / 描边的 AnimatedContainer）。
+/// 字段里的 [CupertinoTextField]：实色填充 / 描边由它自己的 decoration 画。
 Finder _shellOf(Finder field) =>
-    find.descendant(of: field, matching: find.byType(AnimatedContainer));
+    find.descendant(of: field, matching: find.byType(CupertinoTextField));
+
+BoxDecoration? _decorationOf(WidgetTester tester, Finder field) =>
+    tester.widget<CupertinoTextField>(_shellOf(field)).decoration;
+
+/// 表单行：字段里没有任何填充 / 描边。
+void _expectBare(WidgetTester tester, Finder field) {
+  final BoxDecoration? deco = _decorationOf(tester, field);
+  expect(deco?.color?.a ?? 0, 0, reason: '表单行不画填充框');
+  expect(deco?.border, isNull, reason: '表单行不描边');
+}
 
 void main() {
   testWidgets('iOS：分组里的输入框是表单行（无填充框、标题当占位、行高 = 行高）', (
@@ -79,7 +89,7 @@ void main() {
     );
     expect(tester.takeException(), isNull);
     final Finder title = find.byKey(const ValueKey<String>('title'));
-    expect(_shellOf(title), findsNothing, reason: '表单行不画填充框');
+    _expectBare(tester, title);
     final CupertinoTextField input = tester.widget<CupertinoTextField>(
       find.descendant(of: title, matching: find.byType(CupertinoTextField)),
     );
@@ -132,8 +142,9 @@ void main() {
     );
     final Finder shell = _shellOf(find.byKey(const ValueKey<String>('f')));
     expect(shell, findsOneWidget);
-    final BoxDecoration deco =
-        tester.widget<AnimatedContainer>(shell).decoration! as BoxDecoration;
+    final BoxDecoration deco = tester
+        .widget<CupertinoTextField>(shell)
+        .decoration!;
     final FushiAppleColors apple = appleColorsOf(tester.element(shell));
     expect(deco.color, apple.tertiaryFill);
     expect(deco.borderRadius, BorderRadius.circular(10));
@@ -160,8 +171,7 @@ void main() {
     final Finder field = find.byKey(const ValueKey<String>('f'));
     final Finder shell = _shellOf(field);
     expect(shell, findsOneWidget);
-    final BoxDecoration deco =
-        tester.widget<AnimatedContainer>(shell).decoration! as BoxDecoration;
+    final BoxDecoration deco = _decorationOf(tester, field)!;
     expect(deco.border, isNotNull, reason: 'NSTextField 0.5px 描边');
     final Rect label = tester.getRect(find.text('Server'));
     expect(label.right, lessThan(tester.getRect(shell).left));
@@ -188,7 +198,7 @@ void main() {
     );
     expect(tester.takeException(), isNull);
     final Finder field = find.byKey(const ValueKey<String>('f'));
-    expect(_shellOf(field), findsNothing);
+    _expectBare(tester, field);
     expect(find.text('Port'), findsOneWidget);
     expect(find.text('Listening port'), findsOneWidget);
   });

@@ -1,8 +1,11 @@
+import 'dart:async' show Timer;
 import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart'
     show GamepadButtonIntent;
 import 'package:fushi/src/shortcuts/input_binding.dart' show GamepadButton;
@@ -12,13 +15,14 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
-    show fushiAppleCompact;
+    show FushiCupertinoButtonGate, fushiAppleCompact;
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
-    show FushiListTileControl, fushiAppleMacScale;
+    show FushiAppleMetrics, FushiListTileControl, fushiAppleMacScale;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/glass/fushi_menu_trigger_host.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -85,15 +89,37 @@ class FushiAppleMenuCheck extends StatelessWidget {
   }
 }
 
+/// 库的分组小标题；库默认靠物理左侧，这里跟随文字方向。[verbatim]：库把标题一律转成
+/// 大写，带单位的数值（`200 ms`）要原样显示。
+GlassMenuLabel fushiGlassMenuLabel(
+  BuildContext context,
+  String text, {
+  Key? key,
+  bool verbatim = false,
+}) => GlassMenuLabel(
+  key: key,
+  title: verbatim ? null : text,
+  alignment: AlignmentDirectional.centerStart,
+  child: verbatim ? Text(text, style: _secondaryStyle(context)) : null,
+);
+
 /// Apple 菜单的分组小标题（库的 [GlassMenuLabel]）。
 class FushiAppleMenuSectionHeader extends StatelessWidget {
-  const FushiAppleMenuSectionHeader(this.text, {super.key});
+  const FushiAppleMenuSectionHeader(
+    this.text, {
+    super.key,
+    this.verbatim = false,
+  });
 
   final String text;
 
+  /// 数值原样显示，不转大写。
+  final bool verbatim;
+
   @override
-  Widget build(BuildContext context) =>
-      ExcludeFocus(child: GlassMenuLabel(title: text));
+  Widget build(BuildContext context) => ExcludeFocus(
+    child: fushiGlassMenuLabel(context, text, verbatim: verbatim),
+  );
 }
 
 /// Apple 菜单的组间分隔线（库的 [GlassMenuDivider]）。
@@ -104,12 +130,11 @@ class FushiAppleMenuDivider extends StatelessWidget {
   Widget build(BuildContext context) => const GlassMenuDivider();
 }
 
-/// 传给库的尺寸：触屏 / 窄窗用库默认值（iOS 27：行高 44、17 号字、宽 250），
-/// 宽屏按 macOS 菜单收紧。
+/// 传给库的尺寸：触屏 / 窄窗用库默认值（iOS 27：行高 44、宽 250），宽屏按 macOS
+/// 菜单收紧。字号与列表行同一份（[_titleStyle] / [_secondaryStyle]）。
 class _MenuMetrics {
   const _MenuMetrics({
     required this.rowHeight,
-    required this.fontSize,
     required this.iconSize,
     required this.check,
     required this.minWidth,
@@ -122,7 +147,6 @@ class _MenuMetrics {
     if (!fushiAppleCompact(context)) {
       return const _MenuMetrics(
         rowHeight: 44,
-        fontSize: 17,
         iconSize: 20,
         check: 20,
         minWidth: 250,
@@ -134,7 +158,6 @@ class _MenuMetrics {
     final double k = fushiAppleMacScale(context);
     return _MenuMetrics(
       rowHeight: 28 * k,
-      fontSize: 13 * k,
       iconSize: 15 * k,
       check: 15 * k,
       minWidth: 200 * k,
@@ -146,7 +169,6 @@ class _MenuMetrics {
   }
 
   final double rowHeight;
-  final double fontSize;
   final double iconSize;
   final double check;
   final double minWidth;
@@ -178,12 +200,12 @@ class _RowContent {
         if (w.subtitle != null) stacked = true;
         read(w.subtitle);
         read(w.trailing);
-      case ListTile():
-        read(w.leading);
-        read(w.title);
-        if (w.subtitle != null) stacked = true;
-        read(w.subtitle);
-        read(w.trailing);
+      case final ListTile tile:
+        read(tile.leading);
+        read(tile.title);
+        if (tile.subtitle != null) stacked = true;
+        read(tile.subtitle);
+        read(tile.trailing);
       case Flex():
         if (w.direction == Axis.vertical && w.children.length > 1) {
           stacked = true;
@@ -292,8 +314,11 @@ GlassMenuItem fushiGlassMenuRow(
 }
 
 /// 点了不由库收菜单的行：动作自己决定关不关（多数会先 `Navigator.pop`）。
-Widget fushiGlassMenuKeepOpen(GlassMenuItem item) =>
-    _KeepOpenItem(key: item.key, item: item);
+Widget fushiGlassMenuKeepOpen(GlassMenuItem item) => _KeepOpenItem(
+  // 行自己已经带着调用方的 key，外层用派生的，按 key 才只找到一个。
+  key: item.key == null ? null : ValueKey<Key>(item.key!),
+  item: item,
+);
 
 /// 菜单里的自由内容（头部、横排动作、会自己变状态的行），占 [height] 高。
 Widget fushiGlassMenuContent({
@@ -305,6 +330,27 @@ Widget fushiGlassMenuContent({
 /// 不是菜单项的自定义条目（分段控件等）：按它声明的高度原样放。
 PreferredSizeWidget _custom(Widget child, double height) =>
     _ContentItem(height: height, child: child);
+
+/// 菜单项标题：列表行标题的字号（iOS 17 / macOS 13 × 放大系数），行高与字距沿用
+/// 主题正文（库按这一行高排行）。
+TextStyle _titleStyle(BuildContext context, Color color) {
+  final TextStyle? body = Theme.of(context).textTheme.bodyLarge;
+  return FushiAppleMetrics.of(context)
+      .titleStyle(context)
+      .copyWith(
+        height: body?.height,
+        letterSpacing: body?.letterSpacing,
+        color: color,
+      );
+}
+
+/// 副标题 / 行尾说明（iOS 15 / macOS 11 × 放大系数，secondaryLabel）。
+TextStyle _secondaryStyle(BuildContext context) {
+  final TextStyle? body = Theme.of(context).textTheme.bodyLarge;
+  return FushiAppleMetrics.of(context)
+      .subtitleStyle(context)
+      .copyWith(height: body?.height, letterSpacing: body?.letterSpacing);
+}
 
 /// [style] 一行字的实际高度（中日文字形比西文高，按样字量）。
 double _lineHeight(BuildContext context, TextStyle style) {
@@ -378,19 +424,12 @@ GlassMenuItem _item(
   final String? second = content.texts.length > 1
       ? content.texts.skip(1).join(' ')
       : null;
-  final TextStyle secondary = TextStyle(
-    fontSize: m.fontSize - 2,
-    color: apple.secondaryLabel,
-  );
+  final TextStyle secondary = _secondaryStyle(context);
   final List<Widget> tail = <Widget>[
     if (second != null && !content.stacked) Text(second, style: secondary),
     ...content.trailing,
   ];
-  final TextStyle title = TextStyle(
-    fontSize: m.fontSize,
-    fontWeight: FontWeight.w400,
-    color: color,
-  );
+  final TextStyle title = _titleStyle(context, color);
   // 包在 [_KeepOpenItem] / 自由内容里的行，库只认这里报的高度：按真实文字量
   // （库的行上下各 8 内距），报矮了末行会被面板切掉。
   final double height = math.max(
@@ -492,11 +531,15 @@ Widget _popupItem<T>(
   if (!content.hasText) {
     // 整行自绘、读不出文字的菜单项：保留内容，点击用系统按钮承担。
     return _custom(
-      CupertinoButton(
-        key: key,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        onPressed: onTap,
-        child: item.child ?? const SizedBox.shrink(),
+      FushiCupertinoButtonGate(
+        enabled: onTap != null,
+        child: CupertinoButton(
+          key: key,
+          focusColor: appleColorsOf(context).accent,
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          onPressed: onTap,
+          child: item.child ?? const SizedBox.shrink(),
+        ),
       ),
       math.max(item.height, 44),
     );
@@ -562,7 +605,12 @@ Widget _anchorItem(
     return GlassMenuDivider(key: w.key);
   }
   if (w is FushiAppleMenuSectionHeader) {
-    return GlassMenuLabel(key: w.key, title: w.text);
+    return fushiGlassMenuLabel(
+      context,
+      w.text,
+      key: w.key,
+      verbatim: w.verbatim,
+    );
   }
   Widget build({
     required Widget? child,
@@ -691,6 +739,51 @@ mixin FushiGlassMenuRouteMixin<T> on PopupRoute<T> {
   }
 }
 
+/// 自带内容的指针菜单路由（条目右键）：Apple 下面板与形变由库的菜单画，本路由只给
+/// 它一个点；M3E 下由子类画转场，时长 [materialOpen] / [materialClose]。
+abstract class FushiAnchoredMenuRoute<T> extends PopupRoute<T>
+    with FushiGlassMenuRouteMixin<T> {
+  FushiAnchoredMenuRoute({
+    required BuildContext context,
+    required this.materialOpen,
+    required this.materialClose,
+  }) : usesGlassMenu = isGlassDesign(context);
+
+  @override
+  final bool usesGlassMenu;
+  final Duration materialOpen;
+  final Duration materialClose;
+
+  /// M3E 转场。
+  Widget buildMaterialTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Widget child,
+  );
+
+  @override
+  Duration get transitionDuration => fushiRouteMotionDuration(
+    this,
+    usesGlassMenu ? kFushiGlassMenuOpenDuration : materialOpen,
+  );
+
+  @override
+  Duration get reverseTransitionDuration => fushiRouteMotionDuration(
+    this,
+    usesGlassMenu ? kFushiGlassMenuCloseDuration : materialClose,
+  );
+
+  @override
+  Widget buildTransitions(
+    BuildContext context,
+    Animation<double> animation,
+    Animation<double> secondaryAnimation,
+    Widget child,
+  ) => usesGlassMenu
+      ? child
+      : buildMaterialTransitions(context, animation, child);
+}
+
 /// 菜单路由的时长：真正的运动是库里的弹簧，这里只保证路由在它停稳前不被销毁
 /// （库实测：打开约 440 ms 停稳；收回时面板约 283 ms 消失、按钮反冲约 550 ms
 /// 停稳）。
@@ -734,6 +827,19 @@ class _NoReverseStatusAnimation extends Animation<double>
   }
 }
 
+/// 鼠标在带子菜单的行上停多久才展开。库的二级卡片盖在父菜单上（从父项那一行往下），
+/// 一碰就开会让鼠标划向下面的项时被挡住，所以要停住才开。现有的悬停档只有 tooltip
+/// 的 500 ms，对展开菜单太慢；动效时长（FushiMotion）说的是运动，不是等待。
+const Duration kFushiGlassSubmenuHoverDelay = Duration(milliseconds: 250);
+
+/// 键盘焦点的去处：第 [depth] 层的 [row]；[row] 为 null = 首项（根菜单先找当前项）。
+/// [placed]：已经落过，之后只在库重挂行时还回去。
+typedef _MenuFocus = ({int depth, Key? row, bool placed});
+
+/// 一层打开着的子菜单：从哪一行进去的（指针点开的不知道，为 null）、进去时焦点在
+/// 行上（退出要还给父项）、是不是悬停开的（移出就退回）。
+typedef _MenuLevel = ({Key? row, bool keyboard, bool hover});
+
 /// 库的 [GlassMenu]，从本组件所占的矩形长出。真按钮不在它里面（菜单是路由、或按钮
 /// 在页头里），由 [host] 找到并交给形变。
 class FushiGlassMenu extends StatefulWidget {
@@ -753,7 +859,7 @@ class FushiGlassMenu extends StatefulWidget {
   final WidgetBuilderList items;
 
   /// 菜单从哪枚按钮长出；返回 null = 从零长出（右键点、列表行）。
-  final RenderFushiMenuTriggerHost? Function() host;
+  final FushiMenuTriggerRef? Function() host;
 
   /// 调用方显式要的宽度范围；null 用菜单默认。
   final BoxConstraints? constraints;
@@ -766,7 +872,7 @@ class FushiGlassMenu extends StatefulWidget {
   /// 菜单自己是一条路由时传它：第一帧排好后自动打开，两边的关闭互相带上。
   final FushiGlassMenuRouteMixin<Object?>? route;
 
-  /// [route] 自动打开时把焦点落到首项（键盘 / 手柄打开）。
+  /// [route] 自动打开时把焦点落到当前项 / 首项（键盘 / 手柄打开）。
   final bool focusFirst;
   final VoidCallback? onClosed;
 
@@ -777,18 +883,43 @@ class FushiGlassMenu extends StatefulWidget {
 typedef WidgetBuilderList = List<Widget> Function(BuildContext context);
 
 class FushiGlassMenuState extends State<FushiGlassMenu>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, StateResourceScope<FushiGlassMenu> {
   final GlassMenuController _menu = GlassMenuController();
   final FocusScopeNode _scope = FocusScopeNode(debugLabel: 'FushiGlassMenu');
   late final FushiMenuTriggerMorph _trigger = FushiMenuTriggerMorph(
     vsync: this,
   );
-  RenderFushiMenuTriggerHost? _host;
+  FushiMenuTriggerRef? _host;
+
+  /// 本次从按钮长出（而不是从零）：打开时定下，按钮中途被换掉也不改形变方式。
+  bool _fromTrigger = false;
   FocusNode? _returnFocus;
 
   /// 从一个点（右键）打开时它的横坐标：菜单的一个上角贴住它，不居中。
   double? _pointX;
   bool _open = false;
+
+  /// 打开着的各级子菜单。
+  final List<_MenuLevel> _levels = <_MenuLevel>[];
+
+  /// 正由悬停展开的行；[_levelChanged] 据此认出这一层是悬停开的。
+  Key? _hoverPush;
+
+  /// 指针所在的行：同一行只计一次停留（退出子菜单时指针常正压着父项，不再展开）。
+  Key? _hoverRow;
+
+  /// 指针点开的子菜单退出后不知道父项是哪行：下一次悬停只记行、不展开。
+  bool _hoverAdopt = false;
+
+  final Object _hoverSlot = Object();
+  final Object _pointerSlot = Object();
+
+  /// 指针进过当前这张子菜单卡片（进过才谈得上移出）。
+  bool _hoverInCard = false;
+
+  /// 键盘 / 手柄用着菜单时焦点该在哪一行；null = 菜单不管焦点（指针打开）。
+  _MenuFocus? _keyboardFocus;
+  bool _watchingFocus = false;
 
   @override
   void initState() {
@@ -802,15 +933,24 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
     });
   }
 
-  /// 打开。[focusFirst]：键盘 / 手柄打开时把焦点放到首项。
+  /// 打开。[focusFirst]：键盘 / 手柄打开时把焦点放到当前项（没有就首项）。
   void open({bool focusFirst = false}) {
     if (_open || !mounted) return;
     _open = true;
+    _levels.clear();
+    _hoverRow = null;
+    _hoverAdopt = false;
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_onPointer);
+    onTeardown(
+      () => GestureBinding.instance.pointerRouter.removeGlobalRoute(_onPointer),
+      slot: _pointerSlot,
+    );
     _returnFocus = FocusManager.instance.primaryFocus;
-    if (identical(_host?.morph, _trigger)) _host!.morph = null;
+    _host?.release();
     final RenderObject? box = context.findRenderObject();
     setState(() {
       _host = widget.host();
+      _fromTrigger = _host != null;
       _pointX = box is RenderBox && box.hasSize && box.size.longestSide <= 2
           ? box.localToGlobal(Offset.zero).dx
           : null;
@@ -819,17 +959,223 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_open) return;
       _menu.open();
-      if (!focusFirst) return;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _focusFirst());
+      if (focusFirst) _requestFocus(0);
     });
   }
 
-  void _focusFirst() {
-    if (!mounted || !_open) return;
-    for (final FocusNode node in _scope.traversalDescendants) {
-      node.requestFocus();
+  void _requestFocus(int depth, {Key? row}) {
+    _keyboardFocus = (depth: depth, row: row, placed: false);
+    if (_watchingFocus) return;
+    _watchingFocus = true;
+    WidgetsBinding.instance.addPostFrameCallback(_watchFocus);
+  }
+
+  /// 库按形变进度挂行：展开的头几帧还没有行，动画停稳那一帧又换一次结构、所有行
+  /// 重新挂载（焦点掉回外层作用域），退出子菜单还要等卡片飞回去；它不报「行已就绪」。
+  /// 所以键盘用着菜单期间跟着已有的帧看：行挂上就落焦点，行被重挂就还给同一行。
+  /// 这里不另外排帧，菜单收回即止。
+  void _watchFocus(Duration _) {
+    final _MenuFocus? target = _keyboardFocus;
+    if (!mounted || !_open || target == null) {
+      _watchingFocus = false;
       return;
     }
+    WidgetsBinding.instance.addPostFrameCallback(_watchFocus);
+    if (_menu.submenuDepth != target.depth) return;
+    if (target.placed) {
+      if (_scope.hasFocus &&
+          FocusManager.instance.primaryFocus is! FocusScopeNode) {
+        final Key? row = _focusedRow?.key;
+        if (row != null) {
+          _keyboardFocus = (depth: target.depth, row: row, placed: true);
+        }
+        return;
+      }
+      // 焦点已经离开菜单（点进了别处）：不抢回来。
+      if (!_scope.hasFocus) return;
+    }
+    final List<(GlassMenuItem?, FocusNode)> rows = _focusableRows();
+    if (rows.isEmpty) return;
+    // 子菜单卡片的第一行是库加的「返回上一层」标题行。
+    final List<(GlassMenuItem?, FocusNode)> entries =
+        target.depth > 0 && rows.length > 1 ? rows.sublist(1) : rows;
+    // 勾着的只有一行才是「当前项」；多选菜单从首项开始。
+    final Iterable<(GlassMenuItem?, FocusNode)> checked = entries.where(
+      ((GlassMenuItem?, FocusNode) r) =>
+          target.depth == 0 &&
+          ((r.$1?.semanticsSelected ?? r.$1?.semanticsChecked) ?? false),
+    );
+    final (GlassMenuItem?, FocusNode) row =
+        rows
+            .where(
+              ((GlassMenuItem?, FocusNode) r) =>
+                  target.row != null && r.$1?.key == target.row,
+            )
+            .firstOrNull ??
+        (checked.length == 1 ? checked.first : entries.first);
+    _keyboardFocus = (depth: target.depth, row: row.$1?.key, placed: true);
+    row.$2.requestFocus();
+    // 只滚菜单自己的列表：锚点菜单的祖先里还有页面的滚动视图。
+    final BuildContext context = row.$2.context!;
+    Scrollable.maybeOf(
+      context,
+    )?.position.ensureVisible(context.findRenderObject()!, alignment: 0.5);
+  }
+
+  /// 现在能聚焦的行，从上到下；库的菜单项带上它的 widget，自定义内容为 null。
+  List<(GlassMenuItem?, FocusNode)> _focusableRows() {
+    final Map<Object, (GlassMenuItem?, FocusNode)> rows =
+        <Object, (GlassMenuItem?, FocusNode)>{};
+    for (final FocusNode node in _scope.traversalDescendants) {
+      if (node is FocusScopeNode) continue;
+      final GlassMenuItem? row = _rowOf(node);
+      // 遍历序是先子后父：行内控件的节点被行自己的节点盖掉。
+      rows[row ?? node] = (row, node);
+    }
+    // 遍历序按挂载先后，行重挂后不保证从上到下。
+    return rows.values.toList()..sort(
+      ((GlassMenuItem?, FocusNode) a, (GlassMenuItem?, FocusNode) b) =>
+          a.$2.rect.top.compareTo(b.$2.rect.top),
+    );
+  }
+
+  static GlassMenuItem? _rowOf(FocusNode? node) =>
+      node?.context?.findAncestorWidgetOfExactType<GlassMenuItem>();
+
+  /// 当前焦点所在的菜单行。
+  GlassMenuItem? get _focusedRow =>
+      _scope.hasFocus ? _rowOf(FocusManager.instance.primaryFocus) : null;
+
+  /// 走库自己的键盘激活（带子菜单的行 = 展开）。
+  static void _activate(FocusNode row) =>
+      Actions.maybeInvoke<ActivateIntent>(row.context!, const ActivateIntent());
+
+  /// 退一层子菜单：库把它接在自己的 Esc（[DismissIntent]）上。
+  void _popLevel() {
+    final (GlassMenuItem?, FocusNode)? header = _focusableRows().firstOrNull;
+    if (header == null) return;
+    Actions.maybeInvoke<DismissIntent>(
+      header.$2.context!,
+      const DismissIntent(),
+    );
+  }
+
+  /// 前进键（LTR 的 →）展开焦点行的子菜单，后退键退回上一级；焦点不在菜单行上
+  /// （横排动作、滑杆）或没有可去的层时不拦。
+  bool _moveLevel(TraversalDirection direction) {
+    final GlassMenuItem? row = _focusedRow;
+    if (!_open || row == null) return false;
+    final bool ltr = Directionality.of(context) == TextDirection.ltr;
+    if (direction ==
+        (ltr ? TraversalDirection.right : TraversalDirection.left)) {
+      if (row.submenu == null) return false;
+      _activate(FocusManager.instance.primaryFocus!);
+      return true;
+    }
+    if (_levels.isEmpty) return false;
+    _popLevel();
+    return true;
+  }
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
+    final TraversalDirection direction;
+    if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+      direction = TraversalDirection.right;
+    } else if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+      direction = TraversalDirection.left;
+    } else {
+      return KeyEventResult.ignored;
+    }
+    return _moveLevel(direction)
+        ? KeyEventResult.handled
+        : KeyEventResult.ignored;
+  }
+
+  bool _onGamepad(GamepadButton button) {
+    if (!_open) return false;
+    switch (button) {
+      case GamepadButton.b:
+        _levels.isEmpty ? close() : _popLevel();
+        return true;
+      case GamepadButton.dpadLeft:
+        return _moveLevel(TraversalDirection.left);
+      case GamepadButton.dpadRight:
+        return _moveLevel(TraversalDirection.right);
+      default:
+        return false;
+    }
+  }
+
+  /// 在带子菜单的行上停住就展开，移出悬停开的卡片就退回。库只收得下 [GlassMenuItem]
+  /// 本身（会照抄成新的一行），行外包不了 [MouseRegion]，菜单又画在库自己的浮层里，
+  /// 所以直接按行的矩形看指针落在哪。
+  void _onPointer(PointerEvent event) {
+    if (event is! PointerHoverEvent ||
+        event.kind == PointerDeviceKind.touch ||
+        !_open ||
+        // 子菜单正在飞回去。
+        _menu.submenuDepth != _levels.length) {
+      return;
+    }
+    final List<(GlassMenuItem?, FocusNode)> rows = _focusableRows();
+    if (rows.isEmpty) return;
+    final Rect? list = _rectOf(
+      Scrollable.maybeOf(rows.first.$2.context!)?.context,
+    );
+    final bool inside = list?.contains(event.position) ?? false;
+    final (GlassMenuItem?, FocusNode)? hit = inside
+        ? rows
+              .where(
+                ((GlassMenuItem?, FocusNode) r) =>
+                    r.$1 != null &&
+                    (_rectOf(r.$2.context)?.contains(event.position) ?? false),
+              )
+              .firstOrNull
+        : null;
+    if (_levels.lastOrNull?.hover ?? false) {
+      if (inside) {
+        _hoverInCard = true;
+      } else if (_hoverInCard) {
+        _popLevel();
+        // 指针已经在卡片外：回到父项上算重新进入。
+        _hoverRow = null;
+        return;
+      }
+    }
+    final Key? row = hit?.$1?.key;
+    if (_hoverAdopt) {
+      _hoverAdopt = false;
+      _hoverRow = row;
+    }
+    if (row == _hoverRow) return;
+    _hoverRow = row;
+    releaseSlot(_hoverSlot);
+    if (row == null || hit?.$1?.submenu == null) return;
+    ownTimer(
+      Timer(kFushiGlassSubmenuHoverDelay, () => _expandHovered(row)),
+      slot: _hoverSlot,
+    );
+  }
+
+  void _expandHovered(Key row) {
+    if (!_open || _menu.submenuDepth != _levels.length) return;
+    for (final (GlassMenuItem? item, FocusNode node) in _focusableRows()) {
+      if (item?.key != row) continue;
+      _hoverPush = row;
+      _activate(node);
+      _hoverPush = null;
+      return;
+    }
+  }
+
+  static Rect? _rectOf(BuildContext? context) {
+    final RenderObject? box = context?.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return null;
+    return MatrixUtils.transformRect(
+      box.getTransformTo(null),
+      Offset.zero & box.size,
+    );
   }
 
   void close() {
@@ -845,7 +1191,10 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
   void _closed() {
     if (!_open) return;
     _open = false;
-    if (_host != null) _trigger.close();
+    _keyboardFocus = null;
+    releaseSlot(_pointerSlot);
+    releaseSlot(_hoverSlot);
+    if (_fromTrigger) _trigger.close();
     final FocusNode? back = _returnFocus;
     _returnFocus = null;
     // 菜单路由取消时由 showFushiMenu 还焦点，选中一项时不抢。
@@ -860,18 +1209,47 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
     widget.onClosed?.call();
   }
 
-  /// 库算好菜单高度、准备展开时回调：按钮的反冲方向取决于菜单在它上面还是下面。
-  void _opening(int depth, double height) {
-    final RenderFushiMenuTriggerHost? host = _host;
+  /// 库展开菜单、进出子菜单时回调。用键盘进出子菜单时焦点跟着走：进去落到子菜单的
+  /// 首项，退出回到父项。
+  void _levelChanged(int depth, double height) {
+    releaseSlot(_hoverSlot);
+    if (depth == _levels.length) {
+      _morphTrigger(height);
+    } else if (depth > _levels.length) {
+      final GlassMenuItem? focused = _focusedRow;
+      final Key? hovered = _hoverPush;
+      _levels.add((
+        row: hovered ?? focused?.key,
+        keyboard: focused != null,
+        hover: hovered != null,
+      ));
+      _hoverRow = null;
+      _hoverAdopt = false;
+      _hoverInCard = false;
+      if (focused != null) _requestFocus(depth);
+    } else {
+      final _MenuLevel level = _levels.removeLast();
+      _hoverRow = level.row;
+      _hoverAdopt = level.row == null;
+      _hoverInCard = true;
+      if (level.keyboard || _focusedRow != null) {
+        _requestFocus(depth, row: level.row);
+      }
+    }
+  }
+
+  /// 按钮的反冲方向取决于菜单在它上面还是下面。
+  void _morphTrigger(double height) {
+    final FushiMenuTriggerRef? host = _host;
     final RenderObject? box = context.findRenderObject();
-    if (depth != 0 || host == null || box is! RenderBox) return;
+    if (host == null || box is! RenderBox) return;
     final Rect rect = MatrixUtils.transformRect(
       box.getTransformTo(null),
       Offset.zero & box.size,
     );
     final double below = MediaQuery.sizeOf(context).height - rect.bottom;
     final bool above = below < height && rect.top > height;
-    host.morph = _trigger;
+    host.drive(_trigger);
     _trigger.open(
       travelY: (height - rect.height) / 2 * (above ? -1 : 1),
       quality: fushiGlassQuality(context, prominent: true),
@@ -881,7 +1259,7 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
   @override
   void dispose() {
     widget.route?._closeMorph = null;
-    if (identical(_host?.morph, _trigger)) _host!.morph = null;
+    _host?.release();
     _trigger.dispose();
     _scope.dispose();
     super.dispose();
@@ -933,23 +1311,22 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
     final bool solid = glassMaterialOf(context) == FushiGlassMaterial.off;
     return Actions(
       actions: <Type, Action<Intent>>{
-        // 手柄 B 只关菜单，不冒泡成全局「返回」把整页退掉。
+        // 手柄 B 先退子菜单再关菜单，不冒泡成全局「返回」把整页退掉；十字键左右与
+        // 键盘左右键同义。
         GamepadButtonIntent: CallbackAction<GamepadButtonIntent>(
-          onInvoke: (GamepadButtonIntent intent) {
-            if (!_open || intent.button != GamepadButton.b) return null;
-            close();
-            return true;
-          },
+          onInvoke: (GamepadButtonIntent intent) =>
+              _onGamepad(intent.button) ? true : null,
         ),
       },
       child: FocusScope(
         node: _scope,
+        onKeyEvent: _onKey,
         child: FocusTraversalGroup(
           child: GlassMenu(
             controller: _menu,
             triggerBuilder: (BuildContext context, VoidCallback toggle) =>
                 const SizedBox.expand(),
-            morphFromZero: _host == null,
+            morphFromZero: !_fromTrigger,
             showDismissBarrier: true,
             autoAdjustToScreen: true,
             menuPadding: EdgeInsets.fromLTRB(
@@ -975,7 +1352,7 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
             morphSpeed: fushiMotionEnabled(context)
                 ? MorphSpeed.normal
                 : MorphSpeed.instant,
-            onLevelChanged: _opening,
+            onLevelChanged: _levelChanged,
             onClose: _closed,
             items: items,
           ),
@@ -1048,12 +1425,12 @@ class _FushiGlassMenuAnchorState extends State<FushiGlassMenuAnchor> {
     }
   }
 
-  RenderFushiMenuTriggerHost? _host() {
+  FushiMenuTriggerRef? _host() {
     final BuildContext? outside = widget.trigger?.call();
     final BuildContext target = outside != null && outside.mounted
         ? outside
         : context;
-    return RenderFushiMenuTriggerHost.of(target.findRenderObject());
+    return FushiMenuTriggerRef.of(target.findRenderObject());
   }
 
   @override

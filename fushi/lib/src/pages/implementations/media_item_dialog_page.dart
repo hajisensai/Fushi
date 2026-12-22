@@ -562,7 +562,7 @@ Future<T?> showMediaItemActions<T>({
     return navigator.push<T>(
       _MediaItemContextMenuRoute<T>(
         globalAnchor: globalAnchor,
-        usesGlassMenu: isGlassDesign(context),
+        context: context,
         themes: InheritedTheme.capture(from: context, to: navigator.context),
         barrierLabel: MaterialLocalizations.of(
           context,
@@ -1599,22 +1599,17 @@ class _HeroActionTile extends StatelessWidget {
 // E: desktop right-click context menu
 // ---------------------------------------------------------------------------
 
-class _MediaItemContextMenuRoute<T> extends PopupRoute<T>
-    with FushiGlassMenuRouteMixin<T> {
+class _MediaItemContextMenuRoute<T> extends FushiAnchoredMenuRoute<T> {
   _MediaItemContextMenuRoute({
+    required super.context,
     required this.globalAnchor,
-    required this.usesGlassMenu,
     required this.builder,
     required this.themes,
     required this.barrierLabel,
-  });
+  }) : super(materialOpen: FushiMotion.short, materialClose: FushiMotion.micro);
 
   /// 窗口坐标；换算到本路由 Overlay 的本地坐标见 [fushiMenuOverlayLocalPosition]。
   final Offset globalAnchor;
-
-  /// Apple：面板与形变由库的菜单画（[_AppleItemMenu]），本路由只给它一个点。
-  @override
-  final bool usesGlassMenu;
   final WidgetBuilder builder;
   final CapturedThemes themes;
 
@@ -1626,18 +1621,6 @@ class _MediaItemContextMenuRoute<T> extends PopupRoute<T>
 
   @override
   bool get barrierDismissible => true;
-
-  @override
-  Duration get transitionDuration => fushiRouteMotionDuration(
-    this,
-    usesGlassMenu ? kFushiGlassMenuOpenDuration : FushiMotion.short,
-  );
-
-  @override
-  Duration get reverseTransitionDuration => fushiRouteMotionDuration(
-    this,
-    usesGlassMenu ? kFushiGlassMenuCloseDuration : FushiMotion.micro,
-  );
 
   @override
   Widget buildPage(
@@ -1659,13 +1642,11 @@ class _MediaItemContextMenuRoute<T> extends PopupRoute<T>
   }
 
   @override
-  Widget buildTransitions(
+  Widget buildMaterialTransitions(
     BuildContext context,
     Animation<double> animation,
-    Animation<double> secondaryAnimation,
     Widget child,
   ) {
-    if (usesGlassMenu) return child;
     final Animation<double> curved = CurvedAnimation(
       parent: animation,
       curve: FushiMotion.enter,

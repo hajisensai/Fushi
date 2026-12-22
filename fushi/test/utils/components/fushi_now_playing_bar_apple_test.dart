@@ -18,7 +18,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show GlassContainer;
+    show GlassContainer, GlassProgressIndicator;
 import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/fake_just_audio.dart';
@@ -205,7 +205,11 @@ void main() {
       find.descendant(
         of: root,
         matching: find.byWidgetPredicate(
-          (Widget w) => w is ClipPath && w.clipper is ShapeBorderClipper,
+          (Widget w) => switch (w) {
+            ClipPath(clipper: final ShapeBorderClipper clipper) =>
+              clipper.shape is MaterialShapeBorder,
+            _ => false,
+          },
         ),
       ),
       findsNothing,
@@ -328,7 +332,7 @@ void main() {
           find
               .descendant(
                 of: find.byKey(playKey),
-                matching: find.byType(GestureDetector),
+                matching: find.byType(FushiIcon),
               )
               .first,
         ),
@@ -363,13 +367,13 @@ void main() {
         ),
       );
       expect(prev.icon, FushiIcons.fastRewind);
-      final FractionallySizedBox line = tester.widget<FractionallySizedBox>(
+      final GlassProgressIndicator line = tester.widget<GlassProgressIndicator>(
         find.descendant(
           of: find.byType(FushiNowPlayingBar),
-          matching: find.byType(FractionallySizedBox),
+          matching: find.byType(GlassProgressIndicator),
         ),
       );
-      expect(line.widthFactor, closeTo(0.25, 1e-9));
+      expect(line.value, closeTo(0.25, 1e-9));
 
       await tester.tap(_tip('Previous'));
       await tester.pump();

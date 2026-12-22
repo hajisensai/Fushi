@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_horizontal_edge_fade.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_segment_widths.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
@@ -16,7 +17,11 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiAppleMetrics, fushiAppleMacScale;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
+import 'package:fushi/src/utils/misc/platform_utils.dart'
+    show HorizontalDragScrollable;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_widgets/widgets/shared/glass_focus_region.dart'
+    show GlassFocusRegion;
 
 // 选择类控件（开关 / 滑块 / 复选 / 单选 / 列表行变体 / 分段按钮）的「设计系统
 // 分派」包装：构造参数与 Material 原控件逐个同名同型（含同名命名构造器），调用
@@ -2934,8 +2939,8 @@ class FushiAppleSegmentData {
 /// 再放不下就在控件里横向滚动，选中段自动滚进可视区，不截断文字。
 ///
 /// 库没有而在这里补的行为：悬停提示（库的 [GlassSegment.tooltip] 只是字段，没有
-/// 实现）、[notifyReselect]（库点已选段不回调）、滚动形态的键盘焦点（库的滚动
-/// 形态没有焦点停靠点：整条一个，←/→ 换段）。[onSelected] 为 null 时禁用。
+/// 实现）、[notifyReselect]（库点 / 激活已选段不回调）、滚动形态的键盘焦点（库的
+/// 滚动形态没有焦点停靠点：整条一个，←/→ 换段）与溢出侧的渐隐。[onSelected] 为 null 时禁用。
 class FushiAppleSegmentedControl extends StatefulWidget {
   const FushiAppleSegmentedControl({
     super.key,
@@ -2989,10 +2994,6 @@ class _FushiAppleSegmentedControlState
   /// 按在已选段上的指针位置（[FushiAppleSegmentedControl.notifyReselect]）。
   Offset? _reselectDown;
 
-  /// 最近一次布局的段长（逻辑顺序，沿主轴）与是否滚动形态，键盘处理用。
-  List<double> _extents = const <double>[];
-  bool _scrolling = false;
-
   @override
   void dispose() {
     _scroll.dispose();
@@ -3009,43 +3010,17 @@ class _FushiAppleSegmentedControlState
     widget.onSelected?.call(index);
   }
 
-  /// 主键盘焦点是否落在已选段上（等宽形态里每段一个停靠点）。
-  bool _selectedSegmentFocused() {
-    final FocusNode? focused = FocusManager.instance.primaryFocus;
-    final RenderObject? box = context.findRenderObject();
-    if (focused == null || box is! RenderBox || !box.hasSize) return false;
-    final Offset local = box.globalToLocal(focused.rect.center);
-    final double along;
-    if (widget.direction == Axis.vertical) {
-      along = local.dy;
-    } else {
-      along = Directionality.of(context) == TextDirection.rtl
-          ? box.size.width - local.dx
-          : local.dx;
-    }
-    double start = _inset;
-    for (int i = 0; i < _extents.length; i++) {
-      if (along >= start && along < start + _extents[i]) {
-        return i == widget.selectedIndex;
-      }
-      start += _extents[i];
-    }
-    return false;
+  /// 键盘 / 手柄 / 读屏激活一段，与点按同一结果：已选段只在 [notifyReselect] 时
+  /// 回调。
+  void _activate(int index) {
+    if (index == widget.selectedIndex && !widget.notifyReselect) return;
+    _select(index);
   }
 
-  KeyEventResult _onKey(FocusNode node, KeyEvent event) {
+  /// 滚动形态整条一个停靠点：←/→ 换段。
+  KeyEventResult _onScrollKey(FocusNode node, KeyEvent event) {
     if (!_enabled || event is KeyUpEvent) return KeyEventResult.ignored;
     final LogicalKeyboardKey key = event.logicalKey;
-    if (key == LogicalKeyboardKey.enter ||
-        key == LogicalKeyboardKey.numpadEnter) {
-      if (!widget.notifyReselect ||
-          !(node.hasPrimaryFocus || _selectedSegmentFocused())) {
-        return KeyEventResult.ignored;
-      }
-      widget.onSelected?.call(widget.selectedIndex);
-      return KeyEventResult.handled;
-    }
-    if (!_scrolling || !node.hasPrimaryFocus) return KeyEventResult.ignored;
     final bool rtl = Directionality.of(context) == TextDirection.rtl;
     final int step;
     if (key == LogicalKeyboardKey.arrowRight) {
@@ -3143,21 +3118,30 @@ class _FushiAppleSegmentedControlState
     required double? crossExtent,
   }) {
     final bool vertical = widget.direction == Axis.vertical;
-    return _wrap(
+    // 库的段在内部比较「已选就不回调」，它自己的焦点动作外面拦不到：要通知
+    // reselect 时，焦点与读屏由 [_hoverLayer] 里逐段的 [GlassFocusRegion] 接。
+    final bool ownFocus = _ownsSegmentFocus;
+    return _layered(
       extents: extents,
       scrolling: false,
-      control: GlassSegmentedControl(
-        key: ValueKey<(bool, int)>((false, _revision)),
-        segments: widget.segments.map(_segment).toList(),
-        selectedIndex: widget.selectedIndex,
-        onSegmentSelected: _select,
-        direction: widget.direction,
-        height: vertical ? crossExtent! : widget.height,
-        segmentExtent: vertical ? widget.height : null,
-        borderRadius: vertical ? 12 : widget.height / 2,
-        selectedTextStyle: widget.selectedStyle,
-        unselectedTextStyle: widget.unselectedStyle,
-        enabled: _enabled,
+      control: ExcludeFocus(
+        excluding: ownFocus,
+        child: ExcludeSemantics(
+          excluding: ownFocus,
+          child: GlassSegmentedControl(
+            key: ValueKey<(bool, int)>((false, _revision)),
+            segments: widget.segments.map(_segment).toList(),
+            selectedIndex: widget.selectedIndex,
+            onSegmentSelected: _select,
+            direction: widget.direction,
+            height: vertical ? crossExtent! : widget.height,
+            segmentExtent: vertical ? widget.height : null,
+            borderRadius: vertical ? 12 : widget.height / 2,
+            selectedTextStyle: widget.selectedStyle,
+            unselectedTextStyle: widget.unselectedStyle,
+            enabled: _enabled,
+          ),
+        ),
       ),
     );
   }
@@ -3166,48 +3150,59 @@ class _FushiAppleSegmentedControlState
     required List<double> content,
     required double padding,
   }) {
-    return _wrap(
-      extents: <double>[for (final double c in content) c + padding * 2],
-      scrolling: true,
-      control: GlassSegmentedControl.scrollable(
-        key: ValueKey<(bool, int)>((true, _revision)),
-        segments: widget.segments.map(_segment).toList(),
-        selectedIndex: widget.selectedIndex,
-        onSegmentSelected: _select,
-        height: widget.height,
-        borderRadius: widget.height / 2,
-        labelPadding: EdgeInsets.symmetric(horizontal: padding),
-        scrollController: _scroll,
-        selectedTextStyle: widget.selectedStyle,
-        unselectedTextStyle: widget.unselectedStyle,
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: _onScrollKey,
+      child: GlassFocusRegion(
         enabled: _enabled,
+        shape: LiquidRoundedSuperellipse(borderRadius: widget.height / 2),
+        onKeyboardActivate: () => _activate(widget.selectedIndex),
+        child: _layered(
+          extents: <double>[for (final double c in content) c + padding * 2],
+          scrolling: true,
+          // 滚动件住在控件里：鼠标按住横拖也要能滚到放不下的段，还有内容的
+          // 那一侧淡出。
+          control: FushiHorizontalEdgeFade(
+            child: HorizontalDragScrollable(
+              child: GlassSegmentedControl.scrollable(
+                key: ValueKey<(bool, int)>((true, _revision)),
+                segments: widget.segments.map(_segment).toList(),
+                selectedIndex: widget.selectedIndex,
+                onSegmentSelected: _select,
+                height: widget.height,
+                borderRadius: widget.height / 2,
+                labelPadding: EdgeInsets.symmetric(horizontal: padding),
+                scrollController: _scroll,
+                selectedTextStyle: widget.selectedStyle,
+                unselectedTextStyle: widget.unselectedStyle,
+                enabled: _enabled,
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
 
-  /// 库控件外面补键盘与指针行为。
-  Widget _wrap({
+  /// 等宽形态里焦点停靠点与读屏节点是否由 [_hoverLayer] 给。
+  bool get _ownsSegmentFocus => _enabled && widget.notifyReselect;
+
+  Widget _layered({
     required List<double> extents,
     required bool scrolling,
     required Widget control,
-  }) {
-    _extents = extents;
-    _scrolling = scrolling;
-    final Widget? hover = _hoverLayer(extents, scrolling: scrolling);
-    return Focus(
-      canRequestFocus: scrolling && _enabled,
-      skipTraversal: !scrolling,
-      onKeyEvent: _onKey,
-      child: Stack(
-        fit: StackFit.passthrough,
-        clipBehavior: Clip.none,
-        children: <Widget>[control, ?hover],
-      ),
-    );
-  }
+  }) => Stack(
+    fit: StackFit.passthrough,
+    clipBehavior: Clip.none,
+    children: <Widget>[
+      control,
+      ?_hoverLayer(extents, scrolling: scrolling),
+    ],
+  );
 
-  /// 盖在库控件上、指针照样穿到下面的一层：每段一格，挂悬停提示与「点已选段」。
-  /// null = 两样都用不上。
+  /// 盖在库控件上、指针照样穿到下面的一层：每段一格，挂悬停提示与「点 / 激活
+  /// 已选段」。null = 两样都用不上。
   Widget? _hoverLayer(List<double> extents, {required bool scrolling}) {
     bool hasTooltip(FushiAppleSegmentData s) =>
         s.tooltip != null && s.tooltip != s.label;
@@ -3223,12 +3218,17 @@ class _FushiAppleSegmentedControlState
           SizedBox(
             width: vertical ? null : extents[i],
             height: vertical ? extents[i] : null,
-            child: _hoverCell(i, hasTooltip(widget.segments[i])),
+            child: _hoverCell(
+              i,
+              tooltip: hasTooltip(widget.segments[i]),
+              focusable: !scrolling && _ownsSegmentFocus,
+            ),
           ),
       ],
     );
     return Positioned.fill(
       child: ExcludeSemantics(
+        excluding: scrolling || !_ownsSegmentFocus,
         child: _HitPassThrough(
           child: Padding(
             padding: vertical
@@ -3243,9 +3243,13 @@ class _FushiAppleSegmentedControlState
                     child: ListenableBuilder(
                       listenable: _scroll,
                       builder: (BuildContext context, Widget? child) {
-                        final double offset = _scroll.hasClients
-                            ? _scroll.offset
-                            : 0;
+                        // 库换透镜层时新旧两个滚动件会同时挂在这个控制器上。
+                        final double offset =
+                            _scroll.positions
+                                .where((ScrollPosition p) => p.hasPixels)
+                                .lastOrNull
+                                ?.pixels ??
+                            0;
                         final bool rtl =
                             Directionality.of(context) == TextDirection.rtl;
                         return Transform.translate(
@@ -3262,8 +3266,27 @@ class _FushiAppleSegmentedControlState
     );
   }
 
-  Widget _hoverCell(int index, bool tooltip) {
+  Widget _hoverCell(
+    int index, {
+    required bool tooltip,
+    required bool focusable,
+  }) {
+    final FushiAppleSegmentData data = widget.segments[index];
     Widget cell = const SizedBox.expand();
+    if (focusable) {
+      cell = GlassFocusRegion(
+        enabled: data.enabled,
+        isButton: true,
+        tracksSelection: true,
+        isSelected: index == widget.selectedIndex,
+        semanticLabel: (data.label ?? '').isEmpty ? data.tooltip : data.label,
+        onKeyboardActivate: () => _activate(index),
+        semanticOnTap: data.enabled ? () => _activate(index) : null,
+        // 与库的段同一枚焦点环形状。
+        shape: const LiquidRoundedRectangle(borderRadius: 8),
+        child: cell,
+      );
+    }
     if (widget.notifyReselect) {
       cell = Listener(
         behavior: HitTestBehavior.opaque,
@@ -3287,7 +3310,7 @@ class _FushiAppleSegmentedControlState
       );
     }
     if (!tooltip) return cell;
-    return FushiTooltip(message: widget.segments[index].tooltip, child: cell);
+    return FushiTooltip(message: data.tooltip, child: cell);
   }
 }
 

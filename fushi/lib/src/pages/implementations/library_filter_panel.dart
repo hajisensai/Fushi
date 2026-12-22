@@ -313,6 +313,31 @@ class _LibraryFilterPopover extends StatefulWidget {
   State<_LibraryFilterPopover> createState() => _LibraryFilterPopoverState();
 }
 
+/// [child] 第一次排好版后调一次 [onMounted]。
+class _AfterMount extends StatefulWidget {
+  const _AfterMount({required this.onMounted, required this.child});
+
+  final VoidCallback onMounted;
+  final Widget child;
+
+  @override
+  State<_AfterMount> createState() => _AfterMountState();
+}
+
+class _AfterMountState extends State<_AfterMount>
+    with StateResourceScope<_AfterMount> {
+  @override
+  void initState() {
+    super.initState();
+    schedulePostFrame((_) {
+      if (mounted) widget.onMounted();
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 class _LibraryFilterPopoverState extends State<_LibraryFilterPopover>
     with StateResourceScope<_LibraryFilterPopover> {
   final FocusNode _contentNode = FocusNode(
@@ -362,7 +387,10 @@ class _LibraryFilterPopoverState extends State<_LibraryFilterPopover>
                   label: widget.title,
                   child: ConstrainedBox(
                     constraints: BoxConstraints(maxHeight: maxHeight),
-                    child: _buildApplePanel(context),
+                    child: _AfterMount(
+                      onMounted: _focusFirst,
+                      child: _buildApplePanel(context),
+                    ),
                   ),
                 ),
           ),
@@ -378,16 +406,20 @@ class _LibraryFilterPopoverState extends State<_LibraryFilterPopover>
     schedulePostFrame((_) {
       if (mounted) _popover.open();
     });
-    // 打开即把焦点放到面板首项（第一枚 chip），键盘 / 手柄不必先按一次 Tab。
-    schedulePostFrame((_) {
-      if (!mounted) return;
-      for (final FocusNode node in _contentNode.traversalDescendants) {
-        if (node.canRequestFocus) {
-          node.requestFocus();
-          return;
-        }
-      }
-    });
+    // Apple 的内容等弹层展开才挂上，由 [_AfterMount] 触发。
+    schedulePostFrame((_) => _focusFirst());
+  }
+
+  /// 打开即把焦点放到面板首项（第一枚 chip），键盘 / 手柄不必先按一次 Tab。
+  void _focusFirst() {
+    if (!mounted) return;
+    // 遍历序按挂载先后，弹层展开时重挂过就不再是从上到下，所以按位置挑。
+    final List<FocusNode> nodes = _contentNode.traversalDescendants.toList()
+      ..sort((FocusNode a, FocusNode b) {
+        final int row = a.rect.top.compareTo(b.rect.top);
+        return row != 0 ? row : a.rect.left.compareTo(b.rect.left);
+      });
+    nodes.firstOrNull?.requestFocus();
   }
 
   @override

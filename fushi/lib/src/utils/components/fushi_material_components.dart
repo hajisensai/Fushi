@@ -3391,6 +3391,7 @@ Widget _buildSwatchInteractive(
               padding: EdgeInsets.zero,
               minimumSize: Size.zero,
               borderRadius: inkRadius,
+              focusColor: appleColorsOf(context).accent,
               mouseCursor: SystemMouseCursors.click,
               onPressed: onTap,
               onLongPress: onLongPress,

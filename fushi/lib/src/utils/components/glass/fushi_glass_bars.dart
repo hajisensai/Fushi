@@ -1711,9 +1711,6 @@ class FushiShellLargeTitleBar extends StatelessWidget {
 /// 实际会放不下。
 const double kFushiAppleTabContentInset = 6.0;
 
-/// Apple 分段页签在 label 内边距之内、文字两侧各再留的内衬。量页签宽度的调用方
-/// （`LibrarySectionTabs` 的铺满判据）必须把它算进去，否则判「放得下」的一档
-/// 实际会把文字挤到渐隐截断。
 /// Apple 分段页签的首选左右内边距；铺满档放不下时最多收到 [_kAppleTabMinPadding]。
 const double _kAppleTabPadding = 12.0;
 const double _kAppleTabMinPadding = 4.0;

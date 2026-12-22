@@ -1394,12 +1394,11 @@ packages:
     source: hosted
     version: "2.1.0"
   liquid_glass_widgets:
-    dependency: transitive
+    dependency: "direct overridden"
     description:
-      name: liquid_glass_widgets
-      sha256: "013d252e7462618ef399e80b6af58f019f4d78275fc904a8088030777d66cccb"
-      url: "https://pub.dev"
-    source: hosted
+      path: ".dart_tool/fushi_patched/liquid_glass_widgets"
+      relative: true
+    source: path
     version: "1.30.0"
   list_counter:
     dependency: transitive

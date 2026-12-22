@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
+import 'package:fushi/src/utils/components/fushi_horizontal_edge_fade.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
@@ -71,9 +72,9 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
   }
 
-  // 玻璃下复选 / 单选的可交互外壳（iOS 圆形勾选，不是玻璃按钮）。
+  // 玻璃下复选 / 单选是 cupertino_ui 的实色控件，不是玻璃按钮。
   Finder toggleHits() => find.byWidgetPredicate(
-    (Widget w) => w.runtimeType.toString() == '_AppleToggleHit',
+    (Widget w) => w is CupertinoCheckbox || w is CupertinoRadio,
   );
 
   group('FushiSwitch', () {
@@ -373,17 +374,23 @@ void main() {
       expect(find.byType(Checkbox), findsNothing);
       expect(find.byType(GlassButton), findsNothing);
       expect(toggleHits(), findsOneWidget);
+      CupertinoCheckbox box() =>
+          tester.widget<CupertinoCheckbox>(find.byType(CupertinoCheckbox));
+      expect(box().value, isFalse);
+      // 触屏是 iOS 圆形勾选，不是 macOS 圆角方框。
+      expect(box().shape, isA<CircleBorder>());
 
       await tester.tap(toggleHits());
       await settle(tester);
       expect(value, isTrue);
-      expect(find.byIcon(CupertinoIcons.checkmark), findsOneWidget);
+      expect(box().value, isTrue);
 
       await pressEnter(tester, node);
       await settle(tester);
       expect(value, isNull);
-      // 部分选中画白色短横，不是对勾。
-      expect(find.byIcon(CupertinoIcons.checkmark), findsNothing);
+      // 部分选中（短横）是库控件的 null 值，不是选中也不是未选中。
+      expect(box().tristate, isTrue);
+      expect(box().value, isNull);
 
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await settle(tester);
@@ -516,11 +523,24 @@ void main() {
       expect(find.byType(ListTile), findsNothing);
       expect(find.byType(GlassListTile), findsOneWidget);
       expect(find.byType(GlassButton), findsNothing);
-      expect(toggleHits(), findsNothing);
+      // 行内勾选只展示：不占焦点停靠点、不单独进读屏。
+      final Finder box = find.byType(CupertinoCheckbox);
+      expect(box, findsOneWidget);
+      final FocusNode boxNode = Focus.of(
+        tester.element(
+          find.descendant(of: box, matching: find.byType(CustomPaint)).first,
+        ),
+      );
+      expect(boxNode.canRequestFocus && boxNode != node, isFalse);
+      expect(
+        find.ancestor(of: box, matching: find.byType(ExcludeSemantics)),
+        findsWidgets,
+      );
 
       await tester.tap(find.text('Row'));
       await settle(tester);
       expect(value, isTrue);
+      expect(tester.widget<CupertinoCheckbox>(box).value, isTrue);
 
       await pressEnter(tester, node);
       await settle(tester);
@@ -577,10 +597,18 @@ void main() {
       expect(find.byType(RadioListTile<int>), findsNothing);
       expect(find.byType(Radio<int>), findsNothing);
       expect(find.byType(GlassListTile), findsNWidgets(2));
-      expect(find.byIcon(CupertinoIcons.checkmark), findsOneWidget);
+      // iOS 单选行：库单选的对勾样式，只有选中那行的组值为真。
+      List<bool> checks() => <bool>[
+        for (final CupertinoRadio<bool> r
+            in tester.widgetList<CupertinoRadio<bool>>(
+              find.byType(CupertinoRadio<bool>),
+            ))
+          r.useCheckmarkStyle && r.groupRegistry!.groupValue == r.value,
+      ];
+      expect(checks(), <bool>[true, false]);
       // 对勾在行尾（标题右侧）。
       expect(
-        tester.getCenter(find.byIcon(CupertinoIcons.checkmark)).dx,
+        tester.getCenter(find.byType(CupertinoRadio<bool>).first).dx,
         greaterThan(tester.getCenter(find.text('One')).dx),
       );
 
@@ -738,6 +766,97 @@ void main() {
       expect(selected, <String>{'c'});
     });
 
+    // 点已选段会通知（页面拿它回到顶部 / 收起），键盘 Enter 与手柄 A 激活已选段
+    // 也要通知。手柄直接对持焦控件派发 ActivateIntent，不经过按键事件。
+    for (final double width in <double>[480, 170]) {
+      testWidgets('glass notifyReselect: Enter and gamepad A on the selected '
+          'segment (width $width)', (WidgetTester tester) async {
+        Set<String> selected = <String>{'a'};
+        final List<Set<String>> calls = <Set<String>>[];
+        await pumpHost(
+          tester,
+          (StateSetter setState) => Center(
+            child: SizedBox(
+              width: width,
+              child: FushiSegmentedButton<String>(
+                segments: segments,
+                selected: selected,
+                notifyReselect: true,
+                onSelectionChanged: (Set<String> s) {
+                  calls.add(s);
+                  setState(() => selected = s);
+                },
+              ),
+            ),
+          ),
+          glass: true,
+        );
+        final bool scrolls = find
+            .byType(FushiHorizontalEdgeFade)
+            .evaluate()
+            .isNotEmpty;
+        expect(scrolls, width < 200);
+
+        await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+        await tester.pump();
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        expect(calls, <Set<String>>[
+          <String>{'a'},
+        ]);
+        Actions.maybeInvoke<ActivateIntent>(
+          FocusManager.instance.primaryFocus!.context!,
+          const ActivateIntent(),
+        );
+        await tester.pump();
+        expect(calls, hasLength(2));
+        expect(calls.last, <String>{'a'});
+
+        // 换到第二段：等宽形态每段一个停靠点，滚动形态整条一个、←/→ 换段。
+        if (scrolls) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        } else {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
+          await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        }
+        await settle(tester);
+        expect(selected, <String>{'b'});
+        expect(calls, hasLength(3));
+      });
+    }
+
+    testWidgets('glass notifyReselect keeps one labelled node per segment', (
+      WidgetTester tester,
+    ) async {
+      final SemanticsHandle semantics = tester.ensureSemantics();
+      final List<Set<String>> calls = <Set<String>>[];
+      await pumpHost(
+        tester,
+        (_) => FushiSegmentedButton<String>(
+          segments: segments,
+          selected: const <String>{'a'},
+          notifyReselect: true,
+          onSelectionChanged: calls.add,
+        ),
+        glass: true,
+      );
+      for (final String label in <String>['Alpha', 'Beta', 'Gamma']) {
+        expect(find.semantics.byLabel(label), findsOne);
+        expect(
+          tester.getSemantics(find.bySemanticsLabel(label)),
+          isSemantics(
+            label: label,
+            isButton: true,
+            isFocusable: true,
+            hasTapAction: true,
+            isSelected: label == 'Alpha',
+          ),
+        );
+      }
+      semantics.dispose();
+    });
+
     testWidgets('glass multi select uses an iOS segmented row', (
       WidgetTester tester,
     ) async {
@@ -758,8 +877,14 @@ void main() {
         findsNothing,
       );
       expect(find.byType(FushiAppleSegmentedControl), findsNothing);
-      expect(find.byType(GlassButton), findsNothing);
-      // iOS 分段不画 M3 选中对勾：选中只靠滑块。
+      // 每段一枚库的实色开关钮（Toggle(.button)），不是玻璃。
+      final Finder toggles = find.byType(GlassToggle);
+      expect(toggles, findsNWidgets(3));
+      for (final GlassToggle g in tester.widgetList<GlassToggle>(toggles)) {
+        expect(g.surfaceStyle, GlassSurfaceStyle.solid);
+      }
+      expect(find.byType(AdaptiveGlass), findsNothing);
+      // iOS 分段不画 M3 选中对勾：选中只靠底色。
       expect(find.byIcon(CupertinoIcons.checkmark), findsNothing);
 
       await tester.tap(find.text('Gamma'));
@@ -875,7 +1000,15 @@ void main() {
         expect(find.byType(type), findsNothing, reason: '$type');
       }
       expect(find.byType(FushiAppleSwitch), findsNWidgets(2));
-      expect(find.byType(FushiAppleSlider), findsOneWidget);
+      // 单滑块 1 条 + 区间滑块两端各 1 条。
+      expect(
+        find.descendant(
+          of: find.byType(FushiRangeSlider),
+          matching: find.byType(FushiAppleSlider),
+        ),
+        findsNWidgets(2),
+      );
+      expect(find.byType(FushiAppleSlider), findsNWidgets(3));
       expect(find.byType(GlassListTile), findsNWidgets(3));
       expect(find.byType(FushiAppleSegmentedControl), findsOneWidget);
     });

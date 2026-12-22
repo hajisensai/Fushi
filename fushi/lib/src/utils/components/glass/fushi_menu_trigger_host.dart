@@ -10,7 +10,7 @@ import 'package:liquid_glass_widgets/utils/liquid_morph_physics.dart';
 ///
 /// 库的 `GlassMenu` 只能隐藏 / 反冲**交给它的** trigger，而我们的菜单是路由、
 /// 按钮留在下面的页面里。[FushiMenuTriggerHost] 把按钮外观包一层，菜单路由
-/// 打开时经 [RenderFushiMenuTriggerHost.of] 找到它、挂上 [FushiMenuTriggerMorph]：
+/// 打开时经 [FushiMenuTriggerRef] 找到它、挂上 [FushiMenuTriggerMorph]：
 /// 按钮在水滴带走它时隐去，收回时再现、被轻轻顶一下。调用点不用改。
 class FushiMenuTriggerHost extends SingleChildRenderObjectWidget {
   const FushiMenuTriggerHost({required Widget super.child, super.key});
@@ -83,8 +83,48 @@ class FushiMenuTriggerMorph extends ChangeNotifier {
   }
 }
 
+/// 菜单对触发按钮外壳的持有。菜单活得可以比按钮久（菜单开着时页面重建把按钮换掉、
+/// 整页卸载），所以菜单从不直接存渲染对象：外壳知道谁持有自己，销毁时把这里的
+/// [host] 清掉，之后形变就只剩菜单自己那一半。用完 [release]。
+class FushiMenuTriggerRef {
+  FushiMenuTriggerRef._(RenderFushiMenuTriggerHost this._host) {
+    _host!._refs.add(this);
+  }
+
+  /// 见 [RenderFushiMenuTriggerHost.of]；锚点不是按钮时为 null。
+  static FushiMenuTriggerRef? of(RenderObject? anchor) {
+    final RenderFushiMenuTriggerHost? host = RenderFushiMenuTriggerHost.of(
+      anchor,
+    );
+    return host == null ? null : FushiMenuTriggerRef._(host);
+  }
+
+  RenderFushiMenuTriggerHost? _host;
+
+  /// 还活着的外壳；按钮已销毁或已 [release] 时为 null。
+  RenderFushiMenuTriggerHost? get host => _host;
+
+  FushiMenuTriggerMorph? _morph;
+
+  /// 让按钮跟着 [morph] 画。
+  void drive(FushiMenuTriggerMorph morph) {
+    _morph = morph;
+    _host?.morph = morph;
+  }
+
+  /// 不再驱动这枚按钮；已被别的菜单接管的不动。
+  void release() {
+    final RenderFushiMenuTriggerHost? host = _host;
+    _host = null;
+    if (host == null) return;
+    host._refs.remove(this);
+    if (_morph != null && identical(host.morph, _morph)) host.morph = null;
+  }
+}
+
 class RenderFushiMenuTriggerHost extends RenderProxyBox {
   FushiMenuTriggerMorph? _morph;
+  final Set<FushiMenuTriggerRef> _refs = <FushiMenuTriggerRef>{};
 
   /// 挂上 / 摘下形变。同一按钮上一次收回还没播完又被打开时，新的直接接管。
   FushiMenuTriggerMorph? get morph => _morph;
@@ -155,10 +195,13 @@ class RenderFushiMenuTriggerHost extends RenderProxyBox {
     super.detach();
   }
 
-  /// 整页拆掉时按钮可能先于菜单销毁：由宿主自己解绑，菜单收尾时就不会再来碰
-  /// 已销毁的渲染对象（监听已在 [detach] 摘掉）。
+  /// 按钮可能先于菜单销毁：清掉所有持有（监听已在 [detach] 摘掉）。
   @override
   void dispose() {
+    for (final FushiMenuTriggerRef ref in _refs) {
+      ref._host = null;
+    }
+    _refs.clear();
     _morph = null;
     super.dispose();
   }

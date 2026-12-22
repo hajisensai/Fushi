@@ -220,6 +220,7 @@ class FushiAppleNotice extends StatelessWidget {
                       vertical: 6,
                     ),
                     minimumSize: const Size(32, 32),
+                    focusColor: apple.accent,
                     onPressed: action.onPressed,
                     child: Text(
                       action.label,

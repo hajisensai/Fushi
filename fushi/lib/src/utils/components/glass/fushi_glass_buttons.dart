@@ -754,6 +754,31 @@ ButtonStyle _md3DestructiveStyle(
   );
 }
 
+/// 直接用 [CupertinoButton] 的地方必须包的一层：禁用时它仍注册点按识别器，读屏
+/// 树上留着一个点了没反应的 tap 动作，也不报 disabled。[AbsorbPointer] 连同动作
+/// 一起去掉（层恒在，启停切换不重挂按钮、不丢焦点），[Semantics] 报启用状态。
+class FushiCupertinoButtonGate extends StatelessWidget {
+  const FushiCupertinoButtonGate({
+    super.key,
+    required this.enabled,
+    this.label,
+    required this.child,
+  });
+
+  final bool enabled;
+
+  /// 按钮的读屏名称；null = 由内容自己给。
+  final String? label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    enabled: enabled,
+    label: label,
+    child: AbsorbPointer(absorbing: !enabled, child: child),
+  );
+}
+
 /// iOS 的 `.plain` / `.bordered` / `.borderedProminent` 按钮：cupertino_ui 的
 /// [CupertinoButton]（按下整体变淡、键盘焦点描边、[ActivateIntent] 都由它做）。
 /// [fill] = 实色底，null = 无底。这里只补它没有的几项：桌面悬停底色、enabled /
@@ -814,7 +839,7 @@ class _FushiPlainButtonState extends State<FushiPlainButton> {
                   fill,
                 ));
     return FushiMenuTriggerHost(
-      child: Semantics(
+      child: FushiCupertinoButtonGate(
         enabled: enabled,
         label: widget.semanticLabel,
         child: MouseRegion(

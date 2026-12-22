@@ -14,7 +14,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:liquid_glass_widgets/liquid_glass_widgets.dart' show GlassTip;
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassContainer, GlassMenuLabel, GlassTip;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -489,8 +490,21 @@ void main() {
           await tester.pump();
         }
 
+        // Apple 的 alert 是库的 GlassDialog，动作只收文字、挂不了 key：按标签找。
+        Finder action(String key) => apple
+            ? find.descendant(
+                of: dialog,
+                matching: find.text(switch (key) {
+                  'srs-settings-unsaved-cancel' => t.cancel,
+                  'srs-settings-unsaved-discard' =>
+                    t.srs_deck_settings_unsaved_discard,
+                  'srs-settings-unsaved-save' => t.srs_settings_save,
+                  _ => throw ArgumentError.value(key),
+                }),
+              )
+            : find.byKey(ValueKey<String>(key));
         Future<void> choose(String key) async {
-          await tester.tap(find.byKey(ValueKey<String>(key)));
+          await tester.tap(action(key));
           await _settle(tester);
         }
 
@@ -532,9 +546,7 @@ void main() {
         expect(dialog, findsOneWidget);
         await srsUntilWritten(
           tester,
-          () => tester.tap(
-            find.byKey(const ValueKey<String>('srs-settings-unsaved-save')),
-          ),
+          () => tester.tap(action('srs-settings-unsaved-save')),
         );
         expect(dialog, findsNothing);
         expect(page, findsNothing);
@@ -4730,8 +4742,20 @@ void _appleHomeTests() {
       ]) {
         expect(find.byKey(ValueKey<String>(key)), findsOneWidget, reason: key);
       }
-      expect(find.text(t.srs_home_menu_sync), findsOneWidget);
-      expect(find.text(t.srs_home_menu_data), findsOneWidget);
+      // 节标题是库的 GlassMenuLabel，西文一律大写。
+      for (final String section in <String>[
+        t.srs_home_menu_sync,
+        t.srs_home_menu_data,
+      ]) {
+        expect(
+          find.descendant(
+            of: find.byType(GlassMenuLabel),
+            matching: find.text(section.toUpperCase()),
+          ),
+          findsOneWidget,
+          reason: section,
+        );
+      }
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await _settle(tester);
       await _unmount(tester);
@@ -4817,10 +4841,7 @@ void _appleHomeTests() {
         find.descendant(
           of: row(b),
           matching: find.byWidgetPredicate(
-            (Widget w) =>
-                w is DecoratedBox &&
-                w.decoration is BoxDecoration &&
-                (w.decoration as BoxDecoration).color == neutral,
+            (Widget w) => w is GlassContainer && w.color == neutral,
           ),
         ),
         findsOneWidget,

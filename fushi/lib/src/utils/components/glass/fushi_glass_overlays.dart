@@ -1098,22 +1098,26 @@ class FushiSimpleDialogOption extends StatelessWidget {
     final Color fg = onPressed != null ? apple.label : apple.tertiaryLabel;
     return Padding(
       padding: EdgeInsets.symmetric(horizontal: compact ? 8 * macScale : 10),
-      child: CupertinoButton(
-        onPressed: onPressed,
-        minimumSize: Size(0, compact ? 36 * macScale : 44),
-        borderRadius: BorderRadius.circular(compact ? 8 * macScale : 12),
-        alignment: AlignmentDirectional.centerStart,
-        padding:
-            padding ??
-            EdgeInsets.symmetric(
-              vertical: 6,
-              horizontal: compact ? 12 * macScale : 14,
+      child: FushiCupertinoButtonGate(
+        enabled: onPressed != null,
+        child: CupertinoButton(
+          onPressed: onPressed,
+          focusColor: apple.accent,
+          minimumSize: Size(0, compact ? 36 * macScale : 44),
+          borderRadius: BorderRadius.circular(compact ? 8 * macScale : 12),
+          alignment: AlignmentDirectional.centerStart,
+          padding:
+              padding ??
+              EdgeInsets.symmetric(
+                vertical: 6,
+                horizontal: compact ? 12 * macScale : 14,
+              ),
+          child: IconTheme.merge(
+            data: IconThemeData(color: fg),
+            child: DefaultTextStyle(
+              style: DefaultTextStyle.of(context).style.copyWith(color: fg),
+              child: child ?? const SizedBox.shrink(),
             ),
-        child: IconTheme.merge(
-          data: IconThemeData(color: fg),
-          child: DefaultTextStyle(
-            style: DefaultTextStyle.of(context).style.copyWith(color: fg),
-            child: child ?? const SizedBox.shrink(),
           ),
         ),
       ),
@@ -1481,7 +1485,7 @@ Future<T?> showFushiMenu<T>({
   final _FushiMenuRoute<T> route = _FushiMenuRoute<T>(
     apple: apple,
     triggerHost: apple
-        ? RenderFushiMenuTriggerHost.of(context.findRenderObject())
+        ? FushiMenuTriggerRef.of(context.findRenderObject())
         : null,
     focusItemOnOpen: keyboardOpened,
     positionBuilder: positionBuilder,
@@ -1556,7 +1560,7 @@ class _FushiMenuRoute<T> extends PopupRoute<T>
   bool get usesGlassMenu => apple;
 
   /// Apple：菜单从哪枚按钮长出来（null = 锚点不是按钮，菜单从零长出）。
-  final RenderFushiMenuTriggerHost? triggerHost;
+  final FushiMenuTriggerRef? triggerHost;
 
   /// 打开时是否把焦点落进菜单项（当前项，否则第一项）。
   final bool focusItemOnOpen;
@@ -1660,6 +1664,7 @@ class _FushiMenuRoute<T> extends PopupRoute<T>
   void dispose() {
     // Navigator 整体销毁时路由只 dispose、不 didComplete：这里兜住，登记不泄漏。
     _releasePresence();
+    triggerHost?.release();
     _progress?.dispose();
     _opacity?.dispose();
     super.dispose();
@@ -1739,12 +1744,12 @@ class _FushiGlassMenuPage<T> extends StatefulWidget {
 
 class _FushiGlassMenuPageState<T> extends State<_FushiGlassMenuPage<T>> {
   /// 锚点就是那枚按钮时的宿主与它的矩形。
-  RenderFushiMenuTriggerHost? _host;
+  FushiMenuTriggerRef? _host;
   late final Rect _origin = _resolveOrigin();
 
   Rect _resolveOrigin() {
     final Rect anchor = widget.anchor;
-    final RenderFushiMenuTriggerHost? host = widget.route.triggerHost;
+    final RenderFushiMenuTriggerHost? host = widget.route.triggerHost?.host;
     final RenderBox? overlay = _menuOverlayBox(context);
     if (host != null && host.attached && host.hasSize && overlay != null) {
       final Rect rect = MatrixUtils.transformRect(
@@ -1753,7 +1758,7 @@ class _FushiGlassMenuPageState<T> extends State<_FushiGlassMenuPage<T>> {
       );
       // 调用方锚在按钮的一条边上（rect 参数）时不算从按钮长出。
       if (fushiRectOverlap(rect, anchor) >= 0.6) {
-        _host = host;
+        _host = widget.route.triggerHost;
         return rect;
       }
     }

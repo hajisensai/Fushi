@@ -1017,8 +1017,8 @@ class _GlassExpansionTileState extends State<_GlassExpansionTile>
   late bool _closed;
 
   /// 展开 / 收起时长，经 [fushiMotionDuration]：墨水屏与系统「减弱动态效果」下
-  /// 瞬时到位。
-  Duration _duration = _kExpand;
+  /// 瞬时到位。首次 build 前由 [didChangeDependencies] 定下。
+  Duration _duration = Duration.zero;
 
   FushiExpansionTile get _c => widget.config;
 

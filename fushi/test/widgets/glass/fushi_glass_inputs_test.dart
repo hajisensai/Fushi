@@ -121,7 +121,8 @@ void main() {
         // iOS 27 / macOS 27 搜索框（UISearchTextField / NSSearchField）：
         // tertiarySystemFill 实色胶囊，不画玻璃 bezel（d895134b830）。
         expect(find.byType(GlassContainer), findsNothing);
-        expect(find.byType(CupertinoTextField), findsOneWidget);
+        final Finder shell = find.byType(CupertinoTextField);
+        expect(shell, findsOneWidget);
         expect(find.text('Name'), findsOneWidget);
         expect(find.text('Type here'), findsOneWidget);
         expect(find.text('Helper line'), findsOneWidget);
@@ -130,23 +131,13 @@ void main() {
         expect(find.byIcon(Icons.search), findsNothing);
         expect(find.byIcon(CupertinoIcons.search), findsOneWidget);
         expect(find.byIcon(Icons.clear), findsOneWidget);
-        final Finder shell = find.ancestor(
-          of: find.byType(CupertinoTextField),
-          matching: find.byWidgetPredicate(
-            (Widget w) =>
-                w is AnimatedContainer &&
-                w.decoration is BoxDecoration &&
-                (w.decoration! as BoxDecoration).borderRadius ==
-                    BorderRadius.circular(18),
-          ),
-        );
-        expect(shell, findsOneWidget);
+        // 底框由输入框自己的 decoration 画。
+        final BoxDecoration deco = tester
+            .widget<CupertinoTextField>(shell)
+            .decoration!;
+        expect(deco.borderRadius, BorderRadius.circular(18));
+        expect(deco.color, appleColorsOf(tester.element(shell)).tertiaryFill);
         expect(tester.getSize(shell).height, 36);
-        expect(
-          (tester.widget<AnimatedContainer>(shell).decoration! as BoxDecoration)
-              .color,
-          appleColorsOf(tester.element(shell)).tertiaryFill,
-        );
       },
     );
 
@@ -161,15 +152,9 @@ void main() {
         glass: true,
       );
       final BuildContext ctx = tester.element(find.byType(CupertinoTextField));
-      final AnimatedContainer shell = tester.widget<AnimatedContainer>(
-        find
-            .ancestor(
-              of: find.byType(CupertinoTextField),
-              matching: find.byType(AnimatedContainer),
-            )
-            .first,
-      );
-      final BoxDecoration deco = shell.decoration! as BoxDecoration;
+      final BoxDecoration deco = tester
+          .widget<CupertinoTextField>(find.byType(CupertinoTextField))
+          .decoration!;
       expect(deco.color, appleColorsOf(ctx).tertiaryFill);
       expect(deco.borderRadius, BorderRadius.circular(10));
       expect(deco.border, isNull);

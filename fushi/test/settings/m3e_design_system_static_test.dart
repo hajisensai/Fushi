@@ -819,9 +819,7 @@ class AnotherPopupPart {
       'lib/src/utils/components/fushi_material_components.dart':
           'Shared MD3 component implementation may map tokens to framework widgets.',
       'lib/src/utils/components/settings_shared.dart':
-          'Shared adaptive settings primitives own compact settings controls '
-          '(including the Apple pop-up button and macOS 27 stepper capsule '
-          'radii).',
+          'Shared adaptive settings primitives own compact settings controls.',
       'lib/src/media/music/lyrics/karaoke/karaoke_appearance.dart':
           'Karaoke lyrics are content, not chrome: the main-line size is the '
           'user-adjustable lyric font size (KaraokeLyricsAppearance.fontSize, '
@@ -1884,7 +1882,6 @@ class AnotherPopupPart {
         'fontSize:',
       },
       'lib/src/utils/components/settings_shared.dart': <String>{
-        'BorderRadius.circular(',
         'VisualDensity.compact',
         'fontSize:',
       },
@@ -2576,12 +2573,12 @@ class AnotherPopupPart {
     ).readAsStringSync();
     // 文件末尾新增了 Apple 按压态私有类 _AppleIconPressable（自己的 build），
     // 「最后一个 build」不再是 FushiIconButton 的 build。先切出
-    // _FushiIconButtonState 整个类（到下一个顶层 class 为止），再取其中的 build
-    // 及其后的 _buildMaterialIcon / _buildAppleIcon 分支。
-    final String stateSource = _functionSource(
+    // _FushiIconButtonState 整个类（文件里最后一个类，到文件尾为止），再取其中的
+    // build 及其后的 _buildMaterialIcon / _buildAppleIcon 分支。
+    final String stateSource = _sectionSource(
       source,
       'class _FushiIconButtonState extends State<FushiIconButton>',
-      '\nclass ',
+      source.length,
     );
     final String buildSource = _sectionSource(
       stateSource,

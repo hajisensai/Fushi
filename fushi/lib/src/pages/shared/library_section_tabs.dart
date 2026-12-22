@@ -47,7 +47,8 @@ import 'package:fushi/src/utils/fushi_icons.dart' show FushiIcons;
 /// 同值：自然宽估算必须与真实布局同口径，否则页头的「摆不摆得下」会判错。
 const double _kSectionTabHorizontalPadding = 16.0;
 
-/// Apple 页签的默认单侧内边距（与 `_FushiGlassTabBar` 的 labelPadding 默认值同值）。
+/// Apple 页签的默认单侧内边距（与 fushi_glass_bars.dart 的 `_kAppleTabPadding`
+/// 同值：[FushiTabBar] 按它给库分段控件的每段留白）。
 const double _kSectionTabAppleLabelPadding = 12.0;
 
 /// 收紧档的单侧内边距下限：再小相邻两段的文字就贴在一起、点按区也太窄。
@@ -1041,7 +1042,7 @@ class _FushiSectionTabBarState<T extends Object>
         },
       );
     }
-    // Apple 页签条自带左右各 8 的外边距（_FushiGlassTabBar 的 padding 默认值）；
+    // Apple 页签条左右各占 8（[FushiTabBar] 的外边距 6 + 库分段控件的轨道内边距 2）；
     // M3E 分段胶囊轨道贴齐页边（trackInset: 0，见 [_buildTabBar]），两侧只吃
     // 轨道内边距 [kFushiM3eFlushTabTrackInset]。
     final double available = maxWidth - skin.stripInset;
@@ -1797,7 +1798,7 @@ final class _MaterialSectionTabSkin extends _SectionTabSkin {
       : Theme.of(context).scaffoldBackgroundColor;
 }
 
-/// Apple：字号钳在 12–15、12 段内边距加文字内衬（与 `_FushiGlassTabBar` 同口径），
+/// Apple：字号钳在 12–15、12 段内边距加文字内衬（与 [FushiTabBar] 的 Apple 分支同口径），
 /// 条两端各 8 外边距；浮动形态不装胶囊，按内容宽横滑。
 final class _AppleSectionTabSkin extends _SectionTabSkin {
   const _AppleSectionTabSkin();

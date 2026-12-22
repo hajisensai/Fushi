@@ -10,15 +10,13 @@ import 'package:fushi/src/utils/adaptive/nav_shape.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiTooltip;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart'
-    show FushiAppleSelectionLens;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
-    show AnimatedGlassIndicator;
+    show AnimatedGlassIndicator, GlassSegmentedControl;
 
 // 2026-11-24 用户：Cupertino 宽窗顶部主导航「看看用什么样式可以有液态玻璃
-// 一样，跟分段选择器一样」。顶部标签栏的选中块改走与 Apple 分段选择器同一套
-// [FushiAppleSelectionLens]：静止实色 lens 底，换项滑动 / 按住 / 拖动时浮起
-// 液态玻璃透镜（着色器档），实色档只滑实色底；M3E 主导航仍是 navShapeOf 多边形。
+// 一样，跟分段选择器一样」。顶部标签栏落定后就是库的可滚动分段选择器
+// [GlassSegmentedControl]：静止实色底，换项滑动 / 按住 / 拖动时浮起玻璃透镜，
+// 都是库的；M3E 主导航仍是 navShapeOf 多边形。
 const List<AdaptiveNavItem> _items = <AdaptiveNavItem>[
   AdaptiveNavItem(icon: Icons.home_outlined, label: 'Home'),
   AdaptiveNavItem(icon: Icons.book_outlined, label: 'Books'),
@@ -71,18 +69,29 @@ Future<ValueNotifier<int>> _pumpTabBar(
   return index;
 }
 
-FushiAppleSelectionLens _lens(WidgetTester tester) => tester
-    .widget<FushiAppleSelectionLens>(find.byType(FushiAppleSelectionLens));
+GlassSegmentedControl _strip(WidgetTester tester) =>
+    tester.widget<GlassSegmentedControl>(find.byType(GlassSegmentedControl));
 
-void _expectLensOver(WidgetTester tester, String label) {
-  final FushiAppleSelectionLens lens = _lens(tester);
+/// 选中胶囊（库的 [AnimatedGlassIndicator]）落在 [label] 那一格上。
+void _expectLensOver(WidgetTester tester, String label, int index) {
+  final GlassSegmentedControl strip = _strip(tester);
+  expect(strip.selectedIndex, index);
+  expect(strip.indicatorColor, isNot(Colors.transparent));
+  final AnimatedGlassIndicator lens = tester.widget<AnimatedGlassIndicator>(
+    find.byType(AnimatedGlassIndicator).first,
+  );
+  final double left =
+      tester.getTopLeft(find.byType(GlassSegmentedControl)).dx +
+      lens.exactOffset!;
   final Rect text = tester.getRect(find.text(label));
-  expect(lens.visible, isTrue);
-  expect(lens.left, lessThanOrEqualTo(text.left));
-  expect(lens.left + lens.width, greaterThanOrEqualTo(text.right));
-  expect(lens.top, lessThanOrEqualTo(text.top));
-  expect(lens.top + lens.height, greaterThanOrEqualTo(text.bottom));
+  expect(left, lessThanOrEqualTo(text.left));
+  expect(left + lens.exactWidth!, greaterThanOrEqualTo(text.right));
 }
+
+double _lensThickness(WidgetTester tester) => tester
+    .widgetList<AnimatedGlassIndicator>(find.byType(AnimatedGlassIndicator))
+    .map((AnimatedGlassIndicator i) => i.thickness)
+    .reduce((double a, double b) => a > b ? a : b);
 
 void main() {
   group('Apple 宽窗顶部标签栏选中 lens', () {
@@ -92,20 +101,20 @@ void main() {
         tester,
         rootKey: rootKey,
       );
-      expect(find.byType(FushiAppleSelectionLens), findsOneWidget);
-      _expectLensOver(tester, 'Home');
-      // 静止：没有透镜，只有实色 lens 底。
-      expect(find.byType(AnimatedGlassIndicator), findsNothing);
+      expect(find.byType(GlassSegmentedControl), findsOneWidget);
+      _expectLensOver(tester, 'Home', 0);
+      // 静止：透镜没有浮起，只有实色底。
+      expect(_lensThickness(tester), closeTo(0, 0.01));
 
       index.value = 2;
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 60));
-      // 滑动途中：着色器档浮起液态玻璃透镜。
-      expect(find.byType(AnimatedGlassIndicator), findsOneWidget);
+      // 滑动途中浮起玻璃透镜。
+      expect(_lensThickness(tester), greaterThan(0.05));
 
       await tester.pumpAndSettle();
-      expect(find.byType(AnimatedGlassIndicator), findsNothing);
-      _expectLensOver(tester, 'Videos');
+      expect(_lensThickness(tester), closeTo(0, 0.01));
+      _expectLensOver(tester, 'Videos', 2);
     });
 
     testWidgets('焦点 + Enter 切换目的地，lens 跟到新项', (WidgetTester tester) async {
@@ -122,7 +131,7 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pumpAndSettle();
       expect(index.value, 1);
-      _expectLensOver(tester, 'Books');
+      _expectLensOver(tester, 'Books', 1);
       // 读屏语义与 tooltip 仍在目的地上（lens 层不吃语义）。
       final SemanticsHandle semantics = tester.ensureSemantics();
       expect(find.bySemanticsLabel('Books'), findsOneWidget);
@@ -137,7 +146,7 @@ void main() {
       semantics.dispose();
     });
 
-    testWidgets('实色档不出透镜，只滑实色 lens 底', (WidgetTester tester) async {
+    testWidgets('实色档换项后选中胶囊照样滑到新项', (WidgetTester tester) async {
       final GlobalKey rootKey = GlobalKey();
       final ValueNotifier<int> index = await _pumpTabBar(
         tester,
@@ -145,11 +154,8 @@ void main() {
         material: FushiGlassMaterial.off,
       );
       index.value = 2;
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 60));
-      expect(find.byType(AnimatedGlassIndicator), findsNothing);
       await tester.pumpAndSettle();
-      _expectLensOver(tester, 'Videos');
+      _expectLensOver(tester, 'Videos', 2);
     });
   });
 
@@ -181,7 +187,8 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byType(FushiAppleSelectionLens), findsNothing);
+    expect(find.byType(GlassSegmentedControl), findsNothing);
+    expect(find.byType(AnimatedGlassIndicator), findsNothing);
     expect(
       tester
           .widgetList<NavMorphShape>(find.byType(NavMorphShape))

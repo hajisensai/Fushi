@@ -497,7 +497,7 @@ class _AppleItemMenu extends StatelessWidget {
             ),
           ),
       if (model.hasOrganize) ...<Widget>[
-        GlassMenuLabel(title: t.item_actions_group_organize),
+        fushiGlassMenuLabel(context, t.item_actions_group_organize),
         if (model.edit.length == 1) plain(model.edit.single),
         if (model.edit.length > 1)
           submenu(
@@ -627,7 +627,7 @@ class _ItemMenuSectionLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => FushiSkinSwitch(
-    apple: (BuildContext context) => GlassMenuLabel(title: text),
+    apple: (BuildContext context) => fushiGlassMenuLabel(context, text),
     material: _buildMaterial,
   );
 
@@ -759,11 +759,12 @@ class _ItemPrimaryButton extends StatelessWidget {
               ),
             ],
           );
-    if (isGlassDesign(context)) {
-      return FushiTooltip(
-        message: label,
-        child: CupertinoButton(
+    return FushiTooltip(
+      message: label,
+      child: FushiSkinSwitch(
+        apple: (BuildContext context) => CupertinoButton(
           onPressed: onPressed,
+          focusColor: appleColorsOf(context).accent,
           color: background,
           minimumSize: Size.zero,
           borderRadius: style.radius,
@@ -775,28 +776,25 @@ class _ItemPrimaryButton extends StatelessWidget {
             child: content,
           ),
         ),
-      );
-    }
-    return FushiTooltip(
-      message: label,
-      child: FushiPressScale(
-        child: Material(
-          color: background,
-          shape: RoundedRectangleBorder(borderRadius: style.radius),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
-            onTap: onPressed,
-            focusColor: style.stateOverlay,
-            hoverColor: style.stateOverlay,
-            splashFactory: style.splashFactory,
-            child: Semantics(
-              button: true,
-              selected: selected,
-              label: label,
-              excludeSemantics: true,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                child: content,
+        material: (BuildContext context) => FushiPressScale(
+          child: Material(
+            color: background,
+            shape: RoundedRectangleBorder(borderRadius: style.radius),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onPressed,
+              focusColor: style.stateOverlay,
+              hoverColor: style.stateOverlay,
+              splashFactory: style.splashFactory,
+              child: Semantics(
+                button: true,
+                selected: selected,
+                label: label,
+                excludeSemantics: true,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  child: content,
+                ),
               ),
             ),
           ),

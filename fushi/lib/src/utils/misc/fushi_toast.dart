@@ -490,8 +490,8 @@ const Curve _kToastSpatialCurve = Cubic(0.42, 1.67, 0.21, 0.90);
 ///
 /// - MD3：inverseSurface 浮条，圆角 14、轻阴影（elevation 3 档，墨水屏改细边），
 ///   文字 onInverseSurface；严重度只体现在前置图标颜色上，不整块着色。
-/// - Apple：iOS 26 HUD 胶囊——深色 #2C2C2E / 浅色白 @92% + 背景模糊，15 号字，
-///   单色 SF 图标，与 Apple 版 SnackBar 同一视觉。
+/// - Apple：[FushiAppleToastHud]——库的 `GlassToast` 玻璃胶囊，单色 SF 图标，与
+///   Apple 版 SnackBar 同一视觉。
 ///
 /// 普通提示底部居中；制卡结果落起始侧下角（[_FushiToastView.startAligned]）。
 /// 淡入 + 轻微上浮。

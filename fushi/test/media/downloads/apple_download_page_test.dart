@@ -52,6 +52,13 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   }
 
+  /// 菜单先上路由、再由库形变展开，菜单项要过几帧才挂上。
+  Future<void> settleMenu(WidgetTester tester) async {
+    for (int i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+  }
+
   DownloadTaskEntry task(
     String id, {
     required DownloadTaskStatus status,
@@ -201,8 +208,7 @@ void main() {
       await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
       await tester.sendKeyEvent(LogicalKeyboardKey.f10);
       await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 1));
+      await settleMenu(tester);
       expect(find.text('Show in folder'), findsOneWidget);
       expect(find.text(t.download_task_details), findsOneWidget);
       await tester.tap(find.text('Show in folder'));
@@ -235,8 +241,7 @@ void main() {
       await tester.longPress(
         find.byKey(const ValueKey<String>('download-task-toggle-a')),
       );
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 1));
+      await settleMenu(tester);
       expect(find.text('Add alignment file'), findsOneWidget);
     });
 
@@ -260,7 +265,7 @@ void main() {
       );
       await tester.drag(
         find.byKey(const ValueKey<String>('download-task-slice-a')),
-        const Offset(260, 0),
+        const Offset(330, 0), // 库的「一滑到底」要过行宽的 65%。
       );
       await tester.pump();
       await tester.pump(const Duration(seconds: 1));
@@ -403,8 +408,7 @@ void main() {
     await tester.tap(
       find.byKey(const ValueKey<String>('video-subscription-menu-s1')),
     );
-    await tester.pump();
-    await tester.pump(const Duration(seconds: 1));
+    await settleMenu(tester);
     await tester.tap(find.text(t.download_subscription_check_now));
     await tester.pump();
     await tester.pump(const Duration(seconds: 1));

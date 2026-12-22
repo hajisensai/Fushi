@@ -3359,7 +3359,7 @@ class _AppleNavOverflowCapsule extends StatelessWidget {
     const double radius = kGlassNavBarCapsuleHeight / 2;
     return TweenAnimationBuilder<double>(
       tween: Tween<double>(end: width),
-      duration: duration,
+      duration: fushiMotionDuration(context, duration),
       curve: curve,
       builder: (BuildContext context, double w, Widget? child) => SizedBox(
         width: w,

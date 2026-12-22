@@ -4,7 +4,7 @@
 // - Apple 下不画任何 M3E chip；少档位（≤ 4）单选是分段控件行，多档位与排序是
 //   弹出菜单行，多选维度是对勾行；
 // - iOS 档是 sheet：导航栏左「清除」、中标题、右「完成」，没有底部按钮区；
-//   macOS 档是锚在页头按钮下的 popover，「清除」在标题行；
+//   macOS 档是从页头按钮长出的 popover，「清除」在标题行；
 // - 没有可清除的维度时「清除」禁用；改动经 update 即时生效（页面的持久化回调
 //   被调用），「清除」复位筛选维度、不动排序。
 // - M3E 不变：chip + 底部「清除」。
@@ -20,6 +20,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassContainer, GlassPopover;
 import 'package:material_ui/material_ui.dart';
 
 enum _Watch { all, unwatched, watching, watched }
@@ -254,7 +256,7 @@ void main() {
     expect(find.byType(FushiAppleSheetHeader), findsNothing, reason: '「完成」关闭');
   });
 
-  testWidgets('Apple macOS 档：锚在按钮下的 popover，「清除」在标题行；Esc 关闭', (
+  testWidgets('Apple macOS 档：从按钮长出的 popover，「清除」在标题行；Esc 关闭', (
     WidgetTester tester,
   ) async {
     final _State state = _State()..year = 2024;
@@ -276,7 +278,32 @@ void main() {
       find.byKey(const ValueKey<String>('panel_clear')),
     );
     final Rect title = tester.getRect(find.text('Sort and filter').last);
-    expect(clear.top, greaterThan(anchor.bottom), reason: '面板在按钮下方');
+    // 库的 GlassPopover 从按钮原位长出并盖住它，整块留在窗口内。
+    expect(find.byType(GlassPopover), findsOneWidget);
+    final Rect panel = tester.getRect(
+      find
+          .ancestor(
+            of: find.byKey(const ValueKey<String>('panel_clear')),
+            matching: find.byType(GlassContainer),
+          )
+          .last,
+    );
+    expect(panel.overlaps(anchor), isTrue, reason: '面板从按钮长出');
+    expect(
+      (Offset.zero & const Size(1400, 900)).intersect(panel),
+      panel,
+      reason: '面板不出窗口',
+    );
+    // 打开即把焦点放到首项（排序那一行），键盘不必先按 Tab。
+    expect(
+      find.ancestor(
+        of: find.byElementPredicate(
+          (Element e) => e == FocusManager.instance.primaryFocus?.context,
+        ),
+        matching: find.byKey(const ValueKey<String>('panel_sort')),
+      ),
+      findsOneWidget,
+    );
     expect(
       (clear.center.dy - title.center.dy).abs(),
       lessThan(2),
