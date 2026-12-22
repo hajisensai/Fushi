@@ -3,7 +3,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/novel/online/lnreader_legacy_state.dart';
+import 'package:fushi/src/media/novel/online/lnreader_ctl.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_installed.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_legacy_state.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';

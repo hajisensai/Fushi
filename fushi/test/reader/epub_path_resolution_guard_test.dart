@@ -479,7 +479,7 @@ enum K {
     expect(
       guarded.keys,
       containsAll(<String>[
-        'lib/src/media/novel/online/lnreader_missing_images.dart',
+        'lib/src/media/novel/online_book/lnreader_missing_images.dart',
         'lib/src/sync/backup_service/restore.part.dart',
       ]),
     );
@@ -816,7 +816,7 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
           r"startsWith('/img/')",
         ], _httpRoute),
       },
-  'lib/src/media/novel/online/lnreader_missing_images.dart': <String, _Use>{
+  'lib/src/media/novel/online_book/lnreader_missing_images.dart': <String, _Use>{
     '_markerPattern': _Use(<String>[
       r'''RegExp('<span $kLnReaderMissingImageAttribute="([^"]*)" ' 'data-fushi-lnreader-missing-url="([^"]*)" ' 'data-fushi-lnreader-missing-alt="([^"]*)" ' 'data-fushi-lnreader-missing-tries="(\\d+)"' '(?: data-fushi-lnreader-missing-referer="([^"]*)")?' '(?: data-fushi-lnreader-missing-plugin="([^"]*)")? hidden="hidden"></span>')''',
     ], _textRegex),
@@ -824,7 +824,7 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       r'''RegExp('<img\\b[^>]*\\ssrc="$escaped"[^>]*/?>')''',
     ], _textRegex),
   },
-  'lib/src/media/novel/online/online_novel_chapter_loader.dart': <String, _Use>{
+  'lib/src/media/novel/online_book/online_novel_chapter_loader.dart': <String, _Use>{
     'onlineNovelChapterIndexForFile': _Use(<String>[
       r'relative(p.normalize(filePath))',
     ], _relativeKey),

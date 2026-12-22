@@ -8,6 +8,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_book_descriptor.dart';
 import 'package:fushi/src/webview/webview_escape_policy.dart';
 import 'package:fushi/src/webview/webview_new_window.dart';
 

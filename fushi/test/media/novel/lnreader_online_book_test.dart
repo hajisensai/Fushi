@@ -5,6 +5,9 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Value;
+import 'package:fushi/src/media/novel/online_book/lnreader_book_descriptor.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_installed.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_online_epub.dart';
 import 'package:fushi/src/ops/ctl_online_support.dart';
 import 'package:archive/archive.dart';
 import 'package:drift/native.dart';
@@ -14,11 +17,11 @@ import 'package:fushi_engine/epub/epub_importer.dart' show RebuiltEpubTree;
 import 'package:fushi/src/media/novel/online/lnreader_downloaded_book_images.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';
-import 'package:fushi/src/media/novel/online/lnreader_missing_images.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_missing_images.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_online_book.dart';
-import 'package:fushi/src/media/novel/online/online_novel_chapter_loader.dart';
-import 'package:fushi/src/media/novel/online/online_novel_missing_images.dart';
+import 'package:fushi/src/media/novel/online_book/online_novel_chapter_loader.dart';
+import 'package:fushi/src/media/novel/online_book/online_novel_missing_images.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:path/path.dart' as p;
@@ -465,7 +468,7 @@ void main() {
           LnReaderOnlineBookDescriptor.tryParse(
             (await db.getEpubBook(key))!.sourceMetadata,
           )!;
-      expect((await read()).details, LnReaderNovelDetails.of(detailed));
+      expect((await read()).details, lnReaderNovelDetailsOf(detailed));
 
       // 源站完结了、改了简介：作品页拿到新详情后补写，不重建占位树。
       const LnReaderNovel finished = LnReaderNovel(
@@ -479,7 +482,7 @@ void main() {
       );
       await library().refreshDetails(plugin.id, finished);
       final LnReaderOnlineBookDescriptor refreshed = await read();
-      expect(refreshed.details, LnReaderNovelDetails.of(finished));
+      expect(refreshed.details, lnReaderNovelDetailsOf(finished));
       expect(refreshed.chapters.map((LnReaderChapter c) => c.path), <String>[
         '/1',
         '/2',
@@ -493,7 +496,7 @@ void main() {
         novel: detailed,
         pendingText: 'PENDING',
       );
-      expect((await read()).details, LnReaderNovelDetails.of(detailed));
+      expect((await read()).details, lnReaderNovelDetailsOf(detailed));
       expect(rebuilds, 0);
 
       // 不在书架的作品：什么都不写。

@@ -589,7 +589,8 @@ void main() {
     'OnlineSourceKind.novel',
     'OnlineSourceKind.manga',
     'OnlineSourceKind.anime',
-    '_lnReader(',
+    '_novel.',
+    'novelSourceHost',
     '_mihon(',
     'MihonManager',
     'LnReaderManager',
@@ -599,12 +600,7 @@ void main() {
 
   /// 允许 [hostBranchTokens] 的 _OnlineCtl 基础设施成员。按 kind 的可用性门已迁成
   /// 路由声明（类外的 `_onlineKindAvailability`），类里不再有 `_requireKind`。
-  const Set<String> kindInfrastructure = <String>{
-    '_kind',
-    '_mihon',
-    '_lnReader',
-    '_host',
-  };
+  const Set<String> kindInfrastructure = <String>{'_kind', '_mihon', '_host'};
 
   /// 源层（`/api/admin/sources` 一组）的双分支，BUG-5694 遗留；修掉时一起删。
   const Set<String> bug5694SourceLayer = <String>{
@@ -612,18 +608,13 @@ void main() {
     '_mihonSourceRow',
     '_mihonSourceRowAny',
     '_mihonContext',
-    '_lnReaderPlugin',
     'searchSource',
     '_mihonSession',
-    '_lnReaderSession',
     '_fetchManga',
     '_fetchAnime',
     'getWork',
-    '_lnReaderLibrary',
-    '_lnReaderDownload',
     'addWork',
     'downloadWork',
-    '_downloadNovel',
     'setSourceSettings',
     '_requireMihonPreferences',
     'listPreferences',

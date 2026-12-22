@@ -1,5 +1,6 @@
 import 'package:drift/native.dart';
-import 'package:fushi/src/media/novel/online/lnreader_legacy_state.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_installed.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_legacy_state.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_state_store.dart';

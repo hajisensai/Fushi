@@ -6,15 +6,11 @@ import 'package:fushi/src/media/manga/mihon/mihon_extensions_page.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_installed_sources_section.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_source_browse_page.dart';
-import 'package:fushi/src/media/novel/online/lnreader_extensions_section.dart';
-import 'package:fushi/src/media/novel/online/lnreader_installed_sources_section.dart';
-import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
-import 'package:fushi/src/media/novel/online/lnreader_models.dart';
-import 'package:fushi/src/media/novel/online/lnreader_source_browse_page.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/media_library_shell.dart';
+import 'package:fushi/src/restricted/online_novel_feature.dart';
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -161,9 +157,9 @@ class _BrowseOnlineSourcesViewState
       ? _appModel.onlineSourcesHost.animeMihonManager
       : null;
 
-  /// 小说源（LNReader 插件）的管理器：过了合规门 + 运行时平台门才取。
-  LnReaderManager? get _novelManager => OnlineSourceKind.novel.isAvailable
-      ? _appModel.onlineSourcesHost.lnReaderManager
+  /// 小说源（LNReader 插件）的宿主：过了合规门 + 运行时平台门才取。
+  OnlineNovelHost? get _novelHost => OnlineSourceKind.novel.isAvailable
+      ? _appModel.onlineSourcesHost.novelSourceHost
       : null;
 
   /// 点已启用的视频源进它的浏览页（与漫画源同一个页面，按 manager.kind 分派）。
@@ -177,19 +173,6 @@ class _BrowseOnlineSourcesViewState
           manager: manager,
           target: MihonInstalledTarget(source),
         ),
-      ),
-    );
-  }
-
-  /// 点已启用的小说源进它的浏览页。
-  void _openNovelSource(LnReaderInstalledPlugin plugin) {
-    final LnReaderManager? manager = _novelManager;
-    if (manager == null) return;
-    Navigator.of(context).push(
-      adaptivePageRoute<void>(
-        context: context,
-        builder: (BuildContext context) =>
-            LnReaderSourceBrowsePage(manager: manager, plugin: plugin),
       ),
     );
   }
@@ -231,26 +214,21 @@ class _BrowseOnlineSourcesViewState
       ),
   ];
 
-  List<Widget> _novelSlivers(LnReaderManager manager) => <Widget>[
+  List<Widget> _novelSlivers(OnlineNovelHost host) => <Widget>[
     // 仓库页顶部自带信任提示，不再叠这段域说明。
     if (widget.section != OnlineSourcesSection.stores)
       _hint(t.novel_online_sources_hint),
     if (widget.section == OnlineSourcesSection.sources)
-      LnReaderInstalledSourcesSection(
-        key: const ValueKey<String>('book_lnreader_sources'),
-        manager: manager,
-        onOpenSource: _openNovelSource,
+      onlineNovelFeature.required.installedSourcesSliver(
+        context,
+        host: host,
         onBrowseExtensions: () =>
             openOnlineSourceExtensions(context, OnlineSourceKind.novel),
       )
     else
-      LnReaderExtensionsSection(
-        key: ValueKey<String>(
-          'book_lnreader_extensions_${widget.section.name}',
-        ),
-        manager: manager,
-        showStores: widget.section == OnlineSourcesSection.stores,
-        showCatalog: widget.section == OnlineSourcesSection.extensions,
+      onlineNovelFeature.required.extensionsSliver(
+        host: host,
+        stores: widget.section == OnlineSourcesSection.stores,
         onOpenStores: widget.section == OnlineSourcesSection.extensions
             ? () => openOnlineSourceStores(context, OnlineSourceKind.novel)
             : null,
@@ -271,8 +249,8 @@ class _BrowseOnlineSourcesViewState
         final MihonManager manager => _videoSlivers(manager),
         null => const <Widget>[],
       },
-      OnlineSourceKind.novel => switch (_novelManager) {
-        final LnReaderManager manager => _novelSlivers(manager),
+      OnlineSourceKind.novel => switch (_novelHost) {
+        final OnlineNovelHost host => _novelSlivers(host),
         null => const <Widget>[],
       },
       OnlineSourceKind.manga => const <Widget>[],

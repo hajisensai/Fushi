@@ -9,6 +9,7 @@ import 'package:fushi/src/engine_bindings.dart';
 import 'package:fushi/src/models/app_model.dart'
     show debugLibraryEnrichmentWorkerEnabled, debugManagedFileKeeperEnabled;
 import 'package:fushi/src/reader/reader_engine_bundle.dart';
+import 'package:fushi/src/restricted/full/install_restricted_features.dart';
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi_platform/fushi_channels.dart'
     show debugNoNativeChannelHost;
@@ -86,6 +87,7 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   // 引擎（fushi_engine）的日志 / 数据根 / ffmpeg 平台后端装配点：与 main() 同一份，
   // 让测试里的引擎代码拿到与从前逐字节一致的行为（AppPaths 路径、ErrorLogService）。
   installEngineHostBindings();
+  installRestrictedFeatures();
   installFakeInAppWebViewPlatform();
   installInMemorySharedPreferences();
   installToleranceGoldenComparator();

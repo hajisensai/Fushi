@@ -7,14 +7,18 @@ import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 
-import 'package:fushi/src/media/novel/online/lnreader_epub_assembler.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_book_descriptor.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_epub_assembler.dart';
 import 'package:fushi/src/media/novel/online/lnreader_fetch_bridge.dart';
 import 'package:fushi/src/media/novel/online/lnreader_line_breaks.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
-import 'package:fushi/src/media/novel/online/lnreader_missing_images.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_installed.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_missing_images.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_runtime.dart';
+import 'package:fushi/src/media/novel/online_book/lnreader_online_epub.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/net/local_host_guard.dart';
 
 /// 用户中途取消下载。
 class LnReaderDownloadCancelled implements Exception {
@@ -381,31 +385,6 @@ class LnReaderBookDownload {
   }
 }
 
-/// EPUB `dc:identifier`：同一插件的同一部作品恒同一个值（下载与在线阅读共用）。
-String lnReaderBookIdentifier(String pluginId, String novelPath) =>
-    'lnreader:$pluginId:$novelPath';
-
-/// 书名 → 导入用文件名（去 Windows 非法字符、限长）。
-String lnReaderSafeFileName(String title) {
-  final String cleaned = safeWindowsFileName(title).trim();
-  if (cleaned.isEmpty) return 'novel';
-  return cleaned.length > 120 ? cleaned.substring(0, 120) : cleaned;
-}
-
 /// 插件用来占位的「无封面」图：不值得下载进 EPUB。
 bool isLnReaderPlaceholderCover(String url) =>
     url.contains('coverNotAvailable');
-
-/// 简介里常见的 HTML 片段 → 纯文本（EPUB `dc:description` 与详情页用）。
-String stripLnReaderHtml(String html) => html
-    .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), '\n')
-    .replaceAll(RegExp(r'</p\s*>', caseSensitive: false), '\n')
-    .replaceAll(RegExp(r'<[^>]+>'), '')
-    .replaceAll('&nbsp;', ' ')
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .replaceAll('&quot;', '"')
-    .replaceAll('&#39;', "'")
-    .replaceAll('&amp;', '&')
-    .replaceAll(RegExp(r'\n{3,}'), '\n\n')
-    .trim();
