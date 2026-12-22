@@ -576,10 +576,15 @@ final FutureProvider<SrsRwkvModelSize> srsRwkvModelSizeProvider =
     });
 
 /// 换 RWKV 模型档位：写设置文件，再让 [srsRwkvModelSizeProvider] 重读（RWKV 服务随之换成新档位的）。
+/// 在首个 await 前抓住根 [ProviderContainer]，避免页面中途关闭后再调 [WidgetRef.invalidate] 抛 [StateError]（BUG-6315）。
 Future<void> srsSetRwkvModelSize(WidgetRef ref, SrsRwkvModelSize size) async {
-  final Directory support = await ref.read(srsSupportRootProvider)();
+  final ProviderContainer container = ProviderScope.containerOf(
+    ref.context,
+    listen: false,
+  );
+  final Directory support = await container.read(srsSupportRootProvider)();
   await writeSrsRwkvModelSize(support, size);
-  ref.invalidate(srsRwkvModelSizeProvider);
+  container.invalidate(srsRwkvModelSizeProvider);
 }
 
 /// RWKV 权重目录（`<support>/srs_rwkv/models`）：按需下载，走全应用代理；用哪份权重看

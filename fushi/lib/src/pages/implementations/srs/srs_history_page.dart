@@ -225,6 +225,7 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
   }
 
   Future<void> _reload() async {
+    if (!mounted) return;
     final SrsDbStore? store;
     try {
       store = await readSrsStore(ref);
@@ -497,22 +498,23 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
   // ---------------------------------------------------------------- 存储位置
 
   Future<void> _saveFolders(List<SrsFolderLocation> folders) async {
+    final SrsAppRuntime? runtime = ref.read(srsAppRuntimeProvider);
     await ref
         .read(preferencesRepositoryProvider)
         .setSrsFolderLocations(folders);
     // 改完立刻跑一轮文件夹位置（新加的马上有一份完整副本）；失败显示在该行上。
-    await ref.read(srsAppRuntimeProvider)?.sync.syncFolderLocations();
+    await runtime?.sync.syncFolderLocations();
   }
 
   /// 开 / 关一个同步通道位置的复习同步（只停复习，通道的常规同步照常）。打开时立刻跑一轮全部位置。
   Future<void> _setChannelEnabled(String id, bool enabled) async {
+    final SrsAppRuntime? runtime = ref.read(srsAppRuntimeProvider);
     await ref
         .read(preferencesRepositoryProvider)
         .setSrsLocationEnabled(id, enabled);
-    if (!mounted) return;
-    setState(() {});
+    if (mounted) setState(() {});
     if (enabled) {
-      unawaited(ref.read(srsAppRuntimeProvider)?.sync.syncNow());
+      unawaited(runtime?.sync.syncNow());
     }
   }
 
@@ -617,13 +619,14 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
     );
     if (!ok || !mounted) return;
     await _run('removeFolder', () async {
+      final SrsAppRuntime? runtime = ref.read(srsAppRuntimeProvider);
       // 配置里去掉、同一个事务里记进「内核待忘」清单；内核忘掉这个位置的同步状态、不再向它转发（`location_forget`）
       // 由同步调度器做——复习模块没起（没有运行时）时等它起来再忘，忘不掉的留在清单里下一轮再来。位置上的文件与本机
       // 卡片不动。
       await ref
           .read(preferencesRepositoryProvider)
           .removeSrsFolderLocation(l.id);
-      final SrsSyncScheduler? sync = ref.read(srsAppRuntimeProvider)?.sync;
+      final SrsSyncScheduler? sync = runtime?.sync;
       if (sync != null) {
         unawaited(
           sync.forgetPendingLocations().catchError((
@@ -674,13 +677,14 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
     if (s?.error == kSrsSync2EncryptionMissing && k != null) {
       // 位置上的 kdf 不见了（本机开过加密）：用本机这把密钥重新写上（同一份盐与校验值），不降级成明文。
       await _run('encrypt', () async {
+        final SrsAppRuntime? runtime = ref.read(srsAppRuntimeProvider);
         await ref
             .read(preferencesRepositoryProvider)
             .setSrsLocationKey(
               locationId,
               SrsLocationKey(keyHex: k.keyHex, kdf: k.kdf, pendingEnable: true),
             );
-        await ref.read(srsAppRuntimeProvider)?.syncNow();
+        await runtime?.syncNow();
         FushiToast.show(
           msg: t.srs_timeline_location_encrypt_done,
           severity: ToastSeverity.success,
@@ -702,20 +706,18 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
       );
       if (pass == null || !mounted) return;
       await _run('unlock', () async {
+        final SrsAppRuntime? runtime = ref.read(srsAppRuntimeProvider);
+        final PreferencesRepository prefs = ref.read(
+          preferencesRepositoryProvider,
+        );
         final SrsLocationKey key = await srsDeriveLocationKey(
           store,
           pass,
           kdf: kdf,
         );
-        await ref
-            .read(preferencesRepositoryProvider)
-            .setSrsLocationKey(locationId, key);
-        await ref.read(srsAppRuntimeProvider)?.syncNow();
-        final String? err = ref
-            .read(srsAppRuntimeProvider)
-            ?.sync
-            .locationCrypto[locationId]
-            ?.error;
+        await prefs.setSrsLocationKey(locationId, key);
+        await runtime?.syncNow();
+        final String? err = runtime?.sync.locationCrypto[locationId]?.error;
         FushiToast.show(
           msg: err == kSrsSync2WrongKey
               ? t.srs_timeline_location_wrong_key
@@ -735,15 +737,17 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
     );
     if (pass == null || !mounted) return;
     await _run('encrypt', () async {
+      final SrsAppRuntime? runtime = ref.read(srsAppRuntimeProvider);
+      final PreferencesRepository prefs = ref.read(
+        preferencesRepositoryProvider,
+      );
       final SrsLocationKey key = await srsDeriveLocationKey(
         store,
         pass,
         pendingEnable: true,
       );
-      await ref
-          .read(preferencesRepositoryProvider)
-          .setSrsLocationKey(locationId, key);
-      await ref.read(srsAppRuntimeProvider)?.syncNow();
+      await prefs.setSrsLocationKey(locationId, key);
+      await runtime?.syncNow();
       FushiToast.show(
         msg: t.srs_timeline_location_encrypt_done,
         severity: ToastSeverity.success,
@@ -1192,10 +1196,12 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
       allowEmpty: true,
     );
     if (nick == null) return;
+    if (!mounted) return;
     await _run('renameDevice', () async {
+      final SrsAppRuntime? runtime = ref.read(srsAppRuntimeProvider);
       await store.sync2DeviceInfo(nick: nick);
       // 名字随 head 发布：跑一轮让别的设备尽快看到。
-      unawaited(ref.read(srsAppRuntimeProvider)?.sync.syncNow());
+      unawaited(runtime?.sync.syncNow());
     }, failure: srsActionFailedText);
   }
 
