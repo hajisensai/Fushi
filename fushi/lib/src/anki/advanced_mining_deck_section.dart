@@ -5,6 +5,7 @@ import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.da
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi_anki/fushi_anki.dart';
+import 'package:fushi_core/fushi_core.dart' show computeWithRoots;
 
 /// 「高级制卡」对话框的卡组分区：从 Anki 设置组装（纯函数，可单测）。
 ///
@@ -152,19 +153,46 @@ AdvancedMiningFieldPreview advancedMiningFieldPreview({
   required Future<Map<String, String>?> Function() fetchPayload,
   required String Function() fallbackSentence,
 }) {
-  // payload 与句子无关（释义 / 读音 / 单词音频），对话框里加减句子只重渲染不重取：
-  // 取一次要走 WebView 往返、还会重新解析单词音频。取失败（null）下次再试。
-  Future<Map<String, String>?>? pending;
+  // 只在这次开窗内复用解析后的词条和裁剪后的释义。句子和自定义模板仍逐次渲染。
+  Future<(AnkiMiningPayload, MiningGlossaries)?> prepare() async {
+    final Map<String, String>? raw = await fetchPayload();
+    if (raw == null) return null;
+    final AnkiMiningPayload payload = AnkiMiningPayload.fromJson(raw);
+    final MiningGlossaries input = (
+      combined: payload.glossary,
+      first: payload.glossaryFirst,
+      singles: payload.singleGlossaries,
+    );
+    final MiningGlossaries ready =
+        input.combined.length + input.first.length >= 32768
+        ? await computeWithRoots<MiningGlossaries, MiningGlossaries>(
+            slimMiningGlossaries,
+            input,
+            debugName: 'advanced-preview',
+          )
+        : slimMiningGlossaries(input);
+    return (payload, ready);
+  }
+
+  Future<(AnkiMiningPayload, MiningGlossaries)?>? pending;
   return (String? sentence) async {
-    final Future<Map<String, String>?> fetch = pending ??= fetchPayload();
-    final Map<String, String>? raw = await fetch;
-    if (raw == null) {
-      if (identical(pending, fetch)) pending = null;
+    final Future<(AnkiMiningPayload, MiningGlossaries)?> request = pending ??=
+        prepare();
+    final (AnkiMiningPayload, MiningGlossaries)? data;
+    try {
+      data = await request;
+    } catch (_) {
+      if (identical(pending, request)) pending = null;
+      rethrow;
+    }
+    if (data == null) {
+      if (identical(pending, request)) pending = null;
       return null;
     }
     return repository.previewMinedFields(
       settings: settings,
-      payload: AnkiMiningPayload.fromJson(raw),
+      payload: data.$1,
+      preparedGlossaries: data.$2,
       context: AnkiMiningContext(sentence: sentence ?? fallbackSentence()),
     );
   };

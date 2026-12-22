@@ -8,9 +8,9 @@ import 'package:test/test.dart';
 /// 三层守护，别混：
 /// ① 算法级（本文件驱动）——node 真执行 popup.js 的
 ///    `applyGlossarySelectionHighlight`，断言区间切分/包裹、跨元素不压平结构、
-///    图片子树不占文本流偏移、文本对不上时整棵树放弃。同时源级断言两个导出
-///    构建器（constructGlossaryHtml / constructSingleGlossaryHtml）都应用了高亮，
-///    且屏幕侧两个渲染分支都打了坐标锚点。无 node 时 skip。
+///    图片子树不占文本流偏移、文本对不上时整棵树放弃。同时真执行
+///    `constructGlossaryFields`，断言合并与逐词典两份导出字段都落了高亮；
+///    屏幕侧两个渲染分支都打了坐标锚点仍是源级断言。无 node 时 skip。
 /// ② 端到端（真 WebView / 真 Range）——
 ///    `integration_test/popup_selection_highlight_itest.dart`。「屏幕选区 →
 ///    字符区间」那一半依赖 `Range.comparePoint` / `compareBoundaryPoints` /

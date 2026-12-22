@@ -131,6 +131,17 @@ function containerOf(node) {
     frequencies: [], pitches: [],
   };
 
+  // A repeated part of speech is suppressed across dictionaries only in
+  // the combined field. Each standalone field starts with its own POS.
+  {
+    const sb = loadPopup({...entry, glossaries: entry.glossaries.map(g =>
+      ({...g, definitionTags: 'v5r rare'}))});
+    assert.deepStrictEqual(labelsOf(sb.window.__test.multi()),
+      ['(v5r, rare, JMdict)', '(rare)', '(rare, Daijirin)']);
+    assert.deepStrictEqual(labelsOf(sb.window.__test.single().Daijirin),
+      ['(v5r, rare, Daijirin)']);
+  }
+
   // BUG-1061 (1/2): no ordinal anywhere in the {glossary} labels — the first
   // entry of a dictionary carries just the dictionary name, subsequent entries
   // of the same dictionary carry nothing (tags would go here when present).

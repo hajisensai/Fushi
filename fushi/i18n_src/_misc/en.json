@@ -480,6 +480,7 @@
   "field_fallback_used": "The $field field used $secondField as its fallback search term.",
   "file_count": "$count files",
   "file_picker_copy_in_progress": "Preparing the selected file…",
+  "file_picker_dialog_failed": "The file dialog ran into an error. Details are in the error log.",
   "focus_navigation_enabled": "Keyboard & gamepad focus navigation",
   "focus_navigation_enabled_hint": "Move focus with arrow keys or a gamepad and show a focus ring.",
   "folder_picker_permission_required": "Storage permission is required to browse folders",

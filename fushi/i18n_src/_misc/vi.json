@@ -480,6 +480,7 @@
   "field_fallback_used": "Trường $field đã sử dụng $secondField làm từ tìm kiếm dự phòng.",
   "file_count": "$count tệp",
   "file_picker_copy_in_progress": "Preparing the selected file…",
+  "file_picker_dialog_failed": "Hộp thoại tệp gặp lỗi. Chi tiết có trong nhật ký lỗi.",
   "focus_navigation_enabled": "Điều hướng tiêu điểm bằng bàn phím & tay cầm",
   "focus_navigation_enabled_hint": "Di chuyển tiêu điểm bằng phím mũi tên hoặc tay cầm và hiện vòng tiêu điểm.",
   "folder_picker_permission_required": "Cần cấp quyền bộ nhớ để duyệt thư mục",

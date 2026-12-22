@@ -480,6 +480,7 @@
   "field_fallback_used": "Het veld $field gebruikte $secondField als terugvalzoekterm.",
   "file_count": "$count bestanden",
   "file_picker_copy_in_progress": "Preparing the selected file…",
+  "file_picker_dialog_failed": "Het bestandsvenster liep tegen een fout aan. Details staan in het foutlogboek.",
   "focus_navigation_enabled": "Focusnavigatie met toetsenbord & gamepad",
   "focus_navigation_enabled_hint": "Verplaats de focus met pijltjestoetsen of een gamepad en toon een focusring.",
   "folder_picker_permission_required": "Opslagtoestemming is vereist om mappen te bladeren",

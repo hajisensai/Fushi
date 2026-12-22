@@ -14,6 +14,7 @@ import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_canonical_ids.dart';
+import 'package:fushi_engine/srs/srs_core_workers.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
@@ -403,6 +404,19 @@ Set<String> srsRequiredFieldIds(SrsNoteTypeView noteType) {
   }
   return out;
 }
+
+// Lazy per-isolate state. The job captures only the glossary strings.
+final GlossaryRuleCache _miningRules = GlossaryRuleCache();
+
+Future<MiningGlossaries> _prepareGlossaries(
+  int address,
+  String? libraryPath,
+  MiningGlossaries input,
+) => SrsCoreWorkers.of(libraryPath).run<MiningGlossaries>(
+  address,
+  (SrsCore _) => slimMiningGlossaries(input, rules: _miningRules),
+  lane: SrsCoreLane.glossary,
+);
 
 /// 一次制卡落进 Fushi 复习（见文件头）。永不抛：失败一律变成 [MineOutcome]。
 class SrsMiner with AnkiNoteComposer {
@@ -1013,6 +1027,20 @@ class SrsMiner with AnkiNoteComposer {
       );
     }
 
+    // Overlap CSS parsing with the four media requests. Avoid spawning an
+    // isolate for small/plain cards and let the composer handle those inline.
+    final MiningGlossaries input = (
+      combined: payload.glossary,
+      first: payload.glossaryFirst,
+      singles: payload.singleGlossaries,
+    );
+    final int chars =
+        input.combined.length +
+        input.first.length +
+        input.singles.values.fold<int>(
+          0,
+          (int total, String html) => total + html.length,
+        );
     final List<Object?> results = await Future.wait<Object?>(<Future<Object?>>[
       context.coverPath != null
           ? addFile(context.coverPath!)
@@ -1022,11 +1050,16 @@ class SrsMiner with AnkiNoteComposer {
           : Future<String?>.value(),
       storeWordAudio(payload.audio),
       buildDictionaryMediaTags(payload.dictionaryMedia, dictionaryMedia),
+      if (chars >= 32768)
+        _prepareGlossaries(store.core.address, store.core.libraryPath, input),
     ]);
     final String? cover = results[0] as String?;
     final String? sentenceAudio = results[1] as String?;
     final AudioFetchOutcome audio = results[2]! as AudioFetchOutcome;
     return renderMediaPayload(
+      preparedGlossaries: results.length > 4
+          ? results[4] as MiningGlossaries
+          : null,
       settings: settings,
       payload: payload,
       context: context,
