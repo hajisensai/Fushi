@@ -75,6 +75,8 @@ on:
       # 原生库登记表与它的读取实现：本 workflow 经 action / 脚本 / 平台构建读它（native_crate_registry_guard_test）。
       - 'native/crates.json'
       - 'tool/native_crates.py'
+      # suite-timings-pick 用它判定这次 push 能不能沿用 PR 的绿结果。
+      - 'tool/ci_reuse_pr_results.py'
       - '!packages/fushi_server/**'
   release:
     types: [published]
@@ -647,10 +649,14 @@ jobs:
       actions: read
     outputs:
       artifact: ${{ steps.pick.outputs.artifact }}
+      full: ${{ steps.reuse.outputs.full }}
+      analysis: ${{ steps.reuse.outputs.analysis }}
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       with:
-        sparse-checkout: fushi/tool/test_flow/suite_timings_ci.sh
+        sparse-checkout: |
+          fushi/tool/test_flow/suite_timings_ci.sh
+          tool/ci_reuse_pr_results.py
         sparse-checkout-cone-mode: false
         persist-credentials: false
     - name: Pick the suite timing table of the shards
@@ -660,6 +666,13 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: bash tool/test_flow/suite_timings_ci.sh pick
+    # 合并提交的内容与 PR 头完全相同、且托管 main.yml 已在那个头上跑绿的部分不再跑第二遍
+    # （一次合并约省 3.5 小时 runner）。判据与保守口径见脚本文件头；判不出来就照跑。
+    - name: Reuse the green results of the merged PR
+      id: reuse
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: python3 tool/ci_reuse_pr_results.py
 
   # TODO-fast-release: the analyze/unit/package suites that used to run as
   # sequential steps at the top of the `build` job (gating `flutter build apk`)
@@ -696,14 +709,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [packages, '0', '1', '2', '3', '4', '5', '6', '7', '8', checks]
+        # full == 'true'：同一内容的 9 片单测与包测试已在 PR 上由托管 CI 跑绿，只留 checks（它要导出设置目录）。
+        part: ${{ fromJSON(needs.suite-timings-pick.outputs.full == 'true' && '["checks"]' || '["packages","0","1","2","3","4","5","6","7","8","checks"]') }}
     name: tests (${{ matrix.part }})
     needs: [host-test-libs, suite-timings-pick]
     # 只有 checks 分片会上传设置项目录；别的分片这个值是空串，runner 不设空输出
     # （actions/runner src/Runner.Worker/JobExtension.cs「Skip output since it's empty」），
     # 不会盖掉 checks 分片的值。packages 同样只在包测试成功后写入自己的输出。
     outputs:
-      packages_passed: ${{ steps.package_tests.outcome == 'success' && steps.i18n.outcome == 'success' && 'passed' || '' }}
+      packages_passed: ${{ steps.package_tests.outcome == 'success' && steps.i18n.outcome == 'success' && 'passed' || (needs.suite-timings-pick.outputs.full == 'true' && steps.i18n.outcome == 'success' && 'passed' || '') }}
       settings_catalog: ${{ steps.upload_catalog.outcome == 'success' && 'uploaded' || '' }}
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -808,7 +822,7 @@ jobs:
       uses: ./.github/actions/gen-shader-bundles
 
     - name: Run dart analyze
-      if: ${{ !cancelled() && matrix.part == 'checks' && steps.i18n.outcome == 'success' && steps.shaders.outcome == 'success' }}
+      if: ${{ !cancelled() && matrix.part == 'checks' && needs.suite-timings-pick.outputs.analysis != 'true' && steps.i18n.outcome == 'success' && steps.shaders.outcome == 'success' }}
       env:
         FUSHI_CI_EFFECT: none
       working-directory: fushi
@@ -819,7 +833,7 @@ jobs:
     # 注释 / analysis_options 绕过账本、规则的放行面相对这次 push 之前（before）
     # 只减不增。说明见 packages/fushi_lints/CLAUDE.md。
     - name: fushi_lints gate (plugin-loaded sentinel + allowance ratchet)
-      if: ${{ !cancelled() && matrix.part == 'checks' && github.event_name == 'push' && steps.i18n.outcome == 'success' && steps.shaders.outcome == 'success' }}
+      if: ${{ !cancelled() && matrix.part == 'checks' && needs.suite-timings-pick.outputs.analysis != 'true' && github.event_name == 'push' && steps.i18n.outcome == 'success' && steps.shaders.outcome == 'success' }}
       shell: bash
       env:
         FUSHI_CI_EFFECT: none
@@ -830,7 +844,7 @@ jobs:
     # ci-config-gate.yml 跑，合并后的结果与直推的提交在这里再过一次。
     # 只要 Flutter SDK（取它的 dart）：这些包自己 pub get，上面 analyze / fushi_lints 门红了它照跑。
     - name: Analyze the standalone packages (not workspace members)
-      if: ${{ !cancelled() && matrix.part == 'checks' && steps.flutter.outcome == 'success' }}
+      if: ${{ !cancelled() && matrix.part == 'checks' && needs.suite-timings-pick.outputs.analysis != 'true' && steps.flutter.outcome == 'success' }}
       env:
         FUSHI_CI_EFFECT: none
       shell: bash
@@ -953,7 +967,7 @@ jobs:
   # 均衡、任何一张表都给出覆盖全部 suite 的分区，所以它不拦任何东西、不是发布物（FUSHI_CI_EFFECT none）。
   suite-timings:
     needs: [suite-timings-pick, tests]
-    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/develop' && !(github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true') && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
+    if: ${{ !cancelled() && needs.suite-timings-pick.outputs.full != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/develop' && !(github.event_name == 'workflow_dispatch' && github.event.inputs.skip_tests == 'true') && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:

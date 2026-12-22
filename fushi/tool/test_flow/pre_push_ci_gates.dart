@@ -185,6 +185,9 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
     'UI libs upgrade watch unit tests': GateCoverage.local(
       LocalGate.toolPythonTests,
     ),
+    'Reuse PR results unit tests': GateCoverage.local(
+      LocalGate.toolPythonTests,
+    ),
     'Symbol index unit tests': GateCoverage.local(LocalGate.toolPythonTests),
     'Server path filter unit tests': GateCoverage.local(
       LocalGate.toolPythonTests,
