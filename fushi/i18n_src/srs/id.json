@@ -1527,6 +1527,8 @@
   "srs_stats_kind_suspended": "Ditangguhkan",
   "srs_stats_kind_young": "Muda",
   "srs_stats_knowledge": "Perkiraan pengetahuan",
+  "srs_stats_language_all": "All source languages",
+  "srs_stats_language_unknown": "Unknown language",
   "srs_stats_mature_growth": "Kartu matang dari waktu ke waktu",
   "srs_stats_mean": "Rata-rata",
   "srs_stats_median": "Median",

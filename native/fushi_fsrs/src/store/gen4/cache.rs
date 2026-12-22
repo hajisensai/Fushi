@@ -147,6 +147,12 @@ use crate::sync2::replay::{Row, replay};
 
 /// 缓存层的表与它用到的索引（`schema.rs` 建表时一起建）。
 pub(super) const DDL: &str = "
+CREATE TABLE IF NOT EXISTS note_languages (
+  col INTEGER NOT NULL,
+  note NOT NULL,
+  language TEXT NOT NULL,
+  PRIMARY KEY (col, note)
+) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS notes (
   col INTEGER NOT NULL,
   id NOT NULL,
@@ -288,7 +294,7 @@ CREATE TABLE IF NOT EXISTS cache_log (
 pub(crate) const LOG_KEEP: i64 = 20_000;
 
 /// 缓存层的表（三张缓存表与数字 id 的成员反查表）。
-const TABLES: [&str; 4] = ["notes", "cards", "stats", "anki_members"];
+const TABLES: [&str; 5] = ["note_languages", "notes", "cards", "stats", "anki_members"];
 
 /// `derive_cfg` 里缓存配置的键。
 pub const CFG_KEY: &str = "caches";
@@ -405,7 +411,8 @@ pub const RULES_KEY: &str = "cacheRules";
 ///   哪个环没有出边的归自己；归属组也不再预填归属卡。按 11 及以前物化的库里，两张不可见卡互相继承时两张卡互选归属，
 ///   同一条日志进了两个组、跨组去重把赢家也删掉，这类统计行缺失。只有含环或可能截短的血统连通分量受影响（就地升级见
 ///   [IN_PLACE_UPGRADES]）。
-pub const CACHE_RULES: i64 = 12;
+/// 13：只回填带明确来源语言的笔记，不重放卡片。
+pub const CACHE_RULES: i64 = 13;
 
 /// 从上一版就地升到这一版要做的事（[IN_PLACE_UPGRADES]）。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -428,6 +435,7 @@ pub enum InPlaceStep {
     /// （[stat_owner_suspects] → [Index::recompute_stat_owners]，与增量收尾同一趟 [Index::cache_pass]）。别的分量走不到
     /// 改了的那一支，逐行不变。
     StatOwners,
+    NoteLanguages,
 }
 
 /// 能就地升级的修订：`(修订号, 从上一版升到它要做的事)`，修订号严格递增（BUG-5547 / BUG-5881 / BUG-5943 / BUG-6145 /
@@ -444,6 +452,7 @@ pub const IN_PLACE_UPGRADES: &[(i64, InPlaceStep)] = &[
     (10, InPlaceStep::TypeSignatures),
     (11, InPlaceStep::LookupFill),
     (12, InPlaceStep::StatOwners),
+    (13, InPlaceStep::NoteLanguages),
 ];
 
 /// 从库里记的修订号 [from] 升到 [CACHE_RULES] 的就地升级步骤；有一版不在 [IN_PLACE_UPGRADES] 里（或 [from] 不比当前
@@ -2129,8 +2138,52 @@ impl<'t, 'c> Index<'t, 'c> {
         Ok(())
     }
 
+    fn set_note_language(&self, n: &Ref, language: &str) -> Result<(), String> {
+        let conn = self.t.conn();
+        if language.is_empty() {
+            conn.prepare_cached("DELETE FROM note_languages WHERE col=?1 AND note=?2")
+                .map_err(sql)?
+                .execute(params![self.col, n])
+                .map_err(sql)?;
+        } else {
+            conn.prepare_cached(
+                "INSERT OR REPLACE INTO note_languages (col,note,language) VALUES (?1,?2,?3)",
+            )
+            .map_err(sql)?
+            .execute(params![self.col, n, language])
+            .map_err(sql)?;
+        }
+        Ok(())
+    }
+
+    /// 旧客户端可能已从新版同步过带语言的出处。读取同一份赢家，不从标题、标签猜测。
+    pub(super) fn fill_note_languages(&mut self) -> Result<bool, String> {
+        let ids = {
+            let mut stmt = self
+                .t
+                .conn()
+                .prepare_cached("SELECT id FROM notes WHERE col=?1 AND source_kind != ''")
+                .map_err(sql)?;
+            let rows = stmt
+                .query_map([self.col], |r| r.get::<_, Ref>(0))
+                .map_err(sql)?;
+            rows.collect::<Result<Vec<_>, _>>().map_err(sql)?
+        };
+        let mut changed = false;
+        for id in ids {
+            if let Some((_, _, info)) = self.note_info(&id)? {
+                if !info.source_language.is_empty() {
+                    self.set_note_language(&id, &info.source_language)?;
+                    changed = true;
+                }
+            }
+        }
+        Ok(changed)
+    }
+
     fn delete_note_rows(&self, note: &Ref) -> Result<(), String> {
         let conn = self.t.conn();
+        self.set_note_language(note, "")?;
         conn.prepare_cached("DELETE FROM notes WHERE col = ?1 AND id = ?2")
             .map_err(sql)?
             .execute(params![self.col, note])
@@ -2248,6 +2301,9 @@ impl<'t, 'c> Index<'t, 'c> {
                     info.source_key,
                 ])
                 .map_err(sql)?;
+            if !all || !info.source_language.is_empty() {
+                self.set_note_language(n, &info.source_language)?;
+            }
             out.cache_notes += 1;
             let expected: Vec<Ref> = row.expected.iter().map(|e| ref_of(&e.0)).collect();
             let shape: Vec<(Ref, Ref, i64)> = expected
@@ -3193,6 +3249,58 @@ mod tests {
     }
 
     #[test]
+    fn source_languages_follow_note_edits_and_rebuild() {
+        with(|t, col| {
+            put_cfg(t, col);
+            let (a, _) = script();
+            t.tx(|t| {
+                let mut ix = Index::new(t, col);
+                for step in &a {
+                    land(t, &mut ix, col, 0xa1, step);
+                }
+                ix.settle()?;
+                Ok(())
+            })
+            .unwrap();
+            let read = || rows(t.conn(), "SELECT language FROM note_languages");
+            assert!(read().is_empty(), "no inference from the headword");
+            let update = |seq: u64, value: Value| {
+                t.tx(|t| {
+                    let mut ix = Index::new(t, col);
+                    land(
+                        t,
+                        &mut ix,
+                        col,
+                        0xa1,
+                        &(
+                            seq,
+                            T0 + 3 * DAY + seq as i64,
+                            vec![],
+                            set(EntKind::Note, note(), "source", value),
+                        ),
+                    );
+                    ix.settle()?;
+                    Ok(())
+                })
+                .unwrap();
+            };
+            update(11, json!({"kind":"book","sourceLanguage":"ES-MX"}));
+            assert_eq!(read(), strs(&[["es"]]));
+            t.tx(|t| {
+                t.conn()
+                    .execute_batch("DELETE FROM note_languages")
+                    .unwrap();
+                assert!(Index::new(t, col).fill_note_languages()?);
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(read(), strs(&[["es"]]));
+            update(12, json!({"kind":"book"}));
+            assert!(read().is_empty());
+        });
+    }
+
+    #[test]
     fn native_ops_materialize_notes_cards_replay_and_stats() {
         with(|t, col| {
             put_cfg(t, col);
@@ -4017,7 +4125,8 @@ mod tests {
             super::in_place_path(10),
             Some(vec![
                 super::InPlaceStep::LookupFill,
-                super::InPlaceStep::StatOwners
+                super::InPlaceStep::StatOwners,
+                super::InPlaceStep::NoteLanguages
             ])
         );
         history_cycle_stats_recomputed_in_place_from(10);
@@ -4905,7 +5014,11 @@ mod tests {
             );
         }
         // 不在日志排序键上的修订（各自由对应模块的测试钉口径）：(说明, 修订号)。
-        const ELSEWHERE: [(&str, i64); 9] = [
+        const ELSEWHERE: [(&str, i64); 10] = [
+            (
+                "显式出处语言索引（source_languages_follow_note_edits_and_rebuild）",
+                13,
+            ),
             (
                 "改名写入者的旧上下文只换到归回上界（class.rs 的 bounded_writer_rename_* 测试）",
                 4,
@@ -4973,27 +5086,34 @@ mod tests {
         assert_eq!(in_place_path(CACHE_RULES), None, "已是当前");
         assert_eq!(in_place_path(CACHE_RULES + 1), None, "比当前新");
         use InPlaceStep::{
-            DeletedPending, LookupFill, RwkvLastFill, StatOwners, TypeSignatures, WordField,
+            DeletedPending, LookupFill, NoteLanguages, RwkvLastFill, StatOwners, TypeSignatures,
+            WordField,
         };
         assert_eq!(
             in_place_path(11),
-            Some(vec![StatOwners]),
-            "11 → 12 只重算含环 / 可能截短的血统分量"
+            Some(vec![StatOwners, NoteLanguages]),
+            "11 → 13 只重算含环 / 可能截短的血统分量"
         );
         assert_eq!(
             in_place_path(10),
-            Some(vec![LookupFill, StatOwners]),
-            "10 → 12 补查词投影并刷新签名、重算统计归属"
+            Some(vec![LookupFill, StatOwners, NoteLanguages]),
+            "10 → 13 补查词投影并刷新签名、重算统计归属"
         );
         assert_eq!(
             in_place_path(9),
-            Some(vec![TypeSignatures, LookupFill, StatOwners]),
-            "9 → 12 写签名、补查词投影、重算统计归属"
+            Some(vec![TypeSignatures, LookupFill, StatOwners, NoteLanguages]),
+            "9 → 13 写签名、补查词投影、重算统计归属"
         );
         assert_eq!(
             in_place_path(8),
-            Some(vec![WordField, TypeSignatures, LookupFill, StatOwners]),
-            "8 → 12 重算笔记行的词条键、写签名、补查词投影、重算统计归属"
+            Some(vec![
+                WordField,
+                TypeSignatures,
+                LookupFill,
+                StatOwners,
+                NoteLanguages
+            ]),
+            "8 → 13 重算笔记行的词条键、写签名、补查词投影、重算统计归属"
         );
         assert_eq!(
             in_place_path(7),
@@ -5002,9 +5122,10 @@ mod tests {
                 WordField,
                 TypeSignatures,
                 LookupFill,
-                StatOwners
+                StatOwners,
+                NoteLanguages
             ]),
-            "7 → 12 五步都就地"
+            "7 → 13 六步都就地"
         );
         assert_eq!(
             in_place_path(6),
@@ -5014,9 +5135,10 @@ mod tests {
                 WordField,
                 TypeSignatures,
                 LookupFill,
-                StatOwners
+                StatOwners,
+                NoteLanguages
             ]),
-            "6 → 12 六步都就地"
+            "6 → 13 七步都就地"
         );
         assert_eq!(in_place_path(5), None, "6 不是就地升级来的：整层重建");
         assert_eq!(in_place_path(0), None);

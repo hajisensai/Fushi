@@ -513,6 +513,7 @@ pub(crate) struct NoteInfo {
     pub(crate) pending: bool,
     /// 出处（`SrsSourceRef`）：kind 与原样 title（带系列的出处是系列名）；没有出处（或不是带 kind 的对象）时按 Fushi 制卡标签认
     /// （[source_from_tags]），也认不出 = 两个空串。
+    pub(crate) source_language: String,
     pub(crate) source_kind: String,
     pub(crate) source_title: String,
     /// 出处寄存器的分组键（store/browse.rs [super::browse::source_key]，`srs_notes_cache.source_key`，srs.db v25）：
@@ -585,6 +586,7 @@ impl NoteInfo {
             deck: v["dk"].as_str().map(str::to_owned),
             deleted_at: v["da"].as_i64(),
             pending: v["pd"] == Value::Bool(true),
+            source_language: String::new(),
             source_kind: String::new(),
             source_title: String::new(),
             source_key: super::browse::source_key(&v["s"]).map_or_else(String::new, |k| k.0),
@@ -595,6 +597,15 @@ impl NoteInfo {
         match v["s"]["kind"].as_str().filter(|k| !k.is_empty()) {
             Some(kind) => {
                 n.source_kind = kind.to_owned();
+                if let Some(lang) = v["s"]["sourceLanguage"].as_str() {
+                    let code = lang.trim().split(['-', '_']).next().unwrap_or_default();
+                    if (2..=3).contains(&code.len())
+                        && code.bytes().all(|b| b.is_ascii_alphabetic())
+                        && !code.eq_ignore_ascii_case("und")
+                    {
+                        n.source_language = code.to_ascii_lowercase();
+                    }
+                }
                 // 带系列的出处（反馈 MCJLSBR5Wg）记系列名：统计页「制卡来源」按「系列 → 集」的上一级计，与
                 // `source_key` 的系列键同一个判据（store/browse.rs `source_series`）。
                 n.source_title = super::browse::source_series(&v["s"])

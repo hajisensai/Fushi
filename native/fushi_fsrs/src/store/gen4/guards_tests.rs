@@ -59,6 +59,10 @@ const FROZEN: &[(i64, &str)] = &[
         40_030,
         "f5a366e14636347d3f21f73c16ec99e812e0f956dba60d5c4d57931b785c44fe",
     ),
+    (
+        40_031,
+        "da4feff04e1872880ba01eb3d0e8f84107191eefe756ac4f1b0d606e96f5617b",
+    ),
 ];
 
 /// 从 [schema::ADDITIVE_FROM] 的旧号升到当前号新增的对象（`sqlite_schema` 的 (type, name)）：旧号形状 = 新建库去掉它们。
@@ -75,6 +79,7 @@ const ADDED_SINCE: &[(i64, &[(&str, &str)])] = &[
             ("index", "lookup_card"),
             ("trigger", "dg_lookup_i"),
             ("trigger", "dg_lookup_d"),
+            ("table", "note_languages"),
         ],
     ),
     (
@@ -86,6 +91,7 @@ const ADDED_SINCE: &[(i64, &[(&str, &str)])] = &[
             ("index", "lookup_card"),
             ("trigger", "dg_lookup_i"),
             ("trigger", "dg_lookup_d"),
+            ("table", "note_languages"),
         ],
     ),
     (
@@ -94,8 +100,10 @@ const ADDED_SINCE: &[(i64, &[(&str, &str)])] = &[
             ("index", "lookup_card"),
             ("trigger", "dg_lookup_i"),
             ("trigger", "dg_lookup_d"),
+            ("table", "note_languages"),
         ],
     ),
+    (40_030, &[("table", "note_languages")]),
 ];
 
 fn src_root() -> PathBuf {

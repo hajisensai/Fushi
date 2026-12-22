@@ -906,6 +906,10 @@ pub(crate) fn cache_config_set(t: &Truth<'_>, col: i64, caches: &Value) -> Resul
                         lookup.fill_lookups()?;
                         lookup.execute_purges()?;
                     }
+                    // 只补明确记录来源语言的笔记。
+                    InPlaceStep::NoteLanguages => {
+                        changed |= Index::new(t, col).fill_note_languages()?;
+                    }
                     // 统计归属在环 / 截短血统上的选法（BUG-6222）：只重算含环或可能截短的血统连通分量。
                     InPlaceStep::StatOwners => {
                         changed |= Index::new(t, col).recompute_stat_owners()? > 0;

@@ -223,6 +223,13 @@ void main() {
         chart.segments.fold<int>(0, (int n, SrsDonutSegment s) => n + s.value),
         30,
       );
+      expect(
+        find.byKey(
+          const ValueKey<String>('srs-source-language-null'),
+          skipOffstage: false,
+        ),
+        findsOneWidget,
+      );
       for (final String key in kSectionKeys) {
         expect(
           find.byKey(ValueKey<String>(key), skipOffstage: false),

@@ -24,7 +24,21 @@ import 'package:path/path.dart' as p;
 ///
 /// 书 / 有声书 / 视频 / 在线视频带上 [AnkiMiningContext.seriesTitle]（系列 / 合集名）：出处按「系列 → 集」两级
 /// 分组（反馈 MCJLSBR5Wg），定位字段不受影响。漫画的作品身份（mangaKey）本身就是系列、章节是下一级，不另带。
-SrsSourceRef srsSourceRefFromMiningContext(AnkiMiningContext context) {
+SrsSourceRef srsSourceRefFromMiningContext(
+  AnkiMiningContext context, {
+  String? sourceLanguage,
+}) {
+  final SrsSourceRef original = _miningOrigin(context);
+  final String code =
+      sourceLanguage?.trim().toLowerCase().split(RegExp('[-_]')).first ?? '';
+  if (code == 'und' || !RegExp(r'^[a-z]{2,3}$').hasMatch(code)) return original;
+  return SrsSourceRef(original.kind, <String, Object?>{
+    ...original.data,
+    'sourceLanguage': code,
+  });
+}
+
+SrsSourceRef _miningOrigin(AnkiMiningContext context) {
   final CardSourceLink? link = context.sourceLink;
   final String? title = (context.documentTitle?.trim().isEmpty ?? true)
       ? null
@@ -767,7 +781,10 @@ class SrsMiner with AnkiNoteComposer {
       fieldsById: fieldsById,
       deckId: target.deckId,
       tags: _buildTags(settings, context),
-      source: srsSourceRefFromMiningContext(context),
+      source: srsSourceRefFromMiningContext(
+        context,
+        sourceLanguage: payload.sourceLanguage,
+      ),
     );
     return MineOutcome.success(
       // 笔记句柄（收藏 = 复习，id 与 AnkiConnect 兼容端点同一个数字派生）：弹窗据此进
@@ -887,6 +904,7 @@ class SrsMiner with AnkiNoteComposer {
         await store.editFields(SrsEntityKind.note, noteId, <String, Object?>{
           SrsFieldKeys.noteSource: srsSourceRefFromMiningContext(
             context,
+            sourceLanguage: payload.sourceLanguage,
           ).toJson(),
         });
       }

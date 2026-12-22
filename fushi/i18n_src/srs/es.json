@@ -1527,6 +1527,8 @@
   "srs_stats_kind_suspended": "Suspendidas",
   "srs_stats_kind_young": "Jóvenes",
   "srs_stats_knowledge": "Conocimiento estimado",
+  "srs_stats_language_all": "All source languages",
+  "srs_stats_language_unknown": "Unknown language",
   "srs_stats_mature_growth": "Tarjetas maduras a lo largo del tiempo",
   "srs_stats_mean": "Media",
   "srs_stats_median": "Mediana",

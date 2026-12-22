@@ -954,6 +954,19 @@ window.resetSelectedDictionaries = function() {
 //      的那本当主词典。否则选中段只在 {glossary} 里有 <mark>，主释义却仍是第一本，
 //      卡片上看不到用户选的那段。跨多本拖选取文档序第一段所在词典。
 // 只作用于本次制卡：选区快照随换词渲染清掉、每次制卡前重新快照，不改全局词典顺序。
+function miningSourceLanguage(selected, glossaries) {
+    const declared = window.__fushiSourceLanguages;
+    if (!declared) return '';
+    const languages = new Set();
+    for (const name of selected ? [selected] : Object.keys(glossaries)) {
+        const value = declared[name];
+        if (typeof value !== 'string') continue;
+        const code = value.trim().toLowerCase().split(/[-_]/)[0];
+        if (/^[a-z]{2,3}$/.test(code) && code !== 'und') languages.add(code);
+    }
+    return languages.size === 1 ? [...languages][0] : '';
+}
+
 function miningDictionaryFor(idx) {
     const explicit = selectedDictionaries[idx]?.name;
     if (explicit) return explicit;
@@ -3191,6 +3204,8 @@ async function buildMinePayload(expression, reading, frequencies, pitches, rules
     const popupSelectionHtml = popupSelectionText && popupSelectionText === lastSelection
         ? lastSelectionHtml
         : '';
+    const selectedDictionary = miningDictionaryFor(idx);
+    const sourceLanguage = miningSourceLanguage(selectedDictionary, singleGlossaries);
     const glossaryFirst = Object.values(singleGlossaries)[0] || '';
     // BUG-2152 第二条路径：跨词典的同一份发音。展示侧在 createPitchSection 里先跑
     // mergeIdenticalPitchGroups 才渲染，制卡侧以前直接吃原始 pitches —— 于是两本词典
@@ -3261,7 +3276,8 @@ async function buildMinePayload(expression, reading, frequencies, pitches, rules
         popupSelectionHtml,
         glossarySelectionHighlighted,
         audio,
-        selectedDictionary: miningDictionaryFor(idx),
+        selectedDictionary,
+        ...(sourceLanguage ? {sourceLanguage} : {}),
         dictionaryMedia: JSON.stringify([...dictionaryMedia.values()])
     };
     // 「调整句子音频」面板确认后回点「+」时带上用户拖出的起止（见 openCrossAppAudioPanel）。

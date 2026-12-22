@@ -107,6 +107,7 @@ struct Card {
     last_log: Option<String>,
     /// 出处在 [Snapshot::sources] 里的下标；没有笔记缓存行 = None。
     src: Option<usize>,
+    language: String,
 }
 
 /// 有效复习投影的一行。
@@ -175,7 +176,7 @@ impl Snapshot {
             c,
             "SELECT c.id, c.note_id, c.deck_id, c.queue, c.scheduled_days, c.suspended, c.buried_until_day, \
              c.scheduler, c.due_day, c.due_at, c.stability, c.difficulty, c.last_reviewed_at, c.lapses, c.reps, \
-             COALESCE(n.created_at, c.note_created_at), c.last_log_id, n.source_kind, n.source_title \
+             COALESCE(n.created_at, c.note_created_at), c.last_log_id, n.source_kind, n.source_title, NULL \
              FROM srs_cards_cache c LEFT JOIN srs_notes_cache n ON n.id = c.note_id \
              WHERE c.profile_uid = srs_id(?1) AND c.hidden = 0",
             "SELECT card_id, occurred_at, utc_offset_min, rating, kind, duration_ms, prev_due_day, maturity_delta \
@@ -234,6 +235,7 @@ impl Snapshot {
                 added_at: int(15)?,
                 last_log: opt_text(g(16)?),
                 src,
+                language: text(19)?,
             };
             index.insert(card.id.clone(), cards.len());
             cards.push(card);
@@ -410,7 +412,7 @@ pub(crate) fn recall_of(snap: &Snapshot, req: &Value) -> Result<Value, String> {
 pub(crate) fn rows_of(snap: &Snapshot, req: &Value) -> Result<Value, String> {
     {
         let ctx = Ctx::parse(req)?;
-        let v = View::build(&snap, &ctx, None);
+        let v = View::build(&snap, &ctx, None, None);
         let id_of = |i: usize| -> &str {
             if i < snap.cards.len() {
                 &snap.cards[i].id
@@ -694,7 +696,12 @@ struct View {
 impl View {
     /// [decks] = 只看这些牌组里的卡（复习与成熟变化按卡跟随；不可见的归属卡不属于任何牌组）；None = 全部（含归属到
     /// 不可见卡的复习）。
-    fn build(s: &Snapshot, ctx: &Ctx, decks: Option<&HashSet<String>>) -> View {
+    fn build(
+        s: &Snapshot,
+        ctx: &Ctx,
+        decks: Option<&HashSet<String>>,
+        language: Option<&str>,
+    ) -> View {
         let derived: Vec<Derived> = s
             .cards
             .iter()
@@ -731,12 +738,16 @@ impl View {
         let selected: Vec<bool> = s
             .cards
             .iter()
-            .map(|c| decks.is_none_or(|d| d.contains(&c.deck)))
+            .map(|c| {
+                decks.is_none_or(|d| d.contains(&c.deck))
+                    && language.is_none_or(|l| l == c.language)
+            })
             .collect();
         let keep = |card: usize| -> bool {
-            match decks {
-                None => true,
-                Some(_) => card < selected.len() && selected[card],
+            if card < selected.len() {
+                selected[card]
+            } else {
+                decks.is_none() && language.is_none_or(str::is_empty)
             }
         };
         let cards = (0..s.cards.len()).filter(|&i| selected[i]).collect();
@@ -1056,8 +1067,21 @@ fn report(s: &Snapshot, ctx: &Ctx, req: &Value) -> Value {
             .map(str::to_owned)
             .collect()
     });
-    let v = View::build(s, ctx, decks.as_ref());
-    aggregate(s, &v, ctx.day, decks.is_some(), req)
+    let language = req["sourceLanguage"].as_str();
+    let v = View::build(s, ctx, decks.as_ref(), language);
+    let mut result = aggregate(s, &v, ctx.day, decks.is_some() || language.is_some(), req);
+    if req["includeLanguages"] == true {
+        let mut languages = s
+            .cards
+            .iter()
+            .map(|c| c.language.as_str())
+            .collect::<std::collections::BTreeSet<_>>();
+        if !s.extra.is_empty() {
+            languages.insert("");
+        }
+        result["sourceLanguages"] = json!(languages);
+    }
+    result
 }
 
 /// [report] 的聚合部分：[v] 是已按日界 / 排程配置归一好的视图（单测直接构造）。
