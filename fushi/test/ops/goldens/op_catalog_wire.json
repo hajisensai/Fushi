@@ -5908,12 +5908,14 @@
           {
             "name": "source",
             "type": "string",
-            "description": "Only this metadata source; default all.",
+            "description": "Only this metadata source; default every enabled one. igdb and steamgriddb need the user's own credentials in settings.",
             "enum": [
               "bgm",
               "vndb",
               "dlsite",
-              "nextmoe"
+              "nextmoe",
+              "igdb",
+              "steamgriddb"
             ]
           }
         ]
@@ -5931,12 +5933,14 @@
           },
           "source": {
             "type": "string",
-            "description": "Only this metadata source; default all.",
+            "description": "Only this metadata source; default every enabled one. igdb and steamgriddb need the user's own credentials in settings.",
             "enum": [
               "bgm",
               "vndb",
               "dlsite",
-              "nextmoe"
+              "nextmoe",
+              "igdb",
+              "steamgriddb"
             ]
           }
         },

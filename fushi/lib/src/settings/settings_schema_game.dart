@@ -108,6 +108,69 @@ SettingsDestination buildGameDestination() {
           ),
         ],
       ),
+      // 要用户自备凭据的资料源：默认关；开关开着且凭据填全才参与「刮削资料」，否则游戏名
+      // 不会发出去。凭据只存本机（偏好登记成凭据）。其余资料源不需要凭据，没有设置项。
+      SettingsSection(
+        id: 'game.section.metadata_sources',
+        title: t.settings_game_metadata_sources_section_title,
+        footer: t.settings_game_metadata_sources_footer,
+        items: <SettingsItem>[
+          SettingsSwitchItem(
+            id: 'game.galgame_igdb_enabled',
+            title: t.game_metadata_igdb_enabled,
+            subtitle: t.game_metadata_igdb_enabled_hint,
+            icon: FushiIcons.cloud,
+            defaultValue: false,
+            value: (SettingsContext c) => c.prefs.galgameIgdbEnabled,
+            onChanged: (SettingsContext c, bool v) async {
+              await c.prefs.setGalgameIgdbEnabled(v);
+              c.refresh();
+            },
+          ),
+          SettingsTextItem(
+            id: 'game.galgame_igdb_client_id',
+            title: t.game_metadata_igdb_client_id,
+            subtitle: t.game_metadata_igdb_client_id_hint,
+            icon: FushiIcons.key,
+            secret: true,
+            value: (SettingsContext c) => c.prefs.galgameIgdbClientId,
+            onChanged: (SettingsContext c, String v) =>
+                c.prefs.setGalgameIgdbClientId(v),
+          ),
+          SettingsTextItem(
+            id: 'game.galgame_igdb_client_secret',
+            title: t.game_metadata_igdb_client_secret,
+            subtitle: t.game_metadata_igdb_client_secret_hint,
+            icon: FushiIcons.key,
+            secret: true,
+            value: (SettingsContext c) => c.prefs.galgameIgdbClientSecret,
+            onChanged: (SettingsContext c, String v) =>
+                c.prefs.setGalgameIgdbClientSecret(v),
+          ),
+          SettingsSwitchItem(
+            id: 'game.galgame_steamgriddb_enabled',
+            title: t.game_metadata_steamgriddb_enabled,
+            subtitle: t.game_metadata_steamgriddb_enabled_hint,
+            icon: FushiIcons.cloud,
+            defaultValue: false,
+            value: (SettingsContext c) => c.prefs.galgameSteamGridDbEnabled,
+            onChanged: (SettingsContext c, bool v) async {
+              await c.prefs.setGalgameSteamGridDbEnabled(v);
+              c.refresh();
+            },
+          ),
+          SettingsTextItem(
+            id: 'game.galgame_steamgriddb_api_key',
+            title: t.game_metadata_steamgriddb_api_key,
+            subtitle: t.game_metadata_steamgriddb_api_key_hint,
+            icon: FushiIcons.key,
+            secret: true,
+            value: (SettingsContext c) => c.prefs.galgameSteamGridDbApiKey,
+            onChanged: (SettingsContext c, String v) =>
+                c.prefs.setGalgameSteamGridDbApiKey(v),
+          ),
+        ],
+      ),
       // 游戏内查词属于**游戏**域，不是查词域：它改变的是「这一局游戏里点字会发生
       // 什么」，与阅读器/视频/剪贴板那几路查词共用引擎但不共用触发面。放在查词分类
       // 里，用户要在游戏跑着的时候去另一个分类翻开关，找不到是必然的。

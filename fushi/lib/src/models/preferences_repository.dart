@@ -11,6 +11,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/dictionary/dictionary_hidden_prefixes.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart'
     show DictionaryUpdateInterval, FushiDicts, HeadwordMatch;
+import 'package:fushi/src/mining/metadata/galgame_source_credentials.dart';
 import 'package:fushi/src/models/dictionary_page_mode.dart';
 import 'package:fushi/src/mining/gal_mining_settings.dart';
 import 'package:fushi/src/mining/untimed_sentence_audio.dart';
@@ -356,6 +357,7 @@ class PreferencesRepository extends ChangeNotifier
     implements
         PrefStore,
         AiSettingsSource,
+        GalgameSourceCredentials,
         AiSavedPromptStore,
         AiSrsFieldActionStore {
   PreferencesRepository(this._db)
@@ -6646,6 +6648,62 @@ class PreferencesRepository extends ChangeNotifier
       value == galHookTextDirectionVerticalRl
       ? galHookTextDirectionVerticalRl
       : galHookTextDirectionHorizontal;
+
+  bool get galgameIgdbEnabled => prefOf<bool>('galgame_igdb_enabled', false);
+
+  Future<void> setGalgameIgdbEnabled(bool value) async {
+    await setPref('galgame_igdb_enabled', value);
+    notifyListeners();
+  }
+
+  /// Twitch 应用的 Client ID / Client Secret（用户自备，只存本机）。
+  String get galgameIgdbClientId =>
+      prefOf<String>('galgame_igdb_client_id', '');
+
+  Future<void> setGalgameIgdbClientId(String value) async {
+    await setPref('galgame_igdb_client_id', value.trim());
+    notifyListeners();
+  }
+
+  String get galgameIgdbClientSecret =>
+      prefOf<String>('galgame_igdb_client_secret', '');
+
+  Future<void> setGalgameIgdbClientSecret(String value) async {
+    await setPref('galgame_igdb_client_secret', value.trim());
+    notifyListeners();
+  }
+
+  bool get galgameSteamGridDbEnabled =>
+      prefOf<bool>('galgame_steamgriddb_enabled', false);
+
+  Future<void> setGalgameSteamGridDbEnabled(bool value) async {
+    await setPref('galgame_steamgriddb_enabled', value);
+    notifyListeners();
+  }
+
+  /// SteamGridDB API key（用户自备，只存本机）。设置页显示用；取数走 [steamGridDbApiKey]。
+  String get galgameSteamGridDbApiKey =>
+      prefOf<String>('galgame_steamgriddb_api_key', '');
+
+  Future<void> setGalgameSteamGridDbApiKey(String value) async {
+    await setPref('galgame_steamgriddb_api_key', value.trim());
+    notifyListeners();
+  }
+
+  @override
+  IgdbAppCredentials? get igdbCredentials {
+    final String clientId = galgameIgdbClientId;
+    final String clientSecret = galgameIgdbClientSecret;
+    return galgameIgdbEnabled && clientId.isNotEmpty && clientSecret.isNotEmpty
+        ? IgdbAppCredentials(clientId: clientId, clientSecret: clientSecret)
+        : null;
+  }
+
+  @override
+  String? get steamGridDbApiKey {
+    final String key = galgameSteamGridDbApiKey;
+    return galgameSteamGridDbEnabled && key.isNotEmpty ? key : null;
+  }
 
   String get galHookTextDirection => _galHookTextDirectionOf(
     getPref(

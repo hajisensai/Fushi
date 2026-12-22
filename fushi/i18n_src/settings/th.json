@@ -80,6 +80,8 @@
   "settings_game_ingame_lookup_card_section_title": "การ์ดค้นหาในเกม",
   "settings_game_library_nav_subtitle": "เพิ่มเกม ตั้งวิธีเปิดเกม และการตั้งค่า hook ของแต่ละเกม",
   "settings_game_library_section_title": "คลังและการจับข้อมูล",
+  "settings_game_metadata_sources_footer": "แหล่งเหล่านี้จะใช้งานเมื่อคุณเปิดและกรอกข้อมูลยืนยันตัวตนของคุณเองเท่านั้น ข้อมูลนี้เก็บไว้ในอุปกรณ์นี้ ไม่ซิงค์ ไม่สำรอง และไม่ส่งออก",
+  "settings_game_metadata_sources_section_title": "แหล่งข้อมูล",
   "settings_game_overlay_interaction_section_title": "โอเวอร์เลย์บทพูด · การโต้ตอบ",
   "settings_general_language_hint": "ภาษาที่ใช้ในอินเทอร์เฟซของแอป",
   "settings_general_onboarding_hint": "ดูคู่มือการเปิดใช้ครั้งแรกอีกครั้ง",

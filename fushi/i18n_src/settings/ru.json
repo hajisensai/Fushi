@@ -80,6 +80,8 @@
   "settings_game_ingame_lookup_card_section_title": "Карточка поиска в игре",
   "settings_game_library_nav_subtitle": "Добавляйте игры, задавайте способы запуска и настройки Hook для каждой игры",
   "settings_game_library_section_title": "Библиотека и захват",
+  "settings_game_metadata_sources_footer": "Эти источники работают, только если включить их и ввести свои учётные данные. Данные хранятся лишь на этом устройстве: они не синхронизируются, не попадают в резервные копии и экспорт.",
+  "settings_game_metadata_sources_section_title": "Источники сведений",
   "settings_game_overlay_interaction_section_title": "Оверлей реплик · взаимодействие",
   "settings_general_language_hint": "Язык интерфейса приложения",
   "settings_general_onboarding_hint": "Снова пройти руководство первого запуска",

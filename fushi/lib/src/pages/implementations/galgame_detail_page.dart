@@ -997,7 +997,7 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
           () {
             final String label =
                 GalgameMetadataSource.fromKey(row.source)?.label ?? row.source;
-            final String? url = _externalUrl(row);
+            final String? url = GalgameScrapeController.instance.pageUrlOf(row);
             if (url == null) return FushiTagChip(label: label);
             return FushiActionChip(
               label: label,
@@ -1098,15 +1098,6 @@ class _GalgameDetailPageState extends ConsumerState<GalgameDetailPage>
       if (id != null && id.isNotEmpty) return id;
     }
     return null;
-  }
-
-  String? _externalUrl(GalgameSourceRow row) {
-    final GalgameMetadataSource? source = GalgameMetadataSource.fromKey(
-      row.source,
-    );
-    final String? id = row.externalId;
-    if (source == null || id == null || id.isEmpty) return null;
-    return GalgameScrapeController.instance.externalUrl(source, id);
   }
 
   Future<void> _openUrl(String url) async {

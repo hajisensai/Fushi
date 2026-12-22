@@ -741,6 +741,15 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // 兄弟两项（最大宽/高滑杆）带 visible 门：遍历先把上面的开关切到 ON 时它们会
   // 出现并被驱动——生效点同在直连覆盖窗，由同一份专项测试咬住（gal 组键读写、
   // 与 overlay 组不互串）。
+  // 要自备凭据的游戏资料源：设置页只写偏好，效果是「刮削资料」时带不带这个源、用哪份凭据，
+  // 由适配器测试咬住（偏好 → 凭据 → 请求）。
+  'game/Use IGDB': 'test/mining/metadata/credentialed_sources_test.dart',
+  'game/IGDB Client ID': 'test/mining/metadata/credentialed_sources_test.dart',
+  'game/IGDB Client Secret':
+      'test/mining/metadata/credentialed_sources_test.dart',
+  'game/Use SteamGridDB': 'test/mining/metadata/credentialed_sources_test.dart',
+  'game/SteamGridDB API key':
+      'test/mining/metadata/credentialed_sources_test.dart',
   'game/Independent card size': 'test/lookup/gal_card_size_cap_test.dart',
   'game/In-game card max width': 'test/lookup/gal_card_size_cap_test.dart',
   'game/In-game card max height': 'test/lookup/gal_card_size_cap_test.dart',

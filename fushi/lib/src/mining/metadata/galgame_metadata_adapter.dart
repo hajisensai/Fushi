@@ -37,8 +37,9 @@ abstract class GalgameMetadataAdapter {
   /// 判断一串用户输入是否本源的合法外部 ID（命中则跳过搜索直接 [fetchById]，§2.5）。
   bool validateId(String id);
 
-  /// 该 ID 的网页外链（详情页「打开源站」按钮）。
-  String externalUrl(String id);
+  /// 该 ID 的网页外链（详情页「打开源站」按钮）；从 ID 推不出地址的源返回 null，它的条目
+  /// 地址在 [GalgameMetadataDraft.pageUrl]。
+  String? externalUrl(String id);
 
   /// 按外部 ID 抓完整元数据。**未找到（404 / 空结果）返回 null**；网络或解析失败抛
   /// [GalgameMetadataException]。
@@ -50,4 +51,11 @@ abstract class GalgameMetadataAdapter {
   /// 释放内部 HTTP 资源。默认 no-op（契约 §2.2 未列此方法，但 adapter 持有 http.Client
   /// 就必须有回收口；默认实现保证已有实现不受影响）。
   void close() {}
+}
+
+/// 要用户自备凭据才能用的源。[isEnabled] 为 false（用户没打开，或凭据没填全）时，搜索不带上
+/// 它，直接调用任何取数方法也只抛 [GalgameMetadataException]、不发请求。
+abstract interface class CredentialedGalgameMetadataAdapter
+    implements GalgameMetadataAdapter {
+  bool get isEnabled;
 }

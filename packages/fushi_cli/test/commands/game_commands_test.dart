@@ -476,6 +476,23 @@ void main() {
       expect(del.query, <String, String>{'confirm': 'true'});
     });
 
+    test('every metadata source key is accepted by game commands', () {
+      for (final String source in gameMetadataSourceKeys) {
+        expect(
+          _build('scrape', <String>['g1', '--source', source]).query,
+          <String, String>{'source': source},
+        );
+        expect(
+          _build('scrape-apply', <String>['g1', '$source:x1']).body,
+          <String, Object?>{'candidate': '$source:x1'},
+        );
+        expect(
+          _build('source-remove', <String>['g1', source]).path,
+          '/api/admin/game/games/g1/sources/$source',
+        );
+      }
+    });
+
     test('NextMoe candidates round trip through game commands', () {
       expect(
         _build('scrape', <String>['g1', '--source', 'NextMoe']).query,

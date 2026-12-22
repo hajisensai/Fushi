@@ -156,6 +156,7 @@ String? _nonEmptyUrl(String? url) {
 /// - Bangumi 条目页（`bgm.tv` / `bangumi.tv` / `chii.in` 的 `/subject/<数字>`，
 ///   允许尾随斜杠/多余路径段/query/fragment）→ 数字串裸 ID；
 /// - VNDB 条目页（`vndb.org` 的 `/v<数字>`，同样宽容尾随内容）→ `v<数字>`；
+/// - SteamGridDB 条目页（`steamgriddb.com` 的 `/game/<数字>`）→ `sgdb<数字>`；
 /// - DLsite 作品页（`dlsite.com` 任意分站，路径里带 `product_id/<编号>`）→ 编号；
 /// - 其它输入（裸 ID、普通关键词、非条目 URL）**原样返回，零行为变化**。
 String normalizeGalgameScrapeQuery(String input) {
@@ -190,6 +191,12 @@ String normalizeGalgameScrapeQuery(String input) {
       segments[2] == 'works' &&
       RegExp(r'^[1-9][0-9]*$').hasMatch(segments.last)) {
     return 'nm${segments.last}';
+  }
+  if (host == 'steamgriddb.com' &&
+      segments.length >= 2 &&
+      segments[0] == 'game' &&
+      RegExp(r'^[1-9][0-9]*$').hasMatch(segments[1])) {
+    return 'sgdb${segments[1]}';
   }
   if (host == 'dlsite.com' || host.endsWith('.dlsite.com')) {
     final DlsiteWorkId? id = DlsiteWorkId.findIn(uri.path);
@@ -398,6 +405,10 @@ class _GalgameScrapeDialogState extends State<GalgameScrapeDialog>
       widget.controllerOverride ?? GalgameScrapeController.instance;
 
   List<SourceCandidate> _candidates = const <SourceCandidate>[];
+
+  /// 上一次搜索里失败的源 → 原因。别的源有结果时也要说：凭据填错的源不说就等于静默消失。
+  Map<GalgameMetadataSource, String> _failures =
+      const <GalgameMetadataSource, String>{};
   bool _searching = false;
   bool _searched = false;
 
@@ -432,10 +443,16 @@ class _GalgameScrapeDialogState extends State<GalgameScrapeDialog>
       _searchFailed = false;
     });
     List<SourceCandidate> candidates;
+    Map<GalgameMetadataSource, String> failures =
+        const <GalgameMetadataSource, String>{};
     bool failed = false;
     try {
       // 单源失败已在编排层降级为空（§2.5）；抛出 = 全源失败，必须给可重试的错误态。
-      candidates = (await _controller.search(keyword)).candidates;
+      final GalgameScrapeSearchResult result = await _controller.search(
+        keyword,
+      );
+      candidates = result.candidates;
+      failures = result.failures;
     } catch (_) {
       candidates = const <SourceCandidate>[];
       failed = true;
@@ -443,6 +460,7 @@ class _GalgameScrapeDialogState extends State<GalgameScrapeDialog>
     if (!mounted) return;
     setState(() {
       _candidates = candidates;
+      _failures = failures;
       _searching = false;
       _searchFailed = failed;
     });
@@ -557,6 +575,17 @@ class _GalgameScrapeDialogState extends State<GalgameScrapeDialog>
                 t.game_cover_online_hint,
                 style: Theme.of(context).textTheme.bodySmall?.copyWith(
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+            if (!_searching && _failures.isNotEmpty) ...<Widget>[
+              SizedBox(height: tokens.spacing.gap),
+              Text(
+                t.game_scrape_sources_failed(
+                  reasons: _failures.values.join('; '),
+                ),
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: fushiStatusColor(context, FushiStatusTone.error),
                 ),
               ),
             ],

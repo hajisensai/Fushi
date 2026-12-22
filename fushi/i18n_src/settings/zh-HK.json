@@ -80,6 +80,8 @@
   "settings_game_ingame_lookup_card_section_title": "遊戲內查詞卡",
   "settings_game_library_nav_subtitle": "加入遊戲、設定啟動方式與每個遊戲的 Hook 設定",
   "settings_game_library_section_title": "遊戲庫與擷取",
+  "settings_game_metadata_sources_footer": "開啟開關並填好你自己的憑證後，這些資料來源才會使用。憑證只儲存在這部裝置，不會同步，也不會進入備份和匯出。",
+  "settings_game_metadata_sources_section_title": "資料來源",
   "settings_game_overlay_interaction_section_title": "台詞浮窗 · 互動",
   "settings_general_language_hint": "應用程式介面使用的語言",
   "settings_general_onboarding_hint": "重新走一遍首次啟動的引導",

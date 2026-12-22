@@ -80,6 +80,8 @@
   "settings_game_ingame_lookup_card_section_title": "游戏内查词卡",
   "settings_game_library_nav_subtitle": "添加游戏、设置启动方式与每个游戏的 Hook 配置",
   "settings_game_library_section_title": "游戏库与捕获",
+  "settings_game_metadata_sources_footer": "打开开关并填好你自己的凭据后，这些资料源才会使用。凭据只保存在这台设备，不同步、不进备份和导出。",
+  "settings_game_metadata_sources_section_title": "资料源",
   "settings_game_overlay_interaction_section_title": "台词浮窗 · 交互",
   "settings_general_language_hint": "应用界面使用的语言",
   "settings_general_onboarding_hint": "重新走一遍首次启动的引导",

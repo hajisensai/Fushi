@@ -80,6 +80,8 @@
   "settings_game_ingame_lookup_card_section_title": "Tarjeta de búsqueda en el juego",
   "settings_game_library_nav_subtitle": "Añade juegos, configura métodos de inicio y ajustes de hook por juego",
   "settings_game_library_section_title": "Biblioteca y captura",
+  "settings_game_metadata_sources_footer": "Estas fuentes solo se usan cuando las activas e introduces tus propias credenciales. Las credenciales se quedan en este dispositivo: no se sincronizan, no se copian ni se exportan.",
+  "settings_game_metadata_sources_section_title": "Fuentes de información",
   "settings_game_overlay_interaction_section_title": "Superposición de subtítulos · interacción",
   "settings_general_language_hint": "El idioma de la interfaz de la app",
   "settings_general_onboarding_hint": "Vuelve a recorrer la guía del primer inicio",

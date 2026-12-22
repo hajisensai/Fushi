@@ -80,6 +80,8 @@
   "settings_game_ingame_lookup_card_section_title": "Cartão de consulta no jogo",
   "settings_game_library_nav_subtitle": "Adicione jogos, defina métodos de inicialização e configurações de hook por jogo",
   "settings_game_library_section_title": "Biblioteca e captura",
+  "settings_game_metadata_sources_footer": "Estas fontes só são usadas depois que você as ativa e informa suas próprias credenciais. As credenciais ficam neste dispositivo: não são sincronizadas, salvas em backup nem exportadas.",
+  "settings_game_metadata_sources_section_title": "Fontes de informações",
   "settings_game_overlay_interaction_section_title": "Sobreposição de legendas · interação",
   "settings_general_language_hint": "O idioma usado na interface do app",
   "settings_general_onboarding_hint": "Passar novamente pelo guia da primeira execução",
