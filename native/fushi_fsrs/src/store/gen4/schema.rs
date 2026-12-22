@@ -318,7 +318,7 @@ CREATE TABLE IF NOT EXISTS media_listed (
 ) WITHOUT ROWID;
 -- 本机把内容落成空洞时记下它属于谁（kind = 实体种类，101 = 查词事件）、是哪条清除（k = 那条操作的主键）清的：只有 ID，没有
 -- 内容。todo = 1：还没在保留着的旧集合里照做；0 = 做过，或用户在那次清除时选了不做——之后同一条清除再清到迟到的内容也不再
--- 变回 1（cmd/collection_rebuild_carry.rs）。
+-- 变回 1；2 = 等用户决定：col 是那份保留着的集合，那里有这条清除没见过的新内容，没有替用户清（cmd/collection_rebuild_carry.rs）。
 CREATE TABLE IF NOT EXISTS erased (
   col INTEGER NOT NULL,
   kind INTEGER NOT NULL,

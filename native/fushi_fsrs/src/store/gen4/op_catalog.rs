@@ -234,6 +234,7 @@ pub const OP_CATALOG: &[OpMeta] = &[
     op("collection_rebuild_switch"),
     op("collection_rebuild_abort"),
     op("collection_rebuild_revert"),
+    op("collection_rebuild_clear"),
     op("collection_rebuild_discard"),
     op("collection_rebuild_sweep"),
     // 同步一轮（G8-7，`cmd/sync.rs`）

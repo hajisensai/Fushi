@@ -628,6 +628,9 @@ fn run(
             cmd::collection_rebuild::sweep(c)?;
             v
         }
+        "collection_rebuild_clear" => {
+            c.write(|t| cmd::collection_rebuild::clear_pending(t, profile, req))?
+        }
         "collection_rebuild_discard" => {
             let v = c.write(|t| cmd::collection_rebuild::discard(t, profile, req))?;
             cmd::collection_rebuild::sweep(c)?;

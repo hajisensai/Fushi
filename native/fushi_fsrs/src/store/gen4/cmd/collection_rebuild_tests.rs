@@ -2170,6 +2170,7 @@ fn a_late_edit_does_not_undo_the_choice_to_leave_the_kept_library() {
     assert_eq!(text(&mut a, N3), None);
     assert_eq!(bytes_left(&mut a, "late-edit"), 0);
     assert_eq!(bytes_left(&mut a, SECRET), before, "用户说过不清旧库");
+    assert_eq!(kept_row(a.h)["pending"], json!(0), "用户定过的不再问");
 }
 
 /// 换回旧库之后才收到重建的那台早就执行过的清除：不往保留着的重建库里再做一遍，那里重新加回来的留着；再换过去两边都在。
@@ -2242,5 +2243,93 @@ fn a_lookup_recorded_again_after_the_rebuild_survives_being_followed() {
     for d in [&a, &b] {
         let c = run(d.h, "collection_content", T1, json!({}));
         assert_eq!(c["counts"]["lookups"], json!(1), "{c}");
+    }
+}
+
+fn kept_row(h: H) -> Value {
+    let s = run(h, "collection_rebuild_state", T1, json!({}));
+    s["retained"].get(0).cloned().unwrap_or(Value::Null)
+}
+
+/// 换回旧库之后同步来的清除，碰上保留着的重建库里它没见过的新内容：不替用户清（新写的会跟着没），也不当成办过了——状态里看得见，
+/// 换过去之前要确认；用户可以清掉，或整份删掉。
+#[test]
+fn a_purge_that_would_take_new_contents_waits_for_the_user() {
+    for after in [After::Gone, After::Rewritten, After::Same] {
+        for choice in ["switch", "clear", "delete"] {
+            let cell = format!("{after:?} {choice}");
+            let a = device("rbrsa");
+            a.write(T1 + 2, N3, SECRET);
+            a.write(T1 + 3, N3, LAST);
+            let (mut b, c) = (Dev::new("rbrsb"), Dev::new("rbrsc"));
+            let mut old = Loc::new();
+            sync_all(&[&a, &b, &c], &mut old, T1 + 4, Opts::default());
+            trust_everyone(&a, T1 + 5);
+            trust_everyone(&b, T1 + 5);
+            let v = begin_ok(a.h, T1 + 7);
+            let mut new = Loc::new();
+            stage_round(&a, &mut new, T1 + 8);
+            switch_ok(a.h, T1 + 9, &v["digest"]);
+            a.write(T1 + 10, N3, "newer-there");
+            round(&a, &mut new, "loc", T1 + 11, Opts::default());
+            let got = receive_all(&a, &b, &v, &mut new, T1 + 12);
+            switch_reviewed(&b, T1 + 14, &got);
+            let (source, rebuilt) = (&v["source"], &v["collection"]);
+            run(
+                b.h,
+                "collection_rebuild_revert",
+                T1 + 16,
+                json!({"collection": source}),
+            );
+            assert_eq!(kept_row(b.h)["pending"], json!(0), "{cell}");
+            // 还在旧库里的那台清掉它。
+            erase(&c, T1 + 17, false, after);
+            sync_all(&[&c, &b], &mut old, T1 + 19, Opts::default());
+            let want = match after {
+                After::Gone => None,
+                After::Rewritten => Some("fresh"),
+                After::Same => Some(LAST),
+            };
+            assert_eq!(text(&mut b, N3).as_deref(), want, "{cell}");
+            assert!(bytes_left(&mut b, "newer-there") > 0, "{cell}：没有悄悄清");
+            let row = kept_row(b.h);
+            assert_eq!(row["pending"], json!(1), "{cell}: {row}");
+            // 再同步、再写别的都不会把它忘掉。
+            b.write(T1 + 21, N1, "一二");
+            round(&b, &mut old, "loc", T1 + 22, Opts::default());
+            assert_eq!(kept_row(b.h)["review"], row["review"], "{cell}");
+            let ask = json!({"collection": rebuilt});
+            let told = run(b.h, "collection_rebuild_revert", T1 + 23, ask.clone());
+            assert_eq!(told["reason"], json!("review"), "{cell}: {told}");
+            assert_eq!(told["switched"], json!(false), "{cell}");
+            assert_eq!(told["review"], row["review"], "{cell}");
+            assert_eq!(info(b.h)["collection"], *source, "{cell}");
+            let yes = json!({"collection": rebuilt, "reviewed": row["review"]});
+            match choice {
+                "switch" => {
+                    let s = run(b.h, "collection_rebuild_revert", T1 + 24, yes);
+                    assert_eq!(s["switched"], json!(true), "{cell}: {s}");
+                    assert_eq!(text(&mut b, N3).as_deref(), want, "{cell}");
+                }
+                "clear" => {
+                    let s = run(b.h, "collection_rebuild_clear", T1 + 24, ask.clone());
+                    assert_eq!(s["reason"], json!("review"), "{cell}: {s}");
+                    let s = run(b.h, "collection_rebuild_clear", T1 + 24, yes);
+                    assert_eq!(s["cleared"], json!(1), "{cell}: {s}");
+                    assert_eq!(kept_row(b.h)["pending"], json!(0), "{cell}");
+                    let s = run(b.h, "collection_rebuild_revert", T1 + 25, ask);
+                    assert_eq!(s["switched"], json!(true), "{cell}: {s}");
+                    assert_eq!(text(&mut b, N3).as_deref(), want, "{cell}");
+                }
+                _ => {
+                    let one = json!({"collections": [rebuilt]});
+                    run(b.h, "collection_rebuild_discard", T1 + 24, one);
+                    assert_eq!(kept_row(b.h), Value::Null, "{cell}");
+                    assert_eq!(text(&mut b, N3).as_deref(), want, "{cell}");
+                }
+            }
+            assert_eq!(bytes_left(&mut b, "newer-there"), 0, "{cell}");
+            assert_eq!(bytes_left(&mut b, SECRET), 0, "{cell}");
+        }
     }
 }

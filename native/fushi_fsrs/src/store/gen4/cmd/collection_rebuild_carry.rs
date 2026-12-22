@@ -569,7 +569,7 @@ pub(in crate::store::gen4) fn settle(t: &Truth<'_>) -> Result<(), String> {
         let now = now_ms();
         for k in kept {
             // 保留着的是换回之前那份重建库：规矩与切换时往新集合里补清一样（[plan]）。那里已经执行过的清除不再做，之后写的是
-            // 新内容；这里问不了用户，那里有这次清除没见过的新内容就先不动。
+            // 新内容；这里问不了用户，那里有这次清除没见过的新内容就不动，记下来等他决定（[pending]）。
             let newer = turned_away(t, &b, k)?;
             let fresh = |by: i64| -> Result<bool, String> {
                 let by = t.id_of_key(by)?;
@@ -590,11 +590,7 @@ pub(in crate::store::gen4) fn settle(t: &Truth<'_>) -> Result<(), String> {
             g.dead.retain(|e| now_gone.contains(e));
             // 清除与之后的改写在同一笔里到的：旧集合里清除之前的内容一样要抹，换成现在的。
             g.rewritten.retain(|e| now_gone.contains(e));
-            let apart = match newer {
-                Some(_) => purged_where(t, k, |_| true)?,
-                None => BTreeSet::new(),
-            };
-            let (mut dead, mut rewrite) = todo_in(t, &g, k, &apart)?;
+            let (mut dead, mut rewrite) = todo_in(t, &g, k, &BTreeSet::new())?;
             let mut lookups: Vec<Ref> = lookups_left_in(t, col, k, |by| {
                 Ok(fresh(by)?
                     && rows
@@ -602,14 +598,25 @@ pub(in crate::store::gen4) fn settle(t: &Truth<'_>) -> Result<(), String> {
                         .any(|r| r.0 == col && r.1 == LOOKUP_TARGET && r.3 == by))
             })?;
             if let Some(base) = &newer {
-                let touched = |e: &(i64, Ref)| {
-                    written_since(t, k, e, |p| base.as_ref().is_some_and(|b| b.built(p)))
+                // 那里自己清过、之后又写的也是新内容。
+                let anew = purged_where(t, k, |_| true)?;
+                let built = |p: &OpId| base.as_ref().is_some_and(|b| b.built(p));
+                let wait = |e: (i64, Ref)| -> Result<bool, String> {
+                    if !written_since(t, k, &e, |p| !anew.contains(&e) && built(p))? {
+                        return Ok(false);
+                    }
+                    for (_, _, id, by) in rows.iter().filter(|r| r.0 == col && r.1 == e.0) {
+                        if fresh(*by)? && (*id == e.1 || ix.canonical(id)? == e.1) {
+                            wait_for_user(t, k, &e, *by)?;
+                        }
+                    }
+                    Ok(true)
                 };
-                keep_ok(&mut dead, |e| Ok(!touched(e)?))?;
-                keep_ok(&mut rewrite, |e| Ok(!touched(e)?))?;
-                keep_ok(&mut lookups, |id| {
-                    Ok(!touched(&(LOOKUP_TARGET, id.clone()))?)
-                })?;
+                drop_if(&mut dead, |e| wait(e.clone()))?;
+                drop_if(&mut rewrite, |e| wait(e.clone()))?;
+                drop_if(&mut lookups, |id| wait((LOOKUP_TARGET, id.clone())))?;
+                // 那里清掉、没再写过的已经是干净的，这里的内容不往上写。
+                rewrite.retain(|e| !anew.contains(e));
             }
             purge_there(t, k, &dead, &lookups, now)?;
             replace_there(t, &items, col, k, &rewrite, now)?;
@@ -618,14 +625,93 @@ pub(in crate::store::gen4) fn settle(t: &Truth<'_>) -> Result<(), String> {
     done(t)
 }
 
-fn keep_ok<T>(list: &mut Vec<T>, f: impl Fn(&T) -> Result<bool, String>) -> Result<(), String> {
+fn drop_if<T>(
+    list: &mut Vec<T>,
+    mut f: impl FnMut(&T) -> Result<bool, String>,
+) -> Result<(), String> {
     let mut out = Vec::with_capacity(list.len());
     for e in list.drain(..) {
-        if f(&e)? {
+        if !f(&e)? {
             out.push(e);
         }
     }
     *list = out;
+    Ok(())
+}
+
+/// 记下：保留着的集合 [kept] 里的 [e] 该照清除 [by] 清掉，但那里有这次清除没见过的新内容，等用户决定。
+fn wait_for_user(t: &Truth<'_>, kept: i64, (kind, id): &(i64, Ref), by: i64) -> Result<(), String> {
+    t.conn()
+        .prepare_cached(
+            "INSERT INTO erased (col, kind, id, k, todo) VALUES (?1, ?2, ?3, ?4, 2) \
+             ON CONFLICT(col, kind, id, k) DO UPDATE SET todo = 2",
+        )
+        .map_err(sql)?
+        .execute(params![kept, kind, id, by])
+        .map_err(sql)?;
+    Ok(())
+}
+
+/// 保留着的集合 [kept] 里等用户决定的（[settle] 没有替他清）：是哪几个。内容后来没了的（他连旧库一起清过、或那边自己清了）不算。
+fn pending(t: &Truth<'_>, kept: i64) -> Result<Vec<(i64, Ref)>, String> {
+    let mut stmt = t
+        .conn()
+        .prepare_cached("SELECT DISTINCT kind, id FROM erased WHERE col = ?1 AND todo = 2")
+        .map_err(sql)?;
+    let rows: Vec<(i64, Ref)> = stmt
+        .query_map([kept], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(sql)?
+        .collect::<Result<_, _>>()
+        .map_err(sql)?;
+    let mut out = Vec::new();
+    for e in rows {
+        if written_since(t, kept, &e, |_| false)? {
+            out.push(e);
+        }
+    }
+    Ok(out)
+}
+
+/// [pending] 有几个，与它们此刻内容的指纹（用户看过的就是这些）；没有 = None。[id] = 那份集合。
+pub(super) fn pending_review(
+    t: &Truth<'_>,
+    kept: i64,
+    id: &Id,
+) -> Result<Option<(usize, String)>, String> {
+    let list = pending(t, kept)?;
+    if list.is_empty() {
+        return Ok(None);
+    }
+    let items = Items::open()?;
+    let mut seen = vec![json!(id.text())];
+    for e in &list {
+        let digest = if e.0 == LOOKUP_TARGET {
+            Value::Null
+        } else {
+            scan_one(t, &items, kept, SIDE_NEW, e)?;
+            summary(&items, SIDE_NEW)?["digest"].clone()
+        };
+        seen.push(json!([e.0, e.1.text(), digest]));
+    }
+    let code = sha2::Sha256::digest(Value::Array(seen).to_string().as_bytes());
+    Ok(Some((list.len(), super::super::hex(&code))))
+}
+
+/// 用户看过、决定清：[pending] 的那些照现在的集合 [cur] 清掉，那边清完又写过的换成那边现在的。
+pub(super) fn clear_pending(t: &Truth<'_>, cur: i64, kept: i64, now: i64) -> Result<(), String> {
+    let list = pending(t, kept)?;
+    let written = gone(&mut Index::new(t, cur))?.rewritten;
+    let (lookups, entities): (Vec<_>, Vec<_>) =
+        list.into_iter().partition(|e| e.0 == LOOKUP_TARGET);
+    let (rewrite, dead): (Vec<_>, Vec<_>) = entities.into_iter().partition(|e| written.contains(e));
+    let lookups: Vec<Ref> = lookups.into_iter().map(|e| e.1).collect();
+    purge_there(t, kept, &dead, &lookups, now)?;
+    replace_there(t, &Items::open()?, cur, kept, &rewrite, now)?;
+    t.conn()
+        .prepare_cached("DELETE FROM erased WHERE col = ?1 AND todo = 2")
+        .map_err(sql)?
+        .execute([kept])
+        .map_err(sql)?;
     Ok(())
 }
 
@@ -751,7 +837,9 @@ pub(super) fn returning(
 fn unclear_lookups_until(t: &Truth<'_>, col: i64) -> Result<i64, String> {
     let known: i64 = t
         .conn()
-        .prepare_cached("SELECT COUNT(DISTINCT id) FROM erased WHERE col = ?1 AND kind = ?2")
+        .prepare_cached(
+            "SELECT COUNT(DISTINCT id) FROM erased WHERE col = ?1 AND kind = ?2 AND todo <> 2",
+        )
         .map_err(sql)?
         .query_row([col, LOOKUP_TARGET], |r| r.get(0))
         .map_err(sql)?;

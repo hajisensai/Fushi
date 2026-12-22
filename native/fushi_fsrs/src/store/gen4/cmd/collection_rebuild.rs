@@ -13,7 +13,8 @@
 //! | `collection_rebuild_check {profile, verified, reviewed?}` | 读快照 | 切换前的两道核对，过了给一个 `token` |
 //! | `collection_rebuild_switch {profile, now, verified, reviewed?, token?}` | 一个写事务 | 核对之后把 profile 换绑到暂存集合，旧集合原样保留 |
 //! | `collection_rebuild_abort {profile}` | 一个写事务 | 丢掉暂存集合 |
-//! | `collection_rebuild_revert {profile, collection, now}` | 一个写事务 | 换回保留着的旧集合 |
+//! | `collection_rebuild_revert {profile, collection, now, reviewed?}` | 一个写事务 | 换回保留着的旧集合 |
+//! | `collection_rebuild_clear {profile, collection, now, reviewed}` | 一个写事务 | 保留着的集合里等用户决定的那几条，照现在的库清掉 |
 //! | `collection_rebuild_discard {profile, collections}` | 一个写事务 | 用户确认后删掉点名的那几份保留着的旧集合 |
 //! | `collection_rebuild_sweep` | 许多小写事务 | 接着删上一次没删完的（见「丢掉一份集合」） |
 //!
@@ -1689,7 +1690,12 @@ pub fn state(t: &Truth<'_>, profile: &str) -> Result<Value, String> {
                 .map_err(sql)?;
             // 占用只能估：同一个文件里几份集合的页混着放，按操作数分摊。
             let bytes = (file as f64 * ops_of(t, col)? as f64 / ops.max(1) as f64) as i64;
+            let (pending, review) = match carry::pending_review(t, col, &id)? {
+                Some((n, code)) => (n, Some(code)),
+                None => (0, None),
+            };
             retained.push(json!({
+                "pending": pending, "review": review,
                 "uid": uid, "collection": id.text(), "dir": dir, "at": at,
                 "revertable": !uid.starts_with(MERGED_PREFIX), "notes": notes, "bytes": bytes,
             }));
@@ -2025,7 +2031,8 @@ pub fn switch(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
 }
 
 /// `collection_rebuild_revert {collection}`：换回保留着的旧集合，现在的集合反过来留着。旧集合不再算被取代；现在的集合记成放弃了的
-/// （文件头「换回是用户的决定」），它取代过的那些改记在换回的这份名下。换到一份放弃过的 = 反悔：原来的取代关系照旧恢复。
+/// （文件头「换回是用户的决定」）；那份里有等用户决定的清除（[carry::pending]）时先回 `{"reason": "review", "pending", "review"}`，
+/// 带着 `reviewed` 再来才换，换的同时照现在的库清掉。现在的集合取代过的那些改记在换回的这份名下。换到一份放弃过的 = 反悔：原来的取代关系照旧恢复。
 pub fn revert(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, String> {
     const OP: &str = "collection_rebuild_revert";
     let now = now_of(req, OP)?;
@@ -2037,6 +2044,9 @@ pub fn revert(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
     let back = t
         .binding_of(&retained_uid(profile, &want))?
         .ok_or_else(|| format!("{OP}: {want} is not kept for this profile"))?;
+    if let Some(v) = settle_pending(t, cur.col, back.col, &want, req, now)?.err() {
+        return Ok((v, None));
+    }
     drop_staging(t, profile)?;
     carry_seals(t, cur.col, back.col)?;
     carry_seals(t, back.col, cur.col)?;
@@ -2088,6 +2098,48 @@ pub fn revert(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
         "retained": cur.collection.text(),
     });
     switched(t, profile, back.col, now, v)
+}
+
+/// 集合 [kept] 里等用户决定的（[carry::pending]）：`reviewed` 就是给他看过的这几条，照现在的集合 [cur] 清掉，返回几条；没看过或
+/// 又变了 = Err(要给他看的)，什么都不改。
+fn settle_pending(
+    t: &Truth<'_>,
+    cur: i64,
+    kept: i64,
+    id: &Id,
+    req: &Value,
+    now: i64,
+) -> Result<Result<usize, Value>, String> {
+    let Some((n, code)) = carry::pending_review(t, kept, id)? else {
+        return Ok(Ok(0));
+    };
+    if req["reviewed"] != json!(code) {
+        return Ok(Err(json!({
+            "switched": false, "reason": "review", "pending": n, "review": code,
+        })));
+    }
+    carry::clear_pending(t, cur, kept, now)?;
+    Ok(Ok(n))
+}
+
+/// `collection_rebuild_clear {collection, reviewed}`：保留着的集合里等用户决定的那几条照现在的库清掉（现在的库里没有的就没有，有的换成
+/// 现在的）。`reviewed` = [state] 给他看的那一份的 `review`；对不上 = 与 [revert] 没过时同形。回包 `{"cleared": 几条}`。
+pub fn clear_pending(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value, String> {
+    const OP: &str = "collection_rebuild_clear";
+    let now = now_of(req, OP)?;
+    let cur = bound(t, profile, OP)?;
+    let want = req["collection"]
+        .as_str()
+        .and_then(Id::parse)
+        .ok_or_else(|| format!("{OP}: bad collection"))?;
+    let (kept, ..) = retained(t, profile)?
+        .into_iter()
+        .find(|r| r.2 == want)
+        .ok_or_else(|| format!("{OP}: {want} is not kept for this profile"))?;
+    Ok(match settle_pending(t, cur.col, kept, &want, req, now)? {
+        Ok(n) => json!({"cleared": n}),
+        Err(v) => v,
+    })
 }
 
 /// `collection_rebuild_abort`：丢掉暂存集合，原库不动。没有 = `{"aborted": false}`。
