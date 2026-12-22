@@ -36,6 +36,7 @@ import 'package:fushi_srs/fushi_srs.dart';
 import 'package:fushi/src/sync/interconnect_role.dart'
     show authenticatedInterconnectClient;
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_sync_settings.dart'
     show
@@ -86,9 +87,12 @@ final Provider<SrsAppRuntime?>
 srsAppRuntimeProvider = Provider<SrsAppRuntime?>((Ref ref) {
   if (!ref.watch(srsModuleEnabledProvider)) return null;
   final AppModel app = ref.read(appProvider);
+  final ProviderContainer container = ref.container;
   late final SrsAppRuntime runtime;
   runtime = SrsAppRuntime(
     app: app,
+    // 经容器读：重建的询问弹窗答完才记偏好，那时模块可能已关、这里的 ref 已销毁。
+    prefs: () => container.read(preferencesRepositoryProvider),
     readStore: () async {
       try {
         return await ref.read(srsStoreProvider.future);
@@ -190,6 +194,7 @@ void installSrsAppRuntime(ProviderContainer container) {
 class SrsAppRuntime {
   SrsAppRuntime({
     required this.app,
+    required PreferencesRepository Function() prefs,
     required Future<SrsDbStore?> Function() readStore,
     required Future<SrsMediaStore?> Function() readMedia,
     required FsrsEngine Function() engine,
@@ -199,7 +204,8 @@ class SrsAppRuntime {
     SrsProfileLinker? profileLinker,
     SrsProfileDepartures? departures,
     void Function()? noteLibrariesChanged,
-  }) : _noteLibrariesChanged = noteLibrariesChanged,
+  }) : _prefs = prefs,
+       _noteLibrariesChanged = noteLibrariesChanged,
        _profileLinker = profileLinker,
        _departures = departures,
        _readStore = readStore,
@@ -210,6 +216,9 @@ class SrsAppRuntime {
        _noteSyncRoundChanged = noteSyncRoundChanged;
 
   final AppModel app;
+
+  /// 本代的偏好仓库（安全重建用）。
+  final PreferencesRepository Function() _prefs;
   final Future<SrsDbStore?> Function() _readStore;
 
   /// 远程复习服务读库：与 [_readStore] 同一份，但库在换代途中时抛 [SrsStoreOpenBlocked]（服务据此回机读码）。
@@ -263,7 +272,7 @@ class SrsAppRuntime {
           ? ''
           : (await app.database.getProfileById(id))?.name ?? '';
     },
-    prefs: () => app.prefsRepo,
+    prefs: _prefs,
     dialogContext: () => app.navigatorKey.currentContext,
     canAsk: () => homeShellTabNotifier.value == HomeTab.srs && !_reviewing(),
     onLibrariesChanged: () => _noteLibrariesChanged?.call(),
@@ -273,8 +282,8 @@ class SrsAppRuntime {
   Future<List<SrsRebuildLocation>> rebuildChannels() =>
       srsRebuildChannelLocations(
         SyncRepository(app.database),
-        disabled: app.prefsRepo.srsDisabledLocations.contains,
-        keyOf: (String id) => app.prefsRepo.srsLocationKeys[id],
+        disabled: _prefs().srsDisabledLocations.contains,
+        keyOf: (String id) => _prefs().srsLocationKeys[id],
         typeLabel: syncBackendLabel,
       );
 
