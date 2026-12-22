@@ -2,4 +2,5 @@
 library;
 
 export 'src/cli_output.dart';
-export 'src/ctl_write_outcome.dart' show batchExitCode, writeOutcomeExitCode;
+export 'src/ctl_write_outcome.dart'
+    show batchExitCode, ctlBatchOutcome, writeOutcomeExitCode;

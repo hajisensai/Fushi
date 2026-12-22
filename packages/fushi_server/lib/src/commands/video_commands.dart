@@ -617,16 +617,14 @@ Future<ExitCode> videoSidecarWrite(
       });
     }
   }
-  final ExitCode code = batchExitCode(
+  final Map<String, Object?> outcome = ctlBatchOutcome(
+    <String, Object?>{'ok': true, 'works': rows},
     done: rows.length - failures,
     failed: failures,
   );
+  final ExitCode code = writeOutcomeExitCode(outcome);
   if (io.json) {
-    io.writeJson(<String, Object?>{
-      'ok': code == kExitOk,
-      'exitCode': code,
-      'works': rows,
-    });
+    io.writeJson(<String, Object?>{...outcome, 'exitCode': code});
   } else {
     for (final Map<String, Object?> row in rows) {
       if (row['skipped'] == true) {

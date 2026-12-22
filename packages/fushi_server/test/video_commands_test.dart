@@ -10,6 +10,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:args/args.dart';
+import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/metadata/anidb_file_identity_store.dart';
 import 'package:fushi_engine/media/video/metadata/anidb_hash_identity_service.dart';
@@ -30,6 +31,7 @@ import 'package:fushi_cli/cli_output.dart'
         kExitFailure,
         kExitNoInput,
         kExitOk,
+        kExitPartial,
         kExitUnavailable,
         kExitUsage;
 import 'package:fushi_server/src/commands/video_cli_support.dart';
@@ -302,6 +304,71 @@ void main() {
         3,
       );
     });
+
+    test(
+      '--all 有成有败：退出码 11，--json 带 partial、不带 ok:false；全败才是 ok:false',
+      () async {
+        final List<int> ids = await withRt((ServerRuntime rt) async {
+          for (final String name in <String>['A', 'B']) {
+            await rt.db.upsertVideoMetadataWork(
+              VideoMetadataWorksCompanion.insert(
+                collectionId: Value<int?>(
+                  await rt.db.createMediaCollection(
+                    name,
+                    collectionType: 'playlist',
+                  ),
+                ),
+                mediaType: 'tv',
+                title: name,
+                updatedAt: 1,
+              ),
+            );
+          }
+          return <int>[
+            for (final VideoMetadataWorkRow row
+                in await rt.db.getAllVideoMetadataWorks())
+              row.id,
+          ];
+        });
+        expect(ids, hasLength(2));
+        Future<(int, Map<String, Object?>)> all(Set<int> bad) async {
+          final (int code, String out) = await run(
+            <String>['sidecar', 'write', '--all', '--json'],
+            VideoDeps(
+              sidecarRewriter:
+                  (ServerRuntime rt, int id, {required bool replace}) async =>
+                      bad.contains(id)
+                      ? throw StateError('no identity')
+                      : const SourceScrapeReport(
+                          sourceIds: <int>[1],
+                          totalWorks: 1,
+                          succeededWorks: 1,
+                          nfoWritten: 1,
+                        ),
+            ),
+          );
+          return (code, jsonDecode(out) as Map<String, Object?>);
+        }
+
+        final (int code, Map<String, Object?> json) = await all(<int>{
+          ids.first,
+        });
+        expect(code, kExitPartial);
+        expect(json['exitCode'], kExitPartial);
+        expect(json['partial'], isTrue);
+        expect(json['ok'], isNot(false));
+
+        final (int failed, Map<String, Object?> none) = await all(ids.toSet());
+        expect(failed, kExitFailure);
+        expect(none['ok'], isFalse);
+        expect(none.containsKey('partial'), isFalse);
+        // 同组的用例共用这个库：别留给「--all 空库」。
+        await withRt(
+          (ServerRuntime rt) =>
+              rt.db.customStatement('DELETE FROM video_metadata_works'),
+        );
+      },
+    );
 
     test('用法错误 64；作品不存在 66（真协调器）；--all 空库 0', () async {
       expect(

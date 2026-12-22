@@ -81,6 +81,12 @@ app 侧路由在 `fushi/lib/src/ops/ctl_*.dart`，CLI 侧命令在 `lib/src/comm
 （含用法错误）在 stdout 给 `{"ok":false,"exitCode":…,"error":…}`，原因同时写 stderr；
 参数本身解析不出来时认不出 `--json`，只写 stderr。
 
+批量写操作的回包在顶层标结论：`ok: false` = 一项都没做成；`partial: true` = 有成有败，这时
+**不带 `ok: false`**（`ok` 可能是 `true` 或没有）；都没有 = 全部成功。脚本判断「全部成功」要
+看退出码是不是 0，或 `ok != false && partial != true`，只看 `.ok` 会把部分失败当成功。退出码
+11 由命令行按 `partial` 算出：旧版 `fushi_cli` 不认识它，连新版 app 时部分失败也退出 0，
+命令行要和 app 一起更新。
+
 ## 控制通道
 
 - app 启动时（`fushi/lib/main.dart` 的 `_startCtlServer`）在 `127.0.0.1` 随机端口开
