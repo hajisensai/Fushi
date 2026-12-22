@@ -295,7 +295,7 @@ List<MusicServerBrowser> _musicChipServers(_MusicSearchInputs inputs) {
   return <MusicServerBrowser>[
     ...inputs.searchServers,
     for (final MusicDeviceLibrary d in inputs.devices)
-      if (!listed.contains(d.device.hostId)) d.browser,
+      if (!listed.contains(d.device.hostKey)) d.browser,
   ];
 }
 
@@ -310,7 +310,7 @@ MusicSearchLocalItems _musicLocalMatches(
   final MusicLibrarySnapshot snap = inputs.snapshot;
   final bool local = _musicSearchIncludesLocal(effectiveFilter);
   bool deviceShown(MusicDeviceSource? d) =>
-      d != null && (effectiveFilter == null || effectiveFilter == d.hostId);
+      d != null && (effectiveFilter == null || effectiveFilter == d.hostKey);
   return MusicSearchLocalItems(
     albums: !local
         ? const <MusicAlbumRow>[]
@@ -2986,7 +2986,7 @@ class _MusicLibrarySearchPageState extends State<_MusicLibrarySearchPage> {
   );
 
   bool _mergedDevice(String serverId) => widget.inputs.value.devices.any(
-    (MusicDeviceLibrary d) => d.device.hostId == serverId,
+    (MusicDeviceLibrary d) => d.device.hostKey == serverId,
   );
 
   @override

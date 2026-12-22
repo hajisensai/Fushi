@@ -309,7 +309,7 @@ void main() {
     await catalog.refresh();
     expect(catalog.devices, hasLength(1));
 
-    hidden.add(catalog.devices.single.device.hostId);
+    hidden.add(catalog.devices.single.device.hostKey);
     await catalog.refresh();
     expect(catalog.devices, isEmpty);
     expect(cacheFiles(), isEmpty);
@@ -412,7 +412,7 @@ void main() {
     }) {
       final InterconnectMusicHosts hosts = build().hosts;
       return musicDeviceLibraryOf(
-        device: MusicDeviceSource(hostId: id, name: id, online: online),
+        device: MusicDeviceSource(hostKey: id, name: id, online: online),
         browser: hosts.browserHandle(id, id),
         albums: const [],
         artists: const [],
@@ -435,7 +435,7 @@ void main() {
       expect(
         <String>[
           for (final MusicRemoteEntry e in snap.deviceTracks)
-            '${e.device!.hostId}/${e.trackUid}',
+            '${e.device!.hostKey}/${e.trackUid}',
         ],
         <String>['on/both', 'on/only'],
       );
@@ -448,7 +448,7 @@ void main() {
         Map<String, String> tracks, {
         bool online = true,
       }) => MusicDeviceLibrary(
-        device: MusicDeviceSource(hostId: id, name: id, online: online),
+        device: MusicDeviceSource(hostKey: id, name: id, online: online),
         browser: hosts.browserHandle(id, id),
         albums: <MusicServerAlbum>[
           for (final String album in tracks.values.toSet())
@@ -475,7 +475,7 @@ void main() {
       expect(
         <String>[
           for (final MusicServerAlbumRef a in snap.deviceAlbums)
-            '${a.device!.hostId}/${a.album.id}',
+            '${a.device!.hostKey}/${a.album.id}',
         ],
         <String>['on/al1', 'third/al2'],
       );
@@ -493,7 +493,7 @@ void main() {
       );
       final InterconnectMusicHosts hosts = build().hosts;
       final MusicDeviceLibrary d = MusicDeviceLibrary(
-        device: const MusicDeviceSource(hostId: 'h', name: 'h', online: true),
+        device: const MusicDeviceSource(hostKey: 'h', name: 'h', online: true),
         browser: hosts.browserHandle('h', 'h'),
         artists: const <MusicServerArtist>[
           MusicServerArtist(id: 'ar1', name: 'Aimer', albumCount: 2),

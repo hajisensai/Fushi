@@ -1292,14 +1292,16 @@ class InterconnectMusicHosts implements RemoteCoverFetcher {
 
   /// [serverId] 那台 host 的浏览器；先看缓存，没有再探一次。
   Future<InterconnectMusicBrowser?> browserFor(String serverId) async {
-    for (final InterconnectMusicBrowser b in _available ?? const []) {
-      if (b.serverId == serverId) return b;
-    }
-    for (final InterconnectMusicBrowser b in await browsers(force: true)) {
-      if (b.serverId == serverId) return b;
-    }
-    return null;
+    return _browserOf(serverId, _available ?? const []) ??
+        _browserOf(serverId, await browsers(force: true));
   }
+
+  static InterconnectMusicBrowser? _browserOf(
+    String serverId,
+    List<InterconnectMusicBrowser> among,
+  ) => among
+      .where((InterconnectMusicBrowser b) => b.serverId == serverId)
+      .firstOrNull;
 
   /// 起播：占位路径 → 签好票的流地址（+ CUE 起止）。host 不在 / 不再提供音乐库时抛
   /// [InterconnectMusicUnreachable]，走播放器既有的播放失败路径。
@@ -1321,9 +1323,7 @@ class InterconnectMusicHosts implements RemoteCoverFetcher {
     if (id == null) throw ArgumentError.value(coverUrl, 'coverUrl');
     // 封面不强制重探：离线设备的一整屏专辑每张封面都强探一次，会把 host 探测刷满（每次等到
     // 超时）。探测结果按 [cacheTtl] 复用，设备回来后由目录的探测更新它。
-    final InterconnectMusicBrowser? b = (await browsers())
-        .where((InterconnectMusicBrowser b) => b.serverId == id.hostId)
-        .firstOrNull;
+    final InterconnectMusicBrowser? b = _browserOf(id.hostId, await browsers());
     if (b == null) throw const InterconnectMusicUnreachable('no_host');
     return b._publicView.coverBytes(id.trackUid);
   }
