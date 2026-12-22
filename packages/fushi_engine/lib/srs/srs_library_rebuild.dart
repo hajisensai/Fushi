@@ -1108,12 +1108,10 @@ class SrsLibraryRebuild {
         code: r['review']! as String,
         missing: (r['missing']! as Map<Object?, Object?>).cast<String, int>(),
         untrusted: <SrsRebuildAuthor>[
+          // 没有名字的也要列出来：这是「里面有不信任的设备写的内容」的提示，不能漏。
           for (final Object? a in r['untrusted']! as List<Object?>)
             if (a case {'trust': final String trust})
-              SrsRebuildAuthor(
-                name: srsRebuildText((a as Map<Object?, Object?>)['name']),
-                trust: trust,
-              ),
+              SrsRebuildAuthor(name: srsRebuildText(a['name']), trust: trust),
         ],
       );
     }

@@ -276,8 +276,9 @@ class SrsRebuildService {
       final SrsRebuildOutcome o = await _run<SrsRebuildOutcome>(
         (SrsLibraryRebuild r) async {
           // 排队等同步锁期间换了配置 / 换了库：这一次是对着原来那份确认的。
-          if (srsRebuildTargetOf(r.store) != at)
+          if (srsRebuildTargetOf(r.store) != at) {
             throw const SrsRebuildChanged();
+          }
           if (_job.cancelling) return const SrsRebuildBusy();
           _working = r.store;
           return body(r);

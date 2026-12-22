@@ -341,12 +341,13 @@ void main() {
       final String gone = await addNote(a, '猫', extra: '<img src="cat.png">');
       await a.deleteNote(gone);
       f.setLastModifiedSync(DateTime.now());
-      await srsPurgeNotesNow(
+      final SrsPurgeReport report = await srsPurgeNotesNow(
         a,
         <String>[gone],
         mediaRoot: media,
         kept: SrsPurgeKept.leave,
       );
+      expect(report.keptLibraries, 0);
       expect(await a.pendingMediaGc(), <String>{'cat.png'});
 
       await addNote(a, '虎', extra: '<img src="CAT.png">');

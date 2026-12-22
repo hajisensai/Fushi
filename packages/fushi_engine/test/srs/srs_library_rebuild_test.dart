@@ -895,9 +895,10 @@ void main() {
       await srsRevertRebuild(a, srsRebuildTargetOf(a), old);
       // 还在旧库里的 b 清掉它，同步过来。
       t += 1000;
-      await b.sync2PurgeMany(SrsEntityKind.note, <String>[
+      final int left = await b.sync2PurgeMany(SrsEntityKind.note, <String>[
         note,
       ], kept: SrsPurgeKept.leave);
+      expect(left, 0, reason: 'b 没换过库，没有保留的旧库');
       for (final SrsDbStore s in <SrsDbStore>[b, a, b, a]) {
         await syncOnce(s, at);
       }

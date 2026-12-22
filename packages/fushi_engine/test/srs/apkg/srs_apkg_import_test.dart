@@ -3644,8 +3644,14 @@ void main() {
             d.id,
             deleteCards: mode != 'move',
           );
-          if (mode == 'purge')
-            await srsPurgeNotesNow(s, gone, kept: SrsPurgeKept.leave);
+          if (mode == 'purge') {
+            final SrsPurgeReport report = await srsPurgeNotesNow(
+              s,
+              gone,
+              kept: SrsPurgeKept.leave,
+            );
+            expect(report.keptLibraries, 0);
+          }
         }
         t += 60000;
         await s.deleteNoteType(basicNt(kProfile));

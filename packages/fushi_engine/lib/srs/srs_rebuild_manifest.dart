@@ -166,7 +166,7 @@ Future<SrsRebuildManifest?> srsReadRebuildManifest(
   final Uint8List? bytes = a == null ? null : await srsReadSmallAsset(store, a);
   if (bytes == null) return null;
   try {
-    return parseRemoteJson(
+    return parseRemoteJson<SrsRebuildManifest>(
       kSrsRebuildManifestName,
       jsonDecode(utf8.decode(bytes)),
       (Object? json) => SrsRebuildManifest.parse(json, dir),
