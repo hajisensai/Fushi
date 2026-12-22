@@ -47,7 +47,7 @@ class MihonImageProxyTest {
         try {
             MihonImageProxy.configure(39641)
             val page = Page(0, imageUrl = "http://127.0.0.1:${server.address.port}/image")
-            val proxyUrl = requireNotNull(MihonImageProxy.register(source, page))
+            val proxyUrl = requireNotNull(MihonImageProxy.register(source, page, position = 0))
             val token = URI(proxyUrl).path.substringAfterLast('/')
             requireNotNull(MihonImageProxy.open(token)).use { response ->
                 assertEquals("image/jpeg", response.body.contentType().toString())
@@ -72,7 +72,7 @@ class MihonImageProxyTest {
         val page = Page(0, imageUrl = "https://example.test/volume.cbz#$fragment")
         MihonImageProxy.configure(39641)
 
-        val proxyUrl = requireNotNull(MihonImageProxy.register(source, page))
+        val proxyUrl = requireNotNull(MihonImageProxy.register(source, page, position = 0))
         val token = URI(proxyUrl).path.substringAfterLast('/')
         requireNotNull(MihonImageProxy.open(token)).use { response ->
             assertTrue(proxyUrl.startsWith("http://127.0.0.1:39641/image/"))
@@ -88,7 +88,7 @@ class MihonImageProxyTest {
         val page = Page(0, url = "/reader-page")
         MihonImageProxy.configure(39641)
 
-        val proxyUrl = requireNotNull(MihonImageProxy.register(source, page))
+        val proxyUrl = requireNotNull(MihonImageProxy.register(source, page, position = 0))
         val token = URI(proxyUrl).path.substringAfterLast('/')
         MihonImageProxy.open(token)?.close()
 
@@ -102,7 +102,7 @@ class MihonImageProxyTest {
         val page = Page(0, url = "/reader-page")
         MihonImageProxy.configure(39641)
 
-        val proxyUrl = requireNotNull(MihonImageProxy.register(source, page))
+        val proxyUrl = requireNotNull(MihonImageProxy.register(source, page, position = 0))
         val token = URI(proxyUrl).path.substringAfterLast('/')
         MihonImageProxy.open(token)?.close()
 

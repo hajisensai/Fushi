@@ -189,6 +189,9 @@ kPrGateSteps = <String, Map<String, GateCoverage>>{
       LocalGate.toolPythonTests,
     ),
     'Symbol index unit tests': GateCoverage.local(LocalGate.toolPythonTests),
+    'Extension ABI extractor unit tests': GateCoverage.local(
+      LocalGate.toolPythonTests,
+    ),
     'Server path filter unit tests': GateCoverage.local(
       LocalGate.toolPythonTests,
     ),

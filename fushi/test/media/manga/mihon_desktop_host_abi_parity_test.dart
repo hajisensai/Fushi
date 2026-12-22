@@ -1,3 +1,4 @@
+// tests-for-changes: third_party/m_extension_server/overlay/server/src/main/kotlin/**
 import 'dart:convert';
 import 'dart:io';
 
@@ -90,6 +91,75 @@ void main() {
             'third_party/m_extension_server/server-build.gradle.patch 的 '
             'libs.versions.toml hunk 里对齐版本（补丁必须带上下文，见 BUG-1428），'
             '或同步调整 android/app/build.gradle。两边动完都要重建 sidecar。',
+      );
+    });
+
+    // BUG-6270：source-api（SManga / SChapter / Page / SMangaUpdate …）本身也是
+    // 扩展直接链接的 ABI。Android 按 `mihonSourceApiCommit` 编 Mihon 的 source-api，
+    // 桌面 sidecar 在 overlay 里手写同一面（与 1.4 / 1.6 取并集）。2026-12-15 keiyoushi
+    // 全量改用 tachiyomix 1.7 时，两边都停在 1.7 之前，桌面直接
+    // `NoClassDefFoundError: SManga$ContentRating`——两边各钉各的、互不知情，
+    // 只能靠这条把两个钉点锁成同一个 commit。
+    test('漫画 source-api 两边钉同一个 Mihon commit', () {
+      final File upstreamNotes = File(
+        '../third_party/m_extension_server/UPSTREAM',
+      );
+      // UPSTREAM 是「键: 值」一行一条的出处记录，按行前缀取值。
+      const String commitKey = 'Mihon source-api commit: ';
+      final String? desktopCommit = upstreamNotes
+          .readAsLinesSync()
+          .where((String line) => line.startsWith(commitKey))
+          .map((String line) => line.substring(commitKey.length).trim())
+          .firstOrNull;
+      final RegExpMatch? android = RegExp(
+        r'''def mihonSourceApiCommit = "([0-9a-f]{40})"''',
+      ).firstMatch(androidGradle.readAsStringSync());
+      expect(
+        desktopCommit != null &&
+            RegExp(r'^[0-9a-f]{40}$').hasMatch(desktopCommit),
+        isTrue,
+        reason:
+            'third_party/m_extension_server/UPSTREAM 必须有一行 '
+            '`Mihon source-api commit: <40 位 sha>`，记桌面 overlay 漫画 ABI 照的 Mihon 版本',
+      );
+      expect(
+        android,
+        isNotNull,
+        reason: 'android/app/build.gradle 里找不到 mihonSourceApiCommit',
+      );
+      expect(
+        desktopCommit,
+        android!.group(1),
+        reason:
+            '桌面 sidecar 的漫画 ABI 照的是 Mihon $desktopCommit，Android 编的是 '
+            '${android.group(1)}。一边升了另一边没跟，扩展只会在落后那端链接失败。'
+            '改法：两边一起升（overlay/.../source/** 照新 commit 补成并集、'
+            'UPSTREAM 记新 commit、build.gradle 换 commit 与归档 sha256），'
+            '再跑 sidecar 的 MangaExtensionAbiTest。',
+      );
+
+      // overlay 里照 Mihon 写的文件都注明了出处 commit，出处也必须是这一个。
+      final Directory overlay = Directory(
+        '../third_party/m_extension_server/overlay/server/src/main/kotlin',
+      );
+      final String commit = desktopCommit!;
+      final String shortSha = commit.substring(0, 10);
+      final List<String> stale = <String>[];
+      for (final FileSystemEntity entity in overlay.listSync(recursive: true)) {
+        if (entity is! File || !entity.path.endsWith('.kt')) continue;
+        for (final RegExpMatch cite in RegExp(
+          r'mihonapp/mihon@([0-9a-f]+)',
+        ).allMatches(entity.readAsStringSync())) {
+          if (!commit.startsWith(cite.group(1)!) ||
+              cite.group(1)!.length < shortSha.length) {
+            stale.add('${entity.path}: mihonapp/mihon@${cite.group(1)}');
+          }
+        }
+      }
+      expect(
+        stale,
+        isEmpty,
+        reason: 'overlay 文件注明的 Mihon 出处与 UPSTREAM 不一致：\n${stale.join('\n')}',
       );
     });
   });
