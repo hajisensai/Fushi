@@ -105,6 +105,7 @@ class DictionarySearchResult {
   /// 文档由 [LookupDocument.fromEntries] 反建，[entries] 原样成为它的词条投影。
   DictionarySearchResult({
     required this.searchTerm,
+    this.remoteUnreachable = false,
     List<DictionaryEntry> entries = const <DictionaryEntry>[],
     int bestLength = 0,
     this.scrollPosition = 0,
@@ -123,11 +124,16 @@ class DictionarySearchResult {
   DictionarySearchResult.ofDocument({
     required this.searchTerm,
     required this.document,
+    this.remoteUnreachable = false,
     this.scrollPosition = 0,
     this.remoteDictionaryStyles,
   });
 
   final String searchTerm;
+
+  /// 本次远端词典查询因传输失败或已知离线而不可用。仅用于本次空态，
+  /// 不持久化、不传给其他设备，也不写入本机词典结果缓存。
+  final bool remoteUnreachable;
 
   /// 本次结果的**唯一**表示。[entries] / [popupJsonFor] / [bestLength] / [truncated] /
   /// [headwordCount] / [kanjiResults] 都是它的投影——结果上没有第二份可以各自构建、
@@ -196,6 +202,7 @@ class DictionarySearchResult {
         document: document,
         scrollPosition: scrollPosition,
         remoteDictionaryStyles: remoteDictionaryStyles,
+        remoteUnreachable: remoteUnreachable,
       );
 
   /// Returns a copy carrying [kanji] in [kanjiResults] while preserving the
