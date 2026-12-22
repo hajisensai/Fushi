@@ -117,8 +117,13 @@ void main() {
     });
   });
 
-  group('MD3 AlertDialog (FushiAlertDialog)', () {
-    final Finder surface = _dialogSurface;
+  group('FushiAlertDialog', () {
+    // 带表单 / 富内容的对话框走 [FushiAppleDialogPanel]；纯文字 alert 是定宽 320。
+    final Finder surface = find.byType(FushiAppleDialogPanel);
+    const Widget content = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[Text(_longText)],
+    );
 
     testWidgets('landscape phone: long content widens past 560', (
       WidgetTester tester,
@@ -126,29 +131,23 @@ void main() {
       final Size landscape = await _dialogSize(
         tester,
         screen: _phoneLandscape,
-        dialog: const FushiAlertDialog(
-          title: Text('T'),
-          content: Text(_longText),
-        ),
+        dialog: const FushiAlertDialog(title: Text('T'), content: content),
         surface: surface,
       );
       expect(landscape.width, greaterThan(560));
       expect(landscape.width, lessThanOrEqualTo(720));
     });
 
-    testWidgets('desktop: still capped at the MD3 560 spec', (
+    testWidgets('desktop: capped at the sheet width', (
       WidgetTester tester,
     ) async {
       final Size desktop = await _dialogSize(
         tester,
         screen: const Size(1600, 900),
-        dialog: const FushiAlertDialog(
-          title: Text('T'),
-          content: Text(_longText),
-        ),
+        dialog: const FushiAlertDialog(title: Text('T'), content: content),
         surface: surface,
       );
-      expect(desktop.width, 560);
+      expect(desktop.width, 520);
     });
 
     testWidgets('landscape phone: vertical inset shrinks to 8', (
@@ -251,12 +250,7 @@ void main() {
         builder: (_) => const SizedBox(width: 2000, height: 2000),
       );
       await tester.pumpAndSettle();
-      final Finder panel = find
-          .descendant(
-            of: find.byType(FushiM3eFloatingSheet),
-            matching: find.byType(Material),
-          )
-          .first;
+      final Finder panel = find.byType(GlassContainer).first;
       final Size size = tester.getSize(panel);
       expect(size.width, 720);
       expect(size.height, _phoneLandscape.height - 16);

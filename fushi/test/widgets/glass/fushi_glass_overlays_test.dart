@@ -185,7 +185,7 @@ void main() {
       expect(half.rimLight, LiquidGlassSettings.ios27Dark.rimLight * 0.5);
     });
 
-    testWidgets('MD3 renders the Material AlertDialog', (
+    testWidgets('Fushi 与 Apple 同一种 iOS alert，面板不透明', (
       WidgetTester tester,
     ) async {
       await pumpOpener(
@@ -194,8 +194,8 @@ void main() {
         onOpen: (BuildContext c) =>
             showDialog<void>(context: c, builder: (_) => dialog()),
       );
-      expect(find.byType(AlertDialog), findsOneWidget);
-      expect(find.byType(GlassContainer), findsNothing);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byType(GlassDialog), findsOneWidget);
     });
 
     testWidgets('glass renders a glass card, no Material dialog surface', (
@@ -273,53 +273,33 @@ void main() {
   });
 
   group('FushiSimpleDialog / FushiDialog', () {
-    testWidgets('MD3 keeps SimpleDialog and Dialog', (
-      WidgetTester tester,
-    ) async {
-      await pumpOpener(
-        tester,
-        glass: false,
-        onOpen: (BuildContext c) => showDialog<void>(
-          context: c,
-          builder: (_) => FushiSimpleDialog(
-            title: const Text('Pick'),
-            children: <Widget>[
-              FushiSimpleDialogOption(onPressed: () {}, child: const Text('A')),
-            ],
+    for (final bool glass in <bool>[true, false])
+      testWidgets('${glass ? 'glass' : 'Fushi'} SimpleDialog option is an iOS '
+          'row and fires', (WidgetTester tester) async {
+        int picked = 0;
+        await pumpOpener(
+          tester,
+          glass: glass,
+          onOpen: (BuildContext c) => showDialog<void>(
+            context: c,
+            builder: (_) => FushiSimpleDialog(
+              title: const Text('Pick'),
+              children: <Widget>[
+                FushiSimpleDialogOption(
+                  onPressed: () => picked++,
+                  child: const Text('A'),
+                ),
+              ],
+            ),
           ),
-        ),
-      );
-      expect(find.byType(SimpleDialog), findsOneWidget);
-      expect(find.byType(SimpleDialogOption), findsOneWidget);
-    });
-
-    testWidgets('glass SimpleDialog option is an iOS row and fires', (
-      WidgetTester tester,
-    ) async {
-      int picked = 0;
-      await pumpOpener(
-        tester,
-        glass: true,
-        onOpen: (BuildContext c) => showDialog<void>(
-          context: c,
-          builder: (_) => FushiSimpleDialog(
-            title: const Text('Pick'),
-            children: <Widget>[
-              FushiSimpleDialogOption(
-                onPressed: () => picked++,
-                child: const Text('A'),
-              ),
-            ],
-          ),
-        ),
-      );
-      expect(find.byType(SimpleDialog), findsNothing);
-      expect(find.byType(SimpleDialogOption), findsNothing);
-      expect(find.byType(GlassButton), findsNothing);
-      await tester.tap(find.text('A'));
-      await tester.pump();
-      expect(picked, 1);
-    });
+        );
+        expect(find.byType(SimpleDialog), findsNothing);
+        expect(find.byType(SimpleDialogOption), findsNothing);
+        expect(find.byType(GlassButton), findsNothing);
+        await tester.tap(find.text('A'));
+        await tester.pump();
+        expect(picked, 1);
+      });
 
     testWidgets('glass Dialog has no Material Dialog and reopens after Esc', (
       WidgetTester tester,
@@ -339,18 +319,6 @@ void main() {
 
       await tester.tap(find.text('open'));
       await settle(tester);
-    });
-
-    testWidgets('MD3 Dialog.fullscreen forwards', (WidgetTester tester) async {
-      await pumpOpener(
-        tester,
-        glass: false,
-        onOpen: (BuildContext c) => showDialog<void>(
-          context: c,
-          builder: (_) => const FushiDialog.fullscreen(child: Text('full')),
-        ),
-      );
-      expect(find.byType(Dialog), findsOneWidget);
     });
 
     testWidgets('glass Dialog.fullscreen is glass', (

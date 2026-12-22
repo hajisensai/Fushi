@@ -239,7 +239,7 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
           entry: main,
           actionLabel: _resumeActionLabel(first),
           actionIcon: FushiIcons.play,
-          tintImage: _continueTintImage(appModel, first),
+          backdropImage: _continueTintImage(appModel, first),
         );
         final _ContinueSplit split = _continueSplitFor(
           c.biggest,
@@ -420,35 +420,56 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
   ) => LayoutBuilder(
     builder: (BuildContext context, BoxConstraints c) {
       final double width = math.min(260, c.maxWidth * 0.8);
-      return SectionSwipeCascade(
-        child: HorizontalDragScrollable(
-          child: ListView.separated(
-            key: const ValueKey<String>('home-continue-row'),
-            scrollDirection: Axis.horizontal,
-            physics: desktopAwareScrollPhysics(),
-            itemCount: entries.length - 1,
-            separatorBuilder: (BuildContext _, int _) =>
-                SizedBox(width: tokens.spacing.gap),
-            itemBuilder: (BuildContext _, int i) {
-              final _ContinueEntry e = entries[i + 1];
-              return SizedBox(
-                width: width,
-                child: _widgetMiniTile(
-                  tokens: tokens,
-                  appModel: appModel,
-                  key: ValueKey<String>('home-continue-item/${i + 1}'),
-                  entry: e,
-                  height: height,
-                  subtitle: e.badgeLabel ?? _continueMetaLine(e),
-                  progress: e.progress,
-                ),
-              );
-            },
+      return FushiShadowBleedViewport(
+        bleed: _homeRowBleed(context, tokens, c.maxWidth),
+        builder: (BuildContext _, EdgeInsets padding) => SectionSwipeCascade(
+          child: HorizontalDragScrollable(
+            child: ListView.separated(
+              key: const ValueKey<String>('home-continue-row'),
+              scrollDirection: Axis.horizontal,
+              physics: desktopAwareScrollPhysics(),
+              padding: padding,
+              itemCount: entries.length - 1,
+              separatorBuilder: (BuildContext _, int _) =>
+                  SizedBox(width: tokens.spacing.gap),
+              itemBuilder: (BuildContext _, int i) {
+                final _ContinueEntry e = entries[i + 1];
+                return SizedBox(
+                  width: width,
+                  child: _widgetMiniTile(
+                    tokens: tokens,
+                    appModel: appModel,
+                    key: ValueKey<String>('home-continue-item/${i + 1}'),
+                    entry: e,
+                    height: height,
+                    subtitle: e.badgeLabel ?? _continueMetaLine(e),
+                    progress: e.progress,
+                  ),
+                );
+              },
+            ),
           ),
         ),
       );
     },
   );
+
+  /// 首页横滑行的左右外扩：格子占满整个页宽时正好扩到屏幕边（条目从屏幕边滑出，
+  /// 不在离边几像素处被截断）；旁边还有别的格子时不外扩。
+  EdgeInsets _homeRowBleed(
+    BuildContext context,
+    FushiDesignTokens tokens,
+    double width, {
+    double vertical = 0,
+  }) {
+    final double page = tokens.spacing.page;
+    final bool full =
+        width >= MediaQuery.sizeOf(context).width - page * 2 - 0.5;
+    return EdgeInsets.symmetric(
+      horizontal: full ? page : 0,
+      vertical: vertical,
+    );
+  }
 
   /// 空库引导：一句说明 + 去书架 / 去媒体库（首页不会是一片空白）。
   Widget _continueEmptyState(AppModel appModel) {
@@ -2147,7 +2168,7 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     if (area.width < _kRecentGridMinWidth) {
       final double width = math.max(40, (area.height - textExtent) / 1.5);
       return FushiShadowBleedViewport(
-        bleed: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        bleed: _homeRowBleed(context, tokens, area.width, vertical: 12),
         builder: (BuildContext _, EdgeInsets padding) => SectionSwipeCascade(
           child: HorizontalDragScrollable(
             child: ListView.separated(

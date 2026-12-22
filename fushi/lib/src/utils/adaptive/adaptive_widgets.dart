@@ -7,6 +7,7 @@ import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_popup_origin.dart';
 import 'package:fushi/src/utils/components/fushi_glass_surface.dart';
+import 'package:fushi/src/utils/components/fushi_compact_landscape.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart'
@@ -299,9 +300,12 @@ Future<T?> adaptiveModalSheet<T>({
       ? AnimationStyle.noAnimation
       : fushiM3eSheetAnimationStyle;
   if (usesAppleControls(context)) {
-    // 宽屏 = macOS 浮动 sheet；窄屏（含桌面窄窗）= iOS 底部 sheet。判据唯一
-    // 一处（[fushiAppleUsesMacMetrics]）。
-    if (fushiAppleUsesMacMetrics(context)) {
+    // 宽屏 = 居中的浮动 sheet；窄屏（含桌面窄窗）= iOS 底部 sheet。Apple 设计按
+    // macOS 档判（[fushiAppleUsesMacMetrics]）；Fushi 设计与平台无关，宽到
+    // [kFushiSheetWideBreakpoint] 就居中（平板 / 横屏手机不铺满整宽）。
+    if (isGlassDesign(context)
+        ? fushiAppleUsesMacMetrics(context)
+        : MediaQuery.sizeOf(context).width >= kFushiSheetWideBreakpoint) {
       // macOS 27 sheet：窗口正中的浮动玻璃面板，淡入 + 轻微放大，不是底部抽屉
       // （库的 sheet 只有底部形态）。走 RawDialogRoute：Esc（DismissIntent）关闭、
       // 点遮罩关闭、独立焦点作用域、pop 返回值与底部弹层一致。
@@ -348,9 +352,11 @@ Future<T?> adaptiveModalSheet<T>({
     }
     final CapturedThemes themes = captureFor(useRootNavigator ?? false);
     final MaterialLocalizations l10n = MaterialLocalizations.of(context);
-    final Color expanded = !isGlassDesign(context) && sheetTheme != null
-        ? sheetTheme.colorScheme.surfaceContainer
-        : appleColorsOf(context).secondaryGroupedBackground;
+    // Fushi 的弹层与对话框、宽屏 sheet 同一种中性底（[fushiDialogGlassSettings]
+    // 的实色档），模块色只落在里面的控件上。
+    final Color expanded = isGlassDesign(context)
+        ? appleColorsOf(context).secondaryGroupedBackground
+        : fushiGlassPlatformViewFallback(context);
     // 两档停靠才有要切换的档位；随内容的单档不需要。
     final GlassModalSheetController? detents = expandable
         ? GlassModalSheetController()
@@ -553,7 +559,13 @@ class _AppleDesktopSheet extends StatelessWidget {
     // macOS 档放大系数（Windows / Linux 宽窗放大，Mac 1.0）：面板宽与圆角
     // 随控件一起放大，内容不被挤窄。
     final double k = fushiAppleMacScale(context);
-    final double width = (size.width - 48).clamp(0, 640 * k).toDouble();
+    final double width = (size.width - 48)
+        .clamp(0, fushiCompactLandscapeMaxWidth(size, 640 * k))
+        .toDouble();
+    // 横屏手机弹出软键盘后整窗只剩 ~180dp：矮窗口把竖向留白收到 8。
+    final double verticalMargin = size.height < kFushiSheetShortWindowHeight
+        ? 8
+        : 24;
     return Padding(
       padding: MediaQuery.viewInsetsOf(context),
       child: MediaQuery.removeViewInsets(
@@ -565,12 +577,17 @@ class _AppleDesktopSheet extends StatelessWidget {
         child: SafeArea(
           child: Align(
             child: Padding(
-              padding: const EdgeInsets.all(24),
+              padding: EdgeInsets.symmetric(
+                horizontal: 24,
+                vertical: verticalMargin,
+              ),
               child: ConstrainedBox(
                 constraints: BoxConstraints(
                   minWidth: width < 480 * k ? width : 480 * k,
                   maxWidth: width,
-                  maxHeight: size.height * 0.85,
+                  maxHeight:
+                      size.height *
+                      fushiCompactLandscapeHeightFraction(size, 0.85),
                 ),
                 child: GlassContainer(
                   // premium 档必须自带 LiquidGlassLayer（BUG-2957）。

@@ -29,10 +29,8 @@ class FushiThemeCrossFade extends StatefulWidget {
 
 class _ThemeCrossFadeState extends State<FushiThemeCrossFade>
     with SingleTickerProviderStateMixin {
-  late final _controller = AnimationController(
-    vsync: this,
-    duration: fushiThemeAnimationStyle.duration,
-  )..addStatusListener(_handleStatus);
+  late final _controller = AnimationController(vsync: this)
+    ..addStatusListener(_handleStatus);
   final _fadeKey = GlobalKey();
   ThemeData? _theme;
   ui.Image? _snapshot;
@@ -71,7 +69,12 @@ class _ThemeCrossFadeState extends State<FushiThemeCrossFade>
     _snapshot?.dispose();
     _snapshot = image;
     _snapshotSize = fade.size;
-    _controller.forward(from: 0);
+    _controller
+      ..duration = fushiMotionDuration(
+        context,
+        fushiThemeAnimationStyle.duration!,
+      )
+      ..forward(from: 0);
   }
 
   void _handleStatus(AnimationStatus status) {

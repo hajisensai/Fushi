@@ -1339,6 +1339,16 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
     );
     final EdgeInsets leftPadding = inset.copyWith(right: 0);
     final EdgeInsets rightPadding = inset.copyWith(left: 0);
+    // CupertinoTextField 的占位符跟随 maxLines 折行、把空框撑高；调用方限了行数
+    // （[InputDecoration.hintMaxLines]）时占位符自己画，不参与输入框的高度。
+    final String? hint = placeholder ?? decoration?.hintText;
+    final int? hintLines = decoration?.hintMaxLines;
+    final bool ownHint =
+        hint != null &&
+        hintLines != null &&
+        _c.maxLines != 1 &&
+        shell.prefix == null &&
+        shell.suffix == null;
     Widget field = CupertinoTextField(
       decoration: shell.decoration,
       prefix: shell.prefix == null
@@ -1361,7 +1371,7 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
       focusNode: _focusNode,
       undoController: _c.undoController,
       padding: textPadding,
-      placeholder: placeholder ?? decoration?.hintText,
+      placeholder: ownHint ? null : hint,
       placeholderStyle: hintStyle,
       keyboardType: _c.keyboardType,
       textInputAction: _c.textInputAction,
@@ -1427,6 +1437,42 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
       magnifierConfiguration:
           _c.magnifierConfiguration ?? fushiTextMagnifierConfiguration(context),
     );
+    if (ownHint) {
+      field = Semantics(
+        hint: hint,
+        child: Stack(
+          children: <Widget>[
+            field,
+            Positioned.fill(
+              child: IgnorePointer(
+                child: ExcludeSemantics(
+                  child: Padding(
+                    padding: textPadding,
+                    child: ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: _controller,
+                      builder:
+                          (BuildContext _, TextEditingValue value, Widget? _) =>
+                              value.text.isEmpty
+                              ? Text(
+                                  hint,
+                                  maxLines: hintLines,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: textAlign ?? _c.textAlign,
+                                  strutStyle: _c.strutStyle,
+                                  style: (style ?? const TextStyle()).merge(
+                                    hintStyle,
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     if (_c.mouseCursor != null) {
       field = MouseRegion(cursor: _c.mouseCursor!, child: field);
     }
@@ -1898,6 +1944,10 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
     return Opacity(opacity: enabled ? 1 : 0.6, child: content);
   }
 
+  /// 数值行「标题 + 数字」并排所需的最小行内宽；更窄（侧面板、大界面缩放）时数字
+  /// 换到下一行。
+  static const double _kInlineControlMinWidth = 340;
+
   /// inset grouped 分组里的一整行（[FushiAppleFormRowScope]）：[CupertinoFormRow]。
   ///
   /// 行高 [FushiAppleMetrics.rowMinHeight]、左右 [FushiAppleMetrics.rowHorizontal]，
@@ -1986,28 +2036,50 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
                 child: note,
               ),
         child: inlineControl
-            ? Row(
-                children: <Widget>[
-                  if (leading != null) leading,
-                  Expanded(
-                    child: Column(
+            ? LayoutBuilder(
+                builder: (BuildContext context, BoxConstraints constraints) {
+                  final Widget text = Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      if (label != null)
+                        DefaultTextStyle.merge(
+                          style: metrics
+                              .titleStyle(context)
+                              .copyWith(color: labelColor),
+                          child: label,
+                        ),
+                      if (note != null) note,
+                    ],
+                  );
+                  // 并排放不下时数字换到标题下一行（靠右），不把标题挤成一字一行。
+                  if (constraints.maxWidth < _kInlineControlMinWidth * scale) {
+                    return Column(
                       mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[
-                        if (label != null)
-                          DefaultTextStyle.merge(
-                            style: metrics
-                                .titleStyle(context)
-                                .copyWith(color: labelColor),
-                            child: label,
-                          ),
-                        if (note != null) note,
+                        Row(
+                          children: <Widget>[
+                            if (leading != null) leading,
+                            Expanded(child: text),
+                          ],
+                        ),
+                        Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: field,
+                        ),
                       ],
-                    ),
-                  ),
-                  SizedBox(width: (desktop ? 12 : 16) * scale),
-                  field,
-                ],
+                    );
+                  }
+                  return Row(
+                    children: <Widget>[
+                      if (leading != null) leading,
+                      Expanded(child: text),
+                      SizedBox(width: (desktop ? 12 : 16) * scale),
+                      field,
+                    ],
+                  );
+                },
               )
             : field,
       ),

@@ -863,16 +863,14 @@ void main() {
     final String noteId = await _add(tester, store, '食べる', 'to eat');
     await _pump(tester, store: store, size: const Size(1300, 900));
 
-    await tester.tap(
-      find.byKey(const ValueKey<String>('srs-browse-tab-history')),
-    );
+    await tester.tap(find.text(t.srs_browse_tab_history));
     await _settle(tester, rounds: 6);
     expect(
       find.byKey(const ValueKey<String>('srs-browse-history')),
       findsOneWidget,
     );
 
-    await tester.tap(find.byKey(const ValueKey<String>('srs-browse-tab-edit')));
+    await tester.tap(find.text(t.srs_browse_tab_edit));
     await _settle(tester, rounds: 6);
     final Finder field = find.descendant(
       of: find.byKey(const ValueKey<String>('srs-browse-field-MainDefinition')),
@@ -993,7 +991,7 @@ void main() {
     final String a = await _add(tester, store, '食べる', 'to eat');
     final String b = await _add(tester, store, '飲む', 'to drink');
     await _pump(tester, store: store, size: const Size(1300, 900));
-    await tester.tap(find.byKey(const ValueKey<String>('srs-browse-tab-edit')));
+    await tester.tap(find.text(t.srs_browse_tab_edit));
     await _settle(tester, rounds: 6);
 
     Finder tagsBox() => find.descendant(
