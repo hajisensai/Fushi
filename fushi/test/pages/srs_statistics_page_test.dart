@@ -369,7 +369,17 @@ void main() {
     await _settle(tester);
     expect(find.textContaining('· 999 reviews'), findsOneWidget);
 
-    final Finder deck = find.byType(DropdownMenu<String>);
+    final Finder deck = find.descendant(
+      of: find.byWidgetPredicate(
+        (Widget widget) =>
+            widget.key is ValueKey<String> &&
+            (widget.key! as ValueKey<String>).value.startsWith(
+              'srs-stats-deck-',
+            ),
+      ),
+      matching: find.byType(DropdownMenu<String>),
+    );
+    expect(deck, findsOneWidget);
     await tester.ensureVisible(deck);
     await tester.tap(deck);
     await tester.pumpAndSettle();
