@@ -122,8 +122,13 @@ class _TtsStudioPageState extends State<TtsStudioPage>
   late final TtsServices _tts = TtsServices.of(widget.appModel.prefsRepo);
   late final TtsRenderQueue _queue = ttsRenderQueueFor(widget.appModel);
 
-  List<TtsVoicePreset> _presets = const <TtsVoicePreset>[];
-  String? _presetId;
+  // 制作侧的声音 = 声音预设 + 声音包（选角、默认声音都能指到声音包的某组参考音频）。
+  late List<TtsVoicePreset> _presets = ttsProductionPresets(
+    _tts,
+    widget.appModel,
+  );
+  late final TtsStudioVoiceSelection _voice;
+  String? get _presetId => _voice.id;
 
   ({EpubBookRow row, EpubBook book})? _loaded;
   bool _bookMissing = false;
@@ -316,7 +321,13 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     _onlineConcurrency = last.onlineConcurrency;
     _sentenceGapMs = last.sentenceGapMs;
     _rateLimitAction = last.rateLimitAction;
-    _reloadPresets(preferJobPreset: true);
+    _voice = TtsStudioVoiceSelection(
+      presets: _presets,
+      preferredPresetId: _queue.latestFor(widget.bookKey)?.presetId,
+      activePresetId: _tts.store.activePreset()?.id,
+    );
+    // 声音设置页的增删改与撤销（撤销的提示条在本页底部也点得到）都从这里跟上。
+    ownSubscription(_tts.store.changes.listen((_) => _reloadPresets()));
     ownSubscription(
       _tts.textRules.changes.listen((TtsTextRuleKind kind) {
         if (kind == TtsTextRuleKind.postRecognition || !mounted) return;
@@ -347,20 +358,17 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     return preset != null && ttsVoiceCheck(_tts, preset).usable;
   }
 
-  void _reloadPresets({bool preferJobPreset = false}) {
-    // 制作侧的声音 = 声音预设 + 声音包（选角、默认声音都能指到声音包的某组参考音频）。
+  void _reloadPresets() {
     final List<TtsVoicePreset> presets = ttsProductionPresets(
       _tts,
       widget.appModel,
     );
-    _presets = presets;
-    _presetId = ttsStudioDefaultPresetId(
+    final bool voiceChanged = _voice.resolve(
       presets: presets,
-      preferredPresetId: preferJobPreset
-          ? _queue.latestFor(widget.bookKey)?.presetId
-          : _presetId,
       activePresetId: _tts.store.activePreset()?.id,
     );
+    setState(() => _presets = presets);
+    if (voiceChanged) unawaited(_refreshAudioStates());
   }
 
   Future<void> _loadBook() async {
@@ -500,7 +508,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
   Future<String?> _addVoice() async {
     final String? id = await addTtsVoiceFromPicker(context, _tts);
     if (!mounted) return null;
-    setState(_reloadPresets);
+    _reloadPresets();
     return id != null && _presets.any((TtsVoicePreset p) => p.id == id)
         ? id
         : null;
@@ -517,14 +525,13 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       onAdd: _addVoice,
     );
     if (picked == null || !mounted) return;
-    setState(() => _presetId = picked);
+    setState(() => _voice.pick(picked));
     unawaited(_refreshAudioStates());
   }
 
   Future<void> _openVoiceSettings() async {
     await openTtsVoiceSettingsPage(context, _tts);
-    if (!mounted) return;
-    setState(_reloadPresets);
+    if (mounted) _reloadPresets();
   }
 
   void _toggleSection(int section) {
@@ -1834,7 +1841,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       ],
     ).whenComplete(preview.dispose);
     if (picked == null || !mounted) return;
-    setState(() => _presetId = picked);
+    setState(() => _voice.pick(picked));
     unawaited(_refreshAudioStates());
   }
 
@@ -2710,7 +2717,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     ];
     await _tts.store.savePresets(updated);
     if (mounted) {
-      setState(_reloadPresets);
+      _reloadPresets();
       FushiToast.show(
         msg: t.audiobook_studio_disable_delivery_instructions_done,
       );

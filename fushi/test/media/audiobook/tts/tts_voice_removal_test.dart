@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -36,6 +37,20 @@ TtsVoicePreset _voice(String id, {String group = ''}) => TtsVoicePreset(
 String _encoded(TtsPresetStore store) => jsonEncode(<Object?>[
   for (final TtsVoicePreset v in store.loadPresets()) v.toJson(),
 ]);
+
+/// 默认声音的写库可以卡住（[activeGate]），模拟撤销途中防抖定时器到点。
+class _GatedPrefs extends MemoryPrefStore {
+  Completer<void>? activeGate;
+
+  @override
+  Future<void> setPref(String key, dynamic value) async {
+    await super.setPref(key, value);
+    if (key == TtsPresetStore.activePresetKey) await activeGate?.future;
+  }
+}
+
+/// [TtsServices.of] 是单例，一个测试文件只有一份。
+final _GatedPrefs _pagePrefs = _GatedPrefs();
 
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
@@ -163,6 +178,14 @@ void main() {
       expect(store.loadMediaVoices().toJson(), media);
     });
 
+    test('默认声音没存过：删掉第一份后报的接替者就是朗读实际会用的下一份', () async {
+      final TtsVoiceRemoval removal = await removeTtsVoices(store, <String>{
+        'a',
+      }, referenceDir: root);
+      expect(removal.activeId, 'b');
+      expect(store.activePreset()?.id, 'b');
+    });
+
     test('删除之后用户另选的默认声音、另给书选的声音，撤销不盖掉', () async {
       await store.setActivePresetId('b', selected: true);
       await store.saveMediaVoices(
@@ -214,8 +237,7 @@ void main() {
       tester.view.physicalSize = const Size(480, 1200);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
-      // 单例，一个测试文件只有一份。
-      final TtsServices services = TtsServices.of(MemoryPrefStore());
+      final TtsServices services = TtsServices.of(_pagePrefs);
       final TtsPresetStore store = services.store;
       await store.savePresets(<TtsVoicePreset>[_voice('a'), _voice('b')]);
       await store.setActivePresetId('b', selected: true);
@@ -267,6 +289,54 @@ void main() {
       await until(key('tts-voice-b'));
       expect(store.activeSelection, (id: 'b', selected: true));
 
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('改着别的声音时撤销：编辑在撤销途中落盘，放回来的声音不丢', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1400, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final TtsServices services = TtsServices.of(_pagePrefs);
+      final TtsPresetStore store = services.store;
+      await store.savePresets(<TtsVoicePreset>[_voice('a'), _voice('b')]);
+      await store.setActivePresetId('b', selected: true);
+      late TtsVoiceRemoval removal;
+      await tester.runAsync(() async {
+        removal = await services.removeVoices(<String>{'b'});
+      });
+      await tester.pumpWidget(
+        TranslationProvider(
+          child: MaterialApp(home: TtsVoiceSettingsPage(services: services)),
+        ),
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.enterText(
+        find.widgetWithText(EditableText, 'Voice a'),
+        'Renamed',
+      );
+
+      _pagePrefs.activeGate = Completer<void>();
+      final Future<void> undo = removal.restore(store);
+      // 清单已经写回，默认声音还没写完：防抖在这里到点。
+      await tester.pump(const Duration(seconds: 1));
+      _pagePrefs.activeGate!.complete();
+      _pagePrefs.activeGate = null;
+      await undo;
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(
+        store.loadPresets().map((TtsVoicePreset v) => '${v.id}:${v.name}'),
+        <String>['a:Renamed', 'b:Voice b'],
+      );
+      expect(store.loadPresets().last.secrets, <String, String>{
+        'token': 'secret-b',
+      });
+      expect(
+        find.byKey(const ValueKey<String>('tts-voice-b')),
+        findsOne,
+        reason: '列表也跟上',
+      );
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(seconds: 1));
     });

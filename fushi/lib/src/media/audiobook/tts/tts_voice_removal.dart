@@ -192,7 +192,8 @@ class TtsVoiceRemoval {
   /// 删掉的声音与它原来在清单里的位置（按位置升序）。
   final List<({int index, TtsVoicePreset preset})> removed;
 
-  /// 删完之后的默认声音。
+  /// 删完之后朗读实际用的声音（与 [TtsPresetStore.activePreset] 同口径：默认声音没存 /
+  /// 悬空时就是清单第一份）；null = 一个不剩。
   final String? activeId;
   final TtsVoiceSelection _selectionBefore;
   final TtsVoiceSelection _selectionAfter;
@@ -279,7 +280,7 @@ Future<TtsVoiceRemoval> removeTtsVoices(
   }
   return TtsVoiceRemoval._(
     removed: removed,
-    activeId: next.activeId,
+    activeId: store.activePreset()?.id,
     selectionBefore: before,
     selectionAfter: store.activeSelection,
     mediaBefore: media,
@@ -318,10 +319,4 @@ extension TtsVoiceRemovalServices on TtsServices {
           AppStorageArea.ttsReferenceAudio,
         ),
       );
-
-  /// 撤销一次删除，并通知开着的声音列表重读。
-  Future<void> restoreVoices(TtsVoiceRemoval removal) async {
-    await removal.restore(store);
-    voicesRestored.value++;
-  }
 }

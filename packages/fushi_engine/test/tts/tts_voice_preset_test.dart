@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:fushi_engine/tts/tts_types.dart';
@@ -7,6 +8,38 @@ import 'package:test/test.dart';
 import 'tts_test_helpers.dart';
 
 void main() {
+  group('TtsPresetStore 落盘', () {
+    TtsVoicePreset voice(String id, [String name = '']) =>
+        TtsVoicePreset(id: id, providerId: 'edge', name: name);
+
+    test('updatePresets 只换点名的几份：别处新加的留着，已删的不加回来', () async {
+      final TtsPresetStore store = TtsPresetStore(MemoryPrefStore());
+      await store.savePresets(<TtsVoicePreset>[voice('a'), voice('b')]);
+      await store.updatePresets(<TtsVoicePreset>[
+        voice('b', 'renamed'),
+        voice('gone', 'x'),
+      ]);
+      expect(
+        store.loadPresets().map((TtsVoicePreset p) => '${p.id}:${p.name}'),
+        <String>['a:', 'b:renamed'],
+      );
+    });
+
+    test('同一份偏好的另一个实例写了，这边的 changes 也听得到', () async {
+      final MemoryPrefStore prefs = MemoryPrefStore();
+      int heard = 0;
+      final StreamSubscription<void> sub = TtsPresetStore(
+        prefs,
+      ).changes.listen((_) => heard++);
+      addTearDown(sub.cancel);
+      await TtsPresetStore(prefs).savePresets(<TtsVoicePreset>[voice('a')]);
+      await TtsPresetStore(prefs).setActivePresetId('a', selected: true);
+      await TtsPresetStore(MemoryPrefStore()).savePresets(<TtsVoicePreset>[]);
+      await pumpEventQueue();
+      expect(heard, 2);
+    });
+  });
+
   group('TtsVoicePreset json', () {
     test('round trip keeps params, secrets, revision', () {
       const TtsVoicePreset preset = TtsVoicePreset(

@@ -171,6 +171,49 @@ String? ttsStudioDefaultPresetId({
   return presets.isEmpty ? null : presets.first.id;
 }
 
+/// 制作页（有声书制作台 / 漫画有声）开着期间选中的默认声音。声音清单会在别处变（删除、
+/// 撤销、CLI）：选中的被删时先用回落的那个，原来的放回来就换回去；期间用户另选过
+/// （[pick]）就以新选的为准。
+class TtsStudioVoiceSelection {
+  TtsStudioVoiceSelection({
+    required List<TtsVoicePreset> presets,
+    required String? preferredPresetId,
+    required String? activePresetId,
+  }) : _id = ttsStudioDefaultPresetId(
+         presets: presets,
+         preferredPresetId: preferredPresetId,
+         activePresetId: activePresetId,
+       ) {
+    _wanted = _id;
+  }
+
+  String? _id;
+  String? _wanted;
+
+  /// 现在用的声音；null = 一个声音都没有。
+  String? get id => _id;
+
+  /// 用户选了 [id]。
+  void pick(String id) => _id = _wanted = id;
+
+  /// 清单变成 [presets] 之后重新落定，返回 [id] 变没变。
+  bool resolve({
+    required List<TtsVoicePreset> presets,
+    required String? activePresetId,
+  }) {
+    final String? before = _id;
+    _id = ttsStudioDefaultPresetId(
+      presets: presets,
+      preferredPresetId: presets.any((TtsVoicePreset p) => p.id == _wanted)
+          ? _wanted
+          : before,
+      activePresetId: activePresetId,
+    );
+    _wanted ??= _id;
+    return _id != before;
+  }
+}
+
 /// 一次制作会用到的声音 id：默认声音 + 选角表（角色、单句）+ 系列声音指派。
 Set<String> ttsStudioRenderVoiceIds({
   required String? defaultPresetId,

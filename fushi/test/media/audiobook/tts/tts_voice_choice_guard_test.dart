@@ -38,6 +38,27 @@ void main() {
     expect(users, greaterThanOrEqualTo(5));
   });
 
+  test('every page that keeps a voice list listens to the preset store', () {
+    // State 字段里留着清单快照（`_presets = …loadPresets()` / `ttsProductionPresets(`）。
+    final RegExp snapshot = RegExp(
+      r'\b_presets = (?:ttsProductionPresets\(|[\w.]*loadPresets\(\))',
+    );
+    final List<String> deaf = <String>[];
+    int pages = 0;
+    for (final SourceFile file in dartSourcesUnder('lib/src')) {
+      final String source = file.masked;
+      if (!source.contains('extends State<') || !snapshot.hasMatch(source)) {
+        continue;
+      }
+      pages++;
+      if (!source.contains(RegExp(r'[sS]tore\s*\.changes\s*\.listen\('))) {
+        deaf.add(file.path);
+      }
+    }
+    expect(deaf, isEmpty, reason: '删除能撤销：不听就一直停在删除之后的清单上');
+    expect(pages, greaterThanOrEqualTo(3));
+  });
+
   test('retry voices keep their order and append new picks', () {
     TtsVoicePreset voice(String id) =>
         TtsVoicePreset(id: id, providerId: 'edge', name: id);

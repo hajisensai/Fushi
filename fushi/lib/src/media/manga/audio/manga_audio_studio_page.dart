@@ -36,6 +36,7 @@ import 'package:fushi/src/media/audiobook/tts/cast/cast_substitutions_page.dart'
 import 'package:fushi/src/media/audiobook/tts/cast/series_cast_resolver.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_run.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_actions.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_text.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
@@ -149,8 +150,13 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
   int _pendingReferents = 0;
   bool _resolvingReferents = false;
   CastVoicingLedger _ledger = CastVoicingLedger();
-  List<TtsVoicePreset> _presets = const <TtsVoicePreset>[];
-  String? _basePresetId;
+  // 声音预设 + 声音包（Irodori v4-Large，桌面端）。
+  late List<TtsVoicePreset> _presets = ttsProductionPresets(
+    _tts,
+    widget.appModel,
+  );
+  late final TtsStudioVoiceSelection _baseVoice;
+  String? get _basePresetId => _baseVoice.id;
 
   /// 改声音指派时只写这一卷（关 = 写系列，下一卷自动沿用）。
   bool _volumeOnly = false;
@@ -165,16 +171,12 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
   @override
   void initState() {
     super.initState();
-    // 声音预设 + 声音包（Irodori v4-Large，桌面端）。
-    _presets = ttsProductionPresets(_tts, widget.appModel);
-    final String? jobPreset = _queue.latestFor(widget.bookKey)?.presetId;
-    final String? active = _tts.store.activePreset()?.id;
-    _basePresetId = <String?>[jobPreset, active, _presets.firstOrNull?.id]
-        .firstWhere(
-          (String? id) =>
-              id != null && _presets.any((TtsVoicePreset p) => p.id == id),
-          orElse: () => null,
-        );
+    _baseVoice = TtsStudioVoiceSelection(
+      presets: _presets,
+      preferredPresetId: _queue.latestFor(widget.bookKey)?.presetId,
+      activePresetId: _tts.store.activePreset()?.id,
+    );
+    ownSubscription(_tts.store.changes.listen((_) => _reloadPresets()));
     _lastStatus = _queue.latestFor(widget.bookKey)?.status;
     _queue.addListener(_onQueue);
     onTeardown(() => _queue.removeListener(_onQueue));
@@ -186,6 +188,15 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
     unawaited(_player?.dispose());
     super.dispose();
   }
+
+  /// 声音清单在别处变了（加、删、撤销、CLI）。
+  void _reloadPresets() => setState(() {
+    _presets = ttsProductionPresets(_tts, widget.appModel);
+    _baseVoice.resolve(
+      presets: _presets,
+      activePresetId: _tts.store.activePreset()?.id,
+    );
+  });
 
   /// 本卷任务结束（完成 / 失败 / 取消）时重新读清单、账本与演出稿（补回会改它们）。
   void _onQueue() {
@@ -394,7 +405,7 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
   Future<String?> _addVoice() async {
     final String? id = await addTtsVoiceFromPicker(context, _tts);
     if (!mounted) return null;
-    setState(() => _presets = ttsProductionPresets(_tts, widget.appModel));
+    _reloadPresets();
     return id != null && _presets.any((TtsVoicePreset p) => p.id == id)
         ? id
         : null;
@@ -407,7 +418,7 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
       allowInherit: false,
     );
     if (picked == null || picked.isEmpty || !mounted) return;
-    setState(() => _basePresetId = picked);
+    setState(() => _baseVoice.pick(picked));
   }
 
   Future<void> _editLevel(

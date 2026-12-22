@@ -228,6 +228,9 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
   /// [resolveTtsVoiceSelection]）。
   String? _selectedId;
   Timer? _saveDebounce;
+
+  /// 还没落盘的编辑（id → 改后的样子）。落盘只按 id 换这几份，不拿整份清单去盖。
+  final Map<String, TtsVoicePreset> _unsaved = <String, TtsVoicePreset>{};
   int? _cacheBytes;
 
   /// 编辑页随本 State 重建（草稿只活在这里）。
@@ -240,7 +243,7 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
   void initState() {
     super.initState();
     unawaited(_refreshCacheSize());
-    widget.services.voicesRestored.addListener(_onVoicesRestored);
+    ownSubscription(_store.changes.listen((_) => _reloadPresets()));
     final String? open = widget.openPresetId;
     if (open != null) _focusPreset(open);
   }
@@ -279,20 +282,26 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
 
   /// 防抖中的清单编辑立刻落盘（之后要有别处直接读写预设仓）。
   Future<void> _flushPendingSave() async {
-    if (!(_saveDebounce?.isActive ?? false)) return;
-    _saveDebounce!.cancel();
-    await _store.savePresets(_presets);
+    _saveDebounce?.cancel();
+    final List<TtsVoicePreset> edited = _unsaved.values.toList();
+    _unsaved.clear();
+    await _store.updatePresets(edited);
   }
+
+  /// 预设仓变了（自己落盘、删除、撤销、CLI）：重读清单，还没落盘的编辑叠在上面。
+  void _reloadPresets() => setState(() {
+    _presets = <TtsVoicePreset>[
+      for (final TtsVoicePreset p in _store.loadPresets()) _unsaved[p.id] ?? p,
+    ];
+    _activeId = _store.activePreset()?.id;
+  });
 
   /// 别处（添加流程 / 本机部署页）新建了声音 [created]：重读清单、定位到它；窄屏
   /// 推进它的编辑页（双栏下右侧已经显示它）。
   void _adopt(String? created, {required bool wide}) {
     if (created == null || !mounted) return;
-    setState(() {
-      _presets = _store.loadPresets();
-      _activeId = _store.activePreset()?.id;
-      _selectedId = created;
-    });
+    _selectedId = created;
+    _reloadPresets();
     if (!wide) unawaited(_openEditor(created));
   }
 
@@ -304,10 +313,7 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
 
   @override
   void dispose() {
-    widget.services.voicesRestored.removeListener(_onVoicesRestored);
-    final bool pending = _saveDebounce?.isActive ?? false;
-    _saveDebounce?.cancel();
-    if (pending) unawaited(_store.savePresets(_presets));
+    unawaited(_flushPendingSave());
     super.dispose();
   }
 
@@ -322,11 +328,9 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
       final int at = _presets.indexWhere((TtsVoicePreset p) => p.id == next.id);
       if (at >= 0) _presets[at] = next;
     });
+    _unsaved[next.id] = next;
     _saveDebounce?.cancel();
-    _saveDebounce = Timer(
-      _kSaveDebounce,
-      () => unawaited(_store.savePresets(_presets)),
-    );
+    _saveDebounce = Timer(_kSaveDebounce, () => unawaited(_flushPendingSave()));
   }
 
   Future<void> _setActive(String id) async {
@@ -353,18 +357,9 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
     final ScaffoldMessengerState? messenger = ScaffoldMessenger.maybeOf(
       context,
     );
-    final bool pending = _saveDebounce?.isActive ?? false;
-    _saveDebounce?.cancel();
-    final List<TtsVoicePreset> edited = _presets;
-    // 先从草稿清单里拿掉：落盘途中再有编辑，存回去的也不会带上已删的。
-    setState(() {
-      final ({List<TtsVoicePreset> presets, String? activeId}) next =
-          ttsPresetsAfterDelete(_presets, _activeId, ids);
-      _presets = next.presets;
-      _activeId = next.activeId;
-    });
-    if (pending) await _store.savePresets(edited);
     final TtsServices services = widget.services;
+    // 先把没落盘的编辑存进去：撤销时放回来的是改过的样子。
+    await _flushPendingSave();
     final TtsVoiceRemoval removal = await services.removeVoices(ids);
     if (messenger == null || !messenger.mounted) return;
     messenger
@@ -380,34 +375,22 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
           action: SnackBarAction(
             key: const ValueKey<String>('tts-voice-deleted-undo'),
             label: t.undo,
-            onPressed: () => unawaited(services.restoreVoices(removal)),
+            onPressed: () => unawaited(removal.restore(services.store)),
           ),
         ),
       );
   }
 
-  /// 撤销把声音放回了预设仓：重读清单；还没落盘的编辑并进去，不丢也不盖掉放回来的。
-  void _onVoicesRestored() {
-    final bool pending = _saveDebounce?.isActive ?? false;
-    _saveDebounce?.cancel();
-    final Map<String, TtsVoicePreset> edited = <String, TtsVoicePreset>{
-      if (pending)
-        for (final TtsVoicePreset p in _presets) p.id: p,
-    };
-    setState(() {
-      _presets = <TtsVoicePreset>[
-        for (final TtsVoicePreset p in _store.loadPresets()) edited[p.id] ?? p,
-      ];
-      _activeId = _store.activePreset()?.id;
-    });
-    if (pending) unawaited(_store.savePresets(_presets));
-  }
-
-  /// 换成改过分组的清单并立刻落盘。
+  /// 换成改过分组的清单并立刻落盘（只存分组真变了的那几份）。
   Future<void> _saveGroups(List<TtsVoicePreset> next) async {
+    final Map<String, String> before = <String, String>{
+      for (final TtsVoicePreset p in _presets) p.id: p.group,
+    };
+    for (final TtsVoicePreset p in next) {
+      if (before[p.id] != p.group) _unsaved[p.id] = p;
+    }
     setState(() => _presets = next);
-    _saveDebounce?.cancel();
-    await _store.savePresets(_presets);
+    await _flushPendingSave();
   }
 
   /// 选 / 新建一个分组，把 [ids] 这些声音归过去。返回 false = 取消。

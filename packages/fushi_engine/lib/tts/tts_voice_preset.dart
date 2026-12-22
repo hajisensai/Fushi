@@ -6,6 +6,7 @@
 /// 不进同步 / 备份 / Profile 分享。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:fushi_engine/foundation/pref_store.dart';
@@ -129,6 +130,17 @@ class TtsPresetStore {
 
   final PrefStore _prefs;
 
+  /// 按偏好仓共用：读写同一份偏好的各个 [TtsPresetStore] 实例（设置页、制作页、
+  /// CLI 操作的撤销……）互相听得到。
+  static final Expando<StreamController<void>> _changesOf =
+      Expando<StreamController<void>>();
+
+  StreamController<void> get _changes =>
+      _changesOf[_prefs] ??= StreamController<void>.broadcast();
+
+  /// 清单或默认声音写过了。手里留着清单快照的页面据此重读。
+  Stream<void> get changes => _changes.stream;
+
   static const String presetsKey = 'tts_voice_presets';
   static const String activePresetKey = 'tts_active_preset_id';
   static const String speedKey = 'tts_read_aloud_speed';
@@ -154,10 +166,25 @@ class TtsPresetStore {
     }
   }
 
-  Future<void> savePresets(List<TtsVoicePreset> presets) => _prefs.setPref(
-    presetsKey,
-    jsonEncode(<Object?>[for (final TtsVoicePreset p in presets) p.toJson()]),
-  );
+  Future<void> savePresets(List<TtsVoicePreset> presets) async {
+    await _prefs.setPref(
+      presetsKey,
+      jsonEncode(<Object?>[for (final TtsVoicePreset p in presets) p.toJson()]),
+    );
+    _changes.add(null);
+  }
+
+  /// 按 id 换掉清单里的几份，其余原样；清单里已经没有的（别处删了）不加回来。编辑
+  /// 落盘一律走这里：拿自己手里的整份清单 [savePresets] 会盖掉别处这期间的增删。
+  Future<void> updatePresets(Iterable<TtsVoicePreset> edited) async {
+    final Map<String, TtsVoicePreset> byId = <String, TtsVoicePreset>{
+      for (final TtsVoicePreset p in edited) p.id: p,
+    };
+    if (byId.isEmpty) return;
+    await savePresets(<TtsVoicePreset>[
+      for (final TtsVoicePreset p in loadPresets()) byId[p.id] ?? p,
+    ]);
+  }
 
   String? get activePresetId {
     final Object? raw = _prefs.getPref(activePresetKey, defaultValue: '');
@@ -196,6 +223,7 @@ class TtsPresetStore {
   Future<void> setActivePresetId(String? id, {required bool selected}) async {
     await _prefs.setPref(activePresetKey, id ?? '');
     await _prefs.setPref(_selectedKey, selected ? id ?? '' : '');
+    _changes.add(null);
   }
 
   /// 当前预设；未选或已删时取清单第一份。
