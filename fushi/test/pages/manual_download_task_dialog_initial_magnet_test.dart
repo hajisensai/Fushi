@@ -117,7 +117,7 @@ void main() {
         action,
         contains('if(!StoreRestrictedCapability.downloads.isAvailable)return;'),
       );
-      expect(action, contains('showManualDownloadTaskDialog('));
+      expect(action, contains('showManualTaskDialog('));
       expect(action, contains('initialMagnet:torrent.magnetUri'));
       expect(action, contains('initialTitle:torrent.title'));
     });

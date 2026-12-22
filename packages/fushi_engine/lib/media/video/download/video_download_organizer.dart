@@ -6,7 +6,6 @@ import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/video/library/video_download_disc_payload.dart';
 import 'package:fushi_engine/media/video/library/release_file_roles.dart';
 import 'package:fushi_engine/media/video/library/video_download_path_mapping.dart';
-import 'package:fushi_engine/media/video/metadata/video_local_extra_classifier.dart';
 import 'package:fushi_engine/media/video/scraper/filename_parser.dart';
 import 'package:fushi_engine/media/video/scraper/scraper_types.dart'
     show ParsedMediaName;

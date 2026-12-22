@@ -100,7 +100,7 @@ void main() {
       // ② 搬目录 + 改写（迁移器的同一入口与作用域判据）。
       Directory(p.dirname(newDocs)).createSync(recursive: true);
       Directory(oldDocs).renameSync(newDocs);
-      final FastResumeRebase rebase =
+      final DataRootPathRebase rebase =
           await DataRootMigrator.rebaseEmbeddedTorrentFastResume(
             documentsRoot: newDocs,
             docs: DocumentsPathRebaser(
@@ -109,7 +109,7 @@ void main() {
               scopeTopLevelNames: AppPaths.fushiOwnedDocumentsEntries,
             ),
           );
-      expect(rebase.rewrittenCount, 1);
+      expect((rebase as FastResumeRebase).rewrittenCount, 1);
 
       // ③ 新 session 从新根恢复：save_path 是新根，数据直接认成已完成。
       final EmbeddedTorrentSession second = EmbeddedTorrentSession.open(

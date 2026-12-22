@@ -32,7 +32,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 /// [removeRetiredIconPathPref] 删 v182 存自选图标路径的 SharedPreferences 键（缺省走
 /// SharedPreferences，测试注入）；[legacyDownloadImport] 是旧 JSON 下载计划 / 订阅的最后一次导入
 /// （实现随下载中心在 `src/restricted/full/` 装进来）。没有下载中心的构建给 null：没有东西能跑这些
-/// 计划，该步骤跳过、不记账本，磁盘上的旧计划文件原样留着。
+/// 计划，该步骤是 [AbsentHostStep]：跳过、不记账本，磁盘上的旧计划文件原样留着。
 List<HostStep> appHostSteps({
   required String databaseDirectory,
   required String platformSupportDirectory,
@@ -49,7 +49,7 @@ List<HostStep> appHostSteps({
     root: Directory(AppStorageArea.lnreader.pathUnder(databaseDirectory)),
   ),
   legacyDownloadImport ??
-      const PendingHostStep(V183HostStepId.n1LegacyPlansFinal),
+      const AbsentHostStep(V183HostStepId.n1LegacyPlansFinal, '本构建不带下载中心'),
 ];
 
 /// v182 的 `app_icon_custom_path`（SharedPreferences）：自选图标落点改由登记区域派生后删掉。

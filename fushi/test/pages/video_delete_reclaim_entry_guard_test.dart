@@ -21,7 +21,7 @@ void main() {
       'lib/src/sync/sync_host_assembly.dart',
     ).readAsStringSync();
     final String pipeline = File(
-      '../packages/fushi_engine/lib/media/video/download/video_download_pipeline_service.dart',
+      '../packages/fushi_engine/lib/media/video/library/video_download_job_records.dart',
     ).readAsStringSync();
 
     final String libraryDelete = File(

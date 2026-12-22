@@ -22,11 +22,13 @@ void main() {
     final List<HostStep> steps = appHostSteps(
       databaseDirectory: 'fushi-root',
       platformSupportDirectory: 'fushi-platform-support',
-      animeDownloadsDirectory: Directory('unused'),
-      resolveLegacyDownloadBackend: () =>
-          throw StateError('guard: backend resolver must not run'),
-      resolveLegacySubscriptionTargetSourceId: (FushiDatabase _) =>
-          throw StateError('guard: target resolver must not run'),
+      legacyDownloadImport: VideoDownloadLegacyImportStep(
+        baseDirectory: Directory('unused'),
+        resolveBackend: () =>
+            throw StateError('guard: backend resolver must not run'),
+        resolveSubscriptionTargetSourceId: (FushiDatabase _) =>
+            throw StateError('guard: target resolver must not run'),
+      ),
     );
     expect(
       steps.map((HostStep s) => s.id).toList(),
@@ -53,6 +55,20 @@ void main() {
       ),
       isA<LnReaderLegacyImportStep>(),
     );
+    expect(
+      () => checkHostStepsMatchRegistry(HostStepSide.app, steps),
+      returnsNormally,
+    );
+  });
+
+  test('不带下载中心的构建（iOS）清单照样过登记核对：n1 是 AbsentHostStep，不是 Pending', () {
+    // 换成 PendingHostStep 会在执行器构造期抛 StateError，app 每次启动都初始化失败。
+    final List<HostStep> steps = appHostSteps(
+      databaseDirectory: 'fushi-root',
+      platformSupportDirectory: 'fushi-platform-support',
+      legacyDownloadImport: null,
+    );
+    expect(steps.last, isA<AbsentHostStep>());
     expect(
       () => checkHostStepsMatchRegistry(HostStepSide.app, steps),
       returnsNormally,

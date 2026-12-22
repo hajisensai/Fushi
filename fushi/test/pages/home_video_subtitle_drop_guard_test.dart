@@ -120,7 +120,7 @@ void main() {
   test('两个挂载入口的失败都可见，且文案同源', () {
     final String videoPage = page.readAsStringSync();
     final String homePage = File(
-      'lib/src/pages/implementations/home_page.dart',
+      'lib/src/media/downloads/video_discovery_download_flows.dart',
     ).readAsStringSync();
 
     // 主页视频卡拖放：结果一律经共享映射变成 SnackBar。

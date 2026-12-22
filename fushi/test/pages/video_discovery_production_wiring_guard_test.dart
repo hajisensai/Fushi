@@ -8,6 +8,9 @@ void main() {
     final String source = File(
       'lib/src/pages/implementations/home_page.dart',
     ).readAsStringSync();
+    final String flows = File(
+      'lib/src/media/downloads/video_discovery_download_flows.dart',
+    ).readAsStringSync();
 
     expect(source, contains('VideoDiscoveryService.production('));
     // 视频发现同时住在「浏览 › 发现」与视频库的「发现」分区（2026-10-01 加回）：
@@ -32,38 +35,30 @@ void main() {
       reason: '视频库「发现」分区必须接生产详情 / 下载 / 订阅回调',
     );
     expect(source, contains('loadDetails: _loadVideoDiscoveryDetails'));
-    expect(
-      source,
-      contains('onSearchResource: _openVideoDiscoveryResourceSearch'),
-    );
-    expect(
-      source,
-      contains('onSearchSubtitle: _openVideoDiscoverySubtitleSearch'),
-    );
+    expect(source, contains('onSearchResource: downloads?.searchResource'));
+    expect(source, contains('onSearchSubtitle: downloads?.searchSubtitle'));
     expect(source, contains('watchStatus: _watchVideoDiscoveryStatus'));
     expect(source, contains('onPlay: _openLocalVideoDiscoveryWork'));
-    expect(source, contains('VideoDiscoveryResourceSearchPage('));
-    expect(source, contains('VideoDiscoverySubscriptionPage('));
-    expect(source, contains('VideoDiscoverySubtitleSearchPage('));
+    expect(flows, contains('VideoDiscoveryResourceSearchPage('));
+    expect(flows, contains('VideoDiscoverySubscriptionPage('));
+    expect(flows, contains('VideoDiscoverySubtitleSearchPage('));
 
-    final int resourceSearchStart = source.indexOf(
-      'Future<void> _openVideoDiscoveryResourceSearch(',
+    final int resourceSearchStart = flows.indexOf(
+      'Future<void> searchResource(',
     );
-    final int subscriptionStart = source.indexOf(
-      'Future<void> _openVideoDiscoverySubscription(',
-    );
-    final int subtitleSearchStart = source.indexOf(
-      'Future<void> _openVideoDiscoverySubtitleSearch(',
+    final int subscriptionStart = flows.indexOf('Future<void> subscribe(');
+    final int subtitleSearchStart = flows.indexOf(
+      'Future<void> searchSubtitle(',
     );
     expect(resourceSearchStart, isNonNegative);
     expect(subscriptionStart, greaterThan(resourceSearchStart));
     expect(subtitleSearchStart, greaterThan(subscriptionStart));
 
-    final String resourceSearch = source.substring(
+    final String resourceSearch = flows.substring(
       resourceSearchStart,
       subscriptionStart,
     );
-    final String subscription = source.substring(
+    final String subscription = flows.substring(
       subscriptionStart,
       subtitleSearchStart,
     );
@@ -92,13 +87,13 @@ void main() {
       hasLength(1),
       reason: '提交下载时应在当前资源页展示内置引擎缺失的可操作原因',
     );
-    expect(source, contains('Navigator.of(context).push<void>('));
-    expect(source, contains('Navigator.of(context).push<String>('));
-    expect(source, contains('pipeline.attachSubtitleSelection('));
+    expect(flows, contains('Navigator.of(context).push<void>('));
+    expect(flows, contains('Navigator.of(context).push<String>('));
+    expect(flows, contains('pipeline.attachSubtitleSelection('));
     // 入队 / 订阅落库形状已抽到 video_discovery_submit.dart（发现页与 AI 下载
     // 流程共用）：组合根只负责接线到这两个函数，落库语句钉在抽出的模块上。
-    expect(source, contains('enqueueLocalVideoDownload('));
-    expect(source, contains('createLocalVideoDownloadSubscription('));
+    expect(flows, contains('enqueueLocalVideoDownload('));
+    expect(flows, contains('createLocalVideoDownloadSubscription('));
     final String submitSource = File(
       '../packages/fushi_engine/lib/media/video/download/video_discovery_submit.dart',
     ).readAsStringSync();

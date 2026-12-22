@@ -142,12 +142,22 @@ void main() {
   });
 
   test('② 已订阅回退分支去不了下载页时给提示，而不是无声消失', () {
-    final String flat = source.replaceAll(RegExp(r'\s+'), ' ');
+    expect(
+      source
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .contains(
+            'openSubscriptions: () => _popToBrowseTab( BrowseTab.downloads, '
+            'downloadsSection: BrowseDownloadsSection.subscriptions, ),',
+          ),
+      isTrue,
+    );
+    final String flat = File(
+      'lib/src/media/downloads/video_discovery_download_flows.dart',
+    ).readAsStringSync().replaceAll(RegExp(r'\s+'), ' ');
     expect(
       flat.contains(
-        'if (!_popToBrowseTab( BrowseTab.downloads, '
-        'downloadsSection: BrowseDownloadsSection.subscriptions, )) { '
-        '_showVideoDiscoveryMessage(context, t.module_downloads_hidden_hint);',
+        'if (!_ports.openSubscriptions()) { '
+        '_ports.showMessage(context, t.module_downloads_hidden_hint);',
       ),
       isTrue,
       reason:

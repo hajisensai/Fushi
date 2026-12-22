@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:fushi/src/models/download_center_host.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
@@ -19,18 +18,34 @@ void main() {
   test('互联域装配把三面工厂交给 FushiSyncServerController', () {
     final String src = read('lib/src/sync/sync_host_assembly.dart');
     final String flat = src.replaceAll(RegExp(r'\s+'), ' ');
+    for (final String module in <String>[
+      'downloads',
+      'subscriptions',
+      'torrentEngine',
+    ]) {
+      expect(
+        flat,
+        contains(
+          '${module}Factory: _downloadHostModule( '
+          '(DownloadHostModules modules) => modules.$module, )',
+        ),
+      );
+    }
+    expect(flat, contains('feature.hostModules(_downloadCenter)'));
+    final String install = read(
+      'lib/src/restricted/full/downloads_install.dart',
+    ).replaceAll(RegExp(r'\s+'), ' ');
     expect(
-      flat,
+      install,
       contains(
-        'downloadsFactory: HostProvided<HostDownloadHost Function()>( '
-        '() => _downloadCenter.full.appDownloadHost, )',
+        'HostDownloadsInterconnectModule(downloadCenter.full.appDownloadHost)',
       ),
     );
     expect(
-      flat,
+      install,
       contains(
-        'subscriptionsFactory: HostProvided<HostSubscriptionHost Function()>( '
-        '() => _downloadCenter.full.appDownloadHost.subscriptions, )',
+        'HostSubscriptionsInterconnectModule( '
+        'downloadCenter.full.appDownloadHost.subscriptions, )',
       ),
     );
     expect(
@@ -108,7 +123,7 @@ void main() {
     expect(src, contains('backendTarget: currentVideoDownloadBackendTarget'));
     expect(src, contains('readyBackend: () => readyVideoDownloadBackend'));
     final String actions = read(
-      'lib/src/pages/implementations/download_actions.dart',
+      'lib/src/media/downloads/torrent_download_actions.dart',
     );
     expect(
       actions,

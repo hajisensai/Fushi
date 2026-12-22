@@ -226,7 +226,7 @@ void main() {
     expect(download, isNot(contains('catch')));
 
     final String actions = File(
-      'lib/src/pages/implementations/download_actions.dart',
+      'lib/src/media/downloads/torrent_download_actions.dart',
     ).readAsStringSync();
     final String enqueue = actions.substring(
       actions.indexOf(

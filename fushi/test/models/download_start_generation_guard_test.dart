@@ -355,8 +355,7 @@ void main() {
         for (final RegExpMatch m in _bareRuntimeField.allMatches(code))
           m.group(1)!,
       ],
-      // 交互式查字幕按需建的那一套：只握 http client，不握连接，收尾在 dispose 基线里。
-      <String>['_onDemandSubtitleRegistry'],
+      isEmpty,
       reason:
           '握着某一代连接的运行时对象不许用裸的可空字段缓存：放进 '
           'VideoDownloadPipelineRuntime，由 _videoDownloadPipelineRuntimeSlot 持有',

@@ -713,6 +713,9 @@ class PreferencesRepository extends ChangeNotifier
     });
   }
 
+  /// 写完偏好后通知监听者：给写成扩展、不在本类里的读写口用（`bt_site_preferences.dart`）。
+  void notifyPreferenceListeners() => notifyListeners();
+
   /// 只在持久化原值仍匹配快照时提交更新。耗时迁移在事务外准备文件，
   /// 此处仅短事务比较/写入，避免覆盖其它进程或用户期间的新配置。
   /// [expectedRaw] 使用 [prefsSnapshot] 的原始编码值；null 表示 key 不存在。

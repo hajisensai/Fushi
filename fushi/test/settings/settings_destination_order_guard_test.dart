@@ -37,7 +37,7 @@ void main() {
       // AI 与本机模型紧随制卡：它们服务于查词与制卡。
       'buildAiDestination()',
       'buildModelsDestination()',
-      'buildDownloadsDestination()',
+      'downloadsUiFeature.orNull?.settingsDestination()',
       'buildServicesDestination()',
       'buildMediaTrackingDestination()',
       'buildLocalServicesDestination()',
