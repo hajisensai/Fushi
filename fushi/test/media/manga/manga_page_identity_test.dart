@@ -32,6 +32,11 @@ MokuroPayload _payload(List<String> urls, List<String?> texts) =>
 String? _textOf(MokuroImage page) =>
     page.blocks.isEmpty ? null : page.blocks.single.lines.join();
 
+/// 图都没换过：每一页的身份。
+Set<String> _ids(MokuroPayload volume) => <String>{
+  for (final MokuroImage page in volume.images) mangaPageId(page.url),
+};
+
 void main() {
   group('BUG-5384 mangaPageId：两边的 url 写法得同一个身份', () {
     test('导入器写法、旧 .mokuro 裸名、任务 relativeUrl 收敛到同一值', () {
@@ -65,6 +70,7 @@ void main() {
       final MangaOcrAlignment aligned = alignMangaOcrResult(
         volume: volume,
         result: result,
+        unchangedPageIds: _ids(volume),
       );
 
       expect(
@@ -93,6 +99,7 @@ void main() {
       final MangaOcrAlignment aligned = alignMangaOcrResult(
         volume: volume,
         result: result,
+        unchangedPageIds: _ids(volume),
       );
       expect(aligned.payload.images.map(_textOf), <String?>['一', '二']);
       expect(aligned.matched, 2);
@@ -109,7 +116,11 @@ void main() {
         <String?>['别卷'],
       );
       expect(
-        () => alignMangaOcrResult(volume: volume, result: result),
+        () => alignMangaOcrResult(
+          volume: volume,
+          result: result,
+          unchangedPageIds: _ids(volume),
+        ),
         throwsStateError,
       );
     });

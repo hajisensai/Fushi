@@ -11,10 +11,11 @@
 /// OCR 服务与运行中的 `serve` 同一套装配（`headless_host.dart`：每个本平台可用的本地
 /// 模型一个 `MangaOcrServiceImpl`，ONNX 会话由 `installServerHostBindings` 装好的
 /// FFI 工厂建）。结果落回书目录的 `manga.json`，形态与 app「对已入库漫画跑 OCR」一致：
-/// - 整卷：`ocrFolder(<书目录>)` 的产物整份覆写 `manga.json`（同 app 向导
-///   `_applyOcrToManagedBook`）；
+/// - 整卷：`ocrFolder(<书目录>)` 的产物按页身份并进 `manga.json`（同 app，
+///   `mergeMangaOcrResult`）；
 /// - `--pages`：页级会话逐页识别进逐页缓存，再只把这些页的文字层并进现有
-///   `manga.json`，其余页原样保留。
+///   `manga.json`，其余页原样保留；
+/// - 两种都不收识别期间图换过的页（serve 可能正好把来源里变了的卷就地更新）。
 ///
 /// 进程内写 `manga.json` 是 tmp + rename 原子覆盖；**不与运行中的 serve 互斥**——
 /// serve 开着时对同一本书跑离线 OCR，两边的写会互相覆盖（缺口盘点第 7 节的离线写锁
@@ -32,6 +33,7 @@ import 'package:fushi_asr_core/asr_core.dart'
 import 'package:fushi_asr_onnx_ffi/asr_onnx_ffi.dart' show findUsableOrtRuntime;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
+import 'package:fushi_engine/media/manga/manga_page_identity.dart';
 import 'package:fushi_engine/media/manga/manga_pdf_text_layer.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/media/manga/panel_detection.dart';
@@ -40,6 +42,7 @@ import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
 import 'package:fushi_engine/ocr/manga_ocr_engine_id.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
+import 'package:fushi_engine/ocr/manga_ocr_page_snapshot.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service_impl.dart';
 import 'package:fushi_engine/ocr/manga_ocr_volume_runner.dart';
@@ -769,41 +772,13 @@ class OcrCommands extends CliModule {
       }
 
       final String mangaJsonPath = p.join(dir, row.epubPath);
+      final MangaPageSnapshot sources = await MangaPageSnapshot.take(dir);
       MokuroPayload payload;
       try {
         if (selection == null) {
           payload = await _runWholeVolume(service, dir, row.title, io);
         } else {
-          final MokuroPayload fresh = await _runPages(
-            service,
-            dir,
-            targets,
-            io,
-          );
-          final File existing = File(mangaJsonPath);
-          if (!await existing.exists()) {
-            return io.fail(
-              kExitFailure,
-              tr(
-                '书目录里没有 ${row.epubPath}，--pages 无处合并；去掉 --pages 跑整卷',
-                '${row.epubPath} is missing in the book directory, so --pages has nothing to merge into; drop --pages to run the whole volume',
-              ),
-            );
-          }
-          final ({MokuroPayload payload, int merged}) merged =
-              mergeMangaOcrPages(
-                parseMangaJson(await existing.readAsString()),
-                fresh,
-              );
-          if (merged.merged < fresh.images.length) {
-            io.err.writeln(
-              tr(
-                '有 ${fresh.images.length - merged.merged} 页在 ${row.epubPath} 里对不上，未写入',
-                '${fresh.images.length - merged.merged} pages do not match ${row.epubPath} and were not written',
-              ),
-            );
-          }
-          payload = merged.payload;
+          payload = await _runPages(service, dir, targets, io);
         }
       } on Object catch (e, stack) {
         // 任务边界：OCR 管线 / ORT 的任何失败都如实报出并记日志，退出码 1。
@@ -828,6 +803,30 @@ class OcrCommands extends CliModule {
             );
         payload = refined.payload;
         aiReport = refined.report;
+      }
+      final int written;
+      try {
+        final ({MokuroPayload payload, int written}) merged =
+            await _mergeIntoVolume(
+              mangaJsonPath,
+              payload,
+              sources,
+              wholeVolume: selection == null,
+            );
+        payload = merged.payload;
+        written = merged.written;
+      } on Object catch (e, stack) {
+        // 同上，任务边界：页表读不出 / 对不上都如实报出，书的 manga.json 不动。
+        rt.log.log('cli.ocr.manga.merge($bookKey)', e, stack);
+        return io.fail(kExitFailure, tr('OCR 失败: $e', 'OCR failed: $e'));
+      }
+      if (written < targets.length) {
+        io.err.writeln(
+          tr(
+            '有 ${targets.length - written} 页未写入：在 ${row.epubPath} 里对不上，或识别期间页图被换过',
+            '${targets.length - written} pages were not written: they do not match ${row.epubPath}, or their images changed while OCR was running',
+          ),
+        );
       }
       await _writeMangaJson(mangaJsonPath, payload);
       if (io.json) {
@@ -855,7 +854,59 @@ class OcrCommands extends CliModule {
     });
   }
 
-  /// 整卷：`ocrFolder` 跑完给出产物 manga.json，读出来交给调用方整份覆写。
+  /// 把识别结果并进书现在的 manga.json（锁外另一进程可能刚把这卷就地更新），返回该写
+  /// 的整卷页表与实际并进的页数。识别期间图换过的页（[sources]）不收；一页都没并进
+  /// 抛 [StateError]。
+  Future<({MokuroPayload payload, int written})> _mergeIntoVolume(
+    String mangaJsonPath,
+    MokuroPayload fresh,
+    MangaPageSnapshot sources, {
+    required bool wholeVolume,
+  }) async {
+    final File file = File(mangaJsonPath);
+    final MokuroPayload? volume = await file.exists()
+        ? parseMangaJson(await file.readAsString())
+        : null;
+    final ({MokuroPayload payload, int written}) merged;
+    if (wholeVolume) {
+      final MangaOcrVolumeMerge merge = await mergeMangaOcrResult(
+        volume: volume,
+        result: fresh,
+        sources: sources,
+      );
+      merged = (payload: merge.payload, written: merge.matched);
+    } else if (volume == null) {
+      throw StateError(
+        tr(
+          '书目录里没有 ${p.basename(mangaJsonPath)}，--pages 无处合并；去掉 --pages 跑整卷',
+          '${p.basename(mangaJsonPath)} is missing in the book directory, so --pages has nothing to merge into; drop --pages to run the whole volume',
+        ),
+      );
+    } else {
+      final Set<String> unchanged = (await sources.compareWithDisk()).unchanged;
+      final ({MokuroPayload payload, int merged}) pages = mergeMangaOcrPages(
+        volume,
+        MokuroPayload(
+          images: <MokuroImage>[
+            for (final MokuroImage image in fresh.images)
+              if (unchanged.contains(mangaPageId(image.url))) image,
+          ],
+        ),
+      );
+      merged = (payload: pages.payload, written: pages.merged);
+    }
+    if (merged.written == 0) {
+      throw StateError(
+        tr(
+          '识别到的页一页都没能写进 ${p.basename(mangaJsonPath)}：对不上，或识别期间页图被换过',
+          'none of the recognized pages could be written to ${p.basename(mangaJsonPath)}: they do not match it, or their images changed while OCR was running',
+        ),
+      );
+    }
+    return merged;
+  }
+
+  /// 整卷：`ocrFolder` 跑完给出产物 manga.json，读出来交给调用方并进书的页表。
   Future<MokuroPayload> _runWholeVolume(
     MangaOcrServiceImpl service,
     String dir,
