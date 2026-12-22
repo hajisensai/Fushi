@@ -8,6 +8,8 @@
 /// - 音频 `[sound:]`：播放 + 选择文件 / 录音 / 用 TTS 生成 / 删除；
 /// - 卡型开关字段：开关。
 ///
+/// 各类内容共用同一种底框（[SrsFieldWell]），正在编辑的字段底框与字段名换强调色。
+///
 /// 每个字段都能切到 HTML 源码（按钮或 Ctrl+Shift+X，同 Anki）。类型判据见
 /// [srsEditorFieldKindOf]；技术选型说明见 srs_rich_text_controller.dart 文件头。
 library;
@@ -33,6 +35,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/audio_recorder_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_field_label.dart';
+import 'package:fushi/src/pages/implementations/srs/srs_field_well.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_html_layout_editor.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_rich_text_controller.dart';
 import 'package:fushi/src/srs/srs_field_markup.dart';
@@ -41,6 +44,8 @@ import 'package:fushi/src/srs/srs_fushi_card_fields.dart';
 import 'package:fushi/src/srs/srs_rich_format.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
+    show isGlassDesign;
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -55,6 +60,8 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
+    show FushiDividerControl;
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
@@ -315,8 +322,10 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
   /// 高亮色板展开（与文字颜色色板互斥）。
   bool _highlightPalette = false;
 
-  /// 结构化字段正在「在排版里改字」（预览位置换成 [SrsHtmlLayoutEditor]）。
-  bool _layout = false;
+  /// 结构化字段正在「在排版里改字」（预览位置换成 [SrsHtmlLayoutEditor]）；null = 没在改。
+  /// 有没有段落拿着焦点跟着这一次编辑走：收起时编辑器直接卸掉、不会再报失焦，下次打开
+  /// 从没有焦点算起。
+  ({bool focused})? _layout;
   bool _busy = false;
   SrsRichTextController? _rich;
   final TextEditingController _sourceCtl = TextEditingController();
@@ -326,6 +335,10 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
 
   SrsFieldModel get _model => widget.model;
 
+  /// 正在编辑这个字段的文字：底框与字段名换强调色。
+  bool get _editing =>
+      _source ? _sourceFocus.hasFocus : _layout?.focused ?? _richFocus.hasFocus;
+
   @override
   void initState() {
     super.initState();
@@ -333,6 +346,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
     _setup();
     listenTo(_model, _onModel, slot: #model);
     _richFocus.addListener(_onFocus);
+    _sourceFocus.addListener(_onFocus);
     _listenSpeechSources();
   }
 
@@ -374,11 +388,12 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
     super.dispose();
   }
 
-  void _toggleLayout() => setState(() => _layout = !_layout);
+  void _toggleLayout() =>
+      setState(() => _layout = _layout == null ? (focused: false) : null);
 
   /// 按当前值判类型，重建富文本控制器。
   void _setup() {
-    _layout = false;
+    _layout = null;
     _kind = srsEditorFieldKindOf(
       widget.name,
       _model.value,
@@ -446,7 +461,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
         _setup();
         if (_rich != null) _focusLater(_richFocus);
       } else {
-        _layout = false;
+        _layout = null;
         _sourceCtl.text = _model.value;
         _source = true;
         _palette = false;
@@ -625,21 +640,31 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
     for (int j = i; j < text.length; j++) {
       spans.add(TextSpan(text: text[j], style: styleOf(styles[j])));
     }
-    return Container(
+    return _previewStrip(
+      Text.rich(TextSpan(children: spans), style: style),
       key: ValueKey<String>('srs-ruby-preview-${widget.name}'),
-      width: double.infinity,
-      margin: EdgeInsets.only(bottom: tokens.spacing.gap / 2),
-      padding: EdgeInsets.symmetric(
-        horizontal: tokens.spacing.gap,
-        vertical: tokens.spacing.gap / 2,
-      ),
-      decoration: BoxDecoration(
-        color: tokens.surfaces.card,
-        borderRadius: tokens.radii.controlRadius,
-      ),
-      child: Text.rich(TextSpan(children: spans), style: style),
     );
   }
+
+  /// 底框里、输入框上方的注音效果条：与输入框同在一张纸面上，用细线隔开。
+  Widget _previewStrip(Widget child, {Key? key}) => Column(
+    key: key,
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: <Widget>[
+      Padding(padding: srsFieldContentPadding(context), child: child),
+      const FushiDividerControl(height: 1),
+    ],
+  );
+
+  /// 光标四周留白：上边露出字段名，下边让出聚焦时展开的格式工具条——键盘弹出后
+  /// 正在编辑的行、字段名和工具条都在键盘上方。
+  EdgeInsets _scrollPadding(BuildContext context, {required bool toolbar}) =>
+      EdgeInsets.fromLTRB(
+        20,
+        MediaQuery.paddingOf(context).top + 56,
+        20,
+        toolbar ? 72 : 28,
+      );
 
   // ------------------------------------------------------------ build
 
@@ -682,13 +707,15 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
       bindings: _shortcuts,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        spacing: tokens.spacing.gap / 2,
+        spacing: tokens.spacing.gap * 0.75,
         children: <Widget>[
           _buildHeader(context),
           FushiAnimatedSize(
             duration: motion,
             curve: FushiMotion.standard,
             alignment: Alignment.topCenter,
+            // 编辑态的聚焦环画在底框外圈：高度补间期间不能把它裁掉。
+            clipBehavior: _editing ? Clip.none : Clip.hardEdge,
             child: AnimatedSwitcher(
               duration: motion,
               switchInCurve: FushiMotion.enter,
@@ -710,13 +737,13 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
   }
 
   Widget _buildHeader(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
     final SrsFieldHelp help =
         widget.help ??
         SrsFieldHelp(rawName: widget.name, displayName: widget.name);
     if (_kind == SrsFieldKind.toggle) {
       return SrsFieldLabel(
         help: help,
+        style: srsFieldTitleStyle(context),
         trailing: <Widget>[
           FushiSwitch(
             key: ValueKey<String>('srs-field-toggle-${widget.name}'),
@@ -728,9 +755,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
     }
     return SrsFieldLabel(
       help: help,
-      style: context.fushiType.labelLarge.copyWith(
-        color: theme.colorScheme.onSurfaceVariant,
-      ),
+      style: srsFieldTitleStyle(context, editing: _editing),
       trailing: <Widget>[
         if (_busy)
           const Padding(
@@ -756,11 +781,13 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
   }
 
   Widget _buildSource(BuildContext context) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final Widget field = FushiTextField(
       key: ValueKey<String>('srs-field-source-input-${widget.name}'),
       controller: _sourceCtl,
       focusNode: _sourceFocus,
+      variant: FushiTextFieldVariant.embedded,
+      contentPadding: srsFieldContentPadding(context),
+      scrollPadding: _scrollPadding(context, toolbar: false),
       minLines: 2,
       maxLines: 12,
       keyboardType: TextInputType.multiline,
@@ -770,15 +797,21 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
       ),
       onChanged: _model.edit,
     );
-    if (_kind != SrsFieldKind.furigana) return field;
     // 振假名的「源码」就是 Anki 写法：边改边在上面看注音。
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: tokens.spacing.gap / 2,
-      children: <Widget>[
-        if (_model.value.trim().isNotEmpty) _furiganaText(context, tap: false),
-        field,
-      ],
+    final bool furigana =
+        _kind == SrsFieldKind.furigana && _model.value.trim().isNotEmpty;
+    return SrsFieldWell(
+      key: ValueKey<String>('srs-field-well-${widget.name}'),
+      editing: _editing,
+      padding: EdgeInsets.zero,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          if (furigana) _previewStrip(_furiganaText(context, tap: false)),
+          KeyedSubtree(key: const ValueKey<String>('field'), child: field),
+        ],
+      ),
     );
   }
 
@@ -801,25 +834,40 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
-        // 注音的真正效果画在输入框上方（输入框里只给带注音的字加点状下划线）。
-        ListenableBuilder(
-          listenable: rich,
-          builder: (BuildContext context, _) => FushiAnimatedSize(
-            duration: fushiMotionDuration(context, FushiMotion.short),
-            curve: FushiMotion.standard,
-            alignment: Alignment.topLeft,
-            child: rich.hasRuby
-                ? _rubyPreview(context, rich)
-                : const SizedBox(width: double.infinity),
+        SrsFieldWell(
+          key: ValueKey<String>('srs-field-well-${widget.name}'),
+          editing: _editing,
+          padding: EdgeInsets.zero,
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              // 注音的真正效果画在输入框上方（输入框里只给带注音的字加点状下划线）。
+              ListenableBuilder(
+                listenable: rich,
+                builder: (BuildContext context, _) => FushiAnimatedSize(
+                  duration: fushiMotionDuration(context, FushiMotion.short),
+                  curve: FushiMotion.standard,
+                  alignment: Alignment.topLeft,
+                  child: rich.hasRuby
+                      ? _rubyPreview(context, rich)
+                      : const SizedBox(width: double.infinity),
+                ),
+              ),
+              FushiTextField(
+                key: ValueKey<String>('srs-field-input-${widget.name}'),
+                controller: rich,
+                focusNode: _richFocus,
+                variant: FushiTextFieldVariant.embedded,
+                scrollPadding: _scrollPadding(context, toolbar: true),
+                contentPadding: srsFieldContentPadding(context),
+                style: srsFieldInputStyle(context),
+                minLines: 1,
+                maxLines: 8,
+                keyboardType: TextInputType.multiline,
+              ),
+            ],
           ),
-        ),
-        FushiTextField(
-          key: ValueKey<String>('srs-field-input-${widget.name}'),
-          controller: rich,
-          focusNode: _richFocus,
-          minLines: 1,
-          maxLines: 8,
-          keyboardType: TextInputType.multiline,
         ),
         FushiAnimatedSize(
           duration: fushiMotionDuration(context, FushiMotion.short),
@@ -1097,6 +1145,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
           duration: fushiMotionDuration(context, FushiMotion.short),
           curve: FushiMotion.standard,
           alignment: Alignment.topCenter,
+          clipBehavior: _editing ? Clip.none : Clip.hardEdge,
           child: AnimatedSwitcher(
             duration: fushiMotionDuration(context, FushiMotion.short),
             switchInCurve: FushiMotion.enter,
@@ -1105,7 +1154,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
               alignment: Alignment.topCenter,
               children: <Widget>[...previous, ?current],
             ),
-            child: _layout
+            child: _layout != null
                 ? SrsHtmlLayoutEditor(
                     key: ValueKey<String>(
                       'srs-field-layout-editor-${widget.name}',
@@ -1113,16 +1162,21 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
                     fieldName: widget.name,
                     html: _model.value,
                     onChanged: _model.edit,
+                    onFocusChange: (bool focused) {
+                      // 收起的那份还在淡出时也可能报：只认正开着的这次编辑。
+                      final ({bool focused})? layout = _layout;
+                      if (mounted &&
+                          layout != null &&
+                          focused != layout.focused) {
+                        setState(() => _layout = (focused: focused));
+                      }
+                    },
+                    scrollPadding: _scrollPadding(context, toolbar: false),
                   )
-                : AnimatedContainer(
+                : SrsFieldWell(
                     key: ValueKey<String>('srs-field-preview-${widget.name}'),
-                    duration: fushiMotionDuration(context, FushiMotion.short),
                     height: height,
-                    clipBehavior: Clip.antiAlias,
-                    decoration: BoxDecoration(
-                      borderRadius: tokens.radii.controlRadius,
-                      border: Border.all(color: scheme.outlineVariant),
-                    ),
+                    padding: EdgeInsets.zero,
                     child: builder(
                       context,
                       SrsCardFace(
@@ -1163,11 +1217,11 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
               key: ValueKey<String>('srs-field-parts-${widget.name}'),
               onPressed: _model.value.trim().isEmpty ? null : _toggleLayout,
               icon: FushiIcon(
-                _layout ? FushiIcons.check : FushiIcons.edit,
+                _layout != null ? FushiIcons.check : FushiIcons.edit,
                 size: 18,
               ),
               label: Text(
-                !_layout
+                _layout == null
                     ? t.srs_note_field_edit_text
                     : t.srs_note_field_edit_text_done,
               ),
@@ -1258,12 +1312,8 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: tokens.spacing.gap / 2,
       children: <Widget>[
-        Container(
-          padding: EdgeInsets.all(tokens.spacing.gap),
-          decoration: BoxDecoration(
-            color: tokens.surfaces.card,
-            borderRadius: tokens.radii.controlRadius,
-          ),
+        SrsFieldWell(
+          key: ValueKey<String>('srs-field-well-${widget.name}'),
           child: _furiganaText(context, tap: true),
         ),
         Row(
@@ -1300,23 +1350,27 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
       spacing: tokens.spacing.gap,
       children: <Widget>[
         if (images.isNotEmpty)
-          Wrap(
-            spacing: tokens.spacing.gap,
-            runSpacing: tokens.spacing.gap,
-            children: <Widget>[
-              for (int i = 0; i < images.length; i++)
-                _SrsImageTile(
-                  key: ValueKey<String>('srs-image-${widget.name}-$i'),
-                  provider: srsFieldImageProvider(images[i], store),
-                  onReplace: () => _addMedia(
-                    'replaceImage',
-                    () => source.pickImage(context),
-                    (String v, String name) => srsReplaceImage(v, i, name),
+          SrsFieldWell(
+            key: ValueKey<String>('srs-field-well-${widget.name}'),
+            padding: EdgeInsets.all(tokens.spacing.gap),
+            child: Wrap(
+              spacing: tokens.spacing.gap,
+              runSpacing: tokens.spacing.gap,
+              children: <Widget>[
+                for (int i = 0; i < images.length; i++)
+                  _SrsImageTile(
+                    key: ValueKey<String>('srs-image-${widget.name}-$i'),
+                    provider: srsFieldImageProvider(images[i], store),
+                    onReplace: () => _addMedia(
+                      'replaceImage',
+                      () => source.pickImage(context),
+                      (String v, String name) => srsReplaceImage(v, i, name),
+                    ),
+                    onRemove: () =>
+                        _model.edit(srsReplaceImage(_model.value, i, null)),
                   ),
-                  onRemove: () =>
-                      _model.edit(srsReplaceImage(_model.value, i, null)),
-                ),
-            ],
+              ],
+            ),
           ),
         Wrap(
           spacing: tokens.spacing.gap,
@@ -1374,13 +1428,9 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
       spacing: tokens.spacing.gap / 2,
       children: <Widget>[
         for (int i = 0; i < sounds.length; i++)
-          Container(
+          SrsFieldWell(
             key: ValueKey<String>('srs-sound-${widget.name}-$i'),
             padding: EdgeInsets.symmetric(horizontal: tokens.spacing.gap / 2),
-            decoration: BoxDecoration(
-              color: tokens.surfaces.card,
-              borderRadius: tokens.radii.controlRadius,
-            ),
             child: Row(
               children: <Widget>[
                 FushiIconButton(
@@ -1512,7 +1562,10 @@ class _SrsFormatToggle extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: selected
                       ? scheme.secondaryContainer
-                      : tokens.surfaces.search,
+                      // M3E 分组卡底最高到 surfaceContainerHigh，再高一级才看得见键面。
+                      : isGlassDesign(context)
+                      ? tokens.surfaces.search
+                      : tokens.surfaces.overlay,
                   borderRadius: tokens.radii.controlRadius,
                 ),
                 child: IconTheme.merge(
@@ -1579,7 +1632,8 @@ class _SrsImageTile extends StatelessWidget {
                       ),
                     ),
               child: ClipRRect(
-                borderRadius: tokens.radii.controlRadius,
+                // 底框圆角减去四周的留白，内外两层角同心。
+                borderRadius: tokens.radii.chipRadius,
                 child: SizedBox.square(
                   dimension: _size,
                   child: image == null

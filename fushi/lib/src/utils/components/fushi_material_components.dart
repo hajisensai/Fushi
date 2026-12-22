@@ -1768,6 +1768,7 @@ class FushiTextField extends StatefulWidget implements FushiAppleFormRowField {
     this.contextMenuBuilder,
     this.contentInsertionConfiguration,
     this.autocorrect = true,
+    this.scrollPadding = const EdgeInsets.all(20),
   }) : assert(controller == null || initialValue == null);
 
   final TextEditingController? controller;
@@ -1831,6 +1832,10 @@ class FushiTextField extends StatefulWidget implements FushiAppleFormRowField {
 
   /// 输入法自动纠错（URL / 主机名 / 路径等字段关掉）。
   final bool autocorrect;
+
+  /// 聚焦 / 键盘弹出时把光标滚进可见区，光标四周至少留出的距离（字段下方还跟着
+  /// 工具条时加大下边，免得工具条压在键盘下面）。
+  final EdgeInsets scrollPadding;
 
   @override
   State<FushiTextField> createState() => _FushiTextFieldState();
@@ -2051,6 +2056,7 @@ class _FushiTextFieldState extends State<FushiTextField> {
           widget.contextMenuBuilder ?? fushiEditableTextContextMenuBuilder,
       contentInsertionConfiguration: widget.contentInsertionConfiguration,
       autocorrect: widget.autocorrect,
+      scrollPadding: widget.scrollPadding,
       keyboardType: widget.keyboardType,
       textInputAction: widget.textInputAction,
       maxLines: widget.expands ? null : widget.maxLines,
@@ -2066,9 +2072,11 @@ class _FushiTextFieldState extends State<FushiTextField> {
         suffixText: widget.suffixText,
         helperText: widget.helperText,
         errorText: widget.errorText,
-        border: widget.variant == FushiTextFieldVariant.outlined
-            ? const FushiOutlinedFieldBorder()
-            : null,
+        border: switch (widget.variant) {
+          FushiTextFieldVariant.filled => null,
+          FushiTextFieldVariant.outlined => const FushiOutlinedFieldBorder(),
+          FushiTextFieldVariant.embedded => const FushiEmbeddedFieldBorder(),
+        },
         // 尺寸档：单行给最小高度（文字由 textAlignVertical 居中），多行只给
         // 下限，仍随内容长高（自适应高度）。
         // 尺寸档走 dense 布局：非 dense 的 InputDecorator 自带 48 的最小
@@ -2128,7 +2136,13 @@ class _FushiTextFieldState extends State<FushiTextField> {
 }
 
 /// [FushiTextField] 的 M3E 两类：filled（填充底）/ outlined（描边）。
-enum FushiTextFieldVariant { filled, outlined }
+enum FushiTextFieldVariant {
+  filled,
+  outlined,
+
+  /// 不带底框：底色、描边与聚焦态由外层容器画（见 [FushiEmbeddedFieldBorder]）。
+  embedded,
+}
 
 /// 输入框尺寸档（单行最小高度）：small 40 / medium 48 / large 56（M3 文本框
 /// 默认 56；工具条 / 对话框里的紧凑输入用 40 / 48）。

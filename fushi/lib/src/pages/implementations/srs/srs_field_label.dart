@@ -104,24 +104,31 @@ class _SrsFieldLabelState extends State<SrsFieldLabel> {
               child: Row(
                 children: <Widget>[
                   Flexible(
-                    child: Text.rich(
-                      TextSpan(
-                        children: <InlineSpan>[
-                          TextSpan(text: help.displayName),
-                          if (help.translated)
-                            TextSpan(
-                              text: '  ${help.rawName}',
-                              style: context.fushiType.labelSmall.copyWith(
-                                color: muted.withValues(alpha: 0.75),
-                                fontWeight: FontWeight.w400,
-                              ),
-                            ),
-                        ],
-                      ),
-                      key: ValueKey<String>('srs-field-label-${help.rawName}'),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
+                    // 编辑态换色时补间（样式不变时不动）。
+                    child: AnimatedDefaultTextStyle(
+                      duration: fushiMotionDuration(context, FushiMotion.short),
+                      curve: FushiMotion.standard,
                       style: titleStyle,
+                      child: Text.rich(
+                        TextSpan(
+                          children: <InlineSpan>[
+                            TextSpan(text: help.displayName),
+                            if (help.translated)
+                              TextSpan(
+                                text: '  ${help.rawName}',
+                                style: context.fushiType.labelSmall.copyWith(
+                                  color: muted.withValues(alpha: 0.75),
+                                  fontWeight: FontWeight.w400,
+                                ),
+                              ),
+                          ],
+                        ),
+                        key: ValueKey<String>(
+                          'srs-field-label-${help.rawName}',
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
                   ),
                   FushiIconButton(
