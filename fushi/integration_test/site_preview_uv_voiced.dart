@@ -185,7 +185,7 @@ Future<void> _uvVoicedSeed(_Ctx c) async {
         },
       ),
   ]);
-  await tts.store.setActivePresetId(_kUvVoicedCast['愛音']!.$1);
+  await tts.store.setActivePresetId(_kUvVoicedCast['愛音']!.$1, selected: true);
 
   // 演出稿：AI 标的说话人 / 类型 / 把握 + 角色表 + 按角色的声音指派。
   final List<MangaScriptLine> lines = <MangaScriptLine>[
@@ -270,9 +270,9 @@ Future<void> _sceneUvVoiced(_Ctx c) async {
   final List<TtsVoicePreset> presetsBefore = TtsServices.of(
     c.appModel.prefsRepo,
   ).store.loadPresets();
-  final String? activeBefore = TtsServices.of(
+  final TtsVoiceSelection activeBefore = TtsServices.of(
     c.appModel.prefsRepo,
-  ).store.activePresetId;
+  ).store.activeSelection;
   await _uvVoicedSeed(c);
 
   final BuildContext navContext = c.nav.context;
@@ -482,7 +482,7 @@ Future<void> _sceneUvVoiced(_Ctx c) async {
     c.nav.popUntil((Route<dynamic> r) => r.isFirst);
     final TtsServices tts = TtsServices.of(c.appModel.prefsRepo);
     await tts.store.savePresets(presetsBefore);
-    await tts.store.setActivePresetId(activeBefore);
+    await tts.store.restoreActiveSelection(activeBefore);
     await _hold(tester, const Duration(seconds: 1));
   }
 }
