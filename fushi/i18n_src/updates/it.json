@@ -11,7 +11,7 @@
   "updates_extension_auto_updated": "Aggiornata automaticamente",
   "updates_history_clear": "Cancella cronologia",
   "updates_history_clear_confirm_action": "Cancella",
-  "updates_history_clear_confirm_body": "Rimuovere tutte le voci in \"$scope\"? Gli aggiornamenti ancora in sospeso, come una versione più recente dell'app che non hai installato, ricompariranno al prossimo controllo.",
+  "updates_history_clear_confirm_body": "Rimuovere tutte le voci in \"$scope\"? Le voci cancellate non verranno più mostrate; riceverai un avviso quando uscirà qualcosa di più recente, ad esempio una nuova versione.",
   "updates_history_clear_confirm_title": "Cancellare la cronologia degli aggiornamenti?",
   "updates_history_cleared": "Cancellate $count voci",
   "updates_kind_anime_extension": "Estensioni video",
