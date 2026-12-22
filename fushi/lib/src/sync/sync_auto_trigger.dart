@@ -48,7 +48,7 @@ import 'package:fushi/src/sync/interconnect_role.dart'
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/sync_resource_locks.dart';
 import 'package:fushi/src/sync/sync_task_board.dart';
-import 'package:fushi/src/sync/sync_audiobook_playback.dart';
+import 'package:fushi_engine/sync/sync_audiobook_playback.dart';
 import 'package:fushi/src/sync/sync_audiobook_pull_tasks.dart';
 import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';

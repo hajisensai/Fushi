@@ -118,10 +118,14 @@ mixin _AudioEndpoints on _InterconnectSession {
   ///
   /// 返回 host 导入后这本书的内容版本（响应头 [kAssetContentRevisionHeader]）；旧 host
   /// 不回 → null（调用方要的话再读一次清单）。
+  ///
+  /// [expected] 非 null 时作为前提发给 host（[kExpectedContentRevisionHeader]）。host 那本
+  /// 正在播、或已不是那一版时抛 [SyncPushDeferredError]，host 那份没动。
   Future<String?> putRemoteAudiobook(
     String bookKey,
     File file, {
     int? presentSinceAt,
+    AudiobookExpectedContent? expected,
     SyncTransferProgress? onProgress,
   }) async {
     await _ensureResolved();
@@ -133,6 +137,13 @@ mixin _AudioEndpoints on _InterconnectSession {
     req.setHeader('Content-Type', 'application/octet-stream');
     req.setHeader('Content-Length', '$length');
     _setPresentSinceHeader(req, presentSinceAt);
+    if (expected != null) {
+      setInterconnectHeaderIn(
+        req.headers,
+        kExpectedContentRevisionHeader,
+        expected.toWire(),
+      );
+    }
     int sent = 0;
     req.addStream(
       file.openRead().map((List<int> chunk) {
@@ -142,6 +153,12 @@ mixin _AudioEndpoints on _InterconnectSession {
       }),
     );
     final _HostReply res = await _sendUnbounded(req);
+    if (res.statusCode == 423 || res.statusCode == 412) {
+      throw SyncPushDeferredError(
+        'PUT /api/library/audiobooks/$bookKey deferred: '
+        'HTTP ${res.statusCode}',
+      );
+    }
     _checkReply(res, 'PUT /api/library/audiobooks/$bookKey');
     final String? revision = res.header(kAssetContentRevisionHeader)?.trim();
     return revision == null || revision.isEmpty ? null : revision;

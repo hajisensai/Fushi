@@ -205,7 +205,7 @@ void main() {
   Future<String?> storedRevision(WidgetTester tester) async =>
       (await tester.runAsync(
         () => RemoteAudiobookRevisionStore(db).load(),
-      ))![remoteAudiobookRevisionKeyForSrt(_uid)]?.revision;
+      ))!.of(remoteAudiobookRevisionKeyForSrt(_uid), 'interconnect|')?.revision;
 
   /// 长按书卡 → 点菜单项 [label] → 等下载任务结束。
   Future<void> runMenuDownload(WidgetTester tester, String label) async {
@@ -456,14 +456,12 @@ void main() {
       ),
       isFalse,
     );
-    final Map<String, RemoteAudiobookRevisionRecord> decoded =
-        decodeRemoteAudiobookRevisions(
-          encodeRemoteAudiobookRevisions(
-            <String, RemoteAudiobookRevisionRecord>{'srt:x': rec},
-          ),
+    final RemoteAudiobookRevisionTable decoded =
+        RemoteAudiobookRevisionTable.decode(
+          (RemoteAudiobookRevisionTable()..put('srt:x', rec)).encode(),
         );
-    expect(decoded['srt:x']?.revision, 'r1-a');
-    expect(decodeRemoteAudiobookRevisions('not json'), isEmpty);
+    expect(decoded.of('srt:x', rec.sourceId)?.revision, 'r1-a');
+    expect(RemoteAudiobookRevisionTable.decode('not json').keys, isEmpty);
     expect(
       remoteAudiobookUpdateKeys(
         bookRefetch: const <String, String>{'local-key': 'host-key'},

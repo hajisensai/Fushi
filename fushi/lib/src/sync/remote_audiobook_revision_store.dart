@@ -25,7 +25,7 @@ import 'package:fushi_audio/fushi_audio.dart'
 import 'package:fushi_core/fushi_core.dart'
     show AudiobookRow, FushiDatabase, SrtBookRow;
 import 'package:fushi_engine/sync/audiobook_content_fingerprint.dart'
-    show AudiobookContentFingerprint, audiobookContentFingerprint;
+    show audiobookContentFingerprint;
 import 'package:fushi_engine/sync/audiobook_content_revision.dart'
     show audiobookContentState;
 import 'package:fushi_engine/sync/sync_asset_package_service.dart'
@@ -42,8 +42,8 @@ class RemoteAudiobookRevisionStore {
 
   final FushiDatabase _db;
 
-  Future<Map<String, RemoteAudiobookRevisionRecord>> load() async =>
-      decodeRemoteAudiobookRevisions(
+  Future<RemoteAudiobookRevisionTable> load() async =>
+      RemoteAudiobookRevisionTable.decode(
         await _db.getPref(kInterconnectAudiobookRevisionsPrefKey) ?? '',
       );
 
@@ -57,12 +57,14 @@ class RemoteAudiobookRevisionStore {
     String? localRevision,
   }) => _rewrite(
     scope.db,
-    (Map<String, RemoteAudiobookRevisionRecord> next) =>
-        next[key] = RemoteAudiobookRevisionRecord(
-          sourceId: remoteAudiobookRevisionSourceId(librarySourceId, scope.key),
-          revision: revision,
-          localRevision: localRevision,
-        ),
+    (RemoteAudiobookRevisionTable next) => next.put(
+      key,
+      RemoteAudiobookRevisionRecord(
+        sourceId: remoteAudiobookRevisionSourceId(librarySourceId, scope.key),
+        revision: revision,
+        localRevision: localRevision,
+      ),
+    ),
   );
 
   /// 同 [recordHostedRevision]，来源**不分 host**（云盘；或会话还没解析出 host 身份的
@@ -74,12 +76,14 @@ class RemoteAudiobookRevisionStore {
     String? localRevision,
   }) => _rewrite(
     _db,
-    (Map<String, RemoteAudiobookRevisionRecord> next) =>
-        next[key] = RemoteAudiobookRevisionRecord(
-          sourceId: remoteAudiobookRevisionSourceId(librarySourceId, null),
-          revision: revision,
-          localRevision: localRevision,
-        ),
+    (RemoteAudiobookRevisionTable next) => next.put(
+      key,
+      RemoteAudiobookRevisionRecord(
+        sourceId: remoteAudiobookRevisionSourceId(librarySourceId, null),
+        revision: revision,
+        localRevision: localRevision,
+      ),
+    ),
   );
 
   /// 记下本机身份键 [key] 与 host（[scope]，null = 不分 host 的来源）在 host 内容版本
@@ -95,69 +99,71 @@ class RemoteAudiobookRevisionStore {
       librarySourceId,
       scope?.key,
     );
-    return _rewrite(scope?.db ?? _db, (
-      Map<String, RemoteAudiobookRevisionRecord> next,
-    ) {
-      final RemoteAudiobookRevisionRecord? old = next[key];
-      final RemoteAudiobookRevisionRecord? base = old?.sourceId == sourceId
-          ? old
-          : null;
-      next[key] = RemoteAudiobookRevisionRecord(
-        sourceId: sourceId,
-        revision: base?.revision,
-        localRevision: base?.localRevision,
-        conflictRevision: conflictRevision,
-        keepLocal:
-            base != null &&
-            base.keepLocal &&
-            base.conflictRevision == conflictRevision,
+    return _rewrite(scope?.db ?? _db, (RemoteAudiobookRevisionTable next) {
+      final RemoteAudiobookRevisionRecord? base = next.of(key, sourceId);
+      next.put(
+        key,
+        RemoteAudiobookRevisionRecord(
+          sourceId: sourceId,
+          revision: base?.revision,
+          localRevision: base?.localRevision,
+          conflictRevision: conflictRevision,
+          keepLocal:
+              base != null &&
+              base.keepLocal &&
+              base.conflictRevision == conflictRevision,
+        ),
       );
     });
   }
 
-  /// 书架「保留本机这份」：本机身份键 [key] 记着冲突时，标记下一轮 sweep 推本机这份。
-  /// 没有冲突（sweep 之后已经解开）时什么都不做，返回 false。
-  Future<bool> keepLocalForConflict(String key) async {
+  /// 书架「保留本机这份」：本机身份键 [key] 与来源 [sourceId]（书架显示的那台 host，
+  /// [remoteAudiobookRevisionSource]）记着冲突时，标记下一轮 sweep 推本机这份。只对
+  /// 这台 host 生效：与别的 host 的冲突各自选。没有冲突（sweep 之后已经解开）时什么都
+  /// 不做，返回 false。
+  Future<bool> keepLocalForConflict(
+    String key, {
+    required String sourceId,
+  }) async {
     bool marked = false;
-    await _rewrite(_db, (Map<String, RemoteAudiobookRevisionRecord> next) {
-      final RemoteAudiobookRevisionRecord? old = next[key];
+    await _rewrite(_db, (RemoteAudiobookRevisionTable next) {
+      final RemoteAudiobookRevisionRecord? old = next.of(key, sourceId);
       if (old == null || old.conflictRevision == null) return;
-      next[key] = RemoteAudiobookRevisionRecord(
-        sourceId: old.sourceId,
-        revision: old.revision,
-        localRevision: old.localRevision,
-        conflictRevision: old.conflictRevision,
-        keepLocal: true,
+      next.put(
+        key,
+        RemoteAudiobookRevisionRecord(
+          sourceId: old.sourceId,
+          revision: old.revision,
+          localRevision: old.localRevision,
+          conflictRevision: old.conflictRevision,
+          keepLocal: true,
+        ),
       );
       marked = true;
     });
     return marked;
   }
 
-  /// 删掉本机身份键 [key] 的下载版本记录。
-  Future<void> forgetRevision(String key) => _rewrite(
-    _db,
-    (Map<String, RemoteAudiobookRevisionRecord> next) => next.remove(key),
-  );
+  /// 删掉本机身份键 [key] 与来源 [sourceId] 之间的记录（别的来源的不动）。
+  Future<void> forgetRevision(String key, {required String sourceId}) =>
+      _rewrite(
+        _db,
+        (RemoteAudiobookRevisionTable next) => next.remove(key, sourceId),
+      );
 
   /// 整张表是一个偏好值，书架下载与同步 sweep 可能同时记不同的书：读改写放进一个
   /// 数据库事务（drift 在唯一写连接上串行化事务，内层 `setPref` 并入这个事务），
   /// 两次写不会互相覆盖。
   Future<void> _rewrite(
     FushiDatabase db,
-    void Function(Map<String, RemoteAudiobookRevisionRecord> next) edit,
+    void Function(RemoteAudiobookRevisionTable next) edit,
   ) => db.transaction(() async {
-    final Map<String, RemoteAudiobookRevisionRecord> next =
-        Map<String, RemoteAudiobookRevisionRecord>.of(
-          decodeRemoteAudiobookRevisions(
-            await db.getPref(kInterconnectAudiobookRevisionsPrefKey) ?? '',
-          ),
+    final RemoteAudiobookRevisionTable next =
+        RemoteAudiobookRevisionTable.decode(
+          await db.getPref(kInterconnectAudiobookRevisionsPrefKey) ?? '',
         );
     edit(next);
-    await db.setPref(
-      kInterconnectAudiobookRevisionsPrefKey,
-      encodeRemoteAudiobookRevisions(next),
-    );
+    await db.setPref(kInterconnectAudiobookRevisionsPrefKey, next.encode());
   });
 }
 
@@ -178,10 +184,7 @@ String remoteAudiobookRevisionSourceId(String librarySourceId, String? host) =>
 
 /// 本机一本有声书此刻的内容：版本（`audiobookContentState`，只跟本机自己比）与跨设备
 /// 可比的指纹（`audiobookContentFingerprint`，只有 EPUB 有声书有）。
-typedef LocalAudiobookContent = ({
-  String revision,
-  AudiobookContentFingerprint? fingerprint,
-});
+typedef LocalAudiobookContent = ({String revision, String? fingerprint});
 
 /// 本机这本有声书此刻的 [LocalAudiobookContent]，按记录键
 /// （[remoteAudiobookRevisionKeyForBook] / [remoteAudiobookRevisionKeyForSrt]）找本机的
@@ -261,8 +264,8 @@ Future<void> recordRemoteAudiobookPackageDownload({
 /// 本机把自己的有声书整包**推给** host 成功后，记下这一刻的对齐点。
 ///
 /// [hostRevision]：推送后 host 清单报的这本书的版本（host 落盘后按它自己的路径 /
-/// 修改时刻重算，本机算不出来，只能推完再问一次）；旧 host 不报 = null，这时删掉旧
-/// 记录（没有记录 = 不提示、不判更新）。[localRevision]：打包**之前**算的本机版本——
+/// 修改时刻重算，本机算不出来，只能推完再问一次）；旧 host 不报 = null，这时删掉与它
+/// 的旧记录（没有记录 = 不提示、不判更新）。[localRevision]：打包**之前**算的本机版本——
 /// 打包期间本机又改了的话，下一轮看到本机版本不同，再推一次，不会漏。
 ///
 /// 失败不让已成功的推送变失败：记进错误日志，下一轮最多把两端当成「没有对齐记录」
@@ -276,7 +279,10 @@ Future<void> recordRemoteAudiobookPush({
 }) async {
   try {
     if (hostRevision == null || hostRevision.isEmpty) {
-      await RemoteAudiobookRevisionStore(db).forgetRevision(key);
+      await RemoteAudiobookRevisionStore(db).forgetRevision(
+        key,
+        sourceId: await remoteAudiobookRevisionSource(db, client),
+      );
       return;
     }
     await _recordAlignment(
@@ -322,7 +328,7 @@ Future<void> recordRemoteAudiobookConflict({
   );
 }
 
-/// sweep 判定两端是同一份（或无从比较）时，把两端此刻的版本记成对齐点（不传输）。
+/// sweep 判定两端是同一份时，把两端此刻的版本记成对齐点（不传输）。
 Future<void> recordRemoteAudiobookAdopted({
   required FushiDatabase db,
   required RemoteBookClient client,

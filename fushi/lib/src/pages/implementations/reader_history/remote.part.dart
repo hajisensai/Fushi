@@ -270,12 +270,14 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
             in audiobookRefetch.entries)
           e.key: e.value.downloadId,
       };
-      final Map<String, RemoteAudiobookRevisionRecord> storedRevisions =
-          await RemoteAudiobookRevisionStore(appModelNoUpdate.database).load();
       final String revisionSource = await remoteAudiobookRevisionSource(
         appModelNoUpdate.database,
         client,
       );
+      final Map<String, RemoteAudiobookRevisionRecord> storedRevisions =
+          (await RemoteAudiobookRevisionStore(
+            appModelNoUpdate.database,
+          ).load()).forSource(revisionSource);
       final _RemoteBookState state = _RemoteBookState(
         books: dedupeRemoteBooks(
           remote: filterOutLocallyDeletedRemoteBooks(
@@ -314,12 +316,15 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
           sourceId: revisionSource,
         ),
         // 同步 sweep 判出两端都改过的有声书：菜单多一项「保留本机这份」（BUG-6282）。
-        audiobookConflicts: remoteAudiobookConflictKeys(
-          bookRefetch: bookRefetchIds,
-          remoteRevisions: remoteSrt.revisions,
-          stored: storedRevisions,
-          sourceId: revisionSource,
-        ),
+        audiobookConflicts: <String, String>{
+          for (final String key in remoteAudiobookConflictKeys(
+            bookRefetch: bookRefetchIds,
+            remoteRevisions: remoteSrt.revisions,
+            stored: storedRevisions,
+            sourceId: revisionSource,
+          ))
+            key: revisionSource,
+        },
       );
       return state.attributedTo(sourceId, revision);
     } on Exception catch (e) {
@@ -1599,20 +1604,15 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
       if (injectedImport != null) {
         await injectedImport(audioTmp, localBookKey);
       } else {
-        // 「下载更新」/「重新下载」覆盖的是本机已有的这本：正在播就先停下、等句柄放掉
-        // （解包要覆盖 / 删掉它开着的文件，与删除书同一做法，BUG-6282）。首次下载时
-        // 本机没有这本，空操作。
-        if (localBookKey != null) {
-          await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(
-            <String>[localBookKey],
-          );
-        }
         await SyncAssetPackageService(
           db: appModel.database,
         ).importAudioDatabasePackage(
           packageFile: audioTmp,
           audioDatabaseRoot: _audiobookDatabaseRoot(),
           bookKeyOverride: localBookKey,
+          // 「下载更新」/「重新下载」是用户自己点的：本机这本正在播的话，等新文件整套
+          // 就绪再停下、换过去（BUG-6282）。首次下载时本机没有这本，空操作。
+          stopPlayback: true,
         );
       }
       if (localBookKey != null) {
@@ -1760,7 +1760,7 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// 本机这本 EPUB 有声书（本机 bookKey）处在同步 sweep 判出的冲突里（BUG-6282）。
   bool _remoteAudiobookInConflict(String bookKey) =>
       _shouldLoadRemoteBooks &&
-      (_lastRemoteState?.audiobookConflicts.contains(
+      (_lastRemoteState?.audiobookConflicts.containsKey(
             remoteAudiobookRevisionKeyForBook(bookKey),
           ) ??
           false);
@@ -1770,9 +1770,12 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
   /// 墓碑闸门、推完记对齐点）。同步已在跑 / 这次没跑成时选择照样留着，下一轮照推。
   /// 「用对端那份」就是同一菜单里的「下载更新」。
   Future<void> _keepLocalAudiobookVersion(String bookKey) async {
+    final String key = remoteAudiobookRevisionKeyForBook(bookKey);
+    final String? sourceId = _lastRemoteState?.audiobookConflicts[key];
+    if (sourceId == null) return;
     final bool marked = await RemoteAudiobookRevisionStore(
       appModel.database,
-    ).keepLocalForConflict(remoteAudiobookRevisionKeyForBook(bookKey));
+    ).keepLocalForConflict(key, sourceId: sourceId);
     if (!mounted) return;
     if (marked) {
       await runManualSyncWithFeedback(
@@ -2328,10 +2331,6 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         onProgress: syncTransferFractionOnly(onProgress),
         fresh: fresh,
       );
-      // 重新下载覆盖本机这本：正在播就先停下（会话身份 = uid，BUG-6282）。
-      await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
-        book.identity,
-      ]);
       await SyncAssetPackageService(
         db: appModel.database,
       ).importAudioDatabasePackage(
@@ -2339,7 +2338,8 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
         audioDatabaseRoot: _audiobookDatabaseRoot(),
         // 纯 SRT 包无 audiobook 段：importAudioDatabasePackage 走 standalone
         // 分支、忽略 bookKeyOverride，bookKey 保持空、身份=uid。二次导入同一 uid
-        // 按 uid 原位更新（BUG-3098）。
+        // 按 uid 原位更新（BUG-3098）。用户自己点的重新下载：正在播就在切换前停下。
+        stopPlayback: true,
       );
       await recordRemoteAudiobookPackageDownload(
         db: appModelNoUpdate.database,
@@ -2582,7 +2582,7 @@ class _RemoteBookState {
     this.srtFailed = false,
     this.sourceFailed = false,
     this.audiobookUpdates = const <String>{},
-    this.audiobookConflicts = const <String>{},
+    this.audiobookConflicts = const <String, String>{},
     this.bookSources = const <String, String>{},
     this.srtSources = const <String, String>{},
     this.revision = 0,
@@ -2650,8 +2650,9 @@ class _RemoteBookState {
   final Set<String> audiobookUpdates;
 
   /// 同步 sweep 判出冲突（两端都改过、或早已分叉）的本机有声书（记录键，
-  /// [remoteAudiobookConflictKeys]）：菜单给「保留本机这份」。
-  final Set<String> audiobookConflicts;
+  /// [remoteAudiobookConflictKeys]）→ 冲突的那台对端（记录来源，
+  /// [remoteAudiobookRevisionSource]）：菜单给「保留本机这份」，选择只记给这台。
+  final Map<String, String> audiobookConflicts;
 
   final List<RemoteBookInfo> books;
 
@@ -2725,7 +2726,7 @@ _RemoteBookState _mergeRemoteBookStates(
       <String, RemoteAudiobookInfo>{};
   final Map<String, String> srtSources = <String, String>{};
   final Set<String> audiobookUpdates = <String>{};
-  final Set<String> audiobookConflicts = <String>{};
+  final Map<String, String> audiobookConflicts = <String, String>{};
   bool srtFailed = false;
   void claimBook(
     Map<String, RemoteBookInfo> into,
@@ -2759,7 +2760,10 @@ _RemoteBookState _mergeRemoteBookStates(
       srtSources.putIfAbsent(e.value.identity, () => p.sourceId);
     }
     audiobookUpdates.addAll(p.state.audiobookUpdates);
-    audiobookConflicts.addAll(p.state.audiobookConflicts);
+    p.state.audiobookConflicts.forEach(
+      (String key, String source) =>
+          audiobookConflicts.putIfAbsent(key, () => source),
+    );
     srtFailed = srtFailed || p.state.srtFailed;
   }
   return _RemoteBookState(
@@ -2820,7 +2824,7 @@ String _remoteBookStateSignature(_RemoteBookState? state) {
         e.key: e.value.toJson(),
     },
     state.audiobookUpdates.toList()..sort(),
-    state.audiobookConflicts.toList()..sort(),
+    state.audiobookConflicts.keys.toList()..sort(),
   ]);
 }
 

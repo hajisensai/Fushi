@@ -248,27 +248,37 @@ Design (pending decisions): `docs/specs/2026-11-23-interconnect-music-library-de
   only the host changed → pull, both changed → conflict. Old hosts that send no revision
   are not judged. Standalone subtitle books stay manual (shelf flag), as before. The cloud
   channel still uploads an audiobook package only when the book folder has none.
-- The list also carries an optional `contentFingerprint` and `contentAudioSignatures`
-  (`packages/fushi_engine/lib/sync/audiobook_content_fingerprint.dart`). Each audio file's
-  signature hashes its cues (chapter, sentence index, duration, text); a file with no cues
-  falls back to its extension and byte size. The fingerprint adds the alignment, subtitle
-  and token file sizes. No paths, mtimes or audio container, so two devices holding the same
-  content compute the same value, and an AIFF book the receiver converted to FLAC still
-  matches. They are used only where the revisions cannot decide: with no aligned pair, with
-  a pre-BUG-6282 record, and when both sides changed. Same fingerprint → record the pair.
-  Different, and one side's signatures strictly contain the other's (chapters were added)
-  → take the larger copy (push or pull, nothing is lost). Otherwise → conflict.
+- The record is kept per host: one book can have one pair for each paired host
+  (`RemoteAudiobookRevisionTable`; the value of a key is one record, or a list when there are
+  several hosts). Syncing with one host never touches another host's pair.
+- The list also carries an optional `contentFingerprint`
+  (`packages/fushi_engine/lib/sync/audiobook_content_fingerprint.dart`): per audio file its
+  extension and byte size (`lossless` for AIFF / FLAC, which the receiver may convert), its
+  cues, and the alignment, subtitle and token file sizes. No paths or mtimes, so two devices
+  holding the same content compute the same value. It is used only where the revisions cannot
+  decide: with no aligned pair, with a pre-BUG-6282 record, and when both sides changed. Same
+  fingerprint → record the pair. Different → conflict; the side with more chapters does not
+  win automatically. No fingerprint to compare (old host) → nothing is done or recorded.
 - A conflict is stored in the same record (`conflictRevision`, the host revision at the
   time). The sweep reports it once, and the shelf menu offers "Keep this device's
   version" next to "Download update". The first marks the record (`keepLocal`) and runs an
   interconnect sync, which then pushes. A later host change voids the choice.
-- The sweep does not pull an update over an audiobook that is loaded in the player
-  (`SyncAudiobookPlayback`, registered by the app's audiobook session); it pulls it in a
-  later round. A user-started update (shelf, sync compare page) stops playback first.
-- Importing a package over an existing book (host receiving a push, client update /
-  re-download) hands the previous version's files that the new one no longer uses, inside
-  that book's managed folder, to the managed-file reclaimer (`_discardSupersededFiles` in
-  `sync_asset_package_service.dart`).
+- An audiobook loaded in the player is never replaced in the background, on either side. The
+  check is in the only install point, `SyncAssetPackageService` (`SyncAudiobookPlayback`,
+  registered by the app's audiobook session): when the install starts, and again inside the
+  database transaction that switches versions. A host refuses such a `PUT` with `423` and marks
+  the book `inUse` in its list; the client treats both as "later", not as an error, and the
+  next round decides again. A user-started update (shelf, sync compare page) stops playback
+  once the new files are ready, just before the switch.
+- A push or pull says which version it means to replace (`X-Fushi-Expected-Revision`, `none` =
+  the book is absent; `AudiobookExpectedContent`). If the copy changed after the decision, the
+  install is refused (`412`) and nothing is lost. Old clients send no header and are not
+  checked.
+- Installing a package is one switch: the files are unpacked into a new
+  `<book folder>/rev-*/` folder, checked, and only then one transaction points the rows and
+  cues at them. Any failure before that leaves the old version complete. The previous version's
+  files inside the book folder, and folders left by a killed install, go to the managed-file
+  reclaimer afterwards (`_discardSupersededFiles` in `sync_asset_package_service.dart`).
 
 ## App operations: server side
 

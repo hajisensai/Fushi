@@ -61,7 +61,7 @@ import 'package:fushi/src/sync/interconnect_source_share_kinds.dart'
     show sourceSharePluginStores, sourceSharePrefWriter, SharedPluginStore;
 import 'package:fushi/src/sync/interconnect_source_share_sync.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
-import 'package:fushi/src/sync/sync_audiobook_playback.dart';
+import 'package:fushi_engine/sync/sync_audiobook_playback.dart';
 import 'package:fushi/src/sync/sync_audiobook_pull_tasks.dart';
 import 'package:fushi/src/sync/remote_audiobook_revision.dart'
     show
@@ -984,7 +984,7 @@ class SyncOrchestrator {
        _audioDatabaseRootOrNull = audioDatabaseRoot,
        _tempDirOrNull = tempDir,
        _scope = syncChannelScopeOf(backend),
-       _packages = SyncAssetPackageService(db: db);
+       _packages = SyncAssetPackageService(db: db, playback: audiobookPlayback);
 
   final FushiDatabase _db;
   final SyncRemote _backend;

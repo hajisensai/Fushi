@@ -22,6 +22,7 @@ import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
 import 'package:fushi_engine/sync/register/register_semantics.dart';
 import 'package:fushi_engine/sync/remote_json.dart';
+import 'package:fushi_engine/sync/sync_audiobook_playback.dart';
 import 'package:fushi_engine/sync/tag_sync.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataWork;
@@ -80,6 +81,12 @@ const String kPeerPushPresentSinceHeader = 'X-Fushi-Present-Since';
 /// 推送方据此当场记下「两端对齐」，不必推完再拉一次清单（BUG-6282）。新 header，无改名前
 /// 旧名；旧 host 不回 = null，推送方退回读清单。
 const String kAssetContentRevisionHeader = 'X-Fushi-Content-Revision';
+
+/// 推送有声书更新的前提：host 上这本书此刻仍是推送方判定时看到的那一版（值是
+/// [RemoteAudiobookInfo.contentRevision]，`none` = host 没有这本，见
+/// `AudiobookExpectedContent`）。不是了就回 412、什么都不改——推送方判「只有我改过」
+/// 之后 host 又改了，直接导入会丢掉 host 那次改动（BUG-6282）。不带 = 不设前提。
+const String kExpectedContentRevisionHeader = 'X-Fushi-Expected-Revision';
 
 // ── 视频 / 字幕 push 的元数据 header ─────────────────────────────────────────
 
@@ -312,7 +319,7 @@ class RemoteAudiobookInfo {
     this.hasAudio,
     this.contentRevision,
     this.contentFingerprint,
-    this.contentAudioSignatures,
+    this.inUse = false,
     this.locked = false,
   });
 
@@ -369,9 +376,9 @@ class RemoteAudiobookInfo {
   /// null = 旧 host 不下发 / 独立字幕书（未知）。
   final String? contentFingerprint;
 
-  /// 同一指纹的逐音频文件签名（按文件序）：client 据此判断一端是不是另一端加了章节的
-  /// 扩充（`audiobookExtends`）。null 同 [contentFingerprint]。
-  final List<String>? contentAudioSignatures;
+  /// host 上这本有声书此刻正装在 host 自己的播放器里（BUG-6282）：推送更新会被拒收
+  /// （HTTP 423），client 这一轮不推。只在 true 时写键；旧 host 不带 = false。
+  final bool inUse;
 
   /// 传输/URL 身份键：srt-backed=bookKey；纯 SRT（bookKey 空）=uid。
   String get identity => bookKey.isNotEmpty ? bookKey : (uid ?? '');
@@ -391,8 +398,7 @@ class RemoteAudiobookInfo {
     if (hasAudio != null) 'hasAudio': hasAudio,
     if (contentRevision != null) 'contentRevision': contentRevision,
     if (contentFingerprint != null) 'contentFingerprint': contentFingerprint,
-    if (contentAudioSignatures != null)
-      'contentAudioSignatures': contentAudioSignatures,
+    if (inUse) 'inUse': true,
     if (locked) 'locked': true,
   };
 
@@ -422,12 +428,7 @@ class RemoteAudiobookInfo {
                 (json['contentFingerprint']! as String).isNotEmpty)
             ? json['contentFingerprint']! as String
             : null,
-        contentAudioSignatures: switch (json['contentAudioSignatures']) {
-          final List<Object?> list
-              when list.every((Object? e) => e is String) =>
-            List<String>.unmodifiable(list.cast<String>()),
-          _ => null,
-        },
+        inUse: json['inUse'] == true,
         locked: json['locked'] == true,
       );
 }
@@ -463,6 +464,14 @@ abstract interface class AudiobookContentRevisionHost {
   /// 身份键为 [identity] 的有声书此刻的内容版本（与清单的
   /// [RemoteAudiobookInfo.contentRevision] 同值）；查无此书返回 null。
   Future<String?> audiobookContentRevision(String identity);
+
+  /// 同 [FushiLibraryHostService.importAudiobook]，但只在 host 上这本书仍是 [expected]
+  /// 那一版时才切换（在写库事务里核对），否则抛 `AudiobookChangedException`、不改动。
+  Future<void> importAudiobookIfUnchanged(
+    File packageFile, {
+    required String bookKeyOverride,
+    required AudiobookExpectedContent expected,
+  });
 }
 
 /// host 端「client 导入的字幕设为该视频默认字幕」的**可选**能力（远端视频导入 /

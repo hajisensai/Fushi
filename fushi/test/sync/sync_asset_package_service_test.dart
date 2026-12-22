@@ -442,9 +442,13 @@ void main() {
       final AudiobookRow audiobook = (await targetDb.getAudiobookByBookKey(
         'ttu-42',
       ))!;
+      final String installed = p.dirname(
+        rootRegistry.localPathOrEmpty(audiobook.alignmentPath),
+      );
+      expect(p.dirname(installed), p.join(targetAudio.path, 'ttu-42'));
       expect(
         rootRegistry.resolveNullable(audiobook.alignmentPath),
-        p.join(targetAudio.path, 'ttu-42', 'align.srt'),
+        p.join(installed, 'align.srt'),
       );
       expect(
         rootRegistry.resolveNullable(audiobook.audioRoot),
@@ -452,7 +456,7 @@ void main() {
       );
       expect(
         rootRegistry.localPathsOrEmpty(audiobook.audioPathsJson!),
-        <String>[p.join(targetAudio.path, 'ttu-42', 'track01.m4b')],
+        <String>[p.join(installed, 'track01.m4b')],
       );
       expect(
         await File(
@@ -461,9 +465,7 @@ void main() {
         contains('hello'),
       );
       expect(
-        await File(
-          p.join(targetAudio.path, 'ttu-42', 'track01.m4b'),
-        ).readAsString(),
+        await File(p.join(installed, 'track01.m4b')).readAsString(),
         'audio bytes',
       );
 
@@ -477,11 +479,11 @@ void main() {
       ))!;
       expect(
         rootRegistry.resolveNullable(srt.srtPath),
-        p.join(targetAudio.path, 'ttu-42', 'align.srt'),
+        p.join(installed, 'align.srt'),
       );
       expect(
         rootRegistry.resolveNullable(srt.coverPath),
-        p.join(targetAudio.path, 'ttu-42', 'cover.jpg'),
+        p.join(installed, 'cover.jpg'),
       );
     });
 
@@ -583,22 +585,27 @@ void main() {
         expect(srt.bookKey, isNot('should-be-ignored'));
         expect(await targetDb.getEpubBook(srt.bookKey), isNotNull);
         expect(srt.title, 'Standalone SRT');
-        // 持久目录键 = uid。
+        // 持久目录键 = uid；这一版装在它下面自己的版本目录里。
+        final String installed = p.dirname(
+          rootRegistry.localPathOrEmpty(srt.srtPath),
+        );
+        expect(
+          p.dirname(installed),
+          p.join(targetAudio.path, 'srt-standalone-1'),
+        );
         expect(
           rootRegistry.resolveNullable(srt.srtPath),
-          p.join(targetAudio.path, 'srt-standalone-1', 'subs.srt'),
+          p.join(installed, 'subs.srt'),
         );
         expect(
           rootRegistry.resolveNullable(srt.coverPath),
-          p.join(targetAudio.path, 'srt-standalone-1', 'cover.png'),
+          p.join(installed, 'cover.png'),
         );
         expect(rootRegistry.localPathsOrEmpty(srt.audioPathsJson!), <String>[
-          p.join(targetAudio.path, 'srt-standalone-1', 'voice.mp3'),
+          p.join(installed, 'voice.mp3'),
         ]);
         expect(
-          await File(
-            p.join(targetAudio.path, 'srt-standalone-1', 'voice.mp3'),
-          ).readAsString(),
+          await File(p.join(installed, 'voice.mp3')).readAsString(),
           'standalone audio bytes',
         );
 
@@ -697,7 +704,13 @@ void main() {
         );
 
         final File restored = File(
-          p.join(targetAudio.path, 'ttu-big', 'big.m4b'),
+          rootRegistry
+              .localPathsOrEmpty(
+                (await targetDb.getAudiobookByBookKey(
+                  'ttu-big',
+                ))!.audioPathsJson!,
+              )
+              .single,
         );
         expect(restored.existsSync(), isTrue);
         final Uint8List restoredBytes = restored.readAsBytesSync();

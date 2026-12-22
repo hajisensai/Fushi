@@ -133,7 +133,12 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
           } catch (_) {
             // best-effort
           }
-          return shelf.Response(500, body: 'Import failed: $e');
+          // 拒绝安装、原来那份没动（BUG-6282）：给推送方可判别的状态码，不当成导入失败。
+          return switch (e) {
+            AudiobookInUseException() => shelf.Response(423, body: '$e'),
+            AudiobookChangedException() => shelf.Response(412, body: '$e'),
+            _ => shelf.Response(500, body: 'Import failed: $e'),
+          };
         } finally {
           try {
             await tmpDir.delete(recursive: true);
@@ -941,7 +946,21 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
       tempPrefix: 'fushi_audiobook_in',
       tempExtension: '.audiobook',
       export: () => svc.exportAudiobook(bookKey),
-      import: (File tmp) => svc.importAudiobook(tmp, bookKeyOverride: bookKey),
+      import: (File tmp) {
+        final AudiobookExpectedContent? expected =
+            AudiobookExpectedContent.fromWire(
+              _interconnectHeaderValue(request, kExpectedContentRevisionHeader),
+            );
+        final AudiobookContentRevisionHost? revisions =
+            _libraryModules?.audiobookContentRevision.valueOrNull;
+        return expected == null || revisions == null
+            ? svc.importAudiobook(tmp, bookKeyOverride: bookKey)
+            : revisions.importAudiobookIfUnchanged(
+                tmp,
+                bookKeyOverride: bookKey,
+                expected: expected,
+              );
+      },
       delete: () => svc.deleteAudiobook(bookKey),
       // 内容版本与清单的 `contentRevision` 同源：host 上换过音频 / 字幕（库根重扫、
       // 换字幕、对端推送）后，下一次普通下载就重新打包，不回 TTL 内的旧包。

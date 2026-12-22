@@ -138,53 +138,70 @@ void main() {
         audioDatabaseRoot: root,
       );
 
-  Set<String> namesIn(String dir) => <String>{
-    for (final FileSystemEntity e in Directory(dir).listSync())
-      p.basename(e.path),
-  };
+  /// 本书目录里（任意一层）的文件名。每一版装在自己的 `rev-*` 子目录里。
+  List<String> namesIn(String dir) => <String>[
+    for (final FileSystemEntity e in Directory(dir).listSync(recursive: true))
+      if (e is File) p.basename(e.path),
+  ]..sort();
+
+  /// 库里这一版装在哪个子目录。
+  Future<String> installedDir(String uid) async => p.dirname(
+    rootRegistry.localPathOrEmpty(
+      (await targetDb.getSrtBookByUid(uid))!.srtPath,
+    ),
+  );
 
   test('srt-backed：新一版不再引用的旧文件从本书目录里清掉，行指向新文件', () async {
     final Directory root = Directory(p.join(temp.path, 'audiobooks'));
     final String dir = p.join(root.path, _bookKey);
 
     await importInto(await srtBackedV1(), root);
-    expect(namesIn(dir), <String>{
-      'ch01.mp3',
-      'ch02.mp3',
-      'book.srt',
-      'book.tokens.jsonl',
-      'cover.jpg',
-    });
+    expect(
+      namesIn(dir),
+      unorderedEquals(<String>{
+        'ch01.mp3',
+        'ch02.mp3',
+        'book.srt',
+        'book.tokens.jsonl',
+        'cover.jpg',
+      }),
+    );
 
     await importInto(await srtBackedV2(), root);
 
-    expect(namesIn(dir), <String>{
-      'part01.mp3',
-      'part02.mp3',
-      'part03.mp3',
-      'book-v2.srt',
-      'cover.png',
-    }, reason: '旧章节音频、旧字幕与它的 token sidecar、旧封面都不该留下');
+    expect(
+      namesIn(dir),
+      unorderedEquals(<String>{
+        'part01.mp3',
+        'part02.mp3',
+        'part03.mp3',
+        'book-v2.srt',
+        'cover.png',
+      }),
+      reason: '旧章节音频、旧字幕与它的 token sidecar、旧封面都不该留下',
+    );
+    final String now = await installedDir(_pairedUid);
+    expect(p.isWithin(dir, now), isTrue);
     final List<String> newTracks = <String>[
-      p.join(dir, 'part01.mp3'),
-      p.join(dir, 'part02.mp3'),
-      p.join(dir, 'part03.mp3'),
+      p.join(now, 'part01.mp3'),
+      p.join(now, 'part02.mp3'),
+      p.join(now, 'part03.mp3'),
     ];
     final AudiobookRow book = (await targetDb.getAudiobookByBookKey(_bookKey))!;
     expect(rootRegistry.localPathsOrEmpty(book.audioPathsJson!), newTracks);
     expect(
       rootRegistry.localPathOrEmpty(book.alignmentPath),
-      p.join(dir, 'book-v2.srt'),
+      p.join(now, 'book-v2.srt'),
     );
     final SrtBookRow srt = (await targetDb.getSrtBookByUid(_pairedUid))!;
     expect(rootRegistry.localPathsOrEmpty(srt.audioPathsJson!), newTracks);
     expect(
       rootRegistry.localPathOrEmpty(srt.srtPath),
-      p.join(dir, 'book-v2.srt'),
+      p.join(now, 'book-v2.srt'),
     );
     expect(
       rootRegistry.localPathOrEmpty(srt.coverPath),
-      p.join(dir, 'cover.png'),
+      p.join(now, 'cover.png'),
     );
     for (final String path in newTracks) {
       expect(File(path).readAsStringSync(), startsWith('audio:v2:'));
@@ -251,11 +268,12 @@ void main() {
       );
     }
     expect(managedTrack.existsSync(), isFalse, reason: '本书目录里的旧音频新一版已不引用');
+    final String now = await installedDir(_pairedUid);
     final AudiobookRow book = (await targetDb.getAudiobookByBookKey(_bookKey))!;
     expect(rootRegistry.localPathsOrEmpty(book.audioPathsJson!), <String>[
-      p.join(dir, 'part01.mp3'),
-      p.join(dir, 'part02.mp3'),
-      p.join(dir, 'part03.mp3'),
+      p.join(now, 'part01.mp3'),
+      p.join(now, 'part02.mp3'),
+      p.join(now, 'part03.mp3'),
     ]);
   });
 
@@ -274,13 +292,16 @@ void main() {
       ),
       root,
     );
-    expect(namesIn(dir), <String>{
-      'a.mp3',
-      'b.mp3',
-      'solo.srt',
-      'solo.tokens.jsonl',
-      'solo.jpg',
-    });
+    expect(
+      namesIn(dir),
+      unorderedEquals(<String>{
+        'a.mp3',
+        'b.mp3',
+        'solo.srt',
+        'solo.tokens.jsonl',
+        'solo.jpg',
+      }),
+    );
 
     await importInto(
       await exportVersion(
@@ -292,14 +313,15 @@ void main() {
       root,
     );
 
-    expect(namesIn(dir), <String>{'c.mp3', 'solo-v2.srt'});
+    expect(namesIn(dir), unorderedEquals(<String>{'c.mp3', 'solo-v2.srt'}));
+    final String now = await installedDir(_soloUid);
     final SrtBookRow row = (await targetDb.getSrtBookByUid(_soloUid))!;
     expect(rootRegistry.localPathsOrEmpty(row.audioPathsJson!), <String>[
-      p.join(dir, 'c.mp3'),
+      p.join(now, 'c.mp3'),
     ]);
     expect(
       rootRegistry.localPathOrEmpty(row.srtPath),
-      p.join(dir, 'solo-v2.srt'),
+      p.join(now, 'solo-v2.srt'),
     );
     expect(row.coverPath, isNull);
   });
@@ -310,17 +332,20 @@ void main() {
     final File package = await srtBackedV1();
 
     await importInto(package, root);
-    final Set<String> first = namesIn(dir);
+    final List<String> first = namesIn(dir);
     await importInto(package, root);
 
     expect(namesIn(dir), first);
-    expect(first, <String>{
-      'ch01.mp3',
-      'ch02.mp3',
-      'book.srt',
-      'book.tokens.jsonl',
-      'cover.jpg',
-    });
+    expect(
+      first,
+      unorderedEquals(<String>{
+        'ch01.mp3',
+        'ch02.mp3',
+        'book.srt',
+        'book.tokens.jsonl',
+        'cover.jpg',
+      }),
+    );
     final AudiobookRow book = (await targetDb.getAudiobookByBookKey(_bookKey))!;
     for (final String path in rootRegistry.localPathsOrEmpty(
       book.audioPathsJson!,
@@ -351,19 +376,29 @@ void main() {
       'cover.jpg',
     };
     expect(
-      namesIn(dir).containsAll(stale),
+      namesIn(dir).toSet().containsAll(stale),
       isTrue,
       reason: '受管区域只由回收器删，导入自己不删',
     );
 
     await reclaim.runPass();
 
-    expect(namesIn(dir), <String>{
-      'part01.mp3',
-      'part02.mp3',
-      'part03.mp3',
-      'book-v2.srt',
-      'cover.png',
-    });
+    expect(
+      namesIn(dir),
+      unorderedEquals(<String>{
+        'part01.mp3',
+        'part02.mp3',
+        'part03.mp3',
+        'book-v2.srt',
+        'cover.png',
+      }),
+    );
+    expect(
+      Directory(dir).listSync().whereType<Directory>().map(
+        (Directory d) => p.basename(d.path),
+      ),
+      <String>[p.basename(await installedDir(_pairedUid))],
+      reason: '旧版本的目录也一起收掉，不留空目录',
+    );
   });
 }

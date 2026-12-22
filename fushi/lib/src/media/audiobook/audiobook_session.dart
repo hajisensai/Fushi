@@ -16,7 +16,7 @@ import 'package:fushi/src/presence/presence_activity.dart';
 import 'package:fushi/src/presence/presence_hub.dart';
 import 'package:fushi/src/presence/presence_source_playback.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
-import 'package:fushi/src/sync/sync_audiobook_playback.dart';
+import 'package:fushi_engine/sync/sync_audiobook_playback.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_audio_handler.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart' show JumpSource;
