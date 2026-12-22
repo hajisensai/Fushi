@@ -8,5 +8,6 @@
   - 副本更新收进 `replaceBrowserExtensionCopy`（`fushi/lib/src/lookup/browser_extension_copy.dart`）：先在目录内的暂存子目录写齐、备份旧文件，再逐个原子替换，带指纹的 `fushi-defaults.js` 最后换；失败回滚到旧副本，目录路径不变，中断留标记、下次启动重做。
   - 下发的指纹由 `publishableBrowserExtensionBuild` 按磁盘现状派生，每次动过副本之后才更新（`BrowserExtensionHost.browserExtensionPublishedBuild`）；所有写副本的入口在宿主里排队。
   - 扩展重载前用 no-store 重读磁盘指纹：等于远端才重载并记机会；不等只等下次心跳，持续 3 分钟不等改为提示「加载的不是 Fushi 维护的目录，请重新选择」（17 种语言）。
+  - 从 `.crx` 安装的扩展（安卓 Edge Canary）是浏览器自己的拷贝，不跟磁盘走：用 `chrome.management.getSelf` 的 `installType` 区分，打包安装时不看磁盘、不重载，直接提示重新安装；安装方式未知时不下「目录不对」的结论。扩展把安装方式随 status 自报，app 版本卡给同一段说明。
 - **[x] ② 已加自动化测试** — `tools/browser-extension/self-update-disk-gate.test.js`、`tools/browser-extension/self-update.test.js`、`fushi/test/lookup/browser_extension_copy_test.dart`、`fushi/test/models/browser_extension_publish_order_test.dart`。
 - **备注**：同类盘点——`extensionBuild` 只有这一个下发源（查词 / status 共用同一个 provider）；`fushi_server` 不下发它；app 内浏览器直接从 asset 装脚本，没有磁盘副本。已加载旧代码的扩展仍按旧逻辑判断，若已用掉机会，需要手动重新加载一次才换到新逻辑。真实浏览器里的整条更新链未做设备复测。

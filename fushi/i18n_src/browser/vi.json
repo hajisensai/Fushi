@@ -74,6 +74,8 @@
   "browser_extension_version_label": "Phiên bản tiện ích mở rộng",
   "browser_extension_version_match": "Đã là bản mới nhất",
   "browser_extension_version_mismatch": "Tiện ích mở rộng trong trình duyệt đã lỗi thời. Chuẩn bị lại tiện ích nếu cần, sau đó tải lại từ trang tiện ích mở rộng của trình duyệt (chrome://extensions).",
+  "browser_extension_version_reinstall": "Tiện ích này được cài từ tệp .crx nên không thể tự cập nhật. Hãy chuẩn bị lại tiện ích trong trang tiện ích trình duyệt của Fushi, rồi cài tệp .crx mới. Sau khi đổi khóa API hoặc cổng cũng cần làm như vậy.",
+  "browser_extension_version_reinstall_title": "Cần cài đặt lại",
   "browser_extension_version_reload_title": "Cần tải lại",
   "browser_extension_yomitan_port_conflict": "Cổng $port đang được sử dụng bởi tiến trình khác (thường là thành phần yomitan-api — một tiến trình Python được trình duyệt khởi chạy). Kết thúc tiến trình đó, hoặc tắt Yomitan API trong cài đặt nâng cao của Yomitan, sau đó bật lại máy chủ Fushi API."
 }

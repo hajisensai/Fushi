@@ -33,12 +33,68 @@ test('BUG-6330：磁盘持续不是新 build → stale（wrong-dir）；中途�
   const since = 1000;
   const pending = { remote: 'new1', since };
   const late = since + selfUpdate.DISK_SETTLE_MS;
-  assert.deepEqual(selfUpdate.decide('new1', 'old1', undefined, false, diskAt('old1', pending, late - 1)),
+  assert.deepEqual(selfUpdate.decide('new1', 'old1', undefined, false, diskAt('old1', pending, late - 1), false),
     { action: 'wait', pending });
-  assert.deepEqual(selfUpdate.decide('new1', 'old1', undefined, false, diskAt('old1', pending, late)), {
+  assert.deepEqual(selfUpdate.decide('new1', 'old1', undefined, false, diskAt('old1', pending, late), false), {
     action: 'stale', stale: { remote: 'new1', local: 'old1', reason: 'wrong-dir' },
   });
-  assert.equal(selfUpdate.decide('new1', 'old1', undefined, false, diskAt('new1', pending, late)).action, 'reload');
+  assert.equal(selfUpdate.decide('new1', 'old1', undefined, false, diskAt('new1', pending, late), false).action, 'reload');
+});
+
+test('安装方式未知：磁盘持续不对也不下「目录不对」的结论，只继续等', () => {
+  const pending = { remote: 'new1', since: 1000 };
+  const late = 1000 + selfUpdate.DISK_SETTLE_MS * 10;
+  for (const packed of [null, undefined]) {
+    assert.deepEqual(selfUpdate.decide('new1', 'old1', undefined, false, diskAt('old1', pending, late), packed),
+      { action: 'wait', pending });
+  }
+});
+
+test('从 .crx 安装：不看磁盘、不重载，直接提示重新安装；一致时照常 clear，录制中不打扰', () => {
+  const stale = { remote: 'new1', local: 'old1', reason: 'packed' };
+  assert.deepEqual(selfUpdate.decide('new1', 'old1', undefined, false, undefined, true), { action: 'stale', stale });
+  assert.deepEqual(selfUpdate.decide('new1', 'old1', undefined, false, diskAt('new1'), true), { action: 'stale', stale });
+  assert.equal(selfUpdate.decide('b1', 'b1', undefined, false, undefined, true).action, 'clear');
+  assert.equal(selfUpdate.decide('new1', 'old1', undefined, true, undefined, true).action, 'none');
+});
+
+test('detectPacked：只有 development 是已解压；API 缺失 / 报错 / 不认识的值 → 未知', async () => {
+  const via = (getSelf) => selfUpdate.detectPacked({ management: { getSelf } });
+  assert.equal(await via(async () => ({ installType: 'development' })), false);
+  for (const installType of ['normal', 'admin', 'sideload', 'other']) {
+    assert.equal(await via(async () => ({ installType })), true, installType);
+  }
+  assert.equal(await via(async () => ({})), null);
+  assert.equal(await via(async () => { throw new Error('no'); }), null);
+  assert.equal(await selfUpdate.detectPacked({}), null);
+});
+
+test('statusRequestBody 只在确知安装方式时带 packed', () => {
+  const body = (packed) => JSON.parse(selfUpdate.statusRequestBody({ build: 'b' }, '1', packed));
+  assert.equal(body(true).packed, true);
+  assert.equal(body(false).packed, false);
+  assert.equal('packed' in body(null), false);
+});
+
+test('从 .crx 安装的文案：弹窗与设置页一致，且不叫人去「重新加载」', () => {
+  const stale = { remote: 'aaaa', local: 'bbbb', reason: 'packed' };
+  const notice = popup.fushiUpdateNotice(stale);
+  const card = selfUpdate.describeUpdateState({ build: 'bbbb' }, stale, true);
+  assert.deepEqual([card.title, card.detail], [notice.title, notice.detail]);
+  assert.ok(notice.title.includes('.crx') && !notice.detail.includes('重新加载'));
+  assert.ok(notice.detail.includes('端口'), '改密钥 / 端口后也要重装');
+  const idle = selfUpdate.describeUpdateState({ build: 'bbbb' }, null, true);
+  assert.equal(idle.tone, 'neutral');
+  assert.ok(idle.detail.includes('端口') && !idle.detail.includes('自动重载'));
+});
+
+test('app 版本卡与扩展的重装说明在每种语言里逐字相同', () => {
+  const src = path.join(__dirname, '..', '..', 'fushi', 'i18n_src', 'browser');
+  const table = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
+  for (const file of fs.readdirSync(path.join(__dirname, 'locales')).filter((f) => f.endsWith('.json'))) {
+    assert.equal(table(path.join(src, file)).browser_extension_version_reinstall,
+      table(path.join(__dirname, 'locales', file)).upd_packed_stale_detail, file);
+  }
 });
 
 test('等待计时只对同一个 build 有效；系统时间倒退则重新计时', () => {

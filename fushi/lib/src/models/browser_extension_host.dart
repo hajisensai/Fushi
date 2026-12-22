@@ -653,8 +653,9 @@ class BrowserExtensionHost {
       // BUG-1079：扩展经 /api/extension/status 请求体自报「浏览器中实际加载的 build」。
       // 记到 ValueNotifier 供扩展管理页与内置指纹比对：不一致 = 扩展自更新未生效
       // （用户从别的目录加载 / reload 失败），页面显示更新警示条。
-      onExtensionReport: (String build, String? version) {
+      onExtensionReport: (String build, String? version, bool? packed) {
         _browserExtensionReportedAt = DateTime.now();
+        browserExtensionReportedPacked.value = packed;
         browserExtensionReportedBuild.value = build;
       },
       // 「查字幕」扩展桥：Side Panel 搜索/下载字幕经 /api/subtitle/{search,fetch}
@@ -768,6 +769,11 @@ class BrowserExtensionHost {
   /// 订阅，与 [browserExtensionBuild] 比对：不一致即显示「扩展需手动重新加载」警示。
   final ValueNotifier<String?> browserExtensionReportedBuild =
       ValueNotifier<String?>(null);
+
+  /// 扩展自报的安装方式：true = 从 .crx 安装（更新要重新安装），false = 加载已解压，
+  /// null = 未上报 / 浏览器没给出。
+  final ValueNotifier<bool?> browserExtensionReportedPacked =
+      ValueNotifier<bool?>(null);
 
   // BUG-1079：最近一次扩展自报版本的时间戳（内存态，与 last-seen 同生命周期）。
   DateTime? _browserExtensionReportedAt;

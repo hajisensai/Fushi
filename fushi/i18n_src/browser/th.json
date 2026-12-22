@@ -74,6 +74,8 @@
   "browser_extension_version_label": "เวอร์ชันส่วนขยาย",
   "browser_extension_version_match": "เป็นเวอร์ชันล่าสุด",
   "browser_extension_version_mismatch": "ส่วนขยายที่โหลดในเบราว์เซอร์ล้าสมัยแล้ว เตรียมส่วนขยายใหม่หากจำเป็น จากนั้นโหลดใหม่จากหน้าส่วนขยายของเบราว์เซอร์ (chrome://extensions)",
+  "browser_extension_version_reinstall": "ส่วนขยายนี้ติดตั้งจากไฟล์ .crx จึงอัปเดตเองไม่ได้ ให้เตรียมส่วนขยายใหม่ในหน้าส่วนขยายเบราว์เซอร์ของ Fushi แล้วติดตั้งไฟล์ .crx ใหม่ หลังเปลี่ยนคีย์ API หรือพอร์ตก็ต้องทำแบบเดียวกัน",
+  "browser_extension_version_reinstall_title": "ต้องติดตั้งใหม่",
   "browser_extension_version_reload_title": "ต้องโหลดใหม่",
   "browser_extension_yomitan_port_conflict": "พอร์ต $port กำลังถูกใช้งานโดยกระบวนการอื่น (โดยปกติคือส่วนประกอบ yomitan-api — กระบวนการ Python ที่เบราว์เซอร์เปิดใช้) หยุดกระบวนการนั้น หรือปิดใช้งาน Yomitan API ในการตั้งค่าขั้นสูงของ Yomitan จากนั้นเปิดเซิร์ฟเวอร์ Fushi API อีกครั้ง"
 }

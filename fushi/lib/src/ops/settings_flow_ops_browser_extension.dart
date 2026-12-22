@@ -111,6 +111,8 @@ Future<Object?> browserExtensionStatusForCli(
     'lastSeenAt': seen?.toIso8601String(),
     'bundledBuild': bundled,
     'browserBuild': reported,
+    'browserPacked':
+        app.browserExtensionHost.browserExtensionReportedPacked.value,
     'needsReload': bundled != null && reported != null && bundled != reported,
     'testPageUrl': app.browserExtensionHost.browserExtensionTestPageUrl,
   };

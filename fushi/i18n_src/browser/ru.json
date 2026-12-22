@@ -74,6 +74,8 @@
   "browser_extension_version_label": "Версия расширения",
   "browser_extension_version_match": "Актуальная версия",
   "browser_extension_version_mismatch": "Расширение в браузере устарело. При необходимости переподготовьте расширение, затем перезагрузите его на странице расширений браузера (chrome://extensions).",
+  "browser_extension_version_reinstall": "Это расширение установлено из файла .crx и не может обновляться само. Подготовьте его заново в Fushi на странице расширения для браузера и установите новый файл .crx. То же самое нужно сделать после смены ключа API или порта.",
+  "browser_extension_version_reinstall_title": "Нужна переустановка",
   "browser_extension_version_reload_title": "Требуется перезагрузка",
   "browser_extension_yomitan_port_conflict": "Порт $port используется другим процессом (обычно компонент yomitan-api — Python-процесс, запущенный браузером). Завершите этот процесс или отключите Yomitan API в расширенных настройках Yomitan, затем снова включите сервер Fushi API."
 }

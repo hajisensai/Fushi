@@ -74,6 +74,8 @@
   "browser_extension_version_label": "拡張機能バージョン",
   "browser_extension_version_match": "最新です",
   "browser_extension_version_mismatch": "ブラウザに読み込まれた拡張機能が古くなっています。必要に応じて拡張機能を再度準備してから、ブラウザの拡張機能ページ（chrome://extensions）から再読み込みしてください。",
+  "browser_extension_version_reinstall": "この拡張機能は .crx ファイルからインストールされているため、自動では更新されません。Fushi の「ブラウザ拡張機能」ページで拡張機能を準備し直し、新しい .crx ファイルをインストールしてください。API キーやポートを変更したときも同じ手順が必要です。",
+  "browser_extension_version_reinstall_title": "再インストールが必要",
   "browser_extension_version_reload_title": "再読み込みが必要です",
   "browser_extension_yomitan_port_conflict": "ポート $port が別のプロセス（通常はブラウザが起動した yomitan-api コンポーネント — Python プロセス）で使用されています。そのプロセスを終了するか、Yomitan の詳細設定で Yomitan API を無効にしてから、Fushi API サーバーを再度有効にしてください。"
 }

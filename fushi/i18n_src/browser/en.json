@@ -74,6 +74,8 @@
   "browser_extension_version_label": "Extension version",
   "browser_extension_version_match": "Up to date",
   "browser_extension_version_mismatch": "The extension loaded in your browser is outdated. Prepare the extension again if needed, then reload it from your browser's extensions page (chrome://extensions).",
+  "browser_extension_version_reinstall": "This extension was installed from a .crx file, so it can’t update itself. Prepare the extension again on Fushi’s browser extension page, then install the new .crx file. Do the same after changing the API key or port.",
+  "browser_extension_version_reinstall_title": "Reinstall needed",
   "browser_extension_version_reload_title": "Reload needed",
   "browser_extension_yomitan_port_conflict": "Port $port is in use by another process (usually the yomitan-api component — a Python process launched by your browser). End that process, or disable Yomitan API in Yomitan's advanced settings, then enable the Fushi API server again."
 }

@@ -74,6 +74,8 @@
   "browser_extension_version_label": "확장 프로그램 버전",
   "browser_extension_version_match": "최신 상태",
   "browser_extension_version_mismatch": "브라우저에 로드된 확장 프로그램이 오래되었습니다. 필요한 경우 확장 프로그램을 다시 준비한 후 브라우저 확장 프로그램 페이지(chrome://extensions)에서 다시 로드하세요.",
+  "browser_extension_version_reinstall": "이 확장은 .crx 파일로 설치되어 자동으로 업데이트되지 않습니다. Fushi의 브라우저 확장 페이지에서 확장을 다시 준비한 뒤 새 .crx 파일을 설치하세요. API 키나 포트를 변경한 뒤에도 똑같이 다시 설치해야 합니다.",
+  "browser_extension_version_reinstall_title": "다시 설치 필요",
   "browser_extension_version_reload_title": "다시 불러와야 함",
   "browser_extension_yomitan_port_conflict": "포트 $port가 다른 프로세스에서 사용 중입니다 (보통 yomitan-api 컴포넌트 — 브라우저가 실행한 Python 프로세스). 해당 프로세스를 종료하거나 Yomitan 고급 설정에서 Yomitan API를 비활성화한 후 Fushi API 서버를 다시 활성화하세요."
 }

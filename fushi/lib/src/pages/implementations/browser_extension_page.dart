@@ -11,6 +11,7 @@ import 'package:fushi/src/lookup/browser_extension_crx.dart';
 import 'package:fushi/src/lookup/browser_extension_installer.dart';
 import 'package:fushi/src/lookup/browser_extension_setup.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/browser_extension_host.dart';
 import 'package:fushi/src/models/module_id.dart'
     show BrowserExtensionInstallFlow, browserExtensionInstallFlowOn;
 import 'package:fushi/src/settings/settings_kit_core.dart';
@@ -496,16 +497,21 @@ class _BrowserExtensionPageState extends ConsumerState<BrowserExtensionPage>
   /// 重新加载）。浏览器侧指纹经 [BrowserExtensionHost.browserExtensionReportedBuild]
   /// （ValueNotifier）实时驱动。
   Widget _versionCard(AppModel appModel, String? build) {
-    return ValueListenableBuilder<String?>(
-      valueListenable:
-          appModel.browserExtensionHost.browserExtensionReportedBuild,
-      builder: (BuildContext context, String? reported, Widget? _) {
+    final BrowserExtensionHost host = appModel.browserExtensionHost;
+    return ListenableBuilder(
+      listenable: Listenable.merge(<Listenable>[
+        host.browserExtensionReportedBuild,
+        host.browserExtensionReportedPacked,
+      ]),
+      builder: (BuildContext context, Widget? _) {
+        final String? reported = host.browserExtensionReportedBuild.value;
         final bool mismatch =
             build != null && reported != null && build != reported;
         return _VersionBlock(
           bundled: build,
           loaded: reported,
           mismatch: mismatch,
+          packed: host.browserExtensionReportedPacked.value ?? false,
           onOpenExtensionsPage: _openExtensionsPage,
         );
       },
@@ -1155,12 +1161,16 @@ class _VersionBlock extends StatelessWidget {
     required this.bundled,
     required this.loaded,
     required this.mismatch,
+    required this.packed,
     required this.onOpenExtensionsPage,
   });
 
   final String? bundled;
   final String? loaded;
   final bool mismatch;
+
+  /// 从 .crx 安装的：重新加载没用，指引改成重新安装。
+  final bool packed;
   final VoidCallback onOpenExtensionsPage;
 
   @override
@@ -1179,7 +1189,9 @@ class _VersionBlock extends StatelessWidget {
     final Widget? status = mismatch
         ? _StatusPill(
             icon: FushiIcons.refresh,
-            label: t.browser_extension_version_reload_title,
+            label: packed
+                ? t.browser_extension_version_reinstall_title
+                : t.browser_extension_version_reload_title,
             color: fg,
           )
         : matched
@@ -1292,23 +1304,27 @@ class _VersionBlock extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: <Widget>[
                       Text(
-                        t.browser_extension_version_mismatch,
+                        packed
+                            ? t.browser_extension_version_reinstall
+                            : t.browser_extension_version_mismatch,
                         style: theme.textTheme.bodyMedium?.copyWith(
                           color: fg,
                           height: 1.45,
                         ),
                       ),
-                      const SizedBox(height: 12),
-                      FushiFilledButton.icon(
-                        style: _inverseButtonStyle(warn!),
-                        onPressed: onOpenExtensionsPage,
-                        icon: const FushiIcon(FushiIcons.openInNew, size: 18),
-                        label: Text(
-                          _stripTrailingColon(
-                            t.browser_extension_step_open_page,
+                      if (!packed) ...<Widget>[
+                        const SizedBox(height: 12),
+                        FushiFilledButton.icon(
+                          style: _inverseButtonStyle(warn!),
+                          onPressed: onOpenExtensionsPage,
+                          icon: const FushiIcon(FushiIcons.openInNew, size: 18),
+                          label: Text(
+                            _stripTrailingColon(
+                              t.browser_extension_step_open_page,
+                            ),
                           ),
                         ),
-                      ),
+                      ],
                     ],
                   ),
                 )

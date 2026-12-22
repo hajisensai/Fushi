@@ -74,6 +74,8 @@
   "browser_extension_version_label": "Versi ekstensi",
   "browser_extension_version_match": "Terbaru",
   "browser_extension_version_mismatch": "Ekstensi yang dimuat di browser Anda sudah usang. Siapkan ulang ekstensi jika perlu, lalu muat ulang dari halaman ekstensi browser Anda (chrome://extensions).",
+  "browser_extension_version_reinstall": "Ekstensi ini dipasang dari file .crx sehingga tidak dapat memperbarui diri. Siapkan ulang di halaman ekstensi browser Fushi, lalu pasang file .crx yang baru. Lakukan hal yang sama setelah mengubah kunci API atau port.",
+  "browser_extension_version_reinstall_title": "Perlu dipasang ulang",
   "browser_extension_version_reload_title": "Perlu dimuat ulang",
   "browser_extension_yomitan_port_conflict": "Port $port sedang digunakan oleh proses lain (biasanya komponen yomitan-api — proses Python yang diluncurkan oleh browser Anda). Akhiri proses tersebut, atau nonaktifkan API Yomitan di pengaturan lanjutan Yomitan, lalu aktifkan kembali server Fushi API."
 }

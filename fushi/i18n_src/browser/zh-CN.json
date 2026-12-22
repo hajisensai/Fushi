@@ -74,6 +74,8 @@
   "browser_extension_version_label": "扩展版本",
   "browser_extension_version_match": "已是最新",
   "browser_extension_version_mismatch": "浏览器中加载的扩展不是最新版本：如有需要先重新准备扩展，再到浏览器扩展管理页（chrome://extensions）点「重新加载」。",
+  "browser_extension_version_reinstall": "这份扩展是从 .crx 文件安装的，不会自动更新。请在 Fushi 的「浏览器扩展」页重新准备扩展，再安装新的 .crx 文件。改过 API 密钥或端口后也要这样重装一次。",
+  "browser_extension_version_reinstall_title": "需要重新安装",
   "browser_extension_version_reload_title": "需要重新加载",
   "browser_extension_yomitan_port_conflict": "端口 $port 正被其他进程占用（通常是浏览器拉起的 yomitan-api 组件，即一个 Python 进程）。可直接结束该进程，或在 Yomitan 高级设置中关闭 Yomitan API，然后重新开启 Fushi API 服务器。"
 }

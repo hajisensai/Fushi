@@ -664,7 +664,8 @@ async function refreshUpdateCard() {
   try {
     stale = (await chrome.storage.local.get('fushiUpdateStale')).fushiUpdateStale || null;
   } catch (_) { /* storage 不可用：按无 stale 渲染 */ }
-  const s = self.FUSHI_SELF_UPDATE.describeUpdateState(self.FUSHI_DEFAULTS, stale);
+  const packed = await self.FUSHI_SELF_UPDATE.detectPacked(chrome);
+  const s = self.FUSHI_SELF_UPDATE.describeUpdateState(self.FUSHI_DEFAULTS, stale, packed);
   titleEl.textContent = tr('opt_updTitle_title') + ' · ' + s.title;
   if (detailEl) detailEl.textContent = s.detail;
   if (buildEl) buildEl.textContent = s.build ? 'build ' + s.build : '';

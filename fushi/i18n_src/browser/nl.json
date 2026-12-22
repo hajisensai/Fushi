@@ -74,6 +74,8 @@
   "browser_extension_version_label": "Extensieversie",
   "browser_extension_version_match": "Up-to-date",
   "browser_extension_version_mismatch": "De extensie in je browser is verouderd. Bereid de extensie indien nodig opnieuw voor en herlaad deze vanuit je browser-extensiepagina (chrome://extensions).",
+  "browser_extension_version_reinstall": "Deze extensie is geïnstalleerd vanuit een .crx-bestand en kan zichzelf niet bijwerken. Bereid haar opnieuw voor op de pagina voor de browserextensie in Fushi en installeer daarna het nieuwe .crx-bestand. Doe dit ook na een wijziging van de API-sleutel of poort.",
+  "browser_extension_version_reinstall_title": "Opnieuw installeren nodig",
   "browser_extension_version_reload_title": "Herladen nodig",
   "browser_extension_yomitan_port_conflict": "Poort $port is in gebruik door een ander proces (meestal de yomitan-api-component — een Python-proces gestart door je browser). Beëindig dat proces, of schakel Yomitan API uit in de geavanceerde instellingen van Yomitan, en schakel de Fushi API-server opnieuw in."
 }

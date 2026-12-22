@@ -260,10 +260,15 @@ function decorateSubtitleFonts(fonts, base, token) {
 // BUG-1079：/api/extension/status 请求体统一自报「浏览器中实际加载的版本」
 // （FUSHI_DEFAULTS.build + manifest version）。此前写死 '{}'，app 端对浏览器里实际
 // 跑的是哪个 build 零感知。旧 app 忽略 body → 向后兼容。
+// installedPacked：这份扩展是不是从 .crx 安装的（self-update.js detectPacked），SW 启动时查一次。
+let installedPacked = null;
+const installKindReady = self.FUSHI_SELF_UPDATE
+  ? self.FUSHI_SELF_UPDATE.detectPacked(chrome).then((packed) => { installedPacked = packed; })
+  : Promise.resolve();
 function statusRequestBody() {
   try {
     return self.FUSHI_SELF_UPDATE.statusRequestBody(
-        FUSHI_DEFAULTS, chrome.runtime.getManifest().version);
+        FUSHI_DEFAULTS, chrome.runtime.getManifest().version, installedPacked);
   } catch (_) { return '{}'; }
 }
 
@@ -517,7 +522,7 @@ function fushiMergePopupCss(data) {
 // - 正在 Netflix 逐句回放录制 → 跳过（reload 会杀掉 offscreen 录制，等录完下次查词再说）。
 // BUG-1079：latch 不再是「永久静默」——每次心跳仍重新比对（决策抽成 self-update.js 的
 // 纯状态机）：已 reload 过仍不一致（浏览器拒绝 reload），或磁盘持续不是新版（用户从别的目录
-// 加载，reason='wrong-dir'）= 自更新失效，落 chrome.storage.local.fushiUpdateStale
+// 加载，reason='wrong-dir'），或扩展是从 .crx 安装的（reason='packed'，不跟磁盘走）= 自更新失效，落 chrome.storage.local.fushiUpdateStale
 // {remote, local, reason?} 供 action-popup 提示 + 图标角标；恢复一致时清除 stale 与角标。
 // app 当前 UI 语言（status 响应 `locale` / 查词响应 `appLocale`）落 chrome.storage.local.appLocale，
 // i18n.js 默认「跟随 Fushi」读它。同值不重复写（storage.onChanged 会惊动所有页面）。
@@ -696,12 +701,13 @@ async function maybeSelfReload(data) {
     rememberAppLocale(data && data.locale);
     const remote = data && data.extensionBuild;
     const local = FUSHI_DEFAULTS.build;
+    await installKindReady;
     const st = await chrome.storage.local.get(
         ['fushiReloadedForBuild', 'fushiUpdateStale', 'fushiDiskPending']);
     const decide = async (disk) => self.FUSHI_SELF_UPDATE.decide(
         // 批量制卡进行中（Netflix 录制 / YouTube 队列）都先不重载：reload 会把循环拦腰斩断。
         remote, local, st.fushiReloadedForBuild,
-        (await isOffscreenRecording()) || !!fushiYtBatch, disk);
+        (await isOffscreenRecording()) || !!fushiYtBatch, disk, installedPacked);
     let decision = await decide();
     if (decision.action === 'probe') {
       decision = await decide({
@@ -829,6 +835,7 @@ async function maybeReinjectAfterReload() {
 // 拉新。附带效果：这次请求也刷新 app 侧扩展 last-seen（连接检测据此判断「插件已正常启用」）。
 async function checkVersionOnStartup() {
   try {
+    await installKindReady; // 第一次自报就带上安装方式
     // BUG-1079：请求体自报 build/version（不再写死 '{}'），app 端据此显示「浏览器中
     // 实际加载的版本」并在与内置指纹不一致时给出更新提示。心跳每分钟走这里一次，
     // 401 / 连不上时顺带重读自动配置——app 改密钥 / 端口后 ≤1 分钟自愈。
