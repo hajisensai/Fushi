@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-22T17:17:20Z",
+ "generatedAt": "2026-12-22T20:03:46Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "47adb9deba26e288ad3d0a231cdd824b1550b0a7",
@@ -12,8 +12,8 @@
    "version": "3.4.2",
    "sha": "d3e75633c84f114708a304ffb15a06a2baee6562",
    "unknown": false,
-   "publishedAt": "2026-12-22T17:17:05Z",
-   "testflight": false,
+   "publishedAt": "2026-12-22T20:03:28Z",
+   "testflight": true,
    "baseSeq": 38624,
    "prs": [
     5487
@@ -30,16 +30,13 @@
      "state": "ok"
     },
     "windows": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51112462051"
+     "state": "ok"
     },
     "macos": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51112462051"
+     "state": "ok"
     },
     "ios": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51112462051"
+     "state": "ok"
     }
    }
   },
@@ -110,8 +107,8 @@
    "version": "3.4.2",
    "sha": "2be73b8c4f1fd69426ceaef7fbcafdcdbdeb925f",
    "unknown": false,
-   "publishedAt": "2026-12-22T10:14:21Z",
-   "testflight": true,
+   "publishedAt": "2026-12-22T10:13:59Z",
+   "testflight": false,
    "baseSeq": 38541,
    "prs": [
     5482
@@ -132,51 +129,12 @@
      "state": "ok"
     },
     "macos": {
-     "state": "ok"
-    },
-    "ios": {
-     "state": "ok"
-    }
-   }
-  },
-  {
-   "seq": 38541,
-   "version": "3.4.2",
-   "sha": "1613089a25df032f0776172319dc92a6d0b422f8",
-   "unknown": false,
-   "publishedAt": "2026-12-22T08:58:43Z",
-   "testflight": false,
-   "baseSeq": 38535,
-   "prs": [
-    5481,
-    5480
-   ],
-   "direct": [
-    {
-     "sha": "3d8ddbc286e49ecd524e16c8003de53cb3941e00",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "93ab3a3fb2661a4b7f711a4bfd2769903bb6d500",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
      "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51004629348"
-    },
-    "windows": {
-     "state": "ok"
-    },
-    "macos": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51004629254"
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51008148174"
     },
     "ios": {
      "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51004629254"
+     "url": "https://github.com/hajisensai/Fushi/actions/runs/51008148174"
     }
    }
   }
@@ -215,24 +173,6 @@
    "mergedAt": "2026-12-22T10:26:02Z",
    "additions": 8228,
    "deletions": 784,
-   "labels": []
-  },
-  "5480": {
-   "number": 5480,
-   "title": "docs(agent-rules): 开发中连定向 dart analyze 也不跑",
-   "author": "W1ght",
-   "mergedAt": "2026-12-22T06:39:40Z",
-   "additions": 9,
-   "deletions": 9,
-   "labels": []
-  },
-  "5481": {
-   "number": 5481,
-   "title": "fix(ai): 回复被输出上限截断时不执行参数残缺的工具调用（BUG-6288）",
-   "author": "W1ght",
-   "mergedAt": "2026-12-22T07:53:09Z",
-   "additions": 193,
-   "deletions": 16,
    "labels": []
   },
   "5482": {
