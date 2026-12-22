@@ -38,6 +38,7 @@ void main() {
     );
     expect(fallback.items.map((SettingsItem i) => i.id).toList(), <String>[
       'models.tts_fallback_voice',
+      'models.tts_fallback_languages',
       'models.tts_fallback_speed',
     ]);
     expect(fallback.footer, t.models_tts_usage);

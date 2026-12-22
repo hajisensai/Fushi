@@ -116,14 +116,14 @@ String ttsFallbackVoiceSettingSummary({
   required String? systemEngineName,
 }) {
   final String summary = miningTtsFallbackSummary(
-    choice: miningTtsFallbackVoiceOf(prefs),
+    choice: miningTtsFallbackVoiceOf(prefs, contentLanguage: lookupLanguage),
     presets: presets,
     descriptorOf: descriptorOf,
     systemEngineName: systemEngineName,
   );
   final bool lookupDiffers =
       effectiveLookupTtsFallbackVoice(prefs, lookupLanguage: lookupLanguage) !=
-      miningTtsFallbackVoiceOf(prefs);
+      miningTtsFallbackVoiceOf(prefs, contentLanguage: lookupLanguage);
   return lookupDiffers
       ? '$summary\n${t.models_tts_fallback_lookup_default_off}'
       : summary;
@@ -134,6 +134,9 @@ Future<MiningTtsFallbackVoice?> showMiningTtsFallbackVoicePicker(
   BuildContext context,
   TtsServices services, {
   required MiningTtsFallbackVoice current,
+  String? languageLabel,
+  bool inheritsGeneral = false,
+  Future<void> Function()? onInherit,
 }) async {
   final List<TtsVoicePreset> presets = services.store.loadPresets();
   final TtsVoicePreview preview = TtsVoicePreview();
@@ -148,15 +151,26 @@ Future<MiningTtsFallbackVoice?> showMiningTtsFallbackVoicePicker(
       final String? id = MiningTtsFallbackVoice.parse(wire).presetId;
       return id == null ? null : button(id);
     },
-    title: t.models_tts_fallback_voice,
+    title: languageLabel ?? t.models_tts_fallback_voice,
     icon: FushiIcons.voice,
-    selected: current.wire,
-    options: miningTtsFallbackChoiceOptions(
-      presets: presets,
-      descriptorOf: (String id) => services.registry[id],
-      systemEngineName: systemTtsEngineName(),
-    ),
+    selected: inheritsGeneral ? '#inherit' : current.wire,
+    options: <FushiChoiceOption<String>>[
+      if (onInherit != null)
+        FushiChoiceOption<String>(
+          value: '#inherit',
+          label: t.models_tts_fallback_inherit,
+        ),
+      ...miningTtsFallbackChoiceOptions(
+        presets: presets,
+        descriptorOf: (String id) => services.registry[id],
+        systemEngineName: systemTtsEngineName(),
+      ),
+    ],
   ).whenComplete(preview.dispose);
+  if (picked == '#inherit' && onInherit != null) {
+    await onInherit();
+    return null;
+  }
   if (picked == null) return null;
   if (picked == kMiningTtsFallbackManageValue) {
     if (context.mounted) await openTtsVoiceSettingsPage(context, services);

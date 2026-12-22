@@ -14,7 +14,10 @@ import 'package:fushi_engine/media/media_pref_keys.dart'
 import 'package:fushi/src/models/popup_header_buttons.dart'
     show kPopupHeaderButtonsPrefKey;
 import 'package:fushi/src/models/preference_keys.dart'
-    show kMiningTtsFallbackVoicePref, kWorkProfileSessionPrefKey;
+    show
+        kMiningTtsFallbackVoicePref,
+        kTtsLanguageVoicesPref,
+        kWorkProfileSessionPrefKey;
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository;
 import 'package:fushi/src/models/theme_notifier.dart' show ThemeNotifier;
@@ -303,6 +306,7 @@ class WorkProfileScope extends ChangeNotifier
   /// 先改清扫口径（BUG-6006 ③）。
   static const Set<String> workParkedDeviceLocalPrefKeys = <String>{
     kMiningTtsFallbackVoicePref,
+    kTtsLanguageVoicesPref,
   };
 
   /// 作品会话覆盖层接管的全部偏好键：作品级键（[isWorkScopedPrefKey]）+ 随作品走的停放键
