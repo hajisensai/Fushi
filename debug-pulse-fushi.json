@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-22T09:10:57Z",
+ "generatedAt": "2026-12-22T09:18:46Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "2be73b8c4f1fd69426ceaef7fbcafdcdbdeb925f",
@@ -12,7 +12,7 @@
    "version": "3.4.2",
    "sha": "1613089a25df032f0776172319dc92a6d0b422f8",
    "unknown": false,
-   "publishedAt": "2026-12-22T08:58:44Z",
+   "publishedAt": "2026-12-22T09:18:30Z",
    "testflight": true,
    "baseSeq": 38535,
    "prs": [
@@ -32,8 +32,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51004629348"
+     "state": "ok"
     },
     "windows": {
      "state": "ok"
@@ -154,46 +153,6 @@
      "url": "https://github.com/hajisensai/Fushi/actions/runs/50765527793"
     }
    }
-  },
-  {
-   "seq": 38399,
-   "version": "3.4.2",
-   "sha": "fa07e5ffa7eb3c5b808c57cca081ad73e9d9d577",
-   "unknown": false,
-   "publishedAt": "2026-12-21T09:20:01Z",
-   "testflight": false,
-   "baseSeq": 38349,
-   "prs": [
-    5458
-   ],
-   "direct": [
-    {
-     "sha": "d3abed131499043886461efb5e66553657466d75",
-     "subject": "chore(readme): refresh development activity chart [skip ci]"
-    },
-    {
-     "sha": "2d9f628b1c12ad54f5982ada2266778289f99b19",
-     "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
-    },
-    "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50753623275"
-    },
-    "macos": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50753623275"
-    },
-    "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50753623275"
-    }
-   }
   }
  ],
  "pending": {
@@ -223,21 +182,12 @@
     "url": "https://github.com/hajisensai/Fushi/actions/runs/51008148174"
    },
    "ios": {
-    "state": "queued",
+    "state": "building",
     "url": "https://github.com/hajisensai/Fushi/actions/runs/51008148174"
    }
   }
  },
  "prs": {
-  "5458": {
-   "number": 5458,
-   "title": "集成维护者修复：反馈追踪、测试静音、iOS SDK、下载与归档",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-21T07:43:13Z",
-   "additions": 7841,
-   "deletions": 957,
-   "labels": []
-  },
   "5463": {
    "number": 5463,
    "title": "修复九项历史反馈：跨配置文件保护、复习导入与同步、换库和播放",
