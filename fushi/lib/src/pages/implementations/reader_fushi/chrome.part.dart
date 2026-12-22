@@ -1887,8 +1887,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 把一串按钮按 [_readerControlGroup] 切成相邻同组的若干组。
   List<List<FushiToolbarItem>> _groupedToolbarItems(
-    Iterable<ReaderControlItem> items,
-  ) {
+    Iterable<ReaderControlItem> items, {
+    bool inBottomBar = false,
+  }) {
     final List<List<FushiToolbarItem>> groups = <List<FushiToolbarItem>>[];
     int? last;
     for (final ReaderControlItem item in items) {
@@ -1898,7 +1899,9 @@ extension _ReaderChrome on _ReaderFushiPageState {
         groups.add(<FushiToolbarItem>[]);
         last = g;
       }
-      groups.last.add(_toolbarItem(_readerControlAction(item)));
+      groups.last.add(
+        _toolbarItem(_readerControlAction(item, inBottomBar: inBottomBar)),
+      );
     }
     return groups;
   }
@@ -1987,7 +1990,14 @@ extension _ReaderChrome on _ReaderFushiPageState {
 
   /// 一颗按钮的动作描述（图标按运行态、文案带快捷键、pinned 决定窄窗是否折进 ⋮）。
   /// 布局只决定它在哪个槽；这里是「按下去干什么」的唯一真相源。
-  ReaderHeaderAction _readerControlAction(ReaderControlItem item) {
+  ///
+  /// [inBottomBar]：这颗画在底栏（播放条 / 悬浮工具栏），上一句 / 下一句跟随「反转底栏
+  /// 前进后退按钮」——与播放条自带那两颗同一实现（[audiobookSkipKeys]）：箭头不动，动作
+  /// 与名称互换。顶栏、悬浮球上的不跟随（那是底栏的设置）。
+  ReaderHeaderAction _readerControlAction(
+    ReaderControlItem item, {
+    bool inBottomBar = false,
+  }) {
     final bool lyrics = _lyrics.mode;
     switch (item) {
       case ReaderControlItem.back:
@@ -2146,28 +2156,24 @@ extension _ReaderChrome on _ReaderFushiPageState {
       // （页面经 [ReaderAudiobookBinding] 的 chrome 监听在播放态翻转时重建）。渲染门保证
       // 这里的控制器非空。
       case ReaderControlItem.audiobookPrev:
-        final int skip = ReaderFushiSource.instance.skipActionSeconds;
-        return ReaderHeaderAction(
-          icon: skip == 0 ? FushiIcons.skipPrevious : FushiIcons.fastRewind,
-          label: skip == 0 ? t.prev_sentence : '-${skip}s',
-          semanticsId: 'fushi.reader.control.audiobook_prev',
-          onPressed: () => unawaited(
-            skip == 0
-                ? _audiobook.controller!.skipToPrevCue()
-                : _audiobook.controller!.seekRelative(-skip),
-          ),
-        );
       case ReaderControlItem.audiobookNext:
-        final int skip = ReaderFushiSource.instance.skipActionSeconds;
+        final bool previous = item == ReaderControlItem.audiobookPrev;
+        final ({AudiobookSkipKey left, AudiobookSkipKey right}) keys =
+            audiobookSkipKeys(
+              controller: _audiobook.controller!,
+              skipActionSeconds: ReaderFushiSource.instance.skipActionSeconds,
+              invertSkip:
+                  inBottomBar &&
+                  ReaderFushiSource.instance.invertAudiobookSkipDirection,
+            );
+        final AudiobookSkipKey key = previous ? keys.left : keys.right;
         return ReaderHeaderAction(
-          icon: skip == 0 ? FushiIcons.skipNext : FushiIcons.fastForward,
-          label: skip == 0 ? t.next_sentence : '+${skip}s',
-          semanticsId: 'fushi.reader.control.audiobook_next',
-          onPressed: () => unawaited(
-            skip == 0
-                ? _audiobook.controller!.skipToNextCue()
-                : _audiobook.controller!.seekRelative(skip),
-          ),
+          icon: key.icon,
+          label: key.tooltip,
+          semanticsId: previous
+              ? 'fushi.reader.control.audiobook_prev'
+              : 'fushi.reader.control.audiobook_next',
+          onPressed: key.onPressed,
         );
       case ReaderControlItem.audiobookPlayPause:
         final bool playing = _audiobook.controller!.isPlaying;
@@ -2271,6 +2277,15 @@ extension _ReaderChrome on _ReaderFushiPageState {
             // TODO-830: per-reader 功能反转（getter 内部走 readerSettings?
             // 分层，否则退化全局）；与 reversed 的位置镜像维度正交。
             invertSkip: ReaderFushiSource.instance.invertAudiobookSkipDirection,
+            omitKeys: _audiobookKeysInBottomSlots(),
+            leading: _bottomSlotBarButtons(
+              ReaderControlSlot.bottomLeft,
+              only: (ReaderControlItem item) => item.audiobookBarKey != null,
+            ),
+            center: _bottomSlotBarButtons(
+              ReaderControlSlot.bottomCenter,
+              only: (ReaderControlItem item) => item.audiobookBarKey != null,
+            ),
             // 桌面端：播放条唤出时覆盖状态行，阅读追踪 / 进度并进条右端。
             // 底栏槽位里的按钮并进播放条右端（播放条在场时底栏只有这一条），
             // 状态读数仍在最右——它单独走 trailingStatus，拿到条尾真实剩余宽度
@@ -2286,17 +2301,38 @@ extension _ReaderChrome on _ReaderFushiPageState {
     );
   }
 
+  /// 用户摆进底栏槽位 [slot] 的按钮，[only] 筛掉不在这里画的。
+  List<Widget> _bottomSlotBarButtons(
+    ReaderControlSlot slot, {
+    required bool Function(ReaderControlItem item) only,
+  }) => <Widget>[
+    for (final ReaderControlItem item in _renderableControlsIn(slot))
+      if (item != ReaderControlItem.title && only(item))
+        _readerControlButton(_readerControlAction(item, inBottomBar: true)),
+  ];
+
+  /// 用户单独摆进底栏的播放条自带键（上一句 / 播放 / 下一句 / 跟随）：按用户摆的位置画，
+  /// 播放条就不再画自己那颗，两种底栏样式同一条规则（拍板 CfPoi106am-layout）。没单独摆的
+  /// 仍由播放条画，哪颗都不会两份、也不会一份都没有。
+  Set<AudiobookBarKey> _audiobookKeysInBottomSlots() => <AudiobookBarKey>{
+    for (final ReaderControlSlot slot in ReaderControlSlot.values)
+      if (slot.isBottom)
+        for (final ReaderControlItem item in _renderableControlsIn(slot))
+          ?item.audiobookBarKey,
+  };
+
+  /// 播放条右端：右槽的全部按钮，以及左 / 中槽里除传输键之外的（传输键在条上有自己的
+  /// 位置，见 [AudiobookPlayBar.leading]；其余的放不下时在这里横滚）。
   Widget? _buildAudiobookBarTrailing() {
-    // 2026-10 体验优化：播放条自带 上一句 / 播放暂停 / 下一句 / 跟随 四颗键，
-    // 底栏槽位里同语义的传输键再并进来就是同一行两份（窄屏还会挤爆）。这里滤掉
-    // 与播放条重复的那几颗；±10s 播放条没有，用户拖进底栏就照常保留。
     final List<Widget> buttons = <Widget>[
       for (final ReaderControlSlot slot in ReaderControlSlot.values)
         if (slot.isBottom)
-          for (final ReaderControlItem item in _renderableControlsIn(slot))
-            if (item != ReaderControlItem.title &&
-                !_isDuplicatedByAudiobookPlayBar(item))
-              _readerControlButton(_readerControlAction(item)),
+          ..._bottomSlotBarButtons(
+            slot,
+            only: (ReaderControlItem item) =>
+                slot == ReaderControlSlot.bottomRight ||
+                item.audiobookBarKey == null,
+          ),
       // TTS 朗读：播放条上直接换声音（不必进面板 / 设置页）。
       if (_ttsReadAlong != null)
         _readerControlButton(
@@ -2314,14 +2350,6 @@ extension _ReaderChrome on _ReaderFushiPageState {
     if (buttons.isEmpty) return null;
     return Row(mainAxisSize: MainAxisSize.min, children: buttons);
   }
-
-  /// 2026-10 体验优化：[AudiobookPlayBar] 自带的传输键（上一句 / 播放暂停 /
-  /// 下一句 / 跟随）。语义与 [_readerControlAction] 的同名分支逐颗对齐，所以
-  /// 播放条在场时底栏槽位里的这几颗是纯重复。
-  bool _isDuplicatedByAudiobookPlayBar(ReaderControlItem item) =>
-      item.isAudiobookTransport &&
-      item != ReaderControlItem.audiobookSeekBack &&
-      item != ReaderControlItem.audiobookSeekForward;
 
   /// 悬浮球的阅读器场景按钮（docs/specs/2026-09-28-floating-ball.md）：按钮布局
   /// 里的每颗按钮（书名除外）都能放进球，放哪几颗由 设置 → 悬浮球 → 阅读器 决定
@@ -3525,12 +3553,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
         ReaderControlSlot.bottomCenter,
         ReaderControlSlot.bottomRight,
       ])
-        ..._groupedToolbarItems(
-          _renderableControlsIn(slot).where(
-            (ReaderControlItem item) =>
-                ctrl == null || !_isDuplicatedByAudiobookPlayBar(item),
-          ),
-        ),
+        ..._groupedToolbarItems(_renderableControlsIn(slot), inBottomBar: true),
     ];
     final bool hasDock = dock.any((List<FushiToolbarItem> g) => g.isNotEmpty);
     if (ctrl == null && !hasDock) return const SizedBox.shrink();
@@ -3543,6 +3566,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
             key: const ValueKey<String>('fushi_play_bar'),
             controller: ctrl,
             showPlayButton: true,
+            omitKeys: _audiobookKeysInBottomSlots(),
             coverPath: _session.coverFilePath,
             chapterLabel: _lyrics.mode ? null : _currentChapterLabel(),
             skipActionSeconds: ReaderFushiSource.instance.skipActionSeconds,
