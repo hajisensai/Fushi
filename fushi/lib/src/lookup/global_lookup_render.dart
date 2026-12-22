@@ -78,6 +78,20 @@ class GlobalLookupFrameSettingsJs {
   String get combined => '$staticHeadJs$entriesJs$staticTailJs$renderJs';
 }
 
+/// 查词窗上的一句提示（没有选中文字、取词失败……）：没有词条可显示，但用户触发了
+/// 查词，必须看得到结果。画在与「没有结果」同一个空态里（popup.js `renderPopup`）。
+class OverlayNotice {
+  const OverlayNotice({required this.title, this.hint});
+
+  final String title;
+  final String? hint;
+
+  Map<String, Object?> toRenderMap() => <String, Object?>{
+    'title': title,
+    'hint': hint,
+  };
+}
+
 GlobalLookupFrameSettingsJs buildFrameSettingsJsParts({
   required BuildContext context,
   required AppModel appModel,
@@ -86,6 +100,7 @@ GlobalLookupFrameSettingsJs buildFrameSettingsJsParts({
   bool advancedMiningHandoff = false,
   bool preMineSentenceEdit = false,
   SourceLookupStrip? sourceStrip,
+  OverlayNotice? notice,
 }) {
   final PopupStaticSettingsJs staticSettings = buildPopupStaticSettingsJs(
     appModel: appModel,
@@ -139,6 +154,10 @@ GlobalLookupFrameSettingsJs buildFrameSettingsJsParts({
   final String sourceStripJson = sourceStrip == null
       ? 'null'
       : jsonEncode(sourceStrip.toRenderMap());
+  // 提示卡同理每次都写（没有提示写 null），不留到下一张卡。
+  final String noticeJson = notice == null
+      ? 'null'
+      : jsonEncode(notice.toRenderMap());
   // 在 iframe 内的 renderPopup 之前写入。覆盖预热后的首帧、栈内复用和异步取回，
   // 不改变共享字体静态段的 revision。
   final OverlayPopupBridgeHost host = OverlayPopupBridgeHost(
@@ -154,6 +173,7 @@ GlobalLookupFrameSettingsJs buildFrameSettingsJsParts({
     window.advancedMiningEnabled = $advancedMiningHandoff;
     window.__fushiPreMineSentenceEdit = $preMineSentenceEdit;
     window.__fushiSourceStrip = $sourceStripJson;
+    window.__fushiNotice = $noticeJson;
     if (window.resetSentenceContextMirror) window.resetSentenceContextMirror();
     if (window.resetSelectedDictionaries) window.resetSelectedDictionaries();
     window.renderPopup && window.renderPopup();
@@ -313,6 +333,7 @@ class GlobalLookupFramePayload {
     required this.result,
     this.anchorRect,
     this.sourceStrip,
+    this.notice,
   });
 
   final GlobalLookupFrame frame;
@@ -320,6 +341,9 @@ class GlobalLookupFramePayload {
 
   /// 这张卡顶部的源文本条（只有整段文字查词的根卡有，见 [SourceLookupStrip]）。
   final SourceLookupStrip? sourceStrip;
+
+  /// 这张卡只是一句提示时的内容（见 [OverlayNotice]）；普通查词为 null。
+  final OverlayNotice? notice;
 
   /// Screen-space CSS px anchor rect (selection / clicked word). Null when the
   /// caller has no anchor yet (placeholder cascade offset is used instead).
@@ -600,6 +624,7 @@ StackRenderScript buildStackRenderScript({
       advancedMiningHandoff: advancedMiningHandoff,
       preMineSentenceEdit: preMineSentenceEdit,
       sourceStrip: p.sourceStrip,
+      notice: p.notice,
     );
     final Map<String, Object?> map = p.frame.toRenderMap();
     map['theme'] = shellTheme;

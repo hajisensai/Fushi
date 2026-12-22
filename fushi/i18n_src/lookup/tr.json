@@ -36,6 +36,7 @@
   "lookup_hover_leave_resume_hint": "Üzerine gelerek yapılan aramadan sonra işaretçiyi altyazıdan ve arama penceresinden uzaklaştırmak pencereyi kapatır ve oynatmayı sürdürür",
   "lookup_idle_hint": "Yukarıya yazın, panodan yapıştırın veya son kelimelerden birini seçin.",
   "lookup_idle_title": "Bir kelime arayın",
+  "lookup_overlay_unavailable": "Arama penceresi başlatılamadı. Fushi'yi yeniden başlatıp tekrar deneyin.",
   "lookup_page_auto_show_keyboard": "Arama açılırken arama kutusuna odaklan",
   "lookup_page_auto_show_keyboard_hint": "Opening Lookup or clearing a search puts the cursor in the search box (on phones this pops up the keyboard). When off, tap the search box to type",
   "lookup_page_hide_keyboard": "Klavyeyi gizle",
@@ -47,5 +48,9 @@
   "lookup_popup_ui_scale_hint": "Açılır pencere içeriğini ve düğmelerini uygulama arayüz boyutunun üzerine ölçekler; açılır pencere boyutu değişmez",
   "lookup_recent_searches": "Son aramalar",
   "lookup_resume_restart_sentence": "Aramadan sonra cümleyi baştan başlat",
-  "lookup_resume_restart_sentence_hint": "When the dictionary closes, replay the looked-up sentence from its start instead of continuing mid-sentence"
+  "lookup_resume_restart_sentence_hint": "When the dictionary closes, replay the looked-up sentence from its start instead of continuing mid-sentence",
+  "lookup_selection_empty_hint": "Diğer uygulamada metin seçip yeniden deneyin. Zaten seçiliyse o uygulama Fushi'nin metni okumasına izin vermiyor: metni kopyalayıp panodan arayın.",
+  "lookup_selection_empty_title": "Metin seçilmedi",
+  "lookup_selection_failed_clipboard_busy": "Pano başka bir uygulama tarafından kullanılıyor. Birazdan yeniden deneyin.",
+  "lookup_selection_failed_title": "Seçilen metin okunamadı"
 }

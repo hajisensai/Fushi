@@ -12083,11 +12083,15 @@ window.renderPopup = function() {
         // M3E 空态：主题色 tonal 色块里的 search_off 矢量图标 + 标题 + 可选建议，
         // 整块在容器里水平垂直居中（.no-results 跨满所有分栏，见 popup.css）。旧版
         // 是一枚彩色 emoji 放大镜，各平台字形不同、不随主题变色。
-        const hint = window._noResultsHint;
+        // 应用外查词窗的提示卡（没有选中文字 / 取词失败）：同一个空态，文字换成宿主
+        // 每次渲染写进 window.__fushiNotice 的那句（global_lookup_render.dart）。
+        const notice = window.__fushiNotice;
+        const hint = notice ? notice.hint && escapeHtmlAttribute(notice.hint) : window._noResultsHint;
+        const title = notice ? escapeHtmlAttribute(notice.title) : (window._noResultsMessage || 'No results found.');
         const ui = uiTextAttrs();
         container.innerHTML = '<div class="no-results">'
             + '<div class="no-results-icon">' + iconSvg('searchOff') + '</div>'
-            + '<div class="no-results-title"' + ui + '>' + (window._noResultsMessage || 'No results found.') + '</div>'
+            + '<div class="no-results-title"' + ui + '>' + title + '</div>'
             + (hint ? '<div class="no-results-hint"' + ui + '>' + hint + '</div>' : '')
             + '</div>';
         window._renderedGlossaryCounts = [];

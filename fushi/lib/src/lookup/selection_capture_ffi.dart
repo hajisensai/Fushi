@@ -27,6 +27,31 @@ typedef _KeybdEventNative =
 typedef _KeybdEventDart =
     void Function(int bVk, int bScan, int dwFlags, int dwExtraInfo);
 
+/// 取前台选区**失败**的原因。「没有选中文字」不是失败：那时捕获返回 null。
+enum SelectionCaptureFailure {
+  /// 剪贴板一直被别的程序占着，存 / 清 / 读都做不成。
+  clipboardBusy,
+
+  /// 本机没有取词能力（user32 没装上、runner 没注册通道）。
+  unavailable,
+
+  /// 原生取词通道报错。
+  native,
+}
+
+/// 取前台选区失败。与「没有选中文字」（null）分开，调用方才能给出不同的提示。
+/// [cause] 是平台原始异常，只含错误码 / 说明，不含选中的正文。
+class SelectionCaptureException implements Exception {
+  const SelectionCaptureException(this.failure, [this.cause]);
+
+  final SelectionCaptureFailure failure;
+  final Object? cause;
+
+  @override
+  String toString() =>
+      'SelectionCaptureException(${failure.name}${cause == null ? '' : ': $cause'})';
+}
+
 abstract final class SelectionCapture {
   static final DynamicLibrary? _user32 = Platform.isWindows
       ? DynamicLibrary.open('user32.dll')
@@ -101,10 +126,16 @@ abstract final class SelectionCapture {
     bool Function()? stillWanted,
   }) => _runClipboardExclusive<T>(body, stillWanted: stillWanted);
 
+  /// 只给测试：替换 [captureForegroundSelection] 的取词动作（真实动作会对跑测试的
+  /// 这台机器注入 Ctrl+C）。
+  @visibleForTesting
+  static Future<String?> Function()? debugCaptureOverride;
+
   /// Saves the clipboard, clears it, injects a clean Ctrl+C so the foreground
   /// app copies its current selection, reads it back, then restores the
   /// previous clipboard text. Returns the selected text, or null if nothing was
-  /// captured.
+  /// captured (nothing selected, or the app ignored the copy). Throws
+  /// [SelectionCaptureException] when the capture itself could not be done.
   ///
   /// 并发安全：多次重叠调用按到达顺序**串行**执行（见 [_clipboardCaptureGate]）。
   ///
@@ -115,6 +146,8 @@ abstract final class SelectionCapture {
   static Future<String?> captureForegroundSelection({
     bool Function()? stillWanted,
   }) async {
+    final Future<String?> Function()? override = debugCaptureOverride;
+    if (override != null) return override();
     if (Platform.isMacOS || Platform.isLinux) {
       // macOS: the Runner does the whole transaction natively
       // (SelectionCaptureMac.swift: AX selected text → synthetic ⌘C + pasteboard
@@ -134,47 +167,82 @@ abstract final class SelectionCapture {
         'capture: unsupported (windows=${Platform.isWindows} '
         'ffi=${_keybdEvent != null})',
       );
-      return null;
+      throw const SelectionCaptureException(
+        SelectionCaptureFailure.unavailable,
+      );
     }
     return _runClipboardExclusive(
-      _captureForegroundSelectionExclusive,
+      () => _captureViaClipboard(_injectCleanCopy),
       stillWanted: stillWanted,
     );
   }
 
   /// [captureForegroundSelection] 的事务体。**只允许经那道闸门调用**——直接调它
   /// 就绕过了串行保证。
-  static Future<String?> _captureForegroundSelectionExclusive() async {
-    final String? oldText = (await Clipboard.getData(
-      Clipboard.kTextPlain,
-    ))?.text;
+  ///
+  /// 剪贴板是全局单资源，别的程序随时可能短暂占着它，这时引擎的读写抛
+  /// [PlatformException]。轮询里读不到就下一拍再读——源程序正在往里写的那几毫秒
+  /// 本来就读不到，旧实现在这里直接抛出，选中了也查不到词，还把用户原来的剪贴板
+  /// 丢在被清空的状态（BUG-6296）。一直读不到才算失败。
+  static Future<String?> _captureViaClipboard(
+    void Function() injectCopy,
+  ) async {
+    final String? oldText;
+    try {
+      oldText = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+      await Clipboard.setData(const ClipboardData(text: ''));
+    } on PlatformException catch (e) {
+      throw SelectionCaptureException(SelectionCaptureFailure.clipboardBusy, e);
+    }
+
+    injectCopy();
 
     String? captured;
-    await Clipboard.setData(const ClipboardData(text: ''));
-
-    _injectCleanCopy();
-
+    PlatformException? readError;
     // Bounded poll: the Windows clipboard update is async and may be briefly
     // locked by the source app (BUG-114: the copying process may still hold
     // the clipboard handle for a few ms). ~600ms ceiling.
     for (int i = 0; i < 24; i++) {
       await Future<void>.delayed(const Duration(milliseconds: 25));
-      final String? now = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+      final String? now;
+      try {
+        now = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+        readError = null;
+      } on PlatformException catch (e) {
+        readError = e;
+        continue;
+      }
       if (now != null && now.isNotEmpty) {
         captured = now;
         break;
       }
     }
     if (oldText != null && oldText.isNotEmpty && captured != oldText) {
-      await Clipboard.setData(ClipboardData(text: oldText));
+      try {
+        await Clipboard.setData(ClipboardData(text: oldText));
+      } on PlatformException catch (e) {
+        // 选区已经读到（或结论已定），还原失败不改变这次取词的结果，但要留痕。
+        glog('capture: clipboard restore FAILED ${e.code}');
+      }
     }
     // 隐私：绝不把选中/剪贴板正文写进 glog——只记长度与成功/失败。
     glog(
       'capture: clipboard ok=${captured != null && captured.isNotEmpty} '
       'len=${captured?.length ?? 0} (oldLen=${oldText?.length ?? 0})',
     );
+    if (captured == null && readError != null) {
+      throw SelectionCaptureException(
+        SelectionCaptureFailure.clipboardBusy,
+        readError,
+      );
+    }
     return captured;
   }
+
+  /// 只给测试：用 [injectCopy] 代替真实的 Ctrl+C 注入跑一遍剪贴板事务。
+  @visibleForTesting
+  static Future<String?> debugCaptureViaClipboard(void Function() injectCopy) =>
+      _captureViaClipboard(injectCopy);
 
   /// TODO-1030 M0 — captures the foreground app's current selection PLUS its
   /// surrounding context (Windows UI Automation and macOS Accessibility/AX via
@@ -304,7 +372,8 @@ abstract final class SelectionCapture {
   }
 
   /// macOS / Linux body of [captureForegroundSelection] (runs inside the
-  /// clipboard gate). Never throws: any native error resolves to null.
+  /// clipboard gate). Null = nothing selected; a native error throws
+  /// [SelectionCaptureException].
   static Future<String?> _captureForegroundSelectionNative() async {
     try {
       final Map<Object?, Object?>? reply = await _foregroundSelectionChannel
@@ -316,9 +385,10 @@ abstract final class SelectionCapture {
         'trusted=${reply?['trusted']} len=${text.length}',
       );
       return text.isEmpty ? null : text;
-    } catch (e) {
-      glog('capture(native): EXCEPTION ${e.runtimeType}');
-      return null;
+    } on MissingPluginException catch (e) {
+      throw SelectionCaptureException(SelectionCaptureFailure.unavailable, e);
+    } on PlatformException catch (e) {
+      throw SelectionCaptureException(SelectionCaptureFailure.native, e);
     }
   }
 
