@@ -875,12 +875,39 @@ class RegistryRulesTest(FixtureTest):
         )
         crate = native_crates.by_name(native_crates.load(self.tmp), "fushi_a")
         self.assertEqual(sorted(native_crates.abi_expected(self.tmp, crate)), expected)
-        # --without drops a directory's declarations (fushi_music's plugin bindings on iOS), nothing else.
+        # --platform drops what `platforms.<p>.without` names (fushi_music's plugin bindings on iOS), nothing else.
         self.write("packages/fushi_a/lib/src/plugin/p.dart", f"final p = {self._fn('fa_plugin_only')};\n")
         self.assertIn("fa_plugin_only", self.tool("abi-expected", "fushi_a").stdout.decode().split())
-        self.assertNotIn(
-            "fa_plugin_only", self.tool("abi-expected", "fushi_a", "--without", "src/plugin").stdout.decode().split()
+        self._link_into_umbrella(["src/plugin"])
+        without = self.tool("abi-expected", "fushi_a", "--platform", "ios").stdout.decode().split()
+        self.assertEqual(without, expected)
+
+    def _link_into_umbrella(self, without: list) -> None:
+        self.registry["crates"][0]["platforms"]["ios"] = {"via": "fushi_a", "required": "always", "without": without}
+        self.write_registry()
+
+    def test_platform_without_symbols_must_be_absent_from_the_artifact(self) -> None:
+        # App Store split: a cargo feature left on would ship the restricted code with every expected symbol present.
+        self._abi_fixture()
+        self.write("packages/fushi_a/lib/plugin.dart", f"final p = {self._fn('fa_plugin_only')};\n")
+        self._link_into_umbrella(["plugin.dart"])
+        clean = "\n".join(self.tool("abi-expected", "fushi_a", "--platform", "ios").stdout.decode().split())
+        verify = [sys.executable, str(self.tmp / "tool/native_crates.py"), "abi-verify", "fushi_a", "--artifact", "x"]
+        ok = subprocess.run([*verify, "--platform", "ios"], input=clean, capture_output=True, text=True)
+        self.assertEqual(ok.returncode, 0, ok.stderr)
+        dirty = subprocess.run(
+            [*verify, "--platform", "ios"], input=clean + "\nfa_plugin_only\n", capture_output=True, text=True
         )
+        self.assertEqual(dirty.returncode, 1)
+        self.assertIn("exports: fa_plugin_only", dirty.stderr)
+        # Every other platform must carry it.
+        self.assertEqual(subprocess.run(verify, input=clean, capture_output=True, text=True).returncode, 1)
+        crate = native_crates.by_name(native_crates.load(self.tmp), "fushi_a")
+        self.assertEqual(native_crates._check_without(self.tmp, crate), [])
+        self._link_into_umbrella(["gone.dart", "src/spec.dart"])
+        crate = native_crates.by_name(native_crates.load(self.tmp), "fushi_a")
+        problems = "\n".join(native_crates._check_without(self.tmp, crate))
+        self.assertIn("lib/gone.dart does not exist", problems)
 
     def test_abi_expected_refuses_a_collapsed_scan(self) -> None:
         self._abi_fixture()

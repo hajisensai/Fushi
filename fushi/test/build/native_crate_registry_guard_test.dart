@@ -1092,7 +1092,7 @@ void main() {
         test('${c.name}：macOS 包里那份的导出符号核对', () {
           final RegExp verify = RegExp(
             'native/${RegExp.escape(c.name)}'
-            r'/verify_abi\.sh(?: --no-plugin)? "\$dylib" nm',
+            r'/verify_abi\.sh "\$dylib" nm',
           );
           for (final String name in desktop) {
             final NativeWorkflowJob job = entries[name]!['macos']!;
@@ -1118,7 +1118,7 @@ void main() {
         test('${c.name}：iOS Runner 的符号核对', () {
           expect(
             RegExp(
-              'native/${c.name}/verify_abi\\.sh(?: --no-plugin)? fushi/build/ios/iphoneos/Runner\\.app/Runner nm',
+              'native/${c.name}/verify_abi\\.sh${c.platform('ios')!.without.isEmpty ? '' : ' --ios'} fushi/build/ios/iphoneos/Runner\\.app/Runner nm',
             ).hasMatch(entries['release-desktop.yml']!['ios']!.runs),
             isTrue,
             reason: 'release-desktop.yml 没核对 iOS Runner 里 ${c.name} 的符号',
@@ -1753,12 +1753,18 @@ final class _Platform {
     : artifact = raw['artifact'] as String?,
       required = raw['required']! as String,
       bundledBy = raw['bundled_by'] as String?,
-      via = raw['via'] as String?;
+      via = raw['via'] as String?,
+      without = <String>[
+        ...?(raw['without'] as List<Object?>?)?.cast<String>(),
+      ];
 
   final String? artifact;
   final String required;
   final String? bundledBy;
   final String? via;
+
+  /// 绑定包 lib/ 下、该平台不链入原生实现的部分（iOS 上由 `verify_abi.sh --ios` 核对符号不在）。
+  final List<String> without;
 }
 
 final class _Crate {

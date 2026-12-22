@@ -296,10 +296,10 @@ jobs:
           if [ -f "$app/Runner.debug.dylib" ]; then bin="$app/Runner.debug.dylib"; fi
           bash ../native/fushi_p2p/verify_abi.sh "$bin" nm
           bash ../native/fushi_fsrs/verify_abi.sh "$bin" nm
-          bash ../native/fushi_compute/verify_abi.sh "$bin" nm
+          bash ../native/fushi_compute/verify_abi.sh --ios "$bin" nm
           bash ../native/fushi_web_core/verify_abi.sh "$bin" nm
           bash ../native/fushi_rwkv/verify_abi.sh "$bin" nm
-          bash ../native/fushi_music/verify_abi.sh --no-plugin "$bin" nm
+          bash ../native/fushi_music/verify_abi.sh --ios "$bin" nm
           bash ../native/fushi_corpus/verify_abi.sh "$bin" nm
 
       # BUG-4655：--split-debug-info 把 Dart AOT 的 CodeSourceMap 换成 DWARF 栈、调试信息拆到
@@ -332,10 +332,10 @@ jobs:
           set -euo pipefail
           bash native/fushi_p2p/verify_abi.sh fushi/build/ios/iphoneos/Runner.app/Runner nm
           bash native/fushi_fsrs/verify_abi.sh fushi/build/ios/iphoneos/Runner.app/Runner nm
-          bash native/fushi_compute/verify_abi.sh fushi/build/ios/iphoneos/Runner.app/Runner nm
+          bash native/fushi_compute/verify_abi.sh --ios fushi/build/ios/iphoneos/Runner.app/Runner nm
           bash native/fushi_web_core/verify_abi.sh fushi/build/ios/iphoneos/Runner.app/Runner nm
           bash native/fushi_rwkv/verify_abi.sh fushi/build/ios/iphoneos/Runner.app/Runner nm
-          bash native/fushi_music/verify_abi.sh --no-plugin fushi/build/ios/iphoneos/Runner.app/Runner nm
+          bash native/fushi_music/verify_abi.sh --ios fushi/build/ios/iphoneos/Runner.app/Runner nm
           bash native/fushi_corpus/verify_abi.sh fushi/build/ios/iphoneos/Runner.app/Runner nm
 
       # BUG-4102 / BUG-4075：iOS 崩溃诊断只给 `Runner+偏移` 与镜像 UUID，没有这一次构建的
@@ -398,10 +398,10 @@ jobs:
           runner="$payload_dir/Payload/Runner.app/Runner"
           bash "$GITHUB_WORKSPACE/native/fushi_p2p/verify_abi.sh" "$runner" nm
           bash "$GITHUB_WORKSPACE/native/fushi_fsrs/verify_abi.sh" "$runner" nm
-          bash "$GITHUB_WORKSPACE/native/fushi_compute/verify_abi.sh" "$runner" nm
+          bash "$GITHUB_WORKSPACE/native/fushi_compute/verify_abi.sh" --ios "$runner" nm
           bash "$GITHUB_WORKSPACE/native/fushi_web_core/verify_abi.sh" "$runner" nm
           bash "$GITHUB_WORKSPACE/native/fushi_rwkv/verify_abi.sh" "$runner" nm
-          bash "$GITHUB_WORKSPACE/native/fushi_music/verify_abi.sh" --no-plugin "$runner" nm
+          bash "$GITHUB_WORKSPACE/native/fushi_music/verify_abi.sh" --ios "$runner" nm
           bash "$GITHUB_WORKSPACE/native/fushi_corpus/verify_abi.sh" "$runner" nm
           rm -f "$out_dir"/fushi-*-ios.ipa
           (
@@ -767,10 +767,10 @@ jobs:
           runner=fushi/build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app/Runner
           bash native/fushi_p2p/verify_abi.sh "$runner" nm
           bash native/fushi_fsrs/verify_abi.sh "$runner" nm
-          bash native/fushi_compute/verify_abi.sh "$runner" nm
+          bash native/fushi_compute/verify_abi.sh --ios "$runner" nm
           bash native/fushi_web_core/verify_abi.sh "$runner" nm
           bash native/fushi_rwkv/verify_abi.sh "$runner" nm
-          bash native/fushi_music/verify_abi.sh --no-plugin "$runner" nm
+          bash native/fushi_music/verify_abi.sh --ios "$runner" nm
           bash native/fushi_corpus/verify_abi.sh "$runner" nm
 
       # BUG-4656：archive 动作下 Xcode 按 STRIP_STYLE=non-global 处理了 Runner（Mac 实测 strip -x
@@ -792,10 +792,10 @@ jobs:
           runner="$app/Runner"
           bash "$GITHUB_WORKSPACE/native/fushi_p2p/verify_abi.sh" "$runner" nm
           bash "$GITHUB_WORKSPACE/native/fushi_fsrs/verify_abi.sh" "$runner" nm
-          bash "$GITHUB_WORKSPACE/native/fushi_compute/verify_abi.sh" "$runner" nm
+          bash "$GITHUB_WORKSPACE/native/fushi_compute/verify_abi.sh" --ios "$runner" nm
           bash "$GITHUB_WORKSPACE/native/fushi_web_core/verify_abi.sh" "$runner" nm
           bash "$GITHUB_WORKSPACE/native/fushi_rwkv/verify_abi.sh" "$runner" nm
-          bash "$GITHUB_WORKSPACE/native/fushi_music/verify_abi.sh" --no-plugin "$runner" nm
+          bash "$GITHUB_WORKSPACE/native/fushi_music/verify_abi.sh" --ios "$runner" nm
           bash "$GITHUB_WORKSPACE/native/fushi_corpus/verify_abi.sh" "$runner" nm
           rm -rf build/ios/ipa
           xcodebuild -exportArchive -archivePath "$archive" -exportPath build/ios/ipa -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"

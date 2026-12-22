@@ -110,17 +110,19 @@ Commands (cwd anywhere inside the repo):
       export names come from, the `linked_symbols` file. Every CI job that runs the crate's verify_abi.sh /
       the umbrella's abi-verify must be triggered by them (route-paths carries them; the native-<crate>-gate
       guard asks for them). Nothing for a crate without a binding package or ABI handshake.
-  abi-expected <crate> [--without <dir>]...
+  abi-expected <crate> [--platform <p>]
       the C symbols a built artifact of <crate> must export, one per line (abi_expected: the binding
       package's `NativeFn('<symbol>', ...)` declarations and its spec's `abiSymbol`, the NativeCalls common
       exports of an `exportsPrefix` spec, registered `linked_symbols`). Each
-      `abi-verify` compares it with an artifact; `check` compares the same set with the source. --without:
-      a directory under <dart_package>/lib the artifact is built without (fushi_music `src/plugin` on iOS).
+      `abi-verify` compares it with an artifact; `check` compares the same set with the source. --platform:
+      leave out the bindings registry `platforms.<p>.without` names (fushi_music `src/plugin` on iOS).
       Exits 1 when the set does not hold the crate's abi_symbol.
-  abi-verify <crate> --artifact <label> [--without <dir>]...
+  abi-verify <crate> --artifact <label> [--platform <p>]
       reads the names an artifact exports from stdin (one per line, as nm printed them, Mach-O `_` already
       stripped) and diffs abi-expected's set against them here, as sets: exits 1 with a `::error` line naming
-      every missing symbol, otherwise prints the size of the expected set. Every native/<crate>/verify_abi.sh
+      every missing symbol, otherwise prints the size of the expected set. With --platform the artifact must
+      also NOT export the symbols `platforms.<p>.without` binds (the App Store build ships none of that code;
+      docs/agent/ios-store-split.md). Every native/<crate>/verify_abi.sh
       and the iOS umbrella build only extract the names; none sorts or `comm`s them itself (a shell
       `sort -u` collates by locale, Python's `sorted` by code point: on macOS en_US.UTF-8 `comm` then
       reported ffc_crypto_aes_cbc_* missing from an artifact that exported them).
@@ -321,7 +323,7 @@ CRATE_KEYS = frozenset(
         "env_prefix", "linked_symbols",
     }
 )
-PLATFORM_KEYS = frozenset({"artifact", "required", "bundled_by", "fallback", "via", "abis"})
+PLATFORM_KEYS = frozenset({"artifact", "required", "bundled_by", "fallback", "via", "abis", "without"})
 # Rust crates with a Dart binding package but no ABI handshake symbol yet. Empty and stays empty: every
 # crate exports `<prefix>_abi_version` through native/fushi_ffi_core's `ffi_exports!` (the iOS pre-compile
 # check and a stale-library mismatch need it).
@@ -337,6 +339,9 @@ class PlatformEntry:
     fallback: Optional[str]
     via: Optional[str]
     abis: Sequence[str]
+    # Files / directories under `<dart_package>/lib` whose native half the aggregate links this member
+    # without (cargo features off): the platform's artifact must not export the symbols they bind.
+    without: Sequence[str] = ()
 
 
 @dataclass(frozen=True)
@@ -405,6 +410,11 @@ def _platform_entry(crate: str, platform: str, raw: dict) -> PlatformEntry:
         extra = sorted(k for k in ("artifact", "bundled_by", "abis") if k in raw)
         if extra:
             raise RegistryError(f"{crate}.platforms.{platform}: `via` entries carry no {extra} (the aggregate owns them)")
+    without = raw.get("without", [])
+    if not isinstance(without, list) or not all(isinstance(w, str) and w for w in without):
+        raise RegistryError(f"{crate}.platforms.{platform}.without must be a list of paths under the binding lib/")
+    if without and not raw.get("via"):
+        raise RegistryError(f"{crate}.platforms.{platform}: `without` only makes sense for a member linked `via` an aggregate")
     abis = raw.get("abis", list(DEFAULT_ANDROID_ABIS) if platform == "android" else [])
     return PlatformEntry(
         artifact=raw.get("artifact"),
@@ -413,6 +423,7 @@ def _platform_entry(crate: str, platform: str, raw: dict) -> PlatformEntry:
         fallback=fallback,
         via=raw.get("via"),
         abis=tuple(abis),
+        without=tuple(without),
     )
 
 
@@ -981,6 +992,7 @@ def check(root: Path, crates: Sequence[Crate]) -> List[str]:
                     f"references {c.dir} (it compiles the library from source inside the gradle build)"
                 )
         problems.extend(_check_build_contract(root, c))
+        problems.extend(_check_without(root, c))
         if c.server and c.server_helper:
             problems.append(f"{c.name}: server (bundled library) and server_helper (bundled executable) are exclusive")
         if c.server_helper and "linux" not in c.build:
@@ -1491,8 +1503,8 @@ def abi_expected(root: Path, c: Crate, without: Sequence[str] = ()) -> Dict[str,
       * for a spec with `exportsPrefix: '<p>'`, the `NativeCalls.commonSymbolsOf` names the loader requires
         (`<p>_free_bytes` / `_free_string` / `_last_error`, built by interpolation, never a literal);
       * the registered `linked_symbols`.
-    `without`: directories under `<dart_package>/lib` whose bindings the artifact is built without (the
-    iOS fushi_music build has no `plugin` feature: `src/plugin`).
+    `without`: files / directories under `<dart_package>/lib` whose bindings the artifact is built without
+    (registry `platforms.ios.without`; the iOS fushi_music build has no `plugin` feature: `src/plugin`).
     """
     return native_fn_scan(root, c, without)[0]
 
@@ -1515,6 +1527,24 @@ def abi_expected_set(root: Path, c: Crate, without: Sequence[str] = (), command:
             "(no binding package / abi_symbol, or the scan no longer reads it)"
         )
     return sorted(expected)
+
+
+def abi_excluded(root: Path, c: Crate, without: Sequence[str]) -> List[str]:
+    """The symbols only bound by `without`: an artifact built without them must not export any."""
+    return sorted(set(abi_expected(root, c)) - set(abi_expected(root, c, without)))
+
+
+def _check_without(root: Path, c: Crate) -> List[str]:
+    """Every registry `platforms.<p>.without` path exists and binds at least one symbol of its own."""
+    problems: List[str] = []
+    for platform, entry in c.platforms.items():
+        for path in entry.without:
+            where = f"{c.name}.platforms.{platform}.without: {c.dart_package}/lib/{path}"
+            if not c.dart_package or not (root / c.dart_package / "lib" / path).exists():
+                problems.append(f"{where} does not exist")
+            elif not abi_excluded(root, c, [path]):
+                problems.append(f"{where} binds no symbol of its own (nothing would be checked absent)")
+    return problems
 
 
 def abi_missing(expected: Sequence[str], exported: Sequence[str]) -> List[str]:
@@ -2067,16 +2097,19 @@ def _registry_command(cmd: str, args: List[str]) -> int:
         return 0
     if cmd in ("abi-expected", "abi-verify"):
         artifact_opt = " --artifact <label>" if cmd == "abi-verify" else ""
-        usage = f"usage: {cmd} <crate>{artifact_opt} [--without <dir under the binding lib>]..."
+        usage = f"usage: {cmd} <crate>{artifact_opt} [--platform <p>]"
         if not args:
             raise RegistryError(usage)
         crate = by_name(crates, args.pop(0))
-        without: List[str] = []
+        without: Sequence[str] = ()
         artifact: Optional[str] = None
         while args:
             a = args.pop(0)
-            if a == "--without" and args:
-                without.append(args.pop(0))
+            if a == "--platform" and args:
+                platform = args.pop(0)
+                if platform not in crate.platforms:
+                    raise RegistryError(f"{cmd}: {crate.name} has no platforms.{platform} entry")
+                without = crate.platforms[platform].without
             elif a == "--artifact" and args and cmd == "abi-verify":
                 artifact = args.pop(0)
             else:
@@ -2088,7 +2121,16 @@ def _registry_command(cmd: str, args: List[str]) -> int:
             return 0
         if artifact is None:
             raise RegistryError(usage)
-        missing = abi_missing(expected, sys.stdin.read().splitlines())
+        exported = sys.stdin.read().splitlines()
+        excluded = sorted(set(abi_excluded(root, crate, without)) & {line.strip() for line in exported})
+        if excluded:
+            print(
+                f"::error title={crate.name} symbols this platform is built without::{artifact} exports: "
+                f"{' '.join(excluded)} (native/crates.json `without`; the cargo feature is on)",
+                file=sys.stderr,
+            )
+            return 1
+        missing = abi_missing(expected, exported)
         if missing:
             print(
                 f"::error title={crate.name} C ABI symbols missing::{artifact} does not export: {' '.join(missing)}",

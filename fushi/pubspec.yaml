@@ -327,7 +327,9 @@ flutter:
     - assets/web_video/
     - assets/web_browser/
     # 网页漫画：注入漫画站章节页的扫图脚本 + 站点规则（lib/src/media/manga/web/）。
-    - assets/web_comic/
+    # platforms：iOS 包不带受限能力的资源（docs/agent/ios-store-split.md），下同。
+    - path: assets/web_comic/
+      platforms: [android, linux, macos, windows]
     - assets/gamepad/xbox/
     - assets/gamepad/playstation/
     - assets/gamepad/switch/
@@ -336,7 +338,8 @@ flutter:
     # 原生依赖（Rust crate + C/C++ 库）许可汇编，tool/native_licenses.dart 生成。
     - assets/licenses/native/
     # 小说在线源（LNReader 插件）宿主：lnreader_libs.js 由 tool/lnreader/ 重建。
-    - assets/lnreader/
+    - path: assets/lnreader/
+      platforms: [android, linux, macos, windows]
     - assets/meta/
     - assets/popup/
     - assets/reader_engine/
@@ -344,7 +347,8 @@ flutter:
     - assets/transforms/i18n/
     # 内置追踪插件（Bangumi）打好的包；源码在仓库根 plugins/tracking/bangumi/，
     # 与包不一致时 test/build/bundled_tracking_plugin_asset_guard_test.dart 判红。
-    - assets/tracking_plugins/
+    - path: assets/tracking_plugins/
+      platforms: [android, linux, macos, windows]
     # Flutter GPU 着色器包（全屏歌词「镜台」的真 3D 渲染）：hook/build.dart 每次构建用引擎自带
     # impellerc 从 shaders/diorama.shaderbundle.json 编出，不入库（与引擎版本绑定）。
     - build/shaderbundles/diorama.shaderbundle

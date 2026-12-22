@@ -1,10 +1,15 @@
+/// 种子元数据（.torrent）检查的绑定（`ffc_parse_bencode_*`，native/fushi_compute 的 cargo 特性
+/// `torrent`）。单独成库、不从 `fushi_compute.dart` 导出：iOS 伞形库不编这组符号
+/// （native/crates.json `platforms.ios.without`），只有下载中心域用它。
+library;
+
 import 'dart:ffi';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 import 'package:fushi_ffi_view/fushi_ffi_view.dart';
 
-import '../fushi_compute_library.dart';
+import 'package:fushi_compute/src/fushi_compute_library.dart';
 
 typedef _InspectC =
     Int32 Function(
