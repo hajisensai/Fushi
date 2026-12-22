@@ -133,7 +133,7 @@ lib/src/ops/ctl_video_subtitle_routes.dart	7
 lib/src/ops/ctl_web_routes.dart	1
 lib/src/ops/ctl_web_search_routes.dart	3
 lib/src/ops/op_descriptions_video_organize.dart	1
-lib/src/ops/settings_flow_ops_browser_extension.dart	11
+lib/src/ops/settings_flow_ops_browser_extension.dart	8
 lib/src/ops/settings_flow_ops_content_language.dart	1
 lib/src/ops/settings_flow_ops_custom_themes.dart	10
 lib/src/ops/settings_flow_ops_dict_style.dart	1

@@ -6332,9 +6332,9 @@ Iterable<(Expression, _ArgSlot)> _argSlotsOf(AstNode invocation) sync* {
   }
 }
 
-/// [_Executors.derivedKeys] 的规模上限（见「执行器派生只收函数形状的形参」）。2026-12-03 实测 2596 个
-/// （只收函数形状形参之前是 6626），留约 15% 给新长出的真执行器；撞名传染回来会一下冲破它。
-const int _derivedExecutorCeiling = 3000;
+/// [_Executors.derivedKeys] 的规模上限（见「执行器派生只收函数形状的形参」）。2026-12-22 实测 3010 个
+/// （12-03 是 2596，新增的逐条核对过都当场跑交来的函数；只收函数形状形参之前是 6626），留约 15% 给新长出的真执行器；撞名传染回来会一下冲破它。
+const int _derivedExecutorCeiling = 3450;
 
 /// 一个执行器形参：在哪个声明里（所在类；顶层为 null）、是不是实例成员、第几个位置形参 / 哪个命名
 /// 形参。

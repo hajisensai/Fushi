@@ -18,7 +18,8 @@ import 'package:fushi/src/pages/implementations/youtube_subscriptions_page.dart'
 import 'package:fushi/src/pages/implementations/video_library_drop_port.dart';
 import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart';
 import 'package:fushi/src/pages/implementations/home_video_page.dart';
-import 'package:fushi/src/pages/implementations/iptv_import_flow.dart';
+import 'package:fushi/src/media/media_cover_source.dart';
+import 'package:fushi/src/media/video/iptv_playlist_import_dialog.dart';
 import 'package:fushi/src/pages/implementations/iptv_library_page.dart';
 import 'package:fushi/src/pages/implementations/library_online_sources_view.dart';
 import 'package:fushi/src/pages/implementations/media_library_shell.dart';
@@ -684,6 +685,10 @@ class _VideoLibraryShellState extends State<VideoLibraryShell> {
               repository: widget.repository,
               prefs: ref.watch(preferencesRepositoryProvider),
               openChannel: openLocalVideoBook,
+              channelLogo: (String? coverPath) => resolveMediaCoverImage(
+                kind: MediaKind.video,
+                localPath: rootRegistry.tryResolveNullable(coverPath),
+              ),
               onImport: () async {
                 if (await runIptvPlaylistImport(context, widget.repository)) {
                   widget.onLibraryChanged();

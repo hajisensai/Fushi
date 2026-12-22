@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:drift/drift.dart' show TableUpdate, TableUpdateQuery;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart' show FushiFocusId;
-import 'package:fushi/src/media/media_cover_source.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/video/iptv_unavailable_channels.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
@@ -25,6 +24,7 @@ import 'package:fushi/src/utils/components/section_visibility.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/iptv/iptv_channel_lineup.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
@@ -51,6 +51,7 @@ class IptvLibraryPage extends StatefulWidget {
     required this.repository,
     required this.prefs,
     required this.openChannel,
+    required this.channelLogo,
     required this.onImport,
     required this.navigation,
     super.key,
@@ -61,6 +62,10 @@ class IptvLibraryPage extends StatefulWidget {
   /// 失效频道的记号存在偏好里（[IptvUnavailableChannels]）；由壳传入。
   final PreferencesRepository prefs;
   final IptvChannelOpener openChannel;
+
+  /// 台标图（库里存的封面路径 → 图；没有为 null）。由壳传入：封面解析器连着整个
+  /// AppModel，本页不直接依赖它。
+  final ImageProvider? Function(String? coverPath) channelLogo;
 
   /// 导入频道列表（对话框与导入后的整库刷新由壳接线）。
   final Future<void> Function() onImport;
@@ -73,7 +78,8 @@ class IptvLibraryPage extends StatefulWidget {
 /// 列表里的一格：频道 + 从哪个分组打开。
 typedef _ChannelEntry = ({VideoBookRow row, int? collectionId});
 
-class _IptvLibraryPageState extends State<IptvLibraryPage> {
+class _IptvLibraryPageState extends State<IptvLibraryPage>
+    with StateResourceScope<IptvLibraryPage> {
   /// null = 还没读完第一次。
   IptvChannelLineup? _lineup;
 
@@ -91,8 +97,6 @@ class _IptvLibraryPageState extends State<IptvLibraryPage> {
   MediaVisibility? _visibility;
   int _loadToken = 0;
 
-  /// 频道行（书库行读缓存）与归组两路变化。
-  final List<StreamSubscription<void>> _updates = <StreamSubscription<void>>[];
   Timer? _reload;
 
   final TextEditingController _searchText = TextEditingController();
@@ -110,23 +114,25 @@ class _IptvLibraryPageState extends State<IptvLibraryPage> {
     super.initState();
     _bindPrefs();
     final FushiDatabase db = widget.repository.database;
-    _updates
-      ..add(VideoLibraryProjection.of(db).changes().listen((_) => _markStale()))
-      ..add(
-        db
-            .tableUpdates(
-              TableUpdateQuery.allOf(<TableUpdateQuery>[
-                TableUpdateQuery.onTable(db.mediaCollections),
-                TableUpdateQuery.onTable(db.mediaCollectionItems),
-              ]),
-            )
-            .listen((_) => _markStale()),
-      );
+    // 频道行（书库行读缓存）与归组两路变化。
+    ownSubscription(
+      VideoLibraryProjection.of(db).changes().listen((_) => _markStale()),
+    );
+    ownSubscription(
+      db
+          .tableUpdates(
+            TableUpdateQuery.allOf(<TableUpdateQuery>[
+              TableUpdateQuery.onTable(db.mediaCollections),
+              TableUpdateQuery.onTable(db.mediaCollectionItems),
+            ]),
+          )
+          .listen((_) => _markStale()),
+    );
   }
 
   void _bindPrefs() {
     _unavailable = IptvUnavailableChannels(widget.prefs);
-    _unavailable.changes.addListener(_onUnavailableChanged);
+    listenTo(_unavailable.changes, _onUnavailableChanged, slot: 'unavailable');
   }
 
   void _onUnavailableChanged() {
@@ -137,7 +143,6 @@ class _IptvLibraryPageState extends State<IptvLibraryPage> {
   void didUpdateWidget(IptvLibraryPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (identical(oldWidget.prefs, widget.prefs)) return;
-    _unavailable.changes.removeListener(_onUnavailableChanged);
     _bindPrefs();
   }
 
@@ -158,10 +163,6 @@ class _IptvLibraryPageState extends State<IptvLibraryPage> {
   @override
   void dispose() {
     _reload?.cancel();
-    for (final StreamSubscription<void> updates in _updates) {
-      unawaited(updates.cancel());
-    }
-    _unavailable.changes.removeListener(_onUnavailableChanged);
     _search.dispose();
     _searchText.dispose();
     super.dispose();
@@ -432,7 +433,7 @@ class _IptvLibraryPageState extends State<IptvLibraryPage> {
       builder: (BuildContext context, bool hovering) => FushiPressScale(
         child: FushiListTileControl(
           onTap: () => unawaited(_open(entry)),
-          leading: _ChannelLogo(row: entry.row),
+          leading: _ChannelLogo(image: widget.channelLogo(entry.row.coverPath)),
           title: Text(
             entry.row.title,
             maxLines: unavailable ? 1 : 2,
@@ -455,17 +456,14 @@ class _IptvLibraryPageState extends State<IptvLibraryPage> {
 /// 台标：导入时下载的那张图，整张缩进框里（台标多是带透明边的横图，不裁）；没有 / 坏图
 /// 画电视图标。
 class _ChannelLogo extends StatelessWidget {
-  const _ChannelLogo({required this.row});
+  const _ChannelLogo({required this.image});
 
-  final VideoBookRow row;
+  final ImageProvider? image;
 
   @override
   Widget build(BuildContext context) {
     const Widget placeholder = Center(child: FushiIcon(FushiIcons.tv));
-    final ImageProvider? image = resolveMediaCoverImage(
-      kind: MediaKind.video,
-      localPath: rootRegistry.tryResolveNullable(row.coverPath),
-    );
+    final ImageProvider? image = this.image;
     return ClipRRect(
       borderRadius: FushiM3eShape.smallRadius,
       child: ColoredBox(

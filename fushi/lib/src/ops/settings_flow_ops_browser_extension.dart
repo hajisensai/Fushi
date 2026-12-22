@@ -2,6 +2,7 @@ import 'package:fushi/src/lookup/browser_default_detector.dart';
 import 'package:fushi/src/lookup/browser_extension_installer.dart';
 import 'package:fushi/src/lookup/browser_extension_setup.dart';
 import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/models/browser_extension_host.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -99,10 +100,10 @@ Future<Object?> browserExtensionStatusForCli(
   Map<String, String> _,
 ) async {
   final AppModel app = c.appModel;
-  final DateTime? seen = app.browserExtensionHost.browserExtensionLastSeenAt;
-  final String? bundled = app.browserExtensionHost.browserExtensionBuild;
-  final String? reported =
-      app.browserExtensionHost.browserExtensionReportedBuild.value;
+  final BrowserExtensionHost host = app.browserExtensionHost;
+  final DateTime? seen = host.browserExtensionLastSeenAt;
+  final String? bundled = host.browserExtensionBuild;
+  final String? reported = host.browserExtensionReportedBuild.value;
   return <String, Object?>{
     'serverEnabled': app.prefsRepo.fushiApiServerEnabled,
     'port': app.prefsRepo.fushiApiPort,
@@ -111,10 +112,9 @@ Future<Object?> browserExtensionStatusForCli(
     'lastSeenAt': seen?.toIso8601String(),
     'bundledBuild': bundled,
     'browserBuild': reported,
-    'browserPacked':
-        app.browserExtensionHost.browserExtensionReportedPacked.value,
+    'browserPacked': host.browserExtensionReportedPacked.value,
     'needsReload': bundled != null && reported != null && bundled != reported,
-    'testPageUrl': app.browserExtensionHost.browserExtensionTestPageUrl,
+    'testPageUrl': host.browserExtensionTestPageUrl,
   };
 }
 

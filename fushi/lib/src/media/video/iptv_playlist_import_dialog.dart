@@ -26,6 +26,8 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/media/video/video_import_dialog.dart';
+import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 
 /// [IptvPlaylistImportDialog] 关窗时交回的结果。
 sealed class IptvPlaylistImportOutcome {
@@ -48,6 +50,40 @@ class IptvPlaylistIsHlsStream extends IptvPlaylistImportOutcome {
 
   /// 本地清单文件连同出处（移动端选择器交来的是临时副本，导入视频时要收进持久目录）。
   final PickedFilePath? localFile;
+}
+
+/// 「导入 M3U / IPTV 频道列表」的完整流程（视频库「导入」页与 IPTV 页共用）。填进来的
+/// 若其实是一条 HLS 流，转交 [VideoImportDialog] 按单个视频 / 流链接导入。
+///
+/// 返回库里有没有多出条目。
+Future<bool> runIptvPlaylistImport(
+  BuildContext context,
+  VideoBookRepository repo,
+) async {
+  final IptvPlaylistImportOutcome? outcome =
+      await showAppDialog<IptvPlaylistImportOutcome>(
+        context: context,
+        builder: (_) => IptvPlaylistImportDialog(repo: repo),
+      );
+  if (outcome == null) return false;
+  switch (outcome) {
+    case IptvPlaylistImported():
+      return true;
+    case IptvPlaylistIsHlsStream(
+      :final String? url,
+      :final PickedFilePath? localFile,
+    ):
+      if (!context.mounted) return false;
+      final String? bookUid = await showAppDialog<String>(
+        context: context,
+        builder: (_) => VideoImportDialog(
+          repo: repo,
+          initialStreamUrl: url,
+          initialVideo: localFile,
+        ),
+      );
+      return bookUid != null;
+  }
 }
 
 /// 「导入 IPTV / M3U 频道列表」对话框：填列表 URL 或选本地 `.m3u` / `.m3u8`。
