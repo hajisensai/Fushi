@@ -18,7 +18,7 @@ import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_srs/fushi_srs.dart';
-import 'package:meta/meta.dart' show visibleForTesting;
+import 'package:meta/meta.dart' show useResult, visibleForTesting;
 
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_card_tts.dart';
@@ -492,6 +492,18 @@ class SrsRetypePlan {
     'fill': fill,
   };
 }
+
+/// 彻底清除时，安全重建之后保留着的旧库（另一份副本，srs_library_rebuild.dart）怎么办。每个清除入口都要表态。
+enum SrsPurgeKept {
+  /// 同一个事务里也从那里清掉。
+  clear,
+
+  /// 不动它们；回包报出还有几份，界面要告诉用户。
+  leave,
+}
+
+/// 清除查词记录的结果：清掉的事件数，与还有几份保留着的旧库没清（里面仍有这些记录）。
+typedef SrsLookupPurge = ({int cleared, int keptLibraries});
 
 /// 内核缓存刷新的配置（内核命令的 `caches`；[SrsDbStore] 打开时注册一次，`cache_config_set`）：内置默认牌组与各内置
 /// 笔记类型（代码默认值——模板、CSS、字段 / 模板 ID——加读音字段，readingKey 的来源）。
@@ -2750,12 +2762,13 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   /// 彻底清除一批同类实体（设计 §10.5；界面已二次确认）：内核的一条命令、一笔——每个实体仍是「删除 + 清除」
   /// 两条操作，按 [entityIds] 的顺序。空的一批不发命令。一笔的大小由调用方定（[srsPurgeNotesNow] 分块）。
   ///
-  /// 安全重建之后保留着的旧库（srs_library_rebuild.dart）是另一份副本：[kept] = 同一个事务里也从那里清掉；不清时返回还有
-  /// 几份旧库留着，调用方要告诉用户。
+  /// 安全重建之后保留着的旧库（srs_library_rebuild.dart）是另一份副本：[kept] 必须由调用方表态。返回还有几份旧库没清、
+  /// 里面仍有原文（[SrsPurgeKept.clear] 时恒 0），调用方要告诉用户。
+  @useResult
   Future<int> sync2PurgeMany(
     SrsEntityKind kind,
     List<String> entityIds, {
-    bool kept = false,
+    required SrsPurgeKept kept,
   }) async {
     if (entityIds.isEmpty) return 0;
     final Map<String, Object?> r = await _sync2Write(
@@ -2763,10 +2776,10 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       <String, Object?>{
         'kind': kind.wire,
         'entities': entityIds,
-        if (kept) 'kept': true,
+        'kept': kept == SrsPurgeKept.clear,
       },
     );
-    return (r['kept'] as int?) ?? 0;
+    return _keptOf(r);
   }
 
   /// 打一个还原点（设计 §10.2：批量删除 / 导入 / 改笔记类型 / 重训参数之前自动打）。[reason] 是稳定短码：
@@ -2975,47 +2988,65 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
 
   /// 彻底清除这次写事务已看到的查词（含候选中命中词头的整条事件）。
   /// 清全库与按条件清除分开，防止用户取消输入或漏传筛选条件时扩大清除范围。
-  /// [kept]：连同安全重建之后保留着的旧库里的一起清（[sync2PurgeMany]）。
-  Future<int> purgeLookupWord(String headword, {bool kept = false}) {
+  /// [kept]：安全重建之后保留着的旧库里的清不清（[sync2PurgeMany]）。
+  @useResult
+  Future<SrsLookupPurge> purgeLookupWord(
+    String headword, {
+    required SrsPurgeKept kept,
+  }) {
     if (headword.trim().isEmpty) {
       throw ArgumentError.value(headword, 'headword');
     }
     return _purgeLookups(<String, Object?>{
       'scope': 'word',
       'headword': headword,
-      if (kept) 'kept': true,
-    });
+    }, kept);
   }
 
   /// 按查词开始时刻清除，左闭右开。
-  Future<int> purgeLookupWindow({
+  @useResult
+  Future<SrsLookupPurge> purgeLookupWindow({
     required int fromMs,
     required int toMs,
-    bool kept = false,
+    required SrsPurgeKept kept,
   }) {
     if (fromMs >= toMs) throw ArgumentError.value(toMs, 'toMs');
     return _purgeLookups(<String, Object?>{
       'scope': 'window',
       'from': fromMs,
       'to': toMs,
-      if (kept) 'kept': true,
-    });
+    }, kept);
   }
 
-  Future<int> purgeAllLookups({bool kept = false}) =>
-      _purgeLookups(<String, Object?>{'scope': 'all', if (kept) 'kept': true});
+  @useResult
+  Future<SrsLookupPurge> purgeAllLookups({required SrsPurgeKept kept}) =>
+      _purgeLookups(<String, Object?>{'scope': 'all'}, kept);
 
-  Future<int> _purgeLookups(Map<String, Object?> query) async {
+  Future<SrsLookupPurge> _purgeLookups(
+    Map<String, Object?> query,
+    SrsPurgeKept kept,
+  ) async {
     final Map<String, Object?> reply = await _sync2Write(
       SrsKernelOp.purge,
-      <String, Object?>{'kind': 'lookup', ...query},
+      <String, Object?>{
+        'kind': 'lookup',
+        ...query,
+        'kept': kept == SrsPurgeKept.clear,
+      },
     );
-    return parseContract(
-      'srs purge lookup',
-      reply['clearedLookups'],
-      (Object? v) => v! as int,
+    return (
+      cleared: parseContract(
+        'srs purge lookup',
+        reply['clearedLookups'],
+        (Object? v) => v! as int,
+      ),
+      keptLibraries: _keptOf(reply),
     );
   }
+
+  /// `purge` 回包的 `kept`：还有几份保留着的旧库没清。
+  static int _keptOf(Map<String, Object?> reply) =>
+      parseContract('srs purge', reply['kept'], (Object? v) => v! as int);
 
   /// 时刻在 [fromMs, toMs) 里的查词，按 (时刻, 事件 ID) 升序（各设备同一个顺序）；不给的一侧不设界。
   Future<List<SrsLookupEvent>> lookupEventsBetween({int? fromMs, int? toMs}) =>

@@ -346,7 +346,9 @@ void main() {
 
     await store.deleteNote(note);
     expect(await projectionRows(store), before, reason: '删除只隐藏卡，复习仍归自己');
-    final SrsPurgeReport r = await srsPurgeNotesNow(store, <String>[note]);
+    final SrsPurgeReport r = await srsPurgeNotesNow(store, <String>[
+      note,
+    ], kept: SrsPurgeKept.leave);
     expect(r.notes, 1);
     expect(
       (await store.cardRow(card))!.hidden,

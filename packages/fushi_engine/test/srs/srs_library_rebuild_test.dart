@@ -16,6 +16,7 @@ import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_runner.dart';
+import 'package:fushi_engine/srs/sync2/srs_location_siblings.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_engine/sync/local_directory_asset_store.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
@@ -572,6 +573,60 @@ void main() {
     expect(leaked(loc, '泄漏'), isFalse);
   });
 
+  test('别的库在这里只剩密封的段、或有内容却没有 meta：都不当明文', () async {
+    final SrsDbStore a = await device('a');
+    final SrsDbStore b = await device('b');
+    await addNote(a, '猫');
+    final SrsFolderLocation loc = folder('cloud', media: false);
+    await syncOnce(a, loc, key: await passphrase(a));
+    final Directory v4 = srsFolderNewRoot(
+      loc,
+      (await srsRebuildState(a)).own.dir,
+    );
+    final LocalDirectoryAssetStore store = LocalDirectoryAssetStore(
+      Directory(loc.path),
+    );
+    final File meta = File(p.join(v4.path, 'meta.json'));
+    final Map<String, Object?> m =
+        jsonDecode(meta.readAsStringSync()) as Map<String, Object?>;
+    expect((await srsSiblingSeal(store)).kdf, isNotNull);
+    meta.writeAsStringSync(jsonEncode(m..remove('kdf')));
+    expect((await srsSiblingSeal(store)).sealed, isTrue);
+    await expectNeedsKey(b, loc);
+    meta.deleteSync();
+    expect((await srsSiblingSeal(store)).sealed, isTrue);
+    for (final File f
+        in v4.listSync(recursive: true).whereType<File>().toList()) {
+      if (f.path.endsWith('.bin')) f.writeAsBytesSync(<int>[1, 2, 3]);
+    }
+    final ({bool sealed, SrsKdf? kdf, String? unreadable}) r =
+        await srsSiblingSeal(store);
+    expect(r.sealed, isFalse);
+    expect(r.unreadable, isNotNull);
+    expect(
+      ((await job(b, <SrsRebuildLocation>[
+                SrsRebuildLocation.folder(loc),
+              ]).rebuild())
+              as SrsRebuildWaiting)
+          .blocked
+          .single
+          .reason,
+      SrsRebuildBlock.notVerified,
+    );
+    v4.deleteSync(recursive: true);
+    expect((await srsSiblingSeal(store)).unreadable, isNotNull);
+  });
+
+  test('明文位置照常：别的库都看得清', () async {
+    final SrsDbStore a = await device('a');
+    await addNote(a, '猫');
+    final SrsFolderLocation loc = folder('cloud', media: false);
+    await syncOnce(a, loc);
+    final ({bool sealed, SrsKdf? kdf, String? unreadable}) r =
+        await srsSiblingSeal(LocalDirectoryAssetStore(Directory(loc.path)));
+    expect(r, (sealed: false, kdf: null, unreadable: null));
+  });
+
   test('重建之后新加一个位置、旧库在那里是加密的而本机没见过：不建明文根', () async {
     final SrsDbStore a = await device('a');
     final SrsDbStore b = await device('b');
@@ -645,10 +700,25 @@ void main() {
       SrsRebuildLocation.folder(loc),
     ]).rebuild();
     expect((r as SrsRebuildSwitched).missingMedia, isEmpty);
-    expect((await srsPurgeNotesNow(a, <String>[secret])).keptLibraries, 1);
     expect(
-      (await srsPurgeNotesNow(a, <String>[secret], kept: true)).keptLibraries,
+      (await srsPurgeNotesNow(a, <String>[
+        secret,
+      ], kept: SrsPurgeKept.leave)).keptLibraries,
+      1,
+    );
+    expect(
+      (await srsPurgeNotesNow(a, <String>[
+        secret,
+      ], kept: SrsPurgeKept.clear)).keptLibraries,
       0,
+    );
+    expect(
+      await a.purgeAllLookups(kept: SrsPurgeKept.leave),
+      (cleared: 0, keptLibraries: 1),
+    );
+    expect(
+      await a.purgeAllLookups(kept: SrsPurgeKept.clear),
+      (cleared: 0, keptLibraries: 0),
     );
     final SrsRebuildState s = await srsRebuildState(a);
     expect(s.retained.single.notes, 1);

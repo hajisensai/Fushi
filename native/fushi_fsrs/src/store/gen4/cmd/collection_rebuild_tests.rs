@@ -11,6 +11,7 @@ use crate::store::gen4::cmd::tests::{N1, N2, N3, card};
 use crate::store::gen4::derive::tests::assert_rebuild_is_identity;
 use crate::store::sync2::test_panic;
 use crate::store::sync2::tests::{P, edit, review};
+use crate::sync2::hlc::MAX_AHEAD_MS;
 
 type H = *mut SrsCoreHandle;
 
@@ -399,11 +400,13 @@ fn forged_log(d: &mut Dev, now: i64, source: Value) -> i64 {
         let (id, _) = Native::open(t, col)?.write(&mut ix, Body4::Log(l), now)?;
         ix.settle()?;
         let k = t.key_of(col, &id)?.ok_or("no key")?;
-        Ok(ix.log_at(k)?.source()?.1)
+        let row: Value = serde_json::from_str(&ix.log_at(k)?.json).unwrap();
+        let hlc = row["hlc"].as_str().unwrap_or_default().to_owned();
+        Ok(crate::history::parse_hlc(&hlc)?.0)
     })
 }
 
-/// 来历是同步 / 导入来的不可信数据：普通集合里一概不认；重建出来的集合里也不许晚于载着它的操作。
+/// 来历是同步 / 导入来的不可信数据：普通集合里一概不认；重建出来的集合里排序用的时刻最多比载着它的操作晚一天。
 #[test]
 fn a_forged_log_source_cannot_reorder_reviews() {
     let future = json!({"hlc": format!("{}:0:evil", T1 * 2), "st": T1 * 2});
@@ -413,27 +416,40 @@ fn a_forged_log_source_cannot_reorder_reviews() {
     let mut d = device("rbf2");
     let v = begin_ok(d.h, T1 + 4);
     switch_ok(d.h, T1 + 5, &v["digest"]);
-    assert_eq!(forged_log(&mut d, T1 + 50, future), T1 + 50);
+    assert_eq!(forged_log(&mut d, T1 + 50, future), T1 + 50 + MAX_AHEAD_MS);
     let mut d = device("rbf3");
     let v = begin_ok(d.h, T1 + 4);
     switch_ok(d.h, T1 + 5, &v["digest"]);
     assert_eq!(forged_log(&mut d, T1 + 50, past), T1 - 500);
 }
 
-/// 设备时钟曾经快过、有复习记录的时刻在未来：照样建得成，顺序不变。
+/// 设备时钟曾经快过、有复习记录的时刻在未来：照样建得成，本机时钟不被那个时刻带走；建好之后原库又有新复习也补得上。
 #[test]
 fn reviews_recorded_by_a_fast_clock_survive_the_rebuild() {
-    let d = device("rbfc");
-    let c = card(N2, "t1");
-    apply(
-        d.h,
-        T1 + 9_000_000,
-        vec![
-            json!({"e": review("0193a1b2-0000-7000-8000-0000000000e7", &c, T1 + 9_000_000, 3, "learn"), "note": N2}),
-        ],
-    );
-    let v = begin_ok(d.h, T1 + 10);
-    switch_ok(d.h, T1 + 11, &v["digest"]);
+    for ahead in [MAX_AHEAD_MS / 2, MAX_AHEAD_MS * 400] {
+        let mut d = device("rbfc");
+        let c = card(N2, "t1");
+        let answer = |d: &Dev, id: &str, at: i64| {
+            apply(
+                d.h,
+                at,
+                vec![json!({"e": review(id, &c, at, 3, "learn"), "note": N2})],
+            );
+        };
+        answer(&d, "0193a1b2-0000-7000-8000-0000000000e7", T1 + ahead);
+        answer(
+            &d,
+            "0193a1b2-0000-7000-8000-0000000000e8",
+            T1 + ahead + 60_000,
+        );
+        begin_ok(d.h, T1 + 10);
+        answer(&d, "0193a1b2-0000-7000-8000-0000000000e9", T1 + 20);
+        let v = begin_ok(d.h, T1 + 30);
+        switch_ok(d.h, T1 + 31, &v["digest"]);
+        let wall = d.direct(|t, col| Ok(t.self_identity(col)?.unwrap().hlc.wall));
+        assert!(wall <= T1 + 31, "本机时钟被带到了 {}", wall - T1);
+        assert_eq!(digest(d.h, P), v["digest"].as_str().unwrap());
+    }
 }
 
 /// 每条写命令在提交之前死掉（进程被杀 / panic）：库重开之后与没发过一样，原库还绑着、内容不变；重来一次照样做得完。

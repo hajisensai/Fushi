@@ -579,24 +579,20 @@ fn write_missing(t: &Truth<'_>, col: i64, now: i64, fresh: bool) -> Result<(), S
             .prepare_cached(
                 "SELECT a.kind, a.body, a.ord FROM temp.rebuild_items a WHERE a.side = 0 AND NOT EXISTS \
                  (SELECT 1 FROM temp.rebuild_items b WHERE b.side = 1 AND b.key = a.key AND b.val = a.val) \
-                 ORDER BY MIN(a.ord, ?1), a.sub, a.key",
+                 ORDER BY a.ord, a.sub, a.key",
             )
             .map_err(sql)?;
-        let mut rows = stmt.query([now]).map_err(sql)?;
+        let mut rows = stmt.query([]).map_err(sql)?;
         while let Some(r) = rows.next().map_err(sql)? {
             let kind: u16 = r.get(0).map_err(sql)?;
             let bytes: Vec<u8> = r.get(1).map_err(sql)?;
             let at: i64 = r.get(2).map_err(sql)?;
             let body = Body4::decode(kind, BODY_FMT, &bytes)
                 .map_err(|e| format!("collection_rebuild: {e:?}"))?;
-            // 新建的集合沿用原来的时刻（「修改于」、与以后并发写入的先后都不变）；补写用现在。日志带的来历不得晚于载着它的
-            // 操作（`cache.rs` [LogSource]）：原来的 HLC 就在未来（写它的设备时钟快）的，操作也用那个时刻。
-            let wall = match (&body, fresh) {
-                (Body4::Log(_), true) => at.max(0),
-                (Body4::Log(_), false) => at.max(now),
-                (_, true) => at.clamp(0, now),
-                (_, false) => now,
-            };
+            // 新建的集合沿用原来的时刻（「修改于」、与以后并发写入的先后都不变），但不晚于现在：时刻是别的设备 / 导入给的，
+            // 拿未来的时刻当本机的「现在」会把本机时钟推到那里。补写用现在。日志原来的先后另由带着的来历定（`cache.rs`
+            // [LogSource]），不靠这个时刻。
+            let wall = if fresh { at.clamp(0, now) } else { now };
             nat.write(&mut ix, body, wall)?;
         }
     }
@@ -763,14 +759,20 @@ pub fn begin(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value, String>
         }
         _ => None,
     };
-    let restarted = kept.is_none() && drop_staging(t, profile)?;
-    let (col, fresh) = match &kept {
+    let kept = match kept {
         Some(b) => {
             write_missing(t, b.col, now, false)?;
             // 续做期间原库可能新见到加密的位置。
             carry_seals(t, src.col, b.col)?;
-            (b.col, false)
+            scan(t, b.col, 1)?;
+            // 补完仍不同（时钟快过的设备留下的「未来」日志在暂存集合里按上限排，之后的新复习插不到它前面）：整个重建。
+            mismatch(t, src.col, b.col)?.is_none().then_some(b)
         }
+        None => None,
+    };
+    let restarted = kept.is_none() && drop_staging(t, profile)?;
+    let (col, fresh) = match &kept {
+        Some(b) => (b.col, false),
         None => {
             let id = Id::new_v7(now.max(0) as u64);
             let col = stage(t, profile, &src, &id, &rebuilt_dir(&id), now)?;
@@ -810,19 +812,22 @@ pub fn begin(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value, String>
 /// 两道核对（文件头「内容是什么」）：0 侧已经是源。没过 = 报错，调用方整笔回滚。
 fn verify(t: &Truth<'_>, src: i64, dst: i64) -> Result<Value, String> {
     scan(t, dst, 1)?;
-    let (lost, extra) = gaps(t)?;
-    if lost != 0 || extra != 0 {
-        return Err(format!(
-            "collection_rebuild: the rebuilt library is not the same content ({lost} missing or different, {extra} extra); \
-             nothing was changed"
-        ));
-    }
-    if let Some(what) = caches_differ(t, src, dst)? {
-        return Err(format!(
-            "collection_rebuild: the rebuilt library reads differently ({what}); nothing was changed"
-        ));
+    if let Some(what) = mismatch(t, src, dst)? {
+        return Err(format!("collection_rebuild: {what}; nothing was changed"));
     }
     summary(t, 1)
+}
+
+/// 两侧都摊好之后：目标 [dst] 与源 [src] 哪里不同（None = 一样）。
+fn mismatch(t: &Truth<'_>, src: i64, dst: i64) -> Result<Option<String>, String> {
+    let (lost, extra) = gaps(t)?;
+    if lost != 0 || extra != 0 {
+        return Ok(Some(format!(
+            "the rebuilt library is not the same content ({lost} missing or different, {extra} extra)"
+        )));
+    }
+    Ok(caches_differ(t, src, dst)?
+        .map(|what| format!("the rebuilt library reads differently ({what})")))
 }
 
 /// `collection_content {profile, media?}`：[profile]（可以是暂存集合的 uid）此刻内容的摘要与规模；`media: true` 再带上它的

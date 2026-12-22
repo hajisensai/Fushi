@@ -142,6 +142,7 @@ use crate::store::sync2::{
     canonical, config, group_lineage, log_json, note_type_key_affects_caches, tails_with,
 };
 use crate::sync2::codec::{Reader, Writer};
+use crate::sync2::hlc::MAX_AHEAD_MS;
 use crate::sync2::id::{Id, Key};
 use crate::sync2::op::{EntKind, Intent, LogBody};
 use crate::sync2::replay::{Row, replay};
@@ -698,6 +699,8 @@ pub(super) struct LogIn {
     /// 规范卡；种子跟着换的话，带盐的存量日志迁移后到期日会变。
     seed_card: String,
     pub(super) order_id: Option<String>,
+    /// 重建时抄来的 HLC 原文（[LogSource::hlc]）；[json] 里的是排序用的（[bounded_hlc]）。
+    source_hlc: Option<String>,
 }
 
 impl LogIn {
@@ -770,8 +773,9 @@ fn ref_of(text: &str) -> Ref {
 /// 时刻钳位的顺序会变；带盐存量卡的 fuzz 种子（原值卡 ID）换掉、到期日会变。
 ///
 /// **不可信**：它随同步 / 导入来，却能指定这条日志排在哪。所以只在重建出来的集合里认（[Index::rebuilt]；别的集合里它只是
-/// `extra` 里一个没用的键），且时刻不得晚于载着它的那条操作（[LogSource::take] 的上界，与 [derived_log_hlc] 对外来日志同一条
-/// 规则）——否则一条伪造的「未来」日志会排在此后本机所有复习之后，把排程钉死。越界的整份不认，回落到操作自己的 HLC。
+/// `extra` 里一个没用的键），且排序用的时刻最多比载着它的那条操作晚 [MAX_AHEAD_MS]（[bounded_hlc]，与收远端操作时本机时钟
+/// 肯跟多远同一个上限）——否则一条伪造的「未来」日志会排在此后本机所有复习之后，把排程钉死。超出的按上限排、彼此仍按原来的
+/// 先后；原文照记（[LogIn::source]）：真有设备的时钟快过几年时，内容摘要不能因此两边不同。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct LogSource {
     /// 作者给的 HLC（`物理:计数:写入者`）。
@@ -799,7 +803,7 @@ impl LogSource {
         Some(canonical(&Value::Object(m)))
     }
 
-    /// 取出 [l] 带的来历（没有 / 越界 = 全空），把 HLC / 服务器时刻放回字段、键从 `extra` 里拿掉：之后与承袭的日志同一条
+    /// 取出 [l] 带的来历（没有 / HLC 解析不了 = 全空），把 HLC / 服务器时刻放回字段、键从 `extra` 里拿掉：之后与承袭的日志同一条
     /// 路。[op_wall]：载着它的操作 HLC 的物理时刻。只对重建出来的集合调（[Index::rebuilt]）。
     pub(super) fn take(l: &mut Log4, op_wall: i64) -> LogSource {
         if !l.extra.contains(LOG_SOURCE_KEY) {
@@ -819,15 +823,13 @@ impl LogSource {
             id: text("id"),
         };
         l.extra = canonical(&Value::Object(extra));
-        let bounded = match &out.hlc {
-            Some(h) => crate::history::parse_hlc(h).is_ok_and(|(p, ..)| p <= op_wall),
-            None => v["hlc"].is_null(),
-        };
-        if !bounded {
-            return LogSource::default();
-        }
-        if let Some(h) = &out.hlc {
-            l.hlc = Some(StampHlc::of(h));
+        match &out.hlc {
+            Some(h) => match bounded_hlc(h, op_wall) {
+                Some(h) => l.hlc = Some(StampHlc::of(&h)),
+                None => return LogSource::default(),
+            },
+            None if v["hlc"].is_null() => {}
+            None => return LogSource::default(),
         }
         l.server_time = out.server_time.or(l.server_time);
         out
@@ -855,11 +857,26 @@ impl LogSource {
     }
 }
 
+/// 来历里的 HLC [text] 在排序里用的样子（None = 解析不了）：物理时刻比 [op_wall] 晚过 [MAX_AHEAD_MS] 的换成
+/// `上限:超出多少:写入者`。同一事件的副本（HLC 相同、同一笔写下）换出来仍相同，不同的仍按原来的先后。
+fn bounded_hlc(text: &str, op_wall: i64) -> Option<String> {
+    let (p, c, w) = crate::history::parse_hlc(text).ok()?;
+    let cap = op_wall.saturating_add(MAX_AHEAD_MS);
+    if p <= cap {
+        return Some(text.to_owned());
+    }
+    let over = p.saturating_sub(cap).saturating_mul(1 << 16);
+    Some(format!("{cap}:{}:{w}", over.saturating_add(c)))
+}
+
 impl LogIn {
-    /// 这条日志现在排序与重放用的来历（重建时抄过去）与排序键里的物理时刻。
+    /// 这条日志的来历（重建时抄过去；自己就是抄来的 = 原文）与它排序键里的物理时刻。
     pub(super) fn source(&self) -> Result<(LogSource, i64), String> {
         let row: Value = serde_json::from_str(&self.json).map_err(|e| e.to_string())?;
-        let hlc = row["hlc"].as_str().unwrap_or_default().to_owned();
+        let hlc = match &self.source_hlc {
+            Some(h) => h.clone(),
+            None => row["hlc"].as_str().unwrap_or_default().to_owned(),
+        };
         let physical = crate::history::parse_hlc(&hlc).map_or(0, |(p, ..)| p);
         Ok((
             LogSource {
@@ -1550,6 +1567,7 @@ impl<'t, 'c> Index<'t, 'c> {
             note,
             seed_card,
             order_id,
+            source_hlc: source.hlc,
         })
     }
 

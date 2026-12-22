@@ -605,8 +605,27 @@ class SrsLibraryRebuild {
       );
       if (root == null) _check(report, 'handshake');
       if (root == null) throw const _NotVerified('handshake refused');
-      if (root.keyHex == null && probe) await _probeSegments(l, v4);
-      return;
+      if (root.keyHex != null || !probe) return;
+      final ({SrsRootSeal seal, SrsKdf? kdf, String what}) r =
+          await srsRootSeal(v4);
+      switch (r.seal) {
+        case SrsRootSeal.plain:
+          return;
+        case SrsRootSeal.unknown:
+          throw _NotVerified('${r.what} cannot be read');
+        case SrsRootSeal.sealed:
+          // 记住：之后平时的同步也不当明文。
+          await srsNoteLocationSealed(
+            store,
+            l.id,
+            nowMs: store.now().$1,
+            seen: true,
+          );
+          throw const _NotVerified(
+            'sealed segments at this location',
+            SrsRebuildBlock.needsKey,
+          );
+      }
     }
     if (l.key != null) return;
     if ((await srsLocationSealed(store, l.id)).sealed) {
@@ -622,33 +641,6 @@ class SrsLibraryRebuild {
     }
     if (others.unreadable != null) {
       throw _NotVerified('${others.unreadable} is unreadable');
-    }
-  }
-
-  /// 各设备在 [v4] 上最新的一个段是不是对这个位置密封的；是就记下并拦住。列得到却读不到同样拦。
-  Future<void> _probeSegments(SrsRebuildLocation l, SrsLocationStore v4) async {
-    for (final SrsLocationEntry d in await v4.list('devices')) {
-      if (!d.isFolder) continue;
-      final List<String> segments = <String>[
-        for (final SrsLocationEntry f in await v4.list('devices/${d.name}'))
-          if (!f.isFolder && f.name.endsWith('.bin')) f.name,
-      ]..sort();
-      if (segments.isEmpty) continue;
-      final String path = 'devices/${d.name}/${segments.last}';
-      final Uint8List? bytes = await v4.get(path);
-      if (bytes == null) throw _NotVerified('$path cannot be read');
-      final SrsLocationSeal seal = await srsNoteLocationSealed(
-        store,
-        l.id,
-        nowMs: store.now().$1,
-        segmentPrefixes: <Uint8List>[bytes],
-      );
-      if (seal.sealed) {
-        throw const _NotVerified(
-          'sealed segments at this location',
-          SrsRebuildBlock.needsKey,
-        );
-      }
     }
   }
 

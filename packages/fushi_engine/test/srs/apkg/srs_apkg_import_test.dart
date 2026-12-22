@@ -3522,7 +3522,8 @@ void main() {
             d.id,
             deleteCards: mode != 'move',
           );
-          if (mode == 'purge') await srsPurgeNotesNow(s, gone);
+          if (mode == 'purge')
+            await srsPurgeNotesNow(s, gone, kept: SrsPurgeKept.leave);
         }
         t += 60000;
         await s.deleteNoteType(basicNt(kProfile));

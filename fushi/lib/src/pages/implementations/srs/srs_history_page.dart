@@ -48,6 +48,7 @@ import 'package:fushi/src/srs/srs_sync_scheduler.dart';
 import 'package:fushi/src/sync/sync_progress_banner.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
+import 'package:fushi/src/srs/srs_kept_libraries.dart';
 import 'package:fushi/src/srs/srs_retained_copy.dart' show SrsScrubErrorNotice;
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show shellRedesignActive;
@@ -337,7 +338,7 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
         );
     if (!mounted || scope == null) return;
     final String selection;
-    final Future<int> Function() clear;
+    final Future<SrsLookupPurge> Function(SrsPurgeKept kept) clear;
     switch (scope) {
       case _LookupPurgeScope.word:
         final String? word = await showFushiTextInputDialog(
@@ -346,7 +347,7 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
         );
         if (!mounted || word == null || word.trim().isEmpty) return;
         selection = '${t.srs_lookup_purge_headword} · $word';
-        clear = () => store.purgeLookupWord(word);
+        clear = (SrsPurgeKept kept) => store.purgeLookupWord(word, kept: kept);
       case _LookupPurgeScope.window:
         final DateTime today = DateTime.now();
         final DateTime? first = await showFushiDatePicker(
@@ -368,7 +369,8 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
         final MaterialLocalizations dates = MaterialLocalizations.of(context);
         selection =
             '${dates.formatMediumDate(first)} – ${dates.formatMediumDate(last)}';
-        clear = () => store.purgeLookupWindow(
+        clear = (SrsPurgeKept kept) => store.purgeLookupWindow(
+          kept: kept,
           fromMs: DateTime(
             first.year,
             first.month,
@@ -382,8 +384,10 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
         );
       case _LookupPurgeScope.all:
         selection = t.srs_lookup_purge_all;
-        clear = store.purgeAllLookups;
+        clear = (SrsPurgeKept kept) => store.purgeAllLookups(kept: kept);
     }
+    final SrsPurgeKept? kept = await askSrsPurgeKept(context, store);
+    if (kept == null || !mounted) return;
     final bool ok = await showFushiConfirmDialog(
       context: context,
       title: t.srs_lookup_purge_title,
@@ -402,11 +406,12 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
       );
       return;
     }
-    final int count = await clear();
+    final SrsLookupPurge done = await clear(kept);
     FushiToast.show(
-      msg: t.srs_lookup_purge_done(n: count),
+      msg: t.srs_lookup_purge_done(n: done.cleared),
       severity: ToastSeverity.success,
     );
+    noteSrsPurgeKept(done.keptLibraries);
   }, failure: srsActionFailedText);
 
   Future<void> _pickMoment() async {
