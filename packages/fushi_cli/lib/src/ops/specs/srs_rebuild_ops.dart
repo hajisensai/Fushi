@@ -110,7 +110,7 @@ abstract final class SrsRebuildOps {
         'Go back to a kept old library. Reviews made since the switch stay '
         'in the library being left, which is kept in turn. When that library '
         'has pending items (see the status) review is needed too (nothing is '
-        'cleared by going back; see srs.rebuild.clear); without it '
+        'cleared by going back; clear them afterwards); without it '
         'this is refused with 409.',
     risk: OpRisk.irreversible,
     params: <OpParam>[requiredCollection, pendingReview, confirm],
