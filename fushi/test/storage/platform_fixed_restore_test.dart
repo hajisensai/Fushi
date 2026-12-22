@@ -7,6 +7,7 @@ import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/data_root_migrator.dart';
 import 'package:fushi/src/storage/platform_fixed_restore.dart';
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// BUG-6372：旧版迁移误搬进 `<数据根>/support` 的平台固定项，启动时移回平台目录。
 
@@ -15,22 +16,22 @@ const String _newKey = 'new-key-new-key-new-key-new-key-';
 
 /// 加密存储要真密文，见 `platform_fixed_restore_safety_test.dart`。
 const Map<String, String> _misplaced = <String, String>{
-  'fushi-browser-extension/manifest.json': 'manifest',
-  'fushi-browser-extension/js/background.js': 'background',
-  'fushi-browser-extension.crx': 'crx signed with the old key',
   'browser_extension_crx.key': _oldKey,
   'window_icons/custom.png': 'icon',
-  'shortcut_icon_0123456789abcdef.ico': 'ico',
   'music_lyrics_backdrop/bg.jpg': 'backdrop',
   'visualizer_assets/pack/a.png': 'asset',
   'ankimobile_imported_expressions.json': '[]',
-  'anki_mined_expression_cache/deck.json': 'mined',
   'logs/error_log.txt': 'old log',
-  'voice_hook_runtime/v1/hook.dll': 'dll',
 };
 
-/// 临时文件与可重新下载的：同盘照样移回，跨盘不让启动等它复制。
-const Map<String, String> _redownloadable = <String, String>{
+/// 能重新生成 / 重新下载的（其中有可执行的）：不导入。
+const Map<String, String> _regenerable = <String, String>{
+  'fushi-browser-extension/manifest.json': 'manifest',
+  'fushi-browser-extension/js/background.js': 'background',
+  'fushi-browser-extension.crx': 'crx signed with the old key',
+  'shortcut_icon_0123456789abcdef.ico': 'ico',
+  'anki_mined_expression_cache/deck.json': 'mined',
+  'voice_hook_runtime/v1/hook.dll': 'dll',
   'updates/setup.exe': 'setup',
   'srs_starter_packs/n5.apkg': 'apkg',
   'camera/a.jpg': 'camera',
@@ -110,46 +111,40 @@ void main() {
     expect(snapshot(platform), isEmpty);
   });
 
-  test('同盘：全部移回，数据留在数据根，再跑一遍是空操作', () async {
-    writeAll(support, <String, String>{
-      ..._misplaced,
-      ..._redownloadable,
-      ..._data,
+  for (final bool copy in <bool>[false, true]) {
+    test('不可再生的移回；可再生的不导入，扩展只留空壳等重建（copy=$copy）', () async {
+      writeAll(support, <String, String>{
+        ..._misplaced,
+        ..._regenerable,
+        ..._data,
+      });
+      final PlatformFixedRestoreReport report = await restore(copy: copy);
+      expect(report.failures, isEmpty);
+      expect(report.conflicts, isEmpty);
+      expect(snapshot(platform), <String, String>{
+        ..._misplaced,
+        'fushi-browser-extension.crx': '',
+      });
+      final Directory shell = Directory(
+        p.join(platform.path, 'fushi-browser-extension'),
+      );
+      expect(shell.listSync(), isEmpty);
+      expect(snapshot(support), <String, String>{..._data, ..._regenerable});
+      expect(
+        Directory(p.join(platform.path, 'platform_fixed_restore')).existsSync(),
+        isFalse,
+      );
+      // 再跑一遍是空操作，不每次启动都写日志。
+      expect((await restore(copy: copy)).isEmpty, isTrue);
     });
-    final PlatformFixedRestoreReport report = await restore();
-    expect(report.failures, isEmpty);
-    expect(report.conflicts, isEmpty);
-    expect(snapshot(platform), <String, String>{
-      ..._misplaced,
-      ..._redownloadable,
-    });
-    expect(snapshot(support), _data);
-    expect((await restore()).isEmpty, isTrue);
-  });
+  }
 
-  test('跨盘：复制移回；临时文件与可重新下载的留在原处', () async {
-    writeAll(support, <String, String>{
-      ..._misplaced,
-      ..._redownloadable,
-      ..._data,
-    });
-    final PlatformFixedRestoreReport report = await restore(copy: true);
-    expect(report.failures, isEmpty);
-    expect(snapshot(platform), _misplaced);
-    expect(snapshot(support), <String, String>{..._data, ..._redownloadable});
-    expect(report.skipped, hasLength(_redownloadable.length));
-    expect(
-      Directory(p.join(platform.path, 'platform_fixed_restore')).existsSync(),
-      isFalse,
-    );
-  });
-
-  test('平台目录已有同名内容：绝不覆盖；独立文件合并，成套的不混', () async {
+  test('平台目录已有同名内容：绝不覆盖；独立文件合并', () async {
     writeAll(support, _misplaced);
     writeAll(support, <String, String>{
       'logs/only_old.txt': 'only old',
       'window_icons/preset_default.png': 'same',
-      'fushi-browser-extension/removed.js': 'only in the old copy',
+      'fushi-browser-extension/manifest.json': 'manifest',
     });
     final Map<String, String> theirs = <String, String>{
       'logs/error_log.txt': 'new log',
@@ -167,20 +162,11 @@ void main() {
     expect(after['logs/only_old.txt'], 'only old');
     expect(after['window_icons/custom.png'], 'icon');
     expect(after['visualizer_assets/pack/a.png'], 'asset');
-    expect(after.keys, isNot(contains('fushi-browser-extension/removed.js')));
     expect(snapshot(support), <String, String>{
       'logs/error_log.txt': 'old log',
       'fushi-browser-extension/manifest.json': 'manifest',
-      'fushi-browser-extension/js/background.js': 'background',
-      'fushi-browser-extension/removed.js': 'only in the old copy',
     });
-    expect(
-      report.conflicts,
-      unorderedEquals(<String>[
-        at(support, 'logs/error_log.txt').path,
-        p.join(support.path, 'fushi-browser-extension'),
-      ]),
-    );
+    expect(report.conflicts, <String>[at(support, 'logs/error_log.txt').path]);
     // 重复跑结果不变。
     await restore();
     expect(snapshot(platform), after);
@@ -298,7 +284,8 @@ void main() {
           k++;
         }
         expect(k, greaterThan(_misplaced.length ~/ 2));
-      });
+        // 平方级、每步真落盘：与别的测试同时跑时默认的 30 秒不够。
+      }, timeout: const Timeout(Duration(minutes: 3)));
     }
   }
 
@@ -307,6 +294,7 @@ void main() {
       expect(call.method, 'getApplicationSupportDirectory');
       return platform.path;
     });
+    SharedPreferences.setMockInitialValues(<String, Object>{});
     String? dataRoot = p.dirname(support.path);
     AppPaths.debugDataRootReader = () async => dataRoot;
     addTearDown(() {

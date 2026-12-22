@@ -32,7 +32,7 @@
   "data_storage_migrate_failed_restart": "Neu starten",
   "data_storage_migrate_failed_suggestions": "Bitte versuche es mit einem anderen, leeren Ordner erneut. Wähle nicht den Installationsordner der App und stelle sicher, dass keine Dateien an diesem Speicherort in Verwendung sind.",
   "data_storage_migrate_failed_title": "Datenmigration fehlgeschlagen",
-  "data_storage_migrate_fixed_left": "These items were put in the data folder by an older version and are no longer used from there. They were not deleted; if something is missing, look here:\n${items}",
+  "data_storage_migrate_fixed_left": "These items in the data folder are not used from there. They were neither imported nor deleted; if something is missing, look here:\n${items}",
   "data_storage_migrate_kept_old": "Deine Daten befinden sich jetzt am neuen Speicherort. Während des Verschiebens wurden diese Dateien am alten Speicherort geschrieben. Sie sind nicht am neuen Speicherort und wurden nicht gelöscht, bitte prüfe sie:\n${items}",
   "data_storage_migrate_leftovers": "Deine Daten am alten Speicherort sind vollständig. Diese überzähligen Kopien konnten nicht gelöscht werden; du kannst sie selbst löschen:\n${items}",
   "data_storage_migrate_more_items": "… insgesamt ${total}",
@@ -48,6 +48,6 @@
   "data_storage_migrating": "Daten werden verschoben…",
   "data_storage_reject_install_dir": "Dieser Ordner ist der Installationsort der App und kann deine Daten nicht speichern. Bitte wähle einen anderen, leeren Ordner.",
   "data_storage_restart_failed": "Daten verschoben, aber automatischer Neustart fehlgeschlagen. Bitte öffne Fushi manuell erneut.",
-  "data_storage_secrets_unmerged_body": "An older version moved the file that holds your saved archive passwords. It could not be opened with this Windows account, so it was left unchanged here:\n${items}\nPasswords stored in it will be asked for again when needed.",
+  "data_storage_secrets_unmerged_body": "A file that may hold your saved archive passwords could not be restored automatically, for example because it belongs to another Windows account. It was left unchanged here:\n${items}\nPasswords stored in it will be asked for again when needed.",
   "data_storage_secrets_unmerged_title": "Saved passwords could not be restored"
 }

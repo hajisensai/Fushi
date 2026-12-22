@@ -32,7 +32,7 @@
   "data_storage_migrate_failed_restart": "重启",
   "data_storage_migrate_failed_suggestions": "请改选一个空目录后重试。不要选择应用安装目录，并确保目标位置没有文件正在被占用。",
   "data_storage_migrate_failed_title": "数据迁移失败",
-  "data_storage_migrate_fixed_left": "下列内容是旧版本搬到数据目录里的，现在已不从那里读取。它们没有被删除，如果发现少了什么可以到这里找：\n${items}",
+  "data_storage_migrate_fixed_left": "数据目录里的下列内容不会从那里读取，没有导入，也没有删除。如果发现少了什么可以到这里找：\n${items}",
   "data_storage_migrate_kept_old": "数据已迁移到新位置。搬移期间旧位置又写入了下列文件，它们不在新位置，也没有删除，请自行核对：\n${items}",
   "data_storage_migrate_leftovers": "旧位置的数据是完整的。下列多余副本没能删掉，可以手动删除：\n${items}",
   "data_storage_migrate_more_items": "……共 ${total} 项",
@@ -48,6 +48,6 @@
   "data_storage_migrating": "正在迁移数据…",
   "data_storage_reject_install_dir": "所选目录是应用的安装位置，不能用来存放数据。请另选一个空目录。",
   "data_storage_restart_failed": "数据已迁移，但自动重启失败，请手动重新打开 Fushi。",
-  "data_storage_secrets_unmerged_body": "旧版本把保存压缩包密码的文件搬走了。当前 Windows 账户打不开它，所以原样留在这里：\n${items}\n其中的密码在用到时需要重新输入。",
+  "data_storage_secrets_unmerged_body": "可能存有压缩包密码的旧文件没能自动恢复（例如它属于另一个 Windows 账户），原样留在这里：\n${items}\n其中的密码在用到时需要重新输入。",
   "data_storage_secrets_unmerged_title": "有一份已保存的密码没能恢复"
 }

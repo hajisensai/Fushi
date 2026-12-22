@@ -46,6 +46,8 @@
   "archive_password_cleared_toast": "Đã xóa mật khẩu tệp nén đã ghi nhớ (${count})",
   "archive_password_hide": "Ẩn mật khẩu",
   "archive_password_label": "Mật khẩu",
+  "archive_password_leftover_body": "These files may still hold saved archive passwords, but they could not be opened or are on a drive that is not connected. Delete them yourself if you no longer need them:\n${items}",
+  "archive_password_leftover_title": "Some old password files remain",
   "archive_password_message": "\"${name}\" đã được mã hóa. Hãy nhập mật khẩu để nhập tệp.",
   "archive_password_none_remembered": "Không có mật khẩu tệp nén nào được ghi nhớ",
   "archive_password_remember": "Ghi nhớ mật khẩu",

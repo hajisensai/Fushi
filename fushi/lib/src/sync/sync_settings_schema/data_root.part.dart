@@ -269,6 +269,7 @@ Future<DataRootMigrationRunOutcome> runDataRootMigration({
   try {
     final Directory platformSupport =
         await AppPaths.platformSupportRootDirectory();
+    final DataRootProvenance provenance = await DataRootProvenance.load();
     // 先停压在数据根上的运行时句柄（音频停下时还要往库里写进度，所以在关库之前），再经换库的
     // 唯一入口关库、让别的进程交出库并持换库锁搬（拍板 design-db-swap-handover）。
     await _DataRootWidgetState._releaseRuntimeHandles(appModel);
@@ -278,6 +279,7 @@ Future<DataRootMigrationRunOutcome> runDataRootMigration({
           oldSupportRoot: Directory(plan.oldSupportRoot),
           target: target,
           platformSupportRoot: platformSupport,
+          provenance: provenance,
           swapLease: lease,
           commitLocation: (DataRootMigrationTarget t) async {
             final SharedPreferences sp = await SharedPreferences.getInstance();

@@ -32,7 +32,7 @@
   "data_storage_migrate_failed_restart": "Yeniden başlat",
   "data_storage_migrate_failed_suggestions": "Lütfen farklı, boş bir klasörle tekrar deneyin. Uygulamanın kurulum klasörünü seçmeyin ve o konumdaki hiçbir dosyanın kullanımda olmadığından emin olun.",
   "data_storage_migrate_failed_title": "Veri taşıma başarısız",
-  "data_storage_migrate_fixed_left": "These items were put in the data folder by an older version and are no longer used from there. They were not deleted; if something is missing, look here:\n${items}",
+  "data_storage_migrate_fixed_left": "These items in the data folder are not used from there. They were neither imported nor deleted; if something is missing, look here:\n${items}",
   "data_storage_migrate_kept_old": "Verileriniz artık yeni konumda. Taşıma sırasında eski konuma şu dosyalar yazıldı. Bunlar yeni konumda yok ve silinmedi, lütfen kontrol edin:\n${items}",
   "data_storage_migrate_leftovers": "Eski konumdaki verileriniz eksiksiz. Şu fazladan kopyalar silinemedi, bunları kendiniz silebilirsiniz:\n${items}",
   "data_storage_migrate_more_items": "… toplam ${total}",
@@ -48,6 +48,6 @@
   "data_storage_migrating": "Veri taşınıyor…",
   "data_storage_reject_install_dir": "Bu klasör uygulamanın kurulum konumudur ve verilerinizi depolayamaz. Lütfen farklı, boş bir klasör seçin.",
   "data_storage_restart_failed": "Veri taşındı, ancak otomatik yeniden başlatma başarısız oldu. Lütfen Fushi'yi elle yeniden açın.",
-  "data_storage_secrets_unmerged_body": "An older version moved the file that holds your saved archive passwords. It could not be opened with this Windows account, so it was left unchanged here:\n${items}\nPasswords stored in it will be asked for again when needed.",
+  "data_storage_secrets_unmerged_body": "A file that may hold your saved archive passwords could not be restored automatically, for example because it belongs to another Windows account. It was left unchanged here:\n${items}\nPasswords stored in it will be asked for again when needed.",
   "data_storage_secrets_unmerged_title": "Saved passwords could not be restored"
 }

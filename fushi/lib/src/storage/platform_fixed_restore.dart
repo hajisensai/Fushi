@@ -6,11 +6,13 @@ import 'package:fushi_core/fushi_core.dart' show filesHaveSameContent;
 import 'package:fushi_engine/leaderboard/leaderboard_identity.dart';
 import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fushi/src/media/privacy/media_lock_auth.dart'
     show MediaLockThrottle;
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/storage/data_root_provenance.dart';
 import 'package:fushi/src/storage/secure_storage_file.dart';
 
 /// BUG-6372：把旧版数据根迁移误搬进 `<数据根>/support` 的平台固定项
@@ -19,8 +21,10 @@ import 'package:fushi/src/storage/secure_storage_file.dart';
 /// 旧版迁移只把偏好文件留在平台目录，其余连同浏览器扩展副本、签名私钥、图标、日志一起
 /// 搬走，而读写方一直按平台目录找它们。
 ///
-/// - **不覆盖**：平台目录已有同名内容时，用户数据与控制状态按文件合并进去，仍撞名的文件
-///   两份都留；能重新生成的（扩展副本、缓存）整项以平台目录那份为准，不把两个版本混在一起。
+/// - **只移不可再生的**：用户数据与控制状态（图标、日志、私钥、记住的密码……）。能重新生成 /
+///   重新下载的（扩展副本、运行时 DLL、安装包、缓存）一律不从数据根导入，留在原处；浏览器
+///   扩展由 [_PlatformFixedRestore._scheduleExtensionRebuild] 安排从内置资产重建。
+/// - **不覆盖**：平台目录已有同名内容时按文件合并进去，仍撞名的文件两份都留。
 /// - **可中断、可重复**：同盘改名；跨盘先复制进 [AppStorageArea.platformFixedRestore]、
 ///   落盘、逐字节核对，再改名就位，最后才删源。任何时刻被杀，至少有一份完整的在原处或
 ///   已就位。
@@ -30,7 +34,8 @@ import 'package:fushi/src/storage/secure_storage_file.dart';
 /// - **没有误搬时**只列一次 `<数据根>/support` 的顶层。
 ///
 /// 签名私钥与加密存储另有规则，见 [_PlatformFixedRestore._restoreCrxKey] 与
-/// [_PlatformFixedRestore._restoreSecrets]。
+/// [_PlatformFixedRestore._restoreSecrets]。[from] 必须是本机用过的数据根，由调用方按
+/// [DataRootProvenance] 把关。
 Future<PlatformFixedRestoreReport> restorePlatformFixedEntries({
   required Directory from,
   required Directory to,
@@ -43,9 +48,24 @@ Future<PlatformFixedRestoreReport> restorePlatformFixedEntries({
 Future<void> restorePlatformFixedEntriesAtStartup() async {
   try {
     // 数据根所在的盘不可达时，解析会在限时内退回平台目录，两者相同就什么都不做。
+    final Directory from = await AppPaths.supportRootDirectory();
+    final Directory to = await AppPaths.platformSupportRootDirectory();
+    if (p.equals(from.path, to.path)) return;
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    final DataRootProvenance provenance = DataRootProvenance(prefs);
+    // macOS 的书签会跟着改名的文件夹走，解析出的路径可能已不是提交时记下的那个。
+    final String? configured = prefs.getString(AppPaths.dataRootPrefKey);
+    if (provenance.isUnverified(from.path) ||
+        (configured != null &&
+            provenance.isUnverified(
+              p.join(configured, AppPaths.dataRootSupportChild),
+            ))) {
+      return;
+    }
+    await provenance.recordUsed(from.path);
     final PlatformFixedRestoreReport report = await restorePlatformFixedEntries(
-      from: await AppPaths.supportRootDirectory(),
-      to: await AppPaths.platformSupportRootDirectory(),
+      from: from,
+      to: to,
     );
     if (!report.isEmpty) _startupReport = '$report';
     _startupUnmergedSecrets = report.unmergedSecrets;
@@ -81,7 +101,8 @@ class PlatformFixedRestoreReport {
   /// 平台目录已有另一份、所以留在数据根里的。
   final List<String> conflicts = <String>[];
 
-  /// 跨盘、又不值得让启动等它复制的临时文件 / 可重新下载的，留在数据根里。
+  /// 能重新生成 / 重新下载、所以没有导入的，留在数据根里。只有它们时 [isEmpty] 仍为 true，
+  /// 免得每次启动都写一遍日志。
   final List<String> skipped = <String>[];
 
   /// 没移成的，`路径: 原因`；下次启动重试。
@@ -93,13 +114,12 @@ class PlatformFixedRestoreReport {
   /// 签名私钥、加密存储怎么处理的，以及哪些其实是同一份。不含任何密码、键名。
   final List<String> notes = <String>[];
 
-  /// 解不开、合并不了，所以原样留在数据根里的加密存储文件。
+  /// 没能合并、原样留着的加密存储文件（解不开的，或核对没通过的）。
   final List<String> unmergedSecrets = <String>[];
 
   bool get isEmpty =>
       restored.isEmpty &&
       conflicts.isEmpty &&
-      skipped.isEmpty &&
       failures.isEmpty &&
       removed.isEmpty &&
       unmergedSecrets.isEmpty &&
@@ -113,7 +133,7 @@ class PlatformFixedRestoreReport {
     for (final String path in unmergedSecrets)
       'secure storage file cannot be merged, left: $path',
     for (final String path in conflicts) 'kept both, left in place: $path',
-    for (final String path in skipped) 'on another volume, left: $path',
+    for (final String path in skipped) 'regenerable, not imported: $path',
     for (final String failure in failures) 'failed: $failure',
   ].join('\n');
 }
@@ -144,17 +164,16 @@ enum PlatformFixedRestoreStep {
   deleteSource,
 }
 
-/// 复制回平台目录划不划算：临时文件与能重新下载的（安装包、入门卡包，动辄几百 MB）不值得
-/// 让启动等它复制，跨盘就留在原处，需要时重新下。
-bool _worthCopying(AppStorageArea area) =>
-    area.lifecycle != StorageLifecycle.cache &&
-    area.lifecycle != StorageLifecycle.redownloadable;
-
-/// 两边都有时能不能逐文件合并：互相独立的用户数据 / 日志可以；扩展副本、运行时展开目录
-/// 这类是一整份的，混进另一个版本的文件反而坏掉。
-bool _mergesByFile(AppStorageArea area) =>
-    area.lifecycle == StorageLifecycle.userData ||
-    area.lifecycle == StorageLifecycle.control;
+/// 能重新生成 / 重新下载的：不从数据根导入。扩展代码、运行时 DLL、安装包是可执行的，而数据根
+/// 是用户能随便改、能拷来拷去的目录；重新生成的一定是这一版自己的。
+bool _isRegenerable(AppStorageArea area) => switch (area.lifecycle) {
+  StorageLifecycle.derived ||
+  StorageLifecycle.cache ||
+  StorageLifecycle.redownloadable => true,
+  StorageLifecycle.userData ||
+  StorageLifecycle.libraryContent ||
+  StorageLifecycle.control => false,
+};
 
 class _PlatformFixedRestore {
   _PlatformFixedRestore(this.from, this.to, this.hooks);
@@ -204,6 +223,13 @@ class _PlatformFixedRestore {
         ]) {
       try {
         final String target = p.join(to.path, p.basename(entity.path));
+        if (_isRegenerable(area)) {
+          report.skipped.add(entity.path);
+          if (area == AppStorageArea.browserExtension && entity is Directory) {
+            await _scheduleExtensionRebuild(target);
+          }
+          continue;
+        }
         if (await _typeOf(target) != FileSystemEntityType.notFound &&
             await isSameStorageEntity(entity.path, target)) {
           report.notes.add('$target is the same entry as ${entity.path}');
@@ -218,10 +244,13 @@ class _PlatformFixedRestore {
             p.equals(target, area.pathUnder(to.path))) {
           await _restoreSecrets(entity, target);
         } else {
-          await _restore(entity, target, area);
+          await _restore(entity, target);
         }
       } on FileSystemException catch (e) {
         report.failures.add('${entity.path}: $e');
+        if (area == AppStorageArea.secureStorage) {
+          report.unmergedSecrets.add(entity.path);
+        }
       }
     }
     try {
@@ -230,6 +259,23 @@ class _PlatformFixedRestore {
       debugPrint('PlatformFixedRestore: staging not removed: $e');
     }
     return report;
+  }
+
+  /// 旧版把扩展副本搬走了、平台目录里没有：浏览器还按平台目录的绝对路径记着它。不搬回那份
+  /// 代码，只放一个空目录——启动时的刷新（`refreshBundledBrowserExtensionIfStale`）见到没有
+  /// 指纹的副本就从内置资产整份重建。它只重打已经存在的 `.crx`，所以旧位置有 `.crx` 时一并
+  /// 放个空的占位，由归位的私钥重新签。目录最后建：中途被杀，下次还会再走到这里。
+  Future<void> _scheduleExtensionRebuild(String target) async {
+    if (await _typeOf(target) != FileSystemEntityType.notFound) return;
+    const AppStorageArea crx = AppStorageArea.browserExtensionCrx;
+    if (p.equals(target, AppStorageArea.browserExtension.pathUnder(to.path)) &&
+        await File(crx.pathUnder(from.path)).exists() &&
+        await _typeOf(crx.pathUnder(to.path)) ==
+            FileSystemEntityType.notFound) {
+      await File(crx.pathUnder(to.path)).create(recursive: true);
+    }
+    await Directory(target).create(recursive: true);
+    report.notes.add('browser extension will be rebuilt in $target');
   }
 
   /// 扩展签名私钥。扩展 ID 由它算出，换了钥匙浏览器就把下一版当成另一个扩展：旧的那份再也
@@ -253,7 +299,6 @@ class _PlatformFixedRestore {
   /// - 平台目录有另一把 → 继续用它，旧钥改名放在旁边（`<钥匙>.<指纹>`）并写日志。旧扩展仍
   ///   装着的用户可以把它换回来。
   Future<void> _restoreCrxKey(File stray, String target) async {
-    const AppStorageArea area = AppStorageArea.browserExtensionCrxKey;
     final bool strayUsable = await _isUsableKey(stray);
     final File current = File(target);
     if (await _typeOf(target) != FileSystemEntityType.notFound) {
@@ -262,7 +307,7 @@ class _PlatformFixedRestore {
         return;
       }
       if (!strayUsable || await _isUsableKey(current)) {
-        final String aside = await _keepBeside(stray, target, area);
+        final String aside = await _keepBeside(stray, target);
         report.notes.add(
           'two extension signing keys: $target stays in use, the previous one '
           'is kept as $aside',
@@ -276,9 +321,9 @@ class _PlatformFixedRestore {
       );
     }
     if (strayUsable) {
-      await _place(stray, target, area);
+      await _place(stray, target);
     } else {
-      await _keepBeside(stray, target, area);
+      await _keepBeside(stray, target);
     }
   }
 
@@ -298,7 +343,8 @@ class _PlatformFixedRestore {
   ///
   /// 旧版误搬之后，插件在平台目录另起了一份，旧密码就再也读不到了。两份都解得开时按键
   /// 合并：在用的那份一个字都不丢、同名键以它为准，只补上它没有的；写进暂存目录、落盘、
-  /// 解回来核对一致才换上，旧文件改名留在旁边。解不开的（换过 Windows 用户、文件坏了、
+  /// 解回来核对一致才换上，换上后再核对一遍，然后**删掉旧文件**——留着的话，用户之后「忘记
+  /// 全部密码」时那一份里还有。解不开或核对没通过的（换过 Windows 用户、文件坏了、
   /// 没有这种文件的平台）原样留着并告诉用户——插件读到解不开的文件会当场删掉，所以绝不能把
   /// 它放到现用位置。反过来现用那份解不开、旧的解得开时，现用那份改名留着、旧的归位。
   ///
@@ -312,7 +358,6 @@ class _PlatformFixedRestore {
   ///   照样要输对。在用的那份里有冷却就原样保留，合并不能拿来跳过正在进行的冷却；
   /// - 音乐 / 追踪插件的数据密钥在 Windows 上不存这里（`music_plugin_vault_key.dart`）。
   Future<void> _restoreSecrets(File stray, String target) async {
-    const AppStorageArea area = AppStorageArea.secureStorage;
     final SecureStorageFileCodec? codec = SecureStorageFileCodec.forPlatform();
     final Map<String, String>? old = codec?.decode(await stray.readAsBytes());
     final FileSystemEntityType type = await _typeOf(target);
@@ -324,18 +369,19 @@ class _PlatformFixedRestore {
       return;
     }
     if (type == FileSystemEntityType.notFound) {
-      return _place(stray, target, area);
+      return _place(stray, target);
     }
     final File live = File(target);
     final Uint8List liveBytes = await live.readAsBytes();
     final Map<String, String>? current = codec.decode(liveBytes);
     if (current == null) {
       final String aside = await _moveAside(live);
+      report.unmergedSecrets.add(aside);
       report.notes.add(
         'secure storage in $target was unreadable (kept as $aside); '
         'the previous file is back in use',
       );
-      return _place(stray, target, area);
+      return _place(stray, target);
     }
     final Map<String, String> merged = <String, String>{
       for (final MapEntry<String, String> e in old.entries)
@@ -359,25 +405,21 @@ class _PlatformFixedRestore {
         throw FileSystemException('merged file does not read back', target);
       }
     }
-    final String aside = await _keepBeside(stray, target, area);
+    await _deleteSource(stray, keeper: target);
     report.notes.add(
       'secure storage: ${merged.length - current.length} entries merged into '
-      '$target, the previous file is kept as $aside',
+      '$target',
     );
   }
 
   /// 把 [stray] 收在 [target] 旁边（名字带内容指纹），不占现用位置；返回那个路径。
-  Future<String> _keepBeside(
-    File stray,
-    String target,
-    AppStorageArea area,
-  ) async {
+  Future<String> _keepBeside(File stray, String target) async {
     final String aside = await _asidePath(stray, target);
     if (await _typeOf(aside) == FileSystemEntityType.file &&
         await filesHaveSameContent(stray, File(aside))) {
       await _deleteSource(stray, keeper: aside);
     } else {
-      await _place(stray, aside, area);
+      await _place(stray, aside);
     }
     return aside;
   }
@@ -399,14 +441,10 @@ class _PlatformFixedRestore {
     return '$target.${digest.substring(0, 16)}';
   }
 
-  Future<void> _restore(
-    FileSystemEntity source,
-    String target,
-    AppStorageArea area,
-  ) async {
+  Future<void> _restore(FileSystemEntity source, String target) async {
     final FileSystemEntityType type = await _typeOf(target);
     if (type == FileSystemEntityType.notFound) {
-      return _place(source, target, area);
+      return _place(source, target);
     }
     if (source is File && type == FileSystemEntityType.file) {
       // 上次复制完、没来得及删源就被杀了。
@@ -416,33 +454,27 @@ class _PlatformFixedRestore {
     } else if (source is Directory && type == FileSystemEntityType.directory) {
       if (await _removeIfEmptyShell(Directory(target))) {
         report.removed.add('$target (empty)');
-        return _place(source, target, area);
+        return _place(source, target);
       }
-      if (_mergesByFile(area)) {
-        for (final FileSystemEntity child
-            in await source.list(followLinks: false).toList()) {
-          try {
-            await _restore(child, p.join(target, p.basename(child.path)), area);
-          } on FileSystemException catch (e) {
-            report.failures.add('${child.path}: $e');
-          }
+      for (final FileSystemEntity child
+          in await source.list(followLinks: false).toList()) {
+        try {
+          await _restore(child, p.join(target, p.basename(child.path)));
+        } on FileSystemException catch (e) {
+          report.failures.add('${child.path}: $e');
         }
-        if (await source.list(followLinks: false).isEmpty) {
-          await source.delete();
-          report.removed.add('${source.path} (empty)');
-        }
-        return;
       }
+      if (await source.list(followLinks: false).isEmpty) {
+        await source.delete();
+        report.removed.add('${source.path} (empty)');
+      }
+      return;
     }
     report.conflicts.add(source.path);
   }
 
   /// 把 [source] 放到还空着的 [target]。
-  Future<void> _place(
-    FileSystemEntity source,
-    String target,
-    AppStorageArea area,
-  ) async {
+  Future<void> _place(FileSystemEntity source, String target) async {
     await Directory(p.dirname(target)).create(recursive: true);
     // 链接不改名：相对目标换了目录就指不到了，照下面重建成绝对的。
     if (!hooks.forceCopy && source is! Link) {
@@ -458,10 +490,6 @@ class _PlatformFixedRestore {
           rethrow;
         }
       }
-    }
-    if (!_worthCopying(area)) {
-      report.skipped.add(source.path);
-      return;
     }
     final String staged = p.join(_staging.path, p.basename(target));
     await _clearStaging();

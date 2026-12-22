@@ -46,6 +46,8 @@
   "archive_password_cleared_toast": "已清除 ${count} 個記住的壓縮檔密碼",
   "archive_password_hide": "隱藏密碼",
   "archive_password_label": "密碼",
+  "archive_password_leftover_body": "These files may still hold saved archive passwords, but they could not be opened or are on a drive that is not connected. Delete them yourself if you no longer need them:\n${items}",
+  "archive_password_leftover_title": "Some old password files remain",
   "archive_password_message": "「${name}」已加密，輸入密碼後匯入。",
   "archive_password_none_remembered": "沒有記住的壓縮檔密碼",
   "archive_password_remember": "記住密碼",

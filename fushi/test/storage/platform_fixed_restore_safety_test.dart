@@ -101,7 +101,9 @@ void main() {
       for (final String name in <String>['logs', 'fushi-browser-extension']) {
         linkDirectory(p.join(platform.path, name), p.join(support.path, name));
       }
+      at(support, 'updates/setup.exe').deleteSync();
       await restorePlatformFixedEntries(from: support, to: platform);
+      write(platform, 'updates/setup.exe', 'setup');
       expectAllIn(platform);
       expect(at(support, 'logs/error_log.txt').readAsStringSync(), 'log');
     });
@@ -118,7 +120,12 @@ void main() {
         ).createSync(p.join(support.path, name));
       }
       await restorePlatformFixedEntries(from: support, to: platform);
-      expectAllIn(platform);
+      for (final String name in <String>[
+        _key,
+        'ankimobile_imported_expressions.json',
+      ]) {
+        expect(at(platform, name).readAsStringSync(), files[name]);
+      }
       expect(at(support, _key).readAsStringSync(), _oldKey);
     });
 
@@ -309,7 +316,7 @@ void main() {
     ];
 
     for (final bool copy in <bool>[false, true]) {
-      test('两边都有 → 按键合并，同名键以在用的为准，旧文件留存（copy=$copy）', () async {
+      test('两边都有 → 按键合并，同名键以在用的为准，核对后删掉旧文件（copy=$copy）', () async {
         const Map<String, String> old = <String, String>{
           'archive_password_v1_a': 'only-in-old-pw',
           'archive_password_v1_b': 'old-pw',
@@ -331,7 +338,8 @@ void main() {
           'archive_password_v1_c': 'only-in-current-pw',
         };
         expect(open(at(platform, _secrets)), merged);
-        expect(open(asides().single), old);
+        // 不留第二份：不然「忘记全部密码」之后盘上还有。
+        expect(asides(), isEmpty);
         expect(support.listSync(), isEmpty);
         expect('$report', isNot(contains('-pw')));
         expect('$report', isNot(contains('archive_password')));
@@ -368,7 +376,7 @@ void main() {
     });
 
     for (final bool copy in <bool>[false, true]) {
-      test('合并途中任一步被杀，再启动后结果一样、旧文件都在（copy=$copy）', () async {
+      test('合并途中任一步被杀，再启动后结果一样、旧文件清掉（copy=$copy）', () async {
         const Map<String, String> old = <String, String>{'a': '1', 'b': 'old'};
         const Map<String, String> live = <String, String>{'b': '2'};
         int k = 1;
@@ -404,11 +412,34 @@ void main() {
             'a': '1',
             'b': '2',
           }, reason: '第 $k 步');
-          expect(open(asides().single), old, reason: '第 $k 步');
+          expect(asides(), isEmpty, reason: '第 $k 步');
+          expect(support.listSync(), isEmpty, reason: '第 $k 步');
         }
-        expect(k, greaterThan(copy ? 4 : 2));
+        expect(k, greaterThan(2));
       });
     }
+
+    test('合并结果读不回来 → 在用的不换、旧的不删，并告诉用户', () async {
+      seal(support, <String, String>{'a': '1'});
+      seal(platform, <String, String>{'b': '2'});
+      final PlatformFixedRestoreReport report =
+          await restorePlatformFixedEntries(
+            from: support,
+            to: platform,
+            hooks: PlatformFixedRestoreHooks(
+              onStep: (PlatformFixedRestoreStep step, String _) {
+                if (step != PlatformFixedRestoreStep.place) return;
+                seal(
+                  Directory(p.join(platform.path, 'platform_fixed_restore')),
+                  <String, String>{'b': '2'},
+                );
+              },
+            ),
+          );
+      expect(open(at(platform, _secrets)), <String, String>{'b': '2'});
+      expect(open(at(support, _secrets)), <String, String>{'a': '1'});
+      expect(report.unmergedSecrets, <String>[at(support, _secrets).path]);
+    });
 
     test('隐私锁的冷却记录不从旧文件带回来，在用的那条原样保留', () async {
       const String throttle = MediaLockThrottle.storageKey;

@@ -33,21 +33,30 @@ Future<void> maybeShowSecureStorageUnmergedNotice({
   }
   await prefs.setStringList(secureStorageUnmergedNoticeKey, paths);
   if (!context.mounted) return;
-  await showAppDialog<void>(
+  await showSecureStorageFilesDialog(
     context: context,
-    builder: (BuildContext dialogContext) => FushiAlertDialog(
-      key: const ValueKey<String>('secure_storage_unmerged_notice'),
-      title: Text(t.data_storage_secrets_unmerged_title),
-      content: FushiSelectableText(
-        t.data_storage_secrets_unmerged_body(items: paths.join('\n')),
-      ),
-      actions: <Widget>[
-        FushiTextButton(
-          key: const ValueKey<String>('secure_storage_unmerged_notice_ok'),
-          onPressed: () => Navigator.of(dialogContext).pop(),
-          child: Text(t.dialog_ok),
-        ),
-      ],
-    ),
+    title: t.data_storage_secrets_unmerged_title,
+    body: t.data_storage_secrets_unmerged_body(items: paths.join('\n')),
   );
 }
+
+/// 告诉用户哪些旧密码文件还在盘上；路径可选中复制。
+Future<void> showSecureStorageFilesDialog({
+  required BuildContext context,
+  required String title,
+  required String body,
+}) => showAppDialog<void>(
+  context: context,
+  builder: (BuildContext dialogContext) => FushiAlertDialog(
+    key: const ValueKey<String>('secure_storage_unmerged_notice'),
+    title: Text(title),
+    content: FushiSelectableText(body),
+    actions: <Widget>[
+      FushiTextButton(
+        key: const ValueKey<String>('secure_storage_unmerged_notice_ok'),
+        onPressed: () => Navigator.of(dialogContext).pop(),
+        child: Text(t.dialog_ok),
+      ),
+    ],
+  ),
+);

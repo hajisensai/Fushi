@@ -32,7 +32,7 @@
   "data_storage_migrate_failed_restart": "再起動",
   "data_storage_migrate_failed_suggestions": "別の空のフォルダで再試行してください。アプリのインストールフォルダを選択しないでください。また、その場所にあるファイルが使用中でないことを確認してください。",
   "data_storage_migrate_failed_title": "データ移行に失敗しました",
-  "data_storage_migrate_fixed_left": "These items were put in the data folder by an older version and are no longer used from there. They were not deleted; if something is missing, look here:\n${items}",
+  "data_storage_migrate_fixed_left": "These items in the data folder are not used from there. They were neither imported nor deleted; if something is missing, look here:\n${items}",
   "data_storage_migrate_kept_old": "データを新しい場所に移動しました。移動中に、元の場所へ次のファイルが書き込まれました。新しい場所にはなく、削除もしていません。内容を確認してください：\n${items}",
   "data_storage_migrate_leftovers": "元の場所のデータはすべて揃っています。次の余分なコピーを削除できませんでした。手動で削除してかまいません：\n${items}",
   "data_storage_migrate_more_items": "… 全 ${total} 件",
@@ -48,6 +48,6 @@
   "data_storage_migrating": "データを移動中…",
   "data_storage_reject_install_dir": "そのフォルダはアプリのインストール場所のため、データを保存できません。別の空のフォルダを選択してください。",
   "data_storage_restart_failed": "データを移動しましたが、自動再起動に失敗しました。手動で Fushi を再度開いてください。",
-  "data_storage_secrets_unmerged_body": "An older version moved the file that holds your saved archive passwords. It could not be opened with this Windows account, so it was left unchanged here:\n${items}\nPasswords stored in it will be asked for again when needed.",
+  "data_storage_secrets_unmerged_body": "A file that may hold your saved archive passwords could not be restored automatically, for example because it belongs to another Windows account. It was left unchanged here:\n${items}\nPasswords stored in it will be asked for again when needed.",
   "data_storage_secrets_unmerged_title": "Saved passwords could not be restored"
 }

@@ -32,7 +32,7 @@
   "data_storage_migrate_failed_restart": "Herstarten",
   "data_storage_migrate_failed_suggestions": "Probeer het opnieuw met een andere, lege map. Kies niet de installatiemap van de app en zorg dat geen bestanden op die locatie in gebruik zijn.",
   "data_storage_migrate_failed_title": "Datamigratie mislukt",
-  "data_storage_migrate_fixed_left": "These items were put in the data folder by an older version and are no longer used from there. They were not deleted; if something is missing, look here:\n${items}",
+  "data_storage_migrate_fixed_left": "These items in the data folder are not used from there. They were neither imported nor deleted; if something is missing, look here:\n${items}",
   "data_storage_migrate_kept_old": "Je gegevens staan nu op de nieuwe locatie. Tijdens het verplaatsen zijn deze bestanden naar de oude locatie geschreven. Ze staan niet op de nieuwe locatie en zijn niet verwijderd, controleer ze dus:\n${items}",
   "data_storage_migrate_leftovers": "Je gegevens op de oude locatie zijn compleet. Deze overtollige kopieën konden niet worden verwijderd; je kunt ze zelf verwijderen:\n${items}",
   "data_storage_migrate_more_items": "… ${total} in totaal",
@@ -48,6 +48,6 @@
   "data_storage_migrating": "Gegevens verplaatsen…",
   "data_storage_reject_install_dir": "Die map is de installatielocatie van de app en kan je gegevens niet opslaan. Kies een andere, lege map.",
   "data_storage_restart_failed": "Gegevens verplaatst, maar automatisch herstarten mislukt. Open Fushi handmatig opnieuw.",
-  "data_storage_secrets_unmerged_body": "An older version moved the file that holds your saved archive passwords. It could not be opened with this Windows account, so it was left unchanged here:\n${items}\nPasswords stored in it will be asked for again when needed.",
+  "data_storage_secrets_unmerged_body": "A file that may hold your saved archive passwords could not be restored automatically, for example because it belongs to another Windows account. It was left unchanged here:\n${items}\nPasswords stored in it will be asked for again when needed.",
   "data_storage_secrets_unmerged_title": "Saved passwords could not be restored"
 }

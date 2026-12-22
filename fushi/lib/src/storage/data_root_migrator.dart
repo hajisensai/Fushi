@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/storage/data_root_provenance.dart';
 import 'package:fushi/src/storage/platform_fixed_restore.dart';
 import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart';
 import 'package:fushi/src/sync/backup_path_rebase.dart' show rebasePath;
@@ -182,6 +183,7 @@ class DataRootMigrationRequest {
     this.onBrokenLinks,
     this.onPlatformFixedLeft,
     this.platformSupportRoot,
+    this.provenance,
   });
 
   /// 迁移**成功提交并删完旧根之后**回报一行取证摘要（每个根怎么搬的、复制了多少文件 /
@@ -206,6 +208,10 @@ class DataRootMigrationRequest {
   /// 不是它时，那里还有平台固定项就是旧版误搬、启动时又没能移回的（BUG-6372）：提交之后再
   /// 移一次，仍留下的经 [onPlatformFixedLeft] 告诉用户。null（单测）= 不管。
   final Directory? platformSupportRoot;
+
+  /// 本机用过哪些数据根。提交新位置之前经它登记；新位置只有以前用过才从那里移回平台固定项，
+  /// 否则只列出。null（单测）= 新位置一律当没用过。
+  final DataRootProvenance? provenance;
 
   /// 旧「内容/书库」根（含 EPUB / 有声书 / 视频封面/字幕/shader / 词典资源 / 缩略图）。
   final Directory oldDocumentsRoot;
@@ -482,6 +488,12 @@ class DataRootMigrator {
     // 删旧根时只删搬走的，平台固定项（其中的 prefs 正是持久化 data_root / documents_layout
     // 的地方）留着。
     try {
+      final Directory? home = req.platformSupportRoot;
+      if (!supportUnchanged &&
+          home != null &&
+          !p.equals(newSupport.path, home.path)) {
+        await req.provenance?.adopt(newSupport.path);
+      }
       await req.commitLocation(req.target);
     } catch (e, st) {
       // 按做的倒序撤：先按第 ③ 步的记录把改写过的 resume 文件写回原字节（它们此刻还在新根
@@ -503,19 +515,26 @@ class DataRootMigrator {
     }
     final List<String> kept = <String>[];
     // 从自定义位置迁出后不会再有人去旧根里找误搬的平台固定项，趁现在再移一次；迁进以前用过
-    // 的位置时，那里也可能还留着一些（校验不拿它们当数据）。
+    // 的位置时，那里也可能还留着一些（校验不拿它们当数据）。来历不明的目录只列出、不导入
+    // （[DataRootProvenance]）。
     final Directory? platform = req.platformSupportRoot;
     final List<String> fixedLeft = <String>[];
     final List<String> fixedReports = <String>[];
     if (platform != null && !supportUnchanged) {
-      for (final Directory support in <Directory>[
-        req.oldSupportRoot,
-        newSupport,
+      final DataRootProvenance? provenance = req.provenance;
+      for (final (Directory support, bool ours) in <(Directory, bool)>[
+        (
+          req.oldSupportRoot,
+          !(provenance?.isUnverified(req.oldSupportRoot.path) ?? false),
+        ),
+        (newSupport, provenance?.isUsed(newSupport.path) ?? false),
       ]) {
         try {
-          final PlatformFixedRestoreReport restored =
-              await restorePlatformFixedEntries(from: support, to: platform);
-          if (!restored.isEmpty) fixedReports.add('$restored');
+          if (ours) {
+            final PlatformFixedRestoreReport restored =
+                await restorePlatformFixedEntries(from: support, to: platform);
+            if (!restored.isEmpty) fixedReports.add('$restored');
+          }
           fixedLeft.addAll(
             await platformFixedLeftovers(support: support, platform: platform),
           );

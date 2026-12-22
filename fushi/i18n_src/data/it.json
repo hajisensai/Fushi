@@ -32,7 +32,7 @@
   "data_storage_migrate_failed_restart": "Riavvia",
   "data_storage_migrate_failed_suggestions": "Riprova con una cartella diversa e vuota. Non scegliere la cartella di installazione dell'app e assicurati che nessun file in quella posizione sia in uso.",
   "data_storage_migrate_failed_title": "Migrazione dati fallita",
-  "data_storage_migrate_fixed_left": "These items were put in the data folder by an older version and are no longer used from there. They were not deleted; if something is missing, look here:\n${items}",
+  "data_storage_migrate_fixed_left": "These items in the data folder are not used from there. They were neither imported nor deleted; if something is missing, look here:\n${items}",
   "data_storage_migrate_kept_old": "I dati sono ora nella nuova posizione. Durante lo spostamento questi file sono stati scritti nella vecchia posizione. Non si trovano nella nuova posizione e non sono stati eliminati, quindi controllali:\n${items}",
   "data_storage_migrate_leftovers": "I dati nella vecchia posizione sono completi. Non è stato possibile eliminare queste copie superflue; puoi eliminarle tu:\n${items}",
   "data_storage_migrate_more_items": "… ${total} in totale",
@@ -48,6 +48,6 @@
   "data_storage_migrating": "Spostamento dati…",
   "data_storage_reject_install_dir": "Quella cartella è la posizione di installazione dell'app e non può contenere i tuoi dati. Scegli una cartella diversa e vuota.",
   "data_storage_restart_failed": "Dati spostati, ma il riavvio automatico è fallito. Riapri Fushi manualmente.",
-  "data_storage_secrets_unmerged_body": "An older version moved the file that holds your saved archive passwords. It could not be opened with this Windows account, so it was left unchanged here:\n${items}\nPasswords stored in it will be asked for again when needed.",
+  "data_storage_secrets_unmerged_body": "A file that may hold your saved archive passwords could not be restored automatically, for example because it belongs to another Windows account. It was left unchanged here:\n${items}\nPasswords stored in it will be asked for again when needed.",
   "data_storage_secrets_unmerged_title": "Saved passwords could not be restored"
 }

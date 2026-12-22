@@ -19,6 +19,7 @@ import 'package:fushi/src/media/import/archive_password_prompt.dart';
 import 'package:fushi/src/media/privacy/media_lock_dialogs.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/source_library/add_local_folder_source.dart';
+import 'package:fushi/src/pages/implementations/secure_storage_unmerged_notice.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
@@ -128,8 +129,14 @@ SettingsSection buildMediaPrivacySection() => SettingsSection(
       icon: FushiIcons.key,
       cli: SettingsCliAction(
         confirm: true,
-        run: (SettingsContext _, Map<String, String> _) async =>
-            <String, Object?>{'cleared': await forgetAllArchivePasswords()},
+        run: (SettingsContext _, Map<String, String> _) async {
+          final ({int cleared, List<String> kept}) result =
+              await forgetAllArchivePasswords();
+          return <String, Object?>{
+            'cleared': result.cleared,
+            if (result.kept.isNotEmpty) 'not_cleared_files': result.kept,
+          };
+        },
       ),
       onTap: (SettingsContext settingsContext) =>
           unawaited(_clearArchivePasswords(settingsContext)),
@@ -173,9 +180,9 @@ Future<void> _clearArchivePasswords(SettingsContext settingsContext) async {
     destructive: true,
   );
   if (!confirmed) return;
-  final int cleared;
+  final ({int cleared, List<String> kept}) result;
   try {
-    cleared = await forgetAllArchivePasswords();
+    result = await forgetAllArchivePasswords();
   } catch (e) {
     FushiToast.show(
       msg: t.archive_password_clear_failed(reason: e),
@@ -184,9 +191,17 @@ Future<void> _clearArchivePasswords(SettingsContext settingsContext) async {
     return;
   }
   FushiToast.show(
-    msg: cleared == 0
+    msg: result.cleared == 0
         ? t.archive_password_none_remembered
-        : t.archive_password_cleared_toast(count: cleared),
-    severity: cleared == 0 ? ToastSeverity.neutral : ToastSeverity.success,
+        : t.archive_password_cleared_toast(count: result.cleared),
+    severity: result.cleared == 0
+        ? ToastSeverity.neutral
+        : ToastSeverity.success,
+  );
+  if (result.kept.isEmpty || !settingsContext.context.mounted) return;
+  await showSecureStorageFilesDialog(
+    context: settingsContext.context,
+    title: t.archive_password_leftover_title,
+    body: t.archive_password_leftover_body(items: result.kept.join('\n')),
   );
 }
