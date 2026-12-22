@@ -339,7 +339,7 @@ void main() {
           final String source = switch (field) {
             'audio' => (srt['audioPaths']! as List<Object?>).last! as String,
             'srt' => srt['srtPath']! as String,
-            _ => (srt['coverPath'] = 'cover.jpg') as String,
+            _ => srt['coverPath'] = 'cover.jpg',
           };
           resources[source] = evil;
         });

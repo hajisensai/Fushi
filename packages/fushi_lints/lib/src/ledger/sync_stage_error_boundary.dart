@@ -102,6 +102,18 @@ abstract final class SyncStageErrorBoundary {
       1,
       '流媒体封面整批尽力而为（YouTube 缩略图），失败只是占位图，不进报告',
     ),
+    Allowance(
+      '${_parts}audiobooks.part.dart',
+      'swallowed:_syncAudiobooksLive',
+      2,
+      '「这本正在播 / 刚被改过，那一份没动」（推被 host 拒收、拉被本机拒装）是推迟不是失败：下一轮按新清单重判，其余异常照走 _noteDimensionError',
+    ),
+    Allowance(
+      '${_parts}audiobooks.part.dart',
+      'method_catch:_hostAudiobookRevisionAfterPush',
+      1,
+      '推送已成功，只是读不回旧 host 的内容版本：经 _noteDimensionError 记一条，下一轮按没有对齐记录重新对齐',
+    ),
     // ── 不是阶段体的本地辅助：接住的是本地 IO / 解析的预期失败 ──
     Allowance(
       _orchestrator,
