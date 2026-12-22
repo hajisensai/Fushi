@@ -28,6 +28,7 @@ import 'package:fushi_engine/srs/srs_media_sync.dart';
 import 'package:fushi_engine/srs/srs_rebuild_manifest.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
+import 'package:fushi_engine/srs/sync2/srs_kernel_reply.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_runner.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_siblings.dart';
@@ -446,6 +447,14 @@ class SrsRebuildChanged implements Exception {
       'look at the status again';
 }
 
+/// 要收 / 要核对的清单没有签名（[SrsRebuildManifest.signature]）：不是从位置上读来的那种，证明不了是谁重建的，不收。
+class SrsRebuildUnsigned implements Exception {
+  const SrsRebuildUnsigned();
+
+  @override
+  String toString() => 'the rebuild manifest is not signed';
+}
+
 void _requireTarget(SrsDbStore store, SrsRebuildTarget at) {
   if (srsRebuildTargetOf(store) != at) throw const SrsRebuildChanged();
 }
@@ -552,7 +561,7 @@ Future<List<SrsRebuildManifest>> srsVerifyRebuilds(
 
 Map<String, Object?> _signatureArgs(SrsRebuildManifest m) {
   final SrsRebuildSignature? s = m.signature;
-  if (s == null) throw StateError('the rebuild manifest is not signed');
+  if (s == null) throw const SrsRebuildUnsigned();
   return <String, Object?>{'body': s.body, 'key': s.key, 'sig': s.sig};
 }
 
@@ -763,10 +772,8 @@ class SrsLibraryRebuild {
           ),
           'sync',
         );
-      } on _NotVerified catch (e) {
-        blocked.add(SrsRebuildBlocked(l, e.reason, e.message));
       } on Exception catch (e) {
-        blocked.add(SrsRebuildBlocked(l, SrsRebuildBlock.offline, '$e'));
+        blocked.add(_blocked(l, e));
       }
     }
     if (!any || blocked.isNotEmpty || (shouldStop?.call() ?? false)) {
@@ -895,10 +902,8 @@ class SrsLibraryRebuild {
           continue;
         }
         await _sealGate(l, state.own, probe: true);
-      } on _NotVerified catch (e) {
-        out.add(SrsRebuildBlocked(l, e.reason, e.message));
       } on Exception catch (e) {
-        out.add(SrsRebuildBlocked(l, SrsRebuildBlock.offline, '$e'));
+        out.add(_blocked(l, e));
       }
     }
     return out;
@@ -997,7 +1002,7 @@ class SrsLibraryRebuild {
       try {
         found.addAll(await srsListRebuilds(e.value.store));
       } on Exception catch (err) {
-        blocked.add(SrsRebuildBlocked(e.key, SrsRebuildBlock.offline, '$err'));
+        blocked.add(_blocked(e.key, err));
       }
     }
     // 只认信任的设备签的：别的不能拦着本机重建自己的库。
@@ -1060,10 +1065,8 @@ class SrsLibraryRebuild {
             before.own,
             trustPresentMedia: receiving != null,
           );
-        } on _NotVerified catch (e) {
-          blocked.add(SrsRebuildBlocked(l, e.reason, e.message));
         } on Exception catch (e) {
-          blocked.add(SrsRebuildBlocked(l, SrsRebuildBlock.offline, '$e'));
+          blocked.add(_blocked(l, e));
         }
       }
       if (blocked.isNotEmpty) return SrsRebuildWaiting(blocked);
@@ -1140,13 +1143,15 @@ class SrsLibraryRebuild {
   }
 
   Future<Map<String, Object?>> _counts(SrsSync2Host host) async =>
-      ((await host.sync2Command(SrsKernelOp.collectionContent)).map['counts']!
-              as Map<Object?, Object?>)
-          .cast<String, Object?>();
+      srsReply<Map<Object?, Object?>>(
+        'collection_content.counts',
+        (await host.sync2Command(SrsKernelOp.collectionContent)).map['counts'],
+      ).cast<String, Object?>();
 
-  Future<String> _digest(SrsSync2Host host) async =>
-      (await host.sync2Command(SrsKernelOp.collectionContent)).map['digest']!
-          as String;
+  Future<String> _digest(SrsSync2Host host) async => srsReply<String>(
+    'collection_content.digest',
+    (await host.sync2Command(SrsKernelOp.collectionContent)).map['digest'],
+  );
 
   /// 把暂存集合传到 [l] 并按它的用途读回来核对；返回核对过的内容摘要。
   Future<String> _publishAndVerify(
@@ -1156,11 +1161,11 @@ class SrsLibraryRebuild {
     required bool trustPresentMedia,
   }) async {
     final SrsLocationBackend backend = _open[l]!;
-    final String dir =
-        (await staged.sync2Command(SrsKernelOp.identity, <String, Object?>{
-              'now': staged.nowMs(),
-            })).map['dir']!
-            as String;
+    final Map<String, Object?> identity = (await staged.sync2Command(
+      SrsKernelOp.identity,
+      <String, Object?>{'now': staged.nowMs()},
+    )).map;
+    final String dir = srsReply<String>('identity.dir', identity['dir']);
     // 上一个位置可能传了很久：这期间别的设备可能给这里开了加密。
     await _sealGate(l, own);
     final SrsLocationKey? given = l.key;
@@ -1201,7 +1206,10 @@ class SrsLibraryRebuild {
       SrsKernelOp.collectionContent,
       <String, Object?>{'media': true, 'trust': true},
     )).map;
-    final String digest = now['digest']! as String;
+    final String digest = srsReply<String>(
+      'collection_content.digest',
+      now['digest'],
+    );
     if (l.wantsOps) {
       _report(SrsRebuildStep.verify, l);
       final String read = await _readBack(
@@ -1209,11 +1217,8 @@ class SrsLibraryRebuild {
         dir,
         l,
         key,
-        (await staged.sync2Command(SrsKernelOp.identity, <String, Object?>{
-              'now': staged.nowMs(),
-            })).map['collection']!
-            as String,
-        now['trust']! as List<Object?>,
+        srsReply<String>('identity.collection', identity['collection']),
+        srsReply<List<Object?>>('collection_content.trust', now['trust']),
       );
       if (read != digest) {
         throw const _NotVerified('what was read back is not the same library');
@@ -1225,7 +1230,10 @@ class SrsLibraryRebuild {
       await _publishMedia(
         l,
         <(String, String)>[
-          for (final Object? m in now['media']! as List<Object?>)
+          for (final Object? m in srsReply<List<Object?>>(
+            'collection_content.media',
+            now['media'],
+          ))
             if (m case [final String name, final String sha]) (name, sha),
         ],
         to: backend.location(dir, folder: media ?? kSrs4Root),
@@ -1492,6 +1500,18 @@ class _NotVerified implements Exception {
   @override
   String toString() => message;
 }
+
+/// 位置 [l] 上做到一半抛出来的 [e] → 挡住切换的原因。位置上的东西读得到、内容却是坏的（[FormatException]）不是「离线」：等它自己
+/// 恢复没有用，照「对不上」报出来。
+SrsRebuildBlocked _blocked(SrsRebuildLocation l, Exception e) => switch (e) {
+  _NotVerified() => SrsRebuildBlocked(l, e.reason, e.message),
+  FormatException() => SrsRebuildBlocked(
+    l,
+    SrsRebuildBlock.notVerified,
+    e.message,
+  ),
+  _ => SrsRebuildBlocked(l, SrsRebuildBlock.offline, '$e'),
+};
 
 /// 只读视图：写进来的留在内存里（握手要写的围栏 / loc 标记），一个字节都不落到位置上。
 class _ReadOnlyLocation implements SrsLocationStore {

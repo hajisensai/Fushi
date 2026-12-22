@@ -601,6 +601,144 @@ void main() {
     expect(leaked(loc, '猫'), isFalse);
   });
 
+  /// 重建 [loc] 停在「对不上」、说得出原因，新命名空间里一个字节都没有。
+  Future<void> expectStopped(SrsDbStore s, SrsFolderLocation loc) async {
+    final SrsRebuildOutcome r = await job(s, <SrsRebuildLocation>[
+      SrsRebuildLocation.folder(loc),
+    ]).rebuild();
+    final SrsRebuildBlocked b = (r as SrsRebuildWaiting).blocked.single;
+    expect(b.reason, SrsRebuildBlock.notVerified, reason: '$b');
+    expect(b.detail, isNotEmpty);
+    expect(
+      filesUnder(Directory(p.join(loc.path, kSrsRebuiltNamespace))),
+      isEmpty,
+    );
+  }
+
+  test('位置上的加密标记类型不对：停下并说明，不崩、不写，平时同步也不写', () async {
+    final SrsDbStore a = await device('a');
+    await addNote(a, '猫');
+    final SrsFolderLocation loc = folder('cloud', media: false);
+    await syncOnce(a, loc);
+    final Directory v4 = srsFolderNewRoot(
+      loc,
+      (await srsRebuildState(a)).own.dir,
+    );
+    final File meta = File(p.join(v4.path, 'meta.json'));
+    final Map<String, Object?> good =
+        jsonDecode(meta.readAsStringSync()) as Map<String, Object?>;
+    for (final Map<String, Object?> bad in <Map<String, Object?>>[
+      <String, Object?>{...good, 'minReader': '4'},
+      <String, Object?>{
+        ...good,
+        'minReader': <Object?>[4],
+      },
+    ]) {
+      meta.writeAsStringSync(jsonEncode(bad));
+      final Map<String, String> before = filesUnder(Directory(loc.path));
+      await expectStopped(a, loc);
+      await addNote(a, '犬$t');
+      final SrsFolderSyncReport r = await srsSyncFolderLocation(
+        location: loc,
+        store: a,
+      );
+      expect(r.crypto?.error, kSrsSync2MetaUnavailable);
+      expect(filesUnder(Directory(loc.path)), before);
+    }
+    // 加密参数类型不对：声明了加密，照缺密钥拦下。
+    for (final Object kdf in <Object>[
+      'x',
+      <Object?>[1],
+      <String, Object?>{'salt': 5, 'check': 7},
+    ]) {
+      meta.writeAsStringSync(
+        jsonEncode(<String, Object?>{...good, 'kdf': kdf}),
+      );
+      final SrsRebuildOutcome r = await job(a, <SrsRebuildLocation>[
+        SrsRebuildLocation.folder(loc),
+      ]).rebuild();
+      expect(
+        (r as SrsRebuildWaiting).blocked.single.reason,
+        SrsRebuildBlock.needsKey,
+        reason: '$kdf ${r.blocked}',
+      );
+    }
+    expect(leaked(loc, '猫'), isFalse);
+  });
+
+  test('本机记着的加密参数坏了：说不清该信哪把钥匙，停下并说明，什么都不写', () async {
+    final SrsDbStore a = await device('a');
+    await addNote(a, '猫');
+    final SrsFolderLocation loc = folder('cloud', media: false);
+    final SrsLocationKey key = await passphrase(a);
+    await a.sync2Command(SrsKernelOp.locationSeal, <String, Object?>{
+      'location': loc.locationId,
+      'now': t,
+      'kdf': <String, Object?>{...key.kdf.toJson(), 'check': 7},
+    });
+    await expectLater(
+      srsLocationSealed(a, loc.locationId),
+      throwsFormatException,
+    );
+    await expectStopped(a, loc);
+    expect(filesUnder(Directory(loc.path)), isEmpty);
+  });
+
+  test('位置上放着坏的清单：当没有，不崩；本机照样能重建', () async {
+    final SrsDbStore a = await device('a');
+    await addNote(a, '猫');
+    final SrsFolderLocation loc = folder('cloud', media: false);
+    await syncOnce(a, loc);
+    final SrsCollectionRef own = (await srsRebuildState(a)).own;
+    String signed(Object? body) => jsonEncode(<String, Object?>{
+      'v': 1,
+      'body': jsonEncode(body),
+      'key': '00',
+      'sig': '00',
+    });
+    int i = 0;
+    for (final String content in <String>[
+      '',
+      '{',
+      '[]',
+      '7',
+      jsonEncode(<String, Object?>{'body': 1, 'key': 2, 'sig': 3}),
+      jsonEncode(<String, Object?>{'body': '{', 'key': '', 'sig': ''}),
+      signed(<Object?>[]),
+      signed(<String, Object?>{'collection': 5, 'dir': 6, 'supersedes': 7}),
+      // 形状都对、签名是假的：取代的正是本机这份库。
+      'forged',
+    ]) {
+      final String dir = '${kSrsRebuiltDirPrefix}bad${i++}';
+      final Directory d = Directory(p.join(loc.path, kSrsRebuiltNamespace, dir))
+        ..createSync(recursive: true);
+      File(p.join(d.path, kSrsRebuildManifestName)).writeAsStringSync(
+        content != 'forged'
+            ? content
+            : signed(<String, Object?>{
+                'collection': dir.substring(kSrsRebuiltDirPrefix.length),
+                'dir': dir,
+                'supersedes': srsCollectionRefsJson(<SrsCollectionRef>[own]),
+              }),
+      );
+    }
+    expect(
+      await srsFindRebuild(
+        LocalDirectoryAssetStore(Directory(loc.path)),
+        a,
+        await srsRebuildState(a),
+      ),
+      isNull,
+    );
+    expect(
+      await job(a, <SrsRebuildLocation>[
+        SrsRebuildLocation.folder(loc),
+      ]).rebuild(),
+      isA<SrsRebuildSwitched>(),
+    );
+    expect(await notes(a), 1);
+  });
+
   test('重建完成之后密钥没了：平时同步也不往新目录写明文', () async {
     final SrsDbStore a = await device('a');
     await addNote(a, '猫');

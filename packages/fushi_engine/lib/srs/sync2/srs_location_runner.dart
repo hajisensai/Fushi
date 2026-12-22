@@ -11,6 +11,7 @@ import 'dart:typed_data';
 import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_sync.dart';
+import 'package:fushi_engine/srs/sync2/srs_kernel_reply.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_siblings.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
@@ -55,11 +56,12 @@ class SrsLocationBackend {
 
 /// 这个 profile 的集合在同步位置上的目录名（`fushi-srs/<dir>/`）：内核 `identity` 回包的 `dir`（设计 §5.1），不再按
 /// profile uid 拼——并入别的集合 / 采用对方集合之后两者不同。
-Future<String> srsLocationDir(SrsDbStore store) async =>
-    (await store.sync2Command(SrsKernelOp.identity, <String, Object?>{
-          'now': store.now().$1,
-        })).map['dir']!
-        as String;
+Future<String> srsLocationDir(SrsDbStore store) async => srsReply<String>(
+  'identity.dir',
+  (await store.sync2Command(SrsKernelOp.identity, <String, Object?>{
+    'now': store.now().$1,
+  })).map['dir'],
+);
 
 /// 现有同步后端上的集合目录（`fushi-srs/<dir>/`）跑一轮复习同步：新根 `v4/` 收发；旧根 `v3/` 的 `meta.json` 改写成让
 /// 协议 3 的版本停下的围栏（内核 `location_root`，G8-7），旧根上的段收进本机承袭日志（旧根接手，G8-7b）。
