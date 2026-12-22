@@ -283,6 +283,9 @@ class HomeWidgetLiveActivities {
       );
     }
     if (c == null || book == null) return null;
+    // 上锁的有声书同样不露在锁屏 / 灵动岛上（与系统媒体卡、桌面小组件同一判定；判定变化时
+    // 会话会通知，活动随之收掉 / 重新出现）。
+    if (_session!.hiddenFromSurfaces) return null;
     final String line = c.displayCueForFloatingLyric?.text.trim() ?? '';
     if (line != _favoriteCheckedFor) {
       _favoriteCheckedFor = line;
@@ -326,7 +329,7 @@ class HomeWidgetLiveActivities {
             : null,
         canFavorite: line.isNotEmpty,
         favorited: _currentFavorited,
-        cover: _localCover(book.coverPath),
+        cover: _localCover(_session!.surfaceCover),
       ),
     );
   }

@@ -19,6 +19,7 @@ import 'package:fushi/src/media/audiobook/audiobook_session.dart';
 import 'package:fushi/src/media/audiobook/audiobook_session_start_request.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_style.dart';
+import 'package:fushi/src/media/privacy/media_surface_privacy.dart';
 import 'package:fushi/src/models/app_font_loader.dart';
 import 'package:fushi/src/models/audio_controller.dart';
 import 'package:fushi/src/models/module_id.dart';
@@ -26,6 +27,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/utils/derived_value_listenable.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// 书架长按「悬浮字幕」启动后台听书的结果（供 UI 决定提示）。每种结局一个类型，
@@ -71,6 +73,9 @@ abstract interface class AudiobookSessionContext {
 
   /// 当前这一代的连接。
   FushiDatabase get database;
+
+  /// 全局的偏好变化广播（换档案换仓库也跟得上）。
+  Listenable get preferenceChanges;
 
   /// 当前主题（app 级悬浮字幕配色取它的明暗方案）。
   ThemeNotifier get themeNotifier;
@@ -124,6 +129,18 @@ class AudiobookSessionHost extends ChangeNotifier {
   PreferencesRepository get _prefsRepo => _context.prefsRepo;
 
   AudioController get _audioCtrl => _context.audioCtrl;
+
+  FushiDatabase? _databaseIfReady() =>
+      _context.isDatabaseReady ? _context.database : null;
+
+  /// 书类作品在窗口外（系统媒体卡 / 桌面小组件 / 实时活动）的上锁与 NSFW 判定。
+  late final MediaSurfacePrivacy surfacePrivacy = MediaSurfacePrivacy(
+    database: _databaseIfReady,
+    blurNsfwCovers: DerivedValueListenable<bool>(
+      _context.preferenceChanges,
+      () => _prefsRepo.blurNsfwCovers,
+    ),
+  );
 
   /// 进程级常驻有声书会话（TODO-291 阶段2）：唯一持有 AudiobookPlayerController +
   /// 当前书元数据，常驻执行 cue→悬浮窗/媒体通知/位置落库同步，脱离 reader 页生命周期。
@@ -179,11 +196,12 @@ class AudiobookSessionHost extends ChangeNotifier {
           ),
           // BUG-2558：后台听书（reader 已 dispose）期间的学习统计写入方。两个 getter 都是
           // 闭包——库没开时给 null（会话按「不记统计 / 不监听 cue 表」降级），不去碰连接。
-          database: () => _context.isDatabaseReady ? _context.database : null,
+          database: _databaseIfReady,
           statCalendar: () => _prefsRepo.statCalendar,
           studyIdleTimeout: () => _prefsRepo.readingIdleTimeout,
           // 与音乐 / 后台视频争同一个系统媒体会话：后开播的认领，被抢的暂停。
           mediaSeat: _audioCtrl.seat(MediaSessionOwner.audiobook),
+          surfacePrivacy: surfacePrivacy,
         )
         ..skipActionSeconds = (() => _context.readerSkipActionSeconds)
         ..onFloatingLyricClosePersist = (() =>
@@ -373,6 +391,7 @@ class AudiobookSessionHost extends ChangeNotifier {
   @override
   void dispose() {
     audiobookSession.dispose();
+    surfacePrivacy.dispose();
     _visibleLinesChanged.dispose();
     super.dispose();
   }
