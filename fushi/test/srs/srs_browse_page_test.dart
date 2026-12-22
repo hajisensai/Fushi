@@ -213,6 +213,14 @@ Future<List<SrsCardCacheRow>> _cards(
   SrsDbStore store,
 ) async => (await tester.runAsync(store.allCardRows))!;
 
+/// 点批量菜单里的一项：菜单比屏幕高，靠下的项先滚进来。
+Future<void> _tapBatchItem(WidgetTester tester, String label) async {
+  final Finder item = find.text(label).last;
+  await tester.ensureVisible(item);
+  await _settle(tester, rounds: 3);
+  await tester.tap(item);
+}
+
 Finder _row(String text) => find.descendant(
   of: find.byWidgetPredicate(
     (Widget w) =>
@@ -633,7 +641,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey<String>('srs_browse_batch')));
     await _settle(tester, rounds: 4);
-    await tester.tap(find.text(t.srs_browse_delete_notes).last);
+    await _tapBatchItem(tester, t.srs_browse_delete_notes);
     await _settle(tester, rounds: 4);
     expect(find.text(t.srs_browse_delete_confirm(n: 2)), findsOneWidget);
     await tester.tap(find.text(t.cancel).last);
@@ -642,7 +650,7 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey<String>('srs_browse_batch')));
     await _settle(tester, rounds: 4);
-    await tester.tap(find.text(t.srs_browse_delete_notes).last);
+    await _tapBatchItem(tester, t.srs_browse_delete_notes);
     await _settle(tester, rounds: 4);
     await srsUntilWritten(
       tester,
@@ -740,6 +748,88 @@ void main() {
     await _unmount(tester);
   });
 
+  for (final bool apple in <bool>[false, true]) {
+    testWidgets(
+      '[${apple ? 'Apple' : 'MD3'}] 重新定位新卡：按位置排、改选项实时预览、确认只写位置、Ctrl+Z 撤销',
+      (WidgetTester tester) async {
+        final SrsDbStore store = await _openStore(tester);
+        for (final String w in <String>['一', '二', '三']) {
+          await _add(tester, store, w, 'x');
+        }
+        await _pump(tester, store: store, apple: apple);
+        // 默认按新建时间降序（三、二、一）：重新定位按这个顺序编号。
+        await tester.longPress(_row('三'));
+        await _settle(tester, rounds: 3);
+        await tester.tap(_row('一'));
+        await _settle(tester, rounds: 3);
+        await tester.tap(
+          find.byKey(const ValueKey<String>('srs_browse_batch')).first,
+        );
+        await _settle(tester, rounds: 4);
+        await _tapBatchItem(tester, t.srs_browse_reposition);
+        await _settle(tester);
+        // 牌组缺省按词频出新卡：说明位置在那里不起作用。
+        expect(
+          find.text(t.srs_browse_reposition_by_frequency(n: 2)),
+          findsOneWidget,
+        );
+        await tester.enterText(
+          find.descendant(
+            of: find.byKey(const ValueKey<String>('srs-reposition-start')),
+            matching: find.byType(EditableText),
+          ),
+          '5',
+        );
+        await _settle(tester, rounds: 3);
+        expect(find.text('— → 5'), findsOneWidget);
+        expect(find.text('— → 6'), findsOneWidget);
+        final Finder preview = find.byKey(
+          const ValueKey<String>('srs-reposition-preview'),
+        );
+        expect(
+          find.descendant(of: preview, matching: find.text('三')),
+          findsOneWidget,
+        );
+        await srsUntilWritten(
+          tester,
+          () => tester.tap(
+            find.byKey(const ValueKey<String>('srs-reposition-apply')),
+          ),
+        );
+        await _settle(tester);
+        List<int?> positions(List<SrsCardCacheRow> rows) =>
+            <int?>[for (final SrsCardCacheRow c in rows) c.newPosition]
+              ..sort((int? a, int? b) => (a ?? 99).compareTo(b ?? 99));
+        expect(positions(await _cards(tester, store)), <int?>[5, 6, null]);
+        expect(
+          find.textContaining(t.srs_browse_position(n: 5)),
+          findsOneWidget,
+        );
+
+        // 按位置查看：选「新卡位置」直接是从前往后，没排过的在最后。
+        await tester.tap(find.byKey(const ValueKey<String>('srs-browse-sort')));
+        await _settle(tester, rounds: 4);
+        await tester.ensureVisible(find.text(t.srs_browse_sort_position).last);
+        await tester.tap(find.text(t.srs_browse_sort_position).last);
+        await _settle(tester);
+        double y(String text) => tester.getTopLeft(_row(text)).dy;
+        expect(y('三') < y('一') && y('一') < y('二'), isTrue);
+
+        await srsUntilWritten(tester, () async {
+          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+          await tester.sendKeyEvent(LogicalKeyboardKey.keyZ);
+          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+        });
+        expect(positions(await _cards(tester, store)), <int?>[
+          null,
+          null,
+          null,
+        ]);
+        await _unmount(tester);
+      },
+    );
+  }
+
   testWidgets('更改笔记类型：没有接线时不出现；接上后传入所选笔记', (WidgetTester tester) async {
     final SrsDbStore store = await _openStore(tester);
     final String n1 = await _add(tester, store, '食べる', 'to eat');
@@ -757,7 +847,7 @@ void main() {
     await _settle(tester, rounds: 3);
     await tester.tap(find.byKey(const ValueKey<String>('srs_browse_batch')));
     await _settle(tester, rounds: 4);
-    await tester.tap(find.text(t.srs_browse_change_note_type).last);
+    await _tapBatchItem(tester, t.srs_browse_change_note_type);
     await _settle(tester);
     expect(got, <String>[n1]);
     await _unmount(tester);
@@ -1003,9 +1093,8 @@ void main() {
     Future<Map<String, List<String>>> tagsByNote() async =>
         <String, List<String>>{
           for (final String id in <String>[a, b])
-            id: (await tester.runAsync<SrsNoteView?>(
-              () => store.note(id),
-            ))!.tags,
+            id: (await tester.runAsync<SrsNoteView?>(() => store.note(id)))!
+                .tags,
         };
 
     // 标签框在字段列表末尾（列表懒构建）：先滚到它。

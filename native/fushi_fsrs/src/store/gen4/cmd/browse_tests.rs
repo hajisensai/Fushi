@@ -142,6 +142,7 @@ fn script(run: &mut Run<'_>, deck: &str) -> Vec<(String, Value, Files)> {
         "deck",
         "noteType",
         "source",
+        "position",
     ];
     let mut errors = 0;
     let mut errs: Vec<String> = Vec::new();

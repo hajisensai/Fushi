@@ -179,9 +179,16 @@ pub(crate) struct Card {
     last_rev: Option<i64>,
     /// AnkiConnect 数字 id。
     num: i64,
+    /// 新卡位置（卡片修改记录 `newPos`）；从没排过 = None。
+    pos: Option<i64>,
 }
 
 impl Card {
+    /// 出卡位置：只有新卡有（学过的卡上留着的 `newPos` 不起作用）。
+    fn new_position(&self) -> Option<i64> {
+        if self.queue == Q_NEW { self.pos } else { None }
+    }
+
     /// 改了会动搜索语料结构（归属笔记、模板、牌组）。
     fn same_shape(&self, o: &Card) -> bool {
         self.note == o.note && self.tpl == o.tpl && self.cloze == o.cloze && self.deck == o.deck
@@ -190,7 +197,7 @@ impl Card {
 
 #[cfg(test)]
 const CARD_COLUMNS: &str = "srs_idt(id), srs_idt(note_id), srs_idt(template_id), cloze_ord, srs_idt(deck_id), suspended, buried_until_day, flag, queue, \
-     due_day, due_at, scheduled_days, reps, lapses, stability, difficulty, last_reviewed_at, anki_id";
+     due_day, due_at, scheduled_days, reps, lapses, stability, difficulty, last_reviewed_at, anki_id, new_position";
 
 /// 一个 ID 列的文本形：协议 3 的读法用 `srs_idt(…)` 交回文本；新代的缓存层存 UUID 的 16 字节存储形（`gen4::derive::Ref`），
 /// 在这里解回同一种文本。
@@ -228,6 +235,7 @@ pub(crate) fn card_of(r: &rusqlite::Row<'_>) -> rusqlite::Result<Card> {
         stab: r.get(14)?,
         diff: r.get(15)?,
         last_rev: r.get(16)?,
+        pos: r.get(18)?,
     })
 }
 
@@ -1361,6 +1369,8 @@ enum Column {
     NoteType,
     /// 出处键（[source_key]；没有出处的排最后）：表格按出处分组用。
     Source,
+    /// 新卡位置：升序就是按位置出卡的顺序（[Key::Place]）；不是新卡的排最后。
+    Position,
 }
 
 impl Column {
@@ -1379,6 +1389,7 @@ impl Column {
             "deck" => Column::Deck,
             "noteType" => Column::NoteType,
             "source" => Column::Source,
+            "position" => Column::Position,
             _ => return Err(format!("browse: unknown sort column {s}")),
         })
     }
@@ -1396,6 +1407,13 @@ enum Key {
         title: Option<String>,
         item: String,
         own: Option<String>,
+    },
+    /// 位置列：与按位置出卡同一条序（`study.rs` `NEW_BY_POSITION`）——排过的在前、按位置；没排过的在后；再按
+    /// （笔记创建时刻，卡 id）。
+    Place {
+        pos: Option<i64>,
+        created: i64,
+        id: String,
     },
 }
 
@@ -1422,11 +1440,30 @@ fn cmp_keys(a: &Key, b: &Key, asc: bool) -> Ordering {
         ) => cmp16(ga, gb)
             .then_with(|| cmp_episode(ta.as_deref(), ia, tb.as_deref(), ib))
             .then_with(|| cmp_episode(oa.as_deref(), "", ob.as_deref(), "")),
+        (
+            Key::Place {
+                pos: pa,
+                created: ca,
+                id: ia,
+            },
+            Key::Place {
+                pos: pb,
+                created: cb,
+                id: ib,
+            },
+        ) => pa
+            .is_none()
+            .cmp(&pb.is_none())
+            .then_with(|| pa.cmp(pb))
+            .then_with(|| ca.cmp(cb))
+            .then_with(|| ia.cmp(ib)),
         // 同一列的值类型一致；万一不一致按 Dart 的报错前的样子随便定个序。
         (Key::Num(_), _) => Ordering::Less,
         (_, Key::Num(_)) => Ordering::Greater,
         (Key::Str(_), _) => Ordering::Less,
         (_, Key::Str(_)) => Ordering::Greater,
+        (Key::Source { .. }, _) => Ordering::Less,
+        (_, Key::Source { .. }) => Ordering::Greater,
     };
     if asc { c } else { c.reverse() }
 }
@@ -2565,6 +2602,17 @@ impl Session {
                     r.of(p).map_or(Key::None, Key::Num)
                 }
             }
+            // 笔记模式取这条笔记最先出的那张新卡。
+            Column::Position => cards()
+                .filter(|c| c.queue == Q_NEW)
+                .min_by(|a, b| {
+                    (a.pos.is_none(), a.pos, &a.id).cmp(&(b.pos.is_none(), b.pos, &b.id))
+                })
+                .map_or(Key::None, |c| Key::Place {
+                    pos: c.pos,
+                    created: note.created,
+                    id: c.id.clone(),
+                }),
             Column::Reps => Key::Num(cards().map(|c| c.reps).sum::<i64>() as f64),
             Column::Lapses => Key::Num(cards().map(|c| c.lapses).sum::<i64>() as f64),
             Column::Deck => Key::Str(dart_lower(&ctx.deck(&p.deck).0)),
@@ -2611,7 +2659,8 @@ impl Session {
     }
 
     /// 结果的一段行（`from..to`）：字符串列走 JSON（`[卡 id, 笔记 id, 排序字段, 牌组名, 笔记类型名, 牌组 id, 模板名, 标签,
-    /// 字段摘要, 图片, 音频, 出处键, 出处 kind, 出处 JSON, 字段摘要各自的字段名, 笔记类型的模板数]`；模板数 > 1 时浏览页在卡片行上标出模板名），整数列每行 11 个 i64（小端）放进 `rows.i64`：`[队列 (0 新 /
+    /// 字段摘要, 图片, 音频, 出处键, 出处 kind, 出处 JSON, 字段摘要各自的字段名, 笔记类型的模板数, 新卡位置]`；新卡位置
+    /// 只有排过位置的新卡有（其余 null；远程复习的旧主机不给这一项，加在末尾两边都读得了）；模板数 > 1 时浏览页在卡片行上标出模板名），整数列每行 11 个 i64（小端）放进 `rows.i64`：`[队列 (0 新 /
     /// 1 学习 / 2 复习 / 3 重学；-1 = 卡已不在), 到期天数 (i64::MIN = 没有), 旗标, 位 (1 暂停 / 2 搁置 / 4 待裁决 /
     /// 8 按 RWKV 此刻回忆率排队、没有到期天数 / 16 其中 RWKV 此刻会出，与 `is:due` 同口径), 该行
     /// 卡数, 复习次数, 遗忘次数, 间隔 (新卡 i64::MIN), 添加时刻, 修改时刻, 上次复习时刻 (i64::MIN = 没有)]`，小数列每行
@@ -2682,7 +2731,8 @@ impl Session {
                     null,
                     null,
                     [],
-                    0
+                    0,
+                    null
                 ]));
                 for v in [-1i64, DUE_NONE, 0, 0, 0, 0, 0, DUE_NONE, 0, 0, DUE_NONE] {
                     ints.extend_from_slice(&v.to_le_bytes());
@@ -2729,6 +2779,7 @@ impl Session {
                 key.as_ref().and(source).map(Value::to_string),
                 preview_fields,
                 ty.map_or(0, |t| t.tpls.len()),
+                c.new_position(),
             ]));
             // 按 RWKV 回忆率排队的复习卡没有到期天数（`DUE_NONE`），「到期」由位 8 / 16 说清：只给 None 时
             // 调用方分不出「此刻会出」与「回忆率还高」，浏览页曾把整个 RWKV 牌组都显示成今天到期。
@@ -4099,6 +4150,74 @@ mod tests {
         );
         assert_eq!(named.s.len(), 1);
         assert_eq!(named.s[0][1], json!(N5));
+    }
+
+    /// 按位置排（反馈 XUoTpFxTCT）：升序与按位置出卡同一条序——排过位置的在前，没排过的在后、按添加先后，学过的卡
+    /// 总在最后（它留着的 `newPos` 不起作用、行里也不给）；笔记模式同序。行末尾带位置（`s[16]`）。
+    #[test]
+    fn browse_sorts_new_cards_by_position() {
+        let (d, cfg, deck) = rich_library();
+        let (n1, n2, n3) = (
+            card_of_note(&d, N1),
+            card_of_note(&d, N2),
+            card_of_note(&d, N3),
+        );
+        write(
+            &d,
+            &cfg,
+            T0 + 20,
+            vec![
+                edit("card", &n1, "newPos", json!(9)),
+                edit("card", &n2, "newPos", json!(1)),
+                edit("card", &n3, "newPos", json!(5)),
+            ],
+        );
+        d.core
+            .writer()
+            .unwrap()
+            .execute(
+                "UPDATE srs_cards_cache SET queue = 'review', stability = 10.0, due_day = 0 WHERE id = srs_id(?1)",
+                [&n2],
+            )
+            .unwrap();
+        let order = |rows: &Rows| -> Vec<String> {
+            rows.s
+                .iter()
+                .map(|r| r[1].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let (_, created) = query_rows(&d, &deck, json!({"sort": {"col": "created", "asc": true}}));
+        let mut unplaced: Vec<String> = order(&created)
+            .into_iter()
+            .filter(|n| ![N1, N2, N3].contains(&n.as_str()))
+            .collect();
+        assert_eq!(unplaced.len(), 2, "two cards never positioned");
+        // 这几条笔记同一时刻建的：按卡 id 断平（与出卡 `NEW_BY_POSITION` 相同）。
+        unplaced.sort_by_key(|n| card_of_note(&d, n));
+        for mode in ["cards", "notes"] {
+            let ask = |asc: bool| {
+                query_rows(
+                    &d,
+                    &deck,
+                    json!({"mode": mode, "sort": {"col": "position", "asc": asc}}),
+                )
+                .1
+            };
+            let up = ask(true);
+            let mut want = vec![N3.to_owned(), N1.to_owned()];
+            want.extend(unplaced.iter().cloned());
+            want.push(N2.to_owned());
+            assert_eq!(order(&up), want, "{mode}");
+            let pos: Vec<Value> = up.s.iter().map(|r| r[16].clone()).collect();
+            assert_eq!(
+                pos,
+                vec![json!(5), json!(9), Value::Null, Value::Null, Value::Null]
+            );
+            let mut down = want[..4].to_vec();
+            down.reverse();
+            down.push(N2.to_owned());
+            assert_eq!(order(&ask(false)), down, "{mode}: learned card stays last");
+        }
     }
 
     /// `browse_rows` 的新列：字段摘要、首个图片 / 音频、出处键 / kind / 原文、间隔、添加 / 修改 / 上次复习时刻、难度、

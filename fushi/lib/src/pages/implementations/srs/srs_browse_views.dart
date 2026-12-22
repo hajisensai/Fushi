@@ -76,6 +76,9 @@ enum SrsBrowseTableColumn {
   added,
   modified,
   source,
+
+  /// 新卡位置。
+  position,
 }
 
 /// 默认显示的列（顺序即显示顺序）。
@@ -133,6 +136,7 @@ String srsBrowseColumnLabel(SrsBrowseTableColumn c) => switch (c) {
   SrsBrowseTableColumn.added => t.srs_browse_sort_created,
   SrsBrowseTableColumn.modified => t.srs_browse_sort_modified,
   SrsBrowseTableColumn.source => t.srs_browse_view_sources,
+  SrsBrowseTableColumn.position => t.srs_browse_sort_position,
 };
 
 /// 列对应的排序列；null = 这一列不能排序。
@@ -149,6 +153,7 @@ SrsBrowseSortColumn? srsBrowseColumnSort(SrsBrowseTableColumn c) => switch (c) {
   SrsBrowseTableColumn.source => SrsBrowseSortColumn.source,
   SrsBrowseTableColumn.added => SrsBrowseSortColumn.created,
   SrsBrowseTableColumn.modified => SrsBrowseSortColumn.modified,
+  SrsBrowseTableColumn.position => SrsBrowseSortColumn.position,
   _ => null,
 };
 
@@ -229,6 +234,7 @@ String srsBrowseCellText(
   SrsBrowseTableColumn.modified => _date(context, r.modifiedAt),
   SrsBrowseTableColumn.source =>
     r.sourceKey == null ? '' : srsBrowseSourceTitle(r.source, r.sourceKind),
+  SrsBrowseTableColumn.position => r.position?.toString() ?? '',
 };
 
 /// 分组键（同键的连续行归一组）。出处按出处键分（同名的两部作品不并组），组头显示 [srsBrowseGroupLabel]。

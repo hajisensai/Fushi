@@ -13,7 +13,7 @@
 /// - 排序：排序字段 / 指定字段 / 到期 / 新建 / 修改 / 间隔 / 难度 / 保持率 / 复习次数 / 遗忘次数 / 牌组 /
 ///   笔记类型，升降序可切；卡片模式（一行一张卡）与笔记模式（一行一条笔记）可切。
 /// - 批量：长按 / 「选择」进入多选，桌面 Ctrl / Shift 点选；暂停、搁置、旗标、改牌组、加删标签、
-///   重置为新卡、设置到期日、删除笔记（确认），以及外部提供的「更改笔记类型」。每个批量操作一个
+///   重置为新卡、设置到期日、重新定位新卡（带预览）、删除笔记（确认），以及外部提供的「更改笔记类型」。每个批量操作一个
 ///   事件批次落库（可同步），并进本页的撤销栈（Ctrl+Z / 撤销按钮）。
 ///
 /// 键盘（本页焦点作用域；文本框持焦时一概不拦）：↑ / ↓ 移动当前行（Shift 扩选），
@@ -32,6 +32,7 @@ import 'package:fushi_engine/srs/srs_browse_ops.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_note_batch_edit.dart';
+import 'package:fushi_engine/srs/srs_reposition.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -48,6 +49,7 @@ import 'package:fushi/src/pages/implementations/srs/srs_browse_views.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_lookup.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_load_error.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_note_editor_page.dart';
+import 'package:fushi/src/pages/implementations/srs/srs_reposition_dialog.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_ui.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
@@ -1337,6 +1339,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
     SrsBrowseBatchAction.findReplace,
     SrsBrowseBatchAction.reset,
     SrsBrowseBatchAction.setDue,
+    SrsBrowseBatchAction.reposition,
     if (widget.onChangeNoteType != null) SrsBrowseBatchAction.changeNoteType,
     if (widget.onMigrateToFushiCard != null)
       SrsBrowseBatchAction.migrateToFushiCard,
@@ -1549,6 +1552,10 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
         if (range == null) return;
         run = () =>
             srsBatchSetDue(store, cardIds, from: range.$1, to: range.$2);
+      case SrsBrowseBatchAction.reposition:
+        final SrsRepositionPlan? plan = await _planReposition(store, cardIds);
+        if (plan == null) return;
+        run = () => srsBatchReposition(store, plan);
       case SrsBrowseBatchAction.delete:
         final bool ok = await _focusOwnership.guardOverlay(
           () => showFushiConfirmDialog(
@@ -1625,6 +1632,38 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// 重新定位新卡：读齐数据（期间置 [_busy]）→ 选项 + 预览对话框。没有新卡 / 取消 / 出错返回 null。
+  Future<SrsRepositionPlan?> _planReposition(
+    SrsCollection store,
+    List<String> cardIds,
+  ) async {
+    setState(() => _busy = true);
+    final SrsRepositionSource source;
+    try {
+      source = await loadSrsReposition(store, cardIds);
+    } on Exception catch (e, stack) {
+      ErrorLogService.instance.log('SrsBrowse.reposition.load', e, stack);
+      FushiToast.show(
+        msg: srsActionFailedText(e),
+        severity: ToastSeverity.error,
+      );
+      return null;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (!mounted) return null;
+    if (source.cards.isEmpty) {
+      FushiToast.show(
+        msg: t.srs_browse_reposition_no_new,
+        severity: ToastSeverity.warning,
+      );
+      return null;
+    }
+    return _focusOwnership.guardOverlay(
+      () => showSrsRepositionDialog(context, store: store, source: source),
+    );
   }
 
   /// 批量改笔记字段的计划 → 确认。空计划：有笔记因类型没有所需字段被跳过就报跳过条数，否则
@@ -2195,7 +2234,10 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
             _group = SrsBrowseTableGroup.none;
             _sort = _sort.column == c
                 ? _sort.copyWith(ascending: !_sort.ascending)
-                : SrsBrowseSort(column: c);
+                : SrsBrowseSort(
+                    column: c,
+                    ascending: c.initialAscending(current: false),
+                  );
           });
           _requery();
         },

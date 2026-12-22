@@ -205,6 +205,8 @@ class SrsBrowseCardTile extends StatelessWidget {
         srsBrowseDueText(c)
       else
         t.srs_browse_count_cards(n: c.cardCount),
+      if (cardsMode && c.position != null)
+        t.srs_browse_position(n: c.position!),
       if (c.lapses >= 4) t.srs_browse_lapses(n: c.lapses),
       // 笔记类型有多个卡片类型时同一个词有多行：标出这一行是哪个卡片类型。
       if (cardsMode && c.showsTemplateName) c.templateName,

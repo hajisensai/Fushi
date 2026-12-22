@@ -92,7 +92,7 @@ const NOTE_COLS: &str =
 
 /// 卡片行的列（与 `browse::CARD_COLUMNS` 一一对应）。
 const CARD_COLS: &str = "id, note_id, template_id, cloze_ord, deck_id, suspended, buried_until_day, flag, queue, \
-     due_day, due_at, scheduled_days, reps, lapses, stability, difficulty, last_reviewed_at, anki_id";
+     due_day, due_at, scheduled_days, reps, lapses, stability, difficulty, last_reviewed_at, anki_id, new_position";
 
 /// 新代的读法：集合 [col] 的缓存层与索引层，在调用方的读快照里。
 pub(super) struct G4<'t, 'c> {
