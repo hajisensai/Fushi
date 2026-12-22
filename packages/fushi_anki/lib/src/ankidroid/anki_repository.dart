@@ -749,8 +749,11 @@ class AnkiRepository extends BaseAnkiRepository {
   @override
   bool get canSwapMainDefinition => true;
 
+  /// 不另核对笔记类型：候选卡由 native 按笔记类型名反查（`findNotesByContent` 的
+  /// `models`），本来就只有映射所属的那种。
   @override
   Future<Map<String, String>> renderMainDefinition(
+    AnkiNoteHandle note,
     MainDefinitionRequest request,
   ) async {
     await _ensurePermission();

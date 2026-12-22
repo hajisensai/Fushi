@@ -115,15 +115,17 @@ class _SwappableRepo extends _FakeRepo {
     required AnkiNoteHandle note,
     required String rawPayloadJson,
     required String dictionary,
+    required void Function(MainDefinitionSwap pending) onWriting,
   }) async {
     swapped.add(dictionary);
     final String before = fields['MainDefinition']!;
     fields['MainDefinition'] = '$dictionary の語釈';
     return MainDefinitionSwap(
       note: note,
-      dictionary: dictionary,
       before: <String, String>{'MainDefinition': before},
-      after: <String, String>{'MainDefinition': fields['MainDefinition']!},
+      written: <String, Set<String>>{
+        'MainDefinition': <String>{fields['MainDefinition']!},
+      },
     );
   }
 

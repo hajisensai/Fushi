@@ -251,6 +251,7 @@
   "anki_main_definition_changed_since": "바꾼 뒤에 주 뜻풀이가 편집되어 되돌리지 않았습니다.",
   "anki_main_definition_no_entry": "이 사전에는 이 단어의 뜻풀이가 없습니다.",
   "anki_main_definition_no_field": "이 카드에는 주 뜻풀이만 담는 필드가 없습니다. 필드 매핑을 확인하세요.",
+  "anki_main_definition_other_note_type": "이 카드는 다른 노트 유형이라 변경하지 않았습니다.",
   "anki_main_definition_restored": "주 뜻풀이를 되돌렸습니다",
   "anki_mine_to_server": "페어링된 기기로 채굴",
   "anki_mine_to_server_hint": "채굴한 카드를 이 기기 대신 페어링된 Fushi 기기(해당 기기의 Anki 또는 Fushi 복습)로 전송합니다. 인터커넥트 페어링이 필요합니다. 기기가 오프라인이면 카드는 여기에 보관되었다가 다시 연결되면 전송됩니다.",

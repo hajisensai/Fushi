@@ -251,6 +251,7 @@
   "anki_main_definition_changed_since": "Định nghĩa chính đã được sửa sau khi đổi nên không hoàn tác.",
   "anki_main_definition_no_entry": "Từ điển này không có định nghĩa cho từ này.",
   "anki_main_definition_no_field": "Thẻ này không có trường nào chỉ chứa định nghĩa chính. Hãy kiểm tra ánh xạ trường.",
+  "anki_main_definition_other_note_type": "Thẻ này dùng loại ghi chú khác nên không thay đổi gì.",
   "anki_main_definition_restored": "Đã khôi phục định nghĩa chính",
   "anki_mine_to_server": "Gửi thẻ đến thiết bị đã ghép nối",
   "anki_mine_to_server_hint": "Gửi thẻ đã khai thác đến thiết bị Fushi đã ghép nối (vào Anki hoặc phần ôn tập Fushi của thiết bị đó) thay vì thiết bị này. Yêu cầu ghép nối Interconnect. Nếu thiết bị ngoại tuyến, thẻ sẽ chờ ở đây và được gửi khi kết nối lại.",

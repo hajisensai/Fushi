@@ -302,6 +302,7 @@ void main() {
       note: handle,
       rawPayloadJson: payload,
       dictionary: '乙辞典',
+      onWriting: (_) {},
     );
     final SrsNoteView after = await noteOf('雪', 'ゆき');
     expect(after.field(fid('MainDefinition')), contains('乙'));

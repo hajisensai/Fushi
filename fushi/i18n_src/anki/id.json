@@ -251,6 +251,7 @@
   "anki_main_definition_changed_since": "Definisi utama disunting setelah perubahan, jadi tidak diurungkan.",
   "anki_main_definition_no_entry": "Kamus ini tidak punya definisi untuk kata ini.",
   "anki_main_definition_no_field": "Tidak ada kolom pada kartu ini yang hanya berisi definisi utama. Periksa pemetaan kolom.",
+  "anki_main_definition_other_note_type": "Kartu ini memakai tipe catatan lain, jadi tidak ada yang diubah.",
   "anki_main_definition_restored": "Definisi utama dipulihkan",
   "anki_mine_to_server": "Kirim kartu ke perangkat berpasangan",
   "anki_mine_to_server_hint": "Kirim kartu yang ditambang ke perangkat Fushi berpasangan (ke Anki atau tinjauan Fushi miliknya) alih-alih perangkat ini. Memerlukan koneksi Interconnect. Jika perangkat sedang offline, kartu menunggu di sini dan dikirim setelah tersambung kembali.",

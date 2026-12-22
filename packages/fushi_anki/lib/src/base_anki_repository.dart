@@ -282,26 +282,41 @@ abstract class BaseAnkiRepository with AnkiNoteComposer {
   bool get canSwapMainDefinition => false;
 
   /// 只渲染主释义字段（字段名 → 值），媒体随渲染落库。[canSwapMainDefinition] 为
-  /// `true` 的后端实现；映射里没有主释义字段时抛 [MainDefinitionSwapException]。
+  /// `true` 的后端实现；映射里没有主释义字段、或 [note] 不是映射所属的那种笔记类型时抛
+  /// [MainDefinitionSwapException]，不落媒体。
   @protected
   Future<Map<String, String>> renderMainDefinition(
+    AnkiNoteHandle note,
     MainDefinitionRequest request,
   ) async => throw UnsupportedError('$runtimeType cannot swap main definition');
 
   /// 把 [note] 的主释义换成 [dictionary] 的释义，只写主释义字段（见
   /// [runMainDefinitionSwap]）。失败抛：[MainDefinitionSwapException] /
-  /// [AnkiNoteCollectionMismatch] / 后端错误。
+  /// [AnkiNoteCollectionMismatch] / 后端错误。[onWriting] 在写之前交出撤销记录，写入
+  /// 报错时卡也可能已经变了。
   Future<MainDefinitionSwap> swapMainDefinition({
     required AnkiNoteHandle note,
     required String rawPayloadJson,
     required String dictionary,
+    required void Function(MainDefinitionSwap pending) onWriting,
   }) async => runMainDefinitionSwap(
     note: note,
     request: MainDefinitionRequest.parse(rawPayloadJson, dictionary),
-    render: renderMainDefinition,
+    render: (MainDefinitionRequest request) =>
+        renderMainDefinition(note, request),
     read: sourceNoteFields,
     write: writeSourceNoteFields,
+    onWriting: onWriting,
   );
+
+  /// 一张卡的笔记类型 [actual] 是不是 [settings] 的字段映射所属的那种；任一边读不出名字
+  /// 时放行。候选卡按首字段名反查，别的类型只要首字段同名也会命中，整卡覆写与换主释义
+  /// 写之前都要过这一关。
+  @protected
+  static bool isMappedNoteType(String? actual, AnkiSettings settings) {
+    final String? target = settings.selectedNoteType?.name;
+    return actual == null || target == null || actual == target;
+  }
 
   /// 撤销 [swap]。主释义在那之后又被改过时抛（不覆盖），失败口径同 [swapMainDefinition]。
   Future<void> undoMainDefinitionSwap(MainDefinitionSwap swap) =>

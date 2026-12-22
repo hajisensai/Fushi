@@ -251,6 +251,7 @@
   "anki_main_definition_changed_since": "换过之后主释义又被改过，没有撤销。",
   "anki_main_definition_no_entry": "这本词典没有这个词的释义。",
   "anki_main_definition_no_field": "这张卡没有只放主释义的字段，请检查字段映射。",
+  "anki_main_definition_other_note_type": "这张卡是另一种笔记类型，没有更换。",
   "anki_main_definition_restored": "已恢复原来的主释义",
   "anki_mine_to_server": "制卡到 Fushi 互联服务端",
   "anki_mine_to_server_hint": "把制作的卡片交给已配对的 Fushi 设备（它的 Anki 或 Fushi 复习），而不是本机。需要先互联配对。设备离线时卡片在本机等待，恢复后再发送。",

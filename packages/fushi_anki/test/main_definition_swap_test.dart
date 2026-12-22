@@ -86,10 +86,12 @@ void main() {
       AnkiConnectRepository r, {
       String dictionary = '乙辞典',
       String? raw,
+      void Function(MainDefinitionSwap pending)? onWriting,
     }) => r.swapMainDefinition(
       note: note,
       rawPayloadJson: raw ?? payload(),
       dictionary: dictionary,
+      onWriting: onWriting ?? (_) {},
     );
 
     test('只提交主释义字段，不加标签、不取单词音频；撤销还原手写内容', () async {
@@ -150,6 +152,7 @@ void main() {
           note: otherCollection,
           rawPayloadJson: payload(),
           dictionary: '乙辞典',
+          onWriting: (_) => fail('must not write'),
         ),
         throwsA(isA<AnkiNoteCollectionMismatch>()),
       );
@@ -159,6 +162,67 @@ void main() {
         throwsA(_failure(MainDefinitionSwapFailure.noteGone)),
       );
       expect(service.writes, isEmpty);
+    });
+
+    test('同名字段在别的笔记类型的卡上：拒绝，不写、不存媒体', () async {
+      service.modelName = 'Basic';
+      await expectLater(
+        swap(repo()),
+        throwsA(_failure(MainDefinitionSwapFailure.otherNoteType)),
+      );
+      expect(service.writes, isEmpty);
+      expect(service.stored, isEmpty);
+      expect(service.fields, card());
+    });
+
+    test('写成了但回读失败：替换算成功，照样撤得回', () async {
+      final AnkiConnectRepository r = repo();
+      service.failReadAfterWrite = true;
+      final MainDefinitionSwap done = await swap(r);
+      expect(service.fields!['MainDefinition'], contains('乙'));
+      service.failReadAfterWrite = false;
+      await r.undoMainDefinitionSwap(done);
+      expect(service.fields, card());
+    });
+
+    for (final bool applied in <bool>[true, false]) {
+      test('写入报错（Anki 端${applied ? '已' : '没'}生效）：写之前交出的记录撤得回', () async {
+        final AnkiConnectRepository r = repo();
+        MainDefinitionSwap? pending;
+        service.failWrite = applied ? _FailWrite.applied : _FailWrite.lost;
+        await expectLater(
+          swap(r, onWriting: (MainDefinitionSwap s) => pending = s),
+          throwsA(isA<AnkiConnectException>()),
+        );
+        service.failWrite = null;
+        final int writes = service.writes.length;
+        await r.undoMainDefinitionSwap(pending!);
+        expect(service.fields, card());
+        expect(service.writes.length - writes, applied ? 1 : 0);
+      });
+    }
+
+    test('连着换：中间一次没写成也回到最初；被别处改过的从那次算起', () async {
+      final AnkiConnectRepository r = repo();
+      MainDefinitionSwap? log;
+      void remember(MainDefinitionSwap s) => log = s.following(log);
+      remember(await swap(r, dictionary: '甲辞典', onWriting: remember));
+      service.failWrite = _FailWrite.lost;
+      await expectLater(
+        swap(r, onWriting: remember),
+        throwsA(isA<AnkiConnectException>()),
+      );
+      service.failWrite = null;
+      expect(service.fields!['MainDefinition'], contains('甲'));
+      await r.undoMainDefinitionSwap(log!);
+      expect(service.fields, card());
+
+      log = null;
+      remember(await swap(r, dictionary: '甲辞典', onWriting: remember));
+      service.fields!['MainDefinition'] = '後で書き直した';
+      remember(await swap(r, onWriting: remember));
+      await r.undoMainDefinitionSwap(log!);
+      expect(service.fields!['MainDefinition'], '後で書き直した');
     });
 
     test('只带主释义用得到的词典图片', () {
@@ -229,6 +293,7 @@ void main() {
       note: const AnkiNoteHandle(collection: 'com.ichi2.anki', noteId: 7),
       rawPayloadJson: payload(),
       dictionary: '乙辞典',
+      onWriting: (_) {},
     );
     expect(
       (writes.single['fieldValues']! as Map<Object?, Object?>).keys,
@@ -249,6 +314,9 @@ Matcher _failure(MainDefinitionSwapFailure failure) =>
       failure,
     );
 
+/// 写请求报错时 Anki 端到底写没写。
+enum _FailWrite { applied, lost }
+
 class _Service extends AnkiConnectService {
   _Service(this.fields);
 
@@ -256,20 +324,29 @@ class _Service extends AnkiConnectService {
   final List<Map<String, String>> writes = <Map<String, String>>[];
   final List<String> stored = <String>[];
   int tagCalls = 0;
+  String modelName = 'Lapis';
+  _FailWrite? failWrite;
+  bool failReadAfterWrite = false;
 
   @override
   Future<String> activeProfile() async => 'User 1';
 
   @override
-  Future<Map<String, String>?> notesInfo(int noteId) async {
+  Future<AnkiConnectNoteInfo?> noteInfo(int noteId) async {
+    if (failReadAfterWrite && writes.isNotEmpty) {
+      throw AnkiConnectException('timed out');
+    }
     final Map<String, String>? now = fields;
-    return now == null ? null : Map<String, String>.of(now);
+    return now == null
+        ? null
+        : (modelName: modelName, fields: Map<String, String>.of(now));
   }
 
   @override
   Future<void> updateNoteFields(int noteId, Map<String, String> patch) async {
     writes.add(Map<String, String>.of(patch));
-    fields!.addAll(patch);
+    if (failWrite != _FailWrite.lost) fields!.addAll(patch);
+    if (failWrite != null) throw AnkiConnectException('timed out');
   }
 
   @override

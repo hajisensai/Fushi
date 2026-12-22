@@ -251,6 +251,7 @@
   "anki_main_definition_changed_since": "De hoofddefinitie is na de wijziging bewerkt en is daarom niet hersteld.",
   "anki_main_definition_no_entry": "Dit woordenboek heeft geen definitie voor dit woord.",
   "anki_main_definition_no_field": "Geen enkel veld op deze kaart bevat alleen de hoofddefinitie. Controleer je veldtoewijzingen.",
+  "anki_main_definition_other_note_type": "Deze kaart gebruikt een ander notitietype, dus er is niets gewijzigd.",
   "anki_main_definition_restored": "Hoofddefinitie hersteld",
   "anki_mine_to_server": "Kaarten naar gekoppeld apparaat sturen",
   "anki_mine_to_server_hint": "Stuur gedolven kaarten naar het gekoppelde Fushi-apparaat (naar diens Anki of Fushi-herhaling) in plaats van naar dit apparaat. Vereist een interconnectkoppeling. Is het apparaat offline, dan wachten de kaarten hier en worden ze verzonden zodra het weer online is.",

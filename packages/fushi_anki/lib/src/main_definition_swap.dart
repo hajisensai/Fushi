@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'package:fushi_core/fushi_core.dart' show fushiDebugPrint;
+
 import 'anki_models.dart';
 import 'anki_note_handle.dart';
 import 'mining_request_overrides.dart';
@@ -26,6 +28,9 @@ enum MainDefinitionSwapFailure {
   /// 卡已不在。
   noteGone,
 
+  /// 卡是另一种笔记类型：同名字段在那里可能放着别的内容，字段映射不适用。
+  otherNoteType,
+
   /// 撤销时发现主释义在换过之后又被改过：不覆盖那份改动。
   changedSince,
 }
@@ -39,20 +44,46 @@ class MainDefinitionSwapException implements Exception {
   String toString() => 'MainDefinitionSwapException: ${failure.name}';
 }
 
-/// 一次已经写成的替换。[before] / [after] 键相同（字段名），只含主释义字段：撤销把
-/// [before] 写回，写前用 [after] 核对没有别的改动。
+/// 撤销一次替换要的全部信息：写之前就建好（[runMainDefinitionSwap] 的 `onWriting`），所以
+/// 写入的回包丢了、写完再读失败也撤得回。只含主释义字段。
 class MainDefinitionSwap {
   const MainDefinitionSwap({
     required this.note,
-    required this.dictionary,
     required this.before,
-    required this.after,
+    required this.written,
   });
 
   final AnkiNoteHandle note;
-  final String dictionary;
+
+  /// 字段名 → 换之前的值，撤销写回它。
   final Map<String, String> before;
-  final Map<String, String> after;
+
+  /// 字段名 → 我们写进去过（或可能写进去了）的值。撤销只认这些值和 [before]，字段里是
+  /// 别的内容就是别处改过。
+  final Map<String, Set<String>> written;
+
+  /// 接在同一张卡更早的一次替换 [earlier] 后面：字段换之前的值本来就是我们留下的，撤销就
+  /// 回到更早那份（可能是用户手写的），不是上一本词典；被别处改过的字段从这次算起。
+  MainDefinitionSwap following(MainDefinitionSwap? earlier) {
+    if (earlier == null) return this;
+    final Map<String, String> before = <String, String>{...earlier.before};
+    final Map<String, Set<String>> written = <String, Set<String>>{
+      ...earlier.written,
+    };
+    for (final MapEntry<String, String> e in this.before.entries) {
+      final bool ours = earlier._ours(e.key, e.value);
+      if (!ours) before[e.key] = e.value;
+      written[e.key] = <String>{
+        if (ours) ...?earlier.written[e.key],
+        ...this.written[e.key]!,
+      };
+    }
+    return MainDefinitionSwap(note: note, before: before, written: written);
+  }
+
+  bool _ours(String field, String? value) =>
+      before.containsKey(field) &&
+      (value == before[field] || written[field]!.contains(value));
 }
 
 /// 一次替换请求：查词弹窗的制卡载荷 + 所选词典。
@@ -144,6 +175,9 @@ typedef MainDefinitionFieldWriter =
 
 /// 替换的唯一实现，各后端只交「渲染 / 读字段 / 写部分字段」三件事。读写都必须在
 /// 问不到后端时抛，不能把失败折成「没有这张卡」。
+///
+/// [onWriting] 在写之前拿到撤销记录：从写入请求发出起，卡就可能已经变了，之后无论写入报错
+/// 还是写完回读失败，调用方手里都有旧值。
 Future<MainDefinitionSwap> runMainDefinitionSwap({
   required AnkiNoteHandle note,
   required MainDefinitionRequest request,
@@ -151,6 +185,7 @@ Future<MainDefinitionSwap> runMainDefinitionSwap({
   render,
   required MainDefinitionFieldReader read,
   required MainDefinitionFieldWriter write,
+  required void Function(MainDefinitionSwap pending) onWriting,
 }) async {
   // 先渲染（含词典图片落库，慢）再读：读到的旧值离写入最近，撤销才还得回写入前那一刻。
   final Map<String, String> rendered = await render(request);
@@ -168,23 +203,39 @@ Future<MainDefinitionSwap> runMainDefinitionSwap({
       MainDefinitionSwapFailure.noMainDefinitionField,
     );
   }
-  await write(note, next);
-  // 后端存下的可能与写进去的不逐字节相同（Anki 会规范化 Unicode），撤销核对以存下的为准。
-  final Map<String, String>? stored = await read(note);
-  return MainDefinitionSwap(
+  final MainDefinitionSwap pending = MainDefinitionSwap(
     note: note,
-    dictionary: request.dictionary,
     before: <String, String>{
       for (final String field in next.keys) field: current[field]!,
     },
-    after: <String, String>{
+    written: <String, Set<String>>{
       for (final MapEntry<String, String> e in next.entries)
-        e.key: stored?[e.key] ?? e.value,
+        e.key: <String>{e.value},
+    },
+  );
+  onWriting(pending);
+  await write(note, next);
+  // 后端存下的可能与写进去的不逐字节相同（Anki 会规范化 Unicode），两种都算我们写的。
+  // 卡已经写成了：这次读不到不影响结论，撤销按写进去的值核对。
+  final Map<String, String>? stored;
+  try {
+    stored = await read(note);
+  } on Object catch (e, stack) {
+    fushiDebugPrint('runMainDefinitionSwap: read back failed: $e\n$stack');
+    return pending;
+  }
+  return MainDefinitionSwap(
+    note: note,
+    before: pending.before,
+    written: <String, Set<String>>{
+      for (final MapEntry<String, String> e in next.entries)
+        e.key: <String>{e.value, ?stored?[e.key]},
     },
   );
 }
 
-/// 撤销 [swap]：只把主释义字段写回换之前的值。
+/// 撤销 [swap]：只把主释义字段写回换之前的值。那次写入其实没生效（卡上还是旧值）时
+/// 不用再写。
 Future<void> runMainDefinitionUndo({
   required MainDefinitionSwap swap,
   required MainDefinitionFieldReader read,
@@ -194,12 +245,15 @@ Future<void> runMainDefinitionUndo({
   if (current == null) {
     throw const MainDefinitionSwapException(MainDefinitionSwapFailure.noteGone);
   }
-  if (swap.after.entries.any(
-    (MapEntry<String, String> e) => current[e.key] != e.value,
-  )) {
+  if (swap.before.keys.any((String f) => !swap._ours(f, current[f]))) {
     throw const MainDefinitionSwapException(
       MainDefinitionSwapFailure.changedSince,
     );
+  }
+  if (swap.before.entries.every(
+    (MapEntry<String, String> e) => current[e.key] == e.value,
+  )) {
+    return;
   }
   await write(swap.note, swap.before);
 }

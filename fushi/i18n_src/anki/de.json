@@ -251,6 +251,7 @@
   "anki_main_definition_changed_since": "Die Hauptdefinition wurde nach der Änderung bearbeitet und deshalb nicht zurückgesetzt.",
   "anki_main_definition_no_entry": "Dieses Wörterbuch hat keine Definition für dieses Wort.",
   "anki_main_definition_no_field": "Kein Feld dieser Karte enthält nur die Hauptdefinition. Prüfe deine Feldzuordnung.",
+  "anki_main_definition_other_note_type": "Diese Karte verwendet einen anderen Notiztyp, deshalb wurde nichts geändert.",
   "anki_main_definition_restored": "Hauptdefinition wiederhergestellt",
   "anki_mine_to_server": "An gekoppeltes Gerät senden",
   "anki_mine_to_server_hint": "Erstellte Karten an das gekoppelte Fushi-Gerät senden (dessen Anki oder Fushi-Wiederholung) statt an dieses Gerät. Erfordert eine Interconnect-Kopplung. Ist das Gerät offline, warten die Karten hier und werden gesendet, sobald es wieder erreichbar ist.",

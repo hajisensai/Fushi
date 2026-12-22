@@ -692,10 +692,12 @@ class SrsMiningAnkiRepository extends DelegatingAnkiRepository {
     required AnkiNoteHandle note,
     required String rawPayloadJson,
     required String dictionary,
+    required void Function(MainDefinitionSwap pending) onWriting,
   }) async {
     final SrsMiner miner = await _requireMiner();
     final AnkiSettings settings = await inner.loadSettings();
     return runMainDefinitionSwap(
+      onWriting: onWriting,
       note: note,
       request: MainDefinitionRequest.parse(rawPayloadJson, dictionary),
       render: (MainDefinitionRequest request) async =>

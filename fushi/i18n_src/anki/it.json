@@ -251,6 +251,7 @@
   "anki_main_definition_changed_since": "La definizione principale è stata modificata dopo il cambio, quindi non è stata ripristinata.",
   "anki_main_definition_no_entry": "Questo dizionario non ha una definizione per questa parola.",
   "anki_main_definition_no_field": "Nessun campo di questa carta contiene solo la definizione principale. Controlla la mappatura dei campi.",
+  "anki_main_definition_other_note_type": "Questa carta usa un altro tipo di nota, quindi non è stato modificato nulla.",
   "anki_main_definition_restored": "Definizione principale ripristinata",
   "anki_mine_to_server": "Invia al dispositivo accoppiato",
   "anki_mine_to_server_hint": "Invia le carte estratte al dispositivo Fushi accoppiato (al suo Anki o al suo ripasso Fushi) invece che a questo dispositivo. Richiede un accoppiamento interconnect. Se il dispositivo è offline, le carte restano qui e vengono inviate quando torna disponibile.",

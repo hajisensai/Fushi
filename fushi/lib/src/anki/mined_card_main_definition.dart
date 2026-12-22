@@ -5,7 +5,6 @@ library;
 
 import 'dart:convert';
 
-import 'package:collection/collection.dart' show MapEquality;
 import 'package:fushi_anki/fushi_anki.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -56,30 +55,23 @@ class MinedCardMainDefinition {
     required Map<String, String> fields,
     required String dictionary,
   }) => _guard('swap', () async {
-    final MainDefinitionSwap done = await repo.swapMainDefinition(
-      note: note,
-      rawPayloadJson: jsonEncode(fields),
-      dictionary: dictionary,
+    // 写之前就记下旧值：写入报错（超时、Anki 恰好关掉）时卡可能已经变了，仍要撤得回。
+    _remember(
+      await repo.swapMainDefinition(
+        note: note,
+        rawPayloadJson: jsonEncode(fields),
+        dictionary: dictionary,
+        onWriting: _remember,
+      ),
     );
-    // 连着换几本时撤销回到最初那份（可能是用户手写的），不是上一本。中间被别处改过就
-    // 从这次的旧值算起。
-    final MainDefinitionSwap? previous = _undo.remove(note);
-    _undo[note] =
-        previous != null &&
-            const MapEquality<String, String>().equals(
-              previous.after,
-              done.before,
-            )
-        ? MainDefinitionSwap(
-            note: note,
-            dictionary: dictionary,
-            before: previous.before,
-            after: done.after,
-          )
-        : done;
-    if (_undo.length > maxUndo) _undo.remove(_undo.keys.first);
     return t.anki_main_definition_changed(dictionary: dictionary);
   });
+
+  /// 连着换几本时撤销回到最初那份，不是上一本（[MainDefinitionSwap.following]）。
+  void _remember(MainDefinitionSwap swap) {
+    _undo[swap.note] = swap.following(_undo.remove(swap.note));
+    if (_undo.length > maxUndo) _undo.remove(_undo.keys.first);
+  }
 
   /// 撤销 [note] 的替换，回到这次会话里第一次换之前。写回失败时旧值留着，可以再试。
   Future<MainDefinitionReply> undo({
@@ -112,6 +104,8 @@ class MinedCardMainDefinition {
           MainDefinitionSwapFailure.dictionaryHasNoEntry =>
             t.anki_main_definition_no_entry,
           MainDefinitionSwapFailure.noteGone => t.anki_mined_card_already_gone,
+          MainDefinitionSwapFailure.otherNoteType =>
+            t.anki_main_definition_other_note_type,
           MainDefinitionSwapFailure.changedSince =>
             t.anki_main_definition_changed_since,
         },
@@ -119,10 +113,6 @@ class MinedCardMainDefinition {
     } on AnkiNoteCollectionMismatch {
       return (ok: false, message: t.anki_error_note_collection_changed);
     } on Exception catch (e, stack) {
-      ErrorLogService.instance.log('MinedCardMainDefinition.$action', e, stack);
-      return (ok: false, message: t.anki_card_action_failed);
-    } on StateError catch (e, stack) {
-      // 后端用 StateError 表示「笔记读不到 / 没有这个字段」。
       ErrorLogService.instance.log('MinedCardMainDefinition.$action', e, stack);
       return (ok: false, message: t.anki_card_action_failed);
     }

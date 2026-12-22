@@ -528,13 +528,15 @@ class SrsMiner with AnkiNoteComposer {
     Map<String, String> fields,
   ) async {
     final (SrsNoteView, SrsNoteTypeView)? live = await _live(noteId);
-    if (live == null) throw StateError('Fushi review note not found');
+    if (live == null) {
+      throw const AnkiSourceNoteException('Fushi review note not found');
+    }
     final Map<String, String> idByName = <String, String>{
       for (final SrsFieldDef f in live.$2.fields) f.name: f.id,
     };
     for (final String name in fields.keys) {
       if (!idByName.containsKey(name)) {
-        throw StateError('Fushi review note has no field "$name"');
+        throw AnkiSourceNoteException('Fushi review note has no field "$name"');
       }
     }
     await store.updateNote(

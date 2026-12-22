@@ -81,6 +81,7 @@ class _Repo extends BaseAnkiRepository {
     required AnkiNoteHandle note,
     required String rawPayloadJson,
     required String dictionary,
+    required void Function(MainDefinitionSwap pending) onWriting,
   }) async {
     final MainDefinitionSwapFailure? f = failure;
     if (f != null) throw MainDefinitionSwapException(f);
@@ -88,9 +89,10 @@ class _Repo extends BaseAnkiRepository {
     dictionaries.add(dictionary);
     return MainDefinitionSwap(
       note: note,
-      dictionary: dictionary,
       before: const <String, String>{'MainDefinition': 'old'},
-      after: const <String, String>{'MainDefinition': 'new'},
+      written: const <String, Set<String>>{
+        'MainDefinition': <String>{'new'},
+      },
     );
   }
 

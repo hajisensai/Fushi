@@ -251,6 +251,7 @@
   "anki_main_definition_changed_since": "La définition principale a été modifiée après le changement ; elle n’a pas été rétablie.",
   "anki_main_definition_no_entry": "Ce dictionnaire n’a pas de définition pour ce mot.",
   "anki_main_definition_no_field": "Aucun champ de cette carte ne contient uniquement la définition principale. Vérifiez la correspondance des champs.",
+  "anki_main_definition_other_note_type": "Cette carte utilise un autre type de note ; rien n’a été modifié.",
   "anki_main_definition_restored": "Définition principale rétablie",
   "anki_mine_to_server": "Envoyer au périphérique apparié",
   "anki_mine_to_server_hint": "Envoyer les cartes créées à l'appareil Fushi apparié (vers son Anki ou sa révision Fushi) au lieu de cet appareil. Nécessite un appairage d'interconnexion. Si l'appareil est hors ligne, les cartes attendent ici et sont envoyées dès son retour.",

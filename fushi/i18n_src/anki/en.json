@@ -251,6 +251,7 @@
   "anki_main_definition_changed_since": "The main definition was edited after the change, so it was not undone.",
   "anki_main_definition_no_entry": "This dictionary has no definition for this word.",
   "anki_main_definition_no_field": "No field on this card holds only the main definition. Check your field mappings.",
+  "anki_main_definition_other_note_type": "This card uses a different note type, so nothing was changed.",
   "anki_main_definition_restored": "Main definition restored",
   "anki_mine_to_server": "Mine to Fushi Interconnect server",
   "anki_mine_to_server_hint": "Send mined cards to the paired Fushi device (its Anki or Fushi review) instead of this device. Requires an interconnect pairing. If the device is offline, cards wait here and are sent once it's back.",

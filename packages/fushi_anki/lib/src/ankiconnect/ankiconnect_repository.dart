@@ -30,6 +30,17 @@ export '../anki_media_naming.dart';
 final Expando<_MediaUploadCoordinator> _mediaUploadCoordinators =
     Expando<_MediaUploadCoordinator>('AnkiConnect media upload coordinators');
 
+/// 失败的媒体上传留在 Anki 里清不掉：这一刻写卡不安全。运行期状态，不是程序错误。
+class AnkiMediaCleanupException implements Exception {
+  const AnkiMediaCleanupException(this.filename);
+
+  final String filename;
+
+  @override
+  String toString() =>
+      'Could not safely clean up failed Anki media upload: $filename';
+}
+
 class _MediaUploadLeaseState {
   final Set<_MediaUploadTransaction> participants =
       Set<_MediaUploadTransaction>.identity();
@@ -197,9 +208,7 @@ class _MediaUploadTransaction {
     // definite outcome.
     for (final String filename in _failedFiles.toList(growable: false)) {
       if (!await coordinator.rollback(this, filename)) {
-        throw StateError(
-          'Could not safely clean up failed Anki media upload: $filename',
-        );
+        throw AnkiMediaCleanupException(filename);
       }
       _newFiles.remove(filename);
       _failedFiles.remove(filename);
@@ -771,15 +780,29 @@ class AnkiConnectRepository extends BaseAnkiRepository {
 
   @override
   Future<Map<String, String>> renderMainDefinition(
+    AnkiNoteHandle note,
     MainDefinitionRequest request,
   ) async {
     final AnkiSettings settings = (await loadSettings()).forRequest(
       request.overrides,
     );
+    final AnkiConnectService service = _serviceForSettings(settings);
+    await _requireCollection(service, note);
+    final AnkiConnectNoteInfo? existing = await service.noteInfo(note.noteId);
+    if (existing == null) {
+      throw const MainDefinitionSwapException(
+        MainDefinitionSwapFailure.noteGone,
+      );
+    }
+    if (!BaseAnkiRepository.isMappedNoteType(existing.modelName, settings)) {
+      throw const MainDefinitionSwapException(
+        MainDefinitionSwapFailure.otherNoteType,
+      );
+    }
     final (:Map<String, String> mapping, :AnkiMiningPayload payload) = request
         .plan(settings.fieldMappings);
     final _PreparedMinedFields prepared = await _renderMinedFields(
-      service: _serviceForSettings(settings),
+      service: service,
       settings: settings.copyWith(fieldMappings: mapping),
       payload: payload,
       context: MainDefinitionRequest.context,
@@ -853,9 +876,7 @@ class AnkiConnectRepository extends BaseAnkiRepository {
       // 候选是按首字段名搜出来的（[findMatchingNotes]），别的笔记类型只要首字段同名
       // 也会命中；整卡覆盖会把它没映射的字段全部清空，所以类型不符必须拒绝。
       final String? targetModel = settings.selectedNoteType?.name;
-      if (existing.modelName != null &&
-          targetModel != null &&
-          existing.modelName != targetModel) {
+      if (!BaseAnkiRepository.isMappedNoteType(existing.modelName, settings)) {
         return MineOutcome.failure(
           'AnkiConnect: the matching card uses note type '
           '"${existing.modelName}", not "$targetModel" — refusing to '

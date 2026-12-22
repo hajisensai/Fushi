@@ -96,18 +96,21 @@ abstract class DelegatingAnkiRepository extends BaseAnkiRepository {
 
   @override
   Future<Map<String, String>> renderMainDefinition(
+    AnkiNoteHandle note,
     MainDefinitionRequest request,
-  ) => inner.renderMainDefinition(request);
+  ) => inner.renderMainDefinition(note, request);
 
   @override
   Future<MainDefinitionSwap> swapMainDefinition({
     required AnkiNoteHandle note,
     required String rawPayloadJson,
     required String dictionary,
+    required void Function(MainDefinitionSwap pending) onWriting,
   }) => inner.swapMainDefinition(
     note: note,
     rawPayloadJson: rawPayloadJson,
     dictionary: dictionary,
+    onWriting: onWriting,
   );
 
   @override
