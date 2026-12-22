@@ -90,6 +90,8 @@ final List<HostSlotEntry> serverOpParity = <HostSlotEntry>[
   _notYetWired(ProfileComboOps.workRestore, _profileComboTracking),
   // ── 复习库（engine 的 srs_ctl_routes，服务端 id = app id 加 `server.`）──
   _bound(SrsPendingOps.resolve, 'server.${SrsPendingOps.resolve.id}'),
+  _bound(SrsDeckOps.order, 'server.${SrsDeckOps.order.id}'),
+  _bound(SrsDeckOps.updateOrder, 'server.${SrsDeckOps.updateOrder.id}'),
   _bound(SrsModelOps.templates, 'server.${SrsModelOps.templates.id}'),
   _bound(SrsModelOps.styling, 'server.${SrsModelOps.styling.id}'),
   _bound(

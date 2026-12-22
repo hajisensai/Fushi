@@ -1,5 +1,6 @@
 // 复习域里 #5155 新加的三个可撤销写操作在字段级条件撤销（C6）下的往返：
 // - `srs.conflict.pending.resolve`：批量裁决「已删除 + 待裁决」的笔记，只拥有笔记的删除态；
+// - `srs.deck.order.update`：改牌组的出卡顺序设置；
 // - `srs.model.styling.update` / `srs.model.templates.update`：改笔记类型的 CSS / 模板，
 //   分别只拥有 notetype 的 css 与 tmplDef/<模板 id>。
 // 每个操作：执行 → 撤销 → 回到执行前（done）；执行后用户又改过拥有的字段 → 撤销不覆盖（superseded）。
@@ -159,6 +160,40 @@ void main() {
         OpUndoStatus.superseded,
       );
       expect((await b.note(note))!.deletedAt, userDeletedAt);
+    });
+  });
+
+  group('srs.deck.order.update', () {
+    test('改新卡顺序 → 撤销 → 原值；之后用户又改过 → superseded', () async {
+      final (FushiDatabase db, SrsDbStore store) = await openSrsTestStore();
+      addTearDown(db.close);
+      Future<SrsNewCardOrder> current() async =>
+          (await store.deckTree())[store.defaultDeckId]!.newCardOrder;
+      final _Ops ops = _Ops(store);
+      final Map<String, Object?> args = <String, Object?>{
+        'deck': store.defaultDeckId,
+        'newOrder': SrsNewCardOrder.frequencyWaiting.wire,
+      };
+      final OpUndoRecord record = await ops.run('srs.deck.order.update', args);
+      expect(await current(), SrsNewCardOrder.frequencyWaiting);
+      expect(
+        await ops.undo('srs.deck.order.update', record),
+        OpUndoStatus.done,
+      );
+      expect(await current(), SrsNewCardOrder.frequency);
+
+      final OpUndoRecord again = await ops.run('srs.deck.order.update', args);
+      await store.editField(
+        SrsEntityKind.deck,
+        store.defaultDeckId,
+        SrsFieldKeys.deckNewOrder,
+        SrsNewCardOrder.position.wire,
+      );
+      expect(
+        await ops.undo('srs.deck.order.update', again),
+        OpUndoStatus.superseded,
+      );
+      expect(await current(), SrsNewCardOrder.position);
     });
   });
 

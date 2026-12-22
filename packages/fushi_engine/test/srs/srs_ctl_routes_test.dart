@@ -736,6 +736,8 @@ void main() {
         <String>[for (final FushiOp op in catalog.ops) op.id],
         <String>[
           'server.srs.conflict.pending.resolve',
+          'server.srs.deck.order',
+          'server.srs.deck.order.update',
           'server.srs.model.templates',
           'server.srs.model.styling',
           'server.srs.model.templates.update',

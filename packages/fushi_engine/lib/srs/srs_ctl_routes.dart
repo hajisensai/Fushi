@@ -30,7 +30,7 @@ import 'package:fushi_core/fushi_core.dart'
     show SrsCardCacheRow, SrsNoteCacheRow;
 import 'package:fushi_engine/srs/srs_browse.dart';
 import 'package:fushi_engine/srs/srs_ctl_ops.dart'
-    show srsPendingResolveOp, srsModelOps;
+    show srsDeckOrderOps, srsPendingResolveOp, srsModelOps;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_duplicate_notes.dart';
 import 'package:fushi_engine/srs/srs_note_batch_edit.dart';
@@ -122,6 +122,13 @@ List<CtlRoute> srsCtlRoutes(
     scopeParams: scopeParams,
     availability: availability,
   ).route,
+  for (final FushiOp op in srsDeckOrderOps(
+    host,
+    idPrefix: idPrefix,
+    scopeParams: scopeParams,
+    availability: availability,
+  ))
+    op.route,
   for (final FushiOp op in srsModelOps(
     host,
     idPrefix: idPrefix,
@@ -288,7 +295,7 @@ List<CtlRoute> _srsCtlRouteTable(SrsCtlHost host) => <CtlRoute>[
     final String? deckArg = call.optString('deck');
     String? deckId;
     if (deckArg != null) {
-      deckId = _resolveDeck(bundle.tree, deckArg);
+      deckId = srsCtlResolveDeck(bundle.tree, deckArg);
     }
     // 与统计页的牌组筛选同一个子集（牌组子树里的卡）。
     final SrsStatsReport data = await bundle.report(
@@ -787,7 +794,7 @@ Map<String, Object?> _editJson(SrsFieldEdit e) => <String, Object?>{
 };
 
 /// 牌组参数：id 或全名。
-String _resolveDeck(SrsDeckTree tree, String raw) {
+String srsCtlResolveDeck(SrsDeckTree tree, String raw) {
   if (tree[raw] != null) return raw;
   for (final SrsDeckView d in tree.decks) {
     if (tree.fullName(d.id) == raw) return d.id;

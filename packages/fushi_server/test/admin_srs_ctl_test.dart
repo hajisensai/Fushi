@@ -596,6 +596,8 @@ void main() {
   group('AI 操作目录', () {
     const List<String> kDataOps = <String>[
       'server.srs.conflict.pending.resolve',
+      'server.srs.deck.order',
+      'server.srs.deck.order.update',
       'server.srs.model.templates',
       'server.srs.model.styling',
       'server.srs.model.templates.update',
