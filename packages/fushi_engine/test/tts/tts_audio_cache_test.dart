@@ -245,6 +245,39 @@ void main() {
     expect(await cache.lookup('b'), isNull);
   });
 
+  group('batch scratch', () {
+    Directory orphan() =>
+        Directory(p.join(root.path, TtsAudioCache.batchScratchDirName, 'm0'));
+    void leaveOrphan() {
+      orphan().createSync(recursive: true);
+      File(p.join(orphan().path, 'x.wav')).writeAsBytesSync(<int>[0]);
+    }
+
+    test(
+      'clear removes orphans of a crashed run, keeps live scratch',
+      () async {
+        final TtsAudioCache cache = TtsAudioCache(root: root);
+        final Directory live = await cache.createBatchScratch();
+        leaveOrphan();
+        await cache.clear();
+        expect(orphan().existsSync(), isFalse);
+        expect(live.existsSync(), isTrue);
+        await cache.releaseBatchScratch(live);
+        expect(live.existsSync(), isFalse);
+      },
+    );
+
+    test('opening a scratch sweeps orphans; names are unique', () async {
+      leaveOrphan();
+      final TtsAudioCache cache = TtsAudioCache(root: root);
+      final Directory a = await cache.createBatchScratch();
+      final Directory b = await cache.createBatchScratch();
+      expect(orphan().existsSync(), isFalse);
+      expect(a.path, isNot(b.path));
+      expect(a.existsSync() && b.existsSync(), isTrue);
+    });
+  });
+
   test('sizeBytes and clear on missing root', () async {
     final TtsAudioCache cache = TtsAudioCache(
       root: Directory(p.join(root.path, 'missing')),

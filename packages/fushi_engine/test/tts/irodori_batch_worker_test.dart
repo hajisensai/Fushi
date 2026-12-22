@@ -11,6 +11,7 @@ import 'package:fushi_engine/tts/local/irodori_voice_pack_provider.dart';
 import 'package:fushi_engine/tts/tts_direction.dart';
 import 'package:fushi_engine/tts/tts_audio_cache.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
+import 'package:fushi_engine/tts/tts_retry.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
@@ -396,11 +397,95 @@ if False:'''),
     expect(calls.single.map((Object? raw) => (raw! as Map)['seed']), [1, 2]);
     await window.close();
     expect(
-      cache.root.listSync().whereType<Directory>().where(
-        (Directory d) => p.basename(d.path).startsWith('.irodori-'),
-      ),
+      Directory(
+        p.join(cache.root.path, TtsAudioCache.batchScratchDirName),
+      ).listSync(),
       isEmpty,
     );
+    await w.stop();
+    engine.dispose();
+  });
+
+  test('让进程崩溃的一句只拖垮自己：成品保留，没出的句子逐句隔离重做', () async {
+    final List<List<String>> calls = [];
+    final IrodoriBatchWorker w = worker(
+      () => _FakeWorker((_FakeWorker proc, Map<String, Object?> req) {
+        if (req['op'] != 'synthesize') return _standard(proc, req);
+        final List<Map<String, Object?>> items = (req['items']! as List)
+            .cast<Map<String, Object?>>();
+        calls.add([for (final item in items) item['text']! as String]);
+        for (final Map<String, Object?> item in items) {
+          if (item['text'] == 'crash') return proc.exit(1);
+          File(item['out']! as String).writeAsBytesSync(buildWav());
+          proc.emit('line', {
+            'job': req['job'],
+            'id': item['id'],
+            'ok': true,
+            'out': item['out'],
+          });
+        }
+        proc.emit('job_done', {'job': req['job'], 'cancelled': false});
+      }),
+    );
+    final IrodoriLocalEngine engine = IrodoriLocalEngine(
+      prefs: MemoryPrefStore(),
+      httpClientFactory: () => HttpClient(),
+      supported: true,
+      batchWorkerFactory: (_) => w,
+    );
+    final IrodoriVoicePack pack = IrodoriVoicePack(
+      id: 'pack',
+      character: 'role',
+      groups: const [
+        IrodoriRefGroup(name: 'voice', files: ['ref.wav']),
+      ],
+    );
+    final TtsProvider provider = IrodoriVoicePackTtsDescriptor(
+      engine,
+    ).create(irodoriVoicePackPreset(pack, pack.groups.first), const TtsHost());
+    final TtsAudioCache cache = TtsAudioCache(
+      root: Directory(p.join(dir.path, 'cache')),
+    );
+    final IrodoriRenderWindow window = IrodoriRenderWindow(cache);
+    final TtsCancelToken token = TtsCancelToken();
+    final List<IrodoriRenderLine> lines = [
+      for (final String text in ['one', 'crash', 'two', 'three'])
+        (
+          key: 'k-$text',
+          provider: provider,
+          text: text,
+          direction: TtsDirection.none,
+        ),
+    ];
+    final Map<String, Object> failed = {};
+    for (int i = 0; i < lines.length; i++) {
+      try {
+        await ttsWithRetry(
+          () => cache.obtain(
+            lines[i].key,
+            (String path) => window.synthesize(
+              lines[i],
+              outputPath: path,
+              cancel: token,
+              following: () => lines.skip(i + 1),
+            ),
+          ),
+          cancel: token,
+          policy: const TtsRetryPolicy(maxRetries: 1, baseDelay: Duration.zero),
+        );
+      } on TtsFailure catch (e) {
+        failed[lines[i].text] = e.detail ?? '';
+      }
+    }
+    expect(failed, {'crash': 'exited'});
+    expect(calls, [
+      ['one', 'crash', 'two', 'three'],
+      ['crash'],
+      ['crash'],
+      ['two'],
+      ['three'],
+    ]);
+    await window.close();
     await w.stop();
     engine.dispose();
   });

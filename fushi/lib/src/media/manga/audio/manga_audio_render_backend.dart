@@ -363,7 +363,6 @@ class AppMangaRenderBackend implements MangaRenderBackend {
 
   /// [prepare] 批量写进缓存、在 [dispose] 前一直 pin 住的键（免得被后续发布挤掉）。
   final Set<String> _batchPinned = <String>{};
-  static int _batchSeq = 0;
 
   /// 关联有声书 bookKey → 它的音频文件（绝对路径，按 `audioFilesInCueOrder`，即
   /// `MangaAudiobookClip.fileIndex` 的坐标）；没有条目 = 没关联或已不在书库。
@@ -492,10 +491,21 @@ class AppMangaRenderBackend implements MangaRenderBackend {
     required List<MangaRenderItem> items,
     required TtsRenderCancelToken cancel,
   }) async {
+    final Directory scratch = await _cache.createBatchScratch();
+    try {
+      await _prepareInto(scratch, items: items, cancel: cancel);
+    } finally {
+      await _cache.releaseBatchScratch(scratch);
+    }
+  }
+
+  /// [prepare] 的主体：成品先写进 [scratch]，再逐句按缓存键发布。
+  Future<void> _prepareInto(
+    Directory scratch, {
+    required List<MangaRenderItem> items,
+    required TtsRenderCancelToken cancel,
+  }) async {
     final Map<String, IrodoriBatchItem> batch = <String, IrodoriBatchItem>{};
-    final Directory scratch = Directory(
-      p.join(_cache.root.path, '.irodori_batch', 'm${_batchSeq++}'),
-    );
     for (final MangaRenderItem item in items) {
       if (item.source case MangaRenderSynth(
         :final String voice,
@@ -530,58 +540,49 @@ class AppMangaRenderBackend implements MangaRenderBackend {
       }
     }
     if (batch.isEmpty) return;
-    await scratch.create(recursive: true);
     final TtsCancelToken ttsCancel = TtsCancelToken();
     cancel.onCancel(ttsCancel.cancel);
-    try {
-      final IrodoriBatchResult result = await _batchWorker.run(
-        IrodoriBatchJob(
-          id: p.basename(scratch.path),
-          items: batch.values.toList(),
-        ),
-        cancel: ttsCancel,
-      );
-      cancel.throwIfCancelled();
-      final IrodoriBatchFailure? failure = result.failure;
-      for (final String key in batch.keys) {
-        final IrodoriBatchLineResult? line = result.lines[key];
-        final String? out = line?.outputPath;
-        if (line != null && line.ok && out != null) {
-          try {
-            _cache.pin(key);
-            _batchPinned.add(key);
-            await _cache.obtain(key, (String target) async {
-              await File(out).rename(target);
-              return const TtsResult(format: TtsAudioFormat.wav);
-            });
-          } on TtsFailure catch (e) {
-            _batchFailures[key] = MangaLineFailure('tts_${e.code.name}');
-          }
-          continue;
+    final IrodoriBatchResult result = await _batchWorker.run(
+      IrodoriBatchJob(
+        id: p.basename(scratch.path),
+        items: batch.values.toList(),
+      ),
+      cancel: ttsCancel,
+    );
+    cancel.throwIfCancelled();
+    final IrodoriBatchFailure? failure = result.failure;
+    for (final String key in batch.keys) {
+      final IrodoriBatchLineResult? line = result.lines[key];
+      final String? out = line?.outputPath;
+      if (line != null && line.ok && out != null) {
+        try {
+          _cache.pin(key);
+          _batchPinned.add(key);
+          await _cache.obtain(key, (String target) async {
+            await File(out).rename(target);
+            return const TtsResult(format: TtsAudioFormat.wav);
+          });
+        } on TtsFailure catch (e) {
+          _batchFailures[key] = MangaLineFailure('tts_${e.code.name}');
         }
-        // worker 起不来 / 中途退出：整批没出的片段都是这一句的失败（不悄悄漏掉）。
-        _batchFailures[key] = switch (failure) {
-          IrodoriBatchFailure.notInstalled => const MangaLineFailure(
-            'tts_notConfigured',
-            'notInstalled',
-          ),
-          final IrodoriBatchFailure f => MangaLineFailure(
-            'tts_serverError',
-            f.name,
-          ),
-          // 异常原文只进 worker 日志尾（可能带文本片段），账本只记错误码。
-          null => MangaLineFailure(
-            'tts_rejected',
-            line?.error == 'worker_exited' ? 'worker_exited' : null,
-          ),
-        };
+        continue;
       }
-    } finally {
-      try {
-        if (await scratch.exists()) await scratch.delete(recursive: true);
-      } on FileSystemException catch (e) {
-        _log('MangaRender.batch', 'scratch cleanup failed: ${e.osError}');
-      }
+      // worker 起不来 / 中途退出：整批没出的片段都是这一句的失败（不悄悄漏掉）。
+      _batchFailures[key] = switch (failure) {
+        IrodoriBatchFailure.notInstalled => const MangaLineFailure(
+          'tts_notConfigured',
+          'notInstalled',
+        ),
+        final IrodoriBatchFailure f => MangaLineFailure(
+          'tts_serverError',
+          f.name,
+        ),
+        // 异常原文只进 worker 日志尾（可能带文本片段），账本只记错误码。
+        null => MangaLineFailure(
+          'tts_rejected',
+          line?.error == 'worker_exited' ? 'worker_exited' : null,
+        ),
+      };
     }
   }
 

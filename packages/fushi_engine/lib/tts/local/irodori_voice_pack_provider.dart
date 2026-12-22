@@ -349,17 +349,19 @@ class IrodoriRenderWindow {
 
   final TtsAudioCache cache;
   static const int capacity = 64;
-  static int _sequence = 0;
   Directory? _scratch;
   final Map<String, IrodoriBatchResult> _pending = {};
 
+  /// 进程中途退出、没拿到成品的句子：改为逐句单独合成。让进程崩掉的往往只是其中
+  /// 一句，照原样再合批会带着它反复崩，把同窗口的好句子也拖成失败。
+  final Set<String> _isolated = {};
+
   Future<void> close() async {
     _pending.clear();
+    _isolated.clear();
     final Directory? scratch = _scratch;
     _scratch = null;
-    if (scratch != null && await scratch.exists()) {
-      await scratch.delete(recursive: true);
-    }
+    if (scratch != null) await cache.releaseBatchScratch(scratch);
   }
 
   Future<TtsResult> synthesize(
@@ -371,9 +373,18 @@ class IrodoriRenderWindow {
     final TtsProvider provider = line.provider;
     Future<TtsResult> firstAttempt() async {
       cancel.throwIfCancelled();
-      if (!_pending.containsKey(line.key)) {
+      if (!_pending.containsKey(line.key) && !_isolated.contains(line.key)) {
         await close();
         await _prepare(line, following(), cancel);
+      }
+      if (_isolated.contains(line.key)) {
+        return synthesizeWithDirection(
+          provider,
+          line.text,
+          outputPath: outputPath,
+          cancel: cancel,
+          direction: line.direction,
+        );
       }
       final IrodoriBatchResult? result = _pending.remove(line.key);
       if (result == null) throw const TtsFailure(TtsFailureCode.notConfigured);
@@ -397,9 +408,7 @@ class IrodoriRenderWindow {
   ) async {
     final TtsProvider provider = first.provider;
     if (provider is! _IrodoriVoicePackProvider) return;
-    final Directory scratch = _scratch = await cache.root.createTemp(
-      '.irodori-',
-    );
+    final Directory scratch = _scratch = await cache.createBatchScratch();
     final List<IrodoriBatchItem> items = [];
     final Set<String> seen = {};
     Future<void> add(IrodoriRenderLine line) async {
@@ -427,11 +436,16 @@ class IrodoriRenderWindow {
       await add(line);
     }
     final IrodoriBatchResult result = await provider._worker.run(
-      IrodoriBatchJob(id: 'render-${_sequence++}', items: items),
+      IrodoriBatchJob(id: p.basename(scratch.path), items: items),
       cancel: cancel,
     );
+    final bool exited = result.failure == IrodoriBatchFailure.exited;
     for (final IrodoriBatchItem item in items) {
-      _pending[item.id] = result;
+      if (exited && result.lines[item.id]?.ok != true) {
+        _isolated.add(item.id);
+      } else {
+        _pending[item.id] = result;
+      }
     }
   }
 }

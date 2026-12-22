@@ -45,7 +45,14 @@ class TtsAudioCache extends EngineChangeNotifier {
   final Directory root;
   final int maxBytes;
 
+  /// 批量合成临时目录的父目录（在 [root] 下，成品改名发布不跨卷）。
+  static const String batchScratchDirName = '.irodori_batch';
+
   final Map<String, int> _pins = <String, int>{};
+
+  /// 本进程正在用的批量临时目录；[batchScratchDirName] 下不在这里的都是上次异常
+  /// 退出 / 删除失败留下的。
+  final Set<String> _batchScratch = <String>{};
   Future<void> _tail = Future<void>.value();
 
   static String keyFor(Map<String, Object?> audioIdentity, String text) {
@@ -190,6 +197,39 @@ class TtsAudioCache extends EngineChangeNotifier {
     }
   }
 
+  /// 开一个批量合成的临时目录（小说窗口、漫画整卷共用）。里面的文件还没按缓存键
+  /// 发布，淘汰与 [clear] 都不碰；用完必须 [releaseBatchScratch]。目录名唯一，可以
+  /// 直接当批处理任务的 id。
+  Future<Directory> createBatchScratch() => _serialized(() async {
+    await _sweepBatchScratch();
+    final Directory parent = Directory(p.join(root.path, batchScratchDirName));
+    await parent.create(recursive: true);
+    final Directory scratch = await parent.createTemp('batch-');
+    _batchScratch.add(p.basename(scratch.path));
+    return scratch;
+  });
+
+  /// 归还 [createBatchScratch] 开的目录。删不掉（Windows 上文件仍被占用）不影响已
+  /// 合成的句子，留给下一次清理。
+  Future<void> releaseBatchScratch(Directory scratch) => _serialized(() async {
+    _batchScratch.remove(p.basename(scratch.path));
+    await _sweepBatchScratch();
+  });
+
+  /// 删掉没有任务在用的批量临时目录。只在 [_serialized] 里调。
+  Future<void> _sweepBatchScratch() async {
+    final Directory parent = Directory(p.join(root.path, batchScratchDirName));
+    if (!await parent.exists()) return;
+    await for (final FileSystemEntity e in parent.list(followLinks: false)) {
+      if (_batchScratch.contains(p.basename(e.path))) continue;
+      try {
+        await e.delete(recursive: true);
+      } on FileSystemException {
+        // 被占用的留到下次清理。
+      }
+    }
+  }
+
   Future<T> _serialized<T>(Future<T> Function() op) {
     final Completer<T> done = Completer<T>();
     _tail = _tail.then((_) async {
@@ -214,9 +254,10 @@ class TtsAudioCache extends EngineChangeNotifier {
   /// 总占用（字节）：经唯一的占用遍历量（与存储页同一个口径，后台 isolate 里走）。
   Future<int> sizeBytes() => measureTreeBytes(root.path);
 
-  /// 清空未被使用的缓存。
+  /// 清空未被使用的缓存（含上次异常退出留下的批量临时目录）。
   Future<void> clear() => _serialized(() async {
     if (!await root.exists()) return;
+    await _sweepBatchScratch();
     await for (final FileSystemEntity e in root.list()) {
       if (e is! File) continue;
       final String name = p.basename(e.path);
@@ -238,8 +279,8 @@ class TtsAudioCache extends EngineChangeNotifier {
     int total = 0;
     // 逐个文件的大小与时刻经唯一的占用遍历取（后台 isolate），不在这里另列目录量一遍。
     for (final StorageFileEntry e in await measureTreeFiles(root.path)) {
-      // 只有根下的音频与元数据是已发布条目。子目录是制作中的小说 / 漫画
-      // 批次，文件尚未按缓存键发布，归对应任务清理（与 clear 的范围一致）。
+      // 只有根下的音频与元数据是已发布条目。子目录是制作中的小说 / 漫画批次
+      // （[createBatchScratch]）与漫画旁白参考音频，都不按缓存键管理。
       if (!p.equals(p.dirname(e.path), root.path)) continue;
       final String name = p.basename(e.path);
       // 在写的临时文件属于正在进行的合成，不参与淘汰。
