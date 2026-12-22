@@ -40,13 +40,20 @@ import 'package:fushi/src/reader/reader_session_remote.dart';
 import 'package:fushi/src/models/app_model.dart'
     show preferencesRepositoryProvider;
 import 'package:fushi/src/pdf/pdf_horizontal_scroll_lock.dart';
+import 'package:fushi/src/pdf/pdf_page_ocr.dart';
+import 'package:fushi/src/media/manga/manga_ocr_wizard_engines_assembly.dart';
+import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
+import 'package:fushi/src/media/manga/reader/manga_reader_stream_ocr.dart';
+import 'package:fushi/src/media/video/graphic_subtitle_ocr.dart';
+import 'package:fushi_engine/ocr/ocr_types.dart' show OcrRgbaImage;
 import 'package:fushi/src/pdf/pdf_page_ready.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart'
     show kPdfLockHorizontalScrollPref;
 import 'package:fushi/src/prefs/pref_providers.dart';
 import 'package:fushi/src/pdf/pdf_search_sheet.dart';
 import 'package:fushi/src/pdf/pdf_text_search.dart';
-import 'package:fushi_engine/pdf/pdf_raster.dart' show renderPdfPage;
+import 'package:fushi_engine/pdf/pdf_raster.dart'
+    show renderPdfPage, renderPdfOcrImage;
 import 'package:fushi_engine/pdf/pdf_text_sections.dart';
 import 'package:fushi_engine/pdf/pdfium_runtime.dart' show ensurePdfium;
 import 'package:fushi/src/startup/exit_flush_registry.dart';
@@ -65,6 +72,10 @@ import 'package:fushi/src/utils/misc/jump_history.dart' show JumpSource;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:fushi/src/media/video/video_exit_flush.dart';
 import 'package:fushi_engine/srs/srs_lookup_events.dart';
+
+/// 已加载页只有同时提供文字和字框才能原生取词。扫描仪有时保留空白占位行。
+bool pdfPageNeedsOcr(String text, int rectCount) =>
+    rectCount == 0 || text.trim().isEmpty;
 
 /// PDF 阅读器页面（Phase 1 渲染 / Phase 2 点选查词 / Phase 3 页码进度 / Phase 4 制卡）。
 ///
@@ -212,8 +223,9 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     _studyClockGate.attach(ModalRoute.of(context));
   }
 
-  /// 无文本层（扫描图 PDF）只提示一次。
-  bool _noTextLayerNotified = false;
+  int _tapGeneration = 0;
+  GraphicSubtitleOcrSession? _ocrSession;
+  late final PdfPageOcrCache _ocrCache = PdfPageOcrCache(_recognizePage);
 
   /// 顶栏 + 翻页胶囊是否显示。点页面外背景、或页内空白 / 图片（没命中字）时翻转，
   /// 点到字照旧查词——与小说阅读器「点空白唤 / 收 chrome」同一手感。
@@ -304,6 +316,9 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
       ..removeListener(_onSearchChanged)
       ..dispose();
     _disposeSignal.complete();
+    _tapGeneration++;
+    _ocrCache.dispose();
+    unawaited(_ocrSession?.close());
     ExitFlushRegistry.instance.defer(_flushPosition);
     super.dispose();
   }
@@ -426,6 +441,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     // 翻走即计：到达新页 = 离开上一页，账本结算上一页（首次覆盖才 addPages，与时长
     // 同段同 uid）；本页要等下次翻走才计。
     _readLedger.arrive(pageIndex, pageIndex + 1);
+    if (_currentPageIndex != pageIndex) _tapGeneration++;
     _currentPageIndex = pageIndex;
     _syncPresence();
     // 500ms debounce（与 EPUB 阅读器同口径）：连续翻页只落最后一次。
@@ -557,9 +573,12 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
   /// 文档点 → 命中页 → 页内 PDF 坐标 → 最近字符索引 → 从该字符起取子串当查询词 →
   /// 字符矩形换算成屏幕矩形当弹窗锚点。
   ///
-  /// 返回是否命中了字（发起了查词）；false = 点在空白 / 图片 / 无文本层页上，
+  /// 返回是否命中了字（发起了查词）；false = 原生文字或本地识别都未命中，
   /// 调用方据此切换 chrome 显隐。
-  Future<bool> _lookupAtDocumentPosition(Offset documentPosition) async {
+  Future<bool> _lookupAtDocumentPosition(
+    Offset documentPosition,
+    int generation,
+  ) async {
     if (!_pdfController.isReady) return false;
     final PdfPageLayout layout = _pdfController.layout;
     final List<PdfPage> pages = _pdfController.pages;
@@ -569,22 +588,58 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
       if (!tappedRect.contains(documentPosition)) continue;
 
       final PdfPageText? text = await _pageText(i);
+      if (generation != _tapGeneration || text == null) return false;
+      GraphicSubtitleOcrFrame? frame;
+      if (pdfPageNeedsOcr(text.fullText, text.charRects.length)) {
+        try {
+          final bool fresh = _ocrCache.isNew(i);
+          if (fresh) {
+            FushiToast.show(msg: t.floating_ball_ocr_recognizing);
+          }
+          frame = await _ocrCache.load(i);
+          if (mounted &&
+              generation == _tapGeneration &&
+              fresh &&
+              frame != null &&
+              frame.isEmpty) {
+            FushiToast.show(msg: t.floating_ball_ocr_empty);
+          }
+        } catch (error, stack) {
+          ErrorLogService.instance.log('ReaderPdfPage.ocr', error, stack);
+          if (mounted && generation == _tapGeneration) {
+            FushiToast.show(
+              msg: error is GraphicSubtitleOcrUnavailable
+                  ? t.floating_ball_ocr_model_missing
+                  : t.manga_ocr_wizard_failed,
+              severity: ToastSeverity.error,
+            );
+          }
+          return false;
+        }
+        if (frame == null || generation != _tapGeneration) return false;
+      }
       if (!mounted || !_pdfController.isReady) return false;
       // 等文本层时这页可能刚从逐步加载的占位实例换成真实例（尺寸 / 旋转与页框
       // 这时才准），坐标换算一律用等完之后的实例与布局；点击点是按点下时的旧
       // 页框给的，按页内相对位置搬到新页框（布局重排后旧文档坐标已不在原处）。
       final PdfPage page = _pdfController.pages[i];
       final Rect pageRect = _pdfController.layout.pageLayouts[i];
-      if (text == null || text.charRects.isEmpty) {
-        _notifyNoTextLayer();
-        return false;
-      }
       final Offset pagePosition = pdfRemapToPageRect(
         documentPosition,
         from: tappedRect,
         to: pageRect,
       );
 
+      if (frame != null) {
+        final PdfOcrHit? hit = pdfOcrHit(frame, pageRect, pagePosition);
+        if (hit == null) return false;
+        await _lookupFromChar(
+          fullText: hit.text,
+          charIndex: hit.offset,
+          documentRect: hit.documentRect,
+        );
+        return true;
+      }
       // 文档坐标 → 页内 PDF 坐标（原点左下、Y 轴向上、单位 point）。
       final PdfPoint pt = pagePosition
           .translate(-pageRect.left, -pageRect.top)
@@ -594,9 +649,12 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
       if (charIndex == null) return false; // 点在空白/图片上：不查词，也不关栈。
 
       await _lookupFromChar(
-        page: page,
-        pageRect: pageRect,
-        text: text,
+        fullText: text.fullText,
+        documentRect: text.charRects[charIndex].toRectInDocument(
+          page: page,
+          pageRect: pageRect,
+        ),
+        nativeText: text,
         charIndex: charIndex,
       );
       return true;
@@ -606,7 +664,12 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
 
   /// 正文单击：命中字就查词，否则翻转 chrome 显隐。
   Future<void> _onDocumentTap(Offset documentPosition) async {
-    final bool lookedUp = await _lookupAtDocumentPosition(documentPosition);
+    final int generation = ++_tapGeneration;
+    final bool lookedUp = await _lookupAtDocumentPosition(
+      documentPosition,
+      generation,
+    );
+    if (generation != _tapGeneration) return;
     if (lookedUp || !mounted) return;
     _toggleChrome();
   }
@@ -641,12 +704,12 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
 
   /// 由命中字符发起查词：组装查询串 + 句子（喂制卡/收藏）+ 屏幕锚点矩形。
   Future<void> _lookupFromChar({
-    required PdfPage page,
-    required Rect pageRect,
-    required PdfPageText text,
+    required String fullText,
+    required Rect documentRect,
     required int charIndex,
+    PdfPageText? nativeText,
   }) async {
-    final String fullText = text.fullText;
+    final int generation = _tapGeneration;
     if (charIndex < 0 || charIndex >= fullText.length) return;
 
     // 不分词：从命中字符起取一段交给引擎做最长匹配（引擎回吐真实命中长度）。
@@ -677,11 +740,7 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
       );
     }
 
-    final Rect? selectionRect = _screenRectForChar(
-      page: page,
-      pageRect: pageRect,
-      charRect: text.charRects[charIndex],
-    );
+    final Rect? selectionRect = _screenRectForChar(documentRect);
     if (selectionRect == null || !mounted) return;
 
     prunePopupStack(0);
@@ -693,19 +752,13 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
 
     // 把引擎实际命中的词在 PDF 上做原生蓝选高亮（复用 pdfrx 选区，零手绘），
     // 与 EPUB 查词后高亮原文同语义。两端 inclusive。
-    _highlightMatchedTerm(text, charIndex, highlightCount);
+    if (nativeText != null && generation == _tapGeneration) {
+      _highlightMatchedTerm(nativeText, charIndex, highlightCount);
+    }
   }
 
-  /// 字符矩形（PDF 页坐标）→ 屏幕全局矩形（弹窗锚点坐标系）。
-  Rect? _screenRectForChar({
-    required PdfPage page,
-    required Rect pageRect,
-    required PdfRect charRect,
-  }) {
-    final Rect documentRect = charRect.toRectInDocument(
-      page: page,
-      pageRect: pageRect,
-    );
+  /// 原生字符和识别字框都由当前 viewer 映射到全局弹窗锚点。
+  Rect? _screenRectForChar(Rect documentRect) {
     final Rect? localRect = _pdfController.doc2local.rectToLocal(
       context,
       documentRect,
@@ -738,10 +791,46 @@ class _ReaderPdfPageState extends BaseSourcePageState<ReaderPdfPage>
     }
   }
 
-  void _notifyNoTextLayer() {
-    if (_noTextLayerNotified) return;
-    _noTextLayerNotified = true;
-    FushiToast.show(msg: t.pdf_no_text_layer, severity: ToastSeverity.error);
+  Future<GraphicSubtitleOcrFrame?> _recognizePage(int index) async {
+    if (!mounted || !_pdfController.isReady) return null;
+    final GraphicSubtitleOcrSession session = _ocrSession ??=
+        GraphicSubtitleOcrSession(
+          prepare: (String dir) async {
+            if (!mounted) return const MangaStreamOcrNoEngine();
+            return prepareOfflinePageOcr(
+              imageDirPath: dir,
+              engines: resolveMangaOcrWizardEngines(
+                context: context,
+                db: appModel.database,
+              ),
+              preference: MangaOcrEnginePreferenceKey.fromKey(
+                appModel.prefsRepo.mangaOcrEnginePreference,
+              ),
+              language: appModel.prefsRepo.mangaOcrLensLanguage,
+            );
+          },
+        );
+    try {
+      await session.resolveEngine();
+      if (!mounted || !_pdfController.isReady) return null;
+      final OcrRgbaImage? image = await _pdfController
+          .useDocument<OcrRgbaImage?>((PdfDocument document) async {
+            final PdfPage? page = await pdfLoadedPage(
+              document,
+              index,
+              cancel: _disposeSignal.future,
+            );
+            if (page == null) return null;
+            return renderPdfOcrImage(page);
+          });
+      if (!mounted) return null;
+      if (image == null) throw StateError('PDF page raster unavailable');
+      return await session.recognize(image);
+    } catch (_) {
+      _ocrSession = null;
+      await session.close();
+      rethrow;
+    }
   }
 
   // ── 全文搜索（拍板台 KN4kdP4JB8）─────────────────────────────────────

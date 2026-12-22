@@ -95,6 +95,36 @@ Future<MangaStreamOcrSetup> prepareMangaStreamOcr({
   );
 }
 
+/// 扫描文档只走本机，既不探测远程主机也不启用联网重读。
+Future<MangaStreamOcrSetup> prepareOfflinePageOcr({
+  required String imageDirPath,
+  required MangaOcrWizardEngines engines,
+  required MangaOcrEnginePreference preference,
+  required String language,
+}) async {
+  const MangaOcrEngineId local = MangaOcrEngineId.localOnnx;
+  const MangaOcrEngineId system = MangaOcrEngineId.systemOcr;
+  final List<MangaOcrEngineId> order =
+      preference == MangaOcrEnginePreference.systemOcr
+      ? const <MangaOcrEngineId>[system, local]
+      : const <MangaOcrEngineId>[local, system];
+  for (final MangaOcrEngineId engine in order) {
+    final MangaOcrEngineAvailability availability = await probeMangaOcrEngines(
+      engines,
+      only: mangaOcrProbeTargetFor(MangaOcrEnginePreference.of(engine)),
+    );
+    if (!availability.isUsable(engine)) continue;
+    return _prepareEngine(
+      engine,
+      imageDirPath: imageDirPath,
+      engines: engines,
+      lensLanguage: language,
+      confirmLensUpload: () async => false,
+    );
+  }
+  return const MangaStreamOcrNoEngine();
+}
+
 Future<MangaStreamOcrSetup> _prepareEngine(
   MangaOcrEngineId engine, {
   required String imageDirPath,
