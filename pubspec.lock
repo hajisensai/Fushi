@@ -1397,10 +1397,10 @@ packages:
     dependency: transitive
     description:
       name: liquid_glass_widgets
-      sha256: "013d252e7462618ef399e80b6af58f019f4d78275fc904a8088030777d66cccb"
+      sha256: "2adc787c993073389a3a96b64b8fdf2412593011a3639b298dd79b967c4ef968"
       url: "https://pub.dev"
     source: hosted
-    version: "1.30.0"
+    version: "1.32.0"
   list_counter:
     dependency: transitive
     description:
