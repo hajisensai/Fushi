@@ -19,13 +19,10 @@ import 'package:fushi/src/media/download_tasks/download_start_result.dart';
 import 'package:fushi/src/ai/ai_media_acquisition_assistant.dart';
 import 'package:fushi/src/media/discovery/discovery_labels.dart';
 import 'package:fushi/src/media/discovery/media_discovery_service.dart';
-import 'package:fushi/src/media/online/online_source_error_text.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/download_actions.dart'
     show startDiscoveryItemDownload;
-import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
-import 'package:fushi/src/utils/misc/toast_severity.dart';
 
 /// 每个来源最多取几条结果进候选（热门源一次返回几十条，全收会把挑选池挤满）。
 const int kMediaAcquisitionPerSourceLimit = 8;

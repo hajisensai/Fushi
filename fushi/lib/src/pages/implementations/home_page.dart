@@ -60,8 +60,6 @@ import 'package:fushi/src/media/source_library/source_library_scanner.dart';
 import 'package:fushi/src/media/source_library/source_folder_access.dart';
 import 'package:fushi/src/media/source_library/source_scan_temp.dart';
 import 'package:fushi/src/media/collections/collection_continue.dart';
-import 'package:fushi/src/sync/interconnect_host_channel.dart';
-import 'package:fushi/src/sync/interconnect_host_failure_text.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_identity.dart';
