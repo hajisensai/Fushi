@@ -1,0 +1,13 @@
+{
+  "visual_search_action": "Search image online",
+  "visual_search_browser_failed": "The results are ready, but no browser could be opened. Set a default browser and try again.",
+  "visual_search_confirm_body": "Only the cropped image above will be uploaded to ${service} (${host}). Nothing is sent until you confirm. The results open in your browser.",
+  "visual_search_confirm_title": "Send this image to a search service?",
+  "visual_search_confirm_upload": "Upload and search",
+  "visual_search_no_results": "The image was sent, but ${service} did not return a results page. Try again or choose another service.",
+  "visual_search_ocr_offer": "You can crop the text and look it up with an image search service. You will see the crop and the service before anything is sent.",
+  "visual_search_ocr_offer_confirm": "Crop image",
+  "visual_search_preview_label": "Cropped image to upload",
+  "visual_search_upload_failed": "Could not upload to ${service}. Check your network or choose another service.",
+  "visual_search_uploading": "Uploading to ${service}…"
+}

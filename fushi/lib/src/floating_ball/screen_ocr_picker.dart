@@ -5,6 +5,7 @@
 /// （同一条流程服务应用内与应用外）。
 library;
 
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -24,6 +25,8 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/visual_search/visual_search_flow.dart'
+    show searchImageBytes;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 
 /// 一次点选的结果：哪一行、行内第几个 UTF-16 码元、被点字符的框（逻辑像素）。
@@ -388,13 +391,23 @@ class ScreenOcrPickerPage extends StatelessWidget {
                                 onPressed: () =>
                                     Navigator.of(context).maybePop(),
                               ),
-                              Padding(
-                                padding: const EdgeInsets.only(right: 16),
+                              Flexible(
                                 child: Text(
                                   t.floating_ball_ocr_pick_hint,
                                   style: context.fushiType.labelLarge.copyWith(
                                     color: frame.hintColor,
                                   ),
+                                ),
+                              ),
+                              // 认错 / 漏认的字：裁出来用图片搜索认。
+                              FushiIconButtonControl(
+                                key: const ValueKey<String>(
+                                  'screen_ocr_picker_visual_search',
+                                ),
+                                tooltip: t.visual_search_action,
+                                icon: const FushiIcon(FushiIcons.imageSearch),
+                                onPressed: () => unawaited(
+                                  searchImageBytes(context, imageBytes),
                                 ),
                               ),
                             ],

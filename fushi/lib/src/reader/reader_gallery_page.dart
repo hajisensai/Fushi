@@ -946,7 +946,8 @@ class _ReaderGalleryPageState extends State<ReaderGalleryPage>
             'save',
             FushiIcons.download,
             t.reader_image_save,
-            () => unawaited(runImageAction(ImageAction.save, saveFile)),
+            () =>
+                unawaited(runImageAction(context, ImageAction.save, saveFile)),
           ),
         if (_canRelock(ref))
           action(

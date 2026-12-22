@@ -44,7 +44,12 @@ void main() {
       'Future<void> _runPageImageAction(',
       'Future<void> _setPageAsCover(int pageIndex)',
     );
-    expect(runner, contains('await runImageAction(action, file);'));
+    expect(
+      runner,
+      contains(
+        'await runImageAction(_host.pageActionsHostContext, action, file);',
+      ),
+    );
     expect(runner, isNot(contains('.copy(')), reason: '不得自己复制文件落盘');
     // BUG-4717（反馈 NfaXdQeLyD）：取右键落点那一页，不是当前跨页主页。
     expect(

@@ -1233,7 +1233,8 @@ Widget _illustrationContextMenu(
               context,
               position,
               onCopy: () => copyImageFileToClipboard(file),
-              onSave: () => runImageAction(ImageAction.save, file),
+              onSave: () => runImageAction(context, ImageAction.save, file),
+              onSearch: () => runImageAction(context, ImageAction.search, file),
             ),
           )
         : null,
