@@ -26,6 +26,7 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/audio_controller.dart';
 import 'package:fushi/src/models/audiobook_session_host.dart';
 import 'package:fushi/src/models/music_host.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/components/fushi_apple_glyph_button.dart';
 import 'package:fushi/src/pages/implementations/music/music_cover.dart';
 import 'package:fushi/src/pages/implementations/music/music_preview_badge.dart';
@@ -235,11 +236,11 @@ void openMusicPlayerPage(BuildContext context) => unawaited(
 /// 引擎之后都调这一个，开着才打开播放页。恒进播放页的入口（专辑「播放全部」、继续收听）直接用
 /// [openMusicPlayerPage]。
 void openMusicPlayerIfPreferred(BuildContext context) {
-  final AppModel app = ProviderScope.containerOf(
+  final PreferencesRepository prefs = ProviderScope.containerOf(
     context,
     listen: false,
-  ).read(appProvider);
-  if (app.prefsRepo.musicPlayOpensPlayer) openMusicPlayerPage(context);
+  ).read(preferencesRepositoryProvider);
+  if (prefs.musicPlayOpensPlayer) openMusicPlayerPage(context);
 }
 
 /// 窄屏播放条「更多」菜单的选项。

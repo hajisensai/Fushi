@@ -28,6 +28,7 @@ import 'package:fushi/src/utils/misc/fushi_audio_handler.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
+import '../helpers/real_until.dart';
 import '../helpers/fake_just_audio.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/test_platform_services.dart';
@@ -162,11 +163,9 @@ void main() {
         .setMockMethodCallHandler(audioSession, null);
   });
 
-  /// 等真实的表变更流走完（内存库，微任务 + 事件队列）。
-  Future<void> settle(bool Function() done) async {
-    for (int i = 0; i < 100 && !done(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
+  /// 等真实的表变更流把 [done] 推到位（内存库），再让同一轮通知的其余监听走完。
+  Future<void> settle(bool Function() done, String what) async {
+    await untilReal(done, what: what);
     await pumpEventQueue();
   }
 
@@ -250,7 +249,7 @@ void main() {
           onFollowAudioPersist: (_) async {},
         ),
       );
-      await settle(() => !session.hiddenFromSurfaces);
+      await settle(() => !session.hiddenFromSurfaces, '首份上锁快照读完');
     });
 
     tearDown(() async {
@@ -267,7 +266,7 @@ void main() {
 
       MediaLockSession.instance.unlock();
       await db.setMediaLocked(TagHostKind.srt, 'srt-uid', true);
-      await settle(() => session.hiddenFromSurfaces);
+      await settle(() => session.hiddenFromSurfaces, '上锁标记生效');
       expect(session.hiddenFromSurfaces, isTrue);
       expect(session.surfaceCover, isNull);
       expect(handler.mediaItem.value?.title, 'Fushi');
@@ -275,7 +274,10 @@ void main() {
       expect(handler.mediaItem.value?.artUri, isNull);
 
       await db.setMediaLocked(TagHostKind.srt, 'srt-uid', false);
-      await settle(() => !session.hiddenFromSurfaces);
+      await settle(
+        () => handler.mediaItem.value?.title == 'Secret Book',
+        '解除后媒体卡补回书名',
+      );
       expect(handler.mediaItem.value?.title, 'Secret Book');
     });
 
@@ -284,7 +286,7 @@ void main() {
       await pumpEventQueue();
       expect(session.surfaceCover, cover.path);
       blur.value = true;
-      await settle(() => session.surfaceCover == null);
+      await settle(() => session.surfaceCover == null, 'NSFW 撤掉封面');
       expect(session.surfaceCover, isNull);
       expect(handler.mediaItem.value?.title, 'Secret Book');
       expect(handler.mediaItem.value?.artUri, isNull);
@@ -292,7 +294,7 @@ void main() {
       expect(handler.mediaItem.value?.artUri, cover.uri);
 
       await db.setMediaLocked(TagHostKind.epub, 'body-key', true);
-      await settle(() => session.hiddenFromSurfaces);
+      await settle(() => session.hiddenFromSurfaces, '上锁标记生效');
       expect(session.hiddenFromSurfaces, isTrue);
     });
 
@@ -302,22 +304,45 @@ void main() {
         isActive: () => true,
       );
       final _App app = _App(session);
-      final WidgetNowPlayingInput? shown = await source.collectNowPlaying(app);
+      final WidgetNowPlayingInput? shown = await source.collectNowPlaying(
+        app.musicHost.musicSession,
+        session,
+      );
       expect(shown?.title, 'Secret Book');
       expect(shown?.coverPath, cover.path);
-      final String openKey = source.playbackKey(app);
+      final String openKey = WidgetSnapshotSource.playbackKey(
+        app.musicHost.musicSession,
+        session,
+      );
 
       blur.value = true;
       await db.setMediaNsfw(TagHostKind.srt, 'srt-uid', true);
-      await settle(() => session.surfaceCover == null);
-      expect((await source.collectNowPlaying(app))?.coverPath, isEmpty);
-      final String blurredKey = source.playbackKey(app);
+      // 屏障：collectNowPlaying 现读会话的判定，判定到位后采到的必是新值。
+      await settle(() => session.surfaceCover == null, 'NSFW 撤掉封面');
+      expect(
+        (await source.collectNowPlaying(
+          app.musicHost.musicSession,
+          session,
+        ))?.coverPath,
+        isEmpty,
+      );
+      final String blurredKey = WidgetSnapshotSource.playbackKey(
+        app.musicHost.musicSession,
+        session,
+      );
       expect(blurredKey, isNot(openKey));
 
       await db.setMediaLocked(TagHostKind.srt, 'srt-uid', true);
-      await settle(() => session.hiddenFromSurfaces);
-      expect(await source.collectNowPlaying(app), isNull);
-      expect(source.playbackKey(app), isNot(blurredKey));
+      // 屏障：同上，采集现读会话的上锁判定。
+      await settle(() => session.hiddenFromSurfaces, '上锁标记生效');
+      expect(
+        await source.collectNowPlaying(app.musicHost.musicSession, session),
+        isNull,
+      );
+      expect(
+        WidgetSnapshotSource.playbackKey(app.musicHost.musicSession, session),
+        isNot(blurredKey),
+      );
     });
 
     test('实时活动：上锁即收掉、解除后重新出现，NSFW 不带封面', () async {
@@ -331,21 +356,21 @@ void main() {
       final AudiobookPlayerController c = session.controller!;
       unawaited(c.play());
       await activities.start();
-      await settle(() => channel.playback.isNotEmpty);
+      await settle(() => channel.playback.isNotEmpty, '活动开始');
       expect(channel.playback.last['title'], 'Secret Book');
       expect(channel.playback.last['cover'], cover.path);
 
       await db.setMediaNsfw(TagHostKind.srt, 'srt-uid', true);
       blur.value = true;
-      await settle(() => channel.playback.last['cover'] == null);
+      await settle(() => channel.playback.last['cover'] == null, '活动撤掉封面');
       expect(channel.playback.last['cover'], isNull);
 
       await db.setMediaLocked(TagHostKind.srt, 'srt-uid', true);
-      await settle(() => channel.ended > 0);
+      await settle(() => channel.ended > 0, '活动收掉');
       expect(channel.ended, 1);
       final int before = channel.playback.length;
       await db.setMediaLocked(TagHostKind.srt, 'srt-uid', false);
-      await settle(() => channel.playback.length > before);
+      await settle(() => channel.playback.length > before, '活动重新出现');
       expect(channel.playback.length, greaterThan(before));
     });
   });
@@ -363,13 +388,13 @@ void main() {
     final _CountingSource source = _CountingSource(ref: _Ref(container));
     addTearDown(source.dispose);
     source.start();
-    // 首份快照各来一次。
-    await settle(() => false);
+    // 上锁、NSFW 的首份快照各通知一次：都到了再开始数，免得算进第一个触发里。
+    await settle(() => source.requests >= 2, '两份首份快照');
 
     Future<void> triggers(String what, FutureOr<void> Function() change) async {
       source.requests = 0;
       await change();
-      await settle(() => source.requests > 0);
+      await settle(() => source.requests > 0, what);
       expect(source.requests, greaterThan(0), reason: what);
     }
 

@@ -19,6 +19,7 @@ import 'package:path/path.dart' as p;
 
 import '../../../helpers/engine_storage_sandbox.dart';
 import '../../../helpers/memory_pref_store.dart';
+import '../../../helpers/pump_real_until.dart';
 
 /// 删除朗读声音：确认前写清哪些地方在用、删了会怎样；删完能原样撤销（清单位置、分组、
 /// 凭据、默认声音、作品表、参考音频）。
@@ -256,12 +257,12 @@ void main() {
 
       // 删除途中有真实文件 IO 与 isolate：交替放真实时间与推帧，直到界面到位。
       Future<void> until(Finder finder) async {
-        for (int i = 0; i < 200 && finder.evaluate().isEmpty; i++) {
-          await tester.runAsync(
-            () => Future<void>.delayed(const Duration(milliseconds: 20)),
-          );
-          await tester.pump(const Duration(milliseconds: 50));
-        }
+        await pumpRealUntil(
+          tester,
+          () => finder.evaluate().isNotEmpty,
+          what: '$finder',
+          pumpStep: const Duration(milliseconds: 50),
+        );
         expect(finder, findsOne);
         await tester.pump(const Duration(milliseconds: 600));
       }

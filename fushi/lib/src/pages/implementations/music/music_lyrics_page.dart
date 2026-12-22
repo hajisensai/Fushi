@@ -68,7 +68,7 @@ import 'package:fushi/src/media/music/analysis/music_audio_analysis_service.dart
 import 'package:fushi/src/media/music/music_remote_media.dart'
     show musicItemResolvesStream;
 import 'package:fushi/src/models/app_model.dart'
-    show AppModel, dictionaryLookupProvider;
+    show AppModel, dictionaryLookupProvider, musicHostProvider;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/components/fushi_apple_glyph_button.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyric_visualizer_view.dart';
@@ -452,10 +452,12 @@ typedef _LyricsTopBarStyle = ({
 });
 
 class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
-  // 进程级单例，不随 provider 变：用缓存的 AppModel 取（initState 里就要挂监听，那时
-  // 还不能经 ref.watch 读 inherited widget——之前这里在 debug 下开页即断言）。
-  MusicPlayerEngine get _engine =>
-      appModelNoUpdate.musicHost.musicSession.engine;
+  // 进程级单例，不随 provider 变：initState 里挂监听时读一次，之后（含 dispose）用同一个。
+  // initState 里还不能 ref.watch（要读 inherited widget，debug 下开页即断言），所以用 read。
+  late final MusicSession _musicSession = ref
+      .read(musicHostProvider)
+      .musicSession;
+  MusicPlayerEngine get _engine => _musicSession.engine;
   MusicLyricsService get _service => appModelNoUpdate.musicHost.musicLyrics;
 
   late final MusicLyricsClock _clock = MusicLyricsClock(_engine);
@@ -529,8 +531,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
 
   /// 「查词时暂停」的记账：音乐会话唯一的那份（页内弹窗、副屏查词页、对话框各是一个
   /// 持有者，与系统音频打断、桌面歌词查词同在一份里）。
-  PlaybackHoldSet get _lookupHolds =>
-      appModelNoUpdate.musicHost.musicSession.holds;
+  PlaybackHoldSet get _lookupHolds => _musicSession.holds;
 
   /// 本页可能按着的来源：离页时只销账、不续播。
   static const List<PlaybackHoldReason> _pageHoldReasons = <PlaybackHoldReason>[
@@ -738,8 +739,6 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       onLookupClosed: _companionLookupClosed,
     );
   }
-
-  MusicSession get _musicSession => appModelNoUpdate.musicHost.musicSession;
 
   /// 伴屏的封面：内嵌封面已落成文件、NSFW 已遮挡（与锁屏卡、小组件同一入口）。
   String? get _companionCover {
@@ -3104,7 +3103,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   /// 迷你条同一枚按钮，点开弹滑杆（用户 2026-10-30「做成和底栏一样点击打开的，
   /// 按钮都在同一行」）。
   Widget _buildTransport(BuildContext context) {
-    final MusicSession session = appModelNoUpdate.musicHost.musicSession;
+    final MusicSession session = _musicSession;
     final MusicPlayerEngine engine = session.engine;
     final ColorScheme cs = Theme.of(context).colorScheme;
     return FushiSkinSwitch(

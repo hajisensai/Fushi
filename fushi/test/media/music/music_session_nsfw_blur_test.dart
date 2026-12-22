@@ -26,6 +26,8 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/privacy/media_nsfw.dart';
 import 'package:fushi_engine/privacy/media_lock.dart';
 
+import '../../helpers/listenable_wait.dart';
+
 const StatCalendar _kCal = StatCalendar(
   dayResetHour: 0,
   weekStartDay: DateTime.monday,
@@ -273,13 +275,6 @@ void main() {
     expect(handler.mediaItem.value?.artUri, Uri.file(cover.path));
   });
 
-  /// 等真实文件 IO 走完（内嵌封面写盘）。
-  Future<void> settleIo(bool Function() done) async {
-    for (int i = 0; i < 200 && !done(); i++) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-    }
-  }
-
   test('只有内嵌封面的歌：提取成文件后媒体卡补上图，会话通知其余界面；标 NSFW 即撤掉', () async {
     final File audioFile = await File(
       '${tmp.path}/song.flac',
@@ -302,7 +297,12 @@ void main() {
     int notified = 0;
     session.addListener(() => notified++);
     embedded.complete(Uint8List.fromList(<int>[0xff, 0xd8, 0xff, 0xe0]));
-    await settleIo(() => audio.handler.mediaItem.value?.artUri != null);
+    // 提取写盘是真实 IO；写好后会话先补媒体卡、再通知。
+    await untilListenable(
+      session,
+      () => audio.handler.mediaItem.value?.artUri != null,
+      what: '媒体卡补上内嵌封面',
+    );
 
     final Uri? art = audio.handler.mediaItem.value?.artUri;
     expect(art, isNotNull, reason: '锁屏卡也要有内嵌封面');
@@ -315,7 +315,11 @@ void main() {
     // 清掉缓存（存储页「清理」）：再问一次会重新写出来。
     embeddedDir.deleteSync(recursive: true);
     expect(session.surfaceCover(item), isNull);
-    await settleIo(() => session.surfaceCover(item) != null);
+    await untilListenable(
+      session,
+      () => session.surfaceCover(item) != null,
+      what: '内嵌封面重新写出来',
+    );
     expect(session.surfaceCover(item), file.path);
 
     blur.value = true;
