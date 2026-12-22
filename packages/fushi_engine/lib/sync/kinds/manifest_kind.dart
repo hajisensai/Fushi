@@ -152,8 +152,10 @@ sealed class LwwManifestKind<M extends CanonicalJsonManifest>
 
   /// 并入之后的本机收尾，返回改动数：把并进来的知识对着**本机文件**落到条目上。[apply] 可能
   /// 跑在没有存储根表的后台 isolate 里（host 收 POST，`host_manifest_bodies.dart`），要看文件
-  /// 的一步放这里，由 client 与 host 在主进程的 isolate 里、同一把同步状态窄锁内调用。每轮都
-  /// 跑、必须幂等。默认没有这一步。
+  /// 的一步放这里，由 client 与 host 在主进程的 isolate 里、**放开同步状态窄锁之后**调用：文件可能
+  /// 在卡住的网络盘上，锁内等它会让 host 的其他同步端点一起排队。所以实现只许异步看文件，落库前
+  /// 自己核对判定依据没变过；它不改清单内容（要发布的清单在锁内就定了）。每轮都跑、必须幂等。
+  /// 默认没有这一步。
   Future<int> settle(FushiDatabase db) async => 0;
 
   /// [remote] 是否已包含 [local] 的全部知识。

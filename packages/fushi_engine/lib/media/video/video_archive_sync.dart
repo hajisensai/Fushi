@@ -20,13 +20,14 @@
 /// 标记照存：它要转给别的设备，条目到了本机之后也自然接上。
 library;
 
-import 'dart:io';
-
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/source_library/library_prune_guard.dart'
-    show isPathInDetachedSubtree;
+    show directoriesBetween;
+import 'package:fushi_engine/media/video/intake/video_storage_presence.dart'
+    show videoStorageVolumeRoot;
+import 'package:fushi_engine/media/video/media_path_probe.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
     show localVideoFileCandidates;
@@ -221,47 +222,126 @@ enum VideoOriginalPresence {
   unknown,
 }
 
+/// [probeVideoOriginals] 的签名（测试注入用）。
+typedef VideoOriginalsProbe =
+    Future<VideoOriginalPresence> Function(
+      List<String> paths, {
+      String? sourceRoot,
+    });
+
 /// [paths]（一条视频的全部本机原件候选）此刻的在位情况。[sourceRoot] 是它所属本地来源的根
-/// （没有归属给 null，按磁盘根判）。与库对账同一条护栏（[isPathInDetachedSubtree]）：空挂载点
-/// 与「用户删光了」长得一样，宁可不判。
-VideoOriginalPresence probeVideoOriginals(
+/// （没有归属给 null，按 [videoOriginalStorage] 找它所在的存储）。
+///
+/// 全程经 `media_path_probe.dart` 的有界异步探测：原件常在网络盘上，这里跑在 app / host 的主
+/// isolate。卷没答复就是 [VideoOriginalPresence.unknown]，这一轮不判，下一轮同步再看。
+Future<VideoOriginalPresence> probeVideoOriginals(
   List<String> paths, {
   String? sourceRoot,
-}) {
+}) async {
   if (paths.isEmpty) return VideoOriginalPresence.unknown;
-  if (paths.any((String path) => File(path).existsSync())) {
-    return VideoOriginalPresence.present;
-  }
+  bool unavailable = false;
   for (final String path in paths) {
-    final String root = sourceRoot != null && p.isWithin(sourceRoot, path)
-        ? sourceRoot
-        : p.rootPrefix(path);
-    if (!_hasEntries(Directory(root)) || isPathInDetachedSubtree(path, root)) {
+    switch (await probeMediaPath(path)) {
+      case MediaPathPresence.present:
+        return VideoOriginalPresence.present;
+      case MediaPathPresence.unavailable:
+        unavailable = true;
+      case MediaPathPresence.missing:
+        break;
+    }
+  }
+  if (unavailable) return VideoOriginalPresence.unknown;
+  // 同一个目录里的各集所在存储相同，只查一次。
+  final Set<String> seen = <String>{};
+  for (final String path in paths) {
+    if (seen.add(p.dirname(path)) &&
+        !await _storageReachable(path, sourceRoot)) {
       return VideoOriginalPresence.unknown;
     }
   }
   return VideoOriginalPresence.gone;
 }
 
-bool _hasEntries(Directory dir) {
-  try {
-    return dir.existsSync() && dir.listSync(followLinks: false).isNotEmpty;
-  } on FileSystemException {
+/// 一个原件所在的存储：[root] 是它的根，[appOwned] = 原件在 Fushi 自己的受管区域里。
+typedef VideoOriginalStorage = ({String root, bool appOwned});
+
+/// [path] 在哪块存储上；判不出（不是绝对路径）为 null。依次认：
+///
+/// 1. 条目自己的本地来源根 [sourceRoot]；
+/// 2. 根注册表里的受管存储根 / 别的来源根（安卓 / iOS 上 app 自己的目录在 `/data`、`/var`
+///    下面，只有受管根列得出来）；
+/// 3. 所在的存储卷（[videoStorageVolumeRoot]：安卓 `/storage/<卷号>`、`/Volumes/<卷名>`、
+///    盘符……）；可插拔存储之外的 POSIX 路径是 `/`。
+VideoOriginalStorage? videoOriginalStorage(String path, {String? sourceRoot}) {
+  if (sourceRoot != null && p.isWithin(sourceRoot, path)) {
+    return (root: sourceRoot, appOwned: false);
+  }
+  if (rootRegistry.isRegistered) {
+    final StoredPathMapper mapper = rootRegistry.mapper;
+    switch (mapper.classify(path)) {
+      case RootedPath(root: final StorageRootId id, :final String rel):
+        if (mapper.roots.pathOf(id) case final String root) {
+          return (
+            root: root,
+            appOwned:
+                rootRegistry.hostRoots.managedAreas.areaOf(id, rel) != null,
+          );
+        }
+      case SourcePath(:final int sourceId):
+        if (mapper.sources[sourceId] case final String root) {
+          return (root: root, appOwned: false);
+        }
+      case ExternalPath() || UriPath():
+        break;
+    }
+  }
+  final String? volume = videoStorageVolumeRoot(path);
+  return volume == null ? null : (root: volume, appOwned: false);
+}
+
+/// 「[path] 不在」此刻说不说明它真的没了：所在存储够得着、又不像掉了挂载。判据与库对账同一条
+/// 护栏（`isPathInDetachedSubtree`）：空挂载点与「用户删光了」长得一样，宁可不判。
+Future<bool> _storageReachable(String path, String? sourceRoot) async {
+  final VideoOriginalStorage? storage = videoOriginalStorage(
+    path,
+    sourceRoot: sourceRoot,
+  );
+  if (storage == null) return false;
+  // 文件系统根 `/` 恒在，而安卓 / iOS 上列不出来：不问它，只看下面最近的现存目录。
+  final bool fileSystemRoot = storage.root == '/';
+  if (!fileSystemRoot &&
+      await probeMediaDirectory(storage.root) !=
+          MediaDirectoryState.populated) {
     return false;
   }
+  // 受管区域是 app 自己建的目录，里面不会有别的挂载点：删到只剩空目录就是删光了。
+  if (storage.appOwned) return true;
+  for (final String dir in directoriesBetween(path, storage.root)) {
+    switch (await probeMediaDirectory(dir)) {
+      case MediaDirectoryState.populated:
+        return true;
+      case MediaDirectoryState.missing:
+        continue;
+      case MediaDirectoryState.empty || MediaDirectoryState.unavailable:
+        return false;
+    }
+  }
+  // 根以下一级都不剩：根自己列得出、有东西就算数；`/` 说明不了什么（挂载点可能连目录一起没了）。
+  return !fileSystemRoot;
 }
 
 /// 把账本里的同步标记落到本机条目（规则见库文档），返回改到的条目数。幂等；每轮同步都跑一次
 /// ——原件是同步之后才没的（或又回来的），也在这里跟上。
 ///
-/// 要看文件，只能在装好存储根表的 isolate 里跑。只动「同步标记比本机最近一次决定更新」的条目：
+/// 要看文件，只能在装好存储根表的 isolate 里跑，且**不在同步状态锁内**：探测可能要等网络盘
+/// （每个卷至多等到探测超时一次，之后同卷立刻答「不知道」）。等的期间账本可能变，落库时按判定
+/// 前读的账逐条核对（[FushiDatabase.landVideoBooksArchivedAt] 的 `basis`），变过的跳过、下一轮
+/// 再判。只动「同步标记比本机最近一次决定更新」的条目：
 /// 本机后来自己归档 / 取消过的，保持本机的决定。
 Future<int> settleVideoArchiveMarks(
   FushiDatabase db, {
   int? nowMs,
-  VideoOriginalPresence Function(List<String> paths, {String? sourceRoot})
-      probe =
-      probeVideoOriginals,
+  VideoOriginalsProbe probe = probeVideoOriginals,
 }) async {
   final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
   final Map<String, VideoArchiveMark> basis = await db.videoArchiveMarks();
@@ -277,6 +357,10 @@ Future<int> settleVideoArchiveMarks(
       if (s.transport == 'local') s.id: s.rootPath,
   };
   final Map<String, int?> target = <String, int?>{};
+  // 同一个卷上的条目逐条探（一次压一批会让排队的探测自己等到超时、误记成卷卡住），不同的卷
+  // 并行（一个卷卡住不拖住别的）。
+  final Map<String, List<_ArchiveCandidate>> byVolume =
+      <String, List<_ArchiveCandidate>>{};
   for (final VideoBookRow row in await VideoBookRepository(
     db,
   ).getByBookUids(effective.keys)) {
@@ -285,24 +369,44 @@ Future<int> settleVideoArchiveMarks(
       if (row.archivedAt != null) target[row.bookUid] = null;
       continue;
     }
-    switch (probe(
-      localVideoFileCandidates(
-        videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
-        playlistJson: row.playlistJson,
-      ),
-      sourceRoot: roots[row.sourceId],
-    )) {
-      case VideoOriginalPresence.present:
-        // 原件优先：之前按标记落成了已归档，原件又回来了 → 照常显示。
-        if (row.archivedAt != null) target[row.bookUid] = null;
-      case VideoOriginalPresence.gone:
-        if (row.archivedAt == null) target[row.bookUid] = sharedAt;
-      case VideoOriginalPresence.unknown:
-        break;
-    }
+    final List<String> paths = _originalsOf(row);
+    if (paths.isEmpty) continue; // 没有本机原件：不套用。
+    (byVolume[mediaVolumeKeyOf(paths.first)] ??= <_ArchiveCandidate>[]).add((
+      row: row,
+      paths: paths,
+      sharedAt: sharedAt,
+    ));
   }
+  await Future.wait(<Future<void>>[
+    for (final List<_ArchiveCandidate> volume in byVolume.values)
+      () async {
+        for (final _ArchiveCandidate c in volume) {
+          switch (await probe(c.paths, sourceRoot: roots[c.row.sourceId])) {
+            case VideoOriginalPresence.present:
+              // 原件优先：之前按标记落成了已归档，原件又回来了 → 照常显示。
+              if (c.row.archivedAt != null) target[c.row.bookUid] = null;
+            case VideoOriginalPresence.gone:
+              if (c.row.archivedAt == null) target[c.row.bookUid] = c.sharedAt;
+            case VideoOriginalPresence.unknown:
+              break;
+          }
+        }
+      }(),
+  ]);
   return db.landVideoBooksArchivedAt(target, basis: basis);
 }
+
+/// [settleVideoArchiveMarks] 里要看原件才能定的一条。
+typedef _ArchiveCandidate = ({
+  VideoBookRow row,
+  List<String> paths,
+  int sharedAt,
+});
+
+List<String> _originalsOf(VideoBookRow row) => localVideoFileCandidates(
+  videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
+  playlistJson: row.playlistJson,
+);
 
 /// 已归档的条目 [row] 原件其实在盘上（同步标记落下时盘没挂、文件又被放了回来）→ 清掉本机的
 /// 归档标记、返回 true（打开入口据此照常播放）。原件不在 → 什么都不做，返回 false。看到文件
@@ -312,13 +416,13 @@ Future<bool> unarchiveVideoIfOriginalPresent(
   VideoBookRow row,
 ) async {
   if (row.archivedAt == null) return false;
-  final List<String> paths = localVideoFileCandidates(
-    videoPath: rootRegistry.localPathOrEmpty(row.videoPath),
-    playlistJson: row.playlistJson,
-  );
-  if (probeVideoOriginals(paths) != VideoOriginalPresence.present) return false;
+  final Map<String, VideoArchiveMark> basis = await db.videoArchiveMarks();
+  if (await probeVideoOriginals(_originalsOf(row)) !=
+      VideoOriginalPresence.present) {
+    return false;
+  }
   await db.landVideoBooksArchivedAt(<String, int?>{
     row.bookUid: null,
-  }, basis: await db.videoArchiveMarks());
+  }, basis: basis);
   return true;
 }

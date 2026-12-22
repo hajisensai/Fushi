@@ -220,7 +220,7 @@ extension _SyncOrchestratorManifests on SyncOrchestrator {
     await round.finish(heldBack: read.skippedPeer);
   }
 
-  /// 锁内并入（只包本地读-改-写），然后在锁外跑要联网的收尾。
+  /// 锁内并入（只包本地读-改-写），然后在锁外跑要联网 / 看本机文件的收尾。
   Future<M> _mergeManifest<M extends CanonicalJsonManifest>(
     _ManifestRound<M> round,
     _ManifestRemote<M> remote,
@@ -394,7 +394,7 @@ abstract base class _ManifestRound<M extends CanonicalJsonManifest> {
   /// 锁内：把 [remote] 并入本机，返回本机此刻要发布的清单。
   Future<M> mergeLocked(_ManifestRemote<M> remote);
 
-  /// 锁外、推之前：要联网的收尾。
+  /// 锁外、推之前：要联网或要看本机文件（可能在卡住的网络盘上）的收尾。
   Future<void> afterMerge() async {}
 
   /// 写进文件箱的 JSON。
@@ -418,9 +418,11 @@ final class _LwwManifestRound<M extends CanonicalJsonManifest>
     for (final M m in remote.all) {
       _count(await _kind.apply(_db, m));
     }
-    _count(await _kind.settle(_db));
     return _kind.loadLocal(_db);
   }
+
+  @override
+  Future<void> afterMerge() async => _count(await _kind.settle(_db));
 }
 
 /// 合集：成员并集 + 移出 / 删除墓碑按因果基线裁决 + 手动序整合集 LWW。
