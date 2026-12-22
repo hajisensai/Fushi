@@ -26,8 +26,6 @@ void main() {
               child: HomeWidgetFrame(
                 title: '今日',
                 icon: Icons.bar_chart,
-                hueKey: 'today',
-                poster: true,
                 dense: homeWidgetIsDense(height),
                 child: Builder(
                   builder: (BuildContext context) {

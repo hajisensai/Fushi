@@ -467,11 +467,14 @@ void main() {
     String code(String path) => read(path).replaceAll(RegExp(r'\s+'), '');
     const String home =
         'lib/src/pages/implementations/home_dashboard_page.dart';
+    const String homeCells =
+        'lib/src/pages/implementations/home_dashboard_widget_cells.part.dart';
     const String stats =
         'lib/src/pages/implementations/reading_statistics_page.dart';
     final Map<String, String> pins = <String, String>{
       // 首页「今日」格的今日字数：完整日面 _dailyRows（书 ∪ 视频 ∪ 游戏）。
-      home: 'studyGoalCharsForDay(_dailyRows,todayKey)',
+      // 「今日」格画在首页的 part 文件里。
+      homeCells: 'studyGoalCharsForDay(_dailyRows,todayKey)',
       '$home#immersion':
           'immersion:buildStudyImmersionInput(_dailyRows,_statWindow)',
       '$home#languages': 'daily:_dailyRows,',

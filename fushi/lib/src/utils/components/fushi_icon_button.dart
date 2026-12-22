@@ -9,6 +9,7 @@ import 'package:fushi/src/focus/fushi_focus_target.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_fill_slot.dart';
+import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
@@ -156,6 +157,7 @@ class FushiIconButton extends StatefulWidget {
     this.overflowPriority = 0,
     this.alwaysVisible = false,
     this.badge = false,
+    this.badgeCount = 0,
     this.padTouchTarget = false,
     super.key,
   });
@@ -177,6 +179,10 @@ class FushiIconButton extends StatefulWidget {
   /// 右上角亮一枚主色小圆点（筛选生效 / 后台任务进行中 / 收起的搜索仍有过滤词）。
   /// 只是提示，不改按钮的命中区与尺寸；收进「⋯」后菜单项不带圆点。
   final bool badge;
+
+  /// 右上角的未读条数（> 99 写「99+」）；0 = 不画。只是提示：不改命中区与尺寸，
+  /// 条数的读屏说明由调用方写进 [tooltip]。
+  final int badgeCount;
 
   /// 在页头 / 顶栏动作行里的重要程度（越大越晚被收进「⋯」溢出菜单）。
   ///
@@ -402,7 +408,8 @@ class _FushiIconButtonState extends State<FushiIconButton>
   @override
   Widget build(BuildContext context) {
     final Widget button = _buildButton(context);
-    if (!widget.badge) return button;
+    final int count = widget.badgeCount;
+    if (!widget.badge && count <= 0) return button;
     final ColorScheme colors = Theme.of(context).colorScheme;
     // 墨水屏：primary 塌成前景色，圆点照样可见（实心黑点）。
     final Color dot = isEinkTheme(context) ? colors.onSurface : colors.primary;
@@ -414,20 +421,45 @@ class _FushiIconButtonState extends State<FushiIconButton>
           top: 4,
           end: 4,
           child: IgnorePointer(
-            child: DecoratedBox(
-              key: const ValueKey<String>('fushi_icon_button_badge'),
-              decoration: BoxDecoration(
-                color: dot,
-                shape: BoxShape.circle,
-                border: Border.all(color: colors.surface, width: 1.5),
-              ),
-              child: const SizedBox.square(dimension: 9),
-            ),
+            child: count > 0
+                ? _countBadge(count, colors, dot)
+                : DecoratedBox(
+                    key: const ValueKey<String>('fushi_icon_button_badge'),
+                    decoration: BoxDecoration(
+                      color: dot,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: colors.surface, width: 1.5),
+                    ),
+                    child: const SizedBox.square(dimension: 9),
+                  ),
           ),
         ),
       ],
     );
   }
+
+  Widget _countBadge(int count, ColorScheme colors, Color fill) =>
+      ExcludeSemantics(
+        child: Container(
+          key: const ValueKey<String>('fushi_icon_button_badge_count'),
+          height: 16,
+          constraints: const BoxConstraints(minWidth: 16),
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          alignment: Alignment.center,
+          decoration: ShapeDecoration(
+            color: fill,
+            shape: const StadiumBorder(),
+          ),
+          child: Text(
+            count > 99 ? '99+' : '$count',
+            textScaler: TextScaler.noScaling,
+            style: context.fushiType.labelSmallEmphasized.copyWith(
+              height: 1,
+              color: isEinkTheme(context) ? colors.surface : colors.onPrimary,
+            ),
+          ),
+        ),
+      );
 
   Widget _buildButton(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);

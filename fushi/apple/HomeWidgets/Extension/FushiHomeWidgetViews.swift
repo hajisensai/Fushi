@@ -21,12 +21,19 @@ struct FushiSrsWidget: Widget {
   }
 }
 
-struct FushiSrsView: View {
+struct FushiSrsView: FushiTintedWidget {
   @Environment(\.widgetFamily) private var environmentFamily
   let entry: FushiWidgetEntry
   /// 只给离屏渲染校验用（`widgetFamily` 环境值只读）；小组件里恒为 nil。
   var familyOverride: WidgetFamily? = nil
   private var family: WidgetFamily { familyOverride ?? environmentFamily }
+
+  /// 有计数可看时整张卡铺主题色；没开复习 / 没有快照时是普通卡面。
+  var widgetSurface: AnyShapeStyle? {
+    guard let snapshot = entry.snapshot, snapshot.srs?.enabled == true, snapshot.moduleEnabled("srs")
+    else { return nil }
+    return AnyShapeStyle(FushiPalette.container)
+  }
 
   var body: some View {
     if let snapshot = entry.snapshot, let srs = snapshot.srs {
@@ -34,11 +41,7 @@ struct FushiSrsView: View {
         content(srs: srs).widgetURL(snapshot.tapURL(FushiLinks.review))
       } else {
         // 复习去向是 Anki / 没开内置复习：Fushi 这边没有计数（两个 provider 的数永不混）。
-        VStack(spacing: 6) {
-          Image(systemName: "rectangle.stack").font(.title2).foregroundStyle(FushiPalette.accent)
-          Text(entry.profileLabel("srsOff"))
-            .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-        }
+        FushiEmptyHint(symbol: "rectangle.stack", text: Text(entry.profileLabel("srsOff")))
         .widgetURL(snapshot.tapURL(FushiLinks.cardSettings))
       }
     } else {
@@ -101,43 +104,30 @@ struct FushiSrsView: View {
     #endif
     default:
       VStack(alignment: .leading, spacing: 0) {
-        HStack(alignment: .center, spacing: 4) {
-          FushiWidgetTag(text: entry.profileLabel("providerFushi"))
-          Spacer(minLength: 4)
-          if !etaShort.isEmpty {
-            FushiSrsEtaLabel(text: etaShort, hint: label("srsEtaHint"))
-              .font(.caption2.weight(.semibold))
-              .foregroundStyle(.secondary)
+        FushiWidgetTitle(
+          text: entry.profileLabel("providerFushi"), symbol: "rectangle.stack",
+          tone: FushiPalette.onContainer)
+        Spacer(minLength: 4)
+        HStack(spacing: 6) {
+          FushiBigNumber(value: srs.due, tone: FushiPalette.onContainer)
+          Spacer(minLength: 0)
+          // 小号组件整块只有一个点按目标（`widgetURL`），按钮只是外观。
+          FushiActionGlyph(symbol: srs.due > 0 ? "play.fill" : "checkmark")
+            .accessibilityHidden(true)
+        }
+        Group {
+          if srs.due == 0 {
+            Text(label("allCaughtUp"))
+          } else if !eta.isEmpty {
+            Text(eta).accessibilityLabel(Text("\(label("srsEtaHint")) \(eta)"))
+          } else {
+            Text("\(label("reviewedToday")) \(srs.reviewedToday)")
           }
         }
-        Spacer(minLength: 6)
-        Text("\(srs.due)")
-          .font(.system(size: 44, weight: .bold, design: .rounded))
-          .foregroundStyle(FushiPalette.accent)
-          .widgetAccentable()
-          .minimumScaleFactor(0.6)
-          .lineLimit(1)
-        Text(
-          srs.due == 0
-            ? label("allCaughtUp")
-            : "\(label("reviewedToday")) \(srs.reviewedToday)"
-        )
-        .font(.caption2)
-        .foregroundStyle(.secondary)
+        .font(.footnote)
+        .foregroundStyle(FushiPalette.onContainer)
         .lineLimit(1)
-        Spacer(minLength: 8)
-        FushiSrsSplitBar(newCount: srs.newCount, learning: srs.learn, review: srs.review)
-        HStack {
-          Text("\(label("srsNew")) \(srs.newCount)")
-          Spacer()
-          Text("\(label("srsLearn")) \(srs.learn)")
-          Spacer()
-          Text("\(label("srsDue")) \(srs.review)")
-        }
-        .font(.system(size: 9))
-        .foregroundStyle(.secondary)
-        .padding(.top, 4)
-        .lineLimit(1)
+        .minimumScaleFactor(0.8)
       }
       .frame(maxWidth: .infinity, alignment: .leading)
     }
@@ -159,6 +149,7 @@ struct FushiSrsEtaLabel: View {
   }
 }
 
+/// 锁屏矩形里的 新 / 学习中 / 复习 比例条（锁屏只看得出明暗，所以按不透明度分）。
 struct FushiSrsSplitBar: View {
   let newCount: Int
   let learning: Int
@@ -168,11 +159,11 @@ struct FushiSrsSplitBar: View {
     GeometryReader { proxy in
       let total = max(newCount + learning + review, 1)
       HStack(spacing: 0) {
-        Rectangle().fill(FushiPalette.newCard)
+        Rectangle().fill(FushiPalette.accent)
           .frame(width: proxy.size.width * CGFloat(newCount) / CGFloat(total))
-        Rectangle().fill(FushiPalette.study)
+        Rectangle().fill(FushiPalette.accent.opacity(0.65))
           .frame(width: proxy.size.width * CGFloat(learning) / CGFloat(total))
-        Rectangle().fill(FushiPalette.listen)
+        Rectangle().fill(FushiPalette.accent.opacity(0.35))
       }
       .clipShape(Capsule())
       .widgetAccentable()
@@ -231,40 +222,31 @@ struct FushiStudyView: View {
 
   private func small(snapshot: FushiWidgetSnapshot, streak: FushiWidgetSnapshot.Streak) -> some View {
     VStack(alignment: .leading, spacing: 0) {
-      FushiWidgetTag(text: entry.profileLabel("streak"))
+      FushiWidgetTitle(text: entry.profileLabel("streak"), symbol: "flame")
       Spacer(minLength: 4)
-      HStack(alignment: .firstTextBaseline, spacing: 3) {
-        Text("\(streak.current)")
-          .font(.system(size: 40, weight: .bold, design: .rounded))
-          .foregroundStyle(FushiPalette.study)
-          .widgetAccentable()
-        Text(entry.label("streakDays"))
-          .font(.subheadline.weight(.semibold))
-      }
-      Text("\(entry.label("longest")) \(streak.longest)")
-        .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-      Spacer(minLength: 6)
-      HStack(spacing: 4) {
-        ForEach(Array(streak.week.enumerated()), id: \.offset) { _, active in
-          if active {
-            RoundedRectangle(cornerRadius: 4)
-              .fill(FushiPalette.study)
-              .frame(height: 16)
-              .widgetAccentable()
-          } else {
-            RoundedRectangle(cornerRadius: 4)
-              .strokeBorder(FushiPalette.study.opacity(0.6), style: StrokeStyle(lineWidth: 1.5, dash: [3, 2]))
-              .frame(height: 16)
-          }
+      FushiBigNumber(value: streak.current, unit: entry.label("streakDays"))
+      Group {
+        if let today = snapshot.today {
+          Text("\(entry.label("today")) \(today.time)")
+        } else {
+          Text("\(entry.label("longest")) \(streak.longest)")
         }
       }
-      if let today = snapshot.today {
-        Text("\(entry.label("today")) \(today.time)")
-          .font(.system(size: 10))
-          .foregroundStyle(.secondary)
-          .padding(.top, 5)
-          .lineLimit(1)
+      .font(.footnote)
+      .foregroundStyle(FushiPalette.secondary)
+      .lineLimit(1)
+      .minimumScaleFactor(0.8)
+      // 最近 7 天，最右是今天。
+      HStack(spacing: 4) {
+        ForEach(Array(streak.week.enumerated()), id: \.offset) { _, active in
+          Capsule()
+            .fill(active ? FushiPalette.accent : FushiPalette.track)
+            .frame(height: 5)
+            .widgetAccentable()
+        }
       }
+      .padding(.top, 8)
+      .accessibilityHidden(true)
     }
     .frame(maxWidth: .infinity, alignment: .leading)
   }
@@ -283,12 +265,19 @@ struct FushiContinueWidget: Widget {
   }
 }
 
-struct FushiContinueView: View {
+/// 唯一用封面取色作底的卡：深色取色底、白字，深浅外观同一份。
+struct FushiContinueView: FushiTintedWidget {
   @Environment(\.widgetFamily) private var environmentFamily
   let entry: FushiWidgetEntry
   /// 只给离屏渲染校验用（`widgetFamily` 环境值只读）；小组件里恒为 nil。
   var familyOverride: WidgetFamily? = nil
   private var family: WidgetFamily { familyOverride ?? environmentFamily }
+
+  var widgetSurface: AnyShapeStyle? { entry.snapshot?.shelf.first.map { AnyShapeStyle(tint($0)) } }
+
+  private func tint(_ item: FushiWidgetSnapshot.Media) -> Color {
+    FushiCoverTint.card(item.cover, seed: item.id)
+  }
 
   var body: some View {
     if let snapshot = entry.snapshot {
@@ -311,11 +300,7 @@ struct FushiContinueView: View {
           medium(snapshot)
         }
       } else {
-        VStack(spacing: 6) {
-          Image(systemName: "books.vertical").font(.title2).foregroundStyle(FushiPalette.accent)
-          Text(entry.label("continueEmpty"))
-            .font(.caption).foregroundStyle(.secondary)
-        }
+        FushiEmptyHint(symbol: "books.vertical", text: Text(entry.label("continueEmpty")))
       }
     } else {
       FushiEmptyState(snapshot: nil)
@@ -335,196 +320,218 @@ struct FushiContinueView: View {
     [item.position, item.remaining].filter { !$0.isEmpty }.joined(separator: " · ")
   }
 
-  /// 视频封面是横版（16:9），书 / 漫画 / 游戏是竖版（2:3）：布局按主条目的种类分开排，
-  /// 封面不再被硬塞进同一个框里裁成碎片。
-  private func isLandscape(_ item: FushiWidgetSnapshot.Media) -> Bool { item.kind == "video" }
+  /// 横版剧照与竖版封面分开排，封面不会被硬塞进同一个框里裁成碎片。
+  private func isLandscape(_ item: FushiWidgetSnapshot.Media) -> Bool { aspect(item) > 1.2 }
+
+  private func aspect(_ item: FushiWidgetSnapshot.Media) -> CGFloat {
+    FushiPlatformImage.aspect(item.cover, kind: item.kind)
+  }
 
   private func link(_ item: FushiWidgetSnapshot.Media) -> URL {
     item.link.fushiURL ?? URL(string: FushiLinks.open)!
   }
 
+  private func cover(_ snapshot: FushiWidgetSnapshot, _ item: FushiWidgetSnapshot.Media, maxPoint: CGFloat)
+    -> FushiCoverImage
+  {
+    FushiCoverImage(
+      path: item.cover, kind: item.kind, title: snapshot.displayTitle(item), seed: item.id,
+      maxPoint: maxPoint)
+  }
+
   private func medium(_ snapshot: FushiWidgetSnapshot) -> some View {
     let main = snapshot.shelf[0]
-    let side = Array(snapshot.shelf.dropFirst().prefix(2))
-    return HStack(spacing: 12) {
-      Link(destination: link(main)) {
-        if isLandscape(main) {
-          FushiCoverImage(path: main.cover, kind: main.kind, cornerRadius: 10)
-            .frame(width: 112, height: 63)
-            .frame(maxHeight: .infinity)
-        } else {
-          FushiCoverImage(path: main.cover, kind: main.kind)
-            .aspectRatio(2 / 3, contentMode: .fit)
-        }
+    return HStack(spacing: 16) {
+      // 没有封面时整张卡就是取色块，标题直接排大，不再摆一块重复标题的假封面。
+      if !main.cover.isEmpty {
+        cover(snapshot, main, maxPoint: 160)
+          .aspectRatio(aspect(main), contentMode: .fit)
       }
-      VStack(alignment: .leading, spacing: 3) {
-        FushiWidgetTag(text: title)
-        Link(destination: link(main)) {
-          VStack(alignment: .leading, spacing: 2) {
-            Text(snapshot.displayTitle(main)).font(.subheadline.weight(.bold))
-              .lineLimit(isLandscape(main) ? 2 : 1)
-            Text(caption(main)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            if main.progress > 0 {
-              FushiProgressBar(value: main.progress).padding(.top, 3)
-            }
-          }
-        }
+      VStack(alignment: .leading, spacing: 2) {
+        heading(snapshot, main, titleSize: main.cover.isEmpty ? 22 : 18)
         Spacer(minLength: 4)
-        HStack(spacing: 8) {
-          ForEach(side, id: \.self) { item in
-            Link(destination: link(item)) {
-              HStack(spacing: 6) {
-                FushiCoverImage(path: item.cover, kind: item.kind, cornerRadius: 5, maxPoint: 64)
-                  .frame(width: isLandscape(item) ? 44 : 22, height: isLandscape(item) ? 26 : 32)
-                VStack(alignment: .leading, spacing: 0) {
-                  Text(snapshot.displayTitle(item)).font(.system(size: 11, weight: .semibold)).lineLimit(1)
-                  Text(detail(item).isEmpty ? item.subtitle : detail(item))
-                    .font(.system(size: 10)).foregroundStyle(.secondary).lineLimit(1)
-                }
-              }
-              .frame(maxWidth: .infinity, alignment: .leading)
-            }
-          }
-        }
+        progressBlock(main)
       }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+    .background(alignment: .bottomTrailing) { kindMark(main) }
+    .foregroundStyle(.white)
+    .widgetURL(link(main))
+  }
+
+  /// 既没有封面也没有进度的卡用一枚很淡的种类图形压角，不留一整块空底（有进度时那里是字，不垫图）。
+  @ViewBuilder
+  private func kindMark(_ item: FushiWidgetSnapshot.Media) -> some View {
+    if item.cover.isEmpty && item.progress <= 0 && item.remaining.isEmpty {
+      Image(systemName: FushiKindSymbol.name(item.kind))
+        .font(.system(size: 92))
+        .foregroundStyle(.white.opacity(0.13))
+        .accessibilityHidden(true)
+    }
+  }
+
+  /// 眉标 → 标题 → 作者。
+  @ViewBuilder
+  private func heading(
+    _ snapshot: FushiWidgetSnapshot, _ item: FushiWidgetSnapshot.Media, titleSize: CGFloat, lines: Int = 2
+  ) -> some View {
+    Text(title).font(.caption.weight(.medium)).opacity(0.85).lineLimit(1)
+    Text(snapshot.displayTitle(item))
+      .font(.system(size: titleSize, weight: .bold))
+      .lineLimit(lines)
+      .minimumScaleFactor(0.85)
+    if !item.subtitle.isEmpty {
+      Text(item.subtitle).font(.footnote).opacity(0.85).lineLimit(1)
     }
   }
 
   private func large(_ snapshot: FushiWidgetSnapshot) -> some View {
     let main = snapshot.shelf[0]
     let rest = Array(snapshot.shelf.dropFirst().prefix(3))
-    return VStack(alignment: .leading, spacing: 12) {
+    let slot = rest.map { thumbnailSize($0).width }.max() ?? 0
+    return VStack(alignment: .leading, spacing: 14) {
       Link(destination: link(main)) {
         // 只有一个在读条目时主卡占满整块，不留半屏空白。
-        if isLandscape(main) {
-          landscapeHero(snapshot, main, height: rest.isEmpty ? 220 : 140)
+        if isLandscape(main) && !main.cover.isEmpty {
+          landscapeHero(snapshot, main, alone: rest.isEmpty)
         } else {
-          portraitHero(snapshot, main, height: rest.isEmpty ? 230 : 150)
+          portraitHero(snapshot, main, alone: rest.isEmpty)
         }
       }
-      // 小屏机型（大号组件只有 ~311pt 高）放不下三行就少放一行，不让主卡被挤出顶部。
-      ViewThatFits(in: .vertical) {
-        ForEach((0...rest.count).reversed(), id: \.self) { count in
-          VStack(spacing: 8) {
-            ForEach(rest.prefix(count), id: \.self) { item in
-              Link(destination: link(item)) { row(snapshot, item) }
+      // 小屏机型（大号组件只有 ~311pt 高）放不下三行就少放一行，不让主卡被挤出顶部。列表先按主卡的
+      // 最小高度挑行数，剩下的高度全给主卡。
+      if !rest.isEmpty {
+        ViewThatFits(in: .vertical) {
+          ForEach((0...rest.count).reversed(), id: \.self) { count in
+            VStack(spacing: 10) {
+              ForEach(rest.prefix(count), id: \.self) { item in
+                Link(destination: link(item)) { row(snapshot, item, slot: slot) }
+              }
             }
           }
         }
+        .layoutPriority(1)
       }
-      Spacer(minLength: 0)
     }
+    .foregroundStyle(.white)
   }
 
-  /// 书 / 漫画 / 游戏：竖版封面立在左边，右边标题、进度、继续按钮。
+  /// 竖版 / 方形封面立在左边，右边标题与进度；只有它一条时占满整张卡并带继续按钮。
   private func portraitHero(
-    _ snapshot: FushiWidgetSnapshot, _ main: FushiWidgetSnapshot.Media, height: CGFloat
+    _ snapshot: FushiWidgetSnapshot, _ main: FushiWidgetSnapshot.Media, alone: Bool
   ) -> some View {
-    HStack(alignment: .top, spacing: 14) {
-      FushiCoverImage(path: main.cover, kind: main.kind, cornerRadius: 10, maxPoint: height)
-        .frame(width: height * 2 / 3, height: height)
-        .shadow(color: .black.opacity(0.25), radius: 6, y: 3)
-      VStack(alignment: .leading, spacing: 4) {
-        FushiWidgetTag(text: title)
-        Text(snapshot.displayTitle(main))
-          .font(.headline)
-          .lineLimit(height > 200 ? 4 : 2)
-          .padding(.top, 2)
-        if !main.subtitle.isEmpty {
-          Text(main.subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-        }
+    HStack(alignment: .top, spacing: 16) {
+      if !main.cover.isEmpty {
+        cover(snapshot, main, maxPoint: 240)
+          .aspectRatio(aspect(main), contentMode: .fit)
+      }
+      VStack(alignment: .leading, spacing: 2) {
+        heading(
+          snapshot, main, titleSize: !main.cover.isEmpty ? (alone ? 22 : 18) : alone ? 32 : 22,
+          lines: alone ? 5 : main.cover.isEmpty ? 3 : 2)
         Spacer(minLength: 6)
         progressBlock(main)
-        playPill
+        if alone { playPill(main).padding(.top, 12) }
       }
-      .frame(maxWidth: .infinity, alignment: .leading)
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
-    .frame(height: height)
+    .frame(minHeight: 136, maxHeight: .infinity)
+    .background(alignment: .bottomTrailing) { kindMark(main) }
   }
 
-  /// 视频：横版封面整幅铺开，标题压在底部渐变上。
+  /// 横版剧照整幅在上，文字排在下面的取色底上。不把字压在图上：染色 / 透明模式下压字的渐变会变成
+  /// 一层白雾。
   private func landscapeHero(
-    _ snapshot: FushiWidgetSnapshot, _ main: FushiWidgetSnapshot.Media, height: CGFloat
+    _ snapshot: FushiWidgetSnapshot, _ main: FushiWidgetSnapshot.Media, alone: Bool
   ) -> some View {
-    VStack(alignment: .leading, spacing: 8) {
-      FushiWidgetTag(text: title)
-      ZStack(alignment: .bottomLeading) {
-        FushiCoverImage(path: main.cover, kind: main.kind, cornerRadius: 14, maxPoint: 360)
-        LinearGradient(colors: [.clear, .black.opacity(0.65)], startPoint: .center, endPoint: .bottom)
-          .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        HStack(alignment: .bottom, spacing: 10) {
-          VStack(alignment: .leading, spacing: 1) {
-            Text(snapshot.displayTitle(main)).font(.headline).foregroundStyle(.white).lineLimit(2)
-            Text(caption(main)).font(.caption).foregroundStyle(.white.opacity(0.85)).lineLimit(1)
-          }
-          Spacer(minLength: 0)
-          Image(systemName: "play.fill")
-            .font(.callout)
-            .foregroundStyle(FushiPalette.accent)
-            .frame(width: 36, height: 36)
-            .background(Circle().fill(.white.opacity(0.92)))
-        }
-        .padding(10)
+    VStack(alignment: .leading, spacing: 2) {
+      cover(snapshot, main, maxPoint: 340)
+        .frame(minHeight: 104, maxHeight: 200)
+        .padding(.bottom, 8)
+      if alone {
+        heading(snapshot, main, titleSize: 22)
+        Spacer(minLength: 6)
+        progressBlock(main)
+      } else {
+        Text(snapshot.displayTitle(main)).font(.system(size: 17, weight: .bold)).lineLimit(1)
+          .padding(.bottom, 2)
+        progressBlock(main)
       }
-      // 高度钉在整个 ZStack 上：渐变层是贪婪的。
-      .frame(height: height)
-      if main.progress > 0 { FushiProgressBar(value: main.progress, height: 4) }
     }
   }
 
+  /// 「63%　还需 2 小时」+ 进度条；没有进度时只留剩余时间。
   @ViewBuilder
   private func progressBlock(_ item: FushiWidgetSnapshot.Media) -> some View {
     if item.progress > 0 {
-      VStack(alignment: .leading, spacing: 4) {
-        HStack(alignment: .firstTextBaseline) {
-          Text(item.position).font(.subheadline.weight(.bold).monospacedDigit())
-            .foregroundStyle(FushiPalette.accent)
-          Spacer(minLength: 4)
-          Text(item.remaining).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+      VStack(alignment: .leading, spacing: 5) {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+          Text(item.position).font(.footnote.weight(.bold).monospacedDigit()).lineLimit(1).layoutPriority(1)
+          Spacer(minLength: 0)
+          Text(item.remaining).font(.caption).opacity(0.85).lineLimit(1).minimumScaleFactor(0.85)
         }
-        FushiProgressBar(value: item.progress, height: 4)
+        FushiProgressBar(value: item.progress, onCover: true, height: 5)
       }
     } else if !item.remaining.isEmpty {
-      Text(item.remaining).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+      Text(item.remaining).font(.footnote).opacity(0.85).lineLimit(1)
     }
   }
 
-  private var playPill: some View {
-    Label(title, systemImage: "play.fill")
-      .font(.caption.weight(.semibold))
-      .foregroundStyle(.white)
-      .padding(.horizontal, 12)
-      .padding(.vertical, 6)
-      .background(Capsule().fill(FushiPalette.accent))
-      .widgetAccentable()
+  private func playPill(_ item: FushiWidgetSnapshot.Media) -> some View {
+    FushiCoverPill(text: title, tint: tint(item))
   }
 
-  /// 次要条目：缩略图按种类取比例（视频横、其余竖），统一放在同宽的槽里让标题对齐。
-  private func row(_ snapshot: FushiWidgetSnapshot, _ item: FushiWidgetSnapshot.Media) -> some View {
-    HStack(spacing: 10) {
-      FushiCoverImage(path: item.cover, kind: item.kind, cornerRadius: 5, maxPoint: 72)
-        .frame(width: isLandscape(item) ? 52 : 27, height: isLandscape(item) ? 30 : 40)
-        .frame(width: 52, height: 40)
-      VStack(alignment: .leading, spacing: 3) {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-          Text(snapshot.displayTitle(item)).font(.footnote.weight(.semibold)).lineLimit(1)
-          Spacer(minLength: 0)
-          if !item.position.isEmpty {
-            Text(item.position).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-          }
+  private func thumbnailSize(_ item: FushiWidgetSnapshot.Media) -> CGSize {
+    let ratio = item.cover.isEmpty ? 1 : aspect(item)
+    return ratio > 1.2 ? CGSize(width: 52, height: 52 / ratio) : CGSize(width: 40 * ratio, height: 40)
+  }
+
+  /// 次要条目：不带底色的一行；缩略图靠左，占本列表最宽那张的宽度，标题对齐。
+  private func row(_ snapshot: FushiWidgetSnapshot, _ item: FushiWidgetSnapshot.Media, slot: CGFloat)
+    -> some View
+  {
+    let size = thumbnailSize(item)
+    let secondary = [item.subtitle, item.remaining].first { !$0.isEmpty } ?? ""
+    return HStack(spacing: 12) {
+      FushiCoverImage(
+        path: item.cover, kind: item.kind, title: snapshot.displayTitle(item), seed: item.id,
+        cornerRadius: 4, maxPoint: 72
+      )
+      .frame(width: size.width, height: size.height)
+      .frame(width: slot, height: 40, alignment: .leading)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(snapshot.displayTitle(item)).font(.footnote.weight(.semibold)).lineLimit(1)
+        if !secondary.isEmpty {
+          Text(secondary).font(.caption).opacity(0.8).lineLimit(1)
         }
-        if !item.subtitle.isEmpty {
-          Text(item.subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-        }
-        if item.progress > 0 {
-          FushiProgressBar(value: item.progress, height: 3)
-        }
+      }
+      Spacer(minLength: 0)
+      if !item.position.isEmpty {
+        Text(item.position).font(.caption.weight(.semibold).monospacedDigit()).opacity(0.85)
       }
     }
   }
 }
 
-// MARK: - 5 今日一词（中）
+/// 取色卡上的白色「继续」胶囊，字用卡面同色；染色模式下换成薄白底 + 白字。
+struct FushiCoverPill: View {
+  @Environment(\.widgetRenderingMode) private var renderingMode
+  let text: String
+  let tint: Color
+
+  var body: some View {
+    let fullColor = renderingMode == .fullColor
+    Label(text, systemImage: "play.fill")
+      .font(.subheadline.weight(.bold))
+      .lineLimit(1)
+      .foregroundStyle(fullColor ? tint : .white)
+      .padding(.horizontal, 16)
+      .frame(height: 38)
+      .background(.white.opacity(fullColor ? 1 : 0.24), in: Capsule())
+  }
+}
+
+// MARK: - 5 今日一词（小 / 中）
 
 struct FushiWordWidget: Widget {
   var body: some WidgetConfiguration {
@@ -533,52 +540,68 @@ struct FushiWordWidget: Widget {
     }
     .configurationDisplayName(Text(FushiGallery.wordName))
     .description(Text(FushiGallery.wordDescription))
-    .supportedFamilies([.systemMedium])
+    .supportedFamilies([.systemSmall, .systemMedium])
   }
 }
 
 struct FushiWordView: View {
+  @Environment(\.widgetFamily) private var environmentFamily
   let entry: FushiWidgetEntry
+  /// 只给离屏渲染校验用（`widgetFamily` 环境值只读）；小组件里恒为 nil。
+  var familyOverride: WidgetFamily? = nil
 
   var body: some View {
     if let snapshot = entry.snapshot {
       if let word = snapshot.wordOfTheDay {
-        VStack(alignment: .leading, spacing: 2) {
-          FushiWidgetTag(text: entry.label("vocabTitle"))
-          HStack(alignment: .firstTextBaseline, spacing: 10) {
-            Text(word.term).font(.system(size: 30, weight: .bold, design: .serif)).lineLimit(1)
-              .minimumScaleFactor(0.6)
-            // 只显示卡片 / 收藏自带的读音字段；没有就不显示（不做自动注音）。
-            if !word.reading.isEmpty && word.reading != word.term {
-              Text(word.reading).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
-            }
-          }
-          .padding(.top, 4)
-          if !snapshot.privacy.hideDefinitions {
-            Text(word.definition).font(.footnote).lineLimit(2)
-            Spacer(minLength: 2)
-            if !word.sentence.isEmpty {
-              Text(word.source.isEmpty ? word.sentence : "\(word.sentence) — \(word.source)")
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .lineLimit(1)
-            }
-          } else {
-            Spacer(minLength: 2)
-          }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .widgetURL(word.link.fushiURL)
+        content(word, showDefinition: !snapshot.privacy.hideDefinitions)
+          .widgetURL(word.link.fushiURL)
       } else {
-        VStack(spacing: 6) {
-          Image(systemName: "character.book.closed").font(.title2).foregroundStyle(FushiPalette.accent)
-          Text(entry.label("noVocab"))
-            .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-        }
+        FushiEmptyHint(symbol: "character.book.closed", text: Text(entry.label("noVocab")))
       }
     } else {
       FushiEmptyState(snapshot: nil)
     }
+  }
+
+  private func content(_ word: FushiWidgetSnapshot.Vocab, showDefinition: Bool) -> some View {
+    let small = (familyOverride ?? environmentFamily) == .systemSmall
+    // 只显示卡片 / 收藏自带的读音字段；没有就不显示（不做自动注音）。
+    let reading = word.reading == word.term ? "" : word.reading
+    let layout =
+      small
+      ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+      : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 10))
+    return VStack(alignment: .leading, spacing: 2) {
+      FushiWidgetTitle(text: entry.label("vocabTitle"))
+      Spacer(minLength: 2)
+      layout {
+        Text(word.term)
+          .font(FushiWordFont.font(word.term, size: 32))
+          .foregroundStyle(FushiPalette.ink)
+          .widgetAccentable()
+          .lineLimit(small ? 2 : 1)
+          .minimumScaleFactor(0.6)
+          .layoutPriority(small ? 1 : 0)
+        if !reading.isEmpty {
+          Text(reading).font(.footnote).foregroundStyle(FushiPalette.secondary).lineLimit(1)
+            .minimumScaleFactor(0.8)
+        }
+      }
+      if showDefinition && !word.definition.isEmpty {
+        Text(word.definition)
+          .font(.footnote)
+          .foregroundStyle(FushiPalette.ink)
+          .lineLimit(2)
+      }
+      if !small && showDefinition && !word.sentence.isEmpty {
+        Text(word.source.isEmpty ? word.sentence : "\(word.sentence) — \(word.source)")
+          .font(.caption)
+          .foregroundStyle(FushiPalette.secondary)
+          .lineLimit(1)
+          .padding(.top, 2)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 }
 
@@ -600,31 +623,16 @@ struct FushiHeatmapView: View {
 
   var body: some View {
     if let snapshot = entry.snapshot, let month = snapshot.month {
-      HStack(spacing: 14) {
-        VStack(alignment: .leading, spacing: 8) {
-          // 16 周 × 7 天（Dart 给好固定阈值的档位）；旧快照没有 `heatmap` 时退回 35 天。
-          if let heatmap = snapshot.heatmap, !heatmap.levels.isEmpty {
-            FushiWidgetTag(text: entry.label("recentHeatmapDays"))
-            FushiHeatGrid(cells: heatmap.levels, firstWeekday: heatmap.firstWeekday, weekStart: heatmap.weekStart)
-          } else {
-            FushiWidgetTag(text: entry.label("recentDays"))
-            FushiHeatGrid(cells: FushiHeatGrid.levels(month.minutes), firstWeekday: month.firstWeekday, weekStart: month.weekStart)
-          }
+      VStack(alignment: .leading, spacing: 8) {
+        // 16 周 × 7 天（Dart 给好固定阈值的档位）；旧快照没有 `heatmap` 时退回 35 天。标题行的
+        // 总时长 / 活跃天数与网格同一口径。
+        if let heatmap = snapshot.heatmap, !heatmap.levels.isEmpty {
+          title(entry.label("recentHeatmapDays"), time: heatmap.time, activeDays: heatmap.activeDays)
+          FushiHeatGrid(cells: heatmap.levels, firstWeekday: heatmap.firstWeekday, weekStart: heatmap.weekStart)
+        } else {
+          title(entry.label("thisMonth"), time: month.time, activeDays: month.activeDays)
+          FushiHeatGrid(cells: FushiHeatGrid.levels(month.minutes), firstWeekday: month.firstWeekday, weekStart: month.weekStart)
         }
-        // 右侧统计与网格同一口径：有 16 周热力图就用它的总时长 / 活跃天数，
-        // 旧快照（只有 35 天 `month`）才退回本月口径。
-        VStack(alignment: .leading) {
-          if let heatmap = snapshot.heatmap, !heatmap.levels.isEmpty {
-            stat(heatmap.time, entry.label("recentHeatmapDays"))
-            Spacer()
-            stat("\(heatmap.activeDays)", entry.label("activeDays"))
-          } else {
-            stat(month.time, entry.label("thisMonth"))
-            Spacer()
-            stat("\(month.activeDays)", entry.label("activeDays"))
-          }
-        }
-        .frame(width: 76, alignment: .leading)
       }
       .widgetURL(FushiLinks.stats.fushiURL)
     } else {
@@ -632,11 +640,11 @@ struct FushiHeatmapView: View {
     }
   }
 
-  private func stat(_ value: String, _ caption: String) -> some View {
-    VStack(alignment: .leading, spacing: 0) {
-      Text(value).font(.title3.weight(.bold)).lineLimit(1).minimumScaleFactor(0.7)
-      Text(caption).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-    }
+  private func title(_ text: String, time: String, activeDays: Int) -> some View {
+    FushiWidgetTitle(
+      text: text, symbol: "calendar",
+      trailing: [time, "\(entry.label("activeDays")) \(activeDays)"].filter { !$0.isEmpty }
+        .joined(separator: " · "))
   }
 }
 
@@ -663,17 +671,17 @@ struct FushiHeatGrid: View {
     let total = lead + cells.count
     let columns = max((total + 6) / 7, 1)
     GeometryReader { proxy in
+      // 网格铺满整张卡，格子宽高各自均分，不强求正方形。
       let gap: CGFloat = 3
-      let side = min(
-        (proxy.size.width - gap * CGFloat(columns - 1)) / CGFloat(columns),
-        (proxy.size.height - gap * 6) / 7)
+      let width = max(0, (proxy.size.width - gap * CGFloat(columns - 1)) / CGFloat(columns))
+      let height = max(0, (proxy.size.height - gap * 6) / 7)
       HStack(alignment: .top, spacing: gap) {
         ForEach(0..<columns, id: \.self) { column in
           VStack(spacing: gap) {
             ForEach(0..<7, id: \.self) { row in
               let index = column * 7 + row - lead
               cell(index >= 0 && index < cells.count ? cells[index] : nil, isToday: index == cells.count - 1)
-                .frame(width: side, height: side)
+                .frame(width: width, height: height)
             }
           }
         }
@@ -686,13 +694,11 @@ struct FushiHeatGrid: View {
     if let level {
       if level == 0 && isToday {
         RoundedRectangle(cornerRadius: 2.5)
-          .strokeBorder(FushiPalette.study.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [2, 1.5]))
-      } else if level == 0 {
-        RoundedRectangle(cornerRadius: 2.5).fill(.quaternary)
+          .strokeBorder(FushiPalette.accent, style: StrokeStyle(lineWidth: 1, dash: [2, 1.5]))
       } else {
         RoundedRectangle(cornerRadius: 2.5)
-          .fill(FushiPalette.study.opacity(0.25 + 0.1875 * Double(min(level, 4))))
-          .widgetAccentable()
+          .fill(FushiPalette.heat(level))
+          .widgetAccentable(level > 0)
       }
     } else {
       Color.clear
@@ -700,7 +706,7 @@ struct FushiHeatGrid: View {
   }
 }
 
-// MARK: - 7 接着听（小，可交互）
+// MARK: - 7 接着听（小 / 中，可交互）
 
 struct FushiAudiobookWidget: Widget {
   var body: some WidgetConfiguration {
@@ -709,76 +715,106 @@ struct FushiAudiobookWidget: Widget {
     }
     .configurationDisplayName(Text(FushiGallery.audiobookName))
     .description(Text(FushiGallery.audiobookDescription))
-    .supportedFamilies([.systemSmall])
+    .supportedFamilies([.systemSmall, .systemMedium])
   }
 }
 
 /// 快照的 `nowPlaying`：正在 / 最近播放的有声书或音乐。
 struct FushiAudiobookView: View {
+  @Environment(\.widgetFamily) private var environmentFamily
   let entry: FushiWidgetEntry
+  /// 只给离屏渲染校验用（`widgetFamily` 环境值只读）；小组件里恒为 nil。
+  var familyOverride: WidgetFamily? = nil
 
-  /// iOS：App Intent 在后台直接续播（会话还在时），否则带到前台打开 `link`；macOS 没有后台
-  /// 续播的意义（app 在 Dock 里常驻），直接走深链。
+  /// 正在播放时是状态图形，不是按钮（点整块回到播放器）。iOS：App Intent 在后台直接续播（会话
+  /// 还在时），否则带到前台打开 `link`；macOS 没有后台续播的意义（app 在 Dock 里常驻），直接走深链。
   @ViewBuilder
-  private func resumeButton(_ item: FushiWidgetSnapshot.NowPlaying) -> some View {
-    let label = Label(entry.label("play"), systemImage: "play.fill")
-      .font(.caption.weight(.semibold))
-    #if os(iOS)
-      Button(intent: FushiResumeAudiobookIntent(kind: item.kind, url: item.link)) { label }
-        .buttonStyle(.borderedProminent)
-        .tint(FushiPalette.listen)
-        .widgetAccentable()
-    #else
-      Link(destination: item.link.fushiURL ?? URL(string: FushiLinks.open)!) {
-        label
-          .foregroundStyle(.white)
-          .padding(.horizontal, 10)
-          .padding(.vertical, 5)
-          .background(Capsule().fill(FushiPalette.listen))
-      }
-      .widgetAccentable()
-    #endif
+  private func resumeButton(_ item: FushiWidgetSnapshot.NowPlaying, width: CGFloat) -> some View {
+    if item.playing {
+      FushiActionGlyph(symbol: "waveform", width: width, prominent: false)
+        .accessibilityLabel(Text(entry.label("nowPlaying")))
+    } else {
+      let label = FushiActionGlyph(symbol: "play.fill", width: width)
+      #if os(iOS)
+        Button(intent: FushiResumeAudiobookIntent(kind: item.kind, url: item.link)) { label }
+          .accessibilityLabel(Text(entry.label("play")))
+      #else
+        Link(destination: item.link.fushiURL ?? URL(string: FushiLinks.open)!) { label }
+          .accessibilityLabel(Text(entry.label("play")))
+      #endif
+    }
   }
 
   var body: some View {
     if let snapshot = entry.snapshot {
       if let item = snapshot.nowPlaying {
-        VStack(alignment: .leading, spacing: 0) {
-          FushiCoverImage(path: item.cover, kind: item.kind, cornerRadius: 12)
-            .frame(width: 54, height: 54)
-          Spacer(minLength: 6)
-          Text(snapshot.privacy.hideTitles ? entry.kindLabel(item.kind) : item.title)
-            .font(.footnote.weight(.bold)).lineLimit(2)
-          if item.progress > 0 {
-            FushiProgressBar(value: item.progress, tint: FushiPalette.listen, height: 3).padding(.vertical, 3)
+        let title = snapshot.privacy.hideTitles ? entry.kindLabel(item.kind) : item.title
+        Group {
+          if (familyOverride ?? environmentFamily) == .systemMedium {
+            medium(item, title: title)
           } else {
-            Text(item.subtitle).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
-          }
-          Spacer(minLength: 6)
-          if item.playing {
-            Label(entry.label("nowPlaying"), systemImage: "waveform")
-              .font(.caption.weight(.semibold))
-              .foregroundStyle(FushiPalette.listen)
-          } else {
-            resumeButton(item)
+            small(item, title: title)
           }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .widgetURL(item.link.fushiURL)
       } else {
-        VStack(spacing: 6) {
-          Image(systemName: "headphones").font(.title2).foregroundStyle(FushiPalette.listen)
-          Text(entry.label("nothingPlaying"))
-            .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
-        }
+        FushiEmptyHint(symbol: "headphones", text: Text(entry.label("nothingPlaying")))
       }
     } else {
       FushiEmptyState(snapshot: nil)
     }
   }
+
+  private func cover(_ item: FushiWidgetSnapshot.NowPlaying, title: String) -> some View {
+    FushiCoverImage(path: item.cover, kind: item.kind, title: title, seed: item.link + item.title, maxPoint: 130)
+      .aspectRatio(FushiPlatformImage.aspect(item.cover, kind: item.kind), contentMode: .fit)
+  }
+
+  private func small(_ item: FushiWidgetSnapshot.NowPlaying, title: String) -> some View {
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(alignment: .top, spacing: 8) {
+        cover(item, title: title).frame(maxWidth: 60, maxHeight: 60, alignment: .topLeading)
+        Spacer(minLength: 0)
+        resumeButton(item, width: 40)
+      }
+      Spacer(minLength: 6)
+      Text(title)
+        .font(.footnote.weight(.bold))
+        .foregroundStyle(FushiPalette.ink)
+        .lineLimit(2)
+      if item.progress > 0 {
+        FushiProgressBar(value: item.progress).padding(.top, 6)
+      } else if !item.subtitle.isEmpty {
+        Text(item.subtitle).font(.caption).foregroundStyle(FushiPalette.secondary).lineLimit(1)
+      }
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  private func medium(_ item: FushiWidgetSnapshot.NowPlaying, title: String) -> some View {
+    HStack(spacing: 16) {
+      cover(item, title: title)
+      VStack(alignment: .leading, spacing: 2) {
+        FushiWidgetTitle(text: entry.label(item.playing ? "nowPlaying" : "resume"))
+        Text(title)
+          .font(.system(size: 16, weight: .bold))
+          .foregroundStyle(FushiPalette.ink)
+          .lineLimit(1)
+        if !item.subtitle.isEmpty {
+          Text(item.subtitle).font(.footnote).foregroundStyle(FushiPalette.secondary).lineLimit(1)
+        }
+        Spacer(minLength: 4)
+        HStack(spacing: 12) {
+          resumeButton(item, width: 56)
+          if item.progress > 0 { FushiProgressBar(value: item.progress) }
+        }
+      }
+      .frame(maxWidth: .infinity, alignment: .leading)
+    }
+  }
 }
 
-// MARK: - 8 查词入口（小，纯深链）
+// MARK: - 8 查词入口（小，三个入口各自一个按钮）
 
 struct FushiLookupWidget: Widget {
   var body: some WidgetConfiguration {
@@ -795,38 +831,26 @@ struct FushiLookupView: View {
   let entry: FushiWidgetEntry
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 10) {
-      FushiWidgetTag(text: entry.label("lookUp"))
-      Link(destination: URL(string: FushiLinks.lookup)!) {
-        HStack(spacing: 6) {
-          Image(systemName: "magnifyingglass")
-          Text(entry.label("lookupHint")).lineLimit(1)
-          Spacer(minLength: 0)
-        }
-        .font(.footnote)
-        .foregroundStyle(.secondary)
-        .padding(.horizontal, 10)
-        .frame(height: 36)
-        .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(.quaternary))
-      }
-      Spacer(minLength: 0)
+    VStack(alignment: .leading, spacing: 8) {
+      FushiWidgetTitle(text: entry.label("lookUp"), symbol: "magnifyingglass")
+        .padding(.bottom, 2)
+      tile(FushiLinks.lookup, "magnifyingglass", entry.label("lookupHint"), prominent: true)
       HStack(spacing: 8) {
-        tile(FushiLinks.cameraLookup, "camera", entry.label("lookupCamera"))
-        tile(FushiLinks.clipboardLookup, "doc.on.clipboard", entry.label("lookupClipboard"))
+        tile(FushiLinks.cameraLookup, "camera.fill", entry.label("lookupCamera"))
+        tile(FushiLinks.clipboardLookup, "doc.on.clipboard.fill", entry.label("lookupClipboard"))
       }
     }
+    .frame(maxWidth: .infinity, alignment: .leading)
   }
 
-  private func tile(_ link: String, _ symbol: String, _ text: String) -> some View {
-    Link(destination: URL(string: link)!) {
-      VStack(spacing: 2) {
-        Image(systemName: symbol).font(.callout)
-        Text(text).font(.system(size: 10)).lineLimit(1)
-      }
-      .frame(maxWidth: .infinity)
-      .frame(height: 42)
-      .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(.quaternary))
+  private func tile(_ link: String, _ symbol: String, _ text: String, prominent: Bool = false) -> some View {
+    // 小号组件里 `Link` 不生效（整块只认一个 `widgetURL`），三个入口要各自可点只能用
+    // `Button(intent:)`。
+    Button(intent: FushiOpenLinkIntent(url: link)) {
+      FushiActionGlyph(symbol: symbol, width: nil, height: nil, cornerRadius: 16, prominent: prominent)
     }
+    .buttonStyle(.plain)
+    .accessibilityLabel(Text(text))
   }
 }
 

@@ -928,8 +928,8 @@ class HomeWidgetAutoFacts {
 /// 可选面板不放、钉成 shown 的放上，auto 的按 [auto]（此刻的默认判据）决定。
 /// 「恢复默认」也走这里。
 ///
-/// - 窄：继续 2×2；半栏组件今日 / 近 7 天 / 复习 / 追踪 / AI 各 1×1 两两并排（个数为奇数
-///   时最后一个放宽成 2×1，不留半格空洞，见 [_pairHalves]）；全景 2×2。
+/// - 窄（设计稿 2026-12-22）：继续 2×3；半栏组件今日 / 复习 / 追踪 / AI 各 1×1 两两
+///   并排（个数为奇数时最后一个放宽成 2×1，见 [_pairHalves]）；最近添加 2×3；全景 2×2。
 /// - 宽：继续 4×2、今日 2×1、复习 1×1、AI 1×1、近 7 天 2×2、最近添加 4×2、
 ///   追踪 2×1、全景 2×2。
 List<HomeWidgetItem> migrateHomeWidgetLayout({
@@ -949,14 +949,14 @@ List<HomeWidgetItem> migrateHomeWidgetLayout({
   final bool panorama = place(HomeDashboardPanel.panorama, auto.panorama);
   return switch (grid) {
     HomeGridKind.compact => <HomeWidgetItem>[
-      const HomeWidgetItem(HomeWidgetKind.continueHero, HomeWidgetSize(2, 2)),
+      const HomeWidgetItem(HomeWidgetKind.continueHero, HomeWidgetSize(2, 3)),
       ..._pairHalves(<HomeWidgetKind>[
         HomeWidgetKind.today,
-        HomeWidgetKind.week,
         if (srs) HomeWidgetKind.srsReview,
         if (tracking) HomeWidgetKind.tracking,
         if (ai) HomeWidgetKind.aiAgent,
       ]),
+      const HomeWidgetItem(HomeWidgetKind.recentlyAdded, HomeWidgetSize(2, 3)),
       if (panorama)
         const HomeWidgetItem(HomeWidgetKind.panorama, HomeWidgetSize(2, 2)),
     ],

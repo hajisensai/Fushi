@@ -3,14 +3,26 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@drawable/widget_preview_bg"
-    android:orientation="horizontal"
-    android:padding="12dp">
+    android:padding="12dp"
+    android:orientation="horizontal">
+    <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="8dp"
+        android:background="@drawable/widget_preview_tile">
+        <ImageView android:layout_width="24dp" android:layout_height="24dp" android:layout_gravity="center"
+            android:src="@drawable/ic_widget_review" android:tint="@color/widget_preview_on_accent" />
+    </FrameLayout>
+    <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="8dp"
+        android:background="@drawable/widget_preview_chip_soft">
+        <ImageView android:layout_width="24dp" android:layout_height="24dp" android:layout_gravity="center"
+            android:src="@drawable/ic_widget_books" android:tint="@color/widget_preview_on_accent_soft" />
+    </FrameLayout>
+    <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" android:layout_marginEnd="8dp"
+        android:background="@drawable/widget_preview_chip_soft">
+        <ImageView android:layout_width="24dp" android:layout_height="24dp" android:layout_gravity="center"
+            android:src="@drawable/ic_widget_lookup" android:tint="@color/widget_preview_on_accent_soft" />
+    </FrameLayout>
     <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
-        android:layout_marginHorizontal="12dp" android:background="@drawable/widget_preview_chip" />
-    <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
-        android:layout_marginHorizontal="12dp" android:background="@drawable/widget_preview_chip" />
-    <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
-        android:layout_marginHorizontal="12dp" android:background="@drawable/widget_preview_chip" />
-    <FrameLayout android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
-        android:layout_marginHorizontal="12dp" android:background="@drawable/widget_preview_chip" />
+        android:background="@drawable/widget_preview_chip_soft">
+        <ImageView android:layout_width="24dp" android:layout_height="24dp" android:layout_gravity="center"
+            android:src="@drawable/ic_widget_stats" android:tint="@color/widget_preview_on_accent_soft" />
+    </FrameLayout>
 </LinearLayout>
