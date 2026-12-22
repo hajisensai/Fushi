@@ -173,12 +173,15 @@ void main() {
   });
 
   group('资料源白名单', () {
-    test('只收 anidb / mal / tmdb（不分大小写）', () {
+    test('只收 anidb / mal / tmdb / bangumi（不分大小写）', () {
       expect(parseCtlVideoProvider('AniDB'), VideoMetadataProviderKind.anidb);
       expect(parseCtlVideoProvider('mal'), VideoMetadataProviderKind.mal);
       expect(parseCtlVideoProvider(' tmdb '), VideoMetadataProviderKind.tmdb);
+      expect(
+        parseCtlVideoProvider('Bangumi'),
+        VideoMetadataProviderKind.bangumi,
+      );
       for (final String retired in <String>[
-        'bangumi',
         'anilist',
         'douban',
         'fanart',
@@ -213,7 +216,11 @@ void main() {
         );
       }
       expect(
-        () => ctlVideoIdentityQuery(VideoMetadataProviderKind.bangumi, '1'),
+        ctlVideoIdentityQuery(VideoMetadataProviderKind.bangumi, '1'),
+        'bangumi:1',
+      );
+      expect(
+        () => ctlVideoIdentityQuery(VideoMetadataProviderKind.anilist, '1'),
         _badRequest(),
       );
     });
@@ -624,11 +631,25 @@ void main() {
         () => CtlVideoConfirmationAnswer.parse(
           call(<String, Object?>{
             'action': 'identity',
-            'provider': 'bangumi',
+            'provider': 'anilist',
             'externalId': '1',
           }),
         ),
         _badRequest(),
+      );
+      expect(
+        CtlVideoConfirmationAnswer.parse(
+          call(<String, Object?>{
+            'action': 'identity',
+            'provider': 'bangumi',
+            'externalId': '1',
+          }),
+        ),
+        isA<CtlVideoPickIdentity>().having(
+          (CtlVideoPickIdentity answer) => answer.query,
+          'query',
+          'bangumi:1',
+        ),
       );
       expect(
         CtlVideoConfirmationAnswer.parse(
