@@ -13,6 +13,7 @@ import 'package:fushi/src/utils/components/settings_shared.dart'
 import 'package:fushi_engine/media/music/lyrics/music_lyrics_sources.dart';
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_list_layout.dart';
 import 'package:fushi/src/pages/implementations/music/music_lyrics_providers.dart';
+import 'package:fushi/src/pages/implementations/music/music_plugin_labels.dart';
 import 'package:fushi/src/media/music/plugin/music_plugin_settings.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_music/fushi_music.dart';

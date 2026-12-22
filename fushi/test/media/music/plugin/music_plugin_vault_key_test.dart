@@ -4,7 +4,6 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/music/plugin/music_plugin_vault_key.dart';
-import 'package:fushi_music/fushi_music.dart';
 import 'package:fushi_music/music_plugin_host.dart';
 
 /// 保险库数据密钥进系统安全存储：旧版明文密钥文件一次性迁移（幂等、任何一步失败都不删旧文件）、

@@ -68,6 +68,8 @@ import 'package:fushi/src/media/music/server/youtube_music_gate.dart';
 import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/media/video/video_mpv_config.dart'
     show setMpvPropertiesInOrder;
+import 'package:fushi/src/restricted/youtube_music_feature.dart'
+    show MusicYoutubeStream;
 
 /// 纯函数：整轨文件里的一段 → mpv EDL URI。路径按 UTF-8 字节数加 `%len%` 前缀，
 /// 路径里的逗号 / 等号不会被当成 EDL 分隔符。[endMs] 为 null = 播到文件尾。

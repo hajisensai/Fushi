@@ -20,7 +20,6 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/derived_value_listenable.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
-import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi/src/startup/database_session.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/models/preferences_repository.dart';

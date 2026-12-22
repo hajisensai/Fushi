@@ -1222,7 +1222,7 @@ void main() {
         contains(
           'boolgetisMusicPluginSourcesAvailable=>'
           'StoreRestrictedCapability.onlineMusicSource.isAvailable&&'
-          'musicPluginFeature.required.runtimeSupported;',
+          '(musicPluginFeature.orNull?.runtimeSupported??false);',
         ),
       );
       expect(gate, isNot(contains('Platform.isIOS')));
@@ -1383,7 +1383,7 @@ void main() {
         contains(
           'boolgetisTrackingPluginsAvailable=>'
           'StoreRestrictedCapability.trackingPlugins.isAvailable&&'
-          'trackingPluginFeature.required.runtimeSupported;',
+          '(trackingPluginFeature.orNull?.runtimeSupported??false);',
         ),
       );
       expect(gate, isNot(contains('Platform.isIOS')));

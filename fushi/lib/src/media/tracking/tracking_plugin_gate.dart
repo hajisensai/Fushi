@@ -10,7 +10,7 @@ import 'package:fushi/src/restricted/tracking_plugin_feature.dart';
 /// `test/build/ios_store_compliance_guard_test.dart`.
 bool get isTrackingPluginsAvailable =>
     StoreRestrictedCapability.trackingPlugins.isAvailable &&
-    trackingPluginFeature.required.runtimeSupported;
+    (trackingPluginFeature.orNull?.runtimeSupported ?? false);
 
 /// Which implementation serves the `bangumi` tracking site: the Bangumi
 /// plugin bundled with the app where tracking plugins run, the built-in Dart

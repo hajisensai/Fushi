@@ -3,7 +3,6 @@ import 'package:fushi_music/fushi_music.dart';
 import 'package:fushi_music/music_plugin_host.dart';
 
 import 'package:fushi/src/media/music/plugin/music_plugin_uninstall.dart';
-import 'package:fushi/src/ops/op_database_restore.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 
 /// 本机音乐插件的操作描述；路由见 `ctl_music_plugin_routes.dart`（同为商店受限实现，经

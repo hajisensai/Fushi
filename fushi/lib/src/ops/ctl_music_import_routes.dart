@@ -6,7 +6,6 @@ import 'package:fushi_engine/media/audio_cd/audio_cd_disc.dart';
 import 'package:fushi_engine/media/audio_cd/audio_cd_ripper.dart';
 import 'package:fushi_engine/media/music/disc/music_disc.dart';
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart';
-import 'package:fushi_music/fushi_music.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/audio_cd/audio_cd_import.dart';

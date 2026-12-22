@@ -29,6 +29,8 @@ import 'package:fushi/src/media/music/disc/music_audio_cd.dart'
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/plugin_client/music_plugins.dart';
 import 'package:fushi/src/media/music/server/youtube_music_gate.dart';
+import 'package:fushi/src/restricted/youtube_music_feature.dart'
+    show MusicYoutubeStream;
 import 'package:fushi/src/mining/immersion_mining_engine.dart'
     show RemoteAudioMaterializer;
 

@@ -131,6 +131,88 @@ SharedServerEntry? _tryDecode(SharedServerEntry Function() decode) {
   }
 }
 
+/// 共享的服务器来源（顺序 = 同步摘要里的顺序）。
+final List<SharedServerListKind> kSharedServerListKinds =
+    List<SharedServerListKind>.unmodifiable(<SharedServerListKind>[
+      SharedServerListKind(
+        kind: 'opds',
+        prefKey: 'discovery_opds_servers',
+        prefCodec: true,
+        decode: (Map<String, Object?> raw) => _tryDecode(() {
+          final OpdsServerConfig c = OpdsServerConfig.fromJson(raw);
+          return (
+            id: c.id,
+            label: _labelOr(c.name, c.catalogUrl),
+            json: c.toJson(),
+          );
+        }),
+      ),
+      SharedServerListKind(
+        kind: 'alist',
+        prefKey: 'discovery_alist_sites',
+        prefCodec: true,
+        decode: (Map<String, Object?> raw) => _tryDecode(() {
+          final AListSiteConfig c = AListSiteConfig.fromJson(raw);
+          return (
+            id: c.id,
+            label: _labelOr(c.name, c.baseUrl),
+            json: c.toJson(),
+          );
+        }),
+      ),
+      SharedServerListKind(
+        kind: 'kavita',
+        prefKey: kKavitaServersPref,
+        prefCodec: true,
+        decode: (Map<String, Object?> raw) => _tryDecode(() {
+          final KavitaServerConfig c = KavitaServerConfig.fromJson(raw);
+          return (
+            id: c.id,
+            label: _labelOr(c.name, c.serverUrl),
+            json: c.toJson(),
+          );
+        }),
+      ),
+      SharedServerListKind(
+        kind: 'subsonic',
+        prefKey: 'music_subsonic_servers',
+        prefCodec: true,
+        decode: (Map<String, Object?> raw) => _tryDecode(() {
+          final SubsonicServerConfig c = SubsonicServerConfig.fromJson(raw);
+          return (
+            id: c.id,
+            label: _labelOr(c.name, c.serverUrl),
+            json: c.toJson(),
+          );
+        }),
+      ),
+      SharedServerListKind(
+        kind: 'mediaServer',
+        // 键名带 sync_ / jellyfin 都是历史名（冻结）：Plex 也落在这个数组里。
+        prefKey: 'sync_jellyfin_servers',
+        prefCodec: false,
+        // 当前线路是这台设备连得上哪条地址的选择，换台设备不一定成立。
+        deviceLocalFields: const <String>{'activeServerUrl'},
+        decode: (Map<String, Object?> raw) {
+          final SharedServerEntry? entry = _tryDecode(() {
+            final MediaServerConfig? c = decodeMediaServerConfig(raw);
+            if (c == null) throw const FormatException('unknown media server');
+            final String host =
+                Uri.tryParse(c.routeUrls.firstOrNull ?? '')?.host ?? '';
+            return (
+              id: c.sourceId,
+              label: c.accountName.isEmpty ? host : '$host (${c.accountName})',
+              json: c.toJson(),
+            );
+          });
+          return entry;
+        },
+      ),
+    ]);
+
+/// 经偏好缓存写一个 [PrefCodec] 偏好（值是未编码的字符串）。
+typedef SourceSharePrefWriter = Future<void> Function(String key, String value);
+
 /// 全局装配点：本机此刻可用的插件体系（AppModel 在插件管理器建好后装上；iOS / 原生库不带
 /// 插件运行时时对应体系不在列表里——那边经互联中继用对端的插件，不装包）。null = 没有。
 List<SharedPluginStore> Function()? sourceSharePluginStores;
