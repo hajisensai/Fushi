@@ -1,0 +1,6 @@
+## BUG-6295 · 阅读中打开有声书面板时主线程逐目录项扫描全书字幕导致无响应
+- **报告**：2026-12-22（应用内反馈 29vcEsIOWz、IR3CU5ZesE：同一台 vivo V2403A，3.4.2，阅读中打开有声书面板后 ANR，两次主线程栈逐帧相同）
+- **真实性**：✅ 真 bug。栈还原为 globalMsOfCue ← sectionCueFrom ← _entryStartCue ← _buildTransport ← build。根因（修前）：`fushi/lib/src/reader/reader_audiobook_panel.dart:220` 在面板首帧对目录逐项求音频起点，每个带锚点的目录项都走一次 `fushi/lib/src/media/audiobook/audiobook_controller.dart:920` `sectionCueFrom`，把全书 cue 从头解码一遍、把本章每句再换算一次坐标；命中的每句又调 `:811` `globalMsOfCue`，从第 0 个音频文件累加到所在文件。代价是「目录项数 × 全书句数 + 命中句数 × 文件数」，TTS 朗读每句一个文件时是平方级，全在主线程一次付清。
+- **[x] ① 已修复** — 三处机制一起改：全书时间轴收成 `AudiobookFileTimeline`（时长与起点前缀和同一次建出），`globalMsOfCue` / `globalPosition` / `totalDuration` 都查表；`AudiobookSectionCueIndex` 把全书 cue 只解码一遍按章分好，随 cue 列表换代重建；面板一次取齐整份目录的起点（`sectionStartCues`），同一章的多个锚点共用一次坐标换算。逐句换算每句都要重新归一化所在章的盘上路径，改为 `ReaderBookSession.chapterFilePath` 每章解析一次。字幕列表对话框、歌词行进度、歌词搜索结果这些逐句调 `globalMsOfCue` 的地方随之变成查表。
+- **[x] ② 已加自动化测试** — `fushi/test/reader/reader_audiobook_panel_toc_scan_test.dart`（1 万句、1 万个音频文件、120 个目录项，数面板首帧的解码与换算次数，旧代码上红）；`fushi/test/media/audiobook/audiobook_section_cue_index_test.dart`（与旧算法随机对拍，覆盖乱序、跨文件、换算不出、同时刻、章首、章尾之后；起点查表不再读时长）；`fushi/test/reader/reader_book_session_test.dart`（章路径与直接解析一致，换书作废）。
+- **备注**：没有在报告设备上复测。带锚点的目录项所在章若还没下发给 WebView，首帧仍要为它建一次坐标映射表（每章一次，读章节文件 + Rust 清洗），与章数成正比，本次没有改。

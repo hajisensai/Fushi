@@ -5,8 +5,10 @@ import 'dart:ui' show AppLifecycleState;
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_engine/media/media_playback_activity.dart';
+import 'package:fushi/src/media/audiobook/audiobook_file_timeline.dart';
 import 'package:fushi/src/media/audiobook/audiobook_image_pause.dart';
 import 'package:fushi/src/media/audiobook/audiobook_jump_threshold.dart';
+import 'package:fushi/src/media/audiobook/audiobook_section_cue_index.dart';
 import 'package:fushi/src/media/audiobook/linear_shuffle_order.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
 import 'package:fushi/src/media/playback/playback_hold_set.dart';
@@ -413,7 +415,8 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// 每个音频文件的时长（毫秒），下标 = audioFileIndex。由对齐 cue 的
   /// per-file 最大 endMs 推算（load-free，播放前即可用），供 [totalDuration]
   /// / [globalPosition] 显示用。空 = 无对齐数据，回退到 just_audio。
-  List<int> _fileDurationsMs = const <int>[];
+  AudiobookFileTimeline _fileTimeline = AudiobookFileTimeline.empty;
+  List<int> get _fileDurationsMs => _fileTimeline.durationsMs;
 
   // ── 对外暴露的状态 ─────────────────────────────────────────────────────────
 
@@ -537,15 +540,6 @@ class AudiobookPlayerController extends ChangeNotifier {
       return;
     }
     listener(fromMs, source);
-  }
-
-  /// 当前文件之前所有文件的累计时长：文件内偏移 → 全书毫秒。
-  int _globalBaseOfFile(int fileIndex) {
-    int base = 0;
-    for (int i = 0; i < fileIndex && i < _fileDurationsMs.length; i++) {
-      base += _fileDurationsMs[i];
-    }
-    return base;
   }
 
   /// 播放位置被非连续移动的次数（只增不减），歌词「弹出停留」的连续播放判据。
@@ -732,11 +726,9 @@ class AudiobookPlayerController extends ChangeNotifier {
   Duration get totalDuration {
     final Duration? playerDur = _player.duration;
     if (_fileDurationsMs.isNotEmpty) {
-      int sum = 0;
-      for (int i = 0; i < _fileDurationsMs.length - 1; i++) {
-        sum += _fileDurationsMs[i];
-      }
-      sum += _lastFileSpanMs(_fileDurationsMs, _knownLastFileDurationMs);
+      final int sum =
+          _fileTimeline.startOfFile(_fileDurationsMs.length - 1) +
+          _lastFileSpanMs(_fileDurationsMs, _knownLastFileDurationMs);
       if (sum > 0) return Duration(milliseconds: sum);
     }
     return playerDur ?? Duration.zero;
@@ -796,7 +788,9 @@ class AudiobookPlayerController extends ChangeNotifier {
   BestKnownPositionMs get globalPosition {
     final BestKnownPositionMs at = _effectiveFilePosition;
     // 汇点：换算到全书时间轴（加前序文件时长）后仍报成最佳已知位置。
-    return BestKnownPositionMs(_globalBaseOfFile(at.fileIndex) + at.sinkMs);
+    return BestKnownPositionMs(
+      _fileTimeline.startOfFile(at.fileIndex) + at.sinkMs,
+    );
   }
 
   /// 当前速度。
@@ -808,17 +802,8 @@ class AudiobookPlayerController extends ChangeNotifier {
   /// 某句 cue 在全书时间轴上的起点（毫秒）：其所在文件之前所有文件时长之和 +
   /// 文件内 [AudioCue.startMs]。有声书面板的章节时间戳用它，与 [globalPosition]
   /// 同一套累加口径。
-  int globalMsOfCue(AudioCue cue) {
-    int base = 0;
-    for (
-      int i = 0;
-      i < cue.audioFileIndex && i < _fileDurationsMs.length;
-      i++
-    ) {
-      base += _fileDurationsMs[i];
-    }
-    return base + cue.startMs;
-  }
+  int globalMsOfCue(AudioCue cue) =>
+      _fileTimeline.startOfFile(cue.audioFileIndex) + cue.startMs;
 
   /// 全书时间轴上的 seek：把 [globalMs] 拆成（文件下标, 文件内偏移）。同文件走
   /// [seekMs]；跨文件带文件下标 seek（`_player.seek(index:)`，经 [_seekTo] 登记在途、
@@ -887,60 +872,35 @@ class AudiobookPlayerController extends ChangeNotifier {
     return (fileIndex: fileIndex, offsetMs: remaining);
   }
 
-  // ── 章 → 首句 cue 缓存（面板章节时间戳 / 章节点击定位） ─────────────────
-  final Map<int, AudioCue?> _sectionFirstCueCache = <int, AudioCue?>{};
+  // ── 章 → cue 索引（面板章节时间戳 / 章节点击定位） ─────────────────────
+  AudiobookSectionCueIndex? _sectionCueIndexCache;
 
-  /// 某章（EPUB section 下标）在**全书** cue 里的首句；该章没有 cue → null。按章
-  /// 缓存，[setAllBookCues] / [load] 时失效。与 [sentenceAudioCuesForSection]
-  /// 不同——那个只看当前章 cue 列表。
-  AudioCue? sectionFirstCue(int sectionIndex) {
-    return _sectionFirstCueCache.putIfAbsent(sectionIndex, () {
-      AudioCue? best;
-      int bestMs = 0;
-      for (final AudioCue cue in _coord.allBookCues) {
-        final SubtitleRematchFragment? frag = SubtitleRematchCodec.tryDecode(
-          cue.textFragmentId,
-        );
-        if (frag == null || frag.sectionIndex != sectionIndex) continue;
-        final int ms = globalMsOfCue(cue);
-        if (best == null || ms < bestMs) {
-          best = cue;
-          bestMs = ms;
-        }
-      }
-      return best;
-    });
+  /// 当前全书 cue 的按章索引：同一份列表只建一次，cue 列表换了才重建。
+  AudiobookSectionCueIndex get _sectionCueIndex {
+    final List<AudioCue> cues = _coord.allBookCues;
+    final AudiobookSectionCueIndex? cached = _sectionCueIndexCache;
+    if (cached != null && identical(cached.source, cues)) return cached;
+    return _sectionCueIndexCache = AudiobookSectionCueIndex.build(cues);
   }
 
-  /// 某章内、章内**学习单位**偏移 ≥ [fromOffset] 的第一句（按全书时间最早）。
-  /// [fromOffset] ≤ 0 即 [sectionFirstCue]。cue 片段是可匹配坐标，逐句经 [studyOffsetOf]
-  /// （阅读器的章节坐标映射表）换成学习单位再比；换算不出的 cue 不参与比较——拿
-  /// `normCharStart` 顶替就是跨口径比较（BUG-2333 那一类）。同一 spine 内按锚点分节的目录项
-  /// 靠它定位（HBK040）；不缓存，调用方自己记忆。
-  AudioCue? sectionCueFrom(
-    int sectionIndex,
-    StudyOffset fromOffset, {
+  /// 某章（EPUB section 下标）在**全书** cue 里的首句；该章没有 cue → null。与
+  /// [sentenceAudioCuesForSection] 不同——那个只看当前章 cue 列表。
+  AudioCue? sectionFirstCue(int sectionIndex) =>
+      _sectionCueIndex.firstCue(sectionIndex, globalMsOfCue);
+
+  /// 目录各项的起点 cue（与 [anchors] 等长同序）：该章内、章内**学习单位**偏移 ≥ 锚点
+  /// 的第一句（按全书时间最早），锚在章首就是 [sectionFirstCue]。同一 spine 内按锚点
+  /// 分节的目录项靠它定位（HBK040）。整份目录一次给齐，全书 cue 只过一遍
+  /// （见 [AudiobookSectionCueIndex.startCues]，BUG-6295）；不缓存，调用方自己记忆。
+  List<AudioCue?> sectionStartCues(
+    List<SectionCueAnchor> anchors, {
     required StudyOffset? Function(SubtitleRematchFragment fragment)
     studyOffsetOf,
-  }) {
-    if (fromOffset.value <= 0) return sectionFirstCue(sectionIndex);
-    AudioCue? best;
-    int bestMs = 0;
-    for (final AudioCue cue in _coord.allBookCues) {
-      final SubtitleRematchFragment? frag = SubtitleRematchCodec.tryDecode(
-        cue.textFragmentId,
-      );
-      if (frag == null || frag.sectionIndex != sectionIndex) continue;
-      final StudyOffset? offset = studyOffsetOf(frag);
-      if (offset == null || offset < fromOffset) continue;
-      final int ms = globalMsOfCue(cue);
-      if (best == null || ms < bestMs) {
-        best = cue;
-        bestMs = ms;
-      }
-    }
-    return best;
-  }
+  }) => _sectionCueIndex.startCues(
+    anchors,
+    studyOffsetOf: studyOffsetOf,
+    globalMsOf: globalMsOfCue,
+  );
 
   /// 某章首句在全书时间轴上的起点（毫秒）；该章没有 cue → null。
   int? sectionStartGlobalMs(int sectionIndex) {
@@ -1229,8 +1189,9 @@ class AudiobookPlayerController extends ChangeNotifier {
   void _rebuildFileDurations() {
     // 流式书没有字幕时推不出文件时长：用服务器给的音轨时长，整本进度条才走得动。
     // 规则只在 [audiobookPositionDurationsMs] 写一次，仓库层换字幕时用同一条换算。
-    _fileDurationsMs = _positionDurationsFor(_coord.allBookCues);
-    _sectionFirstCueCache.clear();
+    _fileTimeline = AudiobookFileTimeline(
+      _positionDurationsFor(_coord.allBookCues),
+    );
   }
 
   List<int> _positionDurationsFor(Iterable<AudioCue> cues) =>
@@ -1426,7 +1387,7 @@ class AudiobookPlayerController extends ChangeNotifier {
   }) async {
     await _loadReady.future;
     _reportAudioJump(
-      _globalBaseOfFile(_player.currentIndex ?? 0) + positionMs,
+      _fileTimeline.startOfFile(_player.currentIndex ?? 0) + positionMs,
       jumpSource,
     );
     await _seekWithinFile(positionMs);
@@ -1659,7 +1620,7 @@ class AudiobookPlayerController extends ChangeNotifier {
     }
     final int positionMs = mappedPosition.positionMs;
     _reportAudioJump(
-      _globalBaseOfFile(mappedPosition.audioFileIndex) + positionMs,
+      _fileTimeline.startOfFile(mappedPosition.audioFileIndex) + positionMs,
       jumpSource,
     );
     // BUG-1080：目标已成功定位、跳转必然发生 → 通知 reader 抬统计字数水位到目标

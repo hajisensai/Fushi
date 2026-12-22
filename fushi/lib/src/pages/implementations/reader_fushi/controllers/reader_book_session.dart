@@ -78,6 +78,24 @@ class ReaderBookSession {
   OpenedEpubBook? get opened => _opened;
   EpubBook? get book => _opened?.book;
 
+  /// 章 → 盘上路径。路径归一化 + 越界判断不便宜，而有声书逐句换算坐标时每句都要
+  /// 问一次所在章的路径（BUG-6295），故每章只解析一次；换解压根（[beginBook]）作废。
+  final Map<EpubChapter, EpubResolvedPath?> _chapterFilePaths =
+      Map<EpubChapter, EpubResolvedPath?>.identity();
+
+  /// 第 [index] 章 XHTML 的盘上路径；书没开好 / 章号越界 / 路径逃出解压根为 null。
+  EpubResolvedPath? chapterFilePath(int index) {
+    final EpubBook? book = this.book;
+    final EpubExtractRoot? root = _root;
+    if (book == null || root == null) return null;
+    if (index < 0 || index >= book.chapters.length) return null;
+    final EpubChapter chapter = book.chapters[index];
+    return _chapterFilePaths.putIfAbsent(
+      chapter,
+      () => root.resolve(normalizeHref(chapter.href)),
+    );
+  }
+
   /// 定位到书目录：换解压根与 uid（空 uid 视同缺失），并作废上一本的在线取章 /
   /// 缺图补取 / 字数口径与换表账（换书前的都不再有效）。
   void beginBook({
@@ -86,6 +104,7 @@ class ReaderBookSession {
     required BookFormat? format,
   }) {
     _root = root;
+    _chapterFilePaths.clear();
     _uid = (uid == null || uid.isEmpty) ? null : uid;
     _format = format;
     _onlineChapterLoader?.dispose();

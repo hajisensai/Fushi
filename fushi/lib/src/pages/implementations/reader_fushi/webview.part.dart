@@ -652,13 +652,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
   // null when out of range / book not ready. BUG-1218：与资源服务
   // （[_readerResourcePayload]）是同一个 [EpubExtractRoot.resolve]，LRU 缓存键
   // 不可能一边折小写一边原样。
-  EpubResolvedPath? _chapterFilePath(int index) {
-    final EpubBook? book = _session.book;
-    final EpubExtractRoot? root = _session.root;
-    if (book == null || root == null) return null;
-    if (index < 0 || index >= book.chapters.length) return null;
-    return root.resolve(normalizeHref(book.chapters[index].href));
-  }
+  EpubResolvedPath? _chapterFilePath(int index) =>
+      _session.chapterFilePath(index);
 
   // BUG-270: warm the LRU with the next chapter (in reading direction) so a
   // forward page-turn that crosses a chapter boundary hits the cache instead of

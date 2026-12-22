@@ -114,7 +114,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'model asset id derived from the pack / model catalogs',
   'lib/src/feedback/feedback_service.dart#FeedbackService._transfers':
       'feedback id issued by the feedback server',
-  'lib/src/media/audiobook/audiobook_controller.dart#AudiobookPlayerController._sectionFirstCueCache':
+  'lib/src/media/audiobook/audiobook_section_cue_index.dart#AudiobookSectionCueIndex._bySection':
       'section index of the open audiobook',
   'lib/src/media/audiobook/tts/tts_voice_settings_page.dart#_TtsVoiceEditorPageState._controllers':
       'form field names of the voice editor',
@@ -678,8 +678,6 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'owner object (in-process identity)',
   'lib/src/profile/work_profile_scope.dart#WorkProfileScope._endWatchers':
       'owner object (in-process identity)',
-  'lib/src/reader/reader_audiobook_panel.dart#_ReaderAudiobookPanelState._entryCueMemo':
-      'row index of the panel',
   'lib/src/settings/settings_kit_core.dart#_SettingsSectionJumpBarState._chipKeys':
       'static settings section id',
   'lib/src/shortcuts/native_global_hotkey_backend.dart#NativeGlobalHotKeyBackend._hotKeys':
