@@ -453,15 +453,19 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
         ? await askSrsPurgeRetainedCopy(context, retained)
         : SrsPurgeRetainedChoice.keep;
     if (retainedChoice == null || !mounted) return;
-    // 控制器先取出来：删除途中本页可能被销毁（复习 tab 不常驻），之后不能再碰 ref。
-    final SrsDeckDeleteController deleter = ref.read(
+    // 从根容器取：删除途中本页可能被销毁（复习 tab 不常驻），之后不能再碰 ref（BUG-6315）。
+    final ProviderContainer container = ProviderScope.containerOf(
+      context,
+      listen: false,
+    );
+    final SrsDeckDeleteController deleter = container.read(
       srsDeckDeleteControllerProvider,
     );
-    final SrsDbStore? store = await readSrsStore(ref);
+    final SrsDbStore? store = await container.read(srsStoreProvider.future);
     if (store == null) return;
     final bool purge = mode == _DeckDeleteMode.purge;
     final Directory? mediaRoot = purge
-        ? (await ref.read(srsMediaStoreProvider.future))?.root
+        ? (await container.read(srsMediaStoreProvider.future))?.root
         : null;
     // 删除按块进行（BUG-3543）：行里显示进度、不可点，界面其余部分照常可用。删除由 app 级
     // 控制器跑完并让列表重读，与本页在不在无关。
