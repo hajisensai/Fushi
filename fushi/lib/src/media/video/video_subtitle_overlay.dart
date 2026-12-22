@@ -11,7 +11,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:flutter/rendering.dart'
     show
-        BoxHitTestEntry,
         BoxHitTestResult,
         ContainerBoxParentData,
         ContainerRenderObjectMixin,
@@ -29,6 +28,7 @@ import 'package:fushi/src/media/video/ass_font_metrics.dart';
 import 'package:fushi/src/media/video/subtitle_font_names.dart';
 import 'package:fushi/src/media/video/subtitle_pos_mapping.dart';
 import 'package:fushi/src/media/video/subtitle_system_font_fallback.dart';
+import 'package:fushi/src/media/video/subtitle_touch_lookup.dart';
 import 'package:fushi/src/media/video/video_player_controller.dart';
 import 'package:fushi/src/media/video/video_subtitle_obscure_mode.dart';
 import 'package:fushi/src/media/video/video_subtitle_style.dart';
@@ -589,6 +589,7 @@ class VideoSubtitleOverlay extends StatefulWidget {
   const VideoSubtitleOverlay({
     required this.controller,
     this.onCharTap,
+    this.touchLookup = SubtitleTouchLookup.tapOnly,
     this.onCharHover,
     this.hoverAutoLookupEnabled = false,
     this.hoverLookupModifier = HoverLookupModifier.shift,
@@ -642,6 +643,10 @@ class VideoSubtitleOverlay extends StatefulWidget {
     AudioCue cue,
   )?
   onCharTap;
+
+  /// 触摸指针用哪个手势触发 [onCharTap]，以及落在字上但不查词的单击交给谁
+  /// （[SubtitleTouchLookup]）。鼠标恒为单击。
+  final SubtitleTouchLookup touchLookup;
 
   /// 桌面 Shift-鼠标悬停查词（TODO-756a，与阅读器 `onShiftHover` 同语义）。按住 Shift 时鼠标
   /// 在字幕字符上移动即回调 `(sentence, graphemeIndex, charRect)`——与 [onCharTap] **同一条
@@ -1137,12 +1142,6 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     });
   }
 
-  /// TODO-916 症状④-A（down-snap）：onTapDown 时刻 [_hitEntryIndexAt] 命中的**登记表下标**
-  /// （非 grapheme——二维登记后同一 grapheme 下标可能属不同 cue，故锁扁平 entry 下标），
-  /// onTapUp 用它经 [_charHitByEntryIndex] 查词，使命中锁定按下时刻（字幕盒尚未被控制条避让
-  /// 动画推移），而非 up 时刻的实时反查。-1 表示按下未命中字符。
-  int _pendingTapEntry = -1;
-
   /// Shift-悬停查词的移动节流阈值（像素，TODO-756a）。与阅读器 `webview.part.dart` 的
   /// `dx*dx+dy*dy < 64`（8px）同构：鼠标移动距离平方未超 64 时不重新命中查词。
   static const double _kShiftHoverThresholdPx = 8;
@@ -1186,10 +1185,28 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     );
   }
 
-  /// 按已知**登记表下标**取命中三元组（TODO-916 症状④-A 的 down-snap 用）：down 时刻已
-  /// 经 [_hitEntryIndexAt] 确定命中的 entry 下标，up 时刻直接用该下标重算当前字符矩形即可，
-  /// **不再**用 up 时刻的点重新反查——这样即便 down 唤起控制条致字幕盒在 down→up 间被避让
-  /// 动画上移，命中仍锁定按下瞄准的那个字符。下标越界 / 模糊字符返回 null。
+  /// 查词手势按下时定下是哪个字（句子 + 字 + cue，TODO-916 症状④-A 的 down-snap）：手势
+  /// 成立时字幕可能已经换句或消失，登记表下标届时指向的是另一句。那个字还在屏上就用它
+  /// 此刻的矩形（按下唤起控制条会把字幕盒推走，BUG-916），不在了用按下时的矩形。
+  VoidCallback? _lookupActionAt(Offset globalPos) {
+    final void Function(String, int, Rect, AudioCue)? onCharTap =
+        widget.onCharTap;
+    if (onCharTap == null) return null;
+    final SubtitleCharHit? hit = _charHitTest(globalPos);
+    if (hit == null) return null;
+    return () {
+      final int entry = _charEntries.indexWhere(
+        (_SubtitleCharEntry e) =>
+            identical(e.cue, hit.cue) && e.graphemeIndex == hit.graphemeIndex,
+      );
+      final Rect charRect =
+          _charHitByEntryIndex(entry)?.charRect ?? hit.charRect;
+      onCharTap(hit.sentence, hit.graphemeIndex, charRect, hit.cue);
+    };
+  }
+
+  /// 按已知**登记表下标**取命中三元组（矩形按此刻的布局重算）：选词光标与查词手势用。
+  /// 下标越界 / 模糊字符返回 null。
   SubtitleCharHit? _charHitByEntryIndex(int entryIndex) {
     if (entryIndex < 0 || entryIndex >= _charEntries.length) return null;
     final _SubtitleCharEntry e = _charEntries[entryIndex];
@@ -1473,6 +1490,15 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
 
   @override
   Widget build(BuildContext context) {
+    // 查词手势整层一份，在随字幕增减的内容之外（[SubtitleLookupGestureLayer]）。
+    return SubtitleLookupGestureLayer(
+      touch: widget.touchLookup,
+      lookupAt: _lookupActionAt,
+      child: _buildContent(context),
+    );
+  }
+
+  Widget _buildContent(BuildContext context) {
     return AnimatedBuilder(
       animation: _rebuildTrigger,
       builder: (BuildContext context, _) {
@@ -2279,13 +2305,12 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
     );
   }
 
-  /// TODO-1312 / TODO-1341：给一「组」字幕盒套查词点击（[_SubtitleCharTapRecognizer]）、
+  /// TODO-1312 / TODO-1341：给一「组」字幕盒套字的命中区（[SubtitleGlyphHitArea]）、
   /// 听力沉浸模糊（仅主层）、桌面 hover（显形 / 光标唤回 / Shift-悬停查词）。定位在
   /// [_positionCueGroup] 里做，本方法只负责交互层包裹（原 _buildSubtitleLayer 中段抽出）。
   ///
-  /// 字符点击查词：一片 translucent [RawGestureDetector]，其识别器只在按下点命中某字符时才
-  /// 收指针进竞技场（BUG-553 门控）。命中反查扫全 [_charEntries]（含各组各层）。translucent
-  /// 保证 hover 透传、media_kit 控制条唤起不被吞（BUG-198）。
+  /// 查词手势的识别器不在这里，在整层的 [SubtitleLookupGestureLayer]：只收命中字的指针
+  /// （BUG-553 门控），命中反查扫全 [_charEntries]（含各组各层）。
   Widget _wrapInteractive(
     BuildContext context,
     Widget content, {
@@ -2300,51 +2325,13 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
       return _wrapDragAdjust(content, isSecondary: isSecondary);
     }
     if (widget.onCharTap != null) {
-      content = RawGestureDetector(
-        behavior: HitTestBehavior.translucent,
-        gestures: <Type, GestureRecognizerFactory>{
-          _SubtitleCharTapRecognizer:
-              GestureRecognizerFactoryWithHandlers<_SubtitleCharTapRecognizer>(
-                () => _SubtitleCharTapRecognizer(
-                  hitTestChar: (Offset globalPosition) =>
-                      _hitEntryIndexAt(globalPosition) >= 0,
-                ),
-                (_SubtitleCharTapRecognizer instance) {
-                  instance
-                    ..onTapDown = (TapDownDetails details) {
-                      _pendingTapEntry = _hitEntryIndexAt(
-                        details.globalPosition,
-                      );
-                    }
-                    ..onTapUp = (TapUpDetails details) {
-                      final SubtitleCharHit? hit = _charHitByEntryIndex(
-                        _pendingTapEntry,
-                      );
-                      _pendingTapEntry = -1;
-                      if (hit != null) {
-                        widget.onCharTap!(
-                          hit.sentence,
-                          hit.graphemeIndex,
-                          hit.charRect,
-                          hit.cue,
-                        );
-                      }
-                    }
-                    ..onTapCancel = () {
-                      _pendingTapEntry = -1;
-                    };
-                },
-              ),
-        },
-        child: content,
-      );
       // 查词优先（BUG-838）：命中字符 glyph 时**吸收**指针（[hitTest] 返回 true），阻止其
       // 下探到 media_kit 进度条。进度条 seek 走裸 [Listener.onPointerDown/Up]（见 media_kit
-      // `MaterialSeekBar`），**不进手势竞技场**——上面 [RawGestureDetector] 赢竞技场也拦不住
+      // `MaterialSeekBar`），**不进手势竞技场**——[SubtitleLookupGestureLayer] 赢竞技场也拦不住
       // 它，只能在上层截断命中链。点字缝 / 空白仍返回 false、translucent 穿透 → 进度条 seek、
       // 点画面唤控制条一切照旧（BUG-198/553 non-opaque 穿透纪律不回归）。判据与查词识别器
       // 同一条（[_hitEntryIndexAt] >= 0），保证「查词命中」与「吸收命中」严格一致。
-      content = _GlyphPriorityHitTest(
+      content = SubtitleGlyphHitArea(
         hitTestChar: (Offset globalPosition) =>
             _hitEntryIndexAt(globalPosition) >= 0,
         child: content,
@@ -2573,7 +2560,7 @@ class _VideoSubtitleOverlayState extends State<VideoSubtitleOverlay>
 
     // 单个 grapheme 的渲染 + 查词登记（所属 cue 文本 + 该 cue 内 grapheme 下标 + context
     // + 模糊态，供全局坐标反查）。字符本身不各自包 opaque GestureDetector（会吞 hover /
-    // 光标，BUG-198）；tap 命中由上层 translucent RawGestureDetector + 本登记表反查承载
+    // 光标，BUG-198）；tap 命中由整层的 [SubtitleLookupGestureLayer] + 本登记表反查承载
     // （BUG-553 竞技场门控）。隐形占位（TODO-1372，registerHits 为 false）不登记：离场
     // cue 不可点、不可查词。
     Widget charWidget(int i, {_GlyphPass pass = _GlyphPass.composite}) {
@@ -5013,83 +5000,6 @@ class _GroupSlot {
 
   /// 槽主是否仍在活动集。false = 隐形占位。
   bool alive = true;
-}
-
-/// 字幕盒的**按字符矩形门控** tap 识别器（BUG-553）。语义同普通 [TapGestureRecognizer]，
-/// 但只有当**按下点**命中某字幕字符（含 [resolveSubtitleCharHit] 字缝 / 描边容差，由
-/// [hitTestChar] 判定）时才通过 [isPointerAllowed] 收下该指针、加入手势竞技场竞逐 tap；
-/// 按下点落在字幕盒内字符间空白（超容差）时不收指针、不进竞技场，让盖在其下的 media_kit
-/// 控制条 `onTap` 独占竞技场胜出（点字幕区空白照常唤出 / 隐藏控制条）。
-///
-/// 取代旧的「整片 translucent [GestureDetector] 无条件收下所有 tap」：那样字幕盒在 Stack
-/// 上层、任何落在盒内的 tap 都赢竞技场并 reject 掉 media_kit 的 onTap，移动端（无 hover
-/// 兜底）表现为「有字幕在屏时点画面唤不出控制条」。门控只作用于竞技场，不改变 translucent
-/// 的命中 / hover hit-test 语义（media_kit 仍在命中路径里，桌面 hover 行为原样保留、BUG-198）。
-class _SubtitleCharTapRecognizer extends TapGestureRecognizer {
-  _SubtitleCharTapRecognizer({required this.hitTestChar});
-
-  /// 按**全局**坐标判定按下点是否命中某字幕字符（与点击查词同一判据）。
-  final bool Function(Offset globalPosition) hitTestChar;
-
-  @override
-  bool isPointerAllowed(PointerDownEvent event) {
-    // 按下点未命中字符 → 不收指针 → 不进竞技场 → media_kit 控制条 onTap 独占胜出。
-    if (!hitTestChar(event.position)) return false;
-    return super.isPointerAllowed(event);
-  }
-}
-
-/// 查词优先命中层（BUG-838）：把「点在字幕字符 glyph 上」的指针**吸收**在字幕层，让
-/// [hitTest] 返回 true —— 父 [Stack] 就此止步，不再向下命中 media_kit 进度条。
-///
-/// 为何不能只靠手势竞技场：media_kit `MaterialSeekBar` 的 seek 走**裸**
-/// [Listener.onPointerDown]/[Listener.onPointerUp]（`onPointerUp` 里直接
-/// `player.seek(...)`），Listener **不参与手势竞技场**，只要指针在命中路径上就无条件触发。
-/// 因此 [_SubtitleCharTapRecognizer] 赢竞技场也拦不住 seek —— 唯一办法是在更上层（字幕）
-/// 于命中阶段截断，让指针根本到不了下面的 Listener。
-///
-/// 只对**落在字符矩形**（[hitTestChar]，与查词识别器同一判据）的指针吸收；落在字缝 /
-/// 空白 / 盒外返回 false、保持 translucent 穿透 —— 进度条 seek、点画面唤起控制条一切照旧
-/// （BUG-198/553 non-opaque 穿透纪律不回归）。hover（桌面 Shift 查词 / 显形）走外层
-/// `opaque:false` [MouseRegion]（本层的祖先），命中路径始终含它，不受本层截断影响。
-class _GlyphPriorityHitTest extends SingleChildRenderObjectWidget {
-  const _GlyphPriorityHitTest({
-    required this.hitTestChar,
-    required Widget super.child,
-  });
-
-  /// 按**全局**坐标判定该点是否命中某字幕字符（[_hitEntryIndexAt] >= 0）。
-  final bool Function(Offset globalPosition) hitTestChar;
-
-  @override
-  RenderObject createRenderObject(BuildContext context) =>
-      _RenderGlyphPriorityHitTest(hitTestChar);
-
-  @override
-  void updateRenderObject(
-    BuildContext context,
-    _RenderGlyphPriorityHitTest renderObject,
-  ) {
-    renderObject.hitTestChar = hitTestChar;
-  }
-}
-
-class _RenderGlyphPriorityHitTest extends RenderProxyBox {
-  _RenderGlyphPriorityHitTest(this.hitTestChar);
-
-  bool Function(Offset globalPosition) hitTestChar;
-
-  @override
-  bool hitTest(BoxHitTestResult result, {required Offset position}) {
-    if (!size.contains(position)) return false;
-    // 只吸收落在字符 glyph 上的指针；字缝 / 空白 translucent 穿透到下层进度条。
-    if (!hitTestChar(localToGlobal(position))) return false;
-    // 命中字：把子树（[RawGestureDetector] 的 [_SubtitleCharTapRecognizer]）挂进命中链，
-    // 让查词 tap 照常收指针；再登记自身并返回 true —— 截断父 [Stack] 对下层进度条的命中。
-    hitTestChildren(result, position: position);
-    result.add(BoxHitTestEntry(this, position));
-    return true;
-  }
 }
 
 /// 一行（\N 硬断行之间）grapheme 的软换行「断行机会」分组（BUG-1730）。

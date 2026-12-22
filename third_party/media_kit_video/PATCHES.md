@@ -1091,3 +1091,19 @@ by leaf, and the fork fades its own leaves (scrims, seek bar) through
 
 Guard: `fushi/test/utils/components/glass/fushi_glass_presence_test.dart`
 (the Fushi-side fade); the fork default path is unchanged.
+
+## Subtitle word lookup by long press / double tap: `surfaceTapSignal`
+
+`material.dart`, `material_desktop.dart`.
+
+Fushi's subtitle layer sits above the controls and absorbs pointers that land on
+a glyph: the seek bar seeks from a raw `Listener`, outside the gesture arena, so
+only cutting the hit path keeps a word tap from seeking. When the user looks up
+words by long press or double tap, a single tap on a word is an ordinary tap on
+the picture, but the controls never see it.
+
+Fork: both themes gain `surfaceTapSignal`. The mobile controls answer it with
+`onTap()`, the desktop controls with the same `resolveDesktopControlsTap` path a
+touch tap takes (the action switch moved into `_runTapAction`). Null = unchanged.
+
+Guard: `fushi/test/pages/video_subtitle_lookup_trigger_test.dart`.

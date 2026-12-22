@@ -5,11 +5,13 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:fushi_engine/ocr/ocr_types.dart' show OcrRgbaImage;
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/reader/manga_reader_stream_ocr.dart'
     show MangaStreamOcrSetup;
 import 'package:fushi/src/media/video/graphic_subtitle_ocr.dart';
+import 'package:fushi/src/media/video/subtitle_touch_lookup.dart';
 import 'package:fushi/src/media/video/video_graphic_subtitle_ocr_overlay.dart';
 import 'package:fushi/src/media/video/video_graphic_subtitle_ocr_progress.dart';
 import 'package:fushi/src/media/video/video_pause_ocr_scope.dart';
@@ -96,6 +98,7 @@ Widget _overlay(
   int manualRequestSerial = 0,
   void Function(GraphicSubtitleOcrUnavailableReason reason)? onUnavailable,
   void Function(String sentence, int graphemeIndex, Rect globalRect)? onCharTap,
+  SubtitleTouchLookup touchLookup = SubtitleTouchLookup.tapOnly,
 }) {
   return MaterialApp(
     home: Scaffold(
@@ -107,6 +110,7 @@ Widget _overlay(
           fit: BoxFit.contain,
           prepare: _noPrepare,
           onCharTap: onCharTap ?? (_, _, _) {},
+          touchLookup: touchLookup,
           captureFrame: probe.capture,
           recognizeFrame: probe.recognize,
           scope: scope,
@@ -122,7 +126,7 @@ Widget _overlay(
 
 final Finder _hitBoxes = find.descendant(
   of: find.byType(VideoGraphicSubtitleOcrOverlay),
-  matching: find.byType(GestureDetector),
+  matching: find.byType(SubtitleGlyphHitArea),
 );
 
 final Finder _pill = find.byKey(
@@ -891,6 +895,163 @@ void main() {
       expect(taps.last.$2, 9);
       await tester.pump(kGraphicSubtitleOcrStatusHintDuration);
     });
+
+    testWidgets('触摸触发方式与文本字幕同一份：长按查词时单击交给播放器', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final VideoPlayerController c = _pausedController(graphic: true);
+      addTearDown(c.dispose);
+      final _Probe probe = _Probe(frame: tiltedFrame);
+      int lookups = 0;
+      int forwarded = 0;
+      await tester.pumpWidget(
+        _overlay(
+          c,
+          probe,
+          onCharTap: (_, _, _) => lookups++,
+          touchLookup: SubtitleTouchLookup(
+            trigger: () => VideoSubtitleLookupTrigger.longPress,
+            onTap: () => forwarded++,
+          ),
+        ),
+      );
+      await tester.pump(kGraphicSubtitleOcrSettleDelay);
+      await tester.pump(const Duration(milliseconds: 500));
+      final Offset at =
+          tester.getTopLeft(find.byType(VideoGraphicSubtitleOcrOverlay)) +
+          upperEnd.center / 2;
+
+      await tester.tapAt(at);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect((lookups, forwarded), (0, 1));
+
+      await tester.longPressAt(at);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect((lookups, forwarded), (1, 1));
+
+      await tester.tapAt(at, kind: PointerDeviceKind.mouse);
+      await tester.pump(const Duration(milliseconds: 400));
+      expect((lookups, forwarded), (2, 1));
+      await tester.pump(kGraphicSubtitleOcrStatusHintDuration);
+    });
+
+    // 两个相邻的 30px 字框（画面 60px 缩一半）。
+    const GraphicSubtitleOcrFrame twoBoxes = GraphicSubtitleOcrFrame(
+      imageSize: Size(1920, 1080),
+      chars: <GraphicSubtitleOcrChar>[
+        (
+          sentence: '字幕',
+          graphemeIndex: 0,
+          rect: Rect.fromLTWH(600, 900, 60, 60),
+        ),
+        (
+          sentence: '字幕',
+          graphemeIndex: 1,
+          rect: Rect.fromLTWH(660, 900, 60, 60),
+        ),
+      ],
+    );
+
+    Future<
+      ({
+        Offset at,
+        List<int> lookups,
+        List<int> forwarded,
+        VideoPlayerController c,
+      })
+    >
+    pumpTwoBoxes(
+      WidgetTester tester,
+      VideoSubtitleLookupTrigger trigger,
+    ) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final VideoPlayerController c = _pausedController(graphic: true);
+      addTearDown(c.dispose);
+      final List<int> lookups = <int>[];
+      final List<int> forwarded = <int>[];
+      await tester.pumpWidget(
+        _overlay(
+          c,
+          _Probe(frame: twoBoxes),
+          onCharTap: (_, int index, _) => lookups.add(index),
+          touchLookup: SubtitleTouchLookup(
+            trigger: () => trigger,
+            onTap: () => forwarded.add(0),
+          ),
+        ),
+      );
+      await tester.pump(kGraphicSubtitleOcrSettleDelay);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(kGraphicSubtitleOcrStatusHintDuration);
+      return (
+        // 第一格靠右，再偏 14px 就到第二格。
+        at:
+            tester.getTopLeft(find.byType(VideoGraphicSubtitleOcrOverlay)) +
+            const Offset(322, 465),
+        lookups: lookups,
+        forwarded: forwarded,
+        c: c,
+      );
+    }
+
+    // 触发方式 → 双击（同框 / 跨框）时查到的字与转交次数。
+    for (final (
+          VideoSubtitleLookupTrigger trigger,
+          double drift,
+          List<int> hits,
+        )
+        in <(VideoSubtitleLookupTrigger, double, List<int>)>[
+          (VideoSubtitleLookupTrigger.tap, 2, <int>[0, 0]),
+          (VideoSubtitleLookupTrigger.tap, 14, <int>[0, 1]),
+          (VideoSubtitleLookupTrigger.longPress, 2, <int>[]),
+          (VideoSubtitleLookupTrigger.longPress, 14, <int>[]),
+          (VideoSubtitleLookupTrigger.doubleTap, 2, <int>[0]),
+          (VideoSubtitleLookupTrigger.doubleTap, 14, <int>[1]),
+        ]) {
+      testWidgets('触发=${trigger.name}：双击两下相距 ${drift.toInt()}px'
+          '（${drift > 8 ? '跨框' : '同框'}），不拆成两次单击', (WidgetTester tester) async {
+        final r = await pumpTwoBoxes(tester, trigger);
+        await tester.tapAt(r.at);
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.tapAt(r.at + Offset(drift, 0));
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(r.lookups, hits);
+        expect(r.forwarded, isEmpty);
+      });
+    }
+
+    for (final VideoSubtitleLookupTrigger trigger
+        in VideoSubtitleLookupTrigger.values) {
+      testWidgets('触发=${trigger.name}：单击与长按各归其主', (WidgetTester tester) async {
+        final r = await pumpTwoBoxes(tester, trigger);
+        final bool tapLooksUp = trigger == VideoSubtitleLookupTrigger.tap;
+        await tester.tapAt(r.at);
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(r.lookups, tapLooksUp ? <int>[0] : isEmpty);
+        expect(r.forwarded, hasLength(tapLooksUp ? 0 : 1));
+        r.lookups.clear();
+        r.forwarded.clear();
+        // 长按中滑到相邻字框：查的仍是按下时那个字。
+        final TestGesture press = await tester.startGesture(r.at);
+        await tester.pump(const Duration(milliseconds: 200));
+        await press.moveBy(const Offset(14, 0));
+        await tester.pump(const Duration(milliseconds: 500));
+        if (trigger == VideoSubtitleLookupTrigger.longPress) {
+          expect(r.lookups, <int>[0]);
+        }
+        await press.up();
+        await tester.pump(const Duration(milliseconds: 400));
+        // 双击触发时长按归外层的倍速检测器（本测试不挂），这里只看没有查词。
+        if (trigger == VideoSubtitleLookupTrigger.doubleTap) {
+          expect(r.lookups, isEmpty);
+        } else {
+          expect(r.forwarded, isEmpty);
+        }
+      });
+    }
 
     test('点字诊断：记下落点、尺寸、命中的字与附近字框，能回放这一击', () {
       final String line = graphicSubtitleOcrTapDiagnostic(

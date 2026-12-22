@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/source_guard.dart';
+
 /// BUG-374 源码守卫（vendored media_kit 补丁）：桌面控制条的「点画面播放/暂停」
 /// （`playAndPauseOnTap`）必须把 `playOrPause()` 执行在 **`onTap`**（手势竞技场裁决后、
 /// 仅当本 GestureDetector 胜出才触发），而非 **`onTapDown`**（指针落下即触发、不等裁决）。
@@ -102,8 +104,10 @@ void main() {
     expect(onActionIdx, greaterThan(routerIdx));
     expect(tapUpIdx, greaterThan(onActionIdx));
     final String onActionBlock = src.substring(onActionIdx, tapUpIdx);
+    // 动作执行体与宿主转交的单击（surfaceTapSignal）共用 _runTapAction。
+    expect(onActionBlock.contains('_runTapAction,'), isTrue);
     expect(
-      onActionBlock.contains('player.playOrPause()'),
+      methodBody(src, 'void _runTapAction(').contains('player.playOrPause()'),
       isTrue,
       reason: '鼠标单击播放/暂停行为不得丢失',
     );

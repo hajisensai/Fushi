@@ -393,7 +393,7 @@ void main() {
       // 根因守卫：旧实现桌面分支直接 `return buttonBarHeight`（56），那只是**可见轨道**
       // 所在高度。桌面 seek bar 的透明触摸热区高 36、被下压 16 骑按钮行上沿，热区上缘其实
       // 在 56 − 16 + 36 = 76 —— 比 56 高出 20px。字幕底缘停在 56（或默认基线 75）就压住这
-      // 条带，而字幕层在 Stack 上层且对 glyph 命中主动吸收指针（_GlyphPriorityHitTest，
+      // 条带，而字幕层在 Stack 上层且对 glyph 命中主动吸收指针（SubtitleGlyphHitArea，
       // BUG-838）→ 用户点进度条上缘 = 弹查词、seek 收不到指针（悬停缩略图却照常出现，
       // 因为 hover 走 non-opaque MouseRegion 不被吸收）。
       // scale=1.0：56 − 16 + 36 + 8 = 84。
