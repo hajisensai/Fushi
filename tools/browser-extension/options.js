@@ -613,6 +613,17 @@ async function refreshLookupPerfLogs() {
   output.scrollTop = output.scrollHeight;
 }
 
+// 「这个浏览器不支持的功能」：按能力检测逐条显示，文案由 data-i18n 负责。
+function renderCapabilities() {
+  const caps = self.FUSHI_CAPABILITIES && self.FUSHI_CAPABILITIES.detect(chrome);
+  if (!caps) return;
+  const show = (id, on) => { const el = $(id); if (el) el.hidden = !on; };
+  show('capabilitySidePanel', !caps.sidePanel);
+  show('capabilityTabCapture', !caps.tabCapture);
+  show('capabilityCard', !caps.sidePanel || !caps.tabCapture);
+}
+renderCapabilities();
+
 on('lookupPerfPanel', 'toggle', () => {
   if ($('lookupPerfPanel').open) refreshLookupPerfLogs();
 });

@@ -1112,11 +1112,11 @@
   // 既没有 sidePanel API，用户激活也不随 runtime 消息传到 service worker——页面内的按键/拖放
   // 因此永远开不了原生侧边栏。与其静默什么都不发生，不如直说唯一可用入口。
   var panelHintAt = 0;
-  function hintPanelOpen() {
+  function hintPanelOpen(unsupported) {
     var now = Date.now();
     if (now - panelHintAt < 3000) return; // 同一次操作只提示一次，避免连点刷屏
     panelHintAt = now;
-    toast(tr('panel_open_hint'));
+    toast(tr(unsupported ? 'panel_unsupported_hint' : 'panel_open_hint'));
   }
 
   // notify=true：这是用户显式的「打开侧边栏」动作，失败必须给可见提示。
@@ -1137,7 +1137,8 @@
       chrome.runtime.sendMessage({ type: 'openSubtitleSidePanel' }, function (resp) {
         var failed = true;
         try { failed = !!chrome.runtime.lastError || !resp || resp.ok !== true; } catch (_) {}
-        if (failed && notify) hintPanelOpen();
+        // 浏览器根本没有侧边栏（安卓）：指向页内抽屉，别让用户去点一个打不开侧边栏的图标。
+        if (failed && notify) hintPanelOpen(!!resp && resp.error === 'side-panel-unavailable');
       });
     } catch (_) { if (notify) hintPanelOpen(); }
     return false;

@@ -783,6 +783,12 @@
           </div>
           <h3 class="subgroup-heading" data-i18n="opt_connection_section_heading">连接与诊断</h3>
           <div class="diagnostics-stack">
+            <!-- 浏览器缺的能力（browser-capabilities.js 判定；都有时整块隐藏）。 -->
+            <div class="tip" id="capabilityCard" data-tone="info" hidden>
+              <strong data-i18n="opt_capability_title">这个浏览器不支持的功能</strong>
+              <p id="capabilitySidePanel" data-i18n="panel_unsupported_hint" hidden>这个浏览器没有侧边栏。</p>
+              <p id="capabilityTabCapture" data-i18n="ap_gen_no_recording_hint" hidden>这个浏览器不能录制标签页。</p>
+            </div>
             <details class="advanced" id="advancedConnection">
               <summary>
                 <span data-i18n="opt_advancedConnection_label">高级连接设置</span>
@@ -806,6 +812,7 @@
                   </span>
                 </label>
                 <p class="field-help" data-i18n="opt_connection_field_help">留空即使用 Fushi 安装助手写入的自动配置。</p>
+                <p class="field-help" data-i18n="opt_connection_lan_help">要连接另一台设备上的 Fushi，请填它的局域网地址、端口和密钥，并在那台设备的 Fushi API 设置里允许局域网访问。</p>
                 <div class="button-row">
                   <button class="primary-button" id="save" type="submit" data-i18n="opt_save_button">保存并检测</button>
                   <button class="text-button" id="reset" type="button" data-i18n="opt_reset_button">恢复自动配置</button>
@@ -858,6 +865,7 @@
   <script src="subtitle-mask.js"></script>
   <script src="connection-diagnostics.js"></script>
   <script src="self-update.js"></script>
+  <script src="browser-capabilities.js"></script>
   <script src="options.js"></script>
 </body>
 </html>

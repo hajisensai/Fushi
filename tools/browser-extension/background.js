@@ -1,6 +1,6 @@
 // TODO-1087：自动配置默认值。app 安装助手在解压时把当前 server 真值写进 fushi-defaults.js，
 // 于是加载已解压扩展后无需手填。用户仍可在 options 手动覆盖（chrome.storage.local 优先于默认）。
-try { importScripts('fushi-defaults.js', 'auto-config.js', 'locales/en.js', 'i18n.js', 'connection-diagnostics.js', 'mine-outcome.js', 'self-update.js', 'site-cookie-export.js', 'dict-media-key.js', 'profile-selection.js'); } catch (_) { /* 缺省文件时回落硬编码默认 */ }
+try { importScripts('fushi-defaults.js', 'auto-config.js', 'locales/en.js', 'i18n.js', 'connection-diagnostics.js', 'mine-outcome.js', 'self-update.js', 'site-cookie-export.js', 'dict-media-key.js', 'browser-capabilities.js', 'profile-selection.js'); } catch (_) { /* 缺省文件时回落硬编码默认 */ }
 const FUSHI_DEFAULTS =
     (self.FUSHI_DEFAULTS) || { host: '127.0.0.1', port: 19633, token: '' };
 // 自动配置的连接三元组。初值 = SW 启动时 importScripts 读到的 fushi-defaults.js；app 改密钥 /
@@ -1249,6 +1249,11 @@ async function fushiRunYoutubeQueue(toastTabId) {
   fushiToastTab(toastTabId, summary, { openSettings: !!(firstNotice && firstNotice.settingsFixable) });
 }
 
+// 能不能录标签页（Netflix 制卡的前提；安卓浏览器没有 tabCapture）。
+function fushiCanRecordTab() {
+  return !self.FUSHI_CAPABILITIES || self.FUSHI_CAPABILITIES.detect(chrome).tabCapture;
+}
+
 async function fushiIconClick(tab) {
   const got = await chrome.storage.local.get(['fushiQueue', 'fushiNfBatch']);
   if (got.fushiNfBatch && got.fushiNfBatch.active) {
@@ -1261,7 +1266,8 @@ async function fushiIconClick(tab) {
   const q = Array.isArray(got.fushiQueue) ? got.fushiQueue : [];
   // 与 action-popup.js fushiGenButtonState 同判据：只有「在 Netflix 页且有 Netflix 待生成项」才
   // 录 Netflix；其余一律在这里跑 YouTube 队列（不需要视频页，任何 tab 都行）。
-  if (!(fushiIsNetflixUrl(url) && q.some((it) => it && it.site === 'netflix' && it.netflixId && self.fushiQueueItemPending(it)))) {
+  // 浏览器不能录标签页时同样只剩 YouTube 这一条。
+  if (!(fushiCanRecordTab() && fushiIsNetflixUrl(url) && q.some((it) => it && it.site === 'netflix' && it.netflixId && self.fushiQueueItemPending(it)))) {
     await fushiRunYoutubeQueue(tab.id);
     return;
   }
@@ -1542,7 +1548,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   // 「打开扩展设置」：content script 里 chrome.runtime.openOptionsPage 不可用（只在扩展页面
   // 上下文存在），故页面侧（字幕面板齿轮、报错 toast）统一发这条消息，由 SW 代开。
   if (msg && msg.type === 'openOptions') {
-    try { chrome.runtime.openOptionsPage(); } catch (_) {}
+    // 打不开（部分移动端浏览器）时退回普通标签页。
+    const openInTab = () => {
+      try { chrome.tabs.create({ url: chrome.runtime.getURL('options.html') }); } catch (_) {}
+    };
+    try {
+      const opened = chrome.runtime.openOptionsPage();
+      if (opened && typeof opened.catch === 'function') opened.catch(openInTab);
+    } catch (_) { openInTab(); }
     sendResponse({ ok: true });
     return true;
   }
