@@ -33,6 +33,9 @@ library;
 
 import 'dart:io';
 
+import 'package:analyzer/dart/analysis/utilities.dart';
+import 'package:analyzer/dart/ast/ast.dart';
+import 'package:analyzer/dart/ast/visitor.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_corpus.dart';
@@ -158,6 +161,82 @@ const Map<String, String> kCustomFileTypeAllowlist = <String, String>{
   'lib/src/pages/implementations/texthooker_page.dart':
       'galgame exe / LunaHook tsv：Windows 专属（见 galgame SOP）',
 };
+
+/// 整个入口仅桌面可达、因此文件内无行内平台分流的不带 `bytes:` 的 `saveFile` 调用点。
+/// **只减不增**（BUG-6324）：移动端（Android / iOS）调用不带 `bytes:` 的 `FilePicker.saveFile`
+/// 会直接抛 `ArgumentError('Bytes are required on Android & iOS when saving a file.')`。
+const Map<String, String> kDesktopOnlySaveFileAllowlist = <String, String>{
+  'lib/src/pages/implementations/texthooker_page.dart':
+      'galgame LunaHook 导出：Windows 专属入口（见 galgame SOP）',
+  'lib/src/media/privacy/media_backup_dialog.dart':
+      '加密音乐备份入口在 settings_schema_media_privacy.dart 以 visible: (_) => isDesktopPlatform 守门',
+};
+
+/// 判断包含 `.saveFile(...)` 的作用域内是否已有桌面平台守卫（`isDesktopPlatform` /
+/// `isDesktop` / `_isDesktop` / `savesToFile` / `Platform.isWindows|isAndroid|isIOS` /
+/// `ImageSaveDestination.file`）。
+final RegExp _kSaveFileDesktopGuardPattern = RegExp(
+  r'\b(?:'
+  r'isDesktopPlatform|isDesktop|_isDesktop|savesToFile|'
+  r'ImageSaveDestination\.file|'
+  r'Platform\.(?:isAndroid|isIOS|isWindows|isMacOS|isLinux)'
+  r')\b',
+);
+
+/// 收集 [source] 中所有不带 `bytes:` 命名参数的 `.saveFile(...)` 调用行号，返回缺少
+/// 桌面平台守卫的调用列表。
+({int totalWithoutBytes, List<int> unguardedLines})
+_auditSaveFileCallsWithoutBytes(String source) {
+  final CompilationUnit unit = parseString(
+    content: source,
+    throwIfDiagnostics: false,
+  ).unit;
+  final _SaveFileVisitor visitor = _SaveFileVisitor(unit);
+  unit.accept(visitor);
+  return (
+    totalWithoutBytes: visitor.totalWithoutBytes,
+    unguardedLines: visitor.unguardedLines,
+  );
+}
+
+class _SaveFileVisitor extends RecursiveAstVisitor<void> {
+  _SaveFileVisitor(this.unit);
+
+  final CompilationUnit unit;
+  int totalWithoutBytes = 0;
+  final List<int> unguardedLines = <int>[];
+
+  @override
+  void visitMethodInvocation(MethodInvocation node) {
+    if (node.methodName.name == 'saveFile') {
+      final bool passesBytes = node.argumentList.arguments.any(
+        (Argument arg) => arg is NamedArgument && arg.name.lexeme == 'bytes',
+      );
+      if (!passesBytes) {
+        totalWithoutBytes++;
+        if (!_hasDesktopGuardInScope(node)) {
+          unguardedLines.add(unit.lineInfo.getLocation(node.offset).lineNumber);
+        }
+      }
+    }
+    super.visitMethodInvocation(node);
+  }
+
+  static bool _hasDesktopGuardInScope(AstNode node) {
+    for (AstNode? p = node.parent; p != null; p = p.parent) {
+      if (p is MethodDeclaration || p is FunctionDeclaration) {
+        if (_kSaveFileDesktopGuardPattern.hasMatch(p.toSource())) return true;
+        // 私有方法（例如 PlatformImageFileSaver._saveAs）可能由同类的公开分支调用，
+        // 向上再看外层类声明。
+        continue;
+      }
+      if (p is ClassDeclaration) {
+        return _kSaveFileDesktopGuardPattern.hasMatch(p.toSource());
+      }
+    }
+    return false;
+  }
+}
 
 /// 扫 `lib/` 下所有 .dart，返回调用了 `.<member>(` 的文件相对路径集合。
 ///
@@ -378,8 +457,52 @@ void main() {
       ...kDirectoryPickerAllowlist.keys,
       ...kFilePickerAllowlist.keys,
       ...kCustomFileTypeAllowlist.keys,
+      ...kDesktopOnlySaveFileAllowlist.keys,
     ]) {
       expect(File(path).existsSync(), isTrue, reason: '$path 不存在');
+    }
+  });
+
+  test('BUG-6324：lib/ 下所有不带 bytes: 的 saveFile 调用必须有桌面平台守卫或登记为仅桌面入口', () {
+    final List<String> offenders = <String>[];
+    final Set<String> allowlistStillCalling = <String>{};
+    int checkedWithoutBytes = 0;
+
+    for (final SourceFile file in _scannedDartFiles()) {
+      if (kPickerImplementationLayer.contains(file.path)) continue;
+      if (!file.maskedScriptLines.contains('saveFile')) continue;
+      final (:int totalWithoutBytes, :List<int> unguardedLines) =
+          _auditSaveFileCallsWithoutBytes(file.text);
+      checkedWithoutBytes += totalWithoutBytes;
+      if (totalWithoutBytes > 0 &&
+          kDesktopOnlySaveFileAllowlist.containsKey(file.path)) {
+        allowlistStillCalling.add(file.path);
+        continue;
+      }
+      for (final int line in unguardedLines) {
+        offenders.add('${file.path}:$line');
+      }
+    }
+
+    expect(
+      checkedWithoutBytes,
+      greaterThan(15),
+      reason: '扫描规模哨兵：不带 bytes: 的 saveFile 调用点应超过 15 处',
+    );
+    expect(
+      offenders,
+      isEmpty,
+      reason:
+          'Android / iOS 调用不带 bytes: 的 FilePicker.saveFile 会抛 ArgumentError。'
+          '请用桌面平台分支（isDesktopPlatform）+ 移动端 FushiShare.shareFiles 交付，'
+          '或显式传 bytes:（仅适合极小文件）。违规点：\n${offenders.join('\n')}',
+    );
+    for (final String path in kDesktopOnlySaveFileAllowlist.keys) {
+      expect(
+        allowlistStillCalling,
+        contains(path),
+        reason: '$path 已不再有不带 bytes: 的 saveFile 调用，请把它从白名单移除（只减不增）。',
+      );
     }
   });
 }
