@@ -18,6 +18,8 @@
 /// reused by the reader chrome + its guards.
 library;
 
+import 'dart:math' as math;
+
 import 'package:flutter/painting.dart';
 
 /// Clamps a stored auto-hide duration (milliseconds) into a sane range. `0` is
@@ -57,6 +59,16 @@ const double kTopProgressPillVerticalPadding = 3;
 ///    that BUG-547 added but forgot to reserve for.
 const double kTopProgressStripHeight =
     kTopProgressFontSize * 1.5 + 2 * kTopProgressPillVerticalPadding;
+
+/// 顶部进度信息条在当前 [textScaler] 下的预留高度：1.0x 严格返回
+/// [kTopProgressStripHeight]，无障碍大字号下随文字行盒同步扩容防止遮字。
+double readerScaledTopProgressStripHeight(TextScaler textScaler) {
+  final double scaledLine = textScaler.scale(kTopProgressFontSize) * 1.5;
+  return math.max(
+    kTopProgressStripHeight,
+    (scaledLine + 2 * kTopProgressPillVerticalPadding).ceilToDouble(),
+  );
+}
 
 /// Reserved height (logical px) for the top progress strip.
 ///

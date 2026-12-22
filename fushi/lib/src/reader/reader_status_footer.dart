@@ -50,6 +50,13 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 /// 是 chrome 的铁律（见 reader_chrome_floating.dart 文件头）。
 const double kReaderStatusFooterHeight = 28;
 
+/// 底部状态行在当前 [textScaler] 下的实渲 / 预留高度：1.0x 严格等于
+/// [kReaderStatusFooterHeight]，无障碍大字号（1.5x–2.0x）下按实际行盒同步扩容避免裁字。
+double readerScaledStatusFooterHeight(TextScaler textScaler) {
+  final double scaledLine = textScaler.scale(kReaderStatusFooterFontSize) * 1.2;
+  return math.max(kReaderStatusFooterHeight, (scaledLine + 12).ceilToDouble());
+}
+
 /// 悬浮形态（[ReaderStatusFooter.floating]）读数胶囊离窗口底边的外边距：胶囊是浮在
 /// 正文上的悬浮件，不能贴着窗口底边（无系统底 inset 的桌面窗口里会被切掉半截阴影、
 /// 看着像被挤出窗外，10-06 反馈）。有更大的系统底 inset 时以 inset 为准。
@@ -816,10 +823,16 @@ class _ReaderStatusFooterState extends State<ReaderStatusFooter>
         widget.showSpeed ||
         widget.showProgress;
     final Color muted = widget.textColor.withValues(alpha: 0.55);
+    final TextScaler textScaler =
+        MediaQuery.maybeTextScalerOf(context) ?? TextScaler.noScaling;
+    final double effectiveHeight = math.max(
+      widget.height,
+      readerScaledStatusFooterHeight(textScaler),
+    );
     final double bandHeight = readerStatusFooterBandHeight(
       footerReserve: readerStatusFooterPaintedHeight(
         floating: widget.floating,
-        height: widget.height,
+        height: effectiveHeight,
       ),
       bottomInset: widget.bottomInset,
     );
@@ -832,7 +845,12 @@ class _ReaderStatusFooterState extends State<ReaderStatusFooter>
           height: bandHeight,
           child: Padding(
             // 读数行贴带顶，多出的安全区在读数之下（BUG-2470）。
-            padding: EdgeInsets.fromLTRB(16, 0, 16, bandHeight - widget.height),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              0,
+              16,
+              bandHeight - effectiveHeight,
+            ),
             child: LayoutBuilder(
               builder: (BuildContext context, BoxConstraints constraints) {
                 final ({String? start, String? center, String? end})? slots =
@@ -855,8 +873,8 @@ class _ReaderStatusFooterState extends State<ReaderStatusFooter>
                   color: muted,
                   statsPaused: widget.statsPaused,
                   pausedColor: widget.textColor,
-                  clockSize: widget.height,
-                  rowHeight: widget.height,
+                  clockSize: effectiveHeight,
+                  rowHeight: effectiveHeight,
                   maxWidth:
                       readoutsMaxWidth -
                       (widget.floating ? 2 * _pillPadding : 0),
@@ -996,7 +1014,7 @@ class ReaderStatusReadouts extends StatelessWidget {
     final TextStyle style = TextStyle(
       fontSize: kReaderStatusFooterFontSize,
       color: color,
-      height: 1.0,
+      height: 1.2,
       fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
     );
     final TextScaler scaler =

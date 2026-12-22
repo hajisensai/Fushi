@@ -629,8 +629,10 @@ window.fushiReader = Object.assign({
     var fullTurnBox = (scrollEl.getBoundingClientRect().width || scrollEl.clientWidth
         || this.pageWidth || window.innerWidth) - pl - pr;
     var gap = parseFloat(cs.rowGap) || 0;
+    var fontFloor = parseFloat(cs.fontSize) || 1;
     var pageBox = parseFloat(cs.columnHeight);
-    if (!(pageBox > 0)) pageBox = Math.max(1, (fullTurnBox - gap) / 2);
+    if (!(pageBox > 0)) pageBox = Math.max(fontFloor, (fullTurnBox - gap) / 2);
+    pageBox = Math.max(fontFloor, pageBox);
     var pages = Math.max(1, Math.round((fullTurnBox + gap) / (pageBox + gap)));
     var pageStep = pages * (pageBox + gap);
     var totalSize = scrollEl.scrollWidth;
@@ -1537,18 +1539,53 @@ window.fushiReader = Object.assign({
       if (self._geometryReanchorToken === token) self._settleGeometryReanchor();
     });
   },
-  setChromeInsets: function(topPx, bottomPx) {
+  // 一屏两栏（横排双页 / 竖排对开）时把 (可用宽 − (N−1)·gap) 除以 N 的余数并进右边距，
+  // 每栏宽度就是整数。浏览器按 1/64px 取整摆列，getComputedStyle 给的列宽却不是那个取整
+  // 后的数，带小数的列宽每列差一点点，整章累积下来后面的页会越翻越偏（Chrome 实测 1000px
+  // 宽、边距 50.37px、460 列偏 4.9px，正文被裁进页边）。每次从 __fushiReaderBaseMargins
+  // 重算，不累积。
+  _snapMultiColumnMargin: function() {
+    var base = window.__fushiReaderBaseMargins;
+    if (!base || !(base.w > 0)) return;
+    var cs = getComputedStyle(document.body);
+    var vertical = this.isVertical();
+    var isSpread = vertical && cs.columnWrap === 'wrap';
+    var cols = isSpread ? 2 : parseInt(cs.columnCount, 10);
+    var root = document.documentElement;
+    if (!(cols >= 2)) {
+      root.style.setProperty('--reader-margin-right', base.mr + 'px');
+      return;
+    }
+    var gap = isSpread ? (parseFloat(cs.rowGap) || 0) : (parseFloat(cs.columnGap) || 0);
+    var cl = parseFloat(root.style.getPropertyValue('--chrome-left-inset')) || 0;
+    var cr = parseFloat(root.style.getPropertyValue('--chrome-right-inset')) || 0;
+    var avail = base.w - base.ml - base.mr - cl - cr - (cols - 1) * gap;
+    if (!(avail > cols)) {
+      root.style.setProperty('--reader-margin-right', base.mr + 'px');
+      return;
+    }
+    var rem = avail - Math.floor(avail / cols) * cols;
+    root.style.setProperty('--reader-margin-right', (base.mr + rem) + 'px');
+  },
+  setChromeInsets: function(topPx, bottomPx, leftPx, rightPx) {
     // 无几何变化时不采样、不重锚（BUG-2652）。已有回调负责串行重排，期间不读瞬态页首。
-    if (this._chromeInsetsUnchanged(topPx, bottomPx)) return;
+    if (this._chromeInsetsUnchanged(topPx, bottomPx, leftPx, rightPx)) return;
     var inFlight = this._reanchorPending === true;
     var anchor = inFlight ? null : this._captureGeometryReanchorAnchor();
     document.documentElement.style.setProperty('--chrome-top-inset', topPx + 'px');
     document.documentElement.style.setProperty('--chrome-bottom-inset', bottomPx + 'px');
+    if (leftPx !== undefined) {
+      document.documentElement.style.setProperty('--chrome-left-inset', leftPx + 'px');
+    }
+    if (rightPx !== undefined) {
+      document.documentElement.style.setProperty('--chrome-right-inset', rightPx + 'px');
+    }
     // Chrome insets participate in the paginated column-width/pageStep CSS.
     // Cached min/max bounds were built against the previous pitch; retaining
     // them can stop pagination before the final columns after the bottom bar
     // changes. Invalidate even when a re-anchor is already in flight.
     this.paginationMetrics = null;
+    this._snapMultiColumnMargin();
     // The image max box (--fushi-image-max-width/height) is the body content
     // box, which the chrome insets just shrank/grew. initialize() sized it
     // against the initial insets (before the bottom bar / header occupied
@@ -1581,6 +1618,7 @@ window.fushiReader = Object.assign({
     if (!this.didInitialize) { if (styleEl) styleEl.textContent = css; return -1; }
     if (this._reanchorPending === true) {
       if (styleEl) styleEl.textContent = css;
+      this._snapMultiColumnMargin();
       this._resetImageMaxVars();
       return -1;
     }
@@ -1590,6 +1628,7 @@ window.fushiReader = Object.assign({
     var hint = this.getPagePosition(this.getScrollContext());
     if (styleEl) styleEl.textContent = css;
     if (this.paginationMetrics !== undefined) this.paginationMetrics = null;
+    this._snapMultiColumnMargin();
     this._resetImageMaxVars();
     if (charOffset < 0) return -1;
     this._setReanchorPending(true);
@@ -1657,6 +1696,8 @@ window.fushiReader = Object.assign({
     this.perfMark('initStart');
     document.documentElement.style.setProperty('--chrome-top-inset', C.chromeTopInset + 'px');
     document.documentElement.style.setProperty('--chrome-bottom-inset', C.chromeBottomInset + 'px');
+    document.documentElement.style.setProperty('--chrome-left-inset', (Number(C.chromeLeftInset) || 0) + 'px');
+    document.documentElement.style.setProperty('--chrome-right-inset', (Number(C.chromeRightInset) || 0) + 'px');
     R.initViewport();
 
     // TODO-736 B-1：存图片宽比值供 _resetImageMaxVars 读（_sharedJs 不插值，见那里注释）。
@@ -1670,6 +1711,7 @@ window.fushiReader = Object.assign({
     var viewportHeight = dartH || window.innerHeight;
     var pageHeight = viewportHeight + K.bottomOverlapPx;
     window.__fushiApplyReaderMargins(pageWidth, viewportHeight);
+    this._snapMultiColumnMargin();
     console.log('[FushiInit] dartW=' + dartW + ' dartH=' + dartH
       + ' innerW=' + window.innerWidth + ' innerH=' + window.innerHeight
       + ' usedW=' + pageWidth + ' usedH=' + pageHeight + ' viewportH=' + viewportHeight);
@@ -1721,6 +1763,7 @@ window.fushiReader = Object.assign({
     document.documentElement.style.setProperty('--reader-viewport-height', newViewportHeight + 'px');
     document.documentElement.style.setProperty('--page-width', newWidth + 'px');
     window.__fushiApplyReaderMargins(newWidth, newViewportHeight);
+    this._snapMultiColumnMargin();
     this._resetImageMaxVars();
     this.pageHeight = newHeight;
     this.viewportHeight = newViewportHeight;

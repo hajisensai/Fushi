@@ -13,19 +13,33 @@ void main() {
   ReaderViewportController controller({VoidCallback? onResizeSettled}) =>
       ReaderViewportController(onResizeSettled: onResizeSettled ?? () {});
 
-  test('系统 inset：只在上下 inset 变了时报告变化', () {
+  test('系统 inset：四边安全区（含横屏左右刘海）任一变化都报告并保存', () {
     final ReaderViewportController vp = controller();
     expect(vp.adoptSystemInsets(EdgeInsets.zero), isFalse);
     expect(vp.adoptSystemInsets(const EdgeInsets.only(top: 24)), isTrue);
     expect(vp.topInset, 24);
     expect(vp.bottomInset, 0);
+    expect(vp.leftInset, 0);
+    expect(vp.rightInset, 0);
+    // 横屏安全区（left / right）参与正文排版并透传给 WebView。
     expect(
       vp.adoptSystemInsets(const EdgeInsets.only(top: 24, left: 10)),
+      isTrue,
+    );
+    expect(vp.leftInset, 10);
+    expect(
+      vp.adoptSystemInsets(const EdgeInsets.only(top: 24, left: 10, right: 44)),
+      isTrue,
+    );
+    expect(vp.rightInset, 44);
+    expect(
+      vp.adoptSystemInsets(const EdgeInsets.only(top: 24, left: 10, right: 44)),
       isFalse,
-      reason: '左右 inset 不参与正文排版',
     );
     expect(
-      vp.adoptSystemInsets(const EdgeInsets.only(top: 24, bottom: 16)),
+      vp.adoptSystemInsets(
+        const EdgeInsets.only(top: 24, bottom: 16, left: 10, right: 44),
+      ),
       isTrue,
     );
     expect(vp.bottomInset, 16);

@@ -1537,7 +1537,7 @@ class _OverviewStat extends StatelessWidget {
                 style: theme.textTheme.headlineSmall?.copyWith(
                   color: fg,
                   fontWeight: FontWeight.w700,
-                  height: 1.0,
+                  height: 1.2,
                   fontFeatures: const <FontFeature>[
                     FontFeature.tabularFigures(),
                   ],

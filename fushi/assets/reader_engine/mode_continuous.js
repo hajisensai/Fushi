@@ -63,6 +63,30 @@ window.fushiReader = Object.assign({
     document.documentElement.style.setProperty(
         '--fushi-continuous-height', this._visibleViewportHeight(fallback) + 'px');
   },
+  // 把当前已知的外框高度回喂给唯一写入点 `_applyContinuousHeight`，供 ResizeObserver、
+  // 图片解码完成与无缝邻章挂载在晚出现水平滚动条时立刻同步 `--fushi-continuous-height`。
+  _syncContinuousHeight: function() {
+    this._applyContinuousHeight(
+        this._contH || C.dartPageHeight || window.innerHeight);
+  },
+  // 读取四边 chrome / 安全区 inset（px），供 scrollToChapterEnd / scrollToTarget
+  // 把目标落进真实可视正文带而不是埋到顶栏 / 底栏 / 横屏刘海后面。
+  _chromeInsets: function() {
+    var root = document.documentElement;
+    var cs = window.getComputedStyle ? window.getComputedStyle(root) : null;
+    function read(prop) {
+      var v = (cs && cs.getPropertyValue(prop)) ||
+          (root && root.style ? root.style.getPropertyValue(prop) : '');
+      var n = parseFloat(v);
+      return Number.isFinite(n) && n > 0 ? n : 0;
+    }
+    return {
+      top: read('--chrome-top-inset'),
+      bottom: read('--chrome-bottom-inset'),
+      left: read('--chrome-left-inset'),
+      right: read('--chrome-right-inset')
+    };
+  },
 
 }, R.unpagedSemantics(), R.wholeDocumentSemantics(),
     R.sharedMethods(C), P.rubyGap(C), {
@@ -98,6 +122,20 @@ window.fushiReader = Object.assign({
     }
     if (last) {
       last.scrollIntoView({block: 'end', inline: 'nearest', behavior: 'instant'});
+      // 裸 scrollIntoView(block:'end') 对齐到物理视口边缘，底栏 / 竖排左侧安全区
+      // 会压住末行/末列；按实际 chrome inset 补滚出安全带。
+      var insets = this._chromeInsets();
+      var afterRect = last.getBoundingClientRect();
+      if (this.isVertical()) {
+        if (insets.left > 0 && afterRect.left < insets.left) {
+          window.scrollBy({left: afterRect.left - insets.left, top: 0, behavior: 'instant'});
+        }
+      } else {
+        var bottomLimit = window.innerHeight - insets.bottom;
+        if (insets.bottom > 0 && afterRect.bottom > bottomLimit) {
+          window.scrollBy({left: 0, top: afterRect.bottom - bottomLimit, behavior: 'instant'});
+        }
+      }
     } else {
       this._writeContinuousScroll(this.isVertical() ? -1e9 : 1e9);
     }
@@ -189,18 +227,25 @@ window.fushiReader = Object.assign({
     var followBehavior = function(delta, viewport) {
       return Math.abs(delta) > viewport ? 'auto' : behavior;
     };
+    var insets = this._chromeInsets();
     if (wm.startsWith('vertical')) {
       var vw = window.innerWidth;
-      var safe = vw * margin;
-      if (rect.left >= safe && rect.right <= vw - safe) return false;
-      var dx = (wm === 'vertical-rl') ? rect.right - (vw - safe) : rect.left - safe;
-      window.scrollBy({left: dx, behavior: followBehavior(dx, vw)});
+      var visibleW = Math.max(1, vw - insets.left - insets.right);
+      var safeX = visibleW * margin;
+      var leftSafe = insets.left + safeX;
+      var rightSafe = vw - insets.right - safeX;
+      if (rect.left >= leftSafe && rect.right <= rightSafe) return false;
+      var dx = (wm === 'vertical-rl') ? rect.right - rightSafe : rect.left - leftSafe;
+      window.scrollBy({left: dx, behavior: followBehavior(dx, visibleW)});
     } else {
       var vh = window.innerHeight;
-      var safe = vh * margin;
-      if (rect.top >= safe && rect.bottom <= vh - safe) return false;
-      var dy = rect.top - safe;
-      window.scrollBy({top: dy, behavior: followBehavior(dy, vh)});
+      var visibleH = Math.max(1, vh - insets.top - insets.bottom);
+      var safeY = visibleH * margin;
+      var topSafe = insets.top + safeY;
+      var bottomSafe = vh - insets.bottom - safeY;
+      if (rect.top >= topSafe && rect.bottom <= bottomSafe) return false;
+      var dy = rect.top - topSafe;
+      window.scrollBy({top: dy, behavior: followBehavior(dy, visibleH)});
     }
     return true;
   },
@@ -724,9 +769,9 @@ window.fushiReader = Object.assign({
     }
     this._settleAndNotify();
   },
-  setChromeInsets: function(topPx, bottomPx) {
+  setChromeInsets: function(topPx, bottomPx, leftPx, rightPx) {
     // BUG-2652：同分页版——无变化不采样、不重锚（见 _chromeInsetsUnchanged）。
-    if (this._chromeInsetsUnchanged(topPx, bottomPx)) return;
+    if (this._chromeInsetsUnchanged(topPx, bottomPx, leftPx, rightPx)) return;
     // See the paginated setChromeInsets: re-anchoring is serialised through the
     // shared _reanchorPending flag so a transiently reset scrollTop (from a
     // previous inset/size change's relayout) is never sampled as the chapter
@@ -738,6 +783,12 @@ window.fushiReader = Object.assign({
     var scrollBefore = inFlight ? 0 : this._readContinuousScroll();
     document.documentElement.style.setProperty('--chrome-top-inset', topPx + 'px');
     document.documentElement.style.setProperty('--chrome-bottom-inset', bottomPx + 'px');
+    if (leftPx !== undefined) {
+      document.documentElement.style.setProperty('--chrome-left-inset', leftPx + 'px');
+    }
+    if (rightPx !== undefined) {
+      document.documentElement.style.setProperty('--chrome-right-inset', rightPx + 'px');
+    }
     // Same as the paginated shell: the insets are part of the body padding, so
     // the image max box must be re-derived from the new content box.
     this._resetImageMaxVars();
@@ -884,23 +935,44 @@ window.fushiReader = Object.assign({
     this.perfMark('initStart');
     document.documentElement.style.setProperty('--chrome-top-inset', C.chromeTopInset + 'px');
     document.documentElement.style.setProperty('--chrome-bottom-inset', C.chromeBottomInset + 'px');
+    document.documentElement.style.setProperty('--chrome-left-inset', (Number(C.chromeLeftInset) || 0) + 'px');
+    document.documentElement.style.setProperty('--chrome-right-inset', (Number(C.chromeRightInset) || 0) + 'px');
     R.initViewport();
 
     // TODO-736 B-1：存图片宽比值供 _resetImageMaxVars 读（_sharedJs 不插值，见那里注释）。
     this._imageWidthRatio = K.imageWidthRatio;
     var dartH = C.dartPageHeight;
     var contHeight = dartH || window.innerHeight;
-    window.__fushiApplyReaderMargins(C.dartPageWidth || window.innerWidth, contHeight);
+    var contWidth = C.dartPageWidth || window.innerWidth;
+    this._contH = contHeight;
+    this._contW = contWidth;
+    window.__fushiApplyReaderMargins(contWidth, contHeight);
     // BUG-2013：写进 CSS 的必须是扣掉水平滚动条的可视高度，不是视口外框高度。
     this._applyContinuousHeight(contHeight);
     var __imgBox = this._imageMaxBox();
     document.documentElement.style.setProperty('--fushi-image-max-width', __imgBox.w + 'px');
     document.documentElement.style.setProperty('--fushi-image-max-height', __imgBox.h + 'px');
+    // 监听 documentElement 尺寸变化，字体/图片/无缝章晚加载拉出水平滚动条使
+    // clientHeight 缩小 8-15px 时立即同步 --fushi-continuous-height，防止竖排底字被裁。
+    if (typeof ResizeObserver === 'function' && !this._continuousHeightObserver) {
+      var selfObs = this;
+      var lastClientH = document.documentElement.clientHeight;
+      this._continuousHeightObserver = new ResizeObserver(function() {
+        var curH = document.documentElement.clientHeight;
+        if (curH === lastClientH) return;
+        lastClientH = curH;
+        selfObs._syncContinuousHeight();
+        selfObs._resetImageMaxVars();
+      });
+      this._continuousHeightObserver.observe(document.documentElement);
+    }
     var imagePromises = R.initImages(C);
 
     this.perfMark('initSyncDone');
     Promise.all(imagePromises).then(function() {
       window.fushiReader.perfMark('imagesReady');
+      window.fushiReader._syncContinuousHeight();
+      window.fushiReader._resetImageMaxVars();
       window.fushiReader.buildNodeOffsets();
       window.fushiReader.perfMark('offsetsBuilt');
       // TODO-627：图片可能在初次分页 metrics 建好之后才 decode 完。此前

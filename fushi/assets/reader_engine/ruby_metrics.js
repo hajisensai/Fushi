@@ -66,6 +66,15 @@
   }
   function probeRuby() {
     var list = window.fushiSelection.rubiesIn(document.body);
+    // 优先采样与正文 body 同字体族且同字号（±0.5px）的 <ruby>，避免拿 <h1> 或
+    // 装饰字体 .gfont 里的注音标定全章 --fushi-ruby-pull；若本章没有匹配正文的注音，
+    // 再回落到第一颗有效未跨栏的 <ruby>。
+    var bcs = null;
+    try { bcs = getComputedStyle(document.body); } catch (e) {}
+    var bodyFamily = bcs && bcs.fontFamily ? String(bcs.fontFamily) : '';
+    var bodySize = bcs ? parseFloat(bcs.fontSize) : NaN;
+    var matchBody = !!(bodyFamily && bodySize > 0);
+    var fallback = null;
     for (var i = 0; i < list.length && i < 50; i++) {
       var ruby = list[i];
       var rt = window.fushiSelection.rubyTextOf(ruby);
@@ -89,9 +98,17 @@
       range.setEnd(base, end);
       var br = singleRect(range.getClientRects());
       if (!br) continue;
-      return { ruby: ruby, rt: rt, rtRect: tr, baseRect: br };
+      var candidate = { ruby: ruby, rt: rt, rtRect: tr, baseRect: br };
+      if (!matchBody) return candidate;
+      var rcs = null;
+      try { rcs = getComputedStyle(ruby); } catch (e) {}
+      if (rcs && String(rcs.fontFamily || '') === bodyFamily &&
+          Math.abs(parseFloat(rcs.fontSize) - bodySize) <= 0.5) {
+        return candidate;
+      }
+      if (!fallback) fallback = candidate;
     }
-    return null;
+    return fallback;
   }
   // BUG-4936（反馈 HXZ2hLIoCi）：上面的拉力是按「注音边框盒底 = 基字内容区顶 − margin-block-end」算的
   // （WebKit 26 起成立：BUG-2472 的负 margin-block-start 只抵消流中高度、不动位置）。

@@ -1078,6 +1078,8 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     if (!root || !root.style) return;
     root.style.setProperty('--chrome-top-inset', (Number(C.chromeTopInset) || 0) + 'px');
     root.style.setProperty('--chrome-bottom-inset', (Number(C.chromeBottomInset) || 0) + 'px');
+    root.style.setProperty('--chrome-left-inset', (Number(C.chromeLeftInset) || 0) + 'px');
+    root.style.setProperty('--chrome-right-inset', (Number(C.chromeRightInset) || 0) + 'px');
     var pageWidth = Number(C.dartPageWidth) || window.innerWidth || 0;
     var pageHeight = Number(C.dartPageHeight) || window.innerHeight || 0;
     if (pageWidth > 0) root.style.setProperty('--page-width', pageWidth + 'px');
@@ -1516,6 +1518,53 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     this.stage.appendChild(root);
     return { root: root, content: content };
   },
+  // 返回 `.fushi-vn-screen` 扣掉四边 padding 后的内内容盒，消除 border-box / clientWidth
+  // 包含 padding 造成的过估（原测量盒允许正文溢出进页边距甚至被 overflow:hidden 裁切）。
+  _screenInnerBox: function(el) {
+    if (!el) return null;
+    var cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
+    var pl = cs ? (parseFloat(cs.paddingLeft) || 0) : 0;
+    var pr = cs ? (parseFloat(cs.paddingRight) || 0) : 0;
+    var pt = cs ? (parseFloat(cs.paddingTop) || 0) : 0;
+    var pb = cs ? (parseFloat(cs.paddingBottom) || 0) : 0;
+    var cw = Number(el.clientWidth) || Number(el.offsetWidth) || 0;
+    var ch = Number(el.clientHeight) || Number(el.offsetHeight) || 0;
+    var rect = el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+    var width = Math.max(0, cw - pl - pr);
+    var height = Math.max(0, ch - pt - pb);
+    var left = rect ? rect.left + pl : pl;
+    var right = rect ? rect.right - pr : left + width;
+    var top = rect ? rect.top + pt : pt;
+    var bottom = rect ? rect.bottom - pb : top + height;
+    if (!width && rect && rect.width) width = Math.max(0, right - left);
+    if (!height && rect && rect.height) height = Math.max(0, bottom - top);
+    return { left: left, right: right, top: top, bottom: bottom, width: width, height: height };
+  },
+  _updateScreenScrollable: function(screen, content) {
+    if (!this.screen || !this.screen.classList) return;
+    var scrollable = false;
+    if (screen && !screen.splittable && content) {
+      var inner = this._screenInnerBox(this.screen);
+      if (inner && inner.width > 0 && inner.height > 0) {
+        var sw = Number(content.scrollWidth) || 0;
+        var sh = Number(content.scrollHeight) || 0;
+        scrollable = sw > inner.width + 1 || sh > inner.height + 1;
+      }
+    }
+    this.screen.classList.toggle('fushi-vn-scrollable', scrollable);
+  },
+  // 滚轮先滚当前屏里放不下的内容；滚到头（或这屏放得下）返回 false，交给翻屏。
+  scrollOverflowingScreen: function(e) {
+    var el = this.screen;
+    if (!el || !el.classList || !el.classList.contains('fushi-vn-scrollable')) return false;
+    var delta = Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+    if (!delta) return false;
+    var alongY = el.scrollHeight > el.clientHeight + 1;
+    var before = alongY ? el.scrollTop : el.scrollLeft;
+    if (alongY) el.scrollTop = before + delta;
+    else el.scrollLeft = before + (this.isVertical() ? -delta : delta);
+    return Math.abs((alongY ? el.scrollTop : el.scrollLeft) - before) >= 1;
+  },
   measureScreenFits: function(screen, measurement) {
     if (!screen || !measurement || !measurement.content) return true;
     if (measurement.content.replaceChildren) {
@@ -1524,7 +1573,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
       while (measurement.content.firstChild) measurement.content.removeChild(measurement.content.firstChild);
     }
     measurement.content.appendChild(screen.render());
-    if (this.measurementScrollFits(measurement)) return true;
+    if (this.measurementScrollFits(measurement)) return this.annotationsInsideScreen(measurement);
     var bounds = this.measurementBounds(measurement);
     if (!bounds) return true;
     return this.renderedTextFitsBounds(measurement.content, bounds);
@@ -1533,14 +1582,13 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     var root = measurement && measurement.root;
     var content = measurement && measurement.content;
     if (!root || !content) return false;
-    var rootWidth = Number(root.clientWidth) || Number(root.offsetWidth) || 0;
-    var rootHeight = Number(root.clientHeight) || Number(root.offsetHeight) || 0;
-    var contentWidth = Number(content.clientWidth) || Number(content.offsetWidth) || rootWidth;
-    var contentHeight = Number(content.clientHeight) || Number(content.offsetHeight) || rootHeight;
-    var width = rootWidth && contentWidth ? Math.min(rootWidth, contentWidth) : rootWidth || contentWidth;
-    var height = rootHeight && contentHeight ? Math.min(rootHeight, contentHeight) : rootHeight || contentHeight;
-    var scrollWidth = Number(content.scrollWidth) || 0;
-    var scrollHeight = Number(content.scrollHeight) || 0;
+    var inner = this._screenInnerBox(root);
+    var rootWidth = inner ? inner.width : (Number(root.clientWidth) || Number(root.offsetWidth) || 0);
+    var rootHeight = inner ? inner.height : (Number(root.clientHeight) || Number(root.offsetHeight) || 0);
+    // 跟屏盒比，不跟内容盒自己比：行高比字体内容区矮时（行高 1.1 之类），字的上下沿会伸出
+    // 行盒，content.scrollHeight 恒比 clientHeight 大几像素，每一屏都判放不下、一路拆到一字一屏。
+    var width = rootWidth || Number(content.clientWidth) || Number(content.offsetWidth) || 0;
+    var height = rootHeight || Number(content.clientHeight) || Number(content.offsetHeight) || 0;
     if (!width || !height || !scrollWidth || !scrollHeight) return false;
     var tolerance = 1;
     return scrollWidth <= width + tolerance && scrollHeight <= height + tolerance;
@@ -1560,31 +1608,54 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
       };
     }
     if (!bounds.width && !bounds.height) return null;
-    if (measurement.root && measurement.root.getBoundingClientRect) {
-      var rootBounds = measurement.root.getBoundingClientRect();
-      if (rootBounds && (rootBounds.width || rootBounds.height)) {
+    if (measurement.root) {
+      var rootInner = this._screenInnerBox(measurement.root);
+      if (rootInner && (rootInner.width > 0 || rootInner.height > 0)) {
+        var left = Math.max(bounds.left, rootInner.left);
+        var right = Math.min(bounds.right, rootInner.right);
+        var top = Math.max(bounds.top, rootInner.top);
+        var bottom = Math.min(bounds.bottom, rootInner.bottom);
         if (this.isVertical()) {
           bounds = {
-            left: bounds.left,
-            right: bounds.right,
-            top: rootBounds.top,
-            bottom: rootBounds.bottom,
-            width: bounds.width,
-            height: rootBounds.bottom - rootBounds.top
+            left: left,
+            right: right,
+            top: rootInner.top,
+            bottom: rootInner.bottom,
+            width: Math.max(0, right - left),
+            height: Math.max(0, rootInner.bottom - rootInner.top)
           };
         } else {
           bounds = {
-            left: rootBounds.left,
-            right: rootBounds.right,
-            top: bounds.top,
-            bottom: bounds.bottom,
-            width: rootBounds.right - rootBounds.left,
-            height: bounds.height
+            left: rootInner.left,
+            right: rootInner.right,
+            top: top,
+            bottom: bottom,
+            width: Math.max(0, rootInner.right - rootInner.left),
+            height: Math.max(0, bottom - top)
           };
         }
       }
     }
     return bounds;
+  },
+  // 注音悬在行盒之外，不算进 scrollWidth/Height：正文刚好铺满一屏时，首行（竖排首列）的注音
+  // 会伸出屏盒被 overflow:hidden 切掉。比的是真正裁切的那条边（屏盒外沿）——伸进页边距不算。
+  annotationsInsideScreen: function(measurement) {
+    var root = measurement.root;
+    if (!root || !root.getBoundingClientRect || !measurement.content.querySelectorAll) return true;
+    var annotations = measurement.content.querySelectorAll('rt, rtc');
+    if (!annotations.length) return true;
+    var box = root.getBoundingClientRect();
+    if (!box || !box.width || !box.height) return true;
+    for (var i = 0; i < annotations.length; i++) {
+      var rects = annotations[i].getClientRects();
+      for (var j = 0; j < rects.length; j++) {
+        var r = rects[j];
+        if (r.left < box.left - 1 || r.right > box.right + 1 ||
+            r.top < box.top - 1 || r.bottom > box.bottom + 1) return false;
+      }
+    }
+    return true;
   },
   renderedTextFitsBounds: function(root, bounds) {
     var walker = this.createWalker(root);
@@ -2671,6 +2742,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     content.appendChild(this.screens[safeIndex].render());
     this.screen.appendChild(content);
     this.prewrapScreenSentenceAudioCues();
+    this._updateScreenScrollable(this.screens[safeIndex], content);
     this.centerScreenInk(content);
     if (fullyRevealed || this.revealSpeed <= 0) {
       this.revealComplete = true;
@@ -3491,10 +3563,12 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     }
     return found;
   },
-  // 屏上内容不动，只认领新下标并补做随可用盒变化的几何（墨迹居中、窄条层）。
+  // 屏上内容不动，只认领新下标并补做随可用盒变化的几何（溢出滚动、墨迹居中、窄条层）。
   keepCurrentScreenAt: function(index) {
     this.currentScreenIndex = index;
-    this.centerScreenInk(this.screen ? this.screen.firstElementChild : null);
+    var content = this.screen ? this.screen.firstElementChild : null;
+    this._updateScreenScrollable(this.screens && this.screens[index], content);
+    this.centerScreenInk(content);
     if (window.__fushiLanes) window.__fushiLanes.repaint();
     this.reportTextLeadsScreenCues(false);
   },
@@ -3575,7 +3649,7 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     var screen = this.screens && this.screens[this.currentScreenIndex];
     return screen ? this.screenEndCharCount(screen) : -1;
   },
-  setChromeInsets: function(topPx, bottomPx) {
+  setChromeInsets: function(topPx, bottomPx, leftPx, rightPx) {
     // BUG-1688：这里原来是 `return null` 的空壳，于是 Dart 侧
     // `_applyChromeInsets`（chrome.part.dart）每次下发的顶栏/底栏预留在 VN 下全部
     // 丢掉，`.fushi-vn-stage` 的 `var(--chrome-*-inset, 0px)` 恒取兜底 0px。
@@ -3588,12 +3662,23 @@ window.fushiReader = Object.assign({}, R.unpagedSemantics(), R.nonScrollingSeman
     // 变量，所以首次内容就绪的补发也在这里短路。
     var root = document.documentElement;
     if (root && root.style) {
-      if (root.style.getPropertyValue('--chrome-top-inset') === (Number(topPx) || 0) + 'px' &&
-          root.style.getPropertyValue('--chrome-bottom-inset') === (Number(bottomPx) || 0) + 'px') {
+      var sameTop = root.style.getPropertyValue('--chrome-top-inset') === (Number(topPx) || 0) + 'px';
+      var sameBottom = root.style.getPropertyValue('--chrome-bottom-inset') === (Number(bottomPx) || 0) + 'px';
+      var sameLeft = leftPx === undefined ||
+          root.style.getPropertyValue('--chrome-left-inset') === (Number(leftPx) || 0) + 'px';
+      var sameRight = rightPx === undefined ||
+          root.style.getPropertyValue('--chrome-right-inset') === (Number(rightPx) || 0) + 'px';
+      if (sameTop && sameBottom && sameLeft && sameRight) {
         return null;
       }
       root.style.setProperty('--chrome-top-inset', (Number(topPx) || 0) + 'px');
       root.style.setProperty('--chrome-bottom-inset', (Number(bottomPx) || 0) + 'px');
+      if (leftPx !== undefined) {
+        root.style.setProperty('--chrome-left-inset', (Number(leftPx) || 0) + 'px');
+      }
+      if (rightPx !== undefined) {
+        root.style.setProperty('--chrome-right-inset', (Number(rightPx) || 0) + 'px');
+      }
     }
     this.refitScreensToCurrentViewport();
     return null;
