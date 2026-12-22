@@ -165,6 +165,7 @@ import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service.dart'
         AppVideoSubtitleTargetNotFound;
 import 'package:fushi/src/media/video/subtitle/app_video_subtitle_service_entry.dart'
     show appVideoSubtitleService;
+import 'package:fushi/src/media/video/subtitle/video_subtitle_glossary_selector.dart';
 import 'package:fushi/src/media/video/subtitle/video_subtitle_generate_sheet.dart'
     show PrefsRepoVideoSubtitleGeneratePrefs, showVideoSubtitleGenerateSheet;
 import 'package:fushi/src/pages/implementations/ai_settings_route.dart'
@@ -1713,6 +1714,29 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
       target: target,
       prefs: PrefsRepoVideoSubtitleGeneratePrefs(appModel.prefsRepo),
       openAiSettings: pushAiSettingsPage,
+    );
+  }
+
+  /// 改选合集 / 单集的字幕专名表（选择器自己存下选择；这里只解析目标）。
+  Future<void> _selectSubtitleGlossary(
+    Future<AppVideoSubtitleTarget> Function(AppVideoSubtitleService service)
+    resolve,
+  ) async {
+    final AppVideoSubtitleService service = appVideoSubtitleService(
+      ProviderScope.containerOf(context, listen: false).read(appProvider),
+    );
+    final AppVideoSubtitleTarget target;
+    try {
+      target = await resolve(service);
+    } on AppVideoSubtitleTargetNotFound {
+      // 合集 / 视频在这期间被删掉了：没有可记选择的对象。
+      return;
+    }
+    if (!mounted) return;
+    await showVideoSubtitleGlossarySelector(
+      context: context,
+      service: service,
+      target: target,
     );
   }
 
@@ -3391,6 +3415,14 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
                     group: DialogActionGroup.organize,
                     onPressed: () => pick(_EpisodeMenuAction.organizeFilenames),
                   ),
+                // 这一集生成字幕用哪份专名表：默认继承合集，可单独选。
+                if (episode.local != null && isAsrSupported)
+                  DialogListAction(
+                    label: t.video_subtitle_glossary_select,
+                    icon: FushiIcons.checklist,
+                    group: DialogActionGroup.organize,
+                    onPressed: () => pick(_EpisodeMenuAction.subtitleGlossary),
+                  ),
                 // 集级 UserVerified（Shoko）：把这个文件钉到规范作品的某一季某一集，之后
                 // 每次刮削都保留。只对本地文件、且合集已刮出剧集作品时出现。
                 if (episode.local != null && _canonicalWork?.mediaType == 'tv')
@@ -3479,6 +3511,10 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
         await _moveToSection(<CollectionEpisodeSlot>[episode]);
       case _EpisodeMenuAction.removeFromCollection:
         await _removeEpisode(episode);
+      case _EpisodeMenuAction.subtitleGlossary:
+        await _selectSubtitleGlossary(
+          (AppVideoSubtitleService s) => s.resolveBook(local!.bookUid),
+        );
       case _EpisodeMenuAction.organizeFilenames:
         await widget.onOrganizeFilenames?.call(<String>[local!.bookUid]);
         if (mounted) await _reload();
@@ -3852,6 +3888,12 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
       case _CollectionManageAction.generateJaSubtitles:
         await _generateSeasonJaSubtitles();
         return;
+      case _CollectionManageAction.subtitleGlossary:
+        await _selectSubtitleGlossary(
+          (AppVideoSubtitleService s) =>
+              s.resolveCollection(widget.collection.id),
+        );
+        return;
       case _CollectionManageAction.renameEpisodes:
         await _renameEpisodesFromScrape();
         return;
@@ -4064,6 +4106,14 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
           FushiIcons.ai,
           t.video_subtitle_ai_generate_season_title,
           enabled: _members.isNotEmpty || _remoteMembers.isNotEmpty,
+        ),
+      // 合集共用的字幕专名表：没单独选过的各集继承（反馈 6nGZMKyxke）。
+      if (isAsrSupported)
+        action(
+          _CollectionManageAction.subtitleGlossary,
+          FushiIcons.checklist,
+          t.video_subtitle_glossary_select,
+          enabled: _members.isNotEmpty,
         ),
       action(
         _CollectionManageAction.renameEpisodes,
@@ -4567,6 +4617,7 @@ enum _EpisodeMenuAction {
   moveSection,
   removeFromCollection,
   organizeFilenames,
+  subtitleGlossary,
 }
 
 enum _CollectionManageAction {
@@ -4581,6 +4632,7 @@ enum _CollectionManageAction {
   subtitles,
   fillSubtitles,
   generateJaSubtitles,
+  subtitleGlossary,
   renameEpisodes,
   downloadRemote,
   interconnectDownloadTasks,

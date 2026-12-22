@@ -470,6 +470,7 @@ class SubtitleGlossaryValidationFailure implements Exception {
     this.missingNames = const <String>[],
     this.conflicts = const <String>[],
     this.usage,
+    this.glossaryKey,
   });
 
   final SubtitleGlossaryProblem problem;
@@ -477,6 +478,22 @@ class SubtitleGlossaryValidationFailure implements Exception {
   /// 判失败之前这次运行已花掉的 AI 用量（生成 + 重做的每一次都计费）；管线抛出前
   /// 补上，null = 抛出点不知道。
   final SubtitleAiUsageTally? usage;
+
+  /// 没通过的是哪张表（不含语言后缀）；管线抛出前补上。整季里各集可以用不同的表，
+  /// 候选表要存回它自己那张。
+  final String? glossaryKey;
+
+  /// 带上 [glossaryKey] 的副本。
+  SubtitleGlossaryValidationFailure withGlossaryKey(String glossaryKey) =>
+      SubtitleGlossaryValidationFailure(
+        problem: problem,
+        candidate: candidate,
+        heardNames: heardNames,
+        missingNames: missingNames,
+        conflicts: conflicts,
+        usage: usage,
+        glossaryKey: glossaryKey,
+      );
 
   /// 带上 [usage] 的副本。
   SubtitleGlossaryValidationFailure withUsage(SubtitleAiUsageTally usage) =>
@@ -487,6 +504,7 @@ class SubtitleGlossaryValidationFailure implements Exception {
         missingNames: missingNames,
         conflicts: conflicts,
         usage: usage,
+        glossaryKey: glossaryKey,
       );
 
   /// 最后一次生成的表（未保存）：UI 可以拿它给用户改。
@@ -566,12 +584,14 @@ class SubtitleGlossaryBuilder {
   ///
   /// [episodeTexts]：全部集的 ASR 文本（按集、按行），只用于身份确认与校验，不当
   /// 写法依据。[existing]：存储里已有的表（null = 没有）。[force]：资料没变也重新
-  /// 生成（用户点「重新生成」）。
+  /// 生成（用户点「重新生成」）。[reuseExisting]：已有的非空表不看资料指纹直接用
+  /// （用户选来共用的、别的作品的表，见 [SubtitleWorkContext.ownsGlossary]）。
   Future<SubtitleGlossaryBuildResult> build({
     required SubtitleWorkContext context,
     required List<List<String>> episodeTexts,
     SubtitleGlossary? existing,
     bool force = false,
+    bool reuseExisting = false,
     SubtitleCancelToken cancel = const SubtitleNeverCancel(),
   }) async {
     final SubtitleAiUsageTally usage = SubtitleAiUsageTally();
@@ -586,7 +606,7 @@ class SubtitleGlossaryBuilder {
     if (!force &&
         existing != null &&
         !existing.isEmpty &&
-        existing.sourceFingerprint == fingerprint) {
+        (reuseExisting || existing.sourceFingerprint == fingerprint)) {
       return SubtitleGlossaryBuildResult(
         glossary: existing,
         regenerated: false,

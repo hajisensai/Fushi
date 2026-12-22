@@ -7,6 +7,7 @@ import 'package:fushi/src/media/media_cover_source.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/video/iptv_unavailable_channels.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart';
 import 'package:fushi/src/utils/components/fushi_header_search.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
@@ -462,7 +463,7 @@ class _ChannelLogo extends StatelessWidget {
     return ClipRRect(
       borderRadius: FushiM3eShape.smallRadius,
       child: ColoredBox(
-        color: Theme.of(context).colorScheme.surfaceContainerHighest,
+        color: FushiDesignTokens.of(context).surfaces.overlay,
         child: SizedBox(
           width: 64,
           height: 40,

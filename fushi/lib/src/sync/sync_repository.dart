@@ -33,6 +33,8 @@ import 'package:fushi/src/models/preferences_repository.dart'
         PreferencesRepository;
 import 'package:fushi_engine/media/torrent/bt_site_legacy_migration.dart'
     show kBtSitesLegacyMigrationPref;
+import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary_binding.dart'
+    show kSubtitleGlossaryBindingsPref;
 import 'package:fushi_engine/media/identity/pending_identity.dart'
     show kBookScrapeIgnoredPrefKey, kGameScrapeIgnoredPrefKey;
 import 'package:fushi_engine/media/video/metadata/video_scrape_ignored_works.dart'
@@ -3098,6 +3100,13 @@ class SyncRepository implements InterconnectPairingSource {
     PrefKey<bool>(
       'video_subtitle_ai_frames_consented',
       defaultValue: false,
+      policy: PrefPolicy.local,
+      kind: PrefKind.setting,
+    ),
+    // 合集 / 单集选的字幕专名表：键里有本库自增的合集 id，换台设备指向别的合集。
+    PrefKey<String>(
+      kSubtitleGlossaryBindingsPref,
+      defaultValue: '',
       policy: PrefPolicy.local,
       kind: PrefKind.setting,
     ),

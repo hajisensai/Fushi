@@ -15,6 +15,9 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show discRootForMemberPath;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary.dart';
+import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary_binding.dart';
+import 'package:fushi_engine/media/video/video_local_files.dart'
+    show playlistEntryPaths;
 import 'package:path/path.dart' as p;
 
 /// 没有库内身份（未入库的文件 / CLI）时的作品键：有目录用 `folder:<sha1(目录)>`，
@@ -73,7 +76,12 @@ const int _kInChunk = 500;
 /// - 单个视频自己挂着作品行、又不在上面那种合集里（独立电影 / 按集各自刮的
 ///   电影合集）：`work:<video_metadata_works.id>`。
 /// - 没刮削但在非播放列表合集里：`collection:<合集 id>`（各集仍共用一张表）。
-/// - 都不是：返回 null，由调用方用 [fallbackSubtitleWorkKey]（目录 / 标题）兜底。
+/// - 都不是：返回 null，由调用方用 [fallbackSubtitleWorkKey]（目录 / 标题）兜底，
+///   再经 [bindBook] 带上用户选的专名表。
+///
+/// 专名表的显式选择（`subtitle_glossary_binding.dart`）在这里解析成
+/// [SubtitleWorkContext.glossaryKey] / [SubtitleWorkContext.episodeGlossaryKeys]，
+/// 作品键不变。
 class SubtitleWorkContextLoader {
   const SubtitleWorkContextLoader(this.database);
 
@@ -81,6 +89,11 @@ class SubtitleWorkContextLoader {
 
   /// 合集（显式给出的合集 id，含播放列表——调用方点名要它）。合集不存在返回 null。
   Future<SubtitleWorkContext?> forCollection(int collectionId) async {
+    final SubtitleWorkContext? work = await _collectionWork(collectionId);
+    return work == null ? null : bindCollection(work, collectionId);
+  }
+
+  Future<SubtitleWorkContext?> _collectionWork(int collectionId) async {
     final MediaCollectionRow? collection = await database
         .getMediaCollectionById(collectionId);
     if (collection == null) return null;
@@ -97,6 +110,86 @@ class SubtitleWorkContextLoader {
   /// 库内一个视频（`video_books.book_uid`）。视频不存在、或拿不出库内作品键时
   /// 返回 null（见类注释）。
   Future<SubtitleWorkContext?> forBook(String bookUid) async {
+    final SubtitleWorkContext? work = await _bookWork(bookUid);
+    return work == null ? null : bindBook(work, bookUid);
+  }
+
+  /// 给单集的 [work] 带上用户选的专名表：单集自己的选择 → 所在合集的选择 → 不选。
+  Future<SubtitleWorkContext> bindBook(
+    SubtitleWorkContext work,
+    String bookUid,
+  ) async => work.withGlossary(
+    glossaryKey: await _boundGlossaryKey(
+      await loadSubtitleGlossaryBindings(database),
+      bookUid,
+    ),
+  );
+
+  /// 给合集的 [work] 带上合集选的专名表，和自己另选了表的成员。
+  Future<SubtitleWorkContext> bindCollection(
+    SubtitleWorkContext work,
+    int collectionId,
+  ) async {
+    final SubtitleGlossaryBindings bindings =
+        await loadSubtitleGlossaryBindings(database);
+    if (bindings.isEmpty) return work.withGlossary();
+    final Map<String, String> episodes = <String, String>{};
+    for (final String bookUid in await _memberBookUids(collectionId)) {
+      final String? key = bindings.forBook(bookUid);
+      if (key == null) continue;
+      final VideoBookRow? book = await database.getVideoBookByBookUid(bookUid);
+      if (book == null) continue;
+      for (final String path in <String>[
+        rootRegistry.localPathOrEmpty(book.videoPath),
+        ...playlistEntryPaths(book.playlistJson),
+      ]) {
+        if (path.trim().isNotEmpty) episodes[path.trim()] = key;
+      }
+    }
+    return work.withGlossary(
+      glossaryKey: bindings.forCollection(collectionId),
+      episodeGlossaryKeys: episodes,
+    );
+  }
+
+  /// 给按目录分组的一批视频（`subgen`）逐个带上各自该用的专名表。
+  Future<SubtitleWorkContext> bindVideoPaths(
+    SubtitleWorkContext work,
+    List<String> videoPaths,
+  ) async {
+    final SubtitleGlossaryBindings bindings =
+        await loadSubtitleGlossaryBindings(database);
+    if (bindings.isEmpty) return work.withGlossary();
+    final Map<String, String> episodes = <String, String>{};
+    for (final String path in videoPaths) {
+      final VideoBookRow? book = await _bookAtPath(path);
+      final String? key = book == null
+          ? null
+          : await _boundGlossaryKey(bindings, book.bookUid);
+      if (key != null) episodes[path] = key;
+    }
+    return work.withGlossary(episodeGlossaryKeys: episodes);
+  }
+
+  /// 一个视频的显式选择。所在的合集里作品合集先于播放列表（播放列表混排多部作品）。
+  Future<String?> _boundGlossaryKey(
+    SubtitleGlossaryBindings bindings,
+    String bookUid,
+  ) async {
+    if (bindings.isEmpty) return null;
+    final String? own = bindings.forBook(bookUid);
+    if (own != null) return own;
+    String? fromPlaylist;
+    for (final MediaCollectionRow collection in await _collectionsOf(bookUid)) {
+      final String? key = bindings.forCollection(collection.id);
+      if (key == null) continue;
+      if (collection.collectionType != _kPlaylistCollectionType) return key;
+      fromPlaylist ??= key;
+    }
+    return fromPlaylist;
+  }
+
+  Future<SubtitleWorkContext?> _bookWork(String bookUid) async {
     final VideoBookRow? book = await database.getVideoBookByBookUid(bookUid);
     if (book == null) return null;
     MediaCollectionRow? unscrapedCollection;
@@ -104,7 +197,7 @@ class SubtitleWorkContextLoader {
       if (collection.collectionType == _kPlaylistCollectionType) continue;
       final VideoMetadataWorkRow? shared = await database
           .resolveVideoMetadataWorkForCollection(collection.id);
-      if (shared != null) return forCollection(collection.id);
+      if (shared != null) return _collectionWork(collection.id);
       unscrapedCollection ??= collection;
     }
     final VideoMetadataWorkRow? own = await database.getVideoMetadataWorkByBook(
@@ -119,7 +212,7 @@ class SubtitleWorkContextLoader {
       );
     }
     if (unscrapedCollection != null) {
-      return forCollection(unscrapedCollection.id);
+      return _collectionWork(unscrapedCollection.id);
     }
     return null;
   }
@@ -128,20 +221,21 @@ class SubtitleWorkContextLoader {
   /// [forBook]；库里没有这个文件返回 null。同一路径多行（理论上不该有）取
   /// `book_uid` 最小的一行，结果确定。
   Future<SubtitleWorkContext?> forVideoPath(String videoPath) async {
-    final VideoBookRow? book =
-        await (database.select(database.videoBookEntries)
-              ..where(
-                (VideoBookEntries t) =>
-                    t.videoPath.equalsValue(rootRegistry.toStored(videoPath)),
-              )
-              ..orderBy(<OrderClauseGenerator<VideoBookEntries>>[
-                (VideoBookEntries t) => OrderingTerm.asc(t.bookUid),
-              ])
-              ..limit(1))
-            .getSingleOrNull();
-    if (book == null) return null;
-    return forBook(book.bookUid);
+    final VideoBookRow? book = await _bookAtPath(videoPath);
+    return book == null ? null : forBook(book.bookUid);
   }
+
+  Future<VideoBookRow?> _bookAtPath(String videoPath) =>
+      (database.select(database.videoBookEntries)
+            ..where(
+              (VideoBookEntries t) =>
+                  t.videoPath.equalsValue(rootRegistry.toStored(videoPath)),
+            )
+            ..orderBy(<OrderClauseGenerator<VideoBookEntries>>[
+              (VideoBookEntries t) => OrderingTerm.asc(t.bookUid),
+            ])
+            ..limit(1))
+          .getSingleOrNull();
 
   /// 合集里的视频成员文件路径，按合集成员顺序（`getCollectionItems` 的顺序）；
   /// 库里找不到行或路径为空的成员跳过。整季任务按它排队。

@@ -241,7 +241,8 @@ class CtlVideoSubtitleHandlers {
     SubtitleGlossary? glossary,
     VideoSubtitleLanguage language,
   ) => <String, Object?>{
-    'workKey': target.work.workKey,
+    // 表的存储键（不含语言后缀）：合集 / 单集另选了专名表时是选中的那张。
+    'workKey': target.work.effectiveGlossaryKey,
     'language': language.tag,
     'title': target.title,
     'japaneseTitle': target.work.japaneseTitle,

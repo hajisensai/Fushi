@@ -53,6 +53,7 @@ void main() {
     for (final String action in <String>[
       '_CollectionManageAction.sortBySeason',
       '_CollectionManageAction.subtitles',
+      '_CollectionManageAction.subtitleGlossary',
       '_CollectionManageAction.renameEpisodes',
       '_CollectionManageAction.splitBySeason',
       '_CollectionManageAction.rename',
