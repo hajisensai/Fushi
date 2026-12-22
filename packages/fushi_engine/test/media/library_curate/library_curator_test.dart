@@ -2461,6 +2461,110 @@ void main() {
     );
     expect(pick, isNull);
   });
+
+  test('BUG-6320：跑的过程中撤销上一趟，记录与抑制键不被这一趟的整份写回盖掉，后面的阶段也不再认领', () async {
+    final LibraryCurator c = curator();
+    final LibraryCurateRun before = await c.run(
+      trigger: LibraryCurateTrigger.manual,
+    );
+    expect(library.identity.keys, containsAll(<String>['w1', 'w2']));
+    expect(library.links, isNotEmpty);
+
+    // 第二趟停在第一个阶段（合集整理）里，认领与推断都还没跑到。
+    final _Op organize = toolbox.ops[LibraryCurateOps.organizeRun]!;
+    final Completer<void> entered = Completer<void>();
+    final Completer<void> gate = Completer<void>();
+    toolbox.op(
+      LibraryCurateOps.organizeRun,
+      (Map<String, Object?> a) async {
+        if (!entered.isCompleted) {
+          entered.complete();
+          await gate.future;
+        }
+        return organize.handler(a);
+      },
+      risk: organize.spec.risk,
+      payload: organize.payload,
+      undo: organize.undo,
+    );
+    toolbox.calls.clear();
+    final Future<LibraryCurateRun> running = c.run(
+      trigger: LibraryCurateTrigger.manual,
+      full: true,
+    );
+    await entered.future;
+    final LibraryCurateUndoResult undone = await c.undoRun(before.id);
+    expect(undone.failed, 0);
+    expect(undone.undone, greaterThan(0));
+    expect(library.identity, isEmpty);
+    gate.complete();
+    final LibraryCurateRun after = await running;
+
+    final LibraryCurateState state = await store.load();
+    expect(state.runById(before.id)!.undoneAt, isNotNull);
+    expect(state.runById(after.id)!.finishedAt, isNotNull);
+    expect(
+      state.suppressed,
+      containsAll(<String>['scrape:w1', 'scrape:w2', 'links:book:a']),
+    );
+    expect(toolbox.calls, isNot(contains(LibraryCurateOps.videoWorkIdentify)));
+    expect(toolbox.calls, isNot(contains(LibraryCurateOps.linksInfer)));
+    expect(library.identity, isEmpty);
+  });
+
+  test('BUG-6320：开跑读状态的那一刻重新打开自动开关，不被这一趟盖掉', () async {
+    final LibraryCurateState seed = LibraryCurateState()
+      ..blockAi('quota_exhausted', config: '', nowMs: now)
+      ..autoStamp = 'old-stamp';
+    await store.save(seed);
+    // 没有 AI：这一趟自己的结论不会清停用，清掉的只能是重新打开那一下。
+    ai = (organize: false, videoIdentify: false, mediaLinks: false);
+    final _HeldLoadStore held = _HeldLoadStore(store);
+    final LibraryCurator c = LibraryCurator(
+      db: db,
+      toolbox: toolbox,
+      store: held,
+      facts: facts,
+      ai: () => ai,
+      aiConfig: () => aiConfig,
+      clock: () => DateTime.fromMillisecondsSinceEpoch(now += 1000),
+    );
+    final Future<LibraryCurateRun> running = c.run(
+      trigger: LibraryCurateTrigger.auto,
+    );
+    await held.entered.future;
+    expect(c.current, isNull);
+    final Future<void> resumed = c.resumeAuto();
+    // 不排队的话这里已经写完、随后被开跑的整份写回盖掉。
+    await pumpEventQueue();
+    held.release.complete();
+    await Future.wait(<Future<void>>[running, resumed]);
+    final LibraryCurateState after = await store.load();
+    expect(after.aiBlock, isNull);
+    expect(after.autoStamp, isNull);
+  });
+}
+
+/// 第一次读到内容后先停住再交出去：模拟「读」与「写」之间别人插进来的那一刻。
+class _HeldLoadStore implements LibraryCurateStore {
+  _HeldLoadStore(this._inner);
+
+  final LibraryCurateStore _inner;
+  final Completer<void> entered = Completer<void>();
+  final Completer<void> release = Completer<void>();
+
+  @override
+  Future<LibraryCurateState> load() async {
+    final LibraryCurateState state = await _inner.load();
+    if (!entered.isCompleted) {
+      entered.complete();
+      await release.future;
+    }
+    return state;
+  }
+
+  @override
+  Future<void> save(LibraryCurateState state) => _inner.save(state);
 }
 
 /// 把 [bookUnits] 当成水位之前入库的旧单元：按水位取（`sinceMs` 非 null）时没有，
