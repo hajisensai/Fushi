@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_anki/fushi_anki.dart';
 
 import 'package:fushi/src/anki/anki_field_value_view.dart';
+import 'package:fushi/src/anki/anki_main_definition_swapper.dart';
 import 'package:fushi/src/anki/anki_overwrite_fields_selector.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptiveSegmentedButton;
@@ -75,6 +78,9 @@ class AnkiMinedCardActionResult {
 /// 反馈 JNyykxvuY9：后端删得了（[BaseAnkiRepository.canDeleteMinedNotes]）时，每张
 /// 命中卡多一个次要动作「从 Anki 删除这张卡」——在本对话框里先确认再删；✓ 单击
 /// 行为不变，不新增手势。[expression] 用于删完通知界面重新探测这个词的制卡态。
+///
+/// [popupFields]：查词弹窗的制卡载荷，给卡片详情里的「换主释义」用
+/// （[AnkiMainDefinitionSwapper]）；不给就不出那一行。
 Future<AnkiMinedCardActionResult> showAnkiMinedCardActionSheet({
   required BuildContext context,
   required List<MinedNoteRef> matches,
@@ -83,6 +89,7 @@ Future<AnkiMinedCardActionResult> showAnkiMinedCardActionSheet({
   required Future<AnkiCardMutationResult> Function(AnkiNoteHandle note)
   overwrite,
   String? expression,
+  Map<String, String>? popupFields,
 }) async {
   final result = await showAppDialog<AnkiMinedCardActionResult>(
     context: context,
@@ -96,6 +103,7 @@ Future<AnkiMinedCardActionResult> showAnkiMinedCardActionSheet({
       mineNew: mineNew,
       overwrite: overwrite,
       expression: expression,
+      popupFields: popupFields,
     ),
   );
   return result ?? const AnkiMinedCardActionResult.unchanged();
@@ -108,10 +116,12 @@ class _MinedCardActionDialog extends StatefulWidget {
     required this.mineNew,
     required this.overwrite,
     this.expression,
+    this.popupFields,
   });
 
   final List<MinedNoteRef> matches;
   final String? expression;
+  final Map<String, String>? popupFields;
   final BaseAnkiRepository repo;
   final Future<AnkiCardMutationResult> Function() mineNew;
   final Future<AnkiCardMutationResult> Function(AnkiNoteHandle note) overwrite;
@@ -295,6 +305,7 @@ class _MinedCardActionDialogState extends State<_MinedCardActionDialog> {
         repo: widget.repo,
         note: viewingNoteId,
         overwrite: widget.overwrite,
+        popupFields: widget.popupFields,
         onBack: () => setState(() => _viewingNote = null),
       );
     }
@@ -462,12 +473,14 @@ class _AnkiNoteViewerDialog extends StatefulWidget {
     required this.repo,
     required this.note,
     required this.overwrite,
+    this.popupFields,
     this.onBack,
   });
 
   final BaseAnkiRepository repo;
   final AnkiNoteHandle note;
   final Future<AnkiCardMutationResult> Function(AnkiNoteHandle note) overwrite;
+  final Map<String, String>? popupFields;
   final VoidCallback? onBack;
 
   @override
@@ -610,6 +623,14 @@ class _AnkiNoteViewerDialogState extends State<_AnkiNoteViewerDialog> {
                   setState(() => _nothingSelected = nothing),
               onAppendContextChanged: (bool append) =>
                   setState(() => _appendContext = append),
+            ),
+            AnkiMainDefinitionSwapper(
+              repo: widget.repo,
+              note: widget.note,
+              fields: widget.popupFields,
+              enabled: !_busy,
+              onBusyChanged: (bool busy) => setState(() => _busy = busy),
+              onChanged: () => unawaited(_load()),
             ),
             Flexible(child: _buildFields(nonEmpty)),
           ],
@@ -1041,6 +1062,7 @@ Future<AnkiCardMutationResult> runAnkiMinedCardAction({
   LookupPopupHiddenRunner? runHidden,
   bool openChooser = false,
   MiningRequestOverrides? overrides,
+  Map<String, String>? popupFields,
 }) async {
   // 反馈 E0sdqm4h-F：「允许重复」开着时单击 ✓ 就是再制一张，不反查、不弹覆写 / 新增的
   // 选择框。✓ 仍照查重结果显示（告诉用户这词已有卡），只是不再拦住制卡。[mineNew] 本就带
@@ -1090,6 +1112,7 @@ Future<AnkiCardMutationResult> runAnkiMinedCardAction({
       mineNew: mineNew,
       overwrite: overwrite,
       expression: expression,
+      popupFields: popupFields,
     ),
   );
   return (ankiConnect: result.ankiConnect, note: result.note);

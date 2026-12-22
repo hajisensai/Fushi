@@ -39,6 +39,7 @@ export 'src/note_type_default_mappings.dart';
 export 'src/lapis_style_preview.dart';
 export 'src/lapis_styling.dart';
 export 'src/lapis_template_preview.dart';
+export 'src/main_definition_swap.dart';
 export 'src/mining_field_mappings.dart';
 export 'src/mining_request_overrides.dart';
 

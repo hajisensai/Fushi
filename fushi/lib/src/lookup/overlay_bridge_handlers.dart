@@ -18,6 +18,7 @@ import 'package:fushi_engine/mining/sentence_audio_format.dart'
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/mine_failure_notice.dart';
 import 'package:fushi/src/dictionary/dict_script_storage.dart';
+import 'package:fushi/src/anki/mined_card_main_definition.dart';
 import 'package:fushi/src/anki/mined_card_tap_policy.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_card_frame.dart';
 import 'package:fushi/src/floating_ball/screen_ocr_card_image.dart';
@@ -112,6 +113,7 @@ final class OverlayPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.srsOpenCard ||
     PopupBridge.findMinedMatches ||
     PopupBridge.openMinedNote ||
+    PopupBridge.swapMainDefinition ||
     PopupBridge.openInAnki ||
     PopupBridge.overwriteTargetNoteId ||
     PopupBridge.queueOverwrite ||
@@ -308,6 +310,23 @@ bool maybeHandleOverlayDeferredBridge({
       return true;
     case PopupBridge.openMinedNote:
       unawaited(_handleOpenMinedNoteBridge(model, message, resolveBridge));
+      return true;
+    // 拍板 b3m0LAqu-p：页内面板的「换主释义」与撤销，写卡与 app 内对话框同一处。
+    case PopupBridge.swapMainDefinition:
+      unawaited(
+        _resolveBridgeValue(
+          message,
+          resolveBridge,
+          () => swapMainDefinitionBridgeReply(
+            model?.miningAnkiRepository,
+            _firstMapArg(message),
+          ),
+          fallback: <String, Object?>{
+            'ok': false,
+            'message': t.anki_card_action_failed,
+          },
+        ),
+      );
       return true;
     // BUG-2051 —— ↗「在 Anki 中打开这个词的卡」。app 内外走同一个仓库方法，
     // 判据与画 ✓ 的查重同源；app 外此前只能走 popup.js 的页内面板（先 findMinedMatches
@@ -1225,7 +1244,14 @@ Future<void> _handleFindMinedMatchesBridge(
         _overridesArg(data),
       );
       reply = <Map<String, Object?>>[
-        for (final MinedNoteRef note in matches) note.toJson(),
+        for (final MinedNoteRef note in matches)
+          <String, Object?>{
+            ...note.toJson(),
+            // 面板据此出不出「换主释义」/「撤销」。
+            if (repo.canSwapMainDefinition) 'canSwapMainDefinition': true,
+            if (MinedCardMainDefinition.instance.canUndo(note.note))
+              'canUndoMainDefinition': true,
+          },
       ];
     }
   } catch (e, st) {
@@ -1269,6 +1295,49 @@ Future<void> _handleOpenMinedNoteBridge(
     glog('mined-open: openMinedNote -> reply=$reply (id=$id)');
     unawaited(resolveBridge(id, reply));
   }
+}
+
+/// 桥 `swapMainDefinition` 的答复（拍板 b3m0LAqu-p）。[data] =
+/// `{noteId, noteCollection, dictionary, fields}` 换主释义，
+/// `{noteId, noteCollection, undo: true}` 撤销；回 `{ok, message, canUndo}`，
+/// 面板把 message 就地说出来。
+@visibleForTesting
+Future<Map<String, Object?>> swapMainDefinitionBridgeReply(
+  BaseAnkiRepository? repo,
+  Map<Object?, Object?> data,
+) async {
+  final AnkiNoteHandle? note = AnkiNoteHandle.fromMap(data);
+  if (repo == null || note == null) {
+    return <String, Object?>{
+      'ok': false,
+      'message': t.anki_card_action_failed,
+      'canUndo': false,
+    };
+  }
+  final MinedCardMainDefinition executor = MinedCardMainDefinition.instance;
+  final MainDefinitionReply reply;
+  if (data['undo'] == true) {
+    reply = await executor.undo(repo: repo, note: note);
+  } else {
+    final Object? raw = data['fields'];
+    final Map<String, String> fields = <String, String>{
+      if (raw is Map)
+        for (final MapEntry<Object?, Object?> e in raw.entries)
+          e.key.toString(): e.value?.toString() ?? '',
+    };
+    await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
+    reply = await executor.swap(
+      repo: repo,
+      note: note,
+      fields: fields,
+      dictionary: data['dictionary']?.toString() ?? '',
+    );
+  }
+  return <String, Object?>{
+    'ok': reply.ok,
+    'message': reply.message,
+    'canUndo': executor.canUndo(note),
+  };
 }
 
 /// BUG-2051 — resolves a DEFERRED `openInAnki` call by filtering Anki's browser

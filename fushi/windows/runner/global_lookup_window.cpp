@@ -3502,6 +3502,7 @@ void GlobalLookupWindow::ConfigureWebView() {
                   body.find("\"retryQueuedMine\"") != std::string::npos ||
                   body.find("\"findMinedMatches\"") != std::string::npos ||
                   body.find("\"openMinedNote\"") != std::string::npos ||
+                  body.find("\"swapMainDefinition\"") != std::string::npos ||
                   body.find("\"openInAnki\"") != std::string::npos ||
                   // Cross-app audio cache: the "adjust sentence audio" panel is
                   // drawn by popup.js inside THIS card (no foreground steal from

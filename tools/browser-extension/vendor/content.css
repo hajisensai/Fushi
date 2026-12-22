@@ -3002,6 +3002,37 @@
     cursor: default;
 }
 
+/* 「换主释义」（popup.js createMainDefinitionSwap）：按钮下展开的词典列表与结果说明。 */
+.mined-definition-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: 140px;
+    overflow-y: auto;
+    animation: fushi-mined-definition-in 0.2s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.mined-definition-choice {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
+.mined-definition-status.failed {
+    color: #e57373;
+    opacity: 1;
+}
+
+@keyframes fushi-mined-definition-in {
+    from {
+        opacity: 0;
+        transform: translateY(-4px);
+    }
+}
+
+.mined-definition-list.no-motion {
+    animation: none;
+}
+
 /* 瞬态查词窗的窗口高度会被 host（global_lookup_host.js measureAndReport）收缩到卡片
    内容高度：矮卡片下这个 fixed 面板会被窗口下沿裁掉半截。面板打开期间给文档撑一个
    最小高度，下一次测量就把窗口放大到够放面板；关掉即恢复原尺寸。 */
@@ -3946,6 +3977,14 @@
     background: var(--md-sys-color-surface-container);
 }
 
+:where(#entries-container).fushi-m3e .mined-definition-list {
+    gap: 8px;
+}
+
+:where(#entries-container).fushi-m3e .mined-definition-status.failed {
+    color: var(--md-sys-color-error);
+}
+
 :where(#entries-container).fushi-m3e .mined-action-btn {
     min-height: 40px;
     padding: 0 20px;
@@ -4291,6 +4330,18 @@
 :where(#entries-container).fushi-apple:not(.eink) .crossapp-sentence-field:focus {
     border-color: transparent;
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--fa-accent) 45%, transparent);
+}
+
+/* 「换主释义」的词典候选：Apple 的无描边填充按钮，按下变淡。 */
+:where(#entries-container).fushi-apple:not(.eink) .mined-definition-choice {
+    border-color: transparent;
+    background: var(--fa-tertiary-fill);
+    color: var(--fa-label);
+    transition: opacity 0.2s var(--fa-ease);
+}
+
+:where(#entries-container).fushi-apple:not(.eink) .mined-definition-choice:where(:not(:disabled)):active {
+    opacity: 0.6;
 }
 
 :where(#entries-container).fushi-apple:not(.eink) .entry-tags {

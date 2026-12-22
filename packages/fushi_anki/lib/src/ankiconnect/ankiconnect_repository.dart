@@ -16,6 +16,7 @@ import '../anki_note_handle.dart';
 import '../anki_remote_media_http.dart';
 import '../anki_note_type_definition.dart';
 import '../base_anki_repository.dart';
+import '../main_definition_swap.dart';
 import '../mining_request_overrides.dart';
 import '../card_source_link.dart' show AnkiSourceNote;
 import '../lapis_note_type.dart';
@@ -763,6 +764,28 @@ class AnkiConnectRepository extends BaseAnkiRepository {
     final AnkiConnectService service = _serviceForSettings(settings);
     await _requireCollection(service, note);
     await service.updateNoteFields(note.noteId, fields);
+  }
+
+  @override
+  bool get canSwapMainDefinition => true;
+
+  @override
+  Future<Map<String, String>> renderMainDefinition(
+    MainDefinitionRequest request,
+  ) async {
+    final AnkiSettings settings = (await loadSettings()).forRequest(
+      request.overrides,
+    );
+    final (:Map<String, String> mapping, :AnkiMiningPayload payload) = request
+        .plan(settings.fieldMappings);
+    final _PreparedMinedFields prepared = await _renderMinedFields(
+      service: _serviceForSettings(settings),
+      settings: settings.copyWith(fieldMappings: mapping),
+      payload: payload,
+      context: MainDefinitionRequest.context,
+      keepEmpty: true,
+    );
+    return prepared.rendered.fields;
   }
 
   /// TODO-270 C1：更新一张**已存在**的 Fushi 制卡（[note]）的字段。句柄的收藏不是

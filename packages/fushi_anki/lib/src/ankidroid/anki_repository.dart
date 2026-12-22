@@ -18,6 +18,7 @@ import '../fushi_card_fields.dart';
 import '../anki_note_type_definition.dart';
 import '../anki_remote_media_http.dart';
 import '../base_anki_repository.dart';
+import '../main_definition_swap.dart';
 import '../mining_request_overrides.dart';
 import '../ankiconnect/ankiconnect_repository.dart';
 import '../lapis_note_type.dart';
@@ -742,6 +743,28 @@ class AnkiRepository extends BaseAnkiRepository {
       keepEmpty: true,
     );
     if (rendered.audioWarning != null) throw StateError(rendered.audioWarning!);
+    return rendered.fields;
+  }
+
+  @override
+  bool get canSwapMainDefinition => true;
+
+  @override
+  Future<Map<String, String>> renderMainDefinition(
+    MainDefinitionRequest request,
+  ) async {
+    await _ensurePermission();
+    final AnkiSettings settings = (await loadSettings()).forRequest(
+      request.overrides,
+    );
+    final (:Map<String, String> mapping, :AnkiMiningPayload payload) = request
+        .plan(settings.fieldMappings);
+    final RenderedMinedFields rendered = await _renderMinedFields(
+      settings: settings.copyWith(fieldMappings: mapping),
+      payload: payload,
+      context: MainDefinitionRequest.context,
+      keepEmpty: true,
+    );
     return rendered.fields;
   }
 

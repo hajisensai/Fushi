@@ -100,6 +100,38 @@ class _DeletableRepo extends _FakeRepo {
   }
 }
 
+/// 换得了主释义的后端（拍板 b3m0LAqu-p）。
+class _SwappableRepo extends _FakeRepo {
+  _SwappableRepo(super.matches) : super(fields: _card);
+
+  static final Map<String, String> _card = <String, String>{};
+  final List<String> swapped = <String>[];
+
+  @override
+  bool get canSwapMainDefinition => true;
+
+  @override
+  Future<MainDefinitionSwap> swapMainDefinition({
+    required AnkiNoteHandle note,
+    required String rawPayloadJson,
+    required String dictionary,
+  }) async {
+    swapped.add(dictionary);
+    final String before = fields['MainDefinition']!;
+    fields['MainDefinition'] = '$dictionary の語釈';
+    return MainDefinitionSwap(
+      note: note,
+      dictionary: dictionary,
+      before: <String, String>{'MainDefinition': before},
+      after: <String, String>{'MainDefinition': fields['MainDefinition']!},
+    );
+  }
+
+  @override
+  Future<void> undoMainDefinitionSwap(MainDefinitionSwap swap) async =>
+      fields.addAll(swap.before);
+}
+
 Widget _host(Future<void> Function(BuildContext) onTapBody) {
   return TranslationProvider(
     child: MaterialApp(
@@ -119,6 +151,85 @@ Widget _host(Future<void> Function(BuildContext) onTapBody) {
 
 void main() {
   setUpAll(() => ankiFieldPreviewUsesWebView = false);
+
+  testWidgets('卡片详情里换主释义：列出这次查词的词典，换完重读字段，连换两本后撤销回到最初', (tester) async {
+    final _SwappableRepo repo = _SwappableRepo(<MinedNoteRef>[
+      MinedNoteRef(note: _h(7001), preview: '見物'),
+    ]);
+    repo.fields['MainDefinition'] = '手写的释义';
+    var overwrites = 0;
+    await tester.pumpWidget(
+      _host(
+        (context) async => runAnkiMinedCardAction(
+          context: context,
+          repo: repo,
+          expression: '見物',
+          reading: 'けんぶつ',
+          popupFields: const <String, String>{
+            'singleGlossaries': '{"甲辞典":"<b>甲</b>","乙辞典":"<b>乙</b>"}',
+          },
+          mineNew: () async => (ankiConnect: true, note: _h(1)),
+          overwrite: (AnkiNoteHandle note) async {
+            overwrites++;
+            return (ankiConnect: true, note: note);
+          },
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('見物'));
+    await tester.pumpAndSettle();
+    expect(find.text('手写的释义'), findsOneWidget);
+
+    Finder key(String k) => find.byKey(ValueKey<String>(k));
+    Future<void> swapTo(String dictionary) async {
+      await tester.tap(key('anki-main-definition-toggle'));
+      await tester.pumpAndSettle();
+      await tester.tap(key('anki-main-definition-$dictionary'));
+      await tester.pumpAndSettle();
+    }
+
+    expect(key('anki-main-definition-undo'), findsNothing);
+    await swapTo('甲辞典');
+    await swapTo('乙辞典');
+    expect(repo.swapped, <String>['甲辞典', '乙辞典']);
+    expect(find.text('乙辞典 の語釈'), findsOneWidget);
+    expect(
+      find.text(t.anki_main_definition_changed(dictionary: '乙辞典')),
+      findsOneWidget,
+    );
+
+    await tester.tap(key('anki-main-definition-undo'));
+    await tester.pumpAndSettle();
+    expect(find.text('手写的释义'), findsOneWidget);
+    expect(key('anki-main-definition-undo'), findsNothing);
+    expect(overwrites, 0);
+  });
+
+  testWidgets('后端换不了主释义时不出入口', (tester) async {
+    await tester.pumpWidget(
+      _host(
+        (context) => showAnkiMinedCardActionSheet(
+          context: context,
+          matches: <MinedNoteRef>[MinedNoteRef(note: _h(7), preview: '見物')],
+          repo: _FakeRepo(const <MinedNoteRef>[]),
+          popupFields: const <String, String>{'singleGlossaries': '{"甲":"x"}'},
+          mineNew: () async => (ankiConnect: true, note: _h(1)),
+          overwrite: (AnkiNoteHandle note) async =>
+              (ankiConnect: true, note: note),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('見物'));
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey<String>('anki-main-definition-toggle')),
+      findsNothing,
+    );
+  });
   // 回读不了 Anki 的后端（AnkiMobile）上点 ✓：反查恒空，既不能当「卡还在」（用户
   // 可能早就在 Anki 里删了，那 ✓ 是谎），也不能当「卡没了」直接重制（卡还在时就
   // 默默多出第二张）。用户报「卡片删掉也不会检测是否还存在」——iOS 没有任何自动

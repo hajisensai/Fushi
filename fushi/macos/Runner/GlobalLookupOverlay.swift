@@ -25,7 +25,7 @@ import WebKit
 // `monitorDpr`, mirroring BUG-859).
 //
 // Three "never disturb the foreground app" guarantees (design §5), mapped:
-//   WS_EX_NOACTIVATE            -> NSPanel .nonactivatingPanel + canBecomeKey=false
+//   WS_EX_NOACTIVATE            -> NSPanel .nonactivatingPanel + canBecomeKey=false (true only while editing text in the card)
 //                                  (true only while a sentence is edited in the card)
 //   HWND_TOPMOST                -> level .popUpMenu + canJoinAllSpaces
 //   click-outside / foreground  -> NSEvent global+local mouse monitors +
@@ -1104,7 +1104,7 @@ final class GlobalLookupOverlayController: NSObject, WKScriptMessageHandler, WKN
     "resolveWordAudio", "listWordAudioSources", "queryLocalAudio", "favoriteEntry",
     "favoriteCheck",
     "mineEntry", "duplicateCheck", "overwriteTargetNoteId", "updateEntry",
-    "findMinedMatches", "openMinedNote", "openInAnki",
+    "findMinedMatches", "openMinedNote", "swapMainDefinition", "openInAnki",
     "srsTermStatus", "srsTermStatusBatch", "kanjiStrokes", "srsOpenCard",
     "queueOverwrite", "retryQueuedMine",
     // In-card sentence editing: keyboard loan + the sentence to edit.

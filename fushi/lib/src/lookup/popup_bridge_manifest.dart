@@ -262,6 +262,11 @@ enum PopupBridge {
     PopupBridgeGroup.mining,
     PopupExtensionRoute.none,
   ),
+  swapMainDefinition(
+    'swapMainDefinition',
+    PopupBridgeGroup.mining,
+    PopupExtensionRoute.none,
+  ),
   retryQueuedMine(
     'retryQueuedMine',
     PopupBridgeGroup.mining,

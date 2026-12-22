@@ -2974,6 +2974,78 @@ async function testAppExternalPanelOverwriteUsesUpdateEntry() {
   assert.equal(calls.mineEntry.length, 0, 'overwriting must not also create a card');
 }
 
+// 拍板 b3m0LAqu-p：已有卡一行可以把主释义换成另一本词典的释义，换完能撤销；面板不关，
+// 不走覆写 / 新增两条写路径。
+async function testAppExternalPanelSwapsMainDefinition() {
+  const context = loadPopup();
+  context.window.lookupEntries = [{
+    expression: '辞書', reading: 'じしょ', matched: '辞書', rules: [],
+    frequencies: [], pitches: [],
+    glossaries: [
+      { dictionary: '甲辞典', content: '"甲の語釈"', definitionTags: '', termTags: '' },
+      { dictionary: '乙辞典', content: '"乙の語釈"', definitionTags: '', termTags: '' },
+    ],
+  }];
+  const calls = newCalls();
+  stubAppExternalHost(context, {
+    matches: [
+      { noteId: 9002, noteCollection: 'c', preview: '旧', canSwapMainDefinition: true },
+      { noteId: 9003, noteCollection: 'c', preview: '別' },
+    ],
+    calls,
+  });
+  const swaps = [];
+  const base = context.window.flutter_inappwebview.callHandler;
+  context.window.flutter_inappwebview.callHandler = (name, payload) => {
+    if (name !== 'swapMainDefinition') return base(name, payload);
+    swaps.push(payload);
+    return Promise.resolve(payload.undo
+      ? { ok: true, message: '已恢复', canUndo: false }
+      : { ok: true, message: '已换', canUndo: true });
+  };
+
+  const mineButton = buildMineHeader(context);
+  await flush();
+  const click = mineButton.onclick();
+  await flush();
+
+  const panel = context.document.querySelector('.mined-action-panel');
+  const all = (node, cls, out = []) => {
+    if (node.classList?.contains(cls)) out.push(node);
+    for (const child of node.children ?? []) all(child, cls, out);
+    return out;
+  };
+  assert.equal(all(panel, 'mined-definition-toggle').length, 1,
+    'only the card whose backend can do it offers the swap');
+  findPanelButton(context, '换主释义').onclick();
+  assert.deepStrictEqual(
+    all(panel, 'mined-definition-choice').map((node) => node.textContent), ['甲辞典', '乙辞典']);
+  await findPanelButton(context, '乙辞典').onclick();
+  await flush();
+
+  assert.equal(swaps.length, 1);
+  assert.equal(swaps[0].noteId, 9002);
+  assert.equal(swaps[0].dictionary, '乙辞典');
+  assert.ok(swaps[0].fields.singleGlossaries.includes('乙の語釈'));
+  assert.equal(all(panel, 'mined-definition-status')[0].textContent, '已换');
+  assert.ok(context.document.querySelector('.mined-action-panel'), 'the panel stays open');
+
+  await findPanelButton(context, '撤销').onclick();
+  await flush();
+  assert.equal(swaps[1].undo, true);
+  assert.equal(swaps[1].fields, undefined);
+  assert.equal(all(panel, 'mined-definition-undo')[0].style.display, 'none');
+
+  findPanelButton(context, '取消').onclick();
+  await click;
+  assert.equal(calls.updateEntry.length + calls.mineEntry.length, 0);
+}
+
+testAppExternalPanelSwapsMainDefinition().catch((error) => {
+  console.error(error);
+  process.exitCode = 1;
+});
+
 async function testAppExternalPanelCancelWritesNothing() {
   const context = loadPopup();
   context.window.allowDupes = false;

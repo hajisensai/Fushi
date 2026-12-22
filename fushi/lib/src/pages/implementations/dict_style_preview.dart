@@ -328,6 +328,7 @@ final class DictStylePreviewBridgeHost implements PopupBridgeHost {
     PopupBridge.playWordAudioNative ||
     PopupBridge.findMinedMatches ||
     PopupBridge.openMinedNote ||
+    PopupBridge.swapMainDefinition ||
     PopupBridge.retryQueuedMine ||
     PopupBridge.sourceStripLookup ||
     PopupBridge.cardTextInput ||

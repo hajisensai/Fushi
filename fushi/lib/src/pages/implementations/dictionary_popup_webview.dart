@@ -610,6 +610,7 @@ final class AppPopupBridgeHost implements PopupBridgeHost {
     PopupBridge.playWordAudioNative => true,
     PopupBridge.findMinedMatches ||
     PopupBridge.openMinedNote ||
+    PopupBridge.swapMainDefinition ||
     PopupBridge.retryQueuedMine ||
     PopupBridge.sourceStripLookup ||
     PopupBridge.cardTextInput ||
@@ -4885,6 +4886,7 @@ JSON.stringify((function(){
 
     PopupBridge.findMinedMatches ||
     PopupBridge.openMinedNote ||
+    PopupBridge.swapMainDefinition ||
     PopupBridge.retryQueuedMine ||
     PopupBridge.sourceStripLookup ||
     PopupBridge.cardTextInput ||

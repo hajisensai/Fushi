@@ -3510,6 +3510,8 @@ async function findMinedMatches(expression, reading, openChooser, overrides) {
             .map((row) => ({
                 note: noteHandleOf(row),
                 preview: (row && typeof row.preview === 'string') ? row.preview : '',
+                canSwapMainDefinition: !!row && row.canSwapMainDefinition === true,
+                canUndoMainDefinition: !!row && row.canUndoMainDefinition === true,
             }))
             .filter((row) => row.note !== null);
     } catch (_) {
@@ -3528,6 +3530,76 @@ async function openMinedNoteInAnki(note) {
     } catch (_) {
         return false;
     }
+}
+
+// 本词条里有释义的词典，按弹窗顺序（与制卡导出的逐词典释义 constructGlossaryFields 同一来源）。
+function mainDefinitionDictionariesFor(entryIndex) {
+    const entry = window.lookupEntries?.[entryIndex || 0];
+    const glossaries = entry && Array.isArray(entry.glossaries) ? entry.glossaries : [];
+    return [...new Set(glossaries
+        .filter((g) => !isRedirectGlossary(g))
+        .map((g) => g.dictionary)
+        .filter((name) => typeof name === 'string' && name))];
+}
+
+// 已有卡一行里的「换主释义」（拍板 b3m0LAqu-p）：按钮展开词典列表，点哪本就把卡上的主释义
+// 换成哪本；换过之后出「撤销」。写卡与撤销都在宿主（桥 swapMainDefinition，与 app 内对话框
+// 同一处），这里只画。词典列表画成页内按钮而不是 <select>：覆盖窗平时不激活，系统下拉框是
+// 另一个窗口，点它会被当成点卡外。
+function createMainDefinitionSwap(note, swap, { buttons, isBusy, setBusy }) {
+    const status = el('div', { className: 'mined-action-subtitle mined-definition-status' });
+    status.style.display = 'none';
+    const list = el('div', { className: 'mined-definition-list' });
+    if (__fushiPopupReducedMotion()) list.classList.add('no-motion');
+    list.style.display = 'none';
+    const undoBtn = el('button', {
+        className: 'mined-action-btn ghost mined-definition-undo',
+        textContent: window.i18nMainDefinitionUndo || '撤销',
+        onclick: () => run({ undo: true }),
+    });
+    undoBtn.style.display = note.canUndoMainDefinition ? '' : 'none';
+    const toggleBtn = el('button', {
+        className: 'mined-action-btn ghost mined-definition-toggle',
+        textContent: window.i18nMainDefinitionChange || '换主释义',
+        onclick: () => {
+            if (isBusy()) return;
+            setOpen(list.style.display === 'none');
+        },
+    });
+    const setOpen = (open) => {
+        list.style.display = open ? '' : 'none';
+        toggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    };
+    setOpen(false);
+    const run = async (request) => {
+        if (isBusy()) return;
+        setBusy(true);
+        let reply = null;
+        try {
+            reply = await swap.run(note.note, request);
+        } catch (e) {
+            window.__fushiReportCaughtError('swapMainDefinition', e);
+        }
+        setBusy(false);
+        const ok = !!reply && reply.ok === true;
+        status.textContent = (reply && typeof reply.message === 'string' && reply.message)
+            || window.i18nMinedActionFailed || '操作失败';
+        status.classList.toggle('failed', !ok);
+        status.style.display = '';
+        if (reply) undoBtn.style.display = reply.canUndo === true ? '' : 'none';
+        if (ok) setOpen(false);
+    };
+    swap.dictionaries.forEach((dictionary) => {
+        const btn = el('button', {
+            className: 'mined-action-btn ghost mined-definition-choice',
+            textContent: dictionary,
+            onclick: () => run({ dictionary }),
+        });
+        buttons.push(btn);
+        list.appendChild(btn);
+    });
+    buttons.push(toggleBtn, undoBtn);
+    return { toggleBtn, undoBtn, list, status };
 }
 
 // 渲染页内操作面板，resolve 用户的选择：
@@ -3638,6 +3710,16 @@ function showMinedCardActionPanel(matches, options) {
             if (fushiHasBridge('updateEntry')) rowButtons.appendChild(overwriteBtn);
             if (fushiHasBridge('openMinedNote')) rowButtons.appendChild(viewBtn);
             row.appendChild(rowButtons);
+            const swap = options && options.mainDefinition;
+            if (note.canSwapMainDefinition && swap && swap.dictionaries.length &&
+                fushiHasBridge('swapMainDefinition')) {
+                const ui = createMainDefinitionSwap(
+                    note, swap, { buttons, isBusy: () => busy, setBusy });
+                rowButtons.appendChild(ui.toggleBtn);
+                rowButtons.appendChild(ui.undoBtn);
+                row.appendChild(ui.list);
+                row.appendChild(ui.status);
+            }
             list.appendChild(row);
         });
         panel.appendChild(list);
@@ -4547,7 +4629,24 @@ async function runInPageMinedCardAction(
     } else if (!matches.length) {
         return { outcome: 'fallthrough', result: { ankiConnect: false, note: null } };
     }
-    const choice = await showMinedCardActionPanel(matches);
+    const choice = await showMinedCardActionPanel(matches, {
+        mainDefinition: {
+            dictionaries: mainDefinitionDictionariesFor(entryIndex),
+            run: async (note, request) => {
+                const args = {
+                    noteId: note.noteId,
+                    noteCollection: note.noteCollection,
+                    ...request,
+                };
+                if (request.undo !== true) {
+                    args.fields = await buildMinePayload(
+                        expression, reading, frequencies, pitches, rules, matched,
+                        entryIndex, popupSelectionText, miningOverrides);
+                }
+                return await __fushiPopupBridge.callHandler('swapMainDefinition', args);
+            },
+        },
+    });
     if (choice.action === 'overwrite') {
         const reply = await updateEntry(
             choice.note, expression, reading, frequencies, pitches, rules, matched,

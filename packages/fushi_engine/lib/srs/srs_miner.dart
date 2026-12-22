@@ -977,6 +977,44 @@ class SrsMiner with AnkiNoteComposer {
     };
   }
 
+  /// 只渲染 [noteId] 这条笔记的主释义字段（字段名 → 值），按它自己的笔记类型
+  /// （拍板 b3m0LAqu-p，见 `runMainDefinitionSwap`）。不改卡；词典图片先存进 [media]。
+  Future<Map<String, String>> renderMainDefinition({
+    required String noteId,
+    required AnkiSettings settings,
+    required MainDefinitionRequest request,
+  }) async {
+    final (SrsNoteView, SrsNoteTypeView)? live = await _live(noteId);
+    if (live == null) {
+      throw const MainDefinitionSwapException(
+        MainDefinitionSwapFailure.noteGone,
+      );
+    }
+    final SrsNoteTypeView type = live.$2;
+    final SrsNoteTypeView? noteType = _isLapis(type) ? null : type;
+    final (:Map<String, String> mapping, :AnkiMiningPayload payload) = request
+        .plan(
+          _effectiveMappingFor(
+            noteType,
+            await _canonicalDestination(),
+            settings,
+            request.overrides,
+          ),
+        );
+    final RenderedMinedFields rendered = await _renderFor(
+      settings: settings,
+      payload: payload,
+      context: MainDefinitionRequest.context,
+      noteType: noteType,
+      mapping: mapping,
+      keepEmpty: true,
+    );
+    return <String, String>{
+      for (final SrsFieldDef f in type.fields)
+        if (rendered.fields[f.id] case final String value) f.name: value,
+    };
+  }
+
   /// 单词音频引用（`data:` URI / 本地路径 / 公网 URL，即 `resolveLookupAudioUrl` 解析出、
   /// 制卡载荷 `audio` 里带的那种）落成文件、存进 SRS 媒体：成功给存储名（字段里写
   /// `[sound:<名>]`），下载非 200 / 网络错误给可见失败原因，空引用 / 本地文件缺失为 none。
