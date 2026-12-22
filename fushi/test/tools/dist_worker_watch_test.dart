@@ -943,22 +943,27 @@ ls "\$DIST_MEM_DIR" | grep '^res' || true
     test('a work child a signal ended leaves no shell report on the work\'s '
         'stderr, only its exit status (2026-12-02: bash 3.2 on self-mac '
         'wrote "Terminated: 15" lines into it)', () async {
+      // The work says it runs before it is signalled, and holds on in a
+      // builtin: Git Bash drops a TERM that meets the exec between wp_spawn's
+      // subshell and the work (kill says 0, 12 of 360 here), and a guess at
+      // when that is over (it was `sleep 1`) is wrong on a loaded machine --
+      // the work then ran to its end, rc=0.
       File('$checkout/runner.sh').writeAsStringSync('''
 export DIST_TENURE=$_runA
 . "$tool/worker_proc.sh"
-wp_spawn sleep 60 < /dev/null
+up="$checkout/up"; mkfifo "\$up"
+wp_spawn bash -c 'mkfifo "\$0.hold"; echo up > "\$0"; read -r -t 60 _ <> "\$0.hold"' "\$up" < /dev/null
 pid=\$wp_child
-( sleep 1; kill -TERM -- -\$pid 2>/dev/null || kill -TERM \$pid ) &
-killer=\$!
+read -r _ < "\$up"
+kill -TERM -- -\$pid
 wp_wait "\$pid"
 echo "rc=\$?"
-wp_wait "\$killer"
 wp_reap "\$pid"
 ''');
       final ProcessResult r = await Process.run(bash, <String>[
         '$checkout/runner.sh',
       ], environment: workerScriptEnv());
-      expect('${r.stdout}'.trim(), isNot('rc=0'));
+      expect('${r.stdout}'.trim(), 'rc=143', reason: '${r.stderr}');
       expect('${r.stderr}'.trim(), isEmpty);
     }, timeout: const Timeout(Duration(minutes: 2)));
 

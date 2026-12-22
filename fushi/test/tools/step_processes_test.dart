@@ -30,6 +30,7 @@ import '../../tool/test_flow/step_processes_windows.dart'
         debugFailStepWait,
         debugStepResourcesHeld;
 import '../helpers/real_until.dart';
+import '../helpers/sdk_dart_executable.dart';
 import '../helpers/windows_step_child.dart';
 
 /// Whether [pid] is a live process (a zombie is not).
@@ -445,10 +446,7 @@ Future<void> main() => inStepProcesses((StepProcesses steps) async {
   ]));
 });
 ''');
-      final String? sdk = Platform.environment['FLUTTER_ROOT'];
-      expect(sdk, isNotNull, reason: 'flutter test sets FLUTTER_ROOT');
-      final ProcessResult
-      r = await Process.run('$sdk/bin/cache/dart-sdk/bin/dart.exe', <String>[
+      final ProcessResult r = await Process.run(sdkDartExecutable(), <String>[
         '--worker-timeout-millis=1',
         '--packages=${Directory.current.parent.path}/.dart_tool/package_config.json',
         script.path,
