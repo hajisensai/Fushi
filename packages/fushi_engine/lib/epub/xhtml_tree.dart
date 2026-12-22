@@ -52,6 +52,28 @@ final class XhtmlElement extends XhtmlNode {
       '$open${children.map((XhtmlNode c) => c.html).join()}$close';
 }
 
+/// Elements whose text content is code, not something a reader sees.
+const Set<String> _codeElements = <String>{'script', 'style', 'template'};
+
+final RegExp _openTagName = RegExp(r'^<(?:[^\s:<>/]+:)?([^\s:<>/]+)');
+
+/// The readable text of [nodes] in document order, one text node at a time
+/// (lazy: a caller that needs a sample stops early). Skips elements whose
+/// content is code: their text says nothing about the document's language.
+Iterable<String> xhtmlReadableText(Iterable<XhtmlNode> nodes) sync* {
+  for (final XhtmlNode node in nodes) {
+    switch (node) {
+      case XhtmlAtom():
+        break;
+      case XhtmlText(:final String text):
+        yield text;
+      case XhtmlElement(:final String open, :final List<XhtmlNode> children):
+        final String? name = _openTagName.firstMatch(open)?[1]?.toLowerCase();
+        if (!_codeElements.contains(name)) yield* xhtmlReadableText(children);
+    }
+  }
+}
+
 const Set<String> _voidElements = <String>{
   'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', //
   'link', 'meta', 'param', 'source', 'track', 'wbr',

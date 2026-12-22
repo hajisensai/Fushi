@@ -336,7 +336,9 @@ TtuRebuiltBook rebuildTtuBookAsEpub(
   final String? languageTag = resolveGeneratedBookLanguage(
     language,
     // Lazy: the resolver stops reading once it has a large enough sample.
-    sampleText: sections.map((_Section s) => s.div.text),
+    sampleText: sections.expand(
+      (_Section s) => xhtmlReadableText(<XhtmlNode>[?xhtmlNodeFromDom(s.div)]),
+    ),
   );
   final _Resources resources = _Resources(data.blobs);
   final String bookTitle = data.title.trim();

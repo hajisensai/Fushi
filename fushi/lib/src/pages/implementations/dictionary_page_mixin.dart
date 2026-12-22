@@ -873,14 +873,16 @@ mixin DictionaryPageMixin {
     }
   }
 
-  Future<MinePopupResult> _mineEntryWithCover(
-    BaseAnkiRepository repo,
-    Map<String, String> fields,
-    String? coverPath,
-    String? sentenceAudioPath,
-  ) async {
+  /// 本宿主制卡上下文的唯一构造处，新建与覆写共用：覆写漏带出处会丢掉来源标题，游戏句子
+  /// 也会被当成没有原声的文字去配朗读音（`sentenceTtsAppliesTo`）。覆写时旧卡的出处身份由
+  /// 后端保留（`contextForExistingSourceNote`），这里照给。
+  AnkiMiningContext _cardMiningContext(
+    Map<String, String> fields, {
+    required String? coverPath,
+    required String? sentenceAudioPath,
+  }) {
     final CardSourceLink? sourceLink = miningCardSourceLink;
-    final miningContext = AnkiMiningContext(
+    return AnkiMiningContext(
       sentence: fields['sentence'] ?? '',
       coverPath: coverPath,
       sentenceAudioPath: sentenceAudioPath,
@@ -892,6 +894,19 @@ mixin DictionaryPageMixin {
           : miningDocumentTitle,
       sourceLink: sourceLink,
       sourceUrl: miningSourceUrl,
+    );
+  }
+
+  Future<MinePopupResult> _mineEntryWithCover(
+    BaseAnkiRepository repo,
+    Map<String, String> fields,
+    String? coverPath,
+    String? sentenceAudioPath,
+  ) async {
+    final AnkiMiningContext miningContext = _cardMiningContext(
+      fields,
+      coverPath: coverPath,
+      sentenceAudioPath: sentenceAudioPath,
     );
     showMinePendingToast(fields);
     final MineOutcome outcome = await repo.mineEntry(
@@ -1020,13 +1035,10 @@ mixin DictionaryPageMixin {
     String? coverPath,
     String? sentenceAudioPath,
   ) async {
-    final miningContext = AnkiMiningContext(
-      sentence: fields['sentence'] ?? '',
+    final AnkiMiningContext miningContext = _cardMiningContext(
+      fields,
       coverPath: coverPath,
       sentenceAudioPath: sentenceAudioPath,
-      source: miningSource,
-      documentTitle: miningDocumentTitle,
-      sourceUrl: miningSourceUrl,
     );
     // TODO-1325 #6：覆写同样先弹 pending。
     FushiToast.showMine(
