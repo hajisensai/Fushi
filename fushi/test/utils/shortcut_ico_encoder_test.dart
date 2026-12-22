@@ -1,18 +1,11 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/misc/shortcut_icon_sync.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
-import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
-
-class _FakePathProvider extends PathProviderPlatform {
-  _FakePathProvider(this.support);
-  final String support;
-  @override
-  Future<String?> getApplicationSupportPath() async => support;
-}
 
 /// 把一帧纯色图编码成 PNG 字节，喂给 [buildMultiSizeIco]。
 Uint8List _solidPng(int w, int h, {int r = 200, int g = 100, int b = 50}) {
@@ -25,6 +18,11 @@ int _u16le(Uint8List bytes, int offset) =>
     bytes[offset] | (bytes[offset + 1] << 8);
 
 void main() {
+  final TestDefaultBinaryMessenger messenger =
+      TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
+  const MethodChannel pathProvider = MethodChannel(
+    'plugins.flutter.io/path_provider',
+  );
   group('buildMultiSizeIco', () {
     test('emits a 4-frame .ico header with the expected directory sizes', () {
       final Uint8List? ico = buildMultiSizeIco(_solidPng(64, 64));
@@ -102,10 +100,12 @@ void main() {
   // BUG-6372：图标落进登记过的目录；快捷方式正指着旧版那份时不换地方。
   test('ensureShortcutIcoFile 写进 shortcut_icons/，认旧版放在顶层的那份', () async {
     final Directory support = Directory.systemTemp.createTempSync('fushi_ico_');
-    final PathProviderPlatform saved = PathProviderPlatform.instance;
-    PathProviderPlatform.instance = _FakePathProvider(support.path);
+    messenger.setMockMethodCallHandler(pathProvider, (MethodCall call) async {
+      expect(call.method, 'getApplicationSupportDirectory');
+      return support.path;
+    });
     addTearDown(() {
-      PathProviderPlatform.instance = saved;
+      messenger.setMockMethodCallHandler(pathProvider, null);
       support.deleteSync(recursive: true);
     });
     final Uint8List first = _solidPng(32, 32);

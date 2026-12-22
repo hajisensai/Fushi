@@ -1,12 +1,12 @@
 import 'dart:io';
 
 import 'package:crypto/crypto.dart' show sha256;
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/data_root_migrator.dart';
 import 'package:fushi/src/storage/platform_fixed_restore.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
 /// BUG-6372：旧版迁移误搬进 `<数据根>/support` 的平台固定项，启动时移回平台目录。
 
@@ -44,14 +44,12 @@ const Map<String, String> _data = <String, String>{
 
 class _Killed extends Error {}
 
-class _FakePathProvider extends PathProviderPlatform {
-  _FakePathProvider(this.support);
-  final String support;
-  @override
-  Future<String?> getApplicationSupportPath() async => support;
-}
-
 void main() {
+  final TestDefaultBinaryMessenger messenger =
+      TestWidgetsFlutterBinding.ensureInitialized().defaultBinaryMessenger;
+  const MethodChannel pathProvider = MethodChannel(
+    'plugins.flutter.io/path_provider',
+  );
   late Directory tmp;
   late Directory support;
   late Directory platform;
@@ -304,12 +302,14 @@ void main() {
   }
 
   test('启动入口：按 data_root 找到误搬的，移回平台目录；默认位置不动', () async {
-    final PathProviderPlatform saved = PathProviderPlatform.instance;
-    PathProviderPlatform.instance = _FakePathProvider(platform.path);
+    messenger.setMockMethodCallHandler(pathProvider, (MethodCall call) async {
+      expect(call.method, 'getApplicationSupportDirectory');
+      return platform.path;
+    });
     String? dataRoot = p.dirname(support.path);
     AppPaths.debugDataRootReader = () async => dataRoot;
     addTearDown(() {
-      PathProviderPlatform.instance = saved;
+      messenger.setMockMethodCallHandler(pathProvider, null);
       AppPaths.debugDataRootReader = null;
     });
     writeAll(support, <String, String>{..._misplaced, ..._data});
