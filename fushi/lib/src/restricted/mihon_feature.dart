@@ -85,6 +85,9 @@ abstract interface class MihonFeature {
     required Duration coverCacheMaxAge,
   });
 
+  /// 内置漫画目录站的默认地址（设置页显示用）。
+  String get defaultMangaCatalogBaseUrl;
+
   /// mokuro 整卷下载器（一个只跑一次）；[baseUrl] 是目录站地址。
   MokuroVolumeDownloader createMokuroVolumeDownloader({
     required String baseUrl,

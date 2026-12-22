@@ -7,7 +7,7 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter/widgets.dart' show BuildContext;
 import 'package:fushi_core/fushi_core.dart';
 
-import 'package:fushi/src/media/manga/download/manga_download_sidecar.dart';
+import 'package:fushi/src/media/manga/online/mokuro_sidecar_fetch.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
 import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';

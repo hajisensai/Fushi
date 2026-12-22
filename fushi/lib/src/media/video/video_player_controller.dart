@@ -14,7 +14,7 @@ import 'package:fushi/src/media/video/video_chapter.dart';
 import 'package:fushi/src/media/video/video_audio_output_recovery.dart';
 import 'package:fushi/src/media/video/coalesced_rereader.dart';
 import 'package:fushi/src/media/video/video_disc_menu.dart';
-import 'package:fushi/src/media/video/bluray_aacs_module.dart';
+import 'package:fushi/src/restricted/disc_decryption_feature.dart';
 import 'package:fushi/src/media/video/bluray_java_runtime.dart';
 import 'package:fushi/src/media/video/disc/remote_disc_menu_source.dart';
 import 'package:fushi/src/media/video/video_episode_start_policy.dart';

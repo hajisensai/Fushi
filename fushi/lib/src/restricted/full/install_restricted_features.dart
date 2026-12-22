@@ -1,3 +1,4 @@
+import 'package:fushi/src/restricted/full/disc_decryption_install.dart';
 import 'package:fushi/src/restricted/full/discovery_install.dart';
 import 'package:fushi/src/restricted/full/downloads_install.dart';
 import 'package:fushi/src/restricted/full/mihon_install.dart';
@@ -13,6 +14,7 @@ import 'package:fushi/src/restricted/full/youtube_music_install.dart';
 /// 每个域一个安装函数、各占一个文件；公共代码不许 import 本目录（守卫
 /// `test/build/ios_import_graph_guard_test.dart`）。幂等。
 void installRestrictedFeatures() {
+  installDiscDecryptionFeature();
   installDiscoveryFeature();
   installDownloadsFeature();
   installMihonFeature();

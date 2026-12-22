@@ -4,6 +4,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/media/manga/manga_ocr_settings_section.dart';
 import 'package:fushi/src/media/manga/manga_ocr_settings_wiring.dart';
 import 'package:fushi/src/media/manga/manga_online_defaults.dart';
+import 'package:fushi/src/restricted/mihon_feature.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
@@ -60,6 +61,9 @@ SettingsDestination buildOcrSettingsPage(SettingsDestinationId owner) {
   );
 }
 
+String get _defaultCatalogBaseUrl =>
+    mihonFeature.orNull?.defaultMangaCatalogBaseUrl ?? '';
+
 /// Online catalog connectivity is separate from local OCR configuration.
 SettingsSection buildMangaCatalogSection() {
   return SettingsSection(
@@ -79,9 +83,14 @@ SettingsSection buildMangaCatalogSection() {
         subtitle: t.settings_manga_online_base_url_subtitle,
         icon: FushiIcons.cloud,
         keyboardType: TextInputType.url,
-        placeholder: kMokuroMoeDefaultBaseUrl,
-        value: (SettingsContext settingsContext) =>
-            settingsContext.appModel.prefsRepo.mangaOnlineCatalogBaseUrl,
+        placeholder: _defaultCatalogBaseUrl,
+        value: (SettingsContext settingsContext) => switch (settingsContext
+            .appModel
+            .prefsRepo
+            .mangaOnlineCatalogBaseUrl) {
+          '' => _defaultCatalogBaseUrl,
+          final String url => url,
+        },
         onChanged: (SettingsContext settingsContext, String value) =>
             settingsContext.appModel.prefsRepo.setMangaOnlineCatalogBaseUrl(
               value.trim(),

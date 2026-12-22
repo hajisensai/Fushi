@@ -35,7 +35,7 @@ EngineHostBindings _bindings({EngineLogSink? log, String? ffmpeg}) =>
           : HostProvided<String>(ffmpeg),
       ffprobePathOverride: const HostNotYetWired('BUG-0000'),
       ffmpegRemoteInputRoute: const HostNotApplicable('test'),
-      aacsDecryptionAvailable: true,
+      blurayStreamDecryption: const HostNotApplicable('test'),
       pdfium: const HostNotApplicable('test'),
       ocrSessionFactory: const HostNotApplicable('test'),
       ocrIsolateBootstrap: const HostNotApplicable('test'),

@@ -1651,31 +1651,31 @@ void main() {
   });
 
   group('蓝光 AACS 解密由 aacsDecryption 门控', () {
-    test('app 用合规判据给引擎装配点赋值，引擎默认值按同一判据 fail-closed', () {
+    test('app 按合规判据交出解密实现，没装过装配的 isolate 一律不解密', () {
       expect(
         compactCode(read('lib/src/engine_bindings.dart')),
         contains(
-          'aacsDecryptionAvailable:'
-          'StoreRestrictedCapability.aacsDecryption.isAvailable,',
+          'StoreRestrictedCapability.aacsDecryption.isAvailable'
+          '?discDecryptionFeature.orNull?.createStreamDecryption():null;',
         ),
       );
-      // 门是引擎装配（EngineHostBindings）里的必填项；没装过装配的 isolate 读到的默认装配按同一判据
-      // fail-closed，转发给后台 isolate 的那份（forwardingWorker）一律不解密。
       final String bindings = compactCode(
         read(
           '../packages/fushi_engine/lib/foundation/engine_host_bindings.dart',
         ),
       );
-      expect(bindings, contains('requiredthis.aacsDecryptionAvailable,'));
+      expect(bindings, contains('requiredthis.blurayStreamDecryption,'));
       expect(
         bindings,
-        contains('aacsDecryptionAvailable:!Platform.isIOS,'),
-        reason: '没装过装配的 isolate：iOS 也必须默认不解密、不下载 KEYDB。',
+        contains(
+          'blurayStreamDecryption:constHostNotApplicable(_kUninstalled),',
+        ),
+        reason: '没装过装配的 isolate：不解密、不下载 KEYDB。',
       );
       expect(
         bindings,
-        contains('aacsDecryptionAvailable=false,'),
-        reason: '转发给后台 isolate 的装配不带解密许可',
+        contains('blurayStreamDecryption=constHostNotApplicable('),
+        reason: '转发给后台 isolate 的装配不带解密实现',
       );
       final String session = compactCode(
         read(
@@ -1686,15 +1686,12 @@ void main() {
       expect(
         session,
         contains(
-          'if(!aacsDecryptionAvailable)'
-          'throwBlurayEncryptedStreamException(path);',
+          'if(decryption==null)throwBlurayEncryptedStreamException(path);',
         ),
-        reason: '门要挡在读取 / 下载播放配置之前。',
+        reason: '没有实现时如实报加密。',
       );
-      final int gate = session.indexOf('if(!aacsDecryptionAvailable)');
-      final int load = session.indexOf('loadAacsConfiguration(');
-      expect(gate, greaterThanOrEqualTo(0));
-      expect(load, greaterThan(gate));
+      // 密钥查找 / 下载只在受限实现里，会话自己碰不到。
+      expect(session, isNot(contains('aacs_configuration.dart')));
     });
   });
 }

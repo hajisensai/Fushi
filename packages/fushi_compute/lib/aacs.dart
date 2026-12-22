@@ -2,7 +2,7 @@
 ///
 /// 单独成库、不从 `fushi_compute.dart` 导出：iOS 伞形库不编这组符号（native/crates.json
 /// `platforms.ios.without`），每个域的绑定在首次使用时整组 lookup，混在别的域里会让那个域在 iOS 上
-/// 一起不可用。只有 `aacsDecryptionAvailable` 门后的代码能走到这里。
+/// 一起不可用。只有装进 `EngineHostBindings.blurayStreamDecryption` 的实现会走到这里，iOS 不带。
 library;
 
 import 'dart:ffi';

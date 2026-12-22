@@ -15,6 +15,8 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:fushi/src/media/manga/online/mokuro_moe_client.dart'
+    show normalizeMokuroMoeBaseUrl;
 import 'package:fushi/src/media/online/installed_online_source_row.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -48,7 +50,11 @@ class MokuroMoeSourceRow extends ConsumerWidget {
         onEnabledChanged: (bool value) =>
             unawaited(appModel.prefsRepo.setMangaOnlineCatalogEnabled(value)),
         language: 'ja',
-        detail: _siteLabel(appModel.prefsRepo.mangaOnlineCatalogBaseUrl),
+        detail: _siteLabel(
+          normalizeMokuroMoeBaseUrl(
+            appModel.prefsRepo.mangaOnlineCatalogBaseUrl,
+          ),
+        ),
         onOpen: onOpen,
       ),
     );

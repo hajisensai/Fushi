@@ -84,6 +84,9 @@ class _MihonFeature implements MihonFeature {
   }
 
   @override
+  String get defaultMangaCatalogBaseUrl => kMokuroMoeDefaultBaseUrl;
+
+  @override
   MokuroVolumeDownloader createMokuroVolumeDownloader({
     required String baseUrl,
   }) => MokuroMoeVolumeDownloader(client: MokuroMoeClient(baseUrl: baseUrl));

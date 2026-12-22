@@ -17,8 +17,8 @@
 
 ## 规则
 
-1. 受限目录清单与「已清零 / 待拆」基线在 `fushi/test/build/ios_import_graph_guard_test.dart`：从
-   `main_ios.dart` 遍历 import / export / part，碰到受限文件即红。基线只减不增。
+1. 受限目录清单在 `fushi/test/build/ios_import_graph_guard_test.dart`：从
+   `main_ios.dart` 遍历 import / export / part，碰到受限文件即红，没有豁免名单。
 2. 判据不变：界面仍先问 `StoreRestrictedCapability.isAvailable`，过了门才取槽；公共代码不写 `Platform.isIOS`。
 3. iOS 仍需要的东西（用户自配服务器 OPDS / AList / Kavita / Audiobookshelf / 媒体服务器、互联下载、字幕搜索与
    补全、旧库里来自受限源的条目的读取 / 展示 / 删除）留在公共侧：把中性模型与逻辑**移出**受限目录，不在 iOS 上砍掉功能。

@@ -21,6 +21,8 @@ import 'dart:io';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/engine_paths.dart';
 import 'package:fushi_engine/foundation/host_slot.dart';
+import 'package:fushi_engine/media/video/bluray/bluray_stream_decryption.dart'
+    show BlurayStreamDecryptionFactory;
 import 'package:fushi_engine/media/video/ffmpeg_backend.dart'
     show FfmpegBackend;
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider_display_name.dart'
@@ -80,7 +82,7 @@ final class EngineHostBindings {
     required this.ffmpegPathOverride,
     required this.ffprobePathOverride,
     required this.ffmpegRemoteInputRoute,
-    required this.aacsDecryptionAvailable,
+    required this.blurayStreamDecryption,
     required this.pdfium,
     required this.ocrSessionFactory,
     required this.ocrIsolateBootstrap,
@@ -109,7 +111,7 @@ final class EngineHostBindings {
       ffmpegRemoteInputRoute = const HostNotApplicable(
         'worker isolate 不跑 ffmpeg',
       ),
-      aacsDecryptionAvailable = false,
+      blurayStreamDecryption = const HostNotApplicable('worker isolate 不放蓝光'),
       pdfium = const HostNotApplicable('worker isolate 不读 PDF'),
       ocrSessionFactory = const HostNotApplicable('worker isolate 不跑 OCR'),
       ocrIsolateBootstrap = const HostNotApplicable('worker isolate 不跑 OCR'),
@@ -149,8 +151,8 @@ final class EngineHostBindings {
   /// ffmpeg 远端输入的连法（`ffmpegRemoteInputRouteResolver`）；不适用 = 直连。
   final HostSlot<FfmpegRemoteInputRouteResolver> ffmpegRemoteInputRoute;
 
-  /// 蓝光 AACS 解密的商店合规门（`aacsDecryptionAvailable`）。
-  final bool aacsDecryptionAvailable;
+  /// 加密蓝光码流的解密实现（`blurayStreamDecryptionFactory`）；不适用 = 密文如实报加密。
+  final HostSlot<BlurayStreamDecryptionFactory> blurayStreamDecryption;
 
   /// PDFium 的初始化（`ensurePdfium`）：PDF 的打开 / 栅格化 / 文本层都在引擎里，宿主只交「怎么把
   /// PDFium 动态库加载起来」；不适用 = 宿主没有 PDFium，碰 PDF 的引擎入口如实抛。
@@ -186,6 +188,7 @@ final class EngineHostBindings {
     HostSlotEntry('ffmpegPathOverride', ffmpegPathOverride),
     HostSlotEntry('ffprobePathOverride', ffprobePathOverride),
     HostSlotEntry('ffmpegRemoteInputRoute', ffmpegRemoteInputRoute),
+    HostSlotEntry('blurayStreamDecryption', blurayStreamDecryption),
     HostSlotEntry('pdfium', pdfium),
     HostSlotEntry('ocrSessionFactory', ocrSessionFactory),
     HostSlotEntry('ocrIsolateBootstrap', ocrIsolateBootstrap),
@@ -196,8 +199,8 @@ final class EngineHostBindings {
 const String _kUninstalled = '这个 isolate 还没调 installEngine';
 
 /// 还没安装时的读数：与安装机制出现之前各顶层变量的默认值逐项相同（纯 Dart 单测不装也能跑；
-/// 数据根没装就读是编程错误，[UninstalledEnginePaths] 如实抛）。AACS 的默认按同一判据
-/// fail-closed：没人装的后台 isolate 里，iOS 也绝不读取 / 下载播放配置。
+/// 数据根没装就读是编程错误，[UninstalledEnginePaths] 如实抛）。蓝光解密也不例外：
+/// 没人装的后台 isolate 不解密、不读取也不下载播放配置。
 final EngineHostBindings _uninstalled = EngineHostBindings(
   log: const StderrEngineLogSink(),
   paths: const UninstalledEnginePaths(),
@@ -209,7 +212,7 @@ final EngineHostBindings _uninstalled = EngineHostBindings(
   ffmpegPathOverride: const HostNotApplicable(_kUninstalled),
   ffprobePathOverride: const HostNotApplicable(_kUninstalled),
   ffmpegRemoteInputRoute: const HostNotApplicable(_kUninstalled),
-  aacsDecryptionAvailable: !Platform.isIOS,
+  blurayStreamDecryption: const HostNotApplicable(_kUninstalled),
   pdfium: const HostNotApplicable(_kUninstalled),
   ocrSessionFactory: const HostNotApplicable(_kUninstalled),
   ocrIsolateBootstrap: const HostNotApplicable(_kUninstalled),
@@ -274,7 +277,7 @@ void _patch({
   HostSlot<String>? ffmpegPathOverride,
   HostSlot<String>? ffprobePathOverride,
   HostSlot<FfmpegRemoteInputRouteResolver>? ffmpegRemoteInputRoute,
-  bool? aacsDecryptionAvailable,
+  HostSlot<BlurayStreamDecryptionFactory>? blurayStreamDecryption,
   HostSlot<PdfiumInitializer>? pdfium,
   HostSlot<OcrSessionFactory Function()>? ocrSessionFactory,
   HostSlot<OcrIsolateBootstrapBinding>? ocrIsolateBootstrap,
@@ -295,8 +298,7 @@ void _patch({
     ffmpegPathOverride: ffmpegPathOverride ?? b.ffmpegPathOverride,
     ffprobePathOverride: ffprobePathOverride ?? b.ffprobePathOverride,
     ffmpegRemoteInputRoute: ffmpegRemoteInputRoute ?? b.ffmpegRemoteInputRoute,
-    aacsDecryptionAvailable:
-        aacsDecryptionAvailable ?? b.aacsDecryptionAvailable,
+    blurayStreamDecryption: blurayStreamDecryption ?? b.blurayStreamDecryption,
     pdfium: pdfium ?? b.pdfium,
     ocrSessionFactory: ocrSessionFactory ?? b.ocrSessionFactory,
     ocrIsolateBootstrap: ocrIsolateBootstrap ?? b.ocrIsolateBootstrap,
@@ -401,13 +403,16 @@ set ffmpegRemoteInputRouteResolver(FfmpegRemoteInputRouteResolver? resolver) =>
       ffmpegRemoteInputRoute: _slotOf<FfmpegRemoteInputRouteResolver>(resolver),
     );
 
-/// 蓝光 AACS 解密的商店合规门。唯一判据在 app 的 `StoreRestrictedCapability.aacsDecryption`（iOS 不
-/// 装配）；没装过的 isolate 按同一判据 fail-closed。关闭时加密码流报 `BlurayEncryptedStreamException`。
-bool get aacsDecryptionAvailable => _current.aacsDecryptionAvailable;
+/// 加密蓝光码流的解密实现；null = 本构建 / 本平台不带，密文报 `BlurayEncryptedStreamException`。app 按
+/// `StoreRestrictedCapability.aacsDecryption` 决定装不装，实现也不进 iOS 二进制。
+BlurayStreamDecryptionFactory? get blurayStreamDecryptionFactory =>
+    _current.blurayStreamDecryption.valueOrNull;
 
 @visibleForTesting
-set aacsDecryptionAvailable(bool available) =>
-    _patch(aacsDecryptionAvailable: available);
+set blurayStreamDecryptionFactory(BlurayStreamDecryptionFactory? factory) =>
+    _patch(
+      blurayStreamDecryption: _slotOf<BlurayStreamDecryptionFactory>(factory),
+    );
 
 /// 宿主的 PDFium 初始化；null = 宿主没有 PDFium。读它的是 `ensurePdfium`。
 PdfiumInitializer? get pdfiumInitializer => _current.pdfium.valueOrNull;

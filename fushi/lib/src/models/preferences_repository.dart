@@ -8591,10 +8591,10 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
-  /// 漫画「在线目录」站点根 URL（O1：mokuro.moe 目录源；`MokuroMoeClient` 消费，
-  /// 空串/尾斜杠由 client 侧 `normalizeMokuroMoeBaseUrl` 归一回默认站点）。
+  /// 漫画「在线目录」站点根 URL（`MokuroMoeClient` 消费）。空串 = 默认站点，由 client 侧
+  /// `normalizeMokuroMoeBaseUrl` 归一；默认地址不写在公共代码里（iOS 不带目录源）。
   String get mangaOnlineCatalogBaseUrl =>
-      prefOf<String>('manga_online_catalog_base_url', 'https://mokuro.moe');
+      prefOf<String>('manga_online_catalog_base_url', '');
 
   Future<void> setMangaOnlineCatalogBaseUrl(String value) async {
     await setPref('manga_online_catalog_base_url', value);

@@ -83,7 +83,7 @@ enum StoreRestrictedCapability {
   ///
   /// 解除光盘的复制保护属于审核指南不允许的形态。iOS 上加密盘的表现与接入解密前
   /// 一致：报「码流仍是 AACS 加密」，不读取、不下载任何播放配置；已解密的副本与
-  /// 未加密的原盘照常播放。引擎侧开关是 `aacsDecryptionAvailable`
+  /// 未加密的原盘照常播放。引擎侧装配点是 `EngineHostBindings.blurayStreamDecryption`
   /// （`installEngineHostBindings()` 用本值赋值）。
   aacsDecryption,
 

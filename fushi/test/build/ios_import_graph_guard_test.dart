@@ -86,10 +86,14 @@ const List<String> kRestrictedPaths = <String>[
   'fushi/lib/src/ops/ctl_music_plugin_routes.dart',
   'fushi/lib/src/ops/op_descriptions_music_plugin.dart',
   'packages/fushi_engine/lib/media/music/youtube/',
+  'packages/fushi_compute/lib/torrent_metainfo.dart',
+  'packages/fushi_compute/lib/aacs.dart',
+  'packages/fushi_engine/lib/media/video/bluray/aacs_configuration.dart',
+  'packages/fushi_engine/lib/media/video/bluray/aacs_content_decoder.dart',
+  'packages/fushi_engine/lib/media/video/bluray/aacs_stream_decryption.dart',
+  'packages/fushi_engine/lib/media/video/bluray/aacs_stream_relay.dart',
+  'fushi/lib/src/media/video/bluray_aacs_module.dart',
 ];
-
-/// 待拆的存量（每行一个文件）。只减不增；空了就删掉这份基线文件。
-final File _pendingFile = File('test/build/ios_import_graph_pending.txt');
 
 bool _isRestricted(String file) => kRestrictedPaths.any(
   (String path) => path.endsWith('/') ? file.startsWith(path) : file == path,
@@ -105,22 +109,13 @@ void main() {
     expect(reachable.length, greaterThan(2000));
     expect(reachable, contains('fushi/lib/src/models/app_model.dart'));
 
-    final Set<String> hit = reachable.keys.where(_isRestricted).toSet();
-    final Set<String> pending = _pendingFile.existsSync()
-        ? _pendingFile
-              .readAsLinesSync()
-              .map((String line) => line.trim())
-              .where((String line) => line.isNotEmpty)
-              .toSet()
-        : <String>{};
-    final List<String> added = hit.difference(pending).toList()..sort();
+    final List<String> hit = reachable.keys.where(_isRestricted).toList()
+      ..sort();
     expect(
-      added.map((String file) => '$file  <-  ${reachable[file]}').toList(),
+      hit.map((String file) => '$file  <-  ${reachable[file]}').toList(),
       isEmpty,
       reason: '这些受限文件会编进 iOS 二进制（docs/agent/ios-store-split.md）',
     );
-    final List<String> gone = pending.difference(hit).toList()..sort();
-    expect(gone, isEmpty, reason: '已经拆掉了，从 ${_pendingFile.path} 删掉这些行');
   });
 
   test('受限路径都存在，且其它平台的根库照样装配', () {

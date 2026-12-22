@@ -20,6 +20,8 @@ import 'dart:io';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter/painting.dart';
 import 'package:flutter/services.dart' show RootIsolateToken;
+import 'package:fushi/src/restricted/disc_decryption_feature.dart';
+import 'package:fushi_engine/media/video/bluray/bluray_stream_decryption.dart';
 import 'package:fushi/src/utils/net/android_system_proxy.dart';
 import 'package:fushi/src/asr_host/asr_host.dart' show installAsrHostBindings;
 import 'package:fushi/src/media/audiobook/audiobook_storage_platform.dart';
@@ -109,6 +111,12 @@ void installEntryPointHostBindings() {
   installAsrHostBindings();
 }
 
+/// 开会话时才查登记槽：有的入口先装引擎、后装受限能力。
+BlurayStreamDecryption? _createBlurayStreamDecryption() =>
+    StoreRestrictedCapability.aacsDecryption.isAvailable
+    ? discDecryptionFeature.orNull?.createStreamDecryption()
+    : null;
+
 /// app 这一侧的引擎装配：每个钩子都要在这里明说（接了 / 不适用），新增钩子时这里编不过。
 EngineHostBindings appEngineHostBindings() => EngineHostBindings(
   log: ErrorLogService.instance,
@@ -143,8 +151,10 @@ EngineHostBindings appEngineHostBindings() => EngineHostBindings(
   ffmpegRemoteInputRoute: const HostProvided<FfmpegRemoteInputRouteResolver>(
     ffmpegRelayRouteFor,
   ),
-  // 蓝光 AACS 解密的商店合规门：判据只在 StoreRestrictedCapability 写一次。
-  aacsDecryptionAvailable: StoreRestrictedCapability.aacsDecryption.isAvailable,
+  // 蓝光 AACS 解密：判据只在 StoreRestrictedCapability 写一次，实现经登记槽来（iOS 不带）。
+  blurayStreamDecryption: const HostProvided<BlurayStreamDecryptionFactory>(
+    _createBlurayStreamDecryption,
+  ),
   // PDF（栅格化 / 文本层 / 导入）都在引擎里；app 只交 PDFium 的 Flutter 初始化
   // （Windows 钉 pdfium.dll 路径并在主 isolate 试载）。
   pdfium: const HostProvided<PdfiumInitializer>(PdfEngine.ensureInitialized),
