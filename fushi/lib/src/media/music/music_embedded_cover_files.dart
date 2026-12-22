@@ -31,12 +31,14 @@ class MusicEmbeddedCoverFiles {
   MusicEmbeddedCoverFiles({
     Future<Directory> Function()? directory,
     MusicEmbeddedCoverReader? readCover,
+    MusicEmbeddedCoverCache? memory,
     this.maxEntries = 64,
     this.maxBytes = 64 * 1024 * 1024,
     this.maxEntryBytes = 16 * 1024 * 1024,
     DateTime Function()? now,
   }) : _directory = directory ?? _defaultDirectory,
-       _readCover = readCover ?? MusicEmbeddedCoverCache.instance.load,
+       _readCover =
+           readCover ?? (memory ?? MusicEmbeddedCoverCache.instance).reload,
        _now = now ?? DateTime.now;
 
   static final MusicEmbeddedCoverFiles instance = MusicEmbeddedCoverFiles();

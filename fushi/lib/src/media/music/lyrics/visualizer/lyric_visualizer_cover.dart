@@ -38,9 +38,16 @@ ImageProvider musicRemoteCoverProvider(String url) =>
 /// 内嵌封面字节的进程内缓存（按音频路径）。取封面要读整个文件头里的图片块，放后台
 /// isolate；同一张专辑的封面在网格 / 专辑页 / 播放条里会被要很多次，缓存最近 64 张。
 class MusicEmbeddedCoverCache {
-  MusicEmbeddedCoverCache._();
+  MusicEmbeddedCoverCache({
+    @visibleForTesting Future<Uint8List?> Function(String audioPath)? read,
+  }) : _read = read ?? _readInBackground;
 
-  static final MusicEmbeddedCoverCache instance = MusicEmbeddedCoverCache._();
+  static final MusicEmbeddedCoverCache instance = MusicEmbeddedCoverCache();
+
+  static Future<Uint8List?> _readInBackground(String audioPath) =>
+      runIsolateWithRoots(() => readMusicEmbeddedCover(audioPath));
+
+  final Future<Uint8List?> Function(String audioPath) _read;
 
   static const int _capacity = 64;
   final Map<String, Future<Uint8List?>> _cache = <String, Future<Uint8List?>>{};
@@ -56,9 +63,14 @@ class MusicEmbeddedCoverCache {
       _cache[audioPath] = hit; // 移到最近
       return hit;
     }
-    final Future<Uint8List?> loading = runIsolateWithRoots(
-      () => readMusicEmbeddedCover(audioPath),
-    );
+    return reload(audioPath);
+  }
+
+  /// 不看缓存、重新读一次标签并换掉缓存里那份。缓存只按路径认、不知道文件改没改过；按文件指纹
+  /// 落盘的一方（`MusicEmbeddedCoverFiles`）要的是此刻文件里的那张，必须走这里。
+  Future<Uint8List?> reload(String audioPath) {
+    final Future<Uint8List?> loading = _read(audioPath);
+    _cache.remove(audioPath);
     _cache[audioPath] = loading;
     while (_cache.length > _capacity) {
       _cache.remove(_cache.keys.first);

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_cover.dart';
 import 'package:fushi/src/media/music/music_embedded_cover_files.dart';
 import 'package:path/path.dart' as p;
 
@@ -82,5 +83,24 @@ void main() {
     expect(f.isResolved(bare), isFalse);
     expect(await f.resolve(bare), isNull);
     expect(f.isResolved(bare), isTrue);
+  });
+
+  test('内存里还是换封面之前的字节：按新指纹落盘的是文件里此刻那张', () async {
+    final String path = await song('swap.flac');
+    Uint8List embedded = jpeg(10);
+    final MusicEmbeddedCoverCache memory = MusicEmbeddedCoverCache(
+      read: (String _) async => embedded,
+    );
+    MusicEmbeddedCoverFiles files() =>
+        MusicEmbeddedCoverFiles(directory: () async => cache, memory: memory);
+    expect(await memory.load(path), hasLength(10));
+    final String first = (await files().resolve(path))!;
+
+    embedded = jpeg(20);
+    await File(path).writeAsString('retagged with a new cover');
+    final String second = (await files().resolve(path))!;
+    expect(second, isNot(first));
+    expect(File(second).lengthSync(), 20);
+    expect(await memory.load(path), hasLength(20), reason: 'app 内也换成新的');
   });
 }
