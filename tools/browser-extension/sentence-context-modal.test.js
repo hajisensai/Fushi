@@ -117,7 +117,7 @@ function loadContent() {
       storage: { local: { get() {}, set() {} }, onChanged: { addListener() {} } },
     },
   });
-  for (const file of ['subtitle-adapters.js', 'vendor/dict-media.js', 'popup-size.js', 'subtitle-providers.js', 'content.js']) {
+  for (const file of ['mining-draft.js', 'subtitle-adapters.js', 'vendor/dict-media.js', 'popup-size.js', 'subtitle-providers.js', 'content.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, file), 'utf8'), ctx, { filename: file });
   }
   window.fushiActiveFullTrack = () => ({ lang: 'ja', cues: [
@@ -209,4 +209,40 @@ test('模态指针和鼠标事件不冒泡给站点播放器，同时不阻止�
   }
   assert.deepEqual(leaked, []);
   assert.equal(h.video.playCalls, 0);
+});
+
+test('advanced draft changes the sentence but keeps original media boundaries', () => {
+  const h = loadContent();
+  let confirmed;
+  h.window.fushiOpenSentenceContextModal({ onConfirm: () => { confirmed = h.window.fushiMineContext(); } });
+  const input = descendants(h.modal().shadowRoot).find(n => n.tagName === 'TEXTAREA');
+  assert.equal(input.value, '当前句');
+  input.value = '   ';
+  input.oninput();
+  assert.equal(h.buttons()[5].disabled, true);
+  input.value = '修正';
+  input.oninput();
+  h.clickButton(0);
+  h.clickButton(2);
+  assert.equal(input.value, '修正');
+  assert.ok(descendants(h.modal().shadowRoot).some(n => n.textContent === '第二句\n修正\n第四句'));
+  h.clickButton(5);
+  assert.equal(confirmed.contextSentence, '第二句\n修正\n第四句');
+  assert.equal(confirmed.primarySubtitle, '第二句\n当前句\n第四句');
+  assert.equal(confirmed.contextWindow.startV, 2500);
+  assert.equal(confirmed.contextWindow.endV, 6500);
+  h.window.fushiClearSentenceDraft();
+  assert.equal(h.window.fushiMineContext().contextSentence, null);
+});
+
+test('page-only draft permits editing without a subtitle track and cancel never writes', () => {
+  const h = loadContent();
+  h.ctx.fushiSetLookupSource(null, {node: h.base, offset: 0}, '原文');
+  h.window.fushiOpenSentenceContextModal({onConfirm: () => assert.fail('not confirmed')});
+  const editor = descendants(h.modal().shadowRoot).find(node => node.tagName === 'TEXTAREA');
+  assert.equal(editor.value, '原文');
+  editor.value = '取消';
+  editor.oninput();
+  dispatch(h.buttons()[4], 'click');
+  assert.equal(h.window.fushiMineContext().contextSentence, null);
 });

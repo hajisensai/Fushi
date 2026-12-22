@@ -94,6 +94,7 @@ function harness(handler = () => null) {
     FUSHI_CTX_I18N: {},
     fushiResolvePopupBox: () => ({ width: 500, maxHeight: 500, zoom: 1 }),
     fushiComputePlacement: () => ({ left: 100, top: 120, maxHeight: 500 }),
+    fushiLookupIsPageOrigin: () => false,
     fushiCurrentCueLocation: () => ({ index: 0 }),
     fushiShowConnectionFailure() {},
     fushiResumeVideo: () => resumeCount++,
