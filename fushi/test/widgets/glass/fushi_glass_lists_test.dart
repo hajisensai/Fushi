@@ -42,6 +42,33 @@ Future<void> _pump(
 }
 
 void main() {
+  testWidgets('focusable: false 的可点行不留焦点节点，点按照常', (WidgetTester tester) async {
+    int taps = 0;
+    late FocusNode seen;
+    final FocusNode outer = FocusNode();
+    addTearDown(outer.dispose);
+    await _pump(
+      tester,
+      Focus(
+        focusNode: outer,
+        child: FushiAppleRow(
+          focusable: false,
+          onTap: () => taps++,
+          child: Builder(
+            builder: (BuildContext context) {
+              seen = Focus.of(context);
+              return const Text('row');
+            },
+          ),
+        ),
+      ),
+      glass: true,
+    );
+    expect(seen, same(outer));
+    await tester.tap(find.text('row'));
+    expect(taps, 1);
+  });
+
   group('FushiListTileControl', () {
     testWidgets('e-ink builds the original ListTile', (
       WidgetTester tester,

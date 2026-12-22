@@ -372,6 +372,11 @@ class _FushiAppleRowState extends State<FushiAppleRow> {
   bool get _interactive =>
       widget.enabled && (widget.onTap != null || widget.onLongPress != null);
 
+  void _setHovered(bool value) {
+    if (_hovered == value || !mounted) return;
+    setState(() => _hovered = value);
+  }
+
   void _setPressed(bool value) {
     if (_pressed == value || !mounted) return;
     setState(() => _pressed = value);
@@ -432,8 +437,19 @@ class _FushiAppleRowState extends State<FushiAppleRow> {
     // （onTap == null 时不挂 InkWell）同一口径。只看回调有无、不看 [enabled]：
     // 启用态切换不重挂行内容。
     if (widget.onTap == null && widget.onLongPress == null) return row;
+    // 焦点归外层管的行（[focusable] = false）同理不留焦点节点，只跟踪悬停。
+    if (!widget.focusable) {
+      return MouseRegion(
+        cursor: interactive
+            ? (widget.mouseCursor ?? SystemMouseCursors.click)
+            : MouseCursor.defer,
+        onEnter: (_) => _setHovered(true),
+        onExit: (_) => _setHovered(false),
+        child: row,
+      );
+    }
     return FocusableActionDetector(
-      enabled: widget.focusable && interactive && widget.onTap != null,
+      enabled: interactive && widget.onTap != null,
       focusNode: widget.focusNode,
       autofocus: widget.autofocus,
       onFocusChange: widget.onFocusChange,
@@ -442,9 +458,7 @@ class _FushiAppleRowState extends State<FushiAppleRow> {
           setState(() => _focusHighlight = value);
         }
       },
-      onShowHoverHighlight: (bool value) {
-        if (mounted && value != _hovered) setState(() => _hovered = value);
-      },
+      onShowHoverHighlight: _setHovered,
       mouseCursor: interactive
           ? (widget.mouseCursor ?? SystemMouseCursors.click)
           : MouseCursor.defer,

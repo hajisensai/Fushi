@@ -354,8 +354,11 @@ class _GlassAlertActionSpec {
     this.autofocus = false,
     this.foreground,
     this.countdown,
+    this.key,
   });
 
+  /// 调用方写在按钮上的 key，原样挂到库建出来的按钮上。
+  final Key? key;
   final String label;
   final VoidCallback? onPressed;
   final bool destructive;
@@ -366,55 +369,73 @@ class _GlassAlertActionSpec {
   final Color? foreground;
   final Duration? countdown;
 
-  static _GlassAlertActionSpec? of(BuildContext context, Widget widget) =>
-      switch (widget) {
-        FushiSheetAction(:final Widget child) => of(context, child),
-        KeyedSubtree(:final Widget child) => of(context, child),
-        FushiDialogAction() => _GlassAlertActionSpec(
-          label: widget.label,
-          onPressed: widget.onPressed,
-          destructive: widget.kind == FushiDialogActionKind.destructive,
-          primary: widget.kind == FushiDialogActionKind.primary,
-          autofocus: widget.autofocus,
-          countdown: widget.countdown,
-        ),
-        FushiTextButton() when widget.onLongPress == null => _button(
-          context,
-          label: widget.child ?? widget.label,
-          onPressed: widget.onPressed,
-          style: widget.style,
-          destructive: widget.destructive,
-          autofocus: widget.autofocus,
-        ),
-        FushiOutlinedButton() when widget.onLongPress == null => _button(
-          context,
-          label: widget.child ?? widget.label,
-          onPressed: widget.onPressed,
-          style: widget.style,
-          destructive: widget.destructive,
-          autofocus: widget.autofocus,
-        ),
-        FushiFilledButton() when widget.onLongPress == null => _button(
-          context,
-          label: widget.child ?? widget.label,
-          onPressed: widget.onPressed,
-          style: widget.style,
-          filled: true,
-          autofocus: widget.autofocus,
-        ),
-        ButtonStyleButton() when widget.onLongPress == null => _button(
-          context,
-          label: widget.child,
-          onPressed: widget.onPressed,
-          style: widget.style,
-          filled: widget is FilledButton || widget is ElevatedButton,
-          autofocus: widget.autofocus,
-        ),
-        _ => null,
-      };
+  /// [wrapperKey]：外层包装（[KeyedSubtree] / [FushiSheetAction]）的 key，按钮自己
+  /// 没有 key 时用它。
+  static _GlassAlertActionSpec? of(
+    BuildContext context,
+    Widget widget, {
+    Key? wrapperKey,
+  }) {
+    final Key? key = widget.key ?? wrapperKey;
+    return switch (widget) {
+      FushiSheetAction(:final Widget child) => of(
+        context,
+        child,
+        wrapperKey: key,
+      ),
+      KeyedSubtree(:final Widget child) => of(context, child, wrapperKey: key),
+      FushiDialogAction() => _GlassAlertActionSpec(
+        key: key,
+        label: widget.label,
+        onPressed: widget.onPressed,
+        destructive: widget.kind == FushiDialogActionKind.destructive,
+        primary: widget.kind == FushiDialogActionKind.primary,
+        autofocus: widget.autofocus,
+        countdown: widget.countdown,
+      ),
+      FushiTextButton() when widget.onLongPress == null => _button(
+        context,
+        key: key,
+        label: widget.child ?? widget.label,
+        onPressed: widget.onPressed,
+        style: widget.style,
+        destructive: widget.destructive,
+        autofocus: widget.autofocus,
+      ),
+      FushiOutlinedButton() when widget.onLongPress == null => _button(
+        context,
+        key: key,
+        label: widget.child ?? widget.label,
+        onPressed: widget.onPressed,
+        style: widget.style,
+        destructive: widget.destructive,
+        autofocus: widget.autofocus,
+      ),
+      FushiFilledButton() when widget.onLongPress == null => _button(
+        context,
+        key: key,
+        label: widget.child ?? widget.label,
+        onPressed: widget.onPressed,
+        style: widget.style,
+        filled: true,
+        autofocus: widget.autofocus,
+      ),
+      ButtonStyleButton() when widget.onLongPress == null => _button(
+        context,
+        key: key,
+        label: widget.child,
+        onPressed: widget.onPressed,
+        style: widget.style,
+        filled: widget is FilledButton || widget is ElevatedButton,
+        autofocus: widget.autofocus,
+      ),
+      _ => null,
+    };
+  }
 
   static _GlassAlertActionSpec? _button(
     BuildContext context, {
+    required Key? key,
     required Widget? label,
     required VoidCallback? onPressed,
     required ButtonStyle? style,
@@ -439,6 +460,7 @@ class _GlassAlertActionSpec {
         background == error ||
         background == red;
     return _GlassAlertActionSpec(
+      key: key,
       label: text,
       onPressed: onPressed,
       destructive: isDestructive,
@@ -576,6 +598,7 @@ class _FushiGlassAlertState extends State<_FushiGlassAlert>
       actions: <GlassDialogAction>[
         for (final _GlassAlertActionSpec spec in widget.actions)
           GlassDialogAction(
+            key: spec.key,
             label: _remaining(spec) > 0
                 ? '${spec.label} (${_remaining(spec)})'
                 : spec.label,

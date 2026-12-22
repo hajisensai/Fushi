@@ -19,3 +19,19 @@ Cupertino 主题）；没有设置 `CupertinoTheme` 时它就是系统蓝，与�
 **删除条件**：上游给焦点环开放颜色（主题字段，或改成取 `CupertinoTheme` 的主色）后，升级到那个版本
 并删除本目录、`ci/patches/hosted.sha256` 对应行与根 `pubspec.yaml` 的 override；若是新增的主题字段，
 同时在应用装配 `GlassTheme` 处给它赋值。
+
+# Fushi：alert 按钮收 key
+
+库的 `GlassDialog` 自己按 `GlassDialogAction` 的数据建按钮，数据里没有 key：调用方写在
+`FushiDialogAction` 等按钮上的 key 在 Apple 外观下不进树，按 key 定位的测试与焦点驱动都找不到它。
+从外面包不到（按钮在库内部生成）。
+
+改法：`GlassDialogAction`（`lib/widgets/overlays/glass_dialog.dart`）与 `GlassAlertPlatterAction`
+（`lib/src/widgets/overlays/glass_alert_platter.dart`）各加一个可选 `key`，原样挂到建出来的按钮上；
+不传时与上游一致。
+
+影响范围：只多一个可选参数，不改外观与行为，无原生改动。
+
+回归测试：`fushi/test/widgets/glass/fushi_glass_overlays_test.dart` 的「alert 按钮保留调用方的 key」。
+
+**删除条件**：上游给 `GlassDialogAction` 加上 key（或等价入口）后，升级并删除这两个文件与本节。

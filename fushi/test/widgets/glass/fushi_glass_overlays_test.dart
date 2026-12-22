@@ -10,6 +10,7 @@ import 'package:fushi/src/shortcuts/input_binding.dart' show GamepadButton;
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_bar_cluster.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
@@ -125,6 +126,39 @@ void main() {
       expect(ok.color, appleColorsOf(ctx).label);
       expect(ok.fontWeight, FontWeight.w600);
       expect(find.byType(GlassButton), findsNothing);
+    });
+
+    testWidgets('alert 按钮保留调用方的 key（包装层的 key 兜底）', (WidgetTester tester) async {
+      int saved = 0;
+      await pumpOpener(
+        tester,
+        glass: true,
+        onOpen: (BuildContext c) => showDialog<void>(
+          context: c,
+          builder: (_) => FushiAlertDialog(
+            title: const Text('T'),
+            actions: <Widget>[
+              KeyedSubtree(
+                key: const ValueKey<String>('wrapped-cancel'),
+                child: FushiDialogAction(label: 'No', onPressed: () {}),
+              ),
+              FushiDialogAction(
+                key: const ValueKey<String>('save'),
+                label: 'Yes',
+                kind: FushiDialogActionKind.primary,
+                onPressed: () => saved++,
+              ),
+            ],
+          ),
+        ),
+      );
+      expect(find.byType(GlassDialog), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey<String>('wrapped-cancel')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey<String>('save')));
+      expect(saved, 1);
     });
 
     test('glass button rest settings drop the highlight rim', () {
