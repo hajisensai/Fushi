@@ -27,6 +27,7 @@ import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_engine/srs/srs_media_sync.dart' show srsReferencedMedia;
 import 'package:fushi_engine/srs/srs_purge.dart' show kSrsMediaGcGrace;
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/storage/storage_tree_walk.dart'
     show walkStorageTreeSync;
 
@@ -117,12 +118,8 @@ class SrsMediaJsonDirectorySource extends SrsMediaSource {
     return runIsolateWithRoots(() {
       final Set<String> want = digests.toSet();
       final Set<String> out = <String>{};
-      final Directory dir = Directory(root);
-      if (!dir.existsSync()) return out;
-      for (final FileSystemEntity e in dir.listSync(
-        recursive: true,
-        followLinks: false,
-      )) {
+      if (!Directory(root).existsSync()) return out;
+      for (final FileSystemEntity e in listTreeSync(root)) {
         if (e is! File || p.extension(e.path).toLowerCase() != '.json') {
           continue;
         }
