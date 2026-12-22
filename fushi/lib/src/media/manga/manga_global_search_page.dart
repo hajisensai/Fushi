@@ -151,6 +151,7 @@ class _MangaGlobalSearchPageState extends State<MangaGlobalSearchPage> {
     Navigator.of(context).push(
       adaptivePageRoute<void>(
         context: context,
+        zoomFromCard: true,
         builder: (BuildContext context) => MihonMangaDetailPage(
           manager: manager,
           sourceContext: sourceContext,

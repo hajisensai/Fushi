@@ -830,6 +830,7 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
                 Navigator.of(context).push(
                   adaptivePageRoute<void>(
                     context: context,
+                    zoomFromCard: true,
                     builder: (BuildContext context) => MangaSeriesPage(
                       target: _mangaSeriesTarget(bookKey, item),
                     ),

@@ -136,6 +136,7 @@ class _AiringTodayShelfState extends State<AiringTodayShelf> {
       context,
       adaptivePageRoute<void>(
         context: context,
+        zoomFromCard: true,
         builder: (_) => VideoDiscoveryDetailPage(
           item: discoveryItemFromAiringEpisode(episode),
           actions: widget.actions,

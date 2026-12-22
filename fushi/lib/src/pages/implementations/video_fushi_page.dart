@@ -3,6 +3,7 @@ import 'dart:convert' show jsonEncode, utf8;
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:fushi/src/utils/adaptive/fushi_drag_back_gesture.dart';
 import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -1090,7 +1091,8 @@ class _PlaylistEpisodeRef {
   final int? episodeNumber;
 }
 
-class VideoFushiPage extends ConsumerStatefulWidget {
+class VideoFushiPage extends ConsumerStatefulWidget
+    implements FushiOwnsHorizontalDrag {
   const VideoFushiPage({
     required this.bookUid,
     required this.repo,

@@ -69,7 +69,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 /// [GalgameRepository]（落库后它自己 `load()` 通知监听者，调用方随之重算），不在
 /// 这里维护镜像状态。
 ///
-/// [onDetail] 由调用方给：首页的「详情」走从原位放大（[pushGalgameDetailFromOrigin]），
+/// [onDetail] 由调用方给：「详情」从长按的那张卡原位放大，
 /// 菜单只负责关掉自己再转交。
 Future<void> showGalgameItemMenu({
   required BuildContext context,
@@ -227,6 +227,7 @@ Future<void> openGalgameEditTab(BuildContext context, String gameId) =>
     Navigator.of(context).push(
       adaptivePageRoute<void>(
         context: context,
+        zoomFromCard: true,
         builder: (BuildContext ctx) => GalgameDetailPage(
           gameId: gameId,
           initialTab: kGalgameDetailEditTab,

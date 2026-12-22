@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
+import 'package:fushi/src/utils/adaptive/fushi_drag_back_gesture.dart';
 import 'package:fushi/src/models/game_stream_button_profile.dart';
 import 'package:fushi/src/models/game_stream_lookup_layout.dart';
 import 'package:fushi/src/pages/implementations/game_stream_line_font_fit.dart';
@@ -134,7 +135,7 @@ int gameStreamLookupCaretRight({
   return next.clamp(0, lineLength - 1);
 }
 
-class GameStreamPage extends StatefulWidget {
+class GameStreamPage extends StatefulWidget implements FushiOwnsHorizontalDrag {
   const GameStreamPage({
     required this.sessionId,
     required this.clientId,

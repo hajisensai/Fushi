@@ -4007,6 +4007,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       context,
       adaptivePageRoute<void>(
         context: context,
+        zoomFromCard: true,
         builder: (_) => MediaCollectionGridDetailPage(
           database: appModel.database,
           collection: collection,
@@ -4730,6 +4731,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       await Navigator.of(context).push(
         adaptivePageRoute<void>(
           context: context,
+          zoomFromCard: true,
           builder: (BuildContext context) =>
               MangaSeriesPage(target: _mangaSeriesTarget(bookKey, item)),
         ),
@@ -5172,6 +5174,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     await Navigator.of(context).push(
       adaptivePageRoute<void>(
         context: context,
+        zoomFromCard: true,
         builder: (BuildContext context) => BookDetailPage(
           snapshot: snapshot,
           loadDetail: loadDetail,

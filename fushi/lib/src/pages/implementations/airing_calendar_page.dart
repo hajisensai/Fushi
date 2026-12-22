@@ -164,6 +164,7 @@ class _AiringCalendarPageState extends ConsumerState<AiringCalendarPage> {
       context,
       adaptivePageRoute<void>(
         context: context,
+        zoomFromCard: true,
         builder: (_) => VideoDiscoveryDetailPage(
           item: discoveryItemFromAiringEpisode(episode),
           actions: widget.actions,

@@ -23,8 +23,6 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi_core/fushi_core.dart' show kActivityAdded, kActivityGame;
 import 'package:fushi/src/pages/implementations/games/apple/apple_galgame_home_widgets.dart';
-import 'package:fushi/src/pages/implementations/games/galgame_detail_route.dart'
-    show galgameCoverHeroTag;
 import 'package:fushi/src/pages/implementations/games/galgame_home_model.dart';
 import 'package:fushi/src/pages/implementations/games/galgame_library_view_request.dart';
 import 'package:fushi/src/stats/stat_format.dart' show formatStatTime;
@@ -277,7 +275,6 @@ class AppleGalgameHome extends StatelessWidget {
   }
 
   Widget _hero(GalgameEntry game) {
-    final String tag = galgameCoverHeroTag(game.id);
     return AppleGalgameHeroCard(
       key: ValueKey<String>('games_home_hero_${game.id}'),
       game: game,
@@ -287,8 +284,8 @@ class AppleGalgameHome extends StatelessWidget {
                 '${galgameHomeRelativeTime(game.lastPlayedMs, DateTime.now())}'
           : null,
       onLaunch: () => actions.launch(game),
-      onDetail: () => actions.openDetail(game, coverHeroTag: tag),
-      onMenu: () => actions.showMenu(game, coverHeroTag: tag),
+      onDetail: () => actions.openDetail(game),
+      onMenu: () => actions.showMenu(game),
       onWorkbench: data.sessionActive ? actions.openWorkbench : null,
     );
   }
@@ -333,10 +330,7 @@ class AppleGalgameHome extends StatelessWidget {
                       ? galgameHomeRelativeTime(g.lastPlayedMs, now)
                       : null,
                   onLaunch: () => actions.launch(g),
-                  onMenu: () => actions.showMenu(
-                    g,
-                    coverHeroTag: galgameCoverHeroTag(g.id),
-                  ),
+                  onMenu: () => actions.showMenu(g),
                 ),
               ),
             );

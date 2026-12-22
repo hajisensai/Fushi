@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/stats/study_cover_tracker.dart'
     show studyClockRouteSettings;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/adaptive/fushi_zoom_route.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_popup_origin.dart';
@@ -690,7 +691,20 @@ Route<T> adaptivePageRoute<T>({
   required WidgetBuilder builder,
   RouteSettings? settings,
   bool fullscreenDialog = false,
+  bool zoomFromCard = false,
 }) {
+  // 不放大的页也要取走：见 [FushiZoomHandle.take]。
+  final FushiZoomHandle? card = FushiZoomHandle.take();
+  if (zoomFromCard &&
+      card != null &&
+      !fullscreenDialog &&
+      fushiMotionEnabled(context)) {
+    return FushiZoomPageRoute<T>(
+      builder: builder,
+      source: card,
+      settings: settings,
+    );
+  }
   // Apple（玻璃）设计系统的 Cupertino 推入转场由主题层 pageTransitionsTheme 给
   // （[FushiCupertinoPageTransitionsBuilder] 外套页面背景层），这里必须走
   // MaterialPageRoute 查主题：CupertinoPageRoute 自己画转场、不读主题，推进来的

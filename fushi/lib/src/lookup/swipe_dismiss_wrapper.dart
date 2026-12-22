@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart'
         PointerPanZoomUpdateEvent;
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/adaptive/fushi_drag_back_gesture.dart';
 import 'package:fushi/src/utils/misc/swipe_dismiss_threshold.dart';
 
 // BUG-1757：`BarrierSwipeDismissTracker` 已迁到 `lookup_dismiss_barrier.dart`，
@@ -20,7 +21,8 @@ import 'package:fushi/src/utils/misc/swipe_dismiss_threshold.dart';
 /// 弹窗能左右滚动。与 Hoshi Reader Android 一致：那边的滑关只监听 `touchstart` /
 /// `touchend`，拖动期间弹窗零位移（`LookupPopupHtml.kt`）。原「弹窗关闭动画」开关
 /// 随之删除——没有动画可开关了。
-class SwipeDismissWrapper extends StatefulWidget {
+class SwipeDismissWrapper extends StatefulWidget
+    implements FushiOwnsHorizontalDrag {
   const SwipeDismissWrapper({
     required this.child,
     required this.onDismiss,

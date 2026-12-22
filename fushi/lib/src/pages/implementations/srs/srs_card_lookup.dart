@@ -21,6 +21,7 @@ import 'dart:ui' show BoxHeightStyle;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:fushi/src/utils/adaptive/fushi_drag_back_gesture.dart';
 import 'package:fushi/src/utils/fushi_touch_tracker_js.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -1384,7 +1385,8 @@ List<FushiRubySpan> srsLookupRubySpansForTerm(
 /// 用原始 [Listener] 而不进手势竞技场：卡面原有的点击（点卡切换词条 / 例句、点例句
 /// 显示注音、播放音频、看大图）照常赢；需要让位的点击处理器经 [tookTap] 知道这一下
 /// 已经被取词用掉了（Listener 的 pointerUp 先于竞技场的 tap 回调派发）。
-class SrsNativeLookupRegion extends StatefulWidget {
+class SrsNativeLookupRegion extends StatefulWidget
+    implements FushiOwnsHorizontalDrag {
   const SrsNativeLookupRegion({super.key, required this.child});
 
   final Widget child;
@@ -1629,7 +1631,8 @@ enum _SrsCardHit {
 /// 只旁观指针（Listener），不进手势竞技场：卡面的拖选、点按、滚动一概不受影响。命中在按下
 /// 时判（抬起时可滚动的卡面正处在拖动活动里，子树暂不参与命中测试）。必须包在
 /// [SrsNativeLookupRegion] **外面**：同一次抬起时取词区先处理，[tapTookLookup] 才已定。
-class SrsCardGestureRegion extends StatefulWidget {
+class SrsCardGestureRegion extends StatefulWidget
+    implements FushiOwnsHorizontalDrag {
   const SrsCardGestureRegion({
     super.key,
     required this.onGesture,

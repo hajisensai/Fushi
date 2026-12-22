@@ -1806,6 +1806,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
       context,
       adaptivePageRoute<void>(
         context: context,
+        zoomFromCard: true,
         builder: (_) => MediaCollectionDetailPage(
           database: widget.database,
           collection: target,

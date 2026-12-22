@@ -270,6 +270,9 @@ TextStyle shelfCardTitleStyle(BuildContext context) {
 ///
 /// 选中态不再上整卡色块 / 描边——选中信号统一画在封面上
 /// （[ShelfSelectedOverlay] + [ShelfSelectionCheck]），所以这里恒不选中。
+///
+/// 从它打开的详情页可以从卡片原位放大：推页时用
+/// `adaptivePageRoute(zoomFromCard: true)`，卡这边不用再做什么。
 FushiCard shelfCoverCard({
   required Widget child,
   Key? key,
@@ -293,6 +296,7 @@ FushiCard shelfCoverCard({
     // 封面卡不画状态层：卡面透明，悬停 / 按下的灰底会在封面后面露出一块
     // 底板（2026-10-25 用户截图指出）；反馈由 FushiHoverLift 与材质扫光负责。
     stateLayer: false,
+    zoomSource: true,
     onTap: onTap,
     onLongPress: onLongPress,
     onSecondaryTap: onSecondaryTap,

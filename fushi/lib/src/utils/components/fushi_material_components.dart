@@ -7,6 +7,7 @@ import 'package:cupertino_ui/cupertino_ui.dart'
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/adaptive/fushi_zoom_route.dart';
 import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart'
     show OverlayChromeWheelForwarder;
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -136,7 +137,12 @@ class FushiCard extends StatefulWidget {
     this.tone = FushiCardTone.neutral,
     this.morph,
     this.stateLayer = true,
+    this.zoomSource = false,
   });
+
+  /// 从这张卡打开的详情页是否从它原位放大（[FushiZoomSource]）。封面卡
+  /// （[shelfCoverCard]）恒开；同一调用点恒定，不随状态切换。
+  final bool zoomSource;
 
   /// M3 卡片三类容器（填充 / 抬升 / 描边），默认填充。调用点显式 [color] /
   /// [borderColor] 仍优先。
@@ -213,7 +219,21 @@ class _FushiCardState extends State<FushiCard>
 
   /// 点按回调：卡片在带色组件里时放进该组件的弹层来源里跑——这次点按经页面
   /// State 转弹的对话框 / 弹层也承接组件配色（见 `fushi_popup_origin.dart`）。
-  VoidCallback? get _onTap => fushiPopupOriginTap(context, widget.onTap);
+  VoidCallback? get _onTap =>
+      fushiPopupOriginTap(context, _fromCard(widget.onTap));
+  VoidCallback? get _onLongPress => _fromCard(widget.onLongPress);
+  VoidCallback? get _onSecondaryTap => _fromCard(widget.onSecondaryTap);
+
+  final FushiZoomHandle _zoom = FushiZoomHandle();
+
+  /// 回调跑之前先记下「接下来打开的页来自这张卡」。
+  VoidCallback? _fromCard(VoidCallback? action) {
+    if (action == null || !widget.zoomSource) return action;
+    return () {
+      _zoom.activate();
+      action();
+    };
+  }
 
   bool get _interactive =>
       widget.onTap != null ||
@@ -339,12 +359,12 @@ class _FushiCardState extends State<FushiCard>
     final bool appleSurface = widget.grouped
         ? usesAppleContentLayer(context)
         : isGlassDesign(context);
-    final Widget card = appleSurface
+    final Widget surface = appleSurface
         ? _buildGlassCard(context, content, toneColors: toneColors)
         : ContextMenuTrigger(
             // 右键菜单不再硬绑鼠标次按钮：改由绑定表决定哪个鼠标键唤出（默认仍是右键），
             // 用户把右键绑给页面动作时菜单自动让位。InkWell 只留 tap / longPress。
-            onInvoke: contextMenuInvoker(widget.onSecondaryTap),
+            onInvoke: contextMenuInvoker(_onSecondaryTap),
             child: Padding(
               padding: widget.margin ?? EdgeInsets.zero,
               // 可点的卡片按下即轻微下沉（2026-10 交互重做）：只旁观指针事件，不进
@@ -368,6 +388,14 @@ class _FushiCardState extends State<FushiCard>
               ),
             ),
           );
+    final Widget card = widget.zoomSource
+        ? FushiZoomSource(
+            handle: _zoom,
+            id: widget.focusId ?? widget.key,
+            borderRadius: baseRadius,
+            child: surface,
+          )
+        : surface;
     if (widget.onTap == null) return card;
     if (FushiFocusRoot.maybeControllerOf(context) == null) return card;
 
@@ -437,7 +465,7 @@ class _FushiCardState extends State<FushiCard>
                 ? content
                 : InkWell(
                     onTap: _onTap,
-                    onLongPress: widget.onLongPress,
+                    onLongPress: _onLongPress,
                     onHover: _setHovered,
                     onHighlightChanged: _setPressed,
                     // 状态层 / 水波按卡片外形走：Material 裁剪时与之重合
@@ -502,7 +530,7 @@ class _FushiCardState extends State<FushiCard>
     if (interactive) {
       body = FushiAppleRow(
         onTap: _onTap,
-        onLongPress: widget.onLongPress,
+        onLongPress: _onLongPress,
         selected: widget.selected,
         // 卡片选中靠下面的强调色描边，不铺选中底。
         selectedBackground: Colors.transparent,
@@ -531,7 +559,7 @@ class _FushiCardState extends State<FushiCard>
       child: body,
     );
     return ContextMenuTrigger(
-      onInvoke: contextMenuInvoker(widget.onSecondaryTap),
+      onInvoke: contextMenuInvoker(_onSecondaryTap),
       child: Padding(
         padding: widget.margin ?? EdgeInsets.zero,
         // 分组单元格（[grouped]）只高亮不缩放，见 [FushiCard.grouped]。
