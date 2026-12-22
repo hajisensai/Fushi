@@ -3783,7 +3783,7 @@ extension _VideoSubtitle on _VideoFushiPageState {
         isPlaying: () => controller.isPlaying,
         togglePlay: () => guarded(controller.togglePlayPause),
         positionMs: () => controller.subtitleClockMs?.sinkMs ?? 0,
-        durationMs: () => controller.durationMs,
+        durationMs: () => controller.durationMs ?? 0,
         seek: (int ms) => guarded(() => controller.seekMs(ms)),
         replayCue: (AudioCue cue) => guarded(() => controller.replayCue(cue)),
       ),
