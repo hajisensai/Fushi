@@ -1218,6 +1218,9 @@ function renderSrsRetained(r){
 // 自动跟过去，有就停在 found.missing、报条数，由管理员在这里确认。旧库一律保留，删除一定先确认、带 confirm: true 才发。
 const SRS_REBUILD_STEP = {check:T('检查同步位置'), build:T('另建一份'), upload:T('上传'), verify:T('读回来核对'), media:T('核对媒体文件'), switching:T('切换')};
 const SRS_REBUILD_END = {switched:T('已切换到重建好的库'), waiting:T('同步位置还没准备好，没有切换'), needsConfirmation:T('等你确认'), alreadyRebuilt:T('别的设备已经重建过这份库，切换过去即可'), busy:T('没来得及做完，再试一次会接着做'), cancelled:T('已取消'), failed:T('出错')};
+const SRS_TRUST = {pending:T('待确认'), rejected:T('已拒绝'), unknown:T('没见过')};
+const srsRebuildUntrusted = (l)=>l.map(a=>`${a.name||T('没有名字的设备')} (${SRS_TRUST[a.trust]||a.trust})`).join(', ');
+const srsRebuildReview = (f)=>[Object.values(f.missing).some(n=>n>0) ? T('这里有它没有的内容') + T('：') + srsRebuildMissing(f.missing) : '', f.untrusted.length ? T('里面有不信任的设备写的内容') + T('：') + srsRebuildUntrusted(f.untrusted) : ''].filter(Boolean).join('; ');
 const srsRebuildMissing = (m)=>T('笔记 {0}、修改 {1}、复习 {2}、查词 {3}、与它不同 {4}', m.notes, m.edits, m.reviews, m.lookups, m.changed);
 function renderSrsRebuild(rows){
   const box = $('#srs-rebuild');
@@ -1232,8 +1235,9 @@ function renderSrsRebuild(rows){
       if (res.missingMedia && res.missingMedia.count) kv.push([T('原本就缺、没有带过去的媒体文件'), res.missingMedia.count + T('：') + res.missingMedia.names.join(', ')]);
       if (f) {
         kv.push([T('别的设备重建好的库'), T('{0} · {1} 条笔记', f.device||'?', f.notes) + ' · ' + fmtTime(f.at)]);
-        if (f.missing) kv.push([T('这里有它没有的内容'), srsRebuildMissing(f.missing)]);
-        acts.push(btn(f.missing ? 'follow-missing' : 'follow', p.uid, T('切换过去'), 'primary-button'));
+        if (!f.trusted) kv.push([T('来自不信任的设备'), T('不会自动切换。确认是你自己的设备重建的再切换。')]);
+        if (f.review) kv.push([T('切换前请确认'), srsRebuildReview(f)]);
+        acts.push(btn(f.review ? 'follow-review' : 'follow', p.uid, T('切换过去'), 'primary-button'));
       } else acts.push(btn('start', p.uid, r.unfinished ? T('接着重建') : T('开始重建')));
       if (r.unfinished) acts.push(btn('cancel', p.uid, T('丢掉做到一半的')));
     }
@@ -1244,17 +1248,19 @@ function renderSrsRebuild(rows){
   const ASK = {
     start: ()=>T('开始安全重建？核对通过之前什么都不会换；换过去之后其它设备会各自询问是否跟过去。'),
     follow: ()=>T('切换到别的设备重建好的库？旧库保留在本机。'),
-    'follow-missing': (r)=>T('这里有它没有的内容（{0}）。切换之后这些内容只留在保留的旧库里。仍要切换？', srsRebuildMissing(r.found.missing)),
+    'follow-review': (r)=>srsRebuildReview(r.found) + '\n' + T('这里独有的内容切换之后只留在保留的旧库里；不信任的设备在新库里仍待确认，它的删除不会生效。仍要切换？'),
     revert: ()=>T('换回这份旧库？切换之后的复习留在被换下的那份里，它会反过来保留。'),
     discard: ()=>T('永久删除这份保留的旧库？删除后不能再换回去，只在旧库里的内容随之消失。'),
   };
   box.querySelectorAll('[data-srs-rebuild]').forEach(el=>el.onclick = guard(async()=>{
     const act = el.dataset.srsRebuild, body = {profile: el.dataset.uid};
-    if (ASK[act] && !await ask(ASK[act](by[el.dataset.uid]), act==='discard' || act==='follow-missing')) return;
+    if (ASK[act] && !await ask(ASK[act](by[el.dataset.uid]), act==='discard' || act==='follow-review')) return;
     if (el.dataset.id) body.collection = el.dataset.id;
     if (act === 'discard') body.confirm = true;
-    if (act === 'follow-missing') body.allowMissing = true;
-    await post('srs/rebuild/' + (act === 'follow-missing' ? 'follow' : act), body);
+    const seen = by[el.dataset.uid].found;
+    if (act.startsWith('follow')) body.collection = seen.collection;
+    if (act === 'follow-review') body.review = seen.review;
+    await post('srs/rebuild/' + (act === 'follow-review' ? 'follow' : act), body);
     loadSrs();
   }));
 }

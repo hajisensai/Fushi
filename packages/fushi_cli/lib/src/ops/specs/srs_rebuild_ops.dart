@@ -15,12 +15,20 @@ abstract final class SrsRebuildOps {
     required: true,
     description: 'Id of a kept library with revertable=true, from the status.',
   );
-  static const OpParam allowMissing = OpParam.boolean(
-    'allowMissing',
+  static const OpParam found = OpParam.string(
+    'collection',
+    required: true,
     description:
-        'Switch although this device has content the rebuilt library lacks. '
-        'Only after the user has seen the counts in found.missing; that '
-        'content then exists only in the kept old library.',
+        'Id of the rebuilt library the user looked at (found.collection of '
+        'the status). Refused with 409 when another one was found meanwhile.',
+  );
+  static const OpParam review = OpParam.string(
+    'review',
+    description:
+        'found.review of the status, after the user has seen found.missing '
+        '(content that then exists only in the kept old library) and '
+        'found.untrusted (devices this library does not trust). Valid only '
+        'for exactly what was shown.',
   );
   static const OpParam confirm = OpParam.userGate(
     'confirm',
@@ -58,11 +66,12 @@ abstract final class SrsRebuildOps {
     pattern: '$_root/follow',
     summary:
         'Switch to the rebuilt library found from another device (see found '
-        'in the rebuild status), in the background. Without allowMissing it '
-        'stops and reports counts when this device has content the rebuilt '
-        'library lacks. The old library is kept.',
+        'in the rebuild status), in the background. Without review it '
+        'stops and reports when this device has content the rebuilt library '
+        'lacks, or when a device this library does not trust wrote in it. '
+        'The old library is kept.',
     risk: OpRisk.irreversible,
-    params: <OpParam>[allowMissing, confirm],
+    params: <OpParam>[found, review, confirm],
   );
   static const OpSpec cancel = OpSpec(
     id: 'srs.rebuild.cancel',

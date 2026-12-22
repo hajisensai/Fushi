@@ -203,12 +203,19 @@ void main() {
   Future<bool> followIfFound(SrsDbStore s, SrsFolderLocation loc) async {
     final SrsRebuildManifest? m = await srsFindRebuild(
       LocalDirectoryAssetStore(Directory(loc.path)),
+      s,
       await srsRebuildState(s),
     );
     if (m == null) return false;
-    final SrsRebuildOutcome r = await job(s, <SrsRebuildLocation>[
+    Future<SrsRebuildOutcome> go([String? code]) => job(s, <SrsRebuildLocation>[
       SrsRebuildLocation.folder(loc),
-    ]).receive(m);
+    ]).receive(m, reviewed: code);
+    SrsRebuildOutcome r = await go();
+    // 对方是本机还没确认的设备：看过再换。
+    if (r is SrsRebuildReview) {
+      expect(r.losesContent, isFalse);
+      r = await go(r.code);
+    }
     expect(r, isA<SrsRebuildSwitched>());
     return true;
   }
@@ -388,13 +395,14 @@ void main() {
     expect(m.notes, 1);
     final String before = await collection(b);
     final SrsRebuildOutcome miss = await job(b, locations).receive(m);
-    expect((miss as SrsRebuildMissing).counts['notes'], 1);
+    expect((miss as SrsRebuildReview).missing['notes'], 1);
+    expect(miss.untrusted, isEmpty);
     expect(await collection(b), before);
     expect(await notes(b), 2);
     final SrsRebuildOutcome ok = await job(
       b,
       locations,
-    ).receive(m, allowMissing: true);
+    ).receive(m, reviewed: miss.code);
     expect((ok as SrsRebuildSwitched).retained, before);
     expect(await collection(b), await collection(a));
     expect(await notes(b), 1);
@@ -410,6 +418,47 @@ void main() {
     // 找不到更新的了。
     expect(await followIfFound(a, loc), isFalse);
     expect(await followIfFound(b, loc), isFalse);
+  });
+
+  test('待确认的设备重建的库：里面它的删除照样扣着，读回来核对得过；看过才换；陌生人签的不拦本机自己重建', () async {
+    final SrsDbStore a = await device('a');
+    final SrsDbStore b = await device('b');
+    await addNote(a, '猫');
+    await addNote(b, '犬');
+    final SrsFolderLocation loc = folder('cloud', media: false);
+    for (final SrsDbStore s in <SrsDbStore>[a, b, a, b]) {
+      await syncOnce(s, loc);
+    }
+    final List<SrsRebuildLocation> locations = <SrsRebuildLocation>[
+      SrsRebuildLocation.folder(loc),
+    ];
+    // a 与 b 的库都不空：互相待确认。
+    expect(await job(a, locations).rebuild(), isA<SrsRebuildSwitched>());
+    final SrsRebuildManifest m = (await srsFindRebuild(
+      LocalDirectoryAssetStore(Directory(loc.path)),
+      b,
+      await srsRebuildState(b),
+    ))!;
+    expect(m.authorTrusted, isFalse);
+    final SrsRebuildOutcome r = await job(b, locations).receive(m);
+    expect((r as SrsRebuildReview).untrusted.single.trust, 'pending');
+    final SrsRebuildOutcome done = await job(
+      b,
+      locations,
+    ).receive(m, reviewed: r.code);
+    expect(done, isA<SrsRebuildSwitched>());
+    // 正文改过一个字的清单当没有。
+    final File file = manifests(loc).single;
+    file.writeAsStringSync(
+      file.readAsStringSync().replaceFirst('notes', 'nodes'),
+    );
+    expect(
+      await srsVerifyRebuilds(
+        b,
+        await srsListRebuilds(LocalDirectoryAssetStore(Directory(loc.path))),
+      ),
+      isEmpty,
+    );
   });
 
   test('两台设备同时重建：最后都在同一个库里', () async {
@@ -692,11 +741,17 @@ void main() {
       ..createSync(recursive: true)
       ..writeAsStringSync(
         jsonEncode(<String, Object?>{
-          ...const SrsRebuildManifest(
-            collection: c,
-            dir: dir,
-            supersedes: <SrsCollectionRef>[(collection: 'x', dir: 'x')],
-          ).toJson(),
+          ...SrsRebuildManifest.fileJson((
+            body: jsonEncode(
+              const SrsRebuildManifest(
+                collection: c,
+                dir: dir,
+                supersedes: <SrsCollectionRef>[(collection: 'x', dir: 'x')],
+              ).toJson(),
+            ),
+            key: '00',
+            sig: '00',
+          )),
           'padding': 'x' * (kSrsLocationJsonMaxBytes + 1),
         }),
       );
@@ -832,11 +887,17 @@ void main() {
     });
 
     test('清单对不上目录名 / 自己取代自己都不认', () {
-      final Map<String, Object?> j = m('a', <String>['old']).toJson();
+      Map<String, Object?> file(SrsRebuildManifest m) =>
+          SrsRebuildManifest.fileJson((
+            body: jsonEncode(m.toJson()),
+            key: 'k',
+            sig: 's',
+          ));
+      final Map<String, Object?> j = file(m('a', <String>['old']));
       expect(SrsRebuildManifest.parse(j, 'r1-a').collection, 'a');
       expect(() => SrsRebuildManifest.parse(j, 'r1-b'), throwsFormatException);
       expect(
-        () => SrsRebuildManifest.parse(m('a', <String>['a']).toJson(), 'r1-a'),
+        () => SrsRebuildManifest.parse(file(m('a', <String>['a'])), 'r1-a'),
         throwsFormatException,
       );
     });

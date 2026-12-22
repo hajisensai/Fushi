@@ -49,6 +49,8 @@ Iterable<FushiOp> srsRebuildOps(
         return await body(args, target, service);
       } on SrsRebuildInProgress catch (e) {
         throw CtlFailure.conflict('$e');
+      } on SrsRebuildChanged catch (e) {
+        throw CtlFailure.conflict('$e');
       } on SrsRebuildNothingFound catch (e) {
         throw CtlFailure.notFound('$e');
       }
@@ -91,7 +93,8 @@ Iterable<FushiOp> srsRebuildOps(
     ) async {
       unawaited(
         s.follow(
-          allowMissing: args.boolean(SrsRebuildOps.allowMissing) ?? false,
+          args.requiredText(SrsRebuildOps.found),
+          reviewed: args.text(SrsRebuildOps.review),
         ),
       );
       return s.job.toJson();

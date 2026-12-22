@@ -604,6 +604,15 @@ fn run(
         "collection_rebuild_receive" => {
             c.write(|t| cmd::collection_rebuild::receive(t, profile, req))?
         }
+        "collection_rebuild_sign" => {
+            c.read(|t| cmd::collection_rebuild::sign(t, profile, req))?
+        }
+        "collection_rebuild_offer" => {
+            c.read(|t| cmd::collection_rebuild::offer(t, profile, req))?
+        }
+        "collection_rebuild_probe" => {
+            c.write(|t| cmd::collection_rebuild::probe(t, profile, req))?
+        }
         "collection_rebuild_state" => c.read(|t| cmd::collection_rebuild::state(t, profile))?,
         "collection_content" => read_col(c, profile, |t, col| {
             cmd::collection_rebuild::content(t, col, req)

@@ -107,6 +107,50 @@ fn switch_ok(h: H, now: i64, verified: &Value) -> Value {
     v
 }
 
+/// 清单正文：[v]（begin 的回包）那一份取代了它的那些。
+fn body_of_offer(v: &Value) -> Value {
+    json!({"collection": v["collection"], "dir": v["dir"], "supersedes": v["supersedes"], "device": "Peer"})
+}
+
+/// 已经切换过去的 [h] 签的清单（`collection_rebuild_receive` 的参数）。
+fn offer_from(h: H, v: &Value) -> Value {
+    let body = body_of_offer(v).to_string();
+    let s = run(h, "collection_rebuild_sign", T1, json!({"body": body}));
+    json!({"body": body, "key": s["key"], "sig": s["sig"]})
+}
+
+/// 随便一把钥匙签的清单。
+fn forged_offer(body: Value) -> Value {
+    let (key, body) = (DeviceKey::generate(), body.to_string());
+    json!({"body": body, "key": super::super::hex(&key.public()),
+        "sig": super::super::hex(&key.sign(&signed(&body)))})
+}
+
+/// [d] 信任它现在的库里全部待确认的设备。
+fn trust_everyone(d: &Dev, now: i64) {
+    for row in run(d.h, "status", now, json!({}))["devices"]
+        .as_array()
+        .unwrap()
+    {
+        if row["trust"].is_string() {
+            run(
+                d.h,
+                "trust",
+                now,
+                json!({"device": row["device"], "trust": true}),
+            );
+        }
+    }
+}
+
+fn switch_try(h: H, now: i64, verified: &str, reviewed: Option<&Value>) -> Value {
+    let mut req = json!({"verified": verified});
+    if let Some(r) = reviewed {
+        req["reviewed"] = r.clone();
+    }
+    run(h, "collection_rebuild_switch", now, req)
+}
+
 /// 一台有内容的设备：两条笔记、标签两个、一次复习、一次查词。
 fn device(tag: &str) -> Dev {
     let d = Dev::new(tag);
@@ -402,8 +446,10 @@ fn a_received_library_starts_with_the_known_sealed_locations() {
         d.h,
         "collection_rebuild_receive",
         T1 + 4,
-        json!({"collection": id, "dir": format!("{REBUILT_DIR_PREFIX}{id}"),
+        forged_offer(
+            json!({"collection": id, "dir": format!("{REBUILT_DIR_PREFIX}{id}"),
             "supersedes": [{"collection": own["collection"], "dir": own["dir"]}]}),
+        ),
     );
     assert!(sealed(d.h, &uid(), "loc"));
 }
@@ -721,8 +767,8 @@ fn dropping_the_staged_library_always_scrubs_the_files() {
             d.h,
             "collection_rebuild_receive",
             T1 + 7,
-            json!({"collection": id.text(), "dir": rebuilt_dir(&id),
-                "supersedes": [{"collection": own["collection"], "dir": own["dir"]}]}),
+            forged_offer(json!({"collection": id.text(), "dir": rebuilt_dir(&id),
+                "supersedes": [{"collection": own["collection"], "dir": own["dir"]}]})),
         );
     });
     let v = begin_ok(d.h, T1 + 8);
@@ -763,7 +809,7 @@ fn a_check_token_is_good_only_while_nothing_changed() {
         json!({"verified": "00"}),
     );
     assert_eq!(bad, stale);
-    let other = json!({"verified": v["digest"], "token": ok["token"], "allowMissing": true});
+    let other = json!({"verified": v["digest"], "token": ok["token"], "reviewed": "00"});
     assert_eq!(run(d.h, "collection_rebuild_switch", T1 + 6, other), stale);
     d.write(T1 + 7, N1, "又改");
     assert_eq!(
@@ -891,13 +937,21 @@ fn another_device_receives_the_rebuilt_library_without_joining() {
     // b 离线期间自己写了一条，没同步出去。
     b.write(T1 + 8, N3, "只在 b");
 
-    let offer =
-        json!({"collection": v["collection"], "dir": v["dir"], "supersedes": v["supersedes"]});
-    let mut foreign = offer.clone();
+    let offer = offer_from(a.h, &v);
+    let mut foreign = body_of_offer(&v);
     foreign["supersedes"] =
         json!([{"collection": "0193a1b2-0000-7000-8000-00000000abcd", "dir": "x"}]);
-    let e = err(b.h, "collection_rebuild_receive", T1 + 9, foreign);
+    let e = err(
+        b.h,
+        "collection_rebuild_receive",
+        T1 + 9,
+        forged_offer(foreign.clone()),
+    );
     assert!(e.contains("does not replace"), "{e}");
+    let mut tampered = offer.clone();
+    tampered["body"] = json!(foreign.to_string());
+    let e = err(b.h, "collection_rebuild_receive", T1 + 9, tampered);
+    assert!(e.contains("bad signature"), "{e}");
     let r = run(b.h, "collection_rebuild_receive", T1 + 9, offer.clone());
     assert_eq!(r["resumed"], json!(false));
     // 还没收：摘要对不上。
@@ -916,14 +970,15 @@ fn another_device_receives_the_rebuilt_library_without_joining() {
         T1 + 11,
         json!({"verified": v["digest"]}),
     );
-    assert_eq!(s["reason"], json!("missing"), "{s}");
+    assert_eq!(s["reason"], json!("review"), "{s}");
     assert_eq!(s["missing"]["edits"], json!(1), "{s}");
+    assert_eq!(s["untrusted"], json!([]), "a 是 b 信任的设备：{s}");
     assert_eq!(text(&mut b, N3).as_deref(), Some("只在 b"), "还没换");
     let s = run(
         b.h,
         "collection_rebuild_switch",
         T1 + 12,
-        json!({"verified": v["digest"], "allowMissing": true}),
+        json!({"verified": v["digest"], "reviewed": s["review"]}),
     );
     assert_eq!(s["switched"], json!(true), "{s}");
     assert_eq!(info(b.h)["collection"], v["collection"]);
@@ -939,6 +994,127 @@ fn another_device_receives_the_rebuilt_library_without_joining() {
     b.write(T1 + 13, N1, "b 在新库里改");
     sync_all(&[&b, &a], &mut new, T1 + 14, Opts::default());
     assert_eq!(text(&mut a, N1).as_deref(), Some("b 在新库里改"));
+}
+
+/// 能写同步位置的人放一份「重建好的库」：不认识的钥匙、或旧库里待确认 / 已拒绝的设备，都不能不问用户就换过去；换过去之后它在新库里
+/// 还是那个状态，它的删除与清除照样扣着。
+#[test]
+fn a_library_from_an_untrusted_device_is_not_followed_without_a_review() {
+    for (i, known) in [None, Some("pending"), Some("rejected")]
+        .into_iter()
+        .enumerate()
+    {
+        let mut b = device(&format!("rbtrb{i}"));
+        let m = device(&format!("rbtrm{i}"));
+        let mut old = Loc::new();
+        if known.is_some() {
+            sync_all(&[&b, &m], &mut old, T1 + 4, Opts::default());
+        }
+        if known == Some("rejected") {
+            run(
+                b.h,
+                "trust",
+                T1 + 5,
+                json!({"device": m.device(), "trust": false}),
+            );
+        }
+        let v = begin_ok(m.h, T1 + 5);
+        let mut new = Loc::new();
+        stage_round(&m, &mut new, T1 + 6);
+        switch_ok(m.h, T1 + 7, &v["digest"]);
+        apply(
+            m.h,
+            T1 + 8,
+            vec![json!({"e": edit("note", N1, "deleted", json!(T1 + 8)), "note": N1})],
+        );
+        round(&m, &mut new, "loc", T1 + 9, Opts::default());
+        let mut body = body_of_offer(&v);
+        let own = info(b.h);
+        body["supersedes"] = json!([{"collection": own["collection"], "dir": own["dir"]}]);
+        let text_ = body.to_string();
+        let s = run(m.h, "collection_rebuild_sign", T1, json!({"body": text_}));
+        let offer = json!({"body": text_, "key": s["key"], "sig": s["sig"]});
+        let want = known.unwrap_or("unknown");
+        let o = run(b.h, "collection_rebuild_offer", T1, offer.clone());
+        assert_eq!(o, json!({"valid": true, "trust": want}));
+        run(b.h, "collection_rebuild_receive", T1 + 10, offer);
+        stage_round(&b, &mut new, T1 + 11);
+        let got = digest(b.h, &uid());
+        let r = switch_try(b.h, T1 + 12, &got, None);
+        assert_eq!(r["reason"], json!("review"), "{want}: {r}");
+        assert_eq!(r["untrusted"][0]["trust"], json!(want), "{r}");
+        let again = switch_try(b.h, T1 + 12, &got, Some(&json!("00")));
+        assert_eq!(again["reason"], json!("review"), "{again}");
+        let done = switch_try(b.h, T1 + 13, &got, Some(&r["review"]));
+        assert_eq!(done["switched"], json!(true), "{done}");
+        let row = status_row(&b, &m.device());
+        let state = if known == Some("rejected") {
+            "rejected"
+        } else {
+            "pending"
+        };
+        assert_eq!(row["trust"], json!(state), "{row}");
+        assert_eq!(row["heldDeletes"], json!(1), "{row}");
+        assert_eq!(text(&mut b, N1).as_deref(), Some("一"));
+        let gone =
+            b.direct(|t, col| Index::new(t, col).value(EntKind::Note, &Key::of(N1), "deleted"));
+        assert!(gone.is_none_or(|v| v == "null"), "扣住的删除没有生效");
+    }
+}
+
+/// 旧库里信任的设备跟到新库之后，已经在新库里的设备照样信任它，不用再确认一遍。
+#[test]
+fn devices_trusted_before_the_rebuild_stay_trusted_after_it() {
+    let a = device("rbkta");
+    let b = Dev::new("rbktb");
+    let mut old = Loc::new();
+    sync_all(&[&a, &b], &mut old, T1 + 4, Opts::default());
+    trust_everyone(&a, T1 + 5);
+    let v = begin_ok(a.h, T1 + 6);
+    let mut new = Loc::new();
+    stage_round(&a, &mut new, T1 + 7);
+    switch_ok(a.h, T1 + 8, &v["digest"]);
+    run(
+        b.h,
+        "collection_rebuild_receive",
+        T1 + 9,
+        offer_from(a.h, &v),
+    );
+    stage_round(&b, &mut new, T1 + 10);
+    switch_ok(b.h, T1 + 11, &v["digest"]);
+    b.write(T1 + 12, N3, "b 的");
+    sync_all(&[&b, &a], &mut new, T1 + 13, Opts::default());
+    let row = status_row(&a, &b.device());
+    assert!(row.get("trust").is_none(), "{row}");
+}
+
+/// 用户的确认只对看过的那一份算数：之后本机又多了独有的内容就得重新看。
+#[test]
+fn a_review_covers_only_what_was_shown() {
+    let a = device("rbrva");
+    let b = Dev::new("rbrvb");
+    let mut old = Loc::new();
+    sync_all(&[&a, &b], &mut old, T1 + 4, Opts::default());
+    let v = begin_ok(a.h, T1 + 5);
+    let mut new = Loc::new();
+    stage_round(&a, &mut new, T1 + 6);
+    switch_ok(a.h, T1 + 7, &v["digest"]);
+    b.write(T1 + 8, N3, "只在 b");
+    run(
+        b.h,
+        "collection_rebuild_receive",
+        T1 + 9,
+        offer_from(a.h, &v),
+    );
+    stage_round(&b, &mut new, T1 + 10);
+    let want = v["digest"].as_str().unwrap();
+    let first = switch_try(b.h, T1 + 11, want, None);
+    b.write(T1 + 12, N1, "又一条");
+    let second = switch_try(b.h, T1 + 13, want, Some(&first["review"]));
+    assert_eq!(second["reason"], json!("review"), "{second}");
+    assert_ne!(second["review"], first["review"]);
+    let done = switch_try(b.h, T1 + 14, want, Some(&second["review"]));
+    assert_eq!(done["switched"], json!(true), "{done}");
 }
 
 /// 两台设备同时重建同一份库：先看到对方那份的一台改收对方的，自己没发布完的那份丢掉；两边落在同一个集合里。
@@ -959,7 +1135,7 @@ fn when_two_devices_rebuild_at_once_one_follows_the_other() {
         b.h,
         "collection_rebuild_receive",
         T1 + 8,
-        json!({"collection": va["collection"], "dir": va["dir"], "supersedes": va["supersedes"]}),
+        offer_from(a.h, &va),
     );
     assert_eq!(r["resumed"], json!(false), "换掉了自己那份");
     stage_round(&b, &mut new, T1 + 9);
@@ -974,6 +1150,7 @@ fn when_both_have_switched_the_larger_directory_follows() {
     let mut b = Dev::new("rb3b");
     let mut old = Loc::new();
     sync_all(&[&a, &b], &mut old, T1 + 4, Opts::default());
+    trust_everyone(&a, T1 + 5);
     let va = begin_ok(a.h, T1 + 5);
     let vb = begin_ok(b.h, T1 + 6);
     let mut new = Loc::new();
@@ -982,16 +1159,25 @@ fn when_both_have_switched_the_larger_directory_follows() {
     stage_round(&b, &mut other, T1 + 7);
     switch_ok(a.h, T1 + 8, &va["digest"]);
     switch_ok(b.h, T1 + 8, &vb["digest"]);
-    let offer = |v: &Value| json!({"collection": v["collection"], "dir": v["dir"], "supersedes": v["supersedes"]});
     let a_first = va["dir"].as_str() < vb["dir"].as_str();
     let (win, lose, vw, vl, loc) = if a_first {
         (&mut a, &mut b, &va, &vb, &mut new)
     } else {
         (&mut b, &mut a, &vb, &va, &mut other)
     };
-    let e = err(win.h, "collection_rebuild_receive", T1 + 9, offer(vl));
+    let e = err(
+        win.h,
+        "collection_rebuild_receive",
+        T1 + 9,
+        offer_from(lose.h, vl),
+    );
     assert!(e.contains("does not replace"), "{e}");
-    run(lose.h, "collection_rebuild_receive", T1 + 9, offer(vw));
+    run(
+        lose.h,
+        "collection_rebuild_receive",
+        T1 + 9,
+        offer_from(win.h, vw),
+    );
     stage_round(lose, loc, T1 + 10);
     switch_ok(lose.h, T1 + 11, &vw["digest"]);
     assert_eq!(info(win.h)["collection"], info(lose.h)["collection"]);

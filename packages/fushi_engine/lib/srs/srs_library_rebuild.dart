@@ -16,6 +16,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
@@ -154,12 +155,41 @@ final class SrsRebuildWaiting extends SrsRebuildOutcome {
   final List<SrsRebuildBlocked> blocked;
 }
 
-/// 收别的设备重建的库：本机原库里有它没有（或不同）的内容。用户确认后带 `allowMissing` 再来；这些内容留在保留的旧库里。
-final class SrsRebuildMissing extends SrsRebuildOutcome {
-  const SrsRebuildMissing(this.counts);
+/// 收别的设备重建的库要用户看过才能换：本机原库里有它没有（或不同）的内容，或里面有本机不信任的设备写的东西。确认后把 [code]
+/// 带回来（[SrsLibraryRebuild.receive] 的 `reviewed`）；本机独有的内容留在保留的旧库里。
+final class SrsRebuildReview extends SrsRebuildOutcome {
+  const SrsRebuildReview({
+    required this.collection,
+    required this.code,
+    required this.missing,
+    required this.untrusted,
+  });
+
+  /// 看的是哪一份（重建出来的集合）。
+  final String collection;
+
+  /// 用户看过的就是这些（内核对 [collection]、[missing]、[untrusted] 的摘要）：确认只对它算数，有一样变了就要重新看。
+  final String code;
 
   /// `notes` / `edits` / `reviews` / `lookups` / `changed` 各多少条。
-  final Map<String, int> counts;
+  final Map<String, int> missing;
+
+  /// 签清单的、与里面写过东西的设备里，本机不信任的。
+  final List<SrsRebuildAuthor> untrusted;
+
+  /// 本机有没有它缺的（或不同的）。
+  bool get losesContent => missing.values.any((int n) => n > 0);
+}
+
+/// 重建库里一个本机不信任的作者。
+class SrsRebuildAuthor {
+  const SrsRebuildAuthor({required this.name, required this.trust});
+
+  /// 它自报的名字，不可信；没报为空。
+  final String name;
+
+  /// `pending` / `rejected` / `unknown`（本机现在的库里没见过这台设备）。
+  final String trust;
 }
 
 /// 别的设备已经重建过这份库：不再另建一份，该收它的（[SrsLibraryRebuild.receive]）。
@@ -358,12 +388,49 @@ Future<SrsRebuildState> srsRebuildState(SrsDbStore store) async {
 /// [SrsLibraryRebuild.receive]。
 Future<SrsRebuildManifest?> srsFindRebuild(
   SyncAssetStore location,
+  SrsDbStore store,
   SrsRebuildState state,
-) async => srsPickRebuild(
-  await srsListRebuilds(location),
-  own: state.own,
-  ownReplaced: state.replacedBy,
+) async => _pick(
+  await srsVerifyRebuilds(store, await srsListRebuilds(location)),
+  state,
 );
+
+/// 信任的设备签的优先：不信任的那些不能把它们顶掉。
+SrsRebuildManifest? _pick(
+  List<SrsRebuildManifest> found,
+  SrsRebuildState state,
+) {
+  SrsRebuildManifest? among(Iterable<SrsRebuildManifest> list) =>
+      srsPickRebuild(
+        list.toList(),
+        own: state.own,
+        ownReplaced: state.replacedBy,
+      );
+  return among(found.where((SrsRebuildManifest m) => m.authorTrusted)) ??
+      among(found);
+}
+
+/// [found] 里签名验得过的，各带上签它的设备本机信不信（内核判）。
+Future<List<SrsRebuildManifest>> srsVerifyRebuilds(
+  SrsDbStore store,
+  List<SrsRebuildManifest> found,
+) async {
+  final List<SrsRebuildManifest> out = <SrsRebuildManifest>[];
+  for (final SrsRebuildManifest m in found) {
+    final Map<String, Object?> r = (await store.sync2Command(
+      SrsKernelOp.collectionRebuildOffer,
+      _signatureArgs(m),
+    )).map;
+    if (r['valid'] == true) out.add(m.withTrust(r['trust'] == 'trusted'));
+  }
+  return out;
+}
+
+Map<String, Object?> _signatureArgs(SrsRebuildManifest m) {
+  final SrsRebuildSignature? s = m.signature;
+  if (s == null) throw StateError('the rebuild manifest is not signed');
+  return <String, Object?>{'body': s.body, 'key': s.key, 'sig': s.sig};
+}
 
 /// 本机现在的库是重建来的就在这个位置上补清单（缺了才写）。每轮同步成功之后由 [SrsDbProfileLinker.publish] 调；不是重建来的
 /// 只看一眼目录名、什么都不做。
@@ -377,25 +444,43 @@ Future<void> srsPublishOwnRebuild(
   // 空的 = 本机是新装的、直接采用了重建库，不知道它取代了谁：清单由切换过去的设备写。
   final List<SrsCollectionRef> supersedes = state.supersedes;
   if (supersedes.isEmpty) return;
-  await srsPublishRebuildManifest(location, state.own.dir, () async {
-    final Object? device = (await store.sync2DeviceInfo())['name'];
-    final Map<Object?, Object?> counts =
-        (await _hostOf(
-              store,
-              store.profileUid,
-            ).sync2Command(SrsKernelOp.collectionContent)).map['counts']!
-            as Map<Object?, Object?>;
-    return SrsRebuildManifest(
-      collection: state.own.collection,
-      dir: state.own.dir,
-      supersedes: supersedes,
-      profileName: profileName,
-      deviceName: device is String ? device : '',
-      notes: counts['notes']! as int,
-      reviews: counts['reviews']! as int,
-      at: store.now().$1,
-    );
-  });
+  await srsPublishRebuildManifest(
+    location,
+    state.own.dir,
+    () async {
+      final Object? device = (await store.sync2DeviceInfo())['name'];
+      final Map<Object?, Object?> counts =
+          (await _hostOf(
+                store,
+                store.profileUid,
+              ).sync2Command(SrsKernelOp.collectionContent)).map['counts']!
+              as Map<Object?, Object?>;
+      final String body = jsonEncode(
+        SrsRebuildManifest(
+          collection: state.own.collection,
+          dir: state.own.dir,
+          supersedes: supersedes,
+          profileName: profileName,
+          deviceName: device is String ? device : '',
+          notes: counts['notes']! as int,
+          reviews: counts['reviews']! as int,
+          at: store.now().$1,
+        ).toJson(),
+      );
+      final Map<String, Object?> s = (await store.sync2Command(
+        SrsKernelOp.collectionRebuildSign,
+        <String, Object?>{'body': body},
+      )).map;
+      return (body: body, key: s['key']! as String, sig: s['sig']! as String);
+    },
+    accept: (SrsRebuildManifest have) async {
+      final List<SrsRebuildManifest> ok = await srsVerifyRebuilds(
+        store,
+        <SrsRebuildManifest>[have],
+      );
+      return ok.isNotEmpty && ok.single.authorTrusted;
+    },
+  );
 }
 
 /// 换回保留着的旧集合 [collection]。重建库随之留在本机（可以再换过去）；之后在重建库里的复习不在旧库里。
@@ -543,10 +628,11 @@ class SrsLibraryRebuild {
     }
   }
 
-  /// 收 [manifest] 那一份、核对、切换（用户已经确认要跟过去）。
+  /// 收 [manifest] 那一份、核对、切换。[reviewed] = 用户看过并确认了的 [SrsRebuildReview.code]；要看而没带、或对不上就停在
+  /// [SrsRebuildReview]。
   Future<SrsRebuildOutcome> receive(
     SrsRebuildManifest manifest, {
-    bool allowMissing = false,
+    String? reviewed,
   }) async {
     final SrsRebuildState state = await srsRebuildState(store);
     final List<SrsRebuildBlocked> blocked = await _preflight(state);
@@ -554,15 +640,13 @@ class SrsLibraryRebuild {
     return _run(
       state,
       receiving: manifest,
-      allowMissing: allowMissing,
+      reviewed: reviewed,
       stage: () async =>
           (await store.sync2Command(
                 SrsKernelOp.collectionRebuildReceive,
                 <String, Object?>{
                   'now': store.now().$1,
-                  'collection': manifest.collection,
-                  'dir': manifest.dir,
-                  'supersedes': srsCollectionRefsJson(manifest.supersedes),
+                  ..._signatureArgs(manifest),
                 },
               )).map['uid']!
               as String,
@@ -687,17 +771,19 @@ class SrsLibraryRebuild {
         blocked.add(SrsRebuildBlocked(e.key, SrsRebuildBlock.offline, '$err'));
       }
     }
-    return (
-      srsPickRebuild(found, own: state.own, ownReplaced: state.replacedBy),
-      blocked,
+    // 只认信任的设备签的：别的不能拦着本机重建自己的库。
+    final SrsRebuildManifest? m = _pick(
+      await srsVerifyRebuilds(store, found),
+      state,
     );
+    return (m != null && m.authorTrusted ? m : null, blocked);
   }
 
   Future<SrsRebuildOutcome> _run(
     SrsRebuildState before, {
     required Future<String?> Function() stage,
     SrsRebuildManifest? receiving,
-    bool allowMissing = false,
+    String? reviewed,
   }) async {
     // 位置 → 从它读回来核对过的内容摘要。
     final Map<SrsRebuildLocation, String> verified =
@@ -730,7 +816,7 @@ class SrsLibraryRebuild {
           want,
           before,
           receiving: receiving,
-          allowMissing: allowMissing,
+          reviewed: reviewed,
         );
         if (done != null) return done;
         continue;
@@ -761,7 +847,7 @@ class SrsLibraryRebuild {
     String digest,
     SrsRebuildState before, {
     required SrsRebuildManifest? receiving,
-    required bool allowMissing,
+    required String? reviewed,
   }) async {
     if (receiving == null) {
       // 传与核对可能花了很久：换之前再看一眼有没有别的设备先换完了。
@@ -774,7 +860,7 @@ class SrsLibraryRebuild {
     // 核对在读快照上算（大库要十几秒，不挡作答），给的 token 只在两份库都没再变时有效；换绑本身是一瞬间。
     final Map<String, Object?> args = <String, Object?>{
       'verified': digest,
-      if (allowMissing) 'allowMissing': true,
+      'reviewed': ?reviewed,
     };
     Map<String, Object?> r = (await store.sync2Command(
       SrsKernelOp.collectionRebuildCheck,
@@ -787,9 +873,19 @@ class SrsLibraryRebuild {
       )).map;
     }
     if (r['switched'] != true) {
-      if (r['reason'] != 'missing') return null;
-      return SrsRebuildMissing(
-        (r['missing']! as Map<Object?, Object?>).cast<String, int>(),
+      if (r['reason'] != 'review') return null;
+      return SrsRebuildReview(
+        collection: receiving!.collection,
+        code: r['review']! as String,
+        missing: (r['missing']! as Map<Object?, Object?>).cast<String, int>(),
+        untrusted: <SrsRebuildAuthor>[
+          for (final Object? a in r['untrusted']! as List<Object?>)
+            if (a case {'trust': final String trust})
+              SrsRebuildAuthor(
+                name: srsRebuildText((a as Map<Object?, Object?>)['name']),
+                trust: trust,
+              ),
+        ],
       );
     }
     final SrsRebuildState now = await srsRebuildState(store);
@@ -876,7 +972,7 @@ class SrsLibraryRebuild {
     }
     final Map<String, Object?> now = (await staged.sync2Command(
       SrsKernelOp.collectionContent,
-      <String, Object?>{'media': true},
+      <String, Object?>{'media': true, 'trust': true},
     )).map;
     final String digest = now['digest']! as String;
     if (l.wantsOps) {
@@ -890,6 +986,7 @@ class SrsLibraryRebuild {
               'now': staged.nowMs(),
             })).map['collection']!
             as String,
+        now['trust']! as List<Object?>,
       );
       if (read != digest) {
         throw const _NotVerified('what was read back is not the same library');
@@ -966,6 +1063,7 @@ class SrsLibraryRebuild {
     SrsRebuildLocation l,
     SrsLocationKey? key,
     String collection,
+    List<Object?> trust,
   ) async {
     const String uid = '00000000-0000-7000-8000-000000000001';
     return _scratch('fushi_srs_readback_', (Directory d) async {
@@ -976,15 +1074,14 @@ class SrsLibraryRebuild {
           profileUid: uid,
           nowMs: () => store.now().$1,
         );
-        await host.sync2Command(SrsKernelOp.identity, <String, Object?>{
-          'now': store.now().$1,
-        });
-        await host.sync2Command(SrsKernelOp.collectionAdopt, <String, Object?>{
-          'collection': collection,
-          'dir': dir,
-          'confirmed': true,
-          'now': store.now().$1,
-        });
+        // 信任照暂存集合的：不信任的设备的删除与清除扣着，读回来的才比得上。
+        await host
+            .sync2Command(SrsKernelOp.collectionRebuildProbe, <String, Object?>{
+              'collection': collection,
+              'dir': dir,
+              'trust': trust,
+              'now': store.now().$1,
+            });
         final SrsSync2Report report = SrsSync2Report();
         final SrsLocationRoot? root = await _root(
           backend,

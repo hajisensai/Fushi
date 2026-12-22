@@ -537,8 +537,15 @@ const Map<String, String> kWebUiEnglish = <String, String>{
       'Start a safe rebuild? Nothing is switched until everything is verified. After the switch, each of your other devices asks whether to follow.',
   '切换到别的设备重建好的库？旧库保留在本机。':
       'Switch to the library rebuilt on another device? The old library is kept here.',
-  '这里有它没有的内容（{0}）。切换之后这些内容只留在保留的旧库里。仍要切换？':
-      'This library has content the rebuilt one lacks ({0}). After switching, it exists only in the kept old library. Switch anyway?',
+  '没见过': 'never seen',
+  '没有名字的设备': 'unnamed device',
+  '里面有不信任的设备写的内容': 'Written in it by devices not trusted here',
+  '来自不信任的设备': 'From a device not trusted here',
+  '不会自动切换。确认是你自己的设备重建的再切换。':
+      'It is not followed automatically. Switch only if one of your own devices rebuilt it.',
+  '切换前请确认': 'Check before switching',
+  '这里独有的内容切换之后只留在保留的旧库里；不信任的设备在新库里仍待确认，它的删除不会生效。仍要切换？':
+      'Content that exists only here stays in the kept old library after switching. Untrusted devices remain unconfirmed in the new library and their deletions do not take effect. Switch anyway?',
   '换回这份旧库？切换之后的复习留在被换下的那份里，它会反过来保留。':
       'Go back to this old library? Reviews made since the switch stay in the one being left, which is kept in turn.',
   '永久删除这份保留的旧库？删除后不能再换回去，只在旧库里的内容随之消失。':

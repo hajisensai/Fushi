@@ -308,7 +308,9 @@ void main() {
         path,
         body: path == 'srs/conflicts/pending/resolve'
             ? const <String, Object?>{'decision': 'keep', 'all': true}
-            : path == 'srs/rebuild/revert' || path == 'srs/rebuild/discard'
+            : path == 'srs/rebuild/follow' ||
+                  path == 'srs/rebuild/revert' ||
+                  path == 'srs/rebuild/discard'
             ? const <String, Object?>{'collection': 'x', 'confirm': true}
             : method == 'POST'
             ? const <String, Object?>{}

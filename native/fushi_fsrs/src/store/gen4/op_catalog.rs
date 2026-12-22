@@ -224,7 +224,10 @@ pub const OP_CATALOG: &[OpMeta] = &[
     op("collection_merge_done"),
     // 复习库安全重建（拍板 pr5320-ask2，`cmd/collection_rebuild.rs`；新代才有的命令）。
     op("collection_rebuild_begin"),
+    op("collection_rebuild_sign").binding_read(),
+    op("collection_rebuild_offer").binding_read(),
     op("collection_rebuild_receive"),
+    op("collection_rebuild_probe"),
     op("collection_rebuild_state").binding_read(),
     op("collection_rebuild_check"),
     op("collection_content"),

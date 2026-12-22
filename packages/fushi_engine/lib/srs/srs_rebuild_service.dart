@@ -3,8 +3,8 @@
 ///
 /// - 做什么在 `srs_library_rebuild.dart`，本层不碰内容；宿主给 [SrsRebuildRunner]：在自己的同步互斥里、带着此刻启用的
 ///   全部位置建一个 [SrsLibraryRebuild]。
-/// - 发现（[look]）：每轮同步成功之后由宿主调，隔 [lookEvery] 才真的去看一次。清单没有签名，发现了只是记下来：app 问用户，
-///   服务端按「没有独有内容才自动跟过去」办。
+/// - 发现（[look]）：每轮同步成功之后由宿主调，隔 [lookEvery] 才真的去看一次。清单只是提议，发现了只是记下来：app 问用户，
+///   服务端只自动跟信任的设备签的，里面有不信任的作者或本机有独有内容就停下来等管理员（[SrsRebuildReview]，判据在内核）。
 /// - 旧库一律保留；删除只有 [discard]（用户确认过）。
 library;
 
@@ -119,9 +119,9 @@ Map<String, Object?> srsRebuildEndJson(SrsRebuildEnd end) => switch (end) {
             },
         ],
       },
-    SrsRebuildMissing(:final Map<String, int> counts) => <String, Object?>{
+    SrsRebuildReview() => <String, Object?>{
       'state': 'needsConfirmation',
-      'missing': counts,
+      ...srsRebuildReviewJson(outcome),
     },
     SrsRebuildFollow(:final SrsRebuildManifest manifest) => <String, Object?>{
       'state': 'alreadyRebuilt',
@@ -130,6 +130,28 @@ Map<String, Object?> srsRebuildEndJson(SrsRebuildEnd end) => switch (end) {
     SrsRebuildBusy() => const <String, Object?>{'state': 'busy'},
   },
 };
+
+/// 要用户看过的一份（[SrsRebuildReview]）的机读形状。
+Map<String, Object?> srsRebuildReviewJson(SrsRebuildReview r) =>
+    <String, Object?>{
+      'collection': r.collection,
+      'review': r.code,
+      'missing': r.missing,
+      'untrusted': <Map<String, Object?>>[
+        for (final SrsRebuildAuthor a in r.untrusted)
+          <String, Object?>{'name': a.name, 'trust': a.trust},
+      ],
+    };
+
+/// 请求里点名的（或确认的）那一份不是现在这份：发现的重建库换了，或看过之后内容 / 作者变了。要重新看过再来。
+class SrsRebuildChanged implements Exception {
+  const SrsRebuildChanged();
+
+  @override
+  String toString() =>
+      'the rebuilt review library is not the one that was reviewed; '
+      'look at the status again';
+}
 
 /// 已有任务在跑。
 class SrsRebuildInProgress implements Exception {
@@ -186,11 +208,11 @@ class SrsRebuildService {
   SrsRebuildManifest? _found;
   String? _foundAt;
 
-  /// 本机独有的内容条数（跟过去之前核对出来的）：等用户确认时有。
-  Map<String, int>? get missing => switch (_job.end) {
-    SrsRebuildEnded(outcome: SrsRebuildMissing(:final Map<String, int> counts))
-        when _job.action == SrsRebuildAction.follow =>
-      counts,
+  /// 等用户看过的（跟到 [found] 之前核对出来的）；[found] 换了就没有了。
+  SrsRebuildReview? get review => switch (_job.end) {
+    SrsRebuildEnded(outcome: final SrsRebuildReview r)
+        when r.collection == _found?.collection =>
+      r,
     _ => null,
   };
 
@@ -212,13 +234,18 @@ class SrsRebuildService {
     (SrsLibraryRebuild r) async => r.rebuild(),
   );
 
-  /// 跟到 [found] 那一份。[allowMissing]：用户看过条数、确认本机独有的只留在保留的旧库里。
-  Future<SrsRebuildEnd> follow({bool allowMissing = false}) {
+  /// 跟到重建库 [collection]（调用方看到的那一份：与此刻 [found] 的不是同一份就抛 [SrsRebuildChanged]）。[reviewed]：用户看过
+  /// 并确认了的 [SrsRebuildReview.code]，只对那一次看到的算数；不带 = 有要看的就停下来。
+  Future<SrsRebuildEnd> follow(String collection, {String? reviewed}) {
     final SrsRebuildManifest? m = _found;
     if (m == null) throw const SrsRebuildNothingFound();
+    if (m.collection != collection ||
+        (reviewed != null && reviewed != review?.code)) {
+      throw const SrsRebuildChanged();
+    }
     return _begin(
       SrsRebuildAction.follow,
-      (SrsLibraryRebuild r) => r.receive(m, allowMissing: allowMissing),
+      (SrsLibraryRebuild r) => r.receive(m, reviewed: reviewed),
     );
   }
 
@@ -329,18 +356,24 @@ class SrsRebuildService {
     try {
       final SrsRebuildManifest? m = await srsFindRebuild(
         location,
+        store,
         await srsRebuildState(store),
       );
       _lookedAt[locationId] = now;
       if (m != null) {
-        if (m.collection != _found?.collection) {
-          _found = m;
-          _foundAt = locationId;
+        final SrsRebuildManifest? had = _found;
+        _found = m;
+        _foundAt = locationId;
+        if (m.collection != had?.collection) {
+          _dropReview();
+          _onChanged?.call();
+        } else if (m.authorTrusted != had?.authorTrusted) {
           _onChanged?.call();
         }
       } else if (_foundAt == locationId && _found != null) {
         _found = null;
         _foundAt = null;
+        _dropReview();
         _onChanged?.call();
       }
     } on Exception catch (e, stack) {
@@ -354,6 +387,13 @@ class SrsRebuildService {
     if (_job.running) return;
     _forget();
     _set(const SrsRebuildJob());
+  }
+
+  /// 看过的是另一份：结果不留着，不能拿来确认现在这份。
+  void _dropReview() {
+    if (_job.end case SrsRebuildEnded(outcome: SrsRebuildReview())) {
+      _job = const SrsRebuildJob();
+    }
   }
 
   void _forget() {
@@ -378,7 +418,8 @@ class SrsRebuildService {
           'notes': f.notes,
           'reviews': f.reviews,
           'at': f.at,
-          'missing': ?missing,
+          'trusted': f.authorTrusted,
+          if (review case final SrsRebuildReview r) ...srsRebuildReviewJson(r),
         },
       'retained': <Map<String, Object?>>[
         for (final SrsRetainedLibrary r in s.retained)

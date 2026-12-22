@@ -7,7 +7,9 @@
 /// 清单从持久状态派生（内核 `collection_rebuild_state` 的 `superseded` 里 `by` 是本机现在这个集合的那些），每轮同步成功后缺了就补
 /// （[srsPublishRebuildManifest]）：切换之后、写清单之前进程没了，下一轮照样补上；后来才加的位置也会有。
 ///
-/// 清单没有签名、内容不可信：它只能让设备**问一次用户**（[srsPickRebuild]），收下来的内容由内核核对，旧库总是保留着。
+/// 同步位置不可信，谁都可能放一份：清单由写它的设备用自己的钥匙签名，验签、签它的人本机信不信都由内核判
+/// （`collection_rebuild_offer`）。验不过的当没有；验过了也只是一份**提议**：收下来的内容里每个作者都要是本机信任的设备、本机没有
+/// 它缺的东西，才不用再问（`collection_rebuild_check`）。旧库总是保留着。
 library;
 
 import 'dart:convert';
@@ -23,6 +25,9 @@ const String kSrsRebuildManifestName = 'rebuild.json';
 /// 一个集合：标识与位置目录名。
 typedef SrsCollectionRef = ({String collection, String dir});
 
+/// 清单的签名：[body] = 签过的正文（JSON 文本，逐字节），[key] = 签它的设备的公钥，[sig] = 签名（十六进制）。
+typedef SrsRebuildSignature = ({String body, String key, String sig});
+
 /// 一份重建清单。
 class SrsRebuildManifest {
   const SrsRebuildManifest({
@@ -34,6 +39,8 @@ class SrsRebuildManifest {
     this.notes = 0,
     this.reviews = 0,
     this.at = 0,
+    this.signature,
+    this.authorTrusted = false,
   });
 
   final String collection;
@@ -49,8 +56,27 @@ class SrsRebuildManifest {
   final int reviews;
   final int at;
 
+  /// 从位置上读来的有；本机刚切换过去、自己拼的为 null。
+  final SrsRebuildSignature? signature;
+
+  /// 签它的是本机现在的库里信任的设备（内核判的，不来自清单）。
+  final bool authorTrusted;
+
+  SrsRebuildManifest withTrust(bool trusted) => SrsRebuildManifest(
+    collection: collection,
+    dir: dir,
+    supersedes: supersedes,
+    profileName: profileName,
+    deviceName: deviceName,
+    notes: notes,
+    reviews: reviews,
+    at: at,
+    signature: signature,
+    authorTrusted: trusted,
+  );
+
+  /// 要签的正文。
   Map<String, Object?> toJson() => <String, Object?>{
-    'v': 1,
     'collection': collection,
     'dir': dir,
     'supersedes': srsCollectionRefsJson(supersedes),
@@ -61,8 +87,22 @@ class SrsRebuildManifest {
     'at': at,
   };
 
-  /// 解析放在目录 [dir] 里的一份；形状不对、写的目录名与实际所在的对不上都抛 [FormatException]。
-  static SrsRebuildManifest parse(Object? json, String dir) {
+  /// 清单文件的内容。
+  static Map<String, Object?> fileJson(SrsRebuildSignature s) =>
+      <String, Object?>{'v': 1, 'body': s.body, 'key': s.key, 'sig': s.sig};
+
+  /// 解析放在目录 [dir] 里的一份；形状不对、写的目录名与实际所在的对不上都抛 [FormatException]。签名还没验（[signature]）。
+  static SrsRebuildManifest parse(Object? file, String dir) {
+    if (file is! Map) throw const FormatException('rebuild manifest');
+    final (Object? body, Object? key, Object? sig) = (
+      file['body'],
+      file['key'],
+      file['sig'],
+    );
+    if (body is! String || key is! String || sig is! String) {
+      throw const FormatException('rebuild manifest');
+    }
+    final Object? json = jsonDecode(body);
     if (json is! Map) throw const FormatException('rebuild manifest');
     final Object? collection = json['collection'];
     final Object? supersedes = json['supersedes'];
@@ -73,8 +113,6 @@ class SrsRebuildManifest {
         supersedes.isEmpty) {
       throw const FormatException('rebuild manifest');
     }
-    String text(Object? v) =>
-        v is! String ? '' : (v.length > 200 ? v.substring(0, 200) : v);
     int count(Object? v) => v is int && v > 0 ? v : 0;
     return SrsRebuildManifest(
       collection: collection,
@@ -89,14 +127,19 @@ class SrsRebuildManifest {
           else
             throw const FormatException('rebuild manifest'),
       ],
-      profileName: text(json['profile']),
-      deviceName: text(json['device']),
+      profileName: srsRebuildText(json['profile']),
+      deviceName: srsRebuildText(json['device']),
       notes: count(json['notes']),
       reviews: count(json['reviews']),
       at: count(json['at']),
+      signature: (body: body, key: key, sig: sig),
     );
   }
 }
+
+/// 别的设备自报的名字：不可信，截到能显示的长度。
+String srsRebuildText(Object? v) =>
+    v is! String ? '' : (v.length > 200 ? v.substring(0, 200) : v);
 
 /// [refs] 的线上形状（清单与内核命令同一种）。
 List<Map<String, Object?>> srsCollectionRefsJson(List<SrsCollectionRef> refs) =>
@@ -183,25 +226,35 @@ SrsRebuildManifest? srsPickRebuild(
   return best;
 }
 
-/// 位置上重建目录 [dir] 里缺清单就把 [build] 给的写上；已有（哪台设备写的无所谓）返回 false、不调 [build]。调用方保证本机
-/// 已经切换到它。
+/// 位置上重建目录 [dir] 里缺清单就把 [build] 给的写上；已有一份算数的（[accept]：验得过、签它的是信任的设备）返回 false、不调
+/// [build]，不算数的换掉。调用方保证本机已经切换到它。
 Future<bool> srsPublishRebuildManifest(
   SyncAssetStore store,
   String dir,
-  Future<SrsRebuildManifest> Function() build,
-) async {
+  Future<SrsRebuildSignature> Function() build, {
+  required Future<bool> Function(SrsRebuildManifest manifest) accept,
+}) async {
   final String folder = await store.ensureFolder(
     await store.ensureNamespace(kSrsRebuiltNamespace),
     dir,
   );
-  if (await srsReadRebuildManifest(store, folder, dir) != null) return false;
-  final SrsRebuildManifest manifest = await build();
+  final SrsRebuildManifest? have = await srsReadRebuildManifest(
+    store,
+    folder,
+    dir,
+  );
+  if (have != null && await accept(have)) return false;
+  final SrsRebuildSignature signed = await build();
   // 允许同名多文件的后端（Google Drive）：坏的那份先删。
   final AssetEntry? bad = await store.findAsset(
     folder,
     kSrsRebuildManifestName,
   );
   if (bad != null) await store.deleteAsset(bad.id);
-  await store.putJsonAsset(folder, kSrsRebuildManifestName, manifest.toJson());
+  await store.putJsonAsset(
+    folder,
+    kSrsRebuildManifestName,
+    SrsRebuildManifest.fileJson(signed),
+  );
   return true;
 }

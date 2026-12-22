@@ -169,7 +169,14 @@ extension SrsKernelOpPolicyOf on SrsKernelOp {
     SrsKernelOp.collectionRebuildBegin => const SrsKernelOpPolicy(
       lockFree: true,
     ),
+    SrsKernelOp.collectionRebuildSign => const SrsKernelOpPolicy(
+      lockFree: true,
+    ),
+    SrsKernelOp.collectionRebuildOffer => const SrsKernelOpPolicy(
+      lockFree: true,
+    ),
     SrsKernelOp.collectionRebuildReceive => const SrsKernelOpPolicy(),
+    SrsKernelOp.collectionRebuildProbe => const SrsKernelOpPolicy(),
     SrsKernelOp.collectionRebuildState => const SrsKernelOpPolicy(
       lockFree: true,
     ),

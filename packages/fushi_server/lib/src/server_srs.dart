@@ -495,15 +495,16 @@ class ServerSrsProfile {
   (String, String)? _followHeld;
   DateTime? _followTriedAt;
 
-  /// 一轮同步成功之后：别的设备重建好了这份库就自动跟过去。这里有它没有的内容时 [SrsRebuildService.follow] 停在
-  /// [SrsRebuildMissing]、什么都不换，条数在状态里，等管理员在 WebUI / `ctl srs rebuild-follow --allow-missing` 确认。
+  /// 一轮同步成功之后：别的设备重建好了这份库就自动跟过去——只限本机信任的设备签的；不认识 / 待确认的设备签的只记为「发现」，等管理员
+  /// 明确切换（位置谁都可能写）。这里有它没有的内容、或里面有不信任的设备写的东西时 [SrsRebuildService.follow] 停在
+  /// [SrsRebuildReview]、什么都不换，细节在状态里，等管理员在 WebUI / `srs rebuild-follow --review` 确认。
   Future<void> _followRebuild(SyncAssetStore assets, SrsDbStore s) async {
     final SrsRebuildManifest? m = await rebuild.look(
       _owner.directoryKey,
       assets,
       s,
     );
-    if (m == null || _closed || rebuild.job.running) return;
+    if (m == null || !m.authorTrusted || _closed || rebuild.job.running) return;
     final (String, String) key = (m.collection, s.contentFingerprint);
     final DateTime now = DateTime.now();
     final DateTime? tried = _followTriedAt;
@@ -516,9 +517,9 @@ class ServerSrsProfile {
     // 不等它：它要排进同一条队（[ServerSrs._rounds]），而这里正在队里。没做成（位置读不全、出错）过一会再来；有独有内容、或
     // 管理员取消了就停着。
     unawaited(
-      rebuild.follow().then((SrsRebuildEnd end) {
+      rebuild.follow(m.collection).then((SrsRebuildEnd end) {
         if (end is SrsRebuildCancelled ||
-            end is SrsRebuildEnded && end.outcome is SrsRebuildMissing) {
+            end is SrsRebuildEnded && end.outcome is SrsRebuildReview) {
           _followHeld = key;
         }
       }),

@@ -1,5 +1,6 @@
 // 服务端遇到别的设备安全重建好的库（拍板 pr5320-ask2）：没有独有内容自动跟过去；有就停着报条数，等管理员经 ctl 确认；旧库保留，
 // 只有带确认的删除才删。手机与服务端都用真的内核库、真的同步目录。
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:fushi_cli/fushi_cli.dart';
@@ -8,15 +9,17 @@ import 'package:fushi_engine/srs/srs_ctl_routes.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_library_rebuild.dart';
 import 'package:fushi_engine/srs/srs_profile_link.dart';
+import 'package:fushi_engine/srs/srs_rebuild_manifest.dart';
 import 'package:fushi_engine/srs/srs_rebuild_service.dart';
 import 'package:fushi_engine/srs/sync2/srs_host_directory.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_runner.dart';
+import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_engine/sync/local_directory_asset_store.dart';
 import 'package:fushi_server/src/admin/admin_srs_ctl.dart';
 import 'package:fushi_server/src/config/server_srs_config.dart';
 import 'package:fushi_server/src/server_srs.dart';
-import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine;
+import 'package:fushi_srs/fushi_srs.dart' show FfiFsrsEngine, SrsKernelOp;
 import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
@@ -83,10 +86,9 @@ void main() {
     expect(r.error, isNull);
   }
 
-  /// 手机把库重建到服务端的目录里。
-  Future<SrsRebuildSwitched> phoneRebuild() async =>
+  Future<SrsRebuildSwitched> rebuildInto(SrsDbStore store) async =>
       await SrsLibraryRebuild(
-            store: phone,
+            store: store,
             locations: <SrsRebuildLocation>[
               SrsRebuildLocation(
                 id: srsInterconnectDirectoryKey(kHostId),
@@ -96,6 +98,9 @@ void main() {
             ],
           ).rebuild()
           as SrsRebuildSwitched;
+
+  /// 手机把库重建到服务端的目录里。
+  Future<SrsRebuildSwitched> phoneRebuild() => rebuildInto(phone);
 
   Future<Map<String, Object?>> ctl(
     String method,
@@ -160,13 +165,27 @@ void main() {
     expect(found['collection'], done.manifest.collection);
     expect((found['missing']! as Map<Object?, Object?>)['notes'], 1);
 
+    // 确认绑在看过的那一份上。
+    for (final Map<String, Object?> bad in <Map<String, Object?>>[
+      <String, Object?>{'collection': old, 'review': found['review']},
+      <String, Object?>{'collection': found['collection'], 'review': '00'},
+    ]) {
+      final CtlReply r = await _call(
+        routes,
+        'POST',
+        '/api/admin/srs/rebuild/follow',
+        bad,
+      );
+      expect(r.status, 409, reason: '$bad: ${r.body}');
+    }
     final SrsRebuildEnd? held = prof.rebuild.job.end;
     await prof.syncNow();
     await prof.rebuild.settled;
     expect(prof.rebuild.job.end, same(held), reason: '同一份、内容没变：不再自动试');
 
     await ctl('POST', '/api/admin/srs/rebuild/follow', <String, Object?>{
-      'allowMissing': true,
+      'collection': found['collection'],
+      'review': found['review'],
     });
     await prof.rebuild.settled;
     expect(prof.store!.sync2Collection, done.manifest.collection);
@@ -178,6 +197,75 @@ void main() {
     });
     expect(prof.store!.sync2Collection, old);
     expect(await prof.store!.userNoteCount(), 2);
+  });
+
+  test('能写同步目录的陌生设备放一份「重建好的库」：只记为发现，不自动换；管理员看过才换', () async {
+    final ServerSrsProfile prof = await serve();
+    final String old = prof.store!.sync2Collection!;
+    // 陌生设备：没在旧库里出现过，直接照着旧库的标识写清单。
+    final SrsStorage storage = await SrsStorage.open(
+      directory: (Directory(p.join(tmp.path, 'evil'))..createSync()).path,
+    );
+    addTearDown(storage.close);
+    final SrsDbStore evil = await SrsDbStore.open(
+      core: storage.core,
+      profileUid: kJa,
+      deviceId: 'evil',
+      engine: FfiFsrsEngine.create(),
+    );
+    await addNote(evil, '食べる');
+    await rebuildInto(evil);
+    final String dir = evil.sync2Dir!;
+    final String body = jsonEncode(
+      SrsRebuildManifest(
+        collection: evil.sync2Collection!,
+        dir: dir,
+        supersedes: <SrsCollectionRef>[
+          (collection: old, dir: prof.store!.sync2Dir!),
+        ],
+        deviceName: 'Phone',
+      ).toJson(),
+    );
+    final Map<String, Object?> signed = (await evil.sync2Command(
+      SrsKernelOp.collectionRebuildSign,
+      <String, Object?>{'body': body},
+    )).map;
+    File(
+      p.join(
+        srs.syncRoot.path,
+        kSrsRebuiltNamespace,
+        dir,
+        kSrsRebuildManifestName,
+      ),
+    ).writeAsStringSync(
+      jsonEncode(
+        SrsRebuildManifest.fileJson((
+          body: body,
+          key: signed['key']! as String,
+          sig: signed['sig']! as String,
+        )),
+      ),
+    );
+    await prof.syncNow();
+    await prof.rebuild.settled;
+    expect(prof.store!.sync2Collection, old);
+    expect(prof.rebuild.job.end, isNull, reason: '没有自动去收');
+    Map<String, Object?> s = await ctl('GET', '/api/admin/srs/rebuild');
+    Map<Object?, Object?> found = s['found']! as Map<Object?, Object?>;
+    expect(found['trusted'], isFalse);
+
+    await ctl('POST', '/api/admin/srs/rebuild/follow', <String, Object?>{
+      'collection': found['collection'],
+    });
+    await prof.rebuild.settled;
+    expect(prof.store!.sync2Collection, old);
+    s = await ctl('GET', '/api/admin/srs/rebuild');
+    found = s['found']! as Map<Object?, Object?>;
+    expect(
+      ((found['untrusted']! as List<Object?>).first! as Map)['trust'],
+      'unknown',
+      reason: '$s',
+    );
   });
 
   test('服务端自己重建：命令立刻返回，进度与结果从状态读', () async {

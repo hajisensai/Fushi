@@ -80,6 +80,9 @@ void main() {
         'heritage_plan',
         'heritage_outbox',
         'media_manifests',
+        // 重建清单的签名与验签：只读本机身份与信任。
+        'collection_rebuild_sign',
+        'collection_rebuild_offer',
         // 转发件按目标位置的钥匙重新封装（G8-7b，内核读快照）。
         'relay_outbox',
         // 查词事件按页读快照（gen4/cmd/lookups.rs）。

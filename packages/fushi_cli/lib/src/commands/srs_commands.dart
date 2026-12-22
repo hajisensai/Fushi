@@ -272,9 +272,10 @@ const List<CtlCommandSpec> _sharedSrsCommands = <CtlCommandSpec>[
   ),
   CtlCommandSpec(
     name: 'rebuild-follow',
-    summary: '切换到别的设备重建好的库；这里有它没有的内容时先报条数，看过之后带 --allow-missing 再来',
+    summary:
+        '切换到别的设备重建好的库；这里有它没有的内容、或里面有不信任的设备写的东西时先报出来，看过之后带 --review <确认码> 再来',
     summaryEn:
-        'Switch to the library rebuilt on another device; content it lacks is reported first, then repeat with --allow-missing',
+        'Switch to the library rebuilt on another device; content it lacks and authors not trusted here are reported first, then repeat with --review <code>',
     op: SrsRebuildOps.follow,
     configure: _configureFollow,
     call: _callFollow,
@@ -1269,16 +1270,16 @@ CtlOpCall _writeModel(CtlCommandContext c) {
 CtlOpCall _callRebuild(CtlCommandContext c) => CtlOpCall(args: _profileArg(c));
 
 void _configureFollow(ArgParser parser) {
-  parser.addFlag(
-    'allow-missing',
-    negatable: false,
-    help: '看过条数、确认这里独有的内容只留在保留的旧库里',
+  parser.addOption(
+    'review',
+    help: 'rebuild-status 给的确认码：看过这里独有的条数与不信任的设备、仍要切换',
   );
 }
 
 CtlOpCall _callFollow(CtlCommandContext c) => CtlOpCall(
   args: <String, Object?>{
-    if (c.flag('allow-missing')) SrsRebuildOps.allowMissing.name: true,
+    SrsRebuildOps.found.name: c.positional(0, c.text('库标识', 'collection id')),
+    SrsRebuildOps.review.name: ?c.option('review'),
     ..._profileArg(c),
   },
 );
@@ -1341,13 +1342,27 @@ String _renderRebuild(Object? data, CtlTranslate tr) {
       final Map<Object?, Object?> x = b! as Map<Object?, Object?>;
       out.add('  ${x['location']}: ${x['reason']} ${x['detail']}');
     }
-    if (r['missing'] != null) {
-      out.add(
+    if (r['review'] case final Object code) {
+      final List<String> people = <String>[
+        for (final Object? a in r['untrusted'] as List<Object?>? ?? <Object?>[])
+          if (a case final Map<Object?, Object?> x)
+            '${x['name'] == '' ? '?' : x['name']} (${x['trust']})',
+      ];
+      out.addAll(<String>[
         tr(
-          '  这里有它没有的内容（${_missingText(r['missing'], tr)}）。确认后带 --allow-missing 再来，这些内容留在保留的旧库里',
-          '  Content it lacks (${_missingText(r['missing'], tr)}). Repeat with --allow-missing to switch; that content stays in the kept old library',
+          '  这里有它没有的：${_missingText(r['missing'], tr)}（切换之后只留在保留的旧库里）',
+          '  Content it lacks: ${_missingText(r['missing'], tr)} (kept only in the old library after switching)',
         ),
-      );
+        if (people.isNotEmpty)
+          tr(
+            '  里面有不信任的设备写的内容：${people.join(', ')}（切换之后仍待确认，它们的删除不生效）',
+            '  Written in it by devices not trusted here: ${people.join(', ')} (still unconfirmed after switching; their deletions do not take effect)',
+          ),
+        tr(
+          '  看过之后切换：rebuild-follow ${r['collection']} --review $code',
+          '  To switch after checking: rebuild-follow ${r['collection']} --review $code',
+        ),
+      ]);
     }
     if (r['missingMedia'] case final Map<Object?, Object?> m
         when m['count'] != 0) {
@@ -1362,8 +1377,8 @@ String _renderRebuild(Object? data, CtlTranslate tr) {
   if (v['found'] case final Map<Object?, Object?> f) {
     out.add(
       tr(
-        '别的设备重建好的库：${f['device']}，${f['notes']} 条笔记（rebuild-follow 切换过去）',
-        'Rebuilt on another device: ${f['device']}, ${f['notes']} notes (rebuild-follow switches to it)',
+        '别的设备重建好的库：${f['device']}，${f['notes']} 条笔记（rebuild-follow ${f['collection']} 切换过去）',
+        'Rebuilt on another device: ${f['device']}, ${f['notes']} notes (rebuild-follow ${f['collection']} switches to it)',
       ),
     );
   }

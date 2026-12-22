@@ -4,11 +4,14 @@
 //! | 命令 | 读 / 写 | 做什么 |
 //! |---|---|---|
 //! | `collection_rebuild_begin {profile, now}` | 读快照 + 许多小写事务 | 没有暂存集合就建；有就把原库之后的变化补进去；核对两边内容相同 |
-//! | `collection_rebuild_receive {profile, now, collection, dir, supersedes}` | 一个写事务 | 绑一个空的暂存集合，去收别的设备重建好的那一份 |
+//! | `collection_rebuild_sign {profile, body}` | 读 | 用本机在现在这个集合里的钥匙签一份清单 |
+//! | `collection_rebuild_offer {profile, body, key, sig}` | 读 | 清单验不验得过、签它的人本机信不信 |
+//! | `collection_rebuild_receive {profile, now, body, key, sig}` | 一个写事务 | 绑一个空的暂存集合，去收别的设备重建好的那一份 |
+//! | `collection_rebuild_probe {profile, now, collection, dir, trust}` | 一个写事务 | 空的临时库绑到一个集合上，信任照给的（宿主回读核对用） |
 //! | `collection_rebuild_state {profile}` | 读快照 | 暂存集合、保留的旧集合、被取代的集合 |
 //! | `collection_content {profile}` | 读快照 | 内容摘要与规模（跨集合、跨设备可比） |
-//! | `collection_rebuild_check {profile, verified, allowMissing?}` | 读快照 | 切换前的两道核对，过了给一个 `token` |
-//! | `collection_rebuild_switch {profile, now, verified, allowMissing?, token?}` | 一个写事务 | 核对之后把 profile 换绑到暂存集合，旧集合原样保留 |
+//! | `collection_rebuild_check {profile, verified, reviewed?}` | 读快照 | 切换前的两道核对，过了给一个 `token` |
+//! | `collection_rebuild_switch {profile, now, verified, reviewed?, token?}` | 一个写事务 | 核对之后把 profile 换绑到暂存集合，旧集合原样保留 |
 //! | `collection_rebuild_abort {profile}` | 一个写事务 | 丢掉暂存集合 |
 //! | `collection_rebuild_revert {profile, collection, now}` | 一个写事务 | 换回保留着的旧集合 |
 //! | `collection_rebuild_discard {profile, collection?}` | 一个写事务 | 用户确认后删掉保留着的旧集合（不给 `collection` = 全部） |
@@ -41,6 +44,14 @@
 //! 「这个位置是加密的」（`loc_state`，BUG-4299：见过就不再往那里写明文）是位置的事实，却按集合记。暂存 / 重建出来的集合与
 //! 原集合同步的是同一批位置，所以这份记忆必须两边都有：建、续做、切换、换回、丢掉时都把一边见过的并进另一边
 //! （[carry_seals]），只升不降。漏带就等于在加密的位置上把整份库再用明文写一遍。
+//!
+//! # 信任跟着走
+//!
+//! 同步位置是不可信的：谁都可能往上面放一份「重建好的库」。所以每台设备在新集合里沿用旧集合的签名钥匙（设备 ID 是新的），
+//! 清单由切换过去的设备签名（[sign]），收的一边在本机现在的库里按公钥认人（`truth/trust.rs` 换代继承）：旧库里待确认 / 已拒绝的
+//! 原样带进新集合，它们的删除与清除照样扣住；不认识的按待确认。签清单的、以及新集合里每个操作的作者有一个不可信，核对就不放行、
+//! 报出是谁（[refuse]），由用户看过再定。用户的确认绑在看过的那一份上（回包 `review`：集合、条数、不可信的作者），对不上就重新给他看。
+//! 判据只有这一处，app 与服务端都不另写。
 //!
 //! # 彻底清除与保留的旧集合
 //!
@@ -77,6 +88,7 @@ use serde_json::{Value, json};
 use sha2::Digest as _;
 
 use super::identity::{Emitting, PendingSelf, declare_salts};
+use super::media_sync::unhex32;
 use super::profile_data::{meta_delete, meta_get, meta_put};
 use super::snapshot;
 use crate::gen4::op::{BODY_FMT, Body4, Edit4};
@@ -90,9 +102,10 @@ use crate::store::gen4::native::Native;
 use crate::store::gen4::refresh::{TALLY_KEY, Tally};
 use crate::store::gen4::schema::sql;
 use crate::store::gen4::scrub;
-use crate::store::gen4::truth::{BindStage, Binding, Truth};
+use crate::store::gen4::truth::{BindStage, Binding, TRUST_REJECTED, Truth};
 use crate::store::sync2::canonical;
 use crate::sync2::id::{Id, Key};
+use crate::sync2::keys::{self, DeviceKey};
 use crate::sync2::op::EntKind;
 
 /// 系统 uid 的共同前缀：不是任何 profile（profile uid 是 UUID）。列 profile 的语句按它排除。
@@ -877,7 +890,11 @@ fn stage(
     for (k, v) in &cfg {
         t.set_derive_cfg(col, k, Some(v))?;
     }
-    let me = PendingSelf::generate(owner, now);
+    // 钥匙沿用（文件头「信任跟着走」）。
+    let me = match t.self_identity(src.col)? {
+        Some(s) => PendingSelf::carrying(owner, now, s.sk),
+        None => PendingSelf::generate(owner, now),
+    };
     t.create_self(col, &me.device, &me.seed, None, now)?;
     carry_seals(t, src.col, col)?;
     Ok(col)
@@ -1119,12 +1136,20 @@ fn refuse(t: &Truth<'_>, items: &Items, s: &Staged, req: &Value) -> Result<Optio
         let same = gaps(items)? == (0, 0) && caches_differ(t, s.old.col, s.new.col)?.is_none();
         return Ok((!same).then(stale));
     }
-    if gaps(items)?.0 != 0 && req.get("allowMissing") != Some(&Value::Bool(true)) {
-        return Ok(Some(
-            json!({"switched": false, "reason": "missing", "missing": missing(items)?}),
-        ));
+    let untrusted = s.untrusted(t)?;
+    if gaps(items)?.0 == 0 && untrusted.is_empty() {
+        return Ok(None);
     }
-    Ok(None)
+    let missing = missing(items)?;
+    let seen = json!([s.new.collection.text(), missing, untrusted]).to_string();
+    let review = super::hex(&sha2::Sha256::digest(seen.as_bytes()));
+    if req["reviewed"] == json!(review) {
+        return Ok(None);
+    }
+    Ok(Some(json!({
+        "switched": false, "reason": "review",
+        "missing": missing, "untrusted": untrusted, "review": review,
+    })))
 }
 
 fn stale() -> Value {
@@ -1161,6 +1186,39 @@ impl Staged {
                 || self.mark["erasures"] == json!(scrub::erasures(t.conn(), self.old.col)?)))
     }
 
+    /// 收下来的那份里本机不信任的人：签清单的，与每个操作的作者。按**现在**的库认（收的途中信任可能变了）。
+    fn untrusted(&self, t: &Truth<'_>) -> Result<Vec<Value>, String> {
+        let kin = kin_cols(t, self.new.col)?.0;
+        let me = t.self_identity(self.new.col)?.map(|s| s.device);
+        let mut out = Vec::new();
+        let mut keys = BTreeSet::new();
+        for d in t.devices(self.new.col)? {
+            if Some(d.id) == me {
+                continue;
+            }
+            let peer = t.peer(self.new.col, &d.id)?;
+            let state = match &peer {
+                Some(p) => trust_text(t, &kin, &p.public)?,
+                None => UNKNOWN,
+            };
+            if state != TRUSTED {
+                keys.extend(peer.as_ref().map(|p| p.public));
+                out.push(json!({
+                    "device": d.id.text(), "name": peer.and_then(|p| p.name), "trust": state,
+                }));
+            }
+        }
+        let signer = self.mark["key"]
+            .as_str()
+            .and_then(unhex32)
+            .ok_or("collection_rebuild: the staged library has no signer")?;
+        let state = trust_text(t, &kin, &signer)?;
+        if state != TRUSTED && !keys.contains(&signer) {
+            out.push(json!({"device": null, "name": self.mark["by"], "trust": state}));
+        }
+        Ok(out)
+    }
+
     /// 「两个集合处在这个状态、按这两个参数核对过」。
     fn token(&self, t: &Truth<'_>, req: &Value) -> Result<String, String> {
         let mut h = sha2::Sha256::new();
@@ -1169,7 +1227,12 @@ impl Staged {
             token_of(t, self.new.col)?,
             self.mark.to_string(),
             req["verified"].to_string(),
-            (req.get("allowMissing") == Some(&Value::Bool(true))).to_string(),
+            req["reviewed"].to_string(),
+            if self.built() {
+                String::new()
+            } else {
+                json!(self.untrusted(t)?).to_string()
+            },
         ] {
             h.update((part.len() as u64).to_le_bytes());
             h.update(part.as_bytes());
@@ -1178,7 +1241,7 @@ impl Staged {
     }
 }
 
-/// `collection_rebuild_check {verified, allowMissing?}`：切换前的核对，在读快照里算、不排写锁。过了 = `{"token"}`（交给
+/// `collection_rebuild_check {verified, reviewed?}`：切换前的核对，在读快照里算、不排写锁。过了 = `{"token"}`（交给
 /// [switch]），没过 = 与 [switch] 没过时同形。
 pub fn check(c: &G4Core, profile: &str, req: &Value) -> Result<Value, String> {
     const OP: &str = "collection_rebuild_check";
@@ -1203,6 +1266,15 @@ pub fn content(t: &Truth<'_>, col: i64, req: &Value) -> Result<Value, String> {
     let items = Items::open()?;
     scan(t, &items, col, 0)?;
     let mut v = summary(&items, 0)?;
+    if req["trust"] == json!(true) {
+        // 宿主回读核对的临时库要照同样的信任收（[probe]）：扣住的删除与清除不同，内容就不同。
+        let mut list = Vec::new();
+        for (d, state) in t.untrusted(col)? {
+            let since = t.trust_entry(col, &d)?.map_or(0, |e| e.1);
+            list.push(json!([d.text(), state, since]));
+        }
+        v["trust"] = json!(list);
+    }
     if req["media"] == json!(true) {
         let list: Vec<Value> = Index::new(t, col)
             .media()?
@@ -1228,17 +1300,120 @@ fn pair_of(v: &Value, op: &str) -> Result<(Id, String), String> {
     Ok((id, dir.to_owned()))
 }
 
+/// 清单签名的域分隔。
+const SIGN_DOMAIN: &[u8] = b"fushi-srs-rebuild/1\n";
+
+const TRUSTED: &str = "trusted";
+/// 本机现在的库里没见过这把钥匙。
+const UNKNOWN: &str = "unknown";
+
+/// 判集合 [col] 的作者时到哪些集合里认人，与它是不是暂存集合。暂存集合：它要顶替的那份，连同那个 profile 保留着的；profile 现在的
+/// 集合：保留着的。
+pub(crate) fn kin_cols(t: &Truth<'_>, col: i64) -> Result<(Vec<i64>, bool), String> {
+    let Some(b) = t.binding(col)? else {
+        return Ok((Vec::new(), false));
+    };
+    let owner = b.profile.strip_prefix(STAGING_PREFIX);
+    let mut out = retained_cols(t, owner.unwrap_or(&b.profile))?;
+    if let Some(o) = owner {
+        out.extend(t.binding_of(o)?.map(|b| b.col));
+    }
+    Ok((out, owner.is_some()))
+}
+
+fn trust_text(t: &Truth<'_>, kin: &[i64], public: &[u8; 32]) -> Result<&'static str, String> {
+    Ok(match t.known_author(kin, public)? {
+        None => UNKNOWN,
+        Some((_, None)) => TRUSTED,
+        Some((_, Some((TRUST_REJECTED, _)))) => "rejected",
+        Some(_) => "pending",
+    })
+}
+
+fn signed(body: &str) -> Vec<u8> {
+    [SIGN_DOMAIN, body.as_bytes()].concat()
+}
+
+/// `collection_rebuild_sign {body}`：[body] 是清单正文（JSON 文本），写的必须是 [profile] 现在的集合。回包 `{key, sig}`。
+pub fn sign(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value, String> {
+    const OP: &str = "collection_rebuild_sign";
+    let own = bound(t, profile, OP)?;
+    let body = req["body"]
+        .as_str()
+        .ok_or_else(|| format!("{OP}: missing body"))?;
+    let v: Value = serde_json::from_str(body).map_err(|e| format!("{OP}: {e}"))?;
+    if pair_of(&v, OP)? != (own.collection, own.dir.clone()) {
+        return Err(format!("{OP}: not the library of this profile"));
+    }
+    let me = t
+        .self_identity(own.col)?
+        .ok_or_else(|| format!("{OP}: this device has no identity yet"))?;
+    let key = DeviceKey::from_seed(&me.sk);
+    Ok(json!({
+        "key": super::hex(&key.public()), "sig": super::hex(&key.sign(&signed(body))),
+    }))
+}
+
+/// 验过签名的清单：正文与签它的公钥。没过 = None。
+fn verified(req: &Value) -> Option<(Value, [u8; 32])> {
+    let body = req["body"].as_str()?;
+    let key = req["key"].as_str().and_then(unhex32)?;
+    let sig = req["sig"]
+        .as_str()
+        .filter(|s| s.is_ascii() && s.len() == 128)?;
+    let (a, b) = (unhex32(&sig[..64])?, unhex32(&sig[64..])?);
+    let sig: [u8; 64] = [a, b].concat().try_into().ok()?;
+    if !keys::verify(&key, &signed(body), &sig) {
+        return None;
+    }
+    Some((serde_json::from_str(body).ok()?, key))
+}
+
+/// `collection_rebuild_offer {body, key, sig}`：`{valid, trust}`；`trust` = `trusted` / `pending` / `rejected` / `unknown`。
+pub fn offer(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value, String> {
+    let own = bound(t, profile, "collection_rebuild_offer")?;
+    let Some((_, key)) = verified(req) else {
+        return Ok(json!({"valid": false}));
+    };
+    let mut kin = retained_cols(t, profile)?;
+    kin.push(own.col);
+    Ok(json!({"valid": true, "trust": trust_text(t, &kin, &key)?}))
+}
+
+/// `collection_rebuild_probe {collection, dir, trust: [[设备, 状态, since]]}`：[profile] 在这个库文件里还没绑过。
+pub fn probe(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value, String> {
+    const OP: &str = "collection_rebuild_probe";
+    let now = now_of(req, OP)?;
+    let (id, dir) = pair_of(req, OP)?;
+    if t.binding_of(profile)?.is_some() {
+        return Err(format!("{OP}: {profile} already has a library"));
+    }
+    let col = t.bind(profile, &id, &dir)?;
+    let me = PendingSelf::generate(profile, now);
+    t.create_self(col, &me.device, &me.seed, None, now)?;
+    for r in req["trust"].as_array().into_iter().flatten() {
+        let d = r[0]
+            .as_str()
+            .and_then(Id::parse)
+            .ok_or_else(|| format!("{OP}: bad device"))?;
+        let state = r[1].as_i64().ok_or_else(|| format!("{OP}: bad trust"))?;
+        t.set_trust(col, &d, Some(state), r[2].as_i64().unwrap_or(0))?;
+    }
+    Ok(json!({"collection": id.text(), "dir": dir}))
+}
+
 /// `collection_rebuild_receive`：清单说集合 `{collection, dir}` 取代了 `supersedes`，其中必须有 [profile] 现在绑的集合。绑一个空的
 /// 暂存集合去收它；之后由同步一轮按暂存 uid 收段。已有的暂存集合就是它 = 接着收；是别的（含本机自己正在建的）= 换掉。
 pub fn receive(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value, String> {
     const OP: &str = "collection_rebuild_receive";
     let now = now_of(req, OP)?;
     let own = bound(t, profile, OP)?;
-    let (id, dir) = pair_of(req, OP)?;
+    let (body, key) = verified(req).ok_or_else(|| format!("{OP}: bad signature"))?;
+    let (id, dir) = pair_of(&body, OP)?;
     if dir != rebuilt_dir(&id) {
         return Err(format!("{OP}: {dir} is not a rebuilt library directory"));
     }
-    let list = req["supersedes"]
+    let list = body["supersedes"]
         .as_array()
         .ok_or_else(|| format!("{OP}: missing supersedes"))?;
     let mut list = list.clone();
@@ -1288,8 +1463,11 @@ pub fn receive(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value, Strin
     meta_put(
         t,
         &format!("{REBUILD_PREFIX}{profile}"),
-        &json!({"mode": "receive", "source": own.collection.text(), "at": now, "supersedes": list})
-            .to_string(),
+        &json!({
+            "mode": "receive", "source": own.collection.text(), "at": now, "supersedes": list,
+            "key": super::hex(&key), "by": body["device"].as_str(),
+        })
+        .to_string(),
     )?;
     Ok(json!({"uid": uid, "collection": id.text(), "dir": dir, "resumed": resumed}))
 }
@@ -1512,7 +1690,8 @@ fn switched(
 
 /// `collection_rebuild_switch {verified, token?}`：[verified] 是宿主在各个位置上回读核对过的内容摘要。暂存集合此刻必须还是它；本机
 /// 自己建的那份还要与原库此刻的内容相同。对不上 = `{"switched": false, "reason": "stale"}`，什么都不改，调用方补齐再核对。收别人
-/// 重建的那份，本机原库里有它没有或不同的内容时先回 `{"reason": "missing", "missing"}`，带 `allowMissing: true` 才换（它们留在保留
+/// 重建的那份，本机原库里有它没有或不同的内容、或里面有本机不信任的人写的东西时先回 `{"reason": "review", "missing", "untrusted",
+/// "review"}`，把这个 `review` 当 `reviewed` 带回来（= 用户看过的就是这些）才换（它们留在保留
 /// 的旧集合里）。带着 [check] 给的 `token` 时只核对两个集合从那时起没变过；不带就在这个写事务里整个核对一遍。
 pub fn switch(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, String> {
     const OP: &str = "collection_rebuild_switch";
