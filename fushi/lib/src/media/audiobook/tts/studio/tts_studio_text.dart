@@ -59,6 +59,8 @@ String ttsRenderFailureText(String? code, [String? detail]) {
       return t.manga_audio_failure_script_empty;
     case 'manga_package_importing':
       return t.manga_audio_package_error_importing;
+    case 'manga_package_exporting':
+      return t.manga_audio_package_error_export_running;
     case 'manga_script_stale':
       return t.manga_audio_failure_script_stale;
     case 'manga_no_pages':

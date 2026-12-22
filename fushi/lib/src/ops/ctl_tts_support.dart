@@ -320,12 +320,18 @@ void requireNotAnnotating(TtsCtlDeps deps, String bookKey) {
   }
 }
 
-/// 本卷正在导入有声漫画包（导入任务占着它，解包到落库结束）时不许标注 / 生成 / 改演出稿
-/// 或成品：导入会整份替换演出稿、成品与登记，两边会互相覆盖。
-void requireNotImportingPackage(TtsCtlDeps deps, String bookKey) {
-  if (deps.packageTasks().importingVolume(bookKey) != null) {
-    throw const CtlFailure.conflict('这一卷正在导入有声漫画包，等它结束（tts package-task）');
-  }
+/// 本卷正在导入或导出有声漫画包（包任务占着它）时不许标注 / 生成 / 改演出稿
+/// 或成品：导入会整份替换，导出需要源文件保持一致（BUG-6322）。
+void requireNoPackageTask(TtsCtlDeps deps, String bookKey) {
+  final MangaAudioPackageTask? task = deps.packageTasks().claimingVolume(
+    bookKey,
+  );
+  if (task == null) return;
+  throw CtlFailure.conflict(
+    task.kind == MangaAudioPackageTaskKind.export
+        ? '这一卷正在导出有声漫画包，等它结束（tts package-task）'
+        : '这一卷正在导入有声漫画包，等它结束（tts package-task）',
+  );
 }
 
 /// 本卷有在排队 / 在跑的生成任务时不许换句文件。

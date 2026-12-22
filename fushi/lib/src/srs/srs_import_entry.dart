@@ -230,9 +230,9 @@ Future<SrsAnkiExport> buildSrsAnkiExport({
 
 // ---------------------------------------------------------------- UI 入口
 
-Future<SrsMediaStore?> _readMedia(WidgetRef ref) async {
+Future<SrsMediaStore?> _readMedia(ProviderContainer container) async {
   try {
-    return await ref.read(srsMediaStoreProvider.future);
+    return await container.read(srsMediaStoreProvider.future);
   } on Exception catch (e, stack) {
     ErrorLogService.instance.log('srsImportEntry.media', e, stack);
     return null;
@@ -241,8 +241,12 @@ Future<SrsMediaStore?> _readMedia(WidgetRef ref) async {
 
 /// 打开导入流程（牌组列表顶栏「导入」）。
 Future<void> openSrsImport(BuildContext context, WidgetRef ref) async {
-  final SrsDbStore? store = await readSrsStore(ref);
-  final SrsMediaStore? media = await _readMedia(ref);
+  final ProviderContainer container = ProviderScope.containerOf(
+    ref.context,
+    listen: false,
+  );
+  final SrsDbStore? store = await container.read(srsStoreProvider.future);
+  final SrsMediaStore? media = await _readMedia(container);
   if (store == null || media == null) {
     FushiToast.show(msg: t.srs_action_failed, severity: ToastSeverity.error);
     return;
@@ -258,10 +262,10 @@ Future<void> openSrsImport(BuildContext context, WidgetRef ref) async {
   );
   if (path == null || !context.mounted) return;
   if (srsIsTextImportPath(path)) {
-    await _openSrsTextImport(context, ref, store, path);
+    await _openSrsTextImport(context, container, store, path);
     return;
   }
-  final PrefStore prefs = ref.read(preferencesRepositoryProvider);
+  final PrefStore prefs = container.read(preferencesRepositoryProvider);
   final SrsAnkiImportOptions? options = await showSrsImportOptionsDialog(
     context: context,
     fileName: File(path).uri.pathSegments.last,
@@ -274,8 +278,8 @@ Future<void> openSrsImport(BuildContext context, WidgetRef ref) async {
 
   // 后台导入（BUG-3549）：排进 app 级队列立即返回，不再用模态进度框挡住页面；进度在牌组
   // 列表顶上的任务条里，完成 / 失败由控制器弹全局提示，牌组列表随之重读。
-  final SrsImportTask? task = await startSrsBackgroundImport(
-    ref,
+  final SrsImportTask? task = await startSrsBackgroundImportFromContainer(
+    container,
     file: File(path),
     options: options,
   );
@@ -289,7 +293,7 @@ Future<void> openSrsImport(BuildContext context, WidgetRef ref) async {
 /// 文本导入（CSV / TSV / TXT）：原生内核解析出预览 → 选项对话框（列映射等）→ 排进后台导入队列。
 Future<void> _openSrsTextImport(
   BuildContext context,
-  WidgetRef ref,
+  ProviderContainer container,
   SrsDbStore store,
   String path,
 ) async {
@@ -324,7 +328,7 @@ Future<void> _openSrsTextImport(
     ),
   );
   if (choice == null || !context.mounted) return;
-  ref
+  container
       .read(srsImportControllerProvider)
       .enqueueJob(
         displayName: File(path).uri.pathSegments.last,
@@ -485,7 +489,11 @@ Future<void> openSrsExport(
   WidgetRef ref, {
   String? deckId,
 }) async {
-  final SrsDbStore? store = await readSrsStore(ref);
+  final ProviderContainer container = ProviderScope.containerOf(
+    ref.context,
+    listen: false,
+  );
+  final SrsDbStore? store = await container.read(srsStoreProvider.future);
   if (store == null) {
     FushiToast.show(msg: t.srs_action_failed, severity: ToastSeverity.error);
     return;
@@ -499,10 +507,10 @@ Future<void> openSrsExport(
     }
     deckName = tree.fullName(deckId);
   }
-  final SrsMediaStore? media = await _readMedia(ref);
+  final SrsMediaStore? media = await _readMedia(container);
   final bool usesFsrs7 = await srsExportScopeUsesFsrs7(store, deckId: deckId);
   if (!context.mounted) return;
-  final PrefStore prefs = ref.read(preferencesRepositoryProvider);
+  final PrefStore prefs = container.read(preferencesRepositoryProvider);
   final SrsAnkiExportOptions? options = await showSrsExportOptionsDialog(
     context: context,
     initial: readSrsExportOptions(prefs),
@@ -576,14 +584,18 @@ Future<void> openSrsMinedHistoryImport(
   BuildContext context,
   WidgetRef ref,
 ) async {
-  final SrsDbStore? store = await readSrsStore(ref);
+  final ProviderContainer container = ProviderScope.containerOf(
+    ref.context,
+    listen: false,
+  );
+  final SrsDbStore? store = await container.read(srsStoreProvider.future);
   if (store == null) {
     FushiToast.show(msg: t.srs_action_failed, severity: ToastSeverity.error);
     return;
   }
   if (!context.mounted) return;
   final String profile =
-      ref.read(profileViewModelProvider).activeProfile?.name ?? '';
+      container.read(profileViewModelProvider).activeProfile?.name ?? '';
   final bool go = await showFushiConfirmDialog(
     context: context,
     title: t.srs_history_import,
@@ -596,7 +608,7 @@ Future<void> openSrsMinedHistoryImport(
   try {
     final SrsMinedHistoryImportResult result =
         await importMinedSentencesIntoSrs(
-          db: ref.read(appProvider).database,
+          db: container.read(appProvider).database,
           store: store,
         );
     FushiToast.show(

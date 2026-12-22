@@ -77,7 +77,10 @@ void main() {
         expect(user, contains('鈴木[[SETTING_A]]'));
         return '{"refs":[{"line":1,"name":"[[SETTING_A]]","character":"鈴木[[SETTING_A]]"}]}';
       },
-      save: () async {},
+      commit: (void Function(TtsCast) apply) async {
+        apply(cast);
+        return cast;
+      },
     );
     expect(done, (asked: 2, resolved: 2, failure: null));
     expect(cast.nameRefsFor(0, 0), <String, String>{'翼': '鈴木翼'});
@@ -95,7 +98,11 @@ void main() {
         prompts.add(user);
         return '{"refs":[{"line":1,"name":"翼","character":"鈴木翼"}]}';
       },
-      save: () async => saves++,
+      commit: (void Function(TtsCast) apply) async {
+        saves++;
+        apply(cast);
+        return cast;
+      },
     );
     expect(done, (asked: 2, resolved: 2, failure: null));
     // 一章一问，上下文只有本章的句子、带选角表里的说话人。
@@ -140,7 +147,11 @@ void main() {
       roster: kTtsNoSeriesRoster,
       ask: (String system, String user) async =>
           ++calls == 1 ? '{"refs":[]}' : 'oops',
-      save: () async => saves++,
+      commit: (void Function(TtsCast) apply) async {
+        saves++;
+        apply(cast);
+        return cast;
+      },
     );
     expect(done, (asked: 2, resolved: 0, failure: kCastNameReferentBadOutput));
     expect(saves, 0);
@@ -163,7 +174,10 @@ void main() {
       roster: kTtsNoSeriesRoster,
       ask: (String system, String user) async =>
           '{"refs":[{"line":1,"name":"翼","character":"鈴木翼"}]}',
-      save: () async {},
+      commit: (void Function(TtsCast) apply) async {
+        apply(cast);
+        return cast;
+      },
     );
     // 重新标注第 0 章：标到的句子换成新标注，没标到的旁白行照旧。
     cast.mergeLlm(0, <String, TtsCastLine>{

@@ -2637,6 +2637,16 @@ class MineOutcome {
   /// 见 [MineOutcome.queued]：本机后台写入的结局（没有为 null）。
   final Future<MineOutcome>? landed;
 
+  /// 这张卡真正交接出去之后的结局：带 [landed] 的 queued 只是排在**进程内存**里，要等写完才知道
+  /// 进没进库；其余结果（含进了持久待发队列、不带 [landed] 的 queued）就是最终结局，原样返回。
+  ///
+  /// 手里那份持久来源（待定去向的行、「看完再制卡」的暂存、网页重放队列）只能按它决定删不删：
+  /// 见到 queued 就删，写入失败或进程退出时卡就丢了（BUG-6316）。
+  Future<MineOutcome> settled() async {
+    final Future<MineOutcome>? pending = landed;
+    return pending == null ? this : (await pending).settled();
+  }
+
   /// 仅在 [result] == [MineResult.success] 时可能非空：单词远程音频下载失败的
   /// **简短人类可读原因**（含 HTTP 码/URL）。卡片仍已建好，只是 `[sound:]` 落空；
   /// 主 app 据它在成功 toast 后追加「音频获取失败」提示。`null` = 音频本就没有或
