@@ -15,6 +15,7 @@ import 'package:fushi_engine/media/video/stream_video_sync.dart';
 import 'package:fushi_engine/media/video/video_sidecar.dart'
     show SidecarAudioTrackFile;
 import 'package:fushi_engine/sync/aggregate_snapshot.dart';
+import 'package:fushi_engine/media/video/video_archive_sync.dart';
 import 'package:fushi_engine/sync/book_finish_mark_sync.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
@@ -3917,6 +3918,23 @@ abstract interface class BookFinishMarkSyncHost {
   /// host 清单。
   Future<BookFinishMarkManifest> mergeBookFinishMarkManifest(
     BookFinishMarkManifest incoming,
+  );
+}
+
+/// host 端「视频归档标记清单」的**可选**能力（拍板台 design-video-archive-sync-ask1，
+/// `media/video/video_archive_sync.dart`）。
+///
+/// 与 [BookFinishMarkSyncHost] 同范式：装没装看 [LibraryHostModules] 的槽位，没装 →
+/// `/api/library/video-archive-marks` 404，能力位 `liveLibrary.videoArchiveMarks=false`，client
+/// 记一条「对端版本过旧」后跳过这一项。
+abstract interface class VideoArchiveMarkSyncHost {
+  /// host 账本里要同步的归档标记（含取消归档的）。纯读。
+  Future<VideoArchiveMarkManifest> getVideoArchiveMarkManifest();
+
+  /// 把 client 上报的清单逐条按戳并入 host 账本，再按 host 自己有没有原件落到条目上（不动
+  /// 文件），返回并入后的 host 清单。
+  Future<VideoArchiveMarkManifest> mergeVideoArchiveMarkManifest(
+    VideoArchiveMarkManifest incoming,
   );
 }
 

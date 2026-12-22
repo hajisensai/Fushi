@@ -213,6 +213,15 @@ Future<void> _seed(
       await _seedBook(a, 'novel');
       await _seedBook(b, 'novel');
       await a.setEpubBookCompleted('novel', DateTime.now());
+    case VideoArchiveMarksManifestKind():
+      await a.upsertVideoBook(
+        VideoBooksCompanion.insert(
+          bookUid: 'video/gone',
+          title: 'gone',
+          videoPath: StoredPath.external('https://x/gone.mkv'),
+        ),
+      );
+      await a.markVideoBooksArchived(<String>['video/gone'], 5, share: true);
   }
 }
 
@@ -228,7 +237,8 @@ Future<int>? _baselineOf(
   TagsManifestKind() ||
   MediaLinksManifestKind() ||
   OnlineLibraryManifestKind() ||
-  BookFinishMarksManifestKind() => null,
+  BookFinishMarksManifestKind() ||
+  VideoArchiveMarksManifestKind() => null,
 };
 
 void main() {
@@ -295,7 +305,7 @@ void main() {
     await work.delete(recursive: true);
   });
 
-  test('五个清单类种类都在登记表上', () {
+  test('六个清单类种类都在登记表上', () {
     expect(
       kManifestKinds.map((ManifestKind<CanonicalJsonManifest> k) => k.id),
       unorderedEquals(<SyncKindId>[
@@ -304,6 +314,7 @@ void main() {
         SyncKindId.tags,
         SyncKindId.mediaLinks,
         SyncKindId.bookFinishMarks,
+        SyncKindId.videoArchiveMarks,
       ]),
     );
   });

@@ -54,6 +54,7 @@ final class LibraryHostModules {
     required this.tags,
     required this.mediaLinks,
     required this.bookFinishMarks,
+    required this.videoArchiveMarks,
     required this.manifestBodies,
     required this.streamVideos,
     required this.onlineItems,
@@ -157,6 +158,9 @@ final class LibraryHostModules {
   /// 书的读完标记清单（BUG-5948）。
   final HostSlot<BookFinishMarkSyncHost> bookFinishMarks;
 
+  /// 视频的归档标记清单（拍板台 design-video-archive-sync-ask1）。
+  final HostSlot<VideoArchiveMarkSyncHost> videoArchiveMarks;
+
   /// 清单体的引擎侧整包编码。
   final HostSlot<HostManifestBodyHost> manifestBodies;
 
@@ -201,6 +205,7 @@ final class LibraryHostModules {
     HostSlotEntry('library.tags', tags),
     HostSlotEntry('library.mediaLinks', mediaLinks),
     HostSlotEntry('library.bookFinishMarks', bookFinishMarks),
+    HostSlotEntry('library.videoArchiveMarks', videoArchiveMarks),
     HostSlotEntry('library.manifestBodies', manifestBodies),
     HostSlotEntry('library.streamVideos', streamVideos),
     HostSlotEntry('library.onlineItems', onlineItems),

@@ -250,6 +250,7 @@
   "sync_peer_gap_dim_progress_only_manga_chapters": "Chapter progress of online-source manga the host does not have",
   "sync_peer_gap_dim_service_config": "Cài đặt dịch vụ dùng chung của máy chủ",
   "sync_peer_gap_dim_tags": "Nhãn",
+  "sync_peer_gap_dim_video_archive_marks": "Dấu đã lưu trữ của video",
   "sync_peer_gap_dim_video_deletion": "Video đã xóa \"khỏi mọi thiết bị\"",
   "sync_peer_gap_dim_video_metadata": "Siêu dữ liệu video đã thu thập",
   "sync_peer_gap_dim_video_subtitles": "Phụ đề video",

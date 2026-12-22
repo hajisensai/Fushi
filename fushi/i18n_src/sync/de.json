@@ -250,6 +250,7 @@
   "sync_peer_gap_dim_progress_only_manga_chapters": "Chapter progress of online-source manga the host does not have",
   "sync_peer_gap_dim_service_config": "Die freigegebenen Diensteinstellungen des Hosts",
   "sync_peer_gap_dim_tags": "Tags",
+  "sync_peer_gap_dim_video_archive_marks": "Archivmarkierungen von Videos",
   "sync_peer_gap_dim_video_deletion": "„Von allen Geräten“ gelöschte Videos",
   "sync_peer_gap_dim_video_metadata": "Ausgelesene Video-Metadaten",
   "sync_peer_gap_dim_video_subtitles": "Videountertitel",

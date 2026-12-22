@@ -250,6 +250,7 @@
   "sync_peer_gap_dim_progress_only_manga_chapters": "Chapter progress of online-source manga the host does not have",
   "sync_peer_gap_dim_service_config": "การตั้งค่าบริการที่แชร์ของโฮสต์",
   "sync_peer_gap_dim_tags": "แท็ก",
+  "sync_peer_gap_dim_video_archive_marks": "เครื่องหมายเก็บถาวรของวิดีโอ",
   "sync_peer_gap_dim_video_deletion": "วิดีโอที่ลบ \"จากทุกอุปกรณ์\"",
   "sync_peer_gap_dim_video_metadata": "ข้อมูลเมตาวิดีโอที่ดึงมา",
   "sync_peer_gap_dim_video_subtitles": "คำบรรยายวิดีโอ",

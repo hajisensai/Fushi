@@ -83,7 +83,8 @@ import 'package:fushi_engine/sync/kinds/manifest_kind.dart'
         ManifestKind,
         MediaLinksManifestKind,
         OnlineLibraryManifestKind,
-        TagsManifestKind;
+        TagsManifestKind,
+        VideoArchiveMarksManifestKind;
 import 'package:fushi_engine/sync/kinds/sync_kind.dart'
     show SyncKind, SyncKindId, kSyncKinds;
 import 'package:fushi_engine/sync/local_audio_library_store.dart'
@@ -781,6 +782,8 @@ class BackupMergeEngine extends BackupMergePreviewer {
           throw StateError('online library is not merged from backups');
         case BookFinishMarksManifestKind():
           throw StateError('book finish marks are not merged from backups');
+        case VideoArchiveMarksManifestKind():
+          throw StateError('video archive marks are not merged from backups');
       }
     }
   }
@@ -3140,6 +3143,11 @@ BackupMergeCoverage backupMergeCoverageOf(SyncKindId id) => switch (id) {
     'which bookContent copies row-wise for books this device lacks; books '
     'both sides already have keep their local mark (the kernel lands into '
     'epub_books, the direct-write table bookContent owns)',
+  ),
+  SyncKindId.videoArchiveMarks => const BackupMergeExcluded(
+    'archived_at travels row-wise with the video_books rows this device lacks '
+    '(videoFiles); the sync ledger is a device-local preference that never '
+    'leaves the device in a backup, and the marks come back from sync peers',
   ),
   SyncKindId.videoMetadata => const BackupMergeOwnStep(
     'scrape metadata rides on the video_books rows',

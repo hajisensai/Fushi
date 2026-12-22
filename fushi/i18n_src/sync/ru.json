@@ -250,6 +250,7 @@
   "sync_peer_gap_dim_progress_only_manga_chapters": "Chapter progress of online-source manga the host does not have",
   "sync_peer_gap_dim_service_config": "Общие настройки сервисов хоста",
   "sync_peer_gap_dim_tags": "Теги",
+  "sync_peer_gap_dim_video_archive_marks": "Метки архива у видео",
   "sync_peer_gap_dim_video_deletion": "Видео, удалённые «со всех устройств»",
   "sync_peer_gap_dim_video_metadata": "Полученные метаданные видео",
   "sync_peer_gap_dim_video_subtitles": "Субтитры видео",

@@ -250,6 +250,7 @@
   "sync_peer_gap_dim_progress_only_manga_chapters": "Chapter progress of online-source manga the host does not have",
   "sync_peer_gap_dim_service_config": "主機共享的服務設定",
   "sync_peer_gap_dim_tags": "標籤",
+  "sync_peer_gap_dim_video_archive_marks": "影片的封存標記",
   "sync_peer_gap_dim_video_deletion": "「從所有裝置刪除」的影片",
   "sync_peer_gap_dim_video_metadata": "影片刮削元數據",
   "sync_peer_gap_dim_video_subtitles": "影片字幕",

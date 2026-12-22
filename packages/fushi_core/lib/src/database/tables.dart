@@ -1054,7 +1054,9 @@ class VideoBooks extends Table {
   /// 服务端对账 / 死条目清理都不把它当缺失条目处置。文件重新出现（重扫或重新导入认回
   /// 这一行）时由入库单一入口清掉（[VideoLibraryIntake]），用户也可以手动「取消归档」。
   ///
-  /// 设备本地（与 [videoPath] 同理：本机有没有原件是本机事实），不进任何同步 wire。
+  /// 设备本地（与 [videoPath] 同理：本机有没有原件是本机事实），本列不进任何同步 wire。用户
+  /// 可以选择把「归档 / 取消归档」这个标记同步到其他设备，那是另一个独立字段（同步账本
+  /// `video_archive_marks.dart`）：对端没有原件的条目才据它落这一列。
   IntColumn get archivedAt => integer().nullable()();
 
   @override

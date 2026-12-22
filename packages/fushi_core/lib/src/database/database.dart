@@ -95,6 +95,7 @@ import 'tag_host_kind.dart';
 import 'media_link_ai_verdict_tables.dart';
 import 'people_tables.dart';
 import 'theme_song_span_tables.dart';
+import 'video_archive_marks.dart';
 import 'video_content_fingerprint_tables.dart';
 
 part 'database.g.dart';

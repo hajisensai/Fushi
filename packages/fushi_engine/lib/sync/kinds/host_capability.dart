@@ -78,6 +78,7 @@ enum HostCapability {
   pluginRelay(kInterconnectPluginRelayFeature),
   profileTransfer('profileTransfer'),
   bookFinishMarks('bookFinishMarks'),
+  videoArchiveMarks('videoArchiveMarks'),
 
   /// host 替配对 client 记住它库里没有的书 / 有声书 / 视频的进度（`ProgressOnlyHost`）。
   progressOnly(kLiveLibraryProgressOnlyCapability),

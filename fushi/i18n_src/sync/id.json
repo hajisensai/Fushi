@@ -250,6 +250,7 @@
   "sync_peer_gap_dim_progress_only_manga_chapters": "Chapter progress of online-source manga the host does not have",
   "sync_peer_gap_dim_service_config": "Pengaturan layanan bersama milik host",
   "sync_peer_gap_dim_tags": "Tag",
+  "sync_peer_gap_dim_video_archive_marks": "Tanda arsip pada video",
   "sync_peer_gap_dim_video_deletion": "Video yang dihapus \"dari semua perangkat\"",
   "sync_peer_gap_dim_video_metadata": "Metadata video hasil scraping",
   "sync_peer_gap_dim_video_subtitles": "Subtitle video",

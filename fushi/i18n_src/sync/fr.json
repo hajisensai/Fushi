@@ -250,6 +250,7 @@
   "sync_peer_gap_dim_progress_only_manga_chapters": "Chapter progress of online-source manga the host does not have",
   "sync_peer_gap_dim_service_config": "Réglages de service partagés de l'hôte",
   "sync_peer_gap_dim_tags": "Étiquettes",
+  "sync_peer_gap_dim_video_archive_marks": "Marques d’archivage des vidéos",
   "sync_peer_gap_dim_video_deletion": "Vidéos supprimées « de tous les appareils »",
   "sync_peer_gap_dim_video_metadata": "Métadonnées vidéo récupérées",
   "sync_peer_gap_dim_video_subtitles": "Sous-titres vidéo",

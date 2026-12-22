@@ -102,6 +102,7 @@ export 'src/database/sync_tombstone_kind.dart';
 export 'src/database/srs_rows.dart';
 export 'src/database/tables.dart';
 export 'src/database/tag_host_kind.dart';
+export 'src/database/video_archive_marks.dart';
 export 'src/database/video_book_entries_view.dart';
 export 'src/database/video_download_subtitle_pin.dart';
 export 'package:fushi_failures/fushi_failures.dart';
