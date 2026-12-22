@@ -23,6 +23,8 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
+    show settingsAppleRowInset;
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi_core/fushi_core.dart';
