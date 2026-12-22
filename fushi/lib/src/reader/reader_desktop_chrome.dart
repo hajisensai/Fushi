@@ -29,6 +29,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart'
     show FushiSkinStyle, fushiStyleBySkin;
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_desktop_title_bar.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_neutral_decor.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
@@ -1098,12 +1099,18 @@ class _ReaderSidePanel extends StatelessWidget {
     final Alignment alignment = left
         ? Alignment.centerLeft
         : Alignment.centerRight;
-    if (!animateSide) return Align(alignment: alignment, child: panel);
-    return AnimatedAlign(
-      duration: fushiMotionDuration(ctx, FushiMotion.short),
-      curve: FushiMotion.standard,
-      alignment: alignment,
-      child: panel,
+    // 贴右的侧板盖住标题行右端：窗口按钮此刻压在面板上，配色跟面板走，不再按
+    // 底下的页面（漫画黑底）垫一团暗色柔光。贴左时按钮不在面板上，不表态。
+    return FushiTitleBarColorScope(
+      colors: left ? null : fushiTitleBarColorsOn(_readerPanelColor(ctx)),
+      child: animateSide
+          ? AnimatedAlign(
+              duration: fushiMotionDuration(ctx, FushiMotion.short),
+              curve: FushiMotion.standard,
+              alignment: alignment,
+              child: panel,
+            )
+          : Align(alignment: alignment, child: panel),
     );
   }
 }

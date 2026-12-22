@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/reader/reader_desktop_chrome.dart';
+import 'package:fushi/src/utils/components/fushi_desktop_title_bar.dart';
 
 Widget _app(Widget Function(BuildContext) body) => MaterialApp(
   home: Scaffold(body: Builder(builder: body)),
@@ -84,6 +85,11 @@ void main() {
     final Rect right = tester.getRect(sheet);
     expect(right.right, 1600);
     expect(right.width, kReaderSideSheetWidth);
+    // 贴右时窗口按钮压在面板上：标题行配色跟面板底色走。
+    expect(
+      FushiDesktopTitleBar.pageColors.value,
+      fushiTitleBarColorsOn(tester.widget<Material>(sheet).color!),
+    );
 
     // 点抽屉外空白关闭。
     await tester.tapAt(const Offset(100, 450));
@@ -99,6 +105,8 @@ void main() {
     final Rect left = tester.getRect(sheet);
     expect(left.left, 0);
     expect(left.width, kReaderSideSheetWidth);
+    // 贴左时窗口按钮不在面板上，不改标题行配色。
+    expect(FushiDesktopTitleBar.pageColors.value, isNull);
   });
 
   testWidgets('ReaderSideSheet 外壳：标题 + 关闭键触发 onClose', (tester) async {

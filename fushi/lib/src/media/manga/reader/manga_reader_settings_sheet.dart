@@ -1332,7 +1332,7 @@ class _MangaReaderSettingsSheetState extends State<MangaReaderSettingsSheet>
           key: const ValueKey<String>('manga_page_turn_animation'),
           title: t.page_turn_animation,
           subtitle: t.page_turn_animation_paginated_only,
-          icon: FushiIcons.forward,
+          icon: FushiIcons.animation,
           options: <MangaPanelOption<MangaPageAnimation>>[
             for (final MangaPageAnimation a in MangaPageAnimation.values)
               MangaPanelOption<MangaPageAnimation>(
