@@ -78,15 +78,17 @@ class IptvLibraryPage extends StatefulWidget {
 /// 列表里的一格：频道 + 从哪个分组打开。
 typedef _ChannelEntry = ({VideoBookRow row, int? collectionId});
 
+/// 分组在本页的身份；没有归组的那组 `collectionId` 为 null。
+typedef _GroupKey = ({int? collectionId});
+
 class _IptvLibraryPageState extends State<IptvLibraryPage>
     with StateResourceScope<IptvLibraryPage> {
   /// null = 还没读完第一次。
   IptvChannelLineup? _lineup;
 
   /// 选中的分组在 [IptvChannelLineup.groups] 里的身份；null = 全部。没有归组的那组
-  /// 用 [_looseGroup]。
-  int? _group;
-  static const int _looseGroup = -1;
+  /// 也是一组，身份里的 `collectionId` 为 null。
+  _GroupKey? _group;
 
   String _query = '';
   bool _importing = false;
@@ -198,15 +200,15 @@ class _IptvLibraryPageState extends State<IptvLibraryPage>
     setState(() {
       _lineup = lineup;
       if (!lineup.groups.any(
-        (IptvChannelLineupGroup g) => _idOf(g) == _group,
+        (IptvChannelLineupGroup g) => _keyOf(g) == _group,
       )) {
         _group = null;
       }
     });
   }
 
-  static int _idOf(IptvChannelLineupGroup group) =>
-      group.collectionId ?? _looseGroup;
+  static _GroupKey _keyOf(IptvChannelLineupGroup group) =>
+      (collectionId: group.collectionId);
 
   static String _nameOf(IptvChannelLineupGroup group) =>
       group.collection?.name ?? t.video_iptv_group_other;
@@ -242,7 +244,7 @@ class _IptvLibraryPageState extends State<IptvLibraryPage>
     final Set<String> seen = <String>{};
     return <_ChannelEntry>[
       for (final IptvChannelLineupGroup group in lineup.groups)
-        if (_group == null || _idOf(group) == _group)
+        if (_group == null || _keyOf(group) == _group)
           for (final VideoBookRow row in group.channels)
             if ((needle.isEmpty || row.title.toLowerCase().contains(needle)) &&
                 seen.add(row.bookUid))
@@ -409,7 +411,9 @@ class _IptvLibraryPageState extends State<IptvLibraryPage>
             ),
             for (final IptvChannelLineupGroup group in lineup.groups)
               FushiChoiceChip(
-                key: ValueKey<String>('video-iptv-group-${_idOf(group)}'),
+                key: ValueKey<String>(
+                  'video-iptv-group-${group.collectionId ?? 'other'}',
+                ),
                 label: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 220),
                   child: Text(
@@ -418,8 +422,8 @@ class _IptvLibraryPageState extends State<IptvLibraryPage>
                     overflow: TextOverflow.ellipsis,
                   ),
                 ),
-                selected: _group == _idOf(group),
-                onSelected: (_) => setState(() => _group = _idOf(group)),
+                selected: _group == _keyOf(group),
+                onSelected: (_) => setState(() => _group = _keyOf(group)),
               ),
           ],
         ),
