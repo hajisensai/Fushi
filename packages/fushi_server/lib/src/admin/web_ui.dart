@@ -383,6 +383,24 @@ main{grid-column:1;padding:4px 16px 48px}
 <div class="setting-list" id="srs-devices"></div></div>
 <h3 class="kit-section-title">制卡落点</h3>
 <div class="card" id="srs-mining"></div>
+<h3 class="kit-section-title">高级制卡</h3>
+<div class="card" id="mine-editor">
+<p class="kit-supporting">填写词条，粘贴字幕或例句。预览会合并前后文，确认后才写入。</p>
+<div class="action-row"><button class="plain-button" id="mine-load">读取可用落点</button>
+<label class="field">本次落点<select id="mine-destination"><option value="0">使用服务端默认落点</option></select></label></div>
+<fieldset id="mine-fields" style="border:none;padding:0;margin:0;min-width:0">
+<div class="action-row"><label class="field">词条<input id="mine-word" required></label>
+<label class="field">读音<input id="mine-reading"></label></div>
+<label class="field">释义<textarea id="mine-meaning" rows="2"></textarea></label>
+<label class="field">前文<textarea id="mine-before" rows="2"></textarea></label>
+<label class="field">当前例句<textarea id="mine-current" rows="3" required></textarea></label>
+<label class="field">后文<textarea id="mine-after" rows="2"></textarea></label>
+</fieldset>
+<p class="kit-supporting">卡片内容预览</p>
+<div id="mine-preview" role="status" style="white-space:pre-wrap;overflow-wrap:anywhere"></div>
+<div class="action-row"><button class="plain-button" id="mine-clear">清空草稿</button>
+<button class="primary-button" id="mine-submit" disabled>确认制卡</button></div>
+</div>
 <h3 class="kit-section-title">RWKV 模型</h3>
 <div class="card">
 <p class="kit-supporting">算法是 RWKV 的牌组用哪个模型排程（整台设备一个设置，各份配置文件共用）。换了当场生效：需要时先下载新权重，没有这一档的快照时按全部复习历史重放一次，期间这些牌组不出复习卡。</p>
@@ -1215,6 +1233,76 @@ function renderSrsDevices(devs){
     await post('srs/devices/trust', {profile: el.dataset.uid, device: el.dataset.srsReject, trust: false}); toast(T('已拒绝，删除继续扣着')); loadSrs();
   }));
 }
+// Local editor stays mounted across status polling. Only the confirmation
+// uses the existing host proxy, including its validation and duplicate policy.
+function initMiningDraft(){
+  const kit = window.fushiMiningDraft;
+  const editor = $('#mine-editor'), fields = $('#mine-fields'), select = $('#mine-destination');
+  const submit = $('#mine-submit'), clear = $('#mine-clear'), load = $('#mine-load');
+  const inputs = [...fields.querySelectorAll('input,textarea')];
+  const text = id => $('#mine-'+id).value.trim();
+  const preview = $('#mine-preview');
+  let targets = [null], busy = false;
+  function render(){
+    const sentence = kit.compose([text('before')], text('current'), [text('after')]);
+    const card = text('current') && kit.card(text('word'), text('reading'), text('meaning'), sentence, targets[select.value]);
+    preview.textContent = [text('word'), text('reading'), text('meaning'), sentence].filter(Boolean).join('\n');
+    submit.disabled = busy || !card;
+    return card;
+  }
+  function lock(value){
+    busy = value;
+    fields.disabled = select.disabled = clear.disabled = load.disabled = value;
+    render();
+  }
+  function reset(){
+    for (const input of inputs) input.value = '';
+    render();
+  }
+  editor.addEventListener('input', render);
+  clear.onclick = reset;
+  load.onclick = guard(async()=>{
+    if (busy) return;
+    lock(true);
+    try {
+      const available = await post('host/mine/targets');
+      targets = [null];
+      select.options.length = 1;
+      select.selectedIndex = 0;
+      function add(name, target, decks){
+        for (const deck of ['', ...(decks || [])]){
+          const value = deck ? {...target, deck} : target;
+          const label = deck ? name+' · '+deck : name;
+          select.add(new Option(label, String(targets.push(value)-1)));
+        }
+      }
+      for (const p of available.review || []) add(p.name || p.profile, {kind:'review', profile:p.profile}, p.decks);
+      if (available.anki) add('Anki', {kind:'anki'}, available.anki.decks);
+      select.dispatchEvent(new Event('change', {bubbles:true}));
+    } finally { lock(false); }
+  });
+  submit.onclick = guard(async()=>{
+    if (busy) return;
+    const card = render();
+    if (!card) return;
+    lock(true);
+    try {
+      const result = await post('host/mine', card);
+      if (result.result === 'success') {
+        reset();
+        const notice = result.targetUnavailable ? T('所选落点不可用，卡片已写入默认落点') : T('已创建卡片');
+        toast([notice, result.message].filter(Boolean).join(' · '));
+      } else if (result.result === 'duplicate') {
+        toast(T('已存在相同卡片，草稿已保留'));
+      } else {
+        toast(result.message || result.detail || T('制卡失败，请检查落点和笔记类型'), true);
+      }
+    } finally { lock(false); }
+  });
+  render();
+}
+initMiningDraft();
+
 async function loadSrs(){
   const [st, found, devs, retained] = await Promise.all([api('srs'), api('srs/profiles'), api('srs/devices').catch(()=>({profiles:[]})), api('srs/retained').catch(()=>null)]);
   const ac = st.ankiConnect || {};

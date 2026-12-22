@@ -110,6 +110,7 @@ const WEB_KIT_FILES = [
   'theme.js',
   'icons.js',
   'glass-select.js',
+  'mining-draft.js',
 ];
 const WEB_KIT_DART = path.join(REPO, 'packages', 'fushi_server', 'lib', 'src', 'admin', 'web_kit.g.dart');
 

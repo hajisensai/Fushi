@@ -65,6 +65,7 @@ String webKitHeadTags() {
 /// `<body>` 末尾的共享库脚本：图标（自动填 `data-fushi-icon`）与统一下拉。
 String webKitBodyScripts() {
   final StringBuffer b = StringBuffer()
+    ..writeln('<script src="${webKitUrl('mining-draft.js')}"></script>')
     ..writeln('<script src="${webKitUrl('icons.js')}"></script>')
     ..writeln('<script src="${webKitUrl('glass-select.js')}"></script>');
   return b.toString();
