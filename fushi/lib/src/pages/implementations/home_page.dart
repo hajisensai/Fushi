@@ -148,8 +148,6 @@ import 'package:fushi/src/pages/implementations/media_server/media_server_sessio
 import 'package:fushi/src/media/video/discovery/video_work_acquisition_backends.dart';
 import 'package:fushi/src/media/video/discovery/video_work_acquisition_controller.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_extensions_page.dart'
-    show MihonExtensionsPage;
 import 'package:fushi/src/pages/implementations/media_server/media_server_server_list_view.dart'
     show openMediaServerSettings;
 import 'package:fushi/src/settings/video_resource_site_settings_link.dart';
@@ -246,6 +244,7 @@ import 'package:fushi_core/fushi_core.dart'
         VideoSourceScrapeSettingRow,
         rootRegistry;
 import 'package:fushi_engine/sync/lookup_query.dart';
+import 'package:fushi/src/restricted/mihon_pages_feature.dart';
 
 export 'package:fushi/src/models/home_tab.dart';
 
@@ -2524,16 +2523,15 @@ class _HomePageState extends BasePageState<HomePage>
       ),
       if (OnlineSourceKind.anime.isAvailable)
         OnlineSourceAcquisitionBackend(
-          targets: () => mihonAnimeAcquisitionTargets(
+          targets: () => mihonPagesFeature.required.animeAcquisitionTargets(
             appModelNoUpdate.onlineSourcesHost.animeMihonManager,
           ),
           configure: (BuildContext context) =>
               Navigator.of(context, rootNavigator: true).push<void>(
                 adaptivePageRoute<void>(
                   context: context,
-                  builder: (_) => MihonExtensionsPage(
-                    manager:
-                        appModelNoUpdate.onlineSourcesHost.animeMihonManager,
+                  builder: (_) => mihonPagesFeature.required.extensionsPage(
+                    appModelNoUpdate.onlineSourcesHost.animeMihonManager,
                   ),
                 ),
               ),

@@ -1,7 +1,7 @@
 import 'dart:async' show unawaited;
 import 'dart:io' show Directory;
 
-import 'package:flutter/widgets.dart' show GlobalKey, NavigatorState;
+import 'package:flutter/widgets.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase, VideoBookRow;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
@@ -24,9 +24,23 @@ import 'package:fushi/src/media/video/online/anime_source_library_refresh.dart';
 import 'package:fushi/src/media/video/online/anime_source_video_client.dart';
 import 'package:fushi/src/restricted/mihon_feature.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
+import 'package:fushi/src/media/acquisition/media_acquisition_backends.dart';
+import 'package:fushi/src/media/manga/discovery/manga_discovery_page.dart';
+import 'package:fushi/src/media/manga/manga_online_sources_view.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_extensions_page.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_manga_acquisition_backend.dart';
+import 'package:fushi/src/media/online/host/online_sources_section.dart';
+import 'package:fushi/src/media/video/discovery/video_work_acquisition_backends.dart';
+import 'package:fushi/src/media/video/online/anime_source_acquisition_targets.dart';
+import 'package:fushi/src/media/video/online/anime_sources_sliver.dart';
+import 'package:fushi/src/models/app_model.dart';
+import 'package:fushi/src/restricted/mihon_pages_feature.dart';
 
-/// 装 Mihon / Aniyomi 扩展宿主与 mokuro.moe 目录站（[mihonFeature]）。
-void installMihonFeature() => mihonFeature.install(const _MihonFeature());
+/// 装 Mihon / Aniyomi 扩展宿主与 mokuro.moe 目录站（[mihonFeature]、[mihonPagesFeature]）。
+void installMihonFeature() {
+  mihonFeature.install(const _MihonFeature());
+  mihonPagesFeature.install(const _MihonPagesFeature());
+}
 
 class _MihonFeature implements MihonFeature {
   const _MihonFeature();
@@ -141,4 +155,46 @@ class _SharedMihonRuntime implements MihonRuntimeHandle {
 
   @override
   Future<void> dispose() => runtime.dispose();
+}
+
+class _MihonPagesFeature implements MihonPagesFeature {
+  const _MihonPagesFeature();
+
+  @override
+  Widget mangaDiscovery({
+    Widget? navigation,
+    bool embedded = false,
+    VoidCallback? onOpenSources,
+    ValueChanged<String>? onAiAcquire,
+  }) => MangaDiscoveryPage(
+    navigation: navigation,
+    embedded: embedded,
+    onOpenSources: onOpenSources,
+    onAiAcquire: onAiAcquire,
+  );
+
+  @override
+  Widget mangaOnlineSources({
+    required OnlineSourcesSection section,
+    Key? key,
+  }) => MangaOnlineSourcesView(key: key, section: section);
+
+  @override
+  Widget animeSourcesSliver({
+    required OnlineSourcesSection section,
+    required MihonExtensionHost host,
+  }) => AnimeSourcesSliver(section: section, manager: host.manager);
+
+  @override
+  Widget extensionsPage([MihonExtensionHost? host]) =>
+      MihonExtensionsPage(manager: host?.manager);
+
+  @override
+  Future<List<VideoAcquisitionSearchTarget>> animeAcquisitionTargets(
+    MihonExtensionHost host,
+  ) => mihonAnimeAcquisitionTargets(host.manager);
+
+  @override
+  MediaAcquisitionBackend mangaAcquisitionBackend(AppModel appModel) =>
+      MihonMangaAcquisitionBackend(appModel: appModel);
 }

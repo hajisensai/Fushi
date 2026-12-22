@@ -115,7 +115,10 @@ abstract interface class MihonFeature {
   Future<int> refreshAnimeLibraryWorks({
     required MihonExtensionHost host,
     required FushiDatabase database,
-    required Future<void> Function(String workTitle, List<RemoteVideoInfo> added)
+    required Future<void> Function(
+      String workTitle,
+      List<RemoteVideoInfo> added,
+    )
     onAdded,
   });
 }

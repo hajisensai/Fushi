@@ -21,8 +21,7 @@ import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart'
     show visibleOnlineSourceKinds;
 import 'package:fushi/src/ops/ctl_ai_download_session.dart';
-import 'package:fushi/src/ops/ctl_online_routes.dart'
-    show startCtlNovelDownloadTask;
+import 'package:fushi/src/ops/ctl_novel_download_task.dart';
 import 'package:fushi/src/ops/ctl_online_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';

@@ -1,11 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'package:fushi/src/media/manga/manga_online_sources_view.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_extensions_page.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_installed_sources_section.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_source_browse_page.dart';
 import 'package:fushi/src/media/novel/online/lnreader_extensions_section.dart';
 import 'package:fushi/src/media/novel/online/lnreader_installed_sources_section.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
@@ -20,20 +15,9 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
-import 'package:fushi_core/fushi_core.dart' show MangaOnlineSourceRow;
-
-/// 「浏览」模块里在线来源的三节（Mihon 的 Browse 形态：Sources / Extensions，
-/// 扩展仓库挂在扩展页的工具栏上）。
-enum OnlineSourcesSection {
-  /// 已装扩展提供的在线源：点进源的浏览页（热门 / 最新 / 搜索）。
-  sources,
-
-  /// 可装扩展目录 + 已装扩展的启停 / 卸载 / 更新。
-  extensions,
-
-  /// 扩展仓库（添加 / 改地址 / 删除 / 刷新）。
-  stores,
-}
+import 'package:fushi/src/media/online/host/online_sources_section.dart';
+import 'package:fushi/src/restricted/mihon_feature.dart';
+import 'package:fushi/src/restricted/mihon_pages_feature.dart';
 
 /// 此刻可见的在线域：模块开着、且这一域在本机可用（[OnlineSourceKind.isDomainAvailable]：
 /// 宿主可用，或漫画域合规允许、靠内置的 mokuro.moe 出现）。
@@ -131,7 +115,7 @@ class BrowseSubPage extends StatelessWidget {
 ///
 /// 书 / 视频两域的实现此前住在已删除的 `MediaSourcesPage`（书 / 视频「导入」视图的后三段），
 /// 漫画在 `MangaSourcesPage`；2026-09-27 起三域统一搬进「浏览」，导入页只剩本地
-/// 来源。漫画域原样委托给 [MangaOnlineSourcesView]。
+/// 来源。漫画域原样委托给 [MihonPagesFeature.mangaOnlineSources]。
 ///
 /// 🔴 滚动容器是 [CustomScrollView]：扩展目录是按仓库分组懒建的 sliver
 /// （1400+ 条不能一次全建，BUG-1441）。
@@ -157,7 +141,7 @@ class _BrowseOnlineSourcesViewState
 
   /// 视频源扩展（Aniyomi）的管理器：`OnlineSourcesHost.animeMihonManager` 在没有 Mihon
   /// 宿主的平台会抛 [UnsupportedError]，所以先过门再取。
-  MihonManager? get _animeManager => OnlineSourceKind.anime.isAvailable
+  MihonExtensionHost? get _animeManager => OnlineSourceKind.anime.isAvailable
       ? _appModel.onlineSourcesHost.animeMihonManager
       : null;
 
@@ -165,21 +149,6 @@ class _BrowseOnlineSourcesViewState
   LnReaderManager? get _novelManager => OnlineSourceKind.novel.isAvailable
       ? _appModel.onlineSourcesHost.lnReaderManager
       : null;
-
-  /// 点已启用的视频源进它的浏览页（与漫画源同一个页面，按 manager.kind 分派）。
-  void _openAnimeSource(MangaOnlineSourceRow source) {
-    final MihonManager? manager = _animeManager;
-    if (manager == null) return;
-    Navigator.of(context).push(
-      adaptivePageRoute<void>(
-        context: context,
-        builder: (BuildContext context) => MihonSourceBrowsePage(
-          manager: manager,
-          target: MihonInstalledTarget(source),
-        ),
-      ),
-    );
-  }
 
   /// 点已启用的小说源进它的浏览页。
   void _openNovelSource(LnReaderInstalledPlugin plugin) {
@@ -201,34 +170,14 @@ class _BrowseOnlineSourcesViewState
     ),
   );
 
-  List<Widget> _videoSlivers(MihonManager manager) => <Widget>[
+  List<Widget> _videoSlivers(MihonExtensionHost manager) => <Widget>[
     // 仓库页顶部自带信任提示，不再叠这段域说明。
     if (widget.section != OnlineSourcesSection.stores)
       _hint(t.video_online_sources_hint),
-    if (widget.section == OnlineSourcesSection.sources)
-      MihonInstalledSourcesSection(
-        key: const ValueKey<String>('video_mihon_sources'),
-        manager: manager,
-        onOpenSource: _openAnimeSource,
-        emptyLabel: t.video_online_sources_empty,
-        onBrowseExtensions: () =>
-            openOnlineSourceExtensions(context, OnlineSourceKind.anime),
-      )
-    else
-      MihonExtensionsPage(
-        key: ValueKey<String>('video_mihon_extensions_${widget.section.name}'),
-        manager: manager,
-        embedded: true,
-        onOpenStores: widget.section == OnlineSourcesSection.extensions
-            ? () => openOnlineSourceStores(context, OnlineSourceKind.anime)
-            : null,
-        sections: <MihonExtensionsSection>[
-          if (widget.section == OnlineSourcesSection.stores)
-            MihonExtensionsSection.stores
-          else
-            MihonExtensionsSection.catalog,
-        ],
-      ),
+    mihonPagesFeature.required.animeSourcesSliver(
+      section: widget.section,
+      host: manager,
+    ),
   ];
 
   List<Widget> _novelSlivers(LnReaderManager manager) => <Widget>[
@@ -260,7 +209,7 @@ class _BrowseOnlineSourcesViewState
   @override
   Widget build(BuildContext context) {
     if (widget.domain == OnlineSourceKind.manga) {
-      return MangaOnlineSourcesView(
+      return mihonPagesFeature.required.mangaOnlineSources(
         key: ValueKey<String>('manga_online_${widget.section.name}'),
         section: widget.section,
       );
@@ -268,7 +217,7 @@ class _BrowseOnlineSourcesViewState
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final List<Widget> slivers = switch (widget.domain) {
       OnlineSourceKind.anime => switch (_animeManager) {
-        final MihonManager manager => _videoSlivers(manager),
+        final MihonExtensionHost manager => _videoSlivers(manager),
         null => const <Widget>[],
       },
       OnlineSourceKind.novel => switch (_novelManager) {

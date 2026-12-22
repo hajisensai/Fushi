@@ -59,7 +59,7 @@ final Map<String, _Surface> _surfaces = <String, _Surface>{
   'lib/src/media/manga/cookie/cloudflare_challenge_page.dart': _web(
     'Cloudflare 验证页',
   ),
-  'lib/src/media/manga/mihon/mihon_web_login_page.dart': _web('Mihon 源登录页'),
+  'lib/src/media/manga/cookie/source_web_login_page.dart': _web('Mihon 源登录页'),
   'lib/src/media/manga/reader/manga_fushi_page.dart': _host(
     '漫画阅读器外壳（自家 HTML + 图片）',
   ),

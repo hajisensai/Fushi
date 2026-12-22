@@ -113,7 +113,8 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage>
   void didChangeDependencies() {
     super.didChangeDependencies();
     final MihonManager manager =
-        widget.manager ?? ref.read(onlineSourcesHostProvider).mihonManager;
+        widget.manager ??
+        ref.read(onlineSourcesHostProvider).mihonManager.manager;
     if (identical(_manager, manager)) return;
     _manager = manager;
     listenTo(manager, _onChanged, slot: #manager);
@@ -470,7 +471,7 @@ class _MihonExtensionsPageState extends ConsumerState<MihonExtensionsPage>
     final MihonManager manager =
         _manager ??
         widget.manager ??
-        ref.read(onlineSourcesHostProvider).mihonManager;
+        ref.read(onlineSourcesHostProvider).mihonManager.manager;
     if (widget.embedded) {
       return _section(
         manager,

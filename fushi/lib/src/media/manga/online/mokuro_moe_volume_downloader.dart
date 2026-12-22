@@ -103,8 +103,12 @@ class MokuroMoeVolumeDownloader implements MokuroVolumeDownloader {
     String seriesName,
     String volumeName,
   ) async {
-    final String legacy = MokuroVolumeTitles.legacyVolumeTitle(seriesName, volumeName);
-    if (legacy == MokuroVolumeTitles.volumeTitle(seriesName, volumeName)) return false;
+    final String legacy = MokuroVolumeTitles.legacyVolumeTitle(
+      seriesName,
+      volumeName,
+    );
+    if (legacy == MokuroVolumeTitles.volumeTitle(seriesName, volumeName))
+      return false;
     return await db.getEpubBook(sanitizeTtuFilename(legacy)) != null;
   }
 

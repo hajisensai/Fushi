@@ -635,4 +635,3 @@ class MihonVideo {
     return match == null ? null : int.tryParse(match.group(1)!);
   }
 }
-

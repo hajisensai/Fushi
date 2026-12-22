@@ -5,7 +5,6 @@ import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/ai/ai_media_acquisition_assistant.dart'
     show AiMediaAcquisitionDomain;
 import 'package:fushi/src/media/discovery/user_server_discovery_view.dart';
-import 'package:fushi/src/media/manga/discovery/manga_discovery_page.dart';
 import 'package:fushi/src/media/manga/manga_sources_page.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/store_compliance.dart';
@@ -18,6 +17,8 @@ import 'package:fushi/src/pages/implementations/media_server/user_media_servers_
 import 'package:fushi/src/pages/implementations/reader_fushi_history_page.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
+import 'package:fushi/src/media/online/host/online_sources_section.dart';
+import 'package:fushi/src/restricted/mihon_pages_feature.dart';
 
 /// 顶层漫画库页：书架 / 发现 / 来源 / 扩展 / 导入。
 ///
@@ -88,7 +89,7 @@ class MangaLibraryPage extends ConsumerWidget {
                 builtInDiscover
                 ? Consumer(
                     builder: (BuildContext context, WidgetRef ref, Widget? _) =>
-                        MangaDiscoveryPage(
+                        mihonPagesFeature.required.mangaDiscovery(
                           navigation: navigation,
                           onAiAcquire: discoveryAiAcquireAction(
                             context: context,

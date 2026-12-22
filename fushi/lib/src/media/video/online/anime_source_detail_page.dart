@@ -14,7 +14,6 @@ import 'package:fushi/src/media/manga/mihon/mihon_cloudflare_action.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/video/anime_source_models.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_source_browse_page.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_web_login_page.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_web_url.dart';
 import 'package:fushi/src/media/detail/media_poster_detail.dart';
 import 'package:fushi/src/media/online/online_work_detail.dart';
@@ -40,6 +39,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_web_login.dart';
 
 /// 视频源扩展的作品页：详情 + 剧集列表 → 内置播放器（起播默认选线路）。
 ///

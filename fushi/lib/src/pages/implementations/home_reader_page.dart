@@ -20,6 +20,7 @@ import 'package:fushi/src/pages/implementations/book_import_page.dart';
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
     show FushiFloatingChromeInsetPadding;
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/online/host/online_sources_section.dart';
 
 /// 书 tab「发现」视图覆盖的媒体域。
 const List<DiscoveryMediaKind> _bookDiscoveryKinds = <DiscoveryMediaKind>[

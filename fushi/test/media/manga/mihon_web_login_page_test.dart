@@ -8,11 +8,12 @@ import 'package:fushi/src/media/manga/cookie/browser_cookie_import.dart';
 import 'package:fushi/src/media/manga/cookie/manga_cookie_jar.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_cookie_jar.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_web_login_page.dart';
+import 'package:fushi/src/media/manga/cookie/source_web_login_page.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
     show FushiTextButton;
 import '../../helpers/glass_unwrap.dart';
 import '../../helpers/pump_real_until.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_web_login.dart';
 
 /// BUG-2425：桌面端在真实浏览器里登录源站，把会话交给宿主的 jar。
 void main() {

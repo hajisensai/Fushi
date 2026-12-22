@@ -13,6 +13,7 @@ import 'package:fushi/src/media/online/host/mihon_media_kind.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 import 'package:fushi/src/media/video/discovery/video_work_acquisition_backends.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/media/video/online/anime_source_acquisition_targets.dart';
 
 const String _kRepo = 'https://repo.example/index.pb';
 const String _kPackage = 'org.example.anime';

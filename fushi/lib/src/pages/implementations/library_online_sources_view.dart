@@ -4,6 +4,7 @@ import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
+import 'package:fushi/src/media/online/host/online_sources_section.dart';
 
 /// 库页的「来源」/「扩展」子标签：本库内容域的在线来源面。
 ///

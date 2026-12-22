@@ -20,8 +20,6 @@ import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.d
 import 'package:fushi_engine/sync/fushi_library_host_service.dart'
     show RemoteVideoInfo;
 
-import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
-import 'package:fushi/src/media/audiobook/audiobook_session.dart';
 import 'package:fushi/src/media/discovery/media_discovery_service.dart';
 import 'package:fushi/src/media/discovery/media_discovery_source.dart';
 import 'package:fushi/src/media/downloads/download_start_result.dart';
@@ -45,17 +43,10 @@ import 'package:fushi/src/media/sources/reader_fushi_source.dart'
     show fushiBooksProvider, srtBooksProvider;
 import 'package:fushi/src/media/video/online/anime_source_library.dart';
 import 'package:fushi/src/media/video/online/anime_source_video_client.dart';
-import 'package:fushi/src/media/video/video_playback_remote.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/home_tab.dart';
-import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/models/module_registry.dart' show moduleOfHomeTab;
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/pages/implementations/download_actions.dart'
     show startDiscoveryItemDownload;
-import 'package:fushi/src/pages/implementations/home_page.dart'
-    show homeActiveTabs, homeShellTabNotifier;
-import 'package:fushi/src/ops/ctl_ai_download_routes.dart';
 import 'package:fushi/src/ops/ctl_online_downloads.dart';
 import 'package:fushi/src/ops/ctl_online_filters.dart';
 import 'package:fushi/src/ops/ctl_online_support.dart';
@@ -67,15 +58,14 @@ import 'package:fushi/src/pages/implementations/interconnect_download_tasks_sect
         canDeleteCompletedDownloadFiles,
         deleteCompletedInterconnectDownloadFiles;
 import 'package:fushi/src/sync/interconnect_download_manager.dart';
-import 'package:fushi/src/utils/misc/jump_history.dart' show JumpSource;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_library_adapter.dart';
+import 'package:fushi/src/ops/ctl_novel_download_task.dart';
 
 /// online 域控制通道路由（CLI 侧命令见 `packages/fushi_cli/lib/src/commands/online_commands.dart`）。
 ///
-/// 五组：扩展（`/extensions`）、在线源（`/sources`）、发现（`/discovery`）、
-/// 播放遥控（`/playback`）、页面导航（`/navigation`）。每条路由只调 app 里 UI
+/// 三组：扩展（`/extensions`）、在线源（`/sources`）、发现（`/discovery`）。每条路由只调 app 里 UI
 /// 按钮背后的那个现成方法，门控与 UI 同一判据（合规门 + 平台宿主门）。
 List<CtlRoute> buildOnlineCtlRoutes(OpContext context) {
   final _OnlineCtl ctl = _OnlineCtl(context);
@@ -332,27 +322,6 @@ List<CtlRoute> buildOnlineCtlRoutes(OpContext context) {
       ctl.acquireDiscovery,
       availability: allGates(<OpGate>[discovery, downloadsStore]),
     ),
-    // ── 播放遥控 ──────────────────────────────────────────────────────────
-    CtlRoute.get('/api/admin/playback', ctl.playbackStatus),
-    CtlRoute.post('/api/admin/playback/control', ctl.playbackControl),
-    CtlRoute.post('/api/admin/playback/seek', ctl.playbackSeek),
-    CtlRoute.post('/api/admin/playback/rate', ctl.playbackRate),
-    // ── 页面导航 ──────────────────────────────────────────────────────────
-    CtlRoute.get('/api/admin/navigation', ctl.listNavigation),
-    CtlRoute.post(
-      '/api/admin/navigation',
-      ctl.navigate,
-      // 页签归哪个模块由 `page` 定；页签名写错先回 400。
-      availabilityFor: gates.moduleOf(
-        (CtlCall call) =>
-            moduleOfHomeTab(homeTabFromCtlName(call.requireString('page'))),
-        (CtlCall call, ModuleId _) =>
-            '页面 ${ctlNavigationName(homeTabFromCtlName(call.requireString('page')))} '
-            '在本平台不可用或已在「功能模块」里关闭',
-      ),
-    ),
-    // ── AI 下载会话 ───────────────────────────────────────────────────────
-    ...buildAiDownloadCtlRoutes(context),
   ];
 }
 
@@ -378,9 +347,11 @@ class _OnlineCtl {
   /// 初始化里的仓库目录刷新失败只记在 `manager.error`，本地已装扩展照常可用——
   /// 扩展页对同一失败也只是在页头显示错误，不挡已装源。
   Future<MihonManager> _mihon(OnlineSourceKind kind) async {
-    final MihonManager manager = kind == OnlineSourceKind.anime
-        ? appModel.onlineSourcesHost.animeMihonManager
-        : appModel.onlineSourcesHost.mihonManager;
+    final MihonManager manager =
+        (kind == OnlineSourceKind.anime
+                ? appModel.onlineSourcesHost.animeMihonManager
+                : appModel.onlineSourcesHost.mihonManager)
+            .manager;
     try {
       await manager.initialise();
     } on Object {
@@ -1873,242 +1844,6 @@ class _OnlineCtl {
       if (result.failureReason != null) 'reason': result.failureReason,
     };
   }
-
-  // ── 播放遥控 ────────────────────────────────────────────────────────────
-
-  /// 可遥控的播放器有两种：视频播放页（页面在 initState 登记进
-  /// [videoPlaybackRemotes]，叠加时最上层优先）与进程级有声书会话
-  /// （[AudiobookSessionHost.audiobookSession]，脱离阅读器存活）。`target` 缺省时视频页开着就
-  /// 控制视频（它盖在一切之上），否则有声书；见 [resolveCtlPlaybackTarget]。
-  CtlPlaybackTarget? _playbackTarget(CtlCall call) => resolveCtlPlaybackTarget(
-    requested: call.optString('target'),
-    hasVideo: videoPlaybackRemotes.current.value != null,
-    hasAudiobook: appModel.audiobookHost.audiobookSession.controller != null,
-  );
-
-  AudiobookPlayerController _requirePlayer() {
-    final AudiobookPlayerController? controller =
-        appModel.audiobookHost.audiobookSession.controller;
-    if (controller == null) {
-      throw const CtlFailure.conflict('没有正在播放的有声书');
-    }
-    return controller;
-  }
-
-  /// 视频页遥控面 + 就绪快照；没有视频页 / 控制器未就绪都是 409。
-  (VideoPlaybackRemote, VideoPlaybackSnapshot) _requireVideo() {
-    final VideoPlaybackRemote? remote = videoPlaybackRemotes.current.value;
-    if (remote == null) throw const CtlFailure.conflict('没有打开的视频播放页');
-    final VideoPlaybackSnapshot? snapshot = remote.snapshot();
-    if (snapshot == null) {
-      throw const CtlFailure.conflict('视频还在加载，稍后再试');
-    }
-    return (remote, snapshot);
-  }
-
-  /// 没指定 target 且两边都没有时的统一报错。
-  CtlPlaybackTarget _requireTarget(CtlCall call) =>
-      _playbackTarget(call) ??
-      (throw const CtlFailure.conflict('没有正在播放的视频或有声书'));
-
-  Future<Object?> playbackStatus(CtlCall call) async => _playbackSnapshot(call);
-
-  // UI 的播放控制不经过 ctl。进入对应播放器的命令前，在同一个同步段重新核对身份与拥有的字段。
-  void _checkPlayback(CtlCall call) {
-    final Object? expected = call.body['expected'];
-    if (expected is! Map) return;
-    final Map<String, Object?> current = _playbackSnapshot(call);
-    if (current['active'] != true ||
-        expected.keys.any(
-          (Object? field) => current[field] != expected[field],
-        )) {
-      throw const CtlFailure.conflict('播放状态已改变');
-    }
-  }
-
-  Map<String, Object?> _playbackSnapshot(CtlCall call) {
-    switch (_playbackTarget(call)) {
-      case null:
-        return <String, Object?>{'active': false};
-      case CtlPlaybackTarget.video:
-        final VideoPlaybackRemote? remote = videoPlaybackRemotes.current.value;
-        if (remote == null) {
-          return <String, Object?>{'active': false, 'kind': 'video'};
-        }
-        return ctlVideoPlaybackJson(remote.snapshot());
-      case CtlPlaybackTarget.audiobook:
-        final AudiobookSession session =
-            appModel.audiobookHost.audiobookSession;
-        final AudiobookPlayerController? controller = session.controller;
-        if (controller == null) {
-          return <String, Object?>{'active': false, 'kind': 'audiobook'};
-        }
-        return _playbackJson(session, controller);
-    }
-  }
-
-  static Map<String, Object?> _playbackJson(
-    AudiobookSession session,
-    AudiobookPlayerController controller,
-  ) => <String, Object?>{
-    'active': true,
-    'kind': 'audiobook',
-    'bookKey': session.book?.bookKey,
-    'title': session.book?.title,
-    'playing': controller.isPlaying,
-    // 汇点：互联播放快照（wire）。
-    'positionMs': controller.globalPosition.sinkMs,
-    'durationMs': controller.totalDuration.inMilliseconds,
-    'speed': controller.speed,
-    'cue': controller.currentCue?.text,
-  };
-
-  static Never _unknownAction(String action) => throw CtlFailure.badRequest(
-    '未知动作：$action（pause | resume | toggle | next | prev）',
-  );
-
-  Future<Object?> playbackControl(CtlCall call) => onlineWriteGate.runReentrant(
-    'playback',
-    () async {
-      final String action = call.requireString('action');
-      _checkPlayback(call);
-      if (_requireTarget(call) == CtlPlaybackTarget.video) {
-        final (VideoPlaybackRemote remote, _) = _requireVideo();
-        switch (action) {
-          case 'pause':
-            await remote.pause();
-          case 'resume' || 'play':
-            await remote.play();
-          case 'toggle':
-            await remote.toggle();
-          case 'next':
-            await remote.nextCue();
-          case 'prev':
-            await remote.previousCue();
-          default:
-            _unknownAction(action);
-        }
-        return ctlVideoPlaybackJson(remote.snapshot());
-      }
-      final AudiobookPlayerController controller = _requirePlayer();
-      switch (action) {
-        case 'pause':
-          await controller.pause();
-        case 'resume' || 'play':
-          // play() 的 Future 在部分后端挂到暂停才 settle（BUG-1736），不能等。
-          unawaited(controller.play());
-        case 'toggle':
-          if (controller.isPlaying) {
-            await controller.pause();
-          } else {
-            unawaited(controller.play());
-          }
-        case 'next':
-          await controller.skipToNextCue();
-        case 'prev':
-          await controller.skipToPrevCue();
-        default:
-          _unknownAction(action);
-      }
-      return _playbackJson(appModel.audiobookHost.audiobookSession, controller);
-    },
-  );
-
-  Future<Object?> playbackSeek(CtlCall call) => onlineWriteGate.runReentrant(
-    'playback',
-    () async {
-      final Object? raw = call.body['seconds'] ?? call.query['seconds'];
-      final double? seconds = raw is num
-          ? raw.toDouble()
-          : double.tryParse('$raw');
-      if (seconds == null) throw const CtlFailure.badRequest('seconds 必须是数字');
-      final bool relative = call.optBool('relative') ?? false;
-      final int deltaMs = (seconds * 1000).round();
-      _checkPlayback(call);
-      if (_requireTarget(call) == CtlPlaybackTarget.video) {
-        final (VideoPlaybackRemote remote, VideoPlaybackSnapshot snapshot) =
-            _requireVideo();
-        if (relative) {
-          // 与快捷键 ←/→ 同一入口（controller.seekRelative，含连按基准累积）。
-          await remote.seekByMs(deltaMs);
-        } else {
-          final int total = snapshot.durationMs ?? 0;
-          await remote.seekToMs(
-            total > 0 ? deltaMs.clamp(0, total) : (deltaMs < 0 ? 0 : deltaMs),
-          );
-        }
-        return ctlVideoPlaybackJson(remote.snapshot());
-      }
-      final AudiobookPlayerController controller = _requirePlayer();
-      final int targetMs = relative
-          // 汇点：远程相对跳转的基准（发给播放器的 seek 命令）。
-          ? controller.globalPosition.sinkMs + deltaMs
-          : deltaMs;
-      final int total = controller.totalDuration.inMilliseconds;
-      // 有声书面板整书进度条同一入口（跨文件拆分在控制器里做）。
-      await controller.seekGlobalMs(
-        total > 0 ? targetMs.clamp(0, total) : (targetMs < 0 ? 0 : targetMs),
-        jumpSource: JumpSource.remote,
-      );
-      return _playbackJson(appModel.audiobookHost.audiobookSession, controller);
-    },
-  );
-
-  Future<Object?> playbackRate(
-    CtlCall call,
-  ) => onlineWriteGate.runReentrant('playback', () async {
-    final Object? raw = call.body['rate'] ?? call.query['rate'];
-    final double? rate = raw is num ? raw.toDouble() : double.tryParse('$raw');
-    if (rate == null || rate < 0.25 || rate > 4) {
-      throw const CtlFailure.badRequest('rate 必须在 0.25–4 之间');
-    }
-    _checkPlayback(call);
-    if (_requireTarget(call) == CtlPlaybackTarget.video) {
-      final (VideoPlaybackRemote remote, _) = _requireVideo();
-      // 页内倍速菜单同一入口（夹取 + 按 bookUid 持久化）。
-      await remote.setRate(rate);
-      return ctlVideoPlaybackJson(remote.snapshot());
-    }
-    final AudiobookPlayerController controller = _requirePlayer();
-    await controller.setSpeed(rate);
-    return _playbackJson(appModel.audiobookHost.audiobookSession, controller);
-  });
-
-  // ── 页面导航 ────────────────────────────────────────────────────────────
-
-  Future<Object?> listNavigation(CtlCall call) async {
-    final List<HomeTab> active = homeActiveTabs(appModel.moduleVisibility);
-    return <String, Object?>{
-      'current': ctlNavigationName(homeShellTabNotifier.value),
-      'covered': context.navigator?.canPop() ?? false,
-      'pages': <Map<String, Object?>>[
-        for (final HomeTab tab in HomeTab.values)
-          <String, Object?>{
-            'name': ctlNavigationName(tab),
-            'available': active.contains(tab),
-            'current': homeShellTabNotifier.value == tab,
-          },
-      ],
-    };
-  }
-
-  /// 切顶层页签：写 [homeShellTabNotifier]——dashboard 卡片 / 设置里的游戏入口用的
-  /// 同一个程序化入口，HomePage 经 `_onShellTabRequested` 转交 `_selectTab`（模块
-  /// 关掉的页签在那里被拒）。`pop` 时先退回首页外壳（等同连按返回）。
-  Future<Object?> navigate(CtlCall call) async {
-    final HomeTab tab = homeTabFromCtlName(call.requireString('page'));
-    final NavigatorState? navigator = context.navigator;
-    if (navigator == null) throw const CtlFailure.conflict('主窗口尚未就绪');
-    if (call.optBool('pop') ?? false) {
-      navigator.popUntil((Route<Object?> route) => route.isFirst);
-    }
-    homeShellTabNotifier.value = tab;
-    await context.focusMainWindow();
-    return <String, Object?>{
-      'page': ctlNavigationName(tab),
-      'covered': navigator.canPop(),
-    };
-  }
 }
 
 /// 视频源剧集的默认字幕语言：与作品页 `_preferredSubtitleLanguage` 同一条链
@@ -2118,64 +1853,6 @@ String? resolveCtlSubtitleLanguage(AppModel appModel) =>
       explicitSubtitlePreference: appModel.prefsRepo.jimakuDefaultLanguage,
       globalDefaultContentLanguage: appModel.defaultContentLanguage,
     );
-
-/// CLI 发起的 LNReader 整本下载：与作品页下载对话框同一个 [LnReaderBookDownload.run]，
-/// 只是没有对话框承载进度——登记进 [CtlOnlineTaskRegistry]，`source task` 查进度、
-/// `source task <id> --cancel` 取消（章节之间的检查点，同对话框「取消」）。重名按
-/// 程序化入库口径留副本（[DuplicatePolicy.suffix]，与「加入书架」的占位书一致）。
-///
-/// `source dl --kind novel` 与 AI 下载会话里确认的小说候选共用这一处。
-CtlOnlineTask startCtlNovelDownloadTask({
-  required LnReaderBookDownload download,
-  required LnReaderInstalledPlugin plugin,
-  required LnReaderNovel novel,
-  required List<LnReaderChapter> chapters,
-  required void Function() onShelfChanged,
-  CtlOnlineTaskRegistry? registry,
-}) {
-  final CtlOnlineTaskRegistry tasks =
-      registry ?? CtlOnlineTaskRegistry.instance;
-  final CtlOnlineTask task = tasks.start(
-    kind: OnlineSourceKind.novel.name,
-    title: novel.name,
-    total: chapters.length,
-  );
-  unawaited(() async {
-    try {
-      final OnlineShelfWrite<String> shelf =
-          await captureOnlineShelfWrite<String>(
-            download.database,
-            () => download.run(
-              plugin: plugin,
-              novel: novel,
-              chapters: chapters,
-              policy: const DuplicatePolicy.suffix(),
-              onProgress: (int done, int total) => task.done = done,
-              isCancelled: () => task.cancelRequested,
-            ),
-            (String key) => key,
-          );
-      onShelfChanged();
-      tasks.finish(
-        task,
-        status: 'done',
-        resultKey: shelf.result,
-        bookReceipt: shelf.receipt,
-      );
-    } on LnReaderDownloadCancelled {
-      tasks.finish(task, status: 'cancelled');
-    } on LnReaderChapterDownloadException catch (error) {
-      tasks.finish(
-        task,
-        status: 'failed',
-        error: '${error.chapter.name}: ${error.cause}',
-      );
-    } on Object catch (error) {
-      tasks.finish(task, status: 'failed', error: '$error');
-    }
-  }());
-  return task;
-}
 
 /// 控制通道取 LNReader 的就绪视图。旧状态导入（`m2/lnreader_import`）没完成时回
 /// 类型化的 503 `lnreader_state_unavailable`，而不是空列表——AI / CLI 不能把

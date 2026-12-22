@@ -33,6 +33,7 @@ import 'package:fushi/src/utils/components/fushi_search.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/restricted/mihon_pages_feature.dart';
 
 /// 按域组装后端。[includeOnlineSources] 由浏览页按「来源」页签同一门
 /// （模块开关 + 平台 / 合规）算好传入；漫画在线源另需 Mihon 运行时。
@@ -54,7 +55,7 @@ List<MediaAcquisitionBackend> mediaAcquisitionBackendsFor({
   ],
   AiMediaAcquisitionDomain.manga => <MediaAcquisitionBackend>[
     if (includeOnlineSources && OnlineSourceKind.manga.isAvailable)
-      MihonMangaAcquisitionBackend(appModel: appModel),
+      mihonPagesFeature.required.mangaAcquisitionBackend(appModel),
     DiscoveryAcquisitionBackend(
       appModel: appModel,
       kinds: const <DiscoveryMediaKind>[DiscoveryMediaKind.manga],

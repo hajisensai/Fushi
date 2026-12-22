@@ -208,9 +208,7 @@ void main() {
     // 标题 = `<系列> <卷>`（volumeTitle 口径）。
     expect(
       bookKey,
-      sanitizeTtuFilename(
-        MokuroVolumeTitles.volumeTitle(series, volume),
-      ),
+      sanitizeTtuFilename(MokuroVolumeTitles.volumeTitle(series, volume)),
     );
 
     final EpubBookRow? row = await db.getEpubBook(bookKey);
@@ -334,10 +332,7 @@ void main() {
 
     test('slug 卷名规整成 `<系列> <卷号>`，旧口径名保留供认旧卷', () {
       expect(
-        MokuroVolumeTitles.volumeTitle(
-          takagi,
-          'Karakai-Jouzu-Takagi-san-02',
-        ),
+        MokuroVolumeTitles.volumeTitle(takagi, 'Karakai-Jouzu-Takagi-san-02'),
         'Karakai Jouzu no Takagi-san 02',
       );
       expect(
@@ -374,23 +369,13 @@ void main() {
         MokuroVolumeTitles.volumeTitle(takagi, 'Extra-02'),
         '$takagi Extra-02',
       );
-      expect(
-        MokuroVolumeTitles.volumeTitle(series, volume),
-        'Comic #1 vol1',
-      );
+      expect(MokuroVolumeTitles.volumeTitle(series, volume), 'Comic #1 vol1');
       // 非拉丁系列名切不出词：照旧拼接。
-      expect(
-        MokuroVolumeTitles.volumeTitle('志乃と恋', '志乃と恋-02'),
-        '志乃と恋-02',
-      );
-      expect(
-        MokuroVolumeTitles.volumeTitle('よつばと', '第01巻'),
-        'よつばと 第01巻',
-      );
-      expect(
-        MokuroVolumeTitles.volumeTitleCandidates(series, volume),
-        <String>['Comic #1 vol1'],
-      );
+      expect(MokuroVolumeTitles.volumeTitle('志乃と恋', '志乃と恋-02'), '志乃と恋-02');
+      expect(MokuroVolumeTitles.volumeTitle('よつばと', '第01巻'), 'よつばと 第01巻');
+      expect(MokuroVolumeTitles.volumeTitleCandidates(series, volume), <String>[
+        'Comic #1 vol1',
+      ]);
     });
   });
 

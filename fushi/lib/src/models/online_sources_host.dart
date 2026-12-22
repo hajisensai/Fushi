@@ -219,7 +219,9 @@ class OnlineSourcesHost {
 
   /// 为后台检查新建的 Mihon 宿主：构造时已经起了 initialise（读库 + 拉索引），
   /// 等它完成再比版本，否则 installed 还是空表。
-  static Future<bool> _prepareMihonForUpdateCheck(MihonExtensionHost manager) async {
+  static Future<bool> _prepareMihonForUpdateCheck(
+    MihonExtensionHost manager,
+  ) async {
     await manager.initialise();
     return true;
   }
