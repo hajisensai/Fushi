@@ -110,7 +110,7 @@ class AppUpdatesHost {
   /// 与更新页共用这一份。它握着这一代的连接与偏好仓库：随这一代丢弃，下一代按新连接懒建。
   final OwnedSlot<UpdateFeedService> _feedSlot = OwnedSlot<UpdateFeedService>(
     'updateFeedService',
-    (UpdateFeedService _) {},
+    (UpdateFeedService feed) => feed.dispose(),
   );
 
   /// 当代的更新中心投递服务。
@@ -121,7 +121,7 @@ class AppUpdatesHost {
       prefs: _prefs,
       notifier: systemNotifier,
       notificationText: localizedUpdateNotificationText,
-    ),
+    )..watchSettledNotifications(),
   );
 
   /// 本进程唯一的系统通知后端（更新提醒、反馈回复提醒、连续收听提醒共用）。

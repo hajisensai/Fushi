@@ -4,6 +4,7 @@
 /// 剩下的事——开关过滤、幂等、系统通知合并、已读——全在这里，各域不再各写一遍。
 library;
 
+import 'dart:async' show StreamSubscription, unawaited;
 import 'dart:convert' show jsonDecode, jsonEncode;
 
 import 'package:drift/drift.dart' show Value;
@@ -17,6 +18,7 @@ import 'package:fushi_core/fushi_core.dart'
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart'
     show kUpdateSystemNotificationsEnabledPref, updateFeedEnabledPref;
+import 'package:fushi_engine/updates/notice_state_ledger.dart';
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi_engine/updates/update_feed_port.dart';
 // 纯数据与端口住在引擎（依赖方向 app → 引擎，见 update_feed_port.dart）；
@@ -82,9 +84,55 @@ class UpdateFeedService implements UpdateFeedPublisher {
   /// [enableSystemNotifications] 之后刷新，设置页的开关同步读它。
   bool? _permissionGranted;
 
-  /// 本进程内发过的通知 id，按域——[markAllSeen] 撤通知时要知道该域挂着哪些
-  /// （分组通知的 id 由组名派生，事先不可枚举）。
-  final Map<UpdateFeedKind, Set<int>> _shownIds = <UpdateFeedKind, Set<int>>{};
+  /// 本进程内发过、还没撤的通知：通知 id → 域与它说的那几条。[markAllSeen] 撤通知时要
+  /// 知道该域挂着哪些（分组通知的 id 由组名派生，事先不可枚举）；条目在别的设备上看过 /
+  /// 清掉时要知道哪条通知已经没事可说（[cancelSettledNotifications]）。
+  final Map<int, ({UpdateFeedKind kind, Set<String> entryIds})> _shown =
+      <int, ({UpdateFeedKind kind, Set<String> entryIds})>{};
+
+  StreamSubscription<void>? _settledWatch;
+
+  /// 开始跟着条目表撤掉已经没事可说的系统通知（见 [cancelSettledNotifications]）。
+  /// 幂等；配 [dispose]。
+  void watchSettledNotifications() {
+    _settledWatch ??= watchChanged().listen(
+      (_) => unawaited(cancelSettledNotifications()),
+    );
+  }
+
+  Future<void> dispose() async {
+    final StreamSubscription<void>? watch = _settledWatch;
+    _settledWatch = null;
+    await watch?.cancel();
+  }
+
+  /// 撤掉说的条目全都看过或清掉了的那些系统通知。条目在配对设备上被看过 / 清掉时，状态
+  /// 经同步直接落到条目表（不经过本服务），通知栏那条由这里跟上。
+  Future<void> cancelSettledNotifications() async {
+    // 查库期间可能又发了新通知（同一个 id 也可能换成说别的条目）：只处理查之前就挂着、
+    // 到现在也没换过的那些。
+    final Map<int, ({UpdateFeedKind kind, Set<String> entryIds})> shown =
+        Map<int, ({UpdateFeedKind kind, Set<String> entryIds})>.of(_shown);
+    if (shown.isEmpty) return;
+    final Set<String> unseen = <String>{
+      for (final UpdateFeedEntryRow row in await _db.updateFeedEntriesWhere(
+        entryIds: <String>{
+          for (final ({UpdateFeedKind kind, Set<String> entryIds}) s
+              in shown.values)
+            ...s.entryIds,
+        },
+        unseenOnly: true,
+      ))
+        row.entryId,
+    };
+    for (final MapEntry<int, ({UpdateFeedKind kind, Set<String> entryIds})> e
+        in shown.entries) {
+      if (e.value.entryIds.any(unseen.contains)) continue;
+      if (!identical(_shown[e.key]?.entryIds, e.value.entryIds)) continue;
+      _shown.remove(e.key);
+      await _notifier.cancel(e.key);
+    }
+  }
 
   /// 系统通知总开关（用户偏好）。默认开；关掉后仍照常投递、照常出红点。
   ///
@@ -152,6 +200,9 @@ class UpdateFeedService implements UpdateFeedPublisher {
   ///
   /// 关掉的域在这里就被整批丢弃——不投递、不出红点、不通知。「投递了但不提醒」
   /// 会让更新页里堆满用户明确说过不关心的东西。
+  ///
+  /// 在配对设备上已经看过的按已读落库、不提醒；已经清掉的不再投递（反馈 Zb7o3jYFLb）——
+  /// 同一条通知不必在每台设备上各处理一遍。
   @override
   Future<UpdateFeedPublishResult> publishBatch(
     UpdateFeedKind kind,
@@ -165,8 +216,6 @@ class UpdateFeedService implements UpdateFeedPublisher {
         notificationSent: false,
       );
     }
-    final int discoveredAt = _now().millisecondsSinceEpoch;
-    final List<UpdateFeedDraft> fresh = <UpdateFeedDraft>[];
     for (final UpdateFeedDraft draft in drafts) {
       if (draft.kind != kind) {
         throw ContractError.value(
@@ -176,19 +225,8 @@ class UpdateFeedService implements UpdateFeedPublisher {
               '更新算进同一条通知）',
         );
       }
-      final bool inserted = await _db.insertUpdateFeedEntry(
-        UpdateFeedEntriesCompanion.insert(
-          entryId: draft.entryId,
-          kind: kind.dbValue,
-          targetKey: draft.targetKey,
-          title: draft.title,
-          subtitle: Value<String?>(draft.subtitle),
-          detailJson: Value<String?>(draft.detailJson),
-          discoveredAt: discoveredAt,
-        ),
-      );
-      if (inserted) fresh.add(draft);
     }
+    final List<UpdateFeedDraft> fresh = await _insert(kind, drafts);
     if (fresh.isEmpty) {
       return const UpdateFeedPublishResult(
         newEntries: <UpdateFeedDraft>[],
@@ -212,6 +250,45 @@ class UpdateFeedService implements UpdateFeedPublisher {
     return UpdateFeedPublishResult(newEntries: fresh, notificationSent: sent);
   }
 
+  /// 落库，返回要当成「新出现、未读」的那些。读账本与插入在同一个事务里：对端状态的落地
+  /// 不会夹在中间，漏掉刚插进去的这几条。
+  Future<List<UpdateFeedDraft>> _insert(
+    UpdateFeedKind kind,
+    List<UpdateFeedDraft> drafts,
+  ) => _db.transaction(() async {
+    final int discoveredAt = _now().millisecondsSinceEpoch;
+    final NoticeStateLedger ledger = await NoticeStateLedger.load(
+      _db,
+      nowMs: discoveredAt,
+    );
+    final List<UpdateFeedDraft> fresh = <UpdateFeedDraft>[];
+    for (final UpdateFeedDraft draft in drafts) {
+      final NoticeVerdict verdict = ledger.verdictFor(
+        kind: kind,
+        targetKey: draft.targetKey,
+        detailJson: draft.detailJson,
+      );
+      if (verdict is NoticeClearedElsewhere) continue;
+      final bool inserted = await _db.insertUpdateFeedEntry(
+        UpdateFeedEntriesCompanion.insert(
+          entryId: draft.entryId,
+          kind: kind.dbValue,
+          targetKey: draft.targetKey,
+          title: draft.title,
+          subtitle: Value<String?>(draft.subtitle),
+          detailJson: Value<String?>(draft.detailJson),
+          discoveredAt: discoveredAt,
+          seenAt: Value<int?>(switch (verdict) {
+            NoticeSeenElsewhere(:final int seenAt) => seenAt,
+            _ => null,
+          }),
+        ),
+      );
+      if (inserted && verdict is NoticeFresh) fresh.add(draft);
+    }
+    return fresh;
+  });
+
   /// 单条投递的糖（[publishBatch] 的一元特例）。
   Future<UpdateFeedPublishResult> publish(UpdateFeedDraft draft) =>
       publishBatch(draft.kind, <UpdateFeedDraft>[draft]);
@@ -231,7 +308,10 @@ class UpdateFeedService implements UpdateFeedPublisher {
     final UpdateNotificationText text = _notificationText(kind, fresh);
     final UpdateFeedDraft first = fresh.first;
     final int id = updateNotificationId(kind, group);
-    _shownIds.putIfAbsent(kind, () => <int>{}).add(id);
+    _shown[id] = (
+      kind: kind,
+      entryIds: <String>{for (final UpdateFeedDraft d in fresh) d.entryId},
+    );
     final int? publishedAt = first.publishedAt;
     await _notifier.notify(
       UpdateNotification(
@@ -294,19 +374,40 @@ class UpdateFeedService implements UpdateFeedPublisher {
   Future<UpdateFeedEntryRow?> entry(String entryId) =>
       _db.getUpdateFeedEntry(entryId);
 
+  /// 用户看过了 [entryIds]：标已读并记账，配对设备上的同一条也会变成已读。
   Future<void> markSeen(Iterable<String> entryIds) =>
+      _markSeen(entryIds: entryIds);
+
+  /// [entryIds] 被本机上的另一条结果取代（后台自动更新装上了那个新版）：只在本机标已读。
+  /// 不是用户看过，别的设备上那件事还等着处理，不记账。
+  Future<void> markSuperseded(Iterable<String> entryIds) =>
       _db.markUpdateFeedEntriesSeen(
         entryIds,
         seenAt: _now().millisecondsSinceEpoch,
       );
 
+  Future<void> _markSeen({Iterable<String>? entryIds, UpdateFeedKind? kind}) =>
+      _db.transaction(() async {
+        final int now = _now().millisecondsSinceEpoch;
+        final List<UpdateFeedEntryRow> rows = await _db.updateFeedEntriesWhere(
+          entryIds: entryIds,
+          kind: kind?.dbValue,
+          unseenOnly: true,
+        );
+        if (rows.isEmpty) return;
+        await _db.markUpdateFeedEntriesSeen(<String>[
+          for (final UpdateFeedEntryRow row in rows) row.entryId,
+        ], seenAt: now);
+        await (await NoticeStateLedger.load(
+          _db,
+          nowMs: now,
+        )).recordSeenHere(rows);
+      });
+
   /// 全部标已读；[kind] 非空时只标该域，并撤掉该域挂着的系统通知（用户已经在
   /// 应用内看过了，通知栏还挂着就是重复打扰）。
   Future<void> markAllSeen({UpdateFeedKind? kind}) async {
-    await _db.markAllUpdateFeedSeen(
-      kind: kind?.dbValue,
-      seenAt: _now().millisecondsSinceEpoch,
-    );
+    await _markSeen(kind: kind);
     await _cancelNotifications(kind);
   }
 
@@ -315,8 +416,23 @@ class UpdateFeedService implements UpdateFeedPublisher {
   ///
   /// 删掉的只是「记录」：仍然成立的事件（例如还没装的最新 app 版本）会在该域
   /// 下一轮检查时重新投递，这是对的——它确实还在等用户处理。返回删除条数。
+  ///
+  /// 配对设备上的同一条也会一起清掉，而且那边不再投递它（不因为在这里清了一次，就让
+  /// 别的设备再提醒一遍）。
   Future<int> clear({UpdateFeedKind? kind}) async {
-    final int removed = await _db.clearUpdateFeedEntries(kind: kind?.dbValue);
+    final int removed = await _db.transaction(() async {
+      final List<UpdateFeedEntryRow> rows = await _db.updateFeedEntriesWhere(
+        kind: kind?.dbValue,
+      );
+      if (rows.isEmpty) return 0;
+      await (await NoticeStateLedger.load(
+        _db,
+        nowMs: _now().millisecondsSinceEpoch,
+      )).recordClearedHere(rows);
+      return _db.deleteUpdateFeedEntries(<String>[
+        for (final UpdateFeedEntryRow row in rows) row.entryId,
+      ]);
+    });
     await _cancelNotifications(kind);
     return removed;
   }
@@ -327,11 +443,18 @@ class UpdateFeedService implements UpdateFeedPublisher {
         ? UpdateFeedKind.values
         : <UpdateFeedKind>[kind];
     for (final UpdateFeedKind k in kinds) {
-      // 域级固定 id 总撤（上个进程留下的那条不在 [_shownIds] 里）；分组 id 撤本
+      // 域级固定 id 总撤（上个进程留下的那条不在 [_shown] 里）；分组 id 撤本
       // 进程发过的。
       final int baseId = updateNotificationId(k, null);
+      final List<int> shown = <int>[
+        for (final MapEntry<int, ({UpdateFeedKind kind, Set<String> entryIds})>
+            e
+            in _shown.entries)
+          if (e.value.kind == k) e.key,
+      ];
+      shown.forEach(_shown.remove);
       await _notifier.cancel(baseId);
-      for (final int id in _shownIds.remove(k) ?? const <int>{}) {
+      for (final int id in shown) {
         if (id != baseId) await _notifier.cancel(id);
       }
     }

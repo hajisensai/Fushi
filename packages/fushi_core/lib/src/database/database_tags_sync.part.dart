@@ -1899,6 +1899,30 @@ mixin _FushiDbTagsSync on _$FushiDatabase, _FushiDbInfra {
     ),
   );
 
+  /// 批量写某维度的基线（assetKey → baseVersion，upsert）。
+  Future<void> setSyncBaselines(String dimension, Map<String, int> values) =>
+      batch((Batch b) {
+        b.insertAllOnConflictUpdate(syncBaselines, <SyncBaselinesCompanion>[
+          for (final MapEntry<String, int> e in values.entries)
+            SyncBaselinesCompanion.insert(
+              assetKey: e.key,
+              dimension: dimension,
+              baseVersion: e.value,
+            ),
+        ]);
+      });
+
+  /// 批量删掉某维度的基线行（没有的键跳过）。
+  Future<void> deleteSyncBaselines(
+    String dimension,
+    Iterable<String> assetKeys,
+  ) =>
+      (delete(syncBaselines)..where(
+            (t) =>
+                t.dimension.equals(dimension) & t.assetKey.isInKeys(assetKeys),
+          ))
+          .go();
+
   /// 删掉某资产某维度的基线行（无记录时无操作）。
   Future<void> deleteSyncBaseline(String assetKey, String dimension) =>
       (delete(syncBaselines)..where(

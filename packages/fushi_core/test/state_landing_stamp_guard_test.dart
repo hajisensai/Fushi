@@ -34,6 +34,10 @@ const Map<String, List<String>> _owners = <String, List<String>>{
     'fushi_engine/lib/media/manga/manga_progress_store.dart',
     'fushi_engine/lib/sync/manga_chapter_progress_sync.dart',
   ],
+  'update_feed_entries': <String>[
+    'fushi_engine/lib/updates/notice_state_ledger.dart',
+    'fushi_engine/lib/sync/notice_state_sync.dart',
+  ],
   kStateSyncVideoPlayback: <String>[
     'fushi_core/lib/src/database/state_sync.dart',
     'fushi_core/lib/src/database/database_state_tables.part.dart',

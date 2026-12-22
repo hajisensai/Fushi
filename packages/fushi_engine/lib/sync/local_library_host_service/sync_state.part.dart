@@ -14,6 +14,7 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
         TagSyncHost,
         MediaLinkSyncHost,
         BookFinishMarkSyncHost,
+        NoticeStateSyncHost,
         HostManifestBodyHost {
   LocalLibrarySyncStateHost({required LibraryHostContext context})
     : super(context);
@@ -331,6 +332,18 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
   Future<BookFinishMarkManifest> mergeBookFinishMarkManifest(
     BookFinishMarkManifest incoming,
   ) => _mergeLwwManifest(kBookFinishMarksManifestKind, incoming);
+
+  // ── 通知已读 / 清除状态清单（反馈 Zb7o3jYFLb，notice_state_sync.dart）────────
+
+  @override
+  Future<NoticeStateManifest> getNoticeStateManifest() =>
+      kNoticeStatesManifestKind.loadLocal(_db);
+
+  /// 与标签清单同一把窄锁（[_runSyncStateExclusive]）。
+  @override
+  Future<NoticeStateManifest> mergeNoticeStateManifest(
+    NoticeStateManifest incoming,
+  ) => _mergeLwwManifest(kNoticeStatesManifestKind, incoming);
 
   /// LWW 清单（[LwwManifestKind]）并入 host DB 并读回：与本机出站同步的落库经
   /// [_runSyncStateExclusive] 串行，避免读-改-写交错。

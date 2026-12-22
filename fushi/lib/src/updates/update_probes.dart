@@ -213,7 +213,7 @@ Future<int> runExtensionUpdateProbe<C, I>({
   await feed.publishBatch(kind, drafts);
   // 结果条目取代了「有新版」那条（以及上一轮失败的那条）：留着未读等于让用户
   // 去处理一件已经办完的事。
-  if (superseded.isNotEmpty) await feed.markSeen(superseded);
+  if (superseded.isNotEmpty) await feed.markSuperseded(superseded);
   return updates.length;
 }
 

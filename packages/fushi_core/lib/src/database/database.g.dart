@@ -71808,7 +71808,7 @@ class UpdateFeedEntryRow extends DataClass
   /// mangaExtension / appRelease）。开关按域过滤、UI 按域分组都读它。
   final String kind;
 
-  /// 域内身份。番剧 = `'<合集id>|<集号>'`；漫画章 = `'<bookUid>|<chapterKey>'`；
+  /// 域内身份（只在本机稳定）。番剧 = `'<合集id>|<视频 uid>'`；漫画章 = `'<bookUid>|<chapterKey>'`；
   /// 扩展 = `'<pkgName>|<versionCode>'`；app = 版本串。带版本/集号是**刻意**的：
   /// 同一作品的下一集是另一条事件，不该复用上一条的已读状态。
   final String targetKey;

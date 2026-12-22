@@ -4,6 +4,7 @@ import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart' show updateFeedEnabledPref;
+import 'package:fushi_engine/sync/notice_state_sync.dart';
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:fushi/src/updates/update_feed_service.dart';
 import 'package:fushi/src/updates/update_notifier.dart';
@@ -461,5 +462,102 @@ void main() {
       ]),
       throwsArgumentError,
     );
+  });
+
+  group('配对设备同步来的状态（反馈 Zb7o3jYFLb）', () {
+    // 两台设备上同一集：合集 id 是各自的自增 id，视频 uid 相同。
+    const UpdateFeedDraft here = UpdateFeedDraft(
+      kind: UpdateFeedKind.videoEpisode,
+      targetKey: '3|video/Show S01E02',
+      title: 'Show',
+      notificationGroup: 'collection:3',
+    );
+    const UpdateFeedDraft there = UpdateFeedDraft(
+      kind: UpdateFeedKind.videoEpisode,
+      targetKey: '41|video/Show S01E02',
+      title: 'Show',
+    );
+
+    /// 另一台设备：投递 [there] 后 [act]，交出它的状态清单。
+    Future<NoticeStateManifest> peerAfter(
+      Future<void> Function(UpdateFeedService peer) act,
+    ) async {
+      final FushiDatabase peerDb = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      addTearDown(peerDb.close);
+      final UpdateFeedService peer = UpdateFeedService(
+        database: peerDb,
+        prefs: PreferencesRepository(peerDb),
+        now: () => clock,
+      );
+      await peer.publish(there);
+      await act(peer);
+      return loadLocalNoticeStateManifest(
+        peerDb,
+        nowMs: clock.millisecondsSinceEpoch,
+      );
+    }
+
+    Future<void> land(NoticeStateManifest manifest) => applyNoticeStateManifest(
+      db,
+      manifest,
+      nowMs: clock.millisecondsSinceEpoch,
+    );
+
+    test('别处看过：这边标已读，并撤掉挂着的系统通知', () async {
+      final UpdateFeedService service = await makeService();
+      await service.publish(here);
+      final int id = notifier.sent.single.id;
+      await service.cancelSettledNotifications();
+      expect(notifier.cancelled, isEmpty, reason: '还没看过，通知照挂');
+
+      await land(await peerAfter((UpdateFeedService p) => p.markAllSeen()));
+      expect(await service.unseenTotal(), 0);
+      await service.cancelSettledNotifications();
+      expect(notifier.cancelled, <int>[id]);
+    });
+
+    test('别处先看过、这边后发现：按已读落库，不提醒', () async {
+      final UpdateFeedService service = await makeService();
+      await land(await peerAfter((UpdateFeedService p) => p.markAllSeen()));
+
+      final UpdateFeedPublishResult result = await service.publish(here);
+      expect(result.hasNew, isFalse);
+      expect(notifier.sent, isEmpty);
+      expect((await service.entries()).single.seenAt, isNotNull);
+    });
+
+    test('别处清掉：这边删掉、之后也不再投递；自己清掉的照旧投递回来', () async {
+      final UpdateFeedService service = await makeService();
+      await service.publish(here);
+      await land(await peerAfter((UpdateFeedService p) => p.clear()));
+      expect(await service.entries(), isEmpty);
+      expect((await service.publish(here)).hasNew, isFalse);
+      expect(await service.entries(), isEmpty);
+
+      const UpdateFeedDraft other = UpdateFeedDraft(
+        kind: UpdateFeedKind.appRelease,
+        targetKey: '2.8.1',
+        title: '2.8.1',
+      );
+      await service.publish(other);
+      await service.clear();
+      expect((await service.publish(other)).hasNew, isTrue);
+    });
+
+    test('被本机结果取代的条目只在本机标已读，不传给别的设备', () async {
+      final UpdateFeedService service = await makeService();
+      await service.publish(here);
+      await service.markSuperseded(<String>[here.entryId]);
+      expect(await service.unseenTotal(), 0);
+      expect(
+        (await loadLocalNoticeStateManifest(
+          db,
+          nowMs: clock.millisecondsSinceEpoch,
+        )).states,
+        isEmpty,
+      );
+    });
   });
 }

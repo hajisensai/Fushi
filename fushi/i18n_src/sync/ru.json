@@ -244,6 +244,7 @@
   "sync_peer_gap_dim_deletion_tombstones": "Удаления, сделанные на хосте",
   "sync_peer_gap_dim_local_audio": "Локальное аудио (сопоставление только по отображаемому имени)",
   "sync_peer_gap_dim_media_links": "Связи произведений",
+  "sync_peer_gap_dim_notice_states": "Прочитанные и очищенные уведомления",
   "sync_peer_gap_dim_online_library": "Записи библиотеки из онлайн-источников (манга, романы, видео, музыка)",
   "sync_peer_gap_dim_pdf_books": "PDF-книги",
   "sync_peer_gap_dim_progress_only": "Progress of items the host does not have",

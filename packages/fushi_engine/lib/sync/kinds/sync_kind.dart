@@ -91,6 +91,7 @@ enum SyncKindId {
   tags,
   mediaLinks,
   bookFinishMarks,
+  noticeStates,
   videoMetadata,
   deletionTombstones,
   pendingMines,
@@ -212,6 +213,10 @@ enum SyncStageId {
   mediaLinksCloud(SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot})),
   bookFinishMarksLive(SyncStageFlow()),
   bookFinishMarksCloud(
+    SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot}),
+  ),
+  noticeStatesLive(SyncStageFlow()),
+  noticeStatesCloud(
     SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot}),
   ),
   videoMetadataLive(SyncStageFlow()),
@@ -581,6 +586,20 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
       ),
     ),
     fileStore: SyncBound(SyncStageId.bookFinishMarksCloud),
+  ),
+  // 更新中心通知的已读 / 清除状态（反馈 Zb7o3jYFLb）：按与设备无关的标识记账，不依赖任何
+  // 库内条目先落地，也不碰观看 / 阅读进度。
+  SyncKind(
+    SyncKindId.noticeStates,
+    manifest: kNoticeStatesManifestKind,
+    liveHost: SyncBound(
+      SyncStageId.noticeStatesLive,
+      endpoint: SyncLiveEndpoint(
+        '/api/library/notice-states',
+        capability: HostCapability.noticeStates,
+      ),
+    ),
+    fileStore: SyncBound(SyncStageId.noticeStatesCloud),
   ),
   // 刮削元数据紧跟合集之后（合集级作品按自然键解析刚同步出来的合集行）。
   SyncKind(
