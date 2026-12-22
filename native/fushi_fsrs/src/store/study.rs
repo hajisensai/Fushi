@@ -12,7 +12,8 @@
 //!   实现当基准，随机写入 / 跨日 / 回滚下逐步对拍）；
 //! - 出卡：到期的学习卡 → 复习卡与新卡（两者的先后按所点牌组的「新卡与复习」[NewMix]：缺省复习全部在前；
 //!   复习卡按「复习顺序」[ReviewOrder]，缺省是会话里按块下界取此刻可提取度最低的一张，其余顺序走会话里按静态键
-//!   懒建的有序索引，都不扫全部到期卡；新卡走部分索引序 `LIMIT 1`，命中第一张即停）→ 20 分钟内到期的学习卡。
+//!   懒建的有序索引，都不扫全部到期卡；新卡按「新卡顺序」[NewOrder] 走部分索引序 `LIMIT 1`，命中第一张即停，
+//!   「等待时长」那一路取会话里按创建时刻懒建的有序集合）→ 20 分钟内到期的学习卡。
 //!   这两项与新卡顺序一样随参数继承取所点牌组的 own 祖先；own 祖先按 RWKV 排程时整棵子树的复习顺序固定按 R。
 //!   自定义学习（[CustomPicker]）不受这两项影响；
 //! - RWKV-Instant 的牌组：分数由 Dart 侧的 RWKV 服务给（另一个原生库），是**今天结束时刻**的 R——R 到今天结束
@@ -78,6 +79,54 @@ impl ReviewOrder {
             _ => ReviewOrder::Retrievability,
         }
     }
+}
+
+/// 新卡顺序（牌组寄存器 `newOrder`，视图键 `no`；Dart `SrsNewCardOrder`）：今天的新卡名额**取哪些**新卡。出多少由每日
+/// 上限定（[count_tree]），与复习怎么穿插是另一项设置（[NewMix]）。
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum NewOrder {
+    /// 有词频名次的在前、按名次升序，没有名次的在后、按位置（[NEW_BY_FREQUENCY]；缺省）。
+    #[default]
+    Frequency,
+    /// 按新卡位置，没排过的在后、按添加先后（[NEW_BY_POSITION]）。
+    Position,
+    /// 按牌组列表先后，组内按位置。
+    Deck,
+    /// 词频 + 等待：每 [WAITING_EVERY] 张新卡里有一张取等得最久的（[waiting_turn]），其余与 [NewOrder::Frequency]
+    /// 完全一样。只看「加入得早」，不改卡片位置。
+    ///
+    /// 「等待时长」用卡行的 `note_created_at`（笔记的创建时刻：随笔记同步，导入的 Anki 笔记 = 来源笔记 ID 里的创建
+    /// 毫秒时刻），最早的先出；同一时刻（一条笔记的几张卡、同一批导入）按卡 ID 断平。两样在每台设备上都一样，
+    /// 与到达先后、本机收到的时刻无关。有没有名次、排没排过位置都不影响这一路：全部可出的新卡都在里面。
+    ///
+    /// 两路取的是同一批卡，差别只在顺序，所以谁也不会先空：有名次的出完之后，词频那几张照「按词频」的规则接着出没有
+    /// 名次的（按位置）；没有名次的本来就在等待那一路里排队。
+    FrequencyWaiting,
+}
+
+impl NewOrder {
+    /// 不认识 / 没写 = 缺省（按词频）。加 [NewOrder::FrequencyWaiting] 之前的版本读到它也落在这里。
+    pub(crate) fn from_wire(wire: Option<&str>) -> NewOrder {
+        match wire {
+            Some("position") => NewOrder::Position,
+            Some("deck") => NewOrder::Deck,
+            Some("frequencyWaiting") => NewOrder::FrequencyWaiting,
+            _ => NewOrder::Frequency,
+        }
+    }
+}
+
+/// [NewOrder::FrequencyWaiting]：每这么多张新卡里有一张按等待时长取。
+const WAITING_EVERY: i64 = 4;
+
+/// [NewOrder::FrequencyWaiting] 的下一张新卡该不该按等待时长取。[today] = 今天的日序号，[nd] = 所点牌组子树今天已出的
+/// 新卡数（作答日志里来的，含「再下一张」虚拟出掉的那张）——不记任何本机状态，作答、撤销、重排、换设备都从这两个数推出
+/// 同一个结果。
+///
+/// 起点按天错开一位：只看 [nd] 的话轮到等待的总是当天第 4 张，每天新卡不到 4 张的牌组永远等不到。错开之后任意相邻四天
+/// 里，每个「当天第几张」都恰好轮到一次，所以不论每天出几张，长期都是四分之一；一天之内任意连续四张恰好一张。
+fn waiting_turn(today: i64, nd: i64) -> bool {
+    (today + nd).rem_euclid(WAITING_EVERY) == WAITING_EVERY - 1
 }
 
 /// 新卡与复习怎么排（牌组寄存器 `newMix`，视图键 `mx`；Dart `SrsNewCardMix`）。三种都是到期的学习卡最先、
@@ -600,6 +649,10 @@ trait Source {
         now: i64,
         exclude: &HashSet<&str>,
     ) -> Result<Option<DueCand>, String>;
+    /// 几个牌组的可出新卡里等得最久的一张（笔记创建时刻最早，同时刻按 ID；[NewOrder::FrequencyWaiting]）。
+    fn first_waiting(&self, decks: &[&str], exclude: &[&str]) -> Result<Option<String>, String>;
+    /// [first_waiting] 之前调，口径同 [ensure_order]。
+    fn ensure_waiting(&mut self);
     /// [first_due] 按 [order] 出卡之前调：会话按需建这个顺序的索引（读完牌组树才知道要哪种顺序，而会话必须在
     /// 这次读事务的第一条读之前取到，所以不能在开会话时就建）；测试基准什么都不用做。
     fn ensure_order(&mut self, order: ReviewOrder);
@@ -651,6 +704,14 @@ impl Source for SessionSource<'_> {
         self.0.first_due(decks, order, now, exclude)
     }
 
+    fn first_waiting(&self, decks: &[&str], exclude: &[&str]) -> Result<Option<String>, String> {
+        self.0.first_waiting(decks, exclude)
+    }
+
+    fn ensure_waiting(&mut self) {
+        self.0.ensure_waiting();
+    }
+
     fn ensure_order(&mut self, order: ReviewOrder) {
         self.0.ensure_order(order);
     }
@@ -678,6 +739,29 @@ fn first_sql(
         tb.scope(""),
         marks(tb, decks)
     )
+}
+
+/// 几个牌组里按 [order] 的第一张可出新卡（[ix] = 这个顺序的部分索引，命中第一张即停）。
+fn first_new_sql(
+    tb: &dyn Tables,
+    today: i64,
+    decks: &[&str],
+    (order, ix): (&str, CardIx),
+    exclude: &[&str],
+) -> Result<Option<String>, String> {
+    if decks.is_empty() {
+        return Ok(None);
+    }
+    let sql_text = first_sql(tb, ix, decks.len(), "queue = 'new'", order, exclude.len());
+    let mut args: Vec<Sql> = vec![tb.scope_arg(), Sql::Integer(today)];
+    args.extend(decks.iter().map(|d| tb.id_arg(d)));
+    args.extend(exclude.iter().map(|d| tb.id_arg(d)));
+    let mut stmt = tb.conn().prepare_cached(&sql_text).map_err(sql)?;
+    let mut q = stmt.query(params_from_iter(args)).map_err(sql)?;
+    match q.next().map_err(sql)? {
+        Some(r) => Ok(Some(tb.id_get(r, 0).map_err(sql)?)),
+        None => Ok(None),
+    }
 }
 
 pub(crate) const NEW_BY_POSITION: &str = "new_position IS NULL, new_position, note_created_at, id";
@@ -902,6 +986,19 @@ impl Source for SqlSource<'_> {
             None => Ok(None),
         }
     }
+
+    fn first_waiting(&self, decks: &[&str], exclude: &[&str]) -> Result<Option<String>, String> {
+        // 没有按这个键的索引：扫新卡的部分索引再排序（只是测试基准）。
+        first_new_sql(
+            self.tb,
+            self.today,
+            decks,
+            ("note_created_at, id", CardIx::NewPosition),
+            exclude,
+        )
+    }
+
+    fn ensure_waiting(&mut self) {}
 
     fn ensure_order(&mut self, _order: ReviewOrder) {}
 }
@@ -1226,6 +1323,8 @@ struct Picker<'a> {
     eligible: &'a [(String, String, f64)],
     /// 所点牌组的复习顺序（[DeckTree::review_order]；FSRS 一路用，RWKV 一路恒按 R）。
     order: ReviewOrder,
+    /// 所点牌组的新卡顺序（[DeckTree::new_order]）。
+    new_order: NewOrder,
     /// 所点牌组的新卡与复习怎么排（[DeckTree::new_mix]）。
     mix: NewMix,
 }
@@ -1268,23 +1367,10 @@ impl Picker<'_> {
     fn first_new(
         &self,
         decks: &[&str],
-        (order, ix): (&str, CardIx),
+        order: (&str, CardIx),
         exclude: &[&str],
     ) -> Result<Option<String>, String> {
-        if decks.is_empty() {
-            return Ok(None);
-        }
-        let tb = self.src.tables();
-        let sql_text = first_sql(tb, ix, decks.len(), "queue = 'new'", order, exclude.len());
-        let mut args: Vec<Sql> = vec![tb.scope_arg(), Sql::Integer(self.ctx.today)];
-        args.extend(decks.iter().map(|d| tb.id_arg(d)));
-        args.extend(exclude.iter().map(|d| tb.id_arg(d)));
-        let mut stmt = tb.conn().prepare_cached(&sql_text).map_err(sql)?;
-        let mut q = stmt.query(params_from_iter(args)).map_err(sql)?;
-        match q.next().map_err(sql)? {
-            Some(r) => Ok(Some(tb.id_get(r, 0).map_err(sql)?)),
-            None => Ok(None),
-        }
+        first_new_sql(self.src.tables(), self.ctx.today, decks, order, exclude)
     }
 
     /// 下一张到期复习卡：FSRS 一路按复习顺序取队首，RWKV 一路按 R 取队首（[Picker::eligible] 已按 R 升序），
@@ -1319,16 +1405,15 @@ impl Picker<'_> {
         })
     }
 
-    /// 下一张新卡（所点牌组的新卡顺序）。
-    fn new_card(&self, sub: &[&str], exclude: &[&str]) -> Result<Option<String>, String> {
+    /// 下一张新卡（所点牌组的新卡顺序 [Picker::new_order]）。[nd] = 子树今天已出的新卡数（[waiting_turn]）。
+    fn new_card(&self, sub: &[&str], exclude: &[&str], nd: i64) -> Result<Option<String>, String> {
         let decks: Vec<&str> = sub
             .iter()
             .copied()
             .filter(|d| self.path_has_room(d, |c| c.new_remaining))
             .collect();
-        let owner = self.ctx.tree.params_owner(self.root).map(|d| &d.view);
-        let order = match owner.and_then(|v| v["no"].as_str()) {
-            Some("deck") => {
+        let order = match self.new_order {
+            NewOrder::Deck => {
                 let allowed: HashSet<&str> = decks.into_iter().collect();
                 for id in self.ctx.tree.display_subtree(self.root) {
                     if allowed.contains(id) && self.counts[id].new_count > 0 {
@@ -1341,8 +1426,11 @@ impl Picker<'_> {
                 }
                 return Ok(None);
             }
-            Some("position") => (NEW_BY_POSITION, CardIx::NewPosition),
-            _ => (NEW_BY_FREQUENCY, CardIx::NewFreq),
+            NewOrder::FrequencyWaiting if waiting_turn(self.ctx.today, nd) => {
+                return self.src.first_waiting(&decks, exclude);
+            }
+            NewOrder::Position => (NEW_BY_POSITION, CardIx::NewPosition),
+            NewOrder::Frequency | NewOrder::FrequencyWaiting => (NEW_BY_FREQUENCY, CardIx::NewFreq),
         };
         self.first_new(&decks, order, exclude)
     }
@@ -1385,7 +1473,9 @@ impl Picker<'_> {
         for kind in kinds {
             let hit = match kind {
                 Kind::Review if review_left > 0 => self.review(&sub, &ex)?,
-                Kind::New if new_left > 0 => self.new_card(&sub, exclude)?,
+                Kind::New if new_left > 0 => {
+                    self.new_card(&sub, exclude, sum.sub.new_done + v.0)?
+                }
                 _ => None,
             };
             if let Some(id) = hit {
@@ -1848,13 +1938,16 @@ fn run(src: &mut dyn Source, tree: DeckTree, req: &Value) -> Result<Value, Strin
     let (now, day) = when(req)?;
     let root = req.get("deck").and_then(Value::as_str);
     // 出卡顺序随所点牌组的 own 祖先（读完牌组树才知道）；要出卡、不是自定义学习时才让会话建这个顺序的索引。
-    let (order, mix) = root.map_or((ReviewOrder::default(), NewMix::default()), |r| {
-        (tree.review_order(r), tree.new_mix(r))
+    let (order, mix, new_order) = root.map_or_else(Default::default, |r| {
+        (tree.review_order(r), tree.new_mix(r), tree.new_order(r))
     });
     let picks =
         req["pick"] == Value::Bool(true) && !req.get("custom").is_some_and(Value::is_object);
     if root.is_some() && picks {
         src.ensure_order(order);
+        if new_order == NewOrder::FrequencyWaiting {
+            src.ensure_waiting();
+        }
     }
     let src: &dyn Source = src;
     let ctx = Ctx {
@@ -2033,6 +2126,7 @@ fn run(src: &mut dyn Source, tree: DeckTree, req: &Value) -> Result<Value, Strin
             instant_decks: instant.keys().map(String::as_str).collect(),
             eligible: &eligible,
             order,
+            new_order,
             mix,
         };
         let mut ex: Vec<&str> = exclude.iter().map(String::as_str).collect();
@@ -2649,6 +2743,41 @@ mod tests {
             assert_eq!(got, want, "step {step} root {root:?} req {req}");
             picked += usize::from(!got["next"].is_null()) + usize::from(!got["after"].is_null());
         }
+        // 新卡「等待时长」索引：不经每日上限，直接拿增量维护的索引与 SQL 排序比队首。
+        {
+            let ex: Vec<&str> = if cards.is_empty() {
+                Vec::new()
+            } else {
+                (0..rng.below(3))
+                    .map(|_| rng.pick(cards).as_str())
+                    .collect()
+            };
+            let session_first = |c: &Connection, unc: bool| {
+                core.study_hub
+                    .with_session(c, P, day, day.index(now), unc, |s| {
+                        s.ensure_waiting();
+                        s.first_waiting(&DECKS, &ex)
+                    })
+            };
+            let sql_first = |c: &Connection| {
+                let tb = P3Tables { c, profile: P };
+                SqlSource {
+                    tb: &tb,
+                    today: day.index(now),
+                    logs: LogState::default(),
+                }
+                .first_waiting(&DECKS, &ex)
+            };
+            let (got, want) = match held {
+                Some(c) => (session_first(c, true).unwrap(), sql_first(c).unwrap()),
+                None => (
+                    core.read_visible_tx(session_first).unwrap(),
+                    core.read_visible(sql_first).unwrap(),
+                ),
+            };
+            assert_eq!(got, want, "step {step} longest waiting, exclude {ex:?}");
+            picked += usize::from(got.is_some());
+        }
         // 复习顺序索引：不经每日上限（上限常把复习挡成 0），直接拿会话的顺序索引与 SQL 全量排序比队首。索引按天
         // 懒建一次，之后只靠增量重读维护，所以这里比的是增量维护的结果。
         let today = day.index(now);
@@ -2901,7 +3030,7 @@ mod tests {
                         &mut n,
                         "R",
                         "newOrder",
-                        json!(*rng.pick(&["position", "frequency"])),
+                        json!(*rng.pick(&["position", "frequency", "frequencyWaiting"])),
                     );
                 }
                 68..=71 => {
@@ -4537,6 +4666,19 @@ mod tests {
         }
 
         fn new_card(&self, id: &str, deck: &str, pos: i64) {
+            self.new_card_at(id, deck, pos, Some(pos), Some(pos));
+        }
+
+        /// 一张新卡：笔记创建时刻、位置、词频名次。
+        fn new_card_at(
+            &self,
+            id: &str,
+            deck: &str,
+            created: i64,
+            pos: Option<i64>,
+            rank: Option<i64>,
+        ) {
+            let opt = |v: Option<i64>| v.map_or(Sql::Null, Sql::Integer);
             exec(
                 &self.core,
                 CARD_UPSERT_ORDERED,
@@ -4553,9 +4695,9 @@ mod tests {
                     Sql::Null,
                     Sql::Null,
                     Sql::Text("fushi".into()),
-                    Sql::Integer(pos),
-                    Sql::Integer(pos),
-                    Sql::Integer(pos),
+                    Sql::Integer(created),
+                    opt(pos),
+                    opt(rank),
                     Sql::Integer(0),
                     Sql::Null,
                 ],
@@ -4786,6 +4928,237 @@ mod tests {
         }
         lab.close();
         seq
+    }
+
+    // ------------------------------------------------------------ 新卡顺序：词频 + 等待
+
+    /// 逐张真作答到没有可出的为止，返回出卡序列。每一步「再下一张」都等于真作答之后的下一张。
+    fn drain(lab: &mut OrderLab, deck: &str) -> Vec<String> {
+        drain_with(lab, deck, true)
+    }
+
+    /// [drain]，不核对「再下一张」。
+    fn drain_unpredicted(lab: &mut OrderLab, deck: &str) -> Vec<String> {
+        drain_with(lab, deck, false)
+    }
+
+    fn drain_with(lab: &mut OrderLab, deck: &str, predict: bool) -> Vec<String> {
+        let mut seq = Vec::new();
+        let mut predicted: Option<Value> = None;
+        loop {
+            let got = lab.pick(deck, &[], None);
+            if let Some(p) = predicted.take() {
+                assert_eq!(got["next"], p, "after == next once answered, {seq:?}");
+            }
+            let Some(id) = got["next"].as_str().map(str::to_owned) else {
+                return seq;
+            };
+            predicted = predict.then(|| got["after"].clone());
+            lab.answer(&id);
+            seq.push(id);
+            assert!(seq.len() < 100, "runaway sequence");
+        }
+    }
+
+    /// 一个顶层牌组 F：新卡上限 [limit]、不出复习、新卡顺序 [order]。
+    fn new_order_lab(tag: &str, order: Option<&str>, limit: i64) -> OrderLab {
+        let mut lab = OrderLab::new(tag);
+        lab.deck("F", None, "fsrs6", true);
+        lab.set("F", "limits", json!({"new": limit, "review": 0}));
+        if let Some(o) = order {
+            lab.set("F", "newOrder", json!(o));
+        }
+        lab
+    }
+
+    /// 四张早加的没名次的卡（`nw*`）与十二张晚加的有名次的卡（`nf*`，名次与编号同序）。
+    fn backlog(lab: &OrderLab) {
+        for i in 1..=4 {
+            lab.new_card_at(&format!("nw{i}"), "F", i, None, None);
+        }
+        for i in 1..=12 {
+            lab.new_card_at(&format!("nf{i:02}"), "F", 100 - i, None, Some(i));
+        }
+    }
+
+    /// 每四张里一张按等待时长、其余按词频；总数恰好是每日上限，与别的顺序一样。缺省（没写 / 不认识的值）还是全按
+    /// 词频：没有名次的一张都轮不到。这天的日序号 mod 4 = 2，所以等待落在第 2、6、10 张。
+    #[test]
+    fn frequency_waiting_takes_one_in_four_by_age() {
+        let mut lab = new_order_lab("fw_quota", Some("frequencyWaiting"), 10);
+        assert_eq!(lab.today() % 4, 2);
+        backlog(&lab);
+        assert_eq!(lab.pick("F", &[], None)["counts"]["F"][0], json!(10));
+        assert_eq!(
+            drain(&mut lab, "F"),
+            [
+                "nf01", "nw1", "nf02", "nf03", "nf04", "nw2", "nf05", "nf06", "nf07", "nw3"
+            ]
+        );
+        assert_eq!(lab.pick("F", &[], None)["counts"]["F"][0], json!(0));
+        lab.close();
+        for order in [None, Some("frequency"), Some("bogus")] {
+            let mut lab = new_order_lab("fw_default", order, 10);
+            backlog(&lab);
+            assert_eq!(lab.pick("F", &[], None)["counts"]["F"][0], json!(10));
+            let want: Vec<String> = (1..=10).map(|i| format!("nf{i:02}")).collect();
+            assert_eq!(drain(&mut lab, "F"), want, "{order:?}");
+            lab.close();
+        }
+    }
+
+    /// 等待那一路看的是创建时刻：有名次、排过位置的老卡照样取，同一时刻按 ID；不看位置。
+    #[test]
+    fn frequency_waiting_age_is_the_note_creation_time() {
+        let mut lab = new_order_lab("fw_age", Some("frequencyWaiting"), 20);
+        for i in 1..=9 {
+            lab.new_card_at(&format!("nf{i}"), "F", 100, None, Some(i));
+        }
+        lab.new_card_at("n_old_ranked", "F", 5, Some(900), Some(5000));
+        lab.new_card_at("n_tie_b", "F", 6, Some(1), None);
+        lab.new_card_at("n_tie_a", "F", 6, Some(2), None);
+        let seq = drain(&mut lab, "F");
+        assert_eq!(
+            [&seq[1], &seq[5], &seq[9]],
+            ["n_old_ranked", "n_tie_a", "n_tie_b"],
+            "{seq:?}"
+        );
+        assert_eq!(seq.len(), 12);
+        lab.close();
+    }
+
+    /// 一路取空时名额不浪费：全部没有名次（词频那几张按「按词频」的规则落到位置序）、全部有名次（等待那几张取最老的）、
+    /// 有名次的先出完，都恰好出满每日上限、不重不漏。
+    #[test]
+    fn frequency_waiting_fills_the_quota_when_one_side_runs_dry() {
+        let mut lab = new_order_lab("fw_unranked", Some("frequencyWaiting"), 6);
+        // 位置与创建时刻正好相反，两路分得开。
+        for i in 1..=8 {
+            lab.new_card_at(&format!("n{i}"), "F", i, Some(100 - i), None);
+        }
+        assert_eq!(
+            drain(&mut lab, "F"),
+            ["n8", "n1", "n7", "n6", "n5", "n2"],
+            "no ranked card at all"
+        );
+        lab.close();
+
+        let mut lab = new_order_lab("fw_ranked", Some("frequencyWaiting"), 6);
+        for i in 1..=8 {
+            lab.new_card_at(&format!("n{i}"), "F", 100 - i, None, Some(i));
+        }
+        assert_eq!(
+            drain(&mut lab, "F"),
+            ["n1", "n8", "n2", "n3", "n4", "n7"],
+            "every card ranked"
+        );
+        lab.close();
+
+        let mut lab = new_order_lab("fw_dry", Some("frequencyWaiting"), 9);
+        for i in 1..=2 {
+            lab.new_card_at(&format!("nf{i}"), "F", 50, None, Some(i));
+        }
+        for i in 1..=5 {
+            lab.new_card_at(&format!("nw{i}"), "F", i, None, None);
+        }
+        assert_eq!(
+            drain(&mut lab, "F"),
+            ["nf1", "nw1", "nf2", "nw2", "nw3", "nw4", "nw5"],
+            "fewer cards than the limit: every one comes out once"
+        );
+        lab.close();
+    }
+
+    /// 每天出的新卡不到四张也轮得到等待那一路：名额按天错开，任意连续四天里恰好四分之一。
+    #[test]
+    fn frequency_waiting_quota_survives_small_daily_limits() {
+        for limit in 1..=5 {
+            let mut lab = new_order_lab("fw_small", Some("frequencyWaiting"), limit);
+            for i in 0..40 {
+                lab.new_card_at(&format!("nw{i:02}"), "F", i, None, None);
+                lab.new_card_at(&format!("nf{i:02}"), "F", 1000, None, Some(i + 1));
+            }
+            let mut waited = 0;
+            for _ in 0..4 {
+                let seq = drain(&mut lab, "F");
+                assert_eq!(seq.len() as i64, limit);
+                waited += seq.iter().filter(|c| c.starts_with("nw")).count() as i64;
+                lab.now += DAY_MS;
+            }
+            assert_eq!(waited, limit, "limit {limit}: a quarter of {}", 4 * limit);
+            lab.close();
+        }
+    }
+
+    /// 两台设备：同样的卡以相反的顺序入库、同样的作答以不同的先后到达，每一步的下一张 / 再下一张都相同；程序重启
+    /// （会话重建）也不影响。
+    #[test]
+    fn frequency_waiting_is_the_same_on_every_device() {
+        let mut a = new_order_lab("fw_dev_a", Some("frequencyWaiting"), 12);
+        let mut b = new_order_lab("fw_dev_b", Some("frequencyWaiting"), 12);
+        let mut cards: Vec<(String, i64, Option<i64>)> = (0..24)
+            .map(|i| {
+                let rank = (i % 3 != 0).then_some((i * 7) % 11 + 1);
+                (format!("n{i:02}"), (i * 5) % 8, rank)
+            })
+            .collect();
+        for (id, created, rank) in &cards {
+            a.new_card_at(id, "F", *created, None, *rank);
+        }
+        cards.reverse();
+        for (id, created, rank) in &cards {
+            b.new_card_at(id, "F", *created, None, *rank);
+        }
+        let mut taken = HashSet::new();
+        for round in 0..6 {
+            let mut done = Vec::new();
+            for _ in 0..2 {
+                let id = a.pick("F", &[], None)["next"].as_str().unwrap().to_owned();
+                a.answer(&id);
+                done.push(id);
+            }
+            for id in done.iter().rev() {
+                b.answer(id);
+            }
+            taken.extend(done);
+            if round == 2 {
+                b.core.close();
+                b.core = SrsCore::open(&b.dir.join("srs.db")).unwrap();
+            }
+            let (x, y) = (a.pick("F", &[], None), b.pick("F", &[], None));
+            assert_eq!(x, y, "round {round}");
+        }
+        // 最老的几张都没有名次：确实有等待那一路取的卡，不是两边同样只按词频。
+        assert!(taken.contains("n00"), "{taken:?}");
+        a.close();
+        b.close();
+    }
+
+    /// 子牌组随参数继承、子牌组自己的上限与今天的临时追加照旧：上限只管出几张，名额只管取哪张。
+    #[test]
+    fn frequency_waiting_keeps_inheritance_limits_and_extensions() {
+        let mut lab = new_order_lab("fw_tree", Some("frequencyWaiting"), 3);
+        lab.deck("K", Some("F"), "fsrs6", false);
+        lab.set("K", "limits", json!({"new": 1, "review": 0}));
+        // 子牌组里的卡最老、名次也最前，但只有 1 张名额。
+        lab.new_card_at("n_k1", "K", 1, None, Some(1));
+        lab.new_card_at("n_k2", "K", 2, None, Some(2));
+        for i in 1..=6 {
+            lab.new_card_at(&format!("nf{i}"), "F", 50, None, Some(10 + i));
+        }
+        lab.new_card_at("nw", "F", 10, None, None);
+        let kid = lab.pick("K", &["n_k1".to_owned()], None);
+        assert_eq!(kid["next"], json!("n_k2"));
+        // 「再下一张」不虚拟扣子牌组那一层的上限（[Picker::next] 的既有取舍），这里不比预告。
+        assert_eq!(drain_unpredicted(&mut lab, "F"), ["n_k1", "nw", "nf1"]);
+        let today = lab.today();
+        lab.set("F", "extendLimits", json!({"day": today, "new": 3}));
+        assert_eq!(
+            drain_unpredicted(&mut lab, "F"),
+            ["nf2", "nf3", "nf4"],
+            "the count goes on from today's three"
+        );
+        lab.close();
     }
 
     #[test]
