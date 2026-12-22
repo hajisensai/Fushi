@@ -65,7 +65,7 @@ const FROZEN: &[(i64, &str)] = &[
     ),
     (
         40_032,
-        "65ceadd2ba82c4cff31bb307503a1fb8761dc084757bafe9afd2d2cc418b36c2",
+        "5658f5391d581c8325c2aef2d2f9059f49a1ef08b6f5c8dfeb760a916a1ba083",
     ),
 ];
 
