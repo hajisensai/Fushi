@@ -6333,3 +6333,133 @@ testNewLookupRenderDropsWordAudioCache().then(
     process.exitCode = 1;
   },
 );
+
+// 反馈 JIzK04ifXB：「选择音频源」里明确点过的发音，制卡优先用它；没选过照旧走默认源；
+// 换词清空，旧词的选择（含途中到达的）进不了新词的卡。
+const PICK_MENU = [
+  { name: 'NHK', variant: '', url: 'http://h/nhk?old', sourceIndex: '0', variantIndex: '0' },
+  { name: 'Forvo', variant: 'bob', url: 'http://h/bob?old', sourceIndex: '1', variantIndex: '1' },
+];
+
+function loadWordAudioPick(choices = PICK_MENU) {
+  const context = loadPopup();
+  const container = new FakeElement('div');
+  stubRenderPopupRuntime(context, container);
+  context.window.audioSources = ['x'];
+  context.window.needsAudio = true;
+  const calls = [];
+  const host = { resolve: (r) => r.audioChoice ? `fresh-${r.audioChoice.variant}` : `default-${r.expression}` };
+  context.window.flutter_inappwebview.callHandler = (name, payload) => {
+    calls.push({ name, payload });
+    if (name === 'resolveWordAudio') return Promise.resolve(host.resolve(payload));
+    if (name === 'listWordAudioSources') return Promise.resolve(choices);
+    return Promise.resolve(true);
+  };
+  context.playWordAudio = () => Promise.resolve(true);
+  const entry = (expression) => ({
+    expression, reading: '', matched: expression, frequencies: [], pitches: [], rules: [],
+    glossaries: [{ dictionary: 'dict', content: 'x', definitionTags: '', termTags: '' }],
+  });
+  const show = (expression) => {
+    context.window.lookupEntries = [];
+    context.window.kanjiResults = [];
+    context.window.renderPopup();
+    context.window.lookupEntries = [entry(expression)];
+  };
+  const menuFor = (expression) => {
+    const menu = new FakeElement('div');
+    context.renderAudioSourceMenuItems(menu, new FakeElement('button'), choices,
+      context.wordAudioRequestOf(entry(expression)));
+    return menu;
+  };
+  const pick = (menu, index) =>
+    menu.children[index].dispatchEvent({ type: 'click', preventDefault() {}, stopPropagation() {} });
+  const mineAudio = async (expression) => {
+    await context.mineEntry(expression, '', [], [], [], expression, 0, '');
+    return calls.filter((c) => c.name === 'mineEntry').pop().payload.audio;
+  };
+  return { context, calls, host, show, menuFor, pick, mineAudio };
+}
+
+async function testMiningUsesPickedWordAudio() {
+  const t = loadWordAudioPick();
+  t.show('猫');
+  assert.equal(await t.mineAudio('猫'), 'default-猫', 'nothing picked → source order');
+
+  const menu = t.menuFor('猫');
+  assert.deepEqual(menu.children.map((c) => c.attributes['aria-checked']), ['false', 'false']);
+  t.pick(menu, 1);
+  assert.equal(await t.mineAudio('猫'), 'fresh-bob', 'the picked pronunciation is re-resolved');
+  const request = t.calls.filter((c) => c.name === 'resolveWordAudio').pop().payload;
+  assert.equal(request.expression, '猫');
+  assert.equal(request.dictionary, 'dict');
+  assert.equal(JSON.stringify(request.audioChoice),
+    JSON.stringify({ sourceIndex: '1', variant: 'bob', variantIndex: '1' }));
+  assert.deepEqual(t.menuFor('猫').children.map((c) => c.attributes['aria-checked']),
+    ['false', 'true'], 'reopening the menu marks the current pick');
+
+  // 单击 ♪ 仍播默认源；选过之后也不把选中的写进播放缓存。
+  assert.equal(await t.context.resolveCachedAudioUrl(
+    t.context.wordAudioRequestOf(t.context.window.lookupEntries[0]), 0), 'default-猫');
+
+  t.host.resolve = () => null;
+  assert.equal(await t.mineAudio('猫'), 'http://h/bob?old',
+    'a failed re-resolve keeps the picked clip instead of silently switching source');
+
+  t.host.resolve = (r) => `default-${r.expression}`;
+  assert.equal(await t.context.mineEntry('犬', '', [], [], [], '犬', 0, ''), true);
+  assert.equal(t.calls.pop().payload.audio, 'default-犬',
+    'another word at the same index never inherits the pick');
+}
+
+async function testPickedWordAudioClearedOnNewLookup() {
+  const t = loadWordAudioPick();
+  t.show('猫');
+  const staleMenu = t.menuFor('猫');
+  t.pick(staleMenu, 1);
+  t.show('猫');
+  assert.equal(await t.mineAudio('猫'), 'default-猫', 'a new lookup starts without a pick');
+  t.pick(staleMenu, 1);
+  assert.equal(await t.mineAudio('猫'), 'default-猫',
+    'a late click on the previous lookup\'s menu must not reach the new lookup');
+
+  // 组包途中换词：选择与请求在第一个 await 之前就取定。
+  t.pick(t.menuFor('猫'), 1);
+  const pending = t.mineAudio('猫');
+  t.show('犬');
+  assert.equal(await pending, 'fresh-bob');
+  const last = t.calls.filter((c) => c.name === 'resolveWordAudio').pop().payload;
+  assert.equal(last.expression, '猫');
+  assert.equal(await t.mineAudio('犬'), 'default-犬');
+}
+
+async function testPickedWordAudioWithoutIdentityOrWithBytes() {
+  const old = loadWordAudioPick([{ name: 'A', variant: '', url: 'http://h/a' }]);
+  old.show('猫');
+  old.pick(old.menuFor('猫'), 0);
+  assert.equal(await old.mineAudio('猫'), 'http://h/a', 'an old host carries no identity: use its URL');
+
+  const data = loadWordAudioPick([
+    { name: 'L', variant: '', url: 'data:audio/mpeg;base64,AA==', sourceIndex: '0', variantIndex: '0' }]);
+  data.show('猫');
+  data.pick(data.menuFor('猫'), 0);
+  assert.equal(await data.mineAudio('猫'), 'data:audio/mpeg;base64,AA==');
+  assert.equal(data.calls.some((c) => c.name === 'resolveWordAudio'), false);
+
+  const tts = loadWordAudioPick([{ name: 'TTS', variant: '', url: 'http://h/tts?old', sourceIndex: '-1' }]);
+  tts.show('猫');
+  tts.pick(tts.menuFor('猫'), 0);
+  assert.equal(await tts.mineAudio('猫'), 'default-猫', 'not a configured source: re-resolve as usual');
+}
+
+(async () => {
+  await testMiningUsesPickedWordAudio();
+  await testPickedWordAudioClearedOnNewLookup();
+  await testPickedWordAudioWithoutIdentityOrWithBytes();
+})().then(
+  () => console.log('picked word audio tests passed'),
+  (error) => {
+    process.stderr.write(`${error && error.stack || error}\n`);
+    process.exitCode = 1;
+  },
+);

@@ -274,6 +274,39 @@ async function resolveCachedAudioUrl(request, entryIndex) {
     return url;
 }
 
+// 本轮查词里用户在「选择音频源」菜单明确点过的发音（反馈 JIzK04ifXB）：制卡优先用它。
+// 键 = audioCacheKey(请求)（与下标无关，别的词条取不到），值 = 列表里的那一项。换词时
+// 整个 Map 换新（resetSelectedWordAudio）：菜单闭包持有的是它打开那一轮的 Map，旧菜单
+// 迟到的点击只写进已作废的那个，进不了新词。
+let selectedWordAudio = new Map();
+
+function resetSelectedWordAudio() {
+    selectedWordAudio = new Map();
+}
+
+// 带上选过的那条发音的身份，宿主据此只重新解析那一个源。没选过 / 这一条不对应已配置源
+// （TTS 兜底、别的设备给的默认一条，下标 -1）时就是原请求。
+function wordAudioRequestWithChoice(request, choice) {
+    if (!choice || !(Number.parseInt(choice.sourceIndex, 10) >= 0)) return request;
+    return {
+        ...request,
+        audioChoice: {
+            sourceIndex: String(choice.sourceIndex),
+            variant: String(choice.variant || ''),
+            variantIndex: String(choice.variantIndex || '0'),
+        },
+    };
+}
+
+// 制卡用的选中发音：data: 自带字节，直接用；其余按身份现解析（令牌会过期，TODO-766），
+// 解析不出退回点选时的那条 URL，不悄悄换成别的源。旧宿主的列表不带身份，也用原 URL。
+async function resolveSelectedAudioUrl(request, choice) {
+    if (/^data:/i.test(choice.url) ||
+        !Number.isInteger(Number.parseInt(choice.sourceIndex, 10))) return choice.url;
+    const audioRequest = wordAudioRequestWithChoice(request, choice);
+    return await fetchAudioUrl(audioRequest) || choice.url;
+}
+
 let currentAudio = null;
 let lastSelection = '';
 let currentDictionaryMedia = null;
@@ -3179,6 +3212,16 @@ function constructSingleFrequenciesHtml(frequencies) {
 // 别的词条的普通「+」组包也会读到同一份偏移，两张卡都带了裁剪。
 async function buildMinePayload(expression, reading, frequencies, pitches, rules, matched, entryIndex, popupSelectionText, miningOverrides) {
     const idx = entryIndex || 0;
+    // 与 ♪ 同一个请求（同一词条、同一缓存键），连同用户选过的发音一起在第一个 await 之前
+    // 取定：组包途中换了词，下标指向的已是别的词条。下标对应的不是这个词条时（宿主直接
+    // 调制卡、已换词）用参数凑一个，仍经同一个构造点。
+    const lookupEntry = window.lookupEntries?.[idx];
+    const entryMatches = !!lookupEntry && lookupEntry.expression === expression &&
+        (lookupEntry.reading || '') === (reading || '');
+    const audioRequest = wordAudioRequestOf(
+        entryMatches ? lookupEntry : { expression, reading, matched });
+    const audioKey = audioCacheKey(audioRequest);
+    const selectedAudio = selectedWordAudio.get(audioKey);
     const furiganaPlain = constructFuriganaPlain(expression, reading);
     currentExportImageSizes = await probeExportImageSizes(idx);
     currentDictionaryMedia = new Map();
@@ -3224,13 +3267,12 @@ async function buildMinePayload(expression, reading, frequencies, pitches, rules
     const phoneticTranscriptions =
         constructPhoneticTranscriptionsHtml(normalizedPitches);
 
-    // 与 ♪ 同一个请求（同一词条、同一缓存键）。下标对应的词条不在时（宿主直接调制卡）
-    // 用参数凑一个，仍经同一个构造点。
-    const audioRequest = wordAudioRequestOf(
-        window.lookupEntries?.[idx] || { expression, reading, matched });
-    const audioKey = audioCacheKey(audioRequest);
     let audio = '';
-    if (window.audioSources?.length && window.needsAudio) {
+    if (selectedAudio) {
+        // 不写进播放缓存：单击 ♪ 仍播默认源。
+        audio = window.needsAudio
+            ? await resolveSelectedAudioUrl(audioRequest, selectedAudio) : selectedAudio.url;
+    } else if (window.audioSources?.length && window.needsAudio) {
         // TODO-766: mining must NOT reuse the playback cache. A remote host signs
         // the audio file URL with a short-lived token (5 min). Playback resolves
         // and plays it immediately so the token is still fresh, but mining can
@@ -7332,8 +7374,8 @@ function createAudioButton(entry, entryIndex) {
 // `listWordAudioSources(wordAudioRequestOf(entry))` → `[{name, variant, url}]` 取得：
 // app 内 / app 外由 Dart 逐源解析（listWordAudioWebViewChoices），扩展经 background
 // 打 /api/lookup/audio/list。旧宿主没有这根桥（抛错 / 回 null）时菜单退化为只列
-// 默认源一项，绝不报错。选中项只用于本次播放：制卡仍按 TODO-766 现解析默认源
-// （没有「制卡用指定音频」的既有桥，不在这里发明）。
+// 默认源一项，绝不报错。点过的那项记为本轮该词的选中发音（selectedWordAudio），制卡与
+// 「高级制卡」都用它，换词即清；单击 ♪ 仍播默认源。
 // 菜单挂在 __fushiOverlayParent() 顶层（与 .audio-hint 同一套 fixed 定位），开着时
 // 记一层 __fushiPopupModalDepth，让宿主键桥（BUG-1347）把方向键 / Esc 让给菜单。
 let __fushiAudioMenu = null; // { menu, button, modal, onDocPointerDown, generation }
@@ -7360,7 +7402,7 @@ async function fetchAudioSourceChoices(request) {
     }
     // 旧宿主没有列表桥：退化成只列默认源。
     const url = await fetchAudioUrl(request);
-    return url ? [{ name: '', variant: '', url }] : [];
+    return url ? [{ name: '', variant: '', url, sourceIndex: '-1' }] : [];
 }
 
 function closeAudioSourceMenu(restoreFocus) {
@@ -7629,7 +7671,18 @@ function audioMenuShowsSource(choices) {
     return names.size > 1;
 }
 
-function renderAudioSourceMenuItems(menu, button, choices, reading) {
+// 重新打开菜单时列表是新拉的、令牌 URL 已换：按身份认，没有身份（旧宿主）才比 URL。
+function isSameAudioChoice(a, b) {
+    if (!a || !b) return false;
+    if (a.sourceIndex === undefined || b.sourceIndex === undefined) return a.url === b.url;
+    return ['sourceIndex', 'variant', 'variantIndex']
+        .every((k) => String(a[k] ?? '') === String(b[k] ?? ''));
+}
+
+function renderAudioSourceMenuItems(menu, button, choices, request) {
+    const selections = selectedWordAudio;
+    const selectionKey = audioCacheKey(request);
+    const selected = selections.get(selectionKey);
     menu.removeAttribute('aria-busy');
     menu.textContent = '';
     if (!choices.length) {
@@ -7647,12 +7700,13 @@ function renderAudioSourceMenuItems(menu, button, choices, reading) {
     choices.forEach((choice, i) => {
         const item = el('button', {
             className: 'fushi-audio-menu-item',
-            role: 'menuitem',
+            role: 'menuitemradio',
             tabIndex: -1,
             type: 'button',
         });
         item.dataset.audioIndex = String(i);
-        const label = audioMenuItemLabel(choice, reading, showSource);
+        item.setAttribute('aria-checked', String(isSameAudioChoice(selected, choice)));
+        const label = audioMenuItemLabel(choice, request.reading, showSource);
         item.title = label.secondary ? label.primary + ' — ' + label.secondary : label.primary;
         item.appendChild(el('span', {
             className: 'fushi-audio-menu-name',
@@ -7667,6 +7721,7 @@ function renderAudioSourceMenuItems(menu, button, choices, reading) {
         item.addEventListener('click', async (e) => {
             e.preventDefault();
             e.stopPropagation();
+            selections.set(selectionKey, choice);
             closeAudioSourceMenu(true);
             if (!await playWordAudio(choice.url)) showAudioError(button);
         });
@@ -7728,7 +7783,7 @@ async function openAudioSourceMenu(button, request, options) {
 
     const choices = await fetchAudioSourceChoices(request);
     if (!__fushiAudioMenu || __fushiAudioMenu.generation !== generation) return;
-    renderAudioSourceMenuItems(menu, button, choices, request.reading);
+    renderAudioSourceMenuItems(menu, button, choices, request);
     positionAudioSourceMenu(menu, button);
     const items = audioMenuItems(menu);
     if (items.length && (options && options.focusFirst)) {
@@ -8780,11 +8835,12 @@ function createEntryHeader(entry, idx) {
                 // 点第一个词条的按钮（用户在第 2+ 个词条上点，看到的就是「没反应」）。
                 // entryIndex / matched / expression / reading 是词条身份（app 外覆盖窗转交主窗时
                 // 按它们找回同一词条，reading 必须是原值）；wordAudio 是对话框单词音频分区的请求，
-                // 同样只由 wordAudioRequestOf 构造（BUG-5946）。
+                // 同样只由 wordAudioRequestOf 构造（BUG-5946），选过发音时带上它的身份。
                 if (advancedMining) {
+                    const wordAudio = wordAudioRequestOf(entry);
                     __fushiPopupBridge.callHandler(
                         'openAdvancedMining',
-                        { entryIndex: idx, matched: matched, expression: expression, reading: reading || '', wordAudio: wordAudioRequestOf(entry) });
+                        { entryIndex: idx, matched: matched, expression: expression, reading: reading || '', wordAudio: wordAudioRequestWithChoice(wordAudio, selectedWordAudio.get(audioCacheKey(wordAudio))) });
                 } else {
                     __fushiPopupBridge.callHandler(
                         'openSentenceContextModal',
@@ -12009,6 +12065,8 @@ window.renderPopup = function() {
     if (typeof fushiResetDictMediaInk === 'function') fushiResetDictMediaInk();
     // 上一轮解析出的单词音频 URL 随换代作废：音频源设置可能已改（BUG-6162）。
     resetAudioUrlCache();
+    // 上一轮明确选过的发音只属于上一轮的词。
+    resetSelectedWordAudio();
     // 换词重渲染：上一个词的音频源菜单随旧 DOM 作废。
     if (typeof closeAudioSourceMenu === 'function') closeAudioSourceMenu(false);
     // 灯箱挂在 __fushiOverlayParent()（词条容器之外），换 innerHTML 摘不掉它：上一个词的

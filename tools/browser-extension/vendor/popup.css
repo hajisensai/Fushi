@@ -1152,6 +1152,12 @@ html.global-lookup .mine-button:not(:disabled) {
     outline: none;
 }
 
+/* 本轮为这个词选过的发音（制卡用它）。 */
+.fushi-audio-menu-item[aria-checked="true"] {
+    background: color-mix(in srgb, var(--md-primary, var(--primary-color)) 14%, transparent);
+    color: var(--md-primary, var(--primary-color));
+}
+
 .fushi-audio-menu-item[aria-disabled="true"] {
     cursor: default;
     opacity: 0.6;
@@ -1241,7 +1247,8 @@ html.global-lookup .mine-button:not(:disabled) {
 }
 
 .fushi-audio-menu.is-eink .fushi-audio-menu-item:hover,
-.fushi-audio-menu.is-eink .fushi-audio-menu-item:focus-visible {
+.fushi-audio-menu.is-eink .fushi-audio-menu-item:focus-visible,
+.fushi-audio-menu.is-eink .fushi-audio-menu-item[aria-checked="true"] {
     background: var(--text-color);
     color: var(--background-color);
 }
@@ -3848,6 +3855,11 @@ html.fushi-m3e .fushi-audio-menu-item:hover,
 html.fushi-m3e .fushi-audio-menu-item:focus-visible {
     color: var(--md-sys-color-on-tertiary-container);
     background: var(--md-sys-color-tertiary-container);
+}
+
+html.fushi-m3e .fushi-audio-menu-item[aria-checked="true"] {
+    color: var(--md-sys-color-on-secondary-container);
+    background: var(--md-sys-color-secondary-container);
 }
 
 html.fushi-m3e .fushi-audio-menu-item[aria-disabled="true"] {
