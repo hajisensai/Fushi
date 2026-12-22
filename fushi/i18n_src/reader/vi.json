@@ -241,6 +241,7 @@
   "reader_stats_last_7_days": "7 ngày qua",
   "reader_stats_lookups": "Lượt tra $n",
   "reader_stats_pages_per_hour": "$n trang/giờ",
+  "reader_stats_paused_hint": "Đã tạm dừng thống kê đọc. Chạm để tiếp tục",
   "reader_stats_position": "Vị trí đọc",
   "reader_stats_position_book": "Sách",
   "reader_stats_position_chapter": "Chương",

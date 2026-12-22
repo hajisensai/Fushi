@@ -241,6 +241,7 @@
   "reader_stats_last_7_days": "7 hari terakhir",
   "reader_stats_lookups": "Pencarian $n",
   "reader_stats_pages_per_hour": "$n halaman/jam",
+  "reader_stats_paused_hint": "Statistik membaca dijeda. Ketuk untuk melanjutkan",
   "reader_stats_position": "Posisi membaca",
   "reader_stats_position_book": "Buku",
   "reader_stats_position_chapter": "Bab",

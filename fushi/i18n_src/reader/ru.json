@@ -241,6 +241,7 @@
   "reader_stats_last_7_days": "Последние 7 дней",
   "reader_stats_lookups": "Поисков: $n",
   "reader_stats_pages_per_hour": "$n стр./ч",
+  "reader_stats_paused_hint": "Статистика чтения приостановлена. Нажмите, чтобы продолжить",
   "reader_stats_position": "Позиция чтения",
   "reader_stats_position_book": "Книга",
   "reader_stats_position_chapter": "Глава",

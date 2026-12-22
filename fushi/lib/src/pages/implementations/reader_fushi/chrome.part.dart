@@ -3835,9 +3835,32 @@ extension _ReaderChrome on _ReaderFushiPageState {
         ? () => _handleFloatingChromeReveal()
         : _toggleChrome,
     // 计时段 = 手动暂停 / 继续；字数 / 字每时 / 进度 = 打开统计浮层。
+    statsPaused: _studyClock.needsManualResume,
     onTapTracker: _studyClock.toggleManualPause,
     onTapProgress: _openReadingStatistics,
   );
+
+  /// 手动暂停统计的常驻提示：读数行不在屏上时（悬浮态控制栏收起、四个读数全关）自己
+  /// 画在读数行平时所在的屏底右角，坐在此刻画着的底部 chrome 之上。不占正文预留——暂停 /
+  /// 继续不能让正文重排。点它继续计时。
+  Widget _buildStatsPausedBadge() {
+    if (!_statsPausedBadgeShouldPaint) return const SizedBox.shrink();
+    final double chrome = popupBottomReserve;
+    return Positioned(
+      right: MediaQuery.viewPaddingOf(context).right + 4,
+      bottom: chrome > 0 ? chrome : _viewport.bottomInset,
+      // BUG-1692：与状态行同一条约束，排在 WebView 之后绘制的层自带 RepaintBoundary。
+      child: RepaintBoundary(
+        child: ReaderStatsPausedBadge(
+          key: const ValueKey<String>('fushi_stats_paused_badge'),
+          color: _themeTextColor(),
+          size: kReaderStatsPausedBadgeStandaloneSize,
+          iconSize: 20,
+          onPressed: _studyClock.toggleManualPause,
+        ),
+      ),
+    );
+  }
 
   // ── 常驻页眉 / 页脚（反馈 JONk4qmF8V）──────────────────────────────
 
@@ -4041,6 +4064,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     showChars: ReaderFushiSource.instance.showSessionChars,
     showSpeed: ReaderFushiSource.instance.showCharsPerHour,
     textColor: _themeTextColor(),
+    statsPaused: _studyClock.needsManualResume,
     onToggleTimer: _studyClock.toggleManualPause,
     onOpenStats: _openReadingStatistics,
   );

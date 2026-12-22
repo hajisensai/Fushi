@@ -241,6 +241,7 @@
   "reader_stats_last_7_days": "Letzte 7 Tage",
   "reader_stats_lookups": "Nachschlagen $n",
   "reader_stats_pages_per_hour": "$n Seiten/h",
+  "reader_stats_paused_hint": "Lesestatistik pausiert. Zum Fortsetzen tippen",
   "reader_stats_position": "Leseposition",
   "reader_stats_position_book": "Buch",
   "reader_stats_position_chapter": "Kapitel",

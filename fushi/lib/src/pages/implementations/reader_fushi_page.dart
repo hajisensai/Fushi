@@ -2369,6 +2369,18 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     persistent: _statusFooterPersistent,
   );
 
+  /// 「统计已手动暂停」提示此刻是否要自己画（[readerStatsPausedBadgeStandalone]）；读数行
+  /// 或播放条右端的读数在屏上时由它们画。
+  bool get _statsPausedBadgeShouldPaint => readerStatsPausedBadgeStandalone(
+    paused: _studyClock.needsManualResume,
+    hasEverLoaded: _hasEverLoaded,
+    footerVisible: _statusFooterShouldPaint,
+    inlineStatusPainted:
+        _playbackStatusInline &&
+        _bottomBarShouldPaint &&
+        _audiobook.controller != null,
+  );
+
   /// 状态行**画出来**占的底部带高（悬浮态唤出时 28px，收起时 0），是底栏在窄屏
   /// 坐落的高度；与 [_statusFooterBand]（预留口径）的区别只在悬浮态。
   double get _statusFooterPaintedBand => readerStatusFooterBandHeight(
@@ -4111,6 +4123,10 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
                           _coveredByLyricsOverlay(
                             'status_footer',
                             _buildStatusFooter(),
+                          ),
+                          _coveredByLyricsOverlay(
+                            'stats_paused',
+                            _buildStatsPausedBadge(),
                           ),
                           _coveredByLyricsOverlay(
                             'status_header',

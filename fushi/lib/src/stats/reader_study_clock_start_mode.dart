@@ -96,6 +96,10 @@ class ReaderStudyClockStartGate {
   /// 是否仍在等首次翻页自动起表。
   bool get awaitingFirstTurn => _awaitingFirstTurn;
 
+  /// 不去手动恢复就一直不计：要在阅读页常驻提示（拍板 AlLTnbhJ1o-hint）。「翻页后开始」
+  /// 还在等首次翻页时会自己起表，不提示。
+  bool get needsManualResume => _manualPause && !_awaitingFirstTurn;
+
   /// 用户手动停 / 续；返回翻转后的暂停态。
   bool toggleManualPause() {
     _awaitingFirstTurn = false;

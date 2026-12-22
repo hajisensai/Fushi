@@ -241,6 +241,7 @@
   "reader_stats_last_7_days": "近 7 天",
   "reader_stats_lookups": "查詞 $n",
   "reader_stats_pages_per_hour": "$n 頁/時",
+  "reader_stats_paused_hint": "閱讀統計已暫停，點按繼續計時",
   "reader_stats_position": "閱讀位置",
   "reader_stats_position_book": "全書",
   "reader_stats_position_chapter": "本章",
