@@ -183,6 +183,17 @@ void main() {
       greaterThan(createPool),
       reason: 'active pool must be retained immediately after creation',
     );
+    // Release builds erase assert. A failed factory call must leave the
+    // registry and bridge untouched, with no COM dispatch through a null pool.
+    final String beforeRetain = compactCode(
+      createBody.substring(createPool, activeRetain),
+    );
+    expect(
+      methodBody(beforeRetain, 'if(!lifetime->frame_pool)'),
+      contains('returnfalse;'),
+    );
+    expect(beforeRetain, isNot(contains('lifetime->frame_pool->')));
+    expect(beforeRetain, isNot(contains('frame_pool_lifetime_=')));
     expect(
       startPump,
       greaterThan(startCapture),
