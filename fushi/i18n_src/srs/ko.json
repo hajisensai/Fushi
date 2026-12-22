@@ -1529,6 +1529,8 @@
   "srs_stats_kind_suspended": "일시 중지됨",
   "srs_stats_kind_young": "미숙련",
   "srs_stats_knowledge": "추정 지식량",
+  "srs_stats_language_all": "All source languages",
+  "srs_stats_language_unknown": "Unknown language",
   "srs_stats_mature_growth": "시간에 따른 숙련 카드",
   "srs_stats_mean": "평균",
   "srs_stats_median": "중앙값",

@@ -1134,7 +1134,14 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
       '|${options.mineShortcutAction?.name}';
   // BUG-2158：所有显示偏好的注入和命中判据都消费同一份快照，新增设置
   // 自动进入 key。字体产物和大样式串只按身份比，不放进逐值比较的列表。
+  // 只接受词典自己声明或用户明确设置的词头语言，不把界面/全局默认当出处。
+  final String sourceLanguagesJson = jsonEncode(<String, String>{
+    for (final Dictionary dictionary in appModel.lookupViewDictionaries)
+      if (dictionary.effectiveSourceLanguage case final String language)
+        dictionary.name: language,
+  });
   final List<Object> memoKey = <Object>[
+    sourceLanguagesJson,
     themeVarsJs,
     fontStyle.cacheKey,
     appModel.popupDictionary.popupUiScale,
@@ -1311,6 +1318,7 @@ $tocI18nJs
     window.__fushiHeaderButtons = $headerButtonsJson;
     // 复习模块开关：false ⇒ popup.js 不渲染复习词状态标记、不发 srsTermStatus 桥。
     // 浏览器扩展没有本注入通道 → undefined ⇒ 照问桥，由扩展 shim 按服务端 404 退避。
+    window.__fushiSourceLanguages = $sourceLanguagesJson;
     window.__fushiSrsEnabled = $srsEnabled;
     // 制卡目标 = Fushi 复习：↗ 与复习状态标记打开同一张笔记，popup.js 不再渲染 ↗。
     window.__fushiSrsMiningTarget = $srsMiningToReview;

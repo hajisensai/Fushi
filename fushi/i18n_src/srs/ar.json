@@ -1529,6 +1529,8 @@
   "srs_stats_kind_suspended": "معلّقة",
   "srs_stats_kind_young": "حديثة",
   "srs_stats_knowledge": "المعرفة المقدَّرة",
+  "srs_stats_language_all": "All source languages",
+  "srs_stats_language_unknown": "Unknown language",
   "srs_stats_mature_growth": "البطاقات الناضجة بمرور الوقت",
   "srs_stats_mean": "المتوسط",
   "srs_stats_median": "الوسيط",

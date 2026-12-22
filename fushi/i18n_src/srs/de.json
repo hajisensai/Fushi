@@ -1529,6 +1529,8 @@
   "srs_stats_kind_suspended": "Ausgesetzt",
   "srs_stats_kind_young": "Jung",
   "srs_stats_knowledge": "Geschätztes Wissen",
+  "srs_stats_language_all": "All source languages",
+  "srs_stats_language_unknown": "Unknown language",
   "srs_stats_mature_growth": "Ausgereifte Karten im Zeitverlauf",
   "srs_stats_mean": "Durchschnitt",
   "srs_stats_median": "Median",

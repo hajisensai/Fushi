@@ -1529,6 +1529,8 @@
   "srs_stats_kind_suspended": "Opgeschort",
   "srs_stats_kind_young": "Jong",
   "srs_stats_knowledge": "Geschatte kennis",
+  "srs_stats_language_all": "All source languages",
+  "srs_stats_language_unknown": "Unknown language",
   "srs_stats_mature_growth": "Volgroeide kaarten in de tijd",
   "srs_stats_mean": "Gemiddelde",
   "srs_stats_median": "Mediaan",

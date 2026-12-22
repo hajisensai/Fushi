@@ -1529,6 +1529,8 @@
   "srs_stats_kind_suspended": "一時停止",
   "srs_stats_kind_young": "未成熟",
   "srs_stats_knowledge": "推定習得量",
+  "srs_stats_language_all": "All source languages",
+  "srs_stats_language_unknown": "Unknown language",
   "srs_stats_mature_growth": "成熟カードの推移",
   "srs_stats_mean": "平均",
   "srs_stats_median": "中央値",

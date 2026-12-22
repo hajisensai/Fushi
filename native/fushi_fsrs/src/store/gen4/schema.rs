@@ -82,7 +82,8 @@ use rusqlite::{Connection, OptionalExtension};
 /// `purge_linked`；查词进摘要的标脏触发器 `dg_lookup_i` / `dg_lookup_d`，`digest.rs`）：只加对象，就地升级；40029 里已有的
 /// 查词行由 [install] 记成待重算补进摘要。40029 的形状不改写——它可能已随 debug / TestFlight 包进了用户的库，一个号只对应一种形状。
 /// 整批推送前每个改表的 PR 各自用分到的号。
-pub const SCHEMA: i64 = 40_030;
+/// 40031：显式出处语言派生表，不从词头或配置名猜语言。
+pub const SCHEMA: i64 = 40_031;
 
 /// 可以就地升到 [SCHEMA] 的旧号：从这些号到 [SCHEMA] 只**新增**表 / 索引 / 触发器（没改、没删任何已有对象），
 /// [install] 每次开库都跑的 `CREATE … IF NOT EXISTS` 补齐新对象、再写下 [SCHEMA]，就是完整的升级。新对象若是派生
@@ -93,7 +94,8 @@ pub const SCHEMA: i64 = 40_030;
 /// - 40027 → 40028：`rwkv_last` + `cards_gone_rwkv_last`（BUG-5525）。
 /// - 40028 → 40029：`lookup_ix` + `lookup_id` + `lookup_word`（查词事件）。
 /// - 40029 → 40030：`lookup_card` + `dg_lookup_i` + `dg_lookup_d`（查词彻底清除；已有查词行补进摘要见 [install]）。
-pub(crate) const ADDITIVE_FROM: &[i64] = &[40_027, 40_028, 40_029];
+/// - 40030 → 40031：note_languages。
+pub(crate) const ADDITIVE_FROM: &[i64] = &[40_027, 40_028, 40_029, 40_030];
 
 /// 查词进摘要（`digest.rs` `dg_lookup_*` 触发器、`dg_ix` 的 101 类）的第一个号；从更早的号就地升级时 [install] 补记。
 const LOOKUP_DIGEST_FROM: i64 = 40_030;
@@ -586,7 +588,7 @@ CREATE TABLE IF NOT EXISTS dg_dirty (
 ";
 
 /// 派生表的名字（每张都有 `col` 列）。
-pub(crate) const DERIVED_TABLES: [&str; 21] = [
+pub(crate) const DERIVED_TABLES: [&str; 22] = [
     "ent_ix",
     "reg_ix",
     "log_ix",
@@ -607,6 +609,7 @@ pub(crate) const DERIVED_TABLES: [&str; 21] = [
     "cards",
     "rwkv_last",
     "stats",
+    "note_languages",
     "anki_members",
 ];
 
@@ -701,7 +704,7 @@ pub(crate) fn check_ready(conn: &Connection) -> Result<(), String> {
 /// 平均剩下的行数；`WITHOUT ROWID` 表的主键那一行 `idx` = 表名。量级取样本库，数字只表达形状、不随数据更新：计划因此
 /// 是 schema 的函数，不因某台设备数据多少而变（`tests::lookups_with_a_key_never_walk_the_whole_collection` 钉住）。
 /// 对这个文件跑 `ANALYZE` / `PRAGMA optimize` 会把它们换成随数据变的统计——下次打开时 [install] 会写回来。
-const PLANNER_STATS: [(&str, &str, &str); 49] = [
+const PLANNER_STATS: [(&str, &str, &str); 50] = [
     ("alias_ix", "alias_canon", "1000000 1000000 2 1"),
     ("alias_ix", "alias_canon_any", "1000000 2"),
     ("alias_ix", "alias_ix", "1000000 1000000 1"),
@@ -735,6 +738,7 @@ const PLANNER_STATS: [(&str, &str, &str); 49] = [
     ("lookup_ix", "lookup_ix", "200000 200000 2 1 1"),
     ("lookup_ix", "lookup_word", "200000 200000 20 15 1 1"),
     ("media_ix", "media_ix", "100000 100000 1 1"),
+    ("note_languages", "note_languages", "50000 50000 1"),
     ("notes", "notes", "50000 50000 1"),
     ("notes", "notes_anki", "50000 50000 1"),
     ("notes", "notes_deck", "50000 50000 5000"),

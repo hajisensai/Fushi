@@ -1632,6 +1632,22 @@ void main() {
 
   test('出处转换：漫画 / 本地视频 / 在线视频 / 游戏 / 无定位', () {
     SrsSourceRef ref(AnkiMiningContext c) => srsSourceRefFromMiningContext(c);
+    final AnkiMiningContext context = AnkiMiningContext(sentence: 'hola');
+    expect(ref(context).data.containsKey('sourceLanguage'), isFalse);
+    expect(
+      srsSourceRefFromMiningContext(
+        context,
+        sourceLanguage: 'es-MX',
+      ).data['sourceLanguage'],
+      'es',
+    );
+    expect(
+      srsSourceRefFromMiningContext(
+        context,
+        sourceLanguage: 'und',
+      ).data.containsKey('sourceLanguage'),
+      isFalse,
+    );
     final SrsSourceRef manga = ref(
       AnkiMiningContext(
         sentence: '',
