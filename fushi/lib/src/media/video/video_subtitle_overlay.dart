@@ -11,7 +11,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:flutter/rendering.dart'
     show
-        BoxHitTestEntry,
         BoxHitTestResult,
         ContainerBoxParentData,
         ContainerRenderObjectMixin,
