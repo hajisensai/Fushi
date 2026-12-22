@@ -4727,6 +4727,7 @@ void _appleHomeTests() {
         'srs_timeline',
         'srs_export_apkg',
         'srs_note_types',
+        'srs_media_check',
       ]) {
         expect(find.byKey(ValueKey<String>(key)), findsOneWidget, reason: key);
       }

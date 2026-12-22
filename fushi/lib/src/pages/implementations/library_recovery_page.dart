@@ -25,13 +25,9 @@ import 'package:fushi/src/storage/orphan_book_recovery.dart';
 import 'package:fushi/src/storage/storage_usage_service.dart'
     show formatStorageBytes;
 import 'package:fushi/src/sync/auto_backup/auto_backup_controller.dart'
-    show
-        AutoBackupMirrorKind,
-        kRestorePointReasonReplace,
-        kRestorePointReasonSrsMigration,
-        kRestorePointReasonSyncDownload;
+    show AutoBackupMirrorKind;
 import 'package:fushi/src/sync/auto_backup/auto_backup_messages.dart'
-    show autoBackupErrorText;
+    show autoBackupErrorText, restorePointKindLabel;
 import 'package:fushi/src/sync/auto_backup/auto_backup_settings.dart'
     show autoBackupSupportsCustomFolder;
 import 'package:fushi/src/sync/auto_backup/restore_point_actions.dart';
@@ -326,31 +322,6 @@ List<MirroredRestorePoint> restorePointFolderOnlyCopies(
     for (final MirroredRestorePoint c in listing.points)
       if (!local.contains(c.id)) c,
   ];
-}
-
-/// 一行还原点的种类文案（纯函数，测试用）。
-String restorePointKindLabel(RestorePointEntry entry) {
-  switch (entry.source) {
-    case RestorePointEntrySource.preOverwrite:
-      return t.restore_points_kind_pre_overwrite;
-    case RestorePointEntrySource.databaseCheck:
-      return t.restore_points_kind_db_check;
-    case RestorePointEntrySource.store:
-      break;
-  }
-  return switch (entry.point!.kind) {
-    RestorePointKind.preUpdate => t.restore_points_kind_pre_update,
-    RestorePointKind.preRollback => t.restore_points_kind_pre_rollback,
-    RestorePointKind.scheduled => t.restore_points_kind_scheduled,
-    RestorePointKind.preOperation => switch (entry.point!.reason) {
-      kRestorePointReasonReplace => t.restore_points_kind_before_replace,
-      kRestorePointReasonSyncDownload =>
-        t.restore_points_kind_before_sync_download,
-      kRestorePointReasonSrsMigration =>
-        t.restore_points_kind_before_srs_migration,
-      _ => t.restore_points_kind_before_operation,
-    },
-  };
 }
 
 IconData _kindIcon(RestorePointEntry entry) => switch (entry.source) {

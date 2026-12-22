@@ -572,6 +572,20 @@ class RestorePointStore {
     return out;
   }
 
+  /// [list] 跳过的、元数据在却读不出来（坏了，或更新的版本写的）的还原点目录。没有元数据的是没写完
+  /// 的残留，永远还原不了，不算。[root] 不存在 = 没有；列不出来就抛。
+  List<String> unreadablePointDirectories() {
+    final Directory dir = Directory(root);
+    if (!dir.existsSync()) return const <String>[];
+    return <String>[
+      for (final FileSystemEntity e in dir.listSync(followLinks: false))
+        if (e is Directory &&
+            File(p.join(e.path, kRestorePointMetaFileName)).existsSync() &&
+            RestorePoint.tryRead(e.path) == null)
+          e.path,
+    ];
+  }
+
   static int _newestFirst(RestorePoint a, RestorePoint b) {
     final int byTime = b.createdAtMs.compareTo(a.createdAtMs);
     return byTime != 0 ? byTime : b.id.compareTo(a.id);

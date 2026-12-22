@@ -42,6 +42,10 @@ const String kSrsDatabaseFileName = 'srs.db';
 /// 新代复习库的文件名（native/fushi_fsrs/src/store/gen4/files.rs `GEN4_FILE`）。
 const String kSrsGen4DatabaseFileName = 'srs4.db';
 
+/// 覆盖还原换下来的本机复习库回退副本的名字前缀（与活库同目录，后接 `<时间>[-序号]`）。
+const String kSrsGen4RollbackCopyPrefix =
+    '$kSrsGen4DatabaseFileName.pre-restore-';
+
 /// [StorageRootId] 下没登记成区域的直接子项的可删性（枚举本身在 fushi_core，可删性是
 /// 存储页的概念，留在引擎）。
 extension StorageRootDeletability on StorageRootId {
