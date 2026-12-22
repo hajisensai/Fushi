@@ -28,6 +28,8 @@ import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/mining/after_mining_popup_action.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/prefs/app_pref_keys.dart'
+    show kLearningAudioDuckOthersPref;
 import 'package:fushi/src/reader/reader_settings.dart' show FontTarget;
 import 'package:fushi/src/settings/audio_sources_cli.dart'
     show listAudioSourcesForCli;
@@ -51,6 +53,8 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/content_language_picker.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/misc/learning_audio_ducking.dart'
+    show learningAudioDuckingApplicability;
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/lookup/hover_lookup_modifier.dart';
 import 'package:fushi/src/reader/reader_view_mode.dart';
@@ -1287,6 +1291,23 @@ SettingsDestination buildLookupDestination() {
               notifyReaderSettingsChanged(settingsContext);
             },
             defaultValue: 100,
+          ),
+          SettingsSwitchItem(
+            id: 'lookup.audio_duck_others',
+            applicability: learningAudioDuckingApplicability,
+            title: t.lookup_audio_duck_others,
+            subtitle: t.lookup_audio_duck_others_hint,
+            icon: Icons.volume_down_outlined,
+            value: (SettingsContext settingsContext) =>
+                settingsContext.prefs.get(kLearningAudioDuckOthersPref),
+            onChanged: (SettingsContext settingsContext, bool value) async {
+              await settingsContext.prefs.set(
+                kLearningAudioDuckOthersPref,
+                value,
+              );
+              settingsContext.refresh();
+            },
+            defaultValue: false,
           ),
           SettingsSwitchItem(
             id: 'lookup.pause_on_lookup',

@@ -14,6 +14,8 @@
   "lookup_after_mining_manga": "Na het maken van een kaart in manga",
   "lookup_after_mining_music": "Na het maken van een kaart in muziek",
   "lookup_after_mining_video": "Na het maken van een kaart in video's",
+  "lookup_audio_duck_others": "Lower other audio during learning audio",
+  "lookup_audio_duck_others_hint": "Quiets other apps while a word pronunciation or review card audio plays, then restores them. Not applied while Fushi is playing an audiobook, video or music.",
   "lookup_audio_volume": "Volume opzoekaudio",
   "lookup_block_capture": "Schermopname blokkeren",
   "lookup_block_capture_hint": "Sluit het opzoek- en klembordpopupvenster uit van schermafbeeldingen, schermopnames en livestreaming (Windows / macOS). Schakel dit uit om schermafbeeldingen, opnames en streaming het opzoekpopup te laten vastleggen.",

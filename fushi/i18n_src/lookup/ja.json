@@ -14,6 +14,8 @@
   "lookup_after_mining_manga": "マンガでカード作成後",
   "lookup_after_mining_music": "音楽でカード作成後",
   "lookup_after_mining_video": "動画でカード作成後",
+  "lookup_audio_duck_others": "Lower other audio during learning audio",
+  "lookup_audio_duck_others_hint": "Quiets other apps while a word pronunciation or review card audio plays, then restores them. Not applied while Fushi is playing an audiobook, video or music.",
   "lookup_audio_volume": "辞書音声の音量",
   "lookup_block_capture": "画面キャプチャをブロック",
   "lookup_block_capture_hint": "検索ポップアップとクリップボードポップアップウィンドウをスクリーンショット、画面録画、ライブ配信から除外します（Windows / macOS）。オフにすると、スクリーンショットや録画・配信でポップアップがキャプチャされるようになります。",

@@ -62,6 +62,15 @@ const PrefKey<bool> kReviewAppBadgePref = PrefKey<bool>(
   kind: PrefKind.setting,
 );
 
+/// iOS：播放单词发音 / 复习卡音频时压低其他 app 的声音（`learning_audio_ducking.dart`）。
+/// 只有 iOS 起作用，是这台设备与别的 app 怎么共用声音的事，不同步、不随 Profile。
+const PrefKey<bool> kLearningAudioDuckOthersPref = PrefKey<bool>(
+  'learning_audio_duck_others',
+  defaultValue: false,
+  policy: PrefPolicy.unscoped,
+  kind: PrefKind.setting,
+);
+
 /// Windows 上点关闭按钮 / Alt+F4 时把主窗口收进托盘而不是退出（`desktop_tray.dart`）。
 /// 根组件按键订阅它（`prefProvider`）来同步托盘菜单，不靠全局广播。进备份、不跨设备同步、
 /// 不随 Profile（`desktop_` 设备通道形状：别的平台没有托盘，关窗行为是这台电脑的事，
@@ -273,6 +282,7 @@ enum LibraryLanding {
 final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   for (final LibraryLanding landing in LibraryLanding.values) landing.key,
   kDesktopCloseToTrayPref,
+  kLearningAudioDuckOthersPref,
   kYoutubeSubscriptionsPref,
   kFloatingBallSizePref,
   kFloatingBallIdleOpacityPref,

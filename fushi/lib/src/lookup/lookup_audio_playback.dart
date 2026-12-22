@@ -13,7 +13,9 @@ import 'package:fushi/src/models/audio_source_config.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/profile/profile_settings_view.dart';
 import 'package:fushi/src/utils/misc/audio_mime.dart';
+import 'package:fushi/src/utils/misc/desktop_audio_playback.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/misc/learning_audio_ducking.dart';
 import 'package:fushi/src/utils/misc/local_audio_db.dart'
     show LocalAudioUnavailableError, LocalAudioUnavailableReason;
 import 'package:fushi/src/utils/misc/system_tts.dart'
@@ -452,11 +454,42 @@ Future<bool> playResolvedLookupAudio(
     }
   }
 
+  if (playInWebView != null && learningAudioDuckingEnabledReader()) {
+    return _playDuckedLookupAudio(
+      ref,
+      label: label,
+      playInWebView: playInWebView,
+    );
+  }
+
   debugLookupAudioRouteObserver?.call(LookupAudioRoute.hostPlayer, label);
   return await TtsChannel.instance.playAudioRef(
     ref,
     volume: ReaderFushiSource.instance.lookupAudioVolumeGain,
   );
+}
+
+/// [playResolvedLookupAudio] 在 iOS 开了「压低其他音频」时的走法：宿主播放器先播（只有它
+/// 能压低别家），AVPlayer 解不了的编码（Ogg / Opus 等）退回弹窗 `<audio>`，与手动 ♪
+/// （popup.js `playWordAudio`）同样的兜底。期间被停掉的（关了弹窗）不再出声。
+Future<bool> _playDuckedLookupAudio(
+  String ref, {
+  required String label,
+  required Future<bool> Function(String url) playInWebView,
+}) async {
+  final int stops = DesktopAudioPlayback.stopGeneration;
+  debugLookupAudioRouteObserver?.call(LookupAudioRoute.hostPlayer, label);
+  if (await TtsChannel.instance.playAudioRef(
+    ref,
+    volume: ReaderFushiSource.instance.lookupAudioVolumeGain,
+  )) {
+    return true;
+  }
+  if (stops != DesktopAudioPlayback.stopGeneration) return false;
+  final String? url = await audioRefToWebViewUrl(ref);
+  if (url == null || url.isEmpty || !await playInWebView(url)) return false;
+  debugLookupAudioRouteObserver?.call(LookupAudioRoute.webView, label);
+  return true;
 }
 
 /// [playResolvedLookupAudio] 这次把单词音频交给了谁。
@@ -484,7 +517,12 @@ debugLookupAudioRouteObserver;
 ///
 /// 只在 Android **主引擎**为真：原生播放器只注册在主 Activity 的引擎上，弹窗词典 /
 /// 悬浮词典的副引擎仍走 WebView `<audio>`（见 [TtsChannel.hostPlaybackRegistered]）。
-bool get lookupWordAudioPlaysNatively => TtsChannel.hostPlaybackRegistered;
+///
+/// iOS 上用户开了「播放学习语音时压低其他音频」也为真（反馈 L07-XukxxG）：WKWebView 的
+/// `<audio>` 用 WebKit 自己管的会话，压低不了别家；要走宿主播放器才能按
+/// [LearningAudioDucking] 压低并在播完恢复。
+bool get lookupWordAudioPlaysNatively =>
+    TtsChannel.hostPlaybackRegistered || learningAudioDuckingEnabledReader();
 
 /// 弹窗 `playWordAudioNative` 桥的落地：把 popup.js 手里的可播 URL（远端
 /// `http(s)://`、本地文件转成的 `data:` URL，见 [audioRefToWebViewUrl]；或词典

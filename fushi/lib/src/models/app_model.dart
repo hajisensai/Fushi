@@ -149,6 +149,12 @@ import 'package:fushi/src/utils/components/section_tab_order.dart'
         sectionTabOrderAppFallback;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/misc/learning_audio_ducking.dart'
+    show effectiveLearningAudioDucking, learningAudioDuckingEnabledReader;
+import 'package:fushi/src/prefs/app_pref_keys.dart'
+    show kLearningAudioDuckOthersPref;
+import 'package:fushi/src/settings/setting_applicability.dart'
+    show SettingApplicabilityInputs;
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
@@ -4376,6 +4382,11 @@ class AppModel
     // 导入 / 归组后的合集 AI 排序（自动路径）按偏好里的 AI 指派决定发不发请求；
     // 每次现取，设置页改了立即生效。弹窗进程不装，自动路径在那边是 no-op。
     installCollectionAiOrderSettings(loadedPrefs);
+    // iOS「播放学习语音时压低其他音频」：开播时现取。
+    learningAudioDuckingEnabledReader = () => effectiveLearningAudioDucking(
+      SettingApplicabilityInputs(modules: moduleVisibility, prefs: loadedPrefs),
+      loadedPrefs.get(kLearningAudioDuckOthersPref),
+    );
     // 音乐列表 / 网格的「色块 / 列表」样式记忆（按视图种类分键）读写这份仓库。
     MusicViewStyleStore.instance.bind(loadedPrefs);
     LibrarySectionHistory.bind(loadedPrefs);
