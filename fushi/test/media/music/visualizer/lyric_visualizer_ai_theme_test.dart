@@ -357,6 +357,69 @@ void main() {
       expect(c.status, LyricVisualizerAiThemeStatus.failed);
       expect(gen.calls, 0);
     });
+
+    test('BUG-6313：歌词未落定前不触发自动生成；歌词到达后带真实歌词生成一次', () async {
+      final _Gen gen = _Gen();
+      final LyricVisualizerAiThemeController c = make(
+        gen,
+        provider: _provider,
+        auto: true,
+      );
+      addTearDown(c.dispose);
+
+      await c.attach(
+        const LyricVisualizerAiThemeTrack(
+          uid: 'song-with-lyrics',
+          title: 'Star',
+          lyricsResolved: false,
+        ),
+      );
+      expect(gen.calls, 0);
+      expect(c.status, LyricVisualizerAiThemeStatus.idle);
+
+      await c.attach(
+        LyricVisualizerAiThemeTrack(
+          uid: 'song-with-lyrics',
+          title: 'Star',
+          timeline: sampleWordTimeline(),
+          lyricsResolved: true,
+        ),
+      );
+      expect(gen.calls, 1);
+      expect(gen.snippets.single.trim(), isNotEmpty);
+      expect(c.current, _theme(0x101010));
+    });
+
+    test('BUG-6313：纯音乐在歌词落定（timeline 仍为 null）后才触发自动生成', () async {
+      final _Gen gen = _Gen();
+      final LyricVisualizerAiThemeController c = make(
+        gen,
+        provider: _provider,
+        auto: true,
+      );
+      addTearDown(c.dispose);
+
+      await c.attach(
+        const LyricVisualizerAiThemeTrack(
+          uid: 'instrumental-1',
+          title: 'Nocturne',
+          lyricsResolved: false,
+        ),
+      );
+      expect(gen.calls, 0);
+
+      await c.attach(
+        const LyricVisualizerAiThemeTrack(
+          uid: 'instrumental-1',
+          title: 'Nocturne',
+          timeline: null,
+          lyricsResolved: true,
+        ),
+      );
+      expect(gen.calls, 1);
+      expect(gen.snippets.single, isEmpty);
+      expect(c.current, _theme(0x101010));
+    });
   });
 
   group('界面', () {
@@ -429,6 +492,51 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('星'), findsOneWidget);
+    });
+
+    testWidgets('BUG-6313 宿主：换歌时歌词还没定论不生成，定论后带着歌词生成一次', (
+      WidgetTester tester,
+    ) async {
+      final _Gen gen = _Gen();
+      final LyricVisualizerAiThemeController c =
+          LyricVisualizerAiThemeController(
+            resolveProvider: () => _provider,
+            autoGenerate: () => true,
+            aiEnabled: () => true,
+            store: _FailingStore(),
+            generator: gen.call,
+          );
+      addTearDown(c.dispose);
+      Widget host({required bool resolved}) => MaterialApp(
+        home: Scaffold(
+          body: MusicLyricVisualizerView(
+            mode: LyricVisualizerMode.still,
+            timeline: resolved ? sampleWordTimeline() : null,
+            lyricsResolved: resolved,
+            clock: _Clock(),
+            offsetMs: 0,
+            playing: false,
+            trackUid: 't',
+            tunings: const <String, Map<String, Object?>>{},
+            fontScale: 1,
+            onExit: () {},
+            onPickStyle: () {},
+            aiTheme: c,
+          ),
+        ),
+      );
+      await tester.pumpWidget(host(resolved: false));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.pumpWidget(host(resolved: false));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(gen.calls, 0);
+
+      await tester.pumpWidget(host(resolved: true));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(gen.calls, 1);
+      expect(gen.snippets.single.trim(), isNotEmpty);
+      expect(c.current, _theme(0x101010));
+      await tester.pumpWidget(const SizedBox.shrink());
     });
 
     testWidgets('宿主：给了控制器才有 AI 主题按钮；主题配色套进样式', (WidgetTester tester) async {

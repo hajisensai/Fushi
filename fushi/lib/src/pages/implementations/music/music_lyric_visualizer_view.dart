@@ -73,6 +73,7 @@ class MusicLyricVisualizerView extends StatefulWidget {
     this.theme,
     this.audio,
     this.aiTheme,
+    this.lyricsResolved = true,
     this.onOpenSettings,
     this.interactive = true,
   });
@@ -118,6 +119,9 @@ class MusicLyricVisualizerView extends StatefulWidget {
 
   /// 每首的 AI 主题（[theme] 为 null 时用它的）；null = 不提供 AI 主题入口。
   final LyricVisualizerAiThemeController? aiTheme;
+
+  /// 当前曲目的歌词解析是否已落定（透传给 [LyricVisualizerAiThemeTrack.lyricsResolved]）。
+  final bool lyricsResolved;
 
   /// 悬停条上的「动画设置」（全屏动画快捷面板，设置 › 音乐 › 歌词「全屏动画」页签的
   /// 投影）；null = 不显示。
@@ -240,6 +244,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
         title: widget.title,
         artist: widget.artist,
         timeline: widget.timeline,
+        lyricsResolved: widget.lyricsResolved,
       ),
     ),
   );
@@ -257,6 +262,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
     }
     if (!identical(oldWidget.aiTheme, widget.aiTheme) ||
         oldWidget.trackUid != widget.trackUid ||
+        oldWidget.lyricsResolved != widget.lyricsResolved ||
         !identical(oldWidget.timeline, widget.timeline)) {
       _attachAiTheme();
     }

@@ -34,6 +34,7 @@ class LyricVisualizerAiThemeTrack {
     this.title,
     this.artist,
     this.timeline,
+    this.lyricsResolved = true,
   });
 
   final String uid;
@@ -42,6 +43,10 @@ class LyricVisualizerAiThemeTrack {
 
   /// 歌词；null / 空 = 纯音乐（按歌名生成）。
   final LyricTimeline? timeline;
+
+  /// [timeline] 是不是定论。false = 歌词还在加载 / 没查成，[timeline] 为 null 不代表
+  /// 纯音乐：自动生成要等它为 true，否则有歌词的歌会按歌名生成并缓存下来（BUG-6313）。
+  final bool lyricsResolved;
 }
 
 enum LyricVisualizerAiThemeStatus {
@@ -165,11 +170,18 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// 宿主换到 [track] 时调。同一首重复调只更新歌词等信息，不重读。
+  /// 宿主换到 [track] 时调。同一首重复调只更新歌词等信息，不重读；歌词这时才有定论的，
+  /// 补上换歌那次没做的自动生成。
   Future<void> attach(LyricVisualizerAiThemeTrack track) async {
-    final bool same = _track?.uid == track.uid;
+    final LyricVisualizerAiThemeTrack? before = _track;
     _track = track;
-    if (same) return;
+    if (before?.uid == track.uid) {
+      if (before!.lyricsResolved || !track.lyricsResolved) return;
+      // 宿主在 didUpdateWidget 里调，让出这一帧的建树再通知（同下）。
+      await Future<void>.microtask(() {});
+      await _autoGenerateFor(track.uid);
+      return;
+    }
     // 不在这里通知：宿主在 initState / didUpdateWidget 里调，同步通知会在建树中途 setState。
     // 宿主随后的 build 本来就会读到新状态（[themeFor] 对新 uid 先回 null）。
     _record = LyricVisualizerAiThemeRecord.empty;
@@ -196,13 +208,25 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
         _status = LyricVisualizerAiThemeStatus.idle;
       }
     });
-    if (loaded.isEmpty &&
-        !_inFlight.contains(track.uid) &&
-        _aiEnabled() &&
-        _autoGenerate() &&
-        _resolveProvider() != null) {
-      await generate(auto: true);
+    await _autoGenerateFor(track.uid);
+  }
+
+  /// [uid] 那首还在播、歌词有定论、本机没有主题时自动生成一份。缓存还在读
+  /// （[LyricVisualizerAiThemeStatus.loading]）就不做：读完的那次 [attach] 会再判。
+  Future<void> _autoGenerateFor(String uid) async {
+    final LyricVisualizerAiThemeTrack? track = _track;
+    if (_disposed ||
+        track == null ||
+        track.uid != uid ||
+        !track.lyricsResolved ||
+        _status != LyricVisualizerAiThemeStatus.idle ||
+        !_record.isEmpty ||
+        !_autoGenerate() ||
+        !_aiEnabled() ||
+        _resolveProvider() == null) {
+      return;
     }
+    await generate(auto: true);
   }
 
   /// 为当前这首生成（覆盖已有的，旧的进上一版）。返回是否生成成功。

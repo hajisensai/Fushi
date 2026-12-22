@@ -500,6 +500,10 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
   String? _cdgPath;
   bool _loading = false;
 
+  /// [_loadedUid] 那首有没有歌词已有定论：[_load] 跑完且没有查询失败。失败（无网 /
+  /// 歌词库出错）不等于没有歌词，AI 主题据此不把它当纯音乐自动生成（BUG-6313）。
+  bool _lyricsResolved = false;
+
   /// 当前曲目的歌词解析（[_load]：sidecar 读文件、后台 isolate 找 `.cdg`）是否已落地。
   /// 测试据此推帧到真 IO 跑完为止，而不是猜一段真实时长（慢机器上猜短了就是伪红）。
   @visibleForTesting
@@ -893,6 +897,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
       key: const ValueKey<String>('music_visualizer'),
       audio: audio,
       aiTheme: _aiTheme,
+      lyricsResolved: _lyricsResolved && item?.trackUid == _loadedUid,
       mode: _visualizerModeFor(item),
       timeline: _lyrics?.timeline,
       clock: _clock,
@@ -932,6 +937,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     _loadedUid = item.trackUid;
     setState(() {
       _loading = true;
+      _lyricsResolved = false;
       _error = null;
       _lyrics = null;
       _lyricsAutoSynced = false;
@@ -964,6 +970,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
     if (!mounted || _loadedUid != item.trackUid) return;
     setState(() {
       _loading = false;
+      _lyricsResolved = error == null;
       _lyrics = r;
       _lyricsAutoSynced = autoSynced;
       _cdgPath = cdg;
