@@ -869,6 +869,71 @@ void main() {
     ], containsAll(<String>[old, first.manifest.collection]));
   });
 
+  test('保留的重建库里有清除没见过的新内容：报条数，看过才换回去，也可以只清掉', () async {
+    for (final bool clear in <bool>[false, true]) {
+      final SrsFolderLocation at = folder('cloud-$clear', media: false);
+      final SrsDbStore a = await device('a$clear');
+      final SrsDbStore b = await device('b$clear');
+      final String note = await addNote(a, '猫');
+      for (final SrsDbStore s in <SrsDbStore>[a, b, a, b]) {
+        await syncOnce(s, at);
+      }
+      await a.sync2Trust(b.sync2Device!, trust: true);
+      final String old = await collection(a);
+      final SrsRebuildSwitched done =
+          await job(a, <SrsRebuildLocation>[
+                SrsRebuildLocation.folder(at),
+              ]).rebuild()
+              as SrsRebuildSwitched;
+      t += 1000;
+      await a.updateNote(
+        note,
+        fieldsById: <String, String>{
+          srsLapisFieldId(a.profileUid, 'Expression'): '猫が新しい',
+        },
+      );
+      await srsRevertRebuild(a, srsRebuildTargetOf(a), old);
+      // 还在旧库里的 b 清掉它，同步过来。
+      t += 1000;
+      await b.sync2PurgeMany(SrsEntityKind.note, <String>[
+        note,
+      ], kept: SrsPurgeKept.leave);
+      for (final SrsDbStore s in <SrsDbStore>[b, a, b, a]) {
+        await syncOnce(s, at);
+      }
+      final SrsRetainedLibrary kept = (await srsRebuildState(
+        a,
+      )).retained.single;
+      expect(kept.pending, greaterThan(0));
+      final SrsRebuildTarget here = srsRebuildTargetOf(a);
+      await expectLater(
+        srsRevertRebuild(a, here, done.manifest.collection),
+        throwsA(isA<SrsRebuildPending>()),
+      );
+      expect(await collection(a), old);
+      if (clear) {
+        await expectLater(
+          srsClearPending(a, here, kept.collection, reviewed: 'other'),
+          throwsA(isA<SrsRebuildPending>()),
+        );
+        expect(
+          await srsClearPending(
+            a,
+            here,
+            kept.collection,
+            reviewed: kept.review!,
+          ),
+          kept.pending,
+        );
+        expect((await srsRebuildState(a)).retained.single.pending, 0);
+        await srsRevertRebuild(a, here, kept.collection);
+      } else {
+        await srsRevertRebuild(a, here, kept.collection, reviewed: kept.review);
+      }
+      expect(await collection(a), done.manifest.collection);
+    }
+  });
+
   test('收到一半点「接着做」：接着收那一份，不另建一份', () async {
     final SrsDbStore a = await device('a');
     final SrsDbStore b = await device('b');

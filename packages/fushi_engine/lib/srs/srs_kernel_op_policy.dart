@@ -192,6 +192,7 @@ extension SrsKernelOpPolicyOf on SrsKernelOp {
       lockFree: true,
     ),
     SrsKernelOp.collectionRebuildRevert => const SrsKernelOpPolicy(),
+    SrsKernelOp.collectionRebuildClear => const SrsKernelOpPolicy(),
     SrsKernelOp.collectionRebuildDiscard => const SrsKernelOpPolicy(
       lockFree: true,
     ),

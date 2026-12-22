@@ -115,8 +115,27 @@ Iterable<FushiOp> srsRebuildOps(
     ) async {
       final String id = args.requiredText(SrsRebuildOps.requiredCollection);
       await requireKept(target, id, revertable: true);
-      await s.revert(srsRebuildTargetOf(target.store), id);
+      await s.revert(
+        srsRebuildTargetOf(target.store),
+        id,
+        reviewed: args.text(SrsRebuildOps.pendingReview),
+      );
       return s.statusJson(target.store);
+    }),
+    bind(SrsRebuildOps.clear, (
+      OpArgs args,
+      SrsCtlTarget target,
+      SrsRebuildService s,
+    ) async {
+      final String id = args.requiredText(SrsRebuildOps.keptCollection);
+      await requireKept(target, id);
+      return <String, Object?>{
+        'cleared': await s.clearPending(
+          srsRebuildTargetOf(target.store),
+          id,
+          reviewed: args.requiredText(SrsRebuildOps.requiredPendingReview),
+        ),
+      };
     }),
     bind(SrsRebuildOps.discard, (
       OpArgs args,

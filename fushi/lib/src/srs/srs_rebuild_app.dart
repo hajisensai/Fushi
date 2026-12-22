@@ -387,9 +387,28 @@ class SrsRebuildController extends ChangeNotifier {
 
   /// [at]（确认时给用户看的那份库）换回保留的旧库 / 删掉保留的旧库 [collections]；[SrsRebuildInProgress]、[SrsRebuildChanged]
   /// 与失败由调用方提示。
-  Future<void> revert(SrsRebuildTarget at, String collection) async {
-    await service.revert(at, collection);
+  Future<void> revert(
+    SrsRebuildTarget at,
+    String collection, {
+    String? reviewed,
+  }) async {
+    await service.revert(at, collection, reviewed: reviewed);
     _onLibrariesChanged?.call();
+  }
+
+  /// 保留的旧库 [collection] 里等用户决定的，看过（[reviewed]）之后清掉。
+  Future<int> clearPending(
+    SrsRebuildTarget at,
+    String collection, {
+    required String reviewed,
+  }) async {
+    final int n = await service.clearPending(
+      at,
+      collection,
+      reviewed: reviewed,
+    );
+    _onLibrariesChanged?.call();
+    return n;
   }
 
   Future<int> discard(SrsRebuildTarget at, List<String> collections) async {

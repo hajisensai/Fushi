@@ -64,17 +64,26 @@ String srsKeptLibraryText(BuildContext context, SrsRetainedLibrary r) {
       MaterialLocalizations.of(
         context,
       ).formatMediumDate(DateTime.fromMillisecondsSinceEpoch(at)),
+    if (r.pending > 0) t.srs_rebuild_pending_status(count: r.pending),
   ].join(' · ');
 }
 
 /// 设置 › 存储那一行的副标题：几份、大约占多少。
-String srsKeptLibrariesText(List<SrsRetainedLibrary> kept) =>
+String srsKeptLibrariesText(List<SrsRetainedLibrary> kept) {
+  final int pending = kept.fold<int>(
+    0,
+    (int n, SrsRetainedLibrary r) => n + r.pending,
+  );
+  return <String>[
     t.srs_rebuild_kept_status(
       count: kept.length,
       size: FushiByteFormat.bytes(
         kept.fold<int>(0, (int n, SrsRetainedLibrary r) => n + r.bytes),
       ),
-    );
+    ),
+    if (pending > 0) t.srs_rebuild_pending_status(count: pending),
+  ].join(' · ');
+}
 
 /// 设置 › 存储「删除保留的旧库」：说明占用与后果，确认后删掉全部。
 Future<void> confirmAndDeleteSrsKeptLibraries(
@@ -113,16 +122,52 @@ Future<void> confirmAndRevertSrsLibrary(
   final bool ok = await showFushiConfirmDialog(
     context: context,
     title: t.srs_rebuild_revert,
-    message:
-        '${srsKeptLibraryText(context, r)}\n\n${t.srs_rebuild_revert_confirm_body}',
+    message: <String>[
+      srsKeptLibraryText(context, r),
+      t.srs_rebuild_revert_confirm_body,
+      if (r.pending > 0) ...<String>[
+        t.srs_rebuild_pending_body(count: r.pending),
+        t.srs_rebuild_pending_revert_note,
+      ],
+    ].join('\n\n'),
     confirmLabel: t.srs_rebuild_revert_action,
     icon: FushiIcons.restoreBackup,
+    destructive: r.pending > 0,
   );
   if (!ok) return;
   await _report(() async {
-    await controller.revert(at, r.collection);
+    await controller.revert(at, r.collection, reviewed: r.review);
     return t.srs_rebuild_revert_done;
   });
+}
+
+/// 保留的旧库 [r] 里等用户决定的（现在的库里彻底清除了、那里有更新的内容）：说明清楚，确认后清掉。
+Future<void> confirmAndClearSrsPending(
+  BuildContext context,
+  SrsRebuildController controller,
+  SrsRebuildTarget at,
+  SrsRetainedLibrary r,
+) async {
+  final String? reviewed = r.review;
+  if (reviewed == null) return;
+  final bool ok = await showFushiConfirmDialog(
+    context: context,
+    title: t.srs_rebuild_pending_title,
+    message: t.srs_rebuild_pending_body(count: r.pending),
+    confirmLabel: t.srs_rebuild_pending_action,
+    icon: FushiIcons.deleteSweep,
+    destructive: true,
+  );
+  if (!ok) return;
+  await _report(
+    () async => t.srs_rebuild_pending_done(
+      count: await controller.clearPending(
+        at,
+        r.collection,
+        reviewed: reviewed,
+      ),
+    ),
+  );
 }
 
 /// 跑一个收尾操作并把结果告诉用户。

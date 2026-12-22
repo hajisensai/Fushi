@@ -299,6 +299,8 @@ class SrsRetainedLibrary {
     required this.notes,
     required this.bytes,
     required this.revertable,
+    this.pending = 0,
+    this.review,
     this.at,
   });
 
@@ -310,6 +312,13 @@ class SrsRetainedLibrary {
 
   /// 在库文件里大约占多少（几份集合混在一个文件里，按操作数分摊的估算）。
   final int bytes;
+
+  /// 等用户决定的几条：现在的库里已经彻底清除，这一份里却有那次清除没见过的新内容，没有替用户清。清掉
+  /// （[srsClearPending]）或删掉这一份；换回它之前要先确认，确认即清掉。
+  final int pending;
+
+  /// 给用户看过的就是这 [pending] 条的确认码；没有为 null。
+  final String? review;
 
   /// 能不能换回去；它原来的 profile 已经并进这个 profile 的不行。
   final bool revertable;
@@ -378,6 +387,20 @@ typedef SrsRebuildTarget = ({String profile, String collection});
 SrsRebuildTarget srsRebuildTargetOf(SrsDbStore store) =>
     (profile: store.profileUid, collection: store.sync2Collection ?? '');
 
+/// 那份旧库里有 [pending] 条等用户决定的，没带确认码、或看过之后又变了：看过再带着 [review] 来。
+class SrsRebuildPending extends SrsRebuildChanged {
+  const SrsRebuildPending(this.pending, this.review);
+
+  final int pending;
+  final String review;
+
+  @override
+  String toString() =>
+      '$pending item(s) purged in the current library have newer contents in '
+      'this kept library; show that to the user, then repeat with review=$review '
+      '(they are then cleared there too)';
+}
+
 /// 请求里点名的（或确认的）那一份不是现在这份：换了配置或库、发现的重建库换了，或看过之后内容 / 作者变了。要重新看过再来。
 class SrsRebuildChanged implements Exception {
   const SrsRebuildChanged();
@@ -429,6 +452,8 @@ Future<SrsRebuildState> srsRebuildState(SrsDbStore store) async {
             notes: r['notes']! as int,
             bytes: r['bytes']! as int,
             revertable: r['revertable']! as bool,
+            pending: r['pending']! as int,
+            review: r['review'] as String?,
             at: r['at'] as int?,
           ),
       ],
@@ -549,16 +574,24 @@ Future<void> srsPublishOwnRebuild(
 }
 
 /// 换回保留着的旧集合 [collection]。重建库随之留在本机（可以再换过去）；之后在重建库里的复习不在旧库里。
-/// 放弃的那份重建库不会再被提起（[SrsRebuildState.turnedAway]）。
+/// 放弃的那份重建库不会再被提起（[SrsRebuildState.turnedAway]）。它有等用户决定的（[SrsRetainedLibrary.pending]）时要带着他看过的
+/// 那一份的 [reviewed]，换的同时清掉；没带或又变了 = [SrsRebuildPending]，什么都不改。
 Future<void> srsRevertRebuild(
   SrsDbStore store,
   SrsRebuildTarget at,
-  String collection,
-) async {
+  String collection, {
+  String? reviewed,
+}) async {
   _requireTarget(store, at);
-  await store.sync2Command(
-    SrsKernelOp.collectionRebuildRevert,
-    <String, Object?>{'collection': collection, 'now': store.now().$1},
+  _requireReviewed(
+    (await store.sync2Command(
+      SrsKernelOp.collectionRebuildRevert,
+      <String, Object?>{
+        'collection': collection,
+        'reviewed': ?reviewed,
+        'now': store.now().$1,
+      },
+    )).map,
   );
   await srsSweepRebuild(store);
 }
@@ -595,6 +628,33 @@ Future<int> srsDiscardRetained(
     r['discarded'],
     (Object? v) => (v! as List<Object?>).length,
   );
+}
+
+/// 用户看过（[SrsRetainedLibrary.review]）、决定清掉：旧库 [collection] 里等他决定的那几条照现在的库清掉；返回几条。
+Future<int> srsClearPending(
+  SrsDbStore store,
+  SrsRebuildTarget at,
+  String collection, {
+  required String reviewed,
+}) async {
+  _requireTarget(store, at);
+  final Map<String, Object?> r = (await store.sync2Command(
+    SrsKernelOp.collectionRebuildClear,
+    <String, Object?>{
+      'collection': collection,
+      'reviewed': reviewed,
+      'now': store.now().$1,
+    },
+  )).map;
+  _requireReviewed(r);
+  return r['cleared']! as int;
+}
+
+/// 内核说要先给用户看：[SrsRebuildPending]。
+void _requireReviewed(Map<String, Object?> r) {
+  if (r['reason'] == 'review') {
+    throw SrsRebuildPending(r['pending']! as int, r['review']! as String);
+  }
 }
 
 /// 一步进度。[done] / [total]：这一步里做了几个 / 共几个（核对时是段，媒体时是文件）；数不出来时都是 0。

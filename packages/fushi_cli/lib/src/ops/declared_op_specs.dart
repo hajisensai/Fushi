@@ -91,6 +91,7 @@ const Map<String, OpSpec> kDeclaredOpSpecs = <String, OpSpec>{
   'SrsRebuildOps.follow': SrsRebuildOps.follow,
   'SrsRebuildOps.cancel': SrsRebuildOps.cancel,
   'SrsRebuildOps.revert': SrsRebuildOps.revert,
+  'SrsRebuildOps.clear': SrsRebuildOps.clear,
   'SrsRebuildOps.discard': SrsRebuildOps.discard,
   'SrsModelOps.templates': SrsModelOps.templates,
   'SrsModelOps.styling': SrsModelOps.styling,

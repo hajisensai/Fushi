@@ -745,6 +745,7 @@ void main() {
           'server.srs.rebuild.follow',
           'server.srs.rebuild.cancel',
           'server.srs.rebuild.revert',
+          'server.srs.rebuild.clear',
           'server.srs.rebuild.discard',
           'server.srs.retained.status',
           'server.srs.retained.delete',
@@ -784,6 +785,7 @@ void main() {
               'server.srs.rebuild.follow',
               'server.srs.rebuild.cancel',
               'server.srs.rebuild.revert',
+              'server.srs.rebuild.clear',
               'server.srs.rebuild.discard',
             }, contains(op.id));
             expect(op.spec.gateParams.map((OpParam p) => p.name), <String>[

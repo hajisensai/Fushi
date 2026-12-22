@@ -1241,7 +1241,7 @@ function renderSrsRebuild(rows){
       } else acts.push(btn('start', p.uid, r.unfinished ? T('接着重建') : T('开始重建')));
       if (r.unfinished) acts.push(btn('cancel', p.uid, T('丢掉做到一半的')));
     }
-    const kept = (r.retained||[]).map(k=>`<div class="setting-row"><div class="setting-copy"><strong>${esc(T('保留的旧库'))}</strong><small>${esc(T('{0} 条笔记 · 约 {1}', k.notes, fmtBytes(k.bytes)))}</small></div><div class="setting-trail">${r.running ? '' : (k.revertable ? btn('revert', p.uid, T('换回'), 'text-button', k.collection) : '') + btn('discard', p.uid, T('删除'), 'plain-button danger-button', k.collection)}</div></div>`).join('');
+    const kept = (r.retained||[]).map(k=>`<div class="setting-row"><div class="setting-copy"><strong>${esc(T('保留的旧库'))}</strong><small>${esc(T('{0} 条笔记 · 约 {1}', k.notes, fmtBytes(k.bytes)))}</small>${k.pending ? `<small>${esc(T('这份旧库里有 {0} 条待处理：现在的库里已经彻底清除，这里有更新的内容，没有自动清。', k.pending))}</small>` : ''}</div><div class="setting-trail">${r.running ? '' : (k.pending ? btn('clear', p.uid, T('清掉待处理的'), 'text-button danger-button', k.collection) : '') + (k.revertable ? btn('revert', p.uid, T('换回'), 'text-button', k.collection) : '') + btn('discard', p.uid, T('删除'), 'plain-button danger-button', k.collection)}</div></div>`).join('');
     return `<strong>${esc(p.name||p.uid)}</strong><div class="kv-grid">${kvHtml(kv)}</div><div class="action-row">${acts.join('')}</div>${kept ? `<div class="setting-list">${kept}</div>` : ''}`;
   }).join('')}</div>`;
   const by = Object.fromEntries(rows.map(([p, r])=>[p.uid, r]));
@@ -1249,14 +1249,17 @@ function renderSrsRebuild(rows){
     start: ()=>T('开始安全重建？核对通过之前什么都不会换；换过去之后其它设备会各自询问是否跟过去。'),
     follow: ()=>T('切换到别的设备重建好的库？旧库保留在本机。'),
     'follow-review': (r)=>srsRebuildReview(r.found) + '\n' + T('这里独有的内容切换之后只留在保留的旧库里；不信任的设备在新库里仍待确认，它的删除不会生效。仍要切换？'),
-    revert: ()=>T('换回这份旧库？切换之后的复习留在被换下的那份里，它会反过来保留。'),
+    revert: (r, k)=>T('换回这份旧库？切换之后的复习留在被换下的那份里，它会反过来保留。') + (k.pending ? '\n' + T('这份旧库里有 {0} 条待处理：现在的库里已经彻底清除，这里有更新的内容，没有自动清。', k.pending) + T('换回的同时会把它们清掉，之后也会从其它设备上清掉。') : ''),
+    clear: (r, k)=>T('这份旧库里有 {0} 条待处理：现在的库里已经彻底清除，这里有更新的内容，没有自动清。', k.pending) + T('现在清掉？不可撤销。'),
     discard: ()=>T('永久删除这份保留的旧库？删除后不能再换回去，只在旧库里的内容随之消失。如果它是换回旧库时放弃的重建库，本机以后再也不能换到它，即使别的设备还在用。'),
   };
   box.querySelectorAll('[data-srs-rebuild]').forEach(el=>el.onclick = guard(async()=>{
     const act = el.dataset.srsRebuild, body = {profile: el.dataset.uid};
-    if (ASK[act] && !await ask(ASK[act](by[el.dataset.uid]), act==='discard' || act==='follow-review')) return;
+    const kept = (by[el.dataset.uid].retained||[]).find(k=>k.collection === el.dataset.id) || {};
+    if (ASK[act] && !await ask(ASK[act](by[el.dataset.uid], kept), act==='discard' || act==='follow-review' || act==='clear')) return;
     if (el.dataset.id) body.collection = el.dataset.id;
-    if (act === 'discard') body.confirm = true;
+    if ((act === 'revert' || act === 'clear') && kept.review) body.review = kept.review;
+    if (act === 'discard' || act === 'clear') body.confirm = true;
     const seen = by[el.dataset.uid].found;
     if (act.startsWith('follow')) body.collection = seen.collection;
     if (act === 'follow-review') body.review = seen.review;

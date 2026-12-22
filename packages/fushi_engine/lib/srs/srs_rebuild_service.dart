@@ -347,15 +347,44 @@ class SrsRebuildService {
     await srsAbortRebuild(s);
   }
 
-  /// [at] 这份库换回保留着的旧库 [collection]。
-  Future<void> revert(SrsRebuildTarget at, String collection) async {
+  /// [at] 这份库换回保留着的旧库 [collection]；[reviewed] 见 [srsRevertRebuild]。
+  Future<void> revert(
+    SrsRebuildTarget at,
+    String collection, {
+    String? reviewed,
+  }) async {
     if (_job.running) throw const SrsRebuildInProgress();
     await _exclusive(
-      () async => srsRevertRebuild(await _openStore(), at, collection),
+      () async => srsRevertRebuild(
+        await _openStore(),
+        at,
+        collection,
+        reviewed: reviewed,
+      ),
     );
     _forget();
     _job = const SrsRebuildJob();
     _onChanged?.call();
+  }
+
+  /// 旧库 [collection] 里等用户决定的，他看过之后清掉（[srsClearPending]）；返回几条。
+  Future<int> clearPending(
+    SrsRebuildTarget at,
+    String collection, {
+    required String reviewed,
+  }) async {
+    if (_job.running) throw const SrsRebuildInProgress();
+    late int n;
+    await _exclusive(() async {
+      n = await srsClearPending(
+        await _openStore(),
+        at,
+        collection,
+        reviewed: reviewed,
+      );
+    });
+    _onChanged?.call();
+    return n;
   }
 
   /// 用户确认后删掉 [at] 这份库保留着的旧库 [collections]（给他看过的那些）；返回删了几份。
@@ -463,6 +492,10 @@ class SrsRebuildService {
             'bytes': r.bytes,
             'at': r.at,
             'revertable': r.revertable,
+            if (r.pending > 0) ...<String, Object?>{
+              'pending': r.pending,
+              'review': r.review,
+            },
           },
       ],
     };

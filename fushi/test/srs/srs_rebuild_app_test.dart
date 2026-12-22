@@ -274,6 +274,7 @@ void main() {
     final String old = kept.retained.single.collection;
     for (final Future<void> Function() act in <Future<void> Function()>[
       () => c.revert(seen, old),
+      () => c.clearPending(seen, old, reviewed: 'x'),
       () => c.discard(seen, <String>[old]),
       () => c.cancel(seen),
     ]) {
@@ -288,6 +289,26 @@ void main() {
       throwsA(isA<Exception>()),
     );
     expect((await srsRebuildState(b.store)).retained.single.collection, old);
+  });
+
+  test('保留的旧库里待处理的条数写在设置的副标题里，没有就不写', () {
+    SrsRetainedLibrary lib(int pending) => SrsRetainedLibrary(
+      collection: 'c$pending',
+      dir: 'd',
+      notes: 3,
+      bytes: 10,
+      revertable: true,
+      pending: pending,
+      review: pending == 0 ? null : 'code',
+    );
+    expect(
+      srsKeptLibrariesText(<SrsRetainedLibrary>[lib(0), lib(7)]),
+      contains(t.srs_rebuild_pending_status(count: 7)),
+    );
+    expect(
+      srsKeptLibrariesText(<SrsRetainedLibrary>[lib(0)]),
+      isNot(contains(t.srs_rebuild_pending_status(count: 0))),
+    );
   });
 
   test('重建之前的备份导不进去时告诉用户怎么办', () {

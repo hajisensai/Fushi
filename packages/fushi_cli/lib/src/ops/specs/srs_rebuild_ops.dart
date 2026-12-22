@@ -15,6 +15,25 @@ abstract final class SrsRebuildOps {
     required: true,
     description: 'Id of a kept library with revertable=true, from the status.',
   );
+  static const OpParam keptCollection = OpParam.string(
+    'collection',
+    required: true,
+    description: 'Id of a kept library with pending items, from the status.',
+  );
+  static const String _pendingReview =
+      'review of that kept library in the status, after the user has seen its '
+      'pending count: items purged in the current library that have newer '
+      'contents in the kept one. They are cleared there too. Valid only for '
+      'exactly what was shown.';
+  static const OpParam pendingReview = OpParam.string(
+    'review',
+    description: _pendingReview,
+  );
+  static const OpParam requiredPendingReview = OpParam.string(
+    'review',
+    required: true,
+    description: _pendingReview,
+  );
   static const OpParam found = OpParam.string(
     'collection',
     required: true,
@@ -34,7 +53,7 @@ abstract final class SrsRebuildOps {
     'confirm',
     description:
         'The user confirmed this in the app. Every caller must send it to '
-        'delete a kept library; the other operations need it only from the AI.',
+        'delete a kept library or clear its pending items; the other operations need it only from the AI.',
   );
 
   static const OpSpec status = OpSpec(
@@ -89,9 +108,22 @@ abstract final class SrsRebuildOps {
     pattern: '$_root/revert',
     summary:
         'Go back to a kept old library. Reviews made since the switch stay '
-        'in the library being left, which is kept in turn.',
+        'in the library being left, which is kept in turn. When that library '
+        'has pending items (see the status) review is needed too; without it '
+        'this is refused with 409.',
     risk: OpRisk.irreversible,
-    params: <OpParam>[requiredCollection, confirm],
+    params: <OpParam>[requiredCollection, pendingReview, confirm],
+  );
+  static const OpSpec clear = OpSpec(
+    id: 'srs.rebuild.clear',
+    method: 'POST',
+    pattern: '$_root/clear',
+    summary:
+        'Clear the pending items of a kept library: they were purged in the '
+        'current library, but the kept one has newer contents the purge never '
+        'covered, so nothing was cleared by itself. This cannot be undone.',
+    risk: OpRisk.irreversible,
+    params: <OpParam>[keptCollection, requiredPendingReview, confirm],
   );
   static const OpSpec discard = OpSpec(
     id: 'srs.rebuild.discard',
@@ -111,6 +143,7 @@ abstract final class SrsRebuildOps {
     follow,
     cancel,
     revert,
+    clear,
     discard,
   ];
 }

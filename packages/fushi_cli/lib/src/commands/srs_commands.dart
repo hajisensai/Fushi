@@ -298,8 +298,22 @@ const List<CtlCommandSpec> _sharedSrsCommands = <CtlCommandSpec>[
     usage: '<库标识>',
     usageEn: '<collection id>',
     op: SrsRebuildOps.revert,
+    configure: _configureKeptReview,
     call: _callRevert,
     localizedRender: _renderRebuild,
+  ),
+  CtlCommandSpec(
+    name: 'rebuild-clear',
+    summary:
+        '清掉一份保留的旧库里待处理的：现在的库里已经彻底清除、那里却有更新的内容，所以没有自动清；看过 rebuild-status 之后带 --review <确认码>（需 --yes）',
+    summaryEn:
+        'Clear the pending items of a kept library: purged in the current library, but with newer contents there, so not cleared automatically; pass --review <code> from rebuild-status (needs --yes)',
+    usage: '<库标识> --review <确认码> --yes',
+    usageEn: '<collection id> --review <code> --yes',
+    op: SrsRebuildOps.clear,
+    configure: _configureKeptReview,
+    call: _callClear,
+    localizedRender: _renderCleared,
   ),
   CtlCommandSpec(
     name: 'rebuild-discard',
@@ -1291,9 +1305,33 @@ CtlOpCall _callRevert(CtlCommandContext c) => CtlOpCall(
       0,
       c.text('库标识', 'collection id'),
     ),
+    SrsRebuildOps.pendingReview.name: ?c.option('review'),
     ..._profileArg(c),
   },
 );
+
+void _configureKeptReview(ArgParser parser) {
+  parser.addOption(
+    'review',
+    help: 'rebuild-status 给这份旧库的确认码：看过待处理的条数、同意在那里也清掉',
+  );
+}
+
+CtlOpCall _callClear(CtlCommandContext c) => CtlOpCall(
+  args: <String, Object?>{
+    SrsRebuildOps.keptCollection.name: c.positional(
+      0,
+      c.text('库标识', 'collection id'),
+    ),
+    SrsRebuildOps.requiredPendingReview.name: ?c.option('review'),
+    ..._profileArg(c),
+  },
+);
+
+String _renderCleared(Object? data, CtlTranslate tr) {
+  final Object? n = (data! as Map<Object?, Object?>)['cleared'];
+  return tr('已在旧库里清掉 $n 条', 'Cleared $n item(s) in the kept library');
+}
 
 CtlOpCall _callDiscard(CtlCommandContext c) => CtlOpCall(
   args: <String, Object?>{
@@ -1391,6 +1429,14 @@ String _renderRebuild(Object? data, CtlTranslate tr) {
         'Kept old library ${r['collection']}: ${r['notes']} notes, about ${r['bytes']} bytes${r['revertable'] == true ? '' : ' (cannot be restored)'}',
       ),
     );
+    if (r['pending'] case final int n when n > 0) {
+      out.add(
+        tr(
+          '  待处理 $n 条：现在的库里已经彻底清除，这份里有更新的内容，没有自动清。清掉：rebuild-clear ${r['collection']} --review ${r['review']} --yes；换回它也要带同一个 --review（换的同时清掉）；或 rebuild-discard 删掉整份',
+          '  $n pending: purged in the current library, but this one has newer contents, so nothing was cleared automatically. Clear: rebuild-clear ${r['collection']} --review ${r['review']} --yes; going back to it needs the same --review (clears them); or delete it with rebuild-discard',
+        ),
+      );
+    }
   }
   return out.isEmpty
       ? tr(

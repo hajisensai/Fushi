@@ -65,6 +65,7 @@ const List<(String, String)> kDataRoutes = <(String, String)>[
   ('POST', 'srs/rebuild/follow'),
   ('POST', 'srs/rebuild/cancel'),
   ('POST', 'srs/rebuild/revert'),
+  ('POST', 'srs/rebuild/clear'),
   ('POST', 'srs/rebuild/discard'),
 ];
 
@@ -308,6 +309,12 @@ void main() {
         path,
         body: path == 'srs/conflicts/pending/resolve'
             ? const <String, Object?>{'decision': 'keep', 'all': true}
+            : path == 'srs/rebuild/clear'
+            ? const <String, Object?>{
+                'collection': 'x',
+                'review': 'x',
+                'confirm': true,
+              }
             : path == 'srs/rebuild/follow' ||
                   path == 'srs/rebuild/revert' ||
                   path == 'srs/rebuild/discard'
@@ -615,6 +622,7 @@ void main() {
       'server.srs.rebuild.follow',
       'server.srs.rebuild.cancel',
       'server.srs.rebuild.revert',
+      'server.srs.rebuild.clear',
       'server.srs.rebuild.discard',
       'server.srs.retained.status',
       'server.srs.retained.delete',
@@ -679,6 +687,7 @@ void main() {
               'server.srs.rebuild.follow',
               'server.srs.rebuild.cancel',
               'server.srs.rebuild.revert',
+              'server.srs.rebuild.clear',
               'server.srs.rebuild.discard',
             }, contains(op.id));
             expect(op.spec.needsConfirmation, isTrue);
