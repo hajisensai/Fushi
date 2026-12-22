@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/settings/settings_context.dart';
+import 'package:fushi/src/pages/implementations/web_browser/pages/web_browser_feeds_page.dart';
+import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/web_adblock/web_adblock_service.dart';
@@ -40,6 +42,22 @@ SettingsSection buildWebAdblockSection() {
         onChanged: (SettingsContext c, bool value) async {
           await service(c).setEnabled(value);
           c.refresh();
+        },
+      ),
+      SettingsNavigationItem(
+        id: 'system.web_adblock_custom',
+        title: t.web_adblock_custom,
+        icon: FushiIcons.filterList,
+        visible: enabled,
+        onTap: (SettingsContext c) async {
+          final WebAdblockService target = service(c);
+          await Navigator.of(c.context).push<void>(
+            adaptivePageRoute<void>(
+              context: c.context,
+              builder: (BuildContext _) =>
+                  WebBrowserFeedsPage.filters(service: target),
+            ),
+          );
         },
       ),
       for (final AdblockCatalogEntry list in _catalog)

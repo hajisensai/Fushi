@@ -20,6 +20,7 @@ enum WebBrowserTabStyle {
       );
 }
 
+const String kWebBrowserRssSourcesPref = 'web_browser_rss_sources';
 const String kWebBrowserTabStylePref = 'web_browser_tab_style';
 const String kWebBrowserSidebarOpenPref = 'web_browser_sidebar_open';
 const String kWebBrowserCollapseOnScrollPref =
@@ -143,6 +144,11 @@ Future<void> setWebBrowserFullscreenAutoRotate(PrefStore prefs, bool value) =>
 /// 浏览器偏好键的登记：设备本地（按这台设备的屏幕与习惯调），不进备份 / 同步 /
 /// Profile 快照。功能插件的键用字面量登记，免得本文件反向依赖各功能目录。
 final List<PrefKeyDef> kWebBrowserPrefKeyDefs = <PrefKeyDef>[
+  PrefKey.untyped(
+    kWebBrowserRssSourcesPref,
+    policy: PrefPolicy.local,
+    kind: PrefKind.state,
+  ),
   PrefKey.untyped(
     kWebBrowserTabStylePref,
     policy: PrefPolicy.local,

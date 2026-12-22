@@ -218,6 +218,28 @@ class WebAdblockService extends ChangeNotifier
     return snapshot.lastSyncOk ?? false;
   }
 
+  Future<Map<String, Object?>> subscription(
+    String action, {
+    String? url,
+    String? text,
+  }) async {
+    late final Map<String, Object?> result;
+    await _serialized(() async {
+      if (_disposed) throw StateError('closed');
+      final AdblockCore core = _live;
+      result = await core.subscription(action, url: url, text: text);
+      if (action == 'list' || action == 'preview') return;
+      try {
+        if (_mode == WebAdblockNetworkMode.contentBlockers) {
+          await _installContentRuleList(core);
+        }
+      } finally {
+        _publish(core.snapshot());
+      }
+    });
+    return result;
+  }
+
   Future<void> _serialized(Future<void> Function() body) {
     final Future<void>? running = _inFlight;
     if (running != null) {
