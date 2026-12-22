@@ -142,8 +142,11 @@ pub const REBUILT_DIR_PREFIX: &str = "r1-";
 
 /// 暂存集合的来历：`collection_rebuild/<profile>`。
 pub const REBUILD_PREFIX: &str = "collection_rebuild/";
-/// 被取代的集合：`collection_superseded/<集合标识>` = `{"dir", "at", "by", "base"?}`（[mark_superseded]）。
+/// 被取代的集合：`collection_superseded/<集合标识>` = `{"dir", "at", "by"}`（[mark_superseded]）。
 const SUPERSEDED_PREFIX: &str = "collection_superseded/";
+/// 重建出来的集合的来历：`collection_lineage/<集合标识>` = `{原来的集合: [base_of]}`，切换时写下，不再改也不删——换回、再重建、
+/// 删掉哪一份都不影响「哪些内容带进了哪一份」。保留着的库里有没有别处没见过的写入只凭它判断（[carry::Kin]）。
+const LINEAGE_PREFIX: &str = "collection_lineage/";
 /// 用户换回旧库时放弃的重建库：`collection_declined/<集合标识>` = `{"at", "dir", "supersedes"}`（[revert]）。
 const DECLINED_PREFIX: &str = "collection_declined/";
 
@@ -855,41 +858,48 @@ fn bound(t: &Truth<'_>, profile: &str, op: &str) -> Result<Binding, String> {
         .ok_or_else(|| format!("{op}: profile {profile} has no collection"))
 }
 
-/// 记下集合 [id]（目录名 [dir]）被 [by] 取代。[base] = 它的内容带进重建库那一刻的样子（[base_of]）；没给（或 null）就留着
-/// 以前记的：再上一代的，它被带走的那一刻早过了。这时 `built` 不留：它说的是上一份重建库，不是 [by]。
+/// 记下集合 [id]（目录名 [dir]）被 [by] 取代。
 fn mark_superseded(
     t: &Truth<'_>,
     id: &str,
     dir: &str,
     by: &Binding,
     now: i64,
-    base: Option<Value>,
 ) -> Result<(), String> {
-    let key = format!("{SUPERSEDED_PREFIX}{id}");
-    let mut v =
+    let v =
         json!({"dir": dir, "at": now, "by": {"collection": by.collection.text(), "dir": by.dir}});
-    let had = meta_get(t, &key)?.and_then(|s| serde_json::from_str::<Value>(&s).ok());
-    if let Some(b) = base
-        .into_iter()
-        .chain(had.map(|mut h| {
-            let mut b = h["base"].take();
-            if let Some(o) = b.as_object_mut() {
-                o.remove("built");
-            }
-            b
-        }))
-        .find(Value::is_object)
-    {
-        v["base"] = b;
-    }
-    meta_put(t, &key, &v.to_string())
+    meta_put(t, &format!("{SUPERSEDED_PREFIX}{id}"), &v.to_string())
 }
 
-/// 收下的清单（[receive] 记的 [mark]）里写的，集合 [id] 被带走那一刻的样子（[base_of]）。
-fn mark_base(mark: &Value, id: &Id) -> Option<Value> {
-    let body: Value = serde_json::from_str(mark["body"].as_str()?).ok()?;
-    let base = body["bases"].get(id.text())?;
-    base.is_object().then(|| base.clone())
+/// 收下的清单（[receive] 记的 [mark]）里写的来历（[LINEAGE_PREFIX] 的值同形）；没写 = 空。
+fn mark_lineage(mark: &Value) -> Value {
+    mark["body"]
+        .as_str()
+        .and_then(|b| serde_json::from_str::<Value>(b).ok())
+        .map(|mut b| b["bases"].take())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({}))
+}
+
+/// 集合 [id] 的来历（[LINEAGE_PREFIX]）；不是重建出来的 = 空。
+fn lineage_of(t: &Truth<'_>, id: &Id) -> Result<Value, String> {
+    Ok(meta_get(t, &format!("{LINEAGE_PREFIX}{}", id.text()))?
+        .and_then(|v| serde_json::from_str::<Value>(&v).ok())
+        .filter(Value::is_object)
+        .unwrap_or_else(|| json!({})))
+}
+
+/// 自己建的 [s] 的来历：原库 = [base_of]；原库自己的来历里的那些也随它带了进来，被带走的那一刻早过了，照旧。它们的 `built` 不留：
+/// 说的是上一份重建库。
+fn built_lineage(t: &Truth<'_>, s: &Staged) -> Result<Value, String> {
+    let mut v = lineage_of(t, &s.old.collection)?;
+    if let Some(o) = v.as_object_mut() {
+        for b in o.values_mut().filter_map(Value::as_object_mut) {
+            b.remove("built");
+        }
+        o.insert(s.old.collection.text(), base_of(t, s)?);
+    }
+    Ok(v)
 }
 
 /// 自己建的 [s] 切换那一刻的样子，写进清单（[sign]）给跟过来的设备分先后：`seen` = 原库见过的操作；`held` = 其中见过、却没有
@@ -1330,7 +1340,7 @@ impl Staged {
 
     /// 收下的重建库：现在这份库带进它的那一刻是什么样（清单里写的，[sign]）；没写 = None。
     fn base(&self) -> Option<carry::Base> {
-        carry::Base::parse(&mark_base(&self.mark, &self.old.collection)?)
+        carry::Base::parse(&mark_lineage(&self.mark)[self.old.collection.text()])
     }
 
     fn built(&self) -> bool {
@@ -1508,15 +1518,9 @@ pub fn sign(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value, String> 
         .self_identity(own.col)?
         .ok_or_else(|| format!("{OP}: this device has no identity yet"))?;
     let key = DeviceKey::from_seed(&me.sk);
-    // 各份被取代的集合重建那一刻见过的操作（[mark_superseded]）：跟过来的设备据此分清一次清除在重建之前还是之后。
-    let bases: serde_json::Map<String, Value> = marks(t)?
-        .into_iter()
-        .filter(|(_, v)| v["by"]["collection"] == json!(own.collection.text()))
-        .filter(|(_, v)| v["base"].is_object())
-        .map(|(c, mut v)| (c, v["base"].take()))
-        .collect();
     let mut v = v;
-    v["bases"] = Value::Object(bases);
+    // 跟过来的设备据此分清一次清除、一笔写入在重建之前还是之后。
+    v["bases"] = lineage_of(t, &own.collection)?;
     let body = v.to_string();
     let body = body.as_str();
     Ok(json!({
@@ -1651,7 +1655,8 @@ pub fn receive(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value, Strin
 
 // ---------------------------------------------------------------------- 状态
 
-/// `collection_rebuild_state`：暂存集合（没有 = null）、保留着的旧集合、本机记着被取代的集合。
+/// `collection_rebuild_state`：暂存集合（没有 = null）、保留着的旧集合、本机记着被取代的集合；`pending` / `review` = 现在这份库里等
+/// 用户决定的（保留着的那些各有各的）。
 pub fn state(t: &Truth<'_>, profile: &str) -> Result<Value, String> {
     snapshot(t, |t| {
         let staging = match (t.binding_of(&staging_uid(profile))?, mark_of(t, profile)?) {
@@ -1707,6 +1712,10 @@ pub fn state(t: &Truth<'_>, profile: &str) -> Result<Value, String> {
         // 别再提的：放弃过的，与已经绑在这个库文件别处（保留着的、别的 profile 的）、收不下来的。
         let mut away: BTreeSet<String> = declined(t)?.into_iter().map(|(c, _)| c).collect();
         let (own, staged) = (t.binding_of(profile)?, t.binding_of(&staging_uid(profile))?);
+        let (pending, review) = match &own {
+            Some(b) => carry::pending_review(t, b.col, &b.collection)?.unzip(),
+            None => (None, None),
+        };
         let own = own.map_or(0, |b| b.col);
         let staged = staged.map(|b| b.collection);
         away.extend(
@@ -1718,6 +1727,7 @@ pub fn state(t: &Truth<'_>, profile: &str) -> Result<Value, String> {
         Ok(json!({
             "staging": staging, "retained": retained, "superseded": superseded,
             "turnedAway": away, "leftover": trash(t)?.is_some(),
+            "pending": pending.unwrap_or(0), "review": review,
         }))
     })
 }
@@ -1990,17 +2000,22 @@ pub fn switch(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
     } else {
         s.mark["supersedes"].as_array().cloned().unwrap_or_default()
     };
-    // 重建那一刻原库见过的操作：自己建的，此刻两份内容相同；收下的照清单里写的。
-    let base = if s.built() {
-        Some(base_of(t, &s)?)
+    // 自己建的，此刻两份内容相同；收下的照清单里写的。
+    let lineage = if s.built() {
+        built_lineage(t, &s)?
     } else {
-        None
+        mark_lineage(&s.mark)
     };
     // 核对之后才到的清除也在这里：[carry::plan] 在这个事务里现算。
     let items = Items::open()?;
     let carried = carry::plan(t, &s)?.apply(t, &items, &s, now)?;
     carry::done(t)?;
-    let (old, new, mark, uid) = (s.old, s.new, s.mark, staging_uid(profile));
+    let (old, new, uid) = (s.old, s.new, staging_uid(profile));
+    meta_put(
+        t,
+        &format!("{LINEAGE_PREFIX}{}", new.collection.text()),
+        &lineage.to_string(),
+    )?;
     carry_seals(t, old.col, new.col)?;
     carry_seals(t, new.col, old.col)?;
     t.reassign(old.col, &retained_uid(profile, &old.collection))?;
@@ -2010,11 +2025,7 @@ pub fn switch(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
         let (id, dir) = pair_of(s, OP)?;
         if id != new.collection {
             meta_delete(t, &format!("{DECLINED_PREFIX}{}", id.text()))?;
-            let base = match &base {
-                Some(b) => Some(b.clone()).filter(|_| id == old.collection),
-                None => mark_base(&mark, &id),
-            };
-            mark_superseded(t, &id.text(), &dir, &new, now, base)?;
+            mark_superseded(t, &id.text(), &dir, &new, now)?;
         }
     }
     meta_delete(t, &format!("{}{uid}", local::KEY_PREFIX))?;
@@ -2032,7 +2043,7 @@ pub fn switch(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
 
 /// `collection_rebuild_revert {collection}`：换回保留着的旧集合，现在的集合反过来留着。旧集合不再算被取代；现在的集合记成放弃了的
 /// （文件头「换回是用户的决定」）；那份里有等用户决定的清除（[carry::pending]）时先回 `{"reason": "review", "pending", "review"}`，
-/// 带着 `reviewed` 再来才换，换的同时照现在的库清掉。现在的集合取代过的那些改记在换回的这份名下。换到一份放弃过的 = 反悔：原来的取代关系照旧恢复。
+/// 带着 `reviewed` 再来才换。只换不清：保留期间别的设备可能又写过，先换过去同步，再照最新的内容问（[clear_pending]）。现在的集合取代过的那些改记在换回的这份名下。换到一份放弃过的 = 反悔：原来的取代关系照旧恢复。
 pub fn revert(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, String> {
     const OP: &str = "collection_rebuild_revert";
     let now = now_of(req, OP)?;
@@ -2044,7 +2055,7 @@ pub fn revert(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
     let back = t
         .binding_of(&retained_uid(profile, &want))?
         .ok_or_else(|| format!("{OP}: {want} is not kept for this profile"))?;
-    if let Some(v) = settle_pending(t, cur.col, back.col, &want, req, now)?.err() {
+    if let Err(v) = shown_pending(t, back.col, &want, req)? {
         return Ok((v, None));
     }
     drop_staging(t, profile)?;
@@ -2057,7 +2068,7 @@ pub fn revert(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
     let (cur_id, want_id) = (cur.collection.text(), want.text());
     let mark = |c: &str, s: &Value| {
         let dir = s["dir"].as_str().unwrap_or_default();
-        mark_superseded(t, c, dir, &back, now, Some(s["base"].clone()))
+        mark_superseded(t, c, dir, &back, now)
     };
     let turned = meta_get(t, &key(DECLINED_PREFIX, &want_id))?
         .and_then(|v| serde_json::from_str::<Value>(&v).ok());
@@ -2080,7 +2091,7 @@ pub fn revert(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
             }
             let list: Vec<Value> = list
                 .iter()
-                .map(|(c, v)| json!({"collection": c, "dir": v["dir"], "base": v["base"]}))
+                .map(|(c, v)| json!({"collection": c, "dir": v["dir"]}))
                 .collect();
             meta_put(
                 t,
@@ -2100,17 +2111,14 @@ pub fn revert(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
     switched(t, profile, back.col, now, v)
 }
 
-/// 集合 [kept] 里等用户决定的（[carry::pending]）：`reviewed` 就是给他看过的这几条，照现在的集合 [cur] 清掉，返回几条；没看过或
-/// 又变了 = Err(要给他看的)，什么都不改。
-fn settle_pending(
+/// 集合 [col] 里等用户决定的（[carry::pending]）有几条，`reviewed` 就是给他看过的这几条；没看过或又变了 = Err(要给他看的)。
+fn shown_pending(
     t: &Truth<'_>,
-    cur: i64,
-    kept: i64,
+    col: i64,
     id: &Id,
     req: &Value,
-    now: i64,
 ) -> Result<Result<usize, Value>, String> {
-    let Some((n, code)) = carry::pending_review(t, kept, id)? else {
+    let Some((n, code)) = carry::pending_review(t, col, id)? else {
         return Ok(Ok(0));
     };
     if req["reviewed"] != json!(code) {
@@ -2118,28 +2126,30 @@ fn settle_pending(
             "switched": false, "reason": "review", "pending": n, "review": code,
         })));
     }
-    carry::clear_pending(t, cur, kept, now)?;
     Ok(Ok(n))
 }
 
-/// `collection_rebuild_clear {collection, reviewed}`：保留着的集合里等用户决定的那几条照现在的库清掉（现在的库里没有的就没有，有的换成
-/// 现在的）。`reviewed` = [state] 给他看的那一份的 `review`；对不上 = 与 [revert] 没过时同形。回包 `{"cleared": 几条}`。
+/// `collection_rebuild_clear {collection, reviewed, keep?}`：现在的库里等用户决定的那几条清掉（清的那份里清完又写过的换成那边现在
+/// 的），或 `keep: true` = 留着、不再问。[collection] 必须就是现在的库：这里清掉的会同步给别的设备，保留着的那份看不到它们后来写的，
+/// 先换过去同步（宿主同步完才来，`srs_library_rebuild.dart`）。`reviewed` = 给他看的那一份的 `review`；对不上与 [revert] 没过时
+/// 同形。回包 `{"cleared": 几条}` / `{"kept": 几条}`。
 pub fn clear_pending(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value, String> {
     const OP: &str = "collection_rebuild_clear";
     let now = now_of(req, OP)?;
     let cur = bound(t, profile, OP)?;
-    let want = req["collection"]
-        .as_str()
-        .and_then(Id::parse)
-        .ok_or_else(|| format!("{OP}: bad collection"))?;
-    let (kept, ..) = retained(t, profile)?
-        .into_iter()
-        .find(|r| r.2 == want)
-        .ok_or_else(|| format!("{OP}: {want} is not kept for this profile"))?;
-    Ok(match settle_pending(t, cur.col, kept, &want, req, now)? {
-        Ok(n) => json!({"cleared": n}),
-        Err(v) => v,
-    })
+    if req["collection"] != json!(cur.collection.text()) {
+        return Err(format!("{OP}: not the current library of this profile"));
+    }
+    let n = match shown_pending(t, cur.col, &cur.collection, req)? {
+        Ok(n) => n,
+        Err(v) => return Ok(v),
+    };
+    if req["keep"] == json!(true) {
+        carry::forget_pending(t, cur.col)?;
+        return Ok(json!({"kept": n}));
+    }
+    carry::clear_pending(t, cur.col, now)?;
+    Ok(json!({"cleared": n}))
 }
 
 /// `collection_rebuild_abort`：丢掉暂存集合，原库不动。没有 = `{"aborted": false}`。

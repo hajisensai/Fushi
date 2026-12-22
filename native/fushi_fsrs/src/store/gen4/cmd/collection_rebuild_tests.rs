@@ -850,7 +850,7 @@ fn aborting_drops_only_the_staged_library() {
     assert_eq!(
         s,
         json!({"staging": null, "retained": [], "superseded": [],
-            "turnedAway": [], "leftover": false})
+            "turnedAway": [], "leftover": false, "pending": 0, "review": null})
     );
 }
 
@@ -2108,9 +2108,8 @@ fn without_a_baseline_nothing_is_cleared_silently() {
     a.write(T1 + 10, N3, "added-again");
     round(&a, &mut new, "loc", T1 + 11, Opts::default());
     a.direct(|t, _| {
-        for (id, mut m) in marks(t)? {
-            m.as_object_mut().unwrap().remove("base");
-            meta_put(t, &format!("{SUPERSEDED_PREFIX}{id}"), &m.to_string())?;
+        for (id, _) in keyed_by_collection(t, LINEAGE_PREFIX)? {
+            meta_delete(t, &format!("{LINEAGE_PREFIX}{id}"))?;
         }
         Ok(())
     });
@@ -2256,7 +2255,7 @@ fn kept_row(h: H) -> Value {
 #[test]
 fn a_purge_that_would_take_new_contents_waits_for_the_user() {
     for after in [After::Gone, After::Rewritten, After::Same] {
-        for choice in ["switch", "clear", "delete"] {
+        for choice in ["keep", "clear", "delete"] {
             let cell = format!("{after:?} {choice}");
             let a = device("rbrsa");
             a.write(T1 + 2, N3, SECRET);
@@ -2306,20 +2305,29 @@ fn a_purge_that_would_take_new_contents_waits_for_the_user() {
             assert_eq!(info(b.h)["collection"], *source, "{cell}");
             let yes = json!({"collection": rebuilt, "reviewed": row["review"]});
             match choice {
-                "switch" => {
-                    let s = run(b.h, "collection_rebuild_revert", T1 + 24, yes);
+                "keep" | "clear" => {
+                    let e = err(b.h, "collection_rebuild_clear", T1 + 24, yes.clone());
+                    assert!(e.contains("not the current library"), "{cell}: {e}");
+                    let s = run(b.h, "collection_rebuild_revert", T1 + 24, yes.clone());
                     assert_eq!(s["switched"], json!(true), "{cell}: {s}");
-                    assert_eq!(text(&mut b, N3).as_deref(), want, "{cell}");
-                }
-                "clear" => {
-                    let s = run(b.h, "collection_rebuild_clear", T1 + 24, ask.clone());
+                    let now = text(&mut b, N3);
+                    assert_eq!(now.as_deref(), Some("newer-there"), "{cell}：只换不清");
+                    let s = run(b.h, "collection_rebuild_clear", T1 + 25, ask);
                     assert_eq!(s["reason"], json!("review"), "{cell}: {s}");
-                    let s = run(b.h, "collection_rebuild_clear", T1 + 24, yes);
-                    assert_eq!(s["cleared"], json!(1), "{cell}: {s}");
-                    assert_eq!(kept_row(b.h)["pending"], json!(0), "{cell}");
-                    let s = run(b.h, "collection_rebuild_revert", T1 + 25, ask);
-                    assert_eq!(s["switched"], json!(true), "{cell}: {s}");
+                    let mut yes = yes;
+                    yes["keep"] = json!(choice == "keep");
+                    let s = run(b.h, "collection_rebuild_clear", T1 + 25, yes);
+                    let s = s.as_object().unwrap().values().next().cloned();
+                    assert_eq!(s, Some(json!(1)), "{cell}");
+                    let s = run(b.h, "collection_rebuild_state", T1 + 26, json!({}));
+                    assert_eq!(s["pending"], json!(0), "{cell}: {s}");
+                    if choice == "keep" {
+                        // 看过、留着：什么都没清，也不再问。
+                        assert_eq!(text(&mut b, N3), now, "{cell}");
+                        continue;
+                    }
                     assert_eq!(text(&mut b, N3).as_deref(), want, "{cell}");
+                    assert_eq!(kept_row(b.h)["pending"], json!(0), "{cell}");
                 }
                 _ => {
                     let one = json!({"collections": [rebuilt]});
@@ -2332,4 +2340,221 @@ fn a_purge_that_would_take_new_contents_waits_for_the_user() {
             assert_eq!(bytes_left(&mut b, SECRET), 0, "{cell}");
         }
     }
+}
+
+/// 保留的旧库 [id] 在状态里的那一行。
+fn kept_of(h: H, id: &Value) -> Value {
+    let s = run(h, "collection_rebuild_state", T1, json!({}));
+    s["retained"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["collection"] == *id)
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+/// 换到保留着的 [to]；有待处理的就带着看过的确认码换。
+fn revert_seen(h: H, now: i64, to: &Value) {
+    let s = run(
+        h,
+        "collection_rebuild_revert",
+        now,
+        json!({"collection": to, "reviewed": kept_of(h, to)["review"]}),
+    );
+    assert_eq!(s["switched"], json!(true), "{s}");
+}
+
+/// 换回旧库之后又照旧库另建一份（「放弃过」的记号随之没了）：用新建那份的设备清掉的，保留着的上一份重建库里有它没见过的新内容，
+/// 照样等用户决定；换过去同步之后，写它的那台也还在。
+#[test]
+fn a_purge_after_rebuilding_again_does_not_take_what_only_the_kept_rebuild_has() {
+    let a = device("rbs1a");
+    a.write(T1 + 2, N3, SECRET);
+    let (mut b, c) = (Dev::new("rbs1b"), Dev::new("rbs1c"));
+    let mut old = Loc::new();
+    sync_all(&[&a, &b, &c], &mut old, T1 + 3, Opts::default());
+    trust_everyone(&a, T1 + 4);
+    trust_everyone(&b, T1 + 4);
+    let v = begin_ok(a.h, T1 + 5);
+    let mut new = Loc::new();
+    stage_round(&a, &mut new, T1 + 6);
+    switch_ok(a.h, T1 + 7, &v["digest"]);
+    a.write(T1 + 8, N3, "newer-there");
+    round(&a, &mut new, "loc", T1 + 9, Opts::default());
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 10);
+    switch_reviewed(&b, T1 + 12, &got);
+    revert_seen(b.h, T1 + 14, &v["source"]);
+    let v2 = begin_ok(b.h, T1 + 16);
+    let mut third = Loc::new();
+    stage_round(&b, &mut third, T1 + 17);
+    switch_ok(b.h, T1 + 18, &v2["digest"]);
+    let got = receive_all(&b, &c, &v2, &mut third, T1 + 19);
+    switch_reviewed(&c, T1 + 21, &got);
+    purge_notes(c.h, T1 + 23, &[N3]);
+    sync_all(&[&c, &b], &mut third, T1 + 24, Opts::default());
+    assert_eq!(text(&mut b, N3), None);
+    assert_eq!(kept_of(b.h, &v["collection"])["pending"], json!(1));
+    assert_eq!(
+        kept_of(b.h, &v["source"])["pending"],
+        json!(0),
+        "旧库里的都带进了重建库"
+    );
+    revert_seen(b.h, T1 + 27, &v["collection"]);
+    let mut a = a;
+    sync_all(&[&a, &b], &mut new, T1 + 30, Opts::default());
+    for d in [&mut a, &mut b] {
+        assert_eq!(text(d, N3).as_deref(), Some("newer-there"));
+    }
+}
+
+/// 换回旧库之后在旧库里改的，再换到重建库就只有保留的旧库里有：别的设备清掉那条笔记时不悄悄带走它。
+#[test]
+fn a_purge_does_not_take_what_was_edited_after_going_back() {
+    let (mut a, mut b, v, mut new) = two_with_a_rebuilt("rbs2", |a| a.write(T1 + 3, N3, SECRET));
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 9);
+    switch_reviewed(&b, T1 + 11, &got);
+    revert_seen(b.h, T1 + 13, &v["source"]);
+    b.write(T1 + 14, N3, "only-in-old");
+    revert_seen(b.h, T1 + 15, &v["collection"]);
+    purge_notes(a.h, T1 + 16, &[N3]);
+    sync_all(&[&a, &b], &mut new, T1 + 17, Opts::default());
+    for d in [&mut a, &mut b] {
+        assert_eq!(text(d, N3), None);
+    }
+    assert_eq!(kept_of(b.h, &v["source"])["pending"], json!(1));
+    assert!(bytes_left(&mut b, "only-in-old") > 0);
+    revert_seen(b.h, T1 + 20, &v["source"]);
+    assert_eq!(text(&mut b, N3).as_deref(), Some("only-in-old"));
+}
+
+/// 换过去只换、不清：那份库里别的设备后来写的、这台还没看过的先同步过来，按最新的内容再问；确认之后才清，两台一致。
+#[test]
+fn going_back_clears_nothing_until_the_latest_contents_were_seen() {
+    let a = device("rbs3a");
+    a.write(T1 + 2, N3, SECRET);
+    let (mut b, c) = (Dev::new("rbs3b"), Dev::new("rbs3c"));
+    let mut old = Loc::new();
+    sync_all(&[&a, &b, &c], &mut old, T1 + 3, Opts::default());
+    trust_everyone(&a, T1 + 4);
+    trust_everyone(&b, T1 + 4);
+    let v = begin_ok(a.h, T1 + 5);
+    let mut new = Loc::new();
+    stage_round(&a, &mut new, T1 + 6);
+    switch_ok(a.h, T1 + 7, &v["digest"]);
+    a.write(T1 + 8, N3, "newer-there");
+    round(&a, &mut new, "loc", T1 + 9, Opts::default());
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 10);
+    switch_reviewed(&b, T1 + 12, &got);
+    revert_seen(b.h, T1 + 14, &v["source"]);
+    purge_notes(c.h, T1 + 15, &[N3]);
+    sync_all(&[&c, &b], &mut old, T1 + 16, Opts::default());
+    let seen = kept_of(b.h, &v["collection"]);
+    assert_eq!(seen["pending"], json!(1), "{seen}");
+    // b 看过之后，a 又写了；b 还没同步到。
+    a.write(T1 + 18, N3, "never-seen-by-b");
+    round(&a, &mut new, "loc", T1 + 19, Opts::default());
+    let mut a = a;
+    revert_seen(b.h, T1 + 20, &v["collection"]);
+    assert_eq!(text(&mut b, N3).as_deref(), Some("newer-there"), "只换不清");
+    sync_all(&[&b, &a], &mut new, T1 + 21, Opts::default());
+    for d in [&mut a, &mut b] {
+        assert_eq!(text(d, N3).as_deref(), Some("never-seen-by-b"));
+    }
+    let s = run(b.h, "collection_rebuild_state", T1 + 24, json!({}));
+    assert_eq!(s["pending"], json!(1), "{s}");
+    let clear = |h: H, code: &Value, keep: bool| {
+        run(
+            h,
+            "collection_rebuild_clear",
+            T1 + 25,
+            json!({"collection": v["collection"], "reviewed": code, "keep": keep}),
+        )
+    };
+    let r = clear(b.h, &seen["review"], false);
+    assert_eq!(r["reason"], json!("review"), "旧的确认码不算: {r}");
+    assert_eq!(r["review"], s["review"], "{r}");
+    let r = clear(b.h, &s["review"], false);
+    assert_eq!(r["cleared"], json!(1), "{r}");
+    sync_all(&[&b, &a], &mut new, T1 + 26, Opts::default());
+    for d in [&mut a, &mut b] {
+        assert_eq!(text(d, N3), None);
+        assert_eq!(bytes_left(d, "never-seen-by-b"), 0);
+    }
+    let s = run(b.h, "collection_rebuild_state", T1 + 29, json!({}));
+    assert_eq!(s["pending"], json!(0), "{s}");
+}
+
+/// 保留着的那份：没换回过（旧库）/ 换回过（放弃的重建库）/ 换回之后又重建过（放弃的记号没了）× 里面有没有清除没见过的写入 × 清完之后：
+/// 有就等用户决定、什么都不丢；没有就清干净、不来问。
+#[test]
+fn a_kept_library_keeps_what_the_purge_never_saw() {
+    for back in ["no", "yes", "rebuilt"] {
+        for unseen in [false, true] {
+            for after in [After::Gone, After::Rewritten, After::Same] {
+                kept_cell(back, unseen, after);
+            }
+        }
+    }
+}
+
+fn kept_cell(back: &str, unseen: bool, after: After) {
+    let cell = format!("back={back} unseen={unseen} {after:?}");
+    eprintln!("[matrix] {cell}");
+    let a = device("rbka");
+    a.write(T1 + 2, N3, SECRET);
+    a.write(T1 + 3, N3, LAST);
+    let (mut b, c) = (Dev::new("rbkb"), Dev::new("rbkc"));
+    let mut old = Loc::new();
+    sync_all(&[&a, &b, &c], &mut old, T1 + 4, Opts::default());
+    trust_everyone(&a, T1 + 5);
+    trust_everyone(&b, T1 + 5);
+    let v = begin_ok(a.h, T1 + 6);
+    let mut new = Loc::new();
+    stage_round(&a, &mut new, T1 + 7);
+    switch_ok(a.h, T1 + 8, &v["digest"]);
+    if unseen {
+        // 清除落在哪份库里，这一笔就写在另一份里。
+        if back == "no" { &b } else { &a }.write(T1 + 9, N3, "unseen");
+    }
+    round(&a, &mut new, "loc", T1 + 10, Opts::default());
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 11);
+    switch_reviewed(&b, T1 + 13, &got);
+    let kept = if back == "no" {
+        erase(&a, T1 + 20, false, after);
+        sync_all(&[&a, &b], &mut new, T1 + 23, Opts::default());
+        &v["source"]
+    } else {
+        revert_seen(b.h, T1 + 15, &v["source"]);
+        if back == "yes" {
+            erase(&c, T1 + 20, false, after);
+            sync_all(&[&c, &b], &mut old, T1 + 23, Opts::default());
+        } else {
+            let v2 = begin_ok(b.h, T1 + 16);
+            let mut third = Loc::new();
+            stage_round(&b, &mut third, T1 + 17);
+            switch_ok(b.h, T1 + 18, &v2["digest"]);
+            let got = receive_all(&b, &c, &v2, &mut third, T1 + 19);
+            switch_reviewed(&c, T1 + 19, &got);
+            erase(&c, T1 + 21, false, after);
+            sync_all(&[&c, &b], &mut third, T1 + 23, Opts::default());
+        }
+        &v["collection"]
+    };
+    let want = match after {
+        After::Gone => None,
+        After::Rewritten => Some("fresh"),
+        After::Same => Some(LAST),
+    };
+    assert_eq!(text(&mut b, N3).as_deref(), want, "{cell}");
+    let row = kept_of(b.h, kept);
+    assert_eq!(row["pending"], json!(unseen as i64), "{cell}: {row}");
+    if unseen {
+        assert!(bytes_left(&mut b, "unseen") > 0, "{cell}：没有悄悄清");
+    } else {
+        assert_eq!(bytes_left(&mut b, SECRET), 0, "{cell}：清干净");
+    }
+    revert_seen(b.h, T1 + 30, kept);
+    let now = if unseen { Some("unseen") } else { want };
+    assert_eq!(text(&mut b, N3).as_deref(), now, "{cell}：换过去只换不清");
 }

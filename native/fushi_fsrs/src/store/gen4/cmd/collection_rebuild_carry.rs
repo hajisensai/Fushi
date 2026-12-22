@@ -13,13 +13,14 @@
 //!    过的已经带进了重建库，和别的内容一样清。核对（[super::refuse]）先按同一份 [Plan] 把两侧的内容表改成清完之后的样子
 //!    （[Plan::preview]）再比，用户看到的差异就是切换之后的差异。
 //! 2. **切换之后**（[settle]，每个写事务提交之前）：现在的库里又有内容被清除（不管哪台设备发的），保留着的旧集合一起清。本机
-//!    `purge` 命令不走这里：它自己问用户要不要连旧库一起清（[super::purge_kept]）。
+//!    `purge` 命令不走这里：它自己问用户要不要连旧库一起清（[super::purge_kept]）。哪一份旧集合都一样：里面有这边没见过的写入
+//!    （[written_since]，凭来历 [Kin] 判断，说不清的也算），就不替用户清，记成等他决定；他换过去、同步之后再定（[super::clear_pending]）。
 //! 3. 建暂存集合期间：[super::purge_kept] 与抹除计数。
 //!
 //! 哪些东西被清过记在 `erased`（`schema.rs`；内容落成空洞的同一个事务里由 `Truth::advance_purge` 写）：实体的清除本来就点名
 //! 实体，查词的清除只点名那个集合里的操作号，换一个集合就对不上了，只有清的那一刻知道是哪条查词。`todo` = 还没往保留的旧集合里做。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 use crate::store::gen4::derive::LOOKUP_TARGET;
@@ -75,7 +76,6 @@ fn todo_in(
 pub(super) struct Base {
     seen: Value,
     held: BTreeSet<(String, u64)>,
-    built: Value,
 }
 
 impl Base {
@@ -90,33 +90,116 @@ impl Base {
         Some(Base {
             seen: v["seen"].clone(),
             held,
-            built: v["built"].clone(),
         })
     }
 
     /// 原库那时见过这条操作。
     fn seen(&self, p: &OpId) -> bool {
-        p.seq <= self.seen[p.device.text()].as_u64().unwrap_or(0)
+        covers(&self.seen, p)
     }
 
     /// 原库那时已经执行过这条清除：清掉的没有带进重建库，那里现在有的是之后写的。
     fn executed(&self, p: &OpId) -> bool {
         self.seen(p) && !self.held.contains(&(p.device.text(), p.seq))
     }
+}
 
-    /// 重建库里照原库写出来的；不是的都是重建之后新写的。
-    fn built(&self, p: &OpId) -> bool {
-        p.seq <= self.built[p.device.text()].as_u64().unwrap_or(0)
+/// 写成 JSON 的版本向量盖住 [p]。
+fn covers(vv: &Value, p: &OpId) -> bool {
+    p.seq <= vv[p.device.text()].as_u64().unwrap_or(0)
+}
+
+/// 几份集合之间谁的内容带进了谁（[super::LINEAGE_PREFIX]）。
+struct Kin(BTreeMap<String, Value>);
+
+impl Kin {
+    /// [staged] = 还没切换过去的那份的来历（清单里写的）。
+    fn load(t: &Truth<'_>, staged: Option<(&Id, Value)>) -> Result<Kin, String> {
+        let mut m: BTreeMap<String, Value> = keyed_by_collection(t, LINEAGE_PREFIX)?
+            .into_iter()
+            .collect();
+        if let Some((id, v)) = staged {
+            m.insert(id.text(), v);
+        }
+        Ok(Kin(m))
+    }
+
+    /// 集合 [from] 带进重建库 [to] 那一刻的样子；[to] 不是从它建的 = None。
+    fn base(&self, from: &Id, to: &Id) -> Option<Base> {
+        Base::parse(&self.0.get(&to.text())?[from.text()])
+    }
+
+    /// 直接的一步：[a] 的哪些操作的内容 [b] 里也有（版本向量），与 [b] 走到哪一步时就有了（没记 = null）。
+    fn step(&self, a: &str, b: &str) -> Option<(&Value, &Value)> {
+        let rec = |from: &str, to: &str| {
+            self.0
+                .get(to)
+                .map(|m| &m[from])
+                .filter(|r| r["seen"].is_object())
+        };
+        // [b] 照 [a] 建的：建的那一刻 [a] 有的。
+        if let Some(r) = rec(a, b) {
+            return Some((&r["seen"], &r["built"]));
+        }
+        // [a] 照 [b] 建的：照着写出来的那些。
+        rec(b, a)
+            .filter(|r| r["built"].is_object())
+            .map(|r| (&r["built"], &r["seen"]))
+    }
+
+    /// 集合 [a] 的哪些操作的内容确定也在 [b] 里（几个版本向量之并）。隔着别的集合的，只有中间那份把它带过去的那一刻已经有了才算；
+    /// 说不清的不算——不在里面的就是 [b] 那边没见过的。
+    fn known(&self, a: &Id, b: &Id) -> Vec<&Value> {
+        let (from, to) = (a.text(), b.text());
+        let mut names: BTreeSet<&str> = BTreeSet::new();
+        for (n, v) in &self.0 {
+            names.insert(n);
+            names.extend(v.as_object().into_iter().flatten().map(|(k, _)| k.as_str()));
+        }
+        let mut out = Vec::new();
+        let mut seen: BTreeSet<&str> = BTreeSet::from([from.as_str()]);
+        // 从 [a] 出发一层层找：(到了哪份, 带过去的操作, 那份走到哪一步时有了)。
+        let mut edge: Vec<(&str, Option<(&Value, &Value)>)> = vec![(from.as_str(), None)];
+        while let Some((at, via)) = edge.pop() {
+            for next in &names {
+                if seen.contains(next) {
+                    continue;
+                }
+                let Some((took, then)) = self.step(at, next) else {
+                    continue;
+                };
+                let known = match via {
+                    None => took,
+                    Some((known, since)) if within(since, took) => known,
+                    Some(_) => continue,
+                };
+                if **next == to {
+                    out.push(known);
+                } else {
+                    seen.insert(next);
+                    edge.push((next, Some((known, then))));
+                }
+            }
+        }
+        out
     }
 }
 
-/// 实体 [e]（查词：`kind` = [LOOKUP_TARGET]）在集合 [col] 里会被清掉的内容（字段与标签；复习记录不随清除走）中，有没有不满足
-/// [old] 的写入。
+/// 版本向量 [a] 不超过 [b]；没记着的说不清 = 假。
+fn within(a: &Value, b: &Value) -> bool {
+    a.as_object().is_some_and(|m| {
+        m.iter()
+            .all(|(d, s)| s.as_u64().unwrap_or(u64::MAX) <= b[d].as_u64().unwrap_or(0))
+    })
+}
+
+/// 实体 [e]（查词：`kind` = [LOOKUP_TARGET]）在集合 [col] 里会被清掉的内容（字段与标签；复习记录不随清除走）中，有没有不在 [known]（[Kin::known]）里的写入：
+/// 清掉它们，别处就再也没有了，所以要先问用户。这条判据只在这里。
 fn written_since(
     t: &Truth<'_>,
     col: i64,
     (kind, id): &(i64, Ref),
-    old: impl Fn(&OpId) -> bool,
+    known: &[&Value],
 ) -> Result<bool, String> {
     let ks = |q: &str, ent: &Ref| -> Result<Vec<i64>, String> {
         let mut stmt = t.conn().prepare_cached(q).map_err(sql)?;
@@ -147,7 +230,7 @@ fn written_since(
     for k in keys {
         ops.push(t.id_of_key(k)?);
     }
-    Ok(ops.iter().any(|p| !old(p)))
+    Ok(ops.iter().any(|p| !known.iter().any(|vv| covers(vv, p))))
 }
 
 /// 集合 [col] 里清过的实体中，那次清除满足 [f] 的。
@@ -298,7 +381,7 @@ fn lookups_left_in(
     let mut stmt = t
         .conn()
         .prepare_cached(
-            "SELECT e.id, e.k FROM erased e WHERE e.col = ?1 AND e.kind = ?2 \
+            "SELECT e.id, e.k FROM erased e WHERE e.col = ?1 AND e.kind = ?2 AND e.todo <> 2 \
              AND NOT EXISTS (SELECT 1 FROM lookup_ix l WHERE l.col = ?1 AND l.id = e.id) \
              AND EXISTS (SELECT 1 FROM lookup_ix l WHERE l.col = ?3 AND l.id = e.id)",
         )
@@ -349,7 +432,9 @@ pub(super) fn plan(t: &Truth<'_>, s: &Staged) -> Result<Plan, String> {
     (p.old_dead, p.old_rewrite) = todo_in(t, &there, old, &apart)?;
     p.old_lookups = lookups_left_in(t, new, old, |_| Ok(true))?;
     // 清的那一边没见过的内容：清单没写就都算没见过。
-    let built = |p: &OpId| base.is_some_and(|b| b.built(p));
+    let kin = Kin::load(t, Some((&s.new.collection, mark_lineage(&s.mark))))?;
+    let to_old = kin.known(&s.new.collection, &s.old.collection);
+    let to_new = kin.known(&s.old.collection, &s.new.collection);
     let lookup = |id: &Ref| (LOOKUP_TARGET, id.clone());
     for e in p
         .new_dead
@@ -357,7 +442,7 @@ pub(super) fn plan(t: &Truth<'_>, s: &Staged) -> Result<Plan, String> {
         .cloned()
         .chain(p.new_lookups.iter().map(lookup))
     {
-        if written_since(t, new, &e, built)? {
+        if written_since(t, new, &e, &to_old)? {
             p.unseen.push((true, e));
         }
     }
@@ -367,7 +452,7 @@ pub(super) fn plan(t: &Truth<'_>, s: &Staged) -> Result<Plan, String> {
         .cloned()
         .chain(p.old_lookups.iter().map(lookup))
     {
-        if written_since(t, old, &e, seen)? {
+        if written_since(t, old, &e, &to_new)? {
             p.unseen.push((false, e));
         }
     }
@@ -567,16 +652,14 @@ pub(in crate::store::gen4) fn settle(t: &Truth<'_>) -> Result<(), String> {
         }
         let items = Items::open()?;
         let now = now_ms();
+        let kin = Kin::load(t, None)?;
         for k in kept {
-            // 保留着的是换回之前那份重建库：规矩与切换时往新集合里补清一样（[plan]）。那里已经执行过的清除不再做，之后写的是
-            // 新内容；这里问不了用户，那里有这次清除没见过的新内容就不动，记下来等他决定（[pending]）。
-            let newer = turned_away(t, &b, k)?;
+            let Some(other) = t.binding(k)? else { continue };
+            // 照这份库重建出来的：建的时候已经执行过的清除不再做，那里现在有的是之后写的。
+            let base = kin.base(&b.collection, &other.collection);
             let fresh = |by: i64| -> Result<bool, String> {
                 let by = t.id_of_key(by)?;
-                Ok(match &newer {
-                    Some(base) => !base.as_ref().is_some_and(|b| b.executed(&by)),
-                    None => true,
-                })
+                Ok(!base.as_ref().is_some_and(|b| b.executed(&by)))
             };
             let mut ix = Index::new(t, col);
             // 只做这一次清掉的：以前清过、换回之后旧集合里又重新写过的不能再清一遍。
@@ -597,27 +680,28 @@ pub(in crate::store::gen4) fn settle(t: &Truth<'_>) -> Result<(), String> {
                         .iter()
                         .any(|r| r.0 == col && r.1 == LOOKUP_TARGET && r.3 == by))
             })?;
-            if let Some(base) = &newer {
-                // 那里自己清过、之后又写的也是新内容。
-                let anew = purged_where(t, k, |_| true)?;
-                let built = |p: &OpId| base.as_ref().is_some_and(|b| b.built(p));
-                let wait = |e: (i64, Ref)| -> Result<bool, String> {
-                    if !written_since(t, k, &e, |p| !anew.contains(&e) && built(p))? {
-                        return Ok(false);
+            // 那里清掉、没再写过的已经是干净的，这里的内容不往上写。
+            let clean = gone(&mut Index::new(t, k))?.dead;
+            rewrite.retain(|e| !clean.contains(e));
+            // 这里问不了用户：那里有这边没见过的写入就不动，记下来等他决定（[pending]）。
+            let known = kin.known(&other.collection, &b.collection);
+            let wait = |e: (i64, Ref)| -> Result<bool, String> {
+                if !written_since(t, k, &e, &known)? {
+                    return Ok(false);
+                }
+                for (_, _, id, by) in rows.iter().filter(|r| r.0 == col && r.1 == e.0) {
+                    if fresh(*by)? && (*id == e.1 || ix.canonical(id)? == e.1) {
+                        wait_for_user(t, k, &e, *by)?;
                     }
-                    for (_, _, id, by) in rows.iter().filter(|r| r.0 == col && r.1 == e.0) {
-                        if fresh(*by)? && (*id == e.1 || ix.canonical(id)? == e.1) {
-                            wait_for_user(t, k, &e, *by)?;
-                        }
-                    }
-                    Ok(true)
-                };
-                drop_if(&mut dead, |e| wait(e.clone()))?;
-                drop_if(&mut rewrite, |e| wait(e.clone()))?;
-                drop_if(&mut lookups, |id| wait((LOOKUP_TARGET, id.clone())))?;
-                // 那里清掉、没再写过的已经是干净的，这里的内容不往上写。
-                rewrite.retain(|e| !anew.contains(e));
-            }
+                }
+                Ok(true)
+            };
+            drop_if(&mut dead, |e| wait(e.clone()))?;
+            // 两边眼下一样的，换成这边的什么也不少。
+            drop_if(&mut rewrite, |e| {
+                Ok(differs(t, &items, col, k, e)? && wait(e.clone())?)
+            })?;
+            drop_if(&mut lookups, |id| wait((LOOKUP_TARGET, id.clone())))?;
             purge_there(t, k, &dead, &lookups, now)?;
             replace_there(t, &items, col, k, &rewrite, now)?;
         }
@@ -652,7 +736,7 @@ fn wait_for_user(t: &Truth<'_>, kept: i64, (kind, id): &(i64, Ref), by: i64) -> 
     Ok(())
 }
 
-/// 保留着的集合 [kept] 里等用户决定的（[settle] 没有替他清）：是哪几个。内容后来没了的（他连旧库一起清过、或那边自己清了）不算。
+/// 集合 [kept]（保留着的，或换过去之后现在的）里等用户决定的（[settle] 没有替他清）：是哪几个。内容后来没了的（他连旧库一起清过、或那边自己清了）不算。
 fn pending(t: &Truth<'_>, kept: i64) -> Result<Vec<(i64, Ref)>, String> {
     let mut stmt = t
         .conn()
@@ -665,7 +749,7 @@ fn pending(t: &Truth<'_>, kept: i64) -> Result<Vec<(i64, Ref)>, String> {
         .map_err(sql)?;
     let mut out = Vec::new();
     for e in rows {
-        if written_since(t, kept, &e, |_| false)? {
+        if written_since(t, kept, &e, &[])? {
             out.push(e);
         }
     }
@@ -697,40 +781,42 @@ pub(super) fn pending_review(
     Ok(Some((list.len(), super::super::hex(&code))))
 }
 
-/// 用户看过、决定清：[pending] 的那些照现在的集合 [cur] 清掉，那边清完又写过的换成那边现在的。
-pub(super) fn clear_pending(t: &Truth<'_>, cur: i64, kept: i64, now: i64) -> Result<(), String> {
-    let list = pending(t, kept)?;
-    let written = gone(&mut Index::new(t, cur))?.rewritten;
-    let (lookups, entities): (Vec<_>, Vec<_>) =
-        list.into_iter().partition(|e| e.0 == LOOKUP_TARGET);
-    let (rewrite, dead): (Vec<_>, Vec<_>) = entities.into_iter().partition(|e| written.contains(e));
+/// 用户看过、决定清：现在的集合 [col] 里 [pending] 的那些清掉；清它们的那份（多半就是换下来、还留着的）里清完又写过的，换成那边
+/// 现在的。
+pub(super) fn clear_pending(t: &Truth<'_>, col: i64, now: i64) -> Result<(), String> {
+    let mut dead: BTreeSet<(i64, Ref)> = pending(t, col)?.into_iter().collect();
+    let sources: Vec<i64> = t
+        .conn()
+        .prepare_cached(
+            "SELECT DISTINCT d.col FROM erased e JOIN devs d ON d.dev = e.k >> 40 \
+             WHERE e.col = ?1 AND e.todo = 2 AND d.col <> ?1 ORDER BY d.col DESC",
+        )
+        .map_err(sql)?
+        .query_map([col], |r| r.get(0))
+        .map_err(sql)?
+        .collect::<Result<_, _>>()
+        .map_err(sql)?;
+    let items = Items::open()?;
+    for from in sources {
+        let written = gone(&mut Index::new(t, from))?.rewritten;
+        let list: Vec<(i64, Ref)> = dead.intersection(&written).cloned().collect();
+        dead.retain(|e| !written.contains(e));
+        replace_there(t, &items, from, col, &list, now)?;
+    }
+    let (lookups, dead): (Vec<_>, Vec<_>) = dead.into_iter().partition(|e| e.0 == LOOKUP_TARGET);
     let lookups: Vec<Ref> = lookups.into_iter().map(|e| e.1).collect();
-    purge_there(t, kept, &dead, &lookups, now)?;
-    replace_there(t, &Items::open()?, cur, kept, &rewrite, now)?;
+    purge_there(t, col, &dead, &lookups, now)?;
+    forget_pending(t, col)
+}
+
+/// 集合 [col] 里等用户决定的定下来了：不再问。
+pub(super) fn forget_pending(t: &Truth<'_>, col: i64) -> Result<(), String> {
     t.conn()
         .prepare_cached("DELETE FROM erased WHERE col = ?1 AND todo = 2")
         .map_err(sql)?
-        .execute([kept])
+        .execute([col])
         .map_err(sql)?;
     Ok(())
-}
-
-/// 保留着的集合 [kept] 是从它换回现在这份 [cur] 的重建库（[super::revert]）时，现在这份带进它那一刻的样子（没记 = 里层 None）；
-/// 不是 = None。
-fn turned_away(t: &Truth<'_>, cur: &Binding, kept: i64) -> Result<Option<Option<Base>>, String> {
-    let Some(k) = t.binding(kept)? else {
-        return Ok(None);
-    };
-    let Some(v) = meta_get(t, &format!("{DECLINED_PREFIX}{}", k.collection.text()))? else {
-        return Ok(None);
-    };
-    let v: Value = serde_json::from_str(&v).map_err(|e| format!("collection_declined: {e}"))?;
-    Ok(v["supersedes"].as_array().and_then(|l| {
-        let s = l
-            .iter()
-            .find(|s| s["collection"] == json!(cur.collection.text()))?;
-        Some(Base::parse(&s["base"]))
-    }))
 }
 
 /// 用户彻底清除时选了不清保留的旧集合：记在本机刚写的（集合 [col] 里第 [from] 条之后的）那几条清除上，别的设备的旧修改之后才
