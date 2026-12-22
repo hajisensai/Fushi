@@ -26,6 +26,7 @@ String _dart() {
 /// A child process holding an exclusive lock on its argument until its
 /// stdin closes: another scheduler of the machine.
 const String _holdLockScript = '''
+import 'dart:io';
 
 void main(List<String> args) {
   final RandomAccessFile f = File(args[0]).openSync(mode: FileMode.append);
@@ -54,6 +55,7 @@ String _packageConfig() {
 /// [args][1] one update at a time: another scheduler of the machine.
 String _countScript(String nodesLib) =>
     '''
+import 'dart:io';
 
 import '${Uri.file(nodesLib)}';
 

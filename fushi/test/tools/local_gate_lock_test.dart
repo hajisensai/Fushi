@@ -27,6 +27,8 @@ Future<(Process, int)> _holder(
   ).absolute.uri.toString();
   final File script = File('${scratch.path}/holder.dart')
     ..writeAsStringSync('''
+import 'dart:convert';
+import 'dart:io';
 import '$lib';
 
 Future<void> main(List<String> args) async {

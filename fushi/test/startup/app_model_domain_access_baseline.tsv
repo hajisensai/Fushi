@@ -50,6 +50,8 @@ lib/src/media/audiobook/tts/studio/tts_unvoiced_backfill.dart	1
 lib/src/media/collections/library_organize_runner.dart	2
 lib/src/media/discovery/discovery_download_tasks_section.dart	2
 lib/src/media/downloads/download_execution_target.dart	1
+lib/src/media/downloads/torrent_download_actions.dart	12
+lib/src/media/downloads/video_discovery_download_flows.dart	4
 lib/src/media/drag_drop/reader_shelf_drop_router.dart	2
 lib/src/media/favorites/favorite_batch_mining.dart	1
 lib/src/media/favorites/favorite_batch_mining_runner.dart	1
@@ -97,6 +99,7 @@ lib/src/models/browser_extension_host.dart	11
 lib/src/models/dictionary_lookup_service.dart	2
 lib/src/models/dictionary_maintenance_service.dart	2
 lib/src/models/discovery_host.dart	4
+lib/src/models/download_center.dart	1
 lib/src/models/download_center_host.dart	4
 lib/src/models/music_host.dart	8
 lib/src/models/online_sources_host.dart	4
@@ -119,9 +122,10 @@ lib/src/ops/ctl_music_routes.dart	2
 lib/src/ops/ctl_online_routes.dart	18
 lib/src/ops/ctl_page_backdrop_routes.dart	1
 lib/src/ops/ctl_settings_ai_routes.dart	3
+lib/src/ops/ctl_settings_body_download_resources.dart	3
 lib/src/ops/ctl_settings_body_downloads.dart	13
 lib/src/ops/ctl_settings_body_music_effects.dart	9
-lib/src/ops/ctl_settings_body_video_providers.dart	17
+lib/src/ops/ctl_settings_body_video_providers.dart	14
 lib/src/ops/ctl_settings_model_routes.dart	1
 lib/src/ops/ctl_settings_routes.dart	4
 lib/src/ops/ctl_tts_support.dart	3
@@ -163,7 +167,7 @@ lib/src/pages/implementations/dictionary_page_mixin.dart	10
 lib/src/pages/implementations/dictionary_popup_webview.dart	1
 lib/src/pages/implementations/dictionary_settings_dialog_page.dart	8
 lib/src/pages/implementations/discovery_source_settings_section.dart	3
-lib/src/pages/implementations/download_actions.dart	15
+lib/src/pages/implementations/download_actions.dart	3
 lib/src/pages/implementations/download_backend_setup_dialog.dart	14
 lib/src/pages/implementations/download_location_section.dart	10
 lib/src/pages/implementations/download_notice.dart	4
@@ -178,7 +182,7 @@ lib/src/pages/implementations/home_dashboard_page.dart	25
 lib/src/pages/implementations/home_dashboard_widget_cells.part.dart	3
 lib/src/pages/implementations/home_dictionary_page.dart	20
 lib/src/pages/implementations/home_nav_peek.dart	12
-lib/src/pages/implementations/home_page.dart	51
+lib/src/pages/implementations/home_page.dart	34
 lib/src/pages/implementations/home_reader_page.dart	1
 lib/src/pages/implementations/home_video_page.dart	20
 lib/src/pages/implementations/interconnect_download_tasks_section.dart	1
@@ -258,8 +262,9 @@ lib/src/pages/implementations/subtitle_workbench_page.dart	6
 lib/src/pages/implementations/texthooker_page.dart	9
 lib/src/pages/implementations/torrent_settings_section.dart	8
 lib/src/pages/implementations/updates_center_open.dart	2
+lib/src/pages/implementations/video_download_resource_settings_section.dart	8
 lib/src/pages/implementations/video_download_subscriptions_panel.dart	2
-lib/src/pages/implementations/video_external_provider_settings_section.dart	17
+lib/src/pages/implementations/video_external_provider_settings_section.dart	9
 lib/src/pages/implementations/video_fushi/advanced_mining.part.dart	3
 lib/src/pages/implementations/video_fushi/clip_export.part.dart	4
 lib/src/pages/implementations/video_fushi/controller_lookup.part.dart	1
@@ -284,6 +289,7 @@ lib/src/pages/implementations/web_video_fushi_page.dart	33
 lib/src/platform/home_widgets/home_widget_live_activities.dart	3
 lib/src/platform/widget_snapshot_source.dart	28
 lib/src/prefs/pref_providers.dart	1
+lib/src/restricted/full/downloads_install.dart	1
 lib/src/second_screen/companion/companion_library_app_data.dart	5
 lib/src/second_screen/companion/companion_main_services.dart	9
 lib/src/second_screen/panel/companion_panel_app.dart	3
@@ -305,7 +311,7 @@ lib/src/settings/settings_schema_media_privacy.dart	4
 lib/src/settings/settings_schema_models.dart	10
 lib/src/settings/settings_schema_music.dart	40
 lib/src/settings/settings_schema_reading.dart	16
-lib/src/settings/settings_schema_services.dart	34
+lib/src/settings/settings_schema_services.dart	32
 lib/src/settings/settings_schema_study_goals.dart	22
 lib/src/settings/settings_schema_system.dart	43
 lib/src/settings/settings_schema_video.dart	90

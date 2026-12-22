@@ -325,6 +325,7 @@ void _launcherScenario({required bool windows}) {
 /// `FlutterVersion`：版本缓存不在就在 FLUTTER_ROOT 里问 git、写回缓存。
 String _probeSource(String version) =>
     '''
+import 'dart:io';
 
 void main(List<String> args) {
   final Map<String, String> env = Platform.environment;

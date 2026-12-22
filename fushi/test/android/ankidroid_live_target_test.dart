@@ -163,6 +163,7 @@ public abstract class Uri {
 package app.fushi.reader;
 
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.content.pm.ProviderInfo;
 import android.content.SharedPreferences;
 import java.util.ArrayList;

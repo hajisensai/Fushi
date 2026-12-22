@@ -2420,6 +2420,7 @@ void passesThrough() {
 }
 ''',
         'fushi/lib/src/demo_hop_one.dart': '''
+import 'demo_user.dart';
 void hopOne() => publicSteps();
 ''',
         'fushi/lib/src/demo_hop_two.dart': '''
@@ -2430,6 +2431,7 @@ void hopTwo() {
 ''',
         // 同名撞车：按 Dart 的作用域，下面每一处 `publicSteps(` 都不是 demo_user 里那一个。
         'fushi/lib/src/demo_shadow.dart': '''
+import 'demo_user.dart';
 void byParameter(void Function() publicSteps) {
   try {
     publicSteps();
@@ -2459,6 +2461,7 @@ class Host {
 ''',
         // 本库自己声明的同名顶层函数 / 类遮蔽导入的那个。
         'fushi/lib/src/demo_own.dart': '''
+import 'demo_user.dart';
 void publicSteps() {}
 class Warmer {
   static void warm() {}
@@ -2522,6 +2525,7 @@ import 'package:fushi_kit/kit.dart';
 int relay() => renderKit();
 ''',
           'fushi/lib/src/demo_app.dart': '''
+import 'package:fushi_kit/kit.dart';
 import 'package:fushi_kit/kit.dart' as kit;
 import 'package:fushi_relay/relay.dart';
 void direct() {
@@ -2592,6 +2596,7 @@ void strangerOk() {
           'packages/fushi_demo/lib/src/demo_library.dart':
               '$demoLibrary$demoIndex',
           'packages/fushi_kit/lib/kit.dart': '''
+import 'package:fushi_demo/src/demo_library.dart';
 int preprocess(int page) {
   DemoIndex.warmUp();
   return page;
@@ -2610,6 +2615,7 @@ class Kit {
 import 'dart:isolate';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/foundation.dart' as foundation;
+import 'package:fushi_kit/kit.dart';
 Future<void> viaCompute() async {
   try {
     await compute(preprocess, 1);
@@ -2649,6 +2655,7 @@ Future<void> businessOnly() async {
           // 交出去的回调不在这次调用里跑：失败不经这里的处理块。
           'fushi/lib/src/demo_callbacks.dart': '''
 import 'dart:async';
+import 'package:fushi_kit/kit.dart';
 Future<void> later(Stream<int> pages) async {
   try {
     pages.listen(preprocess);
@@ -2679,10 +2686,13 @@ Future<void> later(Stream<int> pages) async {
           'packages/fushi_demo/lib/src/demo_library.dart':
               '$demoLibrary$demoIndex',
           'packages/fushi_kit/lib/kit.dart': '''
+import 'package:fushi_demo/src/demo_library.dart';
 void warmKit() => DemoIndex.warmUp();
 ''',
           'fushi/lib/src/demo_app.dart': '''
+import 'dart:async';
 import 'package:fushi_isolate_reply/fushi_isolate_reply.dart';
+import 'package:fushi_kit/kit.dart';
 class Store {
   Future<void> _queue = Future<void>.value();
   Future<T> _serial<T>(FutureOr<T> Function() op) {
@@ -2775,6 +2785,7 @@ Future<void> deferred(Stream<int> s) async {
       expect(
         _spawnForwarders(<String, _Parsed>{
           file: _Parsed.of(file, '''
+import 'dart:isolate';
 typedef Entry = void Function(SendPort port);
 typedef EntryAlias = Entry;
 Future<void> viaTypedef(EntryAlias entry, SendPort port) async {

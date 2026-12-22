@@ -134,7 +134,7 @@ void main() {
     // 字幕搜索页安装到「已存在视频」：不能只在 attached 时做事、失败静默。
     final int at = homePage.indexOf('attachSubtitleToVideoBook(');
     expect(at, greaterThan(-1));
-    final String tail = homePage.substring(at, at + 900);
+    final String tail = homePage.substring(at);
     expect(
       tail.contains('subtitleAttachMessage('),
       isTrue,

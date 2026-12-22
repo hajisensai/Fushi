@@ -192,6 +192,7 @@ Future<Process> _holdLockInChildProcess(Directory slot) async {
   final Directory scriptDir = Directory.systemTemp.createTempSync('obf_child_');
   final File script = File(p.join(scriptDir.path, 'hold_lock.dart'))
     ..writeAsStringSync(r'''
+import 'dart:io';
 
 import 'package:fushi_core/scratch_root.dart';
 

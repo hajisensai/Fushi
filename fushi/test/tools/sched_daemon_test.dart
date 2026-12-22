@@ -4448,6 +4448,7 @@ Future<String> _probe(String dart, Directory tmp, String path) async {
 }
 
 const String _holdLockScript = '''
+import 'dart:io';
 
 void main(List<String> args) {
   final RandomAccessFile f = File(args[0]).openSync(mode: FileMode.append);
@@ -4461,6 +4462,7 @@ void main(List<String> args) {
 ''';
 
 const String _probeLockScript = '''
+import 'dart:io';
 
 void main(List<String> args) {
   final RandomAccessFile f = File(args[0]).openSync(mode: FileMode.append);

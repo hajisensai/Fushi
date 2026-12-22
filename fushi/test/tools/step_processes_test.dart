@@ -487,6 +487,9 @@ void main() {
     File suite({required bool hang}) {
       final String pidFile = '${tmp.path}/orphan.pid'.replaceAll(r'\', '/');
       return File('${tmp.path}/leaves_test.dart')..writeAsStringSync('''
+import 'dart:convert';
+import 'dart:io';
+import 'package:test/test.dart';
 void main() {
   test('leaves a process behind', () async {
     final int pid;

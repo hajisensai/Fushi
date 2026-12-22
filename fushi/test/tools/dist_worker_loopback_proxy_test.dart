@@ -56,6 +56,7 @@ void main() {
     await s.close();
     client =
         (File('${tmp.path}/client.dart')..writeAsStringSync('''
+import 'dart:io';
 Future<void> main(List<String> a) async {
   stdout.writeln('no_proxy=\${Platform.environment['no_proxy']}');
   stdout.writeln('NO_PROXY=\${Platform.environment['NO_PROXY']}');
