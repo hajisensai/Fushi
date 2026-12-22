@@ -20,7 +20,7 @@ import '../ratchet.dart';
 /// 一样。
 ///
 /// **不变式**：一个文件里，从 `dart:io` 目录枚举（`Directory.list` / `listSync`，不论
-/// `recursive:`）出来的实体的文件大小，**经任何一条局部数据流**流进一次数值归约，就报。
+/// `recursive:`；以及 fushi_core 的 `listTree` / `listTreeSync`）出来的实体的文件大小，**经任何一条局部数据流**流进一次数值归约，就报。
 ///
 /// 判据只有这一个，按已解析元素、静态类型和数据流认，不按写法枚举。值在表达式与量之间
 /// 怎么传（变量 / 字段、模式绑定、switch 表达式、record、集合、闭包捕获、构造函数与
@@ -137,6 +137,26 @@ class _Declarations extends CodeVisitor {
 }
 
 const Set<String> _listMethods = <String>{'list', 'listSync'};
+
+/// 递归列目录的公共函数（长路径安全），与 `Directory.list` / `listSync` 同样是目录枚举。
+const String _treeListingLibrary =
+    'package:fushi_core/storage/long_path_tree.dart';
+const Set<String> _treeListingFunctions = <String>{'listTree', 'listTreeSync'};
+
+/// [call] 是目录枚举：`dart:io` 的 `Directory.list` / `listSync`，或
+/// [_treeListingLibrary] 的公共函数。
+bool _isListing(MethodInvocation call) {
+  final String name = call.methodName.name;
+  final Element? element = call.methodName.element;
+  if (_treeListingFunctions.contains(name)) {
+    return element?.library?.uri.toString() == _treeListingLibrary;
+  }
+  return _listMethods.contains(name) &&
+      _isIoMember(element, call.realTarget?.staticType, const <String>{
+        'Directory',
+      });
+}
+
 const Set<String> _lengthMethods = <String>{'length', 'lengthSync'};
 const Set<String> _statMethods = <String>{'stat', 'statSync'};
 const Set<String> _entityTypes = <String>{
@@ -195,12 +215,7 @@ class _StorageFlow extends LocalValueFlow {
     switch (x) {
       case MethodInvocation():
         final String name = x.methodName.name;
-        if (_listMethods.contains(name) &&
-            _isIoMember(
-              x.methodName.element,
-              x.realTarget?.staticType,
-              const <String>{'Directory'},
-            )) {
+        if (_isListing(x)) {
           return <FlowValue>{const FlowMany(_entity)};
         }
         // `FileStat.stat(path)` / `FileStat.statSync(path)`。
@@ -365,8 +380,7 @@ class _Reductions extends CodeVisitor {
     final String name = node.methodName.name;
     final Element? element = node.methodName.element;
     final Expression? target = node.realTarget;
-    if (_listMethods.contains(name) &&
-        _isIoMember(element, target?.staticType, const <String>{'Directory'})) {
+    if (_isListing(node)) {
       sources.add(node.methodName);
     } else if (flow.declaredCallable(element) &&
         flow.valuesOf(node).any((FlowValue v) => v is FlowMany)) {
