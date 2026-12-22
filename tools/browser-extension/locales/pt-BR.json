@@ -411,6 +411,8 @@
   "conn_state_offline_detail": "Abra Fushi → Configurações → Consulta → ative o “Servidor da Fushi API” e depois verifique de novo.",
   "upd_stale_title": "A atualização automática não teve efeito",
   "upd_stale_detail": "O Fushi traz uma extensão mais nova ({remote}); vá a chrome://extensions e pressione “Recarregar” nesta extensão. Carregada atualmente: {local}.",
+  "upd_wrong_dir_title": "Esta pasta não é mantida pelo Fushi; selecione novamente",
+  "upd_wrong_dir_detail": "A pasta desta extensão não contém a versão publicada pelo Fushi ({remote}), então recarregar não a atualiza. Em chrome://extensions, remova esta extensão, clique em “Carregar sem compactação” e escolha a pasta mostrada na página da extensão do navegador no Fushi. Carregada atualmente: {local}.",
   "upd_unknown_build": "desconhecida",
   "upd_dev_copy_title": "Cópia de desenvolvimento (sem atualização automática)",
   "upd_dev_copy_detail": "Esta cópia não tem impressão digital de conteúdo (não foi extraída pelo instalador do Fushi) e não acompanhará as atualizações do Fushi automaticamente.",

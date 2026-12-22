@@ -149,13 +149,15 @@ function fushiGenButtonState(queue, batchActive, tabSite, ytBatch) {
 
 // BUG-1079：自更新失效提示文案（纯函数供 node 测试）。stale = background 写入
 // chrome.storage.local.fushiUpdateStale 的 {remote, local}（remote=app 内置最新指纹，
-// local=浏览器中实际加载副本的指纹）。无 stale（或缺 remote）返回 null（隐藏提示行）。
+// local=浏览器中实际加载副本的指纹，reason='wrong-dir' 表示加载的不是 Fushi 维护的目录，
+// 重新加载没用、要重新选目录）。无 stale（或缺 remote）返回 null（隐藏提示行）。
 function fushiUpdateNotice(stale) {
   if (!stale || !stale.remote) return null;
   const short = (s) => String(s || '').slice(0, 8);
+  const wrongDir = stale.reason === 'wrong-dir';
   return {
-    title: fushiApT('ap_update_stale_title'),
-    detail: fushiApT('ap_update_stale_detail', {
+    title: fushiApT(wrongDir ? 'upd_wrong_dir_title' : 'ap_update_stale_title'),
+    detail: fushiApT(wrongDir ? 'upd_wrong_dir_detail' : 'ap_update_stale_detail', {
       local: short(stale.local) || fushiApT('ap_update_unknown_build'), remote: short(stale.remote),
     }),
   };

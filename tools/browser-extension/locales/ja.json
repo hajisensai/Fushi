@@ -411,6 +411,8 @@
   "conn_state_offline_detail": "Fushi → 設定 → 辞書 →「Fushi API サーバー」を有効にしてから、再確認してください。",
   "upd_stale_title": "自動更新が反映されていません",
   "upd_stale_detail": "Fushi には新しい拡張機能（{remote}）が同梱されています。chrome://extensions を開き、この拡張機能の「再読み込み」を押してください。現在読み込まれているのは {local} です。",
+  "upd_wrong_dir_title": "Fushi が管理するフォルダーではありません。選び直してください",
+  "upd_wrong_dir_detail": "この拡張機能のフォルダーには Fushi が配布したバージョン（{remote}）がなく、再読み込みしても更新されません。chrome://extensions でこの拡張機能を削除し、「パッケージ化されていない拡張機能を読み込む」から Fushi の「ブラウザ拡張機能」ページに表示されるフォルダーを選んでください。現在読み込まれているのは {local} です。",
   "upd_unknown_build": "不明",
   "upd_dev_copy_title": "開発用コピー（自動更新なし）",
   "upd_dev_copy_detail": "このコピーにはコンテンツの指紋がなく（Fushi インストーラーで展開されていない）、Fushi の更新に自動では追従しません。",

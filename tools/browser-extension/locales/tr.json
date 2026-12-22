@@ -411,6 +411,8 @@
   "conn_state_offline_detail": "Fushi → Ayarlar → Arama → “Fushi API sunucusu”nu etkinleştirin, sonra yeniden denetleyin.",
   "upd_stale_title": "Otomatik güncelleme etkinleşmedi",
   "upd_stale_detail": "Fushi daha yeni bir uzantı ({remote}) içeriyor; chrome://extensions sayfasına gidip bu uzantıda “Yeniden yükle” düğmesine basın. Şu an yüklü: {local}.",
+  "upd_wrong_dir_title": "Bu klasörü Fushi yönetmiyor; lütfen yeniden seçin",
+  "upd_wrong_dir_detail": "Bu uzantının klasöründe Fushi’nin yayımladığı sürüm ({remote}) yok, bu yüzden yeniden yüklemek onu güncellemez. chrome://extensions sayfasında bu uzantıyı kaldırın, “Paketlenmemiş öğe yükle” düğmesine basın ve Fushi’nin tarayıcı uzantısı sayfasında gösterilen klasörü seçin. Şu an yüklü: {local}.",
   "upd_unknown_build": "bilinmiyor",
   "upd_dev_copy_title": "Geliştirme kopyası (otomatik güncellenmez)",
   "upd_dev_copy_detail": "Bu kopyanın içerik parmak izi yok (Fushi yükleyicisi tarafından açılmamış) ve Fushi güncellemelerini otomatik izlemez.",

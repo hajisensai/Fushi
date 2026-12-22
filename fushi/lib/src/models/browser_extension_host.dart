@@ -449,12 +449,9 @@ class BrowserExtensionHost {
   Future<void> syncBrowserExtensionServerConfig() async {
     if (!browserExtensionInstallAvailableOn(defaultTargetPlatform)) return;
     if (!_context.moduleVisibility.isEnabled(ModuleId.web)) return;
-    await rewriteBrowserExtensionServerConfig(
-      BrowserExtensionServerConfig(
-        host: '127.0.0.1',
-        port: _prefs.fushiApiPort,
-        token: _prefs.fushiApiKey,
-      ),
+    await _queueExtensionCopyWrite(
+      () =>
+          rewriteBrowserExtensionServerConfig(_currentExtensionServerConfig()),
     );
   }
 
@@ -627,8 +624,8 @@ class BrowserExtensionHost {
       dictionaryUnifiedStyleProvider: () => _prefs.dictionaryUnifiedStyle,
       // BUG-726：内置扩展内容指纹随查词响应下发（`extensionBuild`），扩展 background
       // 与自身 FUSHI_DEFAULTS.build 比对，不一致即 chrome.runtime.reload() 从磁盘拉新。
-      // 指纹由 refreshBrowserExtensionCopy 在启动时算好缓存；算好前返回 null（字段省略）。
-      extensionBuildProvider: () => _browserExtensionBuild,
+      // 只报磁盘副本已就位的那一版；启动刷新结束前返回 null（字段省略），扩展不动。
+      extensionBuildProvider: () => browserExtensionPublishedBuild,
       // app 当前 UI 语言（Slang languageTag：'en' / 'zh-CN' / 'ja' / 'pt-BR' …）随
       // status 探活的 `locale` 与查词响应的 `appLocale` 下发，扩展弹窗 / 面板文案跟随
       // app 语言；扩展收不到时回落浏览器语言。
@@ -707,6 +704,56 @@ class BrowserExtensionHost {
   /// 判断磁盘副本是否最新。启动时由 [refreshBrowserExtensionCopy] 异步算好，算好前为 null。
   String? get browserExtensionBuild => _browserExtensionBuild;
 
+  /// 下发给扩展的指纹（`extensionBuild`）：磁盘副本上真实就位的那一版，扩展据此从磁盘
+  /// 重载。每次动过磁盘副本后由 [_updateExtensionCopies] 按磁盘现状重取；启动刷新结束前
+  /// 为 null。与 [browserExtensionBuild]（app 内置的版本，给界面看）不是一回事：刷新失败时
+  /// 两者不同（BUG-6330）。
+  String? get browserExtensionPublishedBuild => _browserExtensionPublishedBuild;
+  String? _browserExtensionPublishedBuild;
+
+  /// 磁盘副本的写者排队：启动刷新、「准备扩展」、改密钥后的重写会同时发生，交错着写会
+  /// 互相覆盖文件、或者把旧密钥写回去。
+  Future<void> _extensionCopyQueue = Future<void>.value();
+
+  Future<T> _queueExtensionCopyWrite<T>(Future<T> Function() write) async {
+    final Future<void> previous = _extensionCopyQueue;
+    final Completer<void> done = Completer<void>();
+    _extensionCopyQueue = done.future;
+    try {
+      await previous;
+      return await write();
+    } finally {
+      done.complete();
+    }
+  }
+
+  /// 更新磁盘副本，**之后**才按磁盘现状公布指纹；更新失败也重取一次（旧副本仍在，
+  /// 报它真实的版本），错误照常抛出。
+  Future<T> _updateExtensionCopies<T>(Future<T> Function() update) =>
+      _queueExtensionCopyWrite(() async {
+        try {
+          return await update();
+        } finally {
+          _browserExtensionPublishedBuild =
+              await publishableBrowserExtensionBuild();
+        }
+      });
+
+  BrowserExtensionServerConfig _currentExtensionServerConfig() =>
+      BrowserExtensionServerConfig(
+        host: '127.0.0.1',
+        port: _prefs.fushiApiPort,
+        token: _prefs.fushiApiKey,
+      );
+
+  /// 安装助手「准备扩展」：把内置扩展解压到磁盘（[prepareBundledBrowserExtension]），
+  /// 返回目录绝对路径。
+  Future<String> prepareBrowserExtensionCopy({
+    required BrowserExtensionServerConfig serverConfig,
+  }) => _updateExtensionCopies(
+    () => prepareBundledBrowserExtension(serverConfig: serverConfig),
+  );
+
   // 浏览器扩展连接探活：last-seen 时间戳。yomitan-api server 收到任一扩展端点请求即
   // 刷新（见 [_ensureYomitanManager] 的 onExtensionSeen）。扩展管理页据此判断「插件是否
   // 已正常启用并连上本机」。null = 从未收到过扩展请求。
@@ -729,16 +776,14 @@ class BrowserExtensionHost {
   DateTime? get browserExtensionReportedAt => _browserExtensionReportedAt;
 
   /// BUG-726：把已解压的浏览器扩展副本刷新到当前 app 内置版本（详见
-  /// [refreshBundledBrowserExtensionIfStale]），并缓存内置指纹供查词响应下发。
+  /// [refreshBundledBrowserExtensionIfStale]），刷新结束后才公布指纹供查词响应下发。
   /// 只在有扩展安装引导的平台跑（[browserExtensionInstallAvailableOn]）；iOS no-op。
   Future<void> refreshBrowserExtensionCopy() async {
     if (!browserExtensionInstallAvailableOn(defaultTargetPlatform)) return;
     _browserExtensionBuild = await bundledBrowserExtensionFingerprint();
-    await refreshBundledBrowserExtensionIfStale(
-      serverConfig: BrowserExtensionServerConfig(
-        host: '127.0.0.1',
-        port: _prefs.fushiApiPort,
-        token: _prefs.fushiApiKey,
+    await _updateExtensionCopies(
+      () => refreshBundledBrowserExtensionIfStale(
+        serverConfig: _currentExtensionServerConfig(),
       ),
     );
   }

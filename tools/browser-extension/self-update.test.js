@@ -14,20 +14,57 @@ const popup = require('./vendor/action-popup.js');
 
 // ── 状态机 decide ──
 
-test('首次发现新 build：reload（从磁盘拉新）', () => {
-  assert.deepEqual(selfUpdate.decide('new1', 'old1', undefined, false), {
+const diskAt = (build, pending, now) => ({ build, pending, now: now || 1000 });
+
+test('两侧不一致且还没看磁盘 → probe（调用方去读磁盘指纹）', () => {
+  assert.equal(selfUpdate.decide('new1', 'old1', undefined, false).action, 'probe');
+  assert.equal(selfUpdate.decide('new1', 'old1', 'new1', false).action, 'probe');
+});
+
+test('BUG-6330：磁盘还不是新 build → wait，绝不 reload；读不出磁盘指纹同理', () => {
+  for (const build of ['old1', null]) {
+    assert.deepEqual(selfUpdate.decide('new1', 'old1', undefined, false, diskAt(build)), {
+      action: 'wait', pending: { remote: 'new1', since: 1000 },
+    });
+  }
+});
+
+test('BUG-6330：磁盘持续不是新 build → stale（wrong-dir）；中途就位则正常 reload', () => {
+  const since = 1000;
+  const pending = { remote: 'new1', since };
+  const late = since + selfUpdate.DISK_SETTLE_MS;
+  assert.deepEqual(selfUpdate.decide('new1', 'old1', undefined, false, diskAt('old1', pending, late - 1)),
+    { action: 'wait', pending });
+  assert.deepEqual(selfUpdate.decide('new1', 'old1', undefined, false, diskAt('old1', pending, late)), {
+    action: 'stale', stale: { remote: 'new1', local: 'old1', reason: 'wrong-dir' },
+  });
+  assert.equal(selfUpdate.decide('new1', 'old1', undefined, false, diskAt('new1', pending, late)).action, 'reload');
+});
+
+test('等待计时只对同一个 build 有效；系统时间倒退则重新计时', () => {
+  const late = 1000 + selfUpdate.DISK_SETTLE_MS;
+  assert.deepEqual(
+    selfUpdate.decide('new2', 'old1', undefined, false, diskAt('old1', { remote: 'new1', since: 1000 }, late)),
+    { action: 'wait', pending: { remote: 'new2', since: late } });
+  assert.deepEqual(
+    selfUpdate.decide('new1', 'old1', undefined, false, diskAt('old1', { remote: 'new1', since: 9000 }, 2000)),
+    { action: 'wait', pending: { remote: 'new1', since: 2000 } });
+});
+
+test('磁盘已是新 build：reload（从磁盘拉新）', () => {
+  assert.deepEqual(selfUpdate.decide('new1', 'old1', undefined, false, diskAt('new1')), {
     action: 'reload',
   });
 });
 
 test('同一 remote build 只 reload 一次：已 reload 过仍不一致 → stale（不再 reload）', () => {
-  const d = selfUpdate.decide('new1', 'old1', 'new1', false);
+  const d = selfUpdate.decide('new1', 'old1', 'new1', false, diskAt('new1'));
   assert.equal(d.action, 'stale');
   assert.deepEqual(d.stale, { remote: 'new1', local: 'old1' });
 });
 
 test('又出现更新的 build：latch 是对 build 而非永久 → 允许再 reload', () => {
-  assert.equal(selfUpdate.decide('new2', 'old1', 'new1', false).action, 'reload');
+  assert.equal(selfUpdate.decide('new2', 'old1', 'new1', false, diskAt('new2')).action, 'reload');
 });
 
 test('恢复一致 → clear（清除 stale 提示）', () => {
@@ -67,6 +104,16 @@ test('stale 存在 → 提示指向 chrome://extensions 并带两侧 build 简�
   assert.ok(notice.detail.includes('chrome://extensions'));
   assert.ok(notice.detail.includes('aaaabbbb'));
   assert.ok(notice.detail.includes('ddddeeee'));
+});
+
+test('wrong-dir → 提示重新选择目录，而不是「重新加载」；两处文案一致', () => {
+  const stale = { remote: 'aaaabbbbcccc', local: 'ddddeeeeffff', reason: 'wrong-dir' };
+  const notice = popup.fushiUpdateNotice(stale);
+  const card = selfUpdate.describeUpdateState({ build: 'ddddeeeeffff' }, stale);
+  assert.equal(notice.title, '加载的不是 Fushi 维护的目录，请重新选择');
+  assert.ok(notice.detail.includes('aaaabbbb') && notice.detail.includes('ddddeeee'));
+  assert.equal(card.tone, 'warn');
+  assert.deepEqual([card.title, card.detail], [notice.title, notice.detail]);
 });
 
 test('无 stale → null（提示行隐藏）', () => {

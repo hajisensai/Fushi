@@ -411,6 +411,8 @@
   "conn_state_offline_detail": "Open Fushi → Instellingen → Opzoeken → schakel “Fushi API-server” in en controleer opnieuw.",
   "upd_stale_title": "Automatische update is niet doorgevoerd",
   "upd_stale_detail": "Fushi levert een nieuwere extensie ({remote}); ga naar chrome://extensions en druk bij deze extensie op “Opnieuw laden”. Momenteel geladen: {local}.",
+  "upd_wrong_dir_title": "Deze map wordt niet door Fushi beheerd; kies opnieuw",
+  "upd_wrong_dir_detail": "De map van deze extensie bevat niet de versie die Fushi aanbiedt ({remote}), dus opnieuw laden werkt haar niet bij. Verwijder de extensie in chrome://extensions, kies “Uitgepakte extensie laden” en selecteer de map die Fushi op de pagina voor de browserextensie toont. Momenteel geladen: {local}.",
   "upd_unknown_build": "onbekend",
   "upd_dev_copy_title": "Ontwikkelkopie (wordt niet automatisch bijgewerkt)",
   "upd_dev_copy_detail": "Deze kopie heeft geen inhoudsvingerafdruk (niet uitgepakt door het Fushi-installatieprogramma) en volgt Fushi-updates niet automatisch.",

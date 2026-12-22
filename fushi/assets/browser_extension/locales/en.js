@@ -427,6 +427,8 @@
   conn_state_offline_detail: 'Open Fushi → Settings → Lookup → enable “Fushi API server”, then check again.',
   upd_stale_title: 'Automatic update did not take effect',
   upd_stale_detail: 'Fushi ships a newer extension ({remote}); go to chrome://extensions and press “Reload” on this extension. Currently loaded: {local}.',
+  upd_wrong_dir_title: 'This folder is not maintained by Fushi; please select it again',
+  upd_wrong_dir_detail: 'The folder this extension was loaded from does not contain the version Fushi published ({remote}), so reloading will not update it. In chrome://extensions, remove this extension, press “Load unpacked” and choose the folder shown on Fushi’s browser extension page. Currently loaded: {local}.',
   upd_unknown_build: 'unknown',
   upd_dev_copy_title: 'Development copy (not auto-updated)',
   upd_dev_copy_detail: 'This copy has no content fingerprint (not unpacked by the Fushi installer) and will not follow Fushi updates automatically.',

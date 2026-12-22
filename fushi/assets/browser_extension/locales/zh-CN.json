@@ -411,6 +411,8 @@
   "conn_state_offline_detail": "请打开 Fushi → 设置 → 查词 → 开启“Fushi API 服务器”，然后重新检测。",
   "upd_stale_title": "自动更新未生效",
   "upd_stale_detail": "Fushi 已内置新版扩展（{remote}），请到 chrome://extensions 找到本扩展点「重新加载」。当前加载：{local}。",
+  "upd_wrong_dir_title": "加载的不是 Fushi 维护的目录，请重新选择",
+  "upd_wrong_dir_detail": "这份扩展的目录里没有 Fushi 公布的版本（{remote}），重新加载也不会更新。请到 chrome://extensions 移除本扩展，再点「加载已解压的扩展程序」，选择 Fushi「浏览器扩展」页显示的目录。当前加载：{local}。",
   "upd_unknown_build": "未知",
   "upd_dev_copy_title": "开发副本（不参与自动更新）",
   "upd_dev_copy_detail": "此副本没有内容指纹（未经 Fushi 安装助手解压），不会自动跟随 Fushi 更新。",

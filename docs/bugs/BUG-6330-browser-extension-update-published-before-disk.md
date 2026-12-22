@@ -1,0 +1,12 @@
+## BUG-6330 · 浏览器扩展自动更新在磁盘副本就绪前就公布新指纹并耗掉唯一一次重载
+- **报告**：2026-12-22（应用内反馈 prWXoZ912h「浏览器扩展不会自动更新吗」）
+- **真实性**：✅ 真 bug，三处叠加（行号为修复前）：
+  - `fushi/lib/src/models/browser_extension_host.dart:736` 先把 app 内置指纹写进 `extensionBuild`，`:737` 才刷新磁盘副本；API server 在此之前已经启动（`fushi/lib/src/models/app_model.dart:4896`），这段间隙里扩展会重载到旧文件。刷新失败时更是一直谎报。
+  - `fushi/lib/src/lookup/browser_extension_installer.dart:158` 刷新时先整目录删除再逐个写，间隙里目录是残缺的，中途失败连旧副本也没了；「准备扩展」、改密钥后的重写与启动刷新还会交错写同一目录。
+  - `tools/browser-extension/background.js:712` 在重载前就写 `fushiReloadedForBuild`，只认远端指纹：磁盘没就位也用掉该 build 唯一一次重载机会，此后只剩「请手动重新加载」。
+- **[x] ① 已修复** — 磁盘为准，三段一起改：
+  - 副本更新收进 `replaceBrowserExtensionCopy`（`fushi/lib/src/lookup/browser_extension_copy.dart`）：先在目录内的暂存子目录写齐、备份旧文件，再逐个原子替换，带指纹的 `fushi-defaults.js` 最后换；失败回滚到旧副本，目录路径不变，中断留标记、下次启动重做。
+  - 下发的指纹由 `publishableBrowserExtensionBuild` 按磁盘现状派生，每次动过副本之后才更新（`BrowserExtensionHost.browserExtensionPublishedBuild`）；所有写副本的入口在宿主里排队。
+  - 扩展重载前用 no-store 重读磁盘指纹：等于远端才重载并记机会；不等只等下次心跳，持续 3 分钟不等改为提示「加载的不是 Fushi 维护的目录，请重新选择」（17 种语言）。
+- **[x] ② 已加自动化测试** — `tools/browser-extension/self-update-disk-gate.test.js`、`tools/browser-extension/self-update.test.js`、`fushi/test/lookup/browser_extension_copy_test.dart`、`fushi/test/models/browser_extension_publish_order_test.dart`。
+- **备注**：同类盘点——`extensionBuild` 只有这一个下发源（查词 / status 共用同一个 provider）；`fushi_server` 不下发它；app 内浏览器直接从 asset 装脚本，没有磁盘副本。已加载旧代码的扩展仍按旧逻辑判断，若已用掉机会，需要手动重新加载一次才换到新逻辑。真实浏览器里的整条更新链未做设备复测。
