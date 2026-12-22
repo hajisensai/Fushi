@@ -380,6 +380,12 @@ Reply CardOverlay::Handle(const std::string& method, JsonObject* args) {
     // selection as usual.
     return ValueReply(BoolNode(false));
   }
+  if (method == "setCardTextInput") {
+    // The X11 card never takes the keyboard (gtk_window_set_accept_focus
+    // FALSE), so Dart keeps the sentence editor in the main window on Linux and
+    // does not ask. The reply is whether the card holds the keyboard: never.
+    return ValueReply(BoolNode(false));
+  }
   if (method == "suspendForCapture") {
     return ValueReply(
         BoolNode(SuspendForCapture(Int64Arg(args, "captureGeneration", 0))));

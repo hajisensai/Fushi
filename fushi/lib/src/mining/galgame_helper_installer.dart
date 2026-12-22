@@ -5,12 +5,12 @@ import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:fushi_core/scratch_root.dart' show createScratchTemp;
 import 'package:fushi_core/sha256_digest.dart';
+import 'package:fushi_core/storage/long_path_tree.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
-import 'package:fushi_engine/storage/long_path_tree.dart';
 
 /// 统一日志出口（与同目录 `magpie_installer.dart` 的 `[magpie]` 同范式）。安装路径对用户
 /// 只有一句笼统 toast；报「装不上」时若这里零留痕，根本无从判断卡在校验、清单还是换入 ——
