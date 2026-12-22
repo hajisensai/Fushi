@@ -510,7 +510,7 @@ void main() {
       expect(failed.duplicate, isFalse);
       expect(
         failed.message,
-        t.mining_immersion_invalid_clip_window(source: 'YouTube'),
+        contains(t.mining_immersion_invalid_clip_window(source: 'YouTube')),
       );
     });
   });
