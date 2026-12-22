@@ -432,6 +432,7 @@ class SrsCustomStudy {
     this.states = const <SrsCustomStudyState>{},
     this.tags = const <String>[],
     this.source,
+    this.notes,
   });
 
   final SrsCustomStudyMode mode;
@@ -445,6 +446,12 @@ class SrsCustomStudy {
   /// 只在 [SrsCustomStudyMode.filter] 下生效（浏览页出处视图「只复习这一作」）。
   final String? source;
 
+  /// 只出这几条笔记的卡（浏览页那一组此刻的笔记），内核认得它时不看 [source]；null = 不限。
+  ///
+  /// 分组的系列名由宿主的视频库推导，存量卡缓存行里的键还是旧的，单凭 [source] 只出得了一部分（BUG-6332）。
+  /// [source] 仍然一起带：不认识这一项的旧版主机退回按它查。
+  final List<String>? notes;
+
   static const int maxDays = 3650;
   static const int maxCards = 9999;
 
@@ -457,6 +464,7 @@ class SrsCustomStudy {
       'states': <String>[for (final SrsCustomStudyState s in states) s.wire],
     if (tags.isNotEmpty) 'tags': tags,
     if (source != null) 'source': source,
+    if (notes != null) 'notes': notes,
   };
 }
 

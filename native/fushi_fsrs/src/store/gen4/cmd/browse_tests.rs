@@ -724,6 +724,159 @@ fn many_notes(n: u64, seq0: u64) -> Vec<crate::gen4::op::Body4> {
     out
 }
 
+/// 第 [i] 条 [many_notes]（`seq0` = 1）的 ID。
+fn many_id(i: u64) -> Id {
+    let mut b = [0x77u8; 16];
+    b[8..].copy_from_slice(&(1 + i).to_be_bytes());
+    Id(b)
+}
+
+/// 出处的系列名由宿主的视频库定（BUG-6332，反馈 MCJLSBR5Wg）：存量卡（出处里没有系列名）与不是从播放列表制的卡，
+/// 换上系列表之后同一个会话就按系列分组；合集改名跟着变；`src:` 按新的系列键查；「只复习这一作」按组里的笔记出卡；
+/// 统计的制卡来源同一口径。出处寄存器与缓存行一个字都不动。
+#[test]
+fn the_library_series_index_regroups_existing_cards() {
+    use super::stats::{MediaMemo, series_titles};
+    use crate::store::series::SeriesIndex;
+    use std::sync::Arc;
+    with(|t, col| {
+        let w = land(t, col);
+        let deck = id(DECK).text();
+        let types = twin_types(&w, None);
+        let mut ops = many_notes(4, 1);
+        let video = |media: &str, title: &str| json!({"kind": "video", "mediaKey": media, "startMs": 0, "title": title});
+        let mut renamed = video("sha3", "RWBY - E3");
+        renamed["seriesTitle"] = json!("Old name");
+        for (i, v) in [
+            video("sha1", "RWBY - E1"),
+            json!({"kind": "onlineVideo", "sourceId": "pkg:1", "animeUrl": "", "episodeUrl": "/e2", "startMs": 0, "title": "RWBY - E2"}),
+            renamed,
+            video("other", "Solo"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            ops.push(set(EntKind::Note, u(many_id(i as u64)), "source", v));
+        }
+        write(t, col, 0xd1, 1, 1000, &ops);
+        let stored = |t: &Truth<'_>| -> Vec<(String, String)> {
+            t.conn()
+                .prepare("SELECT source_key, source_title FROM notes WHERE source_kind <> '' ORDER BY id")
+                .unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap()
+        };
+        let before = stored(t);
+        assert_eq!(before.len(), 4);
+
+        let mut b = Browse::new();
+        let groups = |b: &mut Browse| -> Vec<(String, u64)> {
+            let v = run_raw(
+                b,
+                t,
+                col,
+                "browse_query",
+                ctx(types.clone(), &deck, json!({"mode": "notes"})),
+            );
+            let g = run_raw(b, t, col, "browse_sources", json!({"gen": v["gen"]}));
+            let mut out: Vec<(String, u64)> = g["groups"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|x| Some((x["key"].as_str()?.to_owned(), x["count"].as_u64()?)))
+                .collect();
+            out.sort();
+            out
+        };
+        assert_eq!(
+            groups(&mut b).len(),
+            4,
+            "one group per episode without a library"
+        );
+
+        let index = |rev: &str, name: &str| {
+            let ids = ["sha1", "anime-source:pkg:1:/e2", "sha3"];
+            Arc::new(SeriesIndex::new(
+                rev,
+                ids.map(|m| (m.to_owned(), name.to_owned())),
+            ))
+        };
+        b.set_series(Some(index("r1", "RWBY")));
+        // 在线视频与本地视频是两个 kind，各成一组。
+        let want = |name: &str| {
+            vec![
+                (format!("onlineVideo::{name}"), 1),
+                (format!("video::{name}"), 2),
+                ("video:other".to_owned(), 1),
+            ]
+        };
+        assert_eq!(groups(&mut b), want("RWBY"));
+        b.set_series(Some(index("r2", "RWBY (2013)")));
+        assert_eq!(groups(&mut b), want("RWBY (2013)"));
+
+        let v = run_raw(
+            &mut b,
+            t,
+            col,
+            "browse_query",
+            ctx(
+                types.clone(),
+                &deck,
+                json!({"mode": "notes", "node": {"t": "src", "v": "video::RWBY (2013)"}}),
+            ),
+        );
+        let ids = run_raw(
+            &mut b,
+            t,
+            col,
+            "browse_ids",
+            json!({"gen": v["gen"], "from": 0}),
+        );
+        let mut ids: Vec<&str> = ids["ids"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(Value::as_str)
+            .collect();
+        ids.sort();
+        assert_eq!(ids, [many_id(0).text(), many_id(2).text()]);
+
+        // 「只复习这一作」：按笔记出两张；只给键（旧请求）时缓存行认不出来。
+        let left = |custom: Value| {
+            let req = json!({"now": NOW, "utcOff": 0, "rollover": 4, "deck": deck, "pick": true, "custom": custom});
+            super::study::study_stateless(t, col, &req).unwrap()["custom"]["left"].clone()
+        };
+        let base =
+            json!({"since": NOW, "mode": "filter", "limit": 100, "source": "video::RWBY (2013)"});
+        assert_eq!(left(base.clone()), json!(0));
+        let mut with_notes = base;
+        with_notes["notes"] = json!(ids);
+        assert_eq!(left(with_notes), json!(2));
+
+        let mut memo = MediaMemo::new();
+        for _ in 0..2 {
+            let titles = series_titles(t, col, &index("r1", "RWBY"), &mut memo).unwrap();
+            let mut notes: Vec<&String> = titles.keys().collect();
+            notes.sort();
+            assert_eq!(
+                notes,
+                [&many_id(0).text(), &many_id(1).text(), &many_id(2).text()]
+            );
+            assert!(titles.values().all(|x| x == "RWBY"));
+        }
+
+        b.set_series(None);
+        assert_eq!(
+            groups(&mut b).len(),
+            4,
+            "without a library: what the cards carry"
+        );
+        assert_eq!(stored(t), before, "nothing is written back");
+    });
+}
+
 /// 写入之后同一个会话按代号增量重读：改字段 / 标签、加笔记、删笔记、加复习都与新建的会话结果相同，而且不整份重建
 /// （`sessions` 不变、字段列不重装）。
 #[test]

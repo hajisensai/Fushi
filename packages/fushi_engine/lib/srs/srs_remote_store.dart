@@ -628,6 +628,7 @@ abstract final class SrsRemoteWire {
           ],
           'tags': c.tags,
           if (c.source != null) 'source': c.source,
+          if (c.notes != null) 'notes': c.notes,
         };
 
   static SrsCustomStudy? customStudyFrom(Object? json, [String at = 'custom']) {
@@ -655,6 +656,7 @@ abstract final class SrsRemoteWire {
           ? const <String>[]
           : _J.strings(m['tags'], '$at.tags'),
       source: _J.optStr(m['source'], '$at.source'),
+      notes: m['notes'] == null ? null : _J.strings(m['notes'], '$at.notes'),
     );
   }
 

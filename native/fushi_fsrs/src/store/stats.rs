@@ -392,7 +392,17 @@ impl SrsCore {
 
 /// `stats_report` 的回包：原料 [snap] + 请求（[SrsCore::stats_report] 与新代读命令共用）。
 pub(crate) fn report_of(snap: &Snapshot, req: &Value) -> Result<Value, String> {
-    let ctx = Ctx::parse(req)?;
+    report_with(snap, req, HashMap::new())
+}
+
+/// 同 [report_of]，制卡来源的系列名按 [titles]（笔记 → 系列名，宿主的视频库推导，`store/series.rs`）。
+pub(crate) fn report_with(
+    snap: &Snapshot,
+    req: &Value,
+    titles: HashMap<String, String>,
+) -> Result<Value, String> {
+    let mut ctx = Ctx::parse(req)?;
+    ctx.series = titles;
     Ok(report(snap, &ctx, req))
 }
 
@@ -410,8 +420,18 @@ pub(crate) fn recall_of(snap: &Snapshot, req: &Value) -> Result<Value, String> {
 
 /// `stats_rows` 的回包（[SrsCore::stats_rows]）。
 pub(crate) fn rows_of(snap: &Snapshot, req: &Value) -> Result<Value, String> {
+    rows_with(snap, req, HashMap::new())
+}
+
+/// 同 [rows_of]，[titles] 同 [report_with]。
+pub(crate) fn rows_with(
+    snap: &Snapshot,
+    req: &Value,
+    titles: HashMap<String, String>,
+) -> Result<Value, String> {
     {
-        let ctx = Ctx::parse(req)?;
+        let mut ctx = Ctx::parse(req)?;
+        ctx.series = titles;
         let v = View::build(&snap, &ctx, None, None);
         let id_of = |i: usize| -> &str {
             if i < snap.cards.len() {
@@ -474,7 +494,7 @@ pub(crate) fn rows_of(snap: &Snapshot, req: &Value) -> Result<Value, String> {
             "cards": cards,
             "reviews": reviews,
             "maturity": maturity,
-            "sources": sources_json(&snap, &v),
+            "sources": sources_json(&snap, &v, &ctx.series),
         }))
     }
 }
@@ -496,6 +516,8 @@ struct Ctx {
     recall_fallback: bool,
     /// RWKV 回忆率（卡 → 此刻与将来几个时刻的 R）；None = RWKV 不可用：没有按回忆率排队的卡。
     recall: Option<HashMap<String, Recall>>,
+    /// 笔记 → 宿主的视频库推导的系列名（[report_with]）。
+    series: HashMap<String, String>,
 }
 
 /// 一张 RWKV 排队卡的回忆率：此刻 + `recall.ahead` 给的将来时刻（非有限值 / 没给 = None）。
@@ -606,6 +628,7 @@ impl Ctx {
             recall_decks: strings("recallDecks"),
             recall_fallback: req.get("recallFallback") == Some(&Value::Bool(true)),
             recall,
+            series: HashMap::new(),
         })
     }
 
@@ -981,8 +1004,8 @@ fn dart_cmp(a: &str, b: &str) -> std::cmp::Ordering {
 /// 制卡来源（按笔记计）：同种类同标题（标题去两侧空白）归一组，按笔记数倒序、种类、标题。带系列的出处按系列名计
 /// （「系列 → 集」的上一级，反馈 MCJLSBR5Wg）：系列名在缓存刷新时已写进笔记缓存行的 `source_title`（caches.rs
 /// `NoteInfo::of`，与出处分组键 `source_key` 同一个判据 store/browse.rs `source_series`），这里读到的标题就是它，
-/// 不再另判一遍。
-fn sources_json(s: &Snapshot, v: &View) -> Value {
+/// 不再另判一遍。宿主的视频库认得的笔记以 [series]（笔记 → 系列名）为准，存量卡因此也按系列计（BUG-6332）。
+fn sources_json(s: &Snapshot, v: &View, series: &HashMap<String, String>) -> Value {
     let mut order: Vec<(String, String)> = Vec::new();
     let mut counts: HashMap<(String, String), i64> = HashMap::new();
     let mut seen: HashSet<&str> = HashSet::new();
@@ -992,7 +1015,10 @@ fn sources_json(s: &Snapshot, v: &View) -> Value {
             continue;
         }
         let key = match c.src.map(|k| &s.sources[k]) {
-            Some((kind, title)) if !kind.is_empty() => (kind.clone(), dart_trim(title).to_owned()),
+            Some((kind, title)) if !kind.is_empty() => (
+                kind.clone(),
+                dart_trim(series.get(&c.note).unwrap_or(title)).to_owned(),
+            ),
             _ => (String::new(), String::new()),
         };
         let n = counts.entry(key.clone()).or_insert(0);
@@ -1069,7 +1095,14 @@ fn report(s: &Snapshot, ctx: &Ctx, req: &Value) -> Value {
     });
     let language = req["sourceLanguage"].as_str();
     let v = View::build(s, ctx, decks.as_ref(), language);
-    let mut result = aggregate(s, &v, ctx.day, decks.is_some() || language.is_some(), req);
+    let mut result = aggregate(
+        s,
+        &v,
+        ctx.day,
+        decks.is_some() || language.is_some(),
+        req,
+        &ctx.series,
+    );
     if req["includeLanguages"] == true {
         let mut languages = s
             .cards
@@ -1085,7 +1118,14 @@ fn report(s: &Snapshot, ctx: &Ctx, req: &Value) -> Value {
 }
 
 /// [report] 的聚合部分：[v] 是已按日界 / 排程配置归一好的视图（单测直接构造）。
-fn aggregate(s: &Snapshot, v: &View, day: Day, filtered: bool, req: &Value) -> Value {
+fn aggregate(
+    s: &Snapshot,
+    v: &View,
+    day: Day,
+    filtered: bool,
+    req: &Value,
+    series: &HashMap<String, String>,
+) -> Value {
     let today = v.today;
     let range = req.get("range").and_then(Value::as_str).unwrap_or("month");
     let first = v.first_day_of(range);
@@ -1424,7 +1464,7 @@ fn aggregate(s: &Snapshot, v: &View, day: Day, filtered: bool, req: &Value) -> V
         "buttons": buttons,
         "windows": windows,
         "desiredRetention": if dn == 0 { Value::Null } else { json!(dsum / dn as f64) },
-        "sources": sources_json(s, v),
+        "sources": sources_json(s, v, series),
         "todayByDeck": today_by_deck,
         "learningDueAts": learning_due_ats,
     })

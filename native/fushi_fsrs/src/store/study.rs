@@ -433,6 +433,8 @@ pub(crate) trait Tables {
     fn id_sel(&self, col: &str) -> String;
     /// 一个 ID 参数的值。
     fn id_arg(&self, id: &str) -> Sql;
+    /// 「列 [col] 在这组 ID 里」：条件与它的参数。整组只占一个绑定变量（`json_each`），再多也不撞 SQLite 的变量上限。
+    fn id_set(&self, col: &str, ids: &[String]) -> (String, Vec<Sql>);
     /// 读出 [Tables::id_sel] 那一列的文本 ID。
     fn id_get(&self, r: &rusqlite::Row<'_>, i: usize) -> rusqlite::Result<String>;
     /// 自定义学习「卡在 [since] 之后有作答日志」：对 `id` 列的条件与它的参数。[resident] = 常驻会话的计数上下文（测试
@@ -529,6 +531,13 @@ impl Tables for P3Tables<'_> {
 
     fn id_arg(&self, id: &str) -> Sql {
         Sql::Text(id.to_owned())
+    }
+
+    fn id_set(&self, col: &str, ids: &[String]) -> (String, Vec<Sql>) {
+        (
+            format!("{col} IN (SELECT srs_id(value) FROM json_each(?))"),
+            vec![Sql::Text(Value::from(ids.to_vec()).to_string())],
+        )
     }
 
     fn id_get(&self, r: &rusqlite::Row<'_>, i: usize) -> rusqlite::Result<String> {
@@ -1439,11 +1448,13 @@ pub(crate) const MAX_EXTENSION: i64 = 9999;
 /// 无状态：「这次会话里答过的卡」= 子树里 [since] 之后有作答日志的卡；会话结束什么都不用清。
 ///
 /// 请求 `"custom": {"since": 会话开始时刻, "mode": "forgotten" | "ahead" | "filter", "days"?: n, "limit"?: n,
-/// "states"?: ["new" | "learning" | "review" | "due"], "tags"?: [标签], "source"?: 出处键}`：
+/// "states"?: ["new" | "learning" | "review" | "due"], "tags"?: [标签], "source"?: 出处键, "notes"?: [笔记]}`：
 /// - forgotten：最近 [days] 天（含今天）里评过「重来」的卡；
 /// - ahead：[days] 天内到期（今天之后）的复习卡，按到期先后；
 /// - filter：按卡片状态（空 = 不限）、笔记标签（空 = 不限；不分大小写，`a` 也匹配层级标签 `a::b`）与出处（浏览页
 ///   出处视图「只复习这一作」：笔记缓存行 `source_key` 整值相等，srs.db v25；与 `src:"<键>"` 同一个键）。
+///   带 `notes` 时按它（浏览页那一组此刻的笔记）而不看 `source`：分组的系列名由宿主的视频库推导
+///   （`store/series.rs`），存量卡缓存行里的 `source_key` 还是旧的一集一键，按它只出得了一部分（BUG-6332）。
 ///
 /// 出卡：会话里答过、现在到期的学习卡 → 还没答过的候选（最多 [limit] 张，按会话里已答的卡数扣）→ 20 分钟内到期
 /// 的会话学习卡。结果另带 `"custom": {"left": 剩余候选, "learn": 会话学习卡}`。
@@ -1456,6 +1467,8 @@ struct CustomStudy {
     tags: Vec<String>,
     /// 只出这个出处（作品）的卡；None = 不限。
     source: Option<String>,
+    /// 只出这几条笔记的卡（代替 [source]）；None = 不限。
+    notes: Option<Vec<String>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -1492,6 +1505,10 @@ impl CustomStudy {
         };
         Ok(CustomStudy {
             source,
+            notes: v
+                .get("notes")
+                .is_some_and(Value::is_array)
+                .then(|| strs("notes")),
             since: v
                 .get("since")
                 .and_then(Value::as_i64)
@@ -1641,7 +1658,11 @@ impl CustomPicker<'_> {
                         args.push(Sql::Text(format!("{escaped}::%")));
                     }
                 }
-                if let Some(key) = &self.cu.source {
+                if let Some(notes) = &self.cu.notes {
+                    let (cond, note_args) = self.tb.id_set("note_id", notes);
+                    parts.push(cond);
+                    args.extend(note_args);
+                } else if let Some(key) = &self.cu.source {
                     parts.push(format!(
                         "note_id IN (SELECT n.id FROM {} n WHERE {} AND n.deleted_at IS NULL AND n.source_key = ?)",
                         self.tb.notes(),

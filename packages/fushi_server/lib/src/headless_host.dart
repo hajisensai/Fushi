@@ -16,6 +16,7 @@ import 'package:fushi_dictionary/fushi_dictionary_core.dart' show FushiDicts;
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/media/video/video_member_file.dart';
+import 'package:fushi_engine/media/video/video_series_index.dart';
 import 'package:fushi_engine/asr/asr_host_job_runner.dart';
 import 'package:fushi_asr_core/asr_core.dart' as asr show AsrAudioProfile;
 import 'package:fushi_engine/epub/epub_importer.dart';
@@ -284,6 +285,11 @@ class HeadlessHost {
   ServerAgentHistoryPruner? _agentHistoryPruner;
   ServerAnkiLanding? _anki;
   ServerSrs? _srs;
+
+  /// 复习出处的系列名来源（服务端的视频库，BUG-6332）。
+  late final VideoSeriesIndexSource _videoSeries = VideoSeriesIndexSource(
+    () => db,
+  );
   ServerAnkiConnect? _ankiConnect;
   ServerVideoScrape? _videoScrape;
 
@@ -575,6 +581,7 @@ class HeadlessHost {
       config: () => config.srs,
       // 发出了新段：叫醒客户端 `/api/srs/changes` 长轮询（与 app 当 host 同）。
       onPublished: () => _server?.notifySrsChanged(),
+      series: _videoSeries,
       deviceName: () => config.deviceName,
       rwkvHttpClient: _srsRwkvHttpClient,
       migration: _srsMigration ?? const SrsNativeGen4MigrationBackend(),
@@ -933,6 +940,7 @@ class HeadlessHost {
     final ServerSrs? srs = _srs;
     _srs = null;
     await srs?.stop();
+    await _videoSeries.dispose();
     await _stopPipelines();
     await pairingEvents.close();
   }

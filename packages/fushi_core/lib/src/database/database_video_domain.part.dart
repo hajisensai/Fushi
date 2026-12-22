@@ -618,6 +618,31 @@ mixin _FushiDbVideoDomain
     throw StateError('upserted video metadata work cannot be read back');
   }
 
+  /// 刮削资料认出的「这部视频是哪部剧的」：book_uid → 剧名。作品行直接挂在视频上的电视作品，以及按集绑定
+  /// （`video_metadata_episodes.book_uid`）到的作品；两者都有时以前者为准。
+  Future<Map<String, String>> getVideoShowTitlesByBook() async {
+    final List<QueryRow> rows = await customSelect(
+      'SELECT e.book_uid AS uid, w.title AS title '
+      'FROM video_metadata_episodes e '
+      'JOIN video_metadata_seasons s ON s.id = e.season_id '
+      'JOIN video_metadata_works w ON w.id = s.work_id '
+      "WHERE e.book_uid IS NOT NULL AND w.media_type = 'tv' "
+      'UNION ALL '
+      'SELECT w.book_uid AS uid, w.title AS title '
+      'FROM video_metadata_works w '
+      "WHERE w.book_uid IS NOT NULL AND w.media_type = 'tv'",
+      readsFrom: <ResultSetImplementation<dynamic, dynamic>>{
+        videoMetadataEpisodes,
+        videoMetadataSeasons,
+        videoMetadataWorks,
+      },
+    ).get();
+    return <String, String>{
+      for (final QueryRow r in rows)
+        r.read<String>('uid'): r.read<String>('title'),
+    };
+  }
+
   Future<VideoMetadataWorkRow?> getVideoMetadataWorkByCollection(
     int collectionId,
   ) =>

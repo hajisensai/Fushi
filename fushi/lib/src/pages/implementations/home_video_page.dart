@@ -109,7 +109,7 @@ import 'package:fushi/src/media/video/scraper/cover_scraper_service.dart';
 import 'package:fushi/src/media/media_cover_service.dart';
 import 'package:fushi/src/media/async_file_existence_cache.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
-import 'package:fushi/src/media/video/video_folder_collection_policy.dart';
+import 'package:fushi_engine/media/video/video_folder_collection_policy.dart';
 import 'package:fushi_engine/media/video/progress/video_progress_store.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_library_intake.dart';

@@ -28,6 +28,7 @@ import 'package:fushi_engine/srs/srs_core_workers.dart';
 import 'package:fushi_engine/srs/srs_edit_history.dart';
 import 'package:fushi_engine/srs/srs_edit_undo.dart';
 import 'package:fushi_engine/srs/srs_entity_views.dart';
+import 'package:fushi_engine/srs/srs_series_index.dart';
 import 'package:fushi_engine/srs/srs_fushi_card_native_media.dart';
 import 'package:fushi_engine/srs/srs_kernel_op_policy.dart';
 import 'package:fushi_engine/srs/srs_legacy_lapis_migration.dart';
@@ -790,6 +791,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     required int Function() fallbackRolloverHour,
     required int Function() localOffsetMin,
     this.styles,
+    this.series,
   }) : _engine = engine,
        _trusted = trustedClock,
        _fallbackRollover = fallbackRolloverHour,
@@ -807,6 +809,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     int Function()? fallbackRolloverHour,
     int Function()? localOffsetMin,
     SrsStyleStore? styles,
+    SrsSeriesIndexSource? series,
   }) async {
     final SrsDbStore s = SrsDbStore._(
       core: core,
@@ -818,6 +821,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
           fallbackRolloverHour ?? () => SrsDayContext.defaultRolloverHour,
       localOffsetMin: localOffsetMin ?? SrsDayContext.localOffsetMin,
       styles: styles,
+      series: series,
     );
     // 本机状态行（`local_state`）不要集合绑定，可以在身份之前读。
     final ({bool exists, bool epochStored}) local = await s._loadLocal();
@@ -2392,34 +2396,66 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     // 取行）且它的回忆率表（按 [_browseRecallKey] 缓存）里缺这些卡时回 `needRecall`，这里只给点名的卡打分、带着
     // 结果重发同一条命令。远程主机上这一步在主机的库里做（客户端的浏览命令原样转过去）。
     final String? key = _browseRecallKey();
-    final Map<String, Object?> req = key == null
-        ? args
-        : <String, Object?>{...args, 'recallKey': key};
-    final SrsSync2Result first = await _sync2Raw(op, req);
-    final Object? need = first.map['needRecall'];
-    if (need == null) return first;
-    final List<String> ids = parseContract(
-      'browse needRecall',
-      need,
-      (Object? v) => <String>[
-        for (final Object? id in v! as List<Object?>) id! as String,
-      ],
-    );
-    final Map<String, double>? scores = await instantRecallOf(ids);
-    final SrsSync2Result again = await _sync2Raw(op, <String, Object?>{
-      ...req,
-      if (scores == null)
-        'recallUnavailable': true
-      else
-        'recall': <String, Object?>{
-          'ids': ids,
-          'r': <Object?>[for (final String id in ids) scores[id]],
-        },
+    return _seriesCommand(<String, Object?>{...args, 'recallKey': ?key}, (
+      Map<String, Object?> req,
+    ) async {
+      final SrsSync2Result first = await _sync2Raw(op, req);
+      final Object? need = first.map['needRecall'];
+      if (need == null) return first;
+      final List<String> ids = parseContract(
+        'browse needRecall',
+        need,
+        (Object? v) => <String>[
+          for (final Object? id in v! as List<Object?>) id! as String,
+        ],
+      );
+      final Map<String, double>? scores = await instantRecallOf(ids);
+      final SrsSync2Result again = await _sync2Raw(op, <String, Object?>{
+        ...req,
+        if (scores == null)
+          'recallUnavailable': true
+        else
+          'recall': <String, Object?>{
+            'ids': ids,
+            'r': <Object?>[for (final String id in ids) scores[id]],
+          },
+      });
+      if (again.map['needRecall'] != null) {
+        throw InvariantError(
+          'SrsDbStore: browse ${op.wire} still needs RWKV recall after '
+          'supplying ${ids.length} cards',
+        );
+      }
+      return again;
     });
-    if (again.map['needRecall'] != null) {
+  }
+
+  /// 出处的系列名来源（宿主的视频库）；null = 这个宿主没有视频库，只看出处里存的。随 [open] 定下。
+  final SrsSeriesIndexSource? series;
+
+  /// 跑一条要看出处系列名的命令（浏览 / 统计，[run] 发一次请求）：带上系列表的版本，内核手上不是这一版
+  /// （`needSeries`，native/fushi_fsrs/src/store/series.rs）就带整表重发。
+  Future<SrsSync2Result> _seriesCommand(
+    Map<String, Object?> args,
+    Future<SrsSync2Result> Function(Map<String, Object?> req) run,
+  ) async {
+    final SrsSeriesIndexSource? source = series;
+    if (source == null) return run(args);
+    final SrsSeriesIndex index = await source.current();
+    final Map<String, Object?> req = <String, Object?>{
+      ...args,
+      'seriesRev': index.rev,
+    };
+    final SrsSync2Result first = await run(req);
+    if (first.map['needSeries'] != true) return first;
+    final SrsSync2Result again = await run(<String, Object?>{
+      ...req,
+      'series': index.titles,
+    });
+    if (again.map['needSeries'] == true) {
       throw InvariantError(
-        'SrsDbStore: browse ${op.wire} still needs RWKV recall after supplying '
-        '${ids.length} cards',
+        'SrsDbStore: the kernel still needs series titles after supplying '
+        '${index.titles.length}',
       );
     }
     return again;
@@ -7394,11 +7430,14 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   Future<Map<String, Object?>> statsCommand(
     SrsKernelOp op, [
     Map<String, Object?> args = const <String, Object?>{},
-  ]) {
+  ]) async {
     if (op.session != SrsKernelOpSession.stats) {
       throw ArgumentError.value(op.wire, 'op', 'not a stats command');
     }
-    return _sync2(op, args);
+    return (await _seriesCommand(
+      args,
+      (Map<String, Object?> req) => _sync2Raw(op, req),
+    )).map;
   }
 
   /// 本 profile 的全部卡片缓存行（含隐藏）。由 [cardColumns] 组装；只要几列的调用方直接用 [cardColumns]。

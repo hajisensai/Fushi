@@ -25,7 +25,7 @@ import 'package:fushi/src/media/sources/manga_fushi_source.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart';
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
 import 'package:fushi/src/media/video/media_server/media_server_config.dart';
-import 'package:fushi/src/media/video/video_folder_collection_policy.dart';
+import 'package:fushi_engine/media/video/video_folder_collection_policy.dart';
 import 'package:fushi/src/media/video/video_continue_watching.dart'
     show VideoLibraryMembership, loadVideoLibraryMembership;
 import 'package:fushi/src/media/video/video_watched_marks.dart'

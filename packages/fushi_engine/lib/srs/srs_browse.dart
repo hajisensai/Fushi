@@ -669,6 +669,13 @@ class SrsBrowseSession {
     ];
   }
 
+  /// 出处组 [sourceKey]（作品或系列）此刻的全部笔记（「只复习这一作」，[SrsCustomStudy.notes]）。与出处视图同一份
+  /// 分组；不受页面此刻的筛选影响。
+  Future<List<String>> noteIdsOfSource(String sourceKey) async => (await query(
+    query: srsSourceQuery(sourceKey),
+    mode: SrsBrowseMode.notes,
+  )).ids();
+
   /// 注销本页面对原生会话的持有；没有别的持有者（AnkiConnect、别的页面）时会话随之释放（字段文本可达几百 MB），
   /// 之后再 [query] 会重新建。库已经关了（页面 dispose 时发出的
   /// 关闭排在关库之后）就什么都不用做：会话住在内核里，随内核一起释放了。

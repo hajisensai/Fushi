@@ -71,6 +71,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use rusqlite::OptionalExtension;
 use serde_json::Value;
@@ -84,6 +85,7 @@ use crate::store::gen4::schema::sql;
 use crate::store::gen4::truth::Truth;
 use crate::store::queue::Dirty;
 use crate::store::schema::anki_numeric_id;
+use crate::store::series::SeriesIndex;
 use crate::sync2::op::EntKind;
 
 /// 笔记行的列（与 `browse::NOTE_COLUMNS` 一一对应，ID 列是存储形）。
@@ -301,6 +303,11 @@ pub struct Browse {
 impl Browse {
     pub fn new() -> Browse {
         Browse::default()
+    }
+
+    /// 之后的命令用哪份系列表（`store/series.rs`；命令层按请求定）。
+    pub(crate) fn set_series(&mut self, series: Option<Arc<SeriesIndex>>) {
+        self.sessions.set_series(series);
     }
 
     /// 一条浏览命令（op 见模块文件头）：一条命令一个读快照（`snapshot`）；会话按代号对上库此刻再跑。
