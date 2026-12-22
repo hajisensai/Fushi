@@ -1361,6 +1361,8 @@ List<CtlRoute> _storageRoutes(
           'state': outcome.name,
           if (appModel.dataRootMigrationFailure != null)
             'message': appModel.dataRootMigrationFailure,
+          'hint': ?appModel.dataRootMigrationFailureHint,
+          'notice': ?appModel.dataRootMigrationNotice,
         };
       } on DataRootMigrationPrecheckFailure catch (e) {
         tasks.lastMigration = <String, Object?>{
@@ -1390,6 +1392,8 @@ List<CtlRoute> _storageRoutes(
       if (progress != null) 'copiedFiles': progress.copied,
       if (progress != null) 'totalFiles': progress.total,
       'failure': ?appModel.dataRootMigrationFailure,
+      'hint': ?appModel.dataRootMigrationFailureHint,
+      'notice': ?appModel.dataRootMigrationNotice,
       'last': ?tasks.lastMigration,
     };
   }),
