@@ -578,8 +578,10 @@ function ensureHeightObserversDef() {
     if (typeof document.addEventListener === 'function') {
         document.addEventListener('toggle', () => reportHeight(), true);
     }
-    if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === 'function') {
-        document.fonts.ready.then(() => reportHeight()).catch(() => {});
+    if (document.fonts) {
+        Promise.resolve(document.fonts.ready)
+            .then(() => reportHeight())
+            .catch((err) => console.error('definition height report failed', err));
     }
 }
 

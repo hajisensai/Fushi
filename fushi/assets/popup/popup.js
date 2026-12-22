@@ -4163,13 +4163,9 @@ function createCardSentenceEditor(onInput) {
     let loaded = false;
     let touched = false;
     const request = (on) => Promise.resolve()
-        .then(() => __fushiPopupBridge.callHandler('cardTextInput', on))
-        .catch((err) => {
-            console.error('cardTextInput failed', err);
-            return null;
-        });
-    const borrow = async () => {
-        const reply = await request(true);
+        .then(() => __fushiPopupBridge.callHandler('cardTextInput', on));
+    const reportFailure = (err) => console.error('cardTextInput failed', err);
+    const onBorrowed = (reply) => {
         if (!active) return;
         if (!loaded && reply && typeof reply.sentence === 'string') {
             loaded = true;
@@ -4177,6 +4173,19 @@ function createCardSentenceEditor(onInput) {
         }
         field.focus();
         onInput();
+    };
+    // 借不到键盘：句子框照样可用（已有的字能改、面板能提交），只是没有宿主给的原句。
+    const borrow = () => {
+        request(true)
+            .catch((err) => {
+                reportFailure(err);
+                return null;
+            })
+            .then(onBorrowed)
+            .catch(reportFailure);
+    };
+    const giveBack = () => {
+        request(false).catch(reportFailure);
     };
     field.addEventListener('input', () => {
         touched = true;
@@ -4197,7 +4206,7 @@ function createCardSentenceEditor(onInput) {
             if (!active) return;
             active = false;
             field.blur();
-            request(false);
+            giveBack();
         },
     };
 }
