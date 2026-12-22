@@ -803,7 +803,9 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
         ),
         OpParam.string(
           'source',
-          description: 'Only this metadata source; default all.',
+          description:
+              'Only this metadata source; default every enabled one. igdb and '
+              'steamgriddb need the user\'s own credentials in settings.',
           enumValues: gameMetadataSourceKeys,
         ),
       ],

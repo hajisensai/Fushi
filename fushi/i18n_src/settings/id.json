@@ -80,6 +80,8 @@
   "settings_game_ingame_lookup_card_section_title": "Kartu pencarian dalam game",
   "settings_game_library_nav_subtitle": "Tambahkan game, atur metode peluncuran dan pengaturan hook per game",
   "settings_game_library_section_title": "Pustaka dan penangkapan",
+  "settings_game_metadata_sources_footer": "Sumber ini hanya dipakai setelah Anda mengaktifkannya dan mengisi kredensial sendiri. Kredensial tetap di perangkat ini: tidak disinkronkan, dicadangkan, atau diekspor.",
+  "settings_game_metadata_sources_section_title": "Sumber info",
   "settings_game_overlay_interaction_section_title": "Overlay teks · interaksi",
   "settings_general_language_hint": "Bahasa yang digunakan antarmuka aplikasi",
   "settings_general_onboarding_hint": "Jalani panduan peluncuran pertama lagi",

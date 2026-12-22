@@ -367,6 +367,44 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.profileUnsynced,
     kind: PrefKind.setting,
   ),
+  // Galgame 文本窗的文字方向（'horizontal' / 'vertical-rl'），同族同策略。
+  PrefKey<String>(
+    'gal_hook_text_direction',
+    defaultValue: 'horizontal',
+    policy: PrefPolicy.profileUnsynced,
+    kind: PrefKind.setting,
+  ),
+  // 游戏资料源 IGDB / SteamGridDB：默认关；开关与凭据都只对这台设备成立，不同步、不进备份。
+  PrefKey<bool>(
+    'galgame_igdb_enabled',
+    defaultValue: false,
+    policy: PrefPolicy.deviceVisible,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    'galgame_igdb_client_id',
+    defaultValue: '',
+    policy: PrefPolicy.localCredential,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    'galgame_igdb_client_secret',
+    defaultValue: '',
+    policy: PrefPolicy.localCredential,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<bool>(
+    'galgame_steamgriddb_enabled',
+    defaultValue: false,
+    policy: PrefPolicy.deviceVisible,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    'galgame_steamgriddb_api_key',
+    defaultValue: '',
+    policy: PrefPolicy.localCredential,
+    kind: PrefKind.setting,
+  ),
   // 制卡：游戏动图保留原画分辨率 / 视频卡静态封面合成选中的主副字幕，随 Profile。
   PrefKey<bool>(
     'gal_mining_animated_original',

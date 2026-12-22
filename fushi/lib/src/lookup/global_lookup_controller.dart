@@ -510,6 +510,11 @@ class GlobalLookupController {
   // host.js anchorRectToScreen) and delivered via onLinkClick args[1]. Fed to
   // computeFrameRect so each child card cascades off its word.
   final Map<String, Rect?> _frameAnchors = <String, Rect?>{};
+
+  /// 根卡的锚点是不是竖排文字里的一个字（台词浮窗竖排时点词）：是就把根卡放在那一列
+  /// 的左 / 右侧，放上 / 下会盖住同一列后面的字。只描述根锚点；嵌套卡的锚点永远在
+  /// 横排的查词卡里（BUG-859）。每次根查词随 [_frameAnchors] 重置。
+  bool _rootAnchorVertical = false;
   // BUG-2054 — in-flight whole-word anchor requests, keyed by the token the host
   // echoes back in its `nestedWordAnchor` report. The token (not the stack
   // position) is what routes a report to its waiter, so a late answer from a
@@ -1697,6 +1702,8 @@ class GlobalLookupController {
   /// [sentenceAudio]：调用方在查词那一刻钉住的跨应用语音快照（只有查的是**其他应用**
   /// 里的文字时才给，见 [CrossAppAudioCapture.snapshot]）；默认制卡路径据此带句子音频。
   ///
+  /// [verticalAnchor]：[anchorScreenRect] 是竖排文字里的一个字，根卡放在它的左 / 右侧。
+  ///
   /// [hostModule]：发起这次查词的宿主模块（galgame 台词浮窗 = 游戏、网页视频 = 视频、
   /// 音乐桌面歌词 = 音乐……），「制卡后行为」按它那一行处理这张卡；null = 不属于任何
   /// 模块的查词（归「查词」那行）。游戏内查词卡（galCard 路由）恒归游戏。
@@ -1705,6 +1712,7 @@ class GlobalLookupController {
     String sentence = '',
     ModuleId? hostModule,
     Rect? anchorScreenRect,
+    bool verticalAnchor = false,
     GlobalLookupPhysicalPlacement? physicalPlacement,
     bool autoRead = true,
     OverlayMiningHandler? miningHandler,
@@ -1724,6 +1732,7 @@ class GlobalLookupController {
         sentence: sentence,
         hostModule: hostModule,
         anchorScreenRect: anchorScreenRect,
+        verticalAnchor: verticalAnchor,
         physicalPlacement: physicalPlacement,
         autoRead: autoRead,
         miningHandler: miningHandler,
@@ -1740,6 +1749,7 @@ class GlobalLookupController {
     required String sentence,
     required ModuleId? hostModule,
     required Rect? anchorScreenRect,
+    bool verticalAnchor = false,
     required GlobalLookupPhysicalPlacement? physicalPlacement,
     required bool autoRead,
     required OverlayMiningHandler? miningHandler,
@@ -1793,6 +1803,7 @@ class GlobalLookupController {
         sentence: sentence,
         hostModule: hostModule,
         anchorScreenRect: anchorScreenRect,
+        verticalAnchor: verticalAnchor,
         physicalPlacement: physicalPlacement,
         autoRead: autoRead,
         miningHandler: miningHandler,
@@ -1967,6 +1978,7 @@ class GlobalLookupController {
     required String sentence,
     ModuleId? hostModule,
     Rect? anchorScreenRect,
+    bool verticalAnchor = false,
     required GlobalLookupPhysicalPlacement? physicalPlacement,
     required bool autoRead,
     OverlayMiningHandler? miningHandler,
@@ -2213,6 +2225,7 @@ class GlobalLookupController {
           hit.width / workDpr,
           hit.height / workDpr,
         );
+        _rootAnchorVertical = verticalAnchor;
       }
       _screenWorkW = shown.workWidth > 0 ? shown.workWidth / workDpr : 0;
       _screenWorkH = shown.workHeight > 0 ? shown.workHeight / workDpr : 0;
@@ -3312,6 +3325,7 @@ class GlobalLookupController {
     _nestedLookupGeneration++;
     _frameResults.clear();
     _frameAnchors.clear();
+    _rootAnchorVertical = false;
     // TODO-1095 — the root frame keeps a STABLE id across hotkey lookups so the
     // host REUSES the already-loaded root iframe (re-inject settingsJs, re-render
     // in place) instead of tearing it down + rebuilding a cold iframe every
@@ -3431,10 +3445,11 @@ class GlobalLookupController {
     }
     final List<GlobalLookupFramePayload> payloads =
         <GlobalLookupFramePayload>[];
-    // BUG-859 — the cascade is ALWAYS horizontal. Every anchored frame in this
+    // BUG-859 — the cascade is ALWAYS horizontal. Every NESTED frame in this
     // stack is a word inside a popup CARD (whose content is always horizontal
-    // text); the root is anchorless (cursor-placed). The in-app reference forces
-    // exactly this (base_source_page._layerVerticalWriting: index == 0 && …—
+    // text); only the root can sit on vertical text ([_rootAnchorVertical]).
+    // The in-app reference forces exactly this
+    // (base_source_page._layerVerticalWriting: index == 0 && …—
     // nested-from-popup layers never inherit the book's vertical writing), so
     // the former TODO-938/BUG-453 wiring that fed the READER's writingMode into
     // the overlay cascade mis-placed every nested card for vertical-book users
@@ -3512,6 +3527,7 @@ class GlobalLookupController {
       clampRootShellToWorkArea: route.source != 'galCard',
       advancedMiningHandoff: _advancedMiningHandoffAvailable(route),
       preMineSentenceEdit: _preMineSentenceEditAvailable(route),
+      rootAnchorVertical: _rootAnchorVertical,
       staticRevisions: _hostStaticRevisions,
       hostKey: hostKey,
       entriesStore: entriesStore,

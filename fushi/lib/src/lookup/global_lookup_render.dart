@@ -12,6 +12,7 @@
 
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
@@ -323,7 +324,7 @@ String buildFrameSettingsJs({
 /// placeholder fan-out offset ([kGlobalLookupCascadeStep]).
 ///
 /// BUG-859 — there is deliberately NO vertical-writing flag here: every
-/// anchored frame is a word inside a popup card (always horizontal text), so
+/// nested frame is a word inside a popup card (always horizontal text), so
 /// the cascade is always horizontal, mirroring the in-app
 /// `base_source_page._layerVerticalWriting` gate (nested-from-popup layers
 /// never inherit the book's writing mode).
@@ -567,6 +568,8 @@ StackRenderScript buildStackRenderScript({
   // 反馈 uEnwXmBIR0 — 卡上给不给「编辑例句后制卡」入口，见 [buildFrameSettingsJsParts]。
   // 调用方按表面决定（宿主给不出编辑框的表面不给）。
   bool preMineSentenceEdit = false,
+  // 根卡锚点是竖排文字里的一个字（台词浮窗竖排点词）：根卡放左 / 右侧。嵌套卡不受影响。
+  bool rootAnchorVertical = false,
   // BUG-1833 — static settings revisions already acknowledged by this physical
   // host. The stable root iframe survives lookup-to-lookup, so a custom font
   // (two CJK faces already run to tens of MB once base64-inlined) must not ride
@@ -645,6 +648,7 @@ StackRenderScript buildStackRenderScript({
       selectionScreenOffset: selectionScreenOffset,
       rootShellOffset: rootShellOffset,
       fitNestedHeightToAnchorSide: fitNestedHeightToAnchorSide,
+      anchorVertical: i == 0 && rootAnchorVertical,
     );
     map['staticRevision'] = settings.staticRevision;
     map['entriesJs'] = settings.entriesJs;
@@ -708,6 +712,7 @@ Map<String, Object?> _frameRectMap({
   Offset selectionScreenOffset = Offset.zero,
   ({double left, double top}) rootShellOffset = (left: 0.0, top: 0.0),
   bool fitNestedHeightToAnchorSide = false,
+  bool anchorVertical = false,
 }) {
   if (anchorRect != null && screenWidth > 0 && screenHeight > 0) {
     // TODO-893 v2 (symptom 3) — the host re-anchored the child's word rect to
@@ -720,8 +725,10 @@ Map<String, Object?> _frameRectMap({
     // the cascade math, then shift the result back to window-local for the host
     // shell. computeFrameRect stays a pure single-domain function (unchanged).
     final Rect shiftedAnchor = anchorRect.shift(selectionScreenOffset);
-    // BUG-859 — isVertical is ALWAYS false: the anchor is a word inside a popup
-    // card (horizontal text), so the child cascades above/below it, mirroring
+    // BUG-859 — isVertical is false for every NESTED card: the anchor is a word
+    // inside a popup card (horizontal text), so the child cascades above/below
+    // it. Only a root anchored on vertical caption text ([anchorVertical]) goes
+    // beside its column. The nested rule mirrors
     // the in-app nested gate (base_source_page._layerVerticalWriting). The
     // former TODO-938/BUG-453 writingMode wiring put vertical-book users' child
     // cards left/right of the word at a fixed maxHeight (wrong position).
@@ -730,8 +737,12 @@ Map<String, Object?> _frameRectMap({
       screenW: screenWidth,
       screenH: screenHeight,
       maxWidth: maxWidth,
-      maxHeight: maxHeight,
-      isVertical: false,
+      // 竖排分支不按上下空间收高：先收进工作区（上下各留 6），矮屏上卡片才不会伸出
+      // 底边。
+      maxHeight: anchorVertical
+          ? math.min(maxHeight, screenHeight - 12)
+          : maxHeight,
+      isVertical: anchorVertical,
       // Desktop keeps the historical full-work-area nested height.  The
       // game-card route opts into the in-app contract: a horizontal nested card
       // lives wholly above or below the selected word and shrinks to that side.

@@ -80,6 +80,8 @@
   "settings_game_ingame_lookup_card_section_title": "بطاقة البحث داخل اللعبة",
   "settings_game_library_nav_subtitle": "أضف ألعابًا، واضبط طرق التشغيل وإعدادات Hook لكل لعبة",
   "settings_game_library_section_title": "المكتبة والالتقاط",
+  "settings_game_metadata_sources_footer": "لا تُستخدم هذه المصادر إلا بعد تشغيلها وإدخال بيانات الاعتماد الخاصة بك. تبقى البيانات على هذا الجهاز ولا تُزامَن ولا تُنسخ احتياطيًا ولا تُصدَّر.",
+  "settings_game_metadata_sources_section_title": "مصادر المعلومات",
   "settings_game_overlay_interaction_section_title": "طبقة النص المعروض · التفاعل",
   "settings_general_language_hint": "اللغة المستخدمة في واجهة التطبيق",
   "settings_general_onboarding_hint": "إعادة دليل التشغيل الأول",

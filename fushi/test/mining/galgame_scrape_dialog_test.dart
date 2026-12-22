@@ -677,6 +677,43 @@ void main() {
     expect(find.text(t.game_scrape_search_failed), findsNothing);
     expect(find.text(t.game_scrape_use), findsOneWidget);
   });
+
+  testWidgets('部分源失败：有结果照常列出，同时说明哪个源为什么失败', (WidgetTester tester) async {
+    final (GalgameRepository repo, GalgameEntry game) = await buildRepo();
+    final _FakeAdapter vndb = _FakeAdapter(GalgameMetadataSource.vndb)
+      ..results = const <SourceCandidate>[
+        SourceCandidate(
+          source: GalgameMetadataSource.vndb,
+          externalId: 'v1',
+          name: 'alpha',
+        ),
+      ];
+    final _FakeAdapter igdb = _FakeAdapter(GalgameMetadataSource.igdb)
+      ..failSearch = true;
+    await pumpDialogOpener(
+      tester,
+      repo: repo,
+      game: game,
+      controller: GalgameScrapeController(
+        adapters: <GalgameMetadataAdapter>[vndb, igdb],
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    expect(find.text(t.game_scrape_use), findsOneWidget);
+    expect(
+      find.text(t.game_scrape_sources_failed(reasons: 'boom')),
+      findsOneWidget,
+    );
+
+    igdb.failSearch = false;
+    await tester.tap(find.text(t.game_scrape_search));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(t.game_scrape_sources_failed(reasons: 'boom')),
+      findsNothing,
+    );
+  });
 }
 
 /// 可控假 adapter：searchByName / fetchById 的结果与失败全由测试摆布。

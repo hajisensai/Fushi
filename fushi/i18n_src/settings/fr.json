@@ -80,6 +80,8 @@
   "settings_game_ingame_lookup_card_section_title": "Carte de recherche en jeu",
   "settings_game_library_nav_subtitle": "Ajouter des jeux, définir les méthodes de lancement et les réglages de hook par jeu",
   "settings_game_library_section_title": "Bibliothèque et capture",
+  "settings_game_metadata_sources_footer": "Ces sources ne servent qu’une fois activées et vos propres identifiants saisis. Les identifiants restent sur cet appareil : ni synchronisés, ni sauvegardés, ni exportés.",
+  "settings_game_metadata_sources_section_title": "Sources d’infos",
   "settings_game_overlay_interaction_section_title": "Superposition des répliques · interaction",
   "settings_general_language_hint": "La langue de l'interface de l'application",
   "settings_general_onboarding_hint": "Refaire le guide du premier lancement",

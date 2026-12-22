@@ -80,6 +80,8 @@
   "settings_game_ingame_lookup_card_section_title": "Opzoekkaart in het spel",
   "settings_game_library_nav_subtitle": "Spellen toevoegen, startmethoden en hookinstellingen per spel instellen",
   "settings_game_library_section_title": "Bibliotheek en opvangen",
+  "settings_game_metadata_sources_footer": "Deze bronnen werken pas als je ze inschakelt en je eigen gegevens invult. De gegevens blijven op dit apparaat: ze worden niet gesynchroniseerd, geback-upt of geëxporteerd.",
+  "settings_game_metadata_sources_section_title": "Infobronnen",
   "settings_game_overlay_interaction_section_title": "Ondertiteloverlay · interactie",
   "settings_general_language_hint": "De taal van de app-interface",
   "settings_general_onboarding_hint": "De introductie bij de eerste start opnieuw doorlopen",

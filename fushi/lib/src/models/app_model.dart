@@ -171,6 +171,7 @@ import 'package:fushi/src/ops/op_gates.dart' show OpGatesHost;
 import 'package:fushi/src/second_screen/second_screen_controller.dart';
 import 'package:fushi/src/second_screen/second_screen_host.dart';
 import 'package:fushi/src/srs/srs_app_host.dart';
+import 'package:fushi/src/mining/metadata/galgame_source_credentials.dart';
 import 'package:fushi/src/srs/srs_mining.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi_engine/mining/mining_destination.dart';
@@ -1647,6 +1648,8 @@ class AppModel
     _prefsRepo = repo;
     // 分词 / 匹配长度的扫描窗口按当前查词语言取出厂值（[FushiDicts.scanLengthReader]）。
     repo.lookupLanguageReader = () => effectiveLookupLanguage();
+    // 要用户自备凭据的游戏资料源现取这一代偏好（没填就不发请求）。
+    GalgameSourceCredentials.current = repo;
     loadShortcutRegistry(shortcutRegistry, repo.core, defaultTargetPlatform);
   }
 

@@ -305,7 +305,7 @@ const List<CtlCommandGroup> gameCommandGroups = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'scrape',
-        summary: '搜游戏资料候选（Bangumi / VNDB；输入即 ID 时直接取详情）',
+        summary: '搜游戏资料候选（全部已启用的资料源；输入即 ID 时直接取详情）',
         usage: '<gameId>',
         configure: _configureScrape,
         build: _buildScrape,
@@ -327,8 +327,8 @@ const List<CtlCommandGroup> gameCommandGroups = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'source-remove',
-        summary: '移除某个资料源快照（换数据源；要恢复只能重新刮削，需 --yes）',
-        usage: '<gameId> <bgm|vndb|dlsite|nextmoe>',
+        summary: '移除某个资料源快照（换数据源；源名见 sources；要恢复只能重新刮削，需 --yes）',
+        usage: '<gameId> <source>',
         configure: _configureYes,
         build: _buildSourceRemove,
         render: _renderSources,
@@ -1422,6 +1422,8 @@ const List<String> gameMetadataSourceKeys = <String>[
   'vndb',
   'dlsite',
   'nextmoe',
+  'igdb',
+  'steamgriddb',
 ];
 
 void _configureScrape(ArgParser parser) {
@@ -1491,9 +1493,7 @@ CtlRequestSpec _buildSources(CtlCommandContext context) =>
     CtlRequestSpec.get(_gamePath(context, '/sources'));
 
 CtlRequestSpec _buildSourceRemove(CtlCommandContext context) {
-  final String source = context
-      .positional(1, 'bgm|vndb|dlsite|nextmoe')
-      .toLowerCase();
+  final String source = context.positional(1, 'source').toLowerCase();
   if (!gameMetadataSourceKeys.contains(source)) {
     throw CtlUsageError('资料源只能是 ${gameMetadataSourceKeys.join(' | ')}：$source');
   }

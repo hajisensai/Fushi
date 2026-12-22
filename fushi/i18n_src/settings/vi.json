@@ -80,6 +80,8 @@
   "settings_game_ingame_lookup_card_section_title": "Thẻ tra cứu trong game",
   "settings_game_library_nav_subtitle": "Thêm game, đặt cách khởi chạy và cài đặt hook cho từng game",
   "settings_game_library_section_title": "Thư viện và thu văn bản",
+  "settings_game_metadata_sources_footer": "Các nguồn này chỉ được dùng khi bạn bật và nhập thông tin xác thực của riêng mình. Thông tin đó chỉ lưu trên thiết bị này, không đồng bộ, sao lưu hay xuất ra.",
+  "settings_game_metadata_sources_section_title": "Nguồn thông tin",
   "settings_game_overlay_interaction_section_title": "Lớp phủ phụ đề · tương tác",
   "settings_general_language_hint": "Ngôn ngữ dùng cho giao diện ứng dụng",
   "settings_general_onboarding_hint": "Xem lại hướng dẫn khởi động lần đầu",

@@ -81,7 +81,7 @@ void main() {
     );
     expect(source.validateId('12'), isFalse);
     expect(source.validateId('nm12'), isTrue);
-    expect(normalizeGalgameScrapeQuery(source.externalUrl('nm12')), 'nm12');
+    expect(normalizeGalgameScrapeQuery(source.externalUrl('nm12')!), 'nm12');
     expect(normalizeGalgameScrapeQuery('https://bgm.tv/subject/12'), '12');
   });
   test('目录按名称搜索、绑定、合并，详情不把发行商、机器译文和剧透带入', () async {

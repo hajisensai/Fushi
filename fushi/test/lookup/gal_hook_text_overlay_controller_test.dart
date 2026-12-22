@@ -771,6 +771,7 @@ void main() {
       'gal_hook_text_continuation_indent': 1.0,
       'gal_hook_text_bold': false,
       'gal_hook_text_alignment': 'left',
+      'gal_hook_text_direction': 'vertical-rl',
       'gal_hook_text_color': 0xFF102030,
       'gal_hook_text_background_color': 0xFF405060,
       'gal_hook_text_window_bg_opacity': 0.5,
@@ -794,6 +795,7 @@ void main() {
     expect(args['continuationIndent'], 1.0);
     expect(args['bold'], isFalse);
     expect(args['textAlignment'], 1);
+    expect(args['verticalText'], isTrue);
     expect(args['textColor'], 0xFF102030);
     expect(args['bgColor'], 0x80405060);
     expect(args['outlineColor'], 0xAA010203);
@@ -825,6 +827,25 @@ void main() {
       args['continuationIndent'],
       PreferencesRepository.galHookTextContinuationIndentMin,
     );
+  });
+
+  test('文字方向默认横排；改成竖排 / 改回来都立即推给 native，非法值当横排', () async {
+    await controller.start(appModel: await memoryPrefsAppModel());
+    Future<Object?> pushed() async {
+      await controller.applyAppearanceFromPreferences();
+      return (nativeCalls
+              .lastWhere((MethodCall call) => call.method == 'updateStyle')
+              .arguments
+          as Map<Object?, Object?>)['verticalText'];
+    }
+
+    expect(await pushed(), isFalse);
+    preferences['gal_hook_text_direction'] = 'vertical-rl';
+    expect(await pushed(), isTrue);
+    preferences['gal_hook_text_direction'] = 'vertical-lr';
+    expect(await pushed(), isFalse);
+    preferences['gal_hook_text_direction'] = 'horizontal';
+    expect(await pushed(), isFalse);
   });
 
   test('applyFontSizeFromPreferences 立刻把新字号经 updateStyle 推给 native', () async {

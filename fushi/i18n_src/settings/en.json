@@ -80,6 +80,8 @@
   "settings_game_ingame_lookup_card_section_title": "In-game lookup card",
   "settings_game_library_nav_subtitle": "Add games, set launch methods and per-game hook settings",
   "settings_game_library_section_title": "Library and capture",
+  "settings_game_metadata_sources_footer": "These sources only work after you turn them on and enter your own credentials. Credentials stay on this device: they are not synced, backed up or exported.",
+  "settings_game_metadata_sources_section_title": "Info sources",
   "settings_game_overlay_interaction_section_title": "Caption overlay · interaction",
   "settings_general_language_hint": "The language used by the app interface",
   "settings_general_onboarding_hint": "Go through the first-launch guide again",

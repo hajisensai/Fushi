@@ -80,6 +80,8 @@
   "settings_game_ingame_lookup_card_section_title": "Oyun içi arama kartı",
   "settings_game_library_nav_subtitle": "Oyun ekleyin, başlatma yöntemlerini ve oyun başına hook ayarlarını belirleyin",
   "settings_game_library_section_title": "Kitaplık ve yakalama",
+  "settings_game_metadata_sources_footer": "Bu kaynaklar yalnızca açıp kendi kimlik bilgilerinizi girdiğinizde kullanılır. Kimlik bilgileri bu cihazda kalır; eşitlenmez, yedeklenmez ve dışa aktarılmaz.",
+  "settings_game_metadata_sources_section_title": "Bilgi kaynakları",
   "settings_game_overlay_interaction_section_title": "Altyazı katmanı · etkileşim",
   "settings_general_language_hint": "Uygulama arayüzünde kullanılan dil",
   "settings_general_onboarding_hint": "İlk açılış rehberini yeniden izleyin",
