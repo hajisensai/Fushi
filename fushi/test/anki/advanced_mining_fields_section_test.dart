@@ -146,6 +146,44 @@ void main() {
       expect(fetches, 1);
     });
 
+    test('并发加减句只准备一次，换窗口不复用上一词条', () async {
+      int fetches = 0;
+      AdvancedMiningFieldPreview open(String value) =>
+          advancedMiningFieldPreview(
+            repository: _Repo(),
+            settings: mapped,
+            fetchPayload: () async {
+              fetches++;
+              return {
+                ...wirePayload,
+                'singleGlossaries': '{"Daijirin":"$value"}',
+              };
+            },
+            fallbackSentence: () => '原句',
+          );
+      final preview = open('甲');
+      final results = await Future.wait([preview('前文'), preview('后文')]);
+      expect(fetches, 1);
+      expect(results.first?['Sentence'], '前文');
+      expect(results.last?['Sentence'], '后文');
+      expect(results.last?['MainDefinition'], '甲');
+      expect((await open('乙')(null))?['MainDefinition'], '乙');
+      expect(fetches, 2);
+    });
+    test('第一次读取抛错后可以重试', () async {
+      int tries = 0;
+      final preview = advancedMiningFieldPreview(
+        repository: _Repo(),
+        settings: mapped,
+        fetchPayload: () async {
+          if (++tries == 1) throw StateError('retry');
+          return wirePayload;
+        },
+        fallbackSentence: () => '原句',
+      );
+      await expectLater(preview(null), throwsStateError);
+      expect((await preview(null))?['Sentence'], '原句');
+    });
     test('取不到 payload → null，下次重试', () async {
       int fetches = 0;
       final AdvancedMiningFieldPreview preview = advancedMiningFieldPreview(

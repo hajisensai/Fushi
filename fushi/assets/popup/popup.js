@@ -2348,13 +2348,25 @@ function highlightExportedGlossary(root, entryIndex, glossaryIndex) {
 // 19.02.2026: fixed jmdict legacy
 // 24.03.2026: fixed compact glossaries for jmdict legacy
 function constructSingleGlossaryHtml(entryIndex) {
+    return constructGlossaryFields(entryIndex).singleGlossaries;
+}
+
+function constructGlossaryHtml(entryIndex) {
+    return constructGlossaryFields(entryIndex).glossary;
+}
+
+// Serialize each definition once. Keep the old per-field POS label boundaries.
+function constructGlossaryFields(entryIndex) {
     if (!window.lookupEntries || entryIndex >= window.lookupEntries.length) {
-        return {};
+        return {glossary: null, singleGlossaries: {}};
     }
     
     const entry = window.lookupEntries[entryIndex];
     const glossaries = {};
     
+    let glossaryItems = '';
+    const styles = Object.create(null);
+    let combinedPrevTags = null;
     let lastDict = null;
     let currentGlossary = '';
     let prevTags = null;
@@ -2364,7 +2376,8 @@ function constructSingleGlossaryHtml(entryIndex) {
         }
         
         let html = `<div style="text-align: left;" class="yomitan-glossary"><ol>${currentGlossary}</ol>`;
-        html += exportedDictStyleTag(lastDict, window.dictionaryStyles?.[lastDict]);
+        const css = window.dictionaryStyles?.[lastDict];
+        if (css) html += (styles[lastDict] ??= exportedDictStyleTag(lastDict, css));
         html += `</div>`;
         
         glossaries[lastDict] = html;
@@ -2408,7 +2421,7 @@ function constructSingleGlossaryHtml(entryIndex) {
         rewriteExportedGlossaryAnchors(tempDiv);
         highlightExportedGlossary(tempDiv, entryIndex, glossaryIndex);
         const content = serializeExportedGlossary(tempDiv, structured);
-        let listIdentifier = '';
+        let label = '';
         /* 词典改名（v95）刻意**不**翻这里：本行进的是导出到 Anki 的卡片正文。
            卡片是历史存档，改名不回溯——翻了之后同一个牌组里旧卡显示真名、新卡
            显示新名，比统一显示真名更难认。同一段 HTML 里的 data-dictionary
@@ -2422,82 +2435,26 @@ function constructSingleGlossaryHtml(entryIndex) {
             label = tags ? `(${tags})` : '';
         }
         currentGlossary += `<li data-dictionary="${dictName}"><i>${label}</i> <span>${content}</span></li>`
+        // Combined output suppresses repeated POS even across dictionary boundaries.
+        if (dictChanged && combinedPrevTags === currentTags) {
+            const other = parsedTags.filter(tag => !isPartOfSpeech(tag)).join(', ');
+            label = other ? `(${other}, ${dictName})` : `(${dictName})`;
+        }
+        glossaryItems += `<li data-dictionary="${dictName}"><i>${label}</i> <span>${content}</span></li>`;
+        combinedPrevTags = currentTags;
         prevTags = currentTags;
     });
     
     flush();
-    return glossaries;
-}
-
-function constructGlossaryHtml(entryIndex) {
-    if (!window.lookupEntries || entryIndex >= window.lookupEntries.length) {
-        return null;
-    }
-    
-    const entry = window.lookupEntries[entryIndex];
-    let glossaryItems = '';
-    const styles = {};
-    let lastDict = '';
-    let prevTags = null;
-    
-    entry.glossaries.forEach((g, glossaryIndex) => {
-        if (isRedirectGlossary(g)) return;
-        const dictName = g.dictionary;
-
-        const tempDiv = document.createElement('div');
-        let structured = true;
-        if (typeof g.content === 'string') {
-            try {
-                renderStructuredContent(tempDiv, JSON.parse(g.content), dictionaryLanguageOf(dictName), dictName, true);
-            } catch {
-                if (/<[a-z][\s\S]*>/i.test(g.content)) {
-                    tempDiv.replaceChildren(sanitizeHtmlFragment(g.content));
-                    structured = false;
-                } else {
-                    renderStructuredContent(tempDiv, g.content, dictionaryLanguageOf(dictName), dictName, true);
-                }
-            }
-        } else {
-            renderStructuredContent(tempDiv, g.content, dictionaryLanguageOf(dictName), dictName, true);
-        }
-
-        let label = '';
-        const parsedTags = parseTags(g.definitionTags).filter(tag => !NUMERIC_TAG.test(tag));
-        const posTags = [...new Set(parsedTags.filter(isPartOfSpeech))].sort();
-        const currentTags = JSON.stringify(posTags);
-        const filteredTags = parsedTags.filter(tag => !isPartOfSpeech(tag) || !(prevTags !== null && prevTags === currentTags));
-        const tags = filteredTags.length > 0 ? filteredTags.join(', ') : '';
-        // 标签格式与上游 Yomitan 的 `glossary-single`（`(definitionTags…, dictionaryAlias)`）
-        // 以及本文件的 constructSingleGlossaryHtml 保持一致：**不带序号**。此前这里自造了一个
-        // 自增序号，卡片上就成了「(1, 词典名)」（BUG-1061）。
-        if (dictName !== lastDict) {
-            lastDict = dictName;
-            label = tags ? `(${tags}, ${dictName})` : `(${dictName})`
-        }
-        else {
-            label = tags ? `(${tags})` : ''
-        }
-        
-        rewriteExportedGlossaryAnchors(tempDiv);
-        highlightExportedGlossary(tempDiv, entryIndex, glossaryIndex);
-        glossaryItems += `<li data-dictionary="${dictName}"><i>${label}</i> <span>${serializeExportedGlossary(tempDiv, structured)}</span></li>`;
-        prevTags = currentTags;
-        
-        const css = window.dictionaryStyles?.[dictName];
-        if (css && !styles[dictName]) {
-            styles[dictName] = css;
-        }
-    });
-    
     let result = '<div style="text-align: left;" class="yomitan-glossary"><ol>';
     result += glossaryItems;
     result += '</ol>';
     
-    for (const [dictName, css] of Object.entries(styles)) {
-        result += exportedDictStyleTag(dictName, css);
+    for (const css of Object.values(styles)) {
+        result += css;
     }
     result += '</div>';
-    return result;
+    return {glossary: result, singleGlossaries: glossaries};
 }
 
 // 导出卡片里一本词典的 <style>：词典 CSS 去外链后收进 `.yomitan-glossary [data-dictionary=…]`
@@ -3170,12 +3127,11 @@ async function buildMinePayload(expression, reading, frequencies, pitches, rules
     currentExportImageSizes = await probeExportImageSizes(idx);
     currentDictionaryMedia = new Map();
     currentSelectionHighlights = 0;
-    const glossary = constructGlossaryHtml(idx);
+    const {glossary, singleGlossaries} = constructGlossaryFields(idx);
     const freqHarmonicRank = getFrequencyHarmonicRank(frequencies);
     const frequenciesHtml = constructFrequencyHtml(frequencies);
     const singleFrequencyNumbers = constructSingleFrequencyNumbers(frequencies);
     const singleFrequenciesHtml = constructSingleFrequenciesHtml(frequencies);
-    const singleGlossaries = constructSingleGlossaryHtml(idx);
     const dictionaryMedia = currentDictionaryMedia;
     currentDictionaryMedia = null;
     currentExportImageSizes = null;

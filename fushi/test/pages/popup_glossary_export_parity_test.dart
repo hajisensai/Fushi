@@ -100,7 +100,7 @@ void main() {
             'before exporting (BUG-2742)',
       );
       expect(
-        probe < js.indexOf('const glossary = constructGlossaryHtml(idx);'),
+        probe < js.indexOf('constructGlossaryFields(idx);'),
         isTrue,
         reason:
             '$relative: image sizes must be measured before the glossary '
