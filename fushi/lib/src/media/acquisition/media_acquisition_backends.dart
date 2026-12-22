@@ -53,6 +53,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/misc/toast_severity.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_library_adapter.dart';
 
 /// 每个来源最多取几条结果进候选（热门源一次返回几十条，全收会把挑选池挤满）。
 const int kMediaAcquisitionPerSourceLimit = 8;

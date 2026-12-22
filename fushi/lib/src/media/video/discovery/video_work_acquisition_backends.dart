@@ -8,7 +8,7 @@ library;
 import 'package:flutter/widgets.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_enabled_sources.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/media/video/anime_source_models.dart';
 import 'package:fushi/src/media/online/host/online_source_session.dart';
 import 'package:fushi/src/media/video/discovery/video_work_acquisition_controller.dart';
 import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
@@ -26,6 +26,7 @@ import 'package:fushi_core/fushi_core.dart' show MangaOnlineSourceRow;
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_library_adapter.dart';
 
 /// 按名称搜的渠道（在线源 / 媒体服务器）最多试几个查询词（标题 → 原名 → 别名）。
 const int kVideoAcquisitionMaxSearchTitles = 2;

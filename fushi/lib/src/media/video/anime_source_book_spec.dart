@@ -9,7 +9,15 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/media/video/anime_source_models.dart';
+
+/// `RemoteVideoInfo.id` 的前缀：视频源扩展的一集。
+///
+/// 播放页把 id 当 `bookUid` 用（断点 / 字幕记忆 / 调轴都按它落 prefs），所以 id
+/// 必须跨扩展不撞、跨刷新稳定：扩展包名 + 源 id + **源内集 URL**（Aniyomi 的
+/// `SEpisode.url` 就是源内稳定身份，与漫画 `manga_chapter_states.chapterKey` 同一
+/// 口径）。刻意不用列表下标——源刷新后新集插在前面，下标全体错位。
+const String kAnimeSourceVideoIdPrefix = 'anime-source:';
 
 /// 在线视频源入库集的重开规格（落 `VideoBooks.streamSpecJson`）。
 @immutable

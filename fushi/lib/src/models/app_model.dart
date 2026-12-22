@@ -254,9 +254,6 @@ import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart'
     show GoogleLensDisclosureScene, hasGoogleLensDisclosure;
 import 'package:fushi/src/media/manga/reader/manga_reader_stream_ocr.dart'
     show MangaStreamOcrSetup, prepareMangaStreamOcr;
-import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
-import 'package:fushi/src/media/manga/online/mokuro_moe_client.dart';
-import 'package:fushi/src/media/manga/online/mokuro_moe_volume_downloader.dart';
 import 'package:fushi_engine/media/torrent/download_timeouts.dart';
 import 'package:fushi/src/media/torrent/video_download_legacy_importer.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart'
@@ -422,6 +419,7 @@ import 'package:fushi/src/stats/study_goal_record.dart'
     show StudyGoalReviewsHidden, studyGoalReviewsHiddenFor;
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
 import 'package:fushi/src/media/import/external_storage_access.dart';
+import 'package:fushi/src/restricted/mihon_feature.dart';
 
 export 'package:fushi/src/lookup/lookup_edge_punctuation.dart'
     show leadingPunctuationStripUnits;
@@ -5577,11 +5575,13 @@ class AppModel
           database: database,
           serviceFor: onlineSourcesHost.onlineMangaLibraryService,
           onChapterDownloaded: _autoOcrDownloadedMangaChapter,
-          mokuroDownloader: () => MokuroMoeVolumeDownloader(
-            client: MokuroMoeClient(
-              baseUrl: prefsRepo.mangaOnlineCatalogBaseUrl,
-            ),
-          ),
+          mokuroDownloader: switch (mihonFeature.orNull) {
+            null => null,
+            final MihonFeature feature =>
+              () => feature.createMokuroVolumeDownloader(
+                baseUrl: prefsRepo.mangaOnlineCatalogBaseUrl,
+              ),
+          },
         ),
       );
 
@@ -5757,7 +5757,7 @@ class AppModel
   @override
   Future<void> probeVideoLibraryUpdates(
     UpdateFeedService feed, {
-    required MihonManager? animeManager,
+    required MihonExtensionHost? animeManager,
   }) => runVideoLibraryUpdateProbe(
     database: database,
     feed: feed,

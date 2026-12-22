@@ -1508,7 +1508,7 @@ class AnotherPopupPart {
           'Chapter cover placeholder letterbox (surfaceContainerHighest) is cover '
           'art, replacing a hard-coded #303030 block — same reviewed exception '
           'class as series_shelf_card.',
-      'lib/src/media/manga/manga_cover_failure.dart':
+      'lib/src/media/manga/mihon/manga_cover_failure.dart':
           'Cover decode-failure tile background (surfaceContainerHighest, caller '
           'may override) is cover art — same reviewed exception class as '
           'series_shelf_card.',
@@ -1902,7 +1902,7 @@ class AnotherPopupPart {
       'lib/src/media/manga/library/manga_series_page.dart': <String>{
         'surfaceContainerHighest',
       },
-      'lib/src/media/manga/manga_cover_failure.dart': <String>{
+      'lib/src/media/manga/mihon/manga_cover_failure.dart': <String>{
         'surfaceContainerHighest',
       },
       'lib/src/media/video/video_m3e_panel_theme.dart': <String>{'fontSize:'},

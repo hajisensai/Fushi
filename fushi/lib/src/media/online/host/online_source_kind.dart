@@ -21,10 +21,10 @@ library;
 
 import 'dart:io' show Platform;
 
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
+import 'package:fushi/src/media/online/host/mihon_media_kind.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/store_compliance.dart';
+import 'package:fushi/src/restricted/mihon_feature.dart';
 
 /// 一个在线源域在本机的可用性。
 enum OnlineSourceAvailability {
@@ -115,7 +115,7 @@ enum OnlineSourceKind {
     final bool hostSupported = switch (this) {
       OnlineSourceKind.novel => _lnReaderRuntimeSupported,
       OnlineSourceKind.manga ||
-      OnlineSourceKind.anime => MihonRuntimeFactory.isSupported,
+      OnlineSourceKind.anime => mihonFeature.orNull?.hostSupported ?? false,
     };
     return hostSupported
         ? OnlineSourceAvailability.available

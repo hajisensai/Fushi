@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_library_adapter.dart';
 
 /// 路线图 #3722 c28 遗留：取图请求号原来拿 `identityHashCode` 拼，不唯一——两个同页号
 /// 的活页引用撞号时，桌面运行时按请求号登记的取图客户端被后一个顶掉（前一个请求被

@@ -60,7 +60,7 @@ import 'package:fushi/src/media/video/media_server/media_server_book_spec.dart'
         MediaServerBookSpec,
         MediaServerEpisodeSlot,
         mediaServerEpisodeSlotOfSpec;
-import 'package:fushi/src/media/video/online/anime_source_book_spec.dart';
+import 'package:fushi/src/media/video/anime_source_book_spec.dart';
 import 'package:fushi/src/storage/download_layout.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 

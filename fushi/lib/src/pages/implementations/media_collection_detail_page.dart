@@ -69,7 +69,7 @@ import 'package:fushi_engine/media/video/metadata/video_scrape_scope.dart'
         videoBookInScrapeScope;
 import 'package:fushi_engine/media/video/metadata/video_source_metadata_indexer.dart';
 import 'package:fushi/src/media/video/stream_video_launch.dart';
-import 'package:fushi/src/media/video/online/anime_source_stream_label.dart';
+import 'package:fushi/src/media/video/anime_source_stream_label.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
     show localVideoFileCandidates, videoBookHasLocalFiles;
 import 'package:fushi/src/media/video/scraper/episode_rename.dart';

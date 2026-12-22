@@ -28,6 +28,7 @@ import '../../helpers/test_platform_services.dart';
 import '../../helpers/glass_unwrap.dart';
 import '../../helpers/shortcut_scope.dart';
 import '../../helpers/pump_until_state.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_web_login_page.dart';
 
 /// BUG-2479：锁定章（源站要登录并购买）点了不能默默入队然后必败——先弹引导。
 ///
@@ -96,6 +97,15 @@ class _LoginAdapter extends _FakeAdapter implements OnlineMangaLoginCapable {
     OnlineMangaLibraryEntry entry,
     OnlineMangaChapter chapter,
   ) => loginUnlocksChapters ? loginTarget(entry) : null;
+
+  @override
+  Future<bool> logIn(BuildContext context, OnlineMangaLoginTarget target) =>
+      openMihonWebLogin(
+        context,
+        runtime: target.runtime,
+        sourceName: target.sourceName,
+        baseUrl: target.baseUrl,
+      );
 }
 
 class _BrowserCookieRuntime implements BrowserCookieMihonRuntime {}

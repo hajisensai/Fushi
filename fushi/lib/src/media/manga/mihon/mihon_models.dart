@@ -2,47 +2,8 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 
-/// 一个扩展 APK 承载的媒体种类。
-///
-/// Mihon（漫画）与 Aniyomi（视频）扩展共用 APK 打包、仓库索引格式、宿主运行时与
-/// 安装/信任/偏好基础设施，只在 manifest feature（`tachiyomi.extension` /
-/// `tachiyomi.animeextension`）与源接口（`Source` / `AnimeSource`）上分岔。
-/// 持久化值 [dbValue] 落 `manga_extension_stores` / `manga_extensions` /
-/// `manga_online_sources` 三表的 `media_kind` 列（v107），表名冻结不追改。
-enum MihonMediaKind {
-  manga('manga'),
-  anime('anime');
-
-  const MihonMediaKind(this.dbValue);
-
-  final String dbValue;
-
-  static MihonMediaKind fromDbValue(String? value) => switch (value) {
-    'anime' => MihonMediaKind.anime,
-    _ => MihonMediaKind.manga,
-  };
-
-  /// 桌面 sidecar `/inspect` 与 Android `inspectExtension` 回传的 `kind`。
-  static MihonMediaKind fromInspectionJson(Object? value) =>
-      fromDbValue(value?.toString());
-
-  /// 本生态可安装的 extensions-lib 版本标签（`MihonExtensionInspection.libVersion`）。
-  ///
-  /// 漫画：Mihon 1.4 / 1.6。视频：Aniyomi **14 / 15 / 16 / 17**——桌面 sidecar 与
-  /// Android 宿主编入的 `animesource` ABI（`third_party/m_extension_server/overlay`）是
-  /// lib 14、16、17 的并集：老构造 `Video(url, quality, videoUrl, …)` +
-  /// `getVideoList(episode)`、lib 16 的 `Video(videoUrl, videoTitle, resolution, …)` +
-  /// Hoster API + `SEpisode.fillermark` / `SAnime.fetch_type`、lib 17 的 `memo` +
-  /// 合并式 `getAnimeEpisodeUpdate` + `HttpServer` 同时存在（扩展按 JVM 描述符链接，
-  /// sidecar 的 `AnimeExtensionAbiTest` 拿真 APK 的 dex 引用逐条钉死）。yuzono / Anikku
-  /// 仓库里 versionName 仍写 14 的 APK，dex 实际编译目标已是 lib 16 面（实测
-  /// KickAssAnime 在纯 lib 14 宿主上 `NoSuchMethodError: Video.getVideoTitle()`），所以
-  /// 版本标签本身从不决定能不能播；只有 14..17 之外的世代才拒。
-  List<String> get supportedLibVersions => switch (this) {
-    MihonMediaKind.manga => const <String>['1.4', '1.6'],
-    MihonMediaKind.anime => const <String>['14', '15', '16', '17'],
-  };
-}
+import 'package:fushi/src/media/online/host/mihon_media_kind.dart';
+import 'package:fushi/src/media/video/anime_source_models.dart';
 
 @immutable
 class MihonCapabilities {
@@ -168,14 +129,6 @@ class MihonSource {
   final String baseUrl;
 }
 
-/// 源浏览网格里的一张卡：漫画作品与视频作品在网格上长得一样（封面 + 标题，
-/// 以源内 `url` 为身份），浏览页按它渲染、按具体类型分派详情页。
-abstract interface class MihonCatalogueEntry {
-  String get url;
-  String get title;
-  String? get coverUrl;
-}
-
 @immutable
 class MihonManga implements MihonCatalogueEntry {
   const MihonManga({
@@ -198,7 +151,7 @@ class MihonManga implements MihonCatalogueEntry {
     author: json['author']?.toString(),
     description: json['description']?.toString(),
     genre: json['genre']?.toString(),
-    status: _intOf(json['status']) ?? 0,
+    status: extensionJsonInt(json['status']) ?? 0,
     initialized: json['initialized'] == true,
   );
 
@@ -280,8 +233,8 @@ class MihonChapter {
   factory MihonChapter.fromJson(Map<String, Object?> json) => MihonChapter(
     url: json['url']?.toString() ?? '',
     name: json['name']?.toString() ?? '',
-    uploadedAt: _intOf(json['date_upload']) ?? 0,
-    number: _doubleOf(json['chapter_number']) ?? 0,
+    uploadedAt: extensionJsonInt(json['date_upload']) ?? 0,
+    number: extensionJsonDouble(json['chapter_number']) ?? 0,
     scanlator: json['scanlator']?.toString(),
   );
 
@@ -311,7 +264,7 @@ class MihonPage {
   });
 
   factory MihonPage.fromJson(Map<String, Object?> json) => MihonPage(
-    index: _intOf(json['index']) ?? 0,
+    index: extensionJsonInt(json['index']) ?? 0,
     url: json['url']?.toString() ?? '',
     imageUrl: json['imageUrl']?.toString(),
     sourceImageUrl: json['sourceImageUrl']?.toString(),
@@ -401,7 +354,7 @@ class MihonFilter {
         ],
       if (kind == MihonFilterKind.sort)
         'stateSort': <String, Object?>{
-          'index': _intOf(sortState?['index']) ?? 0,
+          'index': extensionJsonInt(sortState?['index']) ?? 0,
           'ascending': sortState?['ascending'] != false,
         },
       if (children.isNotEmpty)
@@ -538,121 +491,6 @@ class MihonPreference {
 /// 调用方要重新解析页表换引用，再取。
 const String kMihonStalePageReferenceCode = 'STALE_PAGE_REFERENCE';
 
-class MihonRuntimeException implements Exception {
-  const MihonRuntimeException(
-    this.code,
-    this.message, {
-    this.cause,
-    this.details,
-  });
-
-  final String code;
-  final String message;
-  final Object? cause;
-
-  /// 原生侧回传的完整堆栈（`PlatformException.details`）。
-  ///
-  /// 不进 [toString]：它会被直接渲染到页面上，几 KB 堆栈堆到
-  /// 屏幕上反而把真正可操作的 [message] 顶掉。堆栈只走诊断对话框
-  /// 和日志（见 [diagnostics]）。
-  final String? details;
-
-  /// 诊断通道（可复制对话框 / 日志）用的全文。
-  String get diagnostics {
-    final String? stack = details;
-    if (stack == null || stack.isEmpty) return toString();
-    return '${toString()}\n\n$stack';
-  }
-
-  @override
-  String toString() => 'MihonRuntimeException($code): $message';
-}
-
-class MihonCloudflareChallengeException extends MihonRuntimeException {
-  const MihonCloudflareChallengeException(
-    this.url, {
-    this.userAgent,
-    super.cause,
-    super.details,
-  }) : super(
-         'CLOUDFLARE_CHALLENGE_REQUIRED',
-         'Source requires browser verification',
-       );
-
-  final Uri url;
-  final String? userAgent;
-}
-
-/// Aniyomi 扩展的作品条目（sidecar `JAnime` / Android `SAnime` 桥接形状）。
-///
-/// 与 [MihonManga] 逐字段同构（上游两套模型本就是复制的），但刻意不共用一个类：
-/// 视频侧的调用面（剧集/取流）不该拿到一个叫「manga」的类型，两边各自演进也不
-/// 会互相牵连。
-@immutable
-class MihonAnime implements MihonCatalogueEntry {
-  const MihonAnime({
-    required this.url,
-    required this.title,
-    this.coverUrl,
-    this.artist,
-    this.author,
-    this.description,
-    this.genre,
-    this.status = 0,
-    this.initialized = false,
-  });
-
-  factory MihonAnime.fromJson(Map<String, Object?> json) => MihonAnime(
-    url: json['url']?.toString() ?? '',
-    title: json['title']?.toString() ?? '',
-    coverUrl: (json['thumbnail_url'] ?? json['coverUrl'])?.toString(),
-    artist: json['artist']?.toString(),
-    author: json['author']?.toString(),
-    description: json['description']?.toString(),
-    genre: json['genre']?.toString(),
-    status: _intOf(json['status']) ?? 0,
-    initialized: json['initialized'] == true,
-  );
-
-  @override
-  final String url;
-  @override
-  final String title;
-  @override
-  final String? coverUrl;
-  final String? artist;
-  final String? author;
-  final String? description;
-  final String? genre;
-  final int status;
-  final bool initialized;
-
-  /// 同 [MihonManga.mergedWithDetails]：详情是增量，身份 `url` 只来自入参。
-  MihonAnime mergedWithDetails(MihonAnime update) => MihonAnime(
-    url: url,
-    title: update.title.isNotEmpty ? update.title : title,
-    coverUrl: update.coverUrl ?? coverUrl,
-    artist: update.artist ?? artist,
-    author: update.author ?? author,
-    description: update.description ?? description,
-    genre: update.genre ?? genre,
-    status: update.status != 0 ? update.status : status,
-    initialized: update.initialized || initialized,
-  );
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'url': url,
-    'title': title,
-    'thumbnail_url': coverUrl,
-    'artist': artist,
-    'author': author,
-    'description': description,
-    'genre': genre,
-    'status': status,
-    'initialized': initialized,
-  };
-}
-
 @immutable
 class MihonAnimePage {
   const MihonAnimePage({required this.items, required this.hasNextPage});
@@ -670,40 +508,6 @@ class MihonAnimePage {
 
   final List<MihonAnime> items;
   final bool hasNextPage;
-}
-
-/// 一集（sidecar `JEpisode` / Android `SEpisode`）。`url` 是源内稳定身份。
-@immutable
-class MihonEpisode {
-  const MihonEpisode({
-    required this.url,
-    required this.name,
-    required this.uploadedAt,
-    required this.number,
-    this.scanlator,
-  });
-
-  factory MihonEpisode.fromJson(Map<String, Object?> json) => MihonEpisode(
-    url: json['url']?.toString() ?? '',
-    name: json['name']?.toString() ?? '',
-    uploadedAt: _intOf(json['date_upload']) ?? 0,
-    number: _doubleOf(json['episode_number']) ?? 0,
-    scanlator: json['scanlator']?.toString(),
-  );
-
-  final String url;
-  final String name;
-  final int uploadedAt;
-  final double number;
-  final String? scanlator;
-
-  Map<String, Object?> toJson() => <String, Object?>{
-    'url': url,
-    'name': name,
-    'date_upload': uploadedAt,
-    'episode_number': number,
-    'scanlator': scanlator,
-  };
 }
 
 /// 一条外挂字幕/音轨（Aniyomi `Track`）。
@@ -756,8 +560,8 @@ class MihonVideo {
       videoUrl: videoUrl == null || videoUrl.isEmpty || videoUrl == 'null'
           ? null
           : videoUrl,
-      resolution: _intOf(json['resolution']),
-      bitrate: _intOf(json['bitrate']),
+      resolution: extensionJsonInt(json['resolution']),
+      bitrate: extensionJsonInt(json['bitrate']),
       preferred: json['preferred'] == true,
       headers: (json['headers'] as Map<Object?, Object?>? ?? const {}).map(
         (Object? key, Object? value) =>
@@ -832,11 +636,3 @@ class MihonVideo {
   }
 }
 
-/// 扩展 / 源回包里的数字字段：值由第三方 Mihon 扩展自己填（`status` / `date_upload` /
-/// `chapter_number` 等在 Mihon 的 SManga / SChapter 里本就是可选、各扩展填法不一），桥只是
-/// 原样转交，不是我们的 wire 契约。真正可选的第三方字段：按型取，缺失或形状不符为 null，
-/// 调用方按 Mihon 的缺省值（0 / -1）落。
-int? _intOf(Object? v) => v is num ? v.toInt() : null;
-
-/// 同 [_intOf]，取浮点。
-double? _doubleOf(Object? v) => v is num ? v.toDouble() : null;

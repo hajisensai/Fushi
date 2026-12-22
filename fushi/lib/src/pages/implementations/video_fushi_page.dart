@@ -107,8 +107,7 @@ import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 import 'package:fushi/src/media/drag_drop/drop_decision.dart';
 import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart'
-    show MihonRuntimeException;
+import 'package:fushi/src/media/online/online_source_exception.dart';
 import 'package:fushi/src/media/manga/manga_ocr_settings_page.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines_assembly.dart';
 import 'package:fushi/src/media/manga/ocr/google_lens_disclosure.dart';
@@ -669,15 +668,15 @@ import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.d
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_target.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_language_resolver.dart';
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
-import 'package:fushi/src/media/video/online/anime_source_video_client.dart';
 import 'package:fushi/src/media/video/remote_subtitle_catalog.dart';
-import 'package:fushi/src/media/video/online/anime_source_library.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_presence.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_engine/srs/srs_lookup_events.dart';
+import 'package:fushi/src/media/video/anime_source_launch_errors.dart';
+import 'package:fushi/src/restricted/mihon_feature.dart';
 
 part 'video_fushi/danmaku.part.dart';
 part 'video_fushi/clip_export.part.dart';
@@ -5211,26 +5210,21 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
               'online video sources are unavailable on this platform',
             );
           }
-          final ({
-            AnimeSourceVideoClient client,
-            RemoteVideoInfo info,
-            List<RemoteVideoInfo> members,
-            int startIndex,
-          })
-          launch = await buildAnimeSourceLaunch(
-            row: row,
-            database: appModel.database,
-            repository: widget.repo,
-            manager: appModel.onlineSourcesHost.animeMihonManager,
-            playlistCollectionId: widget.playlistCollectionId,
-            subtitleLanguageResolver: () => resolveSubtitleDownloadLanguage(
-              explicitSubtitlePreference:
-                  appModel.prefsRepo.jimakuDefaultLanguage,
-              globalDefaultContentLanguage: appModel.defaultContentLanguage,
-            ),
-          );
+          final AnimeSourceReopen launch = await mihonFeature.required
+              .reopenAnimeBook(
+                row: row,
+                database: appModel.database,
+                repository: widget.repo,
+                host: appModel.onlineSourcesHost.animeMihonManager,
+                playlistCollectionId: widget.playlistCollectionId,
+                subtitleLanguage: () => resolveSubtitleDownloadLanguage(
+                  explicitSubtitlePreference:
+                      appModel.prefsRepo.jimakuDefaultLanguage,
+                  globalDefaultContentLanguage: appModel.defaultContentLanguage,
+                ),
+              );
           if (!mounted) {
-            launch.client.dispose();
+            closeOwnedRemoteVideoClient(launch.client);
             return;
           }
           remote = RemoteVideoPlaybackBackend(

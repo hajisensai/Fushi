@@ -286,7 +286,7 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'image request id paired with the sidecar of this run',
   'lib/src/media/manga/mihon/mihon_cover_cache.dart#MihonCoverCache._inFlight':
       'cover url / source key',
-  'lib/src/media/manga/mihon/online_manga_reader_session.dart#OnlineMangaReaderSession._cached':
+  'lib/src/media/manga/reader/online_manga_reader_session.dart#OnlineMangaReaderSession._cached':
       'page index of the chapter',
   'lib/src/media/manga/ocr/google_lens_protocol.dart#_ProtobufMessage._fields':
       'protobuf field number',
@@ -1332,7 +1332,7 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'image request id paired with the Mihon runtime, in process',
   'lib/src/media/manga/mihon/desktop_mihon_runtime.dart#DesktopMihonRuntime.fetchImage:_imageRequestSequence(interpolated)':
       'image request id paired with the Mihon sidecar of this run',
-  'lib/src/media/manga/mihon/online_manga_reader_session.dart#OnlineMangaReaderSession.open:_sessionSequence(interpolated)':
+  'lib/src/media/manga/reader/online_manga_reader_session.dart#OnlineMangaReaderSession.open:_sessionSequence(interpolated)':
       'temporary chapter cache directory name suffix',
   'lib/src/media/manga/web/web_comic_scanner.dart#WebComicScanDriver.scan:_counter(interpolated)':
       'scan request id paired with the page script in one webview',

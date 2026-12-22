@@ -13,8 +13,7 @@ import 'package:fushi_core/fushi_core.dart'
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart'
-    show MihonMediaKind;
+import 'package:fushi/src/media/online/host/mihon_media_kind.dart';
 
 /// 只在线播放的成员：bookUid → 源名（扩展已卸载 / 源表里查不到时为 null）。
 /// 不在结果里的成员 = 本地文件（或别的流媒体形态），照旧显示规格摘要。

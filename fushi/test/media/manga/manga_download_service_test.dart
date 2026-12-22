@@ -16,10 +16,10 @@ import 'package:fushi/src/media/manga/library/online_manga_library_service.dart'
 import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
 import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
 import 'package:fushi/src/media/manga/manga_ocr_job_stream.dart';
-import 'package:fushi/src/media/manga/mihon/manga_page_files.dart';
-import 'package:fushi/src/media/manga/mihon/manga_page_provider.dart'
+import 'package:fushi/src/media/manga/reader/manga_page_files.dart';
+import 'package:fushi/src/media/manga/reader/manga_page_provider.dart'
     show mangaImageDimensions;
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/media/online/online_source_exception.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
@@ -32,6 +32,7 @@ import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:image/image.dart' as img;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/media/manga/mihon/mihon_cloudflare_solver.dart';
 
 /// 假运行时：页表固定三页，取图返回真实 PNG 字节（尺寸随页序变，好核 manga.json）。
 ///
@@ -198,6 +199,14 @@ class _SolverAdapter extends _CancellableAdapter
 
   @override
   final Object challengeRuntime;
+
+  @override
+  bool canSolveChallenge(Object? error) =>
+      canSolveMihonCloudflare(runtime: challengeRuntime, error: error);
+
+  @override
+  Future<bool> solveChallenge(Object? error) =>
+      solveMihonCloudflare(runtime: challengeRuntime, error: error);
 }
 
 /// 运行时失败的 cause 里包着 [host] 的 Cloudflare 挑战（真实形状）。

@@ -14,7 +14,7 @@
 /// 从此是普通本地视频，进度与合集归属不变。
 library;
 
-export 'package:fushi/src/media/video/online/anime_source_book_spec.dart';
+export 'package:fushi/src/media/video/anime_source_book_spec.dart';
 
 import 'dart:async';
 import 'dart:convert';
@@ -39,8 +39,8 @@ import 'package:crypto/crypto.dart' show sha1;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
-import 'package:fushi/src/media/video/online/anime_source_book_spec.dart';
+import 'package:fushi/src/media/video/anime_source_models.dart';
+import 'package:fushi/src/media/video/anime_source_book_spec.dart';
 import 'package:fushi/src/media/media_cover_service.dart';
 import 'package:fushi/src/media/video/online/anime_source_launch.dart';
 import 'package:fushi/src/media/video/online/anime_source_video_client.dart';

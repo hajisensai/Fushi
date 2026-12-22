@@ -138,7 +138,7 @@ import 'package:fushi/src/sync/host_keyed_state.dart'
         kHiddenRemoteBooksPrefKey,
         kSrsDisabledLocationsPrefKey,
         kSrsLocationKeysPrefKey;
-import 'package:fushi/src/media/manga/mihon/mihon_cover_cache.dart'
+import 'package:fushi/src/media/manga/manga_online_defaults.dart'
     show
         kMangaCoverCacheDefaultMaxAgeDays,
         kMangaCoverCacheMaxDays,

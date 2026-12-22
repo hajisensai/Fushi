@@ -141,7 +141,7 @@ const Map<String, String> _nonModelDownloads = <String, String>{
   'lib/src/media/novel/web/web_novel_library.dart': '网络小说章节 / 插图',
   'lib/src/media/source_library/source_file_system.dart': '来源库远端媒体文件',
   'lib/src/media/video/bluray_java_runtime.dart': '蓝光 BD-J 的 Java 运行时（播放依赖）',
-  'lib/src/media/video/online/anime_episode_downloader.dart': '在线番剧整集',
+  'lib/src/media/video/anime_episode_downloader.dart': '在线番剧整集',
   'lib/src/media/video/online/anime_source_video_client.dart': '视频源扩展整集',
   'lib/src/media/video/url_stream_video.dart': '串流视频的字幕 / 附件',
   'lib/src/media/video/video_shader_downloader.dart': 'mpv 着色器',
