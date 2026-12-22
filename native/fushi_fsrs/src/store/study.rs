@@ -123,10 +123,23 @@ const WAITING_EVERY: i64 = 4;
 /// 新卡数（作答日志里来的，含「再下一张」虚拟出掉的那张）——不记任何本机状态，作答、撤销、重排、换设备都从这两个数推出
 /// 同一个结果。
 ///
-/// 起点按天错开一位：只看 [nd] 的话轮到等待的总是当天第 4 张，每天新卡不到 4 张的牌组永远等不到。错开之后任意相邻四天
-/// 里，每个「当天第几张」都恰好轮到一次，所以不论每天出几张，长期都是四分之一；一天之内任意连续四张恰好一张。
+/// 一天之内任意连续四张恰好一张。每天从哪一位数起由 [waiting_phase] 定：只看 [nd] 的话轮到等待的总是当天第 4 张，
+/// 每天新卡不到 4 张的牌组永远等不到。
 fn waiting_turn(today: i64, nd: i64) -> bool {
-    (today + nd).rem_euclid(WAITING_EVERY) == WAITING_EVERY - 1
+    (waiting_phase(today) + nd).rem_euclid(WAITING_EVERY) == WAITING_EVERY - 1
+}
+
+/// [waiting_turn] 当天的起点（`0..WAITING_EVERY`）：日序号过一遍 SplitMix64 的混合函数再取模。直接拿日序号取模的话，
+/// 隔天学（日序号全是偶数）、每天一张新卡的人永远轮不到等待；混合之后起点与学习间隔无关，长期平均是四分之一（单看
+/// 几天可多可少）。
+///
+/// 只有整数运算、常数写死在这里，每台设备、每个版本算出来都一样。不要换成标准库的哈希（种子随进程变、算法不保证
+/// 稳定）；改常数等于让新旧版本的设备同一天出不同的卡。
+fn waiting_phase(today: i64) -> i64 {
+    let mut z = (today as u64).wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    ((z ^ (z >> 31)) % WAITING_EVERY as u64) as i64
 }
 
 /// 新卡与复习怎么排（牌组寄存器 `newMix`，视图键 `mx`；Dart `SrsNewCardMix`）。三种都是到期的学习卡最先、
@@ -4960,9 +4973,13 @@ mod tests {
         }
     }
 
-    /// 一个顶层牌组 F：新卡上限 [limit]、不出复习、新卡顺序 [order]。
+    /// 一个顶层牌组 F：新卡上限 [limit]、不出复习、新卡顺序 [order]。从 [waiting_phase] = 2 的一天开始：等待落在
+    /// 当天第 2、6、10 张。
     fn new_order_lab(tag: &str, order: Option<&str>, limit: i64) -> OrderLab {
         let mut lab = OrderLab::new(tag);
+        while waiting_phase(lab.today()) != 2 {
+            lab.now += DAY_MS;
+        }
         lab.deck("F", None, "fsrs6", true);
         lab.set("F", "limits", json!({"new": limit, "review": 0}));
         if let Some(o) = order {
@@ -4982,11 +4999,10 @@ mod tests {
     }
 
     /// 每四张里一张按等待时长、其余按词频；总数恰好是每日上限，与别的顺序一样。缺省（没写 / 不认识的值）还是全按
-    /// 词频：没有名次的一张都轮不到。这天的日序号 mod 4 = 2，所以等待落在第 2、6、10 张。
+    /// 词频：没有名次的一张都轮不到。[new_order_lab] 的起点是 2，所以等待落在第 2、6、10 张。
     #[test]
     fn frequency_waiting_takes_one_in_four_by_age() {
         let mut lab = new_order_lab("fw_quota", Some("frequencyWaiting"), 10);
-        assert_eq!(lab.today() % 4, 2);
         backlog(&lab);
         assert_eq!(lab.pick("F", &[], None)["counts"]["F"][0], json!(10));
         assert_eq!(
@@ -5069,24 +5085,74 @@ mod tests {
         lab.close();
     }
 
-    /// 每天出的新卡不到四张也轮得到等待那一路：名额按天错开，任意连续四天里恰好四分之一。
+    /// 每天出的新卡不到四张、隔几天才学一次，也轮得到等待那一路：不管学习间隔与每日上限怎么配，长期都接近四分之一，
+    /// 也没有等很久都轮不到的。间隔固定时学习日的日序号可能全是偶数、甚至 mod 4 都相同，起点不能只取日序号 mod 4。
     #[test]
-    fn frequency_waiting_quota_survives_small_daily_limits() {
-        for limit in 1..=5 {
-            let mut lab = new_order_lab("fw_small", Some("frequencyWaiting"), limit);
-            for i in 0..40 {
-                lab.new_card_at(&format!("nw{i:02}"), "F", i, None, None);
-                lab.new_card_at(&format!("nf{i:02}"), "F", 1000, None, Some(i + 1));
+    fn frequency_waiting_quota_is_a_quarter_for_every_study_rhythm() {
+        const DAYS: i64 = 1000;
+        for every in [1, 2, 4, 7] {
+            for limit in 1..=3 {
+                for first in 20_000..20_000 + every {
+                    let (mut waited, mut gap, mut worst) = (0, 0, 0);
+                    for k in 0..DAYS {
+                        for nd in 0..limit {
+                            gap += 1;
+                            if waiting_turn(first + k * every, nd) {
+                                waited += 1;
+                                gap = 0;
+                            }
+                            worst = worst.max(gap);
+                        }
+                    }
+                    let share = waited as f64 / (DAYS * limit) as f64;
+                    let what =
+                        format!("every {every} d, {limit} a day, from {first}: {share}, {worst}");
+                    assert!((share - 0.25).abs() < 0.04, "{what}");
+                    assert!(worst <= 40, "{what}");
+                }
             }
-            let mut waited = 0;
-            for _ in 0..4 {
-                let seq = drain(&mut lab, "F");
-                assert_eq!(seq.len() as i64, limit);
-                waited += seq.iter().filter(|c| c.starts_with("nw")).count() as i64;
-                lab.now += DAY_MS;
+        }
+        // 当天之内仍是任意连续四张恰好一张。
+        for day in 20_000..20_050 {
+            for nd in 0..8 {
+                let n = (nd..nd + 4).filter(|&k| waiting_turn(day, k)).count();
+                assert_eq!(n, 1, "day {day}, from {nd}");
             }
-            assert_eq!(waited, limit, "limit {limit}: a quarter of {}", 4 * limit);
-            lab.close();
+        }
+    }
+
+    /// 起点是钉死的整数混合：换了函数，不同版本的设备同一天会取不同的卡。
+    #[test]
+    fn frequency_waiting_start_of_day_is_pinned() {
+        let phases: Vec<i64> = (20_000..20_016).map(waiting_phase).collect();
+        assert_eq!(phases, [2, 2, 3, 3, 1, 3, 2, 0, 2, 2, 0, 0, 2, 0, 0, 1]);
+    }
+
+    /// 同上，走真实的库与出卡队列：隔几天学、每天只出一到三张，没有名次的老卡都出得来，每日张数不变。
+    #[test]
+    fn frequency_waiting_reaches_old_cards_at_any_study_rhythm() {
+        const DAYS: i64 = 16;
+        for every in [1, 2, 4, 7] {
+            for limit in 1..=3 {
+                let mut lab = new_order_lab("fw_small", Some("frequencyWaiting"), limit);
+                for i in 0..DAYS * limit {
+                    lab.new_card_at(&format!("nw{i:02}"), "F", i, None, None);
+                    lab.new_card_at(&format!("nf{i:02}"), "F", 1000, None, Some(i + 1));
+                }
+                let mut waited = 0;
+                for _ in 0..DAYS {
+                    let seq = drain(&mut lab, "F");
+                    assert_eq!(seq.len() as i64, limit);
+                    waited += seq.iter().filter(|c| c.starts_with("nw")).count() as i64;
+                    lab.now += every * DAY_MS;
+                }
+                let total = DAYS * limit;
+                assert!(
+                    waited * 8 >= total && waited * 2 <= total,
+                    "every {every} d, {limit} a day: {waited} of {total}"
+                );
+                lab.close();
+            }
         }
     }
 
