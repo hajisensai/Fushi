@@ -205,6 +205,20 @@ LiquidGlassSettings fushiGlassButtonRestSettings(
   );
 }
 
+/// 玻璃按钮静止态的 settings；有 [tint] 时填充按原色铺满（与库给着色按钮的
+/// `GlassBodyMode.clear` 相同），不被折射层改色。
+LiquidGlassSettings fushiButtonGlassSettings(
+  BuildContext context, {
+  Color? tint,
+}) {
+  final LiquidGlassSettings settings = fushiGlassButtonRestSettings(
+    fushiGlassSettings(context, tint: tint),
+  );
+  return tint == null
+      ? settings
+      : settings.copyWith(bodyMode: GlassBodyMode.clear);
+}
+
 /// alert / sheet 动作区非主按钮的中性洗色底（UIAlertController 实测：深色
 /// 白 ≈11.5%、浅色黑 ≈15%，压在对话框面板上是一枚平的灰胶囊）。
 Color fushiAppleActionWash(BuildContext context) =>
@@ -425,13 +439,11 @@ Widget _glassButton(
       (kind == _FushiButtonKind.tonal || kind == _FushiButtonKind.outlined) &&
       contentArea;
 
-  GlassButtonStyle glassStyle = GlassButtonStyle.filled;
   Color? tint;
   Color fg;
   FontWeight weight = FontWeight.w500;
   switch (kind) {
     case _FushiButtonKind.filled:
-      glassStyle = GlassButtonStyle.prominent;
       tint = apple.accent;
       fg = apple.onAccent;
       weight = FontWeight.w600;
@@ -468,10 +480,7 @@ Widget _glassButton(
   if (!enabled) {
     // iOS 禁用态：主按钮褪成中性灰玻璃，文字一律 tertiaryLabel。
     fg = apple.tertiaryLabel;
-    if (glassStyle == GlassButtonStyle.prominent) {
-      glassStyle = GlassButtonStyle.filled;
-      tint = null;
-    }
+    if (kind == _FushiButtonKind.filled) tint = null;
   }
 
   final double height = metrics.height;
@@ -598,11 +607,10 @@ Widget _glassButton(
   Widget button = GlassButton.custom(
     onTap: onPressed ?? () {},
     enabled: enabled,
-    style: glassStyle,
-    // 只有主按钮（及调用方着色）是有色玻璃；其余一律无色透明玻璃。
-    settings: fushiGlassButtonRestSettings(
-      fushiGlassSettings(context, tint: tint),
-    ),
+    // 只有主按钮（及调用方着色）是有色玻璃；其余一律无色透明玻璃。着色走
+    // [fushiButtonGlassSettings]，不用库的 `prominent`：它把 lightIntensity 抬到至少 0.3，
+    // 静止态会画出一圈白边。
+    settings: fushiButtonGlassSettings(context, tint: tint),
     quality: fushiGlassQuality(context),
     useOwnLayer: !nested,
     // Messages「Edit」胶囊同参：按下拖出按钮外仍保持按压态，浅色按压有
@@ -2057,15 +2065,10 @@ class FushiIconButtonControl extends StatelessWidget {
         child: GlassButton.custom(
           onTap: onPressed ?? () {},
           enabled: enabled,
-          style: tint != null
-              ? GlassButtonStyle.prominent
-              : GlassButtonStyle.filled,
           // 静止态去掉 / 压低高光边：强调色圆钮全去，透明圆钮留一半作轮廓
           // （深色下它的填充几乎是透明的，全去就看不出是一枚按钮）。
           settings: tint != null
-              ? fushiGlassButtonRestSettings(
-                  fushiGlassSettings(context, tint: tint),
-                )
+              ? fushiButtonGlassSettings(context, tint: tint)
               : fushiGlassButtonRestSettings(
                   fushiClearGlassSettings(context, lighter: selected),
                   rim: 0.5,

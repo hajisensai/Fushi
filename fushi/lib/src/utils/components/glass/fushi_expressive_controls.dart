@@ -1278,9 +1278,8 @@ Widget fushiAppleProminentGlassButton(
     child: GlassButton.custom(
       onTap: onPressed ?? () {},
       enabled: enabled,
-      style: enabled ? GlassButtonStyle.prominent : GlassButtonStyle.filled,
       settings: enabled
-          ? fushiGlassSettings(context, tint: apple.accent)
+          ? fushiButtonGlassSettings(context, tint: apple.accent)
           : fushiClearGlassSettings(context),
       quality: fushiGlassQuality(context),
       useOwnLayer: !nested,
