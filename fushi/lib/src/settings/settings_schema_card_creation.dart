@@ -66,6 +66,8 @@ import 'package:fushi/src/settings/settings_schema_models.dart'
     show buildMiningTtsFallbackSection;
 import 'package:fushi/src/sync/sync_settings_schema.dart'
     show buildMineToServerItems;
+import 'package:fushi/src/srs/srs_mining_target_blocked.dart'
+    show ensureSrsMiningTargetReadable;
 import 'package:fushi/src/srs/srs_providers.dart'
     show SrsMiningChoices, miningDestinationProvider, srsMiningChoicesProvider;
 import 'package:fushi_engine/mining/mining_destination.dart';
@@ -892,10 +894,12 @@ SettingsSection _ankiDeliverySection() => SettingsSection(
   ],
 );
 
-/// 按当前「卡落进哪」读制卡方案编辑器的落点。
-Future<PopupMiningSchemeTarget> _loadPopupMiningSchemeTarget(
+/// 按当前「卡落进哪」读制卡方案编辑器的落点。卡落进 Fushi 复习而复习库在换代途中时出与制卡失败同一条提示、
+/// 返回 null（不开编辑器，BUG-6276），见 [ensureSrsMiningTargetReadable]。
+Future<PopupMiningSchemeTarget?> _loadPopupMiningSchemeTarget(
   WidgetRef ref,
 ) async {
+  if (!await ensureSrsMiningTargetReadable(ref)) return null;
   if (ref.read(miningDestinationProvider).landsInLocalReview) {
     final SrsMiningChoices? choices = await ref.read(
       srsMiningChoicesProvider.future,

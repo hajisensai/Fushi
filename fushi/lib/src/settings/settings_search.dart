@@ -49,6 +49,23 @@ class SettingsSearchEntry {
   /// 打分与高亮用的说明文字。
   String? get subtitle => _resolvedSubtitle ?? item.subtitle;
 
+  /// 并进 [extra] 选项标签的副本（子页里与页名同名的行折进打开它的导航行，见
+  /// `_flattenPageInto`）。
+  SettingsSearchEntry withExtraOptionLabels(List<String> extra) {
+    if (extra.isEmpty) return this;
+    return SettingsSearchEntry(
+      destination: destination,
+      item: item,
+      sectionTitle: sectionTitle,
+      isBodyEntry: isBodyEntry,
+      hasRevealTarget: hasRevealTarget,
+      subPagePath: subPagePath,
+      resolvedTitle: _resolvedTitle,
+      resolvedSubtitle: _resolvedSubtitle,
+      optionLabels: <String>[...optionLabels, ...extra],
+    );
+  }
+
   /// 标题没命中、但说明或选项命中时，结果行里额外露出的那句（高亮用）；
   /// 标题已命中时返回 null（不重复占行）。
   String? matchedDetail(String query) {
@@ -162,6 +179,7 @@ List<SettingsSearchEntry> flattenVisibleSettings(
       context: context,
       subPagePath: const <SettingsItem>[],
       pageTitle: null,
+      pageEntryIndex: null,
     );
   }
   return entries;
@@ -173,6 +191,12 @@ const int _kSubPageMaxDepth = 3;
 /// 展平一页（顶层分类或子页）的可见行；遇到带 [SettingsNavigationItem.child] 的
 /// 导航行就递归进子页——子页的行也是 schema item，与顶层行同等进索引，面包屑
 /// 变成「分类 › 子页 › 分区」。
+///
+/// [pageEntryIndex]：打开本子页的那条导航行在 [entries] 里的下标（顶层分类 / 导航行
+/// 不可搜时为 null）。子页里与导航行同名的行（配置项或正文条目）就是这一页本身（典型：
+/// 子页只有一块自绘列表，`searchTitle` 写的就是页名），导航行已经代表它，不再重复进
+/// 索引——否则搜页名会出两条一模一样的结果（BUG-6280「查词弹窗按钮」）。配置项带的
+/// 选项标签并进导航行，搜标签仍能命中。
 void _flattenPageInto(
   List<SettingsSearchEntry> entries, {
   required SettingsDestination root,
@@ -180,10 +204,15 @@ void _flattenPageInto(
   required SettingsContext context,
   required List<SettingsItem> subPagePath,
   required String? pageTitle,
+  required int? pageEntryIndex,
 }) {
   // Body forms use the same recursive navigation path as schema controls.
   for (final SettingsBodySearchEntry bodyEntry in page.bodySearchEntries) {
     if (!bodyEntry.isVisible(context)) continue;
+    if (pageEntryIndex != null &&
+        bodyEntry.title == entries[pageEntryIndex].title) {
+      continue;
+    }
     entries.add(
       SettingsSearchEntry(
         destination: root,
@@ -204,7 +233,14 @@ void _flattenPageInto(
     final String? sectionTitle = _joinBreadcrumb(pageTitle, section.title);
     for (final SettingsItem item in section.items) {
       final String title = settingsItemSearchTitle(item, context);
-      if (title.isNotEmpty) {
+      int? itemEntryIndex;
+      if (pageEntryIndex != null && title == entries[pageEntryIndex].title) {
+        entries[pageEntryIndex] = entries[pageEntryIndex].withExtraOptionLabels(
+          _optionLabelsOf(item, context),
+        );
+        itemEntryIndex = pageEntryIndex;
+      } else if (title.isNotEmpty) {
+        itemEntryIndex = entries.length;
         entries.add(
           SettingsSearchEntry(
             destination: root,
@@ -241,6 +277,7 @@ void _flattenPageInto(
         context: context,
         subPagePath: <SettingsItem>[...subPagePath, item],
         pageTitle: _joinBreadcrumb(pageTitle, child.title),
+        pageEntryIndex: itemEntryIndex,
       );
     }
   }

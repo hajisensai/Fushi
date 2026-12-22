@@ -9,6 +9,7 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
+import 'package:fushi/src/settings/settings_schema_card_creation.dart';
 import 'package:fushi/src/settings/settings_schema_widgets.dart';
 import 'package:fushi/src/settings/settings_search.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart';
@@ -198,6 +199,95 @@ void main() {
 
       expect(cx.subPagePath, <SettingsNavigationItem>[outer, inner]);
       expect(cx.sectionTitle, '中间 › 子页 › 分区');
+    });
+
+    // BUG-6280：子页只有一块自绘列表、searchTitle 写的就是页名时，搜页名曾出两条一模
+    // 一样的结果（导航行一条、列表一条）。同名行折进导航行，选项标签并过去。
+    testWidgets('子页里与导航行同名的行折进导航行，标签仍可搜', (WidgetTester tester) async {
+      await pumpContext(tester);
+      final SettingsNavigationItem nav = SettingsNavigationItem(
+        id: 'p.list.open',
+        title: '按钮列表',
+        child: () => SettingsDestination(
+          id: SettingsDestinationId.syncBackup,
+          title: '按钮列表',
+          icon: Icons.list,
+          bodySearchEntries: const <SettingsBodySearchEntry>[
+            SettingsBodySearchEntry(id: 'p.list.body', title: '按钮列表'),
+          ],
+          sections: <SettingsSection>[
+            SettingsSection(
+              items: <SettingsItem>[
+                SettingsCustomItem(
+                  id: 'p.list',
+                  searchTitle: '按钮列表',
+                  searchKeywords: (_) => <String>['收藏'],
+                  builder: (_) => const SizedBox.shrink(),
+                ),
+                SettingsSwitchItem(
+                  id: 'p.list.other',
+                  title: '别的开关',
+                  value: (_) => true,
+                  onChanged: (_, __) {},
+                ),
+              ],
+            ),
+          ],
+        ),
+      );
+
+      final List<SettingsSearchEntry> entries = flattenVisibleSettings(
+        <SettingsDestination>[parentPage(nav)],
+        sctx,
+      );
+
+      expect(
+        entries.where((SettingsSearchEntry e) => e.title == '按钮列表'),
+        hasLength(1),
+      );
+      final SettingsSearchEntry page = entries.singleWhere(
+        (SettingsSearchEntry e) => e.title == '按钮列表',
+      );
+      expect(page.item.id, 'p.list.open', reason: '留导航行');
+      expect(page.optionLabels, contains('收藏'), reason: '列表的关键词并进导航行');
+      expect(
+        entries.map((SettingsSearchEntry e) => e.item.id),
+        contains('p.list.other'),
+        reason: '子页里别的行照常进索引',
+      );
+    });
+
+    testWidgets('真实 schema：「查词弹窗按钮」搜页名只出一条', (WidgetTester tester) async {
+      await pumpContext(tester);
+      // 只取真实的导航行与它打开的真实子页：整个「制卡」分类的其余行要读 Anki 视图
+      // 模型（Windows 上还会真发 AnkiConnect 请求），与本条无关。
+      final SettingsNavigationItem nav =
+          buildCardCreationDestination().sections
+                  .expand((SettingsSection s) => s.items)
+                  .singleWhere(
+                    (SettingsItem i) =>
+                        i.id == 'card_creation.popup_buttons.open',
+                  )
+              as SettingsNavigationItem;
+      final List<SettingsSearchEntry> entries = flattenVisibleSettings(
+        <SettingsDestination>[parentPage(nav)],
+        sctx,
+      );
+      // 类规则：子页里的条目不得与打开它的导航行同名（那就是这一页本身）。
+      expect(<String>[
+        for (final SettingsSearchEntry e in entries)
+          if (e.subPagePath.isNotEmpty && e.title == e.subPagePath.last.title)
+            e.item.id,
+      ], isEmpty);
+      expect(
+        entries
+            .where(
+              (SettingsSearchEntry e) =>
+                  e.item.id.startsWith('card_creation.popup_buttons'),
+            )
+            .map((SettingsSearchEntry e) => e.item.id),
+        <String>['card_creation.popup_buttons.open'],
+      );
     });
   });
 
