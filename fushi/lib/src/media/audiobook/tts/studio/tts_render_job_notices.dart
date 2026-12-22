@@ -12,20 +12,27 @@ import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart'
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_text.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
-/// app 启动时调一次。
-void registerTtsRenderJobNotices() {
-  ttsRenderJobFinishedHook = showTtsRenderJobNotice;
+/// 根组件启动时调一次。[prefs] 取当前的偏好仓库（`preferencesRepositoryProvider`；弹
+/// 提示那一刻才取，声音改过名也显示新名字）。
+void registerTtsRenderJobNotices({
+  required PreferencesRepository Function() prefs,
+}) {
+  ttsRenderJobFinishedHook = (AudioProductionHost host, TtsRenderJob job) =>
+      _showTtsRenderJobNotice(host, job, prefs());
 }
 
 /// [job] 刚结束：要提示就弹一条（见库注释）。
-void showTtsRenderJobNotice(AudioProductionHost appModel, TtsRenderJob job) {
+void _showTtsRenderJobNotice(
+  AudioProductionHost host,
+  TtsRenderJob job,
+  PreferencesRepository prefs,
+) {
   final ({String message, bool error})? notice = ttsRenderJobOutcomeNotice(
     job,
-    ttsVoiceLabeler(
-      ttsProductionPresets(TtsServices.of(appModel.prefsRepo), appModel),
-    ),
+    ttsVoiceLabeler(ttsProductionPresets(TtsServices.of(prefs), host)),
   );
   if (notice == null) return;
   FushiToast.show(

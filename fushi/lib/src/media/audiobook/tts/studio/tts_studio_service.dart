@@ -23,7 +23,7 @@ import 'package:fushi/src/storage/app_storage_areas.dart';
 
 TtsRenderQueue? _queue;
 
-/// 制作任务从「运行中」结束（完成 / 失败 / 取消）时调用一次。app 启动时由界面层挂上
+/// 制作任务从「运行中」结束（完成 / 失败 / 取消）时调用一次。根组件启动时由界面层挂上
 /// （`registerTtsRenderJobNotices`：失败、或完成但成品里有静音占位时弹提示），本文件
 /// 不碰界面；没挂上时什么都不做（测试、无头宿主）。
 void Function(AudioProductionHost appModel, TtsRenderJob job)?

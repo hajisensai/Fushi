@@ -384,7 +384,7 @@ String _scriptProgress(MangaAudioWorkbenchSnapshot s) =>
 
 /// 工作台页：读状态、接任务变化、把动作分发到已有功能；版面在
 /// [MangaAudioWorkbenchView]。
-class MangaAudioWorkbenchPage extends StatefulWidget {
+class MangaAudioWorkbenchPage extends ConsumerStatefulWidget {
   const MangaAudioWorkbenchPage({
     required this.appModel,
     required this.bookKey,
@@ -395,11 +395,12 @@ class MangaAudioWorkbenchPage extends StatefulWidget {
   final String bookKey;
 
   @override
-  State<MangaAudioWorkbenchPage> createState() =>
+  ConsumerState<MangaAudioWorkbenchPage> createState() =>
       _MangaAudioWorkbenchPageState();
 }
 
-class _MangaAudioWorkbenchPageState extends State<MangaAudioWorkbenchPage>
+class _MangaAudioWorkbenchPageState
+    extends ConsumerState<MangaAudioWorkbenchPage>
     with StateResourceScope<MangaAudioWorkbenchPage> {
   late final TtsRenderQueue _queue = ttsRenderQueueFor(widget.appModel);
   MangaOcrJobRegistry? _ocr;
@@ -422,10 +423,7 @@ class _MangaAudioWorkbenchPageState extends State<MangaAudioWorkbenchPage>
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (_ocr != null) return;
-    final MangaOcrJobRegistry registry = ProviderScope.containerOf(
-      context,
-      listen: false,
-    ).read(mangaOcrJobRegistryProvider);
+    final MangaOcrJobRegistry registry = ref.read(mangaOcrJobRegistryProvider);
     _ocr = registry;
     // 任务集合变了（排上 / 跑完）：识别结果写回 manga.json 后重读。
     ownSubscription(
@@ -540,7 +538,7 @@ class _MangaAudioWorkbenchPageState extends State<MangaAudioWorkbenchPage>
                   job: _queue.latestFor(widget.bookKey),
                   voiceLabel: ttsVoiceLabeler(
                     ttsProductionPresets(
-                      TtsServices.of(widget.appModel.prefsRepo),
+                      TtsServices.of(ref.read(preferencesRepositoryProvider)),
                       widget.appModel,
                     ),
                   ),

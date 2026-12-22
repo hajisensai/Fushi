@@ -431,8 +431,6 @@ void main([List<String> args = const <String>[]]) {
   armStartupStallDeadline();
   // 有声漫画工作台挂到环外入口（书卡菜单 / 侧栏速览经入口打开，见入口文件注释）。
   registerMangaAudioWorkbenchEntry();
-  // 制作任务失败 / 完成但有静音占位时的全局提示（挂到唯一的制作队列上）。
-  registerTtsRenderJobNotices();
   // 桌面端：从 args 里挑出外部打开的视频路径（Windows / Linux runner 传 argv）。
   if (Platform.isWindows || Platform.isLinux || Platform.isMacOS) {
     final String? videoArg = firstExternalVideoArg(args);
@@ -1584,6 +1582,10 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
     );
     installAnkiVideoTemplateFallbackNotice(
       navigatorKey: ref.read(appProvider).navigatorKey,
+      prefs: () => ref.read(preferencesRepositoryProvider),
+    );
+    // 制作任务失败 / 完成但有静音占位时的全局提示（挂到唯一的制作队列上）。
+    registerTtsRenderJobNotices(
       prefs: () => ref.read(preferencesRepositoryProvider),
     );
     installFushiApiPortConflictNotice(
