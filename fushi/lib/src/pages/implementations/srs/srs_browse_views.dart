@@ -21,6 +21,7 @@ import 'package:fushi_engine/srs/srs_browse.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsDeckTree;
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/controls/drag_select_region.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_card_tile.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_dialogs.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart'
@@ -731,7 +732,10 @@ class _SrsBrowseTableState extends State<SrsBrowseTable> {
           }
           if (i == offset - 1) return _headerRow(context, muted);
           final int index = i - offset;
-          final Widget row = _row(context, index, muted);
+          final Widget row = DragSelectRow(
+            index: index,
+            child: _row(context, index, muted),
+          );
           if (widget.group == SrsBrowseTableGroup.none) return row;
           final SrsBrowseRow? r = widget.rowAt(index);
           final SrsBrowseRow? prev = index > 0 ? widget.rowAt(index - 1) : null;
