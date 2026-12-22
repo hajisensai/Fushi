@@ -1,6 +1,6 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-22T10:14:43Z",
+ "generatedAt": "2026-12-22T10:17:37Z",
  "repo": "hajisensai/Fushi",
  "develop": {
   "sha": "2be73b8c4f1fd69426ceaef7fbcafdcdbdeb925f",
@@ -12,7 +12,7 @@
    "version": "3.4.2",
    "sha": "2be73b8c4f1fd69426ceaef7fbcafdcdbdeb925f",
    "unknown": false,
-   "publishedAt": "2026-12-22T10:14:21Z",
+   "publishedAt": "2026-12-22T10:17:22Z",
    "testflight": true,
    "baseSeq": 38541,
    "prs": [
@@ -27,8 +27,7 @@
    "truncated": false,
    "platforms": {
     "android": {
-     "state": "building",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/51008148134"
+     "state": "ok"
     },
     "windows": {
      "state": "ok"
@@ -125,10 +124,9 @@
    "unknown": false,
    "publishedAt": "2026-12-21T11:30:35Z",
    "testflight": false,
-   "baseSeq": 38405,
+   "baseSeq": 38407,
    "prs": [
-    5463,
-    5465
+    5463
    ],
    "direct": [
     {
@@ -154,42 +152,6 @@
      "url": "https://github.com/hajisensai/Fushi/actions/runs/50785578782"
     }
    }
-  },
-  {
-   "seq": 38405,
-   "version": "3.4.2",
-   "sha": "f3144af0656701a85d19adb8b6fb4f10f6ac2750",
-   "unknown": false,
-   "publishedAt": "2026-12-21T09:53:19Z",
-   "testflight": false,
-   "baseSeq": 38399,
-   "prs": [
-    5464
-   ],
-   "direct": [
-    {
-     "sha": "f26c0d0d9d661dc3d6c31cabe42bb0f9787fd8a2",
-     "subject": "chore(bugs): settle BUG numbers and rebuild index on fa07e5ffa [skip ci]"
-    }
-   ],
-   "truncated": false,
-   "platforms": {
-    "android": {
-     "state": "ok"
-    },
-    "windows": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50765527793"
-    },
-    "macos": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50765527793"
-    },
-    "ios": {
-     "state": "built",
-     "url": "https://github.com/hajisensai/Fushi/actions/runs/50765527793"
-    }
-   }
   }
  ],
  "pending": null,
@@ -201,24 +163,6 @@
    "mergedAt": "2026-12-21T10:59:00Z",
    "additions": 29936,
    "deletions": 4653,
-   "labels": []
-  },
-  "5464": {
-   "number": 5464,
-   "title": "集成 #5462 特殊书名上传修复并验证跨平台恢复目录身份",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-21T09:01:18Z",
-   "additions": 803,
-   "deletions": 73,
-   "labels": []
-  },
-  "5465": {
-   "number": 5465,
-   "title": "fix(tts): 约束日语假名短对白时长，拦截 Irodori 异常断尾 (BUG-6281)",
-   "author": "hajisensai",
-   "mergedAt": "2026-12-21T09:56:29Z",
-   "additions": 137,
-   "deletions": 4,
    "labels": []
   },
   "5466": {
