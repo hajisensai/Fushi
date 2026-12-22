@@ -204,11 +204,10 @@ void main() {
 
     // 书架合集块、合集详情页 hero、首页系列合并卡都经这一个函数合并，不各写一份
     // 「own 不为 null 就不借」的判断（曾因此漏掉横幅）。
-    test('三个合集资料入口都走同一个合并函数', () {
+    test('合集资料入口都走同一个合并函数', () {
       for (final String path in <String>[
         'lib/src/pages/implementations/reader_fushi_history_page.dart',
         'lib/src/pages/implementations/media_collection_grid_detail_page.dart',
-        'lib/src/pages/implementations/home_dashboard_page.dart',
       ]) {
         expect(
           File(path).readAsStringSync(),

@@ -174,7 +174,7 @@ lib/src/pages/implementations/game_stream_library_page.dart	2
 lib/src/pages/implementations/games_library_page.dart	16
 lib/src/pages/implementations/history_reader_page.dart	2
 lib/src/pages/implementations/home_ai_agent_panel.dart	1
-lib/src/pages/implementations/home_dashboard_page.dart	25
+lib/src/pages/implementations/home_dashboard_page.dart	24
 lib/src/pages/implementations/home_dashboard_widget_cells.part.dart	3
 lib/src/pages/implementations/home_dictionary_page.dart	20
 lib/src/pages/implementations/home_nav_peek.dart	12

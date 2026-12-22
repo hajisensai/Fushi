@@ -1429,7 +1429,7 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
     // 副行只写目标（设计稿 11-20 #12）：大字已经是今日字数，副行再写一遍
     // 「800 / 1000 字」只会把时长挤成省略号；读到多少由起始侧的目标环给。经典外观
     // 只承载一条每日字数目标（周 / 月目标走目标翻页），所以只有「目标 N」一种写法。
-    final String? goalLine = !hasGoal
+    final String goalLine = !hasGoal
         ? t.stat_goal_set
         : t.home_today_goal_target(goal: formatStatCharsAxis(goal));
     return Builder(
@@ -1461,7 +1461,7 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
           ),
         );
         // 宽格有目标时目标进度与今日时长同一行：时长不让位，目标文字放不下才省略。
-        final Widget line = goalLine != null && wide
+        final Widget line = wide
             ? Row(
                 children: <Widget>[
                   Flexible(

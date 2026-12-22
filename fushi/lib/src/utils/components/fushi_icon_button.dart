@@ -9,6 +9,7 @@ import 'package:fushi/src/focus/fushi_focus_target.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_fill_slot.dart';
+import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
@@ -452,10 +453,8 @@ class _FushiIconButtonState extends State<FushiIconButton>
           child: Text(
             count > 99 ? '99+' : '$count',
             textScaler: TextScaler.noScaling,
-            style: TextStyle(
-              fontSize: 10,
+            style: context.fushiType.labelSmallEmphasized.copyWith(
               height: 1,
-              fontWeight: FontWeight.w700,
               color: isEinkTheme(context) ? colors.surface : colors.onPrimary,
             ),
           ),

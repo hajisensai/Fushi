@@ -141,12 +141,14 @@ void main() {
   Future<void> useRealLatinFont(WidgetTester tester) async {
     const String family = 'HomeRealLatin';
     await tester.runAsync(() async {
-      final File file =
-          Directory(
-            '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts',
-          ).listSync().whereType<File>().singleWhere(
-            (File f) => f.path.toLowerCase().endsWith('roboto-regular.ttf'),
-          );
+      // SDK 缓存里的文件名大小写随版本不同，Linux 上区分。
+      final File file = <File>[
+        for (final String name in <String>['roboto-regular', 'Roboto-Regular'])
+          File(
+            '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/'
+            'material_fonts/$name.ttf',
+          ),
+      ].firstWhere((File f) => f.existsSync());
       final Uint8List bytes = await file.readAsBytes();
       await (FontLoader(
         family,
