@@ -224,7 +224,10 @@ void _fakeVenv(IrodoriInstallLayout layout, {String? home}) {
 
 /// 在 [layout] 的受管 Python 目录里做出 uv 那种「次版本 → 补丁目录」的目录链接，
 /// 返回链接路径（Windows 上 `Link` 建的是 junction / 目录符号链接，`isLinkSync` 都认）。
-String _minorLink(IrodoriInstallLayout layout) {
+///
+/// [reachable] 为假时补丁目录里没有解释器：经链接打不开它，等同于开了 RedirectionGuard
+/// 的进程看到的样子（真开缓解的进程见 fushi/test 的 `irodori_redirection_guard_test`）。
+String _minorLink(IrodoriInstallLayout layout, {bool reachable = false}) {
   final Directory target = Directory(
     p.join(layout.pythonDir, 'cpython-3.12.14-windows-x86_64-none'),
   )..createSync(recursive: true);
@@ -233,6 +236,7 @@ String _minorLink(IrodoriInstallLayout layout) {
     'cpython-3.12-windows-x86_64-none',
   );
   Link(link).createSync(target.path);
+  if (reachable) File(p.join(target.path, 'python.exe')).writeAsStringSync('');
   return link;
 }
 
@@ -1201,7 +1205,23 @@ void main() {
         await e.ensureRunningFor('http://127.0.0.1:9999');
       });
 
-      test('环境经目录链接（旧版装的）：不算装好、不起进程，按需拉起报 linkedInterpreter', () async {
+      test('旧版装的环境经目录链接、但走得通：算装好，按需拉起照常起进程', () async {
+        installed(f.manifest);
+        final IrodoriInstallLayout layout = IrodoriInstallLayout(
+          root,
+          environment: f.manifest,
+        );
+        _fakeVenv(layout, home: _minorLink(layout, reachable: true));
+        expect(e.environmentIssue, isNull);
+        expect(e.isInstalled, isTrue);
+        await expectLater(
+          e.ensureRunningFor('http://127.0.0.1:8088'),
+          throwsA(unavailable('exited')),
+        );
+        expect(spawns, 1);
+      });
+
+      test('环境经目录链接且走不通：不算装好、不起进程，按需拉起报 linkedInterpreter', () async {
         installed(f.manifest);
         final IrodoriInstallLayout layout = IrodoriInstallLayout(
           root,
@@ -1405,7 +1425,7 @@ void main() {
       );
     });
 
-    test('Windows：.venv 经 uv 的次版本目录链接找解释器 → linkedInterpreter；补丁目录 → 能用', () {
+    test('Windows：.venv 经次版本链接且走不通 → linkedInterpreter；走得通 / 补丁目录 → 能用', () {
       final IrodoriInstallLayout layout = layoutFor();
       writeState(layout);
       final String link = _minorLink(layout);
@@ -1414,6 +1434,11 @@ void main() {
         layout.environmentIssue(f.catalog),
         IrodoriEnvironmentIssue.linkedInterpreter,
       );
+      // 同一份旧环境，本进程能经链接打开解释器：照常可用，不要求重建。
+      final File interpreter = File(p.join(link, 'python.exe'))
+        ..writeAsStringSync('');
+      expect(layout.environmentIssue(f.catalog), isNull);
+      interpreter.deleteSync();
       expect(irodoriPathCrossesLink(layout.root, link), isTrue);
       expect(irodoriPathCrossesLink(layout.root, p.join(link, 'Lib')), isTrue);
       _fakeVenv(layout);

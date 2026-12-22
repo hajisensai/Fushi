@@ -218,7 +218,8 @@ class IrodoriManifest {
   /// RedirectionGuard 的进程树（例如被 Inno 安装器拉起的 app）拒走非管理员建的
   /// junction，venv 启动器就报 `uv trampoline failed to spawn Python child process`
   /// 起不来（BUG-6286）。要补丁版本时 uv 直接用
-  /// 补丁目录，环境不经任何链接（[IrodoriInstallLayout.environmentIssue] 守这一条）。
+  /// 补丁目录，环境不经任何链接（已装的旧环境走不走得通由
+  /// [IrodoriInstallLayout.environmentIssue] 判）。
   final String pythonRelease;
   final IrodoriSourceArchive server;
 
@@ -639,9 +640,13 @@ class IrodoriInstallLayout {
     }
     final String? home = readVenvHome();
     if (home == null) return IrodoriEnvironmentIssue.missing;
-    // 先看链接再看在不在：开了 RedirectionGuard 的进程里，经 junction 的路径「不存在」。
+    // 旧版装的环境都经 uv 的次版本 junction 找解释器。正常启动的 app 走得通、服务照常
+    // 起得来，不要求重建；只有本进程真的走不通（开了 RedirectionGuard，子进程同样继承；
+    // 或链接悬空）才算坏。
     if (_win && irodoriPathCrossesLink(root, home)) {
-      return IrodoriEnvironmentIssue.linkedInterpreter;
+      return irodoriInterpreterReachable(home)
+          ? null
+          : IrodoriEnvironmentIssue.linkedInterpreter;
     }
     if (!Directory(home).existsSync()) return IrodoriEnvironmentIssue.missing;
     return null;
@@ -678,9 +683,24 @@ enum IrodoriEnvironmentIssue {
   /// 后端：要重建。
   outdated,
 
-  /// Windows：`.venv` 经目录链接（uv 建的次版本 junction）找基础解释器。开了
-  /// RedirectionGuard 的进程树里走不通、服务起不来（BUG-6286），要按补丁版本重建。
+  /// Windows：`.venv` 经目录链接（uv 建的次版本 junction）找基础解释器，而本进程走不通
+  /// 这条链接（开了 RedirectionGuard，或链接悬空），服务起不来（BUG-6286），要按补丁
+  /// 版本重建。走得通的同一份环境照常可用，不报这一项。
   linkedInterpreter,
+}
+
+/// 本进程此刻能不能打开 [home]（`pyvenv.cfg` 的 `home`）里的 Windows 基础解释器。
+///
+/// 必须真的打开里面的文件：junction 自身的属性在开了 RedirectionGuard 的进程里也读得到
+/// （目录「存在」），穿过它去开文件才会报 448。子进程继承同一项缓解，所以本进程的结论
+/// 就是服务进程的结论。
+bool irodoriInterpreterReachable(String home) {
+  try {
+    File(p.join(home, 'python.exe')).openSync().closeSync();
+    return true;
+  } on FileSystemException {
+    return false;
+  }
 }
 
 /// [path] 从 [root] 往下的那几级里有没有目录链接（Windows 的 junction / 符号链接，

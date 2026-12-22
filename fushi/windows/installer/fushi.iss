@@ -45,7 +45,7 @@ PrivilegesRequired=lowest
 ; junction）报 `uv trampoline failed to spawn Python child process`，服务永远起不来，
 ; 而用户自己从开始菜单再开一次就好。本安装器按当前用户、不提权写自己的
 ; {localappdata}\Fushi，没有可被 junction 劫持去提权的边界，这项缓解对它没有保护价值，
-; 只会漏进 app：关掉。app 运行时本身也不再依赖 junction（IrodoriInstallLayout.environmentIssue）。
+; 只会漏进 app：关掉。新装的 Irodori 环境也不再依赖 junction（IrodoriManifest.pythonRelease）。
 RedirectionGuard=no
 OutputDir={#OutputDir}
 OutputBaseFilename=fushi-{#AppVersion}-windows-setup
