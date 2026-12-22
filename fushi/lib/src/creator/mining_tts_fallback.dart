@@ -119,7 +119,8 @@ class MiningTtsFallbackVoice {
 }
 
 /// 声音按主语言选择（英语 en-US / en-GB 共用，中文简繁共用）。
-/// 不以界面语言或待合成文本猜测用户授权使用的预设。
+/// [tag] 只取有依据的内容语言（声明的语言、查词语言，或
+/// [resolveSystemTtsLanguageTag] 的判定），不以界面语言顶替；取不到走通用设置。
 String? ttsFallbackLanguageKey(String? tag) {
   final String value = (tag ?? '').trim().toLowerCase();
   if (!RegExp(r'^[a-z]{2,3}([-_][a-z0-9]{2,8})*$').hasMatch(value)) return null;
@@ -178,9 +179,12 @@ Future<void> setTtsLanguageVoice(
 /// 用户手动设过的兜底声音（含「不使用」）；从没设过（空串 / 键不在）为 null，此时
 /// 各条链按自己的出厂值走（制卡：[miningTtsFallbackVoiceOf]；查词：
 /// [defaultLookupTtsFallbackVoiceFor]）。手动设过的值一律优先。
+///
+/// [contentLanguage] 必须表态：合成时给要念的内容的语言（按语言指定的声音优先，
+/// 判不出为 null）；读写「通用兜底声音」这一项本身时给 null。
 MiningTtsFallbackVoice? ttsFallbackVoiceOverrideOf(
   PrefStore prefs, {
-  String? contentLanguage,
+  required String? contentLanguage,
 }) {
   final String? key = ttsFallbackLanguageKey(contentLanguage);
   if (key != null) {
@@ -196,10 +200,10 @@ MiningTtsFallbackVoice? ttsFallbackVoiceOverrideOf(
 }
 
 /// 制卡（[LocalAudioEnhancement] 第 3 步）的兜底声音：手动设置值，没设过 = 系统语音
-/// （升级前的行为，与语言无关）。
+/// （升级前的行为，与语言无关）。[contentLanguage] 见 [ttsFallbackVoiceOverrideOf]。
 MiningTtsFallbackVoice miningTtsFallbackVoiceOf(
   PrefStore prefs, {
-  String? contentLanguage,
+  required String? contentLanguage,
 }) =>
     ttsFallbackVoiceOverrideOf(prefs, contentLanguage: contentLanguage) ??
     const MiningTtsFallbackVoice.system();
