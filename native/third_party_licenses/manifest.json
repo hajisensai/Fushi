@@ -1993,7 +1993,7 @@
       "texts": [
         "native/third_party_licenses/texts/dvd/libdvdread-7.1.1-COPYING"
       ],
-      "source": "tool/dvd/recipe.env LIBDVDREAD_VERSION=7.1.1, tarball https://download.videolan.org/pub/videolan/libdvdread/7.1.1/libdvdread-7.1.1.tar.xz sha256 a0d47876… (matches VideoLAN's .sha256)；由 tool/dvd/platforms/build_cross.sh 交叉编译，tool/ffmpeg-unified/mobile/build_{android,ios,macos}.sh 经 FFmpegKitNext 补丁 0003（FUSHI_DVD_ROOT）链入统一 FFmpeg 并随包（ffmpeg-unified-mobile.yml run 40064825841）",
+      "source": "tool/dvd/recipe.env LIBDVDREAD_VERSION=7.1.1, tarball https://download.videolan.org/pub/videolan/libdvdread/7.1.1/libdvdread-7.1.1.tar.xz sha256 a0d47876… (matches VideoLAN's .sha256)；由 tool/dvd/platforms/build_cross.sh 交叉编译，tool/ffmpeg-unified/mobile/build_{android,ios,macos}.sh 经 FFmpegKitNext 补丁 0003（FUSHI_DVD_ROOT）链入统一 FFmpeg 并随包（ffmpeg-unified-mobile.yml run 40064825841；iOS 两片为 ios_dvd_only run 50995696313）",
       "note": "Android libdvdread.so / iOS libdvdread.xcframework / macOS libdvdread.framework（iOS 打 tool/dvd/patches/libdvdread/0001-no-dvdcss.patch：不链接也不 dlopen libdvdcss）；libdvdnav 与 FFmpeg dvdvideo 解复用器共用。"
     },
     {
@@ -2009,7 +2009,7 @@
       "texts": [
         "native/third_party_licenses/texts/dvd/libdvdnav-7.0.0-COPYING"
       ],
-      "source": "tool/dvd/recipe.env LIBDVDNAV_VERSION=7.0.0, tarball https://download.videolan.org/pub/videolan/libdvdnav/7.0.0/libdvdnav-7.0.0.tar.xz sha256 a2a18f5a… (matches VideoLAN's .sha256)；由 tool/dvd/platforms/build_cross.sh 交叉编译，tool/ffmpeg-unified/mobile/build_{android,ios,macos}.sh 经 FFmpegKitNext 补丁 0003（FUSHI_DVD_ROOT）链入统一 FFmpeg 并随包（ffmpeg-unified-mobile.yml run 40064825841）",
+      "source": "tool/dvd/recipe.env LIBDVDNAV_VERSION=7.0.0, tarball https://download.videolan.org/pub/videolan/libdvdnav/7.0.0/libdvdnav-7.0.0.tar.xz sha256 a2a18f5a… (matches VideoLAN's .sha256)；由 tool/dvd/platforms/build_cross.sh 交叉编译，tool/ffmpeg-unified/mobile/build_{android,ios,macos}.sh 经 FFmpegKitNext 补丁 0003（FUSHI_DVD_ROOT）链入统一 FFmpeg 并随包（ffmpeg-unified-mobile.yml run 40064825841；iOS 两片为 ios_dvd_only run 50995696313）",
       "note": "Android libdvdnav.so / iOS libdvdnav.xcframework / macOS libdvdnav.framework；一份同时供 libmpv dvd://（-Ddvdnav=enabled）与 FFmpeg dvdvideo（--enable-libdvdnav）。"
     },
     {
