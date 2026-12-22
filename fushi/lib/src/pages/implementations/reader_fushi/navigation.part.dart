@@ -1428,18 +1428,14 @@ extension _ReaderNavigation on _ReaderFushiPageState {
       // 18px 进度条预留）。首载后再无任何路径在「进度由空→正」的跃迁上重推 inset，于是正文首行
       // 被顶部进度条压住，直到下次样式变更/切主题/toggle 底栏/旋屏触发 inset 重推才自愈。
       //
-      // 修复：捕获 rebuild 前后的 [_showTopProgress]（顶部预留的唯一门控真相源），仅在它由
+      // 修复：捕获写入前后的 [_showTopProgress]（顶部预留的唯一门控真相源），仅在它由
       // false→true 的**上升沿**补一次 inset 重推；用 [_applyChromeInsetsAndReanchor] 走 begin→commit
       // 重锚，先下发含 18px 顶部预留的新 inset、再把阅读位置滚回（连续模式裸改 inset 会 reflow 归零
       // 弹回章首，分页模式 JS 侧整体 no-op）。只在上升沿补推，避免每次进度刷新都重推 inset 抖动。
       final bool topProgressWasShown = _showTopProgress;
-      if (_progressCurrentChars != absoluteChars ||
-          _progressTotalChars != newTotal) {
-        _rebuild(() {
-          _progressCurrentChars = absoluteChars;
-          _progressTotalChars = newTotal;
-        });
-      }
+      // 只写进度源：各进度部件自己重建，整页只在上面那个布尔翻转时重建
+      // （[_onProgressChanged]）。
+      _progress.update(currentChars: absoluteChars, totalChars: newTotal);
       unawaited(_refreshStatusBarPageInfo());
       if (!topProgressWasShown && _showTopProgress) {
         unawaited(
@@ -1478,14 +1474,10 @@ extension _ReaderNavigation on _ReaderFushiPageState {
           charCounts: _chapterCharCounts,
         );
     if (anchor == null) return;
-    if (_progressCurrentChars == anchor.currentChars &&
-        _progressTotalChars == anchor.totalChars) {
-      return;
-    }
-    _rebuild(() {
-      _progressCurrentChars = anchor.currentChars;
-      _progressTotalChars = anchor.totalChars;
-    });
+    _progress.update(
+      currentChars: anchor.currentChars,
+      totalChars: anchor.totalChars,
+    );
   }
 
   Future<void> _syncPositionFromWebViewProgress() async {

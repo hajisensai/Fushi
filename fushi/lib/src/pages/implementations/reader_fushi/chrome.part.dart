@@ -3213,6 +3213,22 @@ extension _ReaderChrome on _ReaderFushiPageState {
     );
   }
 
+  /// 画字数进度的部件：[_progress] 一变就只重建它自己。返回值可以是 [Positioned]
+  /// （中间没有 RenderObject，仍是 Stack 的直接孩子）。
+  Widget _withProgress(Widget Function() build) => ListenableBuilder(
+    listenable: _progress,
+    builder: (BuildContext _, Widget? _) => build(),
+  );
+
+  /// 画当前章名的 chrome：章名随章内位置变（同一 xhtml 装多话、目录靠锚点分节），
+  /// 所以跟着进度源重取，**换了一条**才重建。
+  Widget _withChapterLabel(Widget Function() build) =>
+      ListenableSelector<String>(
+        listenable: _progress,
+        select: _currentChapterLabel,
+        builder: (BuildContext _, String _) => build(),
+      );
+
   String _currentChapterLabel() {
     return _currentChapterLabelFor(
       _readingChapter,
@@ -3779,7 +3795,10 @@ extension _ReaderChrome on _ReaderFushiPageState {
   /// 读数行本体。屏底独立成行（[_buildStatusFooter]）与并进底栏遮罩最底部
   /// （[_wrapBottomChromeBar]，[_statusFooterInBottomBar]）两处共用同一份，
   /// 差别只有贴右 / 居中。
-  Widget _buildStatusFooterRow({required bool centered}) {
+  Widget _buildStatusFooterRow({required bool centered}) =>
+      _withProgress(() => _statusFooterRowContent(centered: centered));
+
+  Widget _statusFooterRowContent({required bool centered}) {
     final ReaderStatusBarLayout layout = _statusBarLayout;
     if (!layout.hasFooter) return _buildStatusFooterWidget(centered: centered);
     return ReaderStatusBarClock(
@@ -3944,11 +3963,11 @@ extension _ReaderChrome on _ReaderFushiPageState {
   );
 
   /// 页眉 / 页脚这一帧的读数原料：全部取自现有进度状态（不另起采样），页码取
-  /// [_statusBarPageInfo]（只认当前章的那次回报）。
+  /// [ReaderProgressState.pageInfo]（只认当前章的那次回报）。
   ReaderStatusBarData _statusBarData(DateTime now, int? battery) {
     final ReaderStatusBarLayout layout = _statusBarLayout;
     final int section = _readingChapter;
-    final ({int section, int page, int total})? pageInfo = _statusBarPageInfo;
+    final ReaderChapterPageInfo? pageInfo = _progress.pageInfo;
     final bool pageFresh = pageInfo != null && pageInfo.section == section;
     return ReaderStatusBarData(
       now: now,
@@ -3976,13 +3995,7 @@ extension _ReaderChrome on _ReaderFushiPageState {
     final int section = _currentChapter;
     final (int, int)? info = await _bookmarkPageInfo();
     if (!mounted || info == null || section != _currentChapter) return;
-    final ({int section, int page, int total}) next = (
-      section: section,
-      page: info.$1,
-      total: info.$2,
-    );
-    if (next == _statusBarPageInfo) return;
-    _rebuild(() => _statusBarPageInfo = next);
+    _progress.pageInfo = (section: section, page: info.$1, total: info.$2);
   }
 
   /// 悬浮态状态行收起后留在屏底的细进度线（[ReaderProgressEdgeLine]）：
@@ -4032,17 +4045,19 @@ extension _ReaderChrome on _ReaderFushiPageState {
       _progress.chapterCurrent(_readingChapter);
 
   /// 播放条右端的状态文字（与状态行同一套文案 / 同一读口），只在桌面端播放条可见时用。
-  Widget _buildBarStatusText() => ReaderStatusInline(
-    sessionTotals: _studyClock.sessionTotals,
-    currentChars: _progressCurrentChars,
-    totalChars: _progressTotalChars,
-    showTimer: ReaderFushiSource.instance.showReadingTimer,
-    showProgress: ReaderFushiSource.instance.showTopProgressBar,
-    showChars: ReaderFushiSource.instance.showSessionChars,
-    showSpeed: ReaderFushiSource.instance.showCharsPerHour,
-    textColor: _themeTextColor(),
-    onToggleTimer: _studyClock.toggleManualPause,
-    onOpenStats: _openReadingStatistics,
+  Widget _buildBarStatusText() => _withProgress(
+    () => ReaderStatusInline(
+      sessionTotals: _studyClock.sessionTotals,
+      currentChars: _progressCurrentChars,
+      totalChars: _progressTotalChars,
+      showTimer: ReaderFushiSource.instance.showReadingTimer,
+      showProgress: ReaderFushiSource.instance.showTopProgressBar,
+      showChars: ReaderFushiSource.instance.showSessionChars,
+      showSpeed: ReaderFushiSource.instance.showCharsPerHour,
+      textColor: _themeTextColor(),
+      onToggleTimer: _studyClock.toggleManualPause,
+      onOpenStats: _openReadingStatistics,
+    ),
   );
 
   // ── Top Progress Bar ──────────────────────────────────────────────
