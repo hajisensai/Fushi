@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-21T13:49:33Z",
+ "generatedAt": "2026-12-22T07:55:49Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "1b922888e01e9c8818b3d10789e1114b14a26988",
-  "seq": 38535
+  "sha": "1613089a25df032f0776172319dc92a6d0b422f8",
+  "seq": 38541
  },
  "builds": [
   {
@@ -13,7 +13,7 @@
    "sha": "1b922888e01e9c8818b3d10789e1114b14a26988",
    "unknown": false,
    "publishedAt": "2026-12-21T13:49:12Z",
-   "testflight": false,
+   "testflight": true,
    "baseSeq": 38527,
    "prs": [
     5468,
@@ -185,7 +185,43 @@
    }
   }
  ],
- "pending": null,
+ "pending": {
+  "headSha": "1613089a25df032f0776172319dc92a6d0b422f8",
+  "headSeq": 38541,
+  "prs": [
+   5481,
+   5480
+  ],
+  "direct": [
+   {
+    "sha": "3d8ddbc286e49ecd524e16c8003de53cb3941e00",
+    "subject": "chore(readme): refresh development activity chart [skip ci]"
+   },
+   {
+    "sha": "93ab3a3fb2661a4b7f711a4bfd2769903bb6d500",
+    "subject": "chore(readme): refresh star history chart (TODO-1294) [skip ci]"
+   }
+  ],
+  "truncated": false,
+  "platforms": {
+   "android": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51004629348"
+   },
+   "windows": {
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51004629254"
+   },
+   "macos": {
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51004629254"
+   },
+   "ios": {
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51004629254"
+   }
+  }
+ },
  "prs": {
   "5458": {
    "number": 5458,
@@ -239,6 +275,24 @@
    "mergedAt": "2026-12-21T12:52:55Z",
    "additions": 464,
    "deletions": 104,
+   "labels": []
+  },
+  "5480": {
+   "number": 5480,
+   "title": "docs(agent-rules): 开发中连定向 dart analyze 也不跑",
+   "author": "W1ght",
+   "mergedAt": "2026-12-22T06:39:40Z",
+   "additions": 9,
+   "deletions": 9,
+   "labels": []
+  },
+  "5481": {
+   "number": 5481,
+   "title": "fix(ai): 回复被输出上限截断时不执行参数残缺的工具调用（BUG-6288）",
+   "author": "W1ght",
+   "mergedAt": "2026-12-22T07:53:09Z",
+   "additions": 193,
+   "deletions": 16,
    "labels": []
   }
  }
