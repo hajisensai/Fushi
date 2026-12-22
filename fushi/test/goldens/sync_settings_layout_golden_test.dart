@@ -186,11 +186,13 @@ void main() {
   // `_expectWholePageVisible` 红；BUG-5916 跑 local_gate 时查出），视口随之加高。
   // #5110 在「设备」区加了「网络检测」入口行，窄屏又长 94 px，4200 → 4300。
   // #5110 与 #5133（互联角色并存）合流后窄屏再超 10 px，4300 → 4400。
+  // 「上传有声书文件」的说明改成双向同步后变长、多折几行，宽屏超 56 px、窄屏超 88 px：
+  // 2500 → 2600、4400 → 4500。
   for (final ({String name, double width, double height, double syncHeight})
       size
       in <({String name, double width, double height, double syncHeight})>[
-        (name: 'wide', width: 900, height: 2500, syncHeight: 4700),
-        (name: 'narrow', width: 400, height: 4400, syncHeight: 7800),
+        (name: 'wide', width: 900, height: 2600, syncHeight: 4700),
+        (name: 'narrow', width: 400, height: 4500, syncHeight: 7800),
       ]) {
     testWidgets('sync & backup page · ${size.name}', (
       WidgetTester tester,
