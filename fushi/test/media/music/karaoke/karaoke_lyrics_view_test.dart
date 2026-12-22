@@ -491,6 +491,47 @@ void main() {
       },
     );
 
+    // BUG-6291：正式歌词页恒开 tapLooksUp。DragGestureRecognizer 的 onCancel 在每次没成为
+    // 拖动的按下时都触发、且先于行的 onTapUp，预览态不能在那里收掉。
+    testWidgets('tapLooksUp：预览后点在字上跳到该行、不查词；长按查词不退出预览', (
+      WidgetTester tester,
+    ) async {
+      final List<int> seeks = <int>[];
+      final List<KaraokeLookupHit> hits = <KaraokeLookupHit>[];
+      await tester.pumpWidget(
+        _host(
+          timeline: _timeline(),
+          clock: _Clock()..ms = 3100,
+          playing: false,
+          onSeek: seeks.add,
+          onLookup: hits.add,
+          tapLooksUp: true,
+        ),
+      );
+      await tester.pump();
+      final Finder back = find.byKey(
+        const ValueKey<String>('karaoke-follow-current'),
+      );
+      await tester.drag(_row('fghij'), const Offset(0, 35));
+      await tester.pump();
+      expect(back, findsOneWidget);
+      // 字宽 24：第 2 个字（b）。
+      Offset glyph() =>
+          tester.getTopLeft(_row('abcde')) + const Offset(24 + 6, 12);
+
+      await tester.longPressAt(glyph());
+      await tester.pump(const Duration(seconds: 4));
+      expect(hits, hasLength(1));
+      expect(seeks, isEmpty);
+      expect(back, findsOneWidget, reason: '长按不退出预览');
+
+      await tester.tapAt(glyph());
+      await tester.pump(const Duration(seconds: 4));
+      expect(seeks, <int>[1000]);
+      expect(hits, hasLength(1), reason: '预览后点字不查词');
+      expect(back, findsNothing);
+    });
+
     testWidgets('点行跳到该行起点', (WidgetTester tester) async {
       final _Clock clock = _Clock()..ms = 1100;
       final List<int> seeks = <int>[];

@@ -23,10 +23,11 @@ const TtsVoicePreset _fushi = TtsVoicePreset(
 SrsTtsPlan _plan(
   SrsTtsSound sound, {
   MiningTtsFallbackVoice configured = const MiningTtsFallbackVoice.system(),
+  MiningTtsFallbackVoice Function(String? languageTag)? configuredFor,
   double defaultTempo = 1.0,
 }) => srsTtsPlanOf(
   sound,
-  configured: configured,
+  configuredFor: configuredFor ?? (_) => configured,
   presets: const <TtsVoicePreset>[_fushi],
   identityOf: (TtsVoicePreset preset) => <String, Object?>{
     'provider': preset.providerId,
@@ -87,6 +88,24 @@ void main() {
         'voice': 'Fushi Nanami',
         'revision': 2,
       });
+    });
+
+    test('没写 lang= 的朗读键：判出的语言同时决定按语言指定的声音', () {
+      MiningTtsFallbackVoice byLanguage(String? tag) => tag == 'ja-JP'
+          ? const MiningTtsFallbackVoice.preset('p1')
+          : const MiningTtsFallbackVoice.system();
+      final SrsTtsPlan detected = _plan(
+        const SrsTtsSound(text: 'あ'),
+        configuredFor: byLanguage,
+      );
+      expect(detected.languageTag, 'ja-JP');
+      expect(detected.choice, const MiningTtsFallbackVoice.preset('p1'));
+      final SrsTtsPlan declared = _plan(
+        const SrsTtsSound(text: 'あ', lang: 'en_US'),
+        configuredFor: byLanguage,
+      );
+      expect(declared.languageTag, 'en-US');
+      expect(declared.choice, const MiningTtsFallbackVoice.system());
     });
 
     test('voices= 按预设 id 或名字点名（不分大小写，下划线等同空格）', () {

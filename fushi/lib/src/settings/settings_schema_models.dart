@@ -349,10 +349,7 @@ SettingsActionItem _miningTtsFallbackVoiceItem() => SettingsActionItem(
     final PreferencesRepository prefs = c.prefs;
     final TtsServices? tts = TtsServices.existing;
     if (tts == null &&
-        ttsFallbackVoiceOverrideOf(
-              prefs,
-              contentLanguage: prefs.lookupLanguage,
-            )?.kind ==
+        ttsFallbackVoiceOverrideOf(prefs, contentLanguage: null)?.kind ==
             MiningTtsFallbackKind.preset) {
       return null;
     }
@@ -382,7 +379,9 @@ SettingsActionItem _miningTtsFallbackVoiceItem() => SettingsActionItem(
           _cliFallbackVoice(c.prefs, raw),
         );
       }
-      return <String, Object?>{'value': miningTtsFallbackVoiceOf(c.prefs).wire};
+      return <String, Object?>{
+        'value': miningTtsFallbackVoiceOf(c.prefs, contentLanguage: null).wire,
+      };
     },
   ),
   onTap: (SettingsContext settingsContext) async {
@@ -391,7 +390,7 @@ SettingsActionItem _miningTtsFallbackVoiceItem() => SettingsActionItem(
         await showMiningTtsFallbackVoicePicker(
           settingsContext.context,
           TtsServices.of(prefs),
-          current: miningTtsFallbackVoiceOf(prefs),
+          current: miningTtsFallbackVoiceOf(prefs, contentLanguage: null),
         );
     if (picked != null) await setMiningTtsFallbackVoice(prefs, picked);
     settingsContext.refresh();
@@ -505,7 +504,9 @@ SettingsActionItem _languageVoicesItem() => SettingsActionItem(
           services,
           languageLabel: contentLanguageLabelOf(tag),
           inheritsGeneral: !choices.containsKey(tag),
-          current: choices[tag] ?? miningTtsFallbackVoiceOf(prefs),
+          current:
+              choices[tag] ??
+              miningTtsFallbackVoiceOf(prefs, contentLanguage: null),
           onInherit: () => setTtsLanguageVoice(prefs, tag, null),
         );
     if (picked != null) await setTtsLanguageVoice(prefs, tag, picked);

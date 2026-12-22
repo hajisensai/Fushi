@@ -107,7 +107,7 @@ void main() {
       reason: '查词兜底跟作品配置',
     );
     expect(
-      miningTtsFallbackVoiceOf(prefs),
+      miningTtsFallbackVoiceOf(prefs, contentLanguage: null),
       const MiningTtsFallbackVoice.preset('en'),
       reason: '制卡兜底同一个键',
     );

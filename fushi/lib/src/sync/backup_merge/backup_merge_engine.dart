@@ -37,6 +37,7 @@ import 'package:fushi_core/fushi_core.dart'
         compareSyncStamps,
         isWebHistorySuppressed,
         kActivityMediaGame,
+        kRemoteMangaIndexMetadata,
         newerSyncStamp,
         syncStampNewer,
         syncStampNewerSql,
@@ -1312,9 +1313,16 @@ class BackupMergeEngine extends BackupMergePreviewer {
     final ({String sql, String excluded}) guard = _notBlockedBookKey(
       's.book_key',
     );
+    // 网络漫画的索引占位行（正文从没下载过）只有来源能给它内容：来源在本机没有对应行时
+    // 不搬，否则落成一张永远打不开、还占着书名的卡片（同视频 TODO-1261 的空壳）。
+    final String notOrphanPlaceholder =
+        "NOT (s.format = 'manga' AND s.source_metadata IS NOT NULL "
+        "AND s.source_metadata = '$kRemoteMangaIndexMetadata' "
+        'AND $_mappedSourceIdSql IS NULL)';
     final String where =
         'NOT EXISTS (SELECT 1 FROM epub_books AS t '
         'WHERE t.book_key = s.book_key) '
+        'AND $notOrphanPlaceholder '
         'AND ${guard.sql}';
     final List<String> privateKeys = await _privateSourceKeysToInsert(
       'epub_books',
