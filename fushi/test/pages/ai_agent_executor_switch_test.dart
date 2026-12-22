@@ -1,6 +1,7 @@
 // BUG-4067：AI 助手界面上的「本地 AI / 远端 AI」切换按钮——只在能切（本机配了 AI、
 // 又有已配对的执行设备）时出现；一轮跑着时不可点；浮层紧凑顶栏与整页页头各一个。
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/ai/agent/ai_agent_conversation_controller.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/ai_agent_page.dart';
@@ -25,7 +26,7 @@ class _FakeController extends ChangeNotifier
   }
 
   @override
-  List<AgentEntry> get entries => const <AgentEntry>[];
+  List<AgentEntry> entries = const <AgentEntry>[];
   @override
   int get undoableCount => 0;
   @override
@@ -146,6 +147,31 @@ void main() {
       expect(switched, 1, reason: '一轮跑着时不切');
       controller.running = false;
       await tester.pumpAndSettle();
+    });
+
+    testWidgets('$ds：回复被输出上限截断时，正文下面提示没写完', (WidgetTester tester) async {
+      final _FakeController controller = _FakeController()
+        ..entries = <AgentEntry>[
+          AgentEntry(
+            id: 's-1',
+            kind: AgentEntryKind.assistant,
+            createdAt: 0,
+            text: 'half a reply',
+          ),
+          AgentEntry(
+            id: 's-2',
+            kind: AgentEntryKind.notice,
+            createdAt: 0,
+            errorCode: AgentStopCode.replyTruncated,
+          ),
+        ];
+      addTearDown(controller.dispose);
+      await pump(
+        tester,
+        Scaffold(body: AiAgentConversation(controller: controller)),
+        apple: apple,
+      );
+      expect(find.text(t.ai_agent_reply_truncated), findsOneWidget);
     });
 
     testWidgets('$ds：整页页头的切换按钮', (WidgetTester tester) async {

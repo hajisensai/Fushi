@@ -37,6 +37,7 @@
   "ai_agent_remote_not_ready": "$device ليس جاهزًا بعد. حاول مرة أخرى بعد قليل.",
   "ai_agent_remote_unreachable": "تعذّر الوصول إلى $device، جهاز تنفيذ التنزيل.",
   "ai_agent_remote_unsupported": "لا يمكن لـ $device تشغيل مساعد الذكاء الاصطناعي. حدّث Fushi على ذلك الجهاز.",
+  "ai_agent_reply_truncated": "انقطع هذا الرد عند حد الإخراج. أرسل \"تابع\" للحصول على البقية.",
   "ai_agent_risk_irreversible": "لا يمكن التراجع عنه",
   "ai_agent_screen_image_chip": "لقطة شاشة",
   "ai_agent_screen_text_chip": "نص الشاشة (${n} حرف)",

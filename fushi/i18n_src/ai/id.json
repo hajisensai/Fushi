@@ -37,6 +37,7 @@
   "ai_agent_remote_not_ready": "$device belum siap. Coba lagi sebentar lagi.",
   "ai_agent_remote_unreachable": "Tidak dapat menjangkau $device, perangkat pelaksana unduhan.",
   "ai_agent_remote_unsupported": "$device tidak dapat menjalankan asisten AI. Perbarui Fushi di perangkat itu.",
+  "ai_agent_reply_truncated": "Balasan ini terpotong karena mencapai batas keluaran. Kirim “lanjutkan” untuk mendapatkan sisanya.",
   "ai_agent_risk_irreversible": "Tidak dapat dibatalkan",
   "ai_agent_screen_image_chip": "Tangkapan layar",
   "ai_agent_screen_text_chip": "Teks layar (${n} karakter)",

@@ -337,6 +337,10 @@ abstract final class AgentStopCode {
   /// 不是停止：长任务结束的通知条目（[AgentSession.continueAfterTask]）。
   static const String taskFinished = 'task_finished';
 
+  /// 紧跟在一条正文后面：模型写到单次输出上限被截断，那条回复没写完。半截正文
+  /// 照常留在对话与历史里，用户说「继续」模型就能接着写。
+  static const String replyTruncated = 'reply_truncated';
+
   /// 这一步所在的那一轮没跑完进程就没了（存档读回时收尾，见
   /// [AgentEntry.fromJson]）；也是补给模型的那条工具结果的错误码
   /// （[repairInterruptedAgentHistory]）。
@@ -1404,6 +1408,9 @@ class AgentSession {
               text: reply,
             ),
           );
+          if (isAiChatStopTruncated(turn.stopReason)) {
+            _stop(AgentStopCode.replyTruncated);
+          }
         }
         return;
       }
