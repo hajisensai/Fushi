@@ -131,32 +131,23 @@ void main() {
       expect(js, contains('dictWrapper.__fushiTocItems = contents;'));
     });
 
-    test('BUG-6244：多列 masonry 下不对 .dict-label 无条件设 position: sticky', () {
+    test('BUG-6244：粘顶只在多列与目录启用时开，且 masonry 用布局坐标摆位', () {
       final String css = File('assets/popup/popup.css').readAsStringSync();
       expect(
         css,
-        isNot(
-          contains(
-            '\n.glossary-section > .category-body > .glossary-group > .dict-label {\n'
-            '    position: sticky;',
-          ),
-        ),
-        reason:
-            '多列 masonry 下 <details> 为 position:absolute，对 <summary.dict-label> 设 '
-            'position:sticky 会触发 Chromium 滚动错位遮挡正文',
-      );
-      expect(
-        css,
         contains(
-          'html.fushi-toc-enabled .glossary-section > .category-body:not([data-masonry-cols]) > .glossary-group > .dict-label',
+          '.glossary-section > .category-body[data-masonry-cols] > .glossary-group > .dict-label,\n'
+          'html.fushi-toc-enabled .glossary-section > .category-body > .glossary-group > .dict-label {\n'
+          '    position: sticky;',
         ),
       );
-      expect(
-        css,
-        contains(
-          'html.fushi-toc-enabled .glossary-section > .category-body[data-masonry-cols="1"] > .glossary-group > .dict-label',
-        ),
-      );
+      // sticky 的偏移不看 transform：卡片一旦改回 translate 摆位，标题就被推下整个
+      // scrollTop 盖住正文。真实几何由 popup_multicol_sticky_chrome_test 覆盖。
+      final String js = File('assets/popup/popup.js').readAsStringSync();
+      final int at = js.indexOf('function layoutMasonry(');
+      final String layout = js.substring(at, js.indexOf('\n}\n', at));
+      expect(layout, isNot(contains('translate(')));
+      expect(layout, contains("setStyleIfChanged(item, 'top', `"));
       expect(
         css,
         isNot(contains('\n.glossary-group > :not(summary) {')),

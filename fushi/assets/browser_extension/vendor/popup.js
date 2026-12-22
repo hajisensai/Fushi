@@ -9569,9 +9569,16 @@ function createGlossarySection(dictName, contents, dictIdx, entryIdx, totalDicts
     // 一步），于是长按选完词典又把它折叠了。这里在 click 上认领：本次按下已被长按
     // 消费就取消默认动作（不开合），并复位，下一次单击照常开合。
     summary.addEventListener('click', (e) => {
-        if (!longPressed) return;
-        longPressed = false;
-        e?.preventDefault?.();
+        if (longPressed) {
+            longPressed = false;
+            e?.preventDefault?.();
+            return;
+        }
+        // 粘顶的标题：开合要保住标题在屏幕上的位置与分列，由下面的函数接管这次开合。
+        if (e && __fushiToggleStuckDictionary(details, summary)) {
+            e.preventDefault?.();
+            e.__fushiStuckHeaderToggled = true;
+        }
     });
     
     const dictWrapper = document.createElement('div');
@@ -11247,6 +11254,7 @@ function resetMasonryBody(body) {
     body.style.position = '';
     body.style.display = '';
     body.style.height = '';
+    body.__fushiKeepColumns = false;
     delete body.dataset.masonryCols; // 清粘着列记录：回落单列/CSS 后再进 masonry 会重新最短列打包
     [...body.children].forEach(item => {
         item.style.position = '';
@@ -11254,7 +11262,6 @@ function resetMasonryBody(body) {
         item.style.top = '';
         item.style.width = '';
         item.style.marginTop = '';
-        item.style.transform = '';
         item.style.visibility = ''; // BUG-1727：清增量预藏，回落 CSS 流布局时卡片必须可见
         delete item.dataset.masonryCol;
     });
@@ -11270,7 +11277,11 @@ function setStyleIfChanged(el, prop, value) {
 // O((词条×词典)²) 次回流：50 块的查词尾巴要 0.8s 才铺完，期间卡片逐帧跳位、弹窗高度反复变。
 // 现在整轮只有两次强制布局（相 1 读 clientWidth、相 3 读 offsetHeight），与卡片数无关。
 // 列分配沿用最短列打包；仅尺寸未变时复用列号，单列/空 body 仍回落 CSS。
+// 卡片用 left / top 摆位，不用 transform：`position: sticky` 的偏移按布局坐标算、不看
+// transform，卡片若全在 top:0 再平移，每张卡的标题都会以为自己从容器顶开始，被推下整个
+// scrollTop 去盖住正文（BUG-6244）。布局坐标是真的，标题就各自粘在本列、停在本卡底边。
 // [targetBodies] 缺省 = 全部词典义项容器；scheduleMasonry 只传脏 body。
+// body.__fushiKeepColumns：高度变了也不换列（从粘顶标题开合过，见 __fushiToggleStuckDictionary）。
 // 最近一次真实量到的词典义项容器宽度（相 1），供被跳过渲染的词条预写列宽。
 let __fushiMasonryBodyWidth = 0;
 function layoutMasonry(targetBodies) {
@@ -11298,7 +11309,7 @@ function layoutMasonry(targetBodies) {
         // 有效列数封顶到该词条实际的词典卡片数：词典数 < 设置列数时（如上限 2 但只有 1 本），
         // 现有卡片平分整行宽度——单卡走 cols=1 满宽、2 卡 3 列走 cols=2 各半，不再让右侧空出
         // 没有卡片的列。cols 每 body 独立计算（不同词条词典数不同）；masonry 仍绝对定位、按
-        // 最短列打包。cols=1 时 columnWidth=整宽、单卡 translate(0,0) 即满宽（取代旧「单卡回落
+        // 最短列打包。cols=1 时 columnWidth=整宽、单卡摆在 (0,0) 即满宽（取代旧「单卡回落
         // 半宽 grid」——grid 用全局 --dict-columns 无法感知本词条只有 1 本词典）。
         const cols = Math.min(configured, items.length);
         plans.push({ body, items, cols, columnWidth: 0, itemHeights: null });
@@ -11321,17 +11332,19 @@ function layoutMasonry(targetBodies) {
             items.forEach(item => {
                 // 还没摆过位的卡片先藏起来（同 BUG-1727 增量预藏）：可见时相 4 摆位并恢复，
                 // 绝不露出叠在 (0,0) 的一帧。
-                if (item.dataset.masonryCol === undefined) item.style.visibility = 'hidden';
+                if (item.dataset.masonryCol === undefined) {
+                    item.style.visibility = 'hidden';
+                    setStyleIfChanged(item, 'left', '0');
+                    setStyleIfChanged(item, 'top', '0');
+                }
                 if (item.style.position !== 'absolute') item.style.position = 'absolute';
-                setStyleIfChanged(item, 'left', '0');
-                setStyleIfChanged(item, 'top', '0');
                 setStyleIfChanged(item, 'marginTop', '0');
                 setStyleIfChanged(item, 'width', width);
             });
         });
     }
     if (plans.length === 0) return;
-    // 相 2（写）：定位与列宽。宽度决定高度，必须在量高之前落下；位置（transform）不影响
+    // 相 2（写）：定位与列宽。宽度决定高度，必须在量高之前落下；位置（left / top）不影响
     // 高度，留到相 4。
     plans.forEach(({ body, items, columnWidth }) => {
         setStyleIfChanged(body, 'position', 'relative');
@@ -11339,8 +11352,6 @@ function layoutMasonry(targetBodies) {
         const width = `${columnWidth}px`;
         items.forEach(item => {
             if (item.style.position !== 'absolute') item.style.position = 'absolute';
-            setStyleIfChanged(item, 'left', '0');
-            setStyleIfChanged(item, 'top', '0');
             setStyleIfChanged(item, 'marginTop', '0');
             setStyleIfChanged(item, 'width', width);
         });
@@ -11359,7 +11370,7 @@ function layoutMasonry(targetBodies) {
             items.every((item, index) => {
                 const c = Number.parseInt(item.dataset.masonryCol, 10);
                 return Number.isFinite(c) && c >= 0 && c < cols &&
-                    item.__fushiMasonryHeight === itemHeights[index];
+                    (body.__fushiKeepColumns === true || item.__fushiMasonryHeight === itemHeights[index]);
             });
 
         const heights = new Array(cols).fill(0);
@@ -11375,8 +11386,8 @@ function layoutMasonry(targetBodies) {
                 }
                 item.dataset.masonryCol = String(c); // 供尺寸未变的后续测量复用
             }
-            const transform = `translate(${c * (columnWidth + gap)}px, ${heights[c]}px)`;
-            setStyleIfChanged(item, 'transform', transform);
+            setStyleIfChanged(item, 'left', `${c * (columnWidth + gap)}px`);
+            setStyleIfChanged(item, 'top', `${heights[c]}px`);
             item.style.visibility = ''; // BUG-1727：增量预藏的卡片定位完成即恢复可见
             item.__fushiMasonryHeight = itemHeights[index]; // 供 ResizeObserver 判「真变了没」
             const rowGap = item.open === false ? masonryCollapsedRowGap() : gap;
@@ -11651,13 +11662,130 @@ function scheduleMasonry() {
         // 尾批在途（首发与末发 popupRendered 之间）的中间高度不报：那些帧的高度
         // 每帧都变，宿主每收一次就重定尺一次弹窗——这就是「弹窗高度反复变」的抖动
         // 本体。宿主要的只有两个稳定值：首词条高度（撤盖板）与全部建完的终高。
-        if (!window._renderInProgress) _reportPopupHeight();
+        if (!window._renderInProgress) {
+            _reportPopupHeight();
+            __fushiUpdateStuckHeaders();
+        }
     });
 }
 
 function scheduleMasonryAll() {
     masonryDirtyAll = true;
     scheduleMasonry();
+}
+
+// ===== 词典标题粘顶（qm9Vw-nIXh）=====
+// 粘住与「停在本卡底边、由同列下一本接上」都由 popup.css 的 position:sticky 完成；这里只做
+// CSS 做不到的两件事：给粘住的标题挂 .fushi-stuck（实底 / 玻璃，免得正文透上来），以及
+// 从粘顶标题开合时保住标题的屏幕位置。
+
+// 滚动容器：app 内是文档本身，扩展里是 shadow root 的宿主元素——沿祖先（跨过 shadow 边界）
+// 找第一个真能滚的。
+function __fushiPopupScroller() {
+    const container = __fushiContainer();
+    const docScroller = document.scrollingElement || document.documentElement;
+    for (let n = container; n && n !== document.body && n !== document.documentElement;
+        n = n.parentElement || (n.parentNode && n.parentNode.host)) {
+        let oy = '';
+        try { oy = getComputedStyle(n).overflowY; } catch (_) { oy = ''; }
+        if (oy === 'auto' || oy === 'scroll') return n;
+    }
+    return docScroller;
+}
+
+function __fushiIsDocScroller(scroller) {
+    return scroller === document.scrollingElement || scroller === document.documentElement || scroller === document.body;
+}
+
+// 粘顶线（getBoundingClientRect 空间）：滚动容器可见区顶边，搜索条开着时再让到它下面。
+function __fushiStickyLine() {
+    const scroller = __fushiPopupScroller();
+    const top = __fushiIsDocScroller(scroller) ? 0 : scroller.getBoundingClientRect().top;
+    const bar = __fushiFind && __fushiFind.bar;
+    return top + (bar && bar.isConnected ? bar.getBoundingClientRect().height : 0);
+}
+
+function __fushiStickyHeadersOn(body) {
+    const html = document.documentElement;
+    return !!body.dataset.masonryCols ||
+        !!(html && html.classList && html.classList.contains('fushi-toc-enabled'));
+}
+
+let __fushiStuckHeaders = new Set();
+function __fushiUpdateStuckHeaders() {
+    const next = new Set();
+    // 屏外被跳过渲染的词条不读几何（BUG-3274）。
+    const bodies = masonryBodies().filter(b => !__fushiBodyRenderSkipped(b) && __fushiStickyHeadersOn(b));
+    if (bodies.length) {
+        const line = __fushiStickyLine();
+        const crosses = node => {
+            const r = node.getBoundingClientRect();
+            return r.top < line - 0.5 && r.bottom > line;
+        };
+        for (const body of bodies) {
+            if (!crosses(body)) continue; // 只有跨过粘顶线的词条里才可能有粘住的标题
+            for (const card of body.children) {
+                if (card.open !== true || !card.classList.contains('glossary-group') || !crosses(card)) continue;
+                const header = card.querySelector('summary');
+                if (header) next.add(header);
+            }
+        }
+    }
+    __fushiStuckHeaders.forEach(h => { if (!next.has(h)) h.classList.remove('fushi-stuck'); });
+    next.forEach(h => { if (!__fushiStuckHeaders.has(h)) h.classList.add('fushi-stuck'); });
+    __fushiStuckHeaders = next;
+}
+
+let __fushiStuckRaf = 0;
+function __fushiOnStickyScroll() {
+    if (__fushiStuckRaf || typeof requestAnimationFrame !== 'function') return;
+    __fushiStuckRaf = requestAnimationFrame(() => {
+        __fushiStuckRaf = 0;
+        __fushiUpdateStuckHeaders();
+    });
+}
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    // scroll 不冒泡：捕获阶段收。扩展的滚动容器是 shadow 宿主本身（在外层文档里），同样到得了这里。
+    window.addEventListener('scroll', __fushiOnStickyScroll, { capture: true, passive: true });
+}
+
+// 点标题开合一本词典。标题正粘着（卡顶已滚出粘顶线）时返回 true 并在同一帧内做完：
+//   · 收起后标题留在手指 / 鼠标下原来的位置，同列下一本紧接在它下面；浏览器默认的开合只改
+//     高度、不动滚动，卡顶在屏外时会把收起的标题连同后面几本一起带出视口。
+//   · 分列不变：BUG-2998 的「高度变了就重新打包」会让另一列正在读的词典换列、跳位。钉在 body
+//     上而不是只管这一次重铺——图片到位、长释义切块预热随后还会改高度、再触发重铺。
+// 这样收起的卡再点一次恢复，同样不换列；点一个没粘住的标题就恢复按高度重新打包，返回 false
+// 照旧走浏览器默认行为。
+function __fushiToggleStuckDictionary(card, header) {
+    const body = masonryBodyOf(card);
+    if (!body || !masonrySupported() || !__fushiStickyHeadersOn(body)) return false;
+    const stuck = card.open === true && card.getBoundingClientRect().top < __fushiStickyLine() - 0.5;
+    if (!stuck && !(card.open === false && card.__fushiCollapsedWhileStuck)) {
+        body.__fushiKeepColumns = false;
+        return false;
+    }
+    body.__fushiKeepColumns = true;
+    const anchor = header.getBoundingClientRect().top;
+    card.open = !card.open;
+    card.__fushiCollapsedWhileStuck = !card.open;
+    layoutMasonry([body]);
+    const delta = header.getBoundingClientRect().top - anchor;
+    if (Math.abs(delta) >= 0.5) __fushiScrollByVisual(delta);
+    __fushiUpdateStuckHeaders();
+    return true;
+}
+
+// 按屏幕坐标（getBoundingClientRect 空间）的位移滚动，瞬时、不走平滑。
+function __fushiScrollByVisual(delta) {
+    const scroller = __fushiPopupScroller();
+    if (__fushiIsDocScroller(scroller)) {
+        window.scrollBy({ top: delta, behavior: 'instant' });
+        return;
+    }
+    // 元素滚动按它自己的 CSS px 算：扩展把字号缩放写在宿主的 style.zoom 上，屏幕位移要折回去。
+    const height = scroller.offsetHeight || 0;
+    const scale = height > 0 ? scroller.getBoundingClientRect().height / height : 1;
+    scroller.scrollBy({ top: delta / (scale > 0 ? scale : 1), behavior: 'instant' });
 }
 
 // BUG-1833 — the global lookup host parks and rebinds a physical iframe realm.
@@ -13233,6 +13361,9 @@ function __fushiPopupClick(e) {
         }
     }
 
+    // 从粘顶标题开合一本词典是在读到一半时腾地方：另一列正选着的字留着（qm9Vw-nIXh）。
+    if (e.__fushiStuckHeaderToggled) return;
+
     const sel = __fushiSel();
     if (sel && sel.toString().length > 0) {
         sel.removeAllRanges();
@@ -14699,29 +14830,12 @@ function __fushiTocSetCrumb(crumb, node) {
     if (text) text.textContent = __fushiTocNodePath(node);
 }
 
-// 滚动容器：app 内是文档本身，扩展里是 shadow root 下的内层容器——沿祖先找第一个真能滚的。
-function __fushiTocScroller() {
-    const container = __fushiContainer();
-    const docScroller = document.scrollingElement || document.documentElement;
-    if (!container) return docScroller;
-    for (let n = container; n && n.nodeType === 1 && n !== document.body && n !== document.documentElement; n = n.parentElement) {
-        let oy = '';
-        try { oy = getComputedStyle(n).overflowY; } catch (_) { oy = ''; }
-        if (oy === 'auto' || oy === 'scroll') return n;
-    }
-    return docScroller;
-}
-
-function __fushiTocIsDocScroller(scroller) {
-    return scroller === document.scrollingElement || scroller === document.documentElement || scroller === document.body;
-}
-
 // 滚动容器的可见区（getBoundingClientRect 空间）。文档滚动时底边按宿主注入的可见高度与
 // visualViewport（手机软键盘弹起）收缩，免得把目标滚到键盘下面。
 function __fushiTocViewport(scroller) {
     let top = 0;
     let bottom = __fushiVisibleViewportHeight();
-    if (!__fushiTocIsDocScroller(scroller) && typeof scroller.getBoundingClientRect === 'function') {
+    if (!__fushiIsDocScroller(scroller) && typeof scroller.getBoundingClientRect === 'function') {
         const r = scroller.getBoundingClientRect();
         top = r.top;
         bottom = r.bottom;
@@ -14742,14 +14856,11 @@ function __fushiTocStickyOffset(block) {
 function __fushiTocUpdateCrumbs() {
     const blocks = __fushiTocBlocks();
     if (!blocks.length) return;
-    const scroller = __fushiTocScroller();
+    const scroller = __fushiPopupScroller();
     const view = __fushiTocViewport(scroller);
-    const barH = __fushiFind && __fushiFind.bar && __fushiFind.bar.isConnected ? (__fushiFind.bar.offsetHeight || 0) : 0;
+    __fushiUpdateStuckHeaders();
     for (const block of blocks) {
         const g = block.groupEl.getBoundingClientRect();
-        // 标题行此刻是不是真粘住了（卡顶已滚出粘顶线）：粘住才给底色 / 玻璃，平时与卡片一体。
-        const stuck = !!block.groupEl.open && g.top < view.top + barH - 0.5 && g.bottom > view.top + barH;
-        if (block.summaryEl.classList) block.summaryEl.classList.toggle('fushi-stuck', stuck);
         const toc = block.groupEl.__fushiToc;
         const crumb = block.summaryEl.querySelector ? block.summaryEl.querySelector('.fushi-toc-crumb') : null;
         if (!toc || !crumb || !toc.flat.length || !block.groupEl.open) continue;
@@ -14827,7 +14938,7 @@ function __fushiTocEnsureVisible(target) {
 
 function __fushiTocScrollTo(target, offset, opts) {
     if (!target || typeof target.getBoundingClientRect !== 'function') return;
-    const scroller = __fushiTocScroller();
+    const scroller = __fushiPopupScroller();
     const view = __fushiTocViewport(scroller);
     const rect = target.getBoundingClientRect();
     const align = opts && opts.align === 'center';
@@ -14835,7 +14946,7 @@ function __fushiTocScrollTo(target, offset, opts) {
     if (align) delta = rect.top - view.top - Math.max(offset || 0, (view.bottom - view.top) / 3);
     if (Math.abs(delta) < 1) return;
     const behavior = __fushiPopupReducedMotion() || (opts && opts.instant) ? 'auto' : 'smooth';
-    const host = __fushiTocIsDocScroller(scroller) ? window : scroller;
+    const host = __fushiIsDocScroller(scroller) ? window : scroller;
     if (typeof host.scrollBy === 'function') {
         try { host.scrollBy({ top: delta, behavior }); return; } catch (_) { /* 退回直接改 scrollTop */ }
     }
@@ -15257,8 +15368,8 @@ function __fushiTocRefreshMinimap() {
 }
 
 function __fushiTocPaintMinimap() {
-    const scroller = __fushiTocScroller();
-    const docScroller = __fushiTocIsDocScroller(scroller);
+    const scroller = __fushiPopupScroller();
+    const docScroller = __fushiIsDocScroller(scroller);
     const scrollHeight = scroller.scrollHeight || 0;
     const view = __fushiTocViewport(scroller);
     const viewH = view.bottom - view.top;
@@ -15335,7 +15446,7 @@ function __fushiTocMinimapViewport() {
     if (!map || !map.isConnected) return;
     const thumb = map.querySelector('.t-thumb');
     if (!thumb) return;
-    const scroller = __fushiTocScroller();
+    const scroller = __fushiPopupScroller();
     const h = scroller.scrollHeight || 1;
     const view = __fushiTocViewport(scroller);
     thumb.style.top = ((scroller.scrollTop || 0) / h * 100) + '%';
@@ -15913,7 +16024,7 @@ function __fushiFindRun(opts) {
         find.index = kept;
     } else if (scoped.length && !(opts && opts.fromStart)) {
         // 从当前位置往下找第一处（视口里已经在看的那处优先），不总是跳回开头。
-        const scroller = __fushiTocScroller();
+        const scroller = __fushiPopupScroller();
         const view = __fushiTocViewport(scroller);
         for (const i of scoped) {
             const r = __fushiFindHitRect(find.hits[i]);
@@ -15935,7 +16046,7 @@ function __fushiFindReveal(hit) {
     const go = () => {
         const rect = __fushiFindHitRect(hit);
         if (!rect) return;
-        const scroller = __fushiTocScroller();
+        const scroller = __fushiPopupScroller();
         const view = __fushiTocViewport(scroller);
         const top = view.top + __fushiTocStickyOffset(hit.block) + 8;
         if (rect.top >= top && rect.bottom <= view.bottom - 8) return;
@@ -16095,9 +16206,9 @@ function __fushiFindBuildBar() {
 
 function __fushiFindMount(bar) {
     const container = __fushiContainer();
-    const scroller = __fushiTocScroller();
+    const scroller = __fushiPopupScroller();
     if (!container) return;
-    if (__fushiTocIsDocScroller(scroller) || scroller === container) {
+    if (__fushiIsDocScroller(scroller) || scroller === container) {
         if (scroller === container) container.insertBefore(bar, container.firstChild);
         else container.parentNode.insertBefore(bar, container);
     } else {

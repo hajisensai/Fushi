@@ -33,9 +33,9 @@ import 'package:integration_test/integration_test.dart';
 ///   - `reports`：`popupRendered` 回报次数（宿主每次都要重定尺）
 ///   - `offsetHeightReads`：卡片高度读取次数（每次紧跟样式写 ⇒ 强制同步布局）
 ///   - `longTasks` / `longTaskMs`：>50ms 的长任务数与总时长
-///   - `layoutShifts` / `layoutShiftScore`：Layout Instability API 计到的位移。注意它
-///     **不计 transform 位移**，而 masonry 摆卡片用的正是 translate，所以这两项前后
-///     都 ≈0，不能当抖动证据；抖动看 `raf` / `reports`（宿主每次回报都重定尺一次）。
+///   - `layoutShifts` / `layoutShiftScore`：Layout Instability API 计到的位移。
+///     masonry 用 left / top 摆卡片（qm9Vw-nIXh 起，此前是 translate、不计入），分列
+///     变化会记到这里，与旧数据不可直接比；抖动另看 `raf` / `reports`。
 ///
 /// Run (PowerShell, from fushi/)：
 ///   powershell -ExecutionPolicy Bypass -File tool/run_windows_itest.ps1 `
