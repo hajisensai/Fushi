@@ -116,7 +116,7 @@
   "ai_error_relay_unavailable": "Bu cihaz yapay zeka için interconnect ana makinelerine ulaşamıyor",
   "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "API anahtarı reddedildi",
-  "ai_error_unexpected": "Something went wrong. See the error log for details",
+  "ai_error_unexpected": "Bir şeyler ters gitti. Ayrıntılar için hata günlüğüne bakın",
   "ai_error_unsupported_protocol": "Bu sağlayıcının protokolünde yazıya dökme uç noktası yok (OpenAI uyumlu bir sağlayıcı kullanın)",
   "ai_feature_acquire": "Yapay zeka ile indirme",
   "ai_feature_acquire_summary": "Yapay zekaya ne istediğinizi söyleyin — videolar veya Gözat › Keşfet'teki kitaplar, manga ve oyunlar. İsteği ayrıştırır ve eşleşen eserleri ile sürümleri seçer; videolar ardından indirilir veya abone olunur, diğer medyalar her indirme için onayınızı ister.",
