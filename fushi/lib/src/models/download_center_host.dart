@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/organize/video_filename_organize_service.dart';
 import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
 import 'package:fushi_engine/foundation/installation_id.dart';
 import 'package:fushi/src/media/downloads/video_download_keep_alive.dart';
