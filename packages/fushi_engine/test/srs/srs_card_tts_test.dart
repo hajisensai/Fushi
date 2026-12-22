@@ -27,6 +27,7 @@ void main() {
         lang: 'ja_JP',
         voices: <String>['Fushi', 'Apple_Otoya'],
         speed: 1.25,
+        sentence: true,
       );
       final String name = sound.name;
       expect(name, startsWith(kSrsTtsSoundPrefix));
@@ -65,6 +66,7 @@ void main() {
       expect(sound.lang, 'ja_JP');
       expect(sound.voices, <String>['Fushi', 'Bob']);
       expect(sound.speed, 1.5);
+      expect(sound.sentence, isTrue, reason: '念的就是 Sentence 字段');
     });
 
     test('去掉注音与 [sound:]，不把读音再念一遍', () {
@@ -93,6 +95,7 @@ void main() {
         fields: fields,
       );
       expect(_firstTts(out)!.text, 'ぐうぜん');
+      expect(_firstTts(out)!.sentence, isFalse);
     });
 
     test('汉字词头读音为空：不出词头朗读（不按字形推读音）', () {

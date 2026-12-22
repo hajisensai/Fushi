@@ -63,7 +63,7 @@ import 'package:fushi/src/pages/implementations/anki_settings_page.dart';
 import 'package:fushi/src/settings/popup_header_buttons_cli.dart';
 import 'package:fushi/src/settings/popup_header_buttons_list.dart';
 import 'package:fushi/src/settings/settings_schema_models.dart'
-    show buildMiningTtsFallbackSection;
+    show buildMiningTtsFallbackSection, buildSentenceTtsSection;
 import 'package:fushi/src/sync/sync_settings_schema.dart'
     show buildMineToServerItems;
 import 'package:fushi/src/srs/srs_providers.dart'
@@ -185,6 +185,7 @@ SettingsDestination buildCardCreationDestination() {
       ),
       // 制卡找不到单词音频时的 TTS 兜底：用途只有制卡，所以放在制卡页而不是语音合成页。
       buildMiningTtsFallbackSection(),
+      buildSentenceTtsSection(),
     ],
     bodySearchEntries: <SettingsBodySearchEntry>[
       // 挖词目标（Anki / Fushi 复习，二选一）：只在复习模块开着时存在。目标为

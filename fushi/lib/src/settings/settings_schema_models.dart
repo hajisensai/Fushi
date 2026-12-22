@@ -310,6 +310,18 @@ SettingsSection buildMiningTtsFallbackSection() => SettingsSection(
   ],
 );
 
+/// 「例句声音」分组：制卡时给没有原声的例句生成音频、朗读卡上例句用的声音，与词语的声音分开
+/// 记。取用顺序与失败处理写在脚注里。
+SettingsSection buildSentenceTtsSection() => SettingsSection(
+  id: 'models.section.tts_sentence',
+  title: t.models_tts_sentence_section,
+  footer: t.models_tts_sentence_usage,
+  items: <SettingsItem>[
+    _sentenceVoiceItem(),
+    _languageVoicesItem(use: TtsVoiceUse.sentence),
+  ],
+);
+
 /// TTS 兜底发音的倍速：查词 ♪ / 自动发音与制卡单词音频一律生效（倍速是 TTS 声音
 /// 本身的属性，不受有声书「句子音频跟随播放倍速」开关影响）。0.25×–3.0×，0.05× 一档。
 SettingsSliderItem _ttsFallbackSpeedItem() => SettingsSliderItem(
@@ -332,7 +344,7 @@ SettingsSliderItem _ttsFallbackSpeedItem() => SettingsSliderItem(
   },
 );
 
-/// 「制卡发音兜底」的声音选择（单词音频；句子音频不做 TTS 兜底，BUG-172）。
+/// 「制卡发音兜底」的声音选择（单词音频；例句另选，见 [buildSentenceTtsSection]）。
 /// 偏好设备本地（可能指向本机声音预设），按配置记、切配置自动换（只在本机），见
 /// [kMiningTtsFallbackVoicePref] 与 `ProfileRepository.perProfileDeviceLocalPrefs`。
 SettingsActionItem _miningTtsFallbackVoiceItem() => SettingsActionItem(
@@ -398,6 +410,62 @@ SettingsActionItem _miningTtsFallbackVoiceItem() => SettingsActionItem(
   },
 );
 
+SettingsActionItem _sentenceVoiceItem() => SettingsActionItem(
+  id: 'models.tts_sentence_voice',
+  title: t.models_tts_sentence_voice,
+  subtitle: t.models_tts_sentence_voice_hint,
+  icon: FushiIcons.volumeUp,
+  // 预设名要从 [TtsServices] 取：服务还没建时回落静态说明（同「兜底声音」一行）。
+  subtitleBuilder: (SettingsContext c) {
+    final MiningTtsFallbackVoice voice = miningSentenceTtsVoiceOf(c.prefs);
+    final TtsServices? tts = TtsServices.existing;
+    if (tts == null && voice.kind == MiningTtsFallbackKind.preset) return null;
+    return miningTtsFallbackSummary(
+      use: TtsVoiceUse.sentence,
+      choice: voice,
+      presets: tts?.store.loadPresets() ?? const <TtsVoicePreset>[],
+      descriptorOf: (String id) => tts?.registry[id],
+      systemEngineName: systemTtsEngineName(),
+    );
+  },
+  cli: SettingsCliAction(
+    params: const <SettingsCliParam>[
+      SettingsCliParam(
+        'value',
+        help:
+            'none（不自动生成例句音频，默认）| system（系统语音）| 朗读声音预设 id'
+            '（fushi_cli voice ls 查）；不给 = 只读当前值',
+        required: false,
+      ),
+    ],
+    run: (SettingsContext c, Map<String, String> args) async {
+      final String? raw = args['value']?.trim();
+      if (raw != null && raw.isNotEmpty) {
+        await setMiningTtsFallbackVoice(
+          c.prefs,
+          _cliFallbackVoice(c.prefs, raw),
+          use: TtsVoiceUse.sentence,
+        );
+      }
+      return <String, Object?>{'value': miningSentenceTtsVoiceOf(c.prefs).wire};
+    },
+  ),
+  onTap: (SettingsContext c) async {
+    final PreferencesRepository prefs = c.prefs;
+    final MiningTtsFallbackVoice? picked =
+        await showMiningTtsFallbackVoicePicker(
+          c.context,
+          TtsServices.of(prefs),
+          use: TtsVoiceUse.sentence,
+          current: miningSentenceTtsVoiceOf(prefs),
+        );
+    if (picked != null) {
+      await setMiningTtsFallbackVoice(prefs, picked, use: TtsVoiceUse.sentence);
+    }
+    c.refresh();
+  },
+);
+
 /// 只接受本机已有预设的 ID。CLI 应答只用声音 wire，不能序列化含密钥的预设。
 MiningTtsFallbackVoice _cliFallbackVoice(PrefStore prefs, String raw) {
   if (raw == MiningTtsFallbackVoice.systemWire) {
@@ -418,9 +486,15 @@ MiningTtsFallbackVoice _cliFallbackVoice(PrefStore prefs, String raw) {
   return MiningTtsFallbackVoice.preset(id);
 }
 
-SettingsActionItem _languageVoicesItem() => SettingsActionItem(
-  id: 'models.tts_fallback_languages',
-  title: t.models_tts_fallback_languages,
+/// 按内容语言指定声音；[use] 决定改的是词语还是例句那一份。
+SettingsActionItem _languageVoicesItem({
+  TtsVoiceUse use = TtsVoiceUse.word,
+}) => SettingsActionItem(
+  id: switch (use) {
+    TtsVoiceUse.word => 'models.tts_fallback_languages',
+    TtsVoiceUse.sentence => 'models.tts_sentence_languages',
+  },
+  title: _languageVoicesTitle(use),
   subtitle: t.models_tts_fallback_languages_hint,
   cli: SettingsCliAction(
     params: const <SettingsCliParam>[
@@ -442,19 +516,19 @@ SettingsActionItem _languageVoicesItem() => SettingsActionItem(
           prefs,
           language,
           raw == 'inherit' ? null : _cliFallbackVoice(prefs, raw),
+          use: use,
         );
       }
       return <String, Object?>{
         'language': language,
-        'value': ttsLanguageVoices(prefs)[language]?.wire ?? 'inherit',
-        'lookup': effectiveLookupTtsFallbackVoice(
-          prefs,
-          lookupLanguage: language,
-        ).wire,
-        'mining': miningTtsFallbackVoiceOf(
-          prefs,
-          contentLanguage: language,
-        ).wire,
+        'value':
+            ttsLanguageVoices(prefs, use: use)[language]?.wire ?? 'inherit',
+        if (use == TtsVoiceUse.word)
+          'lookup': effectiveLookupTtsFallbackVoice(
+            prefs,
+            lookupLanguage: language,
+          ).wire,
+        'mining': _miningVoiceOf(prefs, use, contentLanguage: language).wire,
       };
     },
   ),
@@ -464,6 +538,7 @@ SettingsActionItem _languageVoicesItem() => SettingsActionItem(
     final TtsServices services = TtsServices.of(prefs);
     final Map<String, MiningTtsFallbackVoice> choices = ttsLanguageVoices(
       prefs,
+      use: use,
     );
     final String? current = ttsFallbackLanguageKey(prefs.lookupLanguage);
     final Set<String> tags = <String>{
@@ -479,7 +554,7 @@ SettingsActionItem _languageVoicesItem() => SettingsActionItem(
     final List<TtsVoicePreset> presets = services.store.loadPresets();
     final String? tag = await showFushiChoiceDialog<String>(
       context: c.context,
-      title: t.models_tts_fallback_languages,
+      title: _languageVoicesTitle(use),
       icon: FushiIcons.voice,
       selected: current ?? '',
       options: <FushiChoiceOption<String>>[
@@ -490,6 +565,7 @@ SettingsActionItem _languageVoicesItem() => SettingsActionItem(
             subtitle: choices[key] == null
                 ? t.models_tts_fallback_inherit
                 : miningTtsFallbackSummary(
+                    use: use,
                     choice: choices[key]!,
                     presets: presets,
                     descriptorOf: (String id) => services.registry[id],
@@ -503,12 +579,36 @@ SettingsActionItem _languageVoicesItem() => SettingsActionItem(
         await showMiningTtsFallbackVoicePicker(
           c.context,
           services,
+          use: use,
           languageLabel: contentLanguageLabelOf(tag),
           inheritsGeneral: !choices.containsKey(tag),
-          current: choices[tag] ?? miningTtsFallbackVoiceOf(prefs),
-          onInherit: () => setTtsLanguageVoice(prefs, tag, null),
+          current: choices[tag] ?? _miningVoiceOf(prefs, use),
+          onInherit: () => setTtsLanguageVoice(prefs, tag, null, use: use),
         );
-    if (picked != null) await setTtsLanguageVoice(prefs, tag, picked);
+    if (picked != null) {
+      await setTtsLanguageVoice(prefs, tag, picked, use: use);
+    }
     c.refresh();
   },
 );
+
+String _languageVoicesTitle(TtsVoiceUse use) => switch (use) {
+  TtsVoiceUse.word => t.models_tts_fallback_languages,
+  TtsVoiceUse.sentence => t.models_tts_sentence_languages,
+};
+
+/// 制卡时 [use] 那一份实际生效的声音。
+MiningTtsFallbackVoice _miningVoiceOf(
+  PrefStore prefs,
+  TtsVoiceUse use, {
+  String? contentLanguage,
+}) => switch (use) {
+  TtsVoiceUse.word => miningTtsFallbackVoiceOf(
+    prefs,
+    contentLanguage: contentLanguage,
+  ),
+  TtsVoiceUse.sentence => miningSentenceTtsVoiceOf(
+    prefs,
+    contentLanguage: contentLanguage,
+  ),
+};

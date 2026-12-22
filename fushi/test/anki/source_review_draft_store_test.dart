@@ -66,6 +66,7 @@ void main() {
         clipStartMs: 10,
         clipEndMs: 20,
         synchronizedVideo: true,
+        originalSentenceAudioMissed: true,
         sourceLink: link,
         sourceUrl: 'https://example.test/page?a=1',
       );
@@ -101,6 +102,7 @@ void main() {
       expect(restored.bookTitleTag, context.bookTitleTag);
       expect(restored.collectionTag, context.collectionTag);
       expect(restored.charPositionText, context.charPositionText);
+      expect(restored.originalSentenceAudioMissed, isTrue);
       expect(restored.clipStartMs, context.clipStartMs);
       expect(restored.clipEndMs, context.clipEndMs);
       expect(

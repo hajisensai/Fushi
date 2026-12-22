@@ -774,6 +774,9 @@ final class MangaLookupMiningController {
         documentTitle: title,
         coverPath: coverPath,
         sentenceAudioPath: sentenceAudioPath,
+        originalSentenceAudioMissed:
+            sentenceAudioPath == null &&
+            await loadMangaAudio(_database, bookKey) != null,
         sentenceOffset: sentenceOffset,
         sourceLink: sourceLink,
         source: AnkiMiningSource.manga,

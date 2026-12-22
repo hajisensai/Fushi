@@ -99,6 +99,33 @@ void main() {
     expect(TtsServices.existing, isNull, reason: '求值副标题不应顺手建出 TTS 服务');
   });
 
+  testWidgets('例句声音单独一项：默认不生成，CLI 改它不动词语声音', (WidgetTester tester) async {
+    final (SettingsContext ctx, _) = await pumpContext(tester);
+    SettingsActionItem row(String id) => buildSentenceTtsSection().items
+        .whereType<SettingsActionItem>()
+        .singleWhere((SettingsActionItem i) => i.id == id);
+    final SettingsActionItem voice = row('models.tts_sentence_voice');
+    expect(voice.subtitleBuilder!(ctx), t.models_tts_sentence_off);
+    await tester.runAsync(() async {
+      expect(await voice.cli!.run!(ctx, <String, String>{'value': 'system'}), {
+        'value': 'system',
+      });
+      expect(
+        await row('models.tts_sentence_languages').cli!.run!(
+          ctx,
+          <String, String>{'language': 'ja', 'value': 'none'},
+        ),
+        <String, Object?>{'language': 'ja', 'value': 'none', 'mining': 'none'},
+      );
+    });
+    expect(
+      voice.subtitleBuilder!(ctx),
+      contains(t.audiobook_tts_provider_system),
+    );
+    expect(ttsFallbackVoiceOverrideOf(ctx.prefs), isNull);
+    expect(ttsLanguageVoices(ctx.prefs), isEmpty);
+  });
+
   testWidgets('CLI 按语言读取、覆盖及清除，只返回声音标识，拒绝未知预设', (WidgetTester tester) async {
     final (SettingsContext ctx, _) = await pumpContext(tester);
     final SettingsCliAction action = buildMiningTtsFallbackSection().items

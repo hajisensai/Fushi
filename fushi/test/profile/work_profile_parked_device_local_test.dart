@@ -91,6 +91,25 @@ void main() {
     vm.leaveWorkSession(reader);
   });
 
+  test('例句声音同样按作品停放：离开作品读回全局，再打开还在', () async {
+    final PreferencesRepository prefs = PreferencesRepository(db);
+    await prefs.loadFromDb();
+    const MiningTtsFallbackVoice voice = MiningTtsFallbackVoice.preset('s');
+    const MiningTtsFallbackVoice japanese = MiningTtsFallbackVoice.system();
+    await openBook();
+    await setMiningTtsFallbackVoice(prefs, voice, use: TtsVoiceUse.sentence);
+    await setTtsLanguageVoice(prefs, 'ja', japanese, use: TtsVoiceUse.sentence);
+    vm.leaveWorkSession(reader);
+    expect(
+      miningSentenceTtsVoiceOf(prefs, contentLanguage: 'ja'),
+      const MiningTtsFallbackVoice.none(),
+    );
+    await openBook();
+    expect(miningSentenceTtsVoiceOf(prefs), voice);
+    expect(miningSentenceTtsVoiceOf(prefs, contentLanguage: 'ja'), japanese);
+    vm.leaveWorkSession(reader);
+  });
+
   test('会话内读绑定配置停放的兜底声音、改动写进它的停放键，离开读回全局', () async {
     await db.setPref(parkedKey, PrefCodec.encode('preset:en'));
     final PreferencesRepository prefs = PreferencesRepository(db);

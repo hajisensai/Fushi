@@ -35,6 +35,10 @@ import 'package:fushi/src/models/preference_keys.dart'
         kLibraryManualOrderPrefKeyPrefix,
         kMihonExtensionAutoUpdatePref,
         kMiningTtsFallbackVoiceProfilePrefKeyPrefix,
+        kSentenceTtsLanguageVoicesParkedPrefix,
+        kSentenceTtsLanguageVoicesPref,
+        kSentenceTtsVoiceParkedPrefix,
+        kSentenceTtsVoicePref,
         kTtsLanguageVoicesPref,
         kTtsLanguageVoicesParkedPrefix,
         kMusicScanParserRevisionPrefKeyPrefix,
@@ -308,6 +312,18 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kSrsReviewTtsPref,
   PrefKey<String>(
     kTtsLanguageVoicesPref,
+    defaultValue: '',
+    policy: PrefPolicy.local,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    kSentenceTtsVoicePref,
+    defaultValue: '',
+    policy: PrefPolicy.local,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    kSentenceTtsLanguageVoicesPref,
     defaultValue: '',
     policy: PrefPolicy.local,
     kind: PrefKind.setting,
@@ -850,6 +866,18 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   ),
   PrefKeyFamily<String>(
     prefix: kTtsLanguageVoicesParkedPrefix,
+    defaultValue: '',
+    policy: PrefPolicy.local,
+    kind: PrefKind.state,
+  ),
+  PrefKeyFamily<String>(
+    prefix: kSentenceTtsVoiceParkedPrefix,
+    defaultValue: '',
+    policy: PrefPolicy.local,
+    kind: PrefKind.state,
+  ),
+  PrefKeyFamily<String>(
+    prefix: kSentenceTtsLanguageVoicesParkedPrefix,
     defaultValue: '',
     policy: PrefPolicy.local,
     kind: PrefKind.state,
