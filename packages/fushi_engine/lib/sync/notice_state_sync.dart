@@ -61,8 +61,11 @@ class NoticeStateManifest implements CanonicalJsonManifest {
   @override
   String canonicalJson() => canonicalManifestJson(this);
 
-  static List<NoticeStateEntry> _normalized(Iterable<NoticeStateEntry> raw) {
-    final int now = DateTime.now().millisecondsSinceEpoch;
+  static List<NoticeStateEntry> _normalized(
+    Iterable<NoticeStateEntry> raw, {
+    int? nowMs,
+  }) {
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
     int? positive(int? stamp) => stamp != null && stamp > 0 ? stamp : null;
     final Map<String, NoticeStateEntry> byKey = <String, NoticeStateEntry>{};
     for (final NoticeStateEntry e in raw) {
@@ -145,10 +148,8 @@ Future<NoticeStateManifest> loadLocalNoticeStateManifest(
   FushiDatabase db, {
   int? nowMs,
 }) async {
-  final NoticeStateLedger ledger = await NoticeStateLedger.load(
-    db,
-    nowMs: nowMs ?? DateTime.now().millisecondsSinceEpoch,
-  );
+  final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+  final NoticeStateLedger ledger = await NoticeStateLedger.load(db, nowMs: now);
   int? stampOf(int stamp) => stamp > 0 ? stamp : null;
   return NoticeStateManifest(
     states: NoticeStateManifest._normalized(<NoticeStateEntry>[
@@ -158,7 +159,7 @@ Future<NoticeStateManifest> loadLocalNoticeStateManifest(
           seenAtMs: stampOf(e.value.seen),
           clearedAtMs: stampOf(e.value.cleared),
         ),
-    ]),
+    ], nowMs: now),
   );
 }
 
