@@ -173,13 +173,19 @@ abstract class SyncAssetStore {
   Future<void> deleteAsset(String id, {bool isFolder = false});
 }
 
-/// 可选能力：调用方已确认 [namespaceId] 下不存在名为 [name] 的文件时直接创建，跳过
-/// 后端内置的「先按名查再决定更新或新建」（例如 Google Drive 的 `_findFileId`）。
+/// 可选能力：同一文件夹里允许多个同名文件的后端（Google Drive）。
 ///
-/// [SrsAssetLocationStore] 写不可变内容寻址媒体（`putNewFile`）与已删旧份的覆盖写
-/// （`putFile`）时命中此能力，每个文件少一次远端查询；未实现的后端回退
-/// [SyncAssetStore.putAsset]。
+/// - [createAsset]：调用方已确认不重名时直接创建，跳过后端内置的「先按名查再决定更新或
+///   新建」（Drive 的 `_findFileId`），每个文件少一次远端查询；
+/// - [findAssets]：同名文件的**全部**定位符。[SyncAssetStore.findAsset] 只给其中一个，拿它
+///   删旧文件会留下别的同名副本，[createAsset] 的前提就不成立。两个方法绑在同一个能力里，
+///   能「不查重直接建」的后端就一定答得出「全部同名文件」。
+///
+/// 调用方一般不直接用 [findAssets]，走 [SyncAssetSameName]（没有这个能力的后端同名只有一份）。
 abstract interface class SyncAssetCreateStore {
+  /// [namespaceId] 下全部名为 [name] 的文件（不含文件夹），没有为空列表。
+  Future<List<AssetEntry>> findAssets(String namespaceId, String name);
+
   /// 在 [namespaceId] 下新建名为 [name] 的资产（调用方保证不重名）。
   Future<void> createAsset(
     String namespaceId,
@@ -187,6 +193,30 @@ abstract interface class SyncAssetCreateStore {
     File file, {
     SyncTransferProgress? onProgress,
   });
+}
+
+/// 按名找 / 删**全部**同名文件。覆盖写与删除一律走这里，不用「[SyncAssetStore.findAsset]
+/// 找一个、删一个」：Google Drive 允许同名文件，那样会留下旧副本，之后按名读还可能读到它。
+extension SyncAssetSameName on SyncAssetStore {
+  /// [namespaceId] 下全部名为 [name] 的文件。
+  Future<List<AssetEntry>> findAssetsNamed(
+    String namespaceId,
+    String name,
+  ) async {
+    final SyncAssetStore store = this;
+    if (store case final SyncAssetCreateStore multi) {
+      return multi.findAssets(namespaceId, name);
+    }
+    final AssetEntry? only = await store.findAsset(namespaceId, name);
+    return <AssetEntry>[?only];
+  }
+
+  /// 删掉 [namespaceId] 下全部名为 [name] 的文件（没有就什么都不做）。
+  Future<void> deleteAssetsNamed(String namespaceId, String name) async {
+    for (final AssetEntry a in await findAssetsNamed(namespaceId, name)) {
+      await deleteAsset(a.id);
+    }
+  }
 }
 
 /// [SyncAssetStore] 的 JSON 资产取值入口：读原语 [SyncAssetStore.getJsonAsset]，把文档

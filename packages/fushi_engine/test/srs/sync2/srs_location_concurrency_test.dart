@@ -250,6 +250,12 @@ class _CreateOnlyCountingStore extends _CountingStore
   int creates = 0;
 
   @override
+  Future<List<AssetEntry>> findAssets(String namespaceId, String name) async {
+    final AssetEntry? only = await findAsset(namespaceId, name);
+    return <AssetEntry>[?only];
+  }
+
+  @override
   Future<void> createAsset(
     String namespaceId,
     String name,

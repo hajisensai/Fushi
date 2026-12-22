@@ -894,6 +894,33 @@ class GoogleDriveHandler with SyncFolderCache, SyncBackendFileTrioMixin {
     });
   }
 
+  /// [folderId] 下全部名为 [fileName] 的文件（Drive 允许同名；翻完所有页）。不含文件夹：
+  /// 结果是拿去删的，Drive 删文件夹会连里面的内容一起删。
+  Future<List<SyncFileRef>> findContentFiles(
+    String folderId,
+    String fileName,
+  ) async {
+    final String qFolder = _escapeQuery(folderId);
+    final String qName = _escapeQuery(fileName);
+    return _call((drive.DriveApi api) async {
+      final List<SyncFileRef> out = <SyncFileRef>[];
+      String? pageToken;
+      do {
+        final drive.FileList list = await api.files.list(
+          spaces: _space.spaces, // [GoogleDriveSyncSpace]: 当前空间（appdata/drive）。
+          q:
+              "trashed=false and '$qFolder' in parents and name='$qName' "
+              "and mimeType!='$_folderMimeType'",
+          $fields: 'nextPageToken,files(id,name)',
+          pageToken: pageToken,
+        );
+        out.addAll((list.files ?? <drive.File>[]).map(_toSyncFileRef));
+        pageToken = list.nextPageToken;
+      } while (pageToken != null);
+      return out;
+    });
+  }
+
   Future<String?> _findFileId(String folderId, String fileName) async {
     final file = await _findFile(folderId, fileName);
     return file?.id;

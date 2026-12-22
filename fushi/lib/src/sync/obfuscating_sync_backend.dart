@@ -514,6 +514,11 @@ class ObfuscatingSyncBackend extends SyncBackend
     );
   }
 
+  // 文件名不混淆，按名查原样委托；内层没有这个能力时同名只有一份（[SyncAssetSameName]）。
+  @override
+  Future<List<AssetEntry>> findAssets(String namespaceId, String name) =>
+      _inner.findAssetsNamed(namespaceId, name);
+
   @override
   Future<void> createAsset(
     String namespaceId,

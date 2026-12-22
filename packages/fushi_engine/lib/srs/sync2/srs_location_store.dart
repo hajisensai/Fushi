@@ -268,9 +268,9 @@ class SrsAssetLocationStore implements SrsLocationStore, SrsLocationFileStore {
   int _writing = 0;
   final List<Completer<void>> _writeWaiters = <Completer<void>>[];
 
-  /// 列过的目录 → (文件名 → 定位符；null = 本实例写过、定位符未知)。
-  final Map<String, Map<String, String?>> _listed =
-      <String, Map<String, String?>>{};
+  /// 列过的目录 → (文件名 → 全部同名文件的定位符；空 = 本实例写过、定位符未知)。没有这个名字 = 列的时候不在。
+  final Map<String, Map<String, List<String>>> _listed =
+      <String, Map<String, List<String>>>{};
 
   /// 父文件夹定位符 → 直接子文件夹（按名分组，单飞缓存，不跨轮）。
   /// 解析多个同级子目录（如 `media/00`..`media/ff`）时，父目录只列一次；失败不缓存。
@@ -468,15 +468,11 @@ class SrsAssetLocationStore implements SrsLocationStore, SrsLocationFileStore {
     return null;
   }
 
-  /// [dir] 里所有名为 [name] 的文件（每个同名文件夹里各按名查一次）。
-  Future<List<AssetEntry>> _findAllIn(String dir, String name) async {
-    final List<AssetEntry> out = <AssetEntry>[];
-    for (final String id in await _dirs(_norm(dir))) {
-      final AssetEntry? a = await store.findAsset(id, name);
-      if (a != null) out.add(a);
-    }
-    return out;
-  }
+  /// [dir] 里所有名为 [name] 的文件的定位符：每个同名文件夹里各按名查一次，每个文件夹里的同名文件全都算。
+  Future<List<String>> _findAllIn(String dir, String name) async => <String>[
+    for (final String id in await _dirs(_norm(dir)))
+      for (final AssetEntry a in await store.findAssetsNamed(id, name)) a.id,
+  ];
 
   (String, String) _split(String path) {
     final int i = path.lastIndexOf('/');
@@ -497,6 +493,8 @@ class SrsAssetLocationStore implements SrsLocationStore, SrsLocationFileStore {
     // 同名文件夹取并集；同名的项（子文件夹、同一个内容对象）只列一次，读的时候取第一个找到的。
     final Map<(bool, String), AssetEntry> children =
         <(bool, String), AssetEntry>{};
+    // 删 / 覆盖写要用全部同名文件的定位符（同一个文件夹里也可能有几份），不能只留第一份。
+    final Map<String, List<String>> files = <String, List<String>>{};
     for (final String id in ids) {
       final List<AssetEntry> entries = await store.listChildren(id);
       _childFolders[id] = Future<Map<String, List<String>>>.value(
@@ -504,12 +502,10 @@ class SrsAssetLocationStore implements SrsLocationStore, SrsLocationFileStore {
       );
       for (final AssetEntry e in entries) {
         children.putIfAbsent((e.isFolder, e.name), () => e);
+        if (!e.isFolder) (files[e.name] ??= <String>[]).add(e.id);
       }
     }
-    _listed[_norm(dir)] = <String, String?>{
-      for (final AssetEntry e in children.values)
-        if (!e.isFolder) e.name: e.id,
-    };
+    _listed[_norm(dir)] = files;
     return <SrsLocationEntry>[
       for (final AssetEntry e in children.values)
         SrsLocationEntry(
@@ -541,13 +537,14 @@ class SrsAssetLocationStore implements SrsLocationStore, SrsLocationFileStore {
   @override
   Future<Uint8List?> get(String path) async {
     final (String dir, String name) = _split(path);
-    final String? known = _listed[_norm(dir)]?[name];
+    final String? known = _listed[_norm(dir)]?[name]?.firstOrNull;
     if (known != null) {
       try {
         return await _download(known);
       } on Object {
-        // 列出来之后被删 / 被重写（定位符变了）：按名重查。
-        _listed[_norm(dir)]?.remove(name);
+        // 列出来之后被删 / 被重写（定位符变了），或只是这次下载失败：这份列表不再可信，整份丢掉、按名重查。只划掉
+        // 这一个名字会让它读成「列过、没有」，之后的写就不查重直接新建，留下同名副本。
+        _listed.remove(_norm(dir));
       }
     }
     final AssetEntry? a = await _findIn(dir, name);
@@ -558,14 +555,15 @@ class SrsAssetLocationStore implements SrsLocationStore, SrsLocationFileStore {
   @override
   Future<bool> getFile(String path, File dst) async {
     final (String dir, String name) = _split(path);
-    final String? known = _listed[_norm(dir)]?[name];
+    final String? known = _listed[_norm(dir)]?[name]?.firstOrNull;
     if (known != null) {
       try {
         await store.getAsset(known, dst);
         return true;
       } on Object {
-        // 列出来之后被删 / 被重写（定位符变了）：按名重查。
-        _listed[_norm(dir)]?.remove(name);
+        // 列出来之后被删 / 被重写（定位符变了），或只是这次下载失败：这份列表不再可信，整份丢掉、按名重查。只划掉
+        // 这一个名字会让它读成「列过、没有」，之后的写就不查重直接新建，留下同名副本。
+        _listed.remove(_norm(dir));
       }
     }
     final AssetEntry? a = await _findIn(dir, name);
@@ -578,7 +576,7 @@ class SrsAssetLocationStore implements SrsLocationStore, SrsLocationFileStore {
   Future<bool> exists(String path) async {
     final (String dir, String name) = _split(path);
     final String normDir = _norm(dir);
-    final Map<String, String?>? listed = _listed[normDir];
+    final Map<String, List<String>>? listed = _listed[normDir];
     if (listed != null && listed.containsKey(name)) return true;
     final bool found = await _findIn(dir, name) != null;
     final String normPath = normDir.isEmpty ? name : '$normDir/$name';
@@ -615,16 +613,19 @@ class SrsAssetLocationStore implements SrsLocationStore, SrsLocationFileStore {
     final String normDir = _norm(dir);
     final String normPath = normDir.isEmpty ? name : '$normDir/$name';
     final String id = await _ensureDir(normDir);
-    // 允许同名多文件的后端（Google Drive）先删旧的，免得读到旧的那份（只有清除重写的段与说明文件会覆盖）；同名
-    // 文件夹里的旧份一样删（读的时候每个都找）。这一轮列过这个目录且其中没有这个名字（新段、新 head 的名字都是新的）
-    // 就不必再按名查。
-    final Map<String, String?>? listed = _listed[normDir];
+    // 允许同名多文件的后端（Google Drive）先把旧的全删掉，免得读到旧的那份（只有清除重写的段与说明文件会覆盖）；
+    // 同名文件夹里的旧份一样删（读的时候每个都找）。删干净了 [_storeNewFile] 的「不查重直接建」才成立，所以这里总是
+    // 按名重查，不只信列表。这一轮列过这个目录且其中没有这个名字（新段、新 head 的名字都是新的）就不必再查。
+    final Map<String, List<String>>? listed = _listed[normDir];
     if (listed == null || listed.containsKey(name)) {
-      await _deleteAll(dir, name, listed?[name]);
+      await _deleteAll(<String>{
+        ...?listed?[name],
+        ...await _findAllIn(dir, name),
+      });
     }
     await _storeNewFile(id, name, src);
     _absent.remove(normPath);
-    listed?[name] = null;
+    listed?[name] = const <String>[];
   }
 
   @override
@@ -651,7 +652,7 @@ class SrsAssetLocationStore implements SrsLocationStore, SrsLocationFileStore {
     final (String dir, String name) = _split(path);
     final String normDir = _norm(dir);
     final String normPath = normDir.isEmpty ? name : '$normDir/$name';
-    final Map<String, String?>? listed = _listed[normDir];
+    final Map<String, List<String>>? listed = _listed[normDir];
     if (listed != null && listed.containsKey(name)) return;
     final String id = await _ensureDir(normDir);
     if (listed == null &&
@@ -661,7 +662,7 @@ class SrsAssetLocationStore implements SrsLocationStore, SrsLocationFileStore {
     }
     await _storeNewFile(id, name, src);
     _absent.remove(normPath);
-    listed?[name] = null;
+    listed?[name] = const <String>[];
   }
 
   @override
@@ -669,21 +670,17 @@ class SrsAssetLocationStore implements SrsLocationStore, SrsLocationFileStore {
 
   Future<void> _delete(String path) async {
     final (String dir, String name) = _split(path);
-    final Map<String, String?>? listed = _listed[_norm(dir)];
-    final String? cached = listed?[name];
+    final Map<String, List<String>>? listed = _listed[_norm(dir)];
+    // 列目录时已经记下每个同名文件夹里的全部同名文件：有就直接删，不再按名查。
+    final List<String> cached = listed?[name] ?? const <String>[];
+    await _deleteAll(cached.isNotEmpty ? cached : await _findAllIn(dir, name));
+    // 删成了才划掉：半途失败时留着，后面的写不会把它当「列过、没有」而新建出同名副本。
     listed?.remove(name);
-    await _deleteAll(dir, name, cached);
   }
 
-  /// 删掉 [dir] 里所有名为 [name] 的文件（[cached] = 列目录时记下的那一份的定位符）。只有一个文件夹时有 [cached]
-  /// 就不再按名查；有同名文件夹时每个里都按名查一遍（别的里可能还有一份，读的时候会读到它）。
-  Future<void> _deleteAll(String dir, String name, String? cached) async {
-    if (cached != null) {
-      await store.deleteAsset(cached);
-      if ((await _dirs(_norm(dir))).length < 2) return;
-    }
-    for (final AssetEntry a in await _findAllIn(dir, name)) {
-      if (a.id != cached) await store.deleteAsset(a.id);
+  Future<void> _deleteAll(Iterable<String> ids) async {
+    for (final String id in ids) {
+      await store.deleteAsset(id);
     }
   }
 }

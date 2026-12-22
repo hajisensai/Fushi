@@ -312,6 +312,18 @@ class GoogleDriveSyncBackend extends SyncBackend
   );
 
   @override
+  Future<List<AssetEntry>> findAssets(String namespaceId, String name) =>
+      _wrapErrors(
+        () async => <AssetEntry>[
+          for (final SyncFileRef f in await _drive.findContentFiles(
+            namespaceId,
+            name,
+          ))
+            AssetEntry(id: f.id, name: f.name),
+        ],
+      );
+
+  @override
   Future<void> createAsset(
     String namespaceId,
     String name,
