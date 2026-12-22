@@ -1289,6 +1289,7 @@
   "srs_rebuild_pending_keep_hint": "Rien n'est effacé et la question ne sera plus posée.",
   "srs_rebuild_pending_kept": "Conservés : $count",
   "srs_rebuild_pending_revert_note": "Cette bibliothèque contient des éléments en attente : purgés de la bibliothèque actuelle, mais avec un contenu plus récent ici. Le retour ne les efface pas. Après le changement, la bibliothèque est synchronisée et vous décidez d'après le contenu le plus récent ; si la synchronisation échoue, ils restent en attente.",
+  "srs_rebuild_pending_shared": "Parmi eux, reconnus désormais comme la même note qu'une note encore valide : $count. L'effacement modifie aussi cette note : le contenu impossible à distinguer est remplacé par la version de la bibliothèque où la purge a eu lieu, ou supprimé s'il n'y en a pas.",
   "srs_rebuild_pending_status": "En attente : $count",
   "srs_rebuild_pending_title": "Effacer les éléments en attente",
   "srs_rebuild_pending_unsynced": "Rien n'a été effacé : la synchronisation préalable avec tous les emplacements a échoué. Les éléments restent en attente. Réessayez une fois en ligne.",

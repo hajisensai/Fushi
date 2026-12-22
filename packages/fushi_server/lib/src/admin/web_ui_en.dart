@@ -564,6 +564,8 @@ const Map<String, String> kWebUiEnglish = <String, String>{
       ' Going back does not clear them: after switching, the library is synced and you decide based on the latest contents.',
   '已同步。{0} 条在换下去的那份库里彻底清除过，这里有更新的内容。清掉会同步到使用这份库的其它设备，在那里也会消失，不能恢复。现在清掉？':
       'Synced. {0} items were purged in the library you came back from, but have newer contents here. Clearing them also removes them on the other devices using this library and cannot be undone. Clear them now?',
+  '其中 {0} 条已和仍然有效的笔记认成同一条，清掉也会改到那条笔记：分不开的内容换成清除那份库里的版本，那里没有的就会消失。':
+      '{0} of them are now the same note as one that is still valid. Clearing changes that note too: contents that cannot be told apart are replaced by the version of the library that purged them, or removed if it has none.',
   '已清掉 {0} 条': 'Cleared {0} items',
   '永久删除这份保留的旧库？删除后不能再换回去，只在旧库里的内容随之消失。如果它是换回旧库时放弃的重建库，本机以后再也不能换到它，即使别的设备还在用。':
       'Permanently delete this kept old library? You can no longer go back to it, and content that exists only there is lost. If it is a rebuilt library you went back from, this server can never switch to it again, even while other devices keep using it.',

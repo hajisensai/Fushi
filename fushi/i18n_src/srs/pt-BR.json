@@ -1289,6 +1289,7 @@
   "srs_rebuild_pending_keep_hint": "Nada é apagado e a pergunta não volta a aparecer.",
   "srs_rebuild_pending_kept": "Mantidos: $count",
   "srs_rebuild_pending_revert_note": "Esta biblioteca tem itens pendentes: apagados definitivamente na biblioteca atual, mas com conteúdo mais recente aqui. Voltar não os limpa. Depois da troca, a biblioteca é sincronizada e você decide com base no conteúdo mais recente; se a sincronização falhar, eles continuam pendentes.",
+  "srs_rebuild_pending_shared": "Destes, agora reconhecidos como a mesma nota que outra ainda válida: $count. A limpeza também altera essa nota: o conteúdo que não pode ser distinguido é substituído pela versão da biblioteca em que foi apagado, ou removido se não houver nenhuma.",
   "srs_rebuild_pending_status": "Pendentes: $count",
   "srs_rebuild_pending_title": "Limpar itens pendentes",
   "srs_rebuild_pending_unsynced": "Nada foi apagado: não foi possível sincronizar antes com todos os locais. Os itens continuam pendentes. Tente de novo quando estiver online.",

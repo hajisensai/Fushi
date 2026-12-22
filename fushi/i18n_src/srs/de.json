@@ -1289,6 +1289,7 @@
   "srs_rebuild_pending_keep_hint": "Es wird nichts gelöscht und nicht erneut gefragt.",
   "srs_rebuild_pending_kept": "Behalten: $count",
   "srs_rebuild_pending_revert_note": "Diese Bibliothek hat offene Einträge: in der aktuellen Bibliothek endgültig gelöscht, hier aber mit neuerem Inhalt. Beim Zurückkehren werden sie nicht gelöscht. Nach dem Wechsel wird synchronisiert, und du entscheidest anhand des neuesten Stands; schlägt das fehl, bleiben sie offen.",
+  "srs_rebuild_pending_shared": "Davon inzwischen als dieselbe Notiz wie eine noch gültige erkannt: $count. Das Löschen ändert auch diese Notiz: Nicht unterscheidbare Inhalte werden durch die Fassung der Bibliothek ersetzt, in der gelöscht wurde, oder entfernt, wenn es dort keine gibt.",
   "srs_rebuild_pending_status": "Offen: $count",
   "srs_rebuild_pending_title": "Offene Einträge löschen",
   "srs_rebuild_pending_unsynced": "Es wurde nichts gelöscht: Nicht alle Sync-Orte konnten zuvor synchronisiert werden. Die Einträge bleiben offen. Versuche es online erneut.",

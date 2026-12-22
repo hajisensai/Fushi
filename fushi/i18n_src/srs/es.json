@@ -1289,6 +1289,7 @@
   "srs_rebuild_pending_keep_hint": "No se borra nada y no se vuelve a preguntar.",
   "srs_rebuild_pending_kept": "Conservados: $count",
   "srs_rebuild_pending_revert_note": "Esta biblioteca tiene elementos pendientes: eliminados por completo en la biblioteca actual, pero con contenido más reciente aquí. Volver no los borra. Tras el cambio se sincroniza y decides según el contenido más reciente; si la sincronización falla, siguen pendientes.",
+  "srs_rebuild_pending_shared": "De ellos, reconocidos ahora como la misma nota que otra aún válida: $count. Al borrarlos también cambia esa nota: el contenido que no se puede distinguir se reemplaza por la versión de la biblioteca donde se eliminó, o desaparece si allí no existe.",
   "srs_rebuild_pending_status": "Pendientes: $count",
   "srs_rebuild_pending_title": "Borrar los elementos pendientes",
   "srs_rebuild_pending_unsynced": "No se borró nada: no se pudo sincronizar antes con todas las ubicaciones. Los elementos siguen pendientes. Inténtalo de nuevo con conexión.",

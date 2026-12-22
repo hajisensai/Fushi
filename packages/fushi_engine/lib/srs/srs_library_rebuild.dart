@@ -300,6 +300,7 @@ class SrsRetainedLibrary {
     required this.bytes,
     required this.revertable,
     this.pending = 0,
+    this.shared = 0,
     this.review,
     this.at,
   });
@@ -316,6 +317,9 @@ class SrsRetainedLibrary {
   /// 等用户决定的几条：现在的库里已经彻底清除，这一份里却有那次清除没见过的新内容，没有替用户清。换回它之前
   /// 要先确认；换回只换不清，之后见 [SrsRebuildState.pending]。
   final int pending;
+
+  /// [pending] 里已经和仍然有效的笔记认成同一条的几条：清掉也会改到那条笔记，确认之前要说明。
+  final int shared;
 
   /// 给用户看过的就是这 [pending] 条的确认码；没有为 null。
   final String? review;
@@ -338,6 +342,7 @@ class SrsRebuildState {
     this.receiving = false,
     this.offer,
     this.pending = 0,
+    this.shared = 0,
     this.review,
     this.turnedAway = const <String>{},
     this.leftover = false,
@@ -346,6 +351,9 @@ class SrsRebuildState {
   /// 换过来的这份库里等用户决定的几条：在换下去的那份里彻底清除过，这里却有那次清除没见过的新内容，没有替用户清
   /// （[SrsLibraryRebuild.clearPending] / [srsKeepPending]）。
   final int pending;
+
+  /// [pending] 里已经和仍然有效的笔记认成同一条的几条：清掉也会改到那条笔记，确认之前要说明。
+  final int shared;
 
   /// 给用户看过的就是这 [pending] 条的确认码；没有为 null。
   final String? review;
@@ -398,15 +406,20 @@ SrsRebuildTarget srsRebuildTargetOf(SrsDbStore store) =>
 
 /// 库里有 [pending] 条等用户决定的，没带确认码、或看过之后又变了：看过再带着 [review] 来。
 class SrsRebuildPending extends SrsRebuildChanged {
-  const SrsRebuildPending(this.pending, this.review);
+  const SrsRebuildPending(this.pending, this.review, {this.shared = 0});
 
   final int pending;
+
+  /// 见 [SrsRebuildState.shared]。
+  final int shared;
   final String review;
 
   @override
   String toString() =>
       '$pending item(s) of this library were purged in another copy of it but '
-      'have newer contents here; show that to the user, then repeat with '
+      'have newer contents here; '
+      '${shared == 0 ? '' : '$shared of them are now the same note as one that is still valid, so clearing changes that note too; '}'
+      'show that to the user, then repeat with '
       'review=$review';
 }
 
@@ -475,6 +488,7 @@ Future<SrsRebuildState> srsRebuildState(SrsDbStore store) async {
             bytes: r['bytes']! as int,
             revertable: r['revertable']! as bool,
             pending: r['pending']! as int,
+            shared: r['shared']! as int,
             review: r['review'] as String?,
             at: r['at'] as int?,
           ),
@@ -483,6 +497,7 @@ Future<SrsRebuildState> srsRebuildState(SrsDbStore store) async {
       receiving: staging?['mode'] == 'receive',
       offer: offer == null ? null : SrsRebuildManifest.fromSigned(offer),
       pending: s['pending']! as int,
+      shared: s['shared']! as int,
       review: s['review'] as String?,
       turnedAway: (s['turnedAway']! as List<Object?>).cast<String>().toSet(),
       leftover: s['leftover']! as bool,
@@ -686,7 +701,11 @@ Future<int> _decidePending(
 /// 内核说要先给用户看：[SrsRebuildPending]。
 void _requireReviewed(Map<String, Object?> r) {
   if (r['reason'] == 'review') {
-    throw SrsRebuildPending(r['pending']! as int, r['review']! as String);
+    throw SrsRebuildPending(
+      r['pending']! as int,
+      r['review']! as String,
+      shared: r['shared']! as int,
+    );
   }
 }
 

@@ -1329,13 +1329,19 @@ CtlOpCall _callClear(CtlCommandContext c) => CtlOpCall(
   },
 );
 
+/// 待处理的里和仍有效的笔记认成同一条的有几条（没有 = 空）：清掉也会改到那条笔记。
+String _sharedNote(Object? shared, CtlTranslate tr) => switch (shared) {
+  final int n when n > 0 => tr(
+    '。其中 $n 条已和仍然有效的笔记认成同一条，清掉也会改到那条笔记：分不开的内容换成清除那份库里的版本，那里没有的就会消失',
+    '. $n of them are now the same note as one that is still valid; clearing changes that note too: contents that cannot be told apart are replaced by the version of the library that purged them, or removed if it has none',
+  ),
+  _ => '',
+};
+
 String _renderCleared(Object? data, CtlTranslate tr) {
   final Map<Object?, Object?> v = data! as Map<Object?, Object?>;
   if (v['review'] case final Object code) {
-    return tr(
-      '待处理 ${v['pending']} 条，什么都没改。看过之后带 --review $code 再来：清掉会同步到使用这份库的其它设备，不能恢复；要留着就再加 --keep',
-      '${v['pending']} pending, nothing was changed. After checking, repeat with --review $code: clearing also removes them on the other devices using this library and cannot be undone; add --keep to keep them instead',
-    );
+    return '${tr('待处理 ${v['pending']} 条，什么都没改。看过之后带 --review $code 再来：清掉会同步到使用这份库的其它设备，不能恢复；要留着就再加 --keep', '${v['pending']} pending, nothing was changed. After checking, repeat with --review $code: clearing also removes them on the other devices using this library and cannot be undone; add --keep to keep them instead')}${_sharedNote(v['shared'], tr)}';
   }
   if (v['kept'] case final Object n) {
     return tr('留下了 $n 条，不再问', 'Kept $n item(s); they are no longer pending');
@@ -1425,10 +1431,7 @@ String _renderRebuild(Object? data, CtlTranslate tr) {
   }
   if (v['pending'] case final int n when n > 0) {
     out.add(
-      tr(
-        '待处理 $n 条：在换下去的那份库里彻底清除过，这份里有更新的内容，没有自动清。rebuild-clear ${v['collection']} --yes 先同步再给你看最新的条数，清掉会同步到其它设备',
-        '$n pending: purged in the library you came back from, but newer contents are here, so nothing was cleared automatically. rebuild-clear ${v['collection']} --yes syncs first and shows the latest count; clearing also reaches your other devices',
-      ),
+      '${tr('待处理 $n 条：在换下去的那份库里彻底清除过，这份里有更新的内容，没有自动清。rebuild-clear ${v['collection']} --yes 先同步再给你看最新的条数，清掉会同步到其它设备', '$n pending: purged in the library you came back from, but newer contents are here, so nothing was cleared automatically. rebuild-clear ${v['collection']} --yes syncs first and shows the latest count; clearing also reaches your other devices')}${_sharedNote(v['shared'], tr)}',
     );
   }
   if (v['found'] case final Map<Object?, Object?> f) {
@@ -1449,10 +1452,7 @@ String _renderRebuild(Object? data, CtlTranslate tr) {
     );
     if (r['pending'] case final int n when n > 0) {
       out.add(
-        tr(
-          '  待处理 $n 条：现在的库里已经彻底清除，这份里有更新的内容，没有自动清。要处理先换回它：rebuild-revert ${r['collection']} --review ${r['review']}（只换不清，换过去之后再 rebuild-clear）；或 rebuild-discard 删掉整份',
-          '  $n pending: purged in the current library, but this one has newer contents, so nothing was cleared automatically. To decide, go back to it first: rebuild-revert ${r['collection']} --review ${r['review']} (clears nothing; then use rebuild-clear); or delete it with rebuild-discard',
-        ),
+        '${tr('  待处理 $n 条：现在的库里已经彻底清除，这份里有更新的内容，没有自动清。要处理先换回它：rebuild-revert ${r['collection']} --review ${r['review']}（只换不清，换过去之后再 rebuild-clear）；或 rebuild-discard 删掉整份', '  $n pending: purged in the current library, but this one has newer contents, so nothing was cleared automatically. To decide, go back to it first: rebuild-revert ${r['collection']} --review ${r['review']} (clears nothing; then use rebuild-clear); or delete it with rebuild-discard')}${_sharedNote(r['shared'], tr)}',
       );
     }
   }

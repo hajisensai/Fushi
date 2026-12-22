@@ -1289,6 +1289,7 @@
   "srs_rebuild_pending_keep_hint": "Er wordt niets gewist en je krijgt de vraag niet opnieuw.",
   "srs_rebuild_pending_kept": "Behouden: $count",
   "srs_rebuild_pending_revert_note": "Deze bibliotheek heeft openstaande items: definitief gewist in de huidige bibliotheek, maar met nieuwere inhoud hier. Teruggaan wist ze niet. Na het wisselen wordt er gesynchroniseerd en beslis je op basis van de nieuwste inhoud; lukt dat niet, dan blijven ze openstaan.",
+  "srs_rebuild_pending_shared": "Waarvan nu herkend als dezelfde notitie als een die nog geldig is: $count. Wissen verandert ook die notitie: inhoud die niet te onderscheiden is, wordt vervangen door de versie uit de bibliotheek waarin is gewist, of verdwijnt als die er niet is.",
   "srs_rebuild_pending_status": "Openstaand: $count",
   "srs_rebuild_pending_title": "Openstaande items wissen",
   "srs_rebuild_pending_unsynced": "Er is niets gewist: niet alle synchronisatielocaties konden eerst worden gesynchroniseerd. De items blijven openstaan. Probeer het opnieuw als je online bent.",

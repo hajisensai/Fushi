@@ -1289,6 +1289,7 @@
   "srs_rebuild_pending_keep_hint": "Tidak ada yang dihapus dan tidak akan ditanya lagi.",
   "srs_rebuild_pending_kept": "Dipertahankan: $count",
   "srs_rebuild_pending_revert_note": "Pustaka ini memiliki item tertunda: dihapus permanen di pustaka saat ini, tetapi di sini ada konten yang lebih baru. Kembali tidak menghapusnya. Setelah beralih, pustaka disinkronkan dan Anda memutuskan berdasarkan konten terbaru; jika sinkronisasi gagal, item tetap tertunda.",
+  "srs_rebuild_pending_shared": "Di antaranya kini dikenali sebagai catatan yang sama dengan catatan yang masih berlaku: $count. Penghapusan juga mengubah catatan itu: konten yang tidak dapat dibedakan diganti dengan versi dari pustaka tempat penghapusan dilakukan, atau hilang jika tidak ada.",
   "srs_rebuild_pending_status": "Tertunda: $count",
   "srs_rebuild_pending_title": "Hapus item tertunda",
   "srs_rebuild_pending_unsynced": "Tidak ada yang dihapus: tidak semua lokasi sinkronisasi dapat disinkronkan terlebih dahulu. Item tetap tertunda. Coba lagi saat daring.",

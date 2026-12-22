@@ -1289,6 +1289,7 @@
   "srs_rebuild_pending_keep_hint": "Hiçbir şey temizlenmez ve bir daha sorulmaz.",
   "srs_rebuild_pending_kept": "Korunan: $count",
   "srs_rebuild_pending_revert_note": "Bu kitaplıkta bekleyen ögeler var: geçerli kitaplıkta kalıcı olarak silindiler ama burada daha yeni içerikleri var. Geri dönmek onları temizlemez. Geçişten sonra kitaplık eşitlenir ve en güncel içeriğe göre karar verirsin; eşitleme başarısız olursa beklemede kalırlar.",
+  "srs_rebuild_pending_shared": "Bunlardan artık hâlâ geçerli olan bir notla aynı not olarak tanınanlar: $count. Temizleme o notu da değiştirir: ayırt edilemeyen içerik, silmenin yapıldığı kitaplıktaki sürümle değiştirilir; orada yoksa kaldırılır.",
   "srs_rebuild_pending_status": "Bekleyen: $count",
   "srs_rebuild_pending_title": "Bekleyen ögeleri temizle",
   "srs_rebuild_pending_unsynced": "Hiçbir şey temizlenmedi: önce tüm eşitleme konumları eşitlenemedi. Ögeler beklemede kalıyor. Çevrimiçi olunca yeniden dene.",

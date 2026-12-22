@@ -1223,12 +1223,13 @@ const srsRebuildUntrusted = (l)=>l.map(a=>`${a.name||T('没有名字的设备')}
 const srsRebuildReview = (f)=>[['notes','edits','reviews','lookups','changed'].some(k=>f.missing[k]>0) ? T('这里有它没有的内容') + T('：') + srsRebuildMissing(f.missing) : '', f.missing.returning ? T('这里拿掉过、切换后会回来的 {0}', f.missing.returning) : '', f.missing.rewritten ? T('彻底清除后又写过、会换成清除那一边内容的 {0}', f.missing.rewritten) : '', f.untrusted.length ? T('里面有不信任的设备写的内容') + T('：') + srsRebuildUntrusted(f.untrusted) : ''].filter(Boolean).join('; ');
 const srsRebuildMissing = (m)=>T('笔记 {0}、修改 {1}、复习 {2}、查词 {3}、与它不同 {4}', m.notes, m.edits, m.reviews, m.lookups, m.changed);
 // 现在这份库里待处理的：服务端先同步一轮，回最新的条数与确认码；看过、确认之后才清。同步不成什么都不清。
+const srsSharedNote = (n)=>n ? '\n' + T('其中 {0} 条已和仍然有效的笔记认成同一条，清掉也会改到那条笔记：分不开的内容换成清除那份库里的版本，那里没有的就会消失。', n) : '';
 async function srsClearPending(uid, collection){
   const body = {profile: uid, collection, confirm: true};
   try {
     let r = await post('srs/rebuild/clear', body);
     while (r.review) {
-      if (!await ask(T('已同步。{0} 条在换下去的那份库里彻底清除过，这里有更新的内容。清掉会同步到使用这份库的其它设备，在那里也会消失，不能恢复。现在清掉？', r.pending), true)) return;
+      if (!await ask(T('已同步。{0} 条在换下去的那份库里彻底清除过，这里有更新的内容。清掉会同步到使用这份库的其它设备，在那里也会消失，不能恢复。现在清掉？', r.pending) + srsSharedNote(r.shared), true)) return;
       r = await post('srs/rebuild/clear', {...body, review: r.review});
     }
     toast(T('已清掉 {0} 条', r.cleared));
@@ -1253,7 +1254,7 @@ function renderSrsRebuild(rows){
       } else acts.push(btn('start', p.uid, r.unfinished ? T('接着重建') : T('开始重建')));
       if (r.unfinished) acts.push(btn('cancel', p.uid, T('丢掉做到一半的')));
       if (r.pending) {
-        kv.push([T('待处理'), T('{0} 条在换下去的那份库里彻底清除过，这里有更新的内容，没有自动清。', r.pending)]);
+        kv.push([T('待处理'), T('{0} 条在换下去的那份库里彻底清除过，这里有更新的内容，没有自动清。', r.pending) + srsSharedNote(r.shared)]);
         acts.push(btn('clear', p.uid, T('同步后清掉待处理的')), btn('keep', p.uid, T('留着，不再提醒')));
       }
     }

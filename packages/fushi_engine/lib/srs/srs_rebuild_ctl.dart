@@ -145,7 +145,11 @@ Iterable<FushiOp> srsRebuildOps(
         };
       } on SrsRebuildPending catch (e) {
         // 要先给用户看：什么都没改，带着这个 review 再来。
-        return <String, Object?>{'pending': e.pending, 'review': e.review};
+        return <String, Object?>{
+          'pending': e.pending,
+          if (e.shared > 0) 'shared': e.shared,
+          'review': e.review,
+        };
       }
     }),
     bind(SrsRebuildOps.discard, (

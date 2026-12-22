@@ -487,6 +487,7 @@ class SrsRebuildService {
       'collection': s.own.collection,
       if (s.pending > 0) ...<String, Object?>{
         'pending': s.pending,
+        if (s.shared > 0) 'shared': s.shared,
         'review': s.review,
       },
       ..._job.toJson(),
@@ -512,6 +513,7 @@ class SrsRebuildService {
             'revertable': r.revertable,
             if (r.pending > 0) ...<String, Object?>{
               'pending': r.pending,
+              if (r.shared > 0) 'shared': r.shared,
               'review': r.review,
             },
           },

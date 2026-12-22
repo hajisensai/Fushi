@@ -126,6 +126,7 @@ Future<void> confirmAndRevertSrsLibrary(
       srsKeptLibraryText(context, r),
       t.srs_rebuild_revert_confirm_body,
       if (r.pending > 0) t.srs_rebuild_pending_revert_note,
+      if (r.shared > 0) t.srs_rebuild_pending_shared(count: r.shared),
     ].join('\n\n'),
     confirmLabel: t.srs_rebuild_revert_action,
     icon: FushiIcons.restoreBackup,
@@ -161,7 +162,10 @@ Future<void> confirmAndClearSrsPending(
       final bool ok = await showFushiConfirmDialog(
         context: context,
         title: t.srs_rebuild_pending_title,
-        message: t.srs_rebuild_pending_body(count: e.pending),
+        message: <String>[
+          t.srs_rebuild_pending_body(count: e.pending),
+          if (e.shared > 0) t.srs_rebuild_pending_shared(count: e.shared),
+        ].join('\n\n'),
         confirmLabel: t.srs_rebuild_pending_action,
         icon: FushiIcons.deleteSweep,
         destructive: true,

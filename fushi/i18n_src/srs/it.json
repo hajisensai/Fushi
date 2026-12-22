@@ -1289,6 +1289,7 @@
   "srs_rebuild_pending_keep_hint": "Non viene cancellato nulla e non verrà chiesto di nuovo.",
   "srs_rebuild_pending_kept": "Mantenuti: $count",
   "srs_rebuild_pending_revert_note": "Questa libreria ha elementi in sospeso: eliminati definitivamente nella libreria attuale, ma con contenuti più recenti qui. Tornare indietro non li cancella. Dopo il cambio si sincronizza e decidi in base ai contenuti più recenti; se la sincronizzazione non riesce, restano in sospeso.",
+  "srs_rebuild_pending_shared": "Di questi, ora riconosciuti come la stessa nota di una ancora valida: $count. La cancellazione modifica anche quella nota: i contenuti non distinguibili vengono sostituiti dalla versione della libreria in cui è avvenuta l'eliminazione, o rimossi se lì non ce n'è una.",
   "srs_rebuild_pending_status": "In sospeso: $count",
   "srs_rebuild_pending_title": "Cancella gli elementi in sospeso",
   "srs_rebuild_pending_unsynced": "Non è stato cancellato nulla: non è stato possibile sincronizzare prima tutte le posizioni. Gli elementi restano in sospeso. Riprova quando sei online.",

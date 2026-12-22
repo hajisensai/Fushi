@@ -1289,6 +1289,7 @@
   "srs_rebuild_pending_keep_hint": "何も消去せず、今後は確認しません。",
   "srs_rebuild_pending_kept": "$count 件を残しました",
   "srs_rebuild_pending_revert_note": "このライブラリには未対応の項目があります。現在のライブラリでは完全に消去されていますが、こちらには新しい内容があります。元に戻しても消去はされません。切り替え後に同期し、最新の内容を確認してから決められます。同期できない場合はそのまま残ります。",
+  "srs_rebuild_pending_shared": "このうち $count 件は、まだ有効なノートと同じものとして認識されています。消去するとそのノートも変わります。区別できない内容は、消去を行ったライブラリにある版に置き換えられ、そこにないものは消えます。",
   "srs_rebuild_pending_status": "未対応 $count 件",
   "srs_rebuild_pending_title": "未対応の項目を消去",
   "srs_rebuild_pending_unsynced": "何も消去していません。先にすべての同期先と同期できなかったため、未対応の項目はそのまま残っています。オンラインになってからもう一度お試しください。",

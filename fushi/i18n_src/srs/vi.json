@@ -1289,6 +1289,7 @@
   "srs_rebuild_pending_keep_hint": "Không xóa gì và sẽ không hỏi lại.",
   "srs_rebuild_pending_kept": "Đã giữ lại: $count",
   "srs_rebuild_pending_revert_note": "Thư viện này có các mục chờ xử lý: đã bị xóa vĩnh viễn trong thư viện hiện tại nhưng ở đây có nội dung mới hơn. Quay lại sẽ không xóa chúng. Sau khi chuyển, thư viện được đồng bộ và bạn quyết định theo nội dung mới nhất; nếu đồng bộ thất bại, chúng vẫn chờ xử lý.",
+  "srs_rebuild_pending_shared": "Trong đó, số mục nay được nhận là cùng một ghi chú với ghi chú vẫn còn hiệu lực: $count. Việc xóa cũng thay đổi ghi chú đó: nội dung không tách được sẽ được thay bằng phiên bản trong thư viện đã thực hiện lần xóa, hoặc biến mất nếu ở đó không có.",
   "srs_rebuild_pending_status": "Chờ xử lý: $count",
   "srs_rebuild_pending_title": "Xóa các mục chờ xử lý",
   "srs_rebuild_pending_unsynced": "Chưa xóa gì: không thể đồng bộ trước với mọi vị trí. Các mục vẫn chờ xử lý. Hãy thử lại khi có mạng.",

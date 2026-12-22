@@ -128,7 +128,10 @@ abstract final class SrsRebuildOps {
         'pending and review for the user to look at; repeat with that review. '
         'Clearing also removes them on the other devices using this library '
         'and cannot be undone. A kept library is not cleared in place: go '
-        'back to it first.',
+        'back to it first. shared is how many of the pending items are now '
+        'the same note as one that is still valid: clearing changes that note '
+        'too (what cannot be told apart is replaced by the version of the '
+        'library that purged it, or removed when that has none); tell the user.',
     risk: OpRisk.irreversible,
     params: <OpParam>[current, pendingReview, keep, confirm],
   );
