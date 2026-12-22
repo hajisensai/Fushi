@@ -498,7 +498,7 @@ class AdvancedMiningSections {
   final AdvancedMiningMangaImageSection? mangaImage;
   final AdvancedMiningStillImageSection? stillImage;
 
-  /// 对话框关闭（确认或取消）后调用：停试听、把视频播放头放回查词位置、释放缓存副本等。
+  /// 对话框关闭（确认或取消）后调用：停试听、归还试听借走的播放头、释放缓存副本等。
   final Future<void> Function()? onClosed;
 }
 

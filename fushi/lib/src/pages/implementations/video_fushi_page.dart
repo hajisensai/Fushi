@@ -3576,7 +3576,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   _UntimedAudioAnchor? _untimedAudioAnchor;
 
   /// 最近一次字幕查词那一刻的播放位置（播放器轴毫秒）。「高级制卡」的「查词时画面」
-  /// 指的就是这一刻；对话框里的试听会挪动播放头，关闭时据此放回（[_lookupAt] 写入）。
+  /// 指的就是这一刻（[_lookupAt] 写入）。对话框试听后放回哪里不看它，看试听前的实际位置
+  /// （[VideoPlayerController.previewRangeMs]）。
   int? _lastLookupPositionMs;
 
   /// 正开着的「高级制卡」对话框会话（锁住的查词画面、在线流缓冲副本、缩略图缓存）。
