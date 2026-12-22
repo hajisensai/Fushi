@@ -739,6 +739,7 @@ String _popupEntriesMetaJs(
     result.kanjiResults.map((FushiKanjiResult k) => k.toMap()).toList(),
   );
   return '''    try { window.kanjiResults = $kanjiResultsJson; } catch(e) { window.kanjiResults = []; }
+    window._noResultsMessage = ${jsonEncode(result.remoteUnreachable ? t.sync_err_peer_unreachable : t.no_search_results)};
     window.lookupPending = $pending;
     window.lookupIdle = $idle;
 ''';
@@ -1323,7 +1324,6 @@ $tocI18nJs
     // 制卡目标 = Fushi 复习：↗ 与复习状态标记打开同一张笔记，popup.js 不再渲染 ↗。
     window.__fushiSrsMiningTarget = $srsMiningToReview;
     window.sentenceDraftEnabled = ${options.sentenceDraftEnabled};
-    window._noResultsMessage = ${jsonEncode(t.no_search_results)};
     window._noResultsHint = ${jsonEncode(dictionaryLookupFileNotice(DictionaryFileHealthMonitor.instance.value) ?? t.settings_search_empty_hint)};
     window.embedMedia = true;
     ${display.injectionJs}

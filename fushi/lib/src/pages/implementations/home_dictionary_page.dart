@@ -1726,7 +1726,9 @@ class _HomeDictionaryPageState extends BaseTabPageState<HomeDictionaryPage>
       child: Center(
         child: FushiPlaceholderMessage(
           icon: FushiIcons.searchOff,
-          message: t.no_search_results,
+          message: _result?.remoteUnreachable == true
+              ? t.sync_err_peer_unreachable
+              : t.no_search_results,
           // BUG-5489：查不到是因为词典文件不在 / 读不到时如实说。
           detailMaxLines: 5,
           detail: dictionaryLookupFileNotice(
