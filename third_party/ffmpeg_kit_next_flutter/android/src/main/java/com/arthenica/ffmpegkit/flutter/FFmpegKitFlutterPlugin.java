@@ -46,6 +46,7 @@ import com.arthenica.ffmpegkit.FFprobeKit;
 import com.arthenica.ffmpegkit.FFprobeSession;
 import com.arthenica.ffmpegkit.Level;
 import com.arthenica.ffmpegkit.LogRedirectionStrategy;
+import com.arthenica.ffmpegkit.FushiSessionLogWindow;
 import com.arthenica.ffmpegkit.MediaInformation;
 import com.arthenica.ffmpegkit.MediaInformationJsonParser;
 import com.arthenica.ffmpegkit.MediaInformationSession;
@@ -1049,7 +1050,13 @@ public class FFmpegKitFlutterPlugin implements FlutterPlugin, ActivityAware, Met
     // FFmpegSession
 
     protected void ffmpegSession(@NonNull final List<String> arguments, @NonNull final Result result) {
-        final FFmpegSession session = FFmpegSession.create(arguments.toArray(new String[0]), this::emitSession, this::emitLogIfEnabled, this::emitStatisticsIfEnabled, LogRedirectionStrategy.NEVER_PRINT_LOGS);
+        final String[] argv = arguments.toArray(new String[0]);
+        final FushiSessionLogWindow window = new FushiSessionLogWindow(argv);
+        final FFmpegSession session = FFmpegSession.create(argv, this::emitSession,
+                log -> {
+                    window.afterAppend(log);
+                    emitLogIfEnabled(log);
+                }, this::emitStatisticsIfEnabled, LogRedirectionStrategy.NEVER_PRINT_LOGS);
         resultHandler.successAsync(result, toMap(session));
     }
 

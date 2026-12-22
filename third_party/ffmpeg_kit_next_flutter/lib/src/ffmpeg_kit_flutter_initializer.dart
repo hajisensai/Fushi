@@ -349,6 +349,10 @@ class FFmpegKitInitializer {
   Future<void> _initialize() async {
     _eventChannel.receiveBroadcastStream().listen(_onEvent, onError: _onError);
     await _platform.ffmpegKitConfigEnableRedirection();
+    // Fushi reads session output and watches statistics, but registers no
+    // per-line Dart log listeners. Do not enqueue a platform event per line
+    // on Android. Native session collection and progress are independent.
+    if (Platform.isAndroid) await _platform.ffmpegKitConfigDisableLogs();
   }
 
   // Syncs the Dart-side log level cache with the native log level. Runs after
