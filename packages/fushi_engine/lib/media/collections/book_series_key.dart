@@ -139,11 +139,17 @@ BookVolumeSortKey bookVolumeSortKey(String title) =>
 /// BOOK☆WALKER限定…` 九本特典册的 `『`（U+300E）码元小于正篇的 `週`（U+9031），
 /// 整组排到第 1 卷前面（反馈 WiApB3TljP）。
 int compareBookVolumeSortKeys(BookVolumeSortKey a, BookVolumeSortKey b) {
+  final int p = compareBookVolumePositions(a, b);
+  return p != 0 ? p : naturalCompare(a.title, b.title);
+}
+
+/// [compareBookVolumeSortKeys] 去掉末位的书名比较。
+int compareBookVolumePositions(BookVolumeSortKey a, BookVolumeSortKey b) {
   final BookSeriesKey? sa = a.series;
   final BookSeriesKey? sb = b.series;
   final int g = naturalCompare(sa?.key ?? a.title, sb?.key ?? b.title);
   if (g != 0) return g;
-  final int p = compareBookSeriesPositionParts(
+  return compareBookSeriesPositionParts(
     volumeA: sa?.volume,
     episodeA: sa?.episode,
     splitA: sa?.split ?? 0,
@@ -153,8 +159,125 @@ int compareBookVolumeSortKeys(BookVolumeSortKey a, BookVolumeSortKey b) {
     splitB: sb?.split ?? 0,
     bonusB: sb?.bonus ?? false,
   );
-  if (p != 0) return p;
-  return naturalCompare(a.title, b.title);
+}
+
+/// 系列名后面跟着副标题时，两者之间的分隔（键已折半角、折小写）。
+final RegExp _subtitleBoundary = RegExp(r'[\s\-:・~〜─―—_]');
+
+/// 「系列名 + 文字」里那段文字明确不是第 1 卷副标题：外传 / 短篇集 / 特典 / 画集等
+/// 番外，后编 / 完结编，以及一以外的汉字、罗马数字卷号。只在折过宽、折过小写的
+/// 系列键上匹配。
+final RegExp _notFirstVolumeMarker = RegExp(
+  r'外伝|外传|外傳|番外|スピンオフ|前日譚|後日譚|後日談|短編|短篇|短编|特別|特别|特典'
+  r'|設定|设定|画集|畫集|イラスト|ブック|ガイド|公式|アンソロジー|総集|総編集'
+  r'|後編|后编|后篇|後篇|中編|中篇|下巻|下卷|中巻|中卷|完結|完结'
+  r'|[二三四五六七八九十百〇零弐参][一二三四五六七八九十百〇零]*\s*[巻卷冊册部集話话章]'
+  r'|\b(?:ss|ex|extra|side|spin-?off|gaiden|special|short|anthology|guide'
+  r'|fan\s?book|art\s?book|after|prequel|another|ii|iii|iv|vi{0,3}|ix|x)\b',
+);
+
+/// 「第 1 卷书名里没写卷号、只有自己的副标题」的那些卷：下标 → 它所属的系列键
+/// （反馈 vnlIdau7AL）。
+///
+/// 每卷副标题各不相同的系列（`ソードアート・オンライン アインクラッド`、
+/// `ソードアート・オンライン2 アインクラッド`、`ソードアート・オンライン3 フェアリィ・ダンス`），
+/// 带卷号的卷靠卷号切出系列名；第 1 卷没有卷号可切，单看它自己分不出哪段是副标题，
+/// 整串成了系列键，按键排就落到整套最后。只有看到同一批里的兄弟卷才判得出，所以
+/// 这是对一**组**键的判定，不进 [parseBookSeriesKey]，也不影响归组。
+///
+/// 认定条件（宁可不认、保持书名顺序）：同批里有「系列名」的第 2 卷，却没有第 1 卷、
+/// 没有无卷号 / 分册（上 / 中 / 下）/ 按话的同系列成员；它的键 = 系列名 + 分隔 +
+/// 文字，且那段文字不带番外 / 其它卷位标记；这样的书名恰好只有一个。
+Map<int, String> impliedFirstVolumeSeries(List<BookSeriesKey?> keys) {
+  final Set<String> hasSecond = <String>{};
+  final Set<String> hasNumbered = <String>{};
+  final Set<String> firstTaken = <String>{};
+  for (final BookSeriesKey? k in keys) {
+    if (k == null || k.bonus) continue;
+    if (k.volume case final num volume) {
+      hasNumbered.add(k.key);
+      if (volume == 2) hasSecond.add(k.key);
+      if (volume == 1) firstTaken.add(k.key);
+    } else {
+      firstTaken.add(k.key);
+    }
+  }
+  if (hasSecond.isEmpty) return const <int, String>{};
+  final Map<String, Map<String, List<int>>> candidates =
+      <String, Map<String, List<int>>>{};
+  for (int i = 0; i < keys.length; i++) {
+    final BookSeriesKey? k = keys[i];
+    if (k == null ||
+        k.volume != null ||
+        k.episode != null ||
+        k.split != 0 ||
+        k.bonus ||
+        hasNumbered.contains(k.key)) {
+      continue;
+    }
+    // 取最长的系列名前缀：`X Y 副标题` 同时像 `X` 与 `X Y` 的第 1 卷时归后者。
+    for (int end = k.key.length - 1; end > 0; end--) {
+      if (!_subtitleBoundary.hasMatch(k.key[end])) continue;
+      final String series = k.key.substring(0, end);
+      if (!hasSecond.contains(series)) continue;
+      if (!firstTaken.contains(series) &&
+          !_notFirstVolumeMarker.hasMatch(k.key.substring(end))) {
+        candidates
+            .putIfAbsent(series, () => <String, List<int>>{})
+            .putIfAbsent(k.key, () => <int>[])
+            .add(i);
+      }
+      break;
+    }
+  }
+  return <int, String>{
+    for (final MapEntry<String, Map<String, List<int>>> e in candidates.entries)
+      if (e.value.length == 1)
+        for (final int i in e.value.values.single) i: e.key,
+  };
+}
+
+/// 一批书名「按卷号」的先后：[compareBookVolumeSortKeys] 之上，把没写卷号的第 1 卷
+/// 归回它的系列（[impliedFirstVolumeSeries]）。键在构造时每个书名算一次、之后不变，
+/// 所以是全序；不在 [titles] 里的书名按它自己的 [bookVolumeSortKey] 比。
+class BookVolumeOrder {
+  factory BookVolumeOrder(Iterable<String> titles) {
+    final List<String> distinct = titles.toSet().toList(growable: false);
+    final List<BookVolumeSortKey> keys = <BookVolumeSortKey>[
+      for (final String title in distinct) bookVolumeSortKey(title),
+    ];
+    final Map<int, String> firsts = impliedFirstVolumeSeries(<BookSeriesKey?>[
+      for (final BookVolumeSortKey k in keys) k.series,
+    ]);
+    return BookVolumeOrder._(<String, BookVolumeSortKey>{
+      for (int i = 0; i < distinct.length; i++)
+        distinct[i]: switch (firsts[i]) {
+          final String series => (
+            title: distinct[i],
+            series: BookSeriesKey(
+              key: series,
+              seriesTitle: keys[i].series!.seriesTitle,
+              volume: null,
+            ),
+          ),
+          null => keys[i],
+        },
+    });
+  }
+
+  BookVolumeOrder._(this._keys);
+
+  final Map<String, BookVolumeSortKey> _keys;
+
+  BookVolumeSortKey _keyOf(String title) =>
+      _keys[title] ??= bookVolumeSortKey(title);
+
+  int compare(String a, String b) =>
+      compareBookVolumeSortKeys(_keyOf(a), _keyOf(b));
+
+  /// 只比系列与系列内位置：同一卷的两种写法（`第2巻` / `2`）相等，由调用方定先后。
+  int comparePosition(String a, String b) =>
+      compareBookVolumePositions(_keyOf(a), _keyOf(b));
 }
 
 /// [key] 在系列里的位置，供「同系列各卷位置互不重复」判定；书名里既无卷号也无
