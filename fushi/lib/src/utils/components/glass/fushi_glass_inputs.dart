@@ -1660,8 +1660,12 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
     // 0.5px 分隔线描边（NSTextField bezel），搜索框是高 28 的灰填充胶囊
     // （NSSearchField）。都不是玻璃——玻璃只给浮在内容上的导航 / 控件层，所以
     // 不随玻璃画质档变化。调用方显式 filled + fillColor 时尊重它。
+    // 搜索胶囊的边距只由这里定：调用方的 contentPadding 是按 InputDecorator 给的
+    // （那里图标槽自带 48 宽的留白），照搬过来放大镜会贴到胶囊边上。
     final EdgeInsetsGeometry padding =
-        decoration.contentPadding ??
+        (search && !isGlassDesign(context)
+            ? null
+            : decoration.contentPadding) ??
         (search
             ? EdgeInsets.symmetric(
                 horizontal: !isGlassDesign(context)

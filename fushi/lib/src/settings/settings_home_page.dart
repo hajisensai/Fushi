@@ -638,7 +638,8 @@ class _SettingsHomePageState extends BasePageState<SettingsHomePage>
                   Padding(
                     padding: EdgeInsets.fromLTRB(
                       tokens.spacing.gap + 4,
-                      tokens.spacing.gap,
+                      // 搜索框中线与右侧详情页标题的图标中线对齐。
+                      tokens.spacing.gap + 4,
                       tokens.spacing.gap + 4,
                       tokens.spacing.gap,
                     ),
