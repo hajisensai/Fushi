@@ -126,15 +126,15 @@ const Map<String, String> _kReadSkeletons = <String, String>{
   'deckTree':
       '[{e:[list],id:str,v:{d:null,r:list,v:map,x:list}}|{e:list,id:str,v:{d:null,r:list,v:map,x:list}}]',
   'deckSummaries':
-      '[{b:{allowed:int,limit:int,rb:int,why:null},deck:str,depth:int,l:int,n:int,name:str,parent:null,r:int,rp:bool,rs:bool,total:int}|{b:{allowed:int,limit:int,rb:int,why:null},deck:str,depth:int,l:int,n:int,name:str,parent:str,r:int,rp:bool,rs:bool,total:int}]',
+      '[{b:{allowed:int,limit:int,rb:int,why:null},deck:str,depth:int,l:int,n:int,name:str,parent:null,r:int,re:int,rp:bool,rs:bool,total:int}|{b:{allowed:int,limit:int,rb:int,why:null},deck:str,depth:int,l:int,n:int,name:str,parent:str,r:int,re:int,rp:bool,rs:bool,total:int}]',
   'limitUnitLegacyDecks': 'list',
   'todayReviewSummary': '{again:int,ms:int,n:int}',
   'dueCost':
       '{all:{learn:int,new:int,review:int,samples:int},roots:map<{learn:int,new:int,review:int,samples:int}>}',
   'deckSummary':
-      '{b:{allowed:int,limit:int,rb:int,why:null},deck:str,depth:int,l:int,n:int,name:str,parent:null,r:int,rp:bool,rs:bool,total:int}',
+      '{b:{allowed:int,limit:int,rb:int,why:null},deck:str,depth:int,l:int,n:int,name:str,parent:null,r:int,re:int,rp:bool,rs:bool,total:int}',
   'studyState':
-      '{after:str,next:str,sum:{b:{allowed:int,limit:int,rb:int,why:null},deck:str,depth:int,l:int,n:int,name:str,parent:null,r:int,rp:bool,rs:bool,total:int}}',
+      '{after:str,next:str,sum:{b:{allowed:int,limit:int,rb:int,why:null},deck:str,depth:int,l:int,n:int,name:str,parent:null,r:int,re:int,rp:bool,rs:bool,total:int}}',
   'cardRow':
       '{buriedUntilDay:null,clozeOrd:int,deckId:str,difficulty:null,dueAt:null,dueDay:int,flag:int,freqRank:null,hidden:bool,id:str,lapses:int,lastLogId:str,lastReviewedAt:int,newPosition:null,noteCreatedAt:int,noteId:str,profileUid:str,queue:str,reps:int,scheduledDays:int,scheduler:str,stability:null,suspended:bool,templateId:str}',
   'cardRows':
@@ -173,7 +173,7 @@ const Map<String, String> _kReadSkeletons = <String, String>{
 
 const Map<String, String> _kWriteSkeletons = <String, String>{
   'answerAndStudy':
-      '{log:{alg:str,at:int,card:str,dur:int,fv:int,hlc:str,id:str,kind:str,origin:str,p:str,params:str,rating:int,res:{dueDay:int,ivl:int,lapses:int,lastReviewedAt:int,mem:map,queue:str,reps:int,scheduler:str,step:int},rollover:int,rtype:str,ts:str,utcOff:int},study:{after:str,next:str,sum:{b:map,deck:str,depth:int,l:int,n:int,name:str,parent:null,r:int,rp:bool,rs:bool,total:int}}}',
+      '{log:{alg:str,at:int,card:str,dur:int,fv:int,hlc:str,id:str,kind:str,origin:str,p:str,params:str,rating:int,res:{dueDay:int,ivl:int,lapses:int,lastReviewedAt:int,mem:map,queue:str,reps:int,scheduler:str,step:int},rollover:int,rtype:str,ts:str,utcOff:int},study:{after:str,next:str,sum:{b:map,deck:str,depth:int,l:int,n:int,name:str,parent:null,r:int,re:int,rp:bool,rs:bool,total:int}}}',
   'resetCards':
       '[{at:int,card:str,fv:int,hlc:str,id:str,kind:str,origin:str,p:str,res:{ivl:int,lapses:int,queue:str,reps:int,scheduler:str,step:int},rollover:int,rtype:str,sc:{alg:str,fuzz:bool,ls:list,mi:int,params:list,ret:num,rs:list},ts:str,utcOff:int}]',
   'setDueDays':
