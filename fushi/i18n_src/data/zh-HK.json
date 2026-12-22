@@ -12,6 +12,8 @@
   "data_storage_change_button": "更改位置",
   "data_storage_change_confirm_body": "Fushi 會把所有數據遷移到新資料夾，然後自動重啟。遷移過程中請勿關閉應用。",
   "data_storage_change_confirm_title": "更改數據存儲位置？",
+  "data_storage_installer_root_failed_body": "Your data is stored in the default location instead. You can change it in Settings.\n${path}",
+  "data_storage_installer_root_failed_title": "The data folder chosen during setup could not be used",
   "data_storage_library_content_missing_body": "書庫 ${total} 項中有 ${missing} 項的檔案不見了（書、漫畫、有聲書或字幕）。Fushi 沒有刪除任何東西：它們仍在書庫列表裏，閱讀進度、書籤和筆記都還在。如果它們來自來源資料夾，重新掃描來源就能恢復；否則請從同步恢復或重新匯入檔案。也請把日誌發給我們，以便查清是甚麼刪除了它們。",
   "data_storage_library_content_missing_feedback_body": "Fushi 發現書庫有些項目仍在資料庫裏，檔案卻不見了。最近有沒有清理過手機儲存空間、用檔案管理器或電腦動過檔案，或者恢復過備份？現場：",
   "data_storage_library_content_missing_feedback_title": "書庫檔案部分缺失",

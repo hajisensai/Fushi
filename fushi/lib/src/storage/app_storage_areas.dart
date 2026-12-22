@@ -1060,6 +1060,16 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.control,
   ),
 
+  /// 自定义数据根的身份标记 `<数据根>/support/data_root_identity`：一个随机 ID，与平台偏好里
+  /// 登记的对上才算本机用过（`data_root_provenance.dart`）。不随数据根搬、不进备份。
+  dataRootMarker(
+    id: 'data_root_identity',
+    root: StorageRootId.support,
+    relativePath: 'data_root_identity',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
   /// 主库旁的开库 / 换库锁 `<support>/fushi.db.open.lock`（fushi_core `database_swap.dart`：
   /// 每条活连接持共享锁、换库流程持排他锁，主进程与 `:popup` / `:second_screen` 共用）。
   databaseOpenLock(
@@ -1269,8 +1279,8 @@ enum AppStorageArea implements StorageArea {
 
   /// 系统加密存储在 Windows 上的落盘文件 `<平台 support>/flutter_secure_storage.dat`
   /// （`flutter_secure_storage_windows` 自己取平台目录，旧版一个键一个 `.secure`）：记住的
-  /// 压缩包密码、隐私锁输错口令的冷却记录。丢了找不回。合并误搬的那份之后，原文件改名留在
-  /// 旁边（`platform_fixed_restore.dart`）。
+  /// 压缩包密码、隐私锁输错口令的冷却记录。丢了找不回。误搬后换下来的
+  /// 解不开的那份改名留在旁边（`platform_fixed_restore.dart`）。
   secureStorage(
     id: 'secure_storage',
     root: StorageRootId.platformSupport,

@@ -12,6 +12,8 @@
   "data_storage_change_button": "Alterar local",
   "data_storage_change_confirm_body": "O Fushi moverá todos os seus dados para a nova pasta e reiniciará. Não feche o app durante a movimentação.",
   "data_storage_change_confirm_title": "Alterar local de armazenamento?",
+  "data_storage_installer_root_failed_body": "Your data is stored in the default location instead. You can change it in Settings.\n${path}",
+  "data_storage_installer_root_failed_title": "The data folder chosen during setup could not be used",
   "data_storage_library_content_missing_body": "Os arquivos de ${missing} dos ${total} itens da sua biblioteca sumiram (livros, mangás, audiolivros ou legendas). O Fushi não excluiu nada: eles continuam na lista da biblioteca, e seu progresso de leitura, marcadores e notas são mantidos. Se vieram de uma pasta de origem, escaneie-a novamente para restaurá-los; caso contrário, restaure-os pela sincronização ou importe os arquivos de novo. Envie também seus logs para que possamos descobrir o que os removeu.",
   "data_storage_library_content_missing_feedback_body": "O Fushi encontrou itens da biblioteca cujos arquivos sumiram, embora ainda estejam no banco de dados. Você limpou o armazenamento, usou um gerenciador de arquivos ou computador, ou restaurou um backup recentemente? Detalhes:",
   "data_storage_library_content_missing_feedback_title": "Arquivos da biblioteca parcialmente ausentes",

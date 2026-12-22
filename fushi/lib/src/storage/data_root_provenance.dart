@@ -1,60 +1,237 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:fushi_engine/utils/misc/atomic_text_file.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// 本机用过哪些自定义数据根（记各自的 support 目录）。存在平台目录的偏好文件里，不在数据根
-/// 里：数据根自己说「我是你的」不算数。
+import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi/src/storage/secure_storage_file.dart';
+import 'package:fushi/src/storage/storage_entity_identity.dart';
+
+/// 「这个数据根确认是本机用过的」的凭证，只能由 [DataRootProvenance.confirm] 发出。从数据根
+/// 恢复平台固定项（`restorePlatformFixedEntries`）只收它：没确认过就没有东西可传。
+class ConfirmedDataRoot {
+  const ConfirmedDataRoot._(
+    this.support,
+    this.platform, {
+    required this.archivePasswordsForgotten,
+  });
+
+  /// 单测直接造一个，跳过确认。
+  @visibleForTesting
+  const ConfirmedDataRoot.forTesting({
+    required this.support,
+    required this.platform,
+    this.archivePasswordsForgotten = false,
+  });
+
+  /// 数据根里的 support 目录。
+  final Directory support;
+
+  /// 平台 support 目录。
+  final Directory platform;
+
+  /// 用户「忘记全部密码」过：旧文件里记住的压缩包密码不许再带回来。误搬的文件都是旧版留下的，
+  /// 一定早于那次操作；之后新存的密码在现用文件里，不受影响。
+  final bool archivePasswordsForgotten;
+}
+
+/// 本机用过哪些自定义数据根。
 ///
-/// 平台固定项（签名私钥、记住的密码……）只有旧版误搬过去的才该移回平台目录（BUG-6372）。
-/// 而迁移的目标可以是一个本来就放着这些名字的目录——别人的数据根、别处拷来的备份；把里面的
-/// 私钥、密码当成自己的收进来，等于让那个目录的主人替用户做主。所以分两类：
+/// 平台固定项（签名私钥、记住的密码……）只有旧版误搬过去的才该移回平台目录（BUG-6372）。而
+/// 迁移的目标可以是一个本来就放着这些名字的目录——别人的数据根、别处拷来的备份；把里面的
+/// 私钥、密码当成自己的收进来，等于让那个目录的主人替用户做主。所以**确认用过才恢复**，
+/// 没登记、路径对不上、标记读不到，一律当作没用过，只列出、不导入。
 ///
-/// - **用过的**：升级到这一版时正在用的数据根。它是旧版迁移过去的，旧版拒绝任何已有数据的
-///   目标，里面的固定项只能是本机搬去的；
-/// - **来历不明的**：这一版起新选的目录。这一版不再把固定项搬进数据根，那里若有就不是本机
-///   放的：只在迁移完成页列出，永远不导入，成为当前数据根之后也一样。
+/// 登记表在平台目录的偏好文件里（[registryPrefKey]，每项是 support 目录的路径，用过的另带
+/// 一个随机 ID）；数据根里放一个写着同一 ID 的标记（[AppStorageArea.dataRootMarker]）。
+/// 两边都对上才算：
+/// - 只有路径：同一路径换了盘、换了内容，标记不在或 ID 不同，不认；
+/// - 只有标记：标记被连同目录拷到别处，那里的路径没登记，不认。标记不随数据根搬移，备份与
+///   同步也不带它（它们只收指定的内容树）。
 ///
-/// 更早用过、但已经迁走的没有记录可查，按来历不明处理。
+/// 谁会登记成用过：只有 [registerLegacyRootOnce]，即升级到这一版时正在用的那个——它是旧版
+/// 迁移过去的，旧版拒绝任何已有数据的目标，里面的固定项只能是本机搬去的。这一版不再把固定项
+/// 搬进数据根，所以新选的目录里若有，就不是本机放的：[adopt] 登记成未核实，之后成为当前数据
+/// 根也一样。
 class DataRootProvenance {
   const DataRootProvenance(this._prefs);
 
   static Future<DataRootProvenance> load() async =>
       DataRootProvenance(await SharedPreferences.getInstance());
 
-  static const String usedPrefKey = 'data_root_used_support_roots';
-  static const String unverifiedPrefKey = 'data_root_unverified_support_roots';
+  static const String registryPrefKey = 'data_root_registry';
+  static const String legacyRegisteredPrefKey =
+      'data_root_registry_legacy_done';
 
   final SharedPreferences _prefs;
 
-  List<String> _paths(String key) => _prefs.getStringList(key) ?? <String>[];
-
-  /// 两类合在一起；加密存储的旧文件可能留在其中任何一个里。
+  /// 登记过的 support 目录，用过的与未核实的都在内。
   List<String> get knownSupportRoots => <String>[
-    ..._paths(usedPrefKey),
-    ..._paths(unverifiedPrefKey),
+    for (final _Entry e in _entries()) e.path,
   ];
 
-  bool isUsed(String supportRoot) =>
-      _paths(usedPrefKey).any((String e) => p.equals(e, supportRoot));
+  /// 可信判断的唯一入口：[support] 确认是本机用过的才返回凭证，拿不准（含读盘出错）返回
+  /// null。[isCurrent] = 它是当前数据根，此时还要求与 `data_root` 偏好里写的是同一个目录
+  /// （macOS 的书签会跟着改名的文件夹走，解析出的可能已不是当初登记的那个），因此必须在
+  /// 改写该偏好**之前**调用。
+  Future<ConfirmedDataRoot?> confirm({
+    required Directory support,
+    required Directory platform,
+    required bool isCurrent,
+  }) async {
+    try {
+      if (isCurrent) {
+        final String? configured = _configuredSupport();
+        if (configured == null ||
+            !await isSameStorageEntity(configured, support.path)) {
+          return null;
+        }
+      }
+      final String? id = await _readMarker(support.path);
+      if (id == null) return null;
+      for (final _Entry e in _entries()) {
+        if (e.id == id && await isSameStorageEntity(e.path, support.path)) {
+          return ConfirmedDataRoot._(
+            support,
+            platform,
+            archivePasswordsForgotten:
+                _prefs.getBool(archivePasswordsForgottenPrefKey) ?? false,
+          );
+        }
+      }
+    } on FileSystemException {
+      // 拿不准。
+    }
+    return null;
+  }
 
-  bool isUnverified(String supportRoot) =>
-      _paths(unverifiedPrefKey).any((String e) => p.equals(e, supportRoot));
-
-  /// 启动时正在用它，而它不是来历不明的。
-  Future<void> recordUsed(String supportRoot) =>
-      _addIfUnknown(usedPrefKey, supportRoot);
-
-  /// 就要把它提交成新的数据根；没用过就记成来历不明。必须先于写 `data_root`：反过来的话，
-  /// 中间被杀，下次启动会把它当成旧版迁过去的。写不进去就抛，由迁移整次回滚。
-  Future<void> adopt(String supportRoot) =>
-      _addIfUnknown(unverifiedPrefKey, supportRoot);
-
-  Future<void> _addIfUnknown(String key, String supportRoot) async {
-    if (isUsed(supportRoot) || isUnverified(supportRoot)) return;
-    if (!await _prefs.setStringList(key, <String>[
-      ..._paths(key),
-      supportRoot,
-    ])) {
-      throw Exception('cannot record data root $supportRoot');
+  /// 升级步骤，一辈子只做一次：把此刻正在用的数据根 [support] 登记为用过。做过之后再出现的
+  /// 没登记的数据根一律不认。标记写不进去（只读盘等）就登记成未核实，以后也不补。
+  ///
+  /// 数据根所在的盘这次没接上时（[support] 退回了 [platform]）留到下次再做；其间新选的目录都
+  /// 先经 [adopt] 登记，不会被它顺手认成用过。
+  Future<void> registerLegacyRootOnce({
+    required Directory support,
+    required Directory platform,
+  }) async {
+    if (_prefs.getBool(legacyRegisteredPrefKey) ?? false) return;
+    final String? configured = _configuredSupport();
+    if (configured != null) {
+      if (p.equals(support.path, platform.path)) return;
+      if (!_isRegistered(configured) && !_isRegistered(support.path)) {
+        await _write(<_Entry>[
+          ..._entries(),
+          _Entry(support.path, await _mark(configured, support.path)),
+        ]);
+      }
+    }
+    if (!await _prefs.setBool(legacyRegisteredPrefKey, true)) {
+      throw const FileSystemException('cannot record the data root upgrade');
     }
   }
+
+  /// 就要把 [supportRoot] 写成新的数据根：没登记过就登记成未核实。必须先于写 `data_root`。
+  /// 写不进去就抛，调用方不得继续。
+  Future<void> adopt(String supportRoot) async {
+    if (_isRegistered(supportRoot)) return;
+    await _write(<_Entry>[..._entries(), _Entry(supportRoot, null)]);
+  }
+
+  /// 已经从 [supportRoot] 迁走、里面误搬的也处理完了：撤销登记，它以后就是个普通目录。
+  /// [keepListed]：里面还留着加密存储的旧文件，保留一条未核实的，「忘记全部密码」时要找它。
+  Future<void> release(String supportRoot, {required bool keepListed}) async {
+    await _write(<_Entry>[
+      for (final _Entry e in _entries())
+        if (!p.equals(e.path, supportRoot)) e,
+      if (keepListed) _Entry(supportRoot, null),
+    ]);
+    // 登记已撤，标记删不掉也不再有意义。
+    try {
+      final File marker = _marker(supportRoot);
+      if (await marker.exists()) await marker.delete();
+    } on FileSystemException {
+      return;
+    }
+  }
+
+  String? _configuredSupport() {
+    final String? root = _prefs.getString(AppPaths.dataRootPrefKey);
+    return root == null || root.trim().isEmpty
+        ? null
+        : p.join(root, AppPaths.dataRootSupportChild);
+  }
+
+  /// 在 [support] 里写下标记并读回，返回 ID；写不成，或它与偏好里的 [configured] 不是同一个
+  /// 目录，为 null。
+  static Future<String?> _mark(String configured, String support) async {
+    try {
+      if (!await Directory(support).exists() ||
+          !await isSameStorageEntity(configured, support)) {
+        return null;
+      }
+      final Random random = Random.secure();
+      final String id = <String>[
+        for (int i = 0; i < 16; i++)
+          random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+      ].join();
+      await writeTextFileAtomically(_marker(support), id);
+      return await _readMarker(support) == id ? id : null;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  static File _marker(String support) =>
+      File(AppStorageArea.dataRootMarker.pathUnder(support));
+
+  static Future<String?> _readMarker(String support) async {
+    try {
+      final String? id = await readAtomicallyWrittenTextFileIfExists(
+        _marker(support),
+      );
+      return id == null || id.trim().isEmpty ? null : id.trim();
+    } on FormatException {
+      return null;
+    }
+  }
+
+  bool _isRegistered(String supportRoot) =>
+      _entries().any((_Entry e) => p.equals(e.path, supportRoot));
+
+  List<_Entry> _entries() {
+    try {
+      final Object? raw = jsonDecode(_prefs.getString(registryPrefKey) ?? '[]');
+      return <_Entry>[
+        if (raw is List<Object?>)
+          for (final Object? e in raw)
+            if (e is Map<String, Object?> && e['path'] is String)
+              _Entry(e['path']! as String, e['id'] as String?),
+      ];
+    } on FormatException {
+      return const <_Entry>[];
+    }
+  }
+
+  Future<void> _write(List<_Entry> entries) async {
+    final String json = jsonEncode(<Object>[
+      for (final _Entry e in entries)
+        <String, Object>{'path': e.path, 'id': ?e.id},
+    ]);
+    if (!await _prefs.setString(registryPrefKey, json)) {
+      throw const FileSystemException('cannot record the data root');
+    }
+  }
+}
+
+/// [id] 为 null = 未核实。
+class _Entry {
+  const _Entry(this.path, this.id);
+
+  final String path;
+  final String? id;
 }

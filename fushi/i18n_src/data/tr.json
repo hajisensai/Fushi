@@ -12,6 +12,8 @@
   "data_storage_change_button": "Konumu değiştir",
   "data_storage_change_confirm_body": "Fushi tüm verilerinizi yeni klasöre taşıyacak ve ardından yeniden başlayacak. Taşıma sırasında uygulamayı kapatmayın.",
   "data_storage_change_confirm_title": "Veri depolama konumu değiştirilsin mi?",
+  "data_storage_installer_root_failed_body": "Your data is stored in the default location instead. You can change it in Settings.\n${path}",
+  "data_storage_installer_root_failed_title": "The data folder chosen during setup could not be used",
   "data_storage_library_content_missing_body": "Kitaplığınızdaki ${total} öğeden ${missing} tanesinin dosyaları kayboldu (kitaplar, mangalar, sesli kitaplar veya altyazılar). Fushi hiçbir şeyi silmedi: hâlâ kitaplık listenizdeler ve okuma ilerlemeniz, yer imleriniz ve notlarınız korunuyor. Bir kaynak klasörden geldilerse geri yüklemek için klasörü yeniden tarayın; aksi takdirde eşitlemeden geri yükleyin veya dosyaları yeniden içe aktarın. Lütfen neyin kaldırdığını bulabilmemiz için günlüklerinizi de bize gönderin.",
   "data_storage_library_content_missing_feedback_body": "Fushi, veritabanında hâlâ bulunan ancak dosyaları kaybolmuş kitaplık öğeleri buldu. Yakın zamanda depolamayı temizlediniz mi, bir dosya yöneticisi veya bilgisayar kullandınız mı ya da bir yedeği geri yüklediniz mi? Ayrıntılar:",
   "data_storage_library_content_missing_feedback_title": "Kitaplık dosyaları kısmen eksik",

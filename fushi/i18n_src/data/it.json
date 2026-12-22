@@ -12,6 +12,8 @@
   "data_storage_change_button": "Cambia posizione",
   "data_storage_change_confirm_body": "Fushi sposterà tutti i tuoi dati nella nuova cartella e poi si riavvierà. Non chiudere l'app durante lo spostamento.",
   "data_storage_change_confirm_title": "Cambiare posizione di archiviazione dati?",
+  "data_storage_installer_root_failed_body": "Your data is stored in the default location instead. You can change it in Settings.\n${path}",
+  "data_storage_installer_root_failed_title": "The data folder chosen during setup could not be used",
   "data_storage_library_content_missing_body": "I file di ${missing} dei ${total} elementi della tua libreria sono spariti (libri, manga, audiolibri o sottotitoli). Fushi non ha eliminato nulla: sono ancora nell'elenco della libreria, e progressi di lettura, segnalibri e note sono conservati. Se provenivano da una cartella sorgente, ripetine la scansione per ripristinarli; altrimenti ripristinali dalla sincronizzazione o importa di nuovo i file. Inviaci anche i log, così possiamo scoprire cosa li ha rimossi.",
   "data_storage_library_content_missing_feedback_body": "Fushi ha trovato elementi della libreria i cui file sono spariti mentre sono ancora nel database. Di recente hai pulito la memoria, usato un file manager o un computer, o ripristinato un backup? Dettagli:",
   "data_storage_library_content_missing_feedback_title": "File della libreria parzialmente mancanti",

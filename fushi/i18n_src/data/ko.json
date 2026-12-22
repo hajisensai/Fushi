@@ -12,6 +12,8 @@
   "data_storage_change_button": "위치 변경",
   "data_storage_change_confirm_body": "Fushi가 모든 데이터를 새 폴더로 이동한 후 재시작합니다. 이동 중에는 앱을 닫지 마세요.",
   "data_storage_change_confirm_title": "데이터 저장 위치를 변경하시겠습니까?",
+  "data_storage_installer_root_failed_body": "Your data is stored in the default location instead. You can change it in Settings.\n${path}",
+  "data_storage_installer_root_failed_title": "The data folder chosen during setup could not be used",
   "data_storage_library_content_missing_body": "라이브러리 항목 ${total}개 중 ${missing}개의 파일(도서, 만화, 오디오북 또는 자막)이 사라졌습니다. Fushi는 아무것도 삭제하지 않았습니다. 항목은 여전히 라이브러리 목록에 있으며, 읽기 진행률, 북마크, 메모도 유지됩니다. 소스 폴더에서 가져온 것이라면 다시 스캔해 복원하고, 그렇지 않다면 동기화에서 복원하거나 파일을 다시 가져오세요. 무엇이 파일을 지웠는지 알아낼 수 있도록 로그도 보내 주세요.",
   "data_storage_library_content_missing_feedback_body": "Fushi가 데이터베이스에는 남아 있지만 파일이 사라진 라이브러리 항목을 발견했습니다. 최근에 저장소를 정리했거나, 파일 관리자나 컴퓨터를 사용했거나, 백업을 복원했나요? 세부 정보:",
   "data_storage_library_content_missing_feedback_title": "라이브러리 파일 일부 누락",

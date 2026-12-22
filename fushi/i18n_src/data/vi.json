@@ -12,6 +12,8 @@
   "data_storage_change_button": "Thay đổi vị trí",
   "data_storage_change_confirm_body": "Fushi sẽ di chuyển toàn bộ dữ liệu sang thư mục mới và khởi động lại. Không đóng ứng dụng trong khi di chuyển.",
   "data_storage_change_confirm_title": "Thay đổi vị trí lưu trữ dữ liệu?",
+  "data_storage_installer_root_failed_body": "Your data is stored in the default location instead. You can change it in Settings.\n${path}",
+  "data_storage_installer_root_failed_title": "The data folder chosen during setup could not be used",
   "data_storage_library_content_missing_body": "Tệp của ${missing} trong ${total} mục trong thư viện đã biến mất (sách, manga, sách nói hoặc phụ đề). Fushi không xóa gì cả: chúng vẫn nằm trong danh sách thư viện, tiến độ đọc, dấu trang và ghi chú vẫn được giữ. Nếu chúng đến từ một thư mục nguồn, hãy quét lại để khôi phục; nếu không, hãy khôi phục từ đồng bộ hoặc nhập lại tệp. Vui lòng gửi nhật ký cho chúng tôi để tìm ra nguyên nhân khiến chúng bị xóa.",
   "data_storage_library_content_missing_feedback_body": "Fushi phát hiện một số mục thư viện mất tệp dù vẫn còn trong cơ sở dữ liệu. Gần đây bạn có dọn dẹp bộ nhớ, dùng trình quản lý tệp hoặc máy tính, hay khôi phục bản sao lưu không? Chi tiết:",
   "data_storage_library_content_missing_feedback_title": "Thư viện bị thiếu một phần tệp",

@@ -30,6 +30,7 @@ void main() {
     'lib/src/storage/app_paths.dart',
     'lib/src/storage/installer_data_root_bootstrap.dart',
     'lib/src/storage/platform_fixed_restore.dart',
+    'lib/src/storage/secure_storage_leftovers.dart',
     'lib/src/sync/sync_settings_schema/data_root.part.dart',
     // 布局升级步骤：收老版本散在顶层的窗口图标。
     'lib/src/models/app_model.dart',

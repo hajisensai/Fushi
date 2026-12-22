@@ -6,7 +6,6 @@ import 'package:fushi_core/fushi_core.dart' show filesHaveSameContent;
 import 'package:fushi_engine/leaderboard/leaderboard_identity.dart';
 import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:path/path.dart' as p;
-import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fushi/src/media/privacy/media_lock_auth.dart'
     show MediaLockThrottle;
@@ -14,6 +13,7 @@ import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/data_root_provenance.dart';
 import 'package:fushi/src/storage/secure_storage_file.dart';
+import 'package:fushi/src/storage/storage_entity_identity.dart';
 
 /// BUG-6372：把旧版数据根迁移误搬进 `<数据根>/support` 的平台固定项
 /// （[platformFixedAreaOf]）移回平台目录。
@@ -34,38 +34,43 @@ import 'package:fushi/src/storage/secure_storage_file.dart';
 /// - **没有误搬时**只列一次 `<数据根>/support` 的顶层。
 ///
 /// 签名私钥与加密存储另有规则，见 [_PlatformFixedRestore._restoreCrxKey] 与
-/// [_PlatformFixedRestore._restoreSecrets]。[from] 必须是本机用过的数据根，由调用方按
-/// [DataRootProvenance] 把关。
-Future<PlatformFixedRestoreReport> restorePlatformFixedEntries({
-  required Directory from,
-  required Directory to,
+/// [_PlatformFixedRestore._restoreSecrets]。只收确认过是本机用过的数据根
+/// （[DataRootProvenance.confirm]）。
+Future<PlatformFixedRestoreReport> restorePlatformFixedEntries(
+  ConfirmedDataRoot root, {
   @visibleForTesting
   PlatformFixedRestoreHooks hooks = const PlatformFixedRestoreHooks(),
-}) => _PlatformFixedRestore(from, to, hooks).run();
+}) => _PlatformFixedRestore(root, hooks).run();
 
 /// 启动时的入口：数据根在自定义位置才有事可做。必须早于任何读平台固定项的代码
 /// （窗口图标、日志、扩展刷新），晚于偏好存储就绪（要读 `data_root`）。绝不抛错。
 Future<void> restorePlatformFixedEntriesAtStartup() async {
   try {
-    // 数据根所在的盘不可达时，解析会在限时内退回平台目录，两者相同就什么都不做。
+    // 数据根所在的盘不可达时，解析会在限时内退回平台目录，两者相同就没什么可恢复的。
     final Directory from = await AppPaths.supportRootDirectory();
     final Directory to = await AppPaths.platformSupportRootDirectory();
+    final DataRootProvenance provenance = await DataRootProvenance.load();
+    await provenance.registerLegacyRootOnce(support: from, platform: to);
     if (p.equals(from.path, to.path)) return;
-    final SharedPreferences prefs = await SharedPreferences.getInstance();
-    final DataRootProvenance provenance = DataRootProvenance(prefs);
-    // macOS 的书签会跟着改名的文件夹走，解析出的路径可能已不是提交时记下的那个。
-    final String? configured = prefs.getString(AppPaths.dataRootPrefKey);
-    if (provenance.isUnverified(from.path) ||
-        (configured != null &&
-            provenance.isUnverified(
-              p.join(configured, AppPaths.dataRootSupportChild),
-            ))) {
+    final ConfirmedDataRoot? root = await provenance.confirm(
+      support: from,
+      platform: to,
+      isCurrent: true,
+    );
+    if (root == null) {
+      final List<String> left = await platformFixedLeftovers(
+        support: from,
+        platform: to,
+      );
+      if (left.isNotEmpty) {
+        _startupReport =
+            'data root not confirmed as used here, not imported: '
+            '${left.join(', ')}';
+      }
       return;
     }
-    await provenance.recordUsed(from.path);
     final PlatformFixedRestoreReport report = await restorePlatformFixedEntries(
-      from: from,
-      to: to,
+      root,
     );
     if (!report.isEmpty) _startupReport = '$report';
     _startupUnmergedSecrets = report.unmergedSecrets;
@@ -176,10 +181,11 @@ bool _isRegenerable(AppStorageArea area) => switch (area.lifecycle) {
 };
 
 class _PlatformFixedRestore {
-  _PlatformFixedRestore(this.from, this.to, this.hooks);
+  _PlatformFixedRestore(this.root, this.hooks);
 
-  final Directory from;
-  final Directory to;
+  final ConfirmedDataRoot root;
+  Directory get from => root.support;
+  Directory get to => root.platform;
   final PlatformFixedRestoreHooks hooks;
   final PlatformFixedRestoreReport report = PlatformFixedRestoreReport();
 
@@ -239,10 +245,13 @@ class _PlatformFixedRestore {
             entity is File &&
             p.equals(target, area.pathUnder(to.path))) {
           await _restoreCrxKey(entity, target);
-        } else if (area == AppStorageArea.secureStorage &&
-            entity is File &&
-            p.equals(target, area.pathUnder(to.path))) {
-          await _restoreSecrets(entity, target);
+        } else if (area == AppStorageArea.secureStorage) {
+          if (entity is File && p.equals(target, area.pathUnder(to.path))) {
+            await _restoreSecrets(entity, target);
+          } else {
+            // 旧格式、改名留下的：插件不读它们，搬过来也没用。
+            report.unmergedSecrets.add(entity.path);
+          }
         } else {
           await _restore(entity, target);
         }
@@ -349,7 +358,8 @@ class _PlatformFixedRestore {
   /// 它放到现用位置。反过来现用那份解不开、旧的解得开时，现用那份改名留着、旧的归位。
   ///
   /// 里面有什么（Windows）：
-  /// - 记住的压缩包密码：互相独立，合并补齐即可；
+  /// - 记住的压缩包密码：互相独立，合并补齐即可；用户「忘记全部密码」过就一个都不带回来
+  ///   （[ConfirmedDataRoot.archivePasswordsForgotten]）——那时数据根所在的盘可能没接上；
   /// - 隐私锁输错口令的冷却记录（[MediaLockThrottle.storageKey]）：**不从旧文件带回来**。
   ///   隐私锁本身不在这里——有没有上锁、口令摘要都在数据库里，这个文件怎么合并都不会让锁
   ///   失效。带回旧的冷却记录反而可能把人锁在外面：在用的那份没有它，就是没输错过、或者
@@ -368,24 +378,34 @@ class _PlatformFixedRestore {
       report.unmergedSecrets.add(stray.path);
       return;
     }
-    if (type == FileSystemEntityType.notFound) {
-      return _place(stray, target);
-    }
     final File live = File(target);
-    final Uint8List liveBytes = await live.readAsBytes();
-    final Map<String, String>? current = codec.decode(liveBytes);
-    if (current == null) {
-      final String aside = await _moveAside(live);
-      report.unmergedSecrets.add(aside);
-      report.notes.add(
-        'secure storage in $target was unreadable (kept as $aside); '
-        'the previous file is back in use',
-      );
+    Uint8List? liveBytes;
+    Map<String, String> current = const <String, String>{};
+    if (type == FileSystemEntityType.file) {
+      liveBytes = await live.readAsBytes();
+      final Map<String, String>? decoded = codec.decode(liveBytes);
+      if (decoded != null) {
+        current = decoded;
+      } else {
+        final String aside = await _moveAside(live);
+        report.unmergedSecrets.add(aside);
+        report.notes.add(
+          'secure storage in $target was unreadable (kept as $aside); '
+          'the previous file is back in use',
+        );
+        liveBytes = null;
+      }
+    }
+    bool forgotten(String key) =>
+        root.archivePasswordsForgotten &&
+        key.startsWith(archivePasswordKeyPrefix);
+    if (liveBytes == null && !old.keys.any(forgotten)) {
       return _place(stray, target);
     }
     final Map<String, String> merged = <String, String>{
       for (final MapEntry<String, String> e in old.entries)
-        if (e.key != MediaLockThrottle.storageKey) e.key: e.value,
+        if (e.key != MediaLockThrottle.storageKey && !forgotten(e.key))
+          e.key: e.value,
       ...current,
     };
     if (merged.length > current.length) {
@@ -397,13 +417,22 @@ class _PlatformFixedRestore {
       if (!mapEquals(codec.decode(await staged.readAsBytes()), merged)) {
         throw FileSystemException('merged copy does not read back', target);
       }
-      if (!listEquals(await live.readAsBytes(), liveBytes)) {
+      final bool unchanged = liveBytes == null
+          ? await _typeOf(target) == FileSystemEntityType.notFound
+          : listEquals(await live.readAsBytes(), liveBytes);
+      if (!unchanged) {
         throw FileSystemException('changed while merging', target);
       }
       await staged.rename(target);
       if (!mapEquals(codec.decode(await live.readAsBytes()), merged)) {
         throw FileSystemException('merged file does not read back', target);
       }
+    }
+    if (await _typeOf(target) == FileSystemEntityType.notFound) {
+      // 里面全是用户已经要求忘记的：没有要留的，直接删。
+      await stray.delete();
+      report.removed.add('${stray.path} (forgotten passwords only)');
+      return;
     }
     await _deleteSource(stray, keeper: target);
     report.notes.add(
@@ -616,35 +645,6 @@ class _PlatformFixedRestore {
 
   static Future<FileSystemEntityType> _typeOf(String path) =>
       FileSystemEntity.type(path, followLinks: false);
-}
-
-/// [a] 与 [b] 是不是同一个文件 / 目录。[orNested]：一个在另一个里面也算——删掉一个会带走
-/// 另一个。
-///
-/// 按真实路径比：路径上任何一级、包括最后一级是符号链接 / junction 都解开。路径解不开
-/// （某些虚拟盘驱动不支持）时退回按文件身份比；最后一级是链接而又解不开时抛
-/// [FileSystemException]，调用方据此什么都不动。
-Future<bool> isSameStorageEntity(
-  String a,
-  String b, {
-  bool orNested = false,
-}) async {
-  Future<String?> real(String path) async {
-    try {
-      return await File(path).resolveSymbolicLinks();
-    } on FileSystemException {
-      if (await FileSystemEntity.isLink(path)) rethrow;
-      return null;
-    }
-  }
-
-  final String realA = await real(a) ?? p.absolute(a);
-  final String realB = await real(b) ?? p.absolute(b);
-  if (p.equals(realA, realB)) return true;
-  if (orNested && (p.isWithin(realA, realB) || p.isWithin(realB, realA))) {
-    return true;
-  }
-  return FileSystemEntity.identical(realA, realB);
 }
 
 /// 数据根的 [support] 顶层还留着的平台固定项（app 不会再从那里读它们）；[support] 就是平台

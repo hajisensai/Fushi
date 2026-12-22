@@ -12,6 +12,8 @@
   "data_storage_change_button": "Изменить расположение",
   "data_storage_change_confirm_body": "Fushi переместит все ваши данные в новую папку и перезапустится. Не закрывайте приложение во время переноса.",
   "data_storage_change_confirm_title": "Изменить расположение хранилища данных?",
+  "data_storage_installer_root_failed_body": "Your data is stored in the default location instead. You can change it in Settings.\n${path}",
+  "data_storage_installer_root_failed_title": "The data folder chosen during setup could not be used",
   "data_storage_library_content_missing_body": "Файлы ${missing} из ${total} элементов вашей библиотеки пропали (книги, манга, аудиокниги или субтитры). Fushi ничего не удалял: они по-прежнему есть в списке библиотеки, а прогресс чтения, закладки и заметки сохранены. Если они были из папки-источника, пересканируйте её для восстановления; иначе восстановите их через синхронизацию или импортируйте файлы заново. Пожалуйста, также отправьте нам логи, чтобы мы выяснили, что их удалило.",
   "data_storage_library_content_missing_feedback_body": "Fushi обнаружил элементы библиотеки, файлы которых пропали, хотя они всё ещё есть в базе данных. Вы недавно очищали хранилище, пользовались файловым менеджером или компьютером либо восстанавливали резервную копию? Подробности:",
   "data_storage_library_content_missing_feedback_title": "Часть файлов библиотеки отсутствует",

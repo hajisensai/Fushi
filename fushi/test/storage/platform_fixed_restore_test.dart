@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/data_root_migrator.dart';
+import 'package:fushi/src/storage/data_root_provenance.dart';
 import 'package:fushi/src/storage/platform_fixed_restore.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -84,8 +85,7 @@ void main() {
     bool copy = false,
     void Function(PlatformFixedRestoreStep step, String path)? onStep,
   }) => restorePlatformFixedEntries(
-    from: support,
-    to: platform,
+    ConfirmedDataRoot.forTesting(support: support, platform: platform),
     hooks: PlatformFixedRestoreHooks(forceCopy: copy, onStep: onStep),
   );
 
@@ -289,35 +289,42 @@ void main() {
     }
   }
 
-  test('启动入口：按 data_root 找到误搬的，移回平台目录；默认位置不动', () async {
-    messenger.setMockMethodCallHandler(pathProvider, (MethodCall call) async {
-      expect(call.method, 'getApplicationSupportDirectory');
-      return platform.path;
-    });
-    SharedPreferences.setMockInitialValues(<String, Object>{});
-    String? dataRoot = p.dirname(support.path);
-    AppPaths.debugDataRootReader = () async => dataRoot;
-    addTearDown(() {
-      messenger.setMockMethodCallHandler(pathProvider, null);
-      AppPaths.debugDataRootReader = null;
-    });
-    writeAll(support, <String, String>{..._misplaced, ..._data});
-    await restorePlatformFixedEntriesAtStartup();
-    expect(snapshot(platform), _misplaced);
-    expect(snapshot(support), _data);
-    expect(takePlatformFixedRestoreStartupReport(), contains('moved back'));
-    expect(takePlatformFixedRestoreStartupReport(), isNull);
+  test(
+    '启动入口：按 data_root 找到误搬的，移回平台目录；默认位置不动',
+    () async {
+      messenger.setMockMethodCallHandler(pathProvider, (MethodCall call) async {
+        expect(call.method, 'getApplicationSupportDirectory');
+        return platform.path;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(pathProvider, null));
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        AppPaths.dataRootPrefKey: p.dirname(support.path),
+      });
+      final SharedPreferences prefs = await SharedPreferences.getInstance();
+      writeAll(support, <String, String>{..._misplaced, ..._data});
+      await restorePlatformFixedEntriesAtStartup();
+      expect(snapshot(platform), _misplaced);
+      expect(snapshot(support)..remove('data_root_identity'), _data);
+      expect(takePlatformFixedRestoreStartupReport(), contains('moved back'));
+      expect(takePlatformFixedRestoreStartupReport(), isNull);
 
-    await restorePlatformFixedEntriesAtStartup();
-    expect(takePlatformFixedRestoreStartupReport(), isNull);
-    dataRoot = null;
-    await restorePlatformFixedEntriesAtStartup();
-    expect(snapshot(platform), _misplaced);
-    // 数据根的盘不在：退回平台目录，什么都不做、不报错。
-    dataRoot = p.join(tmp.path, 'unplugged');
-    await restorePlatformFixedEntriesAtStartup();
-    expect(takePlatformFixedRestoreStartupReport(), isNull);
-  });
+      await restorePlatformFixedEntriesAtStartup();
+      expect(takePlatformFixedRestoreStartupReport(), isNull);
+      // 数据根的盘不在：退回平台目录，什么都不做、不报错。
+      await prefs.setString(
+        AppPaths.dataRootPrefKey,
+        p.join(tmp.path, 'unplugged'),
+      );
+      await restorePlatformFixedEntriesAtStartup();
+      expect(takePlatformFixedRestoreStartupReport(), isNull);
+      await prefs.remove(AppPaths.dataRootPrefKey);
+      await restorePlatformFixedEntriesAtStartup();
+      expect(snapshot(platform), _misplaced);
+    },
+    skip: Platform.isWindows || Platform.isLinux || Platform.isMacOS
+        ? false
+        : '只有桌面能自选数据根',
+  );
 
   test('启动时没移回来、用户直接迁回默认位置：提交后再移一次，撞名的告诉用户', () async {
     writeAll(support, <String, String>{..._misplaced, ..._data});
@@ -326,11 +333,20 @@ void main() {
     writeAll(docs, <String, String>{'fushi_books/a.html': 'book'});
     final Directory defaultDocs = Directory(p.join(tmp.path, 'Docs', 'data'));
     final List<String> left = <String>[];
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      AppPaths.dataRootPrefKey: p.dirname(support.path),
+    });
+    final DataRootProvenance provenance = await DataRootProvenance.load();
+    await provenance.registerLegacyRootOnce(
+      support: support,
+      platform: platform,
+    );
     await const DataRootMigrator().migrate(
       DataRootMigrationRequest(
         oldDocumentsRoot: docs,
         oldSupportRoot: support,
         platformSupportRoot: platform,
+        provenance: provenance,
         target: DataRootMigrationTarget.defaultLocation(
           pickedPath: defaultDocs.path,
           defaultDocumentsRoot: defaultDocs.path,
@@ -347,6 +363,8 @@ void main() {
       'window_icons/custom.png': 'newer',
     });
     expect(left, <String>[p.join(support.path, 'window_icons')]);
+    // 迁走、处理完了：登记撤掉。
+    expect(provenance.knownSupportRoots, isEmpty);
     expect(at(support, 'window_icons/custom.png').readAsStringSync(), 'icon');
   });
 }

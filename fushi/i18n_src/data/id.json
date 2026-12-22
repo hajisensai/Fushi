@@ -12,6 +12,8 @@
   "data_storage_change_button": "Ubah lokasi",
   "data_storage_change_confirm_body": "Fushi akan memindahkan semua data Anda ke folder baru lalu memulai ulang. Jangan tutup aplikasi selama pemindahan.",
   "data_storage_change_confirm_title": "Ubah lokasi penyimpanan data?",
+  "data_storage_installer_root_failed_body": "Your data is stored in the default location instead. You can change it in Settings.\n${path}",
+  "data_storage_installer_root_failed_title": "The data folder chosen during setup could not be used",
   "data_storage_library_content_missing_body": "File dari ${missing} dari ${total} item di pustaka Anda telah hilang (buku, manga, buku audio, atau subtitle). Fushi tidak menghapus apa pun: item tersebut masih ada di daftar pustaka Anda, dan progres membaca, penanda, serta catatan Anda tetap tersimpan. Jika berasal dari folder sumber, pindai ulang folder itu untuk memulihkannya; jika tidak, pulihkan dari sinkronisasi atau impor ulang file-nya. Mohon kirimkan juga log Anda agar kami dapat mengetahui apa yang menghapusnya.",
   "data_storage_library_content_missing_feedback_body": "Fushi menemukan item pustaka yang file-nya hilang padahal masih ada di database. Apakah Anda baru-baru ini membersihkan penyimpanan, memakai pengelola file atau komputer, atau memulihkan cadangan? Detail:",
   "data_storage_library_content_missing_feedback_title": "Sebagian file pustaka hilang",

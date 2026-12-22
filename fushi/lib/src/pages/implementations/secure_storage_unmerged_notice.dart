@@ -33,15 +33,15 @@ Future<void> maybeShowSecureStorageUnmergedNotice({
   }
   await prefs.setStringList(secureStorageUnmergedNoticeKey, paths);
   if (!context.mounted) return;
-  await showSecureStorageFilesDialog(
+  await showStoragePathsDialog(
     context: context,
     title: t.data_storage_secrets_unmerged_title,
     body: t.data_storage_secrets_unmerged_body(items: paths.join('\n')),
   );
 }
 
-/// 告诉用户哪些旧密码文件还在盘上；路径可选中复制。
-Future<void> showSecureStorageFilesDialog({
+/// 告诉用户盘上某些路径的情况；路径可选中复制。
+Future<void> showStoragePathsDialog({
   required BuildContext context,
   required String title,
   required String body,

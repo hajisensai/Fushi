@@ -201,7 +201,7 @@ class DataRootMigrationRequest {
   final Future<void> Function(List<String> links)? onBrokenLinks;
 
   /// 迁移**成功**、但旧位置或新位置的 support 里还留着平台固定项时回报它们：旧版误搬过来、
-  /// 现在不再从那里读的（平台目录已有另一份、或跨盘没有复制回去）。没有删，要让用户知道。
+  /// 现在不再从那里读的（平台目录已有另一份、可再生、或那里没确认是本机用过的）。没有删，要让用户知道。
   final Future<void> Function(List<String> paths)? onPlatformFixedLeft;
 
   /// 平台 support 目录（`AppPaths.platformSupportRootDirectory()`）。迁移涉及的 support 根
@@ -209,8 +209,8 @@ class DataRootMigrationRequest {
   /// 移一次，仍留下的经 [onPlatformFixedLeft] 告诉用户。null（单测）= 不管。
   final Directory? platformSupportRoot;
 
-  /// 本机用过哪些数据根。提交新位置之前经它登记；新位置只有以前用过才从那里移回平台固定项，
-  /// 否则只列出。null（单测）= 新位置一律当没用过。
+  /// 本机用过哪些数据根：确认用过的才从那里移回平台固定项，其余只列出；提交新位置之前也经它
+  /// 登记。null（单测）= 都没确认过。
   final DataRootProvenance? provenance;
 
   /// 旧「内容/书库」根（含 EPUB / 有声书 / 视频封面/字幕/shader / 词典资源 / 缩略图）。
@@ -381,9 +381,12 @@ class DataRootMigrator {
 
   /// support 根顶层的 [name] 不参与搬移、也不算「那里已有数据」：平台固定项（[platformFixedAreaOf]，含持久化
   /// `data_root` 的偏好文件），以及开库 / 换库锁文件——那是旧位置上的协调文件、不是数据，
-  /// 搬移期间换库方持着它（Windows 上持着的文件改不了名），提交后放锁、随旧根一起删。
+  /// 搬移期间换库方持着它（Windows 上持着的文件改不了名），提交后放锁、随旧根一起删；数据根标记
+  /// （[DataRootProvenance]）证明的是那个目录本身，跟着搬走就成了假证明。
   static bool staysInSupportRoot(String name) =>
-      name == kDatabaseOpenLockFileName || platformFixedAreaOf(name) != null;
+      name == kDatabaseOpenLockFileName ||
+      name == AppStorageArea.dataRootMarker.relativePath ||
+      platformFixedAreaOf(name) != null;
 
   /// 执行迁移。成功返回新 dataRoot 派生的 (documents, support) 根。
   ///
@@ -487,12 +490,28 @@ class DataRootMigrator {
     // 提交成功后才删除旧根。若提交失败，把目录搬回旧位置、fast-resume 改回旧根。提交成功后
     // 删旧根时只删搬走的，平台固定项（其中的 prefs 正是持久化 data_root / documents_layout
     // 的地方）留着。
+    // 两个位置能不能恢复要在提交之前判定：提交会改写 data_root，之后就没有旧值可核对了。
+    final Directory? platform = supportUnchanged
+        ? null
+        : req.platformSupportRoot;
+    final DataRootProvenance? provenance = req.provenance;
+    final ConfirmedDataRoot? oldConfirmed = platform == null
+        ? null
+        : await provenance?.confirm(
+            support: req.oldSupportRoot,
+            platform: platform,
+            isCurrent: true,
+          );
+    final ConfirmedDataRoot? newConfirmed = platform == null
+        ? null
+        : await provenance?.confirm(
+            support: newSupport,
+            platform: platform,
+            isCurrent: false,
+          );
     try {
-      final Directory? home = req.platformSupportRoot;
-      if (!supportUnchanged &&
-          home != null &&
-          !p.equals(newSupport.path, home.path)) {
-        await req.provenance?.adopt(newSupport.path);
+      if (platform != null && !p.equals(newSupport.path, platform.path)) {
+        await provenance?.adopt(newSupport.path);
       }
       await req.commitLocation(req.target);
     } catch (e, st) {
@@ -515,29 +534,43 @@ class DataRootMigrator {
     }
     final List<String> kept = <String>[];
     // 从自定义位置迁出后不会再有人去旧根里找误搬的平台固定项，趁现在再移一次；迁进以前用过
-    // 的位置时，那里也可能还留着一些（校验不拿它们当数据）。来历不明的目录只列出、不导入
+    // 的位置时，那里也可能还留着一些（校验不拿它们当数据）。没确认用过的只列出、不导入
     // （[DataRootProvenance]）。
-    final Directory? platform = req.platformSupportRoot;
     final List<String> fixedLeft = <String>[];
     final List<String> fixedReports = <String>[];
-    if (platform != null && !supportUnchanged) {
-      final DataRootProvenance? provenance = req.provenance;
-      for (final (Directory support, bool ours) in <(Directory, bool)>[
-        (
-          req.oldSupportRoot,
-          !(provenance?.isUnverified(req.oldSupportRoot.path) ?? false),
-        ),
-        (newSupport, provenance?.isUsed(newSupport.path) ?? false),
-      ]) {
+    if (platform != null) {
+      for (final (Directory support, ConfirmedDataRoot? confirmed)
+          in <(Directory, ConfirmedDataRoot?)>[
+            (req.oldSupportRoot, oldConfirmed),
+            (newSupport, newConfirmed),
+          ]) {
         try {
-          if (ours) {
+          bool failed = false;
+          if (confirmed != null) {
             final PlatformFixedRestoreReport restored =
-                await restorePlatformFixedEntries(from: support, to: platform);
+                await restorePlatformFixedEntries(confirmed);
             if (!restored.isEmpty) fixedReports.add('$restored');
+            failed = restored.failures.isNotEmpty;
           }
-          fixedLeft.addAll(
-            await platformFixedLeftovers(support: support, platform: platform),
+          final List<String> left = await platformFixedLeftovers(
+            support: support,
+            platform: platform,
           );
+          fixedLeft.addAll(left);
+          // 迁走了、也处理完了：旧根不再是本机的数据根。有没移成的就先留着登记，以后迁回来
+          // 还能再试。
+          if (!failed &&
+              support == req.oldSupportRoot &&
+              !p.equals(support.path, platform.path)) {
+            await provenance?.release(
+              support.path,
+              keepListed: left.any(
+                (String path) =>
+                    platformFixedAreaOf(p.basename(path)) ==
+                    AppStorageArea.secureStorage,
+              ),
+            );
+          }
         } on FileSystemException catch (e) {
           fixedReports.add('$e');
         }

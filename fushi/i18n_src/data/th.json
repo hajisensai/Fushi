@@ -12,6 +12,8 @@
   "data_storage_change_button": "เปลี่ยนตำแหน่ง",
   "data_storage_change_confirm_body": "Fushi จะย้ายข้อมูลทั้งหมดไปยังโฟลเดอร์ใหม่แล้วรีสตาร์ท อย่าปิดแอประหว่างการย้าย",
   "data_storage_change_confirm_title": "เปลี่ยนตำแหน่งจัดเก็บข้อมูล?",
+  "data_storage_installer_root_failed_body": "Your data is stored in the default location instead. You can change it in Settings.\n${path}",
+  "data_storage_installer_root_failed_title": "The data folder chosen during setup could not be used",
   "data_storage_library_content_missing_body": "ไฟล์ของ ${missing} จาก ${total} รายการในคลังของคุณหายไป (หนังสือ มังงะ หนังสือเสียง หรือคำบรรยาย) Fushi ไม่ได้ลบอะไร รายการยังอยู่ในคลังของคุณ และความคืบหน้าการอ่าน บุ๊กมาร์ก และโน้ตยังคงอยู่ หากมาจากโฟลเดอร์แหล่งที่มา ให้สแกนใหม่เพื่อกู้คืน มิฉะนั้นให้กู้คืนจากการซิงค์หรือนำเข้าไฟล์อีกครั้ง โปรดส่งบันทึกให้เราด้วยเพื่อให้เราหาสาเหตุที่ไฟล์ถูกลบ",
   "data_storage_library_content_missing_feedback_body": "Fushi พบรายการในคลังที่ไฟล์หายไปทั้งที่ยังอยู่ในฐานข้อมูล คุณเพิ่งล้างพื้นที่เก็บข้อมูล ใช้ตัวจัดการไฟล์หรือคอมพิวเตอร์ หรือกู้คืนข้อมูลสำรองหรือไม่? รายละเอียด:",
   "data_storage_library_content_missing_feedback_title": "ไฟล์ในคลังหายไปบางส่วน",

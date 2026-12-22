@@ -5,10 +5,10 @@
   - 不再误搬：平台固定项只由登记表派生一份（`app_storage_areas.dart` 的 `platformFixedAreaOf`），搬移 / 目标校验 / 清理都问它；漏登记的 `shortcut_icon_*.ico`、制卡录音目录、`flutter_secure_storage.dat`、`libCachedImageData.*` 补登记。
   - 已被误搬的、不可再生的那些（图标、日志、私钥、记住的密码等），启动时以及从自定义位置迁出之后由 `platform_fixed_restore.dart` 移回平台目录。平台目录已有另一份时不覆盖：独立文件合并，仍撞名的旧文件留在数据根。签名私钥两把都留；加密存储按键合并，核对无误后删掉旧文件，解不开的原样留着并在启动后告诉用户位置。平台目录与数据根其实是同一份（链接 / junction）时什么都不删；跨盘复制先落盘并逐字节核对再删源；删掉的重复副本都进日志。
   - 能重新生成 / 重新下载的（扩展代码、`.crx`、运行时 DLL、安装包、缓存）一律不从数据根导入；扩展由启动刷新从内置资产在原路径重建，`.crx` 用归位的旧钥重签。
-  - 只从本机用过的数据根移回（`data_root_provenance.dart`，记在平台目录的偏好里）；新选的目录里本来就有的同名内容只在完成页列出，成为当前数据根之后也不导入。
-  - 「忘记全部密码」同时清掉这些旧文件里的密码，解不开、清不掉的告诉用户在哪（`secure_storage_leftovers.dart`）。
-- **[x] ② 已加自动化测试** — `fushi/test/storage/data_root_platform_fixed_test.dart`（来回两趟、逐区域真搬）、`platform_fixed_restore_test.dart`（恢复、私钥各情形、每一步被杀 / 出错后再启动）、`platform_fixed_restore_safety_test.dart`（真 junction 与文件链接、无效私钥、复制损坏、真 DPAPI 下的密码合并与逐步被杀、迁回后再迁原目录）、`platform_fixed_provenance_test.dart`（陌生目录只列出不导入、扩展重建、忘记密码时清旧文件）、`fushi/test/pages/secure_storage_unmerged_notice_test.dart`（解不开时的提示）、`platform_fixed_area_guard_test.dart`（新的平台目录读写方与依赖插件必须登记）、`data_root_migrator_rollback_fault_test.dart`（故障矩阵里平台固定项一律不许动）。
+  - 只从**确认本机用过**的数据根移回，判断只有 `DataRootProvenance.confirm` 一处，恢复函数只收它发的凭证：平台偏好里登记的路径与随机 ID、数据根里的标记 `data_root_identity`、当前 `data_root` 三者对得上才算；拿不准一律只列出不导入。升级时只登记当时正在用的那个（一次性）；新选的目录（设置页迁移、安装器选的）在写 `data_root` 之前登记成未核实，登记不了就中止并提示。迁走且处理完后撤销登记。
+  - 「忘记全部密码」同时清掉这些旧文件里的密码，解不开、清不掉、位置读不到的告诉用户在哪（`secure_storage_leftovers.dart`）；并持久记下忘记过，之后合并旧文件时丢掉里面的压缩包密码。
+- **[x] ② 已加自动化测试** — `fushi/test/storage/data_root_platform_fixed_test.dart`（来回两趟、逐区域真搬）、`platform_fixed_restore_test.dart`（恢复、私钥各情形、每一步被杀 / 出错后再启动）、`platform_fixed_restore_safety_test.dart`（真 junction 与文件链接、无效私钥、复制损坏、真 DPAPI 下的密码合并与逐步被杀、迁回后再迁原目录）、`platform_fixed_provenance_test.dart`（陌生目录、换了内容的同一路径、拷到别处的标记、写法不同的路径都只列出不导入；升级步骤与安装器的先后；扩展重建；忘记密码时清旧文件、移动盘插回来不复活）、`fushi/test/pages/secure_storage_unmerged_notice_test.dart`（解不开时的提示）、`installer_data_root_bootstrap_test.dart`（先登记再写 data_root）、`platform_fixed_area_guard_test.dart`（新的平台目录读写方与依赖插件必须登记）、`data_root_migrator_rollback_fault_test.dart`（故障矩阵里平台固定项一律不许动）。
 - **备注**：见下
-  - **不会自动恢复的**：可再生的内容、撞名的旧文件、解不开的加密存储都留在数据根里；升级前就已经迁走的旧数据根没有记录可查，再选它时也只列出。数据根迁移完成页会列出这些残留，不删。
+  - **不会自动恢复的**：可再生的内容、撞名的旧文件、解不开的加密存储都留在数据根里；升级前就已经迁走的、升级后换过盘或标记写不进去的数据根确认不了，只列出。数据根迁移完成页会列出这些残留，不删。
   - 装在浏览器里的扩展由哪把钥匙签，程序没有记录（扩展不报 ID），判断依据写在 `_restoreCrxKey` 注释里；加密存储的格式、合并规则与隐私锁的考虑写在 `_restoreSecrets` 注释里。
   - 同一批里还修了同盘改名搬移后链接失效：指向书库内部的绝对链接、指向没搬走内容的相对链接在提交前改写并可回滚，改不了的在完成页列出。

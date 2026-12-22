@@ -9,6 +9,7 @@ import 'package:fushi/src/storage/data_root_migrator.dart';
 import 'package:fushi/src/storage/data_root_provenance.dart';
 import 'package:fushi/src/storage/platform_fixed_restore.dart';
 import 'package:fushi/src/storage/secure_storage_file.dart';
+import 'package:fushi/src/sync/sync_settings_schema.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -52,9 +53,9 @@ void main() {
   late Directory defaultDocs;
   late DataRootMigrationTarget picked;
   late Directory pickedSupport;
-  String? dataRoot;
+  late SharedPreferences prefs;
 
-  setUp(() {
+  setUp(() async {
     tmp = Directory.systemTemp.createTempSync('fushi_provenance_');
     platform = Directory(p.join(tmp.path, 'platform'));
     at(platform, _prefs)
@@ -64,16 +65,14 @@ void main() {
       ..createSync(recursive: true);
     picked = DataRootMigrationTarget.customRoot(p.join(tmp.path, 'picked'));
     pickedSupport = picked.supportRoot..createSync(recursive: true);
-    dataRoot = null;
     SharedPreferences.setMockInitialValues(<String, Object>{});
-    AppPaths.debugDataRootReader = () async => dataRoot;
+    prefs = await SharedPreferences.getInstance();
     messenger.setMockMethodCallHandler(
       pathProvider,
       (MethodCall call) async => platform.path,
     );
   });
   tearDown(() {
-    AppPaths.debugDataRootReader = null;
     messenger.setMockMethodCallHandler(pathProvider, null);
     tmp.deleteSync(recursive: true);
   });
@@ -89,6 +88,24 @@ void main() {
         p.posix.joinAll(p.split(p.relative(e.path, from: root.path))): e
             .readAsStringSync(),
   };
+
+  Future<void> setDataRoot(String? root) async => root == null
+      ? await prefs.remove(AppPaths.dataRootPrefKey)
+      : await prefs.setString(AppPaths.dataRootPrefKey, root);
+
+  /// 旧版已经在用 [support] 所在的数据根，现在升级、启动。
+  Future<void> upgradeOn(Directory support) async {
+    await setDataRoot(p.dirname(support.path));
+    await restorePlatformFixedEntriesAtStartup();
+  }
+
+  /// 启动后平台目录里有没有陌生目录的东西。
+  Future<void> expectNothingImported() async {
+    await restorePlatformFixedEntriesAtStartup();
+    expect(snapshot(platform), isEmpty);
+  }
+
+  const String marker = 'data_root_identity';
 
   Future<List<String>> migrate(
     (Directory, Directory) from,
@@ -107,7 +124,7 @@ void main() {
         onPlatformFixedLeft: (List<String> paths) async => left.addAll(paths),
         commitLocation: (DataRootMigrationTarget t) async {
           if (failCommit) throw const FileSystemException('injected');
-          dataRoot = t.dataRootPrefValue;
+          await setDataRoot(t.dataRootPrefValue);
         },
       ),
     );
@@ -144,34 +161,149 @@ void main() {
       migrate((defaultDocs, platform), picked, failCommit: true),
       throwsA(isA<DataRootMigrationException>()),
     );
-    dataRoot = p.dirname(pickedSupport.path);
+    await setDataRoot(p.dirname(pickedSupport.path));
     await restorePlatformFixedEntriesAtStartup();
     expect(snapshot(platform), <String, String>{'fushi.db': 'db'});
   });
 
-  test('升级前就在用的数据根：记成用过的；迁走再迁回，那里的还能移回', () async {
-    dataRoot = p.dirname(pickedSupport.path);
-    writeAll(pickedSupport, <String, String>{'fushi.db': 'db'});
-    await restorePlatformFixedEntriesAtStartup();
-    final DataRootProvenance provenance = await DataRootProvenance.load();
-    expect(provenance.isUsed(pickedSupport.path), isTrue);
-
-    picked.documentsRoot.createSync();
-    await migrate((picked.documentsRoot, pickedSupport), home());
+  test('升级步骤只认当时正在用的那个；做过之后再出现的没登记的数据根不认', () async {
     writeAll(pickedSupport, _foreign);
-    final List<String> left = await migrate((defaultDocs, platform), picked);
+    await upgradeOn(pickedSupport);
     expect(
       at(platform, 'browser_extension_crx.key').readAsStringSync(),
       _foreign['browser_extension_crx.key'],
     );
-    expect(snapshot(platform).values, isNot(contains('evil')));
-    expect(left, contains(p.join(pickedSupport.path, 'voice_hook_runtime')));
+
+    at(platform, 'browser_extension_crx.key').deleteSync();
+    at(platform, 'ankimobile_imported_expressions.json').deleteSync();
+    at(platform, 'fushi-browser-extension.crx').deleteSync();
+    final Directory other = Directory(p.join(tmp.path, 'other', 'support'));
+    writeAll(other, _foreign);
+    await setDataRoot(p.dirname(other.path));
+    await expectNothingImported();
+  });
+
+  test('全新安装升级步骤先跑完，安装器随后选的陌生目录不会被认成用过', () async {
+    await restorePlatformFixedEntriesAtStartup();
+    await setDataRoot(p.dirname(pickedSupport.path));
+    writeAll(pickedSupport, _foreign);
+    await expectNothingImported();
+  });
+
+  test('先登记成未核实的目录，升级步骤不改口', () async {
+    await (await DataRootProvenance.load()).adopt(pickedSupport.path);
+    writeAll(pickedSupport, _foreign);
+    await setDataRoot(p.dirname(pickedSupport.path));
+    await expectNothingImported();
+  });
+
+  test('升级时盘没接上：留到接上那次再登记，其间换选的目录不算', () async {
+    final Directory late = Directory(p.join(tmp.path, 'usb', 'support'));
+    await upgradeOn(late);
+    writeAll(late, _foreign);
+    await restorePlatformFixedEntriesAtStartup();
+    expect(at(platform, 'browser_extension_crx.key').existsSync(), isTrue);
+  });
+
+  group('绑定目录身份，不只是路径', () {
+    setUp(() async {
+      writeAll(pickedSupport, <String, String>{'fushi.db': 'db'});
+      await upgradeOn(pickedSupport);
+      expect(at(pickedSupport, marker).existsSync(), isTrue);
+    });
+
+    test('同一路径换了内容：没有标记或标记不对都不认，换回来又认', () async {
+      final String id = at(pickedSupport, marker).readAsStringSync();
+      at(pickedSupport, marker).deleteSync();
+      writeAll(pickedSupport, _foreign);
+      await expectNothingImported();
+      at(pickedSupport, marker).writeAsStringSync('0' * 32);
+      await expectNothingImported();
+      at(pickedSupport, marker).writeAsStringSync(id);
+      await restorePlatformFixedEntriesAtStartup();
+      expect(at(platform, 'browser_extension_crx.key').existsSync(), isTrue);
+    });
+
+    test('标记连同目录被拷到别处：那里的路径没登记，不认', () async {
+      final Directory copy = Directory(p.join(tmp.path, 'copy', 'support'));
+      writeAll(copy, <String, String>{
+        ..._foreign,
+        marker: at(pickedSupport, marker).readAsStringSync(),
+      });
+      await setDataRoot(p.dirname(copy.path));
+      await expectNothingImported();
+    });
+
+    test('解析出的位置与偏好里写的不是同一个目录：不认', () async {
+      await setDataRoot(p.join(tmp.path, 'elsewhere'));
+      final ConfirmedDataRoot? root = await (await DataRootProvenance.load())
+          .confirm(support: pickedSupport, platform: platform, isCurrent: true);
+      expect(root, isNull);
+    });
+
+    test('标记不随数据根搬走；迁走、处理完后撤销登记，再选它只列出', () async {
+      picked.documentsRoot.createSync();
+      final DataRootMigrationTarget next = DataRootMigrationTarget.customRoot(
+        p.join(tmp.path, 'next'),
+      );
+      await migrate((picked.documentsRoot, pickedSupport), next);
+      expect(at(next.supportRoot, marker).existsSync(), isFalse);
+      expect(at(next.supportRoot, 'fushi.db').existsSync(), isTrue);
+      expect(at(pickedSupport, marker).existsSync(), isFalse);
+      expect((await DataRootProvenance.load()).knownSupportRoots, <String>[
+        next.supportRoot.path,
+      ]);
+
+      writeAll(pickedSupport, _foreign);
+      final List<String> left = await migrate((
+        next.documentsRoot,
+        next.supportRoot,
+      ), picked);
+      expect(left, hasLength(_foreign.length));
+      await expectNothingImported();
+    });
+
+    test('只剩标记的目录，迁移预检与引擎校验都不当成已有数据', () async {
+      final DataRootMigrationTarget next = DataRootMigrationTarget.customRoot(
+        p.join(tmp.path, 'next'),
+      );
+      writeAll(next.supportRoot, <String, String>{marker: 'stale'});
+      expect(dataRootSupportHasData(next.supportRoot.path), isFalse);
+      picked.documentsRoot.createSync();
+      await migrate((picked.documentsRoot, pickedSupport), next);
+      expect(at(next.supportRoot, 'fushi.db').existsSync(), isTrue);
+    });
+  });
+
+  test('解析出的旧根与登记的未核实路径写法不同（链接指过去的）：迁走时照样不导入', () async {
+    writeAll(pickedSupport, <String, String>{..._foreign, 'fushi.db': 'db'});
+    picked.documentsRoot.createSync();
+    await (await DataRootProvenance.load()).adopt(pickedSupport.path);
+    await setDataRoot(p.dirname(pickedSupport.path));
+    final String alias = p.join(tmp.path, 'alias');
+    if (Platform.isWindows) {
+      final ProcessResult made = Process.runSync('cmd', <String>[
+        '/c',
+        'mklink',
+        '/J',
+        alias,
+        p.dirname(pickedSupport.path),
+      ]);
+      expect(made.exitCode, 0);
+    } else {
+      Link(alias).createSync(p.dirname(pickedSupport.path));
+    }
+    final List<String> left = await migrate((
+      Directory(p.join(alias, 'documents')),
+      Directory(p.join(alias, 'support')),
+    ), home());
+    expect(snapshot(platform), <String, String>{'fushi.db': 'db'});
+    expect(left, hasLength(_foreign.length));
   });
 
   test('误搬走的扩展不搬回代码，启动刷新从内置资产重建，.crx 由旧钥重签', () async {
-    dataRoot = p.dirname(pickedSupport.path);
     writeAll(pickedSupport, _foreign);
-    await restorePlatformFixedEntriesAtStartup();
+    await upgradeOn(pickedSupport);
     await refreshBundledBrowserExtensionIfStale(
       serverConfig: const BrowserExtensionServerConfig(
         host: '127.0.0.1',
@@ -205,9 +337,12 @@ void main() {
       ..writeAsBytesSync(codec.encode(entries));
     final DataRootProvenance provenance = await DataRootProvenance.load();
     final Directory earlier = Directory(p.join(tmp.path, 'earlier', 'support'));
-    await provenance.recordUsed(earlier.path);
-    await provenance.adopt(pickedSupport.path);
     seal(at(earlier, _secrets), <String, String>{key: 'pw'});
+    await provenance.adopt(earlier.path);
+    await provenance.adopt(pickedSupport.path);
+    // 确认没有：上一级列得出来，里面没有它。
+    Directory(p.join(tmp.path, 'emptied')).createSync();
+    await provenance.adopt(p.join(tmp.path, 'emptied', 'support'));
     final File mixed = at(pickedSupport, _secrets);
     seal(mixed, <String, String>{key: 'pw', 'other': 'keep'});
     final File live = at(platform, _secrets);
@@ -225,10 +360,35 @@ void main() {
     });
     expect(codec.decode(live.readAsBytesSync()), <String, String>{'b': '2'});
     expect(unreadable.existsSync(), isTrue);
+  }, skip: Platform.isWindows ? false : '只有 Windows 有这个文件');
 
-    // 重启后也不会从旧文件里复活。
-    dataRoot = p.dirname(earlier.path);
+  test('忘记全部密码时移动盘没插：说出那个位置；插回来也不复活，之后新存的不受影响', () async {
+    const WindowsSecureStorageFile codec = WindowsSecureStorageFile();
+    const String prefix = archivePasswordKeyPrefix;
+    final Directory root = Directory(p.join(tmp.path, 'usb'));
+    final Directory usb = Directory(p.join(root.path, 'support'));
+    writeAll(usb, <String, String>{'fushi.db': 'db'});
+    await upgradeOn(usb);
+    at(
+      usb,
+      _secrets,
+    ).writeAsBytesSync(codec.encode(<String, String>{'${prefix}old': 'pw'}));
+    final Directory away = root.renameSync(p.join(tmp.path, 'unplugged'));
+
+    final ({int cleared, List<String> kept}) result =
+        await forgetAllArchivePasswords(vault: _EmptyVault());
+    expect(result.cleared, 0);
+    expect(result.kept, <String>[at(usb, _secrets).path]);
+
+    away.renameSync(root.path);
+    final File live = at(platform, _secrets)
+      ..writeAsBytesSync(
+        codec.encode(<String, String>{'${prefix}new': 'saved later'}),
+      );
     await restorePlatformFixedEntriesAtStartup();
-    expect(codec.decode(live.readAsBytesSync()), <String, String>{'b': '2'});
+    expect(codec.decode(live.readAsBytesSync()), <String, String>{
+      '${prefix}new': 'saved later',
+    });
+    expect(at(usb, _secrets).existsSync(), isFalse);
   }, skip: Platform.isWindows ? false : '只有 Windows 有这个文件');
 }

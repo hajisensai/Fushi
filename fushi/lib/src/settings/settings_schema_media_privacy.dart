@@ -199,7 +199,7 @@ Future<void> _clearArchivePasswords(SettingsContext settingsContext) async {
         : ToastSeverity.success,
   );
   if (result.kept.isEmpty || !settingsContext.context.mounted) return;
-  await showSecureStorageFilesDialog(
+  await showStoragePathsDialog(
     context: settingsContext.context,
     title: t.archive_password_leftover_title,
     body: t.archive_password_leftover_body(items: result.kept.join('\n')),

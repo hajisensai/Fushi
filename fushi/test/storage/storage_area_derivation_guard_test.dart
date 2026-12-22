@@ -1213,7 +1213,11 @@ const DerivationCounts _packageScratch = <String, Map<String, int>>{
 /// 根自己的布局，不是根下面的区域：`AppPaths` 从平台目录 / 数据根解析出 documents 根与
 /// support 根（容器目录 `Fushi` / 旧名 `Hibiki`、数据根下的 `documents` / `support` 两半、
 /// 老安装扁平布局的存量搬迁）。这些段决定「根在哪」，登记表登记的是根下面有什么。
+/// `platformFixedLeftovers` 拿磁盘上列出来、登记表认得的名字去另一个根里找同名项。
 const DerivationCounts _rootLayout = <String, Map<String, int>>{
+  'lib/src/storage/platform_fixed_restore.dart': <String, int>{
+    'platformFixedLeftovers（表达式）': 1,
+  },
   'lib/src/storage/app_paths.dart': <String, int>{
     'AppPaths.androidInternalLibraryCandidates（表达式）': 1,
     'AppPaths.androidInternalDocumentsRoot（表达式）': 1,

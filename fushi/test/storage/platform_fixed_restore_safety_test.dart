@@ -7,11 +7,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage_windows/flutter_secure_storage_windows.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/privacy/media_lock_auth.dart';
+import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/data_root_migrator.dart';
+import 'package:fushi/src/storage/data_root_provenance.dart';
 import 'package:fushi/src/storage/platform_fixed_restore.dart';
 import 'package:fushi/src/storage/secure_storage_file.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart';
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// BUG-6372：恢复误搬的平台固定项时，任何情形都不能把唯一一份弄没。
 
@@ -77,8 +80,7 @@ void main() {
         writeAll();
         linkDirectory(platform.path, support.path);
         await restorePlatformFixedEntries(
-          from: support,
-          to: platform,
+          ConfirmedDataRoot.forTesting(support: support, platform: platform),
           hooks: PlatformFixedRestoreHooks(forceCopy: copy),
         );
         expectAllIn(support);
@@ -91,7 +93,9 @@ void main() {
       platform.createSync();
       files.forEach((String rel, String text) => write(platform, rel, text));
       linkDirectory(support.path, platform.path);
-      await restorePlatformFixedEntries(from: support, to: platform);
+      await restorePlatformFixedEntries(
+        ConfirmedDataRoot.forTesting(support: support, platform: platform),
+      );
       expectAllIn(platform);
     });
 
@@ -102,7 +106,9 @@ void main() {
         linkDirectory(p.join(platform.path, name), p.join(support.path, name));
       }
       at(support, 'updates/setup.exe').deleteSync();
-      await restorePlatformFixedEntries(from: support, to: platform);
+      await restorePlatformFixedEntries(
+        ConfirmedDataRoot.forTesting(support: support, platform: platform),
+      );
       write(platform, 'updates/setup.exe', 'setup');
       expectAllIn(platform);
       expect(at(support, 'logs/error_log.txt').readAsStringSync(), 'log');
@@ -119,7 +125,9 @@ void main() {
           p.join(platform.path, name),
         ).createSync(p.join(support.path, name));
       }
-      await restorePlatformFixedEntries(from: support, to: platform);
+      await restorePlatformFixedEntries(
+        ConfirmedDataRoot.forTesting(support: support, platform: platform),
+      );
       for (final String name in <String>[
         _key,
         'ankimobile_imported_expressions.json',
@@ -135,6 +143,14 @@ void main() {
       final Directory docs = Directory(p.join(tmp.path, 'root', 'documents'));
       write(docs, 'fushi_books/a.html', 'book');
       linkDirectory(platform.path, support.path);
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        AppPaths.dataRootPrefKey: p.dirname(support.path),
+      });
+      final DataRootProvenance provenance = await DataRootProvenance.load();
+      await provenance.registerLegacyRootOnce(
+        support: support,
+        platform: platform,
+      );
       final DataRootMigrationTarget target = DataRootMigrationTarget.customRoot(
         p.join(tmp.path, 'next'),
       );
@@ -143,6 +159,7 @@ void main() {
           oldDocumentsRoot: docs,
           oldSupportRoot: support,
           platformSupportRoot: platform,
+          provenance: provenance,
           target: target,
           documentsTopLevelIncludeNames: null,
           commitLocation: (DataRootMigrationTarget _) async {},
@@ -221,7 +238,9 @@ void main() {
     write(support, 'shared/real.txt', 'real');
     Link(p.join(support.path, 'window_icons')).createSync('shared');
     platform.createSync();
-    await restorePlatformFixedEntries(from: support, to: platform);
+    await restorePlatformFixedEntries(
+      ConfirmedDataRoot.forTesting(support: support, platform: platform),
+    );
     expect(at(platform, 'window_icons/real.txt').readAsStringSync(), 'real');
     expect(at(support, 'shared/real.txt').readAsStringSync(), 'real');
     // 两条链接指着同一样东西：按「同一份」保守处理，旧的那条留着，不影响使用。
@@ -237,8 +256,7 @@ void main() {
     write(support, 'ankimobile_imported_expressions.json', '[1]');
     write(platform, 'ankimobile_imported_expressions.json', '[1]');
     final PlatformFixedRestoreReport report = await restorePlatformFixedEntries(
-      from: support,
-      to: platform,
+      ConfirmedDataRoot.forTesting(support: support, platform: platform),
     );
     expect(support.listSync(), isEmpty);
     expect('$report', contains(at(support, _key).path));
@@ -261,7 +279,9 @@ void main() {
       write(support, _key, _oldKey);
       platform.createSync();
       at(platform, _key).writeAsBytesSync(invalid);
-      await restorePlatformFixedEntries(from: support, to: platform);
+      await restorePlatformFixedEntries(
+        ConfirmedDataRoot.forTesting(support: support, platform: platform),
+      );
       expect(at(platform, _key).readAsStringSync(), _oldKey);
       expect(keysIn(platform), hasLength(2));
       expect(
@@ -273,7 +293,9 @@ void main() {
     test('旧钥无效、平台目录没有 → 不占用现用位置', () async {
       platform.createSync();
       at(support, _key).writeAsBytesSync(invalid);
-      await restorePlatformFixedEntries(from: support, to: platform);
+      await restorePlatformFixedEntries(
+        ConfirmedDataRoot.forTesting(support: support, platform: platform),
+      );
       expect(at(platform, _key).existsSync(), isFalse);
       expect(keysIn(platform).single, invalid);
     });
@@ -284,8 +306,7 @@ void main() {
     write(support, 'logs/sub/b.txt', 'good');
     platform.createSync();
     final PlatformFixedRestoreReport report = await restorePlatformFixedEntries(
-      from: support,
-      to: platform,
+      ConfirmedDataRoot.forTesting(support: support, platform: platform),
       hooks: PlatformFixedRestoreHooks(
         forceCopy: true,
         onStep: (PlatformFixedRestoreStep step, String path) {
@@ -328,8 +349,10 @@ void main() {
         });
         final PlatformFixedRestoreReport report =
             await restorePlatformFixedEntries(
-              from: support,
-              to: platform,
+              ConfirmedDataRoot.forTesting(
+                support: support,
+                platform: platform,
+              ),
               hooks: PlatformFixedRestoreHooks(forceCopy: copy),
             );
         const Map<String, String> merged = <String, String>{
@@ -344,7 +367,9 @@ void main() {
         expect('$report', isNot(contains('-pw')));
         expect('$report', isNot(contains('archive_password')));
 
-        await restorePlatformFixedEntries(from: support, to: platform);
+        await restorePlatformFixedEntries(
+          ConfirmedDataRoot.forTesting(support: support, platform: platform),
+        );
         expect(open(at(platform, _secrets)), merged);
       });
     }
@@ -368,7 +393,9 @@ void main() {
       await plugin.write(key: 'b', value: '密码', options: options);
       expect(open(at(platform, _secrets)), <String, String>{'b': '密码'});
       seal(support, <String, String>{'a': '旧密码'});
-      await restorePlatformFixedEntries(from: support, to: platform);
+      await restorePlatformFixedEntries(
+        ConfirmedDataRoot.forTesting(support: support, platform: platform),
+      );
       expect(await plugin.readAll(options: options), <String, String>{
         'a': '旧密码',
         'b': '密码',
@@ -391,8 +418,10 @@ void main() {
           bool killed = false;
           try {
             await restorePlatformFixedEntries(
-              from: support,
-              to: platform,
+              ConfirmedDataRoot.forTesting(
+                support: support,
+                platform: platform,
+              ),
               hooks: PlatformFixedRestoreHooks(
                 forceCopy: copy,
                 onStep: (PlatformFixedRestoreStep step, String path) {
@@ -407,7 +436,9 @@ void main() {
           }
           if (!killed) break;
           expect(open(at(platform, _secrets))!['b'], '2', reason: '第 $k 步');
-          await restorePlatformFixedEntries(from: support, to: platform);
+          await restorePlatformFixedEntries(
+            ConfirmedDataRoot.forTesting(support: support, platform: platform),
+          );
           expect(open(at(platform, _secrets)), <String, String>{
             'a': '1',
             'b': '2',
@@ -424,8 +455,7 @@ void main() {
       seal(platform, <String, String>{'b': '2'});
       final PlatformFixedRestoreReport report =
           await restorePlatformFixedEntries(
-            from: support,
-            to: platform,
+            ConfirmedDataRoot.forTesting(support: support, platform: platform),
             hooks: PlatformFixedRestoreHooks(
               onStep: (PlatformFixedRestoreStep step, String _) {
                 if (step != PlatformFixedRestoreStep.place) return;
@@ -445,7 +475,9 @@ void main() {
       const String throttle = MediaLockThrottle.storageKey;
       seal(support, <String, String>{throttle: 'stale', 'a': '1'});
       seal(platform, <String, String>{'b': '2'});
-      await restorePlatformFixedEntries(from: support, to: platform);
+      await restorePlatformFixedEntries(
+        ConfirmedDataRoot.forTesting(support: support, platform: platform),
+      );
       expect(open(at(platform, _secrets)), <String, String>{
         'a': '1',
         'b': '2',
@@ -453,7 +485,9 @@ void main() {
 
       seal(support, <String, String>{throttle: 'stale', 'c': '3'});
       seal(platform, <String, String>{throttle: 'active', 'b': '2'});
-      await restorePlatformFixedEntries(from: support, to: platform);
+      await restorePlatformFixedEntries(
+        ConfirmedDataRoot.forTesting(support: support, platform: platform),
+      );
       expect(open(at(platform, _secrets)), <String, String>{
         throttle: 'active',
         'b': '2',
@@ -464,7 +498,9 @@ void main() {
     test('旧的解不开：两边都原样保留；平台目录没有也不放进去（插件会删掉它）', () async {
       write(support, _secrets, 'another user sealed this');
       platform.createSync();
-      await restorePlatformFixedEntries(from: support, to: platform);
+      await restorePlatformFixedEntries(
+        ConfirmedDataRoot.forTesting(support: support, platform: platform),
+      );
       expect(at(platform, _secrets).existsSync(), isFalse);
       expect(
         at(support, _secrets).readAsStringSync(),
@@ -472,15 +508,42 @@ void main() {
       );
 
       seal(platform, <String, String>{'b': '2'});
-      await restorePlatformFixedEntries(from: support, to: platform);
+      await restorePlatformFixedEntries(
+        ConfirmedDataRoot.forTesting(support: support, platform: platform),
+      );
       expect(open(at(platform, _secrets)), <String, String>{'b': '2'});
       expect(at(support, _secrets).existsSync(), isTrue);
     });
 
+    for (final bool withLive in <bool>[false, true]) {
+      test('忘记过全部密码 → 旧文件里的密码不带回来（现用文件${withLive ? '有' : '没有'}）', () async {
+        const String prefix = archivePasswordKeyPrefix;
+        seal(support, <String, String>{'${prefix}a': 'old-pw', 'other': '1'});
+        platform.createSync();
+        if (withLive) {
+          seal(platform, <String, String>{'${prefix}new': 'saved later'});
+        }
+        await restorePlatformFixedEntries(
+          ConfirmedDataRoot.forTesting(
+            support: support,
+            platform: platform,
+            archivePasswordsForgotten: true,
+          ),
+        );
+        expect(open(at(platform, _secrets)), <String, String>{
+          'other': '1',
+          if (withLive) '${prefix}new': 'saved later',
+        });
+        expect(support.listSync(), isEmpty);
+      });
+    }
+
     test('在用的解不开、旧的解得开 → 旧的归位，坏的改名留着', () async {
       seal(support, <String, String>{'a': '1'});
       write(platform, _secrets, 'garbage');
-      await restorePlatformFixedEntries(from: support, to: platform);
+      await restorePlatformFixedEntries(
+        ConfirmedDataRoot.forTesting(support: support, platform: platform),
+      );
       expect(open(at(platform, _secrets)), <String, String>{'a': '1'});
       expect(asides().single.readAsStringSync(), 'garbage');
     });

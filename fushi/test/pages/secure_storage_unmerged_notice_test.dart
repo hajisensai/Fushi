@@ -27,16 +27,16 @@ void main() {
       channel,
       (MethodCall call) async => platform.path,
     );
-    AppPaths.debugDataRootReader = () async => p.dirname(support.path);
     addTearDown(() {
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         channel,
         null,
       );
-      AppPaths.debugDataRootReader = null;
       tmp.deleteSync(recursive: true);
     });
-    SharedPreferences.setMockInitialValues(<String, Object>{});
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      AppPaths.dataRootPrefKey: p.dirname(support.path),
+    });
 
     late BuildContext context;
     await tester.pumpWidget(

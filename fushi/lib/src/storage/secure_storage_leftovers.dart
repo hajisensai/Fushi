@@ -1,85 +1,110 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fushi/src/media/privacy/media_lock_auth.dart'
     show MediaLockThrottle;
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/data_root_provenance.dart';
-import 'package:fushi/src/storage/platform_fixed_restore.dart';
 import 'package:fushi/src/storage/secure_storage_file.dart';
+import 'package:fushi/src/storage/storage_entity_identity.dart';
 
-/// 清掉加密存储**旧文件**里以 [keyPrefix] 开头的键：插件只管现用那一份，旧版误搬后没能合并
-/// 回来的（BUG-6372）还留在数据根或平台目录里。用户说「忘掉」时不能漏掉它们，否则密码还在
-/// 盘上，之后合并成功还会自己回来。
+/// 持久记下「忘记过全部密码」：清除时够不着的旧文件（移动盘没插）以后合并时会丢掉里面的
+/// 密码，不会自己回来。必须先于清除；记不下来就抛，调用方不得当作已经清除。
+Future<void> recordArchivePasswordsForgotten() async {
+  final SharedPreferences prefs = await SharedPreferences.getInstance();
+  if (!await prefs.setBool(archivePasswordsForgottenPrefKey, true)) {
+    throw const FileSystemException('cannot record the request');
+  }
+}
+
+/// 用户要忘掉记住的压缩包密码：清掉加密存储**旧文件**里的。插件只管现用那一份，旧版误搬后
+/// 没能合并回来的（BUG-6372）还留在数据根或平台目录里，不处理的话密码还在盘上。
 ///
-/// 返回清掉几个键，以及解不开、动不了的文件（`kept`）：不知道里面是什么，不删，由调用方告诉
-/// 用户还有这一份。数据根所在的盘没接上时也列出来。
-Future<({int cleared, List<String> kept})> forgetSecretsInLeftovers({
-  required String keyPrefix,
-}) async {
+/// 返回清掉几个，以及 `kept`：解不开、删不掉、或那个位置这次读不到的——不能当作没有，由
+/// 调用方告诉用户。
+Future<({int cleared, List<String> kept})>
+forgetArchivePasswordsInLeftovers() async {
+  final SharedPreferences prefs = await SharedPreferences.getInstance();
   final Directory platform = await AppPaths.platformSupportRootDirectory();
   final String live = AppStorageArea.secureStorage.pathUnder(platform.path);
-  final DataRootProvenance provenance = await DataRootProvenance.load();
+  final String? configured = prefs.getString(AppPaths.dataRootPrefKey);
   final Set<String> roots = <String>{
-    platform.path,
-    (await AppPaths.supportRootDirectory()).path,
-    ...provenance.knownSupportRoots,
+    if (configured != null && configured.trim().isNotEmpty)
+      p.join(configured, AppPaths.dataRootSupportChild),
+    ...DataRootProvenance(prefs).knownSupportRoots,
   };
   int cleared = 0;
   final List<String> kept = <String>[];
-  for (final String root in roots) {
-    final String expected = AppStorageArea.secureStorage.pathUnder(root);
-    try {
-      if (!await _exists(root)) {
-        if (!await _exists(p.rootPrefix(root))) kept.add(expected);
+  for (final (String root, List<FileSystemEntity>? entries)
+      in <(String, List<FileSystemEntity>?)>[
+        (platform.path, await _list(platform.path)),
+        for (final String root in roots) (root, await _listSupportRoot(root)),
+      ]) {
+    if (entries == null) {
+      kept.add(AppStorageArea.secureStorage.pathUnder(root));
+      continue;
+    }
+    for (final FileSystemEntity e in entries) {
+      if (platformFixedAreaOf(p.basename(e.path)) !=
+              AppStorageArea.secureStorage ||
+          p.equals(e.path, live)) {
         continue;
       }
-      await for (final FileSystemEntity e in Directory(
-        root,
-      ).list(followLinks: false)) {
-        if (platformFixedAreaOf(p.basename(e.path)) !=
-            AppStorageArea.secureStorage) {
-          continue;
-        }
-        if (p.equals(e.path, live) ||
-            (await File(live).exists() &&
-                await isSameStorageEntity(e.path, live))) {
-          continue;
-        }
-        final int? removed = await _forgetIn(e, keyPrefix);
-        if (removed == null) {
-          kept.add(e.path);
-        } else {
-          cleared += removed;
-        }
+      final int? removed = await _forgetIn(e, live);
+      if (removed == null) {
+        kept.add(e.path);
+      } else {
+        cleared += removed;
       }
-    } on FileSystemException {
-      kept.add(expected);
     }
   }
   return (cleared: cleared, kept: kept);
 }
 
-/// 数据根可能在断开的网络盘上，不能一直等。
-Future<bool> _exists(String directory) => Directory(
-  directory,
-).exists().timeout(const Duration(seconds: 2), onTimeout: () => false);
-
-/// 从 [entity] 里删掉以 [prefix] 开头的键，返回删了几个；解不开 / 删不掉为 null。剩下的若
-/// 只有隐私锁的冷却记录（合并时本来就作废），整个文件一起删。
-Future<int?> _forgetIn(FileSystemEntity entity, String prefix) async {
-  final SecureStorageFileCodec? codec = SecureStorageFileCodec.forPlatform();
-  if (entity is! File || codec == null) return null;
+/// 列 [directory] 的顶层；列不出来（不存在、没权限、断开的网络盘限时没回应）为 null。
+Future<List<FileSystemEntity>?> _list(String directory) async {
   try {
+    return await Directory(
+      directory,
+    ).list(followLinks: false).toList().timeout(const Duration(seconds: 2));
+  } on FileSystemException {
+    return null;
+  } on TimeoutException {
+    return null;
+  }
+}
+
+/// 列某个数据根的 support 目录。空表 = 确认没有这个目录；null = 不知道。`exists()` 对没接上的
+/// 盘、没权限的目录同样答 false，所以只有上一级列得出来、里面又没有它，才算确认没有。
+Future<List<FileSystemEntity>?> _listSupportRoot(String support) async {
+  final List<FileSystemEntity>? siblings = await _list(p.dirname(support));
+  if (siblings == null) return null;
+  return siblings.any((FileSystemEntity e) => p.equals(e.path, support))
+      ? _list(support)
+      : const <FileSystemEntity>[];
+}
+
+/// 从 [entity] 里删掉记住的压缩包密码，返回删了几个；解不开 / 删不掉为 null。它就是现用的
+/// [live]（链接过去的）时不动，插件已经清过了。剩下的若只有隐私锁的冷却记录（合并时本来就作废），整个文件一起删。
+Future<int?> _forgetIn(FileSystemEntity entity, String live) async {
+  final SecureStorageFileCodec? codec = SecureStorageFileCodec.forPlatform();
+  try {
+    if (await File(live).exists() &&
+        await isSameStorageEntity(entity.path, live)) {
+      return 0;
+    }
+    if (entity is! File || codec == null) return null;
     final Map<String, String>? entries = codec.decode(
       await entity.readAsBytes(),
     );
     if (entries == null) return null;
     final Map<String, String> rest = <String, String>{
       for (final MapEntry<String, String> e in entries.entries)
-        if (!e.key.startsWith(prefix)) e.key: e.value,
+        if (!e.key.startsWith(archivePasswordKeyPrefix)) e.key: e.value,
     };
     if (rest.keys.every((String k) => k == MediaLockThrottle.storageKey)) {
       await entity.delete();

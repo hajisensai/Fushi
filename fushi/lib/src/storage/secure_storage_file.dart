@@ -5,6 +5,12 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+/// 记住的压缩包密码在加密存储里的键前缀。
+const String archivePasswordKeyPrefix = 'archive_password_v1_';
+
+/// 用户「忘记全部密码」过（平台偏好，bool）；一旦置位不再清除。
+const String archivePasswordsForgottenPrefKey = 'archive_passwords_forgotten';
+
 /// 系统加密存储落盘文件的编解码。只有 Windows 有这样一个文件（见
 /// [WindowsSecureStorageFile]）：macOS / iOS 用钥匙串、Linux 用 libsecret、Android 用自己的
 /// 偏好文件，都不在平台 support 目录里，数据根迁移从来碰不到。

@@ -12,6 +12,8 @@
   "data_storage_change_button": "تغيير الموقع",
   "data_storage_change_confirm_body": "سينقل Fushi جميع بياناتك إلى المجلد الجديد ثم يُعيد التشغيل. لا تغلق التطبيق أثناء النقل.",
   "data_storage_change_confirm_title": "تغيير موقع تخزين البيانات؟",
+  "data_storage_installer_root_failed_body": "Your data is stored in the default location instead. You can change it in Settings.\n${path}",
+  "data_storage_installer_root_failed_title": "The data folder chosen during setup could not be used",
   "data_storage_library_content_missing_body": "اختفت ملفات ${missing} من أصل ${total} عنصر في مكتبتك (كتب أو مانغا أو كتب صوتية أو ترجمات). لم يحذف Fushi أي شيء: لا تزال موجودة في قائمة مكتبتك، ويُحتفظ بتقدم قراءتك وإشاراتك المرجعية وملاحظاتك. إن كانت من مجلد مصدر، فأعد فحصه لاستعادتها؛ وإلا فاستعدها من المزامنة أو استورد الملفات مرة أخرى. يُرجى أيضًا إرسال سجلاتك إلينا لنعرف ما الذي أزالها.",
   "data_storage_library_content_missing_feedback_body": "عثر Fushi على عناصر في المكتبة اختفت ملفاتها بينما لا تزال موجودة في قاعدة البيانات. هل نظّفت التخزين، أو استخدمت مدير ملفات أو كمبيوتر، أو استعدت نسخة احتياطية مؤخرًا؟ التفاصيل:",
   "data_storage_library_content_missing_feedback_title": "ملفات المكتبة مفقودة جزئيًا",

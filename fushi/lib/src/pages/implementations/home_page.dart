@@ -135,6 +135,8 @@ import 'package:fushi/src/profile/profile_view_model.dart'
     show profileRepositoryProvider;
 import 'package:fushi/src/pages/implementations/overwrite_snapshot_notice.dart'
     show maybeShowOverwriteSnapshotNotice;
+import 'package:fushi/src/pages/implementations/installer_data_root_notice.dart'
+    show maybeShowInstallerDataRootNotice;
 import 'package:fushi/src/pages/implementations/secure_storage_unmerged_notice.dart'
     show maybeShowSecureStorageUnmergedNotice;
 import 'package:fushi/src/pages/implementations/android_storage_move_prompt.dart'
@@ -780,6 +782,9 @@ class _HomePageState extends BasePageState<HomePage>
           appModel: appModelNoUpdate,
         );
       }
+
+      // 安装时选的数据目录没能用上：趁还没存进多少数据就告诉用户。
+      if (mounted) await maybeShowInstallerDataRootNotice(context: context);
 
       // BUG-6372：旧版迁移误搬走的加密存储解不开、合并不回来，告诉用户文件在哪。
       if (mounted) await maybeShowSecureStorageUnmergedNotice(context: context);
