@@ -33,6 +33,8 @@ import 'package:fushi_core/fushi_core.dart'
         VideoMetadataWorkRow,
         kActivityMediaVideo,
         runIsolateWithRoots;
+import 'package:fushi_engine/media/video/iptv/iptv_channel_lineup.dart'
+    show isLiveIptvBook;
 import 'package:fushi_engine/media/collections/remote_series_overlay.dart';
 import 'package:fushi_engine/stats/stat_facts.dart'
     show StatRecency, loadStatRecency;
@@ -202,6 +204,9 @@ List<VideoContinueCandidate> selectVideoContinueCandidates({
   final List<RemoteVideoInfo> looseRemote = <RemoteVideoInfo>[];
   for (final VideoBookRow book in local) {
     if (inputs.excludedUids.contains(book.bookUid)) continue;
+    // 直播频道没有「看到哪」可续，也没有下一集：最近看过的台在 IPTV 页里列
+    // （`IptvChannelLineup.recent`）。
+    if (isLiveIptvBook(book)) continue;
     final int? cid = inputs.collectionIdByUid[book.bookUid];
     if (cid != null && inputs.collectionsById.containsKey(cid)) {
       grouped

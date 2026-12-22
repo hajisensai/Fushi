@@ -232,6 +232,25 @@ String nativeOpenFailureDiagnosis(String? lastPlayerError) {
   return upstream == null ? base : '$base; relayUpstream=$upstream';
 }
 
+/// 播放器的这条错误说的是不是「[mediaUrl] 打不开」（libmpv `Failed to open <url>.`）。
+///
+/// 同一路错误流里还有外挂字幕 / 音轨 / HLS 分片打不开，句式相同，所以要比地址：中继会改
+/// scheme 与端口（见 [nativePlaybackUri]），path 与 query 原样，只比这两样。
+bool isMediaOpenRefusal(String playerError, String mediaUrl) {
+  const String marker = 'Failed to open ';
+  final int at = playerError.indexOf(marker);
+  if (at < 0) return false;
+  String url = playerError.substring(at + marker.length).trim();
+  // mpv 的句子以「.」收尾，紧贴在 URL 后面。
+  if (url.endsWith('.')) url = url.substring(0, url.length - 1);
+  final Uri? refused = Uri.tryParse(url);
+  final Uri? media = Uri.tryParse(mediaUrl);
+  if (refused == null || media == null || refused.host.isEmpty) return false;
+  return refused.host == media.host &&
+      refused.path == media.path &&
+      refused.query == media.query;
+}
+
 /// Proxy environment for a native child. Clear inherited bypass rules because
 /// the relay applies the application's rules separately to every destination.
 Map<String, String> appNativeProxyEnvironment(Uri endpoint) => <String, String>{

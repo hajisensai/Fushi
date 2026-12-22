@@ -297,4 +297,26 @@ void main() {
       );
     });
   });
+
+  test('isMediaOpenRefusal：只认主媒体自己的地址打不开', () {
+    const String channel = 'https://tv.example/live/a.m3u8?token=1';
+    expect(isMediaOpenRefusal('Failed to open $channel.', channel), isTrue);
+    // 中继改了 scheme 与端口。
+    expect(
+      isMediaOpenRefusal(
+        'Failed to open http://tv.example:443/live/a.m3u8?token=1.',
+        channel,
+      ),
+      isTrue,
+    );
+    for (final String other in <String>[
+      'Failed to open https://tv.example/live/seg1.ts.',
+      'Failed to open https://cdn.example/live/a.m3u8?token=1.',
+      'Failed to open D:/subs/a.srt.',
+      'Could not open codec.',
+      '',
+    ]) {
+      expect(isMediaOpenRefusal(other, channel), isFalse, reason: other);
+    }
+  });
 }

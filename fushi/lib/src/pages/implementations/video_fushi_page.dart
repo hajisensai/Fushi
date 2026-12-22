@@ -286,7 +286,10 @@ import 'package:fushi/src/media/video/video_control_bar.dart';
 import 'package:fushi/src/media/video/video_top_bar_slots.dart';
 import 'package:fushi_engine/media/collections/collection_season_groups.dart';
 import 'package:fushi_engine/media/video/host_episode_index.dart';
+import 'package:fushi_engine/media/video/iptv/iptv_channel_lineup.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
+import 'package:fushi/src/media/video/iptv_unavailable_channels.dart';
 import 'package:fushi/src/media/video/url_stream_video.dart';
 import 'package:fushi/src/media/video/separated_audio_load_guard.dart';
 import 'package:fushi/src/media/video/session/video_episode_session.dart';
@@ -663,7 +666,7 @@ import 'package:fushi/src/utils/components/fushi_destructive_confirm_dialog.dart
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/net/app_native_proxy.dart'
-    show nativeOpenFailureDiagnosis;
+    show isMediaOpenRefusal, nativeOpenFailureDiagnosis;
 import 'package:fushi/src/utils/net/ffmpeg_relay_route.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_target.dart';
@@ -719,6 +722,7 @@ part 'video_fushi/companion.part.dart';
 part 'video_fushi/controller_lookup.part.dart';
 part 'video_fushi/study_stats.part.dart';
 part 'video_fushi/portrait.part.dart';
+part 'video_fushi/live_channel.part.dart';
 part 'video_fushi/live_chat.part.dart';
 part 'video_fushi/untimed_audio.part.dart';
 
@@ -1040,9 +1044,18 @@ class _PlaylistEpisodeRef {
     this.positionMs = 0,
     this.episodeNumber,
     this.siteUrl,
+    this.collectionId,
+    this.unavailable = false,
   });
   final String? bookUid;
   final String title;
+
+  /// 换到这一集时新页的合集上下文；null = 沿用本页的。只有频道列表跨合集
+  /// （[_VideoLiveChannel._loadChannelLineup]）才给。
+  final int? collectionId;
+
+  /// 上次打不开的直播频道。
+  final bool unavailable;
 
   /// 站点自己的剧集（Netflix metadata）里这一集的 watch 地址：网页档原地换集时同一个
   /// WebView 导航过去（[_WebVideoPlaybackController._siteUrlOf]；每集一本书的列表直接用
@@ -3819,6 +3832,18 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// [_currentEpisode] 只是它在列表里的位置，远端键不随它变（[RemoteVideoPlaybackBackend.episodeIdentity]）。
   bool _streamBookEpisodes = false;
 
+  /// 本页放的是直播频道（[_VideoLiveChannel]）。
+  bool _liveChannel = false;
+
+  /// 频道列表的分组名（分栏键 → 名字）。
+  Map<String, String> _channelGroupLabels = const <String, String>{};
+
+  /// 本次打开已经播出来过（「最近看过」已记）。
+  bool _livePlayRecorded = false;
+
+  /// 断流重连后已播出的拍数；null = 没有待观察的重连。
+  int? _liveReconnectTicks;
+
   /// 正在播的这一集在**它所属的书 / 流**里的集下标：单视频 / 本地合集 / 远端合集 / host
   /// 播放列表就是 [_currentEpisode]；每集一本书的列表里恒 0——那里 [_currentEpisode]
   /// 只是选集列表里的位置，列表晚到（长播放列表的后几批）、刷新重排、站内点出列表收起
@@ -5015,39 +5040,45 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       const Duration(milliseconds: _kNetworkMediaOpenGraceMs),
       () {
         _networkOpenDiagnoseTimer = null;
-        if (!mounted) return;
-        if (!identical(_controller ?? _pendingController, controller)) return;
-        if (!VideoPlayerController.shouldDiagnoseMediaNeverOpened(
-          mediaOpened: controller.mediaOpened,
-          isLocalFile: false,
-          alreadyFailed: _failed,
-          missingResource: _missingResource,
-          networkGraceElapsed: true,
-        )) {
-          return;
-        }
-        ErrorLogService.instance.log(
-          'VideoFushi.mediaNeverOpened',
-          'network stream never opened within '
-              '${2500 + _kNetworkMediaOpenGraceMs}ms '
-              '(duration/position stayed 0); '
-              '${nativeOpenFailureDiagnosis(_lastPlaybackErrorMessage)}',
-          StackTrace.current,
-        );
-        controller.removeListener(_promoteVideoReadyOnFirstFrame);
-        controller.addListener(_promoteVideoReadyOnFirstFrame);
-        setState(() {
-          _failed = true;
-          _failureHealsOnOpen = true;
-          _failReason = t.video_load_failed_not_opened;
-        });
-        if (widget.initialRemoteFavorite != null) {
-          _reportRemoteFavoriteUnavailable(
-            FavoriteVideoOriginFailure.playbackFailed,
-          );
-        }
+        _failNetworkStreamNeverOpened(controller);
       },
     );
+  }
+
+  /// 网络流「压根没打开」的落态：[controller] 仍是当前这一程的、媒体确实没打开、页面也没
+  /// 在别的失败态里，才置失败。
+  void _failNetworkStreamNeverOpened(VideoPlayerController controller) {
+    if (!mounted) return;
+    if (!identical(_controller ?? _pendingController, controller)) return;
+    if (!VideoPlayerController.shouldDiagnoseMediaNeverOpened(
+      mediaOpened: controller.mediaOpened,
+      isLocalFile: false,
+      alreadyFailed: _failed,
+      missingResource: _missingResource,
+      networkGraceElapsed: true,
+    )) {
+      return;
+    }
+    ErrorLogService.instance.log(
+      'VideoFushi.mediaNeverOpened',
+      'network stream never opened '
+          '(duration/position stayed 0); '
+          '${nativeOpenFailureDiagnosis(_lastPlaybackErrorMessage)}',
+      StackTrace.current,
+    );
+    controller.removeListener(_promoteVideoReadyOnFirstFrame);
+    controller.addListener(_promoteVideoReadyOnFirstFrame);
+    _markLiveChannelUnavailable();
+    setState(() {
+      _failed = true;
+      _failureHealsOnOpen = true;
+      _failReason = t.video_load_failed_not_opened;
+    });
+    if (widget.initialRemoteFavorite != null) {
+      _reportRemoteFavoriteUnavailable(
+        FavoriteVideoOriginFailure.playbackFailed,
+      );
+    }
   }
 
   /// [VideoPlayerController] 宽高流回调：首帧解码出画后即提升可见态。
@@ -5315,6 +5346,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 有列表上下文的流媒体书（合集里的流媒体书 / 从 YouTube 播放列表打开）：选集面板
       // 列出整份列表，每集一本书、换集换页（拍板台 zGXhhMAglH）。网页档 / 内置网页播放器 /
       // 内核播放三条路都用这同一份列表，所以在分流之前建。
+      _liveChannel = isLiveIptvBook(row);
       await _loadStreamBookEpisodes();
       if (!mounted || !session.isCurrent) return;
       // 网页视频站（Netflix / YouTube 页 / TVer……）在 Windows 上由站点自己的播放器播：
@@ -5414,6 +5446,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         // 失败原因必须进错误日志：页面上只有一句归类后的文案，YouTube 兜底链逐 client
         // 的原因（超时 / unplayable / 403）只在异常本身里。
         ErrorLogService.instance.log('VideoFushi.streamLaunch', e, stack);
+        _markLiveChannelUnavailable();
         if (mounted) {
           setState(() {
             _failed = true;
@@ -5843,7 +5876,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
           )
           ? interconnectHostOf(client)
           : null;
-      final int initialPositionMs = startHost != null
+      // 直播没有「上次看到哪」：任何断点都落在直播窗口之外。
+      final int initialPositionMs = _liveChannel
+          ? 0
+          : startHost != null
           ? await _remoteSessionFor(startHost).startPositionFor(
               startKey.uid,
               fallback: () async =>
@@ -6237,6 +6273,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 已作废的一程（用户在它取流 / 载入途中又换了集）失败与页面无关：新的一程正在载入
       // 或已经在播，把页面置成失败态会盖住它（BUG-4997）。
       if (mounted && seq.isCurrent) {
+        _markLiveChannelUnavailable();
         setState(() {
           _failed = true;
           _failureHealsOnOpen = false;
@@ -6712,8 +6749,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 上的在线源集就是它自己那一行）；单视频 / 书架流媒体书 = (_activeBookUid, 0)；
   /// host-playlist = (_activeBookUid, 集号)。
   ///
-  /// 门槛按后端（`ProgressPolicy`）：远端流近起点不记（BUG-996），直播频道（IPTV 频道
-  /// 列表导入的频道行，按条目来源判定）报不出总时长时不记（[streamProgressSource]）。
+  /// 门槛按后端（`ProgressPolicy`）：远端流近起点不记（BUG-996），直播频道
+  /// （[_liveChannel]）一律不记断点（[streamProgressSource]），只记「最近看过」
+  /// （[_VideoLiveChannel._noteLiveChannelPlaying]）。
   ///
   /// TODO-653：落了本机就把同一拍（同一个戳）best-effort 上报到 host（跨设备同步真相
   /// 源）。上报失败（离线 / 旧 host 无端点）只记日志不抛——本机已写，不阻塞播放也不丢
@@ -6728,15 +6766,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     final int episodeIndex = identity.progressKey.episodeIndex;
     final HostEpisodeIndex hostEpisode =
         identity.hostEpisodeIndex ?? HostEpisodeIndex.single;
+    _noteLiveChannelPlaying(clamped);
     final int? nowMs = await _recordProgress(
       VideoProgressKey(keyUid, episodeIndex: episodeIndex),
       clamped,
-      source: streamProgressSource(
-        isLiveChannel:
-            isIptvChannelBookUid(keyUid) ||
-            isIptvChannelBookUid(_activeBookUid),
-        durationMs: _controller?.durationMs,
-      ),
+      source: streamProgressSource(isLiveChannel: _liveChannel),
     );
     if (nowMs == null) return;
     // 上报给**这个位置所属那一程**的来源（跨来源合集换集途中旧一程的收尾也不串源）。
@@ -7622,6 +7656,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         : null;
     // BUG-2441：libmpv 层错误的唯一 UI 通道。此前无人订阅 `player.stream.error`，
     // 媒体打不开时页面只会黑屏 + 00:00，用户与日志两头都拿不到任何线索。
+    _lastPlaybackErrorMessage = null;
     controller.onPlaybackError = _handlePlaybackError;
     // 反馈 s3sOy3sD1J：分离音轨被拒（YouTube 403）→ 回退到自带音轨的流或明确提示无声。
     controller.onExternalAudioTrackFailed = _handleExternalAudioTrackFailed;
@@ -7822,6 +7857,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 重新挂上——否则新一集的流打不开时只剩黑屏 00:00，既无原因也无重试（BUG-4997）。
       _armNetworkOpenDiagnosis(controller);
     }
+    // 载入途中就报了打不开的频道：控制器到这里才归页面，补判一次。
+    _failFastIfLiveChannelRefused();
     _syncControllerChapterAvailability(controller);
     // TODO-669：建立 / 重置进度条 hover 缩略图预览（桌面本地文件实时取帧；远端流 /
     // 移动端降级）。在 _currentVideoPath 更新后调，按新路径绑离屏取帧器。
@@ -8093,7 +8130,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     }
     final String? series = _playlistTitle?.trim();
     final bool inSeries =
-        series != null && series.isNotEmpty && _episodes.length > 1;
+        !_liveChannel &&
+        series != null &&
+        series.isNotEmpty &&
+        _episodes.length > 1;
     int? episode;
     String? episodeTitle;
     if (inSeries &&
@@ -8263,9 +8303,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
             // A media server episode reports from the server's ids even when it
             // was added to the library (`media-server://` rows): the library
             // row has no scraped ids of its own.
-            onEpisodeCompleted:
-                _remoteTrackingCompletion() ??
-                (hasLibraryRow ? _libraryTrackingCompletionFor() : null),
+            // 直播频道的「时长」是滑动窗口长度，播到窗口末尾不是看完。
+            onEpisodeCompleted: _liveChannel
+                ? null
+                : _remoteTrackingCompletion() ??
+                      (hasLibraryRow ? _libraryTrackingCompletionFor() : null),
             onPlayingChanged: _studyClockGate.setPlaying,
           )
           // 后台放声音期间换集（远端连播）：新采集器同样只计时长不计字。
@@ -10629,11 +10671,16 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       toggleAbLoop: () => _runWhenImmersiveAllowsShortcuts(_toggleAbLoop),
       // 内封章节上/下一章（TODO-424，默认 PageUp/PageDown）：seek 到相邻章起点，
       // 无章节时 controller no-op。与跳句同范式（BUG-2030）：只续命、不唤起；章节**面板**
-      // 里点条目仍 poke（那是指针交互，见 [_buildChapterSidePanel]）。
+      // 里点条目仍 poke（那是指针交互，见 [_buildChapterSidePanel]）。直播频道没有章节，
+      // 同一对键换上一台 / 下一台。
       previousChapter: sourceGated(
         ShortcutAction.videoPreviousChapter,
         () => _runWhenImmersiveAllowsShortcuts(() {
           _keepControlsAliveIfVisible();
+          if (_liveChannel) {
+            _stepEpisode(-1);
+            return;
+          }
           unawaited(
             _recordVideoJumpAround(
               controller.previousChapter,
@@ -10646,6 +10693,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         ShortcutAction.videoNextChapter,
         () => _runWhenImmersiveAllowsShortcuts(() {
           _keepControlsAliveIfVisible();
+          if (_liveChannel) {
+            _stepEpisode(1);
+            return;
+          }
           unawaited(
             _recordVideoJumpAround(
               controller.nextChapter,
@@ -11662,7 +11713,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         child: ValueListenableBuilder<String?>(
           valueListenable: _titleNotifier,
           builder: (BuildContext _, String? title, __) {
-            final String? episode = _isPlaylist
+            final String? episode = _liveChannel
+                ? _playlistTitle
+                : _isPlaylist
                 ? t.video_player_episode_of(
                     n: _currentEpisode + 1,
                     count: _episodes.length,
@@ -12487,11 +12540,15 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       case VideoControlItem.audioTrack:
         return t.video_control_audio_track;
       case VideoControlItem.previousEpisode:
-        return t.video_prev_episode;
+        return _liveChannel
+            ? t.video_iptv_channel_previous
+            : t.video_prev_episode;
       case VideoControlItem.nextEpisode:
-        return t.video_next_episode;
+        return _liveChannel ? t.video_iptv_channel_next : t.video_next_episode;
       case VideoControlItem.episodeList:
-        return t.video_control_episode_list;
+        return _liveChannel
+            ? t.video_iptv_channel_list
+            : t.video_control_episode_list;
       case VideoControlItem.previousChapter:
         return t.shortcut_action_video_previous_chapter;
       case VideoControlItem.nextChapter:
@@ -12652,20 +12709,10 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         _showAudioTrackMenu(controller, sourceSlot: sourceSlot);
         break;
       case VideoControlItem.previousEpisode:
-        if (_isPlaylist && _currentEpisode > 0) {
-          _switchEpisode(
-            _currentEpisode - 1,
-            intent: EpisodeStartIntent.manualPrevious,
-          );
-        }
+        _stepEpisode(-1);
         break;
       case VideoControlItem.nextEpisode:
-        if (_isPlaylist && _currentEpisode < _episodes.length - 1) {
-          _switchEpisode(
-            _currentEpisode + 1,
-            intent: EpisodeStartIntent.manualNext,
-          );
-        }
+        _stepEpisode(1);
         break;
       case VideoControlItem.episodeList:
         _showEpisodeList();
@@ -13820,7 +13867,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       'itemId': _activeBookUid,
       'itemTitle': title,
       'position': mmss,
-      if (_isPlaylist) 'episode': _currentEpisode + 1,
+      if (_isPlaylist && !_liveChannel) 'episode': _currentEpisode + 1,
     };
   }
 
@@ -14502,6 +14549,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       // 首开在途时 [_controller] 仍是 null，速度采样挂在 [_pendingController] 上。
       readSpeed: _networkReadSpeedOf(_controller ?? _pendingController),
       onBack: () => unawaited(_handleBackOrExit()),
+      actions: _liveChannelStepButtons(),
     );
   }
 
@@ -14740,7 +14788,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   ///
   /// 判决权因此收归唯一判据：「给足时间后媒体仍未打开」（见
   /// [_promoteVideoReadyOrDiagnose]）。本方法只做两件事：落日志留证、把最后一条错误
-  /// 文本记下来，供那条判据在真判失败时附进诊断日志。
+  /// 文本记下来，供那条判据在真判失败时附进诊断日志。唯一提前判的是直播频道自己的地址被
+  /// 明说打不开、且媒体确实没打开（[_VideoLiveChannel._failFastIfLiveChannelRefused]）。
   void _handlePlaybackError(String message) {
     ErrorLogService.instance.log(
       'VideoFushi.playerError',
@@ -14748,6 +14797,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       StackTrace.current,
     );
     _lastPlaybackErrorMessage = message;
+    _failFastIfLiveChannelRefused();
   }
 
   /// 加载失败态「重试」：清失败标记后从头重跑 [_init]（本地重读 row、流媒体重解析
@@ -14843,6 +14893,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                     icon: const FushiIcon(Icons.refresh),
                     label: Text(t.video_load_failed_retry),
                   ),
+                  ..._liveChannelStepButtons(),
                   FushiTextButton(
                     onPressed: () => unawaited(_handleBackOrExit()),
                     child: Text(t.video_load_failed_back),

@@ -12,6 +12,8 @@ import 'package:fushi/src/utils/components/fushi_continue_hero.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:drift/drift.dart' show ResultSetImplementation;
+import 'package:fushi_engine/media/video/iptv/iptv_channel_lineup.dart'
+    show isLiveIptvBook;
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/sync/remote_collection_adoption_service.dart';
 import 'package:fushi_engine/sync/collection_book_identity_index.dart';
@@ -1461,7 +1463,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final Map<String, VideoFileSpecRow> specs =
         await videoFileSpecsByLocalPath(db, <String>[
           for (final VideoBookRow v in videos)
-            if (v.lastPositionMs > 0 && v.completedAt == null)
+            if (v.lastPositionMs > 0 &&
+                v.completedAt == null &&
+                !isLiveIptvBook(v))
               rootRegistry.localPathOrEmpty(v.videoPath),
         ]);
     final Map<String, int> durationByPath = <String, int>{

@@ -33,6 +33,7 @@ class VideoEpisodeEntry {
     this.completed = false,
     this.started = false,
     this.progress,
+    this.unavailable = false,
   });
 
   final String title;
@@ -61,6 +62,9 @@ class VideoEpisodeEntry {
   /// 观看进度 0..1（断点 / 时长）。只在两者都已知时给（远端集 host 下发时长）；
   /// null = 不知道比例——在看的集退回「在看」角标，不画一条猜出来的进度条。
   final double? progress;
+
+  /// 上次打不开的直播频道：角标标出来，照样能点（频道会恢复）。
+  final bool unavailable;
 }
 
 /// Jellyfin 式横向剧集轨道：16:9 画面卡、集号、标题与当前集状态共用一条视觉轴。
@@ -359,7 +363,10 @@ class _EpisodeRailCardState extends State<_EpisodeRailCard> {
     final List<BoxShadow>? shadow = (lifted || selected)
         ? fushiCardLiftShadow(context, lifted ? 1 : 0)
         : null;
-    final String label = '$_displayNumber. ${widget.entry.title}';
+    final String label = <String>[
+      '$_displayNumber. ${widget.entry.title}',
+      if (widget.entry.unavailable) t.video_iptv_channel_unavailable,
+    ].join(', ');
     // 已看完的集：画面与集号 / 标题整体降透明度（与详情页集卡、漫画章节已读
     // 行同一口径，PR #3142 拍板已读变淡同样作用到视频分集）。右上「看完」徽标
     // 不降；正在播放的那一集不降。
@@ -413,7 +420,13 @@ class _EpisodeRailCardState extends State<_EpisodeRailCard> {
                       ),
                     ),
                     const _EpisodeScrim(),
-                    if (widget.entry.completed ||
+                    if (widget.entry.unavailable)
+                      PositionedDirectional(
+                        top: 8,
+                        end: 8,
+                        child: _StateBadge.unavailable(colorScheme: cs),
+                      )
+                    else if (widget.entry.completed ||
                         (widget.entry.started && widget.entry.progress == null))
                       PositionedDirectional(
                         top: 8,
@@ -626,11 +639,18 @@ class _NowPlayingPill extends StatelessWidget {
   }
 }
 
-/// 右上角 tonal 状态徽标：看完 = 勾、在看（无进度比例）= 历史。
+/// 右上角 tonal 状态徽标：看完 = 勾、在看（无进度比例）= 历史、上次打不开的频道 =
+/// 断开的链接。
 class _StateBadge extends StatelessWidget {
-  const _StateBadge({required this.completed, required this.colorScheme});
+  const _StateBadge({required this.completed, required this.colorScheme})
+    : unavailable = false;
+
+  const _StateBadge.unavailable({required this.colorScheme})
+    : completed = false,
+      unavailable = true;
 
   final bool completed;
+  final bool unavailable;
   final ColorScheme colorScheme;
 
   @override
@@ -639,13 +659,25 @@ class _StateBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(5),
       decoration: ShapeDecoration(
-        color: completed ? cs.secondaryContainer : cs.surfaceContainerHighest,
+        color: unavailable
+            ? cs.errorContainer
+            : completed
+            ? cs.secondaryContainer
+            : cs.surfaceContainerHighest,
         shape: const CircleBorder(),
       ),
       child: FushiIcon(
-        completed ? FushiIcons.check : FushiIcons.history,
+        unavailable
+            ? FushiIcons.linkOff
+            : completed
+            ? FushiIcons.check
+            : FushiIcons.history,
         size: 16,
-        color: completed ? cs.onSecondaryContainer : cs.onSurface,
+        color: unavailable
+            ? cs.onErrorContainer
+            : completed
+            ? cs.onSecondaryContainer
+            : cs.onSurface,
       ),
     );
   }

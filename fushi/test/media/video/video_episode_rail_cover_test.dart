@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/media/video/cover_ui/portrait_cover_image.dart';
 import 'package:fushi/src/media/video/video_episode_rail.dart';
@@ -43,5 +44,35 @@ void main() {
     );
     // 无封面的集仍是占位图标，不经自适应组件。
     expect(find.byIcon(FushiIcons.video), findsOneWidget);
+  });
+
+  testWidgets('打不开的频道：画断链角标、进语义标签，照样能点', (WidgetTester tester) async {
+    final List<int> tapped = <int>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: VideoEpisodeRail(
+            episodes: const <VideoEpisodeEntry>[
+              VideoEpisodeEntry(title: 'Ch A'),
+              VideoEpisodeEntry(title: 'Ch B', unavailable: true),
+            ],
+            currentIndex: 0,
+            onTapEpisode: tapped.add,
+            colorScheme: const ColorScheme.dark(),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byIcon(FushiIcons.linkOff), findsOneWidget);
+    expect(
+      find.bySemanticsLabel(
+        RegExp('Ch B.*${RegExp.escape(t.video_iptv_channel_unavailable)}'),
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Ch B'));
+    await tester.pumpAndSettle();
+    expect(tapped, <int>[1]);
   });
 }
