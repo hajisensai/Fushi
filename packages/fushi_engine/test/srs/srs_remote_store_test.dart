@@ -287,7 +287,7 @@ void main() {
     });
   });
 
-  test('牌组行线格式往返保留 RWKV 状态（rp / rs）', () async {
+  test('牌组行线格式往返保留 RWKV 状态（rp / rs）与截断前合格数（re）', () async {
     final SrsDbStore store = await openTestStore(
       profileUid: _uid,
       deviceId: 'wire',
@@ -295,27 +295,31 @@ void main() {
     );
     final SrsDeckTree tree = await store.deckTree();
     final SrsDeckView deck = tree[store.defaultDeckId]!;
-    SrsDeckSummary row({required bool pending, required bool scheduled}) =>
-        SrsDeckSummary(
-          deck: deck,
-          fullName: 'Default',
-          depth: 0,
-          newCount: 1,
-          learnCount: 2,
-          reviewCount: 7,
-          newBudget: const SrsNewCardBudget(
-            limit: 20,
-            allowed: 20,
-            reviewBudget: 100,
-            reason: null,
-          ),
-          totalCards: 30,
-          rwkvPending: pending,
-          rwkvScheduled: scheduled,
-        );
+    SrsDeckSummary row({
+      required bool pending,
+      required bool scheduled,
+      int? eligible,
+    }) => SrsDeckSummary(
+      deck: deck,
+      fullName: 'Default',
+      depth: 0,
+      newCount: 1,
+      learnCount: 2,
+      reviewCount: 7,
+      newBudget: const SrsNewCardBudget(
+        limit: 20,
+        allowed: 20,
+        reviewBudget: 100,
+        reason: null,
+      ),
+      totalCards: 30,
+      rwkvPending: pending,
+      rwkvScheduled: scheduled,
+      reviewEligible: eligible,
+    );
     for (final SrsDeckSummary s in <SrsDeckSummary>[
       row(pending: true, scheduled: true),
-      row(pending: false, scheduled: true),
+      row(pending: false, scheduled: true, eligible: 1130),
       row(pending: false, scheduled: false),
     ]) {
       final SrsDeckSummary back = SrsRemoteWire.summaryFrom(
@@ -325,6 +329,7 @@ void main() {
       expect(back.rwkvPending, s.rwkvPending);
       expect(back.rwkvScheduled, s.rwkvScheduled);
       expect(back.reviewCount, s.reviewCount);
+      expect(back.reviewEligible, s.reviewEligible);
     }
   });
 

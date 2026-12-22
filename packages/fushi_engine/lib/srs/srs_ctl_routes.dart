@@ -201,7 +201,9 @@ List<CtlRoute> _srsCtlRouteTable(SrsCtlHost host) => <CtlRoute>[
             'new': d.newCount,
             'learn': d.learnCount,
             'review': d.reviewCount,
-            // RWKV 牌组的 review = 今天结束前回忆率会降到目标以下的卡。
+            // 每日上限截断前的到期数：大于 review = 有一部分今天因为上限不出。
+            'reviewEligible': ?d.reviewEligible,
+            // RWKV 牌组的 review = 今天结束前回忆率会降到目标以下的卡：估计值，每次作答后重算。
             if (d.rwkvScheduled) 'reviewByRwkv': true,
             'total': d.totalCards,
           },

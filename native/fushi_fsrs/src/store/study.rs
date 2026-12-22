@@ -22,7 +22,7 @@
 //!
 //! 请求 `{"deck"?: 根牌组, "now", "utcOff", "rollover", "exclude"?: [卡], "pick"?: bool,
 //!        "rwkv"?: {"decks": {牌组: [目标保留率, 每天最少, 间隔次数, 间隔秒数]}, "cands": [[卡, 牌组, 上次作答|null, R]]}}`；
-//! 结果 `{"counts": {牌组: [新, 学习, 到期, 总数, 新卡上限, 新卡配额, 复习预算, 调整原因|null]}, "next", "after", "eligible", "wakeIn"}`
+//! 结果 `{"counts": {牌组: [新, 学习, 到期, 总数, 新卡上限, 新卡配额, 复习预算, 调整原因|null, 剩余复习分钟|null, 截断前合格数]}, "next", "after", "eligible", "wakeIn"}`
 //! （调整原因 = Dart `SrsNewCardBudgetReason` 的名字：reduced / paused / increased；`wakeIn` = 出卡排空时
 //! 距最早又排得出卡还有多少毫秒，null = 没有不靠写入就会到来的时刻，见 [Picker::wake]）。
 //! 牌组设置里影响计数的「新卡计划」（`newPlan`）与 RWKV 的「忽略每日复习上限」（`rwkvQueue.ignoreLimit`）都从牌组树读
@@ -374,6 +374,9 @@ struct Count {
     /// 这时 [Self::review_count] 是「没用满就不截」后的全部合格 / 到期卡（可能成千），牌组列表的到期一格改显示
     /// 这个剩余量；None 时到期一格照常显示 [Self::review_count]。
     review_minutes_left: Option<i64>,
+    /// 每日上限截断之前、整棵子树里到期（RWKV 牌组 = 合格）的复习卡数。各层上限都不截时等于 [Self::review_count]；
+    /// 大于它 = 被某一层的上限截掉了一部分，界面据此写明「符合多少张、今天最多再出多少张」。
+    review_eligible: i64,
 }
 
 /// RWKV-Instant 一个牌组的排队设置：目标保留率与 `SrsRwkvQueueSettings`。
@@ -1192,6 +1195,7 @@ fn count_tree(
             review_count: review_remaining.min(review_sum),
             learn_count: learn_sum,
             review_minutes_left,
+            review_eligible: sub.due,
         };
         out.insert(id.to_owned(), r);
         r
@@ -2037,7 +2041,8 @@ fn run(src: &mut dyn Source, tree: DeckTree, req: &Value) -> Result<Value, Strin
                 k.budget.allowed,
                 k.budget.review_budget,
                 k.budget.reason,
-                k.review_minutes_left
+                k.review_minutes_left,
+                k.review_eligible
             ]);
             (id.clone(), row)
         })
@@ -3112,7 +3117,7 @@ mod tests {
             core.read_visible(|c| oracle::study(c, P, &req)).unwrap()
         );
         let row = |d: &str| got["counts"][d].clone();
-        // [新, 学习, 到期, 总数, 新卡上限, 新卡配额, 复习预算, 原因, 剩余复习分钟]
+        // [新, 学习, 到期, 总数, 新卡上限, 新卡配额, 复习预算, 原因, 剩余复习分钟, 截断前合格数]
         assert_eq!(row("IGN")[2], json!(7), "忽略上限：7 张到期全部计入");
         assert_eq!(
             row("OLD")[2],
@@ -3123,11 +3128,14 @@ mod tests {
         // 没有复习日志：预算 = 10 × 10 = 100；到期 0 → 多出 50%。
         assert_eq!(
             row("BOOST"),
-            json!([15, 0, 0, 30, 10, 15, 100, "increased", null])
+            json!([15, 0, 0, 30, 10, 15, 100, "increased", null, 0])
         );
-        assert_eq!(row("OFF"), json!([10, 0, 0, 30, 10, 10, 0, null, null]));
+        assert_eq!(row("OFF"), json!([10, 0, 0, 30, 10, 10, 0, null, null, 0]));
         // RWKV 牌组：寄存器里的 boost 50% 照存，但不按复习量调整——恒为每日新卡上限、复习预算 0、没有原因。
-        assert_eq!(row("RBOOST"), json!([10, 0, 0, 30, 10, 10, 0, null, null]));
+        assert_eq!(
+            row("RBOOST"),
+            json!([10, 0, 0, 30, 10, 10, 0, null, null, 0])
+        );
         // 今天已复习过 2 张之后：旧牌组没有剩余额度、不再出复习卡；忽略上限的牌组照出。
         let mut logs = 0i64;
         for d in ["IGN", "OLD"] {
@@ -3189,7 +3197,7 @@ mod tests {
                 core.read_visible(|c| oracle::study(c, P, &req)).unwrap()
             );
             assert_eq!(got["counts"]["MIX"][2], json!(want_due), "{got}");
-            assert_eq!(got["counts"]["MIX"].as_array().unwrap().len(), 9, "{got}");
+            assert_eq!(got["counts"]["MIX"].as_array().unwrap().len(), 10, "{got}");
         }
         // RWKV 牌组不按复习量调整新卡：合格的卡（RWKV 的「今天到期」）不是负荷信号，再多也不缩减 / 暂停新卡。
         // 新卡上限 1：FSRS 下预算 = 10、负荷超过 20 就暂停；RWKV 下恒为 1、复习预算 0。
@@ -3307,17 +3315,17 @@ mod tests {
         };
         let req = json!({"now": now, "utcOff": day.utc_offset_min, "rollover": day.rollover_hour});
         let got = study(&req);
-        // [新, 学习, 到期, 总数, 新卡上限, 新卡配额, 复习预算, 原因, 剩余复习分钟]
-        // CAP：25 张到期，今天最多复习 3 张 → 负荷 3 ≤ 预算 10，新卡照常 1 张。
+        // [新, 学习, 到期, 总数, 新卡上限, 新卡配额, 复习预算, 原因, 剩余复习分钟, 截断前合格数]
+        // CAP：25 张到期，今天最多复习 3 张 → 负荷 3 ≤ 预算 10，新卡照常 1 张；截断前的 25 张同一行给出。
         assert_eq!(
             got["counts"]["CAP"],
-            json!([1, 0, 3, 30, 1, 1, 10, null, null]),
+            json!([1, 0, 3, 30, 1, 1, 10, null, null, 25]),
             "{got}"
         );
         // FULL：25 张到期都在上限 30 以内 → 负荷 25 > 2 × 10，暂停。
         assert_eq!(
             got["counts"]["FULL"],
-            json!([0, 0, 25, 30, 1, 0, 10, "paused", null]),
+            json!([0, 0, 25, 30, 1, 0, 10, "paused", null, 25]),
             "{got}"
         );
         // FULL 复习了 10 张（排到以后）：剩余到期 15，但已复习 10 张照算 → 负荷仍是 25，照旧暂停
@@ -3331,7 +3339,7 @@ mod tests {
         let got = study(&req);
         assert_eq!(
             got["counts"]["FULL"],
-            json!([0, 0, 15, 30, 1, 0, 10, "paused", null]),
+            json!([0, 0, 15, 30, 1, 0, 10, "paused", null, 15]),
             "{got}"
         );
         assert_eq!(got["counts"]["CAP"][7], Value::Null, "{got}");
@@ -3344,7 +3352,7 @@ mod tests {
         );
         assert_eq!(
             study(&req)["counts"]["FULL"],
-            json!([1, 0, 0, 30, 1, 1, 10, null, null])
+            json!([1, 0, 0, 30, 1, 1, 10, null, null, 15])
         );
         core.close();
         let _ = std::fs::remove_dir_all(&dir);
@@ -3507,6 +3515,11 @@ mod tests {
         assert_eq!(due(&got, "UM"), 10, "时长：4 分钟 < 5 分钟，不截：{got}");
         // 剩余复习分钟（第 9 列）：只有分钟单位有值，其余单位为 null。
         let minutes = |got: &Value, d: &str| got["counts"][d][8].clone();
+        // 每日上限截断前的到期数（第 10 列）：三种单位都是全部 10 张到期卡，与截到几张无关。
+        let whole = |got: &Value, d: &str| got["counts"][d][9].as_i64().unwrap();
+        for d in ["UR", "UB", "UC", "UM"] {
+            assert_eq!(whole(&got, d), 10, "{d}：{got}");
+        }
         assert_eq!(minutes(&got, "UM"), json!(1), "5 − 4 = 1 分钟：{got}");
         for d in ["UR", "UB", "UC"] {
             assert_eq!(minutes(&got, d), Value::Null, "{d}：{got}");
@@ -3550,6 +3563,9 @@ mod tests {
         );
         assert!(pick("UB").is_null());
         assert_eq!(minutes(&study(&req), "UB"), json!(0));
+        // 分钟用满：今天一张不再出，截断前仍报 10 张（界面据此说「上限用完」，不说「没有到期」）。
+        assert_eq!(due(&study(&req), "UB"), 0);
+        assert_eq!(whole(&study(&req), "UB"), 10);
         edit(
             &core,
             &mut n,
@@ -3697,7 +3713,7 @@ mod tests {
             );
         }
         let got = study(&req);
-        // [新, 学习, 到期, 总数, 新卡上限, 新卡配额, 复习预算, 原因, 剩余复习分钟]：预算 10，负荷 1 → 多出 floor(2 × 0.8) = 1 张；
+        // [新, 学习, 到期, 总数, 新卡上限, 新卡配额, 复习预算, 原因, 剩余复习分钟, 截断前合格数]：预算 10，负荷 1 → 多出 floor(2 × 0.8) = 1 张；
         // 负荷若算成 2 − 5 + 1 = −2 会多出 floor(2 × 1.4) = 2 张。
         assert_eq!(got["counts"]["NR"][2], json!(0), "{got}");
         assert_eq!(got["counts"]["NR"][5], json!(2), "{got}");
@@ -3840,7 +3856,14 @@ mod tests {
             "additionalReviewLimits",
             json!({"cards": 2}),
         );
-        assert_eq!(due(&study("RWR"), "RWR"), 1, "最低配额不能越过附加上限");
+        let capped = study("RWR");
+        assert_eq!(due(&capped, "RWR"), 1, "最低配额不能越过附加上限");
+        // 截断前 5 张合格（含子牌组的），子牌组自己那一行没被截。
+        assert_eq!(capped["counts"]["RWR"][9], json!(5), "{capped}");
+        for d in ["RWR", "RWR-kid"] {
+            let row = &capped["counts"][d];
+            assert!(row[9].as_i64() >= row[2].as_i64(), "{d}：{capped}");
+        }
         edit(
             &core,
             &mut n,
@@ -3872,6 +3895,8 @@ mod tests {
                 60_000,
             );
         }
+        // 没有合格卡：截断前也是 0（归零是因为都高于目标，不是上限用完）。
+        assert_eq!(study("RWM")["counts"]["RWM"][9], json!(0));
         assert_eq!(due(&study("RWM"), "RWM"), 0);
         assert_eq!(due(&study("RWI"), "RWI"), 0);
         core.close();
@@ -3966,7 +3991,7 @@ mod tests {
             got,
             core.read_visible(|c| oracle::study(c, P, &req)).unwrap()
         );
-        // [新, 学习, 到期, 总数, 新卡上限, 新卡配额, 复习预算, 原因, 剩余复习分钟]
+        // [新, 学习, 到期, 总数, 新卡上限, 新卡配额, 复习预算, 原因, 剩余复习分钟, 截断前合格数]
         assert_eq!(
             got["counts"]["RC"][2],
             json!(40),

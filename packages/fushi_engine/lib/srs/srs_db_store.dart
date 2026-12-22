@@ -147,6 +147,7 @@ class SrsDeckSummary {
     this.rwkvPending = false,
     this.rwkvScheduled = false,
     this.reviewMinutesLeft,
+    this.reviewEligible,
   });
 
   final SrsDeckView deck;
@@ -167,6 +168,11 @@ class SrsDeckSummary {
   /// 合格卡（可能成千），界面的到期一格改显示这个剩余量（[SrsReviewCell]）；null 时照常显示 [reviewCount]。判定只在
   /// 内核（`review_room_and_minutes`）做一次，界面不再自己比较各条上限。
   final int? reviewMinutesLeft;
+
+  /// 每日上限截断之前，整棵子树里到期（RWKV 牌组 = 合格）的复习卡数：大于 [reviewCount] = 有一层上限截掉了一部分，
+  /// 界面据此写明「符合多少张、今天最多再出多少张」，归零时据此分清「上限用完」与「没有要复习的」。与 [reviewCount]
+  /// 同一次排队命令算出（FSRS / RWKV 同一个字段）；null = 对端（旧版远程复习库主机）没给。
+  final int? reviewEligible;
 
   /// 子树里有 RWKV 牌组而 RWKV 还没准备好（下载 / 回放 / 出错）：这些牌组的复习卡这一次一张没算进
   /// [reviewCount]（也不出），所以 [reviewCount] 不是「今天没有到期」。界面据此显示「准备中」，不显示 0。
@@ -5727,7 +5733,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     return d;
   }
 
-  /// 内核的一行计数 `[新, 学习, 到期, 总数, 新卡上限, 新卡配额, 复习预算, 缩减原因, 剩余复习分钟?]` → 摘要。内核与 Dart 的牌组树
+  /// 内核的一行计数 `[新, 学习, 到期, 总数, 新卡上限, 新卡配额, 复习预算, 缩减原因, 剩余复习分钟?, 截断前合格数]` → 摘要。内核与 Dart 的牌组树
   /// 来自同一份数据；读的间隙恰好新建的牌组内核那边还没有（没有卡），按零计。
   SrsDeckSummary _summaryFrom(
     SrsDeckView d,
@@ -5759,6 +5765,12 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       c,
       (reply) => reply.length > 8 ? reply[8] as int? : null,
     );
+    // 非空行必有这一项（ABI 12 起）：没有就是库与绑定不配，按契约错误报，不当成「没截断」。
+    final int eligible = parseContract(
+      'study counts row',
+      c,
+      (reply) => reply.isEmpty ? 0 : reply[9]! as int,
+    );
     return SrsDeckSummary(
       deck: d,
       fullName: tree.fullName(d.id),
@@ -5782,6 +5794,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       rwkvScheduled:
           rwkvDecks.isNotEmpty && tree.subtree(d.id).any(rwkvDecks.contains),
       reviewMinutesLeft: minutesLeft,
+      reviewEligible: eligible,
     );
   }
 
