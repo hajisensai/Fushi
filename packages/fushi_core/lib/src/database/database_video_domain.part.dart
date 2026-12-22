@@ -3923,7 +3923,7 @@ mixin _FushiDbVideoDomain
   /// 归档标记的同步账本（`video_archive_marks.dart`）：视频 uid → 账。
   Future<Map<String, VideoArchiveMark>> videoArchiveMarks() async =>
       decodeVideoArchiveMarks(
-        await (this as FushiDatabase).getPref(kVideoArchiveMarksPrefKey.name),
+        await (this as FushiDatabase).getPref(kVideoArchiveMarksPrefName),
       );
 
   /// 要同步的归档标记变了就发一次（自动同步观察者用）；只在本机的归档不发。
@@ -3931,7 +3931,7 @@ mixin _FushiDbVideoDomain
     final Future<String> baseline = _sharedVideoArchiveMarksText()..ignore();
     String? last;
     return (this as FushiDatabase)
-        .watchPrefChanged(kVideoArchiveMarksPrefKey.name)
+        .watchPrefChanged(kVideoArchiveMarksPrefName)
         .asyncMap((_) async {
           final String before = last ?? await baseline;
           return (last = await _sharedVideoArchiveMarksText()) != before;
@@ -4059,7 +4059,7 @@ mixin _FushiDbVideoDomain
 
   Future<void> _writeVideoArchiveMarks(Map<String, VideoArchiveMark> marks) =>
       (this as FushiDatabase).setPref(
-        kVideoArchiveMarksPrefKey.name,
+        kVideoArchiveMarksPrefName,
         encodeVideoArchiveMarks(marks),
       );
 

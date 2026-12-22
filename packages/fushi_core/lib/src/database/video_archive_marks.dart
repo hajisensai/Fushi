@@ -20,9 +20,12 @@ import 'package:meta/meta.dart';
 
 import '../prefs/pref_key.dart';
 
+/// 账本所在偏好行的键名（数据库层按它读写）。
+const String kVideoArchiveMarksPrefName = 'video_archive_marks';
+
 /// 账本所在的偏好键。设备本地：不随 Profile、不作为设置同步、不进备份（同步只走清单）。
 const PrefKey<String?> kVideoArchiveMarksPrefKey = PrefKey<String?>(
-  'video_archive_marks',
+  kVideoArchiveMarksPrefName,
   defaultValue: null,
   codec: PrefRawStringCodec(),
   policy: PrefPolicy.local,
