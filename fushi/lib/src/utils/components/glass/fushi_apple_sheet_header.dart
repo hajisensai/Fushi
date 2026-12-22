@@ -1,4 +1,8 @@
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_design_tokens.dart'
+    show textLineHeight;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
     show FushiSheetHeaderActionScope;
@@ -147,6 +151,16 @@ class FushiAppleSheetHeader extends StatelessWidget {
     final String? sub = subtitle;
     final Widget? lead = leading;
     final Widget? trail = trailing;
+    final TextStyle titleStyle = (tt.titleLarge ?? const TextStyle()).copyWith(
+      fontWeight: FontWeight.w600,
+      letterSpacing: -0.4,
+      height: math.max(1.3, tt.titleLarge?.height ?? 1.3),
+      color: apple.label,
+    );
+    final double effectiveBarHeight = math.max(
+      barHeight,
+      textLineHeight(context, titleStyle) + 12,
+    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
       child: Column(
@@ -154,7 +168,7 @@ class FushiAppleSheetHeader extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
           SizedBox(
-            height: barHeight,
+            height: effectiveBarHeight,
             child: NavigationToolbar(
               middleSpacing: 12,
               leading: lead == null
@@ -169,12 +183,7 @@ class FushiAppleSheetHeader extends StatelessWidget {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         textAlign: TextAlign.center,
-                        style: (tt.titleLarge ?? const TextStyle()).copyWith(
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: -0.4,
-                          height: 1.3,
-                          color: apple.label,
-                        ),
+                        style: titleStyle,
                       ),
                     ),
               trailing: trail == null

@@ -232,6 +232,10 @@ class HomeWidgetFrame extends StatelessWidget {
             .on(Theme.of(context).textTheme.bodyMedium ?? const TextStyle())
             .copyWith(color: headerColor, height: 1.2);
     final double headerIconSize = skin?.headerIconSize(headerStyle) ?? 14;
+    final double headerHeight = math.max(
+      kHomeWidgetHeaderHeight,
+      homeWidgetLineExtent(context, headerStyle).ceilToDouble(),
+    );
     final Widget body = HomeWidgetStyle(
       poster: poster,
       colors: colors,
@@ -244,7 +248,7 @@ class HomeWidgetFrame extends StatelessWidget {
         children: <Widget>[
           if (showHeader) ...<Widget>[
             SizedBox(
-              height: kHomeWidgetHeaderHeight,
+              height: headerHeight,
               child: Row(
                 children: <Widget>[
                   // 无外框时标题行与下面色块里的文字对齐，往里收一点。

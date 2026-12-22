@@ -239,9 +239,6 @@ class SrsBarDatum {
   int get hashCode => Object.hash(label, title, Object.hashAll(values));
 }
 
-/// 图表的通用尺寸：纵轴标签区 + 底部横轴标签区。
-const double _kBottomPadding = 20;
-
 TextStyle _axisStyle(BuildContext context) {
   final FushiDesignTokens tokens = FushiDesignTokens.of(context);
   return tokens.type.metadata.copyWith(
@@ -318,6 +315,7 @@ class _SrsBarChartState extends State<SrsBarChart> {
   @override
   Widget build(BuildContext context) {
     final TextStyle style = _axisStyle(context);
+    final TextScaler scaler = MediaQuery.textScalerOf(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final int max = widget.bars.fold<int>(
@@ -325,7 +323,12 @@ class _SrsBarChartState extends State<SrsBarChart> {
       (int m, SrsBarDatum d) => math.max(m, d.total),
     );
     final StatAxisScale scale = widget.scaleOf(math.max(1, max));
-    final double left = statAxisLeftPadding(scale.labels, style, 32);
+    final StatChartAxisInsets insets = statChartAxisInsets(
+      yLabels: scale.labels,
+      yStyle: style,
+      minLeftPadding: 32,
+      textScaler: scaler,
+    );
     final int? sel = _selected;
     return Semantics(
       container: true,
@@ -336,7 +339,7 @@ class _SrsBarChartState extends State<SrsBarChart> {
           builder: (BuildContext context, BoxConstraints box) {
             final double width = box.maxWidth;
             void pick(Offset p, {bool toggle = false}) {
-              final int? i = _indexAt(p.dx, width, left);
+              final int? i = _indexAt(p.dx, width, insets.left);
               setState(() => _selected = toggle && i == _selected ? null : i);
             }
 
@@ -357,7 +360,8 @@ class _SrsBarChartState extends State<SrsBarChart> {
                       for (final SrsChartSeries s in widget.series) s.color,
                     ],
                     scale: scale,
-                    left: left,
+                    insets: insets,
+                    textScaler: scaler,
                     labelStyle: style,
                     gridColor: scheme.onSurfaceVariant,
                     radius: tokens.radii.chipCorner,
@@ -392,16 +396,19 @@ class _SrsBarChartState extends State<SrsBarChart> {
   }
 }
 
-/// 画网格线 + 纵轴标签，返回绘图区高度。
-double _paintGrid(
+/// 画网格线 + 纵轴标签，返回绘图区 `(top, bottom, height)`。
+({double top, double bottom, double height}) _paintGrid(
   Canvas canvas,
   Size size,
   StatAxisScale scale,
-  double left,
+  StatChartAxisInsets insets,
   TextStyle style,
-  Color ink,
-) {
-  final double chartHeight = size.height - _kBottomPadding;
+  Color ink, {
+  TextScaler textScaler = TextScaler.noScaling,
+}) {
+  final double top = insets.top;
+  final double bottom = size.height - insets.bottom;
+  final double chartHeight = math.max(1.0, bottom - top);
   final Paint grid = Paint()
     ..color = ink.withValues(alpha: 0.14)
     ..strokeWidth = 1;
@@ -409,19 +416,21 @@ double _paintGrid(
     ..color = ink.withValues(alpha: 0.4)
     ..strokeWidth = 1;
   for (int i = 0; i < scale.ticks.length; i++) {
-    final double y = chartHeight - chartHeight * scale.ticks[i] / scale.max;
+    final double y = bottom - chartHeight * scale.ticks[i] / scale.max;
     canvas.drawLine(
-      Offset(left, y),
+      Offset(insets.left, y),
       Offset(size.width, y),
       i == 0 ? base : grid,
     );
     final TextPainter tp = TextPainter(
       text: TextSpan(text: scale.labels[i], style: style),
       textDirection: TextDirection.ltr,
+      textScaler: textScaler,
     )..layout();
-    tp.paint(canvas, Offset(left - tp.width - 4, y - tp.height / 2));
+    tp.paint(canvas, Offset(insets.left - tp.width - 4, y - tp.height / 2));
+    tp.dispose();
   }
-  return chartHeight;
+  return (top: top, bottom: bottom, height: chartHeight);
 }
 
 /// 画横轴标签（按实测宽度抽稀，末项恒标）。
@@ -431,14 +440,16 @@ void _paintXLabels(
   List<String> labels,
   double left,
   double Function(int) centerOf,
-  double chartHeight,
-  TextStyle style,
-) {
+  double chartBottom,
+  TextStyle style, {
+  TextScaler textScaler = TextScaler.noScaling,
+}) {
   final List<TextPainter> tps = <TextPainter>[
     for (final String l in labels)
       TextPainter(
         text: TextSpan(text: l, style: style),
         textDirection: TextDirection.ltr,
+        textScaler: textScaler,
       )..layout(),
   ];
   for (final StatAxisLabelSlot slot in statXAxisLabelSlots(
@@ -450,7 +461,10 @@ void _paintXLabels(
     maxX: size.width,
     minGap: 10,
   )) {
-    tps[slot.index].paint(canvas, Offset(slot.left, chartHeight + 4));
+    tps[slot.index].paint(canvas, Offset(slot.left, chartBottom + 4));
+  }
+  for (final TextPainter tp in tps) {
+    tp.dispose();
   }
 }
 
@@ -463,6 +477,7 @@ void _paintTooltip(
   TextStyle style,
   Color background, {
   List<Color?>? swatches,
+  TextScaler textScaler = TextScaler.noScaling,
 }) {
   const double pad = 8;
   const double swatch = 8;
@@ -471,6 +486,7 @@ void _paintTooltip(
       TextPainter(
         text: TextSpan(text: l, style: style),
         textDirection: TextDirection.ltr,
+        textScaler: textScaler,
         maxLines: 1,
         ellipsis: '…',
       )..layout(maxWidth: math.max(40, size.width - 2 * pad - swatch - 6)),
@@ -515,6 +531,9 @@ void _paintTooltip(
     tps[i].paint(canvas, Offset(cx, cy));
     cy += tps[i].height;
   }
+  for (final TextPainter tp in tps) {
+    tp.dispose();
+  }
 }
 
 class _SrsBarPainter extends CustomPainter {
@@ -522,7 +541,8 @@ class _SrsBarPainter extends CustomPainter {
     required this.bars,
     required this.colors,
     required this.scale,
-    required this.left,
+    required this.insets,
+    required this.textScaler,
     required this.labelStyle,
     required this.gridColor,
     required this.radius,
@@ -537,7 +557,8 @@ class _SrsBarPainter extends CustomPainter {
   final List<SrsBarDatum> bars;
   final List<Color> colors;
   final StatAxisScale scale;
-  final double left;
+  final StatChartAxisInsets insets;
+  final TextScaler textScaler;
   final TextStyle labelStyle;
   final Color gridColor;
   final Radius radius;
@@ -550,23 +571,25 @@ class _SrsBarPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final double chartHeight = _paintGrid(
+    final ({double top, double bottom, double height}) grid = _paintGrid(
       canvas,
       size,
       scale,
-      left,
+      insets,
       labelStyle,
       gridColor,
+      textScaler: textScaler,
     );
     final int n = bars.length;
     if (n == 0) return;
+    final double left = insets.left;
     final double step = (size.width - left) / n;
     final double barWidth = math.max(1, math.min(step * 0.72, 28));
     double centerOf(int i) => left + step * i + step / 2;
     final int? sel = selected;
     if (sel != null) {
       canvas.drawRect(
-        Rect.fromLTWH(left + step * sel, 0, step, chartHeight),
+        Rect.fromLTWH(left + step * sel, grid.top, step, grid.height),
         Paint()..color = gridColor.withValues(alpha: 0.10),
       );
     }
@@ -575,21 +598,21 @@ class _SrsBarPainter extends CustomPainter {
       final int total = d.total;
       if (total <= 0) continue;
       final double x = centerOf(i) - barWidth / 2;
-      final double top = chartHeight - total / scale.max * chartHeight;
+      final double top = grid.bottom - total / scale.max * grid.height;
       final RRect clip = RRect.fromRectAndCorners(
-        Rect.fromLTWH(x, top, barWidth, chartHeight - top),
+        Rect.fromLTWH(x, top, barWidth, grid.bottom - top),
         topLeft: radius,
         topRight: radius,
       );
       canvas.save();
       canvas.clipRRect(clip);
       int acc = 0;
-      double segBottom = chartHeight;
+      double segBottom = grid.bottom;
       for (int s = 0; s < d.values.length && s < colors.length; s++) {
         final int v = d.values[s];
         if (v <= 0) continue;
         acc += v;
-        final double segTop = chartHeight - acc / scale.max * chartHeight;
+        final double segTop = grid.bottom - acc / scale.max * grid.height;
         canvas.drawRect(
           Rect.fromLTRB(x, segTop, x + barWidth, segBottom),
           Paint()..color = colors[s],
@@ -614,21 +637,23 @@ class _SrsBarPainter extends CustomPainter {
       <String>[for (final SrsBarDatum d in bars) d.label],
       left,
       centerOf,
-      chartHeight,
+      grid.bottom,
       labelStyle,
+      textScaler: textScaler,
     );
     final List<String>? lines = tooltip;
     if (sel != null && lines != null) {
       final double top =
-          chartHeight - bars[sel].total / scale.max * chartHeight;
+          grid.bottom - bars[sel].total / scale.max * grid.height;
       _paintTooltip(
         canvas,
         size,
-        Offset(centerOf(sel), math.min(top, chartHeight - 4)),
+        Offset(centerOf(sel), math.min(top, grid.bottom - 4)),
         lines,
         tooltipStyle,
         tooltipBackground,
         swatches: tooltipSwatches,
+        textScaler: textScaler,
       );
     }
   }
@@ -638,7 +663,8 @@ class _SrsBarPainter extends CustomPainter {
       !listEquals(bars, old.bars) ||
       !listEquals(colors, old.colors) ||
       scale.max != old.scale.max ||
-      left != old.left ||
+      insets != old.insets ||
+      textScaler != old.textScaler ||
       labelStyle != old.labelStyle ||
       gridColor != old.gridColor ||
       selected != old.selected ||
@@ -679,10 +705,16 @@ class _SrsLineChartState extends State<SrsLineChart> {
   @override
   Widget build(BuildContext context) {
     final TextStyle style = _axisStyle(context);
+    final TextScaler scaler = MediaQuery.textScalerOf(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final int max = widget.values.fold<int>(0, math.max);
     final StatAxisScale scale = statCountAxisScale(math.max(1, max));
-    final double left = statAxisLeftPadding(scale.labels, style, 32);
+    final StatChartAxisInsets insets = statChartAxisInsets(
+      yLabels: scale.labels,
+      yStyle: style,
+      minLeftPadding: 32,
+      textScaler: scaler,
+    );
     final int n = widget.values.length;
     final int? sel = _selected != null && _selected! < n ? _selected : null;
     return SizedBox(
@@ -692,10 +724,10 @@ class _SrsLineChartState extends State<SrsLineChart> {
           final double width = box.maxWidth;
           void pick(Offset p, {bool toggle = false}) {
             if (n == 0) return;
-            final double step = n > 1 ? (width - left) / (n - 1) : 0;
+            final double step = n > 1 ? (width - insets.left) / (n - 1) : 0;
             final int i = step == 0
                 ? 0
-                : ((p.dx - left) / step).round().clamp(0, n - 1);
+                : ((p.dx - insets.left) / step).round().clamp(0, n - 1);
             setState(() => _selected = toggle && i == _selected ? null : i);
           }
 
@@ -715,7 +747,8 @@ class _SrsLineChartState extends State<SrsLineChart> {
                   labels: widget.labels,
                   color: widget.color,
                   scale: scale,
-                  left: left,
+                  insets: insets,
+                  textScaler: scaler,
                   labelStyle: style,
                   gridColor: scheme.onSurfaceVariant,
                   surface: scheme.surfaceContainerLow,
@@ -744,7 +777,8 @@ class _SrsLinePainter extends CustomPainter {
     required this.labels,
     required this.color,
     required this.scale,
-    required this.left,
+    required this.insets,
+    required this.textScaler,
     required this.labelStyle,
     required this.gridColor,
     required this.surface,
@@ -758,7 +792,8 @@ class _SrsLinePainter extends CustomPainter {
   final List<String> labels;
   final Color color;
   final StatAxisScale scale;
-  final double left;
+  final StatChartAxisInsets insets;
+  final TextScaler textScaler;
   final TextStyle labelStyle;
   final Color gridColor;
   final Color surface;
@@ -769,27 +804,29 @@ class _SrsLinePainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final double chartHeight = _paintGrid(
+    final ({double top, double bottom, double height}) grid = _paintGrid(
       canvas,
       size,
       scale,
-      left,
+      insets,
       labelStyle,
       gridColor,
+      textScaler: textScaler,
     );
     final int n = values.length;
     if (n == 0) return;
+    final double left = insets.left;
     final double step = n > 1 ? (size.width - left - 4) / (n - 1) : 0;
     double xAt(int i) =>
         n > 1 ? left + step * i : left + (size.width - left) / 2;
-    double yAt(int v) => chartHeight - v / scale.max * chartHeight;
+    double yAt(int v) => grid.bottom - v / scale.max * grid.height;
     final Path line = Path()..moveTo(xAt(0), yAt(values[0]));
     for (int i = 1; i < n; i++) {
       line.lineTo(xAt(i), yAt(values[i]));
     }
     final Path area = Path.from(line)
-      ..lineTo(xAt(n - 1), chartHeight)
-      ..lineTo(xAt(0), chartHeight)
+      ..lineTo(xAt(n - 1), grid.bottom)
+      ..lineTo(xAt(0), grid.bottom)
       ..close();
     canvas.drawPath(area, Paint()..color = color.withValues(alpha: 0.14));
     canvas.drawPath(
@@ -801,21 +838,38 @@ class _SrsLinePainter extends CustomPainter {
         ..strokeJoin = StrokeJoin.round
         ..strokeCap = StrokeCap.round,
     );
-    _paintXLabels(canvas, size, labels, left, xAt, chartHeight, labelStyle);
+    _paintXLabels(
+      canvas,
+      size,
+      labels,
+      left,
+      xAt,
+      grid.bottom,
+      labelStyle,
+      textScaler: textScaler,
+    );
     final int? sel = selected;
     final List<String>? lines = tooltip;
     if (sel != null && lines != null) {
       final Offset p = Offset(xAt(sel), yAt(values[sel]));
       canvas.drawLine(
-        Offset(p.dx, 0),
-        Offset(p.dx, chartHeight),
+        Offset(p.dx, grid.top),
+        Offset(p.dx, grid.bottom),
         Paint()
           ..color = gridColor.withValues(alpha: 0.4)
           ..strokeWidth = 1,
       );
       canvas.drawCircle(p, 6, Paint()..color = surface);
       canvas.drawCircle(p, 4, Paint()..color = color);
-      _paintTooltip(canvas, size, p, lines, tooltipStyle, tooltipBackground);
+      _paintTooltip(
+        canvas,
+        size,
+        p,
+        lines,
+        tooltipStyle,
+        tooltipBackground,
+        textScaler: textScaler,
+      );
     }
   }
 
@@ -824,7 +878,8 @@ class _SrsLinePainter extends CustomPainter {
       !listEquals(values, old.values) ||
       !listEquals(labels, old.labels) ||
       color != old.color ||
-      left != old.left ||
+      insets != old.insets ||
+      textScaler != old.textScaler ||
       labelStyle != old.labelStyle ||
       selected != old.selected ||
       !listEquals(tooltip, old.tooltip);
@@ -952,13 +1007,18 @@ class _SrsDonutChartState extends State<SrsDonutChart> {
                       color: scheme.onSurface,
                     ),
                   ),
-                  SizedBox(
-                    width: 56,
-                    child: Text(
-                      _percent(widget.segments[i].value),
-                      textAlign: TextAlign.end,
-                      style: tokens.type.metadata.tabular.copyWith(
-                        color: scheme.onSurfaceVariant,
+                  Padding(
+                    padding: const EdgeInsetsDirectional.only(start: 8),
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minWidth: 56),
+                      child: Text(
+                        _percent(widget.segments[i].value),
+                        textAlign: TextAlign.end,
+                        maxLines: 1,
+                        softWrap: false,
+                        style: tokens.type.metadata.tabular.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
                       ),
                     ),
                   ),
@@ -1248,13 +1308,20 @@ class _SrsCalendarHeatmapState extends State<SrsCalendarHeatmap> {
             }
           }
         }
+        final double monthStripHeight = math.max(
+          16.0,
+          statAxisLineHeight(
+            small,
+            textScaler: MediaQuery.textScalerOf(context),
+          ).ceilToDouble(),
+        );
         return Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
             SizedBox(
               width: gridWidth,
-              height: 16,
+              height: monthStripHeight,
               child: Stack(clipBehavior: Clip.hardEdge, children: monthLabels),
             ),
             const SizedBox(height: 4),

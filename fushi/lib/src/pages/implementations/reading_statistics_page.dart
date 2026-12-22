@@ -1216,6 +1216,7 @@ class _ReadingStatisticsPageState extends BasePageState<ReadingStatisticsPage>
             child: CustomPaint(
               size: Size.infinite,
               painter: StatLineChartPainter(
+                textScaler: MediaQuery.textScalerOf(context),
                 series: <StatLineSeries>[
                   StatLineSeries(values: values, color: chartColors.series),
                   StatLineSeries(

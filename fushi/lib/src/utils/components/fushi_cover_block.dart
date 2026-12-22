@@ -2222,8 +2222,8 @@ class _BlockActionPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ExcludeSemantics(
-      child: SizedBox(
-        height: compact ? 44 : 52,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(minHeight: compact ? 44 : 52),
         child: DecoratedBox(
           decoration: ShapeDecoration(
             shape: shellShape(
@@ -2235,22 +2235,25 @@ class _BlockActionPill extends StatelessWidget {
           child: Padding(
             padding: EdgeInsetsDirectional.fromSTEB(
               compact ? 12 : 18,
-              0,
+              6,
               compact ? 16 : 22,
-              0,
+              6,
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               spacing: 8,
               children: <Widget>[
                 Icon(action.icon, size: 22, color: colors.container),
-                Text(
-                  action.label,
-                  maxLines: 1,
-                  style: TextStyle(
-                    fontSize: compact ? 14 : 15,
-                    fontWeight: FontWeight.w900,
-                    color: colors.container,
+                Flexible(
+                  child: Text(
+                    action.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: compact ? 14 : 15,
+                      fontWeight: FontWeight.w900,
+                      color: colors.container,
+                    ),
                   ),
                 ),
               ],

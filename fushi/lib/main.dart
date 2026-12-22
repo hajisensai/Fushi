@@ -3969,6 +3969,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
             // 都不生效，杜绝「Dart 请求焦点 → 引擎 SetFocus(FlutterView) → Win32
             // 连带激活主窗」把主界面抢到用户的游戏 / 浏览器前面。见
             // [MainWindowFocusGate] 的完整推导。
+            final TextStyle? bodyMedium = Theme.of(
+              context,
+            ).textTheme.bodyMedium;
             final Widget gated = MainWindowFocusGate(
               child: AnnotatedRegion<SystemUiOverlayStyle>(
                 value: fushiSystemOverlayStyle(cs.brightness),
@@ -3976,6 +3979,9 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
                   data: fushiCupertinoTheme(
                     cs,
                     fontFamily: appModel.appFontFamily,
+                    fontFamilyFallback: bodyMedium?.fontFamilyFallback,
+                    locale: bodyMedium?.locale,
+                    textBaseline: bodyMedium?.textBaseline,
                   ),
                   // 玻璃设计系统的组件配色 / 渲染档位作用域（结构恒定，
                   // 见 FushiGlassScope 类注释）。

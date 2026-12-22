@@ -1,5 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/components/fushi_design_tokens.dart'
+    show fushiTypeHasStackedMarks;
+
 // =============================================================================
 // 装满盒子的标题大字（W 原型 `fit()`）：整段标题按盒子二分取能放下的最大字号，
 // 可以换行、完整显示，不出血、不裁成半个字；连最小字号都放不下就不画。
@@ -22,7 +25,8 @@ enum FushiFitTitleAlign {
 /// 原型 `.big > span { padding-top: .1em }`：字号判据里标题顶上留的气口（× 字号）。
 const double kFushiFitTitleTopPad = 0.1;
 
-/// 大字的默认字形：字重 w900、行高 0.92、字距 -0.04em（W 原型 `.big`）。
+/// 大字的默认字形：字重 w900、行高 0.92、字距 -0.04em（W 原型 `.big`）；叠音标
+/// 的语种（泰 / 越 / 阿拉伯……）行高取 1.15，否则上一行的下伸部与下一行的音标相压。
 /// [fontSize] 与 [color] 由调用方给；字体继承 [base]。
 TextStyle fushiFitTitleStyle(
   TextStyle base, {
@@ -32,7 +36,7 @@ TextStyle fushiFitTitleStyle(
   TextStyle(
     fontSize: fontSize,
     fontWeight: FontWeight.w900,
-    height: 0.92,
+    height: fushiTypeHasStackedMarks(base) ? 1.15 : 0.92,
     letterSpacing: -0.04 * fontSize,
     color: color,
     decoration: TextDecoration.none,

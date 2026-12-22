@@ -200,12 +200,16 @@ class _SpanWriter {
       WidgetSpan(
         // 底对齐：Column 的基线是读音那一行，按基线对齐会让基字掉到行下面。
         alignment: PlaceholderAlignment.bottom,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            Text(r, style: rubyStyle, maxLines: 1),
-            Text(b, style: style),
-          ],
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: AlignmentDirectional.bottomCenter,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              Text(r, style: rubyStyle.copyWith(height: 1.25), maxLines: 1),
+              Text(b, style: style, softWrap: true),
+            ],
+          ),
         ),
       ),
     );

@@ -41,8 +41,8 @@ class AppleCapsuleButton extends StatelessWidget {
     final double k = FushiAppleMetrics.of(context).scale;
     final Color bg = background ?? c.fill;
     final Color fg = foreground ?? c.accent;
-    final double height = 30 * k;
-    final BorderRadius radius = BorderRadius.circular(height / 2);
+    final double minHeight = 30 * k;
+    final BorderRadius radius = BorderRadius.circular(999);
     final IconData? glyph = icon;
     return FushiPressScale(
       child: FushiFocusable(
@@ -54,8 +54,8 @@ class AppleCapsuleButton extends StatelessWidget {
           label: label,
           excludeSemantics: true,
           child: Container(
-            height: height,
-            padding: EdgeInsets.symmetric(horizontal: 12 * k),
+            constraints: BoxConstraints(minHeight: minHeight),
+            padding: EdgeInsets.symmetric(horizontal: 12 * k, vertical: 3 * k),
             decoration: BoxDecoration(color: bg, borderRadius: radius),
             child: Row(
               mainAxisSize: MainAxisSize.min,

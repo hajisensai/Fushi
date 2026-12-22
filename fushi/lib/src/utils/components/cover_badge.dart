@@ -75,11 +75,17 @@ class CoverBadge extends StatelessWidget {
         children: <Widget>[
           if (icon != null)
             FushiIcon(icon, size: iconSize, color: iconColor ?? foreground),
-          if (label != null) ...[
+          if (label != null) ...<Widget>[
             if (icon != null) const SizedBox(width: 4),
-            Text(
-              label!,
-              style: coverBadgeLabelStyle(context).copyWith(color: foreground),
+            Flexible(
+              child: Text(
+                label!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: coverBadgeLabelStyle(
+                  context,
+                ).copyWith(color: foreground),
+              ),
             ),
           ],
         ],

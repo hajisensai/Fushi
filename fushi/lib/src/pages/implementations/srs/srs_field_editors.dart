@@ -570,7 +570,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
     final TextStyle style = context.fushiType.titleMedium.copyWith(height: 1.4);
     final TextStyle rubyStyle = context.fushiType.labelSmall.copyWith(
       color: scheme.primary,
-      height: 1.1,
+      height: 1.25,
     );
     final String text = rich.text;
     final List<SrsRichFormat> styles = rich.styles;
@@ -600,20 +600,27 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
               onTap: () => unawaited(_editRuby(rich, range: range)),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 1),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(g.reading, style: rubyStyle, maxLines: 1),
-                    Text.rich(
-                      TextSpan(
-                        children: <InlineSpan>[
-                          for (int j = range.start; j < range.end; j++)
-                            TextSpan(text: text[j], style: styleOf(styles[j])),
-                        ],
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: AlignmentDirectional.bottomCenter,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      Text(g.reading, style: rubyStyle, maxLines: 1),
+                      Text.rich(
+                        TextSpan(
+                          children: <InlineSpan>[
+                            for (int j = range.start; j < range.end; j++)
+                              TextSpan(
+                                text: text[j],
+                                style: styleOf(styles[j]),
+                              ),
+                          ],
+                        ),
+                        maxLines: 1,
                       ),
-                      maxLines: 1,
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1202,7 +1209,7 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
     final TextStyle style = context.fushiType.titleLarge.copyWith(height: 1.4);
     final TextStyle rubyStyle = context.fushiType.labelSmall.copyWith(
       color: scheme.primary,
-      height: 1.1,
+      height: 1.25,
     );
     TextStyle styleOf(SrsInline s) => style.copyWith(
       fontWeight: s.bold ? FontWeight.w700 : null,
@@ -1217,12 +1224,16 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
         continue;
       }
       final int index = k++;
-      final Widget ruby = Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          Text(s.ruby!, style: rubyStyle, maxLines: 1),
-          Text(s.text, style: styleOf(s), maxLines: 1),
-        ],
+      final Widget ruby = FittedBox(
+        fit: BoxFit.scaleDown,
+        alignment: AlignmentDirectional.bottomCenter,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            Text(s.ruby!, style: rubyStyle, maxLines: 1),
+            Text(s.text, style: styleOf(s), maxLines: 1),
+          ],
+        ),
       );
       spans.add(
         WidgetSpan(
