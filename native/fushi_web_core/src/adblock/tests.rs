@@ -641,3 +641,35 @@ fn competing_allowlist_restores_have_one_winner() {
     assert_eq!(winner, &open(&dir).snapshot()["allowlist"]);
     assert_eq!(winner, &core.hot.read().unwrap().allowlist[0]);
 }
+
+#[test]
+fn approved_sources_only_accept_plain_rules_and_can_revert() {
+    let dir = TempDir::new("custom");
+    let core = open(&dir);
+    let submit = |action: &str, text: &str| {
+        core.subscription(
+            &serde_json::to_vec(
+                &json!({"action":action,"text":text,"url":"https://example.com/list"}),
+            )
+            .unwrap(),
+        )
+    };
+    let text = "! List\n||ads.example.com^\nexample.com##.cookie\n##+js(foo)\n###foo:style(color:red)\n||foo.org^$script,redirect=foo";
+    let v = submit("preview", text).unwrap();
+    assert_eq!(v["count"], 2);
+    assert_eq!(v["ignored"], 3);
+    assert!(submit("apply", "##+js(foo)").is_err());
+    assert_eq!(core.snapshot()["ruleCount"], 0);
+    submit("apply", text).unwrap();
+    assert_eq!(core.snapshot()["ruleCount"], 2);
+    submit("apply", "##.banner").unwrap();
+    assert_eq!(core.snapshot()["ruleCount"], 1);
+    submit("rollback", "").unwrap();
+    assert_eq!(core.snapshot()["ruleCount"], 2);
+    submit("disable", "").unwrap();
+    assert_eq!(core.snapshot()["ruleCount"], 0);
+    submit("enable", "").unwrap();
+    assert_eq!(open(&dir).load_cached()["ruleCount"], 2);
+    submit("delete", "").unwrap();
+    assert_eq!(core.snapshot()["ruleCount"], 0);
+}

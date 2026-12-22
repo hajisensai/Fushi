@@ -386,6 +386,7 @@ void main() {
       t.web_browser_tab_new,
       t.web_browser_menu_history,
       t.web_browser_menu_bookmarks,
+      t.web_browser_feeds,
       t.web_browser_menu_downloads,
       t.web_browser_find_hint,
       t.share,
