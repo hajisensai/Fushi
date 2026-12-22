@@ -34,6 +34,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart'
+    show appleColorsOf;
 
 /// 一个可选项：值 + 标签 + 可选图标 / 取舍说明 / 是否可选。
 @immutable
@@ -146,10 +148,18 @@ class _MangaPanelRowHeader extends StatelessWidget {
     return Row(
       children: <Widget>[
         if (icon != null) ...<Widget>[
-          FushiIcon(
-            icon!,
-            size: 22,
-            color: fushiNeutralSecondaryForeground(context),
+          // 与同组的开关行 / 滑块行同色：Apple 列表图标是强调色。
+          FushiSkinSwitch(
+            material: (BuildContext context) => FushiIcon(
+              icon!,
+              size: 22,
+              color: fushiNeutralSecondaryForeground(context),
+            ),
+            apple: (BuildContext context) => FushiIcon(
+              icon!,
+              size: 22,
+              color: appleColorsOf(context).accent,
+            ),
           ),
           const SizedBox(width: 16),
         ],

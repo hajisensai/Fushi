@@ -15,8 +15,8 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
 //   进度条与按钮行都在胶囊里；按钮无底、白色字形；
 // - 顶栏的返回键是一枚玻璃圆钮，右上角的一组动作收进一枚玻璃胶囊；
 // - 画面上的 OSD（跳转提示、音量 / 亮度 HUD、长按倍速、小窗三键）都是玻璃；
-// - 可读性靠玻璃自带的压暗填充（[kVideoAppleGlassDim]），顶 / 底再各铺一段暗化
-//   渐变托住玻璃外的标题。
+// - 可读性靠玻璃自带的压暗填充（[kVideoAppleGlassFill]）。桌面不压暗画面（鼠标一动
+//   控制条就出来）；触屏的进度条不在玻璃上，顶 / 底各铺一段暗化渐变托住。
 //
 // 播放器 chrome 永远压在画面上，所以这里的玻璃一律经 [FushiAppleDarkTier] 取深色档
 // （浅色 app 里同样是深色玻璃 + 白字）。MD3 / 墨水屏下本文件的组件全部退化成
@@ -35,30 +35,25 @@ const double kVideoAppleCapsuleBottomPadding = 2;
 /// 胶囊圆角上限（AVKit 底栏是大圆角矩形，不是整条药丸）。
 const double kVideoAppleCapsuleMaxRadius = 28;
 
-/// 播放器玻璃的压暗填充。画面随时可能是大片白（片头、课件），通用透明玻璃只有
-/// 14% / 22% 黑，白字压上去只剩约 2:1；HIG（Materials）对亮内容上的透明玻璃要求
-/// 另加约 35% 的压暗层，这里与玻璃自身的填充合成一档，纯白画面上白字仍 ≥4.5:1。
-const Color kVideoAppleGlassDim = Color(0x8C000000);
+/// 播放器玻璃的填充：画面本身不压暗，纯白画面上白字单靠它 ≥4.5:1。
+const Color kVideoAppleGlassFill = Color(0x8B000000);
 
-/// 顶 / 底暗化渐变最深处：标题与窗口按钮不在玻璃上，只靠它压暗。
-const Color _kVideoAppleScrim = Color(0x73000000);
+/// 播放器玻璃的模糊半径：谱面、字幕这类高反差细节磨掉，大块明暗留着，仍看得出是玻璃。
+const double kVideoAppleGlassBlur = 8;
 
-/// 播放器 chrome 的玻璃 settings：压在画面上的控件层，取透明液态玻璃
-/// （[fushiClearGlassSettings]，[bar] = 大面积浮动条）。iOS / macOS 上画面可能是
-/// 原生平台视图（着色器采不到像素），换成带实色兜底的
-/// [fushiGlassSettingsOverPlatformView]，与 [fushiGlassOverPlatformView] 配套。
-LiquidGlassSettings videoChromeGlassSettings(
-  BuildContext context, {
-  bool bar = false,
-}) {
-  if (fushiGlassOverPlatformView(context)) {
-    return fushiGlassSettingsOverPlatformView(context);
-  }
-  return fushiClearGlassSettings(
-    context,
-    bar: bar,
-  ).copyWith(glassColor: kVideoAppleGlassDim);
-}
+/// 触屏顶 / 底暗化渐变最深处（桌面不压暗画面）。
+const Color _kVideoAppleScrim = Color(0x8B000000);
+
+/// 播放器 chrome 的玻璃 settings：库 iOS 27 深色预设（与 app 其它工具栏同一块玻璃），
+/// 只换压暗填充与模糊。iOS / macOS 上画面可能是原生平台视图（着色器采不到像素），换成
+/// 带实色兜底的 [fushiGlassSettingsOverPlatformView]。
+LiquidGlassSettings videoChromeGlassSettings(BuildContext context) =>
+    fushiGlassOverPlatformView(context)
+    ? fushiGlassSettingsOverPlatformView(context)
+    : fushiGlassSettings(
+        context,
+        tint: kVideoAppleGlassFill,
+      ).copyWith(blur: kVideoAppleGlassBlur);
 
 /// 一块填满父约束的播放器玻璃（深色档）。[radius] 为 null 时取短边一半（药丸 /
 /// 圆形）。只画玻璃本身，不承载交互——放在按钮的**背后**当兄弟层。
@@ -81,8 +76,8 @@ class VideoChromeGlass extends StatelessWidget {
           final double r = math.min(radius ?? half, half);
           return GlassContainer(
             useOwnLayer: true,
-            quality: fushiGlassQuality(context, prominent: bar),
-            settings: videoChromeGlassSettings(context, bar: bar),
+            quality: fushiGlassQuality(context, prominent: true),
+            settings: videoChromeGlassSettings(context),
             shape: LiquidRoundedSuperellipse(borderRadius: r),
             platformViewBackdrop: fushiGlassOverPlatformView(context),
             child: const SizedBox.expand(),
@@ -242,7 +237,7 @@ class VideoAppleChromeBackdrop extends StatelessWidget {
                 child: Align(
                   alignment: Alignment.bottomCenter,
                   child: SizedBox(
-                    height: 160,
+                    height: 200,
                     width: double.infinity,
                     child: DecoratedBox(
                       decoration: BoxDecoration(
@@ -271,6 +266,41 @@ class VideoAppleChromeBackdrop extends StatelessWidget {
   }
 }
 
+/// 玻璃胶囊里的一颗按钮：库的 [GlassButton]（`transparent` 样式，自己不画底，按下有
+/// 高光、随手指拉伸），胶囊由 [VideoGlassSurface] 供底——即库 `GlassButtonGroup` 的
+/// 结构。播放、±N 秒、逐帧与其余图标键同用这一颗。只服务 Apple 分支。
+class VideoAppleBarButton extends StatelessWidget {
+  const VideoAppleBarButton({
+    super.key,
+    required this.onPressed,
+    required this.child,
+    required this.extent,
+  });
+
+  final VoidCallback onPressed;
+  final Widget child;
+
+  /// 命中区边长。
+  final double extent;
+
+  @override
+  Widget build(BuildContext context) => FushiAppleDarkTier(
+    child: IconTheme.merge(
+      data: const IconThemeData(color: Colors.white),
+      child: GlassButton.custom(
+        onTap: onPressed,
+        width: extent,
+        height: extent,
+        shape: const LiquidOval(),
+        style: GlassButtonStyle.transparent,
+        interactionScale: fushiMotionEnabled(context) ? null : 1,
+        stretch: fushiMotionEnabled(context) ? 0.5 : 0,
+        child: child,
+      ),
+    ),
+  );
+}
+
 /// 播放器上的玻璃圆钮（小窗居中三键、侧边锁）：库的 [GlassButton]（按压高光、Tab
 /// 聚焦、Enter 触发都由它做），无填充色，靠玻璃 + 白色 SF 字形。字形在玻璃里面，
 /// 控制条显隐时由库跟着玻璃一起淡。
@@ -282,9 +312,13 @@ class VideoGlassCircleButton extends StatelessWidget {
     required this.onPressed,
     required this.size,
     this.iconSize,
+    this.child,
   });
 
   final IconData icon;
+
+  /// 自带数字的字形（±N 秒）；null = 画 [icon]。
+  final Widget? child;
   final String tooltip;
   final VoidCallback? onPressed;
 
@@ -316,11 +350,13 @@ class VideoGlassCircleButton extends StatelessWidget {
             isStationary: true,
             interactionScale: fushiMotionEnabled(context) ? null : 1,
             label: tooltip,
-            child: FushiIcon(
-              icon,
-              size: iconSize ?? size * 0.46,
-              color: Colors.white,
-            ),
+            child:
+                child ??
+                FushiIcon(
+                  icon,
+                  size: iconSize ?? size * 0.46,
+                  color: Colors.white,
+                ),
           ),
         ),
       ),

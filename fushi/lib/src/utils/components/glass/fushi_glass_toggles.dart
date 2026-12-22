@@ -2719,7 +2719,6 @@ class _FushiSegmentedButtonState<T> extends State<FushiSegmentedButton<T>> {
     final int selectedIndex = segments.indexWhere(
       (ButtonSegment<T> s) => widget.selected.contains(s.value),
     );
-    bool stacked = false;
     double widest = 0;
     double sum = 0;
     final TextScaler scaler = MediaQuery.textScalerOf(context);
@@ -2738,15 +2737,15 @@ class _FushiSegmentedButtonState<T> extends State<FushiSegmentedButton<T>> {
         w = painter.width;
         painter.dispose();
       }
-      if (s.icon != null) {
-        if (text != null) stacked = true;
-        w = math.max(w, 20);
-      }
+      // HIG：分段只放文字或只放图标，不混放。有文字就不画图标——图标叠在文字上
+      // 是两行，按住时会被库的玻璃透镜折碎。
+      final Widget? icon = text == null ? s.icon : null;
+      if (icon != null) w = math.max(w, 20);
       widest = math.max(widest, w);
       sum += w;
       appleSegments.add(
         FushiAppleSegmentData(
-          icon: s.icon,
+          icon: icon,
           label: text,
           tooltip: s.tooltip,
           enabled: s.enabled,
@@ -2764,10 +2763,8 @@ class _FushiSegmentedButtonState<T> extends State<FushiSegmentedButton<T>> {
                   ? count * (widest + 28)
                   : sum + count * 28) +
               4;
-    // 高度：iOS 36、macOS 24；图标 + 文字叠排 iOS 50 / macOS 40。
-    final double segmentHeight = stacked
-        ? (compact ? 40 * macScale : 50)
-        : (compact ? 24 * macScale : 36);
+    // 高度：iOS 36、macOS 24。
+    final double segmentHeight = compact ? 24 * macScale : 36;
     final double height = vertical ? segmentHeight * count : segmentHeight;
     final Widget control = FushiAppleSegmentedControl(
       segments: appleSegments,

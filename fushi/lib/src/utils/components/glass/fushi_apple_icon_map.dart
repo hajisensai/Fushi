@@ -1411,7 +1411,7 @@ const Map<int, IconData> kFushiAppleIconMap = <int, IconData>{
   0xf00f1: CupertinoIcons.minus, // remove_rounded
   0xf00f7: CupertinoIcons.repeat, // repeat_rounded
   0xf00f8: CupertinoIcons.gobackward_10, // replay_10_rounded
-  0xf00fc: CupertinoIcons.gobackward, // replay_rounded
+  0xf00fc: CupertinoIcons.arrow_uturn_left, // replay_rounded（重播本句；圆箭头留给 ±N 秒）
   0xf0101:
       CupertinoIcons.exclamationmark_triangle_fill, // report_problem_rounded
   0xf0106: CupertinoIcons.arrow_counterclockwise, // restart_alt_rounded

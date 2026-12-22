@@ -73,4 +73,17 @@ void main() {
     final Color dark = appleReadableAccent(Colors.black, Brightness.dark);
     expect(contrast(dark, const Color(0xFF1C1C1E)), inInclusiveRange(3, 3.3));
   });
+
+  test('系统色是纯黑 / 纯白时仍移到看得清的明度', () {
+    double contrast(Color a, Color b) {
+      final double x = a.computeLuminance() + 0.05;
+      final double y = b.computeLuminance() + 0.05;
+      return x > y ? x / y : y / x;
+    }
+
+    final Color onDark = appleReadableAccent(Colors.black, Brightness.dark);
+    expect(contrast(onDark, const Color(0xFF1C1C1E)), greaterThanOrEqualTo(3));
+    final Color onLight = appleReadableAccent(Colors.white, Brightness.light);
+    expect(contrast(onLight, Colors.white), greaterThanOrEqualTo(3));
+  });
 }

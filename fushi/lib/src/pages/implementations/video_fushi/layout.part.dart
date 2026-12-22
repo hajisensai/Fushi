@@ -1390,10 +1390,11 @@ extension _VideoLayout on _VideoFushiPageState {
         visible: _videoControlsVisible,
         duration: _videoControlsTransitionDuration,
         // 方案 C：底部玻璃挂在控制条子树里（与按钮同一条淡入淡出进度），这一层只剩
-        // 很淡的顶 / 底暗化。
+        // 触屏的顶 / 底暗化；桌面不压暗画面（用户 2026-12-22）。
         capsule: null,
-        showTopScrim: _controlsDensity.showTopBar,
-        showBottomScrim: _controlsDensity.showBottomButtonBar,
+        showTopScrim: !_isDesktopVideoControls && _controlsDensity.showTopBar,
+        showBottomScrim:
+            !_isDesktopVideoControls && _controlsDensity.showBottomButtonBar,
       );
 
   /// 锁 / 解锁按钮本体（带圆底，TODO-126 起的侧边锁样式）。沉浸锁定态侧栏里的锁按钮

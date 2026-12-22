@@ -3,12 +3,13 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
+import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/media/video/video_m3e_chrome.dart'
     show videoM3eFormatTime;
 
-// 方案 C（Apple 外观）底部控制条的排版件。纯布局 / 文本，与设计系统无关——玻璃由
-// 调用方用 `VideoGlassSurface` 垫在背后，本文件不画任何控件外观。
+// Apple 外观底部控制区的排版件与进度条。玻璃由调用方用 `VideoGlassSurface` 垫在
+// 背后；进度条走公共滑块 [FushiSlider]。
 
 /// 底部条的一行：前导簇 · 已播时间 · 进度条道 · 剩余时间 · 后随簇（macOS 单行条）；
 /// 触屏只用前导 / 后随两簇（中间留空）。
@@ -145,6 +146,134 @@ class _VideoAppleBarRowDelegate extends MultiChildLayoutDelegate {
       oldDelegate.minLaneWidth != minLaneWidth ||
       oldDelegate.trailingReserve != trailingReserve ||
       oldDelegate.rtl != rtl;
+}
+
+/// 播放进度条：公共滑块（Apple 下是库的 `GlassSlider`，圆钮按住时浮成玻璃透镜）接
+/// media_kit [Player]。点按 / 拖动跳转，缓冲段画成次级轨道。只服务 Apple 外观。
+///
+/// 不参与焦点：方向键归整页的视频快捷键表。
+class VideoAppleSeekBar extends StatefulWidget {
+  const VideoAppleSeekBar({
+    super.key,
+    required this.player,
+    required this.seekOnDrag,
+    required this.onSeekStart,
+    required this.onSeekEnd,
+    required this.onSeekDispatched,
+    required this.onHover,
+  });
+
+  final Player player;
+
+  /// 拖动途中就跟着跳（false = 松手才跳一次）。
+  final bool seekOnDrag;
+  final VoidCallback onSeekStart;
+  final ValueChanged<Duration> onSeekEnd;
+  final ValueChanged<Future<void>> onSeekDispatched;
+
+  /// 悬停处的比例；移出为 null。
+  final ValueChanged<double?> onHover;
+
+  @override
+  State<VideoAppleSeekBar> createState() => _VideoAppleSeekBarState();
+}
+
+class _VideoAppleSeekBarState extends State<VideoAppleSeekBar>
+    with StateResourceScope<VideoAppleSeekBar> {
+  late Duration _position = widget.player.state.position;
+  late Duration _duration = widget.player.state.duration;
+  late Duration _buffer = widget.player.state.buffer;
+
+  /// 正在拖的比例；null = 没在拖。
+  double? _drag;
+
+  @override
+  void initState() {
+    super.initState();
+    _listen();
+  }
+
+  @override
+  void didUpdateWidget(VideoAppleSeekBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(oldWidget.player, widget.player)) return;
+    _position = widget.player.state.position;
+    _duration = widget.player.state.duration;
+    _buffer = widget.player.state.buffer;
+    _drag = null;
+    _listen();
+  }
+
+  void _listen() {
+    ownSubscription(
+      widget.player.stream.position.listen((Duration p) {
+        // 一秒 5 次足够顺滑，不为每个位置事件重建。
+        if ((p - _position).abs() < const Duration(milliseconds: 200)) return;
+        if (_drag == null) setState(() => _position = p);
+      }),
+      slot: #position,
+    );
+    ownSubscription(
+      widget.player.stream.duration.listen(
+        (Duration d) => setState(() => _duration = d),
+      ),
+      slot: #duration,
+    );
+    ownSubscription(
+      widget.player.stream.buffer.listen((Duration b) {
+        if ((b - _buffer).abs() < const Duration(milliseconds: 500)) return;
+        setState(() => _buffer = b);
+      }),
+      slot: #buffer,
+    );
+  }
+
+  double _fraction(Duration d) => _duration > Duration.zero
+      ? (d.inMilliseconds / _duration.inMilliseconds).clamp(0.0, 1.0)
+      : 0;
+
+  void _seek(double fraction) =>
+      widget.onSeekDispatched(widget.player.seek(_duration * fraction));
+
+  void _hover(PointerEvent event) {
+    final double inset = fushiAppleSliderTrackInset(context);
+    final double width = context.size!.width - inset * 2;
+    if (width <= 0) return;
+    widget.onHover(((event.localPosition.dx - inset) / width).clamp(0.0, 1.0));
+  }
+
+  @override
+  Widget build(BuildContext context) => ExcludeFocus(
+    child: MouseRegion(
+      onEnter: _hover,
+      onHover: _hover,
+      onExit: (_) => widget.onHover(null),
+      child: FushiSlider(
+        value: _drag ?? _fraction(_position),
+        secondaryTrackValue: _fraction(_buffer),
+        activeColor: const Color(0xFFFFFFFF),
+        inactiveColor: const Color(0x4DFFFFFF),
+        secondaryActiveColor: const Color(0x4DFFFFFF),
+        onChangeStart: (_) => widget.onSeekStart(),
+        onChanged: _duration > Duration.zero
+            ? (double v) {
+                setState(() => _drag = v);
+                if (widget.seekOnDrag) _seek(v);
+              }
+            : null,
+        onChangeEnd: (double v) {
+          final Duration target = _duration * v;
+          // 先报落点再跳：字幕与位置保持都以落点为准。
+          widget.onSeekEnd(target);
+          setState(() {
+            _position = target;
+            _drag = null;
+          });
+          _seek(v);
+        },
+      ),
+    ),
+  );
 }
 
 /// 进度条两端的时间（AVKit：左已播、右「−剩余」），等宽数字。

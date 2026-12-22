@@ -1447,7 +1447,16 @@ class _MangaReaderSettingsSheetState extends State<MangaReaderSettingsSheet>
         children: <Widget>[
           Row(
             children: <Widget>[
-              Expanded(child: ReaderSideSheetSectionLabel(d.title)),
+              Expanded(
+                // Apple 分组标题缩进 16，与下面各组对齐。
+                child: FushiSkinSwitch(
+                  material: (_) => ReaderSideSheetSectionLabel(d.title),
+                  apple: (_) => Padding(
+                    padding: const EdgeInsetsDirectional.only(start: 16),
+                    child: ReaderSideSheetSectionLabel(d.title),
+                  ),
+                ),
+              ),
               AnimatedSwitcher(
                 duration: fushiMotionDuration(context, FushiMotion.short),
                 child: modified
@@ -1540,7 +1549,8 @@ class _MangaReaderSettingsSheetState extends State<MangaReaderSettingsSheet>
         key: const ValueKey<String>('manga_settings_tab_label_3'),
       ),
     ];
-    // 四段带图标至少要这么宽；更窄（小屏手机竖屏）就整排横滑，不压扁文字。
+    // M3E 四段带图标至少要这么宽；更窄（小屏手机竖屏）就整排横滑，不压扁文字。
+    // Apple 的分段只有文字，放不下时控件自己滚，不再套一层。
     const double minWidth = 384;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
@@ -1559,10 +1569,13 @@ class _MangaReaderSettingsSheetState extends State<MangaReaderSettingsSheet>
             ),
           );
           if (constraints.maxWidth >= minWidth) return bar;
-          return HorizontalDragScrollable(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: SizedBox(width: minWidth, child: bar),
+          return FushiSkinSwitch(
+            apple: (_) => bar,
+            material: (_) => HorizontalDragScrollable(
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: SizedBox(width: minWidth, child: bar),
+              ),
             ),
           );
         },

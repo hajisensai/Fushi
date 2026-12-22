@@ -2341,9 +2341,7 @@ class ThemeNotifier extends ChangeNotifier {
   /// 主题色卡里「跟随系统取色」那张的颜色：与实际生效的一致。
   Color get systemThemeSwatchColor =>
       systemPrimaryColor ??
-      (designSystemPreference.designSystemInputs.glassDesign
-          ? kAppleSystemBlue
-          : kFushiDefaultSeed);
+      designSystemPreference.systemAccentFallback(kFushiDefaultSeed);
 
   /// 「纯黑深色背景」：深色下页面底为真黑（OLED）。与预设 / 明暗正交的独立开关；
   /// 从没写过时，存量选了旧「纯黑」预设的用户默认开（保持原观感，不改写偏好）。

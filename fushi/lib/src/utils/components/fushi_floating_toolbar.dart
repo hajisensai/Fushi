@@ -1017,9 +1017,8 @@ class FushiFloatingToolbar extends StatelessWidget {
     return excludeFocus ? ExcludeFocus(child: body) : body;
   }
 
-  /// Apple（iOS 26 / macOS 26 工具栏）：每组按钮各收进一枚透明玻璃胶囊，组与
-  /// 组之间留 10 的间隙（Safari / Mail 的分组胶囊，与 [FushiToolbar] 同形），
-  /// 没有 M3E 的组间细分隔；「⋯」并进最后一组；单按钮的组收成正圆。胶囊高
+  /// Apple（iOS 26 / macOS 26 工具栏）：整条按钮收进一枚透明玻璃胶囊（见
+  /// [fushiAppleCapsuleGroups]），强调动作另成一枚、间隔 10；没有 M3E 的组间细分隔；「⋯」并进最后一组；单按钮的组收成正圆。胶囊高
   /// = bar button 边长（桌面 36 / 移动 44），按钮之间不另加缝。
   Widget _buildApple(
     BuildContext context,
@@ -1037,12 +1036,7 @@ class FushiFloatingToolbar extends StatelessWidget {
     final double macScale = fushiAppleMacScale(context);
     final List<List<Widget>> capsules = <List<Widget>>[
       for (final List<FushiToolbarItem> group
-          in inlineLabel != null
-              ? nonEmpty
-              : fushiAppleCapsuleGroups(
-                  nonEmpty,
-                  hasOverflow: overflow.isNotEmpty,
-                ))
+          in inlineLabel != null ? nonEmpty : fushiAppleCapsuleGroups(nonEmpty))
         <Widget>[
           for (final FushiToolbarItem item in group)
             FushiToolbarButton(
@@ -1121,27 +1115,20 @@ class FushiFloatingToolbar extends StatelessWidget {
   }
 }
 
-/// Apple 工具栏的胶囊分组：落单的按钮并进相邻的组。
+/// Apple 工具栏的胶囊分组：整条并成一枚胶囊（用户 2026-12-22：小说、漫画右上角
+/// 「都放在一栏」）。
 ///
-/// 调用方按功能分组，M3E 里组间只是一条细分隔线；Apple 每组是一枚独立胶囊，一颗
-/// 按钮一组就成了一串孤立圆钮夹着一枚长胶囊。[hasOverflow] 时「⋯」会并进最后一组，
-/// 那一组按多一颗算。只有一组时原样返回；强调动作（[FushiToolbarItem.emphasized]）
-/// 本来就该单独成块，不并。
+/// 调用方仍按功能分组，M3E 里组间是一条细分隔线；Apple 不再一组一枚。只有强调动作
+/// （[FushiToolbarItem.emphasized]）所在的组单独成块。
 List<List<FushiToolbarItem>> fushiAppleCapsuleGroups(
-  List<List<FushiToolbarItem>> groups, {
-  required bool hasOverflow,
-}) {
+  List<List<FushiToolbarItem>> groups,
+) {
   bool standsAlone(List<FushiToolbarItem> group) =>
       group.any((FushiToolbarItem item) => item.emphasized);
   final List<List<FushiToolbarItem>> merged = <List<FushiToolbarItem>>[];
-  for (int i = 0; i < groups.length; i++) {
-    final List<FushiToolbarItem> group = groups[i];
-    final bool trailingSingle =
-        i == groups.length - 1 && !hasOverflow && group.length == 1;
-    if (merged.isNotEmpty &&
-        !standsAlone(group) &&
-        !standsAlone(merged.last) &&
-        (merged.last.length == 1 || trailingSingle)) {
+  for (final List<FushiToolbarItem> group in groups) {
+    if (group.isEmpty) continue;
+    if (merged.isNotEmpty && !standsAlone(group) && !standsAlone(merged.last)) {
       merged.last.addAll(group);
     } else {
       merged.add(List<FushiToolbarItem>.of(group));
@@ -1961,17 +1948,18 @@ class _FushiFloatingTopBarState extends State<FushiFloatingTopBar> {
     palette,
   }) {
     final List<List<Widget>> clusters = <List<Widget>>[
-      for (final List<FushiToolbarItem> group in groups)
-        if (group.isNotEmpty)
-          <Widget>[
-            for (final FushiToolbarItem item in group)
-              FushiToolbarButton(
-                item: item,
-                foreground: palette.foreground,
-                selectedContainer: palette.selectedContainer,
-                selectedForeground: palette.selectedForeground,
-              ),
-          ],
+      for (final List<FushiToolbarItem> group in fushiAppleCapsuleGroups(
+        groups,
+      ))
+        <Widget>[
+          for (final FushiToolbarItem item in group)
+            FushiToolbarButton(
+              item: item,
+              foreground: palette.foreground,
+              selectedContainer: palette.selectedContainer,
+              selectedForeground: palette.selectedForeground,
+            ),
+        ],
     ];
     if (overflow.isNotEmpty) {
       final Widget more = FushiToolbarOverflowButton(

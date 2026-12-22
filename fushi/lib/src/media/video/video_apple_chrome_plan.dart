@@ -100,10 +100,10 @@ class VideoAppleChromePlan {
   };
 }
 
-/// 传输组：恒在底部条首位（播放最显眼，其后 −N / +N）。
+/// 传输组：恒在底部条首位（−N / 播放 / +N，AVKit 的次序）。
 const List<VideoControlItem> kVideoAppleTransportItems = <VideoControlItem>[
-  VideoControlItem.playPause,
   VideoControlItem.seekBackward,
+  VideoControlItem.playPause,
   VideoControlItem.seekForward,
 ];
 

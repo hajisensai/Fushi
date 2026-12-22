@@ -1,20 +1,17 @@
 part of '../video_fushi_page.dart';
 
-/// 视频播放器 Apple（Cupertino，经 [_VideoChromeSkin] 选中
-/// [_VideoAppleChromeSkin]）外观：方案 C「分层」（Apple TV app / AVKit 式，用户 2026-11-24
-/// 拍板，效果图 `fushi/build/video_player_cupertino_design/index.html`），按用户修改
-/// 去掉画面中央的大三键。M3E（含 iOS / macOS 上的 M3E 用户）完全不走这里。
+/// 视频播放器 Apple（Cupertino，经 [_VideoChromeSkin] 选中 [_VideoAppleChromeSkin]）
+/// 外观。M3E 完全不走这里。
 ///
-/// - 左上：返回玻璃圆钮 + 靠左标题；右上：一枚玻璃胶囊（少量动作 + 唯一的「⋯」）。
-/// - 桌面（macOS 宽窗）：底部一条单行宽浮动玻璃条——播放 / −N / +N · 前导簇 ·
-///   已播时间 · 进度条（行内）· 剩余时间 · 后随簇。
-/// - 触屏（iOS 横屏）：进度条 + 两端时间一行（fork 原生进度条，横滑 seek 预览照旧），
-///   其下左右两枚玻璃胶囊（左：播放 / −N / +N · 前导簇；右：后随簇）。
-/// - 画面中央任何时候都不放控件（[_m3eCenterControlsBar] 对 Apple 恒空）。
+/// - 左上返回圆钮 + 标题，右上一枚玻璃胶囊（少量动作 + 唯一的「⋯」）；
+/// - 桌面底部两行：一枚胶囊装进度条（库的玻璃滑块）与两端时间；其下三枚玻璃胶囊——传输
+///   （−N / 播放 / +N）、学习键、后随簇（音量 / 设置 / 全屏等）；
+/// - 触屏底部：fork 原生进度条 + 两端时间（横滑 seek 预览照旧），其下左右两枚胶囊；
+/// - 画面中央任何时候都不放控件（用户 2026-12-22 再次确认）。
 ///
 /// 区域归属是纯函数 [planVideoAppleChrome]；放不下时逐颗收进「⋯」仍是
-/// [VideoControlBar] 的判据；密度档（full / compact / mini）照旧，mini 档整条顶栏 /
-/// 底栏收起，小窗 chrome（[_buildMiniWindowTopChrome]）不动。
+/// [VideoControlBar] 的判据；mini 档整条顶栏 / 底栏收起，小窗 chrome
+/// （[_buildMiniWindowTopChrome]）不动。
 ///
 /// 显隐：所有玻璃与玻璃上的内容都挂在 media_kit 控制条子树里，由 fork 的同一条
 /// 淡入淡出进度驱动（[fushiChromeFade] → 玻璃着色器 visibility，内容
@@ -77,29 +74,42 @@ extension _VideoAppleChrome on _VideoFushiPageState {
     final VideoAppleChromePlan plan = _appleChromePlan(layout);
     return <Widget>[
       Expanded(
-        child: VideoTopBarSlots(
-          leftLead: plan.showBack
-              ? _appleBackButton(controller, desktop: desktop)
-              : const SizedBox.shrink(),
-          leftTail: const SizedBox.shrink(),
-          title: plan.showTitle
-              ? Padding(
-                  padding: EdgeInsetsDirectional.only(
-                    start: 10 * _videoUiScale,
-                  ),
-                  child: _appleTopBarTitleText(
-                    alignment: AlignmentDirectional.centerStart,
-                  ),
-                )
-              : const SizedBox.shrink(),
-          titlePlacement: VideoTopBarTitlePlacement.left,
-          rightLead: _appleTopTrailingGroup(
-            controller,
-            layout,
-            plan,
-            desktop: desktop,
+        // fork 的顶栏与底部区同高（桌面底部有两行），胶囊按自己的一行高贴顶。
+        child: Align(
+          alignment: Alignment.topCenter,
+          heightFactor: 1,
+          child: SizedBox(
+            height:
+                (desktop
+                    ? _VideoFushiPageState._videoAppleCapsuleHeightBase
+                    : _VideoFushiPageState._videoButtonBarHeightBase) *
+                _videoUiScale *
+                _controlsDensityScale,
+            child: VideoTopBarSlots(
+              leftLead: plan.showBack
+                  ? _appleBackButton(controller, desktop: desktop)
+                  : const SizedBox.shrink(),
+              leftTail: const SizedBox.shrink(),
+              title: plan.showTitle
+                  ? Padding(
+                      padding: EdgeInsetsDirectional.only(
+                        start: 10 * _videoUiScale,
+                      ),
+                      child: _appleTopBarTitleText(
+                        alignment: AlignmentDirectional.centerStart,
+                      ),
+                    )
+                  : const SizedBox.shrink(),
+              titlePlacement: VideoTopBarTitlePlacement.left,
+              rightLead: _appleTopTrailingGroup(
+                controller,
+                layout,
+                plan,
+                desktop: desktop,
+              ),
+              rightTail: const SizedBox.shrink(),
+            ),
           ),
-          rightTail: const SizedBox.shrink(),
         ),
       ),
     ];
@@ -255,7 +265,7 @@ extension _VideoAppleChrome on _VideoFushiPageState {
   // 底栏
   // ---------------------------------------------------------------------------
 
-  /// 底栏（fork `bottomButtonBar`）：桌面单行条 / 触屏两枚胶囊。
+  /// 底栏（fork `bottomButtonBar`）：桌面两行 / 触屏两枚胶囊。
   List<Widget> _appleBottomButtonBar(
     VideoPlayerController controller,
     VideoControlLayout layout, {
@@ -281,24 +291,25 @@ extension _VideoAppleChrome on _VideoFushiPageState {
     ];
   }
 
-  List<VideoBarEntry> _appleLeadingEntries(
+  /// 传输组（−N / 播放 / +N）：恒在，画面中央没有第二套。
+  List<VideoBarEntry> _appleTransportEntries(
     VideoPlayerController controller,
     VideoAppleChromePlan plan, {
     required bool desktop,
-  }) {
-    return <VideoBarEntry>[
-      for (final VideoApplePlacement p in plan.transport)
-        _appleBarEntry(
-          p,
-          controller,
-          desktop: desktop,
-          // 传输组恒在（画面中央不再有第二套），放不下时最后才收（±N 仍可收，
-          // 播放 / 暂停本就是钉死项）。
-        ),
-      for (final VideoApplePlacement p in plan.bottomLeading)
-        _appleBarEntry(p, controller, desktop: desktop),
-    ];
-  }
+  }) => <VideoBarEntry>[
+    for (final VideoApplePlacement p in plan.transport)
+      _appleBarEntry(p, controller, desktop: desktop),
+  ];
+
+  /// 学习键（收藏 / 逐帧 / 上下句 / 重播本句……）。
+  List<VideoBarEntry> _appleLearningEntries(
+    VideoPlayerController controller,
+    VideoAppleChromePlan plan, {
+    required bool desktop,
+  }) => <VideoBarEntry>[
+    for (final VideoApplePlacement p in plan.bottomLeading)
+      _appleBarEntry(p, controller, desktop: desktop),
+  ];
 
   List<VideoBarEntry> _appleTrailingEntries(
     VideoPlayerController controller,
@@ -333,7 +344,8 @@ extension _VideoAppleChrome on _VideoFushiPageState {
     );
   }
 
-  /// 桌面：一条单行宽浮动玻璃条，进度条在行内。
+  /// 桌面：上行进度条胶囊（含两端时间），下行三枚玻璃胶囊。画面不压暗，读得清
+  /// 全靠玻璃，所以时间与进度条也在玻璃上。
   Widget _appleDesktopBar(
     VideoPlayerController controller,
     VideoAppleChromePlan plan, {
@@ -341,48 +353,85 @@ extension _VideoAppleChrome on _VideoFushiPageState {
   }) {
     final Player? player = controller.videoController?.player;
     final bool times = plan.showPositionIndicator && player != null;
-    final bool lane = _controlsDensity.showSeekBar;
-    final double height = _videoButtonBarHeight * _controlsDensityScale;
-    return VideoGlassSurface(
+    final double capsule =
+        _VideoFushiPageState._videoAppleCapsuleHeightBase * k;
+    Widget pill(List<VideoBarEntry> entries) => VideoGlassSurface(
       enabled: true,
-      radius: math.min(height / 2, kVideoAppleCapsuleMaxRadius),
-      // 首尾按钮让开胶囊圆头，不贴着弧边。
-      padding: EdgeInsets.symmetric(horizontal: 14 * k),
-      child: VideoAppleBarRow(
-        gap: 6 * k,
-        minLaneWidth: lane ? 120 * k : 0,
-        trailingReserve: height,
-        leading: _appleCluster(
-          _appleLeadingEntries(controller, plan, desktop: true),
-          desktop: true,
+      padding: EdgeInsets.symmetric(horizontal: 4 * k),
+      child: _appleCluster(entries, desktop: true),
+    );
+    return Column(
+      children: <Widget>[
+        if (_controlsDensity.showSeekBar && player != null)
+          SizedBox(
+            height: _VideoFushiPageState._videoAppleSeekLaneHeightBase * k,
+            child: VideoGlassSurface(
+              enabled: true,
+              padding: EdgeInsets.symmetric(horizontal: 14 * k),
+              child: Row(
+                spacing: 8 * k,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  if (times)
+                    Center(
+                      child: VideoAppleTimeLabel(
+                        player: player,
+                        style: _appleTimeLabelStyle,
+                        remaining: false,
+                      ),
+                    ),
+                  Expanded(
+                    child: _appleInlineSeekLaneContent(controller, player),
+                  ),
+                  if (times)
+                    Center(
+                      child: VideoAppleTimeLabel(
+                        player: player,
+                        style: _appleTimeLabelStyle,
+                        remaining: true,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          )
+        else
+          const Spacer(),
+        SizedBox(height: _VideoFushiPageState._videoAppleBarGapBase * k),
+        SizedBox(
+          height: capsule,
+          child: VideoAppleBarRow(
+            gap: 12 * k,
+            minLaneWidth: 12 * k,
+            trailingReserve: capsule,
+            leading: Row(
+              mainAxisSize: MainAxisSize.min,
+              spacing: 12 * k,
+              children: <Widget>[
+                pill(_appleTransportEntries(controller, plan, desktop: true)),
+                if (plan.bottomLeading.isNotEmpty)
+                  Flexible(
+                    child: pill(
+                      _appleLearningEntries(controller, plan, desktop: true),
+                    ),
+                  ),
+              ],
+            ),
+            trailing: plan.bottomTrailing.isEmpty
+                ? const SizedBox.shrink()
+                : pill(_appleTrailingEntries(controller, plan, desktop: true)),
+          ),
         ),
-        elapsed: times
-            ? VideoAppleTimeLabel(
-                player: player,
-                style: _appleTimeLabelStyle,
-                remaining: false,
-              )
-            : null,
-        lane: lane ? _appleInlineSeekLaneContent(controller) : null,
-        remaining: times
-            ? VideoAppleTimeLabel(
-                player: player,
-                style: _appleTimeLabelStyle,
-                remaining: true,
-              )
-            : null,
-        trailing: _appleCluster(
-          _appleTrailingEntries(controller, plan, desktop: true),
-          desktop: true,
-        ),
-      ),
+      ],
     );
   }
 
-  /// 桌面行内进度条道：fork 的桌面进度条（拖动 / 悬停 / 缩略图回调与原先同一套接线）
-  /// + 章节 / OP·ED 刻度 + 跳转落点刻度 + 悬停缩略图，全在同一次布局里按道宽对齐
-  /// （不再是控制条外按整宽内缩推算的兄弟层）。
-  Widget _appleInlineSeekLaneContent(VideoPlayerController controller) {
+  /// 桌面进度条道：库的玻璃滑块 + 章节 / OP·ED 刻度 + 跳转落点刻度 + 悬停缩略图，
+  /// 全在同一次布局里按轨道宽对齐（滑块两端各让出一个圆钮半径）。
+  Widget _appleInlineSeekLaneContent(
+    VideoPlayerController controller,
+    Player player,
+  ) {
     final double d = _controlsDensityScale;
     final double tickHeight =
         (_videoSeekBarTrackHeight + 8.0 * _videoUiScale) * d;
@@ -391,34 +440,40 @@ extension _VideoAppleChrome on _VideoFushiPageState {
     return LayoutBuilder(
       builder: (BuildContext _, BoxConstraints constraints) {
         final double h = constraints.maxHeight;
-        final double laneWidth = constraints.maxWidth;
+        final double inset = fushiAppleSliderTrackInset(context);
+        final double laneWidth = constraints.maxWidth - inset * 2;
         final double bandTop = (h - tickHeight) / 2;
         return Stack(
           clipBehavior: Clip.none,
           children: <Widget>[
             Positioned.fill(
               child: Center(
-                child: MaterialDesktopSeekBar(
-                  onHoverPosition: _onSeekBarHover,
-                  onSeekStart: () {
-                    controller.clearSeekTargetSnap();
-                    _onSeekBarJumpStart(controller);
-                    // 行内进度条不在 fork 控制条状态里，拖动期间由宿主按住控制条
-                    // （松手后 fork 收到放开即重排自动隐藏计时）。
-                    _controlsHoldSeekDrag = true;
-                    _syncControlsHold();
-                  },
-                  onSeekEnd: (Duration target) {
-                    controller.notifyExternalSeek(target.inMilliseconds);
-                    _controlsHoldSeekDrag = false;
-                    _syncControlsHold();
-                  },
+                child: FushiAppleDarkTier(
+                  child: VideoAppleSeekBar(
+                    player: player,
+                    seekOnDrag: _driver.seeksWhileDragging,
+                    onHover: _onSeekBarHover,
+                    onSeekDispatched: controller.noteExternalSeekDispatched,
+                    onSeekStart: () {
+                      controller.clearSeekTargetSnap();
+                      _onSeekBarJumpStart(controller);
+                      // 行内进度条不在 fork 控制条状态里，拖动期间由宿主按住控制条
+                      // （松手后 fork 收到放开即重排自动隐藏计时）。
+                      _controlsHoldSeekDrag = true;
+                      _syncControlsHold();
+                    },
+                    onSeekEnd: (Duration target) {
+                      controller.notifyExternalSeek(target.inMilliseconds);
+                      _controlsHoldSeekDrag = false;
+                      _syncControlsHold();
+                    },
+                  ),
                 ),
               ),
             ),
             Positioned(
-              left: 0,
-              right: 0,
+              left: inset,
+              right: inset,
               top: bandTop,
               height: tickHeight,
               child: IgnorePointer(
@@ -451,14 +506,25 @@ extension _VideoAppleChrome on _VideoFushiPageState {
               ),
             ),
             if (preview != null)
-              VideoThumbnailPreviewOverlay(
-                controller: preview,
-                trackWidth: laneWidth,
-                bottomOffset: bandTop + tickHeight + 6.0 * _videoUiScale,
-                colorScheme: _videoChromeColorScheme(context),
-                uiScale: _videoUiScale,
-                // 本层挂在控制条子树里，控制条隐藏即整层淡出 / 卸载。
-                controlsVisible: true,
+              Positioned(
+                left: inset,
+                right: inset,
+                top: 0,
+                bottom: 0,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: <Widget>[
+                    VideoThumbnailPreviewOverlay(
+                      controller: preview,
+                      trackWidth: laneWidth,
+                      bottomOffset: bandTop + tickHeight + 6.0 * _videoUiScale,
+                      colorScheme: _videoChromeColorScheme(context),
+                      uiScale: _videoUiScale,
+                      // 本层挂在控制条子树里，控制条隐藏即整层淡出 / 卸载。
+                      controlsVisible: true,
+                    ),
+                  ],
+                ),
               ),
           ],
         );
@@ -491,10 +557,10 @@ extension _VideoAppleChrome on _VideoFushiPageState {
       gap: 12 * k,
       minLaneWidth: 12 * k,
       trailingReserve: barHeight,
-      leading: _appleTouchCapsule(
-        _appleLeadingEntries(controller, plan, desktop: false),
-        k: k,
-      ),
+      leading: _appleTouchCapsule(<VideoBarEntry>[
+        ..._appleTransportEntries(controller, plan, desktop: false),
+        ..._appleLearningEntries(controller, plan, desktop: false),
+      ], k: k),
       trailing: _appleTouchCapsule(
         _appleTrailingEntries(controller, plan, desktop: false),
         k: k,

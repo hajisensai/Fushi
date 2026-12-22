@@ -50,7 +50,7 @@ sealed class _VideoChromeSkin implements FushiSkinStyle {
   // ── 几何基线（界面缩放 ×1.0）──────────────────────────────────────────
 
   /// 按钮条触摸高度基线。
-  double get buttonBarHeightBase;
+  double buttonBarHeightBase(_VideoFushiPageState s);
 
   /// 顶 / 底栏控制图标尺寸基线。
   double get controlIconSizeBase;
@@ -180,6 +180,13 @@ sealed class _VideoChromeSkin implements FushiSkinStyle {
     required VoidCallback onTap,
   });
 
+  /// 逐帧键的按钮壳（字形由调用方给）。
+  Widget frameStepShell(
+    _VideoFushiPageState s, {
+    required VoidCallback onTap,
+    required Widget child,
+  });
+
   /// 浮在画面上的单钮 / 按钮组背后的那一层（Apple 玻璃；M3E 无底）。
   Widget glassSurface({
     EdgeInsets padding = EdgeInsets.zero,
@@ -286,7 +293,7 @@ final class _VideoM3eChromeSkin extends _VideoChromeSkin {
 
   /// 2026-10-06 遮挡最小化重做：40 按钮 + 上下各 4 = 48。
   @override
-  double get buttonBarHeightBase =>
+  double buttonBarHeightBase(_VideoFushiPageState s) =>
       _VideoFushiPageState._videoM3eButtonBarHeightBase;
 
   @override
@@ -469,6 +476,17 @@ final class _VideoM3eChromeSkin extends _VideoChromeSkin {
   }) => s._m3ePlayPauseButton(controller, slot: slot);
 
   /// 倍速≠1.0 时直接显示数值 tonal 胶囊。
+  @override
+  Widget frameStepShell(
+    _VideoFushiPageState s, {
+    required VoidCallback onTap,
+    required Widget child,
+  }) => InkWell(
+    onTap: onTap,
+    customBorder: const CircleBorder(),
+    child: Padding(padding: EdgeInsets.all(4 * s._videoUiScale), child: child),
+  );
+
   @override
   Widget speedButton(
     _VideoFushiPageState s, {
@@ -693,8 +711,10 @@ final class _VideoAppleChromeSkin extends _VideoChromeSkin {
   const _VideoAppleChromeSkin();
 
   @override
-  double get buttonBarHeightBase =>
-      _VideoFushiPageState._videoButtonBarHeightBase;
+  double buttonBarHeightBase(_VideoFushiPageState s) =>
+      s._isDesktopVideoControls
+      ? _VideoFushiPageState._videoAppleDesktopBarHeightBase
+      : _VideoFushiPageState._videoButtonBarHeightBase;
 
   /// SF Symbols 在 AVKit 控件条里的字形尺寸（24，玻璃胶囊里 32 的 Material 字形
   /// 显得笨重）；按钮命中区仍是 IconButton 的 字形 + 16。
@@ -746,12 +766,17 @@ final class _VideoAppleChromeSkin extends _VideoChromeSkin {
       (s._isDesktopVideoControls ? 0 : s._appleTouchTimeLabelReserve);
 
   /// fork 原生轨道——移动端贴容器底缘（中线 = 轨道半高），桌面在容器竖直正中；
-  /// 桌面进度条在底部单行条里时，轨道中线 = 按钮行竖直正中。
+  /// 桌面进度条在底部条里时，轨道中线 = 按钮行竖直正中。
   @override
   double seekTrackCenter(_VideoFushiPageState s) {
     final double d = s._controlsDensityScale;
     if (s._appleInlineSeekLane) {
-      return s._floatingChromeBottomLift + s._videoButtonBarHeight * d / 2;
+      return s._floatingChromeBottomLift +
+          (_VideoFushiPageState._videoAppleCapsuleHeightBase +
+                  _VideoFushiPageState._videoAppleBarGapBase +
+                  _VideoFushiPageState._videoAppleSeekLaneHeightBase / 2) *
+              s._videoUiScale *
+              d;
     }
     final double inContainer = s._isDesktopVideoControls
         ? _VideoFushiPageState._videoDesktopSeekBarContainerHeight * d / 2
@@ -763,7 +788,7 @@ final class _VideoAppleChromeSkin extends _VideoChromeSkin {
   @override
   double bottomScrimHeight(_VideoFushiPageState s) => 0;
 
-  /// 桌面进度条在底部单行条里，热区不高出按钮行，只让按钮行。
+  /// 桌面进度条在底部条里，热区不高出按钮行，只让按钮行。
   @override
   double standaloneSeekBarExtent(_VideoFushiPageState s, double extent) =>
       s._appleInlineSeekLane ? 0 : extent;
@@ -824,8 +849,11 @@ final class _VideoAppleChromeSkin extends _VideoChromeSkin {
     fontSize: 15 * s._videoUiScale,
     fontWeight: FontWeight.w600,
     letterSpacing: -0.2,
-    // 标题不在玻璃上，白画面里只靠顶部暗化不够读。
-    shadows: const <Shadow>[Shadow(color: Color(0x99000000), blurRadius: 6)],
+    // 标题不在玻璃上、画面也不压暗：紧描一圈 + 外晕，白画面里才读得清。
+    shadows: const <Shadow>[
+      Shadow(color: Color(0xCC000000), blurRadius: 2),
+      Shadow(color: Color(0xB3000000), blurRadius: 8),
+    ],
   );
 
   /// 透明液态玻璃圆钮 + 白色字形（玻璃垫在背后，圆底换成透明只留裁切）。
@@ -833,7 +861,7 @@ final class _VideoAppleChromeSkin extends _VideoChromeSkin {
   ({Color fill, Color glyph}) lockButtonColors(ColorScheme cs) =>
       (fill: Colors.transparent, glyph: videoChromeNeutralForeground);
 
-  /// media_kit 的按钮壳 + SF 字形。
+  /// [CupertinoButton] + SF 字形。
   @override
   Widget iconButton(
     _VideoFushiPageState s, {
@@ -846,18 +874,11 @@ final class _VideoAppleChromeSkin extends _VideoChromeSkin {
     required double? glyphSize,
   }) {
     final double size = glyphSize ?? s._videoControlIconSize;
-    final Widget glyph = FushiIcon(icon, size: size);
-    return desktop
-        ? MaterialDesktopCustomButton(
-            icon: glyph,
-            iconSize: glyphSize,
-            onPressed: onPressed,
-          )
-        : MaterialCustomButton(
-            icon: glyph,
-            iconSize: glyphSize,
-            onPressed: onPressed,
-          );
+    return VideoAppleBarButton(
+      onPressed: onPressed,
+      extent: s._appleButtonExtent(size, desktop: desktop),
+      child: FushiIcon(icon, size: size),
+    );
   }
 
   @override
@@ -871,6 +892,20 @@ final class _VideoAppleChromeSkin extends _VideoChromeSkin {
     required bool desktop,
     required VideoControlSlot slot,
   }) => s._applePlayPauseButton(controller, desktop: desktop);
+
+  @override
+  Widget frameStepShell(
+    _VideoFushiPageState s, {
+    required VoidCallback onTap,
+    required Widget child,
+  }) => VideoAppleBarButton(
+    onPressed: onTap,
+    extent: s._appleButtonExtent(
+      s._videoControlIconSize,
+      desktop: s._isDesktopVideoControls,
+    ),
+    child: child,
+  );
 
   @override
   Widget speedButton(
@@ -1044,7 +1079,7 @@ final class _VideoAppleChromeSkin extends _VideoChromeSkin {
       thumbSize: 0,
       color: const Color(0x40FFFFFF),
       hoverColor: const Color(0x1FFFFFFF),
-      bufferColor: const Color(0x66FFFFFF),
+      bufferColor: const Color(0x26FFFFFF),
       trackBuilder: null,
       margin: inline
           ? EdgeInsets.zero
@@ -1066,7 +1101,7 @@ final class _VideoAppleChromeSkin extends _VideoChromeSkin {
         s._videoUiScale *
         density,
     color: const Color(0x40FFFFFF),
-    bufferColor: const Color(0x66FFFFFF),
+    bufferColor: const Color(0x26FFFFFF),
     trackBuilder: null,
   );
 

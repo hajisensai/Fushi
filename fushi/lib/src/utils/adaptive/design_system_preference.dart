@@ -7,6 +7,8 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart';
+import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart'
+    show kAppleSystemBlue;
 import 'package:fushi/src/utils/system_transparency.dart';
 
 /// 设计系统偏好键（冻结名）：auto / material（MD3）/ glass（Apple，Cupertino）。
@@ -151,6 +153,10 @@ final class DesignSystemPreference {
   ShellContentLayout shellContentLayoutDefault(
     ShellLayoutInstallDefault installDefault,
   ) => _glassDesign ? ShellContentLayout.grid : installDefault.layout;
+
+  /// 系统不给强调色时用的颜色：Apple 设计系统是 iOS 默认的系统蓝，其余用 [material]。
+  Color systemAccentFallback(Color material) =>
+      designSystemInputs.glassDesign ? kAppleSystemBlue : material;
 
   /// 主题工厂里设计系统相关的两项输入（[themeDataInputs] 用的也是这两项）。
   FushiDesignSystemInputs get designSystemInputs =>

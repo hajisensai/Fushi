@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/media/video/video_apple_chrome.dart';
 import 'package:fushi/src/models/theme_notifier.dart'
@@ -8,6 +9,7 @@ import 'package:fushi/src/settings/settings_schema_fields.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -21,16 +23,11 @@ FushiToolbarItem _item(String label, {bool emphasized = false}) =>
       onPressed: () {},
     );
 
-List<List<String>> _groups(
-  List<List<FushiToolbarItem>> groups, {
-  required bool hasOverflow,
-}) => <List<String>>[
-  for (final List<FushiToolbarItem> g in fushiAppleCapsuleGroups(
-    groups,
-    hasOverflow: hasOverflow,
-  ))
-    <String>[for (final FushiToolbarItem i in g) i.label],
-];
+List<List<String>> _groups(List<List<FushiToolbarItem>> groups) =>
+    <List<String>>[
+      for (final List<FushiToolbarItem> g in fushiAppleCapsuleGroups(groups))
+        <String>[for (final FushiToolbarItem i in g) i.label],
+    ];
 
 Future<void> _pump(WidgetTester tester, Widget child) async {
   tester.view.physicalSize = const Size(900, 700);
@@ -56,46 +53,59 @@ Future<void> _pump(WidgetTester tester, Widget child) async {
 
 void main() {
   group('Apple 工具栏胶囊分组', () {
-    test('落单的按钮并进相邻组，不再是一串孤立圆钮', () {
+    test('各组并成一枚胶囊，空组不占位', () {
       expect(
         _groups(<List<FushiToolbarItem>>[
-          <FushiToolbarItem>[_item('nav')],
-          <FushiToolbarItem>[_item('audio')],
+          <FushiToolbarItem>[_item('nav'), _item('audio')],
+          <FushiToolbarItem>[],
           <FushiToolbarItem>[_item('settings')],
-        ], hasOverflow: true),
+        ]),
         <List<String>>[
-          <String>['nav', 'audio'],
-          <String>['settings'],
+          <String>['nav', 'audio', 'settings'],
         ],
       );
     });
 
-    test('没有「⋯」时末尾落单的并进前一组', () {
+    test('强调动作单独成块', () {
       expect(
         _groups(<List<FushiToolbarItem>>[
           <FushiToolbarItem>[_item('a'), _item('b')],
           <FushiToolbarItem>[_item('c')],
-        ], hasOverflow: false),
+          <FushiToolbarItem>[_item('go', emphasized: true)],
+        ]),
         <List<String>>[
           <String>['a', 'b', 'c'],
-        ],
-      );
-    });
-
-    test('成组的保持原样，强调动作单独成块', () {
-      expect(
-        _groups(<List<FushiToolbarItem>>[
-          <FushiToolbarItem>[_item('a'), _item('b')],
-          <FushiToolbarItem>[_item('c'), _item('d')],
-          <FushiToolbarItem>[_item('go', emphasized: true)],
-        ], hasOverflow: false),
-        <List<String>>[
-          <String>['a', 'b'],
-          <String>['c', 'd'],
           <String>['go'],
         ],
       );
     });
+  });
+
+  testWidgets('图标 + 文字的分段在 Apple 下只画文字、单行高', (WidgetTester tester) async {
+    await _pump(
+      tester,
+      FushiSegmentedButton<int>(
+        expandedInsets: EdgeInsets.zero,
+        segments: <ButtonSegment<int>>[
+          for (int i = 0; i < 4; i++)
+            ButtonSegment<int>(
+              value: i,
+              icon: const FushiIcon(FushiIcons.settings),
+              label: Text('Tab $i'),
+            ),
+        ],
+        selected: const <int>{0},
+        onSelectionChanged: (_) {},
+      ),
+    );
+    expect(find.byType(FushiIcon), findsNothing);
+    for (int i = 0; i < 4; i++) {
+      expect(find.text('Tab $i'), findsWidgets);
+    }
+    expect(
+      tester.getSize(find.byType(FushiAppleSegmentedControl)).height,
+      lessThanOrEqualTo(36),
+    );
   });
 
   group('Apple 设置里的数值行', () {
@@ -130,22 +140,25 @@ void main() {
     });
 
     testWidgets('重置钮只在值不是默认值时出现', (WidgetTester tester) async {
+      final Finder reset = find.byWidgetPredicate(
+        (Widget w) => w is FushiIcon && w.icon == FushiIcons.restoreBackup,
+      );
       await _pump(tester, row(value: '100'));
-      expect(find.byIcon(FushiIcons.restoreBackup), findsNothing);
+      expect(reset, findsNothing);
       await tester.enterText(find.byType(EditableText), '250');
       await tester.pump();
-      expect(find.byIcon(FushiIcons.restoreBackup), findsNothing);
+      expect(reset, findsNothing);
       FocusManager.instance.primaryFocus?.unfocus();
       await tester.pumpAndSettle();
-      expect(find.byIcon(FushiIcons.restoreBackup), findsOneWidget);
+      expect(reset, findsOneWidget);
 
       await _pump(tester, row(value: '300'));
-      expect(find.byIcon(FushiIcons.restoreBackup), findsOneWidget);
+      expect(reset, findsOneWidget);
     });
   });
 
-  test('播放器玻璃压暗后，纯白画面上白字对比度不低于 4.5:1', () {
-    final Color behind = Color.alphaBlend(kVideoAppleGlassDim, Colors.white);
+  test('播放器不压暗画面，纯白画面上玻璃里的白字对比度不低于 4.5:1', () {
+    final Color behind = Color.alphaBlend(kVideoAppleGlassFill, Colors.white);
     final double contrast = 1.05 / (behind.computeLuminance() + 0.05);
     expect(contrast, greaterThanOrEqualTo(4.5));
   });

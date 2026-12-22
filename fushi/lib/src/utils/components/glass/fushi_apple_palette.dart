@@ -260,7 +260,7 @@ Color appleReadableAccent(Color accent, Brightness brightness) {
   final Hct hct = Hct.fromInt(accent.toARGB32());
   double tone = hct.tone;
   Color candidate = accent;
-  while (!readable(candidate) && tone > 0 && tone < 100) {
+  while (!readable(candidate) && (dark ? tone < 100 : tone > 0)) {
     tone = (tone + (dark ? 1 : -1)).clamp(0, 100).toDouble();
     candidate = Color(Hct.from(hct.hue, hct.chroma, tone).toInt());
   }

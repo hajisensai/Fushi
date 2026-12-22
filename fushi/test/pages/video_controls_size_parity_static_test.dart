@@ -61,7 +61,7 @@ void main() {
       compact,
       contains(
         'doubleget_videoButtonBarHeight=>'
-        '_chromeSkin.buttonBarHeightBase*_videoUiScale;',
+        '_chromeSkin.buttonBarHeightBase(this)*_videoUiScale;',
       ),
       reason: 'button bar height must follow appUiScale (TODO-067)',
     );
