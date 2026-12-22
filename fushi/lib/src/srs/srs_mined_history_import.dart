@@ -8,11 +8,11 @@
 ///   同一份历史经同步到了别的设备、在那边再导入一次，也会落到同一条笔记上。
 library;
 
-import 'package:fushi/src/startup/uninterruptible_tasks.dart';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:drift/drift.dart';
+import 'package:fushi/src/startup/uninterruptible_tasks.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';

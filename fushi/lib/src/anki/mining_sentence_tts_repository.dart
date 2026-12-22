@@ -132,7 +132,7 @@ class MiningSentenceTtsRepository extends DelegatingAnkiRepository {
     try {
       final Object? json = jsonDecode(rawPayloadJson);
       return json is Map<String, dynamic>
-          ? AnkiMiningPayload.fromJson(json).overrides
+          ? MiningRequestOverrides.readFrom(json)
           : null;
     } on Exception {
       return null;

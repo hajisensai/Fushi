@@ -101,9 +101,8 @@ class UpdateFeedService implements UpdateFeedPublisher {
   }
 
   Future<void> dispose() async {
-    final StreamSubscription<void>? watch = _settledWatch;
+    await _settledWatch?.cancel();
     _settledWatch = null;
-    await watch?.cancel();
   }
 
   /// 撤掉说的条目全都看过或清掉了的那些系统通知。条目在配对设备上被看过 / 清掉时，状态

@@ -428,7 +428,7 @@ void main() {
     mokuro('Book', <int>[4, 5, 6]);
     // 压缩包这一卷当作升级前入库的：没有签名，按文件比入库晚判。
     await db.customStatement(
-      "UPDATE source_entries SET unit_signature = NULL "
+      'UPDATE source_entries SET unit_signature = NULL '
       "WHERE rel_path = 'Pack.cbz'",
     );
     await importedLongAgo();

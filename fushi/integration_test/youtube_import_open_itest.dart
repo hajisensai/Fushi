@@ -144,11 +144,9 @@ void main() {
         expect(hooks.debugWebHasVideo && hooks.debugIsPlaying, isTrue);
         // 播放器刚挂上时广告 / 正片切换可能重建 video，不能把这一拍当作已落地。
         // 让正片自然播过一个步长，再暂停并读 DOM 里已落地的实际位置。
-        final int step =
-            VideoAsbplayerConfig.decode(
-              appModel.prefsRepo.videoAsbplayerConfig,
-            ).seekSeconds *
-            1000;
+        final int step = VideoAsbplayerConfig.decode(
+          appModel.prefsRepo.videoAsbplayerConfig,
+        ).seekMs;
         Future<int> sitePosition({required bool paused, int? target}) async {
           final Stopwatch clock = Stopwatch()..start();
           String? sample;

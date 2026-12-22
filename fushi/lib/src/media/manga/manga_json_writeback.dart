@@ -29,7 +29,6 @@ library;
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
-import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/media/manga/manga_json_lock.dart';
 import 'package:fushi_engine/media/manga/manga_pdf_text_layer.dart';

@@ -5,7 +5,6 @@ import 'package:fushi_anki/fushi_anki_core.dart' show AnkiOpenWordOutcome;
 
 import 'package:fushi_dictionary/fushi_dictionary_core.dart'
     show LemmaToken, lemmaTokensToJson, parseLemmaTokensRequest;
-import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/remote_mining_target.dart';

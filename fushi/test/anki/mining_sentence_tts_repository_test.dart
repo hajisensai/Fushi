@@ -21,7 +21,7 @@ void main() {
   late _Backend backend;
   late List<String> spoken;
   late List<bool> reported;
-  Object? failure;
+  WordAudioUnavailable? failure;
   bool selected = true;
 
   setUp(() {
@@ -38,7 +38,7 @@ void main() {
       synthesizer: () => selected
           ? (String text) async {
               spoken.add(text);
-              final Object? error = failure;
+              final WordAudioUnavailable? error = failure;
               if (error != null) throw error;
               return File('/tts/sentence.mp3');
             }
