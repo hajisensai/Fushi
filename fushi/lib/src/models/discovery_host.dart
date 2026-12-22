@@ -1,6 +1,6 @@
-/// 发现域服务（F7 第二轮：从 AppModel 拆出）：发现源注册表与重建、自配源写回口、BT 站
-/// 增删改 / 探测 / 测试搜索、旧内置 BT 站迁移、停用清单、发现直链下载队列与保活、发现下载
-/// 落点、发现导入执行器（含有声书转录路由）、Audiobookshelf 共享协议层注册表。
+/// 发现域服务（F7 第二轮：从 AppModel 拆出）：发现源注册表与重建、自配源写回口、停用清单、
+/// 发现直链下载队列与保活、发现下载落点、发现导入执行器（含有声书转录路由）、Audiobookshelf
+/// 共享协议层注册表。内置 / 预置源与 BT 站管理是商店受限能力，经 `discoveryFeature` 登记。
 ///
 /// 宿主（AppModel）经 [DiscoveryContext] 给出这一代的连接 / 偏好 / 生命周期；本文件不
 /// import AppModel（`import_cycle_guard_test`）。
@@ -14,20 +14,9 @@ import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:http/http.dart' as http;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/startup/database_session.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi_engine/media/torrent/bt_site_config.dart';
-import 'package:fushi_engine/media/torrent/bt_site_legacy_migration.dart';
-import 'package:fushi_engine/media/torrent/bt_site_parser_rule.dart';
-import 'package:fushi_engine/media/torrent/bt_site_probe.dart';
-import 'package:fushi_engine/media/torrent/bt_site_providers.dart';
-import 'package:fushi_engine/media/external_provider.dart';
-import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
-import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
-import 'package:fushi_engine/media/torrent/nyaa_client.dart';
-import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart'
     show AudiobookshelfTokens;
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
@@ -43,13 +32,9 @@ import 'package:fushi/src/media/discovery/alist_site_config.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobookshelf_api_registry.dart';
 import 'package:fushi/src/media/discovery/audiobookshelf_server_config.dart';
 import 'package:fushi/src/media/discovery/opds_server_config.dart';
-import 'package:fushi/src/media/discovery/sources/alist_discovery_source.dart';
-import 'package:fushi/src/media/discovery/sources/audiobookshelf_discovery_source.dart';
-import 'package:fushi/src/media/discovery/sources/core_audio_discovery_source.dart';
-import 'package:fushi/src/media/discovery/sources/nyaa_discovery_source.dart';
-import 'package:fushi/src/media/discovery/sources/opds_discovery_source.dart';
-import 'package:fushi/src/media/discovery/sources/shinnku_discovery_source.dart';
-import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart';
+import 'package:fushi/src/media/discovery/user_servers/alist_discovery_source.dart';
+import 'package:fushi/src/media/discovery/user_servers/audiobookshelf_discovery_source.dart';
+import 'package:fushi/src/media/discovery/user_servers/opds_discovery_source.dart';
 import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi/src/media/audiobook/audiobook_auto_transcribe.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_transcribe_import_queue.dart';
@@ -62,6 +47,7 @@ import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart';
 import 'package:fushi/src/media/audiobook/audiobook_material_service.dart';
 import 'package:fushi/src/mining/galgame_repository.dart';
 import 'package:fushi/src/models/store_compliance.dart';
+import 'package:fushi/src/restricted/discovery_feature.dart';
 
 /// [DiscoveryHost] 对宿主（AppModel）的最小接口：每次用到时现读当前这一代（不在构造时绑定）。
 abstract interface class DiscoveryContext {
@@ -98,6 +84,9 @@ class DiscoveryHost extends ChangeNotifier {
   DiscoveryHost(this._context);
 
   final DiscoveryContext _context;
+
+  /// 宿主接口（BT 站管理 `sources/bt_site_host.dart` 用）。
+  DiscoveryContext get context => _context;
 
   PreferencesRepository get _prefs => _context.prefsRepo;
 
@@ -194,35 +183,15 @@ class DiscoveryHost extends ChangeNotifier {
     final bool userServerSources = userConfiguredServersAvailable;
     return MediaDiscoveryService(
       sources: <MediaDiscoverySource>[
-        if (builtInSources) ..._builtInDiscoverySources(),
+        if (builtInSources)
+          ...discoveryFeature.required.builtInSources(
+            prefs: _prefs,
+            httpClientFactory: _context.createDownloadHttpClient,
+          ),
         if (userServerSources) ..._userServerDiscoverySources(),
       ],
     );
   }
-
-  /// 内置 / 预置发现源与用户添加的 BT 站（iOS 不登记，见 [mediaDiscoveryService]）。
-  List<MediaDiscoverySource> _builtInDiscoverySources() =>
-      <MediaDiscoverySource>[
-        CoreAudioDiscoverySource(
-          httpClientFactory: _context.createDownloadHttpClient,
-        ),
-        // 用户添加的 BT 站：Nyaa 式站点按各自生效的发现域展开成发现源（一条
-        // 配置 = 一个源实例，停用的不登记，同 OPDS / AList 自配源）。没有内置站。
-        ...nyaaDiscoverySourcesForBtSites(
-          _prefs.btSites,
-          // 每次请求按当前偏好取：源实例常驻，偏好可随时改。
-          qualityFilter: () =>
-              NyaaQualityFilter.fromIndex(_prefs.discoveryNyaaQualityFilter),
-        ),
-        AListDiscoverySource(
-          id: 'alist-erogame',
-          displayName: 'erogame.space',
-          priority: 20,
-          baseUrl: 'https://alist.erogame.space',
-          kinds: const <DiscoveryMediaKind>{DiscoveryMediaKind.game},
-        ),
-        ShinnkuDiscoverySource(),
-      ];
 
   /// 用户自己填地址的服务器展开成的发现源（iOS 也登记，见 [mediaDiscoveryService]）。
   /// 只在偏好就绪后调用。
@@ -328,127 +297,10 @@ class DiscoveryHost extends ChangeNotifier {
       if (id.trim().isNotEmpty) id.trim(),
   };
 
-  /// 旧内置 BT 站的一次性升级迁移（判据与规则见引擎 `bt_site_legacy_migration.dart`）。
-  ///
-  /// 老用户信号：首页首帧写的 `first_time_setup` / 新手引导写的 `onboarding_completed`
-  /// 已落过盘（与 [PreferencesRepository.settleSrsMiningTargetInstallDefault] 同一判据；
-  /// 本方法先于首页跑，全新安装此时两者都不存在），或旧内置源的启停偏好、订阅 / 任务
-  /// 上引用旧内置 provider id 的数据。iOS 上旧版从没有发现源 / 下载中心，对应的站点不迁。
-  Future<void> settleLegacyBuiltinBtSites() async {
-    // 偏好在 try 外读：下面的 catch 只兜迁移本身的失败，不兜「偏好没装载」。
-    final PreferencesRepository prefs = _prefs;
-    bool stored(String key) => prefs.getPref(key, defaultValue: null) != null;
-    final bool existingInstall =
-        stored('first_time_setup') || stored('onboarding_completed');
-    try {
-      await runLegacyBuiltinBtSitesMigration(
-        prefs,
-        existingInstall: existingInstall,
-        usage: await scanLegacyBtSourceUsage(_context.database),
-        hostHadDiscoverySources:
-            StoreRestrictedCapability.externalDiscovery.isAvailable,
-        hostHadResourceSearch: StoreRestrictedCapability.downloads.isAvailable,
-        onDecodeError: (Object error, StackTrace stack) => ErrorLogService
-            .instance
-            .log('AppModel.settleLegacyBuiltinBtSites.decode', error, stack),
-      );
-    } on Object catch (error, stack) {
-      // 迁移失败不能拖垮启动；标记没写，下次启动重试。
-      ErrorLogService.instance.log(
-        'AppModel.settleLegacyBuiltinBtSites',
-        error,
-        stack,
-      );
-    }
-  }
-
-  /// 增删改 / 启停 / 重新检测 BT 站后的统一写回口：落偏好 → 重建下载流水线
-  /// 运行时（资源 provider 是构造期快照）→ 重建发现源注册表 → 唤醒因「没有
-  /// 可用 BT 站」暂停的订阅（新站点下一次检查立刻接上，不等节流间隔）。
-  Future<void> setBtSites(Iterable<BtSiteConfig> sites) async {
-    await _prefs.setBtSites(sites);
-    await _context.downloadCenter.reloadVideoDownloadPipelineRuntime();
-    await reloadDiscoverySources();
-    final VideoDownloadSubscriptionService? subscriptions =
-        _context.downloadCenter.videoDownloadSubscriptionService;
-    if (subscriptions != null) {
-      unawaited(
-        subscriptions.wakeBtSiteMissingSubscriptions().catchError(
-          (Object error, StackTrace stack) => ErrorLogService.instance.log(
-            'AppModel.setBtSites.wake',
-            error,
-            stack,
-          ),
-        ),
-      );
-    }
-    notifyListeners();
-  }
-
-  /// 自动识别一个 BT 站地址是哪种站点（添加 / 重新检测）。失败抛
-  /// [BtSiteProbeException]，界面只显示中性提示。给了 [parser]（用户导入的解析
-  /// 规则）就不自动识别，改为按规则验证，[cookie] 随请求发给站点。
-  Future<BtSiteProbeResult> detectBtSite(
-    String url, {
-    bool allowInsecureHttp = false,
-    BtSiteParserRule? parser,
-    String cookie = '',
-  }) async {
-    final http.Client client = await _context.createDownloadHttpClient();
-    try {
-      return await probeBtSite(
-        url,
-        client: client,
-        allowInsecureHttp: allowInsecureHttp,
-        parser: parser,
-        cookie: cookie,
-      );
-    } finally {
-      client.close();
-    }
-  }
-
-  /// 设置页「测试搜索」：用 [query] 在 [site] 上搜一次它生效的第一个视频域，返回
-  /// 条数；失败抛 [ExternalProviderFailure]（或底层异常）。站点没有生效的视频域
-  /// 时返回 null（只用于发现页的站点没有资源搜索可测）。
-  Future<int?> testBtSiteSearch(
-    BtSiteConfig site, {
-    String query = 'test',
-  }) async {
-    final http.Client client = await _context.createDownloadHttpClient();
-    final VideoResourceProvider? provider = createBtSiteResourceProvider(
-      site.copyWith(enabled: true),
-      client,
-    );
-    if (provider == null) {
-      // 没有 provider 接手 client，就没人会关它。
-      client.close();
-      return null;
-    }
-    try {
-      final VideoDiscoveryCategory category = provider.categories.first;
-      final ProviderBatchResult<VideoResourceCandidate> result = await provider
-          .search(
-            VideoResourceSearchRequest(
-              query: query,
-              media: VideoMediaReference(
-                providerId: 'bt-site-test',
-                mediaId: 'bt-site-test',
-                mediaKind: category == VideoDiscoveryCategory.movie
-                    ? VideoMetadataMediaKind.movie
-                    : VideoMetadataMediaKind.tv,
-                discoveryCategory: category,
-                title: query,
-              ),
-              limit: 100,
-            ),
-          );
-      if (result.isTotalFailure) throw result.failures.first;
-      return result.items.length;
-    } finally {
-      provider.close();
-    }
-  }
+  /// 旧内置 BT 站的一次性升级迁移：必须在首页首帧写 `first_time_setup` 之前、任何消费方读
+  /// BT 站清单之前跑。本构建不带内置 / 预置发现源时没有可迁的东西。
+  Future<void> settleLegacyBuiltinBtSites() async => discoveryFeature.orNull
+      ?.settleLegacyBuiltinBtSites(prefs: _prefs, database: _context.database);
 
   /// 开/关一个发现源。停用清单是逗号分隔的字符串，读写都只经这一个入口，
   /// 免得每个调用点各写一份 split/join。

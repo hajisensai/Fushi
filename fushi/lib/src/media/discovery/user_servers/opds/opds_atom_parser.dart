@@ -22,7 +22,7 @@ library;
 
 import 'package:xml/xml.dart';
 
-import 'package:fushi/src/media/discovery/sources/opds/opds_feed.dart';
+import 'package:fushi/src/media/discovery/user_servers/opds/opds_feed.dart';
 
 /// OPDS 目录 feed 的 MIME 前缀（`kind=navigation` / `kind=acquisition` 都以此打头）。
 const String kOpdsCatalogMediaType = 'application/atom+xml';

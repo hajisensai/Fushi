@@ -11,8 +11,6 @@ import 'package:fushi/src/media/novel/online/lnreader_book_download.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/sources/reader_fushi_source.dart'
     show fushiBooksProvider, srtBooksProvider;
-import 'package:fushi/src/media/video/acquisition/app_video_acquisition_assembly.dart'
-    show createVideoAcquisitionAssistantHost;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/pages/implementations/ai_media_acquisition_page.dart'
@@ -25,13 +23,14 @@ import 'package:fushi/src/ops/ctl_online_routes.dart'
     show startCtlNovelDownloadTask;
 import 'package:fushi/src/ops/ctl_online_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
+import 'package:fushi/src/restricted/video_acquisition_feature.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 
 /// 「AI 下载」会话路由（CLI 侧命令见 `packages/fushi_cli/lib/src/commands/ai_download_commands.dart`）。
 ///
 /// 会话种类与门控都与 app 入口同一判据：
 ///
-/// - `video`：首页「AI 下视频」的组合根 [createVideoAcquisitionAssistantHost]（互联
+/// - `video`：首页「AI 下视频」的组合根 [videoAcquisitionAssistantHostFor]（互联
 ///   host 代办手机请求用的也是它）——能力门（合规 / 浏览模块 / AI 模块 / 提供商 /
 ///   下载就绪）由它自己判，开不了回稳定短码；
 /// - `novel` / `manga` / `game`：发现页「AI 下载」按钮的门（偏好就绪 + 下载 / 外部
@@ -125,7 +124,7 @@ class _AiDownloadCtl {
   Future<HostAssistantSession> _open(CtlAiDownloadFeature feature) {
     final AiMediaAcquisitionDomain? domain = feature.mediaDomain;
     if (domain == null) {
-      return createVideoAcquisitionAssistantHost(
+      return videoAcquisitionAssistantHostFor(
         appModel,
       ).open(kHostAssistantFeatureVideoAcquire, locale: '');
     }

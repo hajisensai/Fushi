@@ -23,8 +23,7 @@ import 'package:fushi/src/ai/agent/ai_agent_toolbox.dart';
 import 'package:fushi/src/media/identity/app_pending_identity.dart'
     show libraryCurateStoreOf;
 import 'package:fushi/src/media/library_curate/library_curate_auto.dart';
-import 'package:fushi/src/media/video/acquisition/app_video_acquisition_assembly.dart'
-    show videoDiscoveryScrapeConfig;
+import 'package:fushi/src/media/video/discovery/video_discovery_scrape_config.dart';
 import 'package:fushi/src/models/module_registry.dart' show isAiModuleEnabled;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/app_op_context.dart';

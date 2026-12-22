@@ -31,11 +31,6 @@ import 'package:fushi/src/sync/interconnect_host_failure_text.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
-import 'package:fushi_engine/sync/assistant/video_acquisition_assistant_host.dart'
-    show
-        kHostAssistantReasonDisabled,
-        kHostAssistantReasonNoProvider,
-        kHostAssistantReasonNotReady;
 import 'package:fushi/src/ai/agent/ai_agent_in_process_ops.dart';
 import 'package:fushi/src/ai/ai_agent_web_search_policy.dart';
 import 'package:fushi/src/models/preferences_repository.dart'

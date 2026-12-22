@@ -24,10 +24,9 @@ import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dar
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart';
 
-import 'package:fushi/src/media/video/acquisition/app_video_acquisition_assembly.dart'
-    show videoDiscoveryScrapeConfig;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/media/video/discovery/video_discovery_scrape_config.dart';
 
 /// 按当前配置建一个协调器（生产装配见 [VideoScrapeRuntime.forApp]）。
 typedef VideoScrapeCoordinatorFactory =

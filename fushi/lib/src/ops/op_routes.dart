@@ -36,12 +36,12 @@ import 'package:fushi/src/ops/ctl_online_routes.dart';
 import 'package:fushi/src/ops/ctl_settings_routes.dart';
 import 'package:fushi/src/ops/ctl_page_backdrop_routes.dart';
 import 'package:fushi/src/ops/ctl_profile_combo_routes.dart';
-import 'package:fushi/src/ops/ctl_video_discovery_routes.dart';
 import 'package:fushi/src/ops/ctl_video_routes.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/utils/misc/storage_readonly_notice.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
+import 'package:fushi/src/restricted/video_discovery_ops_feature.dart';
 
 /// 全部按域注册的路由，外加操作目录的通用面（`/api/admin/ops*`，`fushi_cli op`）。
 ///
@@ -124,7 +124,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ..._routesOf(buildRestorePointOps(context)),
     ...buildOnlineCtlRoutes(context),
     ...buildVideoCtlRoutes(context),
-    ..._routesOf(buildVideoDiscoveryOps(kit)),
+    ..._routesOf(videoDiscoveryOps.orNull?.call(kit) ?? const <FushiOp>[]),
     ...buildGameCtlRoutes(context),
     ..._routesOf(buildGameOcrOps(context)),
     ...buildGameHookCodeCtlRoutes(context),

@@ -185,15 +185,20 @@ class _FakeAppModelPrefs extends PreferencesRepository {
 
   // Fushi 不内置 BT 站：番剧选种走用户添加的 Nyaa 式站点。
   @override
-  List<BtSiteConfig> get btSites => <BtSiteConfig>[
-    BtSiteConfig(
-      id: 'test-anime-site',
-      baseUrl: Uri.parse('https://nyaa.si'),
-      format: BtSiteFormat.nyaa,
-      domains: const <BtSiteDomain>{BtSiteDomain.anime},
-      nyaaCategories: const <BtSiteDomain, String>{BtSiteDomain.anime: '1_0'},
-    ),
-  ];
+  dynamic getPref(String key, {dynamic defaultValue}) =>
+      key == kResourceBtSitesPref
+      ? encodeBtSiteConfigs(<BtSiteConfig>[
+          BtSiteConfig(
+            id: 'test-anime-site',
+            baseUrl: Uri.parse('https://nyaa.si'),
+            format: BtSiteFormat.nyaa,
+            domains: const <BtSiteDomain>{BtSiteDomain.anime},
+            nyaaCategories: const <BtSiteDomain, String>{
+              BtSiteDomain.anime: '1_0',
+            },
+          ),
+        ])
+      : super.getPref(key, defaultValue: defaultValue);
 
   @override
   String get jimakuApiKey => 'key';
@@ -247,7 +252,10 @@ class _NoBtSiteAppModelPrefs extends _FakeAppModelPrefs {
   _NoBtSiteAppModelPrefs(super.base);
 
   @override
-  List<BtSiteConfig> get btSites => const <BtSiteConfig>[];
+  dynamic getPref(String key, {dynamic defaultValue}) =>
+      key == kResourceBtSitesPref
+      ? encodeBtSiteConfigs(const <BtSiteConfig>[])
+      : super.getPref(key, defaultValue: defaultValue);
 }
 
 void main() {

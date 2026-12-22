@@ -30,8 +30,6 @@ import 'package:fushi/src/models/preferences_repository.dart'
         kGameStreamRemoteLaunchPrefKey,
         kGameStreamSecondScreenPrefKey,
         PreferencesRepository;
-import 'package:fushi_engine/media/torrent/bt_site_legacy_migration.dart'
-    show kBtSitesLegacyMigrationPref;
 import 'package:fushi_engine/media/identity/pending_identity.dart'
     show kBookScrapeIgnoredPrefKey, kGameScrapeIgnoredPrefKey;
 import 'package:fushi_engine/media/video/metadata/video_scrape_ignored_works.dart'
@@ -73,6 +71,7 @@ import 'package:fushi_engine/sync/aggregate_sync_service.dart'
         kAggregateLastPushedHashPrefBase,
         kSyncWebHistoryPrefKey,
         readWebHistorySyncEnabled;
+import 'package:fushi_engine/media/discovery/bt_site_preference_keys.dart';
 export 'package:fushi_engine/sync/sync_channel_scope.dart'
     show SyncChannelScope;
 

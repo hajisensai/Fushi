@@ -26,11 +26,8 @@ library;
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi_engine/foundation/pref_store.dart';
+import 'package:fushi_engine/media/discovery/bt_site_preference_keys.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
-
-/// 迁移已跑标记（设备本地）：`migrated` = 判成老用户并迁过；`fresh` = 判成新装，
-/// 不迁。标记在就不再跑——用户之后删掉迁出的站点不会被加回来。
-const String kBtSitesLegacyMigrationPref = 'resource_bt_sites_legacy_migrated';
 
 /// 旧资源索引器停用清单（冻结键，只读）。
 const String kLegacyVideoResourceDisabledSourcesPref =

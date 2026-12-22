@@ -5,6 +5,7 @@ import 'package:http/testing.dart';
 import 'package:test/test.dart';
 
 import 'package:fushi_engine/foundation/pref_store.dart';
+import 'package:fushi_engine/media/discovery/bt_site_preference_keys.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/bt_site_legacy_migration.dart';

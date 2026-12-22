@@ -11,7 +11,7 @@ library;
 import 'package:http/http.dart' as http;
 
 import 'package:fushi/src/media/discovery/audiobookshelf_server_config.dart';
-import 'package:fushi/src/media/discovery/sources/audiobookshelf_discovery_source.dart'
+import 'package:fushi/src/media/discovery/user_servers/audiobookshelf_discovery_source.dart'
     show audiobookshelfSourceIdFor;
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_api.dart';
 import 'package:fushi_engine/media/audiobook/audiobookshelf/audiobookshelf_models.dart';

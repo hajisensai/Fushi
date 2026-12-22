@@ -1,6 +1,5 @@
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/media/torrent/torznab_client.dart';
 import 'package:fushi/src/models/module_id.dart' show ModuleId;
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -11,7 +10,6 @@ import 'package:fushi/src/media/video/scraper/tmdb_default_key.dart';
 import 'package:fushi/src/media/video/video_settings_actions.dart';
 import 'package:fushi/src/pages/implementations/discovery_source_settings_section.dart';
 import 'package:fushi/src/pages/implementations/alist_site_settings_section.dart';
-import 'package:fushi/src/pages/implementations/bt_site_settings_section.dart';
 import 'package:fushi/src/pages/implementations/audiobookshelf_server_settings_section.dart';
 import 'package:fushi/src/pages/implementations/kavita/kavita_server_settings_section.dart';
 import 'package:fushi/src/pages/implementations/music/music_server_settings.dart';
@@ -36,6 +34,7 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/sync/jellyfin_video_client.dart'
     show JellyfinServerConfig;
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/restricted/bt_site_settings_feature.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi_engine/media/video/subtitle/open_subtitles_client.dart';
 import 'package:fushi_engine/media/video/jimaku_client.dart'
@@ -184,18 +183,14 @@ SettingsDestination buildServicesDestination() {
             _servicesSectionSummary('services.resources', c),
         items: <SettingsItem>[
           // 用户自己添加的 BT 站（Fushi 不内置任何 BT 站）。
-          _servicePage(
-            id: 'services.bt_sites',
-            title: t.bt_site_section_title,
-            status: (SettingsContext c) {
-              final List<BtSiteConfig> sites = c.appModel.prefsRepo.btSites;
-              if (sites.isEmpty) return t.settings_service_not_configured;
-              return sites.any((BtSiteConfig site) => site.enabled)
-                  ? t.settings_service_configured
-                  : t.settings_service_disabled;
-            },
-            body: (SettingsContext c) => const BtSiteSettingsSection(),
-          ),
+          if (btSiteSettingsFeature.orNull
+              case final BtSiteSettingsFeature btSites)
+            _servicePage(
+              id: 'services.bt_sites',
+              title: t.bt_site_section_title,
+              status: btSites.status,
+              body: btSites.body,
+            ),
           _externalServicePage(
             id: 'services.torznab',
             title: t.video_torznab_settings_title,

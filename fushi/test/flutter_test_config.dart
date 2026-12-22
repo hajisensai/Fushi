@@ -25,6 +25,7 @@ import 'package:fushi/src/media/links/work_graph_store.dart'
     show debugWorkGraphInline;
 import 'package:fushi/src/media/video/video_continue_watching.dart'
     show debugVideoMembershipInline;
+import 'package:fushi/src/restricted/full/install_restricted_features.dart';
 import 'package:fushi_engine/media/video/media_path_probe.dart'
     show debugOverrideMediaPathExists;
 import 'package:fushi_engine/srs/srs_op_ledger.dart' show SrsOpLedger;
@@ -86,6 +87,7 @@ Future<void> testExecutable(FutureOr<void> Function() testMain) async {
   // 引擎（fushi_engine）的日志 / 数据根 / ffmpeg 平台后端装配点：与 main() 同一份，
   // 让测试里的引擎代码拿到与从前逐字节一致的行为（AppPaths 路径、ErrorLogService）。
   installEngineHostBindings();
+  installRestrictedFeatures();
   installFakeInAppWebViewPlatform();
   installInMemorySharedPreferences();
   installToleranceGoldenComparator();

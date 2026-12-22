@@ -204,7 +204,7 @@ final class CoreAudioVolumeUnavailable implements Exception {
   String toString() => 'CoreAudioVolumeUnavailable: $message';
 }
 
-class CoreAudioFileMatchException extends FormatException {
+class CoreAudioFileMatchException extends DiscoveryTorrentSelectionException {
   const CoreAudioFileMatchException(super.message);
 }
 

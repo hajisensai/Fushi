@@ -16,7 +16,7 @@ library;
 
 import 'dart:convert';
 
-import 'package:fushi/src/media/discovery/sources/opds/opds_feed.dart';
+import 'package:fushi/src/media/discovery/user_servers/opds/opds_feed.dart';
 
 /// OPDS 2.0 的 feed MIME。
 const String kOpdsJsonMediaType = 'application/opds+json';
