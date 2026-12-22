@@ -442,7 +442,7 @@ Color workMediaGroupColor(ColorScheme scheme, WorkMediaGroup group) =>
       WorkMediaGroup.anime => scheme.secondaryContainer,
       WorkMediaGroup.game => scheme.errorContainer,
       WorkMediaGroup.audiobook => scheme.inversePrimary,
-      WorkMediaGroup.music => scheme.surfaceContainerHighest,
+      WorkMediaGroup.music => scheme.outlineVariant,
     };
 
 /// 一个媒体分组的面板：淡染底 + 标题（图标、分组名、节点数）。

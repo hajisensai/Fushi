@@ -62,6 +62,7 @@ void main() {
       try {
         await (player.platform! as NativePlayer).setProperty('ao', 'null');
         await player.open(Media(song));
+        // 屏障：播完之前，加载同名文件的报错都已发出（断言的是没有报错）。
         await untilReal(() => done, what: 'song.flac finishes');
         expect(errors, isEmpty);
       } finally {

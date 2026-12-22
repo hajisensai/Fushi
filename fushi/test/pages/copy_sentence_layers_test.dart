@@ -9,6 +9,7 @@ import 'package:fushi/src/pages/implementations/dictionary_page_mixin.dart';
 import 'package:fushi/src/pages/implementations/dictionary_popup_controller.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/ast_receiver.dart';
 import '../helpers/dart_decl_ast.dart';
 import '../helpers/source_corpus.dart';
 
@@ -98,8 +99,10 @@ void main() {
         'onCopySentence',
       )) {
         final String value = switch (e) {
-          MethodInvocation(:final Expression? target, :final methodName) =>
-            '${target == null ? '' : '$target.'}${methodName.name}',
+          MethodInvocation(:final methodName) =>
+            isBareCall(e)
+                ? methodName.name
+                : '${receiverOf(e)}.${methodName.name}',
           _ => e.toSource(),
         };
         found.add('${file.path}: $value');

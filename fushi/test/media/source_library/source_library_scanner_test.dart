@@ -3003,9 +3003,12 @@ sub_b/ep2.mp4
         1,
       );
 
-      // 把同名包换成打不开的字节：只要重扫还去开包（此前每次重扫都整包解压到
-      // 临时目录、解压完才由导入器判重复），这里就会冒出一条导入失败。
-      cbz.writeAsBytesSync(<int>[1, 2, 3, 4, 5]);
+      // 大小与修改时间不变 = 没换过内容，把字节换成打不开的：只要重扫还去开包（此前
+      // 每次重扫都整包解压到临时目录、解压完才由导入器判重复），这里就会冒出一条导入失败。
+      final DateTime modified = cbz.lastModifiedSync();
+      cbz
+        ..writeAsBytesSync(List<int>.filled(cbz.lengthSync(), 1))
+        ..setLastModifiedSync(modified);
       final SourceScanSummary again = await SourceLibraryScanner(
         db,
         transcribeAudiobook: null,
