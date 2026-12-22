@@ -36,6 +36,7 @@ import 'database_sql_keys.dart';
 import 'db_disk_space.dart';
 import 'drift_remote_cause.dart';
 import 'storage_write_gate.dart';
+import 'study_entry_origin.dart';
 import 'db_schema_version.dart';
 import 'epub_book_meta.dart';
 import 'galgame_cover_origin.dart';
@@ -3263,7 +3264,11 @@ base class FushiDatabase extends _$FushiDatabase
             await m.alterTable(
               TableMigration(
                 galgameSessions,
-                newColumns: [galgameSessions.gameTitle],
+                // device_id 是 v188 才加的列：老表重建成当前形状时同样没有源列可抄。
+                newColumns: [
+                  galgameSessions.gameTitle,
+                  galgameSessions.deviceId,
+                ],
               ),
             );
           } finally {

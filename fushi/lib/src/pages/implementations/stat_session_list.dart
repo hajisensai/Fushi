@@ -68,6 +68,12 @@ String formatStatSessionMeta(StudySession s) {
     if (s.chars > 0) formatStatChars(s.chars),
     if (s.pages > 0) t.stat_format_pages(n: s.pages),
     if (cph != null) cph,
+    // 不是计时器记下的，写明来源（反馈 9NDvo0LHas：手动补记与文件导入分开标识）。
+    ...switch (s.origin) {
+      StudyEntryOrigin.recorded => const <String>[],
+      StudyEntryOrigin.imported => <String>[t.stat_session_origin_import],
+      StudyEntryOrigin.manual => <String>[t.stat_session_origin_manual],
+    },
   ];
   return parts.isEmpty ? formatStatTime(0) : parts.join(' · ');
 }

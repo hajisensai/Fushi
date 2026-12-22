@@ -8,6 +8,9 @@
 /// 2. DDL（反馈 b-dEyxLcFh，按整部作品设内容语言）：`media_collections.content_language` /
 ///    `content_language_updated_at`。纯加列：存量合集都是 NULL（没设过），成员行的
 ///    `language` 不动。
+/// 3. DDL（反馈 9NDvo0LHas，统计中心手动补记）：`galgame_sessions.device_id`——游玩会话的来源，
+///    与 `study_segments.device_id` 同一套解读（`StudyEntryOrigin`）。纯加列：存量会话都是空串
+///    （计时器记下的）。
 library;
 
 import 'package:drift/drift.dart';
@@ -39,5 +42,12 @@ Future<void> runV188Upgrade({
     if (!await columnExists('media_collections', column.name)) {
       await migrator.addColumn(db.mediaCollections, column);
     }
+  }
+  // 段 3：游玩会话的来源。
+  if (!await columnExists(
+    'galgame_sessions',
+    db.galgameSessions.deviceId.name,
+  )) {
+    await migrator.addColumn(db.galgameSessions, db.galgameSessions.deviceId);
   }
 }

@@ -43505,6 +43505,18 @@ class $GalgameSessionsTable extends GalgameSessions
     requiredDuringInsert: false,
     defaultValue: const Constant(''),
   );
+  static const VerificationMeta _deviceIdMeta = const VerificationMeta(
+    'deviceId',
+  );
+  @override
+  late final GeneratedColumn<String> deviceId = GeneratedColumn<String>(
+    'device_id',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(''),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     id,
@@ -43515,6 +43527,7 @@ class $GalgameSessionsTable extends GalgameSessions
     dateKey,
     profileId,
     gameTitle,
+    deviceId,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -43586,6 +43599,12 @@ class $GalgameSessionsTable extends GalgameSessions
         gameTitle.isAcceptableOrUnknown(data['game_title']!, _gameTitleMeta),
       );
     }
+    if (data.containsKey('device_id')) {
+      context.handle(
+        _deviceIdMeta,
+        deviceId.isAcceptableOrUnknown(data['device_id']!, _deviceIdMeta),
+      );
+    }
     return context;
   }
 
@@ -43626,6 +43645,10 @@ class $GalgameSessionsTable extends GalgameSessions
       gameTitle: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}game_title'],
+      )!,
+      deviceId: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}device_id'],
       )!,
     );
   }
@@ -43670,6 +43693,11 @@ class GalgameSessionRow extends DataClass
   /// 里时恒为空串、读取端一律以库内当前显示名为准；游戏移除后 [gameId] 反查不到
   /// 行，统计页 / 会话流靠它显示名字而不是裸 id。
   final String gameTitle;
+
+  /// v188（反馈 9NDvo0LHas）：这次游玩从哪来，解读只经 [StudyEntryOrigin.of]，与
+  /// [StudySegments.deviceId] 同律。空串 = 计时器记下的；`manual:<id>` = 统计中心手动
+  /// 补记的，同一次补记的字数段带同一个值。游玩会话不出本机，不记真实设备 id。
+  final String deviceId;
   const GalgameSessionRow({
     required this.id,
     required this.gameId,
@@ -43679,6 +43707,7 @@ class GalgameSessionRow extends DataClass
     required this.dateKey,
     required this.profileId,
     required this.gameTitle,
+    required this.deviceId,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -43691,6 +43720,7 @@ class GalgameSessionRow extends DataClass
     map['date_key'] = Variable<String>(dateKey);
     map['profile_id'] = Variable<int>(profileId);
     map['game_title'] = Variable<String>(gameTitle);
+    map['device_id'] = Variable<String>(deviceId);
     return map;
   }
 
@@ -43704,6 +43734,7 @@ class GalgameSessionRow extends DataClass
       dateKey: Value(dateKey),
       profileId: Value(profileId),
       gameTitle: Value(gameTitle),
+      deviceId: Value(deviceId),
     );
   }
 
@@ -43721,6 +43752,7 @@ class GalgameSessionRow extends DataClass
       dateKey: serializer.fromJson<String>(json['dateKey']),
       profileId: serializer.fromJson<int>(json['profileId']),
       gameTitle: serializer.fromJson<String>(json['gameTitle']),
+      deviceId: serializer.fromJson<String>(json['deviceId']),
     );
   }
   @override
@@ -43735,6 +43767,7 @@ class GalgameSessionRow extends DataClass
       'dateKey': serializer.toJson<String>(dateKey),
       'profileId': serializer.toJson<int>(profileId),
       'gameTitle': serializer.toJson<String>(gameTitle),
+      'deviceId': serializer.toJson<String>(deviceId),
     };
   }
 
@@ -43747,6 +43780,7 @@ class GalgameSessionRow extends DataClass
     String? dateKey,
     int? profileId,
     String? gameTitle,
+    String? deviceId,
   }) => GalgameSessionRow(
     id: id ?? this.id,
     gameId: gameId ?? this.gameId,
@@ -43756,6 +43790,7 @@ class GalgameSessionRow extends DataClass
     dateKey: dateKey ?? this.dateKey,
     profileId: profileId ?? this.profileId,
     gameTitle: gameTitle ?? this.gameTitle,
+    deviceId: deviceId ?? this.deviceId,
   );
   GalgameSessionRow copyWithCompanion(GalgameSessionsCompanion data) {
     return GalgameSessionRow(
@@ -43769,6 +43804,7 @@ class GalgameSessionRow extends DataClass
       dateKey: data.dateKey.present ? data.dateKey.value : this.dateKey,
       profileId: data.profileId.present ? data.profileId.value : this.profileId,
       gameTitle: data.gameTitle.present ? data.gameTitle.value : this.gameTitle,
+      deviceId: data.deviceId.present ? data.deviceId.value : this.deviceId,
     );
   }
 
@@ -43782,7 +43818,8 @@ class GalgameSessionRow extends DataClass
           ..write('durationSeconds: $durationSeconds, ')
           ..write('dateKey: $dateKey, ')
           ..write('profileId: $profileId, ')
-          ..write('gameTitle: $gameTitle')
+          ..write('gameTitle: $gameTitle, ')
+          ..write('deviceId: $deviceId')
           ..write(')'))
         .toString();
   }
@@ -43797,6 +43834,7 @@ class GalgameSessionRow extends DataClass
     dateKey,
     profileId,
     gameTitle,
+    deviceId,
   );
   @override
   bool operator ==(Object other) =>
@@ -43809,7 +43847,8 @@ class GalgameSessionRow extends DataClass
           other.durationSeconds == this.durationSeconds &&
           other.dateKey == this.dateKey &&
           other.profileId == this.profileId &&
-          other.gameTitle == this.gameTitle);
+          other.gameTitle == this.gameTitle &&
+          other.deviceId == this.deviceId);
 }
 
 class GalgameSessionsCompanion extends UpdateCompanion<GalgameSessionRow> {
@@ -43821,6 +43860,7 @@ class GalgameSessionsCompanion extends UpdateCompanion<GalgameSessionRow> {
   final Value<String> dateKey;
   final Value<int> profileId;
   final Value<String> gameTitle;
+  final Value<String> deviceId;
   const GalgameSessionsCompanion({
     this.id = const Value.absent(),
     this.gameId = const Value.absent(),
@@ -43830,6 +43870,7 @@ class GalgameSessionsCompanion extends UpdateCompanion<GalgameSessionRow> {
     this.dateKey = const Value.absent(),
     this.profileId = const Value.absent(),
     this.gameTitle = const Value.absent(),
+    this.deviceId = const Value.absent(),
   });
   GalgameSessionsCompanion.insert({
     this.id = const Value.absent(),
@@ -43840,6 +43881,7 @@ class GalgameSessionsCompanion extends UpdateCompanion<GalgameSessionRow> {
     required String dateKey,
     this.profileId = const Value.absent(),
     this.gameTitle = const Value.absent(),
+    this.deviceId = const Value.absent(),
   }) : gameId = Value(gameId),
        startMs = Value(startMs),
        endMs = Value(endMs),
@@ -43854,6 +43896,7 @@ class GalgameSessionsCompanion extends UpdateCompanion<GalgameSessionRow> {
     Expression<String>? dateKey,
     Expression<int>? profileId,
     Expression<String>? gameTitle,
+    Expression<String>? deviceId,
   }) {
     return RawValuesInsertable({
       if (id != null) 'id': id,
@@ -43864,6 +43907,7 @@ class GalgameSessionsCompanion extends UpdateCompanion<GalgameSessionRow> {
       if (dateKey != null) 'date_key': dateKey,
       if (profileId != null) 'profile_id': profileId,
       if (gameTitle != null) 'game_title': gameTitle,
+      if (deviceId != null) 'device_id': deviceId,
     });
   }
 
@@ -43876,6 +43920,7 @@ class GalgameSessionsCompanion extends UpdateCompanion<GalgameSessionRow> {
     Value<String>? dateKey,
     Value<int>? profileId,
     Value<String>? gameTitle,
+    Value<String>? deviceId,
   }) {
     return GalgameSessionsCompanion(
       id: id ?? this.id,
@@ -43886,6 +43931,7 @@ class GalgameSessionsCompanion extends UpdateCompanion<GalgameSessionRow> {
       dateKey: dateKey ?? this.dateKey,
       profileId: profileId ?? this.profileId,
       gameTitle: gameTitle ?? this.gameTitle,
+      deviceId: deviceId ?? this.deviceId,
     );
   }
 
@@ -43916,6 +43962,9 @@ class GalgameSessionsCompanion extends UpdateCompanion<GalgameSessionRow> {
     if (gameTitle.present) {
       map['game_title'] = Variable<String>(gameTitle.value);
     }
+    if (deviceId.present) {
+      map['device_id'] = Variable<String>(deviceId.value);
+    }
     return map;
   }
 
@@ -43929,7 +43978,8 @@ class GalgameSessionsCompanion extends UpdateCompanion<GalgameSessionRow> {
           ..write('durationSeconds: $durationSeconds, ')
           ..write('dateKey: $dateKey, ')
           ..write('profileId: $profileId, ')
-          ..write('gameTitle: $gameTitle')
+          ..write('gameTitle: $gameTitle, ')
+          ..write('deviceId: $deviceId')
           ..write(')'))
         .toString();
   }
@@ -69269,7 +69319,8 @@ class StudySegmentRow extends DataClass implements Insertable<StudySegmentRow> {
   final String uid;
 
   /// 产生本段的设备（`sync_device_id` 偏好，见 [FushiDatabase.getOrCreateStudyDeviceId]）。
-  /// 同步 v2 按 (uid) 并集时它是 provenance，不进任何合并判据。
+  /// 同步 v2 按 (uid) 并集时它是 provenance，不进任何合并判据。文件导入 / 手动补记的段
+  /// 在这里写来源身份而不是设备 id，解读只经 [StudyEntryOrigin.of]。
   final String deviceId;
 
   /// 'book' | 'video' | 'game'（[ActivityMediaKind.dbValue] 同值域）。
@@ -131897,6 +131948,7 @@ typedef $$GalgameSessionsTableCreateCompanionBuilder =
       required String dateKey,
       Value<int> profileId,
       Value<String> gameTitle,
+      Value<String> deviceId,
     });
 typedef $$GalgameSessionsTableUpdateCompanionBuilder =
     GalgameSessionsCompanion Function({
@@ -131908,6 +131960,7 @@ typedef $$GalgameSessionsTableUpdateCompanionBuilder =
       Value<String> dateKey,
       Value<int> profileId,
       Value<String> gameTitle,
+      Value<String> deviceId,
     });
 
 class $$GalgameSessionsTableFilterComposer
@@ -131956,6 +132009,11 @@ class $$GalgameSessionsTableFilterComposer
 
   ColumnFilters<String> get gameTitle => $composableBuilder(
     column: $table.gameTitle,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get deviceId => $composableBuilder(
+    column: $table.deviceId,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -132008,6 +132066,11 @@ class $$GalgameSessionsTableOrderingComposer
     column: $table.gameTitle,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<String> get deviceId => $composableBuilder(
+    column: $table.deviceId,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$GalgameSessionsTableAnnotationComposer
@@ -132044,6 +132107,9 @@ class $$GalgameSessionsTableAnnotationComposer
 
   GeneratedColumn<String> get gameTitle =>
       $composableBuilder(column: $table.gameTitle, builder: (column) => column);
+
+  GeneratedColumn<String> get deviceId =>
+      $composableBuilder(column: $table.deviceId, builder: (column) => column);
 }
 
 class $$GalgameSessionsTableTableManager
@@ -132091,6 +132157,7 @@ class $$GalgameSessionsTableTableManager
                 Value<String> dateKey = const Value.absent(),
                 Value<int> profileId = const Value.absent(),
                 Value<String> gameTitle = const Value.absent(),
+                Value<String> deviceId = const Value.absent(),
               }) => GalgameSessionsCompanion(
                 id: id,
                 gameId: gameId,
@@ -132100,6 +132167,7 @@ class $$GalgameSessionsTableTableManager
                 dateKey: dateKey,
                 profileId: profileId,
                 gameTitle: gameTitle,
+                deviceId: deviceId,
               ),
           createCompanionCallback:
               ({
@@ -132111,6 +132179,7 @@ class $$GalgameSessionsTableTableManager
                 required String dateKey,
                 Value<int> profileId = const Value.absent(),
                 Value<String> gameTitle = const Value.absent(),
+                Value<String> deviceId = const Value.absent(),
               }) => GalgameSessionsCompanion.insert(
                 id: id,
                 gameId: gameId,
@@ -132120,6 +132189,7 @@ class $$GalgameSessionsTableTableManager
                 dateKey: dateKey,
                 profileId: profileId,
                 gameTitle: gameTitle,
+                deviceId: deviceId,
               ),
           withReferenceMapper: (p0) => p0
               .map((e) => (e.readTable(table), BaseReferences(db, table, e)))

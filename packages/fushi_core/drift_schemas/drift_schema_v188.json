@@ -8871,6 +8871,16 @@
             "default_dart": "const CustomExpression('\\'\\'')",
             "default_client_dart": null,
             "dsl_features": []
+          },
+          {
+            "name": "device_id",
+            "getter_name": "deviceId",
+            "moor_type": "string",
+            "nullable": false,
+            "customConstraints": null,
+            "default_dart": "const CustomExpression('\\'\\'')",
+            "default_client_dart": null,
+            "dsl_features": []
           }
         ],
         "is_virtual": false,
@@ -23278,7 +23288,7 @@
       "sql": [
         {
           "dialect": "sqlite",
-          "sql": "CREATE TABLE IF NOT EXISTS \"galgame_sessions\" (\"id\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \"game_id\" TEXT NOT NULL, \"start_ms\" INTEGER NOT NULL, \"end_ms\" INTEGER NOT NULL, \"duration_seconds\" INTEGER NOT NULL, \"date_key\" TEXT NOT NULL, \"profile_id\" INTEGER NOT NULL DEFAULT 0, \"game_title\" TEXT NOT NULL DEFAULT '');"
+          "sql": "CREATE TABLE IF NOT EXISTS \"galgame_sessions\" (\"id\" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, \"game_id\" TEXT NOT NULL, \"start_ms\" INTEGER NOT NULL, \"end_ms\" INTEGER NOT NULL, \"duration_seconds\" INTEGER NOT NULL, \"date_key\" TEXT NOT NULL, \"profile_id\" INTEGER NOT NULL DEFAULT 0, \"game_title\" TEXT NOT NULL DEFAULT '', \"device_id\" TEXT NOT NULL DEFAULT '');"
         }
       ]
     },

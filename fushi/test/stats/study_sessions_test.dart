@@ -129,6 +129,7 @@ void main() {
       dateKey: '2026-09-08',
       profileId: 0,
       gameTitle: '',
+      deviceId: '',
     );
     final List<StudySession> out = deriveStudySessions(
       segments: <StudySegmentRow>[
@@ -172,6 +173,7 @@ void main() {
       dateKey: '2026-09-08',
       profileId: 0,
       gameTitle: '',
+      deviceId: '',
     );
     final List<StudySession> out = deriveStudySessions(
       segments: <StudySegmentRow>[
@@ -244,6 +246,7 @@ void main() {
           dateKey: '2026-09-08',
           profileId: 0,
           gameTitle: '',
+          deviceId: '',
         ),
       ],
     );

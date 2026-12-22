@@ -3746,6 +3746,11 @@ class GalgameSessions extends Table {
   /// 里时恒为空串、读取端一律以库内当前显示名为准；游戏移除后 [gameId] 反查不到
   /// 行，统计页 / 会话流靠它显示名字而不是裸 id。
   TextColumn get gameTitle => text().withDefault(const Constant(''))();
+
+  /// v188（反馈 9NDvo0LHas）：这次游玩从哪来，解读只经 [StudyEntryOrigin.of]，与
+  /// [StudySegments.deviceId] 同律。空串 = 计时器记下的；`manual:<id>` = 统计中心手动
+  /// 补记的，同一次补记的字数段带同一个值。游玩会话不出本机，不记真实设备 id。
+  TextColumn get deviceId => text().withDefault(const Constant(''))();
 }
 
 // ── study_segments ──────────────────────────────────────────────────
@@ -3786,7 +3791,8 @@ class StudySegments extends Table {
   TextColumn get uid => text()();
 
   /// 产生本段的设备（`sync_device_id` 偏好，见 [FushiDatabase.getOrCreateStudyDeviceId]）。
-  /// 同步 v2 按 (uid) 并集时它是 provenance，不进任何合并判据。
+  /// 同步 v2 按 (uid) 并集时它是 provenance，不进任何合并判据。文件导入 / 手动补记的段
+  /// 在这里写来源身份而不是设备 id，解读只经 [StudyEntryOrigin.of]。
   TextColumn get deviceId => text()();
 
   /// 'book' | 'video' | 'game'（[ActivityMediaKind.dbValue] 同值域）。

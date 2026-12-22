@@ -541,6 +541,8 @@ mixin _FushiDbStatistics
   /// [mediaKind] 只取一个域；再给 [mediaKey] 就只取一个媒体：身份行按
   /// `media_key` 命中，无身份行（`media_key = ''`）按 [orTitle] 回退——与
   /// `statFactBelongsToBook` 同一口径（[orTitle] 为 null / 空 = 不回退）。
+  ///
+  /// [includeManual] 为 false 时不含手动补记的段（[StudyEntryOrigin.manual]；排行榜用）。
   Future<List<StudySegmentRow>> getStudySegments({
     String? fromDateKey,
     String? toDateKey,
@@ -549,6 +551,7 @@ mixin _FushiDbStatistics
     String? mediaKind,
     String? mediaKey,
     String? orTitle,
+    bool includeManual = true,
   }) async {
     final int? scope = allProfiles
         ? null
@@ -567,6 +570,9 @@ mixin _FushiDbStatistics
       }
       if (toDateKey != null) {
         q.where((t) => t.dateKey.isSmallerOrEqualValue(toDateKey));
+      }
+      if (!includeManual) {
+        q.where((t) => t.deviceId.like('$kManualStudyDevicePrefix%').not());
       }
       return q;
     }
@@ -812,13 +818,20 @@ mixin _FushiDbStatistics
   ///
   /// v113：游戏已从库移除的孤儿会话照样计入；[getGalgameSessionTitles] 给它们的
   /// 显示名快照。
+  ///
+  /// [includeManual] 为 false 时不含手动补记的会话。
   Future<List<(String gameId, String dateKey, int totalSeconds)>>
-  getGalgameDailySecondsByGame({int? profileId, String? fromDateKey}) async {
+  getGalgameDailySecondsByGame({
+    int? profileId,
+    String? fromDateKey,
+    bool includeManual = true,
+  }) async {
     final int scope = profileId ?? await resolveActiveProfileId();
     final List<QueryRow> rows = await customSelect(
       'SELECT game_id, date_key, COALESCE(SUM(duration_seconds), 0) AS s '
       'FROM galgame_sessions WHERE profile_id = ?'
-      '${fromDateKey == null ? '' : ' AND date_key >= ?'} '
+      '${fromDateKey == null ? '' : ' AND date_key >= ?'}'
+      "${includeManual ? '' : " AND device_id NOT LIKE '$kManualStudyDevicePrefix%'"} "
       'GROUP BY game_id, date_key',
       variables: <Variable<Object>>[
         Variable.withInt(scope),
@@ -1168,16 +1181,110 @@ mixin _FushiDbStatistics
   /// 最近 [limit] 条游玩会话（按结束时刻倒序）：v92 起游玩不再写 activity 行，
   /// 首页活动流 / 游戏首页时间线从这里合成「游玩」事件。v105：只看 [profileId]
   /// （null = 当前激活 Profile）。
+  ///
+  /// [includeManual] 为 false 时不含手动补记的会话。
   Future<List<GalgameSessionRow>> getRecentGalgameSessions({
     int limit = 200,
     int? profileId,
+    bool includeManual = true,
   }) async {
     final int scope = profileId ?? await resolveActiveProfileId();
-    return (select(galgameSessions)
-          ..where((t) => t.profileId.equals(scope))
+    final SimpleSelectStatement<$GalgameSessionsTable, GalgameSessionRow> q =
+        select(galgameSessions)..where((t) => t.profileId.equals(scope));
+    if (!includeManual) {
+      q.where((t) => t.deviceId.like('$kManualStudyDevicePrefix%').not());
+    }
+    return (q
           ..orderBy([(t) => OrderingTerm.desc(t.endMs)])
           ..limit(limit))
         .get();
+  }
+
+  // ── 手动补记（反馈 9NDvo0LHas）──────────────────────────────────
+
+  /// 当前激活 Profile 里与 `[startMs, endMs)` 相交的学习段与游玩会话（写零的段不算）。
+  /// 只首尾相接不算相交。legacy 按天记录没有起止时刻，不在这里。
+  Future<({List<StudySegmentRow> segments, List<GalgameSessionRow> games})>
+  getStudyRecordsOverlapping({required int startMs, required int endMs}) async {
+    final int scope = await resolveActiveProfileId();
+    final List<StudySegmentRow> segments =
+        await (select(studySegments)..where(
+              (t) =>
+                  t.profileId.equals(scope) &
+                  t.startAt.isSmallerThanValue(endMs) &
+                  t.endAt.isBiggerThanValue(startMs) &
+                  (t.durationMs.isBiggerThanValue(0) |
+                      t.chars.isBiggerThanValue(0) |
+                      t.pages.isBiggerThanValue(0)),
+            ))
+            .get();
+    final List<GalgameSessionRow> games =
+        await (select(galgameSessions)..where(
+              (t) =>
+                  t.profileId.equals(scope) &
+                  t.startMs.isSmallerThanValue(endMs) &
+                  t.endMs.isBiggerThanValue(startMs),
+            ))
+            .get();
+    return (segments: segments, games: games);
+  }
+
+  /// 不在库里的作品以前补记过的话，它当时用的 `media_key`（[kManualStudyMediaKeyPrefix]）；
+  /// 没有返回 null。同名作品的多次补记由此归到同一个身份下。
+  Future<String?> findManualStudyMediaKey({
+    required String mediaKind,
+    required String title,
+  }) async {
+    final int scope = await resolveActiveProfileId();
+    final StudySegmentRow? row =
+        await (select(studySegments)
+              ..where(
+                (t) =>
+                    t.profileId.equals(scope) &
+                    t.mediaKind.equals(mediaKind) &
+                    t.mediaKey.like('$kManualStudyMediaKeyPrefix%') &
+                    t.title.equals(title),
+              )
+              ..orderBy([(t) => OrderingTerm.desc(t.updatedAt)])
+              ..limit(1))
+            .getSingleOrNull();
+    return row?.mediaKey;
+  }
+
+  /// 写入一次手动补记（唯一调用方：引擎的 `saveManualStudyEntry`）：[segments] 与
+  /// [gameSession] 同一事务，要么都落、要么都不落。
+  ///
+  /// 段墓碑照旧生效：用户清空过这部作品的统计、而补记的时段早于那一刻时，同步会在每台
+  /// 设备上把它压掉，所以这里一行都不写并返回 `suppressed: true`，由界面说明原因。
+  Future<({bool suppressed, int? gameSessionId})> insertManualStudyEntry({
+    required List<StudySegmentsCompanion> segments,
+    GalgameSessionsCompanion? gameSession,
+  }) async {
+    // Profile 与日键在事务之外派生：deferred 事务里先读后写会在升写锁时撞上别的进程
+    // 直接回 SQLITE_BUSY（见 [recordMiningEvent]）。
+    final int profileId = await resolveActiveProfileId();
+    final List<StudySegmentsCompanion> rows = <StudySegmentsCompanion>[
+      for (final StudySegmentsCompanion row in segments)
+        row.copyWith(profileId: Value<int>(profileId)),
+    ];
+    for (final StudySegmentsCompanion row in rows) {
+      if (await _isStudySegmentTombstoned(row)) {
+        return (suppressed: true, gameSessionId: null);
+      }
+    }
+    final GalgameSessionsCompanion? game = gameSession?.copyWith(
+      profileId: Value<int>(profileId),
+      dateKey: Value<String>(
+        await galgameSessionDateKeyOf(gameSession.endMs.value),
+      ),
+    );
+    final int? gameSessionId = await transaction(() async {
+      for (final StudySegmentsCompanion row in rows) {
+        await into(studySegments).insert(row);
+      }
+      return game == null ? null : await into(galgameSessions).insert(game);
+    });
+    return (suppressed: false, gameSessionId: gameSessionId);
   }
 
   /// 删除单条会话（详情页「删掉这次记录」）。

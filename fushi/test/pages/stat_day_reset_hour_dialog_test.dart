@@ -217,7 +217,10 @@ void main() {
                 onPressed: () => showStatSettingsDialog(
                   context,
                   appModel,
-                  settings: StatTabSettings(onClearAll: () => cleared++),
+                  settings: StatTabSettings(
+                    onAddEntry: () {},
+                    onClearAll: () => cleared++,
+                  ),
                   profileName: 'Default',
                 ),
                 child: const Text('open'),

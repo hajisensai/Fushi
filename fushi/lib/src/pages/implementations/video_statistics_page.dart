@@ -18,6 +18,7 @@ import 'package:fushi/src/pages/implementations/stat_range_bar.dart';
 import 'package:fushi/src/stats/stat_range.dart';
 import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi/src/pages/implementations/stat_session_list.dart';
+import 'package:fushi/src/pages/implementations/stat_manual_entry_dialog.dart';
 import 'package:fushi/src/pages/implementations/stat_shared.dart';
 import 'package:fushi/src/pages/implementations/video_stat_aggregates.dart';
 import 'package:fushi_engine/stats/stat_facts.dart';
@@ -328,8 +329,21 @@ class _VideoStatisticsPageState extends BasePageState<VideoStatisticsPage>
 
   /// 统计设置（范围条行尾 / 空数据态顶部）：清空本页这一域（2026-10-09 起目标 /
   /// 刷新 / 清空 / 重置时刻四颗页头按钮收进这里；目标改由首页每日目标卡进入）。
-  StatTabSettings get _statSettings =>
-      StatTabSettings(onClearAll: _confirmAndClearAll, enabled: !_loading);
+  StatTabSettings get _statSettings => StatTabSettings(
+    onAddEntry: () => unawaited(_addManualEntry()),
+    onClearAll: _confirmAndClearAll,
+    enabled: !_loading,
+  );
+
+  Future<void> _addManualEntry() => addManualStudyEntry(
+    context,
+    db: appModelNoUpdate.database,
+    visibility: mediaVisibility,
+    mediaKind: kActivityMediaVideo,
+    onChanged: () async {
+      if (mounted) await _loadFromDatabase();
+    },
+  );
 
   @override
   Widget build(BuildContext context) {

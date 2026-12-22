@@ -724,6 +724,7 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
     'game_id',
     'date_key',
     'game_title',
+    'device_id',
   ], _kPlain),
   NotStoredPathText('galgame_sources', <String>[
     'game_id',
