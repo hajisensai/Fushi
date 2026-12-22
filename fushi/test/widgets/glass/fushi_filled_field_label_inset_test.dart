@@ -14,6 +14,9 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 // - FushiDropdownMenu 走全局主题的无描边 OutlineInputBorder，标题按描边式骑在
 //   边框线上（-6），一半露在框外。
 //
+// 2026-12-22 起输入框与下拉两套设计都走 Cupertino / 流体菜单（标题在框外），带浮动
+// 标题的 M3 字段只剩墨水屏在用，所以在墨水屏主题下量。
+//
 // 所有经 fushiMd3FieldDecoration 的字段工厂（文本框 / 表单下拉 / 下拉菜单）都在
 // 这里量，桌面与移动两种密度各一遍。
 
@@ -25,6 +28,7 @@ Future<void> _pump(
   final ThemeData theme = buildFushiThemeData(
     scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
     textTheme: Typography.material2021().black,
+    eink: true,
   ).copyWith(visualDensity: density);
   await tester.pumpWidget(
     MaterialApp(

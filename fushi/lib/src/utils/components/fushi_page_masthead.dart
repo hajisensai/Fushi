@@ -588,6 +588,12 @@ TextStyle fushiMastheadTitleStyle(
   );
 }
 
+/// 一级切换顶替页名当标题时（[FushiMastheadSwitchHeadline]）选中项的字阶，宽窄窗
+/// 都是手机档页名字号。画字（[FushiMastheadSwitch]）与页头量字（动作图标对到它的
+/// 字面中心）都取这里，两边各取一档会让图标与标题上下错开。
+TextStyle fushiMastheadHeadlineStyle(BuildContext context) =>
+    fushiMastheadTitleStyle(context, compact: true);
+
 /// 一级切换顶替页名当标题时（[FushiMastheadSwitchHeadline]）未选项的字号：
 /// 选中项直接用页名字阶（[fushiMastheadTitleStyle]，与其它模块页的页名一模一样，
 /// 主标题不缩，11-20 #18），未选项收小变淡——大小差本身就说明「现在在哪」
@@ -1064,7 +1070,7 @@ class FushiMastheadSwitch<T extends Object> extends StatelessWidget {
     final TextStyle style = fushiMastheadSwitchStyle(context, compact: compact);
     // 标题形态：选中项大、未选项小，按字面基线对齐；其余形态各项同字号。
     final TextStyle selectedStyle = headline
-        ? fushiMastheadTitleStyle(context, compact: true)
+        ? fushiMastheadHeadlineStyle(context)
         : style;
     final TextStyle idleStyle = headline
         ? fushiMastheadSwitchStyle(

@@ -138,7 +138,7 @@ class _GamepadMenuDropdownState<T> extends State<GamepadMenuDropdown<T>> {
     // Apple 设计系统（含安卓上选 Cupertino）一律走 Apple pop-up 按钮 + 统一
     // Apple 菜单（showFushiMenu 自带焦点进菜单、方向键 / 手柄导航），不落到
     // 安卓的原生 DropdownMenu。
-    if (!isGlassDesign(context) && !_isPolledGamepadPlatform(context)) {
+    if (!usesFluidMenu(context) && !_isPolledGamepadPlatform(context)) {
       return _buildStockDropdown(context);
     }
     return _buildMenuAnchor(context);
@@ -229,7 +229,7 @@ class _GamepadMenuDropdownState<T> extends State<GamepadMenuDropdown<T>> {
             (constraints.maxWidth.isFinite ? constraints.maxWidth : null);
         final Widget anchor = _focusableAnchor(
           context,
-          isGlassDesign(context)
+          usesFluidMenu(context)
               ? _appleMenuTrigger(context)
               : _menuAnchor(context, menuWidth),
         );
@@ -247,7 +247,7 @@ class _GamepadMenuDropdownState<T> extends State<GamepadMenuDropdown<T>> {
         ActivateIntent: CallbackAction<ActivateIntent>(
           onInvoke: (_) {
             if (widget.enabled) {
-              if (isGlassDesign(context)) {
+              if (usesFluidMenu(context)) {
                 _openAppleMenu();
               } else {
                 _menu.isOpen ? _menu.close() : _menu.open();
@@ -444,7 +444,7 @@ class _GamepadMenuDropdownState<T> extends State<GamepadMenuDropdown<T>> {
         ),
       );
     }
-    if (isGlassDesign(context)) {
+    if (usesFluidMenu(context)) {
       // iOS 27 / macOS 27 的 pop-up button：公共外观 [FushiApplePopUpButtonFace]
       // （iOS tertiarySystemFill 灰胶囊、macOS secondarySystemFill 圆角 6），
       // 实色内容层控件、不是玻璃。底由 FushiPlainButton 画（悬停 / 按下在底色

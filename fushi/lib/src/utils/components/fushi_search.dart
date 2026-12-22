@@ -363,7 +363,7 @@ class _FushiSearchBarState extends State<FushiSearchBar>
       child: bar,
     );
     if (!widget.expandOnFocus) return bar;
-    if (isGlassDesign(context)) {
+    if (usesAppleContentLayer(context)) {
       // iOS 搜索栏聚焦不舒展（M3E docked bar 的 24→12 是 Expressive 语言，
       // 且 release 曲线带回弹）：保持静止态外边距。
       return Padding(
@@ -470,7 +470,7 @@ Future<String?> showFushiSearchView({
   }
   final String? result = await navigator.push<String>(
     _FushiSearchViewRoute(
-      appleFade: isGlassDesign(context)
+      appleFade: usesAppleContentLayer(context)
           ? context.fushiMotion.effectsDefault
           : null,
       capturedThemes: InheritedTheme.capture(
@@ -638,7 +638,7 @@ class _FushiSearchViewFrameState extends State<_FushiSearchViewFrame> {
   @override
   Widget build(BuildContext context) {
     final bool motion = fushiMotionEnabled(context);
-    final bool apple = isGlassDesign(context);
+    final bool apple = usesAppleContentLayer(context);
     final ColorScheme cs = Theme.of(context).colorScheme;
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
@@ -648,7 +648,9 @@ class _FushiSearchViewFrameState extends State<_FushiSearchViewFrame> {
           screen.width,
         );
         final bool full = mode == FushiSearchViewMode.fullScreen;
-        final double barHeight = apple ? 36 : kFushiSearchFieldLargeHeight;
+        final double barHeight = apple
+            ? (isGlassDesign(context) ? 36 : 40)
+            : kFushiSearchFieldLargeHeight;
         final Rect anchor =
             widget.anchorRect ??
             Rect.fromCenter(
@@ -807,7 +809,7 @@ class _FushiSearchViewBodyState extends State<_FushiSearchViewBody> {
   }
 
   Widget _buildHeader(BuildContext context) {
-    final bool apple = isGlassDesign(context);
+    final bool apple = usesAppleContentLayer(context);
     final ThemeData theme = Theme.of(context);
     final ColorScheme cs = theme.colorScheme;
     if (apple) {
@@ -1005,7 +1007,7 @@ class _FushiSearchViewBodyState extends State<_FushiSearchViewBody> {
         children: <Widget>[
           if (widget.fullScreen)
             ColoredBox(
-              color: isGlassDesign(context)
+              color: usesAppleContentLayer(context)
                   ? Colors.transparent
                   : Theme.of(context).colorScheme.surfaceContainerHigh,
               child: SafeArea(bottom: false, child: header),
@@ -1100,12 +1102,13 @@ class _FushiSearchAnchorState extends State<FushiSearchAnchor> {
 
   @override
   Widget build(BuildContext context) {
-    final bool apple = isGlassDesign(context);
+    final bool apple = usesAppleContentLayer(context);
     final ThemeData theme = Theme.of(context);
     final ColorScheme cs = theme.colorScheme;
     final bool large = !apple && widget.size == FushiSearchFieldSize.large;
+    // Fushi 设计的工具条控件都是 40 高（与 [FushiTextFieldControl] 的搜索框同口径）。
     final double height = apple
-        ? 36
+        ? (isGlassDesign(context) ? 36 : 40)
         : (large ? kFushiSearchFieldLargeHeight : kFushiSearchFieldHeight);
     final double iconSize = large
         ? kFushiSearchFieldLargeIconSize

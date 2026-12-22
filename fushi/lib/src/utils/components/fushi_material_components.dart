@@ -1064,7 +1064,7 @@ class FushiSearchField extends StatelessWidget {
     // Apple（iOS 27 UISearchTextField / macOS 27 NSSearchField）：清除钮是灰色
     // 实心 ⊗（xmark.circle.fill），屏幕键盘 / 粘贴辅助钮同为灰色小图标、排在
     // 清除钮之后；macOS 宽窗的搜索框只有 28 高，图标再收一档。
-    final bool apple = isGlassDesign(context);
+    final bool apple = usesAppleContentLayer(context);
     final bool appleDesktop = apple && FushiAppleMetrics.of(context).desktop;
     final double appleIconSize = appleDesktop
         ? 14 * fushiAppleMacScale(context)
@@ -1251,7 +1251,7 @@ class FushiSearchField extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final Widget searchBar;
-    if (isGlassDesign(context)) {
+    if (usesAppleContentLayer(context)) {
       // Apple 设计系统：内容层的搜索框是 systemFill 实色胶囊（UISearchBar 的
       // searchTextField，高 36），不是玻璃——玻璃只给浮在内容上的导航层。
       // 走 FushiTextFieldControl 的 Apple 分支（前缀放大镜 → 胶囊形态），与
@@ -1741,7 +1741,7 @@ class _FushiTextFieldState extends State<FushiTextField> {
     if (widget.suffixIcon != null) return widget.suffixIcon;
     final TextEditingController? controller = widget.controller;
     final bool editable = !widget.readOnly && (widget.enabled ?? true);
-    if (isGlassDesign(context)) {
+    if (usesAppleContentLayer(context)) {
       return _buildAppleSuffix(context, controller, editable);
     }
     // 尺寸档下尾部钮收成紧凑尺寸（20 + 6 = 32），否则 48 的标准触控区会把
@@ -1878,7 +1878,7 @@ class _FushiTextFieldState extends State<FushiTextField> {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool glass = isGlassDesign(context);
+    final bool glass = usesAppleContentLayer(context);
     final Widget? effectiveSuffix = _buildSuffix(context);
     final FushiInputSize? size = widget.size;
     final bool singleLine = !widget.expands && (widget.maxLines ?? 2) == 1;
@@ -1901,7 +1901,7 @@ class _FushiTextFieldState extends State<FushiTextField> {
       )..layout();
       sizedVertical = math.max(
         0,
-        (fushiInputSizeHeight(size) - painter.height) / 2,
+        (fushiInputSizeHeight(context, size) - painter.height) / 2,
       );
       painter.dispose();
     }
@@ -1951,7 +1951,7 @@ class _FushiTextFieldState extends State<FushiTextField> {
         isDense: size != null ? true : null,
         constraints: size == null
             ? null
-            : BoxConstraints(minHeight: fushiInputSizeHeight(size)),
+            : BoxConstraints(minHeight: fushiInputSizeHeight(context, size)),
         // 图标槽给满档高：InputDecorator 的容器高取图标槽与正文的较大者，
         // 槽比档高矮时容器贴在盒子顶上，正文偏离中线（同 FushiSearchField
         // large 档的处理）。
@@ -1959,13 +1959,13 @@ class _FushiTextFieldState extends State<FushiTextField> {
             ? null
             : BoxConstraints(
                 minWidth: 40,
-                minHeight: fushiInputSizeHeight(size),
+                minHeight: fushiInputSizeHeight(context, size),
               ),
         prefixIconConstraints: size == null || !singleLine
             ? null
             : BoxConstraints(
                 minWidth: 40,
-                minHeight: fushiInputSizeHeight(size),
+                minHeight: fushiInputSizeHeight(context, size),
               ),
         // 占位符与正文同一字号 / 行高（M3 规格：placeholder 只换颜色）。
         // BUG-2973：此前用更小的 listSubtitle，InputDecorator 把占位符的首行
@@ -2009,12 +2009,16 @@ enum FushiTextFieldVariant { filled, outlined }
 /// 默认 56；工具条 / 对话框里的紧凑输入用 40 / 48）。
 enum FushiInputSize { small, medium, large }
 
-/// [FushiInputSize] 的单行最小高度。
-double fushiInputSizeHeight(FushiInputSize size) => switch (size) {
-  FushiInputSize.small => 40,
-  FushiInputSize.medium => 48,
-  FushiInputSize.large => 56,
-};
+/// [FushiInputSize] 的单行最小高度。[CupertinoTextField] 按 iOS 的控件高排（工具条
+/// 36、表单 44），M3 的 48 / 56 只剩墨水屏用。
+double fushiInputSizeHeight(BuildContext context, FushiInputSize size) =>
+    usesAppleContentLayer(context)
+    ? (size == FushiInputSize.small ? 36 : 44)
+    : switch (size) {
+        FushiInputSize.small => 40,
+        FushiInputSize.medium => 48,
+        FushiInputSize.large => 56,
+      };
 
 /// The input-assist suffix icon for a text field. On desktop (no system IME) it
 /// opens the on-screen [showGamepadKeyboard]; on mobile it offers one-tap
@@ -8157,7 +8161,9 @@ class FushiCompactSearchRow extends StatelessWidget {
     // Apple 复用 [FushiSearchField] 的 Apple 分支（[FushiTextFieldControl] 认出
     // 前缀放大镜 → iOS 搜索胶囊：SF 放大镜、36 高、聚焦强调色内环），见
     // [_buildApple]。
-    if (isGlassDesign(context)) return _buildApple(context, keyboardSuffix);
+    if (usesAppleContentLayer(context)) {
+      return _buildApple(context, keyboardSuffix);
+    }
     return FushiCard(
       color: tokens.surfaces.search,
       borderRadius: const BorderRadius.all(Radius.circular(22)),
@@ -8241,7 +8247,7 @@ extension on FushiCompactSearchRow {
               decoration: InputDecoration(
                 hintText: hintText,
                 filled: true,
-                fillColor: apple.tertiaryFill,
+                fillColor: isGlassDesign(context) ? apple.tertiaryFill : null,
                 prefixIcon: const FushiIcon(
                   FushiIcons.search,
                   size: kFushiSearchFieldIconSize,

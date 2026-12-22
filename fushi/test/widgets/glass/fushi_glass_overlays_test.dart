@@ -1044,11 +1044,30 @@ void main() {
       ),
     );
 
-    testWidgets('MD3 is the Material DropdownButton', (
+    // Fushi 设计与 Apple 共用流体菜单，面是不透明实色（2026-12-22 用户要求）。
+    void expectOpaqueFluidMenu(WidgetTester tester) {
+      final GlassMenu menu = tester.widget<GlassMenu>(
+        find.byType(GlassMenu).last,
+      );
+      expect(menu.opaqueColor, isNotNull);
+      expect(menu.opaqueColor!.a, 1);
+      expect(menu.opaqueShadows, isNotEmpty);
+    }
+
+    testWidgets('Fushi DropdownButton opens the opaque fluid menu', (
       WidgetTester tester,
     ) async {
-      await tester.pumpWidget(dropdown(glass: false, onChanged: (_) {}));
-      expect(find.byType(DropdownButton<int>), findsOneWidget);
+      int? changed;
+      await tester.pumpWidget(
+        dropdown(glass: false, onChanged: (int? v) => changed = v),
+      );
+      expect(find.byType(DropdownButton<int>), findsNothing);
+      await tester.tap(find.text('first'));
+      await settle(tester);
+      expectOpaqueFluidMenu(tester);
+      await tester.tap(find.text('second'));
+      await settle(tester);
+      expect(changed, 2);
     });
 
     testWidgets('glass field opens a glass menu and reports the pick', (
@@ -1092,11 +1111,20 @@ void main() {
       ),
     );
 
-    testWidgets('MD3 is the Material DropdownMenu', (
+    testWidgets('Fushi DropdownMenu opens the opaque fluid menu', (
       WidgetTester tester,
     ) async {
-      await tester.pumpWidget(dropdownMenu(glass: false, onSelected: (_) {}));
-      expect(find.byType(DropdownMenu<String>), findsOneWidget);
+      String? picked;
+      await tester.pumpWidget(
+        dropdownMenu(glass: false, onSelected: (String? v) => picked = v),
+      );
+      expect(find.byType(DropdownMenu<String>), findsNothing);
+      await tester.tap(find.text('Alpha'));
+      await settle(tester);
+      expectOpaqueFluidMenu(tester);
+      await tester.tap(find.text('Beta').last);
+      await settle(tester);
+      expect(picked, 'b');
     });
 
     testWidgets('glass DropdownMenu selects through the glass menu', (

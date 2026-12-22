@@ -35,10 +35,19 @@ class FushiMenuTriggerMorph extends ChangeNotifier {
   final GlassMorphController _controller;
   double _travelY = 0;
   bool _premium = false;
+  bool _kick = true;
 
   /// [travelY]：菜单中心相对按钮中心的竖直位移（决定反冲方向）。
-  void open({required double travelY, required GlassQuality quality}) {
+  ///
+  /// [kick]：收回时按钮要不要被顶开一下。只有玻璃按钮要：扁平图标没有外壳，
+  /// 顶起来就是图标自己往上跳十几像素。
+  void open({
+    required double travelY,
+    required GlassQuality quality,
+    bool kick = true,
+  }) {
     _travelY = travelY;
+    _kick = kick;
     _premium =
         quality == GlassQuality.premium &&
         ui.ImageFilter.isShaderFilterSupported;
@@ -63,6 +72,7 @@ class FushiMenuTriggerMorph extends ChangeNotifier {
         ? !state.isPlatterActive
         : _controller.value < 0.22;
     if (!visible) return null;
+    if (!_kick) return (dy: 0, scaleX: 1, scaleY: 1);
     final double width = size.width;
     final double height = size.height;
     final double widthScale = width > height && width > 0

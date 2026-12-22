@@ -42,7 +42,7 @@ import 'package:fushi/src/utils/components/fushi_option_selection_page.dart';
 import 'package:fushi/src/utils/components/apple/apple_text_style.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_popup_button.dart'
-    show FushiApplePopUpButtonFace;
+    show FushiApplePopUpButtonFace, FushiValueSwitcher;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
     show FushiIconButtonControl, FushiPlainButton;
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
@@ -745,10 +745,8 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final Color dividerColor = Theme.of(context).colorScheme.outlineVariant;
     final List<Widget> result = <Widget>[];
-    // 分隔线是内容层（Fushi 设计也是 iOS separator）；表单行作用域是控件层
-    // （输入框的 iOS 表单形态只在 Apple 设计系统下有），仍按 [isGlassDesign]。
+    // 分隔线与表单行（无框输入行）都是内容层，Fushi 设计也用。
     final bool appleSeparators = usesAppleContentLayer(context);
-    final bool glassDesign = isGlassDesign(context);
     for (int i = 0; i < rows.length; i++) {
       if (i > 0 && appleSeparators) {
         // 「玻璃」设计系统：iOS 27 inset grouped 的行分隔——物理 1px
@@ -783,7 +781,7 @@ class _AdaptiveSettingsSectionState extends State<AdaptiveSettingsSection> {
       // 「玻璃」：每行挂分组行作用域；直接是输入框的行另挂表单行作用域
       // （iOS / macOS 表单行，见 [FushiAppleFormRowScope]）。
       result.add(
-        glassDesign ? FushiAppleFormRowScope.wrapRow(rows[i]) : rows[i],
+        appleSeparators ? FushiAppleFormRowScope.wrapRow(rows[i]) : rows[i],
       );
     }
     return result;
@@ -1023,7 +1021,7 @@ class AdaptiveSettingsRow extends StatelessWidget {
     final Widget? field = trailing;
     if (field is FushiAppleFormRowField &&
         onTap == null &&
-        isGlassDesign(context) &&
+        usesAppleContentLayer(context) &&
         FushiAppleGroupedRowScope.of(context)) {
       return FushiAppleFormRowScope(
         label: title,
@@ -2765,16 +2763,19 @@ class _GlassSettingsPopUpButtonState extends State<GlassSettingsPopUpButton> {
                     ConstrainedBox(
                       // 触屏行窄（≈ 360），当前值再收一截，给行标题留出位置。
                       constraints: BoxConstraints(maxWidth: maxLabelWidth),
-                      child: Text(
-                        value,
-                        style: metrics
-                            .subtitleStyle(context)
-                            .copyWith(
-                              fontSize: metrics.titleSize,
-                              color: apple.secondaryLabel,
-                            ),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
+                      child: FushiValueSwitcher(
+                        value: value,
+                        child: Text(
+                          value,
+                          style: metrics
+                              .subtitleStyle(context)
+                              .copyWith(
+                                fontSize: metrics.titleSize,
+                                color: apple.secondaryLabel,
+                              ),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ),
                   SizedBox(
@@ -3178,7 +3179,7 @@ class AdaptiveSettingsPickerRow<T> extends StatelessWidget {
     if (options.length > kSettingsPickerInlineLimit) {
       return _buildFullPageRow(context);
     }
-    if (isGlassDesign(context)) return _buildGlass(context);
+    if (usesAppleContentLayer(context)) return _buildGlass(context);
     // 紧凑档：下拉回到标题同一行右侧、去掉与标题重复的浮动标签（像其他设置行一样
     // 值靠右），不再「标题 + 说明 + 带同名标签的整行下拉」三层。
     final bool compact = SettingsCompactRowsScope.of(context);
@@ -3211,11 +3212,14 @@ class AdaptiveSettingsPickerRow<T> extends StatelessWidget {
     void pick(int index) => onChanged(options[index].value);
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
-        final bool useSegments = settingsChoiceUsesSegments(
-          labels: labels,
-          controlWidth: appleSegmentedControlWidth(labels),
-          rowWidth: constraints.maxWidth,
-        );
+        // Fushi 设计一律「当前值 + 上下箭头」，不把少量选项摊成 Apple 分段。
+        final bool useSegments =
+            isGlassDesign(context) &&
+            settingsChoiceUsesSegments(
+              labels: labels,
+              controlWidth: appleSegmentedControlWidth(labels),
+              rowWidth: constraints.maxWidth,
+            );
         return AdaptiveSettingsRow(
           title: title,
           subtitle: subtitle,
@@ -3624,9 +3628,9 @@ class SettingsFormField extends StatelessWidget
   }
 }
 
-/// 设置分组里一整行的输入框（字段本身就是分组的一行，不挂行标题）：Apple 下不加
-/// 内边距——直接作分组一行时由分组排成表单行（[FushiAppleFormRowScope]，无填充框、
-/// 行间分隔线）；M3E 按设置行内边距排。
+/// 设置分组里一整行的输入框（字段本身就是分组的一行，不挂行标题）：Apple 内容层
+/// （[usesAppleContentLayer]）下不加内边距——直接作分组一行时由分组排成表单行（[FushiAppleFormRowScope]，无填充框、
+/// 行间分隔线）；墨水屏按设置行内边距排。
 class SettingsGroupField extends StatelessWidget
     implements FushiAppleFormRowField {
   const SettingsGroupField({
@@ -3651,8 +3655,9 @@ class SettingsGroupField extends StatelessWidget
       : Padding(padding: padding, child: child);
 
   @override
-  Widget build(BuildContext context) =>
-      isGlassDesign(context) ? field : Padding(padding: padding, child: field);
+  Widget build(BuildContext context) => usesAppleContentLayer(context)
+      ? field
+      : Padding(padding: padding, child: field);
 }
 
 class AdaptiveSettingsStepperRow extends StatelessWidget {

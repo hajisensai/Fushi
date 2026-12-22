@@ -1472,7 +1472,7 @@ Future<T?> showFushiMenu<T>({
 }) {
   assert(items.isNotEmpty);
   assert(debugCheckHasMaterialLocalizations(context));
-  final bool apple = isGlassDesign(context);
+  final bool apple = usesFluidMenu(context);
   final MaterialLocalizations l10n = MaterialLocalizations.of(context);
   // 与 showMenu 一致：Apple 平台的 MD3 菜单不读「弹出菜单」标签。
   String? label = semanticLabel;
@@ -2365,7 +2365,7 @@ class FushiMenuLabelTrigger extends StatelessWidget
 
   final String label;
 
-  /// 覆盖字与箭头颜色（默认 MD3 primary / Apple accent）。
+  /// 覆盖字与箭头颜色（默认正文色：下拉显示的是当前值，不是动作，不着强调色）。
   final Color? color;
 
   @override
@@ -2379,7 +2379,7 @@ class FushiMenuLabelTrigger extends StatelessWidget
         color ??
         (glass
             ? appleColorsOf(context).label
-            : Theme.of(context).colorScheme.primary);
+            : Theme.of(context).colorScheme.onSurface);
     return Padding(
       padding: glass
           ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6)
@@ -2553,8 +2553,12 @@ class _FushiPopupMenuButtonState<T> extends PopupMenuButtonState<T> {
   Widget build(BuildContext context) {
     if (!isGlassDesign(context)) {
       final ShapeBorder? shape = _materialTriggerShape(context);
-      if (shape == null) return super.build(context);
-      return _buildShapedMaterialTrigger(context, shape);
+      // 外壳让菜单能带走 / 顶回这枚按钮（流体形变）。
+      return FushiMenuTriggerHost(
+        child: shape == null
+            ? super.build(context)
+            : _buildShapedMaterialTrigger(context, shape),
+      );
     }
     final String tooltip =
         widget.tooltip ?? MaterialLocalizations.of(context).showMenuTooltip;
@@ -2656,7 +2660,10 @@ class FushiMenuAnchor extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
+    // 自由内容（滑杆、状态卡）在 Fushi 设计下仍是 M3 面板。
+    if (isGlassDesign(context) ||
+        (usesFluidMenu(context) &&
+            !fushiMenuIsFreeform(context, menuChildren))) {
       return MenuOverlayScrollBoundary(
         child: FushiGlassMenuAnchor(
           controller: controller,
@@ -2918,7 +2925,7 @@ class _FushiDropdownButtonState<T> extends State<FushiDropdownButton<T>> {
 
   @override
   Widget build(BuildContext context) {
-    if (!isGlassDesign(context)) {
+    if (!usesFluidMenu(context)) {
       return DropdownButton<T>(
         items: widget.items,
         selectedItemBuilder: widget.selectedItemBuilder,
@@ -3187,7 +3194,9 @@ class _FushiDropdownMenuState<T> extends State<FushiDropdownMenu<T>> {
 
   @override
   Widget build(BuildContext context) {
-    if (!isGlassDesign(context)) {
+    if (!usesFluidMenu(context) ||
+        // 边输边筛的下拉要一个能打字的输入框。
+        (widget.enableFilter && !isGlassDesign(context))) {
       // BUG-3359：下拉面板是 OverlayPortal 浮层，滚动通知会冒泡进页面（顶栏跟着
       // 收起、下拉被重建后滚回选中项，列表拨不下去）。截在下拉这一层；锚点是本
       // 下拉自己的输入框，它的横向滚动对页面也没有意义，一并截下。
@@ -3617,7 +3626,7 @@ class FushiDropdownButtonFormField<T> extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (!isGlassDesign(context)) {
+    if (!usesFluidMenu(context)) {
       return FushiFieldIndicatorHost(
         enabled: onChanged != null,
         error:

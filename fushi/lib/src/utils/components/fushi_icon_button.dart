@@ -511,7 +511,11 @@ class _FushiIconButtonState extends State<FushiIconButton>
     }
     // MD3 的提示气泡由官方按钮自己挂（见 [_buildMaterialIcon]），外面不再包
     // 一层 Tooltip。
-    return _focusable(context, _buildMaterialIcon(context, tokens));
+    // 外壳让菜单能从这枚按钮里长出、收回时并回来（流体形变）；不开菜单时原样画。
+    return _focusable(
+      context,
+      FushiMenuTriggerHost(child: _buildMaterialIcon(context, tokens)),
+    );
   }
 
   /// MD3（M3 Expressive）标准图标按钮 = 官方 M3E [IconButton]（主题工厂把
