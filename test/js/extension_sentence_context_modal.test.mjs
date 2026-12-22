@@ -54,10 +54,12 @@ function createWorld() {
   // 的 FUSHI_SETTINGS_MANIFEST）漏装就会在 eval 时抛错，而不是悄悄跑出另一种行为。
   const order = JSON.parse(src("manifest.json")).content_scripts[0].js;
   const wanted = ["settings-manifest.js", "subtitle-adapters.js", "vendor/dict-media.js", "popup-size.js",
-    "subtitle-providers.js", "content.js"];
+    "subtitle-providers.js", "mining-draft.js", "content.js"];
   for (const f of wanted) {
     if (!order.includes(f)) throw new Error(`${f} is not a content script in manifest.json`);
   }
+  assert.ok(order.indexOf("mining-draft.js") < order.indexOf("content.js"),
+    "共享草稿必须在内容脚本使用前加载");
   for (const f of order.filter((name) => wanted.includes(name))) {
     win.eval(src(f));
   }
@@ -72,8 +74,11 @@ function modal(win) {
   return {
     host,
     root,
-    boxes: () => [...root.querySelectorAll(".box")].map((b) => b.textContent),
-    current: () => root.querySelector(".box.cur"),
+    // 三段字幕、文本编辑器和实时预览共享样式；按语义分别验证。
+    boxes: () => [...root.querySelectorAll("div.box:not([aria-live])")].map((b) => b.textContent),
+    current: () => root.querySelector("div.box.cur:not([aria-live])"),
+    editor: root.querySelector("textarea"),
+    preview: () => root.querySelector('[aria-live="polite"]').textContent,
     count: () => root.querySelector(".count").textContent,
     button: (label) => {
       const b = [...root.querySelectorAll("button")].find((x) => x.textContent === label);
@@ -164,4 +169,44 @@ test("重复打开：只保留一个模态实例", () => {
   win.fushiOpenSentenceContextModal({ entryIndex: 0, matched: "" });
   win.fushiOpenSentenceContextModal({ entryIndex: 0, matched: "" });
   assert.strictEqual(win.document.querySelectorAll("#fushi-ctx-modal-host").length, 1);
+});
+
+test("编辑句子后加前后文：预览与确认一致，取消恢复先前草稿，字幕时间不变", () => {
+  const win = createWorld();
+  const mined = [];
+  win.fushiPopupMineEntryByIndex = () => mined.push(win.fushiMineContext());
+  win.fushiOpenSentenceContextModal({ entryIndex: 0, matched: "当前" });
+  const m = modal(win);
+  assert.strictEqual(m.editor.value, "第三句 当前");
+  function edit(modal, text) {
+    modal.editor.value = text;
+    modal.editor.dispatchEvent(new win.Event("input", { bubbles: true }));
+  }
+  edit(m, "  ");
+  assert.strictEqual(m.button("确认制卡").disabled, true);
+  m.button("确认制卡").click();
+  assert.strictEqual(mined.length, 0);
+  edit(m, "用户 <修正>");
+  m.button("前加一句").click();
+  m.button("后加一句").click();
+  const sentence = "第二句\n用户 <修正>\n第四句";
+  assert.strictEqual(m.preview(), sentence);
+  assert.strictEqual(m.current().querySelector("mark").textContent, "当前");
+  assert.strictEqual(mined.length, 0);
+  m.button("确认制卡").click();
+  assert.strictEqual(mined.length, 1);
+  assert.strictEqual(mined[0].contextSentence, sentence);
+  assert.strictEqual(mined[0].primarySubtitle, "第二句\n第三句 当前\n第四句");
+  assert.deepStrictEqual([mined[0].contextWindow.startV, mined[0].contextWindow.endV], [2500, 6500]);
+
+  win.fushiOpenSentenceContextModal({ entryIndex: 0 });
+  const reopened = modal(win);
+  assert.strictEqual(reopened.editor.value, "用户 <修正>");
+  edit(reopened, "不要保存");
+  reopened.button("前退一句").click();
+  reopened.button("取消").click();
+  assert.strictEqual(win.fushiMineContext().contextSentence, sentence);
+  assert.strictEqual(mined.length, 1);
+  win.fushiClearSentenceDraft();
+  assert.strictEqual(win.fushiMineContext().contextSentence, null);
 });
