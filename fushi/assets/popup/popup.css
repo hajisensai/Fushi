@@ -461,6 +461,8 @@ html {
        约 0.16em，0.3em 有余量），字号取 .entry-header 上的 --fushi-headword-size（各设计系统层改它）。
        透明 padding 叠在下一行（重定向标签 / 元数据列）上方几 px，但后者 DOM 顺序在后，
        绘制与命中都在上层，不会挡点击。 */
+    padding-top: calc(var(--fushi-headword-size) * 0.22);
+    margin-top: calc(var(--fushi-headword-size) * -0.22);
     padding-bottom: calc(var(--fushi-headword-size) * 0.3);
     margin-bottom: calc(var(--fushi-headword-size) * -0.3);
 }
@@ -1071,12 +1073,13 @@ html.global-lookup .mine-button:not(:disabled) {
 .fushi-btn-tip {
     position: fixed;
     z-index: 10000;
-    max-width: 220px;
+    max-width: min(240px, calc(100vw - 16px));
     padding: 4px 10px;
     border-radius: 12px;
     font-size: 13px;
     line-height: 1.4;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
     color: var(--text-color, #fff);
     background: var(--md-surface-container-high, rgba(30, 30, 30, 0.95));
     border: 1px solid var(--md-outline-variant, rgba(255, 255, 255, 0.15));
@@ -1302,6 +1305,8 @@ html.global-lookup .mine-button:not(:disabled) {
     font-size: 11px;
     padding: 2px 4px;
     margin-right: 2px;
+    max-width: 100%;
+    overflow-wrap: anywhere;
     background-color: var(--expr-tag-color, rgba(120, 140, 160, 0.22));
     border-radius: 4px;
     color: var(--expr-tag-text-color, inherit);
@@ -1312,6 +1317,8 @@ html.global-lookup .mine-button:not(:disabled) {
     font-size: 11px;
     padding: 2px 4px;
     margin-right: 2px;
+    max-width: 100%;
+    overflow-wrap: anywhere;
     background-color: rgba(128, 128, 128, 0.2);
     border-radius: 4px;
     color: inherit;
@@ -1409,6 +1416,9 @@ html.global-lookup .mine-button:not(:disabled) {
 
 .frequency-group {
     display: inline-flex;
+    flex-wrap: wrap;
+    min-width: 0;
+    max-width: 100%;
     font-size: 11px;
     border: 1px solid var(--freq-tag-color, #77aaeb);
     border-radius: 4px;
@@ -1417,14 +1427,20 @@ html.global-lookup .mine-button:not(:disabled) {
 
 .frequency-dict-label {
     padding: 2px 4px;
+    min-width: 0;
+    max-width: 100%;
     background-color: var(--freq-tag-color, #77aaeb);
     color: #fff;
     font-weight: 500;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 .frequency-values {
     padding: 2px 4px;
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
 }
 
 hr {
@@ -1726,6 +1742,7 @@ html[data-theme="dark"] .glossary-group {
 
 .gloss-sc-table-container {
     display: block;
+    max-width: 100%;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
 }
@@ -1754,6 +1771,12 @@ html[data-theme="dark"] .glossary-group {
 .glossary-content {
     font-size: 15px;
     padding: 0 8px;
+    max-width: 100%;
+}
+
+.glossary-content pre {
+    max-width: 100%;
+    overflow-x: auto;
 }
 
 /* Furigana inside dictionary glossary bodies. Three layout invariants live in
@@ -1874,9 +1897,11 @@ html[data-theme="dark"] .glossary-group {
    [(x+0, y+0, 22.5x7.5), (x+22.5, y+0, 15x7.5)], reading overlap 0px. */
 :where(.glossary-group, .glossary-content) .ruby-rt {
     position: absolute;
-    left: 0;
-    right: 0;
+    left: 50%;
     top: 0;
+    transform: translateX(-50%);
+    width: -webkit-max-content;
+    width: max-content;
     /* The em chain lives on the BOX, not on <rt>: an absolutely positioned box
        derives its strut from its OWN font-size, so leaving the box at 1em made
        it 16px tall and pushed the reading out of the padding band.
@@ -2255,6 +2280,7 @@ html[data-theme="dark"] :where(.glossary-content:not(.fushi-dict-unified, .fushi
    对比度（不写死 Niratan 的 #94a6eb）。圆角走满圆 pill。 */
 .pitch-dict-label {
     display: inline-block;
+    max-width: 100%;
     font-size: 10px;
     line-height: 1.4;
     padding: 1px 6px;
@@ -2263,7 +2289,8 @@ html[data-theme="dark"] :where(.glossary-content:not(.fushi-dict-unified, .fushi
     background-color: var(--md-primary, var(--primary-color, #386A58));
     color: var(--md-on-primary, #ffffff);
     font-weight: 600;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
     vertical-align: middle;
     -webkit-user-select: none;
     user-select: none;
@@ -2285,7 +2312,7 @@ html[data-theme="dark"] :where(.glossary-content:not(.fushi-dict-unified, .fushi
     z-index: 30;
     display: none;
     width: max-content;
-    max-width: 16em;
+    max-width: min(16em, calc(100vw - 24px));
     padding: 4px 8px;
     border-radius: 4px;
     background-color: var(--md-inverse-surface, rgba(40, 40, 40, 0.92));
@@ -2294,7 +2321,13 @@ html[data-theme="dark"] :where(.glossary-content:not(.fushi-dict-unified, .fushi
     font-weight: normal;
     line-height: 1.4;
     white-space: normal;
+    overflow-wrap: anywhere;
     pointer-events: none;
+}
+
+.pitch-dict-count[data-sources][data-sources-align="end"]::after {
+    left: auto;
+    right: 0;
 }
 
 .pitch-dict-count[data-sources][aria-expanded="false"]:hover::after {
@@ -2317,7 +2350,8 @@ html[data-theme="dark"] :where(.glossary-content:not(.fushi-dict-unified, .fushi
 
 .pitch-entries > li {
     display: inline;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 .pitch-entries > li:not(:last-child)::after {
@@ -2339,16 +2373,19 @@ html[data-theme="dark"] :where(.glossary-content:not(.fushi-dict-unified, .fushi
 
 .pitch-transcription {
     display: inline-flex;
+    max-width: 100%;
 }
 
 .pitch-transcription-tag {
+    max-width: 100%;
     font-size: 12px;
     line-height: 1.4;
     padding: 0 4px;
     border-radius: 4px;
     background-color: rgba(127, 127, 127, 0.16);
     opacity: 0.85;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 /* https://github.com/yomidevs/yomitan/blob/master/ext/css/display-pronunciation.css */
@@ -3704,12 +3741,15 @@ html.fushi-m3e .pitch-dict-label {
     display: inline-flex;
     align-items: center;
     box-sizing: border-box;
-    height: 24px;
+    min-height: 24px;
+    min-width: 0;
+    max-width: 100%;
     margin-right: 0;
     border-radius: var(--md-sys-shape-corner-small);
     font-size: var(--md-sys-typescale-label-medium-size);
-    line-height: 1;
-    white-space: nowrap;
+    line-height: 1.25;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 /* 词头标签（词形 / 读音）与变形链：secondaryContainer 色块。词典内义项标签同族但更小。 */
@@ -3724,12 +3764,13 @@ html.fushi-m3e .glossary-group > div[data-dictionary] .glossary-tag {
 
 html.fushi-m3e .expr-tag,
 html.fushi-m3e .deinflection-tag {
-    padding: 0 10px;
+    padding: 3px 10px;
 }
 
 /* 频率：outlined assist chip。词典名段 tertiaryContainer 色块、数值段落在卡面上，
    整枚 1px outlineVariant 描边（多枚并排时不再是一排饱和色块抢词头的戏）。 */
 html.fushi-m3e .frequency-group {
+    flex-wrap: wrap;
     align-items: stretch;
     border: 1px solid var(--md-sys-color-outline-variant);
     background-color: transparent;
@@ -3746,11 +3787,11 @@ html.fushi-m3e .frequency-dict-label {
     background-color: var(--md-sys-color-tertiary-container);
     color: var(--md-sys-color-on-tertiary-container);
     font-weight: var(--md-sys-typescale-weight-emphasized);
-    padding: 0 8px;
+    padding: 3px 8px;
 }
 
 html.fushi-m3e .frequency-values {
-    padding: 0 10px 0 8px;
+    padding: 3px 10px 3px 8px;
     font-weight: var(--md-sys-typescale-weight-medium);
     font-variant-numeric: tabular-nums;
 }
@@ -3771,7 +3812,7 @@ html.fushi-m3e .pitch-group {
 }
 
 html.fushi-m3e .pitch-dict-label {
-    padding: 0 10px;
+    padding: 3px 10px;
     font-weight: var(--md-sys-typescale-weight-medium);
     background-color: var(--md-sys-color-primary-container);
     color: var(--md-sys-color-on-primary-container);
@@ -4205,8 +4246,6 @@ html.fushi-apple:not(.eink) .glossary-group {
     border-radius: 0;
     background-color: var(--fa-cell);
     box-shadow: none;
-    /* 按压底色铺满标题行，圆角由卡片裁出（overflow:clip 不建滚动容器，不影响 fixed 浮层）。 */
-    overflow: clip;
 }
 
 html.fushi-apple:not(.eink) .glossary-group[open] {
@@ -4247,6 +4286,16 @@ html.fushi-apple:not(.eink) .glossary-section > .category-body > .glossary-group
     border-bottom-right-radius: var(--fa-group-radius);
 }
 
+html.fushi-apple:not(.eink) .glossary-section > .category-body > .glossary-group:first-child > .dict-label {
+    border-top-left-radius: var(--fa-group-radius);
+    border-top-right-radius: var(--fa-group-radius);
+}
+
+html.fushi-apple:not(.eink) .glossary-section > .category-body > .glossary-group:last-child:not([open]) > .dict-label {
+    border-bottom-left-radius: var(--fa-group-radius);
+    border-bottom-right-radius: var(--fa-group-radius);
+}
+
 /* 多列（popup.js updateEffectiveDictColumns 按有效列数 > 1 挂 html.fushi-dict-multicol；
    masonry 与 CSS grid 回落两种排法都覆盖）：各自独立的圆角 cell，不画分隔线。与上面单列
    分组的几条同特异度，靠排在其后生效。 */
@@ -4254,6 +4303,16 @@ html.fushi-apple:not(.eink).fushi-dict-multicol .glossary-section > .category-bo
     border-radius: var(--fa-group-radius);
     background-image: none;
     box-shadow: inset 0 1px 0 var(--fa-cell-rim), inset 0 0 0 0.5px var(--fa-cell-line);
+}
+
+html.fushi-apple:not(.eink).fushi-dict-multicol .glossary-section > .category-body > .glossary-group > .dict-label {
+    border-top-left-radius: var(--fa-group-radius);
+    border-top-right-radius: var(--fa-group-radius);
+}
+
+html.fushi-apple:not(.eink).fushi-dict-multicol .glossary-section > .category-body > .glossary-group:not([open]) > .dict-label {
+    border-bottom-left-radius: var(--fa-group-radius);
+    border-bottom-right-radius: var(--fa-group-radius);
 }
 
 html.fushi-apple:not(.eink).fushi-dict-multicol[data-theme="dark"] .glossary-section > .category-body > .glossary-group {
@@ -4270,6 +4329,16 @@ html.fushi-apple:not(.eink).fushi-dict-multicol .glossary-section > .category-bo
 /* 汉字区块单独成一个分组（不在词典列表里）。 */
 html.fushi-apple:not(.eink) .kanji-card-section.glossary-group {
     border-radius: var(--fa-group-radius);
+}
+
+html.fushi-apple:not(.eink) .kanji-card-section.glossary-group > .dict-label {
+    border-top-left-radius: var(--fa-group-radius);
+    border-top-right-radius: var(--fa-group-radius);
+}
+
+html.fushi-apple:not(.eink) .kanji-card-section.glossary-group:not([open]) > .dict-label {
+    border-bottom-left-radius: var(--fa-group-radius);
+    border-bottom-right-radius: var(--fa-group-radius);
 }
 
 /* ── 词典名行：列表行 + 行尾 chevron ── */
@@ -4408,25 +4477,29 @@ html.fushi-apple:not(.eink) .pitch-dict-label {
     display: inline-flex;
     align-items: center;
     box-sizing: border-box;
-    height: 22px;
+    min-height: 22px;
+    min-width: 0;
+    max-width: 100%;
     margin-right: 0;
     border: none;
     border-radius: 6px;
     font-size: 12px;
-    line-height: 1;
+    line-height: 1.25;
     font-weight: 500;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 html.fushi-apple:not(.eink) .expr-tag,
 html.fushi-apple:not(.eink) .deinflection-tag {
-    padding: 0 8px;
+    padding: 2px 8px;
     color: var(--fa-secondary-label);
     background-color: var(--fa-tertiary-fill);
 }
 
 /* 频率：一枚块，来源名强调色、数值 label 色等宽数字，中间一条发丝竖线。 */
 html.fushi-apple:not(.eink) .frequency-group {
+    flex-wrap: wrap;
     align-items: stretch;
     color: var(--fa-label);
     background-color: var(--fa-tertiary-fill);
@@ -4439,7 +4512,7 @@ html.fushi-apple:not(.eink) .frequency-values {
 }
 
 html.fushi-apple:not(.eink) .frequency-dict-label {
-    padding: 0 7px 0 8px;
+    padding: 2px 7px 2px 8px;
     color: var(--fa-accent);
     background-color: transparent;
     font-weight: 600;
@@ -4447,7 +4520,7 @@ html.fushi-apple:not(.eink) .frequency-dict-label {
 }
 
 html.fushi-apple:not(.eink) .frequency-values {
-    padding: 0 8px 0 7px;
+    padding: 2px 8px 2px 7px;
     font-variant-numeric: tabular-nums;
 }
 
@@ -4466,7 +4539,7 @@ html.fushi-apple:not(.eink) .pitch-group {
 }
 
 html.fushi-apple:not(.eink) .pitch-dict-label {
-    padding: 0 8px;
+    padding: 2px 8px;
     font-weight: 600;
     color: var(--fa-accent);
     background-color: color-mix(in srgb, var(--fa-accent) 14%, transparent);
@@ -4943,12 +5016,14 @@ html.fushi-toc-enabled .glossary-section > .category-body > .glossary-group > .d
     transition: none;
 }
 
-/* 标题行带了位置条 / 命中数：词典名不参与收缩（否则被挤成「LDO / CE5 / ++」几截），
-   超过半行才换行（用户 10-09 拍板换行、不省略）；位置条先让、自己省略号。 */
+/* 标题行带了位置条 / 命中数：位置条先让（收缩权重 100，自己省略号），让到最小宽还放
+   不下（窄的多列卡）词典名才跟着收缩换行（用户 10-09 拍板换行、不省略），不把右侧的
+   命中数 / 位置条 / 折叠箭头顶出卡片右缘。 */
 .glossary-group > .dict-label.fushi-toc-labelled > .dict-name,
 html.fushi-m3e .glossary-group > .dict-label.fushi-toc-labelled > .dict-name,
 html.fushi-apple:not(.eink) .glossary-group > .dict-label.fushi-toc-labelled > .dict-name {
-    flex-shrink: 0;
+    flex: 0 1 auto;
+    min-width: 0;
     max-width: 50%;
     /* 不再靠词典名撑满把折叠箭头推到行尾：右侧的命中数 / 位置条 / 箭头整体靠右。 */
     margin-right: auto;

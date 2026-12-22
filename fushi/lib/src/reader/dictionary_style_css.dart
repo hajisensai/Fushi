@@ -17,6 +17,18 @@ String buildGlobalDictStyleCss(List<DictStyleRule> rules) {
     final String body = _declarations(rule.props);
     if (body.isEmpty) continue;
     out.writeln('${dictStylePartSelector(rule.part)} { $body }');
+    // 振假名字号放大时必须同步抬高 .ruby-unit 的上方预留带（按字号 × 1.1，与
+    // popup.css 基础层的 0.6em / 0.66em 同比例）并让 .ruby-reserve 孪生体跟上，
+    // 否则放大后的振假名会顶出预留带撞上上一行文字、或与相邻读音横向重叠。
+    if (rule.part == DictStylePart.ruby &&
+        rule.props.fontScale != null &&
+        rule.props.fontScale! > 0) {
+      final double scale = rule.props.fontScale!;
+      final String reserve = _num(scale * 1.1);
+      final String fontSize = _num(scale);
+      out.writeln('.ruby-unit { padding-top: ${reserve}em !important; }');
+      out.writeln('.ruby-reserve { font-size: ${fontSize}em !important; }');
+    }
   }
   return out.toString();
 }
