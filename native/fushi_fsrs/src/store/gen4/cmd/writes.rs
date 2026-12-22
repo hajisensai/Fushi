@@ -89,6 +89,7 @@ use crate::gen4::op::Body4;
 use crate::gen4::translate::native_body4;
 use crate::registers::{self, StoredEdit};
 use crate::store::caches::NoteInfo;
+use crate::store::gen4::cache::LogSource;
 use crate::store::sync2::config::{self, DeckTree};
 use crate::store::sync2::{body_of_event, canonical};
 use crate::sync2::id::{Id, Key};
@@ -916,6 +917,9 @@ fn parse_item(it: &Value) -> Result<Item, String> {
         Body::Log(mut l) => {
             l.legacy_hlc = None;
             l.legacy_server_time = None;
+            if let Some(clean) = LogSource::strip(&l.extra) {
+                l.extra = clean;
+            }
             Body::Log(l)
         }
         b => b,

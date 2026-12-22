@@ -1,0 +1,565 @@
+//! 复习库安全重建（`collection_rebuild.rs`）经 C ABI 的测试。位置是内存表（装置在 `sync_tests.rs`），原库与重建库各一张
+//! （宿主把它们放在两个命名空间里）。
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::store::ffi::{SrsCoreHandle, ffsrs_store_close};
+use crate::store::gen4::cmd::dispatch_tests::{T1, g4req, migrated, open};
+use crate::store::gen4::cmd::sync_tests::{Dev, Loc, Opts, cmd, raw, round, status_row, sync_all};
+use crate::store::gen4::cmd::tests::{N1, N2, N3, card};
+use crate::store::gen4::derive::tests::assert_rebuild_is_identity;
+use crate::store::sync2::test_panic;
+use crate::store::sync2::tests::{P, edit, review};
+
+type H = *mut SrsCoreHandle;
+
+fn run(h: H, op: &str, now: i64, extra: Value) -> Value {
+    cmd(h, op, now, extra, &[]).0
+}
+
+fn err(h: H, op: &str, now: i64, extra: Value) -> String {
+    raw(h, &g4req(op, now, extra), &[]).expect_err(op)
+}
+
+fn uid() -> String {
+    staging_uid(P)
+}
+
+fn digest(h: H, profile: &str) -> String {
+    run(h, "collection_content", T1, json!({"profile": profile}))["digest"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+fn info(h: H) -> Value {
+    run(h, "collection_info", T1, json!({}))
+}
+
+fn apply(h: H, now: i64, items: Vec<Value>) {
+    let n = items.len();
+    let blob = Value::Array(items).to_string().into_bytes();
+    let (v, _) = cmd(h, "apply", now, json!({}), &[blob]);
+    assert_eq!(v["landed"], json!(vec![true; n]), "{v}");
+}
+
+/// 笔记 [note] 的字段 `fa` 现在的值。
+fn text(d: &mut Dev, note: &str) -> Option<String> {
+    d.direct(|t, col| Index::new(t, col).value(EntKind::Note, &Key::of(note), "f/fa"))
+        .and_then(|v| serde_json::from_str(&v).ok())
+}
+
+/// 暂存集合同步一轮。
+fn stage_round(d: &Dev, loc: &mut Loc, now: i64) {
+    let u = uid();
+    round(
+        d,
+        loc,
+        "loc",
+        now,
+        Opts {
+            profile: Some(&u),
+            ..Opts::default()
+        },
+    );
+}
+
+fn begin_ok(h: H, now: i64) -> Value {
+    run(h, "collection_rebuild_begin", now, json!({}))
+}
+
+fn switch_ok(h: H, now: i64, verified: &Value) -> Value {
+    let v = run(
+        h,
+        "collection_rebuild_switch",
+        now,
+        json!({"verified": verified}),
+    );
+    assert_eq!(v["switched"], json!(true), "{v}");
+    v
+}
+
+/// 一台有内容的设备：两条笔记、标签两个、一次复习、一次查词。
+fn device(tag: &str) -> Dev {
+    let d = Dev::new(tag);
+    d.write(T1, N1, "一");
+    d.write(T1 + 1, N2, "二");
+    let c = card(N1, "t1");
+    apply(
+        d.h,
+        T1 + 2,
+        vec![
+            json!({"e": review("0193a1b2-0000-7000-8000-0000000000e1", &c, T1 + 2, 3, "learn"), "note": N1}),
+        ],
+    );
+    run(
+        d.h,
+        "lookup_record",
+        T1 + 3,
+        json!({"event": {"id": "0193a1b2-0000-7000-8000-0000000000e2", "at": T1 + 3, "headword": "語", "reading": "ご",
+            "keySrc": "jmdict", "source": "reader", "dwellMs": 900, "cardId": null, "candidates": []}}),
+    );
+    d
+}
+
+/// 迁移来的库（旧设备的承袭操作、带盐的旧 ID、并发冲突、撤销、Anki 导入的复习、继承历史的后继卡、已删除的笔记）整份重建：
+/// 内容摘要相同、缓存逐列相同（`verify` 里核对），增量 == 重建。
+#[test]
+fn a_migrated_library_is_rebuilt_with_the_same_content_and_schedules() {
+    let m = migrated();
+    let before = digest(m.h, P);
+    let v = begin_ok(m.h, T1);
+    assert_eq!(v["digest"], json!(before), "{v}");
+    assert_eq!(digest(m.h, &uid()), before);
+    assert!(v["counts"]["notes"].as_i64().unwrap() >= 3, "{v}");
+    assert!(v["counts"]["reviews"].as_i64().unwrap() >= 3, "{v}");
+    assert!(is_rebuilt_dir(v["dir"].as_str().unwrap()), "{v}");
+    // 原库还绑着、照常读写；系统 uid 不进 profile 列表。
+    assert_eq!(info(m.h)["collection"], v["source"]);
+    let uids = run(m.h, "profile_uids", T1, json!({}));
+    assert_eq!(uids["uids"], json!([P]), "{uids}");
+    let s = switch_ok(m.h, T1 + 1, &v["digest"]);
+    assert_eq!(info(m.h)["collection"], v["collection"]);
+    assert_eq!(digest(m.h, P), before);
+    assert_eq!(
+        run(m.h, "profile_uids", T1, json!({}))["uids"],
+        json!([P]),
+        "{s}"
+    );
+}
+
+/// 重建前后每一类内容都在：字段、标签与顺序、复习、查词；增量维护的派生层与整个重建的相同。
+#[test]
+fn every_kind_of_content_survives() {
+    let mut d = device("rbk");
+    apply(
+        d.h,
+        T1 + 4,
+        vec![
+            json!({"e": edit("note", N1, "tags", json!(["乙", "甲"])), "note": N1}),
+            json!({"e": edit("note", N2, "deleted", json!(T1 + 4)), "note": N2}),
+        ],
+    );
+    let v = begin_ok(d.h, T1 + 5);
+    assert_eq!(v["counts"]["lookups"], json!(1), "{v}");
+    assert_eq!(v["counts"]["reviews"], json!(1), "{v}");
+    switch_ok(d.h, T1 + 6, &v["digest"]);
+    assert_eq!(text(&mut d, N1).as_deref(), Some("一"));
+    let events = run(
+        d.h,
+        "lookup_read",
+        T1,
+        json!({"from": 0, "to": T1 * 2, "limit": 10}),
+    );
+    assert_eq!(events["events"][0]["headword"], json!("語"), "{events}");
+    let (tags, deleted) = d.direct(|t, col| {
+        assert_rebuild_is_identity(t, col);
+        let mut ix = Index::new(t, col);
+        Ok((
+            ix.class_tags(&Ref::of(&Key::of(N1)))?,
+            ix.value(EntKind::Note, &Key::of(N2), "deleted")?,
+        ))
+    });
+    assert_eq!(tags, ["乙", "甲"]);
+    assert_eq!(deleted, Some((T1 + 4).to_string()), "回收站里的笔记照带");
+}
+
+/// 别的设备误删 / 误清除被本机扣住：重建出来的库里笔记都在，也不带那台设备；它的删除再也放不出来。
+#[test]
+fn held_deletes_and_purges_do_not_come_along() {
+    let mut b = device("rbhb");
+    let a = Dev::new("rbha");
+    b.write(T1 + 4, N3, "三");
+    let mut loc = Loc::new();
+    sync_all(&[&b, &a], &mut loc, T1 + 5, Opts::default());
+    let da = a.device();
+    apply(
+        a.h,
+        T1 + 6,
+        vec![json!({"e": edit("note", N2, "deleted", json!(T1 + 6)), "note": N2})],
+    );
+    run(
+        a.h,
+        "purge",
+        T1 + 7,
+        json!({"kind": "note", "entities": [N3]}),
+    );
+    sync_all(&[&a, &b], &mut loc, T1 + 8, Opts::default());
+    assert_eq!(status_row(&b, &da)["heldDeletes"], json!(2));
+
+    let v = begin_ok(b.h, T1 + 9);
+    switch_ok(b.h, T1 + 10, &v["digest"]);
+    assert_eq!(text(&mut b, N3).as_deref(), Some("三"));
+    let (deleted, held, devices) = b.direct(|t, col| {
+        let ix = Index::new(t, col);
+        Ok((
+            ix.value(EntKind::Note, &Key::of(N2), "deleted")?,
+            ix.distrusted()?.len(),
+            t.applied(col)?.0.len(),
+        ))
+    });
+    assert_eq!((deleted, held, devices), (None, 0, 1));
+}
+
+/// 重建与切换之间原库又改过：带着旧摘要的切换不动任何东西；再 `begin` 一次只补差额（同一个集合），新摘要才换得过去。
+#[test]
+fn a_change_after_verification_refuses_the_switch_and_is_caught_up() {
+    let mut d = device("rbch");
+    let v = begin_ok(d.h, T1 + 4);
+    d.write(T1 + 5, N1, "一改");
+    apply(
+        d.h,
+        T1 + 6,
+        vec![json!({"e": edit("note", N1, "tags", json!(["x", "y"])), "note": N1})],
+    );
+    let s = run(
+        d.h,
+        "collection_rebuild_switch",
+        T1 + 7,
+        json!({"verified": v["digest"]}),
+    );
+    assert_eq!(s, json!({"switched": false, "reason": "stale"}));
+    assert_eq!(info(d.h)["collection"], v["source"]);
+    let again = begin_ok(d.h, T1 + 8);
+    assert_eq!(again["collection"], v["collection"], "接着用同一个暂存集合");
+    assert_eq!(again["created"], json!(false));
+    assert_ne!(again["digest"], v["digest"]);
+    // 标签删掉一个也补得过去。
+    apply(
+        d.h,
+        T1 + 9,
+        vec![json!({"e": edit("note", N1, "tags", json!(["y"])), "note": N1})],
+    );
+    let third = begin_ok(d.h, T1 + 10);
+    assert_eq!(third["collection"], v["collection"]);
+    switch_ok(d.h, T1 + 11, &third["digest"]);
+    assert_eq!(text(&mut d, N1).as_deref(), Some("一改"));
+}
+
+/// 重建期间原库彻底清除了一条笔记：暂存集合的历史里还有它，丢掉重建，新集合里一个字节都没有。
+#[test]
+fn a_purge_during_the_rebuild_restarts_it() {
+    let mut d = device("rbpu");
+    d.write(T1 + 3, N3, "secret-rebuild");
+    let v = begin_ok(d.h, T1 + 4);
+    run(
+        d.h,
+        "purge",
+        T1 + 5,
+        json!({"kind": "note", "entities": [N3]}),
+    );
+    let again = begin_ok(d.h, T1 + 6);
+    assert_eq!(again["restarted"], json!(true));
+    assert_ne!(again["collection"], v["collection"]);
+    let left: i64 = d.direct(|t, _| {
+        t.conn()
+            .query_row(
+                "SELECT COUNT(*) FROM ops WHERE instr(body, CAST('secret-rebuild' AS BLOB)) > 0",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())
+    });
+    assert_eq!(left, 0);
+}
+
+/// 每条写命令在提交之前死掉（进程被杀 / panic）：库重开之后与没发过一样，原库还绑着、内容不变；重来一次照样做得完。
+#[test]
+fn dying_before_any_commit_leaves_the_original_library() {
+    let mut d = device("rbint");
+    let old = digest(d.h, P);
+    let source = info(d.h)["collection"].clone();
+    let die = |d: &mut Dev, op: &str, extra: Value| {
+        test_panic::arm(test_panic::BEFORE_RELEASE);
+        let e = err(d.h, op, T1 + 20, extra);
+        assert!(!test_panic::armed(), "{op} never reached the commit: {e}");
+        ffsrs_store_close(d.h);
+        d.h = open(&d.dir.0, 0).unwrap();
+        assert_eq!(info(d.h)["collection"], source, "{op}");
+        assert_eq!(digest(d.h, P), old, "{op}");
+    };
+    die(&mut d, "collection_rebuild_begin", json!({}));
+    assert_eq!(
+        run(d.h, "collection_rebuild_state", T1, json!({}))["staging"],
+        Value::Null
+    );
+    let v = begin_ok(d.h, T1 + 21);
+    // 建好之后重开：暂存集合还在，接着用。
+    ffsrs_store_close(d.h);
+    d.h = open(&d.dir.0, 0).unwrap();
+    let s = run(d.h, "collection_rebuild_state", T1, json!({}));
+    assert_eq!(s["staging"]["collection"], v["collection"], "{s}");
+    die(
+        &mut d,
+        "collection_rebuild_switch",
+        json!({"verified": v["digest"]}),
+    );
+    die(&mut d, "collection_rebuild_abort", json!({}));
+    switch_ok(d.h, T1 + 22, &v["digest"]);
+    assert_eq!(digest(d.h, P), old);
+}
+
+/// 放弃：暂存集合整个没了，原库不变；没有暂存集合时也不报错。
+#[test]
+fn aborting_drops_only_the_staged_library() {
+    let d = device("rbab");
+    let old = digest(d.h, P);
+    begin_ok(d.h, T1 + 4);
+    let v = run(d.h, "collection_rebuild_abort", T1 + 5, json!({}));
+    assert_eq!(v, json!({"aborted": true}));
+    let v = run(d.h, "collection_rebuild_abort", T1 + 5, json!({}));
+    assert_eq!(v, json!({"aborted": false}));
+    assert_eq!(digest(d.h, P), old);
+    let s = run(d.h, "collection_rebuild_state", T1, json!({}));
+    assert_eq!(
+        s,
+        json!({"staging": null, "retained": [], "superseded": []})
+    );
+}
+
+/// 换回：旧集合一行不少，再换回去也行；换回之后旧集合不再算被取代。
+#[test]
+fn the_original_library_is_kept_and_can_be_restored() {
+    let mut d = device("rbrv");
+    let old = digest(d.h, P);
+    let v = begin_ok(d.h, T1 + 4);
+    switch_ok(d.h, T1 + 5, &v["digest"]);
+    d.write(T1 + 6, N1, "新库里改的");
+    let s = run(d.h, "collection_rebuild_state", T1, json!({}));
+    assert_eq!(s["retained"][0]["collection"], v["source"], "{s}");
+    assert_eq!(s["superseded"][0]["collection"], v["source"], "{s}");
+    let r = run(
+        d.h,
+        "collection_rebuild_revert",
+        T1 + 7,
+        json!({"collection": v["source"]}),
+    );
+    assert_eq!(r["retained"], v["collection"], "{r}");
+    assert_eq!(digest(d.h, P), old);
+    let s = run(d.h, "collection_rebuild_state", T1, json!({}));
+    assert_eq!(s["superseded"], json!([]), "{s}");
+    run(
+        d.h,
+        "collection_rebuild_revert",
+        T1 + 8,
+        json!({"collection": v["collection"]}),
+    );
+    assert_eq!(text(&mut d, N1).as_deref(), Some("新库里改的"));
+}
+
+/// 旧库不能再并进来：换过之后认旧集合、认任何原来那一代的集合都报错，什么都不写；没换过的设备也不能把重建库并进有内容
+/// 的旧库；空设备去认重建库是换绑，不留 `Join`。
+#[test]
+fn the_two_generations_are_never_joined() {
+    let d = device("rbjn");
+    let source = info(d.h);
+    let v = begin_ok(d.h, T1 + 4);
+    switch_ok(d.h, T1 + 5, &v["digest"]);
+    let adopt = |c: &Value, dir: &Value| json!({"collection": c, "dir": dir, "salts": [], "confirmed": true});
+    let e = err(
+        d.h,
+        "collection_adopt",
+        T1 + 6,
+        adopt(&source["collection"], &source["dir"]),
+    );
+    assert!(
+        e.contains("replaced by a rebuilt library") || e.contains("already bound"),
+        "{e}"
+    );
+    let other = json!("0193a1b2-0000-7000-8000-00000000abcd");
+    let e = err(d.h, "collection_adopt", T1 + 6, adopt(&other, &other));
+    assert!(e.contains("never joined"), "{e}");
+    assert_eq!(info(d.h)["joins"], json!([]));
+
+    // 有内容、没换过的设备。
+    let full = device("rbjf");
+    let e = err(
+        full.h,
+        "collection_adopt",
+        T1 + 6,
+        adopt(&v["collection"], &v["dir"]),
+    );
+    assert!(e.contains("never joined"), "{e}");
+    // 空设备：换绑。
+    let empty = Dev::new("rbje");
+    let r = run(
+        empty.h,
+        "collection_adopt",
+        T1 + 6,
+        adopt(&v["collection"], &v["dir"]),
+    );
+    assert_eq!(r["outcome"], json!("bound"), "{r}");
+    assert_eq!(info(empty.h)["collection"], v["collection"]);
+    assert_eq!(info(empty.h)["joins"], json!([]));
+}
+
+/// 另一台设备收重建好的库：没确认被取代的不是自己的库就拒绝；收完之前切换不了；本机独有的内容先报数，允许之后才换、旧库
+/// 留着；换完两台设备在新集合里照常同步。
+#[test]
+fn another_device_receives_the_rebuilt_library_without_joining() {
+    let mut a = device("rbra");
+    let mut b = Dev::new("rbrb");
+    let mut old = Loc::new();
+    sync_all(&[&a, &b], &mut old, T1 + 4, Opts::default());
+    let v = begin_ok(a.h, T1 + 5);
+    let mut new = Loc::new();
+    stage_round(&a, &mut new, T1 + 6);
+    switch_ok(a.h, T1 + 7, &v["digest"]);
+    // b 离线期间自己写了一条，没同步出去。
+    b.write(T1 + 8, N3, "只在 b");
+
+    let offer =
+        json!({"collection": v["collection"], "dir": v["dir"], "supersedes": v["supersedes"]});
+    let mut foreign = offer.clone();
+    foreign["supersedes"] =
+        json!([{"collection": "0193a1b2-0000-7000-8000-00000000abcd", "dir": "x"}]);
+    let e = err(b.h, "collection_rebuild_receive", T1 + 9, foreign);
+    assert!(e.contains("does not replace"), "{e}");
+    let r = run(b.h, "collection_rebuild_receive", T1 + 9, offer.clone());
+    assert_eq!(r["resumed"], json!(false));
+    // 还没收：摘要对不上。
+    let s = run(
+        b.h,
+        "collection_rebuild_switch",
+        T1 + 9,
+        json!({"verified": v["digest"]}),
+    );
+    assert_eq!(s["reason"], json!("stale"), "{s}");
+    stage_round(&b, &mut new, T1 + 10);
+    assert_eq!(digest(b.h, &uid()), v["digest"].as_str().unwrap());
+    let s = run(
+        b.h,
+        "collection_rebuild_switch",
+        T1 + 11,
+        json!({"verified": v["digest"]}),
+    );
+    assert_eq!(s["reason"], json!("missing"), "{s}");
+    assert_eq!(s["missing"]["edits"], json!(1), "{s}");
+    assert_eq!(text(&mut b, N3).as_deref(), Some("只在 b"), "还没换");
+    let s = run(
+        b.h,
+        "collection_rebuild_switch",
+        T1 + 12,
+        json!({"verified": v["digest"], "allowMissing": true}),
+    );
+    assert_eq!(s["switched"], json!(true), "{s}");
+    assert_eq!(info(b.h)["collection"], v["collection"]);
+    assert_eq!(info(b.h)["joins"], json!([]));
+    let kept = run(b.h, "collection_rebuild_state", T1, json!({}));
+    let kept = kept["retained"][0]["uid"].as_str().unwrap().to_owned();
+    assert!(
+        run(b.h, "collection_content", T1, json!({"profile": kept}))["counts"]["edits"]
+            .as_i64()
+            .unwrap()
+            > v["counts"]["edits"].as_i64().unwrap()
+    );
+    b.write(T1 + 13, N1, "b 在新库里改");
+    sync_all(&[&b, &a], &mut new, T1 + 14, Opts::default());
+    assert_eq!(text(&mut a, N1).as_deref(), Some("b 在新库里改"));
+}
+
+/// 两台设备同时重建同一份库：先看到对方那份的一台改收对方的，自己没发布完的那份丢掉；两边落在同一个集合里。
+#[test]
+fn when_two_devices_rebuild_at_once_one_follows_the_other() {
+    let a = device("rb2a");
+    let b = Dev::new("rb2b");
+    let mut old = Loc::new();
+    sync_all(&[&a, &b], &mut old, T1 + 4, Opts::default());
+    let va = begin_ok(a.h, T1 + 5);
+    let vb = begin_ok(b.h, T1 + 5);
+    assert_ne!(va["collection"], vb["collection"]);
+    assert_eq!(va["digest"], vb["digest"], "同一份内容，摘要相同");
+    let mut new = Loc::new();
+    stage_round(&a, &mut new, T1 + 6);
+    switch_ok(a.h, T1 + 7, &va["digest"]);
+    let r = run(
+        b.h,
+        "collection_rebuild_receive",
+        T1 + 8,
+        json!({"collection": va["collection"], "dir": va["dir"], "supersedes": va["supersedes"]}),
+    );
+    assert_eq!(r["resumed"], json!(false), "换掉了自己那份");
+    stage_round(&b, &mut new, T1 + 9);
+    switch_ok(b.h, T1 + 10, &va["digest"]);
+    assert_eq!(info(a.h)["collection"], info(b.h)["collection"]);
+}
+
+/// 两台都换完了才看到对方：目录名大的一边跟到小的那边，反方向拒绝；跟完两边是同一个集合，被放弃的那份也保留着。
+#[test]
+fn when_both_have_switched_the_larger_directory_follows() {
+    let mut a = device("rb3a");
+    let mut b = Dev::new("rb3b");
+    let mut old = Loc::new();
+    sync_all(&[&a, &b], &mut old, T1 + 4, Opts::default());
+    let va = begin_ok(a.h, T1 + 5);
+    let vb = begin_ok(b.h, T1 + 6);
+    let mut new = Loc::new();
+    let mut other = Loc::new();
+    stage_round(&a, &mut new, T1 + 7);
+    stage_round(&b, &mut other, T1 + 7);
+    switch_ok(a.h, T1 + 8, &va["digest"]);
+    switch_ok(b.h, T1 + 8, &vb["digest"]);
+    let offer = |v: &Value| json!({"collection": v["collection"], "dir": v["dir"], "supersedes": v["supersedes"]});
+    let a_first = va["dir"].as_str() < vb["dir"].as_str();
+    let (win, lose, vw, vl, loc) = if a_first {
+        (&mut a, &mut b, &va, &vb, &mut new)
+    } else {
+        (&mut b, &mut a, &vb, &va, &mut other)
+    };
+    let e = err(win.h, "collection_rebuild_receive", T1 + 9, offer(vl));
+    assert!(e.contains("does not replace"), "{e}");
+    run(lose.h, "collection_rebuild_receive", T1 + 9, offer(vw));
+    stage_round(lose, loc, T1 + 10);
+    switch_ok(lose.h, T1 + 11, &vw["digest"]);
+    assert_eq!(info(win.h)["collection"], info(lose.h)["collection"]);
+    let s = run(lose.h, "collection_rebuild_state", T1, json!({}));
+    assert_eq!(s["retained"].as_array().unwrap().len(), 2, "{s}");
+    lose.write(T1 + 12, N1, "跟过来之后");
+    sync_all(&[lose, win], loc, T1 + 13, Opts::default());
+    assert_eq!(text(win, N1).as_deref(), Some("跟过来之后"));
+}
+
+/// 删 profile 时暂存 / 保留的集合一起删；库里什么都不剩。
+#[test]
+fn purging_the_profile_removes_its_kept_libraries() {
+    let mut d = device("rbpp");
+    let v = begin_ok(d.h, T1 + 4);
+    switch_ok(d.h, T1 + 5, &v["digest"]);
+    begin_ok(d.h, T1 + 6);
+    run(d.h, "profile_purge", T1 + 7, json!({}));
+    ffsrs_store_close(d.h);
+    let left: (i64, i64) = {
+        let c =
+            rusqlite::Connection::open(d.dir.0.join(crate::store::gen4::files::GEN4_FILE)).unwrap();
+        c.query_row(
+            "SELECT (SELECT COUNT(*) FROM collections), (SELECT COUNT(*) FROM ops)",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+    };
+    d.h = open(&d.dir.0, 0).unwrap();
+    assert_eq!(left, (0, 0));
+}
+
+/// 重建过的库可以再重建一次；再上一代、上上一代都算被取代。
+#[test]
+fn a_rebuilt_library_can_be_rebuilt_again() {
+    let d = device("rbag");
+    let v = begin_ok(d.h, T1 + 4);
+    switch_ok(d.h, T1 + 5, &v["digest"]);
+    let w = begin_ok(d.h, T1 + 6);
+    let ids: Vec<&Value> = w["supersedes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| &s["collection"])
+        .collect();
+    assert!(
+        ids.contains(&&v["source"]) && ids.contains(&&v["collection"]),
+        "{w}"
+    );
+    let s = switch_ok(d.h, T1 + 7, &w["digest"]);
+    assert_eq!(s["collection"], w["collection"]);
+}

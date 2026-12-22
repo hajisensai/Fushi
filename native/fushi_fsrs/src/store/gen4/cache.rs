@@ -119,7 +119,7 @@ use std::sync::Arc;
 
 use rusqlite::types::ValueRef;
 use rusqlite::{OptionalExtension, params};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use super::class::builtin_template_members;
 use super::derive::{Index, R_LIVE, Ref, Reg, Settled, body_of};
@@ -128,6 +128,7 @@ use crate::anki_import_rules::derived_log_hlc;
 use crate::gen4::heritage::SlotBody;
 use crate::gen4::name::{read_edit_key, write_edit_key};
 use crate::gen4::op::{Body4, Log4};
+use crate::gen4::stamp::StampHlc;
 use crate::gen4_ids::rules;
 use crate::history::{self, StoredLog};
 use crate::registers::{self, StoredEdit};
@@ -764,6 +765,103 @@ fn ref_of(text: &str) -> Ref {
     Ref::of(&Key::of(text))
 }
 
+/// 复习库重建（`cmd/collection_rebuild.rs`）搬过来的日志在 `extra` 里带的来历：这条日志原来排序与重放用、又不在规范形日志
+/// 里的四样。新集合里每条日志都是本机一个作者新写的，不带它们的话：同一事件的副本不再有相同的 HLC、会被算两次；按服务器
+/// 时刻钳位的顺序会变；带盐存量卡的 fuzz 种子（原值卡 ID）换掉、到期日会变。只有重建出来的集合里有，那种集合旧版本读不到。
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(super) struct LogSource {
+    /// 作者给的 HLC（`物理:计数:写入者`）。
+    pub(super) hlc: Option<String>,
+    pub(super) server_time: Option<i64>,
+    /// 原值卡 ID（与规范卡不同时）。
+    pub(super) card: Option<String>,
+    /// 原值日志 ID（与规范日志 ID 不同时）。
+    pub(super) id: Option<String>,
+}
+
+/// [LogSource] 在 `extra` 里的键。
+const LOG_SOURCE_KEY: &str = "srsRebuiltFrom";
+
+impl LogSource {
+    /// 写命令 / 导入给的 `extra` 里不许带来历：它能指定排序用的 HLC，只有重建自己写得出。
+    pub(super) fn strip(extra: &str) -> Option<String> {
+        if !extra.contains(LOG_SOURCE_KEY) {
+            return None;
+        }
+        let Ok(Value::Object(mut m)) = serde_json::from_str::<Value>(extra) else {
+            return None;
+        };
+        m.remove(LOG_SOURCE_KEY)?;
+        Some(canonical(&Value::Object(m)))
+    }
+
+    /// 取出 [l] 带的来历（没有 = 全空），把 HLC / 服务器时刻放回字段、键从 `extra` 里拿掉：之后与承袭的日志同一条路。
+    pub(super) fn take(l: &mut Log4) -> LogSource {
+        if !l.extra.contains(LOG_SOURCE_KEY) {
+            return LogSource::default();
+        }
+        let Ok(Value::Object(mut extra)) = serde_json::from_str::<Value>(&l.extra) else {
+            return LogSource::default();
+        };
+        let Some(v) = extra.remove(LOG_SOURCE_KEY) else {
+            return LogSource::default();
+        };
+        let text = |k: &str| v[k].as_str().map(str::to_owned);
+        let out = LogSource {
+            hlc: text("hlc"),
+            server_time: v["st"].as_i64(),
+            card: text("card"),
+            id: text("id"),
+        };
+        l.extra = canonical(&Value::Object(extra));
+        if let Some(h) = &out.hlc {
+            l.hlc = Some(StampHlc::of(h));
+        }
+        l.server_time = out.server_time.or(l.server_time);
+        out
+    }
+
+    /// 把来历写进 [l] 的 `extra`（原来就有的换掉），清掉原生日志不能带的两个字段。
+    pub(super) fn put(&self, l: &mut Log4) {
+        let mut extra = match serde_json::from_str::<Value>(&l.extra) {
+            Ok(Value::Object(m)) => m,
+            _ => Map::new(),
+        };
+        let mut v = json!({});
+        for (k, x) in [("hlc", &self.hlc), ("card", &self.card), ("id", &self.id)] {
+            if let Some(x) = x {
+                v[k] = json!(x);
+            }
+        }
+        if let Some(st) = self.server_time {
+            v["st"] = json!(st);
+        }
+        extra.insert(LOG_SOURCE_KEY.to_owned(), v);
+        l.extra = canonical(&Value::Object(extra));
+        l.hlc = None;
+        l.server_time = None;
+    }
+}
+
+impl LogIn {
+    /// 这条日志现在排序与重放用的来历（重建时抄过去）与排序键里的物理时刻。
+    pub(super) fn source(&self) -> Result<(LogSource, i64), String> {
+        let row: Value = serde_json::from_str(&self.json).map_err(|e| e.to_string())?;
+        let hlc = row["hlc"].as_str().unwrap_or_default().to_owned();
+        let physical = crate::history::parse_hlc(&hlc).map_or(0, |(p, ..)| p);
+        Ok((
+            LogSource {
+                hlc: Some(hlc),
+                server_time: self.server_time,
+                card: Some(self.seed_card.clone())
+                    .filter(|c| Some(c.as_str()) != row["card"].as_str()),
+                id: self.order_id.clone(),
+            },
+            physical,
+        ))
+    }
+}
+
 /// [op_wall]：载着这条日志的操作 HLC 的物理时刻（外来日志派生排序键的上界，[derived_log_hlc]）。
 fn log_body(l: Log4, op_wall: i64) -> LogBody {
     // 承袭的日志带作者给的旧 HLC；原生日志没有，排序键回落到操作自己的 HLC（[Index::log_at]）——Anki 来源与回导的外来
@@ -1289,7 +1387,7 @@ impl<'t, 'c> Index<'t, 'c> {
     }
 
     /// 一条笔记（规范 ID）没被清除的标签操作里最大的 HLC 物理时刻（没有 = 0）。
-    fn tag_time(&self, note: &Ref) -> Result<i64, String> {
+    pub(super) fn tag_time(&self, note: &Ref) -> Result<i64, String> {
         let mut top = 0;
         for m in self.class_of(note)? {
             let ks: Vec<i64> = {
@@ -1398,12 +1496,13 @@ impl<'t, 'c> Index<'t, 'c> {
             }
             _ => return Err(format!("gen4 cache: log row {k} is not an op")),
         };
-        let Some(Body4::Log(l)) = body_of(&e) else {
+        let Some(Body4::Log(mut l)) = body_of(&e) else {
             return Err(format!("gen4 cache: log row {k} is not a log"));
         };
+        let source = LogSource::take(&mut l);
         let (server_time, intent) = (l.server_time, l.intent.clone());
         let note = l.note.as_ref().map(Ref::of);
-        let seed_card = Ref::of(&l.card).text();
+        let seed_card = source.card.unwrap_or_else(|| Ref::of(&l.card).text());
         let device = e.id.device;
         // 投影行里的 profile 只是协议 3 的分区列，读侧不用；集合内取常量。
         let row = log_json("", &log_body(l, wall), || {
@@ -1415,7 +1514,8 @@ impl<'t, 'c> Index<'t, 'c> {
         let order_id = original_id
             .as_str()
             .filter(|_| original_id != &canonical_row["id"])
-            .map(str::to_owned);
+            .map(str::to_owned)
+            .or(source.id);
         Ok(LogIn {
             json: canonical(&canonical_row),
             server_time,

@@ -74,6 +74,7 @@ use std::collections::BTreeSet;
 
 use rusqlite::params;
 
+use super::cmd::collection_rebuild::{is_rebuilt_dir, refuse_join};
 use super::derive::{Index, Settled};
 use super::discard::{discard_collection, disposable};
 use super::ingest::{Settle, ingest_settle};
@@ -391,6 +392,7 @@ impl Truth<'_> {
                     "gen4 identity: collection {col} is already bound to {into_collection}"
                 ));
             }
+            refuse_join(t, Some(&before.dir), false, into_collection, into_dir)?;
             if direction(&before, into_collection, into_dir)? == Ordering::Less {
                 return Err(format!(
                     "gen4 identity: {} sorts before {into_dir}, so {into_collection} joins this \
@@ -460,6 +462,7 @@ pub fn adopt_foreign(
                     foreign.collection, o.profile
                 ));
             }
+            refuse_join(t, None, false, &foreign.collection, &foreign.dir)?;
             if !confirmed {
                 return Ok(AdoptOutcome::NeedsConfirm);
             }
@@ -502,11 +505,21 @@ pub fn adopt_foreign(
                 foreign.collection, o.profile
             ));
         }
+        let empty = disposable(t, col)?;
+        refuse_join(
+            t,
+            Some(&before.dir),
+            empty,
+            &foreign.collection,
+            &foreign.dir,
+        )?;
         let dir = direction(&before, &foreign.collection, &foreign.dir)?;
         if !confirmed {
             return Ok(AdoptOutcome::NeedsConfirm);
         }
-        if dir == Ordering::Greater && disposable(t, col)? {
+        // 原来的集合是空的、对方是重建出来的（`cmd/collection_rebuild.rs`）：两代之间不并入，只有换绑一种结果，不看方向。
+        let across = !is_rebuilt_dir(&before.dir) && is_rebuilt_dir(&foreign.dir);
+        if empty && (across || dir == Ordering::Greater) {
             // 空集合可换绑（文件头「空集合可换绑」）：只在 D27 本来就是本机改绑到对方的方向上，丢掉本机这个空集合、
             // 直接绑到对方，不写 Join。反方向照 D27 吸收，两台空集合设备互相确认时不会交叉换绑。
             return rebind_empty(t, profile, col, foreign, &have);
@@ -617,6 +630,8 @@ pub fn absorb_foreign(
                 foreign.collection, o.profile
             ));
         }
+        // 用户在本机明确点的「并进共享库」（`cmd/collection_merge.rs`）与半截并入的收尾：两代之间也可以，但被取代的不行。
+        refuse_join(t, None, false, &foreign.collection, &foreign.dir)?;
         let (op, chain, join) = absorb(t, &mut ix, &before, foreign, now)?;
         let settled = ingest_settle(t, &mut ix, col, Settle::Incremental)?;
         let binding = binding_or_err(t, col)?;

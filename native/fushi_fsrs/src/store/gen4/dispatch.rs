@@ -581,6 +581,32 @@ fn run(
             c.refresh_invalidate(profile);
             v
         }
+        // ------------------------------------------------------------ 复习库重建（cmd/collection_rebuild.rs）
+        // 切换之前不碰 profile 的集合，不作废它的缓存；切换 / 换回整份作废。
+        "collection_rebuild_begin" => {
+            c.write(|t| cmd::collection_rebuild::begin(t, profile, req))?
+        }
+        "collection_rebuild_receive" => {
+            c.write(|t| cmd::collection_rebuild::receive(t, profile, req))?
+        }
+        "collection_rebuild_state" => c.read(|t| cmd::collection_rebuild::state(t, profile))?,
+        // 只写本连接的临时表；读连接开着 query_only，临时表也写不了，所以走写连接、不推进写入代数。
+        "collection_content" => {
+            c.write_local(|t| cmd::collection_rebuild::content(t, col_of(t, profile)?, req))?
+        }
+        "collection_rebuild_abort" => c.write(|t| cmd::collection_rebuild::abort(t, profile))?,
+        "collection_rebuild_switch" | "collection_rebuild_revert" => {
+            let mut v = write_binding(c, |t| {
+                if op == "collection_rebuild_switch" {
+                    cmd::collection_rebuild::switch(t, profile, req)
+                } else {
+                    cmd::collection_rebuild::revert(t, profile, req)
+                }
+            })?;
+            let tally = Tally::take(&mut v);
+            c.refresh_note(profile, tally, true);
+            v
+        }
         // ------------------------------------------------------------ profile 数据（cmd/profile_data.rs）
         // 删 profile 时清它的集合（可带 `collection` 核对确认的就是它）与本机状态行。
         "profile_purge" => {
@@ -997,8 +1023,9 @@ fn stats(c: &G4Core, profile: &str, op: &str, req: &Value) -> Result<Value, Stri
 /// 里没有它的行——在它上面算出的结果就是「这些卡都不存在」的形状（与协议 3 不存在的卡同形）。
 const NO_COLLECTION: i64 = 0;
 
-/// [direct_col] 列出这个文件里的全部集合（`collections` 只有绑定数那么几行）。
-pub(crate) const COLLECTIONS_SQL: &str = "SELECT col FROM collections ORDER BY col";
+/// [direct_col] 列出这个文件里的全部 profile 集合（不含复习库重建的暂存 / 保留集合：它们与原集合装着同样的卡，按卡认会撞；`collections` 只有绑定数那么几行）。
+pub(crate) const COLLECTIONS_SQL: &str = "SELECT col FROM collections \
+     WHERE substr(profile_uid, 1, 8) != 'rebuild-' ORDER BY col";
 
 /// [direct_col] 判「集合 ?1 里请求的卡（?2：`cmd::Sel::ids` 同一种 JSON 列表，原值 ID）有没有哪张有历史」，一个集合
 /// 一条语句：每个 ID 先按这个集合的别名表归一（`alias_ix` 主键，同 `Index::canonical`），再展开成别名类（规范 ID 与

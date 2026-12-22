@@ -912,6 +912,23 @@ impl<'c> Truth<'c> {
         })
     }
 
+    /// 把集合 [col] 改挂到 profile uid [profile] 名下（集合标识、目录名、数据都不动）。**只给复习库重建的切换用**
+    /// （`cmd/collection_rebuild.rs`）：一个事务里先把旧集合挂到保留 uid、再把新集合挂到 profile，两行一起提交。
+    pub(super) fn reassign(&self, col: i64, profile: &str) -> Result<(), String> {
+        self.write(|| {
+            let n = self
+                .conn
+                .prepare_cached("UPDATE collections SET profile_uid = ?2 WHERE col = ?1")
+                .map_err(sql)?
+                .execute(params![col, profile])
+                .map_err(sql)?;
+            if n != 1 {
+                return Err(format!("gen4 store: no collection {col}"));
+            }
+            Ok(())
+        })
+    }
+
     /// 把盐集合的缓存写成 [salts]。返回有没有变。调用方只有一处：派生层算完「受信作者的带盐操作之并」之后。
     pub fn set_salts(&self, col: i64, salts: &BTreeSet<String>) -> Result<bool, String> {
         self.write(|| {
