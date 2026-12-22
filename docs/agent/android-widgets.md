@@ -362,6 +362,10 @@ play / pause / skipToNext / skipToPrevious are routed to the owner.
 - Progress: native renders `positionMs + (now - updatedAt)` when playing, clamped to the duration.
   Glance only re-renders on updates, so the bar is correct at each render but does not tick on its
   own. A "playing" snapshot with no live session and older than 15 s is drawn as paused.
+- Music goes through `MusicSession` (`surfaceCover` / `hiddenFromSurfaces` / `recentForSurfaces`), the one
+  entry the lock-screen card, this widget, iOS Live Activities and the companion screen share: art that is only
+  embedded in the audio file is extracted to a bounded, clearable file cache (`MusicEmbeddedCoverFiles`), NSFW
+  art is withheld while "blur NSFW covers" is on, and locked tracks are not shown at all.
 - Covers: local files are used as is (native decodes down-sampled, 256 px). http(s) covers
   (media-server library, online sources) are downloaded once to
   `<cache>/widget_now_playing/<sha1(url)>.img` (5 s connect, 4 MB cap, at most 8 files kept).

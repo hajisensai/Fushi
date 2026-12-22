@@ -11,6 +11,7 @@ import 'package:fushi/src/media/audiobook/floating_lyric_channel.dart';
 import 'package:fushi/src/media/audiobook/floating_lyric_context.dart';
 import 'package:fushi/src/media/audiobook/remote/audiobook_remote_playback.dart';
 import 'package:fushi/src/media/playback/starts_playback.dart';
+import 'package:fushi/src/media/privacy/media_surface_privacy.dart';
 import 'package:fushi/src/models/audio_controller.dart';
 import 'package:fushi/src/presence/presence_activity.dart';
 import 'package:fushi/src/presence/presence_hub.dart';
@@ -22,6 +23,8 @@ import 'package:fushi/src/utils/misc/fushi_audio_handler.dart';
 import 'package:fushi/src/utils/misc/jump_history.dart' show JumpSource;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/media_pref_keys.dart'
+    show kReaderBookIdentifierPrefix;
 import 'package:just_audio/just_audio.dart' show AudioSource;
 
 /// 进程级常驻有声书会话（TODO-291 阶段2）。
@@ -59,7 +62,9 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
     bool Function() restartSentenceAfterLookup = _defaultLookupSwitchOff,
     MediaSessionSeat? mediaSeat,
     PresenceHub? presenceHub,
-  }) : _presence = PresencePlaybackReporter(hub: presenceHub),
+    MediaSurfacePrivacy? surfacePrivacy,
+  }) : _surfacePrivacy = surfacePrivacy,
+       _presence = PresencePlaybackReporter(hub: presenceHub),
        _audioJumpThresholdSec = audioJumpThresholdSec,
        _imagePauseSec = imagePauseSec,
        _pauseOnLookup = pauseOnLookup,
@@ -79,6 +84,35 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
        _studyIdleTimeout = studyIdleTimeout,
        _mediaSeat = mediaSeat {
     mediaSeat?.onPreempted = _onMediaSessionPreempted;
+    surfacePrivacy?.addListener(_onSurfacePrivacyChanged);
+  }
+
+  /// 上锁 / NSFW 在窗口外的判定来源；null = 不判（测试装置）。
+  final MediaSurfacePrivacy? _surfacePrivacy;
+
+  /// 当前这本书不该露在 app 窗口外（上锁，含快照没读完）。系统媒体卡、桌面小组件、实时
+  /// 活动都据此不显示它的书名 / 作者 / 台词 / 封面，与 `MusicSession.hiddenFromSurfaces`
+  /// 同口径；没有会话时为 false。
+  bool get hiddenFromSurfaces {
+    final SessionBookInfo? book = _book;
+    return book != null && (_surfacePrivacy?.hides(book.privacyKeys) ?? false);
+  }
+
+  /// 窗口外界面该给当前这本书显示的封面；没有 / 上锁 / 要遮挡（NSFW）为 null。
+  String? get surfaceCover {
+    final SessionBookInfo? book = _book;
+    if (book == null || hiddenFromSurfaces) return null;
+    if (_surfacePrivacy?.hidesCover(book.privacyKeys) ?? false) return null;
+    return book.coverPath;
+  }
+
+  /// 上锁 / NSFW 判定变了：媒体卡立刻重发（暂停时没有进度 tick 会替它重发），其余听本会话。
+  void _onSurfacePrivacyChanged() {
+    final AudiobookPlayerController? controller = _controller;
+    if (controller == null) return;
+    _setMediaItemForCurrentForm(controller);
+    _syncMediaNotification(controller);
+    notifyListeners();
   }
 
   /// Discord 动态的后台听书来源（`presence_hub.dart`）。reader 在场时由阅读器 / 漫画 /
@@ -411,6 +445,8 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
     Future<void> Function()? onReleased,
     AudiobookSessionCompanionFactory? companion,
   }) async {
+    // 先把上锁 / NSFW 快照读起来，装媒体卡时多半已就绪。
+    _surfacePrivacy?.ensureWatching();
     // 远端书：流式音源与句子回放 / 制卡的取音频都由 [remote] 提供；它的释放串在
     // 调用方的释放回调前面，会话结束（含加载失败）时一并收束。
     if (remote != null) {
@@ -1005,7 +1041,7 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
   void _syncMediaNotification(AudiobookPlayerController controller) {
     final FushiAudioHandler? handler = _handler();
     if (handler == null) return;
-    final bool full = _showMediaNotification();
+    final bool full = _showsFullMediaCard;
     handler.updatePlaybackState(
       playing: controller.isPlaying,
       // 文件内位置，与 duration 同一时基。
@@ -1233,7 +1269,7 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
     final FushiAudioHandler? handler = _handler();
     if (handler == null) return;
     Uri? artUri;
-    final String? coverPath = _book?.coverPath;
+    final String? coverPath = surfaceCover;
     if (coverPath != null && File(coverPath).existsSync()) {
       artUri = File(coverPath).uri;
     }
@@ -1246,14 +1282,20 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
   }
 
   /// 按开关装媒体卡片：开 = 完整卡片（书名 / 作者 / 时长 / 封面），关 = 最简卡片
-  /// （只有书名，见 [FushiAudioHandler.setMinimalMediaItem]）。
+  /// （只有书名，见 [FushiAudioHandler.setMinimalMediaItem]）。上锁的书走最简卡片、书名也
+  /// 不写：不能像音乐那样整张撤掉——撤卡会停掉前台服务，后台听书跟着断（BUG-3777 A）。
   void _setMediaItemForCurrentForm(AudiobookPlayerController controller) {
-    if (_showMediaNotification()) {
+    if (_showsFullMediaCard) {
       _setMediaItemWithCover(controller);
       return;
     }
-    _handler()?.setMinimalMediaItem(title: _book?.title ?? 'Fushi');
+    _handler()?.setMinimalMediaItem(
+      title: hiddenFromSurfaces ? 'Fushi' : (_book?.title ?? 'Fushi'),
+    );
   }
+
+  bool get _showsFullMediaCard =>
+      _showMediaNotification() && !hiddenFromSurfaces;
 
   /// reader / 设置切换媒体通知时调用：会话在场时只换通知形态（开 → 完整、关 →
   /// 最简），**不**推 idle——idle 会让 audio_service 当场 stop 前台服务，播放中
@@ -1300,6 +1342,7 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
     _book = null;
     _reader = null;
     _presence.dispose();
+    _surfacePrivacy?.removeListener(_onSurfacePrivacyChanged);
     _mediaSeat?.onPreempted = null;
     super.dispose();
   }
@@ -1361,6 +1404,15 @@ class SessionBookInfo {
   });
 
   final String bookKey;
+
+  /// 这个会话涉及的全部作品身份：会话自己的键（EPUB 的 bookKey / 字幕书的 uid）、阅读器打开
+  /// 它时用的键、正文书的 bookKey。上锁 / NSFW 标在其中任何一个上都算这本书的。
+  Set<String> get privacyKeys => <String>{
+    bookKey,
+    ?statsMediaKey,
+    if (mediaIdentifier.startsWith(kReaderBookIdentifierPrefix))
+      mediaIdentifier.substring(kReaderBookIdentifierPrefix.length),
+  };
   final Audiobook audiobook;
   final String title;
 

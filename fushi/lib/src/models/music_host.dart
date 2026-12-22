@@ -83,6 +83,7 @@ import 'package:fushi/src/media/music/plugin/music_plugin_relay_client.dart';
 import 'package:fushi/src/media/music/plugin/music_plugin_favorites.dart';
 import 'package:fushi/src/media/music/plugin/music_plugins.dart';
 import 'package:fushi/src/media/music/music_remote_media.dart';
+import 'package:fushi/src/media/music/server/interconnect_music_catalog.dart';
 import 'package:fushi/src/media/music/server/interconnect_music_client.dart'
     show InterconnectMusicHostLyrics, InterconnectMusicHosts;
 import 'package:fushi/src/media/music/music_remote_tracks.dart'
@@ -229,6 +230,11 @@ class MusicHost extends ChangeNotifier
           maxBitrateKbps: () =>
               musicServerBitrateLimit(_prefsRepo.musicServerMaxBitrate),
         );
+    // 已配对设备的曲库并进本机曲库显示（反馈 OS0rqfT2Yf）；页面打开时才刷新。
+    InterconnectMusicCatalog.instance ??= InterconnectMusicCatalog(
+      musicHosts,
+      hidden: () => _prefsRepo.musicDeviceLibraryHidden,
+    );
     musicFushiHostTrackOpener ??= musicHosts.openTrackPath;
     // 服务器曲目没随播放项带来的响度（音乐库 / 歌单还原的、Jellyfin 的专辑增益）起播时补查。
     // 服务器也没有时用客户端测的（离线副本的 sidecar / v176 测量列，见

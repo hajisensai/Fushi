@@ -103,6 +103,8 @@ Future<void> playMusicPluginRadio(
       msg: t.music_plugin_radio_empty,
       severity: ToastSeverity.warning,
     );
+  } else if (context.mounted) {
+    openMusicPlayerIfPreferred(context);
   }
 }
 

@@ -16,6 +16,7 @@ import 'package:fushi_engine/media/music/server/subsonic_server_config.dart';
 import 'package:fushi/src/media/music/apple_music/apple_music_account.dart';
 import 'package:fushi/src/media/music/apple_music/apple_music_bridge.dart';
 import 'package:fushi/src/media/music/music_online_sources.dart';
+import 'package:fushi/src/media/music/server/interconnect_music_catalog.dart';
 import 'package:fushi/src/media/music/server/music_servers.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -61,6 +62,23 @@ class _MusicServerSettingsBodyState extends State<MusicServerSettingsBody> {
   }
 
   Future<void> _toggleMix(MusicServerBrowser server, bool on) async {
+    if (server.kind == MusicServerKind.fushiHost) {
+      // 已配对设备默认并进曲库，这里存的是关掉的那些。
+      final Set<String> hidden = <String>{
+        ...widget.appModel.prefsRepo.musicDeviceLibraryHidden,
+      };
+      if (on) {
+        hidden.remove(server.serverId);
+      } else {
+        hidden.add(server.serverId);
+      }
+      await widget.appModel.prefsRepo.setMusicDeviceLibraryHidden(hidden);
+      final InterconnectMusicCatalog? catalog =
+          InterconnectMusicCatalog.instance;
+      if (catalog != null) unawaited(catalog.refresh(force: on));
+      if (mounted) setState(() {});
+      return;
+    }
     final Set<String> mix = <String>{
       ...widget.appModel.prefsRepo.musicServerLibraryMix,
     };
@@ -129,7 +147,6 @@ class _MusicServerSettingsBodyState extends State<MusicServerSettingsBody> {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final Set<String> mix = widget.appModel.prefsRepo.musicServerLibraryMix;
     return FutureBuilder<List<MusicServerBrowser>>(
       future: _servers,
       builder:
@@ -178,9 +195,12 @@ class _MusicServerSettingsBodyState extends State<MusicServerSettingsBody> {
                           MusicServerKind.youtube =>
                             t.music_server_youtube_subtitle,
                           MusicServerKind.fushiHost =>
-                            t.music_server_fushi_host_subtitle,
+                            t.music_server_fushi_host_library_hint,
                         },
-                        value: mix.contains(servers[i].serverId),
+                        value: musicServerShownInLibrary(
+                          widget.appModel,
+                          servers[i],
+                        ),
                         onChanged: (bool v) =>
                             unawaited(_toggleMix(servers[i], v)),
                       ),

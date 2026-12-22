@@ -185,6 +185,8 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'video/Show names in chat replay':
       'test/media/video/video_live_chat_panel_test.dart（关掉「显示用户名」后不出发送者）',
   'music/Gapless playback': 'test/media/music/music_player_engine_test.dart',
+  'music/Open the player when playing':
+      'test/pages/music/music_continue_listening_test.dart',
   // 歌词页 MV 背景（#4249）：生效点是正在开着的歌词页里的 MusicMvBackdropController
   // （harness 设置页里没有歌词页、也没有在播的曲目）。歌词页把偏好原样赋给
   // controller.enabled（music_lyrics_page.dart），开 / 关 / 再开对画面来源订阅的效果

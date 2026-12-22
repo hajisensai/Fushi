@@ -114,6 +114,8 @@ import 'package:fushi/src/media/music/plugin/music_plugin_gate.dart'
     show isMusicPluginRelayClient, isMusicPluginSourcesAvailable;
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_browse_widgets.dart';
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_list_layout.dart';
+import 'package:fushi/src/pages/implementations/music/music_now_playing_bar.dart'
+    show openMusicPlayerIfPreferred;
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_recommend_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_apple_glyph_button.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
@@ -224,6 +226,7 @@ void _playTracks(
       source: source,
     ),
   );
+  openMusicPlayerIfPreferred(ref.context);
 }
 
 Widget _thumb(String? url, {bool round = false}) => round
@@ -3422,6 +3425,7 @@ class _RecentPlaysState extends ConsumerState<_RecentPlays> {
         for (final MusicRecentTrack t in tracks) t.item,
       ], startIndex: i),
     );
+    openMusicPlayerIfPreferred(context);
   }
 
   /// 最近播放的格子：来源（专辑 / 歌单）在前，不够再补最近播放的单曲，最多 [_max]。

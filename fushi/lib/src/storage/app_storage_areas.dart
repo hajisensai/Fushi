@@ -1347,6 +1347,24 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.cache,
   ),
 
+  /// 交给锁屏 / 小组件 / 实时活动 / 伴屏的内嵌封面图片（有上限）`<临时根>/music_embedded_cover`。
+  musicEmbeddedCoverTemp(
+    id: 'music_embedded_cover_temp',
+    root: StorageRootId.temp,
+    relativePath: 'music_embedded_cover',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
+  /// 已配对设备的音乐目录缓存（设备离线时照样列得出来）`<临时根>/music_device_catalog`。
+  musicDeviceCatalogTemp(
+    id: 'music_device_catalog_temp',
+    root: StorageRootId.temp,
+    relativePath: 'music_device_catalog',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
   /// 系统分享面板要交出去的文件副本 `<临时根>/fushi_share`。
   shareTemp(
     id: 'share_temp',

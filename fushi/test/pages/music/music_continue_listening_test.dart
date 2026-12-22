@@ -284,6 +284,33 @@ void main() {
     await _settle(tester);
   });
 
+  testWidgets('点歌曲：默认只在播放条里放；开了「点播放直接进播放页」就打开播放页（反馈 OS0rqfT2Yf）', (
+    WidgetTester tester,
+  ) async {
+    final (:MusicPlayerEngine engine, backend: _) = await _pumpLibrary(tester);
+    final PreferencesRepository prefs = ProviderScope.containerOf(
+      tester.element(find.byType(MusicLibraryPage)),
+      listen: false,
+    ).read(appProvider).prefsRepo;
+    expect(prefs.musicPlayOpensPlayer, isFalse, reason: '默认保持现状');
+    await tester.tap(find.text(t.music_section_songs).first);
+    await _settle(tester);
+
+    await tester.tap(find.text('Song t1'));
+    await _settle(tester);
+    expect(engine.current?.trackUid, 't1');
+    expect(find.byType(MusicLyricsPage), findsNothing);
+
+    await tester.runAsync(() => prefs.setMusicPlayOpensPlayer(true));
+    await _settle(tester);
+    await tester.tap(find.text('Song t1').first);
+    await _settle(tester);
+    expect(find.byType(MusicLyricsPage), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _settle(tester);
+  });
+
   testWidgets('「继续收听」在曲库各分区是列表首块、随内容一起滚，不钉在列表上方', (WidgetTester tester) async {
     await _pumpLibrary(tester);
     Finder verticalScrollerOf(Finder child) => find.ancestor(

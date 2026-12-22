@@ -243,6 +243,23 @@ const PrefKey<bool> kMusicLyricsSyllableHighlightPref = PrefKey<bool>(
   kind: PrefKind.setting,
 );
 
+/// 点曲目 / 专辑 / 歌单播放时直接打开播放页（反馈 OS0rqfT2Yf）；默认关 = 只在底部播放条里放。
+const PrefKey<bool> kMusicPlayOpensPlayerPref = PrefKey<bool>(
+  'music_play_opens_player',
+  defaultValue: false,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
+/// 不并进本机曲库的已配对设备（配对身份的 JSON 数组；默认空 = 全部并入）。配对本身就是设备
+/// 本地的，跟着设备本地。
+const PrefKey<String> kMusicDeviceLibraryHiddenPref = PrefKey<String>(
+  'music_device_library_hidden',
+  defaultValue: '',
+  policy: PrefPolicy.local,
+  kind: PrefKind.setting,
+);
+
 /// 用户订阅及观看记录是设备本地的内容状态，不进入备份、同步或 Profile。
 const PrefKey<String> kYoutubeSubscriptionsPref = PrefKey<String>(
   'youtube_subscriptions_json',
@@ -308,6 +325,8 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kMusicLyricsInactiveLinesPref,
   kMusicLyricsSyllableHighlightPref,
   kMusicLyricsLineSweepPref,
+  kMusicPlayOpensPlayerPref,
+  kMusicDeviceLibraryHiddenPref,
   kMusicLyricsBackdropBlurPref,
   kAudiobookImagePauseSecPref,
   kPopupHeaderButtonsPref,
