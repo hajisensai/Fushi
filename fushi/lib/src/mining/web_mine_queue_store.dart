@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:drift/drift.dart';
@@ -5,6 +6,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_anki/fushi_anki_core.dart'
     show AnkiNoteHandle, SubtitleTrackTexts;
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 
 /// `web_mine_queue`（schema v90）的读写：网页播放器观看时入队、重放时按书取待办、
 /// 逐条标 done / failed。纯 DB 层，不碰播放器。
@@ -141,21 +143,34 @@ class WebMineQueueStore {
   }
 
   /// [queuedCount] 可能变了：队列表的任何改动，视频行的增删（改进度之类的更新不算）。
-  Stream<void> queuedCountChanges() => db
-      .tableUpdates(
-        TableUpdateQuery.allOf(<TableUpdateQuery>[
-          TableUpdateQuery.onTable(db.webMineQueue),
-          TableUpdateQuery.onTable(
-            db.videoBooks,
-            limitUpdateKind: UpdateKind.insert,
-          ),
-          TableUpdateQuery.onTable(
-            db.videoBooks,
-            limitUpdateKind: UpdateKind.delete,
-          ),
-        ]),
-      )
-      .map((_) {});
+  /// 视频行走书库行读缓存（[VideoLibraryProjection]），不自己监听 `video_books`。
+  Stream<void> queuedCountChanges() {
+    late final StreamController<void> controller;
+    final List<StreamSubscription<Object?>> subscriptions =
+        <StreamSubscription<Object?>>[];
+    controller = StreamController<void>(
+      onListen: () {
+        subscriptions
+          ..add(
+            db
+                .tableUpdates(TableUpdateQuery.onTable(db.webMineQueue))
+                .listen((_) => controller.add(null)),
+          )
+          ..add(
+            VideoLibraryProjection.of(db)
+                .changes()
+                .where((VideoLibrarySnapshot s) => s.uidSetChanged)
+                .listen((_) => controller.add(null)),
+          );
+      },
+      onCancel: () async {
+        for (final StreamSubscription<Object?> s in subscriptions) {
+          await s.cancel();
+        }
+      },
+    );
+    return controller.stream;
+  }
 
   Future<int> _count(String bookUid, List<String> statuses) async {
     final Expression<int> rows = countAll();

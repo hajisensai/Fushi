@@ -1778,12 +1778,9 @@ extension _ReaderHistoryRemote on _ReaderFushiHistoryPageState {
     ).keepLocalForConflict(key, sourceId: sourceId);
     if (!mounted) return;
     if (marked) {
-      await runManualSyncWithFeedback(
+      await runInterconnectSyncWithFeedback(
         context: context,
         appModel: appModel,
-        onlyChannels: const <SyncAssetChannelScope>{
-          SyncAssetChannelScope.interconnect,
-        },
       );
     }
     if (!mounted) return;
