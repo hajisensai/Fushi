@@ -115,6 +115,7 @@
   "ai_error_relay_unavailable": "本机无法经互联使用主机的 AI",
   "ai_error_timeout": "模型没能在时限内写完回复。本地模型可能跑得太慢，请换更小或更快的模型",
   "ai_error_unauthorized": "API Key 被拒绝",
+  "ai_error_unexpected": "出了点问题，详情见错误日志",
   "ai_error_unsupported_protocol": "该提供商的协议没有语音转录接口（请用 OpenAI 兼容协议的提供商）",
   "ai_feature_acquire": "AI 下载",
   "ai_feature_acquire_summary": "跟 AI 说想要什么：视频，或在「浏览 › 发现」里的小说、漫画、游戏。它解析你的要求、在匹配的作品与版本里选择；视频随后下载或订阅，其它媒体每次下载由你确认。",

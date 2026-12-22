@@ -21,6 +21,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
 import 'package:fushi/src/media/online/host/online_host_leftovers.dart';
 import 'package:fushi/src/media/online/host/online_source_host.dart';
 import 'package:fushi/src/media/online/host/online_source_session.dart';
+import 'package:fushi/src/media/online/host/online_store_refresh_coordinator.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/updates/update_feed_kind.dart';
@@ -125,6 +126,13 @@ class MihonManager extends ChangeNotifier
   List<MihonAvailableExtension> available = const <MihonAvailableExtension>[];
   @override
   bool loading = false;
+
+  /// 在途的 [_guarded] 段数：刷新联网期间可以并发改 / 删仓库，先结束的那段不能把
+  /// 还在跑的那段的 [loading] 清掉。
+  int _loadingCount = 0;
+
+  final OnlineStoreRefreshCoordinator _refreshCoordinator =
+      OnlineStoreRefreshCoordinator();
   @override
   String? error;
   bool _disposed = false;
@@ -354,21 +362,10 @@ class MihonManager extends ChangeNotifier
     await _clearStagedApks();
   }
 
-  Future<void> _initialise() async {
-    loading = true;
-    error = null;
-    _notify();
-    try {
-      await ensureLocalReady();
-      await _refreshStores();
-    } catch (exception) {
-      error = '$exception';
-      rethrow;
-    } finally {
-      loading = false;
-      _notify();
-    }
-  }
+  Future<void> _initialise() => _guarded(() async {
+    await ensureLocalReady();
+    await refreshStores();
+  });
 
   int _nextStoreSortOrder() => stores.isEmpty
       ? 0
@@ -397,6 +394,7 @@ class MihonManager extends ChangeNotifier
           final List<MihonAvailableExtension> extensions = await _storeClient
               .fetchExtensions(store, allowInsecure: allowInsecure);
           final int sortOrder = _nextStoreSortOrder();
+          _refreshCoordinator.bumpGeneration();
           await database.upsertMangaExtensionStore(
             MangaExtensionStoresCompanion.insert(
               indexUrl: store.indexUrl,
@@ -423,122 +421,176 @@ class MihonManager extends ChangeNotifier
         });
       });
 
+  /// 重新拉取所有启用仓库的索引。并发调用共用在途那一轮；期间仓库集合变了
+  /// （[addStore] / [editStore] / [removeStore]），同一个 future 里再跑一轮。
   @override
-  Future<void> refreshStores() async {
-    await _guarded(_refreshStores);
+  Future<void> refreshStores() => _refreshCoordinator.refreshUntilStable(
+    () => _guarded(_refreshStores),
+    isDisposed: () => _disposed,
+  );
+
+  /// 一轮刷新：先按开始那一刻的仓库表联网，再把结果合并回**此刻**的仓库表
+  /// （BUG-6311）。联网期间用户可以删 / 改仓库，按旧快照整行写回会把刚删的仓库
+  /// 复活、把刚改的地址冲掉。
+  ///
+  /// 合并在一个数据库事务里重读再写，不拿 [onlineWriteGate]：持闸的操作会等
+  /// [initialise]（ctl 撤销经 `_mihon` 就是），刷新再去等闸就互相等死。
+  Future<void> _refreshStores() async {
+    final List<MangaExtensionStoreRow> rows = await database
+        .getMangaExtensionStores(mediaKind: kind.dbValue);
+    final List<_MihonStoreRefresh> results = <_MihonStoreRefresh>[];
+    for (final MangaExtensionStoreRow row in rows) {
+      if (_disposed) return;
+      if (row.enabled) results.add(await _fetchForRefresh(row, rows));
+    }
+    if (_disposed) return;
+    final Map<String, List<MihonAvailableExtension>> fetched =
+        await _commitRefresh(results);
+    if (_disposed) return;
+    await reload();
+    // 从这里到赋值没有 await：目录与上面刚读回的仓库表一致。没拉到新目录的仓库（这轮
+    // 失败、304 且目录内嵌、刷新途中才加进来）沿用现有条目：手动刷新失败不能把已经
+    // 显示的目录清空。
+    available = _withCachedDownloadCounts(<MihonAvailableExtension>[
+      for (final MangaExtensionStoreRow row in stores)
+        if (row.enabled)
+          ...fetched[row.indexUrl] ??
+              available.where(
+                (MihonAvailableExtension item) => item.storeUrl == row.indexUrl,
+              ),
+    ]);
+    _notify();
+    if (!fetchDownloadCounts) return;
+    await _withDownloadCounts(available);
+    if (_disposed) return;
+    available = _withCachedDownloadCounts(available);
+    _notify();
   }
 
-  Future<void> _refreshStores() async {
-    final List<MihonAvailableExtension> next = <MihonAvailableExtension>[];
-    final List<MangaExtensionStoreRow> rows = List<MangaExtensionStoreRow>.of(
-      stores,
-    );
-    for (final MangaExtensionStoreRow row in rows) {
-      if (!row.enabled) continue;
-      final List<MihonAvailableExtension> cachedExtensions = available
-          .where(
+  /// 联网拉一个仓库的索引与扩展目录；失败记在结果里，不影响其它仓库。
+  Future<_MihonStoreRefresh> _fetchForRefresh(
+    MangaExtensionStoreRow row,
+    List<MangaExtensionStoreRow> rows,
+  ) async {
+    try {
+      final bool insecure = isInsecureExtensionStoreUrl(row.indexUrl);
+      // Current JSON/protobuf repositories embed the complete catalogue in
+      // the index response. After a process restart that catalogue is not in
+      // memory, so a conditional 304 would leave the page permanently empty.
+      // Only validate an embedded index when its parsed catalogue is still
+      // reusable; repositories with an external list can always re-fetch it.
+      final bool hasReusableCatalogue =
+          row.extensionListUrl != null ||
+          available.any(
             (MihonAvailableExtension item) => item.storeUrl == row.indexUrl,
-          )
-          .toList(growable: false);
-      try {
-        final bool insecure = isInsecureExtensionStoreUrl(row.indexUrl);
-        // Current JSON/protobuf repositories embed the complete catalogue in
-        // the index response. After a process restart that catalogue is not in
-        // memory, so a conditional 304 would leave the page permanently empty.
-        // Only validate an embedded index when its parsed catalogue is still
-        // reusable; repositories with an external list can always re-fetch it.
-        final bool hasReusableCatalogue =
-            row.extensionListUrl != null || cachedExtensions.isNotEmpty;
-        final MihonStoreFetchResult fetched = await _storeClient.fetchStore(
-          row.indexUrl,
-          etag: hasReusableCatalogue ? row.etag : null,
-          lastModified: hasReusableCatalogue ? row.lastModified : null,
-          allowInsecure: insecure,
-        );
-        final MihonStore store = fetched.notModified
-            ? _storeFromRow(row)
-            : fetched.store!;
-        // A current protobuf/JSON store can embed its complete extension
-        // list. A 304 response intentionally has no body, so reconstructing
-        // the store from the DB cannot reconstruct that list. Retain the
-        // already parsed list in that case; external/legacy indexes can
-        // still be fetched independently from extensionListUrl.
-        // BUG-2641：入口地址可能被解析到另一个身份（legacy `index.min.json` 跟到同目录
-        // `repo.json`，默认视频仓库 yuzono 就是这样）。过去这里按解析后的地址落库、
-        // 却不删种子行，于是主键不同的两行指向同一仓库，之后每次刷新各拉一遍，
-        // 扩展列表整份翻倍。解析后的身份已有自己的**启用**行：这行只是别名，删掉
-        // 即可，目录由那一行自己拉；否则把这一行原子地迁到解析后的地址（同
-        // [editStore]）——包括解析后那行被停用的情况：用户在翻倍期间很可能停用了
-        // 其中一行来去重，若停的恰是 repo.json 那行，只删别名会让整个默认仓库从列表
-        // 消失；迁移则用本行（启用中）的启用位与排序覆盖它。
-        final bool aliased = store.indexUrl != row.indexUrl;
-        if (aliased &&
-            rows.any(
-              (MangaExtensionStoreRow other) =>
-                  other.indexUrl == store.indexUrl && other.enabled,
-            )) {
-          await database.deleteMangaExtensionStore(row.indexUrl);
-          continue;
-        }
-        final List<MihonAvailableExtension> extensions =
-            fetched.notModified && store.extensionListUrl == null
-            ? cachedExtensions
+          );
+      final MihonStoreFetchResult fetched = await _storeClient.fetchStore(
+        row.indexUrl,
+        etag: hasReusableCatalogue ? row.etag : null,
+        lastModified: hasReusableCatalogue ? row.lastModified : null,
+        allowInsecure: insecure,
+      );
+      final MihonStore store = fetched.notModified
+          ? _storeFromRow(row)
+          : fetched.store!;
+      // 已有启用行指着解析后的地址：这行只是别名，目录由那一行自己拉（BUG-2641）。
+      final bool duplicate =
+          store.indexUrl != row.indexUrl &&
+          rows.any(
+            (MangaExtensionStoreRow other) =>
+                other.indexUrl == store.indexUrl && other.enabled,
+          );
+      // A current protobuf/JSON store can embed its complete extension
+      // list. A 304 response intentionally has no body, so reconstructing
+      // the store from the DB cannot reconstruct that list. Retain the
+      // already parsed list in that case; external/legacy indexes can
+      // still be fetched independently from extensionListUrl.
+      final bool retained =
+          fetched.notModified && store.extensionListUrl == null;
+      return _MihonStoreRefresh(
+        row: row,
+        store: store,
+        etag: fetched.etag,
+        lastModified: fetched.lastModified,
+        extensions: duplicate || retained
+            ? null
             : await _storeClient.fetchExtensions(
                 store,
                 allowInsecure: insecure,
-              );
-        next.addAll(extensions);
-        await database.transaction(() async {
-          if (aliased) {
-            await database.deleteMangaExtensionStore(row.indexUrl);
-          }
-          await database.upsertMangaExtensionStore(
-            MangaExtensionStoresCompanion.insert(
-              indexUrl: store.indexUrl,
-              mediaKind: Value(kind.dbValue),
-              name: store.name,
-              format: store.format.name,
-              badgeLabel: Value(store.badgeLabel),
-              signingKey: Value(store.signingKey),
-              contactJson: Value(jsonEncode(store.contact)),
-              extensionListUrl: Value(store.extensionListUrl),
-              enabled: Value(row.enabled),
-              sortOrder: Value(row.sortOrder),
-              etag: Value(fetched.etag ?? row.etag),
-              lastModified: Value(fetched.lastModified ?? row.lastModified),
-              lastSyncAt: Value(DateTime.now().millisecondsSinceEpoch),
-              lastError: const Value(null),
-            ),
-          );
-        });
-      } catch (exception) {
-        // A manual refresh must not blank an already visible catalogue merely
-        // because this request failed. Cold start has no in-memory catalogue,
-        // but installed extensions still come from the database via reload().
-        next.addAll(cachedExtensions);
+              ),
+      );
+    } catch (exception) {
+      return _MihonStoreRefresh(row: row, error: '$exception');
+    }
+  }
+
+  /// 把一轮 [results] 写进**此刻**的仓库表，返回按落库地址分的新目录。启用位与排序取
+  /// 库里现值；已被删 / 改址 / 停用的行跳过。
+  Future<Map<String, List<MihonAvailableExtension>>> _commitRefresh(
+    List<_MihonStoreRefresh> results,
+  ) => database.transaction(() async {
+    final Map<String, List<MihonAvailableExtension>> fetched =
+        <String, List<MihonAvailableExtension>>{};
+    final Map<String, MangaExtensionStoreRow> live =
+        <String, MangaExtensionStoreRow>{
+          for (final MangaExtensionStoreRow row
+              in await database.getMangaExtensionStores(
+                mediaKind: kind.dbValue,
+              ))
+            row.indexUrl: row,
+        };
+    for (final _MihonStoreRefresh result in results) {
+      final MangaExtensionStoreRow? row = live[result.row.indexUrl];
+      if (row == null || !row.enabled) continue;
+      final MihonStore? store = result.store;
+      if (store == null) {
         await database.upsertMangaExtensionStore(
-          MangaExtensionStoresCompanion.insert(
-            indexUrl: row.indexUrl,
-            mediaKind: Value(kind.dbValue),
-            name: row.name,
-            format: row.format,
-            badgeLabel: Value(row.badgeLabel),
-            signingKey: Value(row.signingKey),
-            contactJson: Value(row.contactJson),
-            extensionListUrl: Value(row.extensionListUrl),
-            enabled: Value(row.enabled),
-            sortOrder: Value(row.sortOrder),
-            etag: Value(row.etag),
-            lastModified: Value(row.lastModified),
-            lastSyncAt: Value(row.lastSyncAt),
-            lastError: Value('$exception'),
-          ),
+          row
+              .toCompanion(false)
+              .copyWith(lastError: Value<String?>(result.error)),
         );
+        continue;
+      }
+      // BUG-2641：入口地址可能被解析到另一个身份（legacy `index.min.json` 跟到同目录
+      // `repo.json`，默认视频仓库 yuzono 就是这样）。过去这里按解析后的地址落库、
+      // 却不删种子行，于是主键不同的两行指向同一仓库，之后每次刷新各拉一遍，
+      // 扩展列表整份翻倍。解析后的身份已有自己的**启用**行：这行只是别名，删掉
+      // 即可，目录由那一行自己拉；否则把这一行原子地迁到解析后的地址（同
+      // [editStore]）——包括解析后那行被停用的情况：用户在翻倍期间很可能停用了
+      // 其中一行来去重，若停的恰是 repo.json 那行，只删别名会让整个默认仓库从列表
+      // 消失；迁移则用本行（启用中）的启用位与排序覆盖它。
+      if (store.indexUrl != row.indexUrl) {
+        final bool duplicate = live[store.indexUrl]?.enabled ?? false;
+        // 开始时判为别名、没拉目录，而那一行途中被删了：留着本行，下一轮再拉。
+        if (!duplicate && result.extensions == null) continue;
+        await database.deleteMangaExtensionStore(row.indexUrl);
+        if (duplicate) continue;
+      }
+      await database.upsertMangaExtensionStore(
+        MangaExtensionStoresCompanion.insert(
+          indexUrl: store.indexUrl,
+          mediaKind: Value(kind.dbValue),
+          name: store.name,
+          format: store.format.name,
+          badgeLabel: Value(store.badgeLabel),
+          signingKey: Value(store.signingKey),
+          contactJson: Value(jsonEncode(store.contact)),
+          extensionListUrl: Value(store.extensionListUrl),
+          enabled: Value(row.enabled),
+          sortOrder: Value(row.sortOrder),
+          etag: Value(result.etag ?? row.etag),
+          lastModified: Value(result.lastModified ?? row.lastModified),
+          lastSyncAt: Value(DateTime.now().millisecondsSinceEpoch),
+          lastError: const Value(null),
+        ),
+      );
+      live[store.indexUrl] = row.copyWith(indexUrl: store.indexUrl);
+      if (result.extensions case final List<MihonAvailableExtension> items) {
+        fetched[store.indexUrl] = items;
       }
     }
-    available = await _withDownloadCounts(next);
-    await reload();
-  }
+    return fetched;
+  });
 
   /// 改仓库地址。
   ///
@@ -587,8 +639,16 @@ class MihonManager extends ChangeNotifier
       // 删旧行 + 插新行必须原子。两个独立 await 之间只要出事（第二步抛异常、
       // 进程被杀、设备断电），用户的仓库行就**彻底消失**——比改地址失败严重得多，
       // 而且正是 BUG-1806 那个死局的成因（仓库没了又加不回来）。
+      _refreshCoordinator.bumpGeneration();
       await database.transaction(() async {
-        await database.deleteMangaExtensionStore(oldIndexUrl);
+        // 联网期间在途的刷新可能已把旧地址迁到解析后的身份（[_commitRefresh]）：旧行
+        // 不在了就不能再插新行，否则同一仓库留下两行。
+        if (await database.deleteMangaExtensionStore(oldIndexUrl) == 0) {
+          throw const MihonRuntimeException(
+            'STORE_MISSING',
+            'The extension store is no longer configured',
+          );
+        }
         await database.upsertMangaExtensionStore(
           MangaExtensionStoresCompanion.insert(
             indexUrl: store.indexUrl,
@@ -623,6 +683,7 @@ class MihonManager extends ChangeNotifier
   @override
   Future<void> removeStore(String indexUrl) =>
       onlineWriteGate.runReentrant(kind.name, () async {
+        _refreshCoordinator.bumpGeneration();
         await database.deleteMangaExtensionStore(indexUrl);
         available = available
             .where((MihonAvailableExtension item) => item.storeUrl != indexUrl)
@@ -744,7 +805,7 @@ class MihonManager extends ChangeNotifier
             item.storeUrl != resolved.indexUrl,
       ),
       // 安装路径只用缓存续计数，不再打一次 GitHub API：批量安装时这里跑 N 次。
-      ...await _withDownloadCounts(extensions, allowFetch: false),
+      ..._withCachedDownloadCounts(extensions),
     ];
     _notify();
     return extensions;
@@ -1931,21 +1992,20 @@ class MihonManager extends ChangeNotifier
 
   /// 给一批可安装扩展附上公开下载量。
   ///
-  /// [allowFetch] = false 时只用缓存（安装流程重建目录那条路径），不发网络：那条
-  /// 路径每装一个扩展都会跑一次，挂上外网请求等于批量安装 N 个就打 N 次 GitHub API。
+  /// 缓存里缺才发网络。安装流程重建目录走 [_withCachedDownloadCounts]：那条路径每装
+  /// 一个扩展都会跑一次，挂上外网请求等于批量安装 N 个就打 N 次 GitHub API。
   ///
   /// 抓取失败在 client 内部已降级成空计数，这里不会抛——目录刷新不该因为热度数据
   /// 拿不到而失败。
   Future<List<MihonAvailableExtension>> _withDownloadCounts(
-    List<MihonAvailableExtension> extensions, {
-    bool allowFetch = true,
-  }) async {
+    List<MihonAvailableExtension> extensions,
+  ) async {
     if (extensions.isEmpty) return extensions;
     final bool missing = extensions.any(
       (MihonAvailableExtension item) =>
           _downloadCounts.lookup(item.apkUrl) == null,
     );
-    if (fetchDownloadCounts && allowFetch && missing) {
+    if (fetchDownloadCounts && missing) {
       final MihonDownloadCounts fetched = await _downloadCountsClient.fetch(
         extensions.map((MihonAvailableExtension item) => item.apkUrl),
       );
@@ -1961,6 +2021,13 @@ class MihonManager extends ChangeNotifier
       };
       _downloadCounts = MihonDownloadCounts(kept);
     }
+    return _withCachedDownloadCounts(extensions);
+  }
+
+  /// 只用缓存里的下载量，不发网络。
+  List<MihonAvailableExtension> _withCachedDownloadCounts(
+    List<MihonAvailableExtension> extensions,
+  ) {
     if (_downloadCounts.isEmpty) return extensions;
     return <MihonAvailableExtension>[
       for (final MihonAvailableExtension item in extensions)
@@ -1990,6 +2057,7 @@ class MihonManager extends ChangeNotifier
   );
 
   Future<void> _guarded(Future<void> Function() action) async {
+    _loadingCount++;
     loading = true;
     error = null;
     _notify();
@@ -1999,7 +2067,8 @@ class MihonManager extends ChangeNotifier
       error = '$exception';
       rethrow;
     } finally {
-      loading = false;
+      _loadingCount--;
+      loading = _loadingCount > 0;
       _notify();
     }
   }
@@ -2105,6 +2174,31 @@ class MihonSourceContext {
 /// 实际扩展 APK 多在 1 MiB 以内）。再高对老机器的内存与 GitHub 镜像的并发限制
 /// 都不友好。
 const int mihonBulkDownloadConcurrency = 4;
+
+/// 一个仓库在一轮刷新里联网拿到的结果，由 [MihonManager._commitRefresh] 对照此刻的
+/// 仓库表落库。
+final class _MihonStoreRefresh {
+  const _MihonStoreRefresh({
+    required this.row,
+    this.store,
+    this.etag,
+    this.lastModified,
+    this.extensions,
+    this.error,
+  });
+
+  /// 开始那一刻的仓库行。
+  final MangaExtensionStoreRow row;
+
+  /// 解析后的仓库；null = 这轮失败（原因见 [error]）。
+  final MihonStore? store;
+  final String? etag;
+  final String? lastModified;
+
+  /// 新目录；null = 没有拉（失败 / 304 且目录内嵌 / 别名行），沿用现有条目。
+  final List<MihonAvailableExtension>? extensions;
+  final String? error;
+}
 
 /// [MihonManager.installMany] 并发窗口里的一格：[download] 为 null 表示这条
 /// 在开下之前就判了跳过（不需要更新 / 已在别处装着），不占互斥。

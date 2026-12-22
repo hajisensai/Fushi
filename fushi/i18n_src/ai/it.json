@@ -115,6 +115,7 @@
   "ai_error_relay_unavailable": "Questo dispositivo non può raggiungere gli host interconnect per l'IA",
   "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "La chiave API è stata rifiutata",
+  "ai_error_unexpected": "Something went wrong. See the error log for details",
   "ai_error_unsupported_protocol": "Il protocollo di questo provider non ha un endpoint di trascrizione (usa un provider compatibile con OpenAI)",
   "ai_feature_acquire": "Download con IA",
   "ai_feature_acquire_summary": "Dì all'IA cosa vuoi — video, oppure libri, manga e giochi in Sfoglia › Scopri. Analizza la richiesta e sceglie opere e versioni corrispondenti; i video vengono poi scaricati o seguiti con un'iscrizione, mentre per gli altri media serve la tua conferma a ogni download.",

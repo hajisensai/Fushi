@@ -485,6 +485,42 @@ void main() {
       expect(c.article!.location.key, 'きく');
     });
 
+    test('BUG-6309：前进跳转失败后 retryArticle 照样把原位置压入后退栈', () async {
+      final DictBrowseController c = make();
+      await c.refreshGroup();
+      await c.openHeadword('DAIJIRIN', 'あ');
+      expect(c.canGoBack, isFalse);
+      engine.fail = (String id) => id == 'records:DAIJIRIN:きく';
+      await c.openHeadword('DAIJIRIN', 'きく');
+      expect(c.articleFailed, isTrue);
+      expect(c.canGoBack, isFalse);
+      engine.fail = null;
+      await c.retryArticle();
+      expect(c.articleFailed, isFalse);
+      expect(c.article!.location.key, 'きく');
+      expect(c.canGoBack, isTrue);
+      await c.back();
+      expect(c.article!.location.key, 'あ');
+      expect(c.canGoBack, isFalse);
+    });
+
+    test('BUG-6309：后退失败后 retryArticle 照样弹出后退栈顶、不残留', () async {
+      final DictBrowseController c = make();
+      await c.refreshGroup();
+      await c.openHeadword('DAIJIRIN', 'あ');
+      await c.openHeadword('DAIJIRIN', 'きく');
+      expect(c.canGoBack, isTrue);
+      engine.fail = (String id) => id == 'records:DAIJIRIN:あ';
+      await c.back();
+      expect(c.articleFailed, isTrue);
+      expect(c.canGoBack, isTrue);
+      engine.fail = null;
+      await c.retryArticle();
+      expect(c.articleFailed, isFalse);
+      expect(c.article!.location.key, 'あ');
+      expect(c.canGoBack, isFalse);
+    });
+
     test('链接解析出错：退回可见文字查词', () async {
       final DictBrowseController c = make();
       await c.refreshGroup();

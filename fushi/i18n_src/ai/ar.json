@@ -115,6 +115,7 @@
   "ai_error_relay_unavailable": "لا يستطيع هذا الجهاز الوصول إلى مضيفي الربط للذكاء الاصطناعي",
   "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "تم رفض مفتاح API",
+  "ai_error_unexpected": "Something went wrong. See the error log for details",
   "ai_error_unsupported_protocol": "بروتوكول هذا المزود لا يحتوي على نقطة نهاية للتفريغ الصوتي (استخدم مزودًا متوافقًا مع OpenAI)",
   "ai_feature_acquire": "تنزيل بالذكاء الاصطناعي",
   "ai_feature_acquire_summary": "أخبر الذكاء الاصطناعي بما تريد — فيديو، أو كتب ومانجا وألعاب في تصفح › اكتشاف. يحلّل الطلب ويختار الأعمال والنسخ المطابقة؛ ثم يُنزَّل الفيديو أو يُشترك فيه، أما الوسائط الأخرى فتحتاج إلى تأكيدك لكل تنزيل.",

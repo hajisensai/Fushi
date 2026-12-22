@@ -115,6 +115,7 @@
   "ai_error_relay_unavailable": "Dieses Gerät kann Interconnect-Hosts für KI nicht erreichen",
   "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "API-Schlüssel wurde abgelehnt",
+  "ai_error_unexpected": "Something went wrong. See the error log for details",
   "ai_error_unsupported_protocol": "Das Protokoll dieses Anbieters hat keinen Transkriptions-Endpunkt (verwende einen OpenAI-kompatiblen Anbieter)",
   "ai_feature_acquire": "KI-Download",
   "ai_feature_acquire_summary": "Sag der KI, was du möchtest – Videos oder Bücher, Manga und Spiele unter Durchsuchen › Entdecken. Sie wertet die Anfrage aus und wählt passende Werke und Versionen; Videos werden dann heruntergeladen oder abonniert, bei anderen Medien musst du jeden Download bestätigen.",
