@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
@@ -120,8 +121,23 @@ class FilePickerFailureNotice extends FilePicker {
 typedef FilePickerFailureReporter =
     void Function(String source, Object error, StackTrace stack);
 
+/// 「已经有一个选择器开着」的原生错误码：安卓 SAF 通道（`MainActivity.java`）答 `BUSY`，
+/// file_picker 的安卓端答 `already_active`。
+///
+/// 不含 file_picker iOS 端的 `multiple_request`：它会把先开的那次选择一并作废（选完也没有
+/// 结果），用户确实需要知道，照常上报。
+const Set<String> _pickerAlreadyOpenCodes = <String>{'BUSY', 'already_active'};
+
 /// 记错误日志并弹一条错误提示：「文件选择窗口出错，详情见错误日志」。
+///
+/// 快速连点「选择」时，后一次请求会因为前一个选择器还开着被原生拒绝
+/// （[_pickerAlreadyOpenCodes]）——选择器正常开着，什么都没坏，不上报。判断放在这个唯一上报口，
+/// file_picker 与 SAF 通道一起管住。
 void reportFilePickerFailure(String source, Object error, StackTrace stack) {
+  if (error is PlatformException &&
+      _pickerAlreadyOpenCodes.contains(error.code)) {
+    return;
+  }
   ErrorLogService.instance.log(source, error, stack);
   FushiToast.show(
     msg: t.file_picker_dialog_failed,

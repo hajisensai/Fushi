@@ -8,8 +8,10 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/services.dart' show PlatformException;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/platform/file_picker_failure_notice.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// 假的平台实现：返回 [result]（选择方法按各自类型取用），或在 [error] 非空时抛出。
 class _ScriptedFilePicker extends FilePicker {
@@ -21,6 +23,12 @@ class _ScriptedFilePicker extends FilePicker {
   final String? path;
 
   final List<Map<String, Object?>> calls = <Map<String, Object?>>[];
+
+  void _throwScripted() {
+    final Object? scripted = error;
+    if (scripted == null) return;
+    Error.throwWithStackTrace(scripted, StackTrace.current);
+  }
 
   @override
   Future<FilePickerResult?> pickFiles({
@@ -47,7 +55,7 @@ class _ScriptedFilePicker extends FilePicker {
       'allowMultiple': allowMultiple,
       'lockParentWindow': lockParentWindow,
     });
-    if (error != null) throw error!;
+    _throwScripted();
     final String? picked = path;
     return picked == null
         ? null
@@ -68,7 +76,7 @@ class _ScriptedFilePicker extends FilePicker {
       'lockParentWindow': lockParentWindow,
       'initialDirectory': initialDirectory,
     });
-    if (error != null) throw error!;
+    _throwScripted();
     return path;
   }
 
@@ -90,7 +98,7 @@ class _ScriptedFilePicker extends FilePicker {
       'bytes': bytes,
       'lockParentWindow': lockParentWindow,
     });
-    if (error != null) throw error!;
+    _throwScripted();
     return path;
   }
 
@@ -157,6 +165,49 @@ void main() {
       );
       expect(await picker.getDirectoryPath(), isNull);
       expect(reports.entries, hasLength(1));
+    });
+  });
+
+  group('a second tap while a picker is already open is not a failure', () {
+    // 原生只容一个选择器在途，后来的那次请求以这两个错误码收场；先开的选择器还好好的。
+    List<String> loggedSources(String source) => <String>[
+      for (final ErrorLogEntry e in ErrorLogService.instance.entries)
+        if (e.source == source) e.source,
+    ];
+
+    for (final String code in <String>['BUSY', 'already_active']) {
+      test('$code: nothing reported, reads as "nothing picked"', () async {
+        final int before = loggedSources('FilePicker.pickFiles').length;
+        final FilePickerFailureNotice picker = FilePickerFailureNotice(
+          _ScriptedFilePicker(error: PlatformException(code: code)),
+        );
+        expect(await picker.pickFiles(), isNull);
+        expect(loggedSources('FilePicker.pickFiles'), hasLength(before));
+      });
+    }
+
+    test('any other platform error is still reported', () async {
+      final int before = loggedSources('FilePicker.pickFiles').length;
+      final FilePickerFailureNotice picker = FilePickerFailureNotice(
+        _ScriptedFilePicker(error: PlatformException(code: 'NO_PICKER')),
+      );
+      expect(await picker.pickFiles(), isNull);
+      expect(loggedSources('FilePicker.pickFiles'), hasLength(before + 1));
+    });
+
+    test('the codes match what the native SAF channel answers', () {
+      final String java = File(
+        'android/app/src/main/java/app/fushi/reader/MainActivity.java',
+      ).readAsStringSync();
+      for (final String method in <String>[
+        'pickRealDirectory',
+        'pickRealFile',
+      ]) {
+        final int at = java.indexOf('case "$method"');
+        expect(at, greaterThan(0));
+        final int error = java.indexOf('result.error("', at);
+        expect(java.startsWith('result.error("BUSY"', error), isTrue);
+      }
     });
   });
 

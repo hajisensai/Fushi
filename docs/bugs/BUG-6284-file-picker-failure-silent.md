@@ -18,5 +18,8 @@
   选到 / 取消原样返回、不上报；参数原样透传；重复装不套两层；`main()` 在其它两层之后装；SAF 两处 catch 都经同一上报口、
   不再静默 `return null`）；`fushi/test/tools/file_picker_discipline_guard_test.dart` 把它登记为装饰层（不改任何参数，
   「只做透传」那条照样钉住它）。
+- **补充（2026-12-22 审查 PR #5411）**：快速连点「选择」时第二次请求会被原生以 `BUSY`（安卓 SAF）/ `already_active`（file_picker 安卓端）
+  拒绝，先开的选择器正常，不算出错：`reportFilePickerFailure` 认出这两个码就不上报、仍按「没选到」返回 null，测试同文件。
+  file_picker iOS 端的 `multiple_request` 会把先开的那次选择一并作废，照常上报。
 - **备注**：提示文案只说「出错了、详情见错误日志」，不带原始异常（Windows HRESULT 等对用户无意义，日志里有全文）。
   未在真机 / 运行中的 app 里触发过一次真实失败；BUG-6283 修复后的 Windows 已无已知必现路径。
