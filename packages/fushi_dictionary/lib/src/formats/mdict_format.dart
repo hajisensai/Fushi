@@ -3,11 +3,11 @@ import 'dart:io';
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_archive/flutter_archive.dart';
+import 'package:fushi_core/storage/long_path_tree.dart';
 import 'package:path/path.dart' as path;
 
 import '../models/dictionary_operations_params.dart';
 import 'dictionary_format.dart';
-import 'package:fushi_core/storage/long_path_tree.dart';
 
 class MdictFormat extends DictionaryFormat {
   MdictFormat._privateConstructor()
