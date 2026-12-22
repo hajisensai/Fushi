@@ -215,6 +215,21 @@ void main() {
       expect(spent.completed, isFalse);
     });
 
+    test('续写动过手之后才用完额度：算做完，不从同一处重来', () async {
+      final (
+        LibraryAgentReviewSessionResult r,
+        List<String> sent,
+      ) = await converse(<List<AgentEntry>>[
+        <AgentEntry>[plan(), truncated()],
+        <AgentEntry>[
+          write(),
+          entry(AgentEntryKind.notice, code: AgentStopCode.tokenBudget),
+        ],
+      ]);
+      expect(sent, hasLength(2));
+      expect(r.completed, isTrue);
+    });
+
     test('别的请求失败不续写', () async {
       final (
         LibraryAgentReviewSessionResult r,

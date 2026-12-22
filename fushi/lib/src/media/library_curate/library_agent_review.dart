@@ -73,16 +73,19 @@ bool libraryAgentReviewCutShort(Iterable<AgentEntry> entries) {
       .lastOrNull;
   return switch (stop?.errorCode) {
     AgentStopCode.llmError => stop!.text == kAiOutputLimitCode,
-    AgentStopCode.replyTruncated => !entries.any(
-      (AgentEntry e) =>
-          e.kind == AgentEntryKind.toolCall &&
-          e.status == AgentEntryStatus.done &&
-          e.risk != null &&
-          e.risk != AgentToolRisk.read,
-    ),
+    AgentStopCode.replyTruncated => !_changedLibrary(entries),
     _ => false,
   };
 }
+
+/// [entries] 里有没有执行成功过的改库操作（非只读）。
+bool _changedLibrary(Iterable<AgentEntry> entries) => entries.any(
+  (AgentEntry e) =>
+      e.kind == AgentEntryKind.toolCall &&
+      e.status == AgentEntryStatus.done &&
+      e.risk != null &&
+      e.risk != AgentToolRisk.read,
+);
 
 /// 被输出上限截断后在同一场会话里最多续写几次。
 const int kLibraryAgentReviewMaxContinues = 3;
@@ -105,8 +108,10 @@ Future<LibraryAgentReviewSessionResult> runLibraryAgentReviewConversation({
     turnStart = entries().length;
     await send(t.library_agent_review_continue_prompt);
     final List<AgentEntry> turn = entries().sublist(turnStart);
-    // 续写时先用满了会话额度：这一段仍然没做。
+    // 续写时用满了会话额度：动过手的算做完（重来只会把同一批再改一遍、再撞一次），
+    // 还没动手的仍然没做。
     if (turn.any((AgentEntry e) => e.errorCode == AgentStopCode.tokenBudget)) {
+      cutShort = !_changedLibrary(turn);
       break;
     }
     cutShort = libraryAgentReviewCutShort(turn);
