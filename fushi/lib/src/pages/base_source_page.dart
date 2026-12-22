@@ -59,7 +59,7 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_engine/srs/srs_lookup_events.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 import 'package:fushi/src/srs/lookup_event_recorder.dart';
-import 'package:fushi/src/srs/srs_mining_target_blocked.dart'
+import 'package:fushi/src/srs/srs_providers.dart'
     show ensureSrsMiningTargetReadable;
 
 /// 一次查词是怎么发起的。嵌套层不开新的查词诊断流水（见

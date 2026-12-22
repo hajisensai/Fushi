@@ -62,7 +62,7 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 import 'package:fushi/src/srs/lookup_event_recorder.dart';
-import 'package:fushi/src/srs/srs_mining_target_blocked.dart'
+import 'package:fushi/src/srs/srs_providers.dart'
     show ensureSrsMiningTargetReadable;
 
 // 弹窗条目统一为共享的 [DictionaryPopupEntry]（见 dictionary_popup_controller.dart）；

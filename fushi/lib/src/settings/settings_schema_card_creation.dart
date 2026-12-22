@@ -66,10 +66,12 @@ import 'package:fushi/src/settings/settings_schema_models.dart'
     show buildMiningTtsFallbackSection;
 import 'package:fushi/src/sync/sync_settings_schema.dart'
     show buildMineToServerItems;
-import 'package:fushi/src/srs/srs_mining_target_blocked.dart'
-    show ensureSrsMiningTargetReadable;
 import 'package:fushi/src/srs/srs_providers.dart'
-    show SrsMiningChoices, miningDestinationProvider, srsMiningChoicesProvider;
+    show
+        SrsMiningChoices,
+        ensureSrsMiningTargetReadable,
+        miningDestinationProvider,
+        srsMiningChoicesProvider;
 import 'package:fushi_engine/mining/mining_destination.dart';
 
 SettingsDestination buildCardCreationDestination() {

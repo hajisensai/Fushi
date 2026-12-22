@@ -8,11 +8,14 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/settings/popup_header_buttons_list.dart';
 import 'package:fushi/src/srs/srs_mining_target_blocked.dart';
 import 'package:fushi/src/srs/srs_providers.dart'
-    show SrsMiningChoices, miningDestinationProvider, srsMiningChoicesProvider;
+    show
+        SrsMiningChoices,
+        ensureSrsMiningTargetReadable,
+        miningDestinationProvider,
+        srsMiningChoicesProvider;
 import 'package:fushi/src/utils/misc/error_log_service.dart'
     show mineFailureOpenReview;
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
-import 'package:fushi/src/utils/misc/toast_severity.dart';
 import 'package:fushi_anki/fushi_anki.dart' show AnkiErrorCode, MineOutcome;
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_engine/mining/mining_destination.dart';
