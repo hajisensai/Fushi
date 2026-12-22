@@ -796,6 +796,22 @@ class _FeedBody extends StatelessWidget {
   );
 }
 
+/// The height one line of [style] really takes: the engine rounds each line to
+/// whole pixels, so font size × height can be off by up to a pixel.
+double _measuredLine(BuildContext context, TextStyle style) {
+  final TextPainter painter = TextPainter(
+    text: TextSpan(
+      text: ' ',
+      style: DefaultTextStyle.of(context).style.merge(style),
+    ),
+    textDirection: Directionality.of(context),
+    textScaler: MediaQuery.textScalerOf(context),
+  )..layout();
+  final double height = painter.height;
+  painter.dispose();
+  return height;
+}
+
 /// The hero in a row: cover on the start side, title, what was sent, where
 /// and when.
 class _Hero extends StatelessWidget {
@@ -850,16 +866,16 @@ class _Hero extends StatelessWidget {
               // Lines by priority, each only when it fits: title and progress,
               // then where and when, then the extra line, then the title's
               // second line. Large text drops lines instead of overflowing.
-              const double gap = 2;
-              final double titleLine = homeWidgetLineHeight(
-                context,
-                titleStyle,
-              );
-              final double metaLine = homeWidgetLineHeight(context, metaStyle);
-              double used =
-                  titleLine +
-                  gap +
-                  homeWidgetLineHeight(context, progressStyle);
+              // The gap between lines gives way before "where and when" does.
+              final double titleLine = _measuredLine(context, titleStyle);
+              final double progressLine = _measuredLine(context, progressStyle);
+              final double metaLine = _measuredLine(context, metaStyle);
+              final double gap =
+                  ((box.maxHeight - titleLine - progressLine - metaLine) / 2)
+                      .floorToDouble()
+                      .clamp(0, 2)
+                      .toDouble();
+              double used = titleLine + gap + progressLine;
               bool fits(double line) {
                 if (used + gap + line > box.maxHeight) return false;
                 used += gap + line;

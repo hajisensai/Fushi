@@ -71,6 +71,17 @@ final Provider<bool> homeAiAgentAutoDefaultProvider = Provider<bool>((Ref ref) {
   );
 });
 
+/// 输入框尾部的「呼出 AI 助手」快捷键文案；手机或没绑定键盘键时为 null。
+final Provider<String?> homeAiAgentShortcutLabelProvider = Provider<String?>((
+  Ref ref,
+) {
+  final AppModel app = ref.watch(appProvider);
+  final List<InputBinding> keys = app.shortcutRegistry
+      .bindingsFor(ShortcutAction.globalOpenAiAssistant)
+      .keyboardBindings;
+  return isDesktopPlatform && keys.isNotEmpty ? keys.first.displayLabel : null;
+});
+
 /// 首页 AI 助手小组件（1×1…3×2，提示文字按格子高度放几行）。可不可用由首页按
 /// [homeAiAgentWidgetAvailableProvider] 决定。
 class HomeAiAgentPanel extends StatelessWidget {
@@ -90,13 +101,7 @@ class HomeAiAgentPanel extends StatelessWidget {
   ) {
     return Consumer(
       builder: (BuildContext context, WidgetRef ref, Widget? _) {
-        final AppModel app = ref.watch(appProvider);
-        final List<InputBinding> keys = app.shortcutRegistry
-            .bindingsFor(ShortcutAction.globalOpenAiAssistant)
-            .keyboardBindings;
-        final String? shortcut = isDesktopPlatform && keys.isNotEmpty
-            ? keys.first.displayLabel
-            : null;
+        final String? shortcut = ref.watch(homeAiAgentShortcutLabelProvider);
         return DecoratedBox(
           key: const ValueKey<String>('home-ai-agent-panel-input'),
           decoration: ShapeDecoration(
