@@ -411,6 +411,8 @@
   "conn_state_offline_detail": "Ouvrez Fushi → Réglages → Recherche → activez « Serveur Fushi API », puis vérifiez à nouveau.",
   "upd_stale_title": "La mise à jour automatique n’a pas pris effet",
   "upd_stale_detail": "Fushi embarque une extension plus récente ({remote}) ; allez sur chrome://extensions et appuyez sur « Recharger » pour cette extension. Version actuellement chargée : {local}.",
+  "upd_wrong_dir_title": "Ce dossier n’est pas géré par Fushi ; sélectionnez-le à nouveau",
+  "upd_wrong_dir_detail": "Le dossier de cette extension ne contient pas la version publiée par Fushi ({remote}) ; la recharger ne la met donc pas à jour. Dans chrome://extensions, supprimez cette extension, cliquez sur « Charger l’extension non empaquetée », puis choisissez le dossier affiché par Fushi sur sa page de l’extension de navigateur. Version actuellement chargée : {local}.",
   "upd_unknown_build": "inconnue",
   "upd_dev_copy_title": "Copie de développement (pas de mise à jour automatique)",
   "upd_dev_copy_detail": "Cette copie n’a pas d’empreinte de contenu (non décompressée par l’installateur de Fushi) et ne suivra pas automatiquement les mises à jour de Fushi.",

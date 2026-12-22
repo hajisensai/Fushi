@@ -411,6 +411,8 @@
   "conn_state_offline_detail": "Öffne Fushi → Einstellungen → Nachschlagen → „Fushi-API-Server“ aktivieren, dann erneut prüfen.",
   "upd_stale_title": "Automatisches Update wurde nicht wirksam",
   "upd_stale_detail": "Fushi liefert eine neuere Erweiterung ({remote}); gehe zu chrome://extensions und drücke bei dieser Erweiterung „Neu laden“. Aktuell geladen: {local}.",
+  "upd_wrong_dir_title": "Dieser Ordner wird nicht von Fushi verwaltet; bitte neu auswählen",
+  "upd_wrong_dir_detail": "Der Ordner dieser Erweiterung enthält nicht die von Fushi bereitgestellte Version ({remote}), Neuladen aktualisiert sie also nicht. Entferne die Erweiterung unter chrome://extensions, wähle „Entpackte Erweiterung laden“ und dann den Ordner, den Fushi auf der Seite für die Browser-Erweiterung anzeigt. Aktuell geladen: {local}.",
   "upd_unknown_build": "unbekannt",
   "upd_dev_copy_title": "Entwicklungskopie (nicht automatisch aktualisiert)",
   "upd_dev_copy_detail": "Diese Kopie hat keinen Inhaltsfingerabdruck (nicht vom Fushi-Installer entpackt) und folgt Fushi-Updates nicht automatisch.",

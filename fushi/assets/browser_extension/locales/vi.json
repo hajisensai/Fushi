@@ -411,6 +411,8 @@
   "conn_state_offline_detail": "Mở Fushi → Cài đặt → Tra từ → bật “Máy chủ Fushi API”, rồi kiểm tra lại.",
   "upd_stale_title": "Cập nhật tự động chưa có hiệu lực",
   "upd_stale_detail": "Fushi đi kèm tiện ích mới hơn ({remote}); vào chrome://extensions và nhấn “Tải lại” trên tiện ích này. Đang tải: {local}.",
+  "upd_wrong_dir_title": "Thư mục này không do Fushi quản lý; hãy chọn lại",
+  "upd_wrong_dir_detail": "Thư mục của tiện ích này không có phiên bản Fushi đã công bố ({remote}), nên tải lại cũng không cập nhật. Vào chrome://extensions, xóa tiện ích này, nhấn “Tải tiện ích đã giải nén” rồi chọn thư mục hiển thị trong trang tiện ích trình duyệt của Fushi. Đang tải: {local}.",
   "upd_unknown_build": "không rõ",
   "upd_dev_copy_title": "Bản sao phát triển (không tự cập nhật)",
   "upd_dev_copy_detail": "Bản sao này không có dấu vân tay nội dung (không do trình cài đặt Fushi giải nén) và sẽ không tự động theo các bản cập nhật của Fushi.",

@@ -84,9 +84,11 @@ app 升级
   └─ 启动时 refreshBundledBrowserExtensionIfStale()：磁盘副本指纹 ≠ 内置 → 整目录重解压（新 build）
 浏览器侧（background.js + self-update.js 纯状态机）
   └─ SW 唤醒 / onStartup / onInstalled / 60s 心跳 / 每次查词响应 → 拿 server 下发的 extensionBuild
-       decide(remote, local, reloadedFor, recording)：
+       decide(remote, local, reloadedFor, recording, disk)：
          remote == local        → clear（清 stale 提示/角标）
-         首见新 build           → chrome.runtime.reload()（从磁盘拉新；先置重注入标记）
+         磁盘还不是新 build      → wait：不重载、不消耗机会，下次心跳再看（BUG-6330）
+         磁盘持续不是新 build    → stale（wrong-dir）：提示加载的不是 Fushi 维护的目录
+         磁盘已是新 build        → chrome.runtime.reload()（从磁盘拉新；先置重注入标记）
          已 reload 过仍不一致    → stale：图标「↑」角标 + action-popup 提示 + options「版本与更新」卡片
          录制中                 → 跳过本轮（reload 会杀 offscreen 录制）
   └─ reload 后：fushiReinjectPending → 向已打开页面补注 content script（无需手动刷新）

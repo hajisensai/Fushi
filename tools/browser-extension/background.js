@@ -131,14 +131,24 @@ function resolveConnection(saved) {
 // 自动配置重读：取扩展目录里 fushi-defaults.js 的**磁盘当前内容**（扩展自身资源，cache:
 // 'no-store' 绕过 HTTP 缓存），三元组变了才替换并让连接配置 / 诊断缓存失效。并发失败的请求
 // 共用同一次读取。读不到 / 解析不出完整三元组时保持现值——原请求的失败照常上报，不被掩盖。
+async function readDefaultsSourceFromDisk() {
+  const r = await fetch(chrome.runtime.getURL('fushi-defaults.js'), { cache: 'no-store' });
+  return r.ok ? r.text() : null;
+}
+// 扩展目录里现在那份副本的指纹 = chrome.runtime.reload() 会加载到的版本。读不出 → null。
+async function readDiskBuild() {
+  try {
+    return self.FUSHI_AUTO_CONFIG.parseBuild(await readDefaultsSourceFromDisk());
+  } catch (_) {
+    return null; // 目录被删 / 不可读：重载同样加载不到新版
+  }
+}
 let autoConfigRefresh = null;
 function refreshAutoConfigDefaults() {
   if (!autoConfigRefresh) {
     autoConfigRefresh = (async () => {
       try {
-        const r = await fetch(chrome.runtime.getURL('fushi-defaults.js'), { cache: 'no-store' });
-        if (!r.ok) return;
-        const fresh = self.FUSHI_AUTO_CONFIG.parseDefaultsSource(await r.text());
+        const fresh = self.FUSHI_AUTO_CONFIG.parseDefaultsSource(await readDefaultsSourceFromDisk());
         if (!fresh || self.FUSHI_AUTO_CONFIG.sameConnection(fresh, autoConfigDefaults)) return;
         autoConfigDefaults = fresh;
         connectionConfigPromise = null;
@@ -502,12 +512,13 @@ function fushiMergePopupCss(data) {
 // 两者：不一致 = 磁盘上已有新版而当前加载的还是旧版 → chrome.runtime.reload() 从磁盘拉新
 // （等价于扩展管理页的「重新加载」，未解压包路径不变）。防护：
 // - 任一侧缺指纹（旧 app / 占位默认）→ 不动（向后兼容，绝不空转 reload）；
-// - storage 记录已为该指纹 reload 过 → 不再重复 reload（防「磁盘没刷成」时无限循环）；
+// - 重载前重读磁盘上的指纹，磁盘还不是新版就不重载、不消耗机会，下次心跳再看（BUG-6330）；
+// - storage 记录已为该指纹 reload 过 → 不再重复 reload（防浏览器没真正换上时无限循环）；
 // - 正在 Netflix 逐句回放录制 → 跳过（reload 会杀掉 offscreen 录制，等录完下次查词再说）。
 // BUG-1079：latch 不再是「永久静默」——每次心跳仍重新比对（决策抽成 self-update.js 的
-// 纯状态机）：已 reload 过仍不一致 = 自更新失效（用户从别的目录加载 / 磁盘没刷成 /
-// 浏览器拒绝 reload），落 chrome.storage.local.fushiUpdateStale {remote, local} 供
-// action-popup 显示「需手动重载」提示 + 图标角标；恢复一致时清除 stale 与角标。
+// 纯状态机）：已 reload 过仍不一致（浏览器拒绝 reload），或磁盘持续不是新版（用户从别的目录
+// 加载，reason='wrong-dir'）= 自更新失效，落 chrome.storage.local.fushiUpdateStale
+// {remote, local, reason?} 供 action-popup 提示 + 图标角标；恢复一致时清除 stale 与角标。
 // app 当前 UI 语言（status 响应 `locale` / 查词响应 `appLocale`）落 chrome.storage.local.appLocale，
 // i18n.js 默认「跟随 Fushi」读它。同值不重复写（storage.onChanged 会惊动所有页面）。
 let lastAppLocale = null;
@@ -686,11 +697,25 @@ async function maybeSelfReload(data) {
     const remote = data && data.extensionBuild;
     const local = FUSHI_DEFAULTS.build;
     const st = await chrome.storage.local.get(
-        ['fushiReloadedForBuild', 'fushiUpdateStale']);
-    const decision = self.FUSHI_SELF_UPDATE.decide(
+        ['fushiReloadedForBuild', 'fushiUpdateStale', 'fushiDiskPending']);
+    const decide = async (disk) => self.FUSHI_SELF_UPDATE.decide(
         // 批量制卡进行中（Netflix 录制 / YouTube 队列）都先不重载：reload 会把循环拦腰斩断。
-        remote, local, st.fushiReloadedForBuild, (await isOffscreenRecording()) || !!fushiYtBatch);
+        remote, local, st.fushiReloadedForBuild,
+        (await isOffscreenRecording()) || !!fushiYtBatch, disk);
+    let decision = await decide();
+    if (decision.action === 'probe') {
+      decision = await decide({
+        build: await readDiskBuild(), pending: st.fushiDiskPending, now: Date.now(),
+      });
+    }
+    if (decision.action === 'wait') {
+      if (decision.pending !== st.fushiDiskPending) {
+        await chrome.storage.local.set({ fushiDiskPending: decision.pending });
+      }
+      return;
+    }
     if (decision.action === 'clear') {
+      if (st.fushiDiskPending) await chrome.storage.local.remove(['fushiDiskPending']);
       if (st.fushiUpdateStale) {
         await chrome.storage.local.remove(['fushiUpdateStale']);
         refreshUpdateBadge();
@@ -699,7 +724,7 @@ async function maybeSelfReload(data) {
     }
     if (decision.action === 'stale') {
       const prev = st.fushiUpdateStale;
-      if (!prev || prev.remote !== remote || prev.local !== local) {
+      if (!prev || prev.remote !== remote || prev.local !== local || prev.reason !== decision.stale.reason) {
         await chrome.storage.local.set({ fushiUpdateStale: decision.stale });
       }
       refreshUpdateBadge();

@@ -411,6 +411,8 @@
   "conn_state_offline_detail": "Buka Fushi → Pengaturan → Pencarian → aktifkan “Server Fushi API”, lalu periksa lagi.",
   "upd_stale_title": "Pembaruan otomatis tidak berlaku",
   "upd_stale_detail": "Fushi menyertakan ekstensi yang lebih baru ({remote}); buka chrome://extensions dan tekan “Muat ulang” pada ekstensi ini. Saat ini dimuat: {local}.",
+  "upd_wrong_dir_title": "Folder ini tidak dikelola Fushi; pilih ulang",
+  "upd_wrong_dir_detail": "Folder ekstensi ini tidak berisi versi yang diterbitkan Fushi ({remote}), jadi memuat ulang tidak akan memperbaruinya. Di chrome://extensions, hapus ekstensi ini, tekan “Muat yang belum dibuka”, lalu pilih folder yang ditampilkan di halaman ekstensi browser Fushi. Saat ini dimuat: {local}.",
   "upd_unknown_build": "tidak diketahui",
   "upd_dev_copy_title": "Salinan pengembangan (tidak diperbarui otomatis)",
   "upd_dev_copy_detail": "Salinan ini tidak punya sidik jari konten (tidak diekstrak oleh pemasang Fushi) dan tidak akan mengikuti pembaruan Fushi secara otomatis.",
