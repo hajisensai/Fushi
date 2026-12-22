@@ -164,6 +164,7 @@ class _GamepadMenuDropdownState<T> extends State<GamepadMenuDropdown<T>> {
     // bound, so it must be set explicitly.
     final double menuHeight =
         MediaQuery.sizeOf(context).height * _kMenuMaxHeightFactor;
+    final double inlineControlHeight = fushiInlineControlHeight(context);
     final Widget menu = FushiDropdownMenu<T>(
       // Fill the bounding box (the parent, or the SizedBox below when a fixed
       // width is given) — matches the prior call sites' expandedInsets usage.
@@ -172,10 +173,15 @@ class _GamepadMenuDropdownState<T> extends State<GamepadMenuDropdown<T>> {
       inputDecorationTheme: widget.inline
           ? InputDecorationThemeData(
               isDense: true,
-              constraints: BoxConstraints.tightFor(
-                height: fushiInlineControlHeight(context),
+              constraints: BoxConstraints(minHeight: inlineControlHeight),
+              suffixIconConstraints: BoxConstraints(
+                minWidth: inlineControlHeight,
+                minHeight: inlineControlHeight,
               ),
-              contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 4,
+              ),
             )
           : null,
       initialSelection: widget.selected,
@@ -211,7 +217,12 @@ class _GamepadMenuDropdownState<T> extends State<GamepadMenuDropdown<T>> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Text(e.label, maxLines: 2, softWrap: true),
+        Text(
+          e.label,
+          maxLines: 2,
+          softWrap: true,
+          overflow: TextOverflow.ellipsis,
+        ),
         Text(
           subtitle,
           maxLines: 1,
@@ -354,13 +365,23 @@ class _GamepadMenuDropdownState<T> extends State<GamepadMenuDropdown<T>> {
   Widget _appleEntryLabel(BuildContext context, GamepadDropdownEntry<T> e) {
     final String? subtitle = widget.entrySubtitle?.call(e.value);
     if (subtitle == null || subtitle.isEmpty) {
-      return Text(e.label, maxLines: 2, softWrap: true);
+      return Text(
+        e.label,
+        maxLines: 2,
+        softWrap: true,
+        overflow: TextOverflow.ellipsis,
+      );
     }
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: <Widget>[
-        Text(e.label, maxLines: 2, softWrap: true),
+        Text(
+          e.label,
+          maxLines: 2,
+          softWrap: true,
+          overflow: TextOverflow.ellipsis,
+        ),
         Text(
           subtitle,
           maxLines: 1,
@@ -460,6 +481,7 @@ class _GamepadMenuDropdownState<T> extends State<GamepadMenuDropdown<T>> {
                 text,
                 maxLines: 2,
                 softWrap: true,
+                overflow: TextOverflow.ellipsis,
                 style: tokens.type.listTitle,
               ),
             ),
@@ -502,19 +524,14 @@ class _GamepadMenuDropdownState<T> extends State<GamepadMenuDropdown<T>> {
       style: OutlinedButton.styleFrom(
         alignment: Alignment.centerLeft,
         minimumSize: Size(0, inlineHeight ?? (capsule ? 40 : 48)),
-        // 行内：钉成 [fushiInlineControlHeight]（40），与同排搜索胶囊等高——
-        // 否则 listTitle 字号 + rowVertical 内边距会把它撑到 48。
-        maximumSize: inlineHeight == null
-            ? null
-            : Size(double.infinity, inlineHeight),
         tapTargetSize: inlineHeight == null
             ? null
             : MaterialTapTargetSize.shrinkWrap,
         padding: EdgeInsetsDirectional.only(
           start: 16,
           end: 12,
-          top: inlineHeight != null ? 0 : tokens.spacing.rowVertical,
-          bottom: inlineHeight != null ? 0 : tokens.spacing.rowVertical,
+          top: inlineHeight != null ? 4 : tokens.spacing.rowVertical,
+          bottom: inlineHeight != null ? 4 : tokens.spacing.rowVertical,
         ),
         // 与并排的填充式输入框同色（对话框里升一级，见 fushiMd3FieldFill）。
         backgroundColor: fushiMd3FieldFill(context),
@@ -532,7 +549,7 @@ class _GamepadMenuDropdownState<T> extends State<GamepadMenuDropdown<T>> {
               text,
               maxLines: inlineHeight != null ? 1 : 2,
               softWrap: true,
-              overflow: inlineHeight != null ? TextOverflow.ellipsis : null,
+              overflow: TextOverflow.ellipsis,
               style: tokens.type.listTitle,
             ),
           ),
@@ -543,7 +560,10 @@ class _GamepadMenuDropdownState<T> extends State<GamepadMenuDropdown<T>> {
     );
     return inlineHeight == null
         ? md3
-        : SizedBox(height: inlineHeight, child: md3);
+        : ConstrainedBox(
+            constraints: BoxConstraints(minHeight: inlineHeight),
+            child: md3,
+          );
   }
 
   /// 撑满父级的表单式触发器（2026-11 M3E）：M3 filled text field 同款——上两角
@@ -573,6 +593,7 @@ class _GamepadMenuDropdownState<T> extends State<GamepadMenuDropdown<T>> {
                 value ?? '',
                 maxLines: 2,
                 softWrap: true,
+                overflow: TextOverflow.ellipsis,
                 style: tokens.type.listTitle.copyWith(
                   color: hasValue ? cs.onSurface : quiet,
                 ),
@@ -587,13 +608,18 @@ class _GamepadMenuDropdownState<T> extends State<GamepadMenuDropdown<T>> {
                     style: context.fushiType.bodySmall.copyWith(
                       color: open ? cs.primary : quiet,
                     ),
-                    child: Text(label, maxLines: 1),
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
                   if (value != null)
                     Text(
                       value,
                       maxLines: 2,
                       softWrap: true,
+                      overflow: TextOverflow.ellipsis,
                       style: tokens.type.listTitle.copyWith(
                         color: hasValue ? cs.onSurface : quiet,
                       ),
@@ -662,6 +688,7 @@ class _GamepadMenuDropdownState<T> extends State<GamepadMenuDropdown<T>> {
       entry.label,
       maxLines: 2,
       softWrap: true,
+      overflow: TextOverflow.ellipsis,
       style: tokens.type.listTitle.copyWith(
         color: foreground,
         fontWeight: selected ? FontWeight.w600 : FontWeight.w500,

@@ -304,15 +304,19 @@ class _LookupHistoryCollageRowState extends State<LookupHistoryCollageRow> {
       excludeSemantics: true,
       child: Container(
         key: const ValueKey<String>('lookup_history_row_count'),
-        height: 20,
-        padding: const EdgeInsets.symmetric(horizontal: 7),
+        constraints: const BoxConstraints(minHeight: 20),
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
         decoration: ShapeDecoration(shape: const StadiumBorder(), color: fill),
-        child: LookupHistoryCountLabel(
-          count: widget.dictionaryCount,
-          iconSize: 12,
-          color: fg,
-          style: (tt.labelSmall ?? const TextStyle()).copyWith(
-            fontWeight: FontWeight.w600,
+        child: Center(
+          widthFactor: 1,
+          heightFactor: 1,
+          child: LookupHistoryCountLabel(
+            count: widget.dictionaryCount,
+            iconSize: 12,
+            color: fg,
+            style: (tt.labelSmall ?? const TextStyle()).copyWith(
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ),
       ),

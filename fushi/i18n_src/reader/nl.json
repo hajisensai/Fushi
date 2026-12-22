@@ -241,6 +241,7 @@
   "reader_stats_last_7_days": "Afgelopen 7 dagen",
   "reader_stats_lookups": "Opzoekingen $n",
   "reader_stats_pages_per_hour": "$n pagina's/u",
+  "reader_stats_paused_hint": "Leesstatistieken gepauzeerd. Tik om te hervatten",
   "reader_stats_position": "Leespositie",
   "reader_stats_position_book": "Boek",
   "reader_stats_position_chapter": "Hoofdstuk",

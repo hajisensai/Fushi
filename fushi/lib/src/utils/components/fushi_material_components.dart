@@ -1228,7 +1228,7 @@ class FushiSearchField extends StatelessWidget {
         large
             ? ConstrainedBox(
                 constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-                child: Center(widthFactor: 1, child: action),
+                child: Center(widthFactor: 1, heightFactor: 1, child: action),
               )
             : action,
     ];
@@ -1288,8 +1288,12 @@ class FushiSearchField extends StatelessWidget {
           height: 1.25,
           leadingDistribution: TextLeadingDistribution.even,
         );
+    final double largeHeight = math.max(
+      kFushiSearchFieldLargeHeight,
+      textLineHeight(context, text) + 12.0,
+    );
     return SizedBox(
-      height: kFushiSearchFieldLargeHeight,
+      height: largeHeight,
       child: TextField(
         key: fieldKey,
         controller: controller,
@@ -1299,6 +1303,7 @@ class FushiSearchField extends StatelessWidget {
         textAlignVertical: TextAlignVertical.center,
         decoration: InputDecoration(
           isDense: true,
+          constraints: BoxConstraints(minHeight: largeHeight),
           hintText: hintText,
           hintStyle: text.copyWith(color: cs.onSurfaceVariant),
           filled: !eink,
@@ -1357,7 +1362,11 @@ class FushiSearchField extends StatelessWidget {
           suffixIconConstraints: const BoxConstraints(
             minHeight: kFushiSearchFieldLargeHeight,
           ),
-          contentPadding: const EdgeInsetsDirectional.only(end: 16),
+          contentPadding: const EdgeInsetsDirectional.only(
+            end: 16,
+            top: 4,
+            bottom: 4,
+          ),
         ),
         keyboardType: keyboardType,
         autocorrect: _autocorrect,
@@ -1433,6 +1442,13 @@ class FushiSearchField extends StatelessWidget {
           // fushiMd3FieldDecoration 认出前缀放大镜后给全圆角、surfaceContainerHigh
           // 填充、静止无描边、聚焦 2px 主色（墨水屏保留描边）。内边距收回 40 高
           // 的工具条尺度（helper 的搜索默认内边距是给更高的独立搜索框的）。
+          final TextStyle fieldStyle = fushiFieldTextStyle(
+            tokens.type.listTitle,
+          );
+          final double regularHeight = math.max(
+            kFushiSearchFieldHeight,
+            textLineHeight(context, fieldStyle) + 12.0,
+          );
           final InputDecoration decoration =
               fushiMd3FieldDecoration(
                 context,
@@ -1442,16 +1458,19 @@ class FushiSearchField extends StatelessWidget {
                   // 占位符与正文同字号、只换颜色（M3 规格；与 BUG-2973 对
                   // FushiTextField 的修法同一口径）：小一号的占位符在竖直居中的
                   // 单行里按基线对齐，会比正文偏下。
-                  hintStyle: fushiFieldTextStyle(tokens.type.listTitle)
-                      .copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
+                  hintStyle: fieldStyle.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                   prefixIcon: leading == null
                       ? const FushiIcon(
                           FushiIcons.search,
                           size: kFushiSearchFieldIconSize,
                         )
                       : FushiSearchLeading(child: leading!),
+                  prefixIconConstraints: BoxConstraints(
+                    minWidth: 48,
+                    minHeight: regularHeight,
+                  ),
                   suffixIcon: trailing.isEmpty
                       ? null
                       : Row(mainAxisSize: MainAxisSize.min, children: trailing),
@@ -1459,6 +1478,7 @@ class FushiSearchField extends StatelessWidget {
                     minWidth: 32,
                     minHeight: 32,
                   ),
+                  constraints: BoxConstraints(minHeight: regularHeight),
                 ),
               )!.copyWith(
                 contentPadding: const EdgeInsets.symmetric(
@@ -1467,7 +1487,7 @@ class FushiSearchField extends StatelessWidget {
                 ),
               );
           return SizedBox(
-            height: kFushiSearchFieldHeight,
+            height: regularHeight,
             child: TextField(
               key: fieldKey,
               controller: controller,
@@ -1475,7 +1495,7 @@ class FushiSearchField extends StatelessWidget {
               autofocus: autofocus,
               // 行距上下均分：bodyLarge 1.5 倍行高按比例分配时字形落在行盒
               // 中线下方约 2px（见 [fushiFieldTextStyle]）。
-              style: fushiFieldTextStyle(tokens.type.listTitle),
+              style: fieldStyle,
               textAlignVertical: TextAlignVertical.center,
               decoration: decoration,
               keyboardType: keyboardType,
@@ -3009,7 +3029,7 @@ class FushiModalSheetFrame extends StatelessWidget {
         if (title != null)
           Text(
             title!,
-            maxLines: 1,
+            maxLines: 2,
             overflow: TextOverflow.ellipsis,
             style: tokens.type.listTitle.copyWith(fontWeight: FontWeight.w600),
           ),
@@ -8358,12 +8378,17 @@ class FushiCompactSearchRow extends StatelessWidget {
     // 前缀放大镜 → iOS 搜索胶囊：SF 放大镜、36 高、聚焦强调色内环），见
     // [_buildApple]。
     if (isGlassDesign(context)) return _buildApple(context, keyboardSuffix);
+    final TextStyle fieldStyle = fushiFieldTextStyle(tokens.type.listTitle);
+    final double rowHeight = math.max(
+      44.0,
+      textLineHeight(context, fieldStyle) + 12.0,
+    );
     return FushiCard(
       color: tokens.surfaces.search,
-      borderRadius: const BorderRadius.all(Radius.circular(22)),
+      borderRadius: BorderRadius.all(Radius.circular(rowHeight / 2)),
       padding: const EdgeInsets.symmetric(horizontal: 4),
       child: SizedBox(
-        height: 44,
+        height: rowHeight,
         child: Row(
           children: <Widget>[
             if (onClose != null)
@@ -8380,14 +8405,14 @@ class FushiCompactSearchRow extends StatelessWidget {
                 focusNode: focusNode,
                 // 正文行距上下均分（[fushiFieldTextStyle]）；占位符与正文同字号、
                 // 只换颜色——小一号的占位符按基线对齐到正文上，比框中线偏下
-                // （同 BUG-2973）。行盒在 44 高的行里竖直居中。
-                style: fushiFieldTextStyle(tokens.type.listTitle),
+                // （同 BUG-2973）。行盒在 44 起跳的行里竖直居中并随大字号长高。
+                style: fieldStyle,
                 textAlignVertical: TextAlignVertical.center,
                 decoration: InputDecoration(
                   hintText: hintText,
-                  hintStyle: fushiFieldTextStyle(
-                    tokens.type.listTitle,
-                  ).copyWith(color: tokens.type.listSubtitle.color),
+                  hintStyle: fieldStyle.copyWith(
+                    color: tokens.type.listSubtitle.color,
+                  ),
                   isDense: true,
                   contentPadding: const EdgeInsets.symmetric(horizontal: 8),
                   // 嵌在卡片里的无框输入：不吃全局输入框主题的填充底。
@@ -8428,8 +8453,8 @@ extension on FushiCompactSearchRow {
   /// 胶囊旁的 plain 图标键。fieldKey / closeButtonKey / 焦点节点与 MD3 同一套。
   Widget _buildApple(BuildContext context, Widget? keyboardSuffix) {
     final FushiAppleColors apple = appleColorsOf(context);
-    return SizedBox(
-      height: 44,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 44),
       child: Row(
         children: <Widget>[
           Expanded(

@@ -227,7 +227,7 @@ SYMBOLS: list[tuple[str, str, str | None, str | None, str]] = [
     ("mic", "mic", "mic_none", "mic", "麦克风"),
     ("pictureInPicture", "picture_in_picture_alt", "picture_in_picture_alt_outlined", "picture_in_picture_alt", "画中画"),
     ("cast", "cast", "cast", "cast", "投屏"),
-    ("pauseCircle", "pause_circle", "pause_circle_outline", "pause_circle", "暂停（圆）"),
+    ("pauseCircle", "pause_circle", "pause_circle_outline", "pause_circle_filled", "暂停（圆）"),
     ("stepBackward", "arrow_left", "arrow_left", "arrow_left", "逐帧后退（小三角）"),
     ("stepForward", "arrow_right", "arrow_right", "arrow_right", "逐帧前进（小三角）"),
     ("slowMotion", "slow_motion_video", "slow_motion_video", "slow_motion_video", "减速 / 慢放"),

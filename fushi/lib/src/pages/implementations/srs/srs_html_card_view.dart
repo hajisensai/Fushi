@@ -822,9 +822,10 @@ class _Painter {
       );
     }
     double grow(SrsHtmlNode n) => n is SrsHtmlBlock ? n.style.flexGrow : 0;
-    // 有伸展项时，不伸展的项按内容宽占位（CSS 的 flex 项不会被压到比内容还窄，伸展项吃掉
-    // 剩余空间）；没有伸展项时各项可收缩（长文字换行）。
+    // 有伸展项时，不伸展的项按内容宽占位（伸展项吃掉剩余空间），但至多一整行宽——
+    // 再宽就折行，不撑破这一行；没有伸展项时各项可收缩（长文字换行）。
     final bool anyGrow = items.any((SrsHtmlNode n) => grow(n) > 0);
+    final double itemMax = math.max(0, cw - colGap * (items.length - 1));
     return Row(
       mainAxisAlignment: main(),
       crossAxisAlignment: cross(column: false),
@@ -838,7 +839,10 @@ class _Painter {
               child: _node(items[i], cw),
             )
           else if (anyGrow)
-            _node(items[i], cw, shrink: true)
+            ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: itemMax),
+              child: _node(items[i], cw, shrink: true),
+            )
           else
             Flexible(child: _node(items[i], cw, shrink: true)),
         ],
@@ -1116,23 +1120,45 @@ class _FlowViewState extends State<_FlowView> {
       }
     }
     final SrsHtmlStyle s = flow.style;
+    final bool noWrap =
+        s.whiteSpace == SrsHtmlWhiteSpace.nowrap ||
+        s.whiteSpace == SrsHtmlWhiteSpace.pre;
     final Widget paragraph = Text.rich(
       TextSpan(children: spans),
       textAlign: p.textAlign(s.textAlign),
       style: p.textStyle(s),
-      softWrap:
-          s.whiteSpace != SrsHtmlWhiteSpace.nowrap &&
-          s.whiteSpace != SrsHtmlWhiteSpace.pre,
+      softWrap: !noWrap,
       textScaler: TextScaler.noScaling,
       locale: p.locale,
     );
+    // 不换行的段落（`<pre>` / `white-space: nowrap`）比容器宽时横向可滚。外层 Row 只
+    // 负责短段落按 text-align 摆位；不用 LayoutBuilder——行内盒子按 IntrinsicWidth 收宽，
+    // 问到它就抛异常。
+    final Widget content = noWrap
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: switch (s.textAlign) {
+              SrsHtmlTextAlign.center => MainAxisAlignment.center,
+              SrsHtmlTextAlign.right => MainAxisAlignment.end,
+              _ => MainAxisAlignment.start,
+            },
+            children: <Widget>[
+              Flexible(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: paragraph,
+                ),
+              ),
+            ],
+          )
+        : paragraph;
     return MetaData(
       metaData: SrsLookupTextData(
         full.toString(),
         segments: segments,
         rubySpans: rubySpans,
       ),
-      child: paragraph,
+      child: content,
     );
   }
 }

@@ -82,7 +82,7 @@ function instantiate(shellSource, { continuous }) {
     },
   };
   const document = {
-    documentElement: { style: {}, clientHeight: VIEWPORT_H, clientWidth: 1000 },
+    documentElement: { style: { getPropertyValue: () => '' }, clientHeight: VIEWPORT_H, clientWidth: 1000 },
     scrollingElement: null,
     body: { clientWidth: 1000, clientHeight: VIEWPORT_H },
     caretRangeFromPoint: () => null,

@@ -52,6 +52,8 @@ class ReaderEngineConfig {
     required this.initialFragment,
     required this.chromeTopInset,
     required this.chromeBottomInset,
+    this.chromeLeftInset = 0,
+    this.chromeRightInset = 0,
     required this.dartPageWidth,
     required this.dartPageHeight,
     required this.marginTop,
@@ -149,6 +151,8 @@ class ReaderEngineConfig {
   // ── 版面几何 ──────────────────────────────────────────────────────
   final double chromeTopInset;
   final double chromeBottomInset;
+  final double chromeLeftInset;
+  final double chromeRightInset;
   final double? dartPageWidth;
   final double? dartPageHeight;
   final double marginTop;
@@ -236,6 +240,8 @@ class ReaderEngineConfig {
     'initialFragment': initialFragment,
     'chromeTopInset': chromeTopInset,
     'chromeBottomInset': chromeBottomInset,
+    'chromeLeftInset': chromeLeftInset,
+    'chromeRightInset': chromeRightInset,
     'dartPageWidth': dartPageWidth?.round(),
     'dartPageHeight': dartPageHeight?.round(),
     'marginTop': marginTop,

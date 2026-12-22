@@ -50,6 +50,7 @@ const page = '<!doctype html><html><head><meta charset="utf-8">' +
   'window.addEventListener("unhandledrejection", function(e) { window.__errors.push("unhandled:" + e.reason); });' +
   'window.fushiReader = {' +
   '  _reanchorPending: false,' +
+  '  _syncContinuousHeight: function() {},' +
   '  isVertical: function() { return false; },' +
   '  notifyRestoreComplete: function() {},' +
   '  clearSearchHighlight: function() {},' +

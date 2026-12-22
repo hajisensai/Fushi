@@ -2122,32 +2122,36 @@ WidgetSpan srsRubyWidgetSpan({
   return WidgetSpan(
     alignment: PlaceholderAlignment.baseline,
     baseline: TextBaseline.alphabetic,
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        SrsNoBaseline(
-          child: tag(
+    child: FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: AlignmentDirectional.bottomCenter,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          SrsNoBaseline(
+            child: tag(
+              Text(
+                reading,
+                style: rubyStyle.copyWith(height: 1.25),
+                maxLines: 1,
+                softWrap: false,
+                textScaler: TextScaler.noScaling,
+              ),
+              isRuby: true,
+            ),
+          ),
+          tag(
             Text(
-              reading,
-              style: rubyStyle.copyWith(height: 1.1),
+              base,
+              style: baseStyle,
               maxLines: 1,
               softWrap: false,
               textScaler: TextScaler.noScaling,
             ),
-            isRuby: true,
+            isRuby: false,
           ),
-        ),
-        tag(
-          Text(
-            base,
-            style: baseStyle,
-            maxLines: 1,
-            softWrap: false,
-            textScaler: TextScaler.noScaling,
-          ),
-          isRuby: false,
-        ),
-      ],
+        ],
+      ),
     ),
   );
 }

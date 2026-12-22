@@ -3572,7 +3572,12 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
       button(3, t.srs_rating_good, SrsRatingTone.good),
       if (!twoButtons) button(4, t.srs_rating_easy, SrsRatingTone.easy),
     ];
-    return Row(key: key, spacing: tokens.spacing.gap, children: buttons);
+    final bool narrow = MediaQuery.sizeOf(context).width < 400;
+    return Row(
+      key: key,
+      spacing: narrow ? math.min(4.0, tokens.spacing.gap) : tokens.spacing.gap,
+      children: buttons,
+    );
   }
 }
 
@@ -3606,30 +3611,38 @@ class SrsRatingButton extends StatelessWidget {
     final bool enabled = onPressed != null;
     final Color disabledBackground = scheme.onSurface.withValues(alpha: 0.12);
     final Color disabledForeground = scheme.onSurface.withValues(alpha: 0.38);
+    final bool narrow = MediaQuery.sizeOf(context).width < 400;
+    final double hPad = narrow ? 4 : 8;
     Widget content(Color fg) => Column(
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         if (interval.isNotEmpty)
-          Text(
-            interval,
-            style: context.fushiType.labelMedium.copyWith(
-              color: fg.withValues(alpha: 0.8),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              interval,
+              style: context.fushiType.labelMedium.copyWith(
+                color: fg.withValues(alpha: 0.8),
+              ),
+              maxLines: 1,
+              softWrap: false,
             ),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
           ),
-        Text(
-          label,
-          style: context.fushiType.labelLargeEmphasized.copyWith(color: fg),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            label,
+            style: context.fushiType.labelLargeEmphasized.copyWith(color: fg),
+            maxLines: 1,
+            softWrap: false,
+          ),
         ),
       ],
     );
     final Widget button = FushiSkinSwitch(
       apple: (_) => FushiPlainButton(
         onPressed: onPressed,
-        semanticLabel: label,
+        semanticLabel: interval.isEmpty ? label : '$label, $interval',
         borderRadius: BorderRadius.circular(
           _SrsReviewPageState._kBarButtonHeightApple / 2,
         ),
@@ -3639,7 +3652,7 @@ class SrsRatingButton extends StatelessWidget {
             minHeight: _SrsReviewPageState._kBarButtonHeightApple,
           ),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            padding: EdgeInsets.symmetric(horizontal: hPad, vertical: 4),
             child: Center(child: content(c.foreground)),
           ),
         ),
@@ -3662,14 +3675,15 @@ class SrsRatingButton extends StatelessWidget {
           maximumSize: const WidgetStatePropertyAll<Size>(
             Size(double.infinity, double.infinity),
           ),
-          padding: const WidgetStatePropertyAll<EdgeInsetsGeometry>(
-            EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          padding: WidgetStatePropertyAll<EdgeInsetsGeometry>(
+            EdgeInsets.symmetric(horizontal: hPad, vertical: 6),
           ),
         ),
         child: content(enabled ? c.foreground : disabledForeground),
       ),
     );
-    // 按钮自带评价词，悬停不再弹重复的文字 + 快捷键提示（用户 11-20）。
+    // 按钮自带评价词（FittedBox 保全显、不截断），悬停不再弹重复 tooltip（用户 11-20；
+    // srs_pages_test.dart:1878 守卫 srs-rate-* 内不含 FushiTooltip）。
     return FushiPressScale(enabled: onPressed != null, child: button);
   }
 }

@@ -1113,12 +1113,16 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
             ],
           ),
         );
-        // 主目标下面放得下几行其余目标就列几行（其余目标是小行）。
+        // 主目标下面放得下几行其余目标就列几行（其余目标是小行，行高随 textScaler）。
+        final double goalRowHeight = math.max(
+          _kTodayGoalRowHeight,
+          homeWidgetLineExtent(context, caption).ceilToDouble() + 4,
+        );
         final int rows = dense
             ? 0
             : math.min(
                 others.length,
-                ((box.maxHeight - _kTodayGoalHeadHeight) / _kTodayGoalRowHeight)
+                ((box.maxHeight - _kTodayGoalHeadHeight) / goalRowHeight)
                     .floor(),
               );
         // 只有主目标：整块等比缩到格子里（矮格不裁掉大字 / 环）。
@@ -1139,7 +1143,7 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
             const SizedBox(height: 6),
             for (final StudyGoalProgress g in others.take(rows))
               SizedBox(
-                height: _kTodayGoalRowHeight,
+                height: goalRowHeight,
                 child: _todayGoalRow(
                   tokens,
                   g,
@@ -1339,21 +1343,32 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
         final HomeWidgetStyle? style = HomeWidgetStyle.maybeOf(context);
         final Color muted = style?.muted ?? tokens.surfaces.onVariant;
         final double height = box.maxHeight;
+        final double lineExtent = homeWidgetLineExtent(
+          context,
+          tokens.type.metadata,
+        ).ceilToDouble();
+        final double overviewRowHeight = math.max(
+          _kTodayOverviewRowHeight,
+          lineExtent + 14,
+        );
+        final double goalRowHeight = math.max(
+          _kTodayGoalRowHeight,
+          lineExtent + 4,
+        );
+        final double moreHeight = math.max(
+          _kTodayOverviewMoreHeight,
+          lineExtent + 2,
+        );
         // 至少两行（或仅有的一行）带进度条、连同「还有 N 个」放得下才带条；否则
         // 去掉进度条多列几行（只剩一行 + 「还有 7 个」读不出全貌）。
         final bool bar =
             height >=
-            _kTodayOverviewRowHeight * math.min(goals.length, 2) +
-                (goals.length > 2 ? _kTodayOverviewMoreHeight : 0);
-        final double rowHeight = bar
-            ? _kTodayOverviewRowHeight
-            : _kTodayGoalRowHeight;
+            overviewRowHeight * math.min(goals.length, 2) +
+                (goals.length > 2 ? moreHeight : 0);
+        final double rowHeight = bar ? overviewRowHeight : goalRowHeight;
         int shown = goals.length;
         if (goals.length * rowHeight > height) {
-          shown = math.max(
-            1,
-            ((height - _kTodayOverviewMoreHeight) / rowHeight).floor(),
-          );
+          shown = math.max(1, ((height - moreHeight) / rowHeight).floor());
         }
         final int more = goals.length - shown;
         final bool showLanguage = studyGoalsSharedLanguage(goals) == null;
@@ -1380,13 +1395,14 @@ extension _HomeWidgetCells on _HomeDashboardPageState {
                 ),
               if (more > 0)
                 SizedBox(
-                  height: _kTodayOverviewMoreHeight,
+                  height: moreHeight,
                   child: Align(
                     alignment: AlignmentDirectional.centerStart,
                     child: Text(
                       t.widget_label_goals_more(n: more),
                       key: const ValueKey<String>('home-today-overview-more'),
                       maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: tokens.type.metadata.copyWith(
                         color: muted,
                         fontWeight: FontWeight.w600,

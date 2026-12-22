@@ -241,6 +241,7 @@
   "reader_stats_last_7_days": "Son 7 gün",
   "reader_stats_lookups": "Aramalar $n",
   "reader_stats_pages_per_hour": "$n sayfa/sa",
+  "reader_stats_paused_hint": "Okuma istatistikleri duraklatıldı. Sürdürmek için dokunun",
   "reader_stats_position": "Okuma konumu",
   "reader_stats_position_book": "Kitap",
   "reader_stats_position_chapter": "Bölüm",

@@ -302,6 +302,7 @@ void main() {
     testWidgets('未区分带画在自己那一截，没有覆盖也没有吞掉真实阅读面那一截', (WidgetTester tester) async {
       // 9 时：EPUB 600000（下 2/3）+ 未区分 300000（上 1/3），全天最高柱 ⇒ 满高。
       final StatHourlyChartPainter painter = StatHourlyChartPainter(
+        textScaler: TextScaler.noScaling,
         bands: <StatHourlyBand>[
           StatHourlyBand(
             values: List<int>.filled(kStatHourlyBuckets, 0)..[9] = 600000,

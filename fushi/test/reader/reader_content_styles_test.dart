@@ -935,12 +935,12 @@ void main() {
       final String css = ReaderContentStyles.css(settings: settings);
       expect(css, contains('column-gap: 22px !important;'));
       expect(css, isNot(contains('column-gap: calc(')));
-      // 横排 turn 轴=scrollLeft；content-box 宽 = page-width 扣左右 padding(margin)，
-      // perpendicular 的 padding-top/bottom(含 chrome inset)不入列宽。
+      // 横排 turn 轴=scrollLeft；content-box 宽 = page-width 扣左右 padding(margin +
+      // chrome-left/right-inset) 并夹字号地板（与 verticalColumnWidthCss / JS 同源）。
       expect(
         css,
         contains(
-          'column-width: calc(var(--page-width, 100vw) - var(--reader-margin-left, ${settings.marginLeft}vw) - var(--reader-margin-right, ${settings.marginRight}vw))',
+          'column-width: ${ReaderContentStyles.horizontalColumnWidthCss(marginLeftVw: settings.marginLeft, marginRightVw: settings.marginRight, fontSizePx: settings.fontSize.round())}',
         ),
       );
     });
@@ -972,29 +972,29 @@ void main() {
       // gap 仍固定常量（单量纲不变式）。
       expect(css, contains('column-gap: 22px !important;'));
       // 根因修复断言：column-width 必须均分成子列宽 (content-box − (N−1)·22px)/N，
-      // 绝不再是整页 content-box（否则实际列数被压回 1 列，回归失效）。
-      final String base =
-          'calc(var(--page-width, 100vw) - var(--reader-margin-left, ${settings.marginLeft}vw) - var(--reader-margin-right, ${settings.marginRight}vw))';
+      // 且子列宽地板与 JS getScrollContext 的字号下限对齐。
+      final int fontFloor = settings.fontSize.round();
+      final String base = ReaderContentStyles.horizontalColumnWidthCss(
+        marginLeftVw: settings.marginLeft,
+        marginRightVw: settings.marginRight,
+        fontSizePx: fontFloor,
+      );
       expect(
         css,
         contains(
-          'column-width: max(1px, calc(($base - 22px) / 2)) !important;',
+          'column-width: max(${fontFloor}px, calc(($base - 22px) / 2)) !important;',
         ),
         reason: 'N=2：子列宽 = (content-box − 22px)/2，浏览器才排下 2 列',
       );
       // 防回归：绝不能退回「整页 content-box 当 column-width」的坏结构。
       expect(
         css,
-        isNot(
-          contains(
-            'column-width: calc(var(--page-width, 100vw) - var(--reader-margin-left, ${settings.marginLeft}vw) - var(--reader-margin-right, ${settings.marginRight}vw)) !important;',
-          ),
-        ),
+        isNot(contains('column-width: $base !important;')),
         reason: '整页列宽会把 column-count:N 压成 1 列 → 每页列数失效（旧 bug）',
       );
     });
 
-    test('TODO-1285 单双页=自动（无窗口信息时单页）：无 column-count、列宽仍整页（字节等价）', () async {
+    test('TODO-1285 单双页=自动（无窗口信息时单页）：无 column-count、列宽仍整页', () async {
       final FushiDatabase db = FushiDatabase.forTesting(
         NativeDatabase.memory(),
       );
@@ -1009,14 +1009,14 @@ void main() {
         isNot(contains('column-count:')),
         reason: '单页不发 column-count',
       );
-      // 单列列宽仍是整页 content-box（不被 max(1px,...) 包裹）——零回归。
-      expect(
-        css,
-        contains(
-          'column-width: calc(var(--page-width, 100vw) - var(--reader-margin-left, ${settings.marginLeft}vw) - var(--reader-margin-right, ${settings.marginRight}vw)) !important;',
-        ),
+      // 单列列宽仍是整页 content-box（不再被除以 N）。
+      final String base = ReaderContentStyles.horizontalColumnWidthCss(
+        marginLeftVw: settings.marginLeft,
+        marginRightVw: settings.marginRight,
+        fontSizePx: settings.fontSize.round(),
       );
-      expect(css, isNot(contains('max(1px, calc(')));
+      expect(css, contains('column-width: $base !important;'));
+      expect(css, isNot(contains(' / 2))')));
     });
 
     // 单双页（2026-11-07）：竖排双页是对开（一屏右页 + 左页，column-wrap），不再是
@@ -1159,30 +1159,33 @@ void main() {
         contains('pointer-events: none !important;'),
         reason: '覆盖条不得拦截选词/点按',
       );
-      // 四边 border 宽必须与 body padding 逐项一致（== 泄露带宽度）；BUG-3518：行尾一侧（横排右）
-      // 让出一个列间距给悬挂标点，与 body clip-path 同一表达式。
+      // TODO-1285：横排翻页轴为 X（左右遮相邻列，行尾让出 columnGapPx 给悬挂标点、
+      // 行首让出 8px 对称字形余量且不侵入 --chrome-left/right-inset）；Y 交叉轴无相邻列，
+      // 仅遮 --chrome-top/bottom-inset，释放上下用户页边距给注音/着重号/上下伸字形。
+      final String leftInset =
+          'calc(var(--reader-margin-left, ${settings.marginLeft}vw) + var(--chrome-left-inset, 0px))';
+      final String rightInset =
+          'calc(var(--reader-margin-right, ${settings.marginRight}vw) + var(--chrome-right-inset, 0px))';
+      expect(
+        css,
+        contains('border-top-width: var(--chrome-top-inset, 0px) !important;'),
+      );
       expect(
         css,
         contains(
-          'border-top-width: calc(var(--reader-margin-top, ${settings.marginTop}vh) + var(--chrome-top-inset, 0px)) !important;',
+          'border-right-width: max(var(--chrome-right-inset, 0px), calc($rightInset - ${ReaderLayoutDefaults.columnGapPx}px)) !important;',
         ),
       );
       expect(
         css,
         contains(
-          'border-right-width: max(0px, calc(var(--reader-margin-right, ${settings.marginRight}vw) - ${ReaderLayoutDefaults.columnGapPx}px)) !important;',
+          'border-bottom-width: var(--chrome-bottom-inset, 0px) !important;',
         ),
       );
       expect(
         css,
         contains(
-          'border-bottom-width: calc(var(--reader-margin-bottom, ${settings.marginBottom}vh) + var(--chrome-bottom-inset, 0px)) !important;',
-        ),
-      );
-      expect(
-        css,
-        contains(
-          'border-left-width: var(--reader-margin-left, ${settings.marginLeft}vw) !important;',
+          'border-left-width: max(var(--chrome-left-inset, 0px), calc($leftInset - 8px)) !important;',
         ),
       );
       // 覆盖条色 == 页背景色（不透明覆盖泄露文字）。
@@ -1191,9 +1194,10 @@ void main() {
       expect(css, contains('z-index: 2147483000 !important;'));
     });
 
-    // BUG-3518：悬挂标点（两端对齐关时注入 hanging-punctuation）挂在栏尾之外，落在被裁的页边距带里。
-    // 行尾一侧（竖排下、横排右）的裁边与遮罩条都让出一个列间距；两端对齐开（不悬挂）时照旧裁满。
-    test('BUG-3518 行尾一侧让出一个列间距给悬挂标点', () async {
+    // BUG-3518：悬挂标点（两端对齐关时注入 hanging-punctuation）行尾释放完整列间距；
+    // 两端对齐开（不悬挂）时翻页轴两端保留对称 8px 字形溢出余量（远小于 22px 列间距，零相邻页泄露）；
+    // 竖排单条交叉轴（左右）仅裁剪硬件安全区，释放左右用户边距防止首列振假名/下划线被切。
+    test('BUG-3518 行尾让出列间距给悬挂标点、交叉轴释放用户页边距', () async {
       final FushiDatabase db = FushiDatabase.forTesting(
         NativeDatabase.memory(),
       );
@@ -1204,21 +1208,24 @@ void main() {
       const String gap = '${ReaderLayoutDefaults.columnGapPx}px';
       final String bottom =
           'calc(var(--reader-margin-bottom, ${settings.marginBottom}vh) + var(--chrome-bottom-inset, 0px))';
-      final String revealed = 'max(0px, calc($bottom - $gap))';
+      final String revealed =
+          'max(var(--chrome-bottom-inset, 0px), calc($bottom - $gap))';
+      final String justifiedBleed =
+          'max(var(--chrome-bottom-inset, 0px), calc($bottom - 8px))';
       String css = ReaderContentStyles.css(settings: settings);
       expect(css, contains('hanging-punctuation: allow-end'));
       expect(css, contains('border-bottom-width: $revealed !important;'));
       expect(
         css,
-        contains('$revealed var(--reader-margin-left'),
-        reason: 'body clip-path 的下边与遮罩条一致',
+        contains('$revealed var(--chrome-left-inset, 0px)'),
+        reason: 'body clip-path 的下边与遮罩条一致，且左侧交叉轴仅裁硬件安全区',
       );
       expect(
         css,
         contains(
-          'border-right-width: var(--reader-margin-right, ${settings.marginRight}vw) !important;',
+          'border-right-width: var(--chrome-right-inset, 0px) !important;',
         ),
-        reason: '竖排右侧不是行尾，照旧裁满',
+        reason: '竖排单条右侧为交叉轴，无相邻列，释放右边距防首列振假名/着重号被切',
       );
 
       await settings.setEnableTextJustification(true);
@@ -1226,8 +1233,8 @@ void main() {
       expect(css, isNot(contains('hanging-punctuation: allow-end')));
       expect(
         css,
-        contains('border-bottom-width: $bottom !important;'),
-        reason: '不悬挂时行尾一侧照旧裁满',
+        contains('border-bottom-width: $justifiedBleed !important;'),
+        reason: '两端对齐时翻页轴行尾保留对称 8px 字形溢出余量（仍在 22px 列间距内零泄露）',
       );
     });
 
@@ -1664,30 +1671,39 @@ void main() {
       'paginated body clips top/bottom inset bands via clip-path inset',
       () async {
         final ReaderSettings settings = await _defaultSettings();
-        // Default is paginated mode.
+        // Default is paginated mode (vertical-rl).
         final String css = ReaderContentStyles.css(settings: settings);
-        // TODO-792：分页 clip-path 从「只裁 chrome inset」扩成「裁到正文内容盒(=全 padding，四边
-        // 各含 margin/chrome/F)」，一举裁掉 notch 滚入文字 + 相邻页/列在留白区的露出(bleed)。
+        // TODO-810：翻页轴上下保 notch 与相邻列裁剪，交叉轴左右仅裁硬件安全区。
         expect(
           css,
-          contains('clip-path: inset(calc('),
-          reason: '分页 body clip-path 必须裁到正文内容盒（inset 用 calc 含 padding 表达式）',
+          contains('clip-path: inset(max(var(--chrome-top-inset, 0px),'),
+          reason: '竖排分页 body clip-path 必须在顶部 notch 与相邻列带硬裁',
         );
         expect(
           css,
-          contains('var(--chrome-top-inset, 0px))'),
-          reason: 'clip 顶边须含 chrome-top（防 notch 滚入），且并入 margin（裁相邻页露出）',
+          contains('var(--chrome-top-inset, 0px)'),
+          reason: 'clip 顶边须含 chrome-top（防 notch 滚入）',
         );
         expect(
           css,
-          contains('var(--chrome-bottom-inset, 0px))'),
+          contains('var(--chrome-bottom-inset, 0px)'),
           reason: 'clip 底边须含 chrome-bottom',
+        );
+        expect(
+          css,
+          contains('var(--chrome-left-inset, 0px)'),
+          reason: 'clip 左边须含 chrome-left（横屏安全区）',
+        );
+        expect(
+          css,
+          contains('var(--chrome-right-inset, 0px)'),
+          reason: 'clip 右边须含 chrome-right（横屏安全区）',
         );
       },
     );
 
     test(
-      'continuous body clips top/bottom inset bands via clip-path inset',
+      'continuous body clips top/bottom/left/right inset bands via clip-path inset',
       () async {
         final FushiDatabase db = FushiDatabase.forTesting(
           NativeDatabase.memory(),
@@ -1701,10 +1717,12 @@ void main() {
         expect(
           css,
           contains(
-            'clip-path: inset(var(--chrome-top-inset, 0px) 0 var(--chrome-bottom-inset, 0px) 0) !important;',
+            'clip-path: inset(var(--chrome-top-inset, 0px) var(--chrome-right-inset, 0px) ',
           ),
-          reason: '连续 body 同样在顶/底 inset 带硬裁',
+          reason: '连续 body 同样在四边硬件安全区 / chrome inset 带硬裁',
         );
+        expect(css, contains('var(--chrome-bottom-inset, 0px)'));
+        expect(css, contains('var(--chrome-left-inset, 0px)) !important;'));
       },
     );
 
@@ -1720,9 +1738,12 @@ void main() {
         await settings.setWritingMode('vertical-rl');
 
         final String css = ReaderContentStyles.css(settings: settings);
-        // TODO-792：竖排分页 clip 现裁到内容盒（inset(calc(...)）——仍含 chrome inset 防 notch。
-        expect(css, contains('clip-path: inset(calc('));
-        expect(css, contains('var(--chrome-top-inset, 0px))'));
+        // TODO-810：竖排分页 clip 顶边下界为 chrome-top-inset 防 notch 滚入。
+        expect(
+          css,
+          contains('clip-path: inset(max(var(--chrome-top-inset, 0px),'),
+        );
+        expect(css, contains('var(--chrome-top-inset, 0px)'));
       },
     );
   });

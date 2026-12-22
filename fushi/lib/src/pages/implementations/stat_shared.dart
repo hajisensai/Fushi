@@ -612,6 +612,7 @@ Widget buildStatDailyDurationChartSection(
         builder: (BuildContext context, double progress) => CustomPaint(
           size: Size.infinite,
           painter: StatBarChartPainter(
+            textScaler: MediaQuery.textScalerOf(context),
             data: daily,
             barColor: chartColors.series,
             barRadius: tokens.radii.chipCorner,
@@ -1155,6 +1156,7 @@ Widget _buildStatHourlyChartSection(
           child: CustomPaint(
             size: Size.infinite,
             painter: StatHourlyChartPainter(
+              textScaler: MediaQuery.textScalerOf(context),
               bands: bands,
               barRadius: tokens.radii.chipCorner,
               labelColor: colorScheme.onSurfaceVariant,

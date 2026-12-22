@@ -3268,6 +3268,7 @@ class _FushiSegmentedButtonState<T> extends State<FushiSegmentedButton<T>> {
     );
     bool stacked = false;
     double widest = 0;
+    double tallest = 0;
     final TextScaler scaler = MediaQuery.textScalerOf(context);
     final TextDirection textDirection = Directionality.of(context);
     final List<FushiAppleSegmentData> appleSegments = <FushiAppleSegmentData>[];
@@ -3282,6 +3283,7 @@ class _FushiSegmentedButtonState<T> extends State<FushiSegmentedButton<T>> {
           maxLines: 1,
         )..layout();
         w = painter.width;
+        if (painter.height > tallest) tallest = painter.height;
         painter.dispose();
       }
       if (s.icon != null) {
@@ -3303,10 +3305,16 @@ class _FushiSegmentedButtonState<T> extends State<FushiSegmentedButton<T>> {
     final double intrinsic = segments.length * (widest + 28) + 4;
     // iOS 27 分段控件：轨道是 tertiarySystemFill 灰色全胶囊（[_appleSegmentTrack]），
     // 选中滑块由 [FushiAppleSegmentedControl] 自绘在文字**之下**（更亮的灰 /
-    // 浅色白胶囊）。高度：iOS 36、macOS 24；图标 + 文字叠排 iOS 50 / macOS 40。
-    final double height = stacked
+    // 浅色白胶囊）。最小高度：iOS 36、macOS 24；图标 + 文字叠排 iOS 50 / macOS 40；
+    // 大字号或折行时随内容自然长高，不再定高裁字。
+    final double baseHeight = stacked
         ? (compact ? 40 * macScale : 50)
         : (compact ? 24 * macScale : 36);
+    final double iconSize = compact ? 13 * macScale : 17;
+    final double minContentHeight = stacked
+        ? iconSize + 2 + tallest + 4
+        : tallest + 4;
+    final double height = math.max(baseHeight, minContentHeight);
     final Widget control = FushiAppleSegmentedControl(
       segments: appleSegments,
       selectedIndex: selectedIndex,
@@ -3315,13 +3323,13 @@ class _FushiSegmentedButtonState<T> extends State<FushiSegmentedButton<T>> {
           : null,
       notifyReselect: widget.notifyReselect,
       height: height,
-      iconSize: compact ? 13 * macScale : 17,
+      iconSize: iconSize,
       selectedStyle: selectedStyle,
       unselectedStyle: unselectedStyle,
     );
     final Widget track = _appleSegmentTrack(
       context,
-      radius: height / 2,
+      radius: 999,
       child: control,
     );
     final EdgeInsets? insets = widget.expandedInsets;
@@ -3417,7 +3425,8 @@ class _FushiSegmentedButtonState<T> extends State<FushiSegmentedButton<T>> {
           fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
           color: fg,
         ),
-        maxLines: 1,
+        maxLines: 2,
+        textAlign: TextAlign.center,
         overflow: TextOverflow.ellipsis,
         child: Padding(
           padding: EdgeInsets.symmetric(horizontal: padding),
@@ -3574,7 +3583,8 @@ class _FushiAppleSegmentedControlState
         ? null
         : Text(
             data.label!,
-            maxLines: 1,
+            maxLines: 2,
+            softWrap: true,
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
           );
@@ -3612,8 +3622,8 @@ class _FushiAppleSegmentedControlState
     // bounce 0.15，iOS 分段滑块的轻微弹性）；减少动态效果 / 墨水屏下
     // context.fushiMotion 给的是零时长的降级弹簧，滑块直接到位。
     final FushiSpringSpec slide = context.fushiMotion.spatialFast;
-    return SizedBox(
-      height: widget.height,
+    return ConstrainedBox(
+      constraints: BoxConstraints(minHeight: widget.height),
       child: LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) {
           final double width = constraints.maxWidth;
@@ -3629,8 +3639,8 @@ class _FushiAppleSegmentedControlState
             visualLefts.add(cursor);
             cursor += w;
           }
-          final double thumbHeight = math.max(0, widget.height - _inset * 2);
-          final double radius = thumbHeight / 2;
+          final double minInnerHeight = math.max(0, widget.height - _inset * 2);
+          final double radius = minInnerHeight / 2;
           // 逻辑段号 ↔ 视觉位置（RTL 镜像）。
           int visualOf(int index) => rtl ? count - 1 - index : index;
           int visualAt(double x) {
@@ -3685,21 +3695,26 @@ class _FushiAppleSegmentedControlState
                 local.dx <= left + visualWidths[visualOf(selected)];
           }
 
-          final Widget labels = Row(
-            textDirection: rtl ? TextDirection.rtl : TextDirection.ltr,
-            children: <Widget>[
-              for (int i = 0; i < count; i++)
-                SizedBox(
-                  width: logicalWidths[i],
-                  child: _buildCell(
-                    context,
-                    i,
-                    apple,
-                    selected: i == selected,
-                    radius: radius,
-                  ),
-                ),
-            ],
+          final Widget labels = ConstrainedBox(
+            constraints: BoxConstraints(minHeight: minInnerHeight),
+            child: IntrinsicHeight(
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                textDirection: rtl ? TextDirection.rtl : TextDirection.ltr,
+                children: <Widget>[
+                  for (int i = 0; i < count; i++)
+                    SizedBox(
+                      width: logicalWidths[i],
+                      child: _buildCell(
+                        context,
+                        i,
+                        apple,
+                        selected: i == selected,
+                      ),
+                    ),
+                ],
+              ),
+            ),
           );
           return RawGestureDetector(
             behavior: HitTestBehavior.opaque,
@@ -3765,7 +3780,6 @@ class _FushiAppleSegmentedControlState
               left: thumbLeft,
               width: thumbWidth,
               top: _inset,
-              height: thumbHeight,
               radius: radius,
               // 拖动中跟手（零时长），其余时候位置与宽度一起按弹簧插值。
               slideDuration: _dragCenter != null
@@ -3776,10 +3790,10 @@ class _FushiAppleSegmentedControlState
               visible: selected >= 0 && count > 0,
               restDecoration: _appleSegmentThumbDecoration(
                 context,
-                radius: radius,
+                radius: 999,
               ),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: _inset),
+                padding: const EdgeInsets.all(_inset),
                 child: labels,
               ),
             ),
@@ -3794,7 +3808,6 @@ class _FushiAppleSegmentedControlState
     int index,
     FushiAppleColors apple, {
     required bool selected,
-    required double radius,
   }) {
     final FushiAppleSegmentData data = widget.segments[index];
     final bool enabled = _enabled && data.enabled;
@@ -3816,7 +3829,7 @@ class _FushiAppleSegmentedControlState
       content = DecoratedBox(
         position: DecorationPosition.foreground,
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(radius + 3),
+          borderRadius: BorderRadius.circular(999),
           border: Border.all(color: apple.accent, width: 2),
         ),
         child: content,
@@ -3921,7 +3934,7 @@ class FushiAppleSelectionLens extends StatelessWidget {
     required this.left,
     required this.width,
     required this.top,
-    required this.height,
+    this.height,
     required this.radius,
     required this.slideDuration,
     required this.slideCurve,
@@ -3934,7 +3947,10 @@ class FushiAppleSelectionLens extends StatelessWidget {
   final double left;
   final double width;
   final double top;
-  final double height;
+
+  /// 滑块高度；为 null 时由非定位的 [child] 决定整体高度，滑块与透镜按
+  /// `top` / `bottom: top` 跟随实际渲染高度（分段折行或大字号长高时自动贴合）。
+  final double? height;
   final double radius;
   final Duration slideDuration;
   final Curve slideCurve;
@@ -3959,6 +3975,7 @@ class FushiAppleSelectionLens extends StatelessWidget {
         _appleLensAllowed(context) &&
         context.fushiMotion.spatialFast.duration > Duration.zero;
     final FushiSpringSpec press = context.fushiMotion.effectsFast;
+    final double? fixedHeight = height;
     return _AppleSegmentThumbMotion(
       left: left,
       width: width,
@@ -3967,29 +3984,52 @@ class FushiAppleSelectionLens extends StatelessWidget {
       lensAllowed: lensAllowed,
       lensHeld: held,
       builder: (double left, double width, double lens) {
+        final Widget thumbBody = IgnorePointer(
+          // 无透镜档：按住选中项 / 拖着滑块时滑块微缩到 0.95（iOS 27）。
+          // 透镜档由透镜放大接手，实色体不缩。
+          child: AnimatedScale(
+            scale: !lensAllowed && held ? 0.95 : 1,
+            duration: press.duration,
+            curve: press.curve,
+            child: Opacity(
+              opacity: (1 - lens * 1.2).clamp(0.0, 1.0),
+              child: DecoratedBox(decoration: restDecoration),
+            ),
+          ),
+        );
+        Widget buildLensIndicator(double lensHeight, double lensRadius) =>
+            AnimatedGlassIndicator(
+              velocity: 0,
+              itemCount: 1,
+              alignment: Alignment.centerLeft,
+              thickness: lens.clamp(0.0, 1.0),
+              quality: fushiGlassQuality(context, prominent: true),
+              indicatorColor: Colors.transparent,
+              isBackgroundIndicator: false,
+              paintBackground: false,
+              borderRadius: lensRadius,
+              exactOffset: left,
+              exactWidth: width,
+              expansion: EdgeInsets.symmetric(
+                horizontal: math.max(4, width * 0.08),
+                vertical: lensHeight * 0.16,
+              ),
+              settings: _appleSegmentLensSettings(context),
+              pinchStrength: 0.4,
+            );
         return Stack(
           clipBehavior: Clip.none,
+          alignment: Alignment.center,
           children: <Widget>[
             // 选中滑块（实色）：在内容层之下；透镜浮起时淡出。
             if (visible)
               Positioned(
                 left: left,
                 top: top,
+                bottom: fixedHeight == null ? top : null,
                 width: width,
-                height: height,
-                child: IgnorePointer(
-                  // 无透镜档：按住选中项 / 拖着滑块时滑块微缩到 0.95（iOS 27）。
-                  // 透镜档由透镜放大接手，实色体不缩。
-                  child: AnimatedScale(
-                    scale: !lensAllowed && held ? 0.95 : 1,
-                    duration: press.duration,
-                    curve: press.curve,
-                    child: Opacity(
-                      opacity: (1 - lens * 1.2).clamp(0.0, 1.0),
-                      child: DecoratedBox(decoration: restDecoration),
-                    ),
-                  ),
-                ),
+                height: fixedHeight,
+                child: thumbBody,
               )
             else
               const Positioned(
@@ -3999,7 +4039,7 @@ class FushiAppleSelectionLens extends StatelessWidget {
                 height: 0,
                 child: SizedBox.shrink(),
               ),
-            Positioned.fill(child: child),
+            if (fixedHeight != null) Positioned.fill(child: child) else child,
             // 液态玻璃透镜（iOS 26 / 27 按下 / 拖动 / 切换滑动时的放大镜）：库
             // [AnimatedGlassIndicator] 只画玻璃、不画实色体，叠在内容层**之上**
             // ——近乎无色、不模糊的折射透镜，文字透过它被放大折射，不会被盖住
@@ -4009,35 +4049,35 @@ class FushiAppleSelectionLens extends StatelessWidget {
               left: 0,
               right: 0,
               top: top,
-              height: height,
+              bottom: fixedHeight == null ? top : null,
+              height: fixedHeight,
               child: IgnorePointer(
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: <Widget>[
-                    if (visible && lens > 0.01)
-                      AnimatedGlassIndicator(
-                        velocity: 0,
-                        itemCount: 1,
-                        alignment: Alignment.centerLeft,
-                        thickness: lens.clamp(0.0, 1.0),
-                        quality: fushiGlassQuality(context, prominent: true),
-                        indicatorColor: Colors.transparent,
-                        isBackgroundIndicator: false,
-                        paintBackground: false,
-                        borderRadius: radius,
-                        exactOffset: left,
-                        exactWidth: width,
-                        expansion: EdgeInsets.symmetric(
-                          horizontal: math.max(4, width * 0.08),
-                          vertical: height * 0.16,
-                        ),
-                        settings: _appleSegmentLensSettings(context),
-                        pinchStrength: 0.4,
-                      )
-                    else
-                      const Positioned.fill(child: SizedBox.shrink()),
-                  ],
-                ),
+                child: visible && lens > 0.01
+                    ? (fixedHeight != null
+                          ? Stack(
+                              clipBehavior: Clip.none,
+                              children: <Widget>[
+                                buildLensIndicator(fixedHeight, radius),
+                              ],
+                            )
+                          : LayoutBuilder(
+                              builder: (BuildContext _, BoxConstraints box) {
+                                final double actualHeight =
+                                    box.maxHeight.isFinite
+                                    ? box.maxHeight
+                                    : radius * 2;
+                                return Stack(
+                                  clipBehavior: Clip.none,
+                                  children: <Widget>[
+                                    buildLensIndicator(
+                                      actualHeight,
+                                      actualHeight / 2,
+                                    ),
+                                  ],
+                                );
+                              },
+                            ))
+                    : const SizedBox.shrink(),
               ),
             ),
           ],

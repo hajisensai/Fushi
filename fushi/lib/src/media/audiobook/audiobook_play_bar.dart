@@ -308,6 +308,27 @@ const double _kCenterSlotMinWidth = 600;
 /// 就会盖住按钮行的下沿，点按钮底边会变成跳转进度。
 const double _kMiniPlayerScrubBandHeight = 14;
 
+/// M3E 悬浮迷你播放条实渲最小高度：上内边距 8 + 52px 播放 FAB + 底部波浪进
+/// 度带 14 = 74px（此前写死 72 导致挤压态预留比实渲矮，压到正文末行）。
+const double kAudiobookMiniPlayerExpressiveMinHeight = 74;
+
+/// 迷你播放条在当前 [textScaler] 下的实渲预留高度（与 [AudiobookMiniPlayer]
+/// 排版同源，默认 1.0x 返回 [baseExtent]，系统大字号时同步扩容避免遮字）。
+double audiobookMiniPlayerScaledExtent({
+  required double baseExtent,
+  TextScaler textScaler = TextScaler.noScaling,
+  bool expressive = true,
+}) {
+  final double textDriven = expressive
+      ? textScaler.scale(14) * 1.45 +
+            textScaler.scale(11) * 1.45 +
+            8 +
+            8 +
+            _kMiniPlayerScrubBandHeight
+      : textScaler.scale(14) * 1.45 + 36;
+  return math.max(baseExtent, textDriven.ceilToDouble());
+}
+
 /// 迷你播放器底边的进度线：点一下 / 横向拖动 = 在全书时间轴上定位，松手才 seek。
 /// 命中区是按钮行下方的整条留白带（线只有 3px），拖动期间显示拖到的位置而不是播放位置。
 class _ScrubbableProgress extends StatefulWidget {
@@ -847,7 +868,9 @@ class _AudiobookMiniPlayerState extends State<AudiobookMiniPlayer>
         ),
     ];
     return ConstrainedBox(
-      constraints: const BoxConstraints(minHeight: 72),
+      constraints: const BoxConstraints(
+        minHeight: kAudiobookMiniPlayerExpressiveMinHeight,
+      ),
       child: FushiFloatingPill(
         key: const ValueKey<String>('audiobook_mini_player'),
         color: bg,

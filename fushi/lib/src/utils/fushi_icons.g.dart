@@ -1076,7 +1076,7 @@ abstract final class FushiIcons {
     fontFamily: kFushiSymbolsFontFamily,
   );
 
-  /// 暂停（圆）：Symbols `pause_circle`（取代 Icons.pause_circle_outline / Icons.pause_circle）
+  /// 暂停（圆）：Symbols `pause_circle`（取代 Icons.pause_circle_outline / Icons.pause_circle_filled）
   static const IconData pauseCircle = IconData(
     0xe1a2,
     fontFamily: kFushiSymbolsFontFamily,
@@ -2553,7 +2553,7 @@ kFushiSymbolAppleMap = <int, (IconData, IconData)>{
     CupertinoIcons.person_crop_circle_badge_checkmark,
   ),
   0xe1a1: (CupertinoIcons.archivebox, CupertinoIcons.archivebox_fill),
-  0xe1a2: (CupertinoIcons.pause_circle, CupertinoIcons.pause_circle),
+  0xe1a2: (CupertinoIcons.pause_circle, CupertinoIcons.pause_circle_fill),
   0xe1b8: (CupertinoIcons.waveform, CupertinoIcons.waveform),
   0xe1bc: (CupertinoIcons.rectangle_stack, CupertinoIcons.rectangle_stack_fill),
   0xe1bd: (CupertinoIcons.square_grid_2x2, CupertinoIcons.square_grid_2x2_fill),

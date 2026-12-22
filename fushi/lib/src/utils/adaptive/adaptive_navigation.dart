@@ -4261,8 +4261,8 @@ class _FushiNavTile extends StatelessWidget {
       duration: duration,
       curve: FushiMotion.standard,
       width: double.infinity,
-      height: _kGlassSidebarRowHeight,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
+      constraints: const BoxConstraints(minHeight: _kGlassSidebarRowHeight),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: rowDecoration,
       child: Row(
         children: <Widget>[
@@ -4363,23 +4363,39 @@ class _FushiNavTile extends StatelessWidget {
         ],
       ),
     );
+    final TextStyle labelStyle = look != null
+        // 重设计侧栏：选中项的名字加大加粗（展开态才有文字）。
+        ? (textTheme.titleMedium ?? const TextStyle()).copyWith(
+            color: fg,
+            fontSize: selected ? 19 : 15,
+            fontWeight: selected ? FontWeight.w900 : FontWeight.w700,
+            letterSpacing: selected ? -0.4 : 0,
+          )
+        : (textTheme.labelLarge ?? const TextStyle()).copyWith(
+            color: fg,
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+          );
+    final double baseRowHeight = _materialRailRowHeight(dense: railDense);
+    final double rowHeight = math.max(
+      baseRowHeight,
+      textLineHeight(context, labelStyle) + 12,
+    );
     // 选中药丸撑满整行（2026-10-05 用户反馈「这个条的长度不对」）：旧实现药丸
     // 只包住图标 + 文字，而外层 InkWell 的悬停 / 焦点状态层是整行宽，选中项上
     // 就叠出一枚短的强调色药丸 + 一条更长的灰色底。现在两者同宽同圆角；选中时
-    // 药丸实底盖住其下的状态层，只剩一个指示器。
+    // 药丸实底盖住其下的状态层，只剩一个指示器。大字号下随文字行高自然长高，
+    // 不裁字。
     return AnimatedContainer(
       // 滑动指示器的终点读这一行的真实矩形。
       key: indicatorKey,
       duration: duration,
       curve: FushiMotion.standard,
       width: double.infinity,
-      height: _materialRailRowHeight(dense: railDense),
-      padding: const EdgeInsetsDirectional.only(start: 8, end: 24),
+      constraints: BoxConstraints(minHeight: rowHeight),
+      padding: const EdgeInsetsDirectional.fromSTEB(8, 6, 24, 6),
       decoration: BoxDecoration(
         color: selected ? pillColor : pillColor.withValues(alpha: 0),
-        borderRadius: BorderRadius.circular(
-          _materialRailRowHeight(dense: railDense) / 2,
-        ),
+        borderRadius: BorderRadius.circular(rowHeight / 2),
       ),
       child: Row(
         children: <Widget>[
@@ -4390,18 +4406,7 @@ class _FushiNavTile extends StatelessWidget {
               item.label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: look != null
-                  // 重设计侧栏：选中项的名字加大加粗（展开态才有文字）。
-                  ? (textTheme.titleMedium ?? const TextStyle()).copyWith(
-                      color: fg,
-                      fontSize: selected ? 19 : 15,
-                      fontWeight: selected ? FontWeight.w900 : FontWeight.w700,
-                      letterSpacing: selected ? -0.4 : 0,
-                    )
-                  : (textTheme.labelLarge ?? const TextStyle()).copyWith(
-                      color: fg,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                    ),
+              style: labelStyle,
             ),
           ),
         ],

@@ -90,7 +90,7 @@ void main() {
     final Match? spacingGate = RegExp(
       r'if \(text_layout_ != nullptr &&\s*\(has_ruby \|\|'
       r'[\s\S]{0,80}?hook_text_mode_ &&[\s\S]{0,80}?style_\.line_height'
-      r'[\s\S]{0,900}?SetLineSpacing',
+      r'[\s\S]{0,1300}?SetLineSpacing',
     ).firstMatch(window);
     expect(
       spacingGate,

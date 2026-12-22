@@ -390,10 +390,15 @@ int resolveFollowCueIndex({
 /// 最宽时间戳），又消除短视频的空隙、把宽度还给文本列。tabular figures 下每字位约 0.62em，
 /// 加一点余量并随字号缩放，设下界防极窄字号下列太窄。[effectiveFontSize] 传行内时间戳同源
 /// 的有效字号（渲染时时间戳用 `effectiveFontSize - 1`，故此处一致用 `-1` 折算字位宽）。
-double subtitleTimestampColumnWidth(double effectiveFontSize, bool hasHours) {
+double subtitleTimestampColumnWidth(
+  double effectiveFontSize,
+  bool hasHours, {
+  TextScaler textScaler = TextScaler.noScaling,
+}) {
   const double emPerChar = 0.62;
   final double chars = hasHours ? 7.2 : 5.0;
-  final double scaled = (effectiveFontSize - 1) * emPerChar * chars;
+  final double scaled =
+      textScaler.scale(effectiveFontSize - 1) * emPerChar * chars;
   final double floor = hasHours ? 52.0 : 36.0;
   return scaled < floor ? floor : scaled;
 }
@@ -482,6 +487,11 @@ typedef VideoSubtitleRowLayoutSignature = ({
   double fontSize,
   TextScaler scaler,
   String? fontFamily,
+  String? defaultFontFamily,
+  double? defaultLetterSpacing,
+  double? defaultWordSpacing,
+  FontWeight? defaultFontWeight,
+  bool m3eActionColumn,
   TextDirection direction,
   double timestampColumnWidth,
 });
@@ -991,6 +1001,11 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
   /// [didChangeDependencies] 里先同步一次再估算（`initState` 里读不了 context）。
   TextDirection _textDirection = TextDirection.ltr;
   TextScaler _textScaler = TextScaler.noScaling;
+  TextStyle _defaultTextStyle = const TextStyle();
+
+  /// M3E 列表上下渐隐是否开启（滚动极值处关闭，防止首句 / 末句被渐隐切暗）。
+  final ValueNotifier<({bool top, bool bottom})> _m3eEdgeFade =
+      ValueNotifier<({bool top, bool bottom})>((top: false, bottom: false));
 
   double get _fontScaleSteps => _kFontScaleSteps[_fontScaleIndex];
 
@@ -1009,8 +1024,11 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
   /// 短视频（无小时级时间戳）取窄列消除时间戳与文本间的「奇怪空隙」并把宽度还给文本列，
   /// 达到 1 小时才取宽列容下 `h:mm:ss`。配合时间戳 Text 单行不换行（`maxLines:1` /
   /// `softWrap:false`），列内容永不溢出到文本列。
-  double get _timestampColumnWidth =>
-      subtitleTimestampColumnWidth(_effectiveFontSize, _hasHourTimestamps);
+  double get _timestampColumnWidth => subtitleTimestampColumnWidth(
+    _effectiveFontSize,
+    _hasHourTimestamps,
+    textScaler: _textScaler,
+  );
 
   /// 行内字幕文本列的可用宽度（与 [_buildRow] 的实际布局同源，见 [subtitleRowTextWidth]）。
   double _rowTextWidth(double rowWidth, {bool favorited = false}) {
@@ -1072,11 +1090,13 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
   /// 换行结果跟着变，而 `itemExtentBuilder` 是硬约束——两者不同源会把长句裁掉
   /// （BUG-1034 的原始故障形态）。
   TextStyle _rowTextStyle({required bool bold, Color? color}) =>
-      subtitleTranscriptTextStyle(
-        color: color,
-        fontSize: _effectiveFontSize,
-        selected: bold,
-        fontFamily: widget.fontFamily,
+      _defaultTextStyle.merge(
+        subtitleTranscriptTextStyle(
+          color: color,
+          fontSize: _effectiveFontSize,
+          selected: bold,
+          fontFamily: widget.fontFamily,
+        ),
       );
 
   /// 一行**真实**高度（BUG-1034）。
@@ -1106,6 +1126,11 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
       fontSize: _effectiveFontSize,
       scaler: _textScaler,
       fontFamily: widget.fontFamily,
+      defaultFontFamily: _defaultTextStyle.fontFamily,
+      defaultLetterSpacing: _defaultTextStyle.letterSpacing,
+      defaultWordSpacing: _defaultTextStyle.wordSpacing,
+      defaultFontWeight: _defaultTextStyle.fontWeight,
+      m3eActionColumn: _m3eActionColumn,
       direction: _textDirection,
       timestampColumnWidth: _timestampColumnWidth,
     ));
@@ -1210,22 +1235,28 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     final double timestampHeight = _rowExtentCache.timestampLineHeight ??=
         _measureTextHeight(
           text: '0:00',
-          style: TextStyle(fontSize: _effectiveFontSize - 1),
+          style: _defaultTextStyle.merge(
+            TextStyle(fontSize: _effectiveFontSize - 1),
+          ),
           maxWidth: double.infinity,
         );
     if (_listLayout == VideoSubtitleListLayout.m3e) {
-      // M3E 行：行高 = max(时间戳胶囊高, 正文高, 收藏星) + 内边距；动作是叠层，
-      // 不占行高。胶囊高按渲染同款样式真量（[_m3eChipTextStyle]）。
+      // M3E 行：行高 = max(时间戳胶囊高, 正文高, 收藏星, 桌面动作列高) + 内边距。
+      // 胶囊高按渲染同款样式真量（[_m3eChipTextStyle]）。
       final double chip =
           _measureTextHeight(
             text: '0:00',
-            style: _m3eChipTextStyle(),
+            style: _defaultTextStyle.merge(_m3eChipTextStyle()),
             maxWidth: double.infinity,
             heightBehavior: _kM3eChipHeightBehavior,
           ) +
           _kM3eChipPadVertical;
       if (content < chip) content = chip;
       if (favorited && content < _m3eStarSize) content = _m3eStarSize;
+      if (_m3eActionColumn) {
+        final double actionHeight = _effectiveFontSize + 6;
+        if (content < actionHeight) content = actionHeight;
+      }
       return _kM3eRowPadVertical + content + _kM3eRowGap;
     }
     if (content < timestampHeight) content = timestampHeight;
@@ -1346,6 +1377,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
     onTeardown(
       () => HardwareKeyboard.instance.removeHandler(_handleHardwareKey),
     );
+    onTeardown(_m3eEdgeFade.dispose);
     _scheduleScrollToCurrentCue();
   }
 
@@ -1371,11 +1403,21 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
   void _syncLayoutEnvironment(BuildContext context) {
     _textDirection = Directionality.of(context);
     _textScaler = MediaQuery.textScalerOf(context);
+    _defaultTextStyle = DefaultTextStyle.of(context).style;
     // 行高缓存 key 带 M3E / 经典前缀，切换形态不必作废。
     _listLayout = VideoSubtitleJumpPanel.resolvedListLayout(
       context,
       layout: widget.layout,
     );
+  }
+
+  void _updateM3eEdgeFade(ScrollMetrics metrics) {
+    final bool fadeTop = metrics.pixels > 0.5;
+    final bool fadeBottom = metrics.maxScrollExtent - metrics.pixels > 0.5;
+    final ({bool top, bool bottom}) next = (top: fadeTop, bottom: fadeBottom);
+    if (_m3eEdgeFade.value != next) {
+      _m3eEdgeFade.value = next;
+    }
   }
 
   /// BUG-878：同步 Ctrl / ⌘ 修饰键状态（纯观察、恒返回 false 不消费按键，不干扰任何快捷键
@@ -2352,7 +2394,7 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
                 // 并入字幕列表收藏档——只在 favorites 档显示，让用户切到收藏档时一眼看到本
                 // 视频已收藏多少句（与列表条目数一致，复用同一 isCueFavorited 谓词）。
                 if (_filter == VideoSubtitleListFilter.favorites)
-                  Flexible(
+                  Expanded(
                     child: Padding(
                       padding: const EdgeInsets.only(left: 8, right: 4),
                       child: Text(
@@ -2748,25 +2790,58 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
                   behavior: HitTestBehavior.translucent,
                   onPointerSignal: _handleZoomWheel,
                   onPointerHover: _handleListShiftHover,
-                  // 列表区受面板约束（Expanded），上下各 16 渐隐，行不再溢出面板。
-                  child: ShaderMask(
-                    blendMode: BlendMode.dstIn,
-                    shaderCallback: (Rect rect) {
-                      final double h = rect.height <= 0 ? 1 : rect.height;
-                      final double edge = (16 / h).clamp(0.0, 0.5);
-                      return LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: const <Color>[
-                          Color(0x00000000),
-                          Color(0xFF000000),
-                          Color(0xFF000000),
-                          Color(0x00000000),
-                        ],
-                        stops: <double>[0, edge, 1 - edge, 1],
-                      ).createShader(rect);
+                  // 列表区受面板约束（Expanded），只在仍有内容可继续滚动的那一端
+                  // 加 16px 渐隐，避免首句 / 末句在滚动极值处被渐隐吃掉清晰度。
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: (ScrollNotification n) {
+                      _updateM3eEdgeFade(n.metrics);
+                      return false;
                     },
-                    child: body,
+                    child: NotificationListener<ScrollMetricsNotification>(
+                      onNotification: (ScrollMetricsNotification n) {
+                        _updateM3eEdgeFade(n.metrics);
+                        return false;
+                      },
+                      child: ValueListenableBuilder<({bool top, bool bottom})>(
+                        valueListenable: _m3eEdgeFade,
+                        builder:
+                            (
+                              BuildContext _,
+                              ({bool top, bool bottom}) fade,
+                              Widget? child,
+                            ) {
+                              if (!fade.top && !fade.bottom) {
+                                return child!;
+                              }
+                              return ShaderMask(
+                                blendMode: BlendMode.dstIn,
+                                shaderCallback: (Rect rect) {
+                                  final double h = rect.height <= 0
+                                      ? 1
+                                      : rect.height;
+                                  final double edge = (16 / h).clamp(0.0, 0.5);
+                                  return LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: <Color>[
+                                      fade.top
+                                          ? const Color(0x00000000)
+                                          : const Color(0xFF000000),
+                                      const Color(0xFF000000),
+                                      const Color(0xFF000000),
+                                      fade.bottom
+                                          ? const Color(0x00000000)
+                                          : const Color(0xFF000000),
+                                    ],
+                                    stops: <double>[0, edge, 1 - edge, 1],
+                                  ).createShader(rect);
+                                },
+                                child: child,
+                              );
+                            },
+                        child: body,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -2839,17 +2914,22 @@ class _VideoSubtitleJumpPanelState extends State<VideoSubtitleJumpPanel>
               icon: const FushiIcon(FushiIcons.remove, size: 18),
             ),
           ),
-          SizedBox(
-            width: 40,
-            child: Text(
-              '${(_fontScaleSteps * 100).round()}%',
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              softWrap: false,
-              style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                color: cs.onSurfaceVariant,
-                fontWeight: FontWeight.w600,
-                fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+          ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 40),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              child: Text(
+                '${(_fontScaleSteps * 100).round()}%',
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                softWrap: false,
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: cs.onSurfaceVariant,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: const <FontFeature>[
+                    FontFeature.tabularFigures(),
+                  ],
+                ),
               ),
             ),
           ),

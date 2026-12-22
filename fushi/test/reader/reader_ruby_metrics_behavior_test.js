@@ -99,15 +99,20 @@ function run(opts) {
   const rubies = specs.map((spec) => makeRuby(spec, opts));
   const measured = [];
   const styles = new Map();
-  for (const r of rubies) {
+  for (let idx = 0; idx < rubies.length; idx++) {
+    const r = rubies[idx];
+    const spec = specs[idx];
+    const rfs = spec.rfs !== undefined ? spec.rfs : opts.rfs;
+    const fs = spec.fs !== undefined ? spec.fs : opts.fs;
+    const fam = spec.fontFamily || 'X';
     // HXZ2hLIoCi: computed `ruby-position` of the ruby and `margin-block-end` of the
     // rt (px). Left unset by the older cases, which then carry no rect positions either.
     styles.set(r.ruby, {
-      fontSize: opts.fs + 'px', writingMode: opts.wm, fontStyle: 'normal', fontWeight: '400', fontFamily: 'X',
+      fontSize: fs + 'px', writingMode: opts.wm, fontStyle: 'normal', fontWeight: '400', fontFamily: fam,
       getPropertyValue: (k) => (k === 'ruby-position' ? opts.rubyPosition || '' : ''),
     });
     styles.set(r.rt, {
-      fontSize: opts.rfs + 'px', writingMode: opts.wm, fontStyle: 'normal', fontWeight: '400', fontFamily: 'X',
+      fontSize: rfs + 'px', writingMode: opts.wm, fontStyle: 'normal', fontWeight: '400', fontFamily: fam,
       getPropertyValue: (k) => {
         if (k !== 'margin-block-end') return '';
         const v = typeof opts.marginEnd === 'function' ? opts.marginEnd() : opts.marginEnd;
@@ -132,6 +137,9 @@ function run(opts) {
   const body = {
     getElementsByTagName: () => { probes++; return rubiesInBody ? rubies.map((r) => r.ruby) : []; },
   };
+  if (opts.bodyStyle) {
+    styles.set(body, opts.bodyStyle);
+  }
   const styleEl = { id: 'fushi-reader-style' };
   const sandbox = {
     window: { MutationObserver: FakeMutationObserver, fushiSelection },
@@ -416,5 +424,31 @@ assert.strictEqual(run({
   wm: 'vertical-rl', fs: 22, rfs: 11, canvas: hira, marginEnd: -2.2, rubyPosition: 'under',
   rubies: [{ rtRects: [vrect(362.9, 12)], baseRects: [vrect(363, 25)] }],
 }), '0.182', 'ruby-position under → model value only');
+
+// Prefer body-prose <ruby> matching body's computed font-family & font-size
+// over an earlier <h1> / decorative-font heading <ruby>.
+{
+  const heading = {
+    fs: 36, rfs: 16.2, fontFamily: 'HeadingDisplay',
+    rtRects: [{ width: 30, height: 36 }],
+    baseRects: [{ width: 60, height: 36 }],
+  };
+  const prose = {
+    fs: 22, rfs: 9.9, fontFamily: 'BodyMincho',
+    rtRects: [{ width: 11, height: 22 }],
+    baseRects: [{ width: 23, height: 22 }],
+  };
+  assert.strictEqual(run({
+    wm: 'vertical-rl', fs: 22, rfs: 9.9, canvas: hira,
+    bodyStyle: { fontFamily: 'BodyMincho', fontSize: '22px' },
+    rubies: [heading, prose],
+  }), '0.106', 'must calibrate from body-prose ruby, not heading display ruby');
+  // Falls back to the first valid ruby when none match body.
+  assert.strictEqual(run({
+    wm: 'vertical-rl', fs: 22, rfs: 9.9, canvas: hira,
+    bodyStyle: { fontFamily: 'OtherBody', fontSize: '22px' },
+    rubies: [prose],
+  }), '0.106', 'falls back to first valid ruby when no body-matching ruby exists');
+}
 
 console.log('all assertions passed');

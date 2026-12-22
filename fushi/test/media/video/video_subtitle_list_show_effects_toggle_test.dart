@@ -383,4 +383,69 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  // BUG-4794 回归：显式切到英文 locale，520px 经典收藏档下「All / Favorites」分段完整
+  // 可见（maxScrollExtent == 0，不再被截到剩余宽度一半），特效开关直接可点且在面板内，
+  // 收藏计数在右侧剩余空间内且不溢出。
+  testWidgets('BUG-4794: English classic favorites @520 shows full filter '
+      'segment and directly hittable effects toggle', (
+    WidgetTester tester,
+  ) async {
+    final AppLocale previousLocale = LocaleSettings.currentLocale;
+    LocaleSettings.setLocale(AppLocale.en);
+    addTearDown(() => LocaleSettings.setLocale(previousLocale));
+    await tester.binding.setSurfaceSize(const Size(1000, 900));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final VideoPlayerController controller = VideoPlayerController();
+    addTearDown(controller.dispose);
+    controller.setCues(_cues());
+    final List<bool> persisted = <bool>[];
+
+    await tester.pumpWidget(
+      _panel(
+        layout: VideoSubtitleListLayout.classic,
+        controller: controller,
+        initialShowEffects: false,
+        persisted: persisted,
+        initialFilter: VideoSubtitleListFilter.favorites,
+        isCueFavorited: (AudioCue c) => c.text == '普通台词一',
+        width: 520,
+      ),
+    );
+    await tester.pump();
+
+    final Rect panelRect = tester.getRect(find.byType(VideoSubtitleJumpPanel));
+    final Finder segmented = find.byType(
+      FushiSegmentedButton<VideoSubtitleListFilter>,
+    );
+    expect(segmented, findsOneWidget);
+    final ScrollableState scrollable = tester.state<ScrollableState>(
+      find.ancestor(of: segmented, matching: find.byType(Scrollable)).first,
+    );
+    expect(
+      scrollable.position.maxScrollExtent,
+      0,
+      reason: 'English filter segment at 520px must be fully visible',
+    );
+    final Rect segRect = tester.getRect(segmented);
+    expect(segRect.left >= panelRect.left, isTrue);
+    expect(segRect.right <= panelRect.right, isTrue);
+
+    final Finder toggle = find.byKey(_toggleKey);
+    expect(toggle.hitTestable(), findsOneWidget);
+    final Rect toggleRect = tester.getRect(toggle);
+    expect(
+      toggleRect.left >= segRect.right && toggleRect.right <= panelRect.right,
+      isTrue,
+      reason: 'toggle $toggleRect must sit cleanly between segment and edge',
+    );
+    await tester.tap(toggle);
+    await tester.pump();
+    expect(persisted, <bool>[true]);
+
+    final Finder count = find.text(t.video_favorite_count(count: 1));
+    expect(count, findsOneWidget);
+    expect(tester.getRect(count).right <= panelRect.right, isTrue);
+    expect(tester.takeException(), isNull);
+  });
 }

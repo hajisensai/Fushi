@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_pair_row.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
@@ -42,18 +43,28 @@ class FushiBottomActionBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final bool apple = isGlassDesign(context);
-    final List<Widget> trailing = <Widget>[];
-    for (int i = 0; i < actions.length; i++) {
-      if (i > 0) trailing.add(const SizedBox(width: 8));
-      trailing.add(actions[i]);
-    }
-    final Widget row = Row(
-      mainAxisAlignment: MainAxisAlignment.end,
-      children: <Widget>[
-        if (leading != null) Expanded(child: leading!) else const Spacer(),
-        ...trailing,
-      ],
+    final Widget trailingWrap = Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 8,
+      runSpacing: 8,
+      children: actions,
     );
+    final Widget? lead = leading;
+    final Widget row;
+    if (lead == null) {
+      // heightFactor: 1——放进 Scaffold.bottomNavigationBar 时高度约束是松弛满屏高，
+      // 不收缩的 Align 会把整条撑到全屏、盖住页面正文。
+      row = Align(
+        alignment: AlignmentDirectional.centerEnd,
+        heightFactor: 1,
+        child: trailingWrap,
+      );
+    } else if (actions.isEmpty) {
+      row = lead;
+    } else {
+      row = FushiPairRow(gap: 8, leading: lead, trailing: trailingWrap);
+    }
     final Widget? note = message;
     Widget content = note == null
         ? row

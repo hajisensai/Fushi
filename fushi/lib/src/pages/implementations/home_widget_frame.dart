@@ -195,6 +195,10 @@ class HomeWidgetFrame extends StatelessWidget {
     final TextStyle headerStyle = bare
         ? skin.sectionStyle(context, headerColor)
         : skin.headerStyle(context, headerColor);
+    final double headerHeight = math.max(
+      bare ? kHomeWidgetBareHeaderHeight : kHomeWidgetHeaderHeight,
+      homeWidgetLineExtent(context, headerStyle).ceilToDouble(),
+    );
     final Widget body = HomeWidgetStyle(
       tinted: fillTint,
       foreground: palette.foreground,
@@ -206,9 +210,7 @@ class HomeWidgetFrame extends StatelessWidget {
         children: <Widget>[
           if (showHeader) ...<Widget>[
             SizedBox(
-              height: bare
-                  ? kHomeWidgetBareHeaderHeight
-                  : kHomeWidgetHeaderHeight,
+              height: headerHeight,
               child: Row(
                 children: <Widget>[
                   // 封面架的分区标题不带图标（与封面左缘对齐）。

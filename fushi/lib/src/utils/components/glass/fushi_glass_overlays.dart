@@ -5,6 +5,7 @@ import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_pair_row.dart';
 import 'package:fushi/src/utils/components/menu_overlay_scroll_boundary.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -623,18 +624,18 @@ bool _isAlertButton(Widget w) =>
     w is ElevatedButton ||
     w is OutlinedButton;
 
-/// iOS 26 alert 的动作区：一个按钮撑满；两个按钮并排等宽；三个及以上竖排。
-/// 全部包在 [FushiAlertActionScope] 里，按钮自己画成 alert 胶囊。
+/// iOS 26 alert 的动作区：一个按钮撑满；两个按钮都放得下时并排等宽，任一文案
+/// 并排放不下就照真机 `UIAlertController` 改竖排（[FushiPairRow.equal]，按按钮自己
+/// 的固有宽判断）；三个及以上竖排。全部包在 [FushiAlertActionScope] 里，按钮自己
+/// 画成 alert 胶囊。
 Widget _glassAlertActions(BuildContext context, List<Widget> actions) {
   const double gap = 10;
   Widget layout;
   if (actions.length == 2) {
-    layout = Row(
-      children: <Widget>[
-        Expanded(child: actions[0]),
-        const SizedBox(width: gap),
-        Expanded(child: actions[1]),
-      ],
+    layout = FushiPairRow.equal(
+      gap: gap,
+      leading: actions[0],
+      trailing: actions[1],
     );
   } else {
     layout = Column(

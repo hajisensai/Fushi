@@ -8,6 +8,7 @@ library;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 import 'package:fushi/src/utils/components/apple/apple_text_style.dart';
 import 'package:fushi/src/utils/components/fushi_focusable.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -41,8 +42,8 @@ class AppleCapsuleButton extends StatelessWidget {
     final double k = FushiAppleMetrics.of(context).scale;
     final Color bg = background ?? c.fill;
     final Color fg = foreground ?? c.accent;
-    final double height = 30 * k;
-    final BorderRadius radius = BorderRadius.circular(height / 2);
+    final double minHeight = 30 * k;
+    final BorderRadius radius = FushiAppleRadii.of(context).capsuleRadius;
     final IconData? glyph = icon;
     return FushiPressScale(
       child: FushiFocusable(
@@ -54,8 +55,8 @@ class AppleCapsuleButton extends StatelessWidget {
           label: label,
           excludeSemantics: true,
           child: Container(
-            height: height,
-            padding: EdgeInsets.symmetric(horizontal: 12 * k),
+            constraints: BoxConstraints(minHeight: minHeight),
+            padding: EdgeInsets.symmetric(horizontal: 12 * k, vertical: 3 * k),
             decoration: BoxDecoration(color: bg, borderRadius: radius),
             child: Row(
               mainAxisSize: MainAxisSize.min,

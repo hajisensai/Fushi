@@ -98,6 +98,8 @@ final class ReaderViewportController {
 
   double _topInset = 0;
   double _bottomInset = 0;
+  double _leftInset = 0;
+  double _rightInset = 0;
 
   /// 系统安全区顶部 inset（notch / 状态栏 / 桌面沉浸标题栏）。
   double get topInset => _topInset;
@@ -105,12 +107,23 @@ final class ReaderViewportController {
   /// 系统安全区底部 inset（手势条）。
   double get bottomInset => _bottomInset;
 
-  /// 记下本帧的 `viewPadding`，返回上下 inset 是否变了。
+  /// 系统安全区左侧 inset（横屏刘海 / 挖孔 / 侧边手势区）。
+  double get leftInset => _leftInset;
+
+  /// 系统安全区右侧 inset（横屏刘海 / 挖孔 / 侧边手势区）。
+  double get rightInset => _rightInset;
+
+  /// 记下本帧的 `viewPadding`，返回四边安全区 inset 是否有变化。
   bool adoptSystemInsets(EdgeInsets viewPadding) {
     final bool changed =
-        viewPadding.top != _topInset || viewPadding.bottom != _bottomInset;
+        viewPadding.top != _topInset ||
+        viewPadding.bottom != _bottomInset ||
+        viewPadding.left != _leftInset ||
+        viewPadding.right != _rightInset;
     _topInset = viewPadding.top;
     _bottomInset = viewPadding.bottom;
+    _leftInset = viewPadding.left;
+    _rightInset = viewPadding.right;
     return changed;
   }
 
@@ -151,14 +164,16 @@ final class ReaderViewportController {
     );
   }
 
-  /// 两页之间的中缝在窗口里的 x（逻辑像素）：正文 content-box 的中线。WebView 铺满
-  /// 窗口，左右页边距是窗口宽的百分比，改边距（样式热下发）时跟着变。
-  double _spreadSpineX(ReaderSettings settings) {
-    final double width = _windowSize.width;
+  /// 两页之间的中缝在 [width] 宽的正文视口里的 x（逻辑像素）：正文 content-box 的中线。
+  /// 左右页边距是视口宽的百分比、叠加左右系统安全区，改边距或旋转时跟着变。铰链缝与
+  /// 卷页的书脊都取这一份。
+  double spreadSpineX(ReaderSettings settings, {required double width}) {
     final double marginLeftPx = width * math.max(0, settings.marginLeft) / 100;
     final double marginRightPx =
         width * math.max(0, settings.marginRight) / 100;
-    return marginLeftPx + (width - marginLeftPx - marginRightPx) / 2;
+    return marginLeftPx +
+        _leftInset +
+        (width - marginLeftPx - marginRightPx - _leftInset - _rightInset) / 2;
   }
 
   /// 窗口有竖向折痕时两页之间要让出的铰链缝（逻辑像素，`fushiHingeGutterPx`）；
@@ -167,7 +182,7 @@ final class ReaderViewportController {
     if (!_foldState.hasSpine) return 0;
     return fushiHingeGutterPx(
       fold: _foldState,
-      contentCenterX: _spreadSpineX(settings),
+      contentCenterX: spreadSpineX(settings, width: _windowSize.width),
     );
   }
 

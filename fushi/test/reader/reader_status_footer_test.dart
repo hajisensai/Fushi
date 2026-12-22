@@ -1226,6 +1226,27 @@ void main() {
       );
     });
 
+    test('the paused badge is wired into every place readouts can be', () {
+      // 拍板 AlLTnbhJ1o-hint：状态行、播放条右端、以及读数不在屏上时的独立图标，
+      // 三处都读同一个「需要手动恢复」。
+      expect(
+        'statsPaused: _studyClock.needsManualResume,'.allMatches(src),
+        hasLength(2),
+      );
+      expect(src.contains('paused: _studyClock.needsManualResume,'), isTrue);
+      final String badge = _slice(
+        src,
+        '  Widget _buildStatsPausedBadge() {',
+        '  // ── 常驻页眉 / 页脚',
+      );
+      expect(badge.contains('RepaintBoundary('), isTrue, reason: 'BUG-1692');
+      expect(
+        badge.contains('onPressed: _studyClock.toggleManualPause,'),
+        isTrue,
+      );
+      expect(src.contains('_buildStatsPausedBadge(),'), isTrue);
+    });
+
     test('footer yields to the squeeze bar that already carries its numbers '
         '(BUG-2467)', () {
       // 预留与绘制两处都走同一个吸收判据，否则又回到「预留 28px 却画在底栏后面」
