@@ -6,6 +6,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart' show SrsKdf;
 import 'package:fushi_srs/fushi_srs.dart'
     show SrsCore, SrsCoreException, SrsKernelOp;
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:path/path.dart' as p;
 
 /// 独立本地文件备份。只在导出前读一次锁定根；不打包主库、插件、凭据。
@@ -161,9 +162,7 @@ abstract final class LockedMusicBackup {
       // 锁定目录自己可以是链接（用户选的就是它）；里面的链接不跟。
       final String real = Directory(root).resolveSymbolicLinksSync();
       if (p.isWithin(real, archive)) throw const FormatException();
-      for (final FileSystemEntity entity in Directory(
-        real,
-      ).listSync(recursive: true, followLinks: false)) {
+      for (final FileSystemEntity entity in listTreeSync(real)) {
         if (entity is Directory) continue;
         if (entity is! File ||
             FileSystemEntity.typeSync(entity.path, followLinks: false) !=

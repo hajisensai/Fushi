@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/sync/locked_music_backup.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsCore, SrsKernelOp;
@@ -101,9 +102,7 @@ Future<Uint8List> _craft(
 
 /// 解出来的全部文件：`/` 分隔的相对路径 → 正文。
 Map<String, String> _tree(String root) => <String, String>{
-  for (final File file in Directory(
-    root,
-  ).listSync(recursive: true).whereType<File>())
+  for (final File file in listTreeSync(root).whereType<File>())
     p.split(p.relative(file.path, from: root)).join('/'): file
         .readAsStringSync(),
 };

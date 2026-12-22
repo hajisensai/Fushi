@@ -487,7 +487,7 @@ void main() {
           <String, Object?>{'candidate': '$source:x1'},
         );
         expect(
-          _build('source-remove', <String>['g1', source]).path,
+          _build('source-remove', <String>['g1', source, '--yes']).path,
           '/api/admin/game/games/g1/sources/$source',
         );
       }
