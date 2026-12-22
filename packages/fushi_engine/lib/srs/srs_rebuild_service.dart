@@ -143,16 +143,6 @@ Map<String, Object?> srsRebuildReviewJson(SrsRebuildReview r) =>
       ],
     };
 
-/// 请求里点名的（或确认的）那一份不是现在这份：发现的重建库换了，或看过之后内容 / 作者变了。要重新看过再来。
-class SrsRebuildChanged implements Exception {
-  const SrsRebuildChanged();
-
-  @override
-  String toString() =>
-      'the rebuilt review library is not the one that was reviewed; '
-      'look at the status again';
-}
-
 /// 已有任务在跑。
 class SrsRebuildInProgress implements Exception {
   const SrsRebuildInProgress();
@@ -208,6 +198,13 @@ class SrsRebuildService {
   SrsRebuildManifest? _found;
   String? _foundAt;
 
+  /// [found] 是对着哪份库发现的。
+  SrsRebuildTarget? get foundFor => _found == null ? null : _foundFor;
+  SrsRebuildTarget? _foundFor;
+
+  /// 在跑的任务开着的库：取消时丢的是它的暂存，不是界面此刻那份库的。
+  SrsDbStore? _working;
+
   /// 等用户看过的（跟到 [found] 之前核对出来的）；[found] 换了就没有了。
   SrsRebuildReview? get review => switch (_job.end) {
     SrsRebuildEnded(outcome: final SrsRebuildReview r)
@@ -228,47 +225,63 @@ class SrsRebuildService {
     _onChanged?.call();
   }
 
-  /// 另建一份、核对、切换（做到一半的接着做）。已有任务在跑抛 [SrsRebuildInProgress]。
-  Future<SrsRebuildEnd> start() => _begin(
+  /// 给 [at] 这份库另建一份、核对、切换（做到一半的接着做）。已有任务在跑抛 [SrsRebuildInProgress]。
+  Future<SrsRebuildEnd> start(SrsRebuildTarget at) => _begin(
     SrsRebuildAction.rebuild,
+    at,
     (SrsLibraryRebuild r) async => r.rebuild(),
   );
 
-  /// 跟到重建库 [collection]（调用方看到的那一份：与此刻 [found] 的不是同一份就抛 [SrsRebuildChanged]）。[reviewed]：用户看过
+  /// [at] 这份库跟到重建库 [collection]（调用方看到的那一份：与此刻 [found] 的不是同一份就抛 [SrsRebuildChanged]）。[reviewed]：用户看过
   /// 并确认了的 [SrsRebuildReview.code]，只对那一次看到的算数；不带 = 有要看的就停下来。
-  Future<SrsRebuildEnd> follow(String collection, {String? reviewed}) {
+  Future<SrsRebuildEnd> follow(
+    SrsRebuildTarget at,
+    String collection, {
+    String? reviewed,
+  }) {
     final SrsRebuildManifest? m = _found;
     if (m == null) throw const SrsRebuildNothingFound();
     if (m.collection != collection ||
+        _foundFor != at ||
         (reviewed != null && reviewed != review?.code)) {
       throw const SrsRebuildChanged();
     }
     return _begin(
       SrsRebuildAction.follow,
+      at,
       (SrsLibraryRebuild r) => r.receive(m, reviewed: reviewed),
     );
   }
 
   Future<SrsRebuildEnd> _begin(
     SrsRebuildAction action,
+    SrsRebuildTarget at,
     Future<SrsRebuildOutcome> Function(SrsLibraryRebuild rebuild) body,
   ) {
     if (_job.running) throw const SrsRebuildInProgress();
     _set(SrsRebuildJob(action: action, running: true));
-    final Future<SrsRebuildEnd> f = _drive(action, body);
+    final Future<SrsRebuildEnd> f = _drive(action, at, body);
     _task = f.then<void>((_) {});
     return f;
   }
 
   Future<SrsRebuildEnd> _drive(
     SrsRebuildAction action,
+    SrsRebuildTarget at,
     Future<SrsRebuildOutcome> Function(SrsLibraryRebuild rebuild) body,
   ) async {
     SrsRebuildEnd end;
     bool switched = false;
     try {
       final SrsRebuildOutcome o = await _run(
-        body,
+        (SrsLibraryRebuild r) async {
+          // 排队等同步锁期间换了配置 / 换了库：这一次是对着原来那份确认的。
+          if (srsRebuildTargetOf(r.store) != at)
+            throw const SrsRebuildChanged();
+          if (_job.cancelling) return const SrsRebuildBusy();
+          _working = r.store;
+          return body(r);
+        },
         onProgress: (SrsRebuildProgress p) {
           if (!_job.running) return;
           _set(
@@ -285,7 +298,15 @@ class SrsRebuildService {
       end = SrsRebuildEnded(o);
       switched = o is SrsRebuildSwitched;
       if (switched) _forget();
-      if (o is SrsRebuildFollow) _found = o.manifest;
+      final SrsRebuildManifest? other = switch (o) {
+        SrsRebuildFollow(:final SrsRebuildManifest manifest) ||
+        SrsRebuildReview(:final SrsRebuildManifest manifest) => manifest,
+        _ => null,
+      };
+      if (other != null) {
+        _found = other;
+        _foundFor = at;
+      }
     } on Object catch (e, stack) {
       // 取消时暂存的那份已经丢掉，正在跑的一步自然做不下去，不是出错。
       if (!_job.cancelling) _onError?.call(e, stack);
@@ -296,18 +317,19 @@ class SrsRebuildService {
       end = const SrsRebuildCancelled();
       try {
         // 取消的那一刻可能正要新建一份：再丢一次。
-        await srsAbortRebuild(await _openStore());
+        if (_working case final SrsDbStore s) await srsAbortRebuild(s);
       } on Object catch (e, stack) {
         _onError?.call(e, stack);
       }
     }
+    _working = null;
     _task = null;
     _set(SrsRebuildJob(action: action, end: end));
     return end;
   }
 
-  /// 取消在跑的任务，或丢掉以前做到一半留下的；原库不受影响。
-  Future<void> cancel() async {
+  /// 取消在跑的任务，或丢掉 [at] 这份库以前做到一半留下的；原库不受影响。
+  Future<void> cancel(SrsRebuildTarget at) async {
     if (_job.running) {
       _set(
         SrsRebuildJob(
@@ -317,27 +339,31 @@ class SrsRebuildService {
           progress: _job.progress,
         ),
       );
+      if (_working case final SrsDbStore s) await srsAbortRebuild(s);
+      return;
     }
-    await srsAbortRebuild(await _openStore());
+    final SrsDbStore s = await _openStore();
+    if (srsRebuildTargetOf(s) != at) throw const SrsRebuildChanged();
+    await srsAbortRebuild(s);
   }
 
-  /// 换回保留着的旧库 [collection]。
-  Future<void> revert(String collection) async {
+  /// [at] 这份库换回保留着的旧库 [collection]。
+  Future<void> revert(SrsRebuildTarget at, String collection) async {
     if (_job.running) throw const SrsRebuildInProgress();
     await _exclusive(
-      () async => srsRevertRebuild(await _openStore(), collection),
+      () async => srsRevertRebuild(await _openStore(), at, collection),
     );
     _forget();
     _job = const SrsRebuildJob();
     _onChanged?.call();
   }
 
-  /// 用户确认后删掉保留着的旧库（[collection] 为 null = 全部）；返回删了几份。
-  Future<int> discard([String? collection]) async {
+  /// 用户确认后删掉 [at] 这份库保留着的旧库 [collections]（给他看过的那些）；返回删了几份。
+  Future<int> discard(SrsRebuildTarget at, List<String> collections) async {
     if (_job.running) throw const SrsRebuildInProgress();
     late int n;
     await _exclusive(() async {
-      n = await srsDiscardRetained(await _openStore(), collection);
+      n = await srsDiscardRetained(await _openStore(), at, collections);
     });
     _onChanged?.call();
     return n;
@@ -352,18 +378,25 @@ class SrsRebuildService {
     if (_job.running) return null;
     final DateTime now = _clock();
     final DateTime? last = _lookedAt[locationId];
-    if (last != null && now.difference(last) < lookEvery) return _found;
+    final SrsRebuildTarget at = srsRebuildTargetOf(store);
+    if (last != null && now.difference(last) < lookEvery) {
+      return _foundFor == at ? _found : null;
+    }
     try {
+      final SrsRebuildState state = await srsRebuildState(store);
+      // 上次删到一半进程没了。
+      if (state.leftover) await srsSweepRebuild(store);
       final SrsRebuildManifest? m = await srsFindRebuild(
         location,
         store,
-        await srsRebuildState(store),
+        state,
       );
       _lookedAt[locationId] = now;
       if (m != null) {
         final SrsRebuildManifest? had = _found;
         _found = m;
         _foundAt = locationId;
+        _foundFor = at;
         if (m.collection != had?.collection) {
           _dropReview();
           _onChanged?.call();
@@ -399,6 +432,7 @@ class SrsRebuildService {
   void _forget() {
     _found = null;
     _foundAt = null;
+    _foundFor = null;
     _lookedAt.clear();
   }
 

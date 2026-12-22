@@ -91,6 +91,14 @@ class SrsRebuildManifest {
   static Map<String, Object?> fileJson(SrsRebuildSignature s) =>
       <String, Object?>{'v': 1, 'body': s.body, 'key': s.key, 'sig': s.sig};
 
+  /// 内核记着的一份（`{body, key, sig}`，验过签）。
+  static SrsRebuildManifest fromSigned(Object file) {
+    final Object? body = jsonDecode(
+      (file as Map<Object?, Object?>)['body']! as String,
+    );
+    return parse(file, (body! as Map<Object?, Object?>)['dir']! as String);
+  }
+
   /// 解析放在目录 [dir] 里的一份；形状不对、写的目录名与实际所在的对不上都抛 [FormatException]。签名还没验（[signature]）。
   static SrsRebuildManifest parse(Object? file, String dir) {
     if (file is! Map) throw const FormatException('rebuild manifest');

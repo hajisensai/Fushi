@@ -90,6 +90,10 @@ void main() {
         // 复习库重建的状态 / 内容 / 核对只读快照；建分成小事务，只写本副本不读的暂存集合
         // （gen4/cmd/collection_rebuild.rs「不挡作答」）。
         'collection_rebuild_begin',
+        'collection_rebuild_receive',
+        'collection_rebuild_abort',
+        'collection_rebuild_discard',
+        'collection_rebuild_sweep',
         'collection_rebuild_state',
         'collection_rebuild_check',
         'collection_content',

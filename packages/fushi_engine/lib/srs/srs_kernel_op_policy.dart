@@ -175,7 +175,9 @@ extension SrsKernelOpPolicyOf on SrsKernelOp {
     SrsKernelOp.collectionRebuildOffer => const SrsKernelOpPolicy(
       lockFree: true,
     ),
-    SrsKernelOp.collectionRebuildReceive => const SrsKernelOpPolicy(),
+    SrsKernelOp.collectionRebuildReceive => const SrsKernelOpPolicy(
+      lockFree: true,
+    ),
     SrsKernelOp.collectionRebuildProbe => const SrsKernelOpPolicy(),
     SrsKernelOp.collectionRebuildState => const SrsKernelOpPolicy(
       lockFree: true,
@@ -185,9 +187,17 @@ extension SrsKernelOpPolicyOf on SrsKernelOp {
     ),
     SrsKernelOp.collectionContent => const SrsKernelOpPolicy(lockFree: true),
     SrsKernelOp.collectionRebuildSwitch => const SrsKernelOpPolicy(),
-    SrsKernelOp.collectionRebuildAbort => const SrsKernelOpPolicy(),
+    // 丢掉一份集合：摘走是一瞬间，删是许多个小事务，大库要几秒。
+    SrsKernelOp.collectionRebuildAbort => const SrsKernelOpPolicy(
+      lockFree: true,
+    ),
     SrsKernelOp.collectionRebuildRevert => const SrsKernelOpPolicy(),
-    SrsKernelOp.collectionRebuildDiscard => const SrsKernelOpPolicy(),
+    SrsKernelOp.collectionRebuildDiscard => const SrsKernelOpPolicy(
+      lockFree: true,
+    ),
+    SrsKernelOp.collectionRebuildSweep => const SrsKernelOpPolicy(
+      lockFree: true,
+    ),
     SrsKernelOp.locationRoot => const SrsKernelOpPolicy(),
     SrsKernelOp.plan => const SrsKernelOpPolicy(),
     SrsKernelOp.ingest => const SrsKernelOpPolicy(),

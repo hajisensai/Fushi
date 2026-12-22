@@ -15,6 +15,7 @@ import 'package:fushi_engine/srs/srs_purge.dart';
 import 'package:fushi_engine/srs/srs_rebuild_manifest.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
+import 'package:fushi_engine/srs/sync2/srs_fushisrs.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_runner.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_siblings.dart';
@@ -263,7 +264,7 @@ void main() {
     await syncOnce(a, both, mediaRoot: media);
     expect(filesUnder(legacyOf(both)), oldBoth);
 
-    await srsRevertRebuild(a, before);
+    await srsRevertRebuild(a, srsRebuildTargetOf(a), before);
     expect(await collection(a), before);
     expect(await notes(a), 2, reason: '旧库停在切换那一刻');
   });
@@ -791,7 +792,10 @@ void main() {
     final SrsRebuildState s = await srsRebuildState(a);
     expect(s.retained.single.notes, 1);
     expect(s.retained.single.revertable, isTrue);
-    expect(await srsDiscardRetained(a, r.retained), 1);
+    expect(
+      await srsDiscardRetained(a, srsRebuildTargetOf(a), <String>[r.retained]),
+      1,
+    );
     expect((await srsRebuildState(a)).retained, isEmpty);
   });
 
@@ -834,6 +838,88 @@ void main() {
     );
     expect(files.values, isNot(contains(srsMediaSha256(<int>[9, 8, 7]))));
     await syncOnce(a, loc, mediaRoot: media, key: key);
+  });
+
+  test('换回旧库之后：自己签的清单不再请他回去，照样能再重建', () async {
+    final SrsDbStore a = await device('a');
+    await addNote(a, '猫');
+    final SrsFolderLocation loc = folder('cloud', media: false);
+    final SyncAssetStore store = LocalDirectoryAssetStore(Directory(loc.path));
+    await syncOnce(a, loc);
+    final String old = await collection(a);
+    Future<SrsRebuildSwitched> rebuild() async =>
+        await job(a, <SrsRebuildLocation>[
+              SrsRebuildLocation.folder(loc),
+            ]).rebuild()
+            as SrsRebuildSwitched;
+    final SrsRebuildSwitched first = await rebuild();
+    await srsRevertRebuild(a, srsRebuildTargetOf(a), old);
+    expect(await collection(a), old);
+    await syncOnce(a, loc);
+    expect(await srsFindRebuild(store, a, await srsRebuildState(a)), isNull);
+    // 删掉那份新库也不等于又想要它。
+    await srsDiscardRetained(a, srsRebuildTargetOf(a), <String>[
+      first.manifest.collection,
+    ]);
+    expect(await srsFindRebuild(store, a, await srsRebuildState(a)), isNull);
+    final SrsRebuildSwitched second = await rebuild();
+    expect(second.manifest.collection, isNot(first.manifest.collection));
+    expect(<String>[
+      for (final SrsCollectionRef r in second.manifest.supersedes) r.collection,
+    ], containsAll(<String>[old, first.manifest.collection]));
+  });
+
+  test('收到一半点「接着做」：接着收那一份，不另建一份', () async {
+    final SrsDbStore a = await device('a');
+    final SrsDbStore b = await device('b');
+    await addNote(a, '猫');
+    final SrsFolderLocation loc = folder('cloud', media: false);
+    for (final SrsDbStore s in <SrsDbStore>[a, b, a, b]) {
+      await syncOnce(s, loc);
+    }
+    final SrsRebuildSwitched done =
+        await job(a, <SrsRebuildLocation>[
+              SrsRebuildLocation.folder(loc),
+            ]).rebuild()
+            as SrsRebuildSwitched;
+    final LocalDirectoryAssetStore store = LocalDirectoryAssetStore(
+      Directory(loc.path),
+    );
+    final SrsRebuildManifest m = (await srsFindRebuild(
+      store,
+      b,
+      await srsRebuildState(b),
+    ))!;
+    // 传不上去：停在一半。
+    final SrsRebuildOutcome stopped = await job(b, <SrsRebuildLocation>[
+      over(loc, _FlakyStore(Directory(loc.path), 0)),
+    ]).receive(m);
+    expect(stopped, isA<SrsRebuildWaiting>());
+    final SrsRebuildState half = await srsRebuildState(b);
+    expect(half.receiving, isTrue);
+    expect(half.offer!.collection, done.manifest.collection);
+    final SrsRebuildOutcome r = await job(b, <SrsRebuildLocation>[
+      SrsRebuildLocation.folder(loc),
+    ]).rebuild();
+    expect(r, isA<SrsRebuildSwitched>());
+    expect(await collection(b), done.manifest.collection);
+  });
+
+  test('一份重建之前导出的备份：导回现在的库报得出原因', () async {
+    final SrsDbStore a = await device('a');
+    await addNote(a, '猫');
+    final File backup = File(p.join(tmp.path, 'old.fushisrs'));
+    await srsExportFushiSrs(a, backup);
+    final SrsFolderLocation loc = folder('cloud', media: false);
+    await syncOnce(a, loc);
+    await job(a, <SrsRebuildLocation>[
+      SrsRebuildLocation.folder(loc),
+    ]).rebuild();
+    await expectLater(
+      srsImportFushiSrs(a, backup, confirmForeign: (_) async => true),
+      throwsA(isA<SrsReplacedLibraryException>()),
+    );
+    expect(await notes(a), 1);
   });
 
   group('发现与关联', () {
@@ -915,22 +1001,52 @@ void main() {
       remote: remote,
       ownCollection: 'c-$own',
     );
-    SrsRemoteProfile remote(String dir, {SrsRebuildManifest? rebuild}) =>
-        SrsRemoteProfile(
-          uid: dir,
-          writers: <String>['v2:$dir'],
-          names: const <String>{'Default'},
-          hasNotes: true,
-          collection: rebuild?.collection ?? dir,
-          rebuild: rebuild,
-        );
+    SrsRemoteProfile remote(
+      String dir, {
+      SrsRebuildManifest? rebuild,
+      String name = 'Default',
+    }) => SrsRemoteProfile(
+      uid: dir,
+      writers: <String>['v2:$dir'],
+      names: <String>{name},
+      hasNotes: true,
+      collection: rebuild?.collection ?? dir,
+      rebuild: rebuild,
+    );
 
-    test('新装的空设备采用重建库，不采用被取代的旧库', () {
-      final SrsProfileLinkDecision d = decide(<SrsRemoteProfile>[
-        remote('old'),
-        remote('r1-a', rebuild: m('a', <String>['old'])),
-      ]);
-      expect((d as SrsProfileLinkAdopt).uid, 'r1-a');
+    test('空设备：清单说取代了别的候选时，全部候选交给用户选，不自动采用', () {
+      List<String> offered(SrsProfileLinkDecision d) => <String>[
+        for (final SrsRemoteProfile r in (d as SrsProfileLinkChoose).candidates)
+          r.uid,
+      ];
+      expect(
+        offered(
+          decide(<SrsRemoteProfile>[
+            remote('old'),
+            remote('r1-a', rebuild: m('a', <String>['old'])),
+          ]),
+        ),
+        <String>['old', 'r1-a'],
+      );
+      // 假清单配上与本机同名的说明文件：真库名字不同也照样在候选里。
+      expect(
+        offered(
+          decide(<SrsRemoteProfile>[
+            remote('old', name: '日本語'),
+            remote('r1-a', rebuild: m('a', <String>['old'])),
+          ]),
+        ),
+        <String>['old', 'r1-a'],
+      );
+      // 没有取代谁在这里的：答案唯一，照旧自动采用。
+      expect(
+        (decide(<SrsRemoteProfile>[
+                  remote('r1-a', rebuild: m('a', <String>['gone'])),
+                ])
+                as SrsProfileLinkAdopt)
+            .uid,
+        'r1-a',
+      );
     });
 
     test('还没切换的重建库（没有清单）不是候选；两代之间不并入', () {

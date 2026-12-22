@@ -900,6 +900,15 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       info,
       (reply) => (reply['salts']! as List<Object?>).cast<String>().toList(),
     )..sort();
+    // 上次删到一半的集合（内核 `cmd/collection_rebuild.rs`「丢掉一份集合」；里面可能有彻底清除过的原文）：在后台接着删，不等它。
+    // 出错（正在关库）不要紧，下次打开还会看到。
+    if (id['leftover'] == true && core.mode == SrsOpenMode.primary) {
+      unawaited(
+        sync2Command(
+          SrsKernelOp.collectionRebuildSweep,
+        ).then<void>((_) {}, onError: (Object _) {}),
+      );
+    }
     _sync2Device = device;
     _sync2Collection = collection;
     _sync2Dir = dir;

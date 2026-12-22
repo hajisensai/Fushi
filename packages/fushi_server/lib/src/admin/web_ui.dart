@@ -1220,7 +1220,7 @@ const SRS_REBUILD_STEP = {check:T('检查同步位置'), build:T('另建一份')
 const SRS_REBUILD_END = {switched:T('已切换到重建好的库'), waiting:T('同步位置还没准备好，没有切换'), needsConfirmation:T('等你确认'), alreadyRebuilt:T('别的设备已经重建过这份库，切换过去即可'), busy:T('没来得及做完，再试一次会接着做'), cancelled:T('已取消'), failed:T('出错')};
 const SRS_TRUST = {pending:T('待确认'), rejected:T('已拒绝'), unknown:T('没见过')};
 const srsRebuildUntrusted = (l)=>l.map(a=>`${a.name||T('没有名字的设备')} (${SRS_TRUST[a.trust]||a.trust})`).join(', ');
-const srsRebuildReview = (f)=>[Object.values(f.missing).some(n=>n>0) ? T('这里有它没有的内容') + T('：') + srsRebuildMissing(f.missing) : '', f.untrusted.length ? T('里面有不信任的设备写的内容') + T('：') + srsRebuildUntrusted(f.untrusted) : ''].filter(Boolean).join('; ');
+const srsRebuildReview = (f)=>[['notes','edits','reviews','lookups','changed'].some(k=>f.missing[k]>0) ? T('这里有它没有的内容') + T('：') + srsRebuildMissing(f.missing) : '', f.missing.returning ? T('这里拿掉过、切换后会回来的 {0}', f.missing.returning) : '', f.missing.rewritten ? T('彻底清除后又写过、会换成清除那一边内容的 {0}', f.missing.rewritten) : '', f.untrusted.length ? T('里面有不信任的设备写的内容') + T('：') + srsRebuildUntrusted(f.untrusted) : ''].filter(Boolean).join('; ');
 const srsRebuildMissing = (m)=>T('笔记 {0}、修改 {1}、复习 {2}、查词 {3}、与它不同 {4}', m.notes, m.edits, m.reviews, m.lookups, m.changed);
 function renderSrsRebuild(rows){
   const box = $('#srs-rebuild');

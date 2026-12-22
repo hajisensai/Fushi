@@ -526,6 +526,9 @@ const Map<String, String> kWebUiEnglish = <String, String>{
   '别的设备重建好的库': 'Rebuilt on another device',
   '{0} · {1} 条笔记': '{0} · {1} notes',
   '这里有它没有的内容': 'Content it does not have',
+  '这里拿掉过、切换后会回来的 {0}': 'Removed here, back after switching: {0}',
+  '彻底清除后又写过、会换成清除那一边内容的 {0}':
+      'Purged and written again, taken from the side that purged: {0}',
   '切换过去': 'Switch to it',
   '接着重建': 'Continue rebuild',
   '开始重建': 'Start rebuild',

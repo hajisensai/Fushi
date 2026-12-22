@@ -80,19 +80,20 @@ Iterable<FushiOp> srsRebuildOps(
     ),
     bind(SrsRebuildOps.start, (
       OpArgs _,
-      SrsCtlTarget _,
+      SrsCtlTarget target,
       SrsRebuildService s,
     ) async {
-      unawaited(s.start());
+      unawaited(s.start(srsRebuildTargetOf(target.store)));
       return s.job.toJson();
     }),
     bind(SrsRebuildOps.follow, (
       OpArgs args,
-      SrsCtlTarget _,
+      SrsCtlTarget target,
       SrsRebuildService s,
     ) async {
       unawaited(
         s.follow(
+          srsRebuildTargetOf(target.store),
           args.requiredText(SrsRebuildOps.found),
           reviewed: args.text(SrsRebuildOps.review),
         ),
@@ -104,7 +105,7 @@ Iterable<FushiOp> srsRebuildOps(
       SrsCtlTarget target,
       SrsRebuildService s,
     ) async {
-      await s.cancel();
+      await s.cancel(srsRebuildTargetOf(target.store));
       return s.statusJson(target.store);
     }),
     bind(SrsRebuildOps.revert, (
@@ -114,7 +115,7 @@ Iterable<FushiOp> srsRebuildOps(
     ) async {
       final String id = args.requiredText(SrsRebuildOps.requiredCollection);
       await requireKept(target, id, revertable: true);
-      await s.revert(id);
+      await s.revert(srsRebuildTargetOf(target.store), id);
       return s.statusJson(target.store);
     }),
     bind(SrsRebuildOps.discard, (
@@ -124,7 +125,16 @@ Iterable<FushiOp> srsRebuildOps(
     ) async {
       final String? id = args.text(SrsRebuildOps.collection);
       if (id != null) await requireKept(target, id);
-      return <String, Object?>{'discarded': await s.discard(id)};
+      // 「全部」= 收到请求这一刻保留着的那些：等同步锁期间又多出来的不算。
+      final SrsRebuildState now = await srsRebuildState(target.store);
+      return <String, Object?>{
+        'discarded': await s.discard(now.target, <String>[
+          if (id != null)
+            id
+          else
+            for (final SrsRetainedLibrary r in now.retained) r.collection,
+        ]),
+      };
     }),
   ];
 }

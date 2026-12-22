@@ -282,16 +282,28 @@ SrsProfileLinkDecision srsDecideProfileLink({
   bool own(String w) =>
       srsWriterOfDevice(w, deviceId) ||
       (v2Device != null && w == srsV2WriterName(v2Device));
+  bool contested = false;
   if (ownCollection != null) {
-    // 重建（拍板 pr5320-ask2）：被取代的集合谁都不再并；还没切换过的重建库（没有清单）不是候选；原来那一代与重建出来的
-    // 之间不并入（内核 `refuse_join` 同一条规则），只有本机是空的、整个换绑过去时才可以。跟到取代了**本机**集合的那一份
-    // 不走关联，走恢复（[srsPickRebuild]）。
-    final Set<String> superseded = <String>{
+    // 重建（拍板 pr5320-ask2）：还没切换过的重建库（没有清单）不是候选；原来那一代与重建出来的之间不并入（内核
+    // `refuse_join` 同一条规则），只有本机是空的、整个换绑过去时才可以。跟到取代了**本机**集合的那一份不走关联，走恢复
+    // （[srsPickRebuild]）。
+    //
+    // 别的目录里的清单只是那边自己说的（验签也说明不了什么：还没关联的设备谁都不认识），不能让它把别的候选悄悄排除掉——
+    // 谁都能放一份假的把真库藏起来。它说被取代的那份照样是候选，并且一律交给用户在全部候选里选（[contested]）。只有本机自己
+    // 所在的目录里那份算数。
+    Set<String> replaced(bool Function(SrsRemoteProfile r) of) => <String>{
       for (final SrsRemoteProfile r in remote)
-        for (final SrsCollectionRef s
-            in r.rebuild?.supersedes ?? const <SrsCollectionRef>[])
-          s.collection,
+        if (of(r))
+          for (final SrsCollectionRef s
+              in r.rebuild?.supersedes ?? const <SrsCollectionRef>[])
+            s.collection,
     };
+    final Set<String> superseded = replaced(
+      (SrsRemoteProfile r) => r.uid == localUid,
+    );
+    final Set<String> claimed = replaced(
+      (SrsRemoteProfile r) => r.uid != localUid,
+    );
     final bool rebuilt = srsIsRebuiltDir(localUid);
     bool joinable(SrsRemoteProfile r) {
       if (superseded.contains(r.collection)) return false;
@@ -309,6 +321,10 @@ SrsProfileLinkDecision srsDecideProfileLink({
                 !otherLocalCollections.contains(r.collection)))
           r,
     ];
+    contested = remote.any(
+      (SrsRemoteProfile r) =>
+          r.uid != localUid && claimed.contains(r.collection),
+    );
     final SrsRemoteProfile? self = remote
         .where((SrsRemoteProfile r) => r.uid == localUid)
         .firstOrNull;
@@ -355,7 +371,10 @@ SrsProfileLinkDecision srsDecideProfileLink({
       if (r.names.contains(localName)) r,
   ];
   final List<SrsRemoteProfile> pool;
-  if (byName.isNotEmpty) {
+  if (contested) {
+    // 名字也是各自报的：不按它缩小范围。
+    pool = foreign;
+  } else if (byName.isNotEmpty) {
     pool = byName;
   } else if (localProfileCount == 1 &&
       foreign.every((SrsRemoteProfile r) => r.names.length <= 1)) {
@@ -371,6 +390,9 @@ SrsProfileLinkDecision srsDecideProfileLink({
     for (final SrsRemoteProfile r in pool)
       if (hasData(r)) r,
   ]..sort((SrsRemoteProfile a, SrsRemoteProfile b) => a.uid.compareTo(b.uid));
+  if (contested) {
+    return SrsProfileLinkChoose(withData.isEmpty ? pool : withData);
+  }
   if (withData.isEmpty) {
     // 候选全是只有内置行的空 profile：本机有笔记就等它们来采用本机；本机也没有，就全体收敛到 uid 最小的那个
     // （只让较大的一边采用，不会互相采用来回翻）。

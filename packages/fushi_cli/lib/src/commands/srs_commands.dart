@@ -1309,8 +1309,8 @@ String _renderDiscarded(Object? data, CtlTranslate tr) {
 String _missingText(Object? missing, CtlTranslate tr) {
   final Map<Object?, Object?> m = missing! as Map<Object?, Object?>;
   return tr(
-    '笔记 ${m['notes']}、修改 ${m['edits']}、复习 ${m['reviews']}、查词 ${m['lookups']}、与它不同 ${m['changed']}',
-    'notes ${m['notes']}, edits ${m['edits']}, reviews ${m['reviews']}, lookups ${m['lookups']}, different ${m['changed']}',
+    '笔记 ${m['notes']}、修改 ${m['edits']}、复习 ${m['reviews']}、查词 ${m['lookups']}、与它不同 ${m['changed']}、拿掉过会回来的 ${m['returning']}、彻底清除后又写过要换掉的 ${m['rewritten']}',
+    'notes ${m['notes']}, edits ${m['edits']}, reviews ${m['reviews']}, lookups ${m['lookups']}, different ${m['changed']}, removed here but coming back ${m['returning']}, purged then rewritten and replaced ${m['rewritten']}',
   );
 }
 

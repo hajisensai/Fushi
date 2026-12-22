@@ -514,11 +514,14 @@ class ServerSrsProfile {
       return;
     }
     _followTriedAt = now;
-    // 不等它：它要排进同一条队（[ServerSrs._rounds]），而这里正在队里。没做成（位置读不全、出错）过一会再来；有独有内容、或
-    // 管理员取消了就停着。
+    // 不等它：它要排进同一条队（[ServerSrs._rounds]），而这里正在队里。没做成（位置读不全）过一会再来；有要看的、出错、或管理员
+    // 取消了就停着，这里的内容变了才再试（错误在状态里）。
     unawaited(
-      rebuild.follow(m.collection).then((SrsRebuildEnd end) {
+      rebuild.follow(srsRebuildTargetOf(s), m.collection).then((
+        SrsRebuildEnd end,
+      ) {
         if (end is SrsRebuildCancelled ||
+            end is SrsRebuildFailed ||
             end is SrsRebuildEnded && end.outcome is SrsRebuildReview) {
           _followHeld = key;
         }

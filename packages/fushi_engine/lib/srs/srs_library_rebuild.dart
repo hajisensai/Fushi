@@ -159,26 +159,39 @@ final class SrsRebuildWaiting extends SrsRebuildOutcome {
 /// 带回来（[SrsLibraryRebuild.receive] 的 `reviewed`）；本机独有的内容留在保留的旧库里。
 final class SrsRebuildReview extends SrsRebuildOutcome {
   const SrsRebuildReview({
-    required this.collection,
+    required this.manifest,
     required this.code,
     required this.missing,
     required this.untrusted,
   });
 
   /// 看的是哪一份（重建出来的集合）。
-  final String collection;
+  final SrsRebuildManifest manifest;
+  String get collection => manifest.collection;
 
-  /// 用户看过的就是这些（内核对 [collection]、[missing]、[untrusted] 的摘要）：确认只对它算数，有一样变了就要重新看。
+  /// 用户看过的就是这些（内核对这一份、[missing] 的内容、[untrusted] 的摘要）：确认只对它算数，有一样变了就要重新看。
   final String code;
 
-  /// `notes` / `edits` / `reviews` / `lookups` / `changed` 各多少条。
+  /// 切换之后只留在旧库里的 `notes` / `edits` / `reviews` / `lookups` / `changed` 各多少条；另有 `returning`（这里拿掉过、
+  /// 切换之后会回来的标签与查词）、`rewritten`（一边彻底清除后又写过、两边不同的：都换成清除那一边现在的）。
   final Map<String, int> missing;
+  int get returning => missing['returning'] ?? 0;
+  int get rewritten => missing['rewritten'] ?? 0;
 
   /// 签清单的、与里面写过东西的设备里，本机不信任的。
   final List<SrsRebuildAuthor> untrusted;
 
   /// 本机有没有它缺的（或不同的）。
-  bool get losesContent => missing.values.any((int n) => n > 0);
+  bool get losesContent => const <String>[
+    'notes',
+    'edits',
+    'reviews',
+    'lookups',
+    'changed',
+  ].any((String k) => (missing[k] ?? 0) > 0);
+
+  /// 切换会动到内容（不只是作者没确认）。
+  bool get changesContent => losesContent || returning > 0 || rewritten > 0;
 }
 
 /// 重建库里一个本机不信任的作者。
@@ -308,12 +321,30 @@ class SrsRetainedLibrary {
 /// 本机现在的集合与它取代过的那些（发现与清单都从这里派生）。
 class SrsRebuildState {
   const SrsRebuildState({
+    required this.profile,
     required this.own,
     required this.replaced,
     required this.retained,
     this.stagingUid,
     this.receiving = false,
+    this.offer,
+    this.turnedAway = const <String>{},
+    this.leftover = false,
   });
+
+  final String profile;
+
+  /// 给用户看的就是这一份：写动作只对它做。
+  SrsRebuildTarget get target => (profile: profile, collection: own.collection);
+
+  /// 收到一半时在收的那份清单（内核验过签、记下来的）：照它接着收。
+  final SrsRebuildManifest? offer;
+
+  /// 用户换回旧库时放弃了的重建库：不再提、不再跟，除非用户自己换过去。
+  final Set<String> turnedAway;
+
+  /// 有删到一半的集合（[srsSweepRebuild]）。
+  final bool leftover;
 
   final SrsCollectionRef own;
 
@@ -340,6 +371,27 @@ class SrsRebuildState {
   };
 }
 
+/// 一个写动作（重建 / 跟随 / 换回 / 删除 / 丢掉）是对着哪份库确认的：用户点了之后可能要等同步锁，期间会换配置、换库。执行时与
+/// 那一刻的库不是同一份就什么都不做（[SrsRebuildChanged]）。
+typedef SrsRebuildTarget = ({String profile, String collection});
+
+SrsRebuildTarget srsRebuildTargetOf(SrsDbStore store) =>
+    (profile: store.profileUid, collection: store.sync2Collection ?? '');
+
+/// 请求里点名的（或确认的）那一份不是现在这份：换了配置或库、发现的重建库换了，或看过之后内容 / 作者变了。要重新看过再来。
+class SrsRebuildChanged implements Exception {
+  const SrsRebuildChanged();
+
+  @override
+  String toString() =>
+      'the review library is not the one that was reviewed; '
+      'look at the status again';
+}
+
+void _requireTarget(SrsDbStore store, SrsRebuildTarget at) {
+  if (srsRebuildTargetOf(store) != at) throw const SrsRebuildChanged();
+}
+
 /// 读 [store] 的重建状态。
 Future<SrsRebuildState> srsRebuildState(SrsDbStore store) async {
   final Map<String, Object?> id = (await store.sync2Command(
@@ -356,7 +408,9 @@ Future<SrsRebuildState> srsRebuildState(SrsDbStore store) async {
     ];
     final Map<Object?, Object?>? staging =
         s['staging'] as Map<Object?, Object?>?;
+    final Object? offer = staging?['offer'];
     return SrsRebuildState(
+      profile: store.profileUid,
       own: (collection: id['collection']! as String, dir: id['dir']! as String),
       replaced: <String, SrsCollectionRef>{
         for (final Map<String, Object?> r in rows('superseded'))
@@ -380,6 +434,9 @@ Future<SrsRebuildState> srsRebuildState(SrsDbStore store) async {
       ],
       stagingUid: staging?['uid'] as String?,
       receiving: staging?['mode'] == 'receive',
+      offer: offer == null ? null : SrsRebuildManifest.fromSigned(offer),
+      turnedAway: (s['turnedAway']! as List<Object?>).cast<String>().toSet(),
+      leftover: s['leftover']! as bool,
     );
   });
 }
@@ -402,7 +459,10 @@ SrsRebuildManifest? _pick(
 ) {
   SrsRebuildManifest? among(Iterable<SrsRebuildManifest> list) =>
       srsPickRebuild(
-        list.toList(),
+        <SrsRebuildManifest>[
+          for (final SrsRebuildManifest m in list)
+            if (!state.turnedAway.contains(m.collection)) m,
+        ],
         own: state.own,
         ownReplaced: state.replacedBy,
       );
@@ -471,7 +531,12 @@ Future<void> srsPublishOwnRebuild(
         SrsKernelOp.collectionRebuildSign,
         <String, Object?>{'body': body},
       )).map;
-      return (body: body, key: s['key']! as String, sig: s['sig']! as String);
+      // 签的是内核补全过的正文（每份被取代的集合重建那一刻见过什么）。
+      return (
+        body: s['body']! as String,
+        key: s['key']! as String,
+        sig: s['sig']! as String,
+      );
     },
     accept: (SrsRebuildManifest have) async {
       final List<SrsRebuildManifest> ok = await srsVerifyRebuilds(
@@ -484,11 +549,23 @@ Future<void> srsPublishOwnRebuild(
 }
 
 /// 换回保留着的旧集合 [collection]。重建库随之留在本机（可以再换过去）；之后在重建库里的复习不在旧库里。
-Future<void> srsRevertRebuild(SrsDbStore store, String collection) =>
-    store.sync2Command(SrsKernelOp.collectionRebuildRevert, <String, Object?>{
-      'collection': collection,
-      'now': store.now().$1,
-    });
+/// 放弃的那份重建库不会再被提起（[SrsRebuildState.turnedAway]）。
+Future<void> srsRevertRebuild(
+  SrsDbStore store,
+  SrsRebuildTarget at,
+  String collection,
+) async {
+  _requireTarget(store, at);
+  await store.sync2Command(
+    SrsKernelOp.collectionRebuildRevert,
+    <String, Object?>{'collection': collection, 'now': store.now().$1},
+  );
+  await srsSweepRebuild(store);
+}
+
+/// 接着删丢掉的集合（分批，不挡作答）；没有就什么都不做。
+Future<void> srsSweepRebuild(SrsDbStore store) =>
+    store.sync2Command(SrsKernelOp.collectionRebuildSweep);
 
 /// 丢掉做到一半的暂存集合。原库不受影响；已经传到位置上的半份没有清单，没有设备会用它。
 Future<void> srsAbortRebuild(SrsDbStore store) =>
@@ -501,11 +578,17 @@ SrsCollectionHost _hostOf(SrsDbStore store, String uid) => SrsCollectionHost(
   exclusive: store.runExclusive,
 );
 
-/// 用户确认后删掉保留着的旧集合（[collection] 为 null = 全部）；返回删了几份。位置上旧集合的目录不动。
-Future<int> srsDiscardRetained(SrsDbStore store, [String? collection]) async {
+/// 用户确认后删掉保留着的旧集合 [collections]（给他看过的那些；有一份已经不在保留里就报错、一份都不删）；返回删了几份。
+/// 位置上旧集合的目录不动。
+Future<int> srsDiscardRetained(
+  SrsDbStore store,
+  SrsRebuildTarget at,
+  Iterable<String> collections,
+) async {
+  _requireTarget(store, at);
   final Map<String, Object?> r = (await store.sync2Command(
     SrsKernelOp.collectionRebuildDiscard,
-    <String, Object?>{'collection': ?collection},
+    <String, Object?>{'collections': collections.toList()},
   )).map;
   return parseContract(
     'collection_rebuild_discard',
@@ -582,9 +665,10 @@ class SrsLibraryRebuild {
     SrsRebuildProgress(step, location: location, done: done, total: total),
   );
 
-  /// 建一份、核对、切换。做到一半的接着做。
+  /// 建一份、核对、切换。做到一半的接着做；做到一半的是在收别的设备那份，就接着收它。
   Future<SrsRebuildOutcome> rebuild() async {
     final SrsRebuildState state = await srsRebuildState(store);
+    if (state.offer case final SrsRebuildManifest m) return receive(m);
     final List<SrsRebuildBlocked> blocked = await _preflight(state);
     if (blocked.isNotEmpty) return SrsRebuildWaiting(blocked);
     final (SrsRebuildManifest?, List<SrsRebuildBlocked>) other =
@@ -875,7 +959,7 @@ class SrsLibraryRebuild {
     if (r['switched'] != true) {
       if (r['reason'] != 'review') return null;
       return SrsRebuildReview(
-        collection: receiving!.collection,
+        manifest: receiving!,
         code: r['review']! as String,
         missing: (r['missing']! as Map<Object?, Object?>).cast<String, int>(),
         untrusted: <SrsRebuildAuthor>[

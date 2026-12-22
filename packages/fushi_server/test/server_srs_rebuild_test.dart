@@ -199,6 +199,27 @@ void main() {
     expect(await prof.store!.userNoteCount(), 2);
   });
 
+  test('换回旧库之后不自动跟回去，删掉那份新库也一样', () async {
+    final ServerSrsProfile prof = await serve();
+    final String old = prof.store!.sync2Collection!;
+    final SrsRebuildSwitched done = await phoneRebuild();
+    await prof.syncNow();
+    await prof.rebuild.settled;
+    expect(prof.store!.sync2Collection, done.manifest.collection);
+    await ctl('POST', '/api/admin/srs/rebuild/revert', <String, Object?>{
+      'collection': old,
+    });
+    await ctl('POST', '/api/admin/srs/rebuild/discard', <String, Object?>{
+      'collection': done.manifest.collection,
+      'confirm': true,
+    });
+    await prof.syncNow();
+    await prof.rebuild.settled;
+    expect(prof.store!.sync2Collection, old);
+    expect(prof.rebuild.found, isNull);
+    expect(prof.rebuild.job.end, isNull);
+  });
+
   test('能写同步目录的陌生设备放一份「重建好的库」：只记为发现，不自动换；管理员看过才换', () async {
     final ServerSrsProfile prof = await serve();
     final String old = prof.store!.sync2Collection!;
@@ -240,7 +261,7 @@ void main() {
     ).writeAsStringSync(
       jsonEncode(
         SrsRebuildManifest.fileJson((
-          body: body,
+          body: signed['body']! as String,
           key: signed['key']! as String,
           sig: signed['sig']! as String,
         )),
