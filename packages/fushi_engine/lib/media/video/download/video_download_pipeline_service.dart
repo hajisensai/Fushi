@@ -2215,6 +2215,7 @@ class VideoDownloadPipelineService
   /// best-effort：后端离线 / 不支持文件优先级 / 种子已不在都返回 false，但**失败
   /// 会记 ErrorLog**——静默返回 false 意味着「skip 没设上、一会儿种子要停」这件事
   /// 在日志里也查不到。
+  @override
   Future<bool> skipBackendFile(VideoDownloadJobRow job, int fileIndex) async {
     final String torrentId = _jobTorrentId(job);
     if (torrentId.isEmpty) return false;
@@ -2250,6 +2251,7 @@ class VideoDownloadPipelineService
   /// （[videoDownloadJobIsOrphanedCompletedSeed]）：删来源后、流水线启动时调用。
   /// 后端离线 / 摘除失败的保持原样，下次再摘；内置引擎重启时 resume keepIds 按
   /// 同一判据兜底。返回摘掉的任务数。
+  @override
   Future<int> releaseOrphanedCompletedSeeds() async {
     final Set<int> liveSourceIds = <int>{
       for (final MediaSourceRow source in await database.getAllMediaSources())
@@ -2348,6 +2350,7 @@ class VideoDownloadPipelineService
   /// 后端种子没摘掉（原后端离线 / 摘除被拒 / 不支持摘除，见 [_removeBackendTorrent]）
   /// 时任务行照删，但删完抛 [VideoDownloadJobDeleteIncomplete]（带
   /// [VideoDownloadJobDeleteIncomplete.retainedTorrent]），不报成功。
+  @override
   Future<void> deleteJob(
     String jobId, {
     required bool deleteFiles,

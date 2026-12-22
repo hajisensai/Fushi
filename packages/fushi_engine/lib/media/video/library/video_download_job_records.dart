@@ -14,7 +14,6 @@ import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/video/disc/disc_format.dart';
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
-import 'package:fushi_engine/media/video/library/video_download_disc_payload.dart';
 import 'package:fushi_engine/media/video/library/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:path/path.dart' as p;

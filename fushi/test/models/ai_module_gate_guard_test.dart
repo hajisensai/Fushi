@@ -7,7 +7,6 @@
 // AI 入口的构造 / 接线点，要求它在同一个文件里经过判据；不是手抄一份文件名单。
 import 'dart:io';
 
-import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:test/test.dart';
 
 import '../helpers/source_corpus.dart';

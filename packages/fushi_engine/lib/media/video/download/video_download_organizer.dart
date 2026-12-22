@@ -1068,8 +1068,9 @@ class VideoDownloadOrganizer {
     required TorrentFileEntry largestVideo,
     required String? sharedRoot,
   }) {
-    if (isVideoDownloadExtraFile(file.name, sharedRoot: sharedRoot))
+    if (isVideoDownloadExtraFile(file.name, sharedRoot: sharedRoot)) {
       return false;
+    }
     if (file.size * 4 < largestVideo.size) return false;
     // 带电影提示的文件解析层就不给集号（[VideoNameInfo.isMovieHint]）。
     return parseVideoFilename(releasePathSegments(file.name).last).episode ==

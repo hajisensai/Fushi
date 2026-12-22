@@ -1,8 +1,6 @@
+import 'package:fushi/src/media/downloads/download_preferences.dart';
 import 'package:flutter/widgets.dart';
 import 'package:fushi/src/models/module_id.dart' show ModuleId;
-import 'package:fushi/src/models/store_compliance.dart';
-import 'package:fushi/src/pages/implementations/bt_site_settings_section.dart'
-    show btSiteProbeErrorMessage;
 import 'package:fushi/src/pages/implementations/video_download_resource_settings_section.dart';
 import 'package:fushi/src/ops/ctl_settings_body_video_providers.dart';
 import 'package:fushi/src/ops/ctl_settings_body_items.dart';
@@ -10,12 +8,8 @@ import 'package:fushi/src/ops/ctl_settings_values.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi_engine/media/torrent/bt_site_config.dart';
-import 'package:fushi_engine/media/torrent/bt_site_parser_rule.dart';
-import 'package:fushi_engine/media/torrent/bt_site_probe.dart';
 import 'package:fushi_engine/media/torrent/torznab_client.dart';
 import 'package:fushi_engine/media/video/library/video_download_path_mapping.dart';
-import 'package:fushi_engine/media/video/subtitle/open_subtitles_client.dart';
 
 /// 下载中心两段外部配置（`VideoDownloadResourceSettingsSection` 的 torznab / downloadRouting）在
 /// 控制通道上的条目。写入走页面同一个 [AppVideoDownloadResourceSettingsStore]，字段校验走页面同一份

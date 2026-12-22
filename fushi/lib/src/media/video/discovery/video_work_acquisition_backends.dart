@@ -17,8 +17,6 @@ import 'package:fushi/src/pages/implementations/media_server/media_server_aggreg
     show MediaServerSearchOutcome, searchMediaServerSession;
 import 'package:fushi/src/pages/implementations/media_server/media_server_routes.dart';
 import 'package:fushi/src/pages/implementations/media_server/media_server_session.dart';
-import 'package:fushi/src/storage/storage_usage_service.dart'
-    show formatStorageBytes;
 import 'package:fushi/src/utils/misc/bounded_concurrency.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';

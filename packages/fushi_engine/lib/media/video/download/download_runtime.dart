@@ -39,8 +39,6 @@ export 'package:fushi_engine/media/video/download/video_download_pipeline_servic
     show
         DownloadEmbeddedCheckpoint,
         DownloadOnlyCompletedHandler,
-        DownloadReleaseAudioHandOff,
-        DownloadReleaseCompanionsRelocated,
         VideoDownloadPipelineHooks;
 
 /// 内置引擎保留登记里 downloadJobs 这一类持有者的全量变了（[watchEmbeddedTorrentResumeIds]：

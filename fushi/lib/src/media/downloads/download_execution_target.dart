@@ -13,13 +13,11 @@ library;
 import 'package:meta/meta.dart';
 import 'package:fushi/src/sync/interconnect_peer_addresses.dart';
 import 'package:fushi/src/models/app_model.dart';
-import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/sync/interconnect_download_client.dart';
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/interconnect_host_failure_text.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
-import 'package:fushi_engine/sync/host_identity.dart';
 
 sealed class DownloadExecutionResolution {
   const DownloadExecutionResolution();

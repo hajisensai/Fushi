@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:fushi/src/pages/implementations/browse_navigation.dart';
 import 'package:test/test.dart';
 
 /// 「功能模块」把「下载」/「查词」tab 关掉后，`_selectTab` 会拒绝切到隐藏 tab

@@ -16,6 +16,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/theme_fixture.dart';
 import '../helpers/memory_prefs.dart';
+import '../support/fake_qb_connection_config_pref.dart';
 
 // BUG-1858 守卫：设置页里**只有一条**输入框宽度规则——与普通设置行共用同一条
 // 16px 左右基线，正文吃满剩下的宽度。
@@ -51,13 +52,14 @@ class _TestAppModel extends AppModel {
 }
 
 /// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
-class _TestAppModelPrefs extends PreferencesRepository {
+class _TestAppModelPrefs extends PreferencesRepository
+    with FakeQbConnectionConfigPref {
   _TestAppModelPrefs(super.base) : super.sharing();
 
   // prefs 未初始化的裸 AppModel：把本组件 build 路径读到的两个 pref-backed
   // getter 换成常量默认（qb 未配置 → 桌面解析成内置引擎，字段最全）。
   @override
-  QbConnectionConfig? get qbConnectionConfig => null;
+  QbConnectionConfig? get fakeQbConnectionConfig => null;
 }
 
 Future<Widget> _harness(

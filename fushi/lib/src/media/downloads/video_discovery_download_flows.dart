@@ -1,74 +1,10 @@
 import 'dart:async';
-import 'dart:io';
 import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi/src/restricted/downloads_ui_feature.dart';
-import 'package:fushi/src/media/downloads/download_execution_target.dart';
 import 'package:fushi/src/media/downloads/torrent_acquisition_backend.dart';
-import 'package:fushi/src/pages/implementations/browse_navigation.dart';
-import 'package:fushi/src/utils/components/fushi_skin.dart';
-import 'package:fushi/src/storage/app_storage_areas.dart';
-import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi/src/pages/implementations/interconnect_network_check_page.dart'
-    show showInterconnectUnreachableNotice;
-import 'package:fushi/src/pages/implementations/home_nav_peek.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart';
-import 'package:fushi_dictionary/fushi_dictionary.dart';
-import 'package:fushi/src/models/app_model.dart'
-    show
-        AppModel,
-        appProvider,
-        appUpdatesProvider,
-        dictionaryLookupProvider,
-        interconnectNetworkCheckServicesProvider,
-        localAudioProvider,
-        syncHostProvider;
+import 'package:fushi/src/models/app_model.dart' show AppModel;
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter/rendering.dart' show BoxParentData, RenderShiftedBox;
-import 'package:flutter/scheduler.dart' show SchedulerBinding, SchedulerPhase;
-import 'package:flutter/foundation.dart' show ValueListenable;
-import 'package:flutter/services.dart' hide ModifierKey;
-import 'package:fushi_anki/fushi_anki.dart' show AnkiMediaDedupReport;
-import 'package:fushi/src/anki/anki_media_dedup_dialogs.dart';
-import 'package:fushi/src/onboarding/recommended_pack_download_mini_bar.dart';
-import 'package:fushi/src/onboarding/recommended_pack_tutorial_prompt.dart';
-import 'package:fushi/src/onboarding/recommended_pack_tutorial_state.dart';
-import 'package:fushi/src/updates/update_probes.dart';
-import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
-    show
-        FushiFloatingChromeInset,
-        FushiShellInlineTitle,
-        fushiMastheadOuterGap,
-        kFushiFloatingChromeGap;
-import 'package:fushi/src/utils/components/nav_rail_brand_button.dart';
-import 'package:fushi/src/utils/misc/build_version.dart';
-import 'package:fushi/src/utils/window_caption_channel.dart';
-import 'package:fushi/src/pages/implementations/download_backend_setup_dialog.dart';
-import 'package:fushi/src/pages/implementations/ai_settings_route.dart';
-import 'package:fushi/src/pages/implementations/managed_video_source_prompt.dart';
-import 'package:fushi/src/sync/background_tasks_indicator.dart';
-import 'package:fushi/src/sync/interconnect_download_background_tasks.dart';
-import 'package:fushi/src/sync/interconnect_download_manager.dart';
-import 'package:fushi/src/pages/implementations/interconnect_download_tasks_page.dart'
-    show openInterconnectDownloadTasksPage;
-import 'package:fushi/src/sync/desktop_foreground_guard.dart';
-import 'package:fushi/src/anki/anki_media_dedup_runner.dart';
-import 'package:fushi/src/anki/anki_view_model.dart'
-    show ankiRepositoryProvider;
-import 'package:fushi/src/anki/lapis_template_service.dart';
-import 'package:fushi/src/leaderboard/leaderboard_paired_login.dart';
-import 'package:fushi/src/leaderboard/leaderboard_service.dart';
-import 'package:fushi/src/sync/sync_auto_trigger.dart';
-import 'package:fushi_engine/media/video/library/video_library_projection.dart';
-import 'package:fushi_engine/media/external_provider.dart';
-import 'package:fushi_engine/media/source_library/source_library_row.dart';
-import 'package:fushi/src/media/source_library/source_auto_scan.dart';
-import 'package:fushi/src/media/source_library/source_kind_ui.dart';
-import 'package:fushi/src/media/source_library/source_library_scanner.dart';
-import 'package:fushi/src/media/source_library/source_folder_access.dart';
-import 'package:fushi/src/media/source_library/source_scan_temp.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
-import 'package:fushi/src/media/collections/collection_continue.dart';
-import 'package:fushi/src/sync/interconnect_assistant_client.dart';
 import 'package:fushi/src/sync/interconnect_download_client.dart';
 import 'package:fushi/src/sync/interconnect_host_channel.dart';
 import 'package:fushi/src/sync/interconnect_host_failure_text.dart';
@@ -76,180 +12,36 @@ import 'package:fushi/src/sync/interconnect_subscription_client.dart';
 import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart'
     show HostSubscriptionCreateRequest;
 import 'package:fushi/src/sync/sync_repository.dart';
-import 'package:fushi_engine/sync/assistant/video_acquisition_assistant_host.dart';
-import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
-import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 import 'package:fushi_engine/media/torrent/magnet_utils.dart'
     show magnetUriFromInfoHash;
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
-import 'package:fushi_engine/media/video/discovery/video_discovery_service.dart';
 import 'package:fushi/src/media/video/acquisition/app_video_acquisition_assembly.dart';
-import 'package:fushi/src/media/video/airing_calendar_loader.dart';
-import 'package:fushi/src/media/video/acquisition/remote_video_acquisition_session.dart';
-import 'package:fushi_engine/media/video/acquisition/video_acquisition_service.dart';
 import 'package:fushi_engine/media/video/download/video_discovery_submit.dart';
-import 'package:fushi/src/models/store_compliance.dart';
-import 'package:fushi/src/pages/implementations/ai_video_acquisition_page.dart';
-import 'package:fushi/src/pages/implementations/game_stream_client_page.dart';
-import 'package:fushi/src/pages/implementations/game_stream_library_page.dart';
 import 'package:fushi_engine/media/video/discovery/video_media_reference_codec.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
-import 'package:fushi/src/media/drag_drop/drop_surface_scope.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart'
     show VideoSubtitleCandidate;
 import 'package:fushi/src/media/video/video_subtitle_attach.dart';
 import 'package:fushi/src/media/video/video_subtitle_attach_messages.dart';
-import 'package:fushi/src/media/video/metadata/video_country_display.dart';
-import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
-import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart';
-import 'package:fushi_engine/media/video/metadata/video_scrape_scope.dart';
-import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart'
-    show VideoSourceWorkPlanner;
-import 'package:fushi_engine/ai/ai_video_acquisition_assistant.dart';
-import 'package:fushi/src/media/video/metadata/video_scrape_runtime.dart';
-import 'package:fushi/src/media/video/metadata/video_source_scrape_dialog.dart';
-import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart';
-import 'package:fushi/src/media/video/metadata/video_scrape_cleanup_action.dart';
-import 'package:fushi/src/media/video/metadata/video_local_index_rebuild.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
-import 'package:fushi/src/media/video/web_video_bridge.dart'
-    show shouldOpenInWebVideoPlayer;
-import 'package:fushi/src/media/video/video_player_controller.dart'
-    show VideoPlayerController;
-import 'package:fushi/src/mining/web_mine_background.dart';
-import 'package:fushi/src/mining/web_mine_queue_store.dart';
-import 'package:fushi/src/pages/implementations/web_video_fushi_page.dart'
-    show WebVideoFushiPage;
 import 'package:fushi/src/pages/implementations/video_discovery_acquisition_dialogs.dart';
-import 'package:fushi/src/pages/implementations/video_discovery_detail_page.dart';
-import 'package:fushi/src/pages/implementations/video_discovery_page.dart'
-    show VideoDiscoveryController;
-import 'package:fushi/src/pages/implementations/video_library_shell.dart';
-import 'package:fushi/src/pages/implementations/shell_layout_choice_dialog.dart'
-    show maybeShowShellLayoutChoice;
-import 'package:fushi/src/pages/implementations/browse_moved_notice.dart'
-    show maybeShowBrowseMovedNotice;
-import 'package:fushi/src/profile/combo/combo_migration_report_dialog.dart'
-    show maybeShowComboMigrationNotice;
-import 'package:fushi/src/profile/profile_view_model.dart'
-    show profileRepositoryProvider;
-import 'package:fushi/src/pages/implementations/overwrite_snapshot_notice.dart'
-    show maybeShowOverwriteSnapshotNotice;
-import 'package:fushi/src/pages/implementations/android_storage_move_prompt.dart'
-    show maybeShowAndroidStorageMoveBackPrompt, maybeShowLibraryVanishedAlert;
-import 'package:fushi/src/pages/implementations/feedback/feedback_common.dart'
-    show openFeedbackComposeWith;
-import 'package:fushi/src/sync/sync_settings_schema.dart'
-    show startAndroidDocumentsMigration;
-import 'package:fushi/src/pages/implementations/media_server/media_server_browse_page.dart'
-    show MediaServerEntry, pushMediaServerPlayer;
-import 'package:fushi/src/pages/implementations/media_server/media_server_session.dart'
-    show MediaServerSession, MediaServerPlayRequest;
-import 'package:fushi/src/media/video/discovery/video_work_acquisition_backends.dart';
 import 'package:fushi/src/media/video/discovery/video_work_acquisition_controller.dart';
-import 'package:fushi/src/media/online/host/online_source_kind.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_extensions_page.dart'
-    show MihonExtensionsPage;
-import 'package:fushi/src/pages/implementations/media_server/media_server_server_list_view.dart'
-    show openMediaServerSettings;
 import 'package:fushi/src/settings/video_resource_site_settings_link.dart';
-import 'package:fushi/src/media/video/media_server/media_server_config.dart'
-    show MediaServerConfig;
-import 'package:fushi/src/media/video/media_server/media_server_library.dart'
-    show MediaServerVideoLibrary;
-import 'package:fushi/src/sync/remote_library_cache.dart'
-    show remoteLibraryCacheProvider;
-import 'package:fushi/src/media/audiobook/now_listening_mini_bar.dart';
-import 'package:fushi/src/pages/implementations/music/music_library_page.dart';
-import 'package:fushi/src/pages/implementations/music/music_now_playing_bar.dart';
-import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/models/module_registry.dart';
-import 'package:fushi/src/sync/desktop_lookup_service.dart';
-import 'package:fushi/src/media/manga/manga_library_page.dart';
-import 'package:fushi/src/models/home_tab.dart';
-import 'package:fushi/src/pages/base_page.dart';
-import 'package:fushi/src/pages/implementations/browse_page.dart';
-import 'package:fushi/src/pages/implementations/fushi_settings_page.dart';
-import 'package:fushi/src/pages/implementations/home_dashboard_page.dart';
-import 'package:fushi/src/pages/implementations/home_dictionary_page.dart';
-import 'package:fushi/src/pages/implementations/home_game_page.dart';
-import 'package:fushi/src/pages/implementations/home_reader_page.dart';
-import 'package:fushi/src/pages/implementations/home_video_page.dart';
-import 'package:fushi/src/pages/implementations/shared_lookup_popup_host.dart';
-import 'package:fushi/src/pages/implementations/onboarding_wizard_page.dart';
-import 'package:fushi/src/pages/implementations/srs/srs_deck_list_page.dart';
-import 'package:fushi/src/pages/implementations/web_hub_page.dart';
-import 'package:fushi/src/utils/components/section_visibility.dart';
-import 'package:fushi/src/pages/implementations/home_module_swipe.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/video/metadata/video_scrape_error_text.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_navigation.dart';
-import 'package:fushi/src/utils/adaptive/apple_sidebar_library_host.dart';
-import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
-import 'package:fushi/src/utils/adaptive/shell_style.dart';
-import 'package:fushi/src/utils/app_ui_scale.dart';
-import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_destructive_confirm_dialog.dart';
-import 'package:fushi/src/utils/components/fushi_icon_button.dart';
-import 'package:fushi/src/utils/components/fushi_material_components.dart';
-import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
-import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
-import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
-import 'package:fushi/src/utils/misc/update_checker.dart';
-import 'package:fushi/src/utils/adaptive/fushi_page_backdrop.dart';
-import 'package:fushi/src/focus/fushi_focus_controller.dart'
-    show FushiFocusController, FushiFocusRoot;
-import 'package:fushi/src/shortcuts/input_binding.dart'
-    show GamepadButton, ModifierKey;
-import 'package:fushi/src/shortcuts/gamepad_service.dart'
-    show
-        GamepadButtonIntent,
-        arrowFocusMoveDirection,
-        arrowKeyClaimedByFocus,
-        arrowTraversalDirection,
-        dispatchNativeGamepadButtonIntent,
-        focusedEditableText,
-        resolveSurfaceGamepadButton;
-import 'package:fushi/src/shortcuts/mouse_binding_dispatch.dart'
-    show dispatchClaimedMouseAction, resolveMouseBindingAction;
-import 'package:fushi/src/shortcuts/page_scroll_shortcuts.dart'
-    show pageScrollRequestFor;
-import 'package:fushi/src/shortcuts/shortcut_action.dart';
-import 'package:fushi/src/shortcuts/shortcut_surface.dart';
-import 'package:fushi/src/shortcuts/surface_shortcut_dispatch.dart'
-    show SurfaceShortcutHit, resolveSurfaceShortcut;
-import 'package:fushi/src/shortcuts/text_field_key_ownership.dart'
-    show keyTypesIntoFocusedTextField;
 import 'package:fushi_core/fushi_core.dart'
     show
-        FushiDatabase,
-        MediaCollectionItemRow,
-        MediaCollectionRow,
-        MediaKind,
         MediaSourceRow,
-        SourceContentMode,
-        SourceLibraryKind,
         VideoBookRow,
-        VideoDownloadJobLifecycle,
         VideoDownloadJobRow,
-        VideoDownloadJobStage,
-        VideoDownloadSubscriptionRow,
-        VideoMetadataProviderIdentityRow,
-        VideoMetadataWorkRow,
-        VideoSourceScrapeRunRow,
-        VideoSourceScrapeSettingRow,
-        rootRegistry;
-import 'package:fushi_engine/sync/lookup_query.dart';
+        VideoDownloadSubscriptionRow;
 
 /// 视频发现条目上的下载动作（首页经 [VideoDiscoveryDownloadFlows] 拿到）：搜资源、订阅、搜字幕、
 /// 取消在飞任务。每次动作都现取 AppModel 与下载中心，不绑定某一代。

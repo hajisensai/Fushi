@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/startup/desktop_window_placement.dart';
 import 'package:shared_preferences/shared_preferences.dart';

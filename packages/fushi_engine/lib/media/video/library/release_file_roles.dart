@@ -100,8 +100,9 @@ String _normalizedSegment(String value) =>
 ///
 /// 对非视频文件同样适用（特典目录里的扫图 / CD 音轨也是特典）。
 bool isVideoDownloadExtraFile(String relativePath, {String? sharedRoot}) {
-  if (isInReleaseExtraDirectory(relativePath, sharedRoot: sharedRoot))
+  if (isInReleaseExtraDirectory(relativePath, sharedRoot: sharedRoot)) {
     return true;
+  }
   final List<String> segments = releasePathSegments(relativePath);
   return segments.isNotEmpty && classifyLocalVideoExtra(segments.last) != null;
 }

@@ -1,16 +1,11 @@
 import 'package:fushi/src/restricted/downloads_ui_feature.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
-import 'package:fushi/src/media/discovery/media_discovery_source.dart';
 import 'package:fushi/src/media/download_tasks/download_source_method.dart';
 import 'package:fushi/src/media/download_tasks/download_start_result.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/download_notice.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/misc/error_log_service.dart';
-import 'package:fushi/src/utils/misc/show_app_dialog.dart';
-import 'package:fushi/src/utils/misc/toast_severity.dart';
-import 'package:fushi/src/media/discovery/sources/core_audio_discovery_source.dart';
 
 /// 下载一条发现资源（发现页「下载」与「AI 下载」共用的唯一路径）：按 payloadKind
 /// 分流——torrent 交给下载中心（[DownloadsUiFeature.startTorrentItem]）；http 直链进 `discoveryDownloadQueue`

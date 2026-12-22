@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:fushi/src/pages/implementations/browse_navigation.dart';
 import 'package:test/test.dart';
 
 /// 源码守卫（BUG-1003）：「浏览」页（[BrowsePage]，原「下载」页 → 内联

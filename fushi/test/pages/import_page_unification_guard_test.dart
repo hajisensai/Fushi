@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:fushi/src/pages/implementations/browse_navigation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';

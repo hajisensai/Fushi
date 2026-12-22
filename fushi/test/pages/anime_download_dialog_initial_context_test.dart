@@ -15,6 +15,7 @@ import '../helpers/test_platform_services.dart';
 import '../torrent/nyaa_html_fixture.dart';
 import '../helpers/glass_unwrap.dart';
 import '../helpers/memory_prefs.dart';
+import '../support/fake_qb_connection_config_pref.dart';
 
 /// TODO-2485：AnimeDownloadDialog 初始上下文入参。
 /// ① initialMedia（合集绑 anilistId 时本地合成）→ 直达选种段：Nyaa 查询词与
@@ -171,7 +172,8 @@ class _FakeAppModel extends AppModel {
 }
 
 /// [_FakeAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
-class _FakeAppModelPrefs extends PreferencesRepository {
+class _FakeAppModelPrefs extends PreferencesRepository
+    with FakeQbConnectionConfigPref {
   _FakeAppModelPrefs(super.base) : super.sharing();
 
   // Fushi 不内置 BT 站：番剧选种走用户添加的 Nyaa 式站点。
@@ -190,7 +192,7 @@ class _FakeAppModelPrefs extends PreferencesRepository {
   String get jimakuApiKey => 'key';
 
   @override
-  QbConnectionConfig? get qbConnectionConfig => const QbConnectionConfig(
+  QbConnectionConfig? get fakeQbConnectionConfig => const QbConnectionConfig(
     backend: QbConnectionConfig.backendQbittorrent,
     baseUrl: 'http://127.0.0.1:1',
   );

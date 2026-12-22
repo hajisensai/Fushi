@@ -1,11 +1,11 @@
 /// 「整理文件名」的下载引擎侧实现（[VideoFilenameTorrentPort]）。
 library;
 
+import 'package:fushi_core/fushi_core.dart' show platformPathKey;
 import 'package:fushi_engine/media/torrent/routed_torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/video/library/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/organize/video_filename_organize_service.dart';
-import 'package:fushi_engine/media/video/video_path_migration.dart';
 import 'package:path/path.dart' as p;
 
 /// 核对问的是 [RoutedTorrentBackend]：全部持有者的种子合并核对，每台按它自己配置档的路径映射换

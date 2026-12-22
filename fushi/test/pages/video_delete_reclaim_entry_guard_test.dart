@@ -1,6 +1,5 @@
 import 'dart:io';
 
-import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';

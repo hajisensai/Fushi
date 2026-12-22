@@ -1,27 +1,9 @@
 import 'package:fushi/src/ops/ctl_data_wire.dart';
-import 'package:fushi_cli/fushi_cli.dart';
-import 'package:fushi_core/fushi_core.dart'
-    show MediaSourceRow, VideoDownloadJobLifecycle;
-import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
-import 'package:fushi_engine/media/discovery/discovery_models.dart';
+import 'package:fushi_core/fushi_core.dart' show VideoDownloadJobLifecycle;
 import 'package:fushi_engine/sync/host_identity.dart';
-import 'package:fushi_engine/sync/interconnect_host_addresses.dart'
-    show InterconnectHostAddress;
-import 'package:fushi_engine/sync/sync_backend_type.dart';
-import 'package:path/path.dart' as p;
-import 'package:fushi/src/media/video/media_server/media_server_browser.dart';
-import 'package:fushi/src/media/video/media_server/media_server_config.dart';
-import 'package:fushi/src/sync/backup_service.dart';
 import 'package:fushi/src/sync/interconnect_download_client.dart'
     show HostDownloadJob, HostDownloadTarget;
-import 'package:fushi/src/sync/interconnect_peer_addresses.dart'
-    show groupInterconnectPeers;
-import 'package:fushi/src/sync/sync_activity.dart';
-import 'package:fushi/src/sync/sync_auto_trigger.dart'
-    show SyncAssetChannelScope, SyncChannel, syncAssetChannelScopeOf;
 import 'package:fushi/src/sync/sync_repository.dart';
-import 'package:fushi/src/sync/sync_settings_schema.dart'
-    show BackupImportMode, BackupImportPreset, backupImportSelectableCategories;
 
 /// `dl add --device <x>` 的执行设备匹配：先按 hostId（[HostIdentity.of]：同一台 host 的
 /// 全部地址、被认领到它的老地址都认），再按 host 的任一地址、设备名。找不到返回 null。

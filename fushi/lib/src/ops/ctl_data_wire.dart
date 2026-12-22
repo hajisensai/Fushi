@@ -7,8 +7,7 @@
 library;
 
 import 'package:fushi_cli/fushi_cli.dart';
-import 'package:fushi_core/fushi_core.dart'
-    show MediaSourceRow, VideoDownloadJobLifecycle;
+import 'package:fushi_core/fushi_core.dart' show MediaSourceRow;
 import 'package:fushi_engine/media/discovery/discovery_download_queue.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/sync/host_identity.dart';
