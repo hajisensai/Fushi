@@ -25,6 +25,7 @@ import 'package:fushi/src/models/dictionary_repository.dart'
 import 'package:fushi/src/models/local_audio_manager.dart';
 import 'package:fushi/src/sync/peer_book_tombstone_alias.dart';
 import 'package:fushi_engine/models/local_audio_content_id.dart';
+import 'package:fushi_engine/sync/audiobook_position_layout.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/video_metadata_manifest.dart';
 import 'package:fushi_engine/sync/video_metadata_work_target.dart';

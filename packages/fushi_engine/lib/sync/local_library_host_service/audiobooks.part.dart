@@ -55,6 +55,7 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
       final String identity = rows.identity.progressKey;
       final String bookKey = rows.identity.bookKey ?? '';
       final AudiobookContentState content = await audiobookContentState(
+        _db,
         audiobook: rows.audiobooksRow,
         srtBook: srt,
       );
@@ -68,6 +69,10 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
               srtBook: srt,
               revision: content.revision,
             );
+      final List<int> fileDurations =
+          audiobookRow?.alignmentFormat == kMangaAlignmentFormat
+          ? const <int>[]
+          : await audiobookStoredFileDurations(_db, identity);
       result.add(
         RemoteAudiobookInfo(
           bookKey: bookKey,
@@ -76,6 +81,7 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
           hasAudio: content.hasAudio,
           contentRevision: content.revision,
           contentFingerprint: fingerprint,
+          fileDurationsMs: fileDurations.isEmpty ? null : fileDurations,
           inUse: _packages.audiobookInUse(identity),
           positionMs: positions[identity]?.positionMs ?? 0,
           positionUpdatedAtMs: positions[identity]?.updatedAtMs ?? 0,
@@ -104,6 +110,7 @@ final class LocalAudiobookLibraryHost extends _LibraryHostModule
     final SrtBookRow? srt = rows?.srtBook;
     if (rows == null || srt == null || !rows.exists) return null;
     return (await audiobookContentState(
+      _db,
       audiobook: rows.audiobooksRow,
       srtBook: srt,
     )).revision;

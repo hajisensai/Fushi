@@ -150,7 +150,7 @@ void main() {
       );
     });
 
-    test('两端都变了但内容相同 → adopt；只有一端变时不看指纹（同大小的改动也要传）', () {
+    test('版本变了、内容没变（搬数据根、文件重新拷贝）→ adopt，不传输；近似指纹仍传', () {
       expect(
         _decide(
           _record(),
@@ -168,7 +168,7 @@ void main() {
           localPrint: 'f1-a',
           remotePrint: 'f1-a',
         ),
-        RemoteAudiobookUpdate.push,
+        RemoteAudiobookUpdate.adopt,
       );
       expect(
         _decide(
@@ -177,8 +177,63 @@ void main() {
           localPrint: 'f1-a',
           remotePrint: 'f1-a',
         ),
+        RemoteAudiobookUpdate.adopt,
+      );
+      expect(
+        _decide(
+          _record(),
+          local: 'r1-local-1',
+          localPrint: 'f2w-a',
+          remotePrint: 'f2w-a',
+        ),
+        RemoteAudiobookUpdate.push,
+        reason: '近似指纹看不出只换了音频的改动',
+      );
+      expect(
+        _decide(
+          _record(),
+          remote: 'r1-host-1',
+          localPrint: 'f1-a',
+          remotePrint: 'f1-b',
+        ),
         RemoteAudiobookUpdate.pull,
       );
+    });
+
+    test('对齐点是另一代版本算法记的：当成没有对齐点，按指纹重新对齐', () {
+      for (final RemoteAudiobookRevisionRecord old
+          in <RemoteAudiobookRevisionRecord>[_record(), _record(local: null)]) {
+        expect(
+          _decide(
+            old,
+            local: 'r2-l',
+            remote: 'r2-h',
+            localPrint: 'f2-a',
+            remotePrint: 'f2-a',
+          ),
+          RemoteAudiobookUpdate.adopt,
+        );
+        expect(
+          _decide(
+            old,
+            local: 'r2-l',
+            remote: 'r2-h',
+            localPrint: 'f2-a',
+            remotePrint: 'f2-b',
+          ),
+          RemoteAudiobookUpdate.conflict,
+          reason: '说不清是谁改的：不自动覆盖任何一端',
+        );
+        expect(
+          remoteAudiobookUpdateAvailable(
+            stored: old,
+            sourceId: _source,
+            remoteRevision: 'r2-h',
+          ),
+          isFalse,
+          reason: 'host 升级换了算法不等于内容有更新',
+        );
+      }
     });
 
     test('冲突记录 + 用户选了「保留本机这份」：host 还是那一版 → push；host 又变了 → 重新判', () {

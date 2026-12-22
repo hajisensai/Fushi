@@ -23,13 +23,18 @@ library;
 
 import 'dart:convert';
 
+import 'package:fushi_engine/sync/audiobook_content_fingerprint.dart'
+    show audiobookFingerprintIsExact;
+import 'package:fushi_engine/sync/audiobook_content_revision.dart'
+    show audiobookRevisionsComparable;
+
 /// 偏好键（设备本地，`SyncRepository` 的设备本地键清单里登记）。
 const String kInterconnectAudiobookRevisionsPrefKey =
     'interconnect_audiobook_revisions';
 
 /// 一条对齐记录：从哪个来源（来源种类 + 互联对端身份，见
 /// `remoteAudiobookRevisionSourceId`）、对齐时 host 报的内容版本，以及对齐时本机的
-/// 内容版本（`audiobookContentState`，本机路径 + 大小 + 修改时刻算出，与 host 的值
+/// 内容版本（`audiobookContentState`，本机的逻辑路径 + 大小 + 修改时刻 + cue 代次算出，与 host 的值
 /// 不可互比，只与本机下一次算的值比）。
 ///
 /// [localRevision] 为 null 是这项功能之前写下的旧记录（只记了下载时 host 的版本）。
@@ -222,6 +227,8 @@ class RemoteAudiobookRevisionTable {
 /// 两者不同」才算。没记过（这项功能之前下的书、本机自己导入的书）、换了来源、
 /// 旧 host 不报版本，一律不提示——不知道就不说。只记着冲突、从没对齐过的记录
 /// （[RemoteAudiobookRevisionRecord.revision] 为 null）算有更新：对端那份确实与本机不同。
+/// host 升级换了版本算法（[audiobookRevisionsComparable] 为 false）也不提示：值必然不同，
+/// 说明不了内容变没变，下一轮 sweep 按指纹重新对齐。
 bool remoteAudiobookUpdateAvailable({
   required RemoteAudiobookRevisionRecord? stored,
   required String sourceId,
@@ -231,7 +238,9 @@ bool remoteAudiobookUpdateAvailable({
     remoteRevision != null &&
     remoteRevision.isNotEmpty &&
     stored.sourceId == sourceId &&
-    stored.revision != remoteRevision;
+    stored.revision != remoteRevision &&
+    (stored.revision == null ||
+        audiobookRevisionsComparable(stored.revision!, remoteRevision));
 
 /// 书架上的这本有声书此刻是否处在 sweep 判出的冲突里（两端都改过、或早已分叉）：
 /// 记录来自当前对端、记着冲突，且 host 仍是判出冲突时那一版。
@@ -332,7 +341,12 @@ enum RemoteAudiobookUpdate {
 /// 「无从比较」不能当成一样：记成对齐点之后，host 一改就会把本机可能早就不同的那份盖掉。
 /// 冲突也不按章节多少、修改时刻自动选边（拍板 pr5408：两边都改过一律由用户选）。
 ///
-/// 指纹只在「版本说不清」时用：只有一端变了时版本已经说清，指纹看漏的改动也照传。
+/// 版本变了只说明「可能改过」（文件被重新拷贝、同样的 cue 重写一遍也会变），所以只有一端
+/// 变时也先看指纹：两端指纹相同、且是精确指纹（[audiobookFingerprintIsExact]）就 adopt，不
+/// 把一字未改的几百 MB 传一遍；近似指纹看不出只换了音频的改动，仍照传。
+///
+/// 对齐点是另一代版本算法记的（[audiobookRevisionsComparable] 为 false）：两个值不可比，
+/// 当成没有对齐点。
 RemoteAudiobookUpdate decideRemoteAudiobookUpdate({
   required RemoteAudiobookRevisionRecord? stored,
   required String sourceId,
@@ -357,7 +371,12 @@ RemoteAudiobookUpdate decideRemoteAudiobookUpdate({
       ? null
       : localFingerprint == remoteFingerprint;
   final String? alignedRemote = own?.revision;
-  if (own == null || alignedRemote == null) {
+  final String? alignedLocal = own?.localRevision;
+  if (own == null ||
+      alignedRemote == null ||
+      !audiobookRevisionsComparable(alignedRemote, remoteRevision) ||
+      (alignedLocal != null &&
+          !audiobookRevisionsComparable(alignedLocal, localRevision))) {
     return switch (sameContent) {
       true => RemoteAudiobookUpdate.adopt,
       false => RemoteAudiobookUpdate.conflict,
@@ -365,7 +384,6 @@ RemoteAudiobookUpdate decideRemoteAudiobookUpdate({
     };
   }
   final bool remoteChanged = alignedRemote != remoteRevision;
-  final String? alignedLocal = own.localRevision;
   if (alignedLocal == null) {
     return switch (sameContent) {
       true => RemoteAudiobookUpdate.adopt,
@@ -377,13 +395,21 @@ RemoteAudiobookUpdate decideRemoteAudiobookUpdate({
     };
   }
   final bool localChanged = alignedLocal != localRevision;
+  final bool unchangedContent =
+      sameContent == true && audiobookFingerprintIsExact(localFingerprint!);
   return switch ((localChanged, remoteChanged)) {
     (false, false) =>
       own.conflictRevision == null
           ? RemoteAudiobookUpdate.none
           : RemoteAudiobookUpdate.adopt,
-    (true, false) => RemoteAudiobookUpdate.push,
-    (false, true) => RemoteAudiobookUpdate.pull,
+    (true, false) =>
+      unchangedContent
+          ? RemoteAudiobookUpdate.adopt
+          : RemoteAudiobookUpdate.push,
+    (false, true) =>
+      unchangedContent
+          ? RemoteAudiobookUpdate.adopt
+          : RemoteAudiobookUpdate.pull,
     (true, true) =>
       sameContent == true
           ? RemoteAudiobookUpdate.adopt

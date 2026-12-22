@@ -7,6 +7,7 @@ import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/foundation/managed_file_keeper.dart'
     show discardIntoManagedReclaim;
+import 'package:fushi_engine/media/audiobook/audiobook_chapter_manifest.dart';
 import 'package:fushi_engine/media/audiobook/standalone_subtitle_book.dart'
     show
         generatedSubtitleBodyRow,
@@ -354,10 +355,27 @@ class SyncAssetPackageService {
       }
     }
 
+    // 有声书制作台的成品：每章的清单跟着它的音频走，收端才认得出这是按章制作的、能接着
+    // 补章（`audiobook_chapter_manifest.dart`）。旧导入端照样解出来，不认识也无妨。
+    for (final String audio in <String>{
+      ...audiobookAudio.paths,
+      ...srtAudio.paths,
+    }) {
+      final String? audioName = resourceNames[audio];
+      if (audioName == null) continue;
+      final File chapterManifest = File(audiobookChapterManifestOf(audio));
+      if (!await chapterManifest.exists()) continue;
+      final String name = audiobookChapterManifestOf(audioName);
+      if (!usedNames.add(name)) continue;
+      resourceNames[chapterManifest.path] = name;
+      archivePathToSource['resources/$name'] = chapterManifest.path;
+    }
+
     // 这份包是 host 哪一版内容打的（与互联清单的 `contentRevision`、导出缓存的
     // 版本同一个值）。在打包前算：文件若在打包途中又变了，记下的只会比包旧——下载端
     // 最多多提示一次「有更新」，不会漏报。旧导入端忽略未知键。
     final String contentRevision = (await audiobookContentState(
+      _db,
       audiobook: audiobook,
       srtBook: srtBook,
     )).revision;
@@ -425,10 +443,14 @@ class SyncAssetPackageService {
     // 纯 SRT 有声书包 audiobook 段为 null（standalone，无 Audiobooks 行）；
     // srt-backed 包才有 audiobook 段。据此分流，纯 SRT 走 uid 身份专用分支。
     final Object? rawAudiobook = manifest['audiobook'];
-    final Map<String, Object?>? audiobook = rawAudiobook is Map
-        ? _typedMap(rawAudiobook)
-        : null;
     final Map<String, Object?> srtBook = _mapValue(manifest, 'srtBook');
+    final ({Map<String, Object?>? audiobook, String identity}) target =
+        await _resolvePackageTarget(
+          audiobook: rawAudiobook is Map ? _typedMap(rawAudiobook) : null,
+          srtBook: srtBook,
+          identityOverride: bookKeyOverride,
+        );
+    final Map<String, Object?>? audiobook = target.audiobook;
     final Map<String, Object?> resources = _mapValue(manifest, 'resources');
     // 导出端记的缺失清单，只用于把错误信息说清楚；旧包没有这个键 → 空列表
     // （缺键绝不能让整包导入失败，用户手上有旧包）。
@@ -437,8 +459,7 @@ class SyncAssetPackageService {
     final List<String> unresolvedAudioRoots = _unresolvedAudioRoots(manifest);
 
     if (audiobook == null) {
-      // 纯 SRT（standalone）有声书：bookKey 恒空、身份=uid、cue 走 uid 命名空间。
-      // bookKeyOverride 对 standalone 无意义（其 bookKey 必须保持空），此处忽略。
+      // 纯 SRT（standalone）有声书：身份=uid、cue 走 uid 命名空间。
       await _importStandaloneSrtPackage(
         packageFile: packageFile,
         audioDatabaseRoot: audioDatabaseRoot,
@@ -453,8 +474,7 @@ class SyncAssetPackageService {
       return;
     }
 
-    final String bookKey =
-        bookKeyOverride ?? _stringValue(audiobook, 'bookKey');
+    final String bookKey = target.identity;
     // The on-disk directory name must be filesystem-safe: a bookKey (sanitized
     // title) is mostly safe but may still contain spaces/unicode; _safeDirName
     // strips any Windows-invalid chars. The DB still keys rows by [bookKey];
@@ -481,6 +501,67 @@ class SyncAssetPackageService {
         expected: expected,
         stopPlayback: stopPlayback,
       ),
+    );
+  }
+
+  /// 这份包落在本机哪个有声书身份上——**唯一判定处**。`audiobook` 非 null = 正文书的有声书
+  /// （`identity` 是本机 bookKey），null = 独立字幕书（`identity` 是 uid）；播放器占用、
+  /// 覆盖前提、cue、文件目录全用这一个 `identity`。
+  ///
+  /// 对端只剩配对行（没有 audiobooks 行）的有声书发来的包没有 audiobook 段，长得像独立
+  /// 字幕书，身份却是正文书：会话、cue、断点都在正文 bookKey 下，按包里的 uid 判占用会漏掉
+  /// 正在播的这本，按独立字幕书落地还会另生成一本正文。对端写明了 `paired`、uid 是配对行的
+  /// 规范形，或本机同 uid 的行就绑在正文书上，都按正文书的有声书装：对齐用它自己的字幕。
+  ///
+  /// [identityOverride] 是调用方认定的身份（URL 上的键、本机 EPUB 的 bookKey）：正文书的
+  /// 有声书一律装到它名下（两端 bookKey 可以不同，BUG-414）；独立字幕书的 uid 两端相同，
+  /// 对不上就拒绝，不悄悄装到另一本书上。
+  Future<({Map<String, Object?>? audiobook, String identity})>
+  _resolvePackageTarget({
+    required Map<String, Object?>? audiobook,
+    required Map<String, Object?> srtBook,
+    required String? identityOverride,
+  }) async {
+    if (audiobook != null) {
+      return (
+        audiobook: audiobook,
+        identity: identityOverride ?? _stringValue(audiobook, 'bookKey'),
+      );
+    }
+    final String uid = _stringValue(srtBook, 'uid');
+    final String localBookKey =
+        bookKeyOfAudiobookId(
+          (await _db.getSrtBookByUid(uid))?.audiobookId ?? '',
+        ) ??
+        '';
+    final String senderBookKey = _nullableString(srtBook, 'bookKey') ?? '';
+    final bool paired =
+        localBookKey.isNotEmpty ||
+        srtBook['paired'] == true ||
+        (senderBookKey.isNotEmpty &&
+            uid == epubBackedSrtBookUid(senderBookKey));
+    final String? override = identityOverride == uid ? null : identityOverride;
+    if (!paired) {
+      if (override != null) {
+        throw FormatException(
+          'Package is the subtitle book "$uid", not "$override"',
+        );
+      }
+      return (audiobook: null, identity: uid);
+    }
+    final String bookKey =
+        override ?? (localBookKey.isNotEmpty ? localBookKey : senderBookKey);
+    if (bookKey.isEmpty) {
+      throw FormatException('Package "$uid" does not say which book it is for');
+    }
+    return (
+      audiobook: <String, Object?>{
+        'bookKey': bookKey,
+        'audioPaths': srtBook['audioPaths'],
+        'alignmentFormat': 'srt',
+        'alignmentPath': _stringValue(srtBook, 'srtPath'),
+      },
+      identity: bookKey,
     );
   }
 
@@ -554,7 +635,7 @@ class SyncAssetPackageService {
       targetDirPath: targetDir.path,
       prefix: 'resources',
     );
-    await _requireExtracted(<String>[
+    await _requireExtracted(targetDir, <String>[
       ...audioPaths,
       alignmentPath,
       srtPath,
@@ -574,9 +655,9 @@ class SyncAssetPackageService {
     // 目录丢掉（[_StagedAudiobook]），库还指着旧的那一套。
     //
     // 本机已有这本书（host 收到更新推送、client 重新下载 / 拉更新）时，旧行登记的文件
-    // 先记下来：写库后新行不再指着的、又落在本书目录里的，交给回收（[_discardSupersededFiles]）。
+    // 先记下来：写库后新行不再指着的、又落在本书目录里的，交给回收（[discardSupersededFiles]）。
     if (stopPlayback) await _playback?.releaseAudiobook(bookKey);
-    final List<String> previousFiles = await _registeredFilesOfBook(bookKey);
+    final List<String> previousFiles = await registeredFilesOfBook(bookKey);
     await _db.transaction(() async {
       await _assertReplaceable(
         bookKey,
@@ -584,7 +665,7 @@ class SyncAssetPackageService {
         audiobook: await _db.getAudiobookByBookKey(bookKey),
         srtBook: await _pairedSrtRowFor(bookKey),
       );
-      await _releaseSupersededVersions(staged.bookDir);
+      await releaseSupersededVersions(staged.bookDir);
       await _db.upsertAudiobook(
         AudiobooksCompanion.insert(
           bookKey: bookKey,
@@ -669,12 +750,13 @@ class SyncAssetPackageService {
           );
         }).toList(),
       );
+      _refuseWhilePlaying(bookKey);
     });
     staged.commit();
-    await _discardSupersededFiles(
+    await discardSupersededFiles(
       bookDir: staged.bookDir,
       previous: previousFiles,
-      current: await _registeredFilesOfBook(bookKey),
+      current: await registeredFilesOfBook(bookKey),
     );
   }
 
@@ -773,14 +855,17 @@ class SyncAssetPackageService {
       targetDirPath: targetDir.path,
       prefix: 'resources',
     );
-    await _requireExtracted(<String>[...audioPaths, srtPath], missingAtExport);
+    await _requireExtracted(targetDir, <String>[
+      ...audioPaths,
+      srtPath,
+    ], missingAtExport);
     final List<String> playableAudioPaths =
         await AudiobookStorage.transcodePersistedAiff(audioPaths);
 
     // BUG-4197：正文。本机已有这本字幕书生成的正文（重新下载）→ 沿用并在写库后按
     // 新 cue 重建；否则在写库前生成一本（生成失败整次导入失败，库里不留打不开的
-    // 壳行），写库失败再把刚生成的撤掉。EPUB 有声书的配对行不会走到这里（它有
-    // audiobook 段），generatedSubtitleBodyRow 的判据也挡住了它。
+    // 壳行），写库失败再把刚生成的撤掉。EPUB 有声书的配对行不会走到这里
+    // （[_resolvePackageTarget] 按身份分流），generatedSubtitleBodyRow 的判据也挡住了它。
     final String title = _stringValue(srtBook, 'title');
     final String? author = _nullableString(srtBook, 'author');
     final List<AudioCue> bodyCues = <AudioCue>[
@@ -788,7 +873,7 @@ class SyncAssetPackageService {
     ];
     if (stopPlayback) await _playback?.releaseAudiobook(uid);
     final SrtBookRow? priorSrt = await _db.getSrtBookByUid(uid);
-    // 同 srt-backed 分支：旧行登记的文件写库后对比新行再回收（[_discardSupersededFiles]）。
+    // 同 srt-backed 分支：旧行登记的文件写库后对比新行再回收（[discardSupersededFiles]）。
     final List<String> previousFiles = _registeredBookFiles(srtBook: priorSrt);
     final EpubBookRow? priorBody = priorSrt == null
         ? null
@@ -825,7 +910,7 @@ class SyncAssetPackageService {
         // BUG-3098：同 uid 已在本机（重新下载）→ 带 id 原位更新，不撞 UNIQUE(uid)。
         final SrtBookRow? existingSrt = await _db.getSrtBookByUid(uid);
         await _assertReplaceable(uid, expected, srtBook: existingSrt);
-        await _releaseSupersededVersions(staged.bookDir);
+        await releaseSupersededVersions(staged.bookDir);
         await _db.upsertSrtBook(
           SrtBooksCompanion.insert(
             id: existingSrt == null
@@ -868,11 +953,10 @@ class SyncAssetPackageService {
           }
         }
 
-        // cue 落在这条行身份的命名空间（[SrtBookRepository.stateKeyOf]，行刚写下、身份由
-        // 触发器定）：独立字幕书是 uid；对端只剩配对行的有声书以纯 SRT 包发来时，本机配对行
-        // 的身份绑定在正文书上，cue 要落在正文 bookKey 下，会话才读得到。
+        // 走到这里的一定是独立字幕书，cue 命名空间就是 uid（绑在正文书上的配对行在
+        // [_resolvePackageTarget] 已分流）。
         await _replaceCuesKeepingPosition(
-          await SrtBookRepository(_db).stateKeyOf(uid),
+          uid,
           cues.map((Object? raw) {
             final Map<String, Object?> cue = _typedMap(raw);
             return AudioCuesCompanion.insert(
@@ -888,13 +972,14 @@ class SyncAssetPackageService {
             );
           }).toList(),
         );
+        _refuseWhilePlaying(uid);
       });
     } catch (_) {
       if (createdBodyKey != null) await _deleteGeneratedBody(createdBodyKey);
       rethrow;
     }
     staged.commit();
-    await _discardSupersededFiles(
+    await discardSupersededFiles(
       bookDir: staged.bookDir,
       previous: previousFiles,
       current: _registeredBookFiles(srtBook: await _db.getSrtBookByUid(uid)),
@@ -946,9 +1031,11 @@ class SyncAssetPackageService {
   /// 它自己的文件后面的话，先删掉的文件会刷新目录的修改时刻，回收器就把目录当成「释放后又
   /// 被写过」作废，里面没登记的文件（token sidecar）从此没人删。
   ///
-  /// 不归账本的宿主这里什么都不做（提交前不能真删），由提交后的 [_discardSupersededFiles]
+  /// 本机改写同步装来的书（制作台补章入库）换掉安装目录时也用它，纪律相同。
+  ///
+  /// 不归账本的宿主这里什么都不做（提交前不能真删），由提交后的 [discardSupersededFiles]
   /// 就地删。
-  Future<void> _releaseSupersededVersions(
+  Future<void> releaseSupersededVersions(
     Directory bookDir, {
     List<String> keep = const <String>[],
   }) async {
@@ -975,7 +1062,7 @@ class SyncAssetPackageService {
   ///
   /// 目录外的是「引用原文件」导入的用户原件或有声书制作台的产物，绝不能删。写库已经
   /// 提交，清理失败不能让这次导入报失败：逐项捕获、记日志，留一个孤儿。
-  Future<void> _discardSupersededFiles({
+  Future<void> discardSupersededFiles({
     required Directory bookDir,
     required List<String> previous,
     required List<String> current,
@@ -1155,10 +1242,15 @@ class SyncAssetPackageService {
       throw FormatException('Unexpected package kind: ${manifest['kind']}');
     }
     final Object? rawAudiobook = manifest['audiobook'];
-    final Map<String, Object?>? audiobook = rawAudiobook is Map
-        ? _typedMap(rawAudiobook)
-        : null;
     final Map<String, Object?> srtBook = _mapValue(manifest, 'srtBook');
+    // 与整包导入同一个身份判定：只剩配对行的有声书换字幕，对齐与 cue 要换在正文书名下。
+    final ({Map<String, Object?>? audiobook, String identity}) target =
+        await _resolvePackageTarget(
+          audiobook: rawAudiobook is Map ? _typedMap(rawAudiobook) : null,
+          srtBook: srtBook,
+          identityOverride: bookKeyOverride,
+        );
+    final Map<String, Object?>? audiobook = target.audiobook;
     final Map<String, Object?> resources = _mapValue(manifest, 'resources');
     final List<String> missingAtExport = _missingAtExport(manifest);
     List<AudioCuesCompanion> cueRows(String cueKey) =>
@@ -1207,9 +1299,11 @@ class SyncAssetPackageService {
             targetDirPath: staged.dir.path,
             prefix: 'resources',
           );
-          await _requireExtracted(<String>[srtPath], missingAtExport);
+          await _requireExtracted(staged.dir, <String>[
+            srtPath,
+          ], missingAtExport);
           await _db.transaction(() async {
-            await _releaseSupersededVersions(
+            await releaseSupersededVersions(
               staged.bookDir,
               keep: _keptBySubtitleRefresh(srtBook: local),
             );
@@ -1222,11 +1316,10 @@ class SyncAssetPackageService {
                 cuesNotSplitFilesJson: Value(_cuesNotSplitFilesJsonOf(srtBook)),
               ),
             );
-            final String cueKey = await SrtBookRepository(_db).stateKeyOf(uid);
-            await _replaceCuesKeepingPosition(cueKey, cueRows(cueKey));
+            await _replaceCuesKeepingPosition(uid, cueRows(uid));
           });
           staged.commit();
-          await _discardSupersededFiles(
+          await discardSupersededFiles(
             bookDir: staged.bookDir,
             previous: previousFiles,
             current: _registeredBookFiles(
@@ -1262,8 +1355,7 @@ class SyncAssetPackageService {
       return;
     }
 
-    final String bookKey =
-        bookKeyOverride ?? _stringValue(audiobook, 'bookKey');
+    final String bookKey = target.identity;
     // 本机现有的登记走唯一读口（只剩配对行的书，登记在配对行上，照样是本机的有声书）；
     // 不按「有没有 audiobooks 行」判，否则这类书「只更新字幕」一律报不在本机。
     final Audiobook? localRegistration = await AudiobookRepository(
@@ -1282,7 +1374,7 @@ class SyncAssetPackageService {
     );
     // 落点与整包导入同一个书目录下的新版本目录：旧字幕（无论在本书目录还是用户目录）
     // 都不改写，写库成功后行才指向新副本，本书目录里不再用的那份随后回收。
-    final List<String> previousFiles = await _registeredFilesOfBook(bookKey);
+    final List<String> previousFiles = await registeredFilesOfBook(bookKey);
     await _StagedAudiobook.use(
       _db,
       _audioBookDir(audioDatabaseRoot, bookKey, 'bookKey'),
@@ -1305,7 +1397,7 @@ class SyncAssetPackageService {
           targetDirPath: targetDir.path,
           prefix: 'resources',
         );
-        await _requireExtracted(<String>[
+        await _requireExtracted(targetDir, <String>[
           alignmentPath,
           srtPath,
         ], missingAtExport);
@@ -1313,7 +1405,7 @@ class SyncAssetPackageService {
           // 只写字幕侧的列：audioRoot / audioPathsJson（用户的本机文件）原样不动。健康度是
           // 对齐质量的度量，跟着新对齐一起换。只剩配对行时先按配对行的登记补回 audiobooks
           // 行（音频照抄），再改字幕侧的列。
-          await _releaseSupersededVersions(
+          await releaseSupersededVersions(
             staged.bookDir,
             keep: _keptBySubtitleRefresh(
               audiobook: await _db.getAudiobookByBookKey(bookKey),
@@ -1344,10 +1436,10 @@ class SyncAssetPackageService {
           await _replaceCuesKeepingPosition(bookKey, cueRows(bookKey));
         });
         staged.commit();
-        await _discardSupersededFiles(
+        await discardSupersededFiles(
           bookDir: staged.bookDir,
           previous: previousFiles,
-          current: await _registeredFilesOfBook(bookKey),
+          current: await registeredFilesOfBook(bookKey),
         );
       },
     );
@@ -1362,6 +1454,8 @@ class SyncAssetPackageService {
 
   /// 切换的最后一关，在写库事务里、第一笔写之前调：解包要几秒到几分钟，这期间用户可能
   /// 开始播这本书，也可能改了它（制作台补章节、换字幕）。两种情况都放弃这次安装。
+  /// 「在不在播」在事务末尾再问一次（[_refuseWhilePlaying]）：写几万条 cue 期间用户点了
+  /// 播放，会话读的还是旧行，整个事务回滚。
   Future<void> _assertReplaceable(
     String sessionBookKey,
     AudiobookExpectedContent? expected, {
@@ -1373,6 +1467,7 @@ class SyncAssetPackageService {
     final String? current = srtBook == null
         ? null
         : (await audiobookContentState(
+            _db,
             audiobook: audiobook,
             srtBook: srtBook,
           )).revision;
@@ -1382,7 +1477,7 @@ class SyncAssetPackageService {
   }
 
   /// 本机 [bookKey] 这本 EPUB / 漫画有声书的行此刻登记的全部文件（[_registeredBookFiles]）。
-  Future<List<String>> _registeredFilesOfBook(String bookKey) async =>
+  Future<List<String>> registeredFilesOfBook(String bookKey) async =>
       _registeredBookFiles(
         audiobook: await _db.getAudiobookByBookKey(bookKey),
         srtBook: await _pairedSrtRowFor(bookKey),
@@ -1574,6 +1669,8 @@ class SyncAssetPackageService {
       'coverPath': rootRegistry.tryResolveNullable(row.coverPath),
       'importedAt': row.importedAt,
       'bookKey': row.bookKey,
+      // 正文书有声书的配对行（没有 audiobook 段时收端据此知道它不是独立字幕书）。
+      if (bookKeyOfAudiobookId(row.audiobookId) != null) 'paired': true,
       // 拍板台 pr4882b：包里的 cue 没能分到各音频文件时探不出时长的文件名（没有就不写
       // 键）。它是这组 cue 的属性，cue 原样进包，结论跟着走。旧版读端按键取字段、不认识的
       // 键不读，零影响；旧版发来的包没有这个键 = 没记录（null），与 v187 前的存量同口径。
@@ -1750,12 +1847,17 @@ String? _resourceName(Map<String, Object?> resources, String sourcePath) {
 
 /// 解包之后、写库之前核对：[paths]（必需资源的落地路径）每一个都真的在盘上。manifest 的
 /// `resources` 登记了、zip 里却没有这一条的包，走到这里才看得出来。
+///
+/// 只认落在 [stagingDir]（这次解包的目录）里的文件：盘上别处恰好有一个同路径的文件，不是
+/// 这个包带来的。
 Future<void> _requireExtracted(
+  Directory stagingDir,
   List<String> paths,
   List<String> missingAtExport,
 ) async {
+  final PathContainment staging = PathContainment.local(stagingDir.path);
   for (final String path in paths) {
-    if (await File(path).exists()) continue;
+    if (staging.contains(path) && await File(path).exists()) continue;
     throw SyncAssetPackageIncompleteException(
       sourcePath: path,
       missingAtExport: missingAtExport,
@@ -1777,7 +1879,7 @@ Future<void> _discardOwned(FushiDatabase db, FileSystemEntity entity) async {
 /// 每一版自成一个目录，从不往已有文件上写：旧的一套在新的一套整套就绪、库提交之前
 /// 一直可用（播放、导出都还指着它），也就没有「新旧混在一起」的中间态。没提交就结束的
 /// 版本目录当场丢掉；进程被杀留下的由下一次安装收掉
-/// （[SyncAssetPackageService._discardSupersededFiles]），或随本书目录一起删。
+/// （[SyncAssetPackageService.discardSupersededFiles]），或随本书目录一起删。
 ///
 /// 行的 `audioRoot` 仍记本书目录 [bookDir]：受管文件账本据它认领整棵目录。
 class _StagedAudiobook {
@@ -1840,35 +1942,52 @@ class _StagedAudiobook {
   }
 }
 
+/// 这组登记音频是不是同步安装落下的：每个文件都在 [audioRoot] 的某个版本目录
+/// （[_StagedAudiobook]）里。行上的 `audio_root` 平时意味着「清单来自扫描用户的目录」，同步
+/// 安装借它记本书目录（账本据此认领），两者靠这里分开。
+bool isInstalledAudiobookAudio({
+  required String? audioRoot,
+  required List<String> audioPaths,
+}) =>
+    audioRoot != null &&
+    audioRoot.isNotEmpty &&
+    audioPaths.isNotEmpty &&
+    audioPaths.every(
+      (String path) =>
+          path.isNotEmpty &&
+          p.basename(p.dirname(path)).startsWith(_StagedAudiobook._prefix) &&
+          p.canonicalize(p.dirname(p.dirname(path))) ==
+              p.canonicalize(audioRoot),
+    );
+
 /// 字幕 [srtPath] 的逐 token 时间 sidecar（同名不同扩展，消费端只认这个名字）。
 String _tokenSidecarOf(String srtPath) =>
     p.setExtension(srtPath, '.tokens.jsonl');
 
 /// 一本书的行**登记过**的全部本机文件：音频（两行各自的 `audioPathsJson`）、对齐文件、
-/// 字幕及其 token sidecar、封面。解析不了的登记路径是空串，由调用方跳过。
+/// 字幕及其 token sidecar、封面、制作成品的章清单（派生名，不一定在）。解析不了的登记路径是空串，由调用方跳过。
 List<String> _registeredBookFiles({
   AudiobookRow? audiobook,
   required SrtBookRow? srtBook,
 }) {
   final List<String> files = <String>[];
+  void addAudio(List<StoredPathElement>? stored) {
+    for (final String path in rootRegistry.localPathsOrEmpty(
+      stored ?? const <StoredPathElement>[],
+    )) {
+      files.add(path);
+      if (path.isNotEmpty) files.add(audiobookChapterManifestOf(path));
+    }
+  }
+
   if (audiobook != null) {
-    files
-      ..addAll(
-        rootRegistry.localPathsOrEmpty(
-          audiobook.audioPathsJson ?? const <StoredPathElement>[],
-        ),
-      )
-      ..add(rootRegistry.localPathOrEmpty(audiobook.alignmentPath));
+    addAudio(audiobook.audioPathsJson);
+    files.add(rootRegistry.localPathOrEmpty(audiobook.alignmentPath));
   }
   if (srtBook != null) {
     final String srtPath = rootRegistry.localPathOrEmpty(srtBook.srtPath);
-    files
-      ..addAll(
-        rootRegistry.localPathsOrEmpty(
-          srtBook.audioPathsJson ?? const <StoredPathElement>[],
-        ),
-      )
-      ..add(srtPath);
+    addAudio(srtBook.audioPathsJson);
+    files.add(srtPath);
     if (srtPath.isNotEmpty) files.add(_tokenSidecarOf(srtPath));
     if (srtBook.coverPath != null) {
       files.add(rootRegistry.localPathOrEmpty(srtBook.coverPath!));
@@ -1906,7 +2025,7 @@ String _requiredResourcePath(
       missingAtExport: missingAtExport,
     );
   }
-  return p.join(targetDir.path, name);
+  return _resourceTarget(targetDir, name);
 }
 
 /// 可选资源（封面）在 [targetDir] 下的落地路径；字段本身为 null 或包里没登记都
@@ -1921,7 +2040,18 @@ String? _optionalResourcePath(
   if (value == null) return null;
   final String? name = _resourceName(resources, value);
   if (name == null) return null;
-  return p.join(targetDir.path, name);
+  return _resourceTarget(targetDir, name);
+}
+
+/// 包内资源名 [name]（对端 manifest 的 `resources`，不可信）在 [targetDir] 下的落点。导出端
+/// 只写单个文件名（[_uniqueFileName]）；`../` 、绝对路径、子目录一律 [FormatException]——
+/// 直接拼接的话，行就会指到（之后还会被当成本书的文件回收）目录外的任意文件。
+String _resourceTarget(Directory targetDir, String name) {
+  final String segment = _requireSinglePathSegment(name, 'resource name');
+  if (PathContainment.local(targetDir.path).untrustedTarget(segment) == null) {
+    throw FormatException('Invalid package resource name: $name');
+  }
+  return p.join(targetDir.path, segment);
 }
 
 /// 导出端记录的缺失资源清单（`manifest.missingResources`）。

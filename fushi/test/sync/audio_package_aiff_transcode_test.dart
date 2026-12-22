@@ -184,6 +184,7 @@ void main() {
           audiobook: book,
           srtBook: srt,
           revision: (await audiobookContentState(
+            db,
             audiobook: book,
             srtBook: srt,
           )).revision,

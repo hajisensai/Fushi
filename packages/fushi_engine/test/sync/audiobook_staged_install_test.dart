@@ -1,9 +1,12 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive_io.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/audiobook_content_fingerprint.dart'
+    show audiobookContentFingerprint, audiobookFingerprintIsExact;
 import 'package:fushi_engine/sync/audiobook_content_revision.dart'
     show audiobookContentState;
 import 'package:fushi_engine/sync/sync_asset_package_service.dart';
@@ -174,6 +177,7 @@ void main() {
       .length;
 
   Future<String> revision() async => (await audiobookContentState(
+    db,
     audiobook: await db.getAudiobookByBookKey(_book),
     srtBook: (await db.getSrtBookByUid(_uid))!,
   )).revision;
@@ -291,6 +295,169 @@ void main() {
     await install(await package('v2'));
     expect(leftover.existsSync(), isFalse);
     expect(await installed(), contentOf('v2'));
+  });
+
+  /// 改写包里的 manifest（对端发来的东西不可信）。
+  File tamper(File file, void Function(Map<String, Object?> manifest) edit) {
+    final Archive out = Archive();
+    for (final ArchiveFile f in ZipDecoder().decodeBytes(
+      file.readAsBytesSync(),
+    )) {
+      if (f.name != 'manifest.json') {
+        out.addFile(f);
+        continue;
+      }
+      final Map<String, Object?> manifest =
+          jsonDecode(utf8.decode(f.content as List<int>))
+              as Map<String, Object?>;
+      edit(manifest);
+      final List<int> bytes = utf8.encode(jsonEncode(manifest));
+      out.addFile(ArchiveFile('manifest.json', bytes.length, bytes));
+    }
+    return file..writeAsBytesSync(ZipEncoder().encode(out)!);
+  }
+
+  test('包里的资源名越出书目录：拒绝，库与盘上都不动', () async {
+    await install(await package('v1'));
+    final File secret = File(p.join(root.path, 'secret.mp3'))
+      ..writeAsStringSync('user file');
+    for (final String evil in <String>[
+      '../../secret.mp3',
+      r'..\..\secret.mp3',
+      secret.path,
+      '..',
+      'sub/ch01.mp3',
+    ]) {
+      for (final String field in <String>['audio', 'srt', 'cover']) {
+        final File bad = tamper(await package('evil'), (
+          Map<String, Object?> manifest,
+        ) {
+          final Map<String, Object?> resources =
+              manifest['resources']! as Map<String, Object?>;
+          final Map<String, Object?> srt =
+              manifest['srtBook']! as Map<String, Object?>;
+          final String source = switch (field) {
+            'audio' => (srt['audioPaths']! as List<Object?>).last! as String,
+            'srt' => srt['srtPath']! as String,
+            _ => (srt['coverPath'] = 'cover.jpg') as String,
+          };
+          resources[source] = evil;
+        });
+        await expectLater(
+          install(bad),
+          throwsFormatException,
+          reason: '$field -> $evil',
+        );
+        expect(await installed(), contentOf('v1'));
+      }
+    }
+    expect(secret.readAsStringSync(), 'user file');
+    expect(audioFiles(), 3);
+  });
+
+  /// 发送端只剩配对行的有声书（没有 audiobooks 行）：包里没有 audiobook 段。
+  /// [flagged] = 发送端写明了这是配对行（旧版本不写，靠 uid 认）。
+  Future<File> pairedOnly(String version, {bool flagged = true}) async =>
+      tamper(await package(version), (Map<String, Object?> manifest) {
+        manifest['audiobook'] = null;
+        final Map<String, Object?> srt =
+            manifest['srtBook']! as Map<String, Object?>;
+        expect(srt['paired'], isTrue, reason: '导出端对配对行写明身份');
+        if (!flagged) srt.remove('paired');
+      });
+
+  test('只剩配对行的有声书：占用、覆盖前提、cue 都按正文书的身份', () async {
+    for (final bool flagged in <bool>[true, false]) {
+      await install(await package('v1'));
+      final String before = await revision();
+      final File v2 = await pairedOnly('v2', flagged: flagged);
+
+      // 替身的 holdsAudiobook 断言问的是正文 bookKey，不是包里的 uid。
+      playback.playing = true;
+      await expectLater(install(v2), throwsA(isA<AudiobookInUseException>()));
+      await install(v2, stopPlayback: true);
+      expect(playback.playing, isFalse, reason: '停的就是正在播的这本');
+      expect(await installed(), contentOf('v2'));
+      expect(await db.getCuesForBook(_uid), isEmpty);
+      expect(await db.getAllEpubBooks(), isEmpty, reason: '不另生成一本正文');
+
+      await expectLater(
+        install(
+          await pairedOnly('v1', flagged: flagged),
+          expected: AudiobookExpectedContent(before),
+        ),
+        throwsA(isA<AudiobookChangedException>()),
+      );
+      expect(await installed(), contentOf('v2'));
+    }
+  });
+
+  test('独立字幕书的包装到别的身份上：拒绝', () async {
+    final File solo = tamper(await package('v1'), (
+      Map<String, Object?> manifest,
+    ) {
+      manifest['audiobook'] = null;
+      (manifest['srtBook']! as Map<String, Object?>)
+        ..remove('paired')
+        ..['uid'] = 'solo-1'
+        ..['bookKey'] = '';
+    });
+    await expectLater(
+      service.importAudioDatabasePackage(
+        packageFile: solo,
+        audioDatabaseRoot: root,
+        bookKeyOverride: 'other-book',
+      ),
+      throwsFormatException,
+    );
+    expect(await db.getAllSrtBooks(), isEmpty);
+    expect(await db.getAllAudiobooks(), isEmpty);
+  });
+
+  test('内容版本：文件没动、只改写了 cue 也变', () async {
+    await install(await package('v1'));
+    final String before = await revision();
+    await db.replaceCuesForBook(_book, <AudioCuesCompanion>[
+      for (final AudioCueRow c in await db.getCuesForBook(_book))
+        c.toCompanion(true).copyWith(id: const Value<int>.absent()),
+    ]);
+    expect(await revision(), isNot(before));
+  });
+
+  test('内容指纹看得见：同样大小的音频换了内容、cue 起点、token 时间', () async {
+    await install(await package('v1'));
+    Future<String> print() async => audiobookContentFingerprint(
+      db,
+      audiobook: (await db.getAudiobookByBookKey(_book))!,
+      srtBook: (await db.getSrtBookByUid(_uid))!,
+      revision: await revision(),
+    );
+    final Set<String> seen = <String>{await print()};
+    expect(seen.every(audiobookFingerprintIsExact), isTrue);
+
+    final AudiobookRow row = (await db.getAudiobookByBookKey(_book))!;
+    final File track = File(
+      rootRegistry.localPathsOrEmpty(row.audioPathsJson!).first,
+    );
+    track
+      ..writeAsStringSync('X' * track.lengthSync())
+      ..setLastModifiedSync(DateTime(2030));
+    expect(seen.add(await print()), isTrue, reason: '同大小、不同内容');
+
+    final AudioCueRow cue = (await db.getCuesForBook(_book)).single;
+    Future<void> rewrite(AudioCuesCompanion edit) => db.replaceCuesForBook(
+      _book,
+      <AudioCuesCompanion>[edit.copyWith(id: const Value<int>.absent())],
+    );
+    // 起止一起挪：时长没变，整句对到了音频里别的地方（重新匹配字幕最常见的结果）。
+    await rewrite(
+      cue
+          .copyWith(startMs: cue.startMs + 500, endMs: cue.endMs + 500)
+          .toCompanion(true),
+    );
+    expect(seen.add(await print()), isTrue, reason: '整句平移');
+    await rewrite(cue.toCompanion(true));
+    expect(seen.add(await print()), isFalse, reason: '改回去就是同一份内容');
   });
 
   test('覆盖前提的线上写法往返；空值 = 不设前提', () {

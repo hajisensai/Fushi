@@ -319,6 +319,7 @@ class RemoteAudiobookInfo {
     this.hasAudio,
     this.contentRevision,
     this.contentFingerprint,
+    this.fileDurationsMs,
     this.inUse = false,
     this.locked = false,
   });
@@ -376,6 +377,12 @@ class RemoteAudiobookInfo {
   /// null = 旧 host 不下发 / 独立字幕书（未知）。
   final String? contentFingerprint;
 
+  /// host 上 [positionMs] 的编码依据：host 的 cue 推出的各文件时长
+  /// （`audiobookStoredFileDurations`）。两端字幕不同时 client 拿它判断点能不能原样交换
+  /// （`audiobookPositionsInterchangeable`）。null = 漫画有声（断点另有口径）、没有 cue，
+  /// 或旧 host：照旧原样交换。
+  final List<int>? fileDurationsMs;
+
   /// host 上这本有声书此刻正装在 host 自己的播放器里（BUG-6282）：推送更新会被拒收
   /// （HTTP 423），client 这一轮不推。只在 true 时写键；旧 host 不带 = false。
   final bool inUse;
@@ -398,6 +405,7 @@ class RemoteAudiobookInfo {
     if (hasAudio != null) 'hasAudio': hasAudio,
     if (contentRevision != null) 'contentRevision': contentRevision,
     if (contentFingerprint != null) 'contentFingerprint': contentFingerprint,
+    if (fileDurationsMs != null) 'fileDurationsMs': fileDurationsMs,
     if (inUse) 'inUse': true,
     if (locked) 'locked': true,
   };
@@ -428,9 +436,21 @@ class RemoteAudiobookInfo {
                 (json['contentFingerprint']! as String).isNotEmpty)
             ? json['contentFingerprint']! as String
             : null,
+        fileDurationsMs: _intListOrNull(json['fileDurationsMs']),
         inUse: json['inUse'] == true,
         locked: json['locked'] == true,
       );
+}
+
+/// 对端 JSON 里的非负整数列表；不是列表、为空或混进别的东西都按没给（null）。
+List<int>? _intListOrNull(Object? raw) {
+  if (raw is! List || raw.isEmpty) return null;
+  final List<int> out = <int>[];
+  for (final Object? v in raw) {
+    if (v is! int || v < 0) return null;
+    out.add(v);
+  }
+  return out;
 }
 
 /// host 端「有声书调轴跨设备同步」的**可选**能力（互联完整支持批次；与视频

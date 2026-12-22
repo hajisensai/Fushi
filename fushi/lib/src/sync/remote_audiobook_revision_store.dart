@@ -202,6 +202,7 @@ Future<LocalAudiobookContent?> localAudiobookContent(
   final SrtBookRow? srt = rows?.srtBook;
   if (rows == null || srt == null) return null;
   final String revision = (await audiobookContentState(
+    db,
     audiobook: rows.audiobooksRow,
     srtBook: srt,
   )).revision;

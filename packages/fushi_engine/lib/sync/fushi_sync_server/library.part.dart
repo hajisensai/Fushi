@@ -137,6 +137,8 @@ extension _FushiSyncServerLibrary on FushiSyncServer {
           return switch (e) {
             AudiobookInUseException() => shelf.Response(423, body: '$e'),
             AudiobookChangedException() => shelf.Response(412, body: '$e'),
+            // 包本身不合格（资源名越界、包里的书不是 URL 上那本）：错在请求，不是 host 故障。
+            FormatException() => shelf.Response(400, body: 'Bad package: $e'),
             _ => shelf.Response(500, body: 'Import failed: $e'),
           };
         } finally {

@@ -67,6 +67,32 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
         );
     if (hostById.isEmpty && progressOnly == null) return;
 
+    // 两端字幕不同（host 换了字幕而本机这份推迟到下一轮才拉、或停在冲突里）时，同一个全书
+    // 毫秒在两端指向不同的地方：会被读错的这一对断点本轮不交换，等内容对齐后再同步。只对
+    // 两端断点不同的书查本机 cue。
+    final Set<String> misaligned = <String>{};
+    for (final String key in localKeys) {
+      final RemoteAudiobookInfo? info = hostById[key];
+      final List<int>? hostDurations = info?.fileDurationsMs;
+      final int localMs = localPositions[key]?.positionMs ?? 0;
+      if (info == null || hostDurations == null || info.positionMs == localMs) {
+        continue;
+      }
+      final List<int> localDurations = await audiobookStoredFileDurations(
+        _db,
+        key,
+      );
+      if (localDurations.isNotEmpty &&
+          !audiobookPositionsInterchangeable(
+            localMs: localMs,
+            localDurationsMs: localDurations,
+            remoteMs: info.positionMs,
+            remoteDurationsMs: hostDurations,
+          )) {
+        misaligned.add(key);
+      }
+    }
+
     final InterconnectPlaybackPositionSync sync =
         InterconnectPlaybackPositionSync(
           db: _db,
@@ -82,7 +108,7 @@ extension _SyncOrchestratorAudiobooks on SyncOrchestrator {
       localFromSnapshot: (String identity) =>
           localPositions[identity] ?? (positionMs: 0, updatedAtMs: 0),
       errorLabel: 'live audiobook progress',
-      localKeys: localKeys,
+      localKeys: localKeys.difference(misaligned),
       hostKeys: <String>{...hostById.keys, ...?progressOnly?.keys},
       titleOf: (String identity) {
         final String? title = hostById[identity]?.title;

@@ -127,10 +127,6 @@ void main() {
         importedAt: 1,
       ),
     );
-    hostRevision = (await audiobookContentState(
-      audiobook: null,
-      srtBook: (await hostDb.getSrtBookByUid(_uid))!,
-    )).revision;
     await hostDb.replaceCuesForBook(_uid, <AudioCuesCompanion>[
       for (final (int i, String text) in <(int, String)>[
         (0, '一行目。'),
@@ -147,6 +143,11 @@ void main() {
           audioFileIndex: 0,
         ),
     ]);
+    hostRevision = (await audiobookContentState(
+      hostDb,
+      audiobook: null,
+      srtBook: (await hostDb.getSrtBookByUid(_uid))!,
+    )).revision;
 
     container = ProviderContainer(
       overrides: <Override>[
@@ -240,8 +241,8 @@ void main() {
   }
 
   testWidgets('host 版本与下载时相同：不提示更新', (WidgetTester tester) async {
-    await seedRecord('r1-same');
-    final _FakeHost client = _FakeHost(hostDb, revision: 'r1-same');
+    await seedRecord('r2-same');
+    final _FakeHost client = _FakeHost(hostDb, revision: 'r2-same');
 
     await tester.pumpWidget(host(buildPage(client)));
     await tester.pumpAndSettle();
@@ -256,9 +257,9 @@ void main() {
   testWidgets('字幕没能分到各音频文件（拍板台 pr4882b）：副行换警示并悬停给出文件，优先于「对端有更新」', (
     WidgetTester tester,
   ) async {
-    await seedRecord('r1-old');
+    await seedRecord('r2-old');
     localBook.cuesNotSplitFiles = <String>['solo02.mp3'];
-    final _FakeHost client = _FakeHost(hostDb, revision: 'r1-new');
+    final _FakeHost client = _FakeHost(hostDb, revision: 'r2-new');
 
     await tester.pumpWidget(host(buildPage(client)));
     await tester.pumpAndSettle();
@@ -288,7 +289,7 @@ void main() {
   testWidgets('host 版本变了：副行提示「对端有更新」，菜单「下载更新」整本重拉并记下新版本', (
     WidgetTester tester,
   ) async {
-    await seedRecord('r1-old');
+    await seedRecord('r2-old');
     final _FakeHost client = _FakeHost(hostDb, revision: hostRevision);
 
     await tester.pumpWidget(host(buildPage(client)));
@@ -354,7 +355,7 @@ void main() {
   });
 
   testWidgets('只更新字幕：不动下载记录，「对端有更新」留着直到整包下载', (WidgetTester tester) async {
-    await seedRecord('r1-old');
+    await seedRecord('r2-old');
     final _FakeHost client = _FakeHost(hostDb, revision: hostRevision);
 
     await tester.pumpWidget(host(buildPage(client)));
@@ -374,7 +375,7 @@ void main() {
     ], reason: '字幕确实换成了 host 的新版');
     expect(
       await storedRevision(tester),
-      'r1-old',
+      'r2-old',
       reason: '字幕刷新没换音频：记 host 当前版本会把 host 换音频藏起来',
     );
     for (int i = 0; i < 10; i++) {
@@ -387,9 +388,9 @@ void main() {
   });
 
   testWidgets('记下的版本取自下载的包，不取（可能过期的）清单缓存', (WidgetTester tester) async {
-    await seedRecord('r1-old');
+    await seedRecord('r2-old');
     // 清单还是旧缓存（报的值既不是旧记录也不是包的真实版本）。
-    final _FakeHost client = _FakeHost(hostDb, revision: 'r1-stale-list');
+    final _FakeHost client = _FakeHost(hostDb, revision: 'r2-stale-list');
 
     await tester.pumpWidget(host(buildPage(client)));
     await tester.pumpAndSettle();
@@ -397,7 +398,7 @@ void main() {
 
     expect(client.fetches, <bool>[true]);
     expect(await storedRevision(tester), hostRevision);
-    expect(hostRevision, isNot('r1-stale-list'));
+    expect(hostRevision, isNot('r2-stale-list'));
   });
 
   test('并发记两本（书架下载与同步 sweep 同时）：两条都在，不互相覆盖', () async {
