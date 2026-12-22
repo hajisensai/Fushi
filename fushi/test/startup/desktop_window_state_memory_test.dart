@@ -81,7 +81,7 @@ void main() {
     late String main;
 
     setUpAll(() {
-      main = File('lib/main.dart').readAsStringSync();
+      main = File('lib/app_main.dart').readAsStringSync();
     });
 
     test('最大化/还原事件直连记忆（不能只靠 resize 去抖）', () {
@@ -217,7 +217,7 @@ void main() {
     test('1.5s 上界只由退出路径传进来', () {
       // 守卫必须钉「谁传」，而不只是「有没有这个常量」：把上界写死回 stop() 里，
       // 上面那条断言换个写法也能绿，而 BUG-1505 会在迁移路径上原地复活。
-      final String mainSource = File('lib/main.dart').readAsStringSync();
+      final String mainSource = File('lib/app_main.dart').readAsStringSync();
       final int hookAt = mainSource.indexOf(
         '_flushAndExitForWindowClose() async',
       );

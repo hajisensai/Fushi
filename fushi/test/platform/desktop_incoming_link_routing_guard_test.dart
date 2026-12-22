@@ -46,7 +46,7 @@ final RegExp _perKindParser = RegExp(
 );
 
 void main() {
-  final String mainDart = File('lib/main.dart').readAsStringSync();
+  final String mainDart = File('lib/app_main.dart').readAsStringSync();
 
   for (final String signature in <String>[
     'void main([List<String> args',

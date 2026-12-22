@@ -630,7 +630,7 @@ void main() {
     });
 
     test('根组件不订阅整个 AppModel；ref.watch(appProvider) 只减不增', () {
-      final String main = _code(File('lib/main.dart'));
+      final String main = _code(File('lib/app_main.dart'));
       expect(
         main.contains('ref.watch(appProvider)'),
         isFalse,

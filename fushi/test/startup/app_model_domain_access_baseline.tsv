@@ -9,7 +9,7 @@
 # 或由调用方注入服务后，把这里的数字同步调低（数字比实际高也会红）。
 # （lib/src/lookup/popup_dictionary_entry.dart 一行是从豁免的 app_model.dart 原样搬出的弹窗入口域取用：四个域服务各经一个私有 getter 取一次，不是新耦合。）
 # （lib/src/sync/sync_host_assembly.dart 一行是从豁免的 app_model.dart 原样搬出的互联域取用：十个域服务各经一个私有 getter 取一次，不是新耦合。）
-lib/main.dart	19
+lib/app_main.dart	19
 lib/popup_main.dart	5
 lib/src/ai/agent/ai_agent_assistant_host.dart	2
 lib/src/ai/agent/ai_agent_controller.dart	3

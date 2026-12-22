@@ -95,7 +95,7 @@ void main() {
       for (final AndroidEngine e in AndroidEngine.values)
         if (!noUiEngines.containsKey(e)) e.dartLibrary,
     ];
-    expect(entries, contains('lib/main.dart'));
+    expect(entries, contains('lib/app_main.dart'));
     for (final String entry in entries) {
       final String src = File(entry).readAsStringSync();
       expect(

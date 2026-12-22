@@ -421,7 +421,7 @@ void main() {
     });
 
     test('根 Stack 最上层挂黑屏闪刷画布', () {
-      final String main = read('lib/main.dart');
+      final String main = read('lib/app_main.dart');
       expect(
         main,
         contains(

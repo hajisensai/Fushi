@@ -126,7 +126,7 @@ void main() {
       'lib/src/pages/implementations/miscellaneous_settings_page.dart',
     );
     final String home = read('lib/src/pages/implementations/home_page.dart');
-    final String main = read('lib/main.dart');
+    final String main = read('lib/app_main.dart');
     final String component = read(
       'lib/src/utils/components/current_app_icon.dart',
     );

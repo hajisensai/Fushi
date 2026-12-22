@@ -46,7 +46,7 @@ _Surface _web(String why, {bool createsLoginWindows = false}) =>
 
 /// 登记表：`fushi/` 下的相对路径 → 内容来源。
 final Map<String, _Surface> _surfaces = <String, _Surface>{
-  'lib/main.dart': _host('启动预热 about:blank'),
+  'lib/app_main.dart': _host('启动预热 about:blank'),
   'lib/src/anki/anki_field_value_view.dart': _untrusted('导入牌组的字段 HTML'),
   'lib/src/anki/anki_video_template_page.dart': _host('自家视频卡模板预览，JS 关闭'),
   'lib/src/anki/lapis_style_editor_page.dart': _host('自家 Lapis 样式预览'),

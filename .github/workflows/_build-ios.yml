@@ -268,7 +268,7 @@ jobs:
         shell: bash
         run: |
           log="$RUNNER_TEMP/flutter-build-ios.log"
-          if ! flutter build ios --debug --no-codesign -v > "$log" 2>&1; then
+          if ! flutter build ios --debug --no-codesign -t lib/main_ios.dart -v > "$log" 2>&1; then
             grep -nE '(^|[^A-Za-z])error:|\*\* BUILD FAILED \*\*|The following build commands failed|Command [A-Za-z]+ failed' "$log" | sed -n '1,300p' || true
             echo "::group::log tail"
             tail -n 200 "$log"
@@ -314,6 +314,7 @@ jobs:
         working-directory: fushi
         run: >-
           flutter build ios --release --no-codesign
+          -t lib/main_ios.dart
           --split-debug-info=build/ios/dart-symbols-unsigned
           --build-name "${{ steps.channel.outputs.apple_build_version_name }}"
           --build-number "${{ steps.channel.outputs.release_sequence }}"
@@ -749,6 +750,7 @@ jobs:
         working-directory: fushi
         run: >-
           flutter build ipa --release
+          -t lib/main_ios.dart
           --split-debug-info=build/ios/dart-symbols-testflight
           --export-options-plist "$RUNNER_TEMP/ExportOptions.plist"
           --build-name "${{ steps.channel.outputs.apple_build_version_name }}"

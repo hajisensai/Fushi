@@ -1136,7 +1136,7 @@ const Map<String, int> _kUnresolvedKeySites = <String, int>{
       1,
   '../packages/fushi_server/lib/src/server_subtitle_providers.dart|prefString|key':
       1,
-  'lib/main.dart|main|[DeviceOrientation.portraitUp, DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]':
+  'lib/app_main.dart|main|[DeviceOrientation.portraitUp, DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]':
       1,
   'lib/src/lookup/gal_hook_text_overlay_controller.dart|GalHookTextOverlayController._readPreference|key':
       1,

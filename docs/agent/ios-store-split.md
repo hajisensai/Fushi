@@ -1,0 +1,27 @@
+# iOS 商店受限能力的代码拆分
+
+起因：App Store 2.5.19 拒审（build 32563，2026-12-01）——受限能力只在运行时藏了入口，实现仍编进 iOS
+二进制。所有者 2026-12-22 拍板（拍板台 `design-ios-store-code-split`）：受限实现**不进 iOS 二进制**。
+不许用改名、混淆、加密字符串躲扫描。
+
+## 结构
+
+| 文件 | 作用 |
+|---|---|
+| `fushi/lib/app_main.dart` | app 主体 `runFushiApp`，两个根库共用 |
+| `fushi/lib/main.dart` | iOS 以外的根库：先 `installRestrictedFeatures()` 再启动 |
+| `fushi/lib/main_ios.dart` | iOS 根库：不 import 任何受限实现。Runner 构建阶段 `ios/check_flutter_target.sh` 拦别的入口 |
+| `fushi/lib/src/restricted/restricted_slot.dart` | `RestrictedSlot<T>`：公共代码只持有接口，实现由登记装入 |
+| `fushi/lib/src/restricted/<域>_feature.dart` | 该域的窄接口 + 槽（公共代码可 import） |
+| `fushi/lib/src/restricted/full/<域>_install.dart` | 该域的实现与安装函数，由 `install_restricted_features.dart` 调用（公共代码**不许** import） |
+
+## 规则
+
+1. 受限目录清单与「已清零 / 待拆」基线在 `fushi/test/build/ios_import_graph_guard_test.dart`：从
+   `main_ios.dart` 遍历 import / export / part，碰到受限文件即红。基线只减不增。
+2. 判据不变：界面仍先问 `StoreRestrictedCapability.isAvailable`，过了门才取槽；公共代码不写 `Platform.isIOS`。
+3. iOS 仍需要的东西（用户自配服务器 OPDS / AList / Kavita / Audiobookshelf / 媒体服务器、互联下载、字幕搜索与
+   补全、旧库里来自受限源的条目的读取 / 展示 / 删除）留在公共侧：把中性模型与逻辑**移出**受限目录，不在 iOS 上砍掉功能。
+4. 接口按「公共代码要做什么」命名、粗粒度；不把受限类型漏进签名，也不照抄实现的全部方法。
+5. DB 表、偏好键、磁盘目录、wire key 一律不动。
+6. 独立入口（`popup_main.dart` 等）用到受限能力时自己调 `installRestrictedFeatures()`。

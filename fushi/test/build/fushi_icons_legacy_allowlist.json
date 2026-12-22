@@ -1,5 +1,5 @@
 {
- "lib/main.dart": 7,
+ "lib/app_main.dart": 7,
  "lib/src/controls/control_layout_editor.dart": 6,
  "lib/src/creator/actions/add_to_stash_action.dart": 1,
  "lib/src/creator/actions/copy_to_clipboard_action.dart": 1,

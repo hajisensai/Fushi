@@ -167,7 +167,7 @@ void main() {
   group(
     'source guard: main.dart desktop close = fast exit, not engine teardown',
     () {
-      final String main = File('lib/main.dart').readAsStringSync();
+      final String main = File('lib/app_main.dart').readAsStringSync();
 
       test('onWindowClose no longer synchronously tears down the engine', () {
         expect(

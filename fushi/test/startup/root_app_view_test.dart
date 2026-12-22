@@ -119,7 +119,7 @@ void main() {
 
   test('根 build 的提前返回与 rootShowsAppShell 逐条对应', () {
     // Tests run with CWD = `fushi/`.
-    final String main = File('lib/main.dart').readAsStringSync();
+    final String main = File('lib/app_main.dart').readAsStringSync();
     final int start = main.indexOf('ref.watch(rootAppViewProvider);');
     final int end = main.indexOf('if (!_startupFeedbackChecked)', start);
     expect(start, greaterThan(0));

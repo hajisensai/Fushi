@@ -239,7 +239,7 @@ const Map<String, _Surface> _surfaces = <String, _Surface>{
 
 /// 画查词结果、必须接写入端的引擎入口。
 const Set<String> _attachedEntries = <String>{
-  'lib/main.dart',
+  'lib/app_main.dart',
   'lib/popup_main.dart',
   'lib/src/second_screen/panel/companion_panel_app.dart',
 };

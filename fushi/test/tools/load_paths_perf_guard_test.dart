@@ -223,12 +223,12 @@ void main() {
     });
 
     test('main.dart runs the independent log/backend inits concurrently', () {
-      final String main = read('lib/main.dart');
+      final String main = read('lib/app_main.dart');
       // 按语法树取 _initialiseMain 里 `..parallel([...])` 的列表实参，
       // 不从原文抠（regex_declaration_body_guard_test）。
       final List<MethodInvocation> parallels = <MethodInvocation>[
         for (final MethodInvocation call in nodesOf<MethodInvocation>(
-          DartSource.file('lib/main.dart').body('_initialiseMain'),
+          DartSource.file('lib/app_main.dart').body('_initialiseMain'),
         ))
           if (call.methodName.name == 'parallel') call,
       ];

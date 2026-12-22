@@ -70,7 +70,7 @@ tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, SendMessage, Monitor, Ta
 - 分段选择禁止裸 `SegmentedButton`：单选 `adaptiveSegmentedButton(...)` / `AdaptiveSettingsSegmentedRow`，多选 / 竖排 / 允许空选 `FushiSegmentedButton`。（[细则](docs/agent/rules-detail.md#分段选择用设计系统组件)）
 - 一律 `import 'package:material_ui/material_ui.dart'` / `'package:cupertino_ui/cupertino_ui.dart'`，禁止新写 `package:flutter/material.dart` / `cupertino.dart`。升级这两个包前必读 [material-ui-upgrade.md](docs/agent/material-ui-upgrade.md)，M3E 规范特性一个不许丢。（[细则](docs/agent/rules-detail.md#material_ui-迁移)）
 - 渲染五端全线 Impeller，禁止新增关 Impeller 的开关 / manifest / plist 键 / 启动参数，渲染问题在 Impeller 上按根因修。（[细则](docs/agent/rules-detail.md#impeller)）
-- iOS 按 App Store 合规少三类能力（外部发现源、在线漫画 / 视频 / 小说源宿主、下载中心），判据只在 `fushi/lib/src/models/store_compliance.dart` 写一次，消费端不写 `Platform.isIOS`；改这三块前先读守卫 `ios_store_compliance_guard_test.dart`。（[细则](docs/agent/rules-detail.md#ios-商店合规)）
+- iOS 按 App Store 合规少三类能力（外部发现源、在线漫画 / 视频 / 小说源宿主、下载中心），判据只在 `fushi/lib/src/models/store_compliance.dart` 写一次，消费端不写 `Platform.isIOS`；改这三块前先读守卫 `ios_store_compliance_guard_test.dart`。受限实现不许进 iOS 二进制：iOS 根库是 `lib/main_ios.dart`，公共代码只经 `src/restricted/` 的槽取实现，守卫 `ios_import_graph_guard_test.dart`（[ios-store-split.md](docs/agent/ios-store-split.md)）。（[细则](docs/agent/rules-detail.md#ios-商店合规)）
 
 ## 架构硬规则
 
@@ -150,6 +150,7 @@ tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, SendMessage, Monitor, Ta
 | 在线源 / 浏览 / 应用内反馈 | [online-sources.md](docs/agent/online-sources.md) |
 | 动画刮削 | [anime-scraping.md](docs/agent/anime-scraping.md) |
 | 各模块语言与职责 | [module-index.md](docs/agent/module-index.md) |
+| iOS 商店受限能力的代码拆分（根库、登记槽、守卫） | [ios-store-split.md](docs/agent/ios-store-split.md) |
 | 有声书 / ASR 装配 | [asr-assembly.md](docs/agent/asr-assembly.md) |
 | 无头引擎 / 服务端 / 媒体服务器 / 互联 / galgame 制卡 | [subsystem-map.md](docs/agent/subsystem-map.md) |
 | `fushi_server` 相对 app 当 host 的能力缺口（未接的 host 钩子、音乐库刻意延后等） | [server-parity-gaps.md](docs/agent/server-parity-gaps.md) |

@@ -47,7 +47,7 @@ void main() {
     flutterWindow = maskComments(
       File('windows/runner/flutter_window.cpp').readAsStringSync(),
     );
-    mainDart = maskComments(File('lib/main.dart').readAsStringSync());
+    mainDart = maskComments(File('lib/app_main.dart').readAsStringSync());
   });
 
   group('BUG-1916 Windows surface backdrop', () {

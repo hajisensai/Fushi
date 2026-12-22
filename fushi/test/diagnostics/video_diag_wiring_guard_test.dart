@@ -401,7 +401,7 @@ void main() {
 
   group('启动接线（main.dart）', () {
     test('诊断日志在启动时 init 一次', () {
-      final String src = code('lib/main.dart');
+      final String src = code('lib/app_main.dart');
       expect(src, contains('VideoDiagLog.instance.init()'));
     });
   });

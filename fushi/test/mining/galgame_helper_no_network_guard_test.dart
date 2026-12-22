@@ -21,7 +21,7 @@ import 'offline_installer_guard.dart';
 /// 早退，CI 测试宿主根本进不了真实路径。
 void main() {
   const String installer = 'lib/src/mining/galgame_helper_installer.dart';
-  const String mainDart = 'lib/main.dart';
+  const String mainDart = 'lib/app_main.dart';
 
   String readStripped(String path) =>
       stripDartComments(File(path).readAsStringSync());

@@ -80,7 +80,7 @@ void main() {
     final String cmake = File(
       'windows/runner/CMakeLists.txt',
     ).readAsStringSync();
-    final String mainDart = File('lib/main.dart').readAsStringSync();
+    final String mainDart = File('lib/app_main.dart').readAsStringSync();
 
     expect(
       probe,

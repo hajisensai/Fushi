@@ -100,7 +100,7 @@ void main() {
 
   test('main.dart 的 FlutterError.onError 把 silent 错误分流到 logDiagnostic', () {
     final String src = File(
-      'lib/main.dart',
+      'lib/app_main.dart',
     ).readAsStringSync().replaceAll('\r\n', '\n');
     // 钩子由四个入口共用的 installTopLevelErrorHooks 赋值（只读拒绝先吸收），主界面的
     // 处理体是交给它的 onFlutterError。

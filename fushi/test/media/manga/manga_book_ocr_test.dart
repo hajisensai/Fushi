@@ -147,7 +147,7 @@ void main() {
       reason: '菜单直接 import 工作台页会把它拉进 import 大环',
     );
     expect(
-      File('lib/main.dart').readAsStringSync(),
+      File('lib/app_main.dart').readAsStringSync(),
       contains('registerMangaAudioWorkbenchEntry();'),
     );
     expect(

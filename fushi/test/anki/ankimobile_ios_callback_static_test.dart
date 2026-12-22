@@ -97,7 +97,7 @@ void main() {
   });
 
   test('Dart startup consumes the AnkiMobile info callback', () {
-    final main = File('lib/main.dart').readAsStringSync();
+    final main = File('lib/app_main.dart').readAsStringSync();
     final vm = File('lib/src/anki/anki_view_model.dart').readAsStringSync();
 
     final links = File(
@@ -118,7 +118,7 @@ void main() {
   });
 
   test('Dart startup 把 AnkiMobile 的加卡回跳落进账本，而不是丢掉', () {
-    final main = File('lib/main.dart').readAsStringSync();
+    final main = File('lib/app_main.dart').readAsStringSync();
     final links = File(
       'lib/src/platform/incoming_fushi_link.dart',
     ).readAsStringSync();
@@ -133,7 +133,7 @@ void main() {
   });
 
   test('AnkiMobile 回跳与别的入站链接同一机制：初始化完成前只入队，就绪后再读制卡仓库', () {
-    final main = File('lib/main.dart').readAsStringSync();
+    final main = File('lib/app_main.dart').readAsStringSync();
     final vm = File('lib/src/anki/anki_view_model.dart').readAsStringSync();
     // 待发队列确认送达与 infoForAdding 往返都要读由偏好派生的制卡仓库：冷启动由回跳
     // 拉起时偏好还没装载，先记进队列，根组件进入正常界面（_syncShellIntegrations）时排空。

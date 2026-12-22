@@ -290,7 +290,7 @@ void main() {
     });
 
     test('退出链先摘托盘标记再隐藏主窗', () {
-      final String dartMain = read('lib/main.dart');
+      final String dartMain = read('lib/app_main.dart');
       final int notify = dartMain.indexOf(
         'DesktopTray.instance.notifyExiting()',
       );

@@ -129,7 +129,7 @@ abstract final class PreferencesViaPrefsCore {
       _migration,
     ),
     Allowance(
-      'fushi/lib/main.dart',
+      'fushi/lib/app_main.dart',
       readyCheck,
       15,
       '主进程根组件的入站事件门：链接 / 快捷方式 / 小组件 / 外部打'
