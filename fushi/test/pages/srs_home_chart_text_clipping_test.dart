@@ -387,8 +387,6 @@ void main() {
               child: HomeWidgetFrame(
                 title: 'Past week',
                 icon: Icons.bar_chart,
-                hueKey: 'week',
-                poster: true,
                 dense: false,
                 child: const HomeWidgetFigure(value: '42', unit: 'cards'),
               ),
@@ -442,7 +440,6 @@ void main() {
                     child: HomeSrsPanel(
                       onOpenDecks: () {},
                       onStartReview: (_) {},
-                      poster: true,
                     ),
                   ),
                 ),

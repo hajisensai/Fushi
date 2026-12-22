@@ -88,6 +88,16 @@ final class ManualStudyEntry {
 
 enum ManualStudyEntryIssue { noWork, badDuration, inFuture, badAmount }
 
+/// [saveManualStudyEntry] 拒收的条目：界面校验之后又变得不合格（例如跨过了整点）也走这里。
+final class ManualStudyEntryInvalid implements Exception {
+  const ManualStudyEntryInvalid(this.issue);
+
+  final ManualStudyEntryIssue issue;
+
+  @override
+  String toString() => 'ManualStudyEntryInvalid: ${issue.name}';
+}
+
 /// [saveManualStudyEntry] 的结果。
 sealed class ManualStudyEntryResult {
   const ManualStudyEntryResult();
@@ -132,7 +142,7 @@ Future<ManualStudyEntryResult> saveManualStudyEntry(
 }) async {
   final DateTime at = now ?? DateTime.now();
   final ManualStudyEntryIssue? issue = entry.issueAt(at);
-  if (issue != null) throw ArgumentError.value(entry, 'entry', issue.name);
+  if (issue != null) throw ManualStudyEntryInvalid(issue);
 
   final ManualStudyWork work = entry.work;
   final String title = work.title.trim();

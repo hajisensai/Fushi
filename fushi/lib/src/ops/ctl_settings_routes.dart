@@ -21,7 +21,6 @@ import 'package:fushi/src/ops/ctl_settings_model_routes.dart';
 import 'package:fushi/src/ops/ctl_settings_task_routes.dart';
 import 'package:fushi/src/ops/ctl_settings_values.dart';
 import 'package:fushi/src/ops/ctl_settings_wire.dart';
-import 'package:fushi/src/ops/ctl_write_outcome.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/ops/op_describe_kit.dart';
 import 'package:fushi/src/ops/op_preference_restore.dart';

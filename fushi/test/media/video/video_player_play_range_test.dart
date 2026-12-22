@@ -158,7 +158,8 @@ void main() {
     });
     tearDown(() => c.dispose());
 
-    int? target() => c.resumePositionMs?.sinkMs;
+    // 扩展类型运行时就是毫秒数，直接比，不拆包。
+    Object? target() => c.resumePositionMs;
 
     test('试听多次后结束：回到第一次试听前的位置', () async {
       await c.previewRangeMs(1000, 2500);

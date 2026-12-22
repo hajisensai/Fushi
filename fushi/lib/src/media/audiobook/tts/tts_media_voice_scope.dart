@@ -18,6 +18,7 @@ Future<TtsMediaVoiceScope> resolveTtsMediaVoiceScope(
   String bookKey, {
   required String? globalDefault,
 }) async {
+  final EpubBookRow? row = await host.database.getEpubBook(bookKey);
   final String? declared = resolveContentLanguage(
     explicit: await declaredBookContentLanguage(host.database, bookKey),
   );

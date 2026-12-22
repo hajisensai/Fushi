@@ -402,7 +402,9 @@ class MangaPageActionsController {
       return;
     }
     if (!_host.pageActionsHostAlive) return;
-    await runImageAction(_host.pageActionsHostContext, action, file);
+    final BuildContext context = _host.pageActionsHostContext;
+    if (!context.mounted) return;
+    await runImageAction(context, action, file);
   }
 
   Future<void> _setPageAsCover(int pageIndex) async {
