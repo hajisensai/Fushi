@@ -906,3 +906,21 @@ jobs:
           ASSET_GLOB: fushi-*-linux-x86_64.flatpak
           PLATFORM_LABEL: linux
         run: bash tool/publish_update_manifest.sh
+      - name: Backfill feedback fix releases (Linux)
+        if: ${{ success() && steps.channel.outputs.publish_manifest == 'true' && steps.flatpak_repo.outputs.publish == 'true' }}
+        continue-on-error: true
+        shell: bash
+        env:
+          FUSHI_CI_EFFECT: notify
+          FEEDBACK_CI_TOKEN: ${{ secrets.FEEDBACK_CI_TOKEN }}
+          FEEDBACK_API_BASE: ${{ vars.FEEDBACK_API_BASE }}
+          CHANNEL: ${{ steps.channel.outputs.manifest_channel }}
+          PLATFORM: linux
+          VERSION: ${{ steps.channel.outputs.build_version_name }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          if compgen -G 'fushi/build/release-artifacts/fushi-*-linux-x86_64.flatpak' >/dev/null; then
+            bash tool/feedback_mark_released.sh
+          else
+            echo "No Linux Flatpak in this publish; skipping feedback backfill."
+          fi

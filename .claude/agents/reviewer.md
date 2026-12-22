@@ -90,7 +90,7 @@ tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, Agent, SendMessage, Moni
 ## 领域硬边界
 
 - Galgame Hook（文本 / 语音 Hook、LunaHook、helper、adapter、引擎适配）默认只做 Windows 端；开工前必须完整读 [galgame-hooking.md](docs/agent/galgame-hooking.md) 并逐条照办「0. 硬规则」。
-- 动画刮削（主源 AniDB / MAL / TMDB 白名单、ED2K 哈希识别、不装配 Bangumi 等并行源、AniDB 限流）动手前必读 [anime-scraping.md](docs/agent/anime-scraping.md)。
+- 动画刮削（默认 AniDB，可选 MAL / TMDB / Bangumi，发现页仍禁用 Bangumi，ED2K 哈希识别与 AniDB 限流）动手前必读 [anime-scraping.md](docs/agent/anime-scraping.md)。
 - 视频 / 小说在线源、「浏览」模块：[online-sources.md](docs/agent/online-sources.md)。
 
 ## i18n 纪律

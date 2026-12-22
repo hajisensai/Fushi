@@ -315,6 +315,48 @@ void main() {
       srsLapisFieldId(kProfile, 'Expression'): expr,
     };
 
+    test('按明确来源语言筛选复习时间；旧记录与未知来源保留，不按单词拼写猜', () async {
+      final String deck = await store.createDeck('同一牌组');
+      for (final (String word, String? lang, int duration)
+          in <(String, String?, int)>[
+            ('hola', 'es-MX', 1300),
+            ('adiós', null, 2700),
+            ('猫', 'ja', 5000),
+          ]) {
+        final String note = await store.createNote(
+          noteTypeId: store.lapisNoteTypeId,
+          fieldsById: lapis(word),
+          deckId: deck,
+          source: SrsSourceRef('manual', <String, Object?>{
+            'sourceLanguage': ?lang,
+          }),
+        );
+        await store.answer(
+          (await store.cardsOfNote(note)).single.id,
+          3,
+          durationMs: duration,
+        );
+      }
+      final SrsStatsLoad b = await loadSrsStats(store, day: kJst, nowMs: now);
+      final SrsStatsReport all = await b.report(includeLanguages: true);
+      expect(all.sourceLanguages, <String>['', 'es', 'ja']);
+      expect(all.todayStats.durationMs, 9000);
+      expect(
+        (await b.report(
+          sourceLanguage: 'es',
+          decks: <String>{deck},
+        )).todayStats.durationMs,
+        1300,
+      );
+      expect((await b.report(sourceLanguage: '')).todayStats.durationMs, 2700);
+      expect(
+        (await b.report(
+          sourceLanguage: 'es',
+          decks: <String>{store.defaultDeckId},
+        )).cardCounts.total,
+        0,
+      );
+    });
     test('评分 / 撤销 / 翻日 / 牌组筛选 / 可提取度', () async {
       final String sub = await store.createDeck('語彙');
       final String n1 = await store.createNote(

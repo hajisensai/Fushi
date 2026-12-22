@@ -158,10 +158,8 @@ void main() {
           'Start reentry must retire any partially-created old pool before replacement',
     );
 
-    final String createBody = _body(
-      src,
-      'bool TextureBridge::CreateAndStartFramePoolLocked()',
-      'bool TextureBridge::RecreateFramePoolLocked()',
+    final String createBody = compactCode(
+      methodBody(src, 'bool TextureBridge::CreateAndStartFramePoolLocked()'),
     );
     final int createPool = createBody.indexOf(
       'graphics_context_->CreateFreeThreadedCaptureFramePool(',
@@ -183,6 +181,23 @@ void main() {
       greaterThan(createPool),
       reason: 'active pool must be retained immediately after creation',
     );
+    // Release builds erase assert. A failed factory call must leave the
+    // registry and bridge untouched, with no COM dispatch through a null pool.
+    const String missingPool = 'if(!lifetime->frame_pool)';
+    final String failure = methodBody(createBody, missingPool);
+    final int check = createBody.indexOf(missingPool);
+    expect(check, greaterThan(createPool));
+    expect(failure, contains('returnfalse;'));
+    expect(check + failure.length, lessThanOrEqualTo(activeRetain));
+    expect(
+      createBody.indexOf('lifetime->frame_pool->'),
+      greaterThan(activeRetain),
+    );
+    expect(
+      createBody.indexOf('frame_pool_lifetime_='),
+      greaterThan(activeRetain),
+    );
+    expect(startCapture, greaterThan(activeRetain));
     expect(
       startPump,
       greaterThan(startCapture),

@@ -241,20 +241,69 @@ void main() {
   );
 
   group('偏好', () {
+    test('显式内容语言按主标签取专用声音，保留通用设置、未知语言和手动关闭', () async {
+      final _MemoryPrefs prefs = _MemoryPrefs();
+      const MiningTtsFallbackVoice base = MiningTtsFallbackVoice.preset('base');
+      const MiningTtsFallbackVoice english = MiningTtsFallbackVoice.preset(
+        'eng',
+      );
+      await setMiningTtsFallbackVoice(prefs, base);
+      await setTtsLanguageVoice(prefs, 'en-US', english);
+      await setTtsLanguageVoice(
+        prefs,
+        'ja',
+        const MiningTtsFallbackVoice.none(),
+      );
+      expect(lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'EN_gb'), english);
+      expect(miningTtsFallbackVoiceOf(prefs, contentLanguage: 'en'), english);
+      expect(lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'ja-JP'), isNull);
+      expect(
+        miningTtsFallbackVoiceOf(prefs, contentLanguage: 'ja'),
+        const MiningTtsFallbackVoice.none(),
+      );
+      for (final String? tag in <String?>[null, '', 'und', 'ko', 'en!']) {
+        expect(lookupTtsFallbackVoiceOf(prefs, lookupLanguage: tag), base);
+        expect(miningTtsFallbackVoiceOf(prefs, contentLanguage: tag), base);
+      }
+      await setTtsLanguageVoice(prefs, 'en', null);
+      expect(miningTtsFallbackVoiceOf(prefs, contentLanguage: 'en-US'), base);
+      expect(lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'ja'), isNull);
+    });
+    test('坏映射不启用新的声音，未知语言不允许写映射', () async {
+      final _MemoryPrefs prefs = _MemoryPrefs();
+      for (final String raw in <String>[
+        '[',
+        '{}',
+        '{"ja":"bad"}',
+        '{"ja":"preset:"}',
+      ]) {
+        prefs.values[kTtsLanguageVoicesPref] = raw;
+        expect(lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'ja'), isNull);
+      }
+      await expectLater(
+        setTtsLanguageVoice(
+          prefs,
+          'und',
+          const MiningTtsFallbackVoice.system(),
+        ),
+        throwsArgumentError,
+      );
+    });
+
     test('未写过 / 不认识的值 = 系统语音（升级前行为）', () {
       final _MemoryPrefs prefs = _MemoryPrefs();
       expect(
-        miningTtsFallbackVoiceOf(prefs),
+        miningTtsFallbackVoiceOf(prefs, contentLanguage: null),
         const MiningTtsFallbackVoice.system(),
       );
       prefs.values[kMiningTtsFallbackVoicePref] = 'garbage';
       expect(
-        miningTtsFallbackVoiceOf(prefs),
+        miningTtsFallbackVoiceOf(prefs, contentLanguage: null),
         const MiningTtsFallbackVoice.system(),
       );
       prefs.values[kMiningTtsFallbackVoicePref] = 'preset:';
       expect(
-        miningTtsFallbackVoiceOf(prefs),
+        miningTtsFallbackVoiceOf(prefs, contentLanguage: null),
         const MiningTtsFallbackVoice.system(),
       );
     });
@@ -297,7 +346,7 @@ void main() {
           reason: '$tag',
         );
       }
-      expect(ttsFallbackVoiceOverrideOf(prefs), isNull);
+      expect(ttsFallbackVoiceOverrideOf(prefs, contentLanguage: null), isNull);
     });
 
     test('手动设置一律优先于按语言的出厂值', () {
@@ -305,7 +354,7 @@ void main() {
       prefs.values[kMiningTtsFallbackVoicePref] = 'none';
       expect(lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'en'), isNull);
       expect(
-        miningTtsFallbackVoiceOf(prefs),
+        miningTtsFallbackVoiceOf(prefs, contentLanguage: null),
         const MiningTtsFallbackVoice.none(),
       );
       prefs.values[kMiningTtsFallbackVoicePref] = 'preset:edge-en';
@@ -324,7 +373,7 @@ void main() {
       final _MemoryPrefs prefs = _MemoryPrefs();
       expect(
         lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'en'),
-        miningTtsFallbackVoiceOf(prefs),
+        miningTtsFallbackVoiceOf(prefs, contentLanguage: null),
       );
     });
 
@@ -336,7 +385,7 @@ void main() {
         const MiningTtsFallbackVoice.system(),
       ]) {
         await setMiningTtsFallbackVoice(prefs, v);
-        expect(miningTtsFallbackVoiceOf(prefs), v);
+        expect(miningTtsFallbackVoiceOf(prefs, contentLanguage: null), v);
       }
     });
   });

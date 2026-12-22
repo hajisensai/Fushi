@@ -21,6 +21,7 @@ import 'package:fushi/src/sync/auto_backup/auto_backup_pref_keys.dart'
 import 'package:fushi/src/prefs/pref_path_shapes.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show ShellLayoutInstallDefault;
+import 'package:fushi/src/prefs/app_pref_keys.dart' show kReviewAppBadgePref;
 import 'package:fushi/src/models/preferences_repository.dart'
     show
         kDownloadExecutionHostPrefKey,
@@ -2484,6 +2485,7 @@ class SyncRepository implements InterconnectPairingSource {
       policy: PrefPolicy.local,
       kind: PrefKind.setting,
     ),
+    kReviewAppBadgePref,
     PrefKey<bool>(
       PreferencesRepository.widgetShowSrsEtaKey,
       defaultValue: true,

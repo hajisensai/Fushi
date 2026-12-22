@@ -60,6 +60,9 @@ void main() {
     final _RecordingProvider tmdb = _RecordingProvider(
       VideoMetadataProviderKind.tmdb,
     );
+    final _RecordingProvider bangumi = _RecordingProvider(
+      VideoMetadataProviderKind.bangumi,
+    );
     final VideoSourceScrapeCoordinator coordinator =
         VideoSourceScrapeCoordinator(
           database: db,
@@ -67,6 +70,7 @@ void main() {
           registry: VideoMetadataProviderRegistry(<VideoMetadataProvider>[
             mal,
             tmdb,
+            bangumi,
           ]),
         );
     addTearDown(coordinator.close);
@@ -84,14 +88,19 @@ void main() {
       ),
       everyElement(primary),
     );
-    final _RecordingProvider other = primary == VideoMetadataProviderKind.mal
-        ? tmdb
-        : mal;
-    expect(
-      other.searchCalls,
-      0,
-      reason: 'the fallback source is only asked when the primary is empty',
-    );
+    for (final _RecordingProvider other in <_RecordingProvider>[
+      mal,
+      tmdb,
+      bangumi,
+    ]) {
+      if (other.providerKind != primary) {
+        expect(
+          other.searchCalls,
+          0,
+          reason: 'unexpected search on ${other.providerKind}',
+        );
+      }
+    }
     return primary;
   }
 
@@ -112,11 +121,21 @@ void main() {
     );
   });
 
-  test('legacy override values fall back to the global preference', () async {
+  test('Bangumi is an opt-in source override', () async {
     expect(
       await manualSearchPrimary(
         globalPrimary: VideoMetadataProviderKind.mal,
         providerOverride: 'bangumi',
+      ),
+      VideoMetadataProviderKind.bangumi,
+    );
+  });
+
+  test('retired override values fall back to the global preference', () async {
+    expect(
+      await manualSearchPrimary(
+        globalPrimary: VideoMetadataProviderKind.mal,
+        providerOverride: 'anilist',
       ),
       VideoMetadataProviderKind.mal,
     );
@@ -282,7 +301,11 @@ void main() {
       parseSelectableVideoMetadataProvider('anidb'),
       VideoMetadataProviderKind.anidb,
     );
-    expect(parseSelectableVideoMetadataProvider('bangumi'), isNull);
+    expect(
+      parseSelectableVideoMetadataProvider('bangumi'),
+      VideoMetadataProviderKind.bangumi,
+    );
+    expect(parseSelectableVideoMetadataProvider('anilist'), isNull);
     expect(parseSelectableVideoMetadataProvider(''), isNull);
     expect(parseSelectableVideoMetadataProvider(null), isNull);
     expect(
@@ -308,6 +331,10 @@ void main() {
     );
     expect(
       videoMetadataFallbackProvider(VideoMetadataProviderKind.bangumi),
+      VideoMetadataProviderKind.tmdb,
+    );
+    expect(
+      videoMetadataFallbackProvider(VideoMetadataProviderKind.anilist),
       isNull,
     );
   });

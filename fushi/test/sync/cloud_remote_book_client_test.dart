@@ -6,6 +6,7 @@ import 'package:archive/archive.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/sync/cloud_book_content_names.dart';
+import 'package:fushi/src/sync/sync_obfuscator.dart';
 import 'package:fushi/src/sync/cloud_legacy_manga_sniffer.dart';
 import 'package:fushi/src/sync/cloud_remote_book_client.dart';
 import 'package:fushi_core/fushi_core.dart' show BookFormat;
@@ -181,8 +182,11 @@ class _ControllableSyncBackend implements SyncBackend {
     void Function(double progress)? onProgress,
   }) async => throw UnimplementedError();
   @override
-  Future<Uint8List?> getBytesAsset(String assetId) async =>
-      throw UnimplementedError();
+  Future<Uint8List?> getBytesAsset(String assetId) async {
+    getAssetCalls.add(assetId);
+    return SyncObfuscator.obfuscateBytes(Uint8List.fromList(<int>[1, 2, 3]));
+  }
+
   @override
   Future<void> putBytesAsset(
     String namespaceId,
@@ -241,6 +245,66 @@ class _FlakyThenOkSyncBackend extends _ControllableSyncBackend {
 
 void main() {
   group('CloudRemoteBookClient.listRemoteBooks', () {
+    test(
+      'only a linked book sidecar is requested on demand, scoped by account and revision',
+      () async {
+        final _ControllableSyncBackend backend = _ControllableSyncBackend(
+          folders: const <SyncFileRef>[SyncFileRef(id: 'fid', name: 'Book')],
+          childrenByFolder: <String, List<AssetEntry>>{
+            'fid': <AssetEntry>[
+              _epub('payload', 'Book.epub'),
+              const AssetEntry(id: 'bad', name: 'not-cover_1_6.jpg'),
+              const AssetEntry(
+                id: 'thumb',
+                name: 'cover_1_6.jpeg',
+                revision: 'a',
+              ),
+            ],
+          },
+        );
+        CloudRemoteBookClient client(String account) => CloudRemoteBookClient(
+          backend: backend,
+          backendType: SyncBackendType.googleDrive,
+          rootFolderId: 'root',
+          coverAccount: account,
+        );
+        final CloudRemoteBookClient source = client('first');
+        final RemoteBookInfo book = (await source.listRemoteBooks()).single;
+        final CloudBookCover cover = client('first').coverFor(book)!;
+        expect(client('second').coverFor(book), isNull);
+        expect(backend.listChildrenCalls, <String>['fid']);
+        expect(backend.getAssetCalls, isEmpty);
+        await expectLater(
+          cover.fetchRemoteCover('payload'),
+          throwsArgumentError,
+        );
+        expect(await cover.fetchRemoteCover(cover.key), <int>[1, 2, 3]);
+        expect(backend.getAssetCalls, <String>['thumb']);
+        backend.childrenByFolder['fid']!.last = const AssetEntry(
+          id: 'thumb',
+          name: 'cover_1_6.jpeg',
+          revision: 'b',
+        );
+        expect(
+          source.coverFor((await source.listRemoteBooks()).single)!.key,
+          isNot(cover.key),
+        );
+        backend.childrenByFolder['fid']!.removeLast();
+        expect(
+          source.coverFor((await source.listRemoteBooks()).single),
+          isNull,
+        );
+        backend.childrenByFolder['fid'] = const <AssetEntry>[
+          AssetEntry(id: 'thumb', name: 'cover_1_6.jpeg'),
+        ];
+        expect(
+          source.coverFor((await source.listRemoteBooks()).single),
+          isNull,
+        );
+        expect(backend.getAssetCalls, <String>['thumb']);
+      },
+    );
+
     test('BUG-2274：文件夹名反解成 raw title，本地同名书按 bookKey 去重得掉', () async {
       const String rawTitle = 'Love, Death and Robots: The Official Anthology';
       final String folderName = sanitizeTtuFilename(rawTitle);

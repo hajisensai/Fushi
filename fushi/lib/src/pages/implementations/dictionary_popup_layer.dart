@@ -2705,7 +2705,9 @@ class DictionaryPopupLayer extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
         child: FushiPlaceholderMessage(
           icon: FushiIcons.searchOff,
-          message: dictionaryPopupNoResultsMessage(result?.searchTerm),
+          message: result?.remoteUnreachable == true
+              ? t.sync_err_peer_unreachable
+              : dictionaryPopupNoResultsMessage(result?.searchTerm),
           detailMaxLines: fileNotice == null ? 3 : 5,
           detail:
               fileNotice ??

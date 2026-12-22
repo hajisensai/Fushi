@@ -1,12 +1,37 @@
 #include "graphics_context.h"
 
 #include <d3d11_4.h>
+#include <cstdio>
+
+#include "../utils/wgc_log.h"
 
 #include "util/d3dutil.h"
 #include "util/direct3d11.interop.h"
 
 namespace flutter_inappwebview_plugin
 {
+  namespace {
+    template <typename Factory>
+    winrt::com_ptr<Factory> CaptureFactory(rx::RoHelper* helper, PCWSTR name)
+    {
+      HSTRING class_name;
+      HSTRING_HEADER header;
+      winrt::com_ptr<Factory> factory;
+      HRESULT hr = helper->GetStringReference(name, &class_name, &header);
+      if (SUCCEEDED(hr)) {
+        hr = helper->GetActivationFactory(class_name, __uuidof(Factory),
+          factory.put_void());
+      }
+      if (FAILED(hr) || !factory) {
+        char detail[64];
+        std::snprintf(detail, sizeof(detail), "hr=0x%08lX", static_cast<unsigned long>(hr));
+        WgcLog::Write("capture-factory-fail", nullptr, detail);
+        return nullptr;
+      }
+      return factory;
+    }
+  }
+
   GraphicsContext::GraphicsContext(rx::RoHelper* rohelper) : rohelper_(rohelper)
   {
     device_ = CreateD3DDevice();
@@ -62,24 +87,10 @@ namespace flutter_inappwebview_plugin
     GraphicsContext::CreateGraphicsCaptureItemFromVisual(
       ABI::Windows::UI::Composition::IVisual* visual) const
   {
-    HSTRING className;
-    HSTRING_HEADER classNameHeader;
-
-    if (FAILED(rohelper_->GetStringReference(
-      RuntimeClass_Windows_Graphics_Capture_GraphicsCaptureItem, &className,
-      &classNameHeader))) {
-      return nullptr;
-    }
-
-    ABI::Windows::Graphics::Capture::IGraphicsCaptureItemStatics*
-      capture_item_statics;
-    if (FAILED(rohelper_->GetActivationFactory(
-      className,
-      __uuidof(
-        ABI::Windows::Graphics::Capture::IGraphicsCaptureItemStatics),
-      (void**)&capture_item_statics))) {
-      return nullptr;
-    }
+    const auto capture_item_statics = CaptureFactory<
+      ABI::Windows::Graphics::Capture::IGraphicsCaptureItemStatics>(
+        rohelper_, RuntimeClass_Windows_Graphics_Capture_GraphicsCaptureItem);
+    if (!capture_item_statics) return nullptr;
 
     winrt::com_ptr<ABI::Windows::Graphics::Capture::IGraphicsCaptureItem>
       capture_item;
@@ -97,24 +108,10 @@ namespace flutter_inappwebview_plugin
       ABI::Windows::Graphics::DirectX::DirectXPixelFormat pixelFormat,
       INT32 numberOfBuffers, ABI::Windows::Graphics::SizeInt32 size) const
   {
-    HSTRING className;
-    HSTRING_HEADER classNameHeader;
-
-    if (FAILED(rohelper_->GetStringReference(
-      RuntimeClass_Windows_Graphics_Capture_Direct3D11CaptureFramePool,
-      &className, &classNameHeader))) {
-      return nullptr;
-    }
-
-    ABI::Windows::Graphics::Capture::IDirect3D11CaptureFramePoolStatics*
-      capture_frame_pool_statics;
-    if (FAILED(rohelper_->GetActivationFactory(
-      className,
-      __uuidof(ABI::Windows::Graphics::Capture::
-        IDirect3D11CaptureFramePoolStatics),
-      (void**)&capture_frame_pool_statics))) {
-      return nullptr;
-    }
+    const auto capture_frame_pool_statics = CaptureFactory<
+      ABI::Windows::Graphics::Capture::IDirect3D11CaptureFramePoolStatics>(
+        rohelper_, RuntimeClass_Windows_Graphics_Capture_Direct3D11CaptureFramePool);
+    if (!capture_frame_pool_statics) return nullptr;
 
     winrt::com_ptr<ABI::Windows::Graphics::Capture::IDirect3D11CaptureFramePool>
       capture_frame_pool;
@@ -134,31 +131,21 @@ namespace flutter_inappwebview_plugin
       ABI::Windows::Graphics::DirectX::DirectXPixelFormat pixelFormat,
       INT32 numberOfBuffers, ABI::Windows::Graphics::SizeInt32 size) const
   {
-    HSTRING className;
-    HSTRING_HEADER classNameHeader;
-
-    if (FAILED(rohelper_->GetStringReference(
-      RuntimeClass_Windows_Graphics_Capture_Direct3D11CaptureFramePool,
-      &className, &classNameHeader))) {
-      return nullptr;
-    }
-
-    ABI::Windows::Graphics::Capture::IDirect3D11CaptureFramePoolStatics2*
-      capture_frame_pool_statics;
-    if (FAILED(rohelper_->GetActivationFactory(
-      className,
-      __uuidof(ABI::Windows::Graphics::Capture::
-        IDirect3D11CaptureFramePoolStatics2),
-      (void**)&capture_frame_pool_statics))) {
-      return nullptr;
-    }
+    const auto capture_frame_pool_statics = CaptureFactory<
+      ABI::Windows::Graphics::Capture::IDirect3D11CaptureFramePoolStatics2>(
+        rohelper_, RuntimeClass_Windows_Graphics_Capture_Direct3D11CaptureFramePool);
+    if (!capture_frame_pool_statics) return nullptr;
 
     winrt::com_ptr<ABI::Windows::Graphics::Capture::IDirect3D11CaptureFramePool>
       capture_frame_pool;
 
-    if (FAILED(capture_frame_pool_statics->CreateFreeThreaded(
-      device, pixelFormat, numberOfBuffers, size,
-      capture_frame_pool.put()))) {
+    const HRESULT hr = capture_frame_pool_statics->CreateFreeThreaded(
+      device, pixelFormat, numberOfBuffers, size, capture_frame_pool.put());
+    if (FAILED(hr) || !capture_frame_pool) {
+      char detail[96];
+      std::snprintf(detail, sizeof(detail), "hr=0x%08lX size=%dx%d",
+        static_cast<unsigned long>(hr), size.Width, size.Height);
+      WgcLog::Write("create-free-threaded-fail", nullptr, detail);
       return nullptr;
     }
 

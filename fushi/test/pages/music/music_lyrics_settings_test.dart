@@ -95,6 +95,28 @@ Future<VideoSheetHarness> _pumpSettingsPage(
 }
 
 void main() {
+  test(
+    'line sweep is independent of syllable highlight and survives reload',
+    () async {
+      final PreferencesRepository prefs = await _prefs();
+      expect(prefs.musicLyricsLineSweep, isTrue);
+      await prefs.setMusicLyricsLineSweep(false);
+      await prefs.loadFromDb();
+      expect(prefs.musicLyricsDisplay.lineLevelSweep, isFalse);
+      expect(prefs.musicLyricsDisplay.syllableHighlight, isTrue);
+      expect(
+        const KaraokeLyricsAppearance()
+            .withDisplay(prefs.musicLyricsDisplay)
+            .lineLevelSweep,
+        isFalse,
+      );
+      expect(
+        (_item('music.lyrics_line_sweep') as SettingsSwitchItem).defaultValue,
+        isTrue,
+      );
+    },
+  );
+
   group('偏好：非当前行三态取代旧布尔（旧值兼容读取）', () {
     test('新键没有行时按旧布尔读：false = 清晰，缺省 = 模糊', () async {
       final PreferencesRepository repo = await _prefs();

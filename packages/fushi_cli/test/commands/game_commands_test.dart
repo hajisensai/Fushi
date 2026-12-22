@@ -476,6 +476,21 @@ void main() {
       expect(del.query, <String, String>{'confirm': 'true'});
     });
 
+    test('NextMoe candidates round trip through game commands', () {
+      expect(
+        _build('scrape', <String>['g1', '--source', 'NextMoe']).query,
+        <String, String>{'source': 'nextmoe'},
+      );
+      expect(
+        _build('scrape-apply', <String>['g1', 'nextmoe:nm12']).body,
+        <String, Object?>{'candidate': 'nextmoe:nm12'},
+      );
+      expect(
+        _build('source-remove', <String>['g1', 'nextmoe']).path,
+        '/api/admin/game/games/g1/sources/nextmoe',
+      );
+    });
+
     test('scrape / scrape-apply / sources / source-remove', () {
       expect(
         _build('scrape', <String>['g1', '-q', 'ef', '--source', 'VNDB']).query,

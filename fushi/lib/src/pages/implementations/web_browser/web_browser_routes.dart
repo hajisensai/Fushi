@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/pages/implementations/web_browser/pages/web_browser_bookmarks_page.dart';
 import 'package:fushi/src/pages/implementations/web_browser/pages/web_browser_clear_data_page.dart';
 import 'package:fushi/src/pages/implementations/web_browser/pages/web_browser_downloads_page.dart';
+import 'package:fushi/src/pages/implementations/web_browser/pages/web_browser_feeds_page.dart';
 import 'package:fushi/src/pages/implementations/web_browser/pages/web_browser_history_page.dart';
 import 'package:fushi/src/pages/implementations/web_browser/pages/web_browser_search_engines_page.dart';
 import 'package:fushi/src/pages/implementations/web_browser/pages/web_browser_site_settings_page.dart';
@@ -17,6 +18,7 @@ typedef WebBrowserOpenUrl = void Function(Uri url, {bool newTab});
 /// 浏览器数据页（历史 / 书签 / 下载 / 清除浏览数据 / 网站设置 / 搜索引擎）。
 /// 侧边栏、「⋯」菜单、设置页都从这里推，构造参数只在这一处写。
 enum WebBrowserDataPage {
+  feeds,
   history,
   bookmarks,
   downloads,
@@ -31,6 +33,10 @@ Widget buildWebBrowserDataPage(
   required PrefStore prefs,
   WebBrowserOpenUrl? onOpen,
 }) => switch (page) {
+  WebBrowserDataPage.feeds => WebBrowserFeedsPage.news(
+    prefs: prefs,
+    onOpen: onOpen,
+  ),
   WebBrowserDataPage.history => WebBrowserHistoryPage(
     store: store,
     onOpen: onOpen,

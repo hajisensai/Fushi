@@ -336,9 +336,9 @@
   conn_wrong_service: 'The extension port is connected to another service: check the connection in the extension settings',
 
   // ── content.js: sentence context, batch generation ──
-  ctx_adjust: 'Adjust context',
-  ctx_eyebrow: 'Adjust before mining',
-  ctx_title: 'Choose sentence context',
+  ctx_adjust: 'Advanced mining',
+  ctx_eyebrow: 'Card preview',
+  ctx_title: 'Edit and preview the sentence',
   ctx_count: '%d lines selected',
   ctx_box_prev: 'Before',
   ctx_box_current: 'Current line',

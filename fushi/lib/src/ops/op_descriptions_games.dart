@@ -804,7 +804,7 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
         OpParam.string(
           'source',
           description: 'Only this metadata source; default all.',
-          enumValues: <String>['bgm', 'vndb', 'dlsite'],
+          enumValues: gameMetadataSourceKeys,
         ),
       ],
     ),

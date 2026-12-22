@@ -955,6 +955,7 @@ class AnkiMiningPayload {
     this.glossary = '',
     this.glossaryFirst = '',
     this.singleGlossaries = const {},
+    this.sourceLanguage,
     this.pitchPositions = '',
     this.pitchPositionsInline = '',
     this.pitchCategories = '',
@@ -1067,6 +1068,9 @@ class AnkiMiningPayload {
       glossary: json['glossary'] as String? ?? '',
       glossaryFirst: json['glossaryFirst'] as String? ?? '',
       singleGlossaries: singleGlossaries,
+      sourceLanguage: json['sourceLanguage'] is String
+          ? json['sourceLanguage'] as String
+          : null,
       pitchPositions: json['pitchPositions'] as String? ?? '',
       pitchPositionsInline: json['pitchPositionsInline'] as String? ?? '',
       pitchCategories: json['pitchCategories'] as String? ?? '',
@@ -1101,6 +1105,9 @@ class AnkiMiningPayload {
   final String glossary;
   final String glossaryFirst;
   final Map<String, String> singleGlossaries;
+
+  /// 明确的词头语言。缺失或多个词典声明不同语言时为空。
+  final String? sourceLanguage;
   final String pitchPositions;
 
   /// `{pitch-accent-positions-inline}`：与 [pitchPositions] 同一组条目的单行变体

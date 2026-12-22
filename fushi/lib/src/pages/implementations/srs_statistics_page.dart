@@ -121,6 +121,7 @@ class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab>
 
   SrsStatsRange _range = SrsStatsRange.month;
   String _deckId = '';
+  String? _sourceLanguage;
   bool _futureCumulative = false;
   bool _futureBacklog = true;
   bool _reviewsTime = false;
@@ -215,6 +216,7 @@ class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab>
       }
       final SrsStatsLoad bundle = await loadSrsStats(store);
       if (!mounted) return;
+      if (!identical(store, _loadedStore)) _sourceLanguage = null;
       if (_deckId.isNotEmpty && bundle.tree[_deckId] == null) _deckId = '';
       final int seq = ++_reportSeq;
       final String deck = _deckId;
@@ -274,6 +276,8 @@ class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab>
   Future<SrsStatsReport> _reportOf(SrsStatsLoad b) => b.report(
     range: _range,
     decks: _deckId.isEmpty ? null : b.subtree(_deckId),
+    sourceLanguage: _sourceLanguage,
+    includeLanguages: true,
     windows: _windows,
   );
 
@@ -478,7 +482,8 @@ class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab>
             _Section(_cardCountSection(data, colors), 3),
             _Section(_retentionSection(data, colors), 4),
             _Section(_memorySection(data, colors), 3.2),
-            ..._calibrationSections(colors),
+            // 校准按牌组训练，不能在语言子集里展示整个牌组的结果。
+            if (_sourceLanguage == null) ..._calibrationSections(colors),
             _Section(_addedSection(data, colors), 2.6),
             _Section(_sourceSection(data, colors), 2.6),
           ];
@@ -531,6 +536,10 @@ class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab>
   Widget _filters(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final SrsStatsLoad bundle = _bundle!;
+    final Set<String> languages = <String>{
+      ..._data!.sourceLanguages,
+      ?_sourceLanguage,
+    };
     final List<(String, String)> decks = <(String, String)>[
       ('', t.srs_stats_deck_all),
       ...bundle.decks,
@@ -585,6 +594,28 @@ class _SrsStatisticsTabState extends ConsumerState<SrsStatisticsTab>
                       },
                     ),
                   ),
+                  if (languages.isNotEmpty)
+                    SizedBox(
+                      width: fieldWidth,
+                      child: FushiDropdown<String>(
+                        key: ValueKey<String>(
+                          'srs-source-language-$_sourceLanguage',
+                        ),
+                        options: <String>['*', ...languages],
+                        initialOption: _sourceLanguage ?? '*',
+                        generateLabel: (String code) => switch (code) {
+                          '*' => t.srs_stats_language_all,
+                          '' => t.srs_stats_language_unknown,
+                          _ => code.toUpperCase(),
+                        },
+                        onChanged: (String? code) {
+                          setState(
+                            () => _sourceLanguage = code == '*' ? null : code,
+                          );
+                          unawaited(_refreshReport());
+                        },
+                      ),
+                    ),
                   if (decks.length > 2)
                     SizedBox(
                       width: fieldWidth,

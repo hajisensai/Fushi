@@ -65,6 +65,32 @@ void main() {
     }
   });
 
+  test('不同作品会话各自记录语言映射，不改全局通用声音', () async {
+    final PreferencesRepository prefs = PreferencesRepository(db);
+    await prefs.loadFromDb();
+    await openBook();
+    await setTtsLanguageVoice(
+      prefs,
+      'ja',
+      const MiningTtsFallbackVoice.preset('speaker'),
+    );
+    expect(
+      lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'ja-JP'),
+      const MiningTtsFallbackVoice.preset('speaker'),
+    );
+    vm.leaveWorkSession(reader);
+    expect(
+      lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'ja-JP'),
+      const MiningTtsFallbackVoice.system(),
+    );
+    await openBook();
+    expect(
+      lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'ja-JP'),
+      const MiningTtsFallbackVoice.preset('speaker'),
+    );
+    vm.leaveWorkSession(reader);
+  });
+
   test('会话内读绑定配置停放的兜底声音、改动写进它的停放键，离开读回全局', () async {
     await db.setPref(parkedKey, PrefCodec.encode('preset:en'));
     final PreferencesRepository prefs = PreferencesRepository(db);
@@ -81,7 +107,7 @@ void main() {
       reason: '查词兜底跟作品配置',
     );
     expect(
-      miningTtsFallbackVoiceOf(prefs),
+      miningTtsFallbackVoiceOf(prefs, contentLanguage: null),
       const MiningTtsFallbackVoice.preset('en'),
       reason: '制卡兜底同一个键',
     );

@@ -38,7 +38,7 @@ String? _firstCoverUrl(VideoMetadataWork work) {
   return null;
 }
 
-/// 视频条目 / 合集「在线搜索封面」：在资料源（AniDB / MAL / TMDB，与手动指定作品
+/// 视频条目 / 合集「在线搜索封面」：在资料源（AniDB / MAL / TMDB / Bangumi，与手动指定作品
 /// 同一条 [VideoSourceScrapeTaskController.searchManualCandidates]）里搜作品 → 用户
 /// 选一条 → 下载它的封面到临时文件并返回。
 ///

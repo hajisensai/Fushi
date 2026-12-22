@@ -14,6 +14,8 @@ import 'package:fushi_engine/media/media_pref_keys.dart'
 import 'package:fushi/src/models/preference_keys.dart'
     show
         kMiningTtsFallbackVoicePref,
+        kTtsLanguageVoicesPref,
+        kTtsLanguageVoicesParkedPrefix,
         kMiningTtsFallbackVoiceProfilePrefKeyPrefix,
         kComboMigrationNoticePendingPrefKey,
         kComboMigrationReportPrefKey,
@@ -522,6 +524,7 @@ class ProfileRepository {
   static const Map<String, String>
   perProfileDeviceLocalPrefs = <String, String>{
     kMiningTtsFallbackVoicePref: kMiningTtsFallbackVoiceProfilePrefKeyPrefix,
+    kTtsLanguageVoicesPref: kTtsLanguageVoicesParkedPrefix,
     // 页面背景图片（与取色缓存）：样式随快照走，图片文件只在本机，按配置停放。
     ...kPageBackdropProfileParkedPrefKeyPrefixes,
   };

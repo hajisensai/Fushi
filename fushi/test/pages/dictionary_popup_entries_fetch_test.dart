@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/popup_settings_injection.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 
@@ -54,6 +55,25 @@ void main() {
     expect(applyAt, greaterThanOrEqualTo(0));
     expect(renderAt, greaterThan(applyAt));
     expect(renderAt, lessThan(fetchAt));
+  });
+
+  test('BUG-6288：复用 WebView 时每次空查都刷新本次不可达或未命中提示', () {
+    String emptyJs(bool unreachable) => buildPopupEntriesJs(
+      DictionarySearchResult(searchTerm: 'x', remoteUnreachable: unreachable),
+      selection: _allVisible,
+    );
+    expect(
+      emptyJs(true),
+      contains(
+        'window._noResultsMessage = ${jsonEncode(t.sync_err_peer_unreachable)};',
+      ),
+    );
+    expect(
+      emptyJs(false),
+      contains(
+        'window._noResultsMessage = ${jsonEncode(t.no_search_results)};',
+      ),
+    );
   });
 
   test('字面量路径（小结果 / Linux / 回退）仍内联且与取回路径同一份元数据', () {

@@ -166,6 +166,51 @@ void main() {
     );
   }
 
+  test('BUG-6288：首次断连和冷却期空查均标离线，不污染本机缓存、历史或恢复后的结果', () async {
+    hostDown = true;
+    const String missing = 'らしの';
+    final LookupQuery query = LookupQuery(rawTerm: missing, maxTerms: maxTerms);
+    dictRepo.cacheSearchResult(
+      buildSearchCacheKey(
+        term: missing,
+        maxTerms: maxTerms,
+        maxResults: maxTerms,
+        scanLength: FushiDicts.defaultScanLength,
+      ),
+      DictionarySearchResult(searchTerm: missing),
+    );
+    final DictionarySearchResult first = await app.dictionaryLookup.lookup(
+      query,
+    );
+    expect(first.remoteUnreachable, isTrue);
+    expect(first.entries, isEmpty);
+    expect(first.searchTerm, missing);
+    expect(
+      DictionarySearchResult.fromJson(first.toJson()).remoteUnreachable,
+      isFalse,
+    );
+    expect(
+      (await app.dictionaryLookup.lookup(query)).remoteUnreachable,
+      isTrue,
+    );
+    expect(
+      (await app.dictionaryLookup.lookup(
+        query,
+        allowRemoteLookup: false,
+      )).remoteUnreachable,
+      isFalse,
+    );
+    expect(lookupRequests(), 1);
+    hostDown = false;
+    await catalogSharingAppReachability().refresh();
+    final DictionarySearchResult recovered = await app.dictionaryLookup.lookup(
+      query,
+    );
+    expect(recovered.remoteUnreachable, isFalse);
+    expect(recovered.entries, isNotEmpty);
+    expect(first.remoteUnreachable, isTrue);
+  });
+
   test('掉线：首查付一次并判死，之后的查词零请求、只出本机结果', () async {
     hostDown = true;
     expect(await searchDictionaries(), <String>['JMdict-local']);

@@ -137,6 +137,7 @@ abstract interface class MangaChapterLoaderHost {
 
   /// 书架行找到了：书签身份就位、书签列表开始加载。
   void loaderHostBookRowLoaded(EpubBookRow row);
+  Future<void> loaderHostCacheManga(EpubBookRow row);
 
   /// 换章 / 重载正文前清掉只对旧卷有效的页面状态（跨页锚点、朗读页号）。
   void loaderHostResetForNewVolume();
@@ -309,7 +310,7 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
   /// 开书：按书架行分流到书架在线条目（[_loadOnlineBookFromShelf]）或本地卷
   /// （[_loadLocalPayload]）。
   Future<void> loadBook() async {
-    final EpubBookRow? row = await _database.getEpubBook(_bookKey);
+    EpubBookRow? row = await _database.getEpubBook(_bookKey);
     if (!_host.loaderHostAlive) return;
     if (row == null) {
       // 书架行不存在：以前静默置失败，反馈里只有「打不开」而日志空白（PcMiHjNbaB）。
@@ -327,6 +328,24 @@ final class MangaChapterLoader implements MangaBookmarkChapterContext {
     if (onlineEntry != null) {
       await _loadOnlineBookFromShelf(row, onlineEntry);
       return;
+    }
+    // 来源扫描进来的卷：内容不在本机、又归打开时现取的（占位行 / 「仅索引」来源）先取回来，
+    // 其余是空操作。判据只在 cacheMangaVolume 写一次。
+    if (row.sourceId != null) {
+      try {
+        await _host.loaderHostCacheManga(row);
+        // 取回时页数 / 封面 / 占位标记都改了，后面用新行。
+        row = await _database.getEpubBook(_bookKey) ?? row;
+      } on Object catch (error, stack) {
+        ErrorLogService.instance.log(
+          'MangaFushiPage.cacheVolume',
+          error,
+          stack,
+        );
+        if (_host.loaderHostAlive) _host.loaderHostPresentLoadFailure(row: row);
+        return;
+      }
+      if (!_host.loaderHostAlive) return;
     }
     // 存储契约（与 PDF 同构）：extractDir/epubPath 指向 manga.json；页图在
     // 同目录的 images/ 下（manga.json 里的 url 是 images/ 内正斜杠相对路径）。

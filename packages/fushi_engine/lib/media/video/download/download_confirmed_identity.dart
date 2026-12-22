@@ -35,6 +35,8 @@ import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart';
+import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart'
+    show parseSelectableVideoMetadataProvider;
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
 
 /// 任务行 → 入队时确认的作品引用。
@@ -119,34 +121,32 @@ VideoMetadataLookup? videoDownloadJobConfirmedLookup(VideoDownloadJobRow job) =>
 List<VideoMetadataLookup> videoDownloadJobConfirmedLookups(
   VideoDownloadJobRow job,
 ) {
-  final VideoMetadataLookup? manualAniDb = _manualAniDbLookup(job);
+  final VideoMetadataLookup? manualIdentity = _manualIdentityLookup(job);
   return <VideoMetadataLookup>[
-    ?manualAniDb,
+    ?manualIdentity,
     for (final VideoMetadataLookup lookup in videoDiscoveryMetadataLookups(
       videoDownloadJobMediaReference(job),
     ))
-      if (manualAniDb == null || !_sameLookup(lookup, manualAniDb)) lookup,
+      if (manualIdentity == null || !_sameLookup(lookup, manualIdentity))
+        lookup,
   ];
 }
 
-/// 手动任务（互联代下载 / `fushi_server ctl downloads add --provider anidb`）由用户
-/// **显式**给出的 AniDB 身份：AniDB 是默认主源，刮削协调器直接认它。
-///
-/// 只认手动任务行上的 `metadata_provider = anidb`：发现页旧快照里顺带的 AniDB
-/// 交叉引用（`identity_json` 里的 anidbId）一直不算确认身份（那些任务按 MAL /
-/// TMDB 或自动识别走），这里不改它们的去向。
-VideoMetadataLookup? _manualAniDbLookup(VideoDownloadJobRow job) {
+/// 只认手动给出的可选主源。发现快照中附带的交叉引用不升级为确认身份。
+VideoMetadataLookup? _manualIdentityLookup(VideoDownloadJobRow job) {
   if (job.resourceProvider != kManualVideoDownloadResourceProvider ||
-      job.identityJson != null ||
-      job.metadataProvider?.toLowerCase() != 'anidb') {
+      job.identityJson != null) {
     return null;
   }
+  final VideoMetadataProviderKind? provider =
+      parseSelectableVideoMetadataProvider(job.metadataProvider?.toLowerCase());
+  if (provider == null) return null;
   final int? id = int.tryParse(job.externalId?.trim() ?? '');
   final VideoMetadataMediaKind? kind = VideoMetadataMediaKind.values
       .asNameMap()[job.mediaKind];
   if (id == null || id <= 0 || kind == null) return null;
   return VideoMetadataLookup(
-    provider: VideoMetadataProviderKind.anidb,
+    provider: provider,
     externalId: '$id',
     mediaKind: kind,
   );

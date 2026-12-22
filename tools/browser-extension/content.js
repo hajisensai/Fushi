@@ -1111,7 +1111,7 @@ window.fushiOpenSentenceContextModal = function (args) {
   const t = fushiCtxI18n();
   fushiCloseSentenceContextModal();
   fushiCtxModalOnClose = args && typeof args.onClose === 'function' ? args.onClose : null;
-  const snap = { prev: fushiSentenceCtx.prev, next: fushiSentenceCtx.next };
+  const snap = { ...fushiSentenceCtx };
   const dark = fushiResolveTheme() === 'dark';
   const host = document.createElement('div');
   host.id = 'fushi-ctx-modal-host';
@@ -1221,7 +1221,7 @@ window.fushiOpenSentenceContextModal = function (args) {
   }
   let busy = false;
   // 保留弹层骨架和操作按钮：加减只更新预览，不能清空 card 后重建焦点所在按钮。
-  card.appendChild(el('div', 'eyebrow', t.eyebrow));
+  card.appendChild(el('div', 'eyebrow', t.adjust));
   card.appendChild(el('div', 'title', t.title));
   const count = el('div', 'count');
   card.appendChild(count);
@@ -1255,14 +1255,30 @@ window.fushiOpenSentenceContextModal = function (args) {
   const nextMinus = mk(t.nextMinus, 0, -1);
   card.appendChild(row);
 
+  // Keep manual edits separate from the original cue used for clip timing.
+  const editor = el('textarea', 'box');
+  editor.rows = 3;
+  editor.setAttribute('dir', 'auto');
+  editor.setAttribute('aria-label', t.boxCurrent);
+  editor.style.cssText = 'width:100%;font:inherit;color:inherit;resize:vertical';
+  const preview = el('div', 'box cur');
+  preview.setAttribute('aria-live', 'polite');
+  card.appendChild(editor);
+  card.appendChild(el('div', 'label', t.eyebrow));
+  card.appendChild(preview);
+  let edited = typeof snap.edited === 'string' ? snap.edited : null;
+  editor.oninput = () => { edited = editor.value; render(); };
+
   const foot = el('div', 'foot');
   const cancel = el('button', 'ghost', t.cancel);
   cancel.onclick = function () {
-    window.fushiSetSentenceContext(snap.prev, snap.next);
+    fushiSentenceCtx = snap;
     fushiCloseSentenceContextModal();
   };
   const confirm = el('button', 'primary', t.confirm);
   confirm.onclick = function () {
+    if (confirm.disabled) return;
+    if (edited !== null) fushiSentenceCtx = { ...fushiSentenceCtx, edited };
     fushiCloseSentenceContextModal();
     if (args && typeof args.onConfirm === 'function') args.onConfirm(entryIndex);
     else if (typeof window.fushiPopupMineEntryByIndex === 'function') window.fushiPopupMineEntryByIndex(entryIndex);
@@ -1278,15 +1294,21 @@ window.fushiOpenSentenceContextModal = function (args) {
     count.textContent = String(t.count).replace('%d', String(prev.length + next.length));
     prevBox.className = prev.length ? 'box' : 'box empty';
     prevBox.textContent = prev.length ? prev.join('\n') : t.boxEmpty;
-    renderCurrent(cur, typeof p.current === 'string' ? p.current : '');
+    const original = typeof p.current === 'string' ? p.current : fushiPageSentence();
+    renderCurrent(cur, original);
+    const value = edited === null ? original : edited;
+    if (editor.value !== value) editor.value = value;
+    preview.textContent = window.fushiMiningDraft.compose(prev, value, next);
+    confirm.disabled = !value.trim();
     nextBox.className = next.length ? 'box' : 'box empty';
     nextBox.textContent = next.length ? next.join('\n') : t.boxEmpty;
-    prevPlus.disabled = p.prevAtMax === true;
+    row.hidden = typeof p.current !== 'string';
+    prevPlus.disabled = row.hidden || p.prevAtMax === true;
     prevMinus.disabled = prev.length <= 0;
-    nextPlus.disabled = p.nextAtMax === true;
+    nextPlus.disabled = row.hidden || p.nextAtMax === true;
     nextMinus.disabled = next.length <= 0;
   }
-  bg.addEventListener('click', function (e) { if (e.target === bg) { window.fushiSetSentenceContext(snap.prev, snap.next); fushiCloseSentenceContextModal(); } });
+  bg.addEventListener('click', function (e) { if (e.target === bg) { fushiSentenceCtx = snap; fushiCloseSentenceContextModal(); } });
   // 模态开着时按键不能漏给宿主页：Netflix/YouTube 把空格/方向键/数字键都绑成播放快捷键，
   // 用户在模态里按 Esc/空格本意是操作模态，不是让视频跳进度。host 在 shadow 之外、
   // document 之前的冒泡路径上，这里截住即可（宿主页 capture 阶段的监听截不住，接受）。
@@ -1294,7 +1316,7 @@ window.fushiOpenSentenceContextModal = function (args) {
     host.addEventListener(type, function (e) {
       e.stopPropagation();
       if (type === 'keydown' && e.key === 'Escape') {
-        window.fushiSetSentenceContext(snap.prev, snap.next);
+        fushiSentenceCtx = snap;
         fushiCloseSentenceContextModal();
       }
     });
@@ -1360,7 +1382,9 @@ window.fushiMineContext = function () {
     netflixId: clip && clip.kind === 'netflix' ? clip.id : null,
     mineAtV: mineAtV,
     documentTitle: documentTitle,
-    contextSentence: composed ? composed.sentence : null,
+    contextSentence: typeof fushiSentenceCtx.edited === 'string'
+      ? window.fushiMiningDraft.compose(composed ? composed.prev : [], fushiSentenceCtx.edited, composed ? composed.next : [])
+      : composed ? composed.sentence : null,
     contextWindow: composed ? { startV: composed.startV, endV: composed.endV } : null,
     // 普通网页的所在句（惰性算，见 fushiPageSentence）。字幕来源都空时才轮到它，
     // 所以有字幕的页面行为逐字不变。
@@ -3668,7 +3692,7 @@ function fushiRenderEntries(popupJson) {
   // 「调整上下文」按钮只在整轨能定位当前句时渲染（DOM 采样伪轨没有上一句/下一句）。
   fushiSentenceCtx = { prev: 0, next: 0 };
   if (typeof window.resetSentenceContextMirror === 'function') window.resetSentenceContextMirror();
-  window.sentenceContextPreviewEnabled = !!fushiCurrentCueLocation();
+  window.sentenceContextPreviewEnabled = fushiLookupIsPageOrigin() || !!fushiCurrentCueLocation();
   window.i18nCtx = fushiCtxI18n();
   fushiBindPopupPerfContext(fushiLookupPerfContext);
   if (typeof window.renderPopup === 'function') window.renderPopup();

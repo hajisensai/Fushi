@@ -170,7 +170,7 @@ const List<CtlCommandGroup> _hostCommands = <CtlCommandGroup>[
         summary: '确认作品身份',
         summaryEn: 'Identify a work',
         usage:
-            '<bookUid> --provider anidb|mal|tmdb --external-id <id> [--media-kind tv|movie] [--episode-group g]',
+            '<bookUid> --provider anidb|mal|tmdb|bangumi --external-id <id> [--media-kind tv|movie] [--episode-group g]',
         build: _identify,
       ),
       CtlCommandSpec(
@@ -377,8 +377,8 @@ void addCtlHostOptions(ArgParser parser) {
     ..addOption(
       'provider',
       help: tr(
-        'scrape identify / downloads add：anidb | mal | tmdb',
-        'scrape identify / downloads add: anidb | mal | tmdb',
+        'scrape identify / downloads add：anidb | mal | tmdb | bangumi',
+        'scrape identify / downloads add: anidb | mal | tmdb | bangumi',
       ),
     )
     ..addOption(

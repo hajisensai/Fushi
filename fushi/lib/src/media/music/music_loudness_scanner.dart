@@ -119,7 +119,8 @@ List<String> musicEbur128ArgsFor(String input, {int? startMs, int? endMs}) =>
       '-map',
       '0:a:0',
       '-filter:a',
-      'ebur128=peak=true',
+      // 只需要末尾 Summary；逐 100ms 的诊断行不要进入 Kit 的会话历史。
+      'ebur128=peak=true:framelog=verbose',
       '-f',
       'null',
       '-',

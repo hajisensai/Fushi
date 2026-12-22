@@ -55,6 +55,8 @@ class SrsStatsLoad {
   Future<SrsStatsReport> report({
     SrsStatsRange range = SrsStatsRange.month,
     Set<String>? decks,
+    String? sourceLanguage,
+    bool includeLanguages = false,
     int? futureDays,
     Map<String, SrsStatsWindow> windows = const <String, SrsStatsWindow>{},
   }) => SrsOpLedger.track('dart:stats_report', () async {
@@ -65,6 +67,8 @@ class SrsStatsLoad {
         ..._context,
         'range': range.name,
         'decks': ?decks?.toList(),
+        'sourceLanguage': ?sourceLanguage,
+        if (includeLanguages) 'includeLanguages': true,
         'future': ?future,
         'windows': <String, Object?>{
           kSrsStatsRangeWindow: <Object?>[srsStatsRangeBack(range), 0],

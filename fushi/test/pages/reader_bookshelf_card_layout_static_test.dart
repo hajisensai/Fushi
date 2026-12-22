@@ -114,6 +114,16 @@ void main() {
       2,
       reason: 'remote cached and network covers must both fill the card',
     );
+    // rqYFqvkH-d: cloud thumbnails and paired hosts use the same image
+    // widget, so adding a source cannot introduce a different fit policy.
+    final String networkCover = _functionSource(
+      source,
+      'ImageProvider? _remoteBookNetworkCover(',
+    );
+    expect(networkCover, contains('client.coverFor(book)'));
+    expect(networkCover, contains('remoteCoverFetcherFor(client)'));
+    expect(remoteCover, contains('_remoteBookNetworkCover(book)'));
+    expect(RegExp(r'return Image\(').allMatches(remoteCover), hasLength(1));
     expect(srtCover, contains('_buildFileCover'));
     expect(fileCover, contains('fit: _bookCardCoverFit'));
     expect(epubCover, contains('fit: _bookCardCoverFit'));

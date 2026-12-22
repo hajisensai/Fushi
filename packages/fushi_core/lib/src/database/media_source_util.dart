@@ -121,8 +121,44 @@ const Set<String> kSourceConfigAllowedKeys = <String>{
   kSourceConfigIosBookmarkKey,
   kSourceConfigOneShotKey,
   kSourceConfigReferenceInPlaceKey,
+  kSourceMangaIndexKey,
   kSourceConfigMusicLockedKey,
 };
+
+/// 网络漫画只建目录，首次开卷才下载。
+const String kSourceMangaIndexKey = 'mangaIndexOnly';
+
+bool sourceIndexesManga(String? json) =>
+    decodeSourceConfig(json).flag(kSourceMangaIndexKey) ?? false;
+
+/// 网络漫画**索引占位行**的 `EpubBooks.sourceMetadata`：来源扫描只登记了这一卷，正文
+/// 从没下载过。这不是「内容丢失」，占位行也不能被别的同名卷恢复。
+///
+/// 占位状态依附于来源，只在「行归属一个还在的来源」时成立，由四处写入口共同守住：
+/// - 写上：索引扫描插行（`SourceLibraryScanner`）；
+/// - 撤掉：正文第一次落位（`writeRestoredBookMetadata`）——之后它就是普通漫画行，内容
+///   再丢失按普通行处理；
+/// - 来源移除：`FushiDatabase.deleteMediaSource` 同事务结算（没有用户数据的删行，有的
+///   撤掉标记、变回普通的内容缺失行）；
+/// - 合并导入：来源在本机没有对应行的占位行不搬（`BackupMergeEngine`）。
+const String kRemoteMangaIndexMetadata = '{"remoteMangaIndex":1}';
+
+/// 一卷内容不在本机的漫画，打开时能不能向它的来源现取：它是还没下载过的占位行，或者它的
+/// 来源开着「仅索引」（下载过、内容后来又丢了）。本地来源永远不取。
+bool mangaContentFetchedOnOpen({
+  required String? sourceMetadata,
+  required String transport,
+  required String? sourceConfigJson,
+}) =>
+    !isLocalSourceTransport(transport) &&
+    (sourceMetadata == kRemoteMangaIndexMetadata ||
+        sourceIndexesManga(sourceConfigJson));
+
+String? configWithMangaIndex(String? json, bool enabled) =>
+    encodeSourceConfig(<String, Object?>{
+      ...decodeSourceConfig(json),
+      kSourceMangaIndexKey: enabled ? true : null,
+    });
 
 /// 书籍来源「引用原地」模式在 configJson 里的键（值为 true；关着时不写这个键）。
 ///

@@ -89,6 +89,7 @@ abstract final class BackupMergeDatabaseHandle {
       'compareSyncStamps',
       'isWebHistorySuppressed',
       'kActivityMediaGame',
+      'kRemoteMangaIndexMetadata',
       'newerSyncStamp',
       'syncStampNewer',
       'syncStampNewerSql',

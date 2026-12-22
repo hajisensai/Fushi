@@ -35,6 +35,8 @@ import 'package:fushi/src/models/preference_keys.dart'
         kLibraryManualOrderPrefKeyPrefix,
         kMihonExtensionAutoUpdatePref,
         kMiningTtsFallbackVoiceProfilePrefKeyPrefix,
+        kTtsLanguageVoicesPref,
+        kTtsLanguageVoicesParkedPrefix,
         kMusicScanParserRevisionPrefKeyPrefix,
         kSectionTabOrderPrefKeyPrefix,
         kSrsDayRolloverPendingPrefKeyPrefix,
@@ -51,6 +53,14 @@ import 'package:fushi/src/models/theme_notifier.dart'
     show kCustomThemeDefaultSeed;
 import 'package:fushi/src/utils/misc/update_check_cache.dart'
     show updateCheckCachePrefKey;
+
+/// iOS 复习角标绑定这台设备的系统授权，不同步、不进备份。
+const PrefKey<bool> kReviewAppBadgePref = PrefKey<bool>(
+  'srs_review_app_badge',
+  defaultValue: false,
+  policy: PrefPolicy.local,
+  kind: PrefKind.setting,
+);
 
 /// Windows 上点关闭按钮 / Alt+F4 时把主窗口收进托盘而不是退出（`desktop_tray.dart`）。
 /// 根组件按键订阅它（`prefProvider`）来同步托盘菜单，不靠全局广播。进备份、不跨设备同步、
@@ -204,6 +214,14 @@ const PrefKey<double> kMusicLyricsBackdropBlurPref = PrefKey<double>(
   kind: PrefKind.setting,
 );
 
+/// 无逐字时间的歌词是否沿整行时间渐进填色。关闭时整句一起点亮。
+const PrefKey<bool> kMusicLyricsLineSweepPref = PrefKey<bool>(
+  'music_lyrics_line_sweep',
+  defaultValue: true,
+  policy: PrefPolicy.profile,
+  kind: PrefKind.setting,
+);
+
 /// 逐字高亮：有逐字时间轴时按字擦色；false = 当前行整行一起亮。
 const PrefKey<bool> kMusicLyricsSyllableHighlightPref = PrefKey<bool>(
   'music_lyrics_syllable_highlight',
@@ -265,6 +283,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kMusicLyricsAlignPref,
   kMusicLyricsInactiveLinesPref,
   kMusicLyricsSyllableHighlightPref,
+  kMusicLyricsLineSweepPref,
   kMusicLyricsBackdropBlurPref,
   kAudiobookImagePauseSecPref,
   kPopupHeaderButtonsPref,
@@ -277,6 +296,12 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   ...kUpdateFeedEnabledPrefs.values,
   kUpdateSystemNotificationsEnabledPref,
   kSrsReviewTtsPref,
+  PrefKey<String>(
+    kTtsLanguageVoicesPref,
+    defaultValue: '',
+    policy: PrefPolicy.local,
+    kind: PrefKind.setting,
+  ),
   // 可视化样式规则表（JSON，键名冻结在 [dictStyleRulesPrefKey]）与 app 自更新检查结果缓存
   // （JSON，键名冻结在 [updateCheckCachePrefKey]）。两者原先经不带 k 前缀的常量读写，登记
   // 守卫的旧解析器看不见，一直没登记（PR #4818 键名解析收成一套后扫出）。策略都取登记前
@@ -812,6 +837,12 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     prefix: kLibraryManualOrderPrefKeyPrefix,
     policy: PrefPolicy.unscoped,
     kind: PrefKind.setting,
+  ),
+  PrefKeyFamily<String>(
+    prefix: kTtsLanguageVoicesParkedPrefix,
+    defaultValue: '',
+    policy: PrefPolicy.local,
+    kind: PrefKind.state,
   ),
   PrefKeyFamily.untyped(
     prefix: kMiningTtsFallbackVoiceProfilePrefKeyPrefix,

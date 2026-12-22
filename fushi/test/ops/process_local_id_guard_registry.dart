@@ -668,6 +668,8 @@ const Map<String, String> processLocalIdGuardTableKeys = <String, String>{
       'calendar day key',
   'lib/src/pages/shared/library_section_tabs.dart#_FushiSectionTabBarState._tabKeys':
       'tab index (UI layout)',
+  'lib/src/pdf/pdf_page_ocr.dart#PdfPageOcrCache._ready':
+      'page index of the open PDF; bounded OCR result cache, never an operation handle',
   'lib/src/platform/mobile/download_keep_alive_hub.dart#DownloadKeepAliveHub._active':
       'download source name holding the keep-alive',
   'lib/src/platform/mobile/ios_background_download.dart#IosBackgroundDownloadTransport._pending':

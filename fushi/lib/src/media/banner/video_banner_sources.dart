@@ -62,6 +62,7 @@ String? _providerLabel(String provider) =>
       VideoMetadataProviderKind.tmdb => 'TMDB',
       VideoMetadataProviderKind.anidb => 'AniDB',
       VideoMetadataProviderKind.mal => 'MAL',
+      VideoMetadataProviderKind.bangumi => 'Bangumi',
       VideoMetadataProviderKind.fanart => 'Fanart.tv',
       _ => null,
     };

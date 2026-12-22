@@ -317,6 +317,8 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   // 原生悬浮窗 / 媒体会话副标题），harness 没有在播的曲目与原生窗口。开关开 = 弹窗推
   // 双行块与已唱高亮、关 = 隐藏 / 不给副标题、两项都关 = 不解析，由
   // music_lyrics_live_test 咬住。
+  'music/Progressive line highlight':
+      'test/pages/music/music_lyrics_settings_test.dart + test/media/music/karaoke/karaoke_lyrics_view_test.dart',
   'music/Desktop lyrics': 'test/media/music/lyrics/music_lyrics_live_test.dart',
   'music/Lyrics on the lock screen':
       'test/media/music/lyrics/music_lyrics_live_test.dart',

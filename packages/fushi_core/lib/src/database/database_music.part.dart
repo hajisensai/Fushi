@@ -620,10 +620,16 @@ mixin _FushiDbMusic on _$FushiDatabase, _FushiDbLibrary {
           .watch();
 
   /// 曲库里的全部在库曲目（软删除外），按专辑 / 碟号 / 轨号 / 标题排序。
-  Future<List<MusicTrackRow>> listMusicTracks({String? albumUid}) {
+  Future<List<MusicTrackRow>> listMusicTracks({
+    String? albumUid,
+    int? sourceId,
+  }) {
     final SimpleSelectStatement<$MusicTracksTable, MusicTrackRow> q = select(
       musicTracks,
     )..where(($MusicTracksTable t) => t.deletedAt.isNull());
+    if (sourceId != null) {
+      q.where(($MusicTracksTable t) => t.sourceId.equals(sourceId));
+    }
     if (albumUid != null) {
       q.where(($MusicTracksTable t) => t.albumUid.equals(albumUid));
     }

@@ -53,9 +53,14 @@ Future<bool> bookDirWithinLibrary(String extractDir) async {
 }
 
 /// 书行 [row] 能否由一次 [format] 格式的新导入就地恢复：格式相同、受管内容已丢、
-/// 书目录在当前书库根下。
+/// 书目录在当前书库根下。还归属着来源的索引占位行（[kRemoteMangaIndexMetadata]）不算：
+/// 它的内容是还没下载，由自己的来源首开时取，不能被别的同名卷顶替。
 Future<bool> isRestorableBookRow(EpubBookRow row, String format) async {
-  if (row.format != format) return false;
+  if (row.format != format ||
+      (row.sourceMetadata == kRemoteMangaIndexMetadata &&
+          row.sourceId != null)) {
+    return false;
+  }
   if (await bookManagedContentIntact(
     format: row.format,
     extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
@@ -119,6 +124,7 @@ Future<void> precheckSkippedDuplicate({
 /// 没有解压树目录，传 absent 不动；
 /// 封面列只在它为空、或指着书目录里已经不存在的文件时才换成新树的封面——用户换过 /
 /// 刮削过的封面不被原件的封面盖掉。bookKey / uid / 进度 / 统计 / 合集一概不动。
+/// 索引占位行的占位标记在这里撤掉：正文已经在了，它从此是普通漫画行。
 Future<void> writeRestoredBookMetadata({
   required FushiDatabase db,
   required EpubBookRow existing,
@@ -127,12 +133,15 @@ Future<void> writeRestoredBookMetadata({
   required String? coverPath,
   Value<String?> tocJson = const Value.absent(),
 }) async {
-  await db.updateEpubBookChapters(
-    existing.bookKey,
-    chapterCount: chapterCount,
-    chaptersJson: chaptersJson,
-    tocJson: tocJson,
-  );
+  await db.transaction(() async {
+    await db.updateEpubBookChapters(
+      existing.bookKey,
+      chapterCount: chapterCount,
+      chaptersJson: chaptersJson,
+      tocJson: tocJson,
+    );
+    await db.clearMangaIndexPlaceholder(existing.bookKey);
+  });
   final String? cover = existing.coverPath;
   final bool coverGone =
       cover == null ||

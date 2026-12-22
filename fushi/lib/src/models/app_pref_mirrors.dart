@@ -56,12 +56,9 @@ enum AppPrefMirror {
     causes: <PrefsSnapshotCause>{PrefsSnapshotCause.crossProcess},
   ),
 
-  /// 本地音频库：配置在偏好里，原生侧的库句柄要重新推。
-  localAudioNativeLibraryHandle(
-    'localAudio.nativeLibraryHandle',
-    host: AppPrefMirrorHost.popupProcessOnly,
-    causes: <PrefsSnapshotCause>{PrefsSnapshotCause.crossProcess},
-  ),
+  /// 主进程与弹窗进程各按启用顺序持有库槽位。基础偏好整表替换后，
+  /// 即使槽位数不变也要重绑，空配置则清掉上一份句柄。
+  localAudioNativeLibraryHandle('localAudio.nativeLibraryHandle'),
 
   /// 字体随配置走：界面 / 视频字幕 / 游戏文本 / 复习卡面的字体链按新的生效值重新解析
   /// （解析结果没变时是 no-op）；有声书悬浮字幕样式同理。弹窗进程不承载这两样。

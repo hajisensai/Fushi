@@ -196,6 +196,54 @@ class AdblockCore implements ffi.Finalizable {
     });
   }
 
+  /// Only metadata comes back to the UI. Text parsing and engine rebuilding
+  /// stay on the worker isolate, using the same core as normal list updates.
+  Future<Map<String, Object?>> subscription(
+    String action, {
+    String? url,
+    String? text,
+  }) async {
+    final int address = _live().address;
+    final String? path = _library.libraryPath;
+    return _sendSubscription(address, path, action, url, text);
+  }
+
+  static Future<Map<String, Object?>> _sendSubscription(
+    int address,
+    String? path,
+    String action,
+    String? url,
+    String? text,
+  ) {
+    return Isolate.run<Map<String, Object?>>(() {
+      final FushiWebCoreLibrary lib = FushiWebCoreLibrary.load(
+        libraryPath: path,
+      );
+      final ffi.Pointer<FwcAdblockCore> h =
+          ffi.Pointer<FwcAdblockCore>.fromAddress(address);
+      return using((Arena arena) {
+        final (ffi.Pointer<ffi.Uint8> p, int n) = _utf8In(
+          arena,
+          jsonEncode(<String, String>{
+            'action': action,
+            if (url != null) 'url': url,
+            if (text != null) 'text': text,
+          }),
+        );
+        final Uint8List? bytes = lib.takeBytes(
+          (ffi.Pointer<ffi.Size> out) =>
+              lib.bindings.fwc_adblock_subscription.fn(h, p, n, out),
+        );
+        if (bytes == null) throw StateError('subscription unavailable');
+        final Object? value = jsonDecode(utf8.decode(bytes));
+        if (value is! Map<String, Object?> || value.containsKey('error')) {
+          throw const FormatException('invalid subscription');
+        }
+        return value;
+      });
+    });
+  }
+
   /// 白名单原文（逗号 / 空白分隔的域名，含子域名）。
   AdblockSnapshot setAllowlist(String raw) {
     final ffi.Pointer<FwcAdblockCore> h = _live();

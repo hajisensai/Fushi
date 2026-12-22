@@ -76,21 +76,6 @@ abstract interface class DictionaryServicesHost {
   int lookupScanLengthFor(String? requested, {PreferencesRepository? prefs});
 }
 
-/// [DictionaryLookupService.lookup] 本机部分的结局。
-class _LocalDictionaryLookup {
-  const _LocalDictionaryLookup(DictionarySearchResult this.result)
-    : isTerminal = false;
-
-  /// 本机没有命中：调用方可以继续问远端。
-  const _LocalDictionaryLookup.noMatch() : result = null, isTerminal = false;
-
-  /// 引擎未就绪，或请求在后台关停时被作废：直接以空结果收尾，不再问远端。
-  const _LocalDictionaryLookup.finalEmpty() : result = null, isTerminal = true;
-
-  final DictionarySearchResult? result;
-  final bool isTerminal;
-}
-
 /// 查词这一域（架构重构 F7 第二轮）：本机 / 远端查词、查询清洗与缓存键、词典引擎装载
 /// 排期（物化探测、文件状态判定、类型自愈）、远端词典服务器可达性。
 ///
@@ -755,15 +740,14 @@ class DictionaryLookupService implements LookupMatchSearchHost {
     final int effectiveMaxTerms = maximumTerms;
     // 全部查词 host 都已判为不可达（BUG-4692）：远端这一路根本不发起，本机结果不等它。
     // 恢复由后台探测 / 目录刷新发现，下一次查词立刻重新并发远端。
-    final bool tryRemoteFirst =
-        allowRemoteLookup &&
-        _dictRepo.remoteLookupEnabled &&
-        !_remoteDictionaryLookupKnownDead;
+    final bool useRemote = allowRemoteLookup && _dictRepo.remoteLookupEnabled;
+    final bool knownOffline = useRemote && _remoteDictionaryLookupKnownDead;
+    final bool tryRemoteFirst = useRemote && !knownOffline;
     // 远端（已配对电脑 / 服务器）与本地**并发**发起，两边都有结果时**合并**成一份
     // （用户 2026-11-09 拍板，[mergeDictionarySearchResults]）：以前远端一给结果就只用
     // 远端，本机装的词典（Jitendex、频率词典…）随之从弹窗里消失。以前是先等远端（最坏
     // 3s × 候选数的传输超时）再开始本地，两段时间串起来。
-    final Future<DictionarySearchResult?>? remote = tryRemoteFirst
+    final Future<_RemoteDictionaryLookup>? remote = tryRemoteFirst
         ? _searchRemoteDictionary(
             searchTerm: searchTerm,
             searchWithWildcards: searchWithWildcards,
@@ -773,7 +757,7 @@ class DictionaryLookupService implements LookupMatchSearchHost {
             profileView: profileView,
           )
         : null;
-    final Future<_LocalDictionaryLookup> local = _searchLocalDictionary(
+    final Future<DictionarySearchResult?> local = _searchLocalDictionary(
       text: prepared,
       effectiveMaxTerms: effectiveMaxTerms,
       useCache: useCache,
@@ -782,19 +766,20 @@ class DictionaryLookupService implements LookupMatchSearchHost {
       profileView: profileView,
       filtersOverride: filtersOverride,
     );
-    if (remote != null) {
-      final DictionarySearchResult? remoteResult = await remote;
+    final _RemoteDictionaryLookup? reply = remote == null ? null : await remote;
+    if (reply != null) {
+      final DictionarySearchResult? remoteResult = reply.result;
       if (remoteResult != null) {
-        final _LocalDictionaryLookup localLookup;
+        final DictionarySearchResult? localResult;
         try {
-          localLookup = await local;
+          localResult = await local;
         } on Exception catch (e, stack) {
           // 本机这份失败不拖垮远端已给出的结果（与以前「远端命中就不看本地」同口径），
           // 但要留痕。
           ErrorLogService.instance.log('localDictionaryLookup', e, stack);
           return markRemoteDictionarySearchResultAsync(remoteResult);
         }
-        final DictionarySearchResult? localResult = localLookup.result;
+
         // 本机未命中 / 引擎未就绪：只有远端那份——弹窗释义照样打上服务器来源标记
         // （与合并结果同一口径，popup.js 画服务器小图标）。
         if (localResult == null) {
@@ -833,28 +818,19 @@ class DictionaryLookupService implements LookupMatchSearchHost {
       }
     }
 
-    final _LocalDictionaryLookup localLookup = await local;
-    final DictionarySearchResult? localResult = localLookup.result;
-    if (localResult != null) return localResult;
-    // 引擎未就绪：与旧实现「引擎未初始化直接返回空结果」同口径，不再去问远端。
-    if (localLookup.isTerminal) {
-      return DictionarySearchResult(searchTerm: searchTerm);
+    final DictionarySearchResult? localResult = await local;
+    if (localResult != null && !localResult.document.isEmpty) {
+      return localResult;
     }
-    if (allowRemoteLookup && !tryRemoteFirst) {
-      final DictionarySearchResult? remoteResult =
-          await _searchRemoteDictionary(
-            searchTerm: searchTerm,
-            searchWithWildcards: searchWithWildcards,
-            maximumTerms: effectiveMaxTerms,
-            lookupLanguage: lookupLanguage,
-            rubySpans: rubySpans,
-            profileView: profileView,
-          );
-      if (remoteResult != null) {
-        return remoteResult;
-      }
+    // BUG-6288：远端无响应与真实未命中分开。本次查询的判定不随后台重探变化，
+    // 不能给缓存里的本机结果原地加上离线标记。
+    if (reply?.unreachable == true || knownOffline) {
+      return DictionarySearchResult(
+        searchTerm: searchTerm,
+        remoteUnreachable: true,
+      );
     }
-    return DictionarySearchResult(searchTerm: searchTerm);
+    return localResult ?? DictionarySearchResult(searchTerm: searchTerm);
   }
 
   /// [lookup] 的本机部分：结果缓存 → 词典引擎 isolate。
@@ -878,7 +854,7 @@ class DictionaryLookupService implements LookupMatchSearchHost {
   /// [filtersOverride]：替对端查词时按**请求方**的词典选择改写过的过滤
   /// （[DictionarySelection.forRequester]）。给了就用它查，缓存键另加它的
   /// 指纹命名空间（[requesterFiltersNamespace]），不与本机 / 配置视图的结果串键。
-  Future<_LocalDictionaryLookup> _searchLocalDictionary({
+  Future<DictionarySearchResult?> _searchLocalDictionary({
     required PreparedLookupText text,
     required int effectiveMaxTerms,
     required bool useCache,
@@ -916,7 +892,7 @@ class DictionaryLookupService implements LookupMatchSearchHost {
         rubySpansCacheSuffix(text.rubySpans);
     final DictionarySearchResult? cached = _dictRepo.getCachedSearch(cacheKey);
     if (useCache && cached != null) {
-      return _LocalDictionaryLookup(cached);
+      return cached;
     }
 
     final DictionarySelection filters =
@@ -936,14 +912,14 @@ class DictionaryLookupService implements LookupMatchSearchHost {
     // 引擎里没有装任何集合（outcome 为 null），或引擎关停时还没开始的请求以
     // superseded 结束：都没有结果，也不得当成「查不到」写缓存。
     if (outcome == null || outcome.superseded) {
-      return const _LocalDictionaryLookup.finalEmpty();
+      return null;
     }
     final DictionarySearchResult? result = outcome.result;
-    if (result == null) return const _LocalDictionaryLookup.noMatch();
+    if (result == null) return null;
     if (_dictRepo.resultsCacheEpoch == cacheEpoch) {
       _dictRepo.cacheSearchResult(cacheKey, result);
     }
-    return _LocalDictionaryLookup(result);
+    return result;
   }
 
   /// [_searchLocalDictionary] 的 `filtersOverride` 缓存键命名空间；没有覆盖时为空串
@@ -1035,7 +1011,7 @@ class DictionaryLookupService implements LookupMatchSearchHost {
     return _dictRepo.filtersForHost(hostId);
   }
 
-  Future<DictionarySearchResult?> _searchRemoteDictionary({
+  Future<_RemoteDictionaryLookup> _searchRemoteDictionary({
     required String searchTerm,
     required bool searchWithWildcards,
     required int maximumTerms,
@@ -1043,11 +1019,6 @@ class DictionaryLookupService implements LookupMatchSearchHost {
     List<FushiRubySpan> rubySpans = const <FushiRubySpan>[],
     ProfileSettingsView? profileView,
   }) async {
-    if (!_dictRepo.remoteLookupEnabled) return null;
-    // 全部查词 host 都已判为不可达时直接短路（BUG-1302 / BUG-4692）：不短路的话设备
-    // 离线/换网/休眠时每次查词都要重付一遍「3s × 候选数」的传输层超时。只有部分 host
-    // 判死时由客户端逐 host 跳过（[RemoteDictionaryReachability.shouldSkip]）。
-    if (_remoteDictionaryLookupKnownDead) return null;
     try {
       // await 必须收进 try：原实现直接 return 未 await 的 Future，catch 只能抓
       // 同步 throw，异步错误全部漏出成 uncaught（音频路径 lookupRemoteAudio 已
@@ -1078,14 +1049,14 @@ class DictionaryLookupService implements LookupMatchSearchHost {
                 ),
           );
       // 每台 host 的可达 / 不可达已由传输层经全局上报点逐候选记进 [_reachability]。
-      return result;
+      return (result: result, unreachable: false);
     } on RemoteLookupUnreachableError catch (e, stack) {
       // 首次发现全部不可达（之后的查词直接跳过，见上）。
       ErrorLogService.instance.log('remoteDictionaryLookup', e, stack);
-      return null;
+      return (result: null, unreachable: true);
     } on Exception catch (e, stack) {
       ErrorLogService.instance.log('remoteDictionaryLookup', e, stack);
-      return null;
+      return (result: null, unreachable: false);
     }
   }
 
@@ -1111,3 +1082,9 @@ String buildSearchCacheKey({
       '${scanLengthCacheSuffix(scanLength)}'
       '${chineseSimpToTrad ? '/zh' : ''}';
 }
+
+/// 远端无命中可正常回落本机；全部不可达则要向用户解释为何结果不完整。
+typedef _RemoteDictionaryLookup = ({
+  DictionarySearchResult? result,
+  bool unreachable,
+});

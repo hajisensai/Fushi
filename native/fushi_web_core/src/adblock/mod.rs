@@ -12,6 +12,7 @@ pub mod allowlist;
 pub mod catalog;
 pub mod content_blocking;
 pub mod ffi;
+mod subscriptions;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fs;
@@ -96,6 +97,8 @@ struct Persisted {
     allowlist: String,
     #[serde(default)]
     lists: BTreeMap<String, ListMeta>,
+    #[serde(default)]
+    custom: BTreeMap<String, subscriptions::Source>,
 }
 
 fn default_true() -> bool {
@@ -109,6 +112,7 @@ impl Default for Persisted {
             selected: catalog::default_selection(),
             allowlist: String::new(),
             lists: BTreeMap::new(),
+            custom: BTreeMap::new(),
         }
     }
 }
@@ -401,8 +405,22 @@ impl AdblockCore {
 
     /// 现有缓存下、当前订阅集对应的引擎缓存键；一份可用列表都没有时 None。
     fn engine_key(&self, st: &CoreState) -> Option<(String, Vec<String>)> {
+        self.key_with_custom(st, &st.persisted.custom)
+    }
+
+    fn key_with_custom(
+        &self,
+        st: &CoreState,
+        custom: &BTreeMap<String, subscriptions::Source>,
+    ) -> Option<(String, Vec<String>)> {
         let mut sb = format!("v{}", env!("CARGO_PKG_VERSION"));
         let mut present = Vec::new();
+        // User-confirmed sources first, including in the capped WebKit export.
+        for source in custom.values().filter(|s| s.enabled) {
+            let id = source.current.id();
+            sb.push_str(&format!("|{id}"));
+            present.push(id);
+        }
         for id in &st.persisted.selected {
             if !self.has_cache(st, id) {
                 continue;
@@ -906,7 +924,13 @@ impl AdblockCore {
 
     fn snapshot_locked(&self, st: &CoreState) -> Value {
         let now = (self.clock)();
-        let mut rule_count = 0u64;
+        let mut rule_count: u64 = st
+            .persisted
+            .custom
+            .values()
+            .filter(|s| s.enabled)
+            .map(|s| s.current.count)
+            .sum();
         let mut last_updated: Option<i64> = None;
         let lists: Vec<Value> = catalog::CATALOG
             .iter()

@@ -35,6 +35,7 @@ import 'package:fushi/src/pages/base_module_tab_page.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart' show HomeTab;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/media/video/metadata/video_metadata_provider_label.dart';
 import 'package:fushi/src/pages/implementations/collection_management_page.dart';
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart'
     show activeContextMenuAnchor;
@@ -12396,7 +12397,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
             title: Text(collection.name),
             content: Text(
               t.remote_collection_scrape_identity_conflict(
-                provider: current?.provider.name.toUpperCase() ?? '?',
+                provider: current == null
+                    ? '?'
+                    : videoMetadataShortLabel(current.provider.name),
                 id: current?.externalId ?? '?',
               ),
             ),

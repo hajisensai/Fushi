@@ -74,6 +74,10 @@ const String kSrsDayRolloverPendingPrefKeyPrefix = 'srs_day_rollover_pending::';
 /// Profile 快照 / 备份 / 同步；各配置自己那份停放在 [kMiningTtsFallbackVoiceProfilePrefKeyPrefix]。
 const String kMiningTtsFallbackVoicePref = 'mining_tts_fallback_voice';
 
+/// 按内容语言指定的兜底声音，设备本地、随配置停放。只记录明确选择，不推断语言。
+const String kTtsLanguageVoicesPref = 'tts_fallback_language_voices';
+const String kTtsLanguageVoicesParkedPrefix = 'tts_fallback_language_voices::';
+
 /// 各配置停放的 TTS 兜底声音（拍板台 olNAZUnEy6，方案 A「按配置记，只记在本机」）：后缀 = profile uid，
 /// 值 = 切走那一刻 [kMiningTtsFallbackVoicePref] 的原始编码值，空串 = 那份配置没选过（查词不兜底）。
 /// 切走时由 `ProfileRepository.snapshotCurrentSettings` 写下，切入时由 `applyProfile` 换回 live 键；

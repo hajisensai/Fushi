@@ -60,6 +60,10 @@ const Map<String, StatePrefFamilyDisposition> kV183StatePrefFamilyDispositions =
         '导入页「上次选的文件」：一种导入类型一个键（有上界），值是本机外部路径，'
         '不挂在任何内容实体上。',
       ),
+      'tts_fallback_language_voices::': StatePrefFamilyDisposition(
+        StatePrefFamilyFate.keptInPreferences,
+        '按内容语言指定的 TTS 声音映射。每个 Profile 只在本机停放一份，不随内容实体增长。',
+      ),
       'mining_tts_fallback_voice::': StatePrefFamilyDisposition(
         StatePrefFamilyFate.keptInPreferences,
         '每个 Profile 停放的 TTS 兜底声音（拍板台 olNAZUnEy6 方案 A）：按 Profile 计数，'

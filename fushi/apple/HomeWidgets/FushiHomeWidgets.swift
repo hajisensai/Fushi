@@ -5,6 +5,7 @@ import WidgetKit
 #if os(iOS)
   import Flutter
   import UIKit
+  import UserNotifications
 #else
   import AppKit
   import FlutterMacOS
@@ -44,6 +45,15 @@ final class FushiHomeWidgets {
 
   /// ActivityKit 操作的串行链（只在主线程上读写）。
   private var activityChain: Task<Void, Never>?
+
+  #if os(iOS)
+    private var badgeChain: Task<Void, Never>?
+
+    private func badgeAllowed(_ center: UNUserNotificationCenter) async -> Bool {
+      let settings = await center.notificationSettings()
+      return settings.authorizationStatus == .authorized && settings.badgeSetting == .enabled
+    }
+  #endif
 
   #if os(macOS)
     private lazy var menuBar = FushiMenuBarActivities(
@@ -114,6 +124,42 @@ final class FushiHomeWidgets {
   private func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
     let args = call.arguments as? [String: Any] ?? [:]
     switch call.method {
+    #if os(iOS)
+    case "requestReviewBadge":
+      Task { @MainActor in
+        let center = UNUserNotificationCenter.current()
+        do {
+          let settings = await center.notificationSettings()
+          if settings.authorizationStatus == .notDetermined {
+            _ = try await center.requestAuthorization(options: [.badge])
+          }
+          result(await self.badgeAllowed(center))
+        } catch {
+          result(FlutterError(code: "badge_permission", message: error.localizedDescription, details: nil))
+        }
+      }
+    case "setReviewBadge":
+      guard let count = args["count"] as? Int, count >= 0 else {
+        result(FlutterError(code: "bad_args", message: "Expected a badge count", details: nil))
+        return
+      }
+      let previous = badgeChain
+      badgeChain = Task { @MainActor in
+        await previous?.value
+        let center = UNUserNotificationCenter.current()
+        guard await self.badgeAllowed(center) else { result(nil); return }
+        do {
+          if #available(iOS 16.0, *) {
+            try await center.setBadgeCount(count)
+          } else {
+            UIApplication.shared.applicationIconBadgeNumber = count
+          }
+          result(nil)
+        } catch {
+          result(FlutterError(code: "badge_write", message: error.localizedDescription, details: nil))
+        }
+      }
+    #endif
     case "activitiesEnabled":
       result(activitiesEnabled())
     case "startPlayback":

@@ -167,15 +167,24 @@ Future<SrsPickedMedia?> _recordAudio(BuildContext context) async {
   return (name: 'recording.m4a', bytes: await file.readAsBytes());
 }
 
-/// 用户主动点「用 TTS 生成」：声音沿用「制卡发音兜底」的设置（系统语音 / 朗读声音预设）
-/// 与兜底倍速。那项设成「不使用」时按系统语音念——那个开关管的是**自动**兜底，这里是
+/// 用户主动点「用 TTS 生成」：声音沿用「制卡发音兜底」的设置（系统语音 / 朗读声音预设，
+/// 按语言指定的优先）与兜底倍速。那项设成「不使用」时按系统语音念——那个开关管的是**自动**兜底，这里是
 /// 用户明确要一段音频。制卡流程里句子音频仍不做 TTS 兜底（BUG-172）。
 Future<SrsPickedMedia?> _synthesizeSpeech(
   AppModel appModel,
   String text,
 ) async {
   final PreferencesRepository prefs = appModel.prefsRepo;
-  final MiningTtsFallbackVoice configured = miningTtsFallbackVoiceOf(prefs);
+  // 念哪种语言：编辑器不知道词条出自哪本词典，只看文字本身与已装词典声明的词头语言
+  // （判据见 [resolveSystemTtsLanguageTag]）。选声音与系统语音合成用同一个结论。
+  final String? languageTag = resolveSystemTtsLanguageTag(
+    text: text,
+    installedDictionaryLanguages: appModel.installedDictionarySourceLanguages,
+  );
+  final MiningTtsFallbackVoice configured = miningTtsFallbackVoiceOf(
+    prefs,
+    contentLanguage: languageTag,
+  );
   final MiningTtsFallbackVoice choice =
       configured.kind == MiningTtsFallbackKind.none
       ? const MiningTtsFallbackVoice.system()
@@ -185,13 +194,7 @@ Future<SrsPickedMedia?> _synthesizeSpeech(
       text: text,
       choice: choice,
       audioFormat: prefs.miningAudioFormat,
-      // 系统语音念哪种语言：编辑器不知道词条出自哪本词典，只看文字本身与已装词典
-      // 声明的词头语言（判据见 [resolveSystemTtsLanguageTag]）。
-      languageTag: resolveSystemTtsLanguageTag(
-        text: text,
-        installedDictionaryLanguages:
-            appModel.installedDictionarySourceLanguages,
-      ),
+      languageTag: languageTag,
       outputDir: await AppPaths.areaDirectory(AppStorageArea.srsTtsTemp),
       systemTts: (String text, String outputPath, String? languageTag) =>
           TtsChannel.instance.ttsToFile(

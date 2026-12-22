@@ -82,6 +82,7 @@ abstract final class StatFactReads {
     'getAllGalgames': '游戏库表',
     'hasGalgameSessionsForUndo': '撤销导入时的跨配置引用检查，只返回是否使用过，不向上层交付会话行',
     'canUndoBookInsert': '书籍导入撤销的事务内保护，对阅读记录只判断有无，不返回或汇总统计行',
+    'deleteMediaSource': '移除来源：经 canUndoBookInsert 判断未下载的占位书有没有使用痕迹，不返回或汇总统计行',
     'getGalgameSessionTitles': '已移除游戏的显示名快照',
     'getAllFavoriteWords': '收藏词本身（生词本 / 查词共用），事实面只数条数',
     'legacyStatsVisibleTo': 'legacy 可见性判据（清空统计也用）',
