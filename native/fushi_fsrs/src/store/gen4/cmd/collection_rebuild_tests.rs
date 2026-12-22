@@ -116,7 +116,7 @@ fn body_of_offer(v: &Value) -> Value {
 fn offer_from(h: H, v: &Value) -> Value {
     let body = body_of_offer(v).to_string();
     let s = run(h, "collection_rebuild_sign", T1, json!({"body": body}));
-    json!({"body": body, "key": s["key"], "sig": s["sig"]})
+    json!({"body": s["body"], "key": s["key"], "sig": s["sig"]})
 }
 
 /// 随便一把钥匙签的清单。
@@ -1041,7 +1041,7 @@ fn a_library_from_an_untrusted_device_is_not_followed_without_a_review() {
         body["supersedes"] = json!([{"collection": own["collection"], "dir": own["dir"]}]);
         let text_ = body.to_string();
         let s = run(m.h, "collection_rebuild_sign", T1, json!({"body": text_}));
-        let offer = json!({"body": text_, "key": s["key"], "sig": s["sig"]});
+        let offer = json!({"body": s["body"], "key": s["key"], "sig": s["sig"]});
         let want = known.unwrap_or("unknown");
         let o = run(b.h, "collection_rebuild_offer", T1, offer.clone());
         assert_eq!(o, json!({"valid": true, "trust": want}));
@@ -1731,7 +1731,7 @@ fn switch_reviewed(d: &Dev, now: i64, verified: &str) -> Value {
     Value::Null
 }
 
-/// 彻底清除 × 内容在哪一份里 × 清完之后 × 谁清的 × 中途断没断：最后本机哪个集合里都没有清掉的原文（历史操作里也没有）、没有清掉的
+/// 彻底清除 × 内容在哪一份里 × 清完之后 × 谁清的 × 中途断没断 × 重建之前清没清过：最后本机哪个集合里都没有清掉的原文（历史操作里也没有）、没有清掉的
 /// 查词，现在的库里是清除之后的样子，增量 == 重建。
 #[test]
 fn a_purge_reaches_every_copy_in_every_state() {
@@ -1746,20 +1746,30 @@ fn a_purge_reaches_every_copy_in_every_state() {
         for after in [After::Gone, After::Rewritten, After::Same] {
             for synced in [false, true] {
                 for crash in [false, true] {
-                    let cell = format!("{held:?} {after:?} synced={synced} crash={crash}");
-                    eprintln!("[matrix] {cell}");
-                    purge_cell(held, after, synced, crash, &cell);
-                    cells += 1;
+                    for before in [false, true] {
+                        let cell = format!(
+                            "{held:?} {after:?} synced={synced} crash={crash} before={before}"
+                        );
+                        eprintln!("[matrix] {cell}");
+                        purge_cell(held, after, (synced, crash, before), &cell);
+                        cells += 1;
+                    }
                 }
             }
         }
     }
-    assert_eq!(cells, 60);
+    assert_eq!(cells, 120);
 }
 
-fn purge_cell(held: Held, after: After, synced: bool, crash: bool, cell: &str) {
+fn purge_cell(held: Held, after: After, how: (bool, bool, bool), cell: &str) {
+    let (synced, crash, before) = how;
     // b 是要查的那台，a 是同步过来清除的那台；互相信任。
     let a = device("rbma");
+    if before {
+        // 重建之前就清过、又写过：带进重建库的是写的那些。
+        a.write(T1 + 1, N3, "first");
+        purge(a.h, T1 + 2, false);
+    }
     a.write(T1 + 3, N3, SECRET);
     a.write(T1 + 4, N3, LAST);
     let mut b = Dev::new("rbmb");
@@ -1910,4 +1920,52 @@ fn contents_written_after_both_sides_purged_are_never_dropped_silently() {
         assert_eq!(bytes_left(&mut b, SECRET), 0);
         assert_eq!(bytes_left(&mut b, "my-new") > 0, mine);
     }
+}
+
+/// 重建之前就清过、又写过的笔记：写的内容带进了重建库，在那里再清一次，跟过去的设备留着的旧库里也要清掉——不能因为旧库自己清过
+/// 就当它是干净的。
+#[test]
+fn a_note_purged_and_rewritten_before_the_rebuild_is_cleared_from_the_kept_library() {
+    for after in [After::Gone, After::Rewritten] {
+        let (a, mut b, v, mut new) = two_with_a_rebuilt("rbpb", |a| {
+            a.write(T1 + 2, N3, "first");
+            purge(a.h, T1 + 3, false);
+            a.write(T1 + 3, N3, SECRET);
+        });
+        assert_eq!(text(&mut b, N3).as_deref(), Some(SECRET));
+        purge(a.h, T1 + 9, false);
+        if after == After::Rewritten {
+            a.write(T1 + 10, N3, "fresh");
+        }
+        round(&a, &mut new, "loc", T1 + 11, Opts::default());
+        let got = receive_all(&a, &b, &v, &mut new, T1 + 21);
+        let seen = switch_reviewed(&b, T1 + 23, &got);
+        assert_eq!(seen.is_null(), after == After::Gone, "{seen}");
+        assert_eq!(bytes_left(&mut b, SECRET), 0, "{after:?}");
+        // 自己重建、自己再清也一样（保留的旧库里清过又写过）。
+        let mut a = a;
+        run(
+            a.h,
+            "purge",
+            T1 + 30,
+            json!({"kind": "note", "entities": [N3], "kept": true}),
+        );
+        assert_eq!(bytes_left(&mut a, SECRET), 0, "{after:?}");
+    }
+}
+
+/// 对方在重建库里清掉的、本机在重建之后又改过：对方没见过那次修改，先给用户看过才清。
+#[test]
+fn an_edit_the_purging_device_never_saw_is_shown_before_it_is_cleared() {
+    let (a, mut b, v, mut new) = two_with_a_rebuilt("rbue", |a| a.write(T1 + 3, N3, SECRET));
+    b.write(T1 + 9, N3, "edited-here");
+    purge(a.h, T1 + 10, false);
+    round(&a, &mut new, "loc", T1 + 11, Opts::default());
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 21);
+    let s = switch_try(b.h, T1 + 23, &got, None);
+    assert_eq!(s["reason"], json!("review"), "{s}");
+    assert_eq!(s["missing"]["rewritten"], json!(1), "{s}");
+    let s = switch_try(b.h, T1 + 24, &got, Some(&s["review"]));
+    assert_eq!(s["switched"], json!(true), "{s}");
+    assert_eq!(bytes_left(&mut b, SECRET), 0);
 }

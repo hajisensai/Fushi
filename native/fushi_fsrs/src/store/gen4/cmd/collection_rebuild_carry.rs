@@ -6,8 +6,9 @@
 //!    没有清过的实体，另一边也清：本机清的、受信设备同步来的在新集合里清；新集合里受信设备清掉的，在就要留作旧库的这份里清（同一个
 //!    集合里收到这条清除时的结果就是这样）。清除之后又写过东西的（[Gone::rewritten]），另一边连历史一起清、换成清除那一边现在的
 //!    内容——不管眼下的内容是不是已经相同：历史里仍有清除之前的原文；另一边那份是旧内容还是对方后来改的也分不出（时刻是各设备自己
-//!    报的，不能拿来判），所以眼下不同的一定先给用户看过（[Plan::rewrites]）。两边都清过的互不再动：哪边都没有清除之前的内容，剩下的
-//!    是清除之后写的，按普通差异给用户看（[returning]）。核对（[super::refuse]）先按同一份 [Plan] 把两侧的内容表改成清完之后的样子
+//!    报的，不能拿来判），所以眼下不同的一定先给用户看过（[Plan::rewrites]）。两份分开（重建）之后两边各自
+//!    清过又写的互不再动：剩下的是对方从没见过的新内容，按普通差异给用户看（[todo_in] 的 `apart`、[returning]）；分开之前清过、又写
+//!    过的已经带进了重建库，和别的内容一样清。核对（[super::refuse]）先按同一份 [Plan] 把两侧的内容表改成清完之后的样子
 //!    （[Plan::preview]）再比，用户看到的差异就是切换之后的差异。
 //! 2. **切换之后**（[settle]，每个写事务提交之前）：现在的库里又有内容被清除（不管哪台设备发的），保留着的旧集合一起清。本机
 //!    `purge` 命令不走这里：它自己问用户要不要连旧库一起清（[super::purge_kept]）。
@@ -16,7 +17,7 @@
 //! 哪些东西被清过记在 `erased`（`schema.rs`；内容落成空洞的同一个事务里由 `Truth::advance_purge` 写）：实体的清除本来就点名
 //! 实体，查词的清除只点名那个集合里的操作号，换一个集合就对不上了，只有清的那一刻知道是哪条查词。`todo` = 还没往保留的旧集合里做。
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 use crate::store::gen4::derive::LOOKUP_TARGET;
@@ -25,13 +26,6 @@ use crate::store::gen4::derive::LOOKUP_TARGET;
 pub(super) struct Gone {
     pub(super) dead: BTreeSet<(i64, Ref)>,
     pub(super) rewritten: BTreeSet<(i64, Ref)>,
-}
-
-impl Gone {
-    /// 清过的全部。
-    fn all(&self) -> BTreeSet<(i64, Ref)> {
-        self.dead.union(&self.rewritten).cloned().collect()
-    }
 }
 
 pub(super) fn gone(ix: &mut Index<'_, '_>) -> Result<Gone, String> {
@@ -57,15 +51,31 @@ pub(super) fn gone(ix: &mut Index<'_, '_>) -> Result<Gone, String> {
     Ok(out)
 }
 
-/// 集合 [col] 里有别的设备（受信）清过的实体。
-fn purged_by_others(t: &Truth<'_>, col: i64) -> Result<BTreeSet<(i64, Ref)>, String> {
-    let me = t.self_identity(col)?.map(|s| s.device);
-    let mut own = Vec::new();
-    for d in t.devices(col)? {
-        if Some(d.id) == me {
-            own.push(d.dev);
-        }
-    }
+/// 在集合 [to] 里要补做的：[from]（在另一个集合里清掉的）里，清了就没有的、清完又写过的各是哪些。切换（[plan]，两个方向）与切换
+/// 之后（[settle]）都用它。[to] 里早已没有的不动。[to] 自己也清过、之后又写过的，里面仍可能是这次清掉的内容——两份曾经是同一份——
+/// 照样清；只有 [apart] 里的例外：那里的清除发生在两份分开之后，剩下的是分开之后才写的新内容，另一边从没见过，不能不说一声就丢
+/// （按普通差异给用户看）。
+fn todo_in(
+    t: &Truth<'_>,
+    from: &Gone,
+    to: i64,
+    apart: &BTreeSet<(i64, Ref)>,
+) -> Result<(Vec<(i64, Ref)>, Vec<(i64, Ref)>), String> {
+    let mut skip = gone(&mut Index::new(t, to))?.dead;
+    skip.extend(apart.iter().cloned());
+    Ok((
+        left_in(t, &from.dead, to, &skip)?,
+        left_in(t, &from.rewritten, to, apart)?,
+    ))
+}
+
+/// 集合 [col] 里清过的实体中，那次清除满足 [f]（设备, 序号）的。
+fn purged_where(
+    t: &Truth<'_>,
+    col: i64,
+    f: impl Fn(&Id, u64) -> bool,
+) -> Result<BTreeSet<(i64, Ref)>, String> {
+    let devs: BTreeMap<i64, Id> = t.devices(col)?.into_iter().map(|d| (d.dev, d.id)).collect();
     let ix = Index::new(t, col);
     let mut stmt = t
         .conn()
@@ -77,7 +87,8 @@ fn purged_by_others(t: &Truth<'_>, col: i64) -> Result<BTreeSet<(i64, Ref)>, Str
     let mut out = BTreeSet::new();
     for r in rows {
         let (kind, ent, k): (i64, Ref, i64) = r.map_err(sql)?;
-        if kind != LOOKUP_TARGET && !own.contains(&(k >> 40)) {
+        let by = devs.get(&(k >> 40));
+        if kind != LOOKUP_TARGET && by.is_some_and(|d| f(d, (k & ((1 << 40) - 1)) as u64)) {
             out.insert((kind, ix.canonical(&ent)?));
         }
     }
@@ -97,6 +108,8 @@ pub(super) struct Plan {
     /// 在旧集合里清掉、再写上新集合里现在的内容的。
     old_rewrite: Vec<(i64, Ref)>,
     old_lookups: Vec<Ref>,
+    /// [old_dead] 里对方清掉时没见过本机后来改动的：先给用户看过。
+    unseen: Vec<(i64, Ref)>,
 }
 
 /// 内容表里借来单独摊一个实体的两侧。
@@ -222,22 +235,30 @@ pub(super) fn plan(t: &Truth<'_>, s: &Staged) -> Result<Plan, String> {
     let (old, new) = (s.old.col, s.new.col);
     let here = gone(&mut Index::new(t, old))?;
     let there = gone(&mut Index::new(t, new))?;
-    let cleared_old = here.all();
-    // 收到一半时本机已经往新集合里清过一遍（[super::purge_kept]），之后才收到的那部分它没见过、还留着：只有别人在那里清过
-    // 之后写的才不动，本机清过的照样再清、清完再写过的照样写上。
-    let by_others = purged_by_others(t, new)?;
-    let cleared_new: BTreeSet<_> = there
-        .rewritten
-        .iter()
-        .filter(|e| by_others.contains(e))
-        .chain(&there.dead)
-        .cloned()
-        .collect();
-    p.new_dead = left_in(t, &here.dead, new, &cleared_new)?;
-    p.new_rewrite = left_in(t, &here.rewritten, new, &by_others)?;
+    // 新集合里：别人在那里清过之后写的是新内容。本机自己在那里清过的（收到一半时，[super::purge_kept]）不算，之后才收到的那部分
+    // 它没见过。
+    let me = t.self_identity(new)?.map(|s| s.device);
+    let apart = purged_where(t, new, |d, _| Some(*d) != me)?;
+    (p.new_dead, p.new_rewrite) = todo_in(t, &here, new, &apart)?;
     p.new_lookups = lookups_left_in(t, old, new)?;
-    p.old_dead = left_in(t, &there.dead, old, &cleared_old)?;
-    p.old_rewrite = left_in(t, &there.rewritten, old, &cleared_old)?;
+    // 旧集合里：清除在重建之后（重建的那台没见过）的。清单没写重建时见过什么就说不清：一律先留着给用户看。
+    let base = s.base();
+    let seen = |d: &Id, seq: u64| {
+        base.as_ref()
+            .is_some_and(|b| seq <= b[d.text()].as_u64().unwrap_or(0))
+    };
+    let apart = purged_where(t, old, |d, seq| !seen(d, seq))?;
+    (p.old_dead, p.old_rewrite) = todo_in(t, &there, old, &apart)?;
+    // 对方清掉的、本机在重建之后又改过的：对方没见过那次修改，要先给用户看。
+    let mut ix = Index::new(t, old);
+    for (k, id) in &p.old_dead {
+        for w in ix.class_winners(EntKind::ALL[*k as usize], id)? {
+            if w.key != "deleted" && !seen(&w.op.device, w.op.seq) {
+                p.unseen.push((*k, id.clone()));
+                break;
+            }
+        }
+    }
     p.old_lookups = lookups_left_in(t, new, old)?;
     Ok(p)
 }
@@ -264,6 +285,14 @@ impl Plan {
                     summary(items, SIDE_NEW)?["digest"]
                 ]));
             }
+        }
+        for e in &self.unseen {
+            scan_one(t, items, old, SIDE_NEW, e)?;
+            out.push(json!([
+                e.0,
+                e.1.text(),
+                summary(items, SIDE_NEW)?["digest"]
+            ]));
         }
         items.clear(SIDE_NEW)?;
         Ok(out)
@@ -440,10 +469,7 @@ pub(in crate::store::gen4) fn settle(t: &Truth<'_>) -> Result<(), String> {
                         .any(|r| r.0 == col && r.1 == LOOKUP_TARGET && r.2 == *id)
                 })
                 .collect();
-            // 旧集合自己以前清过、又写过的照样清：那可能就是这次清掉的内容（重建之前两边是同一份）。
-            let there = gone(&mut Index::new(t, k))?.dead;
-            let dead = left_in(t, &g.dead, k, &there)?;
-            let rewrite = left_in(t, &g.rewritten, k, &there)?;
+            let (dead, rewrite) = todo_in(t, &g, k, &BTreeSet::new())?;
             purge_there(t, k, &dead, &lookups, now)?;
             replace_there(t, &items, col, k, &rewrite, now)?;
         }

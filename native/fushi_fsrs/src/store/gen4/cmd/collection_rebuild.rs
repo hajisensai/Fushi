@@ -124,6 +124,7 @@ use crate::store::sync2::canonical;
 use crate::sync2::id::{Id, Key};
 use crate::sync2::keys::{self, DeviceKey};
 use crate::sync2::op::EntKind;
+use crate::sync2::vv::Vv;
 
 /// 系统 uid 的共同前缀：不是任何 profile（profile uid 是 UUID）。列 profile 的语句按它排除。
 pub const SYSTEM_UID_PREFIX: &str = "rebuild-";
@@ -140,7 +141,7 @@ pub const REBUILT_DIR_PREFIX: &str = "r1-";
 
 /// 暂存集合的来历：`collection_rebuild/<profile>`。
 pub const REBUILD_PREFIX: &str = "collection_rebuild/";
-/// 被取代的集合：`collection_superseded/<集合标识>`。
+/// 被取代的集合：`collection_superseded/<集合标识>` = `{"dir", "at", "by", "base"?}`（[mark_superseded]）。
 const SUPERSEDED_PREFIX: &str = "collection_superseded/";
 /// 用户换回旧库时放弃的重建库：`collection_declined/<集合标识>` = `{"at", "dir", "supersedes"}`（[revert]）。
 const DECLINED_PREFIX: &str = "collection_declined/";
@@ -853,6 +854,35 @@ fn bound(t: &Truth<'_>, profile: &str, op: &str) -> Result<Binding, String> {
         .ok_or_else(|| format!("{op}: profile {profile} has no collection"))
 }
 
+/// 记下集合 [id]（目录名 [dir]）被 [by] 取代。[base] = 它的内容带进重建库那一刻见过的操作（[vv_json]）；没给（或 null）就留着
+/// 以前记的：再上一代的，它被带走的那一刻早过了。
+fn mark_superseded(
+    t: &Truth<'_>,
+    id: &str,
+    dir: &str,
+    by: &Binding,
+    now: i64,
+    base: Option<Value>,
+) -> Result<(), String> {
+    let key = format!("{SUPERSEDED_PREFIX}{id}");
+    let mut v =
+        json!({"dir": dir, "at": now, "by": {"collection": by.collection.text(), "dir": by.dir}});
+    let had = meta_get(t, &key)?.and_then(|s| serde_json::from_str::<Value>(&s).ok());
+    if let Some(b) = base
+        .into_iter()
+        .chain(had.map(|h| h["base"].clone()))
+        .find(Value::is_object)
+    {
+        v["base"] = b;
+    }
+    meta_put(t, &key, &v.to_string())
+}
+
+/// 版本向量写成 `{设备: 序号}`。
+fn vv_json(vv: &Vv) -> Value {
+    vv.0.iter().map(|(d, s)| (d.text(), json!(s))).collect()
+}
+
 /// 切换之后不再认的集合：[b] 自己、受信的 `Join` 并进过它的那些、它自己取代过的那些。`[{collection, dir}]`。
 fn supersedes_of(t: &Truth<'_>, b: &Binding) -> Result<Vec<Value>, String> {
     let mut out: BTreeMap<String, String> = BTreeMap::new();
@@ -1260,6 +1290,13 @@ impl Staged {
         })
     }
 
+    /// 收下的重建库：现在这份库带进它的那一刻见过的操作（清单里写的，[sign]）；没写 = None。
+    fn base(&self) -> Option<Value> {
+        let body: Value = serde_json::from_str(self.mark["body"].as_str()?).ok()?;
+        let base = body["bases"].get(self.old.collection.text())?;
+        base.is_object().then(|| base.clone())
+    }
+
     fn built(&self) -> bool {
         self.mark["mode"] == json!("build")
     }
@@ -1419,7 +1456,8 @@ fn signed(body: &str) -> Vec<u8> {
     [SIGN_DOMAIN, body.as_bytes()].concat()
 }
 
-/// `collection_rebuild_sign {body}`：[body] 是清单正文（JSON 文本），写的必须是 [profile] 现在的集合。回包 `{key, sig}`。
+/// `collection_rebuild_sign {body}`：[body] 是清单正文（JSON 文本），写的必须是 [profile] 现在的集合。回包 `{body, key, sig}`：
+/// 签的是回包里的 `body`，比给进来的多一项 `bases` = `{被取代的集合: {设备: 序号}}`。
 pub fn sign(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value, String> {
     const OP: &str = "collection_rebuild_sign";
     let own = bound(t, profile, OP)?;
@@ -1434,8 +1472,19 @@ pub fn sign(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value, String> 
         .self_identity(own.col)?
         .ok_or_else(|| format!("{OP}: this device has no identity yet"))?;
     let key = DeviceKey::from_seed(&me.sk);
+    // 各份被取代的集合重建那一刻见过的操作（[mark_superseded]）：跟过来的设备据此分清一次清除在重建之前还是之后。
+    let bases: serde_json::Map<String, Value> = marks(t)?
+        .into_iter()
+        .filter(|(_, v)| v["by"]["collection"] == json!(own.collection.text()))
+        .filter(|(_, v)| v["base"].is_object())
+        .map(|(c, mut v)| (c, v["base"].take()))
+        .collect();
+    let mut v = v;
+    v["bases"] = Value::Object(bases);
+    let body = v.to_string();
+    let body = body.as_str();
     Ok(json!({
-        "key": super::hex(&key.public()), "sig": super::hex(&key.sign(&signed(body))),
+        "body": body, "key": super::hex(&key.public()), "sig": super::hex(&key.sign(&signed(body))),
     }))
 }
 
@@ -1887,6 +1936,12 @@ pub fn switch(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
     } else {
         s.mark["supersedes"].as_array().cloned().unwrap_or_default()
     };
+    // 重建那一刻原库见过的操作：自己建的，此刻两份内容相同；收下的照清单里写的。
+    let base = if s.built() {
+        Some(vv_json(&t.applied(s.old.col)?))
+    } else {
+        s.base()
+    };
     // 核对之后才到的清除也在这里：[carry::plan] 在这个事务里现算。
     let items = Items::open()?;
     let carried = carry::plan(t, &s)?.apply(t, &items, &s, now)?;
@@ -1901,13 +1956,8 @@ pub fn switch(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
         let (id, dir) = pair_of(s, OP)?;
         if id != new.collection {
             meta_delete(t, &format!("{DECLINED_PREFIX}{}", id.text()))?;
-            meta_put(
-                t,
-                &format!("{SUPERSEDED_PREFIX}{}", id.text()),
-                &json!({"dir": dir, "at": now,
-                        "by": {"collection": new.collection.text(), "dir": new.dir}})
-                .to_string(),
-            )?;
+            let base = base.clone().filter(|_| id == old.collection);
+            mark_superseded(t, &id.text(), &dir, &new, now, base)?;
         }
     }
     meta_delete(t, &format!("{}{uid}", local::KEY_PREFIX))?;
@@ -1944,9 +1994,9 @@ pub fn revert(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
     carry::done(t)?;
     let key = |prefix: &str, id: &str| format!("{prefix}{id}");
     let (cur_id, want_id) = (cur.collection.text(), want.text());
-    let by = |b: &Binding, dir: &Value| {
-        json!({"dir": dir, "at": now, "by": {"collection": b.collection.text(), "dir": b.dir}})
-            .to_string()
+    let mark = |c: &str, s: &Value| {
+        let dir = s["dir"].as_str().unwrap_or_default();
+        mark_superseded(t, c, dir, &back, now, Some(s["base"].clone()))
     };
     let turned = meta_get(t, &key(DECLINED_PREFIX, &want_id))?
         .and_then(|v| serde_json::from_str::<Value>(&v).ok());
@@ -1955,7 +2005,7 @@ pub fn revert(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
         Some(list) => {
             for s in list {
                 if let Some(c) = s["collection"].as_str() {
-                    meta_put(t, &key(SUPERSEDED_PREFIX, c), &by(&back, &s["dir"]))?;
+                    mark(c, s)?;
                 }
             }
         }
@@ -1963,14 +2013,13 @@ pub fn revert(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
             let list: Vec<(String, Value)> = marks(t)?
                 .into_iter()
                 .filter(|(_, v)| v["by"]["collection"] == json!(cur_id))
-                .map(|(c, v)| (c, v["dir"].clone()))
                 .collect();
-            for (c, dir) in list.iter().filter(|(c, _)| *c != want_id) {
-                meta_put(t, &key(SUPERSEDED_PREFIX, c), &by(&back, dir))?;
+            for (c, v) in list.iter().filter(|(c, _)| *c != want_id) {
+                mark(c, v)?;
             }
             let list: Vec<Value> = list
                 .iter()
-                .map(|(c, dir)| json!({"collection": c, "dir": dir}))
+                .map(|(c, v)| json!({"collection": c, "dir": v["dir"], "base": v["base"]}))
                 .collect();
             meta_put(
                 t,
