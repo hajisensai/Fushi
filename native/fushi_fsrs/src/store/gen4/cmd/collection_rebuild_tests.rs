@@ -2558,3 +2558,186 @@ fn kept_cell(back: &str, unseen: bool, after: After) {
     let now = if unseen { Some("unseen") } else { want };
     assert_eq!(text(&mut b, N3).as_deref(), now, "{cell}：换过去只换不清");
 }
+
+/// 换回来、待处理的还没定，就照这份库再重建一份并切过去：待处理的跟着内容走，新的那份上照样会问；定下来之后各份都清干净。
+#[test]
+fn what_waits_for_the_user_survives_another_rebuild() {
+    for keep in [false, true] {
+        let a = device("rbw1a");
+        a.write(T1 + 2, N3, SECRET);
+        let (mut b, c) = (Dev::new("rbw1b"), Dev::new("rbw1c"));
+        let mut old = Loc::new();
+        sync_all(&[&a, &b, &c], &mut old, T1 + 3, Opts::default());
+        trust_everyone(&a, T1 + 4);
+        trust_everyone(&b, T1 + 4);
+        let v = begin_ok(a.h, T1 + 5);
+        let mut new = Loc::new();
+        stage_round(&a, &mut new, T1 + 6);
+        switch_ok(a.h, T1 + 7, &v["digest"]);
+        a.write(T1 + 8, N3, "newer-there");
+        round(&a, &mut new, "loc", T1 + 9, Opts::default());
+        let got = receive_all(&a, &b, &v, &mut new, T1 + 10);
+        switch_reviewed(&b, T1 + 12, &got);
+        revert_seen(b.h, T1 + 14, &v["source"]);
+        purge_notes(c.h, T1 + 15, &[N3]);
+        sync_all(&[&c, &b], &mut old, T1 + 16, Opts::default());
+        revert_seen(b.h, T1 + 18, &v["collection"]);
+        let state = |b: &Dev| run(b.h, "collection_rebuild_state", T1 + 24, json!({}));
+        assert_eq!(state(&b)["pending"], json!(1));
+        // 没定就再重建。
+        let v2 = begin_ok(b.h, T1 + 20);
+        let mut third = Loc::new();
+        stage_round(&b, &mut third, T1 + 21);
+        switch_reviewed(&b, T1 + 22, v2["digest"].as_str().unwrap());
+        assert_eq!(text(&mut b, N3).as_deref(), Some("newer-there"));
+        let s = state(&b);
+        assert_eq!(s["pending"], json!(1), "{s}");
+        assert_eq!(kept_of(b.h, &v["collection"])["pending"], json!(1));
+        let ask = json!({"collection": v2["collection"], "reviewed": s["review"], "keep": keep});
+        run(b.h, "collection_rebuild_clear", T1 + 25, ask);
+        assert_eq!(state(&b)["pending"], json!(0));
+        if keep {
+            assert_eq!(text(&mut b, N3).as_deref(), Some("newer-there"));
+            // 换到早先那份：那里的还没定过。
+            assert_eq!(kept_of(b.h, &v["collection"])["pending"], json!(1));
+        } else {
+            assert_eq!(text(&mut b, N3), None);
+            assert_eq!(kept_of(b.h, &v["collection"])["pending"], json!(0));
+            assert_eq!(bytes_left(&mut b, "newer-there"), 0);
+            assert_eq!(bytes_left(&mut b, SECRET), 0);
+        }
+    }
+}
+
+const SALTS: [&str; 2] = [
+    "0192f0aa-0000-7000-8000-00000000000a",
+    "0192f0aa-0000-7000-8000-00000000000b",
+];
+
+/// 同一条 Anki 笔记带两个盐的 ID；盐进了集合才认得出是一条。
+fn twins() -> [Id; 2] {
+    SALTS.map(|s| crate::gen4_ids::rules::note(Some(s), "g"))
+}
+
+fn write_native(d: &mut Dev, now: i64, bodies: Vec<Body4>) {
+    d.direct(|t, col| {
+        t.tx(|t| {
+            let mut nat = Native::open(t, col)?;
+            let mut ix = Index::new(t, col);
+            for body in bodies {
+                nat.write(&mut ix, body, now)?;
+            }
+            ix.settle()
+        })
+    });
+}
+
+fn write_salts(d: &mut Dev, now: i64) {
+    d.direct(|t, col| {
+        t.tx(|t| {
+            let mut ix = Index::new(t, col);
+            Native::open(t, col)?.write_salts(&mut ix, &SALTS.map(str::to_owned).into(), now)?;
+            ix.settle()
+        })
+    });
+}
+
+/// 两份库里的身份归并不同（一份认出两个 ID 是同一条笔记，另一份没有）：清除照样找得到人——没见过的新内容等用户决定，没有就清干净。
+#[test]
+fn a_purge_finds_the_same_note_under_another_identity() {
+    for merged_kept in [false, true] {
+        for unseen in [false, true] {
+            let cell = format!("merged_kept={merged_kept} unseen={unseen}");
+            let twins = twins();
+            let ids = twins.map(|i| i.text());
+            let mut a = device("rbida");
+            let bodies = twins
+                .iter()
+                .map(|i| Body4::Entity {
+                    kind: EntKind::Note,
+                    id: Key::Uuid(*i),
+                    data: json!({"createdAt": 1, "guid": "g"}).to_string(),
+                })
+                .collect();
+            write_native(&mut a, T1 + 2, bodies);
+            for id in &ids {
+                a.write(T1 + 3, id, SECRET);
+            }
+            let (mut b, mut c) = (Dev::new("rbidb"), Dev::new("rbidc"));
+            let mut old = Loc::new();
+            sync_all(&[&a, &b, &c], &mut old, T1 + 4, Opts::default());
+            for d in [&a, &b, &c] {
+                trust_everyone(d, T1 + 5);
+            }
+            let v = begin_ok(a.h, T1 + 6);
+            let mut new = Loc::new();
+            stage_round(&a, &mut new, T1 + 7);
+            switch_ok(a.h, T1 + 8, &v["digest"]);
+            if unseen {
+                for id in &ids {
+                    a.write(T1 + 9, id, "newer-there");
+                }
+            }
+            if merged_kept {
+                write_salts(&mut a, T1 + 10);
+            }
+            round(&a, &mut new, "loc", T1 + 11, Opts::default());
+            let got = receive_all(&a, &b, &v, &mut new, T1 + 12);
+            switch_reviewed(&b, T1 + 14, &got);
+            revert_seen(b.h, T1 + 16, &v["source"]);
+            if merged_kept {
+                purge_notes(c.h, T1 + 18, &[&ids[0], &ids[1]]);
+            } else {
+                write_salts(&mut c, T1 + 17);
+                purge_notes(c.h, T1 + 18, &[&ids[1]]);
+            }
+            sync_all(&[&c, &b], &mut old, T1 + 19, Opts::default());
+            for id in &ids {
+                assert_eq!(text(&mut b, id), None, "{cell}");
+            }
+            let row = kept_of(b.h, &v["collection"]);
+            let want = match (unseen, merged_kept) {
+                (false, _) => 0,
+                (true, true) => 1,
+                (true, false) => 2,
+            };
+            assert_eq!(row["pending"], json!(want), "{cell}: {row}");
+            assert_eq!(bytes_left(&mut b, SECRET) > 0, unseen, "{cell}");
+            assert_eq!(bytes_left(&mut b, "newer-there") > 0, unseen, "{cell}");
+        }
+    }
+}
+
+/// 只清了其中一个，而保留的库里它和还活着的那个是同一条：清它会带走活着的，所以问，不自己动手。
+#[test]
+fn a_purge_does_not_take_a_live_note_merged_with_it_in_the_kept_library() {
+    let twins = twins();
+    let ids = twins.map(|i| i.text());
+    let mut a = device("rbjna");
+    let entity = |i: &Id| Body4::Entity {
+        kind: EntKind::Note,
+        id: Key::Uuid(*i),
+        data: json!({"createdAt": 1, "guid": "g"}).to_string(),
+    };
+    write_native(&mut a, T1 + 2, twins.iter().map(entity).collect());
+    a.write(T1 + 3, &ids[0], LAST);
+    a.write(T1 + 3, &ids[1], SECRET);
+    let (b, c) = (Dev::new("rbjnb"), Dev::new("rbjnc"));
+    let mut old = Loc::new();
+    sync_all(&[&a, &b, &c], &mut old, T1 + 4, Opts::default());
+    trust_everyone(&a, T1 + 5);
+    trust_everyone(&b, T1 + 5);
+    let v = begin_ok(a.h, T1 + 6);
+    let mut new = Loc::new();
+    stage_round(&a, &mut new, T1 + 7);
+    switch_ok(a.h, T1 + 8, &v["digest"]);
+    write_salts(&mut a, T1 + 10);
+    round(&a, &mut new, "loc", T1 + 11, Opts::default());
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 12);
+    switch_reviewed(&b, T1 + 14, &got);
+    revert_seen(b.h, T1 + 16, &v["source"]);
+    purge_notes(c.h, T1 + 18, &[&ids[1]]);
+    sync_all(&[&c, &b], &mut old, T1 + 19, Opts::default());
+    let row = kept_of(b.h, &v["collection"]);
+    assert_eq!(row["pending"], json!(1), "{row}");
+}

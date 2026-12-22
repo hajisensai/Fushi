@@ -3244,12 +3244,12 @@ impl<'c> Truth<'c> {
         })
     }
 
-    /// 记下被清掉的内容属于谁、是哪几条清除清的（`erased`，`cmd/collection_rebuild_carry.rs`）：查词按事件 ID，别的按实体。
-    /// 同一条清除记过的不动（在旧集合里做过了，或用户选了不做）。
+    /// 查词的清除只点名操作号，换一个集合就对不上了：清掉的这一刻记下是哪条事件、是哪几条清除清的（`erased`）。实体的清除本来就点名
+    /// 实体，由 `purge_ix` 上的触发器记（没有内容可清的也记，`schema.rs`）。
     fn note_erased(&self, col: i64, op: &Op4) -> Result<(), String> {
-        let lookup = match op.body() {
-            Ok(Body4::Lookup(l)) => Some(Ref::of(&l.id)),
-            _ => None,
+        let id = match op.body() {
+            Ok(Body4::Lookup(l)) => Ref::of(&l.id),
+            _ => return Ok(()),
         };
         let mut put = self
             .conn
@@ -3258,8 +3258,7 @@ impl<'c> Truth<'c> {
                  ON CONFLICT(col, kind, id, k) DO NOTHING",
             )
             .map_err(sql)?;
-        for (kind, ent, k) in self.purges_covering(col, op)? {
-            let id = lookup.as_ref().unwrap_or(&ent);
+        for (kind, _, k) in self.purges_covering(col, op)? {
             put.execute(params![col, kind, id, k]).map_err(sql)?;
         }
         Ok(())

@@ -1898,48 +1898,47 @@ pub(super) fn rehome(t: &Truth<'_>, from: &str, into: &str) -> Result<(), String
     Ok(())
 }
 
-/// `purge` 动手之前 [purge_kept] 要记住的：集合 [col] 的抹除计数、本机写到第几条。
-pub fn before_purge(t: &Truth<'_>, col: i64) -> Result<(i64, u64), String> {
-    let mine = match t.self_identity(col)? {
-        Some(me) => t.applied(col)?.get(&me.device),
-        None => 0,
-    };
-    Ok((scrub::erasures(t.conn(), col)?, mine))
+/// `purge` 动手之前 [purge_kept] 要记住的：集合 [col] 的抹除计数。
+pub fn before_purge(t: &Truth<'_>, col: i64) -> Result<i64, String> {
+    scrub::erasures(t.conn(), col)
 }
 
-/// `purge` 在 [profile] 现在的集合上做完之后（同一个事务；[before] = [before_purge]）：同样的清除落到暂存集合上；`kept: true` 时也落到保留着的旧集合上，
-/// 否则 [reply] 的 `kept` = 还有几份旧集合没清（文件头「彻底清除与保留的旧集合」）。
+/// `purge` 在 [profile] 现在的集合上做完之后（同一个事务；[before] = [before_purge]）：同样的清除落到暂存集合上；`kept: true` 时也
+/// 落到保留着的旧集合上，否则记成用户决定留着，[reply] 的 `kept` = 还有几份旧集合没清（文件头「彻底清除与保留的旧集合」）。
 pub fn purge_kept(
     t: &Truth<'_>,
     profile: &str,
     req: &Value,
-    (before, from): (i64, u64),
+    before: i64,
     reply: &mut Value,
 ) -> Result<(), String> {
+    let now = now_of(req, "purge")?;
     if let (Some(b), Some(own)) = (t.binding_of(&staging_uid(profile))?, t.binding_of(profile)?) {
+        let since = carry::before(t, &[b.col])?[0].1;
         super::writes::purge(t, b.col, req)?;
         // 建完的一份跟着抹过了，来历的抹除计数随原库走。没建完的不算：它的派生层还不全，关联内容找不齐，下次重建。
         if let Some(mut m) = mark_of(t, profile)?
             .filter(|m| m["erasures"] == json!(before) && m["filling"] != json!(true))
         {
+            // 两份的身份归并可以不同：按实体再对一遍。
+            carry::follow_staged(t, &own, b.col, since, now)?;
             m["erasures"] = json!(scrub::erasures(t.conn(), own.col)?);
             put_mark(t, profile, &m)?;
         }
     }
     let cols = retained_cols(t, profile)?;
     let also = req.get("kept") == Some(&Value::Bool(true));
+    let since = carry::before(t, &cols)?;
     if also {
         for col in &cols {
             super::writes::purge(t, *col, req)?;
         }
     }
     reply["kept"] = json!(if also { 0 } else { cols.len() });
-    if !also && !cols.is_empty() {
-        let own = bound(t, profile, "purge")?;
-        carry::leave_kept(t, own.col, from)?;
+    if cols.is_empty() {
+        return Ok(());
     }
-    // 要不要连旧库一起清由用户在这条命令里定了，不再自动做（[carry::settle]）。
-    carry::done(t)
+    carry::dispose_own(t, profile, also, &since, now)
 }
 
 // ---------------------------------------------------------------------- 切换 / 换回 / 放弃
@@ -2009,7 +2008,6 @@ pub fn switch(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
     // 核对之后才到的清除也在这里：[carry::plan] 在这个事务里现算。
     let items = Items::open()?;
     let carried = carry::plan(t, &s)?.apply(t, &items, &s, now)?;
-    carry::done(t)?;
     let (old, new, uid) = (s.old, s.new, staging_uid(profile));
     meta_put(
         t,
@@ -2063,7 +2061,6 @@ pub fn revert(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
     carry_seals(t, back.col, cur.col)?;
     t.reassign(cur.col, &retained_uid(profile, &cur.collection))?;
     t.reassign(back.col, profile)?;
-    carry::done(t)?;
     let key = |prefix: &str, id: &str| format!("{prefix}{id}");
     let (cur_id, want_id) = (cur.collection.text(), want.text());
     let mark = |c: &str, s: &Value| {
@@ -2145,10 +2142,10 @@ pub fn clear_pending(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value,
         Err(v) => return Ok(v),
     };
     if req["keep"] == json!(true) {
-        carry::forget_pending(t, cur.col)?;
+        carry::leave_pending(t, cur.col)?;
         return Ok(json!({"kept": n}));
     }
-    carry::clear_pending(t, cur.col, now)?;
+    carry::clear_pending(t, &cur, now)?;
     Ok(json!({"cleared": n}))
 }
 

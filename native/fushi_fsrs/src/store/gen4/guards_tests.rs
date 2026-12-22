@@ -65,7 +65,7 @@ const FROZEN: &[(i64, &str)] = &[
     ),
     (
         40_032,
-        "5658f5391d581c8325c2aef2d2f9059f49a1ef08b6f5c8dfeb760a916a1ba083",
+        "a4eda2a3e47308a27591fb52db8b20287b5fd3679f7220af13314ebf329f702a",
     ),
 ];
 
@@ -86,6 +86,10 @@ const ADDED_SINCE: &[(i64, &[(&str, &str)])] = &[
             ("table", "note_languages"),
             ("table", "erased"),
             ("index", "erased_todo"),
+            ("trigger", "purge_erased_i"),
+            ("trigger", "purge_erased_u"),
+            ("table", "carried"),
+            ("index", "carried_ask"),
         ],
     ),
     (
@@ -100,6 +104,10 @@ const ADDED_SINCE: &[(i64, &[(&str, &str)])] = &[
             ("table", "note_languages"),
             ("table", "erased"),
             ("index", "erased_todo"),
+            ("trigger", "purge_erased_i"),
+            ("trigger", "purge_erased_u"),
+            ("table", "carried"),
+            ("index", "carried_ask"),
         ],
     ),
     (
@@ -111,6 +119,10 @@ const ADDED_SINCE: &[(i64, &[(&str, &str)])] = &[
             ("table", "note_languages"),
             ("table", "erased"),
             ("index", "erased_todo"),
+            ("trigger", "purge_erased_i"),
+            ("trigger", "purge_erased_u"),
+            ("table", "carried"),
+            ("index", "carried_ask"),
         ],
     ),
     (
@@ -119,9 +131,23 @@ const ADDED_SINCE: &[(i64, &[(&str, &str)])] = &[
             ("table", "note_languages"),
             ("table", "erased"),
             ("index", "erased_todo"),
+            ("trigger", "purge_erased_i"),
+            ("trigger", "purge_erased_u"),
+            ("table", "carried"),
+            ("index", "carried_ask"),
         ],
     ),
-    (40_031, &[("table", "erased"), ("index", "erased_todo")]),
+    (
+        40_031,
+        &[
+            ("table", "erased"),
+            ("index", "erased_todo"),
+            ("trigger", "purge_erased_i"),
+            ("trigger", "purge_erased_u"),
+            ("table", "carried"),
+            ("index", "carried_ask"),
+        ],
+    ),
 ];
 
 fn src_root() -> PathBuf {
