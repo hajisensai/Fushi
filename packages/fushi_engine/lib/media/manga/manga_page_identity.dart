@@ -38,6 +38,7 @@ class MangaOcrAlignment {
   const MangaOcrAlignment({
     required this.payload,
     required this.matched,
+    required this.stale,
     required this.dropped,
   });
 
@@ -47,12 +48,18 @@ class MangaOcrAlignment {
   /// 拿到了 OCR 结果的卷页数。
   final int matched;
 
+  /// 页名对得上、但图在识别期间换过的页数（文字框是旧图的），已作废。
+  final int stale;
+
   /// 结果里不属于卷页表的页数（书目录里的多余图），已丢弃。
   final int dropped;
 }
 
 /// 按页身份把 [result] 并进卷的页表 [volume]：页表与页序以 [volume] 为准（任务多
 /// 识别的图不进页表），对上的页换成 [result] 的那一页，对不上的页保持 [volume] 原样。
+/// [unchangedPageIds] = 图还是识别时那一张的页（`MangaPageSnapshot`）：文件名相同只
+/// 说明是同一个位置，图换过的页保持 [volume] 原样，不收旧图的文字框。
+///
 /// OCR 元数据取 [result] 的，PDF 文字层版本取两者中非空的那个（文字层块本身由写盘
 /// 时的 `preservePdfTextLayer` 按 url 并回）。
 ///
@@ -61,12 +68,14 @@ class MangaOcrAlignment {
 MangaOcrAlignment alignMangaOcrResult({
   required MokuroPayload volume,
   required MokuroPayload result,
+  required Set<String> unchangedPageIds,
 }) {
   final Map<String, MokuroImage> byId = <String, MokuroImage>{};
   for (final MokuroImage page in result.images) {
     byId.putIfAbsent(mangaPageId(page.url), () => page);
   }
   int matched = 0;
+  int stale = 0;
   final Set<String> used = <String>{};
   final List<MokuroImage> images = <MokuroImage>[];
   for (final MokuroImage page in volume.images) {
@@ -76,11 +85,16 @@ MangaOcrAlignment alignMangaOcrResult({
       images.add(page);
       continue;
     }
-    matched++;
     used.add(id);
+    if (!unchangedPageIds.contains(id)) {
+      stale++;
+      images.add(page);
+      continue;
+    }
+    matched++;
     images.add(recognized);
   }
-  if (matched == 0 && result.images.isNotEmpty && volume.images.isNotEmpty) {
+  if (used.isEmpty && result.images.isNotEmpty && volume.images.isNotEmpty) {
     throw StateError(
       'OCR result pages do not match the volume page table '
       '(${result.images.length} result pages, '
@@ -95,6 +109,7 @@ MangaOcrAlignment alignMangaOcrResult({
           result.pdfTextLayerVersion ?? volume.pdfTextLayerVersion,
     ),
     matched: matched,
+    stale: stale,
     dropped: byId.length - used.length,
   );
 }

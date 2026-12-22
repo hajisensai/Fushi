@@ -13,6 +13,7 @@ import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
+import 'package:fushi_engine/ocr/manga_ocr_page_snapshot.dart';
 import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as p;
 import '../../../helpers/real_until.dart';
@@ -132,6 +133,7 @@ void main() {
       MangaOcrBackgroundEvent.finished(
         pagesTotal: 1,
         resultPath: resultPath,
+        sources: await MangaPageSnapshot.take(dir.path),
         external: false,
       ),
     );
@@ -187,6 +189,7 @@ void main() {
       MangaOcrBackgroundEvent.finished(
         pagesTotal: 1,
         resultPath: resultPath,
+        sources: await MangaPageSnapshot.take(dir.path),
         external: false,
       ),
     );
@@ -219,6 +222,7 @@ void main() {
       MangaOcrBackgroundEvent.finished(
         pagesTotal: 1,
         resultPath: resultPath,
+        sources: await MangaPageSnapshot.take(dir.path),
         external: false,
       ),
     );
@@ -254,6 +258,7 @@ void main() {
       MangaOcrBackgroundEvent.finished(
         pagesTotal: 2,
         resultPath: resultPath,
+        sources: await MangaPageSnapshot.take(dir.path),
         external: false,
       ),
     );
@@ -287,6 +292,7 @@ void main() {
       MangaOcrBackgroundEvent.finished(
         pagesTotal: 1,
         resultPath: resultPath,
+        sources: await MangaPageSnapshot.take(dir.path),
         external: false,
       ),
     );

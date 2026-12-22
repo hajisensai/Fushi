@@ -17,7 +17,13 @@ import 'package:fushi_engine/ocr/reading_order.dart';
 /// `MangaOcrFilePageCache`（`manga_ocr_page_cache_store.dart`）。
 abstract interface class OcrPageCache {
   Future<OcrPageResult?> read(int pageIndex);
-  Future<void> write(int pageIndex, OcrPageResult result);
+
+  /// 跑 [compute] 识别这一页并落缓存。页图身份必须在 [compute] 读页图**之前**取：
+  /// 识别期间页图被换掉时，按识别完那一刻的文件记身份，旧图的结果就成了新图的缓存。
+  Future<OcrPageResult> fill(
+    int pageIndex,
+    Future<OcrPageResult> Function() compute,
+  );
 }
 
 /// 取消令牌：置位后流水线在下一个安全点（页间/块间/批次间）抛
@@ -99,7 +105,7 @@ class MangaOcrPageScheduler {
 
 /// 整卷逐页循环——所有逐页引擎（本地 ONNX 流水线、Lens、系统 OCR）共用这一份：
 /// 按 [MangaOcrPageScheduler] 取页（[takeFocus] 跟读者改道）→ 页边界查取消 →
-/// 先读本页缓存（命中即算完成）→ 否则 [compute] 并**先写缓存再报进度**（进度事件是
+/// 先读本页缓存（命中即算完成）→ 否则经 [fillCached] 跑 [compute] 并**先写缓存再报进度**（进度事件是
 /// UI 热替换该页文字层的信号，UI 读的正是这份缓存）。
 ///
 /// 返回按页序排列的结果。取消抛 [OcrCancelledException]，已写的页缓存保留，续跑
@@ -107,7 +113,8 @@ class MangaOcrPageScheduler {
 Future<List<R>> runMangaOcrPageLoop<R extends Object>({
   required int pageCount,
   required Future<R?> Function(int pageIndex) readCached,
-  required Future<void> Function(int pageIndex, R result) writeCached,
+  required Future<R> Function(int pageIndex, Future<R> Function() compute)
+  fillCached,
   required Future<R> Function(int pageIndex) compute,
   int startPage = 0,
   OcrCancelToken? cancelToken,
@@ -126,11 +133,8 @@ Future<List<R>> runMangaOcrPageLoop<R extends Object>({
     final int? page = scheduler.next();
     if (page == null) break;
     cancelToken?.throwIfCancelled();
-    R? result = await readCached(page);
-    if (result == null) {
-      result = await compute(page);
-      await writeCached(page, result);
-    }
+    final R result =
+        await readCached(page) ?? await fillCached(page, () => compute(page));
     results[page] = result;
     completed++;
     onProgress?.call(completed, pageCount, page);
@@ -396,8 +400,8 @@ class MangaOcrPipeline {
       onProgress: onProgress,
       takeFocus: takeFocus,
       readCached: (int page) async => cache?.read(page),
-      writeCached: (int page, OcrPageResult result) async =>
-          cache?.write(page, result),
+      fillCached: (int page, Future<OcrPageResult> Function() compute) =>
+          cache?.fill(page, compute) ?? compute(),
       compute: (int page) async {
         final img.Image image = await loadPage(page);
         return await _relayoutLegacyPage(

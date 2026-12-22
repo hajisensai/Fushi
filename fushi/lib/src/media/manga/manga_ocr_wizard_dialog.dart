@@ -38,6 +38,7 @@ import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/ocr/manga_ocr_local_model.dart';
 import 'package:fushi_engine/model_assets/model_asset_manager.dart'
     show ModelAssetProgress;
+import 'package:fushi_engine/ocr/manga_ocr_page_snapshot.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 import 'package:fushi/src/sync/interconnect_manga_ocr_client.dart';
 import 'package:fushi/i18n/strings.g.dart';
@@ -419,7 +420,7 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
     ) {
       if (!mounted) return;
       if (event.finished) {
-        unawaited(_onOcrFinished(event.resultPath!, external: event.external));
+        unawaited(_onOcrFinished(event));
       } else {
         setState(() {
           _remoteUploading = event.uploading;
@@ -481,7 +482,9 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
     return mangaOcrRunErrorMessage(error);
   }
 
-  Future<void> _onOcrFinished(String path, {required bool external}) async {
+  Future<void> _onOcrFinished(MangaOcrBackgroundEvent event) async {
+    final String path = event.resultPath!;
+    final bool external = event.external;
     // 从 onData 回调里 cancel 自身订阅：不 await（await 会在部分实现下卡住微任务，
     // 拖住后续落库），流本就在收尾，fire-and-forget 即可。
     unawaited(_runSub?.cancel());
@@ -491,7 +494,11 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
     try {
       final String? createdBookKey = _createdBookKey;
       if (createdBookKey != null) {
-        await _applyOcrToManagedBook(path, external: external);
+        await _applyOcrToManagedBook(
+          path,
+          external: external,
+          sources: event.sources!,
+        );
         if (!mounted) return;
         // 书已在库，这条路径只把 OCR 结果贴回去，没有导入动作 —— 用 OCR 文案。
         FushiToast.show(msg: t.manga_ocr_done, severity: ToastSeverity.success);
@@ -523,6 +530,7 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
   Future<void> _applyOcrToManagedBook(
     String resultPath, {
     required bool external,
+    required MangaPageSnapshot sources,
   }) async {
     final String? managedDir = _managedImageDir;
     if (managedDir == null) {
@@ -535,13 +543,14 @@ class _MangaOcrWizardDialogState extends ConsumerState<MangaOcrWizardDialog>
     if (payload.images.isEmpty) {
       throw const MangaImportException('OCR result has no pages');
     }
-    // 整份覆写：不进 per-path 写锁就会整段吞掉在线几何回填刚落盘的改动
-    // （两者写的是同一个 `<书目录>/manga.json`）。
     final String target = p.join(managedDir, MangaStorage.kMangaJsonFileName);
-    await runExclusiveOnMangaJson<void>(
-      target,
-      () => writeMangaJsonAtomically(target, payload),
-    );
+    final (written: _, :MangaOcrVolumeMerge merge) =
+        await persistMangaOcrResult(target, payload, sources: sources);
+    if (merge.matched == 0) {
+      throw const MangaImportException(
+        'The page images changed while OCR was running',
+      );
+    }
   }
 
   void _onOcrError(Object e) {

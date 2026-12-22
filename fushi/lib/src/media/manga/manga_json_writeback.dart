@@ -14,16 +14,14 @@
 ///
 ///    全仓写/删 manga.json 的调用点（改动这张表时同步改
 ///    `manga_json_writeback_test.dart` 的锁覆盖守卫）：
-///    - `ocr/manga_ocr_job_registry.dart` 的 `_ingest`（整卷 OCR 完成落盘；BUG-2449 起
-///      任务归 app 级注册表，落盘随所有权一起离开阅读页）
+///    - 本文件的 [persistMangaOcrResult]：整卷 OCR 结果的**唯一**落盘口，注册表的
+///      `_ingest`（BUG-2449 起任务归 app 级注册表）与向导的 `_applyOcrToManagedBook`
+///      都走它
 ///    - `download/manga_download_service.dart` 的 `_download`（章下载完成后写章
 ///      `manga.json`；2026-09-12 起阅读器不再写任何 manga.json——在线几何回填与
 ///      章节引导重写随「先下载再读」一起删除）
 ///    - `library/manga_chapter_storage.dart` 的 `deleteChapterDownload`（删章目录）
-///    - `manga_ocr_wizard_dialog.dart` 的 `_writeManagedMangaJson`（向导对已入库书落盘）
 ///    - 引擎 `MangaImporter` 的就地重建（来源里的卷变了：并进旧 OCR 后整目录换新）
-///
-///    其中向导那条是**整份覆写**：不进锁就会整段吞掉几何回填刚落盘的改动。
 /// 2. **原子落盘**：先写 `<path>.tmp` 再 rename **直接覆盖**（不 delete），崩溃/断电
 ///    不会留下截断的 manga.json，也不会留下「目标暂时不存在」的窗口。
 library;
@@ -33,8 +31,12 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'package:path/path.dart' as p;
 
+import 'package:fushi_engine/media/manga/manga_json_lock.dart';
 import 'package:fushi_engine/media/manga/manga_pdf_text_layer.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/ocr/manga_ocr_page_snapshot.dart';
+import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
+    show readAtomicallyWrittenTextFileIfExists;
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
 
 export 'package:fushi_engine/media/manga/manga_json_lock.dart'
@@ -82,6 +84,34 @@ Future<MokuroPayload> writeMangaJsonAtomically(
   await temporary.rename(mangaJsonPath);
   return merged;
 }
+
+/// 整卷 OCR 结果 [result] 并进书根 [mangaJsonPath] 并落盘：读书现在的页表 → 按页身份
+/// 与 [sources]（任务起跑时的页图快照）合并（[mergeMangaOcrResult]）→ 原子写，整段持
+/// 写锁。返回的 `written` 是实际落盘的整卷（含 PDF 文字层）。书根 manga.json 还不
+/// 存在时结果原样落盘。
+Future<({MokuroPayload written, MangaOcrVolumeMerge merge})>
+persistMangaOcrResult(
+  String mangaJsonPath,
+  MokuroPayload result, {
+  required MangaPageSnapshot sources,
+}) =>
+    runExclusiveOnMangaJson<
+      ({MokuroPayload written, MangaOcrVolumeMerge merge})
+    >(mangaJsonPath, () async {
+      // 不存在由锁里那次打开判，不在锁外先 exists（BUG-5651）。
+      final String? current = await readAtomicallyWrittenTextFileIfExists(
+        File(mangaJsonPath),
+      );
+      final MangaOcrVolumeMerge merge = await mergeMangaOcrResult(
+        volume: current == null ? null : await parseMangaJsonOffUi(current),
+        result: result,
+        sources: sources,
+      );
+      return (
+        written: await writeMangaJsonAtomically(mangaJsonPath, merge.payload),
+        merge: merge,
+      );
+    });
 
 /// 磁盘上的旧 manga.json，只在它带文字层时才解析（大多数漫画没有，省一次整份
 /// JSON 解析）。读 / 解析失败按「没有」处理：覆写本来就会替换它。
