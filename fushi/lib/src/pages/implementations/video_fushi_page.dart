@@ -7693,6 +7693,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       return;
     }
     controller.setOnCompleted(_handlePlaybackCompleted);
+    // 按住期间用户自己起播 = 接管播放：之后再暂停就是他自己停的，收起查词不续播。
+    controller.onUserPlaybackStart = _playbackHolds.surrender;
     // TODO-1119 / BUG-545：Windows 高显卡占用黑屏闪烁运行时提示。仅 Windows 挂回调
     // （其它平台 null＝控制器完全不采样，零开销）；判定持续迟帧后弹一次可关闭提示条。
     controller.onSuspectedBlackFlicker = Platform.isWindows
@@ -8907,6 +8909,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     _controller?.removeListener(_syncRemotePlaybackPausedState);
     _detachControllerChapterListener();
     _controller?.setOnCompleted(null);
+    _controller?.onUserPlaybackStart = null;
     unawaited(_clearWindowAspectRatioLock());
     // TODO-057: 退出播放器还原屏幕亮度——把进页快照写回（iOS 系统级亮度），未
     // 取过快照时 Android 侧设回「跟随系统」(-1)。防止把用户系统亮度永久留在拖动后值。
@@ -10221,6 +10224,13 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   @override
   void dropLookupPauseMark() => _playbackHolds.surrender();
 
+  /// 用户明确要「暂停」（暂停键 / 控制通道的 pause，不是播放暂停切换）：查词等正按着
+  /// 播放时播放器已经停着，这一下只表达「别再替我播起来」。
+  void _pauseByUser() {
+    _playbackHolds.surrender();
+    unawaited(_controller?.pause() ?? Future<void>.value());
+  }
+
   /// mixin 的纯字段制卡 / 覆盖（不带视频媒体）。网页档没有锚点 cue 时的退路：extension
   /// 里调不到 `super`，经这两个转发器。
   Future<MinePopupResult> _mineFieldsOnly(Map<String, String> fields) =>
@@ -10537,8 +10547,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
       ),
       play: () =>
           _runWhenImmersiveAllowsShortcuts(() => unawaited(controller.play())),
-      pause: () =>
-          _runWhenImmersiveAllowsShortcuts(() => unawaited(controller.pause())),
+      pause: () => _runWhenImmersiveAllowsShortcuts(_pauseByUser),
       // Ctrl+←/→ = 上/下一句字幕（TODO-090）：有 cue 时恒跳到相邻上 / 下一句开头（不论
       // 离得多远，反馈 yNNhNgXm_M），无 cue 时当回退 / 前进 seekSeconds 秒。
       // 键盘 / 手柄跳句只**续命**控制条、不唤起（BUG-2030）：控制条本就在显示时连按跳句
