@@ -98,6 +98,14 @@ fn dart_lower(c: char, out: &mut String) {
     }
 }
 
+/// 全角 ASCII（U+FF01..=U+FF5E）→ 半角（与 Dart `fullwidthAsciiToHalfwidth` 同一口径）。
+fn fold_fullwidth_ascii(c: char) -> char {
+    match c as u32 {
+        0xFF01..=0xFF5E => char::from_u32(c as u32 - 0xFEE0).expect("ascii"),
+        _ => c,
+    }
+}
+
 /// `srsNormalizeTerm`（packages/fushi_srs/lib/src/term_status.dart）：去 `<[^>]*>`、去 `\[[^\]]*\]`、
 /// `&nbsp;` → 空格、去 `\s+`、全角 ASCII → 半角、小写。
 pub fn normalize_term(raw: &str) -> String {
@@ -109,8 +117,25 @@ pub fn normalize_term(raw: &str) -> String {
         if is_js_space(c) {
             continue;
         }
+        let c = fold_fullwidth_ascii(c);
+        dart_lower(c, &mut out);
+    }
+    out
+}
+
+/// 查词词键折叠（对齐 Dart `srsDonationWordKeyFold`，BUG-6306）：
+/// 去 ASCII 控制/空格（`<= 0x20`）与全角空格（`U+3000`）、全角 ASCII → 半角、
+/// 基本片假名（`U+30A1..=U+30F6`）→ 平假名、Unicode 小写。
+pub(crate) fn fold_word_key(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        let code = c as u32;
+        if code <= 0x20 || code == 0x3000 {
+            continue;
+        }
+        let c = fold_fullwidth_ascii(c);
         let c = match c as u32 {
-            0xFF01..=0xFF5E => char::from_u32(c as u32 - 0xFEE0).expect("ascii"),
+            0x30A1..=0x30F6 => char::from_u32(c as u32 - 0x60).expect("hiragana"),
             _ => c,
         };
         dart_lower(c, &mut out);
@@ -1225,5 +1250,15 @@ mod tests {
             n += 1;
         }
         assert!(n > 1000, "vectors too small: {n}");
+    }
+
+    #[test]
+    fn fold_word_key_matches_donation_folding() {
+        assert_eq!(fold_word_key("食べる "), "食べる");
+        assert_eq!(fold_word_key("　走る　"), "走る");
+        assert_eq!(fold_word_key("タベル"), "たべる");
+        assert_eq!(fold_word_key("ァヶー"), "ぁゖー");
+        assert_eq!(fold_word_key("ＡＢＣ１２３！～"), "abc123!~");
+        assert_eq!(fold_word_key(" \t\n\u{3000}"), "");
     }
 }

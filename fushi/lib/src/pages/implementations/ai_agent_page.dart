@@ -1749,6 +1749,7 @@ class _AiAgentConversationState extends State<AiAgentConversation>
         reason: aiFailureText(entry.text),
       ),
       AgentStopCode.cancelled => t.ai_agent_stop_cancelled,
+      AgentStopCode.replyTruncated => t.ai_agent_reply_truncated,
       kAiAgentRemoteUnavailableCode => t.ai_agent_remote_lost,
       AgentStopCode.taskFinished =>
         entry.status == AgentEntryStatus.done

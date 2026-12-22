@@ -1085,6 +1085,10 @@ abstract final class FushiWindowMethods {
     'setBorderlessFullscreen',
     platforms: <FushiChannelPlatform>{FushiChannelPlatform.macos},
   );
+  static const FushiWindowMethod isSystemSessionEnding = FushiWindowMethod._(
+    'isSystemSessionEnding',
+    platforms: <FushiChannelPlatform>{FushiChannelPlatform.macos},
+  );
 
   static const List<FushiWindowMethod> values = <FushiWindowMethod>[
     showStartupWindow,
@@ -1104,6 +1108,7 @@ abstract final class FushiWindowMethods {
     setCaptionMaxButtonRect,
     onCaptionMaxButton,
     setBorderlessFullscreen,
+    isSystemSessionEnding,
   ];
 }
 

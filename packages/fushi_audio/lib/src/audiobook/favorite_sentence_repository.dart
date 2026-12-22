@@ -479,7 +479,7 @@ class FavoriteSentenceRepository {
       0;
 
   /// 把一条书内收藏句 [row] 的锚点迁到新坐标（字幕书正文按 cue 重建后按句子迁移，
-  /// `remapSubtitleBodyAnchors`）。行在迁移途中被改过（锚点已不是 [row] 的）就不动，返回
+  /// `remapSubtitleBodyAnchors`；漫画卷换了页表后按页迁移，`relocateMangaPageAnchors`）。行在迁移途中被改过（锚点已不是 [row] 的）就不动，返回
   /// false。
   ///
   /// 锚点是跨设备内容键（[itemKey]）的一部分：改了锚点就是换了键。旧键写删除墓碑、新键
@@ -511,6 +511,7 @@ class FavoriteSentenceRepository {
         bookKey: before.bookKey,
         sectionIndex: sectionIndex,
         normCharOffset: normCharOffset,
+        mangaChapterKey: before.mangaChapterKey,
       );
       if (oldKey != newKey) {
         // 旧键只在本机已没有任何一条收藏句持有时才写墓碑：同文本的另一条收藏句可能刚被
@@ -522,6 +523,9 @@ class FavoriteSentenceRepository {
               bookKey: before.bookKey,
               sectionIndex: before.sectionIndex,
               normCharOffset: before.normCharOffset,
+              originLocator: before.source == kFavoriteSentenceSourceManga
+                  ? Value<String?>(before.originLocator)
+                  : const Value<String?>.absent(),
             ) !=
             null;
         if (!oldKeyStillHeld) {

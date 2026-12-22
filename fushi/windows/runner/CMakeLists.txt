@@ -468,6 +468,23 @@ add_custom_target(fushi_windows_lyric_continuation_indent_gate
 )
 add_dependencies(${BINARY_NAME} fushi_windows_lyric_continuation_indent_gate)
 
+# The galgame caption window's vertical-rl mode only flips the two directions of
+# the shared DirectWrite format; prove column order, hit-testing, vertical
+# punctuation glyphs and the ruby lane on real DirectWrite / Direct2D pixels.
+add_executable(fushi_windows_lyric_vertical_text_test
+  "tests/lyric_vertical_text_test.cpp"
+)
+apply_standard_settings(fushi_windows_lyric_vertical_text_test)
+target_compile_definitions(fushi_windows_lyric_vertical_text_test PRIVATE
+  "NOMINMAX")
+target_link_libraries(fushi_windows_lyric_vertical_text_test PRIVATE d2d1 dwrite)
+add_custom_target(fushi_windows_lyric_vertical_text_gate
+  COMMAND "$<TARGET_FILE:fushi_windows_lyric_vertical_text_test>"
+  DEPENDS fushi_windows_lyric_vertical_text_test
+  VERBATIM
+)
+add_dependencies(${BINARY_NAME} fushi_windows_lyric_vertical_text_gate)
+
 # Magpie's source viewport may crop the source client before scaling. Keep the
 # normalized source-to-presentation body mapping pure and executable, including
 # fail-closed clipping and malformed viewport input.

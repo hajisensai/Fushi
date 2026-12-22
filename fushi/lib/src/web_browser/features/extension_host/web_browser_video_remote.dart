@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' show max;
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/media/video/video_asbplayer_config.dart';
 import 'package:fushi/src/media/video/video_remote_binding_support.dart';
 import 'package:fushi/src/media/video/video_subtitle_track_texts.dart'
     show subtitleStreamTextInWindow;
@@ -150,7 +151,7 @@ class WebBrowserVideoRemotePorts {
   /// 手机短 / 长步进键的秒数（用的时候现读）：短步进 = 扩展自己的「快退 / 快进秒数」
   /// （`videoSeekSeconds`，与网页里 Shift+←/→ 同一个值），长步进 = app 的 asbplayer
   /// `longSeekSeconds`（扩展没有长步进设置）。null = 不声明 `seekStep`，手机按旧电脑回退。
-  final ({int seekSeconds, int longSeekSeconds}) Function()? seekSteps;
+  final ({num seekSeconds, num longSeekSeconds}) Function()? seekSteps;
 }
 
 /// app 内浏览器「前台标签页的正片」作为手机视频遥控的播放器。
@@ -455,7 +456,7 @@ class WebBrowserVideoRemote extends ChangeNotifier {
           'episodeCount': 0,
           if (ports.seekSteps != null)
             ...() {
-              final ({int seekSeconds, int longSeekSeconds}) steps =
+              final ({num seekSeconds, num longSeekSeconds}) steps =
                   ports.seekSteps!();
               return <String, Object?>{
                 'seekSeconds': steps.seekSeconds,
@@ -544,9 +545,10 @@ class WebBrowserVideoRemote extends ChangeNotifier {
     required bool forward,
     required bool long,
   }) async {
-    final ({int seekSeconds, int longSeekSeconds}) steps = ports.seekSteps!();
-    final int stepMs =
-        (long ? steps.longSeekSeconds : steps.seekSeconds) * 1000;
+    final ({num seekSeconds, num longSeekSeconds}) steps = ports.seekSteps!();
+    final int stepMs = VideoAsbplayerConfig.seekStepMs(
+      long ? steps.longSeekSeconds : steps.seekSeconds,
+    );
     final WebBrowserVideoRemoteState? fresh = parseWebBrowserVideoRemoteState(
       await ports.request(_live(session).tab, <String, Object?>{
         'type': 'fushiRemoteState',

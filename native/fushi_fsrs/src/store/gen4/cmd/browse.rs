@@ -71,6 +71,7 @@
 
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use rusqlite::OptionalExtension;
 use serde_json::Value;
@@ -84,6 +85,7 @@ use crate::store::gen4::schema::sql;
 use crate::store::gen4::truth::Truth;
 use crate::store::queue::Dirty;
 use crate::store::schema::anki_numeric_id;
+use crate::store::series::SeriesIndex;
 use crate::sync2::op::EntKind;
 
 /// 笔记行的列（与 `browse::NOTE_COLUMNS` 一一对应，ID 列是存储形）。
@@ -92,7 +94,7 @@ const NOTE_COLS: &str =
 
 /// 卡片行的列（与 `browse::CARD_COLUMNS` 一一对应）。
 const CARD_COLS: &str = "id, note_id, template_id, cloze_ord, deck_id, suspended, buried_until_day, flag, queue, \
-     due_day, due_at, scheduled_days, reps, lapses, stability, difficulty, last_reviewed_at, anki_id";
+     due_day, due_at, scheduled_days, reps, lapses, stability, difficulty, last_reviewed_at, anki_id, new_position";
 
 /// 新代的读法：集合 [col] 的缓存层与索引层，在调用方的读快照里。
 pub(super) struct G4<'t, 'c> {
@@ -301,6 +303,11 @@ pub struct Browse {
 impl Browse {
     pub fn new() -> Browse {
         Browse::default()
+    }
+
+    /// 之后的命令用哪份系列表（`store/series.rs`；命令层按请求定）。
+    pub(crate) fn set_series(&mut self, series: Option<Arc<SeriesIndex>>) {
+        self.sessions.set_series(series);
     }
 
     /// 一条浏览命令（op 见模块文件头）：一条命令一个读快照（`snapshot`）；会话按代号对上库此刻再跑。

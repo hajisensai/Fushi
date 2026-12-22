@@ -17,6 +17,11 @@ const assert = require('node:assert');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const {
+  assertBuildersDelegate,
+  exportedOutputs,
+  loadGlossaryExporter,
+} = require('../pages/_popup_glossary_export_host.js');
 
 const popupSrc = fs.readFileSync(
   path.resolve(__dirname, '..', '..', 'assets', 'popup', 'popup.js'),
@@ -157,6 +162,10 @@ const walkerFn = extract(
   /function createGlossaryTextWalker\(root\) \{[\s\S]*?\n\}/,
   'createGlossaryTextWalker(root)',
 );
+const wrapPiecesFn = extract(
+  /function __fushiWrapTextNodePieces\(piecesByNode, makeMark\) \{[\s\S]*?\n\}/,
+  '__fushiWrapTextNodePieces(piecesByNode, makeMark)',
+);
 const applyFn = extract(
   /function applyGlossarySelectionHighlight\(root, spans\) \{[\s\S]*?\n\}/,
   'applyGlossarySelectionHighlight(root, spans)',
@@ -177,7 +186,7 @@ const context = {
 };
 vm.createContext(context);
 vm.runInContext(
-  markClass + '\n' + markStyle + '\n' + walkerFn + '\n' + applyFn +
+  markClass + '\n' + markStyle + '\n' + walkerFn + '\n' + wrapPiecesFn + '\n' + applyFn +
   '\nthis.__apply = applyGlossarySelectionHighlight;' +
   '\nthis.__markClass = GLOSSARY_SELECTION_MARK_CLASS;' +
   '\nthis.__markStyle = GLOSSARY_SELECTION_MARK_STYLE;',
@@ -187,13 +196,33 @@ const applyGlossarySelectionHighlight = context.__apply;
 const MARK_CLASS = context.__markClass;
 const MARK_STYLE = context.__markStyle;
 
-// ---- 两个导出构建器都必须调用高亮（调用点源级判据） ------------------------
-const callSites = popupSrc.match(/highlightExportedGlossary\(tempDiv, entryIndex, glossaryIndex\);/g) || [];
-assert.ok(
-  callSites.length >= 2,
-  'both export builders (constructGlossaryHtml / constructSingleGlossaryHtml) must ' +
-  'apply the selection highlight; found ' + callSites.length + ' call site(s)',
-);
+// ---- 两份导出字段都落了高亮（真执行 constructGlossaryFields） ---------------
+{
+  const gloss = (dictionary, content) =>
+    ({ dictionary, content, definitionTags: '', termTags: '' });
+  const exporter = loadGlossaryExporter({
+    expression: '基準', reading: 'きじゅん',
+    glossaries: [
+      gloss('A', { tag: 'span', content: '基準となる単位' }),
+      gloss('B', { tag: 'span', content: '配分の基準' }),
+    ],
+    frequencies: [], pitches: [],
+  });
+  assertBuildersDelegate(exporter);
+  const marksIn = (html) =>
+    [...html.matchAll(/<mark class="fushi-selection">([^<]*)<\/mark>/g)].map((m) => m[1]);
+  // 选区只在第二条义项（原始下标 1）里：第一条里同样的「基準」不能被标。
+  const spans = [{ entry: 0, gloss: 1, start: 3, end: 5, text: '基準' }];
+  for (const { name, html } of exportedOutputs(exporter, 'B', spans)) {
+    assert.deepStrictEqual(marksIn(html), ['基準'], name + ' must mark the selection; got ' + html);
+    assert.ok(html.includes('配分の<mark class="fushi-selection">基準</mark>'),
+      name + ' must mark it at the selected position; got ' + html);
+  }
+  assert.deepStrictEqual(marksIn(exporter.fields(spans).singleGlossaries.A), [],
+    'a selection in another glossary must not leak into dictionary A');
+  assert.deepStrictEqual(marksIn(exporter.fields([]).glossary), [],
+    'no selection, no mark');
+}
 // 屏幕侧锚点：两个渲染分支（多义项 ol/li 与单义项 wrapper）都要打坐标，
 // 少打一个就有整类义项永远高亮不了。
 const anchorSites = popupSrc.match(/tagGlossaryContent\(content, entryIdx, item\.glossaryIndex\);/g) || [];

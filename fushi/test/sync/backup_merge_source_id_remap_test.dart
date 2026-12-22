@@ -228,9 +228,9 @@ void main() {
       await (src.update(
         src.epubBooks,
       )..where((t) => t.bookKey.equals(key))).write(
-        const EpubBooksCompanion(
-          format: Value('manga'),
-          sourceMetadata: Value(kRemoteMangaIndexMetadata),
+        EpubBooksCompanion(
+          format: Value(BookFormat.manga.dbValue),
+          sourceMetadata: const Value(kRemoteMangaIndexMetadata),
         ),
       );
     }

@@ -29,6 +29,13 @@ final List<TtsPlanSentence> _afterword = <TtsPlanSentence>[
   _s(7, 60, 'ありがとうございました。'),
 ];
 
+/// 直接改 [cast] 的提交（没有盘、也没有并发写入）。
+Future<TtsCast> Function(void Function(TtsCast)) _commitTo(TtsCast cast) =>
+    (void Function(TtsCast) apply) async {
+      apply(cast);
+      return cast;
+    };
+
 /// 跑一次两遍标注：第一遍回 [rosterReply]、第二遍回 [linesReply]。
 Future<({TtsCast cast, int saves, List<String> systems})> _run({
   required List<TtsPlanSentence> sentences,
@@ -53,7 +60,11 @@ Future<({TtsCast cast, int saves, List<String> systems})> _run({
         truncated: false,
       );
     },
-    save: () async => saves++,
+    commit: (void Function(TtsCast) apply) async {
+      saves++;
+      apply(cast);
+      return cast;
+    },
     onProgress: (int done, int total) {},
     isCancelled: () => false,
   );
@@ -90,7 +101,7 @@ void main() {
             truncated: false,
           );
         },
-        save: () async {},
+        commit: _commitTo(cast),
         onProgress: (int done, int total) {},
         isCancelled: () => false,
       );
@@ -290,7 +301,7 @@ void main() {
             truncated: false,
           );
         },
-        save: () async {},
+        commit: _commitTo(cast),
         onProgress: (int done, int total) {},
         isCancelled: () => false,
       );
@@ -360,7 +371,7 @@ void main() {
             truncated: false,
           );
         },
-        save: () async {},
+        commit: _commitTo(cast),
         onProgress: (int done, int total) {},
         isCancelled: () => false,
       );
@@ -403,7 +414,7 @@ void main() {
             truncated: true,
           );
         },
-        save: () async {},
+        commit: _commitTo(cast),
         onProgress: (int done, int total) {},
         isCancelled: () => false,
       );
@@ -453,7 +464,7 @@ void main() {
             truncated: false,
           );
         },
-        save: () async {},
+        commit: _commitTo(cast),
         onProgress: (int done, int total) {},
         isCancelled: () => false,
       );
@@ -483,7 +494,7 @@ void main() {
           ]);
           return (text: whole.substring(0, whole.length - 1), truncated: false);
         },
-        save: () async {},
+        commit: _commitTo(cast),
         onProgress: (int done, int total) {},
         isCancelled: () => false,
       );
@@ -517,7 +528,7 @@ void main() {
             truncated: false,
           );
         },
-        save: () async {},
+        commit: _commitTo(cast),
         onProgress: (int done, int total) {},
         isCancelled: () => false,
       );
@@ -550,7 +561,7 @@ void main() {
               system.startsWith('You build the cast list')
               ? (text: '[]', truncated: false)
               : (text: '', truncated: true),
-          save: () async {},
+          commit: _commitTo(cast),
           onProgress: (int done, int total) {},
           isCancelled: () => false,
         );
@@ -785,7 +796,7 @@ void main() {
           }
           return (text: '[{"i":2,"s":"我"}]', truncated: false);
         },
-        save: () async {},
+        commit: _commitTo(cast),
         onProgress: (int done, int total) {},
         isCancelled: () => false,
       );

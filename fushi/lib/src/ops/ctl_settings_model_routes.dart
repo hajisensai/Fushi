@@ -829,9 +829,7 @@ class _CtlModelState {
       'source': settings.source.name,
       'port': settings.port,
       'endpoint': engine.endpoint,
-      'server': engine.server.phase.name,
-      if (engine.server.failure != null)
-        'serverFailure': engine.server.failure!.name,
+      ..._localServerJson(engine.server),
       'download': <String, Object?>{
         'state': installer.step.name,
         'receivedBytes': installer.receivedBytes,
@@ -910,6 +908,21 @@ class _CtlModelState {
     }
   }
 
+  /// 本机托管服务的状态（GPT-SoVITS / Irodori 同一形状）：起不来时带失败原因与日志尾
+  /// 最后几行，CLI 不用另开设置页就能看到为什么（BUG-6286）。
+  static Map<String, Object?> _localServerJson(
+    LocalServiceProcess server,
+  ) => <String, Object?>{
+    'server': server.phase.name,
+    if (server.failure != null) 'serverFailure': server.failure!.name,
+    if (server.phase == LocalServicePhase.failed && server.logTail.isNotEmpty)
+      'serverLog': server.logTail.length <= _serverLogLines
+          ? server.logTail
+          : server.logTail.sublist(server.logTail.length - _serverLogLines),
+  };
+
+  static const int _serverLogLines = 8;
+
   // ── 本机 Irodori-TTS ─────────────────────────────────────────────────────
 
   /// 本机 Irodori-TTS 最近一次 CLI 发起的安装结果。
@@ -948,6 +961,10 @@ class _CtlModelState {
       'supported': engine.isSupported,
       'ready': engine.isInstalled,
       'environmentReady': engine.environmentReady,
+      // 有安装记录但环境不能用的原因（missing / outdated / linkedInterpreter）：
+      // `models install irodori` 就是修复（BUG-6286）。
+      if (engine.environmentIssue != null)
+        'environmentIssue': engine.environmentIssue!.name,
       'dir': settings.dir,
       'canDeleteFiles': engine.canDeleteFiles,
       'source': settings.source.name,
@@ -956,9 +973,7 @@ class _CtlModelState {
       'backend': (settings.backend ?? engine.installedBackend)?.name,
       'port': settings.port,
       'endpoint': engine.endpoint,
-      'server': engine.server.phase.name,
-      if (engine.server.failure != null)
-        'serverFailure': engine.server.failure!.name,
+      ..._localServerJson(engine.server),
       'download': <String, Object?>{
         'state': installer.step.name,
         'receivedBytes': installer.receivedBytes,
@@ -1226,7 +1241,7 @@ class _CtlModelState {
     final TtsPresetStore store = _tts.store;
     await store.savePresets(<TtsVoicePreset>[...store.loadPresets(), preset]);
     if (call.optBool('use') == true) {
-      await store.setActivePresetId(preset.id);
+      await store.setActivePresetId(preset.id, selected: true);
     } else if (store.activePresetId == null) {
       await store.setFallbackPresetId(preset.id);
     }
@@ -1262,7 +1277,7 @@ class _CtlModelState {
   Future<Object?> activateVoice(String ref) async {
     final TtsPresetStore store = _tts.store;
     final TtsVoicePreset target = resolveCtlTtsPreset(store.loadPresets(), ref);
-    await store.setActivePresetId(target.id);
+    await store.setActivePresetId(target.id, selected: true);
     return _voiceResult('已设为默认', target.id);
   }
 

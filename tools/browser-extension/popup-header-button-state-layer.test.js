@@ -50,6 +50,6 @@ for (const state of ['hover', 'focus-visible', 'active']) {
 
 test('未制卡 / duplicate / latest 的底色规则仍在（primary / primaryContainer / tertiaryContainer）', () => {
   assert.match(CSS, /html\.fushi-m3e \.header-buttons > \.mine-button:where\(:not\(\.duplicate\)\) \{[^}]*background-color: var\(--md-sys-color-primary\);/);
-  assert.match(CSS, /html\.fushi-m3e \.header-buttons > \.mine-button\.duplicate \{[^}]*background-color: var\(--md-sys-color-primary-container\);/);
-  assert.match(CSS, /html\.fushi-m3e \.header-buttons > \.mine-button\.latest \{[^}]*background-color: var\(--md-sys-color-tertiary-container\);/);
+  assert.match(CSS, /html\.fushi-m3e \.header-buttons > \.mine-button\.duplicate(?:,[^{]*)? \{[^}]*background-color: var\(--md-sys-color-primary-container\);/);
+  assert.match(CSS, /html\.fushi-m3e \.header-buttons > \.mine-button\.latest(?:,[^{]*)? \{[^}]*background-color: var\(--md-sys-color-tertiary-container\);/);
 });

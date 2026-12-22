@@ -1,6 +1,6 @@
 // TODO-1087：自动配置默认值。app 安装助手在解压时把当前 server 真值写进 fushi-defaults.js，
 // 于是加载已解压扩展后无需手填。用户仍可在 options 手动覆盖（chrome.storage.local 优先于默认）。
-try { importScripts('fushi-defaults.js', 'auto-config.js', 'locales/en.js', 'i18n.js', 'connection-diagnostics.js', 'mine-outcome.js', 'self-update.js', 'site-cookie-export.js', 'dict-media-key.js', 'profile-selection.js'); } catch (_) { /* 缺省文件时回落硬编码默认 */ }
+try { importScripts('fushi-defaults.js', 'auto-config.js', 'locales/en.js', 'i18n.js', 'connection-diagnostics.js', 'mine-outcome.js', 'self-update.js', 'site-cookie-export.js', 'dict-media-key.js', 'browser-capabilities.js', 'profile-selection.js'); } catch (_) { /* 缺省文件时回落硬编码默认 */ }
 const FUSHI_DEFAULTS =
     (self.FUSHI_DEFAULTS) || { host: '127.0.0.1', port: 19633, token: '' };
 // 自动配置的连接三元组。初值 = SW 启动时 importScripts 读到的 fushi-defaults.js；app 改密钥 /
@@ -131,14 +131,24 @@ function resolveConnection(saved) {
 // 自动配置重读：取扩展目录里 fushi-defaults.js 的**磁盘当前内容**（扩展自身资源，cache:
 // 'no-store' 绕过 HTTP 缓存），三元组变了才替换并让连接配置 / 诊断缓存失效。并发失败的请求
 // 共用同一次读取。读不到 / 解析不出完整三元组时保持现值——原请求的失败照常上报，不被掩盖。
+async function readDefaultsSourceFromDisk() {
+  const r = await fetch(chrome.runtime.getURL('fushi-defaults.js'), { cache: 'no-store' });
+  return r.ok ? r.text() : null;
+}
+// 扩展目录里现在那份副本的指纹 = chrome.runtime.reload() 会加载到的版本。读不出 → null。
+async function readDiskBuild() {
+  try {
+    return self.FUSHI_AUTO_CONFIG.parseBuild(await readDefaultsSourceFromDisk());
+  } catch (_) {
+    return null; // 目录被删 / 不可读：重载同样加载不到新版
+  }
+}
 let autoConfigRefresh = null;
 function refreshAutoConfigDefaults() {
   if (!autoConfigRefresh) {
     autoConfigRefresh = (async () => {
       try {
-        const r = await fetch(chrome.runtime.getURL('fushi-defaults.js'), { cache: 'no-store' });
-        if (!r.ok) return;
-        const fresh = self.FUSHI_AUTO_CONFIG.parseDefaultsSource(await r.text());
+        const fresh = self.FUSHI_AUTO_CONFIG.parseDefaultsSource(await readDefaultsSourceFromDisk());
         if (!fresh || self.FUSHI_AUTO_CONFIG.sameConnection(fresh, autoConfigDefaults)) return;
         autoConfigDefaults = fresh;
         connectionConfigPromise = null;
@@ -250,10 +260,15 @@ function decorateSubtitleFonts(fonts, base, token) {
 // BUG-1079：/api/extension/status 请求体统一自报「浏览器中实际加载的版本」
 // （FUSHI_DEFAULTS.build + manifest version）。此前写死 '{}'，app 端对浏览器里实际
 // 跑的是哪个 build 零感知。旧 app 忽略 body → 向后兼容。
+// installedPacked：这份扩展是不是从 .crx 安装的（self-update.js detectPacked），SW 启动时查一次。
+let installedPacked = null;
+const installKindReady = self.FUSHI_SELF_UPDATE
+  ? self.FUSHI_SELF_UPDATE.detectPacked(chrome).then((packed) => { installedPacked = packed; })
+  : Promise.resolve();
 function statusRequestBody() {
   try {
     return self.FUSHI_SELF_UPDATE.statusRequestBody(
-        FUSHI_DEFAULTS, chrome.runtime.getManifest().version);
+        FUSHI_DEFAULTS, chrome.runtime.getManifest().version, installedPacked);
   } catch (_) { return '{}'; }
 }
 
@@ -502,12 +517,13 @@ function fushiMergePopupCss(data) {
 // 两者：不一致 = 磁盘上已有新版而当前加载的还是旧版 → chrome.runtime.reload() 从磁盘拉新
 // （等价于扩展管理页的「重新加载」，未解压包路径不变）。防护：
 // - 任一侧缺指纹（旧 app / 占位默认）→ 不动（向后兼容，绝不空转 reload）；
-// - storage 记录已为该指纹 reload 过 → 不再重复 reload（防「磁盘没刷成」时无限循环）；
+// - 重载前重读磁盘上的指纹，磁盘还不是新版就不重载、不消耗机会，下次心跳再看（BUG-6330）；
+// - storage 记录已为该指纹 reload 过 → 不再重复 reload（防浏览器没真正换上时无限循环）；
 // - 正在 Netflix 逐句回放录制 → 跳过（reload 会杀掉 offscreen 录制，等录完下次查词再说）。
 // BUG-1079：latch 不再是「永久静默」——每次心跳仍重新比对（决策抽成 self-update.js 的
-// 纯状态机）：已 reload 过仍不一致 = 自更新失效（用户从别的目录加载 / 磁盘没刷成 /
-// 浏览器拒绝 reload），落 chrome.storage.local.fushiUpdateStale {remote, local} 供
-// action-popup 显示「需手动重载」提示 + 图标角标；恢复一致时清除 stale 与角标。
+// 纯状态机）：已 reload 过仍不一致（浏览器拒绝 reload），或磁盘持续不是新版（用户从别的目录
+// 加载，reason='wrong-dir'），或扩展是从 .crx 安装的（reason='packed'，不跟磁盘走）= 自更新失效，落 chrome.storage.local.fushiUpdateStale
+// {remote, local, reason?} 供 action-popup 提示 + 图标角标；恢复一致时清除 stale 与角标。
 // app 当前 UI 语言（status 响应 `locale` / 查词响应 `appLocale`）落 chrome.storage.local.appLocale，
 // i18n.js 默认「跟随 Fushi」读它。同值不重复写（storage.onChanged 会惊动所有页面）。
 let lastAppLocale = null;
@@ -685,12 +701,27 @@ async function maybeSelfReload(data) {
     rememberAppLocale(data && data.locale);
     const remote = data && data.extensionBuild;
     const local = FUSHI_DEFAULTS.build;
+    await installKindReady;
     const st = await chrome.storage.local.get(
-        ['fushiReloadedForBuild', 'fushiUpdateStale']);
-    const decision = self.FUSHI_SELF_UPDATE.decide(
+        ['fushiReloadedForBuild', 'fushiUpdateStale', 'fushiDiskPending']);
+    const decide = async (disk) => self.FUSHI_SELF_UPDATE.decide(
         // 批量制卡进行中（Netflix 录制 / YouTube 队列）都先不重载：reload 会把循环拦腰斩断。
-        remote, local, st.fushiReloadedForBuild, (await isOffscreenRecording()) || !!fushiYtBatch);
+        remote, local, st.fushiReloadedForBuild,
+        (await isOffscreenRecording()) || !!fushiYtBatch, disk, installedPacked);
+    let decision = await decide();
+    if (decision.action === 'probe') {
+      decision = await decide({
+        build: await readDiskBuild(), pending: st.fushiDiskPending, now: Date.now(),
+      });
+    }
+    if (decision.action === 'wait') {
+      if (decision.pending !== st.fushiDiskPending) {
+        await chrome.storage.local.set({ fushiDiskPending: decision.pending });
+      }
+      return;
+    }
     if (decision.action === 'clear') {
+      if (st.fushiDiskPending) await chrome.storage.local.remove(['fushiDiskPending']);
       if (st.fushiUpdateStale) {
         await chrome.storage.local.remove(['fushiUpdateStale']);
         refreshUpdateBadge();
@@ -699,7 +730,7 @@ async function maybeSelfReload(data) {
     }
     if (decision.action === 'stale') {
       const prev = st.fushiUpdateStale;
-      if (!prev || prev.remote !== remote || prev.local !== local) {
+      if (!prev || prev.remote !== remote || prev.local !== local || prev.reason !== decision.stale.reason) {
         await chrome.storage.local.set({ fushiUpdateStale: decision.stale });
       }
       refreshUpdateBadge();
@@ -804,6 +835,7 @@ async function maybeReinjectAfterReload() {
 // 拉新。附带效果：这次请求也刷新 app 侧扩展 last-seen（连接检测据此判断「插件已正常启用」）。
 async function checkVersionOnStartup() {
   try {
+    await installKindReady; // 第一次自报就带上安装方式
     // BUG-1079：请求体自报 build/version（不再写死 '{}'），app 端据此显示「浏览器中
     // 实际加载的版本」并在与内置指纹不一致时给出更新提示。心跳每分钟走这里一次，
     // 401 / 连不上时顺带重读自动配置——app 改密钥 / 端口后 ≤1 分钟自愈。
@@ -1249,6 +1281,11 @@ async function fushiRunYoutubeQueue(toastTabId) {
   fushiToastTab(toastTabId, summary, { openSettings: !!(firstNotice && firstNotice.settingsFixable) });
 }
 
+// 能不能录标签页（Netflix 制卡的前提；安卓浏览器没有 tabCapture）。
+function fushiCanRecordTab() {
+  return !self.FUSHI_CAPABILITIES || self.FUSHI_CAPABILITIES.detect(chrome).tabCapture;
+}
+
 async function fushiIconClick(tab) {
   const got = await chrome.storage.local.get(['fushiQueue', 'fushiNfBatch']);
   if (got.fushiNfBatch && got.fushiNfBatch.active) {
@@ -1261,7 +1298,8 @@ async function fushiIconClick(tab) {
   const q = Array.isArray(got.fushiQueue) ? got.fushiQueue : [];
   // 与 action-popup.js fushiGenButtonState 同判据：只有「在 Netflix 页且有 Netflix 待生成项」才
   // 录 Netflix；其余一律在这里跑 YouTube 队列（不需要视频页，任何 tab 都行）。
-  if (!(fushiIsNetflixUrl(url) && q.some((it) => it && it.site === 'netflix' && it.netflixId && self.fushiQueueItemPending(it)))) {
+  // 浏览器不能录标签页时同样只剩 YouTube 这一条。
+  if (!(fushiCanRecordTab() && fushiIsNetflixUrl(url) && q.some((it) => it && it.site === 'netflix' && it.netflixId && self.fushiQueueItemPending(it)))) {
     await fushiRunYoutubeQueue(tab.id);
     return;
   }
@@ -1542,7 +1580,14 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   // 「打开扩展设置」：content script 里 chrome.runtime.openOptionsPage 不可用（只在扩展页面
   // 上下文存在），故页面侧（字幕面板齿轮、报错 toast）统一发这条消息，由 SW 代开。
   if (msg && msg.type === 'openOptions') {
-    try { chrome.runtime.openOptionsPage(); } catch (_) {}
+    // 打不开（部分移动端浏览器）时退回普通标签页。
+    const openInTab = () => {
+      try { chrome.tabs.create({ url: chrome.runtime.getURL('options.html') }); } catch (_) {}
+    };
+    try {
+      const opened = chrome.runtime.openOptionsPage();
+      if (opened && typeof opened.catch === 'function') opened.catch(openInTab);
+    } catch (_) { openInTab(); }
     sendResponse({ ok: true });
     return true;
   }
@@ -1851,7 +1896,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
         sendResponse({ ok: !!(data && data.url), url: (data && data.url) || null, contentType: (data && data.contentType) || null });
       } else if (msg.type === 'lookupAudioList') {
         // 「选择音频源」菜单：POST /api/lookup/audio/list，请求体同上（msg.request 原样转发）→
-        // {audioSources:[{name, variant, url}]}，url 同为免鉴权短命 /api/lookup/audio/file?id=。
+        // {audioSources:[{name, variant, url, sourceIndex, variantIndex}]}（后两个是制卡时找回
+        // 同一条发音的身份，旧 app 不带就不补），url 同为免鉴权短命 /api/lookup/audio/file?id=。
         // 旧 app 无该端点 → !r.ok → 空列表（popup.js 按「暂无发音」处理）。
         const r = await fushiRequest(({ base, token, profileId }) => fetch(base + '/api/lookup/audio/list', {
           method: 'POST',
@@ -1867,6 +1913,8 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
             name: typeof s.name === 'string' ? s.name : '',
             variant: typeof s.variant === 'string' ? s.variant : '',
             url: s.url,
+            ...(typeof s.sourceIndex === 'string'
+              ? { sourceIndex: s.sourceIndex, variantIndex: String(s.variantIndex || '0') } : {}),
           })),
         });
       } else if (msg.type === 'lookupLemmas') {

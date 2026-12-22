@@ -90,12 +90,12 @@ void main() {
         );
         expect(
           js.contains(
-            "{ entryIndex: idx, matched: matched, expression: expression, reading: reading || '', wordAudio: wordAudioRequestOf(entry) }",
+            "{ entryIndex: idx, matched: matched, expression: expression, reading: reading || '', wordAudio: wordAudioRequestWithChoice(wordAudio, selectedWordAudio.get(audioCacheKey(wordAudio))) }",
           ),
           isTrue,
           reason:
               '参数是对象（BUG-1326），带 entryIndex / matched / expression / reading，'
-              '单词音频请求由 wordAudioRequestOf 构造（BUG-5946）',
+              '单词音频请求由 wordAudioRequestOf 构造（BUG-5946），选过发音时带上它（JIzK04ifXB）',
         );
         // entryIndex 用点击时的稳定 DOM 序（:scope > .entry），与回点同源。
         expect(js.contains(':scope > .entry'), isTrue);

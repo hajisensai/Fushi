@@ -95,8 +95,8 @@ class VideoRemoteNowPlaying {
 
   /// 短 / 长步进键实际跳的秒数（[videoRemoteSeekStepSeconds]：电脑上报的配置，
   /// 旧版电脑为手机自己的回退步长）。
-  final int seekSeconds;
-  final int longSeekSeconds;
+  final num seekSeconds;
+  final num longSeekSeconds;
 
   /// 「作品名 · 集数」。
   String get titleWithEpisode {
@@ -252,7 +252,7 @@ const int kVideoRemoteLegacyLongSeekSeconds = 30;
 /// `seekSeconds` / `longSeekSeconds` 时用电脑的配置（电脑是步长的唯一真相源），
 /// 否则用手机的回退步长（[kVideoRemoteLegacySeekSeconds] /
 /// [kVideoRemoteLegacyLongSeekSeconds]）。
-int videoRemoteSeekStepSeconds(
+num videoRemoteSeekStepSeconds(
   Map<String, dynamic> state,
   Set<String> capabilities, {
   required bool long,
@@ -262,7 +262,7 @@ int videoRemoteSeekStepSeconds(
       : kVideoRemoteLegacySeekSeconds;
   if (!capabilities.contains(videoRemoteCapabilitySeekStep)) return fallback;
   final Object? raw = state[long ? 'longSeekSeconds' : 'seekSeconds'];
-  return raw is int && raw > 0 ? raw : fallback;
+  return raw is num && raw.isFinite && raw > 0 ? raw : fallback;
 }
 
 /// `seekStep` 命令体（`{step, size}`）；电脑不支持（旧版本）时为 null，调用方改发

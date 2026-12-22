@@ -9,6 +9,7 @@ import 'package:fushi_engine/tts/local/irodori_local_package.dart';
 import 'package:fushi_engine/tts/local/irodori_local_server.dart';
 import 'package:fushi_engine/tts/local/local_service_process.dart';
 import 'package:fushi_engine/tts/providers/irodori_server_tts_provider.dart';
+import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:fushi_engine/utils/misc/resumable_downloader.dart';
 import 'package:path/path.dart' as p;
@@ -101,6 +102,7 @@ class _Fixture {
       generation: IrodoriServerModelVersion.v4,
       environmentSubdir: '',
       pythonVersion: '3.10',
+      pythonRelease: '3.10.21',
       server: IrodoriSourceArchive(
         repo: 'Aratako/Irodori-TTS-Server',
         commit: 'abc',
@@ -120,6 +122,7 @@ class _Fixture {
       generation: IrodoriServerModelVersion.v5,
       environmentSubdir: 'v5',
       pythonVersion: '3.12',
+      pythonRelease: '3.12.14',
       server: IrodoriSourceArchive(
         repo: 'Aratako/Irodori-TTS-Server',
         commit: 'abc5',
@@ -204,6 +207,38 @@ dep @ git+https://github.com/o/dep@def
 torch==2.10.0+cu128 ; sys_platform == 'linux' or sys_platform == 'win32' \\
     --hash=sha256:aaaa
 ''';
+
+/// 假装 uv 建好了 [layout] 那一代的 `.venv`：解释器 + `pyvenv.cfg`，home 默认指向
+/// 受管 Python 目录下一个真实目录（[home] 可换成别的，比如经链接的路径）。
+void _fakeVenv(IrodoriInstallLayout layout, {String? home}) {
+  final String base =
+      home ?? p.join(layout.pythonDir, 'cpython-3.12.14-windows-x86_64-none');
+  if (home == null) Directory(base).createSync(recursive: true);
+  File(layout.venvPython)
+    ..createSync(recursive: true)
+    ..writeAsStringSync('');
+  File(
+    p.join(layout.venvDir, 'pyvenv.cfg'),
+  ).writeAsStringSync('home = $base\nimplementation = CPython\n');
+}
+
+/// 在 [layout] 的受管 Python 目录里做出 uv 那种「次版本 → 补丁目录」的目录链接，
+/// 返回链接路径（Windows 上 `Link` 建的是 junction / 目录符号链接，`isLinkSync` 都认）。
+///
+/// [reachable] 为假时补丁目录里没有解释器：经链接打不开它，等同于开了 RedirectionGuard
+/// 的进程看到的样子（真开缓解的进程见 fushi/test 的 `irodori_redirection_guard_test`）。
+String _minorLink(IrodoriInstallLayout layout, {bool reachable = false}) {
+  final Directory target = Directory(
+    p.join(layout.pythonDir, 'cpython-3.12.14-windows-x86_64-none'),
+  )..createSync(recursive: true);
+  final String link = p.join(
+    layout.pythonDir,
+    'cpython-3.12-windows-x86_64-none',
+  );
+  Link(link).createSync(target.path);
+  if (reachable) File(p.join(target.path, 'python.exe')).writeAsStringSync('');
+  return link;
+}
 
 void main() {
   group('锁定清单改写', () {
@@ -531,10 +566,16 @@ void main() {
               final int at = args.indexOf('--output-file');
               File(args[at + 1]).writeAsStringSync(_exported);
             } else if (args.first == 'venv') {
-              // `uv venv <venvDir>`：建出那一代的解释器。
+              // `uv venv <venvDir>`：建出那一代的解释器与 pyvenv.cfg（home 指补丁
+              // 目录，与 `--python <补丁版本>` 时 uv 的产物同形）。
+              final String base = p.join(p.dirname(args[1]), '_base_python');
+              Directory(base).createSync(recursive: true);
               File(p.join(args[1], 'Scripts', 'python.exe'))
                 ..createSync(recursive: true)
                 ..writeAsStringSync('');
+              File(
+                p.join(args[1], 'pyvenv.cfg'),
+              ).writeAsStringSync('home = $base\n');
             }
             return _FakeProcess(0, stdoutText: 'ok ${args.first}');
           },
@@ -582,6 +623,14 @@ void main() {
         'pip',
       ]);
       expect(commands[0], containsAll(<String>['--no-bin', '--no-registry']));
+      // 解释器按补丁版本要（BUG-6286：只写次版本时 `.venv` 经 uv 的次版本 junction
+      // 找解释器）。
+      expect(commands[0], contains(f.manifest.pythonRelease));
+      expect(commands[0], isNot(contains(f.manifest.pythonVersion)));
+      expect(
+        commands[2].sublist(commands[2].indexOf('--python')),
+        containsAllInOrder(<String>['--python', f.manifest.pythonRelease]),
+      );
       expect(
         commands[1],
         containsAll(<String>['--frozen', '--extra', 'cu128']),
@@ -632,6 +681,44 @@ void main() {
       expect(commands[1], contains('cpu'));
     });
 
+    test('已装环境经次版本链接找解释器（BUG-6286）：再装一次只重建环境，不重下', () async {
+      final _Fixture f = _Fixture();
+      final List<List<String>> commands = <List<String>>[];
+      final IrodoriInstaller installer = installerFor(f, commands);
+      final String root = irodoriPackageDir(dir.path);
+      Future<bool> install() => installer.install(
+        root: root,
+        backend: IrodoriTorchBackend.cpu,
+        model: IrodoriModelChoice.small,
+        source: IrodoriDownloadSource.huggingFace,
+      );
+      expect(await install(), isTrue);
+      final IrodoriInstallLayout layout = IrodoriInstallLayout(
+        root,
+        environment: f.manifest,
+        windows: true,
+      );
+      expect(layout.environmentIssue(f.catalog), isNull);
+      // 旧版装法：`.venv` 的 home 指 uv 的次版本 junction。
+      _fakeVenv(layout, home: _minorLink(layout));
+      expect(
+        layout.environmentIssue(f.catalog),
+        IrodoriEnvironmentIssue.linkedInterpreter,
+      );
+      commands.clear();
+      f.requested.clear();
+      expect(await install(), isTrue);
+      expect(commands.map((List<String> c) => c.first).toList(), <String>[
+        'python',
+        'export',
+        'venv',
+        'pip',
+      ]);
+      expect(commands[2], contains('--clear'));
+      expect(f.requested, isEmpty, reason: '源码、模型都在，只重建环境');
+      expect(layout.environmentIssue(f.catalog), isNull);
+    });
+
     test('选 v5：另装一套 v5 环境，uv / 编解码器复用，v4 环境不动', () async {
       final _Fixture f = _Fixture();
       final List<List<String>> commands = <List<String>>[];
@@ -673,10 +760,10 @@ void main() {
       expect(paths.where((String u) => u.endsWith('weights.pth')), isEmpty);
       expect(paths.any((String u) => u.contains('/abc5')), isTrue);
       expect(paths.any((String u) => u.contains('Aratako/M5/')), isTrue);
-      // 本代的 Python 版本、本代的目录。
+      // 本代钉死的 Python 补丁版本（不经 uv 的次版本 junction，BUG-6286）、本代的目录。
       expect(
         commands.first,
-        containsAll(<String>['python', 'install', '3.12']),
+        containsAll(<String>['python', 'install', '3.12.14']),
       );
       expect(
         commands.firstWhere((List<String> c) => c.first == 'venv'),
@@ -684,7 +771,7 @@ void main() {
           'venv',
           v5.venvDir,
           '--python',
-          '3.12',
+          '3.12.14',
           '--managed-python',
           '--no-python-downloads',
           '--clear',
@@ -963,9 +1050,7 @@ void main() {
         root,
         environment: m,
       );
-      File(layout.venvPython)
-        ..createSync(recursive: true)
-        ..writeAsStringSync('');
+      _fakeVenv(layout);
       layout.writeState(
         IrodoriInstallState(
           environmentRevision: f.catalog.environmentRevision(m),
@@ -1047,6 +1132,126 @@ void main() {
       ).deleteSync();
       expect(engine.isInstalled, isTrue);
       expect(engine.batchModelReady, isFalse);
+    });
+
+    group('按需拉起起不来：抛任务级失败，不让每一句都按网络错误写成静音（BUG-6286）', () {
+      late IrodoriLocalEngine e;
+      late int spawns;
+      late bool serving;
+      setUp(() async {
+        spawns = 0;
+        serving = false;
+        e = IrodoriLocalEngine(
+          prefs: prefs,
+          httpClientFactory: () => HttpClient(),
+          catalog: f.catalog,
+          supported: true,
+          server: IrodoriLocalServer(
+            probe: (int _) async => serving,
+            probeInterval: Duration.zero,
+            spawn:
+                (
+                  String exe,
+                  List<String> args, {
+                  String? workingDirectory,
+                  Map<String, String>? environment,
+                }) async {
+                  spawns++;
+                  // 与现场同形：venv 启动器找不到基础解释器，立刻退出。
+                  return _FakeProcess(
+                    1,
+                    stdoutText:
+                        'error: uv trampoline failed to spawn Python child process',
+                  );
+                },
+          ),
+        );
+      });
+      tearDown(() => e.dispose());
+
+      Matcher unavailable(String reason) => isA<TtsFailure>()
+          .having(
+            (TtsFailure x) => x.code,
+            'code',
+            TtsFailureCode.localServiceUnavailable,
+          )
+          .having((TtsFailure x) => x.detail, 'detail', reason)
+          .having(
+            (TtsFailure x) => x.code.scope,
+            'scope',
+            TtsFailureScope.task,
+          );
+
+      test('进程起来就退出 → exited；之后不再每句重拉，照样报', () async {
+        installed(f.manifest);
+        expect(e.isInstalled, isTrue);
+        await expectLater(
+          e.ensureRunningFor('http://127.0.0.1:8088'),
+          throwsA(unavailable('exited')),
+        );
+        expect(spawns, 1);
+        expect(e.autoStartBlocked, isTrue);
+        expect(e.server.logTail.join('\n'), contains('uv trampoline'));
+        await expectLater(
+          e.ensureRunningFor('http://127.0.0.1:8088'),
+          throwsA(unavailable('exited')),
+        );
+        expect(spawns, 1);
+        // 用户自己在这个端口上起了服务：照常用它。
+        serving = true;
+        await e.ensureRunningFor('http://127.0.0.1:8088');
+        // 不是托管端口的地址：与本机托管无关，什么都不做。
+        serving = false;
+        await e.ensureRunningFor('http://127.0.0.1:9999');
+      });
+
+      test('旧版装的环境经目录链接、但走得通：算装好，按需拉起照常起进程', () async {
+        installed(f.manifest);
+        final IrodoriInstallLayout layout = IrodoriInstallLayout(
+          root,
+          environment: f.manifest,
+        );
+        _fakeVenv(layout, home: _minorLink(layout, reachable: true));
+        expect(e.environmentIssue, isNull);
+        expect(e.isInstalled, isTrue);
+        await expectLater(
+          e.ensureRunningFor('http://127.0.0.1:8088'),
+          throwsA(unavailable('exited')),
+        );
+        expect(spawns, 1);
+      });
+
+      test('环境经目录链接且走不通：不算装好、不起进程，按需拉起报 linkedInterpreter', () async {
+        installed(f.manifest);
+        final IrodoriInstallLayout layout = IrodoriInstallLayout(
+          root,
+          environment: f.manifest,
+          windows: true,
+        );
+        _fakeVenv(
+          IrodoriInstallLayout(root, environment: f.manifest),
+          home: _minorLink(layout),
+        );
+        if (!Platform.isWindows) {
+          // 非 Windows 上符号链接照常可走，不判（见上一组）。
+          expect(e.isInstalled, isTrue);
+          return;
+        }
+        expect(e.environmentIssue, IrodoriEnvironmentIssue.linkedInterpreter);
+        expect(e.environmentReady, isFalse);
+        expect(e.isInstalled, isFalse);
+        await expectLater(
+          e.ensureRunningFor('http://127.0.0.1:8088'),
+          throwsA(unavailable('linkedInterpreter')),
+        );
+        expect(spawns, 0);
+      });
+
+      test('没有安装记录：端口上是用户自己的服务，照常发请求', () async {
+        await e.remove(deleteFiles: false);
+        await e.ensureRunningFor('http://127.0.0.1:8088');
+        expect(spawns, 0);
+      });
     });
 
     test('本机托管地址：代际以引擎所选模型为准，换模型后请求与缓存键跟着变', () async {
@@ -1146,6 +1351,105 @@ void main() {
       await engine.remove(deleteFiles: false);
       expect(d.effectivePreset(local), same(local));
       expect(managed(local), isNull);
+    });
+  });
+
+  group('Python 环境判据（BUG-6286）', () {
+    late Directory dir;
+    late _Fixture f;
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('irodori_env_');
+      f = _Fixture();
+    });
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    IrodoriInstallLayout layoutFor({bool windows = true}) =>
+        IrodoriInstallLayout(
+          irodoriPackageDir(dir.path),
+          environment: f.v5,
+          windows: windows,
+        );
+
+    void writeState(IrodoriInstallLayout layout, {String? revision}) {
+      Directory(layout.environmentDir).createSync(recursive: true);
+      layout.writeState(
+        IrodoriInstallState(
+          environmentRevision: revision ?? f.catalog.environmentRevision(f.v5),
+          backend: IrodoriTorchBackend.cu128,
+        ),
+      );
+    }
+
+    test('补丁版本与次版本一致（指纹按次版本算，钉死的 uv 只会解析成这个补丁版本）', () {
+      for (final IrodoriManifest m in kIrodoriCatalog.generations.values) {
+        expect(
+          m.pythonRelease,
+          matches(RegExp('^${RegExp.escape(m.pythonVersion)}\\.\\d+\$')),
+          reason: '${m.generation.name}：pythonRelease 必须是 pythonVersion 的补丁版本',
+        );
+      }
+    });
+
+    test('缺状态 / 解释器 / pyvenv.cfg / 基础解释器 → missing；指纹或后端不对 → outdated', () {
+      final IrodoriInstallLayout layout = layoutFor();
+      expect(
+        layout.environmentIssue(f.catalog),
+        IrodoriEnvironmentIssue.missing,
+      );
+      writeState(layout);
+      expect(
+        layout.environmentIssue(f.catalog),
+        IrodoriEnvironmentIssue.missing,
+      );
+      _fakeVenv(layout);
+      expect(layout.environmentIssue(f.catalog), isNull);
+      expect(
+        layout.environmentIssue(f.catalog, backend: IrodoriTorchBackend.cpu),
+        IrodoriEnvironmentIssue.outdated,
+      );
+      writeState(layout, revision: 'old');
+      expect(
+        layout.environmentIssue(f.catalog),
+        IrodoriEnvironmentIssue.outdated,
+      );
+      writeState(layout);
+      File(p.join(layout.venvDir, 'pyvenv.cfg')).deleteSync();
+      expect(
+        layout.environmentIssue(f.catalog),
+        IrodoriEnvironmentIssue.missing,
+      );
+      _fakeVenv(layout, home: p.join(layout.pythonDir, 'gone'));
+      expect(
+        layout.environmentIssue(f.catalog),
+        IrodoriEnvironmentIssue.missing,
+      );
+    });
+
+    test('Windows：.venv 经次版本链接且走不通 → linkedInterpreter；走得通 / 补丁目录 → 能用', () {
+      final IrodoriInstallLayout layout = layoutFor();
+      writeState(layout);
+      final String link = _minorLink(layout);
+      _fakeVenv(layout, home: link);
+      expect(
+        layout.environmentIssue(f.catalog),
+        IrodoriEnvironmentIssue.linkedInterpreter,
+      );
+      // 同一份旧环境，本进程能经链接打开解释器：照常可用，不要求重建。
+      final File interpreter = File(p.join(link, 'python.exe'))
+        ..writeAsStringSync('');
+      expect(layout.environmentIssue(f.catalog), isNull);
+      interpreter.deleteSync();
+      expect(irodoriPathCrossesLink(layout.root, link), isTrue);
+      expect(irodoriPathCrossesLink(layout.root, p.join(link, 'Lib')), isTrue);
+      _fakeVenv(layout);
+      expect(layout.environmentIssue(f.catalog), isNull);
+      // 安装根以上的目录结构不归安装管：根本身是链接也不算。
+      expect(irodoriPathCrossesLink(link, p.join(link, 'Lib')), isFalse);
+      // macOS / Linux 的符号链接照常可走（没有 RedirectionGuard），不判。
+      final IrodoriInstallLayout posix = layoutFor(windows: false);
+      writeState(posix);
+      _fakeVenv(posix, home: link);
+      expect(posix.environmentIssue(f.catalog), isNull);
     });
   });
 }

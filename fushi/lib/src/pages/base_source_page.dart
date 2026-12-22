@@ -59,6 +59,8 @@ import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_engine/srs/srs_lookup_events.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 import 'package:fushi/src/srs/lookup_event_recorder.dart';
+import 'package:fushi/src/srs/srs_providers.dart'
+    show ensureSrsMiningTargetReadable;
 
 /// 一次查词是怎么发起的。嵌套层不开新的查词诊断流水（见
 /// [BaseSourcePageState.searchDictionaryResult]）。
@@ -1409,7 +1411,9 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
             : null,
         // TODO-1360：已制卡的词旁「在 Anki 中打开卡片」按钮 → 反查命中卡直接跳转打开。
         onOpenInAnki: cardCreationEnabled ? onOpenInAnkiFromPopup : null,
-        onCopySentence: onCopySentenceFromPopup,
+        onCopySentence: PopupSentenceBridge.copyHandlerOf(
+          () => favoriteLookupContext?.sentence,
+        ),
         // TODO-270 F/G「查词窗口多句合一制卡」(乙方案)：仅支持草稿的表面（reader 覆写
         // [supportsSentenceDraft]=true）传入回调；其余表面传 null，弹窗不渲染「+句」。
         onAppendSentence: sentenceDraftEnabled ? onAppendSentenceToDraft : null,
@@ -1491,6 +1495,8 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     required WordAudioRequest wordAudio,
   }) async {
     if (!mounted) return;
+    // BUG-6276：复习库在换代途中时卡写不进复习，不开窗，出与制卡失败同一条提示（「打开复习」）。
+    if (!await ensureSrsMiningTargetReadable(ref) || !mounted) return;
     await runWithLookupPopupHidden<void>(() async {
       final AdvancedMiningDeckSection deck =
           await loadAdvancedMiningDeckSection(ref);
@@ -1521,6 +1527,7 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
           wordAudio: expression.isEmpty
               ? null
               : buildAdvancedMiningWordAudioSection(
+                  initialChoice: wordAudio.choice,
                   listChoices: () async =>
                       await webViewKey.webViewState?.listWordAudioChoices(
                         wordAudio,
@@ -2114,11 +2121,6 @@ abstract class BaseSourcePageState<T extends BaseSourcePage>
     );
     return true;
   }
-
-  /// 「复制当前句」的车道入口：回传本次查词所在的那一句（口径同收藏词的
-  /// [favoriteLookupContext]），没有就空串。
-  Future<String> onCopySentenceFromPopup() async =>
-      favoriteLookupContext?.sentence ?? '';
 
   /// TODO-948②：查询某词条当前是否已收藏（供弹窗按钮初始 ☆/★ 状态）。
   Future<bool> onFavoriteCheckFromPopup(

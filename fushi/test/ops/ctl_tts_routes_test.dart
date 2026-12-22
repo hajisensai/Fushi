@@ -11,6 +11,7 @@ import 'package:fushi_audio/fushi_audio.dart'
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
+import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_runner.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_package.dart'
     show kMangaAudioPackageExtension;
@@ -28,6 +29,8 @@ import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:path/path.dart' as p;
+import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart'
+    show ttsVoicingStoreFor;
 import 'package:fushi/src/media/manga/audio/manga_audio_annotate_tasks.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_library.dart'
     show registerMangaAudio;
@@ -540,6 +543,131 @@ void main() {
     );
     model.disabled.add(ModuleId.manga);
     await expectLater(call('GET', item), failure(422));
+  });
+
+  test('摘要报成品里的静音占位（按声音的来由）与已标注页上没进稿的文字块；某页列出这些块', () async {
+    // 第 0 页的第 2 块（元気？）不在任何一句里；第 1 页整页都进了稿。
+    await writeScript(
+      MangaAudioScript(
+        engineSignature: 'sig-1',
+        lines: <MangaScriptLine>[
+          MangaScriptLine(
+            page: 0,
+            blocks: const <int>[0],
+            speaker: kTtsUnknown,
+            kind: CastLineKind.spoken,
+          ),
+          MangaScriptLine(
+            page: 1,
+            blocks: const <int>[0],
+            speaker: kTtsNarrator,
+            kind: CastLineKind.narration,
+          ),
+        ],
+        annotatedPages: <int>{0, 1},
+      ),
+    );
+    final File manifestFile = mangaRenderManifestFile(model, bookKey);
+    await manifestFile.parent.create(recursive: true);
+    await MangaRenderManifest(
+      pageCount: 3,
+      engineSignature: 'sig-1',
+      lines: <MangaRenderedLine>[
+        const MangaRenderedLine(
+          lineId: 'p0b0',
+          page: 0,
+          blocks: <int>[0],
+          speaker: kTtsUnknown,
+          kind: CastLineKind.spoken,
+          beatMs: 0,
+          file: 'p0b0.ph.wav',
+          durationMs: 1200,
+          text: 'おはよう',
+          placeholder: true,
+        ),
+        const MangaRenderedLine(
+          lineId: 'p1b0',
+          page: 1,
+          blocks: <int>[0],
+          speaker: kTtsNarrator,
+          kind: CastLineKind.narration,
+          beatMs: 0,
+          file: 'p1b0.m4a',
+          durationMs: 900,
+          text: '翌朝。',
+          voice: 'v1',
+          seed: 0,
+        ),
+      ],
+    ).save(manifestFile);
+    await ttsVoicingStoreFor(model).save(
+      bookKey,
+      CastVoicingLedger()..recordFailure(
+        lineId: 'p0b0',
+        text: 'おはよう',
+        voice: 'irodori',
+        code: 'tts_serverError',
+      ),
+    );
+
+    final Map<String, Object?> summary =
+        (await call('GET', item))! as Map<String, Object?>;
+    expect(summary['rendered'], isTrue);
+    expect(summary['silentLines'], 1);
+    expect(summary['silentBy'], <Object?>[
+      <String, Object?>{
+        'voice': 'irodori',
+        'code': 'tts_serverError',
+        'lines': 1,
+      },
+    ]);
+    expect(summary['uncovered'], <String, Object?>{
+      'blocks': 1,
+      'speechBlocks': 1,
+      'speechPages': <int>[1],
+    });
+
+    final Map<String, Object?> page =
+        (await call(
+              'GET',
+              '$item/pages/:page',
+              params: <String, String>{'key': wire, 'page': '1'},
+            ))!
+            as Map<String, Object?>;
+    expect(page['uncovered'], <Object?>[
+      <String, Object?>{'block': 1, 'text': '元気？', 'kind': 'speech'},
+    ]);
+  });
+
+  test('任务 JSON 带静音占位的来由与安全细节（停下时的声音）', () {
+    final TtsRenderJob job = TtsRenderJob(
+      id: 'j',
+      bookKey: bookKey,
+      title: '第1巻',
+      presetId: 'v1',
+      sections: const <int>[],
+      verify: false,
+      createdAt: 1,
+      updatedAt: 1,
+      kind: TtsRenderJobKind.manga,
+      status: TtsRenderJobStatus.failed,
+      error: 'voice_failing',
+      errorDetail: 'irodori',
+      unvoicedCauses: const <TtsUnvoicedCause>[
+        TtsUnvoicedCause(voice: 'irodori', code: 'tts_serverError', lines: 12),
+      ],
+    )..unvoiced = 0;
+    final Map<String, Object?> json = ttsRenderJobJson(job);
+    expect(json['error'], 'voice_failing');
+    expect(json['errorDetail'], 'irodori');
+    expect(json['unvoicedBy'], <Object?>[
+      <String, Object?>{
+        'voice': 'irodori',
+        'code': 'tts_serverError',
+        'lines': 12,
+      },
+    ]);
+    expect(json.containsKey('unvoiced'), isFalse);
   });
 
   test('改一句：说话人要在角色表里（新角色要表态）；改完落盘、记为手改；撤销放回整页', () async {

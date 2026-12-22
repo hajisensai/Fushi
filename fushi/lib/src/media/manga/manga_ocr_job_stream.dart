@@ -107,8 +107,10 @@ MangaOcrBackgroundJob mangaOcrBackgroundJob({
   required String bookKey,
   required MangaOcrJobSpec spec,
   MangaOcrEventsBuilder buildEvents = mangaOcrBackgroundEvents,
+  bool readerAutomatic = false,
 }) => MangaOcrBackgroundJob(
   bookKey: bookKey,
+  readerAutomatic: readerAutomatic,
   managedDirectory: spec.imageDirPath,
   engine: spec.engine,
   events: buildEvents(spec),

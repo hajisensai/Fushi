@@ -524,7 +524,8 @@ class BookSeriesOrder {
   /// 能定序 = 每个成员都是本机书架上同一书架的分卷、成员键无重复，且能认出唯一的
   /// **主系列**：卷数最多的系列键（并列 = 认不出），至少 2 卷、位置（卷号 + 话号）互不
   /// 重复、至多一卷两者皆无（当第 1 卷）；其余成员都是它的**番外**——系列键以主系列键开头
-  /// （「安達としまむらSS」「志乃と恋 外伝」「X 三巻」）。混了别的系列 / 本机没有的书
+  /// （「安達としまむらSS」「志乃と恋 外伝」「X 三巻」）。没写卷号、只有副标题的第 1 卷
+  /// 算主系列（[impliedFirstVolumeSeries]）。混了别的系列 / 本机没有的书
   /// （透传成员）的合集不碰：本机认不全，交给持有全套书的一端或 AI 排序。
   ///
   /// 排法（[_orderSeriesInPlace]）：主系列各卷在它们**自己占的位置**里按卷号排，
@@ -548,10 +549,19 @@ class BookSeriesOrder {
     if (volumes.length < 2) return null;
     if (volumes.map((_Volume v) => v.shelf).toSet().length != 1) return null;
     // 同系列看各卷已定的系列键（书名启发式或包里声明的系列），不再从书名重解析：
-    // 声明了系列的卷书名里未必有系列线索。
+    // 声明了系列的卷书名里未必有系列线索。第 1 卷没写卷号、只有副标题时它的键带着
+    // 副标题，归回主系列（与「按卷号」视图同一判据），不当番外留在原位。
+    final List<_Volume> volumeList = volumes.toList(growable: false);
+    final Map<int, String> firsts = impliedFirstVolumeSeries(<BookSeriesKey?>[
+      for (final _Volume v in volumeList) v.key,
+    ]);
+    final Map<_Volume, String> seriesOf = <_Volume, String>{
+      for (int i = 0; i < volumeList.length; i++)
+        volumeList[i]: firsts[i] ?? volumeList[i].key.key,
+    };
     final Map<String, List<_Volume>> bySeries = <String, List<_Volume>>{};
-    for (final _Volume v in volumes) {
-      bySeries.putIfAbsent(v.key.key, () => <_Volume>[]).add(v);
+    for (final _Volume v in volumeList) {
+      bySeries.putIfAbsent(seriesOf[v]!, () => <_Volume>[]).add(v);
     }
     String? main;
     int best = 0;
@@ -590,7 +600,7 @@ class BookSeriesOrder {
     return _orderSeriesInPlace(
       members,
       _byMember,
-      (_Volume v) => v.key.key == mainKey,
+      (_Volume v) => seriesOf[v] == mainKey,
     );
   }
 }

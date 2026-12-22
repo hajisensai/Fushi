@@ -26,6 +26,7 @@ import 'package:fushi/src/anki/anki_auto_reposition.dart'
 import 'package:fushi/src/anki/auto_reposition_anki_repository.dart';
 import 'package:fushi/src/anki/mined_expression_cache.dart';
 import 'package:fushi/src/anki/mining_loudness.dart';
+import 'package:fushi/src/anki/mining_sentence_tts_repository.dart';
 import 'package:fushi/src/anki/mining_destination_choice_anki_repository.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mine_store.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mining_anki_repository.dart';
@@ -277,6 +278,7 @@ final class PairedHostBaseDeps {
 final class MiningLayerDeps {
   const MiningLayerDeps({
     this.audioPolicy,
+    this.sentenceTts,
     this.autoRepositionScheduler,
     this.pendingQueue,
     this.review,
@@ -288,6 +290,9 @@ final class MiningLayerDeps {
   final AnkiAutoRepositionScheduler Function(BaseAnkiRepository inner)?
   autoRepositionScheduler;
   final MiningAudioPolicy Function()? audioPolicy;
+
+  /// 没有原声的例句用所选声音生成音频（[MiningSentenceTtsRepository]）；null = 不接。
+  final MiningSentenceTtsDeps? sentenceTts;
   final PendingQueueLayerDeps? pendingQueue;
   final ReviewLayerDeps? review;
   final PairedHostBaseDeps? pairedHost;
@@ -316,12 +321,18 @@ BaseAnkiRepository buildMiningChain({
   final MiningAudioPolicy Function()? policy = deps.audioPolicy;
   BaseAnkiRepository prepare(BaseAnkiRepository inner) {
     // Forwarded cards arrive with their media prepared on the source device.
-    if (policy == null ||
-        (role != MiningChainRole.local &&
-            role != MiningChainRole.remoteControl)) {
+    if (role != MiningChainRole.local &&
+        role != MiningChainRole.remoteControl) {
       return inner;
     }
-    return MiningLoudnessRepository(inner: inner, policy: policy);
+    final BaseAnkiRepository leveled = policy == null
+        ? inner
+        : MiningLoudnessRepository(inner: inner, policy: policy);
+    // 生成的例句音频同样过一遍响度统一，所以包在它外面。
+    final MiningSentenceTtsDeps? sentenceTts = deps.sentenceTts;
+    return sentenceTts == null
+        ? leveled
+        : MiningSentenceTtsRepository(inner: leveled, deps: sentenceTts);
   }
 
   final BaseAnkiRepository chain = assembleMiningChain(

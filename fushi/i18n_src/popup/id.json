@@ -50,6 +50,7 @@
   "popup_advanced_mining_image_first_frame": "Frame pertama ${time}",
   "popup_advanced_mining_image_frame_back": "Frame sebelumnya",
   "popup_advanced_mining_image_frame_forward": "Frame berikutnya",
+  "popup_advanced_mining_image_frame_unavailable": "Tidak dapat mengambil bingkai ini",
   "popup_advanced_mining_image_last_frame": "Frame terakhir ${time}",
   "popup_advanced_mining_image_mode_animated": "Animasi",
   "popup_advanced_mining_image_mode_clip": "Klip video",

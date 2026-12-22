@@ -122,8 +122,46 @@ abstract interface class AiWireStreamAccumulator {
   /// 数据不是 JSON 抛 [FormatException]。
   bool add(AiSseEvent event);
 
+  /// 到目前为止收到的内容算怎么收尾（流结束时由调用层问一次）。
+  AiWireStreamEnd get end;
+
   /// 拼好的应答体，与这家非流式应答同形。
   Map<Object?, Object?> finish();
+}
+
+/// 一条流的收尾状态。传输层在应答写到一半时也可能**干净地**结束（代理超时、上游
+/// 掉线后网关照常收尾），不抛任何异常，只能从协议内容上看出来（BUG-6318）。
+enum AiWireStreamEnd {
+  /// 收到了这家协议的结束标记（OpenAI `finish_reason` / `[DONE]`、Anthropic
+  /// `stop_reason` / `message_stop`、Gemini `finishReason` / `blockReason`），
+  /// 工具参数也是整的。
+  marked,
+
+  /// 没有结束标记，但收到的内容本身看不出缺口。个别兼容端点从不发结束标记，所以
+  /// 单凭这一点不能判失败；同一端点以前发过标记时才是断流（调用层判）。
+  unmarked,
+
+  /// 内容自己就证明没写完：工具参数停在半截 JSON、内容块开了没关。
+  broken,
+}
+
+/// 流在应答写完之前就干净地结束了。调用层按传输失败（`network_error`，临时性、
+/// 会重试）处理。
+class AiWireStreamIncompleteException implements Exception {
+  const AiWireStreamIncompleteException();
+
+  @override
+  String toString() => 'AiWireStreamIncompleteException';
+}
+
+/// [raw] 是不是一份完整的 JSON（半截工具参数解不开）。
+bool isAiCompleteJson(String raw) {
+  try {
+    jsonDecode(raw);
+    return true;
+  } on FormatException {
+    return false;
+  }
 }
 
 /// 流里报的错（应答头已经是 200，错误跟在事件里）：按这家协议的错误类型折成等价

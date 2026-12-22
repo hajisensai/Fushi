@@ -1,0 +1,6 @@
+## BUG-6296 · 桌面应用外查词没选中文字或取词失败时没有任何提示
+- **报告**：2026-12-22（反馈 kf6HhxQC80、c0P2plmYVF，同一用户同一问题：点悬浮球「应用外查词」没有反应）
+- **真实性**：✅ 真 bug。悬浮球、热键、手柄、鼠标侧键都走 `GlobalLookupController.triggerSelectionLookup`，取不到文字时 `fushi/lib/src/lookup/global_lookup_controller.dart:1351` 只写 glog 就返回，界面没有任何变化。取词失败也落进同一个静默出口：macOS / Linux 的原生报错在 `selection_capture_ffi.dart:321` 被吞成 null；Windows 上源程序正占着剪贴板时，轮询里的一次读取异常（`selection_capture_ffi.dart:186`）让整次取词中断，选中了也查不到词，用户原来的剪贴板还停在被清空的状态。用户当时是没选中还是取词失败，反馈里没有信息可以确认。同类静默出口：悬浮球「剪贴板查词」剪贴板为空、「应用外查词」「截屏识字」覆盖窗没起来（`app_floating_ball_host.dart:983-1003,1052`）。
+- **[x] ① 已修复** — 取词结果分成三种：读到文字、没有选中（null）、失败（`SelectionCaptureException` 带原因）。没有选中和失败都在查词覆盖窗里（光标处、不抢前台）给一句提示，失败另写错误日志；没有覆盖窗的 Wayland 桌面落到主窗。剪贴板读不到时在原有时限内接着读，事务结束总会还原剪贴板。悬浮球上述几个静默出口走同一个提示。macOS 未授权辅助功能时，授权面板弹过之后的每次触发也给提示。
+- **[x] ② 已加自动化测试** — `fushi/test/lookup/global_lookup_source_strip_test.dart`（四个触发源没选中、取词失败、提示不留到下一张卡）、`fushi/test/lookup/selection_capture_gate_test.dart`（剪贴板被占用时接着读 / 报失败 / 还原）、`fushi/test/floating_ball/app_floating_ball_host_test.dart`（剪贴板为空、覆盖窗没起来）、`tools/browser-extension/popup-loading-state.test.js`（popup.js 画提示并转义）。
+- **备注**：目标程序不理会复制请求（例如以管理员身份运行）时，结果与没有选中无法区分，提示文案里给了改用剪贴板查词的办法。待真机补验：Windows / macOS / Linux 上提示卡的实际外观与位置。

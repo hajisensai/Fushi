@@ -1,5 +1,5 @@
 import 'package:fushi/src/lookup/sentence_extraction.dart'
-    show previousSentenceStart, sentenceBoundsAt;
+    show kSentenceDelimiters, kTrailingSentenceChars, sentenceBoundsAt;
 
 /// 漫画制卡例句截取范围。
 ///
@@ -33,13 +33,14 @@ typedef MangaMiningSentence = ({String sentence, int offset});
 
 /// 把漫画整句分组文本 [groupText] 按 [scope] 截成制卡例句。
 ///
-/// [tapOffset] / [tapLength] 是被点词在 [groupText] 里的区间（UTF-16）。[tapOffset] 为
-/// null（块没有字格 / 注音块 / 旧 payload）、[scope] 为 [MangaMiningSentenceScope.whole]
-/// 时保持整句。句读表与小说阅读器、查词页同一份（`sentenceBoundsAt`）。
+/// [tapOffset] 是被点字在 [groupText] 里的起点（UTF-16），句子边界只由它定：选词回传的
+/// `text` 是从点按处往后扫的一整段查询文本，不是命中的词，拿它的长度当词尾会越过半角
+/// `!` `?` 取到下一句（BUG-6305）。[tapOffset] 为 null（块没有字格 / 注音块 / 旧
+/// payload）、[scope] 为 [MangaMiningSentenceScope.whole] 时保持整句。句读表与小说阅读器、
+/// 查词页同一份（`sentenceBoundsAt`）。
 MangaMiningSentence cutMangaMiningSentence(
   String groupText,
   int? tapOffset,
-  int tapLength,
   MangaMiningSentenceScope scope,
 ) {
   if (scope == MangaMiningSentenceScope.whole ||
@@ -48,20 +49,18 @@ MangaMiningSentence cutMangaMiningSentence(
       tapOffset >= groupText.length) {
     return (sentence: groupText, offset: tapOffset ?? 0);
   }
-  final int tapEnd = (tapOffset + tapLength).clamp(tapOffset, groupText.length);
-  final ({int start, int end}) own = sentenceBoundsAt(
-    groupText,
-    tapOffset,
-    tapEnd,
-  );
-  int start = own.start;
-  int end = own.end;
+  int start = sentenceBoundsAt(groupText, tapOffset, tapOffset).start;
+  int end = _sentenceEndFrom(groupText, tapOffset);
   if (scope == MangaMiningSentenceScope.neighbors) {
     if (start > 0) {
-      start = previousSentenceStart(groupText, start);
+      int anchor = start - 1;
+      while (anchor > 0 && _isSentenceTail(groupText[anchor])) {
+        anchor--;
+      }
+      start = sentenceBoundsAt(groupText, anchor, anchor).start;
     }
     if (end < groupText.length) {
-      end = sentenceBoundsAt(groupText, end, end).end;
+      end = _sentenceEndFrom(groupText, end);
     }
   }
   final String raw = groupText.substring(start, end);
@@ -75,3 +74,16 @@ MangaMiningSentence cutMangaMiningSentence(
     offset: (tapOffset - start - lead).clamp(0, trimmed.length),
   );
 }
+
+/// 从 [from] 往后的句尾：气泡里常见的连用句末标点（`!?`、`...`）整串归这一句，不只取
+/// 第一个。
+int _sentenceEndFrom(String text, int from) {
+  int end = sentenceBoundsAt(text, from, from).end;
+  while (end < text.length && _isSentenceTail(text[end])) {
+    end++;
+  }
+  return end;
+}
+
+bool _isSentenceTail(String char) =>
+    kSentenceDelimiters.contains(char) || kTrailingSentenceChars.contains(char);

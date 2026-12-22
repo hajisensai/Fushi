@@ -14,6 +14,8 @@
   "lookup_after_mining_manga": "After creating a card in manga",
   "lookup_after_mining_music": "After creating a card in music",
   "lookup_after_mining_video": "After creating a card in videos",
+  "lookup_audio_duck_others": "Lower other audio during learning audio",
+  "lookup_audio_duck_others_hint": "Quiets other apps while a word pronunciation or review card audio plays, then restores them. Not applied while Fushi is playing an audiobook, video or music.",
   "lookup_audio_volume": "Lookup audio volume",
   "lookup_block_capture": "Block screen capture",
   "lookup_block_capture_hint": "Exclude the lookup overlay from screenshots, recordings and live streams.",
@@ -36,6 +38,7 @@
   "lookup_hover_leave_resume_hint": "Close the lookup popup and resume playback when the mouse leaves the subtitles and the popup",
   "lookup_idle_hint": "Type above, paste from the clipboard, or pick a recent word.",
   "lookup_idle_title": "Look up a word",
+  "lookup_overlay_unavailable": "The lookup window didn't start. Restart Fushi and try again.",
   "lookup_page_auto_show_keyboard": "Focus search when opening Lookup",
   "lookup_page_auto_show_keyboard_hint": "Focus the search box when opening the lookup page or clearing the query (shows the keyboard on phones)",
   "lookup_page_hide_keyboard": "Hide keyboard",
@@ -47,5 +50,9 @@
   "lookup_popup_ui_scale_hint": "Scales popup content and buttons on top of the app UI size; the popup window size is unchanged",
   "lookup_recent_searches": "Recent searches",
   "lookup_resume_restart_sentence": "Restart sentence after lookup",
-  "lookup_resume_restart_sentence_hint": "After the popup closes, replay from the start of the sentence containing the word"
+  "lookup_resume_restart_sentence_hint": "After the popup closes, replay from the start of the sentence containing the word",
+  "lookup_selection_empty_hint": "Select text in the other app, then try again. If it was already selected, that app doesn't let Fushi read it: copy the text and look up the clipboard instead.",
+  "lookup_selection_empty_title": "No text selected",
+  "lookup_selection_failed_clipboard_busy": "Another app is using the clipboard. Try again in a moment.",
+  "lookup_selection_failed_title": "Couldn't read the selected text"
 }

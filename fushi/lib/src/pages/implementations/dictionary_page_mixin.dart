@@ -44,6 +44,7 @@ import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
         DictionaryPopupRealmKeyWebView,
         DictionaryPopupWebViewState,
         OpenAdvancedMiningCallback,
+        PopupSentenceBridge,
         QueuedOverwriteReply,
         closePopupAfterAcceptedMine;
 import 'package:fushi/src/anki/advanced_mining_deck_section.dart';
@@ -62,6 +63,8 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 import 'package:fushi/src/srs/lookup_event_recorder.dart';
+import 'package:fushi/src/srs/srs_providers.dart'
+    show ensureSrsMiningTargetReadable;
 
 // 弹窗条目统一为共享的 [DictionaryPopupEntry]（见 dictionary_popup_controller.dart）；
 // 旧的 NestedPopupEntry / _PopupStackItem 两份重复类型已收口为它一个。
@@ -480,6 +483,12 @@ mixin DictionaryPageMixin {
     // 本 mixin 没有 State 的 mounted 语义可借（mounted 是抽象成员），按 lint 的要求
     // 用 BuildContext 自己的 mounted 判断跨 await 之后还能不能弹窗。
     final BuildContext dialogContext = context;
+    // BUG-6276：卡落进本机复习而复习库在换代途中时不开窗，出与制卡失败同一条提示（「打开复习」）。
+    // 远端制卡（popupResourceSource）落在另一台机器上，不看本机的库。
+    if (popupResourceSource == null &&
+        (!await ensureSrsMiningTargetReadable(ref) || !dialogContext.mounted)) {
+      return;
+    }
     // BUG-797：对话框期间把弹窗 WebView 停靠屏外，否则原生平台视图盖住对话框。
     await runWithLookupPopupHidden<void>(() async {
       final AdvancedMiningDeckSection? deck =
@@ -520,6 +529,7 @@ mixin DictionaryPageMixin {
           wordAudio: expression.isEmpty
               ? null
               : buildAdvancedMiningWordAudioSection(
+                  initialChoice: wordAudio.choice,
                   listChoices: () async =>
                       await webViewKey.webViewState?.listWordAudioChoices(
                         wordAudio,
@@ -1167,10 +1177,34 @@ mixin DictionaryPageMixin {
     return repo.openWordInAnki(expression, reading);
   }
 
-  /// 「复制当前句」的车道入口（与 reader 车道 [BaseSourcePageState.onCopySentenceFromPopup]
-  /// 对称）：回传本表面宿主级查词语境 [favoriteLookupContext] 的那一句，没有就空串。
-  Future<String> onCopySentenceFromPopup() async =>
-      favoriteLookupContext?.sentence ?? '';
+  /// 本次查词出自的那一句原文（弹窗栈最底层的语境）。默认取收藏语境
+  /// [favoriteLookupContext]；句子另有来源、又不想改变收藏行为的宿主只覆写这一个，
+  /// 逐层取句（[sentenceForPopupLayer]）不必各抄一份。没有句子返回 null 或空串。
+  @protected
+  String? get popupBaseSentence => favoriteLookupContext?.sentence;
+
+  /// 第 [index] 层弹窗的当前句：「复制当前句」与目录里「和原句有关」的标记共用。这一层
+  /// 的词是从释义正文点出来的，就是被点处那一句（[DictionaryPopupEntry.contextSentence]），
+  /// 否则是 [popupBaseSentence]。
+  @protected
+  String? sentenceForPopupLayer(
+    int index,
+    DictionaryPopupController controller,
+  ) {
+    final String nested = index < controller.entries.length
+        ? controller.entries[index].contextSentence.trim()
+        : '';
+    return nested.isNotEmpty ? nested : popupBaseSentence;
+  }
+
+  /// 第 [index] 层「复制当前句」的回调；这一层没有句子时为 null，弹窗不画按钮。
+  @protected
+  Future<String> Function()? copySentenceHandlerForLayer(
+    int index,
+    DictionaryPopupController controller,
+  ) => PopupSentenceBridge.copyHandlerOf(
+    () => sentenceForPopupLayer(index, controller),
+  );
 
   /// 把一次成功制卡计入统计（按 [dictionarySourceType]）。
   ///
@@ -1715,7 +1749,7 @@ mixin DictionaryPageMixin {
           onQueueOverwrite: (Map<String, String> fields) =>
               onQueueOverwrite(miningFieldsForLayer(index, controller, fields)),
           onOpenInAnki: onOpenInAnki,
-          onCopySentence: onCopySentenceFromPopup,
+          onCopySentence: copySentenceHandlerForLayer(index, controller),
           onFavoriteEntry: onFavoriteEntry,
           onFavoriteCheck: onFavoriteCheck,
           // TODO-270 E：支持草稿的表面（视频覆写 [onAppendSentenceToDraft] 返回非空）

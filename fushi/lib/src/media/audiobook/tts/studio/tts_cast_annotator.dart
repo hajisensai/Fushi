@@ -77,7 +77,7 @@ Future<TtsCast> annotateTtsCast({
   if (provider == null) throw const TtsCastAnnotateFailure('no_ai_provider');
 
   final TtsCastStore store = ttsCastStoreFor(appModel);
-  final TtsCast cast = await store.load(bookKey);
+  TtsCast cast = await store.load(bookKey);
   final SeriesCastProfile? series = await loadTtsSeriesProfile(
     appModel,
     bookKey,
@@ -126,14 +126,23 @@ Future<TtsCast> annotateTtsCast({
   }
 
   try {
-    await runTtsCastPasses(
+    cast = await runTtsCastPasses(
       cast: cast,
       bySection: bySection,
       todo: todo,
       settings: await SettingMap.load(),
       substitutions: series?.substitutions ?? const <CastTextSubstitution>[],
       ask: ask,
-      save: () => store.save(bookKey, cast),
+      commit: (void Function(TtsCast target) apply) async {
+        final TtsCast updated = await store.update(bookKey, (TtsCast fresh) {
+          seedTtsRosterFromSeries(fresh, series);
+          _seedRosterFromLines(fresh);
+          apply(fresh);
+        });
+        updated.series = series?.voices;
+        cast = updated;
+        return updated;
+      },
       onProgress: onProgress,
       isCancelled: () => isCancelled,
       onPhase: onPhase,

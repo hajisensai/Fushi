@@ -2098,6 +2098,7 @@ final Provider<SrsSoundPlayer> srsSoundPlayerProvider =
           (String path) => DesktopAudioPlayback.playFile(
             path,
             volume: ref.read(srsReviewVolumeProvider),
+            learning: true,
           ),
     );
 

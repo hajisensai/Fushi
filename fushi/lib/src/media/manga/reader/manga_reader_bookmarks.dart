@@ -124,6 +124,7 @@ Future<void> showMangaBookmarkSheet({
   required Bookmark? Function(List<Bookmark> bookmarks) onScreen,
   required Future<void> Function(Bookmark? existing) toggleCurrent,
   required Future<void> Function(Bookmark bookmark) onDelete,
+  required Future<void> Function(Bookmark bookmark) onEdit,
   required void Function(Bookmark bookmark) onSelect,
   required String Function(Bookmark bookmark) titleOf,
   required ImageProvider? Function(Bookmark bookmark) thumbnailOf,
@@ -136,6 +137,7 @@ Future<void> showMangaBookmarkSheet({
     onScreen: onScreen,
     toggleCurrent: toggleCurrent,
     onDelete: onDelete,
+    onEdit: onEdit,
     onSelect: (Bookmark bookmark) {
       Navigator.of(sheetContext).pop();
       onSelect(bookmark);
@@ -153,6 +155,7 @@ class MangaBookmarkPanel extends StatefulWidget {
     required this.onScreen,
     required this.toggleCurrent,
     required this.onDelete,
+    required this.onEdit,
     required this.onSelect,
     required this.onClose,
     required this.titleOf,
@@ -163,8 +166,13 @@ class MangaBookmarkPanel extends StatefulWidget {
   final Bookmark? Function(List<Bookmark> bookmarks) onScreen;
   final Future<void> Function(Bookmark? existing) toggleCurrent;
   final Future<void> Function(Bookmark bookmark) onDelete;
+
+  /// 编辑这条书签的标题 / 备注（弹框与写库都归宿主）。
+  final Future<void> Function(Bookmark bookmark) onEdit;
   final void Function(Bookmark bookmark) onSelect;
   final VoidCallback onClose;
+
+  /// 自动标题（章名 / 页码）；用户起过标题的书签显示用户标题，自动标题移到副标题。
   final String Function(Bookmark bookmark) titleOf;
   final ImageProvider? Function(Bookmark bookmark) thumbnailOf;
 
@@ -203,6 +211,16 @@ class _MangaBookmarkPanelState extends State<MangaBookmarkPanel> {
     final MaterialLocalizations l10n = MaterialLocalizations.of(context);
     return '${l10n.formatShortDate(at)} '
         '${l10n.formatTimeOfDay(TimeOfDay.fromDateTime(at))}';
+  }
+
+  /// 副标题：（改过名时的）自动标题 · 创建时间，换行接备注。
+  String _subtitle(BuildContext context, Bookmark bookmark) {
+    final String meta = <String>[
+      if (bookmark.customTitle != null) widget.titleOf(bookmark),
+      _createdAt(context, bookmark.createdAt),
+    ].join(' · ');
+    final String? note = bookmark.note;
+    return note == null ? meta : '$meta\n$note';
   }
 
   @override
@@ -245,11 +263,14 @@ class _MangaBookmarkPanelState extends State<MangaBookmarkPanel> {
                   key: ValueKey<String>(
                     'manga_bookmark_${items[i].id ?? items[i].createdAt.millisecondsSinceEpoch}',
                   ),
-                  title: widget.titleOf(items[i]),
-                  subtitle: _createdAt(context, items[i].createdAt),
+                  title: items[i].customTitle ?? widget.titleOf(items[i]),
+                  subtitle: _subtitle(context, items[i]),
                   thumbnail: widget.thumbnailOf(items[i]),
                   current: identical(items[i], here),
                   onTap: () => widget.onSelect(items[i]),
+                  onEdit: _busy
+                      ? null
+                      : () => unawaited(_run(() => widget.onEdit(items[i]))),
                   onDelete: _busy
                       ? null
                       : () => unawaited(_run(() => widget.onDelete(items[i]))),
@@ -285,7 +306,7 @@ class _MangaBookmarkPanelState extends State<MangaBookmarkPanel> {
   }
 }
 
-/// 一行书签：缩略图（取不到画书签图标）+ 标题 / 创建时间 + 删除。当前屏的书签
+/// 一行书签：缩略图（取不到画书签图标）+ 标题 / 创建时间 / 备注 + 编辑、删除。当前屏的书签
 /// 行按列表选中态高亮。
 class _BookmarkRow extends StatelessWidget {
   const _BookmarkRow({
@@ -295,6 +316,7 @@ class _BookmarkRow extends StatelessWidget {
     required this.thumbnail,
     required this.current,
     required this.onTap,
+    required this.onEdit,
     required this.onDelete,
   });
 
@@ -303,6 +325,7 @@ class _BookmarkRow extends StatelessWidget {
   final ImageProvider? thumbnail;
   final bool current;
   final VoidCallback onTap;
+  final VoidCallback? onEdit;
   final VoidCallback? onDelete;
 
   @override
@@ -342,12 +365,24 @@ class _BookmarkRow extends StatelessWidget {
         title: Text(title),
         titleMaxLines: 2,
         subtitle: Text(subtitle),
+        // 备注是用户自己写的，在书签面板里给足行数。
+        subtitleMaxLines: 12,
         selected: current,
         onTap: onTap,
-        trailing: FushiIconButtonControl(
-          tooltip: t.reader_bookmark_delete,
-          icon: const FushiIcon(FushiIcons.delete),
-          onPressed: onDelete,
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            FushiIconButtonControl(
+              tooltip: t.reader_bookmark_edit,
+              icon: const FushiIcon(FushiIcons.edit),
+              onPressed: onEdit,
+            ),
+            FushiIconButtonControl(
+              tooltip: t.reader_bookmark_delete,
+              icon: const FushiIcon(FushiIcons.delete),
+              onPressed: onDelete,
+            ),
+          ],
         ),
       ),
     );

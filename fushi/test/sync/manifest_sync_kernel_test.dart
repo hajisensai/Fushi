@@ -15,11 +15,13 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_module_gate.dart';
 import 'package:fushi/src/sync/sync_orchestrator.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
+import 'package:fushi/src/updates/update_feed_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/sync/aggregate_peer_snapshot_cache.dart';
 import 'package:fushi_engine/sync/kinds/host_capability.dart';
@@ -27,6 +29,7 @@ import 'package:fushi_engine/sync/kinds/manifest_kind.dart';
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:fushi_engine/sync/sync_manifest_codec.dart';
+import 'package:fushi_engine/updates/update_feed_kind.dart';
 import 'package:path/path.dart' as p;
 
 import 'fake_asset_store.dart';
@@ -213,8 +216,33 @@ Future<void> _seed(
       await _seedBook(a, 'novel');
       await _seedBook(b, 'novel');
       await a.setEpubBookCompleted('novel', DateTime.now());
+    case NoticeStatesManifestKind():
+      final UpdateFeedService feed = await _feed(a);
+      await feed.publish(_newChapter);
+      await feed.markAllSeen();
+    case VideoArchiveMarksManifestKind():
+      await a.upsertVideoBook(
+        VideoBooksCompanion.insert(
+          bookUid: 'video/gone',
+          title: 'gone',
+          videoPath: StoredPath.external('https://x/gone.mkv'),
+        ),
+      );
+      await a.markVideoBooksArchived(<String>['video/gone'], 5, share: true);
   }
 }
+
+Future<UpdateFeedService> _feed(FushiDatabase db) async {
+  final PreferencesRepository prefs = PreferencesRepository(db);
+  await prefs.loadFromDb();
+  return UpdateFeedService(database: db, prefs: prefs);
+}
+
+const UpdateFeedDraft _newChapter = UpdateFeedDraft(
+  kind: UpdateFeedKind.mangaChapter,
+  targetKey: 'mihon-abc|/ch/1',
+  title: '漫画',
+);
 
 /// [kind] 的同步基线（只在整轮读全时推进）；LWW / 在线源条目没有基线，为 null。
 Future<int>? _baselineOf(
@@ -228,7 +256,9 @@ Future<int>? _baselineOf(
   TagsManifestKind() ||
   MediaLinksManifestKind() ||
   OnlineLibraryManifestKind() ||
-  BookFinishMarksManifestKind() => null,
+  BookFinishMarksManifestKind() ||
+  NoticeStatesManifestKind() ||
+  VideoArchiveMarksManifestKind() => null,
 };
 
 void main() {
@@ -295,7 +325,7 @@ void main() {
     await work.delete(recursive: true);
   });
 
-  test('五个清单类种类都在登记表上', () {
+  test('六个清单类种类都在登记表上', () {
     expect(
       kManifestKinds.map((ManifestKind<CanonicalJsonManifest> k) => k.id),
       unorderedEquals(<SyncKindId>[
@@ -304,6 +334,8 @@ void main() {
         SyncKindId.tags,
         SyncKindId.mediaLinks,
         SyncKindId.bookFinishMarks,
+        SyncKindId.noticeStates,
+        SyncKindId.videoArchiveMarks,
       ]),
     );
   });
@@ -555,6 +587,49 @@ void main() {
       expect(countA.writes.where(kTagsManifestKind.isFileName), isEmpty);
       expect(countB.writes.where(kTagsManifestKind.isFileName), isEmpty);
     });
+  });
+
+  group('通知的已读 / 清除状态（反馈 Zb7o3jYFLb）', () {
+    const Set<SyncKindId> notices = <SyncKindId>{SyncKindId.noticeStates};
+
+    Future<void> roundTrip(SyncRemote Function() backend) async {
+      final FushiDatabase desk = memDb();
+      final FushiDatabase phone = memDb();
+      final UpdateFeedService deskFeed = await _feed(desk);
+      final UpdateFeedService phoneFeed = await _feed(phone);
+      await deskFeed.publish(_newChapter);
+      await phoneFeed.publish(_newChapter);
+
+      // 桌面看过 → 手机上的同一条变已读。
+      await deskFeed.markAllSeen();
+      expect((await run(desk, backend(), 'desk', notices)).errors, isEmpty);
+      final SyncRunReport seen = await run(phone, backend(), 'phone', notices);
+      expect(seen.errors, isEmpty, reason: seen.errors.join(' | '));
+      expect(seen.noticeStatesApplied, 1);
+      expect(seen.needsLocalLibraryRefresh, isFalse);
+      expect(await phoneFeed.unseenTotal(), 0);
+      expect(await phoneFeed.entries(), hasLength(1));
+
+      // 手机清掉 → 桌面跟着清掉，桌面下一轮检查也不再投递回来。
+      await phoneFeed.clear();
+      await run(phone, backend(), 'phone', notices);
+      await run(desk, backend(), 'desk', notices);
+      expect(await deskFeed.entries(), isEmpty);
+      expect((await deskFeed.publish(_newChapter)).hasNew, isFalse);
+      expect(await deskFeed.entries(), isEmpty);
+
+      expect(
+        (await run(phone, backend(), 'phone', notices)).noticeStatesApplied,
+        0,
+      );
+    }
+
+    test('互联：一边看过 / 清掉，另一边跟上', () async {
+      final _HostState host = _HostState(memDb());
+      await roundTrip(() => _MemoryHost(host));
+    });
+
+    test('文件箱：同上', () => roundTrip(() => FakeSyncBackend(store)));
   });
 
   group('书的读完标记（BUG-5948）', () {

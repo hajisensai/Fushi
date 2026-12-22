@@ -132,11 +132,7 @@ class AnkiBoxLanding {
   /// 否则认领被写回去、再也没人撤。
   Future<void> revokeClaim() => _queued(() async {
     final String ns = await _assets.ensureNamespace(PendingMineRelay.namespace);
-    final AssetEntry? mine = await _assets.findAsset(
-      ns,
-      'landing.$_deviceId.json',
-    );
-    if (mine != null) await _assets.deleteAsset(mine.id);
+    await _assets.deleteAssetsNamed(ns, 'landing.$_deviceId.json');
   });
 
   PendingMineRelay _relay() => PendingMineRelay(

@@ -6,6 +6,8 @@ library;
 
 import 'dart:ui' as ui;
 
+import 'package:fushi_engine/media/music/music_cover_source.dart'
+    show musicCoverSourceOrNull;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
@@ -127,12 +129,18 @@ class UrlBackgroundScene extends LyricVisualizerBackgroundScene {
         tuning.choice(UrlBackgroundKeys.source, kUrlBackgroundSourceImages) ==
         kUrlBackgroundSourceLink;
     if (_useLink) {
-      _pack.select(coverPath: null);
-      _link.load(urlBackgroundLinkOf(tuning.text(UrlBackgroundKeys.url, '')));
+      _pack.select(cover: null);
+      _link.load(
+        musicCoverSourceOrNull(
+          coverPath: urlBackgroundLinkOf(
+            tuning.text(UrlBackgroundKeys.url, ''),
+          ),
+        ),
+      );
     } else {
       _link.load(null);
       _pack.select(
-        coverPath: null,
+        cover: null,
         pack: tuning.assetPack(UrlBackgroundKeys.imagePack, 'default'),
         preferPack: true,
       );

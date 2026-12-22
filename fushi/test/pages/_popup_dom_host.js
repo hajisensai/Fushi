@@ -65,6 +65,14 @@ function makeTextNode(text) {
     childNodes: [],
     children: [],
     remove() { detach(this); },
+    // 同 DOM Text.splitText：原节点留 [0,offset)，新节点接在其后成为兄弟。
+    splitText(offset) {
+      const tail = makeTextNode(this.textContent.slice(offset));
+      this.textContent = this.textContent.slice(0, offset);
+      const parent = this.parentNode;
+      if (parent) adopt(parent, tail, parent.childNodes.indexOf(this) + 1);
+      return tail;
+    },
     replaceWith(...nodes) { replaceNode(this, nodes); },
     get nextSibling() { return sibling(this, 1); },
     get previousSibling() { return sibling(this, -1); },

@@ -444,13 +444,28 @@ class _IrodoriLocalPageState extends State<IrodoriLocalPage>
         ? _installFailureText(installer.failure)
         : null;
     final bool modelMissing = !busy && _engine.environmentReady;
+    // 装过、但环境要重建（app 升级换了清单 / 环境经目录链接找解释器，BUG-6286）：
+    // 「下载并安装」就是修复，模型不重下。
+    final bool needsRepair =
+        !busy &&
+        switch (_engine.environmentIssue) {
+          IrodoriEnvironmentIssue.outdated ||
+          IrodoriEnvironmentIssue.linkedInterpreter => true,
+          IrodoriEnvironmentIssue.missing || null => false,
+        };
     return <Widget>[
       Padding(
         padding: const EdgeInsets.only(bottom: 12),
         child: FushiInlineNotice(
-          key: const ValueKey<String>('irodori-local-intro'),
-          severity: FushiNoticeSeverity.info,
-          message: modelMissing
+          key: ValueKey<String>(
+            needsRepair ? 'irodori-local-repair' : 'irodori-local-intro',
+          ),
+          severity: needsRepair
+              ? FushiNoticeSeverity.warning
+              : FushiNoticeSeverity.info,
+          message: needsRepair
+              ? t.audiobook_tts_irodori_local_environment_repair
+              : modelMissing
               ? t.audiobook_tts_irodori_local_model_missing
               : t.audiobook_tts_irodori_local_intro,
         ),

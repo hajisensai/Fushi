@@ -60,7 +60,17 @@ void main() {
   });
 
   group('recentBookGroupFirstVolume', () {
-    test('解析不出卷号的沉底；卷号相同取较新加入的（列表在前的）', () {
+    test('没写卷号的第 1 卷在第 2 卷前（反馈 vnlIdau7AL）', () {
+      final List<({MediaItem item, String title})> group =
+          <({MediaItem item, String title})>[
+            _vol('志乃と恋 3'),
+            _vol('志乃と恋 2'),
+            _vol('志乃と恋'),
+          ];
+      expect(recentBookGroupFirstVolume(group).item, same(group[2].item));
+    });
+
+    test('番外沉底；卷号相同取较新加入的（列表在前的）', () {
       final List<({MediaItem item, String title})> group =
           <({MediaItem item, String title})>[
             _vol('志乃と恋 外伝'),

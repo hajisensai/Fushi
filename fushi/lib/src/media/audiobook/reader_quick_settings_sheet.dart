@@ -29,6 +29,7 @@ import 'package:fushi/src/pages/implementations/book_css_editor_page.dart';
 import 'package:fushi/src/reader/reader_audiobook_panel.dart';
 import 'package:fushi/src/reader/reader_page_spread.dart';
 import 'package:fushi/src/reader/lyrics_cue_search.dart';
+import 'package:fushi/src/reader/bookmark_edit_dialog.dart';
 import 'package:fushi/src/reader/favorite_highlight_color_dot.dart';
 import 'package:fushi/src/reader/highlight_stroke_preview.dart';
 import 'package:fushi/src/reader/highlight_stroke_style.dart';
@@ -134,6 +135,7 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
     this.openPositionJump = false,
     this.onAddBookmark,
     this.onDeleteBookmark,
+    this.onEditBookmark,
     this.onJumpToBookmark,
     this.bookmarkChapterLabel,
     this.showMediaNotification = true,
@@ -224,7 +226,7 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
   final Future<void> Function(FavoriteSentence fav)? onPlayFavorite;
 
   /// 本书书签（导航面板「收藏」页的「书签」段；面板内按创建时间倒序显示）。页面
-  /// 在整个面板会话里持有这份列表并在 [onAddBookmark] / [onDeleteBookmark] 里同步
+  /// 在整个面板会话里持有这份列表并在 [onAddBookmark] / [onDeleteBookmark] / [onEditBookmark] 里同步
   /// 写回，面板按种类重建本组件时据此恢复最新状态。
   final List<Bookmark> bookmarks;
 
@@ -244,6 +246,11 @@ class ReaderQuickSettingsSheet extends StatefulWidget {
   /// 稳定 uid）时整段书签不出现，「收藏」页只显示收藏句（旧形态）。
   final Future<Bookmark?> Function()? onAddBookmark;
   final Future<void> Function(Bookmark bookmark)? onDeleteBookmark;
+
+  /// 把编辑框交回的标题 / 备注落库，返回改后的书签（没写成为 null）。为 null 时书签行
+  /// 不出「编辑」。
+  final Future<Bookmark?> Function(Bookmark bookmark, BookmarkTextEdit edit)?
+  onEditBookmark;
   final Future<void> Function(Bookmark bookmark)? onJumpToBookmark;
 
   /// 书签行标题（章节名，按阅读器的目录反查）；null 时用书签存的 [Bookmark.label]。
@@ -497,6 +504,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
       if (!mounted) return;
       final Bookmark? existing = _currentPageBookmark;
       if (existing != null) {
+        if (!await confirmBookmarkRemoval(context, existing)) return;
         await widget.onDeleteBookmark?.call(existing);
         if (!mounted) return;
         setState(() {
@@ -523,7 +531,26 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
     }
   }
 
+  /// 编辑书签的标题 / 备注（不动位置）；改后的书签原位换进本地镜像。
+  Future<void> _editBookmark(Bookmark bookmark) async {
+    final BookmarkTextEdit? edit = await showBookmarkEditDialog(
+      context: context,
+      bookmark: bookmark,
+      autoTitle: _bookmarkAutoTitle(bookmark),
+    );
+    if (edit == null || !mounted) return;
+    final Bookmark? saved = await widget.onEditBookmark?.call(bookmark, edit);
+    if (saved == null || !mounted) return;
+    setState(() {
+      _bookmarks = <Bookmark>[
+        for (final Bookmark b in _bookmarks) identical(b, bookmark) ? saved : b,
+      ];
+      if (identical(_addedPageBookmark, bookmark)) _addedPageBookmark = saved;
+    });
+  }
+
   Future<void> _deleteBookmark(Bookmark bookmark) async {
+    if (!await confirmBookmarkRemoval(context, bookmark)) return;
     await widget.onDeleteBookmark?.call(bookmark);
     if (!mounted) return;
     setState(() {
@@ -1067,7 +1094,15 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                     'in_book_bookmark_${bookmark.id ?? bookmark.createdAt.millisecondsSinceEpoch}',
                   ),
                   title: _bookmarkTitle(bookmark),
+                  note: bookmark.note,
                   meta: _bookmarkMetaLabel(bookmark, fmt),
+                  // 正文批注不走书签编辑（它的内容整段在 label 里，见
+                  // [isReaderAnnotation]）。
+                  onEdit:
+                      widget.onEditBookmark == null ||
+                          isReaderAnnotation(bookmark.label)
+                      ? null
+                      : () => unawaited(_editBookmark(bookmark)),
                   onJump: widget.onJumpToBookmark == null
                       ? null
                       : () async {
@@ -1085,16 +1120,23 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
   String _bookmarkTitle(Bookmark bookmark) {
     // 选区批注以多行书签标题持久化，章节重命名不能覆盖用户写的内容。
     if (isReaderAnnotation(bookmark.label)) return bookmark.label;
+    return bookmark.customTitle ?? _bookmarkAutoTitle(bookmark);
+  }
+
+  /// 没改过名时显示的标题：现查的章节名，查不到用存下的 label。
+  String _bookmarkAutoTitle(Bookmark bookmark) {
     final String? resolved = widget.bookmarkChapterLabel?.call(bookmark);
     if (resolved != null && resolved.isNotEmpty) return resolved;
     return bookmark.label.isEmpty ? t.untitled_chapter : bookmark.label;
   }
 
-  /// 书签行副标题：「第 N/M 页 · 时间」（连续模式没有页码，只报时间）。
+  /// 书签行副标题：「第 N/M 页 · 时间」（连续模式没有页码，只报时间）。改过名的书签
+  /// 前面补上章节名——标题里已经看不出它在哪一章。
   String _bookmarkMetaLabel(Bookmark bookmark, DateFormat fmt) {
     final int? page = bookmark.pageInChapter;
     final int? total = bookmark.totalPagesInChapter;
     return <String>[
+      if (bookmark.customTitle != null) _bookmarkAutoTitle(bookmark),
       if (page != null)
         t.reader_bookmark_page_label(
           page: total != null && total > 0 ? '$page/$total' : '$page',
@@ -3562,18 +3604,23 @@ class _InBookFavoriteRow extends StatelessWidget {
   }
 }
 
-/// 书签行：引文卡（正文 = 章节名，元信息 = 页码 · 时间）；整卡点击跳转，右下删除。
+/// 书签行：引文卡（正文 = 标题，下接备注，元信息 = 页码 · 时间）；整卡点击跳转，右下
+/// 编辑 / 删除。
 class _InBookBookmarkRow extends StatelessWidget {
   const _InBookBookmarkRow({
     required this.title,
     required this.meta,
     required this.onDelete,
+    this.note,
+    this.onEdit,
     this.onJump,
     super.key,
   });
 
   final String title;
+  final String? note;
   final String meta;
+  final VoidCallback? onEdit;
   final VoidCallback? onJump;
   final VoidCallback onDelete;
 
@@ -3582,10 +3629,20 @@ class _InBookBookmarkRow extends StatelessWidget {
     return ReaderQuoteCard(
       text: title,
       maxLines: isReaderAnnotation(title) ? null : 2,
+      note: note,
       meta: meta,
       onTap: onJump,
       focusIdPrefix: 'reader-bookmark',
       actions: <Widget>[
+        if (onEdit != null) ...<Widget>[
+          _InBookIconButton(
+            materialIcon: FushiIcons.edit,
+            cupertinoIcon: CupertinoIcons.pencil,
+            tooltip: t.reader_bookmark_edit,
+            onPressed: onEdit!,
+          ),
+          SizedBox(width: FushiDesignTokens.of(context).spacing.gap),
+        ],
         _InBookIconButton(
           materialIcon: FushiIcons.delete,
           cupertinoIcon: CupertinoIcons.delete,

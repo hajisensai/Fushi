@@ -313,6 +313,29 @@ void main() {
     expect(host.played, <String>['猫/ねこ']);
   });
 
+  testWidgets('BUG-6307: a layer without a sentence gets no copy button', (
+    WidgetTester tester,
+  ) async {
+    final (_HostState host, _) = await pump(tester);
+    Future<DictionaryPopupLayer> open(String sentence) async {
+      await host.pushNestedPopup(
+        query: '猫',
+        selectionRect: const Rect.fromLTWH(10, 10, 4, 4),
+        controller: host.controller,
+        replaceStack: true,
+        contextSentence: sentence,
+      );
+      await tester.pump();
+      return tester.widget<DictionaryPopupLayer>(
+        find.byType(DictionaryPopupLayer),
+      );
+    }
+
+    expect((await open('')).onCopySentence, isNull);
+    expect(await (await open(' 猫がいる。 ')).onCopySentence?.call(), '猫がいる。');
+    await tester.pump(const Duration(seconds: 2));
+  });
+
   testWidgets('every popup layer receives the injected resource source', (
     WidgetTester tester,
   ) async {

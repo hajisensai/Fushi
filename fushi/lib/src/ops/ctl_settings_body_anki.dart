@@ -15,6 +15,7 @@ import 'package:fushi/src/anki/lapis_style_editor_page.dart'
     show LapisVisualEditorResult, applyLapisVisualEditorResult;
 import 'package:fushi/src/anki/lapis_template_service.dart';
 import 'package:fushi/src/ops/ctl_settings_body_items.dart';
+import 'package:fushi/src/ops/ctl_write_outcome.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
@@ -916,7 +917,7 @@ Future<Object?> _fetchConfiguration(
   // （canMineCards）作为字段交回去，由调用方决定要不要 run create_lapis。
   await vm.fetchConfiguration();
   final AnkiUiState state = c.ref.read(ankiViewModelProvider);
-  return <String, Object?>{
+  return ctlWriteOutcome(<String, Object?>{
     'configured': state.isConfigured,
     'error': state.errorMessage,
     'decks': <String>[for (final AnkiDeck d in state.availableDecks) d.name],
@@ -924,7 +925,7 @@ Future<Object?> _fetchConfiguration(
       for (final AnkiNoteType n in state.availableNoteTypes) n.name,
     ],
     'canMineCards': state.settings.canMineCards,
-  };
+  }, failed: state.errorMessage != null);
 }
 
 Future<Object?> _createLapis(
@@ -932,7 +933,7 @@ Future<Object?> _createLapis(
   Map<String, String> args,
 ) async {
   final LapisSetupResult result = await _vm(c).createLapisSetup();
-  return <String, Object?>{
+  return ctlWriteOutcome(<String, Object?>{
     'outcome': result.outcome.name,
     'message': switch (result.outcome) {
       LapisSetupOutcome.created => t.anki_create_lapis_success,
@@ -943,7 +944,7 @@ Future<Object?> _createLapis(
       LapisSetupOutcome.superseded => t.anki_create_lapis_superseded,
     },
     if (result.code != null) 'code': result.code,
-  };
+  }, failed: result.outcome == LapisSetupOutcome.failed);
 }
 
 Future<Object?> _pendingMineLanding(
@@ -963,11 +964,16 @@ Future<Object?> _repairPort(SettingsContext c, Map<String, String> args) async {
     _vm(c),
     _cfg(c),
   );
-  return <String, Object?>{
-    'port': outcome.port,
-    'addonConfigUpdated': outcome.status == AnkiConnectPortWriteStatus.updated,
-    'message': ankiPortRepairMessage(outcome),
-  };
+  return ctlWriteOutcome(
+    <String, Object?>{
+      'port': outcome.port,
+      'addonConfigUpdated':
+          outcome.status == AnkiConnectPortWriteStatus.updated,
+      'message': ankiPortRepairMessage(outcome),
+    },
+    failed: outcome.port == null,
+    partial: outcome.status != AnkiConnectPortWriteStatus.updated,
+  );
 }
 
 Future<Object?> _installAddon(
@@ -975,10 +981,10 @@ Future<Object?> _installAddon(
   Map<String, String> args,
 ) async {
   final AnkiAddonInstallResult result = await AnkiConnectInstaller.install();
-  return <String, Object?>{
+  return ctlWriteOutcome(<String, Object?>{
     'status': result.status.name,
     'message': ankiAddonInstallMessage(result),
-  };
+  }, failed: result.status != AnkiAddonInstallStatus.handedToAnki);
 }
 
 Future<Object?> _detectExecutable(
@@ -986,10 +992,10 @@ Future<Object?> _detectExecutable(
   Map<String, String> args,
 ) async {
   final String? detected = await detectAndStoreAnkiExecutable(_vm(c));
-  return <String, Object?>{
+  return ctlWriteOutcome(<String, Object?>{
     'executable': detected,
     'message': detected ?? t.anki_desktop_executable_detect_failed,
-  };
+  }, failed: detected == null);
 }
 
 Future<Object?> _launchDesktop(
@@ -1000,10 +1006,15 @@ Future<Object?> _launchDesktop(
     _vm(c),
     _cfg(c),
   );
-  return <String, Object?>{
-    'status': result.status.name,
-    'message': ankiLaunchMessage(result),
-  };
+  return ctlWriteOutcome(
+    <String, Object?>{
+      'status': result.status.name,
+      'message': ankiLaunchMessage(result),
+    },
+    failed:
+        result.status != AnkiDesktopLaunchStatus.launched &&
+        result.status != AnkiDesktopLaunchStatus.alreadyRunning,
+  );
 }
 
 // 重排 ────────────────────────────────────────────────────────────────────────
@@ -1187,15 +1198,19 @@ Future<Object?> _repositionRun(
   final AnkiRepositionOutcome outcome = await _withRepositionSupport(
     () => runner.apply(plan),
   );
-  return <String, Object?>{
-    ..._planSummary(plan),
-    'written': outcome.written,
-    'skipped': outcome.skipped,
-    'failed': outcome.failures.length,
-    if (outcome.failures.isNotEmpty)
-      'firstError': outcome.failures.values.first,
-    'snapshot': outcome.snapshot?.path,
-  };
+  return ctlBatchOutcome(
+    <String, Object?>{
+      ..._planSummary(plan),
+      'written': outcome.written,
+      'skipped': outcome.skipped,
+      'failed': outcome.failures.length,
+      if (outcome.failures.isNotEmpty)
+        'firstError': outcome.failures.values.first,
+      'snapshot': outcome.snapshot?.path,
+    },
+    done: outcome.written,
+    failed: outcome.failures.length,
+  );
 }
 
 Future<Object?> _repositionUndo(
@@ -1211,14 +1226,18 @@ Future<Object?> _repositionUndo(
   final AnkiRepositionUndoOutcome outcome = await _withRepositionSupport(
     () => runner.undo(snapshot),
   );
-  return <String, Object?>{
-    'deck': deck,
-    'restored': outcome.restored,
-    'skipped': outcome.skipped,
-    'failed': outcome.failures.length,
-    if (outcome.failures.isNotEmpty)
-      'firstError': outcome.failures.values.first,
-  };
+  return ctlBatchOutcome(
+    <String, Object?>{
+      'deck': deck,
+      'restored': outcome.restored,
+      'skipped': outcome.skipped,
+      'failed': outcome.failures.length,
+      if (outcome.failures.isNotEmpty)
+        'firstError': outcome.failures.values.first,
+    },
+    done: outcome.restored,
+    failed: outcome.failures.length,
+  );
 }
 
 // Lapis ───────────────────────────────────────────────────────────────────────
@@ -1232,17 +1251,22 @@ Future<Object?> _lapisApply(SettingsContext c, Map<String, String> args) async {
       result == LapisApplyResult.upToDate) {
     await vm.refreshSettingsFromStore();
   }
-  return <String, Object?>{
-    'result': result.name,
-    'message': switch (result) {
-      LapisApplyResult.applied => t.anki_lapis_apply_done,
-      LapisApplyResult.upToDate => t.anki_lapis_up_to_date,
-      LapisApplyResult.needsConfirm =>
-        '${t.anki_lapis_foreign_edit_body}（确认后带 force=true 重试）',
-      LapisApplyResult.notFound ||
-      LapisApplyResult.unsupported => t.anki_lapis_not_found,
+  return ctlWriteOutcome(
+    <String, Object?>{
+      'result': result.name,
+      'message': switch (result) {
+        LapisApplyResult.applied => t.anki_lapis_apply_done,
+        LapisApplyResult.upToDate => t.anki_lapis_up_to_date,
+        LapisApplyResult.needsConfirm =>
+          '${t.anki_lapis_foreign_edit_body}（确认后带 force=true 重试）',
+        LapisApplyResult.notFound ||
+        LapisApplyResult.unsupported => t.anki_lapis_not_found,
+      },
     },
-  };
+    failed:
+        result != LapisApplyResult.applied &&
+        result != LapisApplyResult.upToDate,
+  );
 }
 
 Future<Object?> _lapisBackup(
@@ -1252,11 +1276,11 @@ Future<Object?> _lapisBackup(
   final LapisBackupOutcome? outcome = await _vm(
     c,
   ).lapisTemplateService.backupNow();
-  return <String, Object?>{
+  return ctlWriteOutcome(<String, Object?>{
     'path': outcome?.file.path,
     'pruned': outcome?.prunedCount ?? 0,
     'message': lapisBackupMessage(outcome),
-  };
+  }, failed: outcome == null);
 }
 
 String _backupName(File f) => f.uri.pathSegments.last;
@@ -1319,14 +1343,14 @@ Future<Object?> _lapisRestoreFactory(
       .restoreFactoryDefaults();
   // 恢复会清空 Fushi 侧客制化（字号 / CSS / 自定义区域），必须刷新。
   await vm.refreshSettingsFromStore();
-  return <String, Object?>{
+  return ctlWriteOutcome(<String, Object?>{
     'result': result.name,
     'message': switch (result) {
       LapisRestoreFactoryResult.restored => t.anki_lapis_restore_factory_done,
       LapisRestoreFactoryResult.notFound ||
       LapisRestoreFactoryResult.unsupported => t.anki_lapis_not_found,
     },
-  };
+  }, failed: result != LapisRestoreFactoryResult.restored);
 }
 
 // 媒体去重 ────────────────────────────────────────────────────────────────────

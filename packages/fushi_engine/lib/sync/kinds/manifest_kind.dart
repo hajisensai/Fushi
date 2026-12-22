@@ -1,5 +1,5 @@
 /// 清单类同步种类（架构重构 B2，manifest-kind-kernel）：一份能整份交换的规范化 JSON
-/// 清单——合集、标签、作品图谱、在线源条目、书的读完标记。
+/// 清单——合集、标签、作品图谱、在线源条目、书的读完标记、通知的已读 / 清除状态、视频的归档标记。
 ///
 /// 「编解码、host 上存的形状、云盘上按设备分文件的命名、本机清单怎么读、LWW 种类怎么并」
 /// **只在这里写一遍**：
@@ -15,12 +15,14 @@
 library;
 
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/video_archive_sync.dart';
 import 'package:fushi_engine/sync/book_finish_mark_sync.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/collection_sync_engine.dart'
     show loadLocalCollectionManifest;
 import 'package:fushi_engine/sync/kinds/sync_kind.dart';
 import 'package:fushi_engine/sync/media_link_sync.dart';
+import 'package:fushi_engine/sync/notice_state_sync.dart';
 import 'package:fushi_engine/sync/online_library_sync.dart';
 import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/sync_manifest_codec.dart';
@@ -147,6 +149,12 @@ sealed class LwwManifestKind<M extends CanonicalJsonManifest>
 
   /// 把 [remote] 并入本机 DB，返回实际改动数。
   Future<int> apply(FushiDatabase db, M remote);
+
+  /// 并入之后的本机收尾，返回改动数：把并进来的知识对着**本机文件**落到条目上。[apply] 可能
+  /// 跑在没有存储根表的后台 isolate 里（host 收 POST，`host_manifest_bodies.dart`），要看文件
+  /// 的一步放这里，由 client 与 host 在主进程的 isolate 里、同一把同步状态窄锁内调用。每轮都
+  /// 跑、必须幂等。默认没有这一步。
+  Future<int> settle(FushiDatabase db) async => 0;
 
   /// [remote] 是否已包含 [local] 的全部知识。
   bool covers(M remote, M local);
@@ -280,6 +288,91 @@ final class BookFinishMarksManifestKind
       bookFinishMarkManifestCovers(remote, local);
 }
 
+/// 更新中心通知的已读 / 清除状态（`notice_state_sync.dart`，反馈 Zb7o3jYFLb）：每条通知按
+/// 与设备无关的标识带两只只增不减的戳，各取较新的。
+final class NoticeStatesManifestKind
+    extends LwwManifestKind<NoticeStateManifest> {
+  const NoticeStatesManifestKind();
+
+  @override
+  SyncKindId get id => SyncKindId.noticeStates;
+
+  @override
+  String get fileStem => 'notice-states';
+
+  @override
+  String get liveStageLabel => 'notice states live sync';
+
+  @override
+  String get cloudStageLabel => 'notice states cloud sync';
+
+  @override
+  bool isEmpty(NoticeStateManifest manifest) => manifest.states.isEmpty;
+
+  @override
+  Future<NoticeStateManifest> loadLocal(FushiDatabase db) =>
+      loadLocalNoticeStateManifest(db);
+
+  /// 账本（`notice.*` 维度）与它投影到的更新中心条目。
+  @override
+  Set<String> get landingTables => const <String>{
+    'sync_baselines',
+    'update_feed_entries',
+  };
+
+  @override
+  Future<int> apply(FushiDatabase db, NoticeStateManifest remote) =>
+      applyNoticeStateManifest(db, remote);
+
+  @override
+  bool covers(NoticeStateManifest remote, NoticeStateManifest local) =>
+      noticeStateManifestCovers(remote, local);
+}
+
+/// 视频的归档标记（`media/video/video_archive_sync.dart`，拍板台
+/// design-video-archive-sync-ask1）：只有用户选了「同步到其他设备」的归档 / 取消归档，逐条
+/// 「严格较新的戳胜」。并入只记账；落不落到条目上看本机还有没有原件（[settle]），从不动文件。
+final class VideoArchiveMarksManifestKind
+    extends LwwManifestKind<VideoArchiveMarkManifest> {
+  const VideoArchiveMarksManifestKind();
+
+  @override
+  SyncKindId get id => SyncKindId.videoArchiveMarks;
+
+  @override
+  String get fileStem => 'video-archive-marks';
+
+  @override
+  String get liveStageLabel => 'video archive marks live sync';
+
+  @override
+  String get cloudStageLabel => 'video archive marks cloud sync';
+
+  @override
+  bool isEmpty(VideoArchiveMarkManifest manifest) => manifest.marks.isEmpty;
+
+  @override
+  Future<VideoArchiveMarkManifest> loadLocal(FushiDatabase db) =>
+      loadLocalVideoArchiveMarkManifest(db);
+
+  /// 账本是一条设备本地偏好，落地只写 `video_books.archived_at`。
+  @override
+  Set<String> get landingTables => const <String>{'preferences', 'video_books'};
+
+  @override
+  Future<int> apply(FushiDatabase db, VideoArchiveMarkManifest remote) =>
+      applyVideoArchiveMarkManifest(db, remote);
+
+  @override
+  Future<int> settle(FushiDatabase db) => settleVideoArchiveMarks(db);
+
+  @override
+  bool covers(
+    VideoArchiveMarkManifest remote,
+    VideoArchiveMarkManifest local,
+  ) => videoArchiveMarkManifestCovers(remote, local);
+}
+
 /// 合集（`collection_sync_engine.dart`）：成员并集 + 移出 / 删除墓碑按因果基线裁决 + 手动序
 /// 整合集 LWW。并入要基线，不是 LWW（client 的轮次与 host 的两步合并各自持基线）。
 final class CollectionsManifestKind
@@ -354,6 +447,10 @@ const OnlineLibraryManifestKind kOnlineLibraryManifestKind =
     OnlineLibraryManifestKind();
 const BookFinishMarksManifestKind kBookFinishMarksManifestKind =
     BookFinishMarksManifestKind();
+const NoticeStatesManifestKind kNoticeStatesManifestKind =
+    NoticeStatesManifestKind();
+const VideoArchiveMarksManifestKind kVideoArchiveMarksManifestKind =
+    VideoArchiveMarksManifestKind();
 
 /// 登记表里全部清单类种类（[SyncKind.manifest] 不为空的那些，按表序）。
 List<ManifestKind<CanonicalJsonManifest>> get kManifestKinds =>
@@ -376,6 +473,9 @@ extension ManifestKindCodec<M extends CanonicalJsonManifest>
             BookFinishMarksManifestKind() => BookFinishMarkManifest.fromJson(
               json,
             ),
+            NoticeStatesManifestKind() => NoticeStateManifest.fromJson(json),
+            VideoArchiveMarksManifestKind() =>
+              VideoArchiveMarkManifest.fromJson(json),
           }
           as M;
 

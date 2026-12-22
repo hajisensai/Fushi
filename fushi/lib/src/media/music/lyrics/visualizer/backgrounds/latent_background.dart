@@ -554,7 +554,7 @@ class LatentBackgroundScene extends LyricVisualizerBackgroundScene {
       _playing = context.playing ? 1 : 0;
       _playingInit = true;
     }
-    _cover.select(coverPath: context.coverPath);
+    _cover.select(cover: context.cover);
     _retarget();
   }
 

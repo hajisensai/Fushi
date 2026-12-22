@@ -37,7 +37,7 @@ void main() {
         const Duration(seconds: 30),
       );
       addTearDown(position.dispose);
-      final List<int> seeks = <int>[];
+      final List<num> seeks = <num>[];
       await tester.pumpWidget(
         _app(
           VideoTabletopPanel(
@@ -93,7 +93,7 @@ void main() {
       ]) {
         await tester.tap(find.byKey(ValueKey<String>(key)));
       }
-      expect(seeks, <int>[-45, -3, 3, 45]);
+      expect(seeks, <num>[-45, -3, 3, 45]);
       // 秒数动态显示：M3E 是圆钮下的「−Ns / +Ns」标注；Apple 是圆箭头里的数字
       // （SF 有 45 的带数字字形，3 秒画无数字圆箭头 + 叠字）。
       if (apple) {

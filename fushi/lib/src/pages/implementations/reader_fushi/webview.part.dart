@@ -176,7 +176,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
           served = ok;
       }
       // Apple 竖排：错设「x = 0 是竖排基线」的字体整列偏出行盒半个字（见
-      // clearVerticalBaselineFlag），下发前清掉。按字体身份缓存、重活在后台 isolate
+      // clearVerticalBaselineFlag），下发前清掉。只在 CoreText 平台处理、其余原样下发
+      // （fontEngineHonoursVerticalBaselineFlag）；按字体身份缓存、重活在后台 isolate
       // （见 VerticalBaselineFontCache）。
       final VerticalBaselineFontResult fixed =
           await readerVerticalBaselineFontCache.resolve(
@@ -602,6 +603,9 @@ extension _ReaderWebView on _ReaderFushiPageState {
       headEnd:
           '${ReaderPaginationScripts.readerViewportMetaTag}\n'
           '${_chapterContent.styleTag(_computeStyleTag)}',
+      // 书没声明语言（或只写了 HTML 下不生效的 xml:lang）时由本书的内容语言兜底：
+      // 字形回退跟书走、不跟系统区域走。内容语言变了会 invalidateStyle，缓存的章随之重建。
+      contentLanguage: _session.contentLanguage,
     );
   }
 
@@ -652,13 +656,8 @@ extension _ReaderWebView on _ReaderFushiPageState {
   // null when out of range / book not ready. BUG-1218：与资源服务
   // （[_readerResourcePayload]）是同一个 [EpubExtractRoot.resolve]，LRU 缓存键
   // 不可能一边折小写一边原样。
-  EpubResolvedPath? _chapterFilePath(int index) {
-    final EpubBook? book = _session.book;
-    final EpubExtractRoot? root = _session.root;
-    if (book == null || root == null) return null;
-    if (index < 0 || index >= book.chapters.length) return null;
-    return root.resolve(normalizeHref(book.chapters[index].href));
-  }
+  EpubResolvedPath? _chapterFilePath(int index) =>
+      _session.chapterFilePath(index);
 
   // BUG-270: warm the LRU with the next chapter (in reading direction) so a
   // forward page-turn that crosses a chapter boundary hits the cache instead of

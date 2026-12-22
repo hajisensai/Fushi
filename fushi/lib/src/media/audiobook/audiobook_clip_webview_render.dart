@@ -11,6 +11,7 @@ import 'package:flutter_inappwebview_linux/flutter_inappwebview_linux.dart'
 import 'package:fushi/src/media/audiobook/audiobook_clip_export.dart'
     show AudiobookClipEmphasisRange, splitAudiobookClipEmphasis;
 import 'package:fushi/src/media/audiobook/audiobook_clip_layout.dart';
+import 'package:fushi/src/models/content_font_chain.dart' show htmlLanguageTag;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/webview/webview_death_guard.dart';
 import 'package:fushi_engine/epub/epub_book.dart' show EpubRubyAnnotation;
@@ -51,6 +52,7 @@ String buildAudiobookClipHtml({
   }
 
   return _kClipHtmlHead
+      .replaceAll(r'$HTMLLANG', _htmlLangAttr(layout.contentLanguage))
       .replaceAll(
         r'$WRITINGMODE',
         layout.vertical ? 'vertical-rl' : 'horizontal-tb',
@@ -120,11 +122,18 @@ String _cueInnerHtml(AudiobookClipTextSegment segment) {
   return sb.toString();
 }
 
-/// 片段画面 HTML 模板。占位符（$WRITINGMODE/$FURIGANA/$BG/$FG/$HIGHLIGHT/$FONTSIZE/
-/// $LINEHEIGHT/$PADDING/$CUES）由 [buildAudiobookClipHtml] 替换。
+/// 画面文档的 `lang` 属性（含前导空格）；语言未知时不标（不猜）。原先写死 `ja`，中文 /
+/// 英文书的分享图字形回退也按日文挑。
+String _htmlLangAttr(String? contentLanguage) {
+  final String? tag = htmlLanguageTag(contentLanguage);
+  return tag == null ? '' : ' lang="$tag"';
+}
+
+/// 片段画面 HTML 模板。占位符（$HTMLLANG/$WRITINGMODE/$FURIGANA/$BG/$FG/$HIGHLIGHT/
+/// $FONTSIZE/$LINEHEIGHT/$PADDING/$CUES）由 [buildAudiobookClipHtml] 替换。
 const String _kClipHtmlHead = r'''
 <!DOCTYPE html>
-<html lang="ja">
+<html$HTMLLANG>
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">

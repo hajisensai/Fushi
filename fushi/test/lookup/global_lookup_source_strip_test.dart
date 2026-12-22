@@ -9,10 +9,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/dictionary/effective_lookup_size.dart';
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/lookup/global_lookup_controller.dart';
+import 'package:fushi/src/lookup/global_lookup_render.dart' show OverlayNotice;
+import 'package:fushi/src/lookup/selection_capture_ffi.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
+import 'package:fushi_platform/fushi_channels.dart';
 import 'package:fushi_engine/sync/lookup_query.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/theme_notifier.dart';
@@ -218,6 +223,21 @@ Map<String, Object?>? _rootStrip(String renderJson) {
   final Object? decoded = jsonDecode(
     line.replaceFirst(';', '', line.length - 1),
   );
+  return decoded == null ? null : Map<String, Object?>.from(decoded as Map);
+}
+
+/// 根卡这次渲染带的提示（`window.__fushiNotice = <json>;`）；普通查词为 null。
+Map<String, Object?>? _rootNotice(String renderJson) {
+  final Map<String, Object?> payload = _decodeRenderStackPayload(renderJson);
+  final Map<String, Object?> root = Map<String, Object?>.from(
+    (payload['popups'] as List<Object?>).first as Map,
+  );
+  final String js = '${root['entriesJs']}${root['renderJs']}';
+  final RegExpMatch? match = RegExp(
+    r'window\.__fushiNotice = (.*);\n',
+  ).firstMatch(js);
+  expect(match, isNotNull, reason: 'renderJs 必须每次都写 __fushiNotice');
+  final Object? decoded = jsonDecode(match!.group(1)!);
   return decoded == null ? null : Map<String, Object?>.from(decoded as Map);
 }
 
@@ -449,5 +469,96 @@ void main() {
     final GlobalLookupController controller = await startOverlay(tester);
     expect(await controller.lookupWholeText('   '), isFalse);
     expect(showAts(), 0);
+  });
+
+  // BUG-6296：触发了查词却取不到文字时，覆盖窗必须给一句提示（旧实现静默结束）。
+  group('应用外查词取不到文字', () {
+    // macOS 先问辅助功能授权：这里答已授权，未授权那条路不是这组要测的。
+    setUp(
+      () => binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        FushiChannels.foregroundSelection,
+        (MethodCall call) async => call.method == 'isAccessibilityTrusted',
+      ),
+    );
+    tearDown(() {
+      SelectionCapture.debugCaptureOverride = null;
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        FushiChannels.foregroundSelection,
+        null,
+      );
+    });
+
+    Future<void> drain(WidgetTester tester) async {
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+    }
+
+    for (final String source in <String>[
+      'hotkey',
+      'gamepad',
+      'mouse',
+      'floatingBall',
+    ]) {
+      testWidgets('$source：没有选中文字时在覆盖窗里提示', (WidgetTester tester) async {
+        final GlobalLookupController controller = await startOverlay(tester);
+        appModel.searchedTerms.clear();
+        SelectionCapture.debugCaptureOverride = () async => null;
+
+        await controller.triggerSelectionLookup(source: source);
+
+        expect(showAts(), 1);
+        expect(_rootNotice(renders().single), <String, Object?>{
+          'title': t.lookup_selection_empty_title,
+          'hint': t.lookup_selection_empty_hint,
+        });
+        // 提示卡不是一次查词。
+        expect(appModel.searchedTerms, isEmpty);
+        await drain(tester);
+      });
+    }
+
+    testWidgets('取词失败：写错误日志并显示原因，不说成「没有选中」', (WidgetTester tester) async {
+      final GlobalLookupController controller = await startOverlay(tester);
+      SelectionCapture.debugCaptureOverride = () async =>
+          throw const SelectionCaptureException(
+            SelectionCaptureFailure.clipboardBusy,
+          );
+      final int before = ErrorLogService.instance.entries.length;
+
+      await controller.triggerSelectionLookup();
+
+      expect(_rootNotice(renders().single), <String, Object?>{
+        'title': t.lookup_selection_failed_title,
+        'hint': t.lookup_selection_failed_clipboard_busy,
+      });
+      expect(ErrorLogService.instance.entries.length, before + 1);
+      await drain(tester);
+    });
+
+    test('平台报错的原因原样带进提示', () {
+      expect(
+        GlobalLookupController.selectionCaptureFailureNotice(
+          SelectionCaptureException(
+            SelectionCaptureFailure.native,
+            PlatformException(code: 'ax-failed'),
+          ),
+        ).hint,
+        contains('ax-failed'),
+      );
+    });
+
+    testWidgets('提示不留到下一张查词卡', (WidgetTester tester) async {
+      final GlobalLookupController controller = await startOverlay(tester);
+      expect(
+        await controller.showNotice(const OverlayNotice(title: 'notice')),
+        isTrue,
+      );
+      expect(_rootNotice(renders().last)?['title'], 'notice');
+      SelectionCapture.debugCaptureOverride = () async => '猫';
+      await controller.triggerSelectionLookup();
+      expect(appModel.searchedTerms.last, '猫');
+      expect(_rootNotice(renders().last), isNull);
+      await drain(tester);
+    });
   });
 }

@@ -274,6 +274,30 @@ Regression test: `fushi/test/media/video/video_mpv_property_batch_test.dart`
 (helper contract) and the guard above (`setProperty` delegates, the write
 stays async). Remove together with the BUG-3507 property patch.
 
+## BUG-6269: screenshots report libmpv's result
+
+`lib/src/player/native/player/real.dart` adds
+`NativePlayer.screenshotWithResult(...)` (same parameters, locking and dispose
+contract as `screenshot`), returning a `NativeScreenshotResult`: the bytes,
+libmpv's `screenshot-raw` result code and its `mpv_error_string` text.
+`screenshot` delegates to it and still returns only the bytes. Upstream drops
+the code, so a refused capture (no configured video output, a hardware-decoded
+frame libmpv could not download) and "no frame yet" were the same silent
+`null`; Fushi's single capture helper
+(`fushi/lib/src/media/video/native_frame_capture.dart`) logs the refusal with
+`hwdec-current`.
+
+`_screenshotRaw` also allocates the `mpv_command_ret` argument array as
+`args.length + 1` pointers ending in `nullptr`. Upstream allocated
+`args.join().length` bytes (19 for `screenshot-raw video`), so part of the
+NULL terminator libmpv reads lay outside the allocation.
+
+Regression tests: `fushi/test/third_party/media_kit_screenshot_lock_test.dart`
+(real libmpv: refused before any video, code `0` with a frame, both
+`video` / `subtitles` modes) and the structural guard in
+`fushi/test/media/video/video_mpv_ui_thread_native_calls_guard_test.dart`.
+Remove when upstream returns the command result.
+
 ## Raw BGRA screenshot transform (`image/x-fushi-bgra`)
 
 `lib/src/player/native/player/real.dart`: `screenshot` accepts
@@ -374,3 +398,19 @@ Regression tests: `fushi/test/third_party/media_kit_seek_events_test.dart`
 Windows Debug build) and the pure pipeline cases in
 `fushi/test/media/video/seek_tracker_test.dart`. Remove when upstream exposes
 seek / playback-restart events.
+
+## BUG-6302: no sidecar auto-loading
+
+`lib/src/player/native/player/real.dart` adds `sub-auto=no` and
+`cover-art-auto=no` to the properties set on every player at creation. libmpv's
+defaults (`exact`) attach files named like the media: a `song.lrc` FFmpeg cannot
+parse (NetEase exports start with JSON lines) logs `Can not open external file`
+at error level, which `stream.error` reports exactly like a media that failed to
+open -- the music player showed "playback failed" and `just_audio_media_kit`
+failed the load. Fushi attaches every external track explicitly (`sub-add`,
+`audio-add`, `video-add`), so the default belongs here, where it also covers
+players created by third-party packages, and not in each backend.
+
+Regression test: `fushi/test/third_party/media_kit_sidecar_autoload_test.dart`
+(real libmpv; `FUSHI_TEST_LIBMPV` or a Windows Debug build). Keep unless
+upstream makes auto-loading opt-in.

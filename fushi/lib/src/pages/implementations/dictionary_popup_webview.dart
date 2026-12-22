@@ -460,7 +460,7 @@ Set<String> enabledDictionaryFontPaths(List<Map<String, dynamic>> fonts) =>
 
 /// 「高级制卡」确认往返回点出来的制卡 fields 在交宿主前要并进的两样选择：
 ///
-/// * [wordAudioUrl]：单词音频就是 fields 的 `audio`（popup.js 现解析的默认源）。
+/// * [wordAudioUrl]：单词音频就是 fields 的 `audio`（popup.js 自己取的那条）。
 ///   null = 不改；空串 = 不要（清空）；其余 = 换成这条 URL。原地换掉后下游各车道
 ///   （本机、互联转发、待发队列）按原样处理，不必认识新字段。
 /// * [overrides]：对话框里的其余调整，经 [MiningRequestOverrides.attach] 附上。
@@ -737,8 +737,18 @@ final class PopupSentenceBridge {
   /// 视频 E 后续复用同一入口）。
   final Future<int> Function()? onAppendSentence;
 
-  /// 取本次查词所在的句子，未接线的宿主不显示复制按钮。
+  /// 取本次查词所在的句子；为 null 时不显示复制按钮。宿主一律经 [copyHandlerOf] 给值。
   final Future<String> Function()? onCopySentence;
+
+  /// [onCopySentence] 的唯一构造口：此刻 [sentenceOf] 取不到非空句子就是 null。给一个恒
+  /// 返回空串的回调，按钮照画、点了只提示没有内容（BUG-6307）。点按时再取一次，读到的是
+  /// 当时的句子。
+  static Future<String> Function()? copyHandlerOf(
+    String? Function() sentenceOf,
+  ) {
+    String read() => sentenceOf()?.trim() ?? '';
+    return read().isEmpty ? null : () async => read();
+  }
 
   /// TODO-393「上 N 句 / 下 N 句」上下文选择：popup 点「上 N 句 / 下 N 句」经
   /// `setSentenceContext` JS 处理器触发本回调，[prevCount]/[nextCount] 是当前句之前/
@@ -2180,7 +2190,7 @@ JSON.stringify((function(){
   MiningRequestOverrides? _confirmMineOverrides;
 
   /// 本次「高级制卡」往返选定的单词音频（[mineEntryByIndex] 的 `wordAudioUrl`）：
-  /// null = 不改（popup.js 现解析的默认源）；空串 = 不要；否则改写 fields 的 `audio`。
+  /// null = 不改（popup.js 自己取的那条）；空串 = 不要；否则改写 fields 的 `audio`。
   /// 生命周期同 [_confirmMineOverrides]。
   String? _confirmMineWordAudioUrl;
 
@@ -2195,7 +2205,12 @@ JSON.stringify((function(){
       final String? url = await _resolveWordAudio(request);
       return <Map<String, String>>[
         if (url != null && url.isNotEmpty)
-          <String, String>{'name': '', 'variant': '', 'url': url},
+          <String, String>{
+            'name': '',
+            'variant': '',
+            'url': url,
+            kWordAudioChoiceSourceIndexKey: '-1',
+          },
       ];
     }
     return listWordAudioWebViewChoices(ref.read(appProvider), request);

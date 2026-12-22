@@ -266,6 +266,7 @@ Future<String?> _importAudiobookFolder(
               db: db,
               repo: SrtBookRepository(db),
               title: folder.title,
+              language: BookLanguageEvidence.none,
               subtitlePath: plan.subtitlePath,
               audioPaths: plan.audioPaths,
               copyAudio: false,

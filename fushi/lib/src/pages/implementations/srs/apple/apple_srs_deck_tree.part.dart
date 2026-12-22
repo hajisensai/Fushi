@@ -141,6 +141,8 @@ class SrsAppleCountTriple extends StatelessWidget {
     required this.reviewCount,
     this.reviewPending = false,
     this.reviewMinutesLeft,
+    this.reviewEstimated = false,
+    this.reviewEligible,
   });
 
   final int newCount;
@@ -148,6 +150,10 @@ class SrsAppleCountTriple extends StatelessWidget {
   final int reviewCount;
   final bool reviewPending;
   final int? reviewMinutesLeft;
+
+  /// 见 [SrsReviewCell.estimated] / [SrsReviewCell.eligible]。
+  final bool reviewEstimated;
+  final int? reviewEligible;
 
   @override
   Widget build(BuildContext context) {
@@ -168,6 +174,8 @@ class SrsAppleCountTriple extends StatelessWidget {
       due: reviewCount,
       pending: reviewPending,
       minutesLeft: reviewMinutesLeft,
+      estimated: reviewEstimated,
+      eligible: reviewEligible,
     );
     Widget cell(int value, Color color, String label, {String? text}) =>
         FushiTooltip(
@@ -187,7 +195,7 @@ class SrsAppleCountTriple extends StatelessWidget {
     return Semantics(
       label:
           '${t.srs_count_new} $newCount, ${t.srs_count_learn} $learnCount, '
-          '${review.label()}',
+          '${review.semanticsLabel}',
       child: ExcludeSemantics(
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -226,9 +234,7 @@ class SrsAppleCountTriple extends StatelessWidget {
               cell(
                 reviewCount,
                 system.green,
-                review.byMinutes
-                    ? t.srs_count_review_minutes_left(n: reviewMinutesLeft!)
-                    : t.srs_count_review,
+                review.tooltip,
                 text: review.numbers,
               ),
           ],
@@ -462,6 +468,8 @@ extension _AppleDeckRowTile on _DeckRow {
                 reviewCount: deck.reviewCount,
                 reviewPending: deck.rwkvPending,
                 reviewMinutesLeft: deck.reviewMinutesLeft,
+                reviewEstimated: SrsReviewCell.ofDeck(deck).estimated,
+                reviewEligible: deck.reviewEligible,
               ),
               // 点按区撑满行的内容高（不撑高行）：iOS 档约 44pt。
               minHeight: m.rowMinHeight - 2 * m.rowVertical,
@@ -901,8 +909,10 @@ class _AppleSrsPairedHeader extends StatelessWidget {
                       SrsAppleCountTriple(
                         newCount: totals.newCount,
                         learnCount: totals.learnCount,
-                        reviewCount: totals.reviewCount,
-                        reviewPending: totals.rwkvPending,
+                        reviewCount: totals.review.due,
+                        reviewPending: totals.review.pending,
+                        reviewEstimated: totals.review.estimated,
+                        reviewEligible: totals.review.eligible,
                       ),
                     if (error != null)
                       FushiIconButton(

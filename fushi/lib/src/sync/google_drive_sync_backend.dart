@@ -15,7 +15,10 @@ import 'package:fushi/src/sync/sync_file_ref.dart';
 import 'package:fushi_engine/sync/ttu_models.dart';
 
 class GoogleDriveSyncBackend extends SyncBackend
-    implements RemoteListingCapable, SyncAssetRangeReader {
+    implements
+        RemoteListingCapable,
+        SyncAssetRangeReader,
+        SyncAssetCreateStore {
   GoogleDriveSyncBackend._();
   static final GoogleDriveSyncBackend instance = GoogleDriveSyncBackend._();
 
@@ -305,6 +308,34 @@ class GoogleDriveSyncBackend extends SyncBackend
       fileName: name,
       file: file,
       onProgress: onProgress,
+    ),
+  );
+
+  @override
+  Future<List<AssetEntry>> findAssets(String namespaceId, String name) =>
+      _wrapErrors(
+        () async => <AssetEntry>[
+          for (final SyncFileRef f in await _drive.findContentFiles(
+            namespaceId,
+            name,
+          ))
+            AssetEntry(id: f.id, name: f.name),
+        ],
+      );
+
+  @override
+  Future<void> createAsset(
+    String namespaceId,
+    String name,
+    File file, {
+    SyncTransferProgress? onProgress,
+  }) => _wrapVoidErrors(
+    () => _drive.uploadContentFile(
+      folderId: namespaceId,
+      fileName: name,
+      file: file,
+      onProgress: onProgress,
+      assumeNew: true,
     ),
   );
 

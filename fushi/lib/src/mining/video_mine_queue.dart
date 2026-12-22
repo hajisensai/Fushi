@@ -249,16 +249,17 @@ class VideoMineQueue {
     final Map<String, String> fields = decodeWebMineFields(row.fieldsJson);
     final MineOutcome outcome;
     try {
-      outcome = await repo.mineEntry(
+      // 复习的后台制卡只排在内存里：等它写完再决定删不删这一行暂存（[MineOutcome.settled]）。
+      outcome = await (await repo.mineEntry(
         rawPayloadJson: jsonEncode(fields),
         context: context,
-      );
+      )).settled();
     } catch (e) {
       final String reason = '$e';
       await _store.markFailed(row.id, reason);
       return _Failed(reason);
     }
-    // queued：卡已冻结进待发制卡队列（媒体已拷走），交接完成——与成功同样记账、
+    // queued（等到底仍是它）：卡已冻结进持久的待发制卡队列（媒体已拷走），交接完成——与成功同样记账、
     // 出本暂存队列；当失败留着会让「重试」把同一张卡再入队一次。
     if (outcome.result != MineResult.success &&
         outcome.result != MineResult.queued) {

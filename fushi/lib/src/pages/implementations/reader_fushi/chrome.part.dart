@@ -2958,6 +2958,21 @@ extension _ReaderChrome on _ReaderFushiPageState {
                     (b.id != null && b.id == bookmark.id),
               );
             },
+      onEditBookmark: _session.uid == null
+          ? null
+          : (Bookmark bookmark, BookmarkTextEdit edit) async {
+              final Bookmark? saved = await saveBookmarkTextEdit(
+                appModel.database,
+                bookmark,
+                edit,
+              );
+              if (saved == null) return null;
+              final int index = bookmarks.indexWhere(
+                (Bookmark b) => b.id == saved.id,
+              );
+              if (index >= 0) bookmarks[index] = saved;
+              return saved;
+            },
       onJumpToBookmark: _session.uid == null ? null : _jumpToBookmark,
       bookmarkChapterLabel: (Bookmark bm) => _currentChapterLabelFor(
         bm.sectionIndex,

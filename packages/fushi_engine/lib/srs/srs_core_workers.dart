@@ -54,19 +54,28 @@ enum SrsCoreLane {
   /// srs.db 的只读查询（内核读命令 `read` / `read_lib`，srs_reads.dart）：内核只读连接池上并发执行，不进写锁、
   /// 不与上面几条道的长命令互相排队。
   query,
+
+  /// 制卡专用，避免 CSS 解析堵住复习和写库；空闲后连同缓存一起回收。
+  glossary,
 }
 
 final class SrsCoreWorkers {
   SrsCoreWorkers._(
     this.libraryPath, {
     Duration queryIdleTtl = kSrsQueryWorkerIdleTtl,
+    Duration glossaryIdleTtl = const Duration(minutes: 2),
   }) {
     for (final SrsCoreLane lane in SrsCoreLane.values) {
       _lanes[lane] = _Lane(
         libraryPath,
         maxWorkersOf(lane),
         () => debugFailSpawns,
-        idleTtl: lane == SrsCoreLane.query ? queryIdleTtl : null,
+        idleTtl: switch (lane) {
+          SrsCoreLane.query => queryIdleTtl,
+          SrsCoreLane.glossary => glossaryIdleTtl,
+          _ => null,
+        },
+        minIdle: lane == SrsCoreLane.glossary ? 0 : 1,
       );
     }
   }
@@ -76,7 +85,12 @@ final class SrsCoreWorkers {
   factory SrsCoreWorkers.debugFresh(
     String? libraryPath, {
     Duration queryIdleTtl = kSrsQueryWorkerIdleTtl,
-  }) => SrsCoreWorkers._(libraryPath, queryIdleTtl: queryIdleTtl);
+    Duration glossaryIdleTtl = const Duration(minutes: 2),
+  }) => SrsCoreWorkers._(
+    libraryPath,
+    queryIdleTtl: queryIdleTtl,
+    glossaryIdleTtl: glossaryIdleTtl,
+  );
 
   static final Map<String?, SrsCoreWorkers> _pools =
       <String?, SrsCoreWorkers>{};
@@ -111,7 +125,7 @@ final class SrsCoreWorkers {
     SrsCoreLane.bulk => maxWorkers,
     SrsCoreLane.file => 2,
     // 真正的上限由 [setQueryConcurrency] 从打开的库上读（内核只读连接池的上限）；读到之前只放一个。
-    SrsCoreLane.query => 1,
+    SrsCoreLane.query || SrsCoreLane.glossary => 1,
   };
 
   /// 设 [SrsCoreLane.query] 的 worker 上限为 [n]（`SrsCore.readConcurrency`：内核只读连接池的上限，按核数算，
@@ -170,12 +184,19 @@ final class SrsCoreWorkers {
 
 /// 一条道：自己的 worker、空闲表与等待队列。
 final class _Lane {
-  _Lane(this.libraryPath, this.max, this._failSpawns, {this.idleTtl});
+  _Lane(
+    this.libraryPath,
+    this.max,
+    this._failSpawns, {
+    this.idleTtl,
+    this.minIdle = 1,
+  });
+  final int minIdle;
 
   final String? libraryPath;
   int max;
 
-  /// 空闲 worker 的保留时长；null = 常驻不回收。回收时至少留一个。
+  /// 空闲 worker 的保留时长；null = 常驻不回收。回收时保留 minIdle 个。
   final Duration? idleTtl;
 
   /// 各空闲 worker 变空闲的时刻（[_clock] 的读数）。
@@ -207,14 +228,14 @@ final class _Lane {
     _retireTimer ??= Zone.root.createTimer(ttl, _retireIdle);
   }
 
-  /// 收掉空闲满 [idleTtl] 的 worker（至少留一个活着的）；还有会到期的就再排一次。
+  /// 收掉空闲满 [idleTtl] 的 worker（保留 minIdle 个）；还有会到期的就再排一次。
   void _retireIdle() {
     _retireTimer = null;
     final Duration ttl = idleTtl!;
     final Duration now = _clock.elapsed;
     // 空闲表里先放回的在前（派发取表尾）。
     for (final _Worker w in List<_Worker>.of(_idle)) {
-      if (_live <= 1) break;
+      if (_live <= minIdle) break;
       final Duration since = _idleSince[w]!;
       if (now - since < ttl) continue;
       _idle.remove(w);
@@ -223,7 +244,7 @@ final class _Lane {
       _live--;
       w.kill();
     }
-    if (_live > 1 && _idle.isNotEmpty) {
+    if (_live > minIdle && _idle.isNotEmpty) {
       final Duration earliest = _idle
           .map((_Worker w) => _idleSince[w]!)
           .reduce((Duration a, Duration b) => a < b ? a : b);

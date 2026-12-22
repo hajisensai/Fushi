@@ -3,11 +3,18 @@
 //   每级文件夹只建一次（按后端身份进程内单飞，包装每次新建一层时按里层认）；
 // - 已经建重了的（别的设备 / 旧版本）：列目录取并集、读 / 查 / 删 / 覆盖写在每一个里找，对象不会因为落进第二个同名
 //   文件夹就对所有读者不可见。
+// - 同名文件（BUG-6300）：两台设备并发首写同一个名字会在同一个文件夹里留下两份；覆盖写与删除要把它们全删掉，
+//   不然「不查重直接建」之后旧内容还在、按名读可能读到它。
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/srs/srs_profile_departure.dart';
+import 'package:fushi_engine/srs/srs_profile_link.dart'
+    show kSrsProfileInfoName, srsPublishProfileInfo, srsWriteJoinHint;
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
+import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart' show kSrs4Root;
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:test/test.dart';
 
@@ -124,6 +131,120 @@ void main() {
     });
   });
 
+  group('同一个文件夹里有同名文件（BUG-6300）', () {
+    late String v3;
+
+    setUp(() {
+      final String ns = drive.rawFolder(_DriveLikeStore.rootId, 'fushi-srs');
+      v3 = drive.rawFolder(drive.rawFolder(ns, 'p'), 'v3');
+      drive.rawFile(v3, 'meta.json', <int>[1]);
+      drive.rawFile(v3, 'meta.json', <int>[2]);
+    });
+
+    for (final bool listedFirst in <bool>[false, true]) {
+      final String when = listedFirst ? '列过目录' : '没列过目录';
+
+      test('覆盖写（$when）：旧的全删掉，只剩一份新内容', () async {
+        final SrsAssetLocationStore loc = location(drive);
+        if (listedFirst) await loc.list('');
+        await loc.put('meta.json', bytes(9));
+        expect(drive.filesNamed('meta.json'), 1);
+        expect(await location(drive).get('meta.json'), <int>[9]);
+      });
+
+      test('删（$when）：一份不留', () async {
+        final SrsAssetLocationStore loc = location(drive);
+        if (listedFirst) await loc.list('');
+        await loc.delete('meta.json');
+        expect(drive.filesNamed('meta.json'), 0);
+        expect(await location(drive).exists('meta.json'), isFalse);
+      });
+    }
+
+    test('列目录之后别的设备又写了一份同名的：覆盖写照样删掉它', () async {
+      final SrsAssetLocationStore loc = location(drive);
+      await loc.list('');
+      drive.rawFile(v3, 'meta.json', <int>[3]);
+      await loc.put('meta.json', bytes(9));
+      expect(drive.filesNamed('meta.json'), 1);
+      expect(await location(drive).get('meta.json'), <int>[9]);
+    });
+
+    test('读失败过一次（网络抖动）：之后的写不把它当成不在而新建出副本', () async {
+      final SrsAssetLocationStore loc = location(drive);
+      drive.rawFile(v3, 'obj', <int>[5]);
+      await loc.list('');
+      drive.failNextDownload = true;
+      expect(await loc.get('meta.json'), isNotNull);
+      await loc.putNew('obj', bytes(5));
+      expect(drive.filesNamed('obj'), 1);
+      await loc.put('meta.json', bytes(9));
+      expect(drive.filesNamed('meta.json'), 1);
+    });
+
+    test('删到一半失败：之后的写照样先清掉剩下的旧份', () async {
+      final SrsAssetLocationStore loc = location(drive);
+      await loc.list('');
+      drive.failNextDelete = true;
+      await expectLater(loc.delete('meta.json'), throwsA(isA<StateError>()));
+      await loc.put('meta.json', bytes(9));
+      expect(drive.filesNamed('meta.json'), 1);
+      expect(await location(drive).get('meta.json'), <int>[9]);
+    });
+
+    test('Profile 说明文件 / 并入提示 / 离开通知：重写与撤掉都清掉全部同名旧份', () async {
+      final String ns = await drive.ensureNamespace('fushi-srs');
+      final String p = await drive.ensureFolder(ns, 'p');
+      final String v4 = drive.rawFolder(p, kSrs4Root);
+      final String devices = drive.rawFolder(v4, 'devices');
+      final String self = drive.rawFolder(devices, 'self');
+      drive.rawFolder(devices, 'peer');
+      for (int i = 0; i < 2; i++) {
+        drive.rawFile(self, kSrsProfileInfoName, <int>[i]);
+      }
+
+      await srsPublishProfileInfo(
+        drive,
+        profileUid: 'p',
+        dir: 'p',
+        writerId: 'self',
+        name: 'Main',
+        hasNotes: true,
+      );
+      expect(drive.filesNamed(kSrsProfileInfoName), 1);
+
+      for (int i = 0; i < 2; i++) {
+        await srsWriteJoinHint(
+          drive,
+          targetDir: 'p',
+          collection: 'c',
+          dir: 'q',
+        );
+        drive.duplicateFiles();
+      }
+      await srsWriteJoinHint(drive, targetDir: 'p', collection: 'c', dir: 'q');
+      expect(
+        drive.nodes.values.where((_Node n) => n.name.endsWith('c.json')),
+        hasLength(1),
+      );
+
+      expect(drive.filesNamed(kSrsProfileInfoName), greaterThan(1));
+      final SrsProfileDeparture leaving = SrsProfileDeparture(
+        dir: 'p',
+        device: 'self',
+        deviceName: 'Pixel 9',
+        profileName: 'Main',
+        at: 1,
+      );
+      final String notice = '$kSrsLeaveNoticePrefix${leaving.device}.json';
+      drive.rawFile(p, notice, <int>[1]);
+      drive.rawFile(p, notice, <int>[2]);
+      expect(await srsWriteLeaveNotice(drive, leaving), isTrue);
+      expect(drive.filesNamed(notice), 1);
+      expect(drive.filesNamed(kSrsProfileInfoName), 0);
+    });
+  });
+
   group('集合根这两级（<profileUid> / <folder>）建重了：同样看全部', () {
     late String ns;
     late String profileA;
@@ -185,13 +306,17 @@ class _Node {
 }
 
 /// Google Drive 的语义：同名文件夹 / 同名文件可以并存；`ensureFolder` 先查后建（中间有一次网络往返），不原子。
-class _DriveLikeStore implements SyncAssetStore {
+class _DriveLikeStore implements SyncAssetStore, SyncAssetCreateStore {
   static const String rootId = 'root';
   final Map<String, _Node> nodes = <String, _Node>{};
   int _next = 0;
 
   /// 列目录 / 按名找文件夹倒序返回（Drive `files.list` 不带 orderBy 时顺序不确定）。
   bool reverseListings = false;
+
+  /// 下一次下载 / 删除失败一回（网络抖动）。
+  bool failNextDownload = false;
+  bool failNextDelete = false;
 
   String _add(_Node n) {
     final String id = 'n${_next++}';
@@ -204,6 +329,13 @@ class _DriveLikeStore implements SyncAssetStore {
 
   String rawFile(String parent, String name, List<int> content) =>
       _add(_Node(parent, name, bytes: content));
+
+  /// 给每个现有文件再造一份同名副本。
+  void duplicateFiles() {
+    for (final _Node n in nodes.values.toList()) {
+      if (!n.isFolder) rawFile(n.parent, n.name, n.bytes!);
+    }
+  }
 
   int foldersNamed(String name) =>
       nodes.values.where((_Node n) => n.isFolder && n.name == name).length;
@@ -263,7 +395,31 @@ class _DriveLikeStore implements SyncAssetStore {
   }
 
   @override
+  Future<List<AssetEntry>> findAssets(String namespaceId, String name) async =>
+      <AssetEntry>[
+        for (final AssetEntry e in await listChildren(namespaceId))
+          if (!e.isFolder && e.name == name) e,
+      ];
+
+  /// 先按名查，查到就更新那一份（Drive 后端的写法），没有才新建。
+  @override
   Future<void> putAsset(
+    String namespaceId,
+    String name,
+    File file, {
+    SyncTransferProgress? onProgress,
+  }) async {
+    final List<int> content = await file.readAsBytes();
+    final AssetEntry? existing = await findAsset(namespaceId, name);
+    if (existing == null) {
+      rawFile(namespaceId, name, content);
+    } else {
+      nodes[existing.id] = _Node(namespaceId, name, bytes: content);
+    }
+  }
+
+  @override
+  Future<void> createAsset(
     String namespaceId,
     String name,
     File file, {
@@ -278,6 +434,10 @@ class _DriveLikeStore implements SyncAssetStore {
     File destination, {
     SyncTransferProgress? onProgress,
   }) async {
+    if (failNextDownload) {
+      failNextDownload = false;
+      throw StateError('network');
+    }
     final _Node? n = nodes[assetId];
     if (n == null || n.isFolder) throw StateError('no asset $assetId');
     await destination.writeAsBytes(n.bytes!, flush: true);
@@ -297,11 +457,20 @@ class _DriveLikeStore implements SyncAssetStore {
       throw UnimplementedError('getJsonAsset');
 
   @override
-  Future<void> putJsonAsset(String namespaceId, String name, Object? json) =>
-      throw UnimplementedError('putJsonAsset');
+  Future<void> putJsonAsset(
+    String namespaceId,
+    String name,
+    Object? json,
+  ) async {
+    rawFile(namespaceId, name, utf8.encode(jsonEncode(json)));
+  }
 
   @override
   Future<void> deleteAsset(String id, {bool isFolder = false}) async {
+    if (failNextDelete) {
+      failNextDelete = false;
+      throw StateError('network');
+    }
     nodes.remove(id);
   }
 }

@@ -1,0 +1,11 @@
+## BUG-6294 · 合集详情页「删除本机副本」会删掉用户自己导入的原片
+- **报告**：2026-12-22（来源：外部审查 PR #5376 的 HBK-AUDIT-249，那边编号 BUG-6244，与 develop 上别的 BUG 撞号，所以这里另取号）
+- **真实性**：✅ 真 bug（沿代码路径核实，把判据临时换回「只看 id」时两条回归测试变红；没有用两台真机复现）。
+  - 触发：设备 A（互联 host）和 B 各自把同名文件 `ep01.mkv` 导入视频库（各自的来源目录，或同一个 NAS 目录）→ B 打开含这一集的合集详情页 → 集卡菜单出现「删除本机副本」→ 确认。
+  - 根因：「这一行是下载来的副本」是由「id 也在对端清单里」推断的，而 id 只由文件名决定。
+    - `packages/fushi_engine/lib/media/video/video_library_import.dart` `singleVideoBookUid` 返回 `video/<文件名>`，不含目录；host 清单（`local_library_host_service/videos.part.dart`）的 `RemoteVideoInfo.id` 就是 `row.bookUid`；
+    - `fushi/lib/src/pages/implementations/media_collection_detail_page.dart` `_refreshPeerCopyKeys` 只判 `remoteIds.contains(member.bookUid)`；
+    - `home_video_page.dart` `_deleteDownloadedLocalCopy` 固定 `deleteLocalFiles: true`，删除链只排除「本机还有别的行引用」的文件，不核对文件是不是 app 下载的。来源是原地引用，删掉的就是用户目录里的原片和旁边的外挂字幕；两台设备共用 NAS 目录时，对端正在用的也是这一份。
+- **[x] ① 已修复** — 副本改按落盘事实判定，唯一判据是 `isDownloadedPeerVideoCopy`（`video_local_files.dart`）：这一行引用的每个文件都落在受管下载区 `EngineStorageArea.remoteVideos`（直接看库里的 `RootedPath`，不解析、不比字符串），且不在扩展源下载目录 `anime_sources` 里。菜单入口先过这条再问对端；删除收进 `deleteDownloadedPeerVideoCopy`，删前按库里当前行再核对一次，不是副本就抛错、行与文件都不动。思路取自外部 PR #5421。
+- **[x] ② 已加自动化测试** — `fushi/test/pages/collection_detail_remote_members_test.dart`（对端有同名视频时本机原片没有这个入口）、`fushi/test/media/video/video_delete_local_copy_keeps_collection_test.dart`（原片 / 别处同名目录 / 扩展源下载一律拒删，行与文件都在）。
+- **备注**：同类入口盘点，其余都不靠「id 在对端清单里」推断副本：Kavita「移除下载」按 `sourceMetadata` 里的绑定标记取行；音乐服务器「移除下载」按 `music_server_downloads` 登记的文件；host 端删上传视频只删 `<uploadedVideoRoot>/<safeUid>/` 之内；下载中心删成品按任务自己的落点文件找行；书 / 漫画 / 有声书没有「删本机副本」入口，书架删除与存储页删除都明说删的是本机条目 / 文件。

@@ -3,6 +3,8 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/dictionary/word_audio_request.dart';
+import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart';
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart';
 import 'package:fushi_engine/sync/remote_lookup_routes.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -114,6 +116,62 @@ void main() {
       );
       expect(head.statusCode, 200);
       expect(head.headers['content-length'], '3');
+    });
+
+    // 反馈 JIzK04ifXB：扩展里选过的发音，令牌过期（批量队列）后仍要落成同一条。
+    test('选过的发音：列表带身份，身份随取字节 URL 走，过期后按它找回', () async {
+      DateTime clock = DateTime(2026, 12, 22);
+      final _ChoiceLookup service = _ChoiceLookup();
+      final RemoteLookupRoutes routes = RemoteLookupRoutes(
+        audioTokens: RemoteAudioTokenStore(now: () => clock),
+        lookup: service,
+      );
+      const WordAudioRequest word = WordAudioRequest(expression: '猫');
+      Future<String> landed(String url) async {
+        final Map<String, dynamic> body = await resolveRemoteMineWordAudio(
+          <String, dynamic>{
+            'fields': <String, dynamic>{'expression': '猫', 'audio': url},
+          },
+          wordAudio: routes.resolveMineWordAudio,
+        );
+        final String uri = (body['fields'] as Map)['audio'] as String;
+        return utf8.decode(UriData.parse(uri).contentAsBytes());
+      }
+
+      final List<dynamic> list =
+          jsonDecode(
+                await (await routes.audioList(
+                  post('/api/lookup/audio/list', word.toJson()),
+                  service,
+                )).readAsString(),
+              )['audioSources']
+              as List<dynamic>;
+      final Map<String, dynamic> bob = list[1] as Map<String, dynamic>;
+      expect(bob['sourceIndex'], '3');
+      expect(bob['variantIndex'], '1');
+      expect((list[0] as Map<String, dynamic>)['sourceIndex'], '-1');
+
+      final Map<String, dynamic> single =
+          jsonDecode(
+                await (await routes.audioLookup(
+                  post(
+                    '/api/lookup/audio',
+                    word.withChoice(WordAudioChoiceRef.fromJson(bob)).toJson(),
+                  ),
+                  service,
+                )).readAsString(),
+              )
+              as Map<String, dynamic>;
+      clock = clock.add(const Duration(hours: 1));
+      expect(await landed(bob['url'] as String), 'bob');
+      expect(await landed(single['url'] as String), 'bob');
+      expect(
+        await landed((list[0] as Map<String, dynamic>)['url'] as String),
+        'default',
+      );
+
+      service.choiceAvailable = false;
+      expect(await landed(bob['url'] as String), 'default');
     });
 
     // 「查词 / 制卡接没接」不在共享正文里判：互联 host 由端点表判，扩展服务器在自己的分发里判
@@ -407,6 +465,40 @@ void main() {
       );
     });
   });
+}
+
+class _ChoiceLookup extends _StubLookup implements FushiRemoteAudioListService {
+  _ChoiceLookup() : super(null);
+
+  static const WordAudioChoiceRef bob = WordAudioChoiceRef(
+    sourceIndex: 3,
+    variant: 'bob',
+    variantIndex: 1,
+  );
+  bool choiceAvailable = true;
+
+  RemoteAudioLookup _audio(String name) => RemoteAudioLookup(
+    bytes: Uint8List.fromList(utf8.encode(name)),
+    contentType: 'audio/mpeg',
+  );
+
+  @override
+  Future<RemoteAudioLookup?> lookupAudio(WordAudioRequest request) async {
+    if (request.choice == null) return _audio('default');
+    return choiceAvailable && request.choice == bob ? _audio('bob') : null;
+  }
+
+  @override
+  Future<List<RemoteAudioChoice>> listAudio(WordAudioRequest request) async =>
+      <RemoteAudioChoice>[
+        RemoteAudioChoice(name: 'TTS', variant: '', audio: _audio('tts')),
+        RemoteAudioChoice(
+          name: 'Forvo',
+          variant: 'bob',
+          audio: _audio('bob'),
+          choice: bob,
+        ),
+      ];
 }
 
 class _StubLookup implements FushiRemoteLookupService {

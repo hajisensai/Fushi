@@ -12,6 +12,9 @@
 /// 标记只落在「原件此刻确实都不在盘上」的行：删除失败（句柄占用等）或原件仍被别的在库
 /// 条目引用（护栏挡下、没删）的行不标，如实报回；本来就丢了文件的行可以直接标（用户确认
 /// 那份文件不要了）。没有本机原件可删的行（远端流、原盘标题——盘结构不能拆）不归档。
+///
+/// 标记默认只在本机；调用方传 `shareMark`（用户选了「同步到其他设备」）时另记进同步账本
+/// （`video_archive_sync.dart`），那只同步标记，不删其他设备上的文件。
 library;
 
 import 'dart:io';
@@ -65,13 +68,15 @@ bool videoBookArchivable(VideoBookRow row) =>
     row.archivedAt == null && videoBookHasLocalFiles(row);
 
 /// 归档 [bookUids]（见库文档）。[localFileHooks] 由上层接线（engine 不认识播放器与下载
-/// 管线）；[now] 是归档时刻（测试注入）。
+/// 管线）；[now] 是归档时刻（测试注入）。[shareMark] = 把「已归档」标记同步到其他设备：这次
+/// 归档的行与请求里之前就已归档的行都算（只补同步、不必重来一遍归档）。
 Future<VideoArchiveResult> archiveVideoBooks({
   required FushiDatabase database,
   required Iterable<String> bookUids,
   LocalVideoFileDeleteHooks? localFileHooks,
   bool Function(String path) fileExists = _fileExistsSync,
   DateTime Function() now = DateTime.now,
+  bool shareMark = false,
 }) async {
   final VideoBookRepository repo = VideoBookRepository(database);
   final List<String> requested = bookUids.toSet().toList(growable: false);
@@ -95,6 +100,13 @@ Future<VideoArchiveResult> archiveVideoBooks({
     }
   }
   if (targets.isEmpty) {
+    if (shareMark && already.isNotEmpty) {
+      await database.markVideoBooksArchived(
+        already,
+        now().millisecondsSinceEpoch,
+        share: true,
+      );
+    }
     return VideoArchiveResult(
       alreadyArchived: already,
       notArchivable: notArchivable,
@@ -152,10 +164,12 @@ Future<VideoArchiveResult> archiveVideoBooks({
     );
     (gone ? archived : filesRemain).add(row.bookUid);
   }
-  if (archived.isNotEmpty) {
+  final List<String> marking = <String>[...archived, if (shareMark) ...already];
+  if (marking.isNotEmpty) {
     await database.markVideoBooksArchived(
-      archived,
+      marking,
       now().millisecondsSinceEpoch,
+      share: shareMark,
     );
   }
   return VideoArchiveResult(

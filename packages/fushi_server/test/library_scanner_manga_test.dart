@@ -385,14 +385,23 @@ void main() {
     writePagesZip(zip.path, <String>['001.png']);
     expect((await scan()).mangaAdded, 1);
 
-    // 换成打不开的字节：重扫若仍先开包定性，会判「不是漫画」直接跳过，这一卷就不再
-    // 被记为在场。
-    zip.writeAsBytesSync(<int>[1, 2, 3, 4, 5]);
+    // 同字节数、同修改时刻地换成打不开的字节（文件没变过的样子）：重扫若仍先开包定性，
+    // 会判「不是漫画」直接跳过，这一卷就不再被记为在场。
+    final int size = zip.lengthSync();
+    final DateTime mtime = zip.lastModifiedSync();
+    zip.writeAsBytesSync(List<int>.filled(size, 7));
+    zip.setLastModifiedSync(mtime);
     final ScanSummary second = await scan();
 
     expect(second.errors, isEmpty);
     expect(second.mangaSkipped, 1);
     expect(await db.getAllEpubBooks(), hasLength(1));
+
+    // 文件真被换过（BUG-6329）就重看：读不出漫画时书留着，只报一次。
+    zip.setLastModifiedSync(mtime.add(const Duration(minutes: 1)));
+    expect((await scan()).errors, hasLength(1));
+    expect(await db.getAllEpubBooks(), hasLength(1));
+    expect((await scan()).errors, isEmpty);
   });
 
   test('不同系列目录下同名的 Vol 1.cbz 是两卷：第二卷换名入库，重扫不再导入', () async {

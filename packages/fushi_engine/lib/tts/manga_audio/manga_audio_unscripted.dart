@@ -29,11 +29,24 @@ List<int> mangaOpenBlocks(
     if (!claimed.contains(b) && !ruby.isRuby(b) && _hasText(blocks[b])) b,
 ];
 
+/// 一页里该念、但还没归进任何一句的块（[mangaOpenBlocks]），注音现算：判注音要两两比
+/// 几何，连一个没占用的非空块都没有时不判。
+List<int> mangaOpenBlocksOnPage(List<MokuroBlock> blocks, Set<int> claimed) =>
+    blocks.indexed.any(
+      ((int, MokuroBlock) e) => !claimed.contains(e.$1) && _hasText(e.$2),
+    )
+    ? mangaOpenBlocks(
+        blocks,
+        claimed: claimed,
+        ruby: detectMangaPageRuby(blocks),
+      )
+    : const <int>[];
+
 bool _hasText(MokuroBlock block) =>
     block.lines.any((String line) => line.trim().isNotEmpty);
 
 /// 页 → 该页已有句子占用的块。
-Map<int, Set<int>> _claimedByPage(MangaAudioScript script) {
+Map<int, Set<int>> mangaClaimedBlocksByPage(MangaAudioScript script) {
   final Map<int, Set<int>> out = <int, Set<int>>{};
   for (final MangaScriptLine l in script.lines) {
     (out[l.page] ??= <int>{}).addAll(l.blocks);
@@ -49,22 +62,13 @@ List<int> mangaUnscriptedPages(
   MangaAudioScript script,
   List<List<MokuroBlock>> pageBlocks,
 ) {
-  final Map<int, Set<int>> claimed = _claimedByPage(script);
+  final Map<int, Set<int>> claimed = mangaClaimedBlocksByPage(script);
   final List<int> out = <int>[];
   for (int p = 0; p < pageBlocks.length; p++) {
     if (script.annotatedPages.contains(p)) continue;
-    final List<MokuroBlock> blocks = pageBlocks[p];
-    final Set<int> mine = claimed[p] ?? const <int>{};
-    // 先不认注音：连一个没占用的非空块都没有就不用再判（判注音要两两比几何）。
-    if (!blocks.indexed.any(
-      ((int, MokuroBlock) e) => !mine.contains(e.$1) && _hasText(e.$2),
-    )) {
-      continue;
-    }
-    if (mangaOpenBlocks(
-      blocks,
-      claimed: mine,
-      ruby: detectMangaPageRuby(blocks),
+    if (mangaOpenBlocksOnPage(
+      pageBlocks[p],
+      claimed[p] ?? const <int>{},
     ).isNotEmpty) {
       out.add(p);
     }
@@ -109,7 +113,7 @@ MangaHandFill fillMangaPagesByHand(
     for (final int p in pages)
       if (p >= 0 && p < pageBlocks.length) p,
   }.toList()..sort();
-  final Map<int, Set<int>> claimedByPage = _claimedByPage(script);
+  final Map<int, Set<int>> claimedByPage = mangaClaimedBlocksByPage(script);
   final Map<int, int> added = <int, int>{};
   for (final int page in targets) {
     final List<MokuroBlock> blocks = pageBlocks[page];

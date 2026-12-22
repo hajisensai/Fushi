@@ -13,10 +13,12 @@
 /// - 每本书一个 JSON 文件，原子写。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_core/entity_write_gate.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_engine/tts/cast/cast_first_person.dart';
@@ -663,6 +665,12 @@ class TtsCastStore {
   File _file(String bookKey) =>
       File(p.join(root.path, '${sha1.convert(utf8.encode(bookKey))}.json'));
 
+  /// 每份文件一把写锁，按路径跨实例共用：调用方各自 new 本类，锁不能跟着实例走。
+  static final EntityWriteGate<String> _writes = EntityWriteGate<String>();
+
+  Future<T> _serialized<T>(String bookKey, Future<T> Function() body) =>
+      _writes.run(p.normalize(_file(bookKey).absolute.path), body);
+
   Future<TtsCast> load(String bookKey) async {
     final File f = _file(bookKey);
     if (!await f.exists()) return TtsCast();
@@ -674,7 +682,24 @@ class TtsCastStore {
     }
   }
 
-  Future<void> save(String bookKey, TtsCast cast) async {
+  /// 串行读-改-写：读最新的选角表 → [mutate] 原地改 → 原子落盘，返回落盘后的选角表。
+  /// 后台补回、AI 标注与制作台同时写入同一本书时不会拿旧快照互相覆盖（BUG-6321）。
+  /// [mutate] 抛异常时不存盘、异常原样传给调用方。
+  Future<TtsCast> update(
+    String bookKey,
+    FutureOr<void> Function(TtsCast cast) mutate,
+  ) => _serialized(bookKey, () async {
+    final TtsCast cast = await load(bookKey);
+    await mutate(cast);
+    await _write(bookKey, cast);
+    return cast;
+  });
+
+  /// 整份落盘（走同一条每路径串行队列，避免与 [update] 撞 `.tmp` 或交错写盘）。
+  Future<void> save(String bookKey, TtsCast cast) =>
+      _serialized(bookKey, () => _write(bookKey, cast));
+
+  Future<void> _write(String bookKey, TtsCast cast) async {
     final File f = _file(bookKey);
     await f.parent.create(recursive: true);
     final File tmp = File('${f.path}.tmp');

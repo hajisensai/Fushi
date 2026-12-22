@@ -79,7 +79,7 @@ Future<void> registerMangaAudio(
   required String bookKey,
   required File manifestFile,
   required MangaRenderManifest manifest,
-}) async {
+}) => db.transaction(() async {
   final AudiobookRepository repo = AudiobookRepository(db);
   await repo.ensureAudiobook(bookKey);
   await repo.replaceAlignment(
@@ -98,7 +98,7 @@ Future<void> registerMangaAudio(
     bookKey: bookKey,
     cues: mangaAudioCues(bookKey, manifest),
   );
-}
+});
 
 /// 单句补回之后更新库：生成端已用 [MangaRenderManifest.replaceLine] 换好这一句并
 /// 存回清单，这里只把这一句的音频路径、时长与文本写进库，其余句子原样不动。

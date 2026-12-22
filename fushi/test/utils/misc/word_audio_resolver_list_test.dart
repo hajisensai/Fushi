@@ -87,6 +87,53 @@ void main() {
     },
   );
 
+  test('resolveChoice 只重新解析选中的源，同名变体按次序分得开，给不出就是 null', () async {
+    int token = 0;
+    final List<String> fetched = <String>[];
+    List<String> names = <String>['forvo', 'nhk', 'forvo'];
+    final WordAudioResolver resolver = WordAudioResolver(
+      queryLocalAudio: (_, __) async => null,
+      extractLocalAudio: (_, __, {int dbIndex = 0}) async => null,
+      fetchAudioSourceEntries: (String url) async {
+        fetched.add(url);
+        token++;
+        return <AudioSourceListEntry>[
+          for (int i = 0; i < names.length; i++)
+            (name: names[i], url: 'https://a.test/$i?t=$token'),
+        ];
+      },
+    );
+    final List<AudioSourceConfig> sources = <AudioSourceConfig>[
+      AudioSourceConfig.remoteAudio(url: 'https://one.test/{term}'),
+      AudioSourceConfig.remoteAudio(url: 'https://two.test/{term}'),
+    ];
+    final List<WordAudioCandidate> listed = await resolver.listConfiguredSource(
+      expression: 'cat',
+      reading: '',
+      sources: sources,
+      sourceIndex: 1,
+    );
+    expect(listed.map((WordAudioCandidate c) => c.variantIndex), <int>[
+      0,
+      0,
+      1,
+    ]);
+    fetched.clear();
+
+    Future<WordAudioCandidate?> resolve() => resolver.resolveChoice(
+      expression: 'cat',
+      reading: '',
+      sources: sources,
+      choice: listed.last.choiceRef,
+    );
+    expect((await resolve())?.ref, 'https://a.test/2?t=2');
+    expect(fetched, hasLength(1));
+    expect(fetched.single, startsWith('https://two.test/'));
+
+    names = <String>['forvo', 'nhk'];
+    expect(await resolve(), isNull);
+  });
+
   test('listConfiguredSource resolves only the requested source', () async {
     int remoteCalls = 0;
     final List<int> localDbIndexes = <int>[];

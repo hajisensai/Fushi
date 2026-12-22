@@ -391,6 +391,38 @@ class LibraryCurator {
 
   bool _busy = false;
 
+  /// 状态是整份读、整份写的，所以每一次「读 → 改 → 写」都排这条队（BUG-6320）。
+  Future<void> _stateQueue = Future<void>.value();
+
+  /// 正在跑的那一趟攥在内存里、每阶段与收尾整份写回的状态；没有在跑为 null。只在
+  /// [_withState] 里换。
+  LibraryCurateState? _activeState;
+
+  /// 改一次状态并落盘。有一趟在跑时改的就是它手上那份：它后面的阶段立刻看得见，
+  /// 之后的整份写回也不会把这次改动盖掉；没有在跑就现读现写。
+  Future<T> _withState<T>(T Function(LibraryCurateState state) change) {
+    final Future<T> next = _stateQueue.then((_) async {
+      final LibraryCurateState state = _activeState ?? await store.load();
+      final T result = change(state);
+      await store.save(state);
+      return result;
+    });
+    _stateQueue = next.then<void>((_) {}, onError: (Object _, StackTrace _) {});
+    return next;
+  }
+
+  /// 开跑那次写入。写失败时这一趟不会开始，手上那份状态也就不能留着——否则之后的
+  /// 改动都会写到一份没人再用的状态上。
+  Future<T> _beginRun<T>(T Function(LibraryCurateState state) change) async {
+    try {
+      return await _withState(change);
+    } catch (_) {
+      _activeState = null;
+      _current = null;
+      rethrow;
+    }
+  }
+
   /// 自动路径的一趟（入库 / 扫描 / 库页重载后去抖调）。
   ///
   /// 先比库变化戳（[LibraryCurateFacts.changeStamp] + 此刻的 AI 指派）：与上一趟自动跑
@@ -460,17 +492,15 @@ class LibraryCurator {
 
   /// 用户重新打开自动开关（设置页）：解除 AI 停用、清掉退避与戳，下一次触发照常跑
   /// （[LibraryCurateState.resume]）。走编排器而不是直接改偏好：有一趟在跑时它开跑就把
-  /// 整份状态读进内存、每阶段与收尾都整份写回，旁路写的解除会被盖掉——这时记下来，
-  /// 由这一趟收尾时合进它的状态。
-  Future<void> resumeAuto() async {
-    if (_current != null) {
+  /// 整份状态读进内存、每阶段与收尾都整份写回，旁路写的解除会被盖掉。它的收尾还会
+  /// 按跑下来的结论重写停用与戳，所以在跑时另外记下来，收尾那次写回再解除一遍。
+  Future<void> resumeAuto() => _withState((LibraryCurateState state) {
+    if (_activeState != null) {
       _resumePending = true;
-      return;
+    } else {
+      state.resume();
     }
-    final LibraryCurateState state = await store.load();
-    state.resume();
-    await store.save(state);
-  }
+  });
 
   bool _resumePending = false;
 
@@ -488,28 +518,34 @@ class LibraryCurator {
     String? target,
     String? autoStamp,
   }) async {
-    final LibraryCurateState state = await store.load();
-    final int now = _clock().millisecondsSinceEpoch;
-    final LibraryCurateRun run = LibraryCurateRun(
-      id: now > state.lastRunId ? now : state.lastRunId + 1,
-      trigger: trigger,
-      startedAt: now,
-      full: full,
-      target: target,
-    );
     final LibraryCurateAiAvailability availability = ai();
     final String config = aiConfig();
-    // 停用还生效（配置没换、没到期）的自动路径：整趟不发 AI，只跑规则。其余情况
-    // ——手动（用户要它重新试）、配置换过、到期——开着 AI 跑，结果由收尾记回去。
-    final LibraryCurateAiBlock? block = state.aiBlock;
-    final bool blocked =
-        trigger == LibraryCurateTrigger.auto &&
-        block != null &&
-        block.activeFor(config, now);
-    if (blocked) run.aiStopped = block.code;
-    _current = run;
-    state.upsertRun(run);
-    await store.save(state);
+    final int now = _clock().millisecondsSinceEpoch;
+    final (
+      LibraryCurateState state,
+      LibraryCurateRun run,
+      bool blocked,
+    ) = await _beginRun((LibraryCurateState state) {
+      final LibraryCurateRun run = LibraryCurateRun(
+        id: now > state.lastRunId ? now : state.lastRunId + 1,
+        trigger: trigger,
+        startedAt: now,
+        full: full,
+        target: target,
+      );
+      // 停用还生效（配置没换、没到期）的自动路径：整趟不发 AI，只跑规则。其余情况
+      // ——手动（用户要它重新试）、配置换过、到期——开着 AI 跑，结果由收尾记回去。
+      final LibraryCurateAiBlock? block = state.aiBlock;
+      final bool blocked =
+          trigger == LibraryCurateTrigger.auto &&
+          block != null &&
+          block.activeFor(config, now);
+      if (blocked) run.aiStopped = block.code;
+      _current = run;
+      _activeState = state;
+      state.upsertRun(run);
+      return (state, run, blocked);
+    });
     onStarted?.call(run);
     final _RunContext ctx = _RunContext(
       run: run,
@@ -563,8 +599,7 @@ class LibraryCurator {
           state.watermarks[stage.wire] = run.startedAt;
           state.progress.remove(stage.wire);
         }
-        state.upsertRun(run);
-        await store.save(state);
+        await _withState((LibraryCurateState state) => state.upsertRun(run));
       }
     } finally {
       run.finishedAt = _clock().millisecondsSinceEpoch;
@@ -591,14 +626,21 @@ class LibraryCurator {
         state.autoStamp = autoStamp;
         state.autoResume = ctx.leftover;
       }
-      if (_resumePending) {
-        // 跑的过程中用户重新打开了自动开关（[resumeAuto]）：合进这一趟要写回的状态。
-        _resumePending = false;
-        state.resume();
+      try {
+        await _withState((LibraryCurateState state) {
+          if (_resumePending) {
+            // 跑的过程中用户重新打开了自动开关（[resumeAuto]）：不让这一趟的结论盖掉。
+            _resumePending = false;
+            state.resume();
+          }
+          state.upsertRun(run);
+          // 之后排进来的改动现读现写：这份在队里排在它们前面，写完才轮到。
+          _activeState = null;
+        });
+      } finally {
+        _activeState = null;
+        _current = null;
       }
-      state.upsertRun(run);
-      await store.save(state);
-      _current = null;
       _currentStage = null;
       _runFinished.add(run);
     }
@@ -2443,14 +2485,15 @@ class LibraryCurator {
           skipped++;
       }
     }
-    final LibraryCurateState state = await store.load();
-    state.suppressed.addAll(suppress);
-    final LibraryCurateRun? run = state.runById(runId);
-    if (run != null && failed == 0) {
-      run.undoneAt = _clock().millisecondsSinceEpoch;
-      state.upsertRun(run);
-    }
-    await store.save(state);
+    final LibraryCurateRun? run = await _withState((LibraryCurateState state) {
+      state.suppressed.addAll(suppress);
+      final LibraryCurateRun? run = state.runById(runId);
+      if (run != null && failed == 0) {
+        run.undoneAt = _clock().millisecondsSinceEpoch;
+        state.upsertRun(run);
+      }
+      return run;
+    });
     if (undone > 0) onWorksChanged?.call();
     if (run != null) _runFinished.add(run);
     return LibraryCurateUndoResult(

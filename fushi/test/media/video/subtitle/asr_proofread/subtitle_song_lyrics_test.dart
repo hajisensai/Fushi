@@ -210,6 +210,36 @@ void main() {
     );
   });
 
+  test('后一段请求失败：前一段问到的结果已落盘，续跑不再为它付费', () async {
+    final File cache = File(p.join(tmp.path, 'lyrics.json'));
+    final List<SubtitleDraftCue> twoSongs = <SubtitleDraftCue>[
+      ..._cues,
+      _c(600000, '♪別の歌の一行目'),
+      _c(603000, '♪別の歌の二行目'),
+      _c(606000, '♪別の歌の三行目'),
+    ];
+    Future<SubtitleLyricsPassResult> run(AiTextCompleter ai) =>
+        SubtitleLyricsPass(
+          completer: ai,
+          finder: _FakeFinder(const <SubtitleLyricsCandidate>[]),
+        ).run(cues: twoSongs, workTitle: 'w', cacheFile: cache);
+    await expectLater(
+      run(
+        FakeAiCompleter((String prompt, int call) {
+          if (call == 0) return 'UNKNOWN\n$kAiLineReplyEnd';
+          throw const SubtitleAiRequestFailure('output_limit');
+        }),
+      ),
+      throwsA(isA<SubtitleAiRequestFailure>()),
+    );
+    final FakeAiCompleter again = FakeAiCompleter(
+      (String prompt, int call) => 'UNKNOWN\n$kAiLineReplyEnd',
+    );
+    await run(again);
+    expect(again.calls, 1);
+    expect(again.prompts.single, contains('別の歌'));
+  });
+
   test('含占位词的歌词行照样对得上、能写回；写坏标记的行保留识别稿', () async {
     final SettingMap settings = SettingMap.parse(
       'id\tsource\treplacement\nSKY\t空\t海',

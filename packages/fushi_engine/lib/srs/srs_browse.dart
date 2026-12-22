@@ -81,6 +81,14 @@ enum SrsBrowseSortColumn {
 
   /// 出处键（[SrsBrowseRow.sourceKey]；没有出处的排最后）：表格按出处分组用。
   source,
+
+  /// 新卡位置（[SrsBrowseRow.position]）：升序就是按位置出新卡的顺序（没排过的接在后面、按添加先后）；不是新卡的
+  /// 排最后。
+  position;
+
+  /// 第一次选这一列时用的方向：位置从前往后看，其余沿用当前方向。
+  bool initialAscending({required bool current}) =>
+      this == position ? true : current;
 }
 
 /// 排序设置。
@@ -190,6 +198,7 @@ class SrsBrowseRow {
     required this.sourceKey,
     required this.sourceKind,
     required this.sourceData,
+    this.position,
   });
 
   final String cardId;
@@ -279,6 +288,9 @@ class SrsBrowseRow {
 
   /// 出处原始 JSON（`SrsSourceRef.toJson()` 的形状：`{kind, ...data}`）；没有出处 null。用 [source] 解析。
   final String? sourceData;
+
+  /// 主卡在新卡队列里的位置（卡片修改记录 `newPos`，同 Anki 新卡的 `due`）；从没排过、或已不是新卡 null。
+  final int? position;
 
   /// [sourceData] 解析成的出处（解析不了 null）。
   SrsSourceRef? get source => _decodeSource(sourceData);
@@ -669,6 +681,13 @@ class SrsBrowseSession {
     ];
   }
 
+  /// 出处组 [sourceKey]（作品或系列）此刻的全部笔记（「只复习这一作」，[SrsCustomStudy.notes]）。与出处视图同一份
+  /// 分组；不受页面此刻的筛选影响。
+  Future<List<String>> noteIdsOfSource(String sourceKey) async => (await query(
+    query: srsSourceQuery(sourceKey),
+    mode: SrsBrowseMode.notes,
+  )).ids();
+
   /// 注销本页面对原生会话的持有；没有别的持有者（AnkiConnect、别的页面）时会话随之释放（字段文本可达几百 MB），
   /// 之后再 [query] 会重新建。库已经关了（页面 dispose 时发出的
   /// 关闭排在关库之后）就什么都不用做：会话住在内核里，随内核一起释放了。
@@ -779,6 +798,8 @@ class SrsBrowseSession {
             sourceKey: t[11] as String?,
             sourceKind: t[12] as String?,
             sourceData: t[13] as String?,
+            // 远程复习的旧主机不给这一项。
+            position: t.length > 16 ? t[16] as int? : null,
           );
         }(),
     ];

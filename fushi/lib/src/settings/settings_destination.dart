@@ -942,6 +942,7 @@ class SettingsSegmentedItem<T extends Object> extends SettingsItem {
   const SettingsSegmentedItem({
     required super.id,
     required super.title,
+    super.titleBuilder,
     required this.options,
     required this.selected,
     required this.onChanged,
@@ -1114,10 +1115,15 @@ class SettingsStepperItem extends SettingsItem {
     super.reader,
     super.video,
     this.defaultValue,
+    this.inputDecimals,
   });
 
   /// 出厂默认值；语义同 [SettingsSwitchItem.defaultValue]。
   final double? defaultValue;
+
+  /// 非 null 时读数可点开直接输入数值，保留这么多位小数（见
+  /// [AdaptiveSettingsStepperRow.inputDecimals]）。
+  final int? inputDecimals;
 
   final double Function(SettingsContext context) value;
   final double step;

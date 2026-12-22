@@ -15,6 +15,9 @@ class _FakeRunner implements TtsRenderRunner {
   String failureCode = 'synthesis_failed';
   String? failureDetail;
 
+  /// 非 null 时失败抛「没配上的句子太多而停下」（带来由）。
+  List<TtsUnvoicedCause>? stoppedCauses;
+
   @override
   Future<({bool verified, List<TtsRenderFlag> flags})> run(
     TtsRenderJob job, {
@@ -24,7 +27,18 @@ class _FakeRunner implements TtsRenderRunner {
     final Directory dir = ttsRenderJobWorkDir(workRoot, job.id);
     await dir.create(recursive: true);
     await File(p.join(dir.path, 'tts_000.m4a')).writeAsBytes(<int>[1, 2, 3]);
-    if (outcome == 'fail') throw TtsRenderFailure(failureCode, failureDetail);
+    if (outcome == 'fail') {
+      final List<TtsUnvoicedCause>? causes = stoppedCauses;
+      if (causes != null) {
+        throw TtsRenderStopped(
+          failureCode,
+          detail: failureDetail,
+          voice: failureDetail,
+          causes: causes,
+        );
+      }
+      throw TtsRenderFailure(failureCode, failureDetail);
+    }
     await dir.delete(recursive: true);
     return (verified: false, flags: const <TtsRenderFlag>[]);
   }
@@ -237,6 +251,38 @@ void main() {
     expect(reopened.jobs.single.status, TtsRenderJobStatus.done);
     expect(reopened.jobs.single.error, isNull);
     expect(reopened.jobs.single.errorDetail, isNull);
+    await reopened.close();
+  });
+
+  test('停下（TtsRenderStopped）：来由记进任务并落盘，重试时清空', () async {
+    final _FakeRunner runner = _FakeRunner(workRoot)
+      ..failureCode = 'voice_failing'
+      ..failureDetail = 'dead'
+      ..stoppedCauses = const <TtsUnvoicedCause>[
+        TtsUnvoicedCause(voice: 'dead', code: 'tts_serverError', lines: 12),
+      ];
+    final TtsRenderQueue first = build(runner);
+    final TtsRenderJob job = await first.enqueue(
+      bookKey: 'book-stopped',
+      title: 'B',
+      presetId: 'v',
+    );
+    await _untilTerminal(first, job.id);
+    expect(first.jobs.single.status, TtsRenderJobStatus.failed);
+    expect(first.jobs.single.error, 'voice_failing');
+    expect(first.jobs.single.errorDetail, 'dead');
+    expect(first.jobs.single.unvoicedCauses, runner.stoppedCauses);
+    await first.close();
+
+    final TtsRenderQueue reopened = build(runner);
+    await reopened.load();
+    expect(reopened.jobs.single.unvoicedCauses, runner.stoppedCauses);
+
+    runner.outcome = 'done';
+    await reopened.retry(job.id);
+    await _untilTerminal(reopened, job.id);
+    expect(reopened.jobs.single.status, TtsRenderJobStatus.done);
+    expect(reopened.jobs.single.unvoicedCauses, isEmpty);
     await reopened.close();
   });
 }

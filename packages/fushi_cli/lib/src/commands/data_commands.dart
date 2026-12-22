@@ -408,7 +408,7 @@ const List<CtlCommandGroup> dataCommandGroups = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'pair-link',
-        summary: '本机 host 签发一次性配对链接（--revoke 作废当前链接）',
+        summary: '本机 host 签发一次性配对链接（--revoke 作废当前链接，需 --yes）',
         configure: _configurePairLink,
         build: _peerPairLink,
         render: _renderPairLink,
@@ -778,12 +778,10 @@ String _renderBackupReceivedExport(Object? data) {
 CtlOpCall _callBackupReceivedDelete(CtlCommandContext c) {
   final String device = c.positional(0, 'device');
   final String? id = c.optionalPositional(1);
-  _requireYes(c, '删除收到的备份');
   return CtlOpCall(
     args: <String, Object?>{
       RestorePointOps.receivedDevice.name: device,
       RestorePointOps.receivedId.name: ?id,
-      RestorePointOps.receivedConfirm.name: true,
     },
   );
 }
@@ -1233,11 +1231,9 @@ void _configureDlRm(ArgParser parser) {
 
 CtlOpCall _callDlRm(CtlCommandContext c) {
   final Map<String, String> path = _dlPath(c);
-  _requireYes(c, '删除下载任务');
   return CtlOpCall(
     pathArgs: path,
     args: <String, Object?>{
-      DownloadOps.confirm.name: true,
       if (c.flag('delete-files')) DownloadOps.deleteFiles.name: true,
       ..._dlDeviceArgs(c),
     },
@@ -1459,12 +1455,7 @@ CtlOpCall _callSubEdit(CtlCommandContext c) {
 }
 
 CtlOpCall _callSubRm(CtlCommandContext c) {
-  final Map<String, String> path = _subPath(c);
-  _requireYes(c, '删除订阅');
-  return CtlOpCall(
-    pathArgs: path,
-    args: <String, Object?>{SubscriptionOps.confirm.name: true},
-  );
+  return CtlOpCall(pathArgs: _subPath(c));
 }
 
 // ── mediaserver ──────────────────────────────────────────────────────
@@ -1593,6 +1584,7 @@ CtlRequestSpec _peerPair(CtlCommandContext c) {
 }
 
 void _configurePairLink(ArgParser parser) {
+  _configureYes(parser);
   parser.addFlag('revoke', negatable: false, help: '作废当前配对链接（未用掉的票据立即失效）');
 }
 
@@ -1612,7 +1604,6 @@ String _renderPairLink(Object? data) {
 
 CtlRequestSpec _peerRevoke(CtlCommandContext c) {
   final String peerId = c.positional(0, 'peerId');
-  _requireYes(c, '吊销已配对设备');
   return CtlRequestSpec.delete(
     '/api/admin/peers/clients/${_seg(peerId)}',
     query: const <String, String>{'confirm': 'true'},
@@ -1621,7 +1612,6 @@ CtlRequestSpec _peerRevoke(CtlCommandContext c) {
 
 CtlRequestSpec _peerForget(CtlCommandContext c) {
   final String host = c.positional(0, 'hostId|url|设备名');
-  _requireYes(c, '忘记 host');
   return CtlRequestSpec.delete(
     '/api/admin/peers/hosts/${_seg(host)}',
     query: const <String, String>{'confirm': 'true'},

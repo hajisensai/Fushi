@@ -242,6 +242,16 @@ class WindowCaptionChannel {
         false;
   }
 
+  /// 正在处理的退出请求是不是 macOS 关机 / 重启 / 注销发起的。那时弹框等用户会把
+  /// 系统的关机拦下来。清单没登记它的平台（非 macOS）恒 false。
+  static Future<bool> isSystemSessionEnding() async {
+    if (!FushiWindowMethods.isSystemSessionEnding.isSupported) return false;
+    return await _channel.invoke<bool>(
+          FushiWindowMethods.isSystemSessionEnding,
+        ) ??
+        false;
+  }
+
   /// BUG-2462：告诉 runner「引擎刚光栅化了一帧、视图物理尺寸是这个」。
   ///
   /// runner 的子窗 resize 闸门（`child_resize_gate.h`）以此确认它交付的尺寸已被

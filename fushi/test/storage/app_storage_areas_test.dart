@@ -572,6 +572,15 @@ void main() {
         StorageCategoryId.database,
         StorageEntryDeletability.no,
       ),
+      // 扩展的 .crx 导出与它的签名钥匙（钥匙删了扩展 ID 就变，更新装不上去）。
+      'fushi-browser-extension.crx': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
+      'browser_extension_crx.key': (
+        StorageCategoryId.database,
+        StorageEntryDeletability.no,
+      ),
       'srs_starter_packs': (
         StorageCategoryId.database,
         StorageEntryDeletability.no,

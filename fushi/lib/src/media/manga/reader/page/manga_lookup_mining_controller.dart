@@ -294,7 +294,6 @@ final class MangaLookupMiningController {
         final MangaMiningSentence cut = cutMangaMiningSentence(
           sentence,
           data.mangaSentenceTapOffset,
-          data.text.length,
           MangaMiningSentenceScope.fromKey(_prefs.mangaMiningSentenceScope),
         );
         final String resolved =
@@ -774,6 +773,9 @@ final class MangaLookupMiningController {
         documentTitle: title,
         coverPath: coverPath,
         sentenceAudioPath: sentenceAudioPath,
+        originalSentenceAudioMissed:
+            sentenceAudioPath == null &&
+            await loadMangaAudio(_database, bookKey) != null,
         sentenceOffset: sentenceOffset,
         sourceLink: sourceLink,
         source: AnkiMiningSource.manga,

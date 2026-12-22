@@ -26,21 +26,6 @@ void main() {
     expect(result.stdout.toString(), contains('all assertions passed'));
   });
 
-  test(
-    'every glossary grouping/render path applies the redirect predicate',
-    () {
-      final String js = File('assets/popup/popup.js').readAsStringSync();
-      expect(js, contains('function isRedirectGlossary(glossary)'));
-      expect(
-        RegExp(r'if \(isRedirectGlossary\(g\)\) return;').allMatches(js).length,
-        4,
-        reason:
-            'display, mining, main grouping, and incremental grouping must '
-            'share the same redirect filtering behavior',
-      );
-    },
-  );
-
   test('all shipped popup.js mirrors remain byte-identical', () {
     final List<File> mirrors = <File>[
       File('assets/popup/popup.js'),

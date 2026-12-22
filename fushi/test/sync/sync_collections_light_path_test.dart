@@ -80,6 +80,50 @@ void main() {
   });
 
   group('installCollectionsSyncWatcher', () {
+    test('通知标已读 / 清除排一轮轻量同步，新发现一条不排（反馈 Zb7o3jYFLb）', () async {
+      final FushiDatabase db = _memDb();
+      addTearDown(() async {
+        uninstallCollectionsSyncWatcher();
+        await db.close();
+      });
+      installCollectionsSyncWatcher(db: db, debounce: const Duration(days: 1));
+      Future<int> scheduledBy(Future<void> Function() act) async {
+        final int before = collectionsSyncScheduledForTest;
+        await act();
+        await Future<void>.delayed(const Duration(milliseconds: 100));
+        return collectionsSyncScheduledForTest - before;
+      }
+
+      expect(
+        await scheduledBy(
+          () => db.insertUpdateFeedEntry(
+            UpdateFeedEntriesCompanion.insert(
+              entryId: 'app_release:1',
+              kind: 'app_release',
+              targetKey: '1',
+              title: '1',
+              discoveredAt: 1,
+            ),
+          ),
+        ),
+        0,
+      );
+      expect(
+        await scheduledBy(
+          () => db.markUpdateFeedEntriesSeen(<String>[
+            'app_release:1',
+          ], seenAt: 2),
+        ),
+        greaterThan(0),
+      );
+      expect(
+        await scheduledBy(
+          () => db.deleteUpdateFeedEntries(<String>['app_release:1']),
+        ),
+        greaterThan(0),
+      );
+    });
+
     test('合集表写入触发防抖调度；uninstall 后不再触发', () async {
       final FushiDatabase db = _memDb();
       addTearDown(() async {

@@ -63,13 +63,13 @@ class VideoTabletopPanel extends StatelessWidget {
   final ValueChanged<Duration> onSeek;
 
   /// 相对跳转（秒，负数后退）。
-  final ValueChanged<int> onSeekRelative;
+  final ValueChanged<num> onSeekRelative;
 
   /// 短步进秒数（asbplayer `seekSeconds`）。
-  final int seekSeconds;
+  final num seekSeconds;
 
   /// 长步进秒数（asbplayer `longSeekSeconds`）。
-  final int longSeekSeconds;
+  final num longSeekSeconds;
 
   /// 当前标题（随 [listenable] 重读）；null / 空串不显示。
   final String? Function()? title;
@@ -329,10 +329,10 @@ ValueKey<String> _seekStepKey({required bool forward, required bool long}) =>
       '${forward ? 'forward' : 'back'}_button',
     );
 
-int _seekStepSeconds(VideoTabletopPanel panel, {required bool long}) =>
+num _seekStepSeconds(VideoTabletopPanel panel, {required bool long}) =>
     long ? panel.longSeekSeconds : panel.seekSeconds;
 
-String _seekStepTooltip(int seconds, {required bool forward}) => forward
+String _seekStepTooltip(num seconds, {required bool forward}) => forward
     ? t.video_control_seek_forward_seconds(seconds: seconds)
     : t.video_control_seek_backward_seconds(seconds: seconds);
 
@@ -343,7 +343,7 @@ Widget _appleSeekStep(
   required bool forward,
   required bool long,
 }) {
-  final int seconds = _seekStepSeconds(panel, long: long);
+  final num seconds = _seekStepSeconds(panel, long: long);
   return _AppleRoundButton(
     key: _seekStepKey(forward: forward, long: long),
     glyph: VideoAppleSeekGlyph(
@@ -374,7 +374,7 @@ class _MaterialSeekStepButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final int seconds = _seekStepSeconds(panel, long: long);
+    final num seconds = _seekStepSeconds(panel, long: long);
     final ColorScheme cs = Theme.of(context).colorScheme;
     final IconData icon = long
         ? (forward

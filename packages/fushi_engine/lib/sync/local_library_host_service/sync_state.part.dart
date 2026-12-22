@@ -14,6 +14,8 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
         TagSyncHost,
         MediaLinkSyncHost,
         BookFinishMarkSyncHost,
+        NoticeStateSyncHost,
+        VideoArchiveMarkSyncHost,
         HostManifestBodyHost {
   LocalLibrarySyncStateHost({required LibraryHostContext context})
     : super(context);
@@ -282,6 +284,8 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
           late TransferableTypedData bytes;
           await _runSyncStateExclusive(() async {
             bytes = await owner.run(applyIncomingLwwManifestCommand(lww));
+            // 要看本机文件的收尾在本 isolate 做：存储根表是 host 进程装配的（后台没有）。
+            await lww.settle(_db);
           });
           merged = bytes;
       }
@@ -332,6 +336,30 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
     BookFinishMarkManifest incoming,
   ) => _mergeLwwManifest(kBookFinishMarksManifestKind, incoming);
 
+  // ── 通知已读 / 清除状态清单（反馈 Zb7o3jYFLb，notice_state_sync.dart）────────
+
+  @override
+  Future<NoticeStateManifest> getNoticeStateManifest() =>
+      kNoticeStatesManifestKind.loadLocal(_db);
+
+  /// 与标签清单同一把窄锁（[_runSyncStateExclusive]）。
+  @override
+  Future<NoticeStateManifest> mergeNoticeStateManifest(
+    NoticeStateManifest incoming,
+  ) => _mergeLwwManifest(kNoticeStatesManifestKind, incoming);
+  // ── 视频归档标记清单（拍板台 design-video-archive-sync-ask1，video_archive_sync.dart）────
+
+  @override
+  Future<VideoArchiveMarkManifest> getVideoArchiveMarkManifest() =>
+      kVideoArchiveMarksManifestKind.loadHostView(_db);
+
+  /// 把 client 上报的归档标记逐条按戳并入 host 账本，再按 host 自己有没有原件落到条目上
+  /// （[LwwManifestKind.settle]）；任何情况下都不动文件。
+  @override
+  Future<VideoArchiveMarkManifest> mergeVideoArchiveMarkManifest(
+    VideoArchiveMarkManifest incoming,
+  ) => _mergeLwwManifest(kVideoArchiveMarksManifestKind, incoming);
+
   /// LWW 清单（[LwwManifestKind]）并入 host DB 并读回：与本机出站同步的落库经
   /// [_runSyncStateExclusive] 串行，避免读-改-写交错。
   Future<M> _mergeLwwManifest<M extends CanonicalJsonManifest>(
@@ -341,6 +369,7 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
     late M merged;
     await _runSyncStateExclusive(() async {
       await kind.apply(_db, incoming);
+      await kind.settle(_db);
       merged = await kind.loadHostView(_db);
     });
     return merged;

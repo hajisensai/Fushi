@@ -35,6 +35,7 @@ import 'package:fushi/src/ops/ctl_video_support.dart';
 import 'package:fushi/src/ops/ctl_video_subtitle_fetch_routes.dart';
 import 'package:fushi/src/ops/ctl_video_subtitle_fill_routes.dart';
 import 'package:fushi/src/ops/ctl_video_subtitle_routes.dart';
+import 'package:fushi/src/ops/ctl_write_outcome.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
 /// video 域控制通道路由（刮削；CLI 侧命令见 `packages/fushi_cli/lib/src/commands/video_commands.dart`）。
@@ -105,19 +106,28 @@ List<CtlRoute> buildVideoCtlRoutes(OpContext context) {
 /// `POST /api/admin/video/relations/refresh` 的响应体（没配 TMDB 时不带 `tmdb`）。
 Map<String, Object?> videoSeriesRelationRefreshJson(
   VideoSeriesRelationRefreshResult r,
-) => <String, Object?>{
-  if (r.tmdb case final TmdbCollectionPartsRefreshResult t)
-    'tmdb': <String, Object?>{
-      'missing': t.missing,
-      'refreshed': t.refreshed,
-      'requests': t.requests,
-      'failed': t.failed,
-    },
-  'works': r.backfill.works,
-  'worksWithRelations': r.backfill.worksWithRelations,
-  'rows': r.backfill.rows,
-  'bound': r.backfill.bound,
-};
+) => ctlWriteOutcome(
+  <String, Object?>{
+    if (r.tmdb case final TmdbCollectionPartsRefreshResult t)
+      'tmdb': <String, Object?>{
+        'missing': t.missing,
+        'refreshed': t.refreshed,
+        'requests': t.requests,
+        'failed': t.failed,
+      },
+    'works': r.backfill.works,
+    'worksWithRelations': r.backfill.worksWithRelations,
+    'rows': r.backfill.rows,
+    'bound': r.backfill.bound,
+  },
+  // 不联网的那一半（补行 / 绑定）照做了就不算整体失败。
+  failed:
+      (r.tmdb?.failed ?? 0) > 0 &&
+      r.tmdb?.refreshed == 0 &&
+      r.backfill.rows == 0 &&
+      r.backfill.bound == 0,
+  partial: (r.tmdb?.failed ?? 0) > 0,
+);
 
 class _VideoCtl {
   _VideoCtl(this.context);

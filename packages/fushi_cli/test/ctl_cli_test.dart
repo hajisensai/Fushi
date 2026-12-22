@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:args/args.dart';
 import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:path/path.dart' as p;
@@ -41,6 +42,7 @@ void main() {
           name: 'rm',
           summary: '删除',
           usage: '<key>',
+          configure: _configureYes,
           build: _rmBook,
         ),
       ],
@@ -54,6 +56,7 @@ void main() {
           name: 'rm',
           summary: '删除',
           usage: '<key>',
+          configure: _configureYes,
           build: _rmBook,
         ),
       ],
@@ -273,13 +276,13 @@ void main() {
 
   test('域命令：app 回 404 → 退出码 1 并带原因', () async {
     await startApp();
-    expect(await run(<String>['library', 'rm', 'zzz']), kExitFailure);
+    expect(await run(<String>['library', 'rm', 'zzz', '--yes']), kExitFailure);
     expect(err.toString(), contains('没有这本书'));
   });
 
   test('域命令：命中组的错误提示 → 终端先显示提示、下一行仍带原始消息，退出码按短码', () async {
     await startApp();
-    expect(await run(<String>['hinted', 'rm', 'zzz']), kExitFailure);
+    expect(await run(<String>['hinted', 'rm', 'zzz', '--yes']), kExitFailure);
     expect(err.toString(), contains('换成终端提示'));
     expect(err.toString(), contains('没有这本书'));
     expect(
@@ -322,6 +325,8 @@ void main() {
 
 CtlRequestSpec _lsBooks(CtlCommandContext c) =>
     const CtlRequestSpec.get('/api/admin/library/books');
+
+void _configureYes(ArgParser parser) => parser.addFlag('yes', negatable: false);
 
 CtlRequestSpec _rmBook(CtlCommandContext c) => CtlRequestSpec.delete(
   '/api/admin/library/books/${Uri.encodeComponent(c.positional(0, 'key'))}',

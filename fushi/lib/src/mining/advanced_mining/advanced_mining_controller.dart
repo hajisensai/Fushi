@@ -10,6 +10,7 @@ import 'package:fushi/src/media/range_playback.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_capabilities.dart';
 import 'package:fushi_anki/fushi_anki_core.dart';
 import 'package:fushi_core/fushi_core.dart' show fushiDebugPrint;
+import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
     show VideoMiningImageMode;
 import 'package:fushi_engine/mining/sentence_audio_source.dart'
@@ -833,8 +834,10 @@ class AdvancedMiningController extends ChangeNotifier {
       const <AdvancedMiningWordAudioChoice>[];
   bool wordAudioLoaded = false;
 
-  /// 选中的候选下标；[kWordAudioOmitted] = 「不要」。默认 0：与一键「+」一致。
+  /// 选中的候选下标；[kWordAudioOmitted] = 「不要」。默认与一键「+」一致：弹窗里选过
+  /// 发音就是那条，没选过是第一项。
   int wordAudioIndex = 0;
+  int _initialWordAudioIndex = 0;
 
   /// [wordAudioIndex] 取这个值表示「不要单词音频」。
   static const int kWordAudioOmitted = -1;
@@ -879,7 +882,14 @@ class AdvancedMiningController extends ChangeNotifier {
     );
     wordAudioLoaded = true;
     // 加载途中用户已点了「不要」：保留那个选择。
-    if (!omitWordAudio) wordAudioIndex = 0;
+    final WordAudioChoiceRef? initial = section.initialChoice;
+    final int preset = initial == null
+        ? 0
+        : choices.indexWhere(
+            (AdvancedMiningWordAudioChoice c) => c.choiceRef == initial,
+          );
+    _initialWordAudioIndex = preset < 0 ? 0 : preset;
+    if (!omitWordAudio) wordAudioIndex = _initialWordAudioIndex;
     _notify();
   }
 
@@ -956,13 +966,14 @@ class AdvancedMiningController extends ChangeNotifier {
   }
 
   /// 确认时交给 [AdvancedMiningConfirm] 的 `wordAudioUrl`（语义见该 typedef）：
-  /// 没动 / 选的就是第一项 → null（一键「+」本来就用它）；「不要」→ 空串；
-  /// 其余 → 那一条的 URL。
+  /// 弹窗里没选过发音、这里也停在第一项 → null（一键「+」本来就用它）；「不要」→
+  /// 空串；其余 → 那一条的 URL。弹窗里选过时一律交出这里选中的那条：一键「+」用的是
+  /// 弹窗的选择，在这里改回第一项不能被它盖掉；app 外卡片转交过来的弹窗也没有那份选择。
   ///
   /// 只有 URL 带短时令牌的候选（[AdvancedMiningWordAudioChoice.refreshAtConfirm]：
   /// 互联源，5 分钟令牌，对话框开着的时间可能比它长，拿旧 URL 制卡会得到一个空
   /// `[sound:]`，popup.js TODO-766 同一个坑）才在确认时**只重新解析它那一个源**，
-  /// 按 [AdvancedMiningWordAudioChoice.sameSourceAs] 找回；本地 `data:` 与普通模板
+  /// 按 [AdvancedMiningWordAudioChoice.choiceRef] 找回；本地 `data:` 与普通模板
   /// URL 不会过期，直接用打开时那条，不再把全部源跑一遍。重新解析失败 / 找不到
   /// 同一候选时退回打开时那条。
   Future<String?> resolveWordAudioUrl() async {
@@ -970,7 +981,8 @@ class AdvancedMiningController extends ChangeNotifier {
     if (section == null) return null;
     if (omitWordAudio) return '';
     final AdvancedMiningWordAudioChoice? chosen = selectedWordAudio;
-    if (chosen == null || wordAudioIndex == 0) return null;
+    if (chosen == null) return null;
+    if (wordAudioIndex == 0 && section.initialChoice == null) return null;
     final Future<List<AdvancedMiningWordAudioChoice>> Function(int)? refresh =
         section.refreshSource;
     if (!chosen.refreshAtConfirm || refresh == null) return chosen.url;
@@ -979,7 +991,7 @@ class AdvancedMiningController extends ChangeNotifier {
         chosen.sourceIndex,
       );
       for (final AdvancedMiningWordAudioChoice c in fresh) {
-        if (c.sameSourceAs(chosen)) return c.url;
+        if (c.choiceRef == chosen.choiceRef) return c.url;
       }
     } catch (e, stack) {
       fushiDebugPrint('AdvancedMining.resolveWordAudio: $e\n$stack');
@@ -1393,7 +1405,7 @@ class AdvancedMiningController extends ChangeNotifier {
     unawaited(stopWordAudioPreview());
     deckName = _initialDeckName;
     setDeckAsDefault = false;
-    wordAudioIndex = 0;
+    wordAudioIndex = _initialWordAudioIndex;
     omitAudio = false;
     audioStartDeltaMs = 0;
     audioEndDeltaMs = 0;

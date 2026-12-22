@@ -889,10 +889,12 @@ mixin AnkiNoteComposer {
   /// 确认后才生成），词典媒体占位符原样保留（确认后由落卡路径替换，见
   /// [buildMinedFields] 的手改分支）。返回映射里每个字段（空值也在）。
   Map<String, String> previewMinedFields({
+    MiningGlossaries? preparedGlossaries,
     required AnkiSettings settings,
     required AnkiMiningPayload payload,
     required AnkiMiningContext context,
   }) => renderMediaPayload(
+    preparedGlossaries: preparedGlossaries,
     settings: settings,
     payload: payload,
     context: context,
@@ -918,6 +920,7 @@ mixin AnkiNoteComposer {
   /// [charPositionTargetField]；Anki 后端传 `null`。
   @protected
   RenderedMinedFields renderMediaPayload({
+    MiningGlossaries? preparedGlossaries,
     required AnkiSettings settings,
     required AnkiMiningPayload payload,
     required AnkiMiningContext context,
@@ -1001,7 +1004,13 @@ mixin AnkiNoteComposer {
     final bool compactGlossaries = settings.compactGlossaries;
     // BUG-3224：词典 CSS 先按本条释义内容裁剪（见 anki_glossary_css.dart），再注入紧凑样式。
     // 整份词典 CSS 逐字段内联会把笔记撑到 AnkiDroid 预览过不了 Binder 的大小。
-    final AnkiGlossaryCssSlimmer cssSlimmer = AnkiGlossaryCssSlimmer();
+    final MiningGlossaries slimmed =
+        preparedGlossaries ??
+        slimMiningGlossaries((
+          combined: payload.glossary,
+          first: payload.glossaryFirst,
+          singles: payload.singleGlossaries,
+        ));
     final mediaPayload = AnkiMiningPayload(
       expression: payload.expression,
       reading: payload.reading,
@@ -1012,15 +1021,15 @@ mixin AnkiNoteComposer {
       singleFrequencyNumbers: payload.singleFrequencyNumbers,
       singleFrequenciesHtml: payload.singleFrequenciesHtml,
       glossary: compactAnkiGlossaryHtml(
-        cssSlimmer.slim(payload.glossary),
+        slimmed.combined,
         enabled: compactGlossaries,
       ),
       glossaryFirst: compactAnkiGlossaryHtml(
-        cssSlimmer.slim(payload.glossaryFirst),
+        slimmed.first,
         enabled: compactGlossaries,
       ),
       singleGlossaries: compactAnkiGlossaryMap(
-        cssSlimmer.slimMap(payload.singleGlossaries),
+        slimmed.singles,
         enabled: compactGlossaries,
       ),
       pitchPositions: payload.pitchPositions,

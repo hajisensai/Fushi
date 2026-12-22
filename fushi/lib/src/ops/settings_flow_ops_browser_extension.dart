@@ -15,7 +15,7 @@ import 'package:url_launcher/url_launcher.dart';
 ///
 /// - `status`：服务 / 端口 / 是否已有 token / 内置与浏览器实际加载的扩展版本 /
 ///   最近连接时间 / 是否已连接 / 试用页地址；
-/// - `prepare`：开服务 + 解压扩展，返回扩展目录（页面会顺手复制到剪贴板）；
+/// - `prepare`：开服务 + 解压扩展，返回扩展目录与 `.crx` 路径（页面会顺手复制到剪贴板）；
 /// - `verify`：轮询等待扩展连上（`--arg timeout=秒`）；
 /// - `open_test_page` / `open_extensions_page`：在浏览器里打开试用页 / 扩展管理页。
 ///
@@ -111,6 +111,8 @@ Future<Object?> browserExtensionStatusForCli(
     'lastSeenAt': seen?.toIso8601String(),
     'bundledBuild': bundled,
     'browserBuild': reported,
+    'browserPacked':
+        app.browserExtensionHost.browserExtensionReportedPacked.value,
     'needsReload': bundled != null && reported != null && bundled != reported,
     'testPageUrl': app.browserExtensionHost.browserExtensionTestPageUrl,
   };
@@ -121,6 +123,7 @@ Future<Object?> _prepare(SettingsContext c, Map<String, String> _) async {
       await prepareBrowserExtensionForInstall(c.appModel);
   return <String, Object?>{
     'directory': result.directory,
+    'crxPath': result.crxPath,
     'serverEnabled': result.serverEnabled,
     'hasToken': result.hasToken,
     'port': result.port,

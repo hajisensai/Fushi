@@ -480,3 +480,108 @@ fn lookup_purge_note_clears_its_cards_before_cache_removal() {
         Ok(())
     });
 }
+
+/// 按词清除一律按折叠后的词键比（BUG-6306）：写法与记录不逐字相同也要清掉，不相干的不动。
+#[test]
+fn lookup_purge_by_word_uses_folded_word_key() {
+    let mut d = Dev::new("lk-purge-fold");
+    record(&d, &event(1, 1_000, "食べる", "たべる", "reader"));
+    record(&d, &event(2, 2_000, "タベル", "たべる", "reader"));
+    record(&d, &event(3, 3_000, "ＡＢＣ", "えーびーしー", "reader"));
+    let mut cand_event = event(4, 4_000, "別語", "べつご", "video");
+    cand_event["candidates"] = json!([{"headword": "走る", "reading": "はしる"}]);
+    record(&d, &cand_event);
+    let kept = event(5, 5_000, "犬", "いぬ", "reader");
+    record(&d, &kept);
+
+    let purge = |n: i64, headword: &str| {
+        super::dispatch_tests::g4req(
+            "purge",
+            T1 + n,
+            json!({"kind": "lookup", "scope": "word", "headword": headword}),
+        )
+    };
+    for blank in ["", "   ", "\u{3000} \t"] {
+        assert!(raw(d.h, &purge(10, blank), &[]).is_err(), "{blank:?}");
+    }
+    assert_eq!(read_all(&d, P, 10).len(), 5);
+    for (n, headword, left) in [
+        (20, "食べる ", 4),
+        // 平假名输入命中片假名词头；汉字写法不同的「食べる」是别的词头，不在此列。
+        (21, "たべる", 3),
+        (22, "abc", 2),
+        // 命中的是未选候选。
+        (23, "\u{3000}走る\u{3000}", 1),
+    ] {
+        let v = g4(
+            d.h,
+            "purge",
+            T1 + n,
+            json!({"kind": "lookup", "scope": "word", "headword": headword}),
+        );
+        assert_eq!(v["clearedLookups"], 1, "{headword:?}");
+        assert_eq!(read_all(&d, P, 10).len(), left, "{headword:?}");
+    }
+    assert_eq!(read_all(&d, P, 10), vec![kept]);
+    d.direct(|t, col| {
+        assert_rebuild_is_identity(t, col);
+        Ok(())
+    });
+}
+
+/// 按词清除在大库上的耗时（折叠没有索引，要过一遍全部查词）。默认不跑：
+/// `cargo test --profile quick --lib lookup_purge_by_word_scale -- --ignored --nocapture`
+#[test]
+#[ignore]
+fn lookup_purge_by_word_scale() {
+    const ROWS: i64 = 500_000;
+    let mut d = Dev::new("lk-purge-scale");
+    record(&d, &event(1, 1, "犬", "いぬ", "reader"));
+    d.direct(|t, col| {
+        // 只量扫描：投影行直接灌，不经真相。三分之一的行带 4 个候选。
+        t.conn()
+            .execute(
+                "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<?2) \
+                 INSERT INTO lookup_ix (col, at, k, id, hw, rd, ksrc, src, dwell, card, cands) \
+                 SELECT ?1, i+1, (SELECT MAX(k) FROM lookup_ix)+i, 'e'||i, '単語'||(i%20000), 'たんご', 'jmdict', 'reader', 900, NULL, \
+                   CASE WHEN i%3=0 THEN '[[\"候補一\",\"こうほ\"],[\"候補二\",\"こうほ\"],\
+                   [\"候補三\",\"こうほ\"],[\"候補四\",\"こうほ\"]]' END FROM n",
+                rusqlite::params![col, ROWS],
+            )
+            .map_err(|e| e.to_string())?;
+        let old = std::time::Instant::now();
+        let n: i64 = t
+            .conn()
+            .query_row(
+                "SELECT COUNT(*) FROM lookup_ix WHERE col=?1 AND (hw=?2 OR EXISTS \
+                 (SELECT 1 FROM json_each(cands) WHERE json_extract(value,'$[0]')=?2))",
+                rusqlite::params![col, "ナイ"],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        eprintln!("exact match in SQL (before): {n} hits, {:?}", old.elapsed());
+        Ok(())
+    });
+    // 重开库后的第一条写另有一次性开销，先用一条命不中的按时段清除把它付掉、再单独量一次作底。
+    for (what, q) in [
+        (
+            "first write after open",
+            json!({"scope": "window", "from": -9, "to": -8}),
+        ),
+        (
+            "empty purge",
+            json!({"scope": "window", "from": -9, "to": -8}),
+        ),
+        (
+            "folded word purge",
+            json!({"scope": "word", "headword": "ナイ"}),
+        ),
+    ] {
+        let mut q = q;
+        q["kind"] = json!("lookup");
+        let start = std::time::Instant::now();
+        let v = g4(d.h, "purge", T1 + 30, q);
+        eprintln!("{what} over {ROWS} rows: {:?}", start.elapsed());
+        assert_eq!(v["clearedLookups"], 0);
+    }
+}

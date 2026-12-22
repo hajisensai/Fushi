@@ -14,6 +14,8 @@
   "lookup_after_mining_manga": "بعد إنشاء بطاقة في المانغا",
   "lookup_after_mining_music": "بعد إنشاء بطاقة في الموسيقى",
   "lookup_after_mining_video": "بعد إنشاء بطاقة في الفيديوهات",
+  "lookup_audio_duck_others": "Lower other audio during learning audio",
+  "lookup_audio_duck_others_hint": "Quiets other apps while a word pronunciation or review card audio plays, then restores them. Not applied while Fushi is playing an audiobook, video or music.",
   "lookup_audio_volume": "مستوى صوت البحث",
   "lookup_block_capture": "حظر التقاط الشاشة",
   "lookup_block_capture_hint": "يستثني نوافذ البحث والحافظة المنبثقة من لقطات الشاشة وتسجيل الشاشة والبث المباشر (Windows / macOS). أوقف هذا للسماح بالتقاط النافذة المنبثقة.",
@@ -36,6 +38,7 @@
   "lookup_hover_leave_resume_hint": "بعد بحث بالتمرير، يؤدي تحريك المؤشر بعيدًا عن الترجمة ونافذة البحث إلى إغلاقها واستئناف التشغيل",
   "lookup_idle_hint": "اكتب في الأعلى، أو الصق من الحافظة، أو اختر كلمة حديثة.",
   "lookup_idle_title": "ابحث عن كلمة",
+  "lookup_overlay_unavailable": "لم تبدأ نافذة البحث. أعد تشغيل Fushi ثم حاول مرة أخرى.",
   "lookup_page_auto_show_keyboard": "التركيز على البحث عند فتح صفحة البحث",
   "lookup_page_auto_show_keyboard_hint": "Opening Lookup or clearing a search puts the cursor in the search box (on phones this pops up the keyboard). When off, tap the search box to type",
   "lookup_page_hide_keyboard": "إخفاء لوحة المفاتيح",
@@ -47,5 +50,9 @@
   "lookup_popup_ui_scale_hint": "يغيّر حجم محتوى النافذة المنبثقة وأزرارها فوق حجم واجهة التطبيق؛ ولا يتغير حجم النافذة نفسها",
   "lookup_recent_searches": "عمليات البحث الأخيرة",
   "lookup_resume_restart_sentence": "إعادة الجملة من بدايتها بعد البحث",
-  "lookup_resume_restart_sentence_hint": "When the dictionary closes, replay the looked-up sentence from its start instead of continuing mid-sentence"
+  "lookup_resume_restart_sentence_hint": "When the dictionary closes, replay the looked-up sentence from its start instead of continuing mid-sentence",
+  "lookup_selection_empty_hint": "حدد نصًا في التطبيق الآخر ثم حاول مرة أخرى. إذا كان محددًا بالفعل فهذا التطبيق لا يسمح لـ Fushi بقراءته: انسخ النص وابحث من الحافظة.",
+  "lookup_selection_empty_title": "لم يتم تحديد نص",
+  "lookup_selection_failed_clipboard_busy": "يستخدم تطبيق آخر الحافظة. حاول مرة أخرى بعد لحظات.",
+  "lookup_selection_failed_title": "تعذرت قراءة النص المحدد"
 }

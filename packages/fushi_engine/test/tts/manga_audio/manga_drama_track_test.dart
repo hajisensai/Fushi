@@ -447,6 +447,211 @@ void main() {
         throwsA(isA<TtsRenderCancelled>()),
       );
     });
+
+    test('重跑在第 2 段剪辑失败或取消：旧 drama_00000.m4a 字节与清单原样保留（BUG-6319）', () async {
+      final File manifestFile = File(
+        p.join(tmp.path, 'rerun', 'manifest.json'),
+      );
+      final List<MangaDramaUnit> units = <MangaDramaUnit>[
+        _unit(0, 0, 'おはようございます'),
+        _unit(1, 0, '今日は天気がいいですね'),
+      ];
+      Future<List<MangaDramaCue>> transcribe(
+        String path,
+        int file,
+        TtsRenderCancelToken _,
+      ) async => <MangaDramaCue>[
+        _cue(1000, 3000, 'おはようございます'),
+        _cue(5000, 8000, '今日は天気がいいですね'),
+      ];
+      Future<List<CueMatch>> match(
+        List<EpubSection> sections,
+        List<String> texts,
+      ) async => <CueMatch>[
+        for (final String t in texts)
+          t == 'おはようございます' ? _hit(0, 0, 9) : _hit(1, 0, 11),
+      ];
+
+      // Run A：写入初始两段成品与清单。
+      await runMangaDramaTrack(
+        units: units,
+        pageCount: 2,
+        ocrSignature: 'sig-A',
+        audioPaths: <String>['a.mp3'],
+        transcribe: transcribe,
+        cutter: _ScriptedCutter(payload: 'run-A-audio'),
+        manifestFile: manifestFile,
+        cancel: TtsRenderCancelToken(),
+        match: match,
+        normalize: _strip,
+      );
+      final File seg0 = File(
+        p.join(manifestFile.parent.path, mangaDramaSegmentFileName(0)),
+      );
+      final File seg1 = File(
+        p.join(manifestFile.parent.path, mangaDramaSegmentFileName(1)),
+      );
+      final String seg0Before = await seg0.readAsString();
+      final String seg1Before = await seg1.readAsString();
+      final String manifestBefore = await manifestFile.readAsString();
+      expect(seg0Before, 'run-A-audio#0');
+      expect(seg1Before, 'run-A-audio#1');
+
+      // Run B（失败）：第 1 段剪完、第 2 段抛错。
+      await expectLater(
+        runMangaDramaTrack(
+          units: units,
+          pageCount: 2,
+          ocrSignature: 'sig-B-fail',
+          audioPaths: <String>['b.mp3'],
+          transcribe: transcribe,
+          cutter: _ScriptedCutter(payload: 'run-B-audio', failAt: 1),
+          manifestFile: manifestFile,
+          cancel: TtsRenderCancelToken(),
+          match: match,
+          normalize: _strip,
+        ),
+        throwsStateError,
+      );
+      expect(await seg0.readAsString(), seg0Before);
+      expect(await seg1.readAsString(), seg1Before);
+      expect(await manifestFile.readAsString(), manifestBefore);
+      expect(
+        manifestFile.parent
+            .listSync()
+            .whereType<File>()
+            .map((File f) => p.basename(f.path))
+            .where((String n) => n.contains('.stage.') || n.contains('.prev.')),
+        isEmpty,
+      );
+
+      // Run C（取消）：第 1 段剪完后取消，第 2 段前触发取消。
+      final TtsRenderCancelToken cancel = TtsRenderCancelToken();
+      await expectLater(
+        runMangaDramaTrack(
+          units: units,
+          pageCount: 2,
+          ocrSignature: 'sig-C-cancel',
+          audioPaths: <String>['c.mp3'],
+          transcribe: transcribe,
+          cutter: _ScriptedCutter(
+            payload: 'run-C-audio',
+            onCut: (int index) {
+              if (index == 0) cancel.cancel();
+            },
+          ),
+          manifestFile: manifestFile,
+          cancel: cancel,
+          match: match,
+          normalize: _strip,
+        ),
+        throwsA(isA<TtsRenderCancelled>()),
+      );
+      expect(await seg0.readAsString(), seg0Before);
+      expect(await seg1.readAsString(), seg1Before);
+      expect(await manifestFile.readAsString(), manifestBefore);
+    });
+
+    test('onCommit 抛错：已发布的新段文件与清单全部回滚到旧版本（BUG-6319）', () async {
+      final File manifestFile = File(
+        p.join(tmp.path, 'rollback', 'manifest.json'),
+      );
+      final List<MangaDramaUnit> units = <MangaDramaUnit>[
+        _unit(0, 0, 'おはようございます'),
+        _unit(1, 0, '今日は天気がいいですね'),
+      ];
+      Future<List<CueMatch>> match(
+        List<EpubSection> sections,
+        List<String> texts,
+      ) async => <CueMatch>[
+        for (final String t in texts)
+          t == 'おはようございます'
+              ? _hit(0, 0, 9)
+              : t == '今日は天気がいいですね'
+              ? _hit(1, 0, 11)
+              : CueMatch.unmatched,
+      ];
+
+      // Run A：1 个文件，2 段。
+      await runMangaDramaTrack(
+        units: units,
+        pageCount: 2,
+        ocrSignature: 'sig-A',
+        audioPaths: <String>['a.mp3'],
+        transcribe: (String _, int _, TtsRenderCancelToken _) async =>
+            <MangaDramaCue>[
+              _cue(1000, 3000, 'おはようございます'),
+              _cue(5000, 8000, '今日は天気がいいですね'),
+            ],
+        cutter: _ScriptedCutter(payload: 'run-A'),
+        manifestFile: manifestFile,
+        cancel: TtsRenderCancelToken(),
+        match: match,
+        normalize: _strip,
+      );
+      final File seg0 = File(
+        p.join(manifestFile.parent.path, mangaDramaSegmentFileName(0)),
+      );
+      final File seg1 = File(
+        p.join(manifestFile.parent.path, mangaDramaSegmentFileName(1)),
+      );
+      final File seg2 = File(
+        p.join(manifestFile.parent.path, mangaDramaSegmentFileName(2)),
+      );
+      final String seg0Before = await seg0.readAsString();
+      final String seg1Before = await seg1.readAsString();
+      final String manifestBefore = await manifestFile.readAsString();
+
+      // Run B：2 个文件，3 段（新增 drama_00002.m4a），在 onCommit（入库登记）里抛错。
+      bool beforePublishCalled = false;
+      await expectLater(
+        runMangaDramaTrack(
+          units: units,
+          pageCount: 2,
+          ocrSignature: 'sig-B',
+          audioPaths: <String>['a.mp3', 'b.mp3'],
+          transcribe: (String path, int file, TtsRenderCancelToken _) async =>
+              path == 'a.mp3'
+              ? <MangaDramaCue>[
+                  _cue(1000, 3000, 'おはようございます'),
+                  _cue(5000, 8000, '今日は天気がいいですね'),
+                ]
+              : <MangaDramaCue>[_cue(0, 2000, 'エンディングテーマ')],
+          cutter: _ScriptedCutter(payload: 'run-B'),
+          manifestFile: manifestFile,
+          cancel: TtsRenderCancelToken(),
+          match: match,
+          normalize: _strip,
+          beforePublish: () async {
+            beforePublishCalled = true;
+            // beforePublish 触发时磁盘上的目标文件尚未被覆盖。
+            expect(await seg0.readAsString(), seg0Before);
+            expect(await manifestFile.readAsString(), manifestBefore);
+          },
+          onCommit: (MangaRenderManifest m) async {
+            expect(m.engineSignature, 'sig-B');
+            // onCommit 触发时新段与新清单已放到目标路径，失败后须全部回滚。
+            expect(await seg0.readAsString(), 'run-B#0');
+            expect(await seg2.exists(), isTrue);
+            throw StateError('db commit failed');
+          },
+        ),
+        throwsStateError,
+      );
+      expect(beforePublishCalled, isTrue);
+      expect(await seg0.readAsString(), seg0Before);
+      expect(await seg1.readAsString(), seg1Before);
+      expect(await seg2.exists(), isFalse);
+      expect(await manifestFile.readAsString(), manifestBefore);
+      expect(
+        manifestFile.parent
+            .listSync()
+            .whereType<File>()
+            .map((File f) => p.basename(f.path))
+            .where((String n) => n.contains('.stage.') || n.contains('.prev.')),
+        isEmpty,
+      );
+    });
   });
 
   test('非连续清单不受影响（不写 cont 键）', () {
@@ -457,4 +662,28 @@ void main() {
     expect(m.toJson().containsKey('cont'), isFalse);
     expect(MangaRenderManifest.fromJson(m.toJson())!.continuous, isFalse);
   });
+}
+
+class _ScriptedCutter implements MangaDramaCutter {
+  _ScriptedCutter({required this.payload, this.failAt, this.onCut});
+
+  final String payload;
+  final int? failAt;
+  final void Function(int index)? onCut;
+  int _count = 0;
+
+  @override
+  Future<int> cut({
+    required String sourcePath,
+    required int startMs,
+    required int? endMs,
+    required String outputPath,
+    required TtsRenderCancelToken cancel,
+  }) async {
+    final int index = _count++;
+    onCut?.call(index);
+    if (failAt == index) throw StateError('cut failed at $index');
+    await File(outputPath).writeAsString('$payload#$index');
+    return (endMs ?? 60000) - startMs;
+  }
 }

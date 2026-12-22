@@ -471,6 +471,22 @@ class AppDelegate: FlutterAppDelegate, FlutterStreamHandler {
     return true
   }
 
+  /// 最近一次退出请求来自系统关机 / 重启 / 注销，而不是用户退出 Fushi。
+  private(set) var systemSessionEnding = false
+
+  /// 系统结束会话时给每个 app 发的 quit Apple event 带着原因（`kAEQuitReason`），⌘Q /
+  /// 菜单 / Dock 退出没有。只有此刻处在事件处理里才读得到，所以先记下再交给引擎。
+  override func applicationShouldTerminate(_ sender: NSApplication)
+    -> NSApplication.TerminateReply
+  {
+    // 'why?'
+    let quitReasonKeyword = AEKeyword(0x7768_793F)
+    systemSessionEnding =
+      NSAppleEventManager.shared().currentAppleEvent?
+      .attributeDescriptor(forKeyword: quitReasonKeyword) != nil
+    return super.applicationShouldTerminate(sender)
+  }
+
   override func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
     return true
   }
@@ -804,6 +820,12 @@ extension AppDelegate: FushiWindowMethodHandler {
     let args = call.arguments as? [String: Any]
     let enabled = args?["fullscreen"] as? Bool ?? false
     result(window.setBorderlessFullscreen(enabled))
+  }
+
+  func windowIsSystemSessionEnding(
+    _ call: FlutterMethodCall, result: @escaping FlutterResult
+  ) {
+    result(systemSessionEnding)
   }
 }
 

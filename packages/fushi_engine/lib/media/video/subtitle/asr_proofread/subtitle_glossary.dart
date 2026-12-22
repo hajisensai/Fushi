@@ -158,6 +158,9 @@ class SubtitleWorkCharacter {
   };
 }
 
+/// 单集单独一份专名表的键前缀（`book:<bookUid>`，见 `subtitle_glossary_binding.dart`）。
+const String kSubtitleBookGlossaryPrefix = 'book:';
+
 /// 生成专名表与校对时用到的作品身份。
 ///
 /// 刮削数据是权威来源（免查）；没有刮削数据时只有 [title]（文件夹 / 用户输入），
@@ -170,9 +173,11 @@ class SubtitleWorkContext {
     this.kanjiTitle,
     this.characters = const <SubtitleWorkCharacter>[],
     this.originalLanguage,
+    this.glossaryKey,
+    this.episodeGlossaryKeys = const <String, String>{},
   });
 
-  /// 专名表的存储键：`collection:<id>` / `work:<metadata work id>` /
+  /// 作品键，也是没有显式选择时专名表的存储键：`collection:<id>` / `work:<metadata work id>` /
   /// `folder:<sha1(目录)>` / `title:<sha1(标题)>`。
   final String workKey;
 
@@ -189,6 +194,49 @@ class SubtitleWorkContext {
   /// 刮削的作品原语言（`video_metadata_works.originalLanguage`，TMDB / AniDB 给的
   /// 标签）。只用来给字幕语言定初值，不进专名表指纹（换了它不该让已有表失效）。
   final String? originalLanguage;
+
+  /// 用户显式选的专名表（单集自己的选择，没有就是所在合集的）；null = 跟作品走
+  /// （[workKey]）。作品身份、任务与缓存键都不受它影响。
+  final String? glossaryKey;
+
+  /// 整季任务里自己另选了专名表的集（视频路径 → 专名表键）；其余集用
+  /// [effectiveGlossaryKey]。
+  final Map<String, String> episodeGlossaryKeys;
+
+  /// 这次用的专名表键（不含语言后缀）。
+  String get effectiveGlossaryKey => glossaryKey ?? workKey;
+
+  /// [videoPath] 这一集用的专名表键。
+  String glossaryKeyFor(String videoPath) =>
+      episodeGlossaryKeys[videoPath] ?? effectiveGlossaryKey;
+
+  /// 这次任务会读写的全部专名表键。
+  Set<String> get glossaryKeys => <String>{
+    effectiveGlossaryKey,
+    ...episodeGlossaryKeys.values,
+  };
+
+  /// [key] 是不是照这份上下文的资料生成的表：作品自己的，或单集任务里那一集单独的
+  /// 一份。不是（从别的合集、作品借来的；整季任务里某一集单独的一份）就原样复用——
+  /// 资料指纹必然对不上，按指纹重新生成会把那张表盖掉。
+  bool ownsGlossary(String key) =>
+      key == workKey ||
+      (key == glossaryKey && key.startsWith(kSubtitleBookGlossaryPrefix));
+
+  /// 换一份专名表选择的副本（两个参数都不给 = 清掉选择，跟作品走）。
+  SubtitleWorkContext withGlossary({
+    String? glossaryKey,
+    Map<String, String> episodeGlossaryKeys = const <String, String>{},
+  }) => SubtitleWorkContext(
+    workKey: workKey,
+    title: title,
+    originalTitle: originalTitle,
+    kanjiTitle: kanjiTitle,
+    characters: characters,
+    originalLanguage: originalLanguage,
+    glossaryKey: glossaryKey,
+    episodeGlossaryKeys: episodeGlossaryKeys,
+  );
 
   /// 有没有可当权威的刮削数据。
   bool get hasScrapedData =>

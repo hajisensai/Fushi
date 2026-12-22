@@ -1,6 +1,6 @@
 /// 逐句核对说话人：一章一屏，惰性列表；点一句改它的说话人（用户改的不会被重新
-/// 标注覆盖）。改动直接写进传入的 [TtsCastLinesPage.cast]，
-/// [TtsCastLinesPage.onChanged] 负责落盘。
+/// 标注覆盖）。改动即时反映在本页选角表副本，并经 [TtsCastLinesPage.onUpdate] 在
+/// 最新落盘选角表上串行读-改-写，不覆盖后台并发改动（BUG-6321）。
 library;
 
 import 'dart:async';
@@ -24,7 +24,7 @@ class TtsCastLinesPage extends StatefulWidget {
     required this.chapters,
     required this.initialSection,
     required this.cast,
-    required this.onChanged,
+    required this.onUpdate,
     this.reviewOnly = false,
     super.key,
   });
@@ -35,7 +35,7 @@ class TtsCastLinesPage extends StatefulWidget {
   final List<({int section, String label})> chapters;
   final int initialSection;
   final TtsCast cast;
-  final Future<void> Function() onChanged;
+  final Future<TtsCast?> Function(void Function(TtsCast cast) edit) onUpdate;
 
   /// 初始只列需要复核的行（页内可切换）。
   final bool reviewOnly;
@@ -45,6 +45,7 @@ class TtsCastLinesPage extends StatefulWidget {
 }
 
 class _TtsCastLinesPageState extends State<TtsCastLinesPage> {
+  late TtsCast _cast = widget.cast;
   late int _section = widget.initialSection;
   late bool _reviewOnly = widget.reviewOnly;
   late List<TtsPlanSentence> _lines = _linesOf();
@@ -52,7 +53,7 @@ class _TtsCastLinesPageState extends State<TtsCastLinesPage> {
   List<TtsPlanSentence> _linesOf() => <TtsPlanSentence>[
     for (final TtsPlanSentence s in widget.plan.sentences)
       if (s.section == _section &&
-          ttsCastIsReviewLine(widget.cast, s, reviewOnly: _reviewOnly))
+          ttsCastIsReviewLine(_cast, s, reviewOnly: _reviewOnly))
         s,
   ];
 
@@ -77,7 +78,8 @@ class _TtsCastLinesPageState extends State<TtsCastLinesPage> {
 
   Future<void> _pickSpeaker(TtsPlanSentence line) async {
     const String newSpeaker = '\u0000new';
-    final String current = widget.cast.speakerOf(line.section, line.matchStart);
+    final String current = _cast.speakerOf(line.section, line.matchStart);
+    final List<({String speaker, int count})> speakers = _cast.speakers();
     final String? picked = await showFushiChoiceDialog<String>(
       context: context,
       title: t.audiobook_studio_cast_line_speaker,
@@ -88,7 +90,7 @@ class _TtsCastLinesPageState extends State<TtsCastLinesPage> {
           value: kTtsNarrator,
           label: t.audiobook_studio_cast_narrator,
         ),
-        for (final ({String speaker, int count}) s in widget.cast.speakers())
+        for (final ({String speaker, int count}) s in speakers)
           if (s.speaker != kTtsUnknown)
             FushiChoiceOption<String>(
               value: s.speaker,
@@ -96,8 +98,8 @@ class _TtsCastLinesPageState extends State<TtsCastLinesPage> {
               subtitle: t.audiobook_studio_cast_lines(n: s.count),
             ),
         // 角色表里有、但还没分到台词的人。
-        for (final String name in widget.cast.roster.keys)
-          if (!widget.cast.speakers().any(
+        for (final String name in _cast.roster.keys)
+          if (!speakers.any(
             (({String speaker, int count}) s) => s.speaker == name,
           ))
             FushiChoiceOption<String>(value: name, label: name),
@@ -129,9 +131,15 @@ class _TtsCastLinesPageState extends State<TtsCastLinesPage> {
     // 只看待复核时，改完的行（已成为用户标注）留在列表里直到切换筛选，
     // 免得列表在用户眼前跳动。
     setState(
-      () => widget.cast.setUserSpeaker(line.section, line.matchStart, speaker),
+      () => _cast.setUserSpeaker(line.section, line.matchStart, speaker),
     );
-    await widget.onChanged();
+    final TtsCast? fresh = await widget.onUpdate(
+      (TtsCast cast) =>
+          cast.setUserSpeaker(line.section, line.matchStart, speaker),
+    );
+    if (fresh != null && mounted) {
+      setState(() => _cast = fresh);
+    }
   }
 
   @override
@@ -201,7 +209,7 @@ class _TtsCastLinesPageState extends State<TtsCastLinesPage> {
                 key: ValueKey<String>('tts-studio-cast-line-$key'),
                 title: line.text,
                 titleMaxLines: 6,
-                subtitle: ttsCastLineSubtitle(widget.cast.lines[key]),
+                subtitle: ttsCastLineSubtitle(_cast.lines[key]),
                 onTap: () => unawaited(_pickSpeaker(line)),
               );
             },

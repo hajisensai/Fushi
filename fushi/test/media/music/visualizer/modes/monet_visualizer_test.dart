@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/media/music/music_cover_source.dart';
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -12,6 +13,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/modes/monet/monet_audio_
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/monet/monet_floating_decor.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/monet/monet_lyrics_model.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/monet/monet_rail.dart';
+import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/monet/monet_tuning.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/modes/monet/monet_visualizer.dart';
@@ -384,25 +386,41 @@ void main() {
 
   group('肖像', () {
     test('来源：自定义优先素材图、封面优先封面，各自回落', () {
-      expect(
-        monetPortraitPath(source: 'custom', cover: 'c.jpg', custom: 'p.png'),
-        'p.png',
+      const MusicCoverSource file = (
+        coverPath: 'c.jpg',
+        embeddedFromPath: null,
+      );
+      const MusicCoverSource pack = (
+        coverPath: 'p.png',
+        embeddedFromPath: null,
+      );
+      MusicCoverSource? pick(
+        String source,
+        MusicCoverSource? cover,
+        String? custom,
+      ) => monetPortraitSource(source: source, cover: cover, custom: custom);
+      expect(pick('custom', file, 'p.png'), pack);
+      expect(pick('custom', file, null), file);
+      expect(pick('cover', file, 'p.png'), file);
+      expect(pick('cover', null, 'p.png'), pack);
+      expect(pick('cover', null, null), isNull);
+    });
+
+    // 反馈 ZlmDvCTNKQ：歌只有内嵌封面，选「封面」却显示之前导入的自定义图。
+    test('只有内嵌封面时选「封面」用内嵌封面，不显示自定义图', () {
+      const MusicPlayItem item = MusicPlayItem(
+        trackUid: 'a',
+        path: '/m/a.flac',
+        title: 'a',
+        embeddedCoverPath: '/m/a.flac',
       );
       expect(
-        monetPortraitPath(source: 'custom', cover: 'c.jpg', custom: null),
-        'c.jpg',
-      );
-      expect(
-        monetPortraitPath(source: 'cover', cover: 'c.jpg', custom: 'p.png'),
-        'c.jpg',
-      );
-      expect(
-        monetPortraitPath(source: 'cover', cover: '', custom: 'p.png'),
-        'p.png',
-      );
-      expect(
-        monetPortraitPath(source: 'cover', cover: null, custom: null),
-        isNull,
+        monetPortraitSource(
+          source: 'cover',
+          cover: item.coverSource,
+          custom: 'p.png',
+        ),
+        (coverPath: null, embeddedFromPath: '/m/a.flac'),
       );
     });
 

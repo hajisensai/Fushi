@@ -7,6 +7,7 @@ import 'package:fushi/src/mining/advanced_mining/advanced_mining_controller.dart
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_dialog.dart';
 import 'package:fushi/src/mining/advanced_mining/advanced_mining_sections.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi_engine/dictionary/word_audio_request.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'advanced_mining_test_host.dart';
@@ -222,6 +223,55 @@ void main() {
       c.selectWordAudio(AdvancedMiningController.kWordAudioOmitted);
       await c.resetToDefaults();
       expect(c.wordAudioIndex, 0);
+    });
+
+    group('弹窗里选过发音（反馈 JIzK04ifXB）', () {
+      Future<AdvancedMiningController> picked(WordAudioChoiceRef ref) async {
+        final AdvancedMiningController c = AdvancedMiningController(
+          host.capabilities(
+            deck: host.deck(),
+            wordAudio: host.wordAudio(initialChoice: ref),
+          ),
+        );
+        await c.load();
+        return c;
+      }
+
+      const WordAudioChoiceRef brown = WordAudioChoiceRef(
+        sourceIndex: 1,
+        variant: 'strawberrybrown',
+      );
+
+      test('打开即选中那条，直接确认交出它', () async {
+        final AdvancedMiningController c = await picked(brown);
+        expect(c.wordAudioIndex, 2);
+        expect(
+          await c.resolveWordAudioUrl(),
+          'https://audio.test/Forvo/strawberrybrown/1?token2',
+        );
+      });
+
+      test('改回第一项：交出第一项的 URL，不让弹窗的选择盖掉；恢复默认回到弹窗那条', () async {
+        final AdvancedMiningController c = await picked(brown);
+        c.selectWordAudio(0);
+        expect(
+          await c.resolveWordAudioUrl(),
+          'https://audio.test/NHK//0?token2',
+        );
+        await c.resetToDefaults();
+        expect(c.wordAudioIndex, 2);
+      });
+
+      test('那条已不在列表里：停在第一项并如实交出它', () async {
+        final AdvancedMiningController c = await picked(
+          const WordAudioChoiceRef(sourceIndex: 9),
+        );
+        expect(c.wordAudioIndex, 0);
+        expect(
+          await c.resolveWordAudioUrl(),
+          startsWith('https://audio.test/NHK'),
+        );
+      });
     });
 
     test('没有候选：只剩「不要」，确认不改', () async {

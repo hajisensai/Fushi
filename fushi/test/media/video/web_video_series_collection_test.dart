@@ -12,7 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/video/netflix_metadata.dart';
 import 'package:fushi/src/media/video/url_stream_video.dart'
     show streamVideoBookUid;
-import 'package:fushi/src/media/video/video_folder_collection_policy.dart';
+import 'package:fushi_engine/media/video/video_folder_collection_policy.dart';
 import 'package:fushi/src/media/video/web_video_series_collection.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';

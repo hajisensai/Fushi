@@ -78,6 +78,16 @@ const String kMiningTtsFallbackVoicePref = 'mining_tts_fallback_voice';
 const String kTtsLanguageVoicesPref = 'tts_fallback_language_voices';
 const String kTtsLanguageVoicesParkedPrefix = 'tts_fallback_language_voices::';
 
+/// 例句声音（`MiningTtsFallbackVoice.wire`）与它的按语言映射：与上面词语那两项同一套格式与
+/// 解析（`TtsVoiceUse`），分开记。空串 / `none` = 不自动给卡片生成例句音频，朗读例句时沿用
+/// 词语的声音。同样设备本地、随配置停放。
+const String kSentenceTtsVoicePref = 'mining_sentence_tts_voice';
+const String kSentenceTtsVoiceParkedPrefix = 'mining_sentence_tts_voice::';
+const String kSentenceTtsLanguageVoicesPref =
+    'mining_sentence_tts_language_voices';
+const String kSentenceTtsLanguageVoicesParkedPrefix =
+    'mining_sentence_tts_language_voices::';
+
 /// 各配置停放的 TTS 兜底声音（拍板台 olNAZUnEy6，方案 A「按配置记，只记在本机」）：后缀 = profile uid，
 /// 值 = 切走那一刻 [kMiningTtsFallbackVoicePref] 的原始编码值，空串 = 那份配置没选过（查词不兜底）。
 /// 切走时由 `ProfileRepository.snapshotCurrentSettings` 写下，切入时由 `applyProfile` 换回 live 键；

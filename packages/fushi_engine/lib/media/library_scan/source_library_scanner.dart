@@ -38,6 +38,7 @@ import 'package:collection/collection.dart' show MapEquality;
 import 'package:drift/drift.dart' show Value;
 import 'package:path/path.dart' as p;
 
+import 'package:crypto/crypto.dart' show sha256;
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
 
@@ -76,20 +77,28 @@ import 'package:fushi_engine/utils/archive/archive_passwords.dart'
     show StoredOnlyArchivePasswords;
 import 'package:fushi_engine/media/manga/manga_folder_plan.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart';
+import 'package:fushi_engine/media/manga/manga_page_identity.dart'
+    show mangaPageId;
 import 'package:fushi_engine/media/manga/manga_storage.dart'
     show MangaImportException, MangaStorage;
 import 'package:fushi_engine/media/manga/mokuro_legacy_html.dart'
-    show isMokuroLegacyHtmlPath, kMokuroLegacyOcrDirName, legacyMokuroRoot;
+    show
+        isMokuroLegacyHtmlPath,
+        kMokuroLegacyOcrDirName,
+        legacyMokuroImageDir,
+        legacyMokuroOcrDir,
+        legacyMokuroRoot;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart'
     show
         MokuroImage,
         MokuroPayload,
         joinMokuroPageRoot,
         mokuroPageRootCandidates,
+        parseMangaJson,
         parseMokuro,
         resolveMokuroPageRoot;
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart'
-    show kMangaOcrOutDirName;
+    show MangaOcrPageFile, enumerateMangaPages, kMangaOcrOutDirName;
 import 'package:fushi_engine/media/source_library/book_library_prune.dart';
 import 'package:fushi_engine/media/source_library/source_library_row.dart';
 import 'package:fushi_engine/media/system_junk_entries.dart';
@@ -583,6 +592,216 @@ class _MangaSourceIdentity {
       ? localSourceContentFingerprint(path)
       : _entryByPath[path]?.contentFingerprint;
 
+  /// 本轮算过的来源签名（卷路径 → 签名；null = 来源不给足够的元数据）。都在读卷内容
+  /// **之前**算：导入途中又加进来的页留给下一轮发现。
+  final Map<String, String?> _signatures = <String, String?>{};
+
+  /// 本地来源：把 [units] 的签名一次算好（每张页图一次 stat，放后台 isolate）。
+  Future<void> prepareLocalSignatures(List<_MangaVolumeUnit> units) async {
+    if (units.isEmpty) return;
+    _signatures.addAll(await _localMangaSignaturesInBackground(units));
+  }
+
+  /// 卷 [unit] 此刻在来源里的内容签名；拿不到为 null（那就不判「变了」）。
+  Future<String?> _signatureOf(
+    _MangaVolumeUnit unit,
+    SourceFileSystem fs,
+  ) async {
+    if (_signatures.containsKey(unit.path)) return _signatures[unit.path];
+    return _signatures[unit.path] = isLocal
+        ? (await _localMangaSignaturesInBackground(<_MangaVolumeUnit>[
+            unit,
+          ]))[unit.path]
+        : await _remoteSignatureOf(unit, fs);
+  }
+
+  Future<String?> _remoteSignatureOf(
+    _MangaVolumeUnit unit,
+    SourceFileSystem fs,
+  ) async {
+    final List<String?> files = <String?>[
+      for (final String file in unit.files) fingerprintOf(file),
+    ];
+    final List<(String, String?)> pages = <(String, String?)>[
+      for (final ({String dir, Set<String> extensions}) tree in unit.trees(
+        p.url,
+      ))
+        for (final ({String rel, SourceFileEntry entry}) page
+            in await remoteFilesOf(fs, tree.dir, extensions: tree.extensions))
+          (
+            '${p.url.basename(tree.dir)}/${page.rel}',
+            page.entry.contentFingerprint,
+          ),
+    ];
+    return _mangaVolumeSignature(files: files, pages: pages);
+  }
+
+  /// 远端目录 [dir] 下属于这一卷的文件（相对 [dir] 的正斜杠路径）。
+  ///
+  /// 只收 [extensions]（缺省页图，与归卷判据、导入器枚举同源），跳过 OCR 产物目录
+  /// （[kMangaOcrOutDirName]，本地枚举同样排除）与垃圾文件。`.` / `..` 段直接拒绝：
+  /// 镜像在书目录 sanitize 之前落盘，不能靠后面那道防穿越。签名与镜像下载共用这一份
+  /// 清单，判「变了没有」看的就是会被下载的那些文件。
+  Future<List<({String rel, SourceFileEntry entry})>> remoteFilesOf(
+    SourceFileSystem fs,
+    String dir, {
+    Set<String> extensions = kMangaImageExtensions,
+  }) async {
+    final List<({String rel, SourceFileEntry entry})> out =
+        <({String rel, SourceFileEntry entry})>[];
+    for (final SourceFileEntry e in await filesUnder(fs, dir)) {
+      final String? rest = slashPathUnder(dir, e.path);
+      if (e.isDirectory || rest == null) continue;
+      if (!extensions.contains(p.extension(e.name).toLowerCase())) {
+        continue;
+      }
+      // 卷目录里的 `._001.jpg` 资源叉、`@eaDir/001.jpg/SYNOPHOTO_THUMB_M.jpg` 缩略图
+      // 扩展名都对得上，不滤就成了这一卷的页（BUG-4831）。计划阶段滤过一遍，这里是
+      // 另一次列目录。
+      if (isSourceScanJunkPath(e.path, scanRoot: dir, isDirectory: false)) {
+        continue;
+      }
+      final List<String> segs = rest
+          .split('/')
+          .where((String s) => s.isNotEmpty)
+          .toList();
+      if (segs.isEmpty) continue;
+      if (hasParentSegment(rest) || segs.contains('.')) {
+        throw MangaImportException('Invalid manga page path: ${e.path}');
+      }
+      if (segs.sublist(0, segs.length - 1).contains(kMangaOcrOutDirName)) {
+        continue;
+      }
+      out.add((rel: segs.join('/'), entry: e));
+    }
+    return out;
+  }
+
+  /// 卷 [unit] 要把来源内容重新落进已有书架行吗：内容丢了（[_missingContentOf]），或来源
+  /// 里的卷变了（[changedVolumeOf]）。都不是返回 null——没在索引里的照常走导入，在的跳过。
+  Future<({MangaRebuildTarget target, int pageCount})?> rebuildFor(
+    _MangaVolumeUnit unit,
+    SourceFileSystem fs,
+  ) async {
+    // 新卷也先算签名：[finish] 要在认领上记下导入的是哪一版。
+    await _signatureOf(unit, fs);
+    return await _missingContentOf(unit.path) ??
+        await changedVolumeOf(unit, fs);
+  }
+
+  /// 已入库、内容完好的卷 [unit]，来源里的内容与上次记下的签名不同：返回就地更新的目标
+  /// （反馈 deFNprtjZ6）。没变 / 判不了 / 没入库 / 内容不在本机返回 null。
+  ///
+  /// 认领上还没有签名的（签名是后加的，早先入库的行与按书名认领的行都没有）不能拿现状
+  /// 当基线了事——入库之后加的页从此再也发现不了。这种行拿书里现有的页比（[_outdated]），
+  /// 没变才补记签名。
+  Future<({MangaRebuildTarget target, int pageCount})?> changedVolumeOf(
+    _MangaVolumeUnit unit,
+    SourceFileSystem fs,
+  ) async {
+    final String rel = relOf(unit.path);
+    final String? uid = index.uidOf(rel);
+    if (uid == null) return null;
+    final String? signature = await _signatureOf(unit, fs);
+    final String? recorded = index.signatureOf(rel);
+    if (signature == null || signature == recorded) return null;
+    final EpubBookRow? row = await _ownedRow(uid);
+    if (row == null) return null;
+    final String bookDir = rootRegistry.localPathOrEmpty(row.extractDir);
+    if (!await bookManagedContentIntact(
+      format: row.format,
+      extractDir: bookDir,
+      epubPath: row.epubPath,
+    )) {
+      return null;
+    }
+    if (recorded == null && !await _outdated(unit, fs, row, bookDir)) {
+      index.putSignature(rel, signature);
+      return null;
+    }
+    if (p.extension(unit.path).toLowerCase() == '.pdf') {
+      // 逐页栅格化的 PDF 卷还不能就地重建（[SourceLibraryScanner._importMangaCarrierFile]）。
+      // 记下这一版，同一次变化只提示一回。
+      index.putSignature(rel, signature);
+      throw StateError(
+        '${sourceEntryBasename(unit.path)} changed at the source; PDF manga '
+        'volumes cannot be updated in place yet (remove and re-import it)',
+      );
+    }
+    await _throwIfOutsideLibrary(row);
+    return (
+      target: MangaRebuildTarget(
+        bookKey: row.bookKey,
+        extractDir: bookDir,
+        kind: recorded == null
+            ? MangaRebuildKind.sourceChangedUnrecorded
+            : MangaRebuildKind.sourceChanged,
+      ),
+      pageCount: row.chapterCount,
+    );
+  }
+
+  /// 没记过签名的卷 [unit] 是不是比书里现有的内容新：页图目录（散图卷、mokuro 旧版产物）
+  /// 按页清单比；单文件卷（压缩包、`.mokuro` 清单）不开包看不到页，按文件的修改时刻晚于
+  /// 入库时刻判。
+  Future<bool> _outdated(
+    _MangaVolumeUnit unit,
+    SourceFileSystem fs,
+    EpubBookRow row,
+    String bookDir,
+  ) async {
+    if (unit.files.any(
+      (String file) => (_modifiedAtMs(file) ?? 0) > row.importedAt,
+    )) {
+      return true;
+    }
+    final String? pagesDir = unit.pagesDir(isLocal ? p.context : p.url);
+    if (pagesDir == null) return false;
+    final List<String>? remotePages = isLocal
+        ? null
+        : <String>[
+            for (final ({String rel, SourceFileEntry entry}) page
+                in await remoteFilesOf(fs, pagesDir))
+              page.rel,
+          ];
+    return _mangaPagesDifferInBackground(
+      pagesDir: pagesDir,
+      // 旧版 mokuro 的页 url 带卷目录名（[MangaImporter.legacyMokuroJson]）。
+      urlPrefix: unit.kind == _MangaVolumeKind.legacyMokuro
+          ? '${(isLocal ? p.context : p.url).basename(pagesDir)}/'
+          : '',
+      pages: remotePages,
+      bookDir: bookDir,
+    );
+  }
+
+  int? _modifiedAtMs(String file) {
+    if (!isLocal) return _entryByPath[file]?.modifiedAt;
+    final FileStat stat = FileStat.statSync(file);
+    return stat.type == FileSystemEntityType.notFound
+        ? null
+        : stat.modified.millisecondsSinceEpoch;
+  }
+
+  /// 库身份 [uid] 那一行，且它是本来源的漫画；否则 null。
+  Future<EpubBookRow?> _ownedRow(String uid) async {
+    final EpubBookRow? row = await db.getEpubBookByUid(uid);
+    return row == null ||
+            row.sourceId != sourceId ||
+            row.format != BookFormat.manga.dbValue
+        ? null
+        : row;
+  }
+
+  /// 书的内容现在就是来源的这一版：把签名记在认领上。
+  void _recordSignature(String path) {
+    final String? signature = _signatures[path];
+    if (signature == null) return;
+    final String rel = relOf(path);
+    index.putSignature(rel, signature);
+    _unsavedRels.add(rel);
+  }
+
   bool isIndexed(String path) => index.uidOf(relOf(path)) != null;
 
   bool isRejected(String path) =>
@@ -598,8 +817,8 @@ class _MangaSourceIdentity {
   ///
   /// [repair] 非 null = 这一卷已有书架行。还没下载过的占位行（[_indexRemoteManga] 不开包
   /// 就登记的二义扩展名）从来没有过正文、也不会有，与负向结论同一事务删掉，否则它一直
-  /// 留在书架上，每次点开都把整包重新下载一遍。读过的卷（内容丢了、原件又被换成别的
-  /// 东西）不删，抛出交给逐卷失败记账提示。
+  /// 留在书架上，每次点开都把整包重新下载一遍。读过的卷（原件被换成别的东西）不删，
+  /// 抛出交给逐卷失败记账提示；内容还在的记下这一版，同一次替换只提示一回。
   Future<void> rejectVolume(
     String path,
     ({MangaRebuildTarget target, int pageCount})? repair,
@@ -609,6 +828,13 @@ class _MangaSourceIdentity {
       return;
     }
     final String bookKey = repair.target.bookKey;
+    if (repair.target.kind != MangaRebuildKind.missingContent) {
+      _recordSignature(path);
+      throw StateError(
+        '${sourceEntryBasename(path)} is no longer a manga volume at the '
+        'source; the library copy was kept',
+      );
+    }
     final EpubBookRow? row = await db.getEpubBook(bookKey);
     if (row != null && row.sourceMetadata != kRemoteMangaIndexMetadata) {
       throw StateError(
@@ -649,7 +875,7 @@ class _MangaSourceIdentity {
   ///
   /// [indexOnly]：这一轮只建占位行，手上没有内容可拿去恢复。撞上内容已丢的行时不走
   /// 「照常导入、落位时就地恢复」，而是认领它（本来源的，或没有来源的）——首开时按
-  /// [repairFor] 重建进原行；归别的来源的照旧跳过，由它自己的来源重建。
+  /// [rebuildFor] 重建进原行；归别的来源的照旧跳过，由它自己的来源重建。
   Future<DuplicatePolicy?> policyFor(
     String path,
     String title, {
@@ -672,7 +898,7 @@ class _MangaSourceIdentity {
         return DuplicatePolicy.skip(restoreMissing: !indexOnly);
       case SourceDuplicateKind.otherSourceFile:
         // 撞名的是本来源另一个在场文件的那一卷：明知是另一本书，就算它的内容丢了
-        // 也不能拿这一卷去恢复它（它由自己的文件经 [repairFor] 重建）。
+        // 也不能拿这一卷去恢复它（它由自己的文件经 [rebuildFor] 重建）。
         return const DuplicatePolicy.suffix(restoreMissing: false);
       case SourceDuplicateKind.sameSource || SourceDuplicateKind.foreign:
         final EpubBookRow? restorable = await findRestorableDuplicate(
@@ -726,17 +952,13 @@ class _MangaSourceIdentity {
   /// 返回就地重建的目标与重建前的页数；没在索引里 / 行不归本来源 / 内容还在都返回
   /// null（只是一次按 uid 的查询加几次 stat，不读原件、不下载）。书目录不在当前书库
   /// 根下时不重建，抛出交给逐卷失败记账提示出来（理由同书籍的 `_repairBookContent`）。
-  Future<({MangaRebuildTarget target, int pageCount})?> repairFor(
+  Future<({MangaRebuildTarget target, int pageCount})?> _missingContentOf(
     String path,
   ) async {
     final String? uid = index.uidOf(relOf(path));
     if (uid == null) return null;
-    final EpubBookRow? row = await db.getEpubBookByUid(uid);
-    if (row == null ||
-        row.sourceId != sourceId ||
-        row.format != BookFormat.manga.dbValue) {
-      return null;
-    }
+    final EpubBookRow? row = await _ownedRow(uid);
+    if (row == null) return null;
     if (await bookManagedContentIntact(
       format: row.format,
       extractDir: rootRegistry.localPathOrEmpty(row.extractDir),
@@ -775,6 +997,11 @@ class _MangaSourceIdentity {
       await record(path, bookKey);
       return true;
     }
+    _recordSignature(path);
+    if (repair.target.kind != MangaRebuildKind.missingContent) {
+      _log('SourceLibraryScanner updated manga $bookKey from changed $path');
+      return false;
+    }
     final EpubBookRow? row = await db.getEpubBook(bookKey);
     if (row != null && row.chapterCount != repair.pageCount) {
       repairedFromChangedPaths.add(path);
@@ -801,8 +1028,192 @@ class _MangaSourceIdentity {
     final String rel = relOf(path);
     index.put(rel, uid);
     _unsavedRels.add(rel);
+    _recordSignature(path);
   }
 }
+
+/// 一卷漫画在来源里的载体形态：决定它的内容签名由哪些文件组成。
+enum _MangaVolumeKind {
+  /// `.mokuro` 清单：页表整个写在清单里，清单变了才是卷变了。
+  mokuro,
+
+  /// mokuro 0.1 旧版产物：页图目录 + `_ocr/` 逐页 JSON。
+  legacyMokuro,
+
+  /// 单文件卷，连同包旁的 `.mokuro` sidecar。
+  archive,
+
+  /// 纯页图目录。
+  folder,
+}
+
+/// 扫描计划里的一卷（[ScanMangaItem] / [ScanMangaArchiveItem] / [ScanMangaFolderItem]
+/// 的统一视图），供「来源里的内容变了没有」一处判断（反馈 deFNprtjZ6）。
+@immutable
+class _MangaVolumeUnit {
+  const _MangaVolumeUnit._(this.path, this.kind, {this.sidecar});
+
+  factory _MangaVolumeUnit.manifest(ScanMangaItem item) => _MangaVolumeUnit._(
+    item.mokuroPath,
+    isMokuroLegacyHtmlPath(item.mokuroPath)
+        ? _MangaVolumeKind.legacyMokuro
+        : _MangaVolumeKind.mokuro,
+  );
+
+  factory _MangaVolumeUnit.archive(ScanMangaArchiveItem item) =>
+      _MangaVolumeUnit._(
+        item.archivePath,
+        _MangaVolumeKind.archive,
+        sidecar: item.mokuroSidecarPath,
+      );
+
+  factory _MangaVolumeUnit.folder(ScanMangaFolderItem item) =>
+      _MangaVolumeUnit._(item.folderPath, _MangaVolumeKind.folder);
+
+  /// 卷在来源里的路径（索引键由它换算）。
+  final String path;
+  final _MangaVolumeKind kind;
+  final String? sidecar;
+
+  /// 整个文件算进签名的那些（旧版 `.html` 不算：导入器不读它的内容，只认布局）。
+  List<String> get files => switch (kind) {
+    _MangaVolumeKind.mokuro => <String>[path],
+    _MangaVolumeKind.archive => <String>[path, ?sidecar],
+    _MangaVolumeKind.legacyMokuro ||
+    _MangaVolumeKind.folder => const <String>[],
+  };
+
+  /// 页图所在目录；页表不由目录决定的载体为 null。
+  String? pagesDir(p.Context context) => switch (kind) {
+    _MangaVolumeKind.folder => path,
+    _MangaVolumeKind.legacyMokuro => legacyMokuroImageDir(
+      path,
+      context: context,
+    ),
+    _MangaVolumeKind.mokuro || _MangaVolumeKind.archive => null,
+  };
+
+  /// 逐文件清单算进签名的目录。
+  List<({String dir, Set<String> extensions})> trees(p.Context context) =>
+      switch (kind) {
+        _MangaVolumeKind.folder => <({String dir, Set<String> extensions})>[
+          (dir: path, extensions: kMangaImageExtensions),
+        ],
+        _MangaVolumeKind.legacyMokuro =>
+          <({String dir, Set<String> extensions})>[
+            (
+              dir: legacyMokuroImageDir(path, context: context),
+              extensions: kMangaImageExtensions,
+            ),
+            (
+              dir: legacyMokuroOcrDir(path, context: context),
+              extensions: const <String>{'.json'},
+            ),
+          ],
+        _MangaVolumeKind.mokuro || _MangaVolumeKind.archive =>
+          const <({String dir, Set<String> extensions})>[],
+      };
+}
+
+/// 卷内容签名：[files] 的指纹按序 + [pages]（相对路径、指纹）的清单。单个文件拿不到指纹
+/// 时整份为 null（无从判断变没变）；页图拿不到指纹只按「有没有这一页」算。
+String? _mangaVolumeSignature({
+  required List<String?> files,
+  required List<(String, String?)> pages,
+}) {
+  if (files.contains(null)) return null;
+  if (files.isEmpty && pages.isEmpty) return null;
+  final List<String> lines = <String>[
+    for (final (String rel, String? fingerprint) in pages)
+      '$rel\t${fingerprint ?? ''}',
+  ]..sort();
+  return 'v1:${sha256.convert(utf8.encode(<String>[for (final String? f in files) f!, ...lines].join('\n')))}';
+}
+
+/// 本地来源各卷的签名（卷路径 → 签名）。每张页图一次 stat，放后台 isolate。
+Future<Map<String, String?>> _localMangaSignaturesInBackground(
+  List<_MangaVolumeUnit> units,
+) => runIsolateWithRoots<Map<String, String?>>(
+  () => <String, String?>{
+    for (final _MangaVolumeUnit unit in units) unit.path: _localSignature(unit),
+  },
+  debugName: 'manga-source-signature',
+);
+
+String? _localSignature(_MangaVolumeUnit unit) => _mangaVolumeSignature(
+  files: <String?>[
+    for (final String file in unit.files) localSourceContentFingerprint(file),
+  ],
+  pages: <(String, String?)>[
+    for (final ({String dir, Set<String> extensions}) tree in unit.trees(
+      p.context,
+    ))
+      for (final File file in _localVolumeFiles(tree.dir, tree.extensions))
+        (
+          p
+              .relative(file.path, from: p.dirname(tree.dir))
+              .replaceAll(r'\', '/'),
+          localSourceContentFingerprint(file.path),
+        ),
+  ],
+);
+
+/// 页图目录按导入器的枚举（[enumerateMangaPages]）；旧版 mokuro 的 `_ocr/<卷>/` 列 JSON。
+List<File> _localVolumeFiles(String dir, Set<String> extensions) {
+  if (identical(extensions, kMangaImageExtensions)) {
+    return <File>[
+      for (final MangaOcrPageFile page in enumerateMangaPages(Directory(dir)))
+        page.file,
+    ];
+  }
+  final Directory root = Directory(dir);
+  if (!root.existsSync()) return const <File>[];
+  return <File>[
+    for (final FileSystemEntity entity in root.listSync(recursive: true))
+      if (entity is File &&
+          extensions.contains(p.extension(entity.path).toLowerCase()))
+        entity,
+  ];
+}
+
+/// 来源现在的页（[pages]；null = 本地，现场枚举 [pagesDir]）与书目录 [bookDir] 里
+/// `manga.json` 的页是不是不同的一组。`manga.json` 读不出时不作判断（false）。
+Future<bool> _mangaPagesDifferInBackground({
+  required String pagesDir,
+  required String urlPrefix,
+  required List<String>? pages,
+  required String bookDir,
+}) => runIsolateWithRoots<bool>(() {
+  final List<String> current =
+      pages ??
+      <String>[
+        for (final MangaOcrPageFile page in enumerateMangaPages(
+          Directory(pagesDir),
+        ))
+          page.relativeUrl,
+      ];
+  if (current.isEmpty) return false;
+  final Set<String> library;
+  try {
+    library = <String>{
+      for (final MokuroImage page in parseMangaJson(
+        File(
+          p.join(bookDir, MangaStorage.kMangaJsonFileName),
+        ).readAsStringSync(),
+      ).images)
+        mangaPageId(page.url).toLowerCase(),
+    };
+  } on FormatException {
+    return false;
+  }
+  final Set<String> source = <String>{
+    for (final String rel in MangaImporter.mangaDestRelsOf(<String>[
+      for (final String page in current) '$urlPrefix$page',
+    ]))
+      rel.toLowerCase(),
+  };
+  return source.length != library.length || !source.containsAll(library);
+}, debugName: 'manga-source-pages');
 
 /// `.mokuro` 顶层对象（不是对象时为空表），供 [MangaImporter.deriveMokuroTitle]。
 Map<String, Object?> _decodeMokuroRoot(String json) {
@@ -2107,74 +2518,86 @@ class SourceLibraryScanner {
   Future<void> _indexRemoteManga(
     ScanPlan plan,
     _MangaSourceIdentity id,
+    SourceFileSystem fs,
     _MangaVolumeTally tally,
   ) async {
-    Future<void> index(String path, String title) => tally.attempt(
-      path,
-      () async {
-        if (id.isIndexed(path) || id.isRejected(path)) return false;
-        if (p.url.extension(path).toLowerCase() == '.pdf') {
-          throw const MangaImportException('PDF requires local import');
-        }
-        // 仅用目录名/文件名，不读清单。与普通导入同一个重复判据：已在库的书不再建占位，
-        // 只有本来源另一个在场文件占着书名时才换名另建。
-        final DuplicatePolicy? policy = await id.policyFor(
-          path,
-          title,
-          indexOnly: true,
-        );
-        if (policy == null) return false;
-        final String key = await EpubImporter.placeUnderResolvedTitle<String>(
-          db: _db,
-          proposedTitle: title,
-          policy: policy,
-          format: BookFormat.manga.dbValue,
-          restore: (EpubBookRow _) =>
-              throw StateError('Indexing never replaces existing content'),
-          place:
-              (String storedTitle, String bookKey, List<EpubBookMeta> _) async {
-                final String dir = await MangaStorage.bookPath(bookKey);
-                if (await FileSystemEntity.type(dir, followLinks: false) !=
-                    FileSystemEntityType.notFound) {
-                  throw const MangaImportException(
-                    'Volume directory is already in use',
-                  );
-                }
-                await _db.insertEpubBook(
-                  MangaImporter.bookRowFor(
-                    bookKey: bookKey,
-                    title: storedTitle,
-                    coverRel: '',
-                    bookDir: dir,
-                    pageCount: 0,
-                    importedAt: DateTime.now().millisecondsSinceEpoch,
-                    sourceId: id.sourceId,
-                    sourceMetadata: kRemoteMangaIndexMetadata,
-                  ),
+    // [refetch]：已经下载过的卷在来源里变了，按普通导入那条路重取、就地更新；还没下载过
+    // 的占位行不动，首开取到的就是最新的。
+    Future<void> index(
+      _MangaVolumeUnit unit,
+      String title, {
+      required Future<void> Function() refetch,
+    }) => tally.attempt(unit.path, () async {
+      final String path = unit.path;
+      if (id.isIndexed(path)) {
+        if (await id.changedVolumeOf(unit, fs) != null) await refetch();
+        return false;
+      }
+      if (id.isRejected(path)) return false;
+      if (p.url.extension(path).toLowerCase() == '.pdf') {
+        throw const MangaImportException('PDF requires local import');
+      }
+      // 仅用目录名/文件名，不读清单。与普通导入同一个重复判据：已在库的书不再建占位，
+      // 只有本来源另一个在场文件占着书名时才换名另建。
+      final DuplicatePolicy? policy = await id.policyFor(
+        path,
+        title,
+        indexOnly: true,
+      );
+      if (policy == null) return false;
+      final String key = await EpubImporter.placeUnderResolvedTitle<String>(
+        db: _db,
+        proposedTitle: title,
+        policy: policy,
+        format: BookFormat.manga.dbValue,
+        restore: (EpubBookRow _) =>
+            throw StateError('Indexing never replaces existing content'),
+        place:
+            (String storedTitle, String bookKey, List<EpubBookMeta> _) async {
+              final String dir = await MangaStorage.bookPath(bookKey);
+              if (await FileSystemEntity.type(dir, followLinks: false) !=
+                  FileSystemEntityType.notFound) {
+                throw const MangaImportException(
+                  'Volume directory is already in use',
                 );
-                return bookKey;
-              },
-        );
-        await id.record(path, key);
-        return true;
-      },
-    );
+              }
+              await _db.insertEpubBook(
+                MangaImporter.bookRowFor(
+                  bookKey: bookKey,
+                  title: storedTitle,
+                  coverRel: '',
+                  bookDir: dir,
+                  pageCount: 0,
+                  importedAt: DateTime.now().millisecondsSinceEpoch,
+                  sourceId: id.sourceId,
+                  sourceMetadata: kRemoteMangaIndexMetadata,
+                ),
+              );
+              return bookKey;
+            },
+      );
+      await id.record(path, key);
+      return true;
+    });
     for (final ScanMangaItem item in plan.mangas) {
       await index(
-        item.mokuroPath,
+        _MangaVolumeUnit.manifest(item),
         p.basenameWithoutExtension(sourceEntryBasename(item.mokuroPath)),
+        refetch: () => _importRemoteMokuroVolume(item: item, id: id, fs: fs),
       );
     }
     for (final ScanMangaArchiveItem item in plan.mangaArchives) {
       await index(
-        item.archivePath,
+        _MangaVolumeUnit.archive(item),
         p.basenameWithoutExtension(sourceEntryBasename(item.archivePath)),
+        refetch: () => _importRemoteMangaCarrier(item: item, id: id, fs: fs),
       );
     }
     for (final ScanMangaFolderItem item in plan.mangaFolders) {
       await index(
-        item.folderPath,
+        _MangaVolumeUnit.folder(item),
         item.series?.title ?? sourceEntryBasename(item.folderPath),
+        refetch: () => _importRemoteMangaFolder(item: item, id: id, fs: fs),
       );
     }
   }
@@ -2275,6 +2698,8 @@ class SourceLibraryScanner {
               'Volume no longer present at this source',
             );
           }
+          // 取到的是哪一版记在认领上，下一轮索引扫描据此判来源变了没有。
+          await id.checkpoint();
           if (await _db.getEpubBookByUid(row.uid) == null) {
             throw MangaImportException(
               '${row.title} is not a manga volume; removed from the shelf',
@@ -4046,9 +4471,9 @@ class SourceLibraryScanner {
           );
     try {
       if (fs.isLocal) {
-        await _importMangaLocal(plan, identity, tally);
+        await _importMangaLocal(plan, identity, fs, tally);
       } else if (indexesRemoteManga(source)) {
-        await _indexRemoteManga(plan, identity, tally);
+        await _indexRemoteManga(plan, identity, fs, tally);
         // 尚未下载的占位卷不能替代已在库的合订本（[_retireFlattenedSeries] 也这样判）。
         return tally;
       } else {
@@ -4125,13 +4550,22 @@ class SourceLibraryScanner {
   Future<void> _importMangaLocal(
     ScanPlan plan,
     _MangaSourceIdentity id,
+    SourceFileSystem fs,
     _MangaVolumeTally tally,
   ) async {
+    await id.prepareLocalSignatures(<_MangaVolumeUnit>[
+      for (final ScanMangaItem item in plan.mangas)
+        _MangaVolumeUnit.manifest(item),
+      for (final ScanMangaArchiveItem item in plan.mangaArchives)
+        _MangaVolumeUnit.archive(item),
+      for (final ScanMangaFolderItem item in plan.mangaFolders)
+        _MangaVolumeUnit.folder(item),
+    ]);
     for (final ScanMangaItem item in plan.mangas) {
       final String path = item.mokuroPath;
       await tally.attempt(path, () async {
         final ({MangaRebuildTarget target, int pageCount})? repair = await id
-            .repairFor(path);
+            .rebuildFor(_MangaVolumeUnit.manifest(item), fs);
         if (repair == null && id.isIndexed(path)) return false;
         // 标题与导入器同一派生（mokuro 顶层 title/volume，再退化文件名），显式传给
         // 导入器，判据与落库用的是同一个标题。
@@ -4164,7 +4598,7 @@ class SourceLibraryScanner {
         // 先查索引 / 负向表 / 重复判据（都只读库），全部放行才开包：已在库的卷每次
         // 重扫都整包解压一遍、文字 EPUB 每次整本解析一遍，正是这几步要挡掉的。
         final ({MangaRebuildTarget target, int pageCount})? repair = await id
-            .repairFor(path);
+            .rebuildFor(_MangaVolumeUnit.archive(item), fs);
         if (repair == null && (id.isIndexed(path) || id.isRejected(path))) {
           return false;
         }
@@ -4191,7 +4625,7 @@ class SourceLibraryScanner {
       final String path = item.folderPath;
       await tally.attempt(path, () async {
         final ({MangaRebuildTarget target, int pageCount})? repair = await id
-            .repairFor(path);
+            .rebuildFor(_MangaVolumeUnit.folder(item), fs);
         if (repair == null && id.isIndexed(path)) return false;
         final String title = item.series?.title ?? p.basename(path);
         final DuplicatePolicy? policy = repair != null
@@ -4338,7 +4772,7 @@ class SourceLibraryScanner {
     required SourceFileSystem fs,
   }) async {
     final ({MangaRebuildTarget target, int pageCount})? repair = await id
-        .repairFor(item.mokuroPath);
+        .rebuildFor(_MangaVolumeUnit.manifest(item), fs);
     if (repair == null && id.isIndexed(item.mokuroPath)) return false;
     if (isMokuroLegacyHtmlPath(item.mokuroPath, context: p.url)) {
       return _importRemoteLegacyMokuroVolume(
@@ -4534,7 +4968,7 @@ class SourceLibraryScanner {
   }) async {
     final String path = item.archivePath;
     final ({MangaRebuildTarget target, int pageCount})? repair = await id
-        .repairFor(path);
+        .rebuildFor(_MangaVolumeUnit.archive(item), fs);
     if (repair == null && (id.isIndexed(path) || id.isRejected(path))) {
       return false;
     }
@@ -4578,7 +5012,7 @@ class SourceLibraryScanner {
     required SourceFileSystem fs,
   }) async {
     final ({MangaRebuildTarget target, int pageCount})? repair = await id
-        .repairFor(item.folderPath);
+        .rebuildFor(_MangaVolumeUnit.folder(item), fs);
     if (repair == null && id.isIndexed(item.folderPath)) return false;
     final String title =
         item.series?.title ?? sourceEntryBasename(item.folderPath);
@@ -4611,12 +5045,8 @@ class SourceLibraryScanner {
     }
   }
 
-  /// 把远端纯页图卷目录 [remoteDir] 下的页图按相对路径镜像进 [destRoot]。
-  ///
-  /// 只下页图扩展名（[kMangaImageExtensions]，与归卷判据、导入器枚举同源），跳过
-  /// OCR 产物目录（[kMangaOcrOutDirName]，本地枚举同样排除）——其余文件下了也会被
-  /// 导入器忽略，只是白白耗流量。`.` / `..` 段直接拒绝：镜像在书目录 sanitize
-  /// 之前落盘，不能靠后面那道防穿越。
+  /// 把远端纯页图卷目录 [remoteDir] 下的页图按相对路径镜像进 [destRoot]（下哪些文件见
+  /// [_MangaSourceIdentity.remoteFilesOf]）。
   ///
   /// [extensions] 缺省是页图；mokuro 旧版产物的逐页 OCR 目录传 `{'.json'}`。
   static Future<void> _mirrorRemoteMangaPages(
@@ -4626,38 +5056,14 @@ class SourceLibraryScanner {
     Directory destRoot, {
     Set<String> extensions = kMangaImageExtensions,
   }) async {
-    for (final SourceFileEntry e in await id.filesUnder(fs, remoteDir)) {
-      final String? rest = slashPathUnder(remoteDir, e.path);
-      if (e.isDirectory || rest == null) continue;
-      if (!extensions.contains(p.extension(e.name).toLowerCase())) {
-        continue;
-      }
-      // 卷目录里的 `._001.jpg` 资源叉、`@eaDir/001.jpg/SYNOPHOTO_THUMB_M.jpg` 缩略图
-      // 扩展名都对得上，不滤就成了这一卷的页（BUG-4831）。计划阶段滤过一遍，这里是
-      // 另一次列目录。
-      if (isSourceScanJunkPath(
-        e.path,
-        scanRoot: remoteDir,
-        isDirectory: false,
-      )) {
-        continue;
-      }
-      final List<String> segs = rest
-          .split('/')
-          .where((String s) => s.isNotEmpty)
-          .toList();
-      if (segs.isEmpty) continue;
-      if (hasParentSegment(rest) || segs.contains('.')) {
-        throw MangaImportException('Invalid manga page path: ${e.path}');
-      }
-      if (segs.sublist(0, segs.length - 1).contains(kMangaOcrOutDirName)) {
-        continue;
-      }
+    for (final ({String rel, SourceFileEntry entry}) page
+        in await id.remoteFilesOf(fs, remoteDir, extensions: extensions)) {
+      final List<String> segs = page.rel.split('/');
       final Directory destDir = Directory(
         p.joinAll(<String>[destRoot.path, ...segs.sublist(0, segs.length - 1)]),
       );
       destDir.createSync(recursive: true);
-      await fs.copyToLocal(e.path, destDir.path);
+      await fs.copyToLocal(page.entry.path, destDir.path);
     }
   }
 

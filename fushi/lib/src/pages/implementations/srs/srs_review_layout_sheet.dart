@@ -162,6 +162,9 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
               voiceSummary: () => _ttsVoiceSummary(prefs),
               pickVoice: (BuildContext context) =>
                   _pickTtsVoice(context, prefs),
+              sentenceVoiceSummary: () => _sentenceVoiceSummary(prefs),
+              pickSentenceVoice: (BuildContext context) =>
+                  _pickTtsVoice(context, prefs, use: TtsVoiceUse.sentence),
               cacheBytes: () async {
                 final SrsMediaStore? media = await ref.read(
                   srsMediaStoreProvider.future,
@@ -228,16 +231,12 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
 /// 语音念（srs_card_tts_audio.dart 的 `srsTtsPlanOf`），这里照实显示；另起一行说明是共用的一项。
 String _ttsVoiceSummary(PrefStore prefs) {
   final TtsServices services = TtsServices.of(prefs);
-  final MiningTtsFallbackVoice configured = miningTtsFallbackVoiceOf(
-    prefs,
-    contentLanguage: null,
-  );
-  final MiningTtsFallbackVoice effective =
-      configured.kind == MiningTtsFallbackKind.none
-      ? const MiningTtsFallbackVoice.system()
-      : configured;
   final String summary = miningTtsFallbackSummary(
-    choice: effective,
+    choice: explicitTtsVoiceOf(
+      prefs,
+      use: TtsVoiceUse.word,
+      contentLanguage: null,
+    ),
     presets: services.store.loadPresets(),
     descriptorOf: (String id) => services.registry[id],
     systemEngineName: systemTtsEngineName(),
@@ -245,12 +244,38 @@ String _ttsVoiceSummary(PrefStore prefs) {
   return '$summary\n${t.srs_review_tts_voice_shared}';
 }
 
-/// 选朗读声音（与查词 / 制卡的 TTS 兜底声音同一个选择器、同一项偏好）。
-Future<void> _pickTtsVoice(BuildContext context, PrefStore prefs) async {
+/// 例句声音一行的摘要；没选时写明不自动生成、朗读沿用上面那项。
+String _sentenceVoiceSummary(PrefStore prefs) {
+  final TtsServices services = TtsServices.of(prefs);
+  return miningTtsFallbackSummary(
+    use: TtsVoiceUse.sentence,
+    choice: miningSentenceTtsVoiceOf(prefs, contentLanguage: null),
+    presets: services.store.loadPresets(),
+    descriptorOf: (String id) => services.registry[id],
+    systemEngineName: systemTtsEngineName(),
+  );
+}
+
+/// 选朗读声音（与查词 / 制卡的 TTS 兜底声音、例句声音同一个选择器、同两项偏好）。
+Future<void> _pickTtsVoice(
+  BuildContext context,
+  PrefStore prefs, {
+  TtsVoiceUse use = TtsVoiceUse.word,
+}) async {
   final MiningTtsFallbackVoice? picked = await showMiningTtsFallbackVoicePicker(
     context,
     TtsServices.of(prefs),
-    current: miningTtsFallbackVoiceOf(prefs, contentLanguage: null),
+    use: use,
+    current: switch (use) {
+      TtsVoiceUse.word => miningTtsFallbackVoiceOf(
+        prefs,
+        contentLanguage: null,
+      ),
+      TtsVoiceUse.sentence => miningSentenceTtsVoiceOf(
+        prefs,
+        contentLanguage: null,
+      ),
+    },
   );
-  if (picked != null) await setMiningTtsFallbackVoice(prefs, picked);
+  if (picked != null) await setMiningTtsFallbackVoice(prefs, picked, use: use);
 }

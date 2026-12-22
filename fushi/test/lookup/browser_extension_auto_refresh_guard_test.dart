@@ -28,10 +28,13 @@ void main() {
       );
       // 刷新实现必须走「装过才刷」的条件重解压，而不是无条件落盘。
       expect(src, contains('refreshBundledBrowserExtensionIfStale('));
-      // yomitan-api server 必须下发内置扩展指纹（extensionBuild 自更新信号）。
+      // yomitan-api server 下发的是磁盘副本已就位的指纹（extensionBuild 自更新信号），
+      // 不是 app 内置的指纹（BUG-6330）。
       expect(
         src,
-        contains('extensionBuildProvider: () => _browserExtensionBuild'),
+        contains(
+          'extensionBuildProvider: () => browserExtensionPublishedBuild',
+        ),
       );
     });
 

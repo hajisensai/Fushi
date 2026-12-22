@@ -43,6 +43,7 @@ class ForwardedMinePayload {
     this.coverExt,
     this.sentenceAudioBytes,
     this.sentenceAudioExt,
+    this.originalSentenceAudioMissed = false,
     this.synchronizedVideo = false,
     this.wordAudioBytes,
     this.wordAudioExt,
@@ -100,6 +101,10 @@ class ForwardedMinePayload {
   final Uint8List? sentenceAudioBytes;
   final String? sentenceAudioExt;
 
+  /// [AnkiMiningContext.originalSentenceAudioMissed]：待发队列重放时不把没取到原声的卡当成
+  /// 「来源没有原声」。只在 true 时上 wire；老对端不认识这个键，照旧落卡。
+  final bool originalSentenceAudioMissed;
+
   /// The cover already contains sentence audio; transfer and materialize it once.
   /// Missing on older peers means independent cover/audio, preserving their contract.
   final bool synchronizedVideo;
@@ -130,6 +135,7 @@ class ForwardedMinePayload {
     if (coverBytes != null) 'coverBase64': base64Encode(coverBytes!),
     if (coverExt != null) 'coverExt': coverExt,
     if (synchronizedVideo) 'synchronizedVideo': true,
+    if (originalSentenceAudioMissed) 'originalSentenceAudioMissed': true,
     if (sentenceAudioBytes != null && !synchronizedVideo)
       'sentenceAudioBase64': base64Encode(sentenceAudioBytes!),
     if (sentenceAudioExt != null && !synchronizedVideo)
@@ -185,6 +191,7 @@ class ForwardedMinePayload {
       coverExt: sanitizeExt(json['coverExt']),
       sentenceAudioBytes: tryDecodeBase64(json['sentenceAudioBase64']),
       sentenceAudioExt: sanitizeExt(json['sentenceAudioExt']),
+      originalSentenceAudioMissed: json['originalSentenceAudioMissed'] == true,
       synchronizedVideo: json['synchronizedVideo'] == true,
       wordAudioBytes: tryDecodeBase64(json['wordAudioBase64']),
       wordAudioExt: sanitizeExt(json['wordAudioExt']),

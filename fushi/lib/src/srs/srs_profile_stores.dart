@@ -34,6 +34,7 @@ import 'package:fushi_srs/fushi_srs.dart'
 
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
+import 'package:fushi_engine/srs/srs_series_index.dart';
 
 /// [SrsProfileStores] 的依赖（测试注入真实存储）。
 class SrsProfileStoresDeps {
@@ -42,6 +43,7 @@ class SrsProfileStoresDeps {
     required this.deviceId,
     required this.supportRoot,
     required this.engine,
+    this.series,
   });
 
   /// 本机 srs.db；复习模块关着时为 null。
@@ -54,6 +56,9 @@ class SrsProfileStoresDeps {
 
   /// FSRS 排程内核。
   final FsrsEngine Function() engine;
+
+  /// 复习出处的系列名来源（本机视频库）；null = 只看出处里存的。
+  final SrsSeriesIndexSource Function()? series;
 }
 
 /// 各配置的复习副本：App 激活配置的那份（由 `srsStoreProvider` 经 [activate] 交进来）+ 浏览器扩展
@@ -283,6 +288,7 @@ class SrsProfileStores {
       engine: _deps.engine(),
       fallbackRolloverHour: () => (_rollover[profileUid] ?? _defaultRollover)(),
       styles: SrsStyleStore(SrsStyleStore.directoryFor(support, profileUid)),
+      series: _deps.series?.call(),
     );
   }
 

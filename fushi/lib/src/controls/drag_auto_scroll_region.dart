@@ -51,6 +51,9 @@ class DragAutoScrollRegionState extends State<DragAutoScrollRegion> {
   /// 区内注册的滚动视口，先注册的靠外；挑选时内层优先。
   final List<ScrollableState> _inner = <ScrollableState>[];
 
+  /// 每个视口还挂着几个 [DragAutoScrollTarget]：懒加载列表可以逐行挂，滚走几行不等于视口没了。
+  final Map<ScrollableState, int> _targets = <ScrollableState, int>{};
+
   /// 区外的竖向 Scrollable，由近及远。必须是整条链而不是最近一个：设置渲染器把
   /// 分组内容画成 `shrinkWrap` + 禁滚的 ListView，嵌在面板真正滚动的
   /// SingleChildScrollView 里——只取最近一个会拿到那个滚不动的内层，外层永远不滚
@@ -107,10 +110,18 @@ class DragAutoScrollRegionState extends State<DragAutoScrollRegion> {
   }
 
   void _register(ScrollableState scrollable) {
-    if (!_inner.contains(scrollable)) _inner.add(scrollable);
+    final int count = _targets[scrollable] ?? 0;
+    _targets[scrollable] = count + 1;
+    if (count == 0) _inner.add(scrollable);
   }
 
   void _unregister(ScrollableState scrollable) {
+    final int left = (_targets[scrollable] ?? 0) - 1;
+    if (left > 0) {
+      _targets[scrollable] = left;
+      return;
+    }
+    _targets.remove(scrollable);
     _inner.remove(scrollable);
     _scrollers.remove(scrollable)?.stopAutoScroll();
     if (identical(_active, scrollable)) _active = null;
@@ -231,7 +242,8 @@ class DragAutoScrollRegionState extends State<DragAutoScrollRegion> {
 }
 
 /// 把所在的 Scrollable 注册进最近的 [DragAutoScrollRegion]：包在滚动视口的内容
-/// 外面（例如 `SingleChildScrollView(child: DragAutoScrollTarget(child: ...))`）。
+/// 外面（例如 `SingleChildScrollView(child: DragAutoScrollTarget(child: ...))`）。懒加载列表没有「整份内容」
+/// 可包，就每行包一层（同一视口按个数计，最后一层卸掉才注销）。
 class DragAutoScrollTarget extends StatefulWidget {
   const DragAutoScrollTarget({required this.child, super.key});
 

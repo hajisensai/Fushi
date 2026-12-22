@@ -72,7 +72,8 @@ extension _VideoStudyStats on _VideoFushiPageState {
       playbackSpeed: () => _playbackSpeed,
       progress: () {
         final VideoPlayerController? controller = _controller;
-        final int episodes = _episodes.length;
+        // 频道列表不是「第 N 集 / 共 M 集」。
+        final int episodes = _liveChannel ? 0 : _episodes.length;
         return (
           chapterCurrent: controller?.positionMs,
           chapterTotal: controller?.durationMs,

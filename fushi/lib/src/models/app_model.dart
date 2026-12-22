@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:fushi/src/startup/uninterruptible_tasks.dart';
 import 'package:fushi/src/sync/interconnect_network_check.dart'
     show InterconnectNetworkCheckServices;
 import 'package:fushi/src/sync/sync_host_assembly.dart';
@@ -149,6 +150,12 @@ import 'package:fushi/src/utils/components/section_tab_order.dart'
         sectionTabOrderAppFallback;
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi/src/utils/misc/learning_audio_ducking.dart'
+    show effectiveLearningAudioDucking, learningAudioDuckingEnabledReader;
+import 'package:fushi/src/prefs/app_pref_keys.dart'
+    show kLearningAudioDuckOthersPref;
+import 'package:fushi/src/settings/setting_applicability.dart'
+    show SettingApplicabilityInputs;
 import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/misc/tts_channel.dart';
@@ -170,6 +177,7 @@ import 'package:fushi/src/ops/op_gates.dart' show OpGatesHost;
 import 'package:fushi/src/second_screen/second_screen_controller.dart';
 import 'package:fushi/src/second_screen/second_screen_host.dart';
 import 'package:fushi/src/srs/srs_app_host.dart';
+import 'package:fushi/src/mining/metadata/galgame_source_credentials.dart';
 import 'package:fushi/src/srs/srs_mining.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi_engine/mining/mining_destination.dart';
@@ -1646,6 +1654,8 @@ class AppModel
     _prefsRepo = repo;
     // 分词 / 匹配长度的扫描窗口按当前查词语言取出厂值（[FushiDicts.scanLengthReader]）。
     repo.lookupLanguageReader = () => effectiveLookupLanguage();
+    // 要用户自备凭据的游戏资料源现取这一代偏好（没填就不发请求）。
+    GalgameSourceCredentials.current = repo;
     loadShortcutRegistry(shortcutRegistry, repo.core, defaultTargetPlatform);
   }
 
@@ -2689,9 +2699,21 @@ class AppModel
   String? _dataRootMigrationFailureHint;
   String? get dataRootMigrationFailureHint => _dataRootMigrationFailureHint;
 
+  /// 迁移 / 恢复正写着数据的那一段在 [UninterruptibleTaskRegistry] 里的登记；停在结果或
+  /// 失败页上就撤掉，那时退出不损失什么。
+  UninterruptibleTask? _dataRootMigrationTask;
+  UninterruptibleTask? _backupImportTask;
+
+  void _endUninterruptible(UninterruptibleTask? task) {
+    if (task != null) UninterruptibleTaskRegistry.instance.end(task);
+  }
+
   /// 进入迁移态：先于 [closeDatabase] 调用，确保「遮罩已上屏 → 关库 → 搬文件」的顺序，
   /// 这样根 widget 在 DB 关闭引发的 rebuild 里看到的是迁移遮罩而非裸 loading。
   void beginDataRootMigration() {
+    _dataRootMigrationTask ??= UninterruptibleTaskRegistry.instance.begin(
+      UninterruptibleTaskKind.dataRootMigration,
+    );
     _dataRootMigrationActive = true;
     _dataRootMigrationProgress = null;
     _dataRootMigrationFailure = null;
@@ -2708,6 +2730,8 @@ class AppModel
   /// TODO-1182：迁移失败 → 切到失败态。**保持**遮罩激活（DB 已关，撤遮罩会落到裸 loading），
   /// 让根 widget 在同一遮罩上渲染「失败原因 + 建议 + 重启按钮」，确保用户醒目看到失败。
   void failDataRootMigration(String message, {String? hint}) {
+    _endUninterruptible(_dataRootMigrationTask);
+    _dataRootMigrationTask = null;
     _dataRootMigrationActive = true;
     _dataRootMigrationProgress = null;
     _dataRootMigrationFailure = message;
@@ -2718,6 +2742,8 @@ class AppModel
   /// 退出迁移态。用户在失败视图点「重启」但重启不受支持时兜底回到（受限的）设置页。
   /// 成功路径会重启进程，不会执行到这里。
   void endDataRootMigration() {
+    _endUninterruptible(_dataRootMigrationTask);
+    _dataRootMigrationTask = null;
     _dataRootMigrationActive = false;
     _dataRootMigrationProgress = null;
     _dataRootMigrationFailure = null;
@@ -2865,6 +2891,9 @@ class AppModel
   /// 顺序，根 widget 在关库引发的 rebuild 里看到的是导入遮罩而非裸 loading。
   @override
   void beginBackupImport() {
+    _backupImportTask ??= UninterruptibleTaskRegistry.instance.begin(
+      UninterruptibleTaskKind.backupRestore,
+    );
     _backupImportPhase = BackupImportPhase.running;
     _backupImportMessage = null;
     backupImportProgress.value = 0.0;
@@ -2875,6 +2904,8 @@ class AppModel
   /// DB 已关闭，必须重启才能重载数据。
   @override
   void completeBackupImport(String message) {
+    _endUninterruptible(_backupImportTask);
+    _backupImportTask = null;
     _backupImportPhase = BackupImportPhase.done;
     _backupImportMessage = message;
     backupImportProgress.value = 1.0;
@@ -2886,6 +2917,8 @@ class AppModel
   /// 关闭，仍必须重启回到可用状态，故失败也走同一「立即重启」出口。
   @override
   void failBackupImport(String message) {
+    _endUninterruptible(_backupImportTask);
+    _backupImportTask = null;
     _backupImportPhase = BackupImportPhase.failed;
     _backupImportMessage = message;
     notifyListeners();
@@ -4376,6 +4409,11 @@ class AppModel
     // 导入 / 归组后的合集 AI 排序（自动路径）按偏好里的 AI 指派决定发不发请求；
     // 每次现取，设置页改了立即生效。弹窗进程不装，自动路径在那边是 no-op。
     installCollectionAiOrderSettings(loadedPrefs);
+    // iOS「播放学习语音时压低其他音频」：开播时现取。
+    learningAudioDuckingEnabledReader = () => effectiveLearningAudioDucking(
+      SettingApplicabilityInputs(modules: moduleVisibility, prefs: loadedPrefs),
+      loadedPrefs.get(kLearningAudioDuckOthersPref),
+    );
     // 音乐列表 / 网格的「色块 / 列表」样式记忆（按视图种类分键）读写这份仓库。
     MusicViewStyleStore.instance.bind(loadedPrefs);
     LibrarySectionHistory.bind(loadedPrefs);

@@ -14,6 +14,8 @@
   "lookup_after_mining_manga": "หลังสร้างการ์ดในมังงะ",
   "lookup_after_mining_music": "หลังสร้างการ์ดในเพลง",
   "lookup_after_mining_video": "หลังสร้างการ์ดในวิดีโอ",
+  "lookup_audio_duck_others": "Lower other audio during learning audio",
+  "lookup_audio_duck_others_hint": "Quiets other apps while a word pronunciation or review card audio plays, then restores them. Not applied while Fushi is playing an audiobook, video or music.",
   "lookup_audio_volume": "ระดับเสียงค้นคำ",
   "lookup_block_capture": "บล็อกการจับภาพหน้าจอ",
   "lookup_block_capture_hint": "ไม่รวมหน้าต่างค้นหาและป๊อปอัปคลิปบอร์ดจากการจับภาพหน้าจอ การบันทึกหน้าจอ และการสตรีมสด (Windows / macOS) ปิดเพื่อให้การจับภาพหน้าจอ การบันทึก และการสตรีมจับป๊อปอัปค้นหาได้",
@@ -36,6 +38,7 @@
   "lookup_hover_leave_resume_hint": "หลังค้นหาด้วยการวางเมาส์ เมื่อเลื่อนเมาส์ออกจากคำบรรยายและหน้าต่างค้นหา หน้าต่างจะปิดและเล่นต่อ",
   "lookup_idle_hint": "พิมพ์ด้านบน วางจากคลิปบอร์ด หรือเลือกคำล่าสุด",
   "lookup_idle_title": "ค้นหาคำ",
+  "lookup_overlay_unavailable": "หน้าต่างค้นหาไม่ได้เริ่มทำงาน เปิด Fushi ใหม่แล้วลองอีกครั้ง",
   "lookup_page_auto_show_keyboard": "โฟกัสช่องค้นหาเมื่อเปิดหน้าค้นหา",
   "lookup_page_auto_show_keyboard_hint": "Opening Lookup or clearing a search puts the cursor in the search box (on phones this pops up the keyboard). When off, tap the search box to type",
   "lookup_page_hide_keyboard": "ซ่อนแป้นพิมพ์",
@@ -47,5 +50,9 @@
   "lookup_popup_ui_scale_hint": "ปรับขนาดเนื้อหาและปุ่มในป๊อปอัปเพิ่มจากขนาด UI ของแอป ขนาดหน้าต่างป๊อปอัปไม่เปลี่ยน",
   "lookup_recent_searches": "การค้นหาล่าสุด",
   "lookup_resume_restart_sentence": "เริ่มประโยคใหม่หลังค้นหา",
-  "lookup_resume_restart_sentence_hint": "When the dictionary closes, replay the looked-up sentence from its start instead of continuing mid-sentence"
+  "lookup_resume_restart_sentence_hint": "When the dictionary closes, replay the looked-up sentence from its start instead of continuing mid-sentence",
+  "lookup_selection_empty_hint": "เลือกข้อความในแอปอื่นแล้วลองอีกครั้ง หากเลือกไว้แล้ว แสดงว่าแอปนั้นไม่ให้ Fushi อ่าน ให้คัดลอกข้อความแล้วค้นหาจากคลิปบอร์ดแทน",
+  "lookup_selection_empty_title": "ไม่ได้เลือกข้อความ",
+  "lookup_selection_failed_clipboard_busy": "แอปอื่นกำลังใช้คลิปบอร์ดอยู่ ลองอีกครั้งในอีกสักครู่",
+  "lookup_selection_failed_title": "อ่านข้อความที่เลือกไม่ได้"
 }

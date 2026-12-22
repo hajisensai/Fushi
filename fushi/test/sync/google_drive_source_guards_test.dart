@@ -51,9 +51,9 @@ void main() {
 
       expect(
         blocks.length,
-        8,
+        9,
         reason:
-            'expected exactly 8 files.list calls in the handler; if this '
+            'expected exactly 9 files.list calls in the handler; if this '
             'changed, audit each new call for spaces: _space.spaces',
       );
 

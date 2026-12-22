@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
+import 'package:fushi/src/lookup/browser_extension_crx.dart';
 import 'package:fushi/src/lookup/browser_extension_installer.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
@@ -53,6 +54,9 @@ class BrowserExtensionPrepareResult {
   /// 解压出的扩展目录绝对路径（浏览器「加载已解压的扩展程序」选它）。
   final String directory;
 
+  /// 同一份扩展打成的 `.crx`（安卓版 Edge 从它安装）。
+  String get crxPath => browserExtensionCrxPath(directory);
+
   /// 本机 yomitan-api server 是否就绪；false = 端口被占用。
   final bool serverReady;
   final bool serverEnabled;
@@ -81,9 +85,10 @@ typedef BrowserExtensionExtractor =
 
 /// 准备扩展：幂等开启 yomitan-api server（token 为空才播种、绝不覆盖）→ 用当前
 /// server 真值解压扩展到本机（host/port/token 写进扩展默认配置，无需手填）。
+/// [extract] 默认走宿主的 `prepareBrowserExtensionCopy`（与启动刷新排队、写完再公布指纹）。
 Future<BrowserExtensionPrepareResult> prepareBrowserExtensionForInstall(
   AppModel appModel, {
-  BrowserExtensionExtractor extract = prepareBundledBrowserExtension,
+  BrowserExtensionExtractor? extract,
 }) async {
   // TODO-1266：装扩展即默认开启 yomitan-api server（省得装完 401 连不上）。
   final bool serverReady = await appModel.browserExtensionHost
@@ -101,6 +106,7 @@ Future<BrowserExtensionPrepareResult> prepareBrowserExtensionForInstall(
     }
   }
   // TODO-1087：解压时注入当前 server 真值，扩展默认即连本机 app，无需手填。
+  extract ??= appModel.browserExtensionHost.prepareBrowserExtensionCopy;
   final String dir = await extract(
     serverConfig: BrowserExtensionServerConfig(
       host: '127.0.0.1',

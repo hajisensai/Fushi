@@ -526,6 +526,7 @@ class ReaderQuoteCard extends StatelessWidget {
     required this.text,
     this.highlight,
     this.overline,
+    this.note,
     this.meta,
     this.actions = const <Widget>[],
     this.onTap,
@@ -543,6 +544,9 @@ class ReaderQuoteCard extends StatelessWidget {
 
   /// 正文上方的小字上标（章名 / 页码 / 时间戳）。
   final String? overline;
+
+  /// 正文下方用户自己写的备注，全文显示（不截断）。
+  final String? note;
   final String? meta;
 
   /// 次要信息行右侧的动作（播放 / 复制 / 删除……）。
@@ -570,6 +574,7 @@ class ReaderQuoteCard extends StatelessWidget {
     final Color fg = current ? skin.quoteCurrentForeground : roles.label;
     final Color rail = railColor ?? roles.accent;
     final String? over = overline?.trim();
+    final String? noteText = note?.trim();
     final String? m = meta?.trim();
     final bool hasMeta = m != null && m.isNotEmpty;
     final TextStyle? bodyStyle = theme.textTheme.bodyMedium?.copyWith(
@@ -614,6 +619,16 @@ class ReaderQuoteCard extends StatelessWidget {
           const SizedBox(height: 4),
         ],
         body,
+        if (noteText != null && noteText.isNotEmpty) ...<Widget>[
+          const SizedBox(height: 4),
+          Text(
+            noteText,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: fg.withValues(alpha: 0.8),
+              height: 1.5,
+            ),
+          ),
+        ],
         if (hasMeta || actions.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 4),

@@ -11,12 +11,14 @@ import 'package:fushi/src/utils/misc/tts_channel.dart';
 /// 短时令牌用）。
 /// 试听走查词发音的同一个宿主播放器（[playWordAudioUrlNatively]：Android 原生
 /// MediaPlayer、桌面单词音频播放器），音量同查词发音；对话框打开时弹窗停在屏外，
-/// 不能借弹窗的 `<audio>`。
+/// 不能借弹窗的 `<audio>`。[initialChoice]：弹窗里选过的那条，打开即选中。
 AdvancedMiningWordAudioSection buildAdvancedMiningWordAudioSection({
   required Future<List<Map<String, String>>> Function() listChoices,
   Future<List<Map<String, String>>> Function(int sourceIndex)? refreshSource,
+  WordAudioChoiceRef? initialChoice,
 }) {
   return AdvancedMiningWordAudioSection(
+    initialChoice: initialChoice,
     listChoices: () async => wordAudioChoicesFromWire(await listChoices()),
     refreshSource: refreshSource == null
         ? null
@@ -44,6 +46,8 @@ List<AdvancedMiningWordAudioChoice> wordAudioChoicesFromWire(
         url: m['url']!,
         sourceIndex:
             int.tryParse(m[kWordAudioChoiceSourceIndexKey] ?? '') ?? -1,
+        variantIndex:
+            int.tryParse(m[WordAudioChoiceRef.variantIndexKey] ?? '') ?? 0,
         refreshAtConfirm:
             m[kWordAudioChoiceKindKey] == AudioSourceKind.fushiRemote.name,
       ),

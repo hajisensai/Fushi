@@ -1140,6 +1140,24 @@ void main() {
               as List<Object?>;
       expect(marks, hasLength(1));
       final int id = epubMark['id']! as int;
+      // 阅读器里起的标题 / 写的备注随列表导出，label 仍是自动标题；编辑过的书签不再被
+      // 「撤销加书签」连备注一起删掉。
+      expect(
+        (marks.single! as Map<String, Object?>).keys,
+        isNot(contains('note')),
+      );
+      await BookmarkRepository(
+        db,
+      ).editBookmarkText(id, customTitle: '名场面', note: '伏笔');
+      final Map<String, Object?> editedMark =
+          ((await shelf.listBookmarks(key('book:猫')))['bookmarks']!
+                      as List<Object?>)
+                  .single!
+              as Map<String, Object?>;
+      expect(editedMark['label'], 'Ch.2');
+      expect(editedMark['title'], '名场面');
+      expect(editedMark['note'], '伏笔');
+      expect(await shelf.removeCreatedBookmark(id, epubMark), isFalse);
       expect((await shelf.removeBookmark(id))['deleted'], isTrue);
       expect(() => shelf.removeBookmark(id), _ctlFailure(404));
     });

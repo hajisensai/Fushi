@@ -28,6 +28,7 @@ import 'package:fushi_engine/srs/srs_core_workers.dart';
 import 'package:fushi_engine/srs/srs_edit_history.dart';
 import 'package:fushi_engine/srs/srs_edit_undo.dart';
 import 'package:fushi_engine/srs/srs_entity_views.dart';
+import 'package:fushi_engine/srs/srs_series_index.dart';
 import 'package:fushi_engine/srs/srs_fushi_card_native_media.dart';
 import 'package:fushi_engine/srs/srs_kernel_op_policy.dart';
 import 'package:fushi_engine/srs/srs_legacy_lapis_migration.dart';
@@ -147,6 +148,7 @@ class SrsDeckSummary {
     this.rwkvPending = false,
     this.rwkvScheduled = false,
     this.reviewMinutesLeft,
+    this.reviewEligible,
   });
 
   final SrsDeckView deck;
@@ -167,6 +169,11 @@ class SrsDeckSummary {
   /// 合格卡（可能成千），界面的到期一格改显示这个剩余量（[SrsReviewCell]）；null 时照常显示 [reviewCount]。判定只在
   /// 内核（`review_room_and_minutes`）做一次，界面不再自己比较各条上限。
   final int? reviewMinutesLeft;
+
+  /// 每日上限截断之前，整棵子树里到期（RWKV 牌组 = 合格）的复习卡数：大于 [reviewCount] = 有一层上限截掉了一部分，
+  /// 界面据此写明「符合多少张、今天最多再出多少张」，归零时据此分清「上限用完」与「没有要复习的」。与 [reviewCount]
+  /// 同一次排队命令算出（FSRS / RWKV 同一个字段）；null = 对端（旧版远程复习库主机）没给。
+  final int? reviewEligible;
 
   /// 子树里有 RWKV 牌组而 RWKV 还没准备好（下载 / 回放 / 出错）：这些牌组的复习卡这一次一张没算进
   /// [reviewCount]（也不出），所以 [reviewCount] 不是「今天没有到期」。界面据此显示「准备中」，不显示 0。
@@ -790,6 +797,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     required int Function() fallbackRolloverHour,
     required int Function() localOffsetMin,
     this.styles,
+    this.series,
   }) : _engine = engine,
        _trusted = trustedClock,
        _fallbackRollover = fallbackRolloverHour,
@@ -807,6 +815,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     int Function()? fallbackRolloverHour,
     int Function()? localOffsetMin,
     SrsStyleStore? styles,
+    SrsSeriesIndexSource? series,
   }) async {
     final SrsDbStore s = SrsDbStore._(
       core: core,
@@ -818,6 +827,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
           fallbackRolloverHour ?? () => SrsDayContext.defaultRolloverHour,
       localOffsetMin: localOffsetMin ?? SrsDayContext.localOffsetMin,
       styles: styles,
+      series: series,
     );
     // 本机状态行（`local_state`）不要集合绑定，可以在身份之前读。
     final ({bool exists, bool epochStored}) local = await s._loadLocal();
@@ -2392,34 +2402,66 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     // 取行）且它的回忆率表（按 [_browseRecallKey] 缓存）里缺这些卡时回 `needRecall`，这里只给点名的卡打分、带着
     // 结果重发同一条命令。远程主机上这一步在主机的库里做（客户端的浏览命令原样转过去）。
     final String? key = _browseRecallKey();
-    final Map<String, Object?> req = key == null
-        ? args
-        : <String, Object?>{...args, 'recallKey': key};
-    final SrsSync2Result first = await _sync2Raw(op, req);
-    final Object? need = first.map['needRecall'];
-    if (need == null) return first;
-    final List<String> ids = parseContract(
-      'browse needRecall',
-      need,
-      (Object? v) => <String>[
-        for (final Object? id in v! as List<Object?>) id! as String,
-      ],
-    );
-    final Map<String, double>? scores = await instantRecallOf(ids);
-    final SrsSync2Result again = await _sync2Raw(op, <String, Object?>{
-      ...req,
-      if (scores == null)
-        'recallUnavailable': true
-      else
-        'recall': <String, Object?>{
-          'ids': ids,
-          'r': <Object?>[for (final String id in ids) scores[id]],
-        },
+    return _seriesCommand(<String, Object?>{...args, 'recallKey': ?key}, (
+      Map<String, Object?> req,
+    ) async {
+      final SrsSync2Result first = await _sync2Raw(op, req);
+      final Object? need = first.map['needRecall'];
+      if (need == null) return first;
+      final List<String> ids = parseContract(
+        'browse needRecall',
+        need,
+        (Object? v) => <String>[
+          for (final Object? id in v! as List<Object?>) id! as String,
+        ],
+      );
+      final Map<String, double>? scores = await instantRecallOf(ids);
+      final SrsSync2Result again = await _sync2Raw(op, <String, Object?>{
+        ...req,
+        if (scores == null)
+          'recallUnavailable': true
+        else
+          'recall': <String, Object?>{
+            'ids': ids,
+            'r': <Object?>[for (final String id in ids) scores[id]],
+          },
+      });
+      if (again.map['needRecall'] != null) {
+        throw InvariantError(
+          'SrsDbStore: browse ${op.wire} still needs RWKV recall after '
+          'supplying ${ids.length} cards',
+        );
+      }
+      return again;
     });
-    if (again.map['needRecall'] != null) {
+  }
+
+  /// 出处的系列名来源（宿主的视频库）；null = 这个宿主没有视频库，只看出处里存的。随 [open] 定下。
+  final SrsSeriesIndexSource? series;
+
+  /// 跑一条要看出处系列名的命令（浏览 / 统计，[run] 发一次请求）：带上系列表的版本，内核手上不是这一版
+  /// （`needSeries`，native/fushi_fsrs/src/store/series.rs）就带整表重发。
+  Future<SrsSync2Result> _seriesCommand(
+    Map<String, Object?> args,
+    Future<SrsSync2Result> Function(Map<String, Object?> req) run,
+  ) async {
+    final SrsSeriesIndexSource? source = series;
+    if (source == null) return run(args);
+    final SrsSeriesIndex index = await source.current();
+    final Map<String, Object?> req = <String, Object?>{
+      ...args,
+      'seriesRev': index.rev,
+    };
+    final SrsSync2Result first = await run(req);
+    if (first.map['needSeries'] != true) return first;
+    final SrsSync2Result again = await run(<String, Object?>{
+      ...req,
+      'series': index.titles,
+    });
+    if (again.map['needSeries'] == true) {
       throw InvariantError(
-        'SrsDbStore: browse ${op.wire} still needs RWKV recall after supplying '
-        '${ids.length} cards',
+        'SrsDbStore: the kernel still needs series titles after supplying '
+        '${index.titles.length}',
       );
     }
     return again;
@@ -5768,7 +5810,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
     return d;
   }
 
-  /// 内核的一行计数 `[新, 学习, 到期, 总数, 新卡上限, 新卡配额, 复习预算, 缩减原因, 剩余复习分钟?]` → 摘要。内核与 Dart 的牌组树
+  /// 内核的一行计数 `[新, 学习, 到期, 总数, 新卡上限, 新卡配额, 复习预算, 缩减原因, 剩余复习分钟?, 截断前合格数]` → 摘要。内核与 Dart 的牌组树
   /// 来自同一份数据；读的间隙恰好新建的牌组内核那边还没有（没有卡），按零计。
   SrsDeckSummary _summaryFrom(
     SrsDeckView d,
@@ -5800,6 +5842,12 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       c,
       (reply) => reply.length > 8 ? reply[8] as int? : null,
     );
+    // 非空行必有这一项（ABI 12 起）：没有就是库与绑定不配，按契约错误报，不当成「没截断」。
+    final int eligible = parseContract(
+      'study counts row',
+      c,
+      (reply) => reply.isEmpty ? 0 : reply[9]! as int,
+    );
     return SrsDeckSummary(
       deck: d,
       fullName: tree.fullName(d.id),
@@ -5823,6 +5871,7 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
       rwkvScheduled:
           rwkvDecks.isNotEmpty && tree.subtree(d.id).any(rwkvDecks.contains),
       reviewMinutesLeft: minutesLeft,
+      reviewEligible: eligible,
     );
   }
 
@@ -7435,11 +7484,14 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
   Future<Map<String, Object?>> statsCommand(
     SrsKernelOp op, [
     Map<String, Object?> args = const <String, Object?>{},
-  ]) {
+  ]) async {
     if (op.session != SrsKernelOpSession.stats) {
       throw ArgumentError.value(op.wire, 'op', 'not a stats command');
     }
-    return _sync2(op, args);
+    return (await _seriesCommand(
+      args,
+      (Map<String, Object?> req) => _sync2Raw(op, req),
+    )).map;
   }
 
   /// 本 profile 的全部卡片缓存行（含隐藏）。由 [cardColumns] 组装；只要几列的调用方直接用 [cardColumns]。

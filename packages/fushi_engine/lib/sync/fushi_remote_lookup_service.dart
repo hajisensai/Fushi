@@ -38,17 +38,19 @@ abstract class FushiRemoteLemmaService {
 }
 
 /// [FushiRemoteAudioListService.listAudio] 的一项：源显示名、源内变体名（可空）、
-/// 已取回的音频字节。
+/// 已取回的音频字节；[choice] 是它的身份（不对应已配置源时为 null）。
 class RemoteAudioChoice {
   const RemoteAudioChoice({
     required this.name,
     required this.variant,
     required this.audio,
+    this.choice,
   });
 
   final String name;
   final String variant;
   final RemoteAudioLookup audio;
+  final WordAudioChoiceRef? choice;
 }
 
 /// 查词请求体里「原文振假名区间」的字段名（可选；缺省 / 空数组 = 旧行为）。

@@ -1159,6 +1159,27 @@ enum AppStorageArea implements StorageArea {
     deletabilityOverride: StorageEntryDeletability.no,
   ),
 
+  /// 上面那份副本打成的 `.crx`（与目录并排；Android 同样落公共 Download 下的 `Fushi/`）。
+  /// 「准备扩展文件」随时能重新生成。
+  browserExtensionCrx(
+    id: 'browser_extension_crx',
+    root: StorageRootId.platformSupport,
+    relativePath: 'fushi-browser-extension.crx',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.derived,
+    deletabilityOverride: StorageEntryDeletability.no,
+  ),
+
+  /// 给 `.crx` 签名的本机私钥 `<平台 support>/browser_extension_crx.key`（单个文件，始终在
+  /// app 私有目录）。扩展 ID 由它算出，丢了浏览器会把下一版当成另一个扩展。
+  browserExtensionCrxKey(
+    id: 'browser_extension_crx_key',
+    root: StorageRootId.platformSupport,
+    relativePath: 'browser_extension_crx.key',
+    category: StorageCategoryId.database,
+    lifecycle: StorageLifecycle.control,
+  ),
+
   /// 更新包下载暂存 `<平台 support>/updates`（Windows；安装器运行时读着，更新器自己
   /// 回收，不放开删除）。其它平台落缓存根，见 [updateDownloadsCache]。
   updateDownloads(

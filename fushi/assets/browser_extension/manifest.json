@@ -36,6 +36,7 @@
       "matches": [
         "*://*.tver.jp/*",
         "*://*.bilibili.tv/*",
+        "*://*.bilibili.com/*",
         "*://www.hulu.jp/*",
         "*://*.primevideo.com/*",
         "*://*.amazon.com/*",

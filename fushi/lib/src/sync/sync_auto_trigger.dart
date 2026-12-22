@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:developer' as developer;
 import 'dart:io';
 
-import 'package:drift/drift.dart' show TableUpdateQuery;
+import 'package:drift/drift.dart' show TableUpdateQuery, UpdateKind;
 import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mine_relay.dart';
@@ -1655,6 +1655,7 @@ Future<HostDictionaryTransferResult?> runHostDictionaryTransfer({
 Timer? _collectionsSyncDebounce;
 StreamSubscription<void>? _collectionsWatchSub;
 StreamSubscription<Map<String, int>>? _bookFinishMarksWatchSub;
+StreamSubscription<void>? _videoArchiveMarksWatchSub;
 Duration _collectionsSyncDebounceDuration = const Duration(seconds: 8);
 
 /// 装载「合集变更 → 防抖轻量同步」观察者（AppModel 初始化时调用一次；幂等，
@@ -1676,24 +1677,36 @@ void installCollectionsSyncWatcher({
   _collectionsSyncDebounceDuration = debounce;
   _collectionsWatchSub = db
       .tableUpdates(
-        TableUpdateQuery.onAllTables([
-          db.mediaCollections,
-          db.mediaCollectionItems,
-          db.collectionMemberTombstones,
-          // 标签增删 / 改名同样只跑轻量路径（互联通道里合集之后接着同步标签）。
-          db.bookTags,
-          db.tagAssignments,
-          db.bookTagMembershipTombstones,
-          // 作品私密标记搭标签清单走（排行榜上传设备要尽快知道）。
-          db.mediaPrivacyFlags,
-          // 作品 NSFW 标记同样搭标签清单走（别的设备的封面要跟着模糊）。
-          db.mediaNsfwFlags,
-          // 作品上锁标记同样搭标签清单走（别的设备上也要藏起来）。
-          db.mediaLockedFlags,
-          // 解锁口令摘要跟着上锁标记走（同一份标签清单）。
-          db.mediaLockCredentials,
-          // 作品图谱连接（手动连接 / 确认 / 否决）跟着合集之后同步。
-          db.mediaLinks,
+        TableUpdateQuery.allOf(<TableUpdateQuery>[
+          TableUpdateQuery.onAllTables([
+            db.mediaCollections,
+            db.mediaCollectionItems,
+            db.collectionMemberTombstones,
+            // 标签增删 / 改名同样只跑轻量路径（互联通道里合集之后接着同步标签）。
+            db.bookTags,
+            db.tagAssignments,
+            db.bookTagMembershipTombstones,
+            // 作品私密标记搭标签清单走（排行榜上传设备要尽快知道）。
+            db.mediaPrivacyFlags,
+            // 作品 NSFW 标记同样搭标签清单走（别的设备的封面要跟着模糊）。
+            db.mediaNsfwFlags,
+            // 作品上锁标记同样搭标签清单走（别的设备上也要藏起来）。
+            db.mediaLockedFlags,
+            // 解锁口令摘要跟着上锁标记走（同一份标签清单）。
+            db.mediaLockCredentials,
+            // 作品图谱连接（手动连接 / 确认 / 否决）跟着合集之后同步。
+            db.mediaLinks,
+          ]),
+          // 通知标已读（改行）/ 清除（删行）要尽快到别的设备（反馈 Zb7o3jYFLb）；新发现一条
+          // （插行）各设备自己会做，没有要同步的。
+          for (final UpdateKind change in const <UpdateKind>[
+            UpdateKind.update,
+            UpdateKind.delete,
+          ])
+            TableUpdateQuery.onTable(
+              db.updateFeedEntries,
+              limitUpdateKind: change,
+            ),
         ]),
       )
       .listen((_) => _scheduleCollectionsSync(db));
@@ -1706,6 +1719,11 @@ void installCollectionsSyncWatcher({
       .distinct(mapEquals)
       .skip(1)
       .listen((_) => _scheduleCollectionsSync(db));
+  // 用户选了「同步到其他设备」的视频归档 / 取消归档（同步账本里的标记变了才发，只在本机的
+  // 归档不触发）。落地对端标记也会发一次，多排的那一轮清单已互相覆盖，只读不写。
+  _videoArchiveMarksWatchSub = db.watchSharedVideoArchiveMarks().listen(
+    (_) => _scheduleCollectionsSync(db),
+  );
 }
 
 /// 撤销 [installCollectionsSyncWatcher] 的订阅与未决防抖定时器（测试 teardown /
@@ -1715,6 +1733,8 @@ void uninstallCollectionsSyncWatcher() {
   _collectionsWatchSub = null;
   _bookFinishMarksWatchSub?.cancel();
   _bookFinishMarksWatchSub = null;
+  _videoArchiveMarksWatchSub?.cancel();
+  _videoArchiveMarksWatchSub = null;
   _collectionsSyncDebounce?.cancel();
   _collectionsSyncDebounce = null;
 }

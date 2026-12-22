@@ -14,6 +14,8 @@
   "lookup_after_mining_manga": "Tras crear una tarjeta en manga",
   "lookup_after_mining_music": "Tras crear una tarjeta en música",
   "lookup_after_mining_video": "Tras crear una tarjeta en vídeos",
+  "lookup_audio_duck_others": "Lower other audio during learning audio",
+  "lookup_audio_duck_others_hint": "Quiets other apps while a word pronunciation or review card audio plays, then restores them. Not applied while Fushi is playing an audiobook, video or music.",
   "lookup_audio_volume": "Volumen del audio de consulta",
   "lookup_block_capture": "Bloquear captura de pantalla",
   "lookup_block_capture_hint": "Excluye las ventanas emergentes de búsqueda y portapapeles de capturas de pantalla, grabación de pantalla y transmisión en vivo (Windows / macOS). Desactive esto para permitir que las capturas, grabación y transmisión capturen la ventana emergente de búsqueda.",
@@ -36,6 +38,7 @@
   "lookup_hover_leave_resume_hint": "Tras una consulta al pasar el cursor, al alejarlo del subtítulo y de la ventana de consulta esta se cierra y se reanuda la reproducción",
   "lookup_idle_hint": "Escriba arriba, pegue desde el portapapeles o elija una palabra reciente.",
   "lookup_idle_title": "Buscar una palabra",
+  "lookup_overlay_unavailable": "La ventana de búsqueda no se inició. Reinicia Fushi e inténtalo de nuevo.",
   "lookup_page_auto_show_keyboard": "Enfocar la búsqueda al abrir Buscar",
   "lookup_page_auto_show_keyboard_hint": "Opening Lookup or clearing a search puts the cursor in the search box (on phones this pops up the keyboard). When off, tap the search box to type",
   "lookup_page_hide_keyboard": "Ocultar teclado",
@@ -47,5 +50,9 @@
   "lookup_popup_ui_scale_hint": "Escala el contenido y los botones de la ventana emergente además del tamaño de la interfaz; el tamaño de la ventana no cambia",
   "lookup_recent_searches": "Búsquedas recientes",
   "lookup_resume_restart_sentence": "Reiniciar la oración tras buscar",
-  "lookup_resume_restart_sentence_hint": "When the dictionary closes, replay the looked-up sentence from its start instead of continuing mid-sentence"
+  "lookup_resume_restart_sentence_hint": "When the dictionary closes, replay the looked-up sentence from its start instead of continuing mid-sentence",
+  "lookup_selection_empty_hint": "Selecciona texto en la otra aplicación e inténtalo de nuevo. Si ya estaba seleccionado, esa aplicación no permite que Fushi lo lea: copia el texto y busca el portapapeles.",
+  "lookup_selection_empty_title": "No hay texto seleccionado",
+  "lookup_selection_failed_clipboard_busy": "Otra aplicación está usando el portapapeles. Inténtalo de nuevo en un momento.",
+  "lookup_selection_failed_title": "No se pudo leer el texto seleccionado"
 }

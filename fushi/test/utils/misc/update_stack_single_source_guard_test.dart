@@ -321,6 +321,8 @@ String mutX(String version) =>
       'lib/src/updates/local_update_notifier.dart::<top>',
       'lib/src/updates/local_update_notifier.dart::LocalUpdateNotifier._resolveWindowsIconFile',
       'lib/src/updates/local_update_notifier.dart::LocalUpdateNotifier.isSupportedPlatform',
+      // Apple 上 initialize 的返回值是授权结果，不是初始化结果（BUG-6297）。
+      'lib/src/updates/local_update_notifier.dart::LocalUpdateNotifier._initialise',
       'lib/src/updates/local_update_notifier.dart::LocalUpdateNotifier.hasPermission',
       'lib/src/updates/local_update_notifier.dart::LocalUpdateNotifier.requestPermission',
       'lib/src/updates/local_update_notifier.dart::LocalUpdateNotifier._darwinDetails',

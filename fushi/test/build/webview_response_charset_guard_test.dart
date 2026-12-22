@@ -129,6 +129,7 @@ void main() {
       mergedImagesHtml: '',
       headStart: '',
       headEnd: '',
+      contentLanguage: null,
     ).bytes;
     // 下发时声明 charset=utf-8 的前提：字节必须是严格合法的 UTF-8。
     final String decoded = utf8.decode(out);
