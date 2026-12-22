@@ -375,7 +375,7 @@ ThemeData buildFushiThemeData({
     switchTheme: SwitchThemeData(
       thumbIcon: WidgetStateProperty.resolveWith((states) {
         return states.contains(WidgetState.selected)
-            ? Icon(Icons.check, size: 14, color: cs.primary)
+            ? Icon(FushiIcons.check, size: 14, color: cs.primary)
             : null;
       }),
       trackOutlineColor: WidgetStateColor.resolveWith((states) {

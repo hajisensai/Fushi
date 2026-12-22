@@ -2,8 +2,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/media/video/video_apple_chrome.dart';
-import 'package:fushi/src/models/theme_notifier.dart'
-    show buildFushiColorScheme;
 import 'package:fushi/src/pages/implementations/home_continue_hero_card.dart';
 import 'package:fushi/src/settings/settings_schema_fields.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -184,21 +182,15 @@ void main() {
   });
 
   group('首页「继续」主卡', () {
-    test('淡色封面不会被提成高饱和色块，白字仍读得清', () {
-      for (final int seed in <int>[0xFFB98A9C, 0xFF6F86B8, 0xFFFF1744]) {
-        final Color fill = homeContinueHeroFill(
-          buildFushiColorScheme(
-            seedColor: Color(seed),
-            brightness: Brightness.dark,
-          ),
-        );
-        expect(
-          HSLColor.fromColor(fill).saturation,
-          moreOrLessEquals(0.34, epsilon: 0.03),
-        );
-        final double contrast = 1.05 / (fill.computeLuminance() + 0.05);
-        expect(contrast, greaterThanOrEqualTo(7));
-      }
+    test('虚化封面上的压暗足够重：纯白封面上白字仍读得清', () {
+      final Color behind = Color.alphaBlend(
+        Colors.black.withValues(alpha: kHomeContinueHeroScrim),
+        Colors.white,
+      );
+      expect(
+        1.05 / (behind.computeLuminance() + 0.05),
+        greaterThanOrEqualTo(4.5),
+      );
     });
 
     testWidgets('按封面定的宽度里，封面撑满内高且留得下信息列', (WidgetTester tester) async {

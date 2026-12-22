@@ -672,14 +672,19 @@ class _GamepadMenuDropdownState<T> extends State<GamepadMenuDropdown<T>> {
               if (selected)
                 Padding(
                   padding: EdgeInsets.only(left: tokens.spacing.gap),
-                  child: FushiIcon(Icons.check, size: 20, color: foreground),
+                  child: FushiIcon(
+                    FushiIcons.check,
+                    size: 20,
+                    color: foreground,
+                  ),
                 ),
             ],
           )
         : Row(
             children: <Widget>[
               Expanded(child: text),
-              if (selected) FushiIcon(Icons.check, size: 20, color: foreground),
+              if (selected)
+                FushiIcon(FushiIcons.check, size: 20, color: foreground),
             ],
           );
     return Actions(

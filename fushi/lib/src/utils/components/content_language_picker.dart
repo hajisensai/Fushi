@@ -9,6 +9,7 @@
 /// 但「选哪个语言」这件事完全一样，所以 UI 只有这一份。
 library;
 
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -138,7 +139,7 @@ Future<void> showContentLanguagePicker({
                     : null,
                 selected: current == option.tag,
                 trailing: current == option.tag
-                    ? const FushiIcon(Icons.check)
+                    ? const FushiIcon(FushiIcons.check)
                     : null,
                 onTap: () {
                   onSelected(option.tag);

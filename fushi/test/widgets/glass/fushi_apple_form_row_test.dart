@@ -156,7 +156,7 @@ void main() {
     );
   });
 
-  testWidgets('macOS 档：分组里是左标题 + 右侧描边小框', (WidgetTester tester) async {
+  testWidgets('macOS 档：分组里是左标题 + 右侧无框输入', (WidgetTester tester) async {
     await _pump(
       tester,
       const AdaptiveSettingsSection(
@@ -171,8 +171,7 @@ void main() {
     final Finder field = find.byKey(const ValueKey<String>('f'));
     final Finder shell = _shellOf(field);
     expect(shell, findsOneWidget);
-    final BoxDecoration deco = _decorationOf(tester, field)!;
-    expect(deco.border, isNotNull, reason: 'NSTextField 0.5px 描边');
+    _expectBare(tester, field);
     final Rect label = tester.getRect(find.text('Server'));
     expect(label.right, lessThan(tester.getRect(shell).left));
     expect(label.center.dy, closeTo(tester.getRect(shell).center.dy, 1));
@@ -237,7 +236,7 @@ void main() {
     expect(keyboardAssist, findsNothing);
   });
 
-  testWidgets('M3E 不变：Material TextField + 浮动标签，键盘钮常驻', (
+  testWidgets('Fushi 的分组里也是无框的 Cupertino 表单行，标题只画一次', (
     WidgetTester tester,
   ) async {
     final TextEditingController c = TextEditingController();
@@ -250,9 +249,9 @@ void main() {
       glass: false,
       platform: TargetPlatform.windows,
     );
-    expect(find.byType(CupertinoTextField), findsNothing);
-    final TextField field = tester.widget<TextField>(find.byType(TextField));
-    expect(field.decoration?.labelText, 'Title');
-    expect(find.byIcon(FushiIcons.keyboard), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    expect(find.byType(CupertinoTextField), findsOneWidget);
+    _expectBare(tester, find.byType(FushiTextField));
+    expect(find.text('Title'), findsOneWidget);
   });
 }

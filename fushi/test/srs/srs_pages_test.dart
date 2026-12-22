@@ -82,6 +82,7 @@ import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/srs_rwkv_scheduling.dart';
 import 'package:fushi_engine/srs/srs_stats.dart' show SrsRwkvNow;
 import 'package:fushi_srs/fushi_srs.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'srs_test_support.dart'
@@ -2833,10 +2834,17 @@ void main() {
       expect(countsText(), findsWidgets, reason: '默认显示剩余卡数');
 
       await openLayout();
+      // 弹层从屏幕下方滑上来，停稳了再点。
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump(const Duration(seconds: 1));
+      await tester.ensureVisible(
+        find.byKey(const ValueKey<String>('srs-review-layout-intervals')),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(
         find.descendant(
           of: find.byKey(const ValueKey<String>('srs-review-layout-intervals')),
-          matching: find.byType(Switch),
+          matching: find.byType(FushiSwitch),
         ),
       );
       await _settle(tester);
@@ -2844,7 +2852,7 @@ void main() {
       await tester.tap(
         find.descendant(
           of: find.byKey(const ValueKey<String>('srs-review-layout-counts')),
-          matching: find.byType(Switch),
+          matching: find.byType(FushiSwitch),
         ),
       );
       await _settle(tester);
@@ -2852,7 +2860,7 @@ void main() {
       // 音量滑杆：往左拖到底 = 静音，写穿偏好。
       final Finder volume = find.descendant(
         of: find.byKey(const ValueKey<String>('srs-review-layout-volume')),
-        matching: find.byType(Slider),
+        matching: find.byType(FushiSlider),
       );
       expect(volume, findsOneWidget);
       await tester.drag(volume, const Offset(-2000, 0));
@@ -3403,14 +3411,7 @@ void main() {
       await tester.tap(button);
       await _settle(tester);
       final String label = t.srs_settings_children_inherit(n: 2);
-      await srsUntilWritten(
-        tester,
-        () => tester.tap(
-          find.byWidgetPredicate(
-            (Widget w) => w is FushiDialogAction && w.label == label,
-          ),
-        ),
-      );
+      await srsUntilWritten(tester, () => tester.tap(find.text(label).last));
       final SrsDeckTree tree = (await tester.runAsync(store.deckTree))!;
       for (final String id in <String>[kid, grandKid, plain]) {
         expect(tree[id]!.ownParams, isFalse);
@@ -3562,14 +3563,7 @@ void main() {
       await tester.tap(button);
       await _settle(tester);
       final String label = t.srs_settings_children_inherit(n: 1);
-      await srsUntilWritten(
-        tester,
-        () => tester.tap(
-          find.byWidgetPredicate(
-            (Widget w) => w is FushiDialogAction && w.label == label,
-          ),
-        ),
-      );
+      await srsUntilWritten(tester, () => tester.tap(find.text(label).last));
       final SrsDeckTree tree = (await tester.runAsync(store.deckTree))!;
       expect(tree[kid]!.ownParams, isFalse);
       expect(button, findsNothing, reason: '重读了：没有单独设置的后代，按钮收起');
@@ -3730,7 +3724,7 @@ void main() {
             of: find.byKey(
               const ValueKey<String>('srs-settings-rwkv-ignore-limit'),
             ),
-            matching: find.byType(Switch),
+            matching: find.byType(FushiSwitch),
           ),
         );
         await _settle(tester);

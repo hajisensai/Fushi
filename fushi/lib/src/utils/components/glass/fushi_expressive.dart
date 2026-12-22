@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:flutter/physics.dart';
@@ -1120,7 +1121,7 @@ class _FushiConnectedButtonGroupState<T>
     final Widget? selectedIcon = widget.showSelectedIcon
         ? widget.selectedIcon ??
               segTheme.selectedIcon ??
-              const Icon(Icons.check)
+              const Icon(FushiIcons.check)
         : null;
     // 对勾槽的宽：按钮实际图标尺寸（调用方 / 主题 style 的 iconSize，缺省 18）。
     final double iconExtent =

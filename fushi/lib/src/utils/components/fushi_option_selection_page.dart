@@ -1,3 +1,4 @@
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -73,7 +74,7 @@ class FushiOptionSelectionPage<T> extends StatelessWidget {
             ? null
             : apple
             ? const FushiAppleCheckmark()
-            : FushiIcon(Icons.check, color: scheme.primary),
+            : FushiIcon(FushiIcons.check, color: scheme.primary),
         onTap: isSelected ? null : () => Navigator.pop(context, o.value),
       );
     }).toList();

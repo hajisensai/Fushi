@@ -367,7 +367,7 @@ Widget fushiChipLeadingCheckSwap(
 }) {
   final Widget current = selected
       ? FushiIcon(
-          Icons.check,
+          FushiIcons.check,
           key: const ValueKey<String>('fushi-chip-leading-check'),
           size: checkSize,
           color: checkColor,

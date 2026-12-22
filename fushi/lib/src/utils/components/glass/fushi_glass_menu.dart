@@ -242,9 +242,7 @@ class _RowContent {
 bool _isCheckGlyph(Widget? w) {
   final IconData? data = w is FushiIcon ? w.icon : (w is Icon ? w.icon : null);
   return data != null &&
-      (data == FushiIcons.check ||
-          data == CupertinoIcons.checkmark ||
-          data == Icons.check);
+      (data == FushiIcons.check || data == CupertinoIcons.checkmark);
 }
 
 bool _isIcon(Widget w) => w is FushiIcon || w is Icon;

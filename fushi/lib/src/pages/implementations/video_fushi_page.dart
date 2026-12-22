@@ -9207,7 +9207,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
                 return FushiIconButton(
                   key: const Key('video_popup_copy_sentence_button'),
                   tooltip: copied ? t.copied : t.copy,
-                  icon: copied ? Icons.check : Icons.content_copy_outlined,
+                  icon: copied ? FushiIcons.check : Icons.content_copy_outlined,
                   size: kDictionaryPopupTopActionIconSize,
                   constraints: actionBox,
                   padding: EdgeInsets.zero,
@@ -14041,7 +14041,9 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         return FushiListTileControl(
           dense: true,
           title: Text('${speed}x'),
-          trailing: selected ? FushiIcon(Icons.check, color: cs.primary) : null,
+          trailing: selected
+              ? FushiIcon(FushiIcons.check, color: cs.primary)
+              : null,
           onTap: () => unawaited(_setSpeed(speed)),
         );
       },
