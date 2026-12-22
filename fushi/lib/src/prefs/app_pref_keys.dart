@@ -367,6 +367,13 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.profileUnsynced,
     kind: PrefKind.setting,
   ),
+  // Galgame 文本窗的文字方向（'horizontal' / 'vertical-rl'），同族同策略。
+  PrefKey<String>(
+    'gal_hook_text_direction',
+    defaultValue: 'horizontal',
+    policy: PrefPolicy.profileUnsynced,
+    kind: PrefKind.setting,
+  ),
   // 制卡：游戏动图保留原画分辨率 / 视频卡静态封面合成选中的主副字幕，随 Profile。
   PrefKey<bool>(
     'gal_mining_animated_original',

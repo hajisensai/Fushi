@@ -784,6 +784,10 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/build/gal_overlay_appearance_guard_test.dart + '
       'test/build/gal_overlay_lyric_style_guard_test.dart + '
       'DEVICE: native hook overlay font weight',
+  'game/Text direction':
+      'test/lookup/gal_hook_text_overlay_controller_test.dart + '
+      'test/build/gal_overlay_vertical_text_guard_test.dart + '
+      'NATIVE: windows/runner/tests/lyric_vertical_text_test.cpp',
   'game/Text alignment':
       'test/build/gal_overlay_appearance_guard_test.dart + '
       'DEVICE: native hook overlay text alignment',

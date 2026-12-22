@@ -942,6 +942,7 @@ class SettingsSegmentedItem<T extends Object> extends SettingsItem {
   const SettingsSegmentedItem({
     required super.id,
     required super.title,
+    super.titleBuilder,
     required this.options,
     required this.selected,
     required this.onChanged,

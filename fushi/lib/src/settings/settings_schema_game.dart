@@ -511,6 +511,10 @@ SettingsDestination buildGameDestination() {
             id: 'game.gal_hook_text_continuation_indent',
             title: t.gal_hook_text_continuation_indent,
             subtitle: t.gal_hook_text_continuation_indent_hint,
+            subtitleBuilder: (SettingsContext settingsContext) =>
+                _galHookTextVertical(settingsContext)
+                ? t.gal_hook_text_continuation_indent_vertical_hint
+                : null,
             icon: FushiIcons.indent,
             defaultValue:
                 PreferencesRepository.galHookTextContinuationIndentDefault,
@@ -549,6 +553,32 @@ SettingsDestination buildGameDestination() {
                   ),
                 ),
           ),
+          // 文字方向（反馈 HnEEvaQ-VJ）：只改浮窗怎么画。竖排时下面两项对齐按逻辑轴
+          // 生效（列内顶端 / 列靠右），标签跟着换。
+          SettingsSegmentedItem<String>(
+            id: 'game.gal_hook_text_direction',
+            title: t.gal_hook_text_direction,
+            subtitle: t.gal_hook_text_direction_hint,
+            icon: FushiIcons.textVertical,
+            defaultValue: PreferencesRepository.galHookTextDirectionHorizontal,
+            options: <SettingsSegmentOption<String>>[
+              SettingsSegmentOption<String>(
+                value: PreferencesRepository.galHookTextDirectionHorizontal,
+                label: t.gal_hook_text_direction_horizontal,
+              ),
+              SettingsSegmentOption<String>(
+                value: PreferencesRepository.galHookTextDirectionVerticalRl,
+                label: t.gal_hook_text_direction_vertical,
+              ),
+            ],
+            selected: (SettingsContext settingsContext) =>
+                settingsContext.prefs.galHookTextDirection,
+            onChanged: (SettingsContext settingsContext, String value) =>
+                _commitGalHookAppearance(
+                  settingsContext,
+                  () => settingsContext.prefs.setGalHookTextDirection(value),
+                ),
+          ),
           SettingsSegmentedItem<String>(
             id: 'game.gal_hook_text_alignment',
             title: t.gal_hook_text_alignment,
@@ -564,6 +594,19 @@ SettingsDestination buildGameDestination() {
                 label: t.gal_hook_text_alignment_left,
               ),
             ],
+            optionsBuilder: (SettingsContext settingsContext) =>
+                <SettingsSegmentOption<String>>[
+                  SettingsSegmentOption<String>(
+                    value: 'center',
+                    label: t.gal_hook_text_alignment_center,
+                  ),
+                  SettingsSegmentOption<String>(
+                    value: 'left',
+                    label: _galHookTextVertical(settingsContext)
+                        ? t.gal_hook_text_vertical_alignment_top
+                        : t.gal_hook_text_alignment_left,
+                  ),
+                ],
             selected: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.galHookTextAlignment,
             onChanged: (SettingsContext settingsContext, String value) =>
@@ -578,6 +621,10 @@ SettingsDestination buildGameDestination() {
           SettingsSegmentedItem<String>(
             id: 'game.gal_hook_text_vertical_alignment',
             title: t.gal_hook_text_vertical_alignment,
+            titleBuilder: (SettingsContext settingsContext) =>
+                _galHookTextVertical(settingsContext)
+                ? t.gal_hook_text_column_alignment
+                : t.gal_hook_text_vertical_alignment,
             icon: Icons.vertical_align_center,
             defaultValue: 'center',
             options: <SettingsSegmentOption<String>>[
@@ -590,6 +637,19 @@ SettingsDestination buildGameDestination() {
                 label: t.gal_hook_text_vertical_alignment_top,
               ),
             ],
+            optionsBuilder: (SettingsContext settingsContext) =>
+                <SettingsSegmentOption<String>>[
+                  SettingsSegmentOption<String>(
+                    value: 'center',
+                    label: t.gal_hook_text_vertical_alignment_center,
+                  ),
+                  SettingsSegmentOption<String>(
+                    value: 'top',
+                    label: _galHookTextVertical(settingsContext)
+                        ? t.gal_hook_text_column_alignment_right
+                        : t.gal_hook_text_vertical_alignment_top,
+                  ),
+                ],
             selected: (SettingsContext settingsContext) =>
                 settingsContext.appModel.prefsRepo.galHookTextVerticalAlignment,
             onChanged: (SettingsContext settingsContext, String value) =>
@@ -910,6 +970,11 @@ SettingsDestination buildGameDestination() {
     ],
   );
 }
+
+/// 台词浮窗此刻是不是竖排：对齐 / 续行缩进几行的说法按它换。
+bool _galHookTextVertical(SettingsContext context) =>
+    context.prefs.galHookTextDirection ==
+    PreferencesRepository.galHookTextDirectionVerticalRl;
 
 Future<void> _commitGalHookAppearance(
   SettingsContext context,

@@ -736,15 +736,20 @@ void main() {
       );
     });
 
-    test('render anchors nested cards with isVertical: false', () {
+    test('render anchors nested cards horizontally; only a root may sit on '
+        'vertical caption text', () {
       final String render = read('lib/src/lookup/global_lookup_render.dart');
       final String renderFlat = render.replaceAll(RegExp(r'\s+'), ' ');
       expect(
-        renderFlat.contains('isVertical: false,'),
+        renderFlat.contains('isVertical: anchorVertical,') &&
+            renderFlat.contains(
+              'anchorVertical: i == 0 && rootAnchorVertical,',
+            ),
         isTrue,
         reason:
-            'computeFrameRect must be fed the horizontal cascade '
-            '(anchors are words inside a horizontal popup card)',
+            'nested frames must be fed the horizontal cascade (anchors are '
+            'words inside a horizontal popup card); the root exception is the '
+            'galgame caption window in vertical-rl',
       );
       expect(
         render.contains('isVerticalFromWritingMode'),

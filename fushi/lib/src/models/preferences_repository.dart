@@ -6637,6 +6637,28 @@ class PreferencesRepository extends ChangeNotifier
     notifyListeners();
   }
 
+  /// 台词浮窗的文字方向：'horizontal' 横排（默认）/ 'vertical-rl' 竖排、列从右往左。
+  /// 非法值一律回落横排。只管台词浮窗怎么画，不影响文本采集。
+  static const String galHookTextDirectionHorizontal = 'horizontal';
+  static const String galHookTextDirectionVerticalRl = 'vertical-rl';
+
+  static String _galHookTextDirectionOf(Object? value) =>
+      value == galHookTextDirectionVerticalRl
+      ? galHookTextDirectionVerticalRl
+      : galHookTextDirectionHorizontal;
+
+  String get galHookTextDirection => _galHookTextDirectionOf(
+    getPref(
+      'gal_hook_text_direction',
+      defaultValue: galHookTextDirectionHorizontal,
+    ),
+  );
+
+  Future<void> setGalHookTextDirection(String value) async {
+    await setPref('gal_hook_text_direction', _galHookTextDirectionOf(value));
+    notifyListeners();
+  }
+
   int get galHookTextColor =>
       _galHookColor('gal_hook_text_color', galHookTextColorDefault);
 
