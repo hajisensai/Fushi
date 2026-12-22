@@ -1701,6 +1701,20 @@ enum After {
 }
 
 const SECRET: &str = "secret-history";
+/// 重建之前就清过、两台都见过的两条：一条清完就没有了、重建之后才重新加回来，一条清完又写过、重建之后接着改。它们之后新写的内容
+/// 哪一格里都不能被那次清除带走。
+const N8: &str = "0193a1b2-0000-7000-8000-0000000000e8";
+const N9: &str = "0193a1b2-0000-7000-8000-0000000000e9";
+
+fn purge_notes(h: H, now: i64, notes: &[&str]) {
+    run(h, "purge", now, json!({"kind": "note", "entities": notes}));
+}
+
+/// 重建之后（在重建的那台现在的库里）新写的。
+fn write_anew(d: &Dev, now: i64) {
+    d.write(now, N8, "added-again");
+    d.write(now, N9, "edited-later");
+}
 const LAST: &str = "last-text";
 
 /// 清掉 [N3] 与全部查词；[after] 要写的话再写。
@@ -1732,17 +1746,11 @@ fn switch_reviewed(d: &Dev, now: i64, verified: &str) -> Value {
 }
 
 /// 彻底清除 × 内容在哪一份里 × 清完之后 × 谁清的 × 中途断没断 × 重建之前清没清过：最后本机哪个集合里都没有清掉的原文（历史操作里也没有）、没有清掉的
-/// 查词，现在的库里是清除之后的样子，增量 == 重建。
-#[test]
-fn a_purge_reaches_every_copy_in_every_state() {
-    let mut cells = 0;
-    for held in [
-        Held::Built,
-        Held::Receiving,
-        Held::Received,
-        Held::Kept,
-        Held::Trash,
-    ] {
+/// 查词，现在的库里是清除之后的样子，增量 == 重建；反过来，清除之后新写的（[N3] 清完再写的、[N8] / [N9]）同步之后两台都还在。
+mod a_purge_reaches_every_copy_in_every_state {
+    use super::*;
+
+    fn every_cell(held: Held) {
         for after in [After::Gone, After::Rewritten, After::Same] {
             for synced in [false, true] {
                 for crash in [false, true] {
@@ -1752,13 +1760,36 @@ fn a_purge_reaches_every_copy_in_every_state() {
                         );
                         eprintln!("[matrix] {cell}");
                         purge_cell(held, after, (synced, crash, before), &cell);
-                        cells += 1;
                     }
                 }
             }
         }
     }
-    assert_eq!(cells, 120);
+
+    #[test]
+    fn built() {
+        every_cell(Held::Built);
+    }
+
+    #[test]
+    fn receiving() {
+        every_cell(Held::Receiving);
+    }
+
+    #[test]
+    fn received() {
+        every_cell(Held::Received);
+    }
+
+    #[test]
+    fn kept() {
+        every_cell(Held::Kept);
+    }
+
+    #[test]
+    fn trash() {
+        every_cell(Held::Trash);
+    }
 }
 
 fn purge_cell(held: Held, after: After, how: (bool, bool, bool), cell: &str) {
@@ -1772,10 +1803,15 @@ fn purge_cell(held: Held, after: After, how: (bool, bool, bool), cell: &str) {
     }
     a.write(T1 + 3, N3, SECRET);
     a.write(T1 + 4, N3, LAST);
+    a.write(T1 + 3, N8, "old-eight");
+    a.write(T1 + 3, N9, "old-nine");
     let mut b = Dev::new("rbmb");
     let mut old = Loc::new();
     sync_all(&[&a, &b], &mut old, T1 + 5, Opts::default());
     trust_everyone(&a, T1 + 6);
+    purge_notes(a.h, T1 + 7, &[N8, N9]);
+    a.write(T1 + 8, N9, "between");
+    sync_all(&[&a, &b], &mut old, T1 + 9, Opts::default());
     let mut new = Loc::new();
     let mut unclear = 0;
     let die = |n: i32| {
@@ -1805,12 +1841,21 @@ fn purge_cell(held: Held, after: After, how: (bool, bool, bool), cell: &str) {
                 erase(&b, T1 + 11, false, after);
             }
             let v = begin_ok(b.h, T1 + 14);
+            stage_round(&b, &mut new, T1 + 14);
             switch_ok(b.h, T1 + 15, &v["digest"]);
+            write_anew(&b, T1 + 16);
+            // 另一台跟过来：两边都得是同一个样子。
+            let got = receive_all(&b, &a, &v, &mut new, T1 + 17);
+            switch_reviewed(&a, T1 + 19, &got);
         }
         Held::Receiving | Held::Received => {
             let v = begin_ok(a.h, T1 + 10);
             stage_round(&a, &mut new, T1 + 11);
             switch_ok(a.h, T1 + 12, &v["digest"]);
+            // 重新加回来的已经在位置上，接着改的切换之后才到。
+            a.write(T1 + 12, N8, "added-again");
+            round(&a, &mut new, "loc", T1 + 12, Opts::default());
+            a.write(T1 + 13, N9, "edited-later");
             run(
                 b.h,
                 "collection_rebuild_receive",
@@ -1846,6 +1891,7 @@ fn purge_cell(held: Held, after: After, how: (bool, bool, bool), cell: &str) {
             switch_ok(b.h, T1 + 12, &v["digest"]);
             let got = receive_all(&b, &a, &v, &mut new, T1 + 13);
             switch_reviewed(&a, T1 + 15, &got);
+            write_anew(&b, T1 + 16);
             sync_all(&[&a, &b], &mut new, T1 + 17, Opts::default());
             let one = json!({"collections": [v["source"]]});
             let trash = held == Held::Trash;
@@ -1879,6 +1925,21 @@ fn purge_cell(held: Held, after: After, how: (bool, bool, bool), cell: &str) {
         After::Same => Some(LAST),
     };
     assert_eq!(text(&mut b, N3).as_deref(), want, "{cell}");
+    sync_all(&[&a, &b], &mut new, T1 + 30, Opts::default());
+    let mut a = a;
+    for (who, d) in [("a", &mut a), ("b", &mut b)] {
+        assert_eq!(text(d, N3).as_deref(), want, "{cell} {who}");
+        assert_eq!(
+            text(d, N8).as_deref(),
+            Some("added-again"),
+            "{cell} {who}：重新加回来的还在"
+        );
+        assert_eq!(
+            text(d, N9).as_deref(),
+            Some("edited-later"),
+            "{cell} {who}：接着改的还在"
+        );
+    }
     assert_eq!(bytes_left(&mut b, SECRET), 0, "{cell}");
     assert_eq!(
         text(&mut b, N1).as_deref(),
@@ -1968,4 +2029,218 @@ fn an_edit_the_purging_device_never_saw_is_shown_before_it_is_cleared() {
     let s = switch_try(b.h, T1 + 24, &got, Some(&s["review"]));
     assert_eq!(s["switched"], json!(true), "{s}");
     assert_eq!(bytes_left(&mut b, SECRET), 0);
+}
+
+/// 两台都同步过、互相信任；[N3] 在重建之前就清掉、两台都见过（[then] = 清完又写的），然后 [a] 重建并切换。
+fn purged_before_the_split(tag: &str, then: Option<&str>) -> (Dev, Dev, Value, Loc) {
+    let a = device(&format!("{tag}a"));
+    a.write(T1 + 2, N3, SECRET);
+    let b = Dev::new(&format!("{tag}b"));
+    let mut old = Loc::new();
+    sync_all(&[&a, &b], &mut old, T1 + 3, Opts::default());
+    trust_everyone(&a, T1 + 4);
+    purge(a.h, T1 + 4, false);
+    if let Some(text) = then {
+        a.write(T1 + 5, N3, text);
+    }
+    sync_all(&[&a, &b], &mut old, T1 + 6, Opts::default());
+    let v = begin_ok(a.h, T1 + 7);
+    let mut new = Loc::new();
+    stage_round(&a, &mut new, T1 + 8);
+    switch_ok(a.h, T1 + 9, &v["digest"]);
+    (a, b, v, new)
+}
+
+fn both_have(a: &mut Dev, b: &mut Dev, new: &mut Loc, want: &str) {
+    sync_all(&[&*a, &*b], new, T1 + 40, Opts::default());
+    for (who, d) in [("a", a), ("b", b)] {
+        assert_eq!(text(d, N3).as_deref(), Some(want), "{who}");
+        assert_eq!(bytes_left(d, SECRET), 0, "{who}");
+    }
+}
+
+/// 重建的那台早就见过的清除，跟过去的设备不再往重建库里做一遍：之后重新加回来的笔记两边都在。
+#[test]
+fn a_note_added_again_after_the_rebuild_survives_being_followed() {
+    let (mut a, mut b, v, mut new) = purged_before_the_split("rbra", None);
+    a.write(T1 + 10, N3, "added-again");
+    round(&a, &mut new, "loc", T1 + 11, Opts::default());
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 12);
+    let s = switch_try(b.h, T1 + 14, &got, None);
+    assert_eq!(s["switched"], json!(true), "{s}");
+    assert_eq!(text(&mut b, N3).as_deref(), Some("added-again"));
+    both_have(&mut a, &mut b, &mut new, "added-again");
+}
+
+/// 清完又写过的，重建之后还没上传的修改不被跟过去的设备拿重建之前的内容顶掉。
+#[test]
+fn a_later_edit_not_uploaded_yet_is_not_replaced_by_the_follower() {
+    let (mut a, mut b, v, mut new) = purged_before_the_split("rbrb", Some("between"));
+    a.write(T1 + 10, N3, "newest");
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 12);
+    let s = switch_try(b.h, T1 + 14, &got, None);
+    assert_eq!(s["switched"], json!(true), "{s}");
+    assert_eq!(text(&mut b, N3).as_deref(), Some("between"));
+    both_have(&mut a, &mut b, &mut new, "newest");
+}
+
+/// 同上，修改已经上传：没有要用户决定的，也不被顶掉。
+#[test]
+fn a_later_edit_already_uploaded_is_not_replaced_by_the_follower() {
+    let (mut a, mut b, v, mut new) = purged_before_the_split("rbrc", Some("between"));
+    a.write(T1 + 10, N3, "newest");
+    round(&a, &mut new, "loc", T1 + 11, Opts::default());
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 12);
+    let seen = switch_reviewed(&b, T1 + 14, &got);
+    assert!(
+        seen.is_null() || seen["rewritten"] == json!(0),
+        "不会有东西被换掉：{seen}"
+    );
+    assert_eq!(text(&mut b, N3).as_deref(), Some("newest"));
+    both_have(&mut a, &mut b, &mut new, "newest");
+}
+
+/// 重建那一刻见过什么清单里没写：分不出清除在前在后，不悄悄清，先给用户看。
+#[test]
+fn without_a_baseline_nothing_is_cleared_silently() {
+    let (a, mut b, v, mut new) = purged_before_the_split("rbrd", None);
+    let mut a = a;
+    a.write(T1 + 10, N3, "added-again");
+    round(&a, &mut new, "loc", T1 + 11, Opts::default());
+    a.direct(|t, _| {
+        for (id, mut m) in marks(t)? {
+            m.as_object_mut().unwrap().remove("base");
+            meta_put(t, &format!("{SUPERSEDED_PREFIX}{id}"), &m.to_string())?;
+        }
+        Ok(())
+    });
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 12);
+    let s = switch_try(b.h, T1 + 14, &got, None);
+    assert_eq!(s["reason"], json!("review"), "{s}");
+    assert_eq!(s["missing"]["rewritten"], json!(1), "{s}");
+    assert_eq!(text(&mut b, N1).as_deref(), Some("一"));
+}
+
+/// 重建的那台见过、但还没执行（作者当时没受信）的清除：它把内容带进了重建库，跟过去的设备照样清掉，不当成「早做过」。
+#[test]
+fn a_purge_the_rebuilding_device_only_held_is_still_carried_over() {
+    let a = device("rbrha");
+    a.write(T1 + 2, N3, SECRET);
+    let mut b = Dev::new("rbrhb");
+    let mut old = Loc::new();
+    sync_all(&[&a, &b], &mut old, T1 + 3, Opts::default());
+    purge(b.h, T1 + 4, false);
+    sync_all(&[&b, &a], &mut old, T1 + 5, Opts::default());
+    let v = begin_ok(a.h, T1 + 7);
+    let mut new = Loc::new();
+    stage_round(&a, &mut new, T1 + 8);
+    switch_ok(a.h, T1 + 9, &v["digest"]);
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 12);
+    switch_reviewed(&b, T1 + 14, &got);
+    assert_eq!(text(&mut b, N3), None);
+    assert_eq!(bytes_left(&mut b, SECRET), 0);
+}
+
+/// 清除之后重建的那台又写了东西、而它没见过这次清除：先给用户看过才清。
+#[test]
+fn new_contents_the_purge_never_saw_are_shown_before_they_are_cleared() {
+    let (a, b, v, mut new) = two_with_a_rebuilt("rbrn", |a| a.write(T1 + 3, N3, SECRET));
+    a.write(T1 + 9, N3, "written-over-there");
+    round(&a, &mut new, "loc", T1 + 10, Opts::default());
+    purge(b.h, T1 + 11, false);
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 12);
+    let s = switch_try(b.h, T1 + 14, &got, None);
+    assert_eq!(s["reason"], json!("review"), "{s}");
+    assert_eq!(s["missing"]["rewritten"], json!(1), "{s}");
+}
+
+/// 用户在彻底清除时选了不清保留的旧库：别的设备之后才同步来的旧修改落成空洞时，也不替他改主意。
+#[test]
+fn a_late_edit_does_not_undo_the_choice_to_leave_the_kept_library() {
+    let (mut a, b, v, mut new) = two_with_a_rebuilt("rbrl", |a| a.write(T1 + 3, N3, SECRET));
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 10);
+    switch_reviewed(&b, T1 + 12, &got);
+    sync_all(&[&a, &b], &mut new, T1 + 14, Opts::default());
+    b.write(T1 + 15, N3, "late-edit");
+    let r = purge(a.h, T1 + 16, false);
+    assert_eq!(r["kept"], json!(1), "{r}");
+    let before = bytes_left(&mut a, SECRET);
+    assert!(before > 0);
+    sync_all(&[&b, &a], &mut new, T1 + 17, Opts::default());
+    assert_eq!(text(&mut a, N3), None);
+    assert_eq!(bytes_left(&mut a, "late-edit"), 0);
+    assert_eq!(bytes_left(&mut a, SECRET), before, "用户说过不清旧库");
+}
+
+/// 换回旧库之后才收到重建的那台早就执行过的清除：不往保留着的重建库里再做一遍，那里重新加回来的留着；再换过去两边都在。
+#[test]
+fn a_purge_from_before_the_rebuild_does_not_reach_the_library_turned_away() {
+    let mut a = device("rbrpa");
+    a.write(T1 + 2, N3, SECRET);
+    let mut b = Dev::new("rbrpb");
+    let mut old = Loc::new();
+    sync_all(&[&a, &b], &mut old, T1 + 3, Opts::default());
+    trust_everyone(&a, T1 + 4);
+    purge(a.h, T1 + 4, false);
+    round(&a, &mut old, "loc", T1 + 5, Opts::default());
+    let v = begin_ok(a.h, T1 + 7);
+    let mut new = Loc::new();
+    stage_round(&a, &mut new, T1 + 8);
+    switch_ok(a.h, T1 + 9, &v["digest"]);
+    a.write(T1 + 10, N3, "added-again");
+    round(&a, &mut new, "loc", T1 + 11, Opts::default());
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 12);
+    switch_reviewed(&b, T1 + 14, &got);
+    run(
+        b.h,
+        "collection_rebuild_revert",
+        T1 + 16,
+        json!({"collection": v["source"]}),
+    );
+    round(&b, &mut old, "loc", T1 + 17, Opts::default());
+    assert_eq!(text(&mut b, N3), None, "清除到了旧库");
+    run(
+        b.h,
+        "collection_rebuild_revert",
+        T1 + 18,
+        json!({"collection": v["collection"]}),
+    );
+    assert_eq!(text(&mut b, N3).as_deref(), Some("added-again"));
+    both_have(&mut a, &mut b, &mut new, "added-again");
+}
+
+/// 查词也一样：早就清过的，重建之后又记回来（同一个事件 ID），跟过去的设备不再清它。
+#[test]
+fn a_lookup_recorded_again_after_the_rebuild_survives_being_followed() {
+    let a = device("rbrwa");
+    let b = Dev::new("rbrwb");
+    let mut old = Loc::new();
+    sync_all(&[&a, &b], &mut old, T1 + 3, Opts::default());
+    trust_everyone(&a, T1 + 4);
+    run(
+        a.h,
+        "purge",
+        T1 + 5,
+        json!({"kind": "lookup", "scope": "all"}),
+    );
+    sync_all(&[&a, &b], &mut old, T1 + 6, Opts::default());
+    let v = begin_ok(a.h, T1 + 7);
+    let mut new = Loc::new();
+    stage_round(&a, &mut new, T1 + 8);
+    switch_ok(a.h, T1 + 9, &v["digest"]);
+    run(
+        a.h,
+        "lookup_record",
+        T1 + 10,
+        json!({"event": {"id": "0193a1b2-0000-7000-8000-0000000000e2", "at": T1 + 3, "headword": "語", "reading": "ご",
+            "keySrc": "jmdict", "source": "reader", "dwellMs": 900, "cardId": null, "candidates": []}}),
+    );
+    round(&a, &mut new, "loc", T1 + 11, Opts::default());
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 12);
+    switch_reviewed(&b, T1 + 14, &got);
+    sync_all(&[&a, &b], &mut new, T1 + 16, Opts::default());
+    for d in [&a, &b] {
+        let c = run(d.h, "collection_content", T1, json!({}));
+        assert_eq!(c["counts"]["lookups"], json!(1), "{c}");
+    }
 }

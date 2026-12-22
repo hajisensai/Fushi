@@ -854,8 +854,8 @@ fn bound(t: &Truth<'_>, profile: &str, op: &str) -> Result<Binding, String> {
         .ok_or_else(|| format!("{op}: profile {profile} has no collection"))
 }
 
-/// 记下集合 [id]（目录名 [dir]）被 [by] 取代。[base] = 它的内容带进重建库那一刻见过的操作（[vv_json]）；没给（或 null）就留着
-/// 以前记的：再上一代的，它被带走的那一刻早过了。
+/// 记下集合 [id]（目录名 [dir]）被 [by] 取代。[base] = 它的内容带进重建库那一刻的样子（[base_of]）；没给（或 null）就留着
+/// 以前记的：再上一代的，它被带走的那一刻早过了。这时 `built` 不留：它说的是上一份重建库，不是 [by]。
 fn mark_superseded(
     t: &Truth<'_>,
     id: &str,
@@ -870,12 +870,49 @@ fn mark_superseded(
     let had = meta_get(t, &key)?.and_then(|s| serde_json::from_str::<Value>(&s).ok());
     if let Some(b) = base
         .into_iter()
-        .chain(had.map(|h| h["base"].clone()))
+        .chain(had.map(|mut h| {
+            let mut b = h["base"].take();
+            if let Some(o) = b.as_object_mut() {
+                o.remove("built");
+            }
+            b
+        }))
         .find(Value::is_object)
     {
         v["base"] = b;
     }
     meta_put(t, &key, &v.to_string())
+}
+
+/// 收下的清单（[receive] 记的 [mark]）里写的，集合 [id] 被带走那一刻的样子（[base_of]）。
+fn mark_base(mark: &Value, id: &Id) -> Option<Value> {
+    let body: Value = serde_json::from_str(mark["body"].as_str()?).ok()?;
+    let base = body["bases"].get(id.text())?;
+    base.is_object().then(|| base.clone())
+}
+
+/// 自己建的 [s] 切换那一刻的样子，写进清单（[sign]）给跟过来的设备分先后：`seen` = 原库见过的操作；`held` = 其中见过、却没有
+/// 执行的清除（作者当时没受信：内容还在，带进了重建库），`[[设备, 序号]]`；`built` = 重建库里照原库写出来的到哪一条，再往后的
+/// 都是重建之后新写的。
+fn base_of(t: &Truth<'_>, s: &Staged) -> Result<Value, String> {
+    let mut stmt = t
+        .conn()
+        .prepare_cached("SELECT DISTINCT k FROM purge_ix WHERE col = ?1 AND state <> 1")
+        .map_err(sql)?;
+    let ks: Vec<i64> = stmt
+        .query_map([s.old.col], |r| r.get(0))
+        .map_err(sql)?
+        .collect::<Result<_, _>>()
+        .map_err(sql)?;
+    let mut held = Vec::new();
+    for k in ks {
+        let p = t.id_of_key(k)?;
+        held.push(json!([p.device.text(), p.seq]));
+    }
+    Ok(json!({
+        "seen": vv_json(&t.applied(s.old.col)?), "held": held,
+        "built": vv_json(&t.applied(s.new.col)?),
+    }))
 }
 
 /// 版本向量写成 `{设备: 序号}`。
@@ -1290,11 +1327,9 @@ impl Staged {
         })
     }
 
-    /// 收下的重建库：现在这份库带进它的那一刻见过的操作（清单里写的，[sign]）；没写 = None。
-    fn base(&self) -> Option<Value> {
-        let body: Value = serde_json::from_str(self.mark["body"].as_str()?).ok()?;
-        let base = body["bases"].get(self.old.collection.text())?;
-        base.is_object().then(|| base.clone())
+    /// 收下的重建库：现在这份库带进它的那一刻是什么样（清单里写的，[sign]）；没写 = None。
+    fn base(&self) -> Option<carry::Base> {
+        carry::Base::parse(&mark_base(&self.mark, &self.old.collection)?)
     }
 
     fn built(&self) -> bool {
@@ -1457,7 +1492,7 @@ fn signed(body: &str) -> Vec<u8> {
 }
 
 /// `collection_rebuild_sign {body}`：[body] 是清单正文（JSON 文本），写的必须是 [profile] 现在的集合。回包 `{body, key, sig}`：
-/// 签的是回包里的 `body`，比给进来的多一项 `bases` = `{被取代的集合: {设备: 序号}}`。
+/// 签的是回包里的 `body`，比给进来的多一项 `bases` = `{被取代的集合: [base_of]}`。
 pub fn sign(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value, String> {
     const OP: &str = "collection_rebuild_sign";
     let own = bound(t, profile, OP)?;
@@ -1847,13 +1882,22 @@ pub(super) fn rehome(t: &Truth<'_>, from: &str, into: &str) -> Result<(), String
     Ok(())
 }
 
-/// `purge` 在 [profile] 现在的集合上做完之后（同一个事务；[before] = 做之前它的抹除计数）：同样的清除落到暂存集合上；`kept: true` 时也落到保留着的旧集合上，
+/// `purge` 动手之前 [purge_kept] 要记住的：集合 [col] 的抹除计数、本机写到第几条。
+pub fn before_purge(t: &Truth<'_>, col: i64) -> Result<(i64, u64), String> {
+    let mine = match t.self_identity(col)? {
+        Some(me) => t.applied(col)?.get(&me.device),
+        None => 0,
+    };
+    Ok((scrub::erasures(t.conn(), col)?, mine))
+}
+
+/// `purge` 在 [profile] 现在的集合上做完之后（同一个事务；[before] = [before_purge]）：同样的清除落到暂存集合上；`kept: true` 时也落到保留着的旧集合上，
 /// 否则 [reply] 的 `kept` = 还有几份旧集合没清（文件头「彻底清除与保留的旧集合」）。
 pub fn purge_kept(
     t: &Truth<'_>,
     profile: &str,
     req: &Value,
-    before: i64,
+    (before, from): (i64, u64),
     reply: &mut Value,
 ) -> Result<(), String> {
     if let (Some(b), Some(own)) = (t.binding_of(&staging_uid(profile))?, t.binding_of(profile)?) {
@@ -1874,6 +1918,10 @@ pub fn purge_kept(
         }
     }
     reply["kept"] = json!(if also { 0 } else { cols.len() });
+    if !also && !cols.is_empty() {
+        let own = bound(t, profile, "purge")?;
+        carry::leave_kept(t, own.col, from)?;
+    }
     // 要不要连旧库一起清由用户在这条命令里定了，不再自动做（[carry::settle]）。
     carry::done(t)
 }
@@ -1938,15 +1986,15 @@ pub fn switch(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
     };
     // 重建那一刻原库见过的操作：自己建的，此刻两份内容相同；收下的照清单里写的。
     let base = if s.built() {
-        Some(vv_json(&t.applied(s.old.col)?))
+        Some(base_of(t, &s)?)
     } else {
-        s.base()
+        None
     };
     // 核对之后才到的清除也在这里：[carry::plan] 在这个事务里现算。
     let items = Items::open()?;
     let carried = carry::plan(t, &s)?.apply(t, &items, &s, now)?;
     carry::done(t)?;
-    let (old, new, uid) = (s.old, s.new, staging_uid(profile));
+    let (old, new, mark, uid) = (s.old, s.new, s.mark, staging_uid(profile));
     carry_seals(t, old.col, new.col)?;
     carry_seals(t, new.col, old.col)?;
     t.reassign(old.col, &retained_uid(profile, &old.collection))?;
@@ -1956,7 +2004,10 @@ pub fn switch(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
         let (id, dir) = pair_of(s, OP)?;
         if id != new.collection {
             meta_delete(t, &format!("{DECLINED_PREFIX}{}", id.text()))?;
-            let base = base.clone().filter(|_| id == old.collection);
+            let base = match &base {
+                Some(b) => Some(b.clone()).filter(|_| id == old.collection),
+                None => mark_base(&mark, &id),
+            };
             mark_superseded(t, &id.text(), &dir, &new, now, base)?;
         }
     }

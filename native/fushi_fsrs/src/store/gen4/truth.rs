@@ -3244,86 +3244,74 @@ impl<'c> Truth<'c> {
         })
     }
 
-    /// 记下被清掉的内容属于谁（`erased`，`cmd/collection_rebuild_carry.rs`）：查词按事件 ID，别的按有生效清除的实体。
+    /// 记下被清掉的内容属于谁、是哪几条清除清的（`erased`，`cmd/collection_rebuild_carry.rs`）：查词按事件 ID，别的按实体。
+    /// 同一条清除记过的不动（在旧集合里做过了，或用户选了不做）。
     fn note_erased(&self, col: i64, op: &Op4) -> Result<(), String> {
-        let mut out: Vec<(i64, Ref)> = Vec::new();
-        if let Ok(Body4::Lookup(l)) = op.body() {
-            out.push((super::derive::LOOKUP_TARGET, Ref::of(&l.id)));
-        }
-        let mut live = self
-            .conn
-            .prepare_cached(
-                "SELECT 1 FROM purge_ix WHERE col = ?1 AND ekind = ?2 AND ent = ?3 AND state = 1",
-            )
-            .map_err(sql)?;
-        for (kind, key) in purge_targets_v1(op) {
-            let ent = Ref::of(&key);
-            if live.exists(params![col, kind as i64, ent]).map_err(sql)? {
-                out.push((kind as i64, ent));
-            }
-        }
+        let lookup = match op.body() {
+            Ok(Body4::Lookup(l)) => Some(Ref::of(&l.id)),
+            _ => None,
+        };
         let mut put = self
             .conn
             .prepare_cached(
-                "INSERT INTO erased (col, kind, id, todo) VALUES (?1, ?2, ?3, 1) \
-                 ON CONFLICT(col, kind, id) DO UPDATE SET todo = 1",
+                "INSERT INTO erased (col, kind, id, k, todo) VALUES (?1, ?2, ?3, ?4, 1) \
+                 ON CONFLICT(col, kind, id, k) DO NOTHING",
             )
             .map_err(sql)?;
-        for (kind, id) in out {
-            put.execute(params![col, kind, id]).map_err(sql)?;
+        for (kind, ent, k) in self.purges_covering(col, op)? {
+            let id = lookup.as_ref().unwrap_or(&ent);
+            put.execute(params![col, kind, id, k]).map_err(sql)?;
         }
         Ok(())
     }
 
-    /// 本机生效的、管得到 [op] 的 Purge（操作号最小的那条）：目标在 [op] 的清除目标里（`gen4/op.rs`
-    /// `purge_targets_v1`）、[op] 的作者写它时没见过、本机执行它（`purge_ix.state = 1`：落库了、作者受信）。派生层
-    /// 判「已清除」用的是同一组条件（`weigh.rs`「彻底清除」），所以本机执行清除时（`Index::execute_purges` 之后）总找得到。
+    /// 本机生效的、管得到 [op] 的 Purge（操作号最小的那条）。
     fn purge_covering(&self, col: i64, op: &Op4) -> Result<Option<OpId>, String> {
         let mut best: Option<OpId> = None;
-        if let Some(dot) = crate::gen4::op::purge_targets_v2(op) {
-            if let Some(key) = self.key_of(col, &dot)? {
-                let mut stmt = self
-                    .conn
-                    .prepare_cached(
-                        "SELECT k FROM purge_ix WHERE col=?1 AND ekind=?2 AND ent=?3 AND state=1",
-                    )
-                    .map_err(sql)?;
-                let rows = stmt
-                    .query_map(
-                        params![col, super::derive::LOOKUP_TARGET, key.to_string()],
-                        |r| r.get::<_, i64>(0),
-                    )
-                    .map_err(sql)?;
-                for row in rows {
-                    let id = self.id_of_key(row.map_err(sql)?)?;
-                    if purge_unseen_by(op, &id) && best.is_none_or(|p| id < p) {
-                        best = Some(id);
-                    }
-                }
-            }
-            return Ok(best);
-        }
-        for (kind, key) in purge_targets_v1(op) {
-            let ks: Vec<i64> = {
-                let mut stmt = self
-                    .conn
-                    .prepare_cached(
-                        "SELECT k FROM purge_ix WHERE col = ?1 AND ekind = ?2 AND ent = ?3 AND state = 1",
-                    )
-                    .map_err(sql)?;
-                let rows = stmt
-                    .query_map(params![col, kind as i64, Ref::of(&key)], |r| r.get(0))
-                    .map_err(sql)?;
-                rows.collect::<rusqlite::Result<_>>().map_err(sql)?
-            };
-            for k in ks {
-                let p = self.id_of_key(k)?;
-                if purge_unseen_by(op, &p) && best.is_none_or(|b| p < b) {
-                    best = Some(p);
-                }
+        for (_, _, k) in self.purges_covering(col, op)? {
+            let p = self.id_of_key(k)?;
+            if best.is_none_or(|b| p < b) {
+                best = Some(p);
             }
         }
         Ok(best)
+    }
+
+    /// 本机生效的、管得到 [op] 的全部 Purge：`(种类, purge_ix 里的目标, 操作主键)`。目标在 [op] 的清除目标里（`gen4/op.rs`
+    /// `purge_targets_v1`）、[op] 的作者写它时没见过、本机执行它（`purge_ix.state = 1`：落库了、作者受信）。派生层
+    /// 判「已清除」用的是同一组条件（`weigh.rs`「彻底清除」），所以本机执行清除时（`Index::execute_purges` 之后）总找得到。
+    fn purges_covering(&self, col: i64, op: &Op4) -> Result<Vec<(i64, Ref, i64)>, String> {
+        let targets: Vec<(i64, Ref)> = match crate::gen4::op::purge_targets_v2(op) {
+            Some(dot) => self
+                .key_of(col, &dot)?
+                .map(|key| (super::derive::LOOKUP_TARGET, Ref::Text(key.to_string())))
+                .into_iter()
+                .collect(),
+            None => purge_targets_v1(op)
+                .into_iter()
+                .map(|(kind, key)| (kind as i64, Ref::of(&key)))
+                .collect(),
+        };
+        let mut stmt = self
+            .conn
+            .prepare_cached(
+                "SELECT k FROM purge_ix WHERE col = ?1 AND ekind = ?2 AND ent = ?3 AND state = 1",
+            )
+            .map_err(sql)?;
+        let mut out = Vec::new();
+        for (kind, ent) in targets {
+            let ks: Vec<i64> = stmt
+                .query_map(params![col, kind, ent], |r| r.get(0))
+                .map_err(sql)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(sql)?;
+            for k in ks {
+                if purge_unseen_by(op, &self.id_of_key(k)?) {
+                    out.push((kind, ent.clone(), k));
+                }
+            }
+        }
+        Ok(out)
     }
 
     /// 本机执行了一条 Dedup、其中一对说 [target] 是 [of] 的副本：完整内容 → 副本记录（`gen4::translate::dedup_slot`

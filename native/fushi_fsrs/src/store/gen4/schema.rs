@@ -316,14 +316,16 @@ CREATE TABLE IF NOT EXISTS media_listed (
   pend INTEGER NOT NULL,
   PRIMARY KEY (col, loc_key)
 ) WITHOUT ROWID;
--- 本机把内容落成空洞时记下它属于谁（kind = 实体种类，101 = 查词事件）：只有 ID，没有内容。todo = 1：还没在保留着的旧集合
--- 里照做（cmd/collection_rebuild_carry.rs）。
+-- 本机把内容落成空洞时记下它属于谁（kind = 实体种类，101 = 查词事件）、是哪条清除（k = 那条操作的主键）清的：只有 ID，没有
+-- 内容。todo = 1：还没在保留着的旧集合里照做；0 = 做过，或用户在那次清除时选了不做——之后同一条清除再清到迟到的内容也不再
+-- 变回 1（cmd/collection_rebuild_carry.rs）。
 CREATE TABLE IF NOT EXISTS erased (
   col INTEGER NOT NULL,
   kind INTEGER NOT NULL,
   id NOT NULL,
+  k INTEGER NOT NULL,
   todo INTEGER NOT NULL,
-  PRIMARY KEY (col, kind, id)
+  PRIMARY KEY (col, kind, id, k)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS erased_todo ON erased (col) WHERE todo = 1;
 CREATE TABLE IF NOT EXISTS media_gen (
