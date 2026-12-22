@@ -1,3 +1,4 @@
+import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
@@ -97,6 +98,92 @@ void main() {
     expect(await a.sync(cloud), 0);
     expect(await b.sync(cloud), 0);
     expect(cloud.manifest.canonicalJson(), before);
+  });
+
+  test('作品默认内容语言：设 / 改 / 清跨端 LWW，单集自己的值不被覆盖', () async {
+    await seedConverged();
+    await b.db.upsertVideoBook(
+      VideoBooksCompanion.insert(
+        bookUid: 'v1',
+        title: 'v1',
+        videoPath: rootRegistry.toStored('/v1.mkv'),
+        language: const Value<String?>('en'),
+      ),
+    );
+    Future<MediaCollectionRow> row(_Device d) async =>
+        (await d.db.getMediaCollectionByNaturalKey('S', 'playlist'))!;
+    Future<String?> inherited(String uid) async => declaredContentLanguage(
+      b.db,
+      MediaKind.video,
+      uid,
+      own: (await b.db.getVideoBookByBookUid(uid))?.language,
+    );
+
+    await a.db.updateMediaCollectionContentLanguage((await row(a)).id, 'ja');
+    await tick();
+    await a.sync(cloud);
+    expect(await b.sync(cloud), 1);
+    expect((await row(b)).contentLanguage, 'ja');
+    expect(
+      (await row(b)).contentLanguageUpdatedAt,
+      (await row(a)).contentLanguageUpdatedAt,
+      reason: '镜像对端的戳，不写 now',
+    );
+    expect(await inherited('v1'), 'en');
+    expect(await inherited('v2'), 'ja');
+    expect(await b.sync(cloud), 0, reason: '收敛后不再反复应用');
+
+    // 两端先后改：后改的胜，与同步先后无关。
+    await tick();
+    await a.db.updateMediaCollectionContentLanguage((await row(a)).id, 'ko');
+    await tick();
+    await b.db.updateMediaCollectionContentLanguage((await row(b)).id, 'zh');
+    await b.sync(cloud);
+    await a.sync(cloud);
+    await b.sync(cloud);
+    expect((await row(a)).contentLanguage, 'zh');
+    expect((await row(b)).contentLanguage, 'zh');
+
+    // 清除也是一次改动，胜过旧值。
+    await tick();
+    await a.db.updateMediaCollectionContentLanguage((await row(a)).id, null);
+    await a.sync(cloud);
+    await b.sync(cloud);
+    expect((await row(b)).contentLanguage, isNull);
+    expect((await b.db.getVideoBookByBookUid('v1'))!.language, 'en');
+  });
+
+  test('作品默认内容语言：没说的旧对端不清掉本机的，同戳与顺序无关', () {
+    CollectionManifest of(String? language, int at) => CollectionManifest(
+      collections: <CollectionManifestEntry>[
+        CollectionManifestEntry(
+          name: 'S',
+          collectionType: 'playlist',
+          members: const <CollectionManifestMember>[
+            CollectionManifestMember(
+              mediaType: 'video',
+              entryKey: 'v1',
+              sortIndex: 0,
+            ),
+          ],
+          contentLanguage: language,
+          contentLanguageUpdatedAt: at,
+        ),
+      ],
+    );
+    CollectionManifestEntry merge(CollectionManifest l, CollectionManifest r) =>
+        CollectionSyncEngine.merge(
+          local: l,
+          remote: r,
+          lastSyncedAtMs: 0,
+          nowMs: 1000,
+        ).merged.collections.single;
+    expect(merge(of('ja', 5), of(null, 0)).contentLanguage, 'ja');
+    expect(merge(of(null, 0), of('ja', 5)).contentLanguageUpdatedAt, 5);
+    expect(merge(of('ja', 5), of('ko', 5)).contentLanguage, 'ko');
+    expect(merge(of('ko', 5), of('ja', 5)).contentLanguage, 'ko');
+    // 时钟错误的对端（超出未来余量）压不住本机的正常值。
+    expect(merge(of('ja', 5), of('ko', 1 << 50)).contentLanguage, 'ja');
   });
 
   test('A 移出成员 → B 不复活（成员墓碑跨端生效）', () async {

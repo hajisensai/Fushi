@@ -142,6 +142,7 @@ import 'package:fushi_engine/media/identity/curator_pending_identity.dart'
     show CuratorPendingIdentityDomain;
 import 'package:fushi_engine/media/identity/pending_identity.dart';
 import 'package:fushi_engine/media/collections/collection_merge.dart';
+import 'package:fushi/src/media/collections/collection_content_language_action.dart';
 import 'package:fushi/src/media/collections/collection_context_dialog.dart';
 import 'package:fushi/src/media/metadata/book_cover_scrape_dialog.dart';
 import 'package:fushi/src/media/metadata/book_metadata_scrape_facade.dart';
@@ -3927,9 +3928,22 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       deleteMembersDisclosure: buildDeletionDisclosure(
         target: DeletionDisclosureTarget.shelfBook,
       ),
-      // 漫画合集「识别文字」（拍板 xermqKZnVP）：右键菜单里是一个子菜单行，宽屏
-      // 对话框里展开成下面两项。
       extraListActions: <DialogListAction>[
+        // 整部作品的默认内容语言：没有自己语言的书继承它。
+        DialogListAction(
+          label: t.book_language_action,
+          icon: Icons.translate,
+          group: DialogActionGroup.settings,
+          onPressed: () => unawaited(
+            pickCollectionContentLanguage(
+              context: context,
+              db: appModel.database,
+              collectionId: collection.id,
+            ),
+          ),
+        ),
+        // 漫画合集「识别文字」（拍板 xermqKZnVP）：右键菜单里是一个子菜单行，宽屏
+        // 对话框里展开成下面两项。
         if (_collectionOcrAvailable)
           DialogWorkbenchAction(
             label: t.manga_library_ocr_action,

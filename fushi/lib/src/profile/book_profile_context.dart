@@ -5,18 +5,42 @@ import 'package:fushi_audio/fushi_audio.dart'
         BookTextBinding,
         StandaloneSrtTextBinding;
 import 'package:fushi_core/fushi_core.dart'
-    show BookFormat, EpubBookRow, FushiDatabase, ProfileMediaKind, VideoBookRow;
+    show
+        BookFormat,
+        EpubBookRow,
+        FushiDatabase,
+        MediaKind,
+        ProfileMediaKind,
+        VideoBookRow,
+        declaredBookContentLanguage,
+        declaredContentLanguage,
+        declaredSrtBookContentLanguage;
 
 /// 视频播放器和只拿到作品键的组合操作共用。远端播放缺本地行时仍走视频层。
-({ProfileMediaKind mediaType, String? languageTag}) videoProfileContext(
-  VideoBookRow? video,
-) => (mediaType: ProfileMediaKind.video, languageTag: video?.language);
+///
+/// 语言取这一集自己的，没有则继承所在作品的默认内容语言（[declaredContentLanguage]）；
+/// [collectionId] 是正以哪个合集打开它（同在几个合集时用这个的）。
+Future<({ProfileMediaKind mediaType, String? languageTag})>
+resolveVideoProfileContext(
+  FushiDatabase db,
+  String bookUid, {
+  int? collectionId,
+}) async => (
+  mediaType: ProfileMediaKind.video,
+  languageTag: await declaredContentLanguage(
+    db,
+    MediaKind.video,
+    bookUid,
+    own: (await db.getVideoBookByBookUid(bookUid))?.language,
+    preferredCollectionId: collectionId,
+  ),
+);
 
 /// 组合操作接受视频和书籍的裸作品键。先判视频身份，避免落入无有声书记录时的 EPUB 默认值。
 Future<({ProfileMediaKind mediaType, String? languageTag})>
 resolveWorkProfileContext(FushiDatabase db, String bookKey) async {
   final VideoBookRow? video = await db.getVideoBookByBookUid(bookKey);
-  if (video != null) return videoProfileContext(video);
+  if (video != null) return resolveVideoProfileContext(db, bookKey);
   return resolveBookProfileContext(db, bookKey);
 }
 
@@ -29,7 +53,7 @@ resolveWorkProfileContext(FushiDatabase db, String bookKey) async {
 ///   没有有声书身份是 EPUB，独立字幕书（[StandaloneSrtTextBinding]）是字幕书，挂在正文书上的
 ///   （[BookTextBinding]，含只剩配对行的 EPUB 有声书）是有声书。
 /// * 内容语言：`audiobooks` 表没有 language 列——读同一身份字幕书行的 language，没有时取正文
-///   书的。拿不到就是 null（语言层整层跳过，绝不拿全局默认内容语言来填）。
+///   书的，两行都没写时继承所在作品的默认内容语言。拿不到就是 null（语言层整层跳过，绝不拿全局默认内容语言来填）。
 Future<({ProfileMediaKind mediaType, String? languageTag})>
 resolveBookProfileContext(
   FushiDatabase db,
@@ -40,7 +64,14 @@ resolveBookProfileContext(
     db,
   ).resolveReaderBook(bookKey);
   final EpubBookRow? epubRow = await db.getEpubBook(bookKey);
-  final String? languageTag = record?.srtBook?.language ?? epubRow?.language;
+  final String? languageTag = switch (record?.srtBook) {
+    null => await declaredBookContentLanguage(db, bookKey),
+    final srt =>
+      srt.language ??
+          epubRow?.language ??
+          await declaredSrtBookContentLanguage(db, srt.uid) ??
+          await declaredBookContentLanguage(db, bookKey),
+  };
   if (manga ||
       (epubRow != null &&
           BookFormat.parseOrEpub(epubRow.format) == BookFormat.manga)) {

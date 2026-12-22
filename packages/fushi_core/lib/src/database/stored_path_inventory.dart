@@ -923,6 +923,7 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
     'audio_track_id',
     'subtitle_language',
     'subtitle_release_group',
+    'content_language',
     'origin',
     'organize_key',
     'organize_aliases',

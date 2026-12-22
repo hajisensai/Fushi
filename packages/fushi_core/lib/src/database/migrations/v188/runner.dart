@@ -5,6 +5,9 @@
 ///    `text_edited_at`——用户给书签起的标题、写的备注，与这一组的 LWW 戳。纯加列：存量书签
 ///    前两列 NULL（照旧显示自动标题）、戳 0（从没编辑过），位置锚点与 `label` 不动。
 ///    正文批注仍是 `label` 里的 `✎ …` 文本，不搬进备注列。
+/// 2. DDL（反馈 b-dEyxLcFh，按整部作品设内容语言）：`media_collections.content_language` /
+///    `content_language_updated_at`。纯加列：存量合集都是 NULL（没设过），成员行的
+///    `language` 不动。
 library;
 
 import 'package:drift/drift.dart';
@@ -26,6 +29,15 @@ Future<void> runV188Upgrade({
   ]) {
     if (!await columnExists('bookmarks', column.name)) {
       await migrator.addColumn(db.bookmarks, column);
+    }
+  }
+  // 段 2：作品级内容语言与它的 LWW 戳。
+  for (final GeneratedColumn<Object> column in <GeneratedColumn<Object>>[
+    db.mediaCollections.contentLanguage,
+    db.mediaCollections.contentLanguageUpdatedAt,
+  ]) {
+    if (!await columnExists('media_collections', column.name)) {
+      await migrator.addColumn(db.mediaCollections, column);
     }
   }
 }

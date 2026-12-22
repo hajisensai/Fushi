@@ -668,7 +668,8 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
     }
     // 语言初值跟随书本身的语言（导入时从 OPF 回填的 `epub_books.language`）；
     // 认不出（如中文书、没写语言）再退回上次选择。
-    final EpubBookRow? book = await widget.repo.database.getEpubBook(
+    final String? bookLanguage = await declaredBookContentLanguage(
+      widget.repo.database,
       widget.bookKey,
     );
     if (!mounted) return;
@@ -676,7 +677,7 @@ class _AudiobookImportDialogState extends State<AudiobookImportDialog>
       tone: ImportTone.rose,
       context: context,
       audioPaths: List<String>.of(audio),
-      languageHint: asrLanguageHintFromBookLanguage(book?.language),
+      languageHint: asrLanguageHintFromBookLanguage(bookLanguage),
     );
     if (srtPath == null || !mounted) return;
     setState(() {

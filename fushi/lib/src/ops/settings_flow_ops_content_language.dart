@@ -19,7 +19,9 @@ List<SettingsItem> defaultContentLanguageFlowOps() => <SettingsItem>[
       params: <SettingsCliParam>[
         const SettingsCliParam(
           'key',
-          help: '条目键 book:<bookKey> / srt:<uid> / video:<bookUid>（library ls）',
+          help:
+              '条目键 book:<bookKey> / srt:<uid> / video:<bookUid>（library ls），'
+              '或 collection:<合集 id>（整部作品的默认语言，没单独设置的成员继承）',
         ),
         SettingsCliParam(
           'language',
@@ -54,14 +56,21 @@ const String kCtlItemLanguageId = 'library.content_language.cli.item';
 /// 条目语言里「清除手动指定、恢复自动」的写法（列写回 null）。
 const String kCtlItemLanguageAuto = 'auto';
 
+/// 作品级默认语言的键前缀：`collection:<合集 id>`。
+const String kCtlItemLanguageCollectionPrefix = 'collection:';
+
 Future<Object?> _itemLanguage(
   SettingsContext c,
   Map<String, String> args,
 ) async {
-  final LibraryCtlKey? key = LibraryCtlKey.tryParse(args['key']!.trim());
+  final String rawKey = args['key']!.trim();
+  if (rawKey.startsWith(kCtlItemLanguageCollectionPrefix)) {
+    return _collectionLanguage(c, rawKey, args['language']);
+  }
+  final LibraryCtlKey? key = LibraryCtlKey.tryParse(rawKey);
   if (key == null || key.store == LibraryCtlStore.game) {
     throw ArgumentError(
-      'key 写成 book:<bookKey> / srt:<uid> / video:<bookUid>'
+      'key 写成 book:<bookKey> / srt:<uid> / video:<bookUid> / collection:<id>'
       '（library ls 的条目键；游戏用 fushi_cli game 的 language 选项）',
     );
   }
@@ -98,6 +107,46 @@ Future<Object?> _itemLanguage(
   return <String, Object?>{
     'key': key.wire,
     'language': await current() ?? kCtlItemLanguageAuto,
+    // 「自动」时从所在作品继承到的语言（没有则不出这个键）。
+    'inherited': ?await declaredContentLanguage(
+      db,
+      switch (key.store) {
+        LibraryCtlStore.book => MediaKind.epub,
+        LibraryCtlStore.srt => MediaKind.srt,
+        LibraryCtlStore.video => MediaKind.video,
+        LibraryCtlStore.game => throw StateError('unreachable'),
+      },
+      key.id,
+      own: null,
+    ),
+  };
+}
+
+/// 作品级默认内容语言：合集菜单「内容语言」写的同一列。
+Future<Object?> _collectionLanguage(
+  SettingsContext c,
+  String rawKey,
+  String? rawLanguage,
+) async {
+  final FushiDatabase db = c.appModel.database;
+  final int? id = int.tryParse(
+    rawKey.substring(kCtlItemLanguageCollectionPrefix.length),
+  );
+  if (id == null || await db.getMediaCollectionById(id) == null) {
+    throw ArgumentError('没有合集「$rawKey」');
+  }
+  final String? raw = rawLanguage?.trim();
+  if (raw != null && raw.isNotEmpty) {
+    await db.updateMediaCollectionContentLanguage(
+      id,
+      raw.toLowerCase() == kCtlItemLanguageAuto ? null : _requireItemTag(raw),
+    );
+  }
+  return <String, Object?>{
+    'key': rawKey,
+    'language':
+        (await db.getMediaCollectionById(id))?.contentLanguage ??
+        kCtlItemLanguageAuto,
   };
 }
 

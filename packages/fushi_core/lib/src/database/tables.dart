@@ -1569,6 +1569,18 @@ class MediaCollections extends Table {
   /// nullable 无 default → 旧库既有行全 NULL = 行为与旧版一致。
   TextColumn get subtitleReleaseGroup => text().nullable()();
 
+  /// 整部作品的默认内容语言（BCP-47，schema v188，反馈 b-dEyxLcFh）。成员没有自己的
+  /// 内容语言（`EpubBooks` / `SrtBooks` / `VideoBooks` 的 `language` 为空）时继承它，
+  /// 读取一律经 [WorkContentLanguages]，不往成员行里写。NULL = 没设。
+  ///
+  /// 与 [subtitleLanguage] 是两回事：那个是「要什么语言的字幕」，这个是「内容本身是
+  /// 什么语言」（字体链、查词、配置方案语言绑定）。
+  TextColumn get contentLanguage => text().nullable()();
+
+  /// [contentLanguage] 最后一次改动的毫秒戳（清除也算改动；NULL = 从没设过）。随合集
+  /// 清单跨端同步的 LWW 比较键；同步应用镜像对端的戳，不写 now。
+  IntColumn get contentLanguageUpdatedAt => integer().nullable()();
+
   /// 合集由谁建 / 归谁管（schema v124，AI 整理库 spec
   /// `docs/specs/2026-10-20-ai-library-organize-design.md` §5.1）：
   /// `user`（用户或其它非整理器路径建的；整理器 / 导入器要移出它的成员或把它并掉时

@@ -83,7 +83,7 @@ void main() {
     ).readAsStringSync();
     expect(resolver, contains('mediaType: ProfileMediaKind.video'));
     expect(routes, contains('resolveWorkProfileContext('));
-    expect(src, contains('videoProfileContext(video)'));
+    expect(src, contains('resolveVideoProfileContext('));
     expect(src, contains('enterWorkSession('));
     expect(src, contains('mediaType: profile.mediaType'));
     expect(src, contains('languageTag: profile.languageTag'));

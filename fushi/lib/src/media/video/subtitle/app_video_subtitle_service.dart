@@ -36,8 +36,10 @@ import 'package:fushi_core/fushi_core.dart'
         FushiDatabase,
         MediaCollectionItemRow,
         MediaCollectionRow,
+        MediaKind,
         StoredSubtitleSource,
         VideoBookRow,
+        declaredContentLanguage,
         localSubtitleFileOf,
         platformPathKey,
         rootRegistry,
@@ -868,7 +870,12 @@ class AppVideoSubtitleService {
           videoPath: videoPath,
           title: row.title,
           registersSubtitleSource: false,
-          contentLanguage: row.language,
+          contentLanguage: await declaredContentLanguage(
+            database,
+            MediaKind.video,
+            row.bookUid,
+            own: row.language,
+          ),
           audioTrack: audioTrack,
         ),
       );
@@ -1095,7 +1102,12 @@ class AppVideoSubtitleService {
               p.equals(path, rootRegistry.localPathOrEmpty(row.videoPath)) &&
               !playlist,
           replacesSubtitleSelection: replaceSelection,
-          contentLanguage: row.language,
+          contentLanguage: await declaredContentLanguage(
+            database,
+            MediaKind.video,
+            row.bookUid,
+            own: row.language,
+          ),
           audioTrack: audioTrack,
         ),
       );

@@ -34,6 +34,8 @@ import 'package:fushi_core/fushi_core.dart';
 /// - **成员 pinned**（v159，AI 库管家设计稿 §7）：「用户亲手放进来、AI 不再移出」
 ///   随成员条目走，合并取或（单调只升不降），缺字段按 false；成员被移出后跟着成员
 ///   一起消失，用户再加回来重新置位。
+/// - **作品默认内容语言**（v188，[CollectionManifestEntry.contentLanguage]）：值与戳整份
+///   LWW，新者胜（[_newerContentLanguage]）；只动合集这一层，单集自己的语言不参与同步。
 /// - **合集删除墓碑**（deletedAt，清单 entry 级）防复活；与成员墓碑同一基线
 ///   规则：晚于基线 ⇒ 删除生效；早于基线且对端活着 ⇒ 对端重建了，合集复活。
 class CollectionSyncEngine {
@@ -441,6 +443,11 @@ class CollectionSyncEngine {
       keyB: r.organizeKey,
       aliasesB: r.organizeAliases,
     );
+    final _ContentLanguage contentLanguage = _newerContentLanguage(
+      l.contentLanguage,
+      r.contentLanguage,
+      nowMs: nowMs,
+    );
     return _prune(
       CollectionManifestEntry(
         name: l.name,
@@ -476,8 +483,26 @@ class CollectionSyncEngine {
           r.createdEmptyAt,
           nowMs: nowMs,
         ),
+        contentLanguage: contentLanguage.language,
+        contentLanguageUpdatedAt: contentLanguage.updatedAt,
       ),
       nowMs: nowMs,
+    );
+  }
+
+  /// 两份作品级内容语言取新的那份（[compareSyncStamps]，毒戳按 0）；戳相同时按值定序
+  /// （有值胜过没有、再按字典序），与参数顺序无关。落地的戳截到 [capFutureSyncStamp]。
+  static _ContentLanguage _newerContentLanguage(
+    _ContentLanguage a,
+    _ContentLanguage b, {
+    required int nowMs,
+  }) {
+    int cmp = compareSyncStamps(a.updatedAt, b.updatedAt, nowMs: nowMs);
+    if (cmp == 0) cmp = (a.language ?? '').compareTo(b.language ?? '');
+    final _ContentLanguage winner = cmp >= 0 ? a : b;
+    return (
+      language: winner.language,
+      updatedAt: capFutureSyncStamp(winner.updatedAt, nowMs: nowMs),
     );
   }
 
@@ -735,6 +760,12 @@ class CollectionSyncEngine {
     for (final String tn in m.tagNames) {
       if (!localTags.contains(tn)) return false;
     }
+    // 作品默认内容语言一致？（v188；空壳没有合集行可承载，忽略）
+    if ((m.members.isNotEmpty || m.createdEmptyAt != null) &&
+        (l.contentLanguage.language != m.contentLanguage ||
+            l.contentLanguage.updatedAt != m.contentLanguageUpdatedAt)) {
+      return false;
+    }
     // 整理身份一致？（v124）合并结果没说的字段不算差异——本地有值即可。
     if (m.origin != null && l.origin != m.origin) return false;
     if (m.organizeKey != null && l.organizeKey != m.organizeKey) return false;
@@ -833,6 +864,10 @@ class CollectionSyncEngine {
         organizeKey: e.organizeKey,
         organizeAliases: e.organizeAliases.toSet(),
         createdEmptyAt: e.createdEmptyAt,
+        contentLanguage: (
+          language: e.contentLanguage,
+          updatedAt: e.contentLanguageUpdatedAt,
+        ),
       );
     }
     return out;
@@ -1126,6 +1161,8 @@ Future<CollectionManifest> loadLocalCollectionManifest(FushiDatabase db) async {
                 CollectionOrigin.parse(row.origin) == CollectionOrigin.user
             ? row.createdAt
             : null,
+        contentLanguage: row.contentLanguage,
+        contentLanguageUpdatedAt: row.contentLanguageUpdatedAt ?? 0,
       ),
     );
   }
@@ -1347,6 +1384,13 @@ Future<int> applyCollectionLocalChanges(
           );
         }
         await db.setCollectionOrderUpdatedAt(id, e.orderUpdatedAt);
+        await db.setMediaCollectionContentLanguageState(
+          id,
+          language: e.contentLanguage,
+          updatedAtMs: e.contentLanguageUpdatedAt == 0
+              ? null
+              : e.contentLanguageUpdatedAt,
+        );
         // v124：整理身份。清单没说的保留本地值（未知不是清空）；别名本地 ∪ 清单。
         final MediaCollectionRow? fresh = await db.getMediaCollectionById(id);
         if (fresh != null) {
@@ -1417,6 +1461,9 @@ Future<int> convergeCollectionsAfterSync(
 /// （null = 本端尚未发布，一律视为新闻）。
 typedef _Tomb = ({int removedAt, int? publishedAt});
 
+/// 作品默认内容语言与它的改动戳（见 [CollectionManifestEntry.contentLanguage]）。
+typedef _ContentLanguage = ({String? language, int updatedAt});
+
 /// 引擎内部使用的归一化条目（一侧清单里某自然键的知识）。
 class _NormalizedEntry {
   const _NormalizedEntry({
@@ -1436,7 +1483,11 @@ class _NormalizedEntry {
     this.organizeMerged = false,
     this.autoPruned = false,
     this.createdEmptyAt,
+    this.contentLanguage = (language: null, updatedAt: 0),
   });
+
+  /// 见 [CollectionManifestEntry.contentLanguage]（死条目恒空）。
+  final _ContentLanguage contentLanguage;
 
   final String name;
   final String collectionType;
@@ -1507,6 +1558,8 @@ class _NormalizedEntry {
     organizeMerged: organizeMerged,
     autoPruned: autoPruned,
     createdEmptyAt: createdEmptyAt,
+    contentLanguage: contentLanguage.language,
+    contentLanguageUpdatedAt: contentLanguage.updatedAt,
   );
 }
 
@@ -1563,6 +1616,8 @@ class _FoldGroup {
   // BUG-5715：各活文件「空合集」标记里最新的那只（原始戳，[newerSyncStamp]）；留不留由
   // [CollectionSyncEngine._prune] 对照折叠后的移出墓碑裁决。
   int? _createdEmptyAt;
+  // v188：各活文件里最新的作品默认内容语言（与折叠顺序无关）。
+  _ContentLanguage _contentLanguage = (language: null, updatedAt: 0);
 
   void observe(_NormalizedEntry e, int fileTime) {
     if (e.deletedAt != null) {
@@ -1609,6 +1664,11 @@ class _FoldGroup {
     _createdEmptyAt = newerSyncStamp(
       _createdEmptyAt,
       e.createdEmptyAt,
+      nowMs: _nowMs,
+    );
+    _contentLanguage = CollectionSyncEngine._newerContentLanguage(
+      _contentLanguage,
+      e.contentLanguage,
       nowMs: _nowMs,
     );
     final int orderCmp = _orderCandidateAt == null
@@ -1743,6 +1803,8 @@ class _FoldGroup {
         organizeKey: _organizeKey,
         organizeAliases: _organizeAliases.toList()..sort(),
         createdEmptyAt: _createdEmptyAt,
+        contentLanguage: _contentLanguage.language,
+        contentLanguageUpdatedAt: _contentLanguage.updatedAt,
       ),
       nowMs: _nowMs,
     );

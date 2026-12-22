@@ -4337,7 +4337,7 @@ base class FushiDatabase extends _$FushiDatabase
       }
       if (due(188)) {
         // v188：尚未发版的持久化变化的唯一台阶——书签的用户标题 / 备注 / 编辑戳三列
-        // （反馈 8li6TW_S6h，段 1）。见 migrations/v188/runner.dart；各段可重跑。
+        // （反馈 8li6TW_S6h，段 1）、作品级内容语言两列（反馈 b-dEyxLcFh，段 2）。见 migrations/v188/runner.dart；各段可重跑。
         await runV188Upgrade(
           db: this,
           migrator: m,

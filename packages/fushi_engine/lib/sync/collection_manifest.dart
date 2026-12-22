@@ -143,6 +143,8 @@ class CollectionManifestEntry {
     this.organizeMerged = false,
     this.autoPruned = false,
     this.createdEmptyAt,
+    this.contentLanguage,
+    this.contentLanguageUpdatedAt = 0,
   });
 
   /// 自然键：合集名（跨端身份，同 backup 合并的 (name, collection_type) 对齐）。
@@ -214,6 +216,13 @@ class CollectionManifestEntry {
   /// 这个字段：照旧把无成员活条目当壳剪掉，不受影响（旧版本来就同步不了空合集）。
   final int? createdEmptyAt;
 
+  /// 整部作品的默认内容语言（schema v188，反馈 b-dEyxLcFh）与它的改动戳。整值 LWW：
+  /// 戳新者连值带戳整份胜出（[compareSyncStamps]），「戳 > 0 而值为 null」= 用户清掉了。
+  /// 戳 0 = 没设过 / 旧对端没说，永远输给说了的。wire 只增字段，没设过时两个键都不写。
+  /// 只管作品这一层：单集自己的语言不进清单，合并也不会改它。
+  final String? contentLanguage;
+  final int contentLanguageUpdatedAt;
+
   /// 只改给出的字段、其余原样的副本。引擎里「换成员 / 盖发布戳 / 重排」都经它，新加的
   /// wire 字段不会在某条重建路径上被悄悄丢掉。可空字段用 [_keep] 区分「不改」与「改成
   /// null」。
@@ -244,6 +253,8 @@ class CollectionManifestEntry {
     createdEmptyAt: identical(createdEmptyAt, _keep)
         ? this.createdEmptyAt
         : createdEmptyAt as int?,
+    contentLanguage: contentLanguage,
+    contentLanguageUpdatedAt: contentLanguageUpdatedAt,
   );
 
   static const Object _keep = Object();
@@ -318,8 +329,17 @@ class CollectionManifestEntry {
         final int at when at >= 0 => at,
         _ => null,
       },
+      // v188 additive 字段：戳缺 / 非法按 0（没设过），此时值也不认——没有戳的值无从比较。
+      contentLanguage: _positiveStamp(json['contentLanguageUpdatedAt']) == 0
+          ? null
+          : _nonEmptyString(json['contentLanguage']),
+      contentLanguageUpdatedAt: _positiveStamp(
+        json['contentLanguageUpdatedAt'],
+      ),
     );
   }
+
+  static int _positiveStamp(Object? raw) => raw is int && raw > 0 ? raw : 0;
 
   static String? _nonEmptyString(Object? raw) =>
       raw is String && raw.isNotEmpty ? raw : null;
@@ -383,6 +403,11 @@ class CollectionManifestEntry {
       if (autoPruned) 'autoPruned': true,
       // BUG-5715：缺省不写 key，非空合集的 JSON 与加字段前逐字节相同。
       if (createdEmptyAt != null) 'createdEmptyAt': createdEmptyAt,
+      // v188：没设过不写 key。
+      if (contentLanguageUpdatedAt > 0) ...<String, dynamic>{
+        'contentLanguage': ?contentLanguage,
+        'contentLanguageUpdatedAt': contentLanguageUpdatedAt,
+      },
     };
   }
 }

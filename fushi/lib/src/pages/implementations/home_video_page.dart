@@ -158,6 +158,7 @@ import 'package:fushi/src/models/module_registry.dart' show isAiModuleEnabled;
 import 'package:fushi/src/pages/implementations/book_drag_target.dart';
 import 'package:fushi/src/media/collections/add_to_collection_dialog.dart';
 import 'package:fushi/src/media/collections/batch_combine.dart';
+import 'package:fushi/src/media/collections/collection_content_language_action.dart';
 import 'package:fushi/src/media/collections/collection_context_dialog.dart';
 import 'package:fushi/src/media/video/disc/disc_session_entry.dart';
 import 'package:fushi/src/media/video/disc/disc_session_launcher.dart';
@@ -5518,6 +5519,29 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     );
   }
 
+  /// 批量设内容语言：散卡写各自的 `VideoBooks.language`，合集写作品级默认语言。
+  Future<void> _batchPickContentLanguage() async {
+    if (!await _pruneStaleSelection() || !mounted) return;
+    final FushiDatabase db = appModelNoUpdate.database;
+    await showBatchContentLanguagePicker(
+      context: context,
+      db: db,
+      collectionIds: _selectedCollectionIds,
+      items: <BatchContentLanguageItem>[
+        for (final String uid in _selectedLocalUids)
+          (
+            read: () async => (await db.getVideoBookByBookUid(uid))?.language,
+            write: (String? tag) => db.updateVideoBookLanguage(uid, tag),
+          ),
+      ],
+      onDone: () {
+        if (!mounted) return;
+        _exitSelectionMode();
+        _refresh();
+      },
+    );
+  }
+
   /// 批量「加入收听」：选中的合集按 id 序、各自按集序展开，再接散卡（按页面上的
   /// 可见顺序）；同一集只收一次。
   Future<void> _batchListen() async {
@@ -5711,18 +5735,25 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     );
   }
 
-  /// 视频内容语言选择框。写 VideoBooks.language；null = 恢复自动（跟随字幕轨
-  /// 声明的 language，再没有则跟全局默认）。
+  /// 视频内容语言选择框。写 VideoBooks.language；null = 恢复自动（继承所在合集的
+  /// 默认语言，没有则跟随字幕轨声明的 language，再没有跟全局默认）。
   ///
   /// 改完刷新列表即可——字幕层在下一帧 build 时按新值重算回退链（overlay 的
   /// 链缓存以 contentLanguage 为键），不需要重开视频。
   Future<void> _pickVideoLanguage(VideoBookRow book) async {
+    final String? inherited = await declaredContentLanguage(
+      appModel.database,
+      MediaKind.video,
+      book.bookUid,
+      own: null,
+    );
+    if (!mounted) return;
     await showContentLanguagePicker(
       context: context,
       title: t.book_language_action,
       description: t.book_language_description,
       current: book.language,
-      autoDetected: '',
+      autoDetected: inheritedContentLanguageLabel(inherited),
       onSelected: (String? tag) async {
         await appModel.database.updateVideoBookLanguage(book.bookUid, tag);
         if (mounted) setState(() {});
@@ -11494,6 +11525,20 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       // 挂上去点了也看不出任何变化。「恢复默认」只在真有自有封面时出现——没有
       // 可恢复的东西就不该占一行菜单。
       extraListActions: <DialogListAction>[
+        // 整部作品的默认内容语言：没有单独设置的集继承它。
+        DialogListAction(
+          label: t.book_language_action,
+          icon: Icons.translate,
+          group: DialogActionGroup.settings,
+          onPressed: () => unawaited(
+            pickCollectionContentLanguage(
+              context: context,
+              db: db,
+              collectionId: collection.id,
+              onChanged: _refresh,
+            ),
+          ),
+        ),
         // 「删除文件，保留记录」：删掉这部合集在本机的原件，成员条目 / 封面 / 资料 /
         // 观看记录 / 合集本身都留着，标为已归档。还有可删原件的成员才出；已有归档成员
         // 时给「取消归档」。
@@ -12929,6 +12974,13 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         onPressed: _batchShowTagPicker,
         icon: Icons.sell_outlined,
         label: t.tag_label,
+      ),
+      BatchAction(
+        key: 'home_video_batch_language',
+        enabled: hasLocalSelection,
+        onPressed: () => unawaited(_batchPickContentLanguage()),
+        icon: Icons.translate,
+        label: t.book_language_action,
       ),
       BatchAction(
         key: 'home_video_batch_delete',

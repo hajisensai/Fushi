@@ -2947,10 +2947,11 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
         return retrier == null ? null : _createOnlineMissingImages(retrier);
       },
     );
-    // 正文语言：本书手动指定/导入回填的 dc:language > 全局默认内容语言。
+    // 正文语言：本书手动指定/导入回填的 dc:language > 所在作品的默认语言 > 全局默认
+    // 内容语言。
     // 书这一档没有独立的「元数据」层——dc:language 在导入时就写进同一列了。
     _session.setExplicitContentLanguage(
-      bookRow?.language,
+      await declaredBookContentLanguage(db, widget.bookKey),
       globalDefault: appModel.prefsRepo.defaultContentLanguage,
     );
     // 查词卡的**词头**跟这本书的语言走（释义跟词典走）。开书即登记。

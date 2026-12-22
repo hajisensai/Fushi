@@ -10405,6 +10405,28 @@ class $MediaCollectionsTable extends MediaCollections
         type: DriftSqlType.string,
         requiredDuringInsert: false,
       );
+  static const VerificationMeta _contentLanguageMeta = const VerificationMeta(
+    'contentLanguage',
+  );
+  @override
+  late final GeneratedColumn<String> contentLanguage = GeneratedColumn<String>(
+    'content_language',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _contentLanguageUpdatedAtMeta =
+      const VerificationMeta('contentLanguageUpdatedAt');
+  @override
+  late final GeneratedColumn<int> contentLanguageUpdatedAt =
+      GeneratedColumn<int>(
+        'content_language_updated_at',
+        aliasedName,
+        true,
+        type: DriftSqlType.int,
+        requiredDuringInsert: false,
+      );
   static const VerificationMeta _originMeta = const VerificationMeta('origin');
   @override
   late final GeneratedColumn<String> origin = GeneratedColumn<String>(
@@ -10455,6 +10477,8 @@ class $MediaCollectionsTable extends MediaCollections
     secondarySubtitleDelayMs,
     subtitleLanguage,
     subtitleReleaseGroup,
+    contentLanguage,
+    contentLanguageUpdatedAt,
     origin,
     organizeKey,
     organizeAliases,
@@ -10574,6 +10598,24 @@ class $MediaCollectionsTable extends MediaCollections
         ),
       );
     }
+    if (data.containsKey('content_language')) {
+      context.handle(
+        _contentLanguageMeta,
+        contentLanguage.isAcceptableOrUnknown(
+          data['content_language']!,
+          _contentLanguageMeta,
+        ),
+      );
+    }
+    if (data.containsKey('content_language_updated_at')) {
+      context.handle(
+        _contentLanguageUpdatedAtMeta,
+        contentLanguageUpdatedAt.isAcceptableOrUnknown(
+          data['content_language_updated_at']!,
+          _contentLanguageUpdatedAtMeta,
+        ),
+      );
+    }
     if (data.containsKey('origin')) {
       context.handle(
         _originMeta,
@@ -10671,6 +10713,14 @@ class $MediaCollectionsTable extends MediaCollections
       subtitleReleaseGroup: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}subtitle_release_group'],
+      ),
+      contentLanguage: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}content_language'],
+      ),
+      contentLanguageUpdatedAt: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}content_language_updated_at'],
       ),
       origin: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
@@ -10795,6 +10845,18 @@ class MediaCollectionRow extends DataClass
   /// nullable 无 default → 旧库既有行全 NULL = 行为与旧版一致。
   final String? subtitleReleaseGroup;
 
+  /// 整部作品的默认内容语言（BCP-47，schema v188，反馈 b-dEyxLcFh）。成员没有自己的
+  /// 内容语言（`EpubBooks` / `SrtBooks` / `VideoBooks` 的 `language` 为空）时继承它，
+  /// 读取一律经 [WorkContentLanguages]，不往成员行里写。NULL = 没设。
+  ///
+  /// 与 [subtitleLanguage] 是两回事：那个是「要什么语言的字幕」，这个是「内容本身是
+  /// 什么语言」（字体链、查词、配置方案语言绑定）。
+  final String? contentLanguage;
+
+  /// [contentLanguage] 最后一次改动的毫秒戳（清除也算改动；NULL = 从没设过）。随合集
+  /// 清单跨端同步的 LWW 比较键；同步应用镜像对端的戳，不写 now。
+  final int? contentLanguageUpdatedAt;
+
   /// 合集由谁建 / 归谁管（schema v124，AI 整理库 spec
   /// `docs/specs/2026-10-20-ai-library-organize-design.md` §5.1）：
   /// `user`（用户或其它非整理器路径建的；整理器 / 导入器要移出它的成员或把它并掉时
@@ -10831,6 +10893,8 @@ class MediaCollectionRow extends DataClass
     this.secondarySubtitleDelayMs,
     this.subtitleLanguage,
     this.subtitleReleaseGroup,
+    this.contentLanguage,
+    this.contentLanguageUpdatedAt,
     required this.origin,
     this.organizeKey,
     required this.organizeAliases,
@@ -10879,6 +10943,14 @@ class MediaCollectionRow extends DataClass
     if (!nullToAbsent || subtitleReleaseGroup != null) {
       map['subtitle_release_group'] = Variable<String>(subtitleReleaseGroup);
     }
+    if (!nullToAbsent || contentLanguage != null) {
+      map['content_language'] = Variable<String>(contentLanguage);
+    }
+    if (!nullToAbsent || contentLanguageUpdatedAt != null) {
+      map['content_language_updated_at'] = Variable<int>(
+        contentLanguageUpdatedAt,
+      );
+    }
     map['origin'] = Variable<String>(origin);
     if (!nullToAbsent || organizeKey != null) {
       map['organize_key'] = Variable<String>(organizeKey);
@@ -10922,6 +10994,12 @@ class MediaCollectionRow extends DataClass
       subtitleReleaseGroup: subtitleReleaseGroup == null && nullToAbsent
           ? const Value.absent()
           : Value(subtitleReleaseGroup),
+      contentLanguage: contentLanguage == null && nullToAbsent
+          ? const Value.absent()
+          : Value(contentLanguage),
+      contentLanguageUpdatedAt: contentLanguageUpdatedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(contentLanguageUpdatedAt),
       origin: Value(origin),
       organizeKey: organizeKey == null && nullToAbsent
           ? const Value.absent()
@@ -10957,6 +11035,10 @@ class MediaCollectionRow extends DataClass
       subtitleReleaseGroup: serializer.fromJson<String?>(
         json['subtitleReleaseGroup'],
       ),
+      contentLanguage: serializer.fromJson<String?>(json['contentLanguage']),
+      contentLanguageUpdatedAt: serializer.fromJson<int?>(
+        json['contentLanguageUpdatedAt'],
+      ),
       origin: serializer.fromJson<String>(json['origin']),
       organizeKey: serializer.fromJson<String?>(json['organizeKey']),
       organizeAliases: serializer.fromJson<String>(json['organizeAliases']),
@@ -10983,6 +11065,10 @@ class MediaCollectionRow extends DataClass
       ),
       'subtitleLanguage': serializer.toJson<String?>(subtitleLanguage),
       'subtitleReleaseGroup': serializer.toJson<String?>(subtitleReleaseGroup),
+      'contentLanguage': serializer.toJson<String?>(contentLanguage),
+      'contentLanguageUpdatedAt': serializer.toJson<int?>(
+        contentLanguageUpdatedAt,
+      ),
       'origin': serializer.toJson<String>(origin),
       'organizeKey': serializer.toJson<String?>(organizeKey),
       'organizeAliases': serializer.toJson<String>(organizeAliases),
@@ -11005,6 +11091,8 @@ class MediaCollectionRow extends DataClass
     Value<int?> secondarySubtitleDelayMs = const Value.absent(),
     Value<String?> subtitleLanguage = const Value.absent(),
     Value<String?> subtitleReleaseGroup = const Value.absent(),
+    Value<String?> contentLanguage = const Value.absent(),
+    Value<int?> contentLanguageUpdatedAt = const Value.absent(),
     String? origin,
     Value<String?> organizeKey = const Value.absent(),
     String? organizeAliases,
@@ -11034,6 +11122,12 @@ class MediaCollectionRow extends DataClass
     subtitleReleaseGroup: subtitleReleaseGroup.present
         ? subtitleReleaseGroup.value
         : this.subtitleReleaseGroup,
+    contentLanguage: contentLanguage.present
+        ? contentLanguage.value
+        : this.contentLanguage,
+    contentLanguageUpdatedAt: contentLanguageUpdatedAt.present
+        ? contentLanguageUpdatedAt.value
+        : this.contentLanguageUpdatedAt,
     origin: origin ?? this.origin,
     organizeKey: organizeKey.present ? organizeKey.value : this.organizeKey,
     organizeAliases: organizeAliases ?? this.organizeAliases,
@@ -11073,6 +11167,12 @@ class MediaCollectionRow extends DataClass
       subtitleReleaseGroup: data.subtitleReleaseGroup.present
           ? data.subtitleReleaseGroup.value
           : this.subtitleReleaseGroup,
+      contentLanguage: data.contentLanguage.present
+          ? data.contentLanguage.value
+          : this.contentLanguage,
+      contentLanguageUpdatedAt: data.contentLanguageUpdatedAt.present
+          ? data.contentLanguageUpdatedAt.value
+          : this.contentLanguageUpdatedAt,
       origin: data.origin.present ? data.origin.value : this.origin,
       organizeKey: data.organizeKey.present
           ? data.organizeKey.value
@@ -11101,6 +11201,8 @@ class MediaCollectionRow extends DataClass
           ..write('secondarySubtitleDelayMs: $secondarySubtitleDelayMs, ')
           ..write('subtitleLanguage: $subtitleLanguage, ')
           ..write('subtitleReleaseGroup: $subtitleReleaseGroup, ')
+          ..write('contentLanguage: $contentLanguage, ')
+          ..write('contentLanguageUpdatedAt: $contentLanguageUpdatedAt, ')
           ..write('origin: $origin, ')
           ..write('organizeKey: $organizeKey, ')
           ..write('organizeAliases: $organizeAliases')
@@ -11125,6 +11227,8 @@ class MediaCollectionRow extends DataClass
     secondarySubtitleDelayMs,
     subtitleLanguage,
     subtitleReleaseGroup,
+    contentLanguage,
+    contentLanguageUpdatedAt,
     origin,
     organizeKey,
     organizeAliases,
@@ -11148,6 +11252,8 @@ class MediaCollectionRow extends DataClass
           other.secondarySubtitleDelayMs == this.secondarySubtitleDelayMs &&
           other.subtitleLanguage == this.subtitleLanguage &&
           other.subtitleReleaseGroup == this.subtitleReleaseGroup &&
+          other.contentLanguage == this.contentLanguage &&
+          other.contentLanguageUpdatedAt == this.contentLanguageUpdatedAt &&
           other.origin == this.origin &&
           other.organizeKey == this.organizeKey &&
           other.organizeAliases == this.organizeAliases);
@@ -11169,6 +11275,8 @@ class MediaCollectionsCompanion extends UpdateCompanion<MediaCollectionRow> {
   final Value<int?> secondarySubtitleDelayMs;
   final Value<String?> subtitleLanguage;
   final Value<String?> subtitleReleaseGroup;
+  final Value<String?> contentLanguage;
+  final Value<int?> contentLanguageUpdatedAt;
   final Value<String> origin;
   final Value<String?> organizeKey;
   final Value<String> organizeAliases;
@@ -11188,6 +11296,8 @@ class MediaCollectionsCompanion extends UpdateCompanion<MediaCollectionRow> {
     this.secondarySubtitleDelayMs = const Value.absent(),
     this.subtitleLanguage = const Value.absent(),
     this.subtitleReleaseGroup = const Value.absent(),
+    this.contentLanguage = const Value.absent(),
+    this.contentLanguageUpdatedAt = const Value.absent(),
     this.origin = const Value.absent(),
     this.organizeKey = const Value.absent(),
     this.organizeAliases = const Value.absent(),
@@ -11208,6 +11318,8 @@ class MediaCollectionsCompanion extends UpdateCompanion<MediaCollectionRow> {
     this.secondarySubtitleDelayMs = const Value.absent(),
     this.subtitleLanguage = const Value.absent(),
     this.subtitleReleaseGroup = const Value.absent(),
+    this.contentLanguage = const Value.absent(),
+    this.contentLanguageUpdatedAt = const Value.absent(),
     this.origin = const Value.absent(),
     this.organizeKey = const Value.absent(),
     this.organizeAliases = const Value.absent(),
@@ -11229,6 +11341,8 @@ class MediaCollectionsCompanion extends UpdateCompanion<MediaCollectionRow> {
     Expression<int>? secondarySubtitleDelayMs,
     Expression<String>? subtitleLanguage,
     Expression<String>? subtitleReleaseGroup,
+    Expression<String>? contentLanguage,
+    Expression<int>? contentLanguageUpdatedAt,
     Expression<String>? origin,
     Expression<String>? organizeKey,
     Expression<String>? organizeAliases,
@@ -11251,6 +11365,9 @@ class MediaCollectionsCompanion extends UpdateCompanion<MediaCollectionRow> {
       if (subtitleLanguage != null) 'subtitle_language': subtitleLanguage,
       if (subtitleReleaseGroup != null)
         'subtitle_release_group': subtitleReleaseGroup,
+      if (contentLanguage != null) 'content_language': contentLanguage,
+      if (contentLanguageUpdatedAt != null)
+        'content_language_updated_at': contentLanguageUpdatedAt,
       if (origin != null) 'origin': origin,
       if (organizeKey != null) 'organize_key': organizeKey,
       if (organizeAliases != null) 'organize_aliases': organizeAliases,
@@ -11273,6 +11390,8 @@ class MediaCollectionsCompanion extends UpdateCompanion<MediaCollectionRow> {
     Value<int?>? secondarySubtitleDelayMs,
     Value<String?>? subtitleLanguage,
     Value<String?>? subtitleReleaseGroup,
+    Value<String?>? contentLanguage,
+    Value<int?>? contentLanguageUpdatedAt,
     Value<String>? origin,
     Value<String?>? organizeKey,
     Value<String>? organizeAliases,
@@ -11294,6 +11413,9 @@ class MediaCollectionsCompanion extends UpdateCompanion<MediaCollectionRow> {
           secondarySubtitleDelayMs ?? this.secondarySubtitleDelayMs,
       subtitleLanguage: subtitleLanguage ?? this.subtitleLanguage,
       subtitleReleaseGroup: subtitleReleaseGroup ?? this.subtitleReleaseGroup,
+      contentLanguage: contentLanguage ?? this.contentLanguage,
+      contentLanguageUpdatedAt:
+          contentLanguageUpdatedAt ?? this.contentLanguageUpdatedAt,
       origin: origin ?? this.origin,
       organizeKey: organizeKey ?? this.organizeKey,
       organizeAliases: organizeAliases ?? this.organizeAliases,
@@ -11358,6 +11480,14 @@ class MediaCollectionsCompanion extends UpdateCompanion<MediaCollectionRow> {
         subtitleReleaseGroup.value,
       );
     }
+    if (contentLanguage.present) {
+      map['content_language'] = Variable<String>(contentLanguage.value);
+    }
+    if (contentLanguageUpdatedAt.present) {
+      map['content_language_updated_at'] = Variable<int>(
+        contentLanguageUpdatedAt.value,
+      );
+    }
     if (origin.present) {
       map['origin'] = Variable<String>(origin.value);
     }
@@ -11388,6 +11518,8 @@ class MediaCollectionsCompanion extends UpdateCompanion<MediaCollectionRow> {
           ..write('secondarySubtitleDelayMs: $secondarySubtitleDelayMs, ')
           ..write('subtitleLanguage: $subtitleLanguage, ')
           ..write('subtitleReleaseGroup: $subtitleReleaseGroup, ')
+          ..write('contentLanguage: $contentLanguage, ')
+          ..write('contentLanguageUpdatedAt: $contentLanguageUpdatedAt, ')
           ..write('origin: $origin, ')
           ..write('organizeKey: $organizeKey, ')
           ..write('organizeAliases: $organizeAliases')
@@ -111571,6 +111703,8 @@ typedef $$MediaCollectionsTableCreateCompanionBuilder =
       Value<int?> secondarySubtitleDelayMs,
       Value<String?> subtitleLanguage,
       Value<String?> subtitleReleaseGroup,
+      Value<String?> contentLanguage,
+      Value<int?> contentLanguageUpdatedAt,
       Value<String> origin,
       Value<String?> organizeKey,
       Value<String> organizeAliases,
@@ -111592,6 +111726,8 @@ typedef $$MediaCollectionsTableUpdateCompanionBuilder =
       Value<int?> secondarySubtitleDelayMs,
       Value<String?> subtitleLanguage,
       Value<String?> subtitleReleaseGroup,
+      Value<String?> contentLanguage,
+      Value<int?> contentLanguageUpdatedAt,
       Value<String> origin,
       Value<String?> organizeKey,
       Value<String> organizeAliases,
@@ -111863,6 +111999,16 @@ class $$MediaCollectionsTableFilterComposer
 
   ColumnFilters<String> get subtitleReleaseGroup => $composableBuilder(
     column: $table.subtitleReleaseGroup,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get contentLanguage => $composableBuilder(
+    column: $table.contentLanguage,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get contentLanguageUpdatedAt => $composableBuilder(
+    column: $table.contentLanguageUpdatedAt,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -112147,6 +112293,16 @@ class $$MediaCollectionsTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<String> get contentLanguage => $composableBuilder(
+    column: $table.contentLanguage,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get contentLanguageUpdatedAt => $composableBuilder(
+    column: $table.contentLanguageUpdatedAt,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get origin => $composableBuilder(
     column: $table.origin,
     builder: (column) => ColumnOrderings(column),
@@ -112233,6 +112389,16 @@ class $$MediaCollectionsTableAnnotationComposer
 
   GeneratedColumn<String> get subtitleReleaseGroup => $composableBuilder(
     column: $table.subtitleReleaseGroup,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<String> get contentLanguage => $composableBuilder(
+    column: $table.contentLanguage,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get contentLanguageUpdatedAt => $composableBuilder(
+    column: $table.contentLanguageUpdatedAt,
     builder: (column) => column,
   );
 
@@ -112490,6 +112656,8 @@ class $$MediaCollectionsTableTableManager
                 Value<int?> secondarySubtitleDelayMs = const Value.absent(),
                 Value<String?> subtitleLanguage = const Value.absent(),
                 Value<String?> subtitleReleaseGroup = const Value.absent(),
+                Value<String?> contentLanguage = const Value.absent(),
+                Value<int?> contentLanguageUpdatedAt = const Value.absent(),
                 Value<String> origin = const Value.absent(),
                 Value<String?> organizeKey = const Value.absent(),
                 Value<String> organizeAliases = const Value.absent(),
@@ -112509,6 +112677,8 @@ class $$MediaCollectionsTableTableManager
                 secondarySubtitleDelayMs: secondarySubtitleDelayMs,
                 subtitleLanguage: subtitleLanguage,
                 subtitleReleaseGroup: subtitleReleaseGroup,
+                contentLanguage: contentLanguage,
+                contentLanguageUpdatedAt: contentLanguageUpdatedAt,
                 origin: origin,
                 organizeKey: organizeKey,
                 organizeAliases: organizeAliases,
@@ -112530,6 +112700,8 @@ class $$MediaCollectionsTableTableManager
                 Value<int?> secondarySubtitleDelayMs = const Value.absent(),
                 Value<String?> subtitleLanguage = const Value.absent(),
                 Value<String?> subtitleReleaseGroup = const Value.absent(),
+                Value<String?> contentLanguage = const Value.absent(),
+                Value<int?> contentLanguageUpdatedAt = const Value.absent(),
                 Value<String> origin = const Value.absent(),
                 Value<String?> organizeKey = const Value.absent(),
                 Value<String> organizeAliases = const Value.absent(),
@@ -112549,6 +112721,8 @@ class $$MediaCollectionsTableTableManager
                 secondarySubtitleDelayMs: secondarySubtitleDelayMs,
                 subtitleLanguage: subtitleLanguage,
                 subtitleReleaseGroup: subtitleReleaseGroup,
+                contentLanguage: contentLanguage,
+                contentLanguageUpdatedAt: contentLanguageUpdatedAt,
                 origin: origin,
                 organizeKey: organizeKey,
                 organizeAliases: organizeAliases,
