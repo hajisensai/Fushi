@@ -1477,7 +1477,6 @@ class _SliderTile extends StatelessWidget {
                     ),
                   ),
                   apple: (BuildContext context) => FushiActionChipControl(
-                    visualDensity: VisualDensity.compact,
                     onPressed: onFreqTap,
                     label: Text(f),
                   ),

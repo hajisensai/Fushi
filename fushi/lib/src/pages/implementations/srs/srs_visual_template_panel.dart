@@ -679,7 +679,6 @@ class _SrsVisualTemplatePanelState extends State<SrsVisualTemplatePanel> {
             key: ValueKey<String>('srs-visual-color-${b.id}-${css ?? 'none'}'),
             argb: argb,
             selected: selected,
-            curve: FushiMotion.standard,
             focusable: true,
             onTap: () => _replace(
               css == null

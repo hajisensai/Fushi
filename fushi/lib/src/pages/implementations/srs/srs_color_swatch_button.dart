@@ -20,16 +20,12 @@ class SrsColorSwatchButton extends StatelessWidget {
     required this.argb,
     required this.selected,
     required this.onTap,
-    this.curve = Curves.linear,
     this.focusable = false,
   });
 
   final int? argb;
   final bool selected;
   final VoidCallback onTap;
-
-  /// M3E 选中描边过渡的曲线。
-  final Curve curve;
 
   /// Apple 下是否进焦点链；false = 点它不动输入框的焦点。
   final bool focusable;
@@ -66,7 +62,7 @@ class SrsColorSwatchButton extends StatelessWidget {
           onTap: onTap,
           child: AnimatedContainer(
             duration: fushiMotionDuration(context, FushiMotion.short),
-            curve: curve,
+            curve: FushiMotion.standard,
             width: _size,
             height: _size,
             decoration: BoxDecoration(

@@ -15,6 +15,8 @@ import '../../helpers/source_corpus.dart';
 const Map<String, String> _harmless = <String, String>{
   'lib/src/utils/adaptive/fushi_drag_back.dart': '拖动返回本体',
   'lib/src/utils/adaptive/vetoed_back_swipe.dart': '拖动返回的否决路径本体',
+  'lib/src/second_screen/panel/companion/modules/companion_module_widgets.dart':
+      '只记按下坐标、移出容差就作废，不消费拖动',
   'lib/src/utils/components/fushi_hover_lift.dart': '只旁观悬停，不消费拖动',
   'lib/src/utils/components/fushi_press_scale.dart': '只旁观按压，不消费拖动',
   'lib/src/utils/components/glass/fushi_glass_toggles.dart':
