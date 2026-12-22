@@ -528,13 +528,15 @@ class SrsMiner with AnkiNoteComposer {
     Map<String, String> fields,
   ) async {
     final (SrsNoteView, SrsNoteTypeView)? live = await _live(noteId);
-    if (live == null) throw StateError('Fushi review note not found');
+    if (live == null) {
+      throw const AnkiSourceNoteException('Fushi review note not found');
+    }
     final Map<String, String> idByName = <String, String>{
       for (final SrsFieldDef f in live.$2.fields) f.name: f.id,
     };
     for (final String name in fields.keys) {
       if (!idByName.containsKey(name)) {
-        throw StateError('Fushi review note has no field "$name"');
+        throw AnkiSourceNoteException('Fushi review note has no field "$name"');
       }
     }
     await store.updateNote(
@@ -974,6 +976,44 @@ class SrsMiner with AnkiNoteComposer {
     return <String, String>{
       for (final SrsFieldDef f in type.fields)
         if (rendered.fields.containsKey(f.id)) f.name: rendered.fields[f.id]!,
+    };
+  }
+
+  /// 只渲染 [noteId] 这条笔记的主释义字段（字段名 → 值），按它自己的笔记类型
+  /// （拍板 b3m0LAqu-p，见 `runMainDefinitionSwap`）。不改卡；词典图片先存进 [media]。
+  Future<Map<String, String>> renderMainDefinition({
+    required String noteId,
+    required AnkiSettings settings,
+    required MainDefinitionRequest request,
+  }) async {
+    final (SrsNoteView, SrsNoteTypeView)? live = await _live(noteId);
+    if (live == null) {
+      throw const MainDefinitionSwapException(
+        MainDefinitionSwapFailure.noteGone,
+      );
+    }
+    final SrsNoteTypeView type = live.$2;
+    final SrsNoteTypeView? noteType = _isLapis(type) ? null : type;
+    final (:Map<String, String> mapping, :AnkiMiningPayload payload) = request
+        .plan(
+          _effectiveMappingFor(
+            noteType,
+            await _canonicalDestination(),
+            settings,
+            request.overrides,
+          ),
+        );
+    final RenderedMinedFields rendered = await _renderFor(
+      settings: settings,
+      payload: payload,
+      context: MainDefinitionRequest.context,
+      noteType: noteType,
+      mapping: mapping,
+      keepEmpty: true,
+    );
+    return <String, String>{
+      for (final SrsFieldDef f in type.fields)
+        if (rendered.fields[f.id] case final String value) f.name: value,
     };
   }
 

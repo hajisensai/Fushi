@@ -205,6 +205,11 @@ enum PopupBridge {
     PopupBridgeGroup.audio,
     PopupExtensionRoute.none,
   ),
+  cardTextInput(
+    'cardTextInput',
+    PopupBridgeGroup.input,
+    PopupExtensionRoute.none,
+  ),
   textSelected(
     'textSelected',
     PopupBridgeGroup.selection,
@@ -254,6 +259,11 @@ enum PopupBridge {
   ),
   openMinedNote(
     'openMinedNote',
+    PopupBridgeGroup.mining,
+    PopupExtensionRoute.none,
+  ),
+  swapMainDefinition(
+    'swapMainDefinition',
     PopupBridgeGroup.mining,
     PopupExtensionRoute.none,
   ),

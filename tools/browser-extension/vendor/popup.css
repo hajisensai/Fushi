@@ -3114,6 +3114,37 @@ html.fushi-apple:not(.eink) .ctx-adjust-button.no-motion {
     cursor: default;
 }
 
+/* 「换主释义」（popup.js createMainDefinitionSwap）：按钮下展开的词典列表与结果说明。 */
+.mined-definition-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    max-height: 140px;
+    overflow-y: auto;
+    animation: fushi-mined-definition-in 0.2s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.mined-definition-choice {
+    max-width: 100%;
+    overflow-wrap: anywhere;
+}
+
+.mined-definition-status.failed {
+    color: #e57373;
+    opacity: 1;
+}
+
+@keyframes fushi-mined-definition-in {
+    from {
+        opacity: 0;
+        transform: translateY(-4px);
+    }
+}
+
+.mined-definition-list.no-motion {
+    animation: none;
+}
+
 /* 瞬态查词窗的窗口高度会被 host（global_lookup_host.js measureAndReport）收缩到卡片
    内容高度：矮卡片下这个 fixed 面板会被窗口下沿裁掉半截。面板打开期间给文档撑一个
    最小高度，下一次测量就把窗口放大到够放面板；关掉即恢复原尺寸。 */
@@ -3131,6 +3162,40 @@ html.mined-action-open body {
 .crossapp-audio-panel {
     width: min(480px, 100%);
     animation: fushi-crossapp-panel-in 0.22s cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* 卡内句子编辑框（拍板 7kbmnugTRi-window）。遮罩整体 user-select: none，WebKit 下会连输入框
+   一起禁掉编辑，这里显式放开。 */
+.crossapp-sentence-field {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 4.5em;
+    max-height: 40vh;
+    padding: 8px 12px;
+    border: 1px solid var(--md-outline-variant, color-mix(in srgb, var(--text-color) 30%, transparent));
+    border-radius: 8px;
+    outline: none;
+    background: var(--md-surface-container, color-mix(in srgb, var(--text-color) 6%, transparent));
+    color: var(--text-color);
+    caret-color: var(--md-primary, var(--primary-color));
+    font: inherit;
+    line-height: 1.5;
+    resize: none;
+    field-sizing: content;
+    -webkit-user-select: text;
+    user-select: text;
+    animation: fushi-crossapp-panel-in 0.2s cubic-bezier(0.2, 0, 0, 1);
+    transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.crossapp-sentence-field:focus {
+    border-color: var(--md-primary, var(--primary-color));
+    box-shadow: 0 0 0 1px var(--md-primary, var(--primary-color));
+}
+
+.crossapp-audio-panel.no-motion .crossapp-sentence-field {
+    animation: none;
+    transition: none;
 }
 
 .crossapp-audio-wave {
@@ -3254,6 +3319,11 @@ html.mined-action-open body {
 html.crossapp-audio-open,
 html.crossapp-audio-open body {
     min-height: 380px;
+}
+
+html.crossapp-sentence-open,
+html.crossapp-sentence-open body {
+    min-height: 500px;
 }
 
 /* =====================================================================
@@ -4049,6 +4119,14 @@ html.fushi-m3e .mined-action-row {
     background: var(--md-sys-color-surface-container);
 }
 
+html.fushi-m3e .mined-definition-list {
+    gap: 8px;
+}
+
+html.fushi-m3e .mined-definition-status.failed {
+    color: var(--md-sys-color-error);
+}
+
 html.fushi-m3e .mined-action-btn {
     min-height: 40px;
     padding: 0 20px;
@@ -4086,6 +4164,19 @@ html.fushi-m3e .crossapp-audio-wave {
     border-radius: var(--md-sys-shape-corner-medium);
     background: var(--md-sys-color-surface-container);
     color: var(--md-sys-color-primary);
+}
+
+html.fushi-m3e .crossapp-sentence-field {
+    padding: 12px 16px;
+    border-radius: var(--md-sys-shape-corner-large);
+    border-color: var(--md-sys-color-outline-variant);
+    background: var(--md-sys-color-surface-container);
+    color: var(--md-sys-color-on-surface);
+    font-size: var(--md-sys-typescale-body-large-size, inherit);
+}
+
+html.fushi-m3e .crossapp-sentence-field:focus {
+    border-color: var(--md-sys-color-primary);
 }
 
 html.fushi-m3e .crossapp-audio-playhead {
@@ -4368,6 +4459,33 @@ html.fushi-apple:not(.eink) .entry-current .entry-header::before {
 }
 
 /* ── 元数据行（词形 / 变形 / 频率 / 音调）：22 高小圆角块，行内 6、行间 6 ── */
+/* 卡内句子编辑框：Apple 的无描边填充输入框，聚焦时只画强调色光环。 */
+html.fushi-apple:not(.eink) .crossapp-sentence-field {
+    padding: 10px 12px;
+    border-color: transparent;
+    border-radius: 10px;
+    background: var(--fa-tertiary-fill);
+    color: var(--fa-label);
+    caret-color: var(--fa-accent);
+}
+
+html.fushi-apple:not(.eink) .crossapp-sentence-field:focus {
+    border-color: transparent;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--fa-accent) 45%, transparent);
+}
+
+/* 「换主释义」的词典候选：Apple 的无描边填充按钮，按下变淡。 */
+html.fushi-apple:not(.eink) .mined-definition-choice {
+    border-color: transparent;
+    background: var(--fa-tertiary-fill);
+    color: var(--fa-label);
+    transition: opacity 0.2s var(--fa-ease);
+}
+
+html.fushi-apple:not(.eink) .mined-definition-choice:where(:not(:disabled)):active {
+    opacity: 0.6;
+}
+
 html.fushi-apple:not(.eink) .entry-tags {
     margin-top: 6px;
 }

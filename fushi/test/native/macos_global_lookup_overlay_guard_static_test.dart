@@ -213,12 +213,14 @@ void main() {
       expect(swift, contains('urlSchemeTask.didReceive(resource.data)'));
     });
 
-    test('never activates or takes keyboard focus; dismisses like Windows', () {
+    test('never activates; key only while editing text in the card', () {
       expect(swift, contains('.nonactivatingPanel'));
       expect(
         swift,
-        contains('override var canBecomeKey: Bool { return false }'),
+        contains('override var canBecomeKey: Bool { return acceptsTextInput }'),
+        reason: '只有卡里改句子借键盘时（setCardTextInput）才能成为 key',
       );
+      expect(swift, contains('var acceptsTextInput = false'));
       expect(
         swift,
         contains('override var canBecomeMain: Bool { return false }'),

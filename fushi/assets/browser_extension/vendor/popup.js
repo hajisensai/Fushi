@@ -3510,6 +3510,8 @@ async function findMinedMatches(expression, reading, openChooser, overrides) {
             .map((row) => ({
                 note: noteHandleOf(row),
                 preview: (row && typeof row.preview === 'string') ? row.preview : '',
+                canSwapMainDefinition: !!row && row.canSwapMainDefinition === true,
+                canUndoMainDefinition: !!row && row.canUndoMainDefinition === true,
             }))
             .filter((row) => row.note !== null);
     } catch (_) {
@@ -3528,6 +3530,76 @@ async function openMinedNoteInAnki(note) {
     } catch (_) {
         return false;
     }
+}
+
+// 本词条里有释义的词典，按弹窗顺序（与制卡导出的逐词典释义 constructGlossaryFields 同一来源）。
+function mainDefinitionDictionariesFor(entryIndex) {
+    const entry = window.lookupEntries?.[entryIndex || 0];
+    const glossaries = entry && Array.isArray(entry.glossaries) ? entry.glossaries : [];
+    return [...new Set(glossaries
+        .filter((g) => !isRedirectGlossary(g))
+        .map((g) => g.dictionary)
+        .filter((name) => typeof name === 'string' && name))];
+}
+
+// 已有卡一行里的「换主释义」（拍板 b3m0LAqu-p）：按钮展开词典列表，点哪本就把卡上的主释义
+// 换成哪本；换过之后出「撤销」。写卡与撤销都在宿主（桥 swapMainDefinition，与 app 内对话框
+// 同一处），这里只画。词典列表画成页内按钮而不是 <select>：覆盖窗平时不激活，系统下拉框是
+// 另一个窗口，点它会被当成点卡外。
+function createMainDefinitionSwap(note, swap, { buttons, isBusy, setBusy }) {
+    const status = el('div', { className: 'mined-action-subtitle mined-definition-status' });
+    status.style.display = 'none';
+    const list = el('div', { className: 'mined-definition-list' });
+    if (__fushiPopupReducedMotion()) list.classList.add('no-motion');
+    list.style.display = 'none';
+    const undoBtn = el('button', {
+        className: 'mined-action-btn ghost mined-definition-undo',
+        textContent: window.i18nMainDefinitionUndo || '撤销',
+        onclick: () => run({ undo: true }),
+    });
+    undoBtn.style.display = note.canUndoMainDefinition ? '' : 'none';
+    const toggleBtn = el('button', {
+        className: 'mined-action-btn ghost mined-definition-toggle',
+        textContent: window.i18nMainDefinitionChange || '换主释义',
+        onclick: () => {
+            if (isBusy()) return;
+            setOpen(list.style.display === 'none');
+        },
+    });
+    const setOpen = (open) => {
+        list.style.display = open ? '' : 'none';
+        toggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    };
+    setOpen(false);
+    const run = async (request) => {
+        if (isBusy()) return;
+        setBusy(true);
+        let reply = null;
+        try {
+            reply = await swap.run(note.note, request);
+        } catch (e) {
+            window.__fushiReportCaughtError('swapMainDefinition', e);
+        }
+        setBusy(false);
+        const ok = !!reply && reply.ok === true;
+        status.textContent = (reply && typeof reply.message === 'string' && reply.message)
+            || window.i18nMinedActionFailed || '操作失败';
+        status.classList.toggle('failed', !ok);
+        status.style.display = '';
+        if (reply) undoBtn.style.display = reply.canUndo === true ? '' : 'none';
+        if (ok) setOpen(false);
+    };
+    swap.dictionaries.forEach((dictionary) => {
+        const btn = el('button', {
+            className: 'mined-action-btn ghost mined-definition-choice',
+            textContent: dictionary,
+            onclick: () => run({ dictionary }),
+        });
+        buttons.push(btn);
+        list.appendChild(btn);
+    });
+    buttons.push(toggleBtn, undoBtn);
+    return { toggleBtn, undoBtn, list, status };
 }
 
 // 渲染页内操作面板，resolve 用户的选择：
@@ -3638,6 +3710,16 @@ function showMinedCardActionPanel(matches, options) {
             if (fushiHasBridge('updateEntry')) rowButtons.appendChild(overwriteBtn);
             if (fushiHasBridge('openMinedNote')) rowButtons.appendChild(viewBtn);
             row.appendChild(rowButtons);
+            const swap = options && options.mainDefinition;
+            if (note.canSwapMainDefinition && swap && swap.dictionaries.length &&
+                fushiHasBridge('swapMainDefinition')) {
+                const ui = createMainDefinitionSwap(
+                    note, swap, { buttons, isBusy: () => busy, setBusy });
+                rowButtons.appendChild(ui.toggleBtn);
+                rowButtons.appendChild(ui.undoBtn);
+                row.appendChild(ui.list);
+                row.appendChild(ui.status);
+            }
             list.appendChild(row);
         });
         panel.appendChild(list);
@@ -3698,6 +3780,7 @@ const CROSS_APP_AUDIO_EDGE_HIT_PX = 14;
 // 瞬态查词窗会把窗口高度收缩到卡片内容高度：面板开着时给 <html> 挂它，popup.css 撑出
 // 最小高度，host 下一次测量就把窗口放大到够放面板（同 mined-action-open）。
 const CROSS_APP_AUDIO_OPEN_CLASS = 'crossapp-audio-open';
+const CROSS_APP_SENTENCE_OPEN_CLASS = 'crossapp-sentence-open';
 
 // 本次渲染的「有没有录到声音」探测（每次 renderPopup 重置：新的查词 = 新的快照）。
 let __fushiCrossAppAudioProbe = null;
@@ -3802,7 +3885,8 @@ function buildCrossAppAudioButton() {
 // 反馈 uEnwXmBIR0：应用外查词卡「编辑例句后制卡」。点了带 {editSentence: true} 回点同一颗
 // 「+」（fushiPopupMineEntryByIndex，制卡桥仍只此一处调用）：宿主先弹编辑框让用户改例句，
 // 改完照常走这张卡的制卡路径，截图 / 句子音频由宿主照旧带上；在编辑框里取消 = 不制这张卡。
-// 编辑框在宿主那边（Flutter 对话框）：桌面覆盖窗收不到键盘，画不了输入框。
+// 编辑框在哪：宿主接了 cardTextInput（Windows / macOS 覆盖窗能临时把键盘交给这张卡，拍板
+// 7kbmnugTRi-window）就画在下面的面板里；没接的（Android 查词窗、Linux）由宿主弹自己的对话框。
 function buildSentenceEditButton() {
     const button = el('button', {
         className: 'inline-action-button ctx-adjust-button sentence-edit-button',
@@ -4016,11 +4100,74 @@ function drawCrossAppAudioWave(canvas, peaks, totalMs, range) {
     g.globalAlpha = 1;
 }
 
+let __fushiCrossAppPanelClose = null;
+
+// 换词 / 重渲时收掉还开着的面板：它挂在 body 上、不随词条容器清空，留着会把上一个词的
+// 草稿（和借来的键盘）带到下一张卡。
+function __fushiDismissCrossAppPanel() {
+    if (__fushiCrossAppPanelClose) __fushiCrossAppPanelClose();
+}
+
+// 卡内句子编辑框（拍板 7kbmnugTRi-window）。覆盖窗平时不拿键盘焦点（不抢正在看的程序），
+// 只在编辑期间经 cardTextInput 桥向宿主借：宿主激活这张卡、回这张卡本来要用的句子；收面板 /
+// 收起编辑框时还回去，宿主把前台交还原程序。
+//   · 句子只填一次，且只填进用户还没动过的框；
+//   · 键盘没借到、或中途被别的窗口拿走（卡片钉住时不会关），点一下输入框重新借。
+function createCardSentenceEditor(onInput) {
+    const field = el('textarea', {
+        className: 'crossapp-sentence-field',
+        rows: 3,
+        'aria-label': window.i18nSentenceEdit || '',
+    });
+    field.spellcheck = false;
+    let active = false;
+    let loaded = false;
+    let touched = false;
+    const request = (on) => Promise.resolve()
+        .then(() => __fushiPopupBridge.callHandler('cardTextInput', on))
+        .catch((err) => {
+            console.error('cardTextInput failed', err);
+            return null;
+        });
+    const borrow = async () => {
+        const reply = await request(true);
+        if (!active) return;
+        if (!loaded && reply && typeof reply.sentence === 'string') {
+            loaded = true;
+            if (!touched) field.value = reply.sentence;
+        }
+        field.focus();
+        onInput();
+    };
+    field.addEventListener('input', () => {
+        touched = true;
+        onInput();
+    });
+    field.addEventListener('pointerdown', () => {
+        if (active && typeof document.hasFocus === 'function' && !document.hasFocus()) borrow();
+    });
+    return {
+        field,
+        text: () => field.value || '',
+        open() {
+            if (active) return;
+            active = true;
+            borrow();
+        },
+        close() {
+            if (!active) return;
+            active = false;
+            field.blur();
+            request(false);
+        },
+    };
+}
+
 // 打开第 idx 个词条的「调整句子音频」面板。与 showMinedCardActionPanel 同一套模态纪律：
 // 点遮罩不关、只有「取消」与 Esc 能取消；面板内指针事件不冒泡到 document（否则被当成
 // 「点空白关弹窗」）；开着时声明 __fushiPopupModalDepth（宿主输入桥别抢 Esc）。
-// Both external entry points own one draft. Desktop overlay cannot receive
-// keyboard input, so its final text step uses the existing native editor.
+// 两个入口（改句子 / 调句子音频）共用这一份草稿。宿主接了 cardTextInput 时句子就在这张
+// 面板里改（createCardSentenceEditor），否则只带 {editSentence: true}，由宿主弹它的编辑框。
 function openCrossAppAudioPanel(idx, editSentence = false, hasAudio = true) {
     if (__fushiRootNode().querySelector('.crossapp-audio-panel')) return;
     const i18n = window.i18nCrossAppAudio || {};
@@ -4037,8 +4184,11 @@ function openCrossAppAudioPanel(idx, editSentence = false, hasAudio = true) {
     let settled = false;
     let player = null;
     let rafId = 0;
+    let sentence = null;
 
     const onKey = (e) => {
+        // 输入法组词中的 Esc 是取消候选，归输入法（keyCode 229 = 组词期间的按键）。
+        if (e.isComposing || e.keyCode === 229) return;
         if (e.key === 'Escape' || e.key === 'Esc') {
             // 面板自己吃掉 Esc：否则会冒泡到弹窗的关闭处理器，把整个查词窗一起关了。
             e.preventDefault();
@@ -4056,9 +4206,13 @@ function openCrossAppAudioPanel(idx, editSentence = false, hasAudio = true) {
         rafId = 0;
         if (player) player.dispose();
         player = null;
+        // 先还键盘再制卡：消息按序到宿主，制卡（截图、关窗）时前台已经交还原程序。
+        if (sentence) sentence.close();
         backdrop.remove();
-        if (ownsDocument) rootEl.classList.remove(CROSS_APP_AUDIO_OPEN_CLASS);
+        if (__fushiCrossAppPanelClose === finish) __fushiCrossAppPanelClose = null;
+        if (ownsDocument) rootEl.classList.remove(CROSS_APP_AUDIO_OPEN_CLASS, CROSS_APP_SENTENCE_OPEN_CLASS);
     }
+    __fushiCrossAppPanelClose = finish;
     ['click', 'mousedown', 'pointerdown', 'touchstart'].forEach((type) => {
         backdrop.addEventListener(type, (e) => { e.stopPropagation(); }, false);
     });
@@ -4070,24 +4224,51 @@ function openCrossAppAudioPanel(idx, editSentence = false, hasAudio = true) {
     });
     panel.appendChild(status);
     const draft = { slot: 'mine', editSentence };
+    // 确认制卡的几颗按钮：句子改空了就不许按（要不带例句就别改句子）。
+    const mineButtons = [];
+    const sentenceBlank = () => sentence !== null && draft.editSentence && !sentence.text().trim();
+    const refreshMineButtons = () => {
+        for (const button of mineButtons) button.disabled = sentenceBlank();
+    };
+    const addMineButton = (button) => {
+        mineButtons.push(button);
+        button.disabled = sentenceBlank();
+        return button;
+    };
+    if (window.__fushiPreMineSentenceEdit === true && fushiHasBridge('cardTextInput')) {
+        sentence = createCardSentenceEditor(refreshMineButtons);
+    }
     const schemes = (window.__fushiHeaderButtons || {}).schemes || {};
     const submit = async (overrides) => {
-        if (settled) return;
-        const request = draft.editSentence ? {...overrides, editSentence: true} : overrides;
+        if (settled || sentenceBlank()) return;
+        const request = !draft.editSentence ? overrides
+            : sentence ? {...overrides, editedSentence: sentence.text().trim()}
+                : {...overrides, editSentence: true};
         finish();
         await window.fushiPopupMineEntryByIndex(idx, request, draft.slot);
     };
     if (window.__fushiPreMineSentenceEdit === true) {
         const edit = el('button', {
             className: 'mined-action-btn ghost crossapp-edit-text',
-            onclick: () => { draft.editSentence = !draft.editSentence; paintEdit(); },
+            onclick: () => {
+                draft.editSentence = !draft.editSentence;
+                paintEdit();
+                if (!sentence) return;
+                if (draft.editSentence) sentence.open();
+                else sentence.close();
+            },
         });
         function paintEdit() {
             edit.setAttribute('aria-pressed', String(draft.editSentence));
             edit.textContent = (draft.editSentence ? '✓ ' : '') + window.i18nSentenceEdit;
+            if (!sentence) return;
+            sentence.field.style.display = draft.editSentence ? '' : 'none';
+            if (ownsDocument) rootEl.classList.toggle(CROSS_APP_SENTENCE_OPEN_CLASS, draft.editSentence);
+            refreshMineButtons();
         }
         paintEdit();
         panel.appendChild(edit);
+        if (sentence) panel.appendChild(sentence.field);
     }
     if (Object.keys(schemes).length) {
         const targets = el('div', {className: 'mined-action-actions'});
@@ -4127,18 +4308,19 @@ function openCrossAppAudioPanel(idx, editSentence = false, hasAudio = true) {
             await submit(crossAppAudioSkipOverrides());
         },
     });
-    if (hasAudio) actions.appendChild(skipBtn);
+    if (hasAudio) actions.appendChild(addMineButton(skipBtn));
     else {
         status.textContent = '';
-        actions.appendChild(el('button', {className: 'mined-action-btn filled',
-            textContent: i18n.mine || window.i18nSentenceEdit, onclick: () => submit({})}));
+        actions.appendChild(addMineButton(el('button', {className: 'mined-action-btn filled',
+            textContent: i18n.mine || window.i18nSentenceEdit, onclick: () => submit({})})));
     }
     panel.appendChild(actions);
 
     if (ownsDocument) rootEl.classList.add(CROSS_APP_AUDIO_OPEN_CLASS);
     __fushiThemedOverlayParent().appendChild(backdrop);
     document.addEventListener('keydown', onKey, true);
-    cancelBtn.focus();
+    if (sentence && draft.editSentence) sentence.open();
+    else cancelBtn.focus();
 
     if (!hasAudio) return;
     Promise.resolve()
@@ -4196,7 +4378,7 @@ function openCrossAppAudioPanel(idx, editSentence = false, hasAudio = true) {
         });
         actions.insertBefore(playBtn, cancelBtn);
         actions.insertBefore(resetBtn, cancelBtn);
-        actions.appendChild(mineBtn);
+        actions.appendChild(addMineButton(mineBtn));
 
         player = createCrossAppAudioPlayer(preview.audio, (isPlaying) => {
             playBtn.textContent = (isPlaying ? i18n.stop : i18n.play) || '';
@@ -4351,7 +4533,8 @@ function openCrossAppAudioPanel(idx, editSentence = false, hasAudio = true) {
             });
             observer.observe(wave);
         }
-        playBtn.focus();
+        // 正在改句子就别把光标从输入框里抢走。
+        if (!(sentence && draft.editSentence)) playBtn.focus();
     }
 }
 
@@ -4446,7 +4629,24 @@ async function runInPageMinedCardAction(
     } else if (!matches.length) {
         return { outcome: 'fallthrough', result: { ankiConnect: false, note: null } };
     }
-    const choice = await showMinedCardActionPanel(matches);
+    const choice = await showMinedCardActionPanel(matches, {
+        mainDefinition: {
+            dictionaries: mainDefinitionDictionariesFor(entryIndex),
+            run: async (note, request) => {
+                const args = {
+                    noteId: note.noteId,
+                    noteCollection: note.noteCollection,
+                    ...request,
+                };
+                if (request.undo !== true) {
+                    args.fields = await buildMinePayload(
+                        expression, reading, frequencies, pitches, rules, matched,
+                        entryIndex, popupSelectionText, miningOverrides);
+                }
+                return await __fushiPopupBridge.callHandler('swapMainDefinition', args);
+            },
+        },
+    });
     if (choice.action === 'overwrite') {
         const reply = await updateEntry(
             choice.note, expression, reading, frequencies, pitches, rules, matched,
@@ -8963,8 +9163,9 @@ window.fushiPopupScrollBy = function(dy) {
 
 // 查词弹窗的键盘快捷键（用户请求：「点那个加号的动作」要能用键盘触发）。
 // 实际覆盖面：app 内弹窗、浏览器扩展、以及 app 外**已获得焦点的剪贴板面板**。app 外的
-// 瞬态查词覆盖窗带 WS_EX_NOACTIVATE、永不接收键盘焦点（且 runner 无键盘转发），本监听在
-// 那个表面上收不到任何 keydown——不是没接线，是物理上到不了，别把它算进「都能用」。
+// 瞬态查词覆盖窗平时不拿键盘焦点（WS_EX_NOACTIVATE，runner 也不转发键盘），本监听在
+// 那个表面上收不到 keydown；只有制卡面板里改句子时才借到键盘（cardTextInput 桥），那时
+// 面板开着、本监听让位。别把那个表面算进「都能用」。
 // 制卡默认 Ctrl+Enter；app 外的裸 WebView2 表面由 popup_settings_injection
 // 注入 window.__fushiPopupKeyBindings 覆盖成用户在「快捷键」设置里配的绑定（dictionaryPopup
 // scope 的三个动作）。三种取值语义各不相同，别合并：
@@ -9015,6 +9216,8 @@ window.__fushiPopupKeyListener = function(e) {
     if (!e || e.isComposing || e.repeat) return;
     // 「选择音频源」菜单开着：按键归菜单（方向键 / Enter / Esc），弹窗动作不抢。
     if (window.__fushiAudioMenuOpen === true) return;
+    // 「改句子 / 调句子音频」面板开着：制卡只走面板里的按钮，底下词条的快捷键不抢。
+    if (__fushiCrossAppPanelClose) return;
     if (fushiPopupIsEditableTarget(e.target)) return;
     const action = fushiPopupKeyAction(e);
     if (!action) return;
@@ -12149,6 +12352,7 @@ function __fushiInSourceStrip(e) {
 window.renderPopup = function() {
     // 新的一次渲染 = 新的查词（或换了词条）：「有没有录到声音」重新问宿主。
     __fushiResetCrossAppAudioProbe();
+    __fushiDismissCrossAppPanel();
     // 目录菜单 / 搜索条 / 小地图属于上一轮结果。
     __fushiTocReset();
     // 有结果要替换已露出的加载指示器：先补足最短停留时间，再真正渲染（宿主等的

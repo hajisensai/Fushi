@@ -31,6 +31,7 @@ void main() {
     advancedMiningHandoff: true,
     sourceStrip: true,
     crossAppAudio: true,
+    cardTextInput: true,
   );
   const OverlayPopupBridgeHost nested = OverlayPopupBridgeHost(
     advancedMiningHandoff: false,
@@ -54,6 +55,7 @@ void main() {
       PopupBridge.sourceStripLookup,
       PopupBridge.crossAppAudioAvailable,
       PopupBridge.crossAppAudioPreview,
+      PopupBridge.cardTextInput,
     ]) {
       expect(desktop.supports(bridge), isTrue);
       expect(nested.supports(bridge), isFalse);
@@ -106,7 +108,8 @@ void main() {
     final Set<String> common = handled
         .where((String name) => nested.supports(PopupBridge.fromWire(name)!))
         .toSet();
-    expect(common, mac);
+    // 卡内改句子：Windows / macOS 的窗口能把键盘交给卡片，Linux 的不能。
+    expect(<String>{...common, PopupBridge.cardTextInput.wireName}, mac);
     expect(common, linux);
     await Future.wait(receipts);
     expect(replied, hasLength(handled.length));

@@ -69,6 +69,21 @@ int main() {
       !ShouldVetoOverlayActivation(false, overlay_style, false, false),
       "other windows on the platform thread (main window) are never vetoed");
 
+  passed &= Expect(ShouldHandleGlobalCardClick(true, false, false, false),
+                   "a plain card still reacts to clicks");
+  passed &= Expect(!ShouldHandleGlobalCardClick(true, false, false, true),
+                   "picking an IME candidate while editing must not dismiss");
+  passed &= Expect(!ShouldHandleGlobalCardClick(true, false, true, false),
+                   "a pinned card ignores outside clicks");
+  passed &= Expect(!ShouldHandleGlobalCardClick(true, true, false, false),
+                   "the context menu owns its own dismissal");
+  passed &= Expect(IsTextInputFocusLoss(WA_INACTIVE, true),
+                   "switching away while editing is a focus loss");
+  passed &= Expect(!IsTextInputFocusLoss(WA_ACTIVE, true),
+                   "becoming active is not a focus loss");
+  passed &= Expect(!IsTextInputFocusLoss(WA_INACTIVE, false),
+                   "handing the foreground back ourselves is not a focus loss");
+
   if (!passed) {
     std::cerr << "window_activation_policy_test FAILED\n";
     return 1;
