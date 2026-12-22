@@ -1,6 +1,6 @@
 # Fushi settings reference
 
-> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 1016 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
+> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 1019 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
 
 How to read this:
 
@@ -486,7 +486,7 @@ How to read this:
 | `video.playback.screenshot_directory` | Screenshot folder | 截图保存目录 | Screenshots and clips | action |  |  |  |
 | `video.playback.clip_export_video_bitrate` | Clip export video bitrate | 片段导出视频码率 | Screenshots and clips | number | 0 – 100000 | `0` | 0 = follow the source (the stream is copied when possible); any other value re-encodes the video at that bitrate |
 | `video.library.scrape_auto_backfill` | Auto-fill missing series info | 自动补齐缺失的作品资料 | Library and scraping | bool |  | `true` | Entering the video library scrapes entries that still have no confirmed identity. Turn off to stop all background metadata downloads. |
-| `video.library.metadata_primary_provider` | Primary metadata source | 主资料源 | Library and scraping | choice | `anidb`, `mal`, `tmdb` | `anidb` | The other source is used as a fallback when the primary source has no exact match or is unavailable. |
+| `video.library.metadata_primary_provider` | Primary metadata source | 主资料源 | Library and scraping | choice | `anidb`, `mal`, `tmdb`, `bangumi` | `anidb` | The other source is used as a fallback when the primary source has no exact match or is unavailable. |
 | `video.library.metadata_locale` | Metadata language | 资料语言 | Library and scraping | text |  |  | Preferred language for TMDB fallback and supplementary details. MAL uses the titles and text supplied by MAL. |
 | `video.library.video_metadata_max_covers` | Covers kept per work | 每部作品保留的封面数 | Library and scraping | number | 0.0 – 30.0 | `10.0` | 0 = unlimited. Best-rated images are kept in the order: metadata language, original language, English, textless. |
 | `video.library.video_metadata_max_backdrops` | Backdrops kept per work | 每部作品保留的背景图数 | Library and scraping | number | 0.0 – 30.0 | `10.0` | 0 = unlimited. Best-rated images are kept in the order: metadata language, original language, English, textless. |
@@ -543,6 +543,7 @@ How to read this:
 | `music.lyrics_font_scale` | Lyrics text size | 歌词字号 | Lyrics › Lyrics › Layout | number | 70.0 – 160.0 | `100.0` |  |
 | `music.lyrics_align` | Alignment | 对齐 | Lyrics › Lyrics › Layout | choice | `start`, `center` | `start` | Left keeps duet lines on their singer's side |
 | `music.lyrics_inactive_lines` | Other lines | 非当前行 | Lyrics › Lyrics › Layout | choice | `clear`, `blur`, `hidden` | `blur` | How the lines around the current one look (MV page too); blur turns clear with high contrast or reduced motion |
+| `music.lyrics_line_sweep` | Progressive line highlight | 整行渐进填色 | Lyrics › Lyrics › Layout | bool |  | `true` | For line-timed lyrics only. Turn off to highlight the whole line at once. |
 | `music.lyrics_syllable_highlight` | Word-by-word highlight | 逐字高亮 | Lyrics › Lyrics › Layout | bool |  | `true` | When lyrics have word timing, light up each word as it is sung; off lights the whole line at once |
 | `music.desktop_lyrics` | Desktop lyrics | 桌面歌词 | Lyrics › Lyrics › Elsewhere | bool |  | `false` | Show the current lyric line in a floating always-on-top window while music plays |
 | `music.lyrics_media_session` | Lyrics on the lock screen | 锁屏显示歌词 | Lyrics › Lyrics › Elsewhere | bool |  | `true` | Show the current line as the subtitle of the media notification and lock screen |
@@ -756,6 +757,7 @@ How to read this:
 | `card_creation.anki.gal_mining_audio_mode` | Game card sentence audio | 游戏卡片句子音频 | Card media › Card media | choice | `auto`, `maxLength`, `fixedLength`, `off` | `auto` | For games without voice acting only background music can be captured. Limit its length or skip it. The game's own voice files are never trimmed. · *only on windows* |
 | `card_creation.anki.gal_mining_audio_seconds` | Game card audio length | 游戏卡片音频时长 | Card media › Card media | number | 1.0 – 60.0 | `8.0` | Used by Max length and Fixed length. Fixed length pads shorter audio with silence. · *only on windows* |
 | `models.tts_fallback_voice` | Fallback voice | 兜底声音 | Pronunciation fallback | action |  |  | Voice used to generate word audio when none is found |
+| `models.tts_fallback_languages` | Fallback voices by language | 按语言指定兜底声音 | Pronunciation fallback | action |  |  | Language choices take priority. Unknown or unassigned languages use the general setting. Missing presets must be reselected. |
 | `models.tts_fallback_speed` | Fallback voice speed | 兜底发音倍速 | Pronunciation fallback | number | 0.25 – 3.0 | `1.0` | Playback speed of TTS word pronunciations (pitch preserved), independent of audiobook speed. |
 | `card_creation.anki.cli.fetch` | Refresh decks & note types | 刷新牌组与笔记类型 | Anki › Anki | action |  |  | After creating or renaming a deck or note type in Anki, tap here to refresh. |
 | `card_creation.anki.cli.create_lapis` | Create and use Lapis | 创建并选用 Lapis | Anki › Anki | action |  |  | Adds the Lapis note type and a Lapis deck to Anki, then selects them as the mining target. |
@@ -1073,6 +1075,7 @@ How to read this:
 | `system.updates.novelExtension` | Notify about novel plugin updates | 小说插件更新提醒 | Notifications | bool |  | `true` | Alert when an installed novel plugin has a newer version in its repository. |
 | `system.updates.appRelease` | Notify about app releases | 应用新版提醒 | Notifications | bool |  | `true` | Alert when a newer Fushi release is available. |
 | `system.updates.system_notifications` | System notifications | 系统通知 | Notifications | bool |  | `false` | Also send a system notification. Turning this off keeps the in-app badge. |
+| `system.review_app_badge` | Show remaining cards on the app icon | 在应用图标上显示待复习数 | Notifications | bool |  | `false` | Shows new, learning and due cards in the current review library. Allow badges in iOS notification settings. |
 | `system.updates.feedback_replies` | Notify me of feedback replies | 反馈有新回复时通知我 | Notifications | bool |  | `true` | Check in the background for new replies to feedback sent from this device |
 | `system.desktop_close_to_tray` | Minimize to tray when closing | 关闭窗口时最小化到托盘 | Background tasks | bool |  | `false` | The close button and Alt+F4 keep Fushi running in the notification area. Quit from the tray icon menu. · *only on windows* |
 | `system.updates.video_library_auto_update` | Auto-add new episodes to the video library | 自动补齐媒体库新集 | Background tasks | bool |  | `true` | Every few hours, checks online-source titles and media server shows and adds newly released episodes. |

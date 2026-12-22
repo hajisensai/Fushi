@@ -13,7 +13,7 @@
   "windows",
   "macos"
  ],
- "count": 1016,
+ "count": 1019,
  "settings": [
   {
    "key": "appearance.language",
@@ -12190,6 +12190,13 @@
       "en": "TMDB",
       "zh-CN": "TMDB"
      }
+    },
+    {
+     "value": "bangumi",
+     "label": {
+      "en": "Bangumi",
+      "zh-CN": "Bangumi"
+     }
     }
    ],
    "default": "anidb"
@@ -13272,6 +13279,24 @@
     }
    ],
    "default": "blur"
+  },
+  {
+   "key": "music.lyrics_line_sweep",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Progressive line highlight",
+    "zh-CN": "整行渐进填色"
+   },
+   "path": {
+    "en": "Music › Lyrics › Lyrics › Layout",
+    "zh-CN": "音乐 › 歌词 › 歌词 › 排版"
+   },
+   "description": {
+    "en": "For line-timed lyrics only. Turn off to highlight the whole line at once.",
+    "zh-CN": "仅用于带行时间的歌词。关闭后整句一起点亮。"
+   },
+   "default": true
   },
   {
    "key": "music.lyrics_syllable_highlight",
@@ -17544,6 +17569,36 @@
     {
      "name": "value",
      "help": "system（系统语音，默认）| none（不使用 TTS 兜底）| 朗读声音预设 id（fushi_cli voice ls 查）；不给 = 只读当前值",
+     "required": false
+    }
+   ]
+  },
+  {
+   "key": "models.tts_fallback_languages",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Fallback voices by language",
+    "zh-CN": "按语言指定兜底声音"
+   },
+   "path": {
+    "en": "Card creation › Pronunciation fallback",
+    "zh-CN": "制卡 › 发音兜底"
+   },
+   "description": {
+    "en": "Language choices take priority. Unknown or unassigned languages use the general setting. Missing presets must be reselected.",
+    "zh-CN": "指定语言优先使用对应声音。未知或未指定的语言沿用通用设置，预设缺失时请重新选择。"
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "language",
+     "help": "内容语言标签，如 en-US、ja；同一主语言共用声音",
+     "required": true
+    },
+    {
+     "name": "value",
+     "help": "system | none | 本机朗读声音预设 ID（可加 preset: 前缀）| inherit（清除该语言设置）；省略只读",
      "required": false
     }
    ]
@@ -22325,6 +22380,24 @@
    "description": {
     "en": "Also send a system notification. Turning this off keeps the in-app badge.",
     "zh-CN": "同时发送系统通知。关掉后仍保留应用内红点。"
+   },
+   "default": false
+  },
+  {
+   "key": "system.review_app_badge",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Show remaining cards on the app icon",
+    "zh-CN": "在应用图标上显示待复习数"
+   },
+   "path": {
+    "en": "System and about › Notifications",
+    "zh-CN": "系统与关于 › 通知"
+   },
+   "description": {
+    "en": "Shows new, learning and due cards in the current review library. Allow badges in iOS notification settings.",
+    "zh-CN": "显示当前复习库今天剩余的新卡、学习中和到期卡总数。需在 iOS 通知设置中允许标记。"
    },
    "default": false
   },
