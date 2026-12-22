@@ -346,7 +346,7 @@ qBittorrent 里没有的租约是删任务时没摘干净留下的悬空租约�
 - 服务停着：`fushi_server backup create -o /backup/fushi.zip`。
 - 服务在跑：`fushi_server ctl backup create [--no-documents]` 在后台生成到 `<data>/backups/`，
   `ctl backup ls` 看进度，下载走 `GET /api/admin/backups/<name>`（admin_token 鉴权），
-  `ctl backup rm <name>` 删除。`ctl backup run` 立即跑一次自动备份，`ctl backup schedule` 看计划与状态，
+  `ctl backup rm <name> --yes` 删除。`ctl backup run` 立即跑一次自动备份，`ctl backup schedule` 看计划与状态，
   `ctl backup schedule '{"interval":"weekly","time":"03:30"}'` 改计划（也可在 WebUI「备份」页改）。
 - 还原（先停服）：`fushi_server backup restore fushi.zip --yes`。当前数据目录的内容整体挪到
   `<data_dir>.pre-restore-<时间>/`、配置存成 `<配置>.pre-restore-<时间>`，都不删除；包里配置的
@@ -387,10 +387,10 @@ WebUI「备份」页、`ctl backup schedule`、`fushi_server backup status` 都�
 
 ```
 fushi_server ctl status | logs | p2p
-fushi_server ctl pairing [ls] | revoke <peerId> | owner <peerId> on|off   已配对设备 / 标记「我的设备」
+fushi_server ctl pairing [ls] | revoke <peerId> --yes | owner <peerId> on|off   已配对设备 / 标记「我的设备」
 fushi_server ctl pairing link                                         出一次性配对链接（对端 `fushi_cli peer pair <链接> --yes`）
-fushi_server ctl lib [ls] | add <path> [--kind video|book|manga|audiobook] [--id x] | rm <id> [--purge]
-fushi_server ctl lib contents [ls] | contents rm book|video <id>   服务端提供给配对设备的全部内容与来源；只能删设备推送的
+fushi_server ctl lib [ls] | add <path> [--kind video|book|manga|audiobook] [--id x] | rm <id> [--purge --yes]
+fushi_server ctl lib contents [ls] | contents rm book|video <id> --yes   服务端提供给配对设备的全部内容与来源；只能删设备推送的
 fushi_server ctl scan [--prune|--no-prune]                             后台扫描，回包带 taskId
 fushi_server ctl tasks [ls] | get <taskId>                            后台动作（扫描 / 补刮 / AI 识别 / 拉模型）的状态与终态；只在进程内，重启后清空
   终态口径（四个动作同一张表，按结果对象判、不只看有没有抛）：被取消 → failed `cancelled`；有出错 / 被跳过没真正跑、
@@ -398,13 +398,13 @@ fushi_server ctl tasks [ls] | get <taskId>                            后台动�
   扫描一个条目都没处理成、拉完模型仍未就绪）；干净跑完只是没有收获 → succeeded（AI 没认出来 = `not identified`）；
   有成功也有出错 → succeeded，summary 带出错数（扫描是 `errors N`），明细在 result。补刮总闸 `scan_scrape` 关着 = failed。
   补刮撞上在跑的刮削批次时任务保持 running，等门空了、它自己的那一轮跑完才进终态；补刮 result.pending 是这一批跑完之后的数。
-fushi_server ctl dl [ls] | cancel|retry|rm <id> | subtitles <id>（该任务的字幕行：来源 / 语言 / 原文件名 / 落盘路径 / 错误）
+fushi_server ctl dl [ls] | cancel|retry <id> | rm <id> --yes | subtitles <id>（该任务的字幕行：来源 / 语言 / 原文件名 / 落盘路径 / 错误）
 fushi_server ctl dl add --title t (<magnet> | --magnet m | --torrent <路径|URL>)
                   [--select <正则>]... [--index n]... [--year y]
                   [--provider anidb|mal|tmdb --external-id id] [--media-kind movie|tv]
                   [--subtitle-policy none|bestEffort|required]
 fushi_server ctl dl add --torrent <路径|URL> --list-files  只列 .torrent 文件（下标 / 大小 / 路径），不投递
-fushi_server ctl sub [ls] | add '<json>' | check [id] | enable|disable|rm <id>
+fushi_server ctl sub [ls] | add '<json>' | check [id] | enable|disable <id> | rm <id> --yes
 fushi_server ctl models [ls] | pull <ja|…|ocr|ocr:key>
 fushi_server ctl anki [status] | sync | login --user u（密码读 stdin / FUSHI_ANKI_PASSWORD）| …
 fushi_server ctl srs [status] | profiles | add|remove|default <uid> | off | sync [<uid>]
@@ -412,20 +412,24 @@ fushi_server ctl srs ankiconnect on|off                  AnkiConnect 监听开�
 fushi_server ctl srs config '<json>'                     其余复习库配置，同 PUT /api/admin/srs，如 '{"ankiConnect":{"bind":"0.0.0.0","apiKey":"…"}}'
 fushi_server ctl upload <文件…> --lib <id> [--path 目录]   分块断点续传（传完 scan）
 fushi_server ctl logs -f                                 跟随日志
-fushi_server ctl raw <METHOD> /api/admin/... ['<json>']   直调任意 admin 接口
+fushi_server ctl raw <METHOD> /api/admin/... ['<json>']   直调任意 admin 接口（DELETE 要加 --yes）
 
 # 经互联接口（admin 以 host 身份代调 /api/admin/host/*，配对路由除外）
 fushi_server ctl books|videos|audiobooks|dict|metadata [ls]   （books / videos ls 可加 --grep 子串）
 fushi_server ctl books progress <key> [--set '<json>']   videos position|playback <id> …
-fushi_server ctl videos rm <id>
+fushi_server ctl videos rm <id> --yes
 fushi_server ctl videos subtitle clear <id> [--which primary|secondary|all] [--all-sidecars]
 fushi_server ctl videos subtitle backfill <id> [--lang ja]   立即补字幕（见下文「在线字幕来源」）
 fushi_server ctl scrape pending | sweep | ai-identify <id> | search <bookUid> -q 词
                   | identify <bookUid> --provider anidb|mal|tmdb --external-id <id>
 fushi_server ctl jobs submit asr <音频> -l ja -o out.srt   在运行中的服务上转录
 fushi_server ctl assistant start --feature f | show <id> --wait | act <id> '<json>'
-fushi_server ctl host <METHOD> <互联路径> ['<json>']       直调任意互联接口
+fushi_server ctl host <METHOD> <互联路径> ['<json>']       直调任意互联接口（DELETE 要加 --yes）
 ```
+
+不能恢复的删除一律要 `--yes`，没给就按用法错误退出（64）、不发请求：删推送内容、备份、档案、词典、任务、下载、
+订阅、单向进度，吊销设备（含离线的 `sync forget <url>`），`lib rm --purge`、`anki logout --discard-unsynced`、
+`srs retained delete`，以及 `raw` / `host` 的 `DELETE`。只移除库根（不带 `--purge`）能原样加回来，不用加。
 
 地址按配置的 `admin_bind` / `admin_port` / `tls` 推本机地址（通配 bind 换回环），token 读
 `admin_token`；TLS 下按数据目录里服务端证书的指纹钉扎。远程用 `--url` / `--token` /
@@ -786,7 +790,7 @@ DB 的 `dictionary_history` / `search_history_items`）。`/api/capabilities` �
 ```
 fushi_server dict ls [--json]
 fushi_server dict add <yomitan.zip> [--json]   # 同名视为更新，保留排序与隐藏设置
-fushi_server dict rm <词典名> [--json]
+fushi_server dict rm <词典名> --yes [--json]
 ```
 
   离线改动在 serve 重启后进引擎。退出码：用法错 64、词典包 / 配置不存在 66、原生库不可用 69、导入失败 1。

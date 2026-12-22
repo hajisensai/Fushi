@@ -49,6 +49,7 @@ class _RetainedDelete extends CtlCommandSpec {
         serverUsage: '--yes',
         configure: _configureYes,
         build: _buildRetainedDelete,
+        deletion: CtlDeletion.irreversible,
         localizedRender: _renderRetainedDelete,
       );
 }
@@ -532,20 +533,11 @@ CtlRequestSpec _buildRetained(CtlCommandContext c) {
   return const CtlRequestSpec.get('$_root/retained');
 }
 
-CtlRequestSpec _buildRetainedDelete(CtlCommandContext c) {
-  if (!c.flag('yes')) {
-    throw CtlUsageError(
-      c.text(
-        '删除旧版本保留副本不可撤销（之后不能再退回旧版本，彻底清除过的内容的原文随之消失），确认请加 --yes',
-        'Deleting the retained copy cannot be undone (no way back to the old version, including the original text of purged content). Add --yes to confirm',
-      ),
+CtlRequestSpec _buildRetainedDelete(CtlCommandContext c) =>
+    const CtlRequestSpec.post(
+      '$_root/retained/delete',
+      body: <String, Object?>{'confirm': true},
     );
-  }
-  return const CtlRequestSpec.post(
-    '$_root/retained/delete',
-    body: <String, Object?>{'confirm': true},
-  );
-}
 
 CtlRequestSpec _buildConflicts(CtlCommandContext c) => _get(c, 'conflicts');
 

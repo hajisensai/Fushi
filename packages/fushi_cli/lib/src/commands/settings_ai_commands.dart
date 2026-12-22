@@ -212,9 +212,6 @@ CtlRequestSpec _buildSet(CtlCommandContext context) {
 
 CtlRequestSpec _buildRm(CtlCommandContext context) {
   final String ref = context.positional(0, 'id|名字');
-  if (!context.flag('yes')) {
-    throw const CtlUsageError('删除 AI 提供商是破坏性操作，确认请加 --yes');
-  }
   return CtlRequestSpec.delete(
     _providerPath(ref),
     query: const <String, String>{'confirm': 'true'},

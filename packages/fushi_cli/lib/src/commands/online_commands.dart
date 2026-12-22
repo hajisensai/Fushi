@@ -346,10 +346,6 @@ String _kind(CtlCommandContext context) {
   return kind;
 }
 
-void _requireYes(CtlCommandContext context, String what) {
-  if (!context.flag('yes')) throw CtlUsageError('$what 需要 --yes 确认');
-}
-
 /// 路径段编码（源 id / 扩展 id 可能含 `/` `:` 等字符）。
 String _seg(String raw) => Uri.encodeComponent(raw);
 
@@ -383,7 +379,6 @@ CtlRequestSpec _buildRepo(CtlCommandContext context) {
       );
     case 'rm':
       final String url = context.positional(1, 'url');
-      _requireYes(context, '删除仓库');
       return CtlRequestSpec.delete(
         '/api/admin/extensions/repos',
         query: <String, String>{'kind': kind, 'url': url, 'confirm': 'true'},
@@ -526,7 +521,6 @@ void _configureExtRm(ArgParser parser) {
 CtlRequestSpec _buildExtRm(CtlCommandContext context) {
   final String id = context.positional(0, 'id');
   final String kind = _kind(context);
-  _requireYes(context, '卸载扩展');
   return CtlRequestSpec.delete(
     '/api/admin/extensions/${_seg(id)}',
     query: <String, String>{
@@ -776,13 +770,11 @@ CtlRequestSpec _buildMangaDl(CtlCommandContext context) {
       return CtlRequestSpec.post('$_mangaDl/${job()}/retry');
     case 'rm':
       final String id = job();
-      _requireYes(context, '删除下载任务');
       return CtlRequestSpec.delete(
         '$_mangaDl/$id',
         query: const <String, String>{'confirm': 'true'},
       );
     case 'clear':
-      _requireYes(context, '清除已结束的任务');
       return const CtlRequestSpec.delete(
         _mangaDl,
         query: <String, String>{'finished': 'true', 'confirm': 'true'},
@@ -857,7 +849,6 @@ CtlRequestSpec _buildAnimeDl(CtlCommandContext context) {
       return CtlRequestSpec.post('$_animeDl/${task()}/resume');
     case 'rm':
       final String id = task();
-      _requireYes(context, '删除剧集下载任务');
       return CtlRequestSpec.delete(
         '$_animeDl/$id',
         query: <String, String>{
@@ -1002,7 +993,6 @@ void _configureSourceClearData(ArgParser parser) {
 CtlRequestSpec _buildSourceClearData(CtlCommandContext context) {
   final String path = _workPath(context, 'data');
   final String kind = _kind(context);
-  _requireYes(context, '清除源数据');
   return CtlRequestSpec.delete(
     path,
     query: <String, String>{'kind': kind, 'confirm': 'true'},

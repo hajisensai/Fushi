@@ -147,7 +147,6 @@ CtlRequestSpec _buildDiscAdd(CtlCommandContext c) => CtlRequestSpec.post(
 
 CtlRequestSpec _buildDiscRm(CtlCommandContext c) {
   final String uid = c.positional(0, 'discUid');
-  if (!c.flag('yes')) throw const CtlUsageError('从曲库移除光盘请加 --yes');
   return CtlRequestSpec(
     'DELETE',
     '$_root/discs/${_enc(uid)}',
@@ -221,7 +220,6 @@ CtlRequestSpec _buildPluginDisable(CtlCommandContext c) => CtlRequestSpec.put(
 
 CtlRequestSpec _buildPluginRm(CtlCommandContext c) {
   final String id = c.positional(0, 'pluginId');
-  if (!c.flag('yes')) throw const CtlUsageError('卸载插件请加 --yes');
   return CtlRequestSpec(
     'DELETE',
     '$_root/plugins/${_enc(id)}',

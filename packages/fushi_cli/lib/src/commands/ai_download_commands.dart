@@ -84,6 +84,8 @@ const CtlCommandGroup aiDownloadCommandGroup = CtlCommandGroup(
       summary: '关闭会话（释放 app 内资源）',
       usage: '<sessionId>',
       build: _buildClose,
+      // 关会话只释放 app 内资源，不删数据。
+      deletion: CtlDeletion.recoverable,
       render: _renderClosed,
     ),
   ],

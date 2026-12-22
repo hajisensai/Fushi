@@ -45,7 +45,7 @@ const List<CtlCommandGroup> _hostCommands = <CtlCommandGroup>[
         name: 'rm',
         summary: '移除视频',
         summaryEn: 'Remove a video',
-        usage: '<id>',
+        usage: '<id> --yes',
         build: _videoRemove,
       ),
       CtlCommandSpec(
@@ -68,6 +68,8 @@ const List<CtlCommandGroup> _hostCommands = <CtlCommandGroup>[
         summaryEn: 'Clear subtitles',
         usage: '<id> [--which primary|secondary|all] [--all-sidecars]',
         build: _videoClear,
+        // 只清选择，外挂字幕改名备份，不删文件。
+        deletion: CtlDeletion.recoverable,
       ),
       CtlCommandSpec(
         name: 'subtitle backfill',
@@ -288,6 +290,8 @@ const List<CtlCommandGroup> _hostCommands = <CtlCommandGroup>[
         summaryEn: 'Stop a session',
         usage: '<id>',
         build: _assistantStop,
+        // 结束会话，不删用户数据。
+        deletion: CtlDeletion.recoverable,
       ),
     ],
   ),
@@ -296,11 +300,13 @@ const List<CtlCommandGroup> _hostCommands = <CtlCommandGroup>[
     commands: <CtlCommandSpec>[
       CtlCommandSpec(
         name: '',
-        summary: '直调任意互联接口',
-        summaryEn: 'Call an interconnect endpoint directly',
-        usage: "<GET|POST|PUT|DELETE> <互联路径，如 library/books> ['<json>']",
+        summary: '直调任意互联接口（DELETE 要加 --yes）',
+        summaryEn:
+            'Call an interconnect endpoint directly (DELETE needs --yes)',
+        usage:
+            "<GET|POST|PUT|DELETE> <互联路径，如 library/books> ['<json>'] [--yes]",
         usageEn:
-            "<GET|POST|PUT|DELETE> <interconnect path, e.g. library/books> ['<json>']",
+            "<GET|POST|PUT|DELETE> <interconnect path, e.g. library/books> ['<json>'] [--yes]",
         build: _host,
       ),
     ],

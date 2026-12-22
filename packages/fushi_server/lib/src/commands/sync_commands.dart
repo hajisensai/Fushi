@@ -608,7 +608,14 @@ class SyncModule extends CliModule {
       ),
     );
     addJsonFlag(sync.addCommand('peers'));
-    sync.addCommand('forget');
+    sync
+        .addCommand('forget')
+        .addFlag(
+          'yes',
+          abbr: 'y',
+          negatable: false,
+          help: tr('确认删除这份配对凭据', 'confirm deleting this pairing'),
+        );
   }
 
   @override
@@ -621,7 +628,7 @@ sync pull <url> [--fingerprint <sha256>] [--allow-http] [--push] [--no-stats] [-
     凭据取已配对记录，或环境变量 $kSyncTokenEnv。只覆盖聚合维度（书 / 视频 / 合集
     的互联同步编排在 app 侧，服务端没有）。serve 也在跑且本机同时是该 host 的对端时，
     两个进程会并发写统计表，建议先停 serve 或改在 app 侧发起。
-sync peers [--json] | sync forget <url>''',
+sync peers [--json] | sync forget <url> --yes''',
     '''
 sync pair <https://host:port> --fingerprint <sha256>
     Pair with another host as this server (approve on the host; when a PIN is needed it is read from stdin)
@@ -630,7 +637,7 @@ sync pull <url> [--fingerprint <sha256>] [--allow-http] [--push] [--no-stats] [-
     Credentials come from the paired record or the environment variable $kSyncTokenEnv. Only the aggregate dimensions are covered (books / videos / collections:
     their interconnect sync orchestration lives in the app, not in the server). If serve is also running and this machine is also a peer of that host,
     the two processes write the stats table concurrently; stop serve first or run it from the app side.
-sync peers [--json] | sync forget <url>''',
+sync peers [--json] | sync forget <url> --yes''',
   );
 
   @override
@@ -676,7 +683,7 @@ sync peers [--json] | sync forget <url>''',
         if (sub!.rest.length != 1) {
           return io.fail(
             kExitUsage,
-            tr('用法: sync forget <url>', 'Usage: sync forget <url>'),
+            tr('用法: sync forget <url> --yes', 'Usage: sync forget <url> --yes'),
           );
         }
         final Uri? url = normalizeSyncPeerUrl(sub.rest.single);
@@ -688,6 +695,9 @@ sync peers [--json] | sync forget <url>''',
               'Not a valid host root URL: ${sub.rest.single}',
             ),
           );
+        }
+        if (!sub.flag('yes')) {
+          return io.fail(kExitUsage, irreversibleDeleteRefusal(tr));
         }
         return ctx.withRuntime((ServerRuntime rt) async {
           final bool removed = await SyncPeerCredentialStore.under(

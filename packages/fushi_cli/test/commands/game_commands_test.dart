@@ -352,7 +352,7 @@ void main() {
         'confirm': true,
       });
       expect(
-        _build('events-clear', <String>[]).path,
+        _build('events-clear', <String>['--yes']).path,
         '/api/admin/game/events/clear',
       );
     });
@@ -486,7 +486,7 @@ void main() {
         <String, Object?>{'candidate': 'nextmoe:nm12'},
       );
       expect(
-        _build('source-remove', <String>['g1', 'nextmoe']).path,
+        _build('source-remove', <String>['g1', 'nextmoe', '--yes']).path,
         '/api/admin/game/games/g1/sources/nextmoe',
       );
     });
@@ -512,7 +512,11 @@ void main() {
         _build('sources', <String>['g1']).path,
         '/api/admin/game/games/g1/sources',
       );
-      final CtlRequestSpec rm = _build('source-remove', <String>['g1', 'bgm']);
+      final CtlRequestSpec rm = _build('source-remove', <String>[
+        'g1',
+        'bgm',
+        '--yes',
+      ]);
       expect(rm.method, 'DELETE');
       expect(rm.path, '/api/admin/game/games/g1/sources/bgm');
       expect(() => _build('source-remove', <String>['g1', 'x']), _usageError());
