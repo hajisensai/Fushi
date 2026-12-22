@@ -46,9 +46,11 @@ final AiProviderConfig _provider = AiProviderConfig(
 class _Gen {
   int calls = 0;
   final List<String?> titles = <String?>[];
+  final List<String> snippets = <String>[];
   Completer<AiMusicVisualizerTheme?>? gate;
   AiMusicVisualizerTheme? Function() next = () => _theme(0x101010);
   AiChatFailure? error;
+  Error? fatalError;
 
   Future<AiMusicVisualizerTheme?> call({
     required AiProviderConfig provider,
@@ -58,9 +60,32 @@ class _Gen {
   }) async {
     calls++;
     titles.add(title);
+    snippets.add(lyricsSnippet);
     if (gate != null) return gate!.future;
+    if (fatalError != null) throw fatalError!;
     if (error != null) throw error!;
     return next();
+  }
+}
+
+class _FailingStore extends LyricVisualizerAiThemeStore {
+  _FailingStore({this.failLoad = false});
+
+  bool failLoad;
+  bool failSave = false;
+
+  @override
+  Future<LyricVisualizerAiThemeRecord> load(String trackUid) async {
+    if (failLoad) throw const FileSystemException('disk read failed');
+    return LyricVisualizerAiThemeRecord.empty;
+  }
+
+  @override
+  Future<void> save(
+    String trackUid,
+    LyricVisualizerAiThemeRecord record,
+  ) async {
+    if (failSave) throw const FileSystemException('disk full');
   }
 }
 
@@ -278,6 +303,59 @@ void main() {
       expect(c.track!.uid, 'b');
       expect(c.current, isNull);
       expect((await store.load('a')).current, _theme(7));
+    });
+
+    test(
+      'BUG-6312：生成器抛 StateError 或落盘抛 FileSystemException 时不卡在 generating 且可重试',
+      () async {
+        final _Gen gen = _Gen()
+          ..fatalError = StateError('unexpected parser crash');
+        final _FailingStore failingStore = _FailingStore();
+        final LyricVisualizerAiThemeController c =
+            LyricVisualizerAiThemeController(
+              resolveProvider: () => _provider,
+              autoGenerate: () => false,
+              aiEnabled: () => true,
+              store: failingStore,
+              generator: gen.call,
+              nowMs: () => 42,
+            );
+        addTearDown(c.dispose);
+        await c.attach(a);
+
+        expect(await c.generate(), isFalse);
+        expect(c.status, LyricVisualizerAiThemeStatus.failed);
+        expect(c.failure, 'unexpected');
+
+        // 落盘失败同样解锁并进 failed，随后恢复磁盘可立即重试成功。
+        gen.fatalError = null;
+        failingStore.failSave = true;
+        expect(await c.generate(), isFalse);
+        expect(c.status, LyricVisualizerAiThemeStatus.failed);
+        expect(c.failure, 'unexpected');
+
+        failingStore.failSave = false;
+        expect(await c.generate(), isTrue);
+        expect(c.status, LyricVisualizerAiThemeStatus.idle);
+        expect(c.current, _theme(0x101010));
+      },
+    );
+
+    test('BUG-6312：attach 读缓存抛异常时不卡在 loading', () async {
+      final _Gen gen = _Gen();
+      final _FailingStore failingStore = _FailingStore(failLoad: true);
+      final LyricVisualizerAiThemeController c =
+          LyricVisualizerAiThemeController(
+            resolveProvider: () => _provider,
+            autoGenerate: () => true,
+            aiEnabled: () => true,
+            store: failingStore,
+            generator: gen.call,
+          );
+      addTearDown(c.dispose);
+      await c.attach(a);
+      expect(c.status, LyricVisualizerAiThemeStatus.failed);
+      expect(gen.calls, 0);
     });
   });
 

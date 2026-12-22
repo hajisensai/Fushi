@@ -115,6 +115,7 @@
   "ai_error_relay_unavailable": "Dit apparaat kan geen interconnect-hosts bereiken voor AI",
   "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "API-sleutel werd geweigerd",
+  "ai_error_unexpected": "Something went wrong. See the error log for details",
   "ai_error_unsupported_protocol": "Het protocol van deze provider heeft geen transcriptie-endpoint (gebruik een OpenAI-compatibele provider)",
   "ai_feature_acquire": "AI-download",
   "ai_feature_acquire_summary": "Vertel de AI wat je wilt — video's, of boeken, manga en games in Bladeren › Ontdekken. Het verzoek wordt geanalyseerd en passende werken en versies worden gekozen; video's worden daarna gedownload of geabonneerd, bij andere media is voor elke download jouw bevestiging nodig.",

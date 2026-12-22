@@ -115,6 +115,7 @@
   "ai_error_relay_unavailable": "本機無法經互聯使用主機的 AI",
   "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "API Key 被拒絕",
+  "ai_error_unexpected": "Something went wrong. See the error log for details",
   "ai_error_unsupported_protocol": "這個提供商的協議沒有語音轉錄介面（請用 OpenAI 相容協議的提供商）",
   "ai_feature_acquire": "AI 下載",
   "ai_feature_acquire_summary": "跟 AI 說想要甚麼：影片，或在「瀏覽 › 發現」裡的小說、漫畫、遊戲。它解析你的要求、在相符的作品與版本裡選擇；影片隨後下載或訂閱，其他媒體每次下載由你確認。",

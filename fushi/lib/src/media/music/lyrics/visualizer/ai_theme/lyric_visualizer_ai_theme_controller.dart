@@ -24,6 +24,7 @@ import 'package:fushi/src/media/music/lyrics/visualizer/ai_theme/lyric_visualize
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_theme.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// 要生成主题的那首歌。
 @immutable
@@ -176,7 +177,18 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
     _status = _inFlight.contains(track.uid)
         ? LyricVisualizerAiThemeStatus.generating
         : LyricVisualizerAiThemeStatus.loading;
-    final LyricVisualizerAiThemeRecord loaded = await _store.load(track.uid);
+    final LyricVisualizerAiThemeRecord loaded;
+    try {
+      loaded = await _store.load(track.uid);
+    } on Object catch (e, stack) {
+      ErrorLogService.instance.log('LyricVisualizerAiTheme.load', e, stack);
+      if (_track?.uid != track.uid) return;
+      _set(() {
+        _failure = 'unexpected';
+        _status = LyricVisualizerAiThemeStatus.failed;
+      });
+      return;
+    }
     if (_disposed || _track?.uid != track.uid) return;
     _set(() {
       _record = loaded;
@@ -211,38 +223,28 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
       _status = LyricVisualizerAiThemeStatus.generating;
       _failure = null;
     });
-    AiMusicVisualizerTheme? theme;
     String? failure;
     try {
-      theme = await _generator(
+      final AiMusicVisualizerTheme? theme = await _generator(
         provider: provider,
         title: track.title,
         artist: track.artist,
         lyricsSnippet: aiVisualizerLyricsSnippet(track.timeline),
       );
-      if (theme == null) failure = 'empty';
+      if (theme != null) {
+        await _keep(track.uid, theme);
+        return true;
+      }
+      failure = 'empty';
     } on AiChatFailure catch (e) {
       failure = e.message;
+    } on Object catch (e, stack) {
+      // 生成 / 落盘的任何失败都要收口成 failed：漏出去的话 [_status] 一直停在
+      // generating，面板转圈、按钮不能再点（BUG-6312）。
+      ErrorLogService.instance.log('LyricVisualizerAiTheme.generate', e, stack);
+      failure = 'unexpected';
     } finally {
       _inFlight.remove(track.uid);
-    }
-    if (theme != null) {
-      // 以磁盘上的为底：换歌期间界面上的 _record 可能已经是别的歌。
-      final LyricVisualizerAiThemeRecord base = _track?.uid == track.uid
-          ? _record
-          : await _store.load(track.uid);
-      final LyricVisualizerAiThemeRecord next = base.replacedWith(
-        theme,
-        nowMs: _nowMs(),
-      );
-      await _store.save(track.uid, next);
-      if (_track?.uid == track.uid) {
-        _set(() {
-          _record = next;
-          _status = LyricVisualizerAiThemeStatus.idle;
-        });
-      }
-      return true;
     }
     if (_track?.uid == track.uid) {
       _set(() {
@@ -251,6 +253,24 @@ class LyricVisualizerAiThemeController extends ChangeNotifier {
       });
     }
     return false;
+  }
+
+  /// 把 [theme] 存成 [uid] 那首的当前主题（旧的进上一版），那首还在播就换上。
+  Future<void> _keep(String uid, AiMusicVisualizerTheme theme) async {
+    // 以磁盘上的为底：换歌期间界面上的 _record 可能已经是别的歌。
+    final LyricVisualizerAiThemeRecord base = _track?.uid == uid
+        ? _record
+        : await _store.load(uid);
+    final LyricVisualizerAiThemeRecord next = base.replacedWith(
+      theme,
+      nowMs: _nowMs(),
+    );
+    await _store.save(uid, next);
+    if (_track?.uid != uid) return;
+    _set(() {
+      _record = next;
+      _status = LyricVisualizerAiThemeStatus.idle;
+    });
   }
 
   /// 撤销上一次改动（生成 / 改回封面取色 / 撤销都算）。

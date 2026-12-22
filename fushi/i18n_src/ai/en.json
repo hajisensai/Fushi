@@ -115,6 +115,7 @@
   "ai_error_relay_unavailable": "This device can't reach interconnect hosts for AI",
   "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "API key was rejected",
+  "ai_error_unexpected": "Something went wrong. See the error log for details",
   "ai_error_unsupported_protocol": "This provider's protocol has no transcription endpoint (use an OpenAI-compatible provider)",
   "ai_feature_acquire": "AI download",
   "ai_feature_acquire_summary": "Tell AI what you want — videos, or books, manga and games in Browse › Discover. It parses the request and picks matching works and versions; videos are then downloaded or subscribed, other media need your confirmation for each download.",

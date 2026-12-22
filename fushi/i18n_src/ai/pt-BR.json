@@ -115,6 +115,7 @@
   "ai_error_relay_unavailable": "Este dispositivo não consegue alcançar hosts de interconexão para IA",
   "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "A chave de API foi rejeitada",
+  "ai_error_unexpected": "Something went wrong. See the error log for details",
   "ai_error_unsupported_protocol": "O protocolo deste provedor não tem endpoint de transcrição (use um provedor compatível com OpenAI)",
   "ai_feature_acquire": "Download com IA",
   "ai_feature_acquire_summary": "Diga à IA o que você quer — vídeos, ou livros, mangás e jogos em Navegar › Descobrir. Ela interpreta o pedido e escolhe obras e versões correspondentes; os vídeos são então baixados ou assinados, e as outras mídias precisam da sua confirmação a cada download.",

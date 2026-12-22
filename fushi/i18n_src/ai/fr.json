@@ -115,6 +115,7 @@
   "ai_error_relay_unavailable": "Cet appareil ne peut pas joindre les hôtes d'interconnexion pour l'IA",
   "ai_error_timeout": "The model did not finish its reply in time. A local model may be too slow for this task: try a smaller or faster one",
   "ai_error_unauthorized": "La clé API a été refusée",
+  "ai_error_unexpected": "Something went wrong. See the error log for details",
   "ai_error_unsupported_protocol": "Le protocole de ce fournisseur n'a pas de point de terminaison de transcription (utilisez un fournisseur compatible OpenAI)",
   "ai_feature_acquire": "Téléchargement par IA",
   "ai_feature_acquire_summary": "Dites à l'IA ce que vous voulez — des vidéos, ou des livres, manga et jeux dans Parcourir › Découvrir. Elle analyse la demande et choisit les œuvres et versions correspondantes ; les vidéos sont ensuite téléchargées ou suivies par abonnement, les autres médias demandent votre confirmation pour chaque téléchargement.",
