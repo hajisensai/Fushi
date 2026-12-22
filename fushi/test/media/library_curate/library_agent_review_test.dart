@@ -13,6 +13,7 @@ import 'package:fushi/src/media/library_curate/library_curate_auto.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/agent/agent_session.dart';
+import 'package:fushi_engine/ai/agent/agent_tool.dart' show AgentToolRisk;
 import 'package:fushi_engine/media/library_agent/library_map.dart'
     show LibraryMapView;
 
@@ -103,6 +104,132 @@ void main() {
         libraryAgentReviewCompleted(const <String>[AgentStopCode.cancelled]),
         isFalse,
       );
+    });
+  });
+
+  group('回复被输出上限截断（BUG-6331）', () {
+    int seq = 0;
+    AgentEntry entry(
+      AgentEntryKind kind, {
+      String? code,
+      String text = '',
+      AgentToolRisk? risk,
+    }) => AgentEntry(
+      id: '${seq++}',
+      kind: kind,
+      createdAt: 0,
+      text: text,
+      errorCode: code,
+      risk: risk,
+      status: risk == null ? AgentEntryStatus.none : AgentEntryStatus.done,
+    );
+    AgentEntry plan() => entry(AgentEntryKind.assistant, text: '计划……');
+    AgentEntry read() =>
+        entry(AgentEntryKind.toolCall, risk: AgentToolRisk.read);
+    AgentEntry write() =>
+        entry(AgentEntryKind.toolCall, risk: AgentToolRisk.write);
+    AgentEntry truncated() =>
+        entry(AgentEntryKind.notice, code: AgentStopCode.replyTruncated);
+    AgentEntry outputLimit() => entry(
+      AgentEntryKind.notice,
+      code: AgentStopCode.llmError,
+      text: 'output_limit',
+    );
+
+    /// 每发一句话就把 [turns] 的下一轮接到会话后面。
+    Future<(LibraryAgentReviewSessionResult, List<String>)> converse(
+      List<List<AgentEntry>> turns,
+    ) async {
+      final List<AgentEntry> entries = <AgentEntry>[];
+      final List<String> sent = <String>[];
+      final LibraryAgentReviewSessionResult r =
+          await runLibraryAgentReviewConversation(
+            prompt: 'P',
+            send: (String text) async {
+              entries.addAll(turns[sent.length]);
+              sent.add(text);
+            },
+            entries: () => entries,
+            totalTokens: () => 7,
+          );
+      return (r, sent);
+    }
+
+    test('只写了计划 / 只读过库就断：在同一场会话里续写，做完才算', () async {
+      final (
+        LibraryAgentReviewSessionResult r,
+        List<String> sent,
+      ) = await converse(<List<AgentEntry>>[
+        <AgentEntry>[read(), plan(), truncated()],
+        <AgentEntry>[write(), plan()],
+      ]);
+      expect(sent, hasLength(2));
+      expect(sent.last, isNot('P'), reason: '不原样重发');
+      expect(r.completed, isTrue);
+      expect(r.stopCodes, isEmpty);
+      expect(r.totalTokens, 7);
+    });
+
+    test('改过库之后断在汇报里：算做完，不续写', () async {
+      final (
+        LibraryAgentReviewSessionResult r,
+        List<String> sent,
+      ) = await converse(<List<AgentEntry>>[
+        <AgentEntry>[write(), plan(), truncated()],
+      ]);
+      expect(sent, <String>['P']);
+      expect(r.completed, isTrue);
+    });
+
+    test('断在工具调用里：那批没执行，同样续写', () async {
+      final (
+        LibraryAgentReviewSessionResult r,
+        List<String> sent,
+      ) = await converse(<List<AgentEntry>>[
+        <AgentEntry>[write(), outputLimit()],
+        <AgentEntry>[write(), plan()],
+      ]);
+      expect(sent, hasLength(2));
+      expect(r.completed, isTrue);
+    });
+
+    test('续写几次都没做成、或额度先用完：按没做完交回', () async {
+      final (
+        LibraryAgentReviewSessionResult r,
+        List<String> sent,
+      ) = await converse(<List<AgentEntry>>[
+        for (int i = 0; i <= kLibraryAgentReviewMaxContinues; i++)
+          <AgentEntry>[plan(), truncated()],
+      ]);
+      expect(sent, hasLength(1 + kLibraryAgentReviewMaxContinues));
+      expect(r.completed, isFalse);
+
+      final (LibraryAgentReviewSessionResult spent, _) = await converse(
+        <List<AgentEntry>>[
+          <AgentEntry>[plan(), truncated()],
+          <AgentEntry>[
+            entry(AgentEntryKind.notice, code: AgentStopCode.tokenBudget),
+          ],
+        ],
+      );
+      expect(spent.completed, isFalse);
+    });
+
+    test('别的请求失败不续写', () async {
+      final (
+        LibraryAgentReviewSessionResult r,
+        List<String> sent,
+      ) = await converse(<List<AgentEntry>>[
+        <AgentEntry>[
+          entry(
+            AgentEntryKind.notice,
+            code: AgentStopCode.llmError,
+            text: 'http_500',
+          ),
+        ],
+      ]);
+      expect(sent, hasLength(1));
+      expect(r.completed, isFalse);
     });
   });
 
@@ -413,6 +540,23 @@ void main() {
       expect(prompts, hasLength(4));
       expect(state().failures, 0);
       expect(state().lastFullAt, isNotNull);
+    });
+
+    test('BUG-6331：没动手就被截断的一段不推进游标，记失败退避', () async {
+      totals = <LibraryMapView, int>{
+        for (final LibraryMapView v in kLibraryAgentReviewFullViews) v: 10,
+      };
+      result = () => const LibraryAgentReviewSessionResult(
+        stopCodes: <String>[AgentStopCode.replyTruncated],
+        cutShort: true,
+      );
+      await reviewer.review();
+      expect(prompts, hasLength(1));
+      expect(
+        state().cursor,
+        const LibraryAgentReviewCursor(LibraryMapView.books, 0),
+      );
+      expect(state().failures, 1);
     });
 
     test('连败熔断：之后的触发一律不跑，直到换了提供商', () async {

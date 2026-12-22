@@ -1,6 +1,7 @@
 {
   "library_agent_review_auto_setting": "匯入後讓 AI 助手複查整個庫",
   "library_agent_review_auto_setting_notice": "固定步驟整理完之後，AI 助手連同所在系列和作品一起複查新條目，糾正分錯的合集和關係，拿不準的留給你。第一次、改動累積較多或隔一個月時複查整個庫。會把標題、作者或品牌、年份和影片資料夾名稱發給 AI 助手的提供商；全庫複查請求很多（可能收費）。每處改動都能在「AI 操作記錄」裡撤銷。",
+  "library_agent_review_continue_prompt": "你上一則回覆寫到輸出上限就中斷了，這一段還沒複查。現在接着做：不要再寫計劃和說明，直接呼叫工具，library.changes.apply 每批少放幾項。",
   "library_agent_review_prompt": "匯入後的自動複查：自 $since（毫秒時間戳）以來新增 $count 個條目。先調用 skill.library.reorganize。然後逐個庫頁用 addedSince=$since 讀 library.map，連同它們所在的合集和作品一起檢查新條目（也用 q 查一下它們的系列）：合集分錯、該進沒進、重複的合集，關係連錯或漏連。有把握的用 library.changes.apply 改掉。沒有人在看：不要提問，拿不準的不動，寫進最後的匯報裡。",
   "library_agent_review_segment_prompt": "全庫自動複查的其中一段：library.map 的 view=$view，第 $offset 到 $end 行（共 $total 行）。複查分段進行，其餘部分由後面的段負責，只看這一段。先調用 skill.library.reorganize，focus 填 \"view=$view offset=$offset limit=$limit\"，然後用 view=$view、offset=$offset、limit=$limit 讀一次 library.map，不要順著 nextOffset 往下翻。只在某個系列延伸到這一段之外時用 q 查它。檢查這些行：分錯合集的條目，該拆、該併或該改名的合集，作品之間連錯或漏連的關係。有把握的用 library.changes.apply 改掉。沒有人在看：不要提問，拿不準的不動，寫進最後的匯報裡。這一段的預算有限，盡量簡短。",
   "library_arrangement": "色塊擺放",

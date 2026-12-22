@@ -23,6 +23,8 @@ library;
 import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/agent/agent_session.dart';
+import 'package:fushi_engine/ai/agent/agent_tool.dart' show AgentToolRisk;
+import 'package:fushi_engine/ai/ai_chat_client.dart' show kAiOutputLimitCode;
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
 import 'package:fushi_engine/media/library_agent/library_map.dart';
@@ -44,7 +46,7 @@ export 'package:fushi/src/media/library_curate/library_agent_review_state.dart';
 /// 存档里的场景名（「AI 操作记录」页据此分组）。
 const String kLibraryAgentReviewScene = 'library_review';
 
-/// 一场会话算不算「这一段做完了」：模型请求失败 / 被取消 / 中断算失败（退避后从同一
+/// 这些停止码算不算「这一段做完了」（输出被截断的另由 [libraryAgentReviewCutShort] 判）：模型请求失败 / 被取消 / 中断算失败（退避后从同一
 /// 处重来）；撞到调用上限、连错熔断、token 上限算做完——模型已经做了它能做的，重来
 /// 只会再撞一次。
 bool libraryAgentReviewCompleted(Iterable<String> stopCodes) => !stopCodes.any(
@@ -54,14 +56,87 @@ bool libraryAgentReviewCompleted(Iterable<String> stopCodes) => !stopCodes.any(
       c == AgentStopCode.interrupted,
 );
 
+/// 一轮的条目 [entries] 看下来，是不是**因为撞到单次输出上限、这一段还没做就停了**（BUG-6331）。
+///
+/// 只看停止码分不出来，要看做没做过事：
+/// - 断在工具调用里（`llm_error` + `output_limit`）：那批改动没有执行，一定没做完；
+/// - 断在正文里（`reply_truncated`）：执行过改库操作的，断的只是汇报，算做完；一次都没执行
+///   过的只写了计划，没做完。
+bool libraryAgentReviewCutShort(Iterable<AgentEntry> entries) {
+  final AgentEntry? stop = entries
+      .where(
+        (AgentEntry e) =>
+            e.kind == AgentEntryKind.notice &&
+            e.errorCode != null &&
+            e.errorCode != AgentStopCode.taskFinished,
+      )
+      .lastOrNull;
+  return switch (stop?.errorCode) {
+    AgentStopCode.llmError => stop!.text == kAiOutputLimitCode,
+    AgentStopCode.replyTruncated => !entries.any(
+      (AgentEntry e) =>
+          e.kind == AgentEntryKind.toolCall &&
+          e.status == AgentEntryStatus.done &&
+          e.risk != null &&
+          e.risk != AgentToolRisk.read,
+    ),
+    _ => false,
+  };
+}
+
+/// 被输出上限截断后在同一场会话里最多续写几次。
+const int kLibraryAgentReviewMaxContinues = 3;
+
+/// 跑完一场复查对话：发 [prompt]，被输出上限截断而还没做事就接着让它写（同一场会话，半截
+/// 计划还在历史里；原样重来只会再撞一次上限），续够 [kLibraryAgentReviewMaxContinues] 次仍
+/// 没做成就按没做完交回去。
+///
+/// [send] 发一句话、等那一轮结束，出错就抛；[entries] 是会话到目前为止的全部条目。
+Future<LibraryAgentReviewSessionResult> runLibraryAgentReviewConversation({
+  required String prompt,
+  required Future<void> Function(String text) send,
+  required List<AgentEntry> Function() entries,
+  required int Function() totalTokens,
+}) async {
+  await send(prompt);
+  int turnStart = 0;
+  bool cutShort = libraryAgentReviewCutShort(entries());
+  for (int i = 0; cutShort && i < kLibraryAgentReviewMaxContinues; i++) {
+    turnStart = entries().length;
+    await send(t.library_agent_review_continue_prompt);
+    final List<AgentEntry> turn = entries().sublist(turnStart);
+    // 续写时先用满了会话额度：这一段仍然没做。
+    if (turn.any((AgentEntry e) => e.errorCode == AgentStopCode.tokenBudget)) {
+      break;
+    }
+    cutShort = libraryAgentReviewCutShort(turn);
+  }
+  return LibraryAgentReviewSessionResult(
+    stopCodes: <String>[
+      for (final AgentEntry e in entries().skip(turnStart))
+        if (e.kind == AgentEntryKind.notice && e.errorCode != null)
+          e.errorCode!,
+    ],
+    cutShort: cutShort,
+    totalTokens: totalTokens(),
+  );
+}
+
 /// 一场复查会话的结果。
 class LibraryAgentReviewSessionResult {
   const LibraryAgentReviewSessionResult({
     this.stopCodes = const <String>[],
+    this.cutShort = false,
     this.totalTokens = 0,
   });
 
-  /// 会话里出现过的停止码（空 = 正常结束）。
+  /// 这一段还没做就被输出上限截断（[libraryAgentReviewCutShort]），续写也没接上。
+  final bool cutShort;
+
+  /// 这一段算不算做完：没做完的不推进度，退避后从同一处重来。
+  bool get completed => !cutShort && libraryAgentReviewCompleted(stopCodes);
+
+  /// 最后一轮的停止码（空 = 正常结束）。
   final List<String> stopCodes;
 
   /// 这场会话累计的 token（[AgentSession.totalTokens]）。
@@ -207,7 +282,7 @@ class LibraryAgentReviewer implements LibraryAgentAutoReviewer {
           );
           if (result == null) return;
           await _save(
-            libraryAgentReviewCompleted(result.stopCodes)
+            result.completed
                 ? _load()
                       .finishIncremental(
                         newItems: newItems,
@@ -257,7 +332,7 @@ class LibraryAgentReviewer implements LibraryAgentAutoReviewer {
       if (result == null) return;
       state = _load();
       spent += result.totalTokens;
-      if (!libraryAgentReviewCompleted(result.stopCodes)) {
+      if (!result.completed) {
         await _save(state.failed(nowMs: _now(), providerKey: providerKey));
         return;
       }
@@ -281,23 +356,24 @@ Future<LibraryAgentReviewSessionResult?> runUnattendedLibraryReview(
   );
   try {
     if (!controller.hasProvider) return null;
-    final AiAgentSendResult sent = await controller.send(
-      prompt,
-      context: const AgentUiContext(scene: kLibraryAgentReviewScene),
-    );
-    // send 不抛错：这一轮出的错照旧交给调用方（它据此记失败、走熔断）。
-    final Object? error = sent.error;
-    if (error != null) {
-      Error.throwWithStackTrace(error, sent.stackTrace ?? StackTrace.current);
-    }
-    return LibraryAgentReviewSessionResult(
-      stopCodes: <String>[
-        for (final AgentEntry e
-            in controller.session?.entries ?? const <AgentEntry>[])
-          if (e.kind == AgentEntryKind.notice && e.errorCode != null)
-            e.errorCode!,
-      ],
-      totalTokens: controller.totalTokens,
+    return await runLibraryAgentReviewConversation(
+      prompt: prompt,
+      send: (String text) async {
+        final AiAgentSendResult sent = await controller.send(
+          text,
+          context: const AgentUiContext(scene: kLibraryAgentReviewScene),
+        );
+        // send 不抛错：这一轮出的错照旧交给调用方（它据此记失败、走熔断）。
+        final Object? error = sent.error;
+        if (error != null) {
+          Error.throwWithStackTrace(
+            error,
+            sent.stackTrace ?? StackTrace.current,
+          );
+        }
+      },
+      entries: () => controller.session?.entries ?? const <AgentEntry>[],
+      totalTokens: () => controller.totalTokens,
     );
   } finally {
     controller.dispose();
