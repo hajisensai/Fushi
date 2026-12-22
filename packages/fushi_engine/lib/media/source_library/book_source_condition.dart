@@ -66,6 +66,17 @@ Future<Map<String, BookSourceCondition>> loadBookSourceConditions(
       (String path) =>
           FileSystemEntity.typeSync(path) != FileSystemEntityType.notFound;
   final List<BookSourceRow> rows = await loadBookSourceRows(db);
+  final $EpubBooksTable books = db.epubBooks;
+  final Set<String> indexedManga =
+      (await (db.selectOnly(books)
+                ..addColumns(<Expression<Object>>[books.bookKey])
+                ..where(
+                  books.sourceMetadata.equals(kRemoteMangaIndexMetadata) &
+                      books.format.equals(BookFormat.manga.dbValue),
+                ))
+              .map((TypedResult row) => row.read(books.bookKey)!)
+              .get())
+          .toSet();
   final Map<int, MediaSourceRow> sources = <int, MediaSourceRow>{
     for (final MediaSourceRow s in await db.select(db.mediaSources).get())
       s.id: s,
@@ -116,6 +127,10 @@ Future<Map<String, BookSourceCondition>> loadBookSourceConditions(
   final Map<String, BookSourceCondition> result =
       <String, BookSourceCondition>{};
   for (final BookSourceRow row in rows) {
+    if (indexedManga.contains(row.bookKey) &&
+        reasonFor(row) == BookUnavailableReason.needsRescan) {
+      continue;
+    }
     final bool intact = await bookManagedContentIntact(
       format: row.format,
       extractDir: row.extractDir,

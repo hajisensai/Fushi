@@ -121,8 +121,21 @@ const Set<String> kSourceConfigAllowedKeys = <String>{
   kSourceConfigIosBookmarkKey,
   kSourceConfigOneShotKey,
   kSourceConfigReferenceInPlaceKey,
+  kSourceMangaIndexKey,
   kSourceConfigMusicLockedKey,
 };
+
+/// 网络漫画只建目录，首次开卷才下载。
+const String kSourceMangaIndexKey = 'mangaIndexOnly';
+
+bool sourceIndexesManga(String? json) =>
+    decodeSourceConfig(json).flag(kSourceMangaIndexKey) ?? false;
+
+String? configWithMangaIndex(String? json, bool enabled) =>
+    encodeSourceConfig(<String, Object?>{
+      ...decodeSourceConfig(json),
+      kSourceMangaIndexKey: enabled ? true : null,
+    });
 
 /// 书籍来源「引用原地」模式在 configJson 里的键（值为 true；关着时不写这个键）。
 ///

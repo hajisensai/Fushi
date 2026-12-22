@@ -77,7 +77,7 @@ import 'package:fushi_engine/utils/archive/archive_passwords.dart'
 import 'package:fushi_engine/media/manga/manga_folder_plan.dart';
 import 'package:fushi_engine/media/manga/manga_importer.dart';
 import 'package:fushi_engine/media/manga/manga_storage.dart'
-    show MangaImportException;
+    show MangaImportException, MangaStorage;
 import 'package:fushi_engine/media/manga/mokuro_legacy_html.dart'
     show isMokuroLegacyHtmlPath, kMokuroLegacyOcrDirName, legacyMokuroRoot;
 import 'package:fushi_engine/media/manga/mokuro_payload.dart'
@@ -2055,6 +2055,167 @@ class SourceLibraryScanner {
     );
   }
 
+  /// 网络漫画只建书架行和来源认领；本地来源永远按正常导入处理。
+  static bool indexesRemoteManga(SourceLibraryRow source) =>
+      source.mediaKind == SourceLibraryKind.manga.dbValue &&
+      source.transport != 'local' &&
+      sourceIndexesManga(source.configJson);
+
+  Future<void> _indexRemoteManga(
+    ScanPlan plan,
+    _MangaSourceIdentity id,
+    _MangaVolumeTally tally,
+  ) async {
+    Future<void> index(String path, String title) => tally.attempt(
+      path,
+      () async {
+        if (id.isIndexed(path) || id.isRejected(path)) return false;
+        if (p.url.extension(path).toLowerCase() == '.pdf') {
+          throw const MangaImportException('PDF requires local import');
+        }
+        // 仅用目录名/文件名，不读清单。不同目录的同名卷各有自己的来源身份。
+        final String key = await EpubImporter.placeUnderResolvedTitle<String>(
+          db: _db,
+          proposedTitle: title,
+          policy: const DuplicatePolicy.suffix(restoreMissing: false),
+          format: BookFormat.manga.dbValue,
+          restore: (EpubBookRow _) =>
+              throw StateError('Indexing never replaces existing content'),
+          place:
+              (String storedTitle, String bookKey, List<EpubBookMeta> _) async {
+                final String dir = await MangaStorage.bookPath(bookKey);
+                if (await FileSystemEntity.type(dir, followLinks: false) !=
+                    FileSystemEntityType.notFound) {
+                  throw const MangaImportException(
+                    'Volume directory is already in use',
+                  );
+                }
+                await _db.insertEpubBook(
+                  MangaImporter.bookRowFor(
+                    bookKey: bookKey,
+                    title: storedTitle,
+                    coverRel: '',
+                    bookDir: dir,
+                    pageCount: 0,
+                    importedAt: DateTime.now().millisecondsSinceEpoch,
+                    sourceId: id.sourceId,
+                    sourceMetadata: kRemoteMangaIndexMetadata,
+                  ),
+                );
+                return bookKey;
+              },
+        );
+        await id.record(path, key);
+        return true;
+      },
+    );
+    for (final ScanMangaItem item in plan.mangas) {
+      await index(
+        item.mokuroPath,
+        p.basenameWithoutExtension(sourceEntryBasename(item.mokuroPath)),
+      );
+    }
+    for (final ScanMangaArchiveItem item in plan.mangaArchives) {
+      await index(
+        item.archivePath,
+        p.basenameWithoutExtension(sourceEntryBasename(item.archivePath)),
+      );
+    }
+    for (final ScanMangaFolderItem item in plan.mangaFolders) {
+      await index(
+        item.folderPath,
+        item.series?.title ?? sourceEntryBasename(item.folderPath),
+      );
+    }
+  }
+
+  /// 仅在首次打开索引卷时连接来源。缓存命中不访问网络；归档由现有导入器整卷
+  /// 解压，失败时保留同一书架身份供再次打开，绝不顺带导入别的卷。
+  Future<void> cacheMangaVolume(EpubBookRow row, {SourceFileSystem? fs}) async {
+    final int? sid = row.sourceId;
+    if (sid == null ||
+        row.sourceMetadata != kRemoteMangaIndexMetadata ||
+        row.format != BookFormat.manga.dbValue) {
+      return;
+    }
+    final String dir = rootRegistry.localPathOrEmpty(row.extractDir);
+    if (dir.isEmpty || await File(p.join(dir, row.epubPath)).exists()) return;
+    await _host.activity.run(
+      sid,
+      () => _db.runBackgroundWork<void>('source.cacheManga', (
+        DatabaseWorkToken _,
+      ) async {
+        if (await File(p.join(dir, row.epubPath)).exists()) return;
+        final SourceLibraryRow? source = await _db.getMediaSourceById(sid);
+        if (source == null ||
+            source.mediaKind != SourceLibraryKind.manga.dbValue ||
+            !SourceLibraryKind.manga.allowsTransport(source.transport) ||
+            source.transport == 'local') {
+          throw const MangaImportException('Manga source is unavailable');
+        }
+        final OpenedSourceFileSystem opened = await _open(
+          source,
+          fs,
+          streamNamespace: false,
+        );
+        try {
+          final SourceFileSystem files = opened.files;
+          final ({List<SourceFileEntry> entries, ScanPlan plan}) listing =
+              await classifySourceListingInBackground(
+                await files.listFiles(
+                  source.rootPath,
+                  recursive: source.recursive,
+                ),
+                sourceRoot: source.rootPath,
+                scanRoot: opened.scanRoot,
+                isLocal: false,
+                mangaRootPath: source.rootPath,
+                pathContext: p.url,
+                detectBlurayDiscs: false,
+                detectDvdDiscs: false,
+                collectPureAudio: false,
+                includePdf: _host.pdf != null,
+                subtitleLanguage: _host.preferredSubtitleLanguage,
+              );
+          final ScanPlan plan = listing.plan;
+          final _MangaSourceIdentity id = await _MangaSourceIdentity.load(
+            db: _db,
+            source: source,
+            isLocal: false,
+            claimUnsourcedRows: false,
+            plan: plan,
+            entries: listing.entries,
+          );
+          bool matches(String path) =>
+              id.index.uidOf(id.relOf(path)) == row.uid;
+          for (final ScanMangaItem item in plan.mangas) {
+            if (matches(item.mokuroPath)) {
+              await _importRemoteMokuroVolume(item: item, id: id, fs: files);
+              return;
+            }
+          }
+          for (final ScanMangaArchiveItem item in plan.mangaArchives) {
+            if (matches(item.archivePath)) {
+              await _importRemoteMangaCarrier(item: item, id: id, fs: files);
+              return;
+            }
+          }
+          for (final ScanMangaFolderItem item in plan.mangaFolders) {
+            if (matches(item.folderPath)) {
+              await _importRemoteMangaFolder(item: item, id: id, fs: files);
+              return;
+            }
+          }
+          throw const MangaImportException(
+            'Volume no longer present at this source',
+          );
+        } finally {
+          await opened.close();
+        }
+      }),
+    );
+  }
+
   /// 用户手动「从原件刷新」（拍板台 1DaVBFXQEIb）：书 [bookUid] 在来源 [source] 里的
   /// 原件入库之后被换过（成员行 `state = changed`），拿现在这份原件按**原条目**就地重建
   /// 正文，bookKey / uid / 进度 / 统计 / 合集 / 有声书对齐都留在原行上；成功后把成员行
@@ -3815,6 +3976,10 @@ class SourceLibraryScanner {
     try {
       if (fs.isLocal) {
         await _importMangaLocal(plan, identity, tally);
+      } else if (indexesRemoteManga(source)) {
+        await _indexRemoteManga(plan, identity, tally);
+        // 尚未下载的占位卷不能替代已在库的合订本。
+        return tally;
       } else {
         await _importMangaRemote(plan, identity, fs, tally);
       }

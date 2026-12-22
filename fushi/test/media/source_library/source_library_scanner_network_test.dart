@@ -32,6 +32,8 @@ import 'package:fushi/src/media/video/url_stream_video.dart'
     show StreamVideoSpec;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/source_library/book_source_condition.dart'
+    show loadBookSourceConditions;
 import 'package:fushi/src/media/video/stream_video_launch.dart'
     show isStreamVideoBook;
 import 'package:image/image.dart' as img;
@@ -692,6 +694,85 @@ void main() {
           if (d.existsSync()) d.deleteSync(recursive: true);
         } catch (_) {}
       }
+    });
+
+    testWidgets('网络漫画索引模式不下载，首开仅缓存一卷，离线复用同一身份', (WidgetTester tester) async {
+      final FushiDatabase db = _memDb();
+      addTearDown(db.close);
+
+      // 本地 fixture 站位远端卷：Vol1.mokuro + Vol1/ 两张页图。
+      final String pageA = p.join(tmp.path, 'p001.jpg');
+      final String pageB = p.join(tmp.path, 'p002.jpg');
+      File(pageA).writeAsBytesSync(<int>[1, 2, 3]);
+      File(pageB).writeAsBytesSync(<int>[4, 5, 6]);
+      final String mokuroLocal = p.join(tmp.path, 'Vol1.mokuro');
+      File(mokuroLocal).writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          'version': '0.2.0',
+          'title': 'RemoteManga',
+          'pages': <Object?>[
+            <String, Object?>{
+              'img_width': 800,
+              'img_height': 1200,
+              'img_path': 'Vol1/p001.jpg',
+              'blocks': <Object?>[],
+            },
+            <String, Object?>{
+              'img_width': 800,
+              'img_height': 1200,
+              'img_path': 'Vol1/p002.jpg',
+              'blocks': <Object?>[],
+            },
+          ],
+        }),
+      );
+
+      final _FakeVirtualNetworkFs fs = _FakeVirtualNetworkFs(<String, String>{
+        '/remote/manga/Vol2.cbz': pageA,
+        '/remote/manga/Vol1.mokuro': mokuroLocal,
+        '/remote/manga/Vol1/p001.jpg': pageA,
+        '/remote/manga/Vol1/p002.jpg': pageB,
+      });
+
+      final int sid = await db.insertMediaSource(
+        MediaSourcesCompanion.insert(
+          label: 'Remote Manga',
+          mediaKind: 'manga',
+          rootPath: '/remote/manga',
+          transport: const Value('sftp'),
+          configJson: Value(configWithMangaIndex(null, true)),
+          createdAt: 1000,
+        ),
+      );
+      final SourceLibraryRow source = (await db.getMediaSourceById(sid))!;
+
+      await tester.runAsync(() async {
+        final SourceLibraryScanner scanner = SourceLibraryScanner(
+          db,
+          transcribeAudiobook: null,
+        );
+        await scanner.scan(source, fs: fs);
+        expect(fs.copyToLocalCalls, 0);
+        final List<EpubBookRow> books = await db.getAllEpubBooks();
+        expect(books, hasLength(2));
+        final EpubBookRow first = books.singleWhere(
+          (EpubBookRow book) => book.title == 'Vol1',
+        );
+        await scanner.scan(source, fs: fs);
+        expect(fs.copyToLocalCalls, 0);
+        expect(await loadBookSourceConditions(db), isEmpty);
+        await scanner.cacheMangaVolume(first, fs: fs);
+        expect(fs.copyToLocalCalls, 2);
+        final EpubBookRow cached = (await db.getEpubBook(first.bookKey))!;
+        expect(cached.uid, first.uid);
+        expect(cached.chapterCount, 2);
+        final int listings = fs.listings.length;
+        await scanner.cacheMangaVolume(cached, fs: fs);
+        expect(fs.listings, hasLength(listings));
+        await scanner.scan(source, fs: fs);
+        expect(await db.getAllEpubBooks(), hasLength(2));
+        expect(fs.copyToLocalCalls, 2);
+      });
     });
 
     testWidgets('volume downloads page-by-page and imports with sourceId; '
