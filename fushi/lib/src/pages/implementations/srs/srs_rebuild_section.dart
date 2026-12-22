@@ -4,7 +4,6 @@ library;
 
 import 'dart:async';
 
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/srs/srs_library_rebuild.dart';
 import 'package:fushi_engine/srs/srs_rebuild_manifest.dart';
 import 'package:fushi_engine/srs/srs_rebuild_service.dart';
@@ -12,8 +11,8 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/srs/srs_kept_libraries.dart';
-import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/srs/srs_rebuild_app.dart';
+import 'package:fushi/src/srs/srs_run_logged.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_inline_notice.dart';
@@ -26,25 +25,31 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 /// 缺原文的媒体最多列出几个名字。
 const int kSrsRebuildMissingNamesShown = 10;
 
-class SrsRebuildSection extends ConsumerWidget {
+class SrsRebuildSection extends StatelessWidget {
   const SrsRebuildSection({
     required this.controller,
+    required this.state,
+    required this.onStateChanged,
     required this.locationTitle,
     super.key,
   });
 
   final SrsRebuildController controller;
 
+  /// 当前复习库的重建状态（`srsRebuildStateProvider`，由页面读：本文件不依赖 AppModel 一侧）；没读到 = null。
+  final SrsRebuildState? state;
+
+  /// [state] 过时了，请页面重读。
+  final VoidCallback onStateChanged;
+
   /// 位置身份 → 人读名（同步通道；文件夹的名字随位置自带）。
   final String Function(String locationId) locationTitle;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) => ListenableBuilder(
+  Widget build(BuildContext context) => ListenableBuilder(
     listenable: controller,
     builder: (BuildContext context, Widget? _) {
-      final SrsRebuildState? state = ref
-          .watch(srsRebuildStateProvider)
-          .valueOrNull;
+      final SrsRebuildState? state = this.state;
       final SrsRebuildJob job = controller.service.job;
       final SrsRebuildManifest? found = controller.service.found;
       final List<SrsRetainedLibrary> back = <SrsRetainedLibrary>[
@@ -101,7 +106,7 @@ class SrsRebuildSection extends ConsumerWidget {
                     showIcon: true,
                     onTap: () => srsRunLogged('SrsRebuild.drop', () async {
                       await controller.cancel(at);
-                      ref.invalidate(srsRebuildStateProvider);
+                      onStateChanged();
                     }),
                   ),
                 if (found != null && !job.running)

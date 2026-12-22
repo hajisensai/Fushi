@@ -139,6 +139,9 @@ Future<void> _mount(
                 return SingleChildScrollView(
                   child: SrsRebuildSection(
                     controller: d.rebuild,
+                    state: ref.watch(srsRebuildStateProvider).valueOrNull,
+                    onStateChanged: () =>
+                        ref.invalidate(srsRebuildStateProvider),
                     locationTitle: (String id) => id,
                   ),
                 );

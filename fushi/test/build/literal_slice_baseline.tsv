@@ -270,7 +270,6 @@ test/media/video/seek_tracker_guard_test.dart	4
 test/media/video/separated_audio_fallback_test.dart	2
 test/media/video/session/video_episode_session_guard_test.dart	1
 test/media/video/subtitle_cue_load_failure_test.dart	2
-test/media/video/video_audio_output_recovery_test.dart	1
 test/media/video/video_chapter_markers_test.dart	1
 test/media/video/video_chapter_test.dart	1
 test/media/video/video_cover_source_filter_test.dart	2
@@ -309,7 +308,6 @@ test/media/video/video_subtitle_persist_guard_test.dart	1
 test/media/video/video_subtitle_pos_dodge_test.dart	2
 test/media/video/video_subtitle_restore_plan_test.dart	1
 test/media/video/video_subtitle_sidecar_autoload_guard_test.dart	1
-test/media/video/video_subtitle_tap_hit_area_guard_test.dart	1
 test/media/video/video_volume_persist_static_test.dart	2
 test/media/video/video_youtube_subtitle_track_guard_test.dart	4
 test/media/video/web_mine_return_state_test.dart	1

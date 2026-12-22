@@ -55,6 +55,7 @@ class _CountingRuntime extends SrsAppRuntime {
   _CountingRuntime(AppModel app)
     : super(
         app: app,
+        prefs: () => app.prefsRepo,
         readStore: () async => null,
         readMedia: () async => null,
         engine: () => const SrsTestEngine(),

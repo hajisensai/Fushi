@@ -11,11 +11,11 @@ library;
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_library_rebuild.dart';
 import 'package:fushi_engine/srs/srs_rebuild_manifest.dart';
 import 'package:fushi_engine/srs/srs_rebuild_service.dart';
+import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:material_ui/material_ui.dart';
@@ -24,7 +24,6 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/prefs/app_pref_keys.dart' show kSrsRebuildAskedPref;
 import 'package:fushi/src/srs/srs_directory_key.dart';
-import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/srs/srs_sync_scheduler.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
@@ -33,16 +32,6 @@ import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
-
-/// 当前复习库的重建状态：做到一半的、保留着的旧库。库没就绪 = null。任务结束 / 换回 / 删除之后由
-/// [SrsRebuildController] 的 `onLibrariesChanged` 作废重读。
-final AutoDisposeFutureProvider<SrsRebuildState?> srsRebuildStateProvider =
-    FutureProvider.autoDispose<SrsRebuildState?>((
-      AutoDisposeFutureProviderRef<SrsRebuildState?> ref,
-    ) async {
-      final SrsDbStore? store = await ref.watch(srsStoreProvider.future);
-      return store == null ? null : srsRebuildState(store);
-    });
 
 /// 连不上、认不出身份的通道位置的 id 前缀（后面是后端种类）。
 const String kSrsUnreachableChannelPrefix = 'channel:';

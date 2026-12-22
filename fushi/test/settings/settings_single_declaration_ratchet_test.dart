@@ -347,7 +347,9 @@ class Other {
           f.path.replaceFirst('lib/src/', ''),
     };
     expect(
-      actual.difference(_schemaDerivedSettingsViews),
+      actual
+          .difference(_schemaDerivedSettingsViews)
+          .difference(_actionOnlySections),
       _handBuiltSettingsSections,
       reason: _shrinkHint,
     );
@@ -370,6 +372,42 @@ class Other {
         f.maskedCode.contains('fushiSettingsTree'),
         isTrue,
         reason: '$path 的行要从 fushiSettingsTree 派生',
+      );
+    }
+  });
+
+  test('只有动作与任务状态的分组：没有带值的控件', () {
+    // 这些分组不声明设置项（没有值可读写、可搜索、可经 CLI 改），只借 AdaptiveSettingsSection 的外观放动作行
+    // 与任务进度，schema 里没有对应的声明可迁。按「只许用这几个组件」核对，不列禁用清单：加进任何带值的行 /
+    // 控件（开关、分段、选择、滑块、输入框……，含以后新增的）都会红，那一项要写进 schema。
+    const Set<String> allowed = <String>{
+      'AdaptiveSettingsSection',
+      'AdaptiveSettingsRow',
+      'AdaptiveSettingsNavigationRow',
+      'FushiAnimatedSize',
+      'FushiIconButton',
+      'FushiInlineNotice',
+      'FushiLinearProgressIndicator',
+    };
+    final RegExp component = RegExp(
+      r'(?<![A-Za-z0-9_$.])((?:[Aa]daptive|Fushi)[A-Za-z0-9]*)(?:\.[a-z]\w*)?\(',
+    );
+    for (final String path in _actionOnlySections) {
+      final SourceFile f = dartSourcesUnder(
+        'lib/src',
+      ).firstWhere((SourceFile s) => s.path == 'lib/src/$path');
+      final Set<String> used = <String>{
+        for (final RegExpMatch m in component.allMatches(f.maskedCode)) m[1]!,
+      };
+      expect(
+        used,
+        contains('AdaptiveSettingsSection'),
+        reason: '$path 不再手搭分组：从 _actionOnlySections 删掉',
+      );
+      expect(
+        used.difference(allowed),
+        isEmpty,
+        reason: '$path 里有带值的控件或没认过的组件：设置项写进 schema',
       );
     }
   });
@@ -602,6 +640,12 @@ const Map<String, int> _destinationBodySearchArgs = <String, int>{
 const Set<String> _schemaDerivedSettingsViews = <String>{
   'pages/implementations/combo_editor_page.dart',
   'profile/combo/work_combo_panel.dart',
+};
+
+/// 只有动作与任务状态、不声明设置项的分组（见上面的测试）。
+const Set<String> _actionOnlySections = <String>{
+  // 复习库安全重建（拍板 pr5320-ask2）：开始 / 取消 / 跟过去 / 换回，和进度、结果。
+  'pages/implementations/srs/srs_rebuild_section.dart',
 };
 
 const Set<String> _handBuiltSettingsSections = <String>{

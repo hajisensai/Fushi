@@ -10,6 +10,7 @@ import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/storage_usage_actions.dart';
 import 'package:fushi/src/srs/srs_app_runtime.dart' show srsAppRuntimeProvider;
 import 'package:fushi/src/srs/srs_kept_libraries.dart';
+import 'package:fushi/src/srs/srs_providers.dart' show srsRebuildStateProvider;
 import 'package:fushi/src/srs/srs_rebuild_app.dart';
 import 'package:fushi/src/srs/srs_retained_copy.dart';
 import 'package:fushi_engine/srs/srs_library_rebuild.dart'

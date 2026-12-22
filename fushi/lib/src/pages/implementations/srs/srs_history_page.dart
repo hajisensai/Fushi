@@ -1285,6 +1285,8 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
           when _status['enabled'] == true)
         SrsRebuildSection(
           controller: rebuild,
+          state: ref.watch(srsRebuildStateProvider).valueOrNull,
+          onStateChanged: () => ref.invalidate(srsRebuildStateProvider),
           locationTitle: (String id) => srsChannelLocationTitle(
             id,
             ownDeviceId: _ownDeviceId,

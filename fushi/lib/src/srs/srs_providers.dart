@@ -29,6 +29,8 @@ import 'package:flutter/foundation.dart'
     show ChangeNotifier, ValueListenable, ValueNotifier, visibleForTesting;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:meta/meta.dart' show useResult;
+import 'package:fushi_engine/srs/srs_library_rebuild.dart'
+    show SrsRebuildState, srsRebuildState;
 import 'package:fushi_engine/srs/srs_miner.dart';
 import 'package:fushi_engine/srs/srs_collection_binding.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
@@ -591,6 +593,16 @@ srsStoreProvider = FutureProvider<SrsDbStore?>((Ref ref) async {
   });
   return store;
 });
+
+/// 当前复习库的重建状态：做到一半的、保留着的旧库。库没就绪 = null。任务结束 / 换回 / 删除之后由
+/// `SrsRebuildController`（srs_rebuild_app.dart）的 `onLibrariesChanged` 作废重读。
+final AutoDisposeFutureProvider<SrsRebuildState?> srsRebuildStateProvider =
+    FutureProvider.autoDispose<SrsRebuildState?>((
+      AutoDisposeFutureProviderRef<SrsRebuildState?> ref,
+    ) async {
+      final SrsDbStore? store = await ref.watch(srsStoreProvider.future);
+      return store == null ? null : srsRebuildState(store);
+    });
 
 /// 本机用哪个 RWKV 小模型（`<support>/srs_rwkv/model_size`，与无头服务端同一个设置文件）。改它走
 /// [srsSetRwkvModelSize]：写文件后 invalidate 本 provider，权重库与 RWKV 服务跟着重建（下载新权重、恢复该档
