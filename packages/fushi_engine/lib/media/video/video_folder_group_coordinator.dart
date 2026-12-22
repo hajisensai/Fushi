@@ -74,6 +74,7 @@ class VideoFolderGroupCoordinator {
     };
     final List<String> createdVideoUids = <String>[];
     final List<String> reusedVideoUids = <String>[];
+    bool backfilled = false;
     for (final String path in paths) {
       final VideoBookRow? row = booksByPath[normalizeVideoPath(path)];
       if (row == null) continue;
@@ -84,21 +85,26 @@ class VideoFolderGroupCoordinator {
       }
       if (sourceId != null && row.sourceId == null) {
         await _repository.assignSourceIfNull(row.bookUid, sourceId);
+        backfilled = true;
       }
       // 一次性导入随后会删除临时来源，组织选择不能随 sourceId 一起丢失。
       if (row.videoGroupingMode != groupingMode) {
         await (_database.update(_database.videoBooks)
               ..where((tbl) => tbl.bookUid.equals(row.bookUid)))
             .write(VideoBooksCompanion(videoGroupingMode: Value(groupingMode)));
+        backfilled = true;
       }
     }
 
-    // 来源回填后重读，让候选合集的来源判定与数据库一致。
-    books = await _repository.listAll();
-    booksByPath = <String, VideoBookRow>{
-      for (final VideoBookRow row in books)
-        normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)): row,
-    };
+    // 真回填了来源 / 组织方式才重读，让候选合集的来源判定与数据库一致；没写库时
+    // 上面那份就是当前内容，不再整表读第二遍。
+    if (backfilled) {
+      books = await _repository.listAll();
+      booksByPath = <String, VideoBookRow>{
+        for (final VideoBookRow row in books)
+          normalizeVideoPath(rootRegistry.localPathOrEmpty(row.videoPath)): row,
+      };
+    }
     final Map<String, VideoBookRow> booksByUid = <String, VideoBookRow>{
       for (final VideoBookRow row in books) row.bookUid: row,
     };
@@ -179,6 +185,7 @@ class VideoFolderGroupCoordinator {
                   const <MediaCollectionItemRow>[])
             if (item.mediaType == MediaKind.video.dbValue) item.entryKey,
     };
+    _PlaylistSeriesIndex? lazyIndex;
     for (final VideoGroup group in groupVideosIntoPlaylists(visualPaths)) {
       final List<VideoBookRow> groupRows = <VideoBookRow>[];
       for (final VideoEpisode episode in group.episodes) {
@@ -190,49 +197,33 @@ class VideoFolderGroupCoordinator {
       if (groupRows.isEmpty) continue;
 
       final String seriesKey = _seriesKey(group.series);
-      final Set<String> groupUids = groupRows
-          .map((VideoBookRow row) => row.bookUid)
-          .toSet();
-      final List<_CollectionCandidate> candidates = <_CollectionCandidate>[];
-      for (final MediaCollectionRow collection in collections) {
-        if (collection.collectionType != 'playlist') continue;
-        int overlap = 0;
-        int sameSeriesMembers = 0;
-        int sameSourceSeriesMembers = 0;
-        for (final MediaCollectionItemRow item
-            in itemsByCollection[collection.id] ??
-                const <MediaCollectionItemRow>[]) {
-          if (item.mediaType != MediaKind.video.dbValue) continue;
-          final VideoBookRow? member = booksByUid[item.entryKey];
-          if (member == null) continue;
-          if (groupUids.contains(member.bookUid)) overlap++;
-          if (_seriesKeyForPath(
-                rootRegistry.localPathOrEmpty(member.videoPath),
-              ) ==
-              seriesKey) {
-            sameSeriesMembers++;
-            if (sourceId != null && member.sourceId == sourceId) {
-              sameSourceSeriesMembers++;
-            }
-          }
-        }
-        final bool exactName = _seriesKey(collection.name) == seriesKey;
-        final bool eligible =
-            overlap > 0 ||
-            sameSeriesMembers > 0 ||
-            (exactName && (group.isPlaylist || sourceId != null));
-        if (eligible) {
-          candidates.add(
-            _CollectionCandidate(
-              collection: collection,
-              overlap: overlap,
-              sameSourceSeriesMembers: sameSourceSeriesMembers,
-              sameSeriesMembers: sameSeriesMembers,
-              exactName: exactName,
+      // 只在真有散行要归组时才解析已有成员：重扫一个全部归好组的来源不付这笔钱。
+      final _PlaylistSeriesIndex index = lazyIndex ??= _PlaylistSeriesIndex(
+        collections: collections,
+        itemsByCollection: itemsByCollection,
+        booksByUid: booksByUid,
+      );
+      // 不看「组内条目已在这个合集里」：组行已排除躺在任何播放列表里的（上面的
+      // alreadyInPlaylist），各组之间按路径分桶也不相交。
+      final List<_CollectionCandidate> candidates = <_CollectionCandidate>[
+        for (final MediaCollectionRow collection in index.collectionsFor(
+          seriesKey,
+          includeExactName: group.isPlaylist || sourceId != null,
+        ))
+          _CollectionCandidate(
+            collection: collection,
+            sameSourceSeriesMembers: index.sameSourceSeriesMembers(
+              collection.id,
+              seriesKey,
+              sourceId,
             ),
-          );
-        }
-      }
+            sameSeriesMembers: index.sameSeriesMembers(
+              collection.id,
+              seriesKey,
+            ),
+            exactName: _seriesKey(collection.name) == seriesKey,
+          ),
+      ];
       candidates.sort(_compareCandidates);
 
       MediaCollectionRow? collection = candidates.isEmpty
@@ -284,7 +275,7 @@ class VideoFolderGroupCoordinator {
           createdCollection = true;
           createdCollectionIds.add(id);
         }
-        collections.add(collection);
+        index.addCollection(collection);
         itemsByCollection.putIfAbsent(
           collection.id,
           () => <MediaCollectionItemRow>[],
@@ -326,6 +317,7 @@ class VideoFolderGroupCoordinator {
       }
 
       current = await _database.getCollectionItems(collection.id);
+      index.replaceMembers(collection.id, current);
       final List<MediaCollectionItemRow> currentVideos = current
           .where(
             (MediaCollectionItemRow item) =>
@@ -335,7 +327,7 @@ class VideoFolderGroupCoordinator {
       final List<MediaCollectionItemRow> orderedVideos =
           List<MediaCollectionItemRow>.of(currentVideos)..sort(
             (MediaCollectionItemRow a, MediaCollectionItemRow b) =>
-                _compareVideoMembers(a, b, booksByUid),
+                _compareVideoMembers(a, b, booksByUid, index.nameOf),
           );
       final bool orderChanged = !_sameMemberOrder(currentVideos, orderedVideos);
       if (orderChanged) {
@@ -347,10 +339,9 @@ class VideoFolderGroupCoordinator {
           ],
         );
         changed = true;
+        current = await _database.getCollectionItems(collection.id);
       }
-      itemsByCollection[collection.id] = await _database.getCollectionItems(
-        collection.id,
-      );
+      itemsByCollection[collection.id] = current;
       if (!createdCollection && changed) {
         updatedCollectionIds.add(collection.id);
       }
@@ -507,23 +498,130 @@ const VideoFolderGroupSummary _emptySummary = (
 class _CollectionCandidate {
   const _CollectionCandidate({
     required this.collection,
-    required this.overlap,
     required this.sameSourceSeriesMembers,
     required this.sameSeriesMembers,
     required this.exactName,
   });
 
   final MediaCollectionRow collection;
-  final int overlap;
   final int sameSourceSeriesMembers;
   final int sameSeriesMembers;
   final bool exactName;
 }
 
+/// 播放列表合集按系列的索引：系列键 → 有同系列成员的合集（及成员数）、合集名键 → 合集。
+///
+/// 一次归组里每个成员的文件名只解析一次（整批跨一次 FFI），各组按系列键查表；
+/// 逐组重扫全部成员是「组数 × 成员数」次解析，几百部散片就要几秒。
+class _PlaylistSeriesIndex {
+  _PlaylistSeriesIndex({
+    required List<MediaCollectionRow> collections,
+    required Map<int, List<MediaCollectionItemRow>> itemsByCollection,
+    required Map<String, VideoBookRow> booksByUid,
+  }) : _booksByUid = booksByUid {
+    final Map<int, List<MediaCollectionItemRow>> members =
+        <int, List<MediaCollectionItemRow>>{};
+    for (final MediaCollectionRow collection in collections) {
+      if (collection.collectionType != 'playlist') continue;
+      addCollection(collection);
+      members[collection.id] =
+          itemsByCollection[collection.id] ?? const <MediaCollectionItemRow>[];
+    }
+    _parse(members.values.expand((List<MediaCollectionItemRow> e) => e));
+    members.forEach(replaceMembers);
+  }
+
+  final Map<String, VideoBookRow> _booksByUid;
+
+  /// 文件名 → 解析结果；同名文件（不同目录的 `01.mkv`）共用一份。
+  final Map<String, VideoNameInfo> _infoByName = <String, VideoNameInfo>{};
+  final Map<int, MediaCollectionRow> _collections = <int, MediaCollectionRow>{};
+  final Map<String, Set<int>> _idsByName = <String, Set<int>>{};
+
+  /// 系列键 → 合集 id → 该系列在这个合集里的成员来源（每个成员一项）。
+  final Map<String, Map<int, List<int?>>> _sourcesBySeries =
+      <String, Map<int, List<int?>>>{};
+  final Map<int, Set<String>> _seriesByCollection = <int, Set<String>>{};
+
+  static String _fileNameOf(VideoBookRow row) =>
+      p.basename(storedPathNamingText(row.videoPath));
+
+  VideoNameInfo nameOf(VideoBookRow row) =>
+      _infoByName[_fileNameOf(row)] ??= parseVideoFilename(_fileNameOf(row));
+
+  void _parse(Iterable<MediaCollectionItemRow> items) {
+    final Set<String> names = <String>{
+      for (final MediaCollectionItemRow item in items)
+        if (item.mediaType == MediaKind.video.dbValue)
+          if (_booksByUid[item.entryKey] case final VideoBookRow row)
+            _fileNameOf(row),
+    };
+    if (names.isEmpty) return;
+    final List<String> ordered = names.toList(growable: false);
+    final List<VideoNameInfo> infos = parseVideoFilenames(ordered);
+    for (int i = 0; i < ordered.length; i++) {
+      _infoByName[ordered[i]] = infos[i];
+    }
+  }
+
+  void addCollection(MediaCollectionRow collection) {
+    _collections[collection.id] = collection;
+    _idsByName
+        .putIfAbsent(_seriesKey(collection.name), () => <int>{})
+        .add(collection.id);
+  }
+
+  /// 合集 [collectionId] 的成员现在是 [items]（归组往里加了成员之后调用）。
+  void replaceMembers(int collectionId, List<MediaCollectionItemRow> items) {
+    for (final String series
+        in _seriesByCollection.remove(collectionId) ?? const <String>{}) {
+      _sourcesBySeries[series]?.remove(collectionId);
+    }
+    final Set<String> seriesKeys = <String>{};
+    for (final MediaCollectionItemRow item in items) {
+      if (item.mediaType != MediaKind.video.dbValue) continue;
+      final VideoBookRow? member = _booksByUid[item.entryKey];
+      // 本机解析不出路径的成员不参与同系列判定（它的文件名只用来排序）。
+      if (member == null ||
+          rootRegistry.localPathOrEmpty(member.videoPath).isEmpty) {
+        continue;
+      }
+      final String series = _seriesKey(videoGroupingSeries(nameOf(member)));
+      seriesKeys.add(series);
+      _sourcesBySeries
+          .putIfAbsent(series, () => <int, List<int?>>{})
+          .putIfAbsent(collectionId, () => <int?>[])
+          .add(member.sourceId);
+    }
+    _seriesByCollection[collectionId] = seriesKeys;
+  }
+
+  /// 有 [seriesKey] 系列成员的合集；[includeExactName] 时再加上名字就是这个系列的。
+  Iterable<MediaCollectionRow> collectionsFor(
+    String seriesKey, {
+    required bool includeExactName,
+  }) => <int>{
+    ...?_sourcesBySeries[seriesKey]?.keys,
+    if (includeExactName) ...?_idsByName[seriesKey],
+  }.map((int id) => _collections[id]!);
+
+  int sameSeriesMembers(int collectionId, String seriesKey) =>
+      _sourcesBySeries[seriesKey]?[collectionId]?.length ?? 0;
+
+  int sameSourceSeriesMembers(
+    int collectionId,
+    String seriesKey,
+    int? sourceId,
+  ) => sourceId == null
+      ? 0
+      : _sourcesBySeries[seriesKey]?[collectionId]
+                ?.where((int? source) => source == sourceId)
+                .length ??
+            0;
+}
+
 int _compareCandidates(_CollectionCandidate a, _CollectionCandidate b) {
-  int result = b.overlap.compareTo(a.overlap);
-  if (result != 0) return result;
-  result = b.sameSourceSeriesMembers.compareTo(a.sameSourceSeriesMembers);
+  int result = b.sameSourceSeriesMembers.compareTo(a.sameSourceSeriesMembers);
   if (result != 0) return result;
   result = b.sameSeriesMembers.compareTo(a.sameSeriesMembers);
   if (result != 0) return result;
@@ -535,6 +633,7 @@ int _compareVideoMembers(
   MediaCollectionItemRow a,
   MediaCollectionItemRow b,
   Map<String, VideoBookRow> booksByUid,
+  VideoNameInfo Function(VideoBookRow row) nameOf,
 ) {
   final VideoBookRow? aRow = booksByUid[a.entryKey];
   final VideoBookRow? bRow = booksByUid[b.entryKey];
@@ -543,12 +642,8 @@ int _compareVideoMembers(
     if (aRow != null && bRow == null) return -1;
     return a.entryKey.compareTo(b.entryKey);
   }
-  final VideoNameInfo aInfo = parseVideoFilename(
-    p.basename(storedPathNamingText(aRow.videoPath)),
-  );
-  final VideoNameInfo bInfo = parseVideoFilename(
-    p.basename(storedPathNamingText(bRow.videoPath)),
-  );
+  final VideoNameInfo aInfo = nameOf(aRow);
+  final VideoNameInfo bInfo = nameOf(bRow);
   int result = (aInfo.season ?? 1).compareTo(bInfo.season ?? 1);
   if (result != 0) return result;
   result = (aInfo.episode ?? (1 << 30)).compareTo(bInfo.episode ?? (1 << 30));
@@ -575,9 +670,6 @@ bool _sameMemberOrder(
   }
   return true;
 }
-
-String _seriesKeyForPath(String path) =>
-    _seriesKey(videoGroupingSeries(parseVideoFilename(p.basename(path))));
 
 String _seriesKey(String value) => value.trim().toLowerCase();
 

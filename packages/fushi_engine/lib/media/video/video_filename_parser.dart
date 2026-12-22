@@ -79,9 +79,33 @@ String videoGroupingSeries(VideoNameInfo info) {
 /// （引擎解不出标题时退回整个 stem，保持「series 永不为空」契约），
 /// season / episode 原样映射；副标题装饰（`～xxx～` / ` - xxx`）与电影关键词
 /// （`Movie` / `剧场版`）由引擎剥离，不再留在系列名里。
-VideoNameInfo parseVideoFilename(String filename) {
-  final RegExp explicitBlock = RegExp(r'\{\[([^\]]+)\]\}');
-  final RegExpMatch? explicit = explicitBlock.firstMatch(filename);
+VideoNameInfo parseVideoFilename(String filename) =>
+    parseVideoFilenames(<String>[filename]).single;
+
+/// 批量 [parseVideoFilename]：规则引擎只跨一次 FFI，结果与 [filenames] 一一对应。
+List<VideoNameInfo> parseVideoFilenames(List<String> filenames) {
+  // MoviePilot/Emby style identity blocks are matching directives, not part
+  // of the display title. Keep the original path for the metadata resolver,
+  // but strip the block before filename parsing and honor explicit S/E values.
+  final List<String> stripped = <String>[
+    for (final String filename in filenames)
+      filename.replaceAll(_explicitIdentityBlock, ' '),
+  ];
+  final List<ParsedMediaName> parsed = FilenameParser.parseAll(stripped);
+  return <VideoNameInfo>[
+    for (int i = 0; i < filenames.length; i++)
+      _videoNameInfoOf(filenames[i], stripped[i], parsed[i]),
+  ];
+}
+
+final RegExp _explicitIdentityBlock = RegExp(r'\{\[([^\]]+)\]\}');
+
+VideoNameInfo _videoNameInfoOf(
+  String filename,
+  String parsedFilename,
+  ParsedMediaName parsed,
+) {
+  final RegExpMatch? explicit = _explicitIdentityBlock.firstMatch(filename);
   int? explicitNumber(String shortName, String longName) {
     final String? body = explicit?.group(1);
     if (body == null) return null;
@@ -94,11 +118,6 @@ VideoNameInfo parseVideoFilename(String filename) {
     );
   }
 
-  // MoviePilot/Emby style identity blocks are matching directives, not part
-  // of the display title. Keep the original path for the metadata resolver,
-  // but strip the block before filename parsing and honor explicit S/E values.
-  final String parsedFilename = filename.replaceAll(explicitBlock, ' ');
-  final ParsedMediaName parsed = FilenameParser.parse(parsedFilename);
   return VideoNameInfo(
     series: parsed.title.isNotEmpty
         ? parsed.title
@@ -516,13 +535,17 @@ List<VideoGroup> groupVideosIntoPlaylists(List<String> paths) {
   // 目录里每个文件都自带集号时差分不介入，行为与修复前逐字相同。
   final _SiblingResolution sib = _resolveWithSiblings(paths);
 
+  // 解码后的文件名参与解析/展示（decodedSourceBasename）：网络来源的
+  // http(s) URL 段是百分号编码的，不解码会把 %20 之类渗进系列名与集标题；
+  // 本地路径原样返回，行为不变。
+  final List<String> names = <String>[
+    for (final String path in paths) decodedSourceBasename(path),
+  ];
+  final List<VideoNameInfo> infos = parseVideoFilenames(names);
   for (int i = 0; i < paths.length; i++) {
     final String path = paths[i];
-    // 解码后的文件名参与解析/展示（decodedSourceBasename）：网络来源的
-    // http(s) URL 段是百分号编码的，不解码会把 %20 之类渗进系列名与集标题；
-    // 本地路径原样返回，行为不变。
-    final String name = decodedSourceBasename(path);
-    final VideoNameInfo info = parseVideoFilename(name);
+    final String name = names[i];
+    final VideoNameInfo info = infos[i];
     final String series = sib.series[i] ?? _groupingSeries(path, name, info);
     final String key = series.toLowerCase();
     displaySeries.putIfAbsent(key, () => series);
