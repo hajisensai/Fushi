@@ -1,6 +1,6 @@
 # Fushi settings reference
 
-> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 1019 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
+> Every setting of the Fushi app (version 3.4.2), generated from the app's own settings schema on each change. 1028 entries. Machine-readable copy: <https://fushi.moe/settings.json>.
 
 How to read this:
 
@@ -471,8 +471,8 @@ How to read this:
 | `video.playback.double_tap_toggles_playback` | Double-tap video to play/pause | 双击画面播放/暂停 | Controls and gestures | bool |  | `true` | On touch screens, double-tapping the middle of the video (or anywhere when double-tap seek is off) toggles playback |
 | `video.playback.long_press_speed` | Long-press speed | 长按倍速 | Controls and gestures | number | 1.0 – 4.0 | `2.0` | Temporarily use this speed while holding the video. |
 | `video.playback.hold_seek_forward_speed` | Hold → for temporary speed | 长按 → 临时倍速 | Controls and gestures | bool |  | `true` | Tap the seek-forward key (→ by default) to skip ahead; hold it to play at the long-press speed until released. |
-| `video.playback.seek_seconds` | Seek seconds | 快进/快退步长（秒） | Controls and gestures | number | 1.0 – 30.0 | `3.0` |  |
-| `video.playback.long_seek_seconds` | Long seek step | 长步进秒数 | Controls and gestures | number | 5.0 – 300.0 | `30.0` |  |
+| `video.playback.seek_seconds` | Seek seconds | 快进/快退步长（秒） | Controls and gestures | number | 0.001 – 30.0 | `3.0` |  |
+| `video.playback.long_seek_seconds` | Long seek step | 长步进秒数 | Controls and gestures | number | 0.001 – 300.0 | `30.0` |  |
 | `video.playback.drag_seek_sensitivity` | Drag-to-seek sensitivity | 拖动调进度灵敏度 | Controls and gestures | choice | `low`, `medium`, `high` | `medium` | How much time a full-width swipe covers: Low about 45s, Medium about 90s, High about 180s. · *only on android, ios* |
 | `video.playback.brightness_swipe_gesture` | Swipe to adjust brightness | 竖滑调节亮度 | Controls and gestures | bool |  | `true` | Swipe up/down on the left half of the video to change screen brightness. Turn off to use the system brightness slider instead · *only on android, ios* |
 | `video.playback.volume_swipe_gesture` | Swipe to adjust volume | 竖滑调节音量 | Controls and gestures | bool |  | `true` | Swipe up/down on the right half of the video to change volume. Turn off to use the physical volume buttons instead · *only on android, ios* |
@@ -595,6 +595,11 @@ How to read this:
 
 | Key | Name | 名称 | Where | Type | Values | Default | Notes |
 |---|---|---|---|---|---|---|---|
+| `game.galgame_igdb_enabled` | Use IGDB | 使用 IGDB | Info sources | bool |  | `false` | Info and covers for mainstream games. When on, the titles you look up are sent to IGDB. · *only on windows* |
+| `game.galgame_igdb_client_id` | IGDB Client ID | IGDB Client ID | Info sources | secret |  |  | From an application you register in the Twitch developer console. · *only on windows* · *user only* |
+| `game.galgame_igdb_client_secret` | IGDB Client Secret | IGDB Client Secret | Info sources | secret |  |  | Generated on the same application page. · *only on windows* · *user only* |
+| `game.galgame_steamgriddb_enabled` | Use SteamGridDB | 使用 SteamGridDB | Info sources | bool |  | `false` | Community covers and banners. When on, the titles you look up are sent to SteamGridDB. · *only on windows* |
+| `game.galgame_steamgriddb_api_key` | SteamGridDB API key | SteamGridDB API key | Info sources | secret |  |  | Generate it in your SteamGridDB profile preferences. · *only on windows* · *user only* |
 | `game.ingame_lookup` | In-game dictionary lookup | 游戏内查词 | In-game lookup card | bool |  | `true` | Show the dictionary card inside the game window itself (KiriKiri engine, Windows only) · *only on windows* |
 | `game.ingame_lookup_exe_hash` | Copy game executable SHA-256 | 复制游戏 exe 的 SHA-256 | In-game lookup card | action |  |  |  |
 | `game.gal_card_lookup_independent_size` | Independent card size | 查词卡独立尺寸 | In-game lookup card | bool |  | `false` | Size the in-game lookup card separately from the desktop overlay card · *only on windows* |
@@ -611,6 +616,7 @@ How to read this:
 | `game.gal_hook_text_line_height` | Line height | 行高 | Caption overlay · text | number | 0.8 – 2.0 | `1.0` | Adjust the vertical spacing of wrapped lines. · *only on windows* |
 | `game.gal_hook_text_continuation_indent` | Wrapped line indent | 续行缩进 | Caption overlay · text | number | -4.0 – 4.0 | `0.0` | Shift the second and later wrapped lines of a caption by this many characters, to line up with games that indent continuation lines. Negative values indent the first line instead. Only applies with left alignment. · *only on windows* |
 | `game.gal_hook_text_bold` | Bold text | 粗体文字 | Caption overlay · text | bool |  | `true` | Use semibold text for better readability over game graphics. · *only on windows* |
+| `game.gal_hook_text_direction` | Text direction | 文字方向 | Caption overlay · text | choice | `horizontal`, `vertical-rl` | `horizontal` | Vertical sets characters top to bottom and columns right to left. Drag the window taller for longer columns. · *only on windows* |
 | `game.gal_hook_text_alignment` | Text alignment | 文字对齐 | Caption overlay · text | choice | `center`, `left` | `center` | *only on windows* |
 | `game.gal_hook_text_vertical_alignment` | Vertical alignment | 垂直对齐 | Caption overlay · text | choice | `center`, `top` | `center` | *only on windows* |
 | `game.gal_hook_text_color` | Text color | 文字颜色 | Caption overlay · window | text |  | `theme` | theme（跟随主题）或 #RRGGBB / #AARRGGBB · *only on windows* |
@@ -681,6 +687,7 @@ How to read this:
 | `lookup.audio_sources.local_sources` | Manage audio sources | 管理音频来源 | Pronunciation and playback › Manage audio sources | action |  |  |  |
 | `lookup.auto_read_on_lookup` | Auto read word on lookup | 查词时自动朗读 | Pronunciation and playback | bool |  | `true` | Play the first available pronunciation after a lookup |
 | `lookup.audio_volume` | Lookup audio volume | 查词音量 | Pronunciation and playback | number | 0.0 – 100.0 | `100.0` | Volume of word pronunciations, separate from media volume |
+| `lookup.audio_duck_others` | Lower other audio during learning audio | 播放学习语音时降低其他音频 | Pronunciation and playback | bool |  | `false` | Quiets other apps while a word pronunciation or review card audio plays, then restores them. Not applied while Fushi is playing an audiobook, video or music. · *only on ios* |
 | `lookup.pause_on_lookup` | Pause on lookup | 查词时暂停 | Pronunciation and playback | bool |  | `true` | Pause audiobooks / videos during a lookup and resume when the popup closes |
 | `lookup.restart_sentence_after_lookup` | Restart sentence after lookup | 查词后从句首重播 | Pronunciation and playback | bool |  | `false` | After the popup closes, replay from the start of the sentence containing the word |
 | `lookup.popup_max_width` | Popup max width | 查词窗口最大宽度 | Popup › Lookup popup › Size | number | 250.0 – 2000.0 | `480.0` |  |
@@ -759,6 +766,8 @@ How to read this:
 | `models.tts_fallback_voice` | Fallback voice | 兜底声音 | Pronunciation fallback | action |  |  | Voice used to generate word audio when none is found |
 | `models.tts_fallback_languages` | Fallback voices by language | 按语言指定兜底声音 | Pronunciation fallback | action |  |  | Language choices take priority. Unknown or unassigned languages use the general setting. Missing presets must be reselected. |
 | `models.tts_fallback_speed` | Fallback voice speed | 兜底发音倍速 | Pronunciation fallback | number | 0.25 – 3.0 | `1.0` | Playback speed of TTS word pronunciations (pitch preserved), independent of audiobook speed. |
+| `models.tts_sentence_voice` | Sentence voice | 例句声音 | Example sentence voice | action |  |  | Generates and reads example sentences on cards, separate from the word voice |
+| `models.tts_sentence_languages` | Sentence voices by language | 按语言指定例句声音 | Example sentence voice | action |  |  | Language choices take priority. Unknown or unassigned languages use the general setting. Missing presets must be reselected. |
 | `card_creation.anki.cli.fetch` | Refresh decks & note types | 刷新牌组与笔记类型 | Anki › Anki | action |  |  | After creating or renaming a deck or note type in Anki, tap here to refresh. |
 | `card_creation.anki.cli.create_lapis` | Create and use Lapis | 创建并选用 Lapis | Anki › Anki | action |  |  | Adds the Lapis note type and a Lapis deck to Anki, then selects them as the mining target. |
 | `card_creation.anki.cli.batch_mining` | Batch mining | 批量制卡 | Anki › Anki | bool |  | `false` | Save cards on this device first and send them to Anki together later, instead of one at a time. |

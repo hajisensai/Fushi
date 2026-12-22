@@ -13,7 +13,7 @@
   "windows",
   "macos"
  ],
- "count": 1019,
+ "count": 1028,
  "settings": [
   {
    "key": "appearance.language",
@@ -11837,7 +11837,7 @@
     "en": "Video › Controls and gestures",
     "zh-CN": "视频 › 操控与手势"
    },
-   "min": 1.0,
+   "min": 0.001,
    "max": 30.0,
    "default": 3.0
   },
@@ -11853,7 +11853,7 @@
     "en": "Video › Controls and gestures",
     "zh-CN": "视频 › 操控与手势"
    },
-   "min": 5.0,
+   "min": 0.001,
    "max": 300.0,
    "default": 30.0
   },
@@ -14063,6 +14063,114 @@
    "default": "auto"
   },
   {
+   "key": "game.galgame_igdb_enabled",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Use IGDB",
+    "zh-CN": "使用 IGDB"
+   },
+   "path": {
+    "en": "Game › Info sources",
+    "zh-CN": "游戏 › 资料源"
+   },
+   "description": {
+    "en": "Info and covers for mainstream games. When on, the titles you look up are sent to IGDB.",
+    "zh-CN": "主流游戏的资料和封面。打开后，查找的游戏名会发送给 IGDB。"
+   },
+   "default": false,
+   "platforms": [
+    "windows"
+   ]
+  },
+  {
+   "key": "game.galgame_igdb_client_id",
+   "kind": "value",
+   "type": "secret",
+   "title": {
+    "en": "IGDB Client ID",
+    "zh-CN": "IGDB Client ID"
+   },
+   "path": {
+    "en": "Game › Info sources",
+    "zh-CN": "游戏 › 资料源"
+   },
+   "description": {
+    "en": "From an application you register in the Twitch developer console.",
+    "zh-CN": "来自你在 Twitch 开发者控制台注册的应用。"
+   },
+   "platforms": [
+    "windows"
+   ],
+   "secret": true,
+   "userOnly": true
+  },
+  {
+   "key": "game.galgame_igdb_client_secret",
+   "kind": "value",
+   "type": "secret",
+   "title": {
+    "en": "IGDB Client Secret",
+    "zh-CN": "IGDB Client Secret"
+   },
+   "path": {
+    "en": "Game › Info sources",
+    "zh-CN": "游戏 › 资料源"
+   },
+   "description": {
+    "en": "Generated on the same application page.",
+    "zh-CN": "在同一个应用页面生成。"
+   },
+   "platforms": [
+    "windows"
+   ],
+   "secret": true,
+   "userOnly": true
+  },
+  {
+   "key": "game.galgame_steamgriddb_enabled",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Use SteamGridDB",
+    "zh-CN": "使用 SteamGridDB"
+   },
+   "path": {
+    "en": "Game › Info sources",
+    "zh-CN": "游戏 › 资料源"
+   },
+   "description": {
+    "en": "Community covers and banners. When on, the titles you look up are sent to SteamGridDB.",
+    "zh-CN": "社区制作的封面和横幅。打开后，查找的游戏名会发送给 SteamGridDB。"
+   },
+   "default": false,
+   "platforms": [
+    "windows"
+   ]
+  },
+  {
+   "key": "game.galgame_steamgriddb_api_key",
+   "kind": "value",
+   "type": "secret",
+   "title": {
+    "en": "SteamGridDB API key",
+    "zh-CN": "SteamGridDB API key"
+   },
+   "path": {
+    "en": "Game › Info sources",
+    "zh-CN": "游戏 › 资料源"
+   },
+   "description": {
+    "en": "Generate it in your SteamGridDB profile preferences.",
+    "zh-CN": "在 SteamGridDB 个人偏好页生成。"
+   },
+   "platforms": [
+    "windows"
+   ],
+   "secret": true,
+   "userOnly": true
+  },
+  {
    "key": "game.ingame_lookup",
    "kind": "value",
    "type": "bool",
@@ -14408,6 +14516,43 @@
     "zh-CN": "使用半粗体，提高文字在游戏画面上的可读性。"
    },
    "default": true,
+   "platforms": [
+    "windows"
+   ]
+  },
+  {
+   "key": "game.gal_hook_text_direction",
+   "kind": "value",
+   "type": "choice",
+   "title": {
+    "en": "Text direction",
+    "zh-CN": "文字方向"
+   },
+   "path": {
+    "en": "Game › Caption overlay · text",
+    "zh-CN": "游戏 › 台词浮窗 · 文字"
+   },
+   "description": {
+    "en": "Vertical sets characters top to bottom and columns right to left. Drag the window taller for longer columns.",
+    "zh-CN": "竖排时字从上往下、列从右往左；把浮窗拖高，每列就能放更多字。"
+   },
+   "options": [
+    {
+     "value": "horizontal",
+     "label": {
+      "en": "Horizontal",
+      "zh-CN": "横排"
+     }
+    },
+    {
+     "value": "vertical-rl",
+     "label": {
+      "en": "Vertical",
+      "zh-CN": "竖排"
+     }
+    }
+   ],
+   "default": "horizontal",
    "platforms": [
     "windows"
    ]
@@ -15773,6 +15918,27 @@
    "min": 0.0,
    "max": 100.0,
    "default": 100.0
+  },
+  {
+   "key": "lookup.audio_duck_others",
+   "kind": "value",
+   "type": "bool",
+   "title": {
+    "en": "Lower other audio during learning audio",
+    "zh-CN": "播放学习语音时降低其他音频"
+   },
+   "path": {
+    "en": "Lookup › Pronunciation and playback",
+    "zh-CN": "查词 › 发音与播放"
+   },
+   "description": {
+    "en": "Quiets other apps while a word pronunciation or review card audio plays, then restores them. Not applied while Fushi is playing an audiobook, video or music.",
+    "zh-CN": "播放单词发音和复习卡音频时降低其他应用的音量，播完恢复。Fushi 正在播放有声书、视频或音乐时不生效。"
+   },
+   "default": false,
+   "platforms": [
+    "ios"
+   ]
   },
   {
    "key": "lookup.pause_on_lookup",
@@ -17622,6 +17788,61 @@
    "min": 0.25,
    "max": 3.0,
    "default": 1.0
+  },
+  {
+   "key": "models.tts_sentence_voice",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Sentence voice",
+    "zh-CN": "例句声音"
+   },
+   "path": {
+    "en": "Card creation › Example sentence voice",
+    "zh-CN": "制卡 › 例句声音"
+   },
+   "description": {
+    "en": "Generates and reads example sentences on cards, separate from the word voice",
+    "zh-CN": "生成和朗读卡片上的例句，与词语的声音分开选"
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "value",
+     "help": "none（不自动生成例句音频，默认）| system（系统语音）| 朗读声音预设 id（fushi_cli voice ls 查）；不给 = 只读当前值",
+     "required": false
+    }
+   ]
+  },
+  {
+   "key": "models.tts_sentence_languages",
+   "kind": "action",
+   "type": "action",
+   "title": {
+    "en": "Sentence voices by language",
+    "zh-CN": "按语言指定例句声音"
+   },
+   "path": {
+    "en": "Card creation › Example sentence voice",
+    "zh-CN": "制卡 › 例句声音"
+   },
+   "description": {
+    "en": "Language choices take priority. Unknown or unassigned languages use the general setting. Missing presets must be reselected.",
+    "zh-CN": "指定语言优先使用对应声音。未知或未指定的语言沿用通用设置，预设缺失时请重新选择。"
+   },
+   "runnable": true,
+   "params": [
+    {
+     "name": "language",
+     "help": "内容语言标签，如 en-US、ja；同一主语言共用声音",
+     "required": true
+    },
+    {
+     "name": "value",
+     "help": "system | none | 本机朗读声音预设 ID（可加 preset: 前缀）| inherit（清除该语言设置）；省略只读",
+     "required": false
+    }
+   ]
   },
   {
    "key": "ai.agent_open",
