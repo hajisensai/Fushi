@@ -14,6 +14,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart' show sha1;
+import 'package:fushi_engine/storage/storage_tree_walk.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_cover.dart'
@@ -150,39 +151,31 @@ class MusicEmbeddedCoverFiles {
   }
 
   Future<void> _trim(Directory dir) async {
-    final List<({File file, FileStat stat})> files =
-        <({File file, FileStat stat})>[];
-    await for (final FileSystemEntity e in dir.list()) {
-      if (e is! File) continue;
-      final FileStat stat = await e.stat();
-      if (stat.type == FileSystemEntityType.file) {
-        files.add((file: e, stat: stat));
-      }
-    }
-    files.sort(
-      (({File file, FileStat stat}) a, ({File file, FileStat stat}) b) =>
-          a.stat.modified.compareTo(b.stat.modified),
-    );
+    final List<StorageFileEntry> files = await measureTreeFiles(dir.path)
+      ..sort(
+        (StorageFileEntry a, StorageFileEntry b) =>
+            a.modified.compareTo(b.modified),
+      );
     int count = files.length;
     int bytes = files.fold<int>(
       0,
-      (int sum, ({File file, FileStat stat}) f) => sum + f.stat.size,
+      (int sum, StorageFileEntry f) => sum + f.bytes,
     );
     final Set<String> pinned = <String>{
       for (final String path in _pinned) p.basename(path),
     };
-    for (final ({File file, FileStat stat}) f in files) {
+    for (final StorageFileEntry f in files) {
       if (count <= maxEntries && bytes <= maxBytes) return;
-      final String name = p.basename(f.file.path);
+      final String name = p.basename(f.path);
       if (pinned.contains(name) || name.endsWith('.tmp')) continue;
       try {
-        await f.file.delete();
+        await File(f.path).delete();
       } on FileSystemException {
         // 正被别的进程读着（副屏 / 系统）：这一张留到下次。
         continue;
       }
       count--;
-      bytes -= f.stat.size;
+      bytes -= f.bytes;
     }
   }
 }

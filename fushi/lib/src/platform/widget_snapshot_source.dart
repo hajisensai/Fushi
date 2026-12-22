@@ -41,6 +41,8 @@ import 'package:fushi/src/media/audiobook/audiobook_session.dart'
     show SessionBookInfo;
 import 'package:fushi/src/media/music/music_output_backend.dart'
     show MusicPlayItem;
+import 'package:fushi/src/media/music/music_session.dart'
+    show MusicSession, MusicSurfaceRecent;
 import 'package:fushi/src/srs/srs_due_eta.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart'
     show MusicPlayerEngine;
