@@ -315,7 +315,7 @@ void main() {
     expect(selected, 3);
   });
 
-  testWidgets('Material（M3E）：同宽度下横拖分段条同样能滚到末段', (WidgetTester tester) async {
+  testWidgets('Fushi：同宽度下横拖分段条同样能滚到末段', (WidgetTester tester) async {
     int selected = 0;
     await pumpStrip(
       tester,
@@ -324,7 +324,7 @@ void main() {
       selected: () => selected,
       onSelected: (int v) => selected = v,
     );
-    expect(find.byType(FushiAppleSegmentedControl), findsNothing);
+    expect(find.byType(FushiAppleSegmentedControl), findsOneWidget);
     final ScrollPosition position = stripPosition(tester);
     expect(position.maxScrollExtent, greaterThan(0));
     await tester.dragFrom(

@@ -307,6 +307,7 @@ Future<void> openLocalVideoBook({
       context,
       adaptivePageRoute<void>(
         context: context,
+        zoomFromCard: true,
         builder: (_) => VideoWorkDetailPage(
           database: repo.database,
           repository: repo,
@@ -8958,6 +8959,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       context,
       adaptivePageRoute<void>(
         context: context,
+        zoomFromCard: true,
         builder: (_) => RemoteVideoWorkDetailPage(
           info: video,
           metadata: metadata,
@@ -12533,6 +12535,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       context,
       adaptivePageRoute<void>(
         context: context,
+        zoomFromCard: true,
         builder: (_) => VideoWorkDetailPage(
           database: db,
           videoSpecs: ref.read(videoSpecsProvider),
@@ -12598,6 +12601,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       context,
       adaptivePageRoute<void>(
         context: context,
+        zoomFromCard: true,
         builder: (_) => VideoWorkDetailPage(
           database: ref.read(appProvider).database,
           videoSpecs: ref.read(videoSpecsProvider),

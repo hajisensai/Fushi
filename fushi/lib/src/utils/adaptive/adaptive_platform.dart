@@ -199,8 +199,10 @@ bool isGlassDesignTheme(ThemeData theme) {
 /// 2026-12-15 用户拍板：Fushi 设计（M3E 皮，[isGlassDesign] 为 false）的列表与首页
 /// 也直接用 Apple 的实现（iOS 行度量、chevron、按下变淡、iOS 分组卡 / 小组件卡、iOS
 /// 字阶），只保留 Fushi 的主题色当强调色——[appleColorsOf] 在 Fushi 主题下按
-/// `colorScheme.primary` 重建强调色。导航、栏、按钮、开关、输入框这些**控件层**
-/// 仍按 [isGlassDesign] 分两套，与本判据正交。
+/// `colorScheme.primary` 重建强调色。普通输入框、下拉触发器与分组输入行随内容层
+/// （2026-12-22：与 Cupertino 列表放在一起，M3 的下划线字段不搭）。选择类
+/// 控件与模态浮层见 [usesAppleControls]；导航、栏、按钮仍按 [isGlassDesign] 分两套，
+/// 与本判据正交。
 ///
 /// 判据：挂了 Fushi 主题扩展（[FushiGlassTheme]，`buildFushiThemeData` 必挂）且不是
 /// 墨水屏。Apple 设计系统下恒为真（[isGlassDesign] 蕴含本判据）；墨水屏走 M3E（可读性
@@ -209,6 +211,16 @@ bool isGlassDesignTheme(ThemeData theme) {
 /// `FushiContentSkinSwitch` 分派。
 bool usesAppleContentLayer(BuildContext context) =>
     usesAppleContentLayerTheme(Theme.of(context));
+
+/// 菜单与下拉是否用从触发按钮里长出、收回时并回按钮的流体形变（库的 `GlassMenu`）。
+/// 两套设计共用形变，材质各自决定：Apple 按玻璃画质档，Fushi 恒为不透明实色
+/// （2026-12-22 用户要求「流体状、不加玻璃」）。墨水屏维持静态 M3E 菜单。
+bool usesFluidMenu(BuildContext context) => usesAppleContentLayer(context);
+
+/// 选择类控件（开关 / 滑条 / 勾选 / 单选 / 分段）与模态浮层（对话框 / 底部弹层）
+/// 是否走 Cupertino 实现（用户 2026-12-22「按建议」：Fushi 设计也换，只保留主题色当
+/// 强调色）。分类胶囊、导航、按钮、栏仍按 [isGlassDesign] 分两套；墨水屏走 M3E。
+bool usesAppleControls(BuildContext context) => usesAppleContentLayer(context);
 
 /// [usesAppleContentLayer] 的 ThemeData 版，同一判据。
 bool usesAppleContentLayerTheme(ThemeData theme) {

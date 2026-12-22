@@ -818,7 +818,8 @@ class _SettingsSearchBarState extends State<SettingsSearchBar>
 
   @override
   Widget build(BuildContext context) {
-    final Widget field = FushiSkinSwitch(
+    // 输入框随内容层：Fushi 与 Apple 同走共享搜索框，M3E 那份只剩墨水屏在用。
+    final Widget field = FushiContentSkinSwitch(
       material: _buildExpressive,
       apple: _buildApple,
     );

@@ -54,4 +54,45 @@ void main() {
     expect(clipOf(tester), Clip.none, reason: '弹簧落定精确到 1 后不再裁切');
     expect(tester.getSize(find.byType(FushiTreeReveal)).height, 40);
   });
+
+  Rect clipRectOf(WidgetTester tester) {
+    final Finder f = find.descendant(
+      of: find.byType(FushiTreeReveal),
+      matching: find.byType(ClipRect),
+    );
+    return tester.widget<ClipRect>(f).clipper!.getClip(tester.getSize(f));
+  }
+
+  testWidgets('整段展开：高度单调到位不回弹、投影不被左右切平，落定前下沿已放开', (WidgetTester tester) async {
+    Widget section(bool visible) => MaterialApp(
+      home: Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(
+          width: 200,
+          child: FushiTreeReveal.section(
+            visible: visible,
+            child: const SizedBox(height: 400),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(section(false));
+    await tester.pumpWidget(section(true));
+    double last = 0;
+    Rect? lastClip;
+    for (int i = 0; i < 120; i++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      final double h = tester.getSize(find.byType(FushiTreeReveal)).height;
+      expect(h, greaterThanOrEqualTo(last - 0.01));
+      expect(h, lessThanOrEqualTo(400.01));
+      last = h;
+      if (h > 0 && h < 399) {
+        lastClip = clipRectOf(tester);
+        expect(lastClip.left, lessThan(0));
+        expect(lastClip.right, greaterThan(200));
+      }
+    }
+    expect(last, 400);
+    expect(lastClip!.bottom, greaterThan(420), reason: '停止裁切时投影不会突然冒出');
+  });
 }

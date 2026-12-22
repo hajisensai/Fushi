@@ -620,7 +620,9 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// 打开详情页（长按 / 右键菜单入口）。返回后重载，把详情页里的编辑/刮削同步回列表。
   Future<void> _openDetail(GalgameEntry game, {int initialTab = 0}) async {
     await Navigator.of(context).push(
-      MaterialPageRoute<void>(
+      adaptivePageRoute<void>(
+        context: context,
+        zoomFromCard: true,
         builder: (BuildContext ctx) => GalgameDetailPage(
           gameId: game.id,
           initialTab: initialTab,
@@ -752,6 +754,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
       context,
       adaptivePageRoute<void>(
         context: context,
+        zoomFromCard: true,
         builder: (_) => MediaCollectionGridDetailPage(
           database: _appModel.database,
           collection: collection,

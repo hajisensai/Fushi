@@ -31,6 +31,9 @@ void main() {
             material ??
             (glass ? FushiGlassMaterial.premium : FushiGlassMaterial.off),
         glassDesign: glass,
+        // Material 控件本体只剩墨水屏在用（Fushi 设计 2026-12-22 起与 Apple 同一套
+        // Cupertino 控件），「非玻璃」的用例都在墨水屏主题下量。
+        eink: !glass,
       );
 
   Future<void> pumpHost(
@@ -78,7 +81,7 @@ void main() {
   );
 
   group('FushiSwitch', () {
-    testWidgets('MD3 renders Material Switch / Switch.adaptive', (
+    testWidgets('墨水屏 renders Material Switch / Switch.adaptive', (
       WidgetTester tester,
     ) async {
       await pumpHost(
@@ -143,7 +146,7 @@ void main() {
   });
 
   group('FushiSlider', () {
-    testWidgets('MD3 renders Material Slider', (WidgetTester tester) async {
+    testWidgets('墨水屏 renders Material Slider', (WidgetTester tester) async {
       await pumpHost(
         tester,
         (_) => FushiSlider(value: 0.5, onChanged: (_) {}),
@@ -233,7 +236,7 @@ void main() {
   });
 
   group('FushiRangeSlider', () {
-    testWidgets('MD3 renders Material RangeSlider', (
+    testWidgets('墨水屏 renders Material RangeSlider', (
       WidgetTester tester,
     ) async {
       await pumpHost(
@@ -345,7 +348,7 @@ void main() {
   });
 
   group('FushiCheckbox', () {
-    testWidgets('MD3 renders Material Checkbox', (WidgetTester tester) async {
+    testWidgets('墨水屏 renders Material Checkbox', (WidgetTester tester) async {
       await pumpHost(
         tester,
         (_) => FushiCheckbox(value: true, onChanged: (_) {}),
@@ -399,7 +402,7 @@ void main() {
   });
 
   group('FushiRadio', () {
-    testWidgets('MD3 renders Material Radio', (WidgetTester tester) async {
+    testWidgets('墨水屏 renders Material Radio', (WidgetTester tester) async {
       await pumpHost(
         tester,
         (_) => RadioGroup<int>(
@@ -485,7 +488,7 @@ void main() {
   });
 
   group('FushiCheckboxListTile', () {
-    testWidgets('MD3 renders Material CheckboxListTile', (
+    testWidgets('墨水屏 renders Material CheckboxListTile', (
       WidgetTester tester,
     ) async {
       await pumpHost(
@@ -549,7 +552,7 @@ void main() {
   });
 
   group('FushiRadioListTile', () {
-    testWidgets('MD3 renders Material RadioListTile', (
+    testWidgets('墨水屏 renders Material RadioListTile', (
       WidgetTester tester,
     ) async {
       await pumpHost(
@@ -648,7 +651,7 @@ void main() {
   });
 
   group('FushiSwitchListTile', () {
-    testWidgets('MD3 renders Material SwitchListTile', (
+    testWidgets('墨水屏 renders Material SwitchListTile', (
       WidgetTester tester,
     ) async {
       await pumpHost(
@@ -704,7 +707,7 @@ void main() {
     ];
 
     // MD3 = M3 Expressive 连接式按钮组（墨水屏才保留 Material 原件）。
-    testWidgets('MD3 renders the M3 Expressive connected button group', (
+    testWidgets('墨水屏 renders the M3 Expressive connected button group', (
       WidgetTester tester,
     ) async {
       final List<Set<String>> calls = <Set<String>>[];

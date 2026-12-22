@@ -8,6 +8,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/adaptive/fushi_drag_back_gesture.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -958,7 +959,8 @@ class _ShortcutKeyBridge extends WebBrowserFeature {
 const double kWebBrowserSidePanelDefaultWidth = 360;
 const double kWebBrowserSidePanelMinWidth = 280;
 
-class FushiWebBrowserPage extends ConsumerStatefulWidget {
+class FushiWebBrowserPage extends ConsumerStatefulWidget
+    implements FushiOwnsHorizontalDrag {
   const FushiWebBrowserPage({required this.initialUrl, super.key});
 
   /// 打开即加载的地址（地址栏的输入规则，见 [parseWebBrowserAddress]）；空串 =

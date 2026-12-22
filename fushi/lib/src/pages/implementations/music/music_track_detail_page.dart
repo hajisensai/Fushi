@@ -435,6 +435,7 @@ class _MusicTrackDetailPageState extends ConsumerState<MusicTrackDetailPage> {
                   Navigator.of(context).push<void>(
                     adaptivePageRoute<void>(
                       context: context,
+                      zoomFromCard: true,
                       builder: (_) =>
                           MusicTrackDetailPage(trackUid: other.trackUid),
                     ),

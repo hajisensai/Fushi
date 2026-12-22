@@ -127,7 +127,7 @@ const AnimationStyle fushiAppleSheetAnimationStyle = AnimationStyle(
 /// 当前设计系统的底部弹层动效：Apple → [fushiAppleSheetAnimationStyle]，
 /// 其余 → [fushiM3eSheetAnimationStyle]。系统「减弱动态效果」由调用方处理。
 AnimationStyle fushiSheetAnimationStyleOf(BuildContext context) {
-  return isGlassDesign(context)
+  return usesAppleControls(context)
       ? fushiAppleSheetAnimationStyle
       : fushiM3eSheetAnimationStyle;
 }
@@ -216,7 +216,7 @@ class FushiDialogRoute<T> extends DialogRoute<T> {
     super.fullscreenDialog,
     AnimationStyle animationStyle = fushiM3eDialogAnimationStyle,
     this.reduceMotion = false,
-  }) : _apple = isGlassDesign(context),
+  }) : _apple = usesAppleControls(context),
        _style = _resolveStyle(context, reduceMotion, animationStyle),
        super(
          animationStyle: _resolveStyle(context, reduceMotion, animationStyle),
@@ -234,7 +234,7 @@ class FushiDialogRoute<T> extends DialogRoute<T> {
     AnimationStyle animationStyle,
   ) {
     if (reduceMotion) return AnimationStyle.noAnimation;
-    return isGlassDesign(context)
+    return usesAppleControls(context)
         ? fushiAppleDialogAnimationStyle
         : animationStyle;
   }
@@ -703,7 +703,7 @@ class FushiDialogHeroIcon extends StatelessWidget {
   Widget build(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final Widget glyph = icon != null ? FushiIcon(icon) : child!;
-    if (isGlassDesign(context)) {
+    if (usesAppleControls(context)) {
       return IconTheme.merge(
         data: IconThemeData(
           size: 28,
@@ -829,7 +829,7 @@ class FushiDialogAction extends StatelessWidget {
           child: text,
         );
       case FushiDialogActionKind.destructive:
-        if (isGlassDesign(context)) {
+        if (usesAppleControls(context)) {
           return FushiFilledButton.tonal(
             onPressed: onPressed,
             autofocus: autofocus,
@@ -1118,7 +1118,7 @@ class _FushiTextInputDialogState extends State<_FushiTextInputDialog> {
               border: const OutlineInputBorder(),
             ),
           ),
-          if (error != null && isGlassDesign(context))
+          if (error != null && usesAppleControls(context))
             Padding(
               padding: const EdgeInsets.only(top: 6),
               child: Text(
@@ -1210,7 +1210,7 @@ Future<T?> showFushiChoiceDialog<T>({
 }
 
 Widget _choiceTitle(BuildContext context, String title, IconData? icon) {
-  if (icon == null || isGlassDesign(context)) return Text(title);
+  if (icon == null || usesAppleControls(context)) return Text(title);
   return Column(
     mainAxisSize: MainAxisSize.min,
     children: <Widget>[
@@ -1383,7 +1383,7 @@ class FushiChoiceRow extends StatelessWidget {
   Widget _buildChoice(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme cs = theme.colorScheme;
-    if (isGlassDesign(context)) {
+    if (usesAppleControls(context)) {
       final FushiAppleColors apple = appleColorsOf(context);
       return Semantics(
         selected: selected,

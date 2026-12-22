@@ -860,30 +860,20 @@ void main() {
   });
 
   group('FushiSwitch M3E', () {
-    testWidgets('MD3 默认带开 / 关 thumb 图标；墨水屏交回主题', (WidgetTester tester) async {
-      await pumpHost(
-        tester,
-        (_) => FushiSwitch(value: false, onChanged: (_) {}),
-      );
-      final Switch sw = tester.widget<Switch>(find.byType(Switch));
-      expect(sw.thumbIcon!.resolve(<WidgetState>{})!.icon, FushiIcons.close);
-      expect(
-        sw.thumbIcon!.resolve(<WidgetState>{WidgetState.selected})!.icon,
-        FushiIcons.check,
-      );
+    testWidgets('墨水屏的 Switch 不带 thumb 图标（交回主题）', (WidgetTester tester) async {
       await pumpHost(
         tester,
         (_) => FushiSwitch(value: false, onChanged: (_) {}),
         eink: true,
       );
-      // 换主题走 MaterialApp 的 AnimatedTheme 过渡，首帧仍是旧主题。
-      await tester.pumpAndSettle();
       expect(tester.widget<Switch>(find.byType(Switch)).thumbIcon, isNull);
     });
   });
 
   group('FushiSlider M3E', () {
-    testWidgets('尺寸档改轨道粗细与把手高度；树里仍是 Slider', (WidgetTester tester) async {
+    testWidgets('Fushi 的滑条是 iOS 细轨 + 白色圆钮，不是 Material Slider', (
+      WidgetTester tester,
+    ) async {
       await pumpHost(
         tester,
         (_) => SizedBox(
@@ -895,12 +885,8 @@ void main() {
           ),
         ),
       );
-      expect(find.byType(Slider), findsOneWidget);
-      final SliderThemeData data = SliderTheme.of(
-        tester.element(find.byType(Slider)),
-      );
-      expect(data.trackHeight, 56);
-      expect(data.thumbSize!.resolve(<WidgetState>{}), const Size(4, 68));
+      expect(find.byType(Slider), findsNothing);
+      expect(find.byType(FushiSlider), findsOneWidget);
     });
 
     testWidgets('竖直滑块：旋转 90°，方向键上增大', (WidgetTester tester) async {

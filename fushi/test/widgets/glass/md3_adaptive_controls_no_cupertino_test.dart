@@ -5,15 +5,17 @@ import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_expressive_progress.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
-import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
+import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
+    show GlassSwitch;
 
 // BUG-3309：`auto` 下五平台统一 MD3（M3E）。Fushi 包装层曾有直通 SDK `X.adaptive`
 // 的 `.adaptive` 构造器，后者按 ThemeData.platform 选外观——iOS 上于是出绿色
 // Cupertino 开关（不跟主题色）、菊花、Cupertino 对话框。隐藏的 Cupertino 设计
 // 系统删掉后，开关 / 滑块 / 勾选 / 单选 / 对话框包装层已没有 `.adaptive` 构造器
-// （写不出来）；用户可见的「Cupertino」（玻璃设计）走 isGlassDesign 分支。
+// （写不出来）。2026-12-22 起选择类控件在 Fushi 设计下也用 Cupertino 形态，但颜色
+// 始终跟主题、不分平台。
 
 const Color _iosGreen = Color(0xFF34C759); // CupertinoColors.systemGreen（浅色）
 
@@ -39,7 +41,7 @@ Future<void> _pump(WidgetTester tester, ThemeData theme, Widget child) async {
 }
 
 void main() {
-  group('MD3 on iOS renders Material, not Cupertino', () {
+  group('Fushi on iOS keeps its own palette', () {
     testWidgets('FushiSwitch does not paint the iOS green track', (
       WidgetTester tester,
     ) async {
@@ -52,11 +54,12 @@ void main() {
       );
       expect(find.byType(Switch), paints..rrect(color: _iosGreen));
 
+      // Fushi 的开关是 Cupertino 形态（2026-12-22 起），但开态跟主题色，不是 iOS 绿。
       await _pump(tester, theme, FushiSwitch(value: true, onChanged: (_) {}));
-      expect(find.byType(Switch), isNot(paints..rrect(color: _iosGreen)));
+      expect(find.byType(Switch), findsNothing);
       expect(
-        find.byType(Switch),
-        paints..rrect(color: theme.colorScheme.primary),
+        tester.widget<GlassSwitch>(find.byType(GlassSwitch)).activeColor,
+        theme.colorScheme.primary,
       );
     });
 
@@ -73,22 +76,10 @@ void main() {
         await tester.pump(const Duration(milliseconds: 300));
       },
     );
-
-    testWidgets('FushiAlertDialog is a Material AlertDialog', (
-      WidgetTester tester,
-    ) async {
-      await _pump(
-        tester,
-        _theme(platform: TargetPlatform.iOS),
-        const FushiAlertDialog(title: Text('t'), content: Text('c')),
-      );
-      expect(find.byType(CupertinoAlertDialog), findsNothing);
-      expect(find.byType(AlertDialog), findsOneWidget);
-    });
   });
 
-  group('MD3 on macOS renders Material', () {
-    testWidgets('FushiSwitch / progress on macOS are Material', (
+  group('Fushi on macOS keeps its own palette', () {
+    testWidgets('FushiSwitch / progress on macOS follow the theme', (
       WidgetTester tester,
     ) async {
       await _pump(
@@ -101,7 +92,10 @@ void main() {
           ],
         ),
       );
-      expect(find.byType(Switch), isNot(paints..rrect(color: _iosGreen)));
+      expect(
+        tester.widget<GlassSwitch>(find.byType(GlassSwitch)).activeColor,
+        _theme(platform: TargetPlatform.macOS).colorScheme.primary,
+      );
       expect(find.byType(CupertinoActivityIndicator), findsNothing);
       await tester.pump(const Duration(milliseconds: 300));
     });

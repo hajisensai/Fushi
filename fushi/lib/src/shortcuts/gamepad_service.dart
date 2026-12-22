@@ -9,6 +9,7 @@ import 'package:flutter/widgets.dart';
 // `GamepadButton` enum that would clash with Fushi's.
 import 'package:gamepads/gamepads.dart' as gp;
 
+import 'package:fushi/src/utils/adaptive/fushi_zoom_route.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_scroll.dart';
 import 'package:fushi/src/lookup/lookup_overlay_navigator.dart';
@@ -141,6 +142,7 @@ class GamepadLongPressIntent extends Intent {
 /// handler nearest [context]. Returns true only when a focused page/widget
 /// explicitly consumes the button.
 bool dispatchGamepadButtonIntent(BuildContext context, GamepadButton button) {
+  FushiZoomHandle.forgetIfBackIn(context);
   return Actions.maybeInvoke<GamepadButtonIntent>(
         context,
         GamepadButtonIntent(button),
@@ -206,6 +208,7 @@ class _GamepadLongPressActionsState extends State<GamepadLongPressActions> {
         GamepadLongPressIntent: CallbackAction<GamepadLongPressIntent>(
           onInvoke: (GamepadLongPressIntent intent) {
             if (intent.button != GamepadButton.a) return false;
+            FushiZoomHandle.activateFocused();
             widget.onLongPress!();
             return true; // handled → GamepadService skips its activate fallback
           },
@@ -232,7 +235,9 @@ class _GamepadLongPressActionsState extends State<GamepadLongPressActions> {
         () {
           _aHoldTimer = null;
           _aLongFired = true;
-          if (mounted) widget.onLongPress?.call();
+          if (!mounted) return;
+          FushiZoomHandle.activateFocused();
+          widget.onLongPress?.call();
         },
       );
       return KeyEventResult.handled;

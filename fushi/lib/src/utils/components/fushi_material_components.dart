@@ -7,6 +7,7 @@ import 'package:cupertino_ui/cupertino_ui.dart'
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/adaptive/fushi_zoom_route.dart';
 import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart'
     show OverlayChromeWheelForwarder;
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -136,7 +137,12 @@ class FushiCard extends StatefulWidget {
     this.tone = FushiCardTone.neutral,
     this.morph,
     this.stateLayer = true,
+    this.zoomSource = false,
   });
+
+  /// 从这张卡打开的详情页是否从它原位放大（[FushiZoomSource]）。封面卡
+  /// （[shelfCoverCard]）恒开；同一调用点恒定，不随状态切换。
+  final bool zoomSource;
 
   /// M3 卡片三类容器（填充 / 抬升 / 描边），默认填充。调用点显式 [color] /
   /// [borderColor] 仍优先。
@@ -213,7 +219,21 @@ class _FushiCardState extends State<FushiCard>
 
   /// 点按回调：卡片在带色组件里时放进该组件的弹层来源里跑——这次点按经页面
   /// State 转弹的对话框 / 弹层也承接组件配色（见 `fushi_popup_origin.dart`）。
-  VoidCallback? get _onTap => fushiPopupOriginTap(context, widget.onTap);
+  VoidCallback? get _onTap =>
+      fushiPopupOriginTap(context, _fromCard(widget.onTap));
+  VoidCallback? get _onLongPress => _fromCard(widget.onLongPress);
+  VoidCallback? get _onSecondaryTap => _fromCard(widget.onSecondaryTap);
+
+  final FushiZoomHandle _zoom = FushiZoomHandle();
+
+  /// 回调跑之前先记下「接下来打开的页来自这张卡」。
+  VoidCallback? _fromCard(VoidCallback? action) {
+    if (action == null || !widget.zoomSource) return action;
+    return () {
+      _zoom.activate();
+      action();
+    };
+  }
 
   bool get _interactive =>
       widget.onTap != null ||
@@ -339,12 +359,12 @@ class _FushiCardState extends State<FushiCard>
     final bool appleSurface = widget.grouped
         ? usesAppleContentLayer(context)
         : isGlassDesign(context);
-    final Widget card = appleSurface
+    final Widget surface = appleSurface
         ? _buildGlassCard(context, content, toneColors: toneColors)
         : ContextMenuTrigger(
             // 右键菜单不再硬绑鼠标次按钮：改由绑定表决定哪个鼠标键唤出（默认仍是右键），
             // 用户把右键绑给页面动作时菜单自动让位。InkWell 只留 tap / longPress。
-            onInvoke: contextMenuInvoker(widget.onSecondaryTap),
+            onInvoke: contextMenuInvoker(_onSecondaryTap),
             child: Padding(
               padding: widget.margin ?? EdgeInsets.zero,
               // 可点的卡片按下即轻微下沉（2026-10 交互重做）：只旁观指针事件，不进
@@ -368,6 +388,14 @@ class _FushiCardState extends State<FushiCard>
               ),
             ),
           );
+    final Widget card = widget.zoomSource
+        ? FushiZoomSource(
+            handle: _zoom,
+            id: widget.focusId ?? widget.key,
+            borderRadius: baseRadius,
+            child: surface,
+          )
+        : surface;
     if (widget.onTap == null) return card;
     if (FushiFocusRoot.maybeControllerOf(context) == null) return card;
 
@@ -437,7 +465,7 @@ class _FushiCardState extends State<FushiCard>
                 ? content
                 : InkWell(
                     onTap: _onTap,
-                    onLongPress: widget.onLongPress,
+                    onLongPress: _onLongPress,
                     onHover: _setHovered,
                     onHighlightChanged: _setPressed,
                     // 状态层 / 水波按卡片外形走：Material 裁剪时与之重合
@@ -502,7 +530,7 @@ class _FushiCardState extends State<FushiCard>
     if (interactive) {
       body = FushiAppleRow(
         onTap: _onTap,
-        onLongPress: widget.onLongPress,
+        onLongPress: _onLongPress,
         selected: widget.selected,
         // 卡片选中靠下面的强调色描边，不铺选中底。
         selectedBackground: Colors.transparent,
@@ -531,7 +559,7 @@ class _FushiCardState extends State<FushiCard>
       child: body,
     );
     return ContextMenuTrigger(
-      onInvoke: contextMenuInvoker(widget.onSecondaryTap),
+      onInvoke: contextMenuInvoker(_onSecondaryTap),
       child: Padding(
         padding: widget.margin ?? EdgeInsets.zero,
         // 分组单元格（[grouped]）只高亮不缩放，见 [FushiCard.grouped]。
@@ -1064,7 +1092,7 @@ class FushiSearchField extends StatelessWidget {
     // Apple（iOS 27 UISearchTextField / macOS 27 NSSearchField）：清除钮是灰色
     // 实心 ⊗（xmark.circle.fill），屏幕键盘 / 粘贴辅助钮同为灰色小图标、排在
     // 清除钮之后；macOS 宽窗的搜索框只有 28 高，图标再收一档。
-    final bool apple = isGlassDesign(context);
+    final bool apple = usesAppleContentLayer(context);
     final bool appleDesktop = apple && FushiAppleMetrics.of(context).desktop;
     final double appleIconSize = appleDesktop
         ? 14 * fushiAppleMacScale(context)
@@ -1251,7 +1279,7 @@ class FushiSearchField extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final Widget searchBar;
-    if (isGlassDesign(context)) {
+    if (usesAppleContentLayer(context)) {
       // Apple 设计系统：内容层的搜索框是 systemFill 实色胶囊（UISearchBar 的
       // searchTextField，高 36），不是玻璃——玻璃只给浮在内容上的导航层。
       // 走 FushiTextFieldControl 的 Apple 分支（前缀放大镜 → 胶囊形态），与
@@ -1741,7 +1769,7 @@ class _FushiTextFieldState extends State<FushiTextField> {
     if (widget.suffixIcon != null) return widget.suffixIcon;
     final TextEditingController? controller = widget.controller;
     final bool editable = !widget.readOnly && (widget.enabled ?? true);
-    if (isGlassDesign(context)) {
+    if (usesAppleContentLayer(context)) {
       return _buildAppleSuffix(context, controller, editable);
     }
     // 尺寸档下尾部钮收成紧凑尺寸（20 + 6 = 32），否则 48 的标准触控区会把
@@ -1878,7 +1906,7 @@ class _FushiTextFieldState extends State<FushiTextField> {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool glass = isGlassDesign(context);
+    final bool glass = usesAppleContentLayer(context);
     final Widget? effectiveSuffix = _buildSuffix(context);
     final FushiInputSize? size = widget.size;
     final bool singleLine = !widget.expands && (widget.maxLines ?? 2) == 1;
@@ -1901,7 +1929,7 @@ class _FushiTextFieldState extends State<FushiTextField> {
       )..layout();
       sizedVertical = math.max(
         0,
-        (fushiInputSizeHeight(size) - painter.height) / 2,
+        (fushiInputSizeHeight(context, size) - painter.height) / 2,
       );
       painter.dispose();
     }
@@ -1951,7 +1979,7 @@ class _FushiTextFieldState extends State<FushiTextField> {
         isDense: size != null ? true : null,
         constraints: size == null
             ? null
-            : BoxConstraints(minHeight: fushiInputSizeHeight(size)),
+            : BoxConstraints(minHeight: fushiInputSizeHeight(context, size)),
         // 图标槽给满档高：InputDecorator 的容器高取图标槽与正文的较大者，
         // 槽比档高矮时容器贴在盒子顶上，正文偏离中线（同 FushiSearchField
         // large 档的处理）。
@@ -1959,13 +1987,13 @@ class _FushiTextFieldState extends State<FushiTextField> {
             ? null
             : BoxConstraints(
                 minWidth: 40,
-                minHeight: fushiInputSizeHeight(size),
+                minHeight: fushiInputSizeHeight(context, size),
               ),
         prefixIconConstraints: size == null || !singleLine
             ? null
             : BoxConstraints(
                 minWidth: 40,
-                minHeight: fushiInputSizeHeight(size),
+                minHeight: fushiInputSizeHeight(context, size),
               ),
         // 占位符与正文同一字号 / 行高（M3 规格：placeholder 只换颜色）。
         // BUG-2973：此前用更小的 listSubtitle，InputDecorator 把占位符的首行
@@ -2009,12 +2037,16 @@ enum FushiTextFieldVariant { filled, outlined }
 /// 默认 56；工具条 / 对话框里的紧凑输入用 40 / 48）。
 enum FushiInputSize { small, medium, large }
 
-/// [FushiInputSize] 的单行最小高度。
-double fushiInputSizeHeight(FushiInputSize size) => switch (size) {
-  FushiInputSize.small => 40,
-  FushiInputSize.medium => 48,
-  FushiInputSize.large => 56,
-};
+/// [FushiInputSize] 的单行最小高度。[CupertinoTextField] 按 iOS 的控件高排（工具条
+/// 36、表单 44），M3 的 48 / 56 只剩墨水屏用。
+double fushiInputSizeHeight(BuildContext context, FushiInputSize size) =>
+    usesAppleContentLayer(context)
+    ? (size == FushiInputSize.small ? 36 : 44)
+    : switch (size) {
+        FushiInputSize.small => 40,
+        FushiInputSize.medium => 48,
+        FushiInputSize.large => 56,
+      };
 
 /// The input-assist suffix icon for a text field. On desktop (no system IME) it
 /// opens the on-screen [showGamepadKeyboard]; on mobile it offers one-tap
@@ -2792,7 +2824,7 @@ class FushiModalSheetFrame extends StatelessWidget {
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ColorScheme colors = Theme.of(context).colorScheme;
-    final bool glassDesign = isGlassDesign(context);
+    final bool glassDesign = usesAppleControls(context);
     // 放在对话框面板里（FushiDialogFrame 包了 [FushiDialogScope]）时按对话框
     // 规范排：底部动作区不再压分隔线；底部区包 [FushiDialogActionScope]，
     // Apple 下取消类文字按钮画成系统灰胶囊。作底部 sheet 用时维持原样。
@@ -2860,7 +2892,7 @@ class FushiModalSheetFrame extends StatelessWidget {
     FushiDesignTokens tokens,
     ColorScheme colors,
   ) {
-    if (isGlassDesign(context)) return _buildAppleHeader(context, tokens);
+    if (usesAppleControls(context)) return _buildAppleHeader(context, tokens);
     final bool inDialog = FushiDialogScope.of(context);
     if (inDialog) return _buildMd3DialogHeader(context, tokens, colors);
     final Widget text = Column(
@@ -8157,7 +8189,9 @@ class FushiCompactSearchRow extends StatelessWidget {
     // Apple 复用 [FushiSearchField] 的 Apple 分支（[FushiTextFieldControl] 认出
     // 前缀放大镜 → iOS 搜索胶囊：SF 放大镜、36 高、聚焦强调色内环），见
     // [_buildApple]。
-    if (isGlassDesign(context)) return _buildApple(context, keyboardSuffix);
+    if (usesAppleContentLayer(context)) {
+      return _buildApple(context, keyboardSuffix);
+    }
     return FushiCard(
       color: tokens.surfaces.search,
       borderRadius: const BorderRadius.all(Radius.circular(22)),
@@ -8241,7 +8275,7 @@ extension on FushiCompactSearchRow {
               decoration: InputDecoration(
                 hintText: hintText,
                 filled: true,
-                fillColor: apple.tertiaryFill,
+                fillColor: isGlassDesign(context) ? apple.tertiaryFill : null,
                 prefixIcon: const FushiIcon(
                   FushiIcons.search,
                   size: kFushiSearchFieldIconSize,

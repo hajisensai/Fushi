@@ -180,12 +180,19 @@ void main() {
     await pumpGallery(tester, glass: false);
     // 内容层（列表行 / 设置分组，`usesAppleContentLayer`）在 Fushi 设计下也是 Apple
     // 实色实现（2026-12-15 用户）：库组件只许出现这几种，容器一律实色面，没有
-    // 玻璃渲染层（AdaptiveGlass 等不在名单里）；控件层照旧是 MD3。
+    // 玻璃渲染层（AdaptiveGlass 等不在名单里）。选择类控件与下拉按钮 2026-12-22 起也
+    // 是库的实色控件（按住时滑块浮起，玻璃档位为 off，不采样背景）。
     const Set<Type> solidContent = <Type>{
       GlassListTile,
       GlassContainer,
       GlassDivider,
       InheritedLiquidGlass,
+      GlassSwitch,
+      GlassFocusRegion,
+      GlassEffect,
+      GlassSlider,
+      GlassSegmentedControl,
+      GlassSettingsPopUpButton,
     };
     expect(<Type>{
       for (final Element e in liquidWidgets().evaluate())

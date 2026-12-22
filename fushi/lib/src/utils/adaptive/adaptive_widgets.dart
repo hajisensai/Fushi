@@ -3,10 +3,12 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/stats/study_cover_tracker.dart'
     show studyClockRouteSettings;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/adaptive/fushi_zoom_route.dart';
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_popup_origin.dart';
 import 'package:fushi/src/utils/components/fushi_glass_surface.dart';
+import 'package:fushi/src/utils/components/fushi_compact_landscape.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart'
@@ -45,7 +47,7 @@ Widget adaptiveDialogAction({
   // Apple 设计系统：文字按钮在对话框动作区里画成系统灰胶囊（破坏性红字），默认
   // 动作是 filled。纯文字 alert 由 FushiAlertDialog 读出文字与角色交给库的
   // GlassDialog。
-  if (isGlassDesign(context)) {
+  if (usesAppleControls(context)) {
     return isDefaultAction && !isDestructiveAction
         ? FushiFilledButton(onPressed: onPressed, child: child)
         : FushiTextButton(
@@ -79,7 +81,7 @@ Widget adaptiveSwitch({
   required ValueChanged<bool>? onChanged,
   Color? activeColor,
 }) {
-  if (isGlassDesign(context)) {
+  if (usesAppleControls(context)) {
     // Apple 设计系统：委托给 FushiSwitch 的 Apple 开关（与 FushiSwitch 调用点
     // 同一个观感：强调色轨 + onAccent 圆钮、关态 systemFill 灰轨）。禁用态由它
     // 自己表达（不可点、不可聚焦、半透明），与 MD3 Switch(onChanged: null) 同语义。
@@ -110,7 +112,7 @@ Widget adaptiveSlider({
   ValueChanged<double>? onChangeStart,
   ValueChanged<double>? onChangeEnd,
 }) {
-  if (isGlassDesign(context)) {
+  if (usesAppleControls(context)) {
     // Apple 设计系统：委托给 FushiSlider 的 Apple 滑块（细轨 + 白色圆钮，方向键
     // 与语义增减齐全），与 FushiSlider 调用点同一个观感。
     return FushiSlider(
@@ -263,8 +265,8 @@ Future<T?> adaptiveModalSheet<T>({
   bool? useRootNavigator,
 }) {
   // [md3Theme]：MD3 弹层整体（面板底色 + 内容）换一套主题——导入流程里的弹层
-  // 跟随模块色系（见 importToneThemeOrNull）。只作用于下面的 Material 分支；
-  // Apple / 液态玻璃分支不受影响。
+  // 跟随模块色系（见 importToneThemeOrNull）。只作用于 Fushi 设计与
+  // 墨水屏；Apple 设计系统不受影响。
   //
   // [useRootNavigator]：null = 各形态原有的默认（Cupertino 弹层 / 桌面玻璃 sheet 在
   // root navigator 上，Material 底部 sheet 与宽屏浮动 sheet 在最近的 navigator 上）。
@@ -282,6 +284,8 @@ Future<T?> adaptiveModalSheet<T>({
   };
   Widget themed(Widget child) =>
       sheetTheme == null ? child : Theme(data: sheetTheme, child: child);
+  // Cupertino 形态的弹层只在 Fushi 设计下跟 [md3Theme]；Apple 设计系统不跟。
+  Widget toned(Widget child) => isGlassDesign(context) ? child : themed(child);
   // showCupertinoModalPopup / showGeneralDialog 不捕获 InheritedTheme（Material
   // 路由会）：这两条路径补上，色块里弹出的弹层才拿得到色块的局部主题。
   CapturedThemes captureFor(bool rootNavigator) => InheritedTheme.capture(
@@ -296,10 +300,13 @@ Future<T?> adaptiveModalSheet<T>({
   final AnimationStyle sheetMotion = noMotion
       ? AnimationStyle.noAnimation
       : fushiM3eSheetAnimationStyle;
-  if (isGlassDesign(context)) {
-    // 宽屏 = macOS 浮动 sheet；窄屏（含桌面窄窗）= iOS 底部 sheet。判据唯一
-    // 一处（[fushiAppleUsesMacMetrics]）。
-    if (fushiAppleUsesMacMetrics(context)) {
+  if (usesAppleControls(context)) {
+    // 宽屏 = 居中的浮动 sheet；窄屏（含桌面窄窗）= iOS 底部 sheet。Apple 设计按
+    // macOS 档判（[fushiAppleUsesMacMetrics]）；Fushi 设计与平台无关，宽到
+    // [kFushiSheetWideBreakpoint] 就居中（平板 / 横屏手机不铺满整宽）。
+    if (isGlassDesign(context)
+        ? fushiAppleUsesMacMetrics(context)
+        : MediaQuery.sizeOf(context).width >= kFushiSheetWideBreakpoint) {
       // macOS 27 sheet：窗口正中的浮动玻璃面板，淡入 + 轻微放大，不是底部抽屉
       // （库的 sheet 只有底部形态）。走 RawDialogRoute：Esc（DismissIntent）关闭、
       // 点遮罩关闭、独立焦点作用域、pop 返回值与底部弹层一致。
@@ -320,7 +327,7 @@ Future<T?> adaptiveModalSheet<T>({
               Animation<double> animation,
               Animation<double> secondaryAnimation,
             ) => themes.wrap(
-              _AppleDesktopSheet(child: Builder(builder: builder)),
+              toned(_AppleDesktopSheet(child: Builder(builder: builder))),
             ),
         transitionBuilder:
             (
@@ -346,7 +353,11 @@ Future<T?> adaptiveModalSheet<T>({
     }
     final CapturedThemes themes = captureFor(useRootNavigator ?? false);
     final MaterialLocalizations l10n = MaterialLocalizations.of(context);
-    final Color expanded = appleColorsOf(context).secondaryGroupedBackground;
+    // Fushi 的弹层与对话框、宽屏 sheet 同一种中性底（[fushiDialogGlassSettings]
+    // 的实色档），模块色只落在里面的控件上。
+    final Color expanded = isGlassDesign(context)
+        ? appleColorsOf(context).secondaryGroupedBackground
+        : fushiGlassPlatformViewFallback(context);
     // 两档停靠才有要切换的档位；随内容的单档不需要。
     final GlassModalSheetController? detents = expandable
         ? GlassModalSheetController()
@@ -389,7 +400,7 @@ Future<T?> adaptiveModalSheet<T>({
           dragHandle: showDragHandle,
           safeArea: useSafeArea,
           detents: detents,
-          child: Builder(builder: builder),
+          child: toned(Builder(builder: builder)),
         ),
       ),
     );
@@ -549,7 +560,13 @@ class _AppleDesktopSheet extends StatelessWidget {
     // macOS 档放大系数（Windows / Linux 宽窗放大，Mac 1.0）：面板宽与圆角
     // 随控件一起放大，内容不被挤窄。
     final double k = fushiAppleMacScale(context);
-    final double width = (size.width - 48).clamp(0, 640 * k).toDouble();
+    final double width = (size.width - 48)
+        .clamp(0, fushiCompactLandscapeMaxWidth(size, 640 * k))
+        .toDouble();
+    // 横屏手机弹出软键盘后整窗只剩 ~180dp：矮窗口把竖向留白收到 8。
+    final double verticalMargin = size.height < kFushiSheetShortWindowHeight
+        ? 8
+        : 24;
     return Padding(
       padding: MediaQuery.viewInsetsOf(context),
       child: MediaQuery.removeViewInsets(
@@ -561,12 +578,17 @@ class _AppleDesktopSheet extends StatelessWidget {
         child: SafeArea(
           child: Align(
             child: Padding(
-              padding: const EdgeInsets.all(24),
+              padding: EdgeInsets.symmetric(
+                horizontal: 24,
+                vertical: verticalMargin,
+              ),
               child: ConstrainedBox(
                 constraints: BoxConstraints(
                   minWidth: width < 480 * k ? width : 480 * k,
                   maxWidth: width,
-                  maxHeight: size.height * 0.85,
+                  maxHeight:
+                      size.height *
+                      fushiCompactLandscapeHeightFraction(size, 0.85),
                 ),
                 child: GlassContainer(
                   // premium 档必须自带 LiquidGlassLayer（BUG-2957）。
@@ -639,7 +661,8 @@ class _GlassSheetBody extends StatelessWidget {
 /// 非 Apple（玻璃）设计一律胶囊分段——包括偏好选了玻璃但玻璃设计不生效
 /// （墨水屏，`isGlassDesign` 为 false）的情况：各段按 `fushiSegmentWidths`
 /// 分宽，不做等宽截断（BUG-4205）。
-bool adaptiveSegmentedUsesPill(BuildContext context) => !isGlassDesign(context);
+bool adaptiveSegmentedUsesPill(BuildContext context) =>
+    !usesAppleControls(context);
 
 Widget adaptiveSegmentedButton<T extends Object>({
   required BuildContext context,
@@ -648,7 +671,7 @@ Widget adaptiveSegmentedButton<T extends Object>({
   required ValueChanged<Set<T>> onSelectionChanged,
   ButtonStyle? style,
 }) {
-  if (isGlassDesign(context)) {
+  if (usesAppleControls(context)) {
     // Apple 设计系统：委托给 FushiSegmentedButton 的 iOS 分段（systemFill 灰轨 +
     // 白色滑块），与 FushiSegmentedButton 调用点同一个观感。有界宽下撑满（沿用
     // 以前玻璃分段的布局），无界宽（横向滚动的分段条宿主）按内容取宽。
@@ -685,7 +708,20 @@ Route<T> adaptivePageRoute<T>({
   required WidgetBuilder builder,
   RouteSettings? settings,
   bool fullscreenDialog = false,
+  bool zoomFromCard = false,
 }) {
+  // 不放大的页也要取走：见 [FushiZoomHandle.take]。
+  final FushiZoomHandle? card = FushiZoomHandle.take();
+  if (zoomFromCard &&
+      card != null &&
+      !fullscreenDialog &&
+      fushiMotionEnabled(context)) {
+    return FushiZoomPageRoute<T>(
+      builder: builder,
+      source: card,
+      settings: settings,
+    );
+  }
   // Apple（玻璃）设计系统的 Cupertino 推入转场由主题层 pageTransitionsTheme 给
   // （[FushiCupertinoPageTransitionsBuilder] 外套页面背景层），这里必须走
   // MaterialPageRoute 查主题：CupertinoPageRoute 自己画转场、不读主题，推进来的

@@ -572,6 +572,11 @@ bool _isMenuEntry(Widget w) =>
     w is FushiDivider ||
     w is Divider;
 
+/// 这组菜单项是不是自由内容（滑杆、状态卡）：库的菜单只排得下菜单行。
+bool fushiMenuIsFreeform(BuildContext context, List<Widget> children) =>
+    children.isNotEmpty &&
+    !children.any((Widget w) => _isMenuEntry(_unwrap(context, w)));
+
 /// [MenuItemButton] 一族 → 库的菜单项。
 List<Widget> fushiGlassAnchorItems(
   BuildContext context,
@@ -1253,6 +1258,7 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
     _trigger.open(
       travelY: (height - rect.height) / 2 * (above ? -1 : 1),
       quality: fushiGlassQuality(context, prominent: true),
+      kick: isGlassDesign(context),
     );
   }
 
@@ -1308,7 +1314,16 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
         Theme.of(context).colorScheme.brightness == Brightness.dark;
     final double width = _width(context, items, m);
     final double? pointX = _pointX;
-    final bool solid = glassMaterialOf(context) == FushiGlassMaterial.off;
+    // Fushi 设计：同一套流体形变，面是不透明实色，没有玻璃。配色照 prism_ui 的菜单
+    // （chen08209/prism_ui，GPL-3.0）：浅色取最亮的面、深色取 surfaceContainerHigh，
+    // 靠一层柔和投影分层级，不描边；文字、图标、对勾一律 onSurface，不着强调色。
+    final ColorScheme cs = Theme.of(context).colorScheme;
+    final bool fushi = !isGlassDesign(context);
+    final Color? opaque = fushi
+        ? (dark ? cs.surfaceContainerHigh : cs.surfaceContainerLowest)
+        : glassMaterialOf(context) == FushiGlassMaterial.off
+        ? (dark ? const Color(0xFF2C2C2E) : Colors.white)
+        : null;
     return Actions(
       actions: <Type, Action<Intent>>{
         // 手柄 B 先退子菜单再关菜单，不冒泡成全局「返回」把整页退掉；十字键左右与
@@ -1341,14 +1356,25 @@ class FushiGlassMenuState extends State<FushiGlassMenu>
                 : pointX + width + 8 <= MediaQuery.sizeOf(context).width
                 ? GlassMenuAlignment.topLeft
                 : GlassMenuAlignment.topRight,
-            settings: fushiOverlayGlassSettings(context, thick: true),
+            settings: fushiOverlayGlassSettings(
+              context,
+              thick: true,
+              tint: fushi ? opaque : null,
+            ),
             maxStackHeight: widget.maxHeight,
             menuBorderRadius: m.radius,
             menuSemanticLabel: widget.semanticLabel,
             quality: fushiGlassQuality(context, prominent: true),
-            opaqueColor: solid
-                ? (dark ? const Color(0xFF2C2C2E) : Colors.white)
-                : null,
+            opaqueColor: opaque,
+            opaqueShadows: opaque == null
+                ? null
+                : <BoxShadow>[
+                    BoxShadow(
+                      color: cs.shadow.withValues(alpha: dark ? 0.177 : 0.118),
+                      blurRadius: 29,
+                      offset: const Offset(0, 8),
+                    ),
+                  ],
             morphSpeed: fushiMotionEnabled(context)
                 ? MorphSpeed.normal
                 : MorphSpeed.instant,
@@ -1406,8 +1432,7 @@ class _FushiGlassMenuAnchorState extends State<FushiGlassMenuAnchor> {
   MenuController get _controller => widget.controller ?? _internal;
 
   bool _isPopover(BuildContext context) =>
-      widget.menuChildren.isNotEmpty &&
-      !widget.menuChildren.any((Widget w) => _isMenuEntry(_unwrap(context, w)));
+      fushiMenuIsFreeform(context, widget.menuChildren);
 
   void _show(VoidCallback showOverlay) {
     if (_controller.isOpen) return;

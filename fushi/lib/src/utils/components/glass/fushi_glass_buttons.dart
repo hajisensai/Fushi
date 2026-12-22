@@ -1063,27 +1063,30 @@ Widget _md3MorphButton(
   final ButtonStyle merged = style?.merge(official) ?? official;
   final ({double pressedRadius, bool squared, double squareRadius}) spec =
       fushiButtonMorphSpec(effective, shape);
-  return FushiPressMorph(
-    enabled: enabled,
-    style: merged,
-    statesController: statesController,
-    pressedRadius: spec.pressedRadius,
-    selected: spec.squared,
-    selectedRadius: spec.squareRadius,
-    builder:
-        (
-          BuildContext context,
-          ButtonStyle? morphStyle,
-          WidgetStatesController? controller,
-        ) => builder(
-          context,
-          fushiStaticSquareShape(
-            morphStyle,
-            squared: spec.squared && !fushiMotionEnabled(context),
-            radius: spec.squareRadius,
+  // 外壳让菜单能从这枚按钮里长出、收回时并回来（流体形变）；不开菜单时原样画。
+  return FushiMenuTriggerHost(
+    child: FushiPressMorph(
+      enabled: enabled,
+      style: merged,
+      statesController: statesController,
+      pressedRadius: spec.pressedRadius,
+      selected: spec.squared,
+      selectedRadius: spec.squareRadius,
+      builder:
+          (
+            BuildContext context,
+            ButtonStyle? morphStyle,
+            WidgetStatesController? controller,
+          ) => builder(
+            context,
+            fushiStaticSquareShape(
+              morphStyle,
+              squared: spec.squared && !fushiMotionEnabled(context),
+              radius: spec.squareRadius,
+            ),
+            controller,
           ),
-          controller,
-        ),
+    ),
   );
 }
 

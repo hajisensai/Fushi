@@ -35,3 +35,16 @@ Cupertino 主题）；没有设置 `CupertinoTheme` 时它就是系统蓝，与�
 回归测试：`fushi/test/widgets/glass/fushi_glass_overlays_test.dart` 的「alert 按钮保留调用方的 key」。
 
 **删除条件**：上游给 `GlassDialogAction` 加上 key（或等价入口）后，升级并删除这两个文件与本节。
+
+# Fushi：实色菜单的阴影
+
+`GlassMenu.opaqueColor` 把菜单面换成不透明实色，但不带阴影（玻璃自己画边光与投影，实色没有）：
+菜单和底下的面板颜色相近时分不出层级。外面也包不到——面板在库自己的浮层里，尺寸逐帧变。
+
+改法：`GlassMenu`（`lib/widgets/overlays/glass_menu.dart`）加可选 `opaqueShadows`，由
+`shared/glass_menu_internal.dart` 的 `_panelSurface` 画在主面板与子菜单卡片下面，跟着形变走；
+不传时与上游一致，玻璃档不受影响。
+
+影响范围：Fushi 设计的全部菜单 / 下拉，以及 Apple 设计的「实色」画质档。无原生改动。
+
+**删除条件**：上游让实色面板带阴影（或给出等价参数）后，升级并删除这两个文件与本节。

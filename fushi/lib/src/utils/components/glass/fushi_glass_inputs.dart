@@ -188,6 +188,11 @@ class FushiAppleFormRowScope extends InheritedWidget {
       oldWidget.leading != leading;
 }
 
+/// 字段本体用不用 [CupertinoTextField]：两套设计都用（2026-12-22 用户拍板，M3E 的
+/// 下划线字段不好看），Fushi 设计的底色 / 强调色取 Fushi 主题；墨水屏维持描边框。
+bool _usesCupertinoField(BuildContext context) =>
+    usesAppleContentLayer(context);
+
 /// 装饰是不是「搜索框」：前缀图标是放大镜。iOS 上搜索框是全胶囊
 /// （UISearchBar），普通输入框是圆角 10 的矩形——这是唯一能从调用点无侵入
 /// 读出的信号。
@@ -967,7 +972,7 @@ class FushiTextFieldControl extends StatelessWidget
 
   @override
   Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
+    if (_usesCupertinoField(context)) {
       return _GlassTextFieldView(config: this);
     }
     // MD3：活动指示线按状态以 FushiMotion 补间（FushiFieldIndicatorHost）。
@@ -1203,7 +1208,13 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
     final InputDecoration? decoration = _c.decoration;
     // 占位符与正文同字号、secondaryLabel 色（iOS placeholder）。
     final TextStyle hintStyle = fushiFieldTextStyle(
-      style.copyWith(color: apple.secondaryLabel).merge(decoration?.hintStyle),
+      style
+          .copyWith(
+            color: isGlassDesign(context)
+                ? apple.secondaryLabel
+                : apple.tertiaryLabel,
+          )
+          .merge(decoration?.hintStyle),
     );
     final Color cursorColor = hasError
         ? (_c.cursorErrorColor ?? apple.destructive)
@@ -1328,6 +1339,16 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
     );
     final EdgeInsets leftPadding = inset.copyWith(right: 0);
     final EdgeInsets rightPadding = inset.copyWith(left: 0);
+    // CupertinoTextField 的占位符跟随 maxLines 折行、把空框撑高；调用方限了行数
+    // （[InputDecoration.hintMaxLines]）时占位符自己画，不参与输入框的高度。
+    final String? hint = placeholder ?? decoration?.hintText;
+    final int? hintLines = decoration?.hintMaxLines;
+    final bool ownHint =
+        hint != null &&
+        hintLines != null &&
+        _c.maxLines != 1 &&
+        shell.prefix == null &&
+        shell.suffix == null;
     Widget field = CupertinoTextField(
       decoration: shell.decoration,
       prefix: shell.prefix == null
@@ -1350,7 +1371,7 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
       focusNode: _focusNode,
       undoController: _c.undoController,
       padding: textPadding,
-      placeholder: placeholder ?? decoration?.hintText,
+      placeholder: ownHint ? null : hint,
       placeholderStyle: hintStyle,
       keyboardType: _c.keyboardType,
       textInputAction: _c.textInputAction,
@@ -1416,6 +1437,42 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
       magnifierConfiguration:
           _c.magnifierConfiguration ?? fushiTextMagnifierConfiguration(context),
     );
+    if (ownHint) {
+      field = Semantics(
+        hint: hint,
+        child: Stack(
+          children: <Widget>[
+            field,
+            Positioned.fill(
+              child: IgnorePointer(
+                child: ExcludeSemantics(
+                  child: Padding(
+                    padding: textPadding,
+                    child: ValueListenableBuilder<TextEditingValue>(
+                      valueListenable: _controller,
+                      builder:
+                          (BuildContext _, TextEditingValue value, Widget? _) =>
+                              value.text.isEmpty
+                              ? Text(
+                                  hint,
+                                  maxLines: hintLines,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: textAlign ?? _c.textAlign,
+                                  strutStyle: _c.strutStyle,
+                                  style: (style ?? const TextStyle()).merge(
+                                    hintStyle,
+                                  ),
+                                )
+                              : const SizedBox.shrink(),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
     if (_c.mouseCursor != null) {
       field = MouseRegion(cursor: _c.mouseCursor!, child: field);
     }
@@ -1477,7 +1534,9 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
       (tt.bodyLarge ?? const TextStyle())
           .copyWith(
             fontSize: desktop ? 13 * macScale : 17,
-            color: enabled ? apple.label : apple.tertiaryLabel,
+            color: enabled
+                ? (FushiFieldFillScope.foregroundOf(context) ?? apple.label)
+                : apple.tertiaryLabel,
             height: _c.maxLines == 1 ? 1.25 : null,
           )
           .merge(_c.style),
@@ -1542,7 +1601,9 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
     final bool search = _isSearchDecoration(decoration);
     // iOS 档页面顶部的独立搜索栏（44 高，见 [kFushiAppleSearchBarHeight]）。
     final bool largeSearch =
-        search && !desktop && FushiAppleLargeSearchScope.of(context);
+        search &&
+        (!desktop || !isGlassDesign(context)) &&
+        FushiAppleLargeSearchScope.of(context);
     final Color iconColor = enabled
         ? apple.secondaryLabel
         : apple.tertiaryLabel;
@@ -1564,7 +1625,9 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
       return IconTheme.merge(
         data: IconThemeData(
           color: iconColor,
-          size: desktop
+          size: search && !isGlassDesign(context)
+              ? 18
+              : desktop
               ? (search ? 14 : 15) * macScale
               : (largeSearch
                     ? kFushiAppleSearchBarIconSize
@@ -1586,9 +1649,12 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
     // 偏离竖直中线（用户 2026-10-04「搜索框文字没有垂直居中」）。布局上只给
     // 尾部图标比胶囊矮 8 的高度，按钮本体照原尺寸居中绘制在上面
     // （OverflowBox），点按区不变小。
-    final double searchHeight = desktop
-        ? 28 * macScale
-        : (largeSearch ? kFushiAppleSearchBarHeight : 36);
+    // Fushi 设计的工具条控件都是 40 高，搜索框与它们同高。
+    final double searchHeight = largeSearch
+        ? kFushiAppleSearchBarHeight
+        : !isGlassDesign(context)
+        ? 40
+        : (desktop ? 28 * macScale : 36);
     Widget? suffixIcon = iconSlot(decoration.suffixIcon);
     if (search && suffixIcon != null && _c.maxLines == 1) {
       suffixIcon = _CappedHeightBox(
@@ -1640,11 +1706,17 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
     // 0.5px 分隔线描边（NSTextField bezel），搜索框是高 28 的灰填充胶囊
     // （NSSearchField）。都不是玻璃——玻璃只给浮在内容上的导航 / 控件层，所以
     // 不随玻璃画质档变化。调用方显式 filled + fillColor 时尊重它。
+    // 搜索胶囊的边距只由这里定：调用方的 contentPadding 是按 InputDecorator 给的
+    // （那里图标槽自带 48 宽的留白），照搬过来放大镜会贴到胶囊边上。
     final EdgeInsetsGeometry padding =
-        decoration.contentPadding ??
+        (search && !isGlassDesign(context)
+            ? null
+            : decoration.contentPadding) ??
         (search
             ? EdgeInsets.symmetric(
-                horizontal: desktop
+                horizontal: !isGlassDesign(context)
+                    ? 14
+                    : desktop
                     ? 8 * macScale
                     : (largeSearch
                           ? kFushiAppleSearchBarHorizontalPadding
@@ -1664,7 +1736,10 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
         : null;
     final bool capsule = search && !multiline;
     final bool dark = theme.colorScheme.brightness == Brightness.dark;
-    final bool macField = desktop && !search;
+    // Fushi 设计：iOS 圆角矩形文本框的样子——半透明填充底（压在页面、卡片、对话框
+    // 上都浮得出来）、圆角 10、无描边；彩色色块里的字段随块取色。
+    final bool fushi = !isGlassDesign(context);
+    final bool macField = desktop && !search && !fushi;
     // 调用方自己有容器、明说不要底也不要边（`filled: false` + InputBorder.none）。
     final bool bare =
         decoration.filled == false && decoration.border == InputBorder.none;
@@ -1672,11 +1747,18 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
         ? customFill
         : bare
         ? Colors.transparent
+        : fushi
+        ? (FushiFieldFillScope.maybeOf(context) ??
+              theme.colorScheme.onSurfaceVariant.withValues(
+                alpha: dark ? 0.18 : 0.1,
+              ))
         : (macField
               ? (dark ? apple.tertiaryFill : Colors.white)
               : apple.tertiaryFill);
     final BorderRadius shellRadius = capsule
         ? BorderRadius.circular(searchHeight / 2)
+        : fushi
+        ? const BorderRadius.all(Radius.circular(10))
         : FushiAppleRadii.of(context).fieldRadius;
     // 聚焦本身在 iOS 上没有描边（UISearchTextField / UITextField 触屏聚焦只亮光标）：
     // iOS 档只在键盘 / 手柄导航（traditional 高亮模式）落到输入框时给一圈细的强调色
@@ -1862,6 +1944,10 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
     return Opacity(opacity: enabled ? 1 : 0.6, child: content);
   }
 
+  /// 数值行「标题 + 数字」并排所需的最小行内宽；更窄（侧面板、大界面缩放）时数字
+  /// 换到下一行。
+  static const double _kInlineControlMinWidth = 340;
+
   /// inset grouped 分组里的一整行（[FushiAppleFormRowScope]）：[CupertinoFormRow]。
   ///
   /// 行高 [FushiAppleMetrics.rowMinHeight]、左右 [FushiAppleMetrics.rowHorizontal]，
@@ -1950,28 +2036,50 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
                 child: note,
               ),
         child: inlineControl
-            ? Row(
-                children: <Widget>[
-                  if (leading != null) leading,
-                  Expanded(
-                    child: Column(
+            ? LayoutBuilder(
+                builder: (BuildContext context, BoxConstraints constraints) {
+                  final Widget text = Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      if (label != null)
+                        DefaultTextStyle.merge(
+                          style: metrics
+                              .titleStyle(context)
+                              .copyWith(color: labelColor),
+                          child: label,
+                        ),
+                      if (note != null) note,
+                    ],
+                  );
+                  // 并排放不下时数字换到标题下一行（靠右），不把标题挤成一字一行。
+                  if (constraints.maxWidth < _kInlineControlMinWidth * scale) {
+                    return Column(
                       mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: <Widget>[
-                        if (label != null)
-                          DefaultTextStyle.merge(
-                            style: metrics
-                                .titleStyle(context)
-                                .copyWith(color: labelColor),
-                            child: label,
-                          ),
-                        if (note != null) note,
+                        Row(
+                          children: <Widget>[
+                            if (leading != null) leading,
+                            Expanded(child: text),
+                          ],
+                        ),
+                        Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: field,
+                        ),
                       ],
-                    ),
-                  ),
-                  SizedBox(width: (desktop ? 12 : 16) * scale),
-                  field,
-                ],
+                    );
+                  }
+                  return Row(
+                    children: <Widget>[
+                      if (leading != null) leading,
+                      Expanded(child: text),
+                      SizedBox(width: (desktop ? 12 : 16) * scale),
+                      field,
+                    ],
+                  );
+                },
               )
             : field,
       ),
@@ -2144,7 +2252,7 @@ class FushiTextFormFieldControl extends StatelessWidget
 
   @override
   Widget build(BuildContext context) {
-    if (isGlassDesign(context)) {
+    if (_usesCupertinoField(context)) {
       return _GlassTextFormField(config: this);
     }
     // MD3：活动指示线按状态以 FushiMotion 补间（FushiFieldIndicatorHost）。

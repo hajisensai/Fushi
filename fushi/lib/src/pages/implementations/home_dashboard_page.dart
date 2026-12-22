@@ -1816,6 +1816,7 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
             Navigator.of(context, rootNavigator: true).push<void>(
               adaptivePageRoute<void>(
                 context: context,
+                zoomFromCard: true,
                 builder: (BuildContext _) => AudiobookshelfItemDetailPage(
                   server: server,
                   api: api,

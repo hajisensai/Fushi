@@ -1056,6 +1056,7 @@ void _openServerAlbum(
   Navigator.of(context).push<void>(
     adaptivePageRoute<void>(
       context: context,
+      zoomFromCard: true,
       builder: (_) => MusicServerAlbumPage(browser: browser, album: album),
     ),
   ),
@@ -1117,6 +1118,7 @@ class MusicServerAlbumCard extends StatelessWidget {
           Navigator.of(context).push<void>(
             adaptivePageRoute<void>(
               context: context,
+              zoomFromCard: true,
               builder: (_) =>
                   MusicServerAlbumPage(browser: browser, album: album),
             ),
@@ -1265,6 +1267,7 @@ class _ArtistList extends StatelessWidget {
     Navigator.of(context).push<void>(
       adaptivePageRoute<void>(
         context: context,
+        zoomFromCard: true,
         builder: (_) => MusicServerArtistPage(browser: browser, artist: a),
       ),
     ),
@@ -2370,6 +2373,7 @@ class MusicServerPlaylistCard extends StatelessWidget {
     Navigator.of(context).push<void>(
       adaptivePageRoute<void>(
         context: context,
+        zoomFromCard: true,
         builder: (_) => MusicServerPlaylistPage(
           browser: browser,
           playlist: playlist,

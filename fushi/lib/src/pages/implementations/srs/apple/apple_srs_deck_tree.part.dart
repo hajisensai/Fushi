@@ -661,16 +661,15 @@ class _AppleSrsPairedDeviceGroup extends StatelessWidget {
     };
     final List<bool> visible = <bool>[
       for (final SrsDeckSummary d in decks)
-        open &&
-            !_srsDeckHiddenByCollapse(
-              d,
-              byId,
-              rootId: null,
-              collapsed: host.isCollapsed,
-            ),
+        !_srsDeckHiddenByCollapse(
+          d,
+          byId,
+          rootId: null,
+          collapsed: host.isCollapsed,
+        ),
     ];
     final int visibleRows = visible.where((bool v) => v).length;
-    final bool empty = open && decks.isEmpty;
+    final bool empty = decks.isEmpty;
     // 组头是分组的第 0 行，可见的牌组行（或「没有牌组」）接在后面。
     final int count = 1 + visibleRows + (empty ? 1 : 0);
     final Set<String> parents = <String>{
@@ -727,40 +726,45 @@ class _AppleSrsPairedDeviceGroup extends StatelessWidget {
           host: host,
           paired: paired,
           ref: ref,
-          last: count == 1,
+          last: !open,
         ),
-        ...rows,
-        FushiTreeReveal(
-          key: ValueKey<String>('srs-paired-empty-$hostId'),
-          visible: empty,
-          child: FushiAppleGroupSurface(
-            borderRadius: BorderRadius.vertical(bottom: r),
-            child: Padding(
-              padding: EdgeInsets.symmetric(
-                horizontal: m.rowHorizontal,
-                vertical: m.rowVertical * 1.5,
-              ),
-              child: Text(
-                t.srs_remote_review_decks_empty,
-                style: m.subtitleStyle(context),
-              ),
-            ),
-          ),
-        ),
-        FushiTreeReveal(
-          key: ValueKey<String>('srs-paired-hint-$hostId'),
-          visible: open && decks.isNotEmpty,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              m.rowHorizontal,
-              6 * m.scale,
-              m.rowHorizontal,
-              0,
-            ),
-            child: Text(
-              t.srs_remote_review_hint,
-              style: m.footnoteStyle(context),
-            ),
+        FushiTreeReveal.section(
+          key: ValueKey<String>('srs-paired-section-$hostId'),
+          visible: open,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: <Widget>[
+              ...rows,
+              if (empty)
+                FushiAppleGroupSurface(
+                  key: ValueKey<String>('srs-paired-empty-$hostId'),
+                  borderRadius: BorderRadius.vertical(bottom: r),
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(
+                      horizontal: m.rowHorizontal,
+                      vertical: m.rowVertical * 1.5,
+                    ),
+                    child: Text(
+                      t.srs_remote_review_decks_empty,
+                      style: m.subtitleStyle(context),
+                    ),
+                  ),
+                )
+              else
+                Padding(
+                  key: ValueKey<String>('srs-paired-hint-$hostId'),
+                  padding: EdgeInsets.fromLTRB(
+                    m.rowHorizontal,
+                    6 * m.scale,
+                    m.rowHorizontal,
+                    0,
+                  ),
+                  child: Text(
+                    t.srs_remote_review_hint,
+                    style: m.footnoteStyle(context),
+                  ),
+                ),
+            ],
           ),
         ),
       ],

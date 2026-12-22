@@ -50,10 +50,12 @@ export 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 // ─────────────────────── Apple 26 内容层原语 ───────────────────────
 
 /// Apple 分组里设置行的水平内边距 = [FushiAppleMetrics.rowHorizontal]，与分隔线、
-/// 分组标题、输入行同一个值（各取各的会让同组几行文字左右错开）；不是「玻璃」
-/// 设计系统时 null（调用方用各自的默认）。
+/// 分组标题、输入行同一个值（各取各的会让同组几行文字左右错开）。Fushi
+/// 设计的分组也用；墨水屏时 null（调用方用各自的默认）。
 double? settingsAppleRowInset(BuildContext context) =>
-    isGlassDesign(context) ? FushiAppleMetrics.of(context).rowHorizontal : null;
+    usesAppleContentLayer(context)
+    ? FushiAppleMetrics.of(context).rowHorizontal
+    : null;
 
 /// Apple 26 内容层（inset grouped 列表 / 卡片）的度量，按平台分两档：
 /// 触屏（iOS / Android）取 iOS 26 的 inset grouped 尺寸，桌面取 macOS 26 的
@@ -212,6 +214,12 @@ bool fushiAppleUsesMacMetrics(BuildContext context) {
   final double? width = MediaQuery.maybeSizeOf(context)?.width;
   return width == null || width >= kFushiAppleCompactMetricsWidth;
 }
+
+/// 选择类控件（开关 / 滑条 / 勾选 / 单选 / 分段）是否取 macOS 紧凑尺寸：只有 Apple
+/// 设计系统的桌面宽窗。Fushi 设计不分平台一律 iPhone 尺寸（用户「以 iPhone 为准」），
+/// 与它 36–40 高的按钮、胶囊放在一起才协调。
+bool fushiControlsUseMacMetrics(BuildContext context) =>
+    isGlassDesign(context) && fushiAppleUsesMacMetrics(context);
 
 /// macOS 档在非 Mac 桌面（Windows / Linux）上的统一放大系数。macOS 原生数值
 /// （正文 13、控件高 22–28、菜单行 24、列表行 40）是给 Mac Retina + SF 定的，
