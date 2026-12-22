@@ -129,6 +129,7 @@ import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
+import 'package:fushi/src/utils/misc/desktop_audio_playback.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/srs/srs_navigation.dart';
@@ -502,7 +503,11 @@ class _SrsReviewPageState extends ConsumerState<SrsReviewPage>
     super.initState();
     // Discord 动态槽位随本页撤销（initState 半途抛错时 dispose 不会来）。
     onTeardown(_presence.close);
-    _audio = SrsCardAudioSequencer(ref.read(srsCardAudioOutputProvider));
+    _audio = SrsCardAudioSequencer(
+      ref.read(srsCardAudioOutputProvider),
+      onPlayingChanged: (bool playing) =>
+          DesktopAudioPlayback.holdLearningSequence(this, active: playing),
+    );
     WidgetsBinding.instance.addObserver(this);
     onTeardown(() => WidgetsBinding.instance.removeObserver(this));
     _answerClockGate.setLifecycleStopped(

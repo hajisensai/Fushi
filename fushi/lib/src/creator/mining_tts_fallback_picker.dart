@@ -28,9 +28,22 @@ const String kMiningTtsFallbackManageValue = '#manage';
 bool _isOnline(TtsProviderDescriptor? descriptor) =>
     descriptor?.category == TtsProviderCategory.online;
 
+String _offLabel(TtsVoiceUse use) => switch (use) {
+  TtsVoiceUse.word => t.models_tts_fallback_off,
+  TtsVoiceUse.sentence => t.models_tts_sentence_off,
+};
+
+String _onlineNotice(TtsVoiceUse use) => switch (use) {
+  TtsVoiceUse.word => t.models_tts_fallback_online_notice,
+  TtsVoiceUse.sentence => t.models_tts_sentence_online_notice,
+};
+
 /// 选择器的全部选项（值 = [MiningTtsFallbackVoice.wire]，末项是
 /// [kMiningTtsFallbackManageValue]）。纯函数，便于测试。
+///
+/// [use]：例句的「不使用」与在线服务提示另有说法（发出去的是整句）。
 List<FushiChoiceOption<String>> miningTtsFallbackChoiceOptions({
+  TtsVoiceUse use = TtsVoiceUse.word,
   required List<TtsVoicePreset> presets,
   required TtsProviderDescriptor? Function(String providerId) descriptorOf,
   required String? systemEngineName,
@@ -43,7 +56,7 @@ List<FushiChoiceOption<String>> miningTtsFallbackChoiceOptions({
   ),
   FushiChoiceOption<String>(
     value: const MiningTtsFallbackVoice.none().wire,
-    label: t.models_tts_fallback_off,
+    label: _offLabel(use),
     icon: FushiIcons.volumeOff,
   ),
   for (final TtsVoiceSwitchEntry e in ttsVoiceSwitchEntries(
@@ -61,7 +74,7 @@ List<FushiChoiceOption<String>> miningTtsFallbackChoiceOptions({
         null =>
           _isOnline(descriptorOf(e.preset.providerId))
               ? '${ttsProviderLabel(e.preset.providerId)} · '
-                    '${t.models_tts_fallback_online_notice}'
+                    '${_onlineNotice(use)}'
               : ttsProviderLabel(e.preset.providerId),
       },
       icon: FushiIcons.voice,
@@ -77,6 +90,7 @@ List<FushiChoiceOption<String>> miningTtsFallbackChoiceOptions({
 
 /// 设置行副标题：当前选择；选的是在线声音时另起一行提示词条会发给该服务。
 String miningTtsFallbackSummary({
+  TtsVoiceUse use = TtsVoiceUse.word,
   required MiningTtsFallbackVoice choice,
   required List<TtsVoicePreset> presets,
   required TtsProviderDescriptor? Function(String providerId) descriptorOf,
@@ -87,7 +101,7 @@ String miningTtsFallbackSummary({
       return '${t.audiobook_tts_provider_system} · '
           '${systemEngineName ?? t.models_tts_unavailable}';
     case MiningTtsFallbackKind.none:
-      return t.models_tts_fallback_off;
+      return _offLabel(use);
     case MiningTtsFallbackKind.preset:
       final TtsVoicePreset? preset = presets
           .where((TtsVoicePreset p) => p.id == choice.presetId)
@@ -97,7 +111,7 @@ String miningTtsFallbackSummary({
           '${ttsVoiceDisplayName(preset)} · '
           '${ttsProviderLabel(preset.providerId)}';
       return _isOnline(descriptorOf(preset.providerId))
-          ? '$head\n${t.models_tts_fallback_online_notice}'
+          ? '$head\n${_onlineNotice(use)}'
           : head;
   }
 }
@@ -138,6 +152,7 @@ Future<MiningTtsFallbackVoice?> showMiningTtsFallbackVoicePicker(
   BuildContext context,
   TtsServices services, {
   required MiningTtsFallbackVoice current,
+  TtsVoiceUse use = TtsVoiceUse.word,
   String? languageLabel,
   bool inheritsGeneral = false,
   Future<void> Function()? onInherit,
@@ -155,7 +170,12 @@ Future<MiningTtsFallbackVoice?> showMiningTtsFallbackVoicePicker(
       final String? id = MiningTtsFallbackVoice.parse(wire).presetId;
       return id == null ? null : button(id);
     },
-    title: languageLabel ?? t.models_tts_fallback_voice,
+    title:
+        languageLabel ??
+        switch (use) {
+          TtsVoiceUse.word => t.models_tts_fallback_voice,
+          TtsVoiceUse.sentence => t.models_tts_sentence_voice,
+        },
     icon: FushiIcons.voice,
     selected: inheritsGeneral ? '#inherit' : current.wire,
     options: <FushiChoiceOption<String>>[
@@ -165,6 +185,7 @@ Future<MiningTtsFallbackVoice?> showMiningTtsFallbackVoicePicker(
           label: t.models_tts_fallback_inherit,
         ),
       ...miningTtsFallbackChoiceOptions(
+        use: use,
         presets: presets,
         descriptorOf: (String id) => services.registry[id],
         systemEngineName: systemTtsEngineName(),

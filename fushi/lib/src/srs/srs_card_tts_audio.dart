@@ -146,9 +146,10 @@ TtsVoicePreset? srsTtsPresetNamed(
 
 /// 决定一颗朗读键怎么念（纯函数，测试直接调）。
 ///
-/// - 声音：`voices=` 点名的朗读声音预设优先；否则 [configuredFor]（「TTS 兜底声音」，按下面
-///   定下的同一个语言取，按语言指定的声音才不会与要念的语言脱节），那项设成
-///   「不使用」时按系统语音念——那项管的是查词 / 制卡的**自动**兜底，这里是卡面上明摆着的
+/// - 声音：`voices=` 点名的朗读声音预设优先；否则 [configuredFor]（例句用例句声音，其余用
+///   「TTS 兜底声音」，取法见 [explicitTtsVoiceOf]；按下面定下的同一个语言取，按语言指定的
+///   声音才不会与要念的语言脱节），设成「不使用」时按系统语音念——那项管的是查词 / 制卡的
+///   **自动**兜底，这里是卡面上明摆着的
 ///   朗读键（与编辑器「用 TTS 生成」同一口径）。
 /// - 语言：标签的 `lang=` 优先，否则 [detectLanguage]（按文字与已装词典判）。
 /// - 倍速：标签的 `speed=` 优先，否则 [defaultTempo]（TTS 兜底倍速），夹到合法范围。
@@ -290,8 +291,11 @@ class SrsCardTtsAudio {
     return SrsCardTtsAudio(
       plan: (SrsTtsSound sound) => srsTtsPlanOf(
         sound,
-        configuredFor: (String? languageTag) =>
-            miningTtsFallbackVoiceOf(prefs, contentLanguage: languageTag),
+        configuredFor: (String? languageTag) => explicitTtsVoiceOf(
+          prefs,
+          use: sound.sentence ? TtsVoiceUse.sentence : TtsVoiceUse.word,
+          contentLanguage: languageTag,
+        ),
         presets: services().store.loadPresets(),
         identityOf: (TtsVoicePreset preset) {
           final TtsProviderDescriptor? d =

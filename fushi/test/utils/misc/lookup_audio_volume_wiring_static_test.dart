@@ -108,7 +108,9 @@ void main() {
       expect(channel, contains('DesktopAudioPlayback.playUrl(url, volume:'));
       expect(
         channel,
-        contains('DesktopAudioPlayback.playFile(filePath, volume:'),
+        matches(
+          RegExp(r'DesktopAudioPlayback\.playFile\(\s*filePath,\s*volume:'),
+        ),
       );
     });
 

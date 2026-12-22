@@ -826,6 +826,8 @@ Future<Map<String, Object?>> _mineEntry(
         sentence: sentence,
         coverPath: coverPath,
         sentenceAudioPath: audio?.path,
+        originalSentenceAudioMissed:
+            audio == null && await _capturingSentenceAudio(sentenceAudio),
         source: AnkiMiningSource.book,
         documentTitle: game?.title,
         sourceLink: game == null
@@ -1395,6 +1397,8 @@ Future<Map<String, Object?>> _updateEntry(
         sentence: resolveMineSentence(fields, sentenceContext),
         coverPath: coverPath,
         sentenceAudioPath: audio?.path,
+        originalSentenceAudioMissed:
+            audio == null && await _capturingSentenceAudio(sentenceAudio),
         source: AnkiMiningSource.book,
       ),
     );
@@ -1432,6 +1436,19 @@ Future<void> _resolveBridgeValue(
     ErrorLogService.instance.log('overlay.deferredBridgeValue', error, stack);
   }
   if (id != null) unawaited(resolveBridge(id, value));
+}
+
+/// 查词那一刻正在捕获应用声音：这句可能有原声，截不出来时不拿朗读声音顶替。
+Future<bool> _capturingSentenceAudio(
+  Future<CrossAppAudioSnapshot?>? snapshot,
+) async {
+  if (snapshot == null) return false;
+  try {
+    return await snapshot != null;
+  } on Exception {
+    // 快照失败的原因由 [prepareOverlaySentenceAudio] 记过日志。
+    return true;
+  }
 }
 
 /// 跨应用语音缓存：把应用外查词那一刻钉住的 [snapshot] 截出查词前最后一句语音、编码成

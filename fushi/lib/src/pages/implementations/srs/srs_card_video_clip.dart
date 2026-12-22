@@ -44,6 +44,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
+import 'package:fushi_engine/media/media_playback_activity.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:media_kit/media_kit.dart';
@@ -121,6 +122,10 @@ class _MediaKitSrsCardVideoPlayer
   }
 
   final Player _player;
+
+  /// 卡面视频片段也是 app 内媒体播放：与它共用系统音频会话的学习语音不去停用会话。
+  final void Function() _endPlaybackSession = MediaPlaybackActivity.instance
+      .begin();
 
   /// libmpv 拒绝截帧时抛 [VideoFrameCaptureFailure]：调用方（复制画面）的错误提示与
   /// 日志带上原因，而不是一句「没有图片」。
@@ -258,6 +263,7 @@ class _MediaKitSrsCardVideoPlayer
   @override
   Future<void> dispose() async {
     _disposed = true;
+    _endPlaybackSession();
     for (final StreamSubscription<Object?> s in _subs) {
       await s.cancel();
     }

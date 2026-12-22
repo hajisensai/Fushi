@@ -48,6 +48,7 @@ import 'package:fushi/src/media/music/server/youtube_music_gate.dart'
 import 'package:fushi/src/storage/app_storage_areas.dart' show AppStorageArea;
 import 'package:fushi_engine/foundation/engine_paths.dart'
     show appScratchDirectory;
+import 'package:fushi_engine/media/media_playback_activity.dart';
 import 'package:fushi_engine/media/music/server/music_server.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart'
     show MusicPlayItem;
@@ -597,6 +598,10 @@ class MusicKaraokeStagePage extends ConsumerStatefulWidget {
 
 class _MusicKaraokeStagePageState extends ConsumerState<MusicKaraokeStagePage>
     with StateResourceScope<MusicKaraokeStagePage> {
+  /// 本页自己的播放器也算 app 内媒体播放（不进 MediaPlaybackHold 的那几个入口）。
+  final void Function() _endPlaybackSession = MediaPlaybackActivity.instance
+      .begin();
+
   // libass: true —— media_kit 默认把 sub-ass / sub-visibility 关掉，原样渲染要它们。
   late final Player _player = Player(
     configuration: const PlayerConfiguration(libass: true),
@@ -859,6 +864,7 @@ class _MusicKaraokeStagePageState extends ConsumerState<MusicKaraokeStagePage>
     }
     unawaited(_source?.release?.call());
     unawaited(_player.dispose());
+    _endPlaybackSession();
     super.dispose();
   }
 

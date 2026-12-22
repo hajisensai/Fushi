@@ -35,6 +35,10 @@ import 'package:fushi/src/models/preference_keys.dart'
         kLibraryManualOrderPrefKeyPrefix,
         kMihonExtensionAutoUpdatePref,
         kMiningTtsFallbackVoiceProfilePrefKeyPrefix,
+        kSentenceTtsLanguageVoicesParkedPrefix,
+        kSentenceTtsLanguageVoicesPref,
+        kSentenceTtsVoiceParkedPrefix,
+        kSentenceTtsVoicePref,
         kTtsLanguageVoicesPref,
         kTtsLanguageVoicesParkedPrefix,
         kMusicScanParserRevisionPrefKeyPrefix,
@@ -59,6 +63,15 @@ const PrefKey<bool> kReviewAppBadgePref = PrefKey<bool>(
   'srs_review_app_badge',
   defaultValue: false,
   policy: PrefPolicy.local,
+  kind: PrefKind.setting,
+);
+
+/// iOS：播放单词发音 / 复习卡音频时压低其他 app 的声音（`learning_audio_ducking.dart`）。
+/// 只有 iOS 起作用，是这台设备与别的 app 怎么共用声音的事，不同步、不随 Profile。
+const PrefKey<bool> kLearningAudioDuckOthersPref = PrefKey<bool>(
+  'learning_audio_duck_others',
+  defaultValue: false,
+  policy: PrefPolicy.unscoped,
   kind: PrefKind.setting,
 );
 
@@ -273,6 +286,7 @@ enum LibraryLanding {
 final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   for (final LibraryLanding landing in LibraryLanding.values) landing.key,
   kDesktopCloseToTrayPref,
+  kLearningAudioDuckOthersPref,
   kYoutubeSubscriptionsPref,
   kFloatingBallSizePref,
   kFloatingBallIdleOpacityPref,
@@ -298,6 +312,18 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kSrsReviewTtsPref,
   PrefKey<String>(
     kTtsLanguageVoicesPref,
+    defaultValue: '',
+    policy: PrefPolicy.local,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    kSentenceTtsVoicePref,
+    defaultValue: '',
+    policy: PrefPolicy.local,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    kSentenceTtsLanguageVoicesPref,
     defaultValue: '',
     policy: PrefPolicy.local,
     kind: PrefKind.setting,
@@ -881,6 +907,18 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   ),
   PrefKeyFamily<String>(
     prefix: kTtsLanguageVoicesParkedPrefix,
+    defaultValue: '',
+    policy: PrefPolicy.local,
+    kind: PrefKind.state,
+  ),
+  PrefKeyFamily<String>(
+    prefix: kSentenceTtsVoiceParkedPrefix,
+    defaultValue: '',
+    policy: PrefPolicy.local,
+    kind: PrefKind.state,
+  ),
+  PrefKeyFamily<String>(
+    prefix: kSentenceTtsLanguageVoicesParkedPrefix,
     defaultValue: '',
     policy: PrefPolicy.local,
     kind: PrefKind.state,

@@ -1157,6 +1157,8 @@ PopupStaticSettingsJs buildPopupStaticSettingsJs({
     tocKeyHintsJson,
     audioSourcesJson,
     lookupAudioVolume,
+    // iOS「压低其他音频」开关会改变它（反馈 L07-XukxxG）。
+    lookupWordAudioPlaysNatively,
     localeTag,
     miningEnabled,
     srsEnabled,
