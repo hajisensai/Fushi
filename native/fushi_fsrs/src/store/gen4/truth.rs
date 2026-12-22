@@ -3224,8 +3224,42 @@ impl<'c> Truth<'c> {
             // 字节层：原文还在空闲空间与 WAL 旧帧里，提交之后要收尾（`scrub.rs`）。同一个事务里记下欠着的收尾。
             self.owe_scrub()?;
             super::scrub::note_erasure(self.conn, col)?;
+            if let Some(op) = e.op() {
+                self.note_erased(col, op)?;
+            }
             Ok(true)
         })
+    }
+
+    /// 记下被清掉的内容属于谁（`erased`，`cmd/collection_rebuild_carry.rs`）：查词按事件 ID，别的按有生效清除的实体。
+    fn note_erased(&self, col: i64, op: &Op4) -> Result<(), String> {
+        let mut out: Vec<(i64, Ref)> = Vec::new();
+        if let Ok(Body4::Lookup(l)) = op.body() {
+            out.push((super::derive::LOOKUP_TARGET, Ref::of(&l.id)));
+        }
+        let mut live = self
+            .conn
+            .prepare_cached(
+                "SELECT 1 FROM purge_ix WHERE col = ?1 AND ekind = ?2 AND ent = ?3 AND state = 1",
+            )
+            .map_err(sql)?;
+        for (kind, key) in purge_targets_v1(op) {
+            let ent = Ref::of(&key);
+            if live.exists(params![col, kind as i64, ent]).map_err(sql)? {
+                out.push((kind as i64, ent));
+            }
+        }
+        let mut put = self
+            .conn
+            .prepare_cached(
+                "INSERT INTO erased (col, kind, id, todo) VALUES (?1, ?2, ?3, 1) \
+                 ON CONFLICT(col, kind, id) DO UPDATE SET todo = 1",
+            )
+            .map_err(sql)?;
+        for (kind, id) in out {
+            put.execute(params![col, kind, id]).map_err(sql)?;
+        }
+        Ok(())
     }
 
     /// 本机生效的、管得到 [op] 的 Purge（操作号最小的那条）：目标在 [op] 的清除目标里（`gen4/op.rs`

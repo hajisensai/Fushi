@@ -1231,3 +1231,196 @@ fn a_rebuilt_library_can_be_rebuilt_again() {
     let s = switch_ok(d.h, T1 + 7, &w["digest"]);
     assert_eq!(s["collection"], w["collection"]);
 }
+
+/// 两台互相信任、同步过的设备；[a] 重建并切换完，段在返回的位置上。
+fn two_with_a_rebuilt(tag: &str, prepare: impl FnOnce(&Dev)) -> (Dev, Dev, Value, Loc) {
+    two_devices(tag, true, prepare)
+}
+
+/// [two_with_a_rebuilt]；[trusting] = a 信不信任 b（b 是空着加入的，总是信任 a）。
+fn two_devices(tag: &str, trusting: bool, prepare: impl FnOnce(&Dev)) -> (Dev, Dev, Value, Loc) {
+    let a = device(&format!("{tag}a"));
+    prepare(&a);
+    let b = Dev::new(&format!("{tag}b"));
+    let mut old = Loc::new();
+    sync_all(&[&a, &b], &mut old, T1 + 4, Opts::default());
+    if trusting {
+        trust_everyone(&a, T1 + 5);
+    }
+    let v = begin_ok(a.h, T1 + 6);
+    let mut new = Loc::new();
+    stage_round(&a, &mut new, T1 + 7);
+    switch_ok(a.h, T1 + 8, &v["digest"]);
+    (a, b, v, new)
+}
+
+/// [b] 收下 [a] 重建好的那份（不切换）；返回收到的摘要。
+fn receive_all(a: &Dev, b: &Dev, v: &Value, new: &mut Loc, now: i64) -> String {
+    run(b.h, "collection_rebuild_receive", now, offer_from(a.h, v));
+    stage_round(b, new, now + 1);
+    digest(b.h, &uid())
+}
+
+/// 对方重建之后本机才彻底清除的：跟过去时新库里照样没有它，原文一个字节都不回来，对方同步后也清掉。
+#[test]
+fn a_purge_after_the_other_device_rebuilt_is_carried_into_its_library() {
+    let (mut a, mut b, v, mut new) =
+        two_with_a_rebuilt("rbca", |a| a.write(T1 + 3, N3, "secret-carry"));
+    assert_eq!(text(&mut b, N3).as_deref(), Some("secret-carry"));
+    purge(b.h, T1 + 20, false);
+    assert_eq!(bytes_left(&mut b, "secret-carry"), 0);
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 21);
+    let s = switch_try(b.h, T1 + 23, &got, None);
+    assert_eq!(s["switched"], json!(true), "没有别的差异，不用问：{s}");
+    assert_eq!(s["carriedPurges"], json!(1), "{s}");
+    assert_eq!(text(&mut b, N3), None);
+    assert_eq!(bytes_left(&mut b, "secret-carry"), 0);
+    sync_all(&[&b, &a], &mut new, T1 + 24, Opts::default());
+    assert_eq!(text(&mut a, N3), None);
+    b.direct(|t, col| {
+        assert_rebuild_is_identity(t, col);
+        Ok(())
+    });
+}
+
+/// 核对给了 token 之后又清除：token 作废；重来一遍照样补清。
+#[test]
+fn a_purge_between_the_check_and_the_switch_is_not_missed() {
+    let (a, mut b, v, mut new) = two_with_a_rebuilt("rbcb", |a| a.write(T1 + 3, N3, "secret-late"));
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 21);
+    let c = run(
+        b.h,
+        "collection_rebuild_check",
+        T1 + 23,
+        json!({"verified": got}),
+    );
+    purge(b.h, T1 + 24, false);
+    let s = run(
+        b.h,
+        "collection_rebuild_switch",
+        T1 + 25,
+        json!({"verified": got, "token": c["token"]}),
+    );
+    assert_eq!(s["reason"], json!("stale"), "{s}");
+    stage_round(&b, &mut new, T1 + 26);
+    let got = digest(b.h, &uid());
+    let s = switch_try(b.h, T1 + 27, &got, None);
+    assert_eq!(s["switched"], json!(true), "{s}");
+    assert_eq!(text(&mut b, N3), None);
+    assert_eq!(bytes_left(&mut b, "secret-late"), 0);
+}
+
+/// 清掉的查词不跟着重建库回来（它的清除只点名旧集合里的操作号）。
+#[test]
+fn purged_lookups_do_not_come_back_with_a_rebuilt_library() {
+    let (a, b, v, mut new) = two_with_a_rebuilt("rbcl", |_| {});
+    run(
+        b.h,
+        "purge",
+        T1 + 20,
+        json!({"kind": "lookup", "scope": "all"}),
+    );
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 21);
+    let s = switch_try(b.h, T1 + 23, &got, None);
+    assert_eq!(s["switched"], json!(true), "{s}");
+    let c = run(b.h, "collection_content", T1, json!({}));
+    assert_eq!(c["counts"]["lookups"], json!(0), "{c}");
+}
+
+/// 清除之后又写过的：新库里换成现在的内容，清掉的那份原文不回来。
+#[test]
+fn a_note_rewritten_after_its_purge_keeps_only_the_new_text() {
+    let (a, mut b, v, mut new) =
+        two_with_a_rebuilt("rbcw", |a| a.write(T1 + 3, N3, "secret-first"));
+    purge(b.h, T1 + 20, false);
+    b.write(T1 + 21, N3, "second");
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 22);
+    let s = switch_try(b.h, T1 + 24, &got, None);
+    assert_eq!(s["switched"], json!(true), "{s}");
+    assert_eq!(text(&mut b, N3).as_deref(), Some("second"));
+    assert_eq!(bytes_left(&mut b, "secret-first"), 0);
+}
+
+/// 本机拿掉的标签在对方的库里还在：不能不问就回来。
+#[test]
+fn a_removed_tag_that_would_come_back_needs_a_review() {
+    let tags = |v: Value| json!({"e": edit("note", N1, "tags", v), "note": N1});
+    let (a, b, v, mut new) = two_with_a_rebuilt("rbct", |a| {
+        apply(a.h, T1 + 3, vec![tags(json!(["x", "y"]))])
+    });
+    apply(b.h, T1 + 20, vec![tags(json!(["x"]))]);
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 21);
+    let s = switch_try(b.h, T1 + 23, &got, None);
+    assert_eq!(s["reason"], json!("review"), "{s}");
+    assert_eq!(s["missing"]["returning"], json!(1), "{s}");
+    let s = switch_try(b.h, T1 + 24, &got, Some(&s["review"]));
+    assert_eq!(s["switched"], json!(true), "{s}");
+}
+
+/// 对方在重建之后新加的标签不算要问的。
+#[test]
+fn a_tag_added_after_the_rebuild_needs_no_review() {
+    let (a, b, v, mut new) = two_with_a_rebuilt("rbcn", |_| {});
+    apply(
+        a.h,
+        T1 + 9,
+        vec![json!({"e": edit("note", N1, "tags", json!(["new"])), "note": N1})],
+    );
+    round(&a, &mut new, "loc", T1 + 10, Opts::default());
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 21);
+    let s = switch_try(b.h, T1 + 23, &got, None);
+    assert_eq!(s["switched"], json!(true), "{s}");
+}
+
+/// 确认的是那几条内容，不是条数：条数一样、内容换了要重新看。
+#[test]
+fn a_review_is_bound_to_the_contents_not_the_counts() {
+    let (a, b, v, mut new) = two_with_a_rebuilt("rbcc", |_| {});
+    b.write(T1 + 20, N1, "甲");
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 21);
+    let first = switch_try(b.h, T1 + 23, &got, None);
+    b.write(T1 + 24, N1, "乙");
+    let second = switch_try(b.h, T1 + 25, &got, Some(&first["review"]));
+    assert_eq!(second["reason"], json!("review"), "{second}");
+    assert_eq!(second["missing"], first["missing"]);
+    assert_ne!(second["review"], first["review"]);
+}
+
+/// 对方在重建库里清掉的：跟过去时留作旧库的这份里也清掉；跟过去之后再收到的清除也一样。
+#[test]
+fn purges_from_a_trusted_device_reach_the_kept_library() {
+    let (a, mut b, v, mut new) = two_with_a_rebuilt("rbck", |a| {
+        a.write(T1 + 2, N2, "secret-two");
+        a.write(T1 + 3, N3, "secret-three");
+    });
+    purge(a.h, T1 + 9, false);
+    round(&a, &mut new, "loc", T1 + 10, Opts::default());
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 21);
+    let s = switch_try(b.h, T1 + 23, &got, None);
+    assert_eq!(s["switched"], json!(true), "{s}");
+    assert_eq!(bytes_left(&mut b, "secret-three"), 0);
+    assert!(bytes_left(&mut b, "secret-two") > 0);
+    run(
+        a.h,
+        "purge",
+        T1 + 30,
+        json!({"kind": "note", "entities": [N2]}),
+    );
+    sync_all(&[&a, &b], &mut new, T1 + 31, Opts::default());
+    assert_eq!(text(&mut b, N2), None);
+    assert_eq!(bytes_left(&mut b, "secret-two"), 0, "保留的旧库里也没有了");
+}
+
+/// 不信任的设备的清除扣着：碰不到保留的旧库。
+#[test]
+fn a_held_purge_does_not_touch_the_kept_library() {
+    let (mut a, b, v, mut new) = two_devices("rbch", false, |a| a.write(T1 + 3, N3, "secret-held"));
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 21);
+    switch_ok(b.h, T1 + 23, &json!(got));
+    sync_all(&[&b, &a], &mut new, T1 + 24, Opts::default());
+    let before = bytes_left(&mut a, "secret-held");
+    purge(b.h, T1 + 26, true);
+    sync_all(&[&b, &a], &mut new, T1 + 27, Opts::default());
+    assert_eq!(text(&mut a, N3).as_deref(), Some("secret-held"));
+    assert_eq!(bytes_left(&mut a, "secret-held"), before);
+}

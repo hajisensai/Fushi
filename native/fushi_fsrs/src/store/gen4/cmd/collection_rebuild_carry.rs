@@ -1,0 +1,450 @@
+//! 彻底清除在两代集合之间的传递（`collection_rebuild.rs` 文件头「彻底清除与保留的旧集合」）。
+//!
+//! 清除只在它落进的那个集合里生效；重建之后同一份内容在另一个集合里还有一份，清除不跟过去，内容就从那边回来。三处补：
+//!
+//! 1. **切换到别的设备重建好的那份时**（[plan] / [apply]，[super::switch] 的写事务里现算现做，不靠之前的核对）：现在这份库里
+//!    已经清掉的——本机清的、受信设备同步来的——在新集合里再清一遍；反过来，新集合里受信设备清掉的，在就要留作旧库的这份里
+//!    也清掉（同一个集合里收到这条清除时的结果就是这样）。清除之后又写过东西的，新集合里若还是清除之前的旧内容，清掉它、换成本机
+//!    现在的内容。核对（[super::refuse]）先按同一份 [Plan] 把两侧的内容表改成清完之后的样子（[Plan::preview]）再比，用户看到
+//!    的差异就是切换之后的差异。
+//! 2. **切换之后**（[settle]，每个写事务提交之前）：现在的库里又有内容被清除（不管哪台设备发的），保留着的旧集合一起清。本机
+//!    `purge` 命令不走这里：它自己问用户要不要连旧库一起清（[super::purge_kept]）。
+//! 3. 建暂存集合期间：[super::purge_kept] 与抹除计数。
+//!
+//! 哪些东西被清过记在 `erased`（`schema.rs`；内容落成空洞的同一个事务里由 `Truth::advance_purge` 写）：实体的清除本来就点名
+//! 实体，查词的清除只点名那个集合里的操作号，换一个集合就对不上了，只有清的那一刻知道是哪条查词。`todo` = 还没往保留的旧集合里做。
+
+use std::collections::BTreeSet;
+
+use super::*;
+use crate::store::gen4::derive::LOOKUP_TARGET;
+
+/// 集合里彻底清除过的实体：清完就没有了的，与清除之后又写过东西的。规范 ID。
+pub(super) struct Gone {
+    pub(super) dead: BTreeSet<(i64, Ref)>,
+    pub(super) rewritten: BTreeSet<(i64, Ref)>,
+}
+
+pub(super) fn gone(ix: &mut Index<'_, '_>) -> Result<Gone, String> {
+    let mut out = Gone {
+        dead: BTreeSet::new(),
+        rewritten: BTreeSet::new(),
+    };
+    for (kind, ent) in ix.purged_entities()? {
+        let canon = ix.canonical(&ent)?;
+        // 清除之后又写过东西的是活的（`weigh.rs`：见过清除的写入留着），照样算内容；`deleted` 不算（清除本来就带一条）。
+        let alive = ix
+            .class_winners(kind, &canon)?
+            .iter()
+            .any(|w| w.key != "deleted")
+            || (kind == EntKind::Note && !ix.class_tags(&canon)?.is_empty());
+        let set = if alive {
+            &mut out.rewritten
+        } else {
+            &mut out.dead
+        };
+        set.insert((kind as i64, canon));
+    }
+    Ok(out)
+}
+
+/// 切换时两边各要补清什么。
+#[derive(Default)]
+pub(super) struct Plan {
+    /// 在新集合里清掉的。
+    new_dead: Vec<(i64, Ref)>,
+    /// 在新集合里清掉、再写上本机现在的内容的。
+    new_rewrite: Vec<(i64, Ref)>,
+    new_lookups: Vec<Ref>,
+    /// 在旧集合里清掉的。
+    old_dead: Vec<(i64, Ref)>,
+    old_lookups: Vec<Ref>,
+}
+
+/// 内容表里借来单独摊一个实体的两侧。
+const SIDE_NEW: i64 = 2;
+const SIDE_OLD: i64 = 3;
+
+fn scan_one(
+    t: &Truth<'_>,
+    items: &Items,
+    col: i64,
+    side: i64,
+    (kind, id): &(i64, Ref),
+) -> Result<(), String> {
+    items.clear(side)?;
+    let mut s = Scan {
+        t,
+        items,
+        ix: Index::new(t, col),
+        side,
+        unresolved: 0,
+    };
+    let canon = s.ix.canonical(id)?;
+    s.entity(EntKind::ALL[*kind as usize], &canon)
+}
+
+/// 集合 [col] 的实体 [e] 摊好加进 1 侧。
+fn copy_one(t: &Truth<'_>, items: &Items, col: i64, e: &(i64, Ref)) -> Result<(), String> {
+    scan_one(t, items, col, SIDE_NEW, e)?;
+    items
+        .0
+        .execute(
+            "INSERT OR REPLACE INTO items (side, key, val, what, ord, sub, kind, body) \
+             SELECT 1, key, val, what, ord, sub, kind, body FROM items WHERE side = 2",
+            [],
+        )
+        .map_err(sql)?;
+    Ok(())
+}
+
+/// [from] 里清掉了、[to] 里还有的实体。
+fn left_in(t: &Truth<'_>, from: &Gone, to: i64) -> Result<Vec<(i64, Ref)>, String> {
+    let mut ix = Index::new(t, to);
+    let there = gone(&mut ix)?.dead;
+    let mut out = Vec::new();
+    for (k, id) in &from.dead {
+        let (kind, canon) = (EntKind::ALL[*k as usize], ix.canonical(id)?);
+        if there.contains(&(*k, canon.clone())) {
+            continue;
+        }
+        if ix.definition(&canon)?.is_some_and(|d| d.0 == *k)
+            || !ix.class_winners(kind, &canon)?.is_empty()
+            || (kind == EntKind::Note && !ix.class_tags(&canon)?.is_empty())
+        {
+            out.push((*k, canon));
+        }
+    }
+    Ok(out)
+}
+
+/// [from] 里清掉了、[to] 里还有的查词。
+fn lookups_left_in(t: &Truth<'_>, from: i64, to: i64) -> Result<Vec<Ref>, String> {
+    let mut stmt = t
+        .conn()
+        .prepare_cached(
+            "SELECT e.id FROM erased e WHERE e.col = ?1 AND e.kind = ?2 \
+             AND EXISTS (SELECT 1 FROM lookup_ix l WHERE l.col = ?3 AND l.id = e.id)",
+        )
+        .map_err(sql)?;
+    let rows = stmt
+        .query_map([from, LOOKUP_TARGET, to], |r| r.get(0))
+        .map_err(sql)?;
+    rows.collect::<Result<_, _>>().map_err(sql)
+}
+
+/// 实体 [e] 上最晚的一条生效的清除是什么时刻写的。
+fn purged_at(t: &Truth<'_>, ix: &Index<'_, '_>, (kind, id): &(i64, Ref)) -> Result<i64, String> {
+    let mut top = 0;
+    for m in ix.class_of(id)? {
+        let ks: Vec<i64> = {
+            let mut stmt = t
+                .conn()
+                .prepare_cached(
+                    "SELECT k FROM purge_ix WHERE col = ?1 AND ekind = ?2 AND ent = ?3 AND state = 1",
+                )
+                .map_err(sql)?;
+            let rows = stmt
+                .query_map(params![ix.col, kind, m], |r| r.get(0))
+                .map_err(sql)?;
+            rows.collect::<Result<_, _>>().map_err(sql)?
+        };
+        for k in ks {
+            top = top.max(t.head_by_key(k)?.map_or(0, |h| h.wall));
+        }
+    }
+    Ok(top)
+}
+
+/// 切换到收下来的 [s] 之前两边各要补清什么（文件头第 1 条）。自己建的那份不用：它就是照现在的库建的，之后的清除另有
+/// [super::Staged::current] 管。
+pub(super) fn plan(t: &Truth<'_>, items: &Items, s: &Staged) -> Result<Plan, String> {
+    let mut p = Plan::default();
+    if s.built() {
+        return Ok(p);
+    }
+    let (old, new) = (s.old.col, s.new.col);
+    let mut ix = Index::new(t, old);
+    let here = gone(&mut ix)?;
+    p.new_dead = left_in(t, &here, new)?;
+    p.new_lookups = lookups_left_in(t, old, new)?;
+    for e in here.rewritten {
+        scan_one(t, items, new, SIDE_NEW, &e)?;
+        scan_one(t, items, old, SIDE_OLD, &e)?;
+        let differ = items.count(
+            "SELECT COUNT(*) FROM items a WHERE a.side = 2 AND NOT EXISTS \
+             (SELECT 1 FROM items b WHERE b.side = 3 AND b.key = a.key AND b.val = a.val)",
+        )? > 0;
+        // 比清除还早写的（重建沿用原来的时刻）= 清除之前的旧内容。
+        let stale: i64 = items
+            .0
+            .prepare_cached("SELECT COUNT(*) FROM items WHERE side = 2 AND sub > 0 AND ord < ?1")
+            .map_err(sql)?
+            .query_row([purged_at(t, &ix, &e)?], |r| r.get(0))
+            .map_err(sql)?;
+        if differ && stale > 0 {
+            p.new_rewrite.push(e);
+        }
+    }
+    items.clear(SIDE_NEW)?;
+    items.clear(SIDE_OLD)?;
+    p.old_dead = left_in(t, &gone(&mut Index::new(t, new))?, old)?;
+    p.old_lookups = lookups_left_in(t, new, old)?;
+    Ok(p)
+}
+
+impl Plan {
+    /// 把内容表的 0 侧（旧）与 1 侧（新）改成补清之后的样子。
+    pub(super) fn preview(&self, t: &Truth<'_>, items: &Items, s: &Staged) -> Result<(), String> {
+        let drop_side = |side: i64| {
+            items
+                .0
+                .prepare_cached(
+                    "DELETE FROM items WHERE side = ?1 \
+                     AND key IN (SELECT key FROM items WHERE side = 2)",
+                )
+                .map_err(sql)?
+                .execute([side])
+                .map_err(sql)
+        };
+        for e in self.new_dead.iter().chain(&self.new_rewrite) {
+            scan_one(t, items, s.new.col, SIDE_NEW, e)?;
+            drop_side(1)?;
+        }
+        for e in &self.new_rewrite {
+            copy_one(t, items, s.old.col, e)?;
+        }
+        for e in &self.old_dead {
+            scan_one(t, items, s.old.col, SIDE_NEW, e)?;
+            drop_side(0)?;
+        }
+        items.clear(SIDE_NEW)?;
+        for (side, ids) in [(1, &self.new_lookups), (0, &self.old_lookups)] {
+            for id in ids {
+                let key = short(&[&[What::Lookup as u8], id.text().as_bytes()]);
+                items
+                    .0
+                    .prepare_cached("DELETE FROM items WHERE side = ?1 AND key = ?2")
+                    .map_err(sql)?
+                    .execute(params![side, key.as_slice()])
+                    .map_err(sql)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// 在切换的写事务里做。返回清了几样。
+    pub(super) fn apply(
+        &self,
+        t: &Truth<'_>,
+        items: &Items,
+        s: &Staged,
+        now: i64,
+    ) -> Result<usize, String> {
+        purge_there(t, s.new.col, &self.new_dead, &self.new_lookups, now)?;
+        purge_there(t, s.new.col, &self.new_rewrite, &[], now)?;
+        for e in &self.new_rewrite {
+            scan_one(t, items, s.old.col, SIDE_OLD, e)?;
+            let mut stmt = items
+                .0
+                .prepare_cached(
+                    "SELECT kind, body FROM items WHERE side = 3 ORDER BY ord, sub, key",
+                )
+                .map_err(sql)?;
+            let mut rows = stmt.query([]).map_err(sql)?;
+            let mut nat = Native::open(t, s.new.col)?;
+            let mut ix = Index::new(t, s.new.col);
+            while let Some(r) = rows.next().map_err(sql)? {
+                let bytes: Vec<u8> = r.get(1).map_err(sql)?;
+                let body = Body4::decode(r.get(0).map_err(sql)?, BODY_FMT, &bytes)
+                    .map_err(|e| format!("collection_rebuild: {e:?}"))?;
+                nat.write(&mut ix, body, now)?;
+            }
+            ingest_settle(t, &mut ix, s.new.col, Settle::Incremental)?;
+        }
+        items.clear(SIDE_OLD)?;
+        purge_there(t, s.old.col, &self.old_dead, &self.old_lookups, now)?;
+        Ok(self.new_dead.len()
+            + self.new_rewrite.len()
+            + self.new_lookups.len()
+            + self.old_dead.len()
+            + self.old_lookups.len())
+    }
+}
+
+/// 在集合 [col] 里彻底清除 [entities] 与 [lookups]：与用户自己清是同一条命令路径（关联的查词、别名类、字节层收尾）。
+fn purge_there(
+    t: &Truth<'_>,
+    col: i64,
+    entities: &[(i64, Ref)],
+    lookups: &[Ref],
+    now: i64,
+) -> Result<(), String> {
+    for kind in EntKind::ALL {
+        let ids: Vec<String> = entities
+            .iter()
+            .filter(|(k, _)| *k == kind as i64)
+            .map(|(_, id)| id.text())
+            .collect();
+        if ids.is_empty() {
+            continue;
+        }
+        let v = super::super::writes::purge(
+            t,
+            col,
+            &json!({"now": now, "kind": kind.wire(), "entities": ids}),
+        )?;
+        if v["foreign"].as_array().is_some_and(|f| !f.is_empty()) {
+            return Err("collection_rebuild: a purge could not be carried over".to_owned());
+        }
+    }
+    super::super::lookups::purge_ids(t, col, lookups, now)
+}
+
+/// 每个写事务提交之前（`kernel.rs` `write_tx`）：刚清掉的内容在保留着的旧集合里也清掉（文件头第 2 条）。没有新清的只是查一次
+/// 空的部分索引。
+pub(in crate::store::gen4) fn settle(t: &Truth<'_>) -> Result<(), String> {
+    let rows: Vec<(i64, i64, Ref)> = {
+        let mut stmt = t
+            .conn()
+            .prepare_cached(
+                "SELECT col, kind, id FROM erased INDEXED BY erased_todo WHERE todo = 1",
+            )
+            .map_err(sql)?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(sql)?;
+        rows.collect::<Result<_, _>>().map_err(sql)?
+    };
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let cols: BTreeSet<i64> = rows.iter().map(|r| r.0).collect();
+    for col in cols {
+        let Some(b) = t.binding(col)? else { continue };
+        if b.profile.starts_with(SYSTEM_UID_PREFIX) {
+            continue;
+        }
+        let kept = retained_cols(t, &b.profile)?;
+        if kept.is_empty() {
+            continue;
+        }
+        let mut ix = Index::new(t, col);
+        // 只做这一次清掉的：以前清过、换回之后旧集合里又重新写过的不能再清一遍。
+        let mut now_gone: BTreeSet<(i64, Ref)> = BTreeSet::new();
+        for (_, k, id) in rows.iter().filter(|r| r.0 == col && r.1 != LOOKUP_TARGET) {
+            now_gone.insert((*k, ix.canonical(id)?));
+        }
+        let mut dead = gone(&mut ix)?;
+        dead.dead.retain(|e| now_gone.contains(e));
+        let now = now_ms();
+        for k in kept {
+            let lookups: Vec<Ref> = lookups_left_in(t, col, k)?
+                .into_iter()
+                .filter(|id| {
+                    rows.iter()
+                        .any(|r| r.0 == col && r.1 == LOOKUP_TARGET && r.2 == *id)
+                })
+                .collect();
+            purge_there(t, k, &left_in(t, &dead, k)?, &lookups, now)?;
+        }
+    }
+    done(t)
+}
+
+/// 清掉的都已经在别的集合里做过（或用户选了不做）。
+pub(super) fn done(t: &Truth<'_>) -> Result<(), String> {
+    t.conn()
+        .prepare_cached("UPDATE erased SET todo = 0 WHERE todo = 1")
+        .map_err(sql)?
+        .execute([])
+        .map_err(sql)?;
+    Ok(())
+}
+
+fn now_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+/// 1 侧多出来、而 0 侧明确拿掉过的：删掉的标签，与查词清除记录说不清是哪条的（`erased` 有之前清的）。返回这些行的键。
+/// 对方后来新加的内容不算。
+pub(super) fn returning(t: &Truth<'_>, items: &Items, old: i64) -> Result<Vec<Vec<u8>>, String> {
+    let ix = Index::new(t, old);
+    let unclear = unclear_lookups_until(t, old)?;
+    let mut tag_known = t
+        .conn()
+        .prepare_cached("SELECT 1 FROM tag_ix WHERE col = ?1 AND note = ?2 AND tag = ?3")
+        .map_err(sql)?;
+    let mut stmt = items
+        .0
+        .prepare_cached(
+            "SELECT b.key, b.kind, b.body FROM items b WHERE b.side = 1 AND b.what IN (?1, ?2) \
+             AND NOT EXISTS (SELECT 1 FROM items a WHERE a.side = 0 AND a.key = b.key) \
+             ORDER BY b.key",
+        )
+        .map_err(sql)?;
+    let mut rows = stmt
+        .query([What::Tag as i64, What::Lookup as i64])
+        .map_err(sql)?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next().map_err(sql)? {
+        let bytes: Vec<u8> = r.get(2).map_err(sql)?;
+        let back = match Body4::decode(r.get(1).map_err(sql)?, BODY_FMT, &bytes) {
+            Ok(Body4::TagAdd { note, tag }) => {
+                let mut hit = false;
+                for m in ix.class_of(&ix.canonical(&Ref::of(&note))?)? {
+                    hit = hit || tag_known.exists(params![old, m, tag]).map_err(sql)?;
+                }
+                hit
+            }
+            Ok(Body4::Lookup(l)) => l.at < unclear,
+            _ => false,
+        };
+        if back {
+            out.push(r.get(0).map_err(sql)?);
+        }
+    }
+    Ok(out)
+}
+
+/// 集合 [col] 里有清掉了、`erased` 却没记下是哪条的查词（升级到有这张表之前清的，或到本机时已经是空洞）时，最晚那条清除的
+/// 时刻；没有 = 0。
+fn unclear_lookups_until(t: &Truth<'_>, col: i64) -> Result<i64, String> {
+    let known: i64 = t
+        .conn()
+        .prepare_cached("SELECT COUNT(*) FROM erased WHERE col = ?1 AND kind = ?2")
+        .map_err(sql)?
+        .query_row([col, LOOKUP_TARGET], |r| r.get(0))
+        .map_err(sql)?;
+    let (mut named, mut top) = (BTreeSet::new(), 0);
+    let mut stmt = t
+        .conn()
+        .prepare_cached("SELECT k FROM ops WHERE k BETWEEN ?1 AND ?2 AND kind = ?3")
+        .map_err(sql)?;
+    for d in t.devices(col)? {
+        if t.trust_of(col, &d.id)?.is_some() {
+            continue;
+        }
+        let (lo, hi) = crate::store::gen4::schema::k_range(d.dev);
+        let ks: Vec<i64> = stmt
+            .query_map(
+                params![lo, hi, i64::from(crate::gen4::op::KIND_LOOKUP_PURGE)],
+                |r| r.get(0),
+            )
+            .map_err(sql)?
+            .collect::<Result<_, _>>()
+            .map_err(sql)?;
+        for k in ks {
+            let Some(e) = t.entry_by_key(k)? else {
+                continue;
+            };
+            if let Some(Body4::LookupPurge(dots)) = body_of(&e) {
+                named.extend(dots);
+                top = top.max(t.head_by_key(k)?.map_or(0, |h| h.wall));
+            }
+        }
+    }
+    Ok(if named.len() as i64 > known { top } else { 0 })
+}

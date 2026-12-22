@@ -514,6 +514,8 @@ impl G4Core {
         let t = self.truth(&w);
         let v = t.tx_immediate(|t| {
             let v = f(t)?;
+            // 这一笔清掉的内容，保留着的旧集合里那份一起清（复习库重建，同一个事务）。
+            super::cmd::collection_rebuild::carry::settle(t)?;
             // 提交之前再看一次取消令牌（`cancel.rs`「提交之前」）：关库开始之后不提交半截命令，整笔回滚、报 `CLOSED`。
             self.cancel.check()?;
             // 测试注入：提交之前 panic（panic_recovery_tests.rs，同协议 3 `in_savepoint` 的注入点）。

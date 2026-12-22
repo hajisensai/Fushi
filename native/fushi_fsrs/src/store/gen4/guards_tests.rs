@@ -63,6 +63,10 @@ const FROZEN: &[(i64, &str)] = &[
         40_031,
         "da4feff04e1872880ba01eb3d0e8f84107191eefe756ac4f1b0d606e96f5617b",
     ),
+    (
+        40_032,
+        "65ceadd2ba82c4cff31bb307503a1fb8761dc084757bafe9afd2d2cc418b36c2",
+    ),
 ];
 
 /// 从 [schema::ADDITIVE_FROM] 的旧号升到当前号新增的对象（`sqlite_schema` 的 (type, name)）：旧号形状 = 新建库去掉它们。
@@ -80,6 +84,8 @@ const ADDED_SINCE: &[(i64, &[(&str, &str)])] = &[
             ("trigger", "dg_lookup_i"),
             ("trigger", "dg_lookup_d"),
             ("table", "note_languages"),
+            ("table", "erased"),
+            ("index", "erased_todo"),
         ],
     ),
     (
@@ -92,6 +98,8 @@ const ADDED_SINCE: &[(i64, &[(&str, &str)])] = &[
             ("trigger", "dg_lookup_i"),
             ("trigger", "dg_lookup_d"),
             ("table", "note_languages"),
+            ("table", "erased"),
+            ("index", "erased_todo"),
         ],
     ),
     (
@@ -101,9 +109,19 @@ const ADDED_SINCE: &[(i64, &[(&str, &str)])] = &[
             ("trigger", "dg_lookup_i"),
             ("trigger", "dg_lookup_d"),
             ("table", "note_languages"),
+            ("table", "erased"),
+            ("index", "erased_todo"),
         ],
     ),
-    (40_030, &[("table", "note_languages")]),
+    (
+        40_030,
+        &[
+            ("table", "note_languages"),
+            ("table", "erased"),
+            ("index", "erased_todo"),
+        ],
+    ),
+    (40_031, &[("table", "erased"), ("index", "erased_todo")]),
 ];
 
 fn src_root() -> PathBuf {

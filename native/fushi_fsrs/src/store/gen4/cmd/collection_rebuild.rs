@@ -56,8 +56,9 @@
 //! # 彻底清除与保留的旧集合
 //!
 //! 「彻底清除」总是同时落在暂存集合上（[purge_kept]）：它马上要成为这份库，内容不能从那里回来。保留着的旧集合是另一份副本，
-//! 由用户决定：`purge` 带 `kept: true` 在同一个事务里一起清，不带就在回包 `kept` 里报还有几份留着原文；整份不要了用
-//! `collection_rebuild_discard`。
+//! 本机发起的清除由用户决定：`purge` 带 `kept: true` 在同一个事务里一起清，不带就在回包 `kept` 里报还有几份留着原文；整份不要了
+//! 用 `collection_rebuild_discard`。别的设备同步来的清除没有人可问，照样落到旧集合上；切换到别的设备重建好的那份时，两边清掉过的
+//! 都在对方那里补清（[carry]）。
 //!
 //! # 「内容」是什么
 //!
@@ -404,20 +405,7 @@ impl Scan<'_, '_> {
     }
 
     fn entities(&mut self) -> Result<(), String> {
-        let mut gone: BTreeSet<(i64, Ref)> = BTreeSet::new();
-        for (kind, ent) in self.ix.purged_entities()? {
-            let canon = self.ix.canonical(&ent)?;
-            // 清除之后又写过东西的是活的（`weigh.rs`：见过清除的写入留着），照样算内容；`deleted` 不算（清除本来就带一条）。
-            let alive = self
-                .ix
-                .class_winners(kind, &canon)?
-                .iter()
-                .any(|w| w.key != "deleted")
-                || (kind == EntKind::Note && !self.ix.class_tags(&canon)?.is_empty());
-            if !alive {
-                gone.insert((kind as i64, canon));
-            }
-        }
+        let gone = carry::gone(&mut self.ix)?.dead;
         let mut all: BTreeSet<(i64, Ref)> = BTreeSet::new();
         for kind in EntKind::ALL {
             let k = kind as i64;
@@ -1136,13 +1124,16 @@ fn refuse(t: &Truth<'_>, items: &Items, s: &Staged, req: &Value) -> Result<Optio
         let same = gaps(items)? == (0, 0) && caches_differ(t, s.old.col, s.new.col)?.is_none();
         return Ok((!same).then(stale));
     }
+    // 以下比的是切换之后的样子：两边的彻底清除都补过（[carry]，切换的写事务里现做）。
+    carry::plan(t, items, s)?.preview(t, items, s)?;
     let untrusted = s.untrusted(t)?;
-    if gaps(items)?.0 == 0 && untrusted.is_empty() {
+    let back = carry::returning(t, items, s.old.col)?;
+    if gaps(items)?.0 == 0 && back.is_empty() && untrusted.is_empty() {
         return Ok(None);
     }
-    let missing = missing(items)?;
-    let seen = json!([s.new.collection.text(), missing, untrusted]).to_string();
-    let review = super::hex(&sha2::Sha256::digest(seen.as_bytes()));
+    let mut missing = missing(items)?;
+    missing["returning"] = json!(back.len());
+    let review = review_code(items, s, &missing, &back, &untrusted)?;
     if req["reviewed"] == json!(review) {
         return Ok(None);
     }
@@ -1150,6 +1141,47 @@ fn refuse(t: &Truth<'_>, items: &Items, s: &Staged, req: &Value) -> Result<Optio
         "switched": false, "reason": "review",
         "missing": missing, "untrusted": untrusted, "review": review,
     })))
+}
+
+/// 用户看过的这一份的指纹：哪个集合、差的是哪几条（两边各是什么内容）、哪些拿掉过的会回来、不可信的作者。条数相同而内容不同也
+/// 不是同一份。
+fn review_code(
+    items: &Items,
+    s: &Staged,
+    missing: &Value,
+    back: &[Vec<u8>],
+    untrusted: &[Value],
+) -> Result<String, String> {
+    let mut h = sha2::Sha256::new();
+    let mut put = |b: &[u8]| {
+        h.update((b.len() as u64).to_le_bytes());
+        h.update(b);
+    };
+    put(json!([s.new.collection.text(), missing, untrusted])
+        .to_string()
+        .as_bytes());
+    let mut stmt = items
+        .0
+        .prepare_cached(
+            "SELECT a.key, a.val, (SELECT b.val FROM items b WHERE b.side = 1 AND b.key = a.key) \
+             FROM items a WHERE a.side = 0 AND NOT EXISTS \
+             (SELECT 1 FROM items b WHERE b.side = 1 AND b.key = a.key AND b.val = a.val) \
+             ORDER BY a.key",
+        )
+        .map_err(sql)?;
+    let mut rows = stmt.query([]).map_err(sql)?;
+    while let Some(r) = rows.next().map_err(sql)? {
+        for i in 0..3 {
+            put(&r
+                .get::<_, Option<Vec<u8>>>(i)
+                .map_err(sql)?
+                .unwrap_or_default());
+        }
+    }
+    for key in back {
+        put(key);
+    }
+    Ok(super::hex(&h.finalize()))
 }
 
 fn stale() -> Value {
@@ -1659,7 +1691,8 @@ pub fn purge_kept(
         }
     }
     reply["kept"] = json!(if also { 0 } else { cols.len() });
-    Ok(())
+    // 要不要连旧库一起清由用户在这条命令里定了，不再自动做（[carry::settle]）。
+    carry::done(t)
 }
 
 // ---------------------------------------------------------------------- 切换 / 换回 / 放弃
@@ -1720,6 +1753,10 @@ pub fn switch(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
     } else {
         s.mark["supersedes"].as_array().cloned().unwrap_or_default()
     };
+    // 核对之后才到的清除也在这里：[carry::plan] 在这个事务里现算。
+    let items = Items::open()?;
+    let carried = carry::plan(t, &items, &s)?.apply(t, &items, &s, now)?;
+    carry::done(t)?;
     let (old, new, uid) = (s.old, s.new, staging_uid(profile));
     carry_seals(t, old.col, new.col)?;
     carry_seals(t, new.col, old.col)?;
@@ -1746,6 +1783,7 @@ pub fn switch(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
         "dir": new.dir,
         "retained": old.collection.text(),
         "supersedes": supersedes,
+        "carriedPurges": carried,
     });
     switched(t, profile, new.col, now, v)
 }
@@ -1781,6 +1819,9 @@ pub fn revert(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
 pub fn abort(t: &Truth<'_>, profile: &str) -> Result<Value, String> {
     Ok(json!({"aborted": drop_staging(t, profile)?}))
 }
+
+#[path = "collection_rebuild_carry.rs"]
+pub(in crate::store::gen4) mod carry;
 
 #[cfg(test)]
 #[path = "collection_rebuild_tests.rs"]

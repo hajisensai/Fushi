@@ -83,7 +83,10 @@ use rusqlite::{Connection, OptionalExtension};
 /// 查词行由 [install] 记成待重算补进摘要。40029 的形状不改写——它可能已随 debug / TestFlight 包进了用户的库，一个号只对应一种形状。
 /// 整批推送前每个改表的 PR 各自用分到的号。
 /// 40031：显式出处语言派生表，不从词头或配置名猜语言。
-pub const SCHEMA: i64 = 40_031;
+/// 40032：`erased` + `erased_todo`（彻底清除过什么，复习库重建的两代集合之间补清除用，`cmd/collection_rebuild_carry.rs`）。
+/// 同一号起库里可能有重建出来的集合（`rebuild-` 开头的系统 uid、目录名 `r1-`）：旧版本不认识它们，会把重建库照普通集合同步、
+/// 当无主数据清掉保留的旧库，所以必须打不开这个号的库。
+pub const SCHEMA: i64 = 40_032;
 
 /// 可以就地升到 [SCHEMA] 的旧号：从这些号到 [SCHEMA] 只**新增**表 / 索引 / 触发器（没改、没删任何已有对象），
 /// [install] 每次开库都跑的 `CREATE … IF NOT EXISTS` 补齐新对象、再写下 [SCHEMA]，就是完整的升级。新对象若是派生
@@ -95,7 +98,8 @@ pub const SCHEMA: i64 = 40_031;
 /// - 40028 → 40029：`lookup_ix` + `lookup_id` + `lookup_word`（查词事件）。
 /// - 40029 → 40030：`lookup_card` + `dg_lookup_i` + `dg_lookup_d`（查词彻底清除；已有查词行补进摘要见 [install]）。
 /// - 40030 → 40031：note_languages。
-pub(crate) const ADDITIVE_FROM: &[i64] = &[40_027, 40_028, 40_029, 40_030];
+/// - 40031 → 40032：`erased` + `erased_todo`。
+pub(crate) const ADDITIVE_FROM: &[i64] = &[40_027, 40_028, 40_029, 40_030, 40_031];
 
 /// 查词进摘要（`digest.rs` `dg_lookup_*` 触发器、`dg_ix` 的 101 类）的第一个号；从更早的号就地升级时 [install] 补记。
 const LOOKUP_DIGEST_FROM: i64 = 40_030;
@@ -312,6 +316,16 @@ CREATE TABLE IF NOT EXISTS media_listed (
   pend INTEGER NOT NULL,
   PRIMARY KEY (col, loc_key)
 ) WITHOUT ROWID;
+-- 本机把内容落成空洞时记下它属于谁（kind = 实体种类，101 = 查词事件）：只有 ID，没有内容。todo = 1：还没在保留着的旧集合
+-- 里照做（cmd/collection_rebuild_carry.rs）。
+CREATE TABLE IF NOT EXISTS erased (
+  col INTEGER NOT NULL,
+  kind INTEGER NOT NULL,
+  id NOT NULL,
+  todo INTEGER NOT NULL,
+  PRIMARY KEY (col, kind, id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS erased_todo ON erased (col) WHERE todo = 1;
 CREATE TABLE IF NOT EXISTS media_gen (
   col INTEGER NOT NULL,
   loc TEXT NOT NULL,
@@ -704,7 +718,7 @@ pub(crate) fn check_ready(conn: &Connection) -> Result<(), String> {
 /// 平均剩下的行数；`WITHOUT ROWID` 表的主键那一行 `idx` = 表名。量级取样本库，数字只表达形状、不随数据更新：计划因此
 /// 是 schema 的函数，不因某台设备数据多少而变（`tests::lookups_with_a_key_never_walk_the_whole_collection` 钉住）。
 /// 对这个文件跑 `ANALYZE` / `PRAGMA optimize` 会把它们换成随数据变的统计——下次打开时 [install] 会写回来。
-const PLANNER_STATS: [(&str, &str, &str); 50] = [
+const PLANNER_STATS: [(&str, &str, &str); 51] = [
     ("alias_ix", "alias_canon", "1000000 1000000 2 1"),
     ("alias_ix", "alias_canon_any", "1000000 2"),
     ("alias_ix", "alias_ix", "1000000 1000000 1"),
@@ -728,6 +742,7 @@ const PLANNER_STATS: [(&str, &str, &str); 50] = [
     ("ent_ix", "ent_ix", "50000 50000 1 1"),
     ("ent_ix", "ent_kind", "40000 40000 10000 1"),
     ("ent_ops", "ent_ops", "1000000 1000000 500000 20 20 1"),
+    ("erased", "erased_todo", "10 10"),
     ("log_ix", "log_at", "1000000 1000000 2"),
     ("log_ix", "log_id", "1000000 1000000 1 1"),
     ("log_ix", "log_ix", "1000000 1000000 20 1 1"),
