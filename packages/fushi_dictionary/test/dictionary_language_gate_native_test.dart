@@ -52,7 +52,27 @@ void main() {
 
       // 整本无词性的 Yomitan 词典：空 rules 当通配，与 MDX / StarDict 同一形态。
       add('index.json', '{"title":"LangGateDart","format":3,"revision":"1"}');
-      add('term_bank_1.json', jsonEncode(<List<Object>>[row('our'), row('O')]));
+      add(
+        'term_bank_1.json',
+        jsonEncode(<List<Object>>[
+          row('our'),
+          row('O'),
+          for (final String s in [
+            'poder',
+            'puedo',
+            'dormir',
+            'hablar',
+            'hacer',
+            'pedir',
+            'volver',
+            'traducir',
+            'seguir',
+            'resolver',
+            'querer',
+          ])
+            row(s),
+        ]),
+      );
       final File zip = File('${root.path}/gate.zip')
         ..writeAsBytesSync(ZipEncoder().encode(archive)!);
       final FushiImportResult imported = await FushiDicts.importDictionary(
@@ -68,6 +88,39 @@ void main() {
       root.deleteSync(recursive: true);
     });
 
+    test('西语词干变化限定完整词形，原词优先且不越过语言闸门', () {
+      List<String> words(String input) => EngineUnderTest.instance
+          .lookup(input, maxResults: 32)
+          .where((FushiLookupResult r) => r.matched == input)
+          .map((FushiLookupResult r) => r.term.expression)
+          .toList();
+      EngineUnderTest.load(
+        termPaths: <String>[dictPath],
+        termLanguages: <String, String>{dictPath: 'es-MX'},
+      );
+      expect(words('puedo').first, 'puedo');
+      for (final MapEntry<String, String> pair in const <String, String>{
+        'puedo': 'poder',
+        'quieres': 'querer',
+        'durmiendo': 'dormir',
+        'pidieron': 'pedir',
+        'hablamos': 'hablar',
+        'hagan': 'hacer',
+        'vuelven': 'volver',
+        'tradujeron': 'traducir',
+        'sigo': 'seguir',
+        'resueltas': 'resolver',
+      }.entries) {
+        expect(words(pair.key), contains(pair.value), reason: pair.key);
+      }
+      expect(words('superpuedo'), isNot(contains('poder')));
+      expect(words('puedemos'), isNot(contains('poder')));
+      EngineUnderTest.load(
+        termPaths: <String>[dictPath],
+        termLanguages: <String, String>{dictPath: 'en'},
+      );
+      expect(words('puedo'), isNot(contains('poder')));
+    });
     test('未标注语言：别的语言的还原链照旧接受，但 our 排在 O 前面', () {
       EngineUnderTest.load(termPaths: <String>[dictPath]);
       final List<FushiLookupResult> results = EngineUnderTest.instance.lookup(
