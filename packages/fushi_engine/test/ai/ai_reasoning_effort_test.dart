@@ -6,6 +6,7 @@ import 'dart:convert';
 import 'package:fushi_engine/ai/ai_chat_client.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_rate_limiter.dart';
+import 'package:fushi_engine/ai/ai_video_identity_assistant.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:test/test.dart';
@@ -357,6 +358,57 @@ void main() {
       );
       expect(sent, hasLength(1));
       expect(sent.single['reasoning_effort'], 'low');
+    });
+  });
+
+  group('补刮账本的 AI 能力键（升级不作废已付费的结论）', () {
+    // BUG-6285 之前的版本对同一份配置算出的键：`none` 那一档不写字段。
+    AiProviderConfig legacy(String baseUrl) {
+      final Map<String, Object?> json = _provider(
+        model: 'm',
+        effort: AiReasoningEffort.none,
+        baseUrl: baseUrl,
+      ).toJson()..remove('reasoningEffort');
+      return AiProviderConfig.fromJson(json)!;
+    }
+
+    test('旧配置缺字段：读回「关闭」，键与升级前逐字相同', () {
+      for (final String url in <String>[
+        'https://api.deepseek.com',
+        'https://api.openai.com/v1',
+        'https://relay.example.com/v1',
+      ]) {
+        final AiProviderConfig p = legacy(url);
+        expect(p.reasoningEffort, AiReasoningEffort.off);
+        expect(
+          aiVideoIdentityCapabilityKey(p),
+          'p|${AiWireProtocol.openAiCompatible.storageKey}|$url|m|none',
+        );
+      }
+    });
+
+    test('显式档位的键也不变', () {
+      expect(
+        aiVideoIdentityCapabilityKey(_provider(model: 'gpt-5-mini')),
+        endsWith('|low'),
+      );
+    });
+
+    test('「默认」只在关得掉思考的端点上是另一种能力', () {
+      String key(String url, AiReasoningEffort effort) =>
+          aiVideoIdentityCapabilityKey(
+            _provider(model: 'm', baseUrl: url, effort: effort),
+          );
+      const String deepSeek = 'https://api.deepseek.com';
+      const String relay = 'https://relay.example.com/v1';
+      expect(
+        key(deepSeek, AiReasoningEffort.none),
+        isNot(key(deepSeek, AiReasoningEffort.off)),
+      );
+      expect(
+        key(relay, AiReasoningEffort.none),
+        key(relay, AiReasoningEffort.off),
+      );
     });
   });
 

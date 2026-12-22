@@ -82,7 +82,7 @@ class SubtitleClipClassifier {
   /// [clips]：clip id → 该段（校对后）的字幕文本行。缓存 [cacheFile]
   /// （`clip_kinds.json`，`{"kinds": {id: kind}, "usage": {...}}`）里已有的 id 不再问；
   /// 其余**一次请求**问完（行协议，[runAiLineExchange]）；漏判的下一轮只补问漏的，
-  /// 全部待判 id 都拿到合法值才写缓存。
+  /// 没判完就失败时，已经判出的照样写进缓存，续跑只问剩下的。
   Future<SubtitleClipClassification> classify({
     required Map<String, List<String>> clips,
     required String title,
@@ -100,7 +100,13 @@ class SubtitleClipClassifier {
     }
     final SubtitleAiUsageTally fresh = SubtitleAiUsageTally();
     final Map<String, SubtitleClipKind> parsed = <String, SubtitleClipKind>{};
-    await runAiLineExchange(
+    Future<void> keepParsed() {
+      kinds.addAll(parsed);
+      usage.addTally(fresh);
+      return _writeCache(cacheFile, kinds, usage);
+    }
+
+    final Future<void> exchange = runAiLineExchange(
       completer: completer,
       stablePrefix: buildClipClassifyStablePrefix(title, language: language),
       body: () => <String>[
@@ -130,9 +136,13 @@ class SubtitleClipClassifier {
       cancel: cancel,
       maxAttempts: maxAttempts,
     );
-    kinds.addAll(parsed);
-    usage.addTally(fresh);
-    await _writeCache(cacheFile, kinds, usage);
+    try {
+      await exchange;
+    } catch (_) {
+      if (parsed.isNotEmpty) await keepParsed();
+      rethrow;
+    }
+    await keepParsed();
     return SubtitleClipClassification(kinds: kinds, usage: usage);
   }
 
