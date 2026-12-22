@@ -50,6 +50,13 @@ const String _kFallbackPrimarySubtag = 'en';
 class VideoMetadataLanguages {
   const VideoMetadataLanguages(this.locale);
 
+  /// Bangumi v0 的 name_cn 译名和中文站资料的语言标记，独立于图片请求顺序。
+  /// name 字段是作品原名，不能据此假定作品都来自日本。
+  static const String bangumiTranslationLanguage = 'zh';
+
+  bool get preferBangumiTranslation =>
+      primarySubtag == bangumiTranslationLanguage;
+
   /// 有效资料语言（BCP-47，如 `de-DE` / `ja`）。来源级覆盖 > 全局偏好 > 界面语言。
   final String locale;
 
