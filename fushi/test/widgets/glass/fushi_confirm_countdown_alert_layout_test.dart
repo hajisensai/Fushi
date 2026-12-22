@@ -52,7 +52,7 @@ void main() {
   for (final (String confirm, bool stacked) in const <(String, bool)>[
     ('O', false),
     ('OK', true),
-  ])
+  ]) {
     for (final bool destructive in <bool>[false, true]) {
       testWidgets(
         'Apple：倒计时确认框走 alert 排布，倒数前后不换位（$confirm，destructive: $destructive）',
@@ -113,4 +113,5 @@ void main() {
         },
       );
     }
+  }
 }
