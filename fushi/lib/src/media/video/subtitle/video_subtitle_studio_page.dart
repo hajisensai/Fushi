@@ -1875,16 +1875,16 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: <Widget>[
         if (showStatus)
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
-          child: ListenableBuilder(
-            listenable: _ref.listenable,
-            builder: (BuildContext context, _) => _hint(
-              _statusText(),
-              key: const ValueKey<String>('video-subtitle-studio-language'),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+            child: ListenableBuilder(
+              listenable: _ref.listenable,
+              builder: (BuildContext context, _) => _hint(
+                _statusText(),
+                key: const ValueKey<String>('video-subtitle-studio-language'),
+              ),
             ),
           ),
-        ),
         KeyedSubtree(
           key: const ValueKey<String>('video-subtitle-studio-tasks'),
           child: adaptiveSegmentedButton<VideoSubtitleStudioTask>(
@@ -2349,11 +2349,12 @@ class _CueTextFieldState extends State<_CueTextField> {
 
   /// 已经提交过的（或字幕里现有的）文字。提交是异步落库的，换句、失焦可能紧接着再来
   /// 一次，跟它一样就不重复提交；自己提交的结果回来时也不动正在输入的内容。
-  late String _saved = widget.cue.text;
+  late String _saved;
 
   @override
   void initState() {
     super.initState();
+    _saved = widget.cue.text;
     widget.focusNode.addListener(_onFocus);
   }
 

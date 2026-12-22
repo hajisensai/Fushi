@@ -724,6 +724,63 @@ void main() {
     expect(withoutAi.frames, isFalse);
   });
 
+  testWidgets('三样 AI 参考不开 AI 校对也看得见；各自的开关进任务', (WidgetTester tester) async {
+    tester.view
+      ..physicalSize = const Size(900, 1600)
+      ..devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    settings.provider = testProvider().copyWith(acceptsImages: true);
+    Finder row(String key) => find.byKey(ValueKey<String>(key));
+    const List<String> rows = <String>[
+      'video-subtitle-ai-subtitles',
+      'video-subtitle-ai-use-glossary',
+      'video-subtitle-ai-frames',
+    ];
+    Future<AppVideoSubtitleService> open(_FakePrefs prefs) async {
+      final AppVideoSubtitleService service = buildService();
+      await tester.pumpWidget(
+        MaterialApp(
+          key: UniqueKey(),
+          home: Scaffold(
+            body: SizedBox(
+              height: 1500,
+              child: VideoSubtitleGenerateSheet(
+                service: service,
+                target: target,
+                prefs: prefs,
+                openAiSettings: (BuildContext _) async {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return service;
+    }
+
+    await open(_FakePrefs());
+    for (final String key in rows) {
+      expect(row(key), findsOneWidget, reason: key);
+    }
+
+    final _FakePrefs prefs = _FakePrefs(proofread: true, consented: true);
+    final AppVideoSubtitleService service = await open(prefs);
+    for (final String key in rows.take(2)) {
+      await tester.tap(row(key));
+      await tester.pumpAndSettle();
+    }
+    expect(prefs.otherSubtitles, isFalse);
+    expect(prefs.useGlossary, isFalse);
+    await tester.tap(row('video-subtitle-ai-start'));
+    await tester.pump();
+    final AppVideoSubtitleJob job = service.latestJobFor(target)!;
+    job.cancel();
+    await tester.pump();
+    expect(job.options.otherSubtitles, isFalse);
+    expect(job.options.useGlossary, isFalse);
+    expect(job.options.frames, isFalse);
+  });
+
   testWidgets('在旧说明下同意过的用户：开始时补看一次画面说明——点「不发画面」关掉开关、'
       '任务照常按纯文字开始；同意则带画面并记下', (WidgetTester tester) async {
     tester.view

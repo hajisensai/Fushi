@@ -913,12 +913,8 @@ void main() {
       final TestGesture drag = await tester.startGesture(
         Offset(x(_primary[3].endMs), strip.center.dy),
       );
-      await drag.moveTo(
-        Offset(x(_primary[3].endMs - 300), strip.center.dy),
-      );
-      await drag.moveTo(
-        Offset(x(_primary[3].endMs - 500), strip.center.dy),
-      );
+      await drag.moveTo(Offset(x(_primary[3].endMs - 300), strip.center.dy));
+      await drag.moveTo(Offset(x(_primary[3].endMs - 500), strip.center.dy));
       await drag.moveTo(Offset(x(_primary[3].endMs - 700), strip.center.dy));
       await drag.up();
       await tester.pumpAndSettle();
