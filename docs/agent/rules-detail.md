@@ -10,7 +10,7 @@
 
 ## 工具栏默认展开
 
-- **工具栏 / 顶栏动作默认展开、空间不足才收起（用户 2026-10-06 拍板）**：顶栏、阅读器 / 播放器 / 库页的动作按钮默认全部平铺显示，**只有宽度放不下时**才按优先级把放不下的收进「⋯」溢出菜单（最常用的最后收）；不许固定写死成「收起 / 更多」菜单。一律复用 `FushiFloatingTopBar` 的 `adaptiveOverflow`（`fushi/lib/src/utils/components/fushi_floating_toolbar.dart`，测试 `fushi/test/widgets/fushi_floating_top_bar_adaptive_overflow_test.dart`），不另写测宽逻辑。**底部浮动工具栏 / 主导航底栏默认纯图标**：文字只进 tooltip 与无障碍语义（Semantics label 用原文案），命中区 ≥48dp，不画组间分隔线。出厂默认的「相机模式条」样式（`AdaptiveNavBarStyle.modeStrip`，2026-10-23 拍板设为默认）同样纯图标（2026-10-24 用户拍板去掉当前项名字）。**主导航的选中高亮一律是该目的地的 M3E 专属多边形**（底栏、各底栏样式与侧栏同一套，`fushi/lib/src/utils/adaptive/nav_shape.dart` 的 `NavMorphShape` / `navShapeOf`，用户 2026-10-24 拍板），不再画药丸。
+- **工具栏 / 顶栏动作默认展开、空间不足才收起（用户 2026-10-06 拍板）**：顶栏、阅读器 / 播放器 / 库页的动作按钮默认全部平铺显示，**只有宽度放不下时**才按优先级把放不下的收进「⋯」溢出菜单（最常用的最后收）；不许固定写死成「收起 / 更多」菜单。一律复用 `FushiFloatingTopBar` 的 `adaptiveOverflow`（`fushi/lib/src/utils/components/fushi_floating_toolbar.dart`，测试 `fushi/test/widgets/fushi_floating_top_bar_adaptive_overflow_test.dart`），不另写测宽逻辑。**底部浮动工具栏 / 主导航底栏默认纯图标**：文字只进 tooltip 与无障碍语义（Semantics label 用原文案），命中区 ≥48dp，不画组间分隔线。「相机模式条」（`NavModeStripBar`，2026-10-23 拍板设为默认，2026-12-22 拍板成为主导航底栏唯一形态）同样纯图标（2026-10-24 用户拍板去掉当前项名字）。**主导航的选中高亮一律是该目的地的 M3E 专属多边形**（底栏与侧栏同一套，`fushi/lib/src/utils/adaptive/nav_shape.dart` 的 `NavMorphShape` / `navShapeOf`，用户 2026-10-24 拍板），不再画药丸。
 
 ## 分段选择用设计系统组件
 

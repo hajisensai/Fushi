@@ -17,7 +17,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiBadgeControl;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 
-/// 底栏原型「相机模式条」（[AdaptiveNavBarStyle] 同名值，设计稿 F5）。
+/// 首页底栏「相机模式条」（设计稿 F5；2026-12-22 所有者拍板为唯一的底栏形态）。
 ///
 /// 借相机 App「照片 / 视频 / 人像」切换条：全部入口横排成一条带，纯图标，
 /// 当前项图标背后是该项专属的 M3E 多边形（[navShapeOf]，与侧栏同一套），下方
@@ -65,13 +65,15 @@ const double _kShapeSize = 46;
 /// 两端渐隐带占胶囊宽度的比例（只在那一侧还有藏着的项时画）。
 const double _kEdgeFade = 0.16;
 
-/// 宽 [width] 的胶囊里放 [count] 项时的格宽：能放下的格数
-/// n = ⌊width / 52⌋（至少 1），项数不超过 n 时按项数等分铺满，否则按 n 等分
-/// （每格仍 ≥ 52，条带横拨滚动）。
+/// 宽 [width] 的胶囊里一屏放得下几格：⌊width / 52⌋（至少 1）。
+int _fitSlots(double width) => math.max(1, (width / _kMinSlotWidth).floor());
+
+/// 宽 [width] 的胶囊里放 [count] 项时的格宽：项数不超过一屏放得下的格数
+/// （[_fitSlots]）时按项数等分铺满，否则按那个格数等分（每格仍 ≥ 52，条带
+/// 横拨滚动）。
 double navModeStripSlotWidth(double width, int count) {
   if (count <= 0 || width <= 0) return _kMinSlotWidth;
-  final int fit = math.max(1, (width / _kMinSlotWidth).floor());
-  return width / math.min(fit, count);
+  return width / math.min(_fitSlots(width), count);
 }
 
 /// 条带最左端相对胶囊左边的位移：想让第 [sel] 格（可为小数）居中、再加拖动
@@ -355,21 +357,26 @@ class _NavModeStripBarState extends State<NavModeStripBar>
 
   /// 条带外包一层两端渐隐：只有那一侧还有项藏在胶囊外时才渐隐（藏得越多
   /// 越淡，满一格封顶），首尾贴边时那一端完全不透明、不留白。
+  ///
+  /// 要不要这层外包只看条带滚不滚得动（同一布局下恒定），不看此刻算出的位移：
+  /// 等分铺满时 `格数 × 格宽` 与胶囊宽只差浮点误差，按位移判会在切换途中一帧
+  /// 有一帧无，整条格子随之重建、焦点节点换新，键盘 / 手柄焦点就掉到别的格上。
   Widget _buildFaded(BuildContext context) {
     final int count = spec.indices.length;
     final double slot = _slot;
+    final bool scrollable = count > _fitSlots(spec.width);
     final double offset = navModeStripTrackOffset(
       width: spec.width,
       count: count,
       sel: _visualSel,
       drag: _visualDrag,
     );
+    final Widget track = _buildTrack(context, offset);
+    if (!scrollable) return track;
     final double hiddenLeft = (-offset / slot).clamp(0.0, 1.0).toDouble();
     final double hiddenRight = ((count * slot + offset - spec.width) / slot)
         .clamp(0.0, 1.0)
         .toDouble();
-    final Widget track = _buildTrack(context, offset);
-    if (hiddenLeft == 0 && hiddenRight == 0) return track;
     return ShaderMask(
       blendMode: BlendMode.dstIn,
       shaderCallback: (Rect bounds) => LinearGradient(
@@ -416,11 +423,14 @@ class _NavModeStripBarState extends State<NavModeStripBar>
       top,
     ).shift(Offset(offset, 0));
 
+    // 每个孩子都带 key：墨滴只在流动时插进来，不带 key 时后面的格子会整体错一位
+    // 复用别人的状态——多边形重新挂载（不从圆变形）、焦点节点挂到左边一格上。
     return Stack(
       clipBehavior: Clip.none,
       children: <Widget>[
         if (_flowing)
           Positioned.fromRect(
+            key: const ValueKey<String>('nav-mode-strip-blob'),
             rect: blob,
             child: IgnorePointer(
               child: Opacity(
@@ -439,6 +449,7 @@ class _NavModeStripBarState extends State<NavModeStripBar>
             ),
           ),
         Positioned.fromRect(
+          key: const ValueKey<String>('nav-mode-strip-landed'),
           rect: landed,
           child: IgnorePointer(
             child: Opacity(
@@ -469,6 +480,7 @@ class _NavModeStripBarState extends State<NavModeStripBar>
         ),
         for (int p = 0; p < count; p++)
           Positioned(
+            key: ValueKey<int>(p),
             left: offset + p * slot,
             top: top,
             width: slot,

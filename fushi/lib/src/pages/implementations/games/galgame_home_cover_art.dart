@@ -10,7 +10,7 @@ import 'package:fushi/src/utils/components/fushi_continue_card_row.dart'
 import 'package:fushi/src/utils/components/fushi_cover_block.dart'
     show FushiCoverBlockColors;
 import 'package:fushi/src/utils/components/fushi_generated_cover.dart'
-    show fushiGeneratedCoverHue;
+    show FushiGeneratedCover, fushiGeneratedCoverHue;
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -140,7 +140,7 @@ ImageProvider? galgameHomeCoverImage(
   decodeWidth: decodeWidth,
 );
 
-/// 块配色：封面取色（[coverColorSchemeCache]，与库页色块同一份缓存）派生
+/// 块配色：封面取色（[coverColorSchemeCache]，与「继续」取色卡同一份缓存）派生
 /// [FushiCoverBlockColors]；没封面按标题哈希色相（与生成封面同色）；墨水屏中性色。
 class GalgameBlockPalette extends StatefulWidget {
   const GalgameBlockPalette({
@@ -205,5 +205,35 @@ class _GalgameBlockPaletteState extends State<GalgameBlockPalette> {
           )
         : FushiCoverBlockColors.resolve(theme, _scheme);
     return widget.builder(context, colors);
+  }
+}
+
+/// 游戏封面小图（捕获工作台的游戏条目）：有图画图，没有或解码失败画按标题生成的封面
+/// （[FushiGeneratedCover]，首字 + 标题哈希取色）。
+class GalgameHomeCover extends StatelessWidget {
+  const GalgameHomeCover({
+    required this.game,
+    this.decodeWidth = kLocalCoverDecodePixelWidth,
+    super.key,
+  });
+
+  final GalgameEntry game;
+  final int decodeWidth;
+
+  @override
+  Widget build(BuildContext context) {
+    final ImageProvider? provider = galgameHomeCoverImage(
+      game,
+      decodeWidth: decodeWidth,
+    );
+    final Widget generated = FushiGeneratedCover(title: game.displayName);
+    if (provider == null) return generated;
+    return Image(
+      image: provider,
+      fit: BoxFit.cover,
+      excludeFromSemantics: true,
+      errorBuilder: (BuildContext context, Object error, StackTrace? stack) =>
+          generated,
+    );
   }
 }

@@ -5,8 +5,6 @@ import 'package:fushi/src/focus/fushi_focus_target.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_navigation.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/adaptive/nav_bar_style.dart';
-import 'package:fushi/src/utils/adaptive/nav_overflow/nav_dial_bar.dart';
 import 'package:fushi/src/utils/adaptive/nav_overflow/nav_mode_strip_bar.dart';
 import 'package:fushi/src/utils/adaptive/nav_shape.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
@@ -14,11 +12,9 @@ import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show GlassTab, GlassTabBar;
 import 'package:material_ui/material_ui.dart';
 
-// 2026-10-30 用户拍板：Apple（Cupertino）设计系统下「底栏样式」也要真正画出
-// 拇指转盘与相机模式条（同一套交互、Apple 视觉），出厂默认同样是相机模式条；
-// 平铺保持原样。此前 Apple 胶囊遇到这两种值一律回落「分页滑动」（目的地 ≤5
-// 时三种选项完全一样），那条回落路径已删。几何按真手机（390×844、DPR 3、
-// 出厂纯图标）。
+// Apple（Cupertino）设计系统的底栏同样是相机模式条（同一套交互、Apple 视觉）；
+// 固定几格的宿主（副屏伴屏，`fixedCells`）用库的 iOS 27 标签栏平铺。几何按真手机
+// （390×844、DPR 3、纯图标）。
 void main() {
   const Size phone = Size(390, 844);
   const double dpr = 3;
@@ -58,7 +54,7 @@ void main() {
 
   Future<void> pumpBar(
     WidgetTester tester, {
-    required AdaptiveNavBarStyle style,
+    bool fixedCells = false,
     int count = 9,
     int currentIndex = 0,
     ValueChanged<int>? onTap,
@@ -86,7 +82,7 @@ void main() {
                   onTap?.call(i);
                 },
                 items: itemsOf(count),
-                barStyle: style,
+                fixedCells: fixedCells,
                 showLabels: false,
                 glassSearchIndex: searchIndex,
                 glassMinimized: minimized,
@@ -128,18 +124,12 @@ void main() {
       )
       .visible;
 
-  test('出厂默认（没写过偏好）是相机模式条，不分设计系统', () {
-    expect(AdaptiveNavBarStyle.fromPref(''), AdaptiveNavBarStyle.modeStrip);
-    expect(AdaptiveNavBarStyle.defaultStyle, AdaptiveNavBarStyle.modeStrip);
-  });
-
-  testWidgets('Apple 出厂默认样式画的是相机模式条：Apple lens、无 M3E 多边形', (
+  testWidgets('Apple 底栏画的是相机模式条：Apple lens、无 M3E 多边形', (
     WidgetTester tester,
   ) async {
-    await pumpBar(tester, style: AdaptiveNavBarStyle.fromPref(''));
+    await pumpBar(tester);
     expect(isGlassDesign(tester.element(find.byType(Scaffold))), isTrue);
     expect(find.byType(NavModeStripBar), findsOneWidget);
-    expect(find.byType(NavDialBar), findsNothing);
     expect(lens(), findsOneWidget, reason: '当前项背后是圆形 Apple lens');
     expect(lensShown(tester), isTrue);
     expect(polygons(), findsNothing, reason: 'Apple 不画 M3E 多边形');
@@ -149,25 +139,14 @@ void main() {
     }
   });
 
-  testWidgets('目的地不多于 5 个时三种样式确实不同（不再都是同一排）', (WidgetTester tester) async {
-    await pumpBar(tester, style: AdaptiveNavBarStyle.flat, count: 5);
-    expect(find.byType(NavModeStripBar), findsNothing);
-    expect(find.byType(NavDialBar), findsNothing);
-    await pumpBar(tester, style: AdaptiveNavBarStyle.modeStrip, count: 5);
-    expect(find.byType(NavModeStripBar), findsOneWidget);
-    await pumpBar(tester, style: AdaptiveNavBarStyle.dial, count: 5);
-    expect(find.byType(NavDialBar), findsOneWidget);
-  });
-
   // 2026-11-24 用户拍板（e03c069c28）：Apple 平铺底栏照 iOS `UITabBarController`，
   // 超过 5 格时只平铺前 4 个，第 5 格是「更多」，其余目的地进「更多」菜单；
   // 整条栏是一个 GamepadNavCluster 焦点站（不再逐格挂 nav-bar-<序号>）。
-  testWidgets('Apple 平铺：9 个目的地前 4 个平铺 + 「更多」，不画原型', (
+  testWidgets('Apple 平铺：9 个目的地前 4 个平铺 + 「更多」，不画模式条', (
     WidgetTester tester,
   ) async {
-    await pumpBar(tester, style: AdaptiveNavBarStyle.flat);
+    await pumpBar(tester, fixedCells: true);
     expect(find.byType(NavModeStripBar), findsNothing);
-    expect(find.byType(NavDialBar), findsNothing);
     final Finder bar = find.byType(GlassTabBar);
     expect(bar.hitTestable(), findsOneWidget);
     final List<GlassTab> tabs = tester.widget<GlassTabBar>(bar).tabs;
@@ -184,11 +163,7 @@ void main() {
 
   testWidgets('Apple 相机模式条：点邻居切过去，横拨跟手切换，走 onTap', (WidgetTester tester) async {
     final List<int> taps = <int>[];
-    await pumpBar(
-      tester,
-      style: AdaptiveNavBarStyle.modeStrip,
-      onTap: taps.add,
-    );
+    await pumpBar(tester, onTap: taps.add);
     await tester.tap(target('nav-bar-2'));
     await tester.pumpAndSettle();
     expect(taps, <int>[2]);
@@ -213,11 +188,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final List<int> taps = <int>[];
-    await pumpBar(
-      tester,
-      style: AdaptiveNavBarStyle.modeStrip,
-      onTap: taps.add,
-    );
+    await pumpBar(tester, onTap: taps.add);
     final FushiFocusController focus = FushiFocusRoot.controllerOf(
       tester.element(target('nav-bar-0')),
     );
@@ -240,11 +211,7 @@ void main() {
     WidgetTester tester,
   ) async {
     final SemanticsHandle handle = tester.ensureSemantics();
-    await pumpBar(
-      tester,
-      style: AdaptiveNavBarStyle.modeStrip,
-      currentIndex: 1,
-    );
+    await pumpBar(tester, currentIndex: 1);
     expect(
       tester.getSemantics(find.bySemanticsLabel('Tab1')),
       containsSemantics(
@@ -269,11 +236,7 @@ void main() {
   });
 
   testWidgets('Apple 相机模式条：减弱动态效果下高亮直接落位，不播墨滴', (WidgetTester tester) async {
-    await pumpBar(
-      tester,
-      style: AdaptiveNavBarStyle.modeStrip,
-      reduceMotion: true,
-    );
+    await pumpBar(tester, reduceMotion: true);
     await tester.tap(target('nav-bar-3'));
     await tester.pump();
     // 一帧之内 lens 已落在新位置（有动效时这一帧还在播墨滴、lens 隐藏）。
@@ -285,63 +248,17 @@ void main() {
   });
 
   testWidgets('Apple 相机模式条：下滑最小化成圆，只剩当前项', (WidgetTester tester) async {
-    await pumpBar(
-      tester,
-      style: AdaptiveNavBarStyle.modeStrip,
-      currentIndex: 2,
-      minimized: true,
-    );
+    await pumpBar(tester, currentIndex: 2, minimized: true);
     expect(find.byType(NavModeStripBar), findsNothing);
     expect(target('nav-mini-bar').hitTestable(), findsOneWidget);
   });
 
   testWidgets('Apple 相机模式条：查词仍是胶囊右侧圆钮，不进条带', (WidgetTester tester) async {
-    await pumpBar(tester, style: AdaptiveNavBarStyle.modeStrip, searchIndex: 6);
+    await pumpBar(tester, searchIndex: 6);
     expect(target('nav-bar-6').hitTestable(), findsOneWidget);
     final double lookupX = tester.getCenter(target('nav-bar-6')).dx;
     expect(lookupX, greaterThan(phone.width - 62));
     final NavModeStripBar strip = tester.widget(find.byType(NavModeStripBar));
     expect(strip.spec.indices, isNot(contains(6)));
-  });
-
-  testWidgets('Apple 拇指转盘：固定格 + 旋钮，按旋钮升起转盘，Apple 圆形高亮、无 M3E 多边形', (
-    WidgetTester tester,
-  ) async {
-    final SemanticsHandle handle = tester.ensureSemantics();
-    await pumpBar(tester, style: AdaptiveNavBarStyle.dial);
-    expect(find.byType(NavDialBar), findsOneWidget);
-    expect(find.byType(NavModeStripBar), findsNothing);
-    // 胶囊里平铺放得下的固定格（标准焦点格），最后是登记成焦点目标的旋钮。
-    expect(target('nav-bar-0').hitTestable(), findsOneWidget);
-    expect(registration('nav-bar-dial'), findsOneWidget);
-    expect(polygons(), findsNothing);
-
-    expect(find.bySemanticsLabel('Tab8'), findsNothing, reason: '收起时藏在转盘里');
-    await tester.tap(registration('nav-bar-dial'));
-    await tester.pumpAndSettle();
-    // 转盘升起：藏着的目的地出现在转盘上。
-    expect(find.bySemanticsLabel('Tab8'), findsWidgets);
-    expect(polygons(), findsNothing, reason: '转盘上也只画圆');
-    handle.dispose();
-  });
-
-  testWidgets('Apple 拇指转盘：手柄从固定格走到旋钮，Enter 打开、方向键转、Enter 跳转', (
-    WidgetTester tester,
-  ) async {
-    final List<int> taps = <int>[];
-    await pumpBar(tester, style: AdaptiveNavBarStyle.dial, onTap: taps.add);
-    final FushiFocusController focus = FushiFocusRoot.controllerOf(
-      tester.element(target('nav-bar-0')),
-    );
-    expect(focus.requestById(const FushiFocusId('nav-bar-dial')), isTrue);
-    await tester.pumpAndSettle();
-    expect(FocusManager.instance.primaryFocus?.debugLabel, 'NavDialBar.knob');
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await tester.pumpAndSettle();
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-    await tester.pumpAndSettle();
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    await tester.pumpAndSettle();
-    expect(taps, <int>[1]);
   });
 }

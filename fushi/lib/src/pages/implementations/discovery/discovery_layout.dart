@@ -8,7 +8,7 @@
 ///
 /// 2026-11 拼贴改版（设计稿「发现」节，所有者已确认）：
 /// - 条目是**等尺寸媒体块**（[DiscoveryCoverCard]）：一块圆角色块，底色取封面
-///   色相（与库页拼贴色块同一套 [FushiCoverBlockColors]），上面是封面、下面是
+///   色相（色块配色 [FushiCoverBlockColors]），上面是封面、下面是
 ///   装满标题盒的完整标题（[FushiFitText]，不截断）；没有封面时画按标题生成
 ///   的封面（[FushiGeneratedCover]），色块底色取同一色相。
 /// - 首屏是**拼贴首块**（[DiscoveryHeroBanner]）：背景剧照（没有就用封面放大
@@ -228,7 +228,7 @@ class DiscoveryImageCover extends StatelessWidget {
   }
 }
 
-/// 色块配色：有封面图源时取封面色相（[coverColorSchemeCache]，与库页拼贴色块
+/// 色块配色：有封面图源时取封面色相（[coverColorSchemeCache]，与封面色块
 /// 同一份缓存；取色完成前是中性色），没有图源时按 [title] 哈希给色相（与
 /// [FushiGeneratedCover] 同色），墨水屏恒中性。两套设计系统都取色（与
 /// [FushiCoverBlock] 同一口径，不经只在 MD3 下取色的 `FushiCoverTint`）。
@@ -449,21 +449,19 @@ class DiscoveryCoverCard extends StatelessWidget {
     DiscoveryCoverShape.landscape => FushiCoverBlockArt.landscape,
   };
 
-  /// 色块的前景封面：[DiscoveryImageCover] 拆成图源直接给色块（没图时给空表，
+  /// 色块的前景封面：[DiscoveryImageCover] 拆成图源直接给色块（没图时给 null，
   /// 色块自己按标题画生成封面、取同一色相）；来源自带的封面 widget 原样给。
-  List<Widget> get _blockCovers {
+  Widget? get _blockCover {
     final Widget source = cover;
-    if (source is! DiscoveryImageCover) return <Widget>[source];
+    if (source is! DiscoveryImageCover) return source;
     final ImageProvider? image = source.image;
-    if (image == null) return const <Widget>[];
-    return <Widget>[
-      PortraitCoverImage(
-        image: image,
-        landscapeSlot: shape == DiscoveryCoverShape.landscape,
-        errorBuilder: (BuildContext _) =>
-            FushiGeneratedCover(title: title.trim().isEmpty ? '?' : title),
-      ),
-    ];
+    if (image == null) return null;
+    return PortraitCoverImage(
+      image: image,
+      landscapeSlot: shape == DiscoveryCoverShape.landscape,
+      errorBuilder: (BuildContext _) =>
+          FushiGeneratedCover(title: title.trim().isEmpty ? '?' : title),
+    );
   }
 
   /// 竖海报槽里的封面图（只有 [DiscoveryImageCover] 带图时有）。
@@ -475,7 +473,7 @@ class DiscoveryCoverCard extends StatelessWidget {
 
   Widget _buildBlock({
     required FushiCoverBlockArt art,
-    required List<Widget> covers,
+    required Widget? cover,
     required ImageProvider? backdropImage,
     required ImageProvider? logoImage,
   }) {
@@ -483,7 +481,7 @@ class DiscoveryCoverCard extends StatelessWidget {
     return FushiCoverBlock(
       title: title,
       art: art,
-      covers: covers,
+      cover: cover,
       tintImage: _resolvedTint,
       subtitle: meta == null || meta.isEmpty ? null : meta,
       leadingIcon: leadingIcon,
@@ -513,7 +511,7 @@ class DiscoveryCoverCard extends StatelessWidget {
     if (image == null) {
       return _buildBlock(
         art: _art,
-        covers: _blockCovers,
+        cover: _blockCover,
         backdropImage: backdropImage,
         logoImage: logoImage,
       );
@@ -524,22 +522,19 @@ class DiscoveryCoverCard extends StatelessWidget {
         if (resolved == VideoCardOrientation.portrait) {
           return _buildBlock(
             art: FushiCoverBlockArt.portrait,
-            covers: _blockCovers,
+            cover: _blockCover,
             backdropImage: backdropImage,
             logoImage: logoImage,
           );
         }
         return _buildBlock(
           art: FushiCoverBlockArt.landscape,
-          covers: <Widget>[
-            PortraitCoverImage(
-              image: backdropImage ?? image,
-              landscapeSlot: true,
-              errorBuilder: (BuildContext _) => FushiGeneratedCover(
-                title: title.trim().isEmpty ? '?' : title,
-              ),
-            ),
-          ],
+          cover: PortraitCoverImage(
+            image: backdropImage ?? image,
+            landscapeSlot: true,
+            errorBuilder: (BuildContext _) =>
+                FushiGeneratedCover(title: title.trim().isEmpty ? '?' : title),
+          ),
           backdropImage: null,
           logoImage: logoImage,
         );
@@ -785,7 +780,7 @@ class DiscoveryHeroBanner extends StatelessWidget {
           size: FushiCoverBlockSize.hero,
           art: FushiCoverBlockArt.portrait,
           title: title,
-          covers: <Widget>[?front],
+          cover: front,
           backdrop: backdropImage == null
               ? null
               : Image(
@@ -817,10 +812,7 @@ class DiscoveryHeroBanner extends StatelessWidget {
                 builder: (BuildContext _, bool _) => shelfCoverCard(
                   key: actionKey,
                   focusId: focusId,
-                  shape: fushiCoverBlockShape(
-                    context,
-                    FushiCoverBlockSize.hero,
-                  ),
+                  shape: fushiCoverBlockShape(FushiCoverBlockSize.hero),
                   onTap: onOpen,
                   child: SizedBox(height: height, child: block),
                 ),
@@ -905,7 +897,7 @@ class DiscoveryHeroSkeleton extends StatelessWidget {
         ),
         child: ClipPath(
           clipper: ShapeBorderClipper(
-            shape: fushiCoverBlockShape(context, FushiCoverBlockSize.hero),
+            shape: fushiCoverBlockShape(FushiCoverBlockSize.hero),
             textDirection: Directionality.of(context),
           ),
           child: SizedBox(
@@ -927,15 +919,15 @@ double discoveryGridMaxExtent(double width, DiscoveryCoverShape shape) =>
     ? kFushiCoverBlockTargetWidthWide
     : kFushiCoverBlockTargetWidthMedia;
 
-/// 发现页媒体块（[DiscoveryCoverCard]）的块高：与库页拼贴规整块同档——只排得下
+/// 发现页媒体块（[DiscoveryCoverCard]）的块高：只排得下
 /// 一列的窄窗 [kFushiCoverBlockHeightCompact]，否则 [kFushiCoverBlockHeight]。
 double discoveryTileHeight(BuildContext context) =>
     FushiCoverBlockStrip.isCompact(MediaQuery.sizeOf(context).width)
     ? kFushiCoverBlockHeightCompact
     : kFushiCoverBlockHeight;
 
-/// 发现页横滑行的块宽（与库页横滑条 [FushiCoverBlockStrip.rowTileWidth] 同一
-/// 规则：桌面 300，窄窗约七成行宽）。
+/// 发现页横滑行的块宽（[FushiCoverBlockStrip.rowTileWidth]：桌面 300，窄窗约七成
+/// 行宽）。
 double discoveryTileWidth(BuildContext context) =>
     FushiCoverBlockStrip.rowTileWidth(MediaQuery.sizeOf(context).width);
 

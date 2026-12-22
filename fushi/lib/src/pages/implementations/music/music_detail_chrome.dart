@@ -426,9 +426,7 @@ class _MusicDetailHeroCover extends StatelessWidget {
     final BorderRadius radius = BorderRadius.circular(
       round ? size / 2 : (size >= 160 ? 18 : 14),
     );
-    final ShapeBorder shape = round
-        ? const CircleBorder()
-        : shellShape(context, radius);
+    final ShapeBorder shape = round ? const CircleBorder() : shellShape(radius);
     final Widget image = SizedBox.square(
       dimension: size,
       child: MusicCover(

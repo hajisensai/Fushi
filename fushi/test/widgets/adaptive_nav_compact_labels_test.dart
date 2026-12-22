@@ -3,12 +3,11 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_navigation.dart';
+import 'package:fushi/src/utils/adaptive/nav_overflow/nav_mode_strip_bar.dart';
 
-// 2026-10 体验优化：手机竖屏底栏最多 8 个入口，每格约 45dp。旧实现每格照样
-// 画 64dp 药丸 + 标签，药丸被硬压。现在格宽 < 64 时药丸按格宽收窄、标签缩小
-// 一号并按格宽省略、配 tooltip 补全名。
-// 2026-10-05 用户反馈「底部栏重新显示所有文字不要隐藏」：窄格曾只给选中项显示
-// 标签，现在所有入口的标签恒显示。
+// 底栏格子的尺寸与标签。主导航底栏是相机模式条（纯图标、放不下就横拨，
+// 2026-12-22 拍板为唯一形态）；等宽平铺（`fixedCells`）只用于固定几个页签的
+// 副屏伴屏：格宽 < 64 时药丸按格宽收窄、标签缩小一号并配 tooltip 补全名。
 void main() {
   List<AdaptiveNavItem> itemsOf(int n) => <AdaptiveNavItem>[
     for (int i = 0; i < n; i++)
@@ -35,6 +34,7 @@ void main() {
                 currentIndex: currentIndex,
                 onTap: (_) {},
                 items: itemsOf(count),
+                fixedCells: true,
               ),
             ),
           ),
@@ -103,17 +103,10 @@ void main() {
     });
   });
 
-  /// 标签完整画出（没有被省略号截断）。
-  bool labelUntruncated(WidgetTester tester, String label) {
-    final RenderParagraph p = tester.renderObject<RenderParagraph>(
-      activeLabel(label),
-    );
-    return !p.didExceedMaxLines;
-  }
-
-  // 2026-10-06 悬浮底栏：放不下时不再把标签压成「浏览…」，而是按模块顺序
-  // 从前往后放，剩下的收进最右的「更多」。出现在栏上的入口标签都完整显示。
-  testWidgets('360dp 宽 8 个入口：栏上入口标签完整显示，其余收进「更多」', (WidgetTester tester) async {
+  // 放不下的入口不收进「更多」、也不画标签：条带横拨过去，点哪个切哪个。
+  testWidgets('360dp 宽 8 个入口：相机模式条纯图标、没有「更多」，拨过去点得到末项', (
+    WidgetTester tester,
+  ) async {
     int tapped = -1;
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1;
@@ -123,75 +116,14 @@ void main() {
         home: FushiFocusRoot(
           child: Scaffold(
             body: const SizedBox.expand(),
-            bottomNavigationBar: Builder(
-              builder: (BuildContext context) => adaptiveBottomBar(
-                context: context,
-                currentIndex: 0,
-                onTap: (int i) => tapped = i,
-                items: itemsOf(8),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(tester.takeException(), isNull);
-
-    final List<int> shown = <int>[
-      for (int i = 0; i < 8; i++)
-        if (activeLabel('Tab$i').evaluate().isNotEmpty) i,
-    ];
-    expect(shown, isNotEmpty);
-    expect(find.text('More'), findsOneWidget, reason: '放不下时出现「更多」');
-    // 按模块顺序从前往后放：栏上的是前缀。
-    expect(shown, <int>[for (int i = 0; i < shown.length; i++) i]);
-    for (final int i in shown) {
-      expect(labelVisible(tester, 'Tab$i'), isTrue, reason: 'Tab$i');
-      expect(labelUntruncated(tester, 'Tab$i'), isTrue, reason: 'Tab$i');
-    }
-    expect(labelUntruncated(tester, 'More'), isTrue);
-
-    // 「更多」菜单列出其余入口，选中即切过去。
-    await tester.tap(find.text('More'));
-    await tester.pump();
-    // BUG-3005：逐帧经过进场中段，不能只看动画落定后的菜单。原生菜单
-    // 会把 route 曲线的值送入 Interval，欠阻尼回弹越过 1 就会断言。
-    for (int frame = 0; frame < 24; frame++) {
-      await tester.pump(const Duration(milliseconds: 16));
-      expect(tester.takeException(), isNull, reason: '菜单进场第 $frame 帧');
-    }
-    await tester.pumpAndSettle();
-    for (int i = shown.length; i < 8; i++) {
-      expect(find.text('Tab$i'), findsOneWidget, reason: '菜单里有 Tab$i');
-    }
-    await tester.tap(find.text('Tab7'));
-    await tester.pumpAndSettle();
-    expect(tapped, 7);
-  });
-
-  testWidgets('长标签放不下时整条收进「更多」而不是省略或溢出', (WidgetTester tester) async {
-    tester.view.physicalSize = const Size(320, 800);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(
-      MaterialApp(
-        home: FushiFocusRoot(
-          child: Scaffold(
-            body: const SizedBox.expand(),
-            bottomNavigationBar: Builder(
-              builder: (BuildContext context) => adaptiveBottomBar(
-                context: context,
-                currentIndex: 0,
-                onTap: (_) {},
-                items: <AdaptiveNavItem>[
-                  for (int i = 0; i < 8; i++)
-                    AdaptiveNavItem(
-                      icon: Icons.circle_outlined,
-                      label: 'Browser extension $i',
-                    ),
-                ],
-              ),
+            bottomNavigationBar: StatefulBuilder(
+              builder: (BuildContext context, StateSetter setState) =>
+                  adaptiveBottomBar(
+                    context: context,
+                    currentIndex: tapped < 0 ? 0 : tapped,
+                    onTap: (int i) => setState(() => tapped = i),
+                    items: itemsOf(8),
+                  ),
             ),
           ),
         ),
@@ -200,14 +132,29 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
     for (int i = 0; i < 8; i++) {
-      final Finder label = activeLabel('Browser extension $i');
-      if (label.evaluate().isEmpty) continue;
-      expect(labelUntruncated(tester, 'Browser extension $i'), isTrue);
+      expect(activeLabel('Tab$i'), findsNothing, reason: 'Tab$i 只画图标');
     }
-    expect(find.text('More'), findsOneWidget);
+    expect(find.text('More'), findsNothing);
+
+    Finder cell(int i) => find
+        .byWidgetPredicate((Widget w) => w is Tooltip && w.message == 'Tab$i')
+        .hitTestable();
+    expect(cell(7), findsNothing, reason: '360 宽一屏放不下 8 格，末项在胶囊外');
+    // 逐帧拨（一步跨过整条会被当成拨出边界、吃掉三分之二位移）。
+    await tester.timedDrag(
+      find.byType(NavModeStripBar),
+      const Offset(-600, 0),
+      const Duration(milliseconds: 400),
+    );
+    await tester.pumpAndSettle();
+    expect(tapped, 7, reason: '拨到头 = 切到末项');
+    await tester.tap(cell(6));
+    await tester.pumpAndSettle();
+    expect(tapped, 6);
+    expect(tester.takeException(), isNull);
   });
 
-  testWidgets('宽屏 3 个入口：全部显示标签、无 tooltip', (WidgetTester tester) async {
+  testWidgets('平铺、宽屏 3 个入口：全部显示标签、无 tooltip', (WidgetTester tester) async {
     await pumpBar(tester, width: 411, count: 3);
     expect(tester.takeException(), isNull);
     for (int i = 0; i < 3; i++) {
@@ -217,10 +164,9 @@ void main() {
     }
   });
 
-  // 2026-10-06 用户「底部栏的文字砍掉」：出厂纯图标底栏（偏好
-  // nav_bar_labels_visible 默认关）。名称不画成文字，但仍是 tooltip 与无障碍
-  // 名称；每格至少 48dp 触控目标，选中胶囊照常。
-  testWidgets('纯图标底栏：不画标签文字，tooltip + 语义保留原文案，格宽 >= 48', (
+  // 平铺底栏的纯图标形态（副屏伴屏用的就是它）。名称不画成文字，但仍是 tooltip 与
+  // 无障碍名称；每格至少 48dp 触控目标，选中胶囊照常。
+  testWidgets('平铺、纯图标：不画标签文字，tooltip + 语义保留原文案，格宽 >= 48', (
     WidgetTester tester,
   ) async {
     final SemanticsHandle semantics = tester.ensureSemantics();
@@ -244,6 +190,7 @@ void main() {
                 currentIndex: 1,
                 onTap: (int i) => tapped = i,
                 showLabels: false,
+                fixedCells: true,
                 items: itemsOf(6),
               ),
             ),

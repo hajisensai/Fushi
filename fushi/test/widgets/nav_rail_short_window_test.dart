@@ -1,7 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_navigation.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:material_ui/material_ui.dart';
 
 /// BUG-4971：窗口矮时（用户截图约 830×717）镂空脊侧栏排不开。
@@ -39,7 +38,6 @@ void main() {
       theme: ThemeData(
         brightness: Brightness.dark,
         extensions: const <ThemeExtension<dynamic>>[
-          FushiShellTheme(railStyle: ShellRailStyle.notch),
           FushiGlassTheme(FushiGlassMaterial.off, glassDesign: false),
         ],
       ),

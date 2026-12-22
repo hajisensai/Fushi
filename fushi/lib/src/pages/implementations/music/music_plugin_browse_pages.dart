@@ -400,8 +400,8 @@ class _MusicPluginBrowseListPageState
     return _query.filters.map((MusicPluginTag f) => f.name).join(' · ');
   }
 
-  MusicViewKind get _viewKind => switch (_kind) {
-    MusicPluginHomeKind.tracks => MusicViewKind.tracks,
+  MusicViewKind? get _viewKind => switch (_kind) {
+    MusicPluginHomeKind.tracks => null,
     MusicPluginHomeKind.playlists => MusicViewKind.playlists,
     MusicPluginHomeKind.albums => MusicViewKind.albums,
   };
@@ -531,9 +531,9 @@ class _MusicPluginBrowseListPageState
     );
   }
 
-  /// 页头的「宽卡片」开关：与「色块 / 行」正交，只管 [MusicViewKind.pluginWorks]
+  /// 页头的「宽卡片」开关：与「网格 / 列表」正交，只管 [MusicViewKind.pluginWorks]
   /// 这一维的开（[MusicViewStyle.wide]）与关（清键，不写死当时的专辑样式，这页
-  /// 继续跟专辑共用的色块 / 行选择走）。
+  /// 继续跟专辑共用的网格 / 列表选择走）。
   FushiToolbarItem _wideCardsToggle(bool on) {
     return FushiToolbarItem(
       key: const ValueKey<String>('music-plugin-wide-cards-toggle'),
@@ -559,14 +559,12 @@ class _MusicPluginBrowseListPageState
 
   Widget _buildPage(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final MusicViewKind viewKind = _viewKind;
-    // 缺省单列行：作品行带作品编号 / 字幕状态与可点标签（色块只露第一个标签），
-    // 按标签发现同类是这一页的主要用途。
-    final MusicViewStyle baseStyle = musicViewStyleOf(
-      context,
-      viewKind,
-      MusicViewStyle.list,
-    );
+    final MusicViewKind? viewKind = _viewKind;
+    // 缺省单列行：作品行带作品编号 / 字幕状态与可点标签，按标签发现同类是这一页的
+    // 主要用途。
+    final MusicViewStyle baseStyle = viewKind == null
+        ? MusicViewStyle.list
+        : musicViewStyleOf(context, viewKind, MusicViewStyle.list);
     // 作品（专辑）列表另可选 4:3 宽卡片：单独一份记忆，没选过跟专辑样式走。
     final bool wideCapable = _kind == MusicPluginHomeKind.albums;
     final bool wideOn =
@@ -669,16 +667,6 @@ class _MusicPluginBrowseListPageState
               _items,
               i,
             ),
-            blockBuilder:
-                (BuildContext context, int i, FushiCoverBlockSize size) =>
-                    musicPluginItemBlock(
-                      context,
-                      ref,
-                      widget.page.manifest,
-                      _items,
-                      i,
-                      size,
-                    ),
             footer: footer,
           ),
         ),
@@ -729,9 +717,10 @@ class _MusicPluginBrowseListPageState
           scaffold(context, const <FushiToolbarItem>[]),
       material: (BuildContext context) => scaffold(context, <FushiToolbarItem>[
         if (musicViewStyleSwitchable(context)) ...<FushiToolbarItem>[
-          // 色块 / 行切换键永远作用于共用的 [viewKind]；宽卡片开着时它没有可见效果，
-          // 隐藏（文案与动作才不会不一致）。
-          if (!wideOn) musicViewStyleToggle(viewKind, baseStyle),
+          // 网格 / 列表切换键永远作用于共用的 [viewKind]；宽卡片开着时它没有可见效果，
+          // 隐藏（文案与动作才不会不一致）。曲目列表恒为单列行，没有切换键。
+          if (viewKind != null && !wideOn)
+            musicViewStyleToggle(viewKind, baseStyle),
           if (wideCapable) _wideCardsToggle(wideOn),
         ],
       ]),

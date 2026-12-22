@@ -197,8 +197,7 @@ class FushiPageChromeTitle extends StatelessWidget {
   /// 标题行的固定行高倍数（字号 × 1.2）。
   static const double _kTitleLineHeight = 1.2;
 
-  /// 标题胶囊里的标题字阶：出厂 titleLarge w700，叠上用户的页面标题样式
-  /// （拍板台 DN2p82rNPg，[fushiPageTitleTextStyle]）。
+  /// 标题胶囊里的标题字阶：titleLarge w700。
   static TextStyle titleStyleOf(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     return fushiPageTitleTextStyle(
@@ -267,8 +266,7 @@ class FushiPageChromeTitle extends StatelessWidget {
   static double maxTitleScaleFactor(double titleFontSize) =>
       _kTextBudget / (titleFontSize * _kTitleLineHeight);
 
-  /// Apple 内联标题的字阶（iOS 26 bar title 17 / macOS 26 窗口标题 15，semibold），
-  /// 叠上用户的页面标题样式（拍板台 DN2p82rNPg）。
+  /// Apple 内联标题的字阶（iOS 26 bar title 17 / macOS 26 窗口标题 15，semibold）。
   static TextStyle _appleTitleStyle(BuildContext context) {
     return fushiPageTitleTextStyle(
       context,

@@ -31,7 +31,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
-import '../helpers/shell_layout.dart';
 
 import '../helpers/video_progress_seed.dart';
 
@@ -113,7 +112,7 @@ void main() {
     ],
     child: TranslationProvider(
       child: MaterialApp(
-        theme: gridShellTheme(),
+        theme: ThemeData(),
         home: Scaffold(
           body: HomeVideoPage(
             repo: VideoBookRepository(db),

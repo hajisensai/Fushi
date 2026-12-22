@@ -23,7 +23,6 @@ import '../helpers/fake_anki_repository.dart';
 import '../helpers/series_scrape_seed.dart';
 import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
-import '../helpers/shell_layout.dart';
 
 const StatCalendar _kCal = StatCalendar(
   dayResetHour: 0,
@@ -164,7 +163,7 @@ void main() {
     ],
     child: TranslationProvider(
       child: MaterialApp(
-        theme: gridShellTheme(),
+        theme: ThemeData(),
         // #792 分区化后「合集卡+散卡单一混排墙」（_buildLocalVideoSlivers）
         // 只在 series 分区渲染，钉住该分区。
         home: Scaffold(

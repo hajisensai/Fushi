@@ -9,7 +9,7 @@ import 'package:fushi/src/media/detail/item_scrape_detail.dart';
 import 'package:fushi/src/media/detail/media_detail_kit.dart';
 import 'package:fushi/src/media/detail/media_poster_detail.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_series_cover_block.dart'
+import 'package:fushi/src/utils/components/fushi_series_meta.dart'
     show fushiScrapeTagNames, fushiScrapeYear;
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';

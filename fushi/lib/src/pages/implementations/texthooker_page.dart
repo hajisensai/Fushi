@@ -47,7 +47,8 @@ import 'package:fushi/src/mining/galgame_hook_code_profile.dart';
 import 'package:fushi/src/mining/galgame_japanese_locale.dart';
 import 'package:fushi/src/mining/galgame_japanese_locale_text.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
-import 'package:fushi/src/pages/implementations/games/galgame_home_blocks.dart';
+import 'package:fushi/src/pages/implementations/games/galgame_home_cover_art.dart'
+    show GalgameHomeCover;
 import 'package:fushi/src/mining/galgame_text_process.dart';
 import 'package:fushi/src/mining/window_capture_channel.dart';
 import 'package:fushi/src/models/module_id.dart';

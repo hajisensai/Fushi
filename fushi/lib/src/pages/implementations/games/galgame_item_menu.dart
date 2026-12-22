@@ -60,7 +60,7 @@ import 'package:fushi/src/utils/misc/reveal_in_file_manager.dart'
     show currentRevealHost, revealFirstOf;
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 
-/// 游戏条目长按 / 右键的上下文菜单（游戏首页的首块 / 继续块用；游戏库卡片经
+/// 游戏条目长按 / 右键的上下文菜单（游戏首页的 Apple 版面用；游戏库卡片经
 /// [showGalgameItemActionsMenu] 用同一份）。
 ///
 /// 项目、次序、分组与危险区（单一真相源 [galgameItemMenuItems]）：详情 → 游玩
@@ -69,8 +69,7 @@ import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 /// [GalgameRepository]（落库后它自己 `load()` 通知监听者，调用方随之重算），不在
 /// 这里维护镜像状态。
 ///
-/// [onDetail] 由调用方给：首页的「详情」走从原位放大（[pushGalgameDetailFromOrigin]），
-/// 菜单只负责关掉自己再转交。
+/// [onDetail] 由调用方给，菜单只负责关掉自己再转交。
 Future<void> showGalgameItemMenu({
   required BuildContext context,
   required WidgetRef ref,

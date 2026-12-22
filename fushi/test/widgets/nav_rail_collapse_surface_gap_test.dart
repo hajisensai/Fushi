@@ -1,10 +1,9 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_navigation.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// BUG-4853：侧栏展开 / 收起过渡中，rail 面板（镂空脊色块 / 色脊色块 / 悬浮
+/// BUG-4853：侧栏展开 / 收起过渡中，rail 面板（MD3 镂空脊色块 / Apple 悬浮
 /// 面板）必须逐帧贴着内容区起始边一起动。旧实现把面板也按**目标宽**排版、只裁
 /// 出当前宽：收起时色块瞬间缩到收起宽，占位宽（内容区起始边）还在弹簧当前值，
 /// 二者之间露出一条页面底色的竖带，镂空脊的舞台圆角贴在竖带外侧。
@@ -21,28 +20,20 @@ void main() {
   const Size surface = Size(1200, 800);
   const Key contentKey = ValueKey<String>('content');
 
-  /// 面板（镂空脊色块 / 悬浮面板）——私有类型，按类型名找。M3E 标准侧栏没有
-  /// 独立面板：色差底铺在整个导航区背景槽（`_NavSurfaceBackdrop` 的
-  /// materialFill），量它与内容区之间的缝。
-  Finder panelOf(ShellRailStyle style, {required bool glass}) =>
-      find.byWidgetPredicate((Widget widget) {
-        final String name = widget.runtimeType.toString();
-        if (!glass && style == ShellRailStyle.standard) {
-          return name == '_NavSurfaceBackdrop';
-        }
-        return name == '_RailNotchSurface' || name == '_FloatingNavSurface';
-      });
+  /// 面板（镂空脊色块 / 悬浮面板）——私有类型，按类型名找。
+  final Finder panel = find.byWidgetPredicate((Widget widget) {
+    final String name = widget.runtimeType.toString();
+    return name == '_RailNotchSurface' || name == '_FloatingNavSurface';
+  });
 
   Widget harness({
     required ValueNotifier<bool> extended,
-    required ShellRailStyle style,
     required bool glass,
     required TextDirection direction,
   }) {
     return MaterialApp(
       theme: ThemeData(
         extensions: <ThemeExtension<dynamic>>[
-          FushiShellTheme(railStyle: style),
           FushiGlassTheme(FushiGlassMaterial.off, glassDesign: glass),
         ],
       ),
@@ -86,62 +77,52 @@ void main() {
   }
 
   for (final bool glass in <bool>[false, true]) {
-    for (final ShellRailStyle style in ShellRailStyle.values) {
-      // Apple 设计系统不走重设计侧栏，两种样式结果相同，只测一遍。
-      if (glass && style != ShellRailStyle.values.first) continue;
-      for (final TextDirection direction in TextDirection.values) {
-        for (final bool startExtended in <bool>[true, false]) {
-          final String label =
-              '${glass ? 'Apple' : 'MD3 ${style.name}'} ${direction.name} '
-              '${startExtended ? '收起' : '展开'}';
-          testWidgets('$label：过渡每帧面板贴着内容区起始边', (WidgetTester tester) async {
-            await tester.binding.setSurfaceSize(surface);
-            addTearDown(() => tester.binding.setSurfaceSize(null));
-            final ValueNotifier<bool> extended = ValueNotifier<bool>(
-              startExtended,
-            );
-            addTearDown(extended.dispose);
-            await tester.pumpWidget(
-              harness(
-                extended: extended,
-                style: style,
-                glass: glass,
-                direction: direction,
-              ),
-            );
-            await tester.pumpAndSettle();
-            final Finder panel = panelOf(style, glass: glass);
-            expect(panel, findsOneWidget);
-            final double restGap = gapOf(tester, panel, direction);
-            // 贴边侧栏（镂空脊 / M3E 标准）与内容区之间没有缝。
-            if (!glass && style != ShellRailStyle.spine) {
-              expect(restGap, moreOrLessEquals(0, epsilon: 0.5));
-            }
-            final double restWidth = tester.getSize(panel).width;
+    for (final TextDirection direction in TextDirection.values) {
+      for (final bool startExtended in <bool>[true, false]) {
+        final String label =
+            '${glass ? 'Apple' : 'MD3'} ${direction.name} '
+            '${startExtended ? '收起' : '展开'}';
+        testWidgets('$label：过渡每帧面板贴着内容区起始边', (WidgetTester tester) async {
+          await tester.binding.setSurfaceSize(surface);
+          addTearDown(() => tester.binding.setSurfaceSize(null));
+          final ValueNotifier<bool> extended = ValueNotifier<bool>(
+            startExtended,
+          );
+          addTearDown(extended.dispose);
+          await tester.pumpWidget(
+            harness(extended: extended, glass: glass, direction: direction),
+          );
+          await tester.pumpAndSettle();
+          expect(panel, findsOneWidget);
+          final double restGap = gapOf(tester, panel, direction);
+          // 镂空脊贴着内容区，之间没有缝。
+          if (!glass) {
+            expect(restGap, moreOrLessEquals(0, epsilon: 0.5));
+          }
+          final double restWidth = tester.getSize(panel).width;
 
-            extended.value = !startExtended;
-            final Set<int> widths = <int>{};
-            for (int i = 0; i < 60; i++) {
-              await tester.pump(const Duration(milliseconds: 16));
-              widths.add(tester.getSize(panel).width.round());
-              expect(
-                gapOf(tester, panel, direction),
-                moreOrLessEquals(restGap, epsilon: 0.5),
-                reason: '第 $i 帧面板与内容区之间的缝偏离静止值 $restGap',
-              );
-            }
-            await tester.pumpAndSettle();
+          extended.value = !startExtended;
+          final Set<int> widths = <int>{};
+          for (int i = 0; i < 60; i++) {
+            await tester.pump(const Duration(milliseconds: 16));
+            widths.add(tester.getSize(panel).width.round());
             expect(
               gapOf(tester, panel, direction),
               moreOrLessEquals(restGap, epsilon: 0.5),
+              reason: '第 $i 帧面板与内容区之间的缝偏离静止值 $restGap',
             );
-            if (!glass) {
-              // MD3：弹簧确实在逐帧动，面板宽不是一步跳到终值。
-              expect(widths.length, greaterThan(5));
-              expect(tester.getSize(panel).width, isNot(restWidth));
-            }
-          });
-        }
+          }
+          await tester.pumpAndSettle();
+          expect(
+            gapOf(tester, panel, direction),
+            moreOrLessEquals(restGap, epsilon: 0.5),
+          );
+          if (!glass) {
+            // MD3：弹簧确实在逐帧动，面板宽不是一步跳到终值。
+            expect(widths.length, greaterThan(5));
+            expect(tester.getSize(panel).width, isNot(restWidth));
+          }
+        });
       }
     }
   }

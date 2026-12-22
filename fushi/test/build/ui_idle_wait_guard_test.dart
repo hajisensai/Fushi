@@ -34,8 +34,6 @@ const Map<String, String> _stateBoundRepeatFiles = <String, String>{
   'lib/src/media/import/import_glyph.dart': '导入方式图形自转：spinning（导入进行中）为真',
   'lib/src/media/video/video_danmaku_overlay.dart': '弹幕：视频在播且弹幕开着',
   'lib/src/media/video/video_m3e_chrome.dart': '进度条波浪：视频在播',
-  'lib/src/pages/implementations/games/galgame_home_blocks.dart':
-      '「游戏中」chip 呼吸点：游戏处于游玩状态',
   'lib/src/pages/implementations/home_widget_grid.dart': '编辑态抖动：主页小组件在编辑态',
   'lib/src/pages/implementations/music/music_cd_detail.dart':
       '唱片慢转：CD 详情面板打开期间（关面板即 dispose）',

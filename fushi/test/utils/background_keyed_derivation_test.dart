@@ -3,11 +3,10 @@ import 'dart:io';
 import 'package:flutter/foundation.dart'
     show FlutterError, FlutterErrorDetails, FlutterExceptionHandler;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/cover_ui/video_series_meta.dart';
 import 'package:fushi/src/utils/background_keyed_derivation.dart';
-import 'package:fushi/src/utils/components/fushi_series_cover_block.dart';
-import 'package:fushi_core/fushi_core.dart' show CollectionScrapeMetaRow;
+import 'package:fushi_core/fushi_core.dart'
+    show VideoMetadataImageRow, VideoMetadataWorkRow;
 import 'package:fushi_engine/media/video/video_filename_parser.dart'
     show parsedEpisodeNumbersOf;
 
@@ -98,24 +97,33 @@ void main() {
     expect(ready, 1, reason: 'dispose 后晚到的结果不得回调');
   });
 
-  test('视频系列色块计划与集号能整批在后台 isolate 算，结果与就地算一致', () async {
-    LocaleSettings.setLocale(AppLocale.zhCn);
-    final CollectionScrapeMetaRow scrape = CollectionScrapeMetaRow(
-      collectionId: 1,
-      source: 'anilist',
-      subjectId: '1',
-      title: 'x',
-      airDate: '2014-04-01',
-      rating: 8.8,
-      episodeCount: 12,
-      tagsJson: '[{"name":"日常"},{"name":"喜剧"},{"name":"校园"}]',
-      scrapedAt: DateTime(2026, 11, 16),
-    );
+  test('视频系列资料计划与集号能整批在后台 isolate 算，结果与就地算一致', () async {
+    VideoMetadataImageRow image(int id, String kind, {String? language}) =>
+        VideoMetadataImageRow(
+          id: id,
+          workId: 1,
+          provider: 'tmdb',
+          kind: kind,
+          position: id,
+          language: language,
+          remoteUrl: 'https://image.tmdb.test/$id.jpg',
+          updatedAt: 1,
+        );
     final VideoSeriesMetaInput input = (
-      work: null,
+      work: VideoMetadataWorkRow(
+        id: 1,
+        collectionId: 1,
+        mediaType: 'tv',
+        title: 'Show',
+        updatedAt: 1,
+        episodeGroupId: null,
+      ),
       mediaImages: null,
-      workImages: null,
-      scrape: scrape,
+      workImages: <VideoMetadataImageRow>[
+        image(1, 'backdrop', language: 'ja'),
+        image(2, 'backdrop'),
+        image(3, 'logo', language: 'ja'),
+      ],
     );
     VideoSeriesMetaPlan? plan;
     final BackgroundKeyedDerivation<
@@ -138,22 +146,19 @@ void main() {
     while ((plan = plans.lookup('c:1', input)) == null) {
       await Future<void>.delayed(const Duration(milliseconds: 5));
     }
-    expect(plan!.genres, <String>['日常', '喜剧']);
-    expect(plan.year, 2014);
-    expect(plan.episodeCount, 12);
-    final FushiSeriesMeta resolved = resolveVideoSeriesMeta(
-      plan,
-      localImage: (String? path) => null,
-    );
-    final FushiSeriesMeta direct = videoSeriesMeta(
-      work: null,
-      mediaImages: null,
-      workImages: null,
-      scrape: scrape,
-      localImage: (String? path) => null,
-    );
-    expect(resolved.overview, direct.overview);
-    expect(resolved.chip, direct.chip);
+    final VideoSeriesMetaPlan direct = videoSeriesMetaPlan(input);
+    List<String> urls(VideoSeriesImageSlot slot) => <String>[
+      for (final ({String? localPath, String remoteUrl}) row in slot.workRows)
+        row.remoteUrl,
+    ];
+    expect(urls(plan!.textlessBackdrop), <String>[
+      'https://image.tmdb.test/2.jpg',
+    ]);
+    expect(urls(plan.textBackdrop), <String>['https://image.tmdb.test/1.jpg']);
+    expect(urls(plan.logo), <String>['https://image.tmdb.test/3.jpg']);
+    expect(plan.textlessBackdrop.workRows, direct.textlessBackdrop.workRows);
+    expect(plan.textBackdrop.workRows, direct.textBackdrop.workRows);
+    expect(plan.logo.workRows, direct.logo.workRows);
 
     final List<String> names = <String>[
       '/v/[Grp] Show - 151.mkv',
@@ -187,9 +192,9 @@ void main() {
       return page.substring(start, end);
     }
 
-    final String blockMeta = body('FushiSeriesMeta _videoBlockMeta(');
-    expect(blockMeta, isNot(contains('videoSeriesMeta(')));
-    expect(blockMeta, contains('_seriesPlans.lookup('));
+    final String workArt = body('FushiSeriesMeta _videoWorkArt(');
+    expect(workArt, isNot(contains('videoSeriesMetaPlan(')));
+    expect(workArt, contains('_seriesPlans.lookup('));
     final String progress = body(
       '_collectionProgress(CollectionGroup<_VideoSlot> group)',
     );

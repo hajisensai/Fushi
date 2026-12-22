@@ -8,8 +8,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/utils/components/fushi_cover_block.dart';
-import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart';
 import 'package:fushi/src/utils/components/fushi_logo_title.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/utils/misc/dashboard_server_continue.dart';
@@ -47,8 +45,6 @@ import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
 import 'package:fushi/src/utils/components/shelf_cover_material.dart'
     show ShelfCardMeta, ShelfMaterialSurface;
 import 'package:fushi/src/utils/components/cover_badge.dart' show CoverBadge;
-import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
-    show FushiTooltip;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/stat_contribution_heatmap.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart'
@@ -72,10 +68,7 @@ import 'package:fushi/src/stats/study_goals.dart'
 import 'package:fushi/src/pages/implementations/reading_statistics_page.dart'
     show ReadingStatisticsPage;
 import 'package:fushi/src/stats/stat_window.dart';
-import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show FushiShellTheme, ShellContentLayout;
-import 'package:flutter/rendering.dart'
-    show RenderClipPath, RenderClipRRect, RenderClipRect, RenderParagraph;
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -126,23 +119,12 @@ void main() {
   late FakeAnkiRepository ankiRepository;
   late AppModel appModel;
 
-  /// 本用例钉的库页布局（PR #3397 外壳改版）：默认钉封面网格——网格下首页走原
-  /// 版式正文（主角卡 + 横滑行 + 今日 / 最近添加面板），下面多数用例守的是那套
-  /// 版式；拼贴（色块，产品默认）路径的同一批数据行为由各用例里
-  /// `dashboardLayout = ShellContentLayout.collage` 的分支 / 专门用例另行断言。
-  ShellContentLayout dashboardLayout = ShellContentLayout.grid;
-  ThemeData shellTheme() => ThemeData(
-    extensions: <ThemeExtension<dynamic>>[
-      FushiShellTheme(contentLayout: dashboardLayout),
-    ],
-  );
   late Directory storeDir;
 
   /// 提到外层：Bangumi 同步卡的状态全部来自偏好（令牌/账号名/上次同步），测试要能写。
   late PreferencesRepository prefs;
 
   setUp(() async {
-    dashboardLayout = ShellContentLayout.grid;
     SharedPreferences.setMockInitialValues(<String, Object>{});
     LocaleSettings.setLocale(AppLocale.zhCn);
     db = FushiDatabase.forTesting(NativeDatabase.memory());
@@ -224,7 +206,6 @@ void main() {
     ],
     child: TranslationProvider(
       child: MaterialApp(
-        theme: shellTheme(),
         home: Scaffold(
           body: HomeDashboardPage(
             videoRepo: VideoBookRepository(db),
@@ -389,7 +370,6 @@ void main() {
     ],
     child: TranslationProvider(
       child: MaterialApp(
-        theme: shellTheme(),
         home: Scaffold(
           body: HomeDashboardPage(
             videoRepo: VideoBookRepository(db),
@@ -825,289 +805,6 @@ void main() {
       recentRows(tester).map((({String title, String subtitle}) r) => r.title),
       // 默认 4×2 放得下 6 条以上（连续尺寸：格子越大列得越多，不再固定 4 条）。
       <String>['新书F', '新书E', '新书D', '新书C', '新书B', '新书A'],
-    );
-  });
-
-  // BUG-4861：色块外观「最近添加」的半高色块外面曾包一层 ClipRect，把块的投影
-  // 齐格子边切成直角矩形（左上角 / 右缘能看到一条直边）。块到格子之间不许有
-  // 任何裁切层，投影要伸进格间距（与「继续」的半高块同口径）。
-  testWidgets('色块「最近添加」：半高色块到格子之间没有裁切层，投影不被切成直角矩形（BUG-4861）', (
-    WidgetTester tester,
-  ) async {
-    dashboardLayout = ShellContentLayout.collage;
-    useSize(tester, const Size(1280, 900));
-    final int now = DateTime.now().millisecondsSinceEpoch;
-    final List<MediaItem> books = <MediaItem>[];
-    for (int i = 1; i <= 6; i++) {
-      final String key = '新书${_seriesFreeSuffix(i)}';
-      await db.insertEpubBook(
-        EpubBooksCompanion.insert(
-          bookKey: key,
-          title: key,
-          epubPath: '/abs/$i.epub',
-          extractDir: rootRegistry.toStored('/abs/$i'),
-          chapterCount: 1,
-          chaptersJson: '[]',
-          importedAt: now - (10 - i) * 1000,
-          localAddedAt: Value<int?>(now - (10 - i) * 1000),
-        ),
-      );
-      books.add(readingBook(key, key, position: 0));
-    }
-    await tester.pumpWidget(buildAppWithBooks(books, const <String, int>{}));
-    await pumpDashboard(tester);
-
-    expect(tester.takeException(), isNull);
-    final RenderObject tile = tester.renderObject(
-      find.byKey(homeWidgetTileKey(HomeWidgetKind.recentlyAdded)),
-    );
-    final Finder blocks = find.byWidgetPredicate(
-      (Widget w) =>
-          w.key is ValueKey<String> &&
-          (w.key! as ValueKey<String>).value.startsWith('home-recent-block/'),
-    );
-    expect(blocks, findsAtLeastNWidgets(2));
-    for (final Element block in blocks.evaluate()) {
-      final List<String> clips = <String>[];
-      RenderObject? node = block.renderObject?.parent;
-      while (node != null && !identical(node, tile)) {
-        if (node is RenderClipRect ||
-            node is RenderClipRRect ||
-            node is RenderClipPath) {
-          clips.add(node.runtimeType.toString());
-        }
-        node = node.parent;
-      }
-      expect(node, same(tile), reason: '色块应在「最近添加」格子里');
-      expect(clips, isEmpty, reason: '${block.widget.key} 外面有裁切层');
-    }
-  });
-
-  // 用户 11-20：色块上已经印着作品名，悬停再弹一个同名 tooltip「太丑了」。
-  // 带可见标题的首页色块（「继续」「最近添加」），从格子到块、块里面都不许有
-  // tooltip；读屏标题仍在块的语义里。
-  testWidgets('色块「继续」/「最近添加」：卡面已印标题，祖先与后代都没有 tooltip，语义仍带标题', (
-    WidgetTester tester,
-  ) async {
-    dashboardLayout = ShellContentLayout.collage;
-    useSize(tester, const Size(1280, 900));
-    final int now = DateTime.now().millisecondsSinceEpoch;
-    final List<MediaItem> books = <MediaItem>[];
-    for (int i = 1; i <= 6; i++) {
-      final String key = '新书${_seriesFreeSuffix(i)}';
-      await db.insertEpubBook(
-        EpubBooksCompanion.insert(
-          bookKey: key,
-          title: key,
-          epubPath: '/abs/$i.epub',
-          extractDir: rootRegistry.toStored('/abs/$i'),
-          chapterCount: 1,
-          chaptersJson: '[]',
-          importedAt: now - (10 - i) * 1000,
-          localAddedAt: Value<int?>(now - (10 - i) * 1000),
-        ),
-      );
-      books.add(readingBook(key, key, position: 0));
-    }
-    await tester.pumpWidget(buildAppWithBooks(books, const <String, int>{}));
-    await pumpDashboard(tester);
-
-    expect(tester.takeException(), isNull);
-    final SemanticsHandle semantics = tester.ensureSemantics();
-    final Finder blocks = find.byWidgetPredicate(
-      (Widget w) =>
-          w.key is ValueKey<String> &&
-          ((w.key! as ValueKey<String>).value.startsWith(
-                'home-recent-block/',
-              ) ||
-              (w.key! as ValueKey<String>).value.startsWith(
-                'home-continue-block/',
-              )),
-    );
-    expect(blocks, findsAtLeastNWidgets(2));
-    bool isTooltip(Widget w) => w is Tooltip || w is FushiTooltip;
-    for (final Element block in blocks.evaluate()) {
-      final Finder self = find.byElementPredicate((Element e) => e == block);
-      final List<String> titles = find
-          .descendant(of: self, matching: find.byType(Text))
-          .evaluate()
-          .map((Element e) => (e.widget as Text).data ?? '')
-          .where((String s) => s.startsWith('新书'))
-          .toList();
-      expect(titles, isNotEmpty, reason: '${block.widget.key} 卡面上没有标题');
-      expect(
-        find.descendant(of: self, matching: find.byWidgetPredicate(isTooltip)),
-        findsNothing,
-        reason: '${block.widget.key} 里面还有 tooltip',
-      );
-      final List<String> above = <String>[];
-      block.visitAncestorElements((Element e) {
-        if (e.widget.key is ValueKey<String> &&
-            (e.widget.key! as ValueKey<String>).value.startsWith(
-              'home-widget',
-            )) {
-          return false;
-        }
-        if (isTooltip(e.widget)) above.add(e.widget.runtimeType.toString());
-        return true;
-      });
-      expect(above, isEmpty, reason: '${block.widget.key} 外面包了 tooltip');
-      expect(
-        find.descendant(
-          of: self,
-          matching: find.bySemanticsLabel(RegExp(RegExp.escape(titles.first))),
-        ),
-        findsWidgets,
-        reason: '${block.widget.key} 的语义里没有标题',
-      );
-    }
-    semantics.dispose();
-  });
-
-  // 11-20 反馈 #11：首页「继续」色块对刮削过的作品画艺术字（与视频库系列卡同一个
-  // fushiSeriesCoverBlock，元数据只为画出来的条目单查）。
-  testWidgets('色块「继续」：合集刮削到 logo 时色块画 logo（反馈 #11）', (
-    WidgetTester tester,
-  ) async {
-    dashboardLayout = ShellContentLayout.collage;
-    useSize(tester, const Size(1280, 900));
-    final File logo = File('${storeDir.path}${Platform.pathSeparator}logo.png')
-      ..writeAsBytesSync(_kLandscapePng);
-    final int cid = await seedCollectionTwoEpisodes(
-      e1: VideoBooksCompanion(
-        bookUid: Value('e1'),
-        title: Value('S01E01'),
-        videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
-      ),
-      e2: VideoBooksCompanion(
-        bookUid: Value('e2'),
-        title: Value('S01E02'),
-        videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
-      ),
-      e1PositionMs: 60000,
-    );
-    await db.replaceMediaImagesForCollection(cid, <MediaImagesCompanion>[
-      MediaImagesCompanion.insert(
-        collectionId: Value<int?>(cid),
-        kind: MediaImageKind.logo.dbValue,
-        path: rootRegistry.toStored(logo.path),
-      ),
-    ]);
-    await tester.pumpWidget(buildApp());
-    await pumpDashboard(tester);
-    final Finder block = find.byKey(
-      const ValueKey<String>('home-continue-block/0'),
-    );
-    expect(block, findsOneWidget);
-    final Finder logoTitle = find.descendant(
-      of: block,
-      matching: find.byType(FushiLogoTitle),
-    );
-    // 元数据是画到时后台单查（DB + 文件存在性），给真实事件循环几跳。
-    await pumpRealUntil(
-      tester,
-      () => logoTitle.evaluate().isNotEmpty,
-      what: 'logoTitle.evaluate().isNotEmpty',
-    );
-    await settleCoverProbes(tester);
-    expect(tester.takeException(), isNull);
-    expect(logoTitle, findsOneWidget);
-  });
-
-  // BUG-5252：首页「最近添加」小块从前一律给半高档，半高档又不画刮削 logo——
-  // 刮削到 logo 的合集在首页只剩两行文字 + 大字水印，与视频库同一张卡对不上。
-  // 现在半高档也画 logo（进固定标题槽），首页按格子实际高度取尺寸档。
-  test('homeCoverBlockSizeFor：按格子实际高度取尺寸档（BUG-5252）', () {
-    const double half =
-        (kFushiCoverBlockHeroHeight - kFushiCoverBlockSpacing) / 2;
-    expect(homeCoverBlockSizeFor(96), FushiCoverBlockSize.half);
-    expect(homeCoverBlockSizeFor(half - 1), FushiCoverBlockSize.half);
-    expect(homeCoverBlockSizeFor(half), FushiCoverBlockSize.regular);
-    expect(homeCoverBlockSizeFor(200), FushiCoverBlockSize.regular);
-    // 只有允许升首块档的格子（「最近添加」主色块）才升。
-    expect(homeCoverBlockSizeFor(400), FushiCoverBlockSize.regular);
-    expect(
-      homeCoverBlockSizeFor(
-        kFushiCoverBlockHeroHeightCompact - 1,
-        allowHero: true,
-      ),
-      FushiCoverBlockSize.regular,
-    );
-    expect(
-      homeCoverBlockSizeFor(kFushiCoverBlockHeroHeightCompact, allowHero: true),
-      FushiCoverBlockSize.hero,
-    );
-  });
-
-  testWidgets('色块「最近添加」：小块也画刮削 logo，尺寸档跟格子实际高度走（BUG-5252）', (
-    WidgetTester tester,
-  ) async {
-    dashboardLayout = ShellContentLayout.collage;
-    useSize(tester, const Size(1280, 900));
-    final int now = DateTime.now().millisecondsSinceEpoch;
-    final File logo = File('${storeDir.path}${Platform.pathSeparator}logo.png')
-      ..writeAsBytesSync(_kLandscapePng);
-    // 新加进来、还没看过的两集合集 → 「最近添加」里的一项（不进「继续」）。
-    final int cid = await seedCollectionTwoEpisodes(
-      e1: VideoBooksCompanion(
-        bookUid: const Value('e1'),
-        title: const Value('S01E01'),
-        videoPath: Value(rootRegistry.toStored('/abs/e1.mp4')),
-        importedAt: Value(now - 2000),
-        localAddedAt: Value<int?>(now - 2000),
-      ),
-      e2: VideoBooksCompanion(
-        bookUid: const Value('e2'),
-        title: const Value('S01E02'),
-        videoPath: Value(rootRegistry.toStored('/abs/e2.mp4')),
-        importedAt: Value(now - 1000),
-        localAddedAt: Value<int?>(now - 1000),
-      ),
-    );
-    await db.replaceMediaImagesForCollection(cid, <MediaImagesCompanion>[
-      MediaImagesCompanion.insert(
-        collectionId: Value<int?>(cid),
-        kind: MediaImageKind.logo.dbValue,
-        path: rootRegistry.toStored(logo.path),
-      ),
-    ]);
-    await tester.pumpWidget(buildApp());
-    await pumpDashboard(tester);
-    final Finder block = find.byKey(
-      const ValueKey<String>('home-recent-block/0'),
-    );
-    expect(block, findsOneWidget);
-    final Finder logoTitle = find.descendant(
-      of: block,
-      matching: find.byType(FushiLogoTitle),
-    );
-    // 元数据是画到时后台单查（DB + 文件存在性），给真实事件循环几跳。
-    await pumpRealUntil(
-      tester,
-      () => logoTitle.evaluate().isNotEmpty,
-      what: 'logoTitle.evaluate().isNotEmpty',
-    );
-    await settleCoverProbes(tester);
-    expect(tester.takeException(), isNull);
-    final double height = tester.getSize(block).height;
-    final FushiCoverBlock cover = tester.widget<FushiCoverBlock>(
-      find.descendant(of: block, matching: find.byType(FushiCoverBlock)),
-    );
-    expect(
-      cover.size,
-      homeCoverBlockSizeFor(height),
-      reason: '尺寸档跟格子实际高度（$height）走',
-    );
-    expect(cover.logo, isNotNull, reason: '合集刮削到的 logo 传进了色块');
-    expect(logoTitle, findsOneWidget, reason: '与视频库系列卡一样画 logo，不退成文字');
-    // logo 在固定标题槽里、整块收在色块内（不压出块外）。
-    final Rect blockRect = tester.getRect(block);
-    final Rect logoRect = tester.getRect(logoTitle);
-    expect(logoRect.height, greaterThan(0));
-    expect(blockRect.contains(logoRect.topLeft), isTrue);
-    expect(
-      blockRect.contains(logoRect.bottomRight - const Offset(1, 1)),
-      isTrue,
     );
   });
 
@@ -2486,74 +2183,6 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    // BUG-5921：不在本机库里的服务器条目，从前首页查不到本机刮削就只剩封面取色的
-    // 平铺色块；现在用服务器自己的背景图 / 艺术字画系列色块（与本地视频同一摆法）。
-    testWidgets('色块「继续」：服务器条目带背景图 / logo 时画系列色块（BUG-5921）', (
-      WidgetTester tester,
-    ) async {
-      dashboardLayout = ShellContentLayout.collage;
-      useSize(tester, const Size(1280, 900));
-      final ImageProvider backdrop = MemoryImage(
-        Uint8List.fromList(_kLandscapePng),
-      );
-      final ImageProvider logo = MemoryImage(
-        Uint8List.fromList(_kLandscapePng),
-      );
-      final _BytesCoverFetcher fetcher = _BytesCoverFetcher();
-      await tester.pumpWidget(
-        buildApp(
-          serverContinueLoader: () async => <ServerContinueCandidate>[
-            ServerContinueCandidate(
-              source: ServerContinueSource.mediaServer,
-              serverId: 'srv',
-              serverName: 'MyServer',
-              itemId: 'jf-ep',
-              title: 'S01E02 Pilot',
-              collectionName: 'Show',
-              recentMs: now - 100,
-              progress: 0.4,
-              badgeLabel: 'S01E02',
-              coverUrl: 'show-poster',
-              coverFetcher: fetcher,
-              coverIsPoster: true,
-              backdrop: backdrop,
-              logo: logo,
-              isEpisode: true,
-              open: (BuildContext _) async {},
-            ),
-          ],
-        ),
-      );
-      await pumpDashboard(tester);
-      final Finder block = find.byKey(
-        const ValueKey<String>('home-continue-block/0'),
-      );
-      expect(block, findsOneWidget);
-      expect(
-        find.descendant(
-          of: block,
-          matching: find.byWidgetPredicate(
-            (Widget w) => w is Image && w.image == backdrop,
-          ),
-        ),
-        findsOneWidget,
-        reason: 'the server backdrop fills the end side of the block',
-      );
-      final Finder logoTitle = find.descendant(
-        of: block,
-        matching: find.byType(FushiLogoTitle),
-      );
-      // 艺术字先经 ImageStream 量宽高比再上屏：按「已上屏」这个状态等真实解码。
-      await pumpRealUntil(
-        tester,
-        () => logoTitle.evaluate().isNotEmpty,
-        what: 'server logo title on the continue block',
-      );
-      expect(logoTitle, findsOneWidget);
-      expect(fetcher.fetched, contains('show-poster'));
-      expect(tester.takeException(), isNull);
-    });
-
     testWidgets('模块门控：视频模块关着不出服务器视频，书模块的 ABS 条目照出', (
       WidgetTester tester,
     ) async {
@@ -2974,7 +2603,6 @@ void main() {
         ],
         child: TranslationProvider(
           child: MaterialApp(
-            theme: shellTheme(),
             home: Scaffold(
               body: ValueListenableBuilder<bool>(
                 valueListenable: showPage,
@@ -3002,44 +2630,6 @@ void main() {
     expect(onlyHero(tester).title, '继续看的视频');
     await pumpDashboard(tester);
     expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('色块「今日」宽格设了目标：目标与今日时长同一行都显示（时长不被目标挤掉）', (
-    WidgetTester tester,
-  ) async {
-    dashboardLayout = ShellContentLayout.collage;
-    useSize(tester, const Size(1280, 900));
-    await appModel.prefsRepo.setReadingGoalDailyChars(1000);
-    // 今天读 800 字 / 10 分钟（seedSampleData）。
-    await seedSampleData();
-    await tester.pumpWidget(buildApp());
-    await pumpDashboard(tester);
-
-    expect(tester.takeException(), isNull);
-    final Finder goal = find.descendant(
-      of: find.byKey(studyCardKey),
-      // 副行只写目标（设计稿 11-20 #12：不再重复大字已写的今日字数）。
-      matching: find.text(t.home_today_goal_target(goal: '1000')),
-    );
-    expect(
-      find.descendant(
-        of: find.byKey(studyCardKey),
-        matching: find.text(t.stat_goal_progress(read: 800, goal: 1000)),
-      ),
-      findsNothing,
-    );
-    final Finder time = find.descendant(
-      of: find.byKey(const ValueKey<String>('home-today-time')),
-      matching: find.text(formatStatTime(600000)),
-    );
-    expect(goal, findsOneWidget);
-    expect(time, findsOneWidget);
-    final RenderParagraph timeText = tester.renderObject<RenderParagraph>(time);
-    expect(timeText.didExceedMaxLines, isFalse);
-    final Rect g = tester.getRect(goal);
-    final Rect tm = tester.getRect(time);
-    expect((g.center.dy - tm.center.dy).abs(), lessThan(4));
-    expect(tm.left, greaterThan(g.right));
   });
 
   /// 等目标面板（自适应底部面板）开 / 关的动画与它的异步数据加载。
@@ -3616,8 +3206,7 @@ void main() {
     );
   });
 
-  /// 今日格近 7 天柱条的读屏文案（卡片风格 = [HomeWeekBars]；色块风格 = 带键的
-  /// Semantics），两种风格同一份数据。
+  /// 今日格近 7 天柱条的读屏文案（[HomeWeekBars]）。
   String todayBarsLabel(WidgetTester tester) {
     final Finder card = find.descendant(
       of: find.byKey(const ValueKey<String>('home-today-week')),
@@ -5537,7 +5126,7 @@ void main() {
   // ── 连续尺寸：每种组件在最小 / 中间 / 最大尺寸都不溢出（spec「改尺寸」） ──────
   //
   // 一次把全部组件按同一档（下限 / 中间偏小 / 中间偏大 / 上限）放进一份布局，窄 / 宽
-  // 两种网格 × 分区卡 / 色块两套外观各 pump 一遍；视口足够高，所有格子都真的排版。
+  // 两种网格各 pump 一遍；视口足够高，所有格子都真的排版。
   // 内容按格子实际宽高排版，任何允许的尺寸都不该抛溢出。
   HomeWidgetSize sizeAt(HomeWidgetKind kind, HomeGridKind grid, int step) {
     final HomeWidgetSize lo = kind.minFor(grid);
@@ -5551,101 +5140,95 @@ void main() {
     return HomeWidgetSize(at(lo.cols, hi.cols), at(lo.rows, hi.rows));
   }
 
-  for (final ShellContentLayout layout in const <ShellContentLayout>[
-    ShellContentLayout.grid,
-    ShellContentLayout.collage,
+  for (final (HomeGridKind, Size) g in const <(HomeGridKind, Size)>[
+    (HomeGridKind.compact, Size(412, 9000)),
+    (HomeGridKind.wide, Size(1280, 12000)),
   ]) {
-    for (final (HomeGridKind, Size) g in const <(HomeGridKind, Size)>[
-      (HomeGridKind.compact, Size(412, 9000)),
-      (HomeGridKind.wide, Size(1280, 12000)),
-    ]) {
-      for (int step = 0; step < 4; step++) {
-        final String stepName = <String>['下限', '中间偏小', '中间偏大', '上限'][step];
-        testWidgets('连续尺寸不溢出 · ${layout.name} · ${g.$1.wire} · $stepName', (
-          WidgetTester tester,
-        ) async {
-          dashboardLayout = layout;
-          useSize(tester, g.$2);
-          await seedSampleData();
-          final int now = DateTime.now().millisecondsSinceEpoch;
-          final List<MediaItem> books = <MediaItem>[];
-          final Map<String, int> lastRead = <String, int>{};
-          for (int i = 1; i <= 6; i++) {
-            books.add(readingBook('在读$i', '在读的书很长很长的书名第$i卷', position: 10 * i));
-            lastRead['在读$i'] = now - i * 1000;
-          }
-          for (int i = 1; i <= 8; i++) {
-            await db.insertEpubBook(
-              EpubBooksCompanion.insert(
-                bookKey: '新书$i',
-                title: '新书$i',
-                epubPath: '/abs/$i.epub',
-                extractDir: rootRegistry.toStored('/abs/$i'),
-                chapterCount: 1,
-                chaptersJson: '[]',
-                importedAt: now - i * 1000,
-                localAddedAt: Value<int?>(now - i * 1000),
-              ),
-            );
-            books.add(readingBook('新书$i', '新书$i', position: 0));
-          }
-          final List<HomeWidgetItem> items = <HomeWidgetItem>[
-            for (final HomeWidgetKind k in HomeWidgetKind.values)
-              HomeWidgetItem(k, sizeAt(k, g.$1, step)),
-          ];
-          await storeHomeLayout(
-            compact: g.$1 == HomeGridKind.compact ? items : null,
-            wide: g.$1 == HomeGridKind.wide ? items : null,
+    for (int step = 0; step < 4; step++) {
+      final String stepName = <String>['下限', '中间偏小', '中间偏大', '上限'][step];
+      testWidgets('连续尺寸不溢出 · ${g.$1.wire} · $stepName', (
+        WidgetTester tester,
+      ) async {
+        useSize(tester, g.$2);
+        await seedSampleData();
+        final int now = DateTime.now().millisecondsSinceEpoch;
+        final List<MediaItem> books = <MediaItem>[];
+        final Map<String, int> lastRead = <String, int>{};
+        for (int i = 1; i <= 6; i++) {
+          books.add(readingBook('在读$i', '在读的书很长很长的书名第$i卷', position: 10 * i));
+          lastRead['在读$i'] = now - i * 1000;
+        }
+        for (int i = 1; i <= 8; i++) {
+          await db.insertEpubBook(
+            EpubBooksCompanion.insert(
+              bookKey: '新书$i',
+              title: '新书$i',
+              epubPath: '/abs/$i.epub',
+              extractDir: rootRegistry.toStored('/abs/$i'),
+              chapterCount: 1,
+              chaptersJson: '[]',
+              importedAt: now - i * 1000,
+              localAddedAt: Value<int?>(now - i * 1000),
+            ),
           );
-          await tester.pumpWidget(buildAppWithBooks(books, lastRead));
-          await pumpDashboard(tester);
+          books.add(readingBook('新书$i', '新书$i', position: 0));
+        }
+        final List<HomeWidgetItem> items = <HomeWidgetItem>[
+          for (final HomeWidgetKind k in HomeWidgetKind.values)
+            HomeWidgetItem(k, sizeAt(k, g.$1, step)),
+        ];
+        await storeHomeLayout(
+          compact: g.$1 == HomeGridKind.compact ? items : null,
+          wide: g.$1 == HomeGridKind.wide ? items : null,
+        );
+        await tester.pumpWidget(buildAppWithBooks(books, lastRead));
+        await pumpDashboard(tester);
 
-          expect(tester.takeException(), isNull);
-          expect(gridKind(tester), g.$1);
-          final List<HomeWidgetItem> shown = tester
-              .widget<HomeWidgetGrid>(find.byType(HomeWidgetGrid))
-              .items;
-          // 不受模块门影响的组件一定在；每块都按存下的尺寸排、都真的排版了。
-          for (final HomeWidgetKind k in <HomeWidgetKind>[
-            HomeWidgetKind.continueHero,
-            HomeWidgetKind.continueReading,
-            HomeWidgetKind.today,
-            HomeWidgetKind.week,
-            HomeWidgetKind.recentlyAdded,
-            HomeWidgetKind.panorama,
-          ]) {
-            expect(
-              shown.map((HomeWidgetItem e) => e.kind),
-              contains(k),
-              reason: k.id,
-            );
-          }
+        expect(tester.takeException(), isNull);
+        expect(gridKind(tester), g.$1);
+        final List<HomeWidgetItem> shown = tester
+            .widget<HomeWidgetGrid>(find.byType(HomeWidgetGrid))
+            .items;
+        // 不受模块门影响的组件一定在；每块都按存下的尺寸排、都真的排版了。
+        for (final HomeWidgetKind k in <HomeWidgetKind>[
+          HomeWidgetKind.continueHero,
+          HomeWidgetKind.continueReading,
+          HomeWidgetKind.today,
+          HomeWidgetKind.week,
+          HomeWidgetKind.recentlyAdded,
+          HomeWidgetKind.panorama,
+        ]) {
+          expect(
+            shown.map((HomeWidgetItem e) => e.kind),
+            contains(k),
+            reason: k.id,
+          );
+        }
+        for (final HomeWidgetItem e in shown) {
+          expect(e.size, sizeAt(e.kind, g.$1, step), reason: e.kind.id);
+          expect(
+            find.byKey(homeWidgetTileKey(e.kind)),
+            findsOneWidget,
+            reason: '${e.kind.id} 没有排版（视口不够高？）',
+          );
+        }
+        if (step == 0) {
+          // 下限 = 半栏：每块都只占 1 列（1×1，继续 / 最近添加 1×2）。
           for (final HomeWidgetItem e in shown) {
-            expect(e.size, sizeAt(e.kind, g.$1, step), reason: e.kind.id);
+            expect(e.size.cols, 1, reason: e.kind.id);
             expect(
-              find.byKey(homeWidgetTileKey(e.kind)),
-              findsOneWidget,
-              reason: '${e.kind.id} 没有排版（视口不够高？）',
+              tester.getSize(find.byKey(homeWidgetTileKey(e.kind))).width,
+              lessThan(kHomeWidgetWideWidth),
+              reason: e.kind.id,
             );
           }
-          if (step == 0) {
-            // 下限 = 半栏：每块都只占 1 列（1×1，继续 / 最近添加 1×2）。
-            for (final HomeWidgetItem e in shown) {
-              expect(e.size.cols, 1, reason: e.kind.id);
-              expect(
-                tester.getSize(find.byKey(homeWidgetTileKey(e.kind))).width,
-                lessThan(kHomeWidgetWideWidth),
-                reason: e.kind.id,
-              );
-            }
-            // 半栏的「继续」主角改排条目小行一列，不画放不下的主卡。
-            expect(
-              find.byKey(const ValueKey<String>('home-continue-list')),
-              findsOneWidget,
-            );
-          }
-        });
-      }
+          // 半栏的「继续」主角改排条目小行一列，不画放不下的主卡。
+          expect(
+            find.byKey(const ValueKey<String>('home-continue-list')),
+            findsOneWidget,
+          );
+        }
+      });
     }
   }
 

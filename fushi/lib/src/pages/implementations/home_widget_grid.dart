@@ -1,7 +1,7 @@
 /// 首页小组件网格（spec `docs/specs/2026-11-15-home-widgets-design.md`）。
 ///
 /// 按 [packHomeWidgets] 的装箱结果把每块放进固定尺寸的格子（行高
-/// [homeWidgetRowExtent]、间距与库页色块同档 [kFushiCoverBlockSpacing]，RTL 镜像列）。
+/// [homeWidgetRowExtent]、间距与封面色块同档 [kFushiCoverBlockSpacing]，RTL 镜像列）。
 /// 增删 / 换位 / 换尺寸后各块按新装箱结果滑到新位置（时长只取 [FushiMotion]）。
 ///
 /// 编辑态（[HomeWidgetGrid.editing]）：

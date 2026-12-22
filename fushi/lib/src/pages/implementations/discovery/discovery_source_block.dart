@@ -571,7 +571,7 @@ class DiscoverySourceBlock extends StatelessWidget {
               focusId: focusId,
               onTap: onTap,
               color: colors.container,
-              shape: fushiCoverBlockShape(context, FushiCoverBlockSize.regular),
+              shape: fushiCoverBlockShape(FushiCoverBlockSize.regular),
               borderRadius: BorderRadius.circular(radius),
               padding: EdgeInsets.zero,
               child: height == null
@@ -791,7 +791,7 @@ class DiscoveryAddSourceBlock extends StatelessWidget {
             focusId: const FushiFocusId('discovery-add-source'),
             onTap: onTap,
             color: colors.container,
-            shape: fushiCoverBlockShape(context, FushiCoverBlockSize.regular),
+            shape: fushiCoverBlockShape(FushiCoverBlockSize.regular),
             borderRadius: BorderRadius.circular(radius),
             padding: EdgeInsets.zero,
             child: height == null

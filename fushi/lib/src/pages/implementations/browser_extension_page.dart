@@ -760,7 +760,7 @@ class _StatusBlock extends StatelessWidget {
       curve: FushiMotion.standard,
       decoration: ShapeDecoration(
         color: colors.container,
-        shape: fushiCoverBlockShape(context, FushiCoverBlockSize.regular),
+        shape: fushiCoverBlockShape(FushiCoverBlockSize.regular),
       ),
       child: LayoutBuilder(
         builder: (BuildContext context, BoxConstraints constraints) {
@@ -1076,7 +1076,7 @@ class _TryItBlock extends StatelessWidget {
       builder: (BuildContext context, bool hovering) => FushiCard(
         onTap: serverOn ? onOpen : null,
         color: colors.container,
-        shape: fushiCoverBlockShape(context, FushiCoverBlockSize.regular),
+        shape: fushiCoverBlockShape(FushiCoverBlockSize.regular),
         borderRadius: BorderRadius.circular(
           fushiCoverBlockRadius(FushiCoverBlockSize.regular, minHeight),
         ),
@@ -1325,7 +1325,7 @@ class _VersionBlock extends StatelessWidget {
       padding: const EdgeInsets.all(20),
       decoration: ShapeDecoration(
         color: warn.container,
-        shape: fushiCoverBlockShape(context, FushiCoverBlockSize.regular),
+        shape: fushiCoverBlockShape(FushiCoverBlockSize.regular),
       ),
       child: body,
     );

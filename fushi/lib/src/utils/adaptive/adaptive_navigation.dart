@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show PointerDeviceKind;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -16,7 +15,7 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/focus/fushi_focus_scroll.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/gestures.dart' show DragStartBehavior;
-import 'package:flutter/rendering.dart' show OverflowBoxFit, RenderFlex;
+import 'package:flutter/rendering.dart' show OverflowBoxFit;
 import 'package:flutter/services.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/shortcuts/gamepad_forwarding_action.dart';
@@ -25,7 +24,7 @@ import 'package:fushi/src/focus/fushi_focus_target.dart';
 import 'package:fushi/src/shortcuts/gamepad_service.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/adaptive/nav_bar_style.dart';
+import 'package:fushi/src/utils/adaptive/nav_overflow/nav_mode_strip_bar.dart';
 import 'package:fushi/src/utils/adaptive/nav_overflow/nav_overflow_spec.dart';
 import 'package:fushi/src/utils/adaptive/nav_shape.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart';
@@ -54,7 +53,7 @@ import 'package:fushi/src/utils/components/glass/fushi_apple_scroll_chrome.dart'
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart'
-    show fushiMenuAnchorPosition, fushiMenuBoxPosition, showFushiMenu;
+    show fushiMenuBoxPosition, showFushiMenu;
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart'
     show
         AnimatedGlassIndicator,
@@ -202,15 +201,6 @@ const double kAdaptiveNavBarCapsulePadding = 4;
 
 /// MD3 悬浮胶囊里目的地上下的留白（标签可见时胶囊高按它算，约 72–80）。
 const double _kCapsuleVerticalPadding = 10;
-
-/// MD3 悬浮底栏一格的最窄宽度：再窄标签就要截断，改收进「更多」。
-const double _kMinNavCellWidth = 44;
-
-/// 纯图标（标签隐藏）时一格的最窄宽度：M3 的 48dp 最小触控目标。
-const double _kMinIconNavCellWidth = 48;
-
-/// 一格除标签外的横向余量（格内左右 4 的内边距）。
-const double _kNavCellLabelSlack = 8;
 
 /// MD3 悬浮 rail 面板离窗口左 / 上 / 下的留白，与面板右侧给阴影的缝。
 const double _kMaterialRailFloatingStart = 12;
@@ -432,9 +422,9 @@ const double _kGlassSidebarCollapsedCellWidth = 60;
 /// 胶囊收起时也缩向末端，紧贴 FAB 的另一侧不留空洞。目的地顺序本身由调用方
 /// 传入的 [items] 决定（已按反转排好）。
 ///
-/// [barStyle]：底栏形态（用户偏好 `nav_bar_style`，见 [AdaptiveNavBarStyle]）。
-/// 拇指转盘 / 相机模式条（`nav_overflow/`）在 MD3 悬浮胶囊与 Apple 胶囊里
-/// 都画（2026-10-30 起 Apple 也接，视觉按 [NavOverflowPalette] 换成 Apple）。
+/// 胶囊里恒为相机模式条（[NavModeStripBar]，2026-12-22 所有者拍板为规范，不再是
+/// 用户设置）；[fixedCells] 是另一种宿主：入口只有固定几个、一屏必放得下（副屏
+/// 伴屏的四个页签），用等宽平铺，不带条带的横拨与滚动。
 Widget adaptiveBottomBar({
   required BuildContext context,
   required int currentIndex,
@@ -448,7 +438,7 @@ Widget adaptiveBottomBar({
   AdaptiveNavFab? materialFab,
   bool searchLeading = false,
   ValueChanged<int>? onDragSelect,
-  AdaptiveNavBarStyle barStyle = AdaptiveNavBarStyle.flat,
+  bool fixedCells = false,
 }) {
   // Material: each destination is its OWN gamepad/keyboard focus target, so the
   // app focus ring hugs the single selected item instead of wrapping the whole
@@ -468,7 +458,7 @@ Widget adaptiveBottomBar({
     materialFab: materialFab,
     searchLeading: searchLeading,
     onDragSelect: onDragSelect,
-    barStyle: barStyle,
+    fixedCells: fixedCells,
   );
 }
 
@@ -495,15 +485,15 @@ class _MaterialNavCluster extends StatelessWidget {
     this.materialFab,
     this.searchLeading = false,
     this.onDragSelect,
-    this.barStyle = AdaptiveNavBarStyle.flat,
+    this.fixedCells = false,
   });
 
-  /// 底栏形态，见 [adaptiveBottomBar]；MD3 悬浮胶囊与 Apple 胶囊都读，侧栏不读。
-  final AdaptiveNavBarStyle barStyle;
+  /// 固定几格等宽平铺，见 [adaptiveBottomBar]；侧栏不读。
+  final bool fixedCells;
 
-  /// MD3 悬浮底栏「长按拎起选中指示器、拖到目标模块松手」的落地回调（参数同
-  /// [onTap] 的序号）。null = 不启用长按拖选（侧栏、玻璃底栏、调用方没接）。
-  /// 与 [onTap] 分开是因为宿主要知道「这是一次拖选」，好接上模块切换转场。
+  /// MD3 底栏相机模式条里选中一项（点按 / 横拨松手）的落地回调（参数同 [onTap]
+  /// 的序号）；null = 走 [onTap]。与 [onTap] 分开是因为宿主要给它接上模块切换
+  /// 转场。
   final ValueChanged<int>? onDragSelect;
 
   /// [Axis.horizontal] = bottom bar; [Axis.vertical] = side rail.
@@ -552,12 +542,10 @@ class _MaterialNavCluster extends StatelessWidget {
     int i, {
     bool iconOnly = false,
     double? cellWidth,
-    bool glassOwnLens = false,
     bool railDense = false,
   }) {
     return _NavFocusCell(
       id: FushiFocusId('$idPrefix-$i'),
-      glassOwnLens: glassOwnLens,
       railDense: railDense,
       item: items[i],
       selected: i == currentIndex,
@@ -580,11 +568,9 @@ class _MaterialNavCluster extends StatelessWidget {
   /// 淡出并移出焦点遍历 / 命中测试。焦点 id 与展开态一致（`nav-bar-<序号>`），
   /// 最小化圆用单独的 `nav-mini-bar`。
   ///
-  /// 底栏样式（[barStyle]，2026-10-30 用户拍板「Apple 下也要真正画出拇指
-  /// 转盘与相机模式条」）：拇指转盘 / 相机模式条时胶囊里换成 `nav_overflow/`
-  /// 的同一份原型（Apple 配色与 lens，见 [NavOverflowPalette]），查词仍是
-  /// 右侧圆钮；胶囊自己的「横拖 lens」与统一 lens 让位给原型（模式条横拨、
-  /// 转盘旋钮），转盘的固定格自己画 lens。平铺保持原样。
+  /// 胶囊里是与 MD3 同一份相机模式条（Apple 配色与 lens，见
+  /// [NavOverflowPalette]），胶囊自己的「横拖 lens」与统一 lens 让位给它；
+  /// [fixedCells] 用库的 iOS 27 标签栏平铺。
   Widget _buildGlassTabBar(BuildContext context) {
     final int? rawSearch = glassSearchIndex;
     final int? search =
@@ -603,9 +589,9 @@ class _MaterialNavCluster extends StatelessWidget {
       for (int i = 0; i < items.length; i++)
         if (i != search) i,
     ];
-    // 平铺样式直接用库的 iOS 27 标签栏；拇指转盘 / 相机模式条库里没有对应
-    // 组件，仍走下面的自绘胶囊 + `nav_overflow/` 原型（2026-10-30 拍板）。
-    if (!barStyle.isOverflowVariant || capsuleIndices.isEmpty) {
+    // 固定几格直接用库的 iOS 27 标签栏；相机模式条库里没有对应组件，走下面的
+    // 自绘胶囊 + [NavModeStripBar]（2026-10-30 拍板）。
+    if (fixedCells || capsuleIndices.isEmpty) {
       return _AppleLibraryTabBar(
         items: items,
         currentIndex: currentIndex,
@@ -629,39 +615,22 @@ class _MaterialNavCluster extends StatelessWidget {
         final double innerFull = fullWidth - 2 * _kGlassNavBarInnerPadding;
         const double innerMini =
             _kGlassNavBarMinimizedWidth - 2 * _kGlassNavBarInnerPadding;
-        final bool variant =
-            barStyle.isOverflowVariant && capsuleIndices.isNotEmpty;
-        final Widget fullRow = variant
-            ? buildNavOverflowVariant(
-                barStyle,
-                NavOverflowSpec(
-                  items: items,
-                  indices: capsuleIndices,
-                  currentIndex: currentIndex,
-                  // 保持 iOS 标签栏的点按切换语义（同胶囊拖动 lens 的落地），
-                  // 一律走 [onTap]，不走 MD3 的拖选转场。
-                  onSelect: (int i) {
-                    if (i != currentIndex) fushiSelectionHaptic(context);
-                    onTap(i);
-                  },
-                  cellBuilder: (int i, double cellWidth) => _cell(
-                    context,
-                    i,
-                    cellWidth: cellWidth,
-                    glassOwnLens: true,
-                  ),
-                  width: innerFull,
-                  height:
-                      kGlassNavBarCapsuleHeight - 2 * _kGlassNavBarInnerPadding,
-                  focusIdPrefix: idPrefix,
-                ),
-              )
-            : Row(
-                children: <Widget>[
-                  for (final int i in capsuleIndices)
-                    Expanded(child: _cell(context, i)),
-                ],
-              );
+        final Widget fullRow = NavModeStripBar(
+          spec: NavOverflowSpec(
+            items: items,
+            indices: capsuleIndices,
+            currentIndex: currentIndex,
+            // 保持 iOS 标签栏的点按切换语义（同胶囊拖动 lens 的落地），
+            // 一律走 [onTap]，不走 MD3 的模块切换转场。
+            onSelect: (int i) {
+              if (i != currentIndex) fushiSelectionHaptic(context);
+              onTap(i);
+            },
+            width: innerFull,
+            height: kGlassNavBarCapsuleHeight - 2 * _kGlassNavBarInnerPadding,
+            focusIdPrefix: idPrefix,
+          ),
+        );
         // 隐藏的那一层不挂焦点目标：FushiFocus 按几何找方向邻居，透明但仍注册
         // 的目标会让 D-pad 落到看不见的格子上。
         final Widget miniCell = selectedInCapsule
@@ -698,11 +667,6 @@ class _MaterialNavCluster extends StatelessWidget {
           );
         }
 
-        // 原型样式时胶囊不画统一 lens（它按整枚胶囊的格数等分对齐，与转盘的
-        // 固定格 + 旋钮、模式条的滚动条带都对不上），由原型自己画。
-        final int? selectedPos = selectedInCapsule && !variant
-            ? capsuleIndices.indexOf(currentIndex)
-            : null;
         // 搜索圆钮：默认在胶囊右侧；反转底栏方向时挪到左侧（[searchLeading]）。
         Widget searchButton(int index) => SizedBox.square(
           dimension: kGlassNavBarCapsuleHeight,
@@ -733,9 +697,10 @@ class _MaterialNavCluster extends StatelessWidget {
                   width: minimized ? _kGlassNavBarMinimizedWidth : fullWidth,
                   minimized: minimized,
                   itemCount: capsuleIndices.length,
-                  selectedPos: selectedPos,
-                  // 原型样式时横拖归原型（模式条横拨 / 转盘旋钮），胶囊不再横拖滑 lens。
-                  swipeSelect: !variant,
+                  // 选中 lens 与横拖都归模式条（胶囊的统一 lens 按整枚胶囊的格数
+                  // 等分对齐，与滚动条带对不上）。
+                  selectedPos: null,
+                  swipeSelect: false,
                   duration: duration,
                   curve: curve,
                   onSelectPos: (int pos) {
@@ -825,10 +790,7 @@ class _MaterialNavCluster extends StatelessWidget {
       onExpand: onGlassExpand,
       showLabels: showLabels,
       currentItem: currentValid && !fabCurrent ? items[currentIndex] : null,
-      expandFocusIds: <FushiFocusId>[
-        FushiFocusId('$idPrefix-$currentIndex'),
-        _NavMoreCell.focusId,
-      ],
+      expandFocusId: FushiFocusId('$idPrefix-$currentIndex'),
       fab: fab,
       fabLeading: searchLeading,
       height: capsuleHeight,
@@ -847,17 +809,8 @@ class _MaterialNavCluster extends StatelessWidget {
     );
   }
 
-  /// MD3 悬浮底栏胶囊里的一排目的地（[indices] 是进胶囊的那些，按视觉序）。
-  /// 标签显示时恒显示、不截断：
-  /// 1. 每格要的宽 = max([_kMinNavCellWidth], 标签实宽（12 号 w600、跟随
-  ///    文字缩放）+ [_kNavCellLabelSlack])；标签隐藏时每格就是最窄宽；
-  /// 2. 全部放得下 → 全部出现，最宽一格乘以格数也放得下就等分，否则按所需宽
-  ///    比例分（窄格自动走紧凑形态：药丸收窄、标签小一号）；纯图标时每格
-  ///    至少 [_kMinIconNavCellWidth]（48 触控目标）；
-  /// 3. 放不下 → 按用户的模块顺序从前往后放，剩下的收进最右的「更多」。
-  ///    反转底栏方向（[searchLeading]）时整排镜像：[indices] 已是倒序，从末端
-  ///    （用户顺序的开头）往回放，「更多」挪到最左、紧挨查词 FAB，菜单里仍按
-  ///    用户顺序列出。
+  /// MD3 悬浮底栏胶囊里的一排目的地（[indices] 是进胶囊的那些，按视觉序）：
+  /// 相机模式条（[NavModeStripBar]），[fixedCells] 时是等宽平铺的一排。
   Widget _buildMaterialFloatingRow(
     BuildContext context,
     BoxConstraints box,
@@ -871,139 +824,48 @@ class _MaterialNavCluster extends StatelessWidget {
       );
     }
     final double width = box.maxWidth;
-    if (this.barStyle.isOverflowVariant) {
-      final ValueChanged<int> select = onDragSelect ?? onTap;
-      return buildNavOverflowVariant(
-        this.barStyle,
-        NavOverflowSpec(
-          items: items,
-          indices: indices,
-          currentIndex: currentIndex,
-          onSelect: (int i) {
-            if (i != currentIndex) fushiSelectionHaptic(context);
-            select(i);
-          },
-          cellBuilder: (int i, double cellWidth) =>
-              _cell(context, i, cellWidth: cellWidth),
-          width: width,
-          height: box.maxHeight.isFinite
-              ? box.maxHeight
-              : kAdaptiveNavBarContentHeight,
-          focusIdPrefix: idPrefix,
+    if (fixedCells) {
+      return _SlidingIndicatorScope(
+        selectedId: indices.contains(currentIndex)
+            ? FushiFocusId('$idPrefix-$currentIndex')
+            : null,
+        // 与侧栏同一枚液态墨滴：槽是方的，滑动时画成拉伸的圆，落定交给选中项
+        // 的多边形由圆变形（[NavMorphShape]）。
+        liquid: true,
+        color:
+            _FloatingBarStyle.maybeOf(context)?.indicator ??
+            Theme.of(context).colorScheme.tertiary,
+        child: Row(
+          children: <Widget>[
+            for (final int i in indices)
+              Expanded(
+                child: _cell(context, i, cellWidth: width / indices.length),
+              ),
+          ],
         ),
       );
     }
-    final TextStyle style =
-        (Theme.of(context).textTheme.labelMedium ?? const TextStyle()).copyWith(
-          fontWeight: FontWeight.w600,
-        );
-    final TextScaler scaler = MediaQuery.textScalerOf(context);
-    final TextDirection direction = Directionality.of(context);
-    double need(String label) {
-      if (!showLabels) return _kMinIconNavCellWidth;
-      final TextPainter painter = TextPainter(
-        text: TextSpan(text: label, style: style),
-        textDirection: direction,
-        textScaler: scaler,
-        maxLines: 1,
-      )..layout();
-      final double labelWidth = painter.width;
-      painter.dispose();
-      return math.max(_kMinNavCellWidth, labelWidth + _kNavCellLabelSlack);
-    }
-
-    final Map<int, double> needs = <int, double>{
-      for (final int i in indices) i: need(items[i].label),
-    };
-    final double total = needs.values.fold(0, (double a, double b) => a + b);
-    final List<int> visible = <int>[];
-    double? moreNeed;
-    if (total <= width) {
-      visible.addAll(indices);
-    } else {
-      final double more = need(t.home_nav_more);
-      moreNeed = more;
-      double used = more;
-      final Iterable<int> fillOrder = searchLeading
-          ? indices.reversed
-          : indices;
-      final Set<int> fits = <int>{};
-      for (final int i in fillOrder) {
-        if (used + needs[i]! > width) break;
-        fits.add(i);
-        used += needs[i]!;
-      }
-      visible.addAll(indices.where(fits.contains));
-    }
-    final List<int> overflow = <int>[
-      for (final int i in searchLeading ? indices.reversed : indices)
-        if (!visible.contains(i)) i,
-    ];
-    final double? moreSlot = moreNeed;
-    final List<double> slotNeeds = <double>[
-      for (final int i in visible) needs[i]!,
-      if (moreSlot != null) moreSlot,
-    ];
-    final double slotTotal = slotNeeds.fold(0, (double a, double b) => a + b);
-    final double maxNeed = slotNeeds.fold(
-      0,
-      (double a, double b) => math.max(a, b),
-    );
-    final bool equal = maxNeed * slotNeeds.length <= width;
-    double cellWidthOf(double slotNeed) =>
-        equal ? width / slotNeeds.length : width * slotNeed / slotTotal;
-    int flexOf(double slotNeed) => equal ? 1 : (slotNeed * 10).round();
-    // 唯一一枚在项间滑动的指示器（[_SlidingIndicatorScope]）：当前页在「更多」
-    // 里时滑到「更多」那格，是 FAB 那一项（查词）时不画。
-    final FushiFocusId? selectedId = visible.contains(currentIndex)
-        ? FushiFocusId('$idPrefix-$currentIndex')
-        : (overflow.contains(currentIndex) ? _NavMoreCell.focusId : null);
-    final _FloatingBarStyle? barStyle = _FloatingBarStyle.maybeOf(context);
-    final Widget? moreCell = moreSlot == null
-        ? null
-        : Expanded(
-            flex: flexOf(moreSlot),
-            child: _NavMoreCell(
-              items: items,
-              overflow: overflow,
-              currentIndex: currentIndex,
-              onTap: onTap,
-              cellWidth: cellWidthOf(moreSlot),
-            ),
-          );
-    final ValueChanged<int>? dragSelect = onDragSelect;
-    return _SlidingIndicatorScope(
-      selectedId: selectedId,
-      // 与侧栏同一枚液态墨滴：槽是方的，滑动时画成拉伸的圆，落定交给选中项
-      // 的多边形由圆变形（[NavMorphShape]）。
-      liquid: true,
-      color: barStyle?.indicator ?? Theme.of(context).colorScheme.tertiary,
-      // 长按拖选只认胶囊里看得见的目的地；「更多」不参与（拖到它上面松手 =
-      // 取消），FAB（查词）不在胶囊里。
-      dragTargets: dragSelect == null
-          ? null
-          : <FushiFocusId, int>{
-              for (final int i in visible) FushiFocusId('$idPrefix-$i'): i,
-            },
-      dragExcludedId: moreCell == null ? null : _NavMoreCell.focusId,
-      onDragSelect: dragSelect,
-      hoverColor: barStyle?.content ?? Theme.of(context).colorScheme.onSurface,
-      child: Row(
-        children: <Widget>[
-          if (searchLeading && moreCell != null) moreCell,
-          for (final int i in visible)
-            Expanded(
-              flex: flexOf(needs[i]!),
-              child: _cell(context, i, cellWidth: cellWidthOf(needs[i]!)),
-            ),
-          if (!searchLeading && moreCell != null) moreCell,
-        ],
+    final ValueChanged<int> select = onDragSelect ?? onTap;
+    return NavModeStripBar(
+      spec: NavOverflowSpec(
+        items: items,
+        indices: indices,
+        currentIndex: currentIndex,
+        onSelect: (int i) {
+          if (i != currentIndex) fushiSelectionHaptic(context);
+          select(i);
+        },
+        width: width,
+        height: box.maxHeight.isFinite
+            ? box.maxHeight
+            : kAdaptiveNavBarContentHeight,
+        focusIdPrefix: idPrefix,
       ),
     );
   }
 
-  /// 侧栏面板：原悬浮面板 / 色脊（平滑圆角的悬浮色块）/ 镂空脊（贴边色块 +
-  /// 当前项缺口）。目的地的配色经 [_RailLookScope] 下发。
+  /// 侧栏面板：镂空脊（贴边色块 + 当前项缺口）；[look] 为 null（Apple 设计系统 /
+  /// 墨水屏）时是悬浮面板。目的地的配色经 [_RailLookScope] 下发。
   Widget _railSurface(
     BuildContext context, {
     required _RailLook? look,
@@ -1017,27 +879,11 @@ class _MaterialNavCluster extends StatelessWidget {
         child: child,
       );
     }
-    final Widget scoped = _RailLookScope(look: look, child: child);
-    if (look.standard) {
-      // M3E 标准侧栏：贴边直角、无阴影、不铺底——路由层页面背景（渐变 / 形状 /
-      // 用户背景图）从侧栏底下一直铺过来，侧栏与内容同处一张底上。
-      return scoped;
-    }
-    if (look.notch) {
-      return _RailNotchSurface(
-        color: look.accent.container,
-        // 这里的 context 在侧栏自己的 SafeArea 之外：顶部安全区 = 色块要补画的高度。
-        topBleed: MediaQuery.paddingOf(context).top,
-        child: scoped,
-      );
-    }
-    return _FloatingNavSurface(
-      borderRadius: BorderRadius.circular(_kRailSpineRadius),
-      shape: shellShape(context, BorderRadius.circular(_kRailSpineRadius)),
+    return _RailNotchSurface(
       color: look.accent.container,
-      // 色脊底是半透明色差，投影会透出来发脏（2026-12-15 用户）。
-      elevated: false,
-      child: scoped,
+      // 这里的 context 在侧栏自己的 SafeArea 之外：顶部安全区 = 色块要补画的高度。
+      topBleed: MediaQuery.paddingOf(context).top,
+      child: _RailLookScope(look: look, child: child),
     );
   }
 
@@ -1144,10 +990,9 @@ class _MaterialNavCluster extends StatelessWidget {
       // MD3（M3 Expressive，2026-10-06 用户「底部栏改为 m3e 悬浮的」）：离左右
       // 12、离底 ≥12 的悬浮全胶囊（surfaceContainer + 阴影，不贴边、不占满宽），
       // 内高 64；选中项是 56×32 的全圆角 secondaryContainer 药丸（expressive
-      // spatial 弹簧带回弹地展开），12 号 w500 标签恒显示；目的地太多放不下时
-      // 先收窄格宽 / 小一号字，再放不下就把超出的收进最右的「更多」（见
-      // [_buildMaterialFloatingRow]），标签不截断。手势区不整条让出：胶囊浮在
-      // 它上面（与 Apple 胶囊同一套 extendBody 让内容从下面滚过）。
+      // spatial 弹簧带回弹地展开）；目的地太多放不下时条带跟着当前项滚（见
+      // [NavModeStripBar]）。手势区不整条让出：胶囊浮在它上面（与 Apple 胶囊
+      // 同一套 extendBody 让内容从下面滚过）。
       final double glassBottom = glassDesign
           ? _glassNavBarBottomMargin(context)
           : _materialNavBarBottomMargin(context);
@@ -1250,11 +1095,9 @@ class _MaterialNavCluster extends StatelessWidget {
               : kMaterialNavRailCollapsedWidth);
     // 贴边侧栏的内容内边距（面板本身不再离窗口留边）。
     const double glassInset = 8;
-    // 重设计侧栏（镂空脊 / 色脊，见 nav_rail_look.part.dart）；null = 原悬浮面板。
+    // 镂空脊侧栏（见 nav_rail_look.part.dart）；null = 悬浮面板。
     final _RailLook? look = glassDesign ? null : _RailLook.resolve(context);
-    final bool notchRail = look?.notch ?? false;
-    // M3E 标准侧栏同样贴边铺满占位宽、不留悬浮留白。
-    final bool flushRail = notchRail || (look?.standard ?? false);
+    final bool notchRail = look != null;
     final VoidCallback? toggle = glassDesign ? null : onToggleExtended;
     final Widget? menu = toggle == null
         ? null
@@ -1304,9 +1147,6 @@ class _MaterialNavCluster extends StatelessWidget {
     }
     return _NavSurfaceBackdrop(
       baseColor: colors.surface,
-      materialFill: look != null && look.standard
-          ? look.accent.container
-          : null,
       child: Material(
         key: fushiMaterialNavKey,
         // 悬浮面板之外透明；底色 / 阴影 / eink 描边画在 [_FloatingNavSurface]。
@@ -1319,7 +1159,7 @@ class _MaterialNavCluster extends StatelessWidget {
             right: false,
             child: Padding(
               // 镂空脊贴边铺满占位宽，不留悬浮留白。
-              padding: glassDesign || flushRail
+              padding: glassDesign || notchRail
                   ? EdgeInsets.zero
                   : const EdgeInsetsDirectional.fromSTEB(
                       _kMaterialRailFloatingStart,
@@ -1765,7 +1605,7 @@ class _MaterialFloatingBar extends StatefulWidget {
     required this.onExpand,
     required this.showLabels,
     required this.currentItem,
-    required this.expandFocusIds,
+    required this.expandFocusId,
     required this.fab,
     required this.capsule,
     required this.height,
@@ -1783,8 +1623,8 @@ class _MaterialFloatingBar extends StatefulWidget {
   /// （FAB 那一项），收起时整条胶囊让位、只留 FAB。
   final AdaptiveNavItem? currentItem;
 
-  /// 从收起小胶囊展开后焦点挪去的目标，按顺序试（当前项格 / 「更多」）。
-  final List<FushiFocusId> expandFocusIds;
+  /// 从收起小胶囊展开后焦点挪去的目标（当前项格）。
+  final FushiFocusId expandFocusId;
   final AdaptiveNavFab? fab;
 
   /// 展开态的胶囊内容（目的地一排）。
@@ -1844,10 +1684,7 @@ class _MaterialFloatingBarState extends State<_MaterialFloatingBar>
       final FushiFocusController? controller = FushiFocusRoot.maybeControllerOf(
         context,
       );
-      if (controller == null) return;
-      for (final FushiFocusId id in widget.expandFocusIds) {
-        if (controller.requestById(id)) return;
-      }
+      controller?.requestById(widget.expandFocusId);
     });
     WidgetsBinding.instance.ensureVisualUpdate();
   }
@@ -2247,10 +2084,6 @@ class _SlidingIndicatorScope extends StatefulWidget {
     required this.selectedId,
     required this.color,
     required this.child,
-    this.dragTargets,
-    this.dragExcludedId,
-    this.onDragSelect,
-    this.hoverColor,
     this.liquid = false,
   });
 
@@ -2259,27 +2092,7 @@ class _SlidingIndicatorScope extends StatefulWidget {
   /// false = 整块平移（Apple 侧栏）。
   final bool liquid;
 
-  /// 拖选的目标：目的地焦点 id → 序号。null = 不启用拖选。
-  ///
-  /// 交互（2026-10-10 用户「底部栏长按拖动、松手到达对应模块」；2026-10-14
-  /// 改为 iOS 26 标签栏式「按下直接横拖」，长按后再拖仍可）：在胶囊任意处按下
-  /// 横拖（或长按），选中指示器被拎起（放大 + 投影）；左右拖动时它跟着
-  /// 手指走，经过的目的地亮一层悬停状态层；松手吸附到离手指最近的目的地
-  /// （弹簧滑过去，复用切换时的滑动），并经 [onDragSelect] 切过去。拖回原位、
-  /// 拖出胶囊或停在「更多」上松手 = 取消，指示器弹回原位。最近目的地按真实
-  /// 槽矩形算，反转底栏 / RTL 自然成立。减弱动态效果下指示器不跟手、不拎起，
-  /// 只在松手后直接切换。
-  final Map<FushiFocusId, int>? dragTargets;
-
-  /// 拖选时不参与的格（「更多」）：停在它上面松手按取消处理。
-  final FushiFocusId? dragExcludedId;
-  final ValueChanged<int>? onDragSelect;
-
-  /// 拖选经过目的地时悬停状态层的颜色（按 M3 状态层不透明度叠）。
-  final Color? hoverColor;
-
-  /// 选中目的地的焦点 id（`nav-bar-<序号>`，当前页在「更多」里时是
-  /// `nav-bar-more`）。
+  /// 选中目的地的焦点 id（`nav-bar-<序号>`）；null = 当前页不在这一排里。
   final FushiFocusId? selectedId;
   final Color color;
   final Widget child;
@@ -2295,35 +2108,23 @@ class _SlidingIndicatorRegistry extends InheritedWidget {
   const _SlidingIndicatorRegistry({
     required this.state,
     required this.sliding,
-    required this.dragSelect,
-    required this.dragHoverId,
     required super.child,
   });
 
   final _SlidingIndicatorScopeState state;
 
-  /// 滑块正在滑（或被拎起拖动）：目的地自己的药丸先不填色。
+  /// 滑块正在滑：目的地自己的药丸先不填色。
   final bool sliding;
-
-  /// 启用了长按拖选：目的地的 tooltip 不再抢长按（见 [_NavFocusCell]）。
-  final bool dragSelect;
-
-  /// 跟手拖选进行中，指示器此刻「罩着」的目的地：它临时换成选中态的图标与
-  /// 前景色（拎起的药丸经过哪一项，哪一项就亮），原选中项退回普通态。null =
-  /// 没在拖，或减弱动态效果下指示器不跟手（那时改画悬停状态层）。只影响外观，
-  /// 语义里的选中仍是真实的当前项。
-  final FushiFocusId? dragHoverId;
 
   @override
   bool updateShouldNotify(_SlidingIndicatorRegistry oldWidget) =>
-      !identical(oldWidget.state, state) ||
-      oldWidget.sliding != sliding ||
-      oldWidget.dragSelect != dragSelect ||
-      oldWidget.dragHoverId != dragHoverId;
+      !identical(oldWidget.state, state) || oldWidget.sliding != sliding;
 }
 
 class _SlidingIndicatorScopeState extends State<_SlidingIndicatorScope>
-    with TickerProviderStateMixin, StateResourceScope<_SlidingIndicatorScope> {
+    with
+        SingleTickerProviderStateMixin,
+        StateResourceScope<_SlidingIndicatorScope> {
   final Map<FushiFocusId, GlobalKey> _slots = <FushiFocusId, GlobalKey>{};
 
   late final FushiSpring _progress = FushiSpring(
@@ -2340,26 +2141,6 @@ class _SlidingIndicatorScopeState extends State<_SlidingIndicatorScope>
 
   bool _sliding = false;
 
-  /// 长按拖选：指示器被拎起的程度（0 = 静止，1 = 拎起：放大 + 投影）。
-  late final FushiSpring _lift = FushiSpring(
-    vsync: this,
-    spring: _kNavExpressiveSpatial,
-  );
-
-  /// 拖选进行中：手指在本 scope 里的位置（null = 没在拖）。
-  Offset? _dragPoint;
-
-  /// 拖选进行中离手指最近的目的地（悬停状态层画在它上面）。
-  FushiFocusId? _hoverId;
-
-  /// 拖选时指示器是否跟手（减弱动态效果下不跟手、不拎起）。
-  bool _dragFollows = false;
-
-  /// 只为跟手重绘（拖动的每一帧不重建整排目的地）。
-  final ValueNotifier<int> _dragTick = ValueNotifier<int>(0);
-
-  bool get _dragging => _dragPoint != null;
-
   @override
   void initState() {
     super.initState();
@@ -2369,115 +2150,6 @@ class _SlidingIndicatorScopeState extends State<_SlidingIndicatorScope>
     // 挂载时的当前项也要在可视区里（BUG-4971：矮窗口冷启动 / 侧栏重建时停在
     // 「设置」这类末尾项，旧实现只在选中变化时滚入，缺口与指示器都在视口外）。
     _revealSelected();
-  }
-
-  /// 离 [point] 最近的拖选目标（按槽矩形中心的横向距离）。
-  FushiFocusId? _nearestTarget(Offset point) {
-    final Map<FushiFocusId, int>? targets = widget.dragTargets;
-    if (targets == null) return null;
-    FushiFocusId? best;
-    double bestDistance = double.infinity;
-    for (final FushiFocusId id in targets.keys) {
-      final Rect? rect = _rectOf(id);
-      if (rect == null) continue;
-      final double distance = (rect.center.dx - point.dx).abs();
-      if (distance < bestDistance) {
-        bestDistance = distance;
-        best = id;
-      }
-    }
-    return best;
-  }
-
-  /// 拖选开始。两个入口共用：按下后直接横向拖过触摸判定距离（[kTouchSlop]，
-  /// iOS 26 标签栏式，[lift] = false）；或长按后再拖（[lift] = true，保留
-  /// 「按住不动、想好了再拖」的路径，并给一下拎起触感）。
-  void _beginDrag(Offset localPosition, {required bool lift}) {
-    if (widget.dragTargets == null || _dragging) return;
-    _dragFollows = fushiMotionEnabled(context);
-    if (lift) fushiLiftHaptic(context);
-    _lift.animateTo(1, animate: _dragFollows);
-    setState(() {
-      _dragPoint = localPosition;
-      _hoverId = _nearestTarget(localPosition);
-    });
-  }
-
-  void _moveDrag(Offset localPosition) {
-    if (!_dragging) return;
-    _dragPoint = localPosition;
-    final FushiFocusId? hover = _nearestTarget(localPosition);
-    if (hover != _hoverId) {
-      fushiSelectionHaptic(context);
-      setState(() => _hoverId = hover);
-    }
-    _dragTick.value++;
-  }
-
-  /// 松手：落在胶囊里、不在「更多」上、且最近的目的地不是当前项 → 切过去；
-  /// 否则取消、指示器弹回原位。落点取最后一次移动的位置（两种识别器的结束
-  /// 回调都不再带新位置）。
-  void _endDrag() {
-    final Offset? point = _dragPoint;
-    if (point == null) return;
-    final RenderObject? box = context.findRenderObject();
-    final bool inside =
-        box is RenderBox &&
-        box.hasSize &&
-        (Offset.zero & box.size).inflate(_kNavDragSelectSlop).contains(point);
-    final Rect? excluded = _rectOfCell(widget.dragExcludedId);
-    final bool onExcluded =
-        excluded != null &&
-        point.dx >= excluded.left &&
-        point.dx <= excluded.right;
-    final FushiFocusId? target = inside && !onExcluded
-        ? _nearestTarget(point)
-        : null;
-    final int? index = target == null ? null : widget.dragTargets?[target];
-    if (index == null || target == widget.selectedId) {
-      _cancelDrag();
-      return;
-    }
-    _finishDrag();
-    // 选中变化经 didUpdateWidget 从 [_painted]（拖着的那一枚）弹簧滑到新目的地。
-    widget.onDragSelect?.call(index);
-  }
-
-  void _cancelDrag() {
-    if (!_dragging) return;
-    final Rect? from = _painted;
-    final bool animate = _dragFollows && from != null;
-    _finishDrag();
-    if (animate) {
-      _progress.animateTo(0, animate: false);
-      _progress.animateTo(1, animate: true);
-      _from = from;
-      _sliding = true;
-    }
-  }
-
-  void _finishDrag() {
-    _lift.animateTo(0, animate: _dragFollows);
-    setState(() {
-      _dragPoint = null;
-      _hoverId = null;
-    });
-  }
-
-  /// [id] 那一整格（Row 的直接子，不只是药丸槽）相对本 scope 的矩形，用来判断
-  /// 「停在更多上」。
-  Rect? _rectOfCell(FushiFocusId? id) {
-    if (id == null) return null;
-    final RenderObject? scope = context.findRenderObject();
-    if (scope is! RenderBox || !scope.hasSize) return null;
-    RenderObject? node = _slots[id]?.currentContext?.findRenderObject();
-    while (node != null && node.parent is! RenderFlex) {
-      node = node.parent;
-    }
-    if (node is! RenderBox || !node.attached || !node.hasSize) {
-      return _rectOf(id);
-    }
-    return node.localToGlobal(Offset.zero, ancestor: scope) & node.size;
   }
 
   /// 滑动落定：交回选中项自己的药丸。状态回调可能在 build 中途（重置进度时）
@@ -2564,8 +2236,6 @@ class _SlidingIndicatorScopeState extends State<_SlidingIndicatorScope>
     // 先摘监听再释放 _progress。
     releaseResources();
     _progress.dispose();
-    _lift.dispose();
-    _dragTick.dispose();
     super.dispose();
   }
 
@@ -2625,70 +2295,20 @@ class _SlidingIndicatorScopeState extends State<_SlidingIndicatorScope>
 
   @override
   Widget build(BuildContext context) {
-    final bool dragSelect = widget.dragTargets != null;
-    Widget child = CustomPaint(
-      painter: _SlidingIndicatorPainter(this),
-      child: widget.child,
-    );
-    if (dragSelect) {
-      // 短按仍由各目的地自己的 InkWell 拿走（横拖识别器过线前、长按识别器
-      // 超时前都不接受）。只认触摸 / 触笔：鼠标在桌面窄窗里拖动没有这个语义。
-      child = GestureDetector(
-        behavior: HitTestBehavior.translucent,
-        // 拖选是纯指针手势，不进语义树：长按识别器默认挂的 longPress 语义动作
-        // 会以 Offset.zero 回放 start/end，读屏用户「双击按住」就被静默切到
-        // 胶囊最左那一项；横向拖动识别器同理会挂 scrollLeft / scrollRight。
-        // 读屏切模块走各目的地自己的点击语义。
-        excludeFromSemantics: true,
-        supportedDevices: const <PointerDeviceKind>{
-          PointerDeviceKind.touch,
-          PointerDeviceKind.stylus,
-          PointerDeviceKind.invertedStylus,
-        },
-        // 按下即可横拖（2026-10-14 用户「像 iOS 26 标签栏一样按住直接拖过去」）：
-        // 横向位移超过触摸判定距离才接受，没过线抬手 = 点按，仍归目的地自己的
-        // InkWell；纵向手势横向分量不过线不会被吃。
-        onHorizontalDragStart: (DragStartDetails d) =>
-            _beginDrag(d.localPosition, lift: false),
-        onHorizontalDragUpdate: (DragUpdateDetails d) =>
-            _moveDrag(d.localPosition),
-        onHorizontalDragEnd: (DragEndDetails _) => _endDrag(),
-        onHorizontalDragCancel: _cancelDrag,
-        // 按住不动超过系统长按时长后再拖，同样拎起指示器（长按只服务拖选）。
-        onLongPressStart: (LongPressStartDetails d) =>
-            _beginDrag(d.localPosition, lift: true),
-        onLongPressMoveUpdate: (LongPressMoveUpdateDetails d) =>
-            _moveDrag(d.localPosition),
-        onLongPressEnd: (LongPressEndDetails _) => _endDrag(),
-        onLongPressCancel: _cancelDrag,
-        child: child,
-      );
-    }
     return _SlidingIndicatorRegistry(
       state: this,
-      sliding: _sliding || (_dragging && _dragFollows),
-      dragSelect: dragSelect,
-      dragHoverId: _dragging && _dragFollows ? _hoverId : null,
-      child: child,
+      sliding: _sliding,
+      child: CustomPaint(
+        painter: _SlidingIndicatorPainter(this),
+        child: widget.child,
+      ),
     );
   }
 }
 
-/// 长按拖选松手时，手指离开胶囊多远仍算「在胶囊里」（逻辑像素）。超出 = 取消。
-const double _kNavDragSelectSlop = 24;
-
-/// 拎起时指示器放大的比例（1 + 此值）。
-const double _kNavDragLiftScale = 0.12;
-
 class _SlidingIndicatorPainter extends CustomPainter {
   _SlidingIndicatorPainter(this.state)
-    : super(
-        repaint: Listenable.merge(<Listenable>[
-          state._progress.animation,
-          state._lift.animation,
-          state._dragTick,
-        ]),
-      );
+    : super(repaint: state._progress.animation);
 
   final _SlidingIndicatorScopeState state;
 
@@ -2696,11 +2316,6 @@ class _SlidingIndicatorPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final RenderObject? scope = state.context.findRenderObject();
     if (scope is! RenderBox || !scope.hasSize) return;
-    final Offset? drag = state._dragPoint;
-    if (drag != null) {
-      _paintDrag(canvas, scope, drag);
-      return;
-    }
     final Rect? target = state._targetIn(scope);
     if (target == null) {
       state._painted = null;
@@ -2756,115 +2371,8 @@ class _SlidingIndicatorPainter extends CustomPainter {
     return Rect.fromLTRB(left, cy - h / 2, rightEdge, cy + h / 2);
   }
 
-  /// 长按拖选中：悬停目的地的状态层 + 跟手的拎起指示器。
-  void _paintDrag(Canvas canvas, RenderBox scope, Offset drag) {
-    final Rect? hover = state._rectOf(state._hoverId);
-    if (!state._dragFollows) {
-      // 减弱动态效果：指示器不跟手（原地照常由选中项自己画），经过的目的地
-      // 改画一层 M3 悬停状态层（不透明度 8%）。跟手时的悬停反馈是被罩着的
-      // 那一项换成选中态图标（见 [_SlidingIndicatorRegistry.dragHoverId]）。
-      final Color? hoverColor = state.widget.hoverColor;
-      if (hover != null && hoverColor != null) {
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(hover, Radius.circular(hover.height / 2)),
-          Paint()..color = hoverColor.withValues(alpha: 0.08),
-        );
-      }
-      return;
-    }
-    final Rect? base = state._targetIn(scope) ?? hover ?? state._painted;
-    if (base == null) return;
-    final double halfWidth = base.width / 2;
-    final double cx = drag.dx.clamp(halfWidth, scope.size.width - halfWidth);
-    final Rect rect = Rect.fromCenter(
-      center: Offset(cx, base.center.dy),
-      width: base.width,
-      height: base.height,
-    );
-    state._painted = rect;
-    final double lift = state._lift.value.clamp(0.0, 1.0);
-    final Rect lifted = Rect.fromCenter(
-      center: rect.center,
-      width: rect.width * (1 + _kNavDragLiftScale * lift),
-      height: rect.height * (1 + _kNavDragLiftScale * lift),
-    );
-    final RRect pill = RRect.fromRectAndRadius(
-      lifted,
-      Radius.circular(lifted.height / 2),
-    );
-    if (lift > 0) {
-      canvas.drawShadow(
-        Path()..addRRect(pill),
-        const Color(0xFF000000),
-        6 * lift,
-        false,
-      );
-    }
-    canvas.drawRRect(pill, Paint()..color = state.widget.color);
-  }
-
   @override
   bool shouldRepaint(_SlidingIndicatorPainter oldDelegate) => true;
-}
-
-/// 「更多」菜单的圆角（M3E 大容器）。
-const double _kNavMenuRadius = 28;
-
-/// 「更多」菜单里的一行：图标 + 标签；当前页整行是与底栏同款的 tertiary
-/// 指示器胶囊（onTertiary 前景），其余是胶囊上的 onTertiaryContainer 色。
-class _NavMenuRow extends StatelessWidget {
-  const _NavMenuRow({
-    required this.item,
-    required this.selected,
-    required this.content,
-    required this.indicator,
-    required this.onIndicator,
-    required this.labelStyle,
-  });
-
-  final AdaptiveNavItem item;
-  final bool selected;
-  final Color content;
-  final Color indicator;
-  final Color onIndicator;
-  final TextStyle labelStyle;
-
-  @override
-  Widget build(BuildContext context) {
-    final Color foreground = selected ? onIndicator : content;
-    return Container(
-      height: 48,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: BoxDecoration(
-        color: selected ? indicator : indicator.withValues(alpha: 0),
-        borderRadius: BorderRadius.circular(24),
-      ),
-      child: Row(
-        children: <Widget>[
-          _maybeBadge(
-            item: item,
-            child: FushiIcon(
-              selected ? (item.selectedIcon ?? item.icon) : item.icon,
-              size: 24,
-              color: foreground,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Flexible(
-            child: Text(
-              item.label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: labelStyle.copyWith(
-                color: foreground,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
 }
 
 /// MD3 悬浮导航的表面（底部胶囊 / 侧边面板）：surfaceContainer 实底 + 轻阴影
@@ -2875,7 +2383,7 @@ class _NavMenuRow extends StatelessWidget {
 /// [paint] 为 false（Apple 设计系统，玻璃另画）时只是透明直通，结构不变——
 /// 设计系统切换不重挂目的地。
 /// 侧栏目的地列表的滚动容器：镂空脊下把滚动控制器交给 [_RailNotchSurfaceState]
-/// （缺口要跟着滚动走），其它样式就是普通的 [SingleChildScrollView]。
+/// （缺口要跟着滚动走），悬浮面板就是普通的 [SingleChildScrollView]。
 class _RailScrollView extends StatelessWidget {
   const _RailScrollView({required this.child});
 
@@ -2894,16 +2402,7 @@ class _FloatingNavSurface extends StatelessWidget {
     required this.child,
     this.paint = true,
     this.color,
-    this.shape,
-    this.elevated = true,
   });
-
-  /// 面板外形；null = 按 [borderRadius] 的普通圆角矩形（色脊传平滑圆角）。
-  final OutlinedBorder? shape;
-
-  /// 是否画投影。半透明底（侧栏三种样式共用的 60% surfaceContainer 色差）下投影
-  /// 会从底里透出来、看着发脏，那些调用点传 false。
-  final bool elevated;
 
   final BorderRadius borderRadius;
   final bool paint;
@@ -2923,15 +2422,13 @@ class _FloatingNavSurface extends StatelessWidget {
       color: paint && !frosted ? base : Colors.transparent,
       surfaceTintColor: Colors.transparent,
       shadowColor: colors.shadow,
-      elevation: paint && elevated && !eink ? 3 : 0,
-      shape: paint && !eink && shape != null
-          ? shape!
-          : RoundedRectangleBorder(
-              borderRadius: paint ? borderRadius : BorderRadius.zero,
-              side: paint && eink
-                  ? BorderSide(color: colors.outline)
-                  : BorderSide.none,
-            ),
+      elevation: paint && !eink ? 3 : 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: paint ? borderRadius : BorderRadius.zero,
+        side: paint && eink
+            ? BorderSide(color: colors.outline)
+            : BorderSide.none,
+      ),
       clipBehavior: paint ? Clip.antiAlias : Clip.none,
       child: Stack(
         fit: StackFit.passthrough,
@@ -2952,112 +2449,6 @@ class _FloatingNavSurface extends StatelessWidget {
           child,
         ],
       ),
-    );
-  }
-}
-
-/// MD3 悬浮底栏「更多」格：目的地多到格宽放不下标签时，超出的（按用户的模块
-/// 顺序排在后面的那些）收进这里，点开是列出它们的菜单。当前页在其中时这一格
-/// 显示为选中（药丸实底），菜单里当前项加粗带勾。独立焦点目标
-/// `nav-bar-more`，A / 回车打开菜单。
-class _NavMoreCell extends StatefulWidget {
-  const _NavMoreCell({
-    required this.items,
-    required this.overflow,
-    required this.currentIndex,
-    required this.onTap,
-    required this.cellWidth,
-  });
-
-  final List<AdaptiveNavItem> items;
-
-  /// 收进菜单的目的地序号（与 [items] 同一视觉序）。
-  final List<int> overflow;
-  final int currentIndex;
-  final ValueChanged<int> onTap;
-  final double? cellWidth;
-
-  static const FushiFocusId focusId = FushiFocusId('nav-bar-more');
-
-  @override
-  State<_NavMoreCell> createState() => _NavMoreCellState();
-}
-
-class _NavMoreCellState extends State<_NavMoreCell> {
-  Future<void> _open() async {
-    // 菜单与底栏胶囊同一套配色（2026-10-06 用户「颜色要和底部栏一致」）：
-    // tertiaryContainer 底 + onTertiaryContainer 字 / 图标，当前项是同款 tertiary
-    // 指示器胶囊（不打勾）；大圆角，从「更多」处展开。墨水屏
-    // 换成 surface 底 + 反色指示器。
-    final ColorScheme colors = Theme.of(context).colorScheme;
-    final bool eink = isEinkTheme(context);
-    final Color menuColor = eink
-        ? colors.surfaceContainer
-        : colors.tertiaryContainer;
-    final Color content = eink ? colors.onSurface : colors.onTertiaryContainer;
-    final Color indicator = eink ? colors.onSurface : colors.tertiary;
-    final Color onIndicator = eink ? colors.surface : colors.onTertiary;
-    final TextStyle labelStyle =
-        (Theme.of(context).textTheme.labelLarge ?? const TextStyle());
-    final Duration duration = fushiMotionDuration(context, FushiMotion.medium);
-    final int? picked = await showFushiMenu<int>(
-      context: context,
-      positionBuilder: fushiMenuAnchorPosition(context),
-      color: menuColor,
-      surfaceTintColor: Colors.transparent,
-      shadowColor: colors.shadow,
-      elevation: eink ? 0 : 3,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(_kNavMenuRadius),
-        side: eink ? BorderSide(color: colors.outline) : BorderSide.none,
-      ),
-      menuPadding: const EdgeInsets.symmetric(vertical: 8),
-      popUpAnimationStyle: AnimationStyle(
-        // BUG-3005：原生菜单把这条曲线用于整条 route.animation，随后会再
-        // 经 Interval 驱动尺寸与透明度；spatial 回弹超过 1 会让 Interval
-        // 断言。这里必须用保持 0..1 的 effects 弹簧。
-        curve: FushiMotion.enter,
-        duration: duration,
-        reverseCurve: FushiMotion.exit,
-        reverseDuration: fushiMotionDuration(context, FushiMotion.short),
-      ),
-      items: <PopupMenuEntry<int>>[
-        for (final int i in widget.overflow)
-          PopupMenuItem<int>(
-            value: i,
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: _NavMenuRow(
-              item: widget.items[i],
-              selected: i == widget.currentIndex,
-              content: content,
-              indicator: indicator,
-              onIndicator: onIndicator,
-              labelStyle: labelStyle,
-            ),
-          ),
-      ],
-    );
-    if (picked == null || !mounted) return;
-    if (picked != widget.currentIndex) fushiSelectionHaptic(context);
-    widget.onTap(picked);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final bool selected = widget.overflow.contains(widget.currentIndex);
-    return _NavFocusCell(
-      id: _NavMoreCell.focusId,
-      item: AdaptiveNavItem(
-        icon: FushiIcons.moreHoriz,
-        label: t.home_nav_more,
-        experimentalBadge: widget.overflow.any(
-          (int i) => widget.items[i].experimentalBadge,
-        ),
-      ),
-      selected: selected,
-      horizontal: true,
-      cellWidth: widget.cellWidth,
-      onSelect: () => unawaited(_open()),
     );
   }
 }
@@ -3149,7 +2540,7 @@ class NavRailSyncedContent extends StatelessWidget {
 
 /// rail 宽度在展开 / 收起两态之间按 M3E default spatial 弹簧过渡。
 ///
-/// 两层几何分开：**面板**（悬浮面板 / 色脊色块 / 镂空脊色块，连同 SafeArea 与
+/// 两层几何分开：**面板**（悬浮面板 / 镂空脊色块，连同 SafeArea 与
 /// 悬浮留白）按**当前宽**逐帧排版，右缘始终贴着内容区起始边一起动；面板里的
 /// **内容**（菜单钮、品牌位、目的地）经 [_RailTargetWidth] 按**目标宽**排版、
 /// 由面板裁出当前宽——展开时整行逐渐露出、收起时右侧空白收拢，过渡中不会把
@@ -3401,8 +2792,8 @@ class _GlassTabCapsule extends StatefulWidget {
     this.swipeSelect = true,
   });
 
-  /// 按住横拖让 lens 在各项间滑行、松手切过去。原型样式（模式条 / 转盘）关掉
-  /// 它：横拖归原型，否则两个横向拖动识别器在竞技场里抢同一根指针。
+  /// 按住横拖让 lens 在各项间滑行、松手切过去。胶囊里是模式条时关掉
+  /// 它：横拖归模式条，否则两个横向拖动识别器在竞技场里抢同一根指针。
   final bool swipeSelect;
 
   /// 胶囊目标宽（展开 = 可用宽减搜索圆钮，最小化 = 胶囊高）。
@@ -3669,16 +3060,10 @@ class _NavSurfaceBackdrop extends StatelessWidget {
     required this.baseColor,
     required this.child,
     this.glassBackground,
-    this.materialFill,
   });
 
   final Color baseColor;
   final Widget child;
-
-  /// MD3 下铺满整个导航区（含窗口顶部安全区）的底色；null = 不铺底。M3E 标准
-  /// 侧栏用它画与内容区的那一层色差（铺在这一层而不是侧栏面板里：面板在侧栏
-  /// 自己的 SafeArea 之内，铺不到窗口上沿）。
-  final Color? materialFill;
 
   /// 玻璃设计系统下整个替换背景槽（底栏：胶囊在前景里画，背景槽只放
   /// scroll edge 带）；null = 侧栏的 [AppleEdgeSidebarSurface]。
@@ -3694,12 +3079,8 @@ class _NavSurfaceBackdrop extends StatelessWidget {
       // 侧栏 / 窄条：macOS 27 贴边侧栏底（铺满导航区，右缘发丝线）。
       background = const AppleEdgeSidebarSurface();
     } else {
-      // MD3 导航是悬浮胶囊 / 面板，毛玻璃画在 [_FloatingNavSurface] 里，
-      // 胶囊之外不铺底；M3E 标准侧栏铺 [materialFill]。
-      final Color? fill = materialFill;
-      background = fill == null
-          ? const SizedBox.shrink()
-          : ColoredBox(color: fill);
+      // MD3 导航是悬浮胶囊 / 面板 / 镂空脊，底色与毛玻璃画在各自的面里，之外不铺底。
+      background = const SizedBox.shrink();
     }
     // 不裁剪：底栏的 scroll edge 带要伸出导航区上沿画到内容上（Scaffold 先画
     // body 后画 bottomNavigationBar）。其余背景都在盒内，裁不裁没有区别。
@@ -3729,7 +3110,6 @@ class _NavFocusCell extends StatefulWidget {
     this.extended = true,
     this.iconOnly = false,
     this.cellWidth,
-    this.glassOwnLens = false,
     this.railShape,
     this.order = 0,
     this.railDense = false,
@@ -3749,9 +3129,6 @@ class _NavFocusCell extends StatefulWidget {
 
   /// MD3 侧栏选中形状（见 [AdaptiveNavItem.railShape]）；底栏不读。
   final RoundedPolygon? railShape;
-
-  /// Apple 转盘胶囊的固定格：自己画选中 lens（胶囊的统一 lens 只在平铺时画）。
-  final bool glassOwnLens;
 
   /// 侧栏是否展开（见 [_MaterialNavCluster.extended]）。
   final bool extended;
@@ -3799,10 +3176,6 @@ class _NavFocusCellState extends State<_NavFocusCell> {
       context,
     );
     final _SlidingIndicatorScopeState? slider = registry?.state;
-    final bool dragSelect = registry?.dragSelect ?? false;
-    // 跟手拖选中：被拎起的指示器罩着的那一项临时画成选中态（只是外观）。
-    final FushiFocusId? dragHover = registry?.dragHoverId;
-    final bool looksSelected = dragHover == null ? selected : dragHover == id;
     if (!identical(slider, _slider)) {
       _slider?.unregister(id, _indicatorKey);
       _slider = slider;
@@ -3816,7 +3189,7 @@ class _NavFocusCellState extends State<_NavFocusCell> {
     );
     Widget tile = _FushiNavTile(
       item: item,
-      selected: looksSelected,
+      selected: selected,
       horizontal: horizontal,
       extended: extended,
       iconOnly: iconOnly,
@@ -3824,7 +3197,6 @@ class _NavFocusCellState extends State<_NavFocusCell> {
       compactLabel: metrics.compact,
       indicatorKey: _indicatorKey,
       glyphKey: _glyphKey,
-      glassOwnLens: widget.glassOwnLens,
       railShape: widget.railShape,
       railDense: widget.railDense,
     );
@@ -3846,26 +3218,19 @@ class _NavFocusCellState extends State<_NavFocusCell> {
         child: FushiTooltip(
           message: item.label,
           excludeFromSemantics: true,
-          // 底栏启用了长按拖选时长按归拖选（tooltip 的长按识别器在更深处、
-          // 会先赢）；悬停 tooltip 不受影响，名称仍在语义里。
-          triggerMode: dragSelect ? TooltipTriggerMode.manual : null,
           child: tile,
         ),
       );
     } else if (metrics.compact) {
       // 窄格里的标签可能被省略，用 tooltip 补出完整名称（长按 / 悬停可见）。
-      tile = FushiTooltip(
-        message: item.label,
-        triggerMode: dragSelect ? TooltipTriggerMode.manual : null,
-        child: tile,
-      );
+      tile = FushiTooltip(message: item.label, child: tile);
     }
     // MD3 展开 rail 的行靠起始边（药丸包住图标 + 文字），其余居中。
     final bool materialRailRow = !glassDesign && !horizontal && extended;
     // 玻璃：按压反馈与选中态都是中性灰填充，桌面侧栏行悬停给一层最浅的
     // systemFill（macOS 源列表的 hover）；不画 MD 涟漪。
     final Color glassHover = appleColorsOf(context).tertiaryFill;
-    // 重设计侧栏（镂空脊 / 色脊）：选中由镂空 / 色脊自己表达，状态层照设计稿
+    // 镂空脊侧栏：选中由镂空自己表达，状态层照设计稿
     // 只是图标槽上的一枚圆（前景色 14%），选中项不画，也不画涟漪——整行的灰色
     // 药丸会叠在镂空上露出一截圆头，切换时涟漪还会跟着刚到的镂空一起露出来。
     final _RailLook? railLook = horizontal || glassDesign
@@ -4044,7 +3409,6 @@ class _FushiNavTile extends StatelessWidget {
     this.compactLabel = false,
     this.indicatorKey,
     this.glyphKey,
-    this.glassOwnLens = false,
     this.railShape,
     this.railDense = false,
   });
@@ -4057,10 +3421,6 @@ class _FushiNavTile extends StatelessWidget {
 
   /// MD3 侧栏选中形状（收起格 52、展开行图标后 40）。
   final RoundedPolygon? railShape;
-
-  /// Apple 底栏胶囊里的格自己画选中 lens（拇指转盘的固定格；平铺时 lens 由
-  /// [_GlassTabCapsule] 统一画）。
-  final bool glassOwnLens;
 
   /// 底栏（图标在上、小字在下）还是侧栏行。
   final bool horizontal;
@@ -4091,8 +3451,7 @@ class _FushiNavTile extends StatelessWidget {
     // 演示 indicatorColor = label@20%，参照 Niratan 的选中 pill 不着强调色）+
     // 一圈细高光边 + 柔和投影；强调色只落在选中项的图标与文字上。系统降低透明度
     // 时实色高一阶底、无高光。侧栏行仍是强调色实底源列表选中行（Niratan 同）。
-    // 实色 / 玻璃两档的 lens 取值与拇指转盘、相机模式条同一份
-    // （[NavOverflowPalette]）。
+    // 实色 / 玻璃两档的 lens 取值与相机模式条同一份（[NavOverflowPalette]）。
     final NavOverflowPalette lens = NavOverflowPalette.of(context);
     final Color tabFg = selected ? apple.accent : apple.label;
     final Color lensFill = selected
@@ -4107,7 +3466,9 @@ class _FushiNavTile extends StatelessWidget {
       item: item,
       child: FushiIcon(icon, size: size, color: color ?? fg),
     );
-    if (horizontal && iconOnly) {
+    if (horizontal) {
+      // Apple 底栏里由这里画的只有纯图标的圆（搜索圆钮 / 最小化圆）；胶囊里的
+      // 目的地由相机模式条画。
       const double extent =
           kGlassNavBarCapsuleHeight - 2 * _kGlassNavBarInnerPadding;
       return FushiTooltip(
@@ -4127,43 +3488,6 @@ class _FushiNavTile extends StatelessWidget {
               border: lensRim,
               boxShadow: lensShadow,
             ),
-            child: glyph(24, color: tabFg),
-          ),
-        ),
-      );
-    }
-    if (horizontal) {
-      // 胶囊里的格不画自己的选中气泡：选中 lens 由 [_GlassTabCapsule] 统一画
-      // （能在项间滑行 / 拖动、按下化成液态透镜）。
-      //
-      // 底栏纯图标（与 MD3 底栏同一规则，用户 2026-10-12「底部栏跟安卓一样文字
-      // 也去掉」）：文字只进 tooltip 与无障碍语义，不再画在图标下面。
-      //
-      // 拇指转盘的固定格（[glassOwnLens]）：胶囊的统一 lens 按整枚胶囊格数
-      // 等分对齐、与「固定格 + 旋钮」对不上，改由格自己画同款 lens（实色档高
-      // 一阶底 / 玻璃档透明 + 细高光边 + 柔和投影，[NavOverflowPalette] 同一
-      // 份），选中换格时随 [duration] 淡入淡出。
-      const double cellHeight =
-          kGlassNavBarCapsuleHeight - 2 * _kGlassNavBarInnerPadding;
-      return FushiTooltip(
-        message: item.label,
-        child: Semantics(
-          label: item.label,
-          selected: selected,
-          child: AnimatedContainer(
-            duration: duration,
-            curve: FushiMotion.standard,
-            width: double.infinity,
-            height: cellHeight,
-            alignment: Alignment.center,
-            decoration: glassOwnLens
-                ? BoxDecoration(
-                    color: lensFill,
-                    borderRadius: BorderRadius.circular(cellHeight / 2),
-                    border: lensRim,
-                    boxShadow: lensShadow,
-                  )
-                : null,
             child: glyph(24, color: tabFg),
           ),
         ),
@@ -4436,8 +3760,7 @@ class _FushiNavTile extends StatelessWidget {
     // eink：选中药丸的 secondaryContainer == 页面底色，选中项只剩图标实心/线框
     // 之差；改反色药丸（segmentedButtonTheme / chipTheme 同一套处理）。
     final bool eink = isEinkTheme(context);
-    // 滑动指示器正在项间滑：本格药丸先不填色，只留那一枚滑块。
-    // 墨滴正在项间滑（或被拎起拖动）：本格多边形先不画，落定后由圆变出来。
+    // 墨滴正在项间滑：本格多边形先不画，落定后由圆变出来。
     final bool sliding =
         _SlidingIndicatorScope.maybeOf(context)?.sliding ?? false;
     final Color indicatorColor =

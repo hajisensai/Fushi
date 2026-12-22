@@ -16,7 +16,6 @@ import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
 // 在线封面请求头定义在歌词动画框架的封面工具里（样式不 import 页面文件），这里转出给页面用。
 export 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_cover.dart'
     show kMusicCoverRequestHeaders;
-import 'package:fushi/src/pages/implementations/music/music_disc_face.dart';
 import 'package:fushi/src/utils/components/fushi_generated_cover.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -271,17 +270,6 @@ class MusicCover extends StatelessWidget {
   }
 }
 
-/// 专辑盘面扫描图（[MusicDiscArtIndex] 认出的本地文件）画进唱片色块
-/// （[FushiCoverBlock.disc]）的唱片：[MusicDiscFace] 按量出的印刷区对正、轮毂
-/// 透明，自带投影（原型 `.dc`：`0 10px 26px rgba(0,0,0,.55)`；投影在轮毂处裁掉，
-/// 所以不能由色块画整圆投影）。
-Widget musicDiscArtImage(String path) => MusicDiscFace(
-  path: path,
-  shadows: const <BoxShadow>[
-    BoxShadow(color: Color(0x8C000000), offset: Offset(0, 10), blurRadius: 26),
-  ],
-);
-
 /// [MusicCover] 同一套来源规则下的封面 provider（取色用，[size] 同显示尺寸）：
 /// `http(s)://` 走 [musicRemoteCoverProvider]（磁盘缓存），本地文件走 [FileImage]；没有封面文件时
 /// 用 [embeddedFromPath] 的内嵌封面（[MusicEmbeddedCoverImage]）；都没有返回 null。
@@ -322,8 +310,7 @@ ImageProvider? musicCoverImageProvider(
   return ResizeImage.resizeIfNeeded(width, null, FileImage(File(file)));
 }
 
-/// 专辑有没有封面来源（目录 / 缓存封面文件，或曲目内嵌封面）。没有时色块不放
-/// [MusicCover]，交给色块画生成封面（与块底同一色相，设计稿 M2）。
+/// 专辑有没有封面来源（目录 / 缓存封面文件，或曲目内嵌封面）。
 bool musicHasCoverSource(String? coverPath, String? embeddedFromPath) =>
     (coverPath != null && coverPath.isNotEmpty) || embeddedFromPath != null;
 

@@ -139,10 +139,6 @@ extension _ReaderHistoryBooks on _ReaderFushiHistoryPageState {
         tags: _srtBookTags(book.uid),
         // BUG-990：两阶段下载末段卡已变 SRT 卡但有声书包仍在下 → 继续显示加载覆盖层。
         loadingOverlay: _landedDownloadOverlay(book.bookKey),
-        byline: srtItem.author,
-        // 刮削过的点卡先进详情页（[_activateSrtCard]），首块不画「继续」按钮外观。
-        continuesOnTap: _itemScrapeKeyForSrt(book) == null,
-        series: _itemSeriesMetaFor(_itemScrapeKeyForSrt(book)),
       ),
     );
   }

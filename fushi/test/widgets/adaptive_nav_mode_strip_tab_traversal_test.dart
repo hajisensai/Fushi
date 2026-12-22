@@ -5,11 +5,10 @@ import 'package:fushi/src/focus/fushi_focus_target.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_navigation.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/adaptive/nav_bar_style.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:material_ui/material_ui.dart';
 
-// Android app_smoke（Pixel 6 窄屏，MD3 悬浮底栏 + 出厂默认「相机模式条」）的
+// Android app_smoke（Pixel 6 窄屏，MD3 悬浮底栏的相机模式条）的
 // 焦点陷阱复现：胶囊里 9 个目的地放不下（9 × 52 > 胶囊宽），条带溢出的格子
 // 摆在胶囊右侧、与查词 FAB 同一列；焦点停到哪格条带就滚到哪格。底栏只有一个
 // 阅读顺序（几何）遍历组时，FAB 在 Tab 序里的名次随条带滚动位置变化——焦点在
@@ -33,7 +32,8 @@ void main() {
   ];
   const int searchIndex = 7;
 
-  /// 胶囊目的地 + FAB 的焦点 id（按视觉顺序，不含查词本身的 `nav-bar-7`）。
+  /// 期望的底栏视觉顺序：胶囊目的地 + FAB 的焦点 id（不含查词本身的 `nav-bar-7`）。
+  /// 条带的溢出格摆在胶囊外（与 FAB 同列），静止几何不代表视觉顺序，按结构给出。
   /// Apple 设计系统里查词是胶囊旁的圆钮，焦点 id 仍是 `nav-bar-<序号>`。
   List<String> barIds({required bool reversed, bool glass = false}) {
     final int search = reversed ? items.length - 1 - searchIndex : searchIndex;
@@ -45,46 +45,11 @@ void main() {
     return reversed ? <String>[fab, ...capsule] : <String>[...capsule, fab];
   }
 
-  /// 期望的底栏视觉顺序。相机模式条的溢出格摆在胶囊外（与 FAB 同列），静止
-  /// 几何不代表视觉顺序，按结构给出；平铺样式不滚动，按静止时的横坐标排
-  /// （放不下的目的地收进「更多」，`nav-bar-more` 也是一站）。
-  List<String> expectedBarOrder(
-    WidgetTester tester, {
-    required AdaptiveNavBarStyle style,
-    required bool reversed,
-    bool glass = false,
-  }) {
-    if (style == AdaptiveNavBarStyle.modeStrip) {
-      return barIds(reversed: reversed, glass: glass);
-    }
-    final List<FushiFocusTarget> targets = tester
-        .widgetList<FushiFocusTarget>(
-          find.descendant(
-            of: find.byKey(fushiMaterialNavKey),
-            matching: find.byType(FushiFocusTarget),
-          ),
-        )
-        .where((FushiFocusTarget t) => t.id.value.startsWith('nav-bar-'))
-        .toList();
-    double x(FushiFocusTarget t) => tester
-        .getCenter(
-          find.byWidgetPredicate(
-            (Widget w) => w is FushiFocusTarget && w.id == t.id,
-          ),
-        )
-        .dx;
-    targets.sort(
-      (FushiFocusTarget a, FushiFocusTarget b) => x(a).compareTo(x(b)),
-    );
-    return <String>[for (final FushiFocusTarget t in targets) t.id.value];
-  }
-
   /// 按首页 `_buildMobileLayout` 的组装方式泵出 Pixel 6 宽度（411dp）的壳：
   /// FushiFocusRoot 包在 Navigator 外（与 app 同构），正文顶部一排按钮，底栏
   /// 套 FocusTraversalGroup。[reversed] 对应「反转底栏方向」。
   Future<ValueNotifier<int>> pumpShell(
     WidgetTester tester, {
-    required AdaptiveNavBarStyle style,
     required bool reversed,
     bool glass = false,
   }) async {
@@ -135,7 +100,6 @@ void main() {
                     glassSearchIndex: search,
                     showLabels: false,
                     searchLeading: reversed,
-                    barStyle: style,
                   ),
                 ),
           ),
@@ -180,25 +144,15 @@ void main() {
     return seen;
   }
 
-  for (final (AdaptiveNavBarStyle style, bool glass)
-      in <(AdaptiveNavBarStyle, bool)>[
-        (AdaptiveNavBarStyle.modeStrip, false),
-        (AdaptiveNavBarStyle.flat, false),
-        (AdaptiveNavBarStyle.modeStrip, true),
-      ]) {
+  for (final bool glass in <bool>[false, true]) {
     for (final bool reversed in <bool>[false, true]) {
       final String name =
-          '${glass ? 'Apple' : 'MD3'} ${style.name} / 反转${reversed ? '开' : '关'}';
+          '${glass ? 'Apple' : 'MD3'} / 反转${reversed ? '开' : '关'}';
       testWidgets('$name：Tab 一圈按视觉顺序走遍底栏全部目的地（含当前项之前的）', (
         WidgetTester tester,
       ) async {
-        await pumpShell(tester, style: style, reversed: reversed, glass: glass);
-        final List<String> expected = expectedBarOrder(
-          tester,
-          style: style,
-          reversed: reversed,
-          glass: glass,
-        );
+        await pumpShell(tester, reversed: reversed, glass: glass);
+        final List<String> expected = barIds(reversed: reversed, glass: glass);
         final FushiFocusController controller = controllerOf(tester);
         // 从正文最后一个按钮出发：下一步进底栏，走完底栏再回到正文。
         expect(controller.requestById(FushiFocusId(expected.first)), isTrue);
@@ -223,13 +177,8 @@ void main() {
       testWidgets('$name：Shift+Tab 反向也能回到当前项之前的目的地', (
         WidgetTester tester,
       ) async {
-        await pumpShell(tester, style: style, reversed: reversed, glass: glass);
-        final List<String> expected = expectedBarOrder(
-          tester,
-          style: style,
-          reversed: reversed,
-          glass: glass,
-        );
+        await pumpShell(tester, reversed: reversed, glass: glass);
+        final List<String> expected = barIds(reversed: reversed, glass: glass);
         final FushiFocusController controller = controllerOf(tester);
         expect(controller.requestById(FushiFocusId(expected.last)), isTrue);
         await tester.pumpAndSettle();

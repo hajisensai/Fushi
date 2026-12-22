@@ -241,10 +241,10 @@ void main() {
     });
   });
 
-  group('MD3 悬浮底栏放不下时的「更多」', () {
+  group('MD3 悬浮底栏放不下时的相机模式条', () {
     // 手机常见的 7 个 tab（首页 / 书架 / 漫画 / 视频 / 浏览 / 查词 / 设置），
-    // 纯图标在 320 宽（最窄手机）放不下：关闭反转时首页一侧全显示、末尾收进
-    // 最右的「更多」；开启反转时镜像——首页一侧仍全显示（在最右），「更多」在最左紧挨查词 FAB。
+    // 在 320 宽（最窄手机）一屏放不下：条带横拨着看，不收进「更多」，全部目的地都
+    // 在条里；反转时整条镜像。
     const List<AdaptiveNavItem> seven = <AdaptiveNavItem>[
       AdaptiveNavItem(icon: Icons.home_outlined, label: '首页'),
       AdaptiveNavItem(icon: Icons.menu_book_outlined, label: '书架'),
@@ -291,84 +291,60 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('反转关：「更多」在胶囊最右，首页在最左', (WidgetTester tester) async {
-      await pumpSeven(tester, reversed: false);
-      final Finder more = target('nav-bar-more');
-      expect(more, findsOneWidget, reason: '7 个 tab 在手机宽度下需要「更多」');
-      final double moreX = centerX(tester, more);
-      final double homeX = centerX(tester, target('nav-bar-0'));
-      final double fabX = centerX(tester, target('nav-bar-fab'));
-      expect(homeX, lessThan(moreX));
-      expect(moreX, lessThan(fabX));
-    });
-
-    testWidgets('反转开：「更多」在最左紧挨查词 FAB，首页在最右', (WidgetTester tester) async {
-      await pumpSeven(tester, reversed: true);
-      final Finder more = target('nav-bar-more');
-      expect(more, findsOneWidget);
-      final double moreX = centerX(tester, more);
-      final double fabX = centerX(tester, target('nav-bar-fab'));
-      final Finder home = target('nav-bar-${seven.length - 1}');
-      expect(home, findsOneWidget, reason: '首页一侧应完整显示，不被收进「更多」');
-      final double homeX = centerX(tester, home);
-      expect(fabX, lessThan(moreX));
-      expect(moreX, lessThan(homeX));
-      // 「更多」左边除了 FAB 不再有别的目的地。
-      for (int i = 0; i < seven.length; i++) {
-        final Finder cell = target('nav-bar-$i');
-        if (cell.evaluate().isEmpty) continue;
-        expect(centerX(tester, cell), greaterThan(moreX), reason: 'nav-bar-$i');
-      }
-    });
-
-    /// 胶囊里实际显示的目的地标签（按原始顺序，不含「更多」与 FAB）。
-    Set<String> shownLabels(WidgetTester tester, {required bool reversed}) =>
-        <String>{
-          for (int v = 0; v < seven.length; v++)
-            if (target('nav-bar-$v').evaluate().isNotEmpty)
-              (reversed ? seven.reversed.toList() : seven)[v].label,
-        };
-
-    Future<List<String>> moreMenuLabels(WidgetTester tester) async {
-      await tester.tap(target('nav-bar-more'));
-      await tester.pumpAndSettle();
-      final List<String> labels = <String>[
-        for (final Element e
-            in find
-                .byWidgetPredicate((Widget w) => w is PopupMenuItem<int>)
-                .evaluate())
-          for (final Text text
-              in find
-                  .descendant(
-                    of: find.byWidget(e.widget),
-                    matching: find.byType(Text),
-                  )
-                  .evaluate()
-                  .map((Element t) => t.widget as Text))
-            text.data!,
-      ];
-      // 关掉菜单，免得下一次 pump 复用同一个 Navigator 时菜单还挂着。
-      await tester.tapAt(const Offset(5, 5));
-      await tester.pumpAndSettle();
-      return labels;
+    /// 条里的目的地标签（不含查词 FAB），按视觉从左到右排。
+    List<String> stripOrder(WidgetTester tester, {required bool reversed}) {
+      final List<AdaptiveNavItem> display = reversed
+          ? seven.reversed.toList()
+          : seven;
+      final List<MapEntry<String, double>> xs =
+          <MapEntry<String, double>>[
+            for (int v = 0; v < display.length; v++)
+              if (target('nav-bar-$v').evaluate().isNotEmpty)
+                MapEntry<String, double>(
+                  display[v].label,
+                  centerX(tester, target('nav-bar-$v')),
+                ),
+          ]..sort(
+            (MapEntry<String, double> a, MapEntry<String, double> b) =>
+                a.value.compareTo(b.value),
+          );
+      return <String>[for (final MapEntry<String, double> e in xs) e.key];
     }
 
-    testWidgets('反转开关两种状态显示同一批目的地，「更多」菜单都按用户顺序列出', (WidgetTester tester) async {
+    testWidgets('反转关：六个目的地都在条里按用户顺序排，FAB 在右', (WidgetTester tester) async {
       await pumpSeven(tester, reversed: false);
-      final Set<String> shownOff = shownLabels(tester, reversed: false);
-      final List<String> menuOff = await moreMenuLabels(tester);
+      expect(stripOrder(tester, reversed: false), <String>[
+        '首页',
+        '书架',
+        '漫画',
+        '视频',
+        '浏览',
+        '设置',
+      ]);
+      expect(
+        centerX(tester, target('nav-bar-0')),
+        lessThan(centerX(tester, target('nav-bar-fab'))),
+        reason: '当前页（首页）在 FAB 左边',
+      );
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('反转开：同一批目的地倒序，FAB 在左', (WidgetTester tester) async {
       await pumpSeven(tester, reversed: true);
-      final Set<String> shownOn = shownLabels(tester, reversed: true);
-      final List<String> menuOn = await moreMenuLabels(tester);
-      expect(menuOff, isNotEmpty);
-      expect(shownOn, shownOff);
-      expect(menuOn, menuOff);
-      // 菜单是用户顺序（[seven] 的子序列）。
-      final List<String> userOrder = <String>[
-        for (final AdaptiveNavItem item in seven)
-          if (menuOff.contains(item.label)) item.label,
-      ];
-      expect(menuOff, userOrder);
+      expect(stripOrder(tester, reversed: true), <String>[
+        '设置',
+        '浏览',
+        '视频',
+        '漫画',
+        '书架',
+        '首页',
+      ]);
+      expect(
+        centerX(tester, target('nav-bar-fab')),
+        lessThan(centerX(tester, target('nav-bar-${seven.length - 1}'))),
+        reason: '当前页（首页）在 FAB 右边',
+      );
+      expect(tester.takeException(), isNull);
     });
   });
 

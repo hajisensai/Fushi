@@ -340,7 +340,7 @@ class ImportGuideBlock extends StatelessWidget {
             constraints: BoxConstraints(minHeight: minHeight),
             decoration: ShapeDecoration(
               color: colors.container,
-              shape: fushiCoverBlockShape(context, FushiCoverBlockSize.regular),
+              shape: fushiCoverBlockShape(FushiCoverBlockSize.regular),
               shadows: lifted
                   ? fushiCoverBlockShadows(FushiCoverBlockSize.regular)
                   : const <BoxShadow>[],
@@ -571,10 +571,7 @@ class ImportMethodBlock extends StatelessWidget {
                 focusId: FushiFocusId('import-method-${method.id}'),
                 onTap: interactive ? onTap : null,
                 color: colors.container,
-                shape: fushiCoverBlockShape(
-                  context,
-                  FushiCoverBlockSize.regular,
-                ),
+                shape: fushiCoverBlockShape(FushiCoverBlockSize.regular),
                 borderRadius: BorderRadius.circular(radius),
                 padding: EdgeInsets.zero,
                 child: ConstrainedBox(

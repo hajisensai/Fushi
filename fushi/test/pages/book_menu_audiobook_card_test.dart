@@ -18,7 +18,6 @@ import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/book_stream_overrides.dart';
 import '../helpers/test_platform_services.dart';
-import '../helpers/shell_layout.dart';
 import '../helpers/shortcut_scope.dart';
 
 /// BUG-5827：书配上音频后，书架上那本书的卡变成有声书卡（配对 `srt_books` 行），它的
@@ -137,7 +136,7 @@ void main() {
     child: TranslationProvider(
       child: withShortcutScope(
         MaterialApp(
-          theme: gridShellTheme(),
+          theme: ThemeData(),
           home: Scaffold(
             body: ReaderFushiHistoryPage(
               remoteBookSourcesLoader: () async => const <RemoteBookClient>[],

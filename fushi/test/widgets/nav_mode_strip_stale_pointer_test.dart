@@ -4,7 +4,6 @@ import 'package:flutter/gestures.dart' show PointerHoverEvent;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_navigation.dart';
-import 'package:fushi/src/utils/adaptive/nav_bar_style.dart';
 import 'package:fushi/src/utils/adaptive/nav_overflow/nav_mode_strip_bar.dart';
 import 'package:fushi/src/utils/adaptive/nav_overflow/nav_overflow_spec.dart';
 import 'package:fushi/src/utils/misc/stale_pointer_guard.dart';
@@ -50,7 +49,6 @@ Future<ValueNotifier<int>> _pumpHost(WidgetTester tester) async {
                   AdaptiveNavItem(icon: _icons[i], label: 'M$i'),
               ],
               showLabels: false,
-              barStyle: AdaptiveNavBarStyle.modeStrip,
             ),
           ),
         ),

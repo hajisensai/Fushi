@@ -8,8 +8,6 @@ import 'package:flutter/rendering.dart' show SliverConstraints;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show pageTitleStyleOf;
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
     show FushiTopFadeScrim, kFushiTopFadeExtent, kFushiTopScrimOverlayOpacity;
@@ -185,14 +183,13 @@ double _appleActionsBudget(
 bool _isDesktopBar(BuildContext context) => fushiAppleUsesMacMetrics(context);
 
 /// 玻璃顶栏的默认标题字阶：iOS 导航栏 17 / macOS 工具栏 15 semibold，与
-/// [fushiAppleInlineTitleStyle] 同一出厂字阶；它是页面的顶部标题，叠上用户的
-/// 页面标题样式（拍板台 DN2p82rNPg，[fushiPageTitleTextStyle]）。
+/// [fushiAppleInlineTitleStyle] 同一字阶。
 TextStyle _glassTitleStyle(BuildContext context) =>
     fushiPageTitleTextStyle(context, fushiAppleInlineTitleStyle(context));
 
 /// MD3 顶栏（[AppBar] / 小号 [SliverAppBar]）的默认标题字阶：M3 出厂的
-/// titleLarge，叠上用户的页面标题样式（拍板台 DN2p82rNPg）。不进主题的
-/// `appBarTheme.titleTextStyle`：那会盖掉 medium / large 展开态大标题（BUG-3039）。
+/// titleLarge、页面标题色。不进主题的 `appBarTheme.titleTextStyle`：那会盖掉
+/// medium / large 展开态大标题（BUG-3039）。
 TextStyle _md3BarTitleStyle(BuildContext context) => fushiPageTitleTextStyle(
   context,
   Theme.of(context).textTheme.titleLarge ?? const TextStyle(),
@@ -1175,8 +1172,8 @@ class _FushiMastheadBarTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool compact = fushiMastheadCompact(context);
-    // 与页头大字收起态同一字号，跟着用户的页面标题字号比例走（拍板台 DN2p82rNPg）。
-    final double size = pageTitleStyleOf(context).scaleFont(compact ? 28 : 36);
+    // 与页头大字收起态同一字号。
+    final double size = compact ? 28 : 36;
     final TextStyle base = fushiMastheadTitleStyle(
       context,
       compact: compact,
@@ -1710,8 +1707,7 @@ class FushiSliverAppBar extends StatelessWidget {
 const double _kAppleLargeTitleBand = 52;
 const double _kAppleLargeTitleBandDesktop = 44;
 
-/// 大标题字阶：iOS 34 bold、桌面 26 bold（label 色），叠上用户的页面标题样式
-/// （字号比例 / 粗细 / 颜色，拍板台 DN2p82rNPg）。
+/// 大标题字阶：iOS 34 bold、桌面 26 bold（label 色）。
 TextStyle _glassLargeTitleStyle(BuildContext context) {
   final bool desktop = _isDesktopBar(context);
   return fushiPageTitleTextStyle(
@@ -1725,7 +1721,7 @@ TextStyle _glassLargeTitleStyle(BuildContext context) {
   );
 }
 
-/// MD3 外壳大标题行的展开态字阶：headlineMedium 加粗，叠上用户的页面标题样式。
+/// MD3 外壳大标题行的展开态字阶：headlineMedium 加粗。
 TextStyle _md3ShellLargeTitleStyle(BuildContext context, ThemeData theme) {
   return fushiPageTitleTextStyle(
     context,
@@ -1735,8 +1731,7 @@ TextStyle _md3ShellLargeTitleStyle(BuildContext context, ThemeData theme) {
   );
 }
 
-/// 大标题收起后的内联小标题：出厂 17 semibold、居中（两端一致），与大标题同一
-/// 份用户页面标题样式（拍板台 DN2p82rNPg）：展开 / 收起一起缩，比例不变。
+/// 大标题收起后的内联小标题：17 semibold、居中（两端一致）。
 TextStyle _glassInlineTitleStyle(BuildContext context) {
   return fushiPageTitleTextStyle(
     context,
@@ -2083,7 +2078,6 @@ class FushiShellLargeTitleBar extends StatelessWidget {
     final TextStyle largeStyle = apple
         ? _glassLargeTitleStyle(context)
         // M3E Emphasized 字阶：展开态大标题加粗。
-        // 叠上用户的页面标题样式（字号比例 / 粗细 / 颜色）。
         : _md3ShellLargeTitleStyle(context, theme);
     final TextStyle smallStyle = apple
         ? _glassInlineTitleStyle(context)

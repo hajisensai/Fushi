@@ -1,7 +1,7 @@
 // 游戏「游玩状态」的外显（文案 + 色点），游戏库 / 游戏首页（两套版面）/ 详情 / 条目
 // 菜单共用。单独成叶子文件：首页的 Apple 版面要用它，而 `games_library_page.dart`
 // 在 lib/ 的大 import 环里（`test/build/import_cycle_guard_test.dart`）。
-// `games_library_page.dart` 与 `galgame_home_blocks.dart` 原样 re-export。
+// `games_library_page.dart` 原样 re-export。
 
 import 'package:material_ui/material_ui.dart';
 

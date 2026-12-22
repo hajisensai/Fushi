@@ -106,7 +106,7 @@ class _WorkKindsBadgeOverlayState extends State<WorkKindsBadgeOverlay> {
         ? snapshot.otherGroupsForCollection(series.id)
         : snapshot.otherGroupsFor(self);
     if (groups.isEmpty) return widget.child;
-    // 角标落在封面右上角：书架网格格子有内边距，色块布局为 0。
+    // 角标落在封面右上角：书架网格格子有内边距。
     final double inset = ShelfGridCellInset.of(context, 0) + 6;
     return Stack(
       children: <Widget>[

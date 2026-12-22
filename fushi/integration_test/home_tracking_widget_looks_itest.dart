@@ -1,5 +1,5 @@
 // 首页「追踪」小组件（HomeWidgetKind.tracking）：最近同步 / 发送失败 / 发送中三种状态，
-// 在 MD3 分区卡、海报色块与 Apple 玻璃三种外观下按 1×1 … 6×2 抓真像素。
+// 在 MD3 与 Apple 玻璃两种外观下按 1×1 … 6×2 抓真像素。
 // 数据是隔离库里现写的：两个假站点（不发网络请求）、五部带封面的视频、
 // Activity 日志与待发队列。
 //
@@ -20,7 +20,6 @@ import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show FushiGlassMaterial;
-import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_repository.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
@@ -326,22 +325,19 @@ void main() {
         HomeWidgetSize(2, 2),
         HomeWidgetSize(6, 2),
       ];
-      for (final (String look, String design, ShellContentLayout layout)
-          in <(String, String, ShellContentLayout)>[
-            ('md3-card', 'material', ShellContentLayout.grid),
-            ('md3-poster', 'material', ShellContentLayout.collage),
-            ('apple', 'glass', ShellContentLayout.grid),
-          ]) {
+      for (final (String look, String design) in <(String, String)>[
+        ('md3', 'material'),
+        ('apple', 'glass'),
+      ]) {
         await appModel.themeNotifier.designSystemPreference.setDesignSystem(
           design,
         );
         await appModel.themeNotifier.designSystemPreference.setGlassMaterial(
           FushiGlassMaterial.off,
         );
-        await appModel.themeNotifier.setShellContentLayout(layout);
 
         await _queue(appModel, const <(String, _Show, int, String?)>[]);
-        for (final HomeWidgetSize size in look == 'md3-card' ? all : few) {
+        for (final HomeWidgetSize size in look == 'md3' ? all : few) {
           await capture('synced', look, size);
         }
 
@@ -364,9 +360,6 @@ void main() {
 
       await appModel.themeNotifier.designSystemPreference.setDesignSystem(
         'auto',
-      );
-      await appModel.themeNotifier.setShellContentLayout(
-        ShellContentLayout.grid,
       );
       _log('feed shots: $feedShots');
       _log('errors: ${errors.length}');

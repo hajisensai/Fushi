@@ -190,7 +190,7 @@ void main() {
     }
   }
 
-  testWidgets('MD3 底栏：状态层裁到指示器药丸', (WidgetTester tester) async {
+  testWidgets('MD3 平铺底栏（副屏伴屏）：状态层裁到指示器药丸', (WidgetTester tester) async {
     tester.view.physicalSize = const Size(400, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -205,6 +205,7 @@ void main() {
                 currentIndex: 2,
                 onTap: (_) {},
                 items: items,
+                fixedCells: true,
               ),
             ),
           ),

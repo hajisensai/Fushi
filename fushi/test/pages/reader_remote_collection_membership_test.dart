@@ -20,7 +20,6 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
-import '../helpers/shell_layout.dart';
 import '../helpers/shortcut_scope.dart';
 import '../helpers/book_stream_overrides.dart';
 
@@ -89,7 +88,7 @@ void main() {
     child: TranslationProvider(
       child: withShortcutScope(
         MaterialApp(
-          theme: gridShellTheme(),
+          theme: ThemeData(),
           builder: (BuildContext context, Widget? child) =>
               child ?? const SizedBox.shrink(),
           home: Scaffold(

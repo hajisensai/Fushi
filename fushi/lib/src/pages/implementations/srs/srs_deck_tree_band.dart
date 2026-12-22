@@ -116,7 +116,6 @@ class _DeckBandGroup extends StatelessWidget {
       decoration: ShapeDecoration(
         color: colors.container,
         shape: shellShape(
-          context,
           const BorderRadius.all(Radius.circular(_kDeckBandRadius)),
         ),
         shadows: fushiCoverBlockShadows(FushiCoverBlockSize.half),

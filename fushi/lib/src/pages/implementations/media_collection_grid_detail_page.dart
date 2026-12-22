@@ -12,28 +12,16 @@ import 'package:fushi/src/media/collections/collection_art_scrape.dart';
 import 'package:fushi/src/media/collections/collection_ai_order.dart'
     show CollectionAiClientFactory;
 import 'package:fushi/src/media/collections/collection_detail_hero.dart';
-import 'package:fushi/src/media/collections/collection_drag.dart'
-    show LibraryDragReorderScope, LibraryReorderCell;
 import 'package:fushi/src/media/collections/collection_tag_row.dart';
 import 'package:fushi/src/media/detail/media_detail_kit.dart';
 import 'package:fushi/src/media/detail/media_poster_detail.dart';
 import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show
-        ShellClip,
-        ShellContentLayout,
-        shellContentLayoutOf,
-        shellRedesignActive;
-import 'package:fushi/src/utils/components/fushi_series_cover_block.dart';
+    show ShellClip, shellRedesignActive;
+import 'package:fushi/src/utils/components/fushi_series_meta.dart';
 import 'package:fushi/src/utils/cover_image.dart' show resizedFileImage;
 import 'package:fushi/src/utils/components/fushi_cover_block.dart'
-    show
-        FushiCoverBlockScope,
-        FushiCoverBlockSize,
-        fushiCoverBlockRadius,
-        fushiCoverImageOf;
-import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
-    show SliverFushiCoverBlocks, kFushiCoverBlockTargetWidthSingle;
+    show fushiCoverImageOf;
 import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi/src/media/collections/collection_member_view.dart';
 import 'package:fushi/src/media/tags/tag_chips.dart';
@@ -81,8 +69,6 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/platform_utils.dart';
-import 'package:fushi/src/pages/implementations/library_view_options.dart'
-    show libraryGridSizeClassOf;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -118,7 +104,6 @@ class MediaCollectionGridDetailPage extends StatefulWidget {
     this.onDeleteMembersMedia,
     this.deleteMembersStatisticsSubtitle,
     this.memberInfoOf,
-    this.memberHasRichMetadata,
     this.collectionSeriesFallback,
     this.memberInfoRefresh,
     this.onSetMembersCompleted,
@@ -219,12 +204,6 @@ class MediaCollectionGridDetailPage extends StatefulWidget {
   /// 成员的展示信息（显示名 / 纯封面 / 进度 / 最后阅读时刻 / 读完）。null = 调用方
   /// 不提供：hero 不画进度、没有阅读状态筛选与「阅读时间」排序、没有标记读完。
   final CollectionMemberInfoResolver? memberInfoOf;
-
-  /// 成员是否刮削过（有单本刮削资料或横版海报）；null = 认不出的成员。给了它时
-  /// **窄屏**色块成员墙分两段：刮削过的在上段画色块，其余在下段画普通封面网格
-  /// （与书架库墙同一规则，2026-11-16 用户拍板方案 A）。不给 = 不分段。
-  final bool? Function(String mediaType, String entryKey)?
-  memberHasRichMetadata;
 
   /// 合集自己没有刮削资料 / 背景图时，头部系列横幅借用的成员资料（书架：最前
   /// 那卷的单本刮削资料与横版海报）；null = 不借，头部保持原样。
@@ -916,21 +895,6 @@ class _MediaCollectionGridDetailPageState
     );
   }
 
-  /// 色块语言是否生效：库页布局不是封面网格。
-  bool _blockStyleFor(List<CollectionMemberEntry> entries) =>
-      shellContentLayoutOf(context) != ShellContentLayout.grid;
-
-  /// 窄屏（compact 档）色块成员墙按元数据分两段（与书架库墙同一规则，2026-11-16
-  /// 用户拍板方案 A）：刮削过的成员在上段画色块，其余在下段画普通封面网格。
-  /// 没给 [MediaCollectionGridDetailPage.memberHasRichMetadata] 时不分段。
-  bool get _splitsByMetadata =>
-      widget.memberHasRichMetadata != null &&
-      libraryGridSizeClassOf(context) == WindowSizeClass.compact;
-
-  bool _memberIsRich(CollectionMemberEntry e) =>
-      widget.memberHasRichMetadata?.call(e.row.mediaType, e.row.entryKey) ??
-      false;
-
   @override
   Widget build(BuildContext context) {
     final Map<String, Widget> cards = <String, Widget>{};
@@ -1009,9 +973,6 @@ class _MediaCollectionGridDetailPageState
       // 管理动作（重命名 / 存为手动顺序 / 删除）是 [MediaPosterDetailChrome] 的
       // 裸图标页头（桌面画进窗口标题行）。正文铺到窗口底，多选 / 排序浮动栏
       // 单独让开底部安全区。墨水屏走下面的原版式。
-      // 色块风格（库页布局为拼贴 / 规整色块）：页面保持 app 底色，与库页色块墙
-      // 同一观感——封面色只在左栏合集块与各成员色块上；封面网格布局整页取色。
-      final bool blockStyle = _blockStyleFor(entries);
       final Widget chrome = MediaPosterDetailChrome(
         actions: _headerActions(arranged),
         child: placeholder != null
@@ -1038,13 +999,11 @@ class _MediaCollectionGridDetailPageState
               ),
       );
       return Scaffold(
-        body: blockStyle
-            ? chrome
-            : MediaPosterDetailTheme(
-                image: _heroCoverImage(entries),
-                fallbackKey: _name,
-                child: chrome,
-              ),
+        body: MediaPosterDetailTheme(
+          image: _heroCoverImage(entries),
+          fallbackKey: _name,
+          child: chrome,
+        ),
       );
     }
 
@@ -1148,7 +1107,7 @@ class _MediaCollectionGridDetailPageState
 
   bool _bannerOpen = false;
 
-  /// 「横幅…」：换了 / 移除了就重读合集图组（hero 背景）并通知宿主刷新书架色块。
+  /// 「横幅…」：换了 / 移除了就重读合集图组（hero 背景）并通知宿主刷新书架卡。
   Future<void> _pickBanner() async {
     final Future<bool> Function()? pick = widget.onPickBanner;
     if (pick == null || _bannerOpen) return;
@@ -1248,15 +1207,6 @@ class _MediaCollectionGridDetailPageState
         final bool twoPane =
             redesign &&
             MediaPosterDetailLayout.isWide(context, constraints.maxWidth);
-        // 库页布局为拼贴 / 规整色块时整页换色块语言：左栏是封面取色的合集块，
-        // 成员排库页同款单本色块（[_buildBlockGrid]）；封面网格布局保持两栏 +
-        // 封面网格（2026-11-13 用户：「和封面网格要做区分」）。
-        final bool blockStyle = redesign && _blockStyleFor(entries);
-        // 色块成员墙只在网格视图、非排序模式（排序模式仍是拖排封面网格）。
-        final bool blockGrid =
-            blockStyle &&
-            _viewMode == CollectionMemberViewMode.grid &&
-            !_reordering;
         // 海报面板：左右页边与 hero / 漫画作品页的区块同一条竖线。
         final double hPad = redesign
             ? (twoPane ? tokens.spacing.section : tokens.spacing.page)
@@ -1288,8 +1238,7 @@ class _MediaCollectionGridDetailPageState
                 !_selecting &&
                 _viewMode == CollectionMemberViewMode.grid);
         // 成员一律排封面网格（书 / 漫画竖封面为主、书名两行 + 进度条，与书架
-        // 同一套卡），不再排横向小色块：色块里封面只占一角、背后还压着被裁
-        // 一半的水印字，成员看不清（2026-11-12 用户「很丑重新设计」）。
+        // 同一套卡）。
 
         // 旧 hero 卡（墨水屏）：叠层封面与成员卡同一套条目材质，按成员主类型
         // （数量最多的那类）选。
@@ -1396,56 +1345,6 @@ class _MediaCollectionGridDetailPageState
                   ),
                 ),
               ),
-            ),
-          );
-        } else if (blockGrid && _splitsByMetadata) {
-          final List<CollectionMemberEntry> rich = <CollectionMemberEntry>[
-            for (final CollectionMemberEntry e in arranged)
-              if (_memberIsRich(e)) e,
-          ];
-          final List<CollectionMemberEntry> rest = <CollectionMemberEntry>[
-            for (final CollectionMemberEntry e in arranged)
-              if (!_memberIsRich(e)) e,
-          ];
-          // 分段时两段各是全序的子集，直拖重排关掉（排序模式仍可拖排全序）。
-          if (rich.isNotEmpty) {
-            slivers.add(
-              _buildBlockGrid(
-                hPad: sPad,
-                bleed: hPad,
-                arranged: rich,
-                cards: cards,
-                dragReorderable: false,
-              ),
-            );
-          }
-          if (rich.isNotEmpty && rest.isNotEmpty) {
-            slivers.add(
-              SliverToBoxAdapter(
-                child: SizedBox(height: tokens.spacing.section),
-              ),
-            );
-          }
-          if (rest.isNotEmpty) {
-            slivers.add(
-              _buildPlainGrid(
-                hPad: sPad,
-                arranged: rest,
-                cards: cards,
-                columns: layout.columns,
-                aspect: memberAspect,
-                spacing: spacing,
-              ),
-            );
-          }
-        } else if (blockGrid) {
-          slivers.add(
-            _buildBlockGrid(
-              hPad: sPad,
-              bleed: hPad,
-              arranged: arranged,
-              cards: cards,
-              dragReorderable: !filtered && !_selecting,
             ),
           );
         } else if (_viewMode == CollectionMemberViewMode.list && !canReorder) {
@@ -1713,9 +1612,8 @@ class _MediaCollectionGridDetailPageState
   ///
   /// 背景带优先级：合集自己的背景图 > 借来那卷的背景图 > 没有（hero 用封面模糊
   /// 垫底）；合集有资料行但没有背景图时文字资料用自己的、背景图照样借
-  /// （[fushiCollectionSeriesInfo]，与书架 / 首页同一口径）。「获取各卷封面与横幅」
-  /// 的系列横幅就贴在每卷的背景图上（BUG-6012），经借来那卷显示，与书详情页 /
-  /// 首页 / 书架同一份，本页不另读第二处。
+  /// （[fushiCollectionSeriesInfo]）。「获取各卷封面与横幅」的系列横幅就贴在每卷的
+  /// 背景图上（BUG-6012），经借来那卷显示，与书详情页同一份，本页不另读第二处。
   ({FushiSeriesMeta meta, String? summary})? _collectionSeries() {
     final String? backdropPath = _backdropPath;
     final String? logoPath = _logoPath;
@@ -1725,7 +1623,6 @@ class _MediaCollectionGridDetailPageState
           ? null
           : resizedFileImage(File(backdropPath)),
       logo: logoPath == null ? null : resizedFileImage(File(logoPath)),
-      countLabel: null,
     );
     final FushiSeriesInfo? series = fushiCollectionSeriesInfo(
       own: own == null ? null : (meta: own, summary: _scrapeMeta?.summary),
@@ -1739,55 +1636,7 @@ class _MediaCollectionGridDetailPageState
     );
   }
 
-  /// 色块成员墙（库页布局为拼贴 / 规整色块）：与书架库墙单本书同一套色块与
-  /// 尺寸规则（[SliverFushiCoverBlocks] 等尺寸规整块、目标宽
-  /// [kFushiCoverBlockTargetWidthSingle]、两端对齐）。每格是同一个
-  /// [_MemberGridTile]（轻点打开 / 长按菜单 / 右键 / 多选勾选），卡片包
-  /// [FushiCoverBlockScope] 由调用方的成员卡自己换成色块视觉；桌面直拖重排经
-  /// [LibraryDragReorderScope]，与库页色块布局同一套。
-  Widget _buildBlockGrid({
-    required double hPad,
-    required double bleed,
-    required List<CollectionMemberEntry> arranged,
-    required Map<String, Widget> cards,
-    required bool dragReorderable,
-  }) {
-    return SliverPadding(
-      padding: EdgeInsets.symmetric(horizontal: hPad),
-      sliver: LibraryDragReorderScope(
-        enabled: dragReorderable,
-        onReorder: (int from, int to) => _onReorder(arranged, from, to),
-        child: SliverFushiCoverBlocks(
-          itemCount: arranged.length,
-          targetWidth: kFushiCoverBlockTargetWidthSingle,
-          // 悬停放大越进页边距：色块左右与工具条 / 搜索框同一条竖线，不再缩进。
-          hoverBleed: bleed,
-          itemBuilder: (BuildContext context, int i, FushiCoverBlockSize size) {
-            final CollectionMemberEntry e = arranged[i];
-            return LibraryReorderCell(
-              index: i,
-              child: _MemberGridTile(
-                key: ValueKey<String>('member-tile-${e.key}'),
-                block: size,
-                selecting: _selecting,
-                selected: _selected.contains(e.key),
-                onTap: () => _activate(e),
-                onLongPress: () => _toggleSelected(e),
-                longPressOpensMenu: !_selecting,
-                onMenu: (Offset p) => _showMemberMenu(e.row, p),
-                child: FushiCoverBlockScope(
-                  size: size,
-                  child: ShelfGridCellInset(inset: 0, child: cards[e.key]!),
-                ),
-              ),
-            );
-          },
-        ),
-      ),
-    );
-  }
-
-  /// 普通封面网格成员墙（封面网格布局，或窄屏分段的下段）。
+  /// 普通封面网格成员墙。
   Widget _buildPlainGrid({
     required double hPad,
     required List<CollectionMemberEntry> arranged,
@@ -2356,7 +2205,6 @@ class _MemberGridTile extends StatelessWidget {
     required this.onLongPress,
     required this.longPressOpensMenu,
     required this.onMenu,
-    this.block,
     super.key,
   });
 
@@ -2368,36 +2216,12 @@ class _MemberGridTile extends StatelessWidget {
   final bool longPressOpensMenu;
   final ValueChanged<Offset> onMenu;
 
-  /// 非 null = 封面色块格（[FushiCoverBlockSize]）：选中罩 / 墨水波纹按色块圆角
-  /// 画，悬停是整块抬升（[FushiHoverLift]，卡片本体被 IgnorePointer 屏蔽，色块
-  /// 自己的悬停收不到指针），不垫灰底板。
-  final FushiCoverBlockSize? block;
-
   @override
   Widget build(BuildContext context) {
-    final FushiCoverBlockSize? block = this.block;
-    if (block == null) return _buildTile(context, null);
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints c) => FushiHoverLift(
-        enabled: !selecting,
-        scale: 1.02,
-        builder: (BuildContext context, bool _) => _buildTile(
-          context,
-          BorderRadius.all(
-            Radius.circular(fushiCoverBlockRadius(block, c.maxHeight)),
-          ),
-        ),
-      ),
-    );
-  }
-
-  /// [blockRadius] 非 null = 色块格（见 [block]）。
-  Widget _buildTile(BuildContext context, BorderRadius? blockRadius) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    final bool coverMaterial =
-        blockRadius != null || _hasCoverMaterial(context, child);
-    final BorderRadius radius = blockRadius ?? tokens.radii.cardRadius;
+    final bool coverMaterial = _hasCoverMaterial(context, child);
+    final BorderRadius radius = tokens.radii.cardRadius;
     return ContextMenuTrigger(
       onInvoke: (Offset p) => runWithContextMenuAnchor(p, () => onMenu(p)),
       child: Material(
@@ -2422,10 +2246,7 @@ class _MemberGridTile extends StatelessWidget {
             child: Stack(
               fit: StackFit.expand,
               children: <Widget>[
-                _HoverableMemberCard(
-                  hoverOverlay: blockRadius == null,
-                  child: child,
-                ),
+                _HoverableMemberCard(child: child),
                 if (selecting) ...<Widget>[
                   Positioned.fill(
                     child: IgnorePointer(
@@ -2725,12 +2546,9 @@ class _EmptyCollection extends StatelessWidget {
 /// 接触阴影 / 3D 倾斜视差（反馈 bsbJ4OVa8o：此前只代收悬停位，倾斜层拿不到指针
 /// 位置，合集里的书卡永远是平的）。触摸/手柄路径零变化。
 class _HoverableMemberCard extends StatelessWidget {
-  const _HoverableMemberCard({required this.child, this.hoverOverlay = true});
+  const _HoverableMemberCard({required this.child});
 
   final Widget child;
-
-  /// false = 不画悬停灰罩（色块格的悬停是外层整块抬升）。
-  final bool hoverOverlay;
 
   @override
   Widget build(BuildContext context) {
@@ -2743,7 +2561,7 @@ class _HoverableMemberCard extends StatelessWidget {
         fit: StackFit.expand,
         children: <Widget>[
           IgnorePointer(child: child),
-          if (hovering && hoverOverlay && !coverMaterial)
+          if (hovering && !coverMaterial)
             Positioned.fill(
               child: IgnorePointer(
                 child: DecoratedBox(

@@ -28,7 +28,6 @@ import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/masthead_tabs.dart';
 import '../helpers/unmount_and_close_db.dart';
-import '../helpers/shell_layout.dart';
 
 class _NoopScrapeRunner implements VideoSourceScrapeRunner {
   @override
@@ -121,7 +120,7 @@ void main() {
     ],
     child: TranslationProvider(
       child: MaterialApp(
-        theme: gridShellTheme(),
+        theme: ThemeData(),
         home: Scaffold(
           body: VideoLibraryShell(
             repository: VideoBookRepository(db),

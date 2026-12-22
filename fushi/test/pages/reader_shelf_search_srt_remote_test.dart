@@ -19,7 +19,6 @@ import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import '../helpers/test_platform_services.dart';
-import '../helpers/shell_layout.dart';
 import '../helpers/book_stream_overrides.dart';
 
 /// BUG-2327：书架搜索只裁 EPUB 列表，SRT 有声书卡与远端占位卡走的是未过滤源，
@@ -138,7 +137,7 @@ void main() {
     ],
     child: TranslationProvider(
       child: MaterialApp(
-        theme: gridShellTheme(),
+        theme: ThemeData(),
         builder: (BuildContext context, Widget? child) =>
             child ?? const SizedBox.shrink(),
         home: Scaffold(

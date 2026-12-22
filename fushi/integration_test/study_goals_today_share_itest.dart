@@ -19,7 +19,6 @@ import 'package:fushi/src/pages/implementations/home_page.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
 import 'package:fushi/src/settings/settings_schema_study_goals.dart';
 import 'package:fushi/src/stats/study_goal_record.dart';
-import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -268,9 +267,6 @@ void main() {
       await _seedFacts(appModel);
       await appModel.prefsRepo.setStudyGoals(_goals());
       await appModel.prefsRepo.setHomeTodaySwipeGoals(StudyGoalSwipeScope.all);
-      await appModel.themeNotifier.setShellContentLayout(
-        ShellContentLayout.grid,
-      );
 
       Future<void> tapKey(String key) async {
         final Finder f = find.byKey(ValueKey<String>(key));

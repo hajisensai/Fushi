@@ -381,7 +381,7 @@ class MaterialSettingsRenderer implements SettingsRenderer {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
-              // 详情窗格的页名：叠上用户的页面标题样式（拍板台 DN2p82rNPg）。
+              // 详情窗格的页名。
               Text(
                 destination.title,
                 style: fushiPageTitleTextStyle(

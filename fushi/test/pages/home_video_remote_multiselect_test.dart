@@ -32,7 +32,6 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
-import '../helpers/shell_layout.dart';
 import '../helpers/video_header_more.dart';
 import '../helpers/pump_real_until.dart';
 
@@ -101,7 +100,7 @@ void main() {
     ],
     child: TranslationProvider(
       child: MaterialApp(
-        theme: gridShellTheme(),
+        theme: ThemeData(),
         home: Scaffold(
           body: HomeVideoPage(
             repo: VideoBookRepository(db),

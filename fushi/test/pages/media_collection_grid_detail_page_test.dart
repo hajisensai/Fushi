@@ -11,15 +11,9 @@ import 'package:fushi/src/pages/implementations/media_collection_grid_detail_pag
 import 'package:fushi/src/media/detail/media_poster_detail.dart'
     show MediaPosterDetailChrome;
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
-import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show ShellContentLayout;
-import 'package:fushi/src/utils/components/fushi_cover_block.dart'
-    show FushiCoverBlockScope;
-import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
-    show SliverFushiCoverBlocks;
+import 'package:fushi/src/utils/components/fushi_reorderable_grid.dart';
 import 'package:fushi/src/utils/components/library_reorder.dart';
 import 'package:fushi_core/fushi_core.dart';
-import '../helpers/shell_layout.dart';
 import '../helpers/shortcut_scope.dart';
 
 /// 书籍合集详情页（[MediaCollectionGridDetailPage]）网格拖排 + 长按/右键上下文菜单
@@ -93,7 +87,7 @@ void main() {
   }) => TranslationProvider(
     child: withShortcutScope(
       MaterialApp(
-        theme: gridShellTheme(),
+        theme: ThemeData(),
         home: MediaCollectionGridDetailPage(
           database: db,
           collection: col,
@@ -213,7 +207,7 @@ void main() {
       TranslationProvider(
         child: withShortcutScope(
           MaterialApp(
-            theme: gridShellTheme(),
+            theme: ThemeData(),
             home: MediaCollectionGridDetailPage(
               database: s.db,
               collection: s.col,
@@ -318,7 +312,7 @@ void main() {
       TranslationProvider(
         child: withShortcutScope(
           MaterialApp(
-            theme: gridShellTheme(),
+            theme: ThemeData(),
             home: MediaCollectionGridDetailPage(
               database: db,
               collection: col,
@@ -395,7 +389,7 @@ void main() {
       TranslationProvider(
         child: withShortcutScope(
           MaterialApp(
-            theme: gridShellTheme(),
+            theme: ThemeData(),
             home: MediaCollectionGridDetailPage(
               database: s.db,
               collection: s.col,
@@ -436,7 +430,7 @@ void main() {
   }) => TranslationProvider(
     child: withShortcutScope(
       MaterialApp(
-        theme: gridShellTheme(),
+        theme: ThemeData(),
         home: MediaCollectionGridDetailPage(
           database: db,
           collection: col,
@@ -665,7 +659,7 @@ void main() {
         TranslationProvider(
           child: withShortcutScope(
             MaterialApp(
-              theme: gridShellTheme(),
+              theme: ThemeData(),
               home: MediaCollectionGridDetailPage(
                 database: s.db,
                 collection: s.col,
@@ -737,7 +731,7 @@ void main() {
     }) => TranslationProvider(
       child: withShortcutScope(
         MaterialApp(
-          theme: gridShellTheme(),
+          theme: ThemeData(),
           home: MediaCollectionGridDetailPage(
             database: s.db,
             collection: s.col,
@@ -868,7 +862,7 @@ void main() {
         TranslationProvider(
           child: withShortcutScope(
             MaterialApp(
-              theme: gridShellTheme(),
+              theme: ThemeData(),
               home: MediaCollectionGridDetailPage(
                 database: s.db,
                 collection: s.col,
@@ -951,7 +945,7 @@ void main() {
     await tester.pumpWidget(
       TranslationProvider(
         child: MaterialApp(
-          theme: gridShellTheme(),
+          theme: ThemeData(),
           home: MediaCollectionGridDetailPage(
             database: s.db,
             collection: s.col,
@@ -984,7 +978,7 @@ void main() {
     );
   });
 
-  testWidgets('重设计外壳：裸图标页头 + 合集头部，拼贴布局下成员排库墙同款色块', (WidgetTester tester) async {
+  testWidgets('重设计外壳：裸图标页头 + 合集头部，成员排封面网格', (WidgetTester tester) async {
     useDesktopView(tester);
     final ({FushiDatabase db, MediaCollectionRow col}) s = await seed();
     final List<String> opened = <String>[];
@@ -992,8 +986,6 @@ void main() {
       TranslationProvider(
         child: withShortcutScope(
           MaterialApp(
-            // 默认库页布局 2026-11-15 起是封面网格：本例守拼贴，显式钉住。
-            theme: shellLayoutTheme(ShellContentLayout.collage),
             home: MediaCollectionGridDetailPage(
               database: s.db,
               collection: s.col,
@@ -1021,12 +1013,10 @@ void main() {
       find.byKey(const ValueKey<String>('collection_detail_edit_tags')),
       findsOneWidget,
     );
-    // 拼贴布局：成员格在色块布局里，卡片收到色块尺寸档。
-    expect(find.byType(SliverFushiCoverBlocks), findsOneWidget);
     expect(
       find.ancestor(
         of: find.byKey(const ValueKey<String>('member-k1')),
-        matching: find.byType(FushiCoverBlockScope),
+        matching: find.byType(FushiReorderableGrid),
       ),
       findsOneWidget,
     );

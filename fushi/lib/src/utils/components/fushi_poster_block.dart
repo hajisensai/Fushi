@@ -109,8 +109,8 @@ class FushiPosterBlock extends StatelessWidget {
   Widget build(BuildContext context) {
     final double? fixed = radius;
     final OutlinedBorder shape = fixed == null
-        ? fushiCoverBlockShape(context, blockSize)
-        : shellShape(context, BorderRadius.circular(fixed));
+        ? fushiCoverBlockShape(blockSize)
+        : shellShape(BorderRadius.circular(fixed));
     return FushiHoverLift(
       enabled: hoverEnabled,
       builder: (BuildContext context, bool hovering) => DecoratedBox(

@@ -635,10 +635,9 @@ Map<String, int> skinPredicateReads(MaskedSources sources) {
 const Map<String, ({int count, String why})> _declaredExceptions =
     <String, ({int count, String why})>{
       'lib/src/settings/settings_schema_appearance.dart: fushiSkinHas': (
-        count: 2,
+        count: 1,
         why:
-            '外观设置的「侧栏样式」只在 M3E 重设计外壳存在、「玻璃画质」只在 Apple '
-            '存在：设置 schema 是不带 BuildContext 的常量树，项的有无只能在 '
+            '外观设置的「玻璃画质」只在 Apple 存在：设置 schema 是不带 BuildContext 的常量树，项的有无只能在 '
             '`visible` 回调里按设计系统声明（fushiSkinHas 声明式能力）',
       ),
     };

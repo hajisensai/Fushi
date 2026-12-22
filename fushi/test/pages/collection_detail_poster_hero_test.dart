@@ -12,7 +12,7 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/collections/collection_art_scrape.dart';
 import 'package:fushi/src/media/detail/media_poster_detail.dart';
 import 'package:fushi/src/pages/implementations/media_collection_grid_detail_page.dart';
-import 'package:fushi/src/utils/components/fushi_series_cover_block.dart';
+import 'package:fushi/src/utils/components/fushi_series_meta.dart';
 import 'package:fushi/src/utils/cover_image.dart' show resizedFileImage;
 import 'package:path/path.dart' as p;
 

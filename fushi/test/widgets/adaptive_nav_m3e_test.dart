@@ -297,6 +297,8 @@ void main() {
     });
   });
 
+  // 平铺的底栏（`fixedCells`，副屏伴屏那条）；主导航的相机模式条见
+  // nav_overflow_haptics_test / adaptive_nav_mode_strip_tab_traversal_test。
   group('M3E flexible navigation bar', () {
     Future<void> pumpBar(
       WidgetTester tester, {
@@ -318,6 +320,7 @@ void main() {
                   currentIndex: currentIndex,
                   onTap: onTap ?? (_) {},
                   items: items,
+                  fixedCells: true,
                 ),
               ),
             ),
@@ -430,6 +433,7 @@ void main() {
                   currentIndex: index,
                   onTap: (int i) => setState(() => index = i),
                   items: items,
+                  fixedCells: true,
                 ),
               ),
             ),

@@ -94,8 +94,6 @@ Future<void> _pumpHome(
     } catch (_) {}
   });
 
-  // 首页首帧串行的「选一种库页布局」检查要读 themeNotifier；空快照 = 没有待弹的
-  // 布局选择（不在页面上盖弹窗）。
   final ThemeNotifier themeNotifier = ThemeNotifier(db, () => const TextTheme())
     ..loadFromPrefsSnapshot(<String, String>{});
   addTearDown(themeNotifier.dispose);

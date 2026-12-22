@@ -255,12 +255,8 @@ import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 import 'package:fushi/src/utils/components/batch_action_bar.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
-import 'package:fushi/src/utils/components/fushi_continue_blocks.dart';
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart';
-import 'package:fushi/src/utils/adaptive/shell_style.dart';
-import 'package:fushi/src/utils/components/fushi_cover_block.dart';
-import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart';
-import 'package:fushi/src/utils/components/fushi_series_cover_block.dart';
+import 'package:fushi/src/utils/components/fushi_series_meta.dart';
 import 'package:fushi/src/utils/components/fushi_continue_hero.dart';
 import 'package:fushi/src/utils/cover_image.dart';
 import 'package:fushi/src/pages/implementations/collection_name_dialog.dart';
@@ -2753,7 +2749,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           onReorder: (int from, int to) => _onVideoReorder(unitKeys, from, to),
           itemBuilder: (BuildContext context, int i) => FushiStaggeredEntrance(
             index: i,
-            child: IgnorePointer(child: cells[i].build(orientation, null)),
+            child: IgnorePointer(child: cells[i].build(orientation)),
           ),
         ),
       ),
@@ -6828,13 +6824,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     // 首屏就是全部的「继续观看」（[FushiContinueSpotlight]，与书架 / 游戏 /
     // 音乐 / 首页同一个组件；最多 15 部，与原继续观看行同一上限），下面不再
     // 另起一行。
-    final List<_HomeHeroData> heroData = <_HomeHeroData>[
-      for (final _HomeContinueItem item in continueItems.take(15)) item.hero(),
-    ];
     final List<FushiContinueEntry> spotlight = <FushiContinueEntry>[
-      for (final _HomeHeroData data in heroData) _spotlightEntry(data),
+      for (final _HomeContinueItem item in continueItems.take(15))
+        _spotlightEntry(item.hero()),
     ];
-    final bool blocks = FushiContinueBlocks.active(context);
     // 首屏（2026-11-01 用户：「留一个大屏的显示，其他都按这个并列卡」）：最近
     // 在看的那部仍是大卡（剧照叠层 / 竖海报封面皮），其余条目换成与书架同一个
     // 封面取色并列卡（[FushiContinueCardRow]）——宽屏排在大卡旁、与大卡等高
@@ -6847,22 +6840,13 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       gap: tokens.spacing.gap * 1.5,
       entries: spotlight.sublist(1),
     );
-    // 重设计外壳 + 色块布局：最近那部是整行大封面主块（2026-11-12 用户：「视频
-    // 首页还是要保留一个是大封面的设计」），其余条目排成与「系列」页签同组件、
-    // 同尺寸的整块色块网格（[_rowBlockCard]，规整块、放不下换行），不用半高块
-    // （同日：「视频首页都换成这种，现在太小块展示有问题」）。
-    final Widget? hero;
-    if (spotlight.isEmpty) {
-      hero = null;
-    } else if (blocks) {
-      hero = _continueBlocksSection(spotlight, heroData);
-    } else {
-      hero = FushiContinueSpotlight(
-        main: spotlight.first,
-        side: spotlight.sublist(1),
-        sideBuilder: spotlight.length > 1 ? sideCards : null,
-      );
-    }
+    final Widget? hero = spotlight.isEmpty
+        ? null
+        : FushiContinueSpotlight(
+            main: spotlight.first,
+            side: spotlight.sublist(1),
+            sideBuilder: spotlight.length > 1 ? sideCards : null,
+          );
     final Widget? subscriptionRow = _buildSubscriptionUpdatesRow(
       updates,
       cardWidth,
@@ -6894,109 +6878,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           if (recentRow != null) recentRow,
         ],
       ),
-    );
-  }
-
-  /// 色块版式的「继续观看」（2026-11-12 用户：「左边大封面完整显示比例，右侧
-  /// 两行横滑，跟之前一样只不过用上新样式」）：宽屏最近那部是按 16:9 完整显示的
-  /// 剧照主卡（[FushiContinueStillCard]），右边两行「系列」同款整块色块横向
-  /// 滑动，两行合起来与主卡等高；窄屏 / 没有剧照时主块在上、其余一行横滑。
-  Widget _continueBlocksSection(
-    List<FushiContinueEntry> spotlight,
-    List<_HomeHeroData> heroData,
-  ) {
-    final int rest = heroData.length - 1;
-    Widget strip({
-      int rows = 1,
-      double? tileHeight,
-      double? tileWidth,
-      bool besideLeading = false,
-    }) => FushiCoverBlockStrip(
-      key: const ValueKey<String>('home_video_continue_blocks'),
-      leadingHero: false,
-      besideLeading: besideLeading,
-      rowSize: FushiCoverBlockSize.regular,
-      rows: rows,
-      tileHeight: tileHeight,
-      tileWidth: tileWidth,
-      itemCount: rest,
-      itemBuilder: (BuildContext context, int i, FushiCoverBlockSize size) =>
-          _rowBlockCard(_heroRowSpec(heroData[i + 1]), size),
-    );
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints c) {
-        final double width = c.maxWidth;
-        final FushiContinueEntry first = spotlight.first;
-        final bool wide = !FushiCoverBlockStrip.isCompact(width);
-        // 宽屏一律左主卡 + 右两行横滑。条目是横图还是竖图要等图解码后才知道
-        // （[FushiContinueOrientedEntry]），不能在这里按 `first.still` 分版式：
-        // 冷启动时它恒为竖版，整段会退回整行主块（2026-11-13 用户：「视频首页
-        // 好像还是没变成之前那样」）。
-        if (wide) {
-          const double spacing = kFushiCoverBlockSpacing;
-          // 主卡：两行整块（204 × 2 + 间距）高、16:9 宽；窗口窄时按 55% 行宽
-          // 收，两行块跟着等比缩。
-          const double fullHeight = kFushiCoverBlockHeight * 2 + spacing;
-          final double mainWidth = rest > 0
-              ? (fullHeight * 16 / 9).clamp(0.0, width * 0.55)
-              : (fullHeight * 16 / 9).clamp(0.0, width);
-          final double mainHeight = mainWidth * 9 / 16;
-          final Widget main = SizedBox(
-            width: mainWidth,
-            height: mainHeight,
-            child: FushiContinueOrientedEntry(
-              entry: first,
-              builder: (FushiContinueEntry e) => e.still
-                  ? FushiContinueStillCard(entry: e)
-                  : FushiContinueBlockCard(
-                      entry: e,
-                      size: FushiCoverBlockSize.hero,
-                      label: t.video_continue_watching,
-                    ),
-            ),
-          );
-          if (rest <= 0) {
-            return Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: main,
-            );
-          }
-          final double tileHeight = (mainHeight - spacing) / 2;
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              main,
-              const SizedBox(width: spacing),
-              Expanded(
-                child: strip(
-                  rows: 2,
-                  besideLeading: true,
-                  tileHeight: tileHeight,
-                  tileWidth:
-                      tileHeight *
-                      kFushiCoverBlockTargetWidthMedia /
-                      kFushiCoverBlockHeight,
-                ),
-              ),
-            ],
-          );
-        }
-        final Widget main = FushiContinueSpotlight(
-          main: first,
-          blockLabel: t.video_continue_watching,
-          blockLeadingHero: true,
-        );
-        if (rest <= 0) return main;
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            main,
-            const SizedBox(height: kFushiCoverBlockSpacing),
-            strip(),
-          ],
-        );
-      },
     );
   }
 
@@ -7049,7 +6930,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         metaLines: <String>[if (hero.detailLine != null) hero.detailLine!],
         metaIcon: hero.cloud ? FushiIcons.cloud : null,
         subtitle: hero.subtitle,
-        byline: hero.detailLine,
         progress: hero.progress,
         onOpen: onOpen,
         onLongPress: onLongPress,
@@ -7070,7 +6950,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         eyebrow: subtitle,
         metaIcon: hero.cloud ? FushiIcons.cloud : null,
         subtitle: hero.subtitle,
-        byline: hero.detailLine,
         progress: hero.progress,
         onOpen: onOpen,
         onLongPress: onLongPress,
@@ -7089,7 +6968,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       eyebrow: subtitle,
       metaIcon: hero.cloud ? FushiIcons.cloud : null,
       subtitle: hero.subtitle,
-      byline: hero.detailLine,
       progress: hero.progress,
       onOpen: onOpen,
       onLongPress: onLongPress,
@@ -7299,7 +7177,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     if (updates.isEmpty) return null;
     return _buildHorizontalCardRow(
       title: t.video_home_subscription_updates,
-      blocksKey: const ValueKey<String>('home_video_subscription_blocks'),
       controller: _subscriptionRowController,
       cardWidth: cardWidth,
       items: <_VideoRowItem>[
@@ -7343,7 +7220,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
               ),
               cloudBadge: item.target.local == null,
               collectionId: item.collection.id,
-              remoteArt: _remoteArtSourceOf(item.members),
             ),
           ),
       ],
@@ -7394,7 +7270,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     if (recent.isEmpty) return null;
     return _buildHorizontalCardRow(
       title: t.home_recently_added,
-      blocksKey: const ValueKey<String>('home_video_recent_blocks'),
       controller: _recentRowController,
       cardWidth: cardWidth,
       items: recent,
@@ -7526,7 +7401,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
             ? t.video_playlist_episodes(count: entry.memberCount)
             : t.video_home_recent_episode_number(n: episodeNumber),
         cloudBadge: latest.local == null,
-        remoteArt: _remoteArtSourceOf(members),
       ),
     );
   }
@@ -7544,37 +7418,13 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 默认 Shift，见 `scrollable.dart` 的 `_pointerSignalEventDelta`），横滚由
   /// 框架提供，无需任何自有代码。行为守卫见
   /// `test/pages/collection_relations_section_test.dart`。
-  ///
-  /// 重设计外壳的色块布局（[FushiContinueBlocks.active]）下整段换成与「系列」
-  /// 页签同一种卡片（[FushiCoverBlocks] 规整整块、放不下换行；每块是系列墙
-  /// 同一个 [_videoCoverBlock]，横 / 竖封面自适应），上方粗大分区
-  /// 标题；副行（「第 N 集 · M 集未看」/「最近添加」）、☁ 与标签进色块文字区
-  /// （2026-11-12 用户：「这些也用新样式吧」「改成跟系列一样展示吧这里」）。
-  /// 封面网格布局与墨水屏保留下面的竖版封面卡横滚行。
   Widget _buildHorizontalCardRow({
     required String title,
-    required Key blocksKey,
     required ScrollController controller,
     required double cardWidth,
     required List<_VideoRowItem> items,
   }) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    if (FushiContinueBlocks.active(context)) {
-      return _blocksSectionFrame(
-        tokens,
-        header: FushiBlockSectionTitle(title),
-        blocks: FushiCoverBlocks(
-          key: blocksKey,
-          // 与系列页正常整块同尺寸（规整块，放不下换行）：分区里不排拼贴首块 /
-          // 半高块。
-          layout: null,
-          itemCount: items.length,
-          itemBuilder:
-              (BuildContext context, int i, FushiCoverBlockSize size) =>
-                  _rowBlockCard(items[i].spec, size),
-        ),
-      );
-    }
     return _buildHorizontalRowFrame(
       header: Text(title, style: tokens.type.sectionLabel),
       controller: controller,
@@ -7584,49 +7434,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     );
   }
 
-  /// 色块分区（真内容与骨架共用）：分区标题 + 色块，分区之间留够色块投影的
-  /// 余量，投影不压到下一段的标题上。
-  Widget _blocksSectionFrame(
-    FushiDesignTokens tokens, {
-    required Widget header,
-    required Widget blocks,
-  }) => Padding(
-    padding: EdgeInsets.only(bottom: tokens.spacing.card * 2),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        header,
-        SizedBox(height: tokens.spacing.card),
-        blocks,
-      ],
-    ),
-  );
-
-  /// 「继续观看」其余条目在色块版式下的信息：与主卡同一份 [_HomeHeroData]，
-  /// 副行「看到第 N 集 · 剩 M 分钟 · 已看 N 集」，进度同主卡。
-  _RowCardSpec _heroRowSpec(_HomeHeroData hero) => _RowCardSpec(
-    cardKey: hero.cardKey,
-    focusId: hero.focusId,
-    cover: hero.poster ?? hero.image(overlay: false),
-    title: hero.title,
-    onTap: hero.onPlay,
-    onLongPress: hero.onLongPress,
-    secondaryText: <String>[
-      if (hero.subtitle.isNotEmpty) hero.subtitle,
-      if (hero.detailLine != null) hero.detailLine!,
-    ].join(' · '),
-    cloudBadge: hero.cloud,
-    progress: hero.progress,
-    collectionId: hero.collectionId,
-    bookUid: hero.bookUid,
-    remoteArt: hero.remoteArt,
-  );
-
-  /// 色块版式下分区的一块：与竖版行卡同一份信息（[_RowCardSpec]），卡壳与视觉
-  /// 同系列墙（[shelfCoverCard] + [_videoCoverBlock] 竖版槽 + [FushiHoverLift]），
-  /// 拼贴首块带刮削的 logo / 背景图 / 简介（[_videoBlockMeta]）。分区不参与多选
-  /// （与行卡同一纪律）：多选态下点按 / 长按置 null、不画勾选圈。
   /// 视频库条目的 NSFW 宿主：合集条目按合集、本地散片按 bookUid；远端占位
   /// （两者都没有）不可标。
   MediaNsfwTarget? _videoNsfwTarget({int? collectionId, String? bookUid}) {
@@ -7636,62 +7443,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   MediaNsfwTarget? _rowSpecNsfw(_RowCardSpec spec) =>
       _videoNsfwTarget(collectionId: spec.collectionId, bookUid: spec.bookUid);
-
-  Widget _rowBlockCard(_RowCardSpec spec, FushiCoverBlockSize size) =>
-      MediaNsfwCoverScope(
-        target: _rowSpecNsfw(spec),
-        child: _rowBlockCardInner(spec, size),
-      );
-
-  Widget _rowBlockCardInner(_RowCardSpec spec, FushiCoverBlockSize size) {
-    final ImageProvider? cover = spec.cover;
-    final int? collectionId = spec.collectionId;
-    final String? bookUid = spec.bookUid;
-    final Widget card = shelfCoverCard(
-      key: spec.cardKey,
-      focusId: spec.focusId,
-      padding: EdgeInsets.zero,
-      onTap: _selectionMode ? null : spec.onTap,
-      onLongPress: _selectionMode ? null : spec.onLongPress,
-      // 分区不参与勾选：多选态右键与点按 / 长按一样让位，不弹针对选中集的批量菜单。
-      onSecondaryTap: _selectionMode ? null : spec.onLongPress,
-      child: _videoCoverBlock(
-        size: size,
-        orientation: VideoCardOrientation.portrait,
-        title: spec.title,
-        covers: <Widget>[
-          if (cover == null)
-            ShelfCoverPlaceholder(icon: FushiIcons.video)
-          else
-            PortraitCoverImage(
-              image: cover,
-              errorBuilder: (BuildContext _) =>
-                  ShelfCoverPlaceholder(icon: FushiIcons.video),
-            ),
-        ],
-        tintImage: cover,
-        selectionMode: false,
-        selected: false,
-        subtitle: spec.secondaryText,
-        leadingIcon: spec.cloudBadge ? FushiIcons.cloud : null,
-        progress: spec.progress,
-        completed: (spec.progress ?? 0) >= 1,
-        tags: spec.tags,
-        poster:
-            collectionId != null || bookUid != null || spec.remoteArt != null
-            ? _videoBlockMeta(
-                collectionId: collectionId,
-                bookUid: bookUid,
-                remoteArt: spec.remoteArt,
-              )
-            : null,
-      ),
-    );
-    return FushiHoverLift(
-      enabled: !_selectionMode,
-      builder: (BuildContext _, bool __) => card,
-    );
-  }
 
   /// 横滚行的版式本体（标题 + 定高横向列表 + 悬停余量 + 错峰进场）。真实行
   /// [_buildHorizontalCardRow] 与首屏骨架行 [_buildHomeRowsSkeleton] 共用这一份，
@@ -7884,7 +7635,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final ImageProvider? poster = _bookPosterProvider(book);
     final _HeroCleanArt clean = _heroCleanArt(
       _episodeStillProvider(book),
-      _videoBlockMeta(bookUid: book.bookUid),
+      _videoWorkArt(bookUid: book.bookUid),
     );
     return _HomeHeroData(
       cardKey: ValueKey<String>('home_video_continue_${book.bookUid}'),
@@ -7947,7 +7698,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final RemoteVideoInfo? remoteArt = _remoteArtSourceOf(members);
     final _HeroCleanArt clean = _heroCleanArt(
       target.local == null ? null : _episodeStillProvider(target.local!),
-      _videoBlockMeta(collectionId: collection.id, remoteArt: remoteArt),
+      _videoWorkArt(collectionId: collection.id, remoteArt: remoteArt),
     );
     return _HomeHeroData(
       logo: clean.logo,
@@ -7990,7 +7741,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         progressLabel: _continueCollectionSecondaryText(candidate),
       ),
       cloud: target.local == null,
-      remoteArt: remoteArt,
     );
   }
 
@@ -8024,7 +7774,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     // （BUG-5924），没有再用封面。
     final _HeroCleanArt clean = _heroCleanArt(
       null,
-      _videoBlockMeta(remoteArt: video),
+      _videoWorkArt(remoteArt: video),
     );
     return _HomeHeroData(
       cardKey: ValueKey<String>('home_video_continue_remote_$safeKey'),
@@ -8042,7 +7792,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       onPlay: () => unawaited(_openRemote(video)),
       onLongPress: () => _showRemoteVideoDialog(video),
       cloud: true,
-      remoteArt: video,
     );
   }
 
@@ -8089,7 +7838,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
             )
           : t.home_recently_added,
       cloudBadge: true,
-      remoteArt: video,
     );
   }
 
@@ -8223,15 +7971,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
           _VideoLooseCard(
             sortKey: _groupSortKey(group),
             entry: _VideoWallEntry(
-              build:
-                  (
-                    VideoCardOrientation orientation,
-                    FushiCoverBlockSize? block,
-                  ) => _buildVideoSlotCard(
-                    slot,
-                    orientation: orientation,
-                    block: block,
-                  ),
+              build: (VideoCardOrientation orientation) =>
+                  _buildVideoSlotCard(slot, orientation: orientation),
             ),
             selectionKey: _videoSlotSelectionKey(slot),
           ),
@@ -8267,15 +8008,8 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
             (
               sortKey: _groupSortKey(group),
               entry: _VideoWallEntry(
-                build:
-                    (
-                      VideoCardOrientation orientation,
-                      FushiCoverBlockSize? block,
-                    ) => _buildCollectionCoverCard(
-                      group,
-                      orientation: orientation,
-                      block: block,
-                    ),
+                build: (VideoCardOrientation orientation) =>
+                    _buildCollectionCoverCard(group, orientation: orientation),
               ),
             ),
           for (final _VideoLooseCard card in loose)
@@ -8431,10 +8165,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     // 可用宽（LayoutBuilder），贴起始侧，骨架换真卡不跳。
     final Widget hero = LayoutBuilder(
       builder: (BuildContext context, BoxConstraints c) {
-        // 封面色块版式：骨架与真主块同位同高（整行一块主块高）。
-        if (FushiContinueBlocks.active(context)) {
-          return FushiContinueBlocks.placeholder(context, leadingHero: true);
-        }
         final Size main = FushiContinueSpotlight.placeholderStillSize(
           c.maxWidth,
         );
@@ -8468,63 +8198,19 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                 ),
               ),
             for (int row = 0; row < 2; row++)
-              if (FushiContinueBlocks.active(context))
-                // 色块版式：与真色块分区同一套几何（标题位 + 一块规整块，与真
-                // 首块同位同尺寸）。
-                KeyedSubtree(
-                  key: ValueKey<String>('home_video_row_skeleton_$row'),
-                  child: _blocksSectionFrame(
-                    tokens,
-                    header: ExcludeSemantics(
-                      child: Stack(
-                        alignment: AlignmentDirectional.centerStart,
-                        children: <Widget>[
-                          // 同样式单行文本只撑出与真标题相同的行高，本身不可见。
-                          const Opacity(
-                            opacity: 0,
-                            child: FushiBlockSectionTitle(' '),
-                          ),
-                          SizedBox(
-                            width: 120,
-                            child: FushiSkeleton.line(height: 16),
-                          ),
-                        ],
-                      ),
-                    ),
-                    blocks: FushiCoverBlocks(
-                      layout: null,
-                      itemCount: 1,
-                      staggerEntrance: false,
-                      itemBuilder:
-                          (BuildContext _, int i, FushiCoverBlockSize size) =>
-                              KeyedSubtree(
-                                key: ValueKey<String>(
-                                  'home_video_row_skeleton_${row}_$i',
-                                ),
-                                child: _videoCardSkeleton(
-                                  VideoCardOrientation.portrait,
-                                  size,
-                                ),
-                              ),
-                    ),
-                  ),
-                )
-              else
-                KeyedSubtree(
-                  key: ValueKey<String>('home_video_row_skeleton_$row'),
-                  child: _buildHorizontalRowFrame(
-                    header: header,
-                    controller: null,
-                    cardWidth: cardWidth,
-                    itemCount: cardCount,
-                    itemBuilder: (int i) => KeyedSubtree(
-                      key: ValueKey<String>(
-                        'home_video_row_skeleton_${row}_$i',
-                      ),
-                      child: card(i),
-                    ),
+              KeyedSubtree(
+                key: ValueKey<String>('home_video_row_skeleton_$row'),
+                child: _buildHorizontalRowFrame(
+                  header: header,
+                  controller: null,
+                  cardWidth: cardWidth,
+                  itemCount: cardCount,
+                  itemBuilder: (int i) => KeyedSubtree(
+                    key: ValueKey<String>('home_video_row_skeleton_${row}_$i'),
+                    child: card(i),
                   ),
                 ),
+              ),
           ],
         ),
       ),
@@ -8583,7 +8269,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         cells: <_VideoWallEntry>[
           for (final VideoBookRow book in ordered)
             _VideoWallEntry(
-              build: (_, _) =>
+              build: (_) =>
                   _buildCard(book, orientation: VideoCardOrientation.landscape),
             ),
         ],
@@ -8635,18 +8321,14 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         <_VideoWallEntry>[
           for (final VideoBookRow book in ordered)
             _VideoWallEntry(
-              build: (_, FushiCoverBlockSize? block) => _buildCard(
-                book,
-                orientation: VideoCardOrientation.landscape,
-                block: block,
-              ),
+              build: (_) =>
+                  _buildCard(book, orientation: VideoCardOrientation.landscape),
             ),
           for (final RemoteVideoInfo video in remoteVideos)
             _VideoWallEntry(
-              build: (_, FushiCoverBlockSize? block) => _buildRemoteVideoCard(
+              build: (_) => _buildRemoteVideoCard(
                 video,
                 orientation: VideoCardOrientation.landscape,
-                block: block,
               ),
             ),
         ],
@@ -8913,14 +8595,12 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   Widget _buildVideoSlotCard(
     _VideoSlot slot, {
     VideoCardOrientation orientation = VideoCardOrientation.portrait,
-    FushiCoverBlockSize? block,
   }) {
     final VideoBookRow? local = slot.local;
     if (local != null) {
       return _buildCard(
         local,
         orientation: orientation,
-        block: block,
         coverOverride: widget.section == VideoLibrarySection.series
             ? () => _canonicalBookPosterProvider(local.bookUid)
             : null,
@@ -8936,7 +8616,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     return _buildRemoteVideoCard(
       remote,
       orientation: orientation,
-      block: block,
       openOverride:
           widget.section == VideoLibrarySection.series &&
               client is RemoteVideoWorkMetadataFetch
@@ -9218,7 +8897,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   Widget _buildCollectionCoverCard(
     CollectionGroup<_VideoSlot> group, {
     VideoCardOrientation orientation = VideoCardOrientation.portrait,
-    FushiCoverBlockSize? block,
   }) => WorkKindsBadgeOverlay.collection(
     database: ref.read(appProvider).database,
     collectionId: group.collection!.id,
@@ -9226,11 +8904,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     onPressed: _showWorkLinks,
     child: MediaNsfwCoverScope(
       target: MediaNsfwTarget.collection(group.collection!.id),
-      child: _buildCollectionCoverCardInner(
-        group,
-        orientation: orientation,
-        block: block,
-      ),
+      child: _buildCollectionCoverCardInner(group, orientation: orientation),
     ),
   );
 
@@ -9254,7 +8928,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   Widget _buildCollectionCoverCardInner(
     CollectionGroup<_VideoSlot> group, {
     VideoCardOrientation orientation = VideoCardOrientation.portrait,
-    FushiCoverBlockSize? block,
   }) {
     final MediaCollectionRow collection = group.collection!;
     final List<_VideoTagChip> tags = _collectionTagChips(collection.id);
@@ -9277,7 +8950,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final bool selected =
         _selectionMode && _selectedCollectionIds.contains(collection.id);
     final bool landscape = orientation == VideoCardOrientation.landscape;
-    // 副行一份数据，网格卡与色块卡共用。
     final Key metaKey =
         download?.key ??
         (hasRemoteMember
@@ -9343,30 +9015,47 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       // 后才禁用菜单，让整卡点击/扫选负责勾选。
       onLongPress: _selectionMode ? null : openMenu,
       onSecondaryTap: _selectionMode ? _showBatchMenu : openMenu,
-      child: block != null
-          ? _videoCoverBlock(
-              size: block,
-              orientation: orientation,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          AspectRatio(
+            // TODO-2486 朝向自适应：竖版 2:3 海报 / 横版 16:9（封面朝向由墙格
+            // CoverOrientationBuilder 探测注入），与散卡同分流。
+            aspectRatio: landscape ? 16 / 9 : 2 / 3,
+            // 合集 = 碟盒式叠层（材质下最近两个成员的封面往右上错开，悬停
+            // 散开）；封面上只留多选勾选圈 / 选中罩——集数 / 云 / 下载 /
+            // 标签进副行。
+            child: ShelfCoverFrame(
+              stackedBehind: _buildCollectionCover(
+                group,
+                landscapeSlot: landscape,
+              ),
+              stackedCovers: _collectionStackCovers(
+                group,
+                landscapeSlot: landscape,
+              ),
+              child: Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  _buildCollectionCover(group, landscapeSlot: landscape),
+                  if (_selectionMode)
+                    Positioned(
+                      top: 6,
+                      left: 6,
+                      child: ShelfSelectionCheck(selected: selected),
+                    ),
+                  if (selected)
+                    const Positioned.fill(child: ShelfSelectedOverlay()),
+                ],
+              ),
+            ),
+          ),
+          // 副行：「继续看 第n集 · N 集」/「已看完 x/N」；含远端成员时前导 ☁，
+          // 成员在下载 / 刚失败时换成下载态（下载本身蕴含「有远端成员」）。
+          Expanded(
+            child: _videoCardMeta(
+              key: metaKey,
               title: _workTitle(collection),
-              // 合集 = 最前那张 + 后面的成员叠层（色块里画在主封面左后方）。
-              covers: <Widget>[
-                _buildCollectionCover(group, landscapeSlot: landscape),
-                // 后两层只从主封面背后露出一条边：成员截帧（16:9）直接裁满 2:3，
-                // 不走「模糊垫底 + 一条小图」。
-                if (!landscape)
-                  ..._collectionStackCovers(
-                    group,
-                    landscapeSlot: false,
-                    cropMismatch: true,
-                  ),
-              ],
-              tintImage: _collectionCoverSource(group)?.image,
-              memberArt: landscape
-                  ? null
-                  : _collectionStackProviders(group).firstOrNull,
-              selectionMode: _selectionMode,
-              selected: selected,
-              metaKey: metaKey,
               subtitle: subtitle,
               leadingIcon: leadingIcon,
               tone: tone,
@@ -9374,67 +9063,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
               completed: metaCompleted,
               tags: tags,
               discBadge: discBadge,
-              poster: _videoBlockMeta(
-                collectionId: collection.id,
-                remoteArt: _remoteArtSourceOf(
-                  group.items.map(
-                    (CollectionOrderingItem<_VideoSlot> it) => it.payload,
-                  ),
-                ),
-              ),
-            )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                AspectRatio(
-                  // TODO-2486 朝向自适应：竖版 2:3 海报 / 横版 16:9（封面朝向由墙格
-                  // CoverOrientationBuilder 探测注入），与散卡同分流。
-                  aspectRatio: landscape ? 16 / 9 : 2 / 3,
-                  // 合集 = 碟盒式叠层（材质下最近两个成员的封面往右上错开，悬停
-                  // 散开）；封面上只留多选勾选圈 / 选中罩——集数 / 云 / 下载 /
-                  // 标签进副行。
-                  child: ShelfCoverFrame(
-                    stackedBehind: _buildCollectionCover(
-                      group,
-                      landscapeSlot: landscape,
-                    ),
-                    stackedCovers: _collectionStackCovers(
-                      group,
-                      landscapeSlot: landscape,
-                    ),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: <Widget>[
-                        _buildCollectionCover(group, landscapeSlot: landscape),
-                        if (_selectionMode)
-                          Positioned(
-                            top: 6,
-                            left: 6,
-                            child: ShelfSelectionCheck(selected: selected),
-                          ),
-                        if (selected)
-                          const Positioned.fill(child: ShelfSelectedOverlay()),
-                      ],
-                    ),
-                  ),
-                ),
-                // 副行：「继续看 第n集 · N 集」/「已看完 x/N」；含远端成员时前导 ☁，
-                // 成员在下载 / 刚失败时换成下载态（下载本身蕴含「有远端成员」）。
-                Expanded(
-                  child: _videoCardMeta(
-                    key: metaKey,
-                    title: _workTitle(collection),
-                    subtitle: subtitle,
-                    leadingIcon: leadingIcon,
-                    tone: tone,
-                    progress: metaProgress,
-                    completed: metaCompleted,
-                    tags: tags,
-                    discBadge: discBadge,
-                  ),
-                ),
-              ],
             ),
+          ),
+        ],
+      ),
     );
     // BUG-2002 悬停抬升：与散卡 [_buildCard] 同壳同纪律（多选态关掉；嵌套顺序
     // 同散卡：lift 在内、拖放目标在外）。
@@ -9680,14 +9312,12 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   List<Widget> _collectionStackCovers(
     CollectionGroup<_VideoSlot> group, {
     bool landscapeSlot = false,
-    bool cropMismatch = false,
   }) {
     final List<Widget> covers = <Widget>[
       for (final ImageProvider image in _collectionStackProviders(group))
         PortraitCoverImage(
           image: image,
           landscapeSlot: landscapeSlot,
-          cropMismatch: cropMismatch,
           errorBuilder: (BuildContext _) =>
               ShelfCoverPlaceholder(icon: FushiIcons.video),
         ),
@@ -9829,7 +9459,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     int memberIndex = 0,
     VideoCardOrientation orientation = VideoCardOrientation.portrait,
     VoidCallback? openOverride,
-    FushiCoverBlockSize? block,
   }) {
     final String safeKey = _safeRemoteKey(video.id);
     final _CardDownloadMeta? download = _remoteDownloadMeta(video, safeKey);
@@ -9843,7 +9472,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     final bool landscapeSlot = orientation == VideoCardOrientation.landscape;
     // 副行：下载中「正在下载… 46%」+ 进度条 / 失败（错误色，BUG-1561：失败态要有
     // 恒定出口，重进页面照样在）/ 平时「☁ 远端 · N 集」（多端库联合视图占位卡的
-    // 「远端 / 未下载」标识，spec §2.1）。网格卡与色块卡同一份。
+    // 「远端 / 未下载」标识，spec §2.1）。
     final Key metaKey =
         download?.key ?? ValueKey<String>('remote_video_cloud_badge_$safeKey');
     final String subtitle =
@@ -9909,69 +9538,50 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       onSecondaryTap: _selectionMode
           ? null
           : () => _showRemoteVideoDialog(video, selectable: selectable),
-      child: block != null
-          ? _videoCoverBlock(
-              size: block,
-              orientation: orientation,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          // BUG-926：与本地卡同因——封面从 Expanded 改为固定 AspectRatio，
+          // 标题浮动高度不再反灌封面区。TODO-2486 朝向自适应：竖版 2:3 /
+          // 横版 16:9，不合槽封面由 [PortraitCoverImage] 模糊垫底填充。
+          AspectRatio(
+            aspectRatio: landscapeSlot ? 16 / 9 : 2 / 3,
+            child: ShelfCoverFrame(
+              child: Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  coverImage,
+                  // 2026-10-25 材质定版：封面上只留多选勾选圈 / 选中罩。原
+                  // 四角的下载进度 / 失败、字幕、集数、云角标与标签 chip 全部
+                  // 进副行（[_videoCardMeta]）。封面内嵌下载按钮早已撤掉（UI
+                  // 巡检 PR-4：卡内嵌套焦点目标违反 hero 卡「无独立按钮」
+                  // 纪律），下载动作在长按 / 右键面板。
+                  if (showSelection)
+                    Positioned(
+                      top: 6,
+                      left: 6,
+                      child: ShelfSelectionCheck(selected: selected),
+                    ),
+                  if (selected)
+                    const Positioned.fill(child: ShelfSelectedOverlay()),
+                ],
+              ),
+            ),
+          ),
+          Expanded(
+            child: _videoCardMeta(
+              key: metaKey,
               title: video.title,
-              covers: <Widget>[coverImage],
-              tintImage: _remoteCoverProvider(video),
-              selectionMode: showSelection,
-              selected: selected,
-              metaKey: metaKey,
               subtitle: subtitle,
               leadingIcon: leadingIcon,
               tone: tone,
               progress: progress,
               completed: completed,
               tags: remoteTags,
-              playsOnTap: !_selectionMode,
-              poster: _videoBlockMeta(remoteArt: video),
-            )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                // BUG-926：与本地卡同因——封面从 Expanded 改为固定 AspectRatio，
-                // 标题浮动高度不再反灌封面区。TODO-2486 朝向自适应：竖版 2:3 /
-                // 横版 16:9，不合槽封面由 [PortraitCoverImage] 模糊垫底填充。
-                AspectRatio(
-                  aspectRatio: landscapeSlot ? 16 / 9 : 2 / 3,
-                  child: ShelfCoverFrame(
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: <Widget>[
-                        coverImage,
-                        // 2026-10-25 材质定版：封面上只留多选勾选圈 / 选中罩。原
-                        // 四角的下载进度 / 失败、字幕、集数、云角标与标签 chip 全部
-                        // 进副行（[_videoCardMeta]）。封面内嵌下载按钮早已撤掉（UI
-                        // 巡检 PR-4：卡内嵌套焦点目标违反 hero 卡「无独立按钮」
-                        // 纪律），下载动作在长按 / 右键面板。
-                        if (showSelection)
-                          Positioned(
-                            top: 6,
-                            left: 6,
-                            child: ShelfSelectionCheck(selected: selected),
-                          ),
-                        if (selected)
-                          const Positioned.fill(child: ShelfSelectedOverlay()),
-                      ],
-                    ),
-                  ),
-                ),
-                Expanded(
-                  child: _videoCardMeta(
-                    key: metaKey,
-                    title: video.title,
-                    subtitle: subtitle,
-                    leadingIcon: leadingIcon,
-                    tone: tone,
-                    progress: progress,
-                    completed: completed,
-                    tags: remoteTags,
-                  ),
-                ),
-              ],
             ),
+          ),
+        ],
+      ),
     );
     // BUG-2002 悬停抬升：与本地散卡同壳（多选态关掉；远端占位卡不可单独勾选，
     // 指针纪律与本地卡一致）。
@@ -11182,16 +10792,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     ({int columns, double cardWidth}) cardLayout, {
     List<String>? dragReorderKeys,
   }) {
-    final ShellContentLayout layout = shellContentLayoutOf(context);
-    if (layout != ShellContentLayout.grid) {
-      return _buildVideoBlockSliver(
-        cells,
-        padding,
-        layout,
-        VideoCardOrientation.portrait,
-        dragReorderKeys: dragReorderKeys,
-      );
-    }
     final double coverHeight = videoCoverHeightForPortraitWidth(
       cardLayout.cardWidth,
     );
@@ -11214,38 +10814,9 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                 child: _videoDragReorderCell(
                   dragReorderKeys,
                   index,
-                  cells[index].build(VideoCardOrientation.portrait, null),
+                  cells[index].build(VideoCardOrientation.portrait),
                 ),
               ),
-        ),
-      ),
-    );
-  }
-
-  /// 库页布局为拼贴 / 规整色块时的墙（[SliverFushiCoverBlocks]）：同一份 cells、
-  /// 同一套直拖重排包装，每格按色块尺寸档构造（[_VideoWallEntry.build] 的 block
-  /// 参数）。错峰进场由 [SliverFushiCoverBlocks] 包。
-  Widget _buildVideoBlockSliver(
-    List<_VideoWallEntry> cells,
-    EdgeInsetsGeometry padding,
-    ShellContentLayout layout,
-    VideoCardOrientation orientation, {
-    List<String>? dragReorderKeys,
-  }) {
-    return SliverPadding(
-      padding: padding,
-      sliver: _wrapVideoDragReorder(
-        dragReorderKeys,
-        SliverFushiCoverBlocks(
-          layout: layout,
-          itemCount: cells.length,
-          itemBuilder:
-              (BuildContext context, int index, FushiCoverBlockSize size) =>
-                  _videoDragReorderCell(
-                    dragReorderKeys,
-                    index,
-                    cells[index].build(orientation, size),
-                  ),
         ),
       ),
     );
@@ -11280,16 +10851,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     ({int columns, double cardWidth}) cardLayout, {
     List<String>? dragReorderKeys,
   }) {
-    final ShellContentLayout layout = shellContentLayoutOf(context);
-    if (layout != ShellContentLayout.grid) {
-      return _buildVideoBlockSliver(
-        cells,
-        padding,
-        layout,
-        VideoCardOrientation.landscape,
-        dragReorderKeys: dragReorderKeys,
-      );
-    }
     final double coverHeight = cardLayout.cardWidth / kVideoLandscapeCardAspect;
     final double cellHeight = coverHeight + _videoCardTextBlock(context);
     return SliverPadding(
@@ -11310,7 +10871,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
                 child: _videoDragReorderCell(
                   dragReorderKeys,
                   index,
-                  cells[index].build(VideoCardOrientation.landscape, null),
+                  cells[index].build(VideoCardOrientation.landscape),
                 ),
               ),
         ),
@@ -12619,7 +12180,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     VideoCardOrientation orientation = VideoCardOrientation.portrait,
     VoidCallback? onTapOverride,
     ImageProvider? Function()? coverOverride,
-    FushiCoverBlockSize? block,
   }) => WorkKindsBadgeOverlay.entry(
     database: ref.read(appProvider).database,
     endpoint: (kind: MediaLinkKind.videoEpisode, key: book.bookUid),
@@ -12634,7 +12194,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         orientation: orientation,
         onTapOverride: onTapOverride,
         coverOverride: coverOverride,
-        block: block,
       ),
     ),
   );
@@ -12646,7 +12205,6 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     VideoCardOrientation orientation = VideoCardOrientation.portrait,
     VoidCallback? onTapOverride,
     ImageProvider? Function()? coverOverride,
-    FushiCoverBlockSize? block,
   }) {
     // [coverOverride] 是取图函数：卡片这一轮画它取到的图源，菜单在探测落定后
     // 还要重取（见 [_showVideoMenu]）。
@@ -12721,77 +12279,54 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
       // 卡片长按识别器，让祖先 SelectionDragArea 接管扫选。
       onLongPress: _selectionMode ? null : openMenu,
       onSecondaryTap: _selectionMode ? _showBatchMenu : openMenu,
-      child: block != null
-          ? _videoCoverBlock(
-              size: block,
-              orientation: orientation,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          // BUG-926：封面此前用 Expanded 吃掉「cell 高 − 下方文字块实际高度」的
+          // 剩余，文字不足时多出的空间灌进封面区。改为固定 AspectRatio：封面
+          // 比例恒定，与标题长短彻底解耦。TODO-2486 朝向自适应：竖版 2:3 海报
+          // / 横版 16:9（朝向由墙格 CoverOrientationBuilder 探测注入），不合槽
+          // 封面由 [PortraitCoverImage] 模糊垫底填充，无黑边/变形。
+          AspectRatio(
+            aspectRatio: landscapeSlot ? 16 / 9 : 2 / 3,
+            child: ShelfCoverFrame(
+              child: Stack(
+                fit: StackFit.expand,
+                children: <Widget>[
+                  coverImage,
+                  // 2026-10-25 材质定版：封面上只留多选勾选圈 / 选中罩，集数、
+                  // 进度、标签、清晰度角标一律挪进封面下的副行（[_videoCardMeta]）。
+                  if (showSelection)
+                    Positioned(
+                      top: 6,
+                      left: 6,
+                      child: ShelfSelectionCheck(selected: selected),
+                    ),
+                  if (selected)
+                    const Positioned.fill(child: ShelfSelectedOverlay()),
+                ],
+              ),
+            ),
+          ),
+          // 文字块占封面下方固定高度（cell 高 − 封面 = [_videoCardTextBlock]），
+          // 浮动高度不反灌进封面区（BUG-926 血缘）。
+          Expanded(
+            child: _videoCardMeta(
+              key: ValueKey<String>('home_video_meta_${book.bookUid}'),
               title: displayTitle,
-              covers: <Widget>[coverImage],
-              tintImage: override ?? _localCoverProvider(book),
-              selectionMode: showSelection,
-              selected: selected,
-              metaKey: ValueKey<String>('home_video_meta_${book.bookUid}'),
               subtitle: _buildCardWatchMeta(book, episodeCount: episodeCount),
               leadingIcon: archived ? FushiIcons.bookmarks : null,
+              // TODO-1346：多集按「看到第几集」、单视频按集内位置（不知道片长
+              // 就只有看完才满格）；都没有时不画进度条。
               progress: watchFrac ?? _bookPositionFraction(book),
               completed: book.completedAt != null,
               tags: tags,
               discBadge: discBadge,
               specsPath: specsPath,
-              poster: _videoBlockMeta(bookUid: book.bookUid),
-              playsOnTap: onTapOverride == null && !_selectionMode && !archived,
-            )
-          : Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: <Widget>[
-                // BUG-926：封面此前用 Expanded 吃掉「cell 高 − 下方文字块实际高度」的
-                // 剩余，文字不足时多出的空间灌进封面区。改为固定 AspectRatio：封面
-                // 比例恒定，与标题长短彻底解耦。TODO-2486 朝向自适应：竖版 2:3 海报
-                // / 横版 16:9（朝向由墙格 CoverOrientationBuilder 探测注入），不合槽
-                // 封面由 [PortraitCoverImage] 模糊垫底填充，无黑边/变形。
-                AspectRatio(
-                  aspectRatio: landscapeSlot ? 16 / 9 : 2 / 3,
-                  child: ShelfCoverFrame(
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: <Widget>[
-                        coverImage,
-                        // 2026-10-25 材质定版：封面上只留多选勾选圈 / 选中罩，集数、
-                        // 进度、标签、清晰度角标一律挪进封面下的副行（[_videoCardMeta]）。
-                        if (showSelection)
-                          Positioned(
-                            top: 6,
-                            left: 6,
-                            child: ShelfSelectionCheck(selected: selected),
-                          ),
-                        if (selected)
-                          const Positioned.fill(child: ShelfSelectedOverlay()),
-                      ],
-                    ),
-                  ),
-                ),
-                // 文字块占封面下方固定高度（cell 高 − 封面 = [_videoCardTextBlock]），
-                // 浮动高度不反灌进封面区（BUG-926 血缘）。
-                Expanded(
-                  child: _videoCardMeta(
-                    key: ValueKey<String>('home_video_meta_${book.bookUid}'),
-                    title: displayTitle,
-                    subtitle: _buildCardWatchMeta(
-                      book,
-                      episodeCount: episodeCount,
-                    ),
-                    leadingIcon: archived ? FushiIcons.bookmarks : null,
-                    // TODO-1346：多集按「看到第几集」、单视频按集内位置（不知道片长
-                    // 就只有看完才满格）；都没有时不画进度条。
-                    progress: watchFrac ?? _bookPositionFraction(book),
-                    completed: book.completedAt != null,
-                    tags: tags,
-                    discBadge: discBadge,
-                    specsPath: specsPath,
-                  ),
-                ),
-              ],
             ),
+          ),
+        ],
+      ),
     );
     // 悬停抬升：与游戏库同一个壳（含墨水屏 / 减弱动态效果两处降级）。多选态
     // 关掉——那时卡片是勾选目标，跟着指针放大只会干扰框选。
@@ -12995,7 +12530,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     );
   }
 
-  /// 副行尾部：原盘角标、文件规格角标、用户标签（网格卡与色块卡同一份）。
+  /// 副行尾部：原盘角标、文件规格角标、用户标签。
   Widget? _videoMetaTrailing({
     required List<_VideoTagChip> tags,
     Widget? discBadge,
@@ -13019,242 +12554,34 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         : Row(mainAxisSize: MainAxisSize.min, spacing: 4, children: trailing);
   }
 
-  /// 封面色块卡的视觉（库页布局为拼贴 / 规整色块时代替「封面 + 副行」）：信息与
-  /// [_videoCardMeta] 同一份，多选勾选圈 / 选中罩由色块自己画。
-  Widget _videoCoverBlock({
-    required FushiCoverBlockSize size,
-    required VideoCardOrientation orientation,
-    required String title,
-    required List<Widget> covers,
-    required ImageProvider? tintImage,
-    required bool selectionMode,
-    required bool selected,
-    Key? metaKey,
-    String? subtitle,
-    IconData? leadingIcon,
-    ShelfMetaTone tone = ShelfMetaTone.normal,
-    double? progress,
-    bool completed = false,
-    List<_VideoTagChip> tags = const <_VideoTagChip>[],
-    Widget? discBadge,
-    String? specsPath,
-    FushiSeriesMeta? poster,
-    bool playsOnTap = false,
-    ImageProvider? memberArt,
-  }) {
-    final bool landscape = orientation == VideoCardOrientation.landscape;
-    final bool hero = size == FushiCoverBlockSize.hero;
-    // 背景图：竖版槽（系列页）取刮削背景图；横版槽（全部视频）本身的 16:9 封面
-    // 就是背景图，有 2:3 作品封面时左侧再斜放它（设计稿 `.vb` 的 bd + ps）。
-    // 都没有时退回原摆法：竖版海报斜放在右 / 横版剧照铺右侧。
-    final ImageProvider? posterImage = landscape ? poster?.poster : null;
-    final Widget? scrapedBackdrop = fushiSeriesBackdrop(poster?.backdrop);
-    final Widget? backdrop = landscape
-        ? (posterImage != null ? covers.first : null)
-        : scrapedBackdrop;
-    final List<Widget> blockCovers = posterImage != null
-        ? <Widget>[
-            PortraitCoverImage(
-              image: posterImage,
-              errorBuilder: (BuildContext _) =>
-                  ShelfCoverPlaceholder(icon: FushiIcons.video),
-            ),
-          ]
-        : covers;
-    // 拼贴首块：观看状态升格成顶上的状态 chip（「看到第 N 集 · 12 集」）。下载中 /
-    // 失败 / 远端这类带图标或语气的副行保持原位，不换成 chip。
-    final bool statusAsEyebrow =
-        hero &&
-        subtitle != null &&
-        subtitle.isNotEmpty &&
-        leadingIcon == null &&
-        tone == ShelfMetaTone.normal;
-    final double? value = completed ? 1 : progress;
-    final bool started = !completed && value != null && value > 0;
-    final ImageProvider? settledTint = tintImage == kPendingCoverImage
-        ? null
-        : tintImage;
-    Widget block({
-      required FushiCoverBlockArt art,
-      required List<Widget> covers,
-      required Widget? backdrop,
-    }) => fushiSeriesCoverBlock(
-      size: size,
-      art: art,
-      title: title,
-      covers: covers,
-      meta: poster,
-      backdrop: backdrop,
-      // 横版槽画的是这一条自己的 16:9 封面，不是 meta 的背景图：带不带字与
-      // meta.backdropHasText 无关，logo 照叠。
-      backdropHasText: landscape ? false : null,
-      eyebrow: statusAsEyebrow ? subtitle : null,
-      action: playsOnTap && started
-          ? FushiCoverBlockAction(
-              icon: Icons.play_arrow_rounded,
-              label: t.home_continue,
-            )
-          : null,
-      tintImage: settledTint,
-      metaKey: metaKey,
-      subtitle: statusAsEyebrow ? null : subtitle,
-      leadingIcon: leadingIcon,
-      tone: tone,
-      progress: progress,
-      completed: completed,
-      trailing: _videoMetaTrailing(
-        tags: tags,
-        discBadge: discBadge,
-        specsPath: specsPath,
-      ),
-      selectionMode: selectionMode,
-      selected: selected,
-      hoverEnabled: !_selectionMode,
-    );
-    if (landscape) {
-      if (posterImage != null) {
-        return block(
-          art: FushiCoverBlockArt.portrait,
-          covers: blockCovers,
-          backdrop: backdrop,
-        );
-      }
-      // 横版槽（全部视频）同样按封面固有朝向自适应：只有竖版海报、没有截帧的
-      // 视频铺进横版剧照位只剩「模糊垫底 + 一条小图」，改走竖版摆法（海报斜放，
-      // 有刮削背景图时铺在右侧）。未解码前按横版画，绝大多数卡不闪。
-      return CoverOrientationBuilder(
-        image: settledTint,
-        unknownOrientation: VideoCardOrientation.landscape,
-        builder: (BuildContext context, VideoCardOrientation resolved) {
-          if (resolved == VideoCardOrientation.landscape ||
-              settledTint == null) {
-            return block(
-              art: FushiCoverBlockArt.landscape,
-              covers: blockCovers,
-              backdrop: null,
-            );
-          }
-          return block(
-            art: FushiCoverBlockArt.portrait,
-            covers: <Widget>[
-              PortraitCoverImage(
-                image: settledTint,
-                errorBuilder: (BuildContext _) =>
-                    ShelfCoverPlaceholder(icon: FushiIcons.video),
-              ),
-            ],
-            backdrop: scrapedBackdrop,
-          );
-        },
-      );
-    }
-    // 竖版槽（系列页）按封面的固有朝向自适应：合集没有竖版海报时取图链落到
-    // 单集截帧（16:9），硬塞进 2:3 斜放封面只剩「模糊垫底 + 一条小图」。横图
-    // 改走横版摆法——整张图铺在右侧渐入，有刮削背景图时用背景图（无字、构图
-    // 更完整）。朝向判定与库墙卡宽分流同一个探针（[CoverOrientationBuilder]），
-    // 未解码前按竖卡画。
-    return CoverOrientationBuilder(
-      image: settledTint,
-      builder: (BuildContext context, VideoCardOrientation resolved) {
-        if (resolved == VideoCardOrientation.portrait || settledTint == null) {
-          final ImageProvider? member = memberArt == kPendingCoverImage
-              ? null
-              : memberArt;
-          if (backdrop != null || member == null) {
-            return block(
-              art: FushiCoverBlockArt.portrait,
-              covers: blockCovers,
-              backdrop: backdrop,
-            );
-          }
-          // 竖版海报 + 成员封面是横版截帧的合集（没刮到背景图）：横图不叠在
-          // 海报背后当竖卡，按横图的摆法铺在右侧当背景，海报斜放在左——和刮到
-          // 背景图的合集同一个样子。成员封面也是竖图时才叠层。
-          return CoverOrientationBuilder(
-            image: member,
-            builder: (BuildContext context, VideoCardOrientation memberSide) {
-              if (memberSide == VideoCardOrientation.portrait) {
-                return block(
-                  art: FushiCoverBlockArt.portrait,
-                  covers: blockCovers,
-                  backdrop: null,
-                );
-              }
-              return block(
-                art: FushiCoverBlockArt.portrait,
-                covers: <Widget>[blockCovers.first],
-                backdrop: Image(
-                  image: member,
-                  fit: BoxFit.cover,
-                  excludeFromSemantics: true,
-                  errorBuilder: (BuildContext _, Object __, StackTrace? ___) =>
-                      const SizedBox.shrink(),
-                ),
-              );
-            },
-          );
-        }
-        return block(
-          art: FushiCoverBlockArt.landscape,
-          covers: <Widget>[
-            scrapedBackdrop ??
-                PortraitCoverImage(
-                  image: settledTint,
-                  landscapeSlot: true,
-                  errorBuilder: (BuildContext _) =>
-                      ShelfCoverPlaceholder(icon: FushiIcons.video),
-                ),
-          ],
-          backdrop: null,
-        );
-      },
-    );
-  }
-
-  /// 色块卡的海报元数据（设计稿 `.vb`）：只读 [_loadLibraryMapsInner] 已批量预取
-  /// 的刮削数据，不另发查询；背景图 / logo / 作品封面先本地文件、再远程地址（磁盘缓存，
-  /// 与作品详情页同一条取图链）。没有的项为 null，卡上整项不画。
-  ///
-  /// - 背景图：附加图组 backdrop（v68 `media_images`）→ 刮削作品图组 backdrop；
-  /// - logo：附加图组 logo → 刮削作品图组 logo；
-  /// - 作品封面（「全部视频」横版槽左侧那张）：合集自有 / 原盘竖版封面 → 刮削作品
-  ///   海报（cover / poster）；
-  /// - 信息 chip：作品类型（TV / 电影）· 年份 · 总集数（合集刮削资料）；
-  /// - 概览：合集刮削标签前两个 · ★ 评分。
+  /// 作品的背景图 / logo（首屏主卡用，[_heroCleanArt]）：只读
+  /// [_loadLibraryMapsInner] 已批量预取的刮削数据，不另发查询；先本地文件、再远程
+  /// 地址（磁盘缓存，与作品详情页同一条取图链）。没有的项为 null。
   ///
   /// [bookUid] 给出而这本视频自己没有作品资料时（剧集里的一集），借它主合集的。
   ///
-  /// 排序 / 解析部分（[VideoSeriesMetaPlan]）由后台 isolate 预算（BUG-5253 余项），
+  /// 排序部分（[VideoSeriesMetaPlan]）由后台 isolate 预算（BUG-5253 余项），
   /// 这里只做哈希查找与本地文件存在性查询；还没算好时先给上一份结果（同键旧
   /// 输入的）或空资料，算好后整页重建一次。
   ///
   /// [remoteArt]：这一条（合集的远端成员 / 远端散片）在媒体服务器上的作品
   /// （[_remoteArtSourceOf]）。本机没刮削到的背景图 / logo 由服务器补上
-  /// （[FushiSeriesMeta.withMissingArt]，BUG-5924）——不在本机库里的 Jellyfin /
-  /// Emby / Plex 剧此前只剩封面取色 + 大字水印。[collectionId] / [bookUid] 都没有时
-  /// 只用服务器的图。
-  FushiSeriesMeta _videoBlockMeta({
+  /// （[FushiSeriesMeta.withMissingArt]，BUG-5924）。[collectionId] / [bookUid]
+  /// 都没有时只用服务器的图。
+  FushiSeriesMeta _videoWorkArt({
     int? collectionId,
     String? bookUid,
     RemoteVideoInfo? remoteArt,
   }) {
     FushiSeriesMeta scraped = const FushiSeriesMeta();
     if (collectionId != null || bookUid != null) {
-      final ({String key, VideoSeriesMetaInput input, int? collectionId})
-      source = _seriesPlanSource(collectionId: collectionId, bookUid: bookUid);
-      final int? cid = source.collectionId;
+      final ({String key, VideoSeriesMetaInput input}) source =
+          _seriesPlanSource(collectionId: collectionId, bookUid: bookUid);
       final VideoSeriesMetaPlan plan = _isEmptySeriesInput(source.input)
           ? VideoSeriesMetaPlan.empty
           : _seriesPlans.lookup(source.key, source.input, allowStale: true) ??
                 VideoSeriesMetaPlan.empty;
-      scraped = resolveVideoSeriesMeta(
-        plan,
-        localImage: _localFileCover,
-        ownPoster: cid == null
-            ? null
-            : _collectionOwnCover(_collectionsById[cid]),
-        fallbackYear: bookUid == null ? null : _airYearByUid[bookUid],
-      );
+      scraped = resolveVideoSeriesMeta(plan, localImage: _localFileCover);
     }
     if (remoteArt == null) return scraped;
     return scraped.withMissingArt(
@@ -13265,7 +12592,7 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
 
   /// 远端占位在媒体服务器上的作品级背景图 / logo（[RemoteVideoInfo.workBackdropItemId]
   /// / [RemoteVideoInfo.workLogoItemId]）：经它所在来源的服务器取图器现拼地址
-  /// （[mediaServerWorkArtImage]，与服务器页、首页「继续」同一缓存键）。非媒体
+  /// （[mediaServerWorkArtImage]，与服务器页同一缓存键）。非媒体
   /// 服务器来源 / 服务器没报这张图为 null。构造不发请求。
   ImageProvider? _remoteWorkArt(
     RemoteVideoInfo video,
@@ -13295,12 +12622,13 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
     return null;
   }
 
-  /// [_videoBlockMeta] 的取数口径：合集取合集自己的作品 / 图组 / 刮削资料；散片取
-  /// 自己的，自己没有作品资料时（剧集里的一集）借主合集的作品与刮削资料（自己有
-  /// 图组仍用自己的）。返回后台计划的缓存键（用的输入与合集完全相同时直接共用
-  /// 合集的键）、输入，以及借到的合集 id（取自有封面用）。
-  ({String key, VideoSeriesMetaInput input, int? collectionId})
-  _seriesPlanSource({int? collectionId, String? bookUid}) {
+  /// [_videoWorkArt] 的取数口径：合集取合集自己的作品 / 图组；散片取自己的，自己
+  /// 没有作品资料时（剧集里的一集）借主合集的作品（自己有图组仍用自己的）。返回
+  /// 后台计划的缓存键（用的输入与合集完全相同时直接共用合集的键）与输入。
+  ({String key, VideoSeriesMetaInput input}) _seriesPlanSource({
+    int? collectionId,
+    String? bookUid,
+  }) {
     int? cid = collectionId;
     VideoMetadataWorkRow? work = cid != null
         ? _metadataWorkByCollection[cid]
@@ -13327,31 +12655,27 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
         workImages: resolvedWork == null
             ? null
             : _metadataImagesByWork[resolvedWork.id],
-        scrape: cid == null ? null : _collectionScrapeMetaById[cid],
       ),
-      collectionId: cid,
     );
   }
 
   static bool _isEmptySeriesInput(VideoSeriesMetaInput input) =>
       input.work == null &&
       input.mediaImages == null &&
-      input.workImages == null &&
-      input.scrape == null;
+      input.workImages == null;
 
-  /// 刮削映射换代（整表落地 / 增量补丁）后把所有带刮削资料的合集与散片的
+  /// 刮削映射换代（整表落地 / 增量补丁）后把所有带刮削图的合集与散片的
   /// [VideoSeriesMetaPlan] 整批发往后台；输入没变的键（增量时没被点名的）跳过。
   void _prefetchSeriesPlans() {
     final Map<String, VideoSeriesMetaInput> inputs =
         <String, VideoSeriesMetaInput>{};
-    void add(({String key, VideoSeriesMetaInput input, int? collectionId}) s) {
+    void add(({String key, VideoSeriesMetaInput input}) s) {
       if (!_isEmptySeriesInput(s.input)) inputs[s.key] = s.input;
     }
 
     for (final int cid in <int>{
       ..._metadataWorkByCollection.keys,
       ..._mediaImagesByCollection.keys,
-      ..._collectionScrapeMetaById.keys,
     }) {
       add(_seriesPlanSource(collectionId: cid));
     }
@@ -13472,43 +12796,26 @@ class _VideoLooseCard {
 class _VideoWallEntry {
   const _VideoWallEntry({required this.build});
 
-  /// [block] 非 null = 以封面色块卡渲染（库页布局为拼贴 / 规整色块时，见
-  /// [SliverFushiCoverBlocks]），null = 原封面网格卡。
-  final Widget Function(
-    VideoCardOrientation orientation,
-    FushiCoverBlockSize? block,
-  )
-  build;
+  final Widget Function(VideoCardOrientation orientation) build;
 }
 
-/// 骨架卡：封面块（按朝向 2:3 / 16:9）+ 两行文字条，与真卡同轮廓；色块布局下
-/// 是一整块圆角骨架。
-Widget _videoCardSkeleton(
-  VideoCardOrientation orientation,
-  FushiCoverBlockSize? block,
-) => block != null
-    ? ClipRRect(
-        borderRadius: BorderRadius.circular(
-          fushiCoverBlockRadius(block, kFushiCoverBlockHeight),
-        ),
-        child: const FushiSkeleton(),
-      )
-    : Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          AspectRatio(
-            aspectRatio: orientation == VideoCardOrientation.portrait
-                ? kVideoPortraitCardAspect
-                : kVideoLandscapeCardAspect,
-            child: const FushiSkeleton(),
-          ),
-          const SizedBox(height: 8),
-          FushiSkeleton.line(widthFactor: 0.8),
-          const SizedBox(height: 6),
-          FushiSkeleton.line(widthFactor: 0.5, height: 10),
-        ],
-      );
+/// 骨架卡：封面块（按朝向 2:3 / 16:9）+ 两行文字条，与真卡同轮廓。
+Widget _videoCardSkeleton(VideoCardOrientation orientation) => Column(
+  crossAxisAlignment: CrossAxisAlignment.stretch,
+  mainAxisSize: MainAxisSize.min,
+  children: <Widget>[
+    AspectRatio(
+      aspectRatio: orientation == VideoCardOrientation.portrait
+          ? kVideoPortraitCardAspect
+          : kVideoLandscapeCardAspect,
+      child: const FushiSkeleton(),
+    ),
+    const SizedBox(height: 8),
+    FushiSkeleton.line(widthFactor: 0.8),
+    const SizedBox(height: 6),
+    FushiSkeleton.line(widthFactor: 0.5, height: 10),
+  ],
+);
 
 /// 首页「继续观看」的一项：首屏 [FushiContinueSpotlight] 的一张卡（[hero]，
 /// 惰性构造）+ 排序键。
@@ -13540,7 +12847,6 @@ class _HomeHeroData {
     this.collectionId,
     this.bookUid,
     this.logo,
-    this.remoteArt,
   });
 
   /// 主卡剧照上叠的作品 logo（只在剧照不带片名时非 null，见 [_heroCleanArt]）。
@@ -13550,7 +12856,7 @@ class _HomeHeroData {
   final FushiFocusId focusId;
   final String title;
 
-  /// 合集条目的合集 id / 本地散片的 bookUid（色块版式取刮削 logo / 背景图用）。
+  /// 合集条目的合集 id / 本地散片的 bookUid（NSFW 宿主用）。
   final int? collectionId;
   final String? bookUid;
 
@@ -13574,10 +12880,6 @@ class _HomeHeroData {
 
   /// 目标集只在 host 上（点开流播）。
   final bool cloud;
-
-  /// 媒体服务器上的作品图来源（远端成员 / 远端散片，见 `_remoteArtSourceOf`）：
-  /// 色块版式据此补背景图 / logo（BUG-5924）。
-  final RemoteVideoInfo? remoteArt;
 }
 
 /// 「已更新未看」的一部作品（竖排版横滚行卡 / 横排版面板条目共用）。
@@ -13635,8 +12937,7 @@ class _VideoRowItem {
   final _RowCardSpec spec;
 }
 
-/// 首页横滚行一项的信息（竖版行卡 [_HomeVideoPageState._buildRowMediaCard] 与
-/// 色块版式 [_HomeVideoPageState._rowBlockCard] 共用同一份）。
+/// 首页横滚行一项的信息（竖版行卡 [_HomeVideoPageState._buildRowMediaCard]）。
 class _RowCardSpec {
   const _RowCardSpec({
     required this.cardKey,
@@ -13648,10 +12949,8 @@ class _RowCardSpec {
     this.secondaryText,
     this.tags = const <_VideoTagChip>[],
     this.cloudBadge = false,
-    this.progress,
     this.collectionId,
     this.bookUid,
-    this.remoteArt,
   });
 
   final Key cardKey;
@@ -13664,17 +12963,10 @@ class _RowCardSpec {
   final List<_VideoTagChip> tags;
   final bool cloudBadge;
 
-  /// 进度 0–1（只有「继续观看」条目给；色块文字区画进度条）。
-  final double? progress;
-
-  /// 色块版式取刮削 logo / 背景图 / 简介用（[_HomeVideoPageState._videoBlockMeta]）：
-  /// 合集条目给 [collectionId]，本地散片给 [bookUid]，远端占位都不给。
+  /// NSFW 宿主（[_HomeVideoPageState._rowSpecNsfw]）：合集条目给 [collectionId]，
+  /// 本地散片给 [bookUid]，远端占位都不给。
   final int? collectionId;
   final String? bookUid;
-
-  /// 媒体服务器上的作品图来源（`_remoteArtSourceOf`）：本机没刮削到的背景图 /
-  /// logo 由服务器补（BUG-5924）。
-  final RemoteVideoInfo? remoteArt;
 }
 
 /// 两份成员名单逐项相同（集号解析的输入比较，[BackgroundKeyedDerivation]）。

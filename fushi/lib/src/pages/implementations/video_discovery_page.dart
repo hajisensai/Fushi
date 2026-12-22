@@ -1359,7 +1359,7 @@ class _VideoDiscoveryPageState extends State<VideoDiscoveryPage> {
 }
 
 /// 横滑行媒体块宽：手机 128、平板 / 桌面 156（竖版海报块，与「今日放送」同档）。
-/// 横滑行块宽：与库页拼贴横滑条同一规则（桌面 300，窄窗约七成行宽）。
+/// 横滑行块宽：与发现页横滑行同一规则（桌面 300，窄窗约七成行宽）。
 double _shelfItemWidth(double width) =>
     FushiCoverBlockStrip.rowTileWidth(width);
 

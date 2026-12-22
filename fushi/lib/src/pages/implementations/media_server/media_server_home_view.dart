@@ -11,11 +11,7 @@ import 'package:fushi/src/pages/implementations/media_server/media_server_routes
 import 'package:fushi/src/pages/implementations/media_server/media_server_session.dart';
 import 'package:fushi/src/pages/implementations/media_server/media_server_widgets.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show ShellContentLayout, shellContentLayoutOf, shellRedesignActive;
-import 'package:fushi/src/utils/components/fushi_cover_block.dart'
-    show FushiCoverBlockSize;
-import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
-    show SliverFushiCoverBlocks;
+    show shellRedesignActive;
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
@@ -391,7 +387,6 @@ class _MediaServerHomeViewState extends State<MediaServerHomeView>
     );
     return FushiSkinSwitch(
       // Apple：大标题粗体收字距，不套胶囊。
-      // 页名叠上用户的页面标题样式（拍板台 DN2p82rNPg）。
       apple: (BuildContext _) => row(
         fushiPageTitleTextStyle(
           context,
@@ -445,13 +440,7 @@ class _MediaServerHomeViewState extends State<MediaServerHomeView>
       );
     }
     final List<MediaServerLibrary>? libraries = _libraries;
-    final bool blocks = mediaServerBlocksActive(context);
-    if (libraries == null) {
-      return blocks
-          ? _buildBlockSkeleton(tokens, top)
-          : _buildSkeleton(tokens, top);
-    }
-    if (blocks) return _buildBlockContent(libraries, tokens, top);
+    if (libraries == null) return _buildSkeleton(tokens, top);
     final String prefix = widget.session.serverId;
     final double cardHeight = mediaServerRowCardHeight(context);
     return FushiEntranceScope(
@@ -513,225 +502,6 @@ class _MediaServerHomeViewState extends State<MediaServerHomeView>
           ),
         ],
       ),
-    );
-  }
-
-  /// 重设计外壳、库页布局为拼贴 / 规整色块时的正文：状态行 →「继续观看」色块
-  /// （只排一行：拼贴是首块加大 + 旁边半高卡，不占满半屏）→「媒体库」规整色块
-  /// → 每个库一段「该库最新」色块（同样只排一行，行尾「查看全部」进库网格）。
-  /// 分区之间只隔卡片级间距；左右页边与库页色块墙一致。
-  Widget _buildBlockContent(
-    List<MediaServerLibrary> libraries,
-    FushiDesignTokens tokens,
-    double top,
-  ) {
-    final String prefix = widget.session.serverId;
-    final ShellContentLayout layout = shellContentLayoutOf(context);
-    final EdgeInsets inset = EdgeInsets.symmetric(
-      horizontal: tokens.spacing.page,
-    );
-    final String continueKey = '$prefix-home-continue';
-    final List<MediaServerItem> continueItems = _continueWatching;
-    return FushiEntranceScope(
-      key: ValueKey<String>('media-server-home-content-$_generation'),
-      replayKey: _generation,
-      child: CustomScrollView(
-        key: PageStorageKey<String>('$prefix-home'),
-        slivers: <Widget>[
-          SliverToBoxAdapter(child: SizedBox(height: top)),
-          SliverToBoxAdapter(child: _statusLine(tokens)),
-          if (continueItems.isNotEmpty) ...<Widget>[
-            SliverToBoxAdapter(
-              key: const ValueKey<String>('media-server-home-continue'),
-              child: MediaServerBlockSectionTitle(t.video_continue_watching),
-            ),
-            SliverPadding(
-              padding: inset,
-              sliver: SliverFushiCoverBlocks(
-                layout: layout,
-                itemCount: continueItems.length,
-                maxRows: 1,
-                itemBuilder:
-                    (
-                      BuildContext context,
-                      int index,
-                      FushiCoverBlockSize size,
-                    ) {
-                      final MediaServerItem item = continueItems[index];
-                      // 菜单要锚在这块色块上：包一层 Builder 取色块自己的 context。
-                      return Builder(
-                        key: ValueKey<String>('$continueKey-card-${item.id}'),
-                        builder: (BuildContext context) => MediaServerItemBlock(
-                          browser: _browser,
-                          item: item,
-                          size: size,
-                          resume: true,
-                          focusId: FushiFocusId('$continueKey-card-${item.id}'),
-                          onTap: () => resumeMediaServerItem(
-                            context,
-                            widget.session,
-                            item,
-                            siblings: continueItems,
-                          ),
-                          onLongPress: () => unawaited(
-                            showMediaServerContinueMenu(
-                              context,
-                              widget.session,
-                              item,
-                              siblings: continueItems,
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-              ),
-            ),
-          ],
-          SliverToBoxAdapter(
-            key: const ValueKey<String>('media-server-home-libraries'),
-            child: MediaServerBlockSectionTitle(t.media_server_libraries_title),
-          ),
-          if (libraries.isEmpty)
-            SliverToBoxAdapter(
-              child: FushiPlaceholderMessage(
-                icon: FushiIcons.collection,
-                message: t.media_server_items_empty,
-              ),
-            )
-          else
-            SliverPadding(
-              padding: inset,
-              // 媒体库是入口而不是作品：等尺寸规整色块，不做拼贴首块。
-              sliver: SliverFushiCoverBlocks(
-                itemCount: libraries.length,
-                itemBuilder:
-                    (
-                      BuildContext context,
-                      int index,
-                      FushiCoverBlockSize size,
-                    ) {
-                      final MediaServerLibrary library = libraries[index];
-                      return MediaServerLibraryBlock(
-                        key: ValueKey<String>(
-                          'media-server-library-${library.id}',
-                        ),
-                        browser: _browser,
-                        library: library,
-                        size: size,
-                        fallbackItems:
-                            _libraryRows[library.id] ??
-                            const <MediaServerItem>[],
-                        focusId: FushiFocusId('$prefix-library-${library.id}'),
-                        onTap: () => _openLibrary(library),
-                      );
-                    },
-              ),
-            ),
-          for (final MediaServerLibrary library in libraries)
-            if ((_libraryRows[library.id] ?? const <MediaServerItem>[])
-                .isNotEmpty) ...<Widget>[
-              SliverToBoxAdapter(
-                key: ValueKey<String>('media-server-home-row-${library.id}'),
-                child: MediaServerBlockSectionTitle(
-                  library.name,
-                  onViewAll: () => _openLibrary(library),
-                  viewAllFocusId: FushiFocusId('$prefix-row-all-${library.id}'),
-                ),
-              ),
-              SliverPadding(
-                padding: inset,
-                sliver: _latestBlocks(
-                  layout: layout,
-                  storageKey: '$prefix-home-row-${library.id}',
-                  items: _libraryRows[library.id]!,
-                ),
-              ),
-            ],
-          SliverSafeArea(
-            top: false,
-            sliver: SliverToBoxAdapter(
-              child: SizedBox(height: tokens.spacing.section),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  /// 一个库的「最新」色块：只排一行（拼贴首块 + 半高卡 / 一行规整块），其余进
-  /// 「查看全部」。点按与原海报卡同义（电影 / 剧进详情，集直接播），长按进详情。
-  Widget _latestBlocks({
-    required ShellContentLayout layout,
-    required String storageKey,
-    required List<MediaServerItem> items,
-  }) {
-    return SliverFushiCoverBlocks(
-      layout: layout,
-      itemCount: items.length,
-      maxRows: 1,
-      itemBuilder: (BuildContext context, int index, FushiCoverBlockSize size) {
-        final MediaServerItem item = items[index];
-        return MediaServerItemBlock(
-          key: ValueKey<String>('$storageKey-card-${item.id}'),
-          browser: _browser,
-          item: item,
-          size: size,
-          focusId: FushiFocusId('$storageKey-card-${item.id}'),
-          onTap: () => openMediaServerItem(
-            context,
-            widget.session,
-            item,
-            siblings: items,
-          ),
-          onLongPress: () =>
-              openMediaServerItemDetail(context, widget.session, item),
-        );
-      },
-    );
-  }
-
-  /// 色块版式的加载骨架：状态行 + 「标题条 + 一行色块」两段，与正文同几何。
-  Widget _buildBlockSkeleton(FushiDesignTokens tokens, double top) {
-    Widget titleBar() => Padding(
-      padding: EdgeInsets.only(
-        top: tokens.spacing.card,
-        bottom: tokens.spacing.gap,
-      ),
-      child: Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: FushiSkeleton(
-          width: 140,
-          height: 22,
-          borderRadius: FushiM3eShape.smallRadius,
-        ),
-      ),
-    );
-    return Column(
-      key: ValueKey<String>('media-server-home-skeleton-$_generation'),
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        SizedBox(height: top),
-        _statusLine(tokens),
-        Expanded(
-          child: FushiSkeletonShimmer(
-            child: ListView(
-              physics: const NeverScrollableScrollPhysics(),
-              padding: EdgeInsets.fromLTRB(
-                tokens.spacing.page,
-                0,
-                tokens.spacing.page,
-                tokens.spacing.section,
-              ),
-              children: <Widget>[
-                titleBar(),
-                const MediaServerBlockSkeleton(),
-                titleBar(),
-                const MediaServerBlockSkeleton(),
-              ],
-            ),
-          ),
-        ),
-      ],
     );
   }
 

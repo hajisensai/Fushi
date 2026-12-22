@@ -132,25 +132,16 @@ FushiMastheadPalette fushiMastheadPaletteOf(BuildContext context) {
   );
 }
 
-/// 页面大标题（页名大字 / Apple 大标题）的颜色：用户在外观设置里选的
-/// [PageTitleColor]——正文色（出厂，[FushiMastheadPalette.ink]）或强调色
-/// （[FushiMastheadPalette.strong]：MD3 外壳强调色、Apple 主题色）。
-Color fushiPageTitleColorOf(BuildContext context) {
-  final FushiMastheadPalette palette = fushiMastheadPaletteOf(context);
-  return switch (pageTitleStyleOf(context).color) {
-    PageTitleColor.body => palette.ink,
-    PageTitleColor.accent => palette.strong,
-  };
-}
+/// 页面大标题（页名大字 / Apple 大标题）的颜色：恒为正文色
+/// （[FushiMastheadPalette.ink]，2026-12-22 所有者拍板定死，不再可选强调色）。
+Color fushiPageTitleColorOf(BuildContext context) =>
+    fushiMastheadPaletteOf(context).ink;
 
-/// 页面标题字样的唯一出口（拍板台 DN2p82rNPg）：出厂字样 [factory] 叠上用户的
-/// 页面标题样式（字号比例 / 粗细 / 颜色，见 [FushiPageTitleStyle.applyTo]）。
-/// 两套设计系统的大标题、收起后的内联小标题、顶栏 / 页头胶囊标题都经这里，
-/// 同一比例对展开态与收起态等比生效，收缩动效比例不变。
+/// 页面标题字样的唯一出口：各处自己的字阶 [factory] 配上页面标题色
+/// （[fushiPageTitleColorOf]）。两套设计系统的大标题、收起后的内联小标题、顶栏 /
+/// 页头胶囊标题都经这里。
 TextStyle fushiPageTitleTextStyle(BuildContext context, TextStyle factory) =>
-    pageTitleStyleOf(
-      context,
-    ).applyTo(factory, color: fushiPageTitleColorOf(context));
+    factory.copyWith(color: fushiPageTitleColorOf(context));
 
 /// 窄窗下页名让位给一级切换时（见 `FushiFloatingChromeBar`），一级切换顶替
 /// 页名当这一行的标题：改用宽窗字号。
@@ -297,8 +288,6 @@ class FushiMastheadGeometry {
 
   double titleScaleAt(double p) {
     if (apple) {
-      // 用户的页面标题字号比例对大标题与收起后的小标题等比生效（拍板台
-      // DN2p82rNPg），缩放终点恒为出厂两档之比。
       return compact
           ? _lerp(1, appleInlineTitleFont / appleLargeTitleFont, p)
           : 1;
@@ -577,15 +566,12 @@ TextStyle fushiMastheadTitleStyle(
   required bool compact,
   FushiPageTitleTier tier = FushiPageTitleTier.page,
 }) {
-  // 出厂字阶叠上用户的页面标题样式（字号比例 / 粗细 / 颜色，拍板台 DN2p82rNPg）。
-  return FushiPageTitleMetrics.titleScaleOf(
-    context,
-    compact: compact,
-    tier: tier,
-  ).style(
-    Theme.of(context).textTheme.displayLarge ?? const TextStyle(),
-    color: fushiPageTitleColorOf(context),
-  );
+  return FushiPageTitleMetrics.forCompact(compact)
+      .titleScale(tier)
+      .style(
+        Theme.of(context).textTheme.displayLarge ?? const TextStyle(),
+        color: fushiPageTitleColorOf(context),
+      );
 }
 
 /// 一级切换顶替页名当标题时（[FushiMastheadSwitchHeadline]）未选项的字号：
@@ -897,9 +883,6 @@ Widget _mastheadEnter(
 /// 页名大字。换页名时旧字淡出、新字小幅上移淡入。
 /// Apple（Cupertino）库页导航栏标题字阶：窄窗 iOS 大标题 34pt / w700，宽窗
 /// macOS 工具栏标题 15pt / w700（设计稿 `video_topbar_cupertino_design/v5.html`）。
-///
-/// 叠上用户的页面标题样式（拍板台 DN2p82rNPg，[fushiPageTitleTextStyle]）：
-/// 字号比例 / 粗细 / 颜色对窄窗大标题与宽窗工具栏标题都生效。
 TextStyle fushiAppleNavTitleStyle(
   BuildContext context, {
   required bool compact,
@@ -1070,10 +1053,7 @@ class FushiMastheadSwitch<T extends Object> extends StatelessWidget {
         ? fushiMastheadSwitchStyle(
             context,
             compact: false,
-            // 未选项与选中项（页名字阶）同比例跟着用户的页面标题字号走。
-            fontSize: pageTitleStyleOf(
-              context,
-            ).scaleFont(kFushiMastheadHeadlineIdleFont),
+            fontSize: kFushiMastheadHeadlineIdleFont,
           )
         : style;
     final double separatorPad = 0.4 * (idleStyle.fontSize ?? 28);
@@ -1098,9 +1078,8 @@ class FushiMastheadSwitch<T extends Object> extends StatelessWidget {
       }
     }
     FushiHeaderCrampScope.maybeOf(context)?.reportTitleNaturalWidth(natural);
-    // 标题形态（窄窗页名让位给一级切换）下选中项就是这一页的页名，颜色跟用户的
-    // 页面标题颜色走（拍板台 DN2p82rNPg）；其余形态它是页名旁的切换器，选中项
-    // 用外壳强调色标出「现在在哪」。
+    // 标题形态（窄窗页名让位给一级切换）下选中项就是这一页的页名，用页面标题色；
+    // 其余形态它是页名旁的切换器，选中项用外壳强调色标出「现在在哪」。
     final Color selectedColor = headline
         ? fushiPageTitleColorOf(context)
         : fushiMastheadPaletteOf(context).strong;
@@ -1473,7 +1452,7 @@ class _MastheadSegmentState extends State<_MastheadSegment> {
                     height: _kSegmentHeight,
                     decoration: ShapeDecoration(
                       color: fill,
-                      shape: shellShape(context, _radius()),
+                      shape: shellShape(_radius()),
                     ),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(
@@ -1577,7 +1556,6 @@ class _FushiMastheadPrimaryButtonState
         curve: motion.spatialFast.curve,
         builder: (BuildContext context, double radius, Widget? _) {
           final OutlinedBorder shape = shellShape(
-            context,
             BorderRadius.circular(math.min(math.max(radius, 0), extent / 2)),
           );
           // 设计稿 `.cta`：投影 0 8 20、indicator 30%。

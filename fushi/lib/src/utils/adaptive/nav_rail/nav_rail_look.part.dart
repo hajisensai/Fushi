@@ -42,76 +42,44 @@ const double debugNavRailCollapsedShapeSize = _kNavRailShapeSize;
   return box is RenderBox ? state._notchExtent(box) : null;
 }
 
-/// 色脊悬浮色块的圆角半径。
-const double _kRailSpineRadius = 40;
-
-/// 重设计侧栏（镂空脊 / 色脊）的样式与配色：由 [_MaterialNavCluster] 的纵向
-/// 分支解析一次，经 [_RailLookScope] 交给各目的地与菜单钮。null（Apple 设计
-/// 系统 / 墨水屏）= 原悬浮面板。
+/// 镂空脊侧栏的配色：由 [_MaterialNavCluster] 的纵向分支解析一次，经
+/// [_RailLookScope] 交给各目的地与菜单钮。null（Apple 设计系统 / 墨水屏）=
+/// 悬浮面板。
 @immutable
 class _RailLook {
-  const _RailLook({required this.style, required this.accent});
+  const _RailLook({required this.accent});
 
   static _RailLook? resolve(BuildContext context) {
     if (!shellRedesignActive(context)) return null;
-    final ShellRailStyle style = shellThemeOf(context).railStyle;
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    // 三种侧栏共用同一层底色（2026-12-15 用户「镂空脊和色脊都用标准栏一样的
-    // 色差」）：半透明 surfaceContainer，页面背景（渐变 / 形状 / 背景图）仍从
-    // 底下透出来，侧栏上的图标 / 文字是 onSurfaceVariant。样式之间只差形状与
-    // 当前项指示器：标准是 secondaryContainer 一族，镂空脊 / 色脊保留 primary。
-    final Color container = scheme.surfaceContainer.withValues(alpha: 0.6);
     final ShellAccentColors primary = shellAccentOf(context);
     return _RailLook(
-      style: style,
-      accent: style == ShellRailStyle.standard
-          ? ShellAccentColors(
-              indicator: scheme.secondaryContainer,
-              onIndicator: scheme.onSecondaryContainer,
-              strong: scheme.secondary,
-              container: container,
-              onContainer: scheme.onSurfaceVariant,
-            )
-          : ShellAccentColors(
-              indicator: primary.indicator,
-              onIndicator: primary.onIndicator,
-              strong: primary.strong,
-              container: container,
-              onContainer: scheme.onSurfaceVariant,
-            ),
+      accent: ShellAccentColors(
+        indicator: primary.indicator,
+        onIndicator: primary.onIndicator,
+        strong: primary.strong,
+        // 半透明 surfaceContainer（2026-12-15 用户拍板）：页面背景（渐变 / 形状 /
+        // 背景图）仍从底下透出来，侧栏上的图标 / 文字是 onSurfaceVariant。
+        container: scheme.surfaceContainer.withValues(alpha: 0.6),
+        onContainer: scheme.onSurfaceVariant,
+      ),
     );
   }
 
-  final ShellRailStyle style;
   final ShellAccentColors accent;
-
-  bool get notch => style == ShellRailStyle.notch;
-
-  bool get standard => style == ShellRailStyle.standard;
 
   /// 色块上未选中的图标 / 文字。
   Color get foreground => accent.onContainer.withValues(alpha: 0.82);
 
-  /// 展开态选中行的底：镂空脊由缺口本身表达选中，不再填色；色脊是一层浅罩。
-  /// M3E 标准侧栏是 secondaryContainer 实底。
-  Color get rowFill => switch (style) {
-    ShellRailStyle.notch => Colors.transparent,
-    ShellRailStyle.standard => accent.indicator,
-    ShellRailStyle.spine => accent.onContainer.withValues(alpha: 0.12),
-  };
+  /// 展开态选中行的底：由缺口本身表达选中，不再填色。
+  Color get rowFill => Colors.transparent;
 
-  /// 展开态选中行的标签色：镂空脊的选中行落在缺口里（页面底色上），色脊的
-  /// 落在色块上。
-  Color get selectedLabel => switch (style) {
-    ShellRailStyle.notch => accent.strong,
-    ShellRailStyle.standard => accent.onIndicator,
-    ShellRailStyle.spine => accent.onContainer,
-  };
+  /// 展开态选中行的标签色：选中行落在缺口里（页面底色上）。
+  Color get selectedLabel => accent.strong;
 
   @override
   bool operator ==(Object other) =>
       other is _RailLook &&
-      other.style == style &&
       other.accent.indicator == accent.indicator &&
       other.accent.onIndicator == accent.onIndicator &&
       other.accent.strong == accent.strong &&
@@ -120,7 +88,6 @@ class _RailLook {
 
   @override
   int get hashCode => Object.hash(
-    style,
     accent.indicator,
     accent.onIndicator,
     accent.strong,
@@ -344,24 +311,17 @@ class _RailNotchPainter extends CustomPainter {
   bool shouldRepaint(_RailNotchPainter oldDelegate) => true;
 }
 
-/// 镂空脊下包在内容区外：在内容区起始边的上下两角补上侧栏色，让内容区读成
-/// 一块左侧大圆角的「舞台」。其它侧栏样式 / Apple 设计系统 / 墨水屏原样返回
-/// [child]。
 /// 侧栏底是否一直铺到窗口上沿：是的话首页外壳不在外层吃掉顶部安全区，改由
 /// 侧栏内容与内容区各自让开。成立的有 MD3 镂空脊，以及 Apple 设计系统的
 /// macOS 27 贴边侧栏 / 窄条（[AppleEdgeSidebarSurface]，侧栏顶部伸到标题行
 /// 底下，macOS 红绿灯落在侧栏顶上）。
 bool _navRailBleedsToTop(BuildContext context) {
-  if (isGlassDesign(context)) return true;
-  final _RailLook? look = _RailLook.resolve(context);
-  // 贴边侧栏（镂空脊 / M3E 标准）都铺到窗口上沿：标准侧栏不铺底，外壳若吃掉顶部
-  // 安全区，页头底板就只能从标题行下开始，上沿露出一道硬边。
-  return look != null && (look.notch || look.standard);
+  return isGlassDesign(context) || _RailLook.resolve(context) != null;
 }
 
 /// 首页外壳外层的安全区：侧栏底铺到窗口上沿时（[_navRailBleedsToTop]）不吃顶部
-/// 安全区，改由侧栏内容与内容区各自让开；其余照常。外壳不自己判设计系统 / 侧栏
-/// 样式。本身与设计系统无关的布局层。
+/// 安全区，改由侧栏内容与内容区各自让开；其余照常。外壳不自己判设计系统。
+/// 本身与设计系统无关的布局层。
 class NavRailSafeArea extends StatelessWidget {
   const NavRailSafeArea({required this.child, super.key});
 
@@ -372,6 +332,8 @@ class NavRailSafeArea extends StatelessWidget {
       SafeArea(top: !_navRailBleedsToTop(context), child: child);
 }
 
+/// 镂空脊下包在内容区外：在内容区起始边的上下两角补上侧栏色，让内容区读成
+/// 一块左侧大圆角的「舞台」。Apple 设计系统 / 墨水屏原样返回 [child]。
 class NavRailStage extends StatelessWidget {
   const NavRailStage({required this.child, super.key});
 
@@ -381,14 +343,13 @@ class NavRailStage extends StatelessWidget {
   Widget build(BuildContext context) {
     if (isGlassDesign(context)) return child;
     final _RailLook? look = _RailLook.resolve(context);
-    if (look == null || !look.notch) return child;
+    if (look == null) return child;
     // 画在内容之上：页头底板、滚到角上的卡片都是内容自己画的，楔形垫在下面
     // 会被它们盖成直角，舞台左上角就和侧栏断开了。
     return CustomPaint(
       foregroundPainter: _RailStageCornerPainter(
         color: look.accent.container,
         shape: shellShape(
-          context,
           const BorderRadiusDirectional.horizontal(
             start: Radius.circular(_kRailStageRadius),
           ),

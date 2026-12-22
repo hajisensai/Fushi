@@ -1,6 +1,6 @@
 // 学习目标第三轮：在 MD3 / Apple（玻璃设计）/ 液态玻璃 / 墨水屏 / 深色几种外观下
 // 抓真像素看设置 › 目标、目标面板、「今日」格（翻页、柱条、大小格）、「语言目标」格
-// （一行 / 两行、分区卡 / 色块、一条一环）、阅读统计环、撤销提示条。
+// （一行 / 两行、一条一环）、阅读统计环、撤销提示条。
 //
 // 跑法（在 fushi/ 下，离屏、不抢焦点）：
 //   dart tool/heavy.dart -- powershell -ExecutionPolicy Bypass -File //     tool/run_windows_itest.ps1 integration_test/study_goals_looks_itest.dart
@@ -26,7 +26,6 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiCard;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show FushiGlassMaterial;
-import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:integration_test/integration_test.dart';
@@ -416,9 +415,6 @@ void main() {
       await appModel.prefsRepo.setHomeWidgetLayout(
         _layoutB(const HomeWidgetSize(2, 1)),
       );
-      await appModel.themeNotifier.setShellContentLayout(
-        ShellContentLayout.grid,
-      );
       HomePage.debugSelectTab?.call(HomeTab.settings);
       await _settle(tester);
       HomePage.debugSelectTab?.call(HomeTab.home);
@@ -471,9 +467,6 @@ void main() {
           await appModel.themeNotifier.setBrightnessMode(look.brightness);
           await appModel.themeNotifier.setEinkMode(look.eink);
           await appModel.prefsRepo.setHomeWidgetLayout(_layoutA());
-          await appModel.themeNotifier.setShellContentLayout(
-            ShellContentLayout.grid,
-          );
           HomePage.debugSelectTab?.call(HomeTab.home);
           await _settle(tester, 30);
         });
@@ -497,18 +490,8 @@ void main() {
             tester.widget<PageView>(pager).controller!.jumpToPage(0);
             await _settle(tester);
           }
-          await appModel.themeNotifier.setShellContentLayout(
-            ShellContentLayout.collage,
-          );
-          await _settle(tester, 20);
-          await _shot(tester, '$p-03-home-poster');
           await appModel.prefsRepo.setHomeWidgetLayout(
             _layoutB(const HomeWidgetSize(2, 1)),
-          );
-          await _settle(tester, 20);
-          await _shot(tester, '$p-04-home-poster-small');
-          await appModel.themeNotifier.setShellContentLayout(
-            ShellContentLayout.grid,
           );
           await _settle(tester, 20);
           await _shot(tester, '$p-05-home-card-small');
@@ -538,14 +521,6 @@ void main() {
             await _settle(tester);
             await _shot(tester, '$p-14-home-picked-pager-page2');
           }
-          await appModel.themeNotifier.setShellContentLayout(
-            ShellContentLayout.collage,
-          );
-          await _settle(tester, 20);
-          await _shot(tester, '$p-15-home-picked-poster');
-          await appModel.themeNotifier.setShellContentLayout(
-            ShellContentLayout.grid,
-          );
           await appModel.prefsRepo.setHomeWidgetLayout(_layoutA());
           await _settle(tester, 20);
         });
@@ -718,7 +693,7 @@ void main() {
         });
 
         // 第五轮：完成状态（超出 / 完成 / 休息日 / 没开始）与「今日」格总览版式
-        // （大 / 小格、分区卡 / 色块），聚焦版式同一批目标，设置行的状态环。
+        // （大 / 小格），聚焦版式同一批目标，设置行的状态环。
         await _step('$p-round5', () async {
           final List<StudyGoal> keep = appModel.prefsRepo.studyGoals;
           await appModel.prefsRepo.setSrsMiningTarget(SrsMiningTarget.srs);
@@ -733,18 +708,8 @@ void main() {
             '$p overview texts: '
             '${_texts(find.byKey(const ValueKey<String>('home-study-card')))}',
           );
-          await appModel.themeNotifier.setShellContentLayout(
-            ShellContentLayout.collage,
-          );
-          await _settle(tester, 20);
-          await _shot(tester, '$p-20-overview-poster');
           await appModel.prefsRepo.setHomeWidgetLayout(
             _layoutB(const HomeWidgetSize(2, 1)),
-          );
-          await _settle(tester, 20);
-          await _shot(tester, '$p-21-overview-poster-small');
-          await appModel.themeNotifier.setShellContentLayout(
-            ShellContentLayout.grid,
           );
           await _settle(tester, 20);
           await _shot(tester, '$p-22-overview-card-small');
@@ -764,14 +729,6 @@ void main() {
               '${_texts(find.byKey(ValueKey<String>('home-language-goals-card/$lang')))}',
             );
           }
-          await appModel.themeNotifier.setShellContentLayout(
-            ShellContentLayout.collage,
-          );
-          await _settle(tester, 20);
-          await _shot(tester, '$p-24-focus-states-poster');
-          await appModel.themeNotifier.setShellContentLayout(
-            ShellContentLayout.grid,
-          );
           unawaited(
             nav.push(
               MaterialPageRoute<void>(

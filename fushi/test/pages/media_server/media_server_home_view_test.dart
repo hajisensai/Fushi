@@ -14,7 +14,6 @@ import 'package:fushi/src/utils/components/cover_badge.dart';
 import 'package:fushi/src/utils/components/fushi_placeholder_message.dart';
 
 import 'fake_media_server_browser.dart';
-import '../../helpers/shell_layout.dart';
 import '../../helpers/shortcut_scope.dart';
 
 /// 服务器首页：库行渲染 + 每库一行「该库最新」（海报，不是库内物理文件夹）；
@@ -42,12 +41,10 @@ void main() {
     return TranslationProvider(
       child: withShortcutScope(
         MaterialApp(
-          theme: gridShellTheme(
-            base: ThemeData(
-              extensions: <ThemeExtension<dynamic>>[
-                FushiGlassTheme(FushiGlassMaterial.off, glassDesign: apple),
-              ],
-            ),
+          theme: ThemeData(
+            extensions: <ThemeExtension<dynamic>>[
+              FushiGlassTheme(FushiGlassMaterial.off, glassDesign: apple),
+            ],
           ),
           home: Scaffold(
             body: MediaServerHomeView(
@@ -324,7 +321,7 @@ void main() {
       TranslationProvider(
         child: withShortcutScope(
           MaterialApp(
-            theme: gridShellTheme(),
+            theme: ThemeData(),
             home: Scaffold(
               body: MediaServerHomeView(
                 session: MediaServerSession(
@@ -378,7 +375,7 @@ void main() {
       TranslationProvider(
         child: withShortcutScope(
           MaterialApp(
-            theme: gridShellTheme(),
+            theme: ThemeData(),
             home: Scaffold(
               body: MediaServerHomeView(
                 session: MediaServerSession(

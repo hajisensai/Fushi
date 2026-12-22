@@ -44,13 +44,6 @@ import 'package:fushi/src/pages/implementations/music/music_track_actions.dart'
     show MusicItemMenu, MusicMenuAction;
 import 'package:fushi/src/pages/implementations/music/music_track_list.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_row_surface.dart';
-import 'package:fushi/src/pages/implementations/music/music_collection_view.dart';
-import 'package:fushi/src/utils/components/fushi_cover_block.dart'
-    show FushiCoverBlockSize;
-import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
-    show FushiCoverBlocks;
-import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
-    show FushiToolbarItem;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -380,14 +373,7 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage>
   }
 
   @override
-  Widget build(BuildContext context) => MusicViewStyleBuilder(
-    kind: MusicViewKind.tracks,
-    fallback: MusicViewStyle.list,
-    builder: _buildPage,
-  );
-
-  /// [style]：各碟曲目排成单列曲目行（原有）或多列封面色块。
-  Widget _buildPage(BuildContext context, MusicViewStyle style) {
+  Widget build(BuildContext context) {
     final String? embeddedCoverPath = widget.embeddedCoverPath;
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ({List<String> badges, bool hiRes}) fmt = musicAlbumBadges(tracks);
@@ -522,7 +508,6 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage>
           allTracks: tracks,
           albums: albumMap,
           album: album,
-          style: style,
           selection: _AlbumTrackSelection(
             active: _selecting,
             isSelected: _isSelected,
@@ -557,10 +542,6 @@ class _MusicAlbumPageState extends ConsumerState<MusicAlbumPage>
       context,
       title: album.title,
       titleInBody: true,
-      actions: <FushiToolbarItem>[
-        if (musicTrackRowSurfaceActive(context))
-          musicViewStyleToggle(MusicViewKind.tracks, style),
-      ],
       body: (BuildContext context) => _withSelection(
         albumMap,
         FushiEntranceScope(
@@ -621,7 +602,6 @@ class _AlbumDiscList extends ConsumerStatefulWidget {
     required this.albums,
     required this.album,
     required this.selection,
-    this.style = MusicViewStyle.list,
   });
 
   final _AlbumTrackSelection selection;
@@ -629,9 +609,6 @@ class _AlbumDiscList extends ConsumerStatefulWidget {
   final List<MusicTrackRow> allTracks;
   final Map<String, MusicAlbumRow> albums;
   final MusicAlbumRow album;
-
-  /// 单列曲目行 / 多列封面色块（[MusicTrackBlock]，重设计外壳下）。
-  final MusicViewStyle style;
 
   @override
   ConsumerState<_AlbumDiscList> createState() => _AlbumDiscListState();
@@ -707,7 +684,7 @@ class _AlbumDiscListState extends ConsumerState<_AlbumDiscList>
       key: ValueKey<String>('music-album-track-check-${tracks[i].trackUid}'),
       selected: sel.isSelected(tracks[i].trackUid),
     );
-    // 与曲目列表同一份本地曲目菜单（右键 / 上下文菜单键 / 行尾「⋯」/ 色块长按）：播放 /
+    // 与曲目列表同一份本地曲目菜单（右键 / 上下文菜单键 / 行尾「⋯」）：播放 /
     // 入队 / 详情 / 加入歌单 / 从音乐库移除，末尾追加「多选」。
     MusicItemMenu menuOf(int i) => musicLocalTrackMenu(
       context,
@@ -733,53 +710,6 @@ class _AlbumDiscListState extends ConsumerState<_AlbumDiscList>
           : Text(tracks[i].artistCredit!),
       resumes[i],
     );
-    if (musicCoverBlocksActive(context, widget.style)) {
-      // 一碟十几首、排在外层列表里：盒子版色块（一次建完），与库页同一套几何。
-      // 外层列表已整块错峰进场，格子不再各自进场。
-      return FushiCoverBlocks(
-        staggerEntrance: false,
-        itemCount: tracks.length,
-        itemBuilder: (BuildContext context, int i, FushiCoverBlockSize size) =>
-            withMenu(
-              i,
-              _selectableBlock(
-                sel.active ? check(i) : null,
-                MusicNowPlayingTrack(
-                  trackUid: tracks[i].trackUid,
-                  builder: (BuildContext context, bool playing) =>
-                      MusicTrackBlock(
-                        key: ValueKey<String>(
-                          'music-album-track-${tracks[i].trackUid}',
-                        ),
-                        size: size,
-                        title: tracks[i].title,
-                        subtitle: <String>[
-                          if (tracks[i].trackNo != null) '${tracks[i].trackNo}',
-                          if (tracks[i].artistCredit != null &&
-                              tracks[i].artistCredit != album.albumArtistCredit)
-                            tracks[i].artistCredit!,
-                        ].join(' · '),
-                        coverPath: rootRegistry.tryResolveNullable(
-                          album.coverPath,
-                        ),
-                        embeddedFromPath: rootRegistry.localPathOrEmpty(
-                          tracks[i].path,
-                        ),
-                        durationText: musicTrackTimeLabel(
-                          tracks[i].durationMs,
-                          resumes[i],
-                        ),
-                        playing: playing,
-                        onTap: () => tap(i),
-                        // 色块不放「⋯」：平时长按弹菜单（多选在菜单里），多选态长按 = 勾选。
-                        onLongPress: sel.active ? () => longPress(i) : null,
-                        menu: menuOf(i),
-                      ),
-                ),
-              ),
-            ),
-      );
-    }
     if (musicTrackRowSurfaceActive(context)) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -864,21 +794,6 @@ class _AlbumDiscListState extends ConsumerState<_AlbumDiscList>
               ),
             ),
           ),
-      ],
-    );
-  }
-
-  /// 多选态的色块：右上角压勾选圈（不吃指针，点按仍走色块自己的 onTap）。
-  static Widget _selectableBlock(Widget? check, Widget block) {
-    if (check == null) return block;
-    return Stack(
-      children: <Widget>[
-        block,
-        PositionedDirectional(
-          top: 0,
-          end: 0,
-          child: IgnorePointer(child: check),
-        ),
       ],
     );
   }

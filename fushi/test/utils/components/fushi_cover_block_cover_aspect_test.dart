@@ -124,7 +124,7 @@ void main() {
             child: FushiCoverBlock(
               title: '薬屋のひとりごと',
               art: FushiCoverBlockArt.portrait,
-              covers: <Widget>[coverOf(cover, key: coverKey)],
+              cover: coverOf(cover, key: coverKey),
               backdrop: Image(image: backdrop, fit: BoxFit.cover),
             ),
           ),
@@ -171,7 +171,7 @@ void main() {
           child: FushiCoverBlock(
             title: '薬屋のひとりごと',
             art: FushiCoverBlockArt.book,
-            covers: <Widget>[coverOf(cover, key: coverKey)],
+            cover: coverOf(cover, key: coverKey),
           ),
         ),
         <ImageProvider>[cover],

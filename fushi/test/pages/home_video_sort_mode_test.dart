@@ -22,7 +22,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
-import '../helpers/shell_layout.dart';
 
 import '../helpers/video_progress_seed.dart';
 
@@ -96,7 +95,7 @@ void main() {
     ],
     child: TranslationProvider(
       child: MaterialApp(
-        theme: gridShellTheme(),
+        theme: ThemeData(),
         // #792 分区化后全量墙卡只在 allVideos 分区渲染,钉住该分区。
         home: Scaffold(
           body: HomeVideoPage(

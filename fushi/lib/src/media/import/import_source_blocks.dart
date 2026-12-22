@@ -299,7 +299,7 @@ class _BlockShell extends StatelessWidget {
       builder: (BuildContext context, bool _) => DecoratedBox(
         decoration: ShapeDecoration(
           color: colors.container,
-          shape: fushiCoverBlockShape(context, FushiCoverBlockSize.regular),
+          shape: fushiCoverBlockShape(FushiCoverBlockSize.regular),
         ),
         child: ConstrainedBox(
           constraints: BoxConstraints(minHeight: minHeight),
@@ -886,7 +886,7 @@ class ImportConnectServerBlock extends StatelessWidget {
         focusId: const FushiFocusId('import-connect-server-block'),
         onTap: onTap,
         color: colors.container,
-        shape: fushiCoverBlockShape(context, FushiCoverBlockSize.regular),
+        shape: fushiCoverBlockShape(FushiCoverBlockSize.regular),
         borderRadius: BorderRadius.circular(radius),
         padding: EdgeInsets.zero,
         child: ConstrainedBox(

@@ -79,7 +79,5 @@
   "theme_section_audiobook": "Audiobook",
   "theme_section_fine_tune": "Fine-tune derived colors",
   "theme_section_reader": "Reader",
-  "theme_smooth_corners": "Smooth corners",
-  "theme_smooth_corners_hint": "Continuous-curvature corners, like app icons",
   "theme_tonal_palette": "Tonal palette"
 }

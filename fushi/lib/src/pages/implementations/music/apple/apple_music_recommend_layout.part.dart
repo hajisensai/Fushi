@@ -153,7 +153,7 @@ class _AppleMusicRecommendLayout extends ConsumerStatefulWidget {
   /// 经互联中继的插件 → 代跑它的设备名。
   final Map<String, String> relayVia;
   final Widget? leading;
-  final List<Widget> Function(bool sliver)? trailing;
+  final List<Widget>? trailing;
 
   @override
   ConsumerState<_AppleMusicRecommendLayout> createState() =>
@@ -400,14 +400,13 @@ class _AppleMusicRecommendLayoutState
           key: const ValueKey<String>('music-recent-plays'),
           generation: widget.generation,
           sources: widget.sources,
-          sliver: true,
         ),
       );
     }
     for (final _HomeResult r in data) {
       _pluginBlocks(r, add);
     }
-    slivers.addAll(widget.trailing?.call(true) ?? const <Widget>[]);
+    slivers.addAll(widget.trailing ?? const <Widget>[]);
     final EdgeInsets page = musicBrowsePagePadding(context);
     Widget scroll = CustomScrollView(
       key: const ValueKey<String>('music-plugin-recommend'),

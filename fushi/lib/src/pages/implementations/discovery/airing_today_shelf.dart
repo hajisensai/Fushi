@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:fushi/src/pages/implementations/discovery/discovery_logo.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'package:fushi/src/utils/components/fushi_cover_block.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/media/video/airing_calendar_loader.dart';
@@ -145,7 +144,7 @@ class _AiringTodayShelfState extends State<AiringTodayShelf> {
     if (mounted) unawaited(_load());
   }
 
-  /// 块宽：与库页拼贴横滑条同一规则（桌面 300，窄窗约七成行宽）。
+  /// 块宽：与发现页横滑行同一规则（桌面 300，窄窗约七成行宽）。
   double _itemWidth(double maxWidth) =>
       _AiringShelfStyle.of(context).fixedItemWidth ??
       FushiCoverBlockStrip.rowTileWidth(maxWidth);
@@ -313,18 +312,11 @@ class _AiringTodayShelfState extends State<AiringTodayShelf> {
                   'video-discovery-airing-today-strip',
                 ),
                 child: FushiCoverBlockStrip(
-                  leadingHero: false,
-                  rowSize: FushiCoverBlockSize.regular,
                   spacing: spacing,
                   tileWidth: itemWidth,
                   tileHeight: cardHeight,
                   itemCount: itemCount,
-                  itemBuilder:
-                      (
-                        BuildContext context,
-                        int index,
-                        FushiCoverBlockSize _,
-                      ) => itemBuilder(context, index),
+                  itemBuilder: itemBuilder,
                 ),
               )
             // 骨架不可滚、不可聚焦：只占形状。
@@ -467,7 +459,7 @@ class _AiringTodayShelfState extends State<AiringTodayShelf> {
 }
 
 /// 今日放送货架的样式契约：Apple 是海报货架档（块宽与 [DiscoveryShelf] 的 Apple
-/// 分支同宽）、空态提示不铺底；M3E 块宽随行宽（与库页拼贴横滑条同一规则），空态
+/// 分支同宽）、空态提示不铺底；M3E 块宽随行宽（与发现页横滑行同一规则），空态
 /// 提示铺分组底。
 @immutable
 class _AiringShelfStyle implements FushiSkinStyle {

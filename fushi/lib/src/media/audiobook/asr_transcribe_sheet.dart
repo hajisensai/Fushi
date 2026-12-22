@@ -2108,7 +2108,7 @@ class _AsrTranscribeSheetState extends State<AsrTranscribeSheet> {
           curve: FushiMotion.standard,
           decoration: ShapeDecoration(
             color: statusColors.container,
-            shape: fushiCoverBlockShape(context, FushiCoverBlockSize.half),
+            shape: fushiCoverBlockShape(FushiCoverBlockSize.half),
           ),
           padding: const EdgeInsets.all(14),
           child: statusContent,

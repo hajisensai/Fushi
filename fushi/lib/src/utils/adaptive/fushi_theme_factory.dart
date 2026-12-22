@@ -100,24 +100,18 @@ ThemeData buildFushiThemeData({
   FushiGlassMaterial glass = FushiGlassMaterial.off,
   bool glassDesign = false,
   bool monochromeAccent = false,
-  FushiShellTheme shell = const FushiShellTheme(),
 }) {
   // 玻璃设计系统 = Apple 26 设计语言：表面 / 文字 / 描边换成 Apple 系统色，
   // 强调色取主题色相按 iOS 系统色重建（见 fushi_apple_palette.dart）。MD3 不受影响。
   final bool appleDesign = glassDesign && !eink;
-  // 平滑圆角（外壳设置）：主题层这些 Material 表面（菜单、对话框、卡片、
-  // 底部弹层、列表行、FAB）一起换成连续曲率圆角，全应用一次生效。墨水屏的
-  // 描边表面保持普通圆角。
-  final bool smoothCorners = shell.smoothCorners && !eink;
+  // 主题层这些 Material 表面（菜单、对话框、卡片、底部弹层、列表行、FAB）与外壳
+  // 组件（[shellShape]）同一套连续曲率圆角。墨水屏的描边表面保持普通圆角。
   OutlinedBorder roundedShape(
     BorderRadius radius, {
     BorderSide side = BorderSide.none,
-  }) => smoothCorners
-      ? RoundedSuperellipseBorder(
-          borderRadius: radius * kShellSmoothRadiusScale,
-          side: side,
-        )
-      : RoundedRectangleBorder(borderRadius: radius, side: side);
+  }) => eink
+      ? RoundedRectangleBorder(borderRadius: radius, side: side)
+      : shellShape(radius, side: side);
   final ColorScheme cs = appleDesign
       ? appleColorScheme(scheme, monochrome: monochromeAccent)
       : scheme;
@@ -274,7 +268,6 @@ ThemeData buildFushiThemeData({
     extensions: <ThemeExtension<dynamic>>[
       FushiEinkTheme(eink),
       FushiGlassTheme(glass, glassDesign: glassDesign && !eink),
-      shell,
       if (appleColors != null) appleColors,
     ],
     // 玻璃下顶栏透明：透出外壳的系统窗口材质（Windows 11 Mica / macOS
@@ -881,14 +874,8 @@ ThemeData buildFushiThemeData({
 
 /// 把已成型的 [base] 换成 [scheme] 重走一遍工厂：组件主题（菜单 / 对话框 / 弹层
 /// / 提示条 / 滑条……的底色与前景）全按新 scheme 重算，字阶、设计系统、玻璃材质、
-/// 墨水屏、外壳样式、平台沿用 [base]；[base] 上的其它主题扩展原样保留（新工厂
-/// 产物同类型的扩展优先）。
-///
-/// 外壳样式（[FushiShellTheme]）必须显式传回工厂：工厂缺省是
-/// `const FushiShellTheme()`，它产出的同类扩展在合并时排在后面、会盖掉 [base]
-/// 上用户的那份——重新取色的子树（色块取色、歌词、视频面板、遥控页）里圆角
-/// 平滑、侧栏样式、库页布局、色块摆放全被打回默认；平滑圆角还烤进了组件形状。
-/// 单色强调色（`monochromeAccent`）不沿用：重新取色就是要换成新的强调色。
+/// 墨水屏、平台沿用 [base]；[base] 上的其它主题扩展原样保留（新工厂产物同类型的
+/// 扩展优先）。单色强调色（`monochromeAccent`）不沿用：重新取色就是要换成新的强调色。
 ///
 /// 为什么不能 `base.copyWith(colorScheme: scheme)`：工厂把 scheme 颜色**烤进**了
 /// 各组件主题（popupMenuTheme.color = surfaceContainer 等），只换 colorScheme
@@ -901,7 +888,6 @@ ThemeData rethemeFushiWithScheme(ThemeData base, ColorScheme scheme) {
     eink: base.extension<FushiEinkTheme>()?.einkMode ?? false,
     glass: glass?.material ?? FushiGlassMaterial.off,
     glassDesign: glass?.glassDesign ?? false,
-    shell: base.extension<FushiShellTheme>() ?? const FushiShellTheme(),
   );
   return rebuilt.copyWith(
     platform: base.platform,
@@ -1016,7 +1002,6 @@ final class FushiThemeDataInputs {
     required this.eink,
     required this.glass,
     required this.glassDesign,
-    required this.shell,
     required this.monochromeAccent,
   }) : platform = defaultTargetPlatform;
 
@@ -1025,7 +1010,6 @@ final class FushiThemeDataInputs {
   final bool eink;
   final FushiGlassMaterial glass;
   final bool glassDesign;
-  final FushiShellTheme shell;
   final bool monochromeAccent;
   final TargetPlatform platform;
 
@@ -1036,7 +1020,6 @@ final class FushiThemeDataInputs {
     eink: eink,
     glass: glass,
     glassDesign: glassDesign,
-    shell: shell,
     monochromeAccent: monochromeAccent,
   );
 
@@ -1048,7 +1031,6 @@ final class FushiThemeDataInputs {
       other.eink == eink &&
       other.glass == glass &&
       other.glassDesign == glassDesign &&
-      other.shell == shell &&
       other.monochromeAccent == monochromeAccent &&
       other.platform == platform;
 
@@ -1059,7 +1041,6 @@ final class FushiThemeDataInputs {
     eink,
     glass,
     glassDesign,
-    shell,
     monochromeAccent,
     platform,
   );

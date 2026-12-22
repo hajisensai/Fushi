@@ -3,14 +3,8 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
-import 'package:fushi/src/utils/components/fushi_continue_blocks.dart';
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart';
 import 'package:fushi/src/utils/components/fushi_continue_hero.dart';
-import 'package:fushi/src/utils/adaptive/shell_style.dart';
-import 'package:fushi/src/utils/components/fushi_cover_block.dart';
-import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart';
-import 'package:fushi/src/utils/components/fushi_series_cover_block.dart';
-import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/media/banner/collection_banner_sources.dart'
     show pickCollectionBanner;
 import 'package:fushi/src/media/collections/library_organize_runner.dart';
@@ -99,7 +93,6 @@ import 'package:fushi/src/sync/texthooker_service.dart'
     show TexthookerLineEntry;
 import 'package:fushi/src/utils/components/fushi_generated_cover.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/pages/implementations/media_collection_grid_detail_page.dart';
 import 'package:fushi/src/pages/implementations/stat_shared.dart'
     show formatStatTime;
@@ -254,21 +247,12 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   Map<String, int> _primaryCollectionByEntry = const <String, int>{};
   Map<String, int> _memberSortIndex = const <String, int>{};
 
-  /// 单个游戏的刮削资料 / 横版背景图 / 艺术字（`item_scrape_meta` +
-  /// `item_images`，[GameItemScrapeArt.load] 两类查询批量预取、文件存在性在那里
-  /// 探好），与合集映射同一次 [_loadCollectionMaps] 重载，build 零 IO。
-  GameItemScrapeArt _gameScrapeArt = GameItemScrapeArt.empty;
+  /// 刮削过的游戏（`item_scrape_meta` 有行，或有横版背景图 / 艺术字；
+  /// [loadScrapedGameIds] 批量预取、文件存在性在那里探好），与合集映射同一次
+  /// [_loadCollectionMaps] 重载。点卡据此决定先进详情页还是直接启动。
+  Set<String> _scrapedGameIds = const <String>{};
 
-  /// 合集刮削资料（collectionId → 行）与含游戏成员的合集附加图组里**文件还在**
-  /// 的横版背景图 / 艺术字（collectionId → 路径）：合集色块卡据此画系列色块
-  /// （[_collectionSeriesMeta]，与书架合集卡同口径）。
-  Map<int, CollectionScrapeMetaRow> _collectionScrapeMetaById =
-      const <int, CollectionScrapeMetaRow>{};
-  Map<int, String> _collectionBackdropPathById = const <int, String>{};
-  Map<int, String> _collectionLogoPathById = const <int, String>{};
-
-  /// 刮削资料 / 附加图变化订阅（单个游戏的 `item_*` 两表、合集刮削资料与
-  /// `media_images`），合并成一次映射重载。
+  /// 刮削资料 / 附加图变化订阅（单个游戏的 `item_*` 两表），合并成一次映射重载。
   Timer? _scrapeReloadDebounce;
 
   /// 启动流程的**再入守卫**：一次启动含位数探测、helper 确认/下载对话框、注入会话等多个 await，
@@ -305,15 +289,10 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     if (galgameLibraryViewRequestNotifier.value != null) {
       schedulePostFrame((_) => _onViewRequest());
     }
-    // 刮削写回 / 控制通道脚本写的单个游戏资料与附加图、合集刮削资料与附加图：
-    // 系列色块的背景图 / 概览走预取映射，任何写入者落库后都重载一次。
+    // 刮削写回 / 控制通道脚本写的单个游戏资料与附加图：「刮削过没有」走预取
+    // 映射，任何写入者落库后都重载一次。
     ownSubscription(
       _appModel.database.watchItemScrapeChanged().listen(
-        _onScrapeTablesChanged,
-      ),
-    );
-    ownSubscription(
-      _appModel.database.watchVideoScrapePresentationChanged().listen(
         _onScrapeTablesChanged,
       ),
     );
@@ -371,61 +350,19 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
       kinds: gameKinds,
     );
     final Map<String, int> memberSortIndex = <String, int>{};
-    // 有游戏成员的合集：只给它们探系列色块的背景图 / 艺术字文件。
-    final Set<int> gameCollectionIds = <int>{};
     for (final MediaCollectionItemRow m in await db.getCollectionItemsOfKinds(
       gameKinds,
     )) {
       final String key = '${m.mediaType}|${m.entryKey}';
       if (primaryMap[key] == m.collectionId) memberSortIndex[key] = m.sortIndex;
-      if (m.mediaType == MediaKind.game.dbValue) {
-        gameCollectionIds.add(m.collectionId);
-      }
     }
-    final Map<int, CollectionScrapeMetaRow> scrapeById =
-        <int, CollectionScrapeMetaRow>{
-          for (final CollectionScrapeMetaRow row
-              in await db.getAllCollectionScrapeMeta())
-            if (gameCollectionIds.contains(row.collectionId))
-              row.collectionId: row,
-        };
-    final Map<int, String> backdropById =
-        await _firstExistingGameCollectionImages(
-          db,
-          MediaImageKind.backdrop,
-          gameCollectionIds,
-        );
-    final Map<int, String> logoById = await _firstExistingGameCollectionImages(
-      db,
-      MediaImageKind.logo,
-      gameCollectionIds,
-    );
-    final GameItemScrapeArt scrapeArt = await GameItemScrapeArt.load(db);
+    final Set<String> scrapedIds = await loadScrapedGameIds(db);
     _collectionsById = <int, MediaCollectionRow>{
       for (final MediaCollectionRow c in collections) c.id: c,
     };
     _primaryCollectionByEntry = primaryMap;
     _memberSortIndex = memberSortIndex;
-    _collectionScrapeMetaById = scrapeById;
-    _collectionBackdropPathById = backdropById;
-    _collectionLogoPathById = logoById;
-    _gameScrapeArt = scrapeArt;
-  }
-
-  /// 合集的系列色块元数据（[collectionSeriesMeta]，与书架合集卡同口径）：合集
-  /// 有刮削资料或横版背景图时非 null。只读预取映射，零查询 / 零 IO。
-  FushiSeriesMeta? _collectionSeriesMeta(
-    MediaCollectionRow collection,
-    int memberCount,
-  ) {
-    final String? backdrop = _collectionBackdropPathById[collection.id];
-    final String? logo = _collectionLogoPathById[collection.id];
-    return collectionSeriesMeta(
-      scrape: _collectionScrapeMetaById[collection.id],
-      backdrop: backdrop == null ? null : resizedFileImage(File(backdrop)),
-      logo: logo == null ? null : resizedFileImage(File(logo)),
-      countLabel: t.game_collection_work_count(n: memberCount),
-    );
+    _scrapedGameIds = scrapedIds;
   }
 
   /// 把仓储缓存同步到本页（仓储的每个写方法内部已重载）。
@@ -764,7 +701,6 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
                 games: _games,
                 mediaType: mediaType,
                 entryKey: entryKey,
-                scrapeArt: _gameScrapeArt,
               ),
           isMemberVisible: _isGameCollectionMemberVisible,
           // 合集头部的成员封面扇形（游戏没有阅读进度，不走 memberInfoOf）。
@@ -812,12 +748,17 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     unawaited(_openDetail(game));
   }
 
+  /// [game] 刮削过没有：游戏自己的合并资料（[GalgameEntry.metadata]，元数据刮削
+  /// 写回的）非空，或库里有它的刮削资料行 / 横版背景图 / 艺术字。
+  bool _isScraped(GalgameEntry game) =>
+      !game.metadata.isEmpty || _scrapedGameIds.contains(game.id);
+
   /// 点 / Enter / 手柄 A 激活游戏卡（2026-11-16 所有者：与小说同规则）：刮削过的
-  /// 游戏（[GameItemScrapeArt.hasScrapeFor]）先进详情页（[_openDetail]，「启动游戏」
+  /// 游戏（[_isScraped]）先进详情页（[_openDetail]，「启动游戏」
   /// 在那里），没刮削的照旧直接启动。「继续游玩」行 / 伴屏的启动入口仍直接启动
   /// （[_launchGame]）；多选态由卡片自己接管点按，不走这里。
   Future<void> _activateGame(GalgameEntry game) async {
-    if (_gameScrapeArt.hasScrapeFor(game)) {
+    if (_isScraped(game)) {
       await _openDetail(game);
       return;
     }
@@ -1744,38 +1685,19 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
       if (showContinue)
         SliverToBoxAdapter(
           key: const ValueKey<String>('games_continue_section'),
-          // 主块 chip「游戏中」跟着 Hook 会话变（只在 Windows 有会话）。
-          child: switch (_windowsSession) {
-            final GalHookSessionController session => ListenableBuilder(
-              listenable: session,
-              builder: (BuildContext context, Widget? _) =>
-                  _buildContinueSection(context, continueGames, metrics),
-            ),
-            null => _buildContinueSection(context, continueGames, metrics),
-          },
+          child: _buildContinueSection(context, continueGames, metrics),
         ),
       if (showContinue)
         SliverToBoxAdapter(
-          // 封面色块版式：与上面「继续游戏」色块分区同一款分区标题。
-          child: FushiContinueBlocks.active(context)
-              ? Padding(
-                  padding: const EdgeInsets.fromLTRB(
-                    _kGameGridEdge,
-                    28,
-                    _kGameGridEdge,
-                    0,
-                  ),
-                  child: FushiBlockSectionTitle(t.game_library),
-                )
-              : FushiSectionTitle(
-                  t.game_library,
-                  padding: const EdgeInsets.fromLTRB(
-                    _kGameGridEdge,
-                    20,
-                    _kGameGridEdge,
-                    0,
-                  ),
-                ),
+          child: FushiSectionTitle(
+            t.game_library,
+            padding: const EdgeInsets.fromLTRB(
+              _kGameGridEdge,
+              20,
+              _kGameGridEdge,
+              0,
+            ),
+          ),
         ),
       // 透明卡盒材质只挂在网格段：「继续游戏」横版卡是 key art 大卡，不是盒子。
       ShelfCoverMaterialScope(
@@ -1788,12 +1710,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
             88,
           ),
           sliver: SliverMainAxisGroup(
-            slivers: _buildGridSlivers(
-              context,
-              visible,
-              metrics,
-              heroTaken: showContinue,
-            ),
+            slivers: _buildGridSlivers(context, visible, metrics),
           ),
         ),
       ),
@@ -1827,31 +1744,17 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   }
 
   /// 「继续游戏」段（2026-11-01 用户：「游戏也套用继续阅读这个并列卡统一一下」）。
-  ///
-  /// 封面色块版式（[FushiContinueBlocks.active]，设计稿「游戏 · 库」）：分区标题
-  /// + 「主块 + 横滑条」——第一块（运行中的游戏，否则最近玩的）是**本页唯一的加
-  /// 大块**（顶上 chip：游戏中 / 开发商，主按钮外观「▶ 继续游戏」），其余半高块
-  /// 在旁边横滑；下方游戏库网格因此全是等尺寸块（见 [_buildGridSlivers]）。
-  /// 封面网格 / 墨水屏：与书架同一个封面取色并列卡（[FushiContinueCardRow]）。
-  /// 点按启动，长按 / 右键进详情。
+  /// 与书架同一个封面取色并列卡（[FushiContinueCardRow]）。点按启动，长按 / 右键
+  /// 进详情。
   Widget _buildContinueSection(
     BuildContext context,
     List<GalgameEntry> games,
     _GameGridMetrics metrics,
   ) {
-    final GalHookSessionController? session = _windowsSession;
-    final bool blocks = FushiContinueBlocks.active(context);
     FushiContinueEntry entryOf(GalgameEntry game) {
       final String? cover = game.coverPath;
       final bool hasCover =
           cover != null && cover.isNotEmpty && File(cover).existsSync();
-      final bool running =
-          session != null &&
-          galHookSessionRunsGame(
-            session,
-            gameId: game.id,
-            exePath: game.exePath,
-          );
       final List<String> meta = <String>[
         if (game.totalPlaySeconds > 0)
           formatStatTime(game.totalPlaySeconds * 1000),
@@ -1868,20 +1771,9 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
           radius: galgameCoverRadius(context),
           child: GameCoverThumb(game: game),
         ),
-        // 游玩状态角标：色块里是 6 档状态色 chip，并列卡里是饱和色块胶囊；
-        // 未设置不画。
-        badge: game.playStatus == GalgamePlayStatus.unset
-            ? null
-            : blocks
-            ? GalgamePlayStatusChip(status: game.playStatus)
-            : galgamePlayStatusBadge(game.playStatus),
+        // 游玩状态角标：饱和色块胶囊；未设置不画。
+        badge: galgamePlayStatusBadge(game.playStatus),
         semanticLabel: '${t.game_focus_continue} · ${game.displayName}',
-        // 封面色块版式：与库墙色块同一张裸封面（卡盒摆法由色块自己画）。
-        blockCover: GameCoverThumb(game: game),
-        // 主块顶上的 chip：运行中 =「游戏中」，否则开发商（设计稿 `.chip`）。
-        blockEyebrow: running
-            ? t.game_library_session_playing
-            : _nonEmptyOrNull(game.developer),
         material: ShelfCoverMaterial.gameCase,
         coverAspectRatio: kShelfGameCaseAspectRatio,
         colorSource: hasCover ? resizedFileImage(File(cover)) : null,
@@ -1892,51 +1784,6 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
       );
     }
 
-    final List<FushiContinueEntry> entries = <FushiContinueEntry>[
-      for (final GalgameEntry g in games) entryOf(g),
-    ];
-    if (blocks) {
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(
-          _kGameGridEdge,
-          16,
-          _kGameGridEdge,
-          0,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            FushiBlockSectionTitle(t.game_focus_continue),
-            SizedBox(height: FushiDesignTokens.of(context).spacing.card),
-            FushiCoverBlockStrip(
-              key: const ValueKey<String>('games_continue_row'),
-              itemCount: entries.length,
-              itemBuilder:
-                  (BuildContext context, int i, FushiCoverBlockSize size) =>
-                      // State（取色、悬停姿态）跟着条目走，不跟格子下标；朝向
-                      // 探测与 [FushiContinueBlocks] 同一层包装。
-                      KeyedSubtree(
-                        key: ValueKey<Key>(entries[i].key),
-                        child: FushiContinueOrientedEntry(
-                          entry: entries[i],
-                          builder: (FushiContinueEntry e) =>
-                              FushiContinueBlockCard(
-                                entry: e,
-                                size: size,
-                                label: t.game_focus_continue,
-                                action: FushiCoverBlockAction(
-                                  icon: FushiIcons.play,
-                                  label: t.game_focus_continue,
-                                ),
-                              ),
-                        ),
-                      ),
-            ),
-          ],
-        ),
-      );
-    }
     return Padding(
       padding: const EdgeInsets.fromLTRB(_kGameGridEdge, 16, _kGameGridEdge, 0),
       child: FushiContinueCardRow.grid(
@@ -1946,7 +1793,9 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
         columns: metrics.columns,
         cellWidth: metrics.cardWidth + _kGameGridSpacing,
         cellInset: _kGameGridSpacing / 2,
-        entries: entries,
+        entries: <FushiContinueEntry>[
+          for (final GalgameEntry g in games) entryOf(g),
+        ],
       ),
     );
   }
@@ -1983,15 +1832,11 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// 详情页同一顺序真相源）。
   ///
   /// 列表布局：合集折叠卡单独一段网格排在前，散卡走列表行。
-  ///
-  /// [heroTaken]：上面「继续游戏」段已经出现——它的首块是本页唯一的加大块
-  /// （设计稿「游戏 · 库」），网格这时全排等尺寸色块，不再有自己的拼贴首块。
   List<Widget> _buildGridSlivers(
     BuildContext context,
     List<GalgameEntry> visible,
-    _GameGridMetrics metrics, {
-    required bool heroTaken,
-  }) {
+    _GameGridMetrics metrics,
+  ) {
     final List<CollectionGroup<GalgameEntry>> groups = _foldGameUnits(visible);
     if (_view.sortField == GalgameSortField.manual) {
       groups.sort(_compareManualUnits);
@@ -2031,29 +1876,6 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
           crossAxisSpacing: _kGameGridSpacing,
           mainAxisExtent: _gameCardExtent(context, metrics.cardWidth),
         );
-    final ShellContentLayout contentLayout = shellContentLayoutOf(context);
-    if (!_listLayout && contentLayout != ShellContentLayout.grid) {
-      // 封面色块布局（拼贴 / 规整色块）：同一份分组与直拖重排，每格按色块尺寸档
-      // 构造；「每行数量」偏好只管封面网格，这里按目标块宽自动定列。
-      return <Widget>[
-        LibraryDragReorderScope(
-          enabled: !_view.hasActiveFilter && _view.search.trim().isEmpty,
-          onReorder: (int from, int to) =>
-              _onGameDragReorder(unitKeys, from, to),
-          child: SliverFushiCoverBlocks(
-            layout: heroTaken ? null : contentLayout,
-            itemCount: groups.length,
-            targetWidth: kFushiCoverBlockTargetWidthWide,
-            itemBuilder:
-                (BuildContext context, int i, FushiCoverBlockSize size) =>
-                    LibraryReorderCell(
-                      index: i,
-                      child: _buildGroupCard(groups[i], block: size),
-                    ),
-          ),
-        ),
-      ];
-    }
     if (!_listLayout) {
       return <Widget>[
         // 桌面直拖：卡与卡之间 = 重排，合集卡正中 = 放进合集（懒构建不变）。
@@ -2119,11 +1941,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
 
   /// 网格里的一个格子：散卡（collection == null，单成员）走 [_buildGameCard]；
   /// 合集走 [_buildCollectionCard]。
-  /// [block] 非 null = 以封面色块卡渲染（库页布局为拼贴 / 规整色块）。
-  Widget _buildGroupCard(
-    CollectionGroup<GalgameEntry> group, {
-    FushiCoverBlockSize? block,
-  }) {
+  Widget _buildGroupCard(CollectionGroup<GalgameEntry> group) {
     final MediaCollectionRow? collection = group.collection;
     if (collection == null) {
       final GalgameEntry game = group.coverItem.payload;
@@ -2133,7 +1951,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
         endpoint: (kind: MediaLinkKind.game, key: game.id),
         enabled: !_reordering,
         onPressed: _showWorkLinks,
-        child: _buildGameCard(game, block: block),
+        child: _buildGameCard(game),
       );
     }
     return WorkKindsBadgeOverlay.collection(
@@ -2141,7 +1959,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
       collectionId: collection.id,
       enabled: !_reordering,
       onPressed: _showWorkLinks,
-      child: _buildCollectionCard(group, collection, block: block),
+      child: _buildCollectionCard(group, collection),
     );
   }
 
@@ -2225,9 +2043,8 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// - 拖游戏卡到这张卡 = 把该游戏加入本合集（原行头的拖放接收端搬到这里）。
   Widget _buildCollectionCard(
     CollectionGroup<GalgameEntry> group,
-    MediaCollectionRow collection, {
-    FushiCoverBlockSize? block,
-  }) {
+    MediaCollectionRow collection,
+  ) {
     final List<GalgameEntry> members = <GalgameEntry>[
       for (final CollectionOrderingItem<GalgameEntry> it in group.items)
         it.payload,
@@ -2258,12 +2075,8 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
           child: GameCoverThumb(game: game),
         ),
     ];
-    final ({String subtitle, double? progress, bool completed, int seconds})
-    meta = galgameCollectionMeta(members);
-    // 色块卡：累计时长画成大数字，副行不再重复（语义标签仍用含时长的副行）。
-    final FushiCoverBlockFigure? playFigure = galgamePlayTimeFigure(
-      meta.seconds,
-    );
+    final ({String subtitle, double? progress, bool completed}) meta =
+        galgameCollectionMeta(members);
     void openMenu() => unawaited(
       _showCollectionMenu(
         collection,
@@ -2275,45 +2088,19 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
       borderRadius: shelfMaterialRadius(ShelfCoverMaterial.gameCase),
       onMediaDropped: (MediaRef mediaRef) =>
           _addMediaToCollection(collection.id, mediaRef),
-      child: block != null
-          ? _GameCoverBlockCard(
-              size: block,
-              art: FushiCoverBlockArt.book,
-              // 有刮削资料 / 横版背景图的合集：系列色块（竖版海报斜放 + 背景图 +
-              // 概览 / chip），与书架合集卡、视频库系列卡同一个（2026-11-16）。
-              series: _collectionSeriesMeta(collection, members.length),
-              covers: covers.take(3).toList(growable: false),
-              tintImage: hasOwnCover
-                  ? resizedFileImage(File(own))
-                  : _gameCoverImage(members.isEmpty ? null : members.first),
-              title: collection.name,
-              subtitle: playFigure == null
-                  ? meta.subtitle
-                  : galgameCollectionMeta(
-                      members,
-                      includePlayTime: false,
-                    ).subtitle,
-              figure: playFigure,
-              progress: meta.progress,
-              completed: meta.completed,
-              focusId: FushiFocusId('games-collection-${collection.id}'),
-              semanticLabel: '${collection.name} · ${meta.subtitle}',
-              onTap: () => _openCollectionDetail(collection),
-              onLongPress: openMenu,
-            )
-          : GalgamePosterCard(
-              cover: covers.first,
-              stackedCovers: covers.length > 1 ? covers.sublist(1) : null,
-              title: collection.name,
-              subtitle: meta.subtitle,
-              progress: meta.progress,
-              completed: meta.completed,
-              focusId: FushiFocusId('games-collection-${collection.id}'),
-              semanticLabel: '${collection.name} · ${meta.subtitle}',
-              onTap: () => _openCollectionDetail(collection),
-              onLongPress: openMenu,
-              onSecondaryTap: openMenu,
-            ),
+      child: GalgamePosterCard(
+        cover: covers.first,
+        stackedCovers: covers.length > 1 ? covers.sublist(1) : null,
+        title: collection.name,
+        subtitle: meta.subtitle,
+        progress: meta.progress,
+        completed: meta.completed,
+        focusId: FushiFocusId('games-collection-${collection.id}'),
+        semanticLabel: '${collection.name} · ${meta.subtitle}',
+        onTap: () => _openCollectionDetail(collection),
+        onLongPress: openMenu,
+        onSecondaryTap: openMenu,
+      ),
     );
   }
 
@@ -2322,12 +2109,7 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
   /// 外层 [MediaCardDraggable] = 拖卡进合集的拖拽源（桌面端；游戏库本就只在
   /// Windows 有实际使用场景）。合集行内的成员卡同样可拖——把成员从一个合集拖到
   /// 另一个合集行头即多归属（合集成员是多对多，不是移动）。
-  Widget _buildGameCard(
-    GalgameEntry game, {
-    int? listIndex,
-    int? listCount,
-    FushiCoverBlockSize? block,
-  }) {
+  Widget _buildGameCard(GalgameEntry game, {int? listIndex, int? listCount}) {
     return MediaCardDraggable(
       mediaRef: MediaRef(kind: MediaKind.game, entryKey: game.id),
       label: game.displayName,
@@ -2335,7 +2117,6 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
         game,
         listIndex: listIndex,
         listCount: listCount,
-        block: block,
       ),
     );
   }
@@ -2366,14 +2147,11 @@ class _GamesLibraryPageState extends ConsumerState<GamesLibraryPage>
     GalgameEntry game, {
     int? listIndex,
     int? listCount,
-    FushiCoverBlockSize? block,
   }) {
     return _GameCard(
       game: game,
-      series: _gameScrapeArt.seriesOf(game),
       listIndex: listIndex,
       listCount: listCount,
-      block: block,
       sortLabel: galgameSortValueLabel(game, _view.sortField),
       onTap: () => unawaited(_activateGame(game)),
       actions: _itemActionsFor(game),
@@ -2721,211 +2499,42 @@ bool isGameCollectionMemberVisible({
 /// 成员在 [games] 里找不到（已从库移除的孤儿引用）也返回 null。卡片不带 onTap——
 /// 详情页网格统一接管激活（[MediaCollectionGridDetailPage.onOpenMember]）与
 /// 上下文菜单（移出合集）。
-///
-/// [scrapeArt]：单个游戏的刮削资料 / 横版背景图（库页预取的
-/// [GameItemScrapeArt]），色块下画系列色块用；不给 = 只看游戏自己的合并资料。
 Widget? buildGameCollectionMemberCard({
   required List<GalgameEntry> games,
   required String mediaType,
   required String entryKey,
-  GameItemScrapeArt scrapeArt = GameItemScrapeArt.empty,
 }) {
   if (MediaKind.tryParse(mediaType) != MediaKind.game) return null;
   for (final GalgameEntry game in games) {
     if (game.id == entryKey) {
-      // 详情页库页布局为拼贴 / 规整色块时，格子包了 [FushiCoverBlockScope]：换成
-      // 与游戏库色块墙同一份色块视觉（[_GameCoverBlockCard] 的内容，不带卡壳——
-      // 详情页格子统一接管点按 / 菜单 / 多选）。scope 在格子里，经 Builder 读。
-      return Builder(
-        builder: (BuildContext context) {
-          final FushiCoverBlockSize? block = FushiCoverBlockScope.maybeOf(
-            context,
-          );
-          if (block == null) {
-            return GalgamePosterCard(
-              cover: GameCoverThumb(game: game),
-              title: game.displayName,
-            );
-          }
-          final FushiSeriesMeta? series = scrapeArt.seriesOf(game);
-          return fushiSeriesCoverBlock(
-            size: block,
-            art: series == null
-                ? FushiCoverBlockArt.box
-                : FushiCoverBlockArt.portrait,
-            meta: series,
-            backdrop: fushiSeriesBackdrop(series?.backdrop),
-            covers: <Widget>[GameCoverThumb(game: game)],
-            tintImage: _gameCoverImage(game),
-            title: game.displayName,
-            eyebrow: game.developer,
-            figure: galgamePlayTimeFigure(game.totalPlaySeconds),
-            subtitle: _blockSubtitle(
-              galgameCardMetaLabel(game, includePlayTime: false),
-              game.developer,
-            ),
-            progress: game.playStatus == GalgamePlayStatus.played ? 1 : null,
-            completed: game.playStatus == GalgamePlayStatus.played,
-          );
-        },
+      return GalgamePosterCard(
+        cover: GameCoverThumb(game: game),
+        title: game.displayName,
       );
     }
   }
   return null;
 }
 
-/// 游戏的系列色块元数据（与视频库系列卡同一套 [FushiSeriesMeta]）：标签 / 评分 /
-/// 发行年任一项、或横版背景图 / 艺术字（[backdrop] / [logo]，来自 `item_images`）
-/// 存在时非 null。概览 = 标签前两个 · ★ 站点评分，chip = 发行年。
-///
-/// 标签 / 评分 / 年份以游戏自己的合并资料为准；[scrape]（`item_scrape_meta` 行）
-/// 只补合并资料里缺的那几项，不覆盖。
-FushiSeriesMeta? galgameSeriesMeta(
-  GalgameEntry game, {
-  ItemScrapeMetaRow? scrape,
-  ImageProvider? backdrop,
-  ImageProvider? logo,
-}) {
-  final GalgameMetadataDraft meta = game.metadata;
-  final List<String> tags = meta.tags.isNotEmpty
-      ? meta.tags.take(2).toList(growable: false)
-      : fushiScrapeTagNames(scrape?.tagsJson, limit: 2);
-  final double? ownScore = meta.score;
-  final double? score = ownScore != null && ownScore > 0
-      ? ownScore
-      : scrape?.rating;
-  final int? year =
-      fushiScrapeYear(game.releaseDate ?? meta.releaseDate) ??
-      fushiScrapeYear(scrape?.airDate);
-  if (tags.isEmpty &&
-      (score == null || score <= 0) &&
-      year == null &&
-      backdrop == null &&
-      logo == null) {
-    return null;
-  }
-  return FushiSeriesMeta.fromParts(
-    backdrop: backdrop,
-    logo: logo,
-    genres: tags,
-    rating: score,
-    chipParts: <String>[if (year != null) '$year'],
-  );
-}
-
-/// 游戏库预取的单个游戏刮削附加数据（`item_scrape_meta` + `item_images`，键 =
-/// `Galgames.id`）：库页 [GameItemScrapeArt.load] 一次批量取好、文件存在性也在
-/// 那里探好，卡片构建只查内存映射（零查询 / 零 IO）。
-@immutable
-class GameItemScrapeArt {
-  const GameItemScrapeArt({
-    this.scrapeById = const <String, ItemScrapeMetaRow>{},
-    this.backdropPathById = const <String, String>{},
-    this.logoPathById = const <String, String>{},
-  });
-
-  /// 没有任何刮削附加数据。
-  static const GameItemScrapeArt empty = GameItemScrapeArt();
-
-  /// 游戏 id → 刮削资料行。
-  final Map<String, ItemScrapeMetaRow> scrapeById;
-
-  /// 游戏 id → position 最小且文件还在的横版背景图路径。
-  final Map<String, String> backdropPathById;
-
-  /// 游戏 id → position 最小且文件还在的艺术字路径。
-  final Map<String, String> logoPathById;
-
-  /// 一条资料查询 + 每种图一条查询，按游戏分桶；文件存在性异步探好。
-  static Future<GameItemScrapeArt> load(FushiDatabase db) async {
-    final String game = MediaKind.game.dbValue;
-    final Map<String, ItemScrapeMetaRow> scrape = <String, ItemScrapeMetaRow>{
-      for (final ItemScrapeMetaRow row in await db.getAllItemScrapeMeta())
-        if (row.mediaType == game) row.entryKey: row,
-    };
-    Future<Map<String, String>> firstExisting(MediaImageKind kind) async {
-      final List<ItemImageRow> rows =
-          (await db.getItemImagesOfKind(kind))
-              .where(
-                (ItemImageRow r) =>
-                    r.mediaType == game &&
-                    rootRegistry.localPathOrEmpty(r.path).isNotEmpty,
-              )
-              .toList()
-            ..sort(
-              (ItemImageRow a, ItemImageRow b) =>
-                  a.position.compareTo(b.position),
-            );
-      final Map<String, String> out = <String, String>{};
-      for (final ItemImageRow row in rows) {
-        if (out.containsKey(row.entryKey)) continue;
-        if (await File(rootRegistry.localPathOrEmpty(row.path)).exists()) {
-          out[row.entryKey] = rootRegistry.localPathOrEmpty(row.path);
-        }
-      }
-      return out;
-    }
-
-    return GameItemScrapeArt(
-      scrapeById: scrape,
-      backdropPathById: await firstExisting(MediaImageKind.backdrop),
-      logoPathById: await firstExisting(MediaImageKind.logo),
-    );
-  }
-
-  /// [game] 刮削过没有：游戏自己的合并资料（[GalgameEntry.metadata]，元数据刮削
-  /// 写回的）非空，或本映射里有它的刮削资料行 / 横版背景图 / 艺术字。库页点卡据此
-  /// 决定先进详情页还是直接启动。
-  bool hasScrapeFor(GalgameEntry game) =>
-      !game.metadata.isEmpty ||
-      scrapeById.containsKey(game.id) ||
-      backdropPathById.containsKey(game.id) ||
-      logoPathById.containsKey(game.id);
-
-  /// [game] 的系列色块元数据（[galgameSeriesMeta] 叠上本映射里的刮削资料 /
-  /// 背景图 / 艺术字）。
-  FushiSeriesMeta? seriesOf(GalgameEntry game) {
-    final String? backdrop = backdropPathById[game.id];
-    final String? logo = logoPathById[game.id];
-    return galgameSeriesMeta(
-      game,
-      scrape: scrapeById[game.id],
-      backdrop: backdrop == null ? null : resizedFileImage(File(backdrop)),
-      logo: logo == null ? null : resizedFileImage(File(logo)),
-    );
-  }
-}
-
-/// [collectionIds] 里各合集附加图组中 [kind] 种类、position 最小且文件还在的那张
-/// （collectionId → 路径）：一条 [FushiDatabase.getMediaImagesOfKind] 查询取全库
-/// 该种类再按归属分桶（书架 `_firstExistingCollectionImages` 同口径）。
-Future<Map<int, String>> _firstExistingGameCollectionImages(
-  FushiDatabase db,
-  MediaImageKind kind,
-  Set<int> collectionIds,
-) async {
-  if (collectionIds.isEmpty) return const <int, String>{};
-  final List<MediaImageRow> rows =
-      (await db.getMediaImagesOfKind(kind))
-          .where(
-            (MediaImageRow r) =>
-                collectionIds.contains(r.collectionId) &&
-                rootRegistry.localPathOrEmpty(r.path).isNotEmpty,
-          )
-          .toList()
-        ..sort(
-          (MediaImageRow a, MediaImageRow b) =>
-              a.position.compareTo(b.position),
-        );
-  final Map<int, String> out = <int, String>{};
-  for (final MediaImageRow row in rows) {
-    final int cid = row.collectionId!;
-    if (out.containsKey(cid)) continue;
-    if (await File(rootRegistry.localPathOrEmpty(row.path)).exists()) {
-      out[cid] = rootRegistry.localPathOrEmpty(row.path);
+/// 刮削过的游戏 id（`item_scrape_meta` 有行，或 `item_images` 里有文件还在的
+/// 横版背景图 / 艺术字）：一条资料查询 + 每种图一条查询，文件存在性异步探好。
+Future<Set<String>> loadScrapedGameIds(FushiDatabase db) async {
+  final String game = MediaKind.game.dbValue;
+  final Set<String> ids = <String>{
+    for (final ItemScrapeMetaRow row in await db.getAllItemScrapeMeta())
+      if (row.mediaType == game) row.entryKey,
+  };
+  for (final MediaImageKind kind in const <MediaImageKind>[
+    MediaImageKind.backdrop,
+    MediaImageKind.logo,
+  ]) {
+    for (final ItemImageRow row in await db.getItemImagesOfKind(kind)) {
+      if (row.mediaType != game || ids.contains(row.entryKey)) continue;
+      final String path = rootRegistry.localPathOrEmpty(row.path);
+      if (path.isNotEmpty && await File(path).exists()) ids.add(row.entryKey);
     }
   }
-  return out;
+  return ids;
 }
 
 /// 合集详情头部扇形用的 game 成员纯封面（与 [buildGameCollectionMemberCard] 同一
@@ -3016,22 +2625,12 @@ class _GameCard extends StatelessWidget {
     required this.game,
     required this.onTap,
     required this.actions,
-    this.series,
     this.sortLabel,
     this.listIndex,
     this.listCount,
-    this.block,
   });
 
   final GalgameEntry game;
-
-  /// 系列色块元数据（库页预取映射算好的 [GameItemScrapeArt.seriesOf]；null =
-  /// 没有任何刮削资料 / 背景图，色块保持盒封摆法）。
-  final FushiSeriesMeta? series;
-
-  /// 非 null = 封面色块卡（库页布局为拼贴 / 规整色块，见 [SliverFushiCoverBlocks]）；
-  /// 菜单与回调与海报卡同一份。列表布局（[listIndex]）优先。
-  final FushiCoverBlockSize? block;
 
   /// 非 null = 以列表布局的分段卡行渲染（本行在组内的位置 / 组内总行数，决定
   /// 首尾大圆角）；null = 竖版海报卡。两种外观共用同一份菜单与回调。
@@ -3054,8 +2653,6 @@ class _GameCard extends StatelessWidget {
   /// [LibraryReorderScope] 上，菜单据此补一项「排序」。
   Future<void> _showContextMenu(BuildContext context) =>
       showGalgameItemActionsMenu(context: context, actions: actions);
-
-  void _onScrape() => actions.dispatch(GalgameItemAction.scrape);
 
   @override
   Widget build(BuildContext context) {
@@ -3092,52 +2689,6 @@ class _GameCard extends StatelessWidget {
       },
       child: listIndex != null && listCount != null
           ? _buildListRow(context, colors, listIndex!, listCount!)
-          : block != null
-          ? _GameCoverBlockCard(
-              size: block!,
-              art: FushiCoverBlockArt.box,
-              // 无封面：不画手柄 / 灰占位，色块按标题生成首字封面并取同一色相
-              // （[FushiCoverBlock] 的 covers 为空分支），右上角配「刮削」chip。
-              covers: _gameCoverImage(game) == null
-                  ? const <Widget>[]
-                  : <Widget>[GameCoverThumb(game: game)],
-              tintImage: _gameCoverImage(game),
-              title: game.displayName,
-              // 色块卡（设计稿 `.gb`）：开发商进顶上 chip，累计时长画成大数字，
-              // 副行只留排序值 / 游玩状态；时长为 0 时不画大数字，改画真实游玩
-              // 状态 chip（6 档，状态不再重复进副行）。拼贴首块画「启动游戏」
-              // 按钮外观（点卡 / A 就是启动）。
-              eyebrow: game.developer,
-              figure: galgamePlayTimeFigure(game.totalPlaySeconds),
-              statusChip: game.totalPlaySeconds > 0
-                  ? null
-                  : GalgamePlayStatusChip(status: game.playStatus),
-              subtitle: _blockSubtitle(
-                game.totalPlaySeconds > 0
-                    ? galgameCardMetaLabel(
-                        game,
-                        sortLabel: sort,
-                        includePlayTime: false,
-                      )
-                    : sort,
-                game.developer,
-              ),
-              onScrape: _gameCoverImage(game) == null ? _onScrape : null,
-              // 没有封面时系列色块无从斜放海报，仍走盒封摆法（首字生成封面）。
-              series: _gameCoverImage(game) == null ? null : series,
-              action: block == FushiCoverBlockSize.hero
-                  ? FushiCoverBlockAction(
-                      icon: FushiIcons.play,
-                      label: t.game_launch,
-                    )
-                  : null,
-              progress: game.playStatus == GalgamePlayStatus.played ? 1 : null,
-              completed: game.playStatus == GalgamePlayStatus.played,
-              focusId: FushiFocusId('game-card-${game.id}'),
-              semanticLabel: galgameBlockSemanticLabel(game),
-              onTap: onTap,
-              onLongPress: () => unawaited(_showContextMenu(context)),
-            )
           // 卡盒卡：封面上不压角标也不放 ⋯ 按钮（2026-10-25 定版）——游玩状态 /
           // 排序值 / 时长进副行，菜单走长按 / 右键 / 手柄长按 A（同一份 galgameItemMenuItems）。
           : GalgamePosterCard(
@@ -3328,126 +2879,19 @@ class _GameCard extends StatelessWidget {
   }
 }
 
+/// 游戏封面的取色图源（与 [GameCoverThumb] 同一文件）；无封面为 null。
+ImageProvider? _gameCoverImage(GalgameEntry game) {
+  final String? cover = game.coverPath;
+  if (cover == null || cover.isEmpty || !File(cover).existsSync()) return null;
+  return resizedFileImage(File(cover));
+}
+
 /// 游戏封面缩略图（库页卡片 / 合集行成员卡 / 合集详情成员卡共用）。
 ///
 /// 有 coverPath 且文件真实存在 → 经 [ShelfFileCover] 降采样加载（BUG-959 同类：
 /// 旧裸 `Image.file` 整帧解码游戏包装图会撑爆 ImageCache）；否则共享占位件
 /// [ShelfCoverPlaceholder]（保留原 surfaceContainerHighest 底色 + 手柄图标 48）。
 /// existsSync 短路语义保留：缺失文件直接画占位，不进图片加载失败路径。
-/// 游戏封面的取色图源（与 [GameCoverThumb] 同一文件）；无封面为 null。
-ImageProvider? _gameCoverImage(GalgameEntry? game) {
-  final String? cover = game?.coverPath;
-  if (cover == null || cover.isEmpty || !File(cover).existsSync()) return null;
-  return resizedFileImage(File(cover));
-}
-
-/// 游戏库的封面色块卡（色块布局下代替 [GalgamePosterCard]）：卡壳与海报卡同一
-/// 套——[shelfCoverCard]（点击 / Enter / 焦点 / 右键）+ 手柄长按 A + 悬停抬升 +
-/// 语义标签；视觉是 [FushiCoverBlock]。
-class _GameCoverBlockCard extends StatelessWidget {
-  const _GameCoverBlockCard({
-    required this.size,
-    required this.art,
-    required this.covers,
-    required this.tintImage,
-    required this.title,
-    required this.focusId,
-    required this.semanticLabel,
-    required this.onTap,
-    required this.onLongPress,
-    this.subtitle,
-    this.progress,
-    this.completed = false,
-    this.eyebrow,
-    this.figure,
-    this.action,
-    this.statusChip,
-    this.onScrape,
-    this.series,
-  });
-
-  /// 非 null = 有刮削资料 / 横版背景图的游戏或合集：与视频库系列卡同一个系列
-  /// 色块（竖版封面斜放 + 背景图 + 概览「类型 · ★ 评分」+ chip「年份」，见
-  /// [galgameSeriesMeta] / [collectionSeriesMeta]），[art] 让位给竖版海报摆法。
-  final FushiSeriesMeta? series;
-
-  /// 底部附加件：游玩状态 chip（时长为 0 时代替大数字，见 [GalgamePlayStatusChip]）。
-  final Widget? statusChip;
-
-  /// 非 null = 右上角画「刮削」chip（无封面的游戏，设计稿「刮削信息」）：视觉
-  /// 26 高、命中区 48×48，点了直接走刮削。不是独立焦点目标（卡片无独立按钮
-  /// 纪律），键盘 / 手柄从上下文菜单的「刮削元数据」进同一个动作。
-  final VoidCallback? onScrape;
-
-  final FushiCoverBlockSize size;
-  final String? eyebrow;
-  final FushiCoverBlockFigure? figure;
-  final FushiCoverBlockAction? action;
-  final FushiCoverBlockArt art;
-  final List<Widget> covers;
-  final ImageProvider? tintImage;
-  final String title;
-  final String? subtitle;
-  final double? progress;
-  final bool completed;
-  final FushiFocusId focusId;
-  final String semanticLabel;
-  final VoidCallback onTap;
-  final VoidCallback onLongPress;
-
-  @override
-  Widget build(BuildContext context) {
-    final Widget card = shelfCoverCard(
-      focusId: focusId,
-      onTap: onTap,
-      onLongPress: onLongPress,
-      onSecondaryTap: onLongPress,
-      child: fushiSeriesCoverBlock(
-        size: size,
-        art: series == null ? art : FushiCoverBlockArt.portrait,
-        meta: series,
-        backdrop: fushiSeriesBackdrop(series?.backdrop),
-        covers: covers,
-        tintImage: tintImage,
-        title: title,
-        subtitle: subtitle,
-        progress: progress,
-        completed: completed,
-        eyebrow: eyebrow,
-        figure: figure,
-        action: action,
-        trailing: statusChip,
-      ),
-    );
-    final VoidCallback? scrape = onScrape;
-    // 「刮削」chip 叠在色块里（随悬停抬升一起动）：Stack 先命中后画的 chip，
-    // 点 chip 不会再落到底下的卡片点按（启动）上。
-    final Widget body = scrape == null
-        ? card
-        : Stack(
-            children: <Widget>[
-              Positioned.fill(child: card),
-              PositionedDirectional(
-                top: 4,
-                end: 4,
-                child: GameScrapeInfoChip(onPressed: scrape),
-              ),
-            ],
-          );
-    return GamepadLongPressActions(
-      onLongPress: onLongPress,
-      child: Semantics(
-        label: semanticLabel,
-        button: true,
-        child: MouseRegion(
-          cursor: SystemMouseCursors.click,
-          child: FushiHoverLift(builder: (BuildContext _, bool __) => body),
-        ),
-      ),
-    );
-  }
-}
-
 class GameCoverThumb extends StatelessWidget {
   const GameCoverThumb({required this.game, super.key});
 
@@ -3477,20 +2921,12 @@ class GameCoverThumb extends StatelessWidget {
 /// 3. 累计游玩时长（> 0 才写）。
 /// 三样都没有时：从没玩过 →「未游玩」；玩过但没时长 → 开发商 / 发行日（都没有
 /// 时为 null，网格行高仍按含这一行算，卡片逐行对齐）。
-///
-/// [includePlayTime] = false：时长另由色块卡的大数字画（[galgamePlayTimeFigure]），
-/// 副行不再重复。
-String? galgameCardMetaLabel(
-  GalgameEntry game, {
-  String? sortLabel,
-  bool includePlayTime = true,
-}) {
+String? galgameCardMetaLabel(GalgameEntry game, {String? sortLabel}) {
   final List<String> parts = <String>[
     if (sortLabel != null && sortLabel.isNotEmpty) sortLabel,
     if (game.playStatus != GalgamePlayStatus.unset)
       galgamePlayStatusLabel(game.playStatus),
-    if (includePlayTime && game.totalPlaySeconds > 0)
-      formatStatTime(game.totalPlaySeconds * 1000),
+    if (game.totalPlaySeconds > 0) formatStatTime(game.totalPlaySeconds * 1000),
   ];
   if (parts.isNotEmpty) return parts.join(' · ');
   if (game.lastPlayedMs <= 0) return t.game_never_played;
@@ -3500,14 +2936,9 @@ String? galgameCardMetaLabel(
 /// 合集折叠卡的副行与进度：「N 项 · 累计时长」（成员都没玩过时不写时长）；进度
 /// 条 = 已通关（[GalgamePlayStatus.played]）成员占比，一个都没通关时不画，全部
 /// 通关时换完成色。
-///
-/// [includePlayTime] 同 [galgameCardMetaLabel]；[seconds] 是成员累计游玩秒数
-/// （色块卡的大数字用）。
-({String subtitle, double? progress, bool completed, int seconds})
-galgameCollectionMeta(
-  List<GalgameEntry> members, {
-  bool includePlayTime = true,
-}) {
+({String subtitle, double? progress, bool completed}) galgameCollectionMeta(
+  List<GalgameEntry> members,
+) {
   int seconds = 0;
   int played = 0;
   for (final GalgameEntry game in members) {
@@ -3516,38 +2947,12 @@ galgameCollectionMeta(
   }
   final String subtitle = <String>[
     t.game_collection_work_count(n: members.length),
-    if (includePlayTime && seconds > 0) formatStatTime(seconds * 1000),
+    if (seconds > 0) formatStatTime(seconds * 1000),
   ].join(' · ');
   return (
     subtitle: subtitle,
     progress: played == 0 || members.isEmpty ? null : played / members.length,
     completed: members.isNotEmpty && played == members.length,
-    seconds: seconds,
-  );
-}
-
-/// 色块卡副行：与顶上 chip（开发商）同文时不重复画（[galgameCardMetaLabel] 在
-/// 没状态没时长时回落开发商）。
-String? _blockSubtitle(String? label, String? eyebrow) =>
-    label == null || label == eyebrow ? null : label;
-
-/// 色块卡的游玩时长大数字（设计稿 `.gb .hrs`）：不满 1 小时按分钟，10 小时内保留
-/// 一位小数，再往上取整。没玩过（0 秒）为 null。
-FushiCoverBlockFigure? galgamePlayTimeFigure(int seconds) {
-  if (seconds <= 0) return null;
-  if (seconds < 3600) {
-    return FushiCoverBlockFigure(
-      value: '${(seconds / 60).round().clamp(1, 60)}',
-      unit: t.shelf_block_play_minutes_unit,
-    );
-  }
-  final double hours = seconds / 3600;
-  final String value = hours < 10
-      ? hours.toStringAsFixed(1).replaceFirst(RegExp(r'\.0$'), '')
-      : '${hours.round()}';
-  return FushiCoverBlockFigure(
-    value: value,
-    unit: t.shelf_block_play_hours_unit,
   );
 }
 
@@ -3724,154 +3129,10 @@ class GamesLibraryLayoutToggle extends ConsumerWidget {
   }
 }
 
-/// 去掉首尾空白后为空就当没有（开发商等可空元数据进 chip 前用）。
+/// 去掉首尾空白后为空就当没有（会话带标题等可空文案用）。
 String? _nonEmptyOrNull(String? value) {
   final String? trimmed = value?.trim();
   return trimmed == null || trimmed.isEmpty ? null : value;
-}
-
-/// 色块卡的读屏标签（设计稿「千恋＊万花，38 小时，在玩」读一次）：名字 + 累计
-/// 时长（> 0 才读）+ 游玩状态（时长为 0 时连「未设置」也读，与画出来的状态 chip
-/// 一致；有时长时未设置不读）。
-String galgameBlockSemanticLabel(GalgameEntry game) {
-  final bool played = game.totalPlaySeconds > 0;
-  return <String>[
-    game.displayName,
-    if (played) formatStatTime(game.totalPlaySeconds * 1000),
-    if (!played || game.playStatus != GalgamePlayStatus.unset)
-      galgamePlayStatusLabel(game.playStatus),
-  ].join(' · ');
-}
-
-/// 色块里的游玩状态 chip（设计稿 `.chip.stc`）：底 = 状态色点 24% 叠在色块底色
-/// 上，图标取状态色、文字取所在色块的前景色（[DefaultTextStyle]）。时长为 0 的
-/// 游戏用它代替大数字（不再用「未游玩」顶替真实状态），「继续游戏」色块的状态
-/// 角标也是它。墨水屏退成描边胶囊。视觉 20 高（色块文字区附加件槽位的高度）。
-class GalgamePlayStatusChip extends StatelessWidget {
-  const GalgamePlayStatusChip({required this.status, super.key});
-
-  final GalgamePlayStatus status;
-
-  @override
-  Widget build(BuildContext context) {
-    final bool eink = isEinkTheme(context);
-    final Color foreground =
-        DefaultTextStyle.of(context).style.color ??
-        Theme.of(context).colorScheme.onSurface;
-    final Color dot = eink
-        ? foreground
-        : galgamePlayStatusDotColor(status, Theme.of(context).brightness);
-    final String label = galgamePlayStatusLabel(status);
-    return Semantics(
-      label: label,
-      excludeSemantics: true,
-      child: Container(
-        key: ValueKey<String>('galgame-status-chip-${status.name}'),
-        height: 20,
-        padding: const EdgeInsetsDirectional.fromSTEB(6, 0, 8, 0),
-        decoration: ShapeDecoration(
-          color: eink ? null : dot.withValues(alpha: 0.24),
-          shape: StadiumBorder(
-            side: eink ? BorderSide(color: foreground) : BorderSide.none,
-          ),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: <Widget>[
-            FushiIcon(galgamePlayStatusIcon(status), size: 12, color: dot),
-            const SizedBox(width: 4),
-            Flexible(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: context.fushiType.labelSmallEmphasized.copyWith(
-                  color: foreground,
-                  height: 1.2,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-/// 无封面游戏色块右上角的「刮削」chip（设计稿「⟳ 刮削信息」）：视觉 26 高的
-/// 胶囊，命中区外扩到 48×48；点了走该游戏的刮削。不注册焦点站点（卡片内不放
-/// 独立焦点目标），键盘 / 手柄从上下文菜单「刮削元数据」进同一个动作。
-class GameScrapeInfoChip extends StatelessWidget {
-  const GameScrapeInfoChip({required this.onPressed, super.key});
-
-  final VoidCallback onPressed;
-
-  @override
-  Widget build(BuildContext context) {
-    final ColorScheme colors = Theme.of(context).colorScheme;
-    // chip 叠在色块外层（不在 [FushiCoverBlock] 的前景 DefaultTextStyle 里），
-    // 底是 surfaceContainerHighest，文字固定取与之配对的 onSurface。
-    final Color foreground = colors.onSurface;
-    return Semantics(
-      button: true,
-      label: t.game_scrape,
-      excludeSemantics: true,
-      child: ExcludeFocus(
-        child: FushiPressScale(
-          child: GestureDetector(
-            key: const ValueKey<String>('game-scrape-info-chip'),
-            behavior: HitTestBehavior.opaque,
-            onTap: onPressed,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-              child: Center(
-                widthFactor: 1,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: DecoratedBox(
-                    decoration: ShapeDecoration(
-                      color: colors.surfaceContainerHighest.withValues(
-                        alpha: 0.88,
-                      ),
-                      shape: const StadiumBorder(),
-                    ),
-                    child: SizedBox(
-                      height: 26,
-                      child: Padding(
-                        padding: const EdgeInsetsDirectional.fromSTEB(
-                          8,
-                          0,
-                          10,
-                          0,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            FushiIcon(
-                              FushiIcons.manageSearch,
-                              size: 14,
-                              color: colors.onSurfaceVariant,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              t.game_scrape,
-                              maxLines: 1,
-                              style: context.fushiType.labelSmallEmphasized
-                                  .copyWith(color: foreground),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 /// 库页 Hook 会话带（设计稿「游戏 · 库」GA5）：**只在有 Hook 会话时出现**，显示

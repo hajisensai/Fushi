@@ -441,7 +441,7 @@ HomeWidgetSize homeWidgetDragSize({
 
 /// 网格行高（逻辑像素）：窄网格约 84、宽网格约 118 的基准，按列宽微调。
 ///
-/// [width] 是网格可用宽，[gap] 是格间距（与库页色块同档 `kFushiCoverBlockSpacing`）。
+/// [width] 是网格可用宽，[gap] 是格间距（与封面色块同档 `kFushiCoverBlockSpacing`）。
 /// 列宽 = (宽 − 间距 × (列数 − 1)) / 列数；窄网格行高 = 列宽 × 0.48 夹在 76…96
 /// （390 宽手机 ≈ 84），宽网格 = 列宽 × 0.675 夹在 104…140（桌面 ≈ 118）。
 double homeWidgetRowExtent(HomeGridKind grid, double width, double gap) {

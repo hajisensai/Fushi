@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart' show ColorScheme, TextTheme;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
-import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:fushi/src/utils/system_transparency.dart';
 
 /// 设计系统偏好键（冻结名）：auto / material（MD3）/ glass（Apple，Cupertino）。
@@ -49,7 +48,7 @@ typedef _HiddenValueMigration = ({String expectedRaw, String normalizedRaw});
 ///
 /// 持有 `design_system` / `glass_quality` 两个键的读写、隐藏旧值的归一迁移，并由它们派生
 /// 进主题的那几样东西：生效玻璃画质（[glassMaterial]）、主题工厂的设计系统输入
-/// （[themeDataInputs]）、按设计系统定的库页布局出厂值（[shellContentLayoutDefault]）。
+/// （[themeDataInputs]）。
 /// 主题模型（`ThemeNotifier`）只持有一份本对象、把它的派生值原样交给主题工厂，自己不判
 /// 设计系统。
 ///
@@ -143,14 +142,6 @@ final class DesignSystemPreference {
     return glassMaterialTier;
   }
 
-  /// 没选过库页布局时生效的布局，也是设置页「恢复默认」的目标。Apple（Cupertino）
-  /// 设计系统下一律封面网格（用户 2026-11-25「cupertino 默认用封面网格」）：拼贴是
-  /// M3E 的色块语言，与 iOS 27 的封面墙不搭；MD3 按本安装的出厂判定
-  /// [installDefault]（新安装拼贴、升级上来的老用户封面网格）。
-  ShellContentLayout shellContentLayoutDefault(
-    ShellLayoutInstallDefault installDefault,
-  ) => _glassDesign ? ShellContentLayout.grid : installDefault.layout;
-
   /// 主题工厂里设计系统相关的两项输入（[themeDataInputs] 用的也是这两项）。
   FushiDesignSystemInputs get designSystemInputs =>
       FushiDesignSystemInputs(glassDesign: _glassDesign, glass: glassMaterial);
@@ -161,7 +152,6 @@ final class DesignSystemPreference {
     required ColorScheme scheme,
     required TextTheme textTheme,
     required bool eink,
-    required FushiShellTheme shell,
     required bool monochromeAccent,
   }) => FushiThemeDataInputs(
     scheme: scheme,
@@ -169,7 +159,6 @@ final class DesignSystemPreference {
     eink: eink,
     glass: designSystemInputs.glass,
     glassDesign: designSystemInputs.glassDesign,
-    shell: shell,
     monochromeAccent: monochromeAccent,
   );
 

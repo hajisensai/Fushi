@@ -7,7 +7,7 @@ import 'package:fushi/src/media/music/music_disc_art.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 
 /// 一张真盘面（专辑目录里的盘面扫描图，[MusicDiscArtIndex] 认出的本地文件），
-/// 曲库唱片色块、播放页转盘、CD 详情页共用。
+/// 播放页转盘、CD 详情页共用。
 ///
 /// 扫描图不直接按内切圆裁（用户 2026-11-22：「没有对准」「外面还是白色的中间」）：
 /// 先量出扫描图里光盘的真实位置（[MusicDiscFaceGeometryCache]），再

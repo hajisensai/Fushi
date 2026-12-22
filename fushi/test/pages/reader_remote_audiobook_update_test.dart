@@ -27,7 +27,6 @@ import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:path/path.dart' as p;
 
 import '../helpers/test_platform_services.dart';
-import '../helpers/shell_layout.dart';
 import '../helpers/shortcut_scope.dart';
 import '../helpers/pump_real_until.dart';
 import '../helpers/real_until.dart';
@@ -173,7 +172,7 @@ void main() {
     child: TranslationProvider(
       child: withShortcutScope(
         MaterialApp(
-          theme: gridShellTheme(),
+          theme: ThemeData(),
           builder: (BuildContext context, Widget? child) =>
               child ?? const SizedBox.shrink(),
           home: Scaffold(body: body),

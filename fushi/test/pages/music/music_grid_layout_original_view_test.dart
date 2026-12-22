@@ -14,22 +14,15 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/music/music_collection_view.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_list.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_row_surface.dart'
-    show MusicTrackBlock, MusicTrackRowSurface;
-import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show ShellContentLayout;
-import 'package:fushi/src/utils/components/fushi_cover_block.dart'
-    show FushiCoverBlockSize;
+    show MusicTrackRowSurface;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../helpers/test_music_host.dart';
-import '../../helpers/shell_layout.dart';
 import '../../helpers/test_platform_services.dart';
 
-/// 反馈 Tj28bZywxp：外观里选「封面网格（原来的）」后，音乐模块的曲目 / 艺人 / 本地
-/// 歌单仍排成大字封面色块。封面网格下色块排布本身不接（`fushi_cover_block_layout.dart`
-/// 文件头），调用点要保留原有画法：有原有网格卡的排网格卡，没有的排单列行。分流
-/// 统一走 [musicCoverBlocksActive]。
+/// 音乐模块的集合视图只有两种画法（反馈 Tj28bZywxp）：有网格卡的视图按样式记忆排
+/// 封面网格或单列行，没有网格卡的（曲目 / 艺人 / 本地歌单）恒排单列行。
 
 MusicTrackRow _track(String uid) => MusicTrackRow(
   trackUid: uid,
@@ -78,9 +71,8 @@ class _AppModel extends AppModel {
   MusicHost createMusicHost() => TestMusicHost(this, session: () => _session);
 }
 
-Widget _app(ShellContentLayout layout, Widget home) => TranslationProvider(
+Widget _app(Widget home) => TranslationProvider(
   child: MaterialApp(
-    theme: shellLayoutTheme(layout, base: ThemeData(useMaterial3: true)),
     builder: (BuildContext context, Widget? child) => MediaQuery(
       data: MediaQuery.of(context).copyWith(disableAnimations: true),
       child: child!,
@@ -92,57 +84,15 @@ Widget _app(ShellContentLayout layout, Widget home) => TranslationProvider(
 void main() {
   setUp(() => LocaleSettings.setLocale(AppLocale.en));
 
-  group('musicCoverBlocksActive', () {
-    Future<bool> probe(
-      WidgetTester tester,
-      ShellContentLayout layout,
-      MusicViewStyle style,
-    ) async {
-      late bool active;
-      // 每次换一棵新的 MaterialApp，并等主题动画走完再读（首帧读到的不一定是
-      // 目标布局）。
-      await tester.pumpWidget(
-        KeyedSubtree(
-          key: UniqueKey(),
-          child: _app(
-            layout,
-            Builder(
-              builder: (BuildContext context) {
-                active = musicCoverBlocksActive(context, style);
-                return const SizedBox.shrink();
-              },
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      return active;
-    }
-
-    testWidgets('封面网格下色块样式不排色块；拼贴下排；列表样式恒不排', (WidgetTester tester) async {
-      expect(
-        await probe(tester, ShellContentLayout.grid, MusicViewStyle.blocks),
-        isFalse,
-      );
-      expect(
-        await probe(tester, ShellContentLayout.collage, MusicViewStyle.blocks),
-        isTrue,
-      );
-      expect(
-        await probe(tester, ShellContentLayout.collage, MusicViewStyle.list),
-        isFalse,
-      );
-    });
-  });
-
   group('MusicStyledCollection 共用层', () {
-    Widget collection({bool withGridCards = false}) => MusicStyledCollection(
-      style: MusicViewStyle.blocks,
+    Widget collection({
+      bool withGridCards = false,
+      MusicViewStyle style = MusicViewStyle.blocks,
+    }) => MusicStyledCollection(
+      style: style,
       itemCount: 3,
       rowBuilder: (BuildContext context, int i) =>
           SizedBox(key: ValueKey<String>('row-$i'), height: 40),
-      blockBuilder: (BuildContext context, int i, FushiCoverBlockSize size) =>
-          SizedBox(key: ValueKey<String>('block-$i'), height: 40),
       gridCardBuilder: withGridCards
           ? (BuildContext context, int i) =>
                 SizedBox(key: ValueKey<String>('card-$i'), height: 40)
@@ -155,32 +105,30 @@ void main() {
           : null,
     );
 
-    testWidgets('封面网格、没有原有网格卡：排单列行，不排色块', (WidgetTester tester) async {
-      await tester.pumpWidget(_app(ShellContentLayout.grid, collection()));
+    testWidgets('没有网格卡：恒排单列行', (WidgetTester tester) async {
+      await tester.pumpWidget(_app(collection()));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey<String>('row-0')), findsOneWidget);
-      expect(find.byKey(const ValueKey<String>('block-0')), findsNothing);
     });
 
-    testWidgets('封面网格、有原有网格卡：排网格卡', (WidgetTester tester) async {
-      await tester.pumpWidget(
-        _app(ShellContentLayout.grid, collection(withGridCards: true)),
-      );
+    testWidgets('有网格卡、网格样式：排网格卡', (WidgetTester tester) async {
+      await tester.pumpWidget(_app(collection(withGridCards: true)));
       await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey<String>('card-0')), findsOneWidget);
       expect(find.byKey(const ValueKey<String>('row-0')), findsNothing);
-      expect(find.byKey(const ValueKey<String>('block-0')), findsNothing);
     });
 
-    testWidgets('拼贴：排封面色块', (WidgetTester tester) async {
-      await tester.pumpWidget(_app(ShellContentLayout.collage, collection()));
+    testWidgets('有网格卡、列表样式：排单列行', (WidgetTester tester) async {
+      await tester.pumpWidget(
+        _app(collection(withGridCards: true, style: MusicViewStyle.list)),
+      );
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey<String>('block-0')), findsOneWidget);
-      expect(find.byKey(const ValueKey<String>('row-0')), findsNothing);
+      expect(find.byKey(const ValueKey<String>('row-0')), findsOneWidget);
+      expect(find.byKey(const ValueKey<String>('card-0')), findsNothing);
     });
   });
 
-  group('MusicTrackList 色块样式（歌单详情的曲目区）', () {
+  group('MusicTrackList（歌单详情的曲目区）', () {
     late FushiDatabase db;
     late Directory dir;
     late ProviderContainer container;
@@ -202,17 +150,15 @@ void main() {
       dir.deleteSync(recursive: true);
     });
 
-    Future<void> pump(WidgetTester tester, ShellContentLayout layout) async {
+    Future<void> pump(WidgetTester tester) async {
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: container,
           child: _app(
-            layout,
             MusicTrackList(
               tracks: <MusicTrackRow>[_track('a'), _track('b')],
               albums: const <String, MusicAlbumRow>{},
               context: MusicQueueContext.mixed,
-              style: MusicViewStyle.blocks,
             ),
           ),
         ),
@@ -220,16 +166,9 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    testWidgets('封面网格：曲目是原有的单列曲目行，不是大字色块', (WidgetTester tester) async {
-      await pump(tester, ShellContentLayout.grid);
-      expect(find.byType(MusicTrackBlock), findsNothing);
+    testWidgets('曲目恒是单列曲目行', (WidgetTester tester) async {
+      await pump(tester);
       expect(find.byType(MusicTrackRowSurface), findsNWidgets(2));
-    });
-
-    testWidgets('拼贴：曲目仍排成封面色块', (WidgetTester tester) async {
-      await pump(tester, ShellContentLayout.collage);
-      expect(find.byType(MusicTrackBlock), findsNWidgets(2));
-      expect(find.byType(MusicTrackRowSurface), findsNothing);
     });
   });
 }

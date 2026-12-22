@@ -1,6 +1,6 @@
-/// 游戏首页（[GalgameHomePage]）两套版面共用的数据与回调：
+/// 游戏首页（[GalgameHomePage]）State 与 Apple 版面之间的数据与回调：
 ///
-/// - 纯函数：游玩状态计数 / 展示顺序、「平均通关约 n 小时」、相对时间与日期头文案；
+/// - 纯函数：游玩状态计数 / 展示顺序、相对时间与日期头文案；
 /// - [GalgameHomeViewData]：State 算好的「画什么」（指标、继续首块、最近玩过、随机
 ///   推荐、状态计数、时间线、会话摘要），Apple 版面（`apple/apple_galgame_home.dart`）
 ///   只消费它；
@@ -41,14 +41,6 @@ Map<GalgamePlayStatus, int> countGalgamePlayStatuses(
     counts[g.playStatus] = (counts[g.playStatus] ?? 0) + 1;
   }
   return counts;
-}
-
-/// 「平均通关约 n 小时」的 n：10 小时内保留一位小数，往上取整；没有或非正为 null。
-String? galgameAverageHoursLabel(double? hours) {
-  if (hours == null || hours <= 0 || !hours.isFinite) return null;
-  return hours < 10
-      ? hours.toStringAsFixed(1).replaceFirst(RegExp(r'\.0$'), '')
-      : '${hours.round()}';
 }
 
 /// 「最近玩过」货架最多几项（与原侧栏游戏速览同一口径）。

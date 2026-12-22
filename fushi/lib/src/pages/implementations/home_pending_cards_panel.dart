@@ -4,7 +4,7 @@
 /// 「已加入待发队列」提示上的「查看队列」、全局快捷键「打开待发卡片」同一个落点
 /// （`openPendingMinesPage`）。
 ///
-/// 外框走 [HomeWidgetFrame]（M3E 分区卡 / Apple 分区卡 / 海报色块由它按设计系统分），
+/// 外框走 [HomeWidgetFrame]（M3E 分区卡 / Apple 分区卡由它按设计系统分），
 /// 本文件只排内容层，与设计系统无关。
 library;
 
@@ -28,13 +28,11 @@ class HomePendingCardsPanel extends StatelessWidget {
     super.key,
     required this.count,
     required this.onOpen,
-    this.poster = false,
   });
 
   /// 待发张数；null = 还没读到。
   final int? count;
   final VoidCallback onOpen;
-  final bool poster;
 
   @override
   Widget build(BuildContext context) {
@@ -47,8 +45,6 @@ class HomePendingCardsPanel extends StatelessWidget {
           tapKey: const ValueKey<String>('home-pending-cards-panel-open'),
           title: t.anki_pending_mines_title,
           icon: FushiIcons.cloudUpload,
-          hueKey: HomeWidgetKind.pendingCards.id,
-          poster: poster,
           dense: dense,
           semanticLabel: n == null
               ? t.anki_pending_mines_title

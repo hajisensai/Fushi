@@ -141,7 +141,6 @@ class HomeSrsPanel extends ConsumerWidget {
     super.key,
     required this.onOpenDecks,
     required this.onStartReview,
-    this.poster = false,
   });
 
   /// 点块本身：进牌组列表。
@@ -149,9 +148,6 @@ class HomeSrsPanel extends ConsumerWidget {
 
   /// 点「开始复习」：直接复习这个牌组（[SrsDeckListData.firstRootWithWork]）。
   final void Function(SrsDeckSummary deck) onStartReview;
-
-  /// true = 海报色块外观。
-  final bool poster;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -171,8 +167,6 @@ class HomeSrsPanel extends ConsumerWidget {
           tapKey: const ValueKey<String>('home-srs-panel-open'),
           title: t.nav_srs,
           icon: FushiIcons.repeat,
-          hueKey: HomeWidgetKind.srsReview.id,
-          poster: poster,
           dense: dense,
           onTap: onOpenDecks,
           child: _HomeSrsBody(

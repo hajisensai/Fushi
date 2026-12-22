@@ -216,8 +216,7 @@ Color fushiPillSegmentSelectedFill(ColorScheme cs, {bool eink = false}) =>
 
 /// 段的填充色：选中取 [fushiPillSegmentSelectedFill]；禁用的选中段按 M3 禁用态
 /// 取 onSurface 12%——与禁用文字色（onSurface 38%）配对。早先禁用时只把文字
-/// 换灰、底仍是 primary 实底，灰字压在强调色上读不出（库页「色块摆放」在封面
-/// 网格下置灰时的「规整」）。未选中段是同色透明（保留补间动画的起止色相）。
+/// 换灰、底仍是 primary 实底，灰字压在强调色上读不出。未选中段是同色透明（保留补间动画的起止色相）。
 Color fushiPillSegmentFill(
   ColorScheme cs, {
   required bool selected,

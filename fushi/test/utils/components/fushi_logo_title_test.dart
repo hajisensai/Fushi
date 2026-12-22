@@ -4,7 +4,6 @@ import 'dart:ui' as ui;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block.dart';
 import 'package:fushi/src/utils/components/fushi_logo_title.dart';
-import 'package:fushi/src/utils/components/fushi_series_cover_block.dart';
 import 'package:material_ui/material_ui.dart';
 
 // 11-21 用户：「logo 长宽高大小一样主要是，而且标题文字的占位大小也不一样」——
@@ -29,7 +28,7 @@ void main() {
       expect(fushiLogoSlotSize(columnWidth: 240, height: 0), Size.zero);
     });
 
-    test('两行标题文字在规整块 / 拼贴首块的槽里都放得下（含窄窗）', () {
+    test('两行标题文字在规整块 / 主推大块的槽里都放得下（含窄窗）', () {
       for (final (FushiCoverBlockSize size, bool compact, double font)
           in <(FushiCoverBlockSize, bool, double)>[
             (FushiCoverBlockSize.regular, false, 20),
@@ -91,7 +90,9 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   }
 
-  const ValueKey<String> metaKey = ValueKey<String>('meta');
+  /// 标题所在的文字列（`Positioned.fromRect` 给的紧约束，列宽 = 文字区宽）。
+  Finder textColumnOf(Finder title) =>
+      find.ancestor(of: title, matching: find.byType(Column)).first;
 
   /// 色块实测：横长 / 方形 / 竖长三种 logo 占的标题槽完全一样大（规整块 / 拼贴
   /// 首块），图等比画在槽内。
@@ -118,15 +119,14 @@ void main() {
             size: tier.size,
             art: FushiCoverBlockArt.portrait,
             title: '作品',
-            covers: const <Widget>[],
+            cover: null,
             logo: logo,
-            metaKey: metaKey,
           ),
         );
         expect(tester.takeException(), isNull);
         final Finder title = find.byType(FushiLogoTitle);
         expect(title, findsOneWidget);
-        final double column = tester.getSize(find.byKey(metaKey)).width;
+        final double column = tester.getSize(textColumnOf(title)).width;
         final Size slot = tester.getSize(title);
         expect(slot.width, closeTo(column * kFushiLogoSlotWidthFraction, eps));
         expect(slot.height, lessThanOrEqualTo(tier.box.height));
@@ -148,10 +148,9 @@ void main() {
         size: tier.size,
         art: FushiCoverBlockArt.portrait,
         title: '映画ドラえもん のび太と翼の勇者たち 映画ドラえもん のび太と翼の勇者たち',
-        covers: const <Widget>[],
+        cover: null,
         logo: logo,
-        backdrop: fushiSeriesBackdrop(backdrop),
-        metaKey: metaKey,
+        backdrop: Image(image: backdrop, fit: BoxFit.cover),
       );
       await pumpBlock(
         tester,
@@ -180,10 +179,10 @@ void main() {
       expect(text.maxLines, lessThanOrEqualTo(2));
     });
 
-    // 一排卡里有的带 eyebrow / byline / subtitle / 进度，有的什么都没有：标题槽
+    // 一排卡里有的带 eyebrow / subtitle / 进度，有的什么都没有：标题槽
     // 必须一样高（=档位槽高），不能因为次要行按「logo 最少 24」预算保留下来就把
     // 槽压扁。
-    testWidgets('${tier.size.name} 色块：带满 eyebrow/byline/subtitle 时标题槽仍与'
+    testWidgets('${tier.size.name} 色块：带满 eyebrow/subtitle 时标题槽仍与'
         '空卡同高', (WidgetTester tester) async {
       final MemoryImage logo = await makeImage(tester, 300, 100);
       final MemoryImage backdrop = await makeImage(tester, 160, 90);
@@ -193,26 +192,17 @@ void main() {
             size: tier.size,
             art: FushiCoverBlockArt.portrait,
             title: title,
-            covers: const <Widget>[],
+            cover: null,
             logo: logo,
-            backdrop: fushiSeriesBackdrop(backdrop),
+            backdrop: Image(image: backdrop, fit: BoxFit.cover),
             eyebrow: full ? '第 2 季' : null,
-            byline: full ? '2024 · 12 集' : null,
             subtitle: full ? '看到第 7 集' : null,
-            chip: full ? '更新' : null,
             progress: full ? 0.4 : null,
             overview: full ? '大雄和哆啦A梦又一次踏上冒险。' : null,
-            action: full
-                ? const FushiCoverBlockAction(
-                    icon: Icons.play_arrow_rounded,
-                    label: '继续',
-                  )
-                : null,
-            metaKey: metaKey,
           );
       final bool hero = tier.size == FushiCoverBlockSize.hero;
       // 卡高从紧（次要行按 24 预算能留、按槽高预算要丢的区间）到宽松各取几档，
-      // 窄窗档（规整块 < 200、拼贴首块 < 260）与宽窗档都覆盖。
+      // 窄窗档（规整块 < 200、主推大块 < 260）与宽窗档都覆盖。
       final List<double> boxHeights = hero
           ? <double>[210, 225, 240, 264, 280]
           : <double>[184, 200, 210, 220];
@@ -279,42 +269,7 @@ void main() {
     );
   });
 
-  testWidgets('背景图自带片名（backdropHasText）：色块不画 logo，只留标题文字', (
-    WidgetTester tester,
-  ) async {
-    final MemoryImage logo = await makeImage(tester, 300, 100);
-    final MemoryImage backdrop = await makeImage(tester, 160, 90);
-    Widget blockWith({required bool hasText}) => fushiSeriesCoverBlock(
-      size: FushiCoverBlockSize.hero,
-      title: '作品',
-      covers: const <Widget>[],
-      meta: FushiSeriesMeta(
-        logo: logo,
-        backdrop: backdrop,
-        backdropHasText: hasText,
-      ),
-      backdrop: fushiSeriesBackdrop(backdrop),
-    );
-    await pumpBlock(
-      tester,
-      size: const Size(620, 264),
-      images: <ImageProvider>[logo, backdrop],
-      block: blockWith(hasText: true),
-    );
-    expect(tester.takeException(), isNull);
-    expect(find.byType(FushiLogoTitle), findsNothing);
-    expect(find.text('作品'), findsWidgets);
-
-    await pumpBlock(
-      tester,
-      size: const Size(620, 264),
-      images: <ImageProvider>[logo, backdrop],
-      block: blockWith(hasText: false),
-    );
-    expect(find.byType(FushiLogoTitle), findsOneWidget);
-  });
-
-  // BUG-5252：半高卡（库页拼贴首块旁 125 高、首页小块约 96～125 高）也画 logo，
+  // BUG-5252：半高卡（库页半高 125、首页小块约 96～125 高）也画 logo，
   // 进 40 高的固定标题槽；副行 / 进度放不下就丢副行，logo 不压到它们上面。
   for (final Size box in const <Size>[Size(300, 125), Size(230, 100)]) {
     testWidgets('半高色块 ${box.width.toInt()}×${box.height.toInt()}：画 logo、'
@@ -329,12 +284,11 @@ void main() {
           size: FushiCoverBlockSize.half,
           art: FushiCoverBlockArt.portrait,
           title: 'BOCCHI THE ROCK! 4',
-          covers: const <Widget>[ColoredBox(color: Color(0xFF3366CC))],
+          cover: const ColoredBox(color: Color(0xFF3366CC)),
           logo: logo,
-          backdrop: fushiSeriesBackdrop(backdrop),
+          backdrop: Image(image: backdrop, fit: BoxFit.cover),
           subtitle: '副行文字',
           progress: 0.4,
-          metaKey: metaKey,
         ),
       );
       expect(tester.takeException(), isNull);
@@ -351,7 +305,7 @@ void main() {
               eps,
         ),
       );
-      final Rect meta = tester.getRect(find.byKey(metaKey));
+      final Rect meta = tester.getRect(textColumnOf(title));
       expect(slot.top, greaterThanOrEqualTo(meta.top - eps));
       expect(slot.bottom, lessThanOrEqualTo(meta.bottom + eps));
       final Finder sub = find.text('副行文字');

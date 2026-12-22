@@ -23,7 +23,6 @@ import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/onboarding/onboarding_steps.dart';
 import 'package:fushi/src/pages/implementations/browser_extension_page.dart';
 import 'package:fushi/src/pages/implementations/onboarding_wizard_page.dart';
-import 'package:fushi/src/settings/shell_style_preview.dart';
 import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/shortcuts/shortcut_defaults.dart';
@@ -31,7 +30,6 @@ import 'package:fushi/src/shortcuts/shortcut_labels.dart';
 import 'package:fushi/src/shortcuts/shortcut_registry.dart';
 import 'package:fushi/src/shortcuts/visual/keyboard_layout_view.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -296,41 +294,6 @@ void _srsOnboardingScenes(Directory out) {
       LocaleSettings.setLocale(AppLocale.en);
     }
   });
-
-  // 欢迎页的「库页布局」两张选择卡（11-20 反馈：拼贴缩略图改用真实色块缩小）。
-  for (final bool apple in <bool>[false, true]) {
-    final String name = 'library_layout_${apple ? 'apple' : 'md3'}';
-    testWidgets('onboarding $name', (WidgetTester tester) async {
-      LocaleSettings.setLocale(AppLocale.zhCn);
-      try {
-        await _capture(
-          tester,
-          File('${out.path}/${name}_$_suffix.png'),
-          size: const Size(720, 260),
-          apple: apple,
-          child: Builder(
-            builder: (BuildContext context) => ColoredBox(
-              color: Theme.of(context).colorScheme.surface,
-              child: _stepList(<Widget>[
-                OnboardingSectionLabel(
-                  title: t.onboarding_library_layout_title,
-                  hint: t.onboarding_library_layout_hint,
-                ),
-                const SizedBox(height: 12),
-                ShellLayoutChoiceCards(
-                  selected: ShellContentLayout.collage,
-                  arrangement: ShellBlockArrangement.aligned,
-                  onSelected: (_) {},
-                ),
-              ]),
-            ),
-          ),
-        );
-      } finally {
-        LocaleSettings.setLocale(AppLocale.en);
-      }
-    });
-  }
 
   for (final bool apple in <bool>[false, true]) {
     for (final (String width, Size size) in sizes) {

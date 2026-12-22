@@ -10,7 +10,6 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-import 'package:fushi/src/media/media_item.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/diagnostics/jank_black_box.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -44,7 +43,6 @@ import '../../integration_test/helpers/focus_driver.dart';
 import '../../integration_test/helpers/schema_settings_verifier.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/theme_fixture.dart';
-import '../helpers/book_stream_overrides.dart';
 
 /// 这些设置在 widget/unit 覆盖 harness 里观测不到「真生效」（消费点在真实
 /// WebView popup.js / 原生通知 / Android-only 更新路径 / 音量键回调 / 单例
@@ -86,31 +84,6 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
       'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
   'reading/Footer right · Long press':
       'test/reader/reader_status_bar_test.dart（ReaderStatusBarActions + 分区手势）',
-  // 外壳样式（PR #3397）：生效点是外壳侧栏 / 库页 / 色块墙 / 主题层表面形状，
-  // harness 设置页里没有外壳与库页。偏好 → 应用主题 [FushiShellTheme] 扩展由
-  // 专项单测咬住，各消费方只读这一份扩展。
-  // 拼贴打磨（设计稿 G1）起「侧栏样式 / 库页布局 / 色块排法」三行改成带预览卡的
-  // 自绘行（SettingsCustomItem → AdaptiveSettingsRow，不再是分段行），焦点遍历
-  // （_focusedSettingsRow）不识别它们、不会再产出这三个 id；登记留作证据指针，
-  // 偏好写穿与生效仍由下面的专项单测咬住；行布局（紧凑选择块、无溢出、焦点选中）
-  // 由 test/settings/shell_style_preview_layout_test.dart 咬住。原先的整块组合
-  // 预览行 appearance.shell_preview 已删（所有者反馈太占位置）。
-  'appearance/Sidebar style':
-      'test/settings/shell_style_settings_effect_test.dart（切色脊 → 主题扩展跟着变）',
-  'appearance/Library layout':
-      'test/settings/shell_style_settings_effect_test.dart（切封面网格 → 主题扩展跟着变）',
-  'appearance/Block arrangement':
-      'test/settings/shell_style_settings_effect_test.dart（选交错 → 主题扩展带上所选值）',
-  'appearance/Smooth corners':
-      'test/settings/shell_style_settings_effect_test.dart（关平滑圆角 → 主题扩展跟着变）',
-  // 页面大标题样式三项（拍板台 DN2p82rNPg）：生效点是外壳页头大字与 Apple 大标题，
-  // 设置页 harness 里没有外壳页头。
-  'appearance/Title size':
-      'test/utils/components/page_title_style_test.dart（比例 → 页头大字 / Apple 大标题字号）',
-  'appearance/Title weight':
-      'test/utils/components/page_title_style_test.dart（粗细 → 页名字重）',
-  'appearance/Title color':
-      'test/utils/components/page_title_style_test.dart（强调色 → 页名颜色）',
   // 「目标」子页（通用 › 学习计时与小组件页两处入口）：生效点是首页「今日」格 /
   // 「语言目标」格与小组件快照，harness 设置页里没有首页。目标记录的增删改走目标
   // 面板（自绘行，焦点遍历不产出 id），由面板与首页专项测试咬住；主目标 / 左右
@@ -1781,16 +1754,11 @@ const Map<String, String> kCoveredElsewhere = <String, String>{
   'appearance/Pure black dark':
       'test/models/theme_notifier_test.dart: '
       'pure black: legacy black-theme users keep it; toggle is independent',
-  // · 底栏标签（690c490）：只影响首页 M3E 悬浮底栏的标签显隐，设置页 harness
-  //   不挂首页 shell；专项测试走设置行写偏好 → 生产 adaptiveBottomBar 标签画 /
-  //   不画（+ 首页接线源码守卫）。
+  // · 底栏标签（690c490）：只影响首页 M3E 悬浮底栏（收起小胶囊的页名、展开态的
+  //   高度），设置页 harness 不挂首页 shell；专项测试走设置行写偏好 → 生产
+  //   adaptiveBottomBar（+ 首页接线源码守卫）。
   'navigation/Show navigation bar labels':
       'test/widgets/nav_bar_labels_setting_effect_test.dart',
-  // · 底栏样式（2026-10-15 原型）：同上，只影响首页底栏形态；专项测试走
-  //   设置行写偏好 → 生产 adaptiveBottomBar 平铺 / 分页滑动切换（+ 首页接线
-  //   源码守卫）。
-  'navigation/Bottom bar style':
-      'test/widgets/nav_bar_style_setting_effect_test.dart',
   // TODO-975: 顶部进度悬浮开关 + 悬浮控件自动隐藏延时。生效点在 reader 页悬浮
   // chrome 状态机（_topProgressReserve/_bottomChromeReserve 派生 + 自动隐藏定时器，
   // 非 reader CSS / 主题树）；由专项纯函数真值表 + 持久化 + 源码守卫覆盖。
@@ -2431,16 +2399,6 @@ void main() {
         ProviderScope(
           overrides: <Override>[
             appProvider.overrideWith((Ref ref) => appModel),
-            // 拼贴打磨（PR #3515）起外观页的外壳样式预览 `ref.watch`
-            // fushiBooksProvider 取书封（shell_style_preview.dart），它连带订阅
-            // drift `.watch()` 的 StreamProvider。测试结束卸载树时 drift
-            // `StreamQueryStore.markAsClosed` 排一个零延时 timer，紧接着的
-            // pending-timer 校验必红并挂到 10 分钟超时（同 home_dashboard_page_test
-            // 的 bookStreamOverrides）。harness 设置页不测书封，打桩成空书架。
-            completedEpubBookKeysOneShotOverride(),
-            fushiBooksProvider.overrideWith(
-              (ref, language) async => const <MediaItem>[],
-            ),
             platformServicesProvider.overrideWithValue(platformServices),
             // 网页广告拦截的状态在 Rust 核心里、落在数据目录下；本 harness 的 AppModel 没走
             // initialise()（没有数据目录），给它一个临时目录，下载一律离线失败（不联网）。

@@ -34,9 +34,6 @@ import 'package:fushi/src/media/music/music_output_backend.dart'
     show MusicPlayItem;
 import 'package:fushi/src/utils/components/fushi_continue_hero.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart';
-import 'package:fushi/src/utils/components/fushi_cover_block.dart';
-import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
-    show FushiCoverBlocks;
 import 'package:fushi/src/media/music/music_format_badge.dart';
 import 'package:fushi/src/media/media_search_text.dart';
 import 'package:fushi/src/media/music/music_audio_intake.dart'
@@ -378,7 +375,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   bool _scanning = false;
 
   /// 有盘面扫描图的专辑（专辑 uid → 图路径，[MusicDiscArtIndex.albums]）：画成
-  /// 「封面 + 唱片」色块、点开走 CD 详情（设计稿 M3）。快照读出后在后台识别。
+  /// 光盘分区、点开走 CD 详情（设计稿 M3）。快照读出后在后台识别。
   Map<String, String> get _discArt => MusicDiscArtIndex.instance.albums.value;
 
   void _onDiscArtChanged() {
@@ -407,10 +404,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
       MusicRecommendRefreshHandle();
 
   /// 当前分区的内容是否滚到页头大字底下（大字随滚动收缩、底板模糊渐入）：重设计
-  /// 外壳下的推荐页。只看外壳、不看库页布局——拼贴与封面网格共用同一套页头 / 页签
-  /// （来源页签都在大字行里），布局只换卡片（2026-11-12 用户：「这两套布局顶部栏
-  /// 和侧边栏和底部栏都应该是公用的」）。推荐页两种卡片版式的滚动视图都按
-  /// `MediaQuery` 顶部内边距让位（[musicBrowsePagePadding]），能接住页头的让位；曲库
+  /// 外壳下的推荐页。推荐页的滚动视图按 `MediaQuery` 顶部内边距让位（[musicBrowsePagePadding]），能接住页头的让位；曲库
   /// 各分区的列表顶部只留固定间距（`music_track_list.dart` 等），接不住，保持排在
   /// 大字下面。
   /// 停在「在线 › 来源 / 插件」这两个管理视图：它们自挂 `.fushiplug` 落点，也不带
@@ -526,7 +520,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     _companion.attach(context, focusChanges: FocusManager.instance);
   }
 
-  /// 「色块 / 列表」样式切了：重画分区与页头切换键。
+  /// 「网格 / 列表」样式切了：重画分区与页头切换键。
   void _onViewStyleChanged() {
     if (mounted) setState(() {});
   }
@@ -740,19 +734,16 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
       );
     }
 
-    Widget coverOf(MusicTrackRow track, {BorderRadius? radius}) {
+    Widget coverOf(MusicTrackRow track) {
       final MusicCoverSource art = artOf(track);
       return MusicCover(
         coverPath: art.coverPath,
         embeddedFromPath: art.embeddedFromPath,
-        borderRadius: radius,
       );
     }
 
     String? artistOf(MusicTrackRow track) =>
         track.artistCredit ?? albumOf(track)?.albumArtistCredit;
-    Widget blockCoverOf(MusicTrackRow track) =>
-        coverOf(track, radius: BorderRadius.zero);
     ImageProvider? tintOf(MusicTrackRow track) {
       final MusicCoverSource art = artOf(track);
       return musicCoverImageProvider(
@@ -762,23 +753,14 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
       );
     }
 
-    // 有盘面扫描图的专辑在色块版式下画成「封面 + 唱片」（W 原型）；没有就不画。
-    Widget? discOf(MusicTrackRow track) {
-      final String? path = _discArt[track.albumUid];
-      return path == null ? null : musicDiscArtImage(path);
-    }
-
     final MusicTrackRow track = _recentTracks.first;
     final MusicAlbumRow? album = albumOf(track);
     return FushiContinueSpotlight(
       sideRowKey: const ValueKey<String>('music-continue-side-row'),
-      blockLabel: t.music_continue_listening,
       main: FushiContinueEntry(
         key: const ValueKey<String>('music-continue-hero'),
         focusId: const FushiFocusId('music-continue-hero'),
         cover: coverOf(track),
-        blockCover: blockCoverOf(track),
-        blockDisc: discOf(track),
         colorSource: tintOf(track),
         coverAspectRatio: 1,
         eyebrow: t.music_continue_listening,
@@ -799,8 +781,6 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
               key: ValueKey<String>('music-continue-side/${t.trackUid}'),
               material: ShelfCoverMaterial.glossyAlbum,
               cover: coverOf(t),
-              blockCover: blockCoverOf(t),
-              blockDisc: discOf(t),
               colorSource: tintOf(t),
               coverAspectRatio: 1,
               title: a?.title ?? t.title,
@@ -984,11 +964,11 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   /// 再由 [FushiShellHeaderActions] 从尾部往前收。
   void _claimHeaderActions() {
     final bool idle = !_scanning;
-    // 当前分区的「色块 / 列表」切换键（推荐 / 作品 / 墨水屏没有）。
-    final (MusicViewKind, MusicViewStyle)? view =
-        !_importOpen && musicViewStyleSwitchable(context)
-        ? _libraryViewKind(_section)
-        : null;
+    // 专辑类分区的「网格 / 列表」切换键（其余分区与墨水屏没有）。
+    final bool switchable =
+        !_importOpen &&
+        musicViewStyleSwitchable(context) &&
+        _libraryHasAlbumGrid(_section);
     _actionsSlot.claim(
       this,
       visible: true,
@@ -1018,10 +998,10 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
             tooltip: t.music_library_search_hint,
             onTap: () => unawaited(_openSearchPage()),
           ),
-          if (view != null)
+          if (switchable)
             musicViewStyleToggleButton(
-              view.$1,
-              _libraryStyle(context, _section),
+              MusicViewKind.albums,
+              _libraryAlbumStyle(context),
             ),
           // 低频的本地曲库维护（重扫 / 已移除的曲目）收进「⋯」（设计稿 M1：顶栏只
           // 平铺 搜索 · 视图 · 添加；「添加」是工具栏右端的导入钮）。来源与插件不在
@@ -1650,7 +1630,6 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
           tracks: snap.tracksOfAlbum(album.albumUid),
           embeddedCoverPath: snap.embeddedCoverPathOf(album),
           disc: snap.discOf(album),
-          discArtPath: _discArt[album.albumUid],
           onTap: (Rect? origin) => _openAlbum(album, origin),
         ),
         openAlbum: _openAlbum,
@@ -1736,7 +1715,6 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
           accounts: accountLists,
           playlists: snap.playlists,
           counts: snap.playlistTrackCounts,
-          style: _libraryStyle(context, MusicLibrarySection.playlists),
           leading: leading,
         );
       },
@@ -1783,9 +1761,8 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
               ))
             : snap.albums,
         serverAlbums: _serverAlbums,
-        discArt: _discArt,
         onOpen: _openAlbum,
-        style: _libraryStyle(context, MusicLibrarySection.albums),
+        style: _libraryAlbumStyle(context),
         fixedColumns: _gridFixedColumns(context),
         onColumnsChanged: _gridColumnsWriter,
         leading: section == MusicLibrarySection.home
@@ -1809,7 +1786,6 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
         snapshot: snap,
         artists: snap.artists,
         onOpen: (MusicArtistRow a) => unawaited(_openArtist(a)),
-        style: _libraryStyle(context, MusicLibrarySection.artists),
         leading: leading,
       ),
       // 本地曲目在前，加入音乐库的远程曲目（YouTube / 在线插件，v148）随后，同一条队列。
@@ -1821,7 +1797,6 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
         entries: snap.songEntries,
         albums: snap.albumByUid,
         context: MusicQueueContext.mixed,
-        style: _libraryStyle(context, MusicLibrarySection.songs),
         leading: leading,
       ),
       MusicLibrarySection.works => _aboveEmptyState(
@@ -1847,7 +1822,6 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
             : _PlaylistList(
                 playlists: snap.playlists,
                 counts: snap.playlistTrackCounts,
-                style: _libraryStyle(context, MusicLibrarySection.playlists),
                 leading: leading,
               ),
     };
@@ -1905,9 +1879,8 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
       key: const ValueKey<String>('music-library-discs'),
       snapshot: snap,
       albums: discs,
-      discArt: _discArt,
       onOpen: _openAlbum,
-      style: _libraryStyle(context, MusicLibrarySection.discs),
+      style: _libraryAlbumStyle(context),
       fixedColumns: _gridFixedColumns(context),
       onColumnsChanged: _gridColumnsWriter,
       leading: leading,
@@ -1948,12 +1921,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
           child: _LocalPlaylistActions(),
         ),
       ] else
-        _PlaylistList(
-          playlists: local,
-          counts: localCounts,
-          shrinkWrap: true,
-          style: _libraryStyle(context, MusicLibrarySection.playlists),
-        ),
+        _PlaylistList(playlists: local, counts: localCounts, shrinkWrap: true),
     ];
     return FushiEntranceScope(
       child: ListView.builder(
@@ -1968,33 +1936,24 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   }
 }
 
-/// 曲库各分区记样式的视图种类与原有画法（[MusicViewStyleStore]）；推荐 / 作品没有。
-(MusicViewKind, MusicViewStyle)? _libraryViewKind(
-  MusicLibrarySection s,
-) => switch (s) {
-  // 光盘分区是专辑的子集，与专辑分区共用同一份样式记忆。
+/// 曲库里排专辑、能切「网格 / 列表」的分区：专辑与它的子集（首页、光盘），共用同一份
+/// 样式记忆（[MusicViewStyleStore]）。其余分区只有一种画法。
+bool _libraryHasAlbumGrid(MusicLibrarySection s) => switch (s) {
   MusicLibrarySection.home ||
   MusicLibrarySection.albums ||
-  MusicLibrarySection.discs => (MusicViewKind.albums, MusicViewStyle.blocks),
-  MusicLibrarySection.artists => (MusicViewKind.artists, MusicViewStyle.list),
-  MusicLibrarySection.songs => (MusicViewKind.tracks, MusicViewStyle.list),
-  MusicLibrarySection.playlists => (
-    MusicViewKind.playlists,
-    MusicViewStyle.list,
-  ),
+  MusicLibrarySection.discs => true,
+  MusicLibrarySection.artists ||
+  MusicLibrarySection.songs ||
+  MusicLibrarySection.playlists ||
   MusicLibrarySection.recommend ||
   MusicLibrarySection.works ||
   MusicLibrarySection.sources ||
-  MusicLibrarySection.plugins => null,
+  MusicLibrarySection.plugins => false,
 };
 
-/// [s] 分区在本页生效的样式（推荐 / 作品不用，给列表）。
-MusicViewStyle _libraryStyle(BuildContext context, MusicLibrarySection s) {
-  final (MusicViewKind, MusicViewStyle)? view = _libraryViewKind(s);
-  return view == null
-      ? MusicViewStyle.list
-      : musicViewStyleOf(context, view.$1, view.$2);
-}
+/// 专辑类分区在本页生效的样式。
+MusicViewStyle _libraryAlbumStyle(BuildContext context) =>
+    musicViewStyleOf(context, MusicViewKind.albums, MusicViewStyle.blocks);
 
 class _AlbumGrid extends StatelessWidget {
   const _AlbumGrid({
@@ -2002,7 +1961,6 @@ class _AlbumGrid extends StatelessWidget {
     required this.albums,
     required this.onOpen,
     required this.style,
-    this.discArt = const <String, String>{},
     this.serverAlbums = const <MusicServerAlbumRef>[],
     this.fixedColumns,
     this.onColumnsChanged,
@@ -2027,18 +1985,14 @@ class _AlbumGrid extends StatelessWidget {
   /// 打开专辑；第二个参数是被点卡片的全局矩形（CD 详情从这里放大）。
   final void Function(MusicAlbumRow album, Rect? origin) onOpen;
 
-  /// 有盘面扫描图的专辑（专辑 uid → 图路径）。
-  final Map<String, String> discArt;
-
-  /// 色块（封面网格布局下是原有的唱片网格卡）/ 单列行。
+  /// 唱片网格卡 / 单列行。
   final MusicViewStyle style;
 
   /// 混排进来的服务器专辑：排在本地专辑之后，卡片带云朵、点开走服务器专辑页。
   final List<MusicServerAlbumRef> serverAlbums;
 
-  /// 第 [i] 格：本地专辑在前、服务器专辑在后；[block] 非 null = 封面色块卡，
-  /// [row] = 单列行，都没给 = 原有的唱片网格卡。
-  Widget _cell(int i, {FushiCoverBlockSize? block, bool row = false}) {
+  /// 第 [i] 格：本地专辑在前、服务器专辑在后；[row] = 单列行，否则是唱片网格卡。
+  Widget _cell(int i, {bool row = false}) {
     if (i >= albums.length) {
       final MusicServerAlbumRef ref = serverAlbums[i - albums.length];
       final Key key = ValueKey<String>(
@@ -2049,14 +2003,6 @@ class _AlbumGrid extends StatelessWidget {
           key: key,
           browser: ref.browser,
           album: ref.album,
-        );
-      }
-      if (block != null) {
-        return MusicServerAlbumBlockCard(
-          key: key,
-          browser: ref.browser,
-          album: ref.album,
-          size: block,
         );
       }
       return MusicServerAlbumCard(
@@ -2072,9 +2018,7 @@ class _AlbumGrid extends StatelessWidget {
       tracks: snapshot.tracksOfAlbum(album.albumUid),
       embeddedCoverPath: snapshot.embeddedCoverPathOf(album),
       disc: snapshot.discOf(album),
-      discArtPath: discArt[album.albumUid],
       onTap: (Rect? origin) => onOpen(album, origin),
-      block: block,
       row: row,
     );
   }
@@ -2091,9 +2035,8 @@ class _AlbumGrid extends StatelessWidget {
         tokens.spacing.section,
       ),
     );
-    // 专辑一律是方形「唱片」材质（用户 2026-10-26 拍板）；封面网格布局下行高按
-    // 新卡算（[musicAlbumGridDelegate]：方形封面 + ShelfCardMeta 文字块），色块布局
-    // （拼贴 / 规整色块）按目标块宽自动定列。
+    // 专辑一律是方形「唱片」材质（用户 2026-10-26 拍板）；网格行高按卡算
+    // （[musicAlbumGridDelegate]：方形封面 + ShelfCardMeta 文字块）。
     return MusicStyledCollection(
       style: style,
       itemCount: albums.length + serverAlbums.length,
@@ -2105,8 +2048,6 @@ class _AlbumGrid extends StatelessWidget {
           fixedColumns ?? musicAlbumGridColumns(context, width),
       onGridColumnsChanged: onColumnsChanged,
       gridCardBuilder: (BuildContext context, int i) => _cell(i),
-      blockBuilder: (BuildContext context, int i, FushiCoverBlockSize size) =>
-          _cell(i, block: size),
       rowBuilder: (BuildContext context, int i) => _cell(i, row: true),
     );
   }
@@ -2120,13 +2061,8 @@ class _AlbumCard extends ConsumerWidget {
     required this.embeddedCoverPath,
     required this.onTap,
     this.disc,
-    this.discArtPath,
-    this.block,
     this.row = false,
   });
-
-  /// 非 null = 封面色块卡（库页布局为拼贴 / 规整色块）。
-  final FushiCoverBlockSize? block;
 
   /// 单列行（列表样式）：封面、专辑名、艺人 · 年份 · 曲目数。
   final bool row;
@@ -2141,10 +2077,6 @@ class _AlbumCard extends ConsumerWidget {
   /// 光盘来源：盘是一张带 `DVD` / `BD` 角标的专辑，右键 / 长按菜单里另有「章节导入为
   /// 曲目」（§9.2）；普通专辑的菜单只有「从音乐库移除」（拍板台 mmXVwo0Ibv）。
   final MusicDiscSourceRow? disc;
-
-  /// 专辑目录里的盘面扫描图（设计稿 M3）：给了就是「封面 + 唱片」色块，chip 写
-  /// 「CD」；没有就不画唱片（不造假唱片）。
-  final String? discArtPath;
 
   /// 右键 / 长按菜单（[showMusicAlbumMenu]）：光盘专辑的盘动作，普通专辑整张移出音乐库。
   void _showAlbumMenu(BuildContext context, WidgetRef ref, Offset position) {
@@ -2178,48 +2110,6 @@ class _AlbumCard extends ConsumerWidget {
     final RenderObject? box = context.findRenderObject();
     if (box is! RenderBox || !box.hasSize) return null;
     return box.localToGlobal(Offset.zero) & box.size;
-  }
-
-  /// 色块卡：有盘面图时是「封面 + 唱片」摆法（右下角 chip「CD」）；否则是普通方形
-  /// 专辑块（副行歌手 · 年份，音频规格进 chip）。没有封面来源时不放 [MusicCover]，
-  /// 色块按标题生成封面（设计稿 M2）。
-  Widget _block(FushiCoverBlockSize size, String badge, Widget? discBadge) {
-    final bool hasCover = musicHasCoverSource(
-      rootRegistry.tryResolveNullable(album.coverPath),
-      embeddedCoverPath,
-    );
-    final String? discArt = discArtPath;
-    return MusicCoverTintSource(
-      coverPath: rootRegistry.tryResolveNullable(album.coverPath),
-      embeddedFromPath: embeddedCoverPath,
-      builder: (BuildContext context, ImageProvider? tint) => FushiCoverBlock(
-        size: size,
-        art: FushiCoverBlockArt.square,
-        metaKey: ValueKey<String>('music-album-meta-${album.albumUid}'),
-        title: album.title,
-        covers: <Widget>[
-          if (hasCover)
-            MusicCover(
-              coverPath: rootRegistry.tryResolveNullable(album.coverPath),
-              embeddedFromPath: embeddedCoverPath,
-              borderRadius: BorderRadius.zero,
-              title: album.title,
-            ),
-        ],
-        tintImage: tint,
-        disc: discArt == null ? null : musicDiscArtImage(discArt),
-        // 与书架 / 漫画 / 视频同一套文字区：副行「歌手 · 年份」，音频规格进
-        // chip（有盘面图时 chip 是「CD」、规格不再重复），光盘规格徽标排在文字区
-        // 底部。
-        subtitle: <String>[
-          album.albumArtistCredit ?? t.music_artist_unknown,
-          ?_releaseYear(album.releaseDate),
-          if (disc != null && tracks.isEmpty) t.music_disc_not_imported,
-        ].join(' · '),
-        chip: discArt != null ? 'CD' : (badge.isEmpty ? null : badge),
-        trailing: discBadge,
-      ),
-    );
   }
 
   @override
@@ -2268,38 +2158,33 @@ class _AlbumCard extends ConsumerWidget {
     }
     // 方形「唱片」材质卡（材质由网格外的 Scope 给）：封面上不压角标（用户
     // 2026-10-25），光盘规格徽标（CD / DVD / BD）进副行尾部，与视频库原盘卡同位。
-    final FushiCoverBlockSize? block = this.block;
     final Widget card = FushiHoverLift(
       scale: kMusicHoverLiftScale,
       builder: (BuildContext context, bool _) => shelfCoverCard(
         onTap: () => onTap(_originOf(context)),
         onLongPress: () => _showAlbumMenuAtCenter(context, ref),
-        child: block != null
-            ? _block(block, badge, discBadge)
-            : Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  AspectRatio(
-                    aspectRatio: kShelfAlbumAspectRatio,
-                    child: ShelfCoverFrame(
-                      child: MusicCover(
-                        coverPath: rootRegistry.tryResolveNullable(
-                          album.coverPath,
-                        ),
-                        embeddedFromPath: embeddedCoverPath,
-                        title: album.title,
-                      ),
-                    ),
-                  ),
-                  ShelfCardMeta(
-                    key: ValueKey<String>('music-album-meta-${album.albumUid}'),
-                    title: album.title,
-                    subtitle: subtitle,
-                    trailing: discBadge,
-                  ),
-                ],
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            AspectRatio(
+              aspectRatio: kShelfAlbumAspectRatio,
+              child: ShelfCoverFrame(
+                child: MusicCover(
+                  coverPath: rootRegistry.tryResolveNullable(album.coverPath),
+                  embeddedFromPath: embeddedCoverPath,
+                  title: album.title,
+                ),
               ),
+            ),
+            ShelfCardMeta(
+              key: ValueKey<String>('music-album-meta-${album.albumUid}'),
+              title: album.title,
+              subtitle: subtitle,
+              trailing: discBadge,
+            ),
+          ],
+        ),
       ),
     );
     // 右键菜单由绑定表决定唤出键（默认右键），右键被别的动作占用时自动让位。
@@ -2320,7 +2205,6 @@ class _ArtistList extends StatelessWidget {
     required this.snapshot,
     required this.artists,
     required this.onOpen,
-    required this.style,
     this.leading,
   });
 
@@ -2331,9 +2215,6 @@ class _ArtistList extends StatelessWidget {
   final MusicLibrarySnapshot snapshot;
   final List<MusicArtistRow> artists;
   final ValueChanged<MusicArtistRow> onOpen;
-
-  /// 色块 / 单列行（墨水屏恒为原有的分组列表）。
-  final MusicViewStyle style;
 
   @override
   Widget build(BuildContext context) {
@@ -2367,26 +2248,10 @@ class _ArtistList extends StatelessWidget {
       MusicAlbumRow? coverAlbumOf(MusicArtistRow a) =>
           albumsByArtist[a.name]?.first;
       return MusicStyledCollection(
-        style: style,
+        style: MusicViewStyle.list,
         itemCount: artists.length,
         padding: padding,
         leading: leading,
-        blockBuilder: (BuildContext context, int i, FushiCoverBlockSize size) {
-          final MusicArtistRow a = artists[i];
-          final MusicAlbumRow? cover = coverAlbumOf(a);
-          return MusicCollectionBlock(
-            key: keyOf(a),
-            size: size,
-            title: a.name,
-            subtitle: countOf(a),
-            coverPath: rootRegistry.tryResolveNullable(cover?.coverPath),
-            embeddedFromPath: cover == null
-                ? null
-                : snapshot.embeddedCoverPathOf(cover),
-            circular: true,
-            onTap: () => onOpen(a),
-          );
-        },
         rowBuilder: (BuildContext context, int i) {
           final MusicArtistRow a = artists[i];
           final MusicAlbumRow? cover = coverAlbumOf(a);
@@ -2514,7 +2379,6 @@ class _PlaylistList extends StatelessWidget {
   const _PlaylistList({
     required this.playlists,
     required this.counts,
-    required this.style,
     this.shrinkWrap = false,
     this.leading,
   });
@@ -2526,9 +2390,6 @@ class _PlaylistList extends StatelessWidget {
 
   /// 各歌单条目数（歌单 uid → 条数）。
   final Map<String, int> counts;
-
-  /// 色块 / 单列行（墨水屏恒为原有的分组列表）。
-  final MusicViewStyle style;
   final bool shrinkWrap;
 
   @override
@@ -2557,28 +2418,13 @@ class _PlaylistList extends StatelessWidget {
     );
     if (musicViewStyleSwitchable(context)) {
       return MusicStyledCollection(
-        style: style,
+        style: MusicViewStyle.list,
         itemCount: playlists.length,
         padding: padding,
         shrinkWrap: shrinkWrap,
         leading: leading,
         header: actions,
         headerGap: tokens.spacing.gap,
-        blockBuilder: (BuildContext context, int i, FushiCoverBlockSize size) {
-          final MusicPlaylistRow p = playlists[i];
-          final MusicItemMenu menu = localPlaylistMenu(context, p);
-          return menu.contextMenu(
-            child: MusicCollectionBlock(
-              trailing: menu.button(),
-              key: keyOf(p),
-              size: size,
-              title: p.name,
-              subtitle: countOf(p),
-              leadingIcon: FushiIcons.playlist,
-              onTap: () => openMusicLocalPlaylist(context, p),
-            ),
-          );
-        },
         rowBuilder: (BuildContext context, int i) {
           final MusicPlaylistRow p = playlists[i];
           final MusicItemMenu menu = localPlaylistMenu(context, p);
@@ -2648,7 +2494,6 @@ class _ApplePlaylists extends ConsumerWidget {
     required this.accounts,
     required this.playlists,
     required this.counts,
-    required this.style,
     this.leading,
   });
 
@@ -2662,13 +2507,8 @@ class _ApplePlaylists extends ConsumerWidget {
   /// 各歌单条目数（歌单 uid → 条数）。
   final Map<String, int> counts;
 
-  /// 列表 / 色块（曲库页头的视图切换）。
-  final MusicViewStyle style;
-
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool blocks = musicCoverBlocksActive(context, style);
     String countOf(MusicPlaylistRow p) =>
         t.music_tracks_count(count: counts[p.playlistUid] ?? 0);
     final List<Widget> head = <Widget>[
@@ -2690,37 +2530,15 @@ class _ApplePlaylists extends ConsumerWidget {
         key: const ValueKey<String>('music_import_local_playlist'),
         icon: FushiIcons.folderOpen,
         title: '${t.music_action_import_playlist}…',
-        separator: playlists.isNotEmpty && !blocks,
+        separator: playlists.isNotEmpty,
         onTap: () => _importLocalPlaylist(context, ref.read(appProvider)),
       ),
-      if (blocks && playlists.isNotEmpty)
-        Padding(
-          padding: EdgeInsets.only(top: tokens.spacing.gap),
-          child: FushiCoverBlocks(
-            layout: shellContentLayoutOf(context),
-            staggerEntrance: false,
-            itemCount: playlists.length,
-            itemBuilder:
-                (BuildContext context, int i, FushiCoverBlockSize size) {
-                  final MusicPlaylistRow p = playlists[i];
-                  return MusicCollectionBlock(
-                    key: ValueKey<String>('music-playlist-${p.playlistUid}'),
-                    size: size,
-                    title: p.name,
-                    subtitle: countOf(p),
-                    leadingIcon: FushiIcons.playlist,
-                    onTap: () => openMusicLocalPlaylist(context, p),
-                  );
-                },
-          ),
-        ),
     ];
-    final int rowCount = blocks ? 0 : playlists.length;
     return FushiEntranceScope(
       child: ListView.builder(
         key: const ValueKey<String>('music-library-playlists-apple'),
         padding: appleMusicListPagePadding(context),
-        itemCount: head.length + rowCount,
+        itemCount: head.length + playlists.length,
         itemBuilder: fushiStaggeredItemBuilder((BuildContext context, int i) {
           if (i < head.length) return head[i];
           final int index = i - head.length;

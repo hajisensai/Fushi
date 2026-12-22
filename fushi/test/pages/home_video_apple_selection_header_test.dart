@@ -30,7 +30,6 @@ import 'package:fushi_engine/media/video/video_book_repository.dart';
 
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/test_platform_services.dart';
-import '../helpers/shell_layout.dart';
 import '../helpers/unmount_and_close_db.dart';
 
 class _NoopScrapeRunner implements VideoSourceScrapeRunner {
@@ -127,13 +126,11 @@ void main() {
     ],
     child: TranslationProvider(
       child: MaterialApp(
-        theme: gridShellTheme(
-          base: buildFushiThemeData(
-            scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
-            textTheme: Typography.material2021().black,
-            glassDesign: true,
-          ).copyWith(platform: TargetPlatform.windows),
-        ),
+        theme: buildFushiThemeData(
+          scheme: ColorScheme.fromSeed(seedColor: Colors.teal),
+          textTheme: Typography.material2021().black,
+          glassDesign: true,
+        ).copyWith(platform: TargetPlatform.windows),
         home: FushiGlassScope(
           child: Scaffold(
             body: VideoLibraryShell(

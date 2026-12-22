@@ -286,9 +286,6 @@ String _functionSource(String source, String startToken) {
   return source.substring(start, end);
 }
 
-/// 书架卡版式：[_bookCardLayout] 按格子是否包了色块 scope 分派——色块走
-/// `_shelfCoverBlock`，封面网格走 `_bookCardGridLayout`（PR #3397 拆出）。本文件
-/// 守的「封面下文字块 / 封面上只有加载遮罩」是封面网格版式，两段拼起来读。
+/// 书架卡版式：封面下文字块、封面上只有加载遮罩。
 String _bookCardLayoutSource(String source) =>
-    _functionSource(source, 'Widget _bookCardLayout({') +
-    _functionSource(source, 'Widget _bookCardGridLayout({');
+    _functionSource(source, 'Widget _bookCardLayout({');

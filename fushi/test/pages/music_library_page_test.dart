@@ -25,6 +25,7 @@ import 'package:fushi/src/models/audio_controller.dart';
 import 'package:fushi/src/second_screen/companion/companion_context.dart';
 import 'package:fushi/src/second_screen/companion/companion_protocol.dart';
 import 'package:fushi/src/second_screen/companion/modules/library_companion_schema.dart';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart'
     show FushiIconButton;
 import 'package:fushi_core/fushi_core.dart';
@@ -752,15 +753,26 @@ void main() {
       ..musicHost.wireMusicPluginManagerForTesting(_noPlugins());
     final MusicLibrarySnapshot snap = await MusicLibrarySnapshot.load(db);
     final MusicAlbumRow album = snap.albums.single;
-    await _pump(
-      tester,
-      app,
-      MusicAlbumPage(album: album, tracks: snap.tracksOfAlbum(album.albumUid)),
+    await _pump(tester, app, const SizedBox.shrink());
+    unawaited(
+      tester
+          .state<NavigatorState>(find.byType(Navigator))
+          .push(
+            MaterialPageRoute<void>(
+              builder: (BuildContext context) => MusicAlbumPage(
+                album: album,
+                tracks: snap.tracksOfAlbum(album.albumUid),
+              ),
+            ),
+          ),
     );
-    // 页头大字外壳（PR #3397）：页头动作（曲目视图切换）浮在页面顶部一行，
-    // hero 封面必须排在这行之下、不被它盖住。
+    await tester.pumpAndSettle();
+    // 页头大字外壳（PR #3397）：返回键浮在页面顶部一行，hero 封面必须排在这行之下、
+    // 不被它盖住。
     final Rect bar = tester.getRect(
-      find.byKey(const ValueKey<String>('music-view-style-toggle-tracks')),
+      find.byWidgetPredicate(
+        (Widget w) => w is FushiIconButton && w.icon == FushiIcons.back,
+      ),
     );
     final Rect cover = tester.getRect(find.byType(MusicCover).first);
     expect(bar.height, greaterThan(0));

@@ -10,7 +10,6 @@ import 'package:material_ui/material_ui.dart';
 // 之前封面 / 文字区按绝对坐标摆、水印写死 left + LTR，RTL 下文字贴向封面侧。
 void main() {
   const ValueKey<String> coverKey = ValueKey<String>('cover');
-  const ValueKey<String> metaKey = ValueKey<String>('meta');
   const ValueKey<String> blockKey = ValueKey<String>('block');
   const String title = 'Watermark title';
 
@@ -33,10 +32,7 @@ void main() {
                 child: FushiCoverBlock(
                   title: title,
                   art: art,
-                  metaKey: metaKey,
-                  covers: const <Widget>[
-                    ColoredBox(key: coverKey, color: Colors.teal),
-                  ],
+                  cover: const ColoredBox(key: coverKey, color: Colors.teal),
                 ),
               ),
             ),
@@ -48,7 +44,7 @@ void main() {
   }
 
   for (final FushiCoverBlockArt art in <FushiCoverBlockArt>[
-    FushiCoverBlockArt.box,
+    FushiCoverBlockArt.book,
     FushiCoverBlockArt.square,
     FushiCoverBlockArt.portrait,
   ]) {
@@ -56,11 +52,11 @@ void main() {
       await pumpBlock(tester, direction: TextDirection.ltr, art: art);
       final Rect block = tester.getRect(find.byKey(blockKey));
       final Rect ltrCover = tester.getRect(find.byKey(coverKey));
-      final Rect ltrText = tester.getRect(find.byKey(metaKey));
+      final Rect ltrText = tester.getRect(find.text(title));
 
       await pumpBlock(tester, direction: TextDirection.rtl, art: art);
       final Rect rtlCover = tester.getRect(find.byKey(coverKey));
-      final Rect rtlText = tester.getRect(find.byKey(metaKey));
+      final Rect rtlText = tester.getRect(find.text(title));
 
       // 文字区精确镜像（以色块中线为轴）。
       expect(rtlText.left, moreOrLessEquals(block.right - ltrText.right));
@@ -100,7 +96,7 @@ void main() {
 
   /// 悬停前后水印在屏幕上的横向位移（屏幕坐标，右为正）。
   Future<double> hoverShift(WidgetTester tester, TextDirection dir) async {
-    await pumpBlock(tester, direction: dir, art: FushiCoverBlockArt.box);
+    await pumpBlock(tester, direction: dir, art: FushiCoverBlockArt.book);
     final double rest = watermarkRect(tester, title).left;
     final TestGesture mouse = await tester.createGesture(
       kind: PointerDeviceKind.mouse,

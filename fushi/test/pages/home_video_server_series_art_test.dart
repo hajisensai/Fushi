@@ -18,22 +18,18 @@ import 'package:fushi/src/platform/platform_services.dart';
 import 'package:fushi/src/sync/remote_cover_image.dart';
 import 'package:fushi/src/sync/remote_library_source.dart';
 import 'package:fushi/src/sync/remote_video_client.dart';
-import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show ShellContentLayout;
-import 'package:fushi/src/utils/components/fushi_logo_title.dart';
+import 'package:fushi/src/utils/components/fushi_continue_hero.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 
 import '../helpers/fake_anki_repository.dart';
-import '../helpers/shell_layout.dart';
 import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 
-/// BUG-5924：视频页里不在本机库的媒体服务器剧（远端占位折成的合集）色块要画
-/// 服务器上的作品背景图与 logo（[RemoteVideoInfo.workBackdropItemId] /
-/// [RemoteVideoInfo.workLogoItemId]，经服务器自己的取图器取），不能只剩封面取色
-/// + 大字水印。系列墙与首页「继续观看」两处都要。
+/// BUG-5924：视频首页「继续观看」里不在本机库的媒体服务器剧（远端占位折成的合集）
+/// 要画服务器上的作品背景图与 logo（[RemoteVideoInfo.workBackdropItemId] /
+/// [RemoteVideoInfo.workLogoItemId]，经服务器自己的取图器取），不能只剩封面取色。
 void main() {
   final TestWidgetsFlutterBinding binding =
       TestWidgetsFlutterBinding.ensureInitialized();
@@ -99,7 +95,6 @@ void main() {
         ],
         child: TranslationProvider(
           child: MaterialApp(
-            theme: shellLayoutTheme(ShellContentLayout.collage),
             home: Scaffold(
               body: HomeVideoPage(
                 repo: VideoBookRepository(db),
@@ -118,17 +113,20 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
   }
 
-  /// 树里所有 [Image] 与艺术字（[FushiLogoTitle]）的远端图地址（剥掉
-  /// [ResizeImage]）。艺术字先经 ImageStream 量宽高比、解码成功才建 [Image]；
-  /// 测试里取图直接失败，它退回文字，所以要看它收到的 provider。
+  /// 树里所有 [Image] 与首屏主卡条目（[FushiContinueSpotlight.main]）的远端图地址
+  /// （剥掉 [ResizeImage]）。主卡先量剧照宽高比、解码出横图才换成剧照叠层皮并画
+  /// logo；测试里取图直接失败，停在封面皮，所以要看它收到的条目。
   Set<String> remoteImageUrls(WidgetTester tester) {
     final List<ImageProvider<Object>> providers = <ImageProvider<Object>>[
       for (final Image image in tester.widgetList<Image>(find.byType(Image)))
         image.image,
-      for (final FushiLogoTitle title in tester.widgetList<FushiLogoTitle>(
-        find.byType(FushiLogoTitle),
-      ))
-        title.logo,
+      for (final FushiContinueSpotlight spotlight
+          in tester.widgetList<FushiContinueSpotlight>(
+            find.byType(FushiContinueSpotlight),
+          )) ...<ImageProvider<Object>>[
+        ?spotlight.main.orientationImage,
+        ?spotlight.main.logo,
+      ],
     ];
     final Set<String> urls = <String>{};
     for (ImageProvider<Object> base in providers) {
@@ -160,33 +158,6 @@ void main() {
         ),
       );
 
-  testWidgets('系列墙：纯远端剧的色块画服务器背景图与 logo', (WidgetTester tester) async {
-    await sizeUp(tester);
-    await db.createMediaCollection('Show', collectionType: 'playlist');
-    final int nowMs = DateTime.now().millisecondsSinceEpoch;
-    await tester.pumpWidget(
-      buildApp(
-        _FakeServerClient(<RemoteVideoInfo>[
-          episode(positionMs: 0, nowMs: nowMs),
-        ]),
-        VideoLibrarySection.series,
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    final Set<String> urls = remoteImageUrls(tester);
-    expect(
-      urls,
-      contains('$_kServer/Items/series-1/Images/backdrop?w=720'),
-      reason: '背景图来自服务器的剧（workBackdropItemId），不是只剩封面取色',
-    );
-    expect(
-      urls,
-      contains('$_kServer/Items/series-1/Images/logo?w=800'),
-      reason: 'logo 来自服务器的剧（workLogoItemId，hero 尺寸）',
-    );
-  });
-
   testWidgets('首页「继续观看」：看到一半的纯远端剧画服务器背景图与 logo', (WidgetTester tester) async {
     await sizeUp(tester);
     await db.createMediaCollection('Show', collectionType: 'playlist');
@@ -217,13 +188,18 @@ void main() {
     await tester.pumpWidget(
       buildApp(
         _FakeHostClient(<RemoteVideoInfo>[
-          episode(positionMs: 0, nowMs: nowMs),
+          episode(positionMs: 300000, nowMs: nowMs),
         ]),
-        VideoLibrarySection.series,
+        VideoLibrarySection.home,
       ),
     );
     await tester.pumpAndSettle();
 
+    expect(
+      find.byKey(const ValueKey<String>('home_video_continue_collection_1')),
+      findsWidgets,
+      reason: '前提：远端剧进了「继续观看」',
+    );
     final Set<String> urls = remoteImageUrls(tester);
     expect(urls.where((String u) => u.contains('/backdrop')), isEmpty);
     expect(urls.where((String u) => u.contains('/logo')), isEmpty);

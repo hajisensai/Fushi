@@ -87,7 +87,6 @@ import 'package:fushi/src/stats/study_goal_record.dart';
 import 'package:fushi_engine/stats/study_goal_language.dart'
     show StudyGoalUnitChoice;
 import 'package:fushi/src/utils/misc/platform_utils.dart' show WindowSizeClass;
-import 'package:fushi/src/utils/adaptive/nav_bar_style.dart';
 import 'package:fushi/src/ai/ai_saved_prompts.dart';
 import 'package:fushi/src/ai/ai_srs_field_actions.dart'
     show
@@ -2567,17 +2566,6 @@ class PreferencesRepository extends ChangeNotifier
 
   Future<void> setNavBarLabelsVisible(bool value) async {
     await setPref('nav_bar_labels_visible', value);
-    notifyListeners();
-  }
-
-  /// 手机底栏形态（[AdaptiveNavBarStyle]）：平铺 / 分页滑动。没写过时取
-  /// [AdaptiveNavBarStyle.defaultStyle]（2026-10-16 起为分页滑动）；只在用户
-  /// 显式选择时落库，所以「没选过」与「选了平铺」可区分。
-  AdaptiveNavBarStyle get navBarStyle =>
-      AdaptiveNavBarStyle.fromPref(prefOf<String>('nav_bar_style', ''));
-
-  Future<void> setNavBarStyle(AdaptiveNavBarStyle value) async {
-    await setPref('nav_bar_style', value.prefValue);
     notifyListeners();
   }
 

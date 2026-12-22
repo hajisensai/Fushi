@@ -21,15 +21,14 @@ SettingsDestination buildNavigationDestination() {
     icon: FushiIcons.dashboardCustomize,
     sections: <SettingsSection>[
       buildModulesSection(),
-      // 启动页与底栏三项放一组：启动页的选项就是底栏上的页面，底栏样式 / 文字 /
-      // 方向决定这些页面怎么摆。
+      // 启动页与底栏两项放一组：启动页的选项就是底栏上的页面，底栏文字 / 方向
+      // 决定这些页面怎么摆。
       SettingsSection(
         id: 'navigation.section.startup_bar',
         presentation: SettingsSectionPresentation.alwaysExpanded,
         title: t.settings_navigation_section_startup_bar,
         items: <SettingsItem>[
           buildStartupPageItem(),
-          buildNavBarStyleItem(),
           buildNavBarLabelsItem(),
           buildReverseNavigationBarItem(),
         ],

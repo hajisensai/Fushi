@@ -18,13 +18,7 @@ import 'package:fushi/src/models/home_widget_layout.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/ai_agent_page.dart';
 import 'package:fushi/src/pages/implementations/home_widget_frame.dart';
-import 'package:fushi/src/shortcuts/input_binding.dart' show InputBinding;
-import 'package:fushi/src/shortcuts/shortcut_action.dart';
-import 'package:fushi/src/utils/misc/platform_utils.dart'
-    show isDesktopPlatform;
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_poster_block.dart'
-    show FushiPosterText;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart'
     show FushiIconButtonControl;
@@ -72,77 +66,13 @@ final Provider<bool> homeAiAgentAutoDefaultProvider = Provider<bool>((Ref ref) {
 /// 首页 AI 助手小组件（1×1…3×2，提示文字按格子高度放几行）。可不可用由首页按
 /// [homeAiAgentWidgetAvailableProvider] 决定。
 class HomeAiAgentPanel extends StatelessWidget {
-  const HomeAiAgentPanel({
-    super.key,
-    this.poster = false,
-    this.opener = openAiAgent,
-  });
-
-  /// true = 海报色块外观。
-  final bool poster;
+  const HomeAiAgentPanel({super.key, this.opener = openAiAgent});
 
   /// 打开 AI 浮层的入口（默认 [openAiAgent]；测试注入）。
   final HomeAiAgentOpener opener;
 
   /// 输入框最少要这么宽才放（再窄退回提示行）。
   static const double _kInputMinWidth = 160;
-
-  /// 块内的真输入框：海报色块是一条半透明胶囊（拼贴设计稿 H7，桌面上空着时尾部
-  /// 挂「呼出 AI 助手」的快捷键），分区卡是无底的一行。
-  Widget _buildInput(
-    BuildContext context,
-    HomeWidgetStyle style,
-    TextStyle base,
-  ) {
-    final Color? onBlock = style.colors?.onContainer;
-    if (onBlock == null) {
-      return HomeAiAgentInput(
-        key: const ValueKey<String>('home-ai-agent-panel-input'),
-        textStyle: context.fushiType.bodyMedium.copyWith(
-          color: style.foreground,
-        ),
-        hintColor: style.muted,
-        opener: opener,
-      );
-    }
-    return Consumer(
-      builder: (BuildContext context, WidgetRef ref, Widget? _) {
-        final AppModel app = ref.watch(appProvider);
-        final List<InputBinding> keys = app.shortcutRegistry
-            .bindingsFor(ShortcutAction.globalOpenAiAssistant)
-            .keyboardBindings;
-        final String? shortcut = isDesktopPlatform && keys.isNotEmpty
-            ? keys.first.displayLabel
-            : null;
-        return DecoratedBox(
-          key: const ValueKey<String>('home-ai-agent-panel-input'),
-          decoration: ShapeDecoration(
-            shape: const StadiumBorder(),
-            color: onBlock.withValues(alpha: 0.12),
-          ),
-          child: Padding(
-            padding: const EdgeInsetsDirectional.only(
-              start: 16,
-              end: 6,
-              top: 4,
-              bottom: 4,
-            ),
-            child: HomeAiAgentInput(
-              textStyle: FushiPosterText.caption
-                  .on(base)
-                  .copyWith(color: onBlock),
-              hintColor: style.muted,
-              shortcutLabel: shortcut,
-              shortcutStyle: FushiPosterText.badge
-                  .on(base)
-                  .copyWith(color: onBlock.withValues(alpha: 0.6)),
-              opener: opener,
-            ),
-          ),
-        );
-      },
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -154,19 +84,11 @@ class HomeAiAgentPanel extends StatelessWidget {
           tapKey: const ValueKey<String>('home-ai-agent-panel-open'),
           title: t.ai_agent_title,
           icon: FushiIcons.aiAssistant,
-          hueKey: HomeWidgetKind.aiAgent.id,
-          poster: poster,
           dense: dense,
-          // 拼贴色块的幽灵大字只用「AI」两个字母，装进末端半块（不再是被截断的
-          // 「AI 助手」）。
-          watermark: 'AI',
-          watermarkStartFactor: 0.55,
           onTap: () => unawaited(opener(context)),
           child: LayoutBuilder(
             builder: (BuildContext context, BoxConstraints box) {
               final HomeWidgetStyle style = HomeWidgetStyle.of(context);
-              final TextStyle base =
-                  Theme.of(context).textTheme.bodyMedium ?? const TextStyle();
               final double inputHeight =
                   MediaQuery.textScalerOf(context).scale(14) * 1.4 + 24;
               if (!dense &&
@@ -174,7 +96,14 @@ class HomeAiAgentPanel extends StatelessWidget {
                   box.maxHeight >= inputHeight) {
                 return Align(
                   alignment: AlignmentDirectional.bottomStart,
-                  child: _buildInput(context, style, base),
+                  child: HomeAiAgentInput(
+                    key: const ValueKey<String>('home-ai-agent-panel-input'),
+                    textStyle: context.fushiType.bodyMedium.copyWith(
+                      color: style.foreground,
+                    ),
+                    hintColor: style.muted,
+                    opener: opener,
+                  ),
                 );
               }
               final FushiTypography type = context.fushiType;
@@ -221,8 +150,8 @@ class HomeAiAgentPanel extends StatelessWidget {
 typedef HomeAiAgentOpener =
     Future<bool> Function(BuildContext context, {String? initialPrompt});
 
-/// 首页 AI 块里的真输入框：占位是「告诉 AI 要做什么…」，桌面上空着时尾部挂
-/// 「呼出 AI 助手」的快捷键提示，有字时换成发送按钮。回车 / 点发送把这句话交给
+/// 首页 AI 块里的真输入框：占位是「告诉 AI 要做什么…」，有字时尾部是
+/// 发送按钮。回车 / 点发送把这句话交给
 /// [opener]（打开浮层并直接发出），然后清空、交还焦点；空着回车就只打开浮层。
 ///
 /// 键盘焦点：框持焦时打字不触发首页 / 全局快捷键——首页整页 key sink 与全局「呼出
@@ -234,8 +163,6 @@ class HomeAiAgentInput extends StatefulWidget {
   const HomeAiAgentInput({
     required this.textStyle,
     required this.hintColor,
-    this.shortcutLabel,
-    this.shortcutStyle,
     this.opener = openAiAgent,
     super.key,
   });
@@ -243,10 +170,6 @@ class HomeAiAgentInput extends StatefulWidget {
   /// 输入文字的样式（占位提示语同字号，换 [hintColor]）。
   final TextStyle textStyle;
   final Color hintColor;
-
-  /// 「呼出 AI 助手」快捷键的显示文字；null = 不显示（移动端 / 没绑键）。
-  final String? shortcutLabel;
-  final TextStyle? shortcutStyle;
 
   final HomeAiAgentOpener opener;
 
@@ -315,7 +238,6 @@ class _HomeAiAgentInputState extends State<HomeAiAgentInput> {
 
   @override
   Widget build(BuildContext context) {
-    final String? shortcut = widget.shortcutLabel;
     final Widget trailing;
     if (_hasText) {
       trailing = FushiPressScale(
@@ -332,19 +254,6 @@ class _HomeAiAgentInputState extends State<HomeAiAgentInput> {
             ).sendIcon,
             size: 18,
           ),
-        ),
-      );
-    } else if (shortcut != null) {
-      trailing = Padding(
-        key: const ValueKey<String>('home-ai-agent-panel-shortcut-slot'),
-        padding: const EdgeInsetsDirectional.only(start: 10, end: 10),
-        child: Text(
-          shortcut,
-          key: const ValueKey<String>('home-ai-agent-panel-shortcut'),
-          maxLines: 1,
-          style:
-              widget.shortcutStyle ??
-              widget.textStyle.copyWith(color: widget.hintColor),
         ),
       );
     } else {

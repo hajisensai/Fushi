@@ -19,8 +19,6 @@ import 'package:fushi/src/prefs/fushi_pref_registry.dart';
 import 'package:fushi/src/sync/auto_backup/auto_backup_pref_keys.dart'
     show kAutoBackupPrefKeys;
 import 'package:fushi/src/prefs/pref_path_shapes.dart';
-import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show ShellLayoutInstallDefault;
 import 'package:fushi/src/models/preferences_repository.dart'
     show
         kDownloadExecutionHostPrefKey,
@@ -2445,13 +2443,10 @@ class SyncRepository implements InterconnectPairingSource {
       policy: PrefPolicy.local,
       kind: PrefKind.setting,
     ),
-    // 库页布局出厂判定（G1：新安装 = 拼贴 / 升级上来 = 封面网格 + 待弹选择框）：
-    // 本设备一次性的判定结论。不进 Profile 快照 / 备份 / 设置同步，导入时保留本机
-    // 值——随推荐包或老 Profile 换进来会把新用户重判成老用户（切网格并弹框）。
-    // 有意不放进 [installScopedPrefKeys]：那一类导入时会被清掉、下次启动重判，
-    // 而重判在已有书库的数据上必然得出「升级上来」。
+    // 已删除的库页布局出厂判定（2026-12-22 起库页恒为封面网格，不再读写）：存量库里还
+    // 留着这一行，仍按设备本地排除，免得把描述本安装的死键带进 Profile 快照 / 备份 / 同步。
     PrefKey.untyped(
-      ShellLayoutInstallDefault.prefKey,
+      'shell_content_layout_install_default',
       policy: PrefPolicy.local,
       kind: PrefKind.state,
     ),

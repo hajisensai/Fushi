@@ -1552,7 +1552,7 @@ class _HeroPoster extends StatelessWidget {
     final BorderRadius radius = BorderRadius.circular(width >= 160 ? 22 : 16);
     final Widget card = DecoratedBox(
       decoration: ShapeDecoration(
-        shape: shellShape(context, radius),
+        shape: shellShape(radius),
         shadows: const <BoxShadow>[
           BoxShadow(
             color: Color(0x8C000000),
@@ -1617,7 +1617,7 @@ class MediaPosterUpNextCard extends StatelessWidget {
     const double thumbW = 208;
     const double thumbH = thumbW * 9 / 16;
     final double? progress = this.progress;
-    final OutlinedBorder shape = shellShape(context, FushiM3eShape.cardRadius);
+    final OutlinedBorder shape = shellShape(FushiM3eShape.cardRadius);
     // 不压播放圆钮：整卡点按就是播放（2026-11-13 用户：「播放按钮可以砍掉」）。
     final Widget thumb = collectionEpisodeThumb(
       context,
@@ -2060,7 +2060,7 @@ class MediaPosterEpisodeTile extends StatelessWidget {
     final Widget tile = AnimatedContainer(
       duration: motion,
       decoration: ShapeDecoration(
-        shape: shellShape(context, BorderRadius.circular(20)),
+        shape: shellShape(BorderRadius.circular(20)),
         color: fill,
       ),
       padding: const EdgeInsets.all(pad),

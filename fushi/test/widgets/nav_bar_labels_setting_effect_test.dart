@@ -23,8 +23,9 @@ import '../helpers/test_platform_services.dart';
 ///
 /// 走设置页那一行真正的 onChanged 写偏好，再把 AppModel 读出的值按首页外壳的
 /// 同一接线（`showLabels: appModel.prefsRepo.navBarLabelsVisible`，下方源码守卫钉住）喂给
-/// 生产底栏 [adaptiveBottomBar]，断言屏幕上看得见的结果：开时每个入口下方画出
-/// 标签文字，关时标签不再画出、只留 tooltip 补全名，底栏也随之变矮。
+/// 生产底栏 [adaptiveBottomBar]，断言屏幕上看得见的结果：开时滚动收起的小胶囊
+/// 带上当前页名、展开的底栏变高；关时两者都没有，只留 tooltip 补全名。展开态各格恒为
+/// 纯图标（相机模式条，底栏唯一形态）。
 void main() {
   late FushiDatabase db;
   late Directory tmp;
@@ -57,7 +58,7 @@ void main() {
       );
 
   /// 一棵树里同时有设置上下文（驱动设置行）与按 AppModel 当前值渲染的底栏。
-  Future<void> pumpShell(WidgetTester tester) async {
+  Future<void> pumpShell(WidgetTester tester, {bool minimized = false}) async {
     tester.view.physicalSize = const Size(420, 800);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -89,6 +90,8 @@ void main() {
                           ),
                       ],
                       showLabels: appModel.prefsRepo.navBarLabelsVisible,
+                      glassMinimized: minimized,
+                      onGlassExpand: () {},
                     ),
                   ),
                 );
@@ -122,7 +125,7 @@ void main() {
     written = null;
   }
 
-  testWidgets('labels row shows / hides the bottom bar labels', (
+  testWidgets('labels row names the current page in the collapsed bottom bar', (
     WidgetTester tester,
   ) async {
     await tester.runAsync(() async {
@@ -149,18 +152,25 @@ void main() {
         .getTopLeft(tooltipOf(labels.first).first)
         .dy;
 
-    // 打开：设置行写偏好 → 每个入口都画出标签。
+    await pumpShell(tester, minimized: true);
+    expect(paintedLabels(), 0, reason: '默认纯图标：滚动收起的小胶囊也只有图标');
+
+    // 打开：设置行写偏好 → 小胶囊带上当前页名，展开的底栏留出文字行高。相机模式条
+    // 的各格恒为纯图标（底栏唯一形态），名称仍在 tooltip。
     await toggle(tester, true);
     expect(appModel.prefsRepo.navBarLabelsVisible, isTrue);
+    await pumpShell(tester, minimized: true);
+    expect(paintedLabels(), 1);
+    expect(find.text(labels.first).hitTestable(), findsOneWidget);
     await pumpShell(tester);
-    expect(paintedLabels(), labels.length);
+    expect(paintedLabels(), 0);
     final double onNavTop = tester.getTopLeft(tooltipOf(labels.first).first).dy;
     expect(offNavTop, greaterThan(onNavTop), reason: '纯图标的悬浮底栏更矮，入口整体下沉');
 
-    // 再关掉：标签消失。
+    // 再关掉：小胶囊的页名消失。
     await toggle(tester, false);
     expect(appModel.prefsRepo.navBarLabelsVisible, isFalse);
-    await pumpShell(tester);
+    await pumpShell(tester, minimized: true);
     expect(paintedLabels(), 0);
   });
 

@@ -136,8 +136,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_bars.dart'
     show FushiRouteBackButton, fushiRouteImpliesBack;
 import 'package:fushi/src/pages/implementations/home_dashboard_widgets.dart'
     show HomePosterRows, HomePosterSpread;
-import 'package:fushi/src/utils/components/fushi_continue_blocks.dart'
-    show FushiBlockSectionTitle;
+import 'package:fushi/src/utils/components/fushi_block_section_title.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
     show kFushiCoverBlockSpacing;
 
@@ -2483,8 +2482,8 @@ class SrsDeckIndentGuides extends StatelessWidget {
   }
 }
 
-/// 牌组树在两套设计系统下的取舍（页面级皮肤契约，[fushiStyleBySkin]）：M3E 树可按
-/// 拼贴版式排成按牌组取色的色块，块间距是拼贴 / 卡片间距；Apple（srs/apple/ 的
+/// 牌组树在两套设计系统下的取舍（页面级皮肤契约，[fushiStyleBySkin]）：M3E 树在
+/// 重设计外壳下排成按牌组取色的色块，块间距是色块 / 卡片间距；Apple（srs/apple/ 的
 /// Cupertino 外壳）行是 inset grouped 分组行，块间距取 Apple 分组间距。树的状态、
 /// 拖放、折叠两套是同一份。
 enum _DeckTreeSkin implements FushiSkinStyle {
@@ -2507,7 +2506,7 @@ enum _DeckTreeSkin implements FushiSkinStyle {
     _DeckTreeSkin.apple => _DeckTreeArrangement.segments,
   };
 
-  /// 列表里两块之间的间距：M3E 牌组块之间（[inDeckRun]）是拼贴块间距、其余块之间
+  /// 列表里两块之间的间距：M3E 牌组块之间（[inDeckRun]）是色块间距、其余块之间
   /// 留卡片间距；Apple 一律取分组间距。
   double blockGap(BuildContext context, {required bool inDeckRun}) =>
       switch (this) {

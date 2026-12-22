@@ -424,6 +424,8 @@ class CompanionShellState extends ConsumerState<CompanionShell>
         onTap: (int index) => select(CompanionTab.values[index]),
         items: _items(),
         showLabels: false,
+        // 四个固定页签一屏必放得下，等宽平铺。
+        fixedCells: true,
       ),
     ),
   );

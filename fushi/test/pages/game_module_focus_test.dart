@@ -18,8 +18,6 @@ import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/pages/implementations/texthooker_page.dart';
 import 'package:fushi/src/sync/texthooker_service.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show FushiShellTheme, ShellContentLayout;
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
 import '../helpers/test_platform_services.dart';
@@ -114,18 +112,15 @@ void main() {
     await tester.pump(const Duration(seconds: 4));
   });
 
-  // 封面网格布局：主卡旁 / 下的「最近玩过」缩略图条注册 `game-recent-<id>`；
-  // 拼贴（色块，默认）布局按设计不画缩略图条（最近玩过全收进「继续游戏」
-  // 色块横滑），最近玩过的游戏落在主卡色块的 `game-dashboard-hero-<id>` 上。
-  // 两种布局都必须可聚焦、Enter 走启动路径。
-  for (final (ShellContentLayout layout, String focusId)
-      in <(ShellContentLayout, String)>[
-        (ShellContentLayout.grid, 'game-recent-g1'),
-        (ShellContentLayout.collage, 'game-dashboard-hero-g1'),
-      ]) {
+  // 主卡注册 `game-dashboard-hero-<id>`，旁 / 下的「最近玩过」缩略图条注册
+  // `game-recent-<id>`。两处都必须可聚焦、Enter 走启动路径。
+  for (final String focusId in <String>[
+    'game-recent-g1',
+    'game-dashboard-hero-g1',
+  ]) {
     testWidgets(
       'recent-played game registers focus target and Enter activates launch '
-      '(${layout.name})',
+      '($focusId)',
       (WidgetTester tester) async {
         await tester.binding.setSurfaceSize(const Size(1200, 900));
         addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -175,11 +170,6 @@ void main() {
             child: TranslationProvider(
               child: MaterialApp(
                 navigatorKey: navKey,
-                theme: ThemeData(
-                  extensions: <ThemeExtension<dynamic>>[
-                    FushiShellTheme(contentLayout: layout),
-                  ],
-                ),
                 home: Scaffold(
                   body: FushiFocusRoot(
                     child: GalgameHomePage(

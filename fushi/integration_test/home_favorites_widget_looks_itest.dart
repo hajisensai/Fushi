@@ -1,5 +1,4 @@
-// 首页「收藏句子」小组件（HomeWidgetKind.favorites）：在 MD3 / Apple 两套设计、分区卡 /
-// 海报色块两种外观下，按 1×1 / 2×1 / 2×2 / 4×2 / 6×3 抓真像素；再点标题进收藏夹，
+// 首页「收藏句子」小组件（HomeWidgetKind.favorites）：在 MD3 / Apple 两套设计下，按 1×1 / 2×1 / 2×2 / 4×2 / 6×3 抓真像素；再点标题进收藏夹，
 // 看是不是停在「句子」页签。数据是隔离库里现写的几条收藏句（书 + 视频，其中一条已制卡）。
 //
 // 跑法（在 fushi/ 下，离屏、不抢焦点）：
@@ -19,7 +18,6 @@ import 'package:fushi/src/pages/implementations/stat_activity.dart'
     show statTodayKey;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show FushiGlassMaterial;
-import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:integration_test/integration_test.dart';
@@ -241,28 +239,18 @@ void main() {
         await appModel.themeNotifier.designSystemPreference.setGlassMaterial(
           FushiGlassMaterial.off,
         );
-        for (final (String shell, ShellContentLayout layout)
-            in <(String, ShellContentLayout)>[
-              ('card', ShellContentLayout.grid),
-              ('poster', ShellContentLayout.collage),
-            ]) {
-          await appModel.themeNotifier.setShellContentLayout(layout);
-          for (final HomeWidgetSize size in sizes) {
-            await appModel.prefsRepo.setHomeWidgetLayout(_layout(size));
-            HomePage.debugSelectTab?.call(HomeTab.home);
-            await _settle(tester, 20);
-            final String name = '$look-$shell-${size.cols}x${size.rows}';
-            await _shot(tester, name);
-            _log(
-              '$name present=${card.evaluate().isNotEmpty} '
-              'texts=${_texts(card)}',
-            );
-          }
+        for (final HomeWidgetSize size in sizes) {
+          await appModel.prefsRepo.setHomeWidgetLayout(_layout(size));
+          HomePage.debugSelectTab?.call(HomeTab.home);
+          await _settle(tester, 20);
+          final String name = '$look-${size.cols}x${size.rows}';
+          await _shot(tester, name);
+          _log(
+            '$name present=${card.evaluate().isNotEmpty} '
+            'texts=${_texts(card)}',
+          );
         }
         // 点标题区：进收藏夹，停在「句子」页签。
-        await appModel.themeNotifier.setShellContentLayout(
-          ShellContentLayout.grid,
-        );
         await appModel.prefsRepo.setHomeWidgetLayout(
           _layout(const HomeWidgetSize(4, 2)),
         );

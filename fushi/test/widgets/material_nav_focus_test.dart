@@ -200,7 +200,7 @@ void main() {
       ),
     );
     await tester.pump();
-    await tester.tap(find.text('Settings'));
+    await tester.tap(find.byIcon(Icons.tune));
     await tester.pump();
     expect(index, 2);
   });

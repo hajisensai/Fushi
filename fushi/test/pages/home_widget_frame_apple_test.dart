@@ -38,8 +38,6 @@ void main() {
           child: HomeWidgetFrame(
             title: 'Past week',
             icon: FushiIcons.barChart,
-            hueKey: 'week',
-            poster: false,
             dense: false,
             onTap: () => taps++,
             tapKey: const ValueKey<String>('frame-tap'),

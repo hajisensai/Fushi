@@ -471,10 +471,7 @@ class ImportPickBlock extends StatelessWidget {
                 focusId: focusId,
                 onTap: enabled ? onTap : null,
                 color: colors.container,
-                shape: fushiCoverBlockShape(
-                  context,
-                  FushiCoverBlockSize.regular,
-                ),
+                shape: fushiCoverBlockShape(FushiCoverBlockSize.regular),
                 borderRadius: BorderRadius.circular(radius),
                 padding: EdgeInsets.zero,
                 child: CustomPaint(
@@ -719,10 +716,7 @@ class ImportPickTile extends StatelessWidget implements SettingsRowIconProbe {
                     focusId: focusId,
                     onTap: enabled ? onTap : null,
                     color: colors.container,
-                    shape: fushiCoverBlockShape(
-                      context,
-                      FushiCoverBlockSize.half,
-                    ),
+                    shape: fushiCoverBlockShape(FushiCoverBlockSize.half),
                     borderRadius: BorderRadius.circular(radius),
                     padding: EdgeInsets.zero,
                     child: CustomPaint(
@@ -1016,7 +1010,6 @@ class ImportSectionBlock extends StatelessWidget {
       decoration: ShapeDecoration(
         color: colors.container,
         shape: fushiCoverBlockShape(
-          context,
           FushiCoverBlockSize.half,
         ).copyWith(side: eink ? BorderSide(color: colors.onContainer) : null),
       ),

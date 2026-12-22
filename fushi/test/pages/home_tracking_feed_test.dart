@@ -394,12 +394,7 @@ void main() {
     Size cell(int cols, int rows, {double column = 180, double row = 118}) =>
         Size(cols * column + (cols - 1) * 12, rows * row + (rows - 1) * 12);
 
-    const Map<String, ({bool poster, bool glass})> looks =
-        <String, ({bool poster, bool glass})>{
-          'card': (poster: false, glass: false),
-          'collage': (poster: true, glass: false),
-          'apple': (poster: false, glass: true),
-        };
+    const Map<String, bool> looks = <String, bool>{'md3': false, 'apple': true};
 
     const List<(int, int)> wideSizes = <(int, int)>[
       (1, 1),
@@ -430,8 +425,7 @@ void main() {
           ),
     ];
 
-    for (final MapEntry<String, ({bool poster, bool glass})> look
-        in looks.entries) {
+    for (final MapEntry<String, bool> look in looks.entries) {
       for (final double scale in <double>[1, 1.6]) {
         testWidgets('every size lays out (${look.key}, text ×$scale)', (
           WidgetTester tester,
@@ -444,10 +438,9 @@ void main() {
                   feed: feed,
                   coverOf: (MediaTrackingRecentSend s) => null,
                   onOpen: () {},
-                  poster: look.value.poster,
                 ),
                 size: size,
-                glass: look.value.glass,
+                glass: look.value,
                 textScale: scale,
               ),
             );
@@ -476,7 +469,6 @@ void main() {
             feed: feed,
             coverOf: (MediaTrackingRecentSend s) => null,
             onOpen: () {},
-            poster: true,
           ),
           size: cell(cols, rows, column: column, row: row),
         ),
@@ -504,16 +496,19 @@ void main() {
       expect(find.text('Title frieren'), findsNothing);
     });
 
-    testWidgets('2×1: the hero with sites and time', (
+    testWidgets('2×1: the hero; sites and time give way in the section card', (
       WidgetTester tester,
     ) async {
       await pumpAt(tester, 2, 1);
       expect(find.text(t.home_tracking_feed_title_synced), findsOneWidget);
       expect(find.text('Title frieren'), findsOneWidget);
       expect(find.text('Episode 12'), findsOneWidget);
+      // Lines go in by priority and only when they fit: the card's header
+      // leaves room for the title and the progress at this row height, the
+      // sites and time come back with taller rows (next test).
       expect(
         find.byKey(const ValueKey<String>('home-tracking-feed-meta')),
-        findsOneWidget,
+        findsNothing,
       );
       expect(earlier(), findsNothing);
     });
@@ -610,7 +605,6 @@ void main() {
             feed: feed,
             coverOf: (MediaTrackingRecentSend s) => null,
             onOpen: () => opened++,
-            poster: false,
           ),
           size: cell(2, 2),
         ),

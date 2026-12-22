@@ -166,6 +166,39 @@ const PrefKey<String> kSrsReviewTtsPref = PrefKey<String>(
   kind: PrefKind.setting,
 );
 
+/// 已删除的「页面标题」三项：字号比例 / 粗细 / 颜色。2026-12-22 所有者拍板页面大标题恒为
+/// 出厂字阶与正文色，旧值无人读取。键名冻结、登记保留（随 Profile、进备份、可同步，与删除前
+/// 相同），存量库 / 备份 / Profile 快照里的旧行照常往返，也不给别的功能复用。
+const Set<String> kRetiredPageTitlePrefKeys = <String>{
+  _kRetiredPageTitleFontScaleKey,
+  _kRetiredPageTitleWeightKey,
+  _kRetiredPageTitleColorKey,
+};
+const String _kRetiredPageTitleFontScaleKey = 'page_title_font_scale';
+const String _kRetiredPageTitleWeightKey = 'page_title_weight';
+const String _kRetiredPageTitleColorKey = 'page_title_color';
+
+const List<PrefKeyDef> _retiredPageTitlePrefKeyDefs = <PrefKeyDef>[
+  PrefKey<double>(
+    _kRetiredPageTitleFontScaleKey,
+    defaultValue: 1,
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    _kRetiredPageTitleWeightKey,
+    defaultValue: '',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+  PrefKey<String>(
+    _kRetiredPageTitleColorKey,
+    defaultValue: 'body',
+    policy: PrefPolicy.profile,
+    kind: PrefKind.setting,
+  ),
+];
+
 /// 歌词显示（设置 › 音乐 › 歌词「显示」分段，歌词页快捷面板同一组键）。与同组存量键
 /// （`music_lyrics_show_*` 等，[kKnownPreferenceKeys] 里按默认策略处理）同一策略：随 Profile、
 /// 可同步的观感设置。读取 / 规整在 `PreferencesRepository.musicLyricsDisplay`。
@@ -277,6 +310,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   ...kUpdateFeedEnabledPrefs.values,
   kUpdateSystemNotificationsEnabledPref,
   kSrsReviewTtsPref,
+  ..._retiredPageTitlePrefKeyDefs,
   // 可视化样式规则表（JSON，键名冻结在 [dictStyleRulesPrefKey]）与 app 自更新检查结果缓存
   // （JSON，键名冻结在 [updateCheckCachePrefKey]）。两者原先经不带 k 前缀的常量读写，登记
   // 守卫的旧解析器看不见，一直没登记（PR #4818 键名解析收成一套后扫出）。策略都取登记前

@@ -19,7 +19,6 @@ import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../helpers/fake_anki_repository.dart';
-import '../helpers/shell_layout.dart';
 import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
 
@@ -92,7 +91,7 @@ void main() {
     ],
     child: TranslationProvider(
       child: MaterialApp(
-        theme: gridShellTheme(),
+        theme: ThemeData(),
         home: Scaffold(
           // 播放页 / 详情页盖住库页时，库页所在子树的 TickerMode 关掉
           // （isShownToUser 的判据）。

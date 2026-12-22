@@ -3,16 +3,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block.dart';
 import 'package:material_ui/material_ui.dart';
 
-/// 反馈 ONOhm9EOY3：首页「最近添加」的高格子里，书封扇形（绕底边中点斜放）最左
-/// 那本的左上角与下角探出色块、被圆角裁掉。扇形里每一本在静止与悬停两个姿态下
-/// 都必须整张落在色块里——规整块与高格子都要成立。
+/// 反馈 ONOhm9EOY3：高格子里斜放的书封左上角与下角探出色块、被圆角裁掉。书封在
+/// 静止与悬停两个姿态下都必须整张落在色块里——规整块与高格子都要成立。
 void main() {
   const ValueKey<String> blockKey = ValueKey<String>('block');
-  const List<ValueKey<String>> coverKeys = <ValueKey<String>>[
-    ValueKey<String>('cover-0'),
-    ValueKey<String>('cover-1'),
-    ValueKey<String>('cover-2'),
-  ];
+  const ValueKey<String> coverKey = ValueKey<String>('cover');
 
   /// 封面经姿态变换后四个角的外接框（全局坐标）。
   Rect paintedBounds(WidgetTester tester, Finder cover) {
@@ -30,13 +25,11 @@ void main() {
     return out;
   }
 
-  for (final (String name, Size size, int count) in <(String, Size, int)>[
-    ('最近添加高格子 · 三本', const Size(420, 440), 3),
-    ('最近添加高格子 · 两本', const Size(420, 440), 2),
-    ('最近添加高格子 · 一本', const Size(420, 440), 1),
-    ('规整块 · 三本', const Size(470, 280), 3),
+  for (final (String name, Size size) in <(String, Size)>[
+    ('高格子', const Size(420, 440)),
+    ('规整块', const Size(470, 280)),
   ]) {
-    testWidgets('书封扇形（$name）：静止 / 悬停每一本都整张在色块内', (WidgetTester tester) async {
+    testWidgets('斜放书封（$name）：静止 / 悬停都整张在色块内', (WidgetTester tester) async {
       tester.view.devicePixelRatio = 2;
       tester.view.physicalSize = const Size(600, 600) * 2;
       addTearDown(tester.view.reset);
@@ -54,13 +47,10 @@ void main() {
                   child: FushiCoverBlock(
                     title: 'BanG Dream! It\'s MyGO!!!!!',
                     art: FushiCoverBlockArt.book,
-                    covers: <Widget>[
-                      for (int i = 0; i < count; i++)
-                        ColoredBox(
-                          key: coverKeys[i],
-                          color: const Color(0xFF3366AA),
-                        ),
-                    ],
+                    cover: const ColoredBox(
+                      key: coverKey,
+                      color: Color(0xFF3366AA),
+                    ),
                   ),
                 ),
               ),
@@ -72,14 +62,12 @@ void main() {
       final Rect block = tester.getRect(find.byKey(blockKey));
 
       void expectInside(String pose) {
-        for (int i = 0; i < count; i++) {
-          final Rect painted = paintedBounds(tester, find.byKey(coverKeys[i]));
-          final String why = '$pose 第 $i 本 $painted / $block';
-          expect(painted.left, greaterThanOrEqualTo(block.left), reason: why);
-          expect(painted.top, greaterThanOrEqualTo(block.top), reason: why);
-          expect(painted.right, lessThanOrEqualTo(block.right), reason: why);
-          expect(painted.bottom, lessThanOrEqualTo(block.bottom), reason: why);
-        }
+        final Rect painted = paintedBounds(tester, find.byKey(coverKey));
+        final String why = '$pose $painted / $block';
+        expect(painted.left, greaterThanOrEqualTo(block.left), reason: why);
+        expect(painted.top, greaterThanOrEqualTo(block.top), reason: why);
+        expect(painted.right, lessThanOrEqualTo(block.right), reason: why);
+        expect(painted.bottom, lessThanOrEqualTo(block.bottom), reason: why);
       }
 
       expectInside('rest');

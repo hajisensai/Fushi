@@ -2,15 +2,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_navigation.dart'
     show AdaptiveNavItem;
-import 'package:fushi/src/utils/adaptive/nav_overflow/nav_dial_bar.dart';
 import 'package:fushi/src/utils/adaptive/nav_overflow/nav_mode_strip_bar.dart';
 import 'package:fushi/src/utils/adaptive/nav_overflow/nav_overflow_spec.dart';
 import 'package:fushi/src/utils/adaptive/nav_shape.dart';
 import 'package:material_ui/material_ui.dart';
 
-// 底栏原型的「逐项经过就轻震」与多边形高亮（2026-10-24 用户：模式条拖动要
-// 预览目标模块、换项震一次；转盘每经过一个模块都震）。2026-10-25：圆柱滚筒
-// 删除，模式条改为铺满胶囊宽度、首尾贴边不留白、高亮下带底标。
+// 底栏模式条的「逐项经过就轻震」与多边形高亮（2026-10-24 用户：拖动要预览目标
+// 模块、换项震一次）；条带铺满胶囊宽度、首尾贴边不留白。
 
 const double _kWidth = 360;
 const double _kHeight = 64;
@@ -53,7 +51,6 @@ void main() {
       indices: <int>[for (int i = 0; i < count; i++) i],
       currentIndex: current,
       onSelect: selected.add,
-      cellBuilder: (int i, double w) => SizedBox(width: w),
       width: _kWidth,
       height: _kHeight,
     );
@@ -115,52 +112,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(selected, <int>[2]);
     // 松手本身不再额外震（onSelect 自带的那一下由宿主发）。
-    expect(haptics, hasLength(2));
-  });
-
-  testWidgets('dial buzzes once per slot passing the pointer', (
-    WidgetTester tester,
-  ) async {
-    final List<int> selected = await pumpVariant(
-      tester,
-      (NavOverflowSpec spec) => NavDialBar(spec: spec),
-    );
-    final Finder knob = find.descendant(
-      of: find.byType(NavDialBar),
-      matching: find.byType(FocusableActionDetector),
-    );
-    final TestGesture gesture = await tester.startGesture(
-      tester.getCenter(knob),
-    );
-    await tester.pump(const Duration(milliseconds: 16));
-    // 48px 一格：横拖 150px ≈ 3.1 格，指针依次对准 1、2、3。
-    await dragBy(gesture, tester, 150);
-    expect(haptics, hasLength(3));
-    expect(selected, isEmpty);
-
-    await gesture.up();
-    await tester.pumpAndSettle();
-    expect(selected, <int>[3]);
-    expect(haptics, hasLength(3));
-  });
-
-  testWidgets('dial arrow keys buzz once per step', (
-    WidgetTester tester,
-  ) async {
-    await pumpVariant(tester, (NavOverflowSpec spec) => NavDialBar(spec: spec));
-    final Finder knob = find.descendant(
-      of: find.byType(NavDialBar),
-      matching: find.byType(FocusableActionDetector),
-    );
-    // 轻点旋钮：转盘停在打开状态，焦点交给转盘。
-    await tester.tap(knob);
-    await tester.pumpAndSettle();
-    expect(haptics, isEmpty);
-
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-    await tester.pumpAndSettle();
-    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
-    await tester.pumpAndSettle();
     expect(haptics, hasLength(2));
   });
 
@@ -253,5 +204,55 @@ void main() {
     );
     // 2026-10-30 用户：高亮多边形已经标明当前项，底部短横两套设计系统都去掉。
     expect(marker, findsNothing);
+  });
+
+  // 切换途中墨滴插进来、撤出去，都不能让格子错位复用：错位时焦点节点挂到左边
+  // 一格上（键盘 / 手柄焦点跳格），多边形重新挂载、不从圆变形。
+  // 518 / 2.625：3 等分再乘回去与原宽差一个浮点末位的真机宽度，两端渐隐的外包
+  // 不能因此一帧有一帧无。
+  testWidgets('mode strip keeps every cell and the polygon mounted while the '
+      'highlight flows', (WidgetTester tester) async {
+    const double width = 518 / 2.625;
+    int current = 0;
+    late StateSetter rebuild;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Center(
+          child: StatefulBuilder(
+            builder: (BuildContext context, StateSetter setState) {
+              rebuild = setState;
+              return NavModeStripBar(
+                spec: NavOverflowSpec(
+                  items: _items(3),
+                  indices: const <int>[0, 1, 2],
+                  currentIndex: current,
+                  onSelect: (int i) {},
+                  width: width,
+                  height: _kHeight,
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    List<Element> mounted() => <Element>[
+      tester.element(find.byType(NavMorphShape)),
+      for (int i = 0; i < 3; i++)
+        tester.element(
+          find.byWidgetPredicate(
+            (Widget w) => w is Semantics && w.properties.label == 'Item $i',
+          ),
+        ),
+    ];
+    final List<Element> before = mounted();
+    rebuild(() => current = 2);
+    for (int frame = 0; frame < 60; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(mounted(), before, reason: '第 $frame 帧');
+    }
+    await tester.pumpAndSettle();
+    expect(mounted(), before);
   });
 }

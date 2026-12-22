@@ -12,7 +12,6 @@ import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/utils/adaptive/page_backdrop_style.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:fushi/src/utils/components/accent_logo_image.dart'
     show appLogoFollowsAccent;
 import 'package:fushi/src/utils/components/mascot_glow.dart'
@@ -836,14 +835,7 @@ class ThemeNotifier extends ChangeNotifier {
       _textThemeBuilder = live._textThemeBuilder,
       _customThemeIdGenerator = live._customThemeIdGenerator,
       _readOnlyView = true,
-      // 库页布局出厂值是设备本地键、不在配置快照里：没选过布局的配置按这台设备的
-      // 出厂值读，与 live 一致。
-      _core = live._db.fixedPrefsCore(<String, String>{
-        ShellLayoutInstallDefault.prefKey: ?live._core.baseRawOf(
-          ShellLayoutInstallDefault.prefKey,
-        ),
-        ...prefs,
-      }) {
+      _core = live._db.fixedPrefsCore(prefs) {
     _systemPalette = live._systemPalette;
     _systemPaletteIdentity = live._systemPaletteIdentity;
     _systemAccentColor = live._systemAccentColor;
@@ -908,6 +900,8 @@ class ThemeNotifier extends ChangeNotifier {
     // 偏好后照旧随配置 / 作品走，否则在书里改纸色会写穿到全局。
     readerPaperLightPrefKey,
     readerPaperDarkPrefKey,
+    // 已删除的外壳样式键（2026-12-22 起外壳样式是规范定值，见 shell_style.dart）：冻结
+    // 不读，仍随配置留存原值。
     'shell_rail_style',
     'shell_content_layout',
     'shell_block_arrangement',
@@ -2030,8 +2024,8 @@ class ThemeNotifier extends ChangeNotifier {
   @visibleForTesting
   PrefsCore get prefsCoreForTesting => _core;
 
-  /// 偏好装载完成后的载入期归一（同步）：重推取色输入、隐藏设计系统值归一、库页布局出厂值
-  /// 判定。落盘是 fire-and-forget，各自带错误处理。
+  /// 偏好装载完成后的载入期归一（同步）：重推取色输入、隐藏设计系统值归一。落盘是
+  /// fire-and-forget，自带错误处理。
   void onPreferencesLoaded() {
     _ensureWritable('onPreferencesLoaded');
     _onAppIconPreferencesLoaded();
@@ -2042,11 +2036,6 @@ class ThemeNotifier extends ChangeNotifier {
     unawaited(
       designSystemPreference.normalizeHiddenValue(notifyOnReload: true),
     );
-    final String? layoutInstallDefault = _settleShellLayoutInstallDefault();
-    if (layoutInstallDefault != null) {
-      // 与 design_system 迁移同一边界：载入是同步的，落盘自带错误处理。
-      unawaited(_persistShellLayoutInstallDefault(layoutInstallDefault));
-    }
   }
 
   /// 整表重读一次（直接改过 `preferences` 行之后用），再跑载入期的归一并重建主题。
@@ -2060,50 +2049,7 @@ class ThemeNotifier extends ChangeNotifier {
     _onAppIconPreferencesLoaded();
     _onPageBackdropPreferencesLoaded();
     await designSystemPreference.normalizeHiddenValue(notifyOnReload: false);
-    final String? layoutInstallDefault = _settleShellLayoutInstallDefault();
-    if (layoutInstallDefault != null) {
-      await _persistShellLayoutInstallDefault(layoutInstallDefault);
-    }
     notifyListeners();
-  }
-
-  /// G1 新旧 UI 选择：本安装的库页布局出厂值还没判定过时，按偏好里的老用户信号
-  /// 判一次（[ShellLayoutInstallDefault.settle]），先写进内存缓存，返回要落盘的
-  /// 编码值；已判定过返回 null（幂等）。
-  ///
-  /// 老用户信号与 `PreferencesRepository.settleSrsMiningTargetInstallDefault` 同一
-  /// 判据：首页首帧写的 `first_time_setup` / 新手引导写的 `onboarding_completed`
-  /// 已落过盘。本方法在 `AppModel.initialise()` 载入主题偏好时跑，先于首页首帧，
-  /// 全新安装此时两者都不存在。
-  String? _settleShellLayoutInstallDefault() {
-    if (ShellLayoutInstallDefault.fromPref(_shellLayoutInstallDefaultRaw) !=
-        null) {
-      return null;
-    }
-    final bool existingInstall =
-        _core.baseRawOf('first_time_setup') != null ||
-        _core.baseRawOf('onboarding_completed') != null;
-    final String layoutRaw = _prefOf<String>('shell_content_layout', '');
-    final ShellLayoutInstallDefault settled = ShellLayoutInstallDefault.settle(
-      existingInstall: existingInstall,
-      layoutChosen: layoutRaw.isNotEmpty,
-    );
-    return PrefCodec.encode(settled.prefValue);
-  }
-
-  /// 把判定写进全局偏好：乐观写，调用返回前（同步段）生效值就是它。
-  Future<void> _persistShellLayoutInstallDefault(String encoded) async {
-    try {
-      await _core.setBaseRaw(ShellLayoutInstallDefault.prefKey, encoded);
-    } catch (error, stackTrace) {
-      // 没落盘：生效值退回「未判定」，下次读 / 下次启动按当时的偏好重判（老用户信号到那时
-      // 已在，新安装会被判成升级——所以记进错误日志）。
-      ErrorLogService.instance.log(
-        'ThemeNotifier.persistShellLayoutInstallDefault',
-        error,
-        stackTrace,
-      );
-    }
   }
 
   // Pure read. Theme getters (theme/darkTheme/themeMode) run inside
@@ -2431,164 +2377,6 @@ class ThemeNotifier extends ChangeNotifier {
 
   Future<void> setEinkMode(bool value) async {
     await _set('eink_mode', value);
-    notifyListeners();
-  }
-
-  /// 外壳样式（侧栏样式 / 库页布局 / 平滑圆角），随 Profile 走，经
-  /// [FushiShellTheme] 扩展随主题下发。
-  FushiShellTheme get shellTheme => FushiShellTheme(
-    railStyle: shellRailStyle,
-    contentLayout: shellContentLayout,
-    blockArrangement: _shellBlockArrangementPref,
-    smoothCorners: shellSmoothCorners,
-    pageTitle: pageTitleStyle,
-  );
-
-  ShellRailStyle get shellRailStyle =>
-      ShellRailStyle.fromPref(_prefOf<String>('shell_rail_style', ''));
-
-  Future<void> setShellRailStyle(ShellRailStyle value) async {
-    await _set('shell_rail_style', value.prefValue);
-    notifyListeners();
-  }
-
-  String? get _shellLayoutInstallDefaultRaw {
-    final String? raw = _core.baseRawOf(ShellLayoutInstallDefault.prefKey);
-    if (raw == null) return null;
-    return PrefCodec.decode(raw, '');
-  }
-
-  /// 本安装的库页布局出厂判定；还没判定过（只读视图拿不到 live 的值时）按新安装算。
-  ShellLayoutInstallDefault get shellLayoutInstallDefault =>
-      ShellLayoutInstallDefault.fromPref(_shellLayoutInstallDefaultRaw) ??
-      ShellLayoutInstallDefault.fresh;
-
-  ShellContentLayout get shellContentLayout => ShellContentLayout.fromPref(
-    _prefOf<String>('shell_content_layout', ''),
-    fallback: designSystemPreference.shellContentLayoutDefault(
-      shellLayoutInstallDefault,
-    ),
-  );
-
-  /// 显式选库页布局（设置页 / 新手引导 / 选择框）。选过就等于回答了「选一种库页
-  /// 布局」，待弹的选择框一并记成已处理——否则墨水屏期间留着的待处理状态会在
-  /// 用户已经在设置里选过之后再弹一次。
-  Future<void> setShellContentLayout(ShellContentLayout value) async {
-    await _set('shell_content_layout', value.prefValue);
-    await _markShellLayoutChoiceHandled();
-    notifyListeners();
-  }
-
-  /// 首页是否还要弹「选一种库页布局」（升级上来、从没选过布局的老用户，弹一次）。
-  bool get shellLayoutChoicePending =>
-      !_readOnlyView && shellLayoutInstallDefault.choicePending;
-
-  /// 处理「选一种库页布局」：[chosen] 非 null = 点了「用这个」，写入所选布局；
-  /// null = 「稍后再说」，布局保持出厂值（封面网格）。两种都把弹窗记成已处理，
-  /// 之后不再弹。
-  Future<void> resolveShellLayoutChoice(ShellContentLayout? chosen) async {
-    _ensureWritable('resolveShellLayoutChoice');
-    if (chosen != null) {
-      await setShellContentLayout(chosen);
-      return;
-    }
-    await _markShellLayoutChoiceHandled();
-    notifyListeners();
-  }
-
-  /// 待弹的选择框记成已处理（出厂值仍是封面网格）；不在待处理状态时什么都不做。
-  Future<void> _markShellLayoutChoiceHandled() async {
-    if (!shellLayoutInstallDefault.choicePending) return;
-    final String encoded = PrefCodec.encode(
-      ShellLayoutInstallDefault.upgrade.prefValue,
-    );
-    await _core.setBaseRaw(ShellLayoutInstallDefault.prefKey, encoded);
-  }
-
-  /// 落库的色块摆放；没选过为 null（跟着布局走）。
-  ShellBlockArrangement? get _shellBlockArrangementPref {
-    final String value = _prefOf<String>('shell_block_arrangement', '');
-    for (final ShellBlockArrangement arrangement
-        in ShellBlockArrangement.values) {
-      if (arrangement.prefValue == value) return arrangement;
-    }
-    return null;
-  }
-
-  /// 生效的色块摆放：没选过时一律规整（[ShellBlockArrangement.defaultFor]）。
-  ShellBlockArrangement get shellBlockArrangement =>
-      _shellBlockArrangementPref ??
-      ShellBlockArrangement.defaultFor(shellContentLayout);
-
-  Future<void> setShellBlockArrangement(ShellBlockArrangement value) async {
-    await _set('shell_block_arrangement', value.prefValue);
-    notifyListeners();
-  }
-
-  /// 恢复默认：清掉落库的摆放（写空串，[_shellBlockArrangementPref] 读回 null），
-  /// 回到「跟着布局走」，而不是把此刻布局下的默认值钉死。
-  Future<void> resetShellBlockArrangement() async {
-    await _set('shell_block_arrangement', '');
-    notifyListeners();
-  }
-
-  bool get shellSmoothCorners => _prefOf<bool>('shell_smooth_corners', true);
-
-  Future<void> setShellSmoothCorners(bool value) async {
-    await _set('shell_smooth_corners', value);
-    notifyListeners();
-  }
-
-  // ── 页面大标题样式（拍板台 DN2p82rNPg）──────────────────────────────
-
-  /// 页面大标题三项的偏好键（登记在 [kPageTitlePrefKeyDefs]，随 Profile 走）。
-  static const String pageTitleFontScalePrefKey = kPageTitleFontScalePrefKey;
-  static const String pageTitleWeightPrefKey = kPageTitleWeightPrefKey;
-  static const String pageTitleColorPrefKey = kPageTitleColorPrefKey;
-
-  /// 三项合成的页面大标题样式，经 [FushiShellTheme.pageTitle] 随主题下发。
-  FushiPageTitleStyle get pageTitleStyle => FushiPageTitleStyle(
-    fontScale: pageTitleFontScale,
-    weight: pageTitleWeight,
-    color: pageTitleColor,
-  );
-
-  double get pageTitleFontScale => FushiPageTitleStyle.normalizeFontScale(
-    _prefOf<double>(
-      pageTitleFontScalePrefKey,
-      FushiPageTitleStyle.defaultFontScale,
-    ),
-  );
-
-  Future<void> setPageTitleFontScale(double value) async {
-    await _set(
-      pageTitleFontScalePrefKey,
-      FushiPageTitleStyle.normalizeFontScale(value),
-    );
-    notifyListeners();
-  }
-
-  /// 选过的粗细；null = 没选过（各处用自己的出厂字重）。
-  PageTitleWeight? get pageTitleWeight =>
-      PageTitleWeight.fromPref(_prefOf<String>(pageTitleWeightPrefKey, ''));
-
-  /// 偏好里是否存了显式粗细（设置页「恢复默认」据此删值回到跟出厂走）。
-  bool get hasStoredPageTitleWeight => pageTitleWeight != null;
-
-  Future<void> setPageTitleWeight(PageTitleWeight? value) async {
-    await _set(pageTitleWeightPrefKey, value?.prefValue ?? '');
-    notifyListeners();
-  }
-
-  PageTitleColor get pageTitleColor => PageTitleColor.fromPref(
-    _prefOf<String>(
-      pageTitleColorPrefKey,
-      PageTitleColor.defaultColor.prefValue,
-    ),
-  );
-
-  Future<void> setPageTitleColor(PageTitleColor value) async {
-    await _set(pageTitleColorPrefKey, value.prefValue);
     notifyListeners();
   }
 
@@ -2961,7 +2749,6 @@ class ThemeNotifier extends ChangeNotifier {
         scheme: scheme,
         textTheme: _textThemeBuilder(),
         eink: einkMode,
-        shell: shellTheme,
         // 默认主题（系统取色）在玻璃设计系统下是单色：白底黑字 / 黑底白字。
         monochromeAccent: appThemeKey == 'system-theme',
       );

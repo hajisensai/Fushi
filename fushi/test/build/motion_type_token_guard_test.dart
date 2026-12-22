@@ -1089,10 +1089,6 @@ _registeredUngatedMotion = <String, ({int count, String why})>{
     count: 1,
     why: '左滑跟手；松手落位的 animateTo 时长经 fushiMotionDuration',
   ),
-  'lib/src/pages/implementations/games/galgame_home_blocks.dart': (
-    count: 1,
-    why: '呼吸点只在 fushiMotionEnabled 时 repeat',
-  ),
   'lib/src/pages/implementations/home_widget_grid.dart': (
     count: 1,
     why: '编辑态抖动只在 fushiMotionEnabled 时 repeat（_WidgetGridSkin.driveEditJiggle）',

@@ -41,8 +41,6 @@ import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi/src/srs/srs_due_eta.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show FushiShellTheme, ShellContentLayout;
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -290,30 +288,20 @@ void main() {
 
   final GlobalKey boundaryKey = GlobalKey();
 
-  /// [layout] 为 null = 主题默认（重设计外壳下是拼贴：首页复习块画成海报色块
-  /// `_HomeSrsPoster`）；[ShellContentLayout.grid] 钉回封面网格（原一行条面板）。
-  Widget app(Widget home, {required bool apple, ShellContentLayout? layout}) =>
-      ProviderScope(
-        overrides: overrides(),
-        child: TranslationProvider(
-          child: MaterialApp(
-            debugShowCheckedModeBanner: false,
-            theme: layout == null
-                ? theme(apple: apple)
-                : theme(apple: apple).copyWith(
-                    // 展开进显式 `<ThemeExtension<dynamic>>[...]` 时 CFE 报元素类型不匹配
-                    // （analyzer 不报），改成 toList + add。
-                    extensions: theme(apple: apple).extensions.values.toList()
-                      ..add(FushiShellTheme(contentLayout: layout)),
-                  ),
-            builder: (BuildContext context, Widget? child) => RepaintBoundary(
-              key: boundaryKey,
-              child: FushiGlassScope(child: child!),
-            ),
-            home: home,
-          ),
+  Widget app(Widget home, {required bool apple}) => ProviderScope(
+    overrides: overrides(),
+    child: TranslationProvider(
+      child: MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: theme(apple: apple),
+        builder: (BuildContext context, Widget? child) => RepaintBoundary(
+          key: boundaryKey,
+          child: FushiGlassScope(child: child!),
         ),
-      );
+        home: home,
+      ),
+    ),
+  );
 
   Widget dashboard() =>
       Scaffold(body: HomeDashboardPage(videoRepo: VideoBookRepository(db)));
@@ -423,88 +411,80 @@ void main() {
       await unmount(tester);
     });
 
-    for (final ShellContentLayout layout in ShellContentLayout.values) {
-      testWidgets('$ds · ${layout.name} · 计数与牌组列表顶层行之和一致（含子牌组）', (
-        WidgetTester tester,
-      ) async {
-        useSize(tester, const Size(420, 900));
-        await tester.runAsync(() async {
-          await useSrs(target: SrsMiningTarget.srs);
-          await addNote('食べる');
-          await addNote('飲む');
-          final String parent = await store.createDeck('漫画');
-          final String child = await store.createDeck('一巻', parentId: parent);
-          await addNote('走る', deckId: child);
-          // 三色计数挂在 2×1 档。
-          await storeSrsOnly(const HomeWidgetSize(2, 1));
-        });
-        // 首页与牌组列表挂在同一个 ProviderScope 里换页：两个 scope 都覆盖成同一个
-        // [appModel] 时，各自卸载都会 dispose 它一次（ChangeNotifierProvider 拥有它）。
-        final ValueNotifier<Widget> page = ValueNotifier<Widget>(dashboard());
-        addTearDown(page.dispose);
-        await tester.pumpWidget(
-          app(
-            ValueListenableBuilder<Widget>(
-              valueListenable: page,
-              builder: (BuildContext context, Widget current, Widget? _) =>
-                  current,
-            ),
-            apple: apple,
-            layout: layout,
-          ),
-        );
-        await settle(tester);
-        // 封面网格（卡片外观）与拼贴（海报色块）的 2×1 复习块都挂同一个三色计数
-        // `home-srs-panel-counts`（SrsCountTriple）。
-        final SrsCountTriple home = tester.widget<SrsCountTriple>(
-          find.descendant(
-            of: panel,
-            matching: find.byKey(
-              const ValueKey<String>('home-srs-panel-counts'),
-            ),
-          ),
-        );
-
-        // 牌组列表：顶层行上的三色计数（顶层已含子牌组）。
-        final List<SrsDeckSummary> decks = (await tester.runAsync(
-          store.deckSummaries,
-        ))!;
-        page.value = const SrsDeckListPage();
-        await settle(tester);
-        int sumNew = 0, sumLearn = 0, sumReview = 0;
-        for (final SrsDeckSummary d in decks.where(
-          (SrsDeckSummary d) => d.depth == 0,
-        )) {
-          // Apple 牌组行是 SF Rounded 三色计数（方案 A），M3E 是计数胶囊。
-          final Finder counts = find.descendant(
-            of: find.byKey(ValueKey<String>('srs-deck-${d.deck.id}')),
-            matching: find.byType(
-              apple ? SrsAppleCountTriple : SrsDeckCountChips,
-            ),
-          );
-          if (apple) {
-            final SrsAppleCountTriple row = tester.widget<SrsAppleCountTriple>(
-              counts,
-            );
-            sumNew += row.newCount;
-            sumLearn += row.learnCount;
-            sumReview += row.reviewCount;
-          } else {
-            final SrsDeckCountChips row = tester.widget<SrsDeckCountChips>(
-              counts,
-            );
-            sumNew += row.newCount;
-            sumLearn += row.learnCount;
-            sumReview += row.reviewCount;
-          }
-        }
-        expect(sumNew, 3, reason: '三张新卡（其中一张在子牌组）');
-        expect(home.newCount, sumNew);
-        expect(home.learnCount, sumLearn);
-        expect(home.reviewCount, sumReview);
-        await unmount(tester);
+    testWidgets('$ds · 计数与牌组列表顶层行之和一致（含子牌组）', (WidgetTester tester) async {
+      useSize(tester, const Size(420, 900));
+      await tester.runAsync(() async {
+        await useSrs(target: SrsMiningTarget.srs);
+        await addNote('食べる');
+        await addNote('飲む');
+        final String parent = await store.createDeck('漫画');
+        final String child = await store.createDeck('一巻', parentId: parent);
+        await addNote('走る', deckId: child);
+        // 三色计数挂在 2×1 档。
+        await storeSrsOnly(const HomeWidgetSize(2, 1));
       });
-    }
+      // 首页与牌组列表挂在同一个 ProviderScope 里换页：两个 scope 都覆盖成同一个
+      // [appModel] 时，各自卸载都会 dispose 它一次（ChangeNotifierProvider 拥有它）。
+      final ValueNotifier<Widget> page = ValueNotifier<Widget>(dashboard());
+      addTearDown(page.dispose);
+      await tester.pumpWidget(
+        app(
+          ValueListenableBuilder<Widget>(
+            valueListenable: page,
+            builder: (BuildContext context, Widget current, Widget? _) =>
+                current,
+          ),
+          apple: apple,
+        ),
+      );
+      await settle(tester);
+      // 2×1 复习块挂三色计数 `home-srs-panel-counts`（SrsCountTriple）。
+      final SrsCountTriple home = tester.widget<SrsCountTriple>(
+        find.descendant(
+          of: panel,
+          matching: find.byKey(const ValueKey<String>('home-srs-panel-counts')),
+        ),
+      );
+
+      // 牌组列表：顶层行上的三色计数（顶层已含子牌组）。
+      final List<SrsDeckSummary> decks = (await tester.runAsync(
+        store.deckSummaries,
+      ))!;
+      page.value = const SrsDeckListPage();
+      await settle(tester);
+      int sumNew = 0, sumLearn = 0, sumReview = 0;
+      for (final SrsDeckSummary d in decks.where(
+        (SrsDeckSummary d) => d.depth == 0,
+      )) {
+        // Apple 牌组行是 SF Rounded 三色计数（方案 A），M3E 是计数胶囊。
+        final Finder counts = find.descendant(
+          of: find.byKey(ValueKey<String>('srs-deck-${d.deck.id}')),
+          matching: find.byType(
+            apple ? SrsAppleCountTriple : SrsDeckCountChips,
+          ),
+        );
+        if (apple) {
+          final SrsAppleCountTriple row = tester.widget<SrsAppleCountTriple>(
+            counts,
+          );
+          sumNew += row.newCount;
+          sumLearn += row.learnCount;
+          sumReview += row.reviewCount;
+        } else {
+          final SrsDeckCountChips row = tester.widget<SrsDeckCountChips>(
+            counts,
+          );
+          sumNew += row.newCount;
+          sumLearn += row.learnCount;
+          sumReview += row.reviewCount;
+        }
+      }
+      expect(sumNew, 3, reason: '三张新卡（其中一张在子牌组）');
+      expect(home.newCount, sumNew);
+      expect(home.learnCount, sumLearn);
+      expect(home.reviewCount, sumReview);
+      await unmount(tester);
+    });
 
     testWidgets('$ds · 点「开始复习」直接进复习页；点条目进牌组列表 tab', (
       WidgetTester tester,
@@ -651,55 +631,52 @@ void main() {
       await unmount(tester);
     });
 
-    // 网格格子定高：封面网格（卡片外观）与拼贴（海报色块）都是骨架与加载完、
-    // 有卡与没卡同一高度。宽网格 2×1 档（计数 + 开始按钮都挂）。
-    for (final ShellContentLayout layout in ShellContentLayout.values) {
-      testWidgets('$ds · ${layout.name} · 计数加载中挂骨架，行高与加载完一致；制卡刷新信号后计数更新', (
-        WidgetTester tester,
-      ) async {
-        useSize(tester, const Size(1280, 900));
-        await tester.runAsync(() async {
-          await useSrs(target: SrsMiningTarget.srs);
-          await storeSrsOnly(const HomeWidgetSize(2, 1));
-        });
-        await tester.pumpWidget(app(dashboard(), apple: apple, layout: layout));
-        // 首帧：数据还没回来，挂骨架。
-        await tester.pump();
-        expect(
-          find.byKey(const ValueKey<String>('home-srs-panel-skeleton')),
-          findsOneWidget,
-        );
-        final double loadingHeight = tester.getSize(panel).height;
-        await settle(tester);
-        expect(tester.getSize(panel).height, loadingHeight);
-        expect(find.text(t.home_srs_panel_done), findsOneWidget);
-
-        // 制卡写进复习 → 库发变更事件 → 刷新信号。
-        await tester.runAsync(() => addNote('食べる'));
-        final ProviderContainer container = ProviderScope.containerOf(
-          tester.element(panel),
-        );
-        container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
-        await settle(tester);
-        expect(start, findsOneWidget);
-        expect(
-          tester
-              .widget<SrsCountTriple>(
-                find.descendant(
-                  of: panel,
-                  matching: find.byKey(
-                    const ValueKey<String>('home-srs-panel-counts'),
-                  ),
-                ),
-              )
-              .newCount,
-          1,
-        );
-        expect(find.text(t.home_srs_panel_done), findsNothing);
-        expect(tester.getSize(panel).height, loadingHeight);
-        await unmount(tester);
+    // 网格格子定高：骨架与加载完、有卡与没卡同一高度。宽网格 2×1 档（计数 + 开始按钮都挂）。
+    testWidgets('$ds · 计数加载中挂骨架，行高与加载完一致；制卡刷新信号后计数更新', (
+      WidgetTester tester,
+    ) async {
+      useSize(tester, const Size(1280, 900));
+      await tester.runAsync(() async {
+        await useSrs(target: SrsMiningTarget.srs);
+        await storeSrsOnly(const HomeWidgetSize(2, 1));
       });
-    }
+      await tester.pumpWidget(app(dashboard(), apple: apple));
+      // 首帧：数据还没回来，挂骨架。
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey<String>('home-srs-panel-skeleton')),
+        findsOneWidget,
+      );
+      final double loadingHeight = tester.getSize(panel).height;
+      await settle(tester);
+      expect(tester.getSize(panel).height, loadingHeight);
+      expect(find.text(t.home_srs_panel_done), findsOneWidget);
+
+      // 制卡写进复习 → 库发变更事件 → 刷新信号。
+      await tester.runAsync(() => addNote('食べる'));
+      final ProviderContainer container = ProviderScope.containerOf(
+        tester.element(panel),
+      );
+      container.read(srsStoreChangeFeedProvider.notifier).debugEmit();
+      await settle(tester);
+      expect(start, findsOneWidget);
+      expect(
+        tester
+            .widget<SrsCountTriple>(
+              find.descendant(
+                of: panel,
+                matching: find.byKey(
+                  const ValueKey<String>('home-srs-panel-counts'),
+                ),
+              ),
+            )
+            .newCount,
+        1,
+      );
+      expect(find.text(t.home_srs_panel_done), findsNothing);
+      expect(tester.getSize(panel).height, loadingHeight);
+      await unmount(tester);
+    });
 
     // 最矮的格子：宽网格行高夹到下限 104（刚过断点的横屏窗口 / 840 宽窗口）、窄网格
     // 一行高；1×1 与 2×1 各一遍。骨架与「大字 + 计数 + 开始」按可用尺寸收，不溢出；
@@ -757,166 +734,146 @@ void main() {
     };
     // 改前量得的卡片尺寸（[_kCardSizes]）：本组断言改后完全一致。
     for (final bool apple in <bool>[false, true]) {
-      for (final ShellContentLayout? layout in <ShellContentLayout?>[
-        null,
-        ShellContentLayout.grid,
-      ]) {
-        for (final MapEntry<String, Size> size in sizes.entries) {
-          final String tag =
-              '${apple ? 'Apple' : 'MD3'} · ${layout?.name ?? 'collage'} · '
-              '${size.key}';
-          testWidgets('$tag：两张卡所有文字都没溢出，卡片尺寸不变', (WidgetTester tester) async {
-            useSize(tester, size.value);
-            final String? shotDir = Platform.environment['FUSHI_PREVIEW_DIR'];
-            await tester.runAsync(() async {
-              if (shotDir != null) {
-                // 真实像素预览：图标字体 + 系统中文字体（否则是 Ahem 方块）。
-                await loadFushiIconFonts();
-                final Uint8List bytes = await File(
-                  r'C:\Windows\Fonts\Deng.ttf',
-                ).readAsBytes();
-                for (final String family in <String>[
-                  'Roboto',
-                  '.SF UI Text',
-                  '.SF Pro Text',
-                ]) {
-                  await (FontLoader(family)..addFont(
-                        Future<ByteData>.value(ByteData.sublistView(bytes)),
-                      ))
-                      .load();
-                }
-              }
-              await useSrs(target: SrsMiningTarget.srs);
-              await appModel.prefsRepo.setReadingGoalDailyChars(30000);
-              await db.setReadingStatistic(
-                ReadingStatisticsCompanion.insert(
-                  title: '陰の実力者になりたくて！',
-                  dateKey: FushiTimeFormat.dayKey(DateTime.now()),
-                  charactersRead: 21687,
-                  readingTimeMs: (2 * 60 + 45) * 60000,
-                  lastStatisticModified: DateTime.now().millisecondsSinceEpoch,
-                ),
-              );
-              final List<String> cards = <String>[];
-              for (final String w in <String>['食べる', '飲む', '走る', '読む']) {
-                final String note = await store.createNote(
-                  noteTypeId: store.lapisNoteTypeId,
-                  fieldsById: <String, String>{
-                    srsLapisFieldId(_kProfile, 'Expression'): w,
-                    srsLapisFieldId(_kProfile, 'MainDefinition'): 'meaning',
-                  },
-                );
-                cards.add((await store.cardsOfNote(note)).first.id);
-              }
-              await store.answer(cards[0], 3, durationMs: 46 * 60000);
-              await store.answer(cards[1], 1, durationMs: 5000);
-              await storeLayout(
-                compact: const <HomeWidgetItem>[
-                  HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(2, 1)),
-                  HomeWidgetItem(
-                    HomeWidgetKind.srsReview,
-                    HomeWidgetSize(2, 1),
-                  ),
-                ],
-                wide: const <HomeWidgetItem>[
-                  HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(2, 1)),
-                  HomeWidgetItem(
-                    HomeWidgetKind.srsReview,
-                    HomeWidgetSize(1, 1),
-                  ),
-                ],
-              );
-            });
-            await tester.pumpWidget(
-              app(dashboard(), apple: apple, layout: layout),
-            );
-            await settle(tester, rounds: 20);
-            expect(tester.takeException(), isNull);
-
-            final Finder today = find.byKey(
-              const ValueKey<String>('home-study-card'),
-            );
-            final Finder review = find.byKey(
-              const ValueKey<String>('home-srs-panel'),
-            );
-            expect(today, findsOneWidget);
-            expect(review, findsOneWidget);
-            for (final (String name, Finder card) in <(String, Finder)>[
-              ('today', today),
-              ('review', review),
-            ]) {
-              final Rect box = tester.getRect(card);
-              // ignore: avoid_print
-              print('CARD $tag $name ${box.size}');
-              final Size? want = _kCardSizes['$tag $name'];
-              if (want != null) {
-                // 表里是 toStringAsFixed(1) 的值。
-                expect(
-                  (box.width - want.width).abs() < 0.06 &&
-                      (box.height - want.height).abs() < 0.06,
-                  isTrue,
-                  reason: '$tag $name 卡片尺寸变了：${box.size} ≠ $want',
-                );
-              }
-              final Iterable<Element> texts = find
-                  .descendant(of: card, matching: find.byType(RichText))
-                  .evaluate();
-              expect(texts, isNotEmpty);
-              for (final Element e in texts) {
-                final RenderParagraph p = e.renderObject! as RenderParagraph;
-                final String s = p.text.toPlainText();
-                if (s.trim().isEmpty) continue;
-                expect(
-                  p.didExceedMaxLines,
-                  isFalse,
-                  reason: '$tag $name「$s」被截断',
-                );
-                final Rect r = MatrixUtils.transformRect(
-                  p.getTransformTo(null),
-                  Offset.zero & p.size,
-                );
-                // 文字本身的盒子也不能露出卡外（被格子裁掉看不见）。
-                expect(
-                  r.left >= box.left - 0.5 &&
-                      r.right <= box.right + 0.5 &&
-                      r.top >= box.top - 0.5 &&
-                      r.bottom <= box.bottom + 0.5,
-                  isTrue,
-                  reason: '$tag $name「$s」$r 超出卡片 $box',
-                );
-                // 自然宽度放得下（softWrap:false 的单行被横向挤掉也算截断）。用段落自己量：行内图标
-                // （WidgetSpan）的尺寸只有段落知道，另起 TextPainter 量不了。
-                final bool fitsOneLine =
-                    p.getMaxIntrinsicWidth(double.infinity) <=
-                    p.size.width + 0.5;
-                expect(
-                  fitsOneLine || p.maxLines != 1 || p.softWrap,
-                  isTrue,
-                  reason: '$tag $name「$s」单行放不下',
-                );
-              }
-            }
+      for (final MapEntry<String, Size> size in sizes.entries) {
+        final String tag = '${apple ? 'Apple' : 'MD3'} · ${size.key}';
+        testWidgets('$tag：两张卡所有文字都没溢出，卡片尺寸不变', (WidgetTester tester) async {
+          useSize(tester, size.value);
+          final String? shotDir = Platform.environment['FUSHI_PREVIEW_DIR'];
+          await tester.runAsync(() async {
             if (shotDir != null) {
-              await tester.runAsync(() async {
-                final RenderRepaintBoundary boundary =
-                    boundaryKey.currentContext!.findRenderObject()!
-                        as RenderRepaintBoundary;
-                final ui.Image image = await boundary.toImage(pixelRatio: 2);
-                final ByteData? png = await image.toByteData(
-                  format: ui.ImageByteFormat.png,
-                );
-                final String name = tag.replaceAll(
-                  RegExp(r'[^A-Za-z0-9-]+'),
-                  '_',
-                );
-                final File out = File('$shotDir/home_today_review_$name.png');
-                await out.parent.create(recursive: true);
-                await out.writeAsBytes(png!.buffer.asUint8List());
-              });
+              // 真实像素预览：图标字体 + 系统中文字体（否则是 Ahem 方块）。
+              await loadFushiIconFonts();
+              final Uint8List bytes = await File(
+                r'C:\Windows\Fonts\Deng.ttf',
+              ).readAsBytes();
+              for (final String family in <String>[
+                'Roboto',
+                '.SF UI Text',
+                '.SF Pro Text',
+              ]) {
+                await (FontLoader(family)..addFont(
+                      Future<ByteData>.value(ByteData.sublistView(bytes)),
+                    ))
+                    .load();
+              }
             }
-            await unmount(tester);
+            await useSrs(target: SrsMiningTarget.srs);
+            await appModel.prefsRepo.setReadingGoalDailyChars(30000);
+            await db.setReadingStatistic(
+              ReadingStatisticsCompanion.insert(
+                title: '陰の実力者になりたくて！',
+                dateKey: FushiTimeFormat.dayKey(DateTime.now()),
+                charactersRead: 21687,
+                readingTimeMs: (2 * 60 + 45) * 60000,
+                lastStatisticModified: DateTime.now().millisecondsSinceEpoch,
+              ),
+            );
+            final List<String> cards = <String>[];
+            for (final String w in <String>['食べる', '飲む', '走る', '読む']) {
+              final String note = await store.createNote(
+                noteTypeId: store.lapisNoteTypeId,
+                fieldsById: <String, String>{
+                  srsLapisFieldId(_kProfile, 'Expression'): w,
+                  srsLapisFieldId(_kProfile, 'MainDefinition'): 'meaning',
+                },
+              );
+              cards.add((await store.cardsOfNote(note)).first.id);
+            }
+            await store.answer(cards[0], 3, durationMs: 46 * 60000);
+            await store.answer(cards[1], 1, durationMs: 5000);
+            await storeLayout(
+              compact: const <HomeWidgetItem>[
+                HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(2, 1)),
+                HomeWidgetItem(HomeWidgetKind.srsReview, HomeWidgetSize(2, 1)),
+              ],
+              wide: const <HomeWidgetItem>[
+                HomeWidgetItem(HomeWidgetKind.today, HomeWidgetSize(2, 1)),
+                HomeWidgetItem(HomeWidgetKind.srsReview, HomeWidgetSize(1, 1)),
+              ],
+            );
           });
-        }
+          await tester.pumpWidget(app(dashboard(), apple: apple));
+          await settle(tester, rounds: 20);
+          expect(tester.takeException(), isNull);
+
+          final Finder today = find.byKey(
+            const ValueKey<String>('home-study-card'),
+          );
+          final Finder review = find.byKey(
+            const ValueKey<String>('home-srs-panel'),
+          );
+          expect(today, findsOneWidget);
+          expect(review, findsOneWidget);
+          for (final (String name, Finder card) in <(String, Finder)>[
+            ('today', today),
+            ('review', review),
+          ]) {
+            final Rect box = tester.getRect(card);
+            // ignore: avoid_print
+            print('CARD $tag $name ${box.size}');
+            final Size? want = _kCardSizes['$tag $name'];
+            if (want != null) {
+              // 表里是 toStringAsFixed(1) 的值。
+              expect(
+                (box.width - want.width).abs() < 0.06 &&
+                    (box.height - want.height).abs() < 0.06,
+                isTrue,
+                reason: '$tag $name 卡片尺寸变了：${box.size} ≠ $want',
+              );
+            }
+            final Iterable<Element> texts = find
+                .descendant(of: card, matching: find.byType(RichText))
+                .evaluate();
+            expect(texts, isNotEmpty);
+            for (final Element e in texts) {
+              final RenderParagraph p = e.renderObject! as RenderParagraph;
+              final String s = p.text.toPlainText();
+              if (s.trim().isEmpty) continue;
+              expect(p.didExceedMaxLines, isFalse, reason: '$tag $name「$s」被截断');
+              final Rect r = MatrixUtils.transformRect(
+                p.getTransformTo(null),
+                Offset.zero & p.size,
+              );
+              // 文字本身的盒子也不能露出卡外（被格子裁掉看不见）。
+              expect(
+                r.left >= box.left - 0.5 &&
+                    r.right <= box.right + 0.5 &&
+                    r.top >= box.top - 0.5 &&
+                    r.bottom <= box.bottom + 0.5,
+                isTrue,
+                reason: '$tag $name「$s」$r 超出卡片 $box',
+              );
+              // 自然宽度放得下（softWrap:false 的单行被横向挤掉也算截断）。用段落自己量：行内图标
+              // （WidgetSpan）的尺寸只有段落知道，另起 TextPainter 量不了。
+              final bool fitsOneLine =
+                  p.getMaxIntrinsicWidth(double.infinity) <= p.size.width + 0.5;
+              expect(
+                fitsOneLine || p.maxLines != 1 || p.softWrap,
+                isTrue,
+                reason: '$tag $name「$s」单行放不下',
+              );
+            }
+          }
+          if (shotDir != null) {
+            await tester.runAsync(() async {
+              final RenderRepaintBoundary boundary =
+                  boundaryKey.currentContext!.findRenderObject()!
+                      as RenderRepaintBoundary;
+              final ui.Image image = await boundary.toImage(pixelRatio: 2);
+              final ByteData? png = await image.toByteData(
+                format: ui.ImageByteFormat.png,
+              );
+              final String name = tag.replaceAll(
+                RegExp(r'[^A-Za-z0-9-]+'),
+                '_',
+              );
+              final File out = File('$shotDir/home_today_review_$name.png');
+              await out.parent.create(recursive: true);
+              await out.writeAsBytes(png!.buffer.asUint8List());
+            });
+          }
+          await unmount(tester);
+        });
       }
     }
   });
@@ -980,36 +937,20 @@ void main() {
 
 /// 「今日 / 复习卡文字完整」组：改前量得的卡片尺寸（键 = 用例标签 + 卡名）。
 const Map<String, Size> _kCardSizes = <String, Size>{
-  'MD3 · collage · desktop review': Size(195.0, 131.6),
-  'MD3 · collage · desktop-wide today': Size(617.3, 140.0),
-  'MD3 · collage · desktop-wide review': Size(301.7, 140.0),
-  'MD3 · grid · desktop-wide today': Size(617.3, 140.0),
-  'MD3 · grid · desktop-wide review': Size(301.7, 140.0),
-  'Apple · collage · desktop review': Size(195.0, 131.6),
-  'Apple · collage · desktop-wide today': Size(617.3, 140.0),
-  'Apple · collage · desktop-wide review': Size(301.7, 140.0),
-  'Apple · grid · desktop-wide today': Size(617.3, 140.0),
-  'Apple · grid · desktop-wide review': Size(301.7, 140.0),
-  'MD3 · collage · desktop today': Size(404.0, 131.6),
-  'MD3 · collage · phone review': Size(352.0, 81.1),
-  'MD3 · collage · phone today': Size(352.0, 81.1),
-  'MD3 · collage · wide-min review': Size(85.0, 104.0),
-  'MD3 · collage · wide-min today': Size(184.0, 104.0),
-  'MD3 · grid · desktop review': Size(195.0, 131.6),
-  'MD3 · grid · desktop today': Size(404.0, 131.6),
-  'MD3 · grid · phone review': Size(352.0, 81.1),
-  'MD3 · grid · phone today': Size(352.0, 81.1),
-  'MD3 · grid · wide-min review': Size(85.0, 104.0),
-  'MD3 · grid · wide-min today': Size(184.0, 104.0),
-  'Apple · collage · desktop today': Size(404.0, 131.6),
-  'Apple · collage · phone review': Size(352.0, 81.1),
-  'Apple · collage · phone today': Size(352.0, 81.1),
-  'Apple · collage · wide-min review': Size(85.0, 104.0),
-  'Apple · collage · wide-min today': Size(184.0, 104.0),
-  'Apple · grid · desktop review': Size(195.0, 131.6),
-  'Apple · grid · desktop today': Size(404.0, 131.6),
-  'Apple · grid · phone review': Size(352.0, 81.1),
-  'Apple · grid · phone today': Size(352.0, 81.1),
-  'Apple · grid · wide-min review': Size(85.0, 104.0),
-  'Apple · grid · wide-min today': Size(184.0, 104.0),
+  'MD3 · desktop-wide today': Size(617.3, 140.0),
+  'MD3 · desktop-wide review': Size(301.7, 140.0),
+  'Apple · desktop-wide today': Size(617.3, 140.0),
+  'Apple · desktop-wide review': Size(301.7, 140.0),
+  'MD3 · desktop review': Size(195.0, 131.6),
+  'MD3 · desktop today': Size(404.0, 131.6),
+  'MD3 · phone review': Size(352.0, 81.1),
+  'MD3 · phone today': Size(352.0, 81.1),
+  'MD3 · wide-min review': Size(85.0, 104.0),
+  'MD3 · wide-min today': Size(184.0, 104.0),
+  'Apple · desktop review': Size(195.0, 131.6),
+  'Apple · desktop today': Size(404.0, 131.6),
+  'Apple · phone review': Size(352.0, 81.1),
+  'Apple · phone today': Size(352.0, 81.1),
+  'Apple · wide-min review': Size(85.0, 104.0),
+  'Apple · wide-min today': Size(184.0, 104.0),
 };

@@ -116,8 +116,6 @@
   "onboarding_global_lookup_windows_select_title": "Select text",
   "onboarding_global_lookup_windows_shortcut_body": "Fushi grabs the selection and opens a lookup card next to the pointer.",
   "onboarding_global_lookup_windows_shortcut_press": "Press the shortcut",
-  "onboarding_library_layout_hint": "Pick how your library pages look. You can change it later in Settings.",
-  "onboarding_library_layout_title": "Library layout",
   "onboarding_lookup_practice_action": "Practise with this sentence",
   "onboarding_lookup_practice_desc": "Opens the lookup page with the sentence loaded. Tap a word there to see its definition; if nothing comes back, your dictionaries are not installed yet.",
   "onboarding_manual_audiobook_action": "Import a book with audio",

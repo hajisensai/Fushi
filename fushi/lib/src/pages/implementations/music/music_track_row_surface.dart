@@ -22,21 +22,12 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/focus/fushi_focus_controller.dart' show FushiFocusId;
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/pages/implementations/music/music_track_actions.dart'
-    show MusicItemMenu, musicMenuAnchorOf;
-import 'package:fushi/src/pages/implementations/music/music_cover.dart'
-    show MusicCover, MusicCoverTintSource, kMusicHoverLiftScale;
 import 'package:fushi/src/pages/implementations/music/music_detail_chrome.dart'
     show MusicCoverPalette;
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show ShellClip, shellRedesignActive, shellShape;
 import 'package:fushi/src/utils/components/fushi_cover_block.dart'
-    show
-        FushiCoverBlock,
-        FushiCoverBlockArt,
-        FushiCoverBlockColors,
-        FushiCoverBlockSize,
-        fushiCoverBlockShape;
+    show FushiCoverBlockColors;
 import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
     show kFushiCoverBlockHeight;
 import 'package:fushi/src/utils/components/fushi_poster_block.dart'
@@ -54,8 +45,6 @@ import 'package:fushi/src/utils/components/fushi_material_components.dart'
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_scroll_motion.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
-import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
-    show shelfCoverCard;
 import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 曲目行是否换成 [MusicTrackRowSurface]（重设计外壳生效、非墨水屏）。
@@ -238,87 +227,6 @@ class MusicTrackGridPanel extends StatelessWidget {
           ),
     );
   }
-}
-
-/// 曲目区的一格曲目（重设计外壳「色块」样式，样式切换见
-/// `music_collection_view.dart`）：与推荐页 / 曲库同款的封面色块——方形专辑
-/// 摆法、封面取色底、曲名水印大字；副行是歌手 · 专辑，底行 chip 是时长，正在播放
-/// 时顶上多一枚「正在播放」chip。点块 = 从这首起播（[onTap] 为 null 的不可播曲目
-/// 不响应）；右键菜单由调用方包（[musicWithContextMenu]）。长按 = 弹 [menu]（触屏
-/// 没有右键、色块上也不放「⋯」，拍板台 left3648：长按开菜单，详情 / 多选都在菜单里）；
-/// 调用方给了 [onLongPress]（多选态 = 勾选）时以它为准。几千首的歌单由
-/// `SliverFushiCoverBlocks` 按行惰性构建（2026-11-12 用户：「做成多列的……色块弄大，
-/// 跟外面一样并且有大字」）。
-class MusicTrackBlock extends StatelessWidget {
-  const MusicTrackBlock({
-    required this.title,
-    required this.size,
-    super.key,
-    this.subtitle,
-    this.coverPath,
-    this.embeddedFromPath,
-    this.durationText,
-    this.playing = false,
-    this.onTap,
-    this.onLongPress,
-    this.menu,
-    this.focusId,
-  });
-
-  final String title;
-  final FushiCoverBlockSize size;
-  final String? subtitle;
-  final String? coverPath;
-
-  /// 没有 [coverPath] 时从这个音频文件取内嵌封面（本地曲目）。
-  final String? embeddedFromPath;
-  final String? durationText;
-  final bool playing;
-  final VoidCallback? onTap;
-  final VoidCallback? onLongPress;
-
-  /// 这首的动作菜单（与右键同一份）：[onLongPress] 为 null 时长按从色块处弹它。
-  final MusicItemMenu? menu;
-  final FushiFocusId? focusId;
-
-  static String? _nonEmpty(String? value) =>
-      value == null || value.isEmpty ? null : value;
-
-  @override
-  Widget build(BuildContext context) => FushiHoverLift(
-    scale: kMusicHoverLiftScale,
-    builder: (BuildContext context, bool _) => shelfCoverCard(
-      shape: fushiCoverBlockShape(context, size),
-      focusId: focusId,
-      onTap: onTap,
-      onLongPress:
-          onLongPress ??
-          switch (menu) {
-            final MusicItemMenu m => () => m.open(musicMenuAnchorOf(context)),
-            null => null,
-          },
-      child: MusicCoverTintSource(
-        coverPath: coverPath,
-        embeddedFromPath: embeddedFromPath,
-        builder: (BuildContext context, ImageProvider? tint) => FushiCoverBlock(
-          size: size,
-          art: FushiCoverBlockArt.square,
-          title: title,
-          subtitle: _nonEmpty(subtitle),
-          eyebrow: playing ? t.music_now_playing : null,
-          chip: _nonEmpty(durationText),
-          covers: <Widget>[
-            MusicCover(
-              coverPath: coverPath,
-              embeddedFromPath: embeddedFromPath,
-              borderRadius: BorderRadius.zero,
-            ),
-          ],
-          tintImage: tint,
-        ),
-      ),
-    ),
-  );
 }
 
 /// 一行曲目的外观件。见库注释。
@@ -518,7 +426,7 @@ class _MusicTrackRowSurfaceState extends State<MusicTrackRowSurface>
               curve: FushiMotion.standard,
               decoration: ShapeDecoration(
                 color: fill,
-                shape: shellShape(context, radius),
+                shape: shellShape(radius),
               ),
               child: ShellClip(
                 radius: radius,

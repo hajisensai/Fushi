@@ -15,17 +15,9 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/game_stream_session_opener.dart';
 import 'package:fushi/src/pages/implementations/game_stream_settings_sheet.dart';
 import 'package:fushi/src/second_screen/second_screen_host.dart';
-import 'package:fushi/src/pages/implementations/games_library_page.dart'
-    show galgamePlayTimeFigure;
 import 'package:fushi/src/pages/implementations/stat_shared.dart'
     show formatActivityRelativeTime;
-import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show ShellContentLayout;
-import 'package:fushi/src/utils/components/fushi_continue_blocks.dart';
-import 'package:fushi/src/utils/components/fushi_cover_block.dart';
-import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart';
 import 'package:fushi/src/utils/components/fushi_generated_cover.dart';
-import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart'
     show buildInterconnectDestination;
@@ -38,7 +30,6 @@ import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/galgame_poster_card.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
-import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_protocol.dart';
 import 'package:fushi_engine/sync/host_identity.dart' show HostIdentityBook;
@@ -547,14 +538,17 @@ class _GameStreamLibraryPageState extends State<GameStreamLibraryPage> {
     );
   }
 
-  /// 海报网格（封面网格布局）列宽：窄屏（手机竖屏）两到三列卡盒，宽屏放大卡盒
+  /// 海报网格列宽：窄屏（手机竖屏）两到三列卡盒，宽屏放大卡盒
   /// 而不是挤出很多列。
   static double _gridExtent(double width) => width >= 840 ? 220 : 180;
 
   /// [width] 是视口宽；网格段左右各让一个页边（[FushiSpacingTokens.page]）。卡高 =
-  /// 卡盒封面（1:1.6）+ 封面下文字块（[ShelfCardMeta.heightFor]），按
-  /// `MaxCrossAxisExtent` 同一列数公式复算卡宽（与本机游戏库同一套几何）。
-  SliverGridDelegate _gridDelegate(BuildContext context, double width) {
+  /// 卡盒封面（1:1.6）+ 封面下文字块（[ShelfCardMeta.heightFor]），列数与卡宽
+  /// 按 `MaxCrossAxisExtent` 同一公式算（与本机游戏库同一套几何）。
+  SliverGridDelegateWithFixedCrossAxisCount _gridDelegate(
+    BuildContext context,
+    double width,
+  ) {
     final bool wide = width >= 600;
     final double crossSpacing = wide ? 20 : 12;
     final double maxExtent = _gridExtent(width);
@@ -566,8 +560,8 @@ class _GameStreamLibraryPageState extends State<GameStreamLibraryPage> {
     );
     final double cardWidth =
         (available - (columns - 1) * crossSpacing) / columns;
-    return SliverGridDelegateWithMaxCrossAxisExtent(
-      maxCrossAxisExtent: maxExtent,
+    return SliverGridDelegateWithFixedCrossAxisCount(
+      crossAxisCount: columns,
       mainAxisSpacing: wide ? 24 : 16,
       crossAxisSpacing: crossSpacing,
       mainAxisExtent:
@@ -576,7 +570,7 @@ class _GameStreamLibraryPageState extends State<GameStreamLibraryPage> {
     );
   }
 
-  /// 首次加载主机列表时的骨架：与最终版面同轮廓（一行主机状态 + 一排色块），
+  /// 首次加载主机列表时的骨架：与最终版面同轮廓（一行主机状态 + 一行卡盒），
   /// 共享一层有界闪光。
   Widget _buildLoadingSkeleton(BuildContext context) {
     final double page = FushiDesignTokens.of(context).spacing.page;
@@ -589,29 +583,37 @@ class _GameStreamLibraryPageState extends State<GameStreamLibraryPage> {
           const SizedBox(height: 12),
           LayoutBuilder(
             builder: (BuildContext context, BoxConstraints c) =>
-                _blockSkeletonRow(gameStreamBlockColumns(c.maxWidth)),
+                _cardSkeletonRow(context, c.maxWidth + page * 2),
           ),
         ],
       ),
     );
   }
 
-  /// 一排色块骨架（主机正在连接时组内先放它，连上后整组换成真块）。
-  static Widget _blockSkeletonRow(int columns) {
+  /// 一行卡骨架（主机正在连接时组内先放它，连上后整组换成真卡）：与真卡同一份
+  /// 网格几何（[_gridDelegate]），[width] 是视口宽。
+  Widget _cardSkeletonRow(BuildContext context, double width) {
+    final SliverGridDelegateWithFixedCrossAxisCount grid = _gridDelegate(
+      context,
+      width,
+    );
     return SizedBox(
-      height: kFushiCoverBlockHeight,
+      height: grid.mainAxisExtent,
       child: Row(
         children: <Widget>[
-          for (int i = 0; i < columns; i++) ...<Widget>[
-            if (i > 0) const SizedBox(width: kFushiCoverBlockSpacing),
+          for (int i = 0; i < grid.crossAxisCount; i++) ...<Widget>[
+            if (i > 0) SizedBox(width: grid.crossAxisSpacing),
             Expanded(
-              child: FushiSkeleton(
-                borderRadius: BorderRadius.circular(
-                  fushiCoverBlockRadius(
-                    FushiCoverBlockSize.regular,
-                    kFushiCoverBlockHeight,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  const AspectRatio(
+                    aspectRatio: kShelfGameCaseAspectRatio,
+                    child: FushiSkeleton(),
                   ),
-                ),
+                  const SizedBox(height: 10),
+                  FushiSkeleton.line(widthFactor: 0.8),
+                ],
               ),
             ),
           ],
@@ -623,19 +625,17 @@ class _GameStreamLibraryPageState extends State<GameStreamLibraryPage> {
   /// 多主机结构（设计稿「游戏 · 串流」）：**每台主机一组**，组首是状态行（在线 ·
   /// n 款游戏 / 正在连接… / 被拒 / 版本过旧 …，异常时带「重试」或被拒时「打开
   /// 互联设置」），下面依次是远程启动关闭的提示、「正在串流」会话块（行尾「加入」）
-  /// 与这台主机的游戏块。连接中组内画骨架块；不可达 / 被拒 / 版本问题组内不画
-  /// 游戏块。只有**第一台在线主机**的首块加大（运行中优先，否则最近玩），其余组
-  /// 全是普通块。
+  /// 与这台主机的游戏卡。连接中组内画骨架卡；不可达 / 被拒 / 版本问题组内不画
+  /// 游戏卡。**第一台在线主机**把运行中的（没有则最近玩的）那款排到最前。
   Widget _buildBody(BuildContext context) {
     if (_hosts.isEmpty) return _buildNoHosts(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final double page = tokens.spacing.page;
-    final bool blocks = FushiContinueBlocks.active(context);
-    String? heroHostKey;
+    String? leadHostKey;
     for (final _StreamHost host in _hosts) {
       if (host.phase == _HostPhase.ready &&
           (host.library?.games.isNotEmpty ?? false)) {
-        heroHostKey = host.key;
+        leadHostKey = host.key;
         break;
       }
     }
@@ -643,7 +643,6 @@ class _GameStreamLibraryPageState extends State<GameStreamLibraryPage> {
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
         final double width = constraints.maxWidth;
-        final double inner = math.max(1, width - page * 2);
         int entrance = 0;
         final List<Widget> slivers = <Widget>[
           if (notice != null)
@@ -661,7 +660,7 @@ class _GameStreamLibraryPageState extends State<GameStreamLibraryPage> {
           final _StreamHost host = _hosts[h];
           final List<GameStreamLibraryGame> games = _orderedGames(
             host,
-            hero: host.key == heroHostKey,
+            leadFirst: host.key == leadHostKey,
           );
           final bool online = host.phase == _HostPhase.ready;
           final bool launchOff = online && host.library?.launchEnabled == false;
@@ -701,7 +700,7 @@ class _GameStreamLibraryPageState extends State<GameStreamLibraryPage> {
                 padding: EdgeInsets.fromLTRB(page, 12, page, 0),
                 sliver: SliverToBoxAdapter(
                   child: FushiSkeletonShimmer(
-                    child: _blockSkeletonRow(gameStreamBlockColumns(width)),
+                    child: _cardSkeletonRow(context, width),
                   ),
                 ),
               ),
@@ -723,49 +722,20 @@ class _GameStreamLibraryPageState extends State<GameStreamLibraryPage> {
             slivers.add(
               SliverPadding(
                 padding: EdgeInsets.fromLTRB(page, 12, page, 0),
-                sliver: blocks
-                    ? SliverFushiCoverBlocks(
-                        key: ValueKey<String>('game-stream-blocks-${host.key}'),
-                        // 第一台在线主机：首块占 2 列（× 2 行），其余等尺寸；其余
-                        // 主机：全等尺寸。列数 ≥900dp 4 / ≥600dp 3 / 更窄 2。
-                        layout: host.key == heroHostKey
-                            ? ShellContentLayout.collage
-                            : null,
-                        uniformAfterHero: true,
-                        // 列数按视口宽定档（设计稿的 900 / 600dp 断点说的是
-                        // 窗口宽），块宽按扣掉页边后的实际可用宽反推。
-                        targetWidth: gameStreamBlockTargetWidth(
-                          inner,
-                          columns: gameStreamBlockColumns(width),
-                        ),
-                        itemCount: games.length,
-                        itemBuilder:
-                            (
-                              BuildContext context,
-                              int index,
-                              FushiCoverBlockSize size,
-                            ) => _buildGameBlock(
-                              context,
-                              host,
-                              games[index],
-                              size,
-                              launchEnabled: !launchOff,
-                            ),
-                      )
-                    : SliverGrid.builder(
-                        gridDelegate: _gridDelegate(context, width),
-                        itemCount: games.length,
-                        // 首屏错峰进场（与本机游戏库同一套）；滚动带出的卡瞬间
-                        // 出现。
-                        itemBuilder: fushiStaggeredItemBuilder(
-                          (BuildContext context, int index) => _buildGameCard(
-                            context,
-                            host,
-                            games[index],
-                            launchEnabled: !launchOff,
-                          ),
-                        ),
-                      ),
+                sliver: SliverGrid.builder(
+                  gridDelegate: _gridDelegate(context, width),
+                  itemCount: games.length,
+                  // 首屏错峰进场（与本机游戏库同一套）；滚动带出的卡瞬间
+                  // 出现。
+                  itemBuilder: fushiStaggeredItemBuilder(
+                    (BuildContext context, int index) => _buildGameCard(
+                      context,
+                      host,
+                      games[index],
+                      launchEnabled: !launchOff,
+                    ),
+                  ),
+                ),
               ),
             );
           }
@@ -790,16 +760,16 @@ class _GameStreamLibraryPageState extends State<GameStreamLibraryPage> {
     );
   }
 
-  /// 组内游戏顺序：主机给的原序；[hero] 组把运行中的（没有则最近玩的）挪到最前，
-  /// 它就是加大的首块。
+  /// 组内游戏顺序：主机给的原序；[leadFirst] 组把运行中的（没有则最近玩的）挪到
+  /// 最前。
   static List<GameStreamLibraryGame> _orderedGames(
     _StreamHost host, {
-    required bool hero,
+    required bool leadFirst,
   }) {
     final List<GameStreamLibraryGame> games =
         host.library?.games ?? const <GameStreamLibraryGame>[];
-    if (!hero || games.length < 2) return games;
-    final int lead = gameStreamHeroIndex(games);
+    if (!leadFirst || games.length < 2) return games;
+    final int lead = gameStreamLeadIndex(games);
     if (lead <= 0) return games;
     return <GameStreamLibraryGame>[
       games[lead],
@@ -1039,56 +1009,7 @@ class _GameStreamLibraryPageState extends State<GameStreamLibraryPage> {
     return () => unawaited(_activateGame(host, game));
   }
 
-  /// 组内的一块（封面色块）：只用 [GameStreamLibraryGame] 的字段——标题、封面、
-  /// 时长（大数字）、最后游玩、是否运行；不放品牌 / 字数 / 进度。无封面按标题
-  /// 首字取色（[FushiCoverBlock] 的生成封面）。加大首块顶上 chip「运行中」、主
-  /// 按钮外观「▶ 加入」/「▶ 启动游戏」（远程启动关着且没在跑时不画按钮）。
-  Widget _buildGameBlock(
-    BuildContext context,
-    _StreamHost host,
-    GameStreamLibraryGame game,
-    FushiCoverBlockSize size, {
-    required bool launchEnabled,
-  }) {
-    final VoidCallback? onTap = _gameAction(
-      host,
-      game,
-      launchEnabled: launchEnabled,
-    );
-    final bool hero = size == FushiCoverBlockSize.hero;
-    // 加大首块的「运行中」已在顶上 chip 里，副行改说最近游玩，不重复。
-    final String subtitle = gameStreamGameSubtitle(
-      game,
-      launchEnabled: launchEnabled,
-      now: DateTime.now(),
-      runningInChip: hero,
-    );
-
-    final FushiCoverBlockAction? action = !hero
-        ? null
-        : game.running
-        ? FushiCoverBlockAction(
-            icon: FushiIcons.play,
-            label: t.game_stream_join_action,
-          )
-        : launchEnabled
-        ? FushiCoverBlockAction(icon: FushiIcons.play, label: t.game_launch)
-        : null;
-    return _StreamGameBlock(
-      key: GameStreamLibraryPage.gameCardKey(game.id),
-      focusId: FushiFocusId('game-stream-card-${host.key}-${game.id}'),
-      cacheKey: '${host.key}|${game.id}',
-      game: game,
-      size: size,
-      subtitle: subtitle,
-      eyebrow: hero && game.running ? t.game_stream_running : null,
-      action: action,
-      loadCover: () => host.client!.libraryCover(game.id),
-      onTap: onTap,
-    );
-  }
-
-  /// 封面网格布局（[ShellContentLayout.grid] / 墨水屏）下的卡盒海报卡：副行同
+  /// 组内的一张卡盒海报卡：副行同
   /// [gameStreamGameSubtitle]，点按语义同 [_gameAction]。
   Widget _buildGameCard(
     BuildContext context,
@@ -1121,25 +1042,9 @@ class _GameStreamLibraryPageState extends State<GameStreamLibraryPage> {
   }
 }
 
-/// 串流接收端游戏块的列数：≥900dp 4 列、≥600dp 3 列、更窄 2 列（设计稿「macOS /
-/// 平板宽屏」）。
-int gameStreamBlockColumns(double width) => width >= 900
-    ? 4
-    : width >= 600
-    ? 3
-    : 2;
-
-/// 让 [computeFushiCoverBlockPlan] 在可用宽 [width] 里恰好排出 [columns] 列（缺省
-/// = [gameStreamBlockColumns] 按 [width] 定档）的目标块宽（它按
-/// `round((宽 + 间距) / (目标 + 间距))` 定列数）。
-double gameStreamBlockTargetWidth(double width, {int? columns}) {
-  final int count = math.max(1, columns ?? gameStreamBlockColumns(width));
-  return math.max(1, (width - (count - 1) * kFushiCoverBlockSpacing) / count);
-}
-
-/// 加大首块取哪一款：运行中的优先，否则最近玩的；都没有（从没玩过、没在跑）时
+/// 排到最前的是哪一款：运行中的优先，否则最近玩的；都没有（从没玩过、没在跑）时
 /// 取第一款（-1 表示列表为空）。
-int gameStreamHeroIndex(List<GameStreamLibraryGame> games) {
+int gameStreamLeadIndex(List<GameStreamLibraryGame> games) {
   if (games.isEmpty) return -1;
   final int running = games.indexWhere((GameStreamLibraryGame g) => g.running);
   if (running >= 0) return running;
@@ -1157,19 +1062,13 @@ int gameStreamHeroIndex(List<GameStreamLibraryGame> games) {
 
 /// 游戏块 / 卡的副行：运行中 =「运行中」（决定点下去是加入）；远程启动关着且
 /// 没在跑 =「未运行 · 不可启动」；否则最近游玩的相对时间（没玩过时为空串）。
-///
-/// [runningInChip]：「运行中」已由加大首块顶上的 chip 说了，运行中的游戏副行就
-/// 退回最近游玩。
 String gameStreamGameSubtitle(
   GameStreamLibraryGame game, {
   required bool launchEnabled,
   required DateTime now,
-  bool runningInChip = false,
 }) {
-  if (game.running && !runningInChip) return t.game_stream_running;
-  if (!game.running && !launchEnabled) {
-    return t.game_stream_launch_unavailable;
-  }
+  if (game.running) return t.game_stream_running;
+  if (!launchEnabled) return t.game_stream_launch_unavailable;
   final int? lastPlayedAt = game.lastPlayedAt;
   if (lastPlayedAt == null) return '';
   return t.game_stream_last_played(
@@ -1198,95 +1097,6 @@ class _HostStatusRowSkeleton extends StatelessWidget {
           ),
         ),
       ],
-    );
-  }
-}
-
-/// 串流接收端的一块游戏色块：封面字节异步取（进程内缓存），取到后同时作色块
-/// 取色图源；没有封面 / 取不到就画按标题生成的封面。卡壳与本机游戏库色块同一套
-/// （[shelfCoverCard] + 悬停抬升 + 语义标签）；[onTap] 为 null（远程启动关着且
-/// 没在跑）时不可点，读屏照样读出「未运行 · 不可启动」。
-class _StreamGameBlock extends StatelessWidget {
-  const _StreamGameBlock({
-    required this.focusId,
-    required this.cacheKey,
-    required this.game,
-    required this.size,
-    required this.subtitle,
-    required this.loadCover,
-    required this.onTap,
-    this.eyebrow,
-    this.action,
-    super.key,
-  });
-
-  final FushiFocusId focusId;
-  final String cacheKey;
-  final GameStreamLibraryGame game;
-  final FushiCoverBlockSize size;
-  final String subtitle;
-  final String? eyebrow;
-  final FushiCoverBlockAction? action;
-  final Future<GameStreamLibraryCover?> Function() loadCover;
-  final VoidCallback? onTap;
-
-  Widget _block(Uint8List? bytes) {
-    final bool hasBytes = bytes != null && bytes.isNotEmpty;
-    return FushiCoverBlock(
-      size: size,
-      art: FushiCoverBlockArt.box,
-      title: game.title,
-      covers: hasBytes
-          ? <Widget>[
-              Image.memory(
-                bytes,
-                fit: BoxFit.cover,
-                gaplessPlayback: true,
-                cacheWidth: 512,
-                errorBuilder:
-                    (BuildContext context, Object error, StackTrace? _) =>
-                        FushiGeneratedCover(title: game.title),
-              ),
-            ]
-          : const <Widget>[],
-      tintImage: hasBytes ? MemoryImage(bytes) : null,
-      eyebrow: eyebrow,
-      subtitle: subtitle.isEmpty ? null : subtitle,
-      leadingIcon: game.running ? FushiIcons.play : null,
-      figure: galgamePlayTimeFigure(game.playSeconds),
-      action: action,
-      hoverEnabled: onTap != null,
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final Widget visual = game.hasCover
-        ? FutureBuilder<Uint8List?>(
-            future: _gameStreamCoverBytes(cacheKey, loadCover),
-            builder: (BuildContext context, AsyncSnapshot<Uint8List?> snap) =>
-                _block(snap.data),
-          )
-        : _block(null);
-    final Widget card = shelfCoverCard(
-      focusId: focusId,
-      onTap: onTap,
-      child: visual,
-    );
-    return Semantics(
-      label: <String>[
-        game.title,
-        ?eyebrow,
-        if (subtitle.isNotEmpty) subtitle,
-      ].join(' · '),
-      button: onTap != null,
-      child: MouseRegion(
-        cursor: onTap == null ? MouseCursor.defer : SystemMouseCursors.click,
-        child: FushiHoverLift(
-          enabled: onTap != null,
-          builder: (BuildContext _, bool _) => card,
-        ),
-      ),
     );
   }
 }
@@ -1392,7 +1202,7 @@ class _GameStreamCover extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    // 没有封面 / 取不到：按标题生成的封面（与色块同一个色相），不再是灰底图标。
+    // 没有封面 / 取不到：按标题生成的封面，不再是灰底图标。
     final Widget placeholder = FushiGeneratedCover(title: title);
     if (!hasCover) return placeholder;
     return FutureBuilder<Uint8List?>(

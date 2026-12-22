@@ -1,20 +1,18 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:material_ui/material_ui.dart' show TextDirection, TextStyle;
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/mining/galgame_library.dart';
 import 'package:fushi/src/mining/galgame_library_query.dart';
-import 'package:fushi/src/pages/implementations/games/galgame_home_blocks.dart';
 import 'package:fushi/src/pages/implementations/games/galgame_home_model.dart';
 import 'package:fushi/src/pages/implementations/games/galgame_item_menu.dart';
 import 'package:fushi/src/pages/implementations/games/galgame_library_view_request.dart';
 import 'package:fushi/src/utils/misc/reveal_in_file_manager.dart'
     show currentRevealHost;
 
-/// 游戏首页拼贴块的纯函数：网格排行、状态计数、平均通关文案、库页视图请求、
-/// 上下文菜单清单（与游戏库卡片同序同项）。
+/// 游戏首页的纯函数：状态计数、库页视图请求、上下文菜单清单（与游戏库卡片同序
+/// 同项）。
 void main() {
   // 纯函数测试不走 testWidgets，切 slang 语言要先有 binding（setLocale 会碰
   // WidgetsBinding.instance）。
@@ -30,37 +28,6 @@ void main() {
     playStatus: status,
   );
 
-  group('packGalgameHomeRows', () {
-    test('四列：首块 2 + 两个统计块一行，继续区一行，随机 + 时间线一行', () {
-      expect(
-        packGalgameHomeRows(<int>[2, 1, 1, 1, 1, 1, 1, 1, 3], 4),
-        <List<int>>[
-          <int>[0, 1, 2],
-          <int>[3, 4, 5, 6],
-          <int>[7, 8],
-        ],
-      );
-    });
-
-    test('放不下就换行，超过列数按列数算', () {
-      expect(packGalgameHomeRows(<int>[2, 1, 1, 2, 3], 2), <List<int>>[
-        <int>[0],
-        <int>[1, 2],
-        <int>[3],
-        <int>[4],
-      ]);
-    });
-
-    test('空输入返回空', () {
-      expect(packGalgameHomeRows(const <int>[], 4), isEmpty);
-    });
-  });
-
-  test('galgameHomeColumnsFor：960 起四列', () {
-    expect(galgameHomeColumnsFor(959), 2);
-    expect(galgameHomeColumnsFor(960), 4);
-  });
-
   test('countGalgamePlayStatuses：6 档都有键', () {
     final Map<GalgamePlayStatus, int> counts =
         countGalgamePlayStatuses(<GalgameEntry>[
@@ -72,14 +39,6 @@ void main() {
     expect(counts[GalgamePlayStatus.playing], 2);
     expect(counts[GalgamePlayStatus.dropped], 1);
     expect(counts[GalgamePlayStatus.unset], 0);
-  });
-
-  test('galgameAverageHoursLabel：只写文字，没有就不出现', () {
-    expect(galgameAverageHoursLabel(null), isNull);
-    expect(galgameAverageHoursLabel(0), isNull);
-    expect(galgameAverageHoursLabel(6.0), '6');
-    expect(galgameAverageHoursLabel(6.25), '6.3');
-    expect(galgameAverageHoursLabel(61.4), '61');
   });
 
   test('kGalgameHomeStatusOrder 覆盖全部 6 档且不重复', () {
@@ -159,26 +118,5 @@ void main() {
       <GalgameItemAction>[GalgameItemAction.remove],
     );
     expect(items.first.label, t.game_view_detail);
-  });
-
-  group('GalgameHeroMetrics.buttonStartFor', () {
-    GalgameHeroMetrics metrics(double width) => GalgameHeroMetrics.compute(
-      base: const TextStyle(fontSize: 14),
-      direction: TextDirection.ltr,
-      width: width,
-      title: 'Game',
-      hasHours: false,
-      hasAverage: false,
-    );
-
-    test('窄屏：封面底边在按钮行之上，按钮行从封面起始边排起（保住 48dp 命中区）', () {
-      final GalgameHeroMetrics m = metrics(328);
-      expect(m.buttonStartFor(m.height), m.artStart);
-    });
-
-    test('桌面宽块：封面压到按钮行高度，按钮行与文字列对齐', () {
-      final GalgameHeroMetrics m = metrics(600);
-      expect(m.buttonStartFor(m.height), m.textStart);
-    });
   });
 }

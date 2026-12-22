@@ -79,7 +79,5 @@
   "theme_section_audiobook": "有声书",
   "theme_section_fine_tune": "微调派生色",
   "theme_section_reader": "阅读器",
-  "theme_smooth_corners": "平滑圆角",
-  "theme_smooth_corners_hint": "连续曲率圆角，像应用图标那样",
   "theme_tonal_palette": "色阶"
 }

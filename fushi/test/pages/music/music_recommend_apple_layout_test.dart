@@ -20,8 +20,6 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/pages/implementations/music/apple/apple_music_recommend_widgets.dart';
-import 'package:fushi/src/pages/implementations/music/music_collection_view.dart'
-    show MusicCollectionBlock;
 import 'package:fushi/src/pages/implementations/music/music_cover.dart'
     show MusicCoverTintSource;
 import 'package:fushi/src/pages/implementations/music/music_plugin_pages.dart';
@@ -296,7 +294,7 @@ void main() {
   Widget all({MusicRecommendRefreshHandle? handle}) => MusicPluginRecommendView(
     sources: <MusicPluginManifest>[ma, mb],
     refreshHandle: handle,
-    trailing: (bool _) => const <Widget>[],
+    trailing: const <Widget>[],
   );
 
   Widget single() => MusicPluginRecommendView(
@@ -532,16 +530,13 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
 
-    testWidgets('M3E：最近播放色块仍按封面取色', (WidgetTester tester) async {
+    testWidgets('M3E：最近播放的快捷格按封面取色', (WidgetTester tester) async {
       await seedRecent();
       await pump(tester, all(), glass: false, platform: TargetPlatform.android);
       final Finder tile = key(recentKey);
       expect(tile, findsOneWidget);
-      // 推荐页里的「最近播放」是色块（MusicCollectionBlock），底色经
-      // MusicCoverTintSource 从封面取。
-      expect(tester.widget(tile), isA<MusicCollectionBlock>());
       expect(
-        find.descendant(of: tile, matching: find.byType(MusicCoverTintSource)),
+        find.descendant(of: tile, matching: find.byType(FushiCoverTint)),
         findsOneWidget,
       );
       await tester.pumpWidget(const SizedBox.shrink());

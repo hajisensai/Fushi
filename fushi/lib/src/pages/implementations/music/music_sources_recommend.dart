@@ -35,10 +35,6 @@ import 'package:fushi/src/pages/implementations/music/music_track_row_surface.da
     show MusicSectionActionKind, musicSectionAction;
 import 'package:fushi/src/pages/shared/library_section_tabs.dart';
 import 'package:fushi/src/utils/components/library_section_tab.dart';
-import 'package:fushi/src/utils/components/fushi_cover_block.dart'
-    show FushiCoverBlockSize;
-import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
-    show kFushiCoverBlockHeight;
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -173,7 +169,7 @@ class MusicSourcesRecommendView extends ConsumerStatefulWidget {
   /// 非 null = 来源选择由宿主持有并画在页头大字行里（[musicRecommendSourceTabs]）：
   /// 本页不再画自己的 chip 行，选中值读 [selectedSource]、改动经它回报（「查看全部」
   /// 切到某来源也走它）。null = 本页自持选中值、自己画 chip 行（墨水屏 /
-  /// 独立挂载；两种库页布局下都由宿主持有）。
+  /// 独立挂载）。
   final ValueChanged<String?>? onSelectSource;
 
   /// 宿主持有时的选中来源 key；null = 全部。
@@ -338,7 +334,7 @@ class _MusicSourcesRecommendViewState
         sources: _plugins,
         leading: widget.leading,
         refreshHandle: widget.refreshHandle,
-        trailing: (bool sliver) => <Widget>[
+        trailing: <Widget>[
           for (final MusicOnlineSource o in widget.sources)
             if (o is MusicServerOnlineSource)
               _ServerShelf(
@@ -348,7 +344,6 @@ class _MusicSourcesRecommendViewState
                 ),
                 browser: o.browser,
                 onViewAll: () => _select(o.key),
-                sliver: sliver,
               ),
         ],
       ),
@@ -386,15 +381,10 @@ class _ServerShelf extends StatefulWidget {
     super.key,
     required this.browser,
     required this.onViewAll,
-    this.sliver = false,
   });
 
   final MusicServerBrowser browser;
   final VoidCallback onViewAll;
-
-  /// true：推荐页是色块版式（[musicRecommendPosterMode]），build 出 sliver，专辑排成
-  /// 封面色块；false：原横排，build 出盒子。
-  final bool sliver;
 
   @override
   State<_ServerShelf> createState() => _ServerShelfState();
@@ -433,54 +423,6 @@ class _ServerShelfState extends State<_ServerShelf> {
       ),
     ],
   );
-
-  /// 色块版式：段标题 + 前 [kMusicRecommendShelfRows] 行专辑封面色块（与曲库网格里
-  /// 混排的服务器专辑同一张卡 [MusicServerAlbumBlockCard]）；加载 / 出错占一块的高。
-  Widget _buildSliver(BuildContext context) {
-    Widget placeholder(Widget child) => SliverToBoxAdapter(
-      child: SizedBox(height: kFushiCoverBlockHeight, child: child),
-    );
-    return SliverMainAxisGroup(
-      slivers: <Widget>[
-        SliverToBoxAdapter(
-          child: FushiStaggeredEntrance(index: 0, child: _header()),
-        ),
-        FutureBuilder<MusicServerPage<MusicServerAlbum>>(
-          future: _page,
-          builder:
-              (
-                BuildContext context,
-                AsyncSnapshot<MusicServerPage<MusicServerAlbum>> snap,
-              ) {
-                if (snap.hasError) {
-                  return placeholder(
-                    musicBrowseErrorView(context, snap.error!, _retry),
-                  );
-                }
-                final List<MusicServerAlbum>? albums = snap.data?.items
-                    .take(_limit)
-                    .toList();
-                if (albums == null) {
-                  return placeholder(const FushiLoadingView());
-                }
-                return SliverMusicRecommendBlocks(
-                  itemCount: albums.length,
-                  itemBuilder:
-                      (BuildContext context, int i, FushiCoverBlockSize size) =>
-                          MusicServerAlbumBlockCard(
-                            key: ValueKey<String>(
-                              'music-recommend-album-${albums[i].id}',
-                            ),
-                            browser: widget.browser,
-                            album: albums[i],
-                            size: size,
-                          ),
-                );
-              },
-        ),
-      ],
-    );
-  }
 
   /// Cupertino（方案 A）：「<服务器名> ›」段头（点标题切到该来源胶囊）+ 平封面
   /// 货架；加载 / 出错占一排的高。
@@ -587,7 +529,6 @@ class _ServerShelfState extends State<_ServerShelf> {
   );
 
   Widget _buildMaterial(BuildContext context) {
-    if (widget.sliver) return _buildSliver(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final double height =
         _cardWidth / kShelfAlbumAspectRatio + ShelfCardMeta.heightFor(context);

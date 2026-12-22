@@ -1,14 +1,15 @@
-/// 音乐列表 / 网格类视图的「色块 / 列表」两种样式的通用件（2026-11-13 用户：「专辑
-/// 好像都没有两种布局，一种卡片一种列表」「艺人也是」「全部都用上」）：
+/// 音乐列表 / 网格类视图的「网格 / 列表」两种样式的通用件（2026-11-13 用户：「专辑
+/// 好像都没有两种布局，一种卡片一种列表」）：
 ///
 /// - [MusicViewStyleBuilder]：读这一类视图（[MusicViewKind]）当前的样式并跟着切换
 ///   重建；墨水屏（非重设计外壳）恒给调用页的原有画法，不出切换键；
 /// - [musicViewStyleToggle] / [musicViewStyleToggleButton]：页头动作组里的切换键，
-///   图标与文案是「点了会换成的那一种」；
-/// - [MusicStyledCollection]：同一份条目按样式排成封面色块（封面网格布局下是调用页
-///   原有的封面网格卡）或单列行，惰性构建、错峰进场；
-/// - [MusicCollectionBlock] / [MusicCollectionRow]：专辑 / 艺人 / 歌单通用的封面色块
-///   与单列行（行基于 [MusicTrackRowSurface]：悬停 / 焦点 / 按下铺封面取色底）。
+///   图标与文案是「点了会换成的那一种」。只有带封面网格卡的视图（专辑、来源歌单）
+///   才给；曲目、艺人、本地歌单恒为单列行；
+/// - [MusicStyledCollection]：同一份条目按样式排成封面网格卡或单列行，惰性构建、
+///   错峰进场；
+/// - [MusicCollectionRow]：专辑 / 艺人 / 歌单通用的单列行（基于
+///   [MusicTrackRowSurface]：悬停 / 焦点 / 按下铺封面取色底）。
 ///
 /// 记忆本身（按种类分键持久化）在 `media/music/music_view_style.dart`。本文件不接
 /// AppModel（不进 import 大环）。
@@ -26,32 +27,16 @@ import 'package:fushi/src/models/library_grid_columns.dart'
 import 'package:fushi/src/pages/implementations/library_layout/library_grid_size_class.dart';
 import 'package:fushi/src/pages/implementations/library_layout/library_grid_zoom.dart';
 import 'package:fushi/src/pages/implementations/music/music_cover.dart'
-    show
-        MusicCover,
-        MusicCoverTintSource,
-        kMusicHoverLiftScale,
-        musicHasCoverSource,
-        musicMaterialCover;
+    show MusicCover, musicMaterialCover;
 import 'package:fushi/src/pages/implementations/music/music_track_row_surface.dart'
     show MusicTrackRowSurface;
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show ShellContentLayout, shellContentLayoutOf, shellRedesignActive;
-import 'package:fushi/src/utils/components/fushi_cover_block.dart'
-    show
-        FushiCoverBlock,
-        FushiCoverBlockArt,
-        FushiCoverBlockSize,
-        fushiCoverBlockShape;
-import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
-    show FushiCoverBlockItemBuilder, SliverFushiCoverBlocks;
+    show shellRedesignActive;
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
     show FushiToolbarItem;
-import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
-import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
-    show shelfCoverCard;
 import 'package:fushi/src/utils/components/shelf_cover_material.dart'
     show ShelfCoverMaterial, ShelfCoverMaterialScope;
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -72,20 +57,6 @@ MusicViewStyle musicViewStyleOf(
 ) => musicViewStyleSwitchable(context)
     ? MusicViewStyleStore.instance.effective(kind, fallback)
     : fallback;
-
-/// [style] 在本页是否真排成封面色块（`FushiCoverBlocks` / `SliverFushiCoverBlocks`
-/// 那套大字色块）：色块样式、重设计外壳生效、且库页布局不是封面网格。
-///
-/// 封面网格（[ShellContentLayout.grid]，设置里的「封面网格（原来的）」；墨水屏恒为
-/// 它）保留原有画法，色块排布本身也不接这一档（`fushi_cover_block_layout.dart`
-/// 文件头：「[ShellContentLayout.grid] 不走这里——调用点保留原封面网格」）：有原有
-/// 封面网格卡的视图（专辑、来源歌单）排网格卡（[MusicStyledCollection.gridCardBuilder]
-/// 等），没有的（曲目、艺人、本地歌单——改版前都是单列行）排单列行。所有「色块还是
-/// 行」的分流都经这一处，不在各页各写一遍判据。
-bool musicCoverBlocksActive(BuildContext context, MusicViewStyle style) =>
-    style == MusicViewStyle.blocks &&
-    musicViewStyleSwitchable(context) &&
-    shellContentLayoutOf(context) != ShellContentLayout.grid;
 
 /// 读 [kind] 当前的样式并跟着切换重建。[fallback] 是调用页的原有画法：用户没选过
 /// 时用它；墨水屏恒用它。
@@ -203,102 +174,6 @@ class MusicAvatar extends StatelessWidget {
   }
 }
 
-/// 专辑 / 艺人 / 歌单的封面色块（重设计外壳「色块」样式）：方形专辑摆法、封面取色
-/// 底、标题水印大字；与曲库专辑色块卡同一套外壳（[FushiHoverLift] + 卡壳点按 /
-/// 长按 / 右键 / 焦点）。[circular] 的封面画成圆形头像（艺人）。
-class MusicCollectionBlock extends StatelessWidget {
-  const MusicCollectionBlock({
-    required this.title,
-    required this.size,
-    super.key,
-    this.subtitle,
-    this.coverPath,
-    this.embeddedFromPath,
-    this.circular = false,
-    this.eyebrow,
-    this.chip,
-    this.leadingIcon,
-    this.trailing,
-    this.metaKey,
-    this.focusId,
-    this.onTap,
-    this.onLongPress,
-    this.onSecondaryTap,
-    this.disc,
-  });
-
-  final String title;
-  final FushiCoverBlockSize size;
-
-  /// 专辑真实的盘面扫描图（[FushiCoverBlock.disc]）；没有盘面图就别给。
-  final Widget? disc;
-  final String? subtitle;
-  final String? coverPath;
-
-  /// 没有 [coverPath] 时从这个音频文件取内嵌封面（本地专辑）。
-  final String? embeddedFromPath;
-  final bool circular;
-  final String? eyebrow;
-  final String? chip;
-  final IconData? leadingIcon;
-  final Widget? trailing;
-  final Key? metaKey;
-  final FushiFocusId? focusId;
-  final VoidCallback? onTap;
-  final VoidCallback? onLongPress;
-  final VoidCallback? onSecondaryTap;
-
-  static String? _nonEmpty(String? value) =>
-      value == null || value.isEmpty ? null : value;
-
-  @override
-  Widget build(BuildContext context) => FushiHoverLift(
-    scale: kMusicHoverLiftScale,
-    builder: (BuildContext context, bool _) => shelfCoverCard(
-      shape: fushiCoverBlockShape(context, size),
-      focusId: focusId,
-      onTap: onTap,
-      onLongPress: onLongPress,
-      onSecondaryTap: onSecondaryTap,
-      child: MusicCoverTintSource(
-        coverPath: coverPath,
-        embeddedFromPath: embeddedFromPath,
-        builder: (BuildContext context, ImageProvider? tint) => FushiCoverBlock(
-          size: size,
-          art: FushiCoverBlockArt.square,
-          metaKey: metaKey,
-          title: title,
-          subtitle: _nonEmpty(subtitle),
-          eyebrow: eyebrow,
-          chip: _nonEmpty(chip),
-          leadingIcon: leadingIcon,
-          trailing: trailing,
-          disc: circular ? null : disc,
-          // 没有封面来源：不放音符 / 人像占位，交给色块画按标题生成的封面
-          // （与块底同一色相，设计稿 M2）。
-          covers: !musicHasCoverSource(coverPath, embeddedFromPath)
-              ? const <Widget>[]
-              : <Widget>[
-                  if (circular)
-                    MusicAvatar(
-                      coverPath: coverPath,
-                      embeddedFromPath: embeddedFromPath,
-                    )
-                  else
-                    MusicCover(
-                      coverPath: coverPath,
-                      embeddedFromPath: embeddedFromPath,
-                      borderRadius: BorderRadius.zero,
-                      title: title,
-                    ),
-                ],
-          tintImage: tint,
-        ),
-      ),
-    ),
-  );
-}
-
 /// 专辑 / 艺人 / 歌单的单列行（「列表」样式）：基于 [MusicTrackRowSurface]——悬停 /
 /// 键盘焦点 / 按下整条铺封面取色底、小封面抬起偏转。起始侧是方形封面（专辑 /
 /// 歌单）或圆形头像（[circular]，艺人）；副行由调用方拼好（专辑：艺人 · 年份 ·
@@ -368,18 +243,16 @@ class MusicCollectionRow extends StatelessWidget {
   );
 }
 
-/// 封面网格布局下的网格几何（[MusicStyledCollection.gridDelegate]）：[width] 是滚动
-/// 视口宽（含左右页边）。
+/// 封面网格的几何（[MusicStyledCollection.gridDelegate]）：[width] 是滚动视口宽
+/// （含左右页边）。
 typedef MusicGridDelegateBuilder =
     SliverGridDelegate Function(BuildContext context, double width);
 
-/// 同一份条目按 [style] 排成封面色块 / 单列行的滚动视图：
+/// 同一份条目按 [style] 排成封面网格 / 单列行的滚动视图：
 ///
 /// - [MusicViewStyle.list]：单列行（[rowBuilder]），惰性、错峰进场；
-/// - [MusicViewStyle.blocks]：库页布局是封面网格（[ShellContentLayout.grid]，含
-///   墨水屏）时保留原有画法——调用页有原有封面网格卡（[gridCardBuilder] +
-///   [gridDelegate]）排网格卡，没有就排单列行（[rowBuilder]）；其余布局排封面色块
-///   （[SliverFushiCoverBlocks]，判据见 [musicCoverBlocksActive]）。
+/// - [MusicViewStyle.blocks]：封面网格卡（[gridCardBuilder] + [gridDelegate]）；
+///   没给网格卡的视图排单列行。
 ///
 /// [header] 排在条目前、随列表一起滚（详情页的头部色块），与条目隔 [headerGap]；
 /// [footer] 排在最后（分页加载的转圈）。[shrinkWrap] 时不自己滚（嵌在外层滚动里）。
@@ -390,7 +263,6 @@ class MusicStyledCollection extends StatelessWidget {
     required this.style,
     required this.itemCount,
     required this.rowBuilder,
-    required this.blockBuilder,
     super.key,
     this.gridCardBuilder,
     this.gridDelegate,
@@ -412,17 +284,16 @@ class MusicStyledCollection extends StatelessWidget {
   final MusicViewStyle style;
   final int itemCount;
   final IndexedWidgetBuilder rowBuilder;
-  final FushiCoverBlockItemBuilder blockBuilder;
 
-  /// 封面网格布局下的原有网格卡；null = 网格布局下排单列行（[rowBuilder]）。
+  /// 封面网格卡；null = 恒排单列行（[rowBuilder]）。
   final IndexedWidgetBuilder? gridCardBuilder;
   final MusicGridDelegateBuilder? gridDelegate;
 
-  /// 原有网格卡的封面材质（专辑 = 方形「唱片」）。
+  /// 网格卡的封面材质（专辑 = 方形「唱片」）。
   final ShelfCoverMaterial? gridMaterial;
 
   /// [MusicViewStyle.wide] 的 4:3 宽封面卡与它的网格几何；两者都给才认 wide，
-  /// 没给（该视图种类没有宽卡片）时 wide 退回单列行。宽卡片不分库页布局，一律排网格。
+  /// 没给（该视图种类没有宽卡片）时 wide 退回单列行。
   final IndexedWidgetBuilder? wideCardBuilder;
   final MusicGridDelegateBuilder? wideDelegate;
   final EdgeInsetsGeometry padding;
@@ -443,11 +314,10 @@ class MusicStyledCollection extends StatelessWidget {
   /// 写回「每行数量」（null = 自动）。
   final ValueChanged<int?>? onGridColumnsChanged;
 
-  bool _useGridCards(BuildContext context) =>
+  bool get _useGridCards =>
       style == MusicViewStyle.blocks &&
       gridCardBuilder != null &&
-      gridDelegate != null &&
-      shellContentLayoutOf(context) == ShellContentLayout.grid;
+      gridDelegate != null;
 
   bool get _useWideCards =>
       style == MusicViewStyle.wide &&
@@ -464,7 +334,7 @@ class MusicStyledCollection extends StatelessWidget {
         ),
       );
     }
-    if (!_useGridCards(context) && !musicCoverBlocksActive(context, style)) {
+    if (!_useGridCards) {
       return SliverList(
         delegate: SliverChildBuilderDelegate(
           fushiStaggeredItemBuilder(rowBuilder),
@@ -472,27 +342,17 @@ class MusicStyledCollection extends StatelessWidget {
         ),
       );
     }
-    if (_useGridCards(context)) {
-      final Widget grid = SliverGrid(
-        gridDelegate: gridDelegate!(context, viewportWidth),
-        delegate: SliverChildBuilderDelegate(
-          fushiStaggeredItemBuilder(gridCardBuilder!),
-          childCount: itemCount,
-        ),
-      );
-      final ShelfCoverMaterial? material = gridMaterial;
-      return material == null
-          ? grid
-          : ShelfCoverMaterialScope(material: material, child: grid);
-    }
-    // 跟库页布局走，与书架 / 视频 / 游戏同一套（用户 11-21 拍板，撤回 11-20 的
-    // 「音乐一律等尺寸」）：拼贴 = 首块加大、旁边叠半高卡。有盘面图的专辑在各档块上
-    // 照样画唱片。
-    return SliverFushiCoverBlocks(
-      layout: shellContentLayoutOf(context),
-      itemCount: itemCount,
-      itemBuilder: blockBuilder,
+    final Widget grid = SliverGrid(
+      gridDelegate: gridDelegate!(context, viewportWidth),
+      delegate: SliverChildBuilderDelegate(
+        fushiStaggeredItemBuilder(gridCardBuilder!),
+        childCount: itemCount,
+      ),
     );
+    final ShelfCoverMaterial? material = gridMaterial;
+    return material == null
+        ? grid
+        : ShelfCoverMaterialScope(material: material, child: grid);
   }
 
   Widget _scroll(BuildContext context, double viewportWidth) {
@@ -533,7 +393,7 @@ class MusicStyledCollection extends StatelessWidget {
             builder: (BuildContext context, BoxConstraints c) =>
                 _scroll(context, c.maxWidth),
           )
-        : _useGridCards(context)
+        : _useGridCards
         ? LayoutBuilder(
             builder: (BuildContext context, BoxConstraints c) =>
                 _zoomable(context, c.maxWidth, _scroll(context, c.maxWidth)),

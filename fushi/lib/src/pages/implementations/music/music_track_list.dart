@@ -31,9 +31,6 @@ import 'package:fushi/src/pages/implementations/music/music_server_pages.dart'
 import 'package:fushi/src/pages/implementations/music/music_track_actions.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_detail_page.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_row_surface.dart';
-import 'package:fushi/src/pages/implementations/music/music_collection_view.dart';
-import 'package:fushi/src/utils/components/fushi_cover_block.dart'
-    show FushiCoverBlockSize;
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
     show FushiChromeReveal, FushiToolbarItem;
 import 'package:fushi/src/utils/components/fushi_bottom_action_bar.dart';
@@ -279,7 +276,6 @@ class MusicTrackList extends ConsumerStatefulWidget {
     this.showTrackNumbers = false,
     this.header,
     this.leading,
-    this.style = MusicViewStyle.list,
   }) : _tracks = tracks,
        _entries = null,
        playlist = null,
@@ -297,7 +293,6 @@ class MusicTrackList extends ConsumerStatefulWidget {
     this.source,
     this.header,
     this.leading,
-    this.style = MusicViewStyle.list,
   }) : _entries = entries,
        _tracks = null;
 
@@ -335,10 +330,6 @@ class MusicTrackList extends ConsumerStatefulWidget {
   /// 排在最前、随列表一起滚的一块（曲库「歌曲」分区的「继续收听」，自带与下方
   /// 内容的间距）。与 [header] 不同，不让出外壳页头高度；[shrinkWrap] 时不画。
   final Widget? leading;
-
-  /// 曲目排成单列曲目行（缺省）或多列封面色块（[MusicTrackBlock]，重设计外壳下）。
-  /// 可重排的歌单恒为单列行（拖拽把手只在行上）。
-  final MusicViewStyle style;
 
   @override
   ConsumerState<MusicTrackList> createState() => _MusicTrackListState();
@@ -705,35 +696,6 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList>
     }
     final Widget? header = shrinkWrap ? null : widget.header;
     final Widget? leading = shrinkWrap ? null : widget.leading;
-    if (musicCoverBlocksActive(buildContext, widget.style)) {
-      return _withSelection(
-        MusicStyledCollection(
-          style: MusicViewStyle.blocks,
-          itemCount: entries.length,
-          shrinkWrap: shrinkWrap,
-          padding: shrinkWrap
-              ? EdgeInsets.zero
-              : withBottomSafeInset(
-                  buildContext,
-                  EdgeInsets.fromLTRB(
-                    tokens.spacing.page,
-                    (header == null
-                            ? 0
-                            : MediaQuery.paddingOf(buildContext).top) +
-                        tokens.spacing.gap,
-                    tokens.spacing.page,
-                    tokens.spacing.section,
-                  ),
-                ),
-          leading: leading,
-          header: header,
-          headerGap: musicDetailHeroGap(buildContext, tokens.spacing.gap),
-          rowBuilder: (BuildContext c, int i) => _row(c, i, mode),
-          blockBuilder: (BuildContext c, int i, FushiCoverBlockSize size) =>
-              _block(c, i, size, mode),
-        ),
-      );
-    }
     final int lead = (leading == null ? 0 : 1) + (header == null ? 0 : 1);
     return _withSelection(
       FushiEntranceScope(
@@ -1058,122 +1020,6 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList>
     );
   }
 
-  /// 色块样式的一格（[MusicTrackBlock]）：点按 / 右键菜单 / 长按（本地曲目 = 曲目
-  /// 详情）与行同一套，副行是歌手（远程曲目再跟来源名），底行 chip 是时长 / 剩余。
-  Widget _block(
-    BuildContext c,
-    int i,
-    FushiCoverBlockSize size,
-    MusicResumeMode mode,
-  ) => _selectableBlock(i, _blockBody(c, i, size, mode));
-
-  /// 多选态的色块：右上角压勾选圈（不吃指针，点按仍走色块自己的 onTap）。
-  Widget _selectableBlock(int i, Widget block) {
-    if (!_selecting) return block;
-    return Stack(
-      children: <Widget>[
-        block,
-        PositionedDirectional(
-          top: 0,
-          end: 0,
-          child: IgnorePointer(child: _check(i, _isSelected(i))),
-        ),
-      ],
-    );
-  }
-
-  Widget _blockBody(
-    BuildContext c,
-    int i,
-    FushiCoverBlockSize size,
-    MusicResumeMode mode,
-  ) {
-    void play() => _play(i);
-    void tap() => _tapRow(i, play);
-    switch (entries[i]) {
-      case MusicLocalEntry(:final MusicTrackRow track):
-        final Duration? resume = musicTrackResumeOf(
-          track,
-          _resume[track.trackUid],
-          mode,
-        );
-        final MusicItemMenu menu = musicLocalTrackMenu(
-          c,
-          track,
-          album: _albumOf(track),
-          trackPathOf: _trackPathOf,
-          onPlay: play,
-          extra: _rowExtras(i),
-        );
-        return menu.contextMenu(
-          child: _surfaceRow(
-            i,
-            (bool playing) => MusicTrackBlock(
-              key: ValueKey<String>(_rowKey('music-track', i, track.trackUid)),
-              size: size,
-              title: track.title,
-              subtitle: track.artistCredit ?? t.music_artist_unknown,
-              coverPath: entries[i]
-                  .playItem(widget.albums, trackPathOf: _trackPathOf)
-                  ?.coverPath,
-              embeddedFromPath: rootRegistry.localPathOrEmpty(track.path),
-              durationText: musicTrackTimeLabel(track.durationMs, resume),
-              playing: playing,
-              onTap: tap,
-              // 多选态长按 = 勾选；平时长按弹菜单（详情 / 多选 / 从歌单移除…都在里面）。
-              onLongPress: _selecting ? tap : null,
-              menu: menu,
-            ),
-          ),
-        );
-      case final MusicRemoteEntry entry:
-        final MusicRemoteTrackRow track = entry.track;
-        final bool available = entry.available;
-        final MusicResumePointRow? point = _resume[track.trackUid];
-        final Duration? resume = point == null
-            ? null
-            : musicResumeDisplayStart(
-                mode: mode,
-                savedPositionMs: point.positionMs,
-                durationMs: track.durationMs ?? point.durationMs,
-              );
-        final MusicItemMenu menu = musicRemoteEntryMenu(
-          c,
-          entry,
-          onPlay: play,
-          extra: _rowExtras(i),
-        );
-        return menu.contextMenu(
-          // 服务器在这台设备上没配：格子留着（可移出 / 整理歌单），点了不起播、减淡。
-          child: Opacity(
-            opacity: available ? 1 : 0.5,
-            child: _surfaceRow(
-              i,
-              (bool playing) => MusicTrackBlock(
-                key: ValueKey<String>(
-                  _rowKey('music-track', i, track.trackUid),
-                ),
-                size: size,
-                title: track.title,
-                subtitle: <String>[
-                  track.artist ?? t.music_artist_unknown,
-                  musicRemoteSourceLabel(entry),
-                ].join(' · '),
-                coverPath: entry.coverUrl,
-                durationText: musicTrackTimeLabel(track.durationMs, resume),
-                playing: playing,
-                onTap: available || _selecting
-                    ? () => _tapRow(i, available ? play : () {})
-                    : null,
-                onLongPress: _selecting ? tap : null,
-                menu: menu,
-              ),
-            ),
-          ),
-        );
-    }
-  }
-
   /// 多选态行尾的勾选圈（key `music-track-check-<行 key>`，测试按它认选中态）。
   Widget _check(int i, bool selected) => MusicSelectionCheck(
     key: ValueKey<String>(_rowKey('music-track-check', i, entries[i].trackUid)),
@@ -1312,14 +1158,7 @@ class MusicTrackListPage extends StatelessWidget {
   final Map<String, MusicAlbumRow> albums;
 
   @override
-  Widget build(BuildContext context) => MusicViewStyleBuilder(
-    kind: MusicViewKind.tracks,
-    fallback: MusicViewStyle.list,
-    builder: _buildPage,
-  );
-
-  /// [style]：曲目排成单列曲目行（原有）或多列封面色块。
-  Widget _buildPage(BuildContext context, MusicViewStyle style) {
+  Widget build(BuildContext context) {
     // 重设计外壳：页头大字外壳 + 列表最前一块艺人色块（艺人没有图，色块颜色由
     // 名字折叠出色相，水印大字 = 艺人名）；墨水屏照旧是悬浮顶栏 + 纯列表。
     final bool redesign = shellRedesignActive(context);
@@ -1327,15 +1166,10 @@ class MusicTrackListPage extends StatelessWidget {
       context,
       title: title,
       titleInBody: redesign,
-      actions: <FushiToolbarItem>[
-        if (musicViewStyleSwitchable(context))
-          musicViewStyleToggle(MusicViewKind.tracks, style),
-      ],
       body: (BuildContext context) => MusicTrackList(
         tracks: tracks,
         albums: albums,
         context: MusicQueueContext.mixed,
-        style: style,
         header: redesign
             ? MusicDetailHero(
                 title: title,

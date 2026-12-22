@@ -4151,7 +4151,6 @@ class FushiPageHeader extends StatelessWidget {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 // 玻璃设计系统：GlassLargeTitle 的大标题观感（更重、略收字距）。
-                // 根页大标题叠上用户的页面标题样式（拍板台 DN2p82rNPg）。
                 style: fushiPageTitleTextStyle(
                   context,
                   isGlassDesign(context)
@@ -5159,8 +5158,6 @@ Widget? fushiAppleNavLeading(Widget? leading) {
 ///
 /// iOS 27 / macOS 27：移动 17 / 桌面 15 semibold（[fushiAppleInlineTitleStyle]，
 /// macOS 工具栏标题不再用 20 bold 的窗口大字）。
-///
-/// 它是推出页的页名，叠上用户的页面标题样式（拍板台 DN2p82rNPg）。
 TextStyle fushiAppleNavTitleStyle(BuildContext context) =>
     fushiPageTitleTextStyle(context, fushiAppleInlineTitleStyle(context));
 

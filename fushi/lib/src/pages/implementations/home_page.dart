@@ -125,8 +125,6 @@ import 'package:fushi/src/pages/implementations/video_discovery_detail_page.dart
 import 'package:fushi/src/pages/implementations/video_discovery_page.dart'
     show VideoDiscoveryController;
 import 'package:fushi/src/pages/implementations/video_library_shell.dart';
-import 'package:fushi/src/pages/implementations/shell_layout_choice_dialog.dart'
-    show maybeShowShellLayoutChoice;
 import 'package:fushi/src/pages/implementations/browse_moved_notice.dart'
     show maybeShowBrowseMovedNotice;
 import 'package:fushi/src/profile/combo/combo_migration_report_dialog.dart'
@@ -739,15 +737,6 @@ class _HomePageState extends BasePageState<HomePage>
           ),
         );
         await appModel.prefsRepo.setOnboardingCompleted(value: true);
-      }
-
-      // 「选一种库页布局」（G1）：升级上来、从没选过库页布局的老用户弹一次（新安装
-      // 在新手引导欢迎页里选，不弹）。与引导 / 搬迁提示 / 更新弹窗串行。
-      if (mounted) {
-        await maybeShowShellLayoutChoice(
-          context: context,
-          appModel: appModelNoUpdate,
-        );
       }
 
       // 「下载」改名「浏览」：升级前关着下载的用户照旧关着，但一次性告诉他们发现与
@@ -2349,11 +2338,10 @@ class _HomePageState extends BasePageState<HomePage>
             glassContentUnder: _appleChrome.contentUnderBottom,
             glassSearchIndex: glassSearchIndex,
             showLabels: appModel.prefsRepo.navBarLabelsVisible,
-            barStyle: appModel.prefsRepo.navBarStyle,
             // 反转底栏方向：查词钮 / FAB 跟着翻到左侧，整条底栏镜像。
             searchLeading: reversed,
-            // 按下横拖（或长按后拖）选中指示器到目标模块（MD3 悬浮底栏）：落地
-            // 走同一个切 tab 入口，再播一次与横滑同款的进场转场，方向按底栏视觉序。
+            // MD3 相机模式条里选中一项（点按 / 横拨松手）：走同一个切 tab 入口，
+            // 再播一次与横滑同款的进场转场，方向按底栏视觉序。
             onDragSelect: (int index) {
               final HomeTab tab = homeTabForVisualIndex(
                 tabs: tabs,

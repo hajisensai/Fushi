@@ -1364,10 +1364,6 @@ const Map<String, String> processLocalIdGuardCounters = <String, String>{
       'stale-render token, printed in a debug log line',
   'lib/src/pages/implementations/kavita/kavita_books_view.dart#_KavitaBooksViewState._loadMore:_libraryIndex(id)':
       'index into the fetched library list; the id sent is the server library id',
-  'lib/src/pages/implementations/media_server/media_server_home_view.dart#_MediaServerHomeViewState._buildBlockContent:_generation(interpolated)':
-      'widget rebuild generation used in a ValueKey',
-  'lib/src/pages/implementations/media_server/media_server_home_view.dart#_MediaServerHomeViewState._buildBlockSkeleton:_generation(interpolated)':
-      'widget rebuild generation used in a ValueKey',
   'lib/src/pages/implementations/media_server/media_server_home_view.dart#_MediaServerHomeViewState._buildBody:_generation(interpolated #2)':
       'widget rebuild generation used in a ValueKey',
   'lib/src/pages/implementations/media_server/media_server_home_view.dart#_MediaServerHomeViewState._buildBody:_generation(interpolated)':

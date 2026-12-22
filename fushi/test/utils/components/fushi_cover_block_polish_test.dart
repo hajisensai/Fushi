@@ -1,22 +1,16 @@
 import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:fushi/src/utils/components/fushi_cover_block.dart';
-import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart';
 import 'package:fushi/src/utils/components/fushi_fit_title.dart';
 import 'package:fushi/src/utils/components/fushi_generated_cover.dart';
-import 'package:fushi/src/utils/components/fushi_hover_lift.dart'
-    show kFushiHoverLiftOverflow;
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
     show ShelfCoverPlaceholder;
 import 'package:material_ui/material_ui.dart';
 
-// 拼贴改版（设计稿 G2 / V1 / M2 / M3 / C1）对色块组件本身的约束：
-// - G2：大字水印装在盒子里、整段完整显示，只给带封面的块，可关；
-// - V1：背景剧照按原比例靠右铺，悬停只放大不横移；悬停放大不越出布局宽度；
-// - M3：唱片摆法（封面 + 唱片，悬停唱片转出）；
-// - M2：无封面按标题生成封面；拼贴可「只有首块加大、其余等尺寸」；
-// - C1：规整摆放下相邻块间距处处一致。
+// 设计稿 G2 / V1 / M2 对色块组件本身的约束：
+// - G2：大字水印装在盒子里、整段完整显示，只给带封面的块；
+// - V1：背景剧照按原比例靠右铺，悬停只放大不横移；
+// - M2：无封面按标题生成封面。
 void main() {
   const ValueKey<String> blockKey = ValueKey<String>('block');
 
@@ -147,7 +141,7 @@ void main() {
         const FushiCoverBlock(
           title: title,
           art: FushiCoverBlockArt.square,
-          covers: <Widget>[ColoredBox(color: Colors.teal)],
+          cover: ColoredBox(color: Colors.teal),
         ),
       );
       expect(fitPaint(title), findsOneWidget);
@@ -165,27 +159,16 @@ void main() {
       semantics.dispose();
     });
 
-    testWidgets('没封面（生成封面）或调用方关掉时不画水印', (WidgetTester tester) async {
+    testWidgets('没封面（生成封面）时不画水印', (WidgetTester tester) async {
       await pumpBlock(
         tester,
         const FushiCoverBlock(
           title: 'No cover',
           art: FushiCoverBlockArt.square,
-          covers: <Widget>[],
+          cover: null,
         ),
       );
       expect(fitPaint('No cover'), findsNothing);
-
-      await pumpBlock(
-        tester,
-        const FushiCoverBlock(
-          title: 'Stats',
-          art: FushiCoverBlockArt.square,
-          watermark: false,
-          covers: <Widget>[ColoredBox(color: Colors.teal)],
-        ),
-      );
-      expect(fitPaint('Stats'), findsNothing);
     });
   });
 
@@ -210,13 +193,13 @@ void main() {
       expect(hues.length, greaterThan(3));
     });
 
-    testWidgets('covers 为空时画生成封面，不画图标占位', (WidgetTester tester) async {
+    testWidgets('没有封面时画生成封面，不画图标占位', (WidgetTester tester) async {
       await pumpBlock(
         tester,
         const FushiCoverBlock(
           title: 'SAKURA♪SONG 02',
           art: FushiCoverBlockArt.square,
-          covers: <Widget>[],
+          cover: null,
         ),
       );
       expect(find.byType(FushiGeneratedCover), findsOneWidget);
@@ -238,7 +221,7 @@ void main() {
           art: FushiCoverBlockArt.portrait,
           backdrop: ColoredBox(key: backdropKey, color: Colors.indigo),
           backdropAspectRatio: 16 / 9,
-          covers: <Widget>[ColoredBox(color: Colors.teal)],
+          cover: ColoredBox(color: Colors.teal),
         ),
         size: size,
       );
@@ -260,7 +243,7 @@ void main() {
         const FushiCoverBlock(
           title: 'Landscape',
           art: FushiCoverBlockArt.landscape,
-          covers: <Widget>[ColoredBox(key: backdropKey, color: Colors.indigo)],
+          cover: ColoredBox(key: backdropKey, color: Colors.indigo),
         ),
         size: const Size(600, 204),
       );
@@ -268,253 +251,6 @@ void main() {
         tester.getSize(find.byKey(backdropKey)).width,
         moreOrLessEquals(204 * 16 / 9),
       );
-    });
-
-    test('悬停放大后贴边块整块留在布局宽度内（两侧留出溢出量）', () {
-      for (final ShellContentLayout? layout in <ShellContentLayout?>[
-        null,
-        ShellContentLayout.collage,
-      ]) {
-        for (final double width in <double>[900, 1260, 1700, 2200]) {
-          final FushiCoverBlockPlacement placement =
-              computeFushiCoverBlockPlacement(
-                width: width,
-                itemCount: 20,
-                layout: layout,
-                targetWidth: kFushiCoverBlockTargetWidthMedia,
-              );
-          expect(placement.inset, greaterThan(0));
-          for (final FushiCoverBlockRow row in placement.rows) {
-            for (final FushiCoverBlockCell cell in row.cells) {
-              final double grow = cell.rect.width * kFushiHoverLiftOverflow;
-              expect(
-                cell.rect.left - grow,
-                greaterThanOrEqualTo(-0.01),
-                reason: '$layout $width #${cell.index}',
-              );
-              expect(
-                cell.rect.right + grow,
-                lessThanOrEqualTo(width + 0.01),
-                reason: '$layout $width #${cell.index}',
-              );
-            }
-          }
-        }
-      }
-    });
-  });
-
-  group('M3 唱片摆法', () {
-    const ValueKey<String> discKey = ValueKey<String>('disc');
-    const ValueKey<String> coverKey = ValueKey<String>('cover');
-
-    for (final Size size in <Size>[
-      const Size(420, 204),
-      const Size(400, 125),
-    ]) {
-      testWidgets(
-        '${size.width}×${size.height}：封面 + 唱片 + 标题 / 副行 + CD chip，悬停唱片滑出',
-        (WidgetTester tester) async {
-          final SemanticsHandle semantics = tester.ensureSemantics();
-          const String title = 'Fly Me to the Star';
-          await pumpBlock(
-            tester,
-            const FushiCoverBlock(
-              title: title,
-              art: FushiCoverBlockArt.square,
-              chip: 'CD',
-              subtitle: 'sumimi · 2025',
-              disc: ColoredBox(key: discKey, color: Colors.black),
-              covers: <Widget>[ColoredBox(key: coverKey, color: Colors.teal)],
-            ),
-            size: size,
-          );
-          expect(find.byKey(discKey), findsOneWidget);
-          expect(find.byKey(coverKey), findsOneWidget);
-          expect(find.text('CD'), findsOneWidget);
-          // 2026-11-21 起与原摆法同一套文字区：副行照常显示，标题是正文。
-          expect(find.text('sumimi · 2025'), findsOneWidget);
-          expect(find.text(title), findsOneWidget);
-          expect(find.bySemanticsLabel(title), findsOneWidget);
-
-          final Rect cover = tester.getRect(find.byKey(coverKey));
-          final Rect discRest = tester.getRect(find.byKey(discKey));
-          // 唱片在封面右侧。
-          expect(discRest.center.dx, greaterThan(cover.center.dx));
-          await hover(tester);
-          final Rect discHover = tester.getRect(find.byKey(discKey));
-          expect(discHover.center.dx, greaterThan(discRest.center.dx + 4));
-          semantics.dispose();
-        },
-      );
-    }
-
-    testWidgets('唱片垫在封面后面（从封套里滑出：唱片先画、封面压在上面）', (WidgetTester tester) async {
-      await pumpBlock(
-        tester,
-        const FushiCoverBlock(
-          title: 'Order',
-          art: FushiCoverBlockArt.square,
-          disc: ColoredBox(key: discKey, color: Colors.black),
-          covers: <Widget>[ColoredBox(key: coverKey, color: Colors.teal)],
-        ),
-        size: const Size(420, 204),
-      );
-      final List<Element> order = <Element>[];
-      void visit(Element e) {
-        final Key? k = e.widget.key;
-        if (k == discKey || k == coverKey) order.add(e);
-        e.visitChildren(visit);
-      }
-
-      tester.element(find.byKey(blockKey)).visitChildren(visit);
-      expect(order.map((Element e) => e.widget.key), <Key>[discKey, coverKey]);
-    });
-  });
-
-  group('M2 / C1 布局', () {
-    const double spacing = kFushiCoverBlockSpacing;
-
-    List<FushiCoverBlockRow> plan(
-      double width,
-      int count, {
-      ShellContentLayout? layout = ShellContentLayout.collage,
-      bool uniform = true,
-      double? narrow,
-    }) => computeFushiCoverBlockPlan(
-      width: width,
-      itemCount: count,
-      layout: layout,
-      targetWidth: kFushiCoverBlockTargetWidthMedia,
-      narrowTargetWidth: narrow,
-      isWideItem: (int i) => i % 5 == 2,
-      uniformAfterHero: uniform,
-    );
-
-    test('只有首块加大（2 列 × 2 行），其余全部等尺寸，不出洞', () {
-      for (final double width in <double>[1300, 1700, 2100]) {
-        final List<FushiCoverBlockRow> rows = plan(width, 17);
-        final List<FushiCoverBlockCell> cells = rows
-            .expand((FushiCoverBlockRow r) => r.cells)
-            .toList();
-        expect(cells.length, 17);
-        final FushiCoverBlockCell hero = cells.first;
-        expect(hero.size, FushiCoverBlockSize.hero);
-        final Iterable<FushiCoverBlockCell> rest = cells.skip(1);
-        expect(
-          rest.every(
-            (FushiCoverBlockCell c) => c.size == FushiCoverBlockSize.regular,
-          ),
-          isTrue,
-        );
-        final Set<String> sizes = <String>{
-          for (final FushiCoverBlockCell c in rest)
-            '${c.rect.width.toStringAsFixed(3)}x${c.rect.height}',
-        };
-        expect(sizes.length, 1, reason: 'width $width');
-        final Rect unit = rest.first.rect;
-        expect(hero.rect.width, moreOrLessEquals(unit.width * 2 + spacing));
-        expect(hero.rect.height, moreOrLessEquals(unit.height * 2 + spacing));
-        // 首行（首块那一段）旁边两行都排满。
-        final int columns = fushiCoverBlockColumns(
-          width,
-          kFushiCoverBlockTargetWidthMedia,
-          spacing,
-        );
-        expect(rows.first.cells.length, 1 + (columns - 2) * 2);
-      }
-    });
-
-    test('窄行（< 3 列）首块独占一行，其余等尺寸', () {
-      final List<FushiCoverBlockRow> rows = plan(700, 5);
-      expect(rows.first.cells.single.size, FushiCoverBlockSize.hero);
-      expect(rows.first.cells.single.rect.width, 700);
-      expect(
-        rows
-            .skip(1)
-            .expand((FushiCoverBlockRow r) => r.cells)
-            .every(
-              (FushiCoverBlockCell c) => c.size == FushiCoverBlockSize.regular,
-            ),
-        isTrue,
-      );
-    });
-
-    // C1：行内横向相邻、半高叠 / 首块旁两行纵向相邻、行与行之间，间距都等于
-    // spacing（行间距由行的 bottom padding 给，也是 spacing）。
-    void expectUniformGaps(List<FushiCoverBlockRow> rows, String reason) {
-      for (final FushiCoverBlockRow row in rows) {
-        final List<FushiCoverBlockCell> cells = row.cells;
-        for (final FushiCoverBlockCell a in cells) {
-          // 右侧最近的、纵向有重叠的邻居。
-          FushiCoverBlockCell? right;
-          FushiCoverBlockCell? below;
-          for (final FushiCoverBlockCell b in cells) {
-            if (identical(a, b)) continue;
-            final bool vOverlap =
-                b.rect.top < a.rect.bottom - 0.01 &&
-                b.rect.bottom > a.rect.top + 0.01;
-            final bool hOverlap =
-                b.rect.left < a.rect.right - 0.01 &&
-                b.rect.right > a.rect.left + 0.01;
-            if (vOverlap && b.rect.left >= a.rect.right - 0.01) {
-              if (right == null || b.rect.left < right.rect.left) right = b;
-            }
-            if (hOverlap && b.rect.top >= a.rect.bottom - 0.01) {
-              if (below == null || b.rect.top < below.rect.top) below = b;
-            }
-          }
-          if (right != null) {
-            expect(
-              right.rect.left - a.rect.right,
-              moreOrLessEquals(spacing, epsilon: 0.01),
-              reason: '$reason #${a.index}→#${right.index}',
-            );
-          }
-          if (below != null) {
-            expect(
-              below.rect.top - a.rect.bottom,
-              moreOrLessEquals(spacing, epsilon: 0.01),
-              reason: '$reason #${a.index}↓#${below.index}',
-            );
-          }
-        }
-      }
-    }
-
-    test('规整排法下相邻块间距处处一致', () {
-      for (final double width in <double>[380, 900, 1260, 1600, 2100]) {
-        expectUniformGaps(plan(width, 23), 'uniform $width');
-        expectUniformGaps(plan(width, 23, uniform: false), 'collage $width');
-        expectUniformGaps(plan(width, 23, layout: null), 'grid $width');
-        expectUniformGaps(
-          plan(width, 23, uniform: false, narrow: 400),
-          'justified collage $width',
-        );
-        expectUniformGaps(
-          plan(width, 23, layout: null, narrow: 400),
-          'justified $width',
-        );
-        expectUniformGaps(
-          computeFushiCoverBlockPlacement(
-            width: width,
-            itemCount: 23,
-            layout: ShellContentLayout.collage,
-            targetWidth: kFushiCoverBlockTargetWidthMedia,
-          ).rows,
-          'placement $width',
-        );
-      }
-    });
-
-    test('规整摆放（aligned）不偏不转', () {
-      final FushiCoverBlockPose pose = fushiCoverBlockPose(
-        ShellBlockArrangement.aligned,
-        index: 3,
-        width: 400,
-        rowWidth: 1200,
-      );
-      expect(pose, (dx: 0.0, dy: 0.0, rotation: 0.0));
     });
   });
 }

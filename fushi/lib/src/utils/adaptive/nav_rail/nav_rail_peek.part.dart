@@ -884,28 +884,23 @@ class _NavPeekBlock extends StatelessWidget {
           eyebrow: eyebrow,
           subtitle: entry.subtitle,
           progress: entry.progress,
-          watermark: true,
           tintImage: cover,
-          covers: cover == null
-              ? <Widget>[
-                  ColoredBox(
-                    color: FushiDesignTokens.of(context).surfaces.overlay,
-                    child: Center(child: FushiIcon(fallbackIcon)),
+          cover: cover == null
+              ? ColoredBox(
+                  color: FushiDesignTokens.of(context).surfaces.overlay,
+                  child: Center(child: FushiIcon(fallbackIcon)),
+                )
+              : NsfwCoverBlur(
+                  blur: entry.blurCover,
+                  showIcon: false,
+                  child: Image(
+                    image: cover,
+                    fit: BoxFit.cover,
+                    gaplessPlayback: true,
+                    excludeFromSemantics: true,
+                    errorBuilder: (_, _, _) => const SizedBox.shrink(),
                   ),
-                ]
-              : <Widget>[
-                  NsfwCoverBlur(
-                    blur: entry.blurCover,
-                    showIcon: false,
-                    child: Image(
-                      image: cover,
-                      fit: BoxFit.cover,
-                      gaplessPlayback: true,
-                      excludeFromSemantics: true,
-                      errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                    ),
-                  ),
-                ],
+                ),
         );
         return LayoutBuilder(
           builder: (BuildContext context, BoxConstraints c) => FushiHoverLift(

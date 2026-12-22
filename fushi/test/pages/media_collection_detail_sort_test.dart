@@ -9,7 +9,6 @@ import 'package:fushi/src/pages/implementations/media_collection_detail_page.dar
 import 'package:fushi/src/utils/components/fushi_page_masthead.dart'
     show FushiMastheadTitle;
 import 'package:fushi_core/fushi_core.dart';
-import '../helpers/shell_layout.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/shortcut_scope.dart';
 
@@ -94,7 +93,7 @@ void main() {
       TranslationProvider(
         child: withShortcutScope(
           MaterialApp(
-            theme: gridShellTheme(),
+            theme: ThemeData(),
             home: MediaCollectionDetailPage(
               database: db,
               collection: MediaCollectionRow(

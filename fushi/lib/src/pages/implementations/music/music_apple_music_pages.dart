@@ -38,12 +38,6 @@ import 'package:fushi/src/pages/implementations/music/music_server_pages.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_actions.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_row_surface.dart';
 import 'package:fushi/src/pages/implementations/music/music_collection_view.dart';
-import 'package:fushi/src/utils/adaptive/shell_style.dart'
-    show ShellContentLayout, shellContentLayoutOf;
-import 'package:fushi/src/utils/components/fushi_cover_block.dart'
-    show FushiCoverBlockSize;
-import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
-    show FushiCoverBlockItemBuilder, FushiCoverBlocks;
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
     show FushiToolbarItem;
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
@@ -336,19 +330,16 @@ class MusicShelfRow extends StatelessWidget {
   }
 }
 
-/// 艺人页的一段专辑 / 歌单 / 相似艺人，按「色块 / 列表」样式排：
-/// - 色块：库页布局是封面网格时是原有的横排卡（[card]，null = 排单列行），色块
-///   布局（拼贴 / 规整）下是封面色块（[block]，盒子版，一次建完）；
-/// - 列表：单列行（[row]）。
-/// 没有条目不占位。
+/// 艺人页的一段专辑 / 歌单 / 相似艺人，按「网格 / 列表」样式排：网格是封面横排卡
+/// （[card]），列表是单列行（[row]）；没有横排卡的段（相似艺人）恒为单列行。没有
+/// 条目不占位。
 Widget _styledSection(
   BuildContext context, {
   required String title,
-  required MusicViewStyle style,
   required int count,
-  required FushiCoverBlockItemBuilder block,
   required IndexedWidgetBuilder row,
   IndexedWidgetBuilder? card,
+  MusicViewStyle style = MusicViewStyle.blocks,
 }) {
   if (count == 0) return const SizedBox.shrink();
   return FushiSkinSwitch(
@@ -370,9 +361,7 @@ Widget _styledSection(
       );
     },
     material: (BuildContext context) {
-      final bool gridLayout =
-          shellContentLayoutOf(context) == ShellContentLayout.grid;
-      if (style == MusicViewStyle.blocks && gridLayout && card != null) {
+      if (style == MusicViewStyle.blocks && card != null) {
         return MusicShelfRow(
           title: title,
           children: <Widget>[for (int i = 0; i < count; i++) card(context, i)],
@@ -383,15 +372,7 @@ Widget _styledSection(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
           FushiSectionTitle(title),
-          if (musicCoverBlocksActive(context, style))
-            FushiCoverBlocks(
-              layout: shellContentLayoutOf(context),
-              staggerEntrance: false,
-              itemCount: count,
-              itemBuilder: block,
-            )
-          else
-            for (int i = 0; i < count; i++) row(context, i),
+          for (int i = 0; i < count; i++) row(context, i),
         ],
       );
     },
@@ -1050,14 +1031,7 @@ class AppleMusicTrackListPage extends StatelessWidget {
   final List<MusicServerTrack> tracks;
 
   @override
-  Widget build(BuildContext context) => MusicViewStyleBuilder(
-    kind: MusicViewKind.tracks,
-    fallback: MusicViewStyle.list,
-    builder: _buildPage,
-  );
-
-  /// [style]：曲目排成单列曲目行（原有）或多列封面色块。
-  Widget _buildPage(BuildContext context, MusicViewStyle style) {
+  Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final Widget header = Padding(
       padding: EdgeInsets.only(bottom: tokens.spacing.gap),
@@ -1088,47 +1062,28 @@ class AppleMusicTrackListPage extends StatelessWidget {
         ],
       ),
     );
-    Widget tile(BuildContext context, int i, {FushiCoverBlockSize? block}) =>
-        MusicServerTrackTile(
-          browser: browser,
-          tracks: tracks,
-          index: i,
-          leading: MusicServerTrackLeading.position,
-          showAlbum: true,
-          block: block,
-          onPlay: (int j) =>
-              playMusicServerTracks(context, browser, tracks, start: j),
-        );
+    Widget tile(BuildContext context, int i) => MusicServerTrackTile(
+      browser: browser,
+      tracks: tracks,
+      index: i,
+      leading: MusicServerTrackLeading.position,
+      showAlbum: true,
+      onPlay: (int j) =>
+          playMusicServerTracks(context, browser, tracks, start: j),
+    );
     return musicBrowseScaffold(
       context,
       title: title,
-      actions: <FushiToolbarItem>[
-        if (musicTrackRowSurfaceActive(context))
-          musicViewStyleToggle(MusicViewKind.tracks, style),
-      ],
-      body: (BuildContext context) =>
-          musicCoverBlocksActive(context, style) &&
-              musicTrackRowSurfaceActive(context)
-          ? MusicStyledCollection(
-              style: style,
-              itemCount: tracks.length,
-              padding: musicBrowsePagePadding(context),
-              header: header,
-              rowBuilder: tile,
-              blockBuilder:
-                  (BuildContext context, int i, FushiCoverBlockSize size) =>
-                      tile(context, i, block: size),
-            )
-          : FushiEntranceScope(
-              child: ListView.builder(
-                padding: musicBrowsePagePadding(context),
-                itemCount: tracks.length + 1,
-                itemBuilder: fushiStaggeredItemBuilder(
-                  (BuildContext context, int i) =>
-                      i == 0 ? header : tile(context, i - 1),
-                ),
-              ),
-            ),
+      body: (BuildContext context) => FushiEntranceScope(
+        child: ListView.builder(
+          padding: musicBrowsePagePadding(context),
+          itemCount: tracks.length + 1,
+          itemBuilder: fushiStaggeredItemBuilder(
+            (BuildContext context, int i) =>
+                i == 0 ? header : tile(context, i - 1),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -1203,47 +1158,15 @@ class _AppleMusicLibrarySongsViewState
       );
     }
     final List<MusicServerTrack> tracks = List<MusicServerTrack>.of(_tracks);
-    Widget tile(BuildContext context, int i, {FushiCoverBlockSize? block}) =>
-        MusicServerTrackTile(
-          key: ValueKey<String>('apple-music-library-song-${tracks[i].id}'),
-          browser: widget.library,
-          tracks: tracks,
-          index: i,
-          showAlbum: true,
-          block: block,
-          onPlay: (int j) =>
-              playMusicServerTracks(context, widget.library, tracks, start: j),
-        );
-    // 与服务器曲库「歌曲」分区同一份样式（服务器页头的切换键；那一页在样式
-    // 变化时整页重建，本视图跟着重建）。
-    final MusicViewStyle style = musicViewStyleOf(
-      context,
-      MusicViewKind.tracks,
-      MusicViewStyle.list,
+    Widget tile(BuildContext context, int i) => MusicServerTrackTile(
+      key: ValueKey<String>('apple-music-library-song-${tracks[i].id}'),
+      browser: widget.library,
+      tracks: tracks,
+      index: i,
+      showAlbum: true,
+      onPlay: (int j) =>
+          playMusicServerTracks(context, widget.library, tracks, start: j),
     );
-    if (musicCoverBlocksActive(context, style)) {
-      return NotificationListener<ScrollNotification>(
-        onNotification: (ScrollNotification n) {
-          if (n.metrics.extentAfter < 600) unawaited(_loadMore());
-          return false;
-        },
-        child: MusicStyledCollection(
-          style: style,
-          itemCount: tracks.length,
-          padding: musicBrowsePagePadding(context),
-          rowBuilder: tile,
-          blockBuilder:
-              (BuildContext context, int i, FushiCoverBlockSize size) =>
-                  tile(context, i, block: size),
-          footer: _loading
-              ? const SizedBox(
-                  height: 64,
-                  child: Center(child: FushiLoadingView()),
-                )
-              : null,
-        ),
-      );
-    }
     return NotificationListener<ScrollNotification>(
       onNotification: (ScrollNotification n) {
         if (n.metrics.extentAfter < 600) unawaited(_loadMore());
@@ -1313,8 +1236,8 @@ class _AppleMusicArtistPageState extends State<AppleMusicArtistPage> {
     builder: (BuildContext context, Widget? _) => _buildPage(context),
   );
 
-  /// 专辑段跟本页页头的切换键（专辑样式）；精选歌单 / 相似艺人段跟各自种类记下的
-  /// 样式（在曲库 / 服务器曲库的歌单、艺人分区切）。
+  /// 专辑段跟本页页头的切换键（专辑样式）；精选歌单段跟歌单种类记下的样式（在服务器
+  /// 曲库的歌单分区切）；相似艺人恒为单列行。
   Widget _buildPage(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final AppleMusicCatalogClient catalog = widget.catalog;
@@ -1327,11 +1250,6 @@ class _AppleMusicArtistPageState extends State<AppleMusicArtistPage> {
       context,
       MusicViewKind.playlists,
       MusicViewStyle.blocks,
-    );
-    final MusicViewStyle artistStyle = musicViewStyleOf(
-      context,
-      MusicViewKind.artists,
-      MusicViewStyle.list,
     );
     void openArtist(BuildContext context, MusicServerArtist a) =>
         _push(context, AppleMusicArtistPage(catalog: catalog, artist: a));
@@ -1419,13 +1337,6 @@ class _AppleMusicArtistPageState extends State<AppleMusicArtistPage> {
               browser: catalog,
               album: albums[i],
             ),
-            block: (BuildContext context, int i, FushiCoverBlockSize size) =>
-                MusicServerAlbumBlockCard(
-                  key: keyOf(i),
-                  browser: catalog,
-                  album: albums[i],
-                  size: size,
-                ),
             row: (BuildContext context, int i) => MusicServerAlbumListRow(
               key: keyOf(i),
               browser: catalog,
@@ -1438,25 +1349,21 @@ class _AppleMusicArtistPageState extends State<AppleMusicArtistPage> {
         future: _playlists,
         onRetry: () => setState(_load),
         builder: (BuildContext context, List<MusicServerPlaylist> ps) {
-          MusicServerPlaylistCard card(
-            int i, {
-            FushiCoverBlockSize? block,
-            bool row = false,
-          }) => MusicServerPlaylistCard(
-            key: ValueKey<String>('apple-music-artist-playlist-${ps[i].id}'),
-            browser: catalog,
-            playlist: ps[i],
-            block: block,
-            row: row,
-          );
+          MusicServerPlaylistCard card(int i, {bool row = false}) =>
+              MusicServerPlaylistCard(
+                key: ValueKey<String>(
+                  'apple-music-artist-playlist-${ps[i].id}',
+                ),
+                browser: catalog,
+                playlist: ps[i],
+                row: row,
+              );
           return _styledSection(
             context,
             title: t.music_section_playlists,
             style: playlistStyle,
             count: ps.length,
             card: (BuildContext context, int i) => card(i),
-            block: (BuildContext context, int i, FushiCoverBlockSize size) =>
-                card(i, block: size),
             row: (BuildContext context, int i) => card(i, row: true),
           );
         },
@@ -1474,17 +1381,7 @@ class _AppleMusicArtistPageState extends State<AppleMusicArtistPage> {
             return _styledSection(
               context,
               title: t.music_artist_similar,
-              style: artistStyle,
               count: artists.length,
-              block: (BuildContext context, int i, FushiCoverBlockSize size) =>
-                  MusicCollectionBlock(
-                    key: keyOf(i),
-                    size: size,
-                    title: artists[i].name,
-                    coverPath: coverOf(i),
-                    circular: true,
-                    onTap: () => openArtist(context, artists[i]),
-                  ),
               row: (BuildContext context, int i) => MusicCollectionRow(
                 key: keyOf(i),
                 title: artists[i].name,

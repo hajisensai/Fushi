@@ -26,7 +26,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
-import '../helpers/shell_layout.dart';
 import '../helpers/video_header_more.dart';
 
 /// 多端库联合视图（spec 2026-07-12 §2.1/§2.4/§2.5）视频页占位卡混排 widget 守卫：
@@ -103,7 +102,7 @@ void main() {
     ],
     child: TranslationProvider(
       child: MaterialApp(
-        theme: gridShellTheme(),
+        theme: ThemeData(),
         home: Scaffold(
           body: HomeVideoPage(
             repo: VideoBookRepository(db),

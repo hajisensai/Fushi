@@ -1,7 +1,7 @@
 // 学习目标（记录列表，设计 A）真 app 走查：播种目标与带语言的学习事实，起真 app
 // 抓真像素看——
 //   1. 首页「今日」格：目标翻页每一页 + 右侧近 7 天柱条（应跟着当前目标走）、
-//      小 / 大格、分区卡与色块两种外观；
+//      小 / 大格；
 //   2. 「语言目标」格（日本語 / 中文 / 没有目标的语言 = 空态）；
 //   3. 设置 › 目标：列表、添加 / 编辑面板（各度量 / 周期 / 语言）、删除；
 //   4. 在设置里改目标后回首页：「今日」格与「语言目标」格立刻跟着变；
@@ -29,7 +29,6 @@ import 'package:fushi/src/settings/settings_schema_study_goals.dart';
 import 'package:fushi/src/stats/study_goal_record.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart'
     show FushiCard;
-import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -295,9 +294,6 @@ void main() {
       await appModel.prefsRepo.setStudyGoals(_seedGoals());
       await appModel.prefsRepo.setHomeTodaySwipeGoals(StudyGoalSwipeScope.all);
       await appModel.prefsRepo.setHomeWidgetLayout(_layout());
-      await appModel.themeNotifier.setShellContentLayout(
-        ShellContentLayout.grid,
-      );
       HomePage.debugSelectTab?.call(HomeTab.settings);
       await _settle(tester);
       HomePage.debugSelectTab?.call(HomeTab.home);
@@ -336,7 +332,7 @@ void main() {
         await _settle(tester);
       }
 
-      // 1. 首页，分区卡外观，「今日」3×2 + 两块语言目标格。
+      // 1. 首页，「今日」3×2 + 两块语言目标格。
       await _step('home-card', () async {
         await _shot(tester, '01-home-card');
         dumpToday('home-card');
@@ -348,25 +344,7 @@ void main() {
         await swipeTo(0);
       });
 
-      // 2. 色块外观。
-      await _step('home-poster', () async {
-        await appModel.themeNotifier.setShellContentLayout(
-          ShellContentLayout.collage,
-        );
-        await _settle(tester, 20);
-        await _shot(tester, '03-home-poster');
-        dumpToday('poster');
-        await swipeTo(2);
-        await _shot(tester, '03b-home-poster-page2');
-        dumpToday('poster page2');
-        await swipeTo(0);
-        await appModel.themeNotifier.setShellContentLayout(
-          ShellContentLayout.grid,
-        );
-        await _settle(tester, 20);
-      });
-
-      // 3. 小格 / 中格。
+      // 2. 小格 / 中格。
       await _step('today-sizes', () async {
         for (final HomeWidgetSize size in const <HomeWidgetSize>[
           HomeWidgetSize(1, 1),
@@ -382,7 +360,7 @@ void main() {
         await _settle(tester, 20);
       });
 
-      // 4. 设置 › 目标（从「设置」tab 进，像用户那样）。
+      // 3. 设置 › 目标（从「设置」tab 进，像用户那样）。
       await _step('settings-goals', () async {
         HomePage.debugSelectTab?.call(HomeTab.settings);
         await _settle(tester);
@@ -432,7 +410,7 @@ void main() {
         await _settle(tester, 12);
       }
 
-      // 5. 添加面板：各度量 / 周期。
+      // 4. 添加面板：各度量 / 周期。
       await _step('sheet-new', () async {
         await tapKey('study-goal-add');
         await _shot(tester, '06-sheet-new');
@@ -461,7 +439,7 @@ void main() {
         await _settle(tester);
       });
 
-      // 6. 编辑：改中文每日字数目标的值并保存。
+      // 5. 编辑：改中文每日字数目标的值并保存。
       await _step('sheet-edit', () async {
         await tapKey('study-goal-row-g-zh-daily');
         await _shot(tester, '07-sheet-edit');
@@ -476,7 +454,7 @@ void main() {
         _log('after edit goals: ${appModel.prefsRepo.studyGoals}');
       });
 
-      // 7. 删除日语每月目标（看有没有撤销）。
+      // 6. 删除日语每月目标（看有没有撤销）。
       await _step('sheet-delete', () async {
         await tapKey('study-goal-row-g-ja-monthly');
         await tapKey('study-goal-delete');
@@ -503,7 +481,7 @@ void main() {
         }
       });
 
-      // 8. 回首页：改动应立刻反映（中文日目标 1,500，没有日语月目标）。
+      // 7. 回首页：改动应立刻反映（中文日目标 1,500，没有日语月目标）。
       await _step('home-after-settings', () async {
         nav.pop();
         await _settle(tester);
@@ -522,7 +500,7 @@ void main() {
         );
       });
 
-      // 9. 换主目标 / 滑动范围后回首页。
+      // 8. 换主目标 / 滑动范围后回首页。
       await _step('main-goal-scope', () async {
         await appModel.prefsRepo.setHomeTodayMainGoal('g-zh-watch');
         await appModel.prefsRepo.setHomeTodaySwipeGoals(

@@ -289,14 +289,12 @@ class StudyGoalDualRing extends StatelessWidget {
     required this.color,
     required this.track,
     this.size = 64,
-    this.labelColor,
   });
 
   final StudyGoalProgress progress;
   final Color color;
   final Color track;
   final double size;
-  final Color? labelColor;
 
   @override
   Widget build(BuildContext context) {
@@ -308,7 +306,7 @@ class StudyGoalDualRing extends StatelessWidget {
     final double gap = (size * 0.05).clamp(2.0, 4.0);
     final double innerSize = size - 2 * (outerStroke + gap);
     final double innerStroke = (innerSize * 0.14).clamp(3.0, 9.0);
-    final Color text = labelColor ?? tokens.surfaces.onSurface;
+    final Color text = tokens.surfaces.onSurface;
     final Color innerArc = rest
         ? color.withValues(alpha: color.a * 0.45)
         : color;

@@ -5,14 +5,10 @@ import 'dart:io';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
-import 'package:fushi/src/utils/components/fushi_continue_blocks.dart';
 import 'package:fushi/src/utils/components/fushi_continue_card_row.dart';
-import 'package:fushi/src/utils/adaptive/shell_style.dart';
-import 'package:fushi/src/utils/components/fushi_cover_block.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
     show showFushiConfirmDialog;
-import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart';
-import 'package:fushi/src/utils/components/fushi_series_cover_block.dart';
+import 'package:fushi/src/utils/components/fushi_series_meta.dart';
 import 'package:fushi/src/utils/components/fushi_continue_hero.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:material_ui/material_ui.dart';
@@ -641,21 +637,12 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       const <int, MediaCollectionRow>{};
   Map<String, int> _primaryCollectionByEntry = const <String, int>{};
 
-  /// 合集刮削资料（collectionId → 行）与附加图组里**文件还在**的横版背景图 /
-  /// 艺术字路径（collectionId → 绝对路径），与 [_collectionsById] 同一次
-  /// [_loadShelfMaps] 各一条查询批量预取（与视频页同口径：一次取全部
-  /// media_images 按归属分桶），build 里不再逐卡查库 / 探文件。有任一项的合集
-  /// 在色块布局下画系列色块（[_shelfCollectionSeriesMeta]）。
-  Map<int, CollectionScrapeMetaRow> _collectionScrapeMetaById =
-      const <int, CollectionScrapeMetaRow>{};
-  Map<int, String> _collectionBackdropPathById = const <int, String>{};
-  Map<int, String> _collectionLogoPathById = const <int, String>{};
-
   /// 单本条目（书 / 漫画 / 字幕书）自己的刮削资料（`item_scrape_meta`）与附加图
   /// （`item_images`）里**文件还在**的横版背景图 / 艺术字路径，键
-  /// `'mediaType|entryKey'`（epub uid / srt uid，与合集成员同一身份）。与合集映射
+  /// `'mediaType|entryKey'`（epub uid / srt uid，与合集成员同一身份）。与上述映射
   /// 同一次 [_loadShelfMaps] 各一条查询批量预取、存在性在那里探好，build 零 IO。
-  /// 有任一项的单本在色块布局下画系列色块（[_itemSeriesMetaFor]）。
+  /// 有任一项的单本点卡先进详情页（[_itemScrapeKeyForEpub]）；合集详情页自己没有
+  /// 资料时也借它们（[_borrowedCollectionSeries]）。
   Map<String, ItemScrapeMetaRow> _itemScrapeMetaByKey =
       const <String, ItemScrapeMetaRow>{};
   Map<String, String> _itemBackdropPathByKey = const <String, String>{};
@@ -915,8 +902,8 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         _onCollectionTablesChanged,
       ),
     );
-    // 单本刮削资料 / 附加图（刮削写回、控制通道脚本、删书清行）：系列色块的
-    // 背景图 / 概览走 [_loadShelfMaps] 预取映射，同一个合并窗口重载。
+    // 单本刮削资料 / 附加图（刮削写回、控制通道脚本、删书清行）：合集详情页借用的
+    // 背景图 / logo / 资料走 [_loadShelfMaps] 预取映射，同一个合并窗口重载。
     ownSubscription(
       appModelNoUpdate.database.watchItemScrapeChanged().listen(
         _onCollectionTablesChanged,
@@ -1563,81 +1550,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   List<CollectionGroup<_ShelfBookSlot>> _lastShelfGroups =
       const <CollectionGroup<_ShelfBookSlot>>[];
 
-  /// 库墙版式（封面网格 / 拼贴 / 规整色块），跟库页布局设置走。
-  ShellContentLayout get _shelfWallLayout => shellContentLayoutOf(context);
-
-  /// **窄屏（compact 档）色块布局**下库墙按元数据分两段（2026-11-16 用户拍板
-  /// 方案 A，取代整墙按比例降级）：刮削过的条目（[_groupHasRichMetadata]）在上段
-  /// 画色块 / 系列块，其余在下段画普通封面网格（「每行数量」照常生效），两段
-  /// 内部各保持原排序。平板 / 桌面宽度不分段，整墙色块。顶部「继续阅读」不受影响。
-  bool get _shelfSplitsByMetadata =>
-      _shelfWallLayout != ShellContentLayout.grid &&
-      libraryGridSizeClassOf(context) == WindowSizeClass.compact;
-
-  /// 书架单元（散书 / 合集）是否算「刮削过」：散书走 [_slotHasRichMetadata]；合集
-  /// 有系列刮削资料 / 背景图（[_shelfCollectionSeriesMeta]）或任一成员刮削过即算。
-  /// 远端占位不算。
-  bool _groupHasRichMetadata(
-    CollectionGroup<_ShelfBookSlot> group,
-    Map<String, String> epubCoverUrisByBookKey,
-  ) {
-    final MediaCollectionRow? collection = group.collection;
-    if (collection != null && _shelfCollectionSeriesMeta(group) != null) {
-      return true;
-    }
-    for (final CollectionOrderingItem<_ShelfBookSlot> it in group.items) {
-      if (_slotHasRichMetadata(it.payload, epubCoverUrisByBookKey) ?? false) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  /// 单本是否「刮削过」：只认真正的刮削数据（单本刮削资料 `item_scrape_meta` 行
-  /// 或横版背景图，[_itemScrapeKeyForEpub] / [_itemScrapeKeyForSrt]）。换过封面、
-  /// EPUB 自带作者都不算（2026-11-16 用户：没刮削的书不该进上段）。远端占位等
-  /// 不参与判断的条目返回 null。
-  bool? _slotHasRichMetadata(
-    _ShelfBookSlot slot,
-    Map<String, String> epubCoverUrisByBookKey,
-  ) {
-    final MediaItem? epub = slot.epub;
-    if (epub != null) {
-      return _itemScrapeKeyForEpub(_parseBookKey(epub.mediaIdentifier)) != null;
-    }
-    final SrtBook? srt = slot.srt;
-    if (srt != null) return _itemScrapeKeyForSrt(srt) != null;
-    return null;
-  }
-
-  /// 合集详情页成员的元数据判据（与书架库墙同一口径，[_slotHasRichMetadata]）；
-  /// 认不出的成员返回 null（不参与统计）。
-  bool? _collectionMemberRich(String mediaType, String entryKey) {
-    final MediaKind? kind = MediaKind.tryParse(mediaType);
-    if (kind == MediaKind.srt) {
-      for (final SrtBook book in _visibleSrtBooks) {
-        if (book.uid != entryKey) continue;
-        return _slotHasRichMetadata(
-          _ShelfBookSlot(srt: book),
-          _epubCoverUrisByBookKey,
-        );
-      }
-      return null;
-    }
-    if (kind == MediaKind.epub) {
-      for (final MediaItem item in _visibleEpubBooks) {
-        final String? bookKey = _parseBookKey(item.mediaIdentifier);
-        if (bookKey == null) continue;
-        if (bookKey != entryKey && _epubUidByKey[bookKey] != entryKey) continue;
-        return _slotHasRichMetadata(
-          _ShelfBookSlot(epub: item),
-          _epubCoverUrisByBookKey,
-        );
-      }
-    }
-    return null;
-  }
-
   /// 本页在网格偏好里的库（书架 / 漫画库分别记）。
   LibraryGridDomain get _gridDomain =>
       _mangaOnly ? LibraryGridDomain.manga : LibraryGridDomain.books;
@@ -1872,16 +1784,10 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     // getCollectionItems 的 N+1（合集越多首屏合集行渲染越慢）。判据
     // `primaryMap[key] == m.collectionId` 与旧逐合集 `== c.id` 等价。
     final Map<String, int> memberSortIndex = <String, int>{};
-    // 有书 / 字幕书成员的合集：只给它们探系列色块的背景图 / 艺术字文件。
-    final Set<int> shelfCollectionIds = <int>{};
     for (final MediaCollectionItemRow m
         in await appModel.database.getCollectionItemsOfKinds(shelfKinds)) {
       final String key = '${m.mediaType}|${m.entryKey}';
       if (primaryMap[key] == m.collectionId) memberSortIndex[key] = m.sortIndex;
-      if (m.mediaType == MediaKind.epub.dbValue ||
-          m.mediaType == MediaKind.srt.dbValue) {
-        shelfCollectionIds.add(m.collectionId);
-      }
     }
     final List<EpubBookMeta> epubRows = await appModel.database
         .getEpubBookMetas();
@@ -1895,20 +1801,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         if (r.uid.isNotEmpty) r.bookKey: r.uid,
     };
     _completedBookKeys = await appModel.database.getCompletedEpubBookKeys();
-    final Map<int, CollectionScrapeMetaRow> scrapeById =
-        <int, CollectionScrapeMetaRow>{
-          for (final CollectionScrapeMetaRow row
-              in await appModel.database.getAllCollectionScrapeMeta())
-            row.collectionId: row,
-        };
-    final Map<int, String> backdropById = await _firstExistingCollectionImages(
-      MediaImageKind.backdrop,
-      shelfCollectionIds,
-    );
-    final Map<int, String> logoById = await _firstExistingCollectionImages(
-      MediaImageKind.logo,
-      shelfCollectionIds,
-    );
     final Map<String, ItemScrapeMetaRow> itemScrape =
         <String, ItemScrapeMetaRow>{
           for (final ItemScrapeMetaRow row
@@ -1922,9 +1814,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     final Map<String, String> itemLogo = await _firstExistingItemImages(
       MediaImageKind.logo,
     );
-    _collectionScrapeMetaById = scrapeById;
-    _collectionBackdropPathById = backdropById;
-    _collectionLogoPathById = logoById;
     _itemScrapeMetaByKey = itemScrape;
     _itemBackdropPathByKey = itemBackdrop;
     _itemLogoPathByKey = itemLogo;
@@ -1935,36 +1824,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     _primaryCollectionByEntry = primaryMap;
     // 打开着的合集详情页借的成员背景图 / 刮削资料变了：通知它重算 hero。
     _bumpMemberInfoRevision();
-  }
-
-  /// [collectionIds] 里各合集附加图组中 [kind] 种类、position 最小且文件还在的
-  /// 那张（collectionId → 路径）。一条 [getMediaImagesOfKind] 查询取全库该种类的
-  /// 行再按归属分桶，存在性在这里异步探好，build 零 IO。
-  Future<Map<int, String>> _firstExistingCollectionImages(
-    MediaImageKind kind,
-    Set<int> collectionIds,
-  ) async {
-    final List<MediaImageRow> rows =
-        (await appModel.database.getMediaImagesOfKind(kind))
-            .where(
-              (MediaImageRow r) =>
-                  collectionIds.contains(r.collectionId) &&
-                  rootRegistry.localPathOrEmpty(r.path).isNotEmpty,
-            )
-            .toList()
-          ..sort(
-            (MediaImageRow a, MediaImageRow b) =>
-                a.position.compareTo(b.position),
-          );
-    final Map<int, String> out = <int, String>{};
-    for (final MediaImageRow row in rows) {
-      final int cid = row.collectionId!;
-      if (out.containsKey(cid)) continue;
-      if (await File(rootRegistry.localPathOrEmpty(row.path)).exists()) {
-        out[cid] = rootRegistry.localPathOrEmpty(row.path);
-      }
-    }
-    return out;
   }
 
   /// 书架 / 漫画库的单本条目种类（epub：书 / 漫画 / PDF；srt：字幕书 / 有声书）。
@@ -2024,20 +1883,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     final String own = '${MediaKind.srt.dbValue}|${book.uid}';
     if (_hasItemScrape(own)) return own;
     return book.bookKey.isEmpty ? null : _itemScrapeKeyForEpub(book.bookKey);
-  }
-
-  /// 单本的系列色块元数据（[itemSeriesMeta]：竖版封面斜放 + 背景图 + 概览 /
-  /// chip）；[key] 为 null（没有刮削数据）时 null，色块保持书封摆法。只读预取
-  /// 映射，零查询 / 零 IO。
-  FushiSeriesMeta? _itemSeriesMetaFor(String? key) {
-    if (key == null) return null;
-    final String? backdrop = _itemBackdropPathByKey[key];
-    final String? logo = _itemLogoPathByKey[key];
-    return itemSeriesMeta(
-      scrape: _itemScrapeMetaByKey[key],
-      backdrop: backdrop == null ? null : resizedFileImage(File(backdrop)),
-      logo: logo == null ? null : resizedFileImage(File(logo)),
-    );
   }
 
   /// 用户切换排序方式：立即重排 + 偏好持久化（跨启动记住）。
@@ -2354,53 +2199,15 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     );
   }
 
-  /// 库墙首块已经就是「继续阅读」那本、且带「继续」标识（封面色块拼贴布局：首块
-  /// 是加大色块，读到一半的单本书顶上有「继续阅读」chip 与「继续」按钮外观，
-  /// 见 [_shelfCoverBlock]）时为 true——此时顶部「继续阅读」区整段不画，同一本书
-  /// 不在相邻两处各出现一次；首块本身就是续读入口，其余在读的书按最近阅读排序时
-  /// 紧随其后。排序模式下库墙是原网格（无标识），合集 / 远端占位首块不是单本书，
-  /// 都不算。
-  bool _wallLeadsWithContinue(
-    List<CollectionGroup<_ShelfBookSlot>> groups,
-    MediaItem hero,
-  ) {
-    if (!FushiContinueBlocks.active(context) ||
-        _shelfWallLayout != ShellContentLayout.collage ||
-        _reordering ||
-        groups.isEmpty) {
-      return false;
-    }
-    // 窄屏分段时库墙首块是上段（刮削过）的第一个单元。
-    final CollectionGroup<_ShelfBookSlot>? first = _shelfSplitsByMetadata
-        ? groups
-              .where(
-                (CollectionGroup<_ShelfBookSlot> g) =>
-                    _groupHasRichMetadata(g, _epubCoverUrisByBookKey),
-              )
-              .firstOrNull
-        : groups.first;
-    if (first == null || first.collection != null) return false;
-    final _ShelfBookSlot slot = first.items.first.payload;
-    final MediaItem? epub = slot.epub;
-    if (epub != null) return epub.mediaIdentifier == hero.mediaIdentifier;
-    final SrtBook? srt = slot.srt;
-    final String? heroKey = _parseBookKey(hero.mediaIdentifier);
-    return srt != null && heroKey != null && srt.bookKey == heroKey;
-  }
-
   Widget _buildShelfOverviewSection(
     ({MediaItem hero, List<MediaItem> others}) pick,
     BoxConstraints constraints,
   ) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool blocks = FushiContinueBlocks.active(context);
     return Padding(
       // 顶上不再另加 gap：列表顶部已留「工具区高度 + gap」，再叠一层会让 hero
-      // 离顶栏比离下面的书格远一截（2026-10-30 用户截图）。封面色块版式与库墙
-      // 色块同一条页边（page）。
-      padding: EdgeInsets.symmetric(
-        horizontal: blocks ? tokens.spacing.page : tokens.spacing.card,
-      ),
+      // 离顶栏比离下面的书格远一截（2026-10-30 用户截图）。
+      padding: EdgeInsets.symmetric(horizontal: tokens.spacing.card),
       child: _buildContinueReadingHero(
         pick.hero,
         tokens,
@@ -2473,8 +2280,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
             item: item,
           ),
           title: mediaSource.getDisplayTitleFromMediaItem(item),
-          // 封面色块的署名行（与库墙色块同一份：导入时读出的作者）。
-          byline: item.author,
           progress: fractionOf(item),
           progressLabel: switch (shelfReadPercent(fractionOf(item))) {
             final int percent => t.book_read_progress(percent: percent),
@@ -2502,7 +2307,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       cellWidth: layout.cardWidth,
       cellInset: tokens.spacing.card - tokens.spacing.gap,
       columns: layout.columns,
-      // 封面色块版式（重设计外壳 + 拼贴 / 规整色块）下整排换成一行色块横滑。
       entries: <FushiContinueEntry>[
         entryOf(hero, main: true),
         for (final MediaItem item in others.take(12))
@@ -2955,15 +2759,11 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
           : FushiFloatingChromeInsetPadding(child: buildPlaceholder());
     }
     // 书架顶部「继续阅读」：hero 喂**未过滤的全量 EPUB-backed `shelfBooks`**
-    // （BUG-804，见 [_pickShelfContinue]）。库墙首块已经是同一本且带「继续」标识时
-    // 不再单画（[_wallLeadsWithContinue]）。
+    // （BUG-804，见 [_pickShelfContinue]）。
     final bool hasLocalBooks = epubBooks.isNotEmpty || srtBooks.isNotEmpty;
     final ({MediaItem hero, List<MediaItem> others})? continuePick =
         hasLocalBooks ? _pickShelfContinue(shelfBooks) : null;
     if (hasLocalBooks) _companionHero = continuePick?.hero;
-    final bool continueShown =
-        continuePick != null &&
-        !_wallLeadsWithContinue(shelfGroups, continuePick.hero);
     // 2026-10 动效重做：书架首屏的散书卡错峰淡入（见 FushiStaggeredEntrance）；
     // 窗口关闭后滚动带出的卡瞬间出现，不拖影。
     return FushiEntranceScope(
@@ -3001,31 +2801,11 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
                   // 属重复信息。无在读候选时整条隐藏。
                   // BUG-804：hero 喂**未过滤的全量 EPUB-backed `books`**（含有声书），
                   // 不是 srt 过滤后的 `epubBooks`——否则读了有声书「继续阅读」永不更新。
-                  // 库墙首块已是同一本且带「继续」标识时整段不画（去重，见
-                  // [_wallLeadsWithContinue]）。
-                  if (continuePick != null && continueShown)
+                  if (continuePick != null)
                     SliverToBoxAdapter(
                       child: _buildShelfOverviewSection(
                         continuePick,
                         constraints,
-                      ),
-                    ),
-                  // 封面色块版式：「继续阅读」色块与库墙色块之间隔一个分区标题，
-                  // 两组色块不连成一片。
-                  if (continueShown && FushiContinueBlocks.active(context))
-                    SliverPadding(
-                      padding: EdgeInsets.fromLTRB(
-                        tokens.spacing.page,
-                        tokens.spacing.card * 2,
-                        tokens.spacing.page,
-                        tokens.spacing.card,
-                      ),
-                      sliver: SliverToBoxAdapter(
-                        child: FushiBlockSectionTitle(
-                          _mangaOnly
-                              ? t.library_organize_domain_manga
-                              : t.library_organize_domain_books,
-                        ),
                       ),
                     ),
                   // TODO-902: 书架不再按类型分区（删 srt_books_section / section_epub
@@ -3131,131 +2911,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         const SliverToBoxAdapter(child: SizedBox(height: 96)),
       ];
     }
-    final ShellContentLayout contentLayout = _shelfWallLayout;
-    if (_shelfSplitsByMetadata) {
-      final List<int> rich = <int>[];
-      final List<int> rest = <int>[];
-      for (int i = 0; i < groups.length; i++) {
-        (_groupHasRichMetadata(groups[i], epubCoverUrisByBookKey) ? rich : rest)
-            .add(i);
-      }
-      List<CollectionGroup<_ShelfBookSlot>> pick(List<int> ix) =>
-          <CollectionGroup<_ShelfBookSlot>>[for (final int i in ix) groups[i]];
-      List<String> keys(List<int> ix) => <String>[
-        for (final int i in ix) unitKeys[i],
-      ];
-      return <Widget>[
-        if (rich.isNotEmpty)
-          ..._buildShelfBlockSlivers(
-            pick(rich),
-            epubCoverUrisByBookKey,
-            contentLayout,
-            unitKeys: keys(rich),
-            dragReorderable: dragReorderable,
-          ),
-        if (rich.isNotEmpty && rest.isNotEmpty)
-          SliverToBoxAdapter(
-            child: SizedBox(
-              height: FushiDesignTokens.of(context).spacing.section,
-            ),
-          ),
-        if (rest.isNotEmpty)
-          ..._buildShelfGridSlivers(
-            pick(rest),
-            epubCoverUrisByBookKey,
-            cardLayout: cardLayout,
-            cellInset: cellInset,
-            cellAspectRatio: cellAspectRatio,
-            gridInset: gridInset,
-            unitKeys: keys(rest),
-            dragReorderable: dragReorderable,
-          ),
-      ];
-    }
-    if (contentLayout != ShellContentLayout.grid) {
-      return _buildShelfBlockSlivers(
-        groups,
-        epubCoverUrisByBookKey,
-        contentLayout,
-        unitKeys: unitKeys,
-        dragReorderable: dragReorderable,
-      );
-    }
-    return _buildShelfGridSlivers(
-      groups,
-      epubCoverUrisByBookKey,
-      cardLayout: cardLayout,
-      cellInset: cellInset,
-      cellAspectRatio: cellAspectRatio,
-      gridInset: gridInset,
-      unitKeys: unitKeys,
-      dragReorderable: dragReorderable,
-    );
-  }
-
-  /// 色块库墙（拼贴 / 规整色块）的 sliver。
-  List<Widget> _buildShelfBlockSlivers(
-    List<CollectionGroup<_ShelfBookSlot>> groups,
-    Map<String, String> epubCoverUrisByBookKey,
-    ShellContentLayout contentLayout, {
-    required List<String> unitKeys,
-    required bool dragReorderable,
-  }) {
-    {
-      // 封面色块布局：同一份分组、同一套直拖重排；每格包 [FushiCoverBlockScope]
-      // 让散卡视觉（[_bookCardLayout]）换成色块，格子内边距清零（色块自带圆角
-      // 与间距）。合集卡尺寸档显式传入。左右边距与顶栏胶囊同一条竖线（page）。
-      return <Widget>[
-        SliverPadding(
-          padding: EdgeInsets.symmetric(
-            horizontal: FushiDesignTokens.of(context).spacing.page,
-          ),
-          sliver: LibraryDragReorderScope(
-            enabled: dragReorderable,
-            onReorder: (int from, int to) =>
-                _onShelfDragReorder(unitKeys, from, to),
-            // 单本书收窄到 [kFushiCoverBlockTargetWidthSingle]，合集（扇形
-            // 多封面）占宽块（2026-11-12 用户：「感觉一本书占太多位置了」）。
-            child: SliverFushiCoverBlocks(
-              layout: contentLayout,
-              itemCount: groups.length,
-              targetWidth: kFushiCoverBlockTargetWidthWide,
-              narrowTargetWidth: kFushiCoverBlockTargetWidthSingle,
-              isWideItem: (int i) => groups[i].collection != null,
-              itemBuilder:
-                  (BuildContext context, int i, FushiCoverBlockSize size) =>
-                      FushiCoverBlockScope(
-                        size: size,
-                        child: ShelfGridCellInset(
-                          inset: 0,
-                          child: LibraryReorderCell(
-                            index: i,
-                            child: _buildShelfGroupCard(
-                              groups[i],
-                              epubCoverUrisByBookKey,
-                              block: size,
-                            ),
-                          ),
-                        ),
-                      ),
-            ),
-          ),
-        ),
-      ];
-    }
-  }
-
-  /// 普通封面网格库墙的 sliver。
-  List<Widget> _buildShelfGridSlivers(
-    List<CollectionGroup<_ShelfBookSlot>> groups,
-    Map<String, String> epubCoverUrisByBookKey, {
-    required ({int columns, double cardWidth}) cardLayout,
-    required double cellInset,
-    required double cellAspectRatio,
-    required double gridInset,
-    required List<String> unitKeys,
-    required bool dragReorderable,
-  }) {
     return <Widget>[
       // 2026-10-25 库页定版：书架 / 漫画库的条目材质是光面书皮（单本）/ 扇形
       // （合集），墨水屏由 [shelfCoverMaterialOf] 自动退回描边封面框。只包网格：
@@ -3300,9 +2955,8 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// 合集 group 走 [_buildShelfCollectionCard] 格子。
   Widget _buildShelfGroupCard(
     CollectionGroup<_ShelfBookSlot> group,
-    Map<String, String> epubCoverUrisByBookKey, {
-    FushiCoverBlockSize? block,
-  }) {
+    Map<String, String> epubCoverUrisByBookKey,
+  ) {
     final MediaCollectionRow? collection = group.collection;
     if (collection == null) {
       final _ShelfBookSlot slot = group.coverItem.payload;
@@ -3334,11 +2988,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       collectionId: collection.id,
       enabled: !_selectionMode && !_reordering,
       onPressed: _showWorkLinks,
-      child: _buildShelfCollectionCard(
-        group,
-        epubCoverUrisByBookKey,
-        block: block,
-      ),
+      child: _buildShelfCollectionCard(group, epubCoverUrisByBookKey),
     );
   }
 
@@ -3372,75 +3022,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     );
   }
 
-  /// 书架散卡的封面色块视觉（[_bookCardLayout] 在色块布局格子里改走这里）：
-  /// 信息与网格卡同一份 [_ShelfMetaSpec]，勾选圈 / 选中罩读卡壳广播的
-  /// [ShelfCoverSelection]。
-  Widget _shelfCoverBlock({
-    required FushiCoverBlockSize size,
-    required String title,
-    required List<Widget> covers,
-    required _ShelfMetaSpec meta,
-    List<BookTagRow> tags = const <BookTagRow>[],
-    List<ShelfMetaTag>? metaTags,
-    Widget? coverOverlay,
-    ImageProvider? tintImage,
-    String? byline,
-    bool continuesOnTap = false,
-    FushiSeriesMeta? series,
-  }) {
-    final List<ShelfMetaTag> resolvedTags = metaTags ?? _shelfMetaTags(tags);
-    // 拼贴首块（设计稿 `.bk.hero`）：读到一半的书顶上一枚「继续阅读」chip；点卡
-    // 就是接着读的（单本书，不是合集 / 远端占位）再画「继续」按钮外观。
-    final bool hero = size == FushiCoverBlockSize.hero;
-    final double? value = meta.completed ? 1 : meta.progress;
-    final bool reading = !meta.completed && value != null && value > 0;
-    // 有刮削资料的合集（[series] 非 null）与视频库系列卡同一个系列色块
-    // （[fushiSeriesCoverBlock]：竖版海报斜放 + 无字背景图 + logo / 概览 /
-    // chip）；其余参数（继续阅读 / 进度 / 标签 / 选中）与书封摆法同一份。
-    final Widget block = fushiSeriesCoverBlock(
-      size: size,
-      art: series == null
-          ? FushiCoverBlockArt.book
-          : FushiCoverBlockArt.portrait,
-      title: title,
-      covers: covers,
-      meta: series,
-      backdrop: fushiSeriesBackdrop(series?.backdrop),
-      byline: byline != null && byline.trim().isNotEmpty ? byline.trim() : null,
-      eyebrow: hero && reading ? t.book_continue_reading : null,
-      action: hero && reading && continuesOnTap && !_selectionMode
-          ? FushiCoverBlockAction(
-              icon: Icons.auto_stories_rounded,
-              label: t.home_continue,
-            )
-          : null,
-      tintImage:
-          tintImage ??
-          (covers.isEmpty ? null : fushiCoverImageOf(covers.first)),
-      metaKey: meta.key,
-      subtitle: meta.status,
-      leadingIcon: meta.icon,
-      tone: meta.tone,
-      progress: meta.progress,
-      completed: meta.completed,
-      trailing: resolvedTags.isEmpty ? null : ShelfMetaTags(tags: resolvedTags),
-      coverOverlay: coverOverlay,
-      hoverEnabled: !_selectionMode,
-    );
-    final String? tooltip = meta.tooltip;
-    // 色块整块都是卡面：触屏长按必须归卡壳（[_bookCardShell] 的 onLongPress =
-    // 上下文菜单 / 远端占位卡选项面板，BUG-416），tooltip 不能挂长按识别器抢走
-    // 它（原网格卡的 tooltip 只包封面下那行副行，不覆盖封面）。manual = 触屏不
-    // 触发，鼠标悬停照常显示。
-    return tooltip == null
-        ? block
-        : FushiTooltip(
-            message: tooltip,
-            triggerMode: TooltipTriggerMode.manual,
-            child: block,
-          );
-  }
-
   /// 合集「单个格子」卡：扇形封面（材质库页下组内最多 4 本，[_collectionCardCovers]）
   /// + 封面下副行「N 卷 · 读到第 X 卷 · ●标签」+ 合集阅读进度条（封面上不压角标）。
   /// 整行展开模式下合集行头的能力全部搬到这张卡上：
@@ -3450,9 +3031,8 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   /// - focusId 沿用 `reader-shelf-collection-<id>`（手柄 / 键盘映射不变）。
   Widget _buildShelfCollectionCard(
     CollectionGroup<_ShelfBookSlot> group,
-    Map<String, String> epubCoverUrisByBookKey, {
-    FushiCoverBlockSize? block,
-  }) {
+    Map<String, String> epubCoverUrisByBookKey,
+  ) {
     final MediaCollectionRow collection = group.collection!;
     final int memberCount = group.items.length;
     final bool selected =
@@ -3466,48 +3046,36 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
     }
 
     final double? readFraction = _collectionReadFraction(group);
-    final Widget card = block != null
-        ? _shelfCollectionBlockCard(
-            group,
-            collection,
-            epubCoverUrisByBookKey,
-            size: block,
-            readFraction: readFraction,
-            selected: selected,
-            onOpen: openOrSelect,
-          )
-        : SeriesShelfCard(
-            key: ValueKey<String>(
-              'reader_shelf_collection_card_${collection.id}',
-            ),
-            name: collection.name,
-            itemCount: memberCount,
-            // 「N 卷 · 读到第 X 卷」（原封面左上「N 册」+ 右上「系列」两枚角标）；
-            // 标签排在副行尾部（色点 + 名字）。
-            subtitle: _collectionStatusLabel(group, readFraction),
-            tags: _shelfMetaTags(
-              _tagsFromMap(
-                ref.watch(collectionTagMapProvider).valueOrNull,
-                collection.id,
-              ),
-            ),
-            slotAspectRatio: kShelfBookCardAspectRatio,
-            // Gamepad/keyboard focus id：与散书卡同 'reader-shelf-<kind>-<id>' 方案，
-            // 折叠合集可被 D-pad 到达。
-            focusId: FushiFocusId('reader-shelf-collection-${collection.id}'),
-            covers: _collectionCardCovers(group, epubCoverUrisByBookKey),
-            progress: readFraction,
-            selectionKey: 'collection_${collection.id}',
-            selectionMode: _selectionMode,
-            selected: selected,
-            onSelectionToggle: () => _toggleCollectionSelection(collection.id),
-            onTap: openOrSelect,
-            onLongPress: () => _companionPressed(
-              FushiFocusId('reader-shelf-collection-${collection.id}'),
-              () => _showCollectionContextMenu(collection),
-            ),
-            onSecondaryTap: () => _showCollectionContextMenu(collection),
-          );
+    final Widget card = SeriesShelfCard(
+      key: ValueKey<String>('reader_shelf_collection_card_${collection.id}'),
+      name: collection.name,
+      itemCount: memberCount,
+      // 「N 卷 · 读到第 X 卷」（原封面左上「N 册」+ 右上「系列」两枚角标）；
+      // 标签排在副行尾部（色点 + 名字）。
+      subtitle: _collectionStatusLabel(group, readFraction),
+      tags: _shelfMetaTags(
+        _tagsFromMap(
+          ref.watch(collectionTagMapProvider).valueOrNull,
+          collection.id,
+        ),
+      ),
+      slotAspectRatio: kShelfBookCardAspectRatio,
+      // Gamepad/keyboard focus id：与散书卡同 'reader-shelf-<kind>-<id>' 方案，
+      // 折叠合集可被 D-pad 到达。
+      focusId: FushiFocusId('reader-shelf-collection-${collection.id}'),
+      covers: _collectionCardCovers(group, epubCoverUrisByBookKey),
+      progress: readFraction,
+      selectionKey: 'collection_${collection.id}',
+      selectionMode: _selectionMode,
+      selected: selected,
+      onSelectionToggle: () => _toggleCollectionSelection(collection.id),
+      onTap: openOrSelect,
+      onLongPress: () => _companionPressed(
+        FushiFocusId('reader-shelf-collection-${collection.id}'),
+        () => _showCollectionContextMenu(collection),
+      ),
+      onSecondaryTap: () => _showCollectionContextMenu(collection),
+    );
     final SelectionSlot slot = SelectionSlot.collection(collection.id);
     // 多选态不建拖放接收端（选卡时不误触拖标签 / 拖书，与散书卡一致）。
     if (_selectionMode) return SelectionSlotTarget(slot: slot, child: card);
@@ -3524,98 +3092,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         ),
       ),
     );
-  }
-
-  /// 合集的封面色块卡（色块布局下代替 [SeriesShelfCard]）：交互与 [SeriesShelfCard]
-  /// 同一套——点击 / Enter = [onOpen]（多选态 = 整选合集）、长按 / 手柄长按 A /
-  /// 右键 = 合集菜单（多选态压制）、focusId 沿用 `reader-shelf-collection-<id>`；
-  /// 封面是成员扇形（最多 3 本），副行 / 进度 / 标签与网格卡同源。
-  Widget _shelfCollectionBlockCard(
-    CollectionGroup<_ShelfBookSlot> group,
-    MediaCollectionRow collection,
-    Map<String, String> epubCoverUrisByBookKey, {
-    required FushiCoverBlockSize size,
-    required double? readFraction,
-    required bool selected,
-    required VoidCallback onOpen,
-  }) {
-    final FushiFocusId focusId = FushiFocusId(
-      'reader-shelf-collection-${collection.id}',
-    );
-    void openMenu() => _companionPressed(
-      focusId,
-      () => _showCollectionContextMenu(collection),
-    );
-    final double? progress = readFraction?.clamp(0.0, 1.0);
-    final Widget card = shelfCoverCard(
-      key: ValueKey<String>('reader_shelf_collection_card_${collection.id}'),
-      focusId: focusId,
-      onTap: _selectionMode
-          ? () => _toggleCollectionSelection(collection.id)
-          : onOpen,
-      onLongPress: _selectionMode ? null : openMenu,
-      onSecondaryTap: _selectionMode
-          ? null
-          : () => _showCollectionContextMenu(collection),
-      child: _shelfCoverBlock(
-        size: size,
-        title: collection.name,
-        covers: _collectionCardCovers(
-          group,
-          epubCoverUrisByBookKey,
-        ).take(3).toList(growable: false),
-        meta: _ShelfMetaSpec(
-          status: _collectionStatusLabel(group, readFraction),
-          progress: progress,
-          completed: progress != null && progress >= 1,
-        ),
-        metaTags: _shelfMetaTags(
-          _tagsFromMap(
-            ref.watch(collectionTagMapProvider).valueOrNull,
-            collection.id,
-          ),
-        ),
-        series: _shelfCollectionSeriesMeta(group),
-      ),
-    );
-    return FushiHoverLift(
-      enabled: !_selectionMode,
-      builder: (BuildContext _, bool __) => ShelfCoverSelection(
-        selectionMode: _selectionMode,
-        selected: selected,
-        child: GamepadLongPressActions(
-          onLongPress: _selectionMode ? null : openMenu,
-          child: card,
-        ),
-      ),
-    );
-  }
-
-  /// 合集的系列色块元数据：合集有刮削资料（[CollectionScrapeMeta] 行）或附加图组
-  /// 里有横版背景图时非 null，色块改画与视频库系列卡同一个系列色块；都没有为
-  /// null（保持书封扇形摆法）。概览 = 刮削标签前两个 · ★ 评分，chip = 年份 · N 卷。
-  /// 只读 [_loadShelfMaps] 已批量预取的映射，零查询 / 零 IO。
-  ///
-  /// 合集自己没刮削过时借成员的（[_borrowedCollectionSeries]，2026-11-16 用户
-  /// 拍板）：最前那卷的横版海报 / 类型 / 评分画成系列块；合集有资料行但没有背景图
-  /// 时只借背景图（[fushiCollectionSeriesInfo]，与合集详情页 / 首页同一口径）。
-  FushiSeriesMeta? _shelfCollectionSeriesMeta(
-    CollectionGroup<_ShelfBookSlot> group,
-  ) {
-    final MediaCollectionRow? collection = group.collection;
-    if (collection == null) return null;
-    final String? backdrop = _collectionBackdropPathById[collection.id];
-    final String? logo = _collectionLogoPathById[collection.id];
-    final FushiSeriesMeta? own = collectionSeriesMeta(
-      scrape: _collectionScrapeMetaById[collection.id],
-      backdrop: backdrop == null ? null : resizedFileImage(File(backdrop)),
-      logo: logo == null ? null : resizedFileImage(File(logo)),
-      countLabel: t.shelf_collection_volume_count(n: group.items.length),
-    );
-    return fushiCollectionSeriesInfo(
-      own: own == null ? null : (meta: own, summary: null),
-      borrowed: () => _borrowedCollectionSeries(group),
-    )?.meta;
   }
 
   /// 合集借用的成员刮削资料：先看「继续」会打开的那卷（[_collectionContinueIndex]），
@@ -3647,7 +3123,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         scrape: _itemScrapeMetaByKey[key],
         backdrop: backdrop == null ? null : resizedFileImage(File(backdrop)),
         logo: logo == null ? null : resizedFileImage(File(logo)),
-        countLabel: t.shelf_collection_volume_count(n: items.length),
       );
       if (meta == null) continue;
       return (meta: meta, summary: _itemScrapeMetaByKey[key]?.summary);
@@ -4034,8 +3509,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
           // 阅读时间排序 / 列表缩略图读这里；批量标记读完写 EpubBooks.completedAt。
           memberInfoOf: _collectionMemberInfo,
           memberInfoRefresh: _memberInfoRevision,
-          // 窄屏元数据不够时成员墙降级成普通网格（与书架库墙同一判据）。
-          memberHasRichMetadata: _collectionMemberRich,
           collectionSeriesFallback: () {
             for (final CollectionGroup<_ShelfBookSlot> g in _lastShelfGroups) {
               if (g.collection?.id == collection.id) {
@@ -4637,13 +4110,6 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
       tags: bookKey == null ? const <BookTagRow>[] : _bookTags(bookKey),
       // 这本书的下载任务还没跑完（导入收尾 / 有声书包）→ 本地卡接着画任务进度。
       loadingOverlay: _landedDownloadOverlay(bookKey),
-      // 色块卡的署名行（设计稿 `.bk .vol`）：导入时从书里读出的作者。
-      byline: item.author,
-      // 刮削过的书点卡先进详情页（[_activateEpubCard]），首块不画「继续」按钮外观。
-      continuesOnTap:
-          _isMangaItem(item) || _itemScrapeKeyForEpub(bookKey) == null,
-      // 有单本刮削资料 / 横版背景图：色块换系列色块（2026-11-16 所有者）。
-      series: _itemSeriesMetaFor(_itemScrapeKeyForEpub(bookKey)),
     );
   }
 
@@ -5015,7 +4481,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
         );
     if (scraped == null || !mounted) return;
     // 写回经门面（与 `fushi_cli book scrape-apply` 同一个方法）：封面 + 条目资料
-    // （简介 / 评分 / 标签 / 源给的横版背景，单本书的系列色块读它）。
+    // （简介 / 评分 / 标签 / 源给的横版背景，书与合集详情页读它）。
     await BookMetadataScrapeFacade().applyToBook(
       appModel: appModel,
       item: item,
@@ -5092,7 +4558,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   }
 
   /// 字幕书 / 有声书单本的详情页（SRT 卡菜单「详情」）：刮削数据先认自己的
-  /// `(srt, uid)`，没有再退到配对 EPUB（与书架色块 [_itemScrapeKeyForSrt] 同口径）。
+  /// `(srt, uid)`，没有再退到配对 EPUB（与 [_itemScrapeKeyForSrt] 同口径）。
   Future<void> _openSrtDetail(BuildContext dialogContext, SrtBook book) async {
     Navigator.pop(dialogContext);
     await _pushSrtDetail(book);
@@ -5187,7 +4653,7 @@ class _ReaderFushiHistoryPageState<T extends HistoryReaderPage>
   }
 
   /// 书 / 漫画 / 字幕书详情页「横幅…」：装配来源（在线来源跟刮削同一道「在线服务」
-  /// 模块门）后弹面板；换了横幅就重取书架映射（系列色块读横版背景）。
+  /// 模块门）后弹面板；换了横幅就重取书架映射（合集详情页借用各卷的横版背景）。
   Future<void> _openBookBanner({
     required Future<ItemScrapeKey?> Function() key,
     required String title,

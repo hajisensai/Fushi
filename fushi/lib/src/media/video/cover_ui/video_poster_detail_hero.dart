@@ -17,7 +17,7 @@ import 'package:fushi/src/utils/fushi_icons.dart';
 /// - 竖版海报位只放竖图（仓库所有者「竖版位只放海报，横版剧照不许裁成竖条」）：
 ///   封面朝向由 [CoverOrientationBuilder] 判定（与库墙同一个探针），横版截帧
 ///   不进海报位，改当背景图用（没有刮削背景图时）；
-/// - 小标签行 = 作品类型（TV / 电影，与库页色块 chip 同一份文案）· 刮削源给的
+/// - 小标签行 = 作品类型（TV / 电影）· 刮削源给的
 ///   放送状态。
 class VideoPosterDetailHero extends StatelessWidget {
   const VideoPosterDetailHero({

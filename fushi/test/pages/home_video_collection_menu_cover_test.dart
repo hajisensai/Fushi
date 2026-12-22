@@ -30,7 +30,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../helpers/fake_anki_repository.dart';
 import '../helpers/shell_tab.dart';
 import '../helpers/test_platform_services.dart';
-import '../helpers/shell_layout.dart';
 import '../helpers/shortcut_scope.dart';
 import '../helpers/pump_real_until.dart';
 
@@ -103,7 +102,7 @@ void main() {
     child: TranslationProvider(
       child: withShortcutScope(
         MaterialApp(
-          theme: gridShellTheme(),
+          theme: ThemeData(),
           home: Scaffold(
             body: HomeVideoPage(
               repo: VideoBookRepository(db),

@@ -324,20 +324,9 @@ class _MusicServerGenresViewState extends State<MusicServerGenresView> {
       material: (BuildContext context) {
         if (musicTrackRowSurfaceActive(context)) {
           return MusicStyledCollection(
-            style: MusicViewStyle.blocks,
+            style: MusicViewStyle.list,
             itemCount: genres.length,
             padding: musicBrowsePagePadding(context),
-            blockBuilder:
-                (BuildContext context, int i, FushiCoverBlockSize size) =>
-                    MusicCollectionBlock(
-                      key: keyOf(genres[i]),
-                      size: size,
-                      title: genres[i].name,
-                      subtitle: subtitleOf(genres[i]),
-                      coverPath: coverOf(genres[i]),
-                      leadingIcon: FushiIcons.tag,
-                      onTap: () => _open(context, genres[i]),
-                    ),
             rowBuilder: (BuildContext context, int i) => MusicCollectionRow(
               key: keyOf(genres[i]),
               title: genres[i].name,

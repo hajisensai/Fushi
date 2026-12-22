@@ -1,15 +1,10 @@
 /// 首页小组件的外框与共用排版件（spec 2026-11-15「首页小组件网格」）。
 ///
-/// 网格给每块一个固定尺寸的格子；[HomeWidgetFrame] 把格子画成两套外观之一：
-/// - 海报色块（重设计外壳且库页布局不是封面网格，原 `_posterPanels` 那套）：按组件
-///   折叠色相的拼贴色块。统计 / 面板块默认不画标题大字水印（拼贴设计稿 G2 / H2 /
-///   H5：水印只给带封面的媒体块）；需要「幽灵大字」的组件（AI 助手的「AI」）经
-///   [HomeWidgetFrame.watermark] 自己给，装进末端半块；
-/// - 分区卡（封面网格布局 / 墨水屏 / 旧外壳，原 `_sectionCard` 那套）：group 底色
-///   圆角卡，墨水屏补 1px 描边，Apple 用 inset grouped 实色。
+/// 网格给每块一个固定尺寸的格子；[HomeWidgetFrame] 把格子画成分区卡：group 底色圆角
+/// 卡，墨水屏补 1px 描边，Apple 用 inset grouped 实色。
 ///
 /// 框里是「小标题行 + 内容」，内容拿到剩余的全部空间（紧约束），按格子大小自己
-/// 排版。内容里的文字配色经 [HomeWidgetStyle] 取，两套外观共用同一份内容代码。
+/// 排版。内容里的文字配色经 [HomeWidgetStyle] 取。
 library;
 
 import 'dart:math' as math;
@@ -20,39 +15,26 @@ import 'package:fushi/src/utils/components/apple/apple_text_style.dart';
 
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/shell_style.dart' show shellShape;
-import 'package:fushi/src/utils/components/fushi_cover_block.dart'
-    show FushiCoverBlockColors, FushiCoverBlockSize, fushiCoverBlockShape;
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
-import 'package:fushi/src/utils/components/fushi_poster_block.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
     show FushiAppleMetrics;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
-import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
-    show shelfCoverCard;
 
 /// 小组件内容的配色与密度（由 [HomeWidgetFrame] 提供）。
 class HomeWidgetStyle extends InheritedWidget {
   const HomeWidgetStyle({
     super.key,
-    required this.poster,
     required this.foreground,
     required this.muted,
     required this.accent,
     required this.dense,
-    this.colors,
     required super.child,
   });
-
-  /// true = 海报色块外观。
-  final bool poster;
-
-  /// 海报色块的配色（[poster] 时非空）。
-  final FushiCoverBlockColors? colors;
 
   /// 正文 / 大字颜色。
   final Color foreground;
@@ -73,14 +55,12 @@ class HomeWidgetStyle extends InheritedWidget {
     return style!;
   }
 
-  /// 框外（测试直接 pump 内容）时按分区卡外观兜底。
+  /// 框外（测试直接 pump 内容）时为 null，内容用自己的默认配色。
   static HomeWidgetStyle? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<HomeWidgetStyle>();
 
   @override
   bool updateShouldNotify(HomeWidgetStyle oldWidget) =>
-      poster != oldWidget.poster ||
-      colors != oldWidget.colors ||
       foreground != oldWidget.foreground ||
       muted != oldWidget.muted ||
       accent != oldWidget.accent ||
@@ -117,8 +97,7 @@ double homeWidgetLineHeight(BuildContext context, TextStyle style) {
       (resolved.height ?? 1.0);
 }
 
-/// 小组件格子的内边距：窄网格一行高的格子收紧到 12，其余 16（与拼贴统计块
-/// `HomeStatTile` 同口径）。
+/// 小组件格子的内边距：窄网格一行高的格子收紧到 12，其余 16。
 double homeWidgetFramePadding({required bool dense}) => dense ? 12 : 16;
 
 /// 小标题行（图标 + 标题）高度。
@@ -128,7 +107,7 @@ const double kHomeWidgetHeaderHeight = 18;
 const double kHomeWidgetHeaderGap = 6;
 
 /// 首页分区卡（Fushi 设计）的圆角：iOS 小组件口径的大圆角，经 [shellShape]
-/// 画成连续曲率（平滑外壳开着时半径再 ×1.25）。
+/// 画成连续曲率。
 const BorderRadius kHomeWidgetCardRadius = BorderRadius.all(
   Radius.circular(20),
 );
@@ -145,9 +124,6 @@ class HomeWidgetFrame extends StatelessWidget {
     super.key,
     required this.title,
     required this.icon,
-    required this.hueKey,
-    this.hue,
-    required this.poster,
     required this.dense,
     required this.child,
     this.onTap,
@@ -155,21 +131,11 @@ class HomeWidgetFrame extends StatelessWidget {
     this.showHeader = true,
     this.attention = false,
     this.semanticLabel,
-    this.watermark,
-    this.watermarkStartFactor = 0.5,
-    this.bare = false,
   });
 
   final String title;
   final IconData icon;
 
-  /// 海报色块取色用的稳定键（同一种组件每次同色）。
-  final String hueKey;
-
-  /// 指定色相（0–360）时海报色块用它、不按 [hueKey] 折叠（「语言目标」格用语言色，
-  /// 与设置里目标行的颜色一致）。
-  final double? hue;
-  final bool poster;
   final bool dense;
   final Widget child;
   final VoidCallback? onTap;
@@ -184,60 +150,27 @@ class HomeWidgetFrame extends StatelessWidget {
   /// 整块点按目标的读屏标签；null = 由内容文字合成。
   final String? semanticLabel;
 
-  /// 海报色块的幽灵大字（如 AI 助手的「AI」）；null = 不画（G2：统计 / 面板块
-  /// 不画标题水印）。分区卡外观忽略。
-  final String? watermark;
-
-  /// [watermark] 从块宽的这个比例处起排（装进末端那半块，不压内容）。
-  final double watermarkStartFactor;
-
-  /// true = 不画外框（色块 / 分区卡底都不要），只留小标题行 + 内容直接摆在页面
-  /// 底上、四周不留内边距。内容本身就是一排封面色块时用（「最近添加」）：色块
-  /// 套在另一块色块里，两层底色互相打架（用户 2026-11-17）。
-  final bool bare;
-
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final ColorScheme scheme = Theme.of(context).colorScheme;
     final double pad = homeWidgetFramePadding(dense: dense);
-    final FushiCoverBlockColors? colors = poster && !bare
-        ? fushiPosterColors(
-            context,
-            hue ?? fushiPosterHue('home-widget/$hueKey'),
-          )
-        : null;
-    // 分区卡（非海报色块）的配色 / 小标题 / 卡面按设计系统（[_FrameSkin]）；海报
-    // 色块不分设计系统。
-    final _FrameSkin? skin = colors == null ? _FrameSkin.of(context) : null;
-    final ({Color foreground, Color muted, Color accent})? palette = skin
-        ?.palette(context, tokens);
-    final Color foreground = colors?.onContainer ?? palette!.foreground;
-    final Color muted =
-        colors?.onContainer.withValues(alpha: 0.8) ?? palette!.muted;
-    final Color accent = colors?.accent ?? palette!.accent;
+    // 配色 / 小标题 / 卡面按设计系统（[_FrameSkin]）。
+    final _FrameSkin skin = _FrameSkin.of(context);
+    final ({Color foreground, Color muted, Color accent}) palette = skin
+        .palette(context, tokens);
     final Color headerColor =
-        skin?.headerColor(context) ??
+        skin.headerColor(context) ??
         (attention
             ? scheme.error
-            : colors != null
-            ? muted
-            : (tokens.type.sectionLabel.color ?? muted));
-    // 海报色块的小标题与拼贴统计块（`HomeStatTile`）同一套：w700、次要色；分区卡
-    // 外观走排版角色（不写裸字号）；Apple 是 footnote semibold（iOS 13，macOS 档按
+            : (tokens.type.sectionLabel.color ?? palette.muted));
+    // 排版角色（不写裸字号）；Apple 是 footnote semibold（iOS 13，macOS 档按
     // [FushiAppleMetrics.scale] 放大）。
-    final TextStyle headerStyle =
-        skin?.headerStyle(context, headerColor) ??
-        FushiPosterText.meta
-            .on(Theme.of(context).textTheme.bodyMedium ?? const TextStyle())
-            .copyWith(color: headerColor, height: 1.2);
-    final double headerIconSize = skin?.headerIconSize(headerStyle) ?? 14;
+    final TextStyle headerStyle = skin.headerStyle(context, headerColor);
     final Widget body = HomeWidgetStyle(
-      poster: poster,
-      colors: colors,
-      foreground: foreground,
-      muted: muted,
-      accent: accent,
+      foreground: palette.foreground,
+      muted: palette.muted,
+      accent: palette.accent,
       dense: dense,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -247,9 +180,11 @@ class HomeWidgetFrame extends StatelessWidget {
               height: kHomeWidgetHeaderHeight,
               child: Row(
                 children: <Widget>[
-                  // 无外框时标题行与下面色块里的文字对齐，往里收一点。
-                  if (bare) const SizedBox(width: 12),
-                  FushiIcon(icon, size: headerIconSize, color: headerColor),
+                  FushiIcon(
+                    icon,
+                    size: skin.headerIconSize(headerStyle),
+                    color: headerColor,
+                  ),
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
@@ -262,55 +197,16 @@ class HomeWidgetFrame extends StatelessWidget {
                 ],
               ),
             ),
-            SizedBox(height: skin?.headerGap ?? kHomeWidgetHeaderGap),
+            SizedBox(height: skin.headerGap),
           ],
           Expanded(child: child),
         ],
       ),
     );
 
-    if (bare) return body;
-
     final VoidCallback? tap = onTap;
-    if (colors != null) {
-      final String mark = watermark ?? '';
-      final Widget block = mark.isEmpty
-          ? FushiPosterBlock(
-              watermark: '',
-              colors: colors,
-              padding: EdgeInsets.all(pad),
-              hoverEnabled: tap != null,
-              child: body,
-            )
-          : LayoutBuilder(
-              builder: (BuildContext context, BoxConstraints box) =>
-                  FushiPosterBlock(
-                    watermark: mark,
-                    watermarkEdge: FushiPosterWatermarkEdge.bottom,
-                    watermarkStart: box.maxWidth.isFinite
-                        ? box.maxWidth * watermarkStartFactor
-                        : 0,
-                    watermarkFontSize: dense ? 64 : 90,
-                    colors: colors,
-                    padding: EdgeInsets.all(pad),
-                    hoverEnabled: tap != null,
-                    child: body,
-                  ),
-            );
-      if (tap == null) return block;
-      return Semantics(
-        label: semanticLabel,
-        child: shelfCoverCard(
-          key: tapKey,
-          shape: fushiCoverBlockShape(context, FushiCoverBlockSize.regular),
-          onTap: tap,
-          child: block,
-        ),
-      );
-    }
-
     // 分区卡：两套设计系统的卡面（[_FrameSkin.sectionCard]），悬停 / 轻压同一套。
-    final Widget card = skin!.sectionCard(
+    final Widget card = skin.sectionCard(
       context,
       tapKey: tapKey,
       onTap: tap,
@@ -366,23 +262,15 @@ class HomeWidgetFigure extends StatelessWidget {
   Widget build(BuildContext context) {
     final HomeWidgetStyle? style = HomeWidgetStyle.maybeOf(context);
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    // 海报色块里主数字用强调色、900 字重、收紧字距（拼贴统计块 `HomeStatTile`
-    // 同款）；分区卡外观照旧正文色。
-    final bool poster = style?.poster ?? false;
-    final Color fg = poster
-        ? style!.accent
-        : (style?.foreground ?? tokens.surfaces.onSurface);
+    final Color fg = style?.foreground ?? tokens.surfaces.onSurface;
     final Color muted = style?.muted ?? tokens.surfaces.onVariant;
     final String? u = unit;
-    if (!poster) {
-      final Widget? figure = _FrameSkin.of(
-        context,
-      ).systemFigure(context, value: value, unit: u, large: large);
-      if (figure != null) return figure;
-    }
+    final Widget? figure = _FrameSkin.of(
+      context,
+    ).systemFigure(context, value: value, unit: u, large: large);
+    if (figure != null) return figure;
     final FushiTypography type = context.fushiType;
     final TextStyle role = large ? type.displaySmall : type.headlineMedium;
-    final double size = role.fontSize ?? kDefaultFontSize;
     return FittedBox(
       fit: BoxFit.scaleDown,
       alignment: AlignmentDirectional.centerStart,
@@ -392,9 +280,8 @@ class HomeWidgetFigure extends StatelessWidget {
             TextSpan(
               text: value,
               style: role.copyWith(
-                fontWeight: poster ? FontWeight.w900 : FontWeight.w800,
-                height: poster ? 1 : 1.05,
-                letterSpacing: poster ? -0.03 * size : null,
+                fontWeight: FontWeight.w800,
+                height: 1.05,
                 color: fg,
               ),
             ),
@@ -584,7 +471,7 @@ double homeWidgetLineExtent(BuildContext context, TextStyle style) {
       math.max(resolved.height ?? 1.5, 1.0);
 }
 
-/// 首页小组件分区卡（非海报色块）的配色、小标题与卡面（页面级皮肤契约）。按内容层选
+/// 首页小组件分区卡的配色、小标题与卡面（页面级皮肤契约）。按内容层选
 /// （[fushiStyleByContentSkin]）：Apple 设计系统与 Fushi 设计（非墨水屏）都是 iOS
 /// 小组件卡（[HomeAppleWidgetCard]，强调色取主题色），墨水屏是 M3E 卡（2026-12-15
 /// 用户：Fushi 的首页直接用 Apple 实现）。
@@ -616,7 +503,7 @@ sealed class _FrameSkin implements FushiSkinStyle {
   /// 小标题与正文的间距。
   double get headerGap;
 
-  /// 非海报大数字按系统字号排好的整块（Apple Health 摘要卡：label 粗体 +
+  /// 大数字按系统字号排好的整块（Apple Health 摘要卡：label 粗体 +
   /// secondaryLabel 单位）；null = 走调用方的 display / headline 字阶（M3E）。
   Widget? systemFigure(
     BuildContext context, {
@@ -689,7 +576,6 @@ final class _FrameMaterialSkin extends _FrameSkin {
       color: tokens.surfaces.group,
       // 2026-12-15 用户：首页小组件学 iOS 小组件——更圆、连续曲率（超椭圆）。
       shape: shellShape(
-        context,
         kHomeWidgetCardRadius,
         side: eink
             ? BorderSide(color: tokens.surfaces.outline)

@@ -461,7 +461,6 @@ class _BarShellState extends State<_BarShell>
       decoration = ShapeDecoration(
         color: colors.container,
         shape: shellShape(
-          context,
           radius,
           side: BorderSide(color: theme.colorScheme.outline),
         ),
@@ -469,14 +468,14 @@ class _BarShellState extends State<_BarShell>
     } else if (glass) {
       decoration = fushiAppleSolidFloatingDecoration(
         context,
-        shape: shellShape(context, radius),
+        shape: shellShape(radius),
         tint: colors.container,
       );
     } else {
       final Color shadow = theme.colorScheme.shadow;
       decoration = ShapeDecoration(
         color: colors.container,
-        shape: shellShape(context, radius),
+        shape: shellShape(radius),
         shadows: <BoxShadow>[
           BoxShadow(
             color: shadow.withValues(alpha: _hovered ? 0.34 : 0.26),
@@ -523,7 +522,7 @@ class _BarShellState extends State<_BarShell>
                 key: widget.bar.barKey,
                 onTap: widget.onTap,
                 onLongPress: widget.onLongPress,
-                customBorder: shellShape(context, radius),
+                customBorder: shellShape(radius),
                 hoverColor: Colors.transparent,
                 splashFactory: glass ? NoSplash.splashFactory : null,
                 child: Padding(
@@ -538,7 +537,7 @@ class _BarShellState extends State<_BarShell>
     );
     final Widget surface = glassSurface
         ? FushiAppleFloatingSurface(
-            shape: shellShape(context, radius),
+            shape: shellShape(radius),
             tint: colors.container,
             child: surfaceBody,
           )

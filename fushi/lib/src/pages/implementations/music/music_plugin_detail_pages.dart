@@ -702,27 +702,13 @@ class _MusicPluginCollectionPageState
   }
 
   @override
-  Widget build(BuildContext context) => MusicViewStyleBuilder(
-    kind: MusicViewKind.tracks,
-    // 原有画法：歌单是多列色块，专辑（各曲同一张封面、曲序有意义）是单列曲目行。
-    fallback: widget.page.album != null
-        ? MusicViewStyle.list
-        : MusicViewStyle.blocks,
-    builder: _buildPage,
-  );
-
-  Widget _buildPage(BuildContext context, MusicViewStyle layout) {
+  Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
     final bool isAlbum = widget.page.album != null;
-    // 曲目区可在色块 / 列表之间切换（墨水屏恒为列表）。
-    final bool switchable = musicTrackRowSurfaceActive(context);
     return musicBrowseScaffold(
       context,
       title: widget.page.album?.title ?? widget.page.playlist!.title,
       titleInBody: true,
-      actions: <FushiToolbarItem>[
-        if (switchable) musicViewStyleToggle(MusicViewKind.tracks, layout),
-      ],
       body: (BuildContext context) => FutureBuilder<_Collection>(
         future: _data,
         builder: (BuildContext context, AsyncSnapshot<_Collection> snap) {
@@ -768,55 +754,6 @@ class _MusicPluginCollectionPageState
             context,
             tokens.spacing.gap,
           );
-          // 重设计外壳、色块样式：曲目排成多列封面色块，按行惰性构建。
-          if (musicCoverBlocksActive(context, layout)) {
-            return FushiEntranceScope(
-              child: CustomScrollView(
-                slivers: <Widget>[
-                  SliverPadding(
-                    padding: musicBrowsePagePadding(context),
-                    sliver: SliverMainAxisGroup(
-                      slivers: <Widget>[
-                        SliverToBoxAdapter(
-                          child: FushiStaggeredEntrance(
-                            index: 0,
-                            child: _header(context, c, play),
-                          ),
-                        ),
-                        SliverToBoxAdapter(child: SizedBox(height: heroGap)),
-                        SliverFushiCoverBlocks(
-                          itemCount: c.tracks.length,
-                          itemBuilder:
-                              (
-                                BuildContext context,
-                                int i,
-                                FushiCoverBlockSize size,
-                              ) => _TrackRow(
-                                track: c.tracks[i],
-                                index: i,
-                                count: c.tracks.length,
-                                pluginId: widget.page.manifest.id,
-                                block: size,
-                                menu: musicPluginTrackMenu(
-                                  context,
-                                  ref,
-                                  widget.page.manifest,
-                                  c.tracks[i],
-                                  inPlaylist: c.playlist,
-                                  onChanged: _reloadTracks,
-                                ),
-                                onTap: () => play(start: i),
-                              ),
-                        ),
-                        for (final Widget w in _relatedRows(context, c))
-                          SliverToBoxAdapter(child: w),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            );
-          }
           final List<Widget> children = <Widget>[
             _header(context, c, play),
             ..._trackRows(c, play),
@@ -1333,22 +1270,9 @@ class _MusicPluginArtistPageState
       ),
   ];
 
-  /// 页签记样式的视图种类与原有画法；MV / 详情没有。
-  static (MusicViewKind, MusicViewStyle)? _tabViewKind(_ArtistTab? tab) =>
-      switch (tab) {
-        _ArtistTab.popular => (MusicViewKind.tracks, MusicViewStyle.list),
-        _ArtistTab.albums => (MusicViewKind.albums, MusicViewStyle.blocks),
-        _ArtistTab.similar => (MusicViewKind.artists, MusicViewStyle.list),
-        _ArtistTab.mvs || _ArtistTab.details || null => null,
-      };
-
-  /// [tab] 在本页生效的样式（没有样式的页签给列表，不用）。
-  MusicViewStyle _tabStyle(BuildContext context, _ArtistTab? tab) {
-    final (MusicViewKind, MusicViewStyle)? view = _tabViewKind(tab);
-    return view == null
-        ? MusicViewStyle.list
-        : musicViewStyleOf(context, view.$1, view.$2);
-  }
+  /// 专辑页签在本页生效的样式（其余页签只有一种画法）。
+  MusicViewStyle _albumStyle(BuildContext context) =>
+      musicViewStyleOf(context, MusicViewKind.albums, MusicViewStyle.blocks);
 
   /// 当前页签的内容（sliver）。
   List<Widget> _content(
@@ -1357,26 +1281,7 @@ class _MusicPluginArtistPageState
     _ArtistTab tab,
     double width,
   ) {
-    final MusicViewStyle style = _tabStyle(context, tab);
-    final bool blocks = musicCoverBlocksActive(context, style);
     switch (tab) {
-      case _ArtistTab.popular when blocks:
-        return <Widget>[
-          SliverFushiCoverBlocks(
-            layout: shellContentLayoutOf(context),
-            itemCount: d.tracks.length,
-            itemBuilder:
-                (BuildContext context, int i, FushiCoverBlockSize size) =>
-                    musicPluginItemBlock(
-                      context,
-                      ref,
-                      widget.page.manifest,
-                      d.tracks,
-                      i,
-                      size,
-                    ),
-          ),
-        ];
       case _ArtistTab.popular:
         return <Widget>[
           SliverList(
@@ -1417,7 +1322,7 @@ class _MusicPluginArtistPageState
         final Widget? footer = paged
             ? SliverToBoxAdapter(child: _feedFooter(tab, _albums))
             : null;
-        if (style == MusicViewStyle.list) {
+        if (_albumStyle(context) == MusicViewStyle.list) {
           return <Widget>[
             SliverList(
               delegate: SliverChildBuilderDelegate(
@@ -1432,25 +1337,6 @@ class _MusicPluginArtistPageState
                 ),
                 childCount: albums.length,
               ),
-            ),
-            ?footer,
-          ];
-        }
-        if (musicRecommendPosterMode(context)) {
-          return <Widget>[
-            SliverFushiCoverBlocks(
-              layout: shellContentLayoutOf(context),
-              itemCount: albums.length,
-              itemBuilder:
-                  (BuildContext context, int i, FushiCoverBlockSize size) =>
-                      musicPluginItemBlock(
-                        context,
-                        ref,
-                        widget.page.manifest,
-                        albums,
-                        i,
-                        size,
-                      ),
             ),
             ?footer,
           ];
@@ -1505,24 +1391,6 @@ class _MusicPluginArtistPageState
       case _ArtistTab.similar:
         final List<MusicPluginArtist> similar =
             _similar ?? const <MusicPluginArtist>[];
-        if (blocks) {
-          return <Widget>[
-            SliverFushiCoverBlocks(
-              layout: shellContentLayoutOf(context),
-              itemCount: similar.length,
-              itemBuilder:
-                  (BuildContext context, int i, FushiCoverBlockSize size) =>
-                      musicPluginItemBlock(
-                        context,
-                        ref,
-                        widget.page.manifest,
-                        similar,
-                        i,
-                        size,
-                      ),
-            ),
-          ];
-        }
         return <Widget>[
           SliverList(
             delegate: SliverChildBuilderDelegate(
@@ -1564,16 +1432,14 @@ class _MusicPluginArtistPageState
     final _ArtistTab? shownTab = _tabs.contains(_tab)
         ? _tab
         : _tabs.firstOrNull;
-    final (MusicViewKind, MusicViewStyle)? view =
-        musicViewStyleSwitchable(context) ? _tabViewKind(shownTab) : null;
     return musicBrowseScaffold(
       context,
       title: widget.page.artist.name,
       titleInBody: true,
-      // 当前页签（热门歌曲 / 专辑 / 相似艺人）的「色块 / 列表」切换键。
+      // 专辑页签的「网格 / 列表」切换键（热门歌曲 / 相似艺人恒为单列行）。
       actions: <FushiToolbarItem>[
-        if (view != null)
-          musicViewStyleToggle(view.$1, _tabStyle(context, shownTab)),
+        if (shownTab == _ArtistTab.albums && musicViewStyleSwitchable(context))
+          musicViewStyleToggle(MusicViewKind.albums, _albumStyle(context)),
       ],
       body: (BuildContext context) => FutureBuilder<_ArtistData>(
         future: _data,

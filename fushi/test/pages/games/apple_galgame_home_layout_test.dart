@@ -18,11 +18,10 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/galgame_home_page.dart';
 import 'package:fushi/src/pages/implementations/games/apple/apple_galgame_home.dart';
 import 'package:fushi/src/pages/implementations/games/apple/apple_galgame_home_widgets.dart';
-import 'package:fushi/src/pages/implementations/games/galgame_home_blocks.dart';
+import 'package:fushi/src/pages/implementations/games/galgame_home_empty.dart';
 import 'package:fushi/src/pages/implementations/stat_dashboard.dart'
     show StatKpiTile;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
-import 'package:fushi/src/utils/adaptive/shell_style.dart';
 import 'package:fushi/src/utils/components/apple/apple_bar_chart.dart'
     show AppleBarChart;
 import 'package:fushi/src/utils/components/fushi_continue_hero.dart'
@@ -34,7 +33,7 @@ import '../../helpers/test_platform_services.dart';
 
 /// 游戏首页 Apple（Cupertino，iOS 27 / macOS 27）版面（方案 A「货架式」）。
 ///
-/// Apple 档只有一种版面（拼贴 / 封面网格偏好都落到 [AppleGalgameHome]），顺序
+/// Apple 档只有一种版面（[AppleGalgameHome]），顺序
 /// 副行 → 继续大卡 → 最近玩过 → 本周 → 游玩状态 → 今天玩这个？ → 动态；交互一律
 /// 焦点驱动（requestById + Enter / 方向键）。
 void main() {
@@ -64,11 +63,7 @@ void main() {
       ..wireDatabaseForTesting(db);
   }
 
-  Widget host(
-    AppModel appModel, {
-    ShellContentLayout? layout,
-    VoidCallback? onShowLibrary,
-  }) {
+  Widget host(AppModel appModel, {VoidCallback? onShowLibrary}) {
     final GlobalKey<NavigatorState> navKey = GlobalKey<NavigatorState>();
     FushiToast.navigatorKey = navKey;
     return ProviderScope(
@@ -78,7 +73,6 @@ void main() {
           navigatorKey: navKey,
           theme: ThemeData(
             extensions: <ThemeExtension<dynamic>>[
-              if (layout != null) FushiShellTheme(contentLayout: layout),
               const FushiGlassTheme(FushiGlassMaterial.off, glassDesign: true),
             ],
           ),
@@ -125,14 +119,7 @@ void main() {
     return appModel;
   }
 
-  void expectNoCollageParts() {
-    expect(find.byType(GalgameHomeHeroBlock), findsNothing);
-    expect(find.byType(GalgameHomeGameBlock), findsNothing);
-    expect(find.byType(GalgameWeekStatBlock), findsNothing);
-    expect(find.byType(GalgameStatusStatBlock), findsNothing);
-    expect(find.byType(GalgameHomeMoreBlock), findsNothing);
-    expect(find.byType(GalgameTimelineBlock), findsNothing);
-    expect(find.byType(GalgameHomeGrid), findsNothing);
+  void expectNoMaterialParts() {
     expect(find.byType(StatKpiTile), findsNothing);
     expect(find.byType(FushiContinueSpotlight), findsNothing);
   }
@@ -194,31 +181,25 @@ void main() {
       );
     }
     expect(find.byType(AppleGalgameTimelineRow), findsWidgets);
-    expectNoCollageParts();
+    expectNoMaterialParts();
   });
 
-  for (final ShellContentLayout? layout in <ShellContentLayout?>[
-    null,
-    ShellContentLayout.grid,
-  ]) {
-    testWidgets('one Apple layout regardless of the '
-        '${layout == null ? 'collage' : 'grid'} preference', (
-      WidgetTester tester,
-    ) async {
-      await tester.binding.setSurfaceSize(const Size(1280, 1400));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
-      final AppModel appModel = await seeded(tester);
+  testWidgets('desktop tier uses the same Apple layout', (
+    WidgetTester tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 1400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final AppModel appModel = await seeded(tester);
 
-      await tester.pumpWidget(host(appModel, layout: layout));
-      await tester.pumpAndSettle();
+    await tester.pumpWidget(host(appModel));
+    await tester.pumpAndSettle();
 
-      expect(tester.takeException(), isNull);
-      expect(find.byType(AppleGalgameHome), findsOneWidget);
-      expect(find.byType(AppleGalgameHeroCard), findsOneWidget);
-      expect(find.byKey(AppleGalgameHome.recentKey), findsOneWidget);
-      expectNoCollageParts();
-    });
-  }
+    expect(tester.takeException(), isNull);
+    expect(find.byType(AppleGalgameHome), findsOneWidget);
+    expect(find.byType(AppleGalgameHeroCard), findsOneWidget);
+    expect(find.byKey(AppleGalgameHome.recentKey), findsOneWidget);
+    expectNoMaterialParts();
+  });
 
   testWidgets('first load shows the Apple skeleton, empty library the shared '
       'empty state', (WidgetTester tester) async {

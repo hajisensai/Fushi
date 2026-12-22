@@ -803,11 +803,6 @@ class AnotherPopupPart {
           'onto the tile canvas in KanjiVG viewBox units (109-unit grid, '
           'scaled with the tile) — glyph content of the diagram, not page '
           'chrome.',
-      'lib/src/utils/adaptive/page_title_style.dart':
-          'Page title style exit itself (PR #4460, FushiPageTitleStyle.applyTo): '
-          'it does not pick a size, it rescales the incoming factory '
-          'fontSize by the user page-title scale — the shared token every '
-          'page title routes through, same class as fushi_theme_factory.',
       'lib/src/pages/implementations/srs/srs_review_gesture_diagram.dart':
           'Review gesture diagram: the phone outline and the unbound-gesture '
           'chip are diagram content painted from the theme ColorScheme (the '
@@ -1436,8 +1431,8 @@ class AnotherPopupPart {
       'lib/src/utils/components/fushi_tag.dart': kSharedComponentImplementation,
       'lib/src/pages/shared/library_section_tabs.dart':
           kSharedComponentImplementation,
-      // PR #3397 外壳改版（M3E 色块 + 页头大字）的共享积木本体：库页封面色块、
-      // 「继续」色块、海报色块、页头大字（页名字阶 / 连体页签）、溢出标题、海报
+      // PR #3397 外壳改版（M3E 色块 + 页头大字）的共享积木本体：封面色块、
+      // 海报色块、页头大字（页名字阶 / 连体页签）、溢出标题、海报
       // 详情外壳（按封面取色派生整套 surfaceContainer 色阶 + 海报面板圆角）。
       // 页面经它们出图、不再各自拍板，与 fushi_material_components 同一「共享
       // 原语本身」类；字号由页头 / 色块的固定版式比例算出（设计稿定值），
@@ -1446,7 +1441,7 @@ class AnotherPopupPart {
           kSharedComponentImplementation,
       'lib/src/pages/implementations/music/music_detail_chrome.dart':
           kSharedComponentImplementation,
-      'lib/src/utils/components/fushi_continue_blocks.dart':
+      'lib/src/utils/components/fushi_block_section_title.dart':
           kSharedComponentImplementation,
       'lib/src/utils/components/fushi_cover_block.dart':
           kSharedComponentImplementation,
@@ -1465,13 +1460,6 @@ class AnotherPopupPart {
           kSharedComponentImplementation,
       'lib/src/utils/components/fushi_generated_cover.dart':
           kSharedComponentImplementation,
-      // 拼贴打磨（设计稿 G3 / H2）：游戏库与首页拼贴的积木本体——游戏时长大字
-      // （字号随色块高度）、横版背景 / 进度条 / 状态胶囊的圆角按色块边长取、
-      // 时长色块底色取容器色阶；首页统计块的大数字同理随块高缩放。
-      'lib/src/pages/implementations/games/galgame_home_blocks.dart':
-          kSharedComponentImplementation,
-      'lib/src/pages/implementations/home_collage_widgets.dart':
-          kSharedComponentImplementation,
       'lib/src/utils/components/fushi_page_masthead.dart':
           kSharedComponentImplementation,
       'lib/src/utils/components/fushi_page_title_metrics.dart':
@@ -1482,13 +1470,6 @@ class AnotherPopupPart {
           kSharedComponentImplementation,
       // 2) 页面 / 功能模块里逐条审过的内容类例外（封面美术、预览、播放器浮层、
       //    Apple 分支的 HIG 尺寸——FushiTypeRoles 暂无 Apple 字阶）。
-      'lib/src/settings/shell_style_preview.dart':
-          'Shell style preview draws a scaled mock of the library page (rail, '
-          'masthead, cover blocks / grid tiles) with the current theme so the '
-          'user can compare sidebar styles and library layouts; radii, surface '
-          'tones scale with the preview box and '
-          'are preview content, not page chrome — same reviewed exception '
-          'class as lookup_popup_size_preview.',
       'lib/src/pages/implementations/music/music_cd_detail.dart':
           'CD detail hero (design M3): kicker / title / version headings and '
           'the disc label are sized by the fixed hero layout ratios of the '
@@ -1605,7 +1586,6 @@ class AnotherPopupPart {
       'lib/src/pages/implementations/srs/srs_kanji_stroke_tiles.dart': <String>{
         'fontSize:',
       },
-      'lib/src/utils/adaptive/page_title_style.dart': <String>{'fontSize:'},
       'lib/src/media/music/lyrics/karaoke/karaoke_appearance.dart': <String>{
         'fontSize:',
       },
@@ -1927,10 +1907,7 @@ class AnotherPopupPart {
         'fontSize:',
       },
       'lib/src/settings/settings_kit_core.dart': <String>{'fontSize:'},
-      'lib/src/utils/adaptive/adaptive_navigation.dart': <String>{
-        'BorderRadius.circular(',
-        'fontSize:',
-      },
+      'lib/src/utils/adaptive/adaptive_navigation.dart': <String>{'fontSize:'},
       'lib/src/utils/components/fushi_bottom_action_bar.dart': <String>{
         'fontSize:',
       },
@@ -1957,25 +1934,10 @@ class AnotherPopupPart {
       'lib/src/utils/components/fushi_generated_cover.dart': <String>{
         'fontSize:',
       },
-      'lib/src/pages/implementations/games/galgame_home_blocks.dart': <String>{
-        'BorderRadius.circular(',
-        'surfaceContainerHigh',
-        'fontSize:',
-      },
-      'lib/src/pages/implementations/home_collage_widgets.dart': <String>{
-        'fontSize:',
-      },
-      'lib/src/settings/shell_style_preview.dart': <String>{
-        'BorderRadius.circular(',
-        'surfaceContainerLow',
-        'surfaceContainerLowest',
-        'surfaceContainerHigh',
-        'surfaceContainerHighest',
-      },
       'lib/src/pages/implementations/music/music_cd_detail.dart': <String>{
         'fontSize:',
       },
-      'lib/src/utils/components/fushi_continue_blocks.dart': <String>{
+      'lib/src/utils/components/fushi_block_section_title.dart': <String>{
         'fontSize:',
       },
       'lib/src/utils/components/fushi_cover_block.dart': <String>{

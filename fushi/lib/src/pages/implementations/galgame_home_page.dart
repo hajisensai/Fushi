@@ -17,7 +17,6 @@ import 'package:fushi/src/prefs/pref_providers.dart'
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/focus/fushi_focus_target.dart';
 import 'package:fushi/src/media/display_title.dart';
-import 'package:fushi/src/media/media_cover_source.dart';
 import 'package:fushi/src/mining/gal_hook_failure_text.dart';
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/mining/galgame_audio_source.dart';
@@ -37,7 +36,7 @@ import 'package:fushi/src/pages/implementations/games/apple/apple_galgame_home.d
 import 'package:fushi/src/pages/implementations/games/apple/apple_galgame_home_widgets.dart'
     show AppleGalgameHomeSkeleton;
 import 'package:fushi/src/pages/implementations/games/galgame_detail_route.dart';
-import 'package:fushi/src/pages/implementations/games/galgame_home_blocks.dart';
+import 'package:fushi/src/pages/implementations/games/galgame_home_empty.dart';
 import 'package:fushi/src/pages/implementations/games/galgame_home_cover_art.dart';
 import 'package:fushi/src/pages/implementations/games/galgame_home_model.dart';
 import 'package:fushi/src/pages/implementations/games/galgame_item_menu.dart';
@@ -70,12 +69,8 @@ import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
-import 'package:fushi/src/utils/components/fushi_continue_blocks.dart';
 import 'package:fushi/src/utils/components/fushi_continue_hero.dart';
-import 'package:fushi/src/utils/components/fushi_cover_block.dart';
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
-import 'package:fushi/src/utils/components/fushi_generated_cover.dart'
-    show fushiGeneratedCoverHue;
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
     show FushiFloatingChromePinnedOffset;
 import 'package:fushi/src/utils/components/fushi_skin.dart';
@@ -99,15 +94,10 @@ import 'package:fushi/src/utils/state_resource_scope.dart';
 /// 数据全部复用既有仓储 / DB 方法，不建投影表、不改 schema。启动 / 详情复用库页的
 /// [GalHookSessionController] launch 路径与 [GalgameDetailPage]，不另起炉灶。
 ///
-/// 2026-11 拼贴改版（设计稿「游戏 · 首页」，库页布局为拼贴时生效，与首页仪表盘
-/// 同一判据 [FushiContinueBlocks.active]；封面网格 / 墨水屏仍走上面的版式）：
-/// 页头副行（总数 · 累计）→ 首块（运行中 / 最近玩）+「本周时长」+「游玩状态」
-/// 统计块 → 继续区 3 个普通块 +「+N · 全部 ›」→ 随机推荐块 + 时间线块，块下接
-/// 完整时间线。点按 = 启动；长按 / 右键 = 与游戏库同一份上下文菜单；「详情」从
-/// 原位放大。两套版式都跟随游戏库的 `hideNsfw` 偏好（GA20）。
+/// 首页与随机推荐都跟随游戏库的 `hideNsfw` 偏好（GA20）。
 ///
 /// 2026-11-24 Apple（Cupertino，`isGlassDesign`）方案 A「货架式」：Apple 档只有
-/// 一种版面 [AppleGalgameHome]（不跟随拼贴 / 封面网格偏好），State 把「画什么」收成
+/// 一种版面 [AppleGalgameHome]，State 把「画什么」收成
 /// [GalgameHomeViewData]、把动作收成 [GalgameHomeActions] 交出去，业务仍只在这里；
 /// 详情走推入 + 封面共享元素（[pushGalgameDetail]）；Windows 串流开关在 Apple 档
 /// 登记成工具栏玻璃胶囊（同文案、同回调）。墨水屏仍走经典版式。
@@ -573,40 +563,6 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
     await _reload();
   }
 
-  /// 拼贴版的「详情」：从被点块的原位放大（[pushGalgameDetailFromOrigin]，减弱
-  /// 动效时淡入淡出）；返回后重载。
-  Future<void> _openDetailFrom(
-    GalgameEntry game,
-    GalgameBlockOrigin origin,
-  ) async {
-    await pushGalgameDetailFromOrigin<void>(
-      context: context,
-      originContext: origin.context,
-      containerColor: origin.containerColor,
-      originRadius: origin.radius,
-      builder: (BuildContext ctx) => GalgameDetailPage(
-        gameId: game.id,
-        // 首块发起时封面作为共享元素飞过去（-7° → 0°，GA24）。
-        coverHeroTag: origin.coverHeroTag,
-        onLaunch: () {
-          final GalgameEntry? latest = _repo.byId(game.id);
-          if (latest != null) unawaited(_launchGame(latest));
-        },
-      ),
-    );
-    await _reload();
-  }
-
-  /// 长按 / 右键：与游戏库同一份上下文菜单，「详情」项走原位放大。
-  Future<void> _showItemMenu(GalgameEntry game, GalgameBlockOrigin origin) =>
-      showGalgameItemMenu(
-        context: context,
-        ref: ref,
-        game: game,
-        onDetail: () => unawaited(_openDetailFrom(game, origin)),
-        onLaunch: () => unawaited(_launchGame(game)),
-      );
-
   /// Apple 版面的长按 / 右键 / 「⋯」：与游戏库同一份上下文菜单，「详情」项走
   /// 推入（带发起处封面的 Hero tag）。
   Future<void> _showAppleItemMenu(GalgameEntry game, {String? coverHeroTag}) =>
@@ -619,7 +575,7 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
         onLaunch: () => unawaited(_launchGame(game)),
       );
 
-  /// Apple 版面要画的数据（与拼贴版同一批 getter：可见游戏、继续首块、随机、
+  /// Apple 版面要画的数据（与 M3E 版面同一批 getter：可见游戏、继续首块、随机、
   /// 时间线过滤与聚合）。
   GalgameHomeViewData _appleViewData() {
     final List<GalgameEntry> visible = _visibleGames;
@@ -733,8 +689,6 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
 
   @override
   Widget build(BuildContext context) {
-    // Apple 档只有一种版面（拍板点 2）；墨水屏（M3E）仍走经典版式。
-    final bool collage = FushiContinueBlocks.active(context);
     final Widget content;
     if (_games.isEmpty && _loaded) {
       // 空态不滚动：让出浮动工具区（MediaQuery 顶部 padding）后再居中。
@@ -749,11 +703,8 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
         apple: (BuildContext context) => skeleton
             ? _buildAppleSkeleton(context)
             : AppleGalgameHome(data: _appleViewData(), actions: _appleActions),
-        material: (BuildContext context) => skeleton
-            ? (collage
-                  ? _buildCollageSkeleton(context)
-                  : _buildSkeleton(context))
-            : (collage ? _buildCollageBody(context) : _buildBody(context)),
+        material: (BuildContext context) =>
+            skeleton ? _buildSkeleton(context) : _buildBody(context),
       );
     }
     return DesktopContentLayout(
@@ -897,14 +848,10 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
         final List<GalgameEntry> heroSide = hero == null
             ? const <GalgameEntry>[]
             : recent.where((GalgameEntry g) => g.id != hero.id).toList();
-        // 封面色块版式（[FushiContinueBlocks.active]）：主卡与其余最近玩过的
-        // 游戏都排成色块（最近玩过至多 4 个，全在里面），「最近玩过」行同样不画。
-        final bool heroSideBySide =
-            (hero != null && FushiContinueBlocks.active(context)) ||
-            FushiContinueSpotlight.sideBySide(
-              constraints.maxWidth - page * 2,
-              heroSide.length,
-            );
+        final bool heroSideBySide = FushiContinueSpotlight.sideBySide(
+          constraints.maxWidth - page * 2,
+          heroSide.length,
+        );
         final GalgameEntry? randomGame = _random;
         final Widget? random = randomGame == null
             ? null
@@ -1004,24 +951,7 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
     );
   }
 
-  // ── 拼贴版（设计稿「游戏 · 首页」）─────────────────────────────────────────
-
-  /// 拼贴版首载骨架：与真首页同轮廓（[GalgameHomeSkeleton]）。
-  Widget _buildCollageSkeleton(BuildContext context) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    return SingleChildScrollView(
-      physics: const NeverScrollableScrollPhysics(),
-      padding: EdgeInsets.fromLTRB(
-        tokens.spacing.page,
-        tokens.spacing.rowVertical + MediaQuery.paddingOf(context).top,
-        tokens.spacing.page,
-        tokens.spacing.section,
-      ),
-      child: const GalgameHomeSkeleton(),
-    );
-  }
-
-  /// 空库态（拼贴版与经典版同一份，BUG-4992）：居中的共享空态 + 导入 / 去发现。
+  /// 空库态（BUG-4992）：居中的共享空态 + 导入 / 去发现。
   /// 「去发现」只跟 externalDiscovery 门控。
   Widget _buildEmptyState(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -1035,350 +965,6 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
               : null,
         ),
       ),
-    );
-  }
-
-  /// 拼贴版正文：页头副行 → 拼贴网格（首块 / 统计 / 继续 / 随机 / 时间线）→
-  /// 时间线块下的完整历史（按日分组、日期头钉住）。整页错峰进场，首块先到。
-  Widget _buildCollageBody(BuildContext context) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final double page = tokens.spacing.page;
-    final double chromeTop = MediaQuery.paddingOf(context).top;
-    final List<GalgameEntry> visible = _visibleGames;
-    final GalgameEntry? running = _runningGame;
-    final ({GalgameEntry? hero, List<GalgameEntry> rest}) cont = _continue;
-    final GalgameEntry? hero = cont.hero ?? _random;
-    // 原侧栏 12 项 = 首块 + 3 个普通块 +「+N」列表块（其余进库页按最近游玩排序）。
-    final List<GalgameEntry> rest = <GalgameEntry>[
-      for (final GalgameEntry g in cont.rest)
-        if (g.id != hero?.id) g,
-    ];
-    final List<GalgameEntry> continued = rest.take(3).toList();
-    final int remaining = rest.length - continued.length;
-    final GalgameEntry? random = _random;
-    final int totalSeconds = visible.fold<int>(
-      0,
-      (int a, GalgameEntry g) => a + g.totalPlaySeconds,
-    );
-    final _CollageTimeline timeline = _collageTimeline();
-    final List<GalgameHomeTile> tiles = <GalgameHomeTile>[
-      if (hero != null)
-        GalgameHomeTile(
-          span: 2,
-          height: (double w) =>
-              GalgameHomeHeroBlock.heightFor(context, hero, w),
-          builder: (BuildContext _) =>
-              _collageHero(hero, running: running?.id == hero.id),
-        ),
-      GalgameHomeTile(
-        span: 1,
-        height: (double _) => kGalgameHomeStatHeight,
-        builder: (BuildContext _) => GalgameWeekStatBlock(days: _kpis.weekDays),
-      ),
-      GalgameHomeTile(
-        span: 1,
-        height: (double _) => GalgameStatusStatBlock.height,
-        builder: (BuildContext _) => GalgameStatusStatBlock(
-          counts: countGalgamePlayStatuses(visible),
-          onStatus: (GalgamePlayStatus status) => unawaited(
-            _openLibraryWith(GalgameLibraryViewRequest.status(status)),
-          ),
-        ),
-      ),
-      for (final GalgameEntry g in continued)
-        GalgameHomeTile(
-          span: 1,
-          height: (double w) => GalgameHomeGameBlock.heightFor(context, g, w),
-          builder: (BuildContext _) => _collageContinueBlock(g),
-        ),
-      if (remaining > 0)
-        GalgameHomeTile(
-          span: 1,
-          height: (double _) => kGalgameHomeBlockHeight,
-          builder: (BuildContext _) => GalgameHomeMoreBlock(
-            remaining: remaining,
-            onOpen: () => unawaited(
-              _openLibraryWith(
-                const GalgameLibraryViewRequest.recentlyPlayed(),
-              ),
-            ),
-          ),
-        ),
-      if (random != null)
-        GalgameHomeTile(
-          span: 1,
-          compactSpan: 2,
-          height: (double w) => GalgameHomeGameBlock.heightFor(
-            context,
-            random,
-            w,
-            preferred: kGalgameHomeRandomHeight,
-            withAction: true,
-          ),
-          builder: (BuildContext _) => _collageRandomBlock(random),
-        ),
-      GalgameHomeTile(
-        span: random == null ? 4 : 3,
-        compactSpan: 2,
-        builder: (BuildContext _) => GalgameTimelineBlock(
-          filters: <Widget>[
-            _timelineChip(null, t.home_filter_all),
-            _timelineChip(kActivityGame, t.home_filter_game),
-            _timelineChip(kActivityAdded, t.home_filter_added),
-          ],
-          groups: timeline.head,
-          emptyLabel: t.home_activity_empty,
-        ),
-      ),
-    ];
-    final DateTime now = DateTime.now();
-    final ({String today, String yesterday}) dayKeys = galgameHomeDayKeys(
-      now,
-      ref.read(activeStatCalendarProvider),
-    );
-    final String todayKey = dayKeys.today;
-    final String yesterdayKey = dayKeys.yesterday;
-    return FushiEntranceScope(
-      child: MediaQuery.removePadding(
-        context: context,
-        removeTop: true,
-        child: CustomScrollView(
-          slivers: <Widget>[
-            SliverPadding(
-              padding: EdgeInsets.fromLTRB(
-                page,
-                tokens.spacing.rowVertical + chromeTop,
-                page,
-                kGalgameHomeGap,
-              ),
-              sliver: SliverToBoxAdapter(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    // 页头副行：原 KPI 的总数 / 累计（本周 / 今日在统计块里）。
-                    Text(
-                      t.game_home_summary(
-                        count: visible.length,
-                        time: formatStatTime(totalSeconds * 1000),
-                      ),
-                      style: context.fushiType.titleSmall.copyWith(
-                        fontWeight: FontWeight.w600,
-                        color: Theme.of(context).colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: kGalgameHomeGap),
-                    GalgameHomeGrid(tiles: tiles),
-                  ],
-                ),
-              ),
-            ),
-            for (int g = 0; g < timeline.rest.length; g++)
-              SliverPadding(
-                key: ValueKey<String>(
-                  'game-timeline-more-${timeline.rest[g].key}',
-                ),
-                padding: EdgeInsets.symmetric(horizontal: page),
-                sliver: SliverMainAxisGroup(
-                  slivers: <Widget>[
-                    PinnedHeaderSliver(
-                      child: FushiFloatingChromePinnedOffset(
-                        child: _TimelineDateHeader(
-                          label: _timelineDayLabel(
-                            timeline.rest[g].key,
-                            todayKey,
-                            yesterdayKey,
-                          ),
-                        ),
-                      ),
-                    ),
-                    SliverList.builder(
-                      itemCount: timeline.rest[g].data.rows.length,
-                      itemBuilder: (BuildContext context, int i) =>
-                          FushiStaggeredEntrance(
-                            index: tiles.length + i,
-                            child: GalgameTimelineRow(
-                              data: timeline.rest[g].data.rows[i],
-                            ),
-                          ),
-                    ),
-                  ],
-                ),
-              ),
-            SliverToBoxAdapter(child: SizedBox(height: tokens.spacing.section)),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// 首块：点按 = 启动；长按 / 右键 = 上下文菜单；「详情」从原位放大；本机有
-  /// Hook 会话时多一个「捕获工作台 ›」（与 `_CaptureStatusStrip` 同一条切子区路径）。
-  Widget _collageHero(GalgameEntry game, {required bool running}) {
-    final bool sessionActive = _session?.state.isActive ?? false;
-    return GalgameHomeHeroBlock(
-      key: ValueKey<String>('games_home_hero_${game.id}'),
-      game: game,
-      running: running,
-      lastPlayedLabel: game.lastPlayedMs > 0
-          ? '${t.game_stat_last_played} · '
-                '${_relativeTime(game.lastPlayedMs, DateTime.now())}'
-          : null,
-      onLaunch: () => unawaited(_launchGame(game)),
-      onDetail: (GalgameBlockOrigin o) => unawaited(_openDetailFrom(game, o)),
-      onMenu: (GalgameBlockOrigin o) => unawaited(_showItemMenu(game, o)),
-      onWorkbench: sessionActive ? widget.onShowMonitor : null,
-    );
-  }
-
-  /// 继续区普通块：眉标「品牌 · 多久前」；点按启动，长按 / 右键菜单。
-  Widget _collageContinueBlock(GalgameEntry game) {
-    return GalgameHomeGameBlock(
-      key: ValueKey<String>('games_home_continue_${game.id}'),
-      game: game,
-      focusId: FushiFocusId('game-recent-${game.id}'),
-      eyebrow: _joinEyebrow(<String?>[
-        game.developer,
-        if (game.lastPlayedMs > 0)
-          _relativeTime(game.lastPlayedMs, DateTime.now()),
-      ]),
-      onTap: () => unawaited(_launchGame(game)),
-      onLongPress: (GalgameBlockOrigin o) => unawaited(_showItemMenu(game, o)),
-      onSecondaryTap: (GalgameBlockOrigin o) =>
-          unawaited(_showItemMenu(game, o)),
-    );
-  }
-
-  /// 随机推荐块：眉标「今天玩这个？ · 品牌」、真实状态 chip、「换一个」块内
-  /// 交叉淡入；点按启动，右键 / 长按进详情（同现状）。
-  Widget _collageRandomBlock(GalgameEntry game) {
-    final FushiMotionScheme motion = context.fushiMotion;
-    return AnimatedSwitcher(
-      duration: motion.effectsDefault.duration,
-      reverseDuration: motion.effectsFast.duration,
-      layoutBuilder: (Widget? current, List<Widget> previous) => Stack(
-        fit: StackFit.expand,
-        children: <Widget>[...previous, if (current != null) current],
-      ),
-      transitionBuilder: (Widget child, Animation<double> animation) =>
-          FadeTransition(
-            opacity: CurvedAnimation(
-              parent: animation,
-              curve: motion.effectsDefault.curve,
-            ),
-            child: child,
-          ),
-      child: GalgameHomeGameBlock(
-        key: ValueKey<String>('games_home_random_${game.id}'),
-        game: game,
-        focusId: FushiFocusId('game-dashboard-random-${game.id}'),
-        showHours: false,
-        semanticPrefix: t.game_home_random_eyebrow,
-        eyebrow: _joinEyebrow(<String?>[
-          t.game_home_random_eyebrow,
-          game.developer,
-        ]),
-        onTap: () => unawaited(_launchGame(game)),
-        onLongPress: (GalgameBlockOrigin o) =>
-            unawaited(_openDetailFrom(game, o)),
-        onSecondaryTap: (GalgameBlockOrigin o) =>
-            unawaited(_openDetailFrom(game, o)),
-        topEndAction: (FushiCoverBlockColors colors) => GalgameBlockButton(
-          label: t.game_random_reroll,
-          icon: FushiIcons.refresh,
-          height: 30,
-          colors: colors,
-          focusId: FushiFocusId('game-dashboard-random-reroll-${game.id}'),
-          onPressed: _reroll,
-        ),
-      ),
-    );
-  }
-
-  /// 非空、去重后用「 · 」连起来；全空为 null。
-  static String? _joinEyebrow(List<String?> parts) {
-    final List<String> kept = <String>[];
-    for (final String? p in parts) {
-      final String? v = p?.trim();
-      if (v == null || v.isEmpty || kept.contains(v)) continue;
-      kept.add(v);
-    }
-    return kept.isEmpty ? null : kept.join(' · ');
-  }
-
-  /// 拼贴版时间线：按筛选与 `hideNsfw` 过滤后聚合；前 [_kTimelineHeadRows] 行进
-  /// 时间线块，其余（含被截开那天的余下几行）接在块下按日分组。
-  _CollageTimeline _collageTimeline() {
-    final List<ActivityEventRow> filtered = <ActivityEventRow>[
-      for (final ActivityEventRow r in _visibleTimelineRows)
-        if (_timelineFilter == null || r.eventType == _timelineFilter) r,
-    ];
-    final List<ActivityDateGroup> groups = aggregateActivityEvents(filtered);
-    final DateTime now = DateTime.now();
-    final ({String today, String yesterday}) dayKeys = galgameHomeDayKeys(
-      now,
-      ref.read(activeStatCalendarProvider),
-    );
-    final String todayKey = dayKeys.today;
-    final String yesterdayKey = dayKeys.yesterday;
-    final List<GalgameTimelineGroupData> head = <GalgameTimelineGroupData>[];
-    final List<({String key, GalgameTimelineGroupData data})> rest =
-        <({String key, GalgameTimelineGroupData data})>[];
-    int shown = 0;
-    for (final ActivityDateGroup g in groups) {
-      final List<GalgameTimelineRowData> rows = <GalgameTimelineRowData>[
-        for (int i = 0; i < g.entries.length; i++)
-          _collageTimelineRow(g.dateKey, i, g.entries[i]),
-      ];
-      final String label = _timelineDayLabel(g.dateKey, todayKey, yesterdayKey);
-      final int take = math.max(
-        0,
-        math.min(rows.length, _kTimelineHeadRows - shown),
-      );
-      if (take > 0) {
-        head.add(
-          GalgameTimelineGroupData(label: label, rows: rows.sublist(0, take)),
-        );
-        shown += take;
-      }
-      if (take < rows.length) {
-        rest.add((
-          key: g.dateKey,
-          data: GalgameTimelineGroupData(
-            label: label,
-            rows: rows.sublist(take),
-          ),
-        ));
-      }
-    }
-    return (head: head, rest: rest);
-  }
-
-  /// 时间线一行：游玩事件写「会话数 · 时长」（没有起止时刻），新增事件写「加入
-  /// 游戏库」；库里还在的游戏可点进详情。
-  GalgameTimelineRowData _collageTimelineRow(
-    String dateKey,
-    int index,
-    ActivityEntry entry,
-  ) {
-    final GalgameEntry? game = _gameForActivity(entry);
-    // P4：渲染时应用库内显示名（entry.title 是落库时的标题快照）。
-    final String title = displayTitleForGame(
-      entry: game,
-      rawTitle: entry.title,
-    );
-    final bool added = entry.eventType == kActivityAdded;
-    return GalgameTimelineRowData(
-      key: '$dateKey-$index',
-      title: title,
-      added: added,
-      dotHue: fushiGeneratedCoverHue(title),
-      trailing: added
-          ? t.game_home_timeline_added
-          : t.game_home_timeline_sessions(
-              n: math.max(1, entry.sessionCount),
-              time: formatStatTime(entry.totalDurationMs),
-            ),
-      onTap: game == null ? null : () => unawaited(_openDetail(game)),
     );
   }
 
@@ -1468,28 +1054,16 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
     final String statusLabel = game.playStatus == GalgamePlayStatus.playing
         ? t.game_status_playing
         : (hasPlayed ? t.game_focus_continue : t.game_launch);
-    // 封面色块版式下用的裸封面 / 取色图源（与 [GalgameCoverArt] 同一条来源链）。
-    ImageProvider? tintOf(GalgameEntry g) => resolveMediaCoverImage(
-      kind: MediaKind.game,
-      localPath: g.coverPath,
-      decodeWidth: kLocalCoverDecodePixelWidth,
-    );
     return FushiContinueSpotlight(
       sideRowKey: const ValueKey<String>('games_home_continue_side_row'),
       // 调用处已包在 FushiStaggeredEntrance(index: 4) 里整块进场。
       staggerEntrance: false,
-      // 封面色块版式：一行色块横滑，上方分区标题「继续游戏」。
-      blockLabel: t.game_focus_continue,
       main: FushiContinueEntry(
         key: ValueKey<String>('games_home_hero_${game.id}'),
         focusId: FushiFocusId('game-dashboard-hero-${game.id}'),
         cover: _gameCaseFrame(GalgameCoverArt(game: game)),
         frameCover: false,
         coverAspectRatio: kShelfGameCaseAspectRatio,
-        blockArt: FushiCoverBlockArt.box,
-        blockCover: GalgameCoverArt(game: game),
-        colorSource: tintOf(game),
-        blockEyebrow: statusLabel,
         eyebrow: statusLabel,
         title: game.displayName,
         metaLines: <String>[
@@ -1508,9 +1082,6 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
             cover: _gameCaseFrame(GalgameCoverArt(game: g)),
             frameCover: false,
             coverAspectRatio: kShelfGameCaseAspectRatio,
-            blockArt: FushiCoverBlockArt.box,
-            blockCover: GalgameCoverArt(game: g),
-            colorSource: tintOf(g),
             title: g.displayName,
             subtitle: g.lastPlayedMs > 0 ? _formatDay(g.lastPlayedMs) : null,
             onOpen: () => unawaited(_launchGame(g)),
@@ -1937,15 +1508,6 @@ class _GalgameHomePageState extends ConsumerState<GalgameHomePage>
   String _formatDay(int epochMs) =>
       FushiTimeFormat.dayKey(DateTime.fromMillisecondsSinceEpoch(epochMs));
 }
-
-/// 拼贴版时间线：进时间线块的几组 + 块下按日分组的其余几组（key = dateKey）。
-typedef _CollageTimeline = ({
-  List<GalgameTimelineGroupData> head,
-  List<({String key, GalgameTimelineGroupData data})> rest,
-});
-
-/// 时间线块里最多放几行（设计稿块内只露最近两天，其余接在块下）。
-const int _kTimelineHeadRows = 4;
 
 /// 「最近玩过」封面行：单张宽度、封面高（卡盒 1:1.6，与游戏库同形）与整行高
 /// （封面 + 两行标题 + 上下留给悬停抬升 / 焦点环 / 接触阴影的余量）。

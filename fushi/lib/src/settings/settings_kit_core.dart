@@ -291,8 +291,7 @@ enum SettingsKitStyle implements FushiSkinStyle {
 
   /// 页头字样：（展开大标题, 收起标题, 副标题）。M3E headlineSmall / titleMedium
   /// 粗体 + primary 副标题；Apple headlineLarge 粗体 / titleLarge semibold +
-  /// 次级文字色副标题。两档标题叠上用户的页面标题样式（拍板台 DN2p82rNPg，
-  /// [fushiPageTitleTextStyle]：字号比例 / 粗细 / 颜色，出厂正文色）。
+  /// 次级文字色副标题。两档标题经 [fushiPageTitleTextStyle] 上页面标题色。
   (TextStyle, TextStyle, TextStyle) headerTextStyles(BuildContext context) {
     final TextTheme text = Theme.of(context).textTheme;
     final ColorScheme scheme = Theme.of(context).colorScheme;

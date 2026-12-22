@@ -1,6 +1,6 @@
 import 'package:fushi/src/media/collections/collection_continue.dart';
 import 'package:fushi/src/media/video/cover_ui/cover_aspect_probe.dart';
-import 'package:fushi/src/utils/components/fushi_series_cover_block.dart'
+import 'package:fushi/src/utils/components/fushi_series_meta.dart'
     show fushiScrapeYear;
 import 'package:fushi_core/fushi_core.dart' show VideoMetadataImageRow;
 import 'package:fushi_engine/media/video/disc/disc_format.dart' show DiscFormat;

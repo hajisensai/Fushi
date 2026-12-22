@@ -3,8 +3,7 @@ import 'package:fushi/src/utils/components/fushi_pill_segmented_button.dart';
 import 'package:material_ui/material_ui.dart';
 
 // 禁用的选中段：底色按 M3 禁用态取 onSurface 12%，不再是 primary 实底——否则
-// 禁用文字色（onSurface 38%）压在强调色上读不出（库页「色块摆放」在封面网格下
-// 置灰时的「规整」）。
+// 禁用文字色（onSurface 38%）压在强调色上读不出。
 void main() {
   for (final Brightness brightness in Brightness.values) {
     final ColorScheme cs = ColorScheme.fromSeed(

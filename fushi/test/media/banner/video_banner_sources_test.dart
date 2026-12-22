@@ -410,7 +410,6 @@ void main() {
         ),
       ],
       workImages: <VideoMetadataImageRow>[textless, texted],
-      scrape: null,
     ));
     expect(plan.userBackdrop.mediaPaths, <String>['/user/pick.jpg']);
     expect(plan.userBackdropHasText, isTrue);

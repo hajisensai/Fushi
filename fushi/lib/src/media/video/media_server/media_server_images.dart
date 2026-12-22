@@ -7,10 +7,10 @@ import 'package:fushi/src/utils/cover_image.dart'
 // =============================================================================
 // 媒体服务器（Jellyfin / Emby / Plex）条目图片的 [ImageProvider] 工厂。
 //
-// 服务器自己的页面与应用首页「继续」行共用这一份：取图一律经浏览器本身
+// 服务器自己的页面与视频库的远端作品图共用这一份：取图一律经浏览器本身
 // （[MediaServerBrowser] implements `RemoteCoverFetcher`，带鉴权）+ [RemoteCoverImage]
 // 的内存 / 磁盘两层缓存，缓存键按「条目 id : 图种 (: 请求宽度)」稳定——同一部剧的
-// 背景图 / logo 在服务器页与首页之间只取一次。构造 provider 不发请求，只有真正画出来
+// 背景图 / logo 在服务器页与视频库之间只取一次。构造 provider 不发请求，只有真正画出来
 // 的 [Image] 才会 resolve。无图返回 null：页面画占位，不拿一个必 404 的地址去请求。
 // =============================================================================
 
@@ -95,8 +95,8 @@ MediaServerItem mediaServerParentImageItem(
 
 /// 作品级图片（[mediaServerWorkImageItemId] 选出的 [itemId]）的 provider：背景图
 /// 走网格尺寸（[mediaServerCoverImage]），logo 走 hero 尺寸（[mediaServerHeroImage]）
-/// ——与服务器页同一缓存键（条目 id : 图种 (: 宽度)），同一部剧在服务器页、首页与
-/// 视频库之间只取一次。
+/// ——与服务器页同一缓存键（条目 id : 图种 (: 宽度)），同一部剧在服务器页与视频库
+/// 之间只取一次。
 ImageProvider? mediaServerWorkArtImage(
   MediaServerBrowser browser,
   String itemId,
@@ -111,35 +111,4 @@ ImageProvider? mediaServerWorkArtImage(
     ),
     _ => mediaServerCoverImage(browser, source, kind: kind),
   };
-}
-
-/// 条目的横版背景图（无字剧照）：集用所属剧的（[MediaServerItem.parentBackdropItemId]），
-/// 剧没有才用集自己的；其余自身有就用自身的，没有再借上级。没有为 null。
-ImageProvider? mediaServerBackdropImage(
-  MediaServerBrowser browser,
-  MediaServerItem item,
-) {
-  final String? id = mediaServerWorkImageItemId(
-    item,
-    MediaServerImageKind.backdrop,
-  );
-  return id == null
-      ? null
-      : mediaServerWorkArtImage(browser, id, MediaServerImageKind.backdrop);
-}
-
-/// 条目的标题艺术字（logo，hero 尺寸）：集用所属剧的
-/// （[MediaServerItem.parentLogoItemId]），剧没有才用集自己的；其余自身有就用自身的，
-/// 没有再借上级。没有为 null。
-ImageProvider? mediaServerLogoImage(
-  MediaServerBrowser browser,
-  MediaServerItem item,
-) {
-  final String? id = mediaServerWorkImageItemId(
-    item,
-    MediaServerImageKind.logo,
-  );
-  return id == null
-      ? null
-      : mediaServerWorkArtImage(browser, id, MediaServerImageKind.logo);
 }

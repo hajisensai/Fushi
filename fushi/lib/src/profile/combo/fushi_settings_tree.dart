@@ -20,14 +20,11 @@ import 'package:fushi/src/models/popup_header_buttons.dart'
 import 'package:fushi/src/models/preferences_repository.dart'
     show PreferencesRepository, kFloatingLyricWindowRectPrefKey;
 import 'package:fushi/src/models/theme_notifier.dart' show ThemeNotifier;
+import 'package:fushi/src/prefs/app_pref_keys.dart'
+    show kRetiredPageTitlePrefKeys;
 import 'package:fushi/src/profile/profile_keys.dart';
 import 'package:fushi/src/profile/work_profile_scope.dart';
 import 'package:fushi/src/reader/reader_settings.dart';
-import 'package:fushi/src/utils/adaptive/page_title_style.dart'
-    show
-        kPageTitleColorPrefKey,
-        kPageTitleFontScalePrefKey,
-        kPageTitleWeightPrefKey;
 
 /// 叶子 id（持久化名，冻结）。
 abstract final class FushiComboNode {
@@ -206,15 +203,11 @@ SettingsTree _buildFushiSettingsTree() {
                 category: _pref,
                 test: ThemeNotifier.isProfileThemePrefKey,
               ),
-              // 页面大标题三项（拍板台 DN2p82rNPg）：外观里的主题样式，但不是作品级键
-              // （作品级主题名单只减不增），只在组合树里归到主题叶子。
+              // 已删除的「页面标题」三项：冻结不读。旧组合里的存量行仍归在主题叶子，不
+              // 漂到「其他设置」。
               SettingKeyMatcher(
                 category: _pref,
-                keys: <String>{
-                  kPageTitleFontScalePrefKey,
-                  kPageTitleWeightPrefKey,
-                  kPageTitleColorPrefKey,
-                },
+                keys: kRetiredPageTitlePrefKeys,
               ),
             ],
           ),

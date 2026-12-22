@@ -5,8 +5,6 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/pages/implementations/game_stream_library_page.dart';
 import 'package:fushi/src/sync/game_stream_client.dart';
-import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
-    show kFushiCoverBlockSpacing;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_engine/sync/game_stream/game_stream_protocol.dart';
 
@@ -459,7 +457,7 @@ void main() {
     expect(find.byKey(GameStreamLibraryPage.gameCardKey('g1')), findsOneWidget);
   });
 
-  testWidgets('the first online host leads with the running game, enlarged', (
+  testWidgets('the first online host leads with the running game', (
     WidgetTester tester,
   ) async {
     final _FakeTransport transport = _FakeTransport(
@@ -476,41 +474,25 @@ void main() {
     final Finder running = find.byKey(GameStreamLibraryPage.gameCardKey('g2'));
     final Finder idle = find.byKey(GameStreamLibraryPage.gameCardKey('g1'));
     expect(
-      tester.getSize(running).width,
-      greaterThan(tester.getSize(idle).width),
-      reason: '运行中的 Beta 是唯一的加大首块',
+      tester.getSize(running),
+      tester.getSize(idle),
+      reason: '封面网格：每张卡同一格，不加大',
     );
+    expect(tester.getTopLeft(running).dy, tester.getTopLeft(idle).dy);
     expect(tester.getTopLeft(running).dx, lessThan(tester.getTopLeft(idle).dx));
   });
 
-  test('block columns: 4 at >=900dp, 3 at >=600dp, else 2', () {
-    expect(gameStreamBlockColumns(1200), 4);
-    expect(gameStreamBlockColumns(900), 4);
-    expect(gameStreamBlockColumns(899), 3);
-    expect(gameStreamBlockColumns(600), 3);
-    expect(gameStreamBlockColumns(599), 2);
-    for (final double width in <double>[360, 640, 960, 1400]) {
-      final double target = gameStreamBlockTargetWidth(width);
-      // computeFushiCoverBlockPlan 的列数公式：round((宽 + 间距) / (目标 + 间距))。
-      expect(
-        ((width + kFushiCoverBlockSpacing) / (target + kFushiCoverBlockSpacing))
-            .round(),
-        gameStreamBlockColumns(width),
-      );
-    }
-  });
-
-  test('hero pick: running first, else most recently played', () {
-    expect(gameStreamHeroIndex(const <GameStreamLibraryGame>[]), -1);
+  test('lead pick: running first, else most recently played', () {
+    expect(gameStreamLeadIndex(const <GameStreamLibraryGame>[]), -1);
     expect(
-      gameStreamHeroIndex(const <GameStreamLibraryGame>[
+      gameStreamLeadIndex(const <GameStreamLibraryGame>[
         GameStreamLibraryGame(id: 'a', title: 'A', lastPlayedAt: 50),
         GameStreamLibraryGame(id: 'b', title: 'B', running: true),
       ]),
       1,
     );
     expect(
-      gameStreamHeroIndex(const <GameStreamLibraryGame>[
+      gameStreamLeadIndex(const <GameStreamLibraryGame>[
         GameStreamLibraryGame(id: 'a', title: 'A', lastPlayedAt: 10),
         GameStreamLibraryGame(id: 'b', title: 'B', lastPlayedAt: 90),
         GameStreamLibraryGame(id: 'c', title: 'C'),
@@ -539,14 +521,5 @@ void main() {
       t.game_stream_launch_unavailable,
     );
     expect(gameStreamGameSubtitle(idle, launchEnabled: true, now: now), '');
-    expect(
-      gameStreamGameSubtitle(
-        live,
-        launchEnabled: true,
-        now: now,
-        runningInChip: true,
-      ),
-      '',
-    );
   });
 }

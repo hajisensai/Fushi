@@ -709,9 +709,8 @@ const Set<String> kKnownPreferenceKeys = <String>{
   'music_youtube_enabled',
   // bool（默认 true）：MD3 悬浮底栏图标下是否显示标签。
   'nav_bar_labels_visible',
-  // String（默认 '' = AdaptiveNavBarStyle.defaultStyle，2026-10-23 起 mode_strip）：
-  // 手机底栏形态 flat / pager / dial / shelf / drum / fan / mode_strip
-  // （AdaptiveNavBarStyle.prefValue）。
+  // String：已删除的手机底栏形态（flat / dial / mode_strip 等）。2026-12-22 所有者拍板
+  // 底栏恒为相机模式条，旧值无人读取；key 冻结保留，备份 / 旧数据兼容，也不给别的功能复用。
   'nav_bar_style',
   'overlay_lookup_independent_size',
   'overlay_lookup_max_height',
@@ -815,13 +814,12 @@ const Set<String> kKnownPreferenceKeys = <String>{
   // String：书架「阅读状态」筛选（ShelfReadStatus.name，'' = 全部）。
   'shelf_read_status_filter',
   'shelf_sort_mode',
-  // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
+  // 已删除的外壳样式四项：色块摆放、库页布局、侧栏样式、平滑圆角。2026-12-22 所有者拍板
+  // 定死为规范值（封面网格 / 镂空脊 / 连续曲率圆角），旧值无人读取；key 冻结保留，备份 /
+  // Profile / 同步的旧数据兼容，也不给别的功能复用。
   'shell_block_arrangement',
-  // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'shell_content_layout',
-  // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'shell_rail_style',
-  // 一直经命名常量读写、从没登记过的存量键（2026-11-28 守卫补上常量扫描时补登名字）。
   'shell_smooth_corners',
   'show_expression_tags',
   'show_floating_lyric',

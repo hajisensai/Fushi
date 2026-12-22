@@ -719,7 +719,7 @@ const Map<String, int> _kWholeAppModelWatches = <String, int>{
   'lib/src/pages/implementations/discovery_source_settings_section.dart': 1,
   'lib/src/pages/implementations/download_location_section.dart': 1,
   'lib/src/pages/implementations/galgame_detail_page.dart': 1,
-  'lib/src/pages/implementations/home_ai_agent_panel.dart': 3,
+  'lib/src/pages/implementations/home_ai_agent_panel.dart': 2,
   'lib/src/pages/implementations/home_dashboard_page.dart': 1,
   'lib/src/pages/implementations/home_video_page.dart': 1,
   'lib/src/pages/implementations/kavita/kavita_server_settings_section.dart': 1,

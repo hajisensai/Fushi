@@ -2,17 +2,15 @@
 // tests-for-changes: fushi/lib/src/utils/adaptive/**
 // tests-for-changes: fushi/lib/src/utils/components/**
 
-// 守卫（拍板台 DN2p82rNPg）：页面标题字样必须经用户的「页面标题」样式出口。
+// 守卫（2026-12-22 所有者拍板）：页面标题字样必须经唯一出口。
 //
-// 设置 → 外观 →「页面标题」的字号比例 / 粗细 / 颜色要对每一种页头生效（MD3 页头
-// 大字、Apple 大标题、收起后的内联小标题、顶栏 / 页头胶囊标题、设置页头）。
-// 早先的实现只接了大标题，内联小标题、设置渲染器、一级切换各自另算字样，调了
-// 设置只变一半。这里把「页面标题字样函数」收成一类：公共组件 / 外壳 / 设置目录
-// 里凡是名字带 `TitleStyle` 的 TextStyle 工厂，函数体必须经出口
-// （[fushiPageTitleTextStyle] / [FushiPageTitleStyle.applyTo] / 页头字阶
-// `titleScaleOf` / `fushiMastheadTitleStyle`，或转调已经过出口的同类函数），
-// 否则就得写进下面的豁免表并说明它为什么不是页面标题。新写一个绕开出口的页面
-// 标题字样函数就红。
+// 页面标题的颜色是规范定值（正文色，[fushiPageTitleColorOf]），对每一种页头一致（MD3
+// 页头大字、Apple 大标题、收起后的内联小标题、顶栏 / 页头胶囊标题、设置页头）。早先
+// 内联小标题、设置渲染器、一级切换各自另算字样，同一页滚动前后标题颜色就不一样。这里把
+// 「页面标题字样函数」收成一类：公共组件 / 外壳 / 设置目录里凡是名字带 `TitleStyle` 的
+// TextStyle 工厂，函数体必须经出口（[fushiPageTitleTextStyle] / [fushiPageTitleColorOf] /
+// `fushiMastheadTitleStyle`，或转调已经过出口的同类函数），否则就得写进下面的豁免表并
+// 说明它为什么不是页面标题。新写一个绕开出口的页面标题字样函数就红。
 import 'dart:io';
 
 import 'package:analyzer/dart/ast/ast.dart';
@@ -23,8 +21,7 @@ import '../../helpers/dart_decl_ast.dart';
 /// 函数体里出现任一记号即视为已经过出口。
 const List<String> _routers = <String>[
   'fushiPageTitleTextStyle(',
-  '.applyTo(',
-  'titleScaleOf(',
+  'fushiPageTitleColorOf(',
   'fushiMastheadTitleStyle(',
   // 已经过出口的同类函数（转调它们等于经过出口）。
   '_glassTitleStyle(',
@@ -39,7 +36,7 @@ const Map<String, String> _exempt = <String, String>{
   'utils/components/fushi_fit_title.dart:fushiFitTitleStyle':
       '主页块 / 卡片里的自适应大字（内容），不是页头',
   'utils/components/fushi_page_title_metrics.dart:titleStyle':
-      '出厂字阶本身（FushiPageTitleMetrics），出口 titleScaleOf 在它之上叠用户样式',
+      '字阶本身（FushiPageTitleMetrics），颜色由调用方传入；页头经 fushiMastheadTitleStyle 取',
   'utils/components/glass/fushi_glass_bars.dart:fushiAppleInlineTitleStyle':
       'Apple 内联标题的出厂字阶，工具栏 / 选择条也用；页头处经 _glassTitleStyle 等出口',
   'utils/components/glass/fushi_glass_overlays.dart:_glassDialogTitleStyle':
@@ -93,7 +90,7 @@ List<(String, String)> _titleStyleFunctions(String src) {
 }
 
 void main() {
-  test('页面标题字样函数都经用户的页面标题样式出口', () {
+  test('页面标题字样函数都经页面标题的唯一出口', () {
     final List<String> roots = <String>[
       'lib/src/utils/components',
       'lib/src/utils/adaptive',
@@ -128,7 +125,7 @@ void main() {
       offenders,
       isEmpty,
       reason:
-          '这些页面标题字样没经 fushiPageTitleTextStyle（用户的页面标题样式）：'
+          '这些页面标题字样没经 fushiPageTitleTextStyle（页面标题的唯一出口）：'
           '接上出口，或确属非页面标题时写进 _exempt 并说明理由',
     );
     expect(

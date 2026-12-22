@@ -35,9 +35,6 @@ import 'package:fushi/src/pages/implementations/music/music_server_pages.dart'
 import 'package:fushi/src/pages/implementations/music/music_track_actions.dart'
     show MusicMenuAction, MusicItemMenu, MusicMenuAnchor, showMusicActionMenu;
 import 'package:fushi/src/pages/implementations/music/music_track_list.dart';
-import 'package:fushi/src/pages/implementations/music/music_collection_view.dart';
-import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
-    show FushiToolbarItem;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_loading_view.dart';
@@ -180,25 +177,12 @@ class _MusicLocalPlaylistPageState extends ConsumerState<MusicLocalPlaylistPage>
   }
 
   @override
-  Widget build(BuildContext context) => MusicViewStyleBuilder(
-    kind: MusicViewKind.tracks,
-    fallback: MusicViewStyle.list,
-    builder: _buildPage,
-  );
-
-  /// [style]：曲目排成单列曲目行（原有，可拖动排序）或多列封面色块（不能拖动
-  /// 排序：要排序切回列表；「从这个歌单移除」照旧在右键 / 「⋯」菜单里）。
-  Widget _buildPage(BuildContext context, MusicViewStyle style) {
+  Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final bool blocks = musicCoverBlocksActive(context, style);
     return musicBrowseScaffold(
       context,
       title: _shown?.playlist?.name ?? widget.playlist.name,
       titleInBody: true,
-      actions: <FushiToolbarItem>[
-        if (musicViewStyleSwitchable(context))
-          musicViewStyleToggle(MusicViewKind.tracks, style),
-      ],
       body: (BuildContext context) => FutureBuilder<_PlaylistData>(
         future: _data,
         builder: (BuildContext context, AsyncSnapshot<_PlaylistData> snap) {
@@ -312,13 +296,12 @@ class _MusicLocalPlaylistPageState extends ConsumerState<MusicLocalPlaylistPage>
                 albums: d.albums,
                 context: MusicQueueContext.mixed,
                 shrinkWrap: true,
-                style: style,
                 playlist: MusicTrackListPlaylist(
                   playlist: p,
                   entryIds: <int>[
                     for (final MusicPlaylistItem i in items) i.entryId,
                   ],
-                  onReorder: widget.itemsLoader == null && !blocks
+                  onReorder: widget.itemsLoader == null
                       ? (int from, int to) => unawaited(_reorder(d, from, to))
                       : null,
                 ),

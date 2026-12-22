@@ -170,7 +170,7 @@ void main() {
   });
 
   test('功能模块只住「导航与首页」，系统与外观里都没有残留', () {
-    // 它决定底栏有哪些页、按什么顺序，与底栏样式 / 启动页同域。
+    // 它决定底栏有哪些页、按什么顺序，与底栏标签 / 启动页同域。
     for (final SettingsDestination other in <SettingsDestination>[
       buildSystemDestination(),
       buildAppearanceDestination(),

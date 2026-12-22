@@ -1,13 +1,13 @@
-/// 音乐模块列表 / 网格类视图的两种样式（封面色块 / 单列行）与它的记忆。
+/// 音乐模块列表 / 网格类视图的两种样式（封面网格 / 单列行）与它的记忆。
 ///
-/// 按视图种类各记各的（[MusicViewKind]）：专辑、艺人、歌单、曲目四类——同一类
-/// 视图在曲库、服务器曲库、插件来源、Apple Music 等各处共用一份选择（换一页仍是
-/// 上次选的），不同类互不牵连（艺人默认是行、专辑默认是卡，全局一份会让一边的
-/// 切换把另一边也翻过去）。
+/// 只有带封面网格卡的视图能切，按视图种类各记各的（[MusicViewKind]）：专辑、歌单、
+/// 插件作品——同一类视图在曲库、服务器曲库、插件来源、Apple Music 等各处共用一份
+/// 选择（换一页仍是上次选的），不同类互不牵连。曲目、艺人与本地歌单恒为单列行，
+/// 没有样式可记；旧版本给它们写过的 `music_view_style_tracks` / `music_view_style_artists`
+/// 冻结不读。
 ///
 /// 没选过时为 null：各页按自己的原有画法取缺省（[MusicViewStyleStore.effective] 的
-/// `fallback`）——例如曲目在歌单详情里原本是色块、在曲库「歌曲」分区里原本是行；
-/// 用户点过一次切换后，这一类在所有页面统一跟着走。
+/// `fallback`）；用户点过一次切换后，这一类在所有页面统一跟着走。
 ///
 /// 持久化：偏好键 `music_view_style_<kind>`（值 `blocks` / `list`），经
 /// [PreferencesRepository] 读写（AppModel 建好偏好仓库后 [bind]）。没绑（单页
@@ -18,7 +18,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:fushi/src/models/preferences_repository.dart';
 
-/// 三种样式：封面色块（封面网格布局下即原有封面卡）/ 单列行 / 4:3 宽封面卡
+/// 三种样式：封面网格（落库值 `blocks` 是冻结的旧名）/ 单列行 / 4:3 宽封面卡
 /// （[wide]，只有声明支持它的视图种类会记到，目前是 [MusicViewKind.pluginWorks]；
 /// 其它种类读到它时调用页按自己不认的样式退回原有画法，不会读到它——它们各自的键
 /// 从不写入 `wide`）。
@@ -32,7 +32,7 @@ enum MusicViewStyle {
   /// 落库值。
   final String prefValue;
 
-  /// 另一种（色块 / 行的切换键点了换成的那一种）。[wide] 与色块 / 行正交，切换键
+  /// 另一种（网格 / 列表的切换键点了换成的那一种）。[wide] 与网格 / 列表正交，切换键
   /// 从不拿到它（宽卡片开着时隐藏切换键）；这里只为总函数给个落点。
   MusicViewStyle get other =>
       this == MusicViewStyle.list ? MusicViewStyle.blocks : MusicViewStyle.list;
@@ -48,9 +48,7 @@ enum MusicViewStyle {
 /// 记样式的视图种类。
 enum MusicViewKind {
   albums('albums'),
-  artists('artists'),
   playlists('playlists'),
-  tracks('tracks'),
 
   /// 插件「全部作品」类列表（带条件的作品浏览页）：单独一份样式记忆，可选 4:3 宽卡片
   /// （[MusicViewStyle.wide]）；从没选过时跟专辑（[albums]）的样式走。

@@ -10,8 +10,6 @@ library;
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/utils/components/fushi_cover_block.dart'
-    show FushiCoverBlockSize;
 import 'package:fushi/src/utils/components/fushi_cover_block_layout.dart'
     show FushiCoverBlockStrip;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
@@ -295,15 +293,11 @@ class DiscoveryShelf extends StatelessWidget {
         : KeyedSubtree(
             key: storage == null ? null : PageStorageKey<String>(storage),
             child: FushiCoverBlockStrip(
-              leadingHero: false,
-              rowSize: FushiCoverBlockSize.regular,
               spacing: spacing,
               tileWidth: itemWidth,
               tileHeight: cardHeight,
               itemCount: itemCount,
-              itemBuilder:
-                  (BuildContext context, int index, FushiCoverBlockSize _) =>
-                      itemBuilder(context, index),
+              itemBuilder: itemBuilder,
             ),
           );
     return Column(

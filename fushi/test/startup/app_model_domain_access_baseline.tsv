@@ -178,7 +178,7 @@ lib/src/pages/implementations/home_dashboard_page.dart	25
 lib/src/pages/implementations/home_dashboard_widget_cells.part.dart	3
 lib/src/pages/implementations/home_dictionary_page.dart	20
 lib/src/pages/implementations/home_nav_peek.dart	12
-lib/src/pages/implementations/home_page.dart	51
+lib/src/pages/implementations/home_page.dart	50
 lib/src/pages/implementations/home_reader_page.dart	1
 lib/src/pages/implementations/home_video_page.dart	20
 lib/src/pages/implementations/interconnect_download_tasks_section.dart	1
@@ -218,14 +218,14 @@ lib/src/pages/implementations/music/music_sources_page.dart	14
 lib/src/pages/implementations/music/music_subtitle_actions.dart	3
 lib/src/pages/implementations/music/music_track_list.dart	2
 lib/src/pages/implementations/music/music_unified_search.dart	2
-lib/src/pages/implementations/onboarding_wizard_page.dart	17
+lib/src/pages/implementations/onboarding_wizard_page.dart	14
 lib/src/pages/implementations/opds_server_settings_section.dart	2
 lib/src/pages/implementations/open_stash_dialog_page.dart	7
 lib/src/pages/implementations/popup_dictionary_page.dart	6
 lib/src/pages/implementations/popup_settings_injection.dart	12
 lib/src/pages/implementations/reader_fushi/audiobook.part.dart	6
 lib/src/pages/implementations/reader_fushi/caret.part.dart	1
-lib/src/pages/implementations/reader_fushi/chrome.part.dart	49
+lib/src/pages/implementations/reader_fushi/chrome.part.dart	48
 lib/src/pages/implementations/reader_fushi/controller_lookup.part.dart	1
 lib/src/pages/implementations/reader_fushi/kavita.part.dart	1
 lib/src/pages/implementations/reader_fushi/lyrics.part.dart	9
@@ -239,7 +239,6 @@ lib/src/pages/implementations/reader_history/remote.part.dart	4
 lib/src/pages/implementations/reader_pdf_page.dart	11
 lib/src/pages/implementations/reading_statistics_page.dart	5
 lib/src/pages/implementations/remote_download_tasks_section.dart	1
-lib/src/pages/implementations/shell_layout_choice_dialog.dart	3
 lib/src/pages/implementations/shortcut_settings_page.dart	4
 lib/src/pages/implementations/srs/srs_anki_migration_page.dart	2
 lib/src/pages/implementations/srs/srs_card_appearance_page.dart	1
@@ -291,7 +290,7 @@ lib/src/second_screen/panel/game_stream_panel_app.dart	3
 lib/src/settings/nav_module_order_list.dart	1
 lib/src/settings/settings_actions.dart	31
 lib/src/settings/settings_home_page.dart	2
-lib/src/settings/settings_schema_appearance.dart	65
+lib/src/settings/settings_schema_appearance.dart	34
 lib/src/settings/settings_schema_downloads.dart	3
 lib/src/settings/settings_schema_floating_ball.dart	1
 lib/src/settings/settings_schema_game.dart	53

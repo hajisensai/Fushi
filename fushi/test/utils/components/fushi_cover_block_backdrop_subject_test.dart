@@ -150,7 +150,7 @@ void main() {
                       fit: BoxFit.cover,
                     ),
                     backdropAspectRatio: 3,
-                    covers: const <Widget>[ColoredBox(color: Colors.teal)],
+                    cover: const ColoredBox(color: Colors.teal),
                   ),
                 ),
               ),
