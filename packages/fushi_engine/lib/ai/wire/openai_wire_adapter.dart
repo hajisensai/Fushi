@@ -288,9 +288,25 @@ class _OpenAiStreamAccumulator implements AiWireStreamAccumulator {
   String? _finishReason;
   Object? _usage;
   final List<_OpenAiToolCallSlot> _calls = <_OpenAiToolCallSlot>[];
+  bool _sawDone = false;
+
+  /// 有结束标记时参数解不开是模型写坏了（按 `_raw` 交给工具去报），没有标记时才
+  /// 是断在半截。参数为空串不算缺口：无参工具就是这样发的。
+  @override
+  AiWireStreamEnd get end {
+    if (_sawDone || _finishReason != null) return AiWireStreamEnd.marked;
+    final bool cut = _calls.any((_OpenAiToolCallSlot call) {
+      final String raw = call.arguments.toString();
+      return call.objectArguments == null &&
+          raw.trim().isNotEmpty &&
+          !isAiCompleteJson(raw);
+    });
+    return cut ? AiWireStreamEnd.broken : AiWireStreamEnd.unmarked;
+  }
 
   @override
   bool add(AiSseEvent event) {
+    if (event.data.trim() == '[DONE]') _sawDone = true;
     final Map<Object?, Object?>? chunk = aiSseJson(event.data);
     if (chunk == null) return false;
     final AiWireStreamError? error = aiStreamErrorOf(chunk);
@@ -306,7 +322,7 @@ class _OpenAiStreamAccumulator implements AiWireStreamAccumulator {
       if (index is int && index != 0) continue;
       _sawChoice = true;
       final Object? finish = choice['finish_reason'];
-      if (finish is String) _finishReason = finish;
+      if (finish is String && finish.isNotEmpty) _finishReason = finish;
       final Object? delta = choice['delta'];
       if (delta is! Map) continue;
       final Object? role = delta['role'];

@@ -364,6 +364,25 @@ class _AnthropicStreamAccumulator implements AiWireStreamAccumulator {
   final Map<int, StringBuffer> _partialJson = <int, StringBuffer>{};
   final Map<Object?, Object?> _usage = <Object?, Object?>{};
 
+  /// 开了还没收到 `content_block_stop` 的块。
+  final Set<int> _open = <int>{};
+  bool _sawEnd = false;
+
+  /// 没关上的 `tool_use` 只有参数已经是完整 JSON 才算数：起始块自带的 `input` 是
+  /// 空的 `{}`，拿它去执行就是一次没有参数的工具调用。没关上的其它块只在整条消息
+  /// 也没有结束标记时才说明断了。
+  @override
+  AiWireStreamEnd get end {
+    for (final int index in _open) {
+      if (_blocks[index]?['type'] == 'tool_use' &&
+          !isAiCompleteJson('${_partialJson[index] ?? ''}')) {
+        return AiWireStreamEnd.broken;
+      }
+    }
+    if (_sawEnd) return AiWireStreamEnd.marked;
+    return _open.isEmpty ? AiWireStreamEnd.unmarked : AiWireStreamEnd.broken;
+  }
+
   @override
   bool add(AiSseEvent event) {
     final Map<Object?, Object?>? data = aiSseJson(event.data);
@@ -385,6 +404,7 @@ class _AnthropicStreamAccumulator implements AiWireStreamAccumulator {
         final Object? block = data['content_block'];
         if (index is! int || block is! Map) return false;
         _blocks[index] = Map<Object?, Object?>.of(block);
+        _open.add(index);
         // 服务端工具（web search 等）的结果块整块随 start 到达，也是输出。
         return block['type'] != 'text' &&
             block['type'] != 'thinking' &&
@@ -401,14 +421,8 @@ class _AnthropicStreamAccumulator implements AiWireStreamAccumulator {
       case 'content_block_stop':
         final Object? index = data['index'];
         if (index is! int) return false;
-        final StringBuffer? json = _partialJson.remove(index);
-        final Map<Object?, Object?>? block = _blocks[index];
-        if (json != null && block != null) {
-          final String raw = json.toString();
-          block['input'] = raw.trim().isEmpty
-              ? <String, Object?>{}
-              : jsonDecode(raw);
-        }
+        _open.remove(index);
+        _settleInput(index);
         return false;
       case 'message_delta':
         final Object? delta = data['delta'];
@@ -418,6 +432,8 @@ class _AnthropicStreamAccumulator implements AiWireStreamAccumulator {
           for (final MapEntry<Object?, Object?> e in delta.entries) {
             message[e.key] = e.value;
           }
+          final Object? stop = delta['stop_reason'];
+          if (stop is String && stop.isNotEmpty) _sawEnd = true;
         }
         final Object? usage = data['usage'];
         if (usage is Map) {
@@ -426,10 +442,22 @@ class _AnthropicStreamAccumulator implements AiWireStreamAccumulator {
           }
         }
         return false;
+      case 'message_stop':
+        _sawEnd = true;
+        return false;
       default:
-        // message_stop、ping 与日后新增的事件：没有要拼的内容。
+        // ping 与日后新增的事件：没有要拼的内容。
         return false;
     }
+  }
+
+  /// 把攒下的 `input_json_delta` 解成这一块的 `input`。
+  void _settleInput(int index) {
+    final StringBuffer? json = _partialJson.remove(index);
+    final Map<Object?, Object?>? block = _blocks[index];
+    if (json == null || block == null) return;
+    final String raw = json.toString();
+    block['input'] = raw.trim().isEmpty ? <String, Object?>{} : jsonDecode(raw);
   }
 
   bool _applyDelta(
@@ -489,6 +517,8 @@ class _AnthropicStreamAccumulator implements AiWireStreamAccumulator {
   Map<Object?, Object?> finish() {
     final Map<Object?, Object?>? message = _message;
     if (message == null) return <Object?, Object?>{};
+    // 兼容端点漏发 `content_block_stop` 时参数还攒在这里（[end] 已确认是整的）。
+    _partialJson.keys.toList().forEach(_settleInput);
     final List<int> order = _blocks.keys.toList()..sort();
     return <Object?, Object?>{
       ...message,

@@ -938,6 +938,7 @@ class AiChatClient {
             ? aiChatSilentThinkingAllowance(maxTokens)
             : kAiChatStartAllowance,
         sentStreamUsage: streamUsage,
+        source: '$endpoint ${provider.model}',
       );
     } on _StreamUsageRejected {
       // 这个端点不认 `stream_options`（严格校验的兼容层回 400）：记下来，本进程里
@@ -961,15 +962,44 @@ class AiChatClient {
   /// 不再要流末用量块（[AiWireAdapter.chatRequest] 的 `streamUsage`）。
   static final Set<String> _streamUsageRejected = <String>{};
 
+  /// 发过结束标记的来源（`协议 baseUrl 模型`），进程内记住：没有结束标记的流是
+  /// 「断了」还是「这家从来不发」，单看一条流分不出来，看它以前发没发过就能分
+  /// （BUG-6318）。聚合端点后面不同模型的上游行为不同，所以带上模型。
+  static final Set<String> _streamEndMarked = <String>{};
+
+  /// 流结束时把拼好的应答体交出去；没写完的抛 [AiWireStreamIncompleteException]。
+  /// 从没发过结束标记的来源照常返回（停止原因为 null，与非流式缺这个字段同形）。
+  ///
+  /// [wholeBody]：应答是一份解得开的 JSON 数组（不是 SSE）。数组有右括号收尾，断在
+  /// 中间根本解不开，所以没有结束标记也算写完，只查内容本身有没有缺口。
+  static Map<Object?, Object?> _finishStream(
+    AiWireStreamAccumulator accumulator,
+    String source, {
+    bool wholeBody = false,
+  }) {
+    switch (accumulator.end) {
+      case AiWireStreamEnd.marked:
+        _streamEndMarked.add(source);
+      case AiWireStreamEnd.unmarked:
+        if (!wholeBody && _streamEndMarked.contains(source)) {
+          throw const AiWireStreamIncompleteException();
+        }
+      case AiWireStreamEnd.broken:
+        throw const AiWireStreamIncompleteException();
+    }
+    return accumulator.finish();
+  }
+
   /// 发一次流式请求并拼出应答体（[_readStreamed]）。沉默超过判活窗口抛
   /// [kAiTimeoutCode]，客户端被 [close] 抛 [kAiCancelledCode]，≥400 与流内错误按
-  /// [classifyAiHttpFailure] 归类，数据不成形抛 `bad_response`，其余传输层失败抛
-  /// `network_error`。
+  /// [classifyAiHttpFailure] 归类，数据不成形抛 `bad_response`，其余传输层失败（含
+  /// 应答没写完流就结束，[_finishStream]）抛 `network_error`。
   Future<Map<Object?, Object?>> _sendStreamed(
     _AbortableRequestBuilder request, {
     required AiWireStreamAccumulator accumulator,
     required Duration untilOutput,
     required bool sentStreamUsage,
+    required String source,
   }) async {
     if (_closed) throw const AiChatFailure(kAiCancelledCode);
     try {
@@ -979,6 +1009,7 @@ class AiChatClient {
           accumulator: accumulator,
           untilOutput: untilOutput,
           sentStreamUsage: sentStreamUsage,
+          source: source,
           aborted: aborted,
         ),
       );
@@ -1023,6 +1054,7 @@ class AiChatClient {
     required AiWireStreamAccumulator accumulator,
     required Duration untilOutput,
     required bool sentStreamUsage,
+    required String source,
     required Future<void> aborted,
   }) {
     final Completer<Map<Object?, Object?>> done =
@@ -1110,8 +1142,14 @@ class AiChatClient {
               );
             }
             if (decoder != null) {
-              feed(decoder.close());
-              done.complete(accumulator.finish());
+              final List<AiSseEvent> tail = decoder.close();
+              try {
+                feed(tail);
+              } on FormatException {
+                // 最后一个事件没等到收尾的空行、数据又解不开：断在事件中间。
+                throw const AiWireStreamIncompleteException();
+              }
+              done.complete(_finishStream(accumulator, source));
               return;
             }
             final Object? decoded = jsonDecode(utf8.decode(raw.takeBytes()));
@@ -1122,7 +1160,9 @@ class AiChatClient {
                 for (final Object? item in decoded)
                   if (item is Map) (event: null, data: jsonEncode(item)),
               ]);
-              done.complete(accumulator.finish());
+              done.complete(
+                _finishStream(accumulator, source, wholeBody: true),
+              );
             } else {
               throw const FormatException('reply is not a JSON object');
             }
