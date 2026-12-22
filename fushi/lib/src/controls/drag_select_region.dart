@@ -2,10 +2,10 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/scheduler.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/controls/drag_auto_scroll_region.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 长列表的拖动连选：多选态里拖过几行就选中几行，靠边自动滚动。纯手势层，不画任何东西，与设计系统无关。
 ///
@@ -47,7 +47,8 @@ class DragSelectRegion extends StatefulWidget {
   State<DragSelectRegion> createState() => _DragSelectRegionState();
 }
 
-class _DragSelectRegionState extends State<DragSelectRegion> {
+class _DragSelectRegionState extends State<DragSelectRegion>
+    with StateResourceScope<DragSelectRegion> {
   final GlobalKey<DragAutoScrollRegionState> _autoScroll =
       GlobalKey<DragAutoScrollRegionState>();
   final Set<_DragSelectRowState> _rows = <_DragSelectRowState>{};
@@ -75,7 +76,7 @@ class _DragSelectRegionState extends State<DragSelectRegion> {
     if (oldWidget.enabled && !widget.enabled && _pointer != null) {
       _recognizer.abandon();
       // 正在重建：回调里页面会 setState，挪到这一帧之后。
-      SchedulerBinding.instance.addPostFrameCallback((_) {
+      schedulePostFrame((_) {
         if (mounted) _finish();
       });
     }
@@ -130,7 +131,7 @@ class _DragSelectRegionState extends State<DragSelectRegion> {
   bool _onScroll(ScrollNotification _) {
     if (_pointer != null && !_resyncScheduled) {
       _resyncScheduled = true;
-      SchedulerBinding.instance.addPostFrameCallback((_) {
+      schedulePostFrame((_) {
         _resyncScheduled = false;
         if (mounted) _sync();
       });
