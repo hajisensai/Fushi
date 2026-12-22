@@ -278,13 +278,22 @@ export async function setWorkCover(env, account, workId, bytes, now, rawHash = n
 /**
  * 出图。key 带版本号、内容永不变，所以先查边缘缓存：命中就不碰 R2（省 B 类操作），
  * 未命中取一次 R2 后写回缓存。
+ *
+ * 头像 / 封面本就公开：带 `Access-Control-Allow-Origin: *`，让 fushi.moe/wrapped 能以
+ * crossOrigin 载入头像画进分享卡 canvas（不带就会污染画布，存不了图）。加这个头之前写进
+ * 边缘缓存的旧条目没有它，命中时补上。
  */
 export async function serveImage(env, key, cacheKey, ctx) {
   if (!/^[ac]\/[A-Za-z0-9_-]+-\d+\.(jpg|png|webp)$/.test(key)) throw new HttpError(404, 'not_found');
   const cache = typeof caches !== 'undefined' ? caches.default : null;
   if (cache && cacheKey) {
     const hit = await cache.match(cacheKey);
-    if (hit) return hit;
+    if (hit) {
+      if (hit.headers.get('Access-Control-Allow-Origin') === '*') return hit;
+      const patched = new Response(hit.body, hit);
+      patched.headers.set('Access-Control-Allow-Origin', '*');
+      return patched;
+    }
   }
   const obj = await env.MEDIA.get(key);
   if (!obj) throw new HttpError(404, 'not_found');
@@ -293,6 +302,7 @@ export async function serveImage(env, key, cacheKey, ctx) {
       'Content-Type': (obj.httpMetadata && obj.httpMetadata.contentType) || 'application/octet-stream',
       'Cache-Control': 'public, max-age=31536000, immutable',
       'X-Content-Type-Options': 'nosniff',
+      'Access-Control-Allow-Origin': '*',
     },
   });
   if (cache && cacheKey) {

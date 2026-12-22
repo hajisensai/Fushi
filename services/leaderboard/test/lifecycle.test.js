@@ -24,6 +24,8 @@ describe('头像与封面', () => {
     const img = await call(env, 'GET', a2.data.avatar, { now: NOW });
     expect(img.res.headers.get('Content-Type')).toBe('image/jpeg');
     expect(img.res.headers.get('Cache-Control')).toContain('immutable');
+    // 官网年度总结把头像画进 canvas：必须允许跨源读。
+    expect(img.res.headers.get('Access-Control-Allow-Origin')).toBe('*');
   });
 
   it('封面：只有在架的人能传，先到先得', async () => {
