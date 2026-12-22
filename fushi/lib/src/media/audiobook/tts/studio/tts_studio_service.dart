@@ -6,6 +6,7 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi_audio/fushi_audio.dart' show AudiobookStorage;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/epub/epub_parser.dart';
@@ -14,6 +15,8 @@ import 'package:fushi_engine/tts/render/tts_render_queue.dart';
 import 'package:fushi_engine/tts/tts_pronunciation.dart';
 
 import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_chapter_set.dart'
+    show ttsReplacedAudiobook;
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_runner.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
@@ -41,6 +44,11 @@ TtsRenderQueue ttsRenderQueueFor(AudioProductionHost appModel) {
     runner: AppTtsRenderRunner(appModel: appModel),
     // 正在导入或导出包的漫画卷不收新任务：避免和导入落库抢写，或导出期间改动成品。
     admission: (String bookKey) => mangaVolumePackageAdmissionCode(bookKey),
+    replacedAudiobook: (String bookKey) async => ttsReplacedAudiobook(
+      db: appModel.database,
+      bookKey: bookKey,
+      persistDir: await AudiobookStorage.persistDirOf(bookKey),
+    ),
   );
   _queue = queue;
   queue.addListener(_finishedWatcher(appModel, queue));

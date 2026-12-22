@@ -344,7 +344,6 @@ class AppTtsRenderRunner implements TtsRenderRunner {
         flags: check.flags,
       ),
       workDir: workDir,
-      persistDir: persistDir,
     );
     // 账本在入库成功后才按最新盘上状态串行对账落盘：入库失败时旧成品还在，且不覆盖
     // 渲染期间并发补回写进去的变更（BUG-6321）。
@@ -447,9 +446,11 @@ class AppTtsRenderRunner implements TtsRenderRunner {
       readTtsStoredChapters(workDir, manifestSuffix: kTtsWorkManifestSuffix),
     );
     final Map<int, TtsStoredChapter> persistedSet = ttsStoredChaptersBySection(
-      readTtsStoredChapters(
-        persistDir,
-        manifestSuffix: kTtsPersistedManifestSuffix,
+      readTtsLibraryChapters(
+        await AudiobookRepository(
+          appModel.database,
+        ).registrationForBook(job.bookKey),
+        persistDir: persistDir,
       ),
     );
     for (final TtsRenderChapter chapter in chapters) {
@@ -1005,13 +1006,11 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     return done.srtPath;
   }
 
-  /// 入库：现有有声书与本次做的章合并（[planTtsChapterCommit]），整组换进持久目录
-  /// 与库（[commitTtsChapterPlan]）。
+  /// 入库：停掉这本书的播放，现有有声书与本次做的章合并（[landTtsRenderedChapters]）。
   Future<void> _import({
     required TtsRenderJob job,
     required List<TtsRenderedChapter> rendered,
     required Directory workDir,
-    required Directory persistDir,
   }) async {
     final FushiDatabase db = appModel.database;
     // 渲染期间书被删了：不给不存在的书落一本有声书。
@@ -1022,28 +1021,14 @@ class AppTtsRenderRunner implements TtsRenderRunner {
     await appModel.audiobookHost.audiobookSession.stopIfPlayingAny(<String>[
       job.bookKey,
     ]);
-    // 持久目录到这一步才建（见渲染开头）：之后马上写成品、落库。
-    await AudiobookStorage.ensurePersistDir(job.bookKey);
-    final TtsExistingAudiobook existing = await readTtsExistingAudiobook(
-      db: db,
-      bookKey: job.bookKey,
-      persistDir: persistDir,
-    );
-    final List<AudioCue> existingCues = existing.isGenerated
-        ? await AudiobookRepository(db).cuesForBook(job.bookKey)
-        : const <AudioCue>[];
-    await commitTtsChapterPlan(
+    await landTtsRenderedChapters(
       db: db,
       bookKey: job.bookKey,
       title: row.title,
       author: row.author,
-      persistDir: persistDir,
       workDir: workDir,
-      plan: planTtsChapterCommit(
-        existing: existing,
-        existingCues: existingCues,
-        rendered: rendered,
-      ),
+      rendered: rendered,
+      replaces: job.replaces,
     );
   }
 }

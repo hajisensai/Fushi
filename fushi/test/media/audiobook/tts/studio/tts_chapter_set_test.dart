@@ -13,6 +13,7 @@ import 'package:fushi/src/media/audiobook/tts/studio/tts_unvoiced_backfill.dart'
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/sync/sync_asset_package_service.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:fushi_engine/tts/render/tts_pause.dart';
 import 'package:fushi_engine/tts/render/tts_render_queue.dart';
@@ -712,6 +713,187 @@ void main() {
         expect(cues.every((AudioCue c) => c.chapterHref == 'c2.xhtml'), isTrue);
       },
     );
+
+    // BUG-6282：渲染期间后台同步把 host 的新版本拉了下来。
+    group('渲染期间被同步拉取', () {
+      Future<List<String>> land(
+        FushiDatabase into,
+        String run,
+        List<int> sections, {
+        String? replaces,
+      }) => landTtsRenderedChapters(
+        db: into,
+        bookKey: bookKey,
+        title: 'Book',
+        author: null,
+        workDir: Directory(p.join(tmp.path, run)),
+        rendered: <TtsRenderedChapter>[
+          for (int i = 0; i < sections.length; i++)
+            _rendered(
+              Directory(p.join(tmp.path, run)),
+              sections[i],
+              runIndex: i,
+            ),
+        ],
+        replaces: replaces,
+      );
+
+      /// 另一台设备做好 [sections] 之后打出来的包。
+      Future<File> hostPackage(List<int> sections) async {
+        final Directory hostDocs = Directory(p.join(tmp.path, 'host_docs'))
+          ..createSync();
+        final FushiDatabase host = FushiDatabase.forTesting(
+          NativeDatabase.memory(),
+        );
+        AudiobookStorage.documentsRootResolver = () async => hostDocs;
+        try {
+          await land(host, 'host_work', sections);
+          return await SyncAssetPackageService(
+            db: host,
+          ).exportAudioDatabasePackage(
+            bookKey: bookKey,
+            srtBookUid: (await host.getSrtBookByBookKey(bookKey))!.uid,
+            outputFile: File(p.join(tmp.path, 'host.fushiaudio')),
+          );
+        } finally {
+          AudiobookStorage.documentsRootResolver = () async => docs;
+          await host.close();
+        }
+      }
+
+      String installRoot() => p.join(tmp.path, 'support', 'audiobooks');
+
+      Future<void> pull(File package) =>
+          SyncAssetPackageService(db: db).importAudioDatabasePackage(
+            packageFile: package,
+            audioDatabaseRoot: Directory(installRoot()),
+            bookKeyOverride: bookKey,
+          );
+
+      Future<Set<String>> hrefs() async => <String>{
+        for (final AudioCue c in await AudiobookRepository(
+          db,
+        ).cuesForBook(bookKey))
+          c.chapterHref,
+      };
+
+      test('拉来的也是制作成品：与新做的章合并，一章不丢，断点还在原处', () async {
+        await land(db, 'work_a', <int>[1, 2]);
+        // 排第 4 章时现有的是 1–2 章；渲染途中 host 那份（1–3 章）被拉了下来。
+        await pull(await hostPackage(<int>[1, 2, 3]));
+        final Directory persist = await AudiobookStorage.persistDirOf(bookKey);
+        final TtsExistingAudiobook pulled = await readTtsExistingAudiobook(
+          db: db,
+          bookKey: bookKey,
+          persistDir: persist,
+        );
+        expect(pulled.isGenerated, isTrue, reason: '章清单随包走');
+        expect(pulled.sections, <int>{1, 2, 3});
+        final List<AudioCue> before = await AudiobookRepository(
+          db,
+        ).cuesForBook(bookKey);
+        final int inChapter2 =
+            audiobookFileDurationsFromCues(before).first + 300;
+        await AudiobookStateStore(db).recordLocalPosition(bookKey, inChapter2);
+
+        final List<String> landed = await land(db, 'work_b', <int>[4]);
+
+        expect(landed.map(p.basename), <String>[
+          for (final int s in <int>[1, 2, 3, 4]) '${ttsChapterFileStem(s)}.m4a',
+        ]);
+        for (int i = 0; i < landed.length; i++) {
+          expect(File(landed[i]).readAsBytesSync(), <int>[i + 1, i + 1, i + 1]);
+        }
+        expect(await hrefs(), <String>{
+          'c1.xhtml',
+          'c2.xhtml',
+          'c3.xhtml',
+          'c4.xhtml',
+        });
+        expect(
+          (await AudiobookStateStore(db).position(bookKey)).positionMs,
+          inChapter2,
+        );
+        final TtsExistingAudiobook now = await readTtsExistingAudiobook(
+          db: db,
+          bookKey: bookKey,
+          persistDir: persist,
+        );
+        expect(now.sections, <int>{1, 2, 3, 4});
+        expect((await db.getAudiobookByBookKey(bookKey))!.audioRoot, isNull);
+      });
+
+      test('拉来的合不进去（没有章清单）：任务失败，不整组替换；重试才替换', () async {
+        await land(db, 'work_a', <int>[1, 2]);
+        await pull(await hostPackage(<int>[1, 2, 3]));
+        for (final FileSystemEntity e in Directory(
+          installRoot(),
+        ).listSync(recursive: true)) {
+          if (e.path.endsWith(kTtsPersistedManifestSuffix)) e.deleteSync();
+        }
+        final List<StoredPathElement>? registered =
+            (await db.getAudiobookByBookKey(bookKey))!.audioPathsJson;
+
+        await expectLater(
+          land(db, 'work_b', <int>[4]),
+          throwsA(
+            isA<TtsRenderFailure>().having(
+              (TtsRenderFailure e) => e.code,
+              'code',
+              kTtsAudiobookChangedCode,
+            ),
+          ),
+        );
+        expect(
+          (await db.getAudiobookByBookKey(bookKey))!.audioPathsJson,
+          registered,
+        );
+        expect(await hrefs(), <String>{'c1.xhtml', 'c2.xhtml', 'c3.xhtml'});
+        expect(
+          rootRegistry
+              .localPathsOrEmpty(registered!)
+              .every((String path) => File(path).existsSync()),
+          isTrue,
+        );
+
+        // 用户看过说明后重试：前提换成现在这一份，才整组替换。
+        final String? replaces = await ttsReplacedAudiobook(
+          db: db,
+          bookKey: bookKey,
+          persistDir: await AudiobookStorage.persistDirOf(bookKey),
+        );
+        expect(replaces, isNotNull);
+        await land(db, 'work_c', <int>[4], replaces: replaces);
+        expect(await hrefs(), <String>{'c4.xhtml'});
+      });
+
+      test('计划做好之后登记又换了：写库前核对出来，什么都不改', () async {
+        await land(db, 'work_a', <int>[1, 2]);
+        final Directory persist = await AudiobookStorage.persistDirOf(bookKey);
+        final String registration = await ttsRegistrationStamp(db, bookKey);
+        final TtsChapterCommitPlan plan = await planFor(
+          persist,
+          <TtsRenderedChapter>[
+            _rendered(Directory(p.join(tmp.path, 'work_b')), 4),
+          ],
+        );
+        await pull(await hostPackage(<int>[1, 2, 3]));
+        await expectLater(
+          commitTtsChapterPlan(
+            db: db,
+            bookKey: bookKey,
+            title: 'Book',
+            author: null,
+            persistDir: persist,
+            workDir: Directory(p.join(tmp.path, 'work_b')),
+            plan: plan,
+            registration: registration,
+          ),
+          throwsA(isA<TtsRenderFailure>()),
+        );
+        expect(await hrefs(), <String>{'c1.xhtml', 'c2.xhtml', 'c3.xhtml'});
+      });
+    });
   });
 
   group('unvoiced backfill re-renders only the affected chapters (bug 4)', () {

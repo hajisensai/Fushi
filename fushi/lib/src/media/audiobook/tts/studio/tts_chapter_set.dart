@@ -10,23 +10,34 @@
 /// - 一次制作只换它做了的章：没做的已有章原样保留（cue 换算到新的文件下标），成品
 ///   按 spine 顺序排；SRT、health、配对的 srt 行与 `audioPaths` 都按合并后的整组重写。
 ///   要保留哪些章只在 [ttsChaptersKeptByRun] 一处决定。
+/// - 从互联对端同步来的制作成品照样按章认：清单随包走（`audiobook_chapter_manifest.dart`），
+///   装在同步自己的版本目录里（[isInstalledAudiobookAudio]）。下一次入库把保留的章拷回持久
+///   目录、把那个版本目录交给回收。
 /// - 这本书现有的有声书不是制作出来的（导入的，或有文件没有清单）时，制作结果整组
 ///   替换它，绝不把制作的章混进导入的音频里。
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:drift/drift.dart' show Value;
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/audiobook/audiobook_alignment_service.dart'
     show serializeAudioCuesToSrt;
 import 'package:fushi_engine/media/import/epub_backed_srt_book.dart';
+import 'package:fushi_engine/sync/sync_asset_package_service.dart'
+    show SyncAssetPackageService, isInstalledAudiobookAudio;
 import 'package:fushi_engine/tts/render/tts_render_queue.dart'
-    show TtsRenderFlag;
+    show TtsRenderFailure, TtsRenderFlag, kTtsAudiobookChangedCode;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/media/audiobook/tts/studio/tts_render_encode.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
+import 'package:fushi/src/sync/remote_audiobook_revision.dart'
+    show remoteAudiobookRevisionKeyForBook;
+import 'package:fushi/src/sync/remote_audiobook_revision_store.dart'
+    show localAudiobookContentRevision;
 
 /// 入库后持久目录里的单时间轴字幕文件名。
 const String kTtsRenderSrtFileName = 'tts_audiobook.srt';
@@ -192,7 +203,8 @@ class TtsExistingAudiobook {
 }
 
 /// 判 [audiobook] 是不是制作出来的：文件列表模式、每个文件都是 [stored] 里的一章、
-/// 各章互不重复。本机解析不了的登记路径（视图里是空串）对不上任何一章，按导入的算。[stored] = 持久目录里的全部成品（[readTtsStoredChapters]）。
+/// 各章互不重复。本机解析不了的登记路径（视图里是空串）对不上任何一章，按导入的算。
+/// [stored] = 这些文件所在目录里的全部成品（[readTtsLibraryChapters]）。
 TtsExistingAudiobook classifyTtsExistingAudiobook({
   required Audiobook? audiobook,
   required List<TtsStoredChapter> stored,
@@ -200,9 +212,11 @@ TtsExistingAudiobook classifyTtsExistingAudiobook({
   if (audiobook == null) return const TtsExistingAudiobook.none();
   final List<String> paths = audiobook.audioPaths ?? const <String>[];
   final String? root = audiobook.audioRoot;
-  // 目录扫描来的文件列表（行上带 `audio_root`）一定是导入的：制作从不按目录登记。
+  // 目录扫描来的文件列表（行上带 `audio_root`）一定是导入的：制作从不按目录登记。同步
+  // 安装也在这一列记本书目录，但文件都在它自己的版本目录里，不算扫描来的。
   final bool folder =
-      audiobook.audioFromFolderScan || (root != null && root.isNotEmpty);
+      (audiobook.audioFromFolderScan || (root != null && root.isNotEmpty)) &&
+      !isInstalledAudiobookAudio(audioRoot: root, audioPaths: paths);
   if (folder) return const TtsExistingAudiobook.imported();
   if (paths.isEmpty) return const TtsExistingAudiobook.none();
   final Map<String, TtsStoredChapter> byPath = <String, TtsStoredChapter>{
@@ -235,11 +249,67 @@ Future<TtsExistingAudiobook> readTtsExistingAudiobook({
   ).registrationForBook(bookKey);
   return classifyTtsExistingAudiobook(
     audiobook: audiobook,
-    stored: readTtsStoredChapters(
-      persistDir,
-      manifestSuffix: kTtsPersistedManifestSuffix,
-    ),
+    stored: readTtsLibraryChapters(audiobook, persistDir: persistDir),
   );
+}
+
+/// 已入库的全部按章成品：[audiobook] 装在同步的版本目录里时先列那里的（登记着的那份），
+/// 再列本机制作的持久目录 [persistDir]。
+List<TtsStoredChapter> readTtsLibraryChapters(
+  Audiobook? audiobook, {
+  required Directory persistDir,
+}) {
+  final List<String> paths = audiobook?.audioPaths ?? const <String>[];
+  final Set<String> dirs = <String>{
+    if (isInstalledAudiobookAudio(
+      audioRoot: audiobook?.audioRoot,
+      audioPaths: paths,
+    ))
+      for (final String path in paths) p.dirname(path),
+    persistDir.path,
+  };
+  return <TtsStoredChapter>[
+    for (final String dir in dirs)
+      ...readTtsStoredChapters(
+        Directory(dir),
+        manifestSuffix: kTtsPersistedManifestSuffix,
+      ),
+  ];
+}
+
+/// 这本书此刻会被制作结果整组替换的有声书的内容标识；没有（没有有声书，或制作出来的、
+/// 按章合并）为 null。排任务时记下、入库时核对（`TtsRenderJob.replaces`）。
+Future<String?> ttsReplacedAudiobook({
+  required FushiDatabase db,
+  required String bookKey,
+  required Directory persistDir,
+}) async {
+  final TtsExistingAudiobook existing = await readTtsExistingAudiobook(
+    db: db,
+    bookKey: bookKey,
+    persistDir: persistDir,
+  );
+  if (existing.kind != TtsExistingAudiobookKind.imported) return null;
+  return await localAudiobookContentRevision(
+        db,
+        remoteAudiobookRevisionKeyForBook(bookKey),
+      ) ??
+      'imported';
+}
+
+/// 这本书库里的登记此刻是哪一份（音频清单、对齐路径、cue 代次）。入库计划按读到的现状合并，
+/// 写库那一刻登记若已换过（同步恰好装了另一份），计划就作废。只看库、不看文件：入库过程
+/// 自己会挪动持久目录里的旧音频。
+Future<String> ttsRegistrationStamp(FushiDatabase db, String bookKey) async {
+  final Audiobook? row = await AudiobookRepository(
+    db,
+  ).registrationForBook(bookKey);
+  return jsonEncode(<Object?>[
+    row?.audioPaths,
+    row?.audioRoot,
+    row?.alignmentPath,
+    await db.cueGenerationOf(bookKey),
+  ]);
 }
 
 /// 一次制作入库时，现有有声书里哪些章原样保留——**合并还是替换只在这里决定**。
@@ -486,6 +556,59 @@ AudiobookHealth ttsMergedHealth(List<TtsChapterCommitEntry> entries) {
   );
 }
 
+/// 把一次任务做好的章 [rendered] 入库：现有有声书与它们合并（[planTtsChapterCommit]），
+/// 整组换进持久目录与库（[commitTtsChapterPlan]）。调用前先停掉这本书的播放。
+///
+/// 现有的以入库这一刻为准：渲染期间同步拉来了更新的一份、仍是制作出来的，就按新现状
+/// 合并。现有的按章合不进去（导入的）时，只有它就是排任务时那一份（[replaces]，
+/// [ttsReplacedAudiobook]）才整组替换；是期间才换来的就抛 [TtsRenderFailure]
+/// （[kTtsAudiobookChangedCode]），什么都不改，由用户决定要不要重试替换它。
+Future<List<String>> landTtsRenderedChapters({
+  required FushiDatabase db,
+  required String bookKey,
+  required String title,
+  required String? author,
+  required Directory workDir,
+  required List<TtsRenderedChapter> rendered,
+  required String? replaces,
+}) async {
+  // 持久目录到这一步才建：渲染可能跑好几个小时，空目录会被对账当成未登记的孤儿收走
+  // （BUG-5825）；之后马上写成品、落库。
+  final Directory persistDir = await AudiobookStorage.ensurePersistDir(bookKey);
+  final String registration = await ttsRegistrationStamp(db, bookKey);
+  final TtsExistingAudiobook existing = await readTtsExistingAudiobook(
+    db: db,
+    bookKey: bookKey,
+    persistDir: persistDir,
+  );
+  if (existing.kind == TtsExistingAudiobookKind.imported &&
+      await ttsReplacedAudiobook(
+            db: db,
+            bookKey: bookKey,
+            persistDir: persistDir,
+          ) !=
+          replaces) {
+    throw const TtsRenderFailure(kTtsAudiobookChangedCode);
+  }
+  final List<AudioCue> existingCues = existing.isGenerated
+      ? await AudiobookRepository(db).cuesForBook(bookKey)
+      : const <AudioCue>[];
+  return commitTtsChapterPlan(
+    db: db,
+    bookKey: bookKey,
+    title: title,
+    author: author,
+    persistDir: persistDir,
+    workDir: workDir,
+    registration: registration,
+    plan: planTtsChapterCommit(
+      existing: existing,
+      existingCues: existingCues,
+      rendered: rendered,
+    ),
+  );
+}
+
 /// 按 [plan] 入库：持久目录同步成恰好这组章（`AudiobookStorage.syncAudioFiles`，
 /// 写库是它的 commit——写库失败时音频原样撤回，BUG-4810），SRT 与库里的音频列表、
 /// cue、health、配对的 srt 行在同一个事务里换掉；成功后各章清单存进持久目录、删掉
@@ -497,6 +620,9 @@ AudiobookHealth ttsMergedHealth(List<TtsChapterCommitEntry> entries) {
 /// 清单最后写：它是「这章是什么」的唯一记录，绝不能先于音频落地（同步撤回时会留下
 /// 描述新内容、实际却是旧音频的清单，沿用时就拿错了音频）。清单写到一半被打断时，
 /// 缺清单的文件让这本书在下一次制作时按「导入的」整组替换，不会错用音频。
+///
+/// [registration] 是做 [plan] 之前读到的登记（[ttsRegistrationStamp]）：写库事务里再核对一次，
+/// 登记已换成别的一份就抛 [TtsRenderFailure]（[kTtsAudiobookChangedCode]），什么都不改。
 Future<List<String>> commitTtsChapterPlan({
   required FushiDatabase db,
   required String bookKey,
@@ -505,15 +631,28 @@ Future<List<String>> commitTtsChapterPlan({
   required Directory persistDir,
   required Directory workDir,
   required TtsChapterCommitPlan plan,
+  String? registration,
 }) async {
+  // 现有的是同步装来的一份：入库后登记改指持久目录，它的版本目录交给回收。
+  final Audiobook? before = await AudiobookRepository(
+    db,
+  ).registrationForBook(bookKey);
+  final bool installed = isInstalledAudiobookAudio(
+    audioRoot: before?.audioRoot,
+    audioPaths: before?.audioPaths ?? const <String>[],
+  );
+  final Directory? installDir = installed
+      ? Directory(before!.audioRoot!)
+      : null;
+  final SyncAssetPackageService packages = SyncAssetPackageService(db: db);
+  final List<String> installedFiles = installed
+      ? await packages.registeredFilesOfBook(bookKey)
+      : const <String>[];
+
   // 1. 音频来源：这次做的取工作目录；保留的就地（零拷贝），旧名字的先拷成新名字。
   final List<String> sources = <String>[];
   for (final TtsChapterCommitEntry e in plan.entries) {
-    final bool inPersist = p.isWithin(
-      p.canonicalize(persistDir.path),
-      p.canonicalize(e.sourcePath),
-    );
-    if (inPersist && p.basenameWithoutExtension(e.sourcePath) != e.stem) {
+    if (p.basenameWithoutExtension(e.sourcePath) != e.stem) {
       await workDir.create(recursive: true);
       final File renamed = File(p.join(workDir.path, '${e.stem}.m4a'));
       final File part = File('${renamed.path}.part');
@@ -550,8 +689,45 @@ Future<List<String>> commitTtsChapterPlan({
       try {
         await srtPart.rename(srtPath);
         await db.transaction(() async {
+          if (registration != null &&
+              await ttsRegistrationStamp(db, bookKey) != registration) {
+            throw const TtsRenderFailure(kTtsAudiobookChangedCode);
+          }
           final AudiobookRepository repo = AudiobookRepository(db);
           await repo.ensureAudiobook(bookKey);
+          if (installDir != null) {
+            final SrtBookRow? srtRow = await db.getSrtBookByUid(
+              epubBackedSrtBookUid(bookKey),
+            );
+            await packages.releaseSupersededVersions(
+              installDir,
+              keep: <String>[
+                rootRegistry.tryResolveNullable(srtRow?.coverPath) ?? '',
+              ],
+            );
+            // 保留的章只是搬回持久目录、还是同一份录音：先把登记换到新位置，下面
+            // [AudiobookRepository.replaceAudio] 才按「哪些文件真的变了」定断点留不留。
+            await db.patchAudiobook(
+              bookKey,
+              const AudiobooksCompanion(audioRoot: Value<StoredPath?>(null)),
+            );
+            final Map<String, String> moved = <String, String>{
+              for (int i = 0; i < plan.entries.length; i++)
+                if (!plan.entries[i].rendered)
+                  plan.entries[i].sourcePath: landed[i],
+            };
+            // 重做的章文件名不变：与持久目录里就地重做同一口径，算同一个位置。
+            final Map<String, String> byName = <String, String>{
+              for (final String path in landed) p.basename(path): path,
+            };
+            await repo.relocateAudio(
+              bookKey: bookKey,
+              audioPaths: <String>[
+                for (final String path in before!.audioPaths!)
+                  moved[path] ?? byName[p.basename(path)] ?? path,
+              ],
+            );
+          }
           await repo.replaceAlignment(
             bookKey: bookKey,
             format: 'srt',
@@ -578,6 +754,13 @@ Future<List<String>> commitTtsChapterPlan({
   );
   if (await srtPrevious.exists()) await srtPrevious.delete();
   if (await srtPart.exists()) await srtPart.delete();
+  if (installDir != null) {
+    await packages.discardSupersededFiles(
+      bookDir: installDir,
+      previous: installedFiles,
+      current: await packages.registeredFilesOfBook(bookKey),
+    );
+  }
 
   // 4. 清单：这组章的写进去，其余（被换下 / 旧名字的）删掉。
   await writeTtsPersistedManifests(

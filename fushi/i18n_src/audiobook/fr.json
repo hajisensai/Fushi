@@ -174,6 +174,7 @@
   "audiobook_studio_export_hint": "Un seul fichier M4B avec chapitres, couverture et sous-titres",
   "audiobook_studio_export_running": "Exportation…",
   "audiobook_studio_export_unsupported": "Cette version de ffmpeg ne peut pas écrire de chapitres M4B",
+  "audiobook_studio_failure_audiobook_changed": "The audiobook changed while this was being made, so nothing was replaced. Retry to replace it, or remove this task to keep it.",
   "audiobook_studio_failure_book_missing": "Le fichier du livre n'a pas pu être ouvert",
   "audiobook_studio_failure_cache_busy": "Certaines phrases sont en cours de lecture et n'ont pas pu être régénérées",
   "audiobook_studio_failure_encode_failed": "Échec de l'encodage audio",
