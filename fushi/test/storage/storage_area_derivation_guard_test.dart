@@ -1173,10 +1173,6 @@ const DerivationCounts _rootLayout = <String, Map<String, int>>{
 /// - `local_audio_library_store.dart`：`local_audio_<时间戳>.db`（本地音频库，文件名带导入
 ///   时间戳；落 `<support>/local_audio`，库里存成 `fushi-root://`，不再按文件名找回；app 的
 ///   `LocalAudioManager` 同样落库目录，v182 的顶层副本由 `d2/layout_app` 收进来）。
-/// - `shortcut_icon_sync.dart`：`<平台 support>/shortcut_icon_<内容哈希>.ico`（快捷方式
-///   图标，按源图内容哈希命名，旧哈希的文件写新文件前清掉）。
-/// - `audio_recorder_enhancement.dart`：`<平台 support>/<字段 key>/audioRecorder[Temp]`
-///   （制卡录音的工作目录，第一段是字段的 key）。
 /// - `database_check_action.dart`：`<support>/<主库名>.check-bak-<毫秒戳>.db`（数据库检查
 ///   修复前的备份快照，存储页的「数据库备份快照」所有者按名字形状认领）。
 /// - `backup_service/srs_restore.part.dart`：覆盖还原把本机复习库改名成回退副本
@@ -1187,18 +1183,12 @@ const DerivationCounts _pendingLayoutMigration = <String, Map<String, int>>{
       <String, int>{
         'LocalAudioLibraryStore.importPackage（拼名 local_audio_…）': 2,
       },
-  'lib/src/creator/enhancements/audio_recorder_enhancement.dart': <String, int>{
-    'AudioRecorderEnhancement.enhanceCreatorParams（拼名）': 2,
-  },
   'lib/src/settings/database_check_action.dart': <String, int>{
     'runAppDatabaseCheck（表达式）': 1,
   },
   'lib/src/sync/backup_service/srs_restore.part.dart': <String, int>{
     '_swapInStagedSrsLibrary（表达式）': 1,
     '_swapInStagedSrsLibrary（拼名）': 1,
-  },
-  'lib/src/utils/misc/shortcut_icon_sync.dart': <String, int>{
-    'ensureShortcutIcoFile（拼名）': 1,
   },
 };
 
@@ -1297,9 +1287,6 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
       <String, int>{'SrsAssetLocationStore._tmp（拼名 fushi_srs2_…）': 1},
   'lib/src/anki/ankimobile_repository.dart': <String, int>{
     '_AnkiMobileMediaServer.addFile（拼名）': 1,
-  },
-  'lib/src/creator/enhancements/local_audio_enhancement.dart': <String, int>{
-    'materializeWordAudioRef（拼名 word_audio_remote.…）': 1,
   },
   'lib/src/media/manga/mihon/online_manga_reader_session.dart': <String, int>{
     'OnlineMangaReaderSession.open（表达式）': 1,

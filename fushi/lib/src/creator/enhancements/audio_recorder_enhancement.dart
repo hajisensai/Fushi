@@ -12,6 +12,7 @@ import 'package:fushi/src/pages/implementations/audio_recorder_page.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi/src/storage/app_storage_areas.dart';
 
 /// An enhancement that can be used to record audio.
 class AudioRecorderEnhancement extends AudioEnhancement {
@@ -50,9 +51,11 @@ class AudioRecorderEnhancement extends AudioEnhancement {
   }) async {
     AudioExportField audioField = field as AudioExportField;
 
-    Directory appDirDoc = await AppPaths.platformSupportRootDirectory();
+    final Directory recorderRoot = await AppPaths.areaDirectory(
+      AppStorageArea.creatorAudioRecorder,
+    );
     String tempAudioPath =
-        '${appDirDoc.path}/${field.uniqueKey}/audioRecorderTemp';
+        '${recorderRoot.path}/${field.uniqueKey}/audioRecorderTemp';
     Directory tempAudioDirectory = Directory(tempAudioPath);
 
     String tempTimestamp = DateFormat('yyyyMMddTkkmmss').format(DateTime.now());
@@ -67,7 +70,7 @@ class AudioRecorderEnhancement extends AudioEnhancement {
           filePath: tempFilePath,
           onSave: (tempFile) {
             String audioRecorderPath =
-                '${appDirDoc.path}/${field.uniqueKey}/audioRecorder';
+                '${recorderRoot.path}/${field.uniqueKey}/audioRecorder';
             Directory audioRecorderDirectory = Directory(audioRecorderPath);
             if (audioRecorderDirectory.existsSync()) {
               audioRecorderDirectory.deleteSync(recursive: true);
