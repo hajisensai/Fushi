@@ -299,9 +299,35 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
   /// 是否有正在运行的后台听书会话。
   bool get isActive => _controller != null;
 
+  /// 正在装载或正在停掉的书（bookKey → 几个未完的操作，BUG-6282）。[_controller] 只在
+  /// 装载完成之后、停止开始之前非空，而这两头会话都还握着这本书的旧文件与旧 cue：装载要
+  /// 几秒，停止要等解码器放掉句柄、把断点按库里的 cue 落盘。
+  final Map<String, int> _transitioning = <String, int>{};
+
+  /// 在 [operation] 完成之前把 [bookKey] 记为占用（调用这一刻就生效，不等排队）。
+  Future<T> _whileHolding<T>(
+    String bookKey,
+    Future<T> Function() operation,
+  ) async {
+    if (bookKey.isEmpty) return operation();
+    _transitioning.update(bookKey, (int n) => n + 1, ifAbsent: () => 1);
+    try {
+      return await operation();
+    } finally {
+      final int left = _transitioning[bookKey]! - 1;
+      if (left == 0) {
+        _transitioning.remove(bookKey);
+      } else {
+        _transitioning[bookKey] = left;
+      }
+    }
+  }
+
   @override
   bool holdsAudiobook(String sessionBookKey) =>
-      isActive && sessionBookKey.isNotEmpty && _book?.bookKey == sessionBookKey;
+      sessionBookKey.isNotEmpty &&
+      ((isActive && _book?.bookKey == sessionBookKey) ||
+          _transitioning.containsKey(sessionBookKey));
 
   @override
   Future<void> releaseAudiobook(String sessionBookKey) =>
@@ -357,8 +383,9 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
     AudiobookRemotePlayback? remote,
     Future<void> Function()? onReleased,
     AudiobookSessionCompanionFactory? companion,
-  }) {
-    return _enqueueLifecycle<AudiobookPlayerController?>(
+  }) => _whileHolding(
+    info.bookKey,
+    () => _enqueueLifecycle<AudiobookPlayerController?>(
       () => _startInternal(
         info: info,
         audioFiles: audioFiles,
@@ -370,8 +397,8 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
         onReleased: onReleased,
         companion: companion,
       ),
-    );
-  }
+    ),
+  );
 
   Future<AudiobookPlayerController?> _startInternal({
     required SessionBookInfo info,
@@ -577,8 +604,9 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
     await _enqueueLifecycle<void>(_stopInternal);
   }
 
-  /// 当前正在播的书如果在 [bookKeys] 里，就先停掉会话并**真等到句柄放掉**
-  /// （[stop] 内部 `await disposeAndRelease()`）；否则空操作。
+  /// 正在播（或正在装载 / 正在停）的书如果在 [bookKeys] 里，就先停掉会话并**真等到句柄
+  /// 放掉**（[stop] 内部 `await disposeAndRelease()`）；否则空操作。排进生命周期队列之后
+  /// 再看是哪本：装载中的等它装完再停，期间已切到别的书就不停别人。
   ///
   /// 删除条目 + 「同时删除本地文件」的必经前置：不先停止引用就销毁实体，Windows 上
   /// 音频文件句柄还开着，`File.delete()` 直接 errno 32——用户看到「删除成功」，回头
@@ -588,13 +616,16 @@ class AudiobookSession extends ChangeNotifier implements SyncAudiobookPlayback {
   /// bookKey，纯字幕书是 srt_books 的 uid（见 `AudiobookSessionLauncher`）。调用方
   /// 两种都塞进来即可，多给的键不会误伤——只有当前正在播的那个才可能命中。
   Future<void> stopIfPlayingAny(Iterable<String> bookKeys) async {
-    final String? playing = _book?.bookKey;
-    if (!isActive || playing == null || playing.isEmpty) return;
-    if (!bookKeys.contains(playing)) return;
-    await stop();
+    if (!bookKeys.any(holdsAudiobook)) return;
+    await _enqueueLifecycle<void>(() async {
+      if (isActive && bookKeys.contains(_book?.bookKey)) await _stopInternal();
+    });
   }
 
-  Future<void> _stopInternal() async {
+  Future<void> _stopInternal() =>
+      _whileHolding(_book?.bookKey ?? '', _stopHeldSession);
+
+  Future<void> _stopHeldSession() async {
     final AudiobookPlayerController? controller = _controller;
     final SessionBookInfo? stoppingBook = _book;
     final Future<void> Function()? onReleased = _onReleased;
