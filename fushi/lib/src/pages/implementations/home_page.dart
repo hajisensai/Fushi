@@ -1639,7 +1639,7 @@ class _HomePageState extends BasePageState<HomePage>
       return const SizedBox.shrink();
     }
 
-    _queuedMines = queuedMineCountOf(ref);
+    _queuedMines = queuedMineCountOf(ref, appModel.database);
 
     final Widget home = HomeSyncExitScope(
       isSettingsTab: () => _visibleTab == HomeTab.settings,
