@@ -8,7 +8,13 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/storage_usage_actions.dart';
+import 'package:fushi/src/srs/srs_app_runtime.dart'
+    show srsAppRuntimeProvider;
+import 'package:fushi/src/srs/srs_kept_libraries.dart';
+import 'package:fushi/src/srs/srs_rebuild_app.dart';
 import 'package:fushi/src/srs/srs_retained_copy.dart';
+import 'package:fushi_engine/srs/srs_library_rebuild.dart'
+    show SrsRetainedLibrary;
 import 'package:fushi_srs/fushi_srs.dart' show SrsRetainedCopyState;
 import 'package:fushi/src/storage/storage_usage_service.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart'
@@ -83,6 +89,33 @@ SettingsDestination buildStorageDestination() {
             onTap: (SettingsContext c) =>
                 confirmAndDeleteSrsRetainedCopy(c.context),
           ),
+          // 安全重建之后保留着的旧库（拍板 pr5320-ask2）：不自动清理，只在这里由用户删。没有就不出现。
+          SettingsActionItem(
+            id: 'storage.srs_kept_libraries',
+            title: t.srs_rebuild_discard_title,
+            subtitle: t.srs_rebuild_discard_summary,
+            subtitleBuilder: (SettingsContext c) {
+              final List<SrsRetainedLibrary> kept = _srsKeptLibraries(c);
+              return kept.isEmpty ? null : srsKeptLibrariesText(kept);
+            },
+            icon: FushiIcons.deleteSweep,
+            destructive: true,
+            visible: (SettingsContext c) => _srsKeptLibraries(c).isNotEmpty,
+            cli: const SettingsCliAction.unsupported(
+              '删除保留的旧库走复习的控制通道：srs.rebuild.status 看份数与占用，'
+              'srs.rebuild.discard（confirm: true）删除',
+            ),
+            onTap: (SettingsContext c) async {
+              final SrsRebuildController? rebuild = c.ref
+                  .read(srsAppRuntimeProvider)
+                  ?.rebuild;
+              final List<SrsRetainedLibrary> kept =
+                  c.ref.read(srsRebuildStateProvider).valueOrNull?.retained ??
+                  const <SrsRetainedLibrary>[];
+              if (rebuild == null || kept.isEmpty) return;
+              await confirmAndDeleteSrsKeptLibraries(c.context, rebuild, kept);
+            },
+          ),
           // BUG-5079：保留副本在、但已不是可读的文件（内核 `gen4_retained_state` 报 `unreadable`）。退回旧版本的路没了，
           // 新代库不受影响；内核不删它（不是封存的保留副本），所以只是状态行、没有动作。只在这种情况下出现。
           SettingsStatusItem(
@@ -133,6 +166,10 @@ SettingsDestination buildStorageDestination() {
 /// 本机保留副本的状态（后台读，读好之前 / 读不了 = null，行不显示；删完 provider 重读，行跟着消失）。
 SrsRetainedCopyState? _srsRetainedCopy(SettingsContext c) =>
     c.ref.watch(srsRetainedCopyProvider).valueOrNull?.state;
+
+List<SrsRetainedLibrary> _srsKeptLibraries(SettingsContext c) =>
+    c.ref.watch(srsRebuildStateProvider).valueOrNull?.retained ??
+    const <SrsRetainedLibrary>[];
 
 String? _srsRetainedCopySubtitle(SettingsContext c) {
   final SrsRetainedCopyState? s = _srsRetainedCopy(c);

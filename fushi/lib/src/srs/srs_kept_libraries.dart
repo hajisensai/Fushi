@@ -1,14 +1,17 @@
 /// 安全重建之后保留着的旧库（engine `srs_library_rebuild.dart`）与「彻底清除」：每个清除入口先问要不要一并清，没清就事后
-/// 说明还有几份、在哪里删。
+/// 说明还有几份、在哪里删。删除（设置 › 存储）与换回（同步与历史）也在这里：不自动清理，都由用户确认。
 library;
 
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_library_rebuild.dart';
+import 'package:fushi_engine/srs/srs_rebuild_service.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/srs/srs_rebuild_app.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
+import 'package:fushi/src/utils/misc/fushi_byte_format.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
 /// 彻底清除之前：本机有保留着的旧库时说明那里仍有原文，让用户选「一并清除」或「只清除现在的库」。没有旧库就不问
@@ -49,4 +52,86 @@ void noteSrsPurgeKept(int kept) {
     msg: t.srs_purge_kept_left(count: kept),
     severity: ToastSeverity.warning,
   );
+}
+
+/// 一份保留的旧库：笔记数、大约占用、什么时候换下来的。
+String srsKeptLibraryText(BuildContext context, SrsRetainedLibrary r) {
+  final int? at = r.at;
+  return <String>[
+    t.srs_rebuild_kept_notes(count: r.notes),
+    '≈ ${FushiByteFormat.bytes(r.bytes)}',
+    if (at != null)
+      MaterialLocalizations.of(
+        context,
+      ).formatMediumDate(DateTime.fromMillisecondsSinceEpoch(at)),
+  ].join(' · ');
+}
+
+/// 设置 › 存储那一行的副标题：几份、大约占多少。
+String srsKeptLibrariesText(List<SrsRetainedLibrary> kept) =>
+    t.srs_rebuild_kept_status(
+      count: kept.length,
+      size: FushiByteFormat.bytes(
+        kept.fold<int>(0, (int n, SrsRetainedLibrary r) => n + r.bytes),
+      ),
+    );
+
+/// 设置 › 存储「删除保留的旧库」：说明占用与后果，确认后删掉全部。
+Future<void> confirmAndDeleteSrsKeptLibraries(
+  BuildContext context,
+  SrsRebuildController controller,
+  List<SrsRetainedLibrary> kept,
+) async {
+  final bool ok = await showFushiConfirmDialog(
+    context: context,
+    title: t.srs_rebuild_discard_title,
+    message:
+        '${srsKeptLibrariesText(kept)}\n\n${t.srs_rebuild_discard_confirm_body}',
+    confirmLabel: t.srs_rebuild_discard_action,
+    icon: FushiIcons.delete,
+    destructive: true,
+  );
+  if (!ok) return;
+  await _report(() async {
+    final int n = await controller.discard();
+    return t.srs_rebuild_discard_done(count: n);
+  });
+}
+
+/// 换回保留的旧库 [r]：说明后果，确认后换。
+Future<void> confirmAndRevertSrsLibrary(
+  BuildContext context,
+  SrsRebuildController controller,
+  SrsRetainedLibrary r,
+) async {
+  final bool ok = await showFushiConfirmDialog(
+    context: context,
+    title: t.srs_rebuild_revert,
+    message:
+        '${srsKeptLibraryText(context, r)}\n\n${t.srs_rebuild_revert_confirm_body}',
+    confirmLabel: t.srs_rebuild_revert_action,
+    icon: FushiIcons.restoreBackup,
+  );
+  if (!ok) return;
+  await _report(() async {
+    await controller.revert(r.collection);
+    return t.srs_rebuild_revert_done;
+  });
+}
+
+/// 跑一个收尾操作并把结果告诉用户。
+Future<void> _report(Future<String> Function() body) async {
+  try {
+    FushiToast.show(msg: await body(), severity: ToastSeverity.success);
+  } on SrsRebuildInProgress {
+    FushiToast.show(
+      msg: t.srs_rebuild_running,
+      severity: ToastSeverity.warning,
+    );
+  } on Exception catch (e) {
+    FushiToast.show(
+      msg: t.srs_rebuild_failed(error: '$e'),
+      severity: ToastSeverity.error,
+    );
+  }
 }

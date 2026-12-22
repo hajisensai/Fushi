@@ -53,6 +53,7 @@ import 'package:fushi/src/sync/sync_module_gate.dart'
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/srs/srs_collection_binding.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
+import 'package:fushi_engine/srs/srs_library_rebuild.dart';
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_runner.dart';
@@ -62,6 +63,7 @@ import 'package:fushi_engine/srs/sync2/srs_sync4_steps.dart';
 import 'package:fushi_engine/srs/srs_media_sync.dart';
 import 'package:fushi_engine/srs/srs_profile_departure.dart';
 import 'package:fushi_engine/srs/srs_profile_link.dart';
+import 'package:fushi_engine/sync/local_directory_asset_store.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 
 /// 两次「进入复习 tab」触发之间的最小间隔。
@@ -431,9 +433,16 @@ class SrsSyncScheduler {
     Set<String> Function()? pendingForgets,
     Future<void> Function(String locationId)? onForgotten,
     bool Function(SyncAssetStore backend)? viaHost,
+    Future<void> Function(
+      String locationId,
+      SyncAssetStore location,
+      SrsDbStore store,
+    )?
+    onLocationSynced,
     // 先加入是有时限的一次性关联：固定时长（与改成按进度判之前的旧库迁移拉取预算同值）。
     Duration joinBudget = const Duration(minutes: 2),
   }) : _viaHost = viaHost,
+       _onLocationSynced = onLocationSynced,
        _profileLinker = profileLinker,
        _departures = departures,
        _peerJoined = peerJoined,
@@ -504,6 +513,29 @@ class SrsSyncScheduler {
 
   final Future<List<SrsLocalDirectory>> Function()? _localDirectories;
   final Future<List<SrsFolderLocation>> Function()? _folderLocations;
+
+  /// 一个收发操作的位置同步成功了一轮（还在同步锁里）：app 在这里看有没有别的设备安全重建好的库。
+  final Future<void> Function(
+    String locationId,
+    SyncAssetStore location,
+    SrsDbStore store,
+  )?
+  _onLocationSynced;
+
+  /// 重建出来的库的清单在哪些文件夹位置上补过了（`位置|目录`，进程内）。
+  final Set<String> _folderManifests = <String>{};
+
+  Future<void> _noteSynced(
+    String locationId,
+    SyncAssetStore location,
+    SrsDbStore store,
+  ) async {
+    try {
+      await _onLocationSynced?.call(locationId, location, store);
+    } on Exception catch (e, stack) {
+      ErrorLogService.instance.log('SrsSyncScheduler.synced', e, stack);
+    }
+  }
 
   /// 移除了、内核还没忘掉的位置身份（偏好里的待忘清单，移除时与位置配置同一个事务写进去）；null = 没有这类位置。
   final Set<String> Function()? _pendingForgets;
@@ -965,6 +997,67 @@ class SrsSyncScheduler {
   /// 而它们改的是同一份本机同步状态（同一个 SrsDbStore），一次只跑一个目录。
   Future<void> _tail = Future<void>.value();
 
+  /// 不与任何一轮同步交错地跑 [body]（安全重建的换回 / 删除旧库）。通道锁由调用方先拿（[runExclusiveWithSync]）。
+  Future<T> exclusively<T>(Future<T> Function() body) => _serially(body);
+
+  /// 对着此刻启用着的全部位置跑一次安全重建（或跟到别的设备重建好的）：[channels]（同步通道，调用方认好身份）+ 本机当互联主机时的
+  /// 目录 + 用户加的文件夹。调用方先拿通道锁。整个过程排在同步队列里，期间别的轮次等它；作答写本机库，不经过这里。
+  Future<SrsRebuildOutcome> runRebuild(
+    Future<SrsRebuildOutcome> Function(SrsLibraryRebuild rebuild) body, {
+    required SrsDbStore store,
+    required List<SrsRebuildLocation> channels,
+    required void Function(SrsRebuildProgress progress) onProgress,
+    required bool Function() shouldStop,
+    Directory? mediaRoot,
+    String profileName = '',
+  }) => _serially(() async {
+    final SrsRebuildOutcome out = await body(
+      SrsLibraryRebuild(
+        store: store,
+        locations: await _rebuildLocations(channels),
+        mediaRoot: mediaRoot,
+        profileName: profileName,
+        onProgress: onProgress,
+        shouldStop: () => _halted || store.isWindingDown || shouldStop(),
+      ),
+    );
+    if (out is SrsRebuildSwitched) {
+      _mediaReconciledAt.clear();
+      _mediaReconciledContent.clear();
+      _onDataChanged();
+    }
+    return out;
+  });
+
+  Future<List<SrsRebuildLocation>> _rebuildLocations(
+    List<SrsRebuildLocation> channels,
+  ) async {
+    final Map<String, SrsRebuildLocation> out = <String, SrsRebuildLocation>{
+      for (final SrsRebuildLocation l in channels) l.id: l,
+    };
+    for (final SrsLocalDirectory d
+        in await _localDirectories?.call() ?? const <SrsLocalDirectory>[]) {
+      if (_isLocationDisabled(d.directoryKey)) continue;
+      out.putIfAbsent(
+        d.directoryKey,
+        () => SrsRebuildLocation(
+          id: d.directoryKey,
+          open: () async => srsLocationBackendOf(d.store),
+          key: _locationKey?.call(d.directoryKey),
+        ),
+      );
+    }
+    for (final SrsFolderLocation l
+        in await _folderLocations?.call() ?? const <SrsFolderLocation>[]) {
+      if (l.idle || _isLocationDisabled(l.locationId)) continue;
+      out[l.locationId] = SrsRebuildLocation.folder(
+        l,
+        key: _locationKey?.call(l.locationId),
+      );
+    }
+    return out.values.toList();
+  }
+
   Future<T> _serially<T>(Future<T> Function() body) {
     final Future<T> run = _tail.then((_) async {
       if (_halted) return body();
@@ -1274,6 +1367,9 @@ class SrsSyncScheduler {
         // 说明文件只用来让别的设备认出同一个 profile，写失败下一轮再写。
         ErrorLogService.instance.log('SrsSyncScheduler.profileInfo', e, stack);
       }
+    }
+    if (report.error == null && !_halted) {
+      await _noteSynced(key, backend, store);
     }
     final SrsProfileDepartures? departures = _departures;
     if (departures != null && report.error == null && !_halted) {
@@ -2003,6 +2099,18 @@ class SrsSyncScheduler {
           changed = true;
         }
         if ((r.media?.downloaded ?? 0) > 0) changed = true;
+        if (l.sync || l.archive) {
+          final SyncAssetStore folder = LocalDirectoryAssetStore(
+            Directory(l.path),
+          );
+          // 通道与本机目录的清单由 profile 关联那一步补，文件夹位置不关联 profile，在这里补。
+          final String manifest = '${l.locationId}|${store.sync2Dir}';
+          if (!_folderManifests.contains(manifest)) {
+            await srsPublishOwnRebuild(folder, store);
+            _folderManifests.add(manifest);
+          }
+          await _noteSynced(l.locationId, folder, store);
+        }
       } catch (e, stack) {
         folderErrors[l.id] = e;
         if (e is! FileSystemException) {

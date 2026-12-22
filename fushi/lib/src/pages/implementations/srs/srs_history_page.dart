@@ -32,6 +32,7 @@ import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_conflicts_page.dart';
+import 'package:fushi/src/pages/implementations/srs/srs_rebuild_section.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_sync_devices_section.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_sync_settings.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_ui.dart';
@@ -1280,6 +1281,16 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
       if (_status['enabled'] == true && _devices.isNotEmpty)
         _buildDevices(context),
       _buildLocations(context),
+      if (ref.watch(srsAppRuntimeProvider)?.rebuild case final rebuild?
+          when _status['enabled'] == true)
+        SrsRebuildSection(
+          controller: rebuild,
+          locationTitle: (String id) => srsChannelLocationTitle(
+            id,
+            ownDeviceId: _ownDeviceId,
+            hostNames: _hostNames,
+          ),
+        ),
       AdaptiveSettingsSection(
         title: t.srs_timeline_section,
         children: <Widget>[
