@@ -45,7 +45,7 @@ Future<void> _discardStagedSrsLibrary(String dbDirectory) => deleteWriteResidue(
 String _srsRollbackName(DateTime stamp) {
   String two(int v) => v.toString().padLeft(2, '0');
   final DateTime t = stamp.toUtc();
-  return '$kSrsGen4DatabaseFileName.pre-restore-'
+  return '$kSrsGen4RollbackCopyPrefix'
       '${t.year}${two(t.month)}${two(t.day)}T${two(t.hour)}${two(t.minute)}'
       '${two(t.second)}Z';
 }

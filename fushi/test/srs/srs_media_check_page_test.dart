@@ -12,9 +12,14 @@ import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/srs/srs_builtin.dart';
+import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_inventory.dart';
+import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
+
+import 'srs_test_support.dart';
 
 SrsMediaInventoryFile _file(String name, int bytes) =>
     SrsMediaInventoryFile(name: name, bytes: bytes, modifiedMs: 1700000000000);
@@ -193,6 +198,7 @@ void main() {
               SrsMediaJsonDirectorySource(:final String path) => path,
               SrsMediaSnapshotSource(:final String path) => path,
               SrsMediaArchiveSource(:final String path) => path,
+              SrsMediaUnavailableSource(:final String path) => path,
             },
           ),
       ],
@@ -206,5 +212,102 @@ void main() {
         ),
       ],
     );
+  });
+
+  group('还原点清单之外的来源', () {
+    late Directory tmp;
+    late Directory media;
+    setUp(() {
+      tmp = Directory.systemTemp.createTempSync('srs_media_check_');
+      media = Directory(p.join(tmp.path, 'media'))..createSync();
+    });
+    tearDown(() {
+      try {
+        tmp.deleteSync(recursive: true);
+      } on FileSystemException {
+        // 句柄滞后（Windows）：留给系统清理。
+      }
+    });
+
+    /// 内容寻址名 [c]×40 的旧文件（过了宽限期）。
+    String put(String c) {
+      final String name = '${c * 40}.png';
+      File(p.join(media.path, name))
+        ..writeAsBytesSync(<int>[1])
+        ..setLastModifiedSync(DateTime.now().subtract(const Duration(days: 9)));
+      return name;
+    }
+
+    Future<SrsMediaInventory> take({String? backupFolder}) async {
+      final (FushiDatabase db, SrsDbStore store) = await openSrsTestStore();
+      addTearDown(db.close);
+      return srsTakeMediaInventory(
+        store,
+        media,
+        sources: srsMediaCheckUnlistedSources(
+          databaseDirectory: tmp.path,
+          backupFolder: backupFolder,
+        ),
+      );
+    }
+
+    test('只有覆盖还原的回退副本提到的文件算保留；副本带着没并回去的 -wal 时算不确定', () async {
+      final String kept = put('a');
+      final String loose = put('b');
+      final SrsStorage old = await openSrsTestStorage();
+      final (FushiDatabase db, SrsDbStore store) = await openSrsTestStore(
+        storage: old,
+      );
+      addTearDown(db.close);
+      await store.createNote(
+        noteTypeId: store.lapisNoteTypeId,
+        fieldsById: <String, String>{
+          srsLapisFieldId(kSrsTestProfile, 'Expression'): '猫',
+          srsLapisFieldId(kSrsTestProfile, 'Sentence'): '<img src="$kept">',
+        },
+      );
+      final String copy = p.join(
+        tmp.path,
+        '${kSrsGen4RollbackCopyPrefix}20261222T000000Z-2',
+      );
+      old.core.snapshotInto(copy, stripDeviceLocal: false);
+
+      final SrsMediaInventory v = await take();
+      expect(v.unreadable, isEmpty);
+      expect(v.kept[SrsMediaKeeper.restorePoint]!.files, 1);
+      expect(v.unreferenced.single.name, loose);
+
+      File('$copy-wal').writeAsBytesSync(<int>[1]);
+      final SrsMediaInventory w = await take();
+      expect(w.unreferenced, isEmpty);
+      expect(w.unreadable.single.label, contains(p.basename(copy)));
+    });
+
+    test('自定义备份文件夹没接上、还原点元数据坏了：没有候选；没写完的残留不算', () async {
+      put('a');
+      final Directory folder = Directory(p.join(tmp.path, 'folder'))
+        ..createSync();
+      Directory(p.join(folder.path, 'photos')).createSync();
+      expect(
+        (await take(backupFolder: folder.path)).unreferenced,
+        hasLength(1),
+      );
+
+      final SrsMediaInventory gone = await take(
+        backupFolder: p.join(tmp.path, 'unplugged'),
+      );
+      expect(gone.unreferenced, isEmpty);
+      expect(gone.unreadable.single.label, contains('unplugged'));
+
+      final Directory broken = Directory(p.join(folder.path, 'broken'))
+        ..createSync();
+      File(
+        p.join(broken.path, kRestorePointMetaFileName),
+      ).writeAsStringSync('{');
+      final SrsMediaInventory bad = await take(backupFolder: folder.path);
+      expect(bad.unreferenced, isEmpty);
+      expect(bad.uncertain.single.$2, SrsMediaDoubt.unreadableSource);
+      expect(bad.unreadable.single.label, contains('broken'));
+    });
   });
 }

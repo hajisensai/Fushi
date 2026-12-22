@@ -151,6 +151,19 @@ class SrsMediaSnapshotSource extends SrsMediaSource {
       })).complete();
 }
 
+/// 已知有、却连清单都读不出来的来源（移动硬盘没接上的备份文件夹、元数据坏了的还原点）：不知道它
+/// 提到什么，盘点时一定落进 [SrsMediaInventory.unreadable]。
+class SrsMediaUnavailableSource extends SrsMediaSource {
+  const SrsMediaUnavailableSource(String label, this.path)
+    : super(SrsMediaKeeper.restorePoint, label);
+
+  final String path;
+
+  @override
+  Future<Set<String>> mentioned(SrsDbStore store, List<String> digests) async =>
+      throw FileSystemException('cannot read media source', path);
+}
+
 /// 一份整包备份 zip（定时还原点）：复习部分是 `srs/<n>.bin` 操作流，解到 [tempParent] 下逐条看。
 class SrsMediaArchiveSource extends SrsMediaSource {
   const SrsMediaArchiveSource(String label, this.path, this.tempParent)
