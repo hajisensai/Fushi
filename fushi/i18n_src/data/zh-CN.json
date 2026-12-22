@@ -26,6 +26,7 @@
   "data_storage_location_default": "默认位置",
   "data_storage_location_hint": "Fushi 存放媒体库、有声书和数据库的位置（仅桌面）。",
   "data_storage_location_title": "数据存储位置",
+  "data_storage_migrate_broken_links": "数据已迁移到新位置，但下列链接没能更新，可能还指向旧位置。需要的请重新建立：\n${items}",
   "data_storage_migrate_done_title": "数据迁移完成",
   "data_storage_migrate_failed": "数据迁移失败：$message",
   "data_storage_migrate_failed_restart": "重启",

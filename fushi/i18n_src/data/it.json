@@ -26,6 +26,7 @@
   "data_storage_location_default": "Posizione predefinita",
   "data_storage_location_hint": "Dove Fushi conserva la tua libreria, audiolibri e database. Solo desktop.",
   "data_storage_location_title": "Posizione archiviazione dati",
+  "data_storage_migrate_broken_links": "Your data has been moved to the new location, but these links could not be updated and may still point to the old location. Recreate the ones you need:\n${items}",
   "data_storage_migrate_done_title": "Dati spostati",
   "data_storage_migrate_failed": "Impossibile spostare i dati: $message",
   "data_storage_migrate_failed_restart": "Riavvia",

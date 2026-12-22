@@ -26,6 +26,7 @@
   "data_storage_location_default": "ตำแหน่งเริ่มต้น",
   "data_storage_location_hint": "ที่ที่ Fushi เก็บคลัง หนังสือเสียง และฐานข้อมูลของคุณ เฉพาะเดสก์ท็อป",
   "data_storage_location_title": "ตำแหน่งจัดเก็บข้อมูล",
+  "data_storage_migrate_broken_links": "Your data has been moved to the new location, but these links could not be updated and may still point to the old location. Recreate the ones you need:\n${items}",
   "data_storage_migrate_done_title": "ย้ายข้อมูลแล้ว",
   "data_storage_migrate_failed": "ไม่สามารถย้ายข้อมูล: $message",
   "data_storage_migrate_failed_restart": "รีสตาร์ท",

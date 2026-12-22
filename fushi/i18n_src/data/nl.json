@@ -26,6 +26,7 @@
   "data_storage_location_default": "Standaardlocatie",
   "data_storage_location_hint": "Waar Fushi je bibliotheek, luisterboeken en database bewaart. Alleen desktop.",
   "data_storage_location_title": "Dataopslaglocatie",
+  "data_storage_migrate_broken_links": "Your data has been moved to the new location, but these links could not be updated and may still point to the old location. Recreate the ones you need:\n${items}",
   "data_storage_migrate_done_title": "Gegevens verplaatst",
   "data_storage_migrate_failed": "Kan gegevens niet verplaatsen: $message",
   "data_storage_migrate_failed_restart": "Herstarten",

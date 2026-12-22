@@ -133,8 +133,8 @@ enum DataRootMigrationRunOutcome {
   /// 迁移成功，但没能自动重启：遮罩停在终态提示用户手动重开。
   restartFailed,
 
-  /// 迁移成功，但旧位置还留着搬移期间新写入的文件：遮罩停在完成态列出它们，等用户看完点
-  /// 重启。
+  /// 迁移成功，但有要用户看的事（旧位置还留着文件、有链接没改成）：遮罩停在完成态列出它们，
+  /// 等用户看完点重启。
   awaitingRestart,
 
   /// 迁移失败：数据已由引擎回滚，遮罩切到失败态（重启回到旧根）。
@@ -245,7 +245,10 @@ Future<DataRootMigrationRunOutcome> runDataRootMigration({
   // 换库锁 → migrate 搬文件。
   appModel.beginDataRootMigration();
   final List<String> kept = <String>[];
+  final List<String> brokenLinks = <String>[];
   try {
+    final Directory platformSupport =
+        await AppPaths.platformSupportRootDirectory();
     // 先停压在数据根上的运行时句柄（音频停下时还要往库里写进度，所以在关库之前），再经换库的
     // 唯一入口关库、让别的进程交出库并持换库锁搬（拍板 design-db-swap-handover）。
     await _DataRootWidgetState._releaseRuntimeHandles(appModel);
@@ -254,6 +257,7 @@ Future<DataRootMigrationRunOutcome> runDataRootMigration({
           oldDocumentsRoot: Directory(plan.oldDocumentsRoot),
           oldSupportRoot: Directory(plan.oldSupportRoot),
           target: target,
+          platformSupportRoot: platformSupport,
           swapLease: lease,
           commitLocation: (DataRootMigrationTarget t) async {
             final SharedPreferences sp = await SharedPreferences.getInstance();
@@ -296,6 +300,13 @@ Future<DataRootMigrationRunOutcome> runDataRootMigration({
               paths.join('\n'),
             );
           },
+          onBrokenLinks: (List<String> links) async {
+            brokenLinks.addAll(links);
+            ErrorLogService.instance.logDataLocation(
+              'DataRootMigration.brokenLinks',
+              links.join('\n'),
+            );
+          },
           // TODO-1182：引擎据此二次拒绝安装目录/exe 目录，回滚也绝不删含运行 exe 的根。
           resolvedExecutablePath: Platform.resolvedExecutable,
           // TODO-1226：默认根 = 共享用户 Documents → 只搬 Fushi 自有顶层项白名单，
@@ -333,10 +344,14 @@ Future<DataRootMigrationRunOutcome> runDataRootMigration({
     return DataRootMigrationRunOutcome.failed;
   }
 
-  if (kept.isNotEmpty) {
+  if (kept.isNotEmpty || brokenLinks.isNotEmpty) {
     // 自动重启会把提示冲掉：停在完成态，用户看完自己点重启。
     appModel.completeDataRootMigrationWithNotice(
-      dataRootMigrationKeptMessage(kept),
+      <String>[
+        if (kept.isNotEmpty) dataRootMigrationKeptMessage(kept),
+        if (brokenLinks.isNotEmpty)
+          dataRootMigrationBrokenLinksMessage(brokenLinks),
+      ].join('\n\n'),
     );
     return DataRootMigrationRunOutcome.awaitingRestart;
   }
@@ -393,6 +408,10 @@ String _migrationPathList(List<String> items) => <String>[
 /// 迁移成功、旧位置又有新文件没删时的提示。
 String dataRootMigrationKeptMessage(List<String> paths) =>
     t.data_storage_migrate_kept_old(items: _migrationPathList(paths));
+
+/// 迁移成功、但有链接没能改指到新位置时的提示。
+String dataRootMigrationBrokenLinksMessage(List<String> links) =>
+    t.data_storage_migrate_broken_links(items: _migrationPathList(links));
 
 /// 失败遮罩原因下面那段建议。
 ///

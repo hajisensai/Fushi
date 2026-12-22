@@ -26,6 +26,7 @@
   "data_storage_location_default": "Расположение по умолчанию",
   "data_storage_location_hint": "Где Fushi хранит библиотеку, аудиокниги и базу данных. Только для десктопа.",
   "data_storage_location_title": "Расположение хранилища данных",
+  "data_storage_migrate_broken_links": "Your data has been moved to the new location, but these links could not be updated and may still point to the old location. Recreate the ones you need:\n${items}",
   "data_storage_migrate_done_title": "Данные перенесены",
   "data_storage_migrate_failed": "Не удалось переместить данные: $message",
   "data_storage_migrate_failed_restart": "Перезапустить",

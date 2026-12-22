@@ -26,6 +26,7 @@
   "data_storage_location_default": "デフォルトの場所",
   "data_storage_location_hint": "Fushi がライブラリ、オーディオブック、データベースを保存する場所。デスクトップのみ。",
   "data_storage_location_title": "データ保存場所",
+  "data_storage_migrate_broken_links": "Your data has been moved to the new location, but these links could not be updated and may still point to the old location. Recreate the ones you need:\n${items}",
   "data_storage_migrate_done_title": "データの移動が完了しました",
   "data_storage_migrate_failed": "データを移動できませんでした: $message",
   "data_storage_migrate_failed_restart": "再起動",

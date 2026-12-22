@@ -26,6 +26,7 @@
   "data_storage_location_default": "Varsayılan konum",
   "data_storage_location_hint": "Fushi'nin kütüphanenizi, sesli kitaplarınızı ve veritabanınızı sakladığı yer. Yalnızca masaüstü.",
   "data_storage_location_title": "Veri depolama konumu",
+  "data_storage_migrate_broken_links": "Your data has been moved to the new location, but these links could not be updated and may still point to the old location. Recreate the ones you need:\n${items}",
   "data_storage_migrate_done_title": "Veriler taşındı",
   "data_storage_migrate_failed": "Veri taşınamadı: $message",
   "data_storage_migrate_failed_restart": "Yeniden başlat",

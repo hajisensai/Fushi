@@ -26,6 +26,7 @@
   "data_storage_location_default": "Vị trí mặc định",
   "data_storage_location_hint": "Nơi Fushi lưu trữ thư viện, sách nói và cơ sở dữ liệu. Chỉ trên máy tính.",
   "data_storage_location_title": "Vị trí lưu trữ dữ liệu",
+  "data_storage_migrate_broken_links": "Your data has been moved to the new location, but these links could not be updated and may still point to the old location. Recreate the ones you need:\n${items}",
   "data_storage_migrate_done_title": "Đã di chuyển dữ liệu",
   "data_storage_migrate_failed": "Không thể di chuyển dữ liệu: $message",
   "data_storage_migrate_failed_restart": "Khởi động lại",
