@@ -236,7 +236,7 @@ window.fushiReader = Object.assign({
       var rightSafe = vw - insets.right - safeX;
       if (rect.left >= leftSafe && rect.right <= rightSafe) return false;
       var dx = (wm === 'vertical-rl') ? rect.right - rightSafe : rect.left - leftSafe;
-      window.scrollBy({left: dx, behavior: followBehavior(dx, visibleW)});
+      window.scrollBy({left: dx, behavior: followBehavior(dx, vw)});
     } else {
       var vh = window.innerHeight;
       var visibleH = Math.max(1, vh - insets.top - insets.bottom);
@@ -245,7 +245,7 @@ window.fushiReader = Object.assign({
       var bottomSafe = vh - insets.bottom - safeY;
       if (rect.top >= topSafe && rect.bottom <= bottomSafe) return false;
       var dy = rect.top - topSafe;
-      window.scrollBy({top: dy, behavior: followBehavior(dy, visibleH)});
+      window.scrollBy({top: dy, behavior: followBehavior(dy, vh)});
     }
     return true;
   },
