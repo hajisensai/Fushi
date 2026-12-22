@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:ui';
 
+import 'package:fushi/src/startup/uninterruptible_tasks.dart';
 import 'package:fushi/src/sync/interconnect_network_check.dart'
     show InterconnectNetworkCheckServices;
 import 'package:fushi/src/sync/sync_host_assembly.dart';
@@ -2689,9 +2690,21 @@ class AppModel
   String? _dataRootMigrationFailureHint;
   String? get dataRootMigrationFailureHint => _dataRootMigrationFailureHint;
 
+  /// 迁移 / 恢复正写着数据的那一段在 [UninterruptibleTaskRegistry] 里的登记；停在结果或
+  /// 失败页上就撤掉，那时退出不损失什么。
+  UninterruptibleTask? _dataRootMigrationTask;
+  UninterruptibleTask? _backupImportTask;
+
+  void _endUninterruptible(UninterruptibleTask? task) {
+    if (task != null) UninterruptibleTaskRegistry.instance.end(task);
+  }
+
   /// 进入迁移态：先于 [closeDatabase] 调用，确保「遮罩已上屏 → 关库 → 搬文件」的顺序，
   /// 这样根 widget 在 DB 关闭引发的 rebuild 里看到的是迁移遮罩而非裸 loading。
   void beginDataRootMigration() {
+    _dataRootMigrationTask ??= UninterruptibleTaskRegistry.instance.begin(
+      UninterruptibleTaskKind.dataRootMigration,
+    );
     _dataRootMigrationActive = true;
     _dataRootMigrationProgress = null;
     _dataRootMigrationFailure = null;
@@ -2708,6 +2721,8 @@ class AppModel
   /// TODO-1182：迁移失败 → 切到失败态。**保持**遮罩激活（DB 已关，撤遮罩会落到裸 loading），
   /// 让根 widget 在同一遮罩上渲染「失败原因 + 建议 + 重启按钮」，确保用户醒目看到失败。
   void failDataRootMigration(String message, {String? hint}) {
+    _endUninterruptible(_dataRootMigrationTask);
+    _dataRootMigrationTask = null;
     _dataRootMigrationActive = true;
     _dataRootMigrationProgress = null;
     _dataRootMigrationFailure = message;
@@ -2718,6 +2733,8 @@ class AppModel
   /// 退出迁移态。用户在失败视图点「重启」但重启不受支持时兜底回到（受限的）设置页。
   /// 成功路径会重启进程，不会执行到这里。
   void endDataRootMigration() {
+    _endUninterruptible(_dataRootMigrationTask);
+    _dataRootMigrationTask = null;
     _dataRootMigrationActive = false;
     _dataRootMigrationProgress = null;
     _dataRootMigrationFailure = null;
@@ -2865,6 +2882,9 @@ class AppModel
   /// 顺序，根 widget 在关库引发的 rebuild 里看到的是导入遮罩而非裸 loading。
   @override
   void beginBackupImport() {
+    _backupImportTask ??= UninterruptibleTaskRegistry.instance.begin(
+      UninterruptibleTaskKind.backupRestore,
+    );
     _backupImportPhase = BackupImportPhase.running;
     _backupImportMessage = null;
     backupImportProgress.value = 0.0;
@@ -2875,6 +2895,8 @@ class AppModel
   /// DB 已关闭，必须重启才能重载数据。
   @override
   void completeBackupImport(String message) {
+    _endUninterruptible(_backupImportTask);
+    _backupImportTask = null;
     _backupImportPhase = BackupImportPhase.done;
     _backupImportMessage = message;
     backupImportProgress.value = 1.0;
@@ -2886,6 +2908,8 @@ class AppModel
   /// 关闭，仍必须重启回到可用状态，故失败也走同一「立即重启」出口。
   @override
   void failBackupImport(String message) {
+    _endUninterruptible(_backupImportTask);
+    _backupImportTask = null;
     _backupImportPhase = BackupImportPhase.failed;
     _backupImportMessage = message;
     notifyListeners();

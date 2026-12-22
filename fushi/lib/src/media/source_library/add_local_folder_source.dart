@@ -1,6 +1,7 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_core/fushi_core.dart';
 
+import 'package:fushi/src/startup/uninterruptible_tasks.dart';
 import 'package:fushi/src/media/source_library/source_kind_ui.dart'
     show sourceKindsListedWith;
 import 'package:fushi_engine/media/audiobook/book_audiobook_pairing.dart'
@@ -187,6 +188,29 @@ Future<SourceScanSummary?> importLocalFolderOnceAt({
   String? bookmark,
   bool recursive = true,
   void Function(int sourceId)? onScanning,
+}) => UninterruptibleTaskRegistry.instance.run(
+  UninterruptibleTaskKind.libraryImport,
+  () => _importLocalFolderOnceAt(
+    db: db,
+    transcribeAudiobook: transcribeAudiobook,
+    kind: kind,
+    path: path,
+    videoGroupingMode: videoGroupingMode,
+    bookmark: bookmark,
+    recursive: recursive,
+    onScanning: onScanning,
+  ),
+);
+
+Future<SourceScanSummary?> _importLocalFolderOnceAt({
+  required FushiDatabase db,
+  required BookAudiobookTranscribePort? transcribeAudiobook,
+  required SourceLibraryKind kind,
+  required String path,
+  required String videoGroupingMode,
+  required String? bookmark,
+  required bool recursive,
+  required void Function(int sourceId)? onScanning,
 }) async {
   final String norm = normalizeSourceRootPath(path, transport: 'local');
   final int sortOrder = _nextSortOrder(

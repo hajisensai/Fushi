@@ -7,6 +7,7 @@ import 'package:fushi_engine/models/dictionary_directory.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as path;
 
+import 'package:fushi/src/startup/uninterruptible_tasks.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/dictionary/dictionary_attached_data.dart';
 import 'package:fushi/src/models/dictionary_download_controller.dart';
@@ -232,14 +233,17 @@ class DictionaryMaintenanceService {
     required ValueNotifier<int?> totalNotifier,
     required Function() onImportSuccess,
     VoidCallback? onMemoryError,
-  }) => _importManager.importFromDirectory(
-    directory: directory,
-    progressNotifier: progressNotifier,
-    countNotifier: countNotifier,
-    totalNotifier: totalNotifier,
-    onImportSuccess: onImportSuccess,
-    lowMemoryMode: _prefs.lowMemoryMode,
-    onMemoryError: onMemoryError,
+  }) => UninterruptibleTaskRegistry.instance.run(
+    UninterruptibleTaskKind.dictionaryImport,
+    () => _importManager.importFromDirectory(
+      directory: directory,
+      progressNotifier: progressNotifier,
+      countNotifier: countNotifier,
+      totalNotifier: totalNotifier,
+      onImportSuccess: onImportSuccess,
+      lowMemoryMode: _prefs.lowMemoryMode,
+      onMemoryError: onMemoryError,
+    ),
   );
 
   Future<void> importDictionary({
@@ -258,17 +262,20 @@ class DictionaryMaintenanceService {
     Dictionary? replaceTarget,
   }) async {
     try {
-      await _importManager.importFromFile(
-        file: file,
-        progressNotifier: progressNotifier,
-        onImportSuccess: onImportSuccess,
-        lowMemoryMode: _prefs.lowMemoryMode,
-        cssFiles: cssFiles,
-        fontDirs: fontDirs,
-        onMemoryError: onMemoryError,
-        forceReplaceExisting: forceReplaceExisting,
-        sourceOverride: sourceOverride,
-        replaceTarget: replaceTarget,
+      await UninterruptibleTaskRegistry.instance.run(
+        UninterruptibleTaskKind.dictionaryImport,
+        () => _importManager.importFromFile(
+          file: file,
+          progressNotifier: progressNotifier,
+          onImportSuccess: onImportSuccess,
+          lowMemoryMode: _prefs.lowMemoryMode,
+          cssFiles: cssFiles,
+          fontDirs: fontDirs,
+          onMemoryError: onMemoryError,
+          forceReplaceExisting: forceReplaceExisting,
+          sourceOverride: sourceOverride,
+          replaceTarget: replaceTarget,
+        ),
       );
     } finally {
       // BUG-1492：词典集合变了，已经渲染在屏上的查词结果还停在旧集合上。缓存失效由

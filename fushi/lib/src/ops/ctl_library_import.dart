@@ -19,6 +19,7 @@ import 'dart:typed_data';
 
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi/src/startup/uninterruptible_tasks.dart';
 import 'package:fushi/src/media/source_library/source_kind_ui.dart'
     show sourceKindUiOf;
 import 'package:fushi_dictionary/fushi_dictionary.dart'
@@ -136,6 +137,14 @@ class LibraryCtlImporter {
   /// 逐个路径导入。`--kind audiobook` 时全部路径（目录递归展开）合起来是**一本**
   /// 有声书的素材（正文 + 字幕 + 音频）。
   Future<List<LibraryCtlImportResult>> importAll(
+    List<String> paths, {
+    LibraryCtlKind? kind,
+  }) => UninterruptibleTaskRegistry.instance.run(
+    UninterruptibleTaskKind.libraryImport,
+    () => _importAll(paths, kind: kind),
+  );
+
+  Future<List<LibraryCtlImportResult>> _importAll(
     List<String> paths, {
     LibraryCtlKind? kind,
   }) async {
