@@ -1355,6 +1355,15 @@ enum AppStorageArea implements StorageArea {
     lifecycle: StorageLifecycle.cache,
   ),
 
+  /// 已配对设备的音乐目录缓存（设备离线时照样列得出来）`<临时根>/music_device_catalog`。
+  musicDeviceCatalogTemp(
+    id: 'music_device_catalog_temp',
+    root: StorageRootId.temp,
+    relativePath: 'music_device_catalog',
+    category: StorageCategoryId.cache,
+    lifecycle: StorageLifecycle.cache,
+  ),
+
   /// 系统分享面板要交出去的文件副本 `<临时根>/fushi_share`。
   shareTemp(
     id: 'share_temp',

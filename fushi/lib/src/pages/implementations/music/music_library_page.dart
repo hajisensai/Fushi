@@ -71,6 +71,7 @@ import 'package:fushi/src/pages/implementations/music/music_local_playlist_page.
 import 'package:fushi/src/pages/implementations/music/music_playlist_actions.dart'
     show musicImportPlaylistFile;
 import 'package:fushi/src/pages/implementations/music/music_plugin_pages.dart';
+import 'package:fushi/src/pages/implementations/music/music_device_badge.dart';
 import 'package:fushi/src/pages/implementations/music/music_now_playing_bar.dart'
     show MusicBarReserve, MusicFloatingBarHost, openMusicPlayerPage;
 import 'package:fushi_engine/media/media_extensions.dart'
@@ -93,6 +94,11 @@ import 'package:fushi/src/pages/implementations/music/music_unified_search.dart'
 import 'package:fushi/src/shortcuts/context_menu_trigger.dart';
 import 'package:fushi/src/pages/implementations/media_sources_view.dart'
     show MediaSourcesViewState;
+import 'package:fushi/src/media/music/server/interconnect_music_catalog.dart';
+import 'package:fushi/src/media/music/server/music_device_library.dart';
+import 'package:fushi/src/models/store_compliance.dart'
+    show interconnectMusicLibraryAvailable;
+import 'package:fushi/src/sync/sync_repository.dart' show SyncRepository;
 import 'package:fushi/src/pages/implementations/media_library_shell.dart'
     show LibrarySectionGroup, libraryImportChromeButton;
 import 'package:fushi/src/utils/components/fushi_floating_chrome.dart'
@@ -230,6 +236,8 @@ IconData musicLibrarySectionIcon(MusicLibrarySection s) => switch (s) {
 };
 
 /// 生效的来源过滤：指向的插件已不在（被停用 / 卸载）时回到全部来源（`null`）。
+///
+/// [searchServers] 是搜索页来源 chip 列的那一份（含离线的已配对设备，[_musicChipServers]）。
 String? _musicEffectiveSourceFilter(
   String? filter,
   List<MusicPluginManifest> searchPlugins, [
@@ -278,40 +286,90 @@ List<MusicPluginManifest> _musicFilteredSources(
 bool _musicSearchIncludesLocal(String? effectiveFilter) =>
     effectiveFilter == null || effectiveFilter == kMusicSearchLocalSource;
 
-/// 本地（含混排服务器专辑）按 [query] 筛出的条目。搜索走统一归一化
-/// （[filterByMediaSearch]）：大小写 / 全半角 / 假名同口径。
+/// 来源 chip 列的服务器：参与搜索的服务器 + 并进曲库但此刻离线的已配对设备（目录在本机，离线
+/// 照样搜得到它的条目，也就能按它过滤）。
+List<MusicServerBrowser> _musicChipServers(_MusicSearchInputs inputs) {
+  final Set<String> listed = <String>{
+    for (final MusicServerBrowser b in inputs.searchServers) b.serverId,
+  };
+  return <MusicServerBrowser>[
+    ...inputs.searchServers,
+    for (final MusicDeviceLibrary d in inputs.devices)
+      if (!listed.contains(d.device.hostId)) d.browser,
+  ];
+}
+
+/// 曲库里的条目（本机 + 并进来的已配对设备 + 混排服务器专辑）按 [query] 筛出的结果。搜索走统一
+/// 归一化（[filterByMediaSearch]）：大小写 / 全半角 / 假名同口径。[effectiveFilter]：全部来源 =
+/// 全要；「本地」= 只要本机的（含混排服务器专辑，照旧）；某台设备 = 只要那台的。
 MusicSearchLocalItems _musicLocalMatches(
-  MusicLibrarySnapshot snap,
-  List<MusicServerAlbumRef> serverAlbums,
+  _MusicSearchInputs inputs,
   String query,
-) => MusicSearchLocalItems(
-  albums: filterByMediaSearch<MusicAlbumRow>(
-    snap.albums,
-    query,
-    (MusicAlbumRow a) => <String>[a.title, ?a.albumArtistCredit],
-  ),
-  serverAlbums: filterByMediaSearch<MusicServerAlbumRef>(
-    serverAlbums,
-    query,
-    (MusicServerAlbumRef a) => <String>[a.album.title, ?a.album.artist],
-  ),
-  artists: filterByMediaSearch<MusicArtistRow>(
-    snap.artists,
-    query,
-    (MusicArtistRow a) => <String>[a.name],
-  ),
-  tracks: filterByMediaSearch<MusicTrackRow>(
-    snap.tracks,
-    query,
-    (MusicTrackRow r) => <String>[r.title, ?r.artistCredit],
-  ),
-  playlists: filterByMediaSearch<MusicPlaylistRow>(
-    snap.playlists,
-    query,
-    (MusicPlaylistRow p) => <String>[p.name],
-  ),
-  albumByUid: snap.albumByUid,
-);
+  String? effectiveFilter,
+) {
+  final MusicLibrarySnapshot snap = inputs.snapshot;
+  final bool local = _musicSearchIncludesLocal(effectiveFilter);
+  bool deviceShown(MusicDeviceSource? d) =>
+      d != null && (effectiveFilter == null || effectiveFilter == d.hostId);
+  return MusicSearchLocalItems(
+    albums: !local
+        ? const <MusicAlbumRow>[]
+        : filterByMediaSearch<MusicAlbumRow>(
+            snap.albums,
+            query,
+            (MusicAlbumRow a) => <String>[a.title, ?a.albumArtistCredit],
+          ),
+    serverAlbums: filterByMediaSearch<MusicServerAlbumRef>(
+      <MusicServerAlbumRef>[
+        for (final MusicServerAlbumRef a in snap.deviceAlbums)
+          if (deviceShown(a.device)) a,
+        if (local) ...inputs.serverAlbums,
+      ],
+      query,
+      (MusicServerAlbumRef a) => <String>[a.album.title, ?a.album.artist],
+    ),
+    artists: filterByMediaSearch<MusicArtistRow>(
+      effectiveFilter == null
+          ? snap.artists
+          : <MusicArtistRow>[
+              for (final MusicArtistRow a in snap.artists)
+                if (local
+                    ? !snap.deviceOnlyArtists.contains(a.artistUid)
+                    : snap.artistDevices[a.artistUid]?.devices.any(
+                            deviceShown,
+                          ) ??
+                          false)
+                  a,
+            ],
+      query,
+      (MusicArtistRow a) => <String>[a.name],
+    ),
+    tracks: !local
+        ? const <MusicTrackRow>[]
+        : filterByMediaSearch<MusicTrackRow>(
+            snap.tracks,
+            query,
+            (MusicTrackRow r) => <String>[r.title, ?r.artistCredit],
+          ),
+    deviceTracks: filterByMediaSearch<MusicRemoteEntry>(
+      <MusicRemoteEntry>[
+        for (final MusicRemoteEntry e in snap.deviceTracks)
+          if (deviceShown(e.device)) e,
+      ],
+      query,
+      (MusicRemoteEntry e) => <String>[e.title, ?e.artist],
+    ),
+    playlists: !local
+        ? const <MusicPlaylistRow>[]
+        : filterByMediaSearch<MusicPlaylistRow>(
+            snap.playlists,
+            query,
+            (MusicPlaylistRow p) => <String>[p.name],
+          ),
+    albumByUid: snap.albumByUid,
+    artistDevices: snap.artistDevices,
+  );
+}
 
 /// 二级搜索页要的曲库数据：曲库页数据变化（扫描完成 / 插件启停）时推给已打开的搜索页。
 typedef _MusicSearchInputs = ({
@@ -319,6 +377,9 @@ typedef _MusicSearchInputs = ({
   List<MusicServerAlbumRef> serverAlbums,
   List<MusicPluginManifest> searchPlugins,
   List<MusicServerBrowser> searchServers,
+
+  /// 并进曲库的已配对设备：它们的曲目 / 专辑 / 艺人在 [snapshot] 里搜，不再向设备另搜一遍。
+  List<MusicDeviceLibrary> devices,
 });
 
 class MusicLibraryPage extends ConsumerStatefulWidget {
@@ -326,6 +387,7 @@ class MusicLibraryPage extends ConsumerStatefulWidget {
     super.key,
     this.snapshotLoader,
     this.serverAlbumsLoader,
+    this.deviceCatalog,
   });
 
   /// 测试注入：替代读数据库。
@@ -333,6 +395,9 @@ class MusicLibraryPage extends ConsumerStatefulWidget {
 
   /// 测试注入：替代读「混排进曲库」的服务器专辑。
   final Future<List<MusicServerAlbumRef>> Function()? serverAlbumsLoader;
+
+  /// 测试注入：替代进程级的已配对设备音乐目录。
+  final InterconnectMusicCatalog? deviceCatalog;
 
   @override
   ConsumerState<MusicLibraryPage> createState() => _MusicLibraryPageState();
@@ -370,7 +435,41 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   final GlobalKey<MediaSourcesViewState> _sourcesKey =
       GlobalKey<MediaSourcesViewState>();
 
+  /// 本机曲库 + 已配对设备的曲库（[_mergeDevices] 的结果）；各分区与搜索都只读它。
   MusicLibrarySnapshot? _snapshot;
+
+  /// 还没并设备的本机快照与当时的上锁判据：设备目录变化时只重并，不重读数据库。
+  MusicLibrarySnapshot? _localSnapshot;
+  MediaVisibility _visibility = MediaVisibility.all;
+
+  /// 已配对设备的音乐目录（反馈 OS0rqfT2Yf）；没装配（测试 / 注入快照）时没有。
+  late final InterconnectMusicCatalog? _deviceCatalog =
+      widget.deviceCatalog ??
+      (widget.snapshotLoader == null && interconnectMusicLibraryAvailable
+          ? InterconnectMusicCatalog.instance
+          : null);
+
+  List<MusicDeviceLibrary> get _devices =>
+      _deviceCatalog?.devices ?? const <MusicDeviceLibrary>[];
+
+  MusicLibrarySnapshot _mergeDevices(MusicLibrarySnapshot local) =>
+      local.withDevices(_devices, visibility: _visibility);
+
+  /// 设备目录变了（取到新目录 / 上线 / 离线 / 取消配对）：拿现有的本机快照重并一次。
+  void _onDevicesChanged() {
+    final MusicLibrarySnapshot? local = _localSnapshot;
+    if (!mounted || local == null) return;
+    setState(() => _snapshot = _mergeDevices(local));
+    _publishSearchInputs();
+  }
+
+  /// 问一次设备在不在、目录过没过期（目录自己限频，重复调不会多发请求）。
+  void _refreshDevices({bool force = false}) {
+    final InterconnectMusicCatalog? catalog = _deviceCatalog;
+    if (catalog != null) unawaited(catalog.refresh(force: force));
+  }
+
+  void _onPairingChanged() => _refreshDevices(force: true);
 
   /// 显式 opt-in 混排进曲库的服务器专辑（服务器曲库 P5）。与本地快照分开取：服务器慢或
   /// 不在线不拖住本地曲库。
@@ -480,6 +579,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
         serverAlbums: const <MusicServerAlbumRef>[],
         searchPlugins: const <MusicPluginManifest>[],
         searchServers: const <MusicServerBrowser>[],
+        devices: const <MusicDeviceLibrary>[],
       ));
 
   void _publishSearchInputs() {
@@ -488,6 +588,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
       serverAlbums: _serverAlbums,
       searchPlugins: _searchPlugins,
       searchServers: _searchServers,
+      devices: _devices,
     );
   }
 
@@ -546,6 +647,17 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     );
     listenTo(MusicViewStyleStore.instance, _onViewStyleChanged);
     listenTo(MusicDiscArtIndex.instance.albums, _onDiscArtChanged);
+    if (_deviceCatalog case final InterconnectMusicCatalog catalog) {
+      listenTo(catalog, _onDevicesChanged);
+      // 配对增减、互联总开关：立刻重探，不等目录过期。
+      listenTo(SyncRepository.fushiClientUrlsRevision, _onPairingChanged);
+      listenTo(SyncRepository.interconnectEnabledRevision, _onPairingChanged);
+      final AppLifecycleListener lifecycle = AppLifecycleListener(
+        onResume: _refreshDevices,
+      );
+      onTeardown(lifecycle.dispose);
+      _refreshDevices();
+    }
     // 「在线 › 插件」/ 来源页拖放装上、卸掉、启停的插件：推荐页签与搜索来源跟着变。
     if (widget.snapshotLoader == null && isMusicPluginSourcesUsable) {
       ownSubscription(
@@ -596,6 +708,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     if (!MediaLockSession.instance.isUnlocked) {
       setState(() {
         _snapshot = null;
+        _localSnapshot = null;
         _recentTracks = const <MusicTrackRow>[];
       });
       _publishSearchInputs();
@@ -651,7 +764,9 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     );
     final Set<String> seen = <String>{};
     setState(() {
-      _snapshot = snap;
+      _localSnapshot = snap;
+      _visibility = visibility;
+      _snapshot = _mergeDevices(snap);
       _recentTracks = <MusicTrackRow>[
         for (final MusicTrackRow t in recent)
           if (t.albumUid == null || !visibility.hidesMusicAlbum(t.albumUid!))
@@ -684,7 +799,7 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
             e.key: (title: a.title, trackPaths: e.value),
       },
     );
-    if (!mounted || !identical(snap, _snapshot)) return;
+    if (!mounted || !identical(snap, _localSnapshot)) return;
     MusicDiscArtIndex.instance.publish(found);
   }
 
@@ -1098,7 +1213,12 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     busy: _scanning,
   );
 
-  void _selectSection(MusicLibrarySection v) => setState(() {
+  void _selectSection(MusicLibrarySection v) {
+    _refreshDevices();
+    _showSection(v);
+  }
+
+  void _showSection(MusicLibrarySection v) => setState(() {
     // 换了分区，新页面从顶部开始：页头回来、大字展开。
     if (v != _section || _importOpen) _chrome.resetToTop();
     // 点任一分区页签都离开导入视图。
@@ -1328,6 +1448,8 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
   }
 
   Future<void> _openArtist(MusicArtistRow artist) async {
+    final MusicLibrarySnapshot library =
+        _snapshot ?? MusicLibrarySnapshot.empty;
     final List<MusicTrackRow> tracks = await _app.database
         .listMusicTracksByArtist(artist.artistUid);
     final MediaVisibility visibility = await MediaVisibility.load(
@@ -1336,14 +1458,19 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
     tracks.removeWhere(
       (MusicTrackRow t) => visibility.hidesMusicTrack(t.trackUid),
     );
-    if (!mounted || tracks.isEmpty) return;
+    // 同一位艺人在已配对设备上的曲目接在本机曲目后面，同一条队列。
+    final List<MusicLibraryEntry> entries = <MusicLibraryEntry>[
+      for (final MusicTrackRow t in tracks) MusicLocalEntry(t),
+      ...library.deviceTracksOfArtist(artist.artistUid),
+    ];
+    if (!mounted || entries.isEmpty) return;
     await Navigator.of(context).push<void>(
       adaptivePageRoute<void>(
         context: context,
-        builder: (_) => MusicTrackListPage(
+        builder: (_) => MusicTrackListPage.entries(
           title: artist.name,
-          tracks: tracks,
-          albums: (_snapshot ?? MusicLibrarySnapshot.empty).albumByUid,
+          entries: entries,
+          albums: library.albumByUid,
         ),
       ),
     );
@@ -1795,7 +1922,10 @@ class _MusicLibraryPageState extends ConsumerState<MusicLibraryPage>
                     right.addedAt.compareTo(left.addedAt),
               ))
             : snap.albums,
-        serverAlbums: _serverAlbums,
+        serverAlbums: <MusicServerAlbumRef>[
+          ...snap.deviceAlbums,
+          ..._serverAlbums,
+        ],
         discArt: _discArt,
         onOpen: _openAlbum,
         style: _libraryStyle(context, MusicLibrarySection.albums),
@@ -2046,7 +2176,7 @@ class _AlbumGrid extends StatelessWidget {
   /// 色块（封面网格布局下是原有的唱片网格卡）/ 单列行。
   final MusicViewStyle style;
 
-  /// 混排进来的服务器专辑：排在本地专辑之后，卡片带云朵、点开走服务器专辑页。
+  /// 已配对设备与混排服务器的专辑：排在本地专辑之后，卡片带设备图标 / 云朵、点开走服务器专辑页。
   final List<MusicServerAlbumRef> serverAlbums;
 
   /// 第 [i] 格：本地专辑在前、服务器专辑在后；[block] 非 null = 封面色块卡，
@@ -2062,6 +2192,7 @@ class _AlbumGrid extends StatelessWidget {
           key: key,
           browser: ref.browser,
           album: ref.album,
+          device: ref.device,
         );
       }
       if (block != null) {
@@ -2069,6 +2200,7 @@ class _AlbumGrid extends StatelessWidget {
           key: key,
           browser: ref.browser,
           album: ref.album,
+          device: ref.device,
           size: block,
         );
       }
@@ -2076,6 +2208,7 @@ class _AlbumGrid extends StatelessWidget {
         key: key,
         browser: ref.browser,
         album: ref.album,
+        device: ref.device,
       );
     }
     final MusicAlbumRow album = albums[i];
@@ -2371,10 +2504,20 @@ class _ArtistList extends StatelessWidget {
         if (credit == null) continue;
         (albumsByArtist[credit] ??= <MusicAlbumRow>[]).add(album);
       }
+      // 专辑数把已配对设备上的也算进去；设备名跟在后面（图标的文字版）。
       String? countOf(MusicArtistRow a) {
-        final int n = albumsByArtist[a.name]?.length ?? 0;
-        return n == 0 ? null : t.music_server_album_count(count: n);
+        final MusicArtistDevices? remote = snapshot.artistDevices[a.artistUid];
+        final int n =
+            (albumsByArtist[a.name]?.length ?? 0) + (remote?.albumCount ?? 0);
+        final String text = <String>[
+          if (n > 0) t.music_server_album_count(count: n),
+          ...?remote?.devices.map(musicDeviceLabel),
+        ].join(' · ');
+        return text.isEmpty ? null : text;
       }
+
+      // 只在设备上有、且那些设备都离线的艺人整条减淡。
+      bool reachable(MusicArtistRow a) => _artistReachable(snapshot, a);
 
       // 艺人没有自己的图：头像取 TA 第一张专辑的封面（没有则人像占位）。
       MusicAlbumRow? coverAlbumOf(MusicArtistRow a) =>
@@ -2387,32 +2530,53 @@ class _ArtistList extends StatelessWidget {
         blockBuilder: (BuildContext context, int i, FushiCoverBlockSize size) {
           final MusicArtistRow a = artists[i];
           final MusicAlbumRow? cover = coverAlbumOf(a);
-          return MusicCollectionBlock(
-            key: keyOf(a),
-            size: size,
-            title: a.name,
-            subtitle: countOf(a),
-            coverPath: rootRegistry.tryResolveNullable(cover?.coverPath),
-            embeddedFromPath: cover == null
-                ? null
-                : snapshot.embeddedCoverPathOf(cover),
-            circular: true,
-            onTap: () => onOpen(a),
+          final MusicArtistDevices? remote =
+              snapshot.artistDevices[a.artistUid];
+          return MusicDeviceDim(
+            online: reachable(a),
+            child: MusicCollectionBlock(
+              key: keyOf(a),
+              size: size,
+              title: a.name,
+              subtitle: countOf(a),
+              coverPath:
+                  rootRegistry.tryResolveNullable(cover?.coverPath) ??
+                  (cover == null ? remote?.coverUrl : null),
+              embeddedFromPath: cover == null
+                  ? null
+                  : snapshot.embeddedCoverPathOf(cover),
+              leadingIcon: remote == null
+                  ? null
+                  : musicDeviceIcon(online: remote.anyOnline),
+              circular: true,
+              onTap: () => onOpen(a),
+            ),
           );
         },
         rowBuilder: (BuildContext context, int i) {
           final MusicArtistRow a = artists[i];
           final MusicAlbumRow? cover = coverAlbumOf(a);
-          return MusicCollectionRow(
-            key: keyOf(a),
-            title: a.name,
-            subtitle: countOf(a),
-            coverPath: rootRegistry.tryResolveNullable(cover?.coverPath),
-            embeddedFromPath: cover == null
-                ? null
-                : snapshot.embeddedCoverPathOf(cover),
-            circular: true,
-            onTap: () => onOpen(a),
+          final MusicArtistDevices? remote =
+              snapshot.artistDevices[a.artistUid];
+          return MusicDeviceDim(
+            online: reachable(a),
+            child: MusicCollectionRow(
+              key: keyOf(a),
+              title: a.name,
+              subtitle: countOf(a),
+              coverPath:
+                  rootRegistry.tryResolveNullable(cover?.coverPath) ??
+                  (cover == null ? remote?.coverUrl : null),
+              embeddedFromPath: cover == null
+                  ? null
+                  : snapshot.embeddedCoverPathOf(cover),
+              badges: <Widget>[
+                if (remote != null)
+                  MusicDeviceBadge(devices: remote.devices, size: 16),
+              ],
+              circular: true,
+              onTap: () => onOpen(a),
+            ),
           );
         },
       );
@@ -2427,6 +2591,8 @@ class _ArtistList extends StatelessWidget {
           if (leading != null && row == 0) return leading;
           final int i = row - lead;
           final MusicArtistRow artist = artists[i];
+          final MusicArtistDevices? remote =
+              snapshot.artistDevices[artist.artistUid];
           return FushiPressScale(
             child: FushiGroupedListItem(
               key: keyOf(artist),
@@ -2436,7 +2602,18 @@ class _ArtistList extends StatelessWidget {
               child: FushiListItem(
                 leading: const FushiListLeadingIcon(FushiIcons.person),
                 title: Text(artist.name),
-                trailing: const FushiIcon(FushiIcons.chevronRight),
+                subtitle: remote == null
+                    ? null
+                    : Text(remote.devices.map(musicDeviceLabel).join(' · ')),
+                trailing: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  spacing: tokens.spacing.gap,
+                  children: <Widget>[
+                    if (remote != null)
+                      MusicDeviceBadge(devices: remote.devices, size: 16),
+                    const FushiIcon(FushiIcons.chevronRight),
+                  ],
+                ),
               ),
             ),
           );
@@ -2445,6 +2622,11 @@ class _ArtistList extends StatelessWidget {
     );
   }
 }
+
+/// 这位艺人现在有没有放得了的曲目来源：本机曲库里有，或至少一台有 TA 的设备连得上。
+bool _artistReachable(MusicLibrarySnapshot snapshot, MusicArtistRow a) =>
+    !snapshot.deviceOnlyArtists.contains(a.artistUid) ||
+    (snapshot.artistDevices[a.artistUid]?.anyOnline ?? true);
 
 /// 按 uid 打开一个本地歌单（导入后用）；歌单已不在（被删）时不动。
 Future<void> _openLocalPlaylistByUid(
@@ -2797,8 +2979,15 @@ class _MusicLibrarySearchPageState extends State<_MusicLibrarySearchPage> {
   /// 同曲库页：`null` = 全部来源，[kMusicSearchLocalSource] = 只看本地，其余为插件 id。
   String? _sourceFilter;
 
-  /// 综合结果与各页签共用的服务器搜索（一次搜索含全部类型，切页签不重发）。
-  final MusicServerSearchCache _serverSearch = MusicServerSearchCache();
+  /// 综合结果与各页签共用的服务器搜索（一次搜索含全部类型，切页签不重发）。并进曲库的设备只取
+  /// 它的歌单：曲目 / 专辑 / 艺人已经在曲库结果里，再列一遍就重复了。
+  late final MusicServerSearchCache _serverSearch = MusicServerSearchCache(
+    playlistsOnly: _mergedDevice,
+  );
+
+  bool _mergedDevice(String serverId) => widget.inputs.value.devices.any(
+    (MusicDeviceLibrary d) => d.device.hostId == serverId,
+  );
 
   @override
   void dispose() {
@@ -2827,7 +3016,7 @@ class _MusicLibrarySearchPageState extends State<_MusicLibrarySearchPage> {
                       final String? effective = _musicEffectiveSourceFilter(
                         filter,
                         inputs.searchPlugins,
-                        inputs.searchServers,
+                        _musicChipServers(inputs),
                       );
                       return musicBrowseScaffold(
                         context,
@@ -2854,16 +3043,14 @@ class _MusicLibrarySearchPageState extends State<_MusicLibrarySearchPage> {
                           ),
                           servers: _musicFilteredServers(
                             effective,
-                            inputs.searchServers,
+                            <MusicServerBrowser>[
+                              for (final MusicServerBrowser b
+                                  in inputs.searchServers)
+                                if (!_mergedDevice(b.serverId)) b,
+                            ],
                           ),
                           serverSearch: _serverSearch,
-                          local: _musicSearchIncludesLocal(effective)
-                              ? _musicLocalMatches(
-                                  inputs.snapshot,
-                                  inputs.serverAlbums,
-                                  query,
-                                )
-                              : MusicSearchLocalItems.none,
+                          local: _musicLocalMatches(inputs, query, effective),
                           localActions: widget.localActions(inputs.snapshot),
                         ),
                       );
@@ -2970,7 +3157,7 @@ class _MusicLibrarySearchPageState extends State<_MusicLibrarySearchPage> {
     final String? effective = _musicEffectiveSourceFilter(
       _sourceFilter,
       inputs.searchPlugins,
-      inputs.searchServers,
+      _musicChipServers(inputs),
     );
     final bool includesLocal = _musicSearchIncludesLocal(effective);
     return MusicSearchOverview(
@@ -2983,9 +3170,7 @@ class _MusicLibrarySearchPageState extends State<_MusicLibrarySearchPage> {
       sources: _musicFilteredSources(effective, inputs.searchPlugins),
       servers: _musicFilteredServers(effective, inputs.searchServers),
       serverSearch: _serverSearch,
-      local: _musicSearchIncludesLocal(effective)
-          ? _musicLocalMatches(inputs.snapshot, inputs.serverAlbums, query)
-          : MusicSearchLocalItems.none,
+      local: _musicLocalMatches(inputs, query, effective),
       localActions: widget.localActions(inputs.snapshot),
       onSeeAll: _openType,
     );
@@ -3005,13 +3190,13 @@ class _MusicLibrarySearchPageState extends State<_MusicLibrarySearchPage> {
             mastheadBottom: _header(
               context,
               inputs.searchPlugins,
-              inputs.searchServers,
+              _musicChipServers(inputs),
               masthead: true,
             ),
             header: _header(
               context,
               inputs.searchPlugins,
-              inputs.searchServers,
+              _musicChipServers(inputs),
               masthead: false,
             ),
             body: AnimatedSwitcher(

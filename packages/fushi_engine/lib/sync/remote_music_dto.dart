@@ -21,6 +21,9 @@ const int kRemoteMusicWireVersion = 1;
 /// 单页上限（= 客户端 `kMusicServerPageSize`）。
 const int kRemoteMusicPageLimit = 100;
 
+/// `GET tracks`（整库曲目）一页的上限：client 要把整库并进本机曲库显示，按 100 一页来回太多次。
+const int kRemoteMusicTrackPageLimit = 500;
+
 /// 能力位里 `writeback` 列出的回写种类（拍板 design-imusic-q3：照合集的做法，客户端上的修改写回 host）。
 /// `musicTrack` 签票参数（`streamurl` 的 `options`）里的码率上限（kbps，design-imusic-q6）。
 const String kMusicStreamOptionMaxBitrate = 'maxBitrateKbps';
@@ -255,6 +258,7 @@ class RemoteMusicTrack {
     this.unplayableReason,
     this.hasVideos = false,
     this.updatedAt,
+    this.artistIds = const <String>[],
   });
 
   /// host 的 `track_uid`（客户端播放身份同它，design-imusic-q1）。
@@ -294,6 +298,10 @@ class RemoteMusicTrack {
   final bool hasVideos;
   final int? updatedAt;
 
+  /// 署名艺人（`artist_uid`，含专辑艺人）。只在整库曲目页（`GET tracks`）里给：艺人视图按它归类，
+  /// 不靠切分署名字符串。
+  final List<String> artistIds;
+
   Map<String, Object?> toJson() => <String, Object?>{
     'id': id,
     'title': title,
@@ -319,6 +327,7 @@ class RemoteMusicTrack {
     'unplayableReason': ?unplayableReason,
     if (hasVideos) 'hasVideos': true,
     'updatedAt': ?updatedAt,
+    if (artistIds.isNotEmpty) 'artistIds': artistIds,
   };
 
   static RemoteMusicTrack? fromJson(Map<String, Object?> j) {
@@ -354,6 +363,10 @@ class RemoteMusicTrack {
               : null),
       hasVideos: j['hasVideos'] == true,
       updatedAt: _int(j['updatedAt']),
+      artistIds: <String>[
+        if (j['artistIds'] case final List<Object?> ids)
+          for (final Object? id in ids) ?_str(id),
+      ],
     );
   }
 }

@@ -654,6 +654,10 @@ void main() {
           StorageCategoryId.cache,
           StorageEntryDeletability.cacheBulk,
         ),
+        'music_device_catalog': (
+          StorageCategoryId.cache,
+          StorageEntryDeletability.cacheBulk,
+        ),
         'widget_now_playing': (
           StorageCategoryId.cache,
           StorageEntryDeletability.cacheBulk,

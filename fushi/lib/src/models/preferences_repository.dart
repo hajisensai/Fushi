@@ -24,11 +24,13 @@ import 'package:fushi/src/prefs/app_pref_keys.dart'
         kFloatingBallSizePref,
         kMiningUntimedAudioModePref,
         kMiningUntimedAudioWindowMsPref,
+        kMusicDeviceLibraryHiddenPref,
         kMusicLyricsAlignPref,
         kMusicLyricsBackdropBlurPref,
         kMusicLyricsFontScalePref,
         kMusicLyricsInactiveLinesPref,
         kMusicLyricsSyllableHighlightPref,
+        kMusicPlayOpensPlayerPref,
         kMusicLyricsLineSweepPref,
         kSrsReviewTtsPref;
 import 'package:fushi/src/profile/work_profile_scope.dart';
@@ -7159,6 +7161,38 @@ class PreferencesRepository extends ChangeNotifier
       'music_server_library_mix',
       jsonEncode((serverIds.toList()..sort())),
     );
+    notifyListeners();
+  }
+
+  /// 不并进本机曲库的已配对设备（配对身份集合，默认空 = 全部并入）。
+  Set<String> get musicDeviceLibraryHidden {
+    final String raw = get(kMusicDeviceLibraryHiddenPref);
+    if (raw.trim().isEmpty) return const <String>{};
+    try {
+      final Object? list = jsonDecode(raw);
+      return <String>{
+        if (list is List<Object?>)
+          for (final Object? id in list)
+            if (id is String && id.isNotEmpty) id,
+      };
+    } on FormatException {
+      return const <String>{};
+    }
+  }
+
+  Future<void> setMusicDeviceLibraryHidden(Set<String> hostIds) async {
+    await set(
+      kMusicDeviceLibraryHiddenPref,
+      jsonEncode((hostIds.toList()..sort())),
+    );
+    notifyListeners();
+  }
+
+  /// 点播放时直接打开播放页（默认关）。
+  bool get musicPlayOpensPlayer => get(kMusicPlayOpensPlayerPref);
+
+  Future<void> setMusicPlayOpensPlayer(bool value) async {
+    await set(kMusicPlayOpensPlayerPref, value);
     notifyListeners();
   }
 

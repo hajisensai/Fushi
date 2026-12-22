@@ -458,6 +458,51 @@ void main() {
     );
   });
 
+  test('整库曲目分页：受保护的不给，带署名艺人 id', () async {
+    await db
+        .into(db.musicArtists)
+        .insert(
+          MusicArtistsCompanion.insert(
+            artistUid: 'ar1',
+            name: 'Aimer',
+            addedAt: 1,
+          ),
+        );
+    await db
+        .into(db.musicTrackCredits)
+        .insert(
+          MusicTrackCreditsCompanion.insert(
+            trackUid: 't1',
+            artistUid: 'ar1',
+            role: 'artist',
+            creditName: 'Aimer',
+          ),
+        );
+    const String path = '/api/library/music/tracks';
+    final _Res first = await _send(server, 'GET', '$path?limit=3');
+    expect(first.status, 200);
+    expect(_obj(first)['total'], 4);
+    expect(_obj(first)['nextOffset'], 3);
+    expect(_items(first).map((Map<String, Object?> t) => t['id']), <String>[
+      't1',
+      't2',
+      'cd',
+    ]);
+    expect(_items(first).first['artistIds'], <String>['ar1']);
+    expect(_items(first).first['album'], 'First Album');
+    final _Res rest = await _send(server, 'GET', '$path?limit=3&offset=3');
+    expect(_items(rest).single['id'], 'net');
+    expect(_obj(rest)['nextOffset'], isNull);
+
+    await db.setMediaLocked(TagHostKind.musicAlbum, 'alb1', true);
+    expect(
+      _items(
+        await _send(server, 'GET', path),
+      ).map((Map<String, Object?> t) => t['id']),
+      <String>['cd', 'net'],
+    );
+  });
+
   test('歌单：跳过 host 曲库以外的条目，带条目 id；写回新建 / 加 / 删 / 挪 / 改名 / 删除', () async {
     final MusicPlaylistRow pl = await db.createMusicPlaylist(
       'Mix',

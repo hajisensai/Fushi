@@ -38,6 +38,8 @@ import 'package:fushi/src/pages/implementations/music/music_server_pages.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_actions.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_row_surface.dart';
 import 'package:fushi/src/pages/implementations/music/music_collection_view.dart';
+import 'package:fushi/src/pages/implementations/music/music_now_playing_bar.dart'
+    show openMusicPlayerIfPreferred;
 import 'package:fushi/src/utils/adaptive/shell_style.dart'
     show ShellContentLayout, shellContentLayoutOf;
 import 'package:fushi/src/utils/components/fushi_cover_block.dart'
@@ -122,6 +124,7 @@ void playMusicServerTracks(
       shuffle: shuffle,
     ),
   );
+  openMusicPlayerIfPreferred(context);
 }
 
 /// 放一个电台（电台单独成一个队列，由 MusicKit 自己往下放）。要整曲权限。
@@ -148,6 +151,7 @@ void playAppleMusicStation(
       ),
     ]),
   );
+  openMusicPlayerIfPreferred(context);
 }
 
 /// 找 [seed] 对应的电台并放；没有电台时提示。

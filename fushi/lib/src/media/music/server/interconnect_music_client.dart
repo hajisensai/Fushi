@@ -21,7 +21,12 @@ import 'package:http/http.dart' as http;
 import 'package:fushi_engine/sync/host_identity.dart'
     show HostIdIdentity, HostIdentity, HostIdentityBook;
 import 'package:flutter/foundation.dart'
-    show debugPrint, visibleForTesting, ValueListenable, ValueNotifier;
+    show
+        debugPrint,
+        immutable,
+        visibleForTesting,
+        ValueListenable,
+        ValueNotifier;
 import 'package:fushi_engine/sync/tls/fushi_pinning_http.dart'
     show canonicalSha256Fingerprint;
 import 'package:fushi/src/media/privacy/media_visibility.dart'
@@ -281,14 +286,64 @@ class InterconnectMusicBrowser
   final InterconnectMusicTransport _transport;
   final DateTime Function() _now;
 
-  /// 混排和聚合搜索的缓存不随本页会话变化，只读公开视图，避免跨页面留存。
+  /// 聚合搜索的缓存不随本页会话变化，只读公开视图，避免跨页面留存。
   Future<MusicServerSearchResult> publicSearch(
     String query, {
     required int limit,
   }) => _publicView.search(query, limit: limit);
-  Future<MusicServerPage<MusicServerAlbum>> publicAlbums({
-    required int offset,
-  }) => _publicView.listAlbums(offset: offset);
+
+  /// 整库目录（并进本机曲库显示，`interconnect_music_catalog.dart`）按页取，同样只读公开视图：
+  /// 目录会落磁盘缓存，不能带上本次会话解锁的内容。
+  Future<RemoteMusicPage<RemoteMusicAlbum>> catalogAlbums(int offset) async =>
+      RemoteMusicPage.fromJson<RemoteMusicAlbum>(
+        await _publicView._getJson(
+          'albums',
+          query: <String, String>{
+            'offset': '$offset',
+            'limit': '$kRemoteMusicPageLimit',
+            'sort': MusicServerAlbumSort.name.name,
+          },
+        ),
+        RemoteMusicAlbum.fromJson,
+      );
+
+  Future<RemoteMusicPage<RemoteMusicArtist>> catalogArtists(int offset) async =>
+      RemoteMusicPage.fromJson<RemoteMusicArtist>(
+        await _publicView._getJson(
+          'artists',
+          query: <String, String>{
+            'offset': '$offset',
+            'limit': '$kRemoteMusicPageLimit',
+          },
+        ),
+        RemoteMusicArtist.fromJson,
+      );
+
+  /// 整库曲目（带署名艺人 id）。旧版本 host 没有这条路由，抛 404 的 [InterconnectMusicHostError]。
+  Future<RemoteMusicPage<RemoteMusicTrack>> catalogTracks(int offset) async =>
+      RemoteMusicPage.fromJson<RemoteMusicTrack>(
+        await _publicView._getJson(
+          'tracks',
+          query: <String, String>{
+            'offset': '$offset',
+            'limit': '$kRemoteMusicTrackPageLimit',
+          },
+        ),
+        RemoteMusicTrack.fromJson,
+      );
+
+  Future<List<RemoteMusicTrack>> catalogAlbumTracks(String albumId) async =>
+      RemoteMusicPage.fromJson<RemoteMusicTrack>(
+        await _publicView._getJson('albums/${_seg(albumId)}/tracks'),
+        RemoteMusicTrack.fromJson,
+      ).items;
+
+  static MusicServerAlbum albumOfWire(RemoteMusicAlbum a) => _album(a);
+  static MusicServerArtist artistOfWire(RemoteMusicArtist a) => _artist(a);
+
+  /// 这台 host 给得出这首的字节（给不出的不列）。
+  static bool playableOnHost(RemoteMusicTrack t) => _playable(t);
+
   late final InterconnectMusicBrowser _publicView = InterconnectMusicBrowser(
     serverId: serverId,
     displayName: displayName,
@@ -1080,6 +1135,63 @@ class InterconnectMusicBrowser
       );
 }
 
+/// 一台已配对设备的探测结果。
+@immutable
+class InterconnectMusicHostStatus {
+  const InterconnectMusicHostStatus({
+    required this.hostId,
+    required this.displayName,
+    required this.reachable,
+    this.browser,
+  });
+
+  /// 配对身份（[InterconnectHostRef.key]）。
+  final String hostId;
+  final String displayName;
+
+  /// 拿到了能力表；false = 离线 / 不可达 / 凭据被拒。
+  final bool reachable;
+
+  /// 提供音乐库时的浏览器；[reachable] 却为 null = 这台设备不（再）提供音乐库。
+  final InterconnectMusicBrowser? browser;
+}
+
+/// 还没探到（或离线）的设备用的传输：真的要发请求时才去找这台 host，找不到抛
+/// [InterconnectMusicUnreachable]。封面占位、专辑页打开走的是同一个浏览器接口，不用另写离线分支。
+class _OnDemandHostTransport implements InterconnectMusicTransport {
+  const _OnDemandHostTransport(this._hosts, this._hostId);
+
+  final InterconnectMusicHosts _hosts;
+  final String _hostId;
+
+  @override
+  Future<InterconnectMusicResponse> send(
+    String method,
+    String path, {
+    Map<String, String> query = const <String, String>{},
+    Object? json,
+    required Duration timeout,
+  }) async {
+    final InterconnectMusicBrowser? b = await _hosts.browserFor(_hostId);
+    if (b == null) throw const InterconnectMusicUnreachable('no_host');
+    return b._transport.send(
+      method,
+      path,
+      query: query,
+      json: json,
+      timeout: timeout,
+    );
+  }
+
+  @override
+  Future<Map<String, Object?>?> capabilities({
+    required Duration timeout,
+  }) async => null;
+
+  @override
+  void close() {}
+}
+
 /// 本机已配对 host 里提供音乐库的那些（按配对表顺序）。每台 host 一个 [InterconnectMusicBrowser]，
 /// 跨页面复用；能力探测按 [cacheTtl] 缓存（服务器页 / 混排 / 起播都会问，不能每次都探每台 host）。
 ///
@@ -1140,6 +1252,42 @@ class InterconnectMusicHosts implements RemoteCoverFetcher {
     return _probing ??= _probe().whenComplete(() => _probing = null);
   }
 
+  List<InterconnectMusicHostStatus> _statuses =
+      const <InterconnectMusicHostStatus>[];
+
+  /// 每台已配对设备（含离线、不提供音乐库的）的探测结果，与 [browsers] 同一次探测。
+  Future<List<InterconnectMusicHostStatus>> statuses({
+    bool force = false,
+  }) async {
+    await browsers(force: force);
+    return _statuses;
+  }
+
+  /// 已配对设备（id → 展示名），不发网络请求；互联总开关关着为 null。
+  Future<Map<String, String>?> pairedHosts() async {
+    final SyncRepository repo = _repository();
+    if (!await repo.isInterconnectEnabled()) return null;
+    final HostIdentityBook<FushiClientUrl> book = await repo
+        .getHostIdentityBook();
+    return <String, String>{
+      for (final InterconnectHostRef h in interconnectPairedHostRefs(book))
+        h.key: interconnectHostLabel(book, h),
+    };
+  }
+
+  /// [hostId] 现在连着的浏览器；没连上为 null。
+  InterconnectMusicBrowser? connectedBrowser(String hostId) =>
+      _browsers[hostId];
+
+  /// [hostId] 的浏览器句柄，不发请求：已连上的回真浏览器，否则回一个用到时才去找这台 host 的。
+  InterconnectMusicBrowser browserHandle(String hostId, String displayName) =>
+      _browsers[hostId] ??
+      InterconnectMusicBrowser(
+        serverId: hostId,
+        displayName: displayName,
+        transport: _OnDemandHostTransport(this, hostId),
+      );
+
   /// [serverId] 那台 host 的浏览器；先看缓存，没有再探一次。
   Future<InterconnectMusicBrowser?> browserFor(String serverId) async {
     for (final InterconnectMusicBrowser b in _available ?? const []) {
@@ -1169,7 +1317,11 @@ class InterconnectMusicHosts implements RemoteCoverFetcher {
       coverUrl,
     );
     if (id == null) throw ArgumentError.value(coverUrl, 'coverUrl');
-    final InterconnectMusicBrowser? b = await browserFor(id.hostId);
+    // 封面不强制重探：离线设备的一整屏专辑每张封面都强探一次，会把 host 探测刷满（每次等到
+    // 超时）。探测结果按 [cacheTtl] 复用，设备回来后由目录的探测更新它。
+    final InterconnectMusicBrowser? b = (await browsers())
+        .where((InterconnectMusicBrowser b) => b.serverId == id.hostId)
+        .firstOrNull;
     if (b == null) throw const InterconnectMusicUnreachable('no_host');
     return b._publicView.coverBytes(id.trackUid);
   }
@@ -1183,13 +1335,13 @@ class InterconnectMusicHosts implements RemoteCoverFetcher {
     final HostIdentityBook<FushiClientUrl> book = await repo
         .getHostIdentityBook();
     final List<InterconnectHostRef> hosts = interconnectPairedHostRefs(book);
-    final List<InterconnectMusicBrowser?> found = await Future.wait(
-      <Future<InterconnectMusicBrowser?>>[
+    final List<InterconnectMusicHostStatus> found = await Future.wait(
+      <Future<InterconnectMusicHostStatus>>[
         for (final InterconnectHostRef h in hosts) _probeHost(repo, book, h),
       ],
     );
     final List<InterconnectMusicBrowser> available = <InterconnectMusicBrowser>[
-      for (final InterconnectMusicBrowser? b in found) ?b,
+      for (final InterconnectMusicHostStatus s in found) ?s.browser,
     ];
     // 从配对表消失的 host：释放票、关传输。探测失败（离线）的留着实例，下次在线时复用。
     final Set<String> paired = <String>{
@@ -1203,16 +1355,26 @@ class InterconnectMusicHosts implements RemoteCoverFetcher {
       }
     }
     _available = available;
+    _statuses = found;
     _probedAt = _now();
     return available;
   }
 
-  Future<InterconnectMusicBrowser?> _probeHost(
+  Future<InterconnectMusicHostStatus> _probeHost(
     SyncRepository repo,
     HostIdentityBook<FushiClientUrl> book,
     InterconnectHostRef host,
   ) async {
     final String label = interconnectHostLabel(book, host);
+    InterconnectMusicHostStatus status({
+      required bool reachable,
+      InterconnectMusicBrowser? browser,
+    }) => InterconnectMusicHostStatus(
+      hostId: host.key,
+      displayName: label,
+      reachable: reachable,
+      browser: browser,
+    );
     final InterconnectMusicTransport Function(InterconnectHostRef)? factory =
         _transportFactory;
     final InterconnectMusicTransport transport = factory != null
@@ -1221,42 +1383,46 @@ class InterconnectMusicHosts implements RemoteCoverFetcher {
             InterconnectHostChannel(repo: repo, host: host),
           );
     final Map<String, Object?>? music;
+    final bool reachable;
     InterconnectHostBinding? binding;
     try {
       final Map<String, Object?>? caps = await transport.capabilities(
         timeout: probeTimeout,
       );
+      reachable = caps != null;
       music = _musicCaps(caps);
       if (caps?['musicUnlock'] == true && factory == null) {
         binding = musicUnlockBinding(host, book);
       }
     } on Object {
       transport.close();
-      return null;
+      return status(reachable: false);
     }
     if (music == null) {
       transport.close();
-      return null;
+      return status(reachable: reachable);
     }
     final InterconnectMusicBrowser? existing = _browsers[host.key];
     if (existing != null) {
       if (existing._private?._channel.binding == binding) {
         transport.close();
-        return existing;
+        return status(reachable: true, browser: existing);
       }
       unawaited(existing.dispose());
     }
-    return _browsers[host.key] = InterconnectMusicBrowser(
-      serverId: host.key,
-      transientTracks: _transient.putIfAbsent(host.key, () => <String>{}),
-      displayName: label,
-      transport: transport,
-      maxBitrateKbps: _maxBitrateKbps,
-      canMatchVideos: music['videoMatch'] == true,
-      privateTransport: binding == null
-          ? null
-          : _secureTransport(repo, host, binding),
-    );
+    final InterconnectMusicBrowser browser = _browsers[host.key] =
+        InterconnectMusicBrowser(
+          serverId: host.key,
+          transientTracks: _transient.putIfAbsent(host.key, () => <String>{}),
+          displayName: label,
+          transport: transport,
+          maxBitrateKbps: _maxBitrateKbps,
+          canMatchVideos: music['videoMatch'] == true,
+          privateTransport: binding == null
+              ? null
+              : _secureTransport(repo, host, binding),
+        );
+    return status(reachable: true, browser: browser);
   }
 
   /// 能力位里的音乐对象（`v >= 1` 才算提供音乐库）；不提供为 null。
@@ -1272,6 +1438,7 @@ class InterconnectMusicHosts implements RemoteCoverFetcher {
     final List<InterconnectMusicBrowser> all = _browsers.values.toList();
     _browsers.clear();
     _available = null;
+    _statuses = const <InterconnectMusicHostStatus>[];
     await Future.wait(<Future<void>>[
       for (final InterconnectMusicBrowser b in all) b.dispose(),
     ]);

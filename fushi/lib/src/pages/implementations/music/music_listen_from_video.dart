@@ -30,6 +30,8 @@ import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/pages/implementations/music/music_local_playlist_actions.dart'
     show MusicLocalPlaylistEditor;
+import 'package:fushi/src/pages/implementations/music/music_now_playing_bar.dart'
+    show openMusicPlayerIfPreferred;
 import 'package:fushi/src/pages/implementations/music/music_track_actions.dart'
     show musicAddToPlaylist;
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
@@ -235,6 +237,7 @@ Future<void> musicListenToVideos(
   switch (target) {
     case MusicListenTarget.shuffle:
       await engine.playQueue(items, shuffle: true);
+      if (context.mounted) openMusicPlayerIfPreferred(context);
     case MusicListenTarget.playNext:
       await engine.playNext(items);
       FushiToast.show(

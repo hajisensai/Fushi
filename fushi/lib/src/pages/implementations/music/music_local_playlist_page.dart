@@ -36,6 +36,8 @@ import 'package:fushi/src/pages/implementations/music/music_track_actions.dart'
     show MusicMenuAction, MusicItemMenu, MusicMenuAnchor, showMusicActionMenu;
 import 'package:fushi/src/pages/implementations/music/music_track_list.dart';
 import 'package:fushi/src/pages/implementations/music/music_collection_view.dart';
+import 'package:fushi/src/pages/implementations/music/music_now_playing_bar.dart'
+    show openMusicPlayerIfPreferred;
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'
     show FushiToolbarItem;
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
@@ -373,6 +375,7 @@ MusicPlaySource _source(MusicPlaylistRow p) =>
     MusicPlaySource.playlist(p.playlistUid, title: p.name);
 
 void _playAll(
+  BuildContext context,
   AppModel app,
   MusicPlaylistRow p,
   _PlaylistData d, {
@@ -393,6 +396,7 @@ void _playAll(
       source: _source(p),
     ),
   );
+  openMusicPlayerIfPreferred(context);
 }
 
 /// 导出 `.m3u8`：只导本地曲库曲目（文件路径）；远程曲目没有可写进列表文件的地址
@@ -475,14 +479,14 @@ List<MusicMenuAction> _playlistCommands(
       id: 'play',
       label: t.music_play_all,
       icon: FushiIcons.play,
-      run: (BuildContext context) async => _playAll(app, p, data),
+      run: (BuildContext context) async => _playAll(context, app, p, data),
     ),
     MusicMenuAction(
       id: 'shuffle',
       label: t.music_shuffle_play,
       icon: FushiIcons.shuffle,
       run: (BuildContext context) async =>
-          _playAll(app, p, data, shuffle: true),
+          _playAll(context, app, p, data, shuffle: true),
     ),
   ],
   MusicMenuAction(

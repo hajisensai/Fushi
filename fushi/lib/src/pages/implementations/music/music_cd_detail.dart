@@ -27,7 +27,7 @@ import 'package:fushi/src/media/music/music_library_data.dart';
 import 'package:fushi/src/media/music/music_output_backend.dart';
 import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/pages/implementations/music/music_now_playing_bar.dart'
-    show openMusicPlayerPage;
+    show openMusicPlayerIfPreferred, openMusicPlayerPage;
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/pages/implementations/music/music_album_page.dart'
     show musicAlbumBadges;
@@ -244,8 +244,12 @@ class _MusicCdDetailPanelState extends ConsumerState<MusicCdDetailPanel>
       ),
     );
     // 「播放全部 / 随机播放」= 开始听这张：直接进播放页（返回回到 CD 详情）。点单曲
-    // 只换曲，不离开详情。
-    if (openPlayer) openMusicPlayerPage(context);
+    // 只换曲、不离开详情，除非设置了「点播放直接进播放页」。
+    if (openPlayer) {
+      openMusicPlayerPage(context);
+    } else {
+      openMusicPlayerIfPreferred(context);
+    }
   }
 
   void _close() => unawaited(Navigator.of(context).maybePop());

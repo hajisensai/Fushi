@@ -308,6 +308,75 @@ class EngineMusicLibraryHost {
     );
   }
 
+  // ── 整库曲目 ────────────────────────────────────────────────────────────
+
+  /// 整库曲目的一页（按专辑 / 碟号 / 轨号），带署名艺人 id：client 把整库并进自己的曲库显示用。
+  Future<RemoteMusicPage<RemoteMusicTrack>> listTracks({
+    int offset = 0,
+    int limit = kRemoteMusicTrackPageLimit,
+  }) async {
+    final FushiDatabase db = _db;
+    final int start = offset < 0 ? 0 : offset;
+    final int size = limit.clamp(1, kRemoteMusicTrackPageLimit);
+    Expression<bool> public($MusicTracksTable t) =>
+        t.deletedAt.isNull() &
+        CustomExpression<bool>('track_uid NOT IN ($_hiddenTracks)');
+    final Expression<int> count = db.musicTracks.trackUid.count();
+    final int total =
+        (await (db.selectOnly(db.musicTracks)
+                  ..addColumns(<Expression<Object>>[count])
+                  ..where(public(db.musicTracks)))
+                .getSingle())
+            .read(count) ??
+        0;
+    final List<MusicTrackRow> rows =
+        await (db.select(db.musicTracks)
+              ..where(public)
+              ..orderBy(<OrderingTerm Function($MusicTracksTable)>[
+                ($MusicTracksTable t) => OrderingTerm(expression: t.albumUid),
+                ($MusicTracksTable t) => OrderingTerm(expression: t.discNo),
+                ($MusicTracksTable t) => OrderingTerm(expression: t.trackNo),
+                ($MusicTracksTable t) => OrderingTerm(expression: t.trackUid),
+              ])
+              ..limit(size, offset: start))
+            .get();
+    final Map<String, List<String>> artists = await _artistsOfTracks(
+      db,
+      <String>[for (final MusicTrackRow t in rows) t.trackUid],
+    );
+    final int end = start + rows.length;
+    return RemoteMusicPage<RemoteMusicTrack>(
+      items: await _tracksDto(db, rows, artists: artists),
+      nextOffset: rows.isNotEmpty && end < total ? end : null,
+      total: total,
+    );
+  }
+
+  Future<Map<String, List<String>>> _artistsOfTracks(
+    FushiDatabase db,
+    List<String> trackUids,
+  ) async {
+    final List<MusicTrackCreditRow> rows =
+        await (db.select(db.musicTrackCredits)
+              ..where(
+                ($MusicTrackCreditsTable c) =>
+                    c.trackUid.isIn(trackUids) &
+                    c.role.isIn(const <String>['artist', 'album_artist']),
+              )
+              ..orderBy(<OrderingTerm Function($MusicTrackCreditsTable)>[
+                ($MusicTrackCreditsTable c) => OrderingTerm(expression: c.ord),
+              ]))
+            .get();
+    final Map<String, Set<String>> out = <String, Set<String>>{};
+    for (final MusicTrackCreditRow c in rows) {
+      (out[c.trackUid] ??= <String>{}).add(c.artistUid);
+    }
+    return <String, List<String>>{
+      for (final MapEntry<String, Set<String>> e in out.entries)
+        e.key: e.value.toList(),
+    };
+  }
+
   // ── 艺人 ────────────────────────────────────────────────────────────────
 
   Future<RemoteMusicPage<RemoteMusicArtist>> listArtists({
@@ -997,6 +1066,7 @@ class EngineMusicLibraryHost {
     FushiDatabase db,
     List<MusicTrackRow> rows, {
     Map<String, MusicAlbumRow>? albums,
+    Map<String, List<String>> artists = const <String, List<String>>{},
   }) async {
     if (rows.isEmpty) return const <RemoteMusicTrack>[];
     final Map<String, MusicAlbumRow> albumRows = <String, MusicAlbumRow>{
@@ -1018,6 +1088,7 @@ class EngineMusicLibraryHost {
           t,
           t.albumUid == null ? null : albumRows[t.albumUid],
           hasVideos: withVideos.contains(t.trackUid),
+          artistIds: artists[t.trackUid] ?? const <String>[],
         ),
     ];
   }
@@ -1026,6 +1097,7 @@ class EngineMusicLibraryHost {
     MusicTrackRow t,
     MusicAlbumRow? album, {
     required bool hasVideos,
+    required List<String> artistIds,
   }) {
     final String ext = p
         .extension(rootRegistry.localPathOrEmpty(t.path))
@@ -1056,6 +1128,7 @@ class EngineMusicLibraryHost {
       unplayableReason: unplayableReason(t),
       hasVideos: hasVideos,
       updatedAt: t.fileMtimeAt,
+      artistIds: artistIds,
     );
   }
 

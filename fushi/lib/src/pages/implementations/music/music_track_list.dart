@@ -15,6 +15,7 @@ import 'package:fushi/src/media/music/music_player_engine.dart';
 import 'package:fushi/src/media/music/music_remote_tracks.dart';
 import 'package:fushi/src/media/music/music_resume.dart';
 import 'package:fushi/src/media/music/music_resume_points_watch.dart';
+import 'package:fushi/src/media/music/server/music_device_library.dart';
 import 'package:fushi/src/media/selection/media_selection_controller.dart';
 import 'package:fushi/src/media/selection/selection_gestures.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -24,8 +25,11 @@ import 'package:fushi/src/pages/implementations/music/music_mv_page.dart'
 import 'package:fushi/src/pages/implementations/music/music_cover.dart';
 import 'package:fushi/src/pages/implementations/music/music_detail_chrome.dart'
     show MusicDetailHero, musicDetailHeroGap;
+import 'package:fushi/src/pages/implementations/music/music_device_badge.dart';
 import 'package:fushi/src/pages/implementations/music/music_library_removal.dart';
 import 'package:fushi/src/pages/implementations/music/music_local_playlist_actions.dart';
+import 'package:fushi/src/pages/implementations/music/music_now_playing_bar.dart'
+    show openMusicPlayerIfPreferred;
 import 'package:fushi/src/pages/implementations/music/music_server_pages.dart'
     show musicBrowsePagePadding, musicBrowseScaffold;
 import 'package:fushi/src/pages/implementations/music/music_track_actions.dart';
@@ -214,13 +218,16 @@ MusicItemMenu musicRemoteEntryMenu(
   );
 }
 
-/// 远程曲目行副标题里的来源名（YouTube / 插件 id / 服务器名）；服务器曲目的服务器在这台
+/// 远程曲目行副标题里的来源名（YouTube / 插件 id / 服务器名 / 设备名）；服务器曲目的服务器在这台
 /// 设备上没配时写明不可用。
 String musicRemoteSourceLabel(MusicRemoteEntry entry) => switch (entry.kind) {
   MusicRemoteTrackKind.youtube => 'YouTube',
   MusicRemoteTrackKind.server =>
     entry.server?.browser.displayName ?? t.music_remote_server_missing,
-  MusicRemoteTrackKind.fushiHost => t.music_server_fushi_host_subtitle,
+  MusicRemoteTrackKind.fushiHost => switch (entry.device) {
+    final MusicDeviceSource d => musicDeviceLabel(d),
+    null => t.music_server_fushi_host_subtitle,
+  },
   MusicRemoteTrackKind.plugin || null => entry.track.sourceKey,
 };
 
@@ -603,8 +610,16 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList>
   }
 
   /// 以整列为队列从第 [index] 条起播。换不成播放项的条目（将来版本写的远程种类、这台设备
-  /// 没配服务器的服务器曲目）不进队列；点的正是这种条目时不起播。
+  /// 没配服务器的服务器曲目、离线设备上的曲目）不进队列；点的正是这种条目时不起播，设备离线的
+  /// 说明原因并重新探测。
   void _play(int index) {
+    if (entries[index] case MusicRemoteEntry(
+      :final MusicDeviceSource device,
+      deviceOffline: true,
+    )) {
+      musicDeviceOfflineTapped(device);
+      return;
+    }
     final List<MusicPlayItem> items = <MusicPlayItem>[];
     int? start;
     for (int i = 0; i < entries.length; i++) {
@@ -629,6 +644,7 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList>
             source: widget.source,
           ),
     );
+    openMusicPlayerIfPreferred(context);
   }
 
   /// 歌单页每行的「从这个歌单移除」；不在歌单页回空。
@@ -959,10 +975,12 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList>
       overflow: TextOverflow.ellipsis,
     );
     void play() => _play(i);
-    // 多选态下不可用的行也能勾（可移出 / 整理歌单）；平时点了不起播。
-    final VoidCallback? tap = available || _selecting
-        ? () => _tapRow(i, available ? play : () {})
+    // 多选态下不可用的行也能勾（可移出 / 整理歌单）；平时点了不起播（设备离线的会提示）。
+    final bool tappable = available || entry.deviceOffline;
+    final VoidCallback? tap = tappable || _selecting
+        ? () => _tapRow(i, tappable ? play : () {})
         : null;
+    final MusicDeviceSource? device = entry.device;
     final bool selected = _isSelected(i);
     final MusicItemMenu menu = musicRemoteEntryMenu(
       c,
@@ -973,8 +991,8 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList>
     if (musicTrackRowSurfaceActive(c)) {
       return menu.contextMenu(
         // 服务器在这台设备上没配：行留着（可移出 / 整理歌单），点了不起播、整行减淡。
-        child: Opacity(
-          opacity: available ? 1 : 0.5,
+        child: MusicDeviceDim(
+          online: available,
           child: _surfaceRow(
             i,
             (bool playing) => MusicTrackRowSurface(
@@ -992,6 +1010,10 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList>
                 compact: true,
               ),
               coverPath: entry.coverUrl,
+              badges: <Widget>[
+                if (device != null)
+                  MusicDeviceBadge(devices: <MusicDeviceSource>[device]),
+              ],
               durationText: musicTrackTimeLabel(track.durationMs, resume),
               playing: playing,
               onTap: tap,
@@ -1040,6 +1062,10 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList>
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: <Widget>[
+                if (device != null) ...<Widget>[
+                  MusicDeviceBadge(devices: <MusicDeviceSource>[device]),
+                  SizedBox(width: FushiDesignTokens.of(c).spacing.gap),
+                ],
                 Text(
                   musicTrackTimeLabel(track.durationMs, resume),
                   style: c.fushiType.bodySmall,
@@ -1129,6 +1155,7 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList>
       case final MusicRemoteEntry entry:
         final MusicRemoteTrackRow track = entry.track;
         final bool available = entry.available;
+        final bool tappable = available || entry.deviceOffline;
         final MusicResumePointRow? point = _resume[track.trackUid];
         final Duration? resume = point == null
             ? null
@@ -1145,8 +1172,8 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList>
         );
         return menu.contextMenu(
           // 服务器在这台设备上没配：格子留着（可移出 / 整理歌单），点了不起播、减淡。
-          child: Opacity(
-            opacity: available ? 1 : 0.5,
+          child: MusicDeviceDim(
+            online: available,
             child: _surfaceRow(
               i,
               (bool playing) => MusicTrackBlock(
@@ -1162,8 +1189,14 @@ class _MusicTrackListState extends ConsumerState<MusicTrackList>
                 coverPath: entry.coverUrl,
                 durationText: musicTrackTimeLabel(track.durationMs, resume),
                 playing: playing,
-                onTap: available || _selecting
-                    ? () => _tapRow(i, available ? play : () {})
+                leadingIcon: switch (entry.device) {
+                  final MusicDeviceSource d => musicDeviceIcon(
+                    online: d.online,
+                  ),
+                  null => null,
+                },
+                onTap: tappable || _selecting
+                    ? () => _tapRow(i, tappable ? play : () {})
                     : null,
                 onLongPress: _selecting ? tap : null,
                 menu: menu,
@@ -1303,12 +1336,23 @@ class MusicTrackListPage extends StatelessWidget {
   const MusicTrackListPage({
     super.key,
     required this.title,
-    required this.tracks,
+    required List<MusicTrackRow> tracks,
     required this.albums,
-  });
+  }) : _tracks = tracks,
+       _entries = null;
+
+  /// 本机与设备 / 远程曲目混排（艺人页，反馈 OS0rqfT2Yf）。
+  const MusicTrackListPage.entries({
+    super.key,
+    required this.title,
+    required List<MusicLibraryEntry> entries,
+    required this.albums,
+  }) : _entries = entries,
+       _tracks = null;
 
   final String title;
-  final List<MusicTrackRow> tracks;
+  final List<MusicTrackRow>? _tracks;
+  final List<MusicLibraryEntry>? _entries;
   final Map<String, MusicAlbumRow> albums;
 
   @override
@@ -1331,21 +1375,37 @@ class MusicTrackListPage extends StatelessWidget {
         if (musicViewStyleSwitchable(context))
           musicViewStyleToggle(MusicViewKind.tracks, style),
       ],
-      body: (BuildContext context) => MusicTrackList(
-        tracks: tracks,
-        albums: albums,
-        context: MusicQueueContext.mixed,
-        style: style,
-        header: redesign
+      body: (BuildContext context) {
+        final List<MusicTrackRow>? tracks = _tracks;
+        final List<MusicLibraryEntry> entries =
+            _entries ?? const <MusicLibraryEntry>[];
+        final Widget? header = redesign
             ? MusicDetailHero(
                 title: title,
                 showCover: false,
                 eyebrow: t.music_section_artists,
-                meta: t.music_tracks_count(count: tracks.length),
+                meta: t.music_tracks_count(
+                  count: tracks?.length ?? entries.length,
+                ),
                 legacy: const SizedBox.shrink(),
               )
-            : null,
-      ),
+            : null;
+        return tracks != null
+            ? MusicTrackList(
+                tracks: tracks,
+                albums: albums,
+                context: MusicQueueContext.mixed,
+                style: style,
+                header: header,
+              )
+            : MusicTrackList.entries(
+                entries: entries,
+                albums: albums,
+                context: MusicQueueContext.mixed,
+                style: style,
+                header: header,
+              );
+      },
     );
   }
 }

@@ -231,6 +231,17 @@ void openMusicPlayerPage(BuildContext context) => unawaited(
   ),
 );
 
+/// 设置「点播放直接进播放页」（反馈 OS0rqfT2Yf，默认关）：界面上每个「点了就开始播」的入口在交给
+/// 引擎之后都调这一个，开着才打开播放页。恒进播放页的入口（专辑「播放全部」、继续收听）直接用
+/// [openMusicPlayerPage]。
+void openMusicPlayerIfPreferred(BuildContext context) {
+  final AppModel app = ProviderScope.containerOf(
+    context,
+    listen: false,
+  ).read(appProvider);
+  if (app.prefsRepo.musicPlayOpensPlayer) openMusicPlayerPage(context);
+}
+
 /// 窄屏播放条「更多」菜单的选项。
 enum _MusicBarMore { quality, queue, signalPath, effects, stop }
 

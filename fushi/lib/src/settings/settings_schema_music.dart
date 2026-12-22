@@ -61,6 +61,18 @@ SettingsDestination buildMusicDestination() {
               await settingsContext.appModel.musicHost.setMusicGapless(value);
             },
           ),
+          // 点播放直接进播放页（反馈 OS0rqfT2Yf）：默认关，只在底部播放条里放。
+          SettingsSwitchItem(
+            id: 'music.play_opens_player',
+            title: t.music_play_opens_player_title,
+            subtitle: t.music_play_opens_player_hint,
+            icon: FushiIcons.play,
+            defaultValue: false,
+            value: (SettingsContext c) =>
+                c.appModel.prefsRepo.musicPlayOpensPlayer,
+            onChanged: (SettingsContext c, bool value) =>
+                c.appModel.prefsRepo.setMusicPlayOpensPlayer(value),
+          ),
           // 逐曲断点续播（music_resume.dart）：只影响之后打开的曲目。
           SettingsSegmentedItem<MusicResumeMode>(
             id: 'music.resume_mode',
