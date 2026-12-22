@@ -22,6 +22,7 @@ import 'package:fushi_engine/tts/local/local_service_support.dart'
     show LocalInstallRemoveException;
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
+import 'package:fushi_engine/tts/tts_voice_groups.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:path/path.dart' as p;
 
@@ -1220,12 +1221,23 @@ class _CtlModelState {
     };
   }
 
+  /// body 的 `group`：没给 = null（不改），空串 = 移出分组；与现有组只差大小写 /
+  /// 全半角时归到现有的那个。
+  String? _groupOf(CtlCall call, List<TtsVoicePreset> presets) {
+    final Object? raw = call.body['group'];
+    if (raw == null) return null;
+    if (raw is! String) throw const CtlFailure.badRequest('group 必须是字符串');
+    return canonicalTtsVoiceGroup(raw, ttsVoiceGroups(presets));
+  }
+
   Future<Object?> addVoice(CtlCall call) async {
     final TtsProviderDescriptor descriptor = _requireEngine(
       call.requireString('engine'),
     );
     final ({Map<String, String> values, Set<String> secretKeys}) input =
         _paramsOf(call);
+    final TtsPresetStore store = _tts.store;
+    final List<TtsVoicePreset> presets = store.loadPresets();
     // 与朗读声音页「添加声音」同一起点：随机 id、引擎名作默认名、引擎声明的默认参数。
     final TtsVoicePreset preset = applyCtlTtsParams(
       TtsVoicePreset(
@@ -1233,13 +1245,13 @@ class _CtlModelState {
         providerId: descriptor.id,
         name: call.optString('name') ?? ttsProviderLabel(descriptor.id),
         params: ttsDefaultParams(descriptor),
+        group: _groupOf(call, presets) ?? '',
       ),
       descriptor,
       input.values,
       secretSources: input.secretKeys,
     );
-    final TtsPresetStore store = _tts.store;
-    await store.savePresets(<TtsVoicePreset>[...store.loadPresets(), preset]);
+    await store.savePresets(<TtsVoicePreset>[...presets, preset]);
     if (call.optBool('use') == true) {
       await store.setActivePresetId(preset.id, selected: true);
     } else if (store.activePresetId == null) {
@@ -1263,6 +1275,7 @@ class _CtlModelState {
     );
     final String? name = call.optString('name');
     if (name != null) updated = updated.copyWith(name: name);
+    updated = updated.copyWith(group: _groupOf(call, presets));
     // 「重新生成」：版本号进缓存键，旧缓存自然失效（与编辑页同一语义）。
     if (call.optBool('regenerate') == true) {
       updated = updated.copyWith(revision: updated.revision + 1);

@@ -735,6 +735,20 @@ void main() {
   });
 
   group('voice', () {
+    test('set --group：设分组，空串移出分组', () {
+      final CtlRequestSpec set = build('voice', 'set', <String>[
+        'hori',
+        '--group',
+        'Horimiya',
+      ]);
+      expect(set.body, <String, Object?>{'group': 'Horimiya'});
+      final CtlRequestSpec clear = build('voice', 'set', <String>[
+        'hori',
+        '--group=',
+      ]);
+      expect(clear.body, <String, Object?>{'group': ''});
+    });
+
     test('add：参数 / 凭据来源 / --use', () {
       final String env = Platform.environment.containsKey('PATH')
           ? 'PATH'

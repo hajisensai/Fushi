@@ -39,6 +39,9 @@ import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_text.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_voice_choice.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_voice_preview.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart';
 import 'package:fushi/src/ai/ai_failure_text.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_annotate_flow.dart'
@@ -50,6 +53,8 @@ import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_stores.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart'
+    show FushiRowChevron;
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
@@ -343,6 +348,23 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
     if (mounted) setState(() {});
   }
 
+  /// 系列名与卷名：同名的声音分组在选择弹窗里排最前。
+  List<String?> get _workTitles => <String?>[
+    _volume?.series?.title,
+    _volume?.row.title,
+  ];
+
+  /// 声音选择弹窗的候选（声音预设 + 声音包）。
+  List<FushiChoiceOption<String>> get _voiceOptions =>
+      <FushiChoiceOption<String>>[
+        for (final TtsVoicePreset p in _presets)
+          ttsVoiceChoiceOption<String>(
+            p,
+            value: p.id,
+            subtitle: ttsProviderLabel(p.providerId),
+          ),
+      ];
+
   /// 选一个声音；`''` = 沿用上一级（清掉这一级），null = 取消。
   Future<String?> _pickVoice({
     required String title,
@@ -355,15 +377,16 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
     title: title,
     message: message,
     selected: selected ?? (allowInherit ? '' : null),
+    workTitles: _workTitles,
     onAdd: _addVoice,
     options: <FushiChoiceOption<String>>[
       if (allowInherit)
         FushiChoiceOption<String>(
           value: '',
           label: t.manga_audio_voice_inherit,
+          pinned: true,
         ),
-      for (final TtsVoicePreset preset in _presets)
-        FushiChoiceOption<String>(value: preset.id, label: preset.name),
+      ..._voiceOptions,
     ],
   );
 
@@ -439,12 +462,33 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
     );
   }
 
-  Future<void> _toggleRetry(String presetId, bool on) async {
+  Future<void> _editRetryVoices() async {
     final MangaAudioVolume? volume = _volume;
     if (volume == null) return;
+    final TtsVoicePreview preview = TtsVoicePreview();
+    final Set<String>? picked = await showFushiMultiChoiceDialog<String>(
+      context: context,
+      title: t.manga_audio_retry_voices,
+      message: t.manga_audio_retry_voices_hint,
+      search: ttsVoiceChoiceSearch(),
+      groups: ttsVoiceChoiceGroups(_workTitles),
+      trailingBuilder: ttsPresetPreviewBuilder(preview, (
+        services: _tts,
+        presets: _presets,
+      )),
+      initial: _target(volume).retryVoices.toSet(),
+      options: _voiceOptions,
+    ).whenComplete(preview.dispose);
+    if (picked == null || !mounted) return;
     void edit(CastVoiceAssignment target) {
-      target.retryVoices.remove(presetId);
-      if (on) target.retryVoices.add(presetId);
+      final List<String> next = ttsRetryVoicesAfterPick(
+        current: target.retryVoices,
+        picked: picked,
+        presets: _presets,
+      );
+      target.retryVoices
+        ..clear()
+        ..addAll(next);
     }
 
     edit(_target(volume));
@@ -1197,26 +1241,19 @@ class _MangaAudioStudioPageState extends State<MangaAudioStudioPage>
     return AdaptiveSettingsSection(
       key: const ValueKey<String>('manga-audio-retry'),
       title: t.manga_audio_retry_voices,
-      summary: target.retryVoices.isEmpty
-          ? t.manga_audio_retry_voices_none
-          : target.retryVoices.map(_presetLabel).join(' → '),
-      collapsible: true,
-      initiallyExpanded: false,
       children: <Widget>[
         AdaptiveSettingsRow(
-          title: t.manga_audio_retry_voices_hint,
+          key: const ValueKey<String>('manga-audio-retry-voices'),
+          icon: FushiIcons.voice,
+          showIcon: true,
+          title: target.retryVoices.isEmpty
+              ? t.manga_audio_retry_voices_none
+              : target.retryVoices.map(_presetLabel).join(' → '),
           titleMaxLines: 3,
+          subtitle: t.manga_audio_retry_voices_hint,
+          trailing: const FushiRowChevron(),
+          onTap: () => unawaited(_editRetryVoices()),
         ),
-        for (final TtsVoicePreset preset in _presets)
-          AdaptiveSettingsSwitchRow(
-            key: ValueKey<String>('manga-audio-retry-${preset.id}'),
-            title: preset.name,
-            subtitle: target.retryVoices.contains(preset.id)
-                ? '#${target.retryVoices.indexOf(preset.id) + 1}'
-                : null,
-            value: target.retryVoices.contains(preset.id),
-            onChanged: (bool v) => unawaited(_toggleRetry(preset.id, v)),
-          ),
       ],
     );
   }

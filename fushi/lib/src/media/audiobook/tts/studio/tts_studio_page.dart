@@ -60,6 +60,7 @@ import 'package:fushi/src/media/audiobook/tts/irodori_voice_packs.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_text_rules_page.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_voice_choice.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_settings_page.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_preview.dart';
 import 'package:fushi/src/models/app_model.dart';
@@ -481,13 +482,16 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     }
   }
 
+  /// 系列名与书名：同名的声音分组在选择弹窗里排最前。
+  List<String?> get _workTitles => <String?>[_series?.title, _bookTitle];
+
   /// 声音选择弹窗的候选（声音预设 + 声音包）。
   List<FushiChoiceOption<String>> get _voiceOptions =>
       <FushiChoiceOption<String>>[
         for (final TtsVoicePreset p in _presets)
-          FushiChoiceOption<String>(
+          ttsVoiceChoiceOption<String>(
+            p,
             value: p.id,
-            label: _presetName(p),
             subtitle: ttsProviderLabel(p.providerId),
           ),
       ];
@@ -509,6 +513,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       title: t.audiobook_studio_voice,
       selected: _presetId,
       options: _voiceOptions,
+      workTitles: _workTitles,
       onAdd: _addVoice,
     );
     if (picked == null || !mounted) return;
@@ -521,9 +526,6 @@ class _TtsStudioPageState extends State<TtsStudioPage>
     if (!mounted) return;
     setState(_reloadPresets);
   }
-
-  static String _presetName(TtsVoicePreset p) =>
-      p.name.isEmpty ? ttsProviderLabel(p.providerId) : p.name;
 
   void _toggleSection(int section) {
     setState(() {
@@ -811,7 +813,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
         .firstOrNull;
     return preset == null
         ? t.audiobook_studio_failure_voice_missing
-        : _presetName(preset);
+        : ttsVoiceDisplayName(preset);
   }
 
   /// 角色的声音（本书 → 系列），继承自系列的标出来。
@@ -827,6 +829,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       context: context,
       previewSource: (services: _tts, presets: _presets),
       title: ttsCastSpeakerLabel(speaker),
+      workTitles: _workTitles,
       onAdd: _addVoice,
       message: _series == null
           ? null
@@ -836,7 +839,8 @@ class _TtsStudioPageState extends State<TtsStudioPage>
         FushiChoiceOption<String>(
           value: '',
           label: t.audiobook_studio_cast_default_voice,
-          subtitle: _preset == null ? null : _presetName(_preset!),
+          subtitle: _preset == null ? null : ttsVoiceDisplayName(_preset!),
+          pinned: true,
         ),
         ..._voiceOptions,
       ],
@@ -969,16 +973,16 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       title: t.audiobook_studio_retry_voices,
       message: t.audiobook_studio_retry_voices_hint,
       initial: current.toSet(),
+      search: ttsVoiceChoiceSearch(),
+      groups: ttsVoiceChoiceGroups(_workTitles),
       options: _voiceOptions,
     ).whenComplete(preview.dispose);
     if (picked == null || !mounted) return;
-    // 已有的保持原顺序，新勾的按声音列表顺序接在后面。
-    final List<String> next = <String>[
-      for (final String id in current)
-        if (picked.contains(id)) id,
-      for (final TtsVoicePreset p in _presets)
-        if (picked.contains(p.id) && !current.contains(p.id)) p.id,
-    ];
+    final List<String> next = ttsRetryVoicesAfterPick(
+      current: current,
+      picked: picked,
+      presets: _presets,
+    );
     setState(
       () => _retryVoices
         ..clear()
@@ -1143,6 +1147,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
           voiceOptions: () => _voiceOptions,
           previewSource: () => (services: _tts, presets: _presets),
           onAddVoice: _addVoice,
+          workTitles: _workTitles,
           retryVoicesSummary: () => _retryVoicesSummary,
           onEditRetryVoices: _editRetryVoices,
         ),
@@ -1411,7 +1416,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
         title: t.audiobook_studio_chapters,
         summary: <String>[
           if (hasPlan) _chapterRatio,
-          if (preset != null) _presetName(preset),
+          if (preset != null) ttsVoiceDisplayName(preset),
         ].join(' · '),
         attention: preset == null || _bookMissing || _planFailed,
       ),
@@ -1761,7 +1766,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
                   ? FushiIcons.cloud
                   : FushiIcons.devices,
               showIcon: true,
-              title: _presetName(preset),
+              title: ttsVoiceDisplayName(preset),
               subtitle: _voiceUsable
                   ? ttsProviderLabel(preset.providerId)
                   : t.audiobook_tts_voice_incomplete,
@@ -1808,19 +1813,26 @@ class _TtsStudioPageState extends State<TtsStudioPage>
       await _openVoiceSettings();
       return;
     }
+    final TtsVoicePreview preview = TtsVoicePreview();
     final String? picked = await showFushiChoiceDialog<String>(
       context: context,
       title: t.audiobook_studio_rate_limit_use_local,
       icon: FushiIcons.devices,
+      search: ttsVoiceChoiceSearch(),
+      groups: ttsVoiceChoiceGroups(_workTitles),
+      trailingBuilder: ttsPresetPreviewBuilder(preview, (
+        services: _tts,
+        presets: local,
+      )),
       options: <FushiChoiceOption<String>>[
         for (final TtsVoicePreset p in local)
-          FushiChoiceOption<String>(
+          ttsVoiceChoiceOption<String>(
+            p,
             value: p.id,
-            label: _presetName(p),
             subtitle: ttsProviderLabel(p.providerId),
           ),
       ],
-    );
+    ).whenComplete(preview.dispose);
     if (picked == null || !mounted) return;
     setState(() => _presetId = picked);
     unawaited(_refreshAudioStates());
@@ -2346,7 +2358,7 @@ class _TtsStudioPageState extends State<TtsStudioPage>
               title: t.audiobook_studio_voice,
               subtitle: preset == null
                   ? t.audiobook_studio_no_voice
-                  : _presetName(preset),
+                  : ttsVoiceDisplayName(preset),
               onTap: () => _selectStep(TtsStudioStep.content),
               trailing: chevron,
             ),

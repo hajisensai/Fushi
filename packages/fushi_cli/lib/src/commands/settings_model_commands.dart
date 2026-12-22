@@ -395,6 +395,7 @@ String _voicePath(String ref) =>
 void _configureVoiceFields(ArgParser parser) {
   parser
     ..addOption('name', help: '显示名')
+    ..addOption('group', help: '分组名（如作品名；空串 = 移出分组）')
     ..addMultiOption('param', abbr: 'p', valueHelp: 'k=v', help: '引擎参数（可重复）')
     ..addOption('secret-stdin', valueHelp: 'KEY', help: '从标准输入读这个凭据参数')
     ..addMultiOption(
@@ -448,9 +449,12 @@ Map<String, Object?> _voiceFields(CtlCommandContext context) {
     secrets[stdinKey] = readCtlSecretFromStdin();
     source = 'stdin';
   }
+  // 直接读原值：option() 把空串当「没给」，而 `--group=` 的意思是移出分组。
+  final Object? group = context.args['group'];
   final String? name = context.option('name');
   return <String, Object?>{
     if (name != null) 'name': name,
+    if (group is String) 'group': group.trim(),
     if (params.isNotEmpty) 'params': params,
     if (secrets.isNotEmpty) 'secrets': secrets,
     if (source != null) 'secretSource': source,
@@ -517,6 +521,7 @@ String _renderVoiceLs(Object? data) =>
     renderCtlTable(data, const <(String, String)>[
       ('id', 'id'),
       ('名称', 'name'),
+      ('分组', 'group'),
       ('引擎', 'engine'),
       ('默认', 'active'),
       ('缺参数', 'problems'),

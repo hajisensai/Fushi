@@ -56,7 +56,7 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
             label: t.audiobook_tts_read_from_here,
             subtitle: voice == null
                 ? t.audiobook_tts_no_voice
-                : _ttsVoiceName(voice.preset),
+                : ttsVoiceDisplayName(voice.preset),
             icon: FushiIcons.voice,
           ),
           if (hasResume && voice != null)
@@ -132,9 +132,6 @@ extension _ReaderTtsExtension on _ReaderFushiPageState {
     }
     if (mounted) _rebuild(() {});
   }
-
-  static String _ttsVoiceName(TtsVoicePreset preset) =>
-      preset.name.isEmpty ? ttsProviderLabel(preset.providerId) : preset.name;
 
   /// 朗读声音设置页。朗读进行中时，回来后把本书该用的声音应用到正在进行的
   /// 朗读（在设置页里换了声音 / 改了参数，回来就生效，不必停掉重开）。

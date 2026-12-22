@@ -13,6 +13,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/creator/mining_tts_fallback.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_voice_choice.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_preview.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_quick_switch.dart';
@@ -53,20 +54,22 @@ List<FushiChoiceOption<String>> miningTtsFallbackChoiceOptions({
     label: t.audiobook_tts_provider_system,
     subtitle: systemEngineName ?? t.models_tts_unavailable,
     icon: FushiIcons.volumeUp,
+    pinned: true,
   ),
   FushiChoiceOption<String>(
     value: const MiningTtsFallbackVoice.none().wire,
     label: _offLabel(use),
     icon: FushiIcons.volumeOff,
+    pinned: true,
   ),
   for (final TtsVoiceSwitchEntry e in ttsVoiceSwitchEntries(
     presets: presets,
     activePresetId: null,
     descriptorOf: descriptorOf,
   ))
-    FushiChoiceOption<String>(
+    ttsVoiceChoiceOption<String>(
+      e.preset,
       value: MiningTtsFallbackVoice.preset(e.preset.id).wire,
-      label: e.label,
       subtitle: switch (e.block) {
         TtsVoiceSwitchBlock.unavailable => t.audiobook_tts_failure_unsupported,
         TtsVoiceSwitchBlock.incomplete =>
@@ -85,6 +88,7 @@ List<FushiChoiceOption<String>> miningTtsFallbackChoiceOptions({
     label: t.audiobook_tts_voice_settings,
     subtitle: t.audiobook_tts_voice_settings_hint,
     icon: FushiIcons.settings,
+    pinned: true,
   ),
 ];
 
@@ -176,6 +180,8 @@ Future<MiningTtsFallbackVoice?> showMiningTtsFallbackVoicePicker(
           TtsVoiceUse.word => t.models_tts_fallback_voice,
           TtsVoiceUse.sentence => t.models_tts_sentence_voice,
         },
+    search: ttsVoiceChoiceSearch(),
+    groups: ttsVoiceChoiceGroups(),
     icon: FushiIcons.voice,
     selected: inheritsGeneral ? '#inherit' : current.wire,
     options: <FushiChoiceOption<String>>[
@@ -183,6 +189,7 @@ Future<MiningTtsFallbackVoice?> showMiningTtsFallbackVoicePicker(
         FushiChoiceOption<String>(
           value: '#inherit',
           label: t.models_tts_fallback_inherit,
+          pinned: true,
         ),
       ...miningTtsFallbackChoiceOptions(
         use: use,

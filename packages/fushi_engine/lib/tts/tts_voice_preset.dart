@@ -21,6 +21,7 @@ class TtsVoicePreset {
     this.params = const <String, String>{},
     this.secrets = const <String, String>{},
     this.revision = 0,
+    this.group = '',
   });
 
   final String id;
@@ -36,6 +37,9 @@ class TtsVoicePreset {
   /// 用户「重新生成」时自增：进缓存键，旧缓存自然失效。
   final int revision;
 
+  /// 用户给的分组名（如作品名）；空串 = 未分组。只影响列表怎么排，不进缓存键。
+  final String group;
+
   String param(String key, {String? fallback}) =>
       secrets[key] ?? params[key] ?? fallback ?? '';
 
@@ -44,6 +48,7 @@ class TtsVoicePreset {
     Map<String, String>? params,
     Map<String, String>? secrets,
     int? revision,
+    String? group,
   }) => TtsVoicePreset(
     id: id,
     providerId: providerId,
@@ -51,6 +56,7 @@ class TtsVoicePreset {
     params: params ?? this.params,
     secrets: secrets ?? this.secrets,
     revision: revision ?? this.revision,
+    group: group ?? this.group,
   );
 
   Map<String, Object?> toJson() => <String, Object?>{
@@ -63,7 +69,18 @@ class TtsVoicePreset {
         if (e.value.isNotEmpty) e.key: base64Encode(utf8.encode(e.value)),
     },
     'revision': revision,
+    if (group.isNotEmpty) 'group': group,
   };
+
+  /// 同一份声音、读出来也一样：只有名字 / 分组这类给人看的标签不同。朗读中据此
+  /// 判断要不要换声音——改个组不该把正在读的那句打断重来。
+  bool speaksLike(TtsVoicePreset other) =>
+      _speechIdentity == other._speechIdentity;
+
+  /// 从整份 JSON 里去掉标签，而不是另列一份「影响发声的字段」：以后加的字段漏在
+  /// 这里时，结果是多换一次声音，而不是换了却没生效。
+  String get _speechIdentity =>
+      jsonEncode(copyWith(name: '', group: '').toJson());
 
   static TtsVoicePreset? fromJson(Object? raw) {
     if (raw is! Map) return null;
@@ -90,7 +107,7 @@ class TtsVoicePreset {
         // 坏值丢弃：等同未填，用户在设置页会看到「未配置」。
       }
     });
-    final Object? revision = raw['revision'];
+    final Object? revision = raw['revision'], group = raw['group'];
     return TtsVoicePreset(
       id: id,
       providerId: provider,
@@ -98,6 +115,7 @@ class TtsVoicePreset {
       params: strings(raw['params']),
       secrets: secrets,
       revision: revision is int ? revision : 0,
+      group: group is String ? group.trim() : '',
     );
   }
 }

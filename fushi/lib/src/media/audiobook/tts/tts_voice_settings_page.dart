@@ -27,6 +27,7 @@ import 'package:fushi_engine/tts/tts_audio_probe.dart';
 import 'package:fushi_engine/tts/tts_audio_cache.dart';
 import 'package:fushi_engine/tts/tts_provider.dart';
 import 'package:fushi_engine/tts/tts_types.dart';
+import 'package:fushi_engine/tts/tts_voice_groups.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_preview.dart';
 import 'package:material_ui/material_ui.dart';
@@ -38,6 +39,8 @@ import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_two_pane_layout.dart';
 import 'package:fushi/src/media/import/real_path_directory_picker.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_voice_choice.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_voice_group_picker.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_voice_list_layout.dart';
 import 'package:fushi/src/media/audiobook/tts/voicevox_local_page.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart';
@@ -385,23 +388,58 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
     await _store.setActivePresetId(id, selected: true);
   }
 
-  Future<void> _delete(String id) async {
-    final TtsVoicePreset? removed = _presets
-        .where((TtsVoicePreset p) => p.id == id)
-        .firstOrNull;
+  Future<void> _delete(Set<String> ids) async {
+    final List<TtsVoicePreset> removed = <TtsVoicePreset>[
+      for (final TtsVoicePreset p in _presets)
+        if (ids.contains(p.id)) p,
+    ];
     setState(() {
-      final ({List<TtsVoicePreset> presets, String? activeId}) next =
-          ttsPresetsAfterDelete(_presets, _activeId, id);
-      _presets = next.presets;
-      _activeId = next.activeId;
+      for (final TtsVoicePreset p in removed) {
+        final ({List<TtsVoicePreset> presets, String? activeId}) next =
+            ttsPresetsAfterDelete(_presets, _activeId, p.id);
+        _presets = next.presets;
+        _activeId = next.activeId;
+      }
     });
     _saveDebounce?.cancel();
     await _store.savePresets(_presets);
     await _store.setFallbackPresetId(_activeId);
-    await _store.forgetMediaVoicePreset(id);
-    if (removed != null) {
-      await deleteOrphanedTtsReferenceAudio(removed, _presets);
+    for (final TtsVoicePreset p in removed) {
+      await _store.forgetMediaVoicePreset(p.id);
+      await deleteOrphanedTtsReferenceAudio(p, _presets);
     }
+  }
+
+  /// 换成改过分组的清单并立刻落盘。
+  Future<void> _saveGroups(List<TtsVoicePreset> next) async {
+    setState(() => _presets = next);
+    _saveDebounce?.cancel();
+    await _store.savePresets(_presets);
+  }
+
+  /// 选 / 新建一个分组，把 [ids] 这些声音归过去。返回 false = 取消。
+  Future<bool> _moveToGroup(BuildContext context, Set<String> ids) async {
+    final Set<String> groups = <String>{
+      for (final TtsVoicePreset p in _presets)
+        if (ids.contains(p.id)) p.group,
+    };
+    final String? picked = await showTtsVoiceGroupPicker(
+      context,
+      groups: ttsVoiceGroups(_presets),
+      current: groups.length == 1 ? groups.single : null,
+    );
+    if (picked == null || !mounted) return false;
+    await _saveGroups(assignTtsVoiceGroup(_presets, ids, picked));
+    return true;
+  }
+
+  Future<void> _groupByName() async {
+    final List<TtsVoicePreset>? next = await showTtsVoiceGroupByNameDialog(
+      context,
+      _presets,
+    );
+    if (next == null || !mounted) return;
+    await _saveGroups(next);
   }
 
   /// 「添加声音」：流程与制作侧声音选择弹窗共用（[runTtsVoiceAddFlow]）。
@@ -435,12 +473,12 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
             onDelete: () async {
               if (!await confirmTtsVoiceDelete(
                 pageContext,
-                _displayName(preset),
+                ttsVoiceDisplayName(preset),
               )) {
                 return;
               }
               if (pageContext.mounted) Navigator.of(pageContext).pop();
-              unawaited(_delete(preset.id));
+              unawaited(_delete(<String>{preset.id}));
             },
           );
         },
@@ -463,6 +501,8 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
     onChanged: _update,
     onUse: () => unawaited(_setActive(preset.id)),
     onDelete: () => unawaited(onDelete()),
+    onPickGroup: (BuildContext context) =>
+        unawaited(_moveToGroup(context, <String>{preset.id})),
     // 经列表页打开：那边新建的声音要并进本页的 `_presets`，否则下一次防抖落盘会用
     // 旧清单把它覆盖掉。
     onOpenLocalDeploy: () => unawaited(
@@ -474,9 +514,6 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
     ),
   );
 
-  static String _displayName(TtsVoicePreset preset) =>
-      preset.name.isEmpty ? ttsProviderLabel(preset.providerId) : preset.name;
-
   TtsVoiceListEntry _entry(TtsVoicePreset preset) {
     final TtsProviderDescriptor? descriptor = _registry[preset.providerId];
     final bool usable =
@@ -485,7 +522,7 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
         descriptor.validate(preset).isEmpty;
     return TtsVoiceListEntry(
       id: preset.id,
-      title: _displayName(preset),
+      title: ttsVoiceDisplayName(preset),
       subtitle: descriptor == null
           ? ttsProviderLabel(preset.providerId)
           : '${ttsCategoryLabel(descriptor.category)} · '
@@ -494,6 +531,8 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
         descriptor?.category ?? TtsProviderCategory.external,
       ),
       incomplete: !usable,
+      searchTerms: ttsVoiceSearchTerms(preset),
+      group: preset.group,
     );
   }
 
@@ -522,7 +561,10 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
               unawaited(_openEditor(id));
             },
             onUse: (String id) => unawaited(_setActive(id)),
-            onDelete: (String id) => unawaited(_delete(id)),
+            onDelete: (Set<String> ids) => unawaited(_delete(ids)),
+            onMoveToGroup: (Set<String> ids) => _moveToGroup(context, ids),
+            suggestedGroups: suggestTtsVoiceGroups(_presets).keys.toList(),
+            onGroupByName: () => unawaited(_groupByName()),
             onAdd: (bool wide) => unawaited(_add(wide: wide)),
             detailBuilder: (BuildContext context, String id) {
               final TtsVoicePreset preset = _presets.firstWhere(
@@ -534,9 +576,9 @@ class _TtsVoiceSettingsPageState extends State<TtsVoiceSettingsPage>
                 onDelete: () async {
                   if (await confirmTtsVoiceDelete(
                     context,
-                    _displayName(preset),
+                    ttsVoiceDisplayName(preset),
                   )) {
-                    await _delete(preset.id);
+                    await _delete(<String>{preset.id});
                   }
                 },
               );
@@ -566,6 +608,7 @@ class _TtsVoiceEditorPage extends StatefulWidget {
     required this.onChanged,
     required this.onUse,
     required this.onDelete,
+    required this.onPickGroup,
     required this.onOpenLocalDeploy,
     this.embedded = false,
     super.key,
@@ -581,6 +624,9 @@ class _TtsVoiceEditorPage extends StatefulWidget {
   final ValueChanged<TtsVoicePreset> onChanged;
   final VoidCallback onUse;
   final VoidCallback onDelete;
+
+  /// 点「分组」行：选 / 新建分组并落盘（清单在列表页手里）。
+  final void Function(BuildContext context) onPickGroup;
   final VoidCallback onOpenLocalDeploy;
 
   @override
@@ -1137,6 +1183,19 @@ class _TtsVoiceEditorPageState extends State<_TtsVoiceEditorPage>
               ),
               onChanged: (String v) =>
                   widget.onChanged(_preset.copyWith(name: v)),
+            ),
+          ),
+          AdaptiveSettingsRow(
+            key: const ValueKey<String>('tts-voice-group'),
+            title: t.audiobook_tts_voice_group,
+            onTap: () => widget.onPickGroup(context),
+            trailing: Text(
+              _preset.group.isEmpty
+                  ? t.audiobook_tts_voice_group_none
+                  : _preset.group,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                color: fushiNeutralSecondaryForeground(context),
+              ),
             ),
           ),
           if (descriptor != null)
@@ -1752,6 +1811,7 @@ Future<String?> addTtsVoiceFromPicker(
 
 /// 选声音的单选弹窗：[options] 之后固定接一项「添加声音」，选它就跑 [onAdd]
 /// 并把新声音当作选中项返回（只有一个声音时也能从这里加第二个）。返回 null = 取消。
+/// [workTitles] 是当前作品的系列名 / 书名，同名的声音分组排最前。
 Future<String?> showTtsVoicePickDialog({
   required BuildContext context,
   required String title,
@@ -1760,6 +1820,7 @@ Future<String?> showTtsVoicePickDialog({
   TtsPreviewSource? previewSource,
   String? selected,
   String? message,
+  Iterable<String?> workTitles = const <String?>[],
 }) async {
   final TtsVoicePreview preview = TtsVoicePreview();
   final String? picked = await showFushiChoiceDialog<String>(
@@ -1771,12 +1832,15 @@ Future<String?> showTtsVoicePickDialog({
         : ttsPresetPreviewBuilder(preview, previewSource),
     message: message,
     selected: selected,
+    search: ttsVoiceChoiceSearch(),
+    groups: ttsVoiceChoiceGroups(workTitles),
     options: <FushiChoiceOption<String>>[
       ...options,
       FushiChoiceOption<String>(
         value: kTtsVoicePickAddValue,
         label: t.audiobook_tts_voice_add,
         icon: FushiIcons.add,
+        pinned: true,
       ),
     ],
   ).whenComplete(preview.dispose);

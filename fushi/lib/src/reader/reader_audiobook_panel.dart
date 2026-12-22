@@ -23,7 +23,7 @@ import 'package:fushi/src/media/audiobook/audiobook_play_bar.dart'
 import 'package:fushi/src/media/audiobook/audiobook_speed_slider.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_read_along.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_ui_text.dart';
-import 'package:fushi/src/media/audiobook/tts/tts_voice_quick_switch.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_voice_choice.dart';
 import 'package:fushi/src/reader/reader_panel_chrome_kit.dart';
 import 'package:fushi/src/utils/components/fushi_jump_history_controls.dart'
     show JumpProgressMarksPainter;
