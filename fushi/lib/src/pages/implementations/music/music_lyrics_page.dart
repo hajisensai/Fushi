@@ -113,7 +113,11 @@ import 'package:fushi/src/reader/reader_desktop_chrome.dart'
     show ReaderHeaderAction;
 import 'package:fushi/src/pages/implementations/dictionary_popup_webview.dart'
     show MinePopupResult;
+import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_cover.dart'
+    show musicCoverLocalFile;
 import 'package:fushi/src/pages/implementations/music/music_cover.dart';
+import 'package:fushi_engine/media/music/music_cover_source.dart'
+    show MusicCoverSource;
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
     show shelfCoverRadius;
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
@@ -921,7 +925,7 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           prefs.musicVisualizerSubtitleFont,
         ),
       ),
-      coverPath: item?.coverPath,
+      cover: item?.coverSource,
       title: item?.title,
       artist: item?.artist,
       album: item?.album,
@@ -1500,10 +1504,17 @@ class _MusicLyricsPageState extends BaseSourcePageState<MusicLyricsPage> {
           );
         }
       }
-      final String? rawCover = wantImage ? item?.coverPath : null;
+      // 与播放页显示的同一份封面来源：只有内嵌封面的歌把图读出来交给卡片。
+      final MusicCoverSource? cardCover = wantImage ? item?.coverSource : null;
+      if (cardCover?.embeddedFromPath != null) {
+        tempDir ??= await createScratchTemp('fushi_music_mine_audio_');
+      }
+      final String? rawCover = cardCover == null
+          ? null
+          : await musicCoverLocalFile(cardCover, workDir: tempDir?.path);
       // NSFW 专辑 + 「制卡图片也模糊」：卡上用模糊副本（失败不带图，见
       // resolveNsfwCardImagePath 的 fail-closed）。
-      final String? cover = rawCover != null && File(rawCover).existsSync()
+      final String? cover = rawCover != null
           ? await resolveNsfwCardImagePath(
               db: appModel.database,
               path: rawCover,

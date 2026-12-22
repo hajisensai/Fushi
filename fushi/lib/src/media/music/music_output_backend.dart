@@ -6,6 +6,8 @@ library;
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:fushi_engine/media/music/music_cover_source.dart'
+    show MusicCoverSource, musicCoverSourceOrNull;
 import 'package:fushi_engine/media/music/server/music_server.dart'
     show MusicServerTrackRef;
 
@@ -87,6 +89,13 @@ class MusicPlayItem {
   /// `musicCoverSourceOf`）：只有内嵌封面、没有目录封面的本地曲目，播放页 / 播放条 / 队列
   /// 照样有图（BUG 反馈 qGNRXaXNEv / EMjx7gJftH）。远程 / 插件 / 服务器曲目为 null。
   final String? embeddedCoverPath;
+
+  /// 这一项的封面来源（目录 / 在线封面与内嵌封面合成一份）；两样都没有为 null。画图的地方都取
+  /// 它，不单拿 [coverPath]——那对只有内嵌封面的曲目恒为空（反馈 ZlmDvCTNKQ）。
+  MusicCoverSource? get coverSource => musicCoverSourceOrNull(
+    coverPath: coverPath,
+    embeddedFromPath: embeddedCoverPath,
+  );
 
   /// 这一项只是曲目的试听片段（Apple Music 未登录 / 无订阅时约 30 秒的预览）：界面打
   /// 「试听」标记，播放时长以媒体实际长度为准（反馈 okvRZINcQU）。

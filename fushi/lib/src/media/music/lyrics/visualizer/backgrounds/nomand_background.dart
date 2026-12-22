@@ -1086,7 +1086,7 @@ class NomandBackgroundScene extends LyricVisualizerBackgroundScene {
         tuning.choice(NomandBackgroundKeys.imageSource, kLyricBgSourceCover) ==
         kLyricBgSourceUploaded;
     _source.select(
-      coverPath: context.coverPath,
+      cover: context.cover,
       pack: uploaded
           ? tuning.assetPack(NomandBackgroundKeys.imagePack, 'default')
           : null,

@@ -2818,6 +2818,8 @@ class NativePlayer extends PlatformPlayer {
       // pause = yes
       // keep-open = yes
       // audio-display = no
+      // sub-auto = no (FUSHI)
+      // cover-art-auto = no (FUSHI)
       // network-timeout = 5
       // scale=bilinear
       // dscale=bilinear
@@ -2862,6 +2864,14 @@ class NativePlayer extends PlatformPlayer {
           'ao': 'null',
         'subs-fallback': 'yes',
         'subs-with-matching-audio': 'yes',
+        // FUSHI BUG-6302: libmpv attaches files lying next to the media by
+        // default (`<name>.srt/.lrc/.ass`, `<name>.jpg`, `cover.jpg`). A sidecar
+        // FFmpeg cannot parse logs an error-level "Can not open external file",
+        // which the error stream reports like a failed media. Every external
+        // track in Fushi is attached explicitly (`sub-add` / `audio-add` /
+        // `video-add`), so no player auto-attaches one.
+        'sub-auto': 'no',
+        'cover-art-auto': 'no',
       };
       // Other properties based on [PlayerConfiguration].
       properties.addAll(
