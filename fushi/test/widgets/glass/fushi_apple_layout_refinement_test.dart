@@ -9,6 +9,7 @@ import 'package:fushi/src/settings/settings_schema_fields.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart';
+import 'package:fushi/src/utils/components/glass/fushi_apple_bar_cluster.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
@@ -79,6 +80,25 @@ void main() {
         ],
       );
     });
+  });
+
+  testWidgets('浮在页图上的阅读器顶栏：动作并成一枚胶囊，普通页面仍是独立圆钮', (WidgetTester tester) async {
+    Widget bar({required bool overContent}) => SizedBox(
+      width: 860,
+      child: FushiFloatingTopBar(
+        title: 'Book',
+        titleBacking: overContent,
+        actions: <List<FushiToolbarItem>>[
+          <FushiToolbarItem>[_item('a')],
+          <FushiToolbarItem>[_item('b'), _item('c')],
+        ],
+      ),
+    );
+    await _pump(tester, bar(overContent: true));
+    expect(find.byType(FushiAppleBarCluster), findsNothing);
+    expect(find.byType(FushiFloatingToolbar), findsOneWidget);
+    await _pump(tester, bar(overContent: false));
+    expect(find.byType(FushiAppleBarCluster), findsWidgets);
   });
 
   testWidgets('图标 + 文字的分段在 Apple 下只画文字、单行高', (WidgetTester tester) async {

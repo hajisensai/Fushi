@@ -1948,18 +1948,17 @@ class _FushiFloatingTopBarState extends State<FushiFloatingTopBar> {
     palette,
   }) {
     final List<List<Widget>> clusters = <List<Widget>>[
-      for (final List<FushiToolbarItem> group in fushiAppleCapsuleGroups(
-        groups,
-      ))
-        <Widget>[
-          for (final FushiToolbarItem item in group)
-            FushiToolbarButton(
-              item: item,
-              foreground: palette.foreground,
-              selectedContainer: palette.selectedContainer,
-              selectedForeground: palette.selectedForeground,
-            ),
-        ],
+      for (final List<FushiToolbarItem> group in groups)
+        if (group.isNotEmpty)
+          <Widget>[
+            for (final FushiToolbarItem item in group)
+              FushiToolbarButton(
+                item: item,
+                foreground: palette.foreground,
+                selectedContainer: palette.selectedContainer,
+                selectedForeground: palette.selectedForeground,
+              ),
+          ],
     ];
     if (overflow.isNotEmpty) {
       final Widget more = FushiToolbarOverflowButton(
@@ -2018,11 +2017,12 @@ class _FushiFloatingTopBarState extends State<FushiFloatingTopBar> {
     final Widget? titleLeading = widget.titleLeading;
     final Widget? titleTrailing = widget.titleTrailing;
     final bool apple = isGlassDesign(context);
-    // Apple 普通页面的顶栏 = iOS 27 / macOS 27 导航栏：前置键是库的独立玻璃
-    // 圆钮（GlassBarItemBackground.separate），每组动作合成一枚库的共享玻璃
-    // 胶囊（shared，[FushiAppleBarCluster]），「⋯」并进最后一枚。阅读器等按
-    // 纸色传 [colors] 的顶栏、裸图标顶栏（[bare]）保持原来的着色悬浮面。
-    final bool appleBar = apple && !widget.bare && colors == null;
+    // Apple 普通页面的顶栏 = iOS 27 / macOS 27 导航栏：前置键与每个动作都是库的
+    // 独立玻璃圆钮（GlassBarItemBackground.separate，[FushiAppleBarCluster]）。
+    // 浮在正文 / 页图上的阅读器顶栏（[titleBacking]，或按纸色传 [colors]）与裸图标
+    // 顶栏（[bare]）走悬浮工具栏：动作并成一枚胶囊。
+    final bool appleBar =
+        apple && !widget.bare && !widget.titleBacking && colors == null;
     final double leadingExtent = appleBar
         ? fushiAppleBarButtonExtent(context)
         : apple
