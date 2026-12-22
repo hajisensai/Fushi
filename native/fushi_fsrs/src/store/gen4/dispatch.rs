@@ -458,6 +458,10 @@ fn run(
             let after = int_of(req, "aliveAfter")?;
             c.read(|t| snapshot(t, |t| cmd::media_gc::live_refs_json(t, profile, after)))?
         }
+        "media_mentions" => match cmd::media_mentions::of_file(req)? {
+            Some(v) => v,
+            None => c.read(|t| snapshot(t, |t| cmd::media_mentions::of_library(t.conn(), req)))?,
+        },
         // `{due, error}`：`due` = 有清除提交了、磁盘上的旧字节还没抹干净；`error` = 上一次收尾出错的原因（空间不够等；
         // 没有 = null），UI 据此提示用户（`scrub.rs`「没做成怎么办」）。整个库一份，与 profile 无关。
         "scrub_state" => c.read(|t| {

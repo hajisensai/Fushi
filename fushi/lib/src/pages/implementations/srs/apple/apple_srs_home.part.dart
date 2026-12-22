@@ -181,6 +181,14 @@ extension _AppleSrsHome on _SrsDeckListPageState {
         section: data,
         onSelected: () => srsRunLogged('SrsDeckList.noteTypes', _openNoteTypes),
       ),
+      FushiHeaderMoreEntry(
+        key: const ValueKey<String>('srs_media_check'),
+        icon: FushiIcons.imageSearch,
+        label: t.srs_media_check_title,
+        section: data,
+        onSelected: () =>
+            srsRunLogged('SrsDeckList.mediaCheck', _openMediaCheck),
+      ),
     ];
   }
 

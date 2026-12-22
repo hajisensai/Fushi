@@ -81,6 +81,7 @@ enum SrsKernelOp {
   mediaGcQueue('media_gc_queue'),
   mediaGcCollect('media_gc_collect'),
   mediaLiveRefs('media_live_refs'),
+  mediaMentions('media_mentions'),
   identity('identity', bindingRead: true),
   bindingSet('binding_set'),
   collectionInfo('collection_info', bindingRead: true),
