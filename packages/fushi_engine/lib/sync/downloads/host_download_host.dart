@@ -11,6 +11,8 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart'
+    show kSelectableVideoMetadataProviders;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart'
     show DiscoveryMediaKind;
@@ -40,11 +42,9 @@ const Set<String> kHostDownloadDiscoveryKinds = <String>{
 };
 
 /// 作品身份可直取的资料源（与刮削「可选主源」同一组）。
-const Set<String> kHostDownloadMetadataProviders = <String>{
-  'anidb',
-  'mal',
-  'tmdb',
-};
+final Set<String> kHostDownloadMetadataProviders = Set<String>.unmodifiable(
+  kSelectableVideoMetadataProviders.map((kind) => kind.name),
+);
 
 abstract interface class HostDownloadHost {
   /// `/api/capabilities` 的 `downloads` 字段：`{supported, backend, kinds}`。

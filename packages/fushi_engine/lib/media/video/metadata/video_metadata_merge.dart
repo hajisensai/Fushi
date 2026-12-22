@@ -198,6 +198,7 @@ String? _providerTextLanguage(
   VideoMetadataProviderKind provider,
   String? preferredLanguage,
 ) => switch (provider) {
+  VideoMetadataProviderKind.bangumi => 'zh',
   VideoMetadataProviderKind.mal => 'en',
   VideoMetadataProviderKind.anidb => 'en',
   // AniList 的 description / genres 只有英文（GraphQL 没有语言参数）。

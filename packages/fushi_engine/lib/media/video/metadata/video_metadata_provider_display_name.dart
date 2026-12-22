@@ -19,6 +19,7 @@ String defaultVideoMetadataProviderDisplayName(
   VideoMetadataProviderKind kind,
 ) => switch (kind) {
   VideoMetadataProviderKind.anidb => 'AniDB',
+  VideoMetadataProviderKind.bangumi => 'Bangumi',
   VideoMetadataProviderKind.mal => 'MAL',
   VideoMetadataProviderKind.tmdb => 'TMDB',
   _ => kind.name.toUpperCase(),

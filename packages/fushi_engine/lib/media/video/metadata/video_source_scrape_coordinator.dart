@@ -411,7 +411,8 @@ class VideoSourceScrapeCoordinator
         if (result != null)
           VideoSourceScrapeConfirmationCandidate(
             lookup:
-                lookup.provider == VideoMetadataProviderKind.mal ||
+                lookup.provider == VideoMetadataProviderKind.bangumi ||
+                    lookup.provider == VideoMetadataProviderKind.mal ||
                     lookup.provider == VideoMetadataProviderKind.anidb
                 ? VideoMetadataLookup(
                     provider: lookup.provider,
@@ -1502,7 +1503,7 @@ class VideoSourceScrapeCoordinator
     // 已确认 / 已落库 / NFO 默认身份只要来自**仍可选的生产主源**（AniDB / MAL /
     // TMDB）就是有效的规范绑定，不因用户切换默认主源而被静默换源重识别（对齐
     // 2026-09-20 默认从 MAL 切到 AniDB：存量 MAL 作品保持身份，由仍注册的 MAL
-    // provider 续刮）。只有退役 provider（bangumi / douban / anilist …）才算旧身份。
+    // provider 续刮）。只有退役 provider（douban / anilist …）才算旧身份。
     bool acceptsCanonical(VideoMetadataLookup lookup) =>
         chain.contains(lookup.provider) ||
         kSelectableVideoMetadataProviders.contains(lookup.provider);
@@ -1578,9 +1579,9 @@ class VideoSourceScrapeCoordinator
             : changedIdentity ||
                   nfoLookups.any(
                     (VideoMetadataLookup lookup) =>
-                        lookup.provider == VideoMetadataProviderKind.mal ||
-                        lookup.provider == VideoMetadataProviderKind.tmdb ||
-                        lookup.provider == VideoMetadataProviderKind.anidb,
+                        kSelectableVideoMetadataProviders.contains(
+                          lookup.provider,
+                        ),
                   ));
     if (conflictingNfo) {
       warnings.add(
@@ -1700,7 +1701,12 @@ class VideoSourceScrapeCoordinator
         selectedProvider == VideoMetadataProviderKind.anidb;
     // 跨站映射一对多（Fribb 把一个 AniDB 作品映到多个 MAL 条目）：AniDB 身份本身
     // 已经成立，只是 MAL 那边要选——把各候选拉出来交 AI / 人工，不再让作品悬空。
+    // Bangumi 无可核实的 AniDB → subject 唯一映射。仍保存哈希证据，但不得由
+    // MAL ID 或离线标题映射跳过用户选定的 Bangumi 主源。
+    final bool canMapHash =
+        selectedProvider != VideoMetadataProviderKind.bangumi;
     final bool hashMappingAmbiguous =
+        canMapHash &&
         !anidbPrimary &&
         hashDecidesIdentity &&
         hashEvidence.animeId != null &&
@@ -1744,7 +1750,7 @@ class VideoSourceScrapeCoordinator
         ),
       );
     }
-    final VideoMetadataLookup? hashLookup = !hashDecidesIdentity
+    final VideoMetadataLookup? hashLookup = !canMapHash || !hashDecidesIdentity
         ? null
         : anidbPrimary && hashEvidence.animeId != null
         ? VideoMetadataLookup(
@@ -1768,7 +1774,10 @@ class VideoSourceScrapeCoordinator
     // 离线标题索引阶段（A2）：没有任何已知身份时，先拿标题去 AniDB 标题包做
     // 唯一精确命中，再经 Fribb 换成链上两家的 id。命中后按 id 直拉，不发搜索。
     AnimeOfflineIdentity? offline;
-    if (hashDecidesIdentity && hashLookup == null && !hashMappingAmbiguous) {
+    if (canMapHash &&
+        hashDecidesIdentity &&
+        hashLookup == null &&
+        !hashMappingAmbiguous) {
       final _OfflineIdentification? identified = await _identifyOffline(
         searchTitles,
         kind,
@@ -4484,9 +4493,7 @@ class VideoSourceScrapeCoordinator
     for (final VideoMetadataLookup lookup in persisted) {
       if (lookup.provider == VideoMetadataProviderKind.local ||
           lookup.provider == VideoMetadataProviderKind.mediaserver ||
-          lookup.provider == VideoMetadataProviderKind.anidb ||
-          lookup.provider == VideoMetadataProviderKind.mal ||
-          lookup.provider == VideoMetadataProviderKind.tmdb) {
+          kSelectableVideoMetadataProviders.contains(lookup.provider)) {
         continue;
       }
       final String value = lookup.externalId.trim();
@@ -6197,7 +6204,7 @@ class _EffectiveSourceSettings {
     return _EffectiveSourceSettings(
       enabled: row?.enabled ?? true,
       // 来源级 provider_override：anidb / mal / tmdb 覆盖全局主源；NULL 或历史值
-      // （bangumi / douban / anilist）回落全局默认。
+      // （douban / anilist）回落全局默认。
       provider:
           parseSelectableVideoMetadataProvider(row?.providerOverride) ??
           primaryProvider,

@@ -1,4 +1,5 @@
 import 'package:test/test.dart';
+import 'package:fushi_engine/media/video/metadata/bangumi_video_metadata_provider.dart';
 import 'package:fushi_engine/media/video/metadata/anidb_app_client.dart';
 import 'package:fushi_engine/media/video/metadata/anidb_video_metadata_provider.dart';
 import 'package:fushi_engine/media/video/metadata/mal_video_metadata_provider.dart';
@@ -9,7 +10,7 @@ import 'package:fushi_engine/media/video/metadata/video_metadata_resolver.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart';
 
 void main() {
-  test('production work catalog contains AniDB, MAL and TMDB', () {
+  test('production work catalog contains AniDB, MAL, TMDB and Bangumi', () {
     // 2026-09-20 用户拍板对齐 Shoko：AniDB HTTP 资料链装配进生产 registry 且为
     // 默认主源，TMDB 补充；MAL 保留可选。顺序即 kSelectableVideoMetadataProviders。
     final VideoMetadataProviderRegistry registry =
@@ -27,6 +28,7 @@ void main() {
         VideoMetadataProviderKind.anidb,
         VideoMetadataProviderKind.mal,
         VideoMetadataProviderKind.tmdb,
+        VideoMetadataProviderKind.bangumi,
       ],
     );
     // 直接构造的空配置没有 HTTP 身份，provider 发请求前就判不可用。
@@ -107,6 +109,11 @@ void main() {
             registry.provider(VideoMetadataProviderKind.mal)!
                 as MalVideoMetadataProvider;
         expect(mal.language, tmdb.language);
+        final BangumiVideoMetadataProvider bangumi =
+            registry.provider(VideoMetadataProviderKind.bangumi)!
+                as BangumiVideoMetadataProvider;
+        expect(bangumi.language, tmdb.language);
+        expect(bangumi.isAvailable, isTrue);
       }
     },
   );
