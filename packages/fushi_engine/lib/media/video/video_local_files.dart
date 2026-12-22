@@ -172,6 +172,19 @@ String? _dvdDiscTitlePath({
   return dvdTitleAnglePath(dvdTitlePath(root, number), angle);
 }
 
+/// [path] 是不是账本独占的导入副本（收件箱批次 / 选择器副本）：不属于用户可单独删除 /
+/// 整理的原件。尤其收件箱批次在最后一条引用释放前必须完整保留，不能先删子项改变目录时间。
+bool isLedgerOwnedVideoCopy(String path) {
+  if (!rootRegistry.isRegistered) return false;
+  if (rootRegistry.toStored(path) case final RootedPath stored) {
+    final String? area = rootRegistry.hostRoots.managedAreas
+        .areaOf(stored.root, stored.rel)
+        ?.id;
+    return area == kInboxImportsArea || area == kPickedVideoCopiesArea;
+  }
+  return false;
+}
+
 /// 纯函数：这一行视频在本机拥有的原始文件候选（`videoPath` + 播放列表各集），只
 /// 保留形如本地绝对路径的。空表 = 没有任何本地文件可删（远端流 / 相对 / 空路径）。
 List<String> localVideoFileCandidates({
@@ -185,15 +198,7 @@ List<String> localVideoFileCandidates({
     ...playlistEntryPaths(playlistJson),
   ]) {
     if (!isLocalVideoFilePath(raw)) continue;
-    // 账本独占的导入副本不属于用户可单独删除 / 整理的原件。尤其收件箱批次
-    // 在最后一条引用释放前必须完整保留，不能先删子项改变目录时间。
-    if ((rootRegistry.isRegistered ? rootRegistry.toStored(raw) : null)
-        case final RootedPath stored) {
-      final String? area = rootRegistry.hostRoots.managedAreas
-          .areaOf(stored.root, stored.rel)
-          ?.id;
-      if (area == kInboxImportsArea || area == kPickedVideoCopiesArea) continue;
-    }
+    if (isLedgerOwnedVideoCopy(raw)) continue;
     // 蓝光标题的 `videoPath` 是盘里的 `BDMV/PLAYLIST/*.mpls`。它是真实文件，但不是
     // 「这一条的原始文件」——它是盘结构的一部分，删掉它等于把盘拆坏（码流还在
     // `STREAM/` 下，盘却再也说不出该怎么播）。一张盘上多条标题还共用同一批码流，
@@ -233,11 +238,12 @@ Set<String> referencedLocalVideoPaths(Iterable<VideoBookRow> rows) => <String>{
 /// 递归删。单个失败（Windows 句柄占用等）不翻转其它文件的结果。
 ///
 /// [onCandidateDone] 每处理完一个候选回调一次（入参是已处理的候选数，含被护栏挡下
-/// 的），给删除进度用。
+/// 的），给删除进度用。[clearReadOnly] 见 [deleteLocalFiles]。
 Future<LocalFileDeleteReport> deleteLocalVideoFiles({
   required Iterable<String> candidates,
   required Set<String> stillReferenced,
   void Function(int done)? onCandidateDone,
+  bool clearReadOnly = false,
 }) async {
   final List<String> all = candidates.toList(growable: false);
   final List<String> deletable = <String>[
@@ -248,6 +254,7 @@ Future<LocalFileDeleteReport> deleteLocalVideoFiles({
   if (skipped > 0) onCandidateDone?.call(skipped);
   return deleteLocalFiles(
     deletable,
+    clearReadOnly: clearReadOnly,
     onPathDone: onCandidateDone == null
         ? null
         : (int done) => onCandidateDone(skipped + done),

@@ -326,6 +326,21 @@ void main() {
       expect(_spec('archive').op, same(LibraryArchiveOps.archive));
     });
 
+    test('archive：原盘还在用时说清是谁在用', () {
+      final String text = _spec('archive').render!(<String, Object?>{
+        'archived': <String>[],
+        'removedFiles': 0,
+        'discsInUse': <Object?>[
+          <String, Object?>{
+            'entry': 'video:a',
+            'otherEntries': <String>['video:b', 'video:c'],
+            'musicTracks': 2,
+          },
+        ],
+      });
+      expect(text, contains('video:a：同盘还有 video:b、video:c；音乐库有 2 首曲目'));
+    });
+
     test('unarchive：不要 --yes；至少一个目标', () {
       expect(
         () => _build('unarchive', <String>[]),

@@ -38,6 +38,7 @@ import 'package:fushi_engine/media/source_library/source_entry_store.dart'
     show SourceEntryStore;
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show isDiscMemberPath;
+import 'package:fushi_engine/media/video/disc/disc_streams.dart';
 import 'package:fushi_engine/media/video/external_video.dart'
     show normalizeVideoPath;
 import 'package:fushi_engine/media/video/intake/video_move_identity.dart';
@@ -985,6 +986,14 @@ class VideoLibraryIntake {
     return _Plan.moved(item, candidate.bookUid, stored);
   }
 
+  /// 已归档的原盘标题 [uid] 的码流是不是回到了盘上；没归档的行不碰文件系统、返回 false。
+  Future<bool> _archivedDiscIsBack(String uid, DiscTitleAdmission item) async {
+    if ((await _db.videoBooksArchivedAt(<String>[uid])).isEmpty) return false;
+    final DiscUnit? disc = discUnitForMemberPath(item.path);
+    if (disc == null) return true;
+    return (await listDiscStreamFiles(disc))?.isNotEmpty ?? false;
+  }
+
   /// 一条请求落库（调用方已开好事务）。
   Future<VideoAdmissionOutcome> _commit(_Plan plan, int? sourceId) async {
     final VideoAdmission item = plan.item;
@@ -992,7 +1001,12 @@ class VideoLibraryIntake {
     // 本机原件 / 原盘标题此刻就在盘上（入库只收找得到的文件）：认到的行若是「已归档」
     // （用户删了原件、留了记录），文件回来了就取消归档——重扫认回、重新导入、下载重登记
     // 都走这里，不各写一份（用户 2026-12-17）。没归档的行是一条不命中的条件 UPDATE。
-    if (item is LocalVideoFileAdmission || item is DiscTitleAdmission) {
+    //
+    // 原盘标题的成员路径在盘上不等于盘回来了：归档一张盘只删码流，`.mpls` / IFO 都还在，
+    // 而读不出标题的盘照样有入口登记标题（认领没有来源的旧行、原盘菜单）。所以已归档的
+    // 标题要盘上真有码流才取消归档。
+    if (item is LocalVideoFileAdmission ||
+        (item is DiscTitleAdmission && await _archivedDiscIsBack(uid, item))) {
       await _db.clearVideoBooksArchived(<String>[uid]);
     }
     switch (plan.kind) {

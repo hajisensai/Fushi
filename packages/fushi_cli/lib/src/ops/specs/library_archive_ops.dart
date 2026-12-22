@@ -41,8 +41,15 @@ abstract final class LibraryArchiveOps {
         'are marked archived (shown as Archived, not as missing; rescans and '
         'cleanups leave them alone). Subtitle files next to the videos are '
         'deleted too; files still used by another entry are kept and that '
-        'entry is not archived. Remote streams and disc titles cannot be '
-        'archived. The files cannot be restored.',
+        'entry is not archived. For Blu-ray / DVD folders only the video '
+        'streams are deleted (BDMV/STREAM m2ts and ssif, VIDEO_TS VOB); the '
+        'other disc files and any CDs, scans or subtitles next to the disc '
+        'stay. A disc image (.iso) is deleted as a whole. Titles of one disc '
+        'share its streams, so a disc is archived only when every entry on it '
+        'that is not archived yet is given (extras too, which are not in the '
+        'disc collection) and no music track was imported from it; otherwise '
+        'nothing on it is touched and `discsInUse` lists what else uses it. '
+        'Remote streams cannot be archived. The files cannot be restored.',
     risk: OpRisk.irreversible,
     params: <OpParam>[keys, collections],
   );

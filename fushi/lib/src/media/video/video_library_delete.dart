@@ -205,11 +205,13 @@ Future<VideoLibraryDeleteResult> deleteVideoBooksWithDecision({
 
 /// 删本机原件的前后挂钩（「删除条目 + 同时删除本地文件」与「删除文件，保留记录」共用
 /// 同一对，顺序见库文档 ①②③④）：删前放句柄、把做种文件在下载后端标 skip，删后按归属
-/// 对账下载任务。[onReport] 收逐条删除结果。
+/// 对账下载任务。[onReport] 收逐条删除结果；[keepOtherFiles] 见
+/// [reconcileVideoDownloadJobsAfterLocalDelete]。
 LocalVideoFileDeleteHooks _localFileDeleteHooks({
   required FushiDatabase database,
   required VideoDownloadPipelineService? pipeline,
   required void Function(LocalFileDeleteReport report) onReport,
+  bool keepOtherFiles = false,
 }) => LocalVideoFileDeleteHooks(
   beforeDelete: (List<String> candidates) async {
     // ① 正握着这些文件的播放器先放句柄（Windows 上不放就是 errno 32）。
@@ -228,6 +230,7 @@ LocalVideoFileDeleteHooks _localFileDeleteHooks({
       database: database,
       deletedPaths: result.removedSet,
       pipeline: pipeline,
+      keepOtherFiles: keepOtherFiles,
     );
     database.notifyVideoLibraryChanged();
   },
@@ -240,7 +243,12 @@ LocalVideoFileDeleteHooks _localFileDeleteHooks({
 ///
 /// 删原件与「删除条目 + 同时删除本地文件」同一套判据、护栏与挂钩（[archiveVideoBooks]、
 /// [_localFileDeleteHooks]）：先放句柄、做种文件先标 skip，删完对账下载任务——做种中的
-/// 任务按同一条归属判据摘掉这些文件或整个作废，`deleteFiles` 的既有语义不变。
+/// 任务按同一条归属判据摘掉这些文件或整个作废。与删除条目不同的一点：任务整个作废时也只
+/// 删任务，不删它带来的其余文件（CD、扫图、字幕……），归档只删视频。
+///
+/// 原盘以整张盘为单位（见 [archiveVideoBooks]）：[bookUids] 只含盘上一部分标题时不动这张
+/// 盘、报 [VideoArchiveResult.discsInUse]。界面先用 `planVideoArchive` 把同盘的条目补齐、
+/// 向用户说明后再调这里。
 Future<VideoArchiveResult> archiveVideoBooksKeepingRecord({
   required FushiDatabase database,
   required VideoDownloadPipelineService? pipeline,
@@ -257,6 +265,7 @@ Future<VideoArchiveResult> archiveVideoBooksKeepingRecord({
       database: database,
       pipeline: pipeline,
       onReport: (_) {},
+      keepOtherFiles: true,
     ),
   );
   if (result.archived.isNotEmpty) database.notifyVideoLibraryChanged();
@@ -274,7 +283,8 @@ Future<int> unarchiveVideoBooks({
   return changed;
 }
 
-/// 把一次归档的结果告诉用户：成功几部；没删干净而没归档的、本机原件删除失败的如实提示。
+/// 把一次归档的结果告诉用户：成功几部；没删干净而没归档的、盘还被别的条目 / 音乐用着的、
+/// 本机原件删除失败的如实提示。
 void reportVideoArchiveResult(
   VideoArchiveResult result, {
   required String source,
@@ -288,6 +298,12 @@ void reportVideoArchiveResult(
   if (result.filesRemain.isNotEmpty) {
     FushiToast.show(
       msg: t.video_archive_files_remain(n: result.filesRemain.length),
+      severity: ToastSeverity.warning,
+    );
+  }
+  if (result.discsInUse.isNotEmpty) {
+    FushiToast.show(
+      msg: t.video_archive_disc_in_use(n: result.discsInUse.length),
       severity: ToastSeverity.warning,
     );
   }

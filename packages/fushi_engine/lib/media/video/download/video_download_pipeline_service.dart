@@ -37,7 +37,7 @@ import 'package:fushi_engine/media/torrent/torrent_observation_hub.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
-    show discMemberBackingFilePath, discRootForMemberPath;
+    show discMemberBackingFilePath, discRootForMemberPath, isDiscStreamFilePath;
 import 'package:fushi_engine/media/video/disc/disc_library_import.dart';
 import 'package:fushi_engine/media/video/download/download_confirmed_identity.dart';
 import 'package:fushi_engine/media/video/download/video_download_disc_payload.dart'
@@ -1041,11 +1041,16 @@ Future<void> prepareVideoDownloadJobsForLocalDelete({
 /// 的其它集一起被删；`finalAbsolutePath` 为空的行被 `continue` 当成「不存在」，是
 /// 同方向的第二个洞。归属判据只看这个任务自己记过什么，不问磁盘。
 ///
+/// [keepOtherFiles]（归档「只删视频文件，保留记录」）：用户只要删视频，同一任务带来的
+/// CD 音频、扫图、字体、字幕一个都不删——产物全没了仍摘种子、删任务行，但不删任务记录
+/// 过的其余文件。此时一张原盘只要码流都删了就算没了：归档本来就留着盘的结构文件。
+///
 /// 全程 best-effort：任务对账失败只记 ErrorLog，视频与文件早已删掉，不回滚。
 Future<void> reconcileVideoDownloadJobsAfterLocalDelete({
   required FushiDatabase database,
   required Set<String> deletedPaths,
   VideoDownloadPipelineService? pipeline,
+  bool keepOtherFiles = false,
 }) async {
   if (deletedPaths.isEmpty) return;
   final Set<String> deletedKeys = <String>{
@@ -1078,7 +1083,7 @@ Future<void> reconcileVideoDownloadJobsAfterLocalDelete({
       for (final VideoDownloadJobFileRow file in files)
         if (file.kind == 'video') <int>{file.id},
       for (final VideoDownloadJobDisc disc in videoDownloadJobDiscs(files))
-        disc.fileIds,
+        keepOtherFiles ? _discStreamFileIds(files, disc) : disc.fileIds,
     ];
     // 「这个任务的视频产物全没了」= 至少有一件产物，且每件都被本次删除覆盖：
     // video 行要在命中里，原盘要整张盘的文件行都在命中里。没记路径的 video 行
@@ -1091,7 +1096,7 @@ Future<void> reconcileVideoDownloadJobsAfterLocalDelete({
         if (pipeline != null) {
           await pipeline.deleteJob(
             job.jobId,
-            deleteFiles: true,
+            deleteFiles: !keepOtherFiles,
             deleteBackendPayload: false,
           );
         } else {
@@ -1101,7 +1106,7 @@ Future<void> reconcileVideoDownloadJobsAfterLocalDelete({
           await deletePersistedVideoDownloadJob(
             database: database,
             job: job,
-            deleteFiles: true,
+            deleteFiles: !keepOtherFiles,
             pathMappings: const <VideoDownloadPathMapping>[],
             backendTorrent: kVideoDownloadNoPipelineTorrentFate,
           );
@@ -1129,6 +1134,24 @@ Future<void> reconcileVideoDownloadJobsAfterLocalDelete({
       );
     }
   }
+}
+
+/// [disc] 的文件行里装着媒体字节的那些（码流 / `.iso` 镜像本身）；一条都没有时退回整张盘
+/// 的文件行。
+Set<int> _discStreamFileIds(
+  List<VideoDownloadJobFileRow> files,
+  VideoDownloadJobDisc disc,
+) {
+  if (disc.isImage) return disc.fileIds;
+  final Set<int> streams = <int>{
+    for (final VideoDownloadJobFileRow file in files)
+      if (disc.fileIds.contains(file.id) &&
+          isDiscStreamFilePath(
+            rootRegistry.tryResolveNullable(file.finalAbsolutePath) ?? '',
+          ))
+        file.id,
+  };
+  return streams.isEmpty ? disc.fileIds : streams;
 }
 
 typedef VideoDownloadBackendResolver =
