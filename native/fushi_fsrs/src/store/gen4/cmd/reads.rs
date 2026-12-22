@@ -345,11 +345,12 @@ pub fn run_lib(t: &Truth<'_>, req: &Value, files: &mut Files) -> Result<Value, S
 
 // ------------------------------------------------------------------ 不针对单个集合
 
-/// 全部集合的规范笔记数（协议 3 数全部 profile 的笔记身份记录；这里一个别名类算一条）。
+/// 全部 profile 的集合的规范笔记数（协议 3 数全部 profile 的笔记身份记录；这里一个别名类算一条）。复习库重建的暂存 / 保留集合
+/// 是同一份笔记的另一份副本，不算。
 fn user_note_count(t: &Truth<'_>) -> Result<i64, String> {
     let cols: Vec<i64> = t
         .conn()
-        .prepare("SELECT col FROM collections ORDER BY col")
+        .prepare("SELECT col FROM collections WHERE substr(profile_uid, 1, 8) != 'rebuild-' ORDER BY col")
         .map_err(sql)?
         .query_map([], |r| r.get(0))
         .map_err(sql)?

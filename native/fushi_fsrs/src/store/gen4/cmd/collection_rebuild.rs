@@ -14,7 +14,8 @@
 //! | `collection_rebuild_switch {profile, now, verified, reviewed?, token?}` | 一个写事务 | 核对之后把 profile 换绑到暂存集合，旧集合原样保留 |
 //! | `collection_rebuild_abort {profile}` | 一个写事务 | 丢掉暂存集合 |
 //! | `collection_rebuild_revert {profile, collection, now}` | 一个写事务 | 换回保留着的旧集合 |
-//! | `collection_rebuild_discard {profile, collection?}` | 一个写事务 | 用户确认后删掉保留着的旧集合（不给 `collection` = 全部） |
+//! | `collection_rebuild_discard {profile, collections}` | 一个写事务 | 用户确认后删掉点名的那几份保留着的旧集合 |
+//! | `collection_rebuild_sweep` | 许多小写事务 | 接着删上一次没删完的（见「丢掉一份集合」） |
 //!
 //! # 原库始终完整
 //!
@@ -38,6 +39,13 @@
 //!
 //! 切换前的核对也在快照里算（[check]），给出的 `token` 是两个集合当时的状态（[token_of]：语义摘要、版本向量、扣住的操作、派生层
 //! 配置）；[switch] 在写事务里只重算 `token`，没变就等于刚核对过，变了就是 `stale`、什么都不改。
+//!
+//! # 丢掉一份集合
+//!
+//! 取消、换回、改收别的设备那份、删保留的旧库、删 profile 都要丢掉整份集合，几万条日志一个事务删要占写锁几秒。所以分两步：命令
+//! 自己的事务里只把它从 profile 名下摘走（[bury]：挂到 `rebuild-trash:` 名下、集合标识换掉），从那一刻起谁都看不见；内容由
+//! [sweep] 切成 [SLICE_MS] 左右的小事务删，删完再做字节层收尾，命令等它做完才回。中途进程没了，摘下来的还在那里
+//! （[state] 的 `leftover`），宿主下次调 `collection_rebuild_sweep`、或下一条丢集合的命令接着删。
 //!
 //! # 加密记忆跟着走
 //!
@@ -78,7 +86,14 @@
 //!
 //! 重建出来的集合目录名以 [REBUILT_DIR_PREFIX] 打头（Dart 据此把它放进独立的命名空间，旧客户端看不见）。旧集合一旦被取代就在
 //! `srs_meta` 记 `collection_superseded/<集合标识>`；`identity.rs` 拒绝把被取代的集合、或另一代的集合并进来（[refuse_join]）——
-//! 不然一条 `Join` 就把那段被扣住的历史整个带回来。唯一放行的是本机集合还是空的、去认一个重建过的集合。
+//! 不然一条 `Join` 就把那段被扣住的历史整个带回来。放行的是 profile 还没有内容的时候（[Joining]）：去认一个重建过的集合，或
+//! 把重建之前的 `.fushisrs` 备份导进一个新 profile。
+//!
+//! # 换回是用户的决定
+//!
+//! 换回旧库（[revert]）之后，位置上那份清单还在、签它的设备还受信，不记下来就会马上又被请去跟它。所以换掉的那份记进
+//! `collection_declined/<集合标识>`：[receive] 不收、[state] 的 `turnedAway` 告诉宿主别再提它。用户再换过去（[revert] 到它）、
+//! 或照旧库另建一份取代了它（[supersedes_of] 把它算进被取代的，跟着它的别的设备由此跟过来），记号才去掉。
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -94,7 +109,7 @@ use super::profile_data::{meta_delete, meta_get, meta_put};
 use super::snapshot;
 use crate::gen4::op::{BODY_FMT, Body4, Edit4};
 use crate::store::gen4::derive::{Index, Ref, body_of};
-use crate::store::gen4::discard::discard_collection;
+use crate::store::gen4::discard::{discard_collection, discard_some};
 use crate::store::gen4::identity::{BindingChanged, DERIVE_CFG_OF_SQL};
 use crate::store::gen4::ingest::{Settle, ingest_settle};
 use crate::store::gen4::kernel::G4Core;
@@ -116,6 +131,8 @@ const RETAINED_PREFIX: &str = "rebuild-retained:";
 /// 同样是保留着的旧集合，但它原来的 profile 已经并进这个 profile（[rehome]）：留着、能删、换不回去（换回去等于用另一份库顶掉
 /// 共享库）。
 const MERGED_PREFIX: &str = "rebuild-merged:";
+/// 要丢掉的集合：摘下来的那一刻起谁都看不见，内容分批删（[sweep]）。后面跟集合号。
+const TRASH_PREFIX: &str = "rebuild-trash:";
 
 /// 重建出来的集合的位置目录名前缀（后面跟集合标识）。与 Dart `kSrsRebuiltDirPrefix` 相同。
 pub const REBUILT_DIR_PREFIX: &str = "r1-";
@@ -124,13 +141,15 @@ pub const REBUILT_DIR_PREFIX: &str = "r1-";
 pub const REBUILD_PREFIX: &str = "collection_rebuild/";
 /// 被取代的集合：`collection_superseded/<集合标识>`。
 const SUPERSEDED_PREFIX: &str = "collection_superseded/";
+/// 用户换回旧库时放弃的重建库：`collection_declined/<集合标识>` = `{"at", "dir", "supersedes"}`（[revert]）。
+const DECLINED_PREFIX: &str = "collection_declined/";
 
 /// 保留着的旧集合（?1 = [RETAINED_PREFIX] / [MERGED_PREFIX] + profile + `:`）。`collections` 一台设备几行，全表扫。
 const RETAINED_SQL: &str = "SELECT col, profile_uid, collection, dir FROM collections \
      WHERE substr(profile_uid, 1, length(?1)) = ?1 ORDER BY col";
-/// 被取代的集合（主键区间：`/` 的下一个字符是 `0`）。
-const SUPERSEDED_SQL: &str = "SELECT key, value FROM srs_meta \
-     WHERE key >= 'collection_superseded/' AND key < 'collection_superseded0' ORDER BY key";
+/// 按集合标识记的一类键：?1 = 前缀，末尾是 `/`（主键区间：`/` 的下一个字符是 `0`）。
+const BY_COLLECTION_SQL: &str = "SELECT key, value FROM srs_meta \
+     WHERE key >= ?1 AND key < substr(?1, 1, length(?1) - 1) || '0' ORDER BY key";
 
 /// 暂存集合的 uid。同步一轮的命令按 profile uid 寻址，拿它就能单独同步暂存集合。
 pub fn staging_uid(owner: &str) -> String {
@@ -177,22 +196,38 @@ fn superseded(t: &Truth<'_>, collection: &Id) -> Result<bool, String> {
     Ok(meta_get(t, &format!("{SUPERSEDED_PREFIX}{}", collection.text()))?.is_some())
 }
 
-/// 本机集合（目录名 [own_dir]；还没绑定 = None）要认外来集合时该不该拒绝（文件头「两代集合之间不并入」）。
-/// [replaceable]：本机集合是空的、会被整个换掉而不是并入。
+/// 本机这一侧拿什么去认外来的集合（[refuse_join]）。
+#[derive(Clone, Copy)]
+pub enum Joining<'a> {
+    /// profile 还没有集合：直接绑，谁的内容都不会混进来。
+    Fresh,
+    /// 有集合（目录名）但是空的，会被整个换掉或只多出对方的内容。
+    Empty(&'a str),
+    /// 有内容的集合（目录名）。
+    Held(&'a str),
+    /// 用户在本机明确点的「并进共享库」与半截并入的收尾：两代之间也可以。
+    Merge,
+}
+
+/// 要认外来集合时该不该拒绝（文件头「两代集合之间不并入」）。被取代的集合不许并进有内容的库；认进空的 profile 可以——那就是
+/// 重建之前的备份唯一导得回来的地方，现在的库一行都不动。
 pub fn refuse_join(
     t: &Truth<'_>,
-    own_dir: Option<&str>,
-    replaceable: bool,
+    own: Joining<'_>,
     collection: &Id,
     dir: &str,
 ) -> Result<(), String> {
-    if superseded(t, collection)? {
+    if matches!(own, Joining::Held(_) | Joining::Merge) && superseded(t, collection)? {
         return Err(format!(
             "gen4 identity: collection {collection} was replaced by a rebuilt library on this device and cannot be joined"
         ));
     }
-    let Some(own) = own_dir else { return Ok(()) };
-    if is_rebuilt_dir(own) == is_rebuilt_dir(dir) || (replaceable && is_rebuilt_dir(dir)) {
+    let own = match own {
+        Joining::Fresh | Joining::Merge => return Ok(()),
+        Joining::Empty(_) if is_rebuilt_dir(dir) => return Ok(()),
+        Joining::Empty(own) | Joining::Held(own) => own,
+    };
+    if is_rebuilt_dir(own) == is_rebuilt_dir(dir) {
         return Ok(());
     }
     Err(format!(
@@ -825,6 +860,16 @@ fn supersedes_of(t: &Truth<'_>, b: &Binding) -> Result<Vec<Value>, String> {
             out.insert(id, v["dir"].as_str().unwrap_or_default().to_owned());
         }
     }
+    // 换回来时放弃的那些：它们取代的就是这份库，另建的这一份也取代它们。
+    for (id, v) in declined(t)? {
+        let list = v["supersedes"].as_array().cloned().unwrap_or_default();
+        if list
+            .iter()
+            .any(|s| s["collection"] == json!(b.collection.text()))
+        {
+            out.insert(id, v["dir"].as_str().unwrap_or_default().to_owned());
+        }
+    }
     for j in Index::new(t, b.col).joins()? {
         if j.trusted {
             out.insert(j.from.text(), j.dir);
@@ -838,15 +883,26 @@ fn supersedes_of(t: &Truth<'_>, b: &Binding) -> Result<Vec<Value>, String> {
 }
 
 fn marks(t: &Truth<'_>) -> Result<Vec<(String, Value)>, String> {
-    let mut stmt = t.conn().prepare_cached(SUPERSEDED_SQL).map_err(sql)?;
+    keyed_by_collection(t, SUPERSEDED_PREFIX)
+}
+
+/// 换回旧库时放弃的那些（[DECLINED_PREFIX]）。
+fn declined(t: &Truth<'_>) -> Result<Vec<(String, Value)>, String> {
+    keyed_by_collection(t, DECLINED_PREFIX)
+}
+
+fn keyed_by_collection(t: &Truth<'_>, prefix: &str) -> Result<Vec<(String, Value)>, String> {
+    let mut stmt = t.conn().prepare_cached(BY_COLLECTION_SQL).map_err(sql)?;
     let rows = stmt
-        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+        .query_map([prefix], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })
         .map_err(sql)?;
     let mut out = Vec::new();
     for row in rows {
         let (key, value) = row.map_err(sql)?;
         out.push((
-            key[SUPERSEDED_PREFIX.len()..].to_owned(),
+            key[prefix.len()..].to_owned(),
             serde_json::from_str(&value).unwrap_or(Value::Null),
         ));
     }
@@ -888,8 +944,7 @@ fn stage(
     Ok(col)
 }
 
-/// 丢掉 [owner] 的暂存集合与它的来历、本机状态行；它这段时间见过的加密位置先记回 [owner] 现在的集合。里面可能有原库已经彻底清除
-/// 的内容（建的途中、或之后同步来的清除），所以每次都连字节层一起抹（[Truth::owe_scrub]）。
+/// 丢掉 [owner] 的暂存集合与它的来历、本机状态行；它这段时间见过的加密位置先记回 [owner] 现在的集合。内容由 [sweep] 删。
 fn drop_staging(t: &Truth<'_>, owner: &str) -> Result<bool, String> {
     let uid = staging_uid(owner);
     let had = match t.binding_of(&uid)? {
@@ -897,8 +952,7 @@ fn drop_staging(t: &Truth<'_>, owner: &str) -> Result<bool, String> {
             if let Some(own) = t.binding_of(owner)? {
                 carry_seals(t, b.col, own.col)?;
             }
-            discard_collection(t, b.col)?;
-            t.owe_scrub()?;
+            bury(t, b.col)?;
             true
         }
         None => false,
@@ -1061,6 +1115,7 @@ pub fn begin(c: &G4Core, profile: &str, req: &Value) -> Result<Value, String> {
             // 从头建的一份都不一样：重来也一样。丢掉它，原库没动过。
             let (lost, extra) = cmp.gaps;
             c.write(|t| drop_staging(t, profile))?;
+            sweep(c)?;
             return Err(format!(
                 "collection_rebuild: the rebuilt library is not the same ({lost} missing or different, {extra} extra, {}); nothing was changed",
                 cmp.differ.as_deref().unwrap_or("same rows")
@@ -1101,6 +1156,7 @@ pub fn begin(c: &G4Core, profile: &str, req: &Value) -> Result<Value, String> {
                         .ok_or("collection_rebuild: the staged collection vanished")?;
                     Ok((b, dropped))
                 })?;
+                sweep(c)?;
                 restarted |= dropped;
                 created = true;
                 items.clear(1)?;
@@ -1125,15 +1181,19 @@ fn refuse(t: &Truth<'_>, items: &Items, s: &Staged, req: &Value) -> Result<Optio
         return Ok((!same).then(stale));
     }
     // 以下比的是切换之后的样子：两边的彻底清除都补过（[carry]，切换的写事务里现做）。
-    carry::plan(t, items, s)?.preview(t, items, s)?;
+    let plan = carry::plan(t, items, s)?;
+    let rewrites = plan.rewrites(t, items, s)?;
+    plan.preview(t, items, s)?;
     let untrusted = s.untrusted(t)?;
     let back = carry::returning(t, items, s.old.col)?;
-    if gaps(items)?.0 == 0 && back.is_empty() && untrusted.is_empty() {
+    if gaps(items)?.0 == 0 && back.is_empty() && rewrites.is_empty() && untrusted.is_empty() {
         return Ok(None);
     }
     let mut missing = missing(items)?;
     missing["returning"] = json!(back.len());
-    let review = review_code(items, s, &missing, &back, &untrusted)?;
+    missing["rewritten"] = json!(rewrites.len());
+    let seen = json!([s.new.collection.text(), missing, rewrites, untrusted]);
+    let review = review_code(items, &seen, &back)?;
     if req["reviewed"] == json!(review) {
         return Ok(None);
     }
@@ -1145,21 +1205,13 @@ fn refuse(t: &Truth<'_>, items: &Items, s: &Staged, req: &Value) -> Result<Optio
 
 /// 用户看过的这一份的指纹：哪个集合、差的是哪几条（两边各是什么内容）、哪些拿掉过的会回来、不可信的作者。条数相同而内容不同也
 /// 不是同一份。
-fn review_code(
-    items: &Items,
-    s: &Staged,
-    missing: &Value,
-    back: &[Vec<u8>],
-    untrusted: &[Value],
-) -> Result<String, String> {
+fn review_code(items: &Items, seen: &Value, back: &[Vec<u8>]) -> Result<String, String> {
     let mut h = sha2::Sha256::new();
     let mut put = |b: &[u8]| {
         h.update((b.len() as u64).to_le_bytes());
         h.update(b);
     };
-    put(json!([s.new.collection.text(), missing, untrusted])
-        .to_string()
-        .as_bytes());
+    put(seen.to_string().as_bytes());
     let mut stmt = items
         .0
         .prepare_cached(
@@ -1480,6 +1532,11 @@ pub fn receive(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value, Strin
     if superseded(t, &id)? {
         return Err(format!("{OP}: {id} was itself replaced on this device"));
     }
+    if meta_get(t, &format!("{DECLINED_PREFIX}{}", id.text()))?.is_some() {
+        return Err(format!(
+            "{OP}: {id} was turned down on this device by going back to the previous library"
+        ));
+    }
     let uid = staging_uid(profile);
     let resumed = match t.binding_of(&uid)? {
         Some(b) if b.collection == id && b.dir == dir => {
@@ -1498,6 +1555,8 @@ pub fn receive(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value, Strin
         &json!({
             "mode": "receive", "source": own.collection.text(), "at": now, "supersedes": list,
             "key": super::hex(&key), "by": body["device"].as_str(),
+            // 收到一半时宿主照它接着收（[state]）。
+            "body": req["body"], "sig": req["sig"],
         })
         .to_string(),
     )?;
@@ -1519,6 +1578,9 @@ pub fn state(t: &Truth<'_>, profile: &str) -> Result<Value, String> {
                     // 第一次建到哪了（进度条）：一条内容一条操作，开头的盐不算。
                     v["total"] = m["total"].clone();
                     v["done"] = json!(ops_of(t, b.col)?);
+                }
+                if m["sig"].is_string() {
+                    v["offer"] = json!({"body": m["body"], "key": m["key"], "sig": m["sig"]});
                 }
                 v
             }
@@ -1551,7 +1613,21 @@ pub fn state(t: &Truth<'_>, profile: &str) -> Result<Value, String> {
             .into_iter()
             .map(|(c, v)| json!({"collection": c, "dir": v["dir"], "by": v["by"]}))
             .collect();
-        Ok(json!({"staging": staging, "retained": retained, "superseded": superseded}))
+        // 别再提的：放弃过的，与已经绑在这个库文件别处（保留着的、别的 profile 的）、收不下来的。
+        let mut away: BTreeSet<String> = declined(t)?.into_iter().map(|(c, _)| c).collect();
+        let (own, staged) = (t.binding_of(profile)?, t.binding_of(&staging_uid(profile))?);
+        let own = own.map_or(0, |b| b.col);
+        let staged = staged.map(|b| b.collection);
+        away.extend(
+            t.other_collections(own)?
+                .iter()
+                .filter(|c| staged.as_ref() != Some(c))
+                .map(Id::text),
+        );
+        Ok(json!({
+            "staging": staging, "retained": retained, "superseded": superseded,
+            "turnedAway": away, "leftover": trash(t)?.is_some(),
+        }))
     })
 }
 
@@ -1609,11 +1685,60 @@ pub(super) fn retained_cols(t: &Truth<'_>, profile: &str) -> Result<Vec<i64>, St
 }
 
 fn drop_retained(t: &Truth<'_>, col: i64, uid: &str) -> Result<(), String> {
-    discard_collection(t, col)?;
+    bury(t, col)?;
     meta_delete(t, &format!("{}{uid}", local::KEY_PREFIX))?;
-    // 旧集合里可能有彻底清除过的内容的原文：连同 WAL 里的旧帧一起抹掉（`scrub.rs`）。
-    t.owe_scrub()
+    Ok(())
 }
+
+// ---------------------------------------------------------------------- 丢掉一份集合
+
+/// 把集合 [col] 摘下来等着删（文件头「丢掉一份集合」）。
+fn bury(t: &Truth<'_>, col: i64) -> Result<(), String> {
+    t.bury(col, &format!("{TRASH_PREFIX}{col}"))
+}
+
+/// 有没有摘下来还没删完的（正在删，或上一次删到一半进程没了）。
+fn trash(t: &Truth<'_>) -> Result<Option<i64>, String> {
+    let mut stmt = t
+        .conn()
+        .prepare_cached(
+            "SELECT col FROM collections WHERE substr(profile_uid, 1, length(?1)) = ?1 ORDER BY col",
+        )
+        .map_err(sql)?;
+    let mut rows = stmt.query([TRASH_PREFIX]).map_err(sql)?;
+    match rows.next().map_err(sql)? {
+        Some(r) => Ok(Some(r.get(0).map_err(sql)?)),
+        None => Ok(None),
+    }
+}
+
+/// `collection_rebuild_sweep`：把摘下来的集合一段段删干净，段间放开写锁（文件头「丢掉一份集合」）。没有 = 什么都不做。
+pub fn sweep(c: &G4Core) -> Result<(), String> {
+    let slice = Duration::from_millis(if cfg!(test) { 0 } else { SLICE_MS as u64 });
+    while let Some(col) = c.read(trash)? {
+        // 没有剩的了 = 只差收尾的几行：同一个事务里删掉绑定，记下字节层收尾（里面可能有彻底清除过的内容的原文，`scrub.rs`）。
+        while c.write(|t| {
+            // 另一个窗口也在删：谁先做完都行。
+            if trash(t)? != Some(col) {
+                return Ok(false);
+            }
+            let more = discard_some(t, col, DISCARD_STEP, Instant::now() + slice)?;
+            if !more {
+                discard_collection(t, col)?;
+                t.owe_scrub()?;
+            }
+            Ok(more)
+        })? {
+            std::thread::sleep(YIELD);
+            #[cfg(test)]
+            tests::between()?;
+        }
+    }
+    Ok(())
+}
+
+/// [sweep] 一条删除语句最多删几行（几毫秒）。
+const DISCARD_STEP: i64 = if cfg!(test) { 16 } else { 64 };
 
 /// 删 profile 时：它的暂存集合与保留的旧集合一并删掉。返回删掉的集合数。
 pub(super) fn purge_owned(t: &Truth<'_>, profile: &str) -> Result<i64, String> {
@@ -1625,32 +1750,35 @@ pub(super) fn purge_owned(t: &Truth<'_>, profile: &str) -> Result<i64, String> {
     Ok(n)
 }
 
-/// 用户确认后删掉保留着的旧集合：`{collection?}`，不给 = 全部。「已被取代」的记号留着：别的设备上的旧库照样不许并回来。
-/// 位置上旧集合的目录不动（别的设备可能还在用）。回包 `{"discarded": [集合标识]}`；指名的那份不在 = 报错。
+/// 用户确认后删掉保留着的旧集合：`{collections: [集合标识]}` = 用户看到、确认的那几份。有一份不在（profile 换了、已经删过）= 报错、
+/// 一份都不删。「已被取代」的记号留着：别的设备上的旧库照样不许并回来。位置上旧集合的目录不动（别的设备可能还在用）。回包
+/// `{"discarded": [集合标识]}`。
 pub fn discard(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value, String> {
     const OP: &str = "collection_rebuild_discard";
     let own = bound(t, profile, OP)?;
-    let want = match req.get("collection").filter(|v| !v.is_null()) {
-        None => None,
-        Some(v) => Some(
+    let want: BTreeSet<Id> = req["collections"]
+        .as_array()
+        .ok_or_else(|| format!("{OP}: missing collections"))?
+        .iter()
+        .map(|v| {
             v.as_str()
                 .and_then(Id::parse)
-                .ok_or_else(|| format!("{OP}: bad collection"))?,
-        ),
-    };
+                .ok_or_else(|| format!("{OP}: bad collection"))
+        })
+        .collect::<Result<_, _>>()?;
+    let kept = retained(t, profile)?;
+    if let Some(w) = want.iter().find(|w| !kept.iter().any(|k| k.2 == **w)) {
+        return Err(format!("{OP}: {w} is not kept for this profile"));
+    }
     let mut gone: Vec<String> = Vec::new();
-    for (col, uid, id, _) in retained(t, profile)? {
-        if want.as_ref().is_some_and(|w| *w != id) {
-            continue;
+    for (col, uid, id, _) in kept {
+        if want.contains(&id) {
+            carry_seals(t, col, own.col)?;
+            drop_retained(t, col, &uid)?;
+            gone.push(id.text());
         }
-        carry_seals(t, col, own.col)?;
-        drop_retained(t, col, &uid)?;
-        gone.push(id.text());
     }
-    match want {
-        Some(w) if gone.is_empty() => Err(format!("{OP}: {w} is not kept for this profile")),
-        _ => Ok(json!({"discarded": gone})),
-    }
+    Ok(json!({"discarded": gone}))
 }
 
 /// [from] 的库并进 [into] 时（`cmd/collection_merge.rs`、`cmd/profile_data.rs`，同一个事务，丢掉 [from] 的集合之前）：做到
@@ -1766,6 +1894,7 @@ pub fn switch(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
     for s in &supersedes {
         let (id, dir) = pair_of(s, OP)?;
         if id != new.collection {
+            meta_delete(t, &format!("{DECLINED_PREFIX}{}", id.text()))?;
             meta_put(
                 t,
                 &format!("{SUPERSEDED_PREFIX}{}", id.text()),
@@ -1788,7 +1917,8 @@ pub fn switch(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
     switched(t, profile, new.col, now, v)
 }
 
-/// `collection_rebuild_revert {collection}`：换回保留着的旧集合，现在的集合反过来留着。旧集合不再算被取代。
+/// `collection_rebuild_revert {collection}`：换回保留着的旧集合，现在的集合反过来留着。旧集合不再算被取代；现在的集合记成放弃了的
+/// （文件头「换回是用户的决定」），它取代过的那些改记在换回的这份名下。换到一份放弃过的 = 反悔：原来的取代关系照旧恢复。
 pub fn revert(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, String> {
     const OP: &str = "collection_rebuild_revert";
     let now = now_of(req, OP)?;
@@ -1805,7 +1935,46 @@ pub fn revert(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
     carry_seals(t, back.col, cur.col)?;
     t.reassign(cur.col, &retained_uid(profile, &cur.collection))?;
     t.reassign(back.col, profile)?;
-    meta_delete(t, &format!("{SUPERSEDED_PREFIX}{}", want.text()))?;
+    carry::done(t)?;
+    let key = |prefix: &str, id: &str| format!("{prefix}{id}");
+    let (cur_id, want_id) = (cur.collection.text(), want.text());
+    let by = |b: &Binding, dir: &Value| {
+        json!({"dir": dir, "at": now, "by": {"collection": b.collection.text(), "dir": b.dir}})
+            .to_string()
+    };
+    let turned = meta_get(t, &key(DECLINED_PREFIX, &want_id))?
+        .and_then(|v| serde_json::from_str::<Value>(&v).ok());
+    let before = turned.as_ref().and_then(|v| v["supersedes"].as_array());
+    match before.filter(|l| l.iter().any(|s| s["collection"] == json!(cur_id))) {
+        Some(list) => {
+            for s in list {
+                if let Some(c) = s["collection"].as_str() {
+                    meta_put(t, &key(SUPERSEDED_PREFIX, c), &by(&back, &s["dir"]))?;
+                }
+            }
+        }
+        None => {
+            let list: Vec<(String, Value)> = marks(t)?
+                .into_iter()
+                .filter(|(_, v)| v["by"]["collection"] == json!(cur_id))
+                .map(|(c, v)| (c, v["dir"].clone()))
+                .collect();
+            for (c, dir) in list.iter().filter(|(c, _)| *c != want_id) {
+                meta_put(t, &key(SUPERSEDED_PREFIX, c), &by(&back, dir))?;
+            }
+            let list: Vec<Value> = list
+                .iter()
+                .map(|(c, dir)| json!({"collection": c, "dir": dir}))
+                .collect();
+            meta_put(
+                t,
+                &key(DECLINED_PREFIX, &cur_id),
+                &json!({"at": now, "dir": cur.dir, "supersedes": list}).to_string(),
+            )?;
+        }
+    }
+    meta_delete(t, &key(DECLINED_PREFIX, &want_id))?;
+    meta_delete(t, &key(SUPERSEDED_PREFIX, &want_id))?;
     let v = json!({
         "switched": true,
         "collection": back.collection.text(),

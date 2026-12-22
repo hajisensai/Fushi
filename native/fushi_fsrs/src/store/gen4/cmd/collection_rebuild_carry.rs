@@ -4,8 +4,9 @@
 //!
 //! 1. **切换到别的设备重建好的那份时**（[plan] / [apply]，[super::switch] 的写事务里现算现做，不靠之前的核对）：现在这份库里
 //!    已经清掉的——本机清的、受信设备同步来的——在新集合里再清一遍；反过来，新集合里受信设备清掉的，在就要留作旧库的这份里
-//!    也清掉（同一个集合里收到这条清除时的结果就是这样）。清除之后又写过东西的，新集合里若还是清除之前的旧内容，清掉它、换成本机
-//!    现在的内容。核对（[super::refuse]）先按同一份 [Plan] 把两侧的内容表改成清完之后的样子（[Plan::preview]）再比，用户看到
+//!    也清掉（同一个集合里收到这条清除时的结果就是这样）。清除之后又写过东西的（[Gone::rewritten]），另一边的那份分不出是清除
+//!    之前的旧内容还是对方后来改的——时刻是各设备自己报的，不能拿来判——所以两边只要不同就一律清掉、换成清除那一边现在的内容，
+//!    并且一定先给用户看过（[Plan::rewrites]）。两边都清除后又写过的，哪边都没有清除之前的内容，按普通差异算。核对（[super::refuse]）先按同一份 [Plan] 把两侧的内容表改成清完之后的样子（[Plan::preview]）再比，用户看到
 //!    的差异就是切换之后的差异。
 //! 2. **切换之后**（[settle]，每个写事务提交之前）：现在的库里又有内容被清除（不管哪台设备发的），保留着的旧集合一起清。本机
 //!    `purge` 命令不走这里：它自己问用户要不要连旧库一起清（[super::purge_kept]）。
@@ -58,6 +59,8 @@ pub(super) struct Plan {
     new_lookups: Vec<Ref>,
     /// 在旧集合里清掉的。
     old_dead: Vec<(i64, Ref)>,
+    /// 在旧集合里清掉、再写上新集合里现在的内容的。
+    old_rewrite: Vec<(i64, Ref)>,
     old_lookups: Vec<Ref>,
 }
 
@@ -84,18 +87,53 @@ fn scan_one(
     s.entity(EntKind::ALL[*kind as usize], &canon)
 }
 
-/// 集合 [col] 的实体 [e] 摊好加进 1 侧。
-fn copy_one(t: &Truth<'_>, items: &Items, col: i64, e: &(i64, Ref)) -> Result<(), String> {
+/// 集合 [col] 的实体 [e] 摊好加进 [side] 侧。
+fn copy_one(
+    t: &Truth<'_>,
+    items: &Items,
+    col: i64,
+    e: &(i64, Ref),
+    side: i64,
+) -> Result<(), String> {
     scan_one(t, items, col, SIDE_NEW, e)?;
     items
         .0
-        .execute(
+        .prepare_cached(
             "INSERT OR REPLACE INTO items (side, key, val, what, ord, sub, kind, body) \
-             SELECT 1, key, val, what, ord, sub, kind, body FROM items WHERE side = 2",
-            [],
+             SELECT ?1, key, val, what, ord, sub, kind, body FROM items WHERE side = 2",
         )
+        .map_err(sql)?
+        .execute([side])
         .map_err(sql)?;
     Ok(())
+}
+
+/// 实体 [e] 在 [to] 里有内容、又与 [from] 里现在的不同。
+fn differs(
+    t: &Truth<'_>,
+    items: &Items,
+    from: i64,
+    to: i64,
+    e: &(i64, Ref),
+) -> Result<bool, String> {
+    scan_one(t, items, to, SIDE_NEW, e)?;
+    scan_one(t, items, from, SIDE_OLD, e)?;
+    let n = |a: i64, b: i64| -> Result<i64, String> {
+        items
+            .0
+            .prepare_cached(
+                "SELECT COUNT(*) FROM items a WHERE a.side = ?1 AND NOT EXISTS \
+                 (SELECT 1 FROM items b WHERE b.side = ?2 AND b.key = a.key AND b.val = a.val)",
+            )
+            .map_err(sql)?
+            .query_row([a, b], |r| r.get(0))
+            .map_err(sql)
+    };
+    let there = items.count("SELECT COUNT(*) FROM items WHERE side = 2")? > 0;
+    let out = there && (n(SIDE_NEW, SIDE_OLD)? > 0 || n(SIDE_OLD, SIDE_NEW)? > 0);
+    items.clear(SIDE_NEW)?;
+    items.clear(SIDE_OLD)?;
+    Ok(out)
 }
 
 /// [from] 里清掉了、[to] 里还有的实体。
@@ -118,12 +156,14 @@ fn left_in(t: &Truth<'_>, from: &Gone, to: i64) -> Result<Vec<(i64, Ref)>, Strin
     Ok(out)
 }
 
-/// [from] 里清掉了、[to] 里还有的查词。
+/// [from] 里清掉了、此刻也确实没有、[to] 里还有的查词。清掉它的作者不用再核：内容只在作者受信时才会落成空洞（`weigh.rs`），受信
+/// 之后收不回去（`writes_local.rs` `trust`）。
 fn lookups_left_in(t: &Truth<'_>, from: i64, to: i64) -> Result<Vec<Ref>, String> {
     let mut stmt = t
         .conn()
         .prepare_cached(
             "SELECT e.id FROM erased e WHERE e.col = ?1 AND e.kind = ?2 \
+             AND NOT EXISTS (SELECT 1 FROM lookup_ix l WHERE l.col = ?1 AND l.id = e.id) \
              AND EXISTS (SELECT 1 FROM lookup_ix l WHERE l.col = ?3 AND l.id = e.id)",
         )
         .map_err(sql)?;
@@ -131,29 +171,6 @@ fn lookups_left_in(t: &Truth<'_>, from: i64, to: i64) -> Result<Vec<Ref>, String
         .query_map([from, LOOKUP_TARGET, to], |r| r.get(0))
         .map_err(sql)?;
     rows.collect::<Result<_, _>>().map_err(sql)
-}
-
-/// 实体 [e] 上最晚的一条生效的清除是什么时刻写的。
-fn purged_at(t: &Truth<'_>, ix: &Index<'_, '_>, (kind, id): &(i64, Ref)) -> Result<i64, String> {
-    let mut top = 0;
-    for m in ix.class_of(id)? {
-        let ks: Vec<i64> = {
-            let mut stmt = t
-                .conn()
-                .prepare_cached(
-                    "SELECT k FROM purge_ix WHERE col = ?1 AND ekind = ?2 AND ent = ?3 AND state = 1",
-                )
-                .map_err(sql)?;
-            let rows = stmt
-                .query_map(params![ix.col, kind, m], |r| r.get(0))
-                .map_err(sql)?;
-            rows.collect::<Result<_, _>>().map_err(sql)?
-        };
-        for k in ks {
-            top = top.max(t.head_by_key(k)?.map_or(0, |h| h.wall));
-        }
-    }
-    Ok(top)
 }
 
 /// 切换到收下来的 [s] 之前两边各要补清什么（文件头第 1 条）。自己建的那份不用：它就是照现在的库建的，之后的清除另有
@@ -168,32 +185,50 @@ pub(super) fn plan(t: &Truth<'_>, items: &Items, s: &Staged) -> Result<Plan, Str
     let here = gone(&mut ix)?;
     p.new_dead = left_in(t, &here, new)?;
     p.new_lookups = lookups_left_in(t, old, new)?;
-    for e in here.rewritten {
-        scan_one(t, items, new, SIDE_NEW, &e)?;
-        scan_one(t, items, old, SIDE_OLD, &e)?;
-        let differ = items.count(
-            "SELECT COUNT(*) FROM items a WHERE a.side = 2 AND NOT EXISTS \
-             (SELECT 1 FROM items b WHERE b.side = 3 AND b.key = a.key AND b.val = a.val)",
-        )? > 0;
-        // 比清除还早写的（重建沿用原来的时刻）= 清除之前的旧内容。
-        let stale: i64 = items
-            .0
-            .prepare_cached("SELECT COUNT(*) FROM items WHERE side = 2 AND sub > 0 AND ord < ?1")
-            .map_err(sql)?
-            .query_row([purged_at(t, &ix, &e)?], |r| r.get(0))
-            .map_err(sql)?;
-        if differ && stale > 0 {
-            p.new_rewrite.push(e);
+    let there = gone(&mut Index::new(t, new))?;
+    let both = |e: &(i64, Ref)| here.rewritten.contains(e) && there.rewritten.contains(e);
+    for e in here.rewritten.iter().filter(|e| !both(e)) {
+        if differs(t, items, old, new, e)? {
+            p.new_rewrite.push(e.clone());
         }
     }
-    items.clear(SIDE_NEW)?;
-    items.clear(SIDE_OLD)?;
-    p.old_dead = left_in(t, &gone(&mut Index::new(t, new))?, old)?;
+    p.old_dead = left_in(t, &there, old)?;
+    for e in there.rewritten.iter().filter(|e| !both(e)) {
+        // 旧集合这边也清掉了：没有要补的，新写的在新集合里。
+        if !here.dead.contains(e) && differs(t, items, new, old, e)? {
+            p.old_rewrite.push(e.clone());
+        }
+    }
     p.old_lookups = lookups_left_in(t, new, old)?;
     Ok(p)
 }
 
 impl Plan {
+    /// 要换成清除那一边现在的内容的：每条是哪个实体、被换掉的那份的摘要。切换之前必须先给用户看过。
+    pub(super) fn rewrites(
+        &self,
+        t: &Truth<'_>,
+        items: &Items,
+        s: &Staged,
+    ) -> Result<Vec<Value>, String> {
+        let mut out = Vec::new();
+        for (list, col) in [
+            (&self.new_rewrite, s.new.col),
+            (&self.old_rewrite, s.old.col),
+        ] {
+            for e in list {
+                scan_one(t, items, col, SIDE_NEW, e)?;
+                out.push(json!([
+                    e.0,
+                    e.1.text(),
+                    summary(items, SIDE_NEW)?["digest"]
+                ]));
+            }
+        }
+        items.clear(SIDE_NEW)?;
+        Ok(out)
+    }
+
     /// 把内容表的 0 侧（旧）与 1 侧（新）改成补清之后的样子。
     pub(super) fn preview(&self, t: &Truth<'_>, items: &Items, s: &Staged) -> Result<(), String> {
         let drop_side = |side: i64| {
@@ -212,11 +247,14 @@ impl Plan {
             drop_side(1)?;
         }
         for e in &self.new_rewrite {
-            copy_one(t, items, s.old.col, e)?;
+            copy_one(t, items, s.old.col, e, 1)?;
         }
-        for e in &self.old_dead {
+        for e in self.old_dead.iter().chain(&self.old_rewrite) {
             scan_one(t, items, s.old.col, SIDE_NEW, e)?;
             drop_side(0)?;
+        }
+        for e in &self.old_rewrite {
+            copy_one(t, items, s.new.col, e, 0)?;
         }
         items.clear(SIDE_NEW)?;
         for (side, ids) in [(1, &self.new_lookups), (0, &self.old_lookups)] {
@@ -241,35 +279,48 @@ impl Plan {
         s: &Staged,
         now: i64,
     ) -> Result<usize, String> {
-        purge_there(t, s.new.col, &self.new_dead, &self.new_lookups, now)?;
-        purge_there(t, s.new.col, &self.new_rewrite, &[], now)?;
-        for e in &self.new_rewrite {
-            scan_one(t, items, s.old.col, SIDE_OLD, e)?;
-            let mut stmt = items
-                .0
-                .prepare_cached(
-                    "SELECT kind, body FROM items WHERE side = 3 ORDER BY ord, sub, key",
-                )
-                .map_err(sql)?;
-            let mut rows = stmt.query([]).map_err(sql)?;
-            let mut nat = Native::open(t, s.new.col)?;
-            let mut ix = Index::new(t, s.new.col);
-            while let Some(r) = rows.next().map_err(sql)? {
-                let bytes: Vec<u8> = r.get(1).map_err(sql)?;
-                let body = Body4::decode(r.get(0).map_err(sql)?, BODY_FMT, &bytes)
-                    .map_err(|e| format!("collection_rebuild: {e:?}"))?;
-                nat.write(&mut ix, body, now)?;
-            }
-            ingest_settle(t, &mut ix, s.new.col, Settle::Incremental)?;
-        }
-        items.clear(SIDE_OLD)?;
-        purge_there(t, s.old.col, &self.old_dead, &self.old_lookups, now)?;
+        let (old, new) = (s.old.col, s.new.col);
+        purge_there(t, new, &self.new_dead, &self.new_lookups, now)?;
+        replace_there(t, items, old, new, &self.new_rewrite, now)?;
+        purge_there(t, old, &self.old_dead, &self.old_lookups, now)?;
+        replace_there(t, items, new, old, &self.old_rewrite, now)?;
         Ok(self.new_dead.len()
             + self.new_rewrite.len()
             + self.new_lookups.len()
             + self.old_dead.len()
+            + self.old_rewrite.len()
             + self.old_lookups.len())
     }
+}
+
+/// 集合 [to] 里的 [entities] 换成集合 [from] 里现在的内容：清掉（连历史）再照着写一遍。
+fn replace_there(
+    t: &Truth<'_>,
+    items: &Items,
+    from: i64,
+    to: i64,
+    entities: &[(i64, Ref)],
+    now: i64,
+) -> Result<(), String> {
+    purge_there(t, to, entities, &[], now)?;
+    for e in entities {
+        scan_one(t, items, from, SIDE_OLD, e)?;
+        let mut stmt = items
+            .0
+            .prepare_cached("SELECT kind, body FROM items WHERE side = 3 ORDER BY ord, sub, key")
+            .map_err(sql)?;
+        let mut rows = stmt.query([]).map_err(sql)?;
+        let mut nat = Native::open(t, to)?;
+        let mut ix = Index::new(t, to);
+        while let Some(r) = rows.next().map_err(sql)? {
+            let bytes: Vec<u8> = r.get(1).map_err(sql)?;
+            let body = Body4::decode(r.get(0).map_err(sql)?, BODY_FMT, &bytes)
+                .map_err(|e| format!("collection_rebuild: {e:?}"))?;
+            nat.write(&mut ix, body, now)?;
+        }
+        ingest_settle(t, &mut ix, to, Settle::Incremental)?;
+    }
+    items.clear(SIDE_OLD)
 }
 
 /// 在集合 [col] 里彻底清除 [entities] 与 [lookups]：与用户自己清是同一条命令路径（关联的查词、别名类、字节层收尾）。
@@ -335,8 +386,11 @@ pub(in crate::store::gen4) fn settle(t: &Truth<'_>) -> Result<(), String> {
         for (_, k, id) in rows.iter().filter(|r| r.0 == col && r.1 != LOOKUP_TARGET) {
             now_gone.insert((*k, ix.canonical(id)?));
         }
-        let mut dead = gone(&mut ix)?;
-        dead.dead.retain(|e| now_gone.contains(e));
+        let mut g = gone(&mut ix)?;
+        g.dead.retain(|e| now_gone.contains(e));
+        // 清除与之后的改写在同一笔里到的：旧集合里清除之前的内容一样要抹，换成现在的。
+        g.rewritten.retain(|e| now_gone.contains(e));
+        let items = Items::open()?;
         let now = now_ms();
         for k in kept {
             let lookups: Vec<Ref> = lookups_left_in(t, col, k)?
@@ -346,7 +400,14 @@ pub(in crate::store::gen4) fn settle(t: &Truth<'_>) -> Result<(), String> {
                         .any(|r| r.0 == col && r.1 == LOOKUP_TARGET && r.2 == *id)
                 })
                 .collect();
-            purge_there(t, k, &left_in(t, &dead, k)?, &lookups, now)?;
+            purge_there(t, k, &left_in(t, &g, k)?, &lookups, now)?;
+            let mut stale = Vec::new();
+            for e in &g.rewritten {
+                if differs(t, &items, col, k, e)? {
+                    stale.push(e.clone());
+                }
+            }
+            replace_there(t, &items, col, k, &stale, now)?;
         }
     }
     done(t)

@@ -368,7 +368,7 @@ fn a_kept_library_is_deleted_only_when_asked() {
     assert_eq!(kept["revertable"], json!(true), "{s}");
     assert!(kept["notes"].is_i64(), "{s}");
     assert!(kept["bytes"].as_i64().unwrap() > 0, "{s}");
-    let one = json!({"collection": v["source"]});
+    let one = json!({"collections": [v["source"]]});
     let r = run(d.h, "collection_rebuild_discard", T1 + 6, one.clone());
     assert_eq!(r, json!({"discarded": [v["source"]]}));
     let s = run(d.h, "collection_rebuild_state", T1, json!({}));
@@ -377,7 +377,12 @@ fn a_kept_library_is_deleted_only_when_asked() {
     assert_eq!(digest(d.h, P), v["digest"].as_str().unwrap());
     let e = err(d.h, "collection_rebuild_discard", T1 + 7, one);
     assert!(e.contains("not kept"), "{e}");
-    let r = run(d.h, "collection_rebuild_discard", T1 + 7, json!({}));
+    let r = run(
+        d.h,
+        "collection_rebuild_discard",
+        T1 + 7,
+        json!({"collections": []}),
+    );
     assert_eq!(r, json!({"discarded": []}));
 }
 
@@ -842,7 +847,8 @@ fn aborting_drops_only_the_staged_library() {
     let s = run(d.h, "collection_rebuild_state", T1, json!({}));
     assert_eq!(
         s,
-        json!({"staging": null, "retained": [], "superseded": []})
+        json!({"staging": null, "retained": [], "superseded": [],
+            "turnedAway": [], "leftover": false})
     );
 }
 
@@ -1327,18 +1333,59 @@ fn purged_lookups_do_not_come_back_with_a_rebuilt_library() {
     assert_eq!(c["counts"]["lookups"], json!(0), "{c}");
 }
 
-/// 清除之后又写过的：新库里换成现在的内容，清掉的那份原文不回来。
+/// 清除之后又写过的：新库里那份分不出新旧（时刻不可信：这里改写用的还是更早的时刻），先给用户看过，再换成现在的内容；清掉的
+/// 那份原文不回来。
 #[test]
 fn a_note_rewritten_after_its_purge_keeps_only_the_new_text() {
     let (a, mut b, v, mut new) =
         two_with_a_rebuilt("rbcw", |a| a.write(T1 + 3, N3, "secret-first"));
-    purge(b.h, T1 + 20, false);
-    b.write(T1 + 21, N3, "second");
+    purge(b.h, T1 + 1, false);
+    b.write(T1 + 1, N3, "second");
     let got = receive_all(&a, &b, &v, &mut new, T1 + 22);
     let s = switch_try(b.h, T1 + 24, &got, None);
+    assert_eq!(s["reason"], json!("review"), "{s}");
+    assert_eq!(s["missing"]["rewritten"], json!(1), "{s}");
+    let s = switch_try(b.h, T1 + 25, &got, Some(&s["review"]));
     assert_eq!(s["switched"], json!(true), "{s}");
     assert_eq!(text(&mut b, N3).as_deref(), Some("second"));
     assert_eq!(bytes_left(&mut b, "secret-first"), 0);
+}
+
+/// 反过来，对方在重建库里清除之后又写过：留作旧库的这份里也没有清除之前的原文；清除与改写在同一轮里收到也一样。
+#[test]
+fn a_purge_and_rewrite_from_a_trusted_device_reach_the_kept_library() {
+    let (a, mut b, v, mut new) = two_with_a_rebuilt("rbkw", |a| {
+        a.write(T1 + 2, N2, "secret-two");
+        a.write(T1 + 3, N3, "secret-three");
+    });
+    purge(a.h, T1 + 9, false);
+    a.write(T1 + 10, N3, "third");
+    round(&a, &mut new, "loc", T1 + 11, Opts::default());
+    let got = receive_all(&a, &b, &v, &mut new, T1 + 21);
+    let s = switch_try(b.h, T1 + 23, &got, None);
+    assert_eq!(s["missing"]["rewritten"], json!(1), "{s}");
+    let s = switch_try(b.h, T1 + 24, &got, Some(&s["review"]));
+    assert_eq!(s["switched"], json!(true), "{s}");
+    assert_eq!(text(&mut b, N3).as_deref(), Some("third"));
+    assert_eq!(bytes_left(&mut b, "secret-three"), 0);
+    run(
+        a.h,
+        "purge",
+        T1 + 30,
+        json!({"kind": "note", "entities": [N2]}),
+    );
+    a.write(T1 + 31, N2, "second");
+    sync_all(&[&a, &b], &mut new, T1 + 32, Opts::default());
+    assert_eq!(text(&mut b, N2).as_deref(), Some("second"));
+    assert_eq!(bytes_left(&mut b, "secret-two"), 0, "保留的旧库里也没有了");
+    let s = run(b.h, "collection_rebuild_state", T1, json!({}));
+    let kept = json!({"profile": s["retained"][0]["uid"]});
+    let kept = run(b.h, "collection_content", T1, kept);
+    let mine = run(b.h, "collection_content", T1, json!({}));
+    assert_eq!(
+        kept["counts"], mine["counts"],
+        "旧库里换成了现在的内容，没丢笔记"
+    );
 }
 
 /// 本机拿掉的标签在对方的库里还在：不能不问就回来。
@@ -1423,4 +1470,205 @@ fn a_held_purge_does_not_touch_the_kept_library() {
     sync_all(&[&b, &a], &mut new, T1 + 27, Opts::default());
     assert_eq!(text(&mut a, N3).as_deref(), Some("secret-held"));
     assert_eq!(bytes_left(&mut a, "secret-held"), before);
+}
+
+/// 换回旧库是用户的决定：位置上那份清单（本机自己签的、受信的）不能再把他请回去，删掉那份新库之后也一样；照旧库另建一份时，
+/// 放弃的那份算被取代，跟着它的设备由此跟过来。
+#[test]
+fn going_back_is_remembered_until_the_user_decides_again() {
+    let d = device("rbdl");
+    let v = begin_ok(d.h, T1 + 4);
+    switch_ok(d.h, T1 + 5, &v["digest"]);
+    let offer = offer_from(d.h, &v);
+    let back = json!({"collection": v["source"]});
+    run(d.h, "collection_rebuild_revert", T1 + 6, back.clone());
+    let state = || run(d.h, "collection_rebuild_state", T1, json!({}));
+    let away = |s: &Value| {
+        s["turnedAway"]
+            .as_array()
+            .unwrap()
+            .contains(&v["collection"])
+    };
+    let s = state();
+    assert!(away(&s), "{s}");
+    assert_eq!(s["superseded"], json!([]), "{s}");
+    let e = err(d.h, "collection_rebuild_receive", T1 + 7, offer.clone());
+    assert!(e.contains("turned down"), "{e}");
+    // 反悔：取代关系照旧恢复，再换回来又记上。
+    run(
+        d.h,
+        "collection_rebuild_revert",
+        T1 + 8,
+        json!({"collection": v["collection"]}),
+    );
+    let s = state();
+    assert_eq!(s["superseded"][0]["collection"], v["source"], "{s}");
+    assert_eq!(s["superseded"][0]["by"]["collection"], v["collection"]);
+    run(d.h, "collection_rebuild_revert", T1 + 9, back);
+    run(
+        d.h,
+        "collection_rebuild_discard",
+        T1 + 10,
+        json!({"collections": [v["collection"]]}),
+    );
+    assert!(away(&state()), "删掉那份新库不等于又想要它");
+    let e = err(d.h, "collection_rebuild_receive", T1 + 11, offer);
+    assert!(e.contains("turned down"), "{e}");
+    // 本机照样能重建，新的这份也取代放弃的那份。
+    let w = begin_ok(d.h, T1 + 12);
+    let ids: Vec<&Value> = w["supersedes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| &s["collection"])
+        .collect();
+    assert!(ids.contains(&&v["collection"]), "{w}");
+    switch_ok(d.h, T1 + 13, &w["digest"]);
+    let s = state();
+    assert!(
+        s["superseded"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["collection"] == v["collection"]),
+        "{s}"
+    );
+}
+
+/// 收到一半：状态里带着那份签过名的清单，宿主照它接着收，不用从头来。
+#[test]
+fn a_half_received_library_can_be_continued_from_the_state() {
+    let (a, b, v, mut new) = two_with_a_rebuilt("rbhr", |_| {});
+    let offer = offer_from(a.h, &v);
+    run(b.h, "collection_rebuild_receive", T1 + 20, offer.clone());
+    stage_round(&b, &mut new, T1 + 21);
+    let s = run(b.h, "collection_rebuild_state", T1, json!({}));
+    assert_eq!(s["staging"]["offer"], offer, "{s}");
+    let r = run(
+        b.h,
+        "collection_rebuild_receive",
+        T1 + 22,
+        s["staging"]["offer"].clone(),
+    );
+    assert_eq!(r["resumed"], json!(true), "{r}");
+    switch_ok(b.h, T1 + 23, &v["digest"]);
+}
+
+/// 删一份集合分成许多小事务：段间别的写入照常落库；删到一半停下，谁都看不见剩下的，之后接着删得干干净净。
+#[test]
+fn a_library_is_deleted_in_slices_and_can_be_continued() {
+    let mut d = device("rbsl");
+    d.write(T1 + 3, N3, "secret-slice");
+    let v = begin_ok(d.h, T1 + 4);
+    switch_ok(d.h, T1 + 5, &v["digest"]);
+    let one = json!({"collections": [v["source"]]});
+    // 第一段之后进程没了。
+    let mut left = 1;
+    hooked(move || {
+        left -= 1;
+        if left == 0 {
+            Err("stopped".to_owned())
+        } else {
+            Ok(())
+        }
+    });
+    let e = err(d.h, "collection_rebuild_discard", T1 + 6, one);
+    assert!(e.contains("stopped"), "{e}");
+    let s = run(d.h, "collection_rebuild_state", T1, json!({}));
+    assert_eq!(
+        (&s["leftover"], &s["retained"]),
+        (&json!(true), &json!([])),
+        "{s}"
+    );
+    assert_eq!(digest(d.h, P), v["digest"].as_str().unwrap());
+    assert_eq!(run(d.h, "profile_uids", T1, json!({}))["uids"], json!([P]));
+    // 接着删，段间照常写。
+    let slices = std::rc::Rc::new(std::cell::Cell::new(0));
+    let (n, h) = (slices.clone(), d.h);
+    hooked(move || {
+        n.set(n.get() + 1);
+        if n.get() == 1 {
+            apply(
+                h,
+                T1 + 7,
+                vec![json!({"e": edit("note", N1, "f/fa", json!("删的途中")), "note": N1})],
+            );
+        }
+        Ok(())
+    });
+    run(d.h, "collection_rebuild_sweep", T1 + 7, json!({}));
+    unhook();
+    assert!(slices.get() > 1, "{}", slices.get());
+    assert_eq!(text(&mut d, N1).as_deref(), Some("删的途中"));
+    let s = run(d.h, "collection_rebuild_state", T1, json!({}));
+    assert_eq!(s["leftover"], json!(false), "{s}");
+    assert_eq!(bytes_left(&mut d, "secret-slice"), 1, "只剩现在的库那份");
+    let (cols, stray) = d.direct(|t, col| {
+        let n = |q: &str| -> Result<i64, String> {
+            t.conn().query_row(q, [col], |r| r.get(0)).map_err(|e| e.to_string())
+        };
+        Ok((
+            n("SELECT COUNT(*) FROM collections WHERE ?1 = ?1")?,
+            n("SELECT (SELECT COUNT(*) FROM devs WHERE col != ?1) \
+               + (SELECT COUNT(*) FROM reg_ix WHERE col != ?1) \
+               + (SELECT COUNT(*) FROM notes WHERE col != ?1) \
+               + (SELECT COUNT(*) FROM dg_dirty WHERE col != ?1) \
+               + (SELECT COUNT(*) FROM ops o WHERE NOT EXISTS (SELECT 1 FROM devs d WHERE d.dev = o.k >> 40))")?,
+        ))
+    });
+    assert_eq!((cols, stray), (1, 0));
+}
+
+/// 重建之前的 `.fushisrs` 备份：旧库删掉之后，它能导进一个新 profile，整份都在；现在的库一行不动，清掉过的也不回来。导回现在
+/// 的库则照样拒绝。
+#[test]
+fn a_backup_from_before_the_rebuild_imports_into_a_new_profile() {
+    use crate::store::gen4::cmd::dispatch_tests::cfg;
+    use crate::store::gen4::cmd::fushisrs_tests::{export_to, import_path, manifest, try_g4};
+    const Q: &str = "0193a1b2-0000-7000-8000-00000000f00d";
+    let mut d = device("rbbk");
+    d.write(T1 + 3, N3, "secret-backup");
+    let work = crate::store::sync2::tests::tempdir::new("rbbk-work");
+    let (exp, path) = export_to(d.h, P, &work.0);
+    let v = begin_ok(d.h, T1 + 4);
+    switch_ok(d.h, T1 + 5, &v["digest"]);
+    purge(d.h, T1 + 6, true);
+    run(
+        d.h,
+        "collection_rebuild_discard",
+        T1 + 7,
+        json!({"collections": [v["source"]]}),
+    );
+    let now = digest(d.h, P);
+    let ask = json!({"manifest": manifest(&exp), "confirmed": true});
+    let e = import_path(d.h, P, &path, ask.clone()).unwrap_err();
+    assert!(e.contains("replaced by a rebuilt library"), "{e}");
+    // 新 profile 已经有自己的空集合（开过一次），或还没有。
+    try_g4(d.h, Q, "identity", json!({})).unwrap();
+    try_g4(d.h, Q, "cache_config_set", json!({"caches": cfg()})).unwrap();
+    import_path(d.h, Q, &path, ask).unwrap();
+    assert_eq!(digest(d.h, Q), v["digest"].as_str().unwrap());
+    assert_eq!(digest(d.h, P), now);
+    assert_eq!(text(&mut d, N3), None);
+    // 两个 profile 之后互不相干：新的那个不会又被请去跟现在这份。
+    let s = run(d.h, "collection_rebuild_state", T1, json!({"profile": Q}));
+    assert!(
+        s["turnedAway"]
+            .as_array()
+            .unwrap()
+            .contains(&v["collection"]),
+        "{s}"
+    );
+}
+
+/// 备份里写的笔记数不把暂存 / 保留的副本算进去。
+#[test]
+fn staged_and_kept_copies_are_not_counted_as_notes() {
+    let d = device("rbnc");
+    let count = || run(d.h, "read_lib", T1, json!({"q": "user_note_count"}))["n"].clone();
+    let before = count();
+    let v = begin_ok(d.h, T1 + 4);
+    assert_eq!(count(), before);
+    switch_ok(d.h, T1 + 5, &v["digest"]);
+    assert_eq!(count(), before);
 }

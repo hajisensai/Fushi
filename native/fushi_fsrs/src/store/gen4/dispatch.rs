@@ -349,6 +349,7 @@ fn run(
         }
         "collection_merge" => {
             let v = write_binding(c, |t| cmd::collection_merge::collection_merge(t, req))?;
+            cmd::collection_rebuild::sweep(c)?;
             for k in ["from", "into"] {
                 if let Some(p) = req.get(k).and_then(Value::as_str) {
                     c.refresh_invalidate(p);
@@ -359,6 +360,7 @@ fn run(
         // 半截并入的收尾：`from` 的集合并进 `to`（可能改绑 `to`），两边按刷新键记的缓存整份作废。
         "profile_merge_commit" => {
             let v = write_binding(c, |t| cmd::profile_data::profile_merge_commit(t, req))?;
+            cmd::collection_rebuild::sweep(c)?;
             for k in ["from", "to"] {
                 if let Some(p) = req.get(k).and_then(Value::as_str) {
                     c.refresh_invalidate(p);
@@ -602,7 +604,9 @@ fn run(
         "collection_rebuild_begin" => cmd::collection_rebuild::begin(c, profile, req)?,
         "collection_rebuild_check" => cmd::collection_rebuild::check(c, profile, req)?,
         "collection_rebuild_receive" => {
-            c.write(|t| cmd::collection_rebuild::receive(t, profile, req))?
+            let v = c.write(|t| cmd::collection_rebuild::receive(t, profile, req))?;
+            cmd::collection_rebuild::sweep(c)?;
+            v
         }
         "collection_rebuild_sign" => {
             c.read(|t| cmd::collection_rebuild::sign(t, profile, req))?
@@ -617,9 +621,19 @@ fn run(
         "collection_content" => read_col(c, profile, |t, col| {
             cmd::collection_rebuild::content(t, col, req)
         })?,
-        "collection_rebuild_abort" => c.write(|t| cmd::collection_rebuild::abort(t, profile))?,
+        "collection_rebuild_abort" => {
+            let v = c.write(|t| cmd::collection_rebuild::abort(t, profile))?;
+            cmd::collection_rebuild::sweep(c)?;
+            v
+        }
         "collection_rebuild_discard" => {
-            c.write(|t| cmd::collection_rebuild::discard(t, profile, req))?
+            let v = c.write(|t| cmd::collection_rebuild::discard(t, profile, req))?;
+            cmd::collection_rebuild::sweep(c)?;
+            v
+        }
+        "collection_rebuild_sweep" => {
+            cmd::collection_rebuild::sweep(c)?;
+            json!({})
         }
         "collection_rebuild_switch" | "collection_rebuild_revert" => {
             let mut v = write_binding(c, |t| {
@@ -631,6 +645,7 @@ fn run(
             })?;
             let tally = Tally::take(&mut v);
             c.refresh_note(profile, tally, true);
+            cmd::collection_rebuild::sweep(c)?;
             v
         }
         // ------------------------------------------------------------ profile 数据（cmd/profile_data.rs）
@@ -638,6 +653,7 @@ fn run(
         "profile_purge" => {
             let v = c.write(|t| cmd::profile_data::profile_purge(t, profile, req))?;
             c.refresh_invalidate(profile);
+            cmd::collection_rebuild::sweep(c)?;
             v
         }
         // ------------------------------------------------------------ 导入 / 导出（cmd/fushisrs.rs）

@@ -74,7 +74,7 @@ use std::collections::BTreeSet;
 
 use rusqlite::params;
 
-use super::cmd::collection_rebuild::{is_rebuilt_dir, refuse_join};
+use super::cmd::collection_rebuild::{Joining, is_rebuilt_dir, refuse_join};
 use super::derive::{Index, Settled};
 use super::discard::{discard_collection, disposable};
 use super::ingest::{Settle, ingest_settle};
@@ -392,7 +392,7 @@ impl Truth<'_> {
                     "gen4 identity: collection {col} is already bound to {into_collection}"
                 ));
             }
-            refuse_join(t, Some(&before.dir), false, into_collection, into_dir)?;
+            refuse_join(t, Joining::Held(&before.dir), into_collection, into_dir)?;
             if direction(&before, into_collection, into_dir)? == Ordering::Less {
                 return Err(format!(
                     "gen4 identity: {} sorts before {into_dir}, so {into_collection} joins this \
@@ -462,7 +462,7 @@ pub fn adopt_foreign(
                     foreign.collection, o.profile
                 ));
             }
-            refuse_join(t, None, false, &foreign.collection, &foreign.dir)?;
+            refuse_join(t, Joining::Fresh, &foreign.collection, &foreign.dir)?;
             if !confirmed {
                 return Ok(AdoptOutcome::NeedsConfirm);
             }
@@ -508,8 +508,11 @@ pub fn adopt_foreign(
         let empty = disposable(t, col)?;
         refuse_join(
             t,
-            Some(&before.dir),
-            empty,
+            if empty {
+                Joining::Empty(&before.dir)
+            } else {
+                Joining::Held(&before.dir)
+            },
             &foreign.collection,
             &foreign.dir,
         )?;
@@ -631,7 +634,7 @@ pub fn absorb_foreign(
             ));
         }
         // 用户在本机明确点的「并进共享库」（`cmd/collection_merge.rs`）与半截并入的收尾：两代之间也可以，但被取代的不行。
-        refuse_join(t, None, false, &foreign.collection, &foreign.dir)?;
+        refuse_join(t, Joining::Merge, &foreign.collection, &foreign.dir)?;
         let (op, chain, join) = absorb(t, &mut ix, &before, foreign, now)?;
         let settled = ingest_settle(t, &mut ix, col, Settle::Incremental)?;
         let binding = binding_or_err(t, col)?;

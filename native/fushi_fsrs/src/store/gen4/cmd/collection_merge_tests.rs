@@ -325,7 +325,7 @@ fn a_merge_takes_the_kept_libraries_of_the_merged_one_along() {
         B,
         "collection_rebuild_discard",
         T1 + 130_001,
-        json!({}),
+        json!({"collections": [v["source"]]}),
         &[],
     );
     assert_eq!(r["discarded"], json!([v["source"]]), "{r}");

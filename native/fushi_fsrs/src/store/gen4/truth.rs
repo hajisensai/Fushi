@@ -938,6 +938,19 @@ impl<'c> Truth<'c> {
         })
     }
 
+    /// 要丢掉的集合 [col] 摘走：改挂到系统 uid [grave] 名下、换一个谁都不认识的集合标识（原来的标识马上可能又要绑）。
+    pub(super) fn bury(&self, col: i64, grave: &str) -> Result<(), String> {
+        self.reassign(col, grave)?;
+        self.write(|| {
+            self.conn
+                .prepare_cached("UPDATE collections SET collection = randomblob(16) WHERE col = ?1")
+                .map_err(sql)?
+                .execute([col])
+                .map_err(sql)?;
+            Ok(())
+        })
+    }
+
     /// 把盐集合的缓存写成 [salts]。返回有没有变。调用方只有一处：派生层算完「受信作者的带盐操作之并」之后。
     pub fn set_salts(&self, col: i64, salts: &BTreeSet<String>) -> Result<bool, String> {
         self.write(|| {

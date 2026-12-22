@@ -308,7 +308,12 @@ fn rebuild_scale_library() {
                 r.0
             })
         });
-        step("discard", &|| core.write(|t| cr::discard(t, P, &json!({}))));
+        let gone = |id: &serde_json::Value| {
+            core.write(|t| cr::discard(t, P, &json!({"collections": [id]})))?;
+            cr::sweep(&core)?;
+            Ok(json!({}))
+        };
+        step("discard", &|| gone(&v["source"]));
         core.close();
     }
     let _ = std::fs::remove_dir_all(&root);
