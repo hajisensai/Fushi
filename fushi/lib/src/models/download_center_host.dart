@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:fushi_engine/media/video/organize/video_filename_organize_service.dart';
 import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
 import 'package:fushi_engine/foundation/installation_id.dart';
 import 'package:fushi/src/media/downloads/video_download_keep_alive.dart';
@@ -70,7 +69,7 @@ import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dar
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/media/video/organize/video_filename_organize_service.dart'
-    show VideoFilenameOrganizeService;
+    show VideoFilenameOrganizeService, VideoFilenameTorrentPort;
 import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart';
 import 'package:fushi/src/sync/app_download_host.dart';
