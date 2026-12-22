@@ -15,6 +15,7 @@ import 'package:fushi/src/lookup/popup_bridge_manifest.dart';
 import 'package:fushi/src/pages/implementations/dict_style_preview.dart';
 
 import '../helpers/dart_decl_ast.dart';
+import '../helpers/source_guard.dart';
 
 void main() {
   test('popup toc / in-content search (executes popup.js via node)', () async {
@@ -144,8 +145,7 @@ void main() {
       // sticky 的偏移不看 transform：卡片一旦改回 translate 摆位，标题就被推下整个
       // scrollTop 盖住正文。真实几何由 popup_multicol_sticky_chrome_test 覆盖。
       final String js = File('assets/popup/popup.js').readAsStringSync();
-      final int at = js.indexOf('function layoutMasonry(');
-      final String layout = js.substring(at, js.indexOf('\n}\n', at));
+      final String layout = methodBody(js, 'function layoutMasonry(');
       expect(layout, isNot(contains('translate(')));
       expect(layout, contains("setStyleIfChanged(item, 'top', `"));
       expect(

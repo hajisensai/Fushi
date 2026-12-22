@@ -121,7 +121,7 @@ class _ExitConfirmDialogState extends State<_ExitConfirmDialog> {
         title: Text(t.exit_guard_title),
         scrollable: true,
         content: FushiAnimatedSize(
-          duration: FushiMotion.medium,
+          duration: fushiMotionDuration(context, FushiMotion.medium),
           curve: FushiMotion.standard,
           alignment: AlignmentDirectional.topStart,
           child: Column(

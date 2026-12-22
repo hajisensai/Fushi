@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 
+import '../helpers/dart_decl_ast.dart';
+
 /// Android 截屏识字的原生接线守卫（本仓 CI 不跑 Android JVM 单测，这里按源码钉住）：
 ///
 /// - 「保持截屏会话」（反馈 9bdhVTgq3A / LHyeNKyYjH）：发起时先试保持着的会话，命中就
@@ -259,11 +261,20 @@ void main() {
         mixin,
         contains('if (!_mixinPrefs.screenOcrCardImage) return null;'),
       );
-      expect(
-        'coverPath: coverPath,'.allMatches(mixin).length,
-        2,
-        reason: '制卡与覆写都带图',
+      final DartSource mixinSource = DartSource.file(
+        'lib/src/pages/implementations/dictionary_page_mixin.dart',
       );
+      for (final String fn in <String>[
+        '_cardMiningContext',
+        '_mineEntryWithCover',
+        '_updateEntryWithCover',
+      ]) {
+        expect(
+          mixinSource.bodyCode(fn),
+          contains('coverPath: coverPath,'),
+          reason: '$fn：制卡与覆写都带图',
+        );
+      }
       expect(
         File(
           'lib/src/pages/implementations/popup_dictionary_page.dart',

@@ -1104,11 +1104,7 @@ class MangaAudioWorkbenchView extends StatelessWidget {
             ? t.manga_audio_stale
             : null,
       MangaAudioWorkbenchStep.voices => _audioStepNotice(s),
-      MangaAudioWorkbenchStep.render =>
-        _audioStepNotice(s) ??
-            (s.unscriptedPages > 0
-                ? t.manga_audio_unscripted_pages(n: s.unscriptedPages)
-                : null),
+      MangaAudioWorkbenchStep.render => _audioStepNotice(s),
     };
     if (message == null) return const <Widget>[];
     return <Widget>[
@@ -1120,12 +1116,19 @@ class MangaAudioWorkbenchView extends StatelessWidget {
     ];
   }
 
-  /// 生成一步：上次任务失败（含因某个声音一直失败而停下）与成品里的静音占位，各带按
-  /// 声音的来由；有静音占位时给「打开制作台」去补回。
+  /// 生成一步：有字却没进演出稿的页（生成了也不会念）、上次任务失败（含因某个声音一直
+  /// 失败而停下）与成品里的静音占位，后两样各带按声音的来由；有静音占位时给「打开制作台」
+  /// 去补回。几样可以同时成立，各占一条。
   List<Widget> _renderNotices() {
     final MangaAudioWorkbenchSnapshot s = snapshot;
     final TtsRenderJob? last = job;
     return <Widget>[
+      if (s.unscriptedPages > 0)
+        FushiInlineNotice(
+          key: const ValueKey<String>('$keyPrefix-notice-render'),
+          severity: FushiNoticeSeverity.warning,
+          message: t.manga_audio_unscripted_pages(n: s.unscriptedPages),
+        ),
       if (last != null && last.status == TtsRenderJobStatus.failed)
         FushiInlineNotice(
           key: const ValueKey<String>('$keyPrefix-render-failed'),

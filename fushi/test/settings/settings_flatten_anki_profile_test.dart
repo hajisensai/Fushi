@@ -239,6 +239,8 @@ void main() {
       'card_creation.tags',
       'card_creation.configuration',
       'models.section.tts',
+      // 例句声音（反馈 GcPCDbTp6W）：没有原声的内容制卡时才用上。
+      'models.section.tts_sentence',
     ]);
     expect(
       cardCreation.sections
