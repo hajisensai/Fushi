@@ -2,7 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/media/online/online_source_exception.dart';
 import 'package:fushi_compute/fushi_compute.dart' show FfcImageFormat;
 import 'package:fushi_engine/media/image_kernels.dart';
 import 'package:fushi_engine/media/manga/import/image_size_probe.dart'

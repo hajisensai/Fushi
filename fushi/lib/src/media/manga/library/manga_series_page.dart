@@ -6,8 +6,6 @@ import 'package:fushi/src/media/kavita/kavita_manga_sync.dart';
 import 'package:fushi/src/media/kavita/kavita_api_registry.dart';
 import 'package:fushi/src/media/kavita/kavita_server_config.dart';
 import 'package:fushi/src/media/downloads/download_source_method.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_cloudflare_action.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_web_login_page.dart';
 import 'package:drift/drift.dart'
     show ResultSetImplementation, TableUpdateQuery;
 import 'package:flutter/foundation.dart' show mapEquals, setEquals;
@@ -109,6 +107,7 @@ import 'package:fushi/src/media/links/media_links_section.dart'
     show MediaLinksSection;
 import 'package:fushi/src/media/tracking/book_tracking_dialog.dart';
 import 'package:fushi/src/media/tracking/tracking_series_card_open.dart';
+import 'package:fushi/src/media/manga/library/online_manga_challenge_action.dart';
 
 /// 作品页要显示**哪一部**作品。
 ///
@@ -333,9 +332,9 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
     bookKey,
   );
 
-  Widget _challengeAction(Object? error) => MihonCloudflareAction(
-    runtime: switch (_adapter) {
-      MihonLibraryAdapter(:final manager) => manager.runtime,
+  Widget _challengeAction(Object? error) => OnlineMangaChallengeAction(
+    solver: switch (_adapter) {
+      final OnlineMangaChallengeSolver solver => solver,
       _ => null,
     },
     error: error,
@@ -1080,12 +1079,9 @@ class _MangaSeriesPageState extends ConsumerState<MangaSeriesPage>
   }
 
   Future<void> _loginToSource(OnlineMangaLoginTarget target) async {
-    final bool saved = await openMihonWebLogin(
-      context,
-      runtime: target.runtime,
-      sourceName: target.sourceName,
-      baseUrl: target.baseUrl,
-    );
+    final Object? adapter = _adapter;
+    if (adapter is! OnlineMangaLoginCapable) return;
+    final bool saved = await adapter.logIn(context, target);
     if (!mounted || !saved) return;
     FushiToast.show(msg: t.mihon_source_login_saved);
     // 登录态变了，章节的锁位跟着变：立刻从源重取，用户不用自己想到去点刷新。

@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_cloudflare_action.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 
@@ -37,9 +36,10 @@ class MangaCoverFailure extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final bool cloudflare =
-        runtime is ChallengeMihonRuntime &&
-        mihonCloudflareChallenge(error) != null;
+    final bool cloudflare = MihonCloudflareAction.shows(
+      runtime: runtime,
+      error: error,
+    );
     final Widget action = cloudflare
         ? MihonCloudflareAction(
             runtime: runtime,

@@ -243,7 +243,7 @@ void main() {
         contains(
           'builder:(BuildContextcontext,Widgetnavigation)=>'
           'builtInDiscover?Consumer(builder:(BuildContextcontext,WidgetRefref,Widget?_)=>'
-          'MangaDiscoveryPage(',
+          'mihonPagesFeature.required.mangaDiscovery(',
         ),
         reason: '漫画「发现」（AniList 榜单 / 来源热门 / mokuro.moe）只在合规门开时构建。',
       );
@@ -883,7 +883,7 @@ void main() {
           ),
           contains(
             'OnlineSourceKind.manga||'
-            'OnlineSourceKind.anime=>MihonRuntimeFactory.isSupported,',
+            'OnlineSourceKind.anime=>mihonFeature.orNull?.hostSupported??false,',
           ),
         ),
       );
@@ -900,7 +900,7 @@ void main() {
       expect(
         sources,
         contains(
-          'MihonManager?get_animeManager=>'
+          'MihonExtensionHost?get_animeManager=>'
           'OnlineSourceKind.anime.isAvailable?_appModel.onlineSourcesHost.animeMihonManager:null;',
         ),
         reason: '浏览页取 animeMihonManager（仓库 / 扩展 / 在线源）必须挂在这个门后。',
@@ -914,7 +914,7 @@ void main() {
       );
       expect(
         sources,
-        contains('finalMihonManagermanager=>_videoSlivers(manager),'),
+        contains('finalMihonExtensionHostmanager=>_videoSlivers(manager),'),
         reason: '三段的 sliver 只在拿到 manager 时才进树，门失效时整段不出现。',
       );
       expect(
@@ -935,8 +935,7 @@ void main() {
       const String gate =
           'if(!OnlineSourceKind.anime.isAvailable){'
           'throwconstAnimeSourceLaunchUnavailable(';
-      const String use =
-          'manager:appModel.onlineSourcesHost.animeMihonManager,';
+      const String use = 'host:appModel.onlineSourcesHost.animeMihonManager,';
       expect(page, contains(gate));
       expect(page, contains(use));
       expect(
@@ -950,7 +949,7 @@ void main() {
       expect(
         page.substring(gateAt, useAt),
         allOf(
-          contains('launch=awaitbuildAnimeSourceLaunch('),
+          contains('launch=awaitmihonFeature.required.reopenAnimeBook('),
           isNot(contains('}catch(')),
         ),
         reason: '门与取用在同一个 try 里紧挨着：门不过就不会走到取用。',

@@ -21,10 +21,7 @@ import 'package:fushi/src/media/manga/kavita/kavita_library_adapter.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
 import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_runtime_factory.dart';
+import 'package:fushi/src/media/online/host/mihon_media_kind.dart';
 import 'package:fushi/src/media/manga/web/web_comic_runtime_adapter.dart';
 import 'package:fushi/src/media/online/host/online_host_usage.dart';
 import 'package:fushi/src/media/online/host/online_source_host.dart';
@@ -39,6 +36,7 @@ import 'package:fushi/src/sync/remote_library_cache.dart';
 import 'package:fushi/src/updates/update_check_scheduler.dart';
 import 'package:fushi/src/updates/update_feed_service.dart';
 import 'package:fushi/src/updates/update_probes.dart';
+import 'package:fushi/src/restricted/mihon_feature.dart';
 
 /// [OnlineSourcesHost] 对宿主（AppModel）的最小接口：每次用到时现读当前这一代的连接、偏好与
 /// 生命周期（不在构造时绑定某一代）。
@@ -75,7 +73,7 @@ abstract interface class OnlineSourcesContext {
   /// [animeManager] 是已建的视频扩展宿主（不标在用），没建 / 平台门外为 null。
   Future<void> probeVideoLibraryUpdates(
     UpdateFeedService feed, {
-    required MihonManager? animeManager,
+    required MihonExtensionHost? animeManager,
   });
 }
 
@@ -117,7 +115,7 @@ class OnlineSourcesHost {
           // 只用已建的那份、不标在用：经 [onlineMangaLibraryService] 会走用户侧
           // 入口 [mihonManager]，后台追更就把 Mihon 运行时判成「在用」，扩展
           // 自动更新被它自己的探针推迟（扩展探针在启动时为自动更新建过宿主时）。
-          final MihonManager? manager = _mihonManagerSlot.peekUnmarked;
+          final MihonExtensionHost? manager = _mihonManagerSlot.peekUnmarked;
           if (manager == null) return;
           await runOnlineMangaUpdateProbe(
             database: _database,
@@ -143,34 +141,34 @@ class OnlineSourcesHost {
   ///
   /// 槽位只在字段初始化里构造（守卫 online_source_host_guard_test 判）：不留可调用
   /// 的槽位工厂，否则任何成员都能经工厂现建一个槽位再 obtain，多建一份宿主。
-  late final OnlineHostSlot<MihonManager> _mihonManagerSlot =
-      OnlineHostSlot<MihonManager>(
+  late final OnlineHostSlot<MihonExtensionHost> _mihonManagerSlot =
+      OnlineHostSlot<MihonExtensionHost>(
         label: 'mihonManager',
         runtime: OnlineHostRuntime.mihon,
         usage: _onlineHostUsage,
         scope: () => _context.databaseOwnerScope,
-        create: () => _createMihonManager(MihonMediaKind.manga),
-        close: (MihonManager manager) => manager.dispose(),
+        create: () => _createMihonHost(MihonMediaKind.manga),
+        close: (MihonExtensionHost manager) => manager.dispose(),
       );
 
   /// 用户侧取漫画扩展宿主（取即标 Mihon 运行时在用，见 [OnlineHostSlot.obtain]）。
-  MihonManager get mihonManager => _mihonManagerSlot.obtain();
+  MihonExtensionHost get mihonManager => _mihonManagerSlot.obtain();
 
   /// 视频（Aniyomi）扩展的 manager：与 [mihonManager] 共用同一个运行时，只是
   /// 三张扩展表按 `media_kind` 分片、默认仓库不同、根目录不同（`mihon_anime/`，
   /// 扩展 APK / 暂存 / 封面缓存各自独立，删一边的缓存不波及另一边）。
-  late final OnlineHostSlot<MihonManager> _animeMihonManagerSlot =
-      OnlineHostSlot<MihonManager>(
+  late final OnlineHostSlot<MihonExtensionHost> _animeMihonManagerSlot =
+      OnlineHostSlot<MihonExtensionHost>(
         label: 'animeMihonManager',
         runtime: OnlineHostRuntime.mihon,
         usage: _onlineHostUsage,
         scope: () => _context.databaseOwnerScope,
-        create: () => _createMihonManager(MihonMediaKind.anime),
-        close: (MihonManager manager) => manager.dispose(),
+        create: () => _createMihonHost(MihonMediaKind.anime),
+        close: (MihonExtensionHost manager) => manager.dispose(),
       );
 
   /// 用户侧取视频扩展宿主（取即标 Mihon 运行时在用）。
-  MihonManager get animeMihonManager => _animeMihonManagerSlot.obtain();
+  MihonExtensionHost get animeMihonManager => _animeMihonManagerSlot.obtain();
 
   /// 视频收藏「跳回原处」解析器（`resolveFavoriteVideoOrigin`）的真实来源：收藏夹 /
   /// 首页「收藏句子」与手机遥控跳收藏（原生 / 网页播放页）共用这一处装配。在线源的
@@ -213,7 +211,9 @@ class OnlineSourcesHost {
 
   /// 为后台检查新建的 Mihon 宿主：构造时已经起了 initialise（读库 + 拉索引），
   /// 等它完成再比版本，否则 installed 还是空表。
-  static Future<bool> _prepareMihonForUpdateCheck(MihonManager manager) async {
+  static Future<bool> _prepareMihonForUpdateCheck(
+    MihonExtensionHost manager,
+  ) async {
     await manager.initialise();
     return true;
   }
@@ -289,22 +289,23 @@ class OnlineSourcesHost {
   /// `ownsRuntime: false` 构造，退出时的 sidecar 关闭由 [_mihonRuntimeExitShutdown]
   /// 登记一次，[dispose] 也只关一次。数据目录沿用漫画那份 `mihon/`（sidecar 的
   /// 偏好 / 日志 / cookie 真值都在那下面，改路径等于让存量用户重新登录源站）。
-  MihonRuntime? _mihonRuntime;
+  MihonRuntimeHandle? _mihonRuntime;
   ExitFlushCallback? _mihonRuntimeExitShutdown;
   Future<void>? _mihonRuntimeShutdown;
-  MihonRuntime get _sharedMihonRuntime {
-    final MihonRuntime? existing = _mihonRuntime;
+  MihonRuntimeHandle get _sharedMihonRuntime {
+    final MihonRuntimeHandle? existing = _mihonRuntime;
     if (existing != null) return existing;
-    if (!MihonRuntimeFactory.isSupported) {
+    final MihonFeature? feature = mihonFeature.orNull;
+    if (feature == null || !feature.hostSupported) {
       throw UnsupportedError(
         'Mihon extensions are unavailable on this platform',
       );
     }
-    final MihonRuntime runtime = MihonRuntimeFactory.create(
+    final MihonRuntimeHandle runtime = feature.createRuntime(
       Directory(AppStorageArea.mihon.pathUnder(_databaseDirectory.path)),
     );
     _mihonRuntime = runtime;
-    if (MihonRuntimeFactory.usesDesktopSidecar) {
+    if (runtime.needsExitShutdown) {
       _mihonRuntimeExitShutdown = ExitFlushRegistry.instance.register(
         _shutdownMihonRuntime,
       );
@@ -315,40 +316,33 @@ class OnlineSourcesHost {
   Future<void> _shutdownMihonRuntime() => _mihonRuntimeShutdown ??=
       _mihonRuntime?.dispose() ?? Future<void>.value();
 
-  MihonManager _createMihonManager(MihonMediaKind kind) {
-    final MihonRuntime runtime = _sharedMihonRuntime;
-    final Directory root = Directory(
-      switch (kind) {
-        MihonMediaKind.manga => AppStorageArea.mihon,
-        MihonMediaKind.anime => AppStorageArea.mihonAnime,
-      }.pathUnder(_databaseDirectory.path),
-    );
-    final MihonManager manager = MihonManager(
-      database: _database,
-      rootDirectory: root,
-      runtime: runtime,
+  MihonExtensionHost _createMihonHost(MihonMediaKind kind) {
+    // 先取运行时：没有扩展宿主的构建 / 平台在这里就抛 UnsupportedError。
+    final MihonRuntimeHandle runtime = _sharedMihonRuntime;
+    return mihonFeature.required.createHost(
       kind: kind,
-      ownsRuntime: false,
+      database: _database,
+      rootDirectory: Directory(
+        switch (kind) {
+          MihonMediaKind.manga => AppStorageArea.mihon,
+          MihonMediaKind.anime => AppStorageArea.mihonAnime,
+        }.pathUnder(_databaseDirectory.path),
+      ),
+      runtime: runtime,
       coverCacheMaxAge: Duration(days: _prefsRepo.mangaCoverCacheMaxAgeDays),
-      // 扩展仓库不内置（2026-10-09）：新装为空，由用户自己添加。
-      // 只有真实 app 去拉扩展的公开下载量（一次 5 MB 量级的 GitHub API
-      // 请求）；单测构造的 manager 一律不碰外网。
-      fetchDownloadCounts: true,
     );
-    unawaited(manager.initialise());
-    return manager;
   }
 
   /// 改「封面缓存保留天数」：写偏好，并同步到已建的 Mihon 宿主。只改已建的实例、不建不
   /// 标在用（改偏好不算在用在线源）。
   Future<void> setMangaCoverCacheMaxAgeDays(int value) async {
     await _prefsRepo.setMangaCoverCacheMaxAgeDays(value);
-    for (final OnlineHostSlot<MihonManager> slot
-        in <OnlineHostSlot<MihonManager>>[
+    for (final OnlineHostSlot<MihonExtensionHost> slot
+        in <OnlineHostSlot<MihonExtensionHost>>[
           _mihonManagerSlot,
           _animeMihonManagerSlot,
         ]) {
-      slot.peekUnmarked?.coverCache.maxAge = Duration(
+      slot.peekUnmarked?.coverCacheMaxAge = Duration(
         days: _prefsRepo.mangaCoverCacheMaxAgeDays,
       );
     }
@@ -387,11 +381,11 @@ class OnlineSourcesHost {
 
   /// 在 [manager] 上的 Mihon 书架服务。用户侧经 [onlineMangaLibraryService] 取
   /// （取宿主即标在用）；后台追更探针传已建的那份（不标在用）。
-  OnlineMangaLibraryService _mihonLibraryService(MihonManager manager) =>
+  OnlineMangaLibraryService _mihonLibraryService(MihonExtensionHost manager) =>
       OnlineMangaLibraryService(
         database: manager.database,
         rootDirectory: manager.rootDirectory,
-        adapter: MihonLibraryAdapter(manager),
+        adapter: manager.libraryAdapter,
         updateFeed: _context.appUpdates.feed,
         autoDownload: _enqueueSubscribedMangaChapters,
       );
@@ -414,7 +408,7 @@ class OnlineSourcesHost {
   /// [mihon] 只在 Mihon 分支里调，其余运行时不碰它。
   OnlineMangaLibraryService _onlineMangaLibraryServiceOn(
     OnlineMangaRuntimeKind runtime, {
-    required MihonManager Function() mihon,
+    required MihonExtensionHost Function() mihon,
   }) {
     switch (runtime) {
       case OnlineMangaRuntimeKind.mihon:

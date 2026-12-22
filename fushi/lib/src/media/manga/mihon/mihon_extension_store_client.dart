@@ -6,7 +6,7 @@ import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/media/online/online_source_exception.dart';
 import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi/src/utils/net/extension_artifact_fetch.dart';
 import 'package:fushi/src/utils/net/github_mirrors.dart';

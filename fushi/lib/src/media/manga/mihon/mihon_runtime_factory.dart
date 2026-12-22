@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:fushi/src/media/manga/mihon/android_mihon_runtime.dart';
 import 'package:fushi/src/media/manga/mihon/desktop_mihon_runtime.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/media/online/online_source_exception.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_runtime.dart';
 
 abstract final class MihonRuntimeFactory {

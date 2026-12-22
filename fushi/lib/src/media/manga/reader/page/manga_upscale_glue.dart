@@ -15,8 +15,8 @@ import 'dart:typed_data';
 
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/manga/mihon/manga_page_provider.dart';
-import 'package:fushi/src/media/manga/mihon/online_manga_reader_session.dart';
+import 'package:fushi/src/media/manga/reader/manga_page_provider.dart';
+import 'package:fushi/src/media/manga/reader/online_manga_reader_session.dart';
 import 'package:fushi/src/media/manga/reader/manga_page_fit.dart'
     show mangaTextBoxesOf;
 import 'package:fushi/src/media/manga/reader/manga_resource_url.dart';

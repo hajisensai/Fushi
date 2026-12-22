@@ -16,7 +16,7 @@
 /// 状态——下载已经成功，OCR 失败是另一件事。
 ///
 /// **mokuro.moe 整卷**（阶段 C，设计稿 §4）：`kind = mokuro_volume` 的任务由同一个
-/// worker 调既有 [MokuroMoeVolumeDownloader]（`.part` 续传 / 原子 rename / 解包 /
+/// worker 调既有 [MokuroVolumeDownloader]（`.part` 续传 / 原子 rename / 解包 /
 /// `importFromMokuroPath` 落库语义原样）。`pages_done / pages_total` **只记页**
 /// （导入阶段）；CBZ 阶段的字节进度是瞬态，只存在内存 [MangaDownloadService]
 /// 的传输进度里，由 [MangaDownloadService.progressOf] 统一成带单位的
@@ -54,11 +54,10 @@ import 'package:fushi/src/media/manga/download/manga_download_page_ledger.dart';
 import 'package:fushi/src/media/manga/download/manga_download_sidecar.dart';
 import 'package:fushi/src/media/manga/download/online_manga_download_gate.dart';
 import 'package:fushi/src/media/manga/manga_json_writeback.dart';
-import 'package:fushi/src/media/manga/mihon/manga_page_files.dart';
-import 'package:fushi/src/media/manga/mihon/manga_page_provider.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart'
-    show MihonCloudflareChallengeException;
-import 'package:fushi/src/media/manga/online/mokuro_moe_volume_downloader.dart';
+import 'package:fushi/src/media/manga/reader/manga_page_files.dart';
+import 'package:fushi/src/media/manga/reader/manga_page_provider.dart';
+import 'package:fushi/src/media/online/online_source_exception.dart';
+import 'package:fushi/src/media/manga/download/mokuro_volume_download.dart';
 import 'package:fushi/src/platform/mobile/android_download_keep_alive.dart';
 import 'package:fushi/src/platform/mobile/download_keep_alive_hub.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -89,9 +88,9 @@ String? mokuroMoeSeriesNameOf(String bookKey) =>
     ? bookKey.substring(kMokuroMoeBookKeyPrefix.length)
     : null;
 
-/// 生产用 [MokuroMoeVolumeDownloader] 的构造口（一个下载器只跑一次 run）；
+/// 生产用 [MokuroVolumeDownloader] 的构造口（一个下载器只跑一次 run）；
 /// 测试注入假下载器。
-typedef MokuroMoeVolumeDownloaderFactory = MokuroMoeVolumeDownloader Function();
+typedef MokuroVolumeDownloaderFactory = MokuroVolumeDownloader Function();
 
 /// 一个任务当前的进度，带单位：页（章节取页 / 卷导入）或字节（mokuro CBZ 下载）。
 ///
@@ -392,10 +391,10 @@ class _PageTableChanged implements Exception {
 const int _kMaxPageTableRounds = 3;
 
 /// 一条因 Cloudflare 挑战失败的任务留下的解题材料：挑战本身（URL / User-Agent）
-/// 与解它的运行时。只在内存：重启后挑战多半已过期，行上照旧只有「重试」，重试
+/// 与解它的适配器。只在内存：重启后挑战多半已过期，行上照旧只有「重试」，重试
 /// 再撞上挑战时会重新留一份。
 typedef MangaDownloadCloudflareChallenge = ({
-  Object runtime,
+  OnlineMangaChallengeSolver solver,
   MihonCloudflareChallengeException challenge,
 });
 
@@ -406,7 +405,7 @@ class MangaDownloadService {
     serviceFor,
     MangaDownloadOcrHook? onChapterDownloaded,
     MangaDownloadSidecarFetcher? sidecarFetcher,
-    MokuroMoeVolumeDownloaderFactory? mokuroDownloader,
+    MokuroVolumeDownloaderFactory? mokuroDownloader,
     DateTime Function()? clock,
     Future<void> Function(Duration duration)? wait,
     DownloadKeepAlive? keepAlive,
@@ -427,7 +426,7 @@ class MangaDownloadService {
   _serviceFor;
   final MangaDownloadOcrHook? _onChapterDownloaded;
   final MangaDownloadSidecarFetcher? _sidecarFetcher;
-  final MokuroMoeVolumeDownloaderFactory? _mokuroDownloader;
+  final MokuroVolumeDownloaderFactory? _mokuroDownloader;
   final DateTime Function() _clock;
   final Future<void> Function(Duration duration) _wait;
 
@@ -564,7 +563,7 @@ class MangaDownloadService {
   }
 
   /// [job] 若因 Cloudflare 挑战失败且运行时能解，给出解题材料（= 下载中心这一
-  /// 行给不给「验证」，判据同作品页的验证按钮 [canSolveMihonCloudflare]）。
+  /// 行给不给「验证」，判据同作品页的验证按钮 [OnlineMangaChallengeSolver.canSolveChallenge]）。
   MangaDownloadCloudflareChallenge? cloudflareChallengeOf(
     MangaDownloadJobRow job,
   ) {
@@ -603,17 +602,17 @@ class MangaDownloadService {
   Future<bool> _solveCloudflareAndRetry(
     MangaDownloadCloudflareChallenge record,
   ) async {
-    final bool solved = await solveMihonCloudflare(
-      runtime: record.runtime,
-      error: record.challenge,
-    );
+    final bool solved = await record.solver.solveChallenge(record.challenge);
     if (!solved) return false;
     final String host = record.challenge.url.host;
     final List<String> sameSite = <String>[
       for (final MapEntry<String, MangaDownloadCloudflareChallenge> entry
           in _cloudflare.entries)
         if (entry.value.challenge.url.host == host &&
-            identical(entry.value.runtime, record.runtime))
+            identical(
+              entry.value.solver.challengeRuntime,
+              record.solver.challengeRuntime,
+            ))
           entry.key,
     ];
     for (final String jobId in sameSite) {
@@ -637,13 +636,9 @@ class MangaDownloadService {
       job.runtime,
     );
     if (kind == null) return;
-    final Object? runtime;
+    final OnlineMangaRuntimeAdapter adapter;
     try {
-      runtime = switch (_serviceFor(kind).adapter) {
-        OnlineMangaChallengeSolver(:final Object challengeRuntime) =>
-          challengeRuntime,
-        _ => null,
-      };
+      adapter = _serviceFor(kind).adapter;
     } on Object catch (resolveError, stack) {
       ErrorLogService.instance.log(
         'MangaDownloadService.cloudflareRuntime ${job.jobId}',
@@ -652,11 +647,13 @@ class MangaDownloadService {
       );
       return;
     }
-    if (runtime == null ||
-        !canSolveMihonCloudflare(runtime: runtime, error: challenge)) {
+    // 能力接口与适配器契约不在同一继承链上，按 Object 判才能提升类型。
+    final Object solver = adapter;
+    if (solver is! OnlineMangaChallengeSolver ||
+        !solver.canSolveChallenge(challenge)) {
       return;
     }
-    _cloudflare[job.jobId] = (runtime: runtime, challenge: challenge);
+    _cloudflare[job.jobId] = (solver: solver, challenge: challenge);
   }
 
   Future<List<MangaDownloadJobRow>> listJobs({
@@ -787,7 +784,7 @@ class MangaDownloadService {
         chapterKey: Value<String>(volumeName),
         runtime: const Value<String>(kMokuroMoeDownloadRuntime),
         title: Value<String>(
-          MokuroMoeVolumeDownloader.volumeTitle(seriesName, volumeName),
+          MokuroVolumeTitles.volumeTitle(seriesName, volumeName),
         ),
         chapterTitle: Value<String>(volumeName),
         status: const Value<String>(MangaDownloadJobStatus.queued),
@@ -1533,7 +1530,7 @@ class MangaDownloadService {
     );
   }
 
-  /// mokuro.moe 卷：把 [MokuroMoeVolumeDownloader.run] 的事件流映射到任务行。
+  /// mokuro.moe 卷：把 [MokuroVolumeDownloader.run] 的事件流映射到任务行。
   ///
   /// 进度：CBZ 阶段的字节只进内存 [_transfer]（经 [progressOf] / [watchJobs]
   /// 给 UI），导入阶段的页才落 `pages_done / pages_total`——页列永远是页。开跑先把
@@ -1545,7 +1542,7 @@ class MangaDownloadService {
     MangaDownloadJobRow job,
     _ActiveJob active,
   ) async {
-    final MokuroMoeVolumeDownloaderFactory? factory = _mokuroDownloader;
+    final MokuroVolumeDownloaderFactory? factory = _mokuroDownloader;
     if (factory == null) {
       throw const MangaDownloadPreconditionFailed(
         'No mokuro.moe downloader is wired into this service',
@@ -1565,7 +1562,7 @@ class MangaDownloadService {
       pagesTotal: 0,
       updatedAt: _now,
     );
-    final MokuroMoeVolumeDownloader downloader = factory();
+    final MokuroVolumeDownloader downloader = factory();
     active.abort = downloader.cancel;
     MokuroMoeVolumeDownloadEvent? last;
     final _ProgressWriter progress = _ProgressWriter(
@@ -1774,7 +1771,7 @@ class MangaDownloadService {
     try {
       if (job.kind == MangaDownloadJobKind.mokuroVolume) {
         final String? seriesName = mokuroMoeSeriesNameOf(job.bookKey);
-        final MokuroMoeVolumeDownloaderFactory? factory = _mokuroDownloader;
+        final MokuroVolumeDownloaderFactory? factory = _mokuroDownloader;
         if (seriesName == null || factory == null) return;
         await factory().discardStaging(
           seriesName: seriesName,

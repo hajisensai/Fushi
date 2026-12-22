@@ -32,6 +32,7 @@ import 'package:fushi_audio/fushi_audio.dart' show Bookmark;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:fushi/src/media/online/host/online_sources_section.dart';
 
 import 'helpers/library_fixture.dart';
 import 'helpers/observe_capture.dart';

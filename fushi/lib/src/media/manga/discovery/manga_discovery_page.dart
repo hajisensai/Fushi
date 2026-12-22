@@ -175,7 +175,8 @@ class _MangaDiscoveryPageState extends ConsumerState<MangaDiscoveryPage>
     if (!OnlineSourceKind.manga.isAvailable) return;
     final MihonManager manager = ref
         .read(onlineSourcesHostProvider)
-        .mihonManager;
+        .mihonManager
+        .manager;
     if (identical(manager, _mihonManager)) return;
     _mihonManager = manager;
     listenTo(manager, _managerChanged, slot: #manager);

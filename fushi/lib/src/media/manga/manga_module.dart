@@ -15,7 +15,6 @@ import 'package:fushi/src/media/manga/manga_ocr_background_job.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_dialog.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines.dart';
 import 'package:fushi/src/media/manga/manga_ocr_wizard_engines_assembly.dart';
-import 'package:fushi/src/media/manga/online/mokuro_moe_catalog_dialog.dart';
 import 'package:fushi/src/sync/interconnect_manga_ocr_client.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 
@@ -217,12 +216,4 @@ abstract final class MangaModule {
       ),
     );
   }
-
-  static Future<void> openOnlineCatalog({
-    required BuildContext context,
-    required FushiDatabase db,
-  }) => showAppDialog<void>(
-    context: context,
-    builder: (_) => MokuroMoeCatalogDialog(db: db),
-  );
 }

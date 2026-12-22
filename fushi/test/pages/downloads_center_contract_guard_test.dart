@@ -192,7 +192,7 @@ void main() {
       reason: '书架与游戏必须复用通用生产发现页',
     );
     expect(
-      identifierCall('MangaDiscoveryPage').hasMatch(downloadsStructural),
+      identifierCall('mangaDiscovery').hasMatch(downloadsStructural),
       isTrue,
       reason: '漫画必须复用漫画发现页',
     );
@@ -206,7 +206,7 @@ void main() {
     // dart format 重排一次就恒假——断言的是排版不是行为。
     expect(
       RegExp(
-        r'MangaDiscoveryPage\(\s*embedded:\s*true',
+        r'mihonPagesFeature\.required\.mangaDiscovery\(\s*embedded:\s*true',
       ).hasMatch(downloadsStructural),
       isTrue,
       reason: '漫画发现页必须以 embedded: true 打开（否则它会自带一整套页头/导航）',

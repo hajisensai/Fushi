@@ -20,6 +20,7 @@ import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:path/path.dart' as p;
 import 'package:transparent_image/transparent_image.dart';
+import 'package:fushi/src/media/manga/mihon/mihon_library_adapter.dart';
 
 /// 身份串的分隔符是 NUL。测试里也用 `String.fromCharCode(0)` 而不是源码字面量：
 /// 裸 NUL 会让 git 把 .dart 判成 binary，diff/merge 会静默丢改动。

@@ -21,13 +21,9 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
 import 'package:fushi/src/sync/interconnect_role.dart'
     show authenticatedInterconnectClient;
 import 'package:fushi/src/media/favorites/favorite_video_origin_failure.dart';
-import 'package:fushi/src/media/manga/mihon/mihon_manager.dart';
 import 'package:fushi/src/media/video/media_server/media_server_config.dart';
 import 'package:fushi/src/media/video/media_server/media_server_item_launch.dart';
-import 'package:fushi/src/media/video/online/anime_source_book_spec.dart';
-import 'package:fushi/src/media/video/online/anime_source_launch.dart';
-import 'package:fushi/src/media/video/online/anime_source_video_client.dart'
-    show AnimeSourceVideoClient, kAnimeSourceVideoIdPrefix;
+import 'package:fushi/src/media/video/anime_source_book_spec.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/sync/cloud_remote_video_client.dart';
 import 'package:fushi/src/sync/interconnect_sync_backend.dart';
@@ -38,6 +34,8 @@ import 'package:fushi/src/sync/sync_backend.dart'
     show SyncRemote, SyncBackendType, resolveSyncBackend;
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/media/video/anime_source_launch_errors.dart';
+import 'package:fushi/src/restricted/mihon_feature.dart';
 
 export 'package:fushi/src/media/favorites/favorite_video_origin_failure.dart';
 
@@ -87,7 +85,7 @@ final class FavoriteVideoOriginSources {
   /// 条链）；[cache] 是库页的远端清单缓存（互联 / 云盘的清单命中它就不再问一次）。
   factory FavoriteVideoOriginSources.live({
     required FushiDatabase database,
-    required MihonManager Function() animeManager,
+    required MihonExtensionHost Function() animeManager,
     String? Function()? subtitleLanguage,
     RemoteLibraryCache? cache,
   }) {
@@ -137,16 +135,13 @@ final class FavoriteVideoOriginSources {
       // 合规门 + 运行时平台门：iOS 不带在线源宿主、没有 Mihon 宿主的平台不起
       // 宿主（与播放页重开入库在线行同一判据）。
       onlineSourcesAvailable: OnlineSourceKind.anime.isAvailable,
-      onlineEpisode: (AnimeSourceBookSpec spec, String bookUid) async {
-        final ({AnimeSourceVideoClient client, RemoteVideoInfo info}) launch =
-            await buildAnimeSourceEpisodeLaunch(
-              spec: spec,
-              bookUid: bookUid,
-              manager: animeManager(),
-              subtitleLanguageResolver: subtitleLanguage,
-            );
-        return (client: launch.client, info: launch.info);
-      },
+      onlineEpisode: (AnimeSourceBookSpec spec, String bookUid) =>
+          mihonFeature.required.openAnimeEpisode(
+            host: animeManager(),
+            spec: spec,
+            bookUid: bookUid,
+            subtitleLanguage: subtitleLanguage,
+          ),
     );
   }
 

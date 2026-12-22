@@ -60,7 +60,7 @@ abstract final class OpsGateReads {
       '插件运行时判据接进路由声明的门（`MusicPluginCtlDeps.pluginRuntime` 的唯一来源）',
     ),
     Allowance(
-      'fushi/lib/src/ops/ctl_online_routes.dart',
+      'fushi/lib/src/ops/ctl_playback_routes.dart',
       module,
       1,
       '`navigation` 列出首页此刻有哪些页签',

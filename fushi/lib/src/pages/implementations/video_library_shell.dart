@@ -16,7 +16,6 @@ import 'package:fushi/src/models/app_model.dart'
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/pages/implementations/youtube_subscriptions_page.dart';
 import 'package:fushi/src/pages/implementations/video_library_drop_port.dart';
-import 'package:fushi/src/pages/implementations/browse_online_sources_view.dart';
 import 'package:fushi/src/pages/implementations/home_video_page.dart';
 import 'package:fushi/src/pages/implementations/library_online_sources_view.dart';
 import 'package:fushi/src/pages/implementations/media_library_shell.dart';
@@ -36,6 +35,7 @@ import 'package:fushi/src/pages/implementations/library_layout/library_layout.da
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/components/library_section_tab.dart';
 import 'package:fushi/src/utils/components/section_swipe_navigator.dart';
+import 'package:fushi/src/media/online/host/online_sources_section.dart';
 
 /// 视频专用分区壳。
 ///

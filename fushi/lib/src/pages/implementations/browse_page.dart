@@ -23,7 +23,6 @@ import 'package:fushi/src/media/drag_drop/drop_classification.dart';
 import 'package:fushi/src/media/drag_drop/fushi_file_drop_target.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi_engine/media/torrent/torrent_network_diagnosis.dart';
-import 'package:fushi/src/media/manga/discovery/manga_discovery_page.dart';
 import 'package:fushi/src/media/torrent/torrent_network_issue_banner.dart';
 import 'package:fushi/src/media/downloads/manga_download_tasks_section.dart';
 import 'package:fushi/src/pages/implementations/discovery_manage_sources_action.dart';
@@ -94,6 +93,8 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
 import 'package:fushi/src/utils/fushi_icons.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/media/online/host/online_sources_section.dart';
+import 'package:fushi/src/restricted/mihon_pages_feature.dart';
 part 'browse/apple/apple_browse_layout.part.dart';
 
 /// 「浏览」页签（Mihon 的 Browse 形态）：来源 / 扩展 / 发现 / 下载。
@@ -761,11 +762,12 @@ class _BrowsePageState extends ConsumerState<BrowsePage>
           onAiAcquire: _aiAcquireAction(domain),
           onManageSources: _discoverySourcesAction(),
         ),
-        _DownloadsResourceDomain.manga => MangaDiscoveryPage(
-          embedded: true,
-          onOpenSources: _mangaSourcesAction(),
-          onAiAcquire: _aiAcquireAction(domain),
-        ),
+        _DownloadsResourceDomain.manga =>
+          mihonPagesFeature.required.mangaDiscovery(
+            embedded: true,
+            onOpenSources: _mangaSourcesAction(),
+            onAiAcquire: _aiAcquireAction(domain),
+          ),
         _DownloadsResourceDomain.games => MediaDiscoveryPage(
           kinds: const <DiscoveryMediaKind>[DiscoveryMediaKind.game],
           onAiAcquire: _aiAcquireAction(domain),

@@ -5,7 +5,7 @@ import 'package:fushi_core/fushi_core.dart' show VideoBookRow, rootRegistry;
 import 'package:fushi_engine/media/video/anime_source_video_path.dart';
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show isLocalFrameExtractableVideoSource;
-import 'package:fushi/src/media/manga/mihon/mihon_models.dart';
+import 'package:fushi/src/media/video/anime_source_models.dart';
 import 'package:fushi/src/media/video/cover_ui/video_specs_badges.dart'
     show isProbableStreamUrl;
 import 'package:fushi/src/media/video/online/anime_source_library.dart';
@@ -15,6 +15,7 @@ import 'package:fushi/src/media/video/url_stream_video.dart'
     show StreamVideoSpec;
 import 'package:fushi/src/media/video/video_resource_check.dart'
     show videoResourceRequiresLocalCheck;
+import 'package:fushi/src/media/video/anime_source_book_spec.dart';
 
 /// 浏览阶段 2b：在线视频源入库集的 `anime-source://` 标识、判据门与重开规格。
 void main() {

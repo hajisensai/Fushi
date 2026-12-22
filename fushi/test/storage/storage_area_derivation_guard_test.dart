@@ -1301,7 +1301,7 @@ const DerivationCounts _temporaryWorkFiles = <String, Map<String, int>>{
   'lib/src/creator/enhancements/local_audio_enhancement.dart': <String, int>{
     'materializeWordAudioRef（拼名 word_audio_remote.…）': 1,
   },
-  'lib/src/media/manga/mihon/online_manga_reader_session.dart': <String, int>{
+  'lib/src/media/manga/reader/online_manga_reader_session.dart': <String, int>{
     'OnlineMangaReaderSession.open（表达式）': 1,
   },
   'lib/src/media/music/analysis/music_audio_analysis_service.dart':

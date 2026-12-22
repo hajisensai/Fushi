@@ -55,7 +55,7 @@ void main() {
     // `EpubExtractRoot.resolve`，阅读器拦截器的 403 判别与 Mihon 本地页源都复用它。
     '../packages/fushi_engine/lib/media/manga',
     'lib/src/media/manga/reader',
-    'lib/src/media/manga/mihon/manga_page_provider.dart',
+    'lib/src/media/manga/reader/manga_page_provider.dart',
   ];
 
   List<File> dartFiles(String root) {

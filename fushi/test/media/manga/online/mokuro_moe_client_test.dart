@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:fushi/src/media/manga/online/mokuro_moe_client.dart';
+import 'package:fushi/src/media/manga/manga_online_defaults.dart';
 
 /// loopback HTTP fake（照 `manga_ocr_model_downloader_test.dart` 的
 /// `_ModelServer` 思路）：按路径供响应体，记录完整请求 URI。
