@@ -51,7 +51,6 @@ import 'package:fushi_engine/sync/remote_mining_target.dart'
     show RemoteMiningTarget;
 import 'package:fushi_engine/profile/profile_document.dart'
     show kProfileSettingCategoryPref;
-import 'package:fushi_engine/media/video/acquisition/video_acquisition_prefs.dart';
 import 'package:fushi_engine/media/video/video_subtitle_inherit.dart'
     show RemoteSubtitleChoiceDescriptor;
 import 'package:fushi_engine/sync/fushi_remote_lookup_service.dart'
@@ -154,7 +153,6 @@ import 'package:fushi_engine/media/music/server/subsonic_server_config.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/torznab_client.dart';
 import 'package:fushi_engine/media/video/download/video_resource_prefs.dart';
-import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 import 'package:fushi_engine/sync/ai_relay_routes.dart'
     show kInterconnectAiRelayEnabledPref, readInterconnectAiRelayEnabled;
 import 'package:fushi_engine/sync/interconnect_transcode_prefs.dart';
@@ -250,6 +248,7 @@ import 'package:fushi/src/media/manga/manga_reading_mode.dart';
 import 'package:fushi/src/ocr/screen_ocr_engine.dart';
 import 'package:fushi/src/ocr/screen_ocr_language.dart';
 import 'package:fushi_engine/foundation/pref_store.dart';
+import 'package:fushi_engine/media/video/video_download_preferences.dart';
 // 类型化读（prefOf / prefOrNull）跟着仓库走：拿到 PreferencesRepository 的地方就能类型化读。
 export 'package:fushi_engine/foundation/pref_store.dart' show TypedPrefRead;
 import 'package:fushi/src/platform/host_platform.dart';
@@ -715,6 +714,9 @@ class PreferencesRepository extends ChangeNotifier
         e.key: PrefCodec.encode(e.value),
     });
   }
+
+  /// 写完偏好后通知监听者：给写成扩展、不在本类里的读写口用（`bt_site_preferences.dart`）。
+  void notifyPreferenceListeners() => notifyListeners();
 
   /// 只在持久化原值仍匹配快照时提交更新。耗时迁移在事务外准备文件，
   /// 此处仅短事务比较/写入，避免覆盖其它进程或用户期间的新配置。
@@ -8903,20 +8905,6 @@ class PreferencesRepository extends ChangeNotifier
 
   Future<void> setDiscoveryNyaaQualityFilter(int value) async {
     await setPref('discovery_nyaa_quality_filter', value);
-    notifyListeners();
-  }
-
-  /// 用户自己添加的 BT 站（资源搜索 / 订阅 / 发现页的 torrent 来源；设备本地，
-  /// 地址可能带站点 passkey 故按凭据处理）。编码在引擎 `bt_site_config.dart`，
-  /// 与无头服务端同一份。坏 JSON 记错误日志、按空表处理。
-  List<BtSiteConfig> get btSites => readBtSiteConfigs(
-    this,
-    onDecodeError: (Object error, StackTrace stack) => ErrorLogService.instance
-        .log('PreferencesRepository.btSites.decode', error, stack),
-  );
-
-  Future<void> setBtSites(Iterable<BtSiteConfig> sites) async {
-    await writeBtSiteConfigs(this, sites);
     notifyListeners();
   }
 

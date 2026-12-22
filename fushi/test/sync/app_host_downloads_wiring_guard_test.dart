@@ -85,11 +85,19 @@ void main() {
     final String assembly = read(
       'lib/src/ai/agent/ai_agent_assistant_host.dart',
     );
-    expect(assembly, contains('createVideoAcquisitionAssistantHost('));
+    expect(assembly, contains('videoAcquisitionAssistantHostFor(host)'));
     expect(assembly, contains('createAppAgentAssistantHost(host)'));
     final String controller = read('lib/src/sync/fushi_server_controller.dart');
     expect(controller, contains('assistant: services.assistantFactory.map('));
-    final String home = read('lib/src/pages/implementations/home_page.dart');
+    expect(
+      read('lib/src/restricted/full/video_acquisition_install.dart'),
+      contains(
+        'videoAcquisitionAssistant.install(createVideoAcquisitionAssistantHost)',
+      ),
+    );
+    final String home = read(
+      'lib/src/media/video/acquisition/ai_video_acquisition_launcher.dart',
+    );
     expect(
       home,
       contains('createAppVideoAcquisitionService('),

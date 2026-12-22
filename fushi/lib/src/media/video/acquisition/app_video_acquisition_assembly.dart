@@ -7,14 +7,11 @@
 /// 短码——这里只装配。
 library;
 
-import 'dart:ui' show Locale;
-
-import 'package:fushi/src/media/video/scraper/tmdb_default_key.dart';
-import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/module_registry.dart' show isAiModuleEnabled;
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/models/store_compliance.dart';
+import 'package:fushi/src/restricted/video_acquisition_feature.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_video_acquisition_assistant.dart';
 import 'package:fushi_engine/media/external_provider.dart';
@@ -26,54 +23,9 @@ import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart
 import 'package:fushi_engine/media/video/discovery/video_discovery_service.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
-import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 import 'package:fushi_engine/sync/assistant/video_acquisition_assistant_host.dart';
-
-// 身份匹配 / 订阅查找 / 在库判定随组合根下沉到引擎（无头服务端共用）；首页仍经
-// 本文件拿它们。
-export 'package:fushi_engine/media/video/acquisition/host_video_acquisition_assembly.dart'
-    show
-        matchingVideoDiscoverySubscriptions,
-        resolveAiAcquisitionPresence,
-        videoDiscoveryIdentityKeys,
-        videoDiscoveryIdentityMatches;
-
-/// 「AI 下视频」组合根从宿主读的东西（AppModel 实现）：本机偏好与库、模块开关、下载中心、
-/// 界面语言。窄接口让组合根不经 import 链连到 AppModel（互联 host 装配体也只依赖它）。
-abstract interface class VideoAcquisitionHostContext {
-  /// 当前这一代的偏好仓库。
-  PreferencesRepository get prefsRepo;
-
-  /// 当前这一代的连接。
-  FushiDatabase get database;
-
-  /// 模块开关（浏览模块 / AI 模块门）。
-  ModuleVisibility get moduleVisibility;
-
-  /// 下载中心（资源 registry、下载管线、受管来源、订阅检查）。
-  DownloadCenterHost get downloadCenter;
-
-  /// 本机界面语言（对端没给 locale 时 AI 解析提示词按它写）。
-  Locale get appLocale;
-}
-
-/// 发现 / 刮削的全局配置（TMDB key 解析 + 资料语言）。首页缓存的发现控制器与 host
-/// 会话自建的发现服务共用这一份判据。
-VideoSourceScrapeGlobalConfig videoDiscoveryScrapeConfig(
-  PreferencesRepository prefs, {
-  required String uiLocaleTag,
-}) {
-  final String configuredTmdbKey = prefs.prefOf<String>(
-    kVideoScraperTmdbApiKeyPref,
-    '',
-  );
-  return VideoSourceScrapeGlobalConfig.fromPreferences(
-    prefs,
-    resolvedTmdbApiKey: resolveTmdbApiKey(configuredTmdbKey),
-    uiLocaleTag: uiLocaleTag,
-  );
-}
+import 'package:fushi/src/media/video/discovery/video_discovery_scrape_config.dart';
 
 /// 组装一个本机执行的 [VideoAcquisitionService]。[locale] 是**说话那个人**的界面
 /// 语言（本机 = 本机语言；互联代办 = 手机的语言），AI 解析提示词按它写。端口装配

@@ -560,10 +560,11 @@ const Set<String> _flowOpValueWhitelist = <String>{
 const Map<String, int> _ctlBodyPageCalls = <String, int>{
   'ops/ctl_settings_body_anki.dart': 7,
   'ops/ctl_settings_body_anki_sync.dart': 1,
+  'ops/ctl_settings_body_bt_sites.dart': 1,
   'ops/ctl_settings_body_downloads.dart': 4,
   'ops/ctl_settings_body_items.dart': 1,
   'ops/ctl_settings_body_music_effects.dart': 1,
-  'ops/ctl_settings_body_video_providers.dart': 6,
+  'ops/ctl_settings_body_video_providers.dart': 5,
 };
 
 /// 以 `SettingsDestination(` 实参身份出现的 `body:`（含 schema 树外独立推入的

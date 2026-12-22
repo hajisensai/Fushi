@@ -9,7 +9,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
-import 'package:fushi_engine/media/video/acquisition/host_video_acquisition_assembly.dart'
+import 'package:fushi_engine/media/video/discovery/video_discovery_identity.dart'
     show videoDiscoveryIdentityKeys;
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';

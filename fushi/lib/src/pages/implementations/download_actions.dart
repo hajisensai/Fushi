@@ -16,7 +16,6 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi/src/utils/misc/toast_severity.dart';
-import 'package:fushi/src/media/discovery/sources/core_audio_discovery_source.dart';
 
 /// 通用磁力推送的结果（调用方据此弹提示）。
 enum GenericPushOutcome {
@@ -265,7 +264,7 @@ String genericPushMessage(
 
 /// 解析尚未触及下载后端；按数据边界提示恢复动作，避免误导用户修改 qB 设置。
 String discoveryTorrentResolveFailureMessage(Object error) {
-  if (error is CoreAudioFileMatchException) {
+  if (error is DiscoveryTorrentSelectionException) {
     return t.download_torrent_selection_failed;
   }
   if (error is FormatException) return t.download_torrent_invalid;

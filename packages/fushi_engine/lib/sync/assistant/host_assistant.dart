@@ -20,6 +20,11 @@ const String kHostAssistantFeatureVideoAcquire = 'videoAcquire';
 /// §6.5）——整场 agent 会话在 host 上跑，工具集是 host 自己描述的那部分操作。
 const String kHostAssistantFeatureAgent = 'agent';
 
+/// 能力位 `reason` 短码。
+const String kHostAssistantReasonNoProvider = 'no_provider';
+const String kHostAssistantReasonNotReady = 'not_ready';
+const String kHostAssistantReasonDisabled = 'disabled';
+
 /// 发请求的是谁（`/api/assistant` 的鉴权结果）。[peerToken] = 这次请求用的 per-peer
 /// 口令（已配对设备专属）；共享口令 / 老 client → null，host 认不出是哪台设备。
 ///
@@ -337,4 +342,26 @@ class HostAssistantSessions {
     'revision': session.revision,
     'view': session.snapshot(),
   };
+}
+
+/// 这台 host 的构建没有某个 feature：能力位与开会话都回同一个 [reason]，与「有这个
+/// feature 但此刻被关掉」在线上同形。
+class UnavailableHostAssistantProvider implements HostAssistantProvider {
+  const UnavailableHostAssistantProvider(this.reason);
+
+  final String reason;
+
+  @override
+  Future<Map<String, Object?>> capability() async => <String, Object?>{
+    'supported': false,
+    'features': <String>[],
+    'reason': reason,
+  };
+
+  @override
+  Future<HostAssistantSession> open(
+    String feature, {
+    required String locale,
+    HostAssistantCaller caller = HostAssistantCaller.anonymous,
+  }) async => throw HostAssistantUnavailable(reason);
 }

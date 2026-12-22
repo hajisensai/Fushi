@@ -435,21 +435,25 @@ void main() {
           'userConfiguredServersAvailable;'
           'returnMediaDiscoveryService('
           'sources:<MediaDiscoverySource>['
-          'if(builtInSources)..._builtInDiscoverySources(),'
+          'if(builtInSources)...discoveryFeature.required.builtInSources('
+          'prefs:_prefs,'
+          'httpClientFactory:_context.createDownloadHttpClient,),'
           'if(userServerSources)..._userServerDiscoverySources(),],);',
         ),
         reason: '两类源分别过各自判据，且只在这一处组装。',
       );
-      String body(String name) {
-        final int start = appModel.indexOf(
-          'List<MediaDiscoverySource>$name()=>',
-        );
+      // 内置那半边的实现不进 iOS 二进制（ios_import_graph_guard_test），单独一个文件。
+      final String install = compactCode(
+        read('lib/src/restricted/full/discovery_install.dart'),
+      );
+      String body(String source, String name) {
+        final int start = source.indexOf('List<MediaDiscoverySource>$name(');
         expect(start, greaterThanOrEqualTo(0), reason: '找不到 $name');
-        return appModel.substring(start, appModel.indexOf('];', start));
+        return source.substring(start, source.indexOf('];', start));
       }
 
-      final String builtIn = body('_builtInDiscoverySources');
-      final String userServers = body('_userServerDiscoverySources');
+      final String builtIn = body(install, 'builtInSources');
+      final String userServers = body(appModel, '_userServerDiscoverySources');
       // 内置 / 预置源（含唯一的预置地址 erogame.space）与 BT 站只在内置那半边。
       for (final String needle in <String>[
         'CoreAudioDiscoverySource(',
@@ -584,7 +588,9 @@ void main() {
       // 设置分类：section 级 visible（合规两道门）+ 浏览模块归属，正文 / 主从详情 / 搜索
       // 索引三条路径共用。
       expect(
-        compactCode(read('lib/src/settings/settings_schema_ai.dart')),
+        compactCode(
+          read('lib/src/settings/settings_schema_ai_video_download.dart'),
+        ),
         contains(
           "id:'ai.video_download',title:t.ai_video_download_section,"
           'requiresModules:const<ModuleId>[ModuleId.browse],'

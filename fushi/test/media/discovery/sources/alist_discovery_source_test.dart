@@ -5,7 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
-import 'package:fushi/src/media/discovery/sources/alist_discovery_source.dart';
+import 'package:fushi/src/media/discovery/user_servers/alist_discovery_source.dart';
 import 'package:fushi_engine/media/external_provider.dart';
 
 http.Response _json(Map<String, dynamic> envelope) => http.Response.bytes(

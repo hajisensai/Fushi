@@ -13,6 +13,8 @@ import 'package:fushi/src/ops/ctl_settings_body_video_providers.dart';
 import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/discovery/sources/bt_site_host.dart';
+import 'package:fushi/src/models/bt_site_preferences.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';

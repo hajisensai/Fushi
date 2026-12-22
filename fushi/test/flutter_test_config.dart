@@ -26,6 +26,7 @@ import 'package:fushi/src/media/links/work_graph_store.dart'
     show debugWorkGraphInline;
 import 'package:fushi/src/media/video/video_continue_watching.dart'
     show debugVideoMembershipInline;
+import 'package:fushi/src/restricted/full/install_restricted_features.dart';
 import 'package:fushi_engine/media/video/media_path_probe.dart'
     show debugOverrideMediaPathExists;
 import 'package:fushi_engine/srs/srs_op_ledger.dart' show SrsOpLedger;
