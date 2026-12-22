@@ -676,6 +676,9 @@ class MangaPanelColorSwatches extends StatelessWidget {
   final String? selected;
   final ValueChanged<String> onChanged;
 
+  /// 色点直径。
+  static const double _swatchExtent = 40;
+
   static Color? parse(String? hex) {
     if (hex == null || !RegExp(r'^#[0-9a-fA-F]{6}$').hasMatch(hex)) {
       return null;
@@ -700,42 +703,45 @@ class MangaPanelColorSwatches extends StatelessWidget {
                   ThemeData.estimateBrightnessForColor(color) == Brightness.dark
                   ? Colors.white
                   : Colors.black;
+              final Widget swatch = AnimatedContainer(
+                duration: fushiMotionDuration(context, FushiMotion.short),
+                curve: FushiMotion.standard,
+                width: _swatchExtent,
+                height: _swatchExtent,
+                decoration: ShapeDecoration(
+                  color: color,
+                  shape: CircleBorder(
+                    side: BorderSide(
+                      color: isSelected ? ring : scheme.outlineVariant,
+                      width: isSelected ? 3 : 1,
+                    ),
+                  ),
+                ),
+                child: isSelected
+                    ? FushiIcon(FushiIcons.check, size: 20, color: check)
+                    : null,
+              );
               return FushiPressScale(
                 child: Semantics(
                   button: true,
                   selected: isSelected,
                   label: hex,
-                  child: Material(
-                    color: Colors.transparent,
-                    shape: const CircleBorder(),
-                    clipBehavior: Clip.antiAlias,
-                    child: InkWell(
-                      onTap: () => onChanged(hex),
-                      child: AnimatedContainer(
-                        duration: fushiMotionDuration(
-                          context,
-                          FushiMotion.short,
-                        ),
-                        curve: FushiMotion.standard,
-                        width: 40,
-                        height: 40,
-                        decoration: ShapeDecoration(
-                          color: color,
-                          shape: CircleBorder(
-                            side: BorderSide(
-                              color: isSelected ? ring : scheme.outlineVariant,
-                              width: isSelected ? 3 : 1,
-                            ),
-                          ),
-                        ),
-                        child: isSelected
-                            ? FushiIcon(
-                                FushiIcons.check,
-                                size: 20,
-                                color: check,
-                              )
-                            : null,
+                  child: FushiSkinSwitch(
+                    material: (_) => Material(
+                      color: Colors.transparent,
+                      shape: const CircleBorder(),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        onTap: () => onChanged(hex),
+                        child: swatch,
                       ),
+                    ),
+                    apple: (_) => FushiPlainButton(
+                      onPressed: () => onChanged(hex),
+                      borderRadius: const BorderRadius.all(
+                        Radius.circular(_swatchExtent / 2),
+                      ),
+                      child: swatch,
                     ),
                   ),
                 ),

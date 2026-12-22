@@ -234,6 +234,16 @@ sealed class _VideoChromeSkin implements FushiSkinStyle {
   /// 一条不带自定配色的 OSD 通知卡。
   Widget osdCard(_VideoFushiPageState s, _VideoOsdMessage osd);
 
+  /// 画面上方带说明与按钮的提示条 / 横幅的面。[elevation] / [clipBehavior] 只对 M3E
+  /// 的 [Material] 有意义。
+  Widget noticePanel({
+    required Color color,
+    required BorderRadius radius,
+    double elevation = 0,
+    Clip clipBehavior = Clip.none,
+    required Widget child,
+  });
+
   /// 横滑 seek 的居中提示外框。
   Widget seekHud(_VideoFushiPageState s, ColorScheme cs, Widget labels);
 
@@ -512,6 +522,21 @@ final class _VideoM3eChromeSkin extends _VideoChromeSkin {
     tooltip: tooltip,
     color: color,
     onTap: onTap,
+  );
+
+  @override
+  Widget noticePanel({
+    required Color color,
+    required BorderRadius radius,
+    double elevation = 0,
+    Clip clipBehavior = Clip.none,
+    required Widget child,
+  }) => Material(
+    color: color,
+    borderRadius: radius,
+    elevation: elevation,
+    clipBehavior: clipBehavior,
+    child: child,
   );
 
   /// 玻璃层为空（零尺寸盒），只留控件本身。
@@ -933,6 +958,26 @@ final class _VideoAppleChromeSkin extends _VideoChromeSkin {
     seconds: seconds,
     color: color,
     onTap: onTap,
+  );
+
+  /// 承载正文与按钮的悬浮面取厚材质玻璃（任何画面下正文都可读）；[color] 只取色相。
+  @override
+  Widget noticePanel({
+    required Color color,
+    required BorderRadius radius,
+    double elevation = 0,
+    Clip clipBehavior = Clip.none,
+    required Widget child,
+  }) => FushiAppleFloatingSurface(
+    shape: RoundedRectangleBorder(borderRadius: radius),
+    tint: color,
+    thick: true,
+    child: Material(
+      type: MaterialType.transparency,
+      borderRadius: radius,
+      clipBehavior: Clip.antiAlias,
+      child: child,
+    ),
   );
 
   /// 透明液态玻璃（iOS 26 悬浮控件），垫在按钮背后。

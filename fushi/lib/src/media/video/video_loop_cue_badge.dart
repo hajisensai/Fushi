@@ -1,5 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/media/video/video_apple_chrome.dart'
+    show VideoGlassHud;
+import 'package:fushi/src/utils/components/glass/fushi_glass_presence.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
@@ -34,6 +39,19 @@ class VideoLoopCueBadge extends StatelessWidget {
   final Color surfaceColor;
   final Color textColor;
 
+  /// 徽章内容；[color] 为 null 时跟随外层的图标 / 文字默认色。
+  Widget _buildContent(Color? color) => Padding(
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+    child: Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        FushiIcon(FushiIcons.repeat, size: 16, color: color),
+        const SizedBox(width: 6),
+        Text(label, style: TextStyle(color: color)),
+      ],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     return AnimatedSwitcher(
@@ -41,7 +59,7 @@ class VideoLoopCueBadge extends StatelessWidget {
       switchInCurve: FushiMotion.standard,
       switchOutCurve: FushiMotion.standard,
       transitionBuilder: (Widget child, Animation<double> animation) =>
-          FadeTransition(
+          FushiChromeFadeTransition(
             opacity: animation,
             child: ScaleTransition(
               scale: Tween<double>(begin: 0.85, end: 1).animate(animation),
@@ -56,31 +74,29 @@ class VideoLoopCueBadge extends StatelessWidget {
               child: Semantics(
                 button: true,
                 label: '$label · $tooltip',
-                child: FushiPressScale(
-                  child: Material(
-                    color: surfaceColor,
-                    shape: const StadiumBorder(),
-                    child: InkWell(
-                      customBorder: const StadiumBorder(),
-                      canRequestFocus: false,
-                      onTap: onTap,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
+                child: FushiSkinSwitch(
+                  material: (_) => FushiPressScale(
+                    child: Material(
+                      color: surfaceColor,
+                      shape: const StadiumBorder(),
+                      child: InkWell(
+                        customBorder: const StadiumBorder(),
+                        canRequestFocus: false,
+                        onTap: onTap,
+                        child: _buildContent(textColor),
+                      ),
+                    ),
+                  ),
+                  // Apple：与播放器其它 HUD 同一枚玻璃胶囊，字随 HUD 取白。
+                  apple: (_) => VideoGlassHud(
+                    padding: EdgeInsets.zero,
+                    child: ExcludeFocus(
+                      child: FushiPlainButton(
+                        onPressed: onTap,
+                        borderRadius: const BorderRadius.all(
+                          Radius.circular(999),
                         ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            FushiIcon(
-                              FushiIcons.repeat,
-                              size: 16,
-                              color: textColor,
-                            ),
-                            const SizedBox(width: 6),
-                            Text(label, style: TextStyle(color: textColor)),
-                          ],
-                        ),
+                        child: _buildContent(null),
                       ),
                     ),
                   ),

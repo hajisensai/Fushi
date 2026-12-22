@@ -31,6 +31,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_presence.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_expressive_progress.dart'
@@ -649,7 +650,8 @@ class MangaChromeSurface extends StatelessWidget {
       clipBehavior: Clip.none,
       children: <Widget>[
         Positioned.fill(child: IgnorePointer(child: background)),
-        child,
+        // 玻璃底由库自己淡，叠在上面的按钮跟同一条进度（见 [MangaChromeReveal]）。
+        FushiGlassPresenceFade(child: child),
       ],
     );
   }
@@ -728,11 +730,13 @@ class _MangaChromeRevealState extends State<MangaChromeReveal>
           ignoring: !widget.visible,
           child: ExcludeFocus(
             excluding: !widget.visible,
-            child: Opacity(
-              opacity: t.clamp(0.0, 1.0),
+            // 玻璃安全的淡出（[fushiChromeFade]）：Apple 的玻璃栏不能包进 Opacity。
+            child: fushiChromeFade(
+              context,
+              t.clamp(0.0, 1.0),
               // 登记成通知要让开的 chrome（用户 2026-11-22：有声模式下制卡结果卡
               // 压在底部播放条上）。包在位移外面，见 [FushiNoticeObstacle]。
-              child: FushiNoticeObstacle(
+              FushiNoticeObstacle(
                 presence: t.clamp(0.0, 1.0),
                 child: Transform.translate(
                   offset: Offset(0, (1 - t) * _travel * direction),

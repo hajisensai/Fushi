@@ -6,11 +6,15 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/web_browser/web_browser_layout.dart';
+import 'package:fushi/src/utils/components/apple/apple_radii.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_glass_surface.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
+    show FushiAppleRow;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/web_browser/web_browser_suggestions.dart';
@@ -196,47 +200,63 @@ class WebBrowserAddressBarState extends State<WebBrowserAddressBar>
       WebBrowserSuggestionKind.search => FushiIcons.search,
     };
     final bool selected = i == _highlight;
-    return Material(
-      color: selected
-          ? theme.colorScheme.secondaryContainer
-          : Colors.transparent,
-      child: InkWell(
-        key: ValueKey<String>('web-browser-suggestion-$i'),
-        onTap: () {
-          widget.onOpenSuggestion(s);
-          widget.focusNode.unfocus();
-        },
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          child: Row(
+    final Widget content = Row(
+      children: <Widget>[
+        FushiIcon(icon, size: 18),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              FushiIcon(icon, size: 18),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      s.title.isEmpty ? (s.url?.toString() ?? '') : s.title,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.bodyMedium,
-                    ),
-                    if (s.url != null)
-                      Text(
-                        s.url!.toString(),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                  ],
-                ),
+              Text(
+                s.title.isEmpty ? (s.url?.toString() ?? '') : s.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyMedium,
               ),
+              if (s.url != null)
+                Text(
+                  s.url!.toString(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
             ],
           ),
+        ),
+      ],
+    );
+    return FushiSkinSwitch(
+      material: (BuildContext context) => Material(
+        color: selected
+            ? theme.colorScheme.secondaryContainer
+            : Colors.transparent,
+        child: InkWell(
+          key: ValueKey<String>('web-browser-suggestion-$i'),
+          onTap: () {
+            widget.onOpenSuggestion(s);
+            widget.focusNode.unfocus();
+          },
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+            child: content,
+          ),
+        ),
+      ),
+      apple: (BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        child: FushiAppleRow(
+          key: ValueKey<String>('web-browser-suggestion-$i'),
+          selected: selected,
+          borderRadius: FushiAppleRadii.of(context).highlightRadius,
+          onTap: () {
+            widget.onOpenSuggestion(s);
+            widget.focusNode.unfocus();
+          },
+          child: Padding(padding: const EdgeInsets.all(10), child: content),
         ),
       ),
     );
@@ -246,6 +266,16 @@ class WebBrowserAddressBarState extends State<WebBrowserAddressBar>
     final bool up = widget.direction == WebBrowserSuggestionsDirection.up;
     final RenderObject? box = _box.currentContext?.findRenderObject();
     final double width = box is RenderBox && box.hasSize ? box.size.width : 360;
+    final Widget list = ConstrainedBox(
+      constraints: const BoxConstraints(maxHeight: 360),
+      child: ListView.builder(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        shrinkWrap: true,
+        reverse: up,
+        itemCount: _items.length,
+        itemBuilder: _suggestionTile,
+      ),
+    );
     return CompositedTransformFollower(
       link: _link,
       showWhenUnlinked: false,
@@ -256,21 +286,18 @@ class WebBrowserAddressBarState extends State<WebBrowserAddressBar>
         alignment: up ? Alignment.bottomLeft : Alignment.topLeft,
         child: SizedBox(
           width: width,
-          child: Material(
-            key: const ValueKey<String>('web-browser-suggestions'),
-            elevation: 3,
-            color: FushiRoleColors.of(context).groupedSurface,
-            borderRadius: FushiBorderRadius.menu,
-            clipBehavior: Clip.antiAlias,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 360),
-              child: ListView.builder(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                shrinkWrap: true,
-                reverse: up,
-                itemCount: _items.length,
-                itemBuilder: _suggestionTile,
-              ),
+          child: FushiSkinSwitch(
+            material: (BuildContext context) => Material(
+              key: const ValueKey<String>('web-browser-suggestions'),
+              elevation: 3,
+              color: FushiRoleColors.of(context).groupedSurface,
+              borderRadius: FushiBorderRadius.menu,
+              clipBehavior: Clip.antiAlias,
+              child: list,
+            ),
+            apple: (BuildContext context) => FushiFloatingPanelSurface(
+              key: const ValueKey<String>('web-browser-suggestions'),
+              child: Material(type: MaterialType.transparency, child: list),
             ),
           ),
         ),
@@ -319,37 +346,44 @@ class WebBrowserAddressBarState extends State<WebBrowserAddressBar>
       );
     }
     final bool secure = url?.scheme == 'https' && !widget.insecure;
+    final Widget content = SizedBox(
+      height: kFushiSearchFieldHeight,
+      child: Row(
+        children: <Widget>[
+          const SizedBox(width: 12),
+          FushiIcon(
+            url == null
+                ? FushiIcons.search
+                : widget.insecure
+                ? FushiIcons.warning
+                : (secure ? FushiIcons.lock : FushiIcons.info),
+            size: kFushiSearchFieldIconSize,
+            color: dim,
+          ),
+          const SizedBox(width: 8),
+          Expanded(child: text),
+          ..._trailing(context),
+          const SizedBox(width: 4),
+        ],
+      ),
+    );
     return Semantics(
       textField: true,
       label: t.web_browser_search_hint,
       value: url?.toString() ?? '',
-      child: Material(
-        color: fill,
-        shape: const StadiumBorder(),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
+      child: FushiSkinSwitch(
+        material: (BuildContext context) => Material(
+          color: fill,
+          shape: const StadiumBorder(),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(onTap: beginEditing, child: content),
+        ),
+        apple: (BuildContext context) => FushiAppleRow(
+          background: fill,
+          borderRadius: BorderRadius.circular(kFushiSearchFieldHeight / 2),
+          mouseCursor: SystemMouseCursors.text,
           onTap: beginEditing,
-          child: SizedBox(
-            height: kFushiSearchFieldHeight,
-            child: Row(
-              children: <Widget>[
-                const SizedBox(width: 12),
-                FushiIcon(
-                  url == null
-                      ? FushiIcons.search
-                      : widget.insecure
-                      ? FushiIcons.warning
-                      : (secure ? FushiIcons.lock : FushiIcons.info),
-                  size: kFushiSearchFieldIconSize,
-                  color: dim,
-                ),
-                const SizedBox(width: 8),
-                Expanded(child: text),
-                ..._trailing(context),
-                const SizedBox(width: 4),
-              ],
-            ),
-          ),
+          child: content,
         ),
       ),
     );

@@ -49,6 +49,7 @@ import 'package:fushi/src/utils/components/fushi_section_title.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
@@ -569,18 +570,22 @@ class _EpisodeChip extends StatelessWidget {
   final String tooltip;
   final VoidCallback onTap;
 
-  /// 外形两套设计系统不成对：Apple 小圆角矩形 / M3E 胶囊。
+  /// M3E 是 48 高的 tonal 胶囊；Apple 是系统实色标签（命中区照旧 48）。
   @override
   Widget build(BuildContext context) => FushiSkinSwitch(
     material: (BuildContext context) =>
-        _buildChip(context, const StadiumBorder()),
-    apple: (BuildContext context) => _buildChip(
-      context,
-      const RoundedRectangleBorder(borderRadius: FushiM3eShape.smallRadius),
+        _buildMaterialChip(context, const StadiumBorder()),
+    apple: (BuildContext context) => FushiTouchTargetPadding(
+      minWidth: kMinInteractiveDimension,
+      child: FushiActionChipControl(
+        tooltip: tooltip,
+        onPressed: onTap,
+        label: Text(label),
+      ),
     ),
   );
 
-  Widget _buildChip(BuildContext context, ShapeBorder shape) {
+  Widget _buildMaterialChip(BuildContext context, ShapeBorder shape) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     return FushiTooltip(
       message: tooltip,

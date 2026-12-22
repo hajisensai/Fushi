@@ -1,6 +1,9 @@
 import 'dart:ui' as ui;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/media/video/video_apple_chrome.dart'
+    show VideoGlassHud;
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/media/video/video_thumbnail_preview_controller.dart';
 import 'package:fushi_engine/utils/misc/fushi_time_format.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
@@ -172,25 +175,35 @@ class _PreviewBubble extends StatelessWidget {
     // timestampOnly（无帧、无 spinner）只显时间戳气泡。
 
     children.add(SizedBox(height: 4 * uiScale));
+    // [color] 为 null 时跟随外层默认字色（Apple 的 HUD 白字）。
+    Widget timestamp(Color? color) => Text(
+      formatThumbnailTimestamp(state.targetMs ?? 0),
+      style: TextStyle(
+        color: color,
+        fontSize: fontSize,
+        fontFeatures: const <ui.FontFeature>[ui.FontFeature.tabularFigures()],
+      ),
+    );
     children.add(
-      Container(
-        padding: EdgeInsets.symmetric(
-          horizontal: 6 * uiScale,
-          vertical: 2 * uiScale,
-        ),
-        decoration: BoxDecoration(
-          color: colorScheme.inverseSurface.withValues(alpha: 0.85),
-          borderRadius: BorderRadius.circular(4 * uiScale),
-        ),
-        child: Text(
-          formatThumbnailTimestamp(state.targetMs ?? 0),
-          style: TextStyle(
-            color: colorScheme.onInverseSurface,
-            fontSize: fontSize,
-            fontFeatures: const <ui.FontFeature>[
-              ui.FontFeature.tabularFigures(),
-            ],
+      FushiSkinSwitch(
+        material: (_) => Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: 6 * uiScale,
+            vertical: 2 * uiScale,
           ),
+          decoration: BoxDecoration(
+            color: colorScheme.inverseSurface.withValues(alpha: 0.85),
+            borderRadius: BorderRadius.circular(4 * uiScale),
+          ),
+          child: timestamp(colorScheme.onInverseSurface),
+        ),
+        // Apple：与播放器其它读数同一枚玻璃 HUD 胶囊。
+        apple: (_) => VideoGlassHud(
+          padding: EdgeInsets.symmetric(
+            horizontal: 8 * uiScale,
+            vertical: 2 * uiScale,
+          ),
+          child: timestamp(null),
         ),
       ),
     );

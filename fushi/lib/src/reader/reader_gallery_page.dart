@@ -6,6 +6,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
@@ -1828,15 +1829,20 @@ class _ReaderGalleryPageState extends State<ReaderGalleryPage>
     required bool enabled,
     required VoidCallback onPressed,
   }) {
-    return Material(
-      color: tokens.surfaces.overlay.withValues(alpha: 0.8),
-      shape: const CircleBorder(),
-      child: FushiIconButtonControl(
-        icon: FushiIcon(icon),
-        iconSize: 24,
-        color: tokens.surfaces.onSurface,
-        onPressed: enabled ? onPressed : null,
+    final Widget button = FushiIconButtonControl(
+      icon: FushiIcon(icon),
+      iconSize: 24,
+      color: tokens.surfaces.onSurface,
+      onPressed: enabled ? onPressed : null,
+    );
+    return FushiSkinSwitch(
+      material: (_) => Material(
+        color: tokens.surfaces.overlay.withValues(alpha: 0.8),
+        shape: const CircleBorder(),
+        child: button,
       ),
+      // Apple：按钮在图外的留白栏里，用无底字形钮，不垫 MD3 圆底。
+      apple: (_) => button,
     );
   }
 }
@@ -2067,18 +2073,26 @@ class _GalleryCard extends StatelessWidget {
             ),
           ),
         ),
-        child: Material(
-          type: MaterialType.transparency,
-          shape: const RoundedRectangleBorder(borderRadius: radius),
-          clipBehavior: Clip.antiAlias,
-          child: InkWell(
+        child: FushiSkinSwitch(
+          material: (BuildContext context) => Material(
+            type: MaterialType.transparency,
+            shape: const RoundedRectangleBorder(borderRadius: radius),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: onTap,
+              onLongPress: onLongPress,
+              borderRadius: radius,
+              overlayColor: eink
+                  ? null
+                  : fushiMd3ContentStateLayer(Theme.of(context).colorScheme),
+              child: child,
+            ),
+          ),
+          apple: (_) => FushiAppleRow(
             onTap: onTap,
             onLongPress: onLongPress,
             borderRadius: radius,
-            overlayColor: eink
-                ? null
-                : fushiMd3ContentStateLayer(Theme.of(context).colorScheme),
-            child: child,
+            child: ClipRRect(borderRadius: radius, child: child),
           ),
         ),
       ),

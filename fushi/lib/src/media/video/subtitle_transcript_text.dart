@@ -761,17 +761,22 @@ class SubtitleTranscriptAction extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // TODO-1200：内缩从 4 压到 2，收窄常驻 3 个操作图标的动作列，把行宽还给中间的
+    // 字幕文本列（窄面板上文本不再被挤成 3-4 字硬折行）。图标仍常驻可见（不改 BUG-265
+    // 的常显语义），只是更紧凑。
+    final Widget glyph = Padding(
+      padding: const EdgeInsets.all(2),
+      child: FushiIcon(icon, size: size, color: color),
+    );
     return FushiTooltip(
       message: tooltip,
-      child: InkResponse(
-        onTap: onPressed,
-        radius: size,
-        // TODO-1200：内缩从 4 压到 2，收窄常驻 3 个操作图标的动作列，把行宽还给中间的
-        // 字幕文本列（窄面板上文本不再被挤成 3-4 字硬折行）。图标仍常驻可见（不改 BUG-265
-        // 的常显语义），只是更紧凑。
-        child: Padding(
-          padding: const EdgeInsets.all(2),
-          child: FushiIcon(icon, size: size, color: color),
+      child: FushiSkinSwitch(
+        material: (_) =>
+            InkResponse(onTap: onPressed, radius: size, child: glyph),
+        apple: (_) => FushiPlainButton(
+          onPressed: onPressed,
+          borderRadius: BorderRadius.circular(size / 2),
+          child: glyph,
         ),
       ),
     );

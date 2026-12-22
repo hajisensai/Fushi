@@ -635,7 +635,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart'
     show adaptivePageRoute;
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart'
-    show FushiSkinStyle, fushiStyleBySkin;
+    show FushiSkinStyle, FushiSkinSwitch, fushiStyleBySkin;
 import 'package:fushi/src/utils/app_ui_scale.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/fushi_floating_toolbar.dart'

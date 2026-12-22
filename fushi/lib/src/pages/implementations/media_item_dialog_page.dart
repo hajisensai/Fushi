@@ -1560,35 +1560,37 @@ class _HeroActionTile extends StatelessWidget {
       style: labelStyle,
     );
     final BorderRadius radius = heroStyle.radius;
-    return FushiPressScale(
-      child: Material(
-        color: background,
-        shape: RoundedRectangleBorder(borderRadius: radius),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: action.onPressed,
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(minHeight: 64),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-              child: vertical
-                  ? Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: <Widget>[
-                        icon,
-                        const SizedBox(height: 6),
-                        label,
-                      ],
-                    )
-                  : Row(
-                      children: <Widget>[
-                        icon,
-                        const SizedBox(width: 12),
-                        Expanded(child: label),
-                      ],
-                    ),
-            ),
-          ),
+    final Widget content = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 64),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        child: vertical
+            ? Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: <Widget>[icon, const SizedBox(height: 6), label],
+              )
+            : Row(
+                children: <Widget>[
+                  icon,
+                  const SizedBox(width: 12),
+                  Expanded(child: label),
+                ],
+              ),
+      ),
+    );
+    return FushiSkinSwitch(
+      apple: (BuildContext context) => FushiPlainButton(
+        onPressed: action.onPressed,
+        borderRadius: radius,
+        fill: background,
+        child: content,
+      ),
+      material: (BuildContext context) => FushiPressScale(
+        child: Material(
+          color: background,
+          shape: RoundedRectangleBorder(borderRadius: radius),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(onTap: action.onPressed, child: content),
         ),
       ),
     );

@@ -16,6 +16,7 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi_engine/stats/stat_derive.dart' show StatDayTotal;
@@ -196,15 +197,25 @@ class StatRangeBar extends StatelessWidget {
   /// 自定义区间下，步进器中间的区间文字本身可点 → 重新选区间。
   Widget _customAware(BuildContext context, Widget child) {
     if (range.mode != StatRangeMode.custom) return child;
+    const Key key = ValueKey<String>('stat-range-custom-label');
+    final Widget label = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+      child: child,
+    );
     return FushiTooltip(
       message: t.stat_range_custom_edit,
-      child: InkWell(
-        key: const ValueKey<String>('stat-range-custom-label'),
-        customBorder: const StadiumBorder(),
-        onTap: () => _pickCustomRange(context),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-          child: child,
+      child: FushiSkinSwitch(
+        apple: (BuildContext context) => FushiPlainButton(
+          key: key,
+          onPressed: () => _pickCustomRange(context),
+          borderRadius: const BorderRadius.all(Radius.circular(999)),
+          child: label,
+        ),
+        material: (BuildContext context) => InkWell(
+          key: key,
+          customBorder: const StadiumBorder(),
+          onTap: () => _pickCustomRange(context),
+          child: label,
         ),
       ),
     );

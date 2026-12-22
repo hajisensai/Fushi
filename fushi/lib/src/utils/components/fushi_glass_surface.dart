@@ -246,6 +246,8 @@ class FushiGlassSurface extends StatelessWidget {
 /// - [FushiFloatingPanelSurface.elevated]：高一层的面板，圆角 Apple 26 / M3E
 ///   对话框档（[FushiBorderRadius.dialog]），投影 Apple 由玻璃自己给、M3E 18% / 16；底色 Apple 取分组二级底（secondaryGroupedBackground），M3E 取令牌
 ///   默认面（M3 对话框色阶）。
+///
+/// 玻璃面自己不裁内容，这里按面板圆角裁，调用方不用知道圆角是多少。
 class FushiFloatingPanelSurface extends StatelessWidget {
   const FushiFloatingPanelSurface({super.key, required this.child})
     : elevated = false;
@@ -259,22 +261,25 @@ class FushiFloatingPanelSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final bool apple = isGlassDesign(context);
+    final BorderRadius radius = elevated
+        ? (apple
+              ? const BorderRadius.all(Radius.circular(26))
+              : FushiBorderRadius.dialog)
+        : BorderRadius.all(Radius.circular(apple ? 22 : 28));
+    final Widget content = ClipRRect(borderRadius: radius, child: child);
     if (!elevated) {
-      return FushiGlassSurface(
-        borderRadius: BorderRadius.all(Radius.circular(apple ? 22 : 28)),
-        child: child,
-      );
+      return FushiGlassSurface(borderRadius: radius, child: content);
     }
     if (apple) {
       return FushiGlassSurface(
-        borderRadius: const BorderRadius.all(Radius.circular(26)),
+        borderRadius: radius,
         baseColor: appleColorsOf(context).secondaryGroupedBackground,
-        child: child,
+        child: content,
       );
     }
     return DecoratedBox(
       decoration: BoxDecoration(
-        borderRadius: FushiBorderRadius.dialog,
+        borderRadius: radius,
         boxShadow: <BoxShadow>[
           BoxShadow(
             color: Colors.black.withValues(alpha: 0.18),
@@ -283,10 +288,7 @@ class FushiFloatingPanelSurface extends StatelessWidget {
           ),
         ],
       ),
-      child: FushiGlassSurface(
-        borderRadius: FushiBorderRadius.dialog,
-        child: child,
-      ),
+      child: FushiGlassSurface(borderRadius: radius, child: content),
     );
   }
 }

@@ -2,6 +2,8 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/focus/fushi_focus_controller.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
@@ -29,30 +31,41 @@ class FavoriteHighlightColorDot extends StatelessWidget {
   Widget build(BuildContext context) {
     final ColorScheme cs = Theme.of(context).colorScheme;
     final bool focusRoot = FushiFocusRoot.maybeControllerOf(context) != null;
+    final Widget swatch = Padding(
+      padding: const EdgeInsets.all(4),
+      child: AnimatedContainer(
+        duration: fushiMotionDuration(context, FushiMotion.short),
+        width: 26,
+        height: 26,
+        decoration: BoxDecoration(
+          color: color,
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: selected ? cs.onSurface : Colors.transparent,
+            width: 2.5,
+          ),
+        ),
+      ),
+    );
     final Widget dot = Semantics(
       button: true,
       selected: selected,
       label: semanticLabel,
       child: FushiPressScale(
-        child: InkResponse(
-          onTap: onTap,
-          radius: 20,
-          // 焦点根下由外层 [FushiActivatableFocusTarget] 做唯一的焦点停靠点。
-          canRequestFocus: !focusRoot,
-          child: Padding(
-            padding: const EdgeInsets.all(4),
-            child: AnimatedContainer(
-              duration: fushiMotionDuration(context, FushiMotion.short),
-              width: 26,
-              height: 26,
-              decoration: BoxDecoration(
-                color: color,
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: selected ? cs.onSurface : Colors.transparent,
-                  width: 2.5,
-                ),
-              ),
+        // 焦点根下由外层 [FushiActivatableFocusTarget] 做唯一的焦点停靠点。
+        child: FushiSkinSwitch(
+          material: (_) => InkResponse(
+            onTap: onTap,
+            radius: 20,
+            canRequestFocus: !focusRoot,
+            child: swatch,
+          ),
+          apple: (_) => ExcludeFocus(
+            excluding: focusRoot,
+            child: FushiPlainButton(
+              onPressed: onTap,
+              borderRadius: const BorderRadius.all(Radius.circular(17)),
+              child: swatch,
             ),
           ),
         ),

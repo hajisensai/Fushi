@@ -2548,31 +2548,39 @@ class _ShapeSwatch extends StatelessWidget {
           final double settled = v.clamp(0.0, 1.0);
           final double radius = style.swatchRadius(size, v);
           final BorderRadius shape = BorderRadius.circular(radius);
+          final Widget face = Container(
+            width: size,
+            height: size,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: shape,
+              border: Border.all(
+                width: 1 + 1.5 * settled,
+                color: Color.lerp(cs.outlineVariant, ring, settled)!,
+              ),
+            ),
+            child: style.swatchCheck(
+              opacity: settled,
+              size: size,
+              color: check,
+            ),
+          );
           return Semantics(
             selected: selected,
             button: true,
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                onTap: onTap,
-                customBorder: RoundedRectangleBorder(borderRadius: shape),
-                child: Container(
-                  width: size,
-                  height: size,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: color,
-                    borderRadius: shape,
-                    border: Border.all(
-                      width: 1 + 1.5 * settled,
-                      color: Color.lerp(cs.outlineVariant, ring, settled)!,
-                    ),
-                  ),
-                  child: style.swatchCheck(
-                    opacity: settled,
-                    size: size,
-                    color: check,
-                  ),
+            child: FushiSkinSwitch(
+              apple: (BuildContext context) => FushiPlainButton(
+                onPressed: onTap,
+                borderRadius: shape,
+                child: face,
+              ),
+              material: (BuildContext context) => Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  onTap: onTap,
+                  customBorder: RoundedRectangleBorder(borderRadius: shape),
+                  child: face,
                 ),
               ),
             ),

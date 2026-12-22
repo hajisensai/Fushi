@@ -43,6 +43,8 @@ import 'package:fushi/src/utils/components/fushi_press_scale.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart'
     show FushiTooltip;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -894,27 +896,38 @@ class _Painter {
       child: Semantics(
         button: true,
         label: t.play,
-        child: FushiPressScale(
-          child: Material(
+        child: FushiSkinSwitch(
+          apple: (BuildContext context) => FushiPlainButton(
             key: ValueKey<String>('srs-html-sound-${r.name}'),
-            color: scheme.primary,
-            shape: const CircleBorder(),
-            clipBehavior: Clip.antiAlias,
-            child: InkWell(
-              onTap: () => onPlay(r.name),
-              child: SizedBox.square(
-                dimension: 32 * zoom,
-                child: Center(
-                  child: FushiIcon(
-                    FushiIcons.volumeUp,
-                    size: 18 * zoom,
-                    color: scheme.onPrimary,
-                  ),
-                ),
+            onPressed: () => onPlay(r.name),
+            borderRadius: const BorderRadius.all(Radius.circular(999)),
+            fill: scheme.primary,
+            child: _soundFace(scheme),
+          ),
+          material: (BuildContext context) => FushiPressScale(
+            child: Material(
+              key: ValueKey<String>('srs-html-sound-${r.name}'),
+              color: scheme.primary,
+              shape: const CircleBorder(),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: () => onPlay(r.name),
+                child: _soundFace(scheme),
               ),
             ),
           ),
         ),
+      ),
+    ),
+  );
+
+  Widget _soundFace(ColorScheme scheme) => SizedBox.square(
+    dimension: 32 * zoom,
+    child: Center(
+      child: FushiIcon(
+        FushiIcons.volumeUp,
+        size: 18 * zoom,
+        color: scheme.onPrimary,
       ),
     ),
   );

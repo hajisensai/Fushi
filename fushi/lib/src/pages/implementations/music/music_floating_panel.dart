@@ -10,7 +10,9 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_glass_surface.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_list_card.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 
 /// 宽于此（逻辑像素）时浮起卡片；更窄时走底部弹层。
@@ -55,6 +57,9 @@ Future<void> showMusicFloatingPanel({
     builder: (BuildContext c) {
       final FushiDesignTokens tokens = FushiDesignTokens.of(c);
       final Widget body = builder(c);
+      final Widget content = height != null
+          ? SizedBox(height: height, child: body)
+          : (scrollable ? SingleChildScrollView(child: body) : body);
       return SafeArea(
         child: Padding(
           padding: margin,
@@ -62,15 +67,22 @@ Future<void> showMusicFloatingPanel({
             alignment: alignment,
             child: ConstrainedBox(
               constraints: BoxConstraints(maxWidth: maxWidth),
-              child: Material(
-                color: tokens.surfaces.group,
-                elevation: 8,
-                shadowColor: Colors.black.withValues(alpha: 0.35),
-                borderRadius: FushiM3eShape.containerLargeRadius,
-                clipBehavior: Clip.antiAlias,
-                child: height != null
-                    ? SizedBox(height: height, child: body)
-                    : (scrollable ? SingleChildScrollView(child: body) : body),
+              child: FushiSkinSwitch(
+                material: (BuildContext context) => Material(
+                  color: tokens.surfaces.group,
+                  elevation: 8,
+                  shadowColor: Colors.black.withValues(alpha: 0.35),
+                  borderRadius: FushiM3eShape.containerLargeRadius,
+                  clipBehavior: Clip.antiAlias,
+                  child: content,
+                ),
+                apple: (BuildContext context) =>
+                    FushiFloatingPanelSurface.elevated(
+                      child: Material(
+                        type: MaterialType.transparency,
+                        child: content,
+                      ),
+                    ),
               ),
             ),
           ),

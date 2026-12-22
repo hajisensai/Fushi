@@ -207,55 +207,65 @@ extension _VideoMineQueuePart on _VideoFushiPageState {
             final int staged = _stagedMineCount.value;
             if (inFlight == 0 && staged == 0) return const SizedBox.shrink();
             final ColorScheme cs = _videoChromeColorScheme(context);
-            final Color textColor = _osdTextColor(cs);
             // 网页档的角标是重放队列：点一下逐句重放落卡。「画质优先」档的帧截不到，重放要换到
             // 可截图的「制卡优先」——就是这里的提示（拍板 cbKi3PN0G7-r2）。
             final String label = staged == 0
                 ? t.video_mine_in_progress(count: inFlight)
                 : _driver.stagedMineBadge(staged);
+            final VoidCallback? onTap = staged > 0
+                // 网页档：切到可捕获的内置档逐句重放落卡。
+                ? () => unawaited(_driver.openStagedMines())
+                : null;
+            Widget content(Color color) => Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  if (inFlight > 0)
+                    SizedBox.square(
+                      dimension: 14,
+                      child: FushiCircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: color,
+                      ),
+                    )
+                  else
+                    FushiIcon(Icons.playlist_add_check, size: 16, color: color),
+                  const SizedBox(width: 6),
+                  Text(label, style: TextStyle(color: color)),
+                ],
+              ),
+            );
             return _followTopChrome(
               (BuildContext context, double top) => Align(
                 alignment: Alignment.topRight,
                 child: Padding(
                   padding: EdgeInsets.only(right: 16, top: top),
-                  child: Material(
+                  child: KeyedSubtree(
                     key: const ValueKey<String>('video-mine-queue-badge'),
-                    color: _osdSurfaceColor(cs),
-                    shape: const StadiumBorder(),
-                    child: InkWell(
-                      customBorder: const StadiumBorder(),
-                      canRequestFocus: false,
-                      onTap: staged > 0
-                          ? () => unawaited(
-                              // 网页档：切到可捕获的内置档逐句重放落卡。
-                              _driver.openStagedMines(),
-                            )
-                          : null,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 6,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            if (inFlight > 0)
-                              SizedBox.square(
-                                dimension: 14,
-                                child: FushiCircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: textColor,
+                    child: FushiSkinSwitch(
+                      apple: (BuildContext context) => VideoGlassHud(
+                        padding: EdgeInsets.zero,
+                        child: onTap == null
+                            ? content(videoChromeNeutralForeground)
+                            : ExcludeFocus(
+                                child: FushiPlainButton(
+                                  onPressed: onTap,
+                                  borderRadius: const BorderRadius.all(
+                                    Radius.circular(999),
+                                  ),
+                                  child: content(videoChromeNeutralForeground),
                                 ),
-                              )
-                            else
-                              FushiIcon(
-                                Icons.playlist_add_check,
-                                size: 16,
-                                color: textColor,
                               ),
-                            const SizedBox(width: 6),
-                            Text(label, style: TextStyle(color: textColor)),
-                          ],
+                      ),
+                      material: (BuildContext context) => Material(
+                        color: _osdSurfaceColor(cs),
+                        shape: const StadiumBorder(),
+                        child: InkWell(
+                          customBorder: const StadiumBorder(),
+                          canRequestFocus: false,
+                          onTap: onTap,
+                          child: content(_osdTextColor(cs)),
                         ),
                       ),
                     ),

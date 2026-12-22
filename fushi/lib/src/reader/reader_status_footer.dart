@@ -1224,6 +1224,10 @@ class _ReaderEdgeScrubberState extends State<ReaderEdgeScrubber> {
       ratio: ratio,
       color: widget.color,
     );
+    final Widget percent = Text(
+      '${(ratio * 100).toStringAsFixed(1)}%',
+      style: Theme.of(context).textTheme.labelMedium,
+    );
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onLongPressStart: (LongPressStartDetails d) =>
@@ -1248,11 +1252,21 @@ class _ReaderEdgeScrubberState extends State<ReaderEdgeScrubber> {
                 right: 0,
                 child: Align(
                   alignment: AlignmentDirectional(2 * ratio - 1, 0),
-                  child: ColoredBox(
-                    color: Theme.of(context).colorScheme.surface,
-                    child: Text(
-                      '${(ratio * 100).toStringAsFixed(1)}%',
-                      style: Theme.of(context).textTheme.labelMedium,
+                  child: FushiSkinSwitch(
+                    material: (BuildContext context) => ColoredBox(
+                      color: Theme.of(context).colorScheme.surface,
+                      child: percent,
+                    ),
+                    // Apple：浮在正文上的读数 = 悬浮玻璃胶囊。
+                    apple: (_) => FushiAppleFloatingSurface(
+                      shape: const StadiumBorder(),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        child: percent,
+                      ),
                     ),
                   ),
                 ),

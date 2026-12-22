@@ -30,6 +30,7 @@ import 'package:fushi/src/media/import/real_path_directory_picker.dart'
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/audio_recorder_page.dart';
+import 'package:fushi/src/pages/implementations/srs/srs_color_swatch_button.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_face.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_field_label.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_html_layout_editor.dart';
@@ -42,6 +43,7 @@ import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/clipboard_image.dart';
@@ -50,6 +52,7 @@ import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -977,40 +980,17 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
     SrsRichTextController rich,
     int? current,
   ) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
     Widget swatch(int? argb, String tooltip) {
       final bool selected = current == argb;
       return FushiTooltip(
         message: tooltip,
-        child: FushiPressScale(
-          child: GestureDetector(
-            key: ValueKey<String>(
-              'srs-format-swatch-${argb == null ? 'none' : srsCssColor(argb)}',
-            ),
-            onTap: () => rich.setColor(argb),
-            child: AnimatedContainer(
-              duration: fushiMotionDuration(context, FushiMotion.short),
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                color: argb == null
-                    ? FushiDesignTokens.of(context).surfaces.page
-                    : Color(argb),
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: selected ? scheme.primary : scheme.outlineVariant,
-                  width: selected ? 3 : 1,
-                ),
-              ),
-              child: argb == null
-                  ? FushiIcon(
-                      FushiIcons.block,
-                      size: 18,
-                      color: scheme.onSurfaceVariant,
-                    )
-                  : null,
-            ),
+        child: SrsColorSwatchButton(
+          key: ValueKey<String>(
+            'srs-format-swatch-${argb == null ? 'none' : srsCssColor(argb)}',
           ),
+          argb: argb,
+          selected: selected,
+          onTap: () => rich.setColor(argb),
         ),
       );
     }
@@ -1030,7 +1010,6 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
     SrsRichTextController rich,
     int? current,
   ) {
-    final ColorScheme scheme = Theme.of(context).colorScheme;
     Widget swatch(int? argb) {
       final bool selected = current == argb;
       final String label = argb == null
@@ -1038,35 +1017,13 @@ class _SrsFieldEditorState extends ConsumerState<SrsFieldEditor>
           : srsCssColor(argb);
       return FushiTooltip(
         message: label,
-        child: FushiPressScale(
-          child: GestureDetector(
-            key: ValueKey<String>(
-              'srs-format-highlight-swatch-${argb == null ? 'none' : srsCssColor(argb)}',
-            ),
-            onTap: () => rich.setHighlight(argb),
-            child: AnimatedContainer(
-              duration: fushiMotionDuration(context, FushiMotion.short),
-              width: 32,
-              height: 32,
-              decoration: BoxDecoration(
-                color: argb == null
-                    ? FushiDesignTokens.of(context).surfaces.page
-                    : Color(argb),
-                shape: BoxShape.circle,
-                border: Border.all(
-                  color: selected ? scheme.primary : scheme.outlineVariant,
-                  width: selected ? 3 : 1,
-                ),
-              ),
-              child: argb == null
-                  ? FushiIcon(
-                      FushiIcons.block,
-                      size: 18,
-                      color: scheme.onSurfaceVariant,
-                    )
-                  : null,
-            ),
+        child: SrsColorSwatchButton(
+          key: ValueKey<String>(
+            'srs-format-highlight-swatch-${argb == null ? 'none' : srsCssColor(argb)}',
           ),
+          argb: argb,
+          selected: selected,
+          onTap: () => rich.setHighlight(argb),
         ),
       );
     }
@@ -1490,30 +1447,52 @@ class _SrsFormatToggle extends StatelessWidget {
         button: true,
         toggled: selected,
         label: tooltip,
-        child: FushiPressScale(
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              onTap: onTap,
-              canRequestFocus: false,
-              borderRadius: tokens.radii.controlRadius,
-              child: AnimatedContainer(
-                duration: fushiMotionDuration(context, FushiMotion.short),
-                curve: FushiMotion.standard,
-                width: 44,
-                height: 40,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: selected
-                      ? scheme.secondaryContainer
-                      : tokens.surfaces.search,
-                  borderRadius: tokens.radii.controlRadius,
+        child: FushiSkinSwitch(
+          // Apple：`.bordered` 圆钮，开着时强调色实底；同样不取焦点（选区留在输入框）。
+          apple: (BuildContext context) {
+            final FushiAppleColors apple = appleColorsOf(context);
+            final Color fg = selected ? apple.onAccent : apple.label;
+            return ExcludeFocus(
+              child: FushiIconButtonControl.filledTonal(
+                onPressed: onTap,
+                isSelected: selected,
+                color: fg,
+                constraints: const BoxConstraints.tightFor(
+                  width: 44,
+                  height: 44,
                 ),
-                child: IconTheme.merge(
-                  data: IconThemeData(color: fg),
-                  child: DefaultTextStyle.merge(
-                    style: TextStyle(color: fg),
-                    child: child,
+                icon: DefaultTextStyle.merge(
+                  style: TextStyle(color: fg),
+                  child: child,
+                ),
+              ),
+            );
+          },
+          material: (BuildContext context) => FushiPressScale(
+            child: Material(
+              type: MaterialType.transparency,
+              child: InkWell(
+                onTap: onTap,
+                canRequestFocus: false,
+                borderRadius: tokens.radii.controlRadius,
+                child: AnimatedContainer(
+                  duration: fushiMotionDuration(context, FushiMotion.short),
+                  curve: FushiMotion.standard,
+                  width: 44,
+                  height: 40,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? scheme.secondaryContainer
+                        : tokens.surfaces.search,
+                    borderRadius: tokens.radii.controlRadius,
+                  ),
+                  child: IconTheme.merge(
+                    data: IconThemeData(color: fg),
+                    child: DefaultTextStyle.merge(
+                      style: TextStyle(color: fg),
+                      child: child,
+                    ),
                   ),
                 ),
               ),

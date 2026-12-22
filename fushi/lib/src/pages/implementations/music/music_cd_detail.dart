@@ -47,6 +47,8 @@ import 'package:fushi/src/utils/components/fushi_cover_block.dart'
 import 'package:fushi/src/utils/components/fushi_fit_title.dart';
 import 'package:fushi/src/utils/components/fushi_generated_cover.dart'
     show fushiGeneratedCoverHue;
+import 'package:fushi/src/utils/components/apple/apple_radii.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
@@ -54,6 +56,8 @@ import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart'
     show FushiButtonSize;
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
+import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart'
+    show FushiAppleRow;
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 
@@ -906,42 +910,50 @@ class _TrackLine extends StatelessWidget {
       color: colors.accent,
       fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
     );
-    return FushiPressScale(
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          borderRadius: radius,
-          hoverColor: colors.onContainer.withValues(alpha: 0.08),
-          focusColor: colors.onContainer.withValues(alpha: 0.14),
-          highlightColor: colors.onContainer.withValues(alpha: 0.1),
-          splashColor: colors.onContainer.withValues(alpha: 0.1),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-            child: Row(
-              spacing: 14,
-              children: <Widget>[
-                SizedBox(
-                  width: 24,
-                  child: Text(
-                    '$number',
-                    textAlign: TextAlign.end,
-                    style: figures.copyWith(fontWeight: FontWeight.w800),
-                  ),
-                ),
-                Expanded(
-                  child: Text(
-                    track.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.fushiType.bodyMedium,
-                  ),
-                ),
-                Text(formatMusicDuration(track.durationMs), style: figures),
-              ],
+    final Widget content = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      child: Row(
+        spacing: 14,
+        children: <Widget>[
+          SizedBox(
+            width: 24,
+            child: Text(
+              '$number',
+              textAlign: TextAlign.end,
+              style: figures.copyWith(fontWeight: FontWeight.w800),
             ),
           ),
+          Expanded(
+            child: Text(
+              track.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: context.fushiType.bodyMedium,
+            ),
+          ),
+          Text(formatMusicDuration(track.durationMs), style: figures),
+        ],
+      ),
+    );
+    return FushiSkinSwitch(
+      material: (BuildContext context) => FushiPressScale(
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            borderRadius: radius,
+            hoverColor: colors.onContainer.withValues(alpha: 0.08),
+            focusColor: colors.onContainer.withValues(alpha: 0.14),
+            highlightColor: colors.onContainer.withValues(alpha: 0.1),
+            splashColor: colors.onContainer.withValues(alpha: 0.1),
+            onTap: onTap,
+            child: content,
+          ),
         ),
+      ),
+      apple: (BuildContext context) => FushiAppleRow(
+        onTap: onTap,
+        borderRadius: FushiAppleRadii.of(context).selectionRadius,
+        child: content,
       ),
     );
   }

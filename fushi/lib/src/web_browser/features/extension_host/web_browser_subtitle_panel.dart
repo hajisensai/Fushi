@@ -15,7 +15,10 @@ import 'package:fushi/src/media/import/real_path_directory_picker.dart'
     show pickFilesByExtensions;
 import 'package:fushi/src/pages/implementations/srs/srs_card_lookup.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/components/fushi_skin_glyph.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
+import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/web_browser/web_browser_chrome_colors.dart';
 import 'package:fushi/src/web_browser/features/extension_host/web_browser_extension_storage.dart';
@@ -962,7 +965,7 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
                 ),
                 FushiIconButtonControl(
                   tooltip: t.floating_dict_close,
-                  icon: const Icon(FushiIcons.close),
+                  icon: const FushiSkinGlyph(FushiIcons.close),
                   onPressed: widget.onClose,
                 ),
               ],
@@ -1000,7 +1003,7 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
             FushiIconButtonControl(
               key: const ValueKey<String>('web-browser-subtitle-panel-load'),
               tooltip: _x('sp_load_title'),
-              icon: const Icon(FushiIcons.upload),
+              icon: const FushiSkinGlyph(FushiIcons.upload),
               onPressed: () => unawaited(_loadFiles()),
             ),
           if (hasRuntime)
@@ -1008,20 +1011,22 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
               key: const ValueKey<String>('web-browser-subtitle-panel-search'),
               tooltip: _x('sp_subs_title'),
               isSelected: _searchOpen,
-              icon: const Icon(FushiIcons.manageSearch),
-              selectedIcon: Icon(FushiIcons.filled(FushiIcons.manageSearch)),
+              icon: const FushiSkinGlyph(FushiIcons.manageSearch),
+              selectedIcon: FushiSkinGlyph(
+                FushiIcons.filled(FushiIcons.manageSearch),
+              ),
               onPressed: _toggleSearch,
             ),
           FushiIconButtonControl(
             key: const ValueKey<String>('web-browser-subtitle-panel-smaller'),
             tooltip: _x('sp_smaller_title'),
-            icon: const Icon(FushiIcons.textDecrease),
+            icon: const FushiSkinGlyph(FushiIcons.textDecrease),
             onPressed: _fontStep > 0 ? () => _setFontStep(_fontStep - 1) : null,
           ),
           FushiIconButtonControl(
             key: const ValueKey<String>('web-browser-subtitle-panel-larger'),
             tooltip: _x('sp_larger_title'),
-            icon: const Icon(FushiIcons.textIncrease),
+            icon: const FushiSkinGlyph(FushiIcons.textIncrease),
             onPressed: _fontStep < kWebBrowserSubtitleFontSteps.length - 1
                 ? () => _setFontStep(_fontStep + 1)
                 : null,
@@ -1030,8 +1035,10 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
             key: const ValueKey<String>('web-browser-subtitle-panel-follow'),
             tooltip: _x('sp_auto_scroll_title'),
             isSelected: _follow,
-            icon: const Icon(FushiIcons.myLocation),
-            selectedIcon: Icon(FushiIcons.filled(FushiIcons.myLocation)),
+            icon: const FushiSkinGlyph(FushiIcons.myLocation),
+            selectedIcon: FushiSkinGlyph(
+              FushiIcons.filled(FushiIcons.myLocation),
+            ),
             onPressed: () => _setFollow(!_follow),
           ),
           if (widget.onOpenSettings != null)
@@ -1040,7 +1047,7 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
                 'web-browser-subtitle-panel-settings',
               ),
               tooltip: _x('sp_settings_title'),
-              icon: const Icon(FushiIcons.settings),
+              icon: const FushiSkinGlyph(FushiIcons.settings),
               onPressed: widget.onOpenSettings,
             ),
         ],
@@ -1057,7 +1064,7 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
       padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
       child: FushiOutlinedButton.icon(
         key: const ValueKey<String>('web-browser-subtitle-panel-track'),
-        icon: const Icon(FushiIcons.subtitles),
+        icon: const FushiSkinGlyph(FushiIcons.subtitles),
         label: Row(
           children: <Widget>[
             Expanded(
@@ -1067,7 +1074,7 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
                 semanticsLabel: '${_x('sp_track_aria_label')} $label',
               ),
             ),
-            const Icon(FushiIcons.dropDown),
+            const FushiSkinGlyph(FushiIcons.dropDown),
           ],
         ),
         onPressed: _pickTrack,
@@ -1109,7 +1116,7 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
                     controller: _episode,
                     size: FushiInputSize.small,
                     hintText: _x('sp_subs_ep_placeholder'),
-                    prefixIcon: const Icon(FushiIcons.tag, size: 18),
+                    prefixIcon: const FushiSkinGlyph(FushiIcons.tag, size: 18),
                     keyboardType: TextInputType.number,
                     textInputAction: TextInputAction.search,
                     onSubmitted: (_) => unawaited(_search()),
@@ -1124,7 +1131,7 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
                         dimension: 20,
                         child: FushiCircularProgressIndicator(strokeWidth: 2),
                       )
-                    : const Icon(FushiIcons.search),
+                    : const FushiSkinGlyph(FushiIcons.search),
                 onPressed: _searching ? null : () => unawaited(_search()),
               ),
             ],
@@ -1168,7 +1175,11 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: <Widget>[
-            Icon(FushiIcons.info, size: 20, color: scheme.onSecondaryContainer),
+            FushiSkinGlyph(
+              FushiIcons.info,
+              size: 20,
+              color: scheme.onSecondaryContainer,
+            ),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
@@ -1245,7 +1256,7 @@ class WebBrowserSubtitlePanelState$ extends State<WebBrowserSubtitlePanel>
               'web-browser-subtitle-panel-offset-reset',
             ),
             tooltip: _x('sp_offset_reset_title'),
-            icon: const Icon(FushiIcons.restart),
+            icon: const FushiSkinGlyph(FushiIcons.restart),
             onPressed: _resetOffset,
           ),
         ],

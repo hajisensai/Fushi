@@ -914,45 +914,55 @@ extension _VideoEpisode on _VideoFushiPageState {
           valueListenable: _remoteSwitchPhase,
           builder: (BuildContext _, _VideoLoadPhase? phase, __) {
             if (phase == null) return const SizedBox.shrink();
-            final Color textColor = _osdTextColor(cs);
             final double scale = _videoUiScale;
             final ValueListenable<double?>? speed = _networkReadSpeedOf(
               _controller,
             );
+            final EdgeInsets padding = EdgeInsets.symmetric(
+              horizontal: 20 * scale,
+              vertical: 16 * scale,
+            );
+            Widget content(Color color) => Column(
+              mainAxisSize: MainAxisSize.min,
+              children: <Widget>[
+                SizedBox(
+                  width: 32 * scale,
+                  height: 32 * scale,
+                  child: FushiCircularProgressIndicator(color: color),
+                ),
+                SizedBox(height: 12 * scale),
+                Text(
+                  _loadingPhaseLabel(phase),
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 14 * scale, color: color),
+                ),
+                if (speed != null)
+                  Padding(
+                    padding: EdgeInsets.only(top: 6 * scale),
+                    child: VideoReadSpeedLabel(
+                      readSpeed: speed,
+                      color: color.withValues(alpha: 0.8),
+                    ),
+                  ),
+              ],
+            );
             return Center(
-              child: Container(
+              child: KeyedSubtree(
                 key: const ValueKey<String>('video-remote-switch-overlay'),
-                padding: EdgeInsets.symmetric(
-                  horizontal: 20 * scale,
-                  vertical: 16 * scale,
-                ),
-                decoration: BoxDecoration(
-                  color: _osdSurfaceColor(cs),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    SizedBox(
-                      width: 32 * scale,
-                      height: 32 * scale,
-                      child: FushiCircularProgressIndicator(color: textColor),
+                child: FushiSkinSwitch(
+                  apple: (BuildContext context) => VideoGlassHud(
+                    radius: 12,
+                    padding: padding,
+                    child: content(videoChromeNeutralForeground),
+                  ),
+                  material: (BuildContext context) => Container(
+                    padding: padding,
+                    decoration: BoxDecoration(
+                      color: _osdSurfaceColor(cs),
+                      borderRadius: BorderRadius.circular(12),
                     ),
-                    SizedBox(height: 12 * scale),
-                    Text(
-                      _loadingPhaseLabel(phase),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 14 * scale, color: textColor),
-                    ),
-                    if (speed != null)
-                      Padding(
-                        padding: EdgeInsets.only(top: 6 * scale),
-                        child: VideoReadSpeedLabel(
-                          readSpeed: speed,
-                          color: textColor.withValues(alpha: 0.8),
-                        ),
-                      ),
-                  ],
+                    child: content(_osdTextColor(cs)),
+                  ),
                 ),
               ),
             );
@@ -989,41 +999,44 @@ extension _VideoEpisode on _VideoFushiPageState {
             valueListenable: _autoAdvanceCountdownNotifier,
             builder: (BuildContext _, int? seconds, __) {
               if (seconds == null) return const SizedBox.shrink();
-              return Material(
-                color: _osdSurfaceColor(cs),
-                borderRadius: BorderRadius.circular(8),
-                clipBehavior: Clip.antiAlias,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: <Widget>[
-                      FushiIcon(
-                        Icons.playlist_play_outlined,
-                        size: 18,
-                        color: _osdTextColor(cs),
+              Widget content(Color color) => Padding(
+                padding: const EdgeInsets.fromLTRB(12, 6, 6, 6),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: <Widget>[
+                    FushiIcon(
+                      Icons.playlist_play_outlined,
+                      size: 18,
+                      color: color,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      t.video_auto_play_next_countdown(seconds: seconds),
+                      style: TextStyle(color: color, fontSize: 14, height: 1.2),
+                    ),
+                    const SizedBox(width: 8),
+                    FushiTextButton(
+                      onPressed: _cancelAutoAdvanceCountdown,
+                      style: TextButton.styleFrom(
+                        foregroundColor: color,
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
                       ),
-                      const SizedBox(width: 8),
-                      Text(
-                        t.video_auto_play_next_countdown(seconds: seconds),
-                        style: TextStyle(
-                          color: _osdTextColor(cs),
-                          fontSize: 14,
-                          height: 1.2,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      FushiTextButton(
-                        onPressed: _cancelAutoAdvanceCountdown,
-                        style: TextButton.styleFrom(
-                          foregroundColor: _osdTextColor(cs),
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(horizontal: 12),
-                        ),
-                        child: Text(t.video_auto_play_next_cancel),
-                      ),
-                    ],
-                  ),
+                      child: Text(t.video_auto_play_next_cancel),
+                    ),
+                  ],
+                ),
+              );
+              return FushiSkinSwitch(
+                apple: (BuildContext context) => VideoGlassHud(
+                  padding: EdgeInsets.zero,
+                  child: content(videoChromeNeutralForeground),
+                ),
+                material: (BuildContext context) => Material(
+                  color: _osdSurfaceColor(cs),
+                  borderRadius: BorderRadius.circular(8),
+                  clipBehavior: Clip.antiAlias,
+                  child: content(_osdTextColor(cs)),
                 ),
               );
             },

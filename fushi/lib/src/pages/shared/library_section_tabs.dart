@@ -1496,7 +1496,7 @@ class _SectionTabLayout {
 /// 它在 [FushiAdjustableSegmented] 的 ExcludeFocus 里，不是单独的焦点停靠点——
 /// 键盘 / 手柄在整排这一个停靠点上用左右方向键就能走遍**全部**分区（含溢出区，
 /// 走到时它被替换到可见末位），菜单只服务指针。两套设计系统同一结构：Apple
-/// 去水波、次要标签色 + SF chevron；MD3 圆形水波 + onSurfaceVariant。
+/// 无底圆钮（按下变淡、悬停浅灰底）、次要标签色 + SF chevron；MD3 圆形水波 + onSurfaceVariant。
 class _SectionTabMoreButton extends StatelessWidget {
   const _SectionTabMoreButton({required this.onTap});
 
@@ -1504,32 +1504,29 @@ class _SectionTabMoreButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final _MoreButtonStyle style = fushiStyleBySkin<_MoreButtonStyle>(
-      context,
-      material: () =>
-          const _MoreButtonStyle(icon: Icons.expand_more, iconSize: 24),
-      apple: () => const _MoreButtonStyle(
-        splashFactory: NoSplash.splashFactory,
-        highlightColor: Colors.transparent,
-        icon: CupertinoIcons.chevron_down,
-        iconSize: 17,
-      ),
-    );
     final Color color = FushiRoleColors.of(context).secondaryLabel;
+    Widget glyph(IconData icon, double size) => SizedBox(
+      width: _kSectionTabMoreWidth,
+      height: _kSectionTabMoreWidth,
+      child: Icon(icon, size: size, color: color),
+    );
     return FushiTooltip(
       message: t.common_more_actions,
       child: Semantics(
         button: true,
         label: t.common_more_actions,
-        child: InkResponse(
-          onTap: onTap,
-          radius: _kSectionTabMoreWidth / 2,
-          splashFactory: style.splashFactory,
-          highlightColor: style.highlightColor,
-          child: SizedBox(
-            width: _kSectionTabMoreWidth,
-            height: _kSectionTabMoreWidth,
-            child: Icon(style.icon, size: style.iconSize, color: color),
+        child: FushiSkinSwitch(
+          apple: (BuildContext context) => FushiPlainButton(
+            onPressed: onTap,
+            borderRadius: const BorderRadius.all(
+              Radius.circular(_kSectionTabMoreWidth / 2),
+            ),
+            child: glyph(CupertinoIcons.chevron_down, 17),
+          ),
+          material: (BuildContext context) => InkResponse(
+            onTap: onTap,
+            radius: _kSectionTabMoreWidth / 2,
+            child: glyph(Icons.expand_more, 24),
           ),
         ),
       ),
@@ -1830,21 +1827,4 @@ final class _AppleSectionTabSkin extends _SectionTabSkin {
     required bool floating,
     required bool secondary,
   }) => Theme.of(context).scaffoldBackgroundColor;
-}
-
-/// 溢出档「更多」按钮：Apple 去水波 / 高亮 + SF chevron 17；MD3 圆形水波 +
-/// expand_more 24。
-@immutable
-final class _MoreButtonStyle implements FushiSkinStyle {
-  const _MoreButtonStyle({
-    this.splashFactory,
-    this.highlightColor,
-    required this.icon,
-    required this.iconSize,
-  });
-
-  final InteractiveInkFeatureFactory? splashFactory;
-  final Color? highlightColor;
-  final IconData icon;
-  final double iconSize;
 }

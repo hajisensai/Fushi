@@ -3806,65 +3806,77 @@ class GameScrapeInfoChip extends StatelessWidget {
 
   final VoidCallback onPressed;
 
+  /// 命中区外扩到 48×48，[visual] 居中。
+  Widget _hitTarget(Widget visual) => GestureDetector(
+    key: const ValueKey<String>('game-scrape-info-chip'),
+    behavior: HitTestBehavior.opaque,
+    onTap: onPressed,
+    child: ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+      child: Center(
+        widthFactor: 1,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: visual,
+        ),
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final ColorScheme colors = Theme.of(context).colorScheme;
     // chip 叠在色块外层（不在 [FushiCoverBlock] 的前景 DefaultTextStyle 里），
     // 底是 surfaceContainerHighest，文字固定取与之配对的 onSurface。
     final Color foreground = colors.onSurface;
+    final Color fill = colors.surfaceContainerHighest.withValues(alpha: 0.88);
+    final Widget face = SizedBox(
+      height: 26,
+      child: Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(8, 0, 10, 0),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: <Widget>[
+            FushiIcon(
+              FushiIcons.manageSearch,
+              size: 14,
+              color: colors.onSurfaceVariant,
+            ),
+            const SizedBox(width: 4),
+            Text(
+              t.game_scrape,
+              maxLines: 1,
+              style: context.fushiType.labelSmallEmphasized.copyWith(
+                color: foreground,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
     return Semantics(
       button: true,
       label: t.game_scrape,
       excludeSemantics: true,
       child: ExcludeFocus(
-        child: FushiPressScale(
-          child: GestureDetector(
-            key: const ValueKey<String>('game-scrape-info-chip'),
-            behavior: HitTestBehavior.opaque,
-            onTap: onPressed,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-              child: Center(
-                widthFactor: 1,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  child: DecoratedBox(
-                    decoration: ShapeDecoration(
-                      color: colors.surfaceContainerHighest.withValues(
-                        alpha: 0.88,
-                      ),
-                      shape: const StadiumBorder(),
-                    ),
-                    child: SizedBox(
-                      height: 26,
-                      child: Padding(
-                        padding: const EdgeInsetsDirectional.fromSTEB(
-                          8,
-                          0,
-                          10,
-                          0,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: <Widget>[
-                            FushiIcon(
-                              FushiIcons.manageSearch,
-                              size: 14,
-                              color: colors.onSurfaceVariant,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              t.game_scrape,
-                              maxLines: 1,
-                              style: context.fushiType.labelSmallEmphasized
-                                  .copyWith(color: foreground),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
+        child: FushiSkinSwitch(
+          // Apple：系统实色胶囊钮（卡片铺满滚动网格，不逐张折射）。
+          apple: (BuildContext context) => _hitTarget(
+            FushiPlainButton(
+              onPressed: onPressed,
+              borderRadius: const BorderRadius.all(Radius.circular(999)),
+              fill: fill,
+              child: face,
+            ),
+          ),
+          material: (BuildContext context) => FushiPressScale(
+            child: _hitTarget(
+              DecoratedBox(
+                decoration: ShapeDecoration(
+                  color: fill,
+                  shape: const StadiumBorder(),
                 ),
+                child: face,
               ),
             ),
           ),

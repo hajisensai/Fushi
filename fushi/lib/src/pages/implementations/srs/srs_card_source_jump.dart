@@ -10,8 +10,12 @@ library;
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/anki/card_source_origin.dart';
+import 'package:fushi/src/media/video/video_apple_chrome.dart'
+    show VideoGlassHud;
 import 'package:fushi/src/utils/components/fushi_hover_lift.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
+import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/components/fushi_skin.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
@@ -23,8 +27,9 @@ import 'package:material_ui/material_ui.dart';
 const double _kPillHeight = 32;
 const double _kPillHitSlop = 8;
 
-/// 媒体左下角的「回到出处」胶囊。底色与片段上的放大 / 重播角标同一档半透明黑（画面
-/// 什么颜色都读得清），MD3 / Apple 共用；图标经 [FushiIcon] 在 Apple 下换成 SF 字形。
+/// 媒体左下角的「回到出处」胶囊。M3E 底色与片段上的放大 / 重播角标同一档半透明黑
+/// （画面什么颜色都读得清）；Apple 是深色液态玻璃胶囊（[VideoGlassHud]），图标经
+/// [FushiIcon] 换成 SF 字形。
 class SrsCardSourceJumpPill extends StatelessWidget {
   const SrsCardSourceJumpPill({
     super.key,
@@ -50,6 +55,29 @@ class SrsCardSourceJumpPill extends StatelessWidget {
       fontWeight: FontWeight.w600,
       height: 1.1,
     );
+    final Widget content = ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: _kPillHeight),
+      child: Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(10, 6, 14, 6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 6,
+          children: <Widget>[
+            const FushiIcon(FushiIcons.undo, size: 18, color: Colors.white),
+            Flexible(
+              child: CardSourceLocatorText(
+                database: database,
+                link: link,
+                style: style,
+                textKey: const ValueKey<String>('srs-card-source-jump-label'),
+                format: (String? locator) =>
+                    cardSourceJumpLabel(locator: locator, title: title),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
     // 读屏朗读与可见文字一致（「回到出处 · 第 N 集 · mm:ss」/ 来源名）：不另写
     // label，把内部文字并进这一个按钮节点。
     return MergeSemantics(
@@ -64,48 +92,22 @@ class SrsCardSourceJumpPill extends StatelessWidget {
               onTap: onPressed,
               child: Padding(
                 padding: const EdgeInsets.all(_kPillHitSlop),
-                child: DecoratedBox(
-                  decoration: ShapeDecoration(
-                    color: Colors.black.withValues(
-                      alpha: hovering ? 0.66 : 0.55,
+                child: FushiSkinSwitch(
+                  // Apple：与播放器 OSD 同一档深色玻璃胶囊，白字。
+                  apple: (BuildContext context) => FushiPressScale(
+                    child: VideoGlassHud(
+                      padding: EdgeInsets.zero,
+                      child: content,
                     ),
-                    shape: const StadiumBorder(),
                   ),
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(minHeight: _kPillHeight),
-                    child: Padding(
-                      padding: const EdgeInsetsDirectional.fromSTEB(
-                        10,
-                        6,
-                        14,
-                        6,
+                  material: (BuildContext context) => DecoratedBox(
+                    decoration: ShapeDecoration(
+                      color: Colors.black.withValues(
+                        alpha: hovering ? 0.66 : 0.55,
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        spacing: 6,
-                        children: <Widget>[
-                          const FushiIcon(
-                            FushiIcons.undo,
-                            size: 18,
-                            color: Colors.white,
-                          ),
-                          Flexible(
-                            child: CardSourceLocatorText(
-                              database: database,
-                              link: link,
-                              style: style,
-                              textKey: const ValueKey<String>(
-                                'srs-card-source-jump-label',
-                              ),
-                              format: (String? locator) => cardSourceJumpLabel(
-                                locator: locator,
-                                title: title,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
+                      shape: const StadiumBorder(),
                     ),
+                    child: content,
                   ),
                 ),
               ),
