@@ -278,8 +278,10 @@ class _GlassFocusRegionState extends State<GlassFocusRegion> {
       _ownsHoverNotifier = true;
     }
     _actions = <Type, Action<Intent>>{
-      ActivateIntent: CallbackAction<Intent>(
-        onInvoke: (Intent intent) {
+      // Fushi: typed, so `Actions.maybeFind<ActivateIntent>` (which casts the
+      // registered action) can return it.
+      ActivateIntent: CallbackAction<ActivateIntent>(
+        onInvoke: (ActivateIntent intent) {
           widget.onKeyboardActivate?.call();
           return null;
         },

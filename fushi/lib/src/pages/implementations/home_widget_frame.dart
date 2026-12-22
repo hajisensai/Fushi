@@ -1,11 +1,13 @@
 /// 首页小组件的外框与共用排版件（spec 2026-11-15「首页小组件网格」）。
 ///
-/// 网格给每块一个固定尺寸的格子；[HomeWidgetFrame] 画外框，三种形态（设计稿
+/// 网格给每块一个固定尺寸的格子；[HomeWidgetFrame] 画外框，两种形态（设计稿
 /// 2026-12-22，库页布局是拼贴还是封面网格都一样）：
 /// - 统一卡面（默认）：Fushi 与 Apple 设计都是 iOS 小组件卡（连续曲率、分组底色），
 ///   墨水屏是带 1px 描边的 M3E 卡；
-/// - [HomeWidgetFrame.tinted]：主题色铺底（只有「复习」用）；
 /// - [HomeWidgetFrame.bare]：不画框，内容直接摆在页面上（「最近添加」的封面架）。
+///
+/// 卡面一律中性：主题色只给图标、按钮、进度这些小处，不整块铺底（用户 2026-12-23
+/// 「首页还有色块」）。
 ///
 /// 框里是「小标题行 + 内容」，内容拿到剩余的全部空间（紧约束），按格子大小自己
 /// 排版。内容里的文字配色经 [HomeWidgetStyle] 取，各形态共用同一份内容代码。
@@ -40,12 +42,8 @@ class HomeWidgetStyle extends InheritedWidget {
     required this.muted,
     required this.accent,
     required this.dense,
-    this.tinted = false,
     required super.child,
   });
-
-  /// true = 主题色铺底的卡（[HomeWidgetFrame.tinted]）。
-  final bool tinted;
 
   /// 正文 / 大字颜色。
   final Color foreground;
@@ -72,7 +70,6 @@ class HomeWidgetStyle extends InheritedWidget {
 
   @override
   bool updateShouldNotify(HomeWidgetStyle oldWidget) =>
-      tinted != oldWidget.tinted ||
       foreground != oldWidget.foreground ||
       muted != oldWidget.muted ||
       accent != oldWidget.accent ||
@@ -145,7 +142,6 @@ class HomeWidgetFrame extends StatelessWidget {
     this.showHeader = true,
     this.attention = false,
     this.semanticLabel,
-    this.tinted = false,
     this.bare = false,
   });
 
@@ -166,9 +162,6 @@ class HomeWidgetFrame extends StatelessWidget {
   /// 整块点按目标的读屏标签；null = 由内容文字合成。
   final String? semanticLabel;
 
-  /// true = 主题色（primaryContainer）铺底；墨水屏忽略。
-  final bool tinted;
-
   /// true = 不画外框，只留分区标题 + 内容直接摆在页面底上、四周不留内边距。内容
   /// 本身就是一排封面时用（「最近添加」）：封面自己就是卡，外面不再套一层底。
   final bool bare;
@@ -176,27 +169,17 @@ class HomeWidgetFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final ColorScheme scheme = Theme.of(context).colorScheme;
     final double pad = homeWidgetFramePadding(dense: dense);
     final _FrameSkin skin = _FrameSkin.of(context);
-    final bool fillTint = tinted && !bare && !isEinkTheme(context);
-    final ({Color foreground, Color muted, Color accent}) palette = fillTint
-        ? (
-            foreground: scheme.onPrimaryContainer,
-            muted: scheme.onPrimaryContainer.withValues(alpha: 0.76),
-            accent: scheme.primary,
-          )
-        : skin.palette(context, tokens);
+    final ({Color foreground, Color muted, Color accent}) palette = skin
+        .palette(context, tokens);
     final Color headerColor = bare
         ? palette.foreground
-        : fillTint
-        ? palette.muted
         : skin.headerColor(context, attention: attention);
     final TextStyle headerStyle = bare
         ? skin.sectionStyle(context, headerColor)
         : skin.headerStyle(context, headerColor);
     final Widget body = HomeWidgetStyle(
-      tinted: fillTint,
       foreground: palette.foreground,
       muted: palette.muted,
       accent: palette.accent,
@@ -244,7 +227,6 @@ class HomeWidgetFrame extends StatelessWidget {
     // 分区卡：两套设计系统的卡面（[_FrameSkin.sectionCard]），悬停 / 轻压同一套。
     final Widget card = skin.sectionCard(
       context,
-      fill: fillTint ? scheme.primaryContainer : null,
       tapKey: tapKey,
       onTap: tap,
       semanticLabel: semanticLabel,
@@ -572,7 +554,6 @@ sealed class _FrameSkin implements FushiSkinStyle {
     required VoidCallback? onTap,
     required String? semanticLabel,
     required EdgeInsets padding,
-    required Color? fill,
     required Widget child,
   });
 }
@@ -635,7 +616,6 @@ final class _FrameMaterialSkin extends _FrameSkin {
     required VoidCallback? onTap,
     required String? semanticLabel,
     required EdgeInsets padding,
-    required Color? fill,
     required Widget child,
   }) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
@@ -775,14 +755,12 @@ final class _FrameAppleSkin extends _FrameSkin {
     required VoidCallback? onTap,
     required String? semanticLabel,
     required EdgeInsets padding,
-    required Color? fill,
     required Widget child,
   }) => HomeAppleWidgetCard(
     tapKey: tapKey,
     onTap: onTap,
     semanticLabel: semanticLabel,
     padding: padding,
-    fill: fill,
     child: child,
   );
 }

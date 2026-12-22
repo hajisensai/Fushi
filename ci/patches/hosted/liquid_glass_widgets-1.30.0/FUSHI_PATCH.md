@@ -48,3 +48,32 @@ Cupertino 主题）；没有设置 `CupertinoTheme` 时它就是系统蓝，与�
 影响范围：Fushi 设计的全部菜单 / 下拉，以及 Apple 设计的「实色」画质档。无原生改动。
 
 **删除条件**：上游让实色面板带阴影（或给出等价参数）后，升级并删除这两个文件与本节。
+
+# Fushi：靠边的宽按钮，菜单与按钮同侧边对齐
+
+库把「宽 > 高 × 1.25」的触发器一律按中心对齐展开菜单，再被屏幕边夹回来：设置行尾的当前值
+按钮靠右，菜单因此越过分组卡的右边、贴到窗口边。iOS 设置行尾的菜单与按钮的同侧边对齐。
+
+改法：`shared/glass_menu_internal.dart` 的自动对齐去掉宽触发器这一条，只有中心落在屏幕中间
+带（35%–65%）或两侧都放不下时才居中；显式 `menuAlignment` 不受影响。
+
+影响范围：两套设计系统里靠屏幕一侧的宽触发器的菜单横向位置。无原生改动。
+
+回归测试：`fushi/test/widgets/glass/fushi_settings_popup_morph_test.dart`。
+
+**删除条件**：上游让靠边的宽触发器按边对齐（或给出只定横向的参数）后，升级并删除这处与本节。
+
+# Fushi：焦点壳的激活动作带上具体类型
+
+`GlassFocusRegion` 把 `ActivateIntent` 登记成 `CallbackAction<Intent>`。应用的确认键（回车 / 空格 /
+手柄 A）经 `Actions.maybeFind<ActivateIntent>` 找当前焦点的动作，取回时要转成
+`Action<ActivateIntent>`，类型不符直接抛异常，按键没有反应（flutter/flutter#180871）。
+
+改法：`shared/glass_focus_region.dart` 登记为 `CallbackAction<ActivateIntent>`。
+
+影响范围：所有经焦点壳接键盘的库控件。无原生改动。
+
+回归测试：`fushi/test/srs/srs_browse_ime_and_inline_edit_focus_test.dart`、
+`fushi/test/media/tracking/tracking_page_test.dart`（keyboard only）。
+
+**删除条件**：上游登记带类型的动作后，升级并删除这处与本节。

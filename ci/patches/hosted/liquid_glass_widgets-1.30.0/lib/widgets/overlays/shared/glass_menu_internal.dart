@@ -910,7 +910,10 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
       // middle screen band center their menu over trigger.center by default
       // (clamped cleanly to screen bounds when autoAdjustToScreen is enabled,
       // or when centered placement fits within the viewport).
-      final bool isWideTrigger = tw > th * 1.25;
+      //
+      // Fushi: a trigger near one side of the screen keeps its menu flush with
+      // its own edge on that side, wide or not (as a settings row's value menu
+      // does natively); centring would push the menu past the row's edge.
       final bool isCenterBand = screenWidth.isFinite &&
           triggerCenterX >= screenWidth * 0.35 &&
           triggerCenterX <= screenWidth * 0.65;
@@ -922,8 +925,7 @@ class _GlassMenuState extends State<GlassMenu> with TickerProviderStateMixin {
           (triggerCenterX - widget.menuWidth * 0.5 >= 0.0 &&
               triggerCenterX + widget.menuWidth * 0.5 <= screenWidth);
       final double alignX;
-      if ((isWideTrigger ||
-              isCenterBand ||
+      if ((isCenterBand ||
               (!leftEdgeFits && !rightEdgeFits)) &&
           (widget.autoAdjustToScreen || centeredFitsScreen)) {
         alignX = 0.0;

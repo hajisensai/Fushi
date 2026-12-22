@@ -2665,11 +2665,9 @@ class _GlassSettingsPopUpButtonState extends State<GlassSettingsPopUpButton> {
     _open = true;
     final int? picked = await showFushiMenu<int>(
       context: context,
-      // 锚在行下沿 4px（与改造前同位），换算交给菜单路由的 Overlay。
-      positionBuilder: fushiMenuAnchorPosition(
-        anchor,
-        rect: (Size size) => Rect.fromLTWH(0, size.height + 4, size.width, 0),
-      ),
+      // 锚就是按钮本身：按钮变形展开成菜单、占住原位（iOS 26 pull-down），打开
+      // 期间原按钮不再露出来。
+      positionBuilder: fushiMenuAnchorPosition(anchor),
       initialValue: widget.selectedIndex,
       semanticLabel: widget.semanticLabel,
       constraints: BoxConstraints(
@@ -3626,6 +3624,21 @@ class SettingsFormField extends StatelessWidget
       ),
     );
   }
+}
+
+/// 一组只有输入框的表单（服务器地址 / 账号 / 密码这类登录资料）：每个字段占分组
+/// 一行。收进来的是要提交的资料，不是设置项——设置项走 schema。
+class SettingsFieldGroup extends StatelessWidget {
+  const SettingsFieldGroup({required this.fields, super.key});
+
+  final List<Widget> fields;
+
+  @override
+  Widget build(BuildContext context) => AdaptiveSettingsSection(
+    children: <Widget>[
+      for (final Widget field in fields) SettingsGroupField(field: field),
+    ],
+  );
 }
 
 /// 设置分组里一整行的输入框（字段本身就是分组的一行，不挂行标题）：Apple 内容层

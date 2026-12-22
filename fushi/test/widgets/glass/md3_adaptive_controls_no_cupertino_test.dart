@@ -1,6 +1,7 @@
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/utils/components/fushi_solid_controls.dart';
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_expressive_progress.dart';
@@ -58,8 +59,12 @@ void main() {
       await _pump(tester, theme, FushiSwitch(value: true, onChanged: (_) {}));
       expect(find.byType(Switch), findsNothing);
       expect(
-        tester.widget<GlassSwitch>(find.byType(GlassSwitch)).activeColor,
-        theme.colorScheme.primary,
+        find.byType(FushiSolidSwitch),
+        paints..rrect(color: theme.colorScheme.primary),
+      );
+      expect(
+        find.byType(FushiSolidSwitch),
+        isNot(paints..rrect(color: _iosGreen)),
       );
     });
 
@@ -93,8 +98,10 @@ void main() {
         ),
       );
       expect(
-        tester.widget<GlassSwitch>(find.byType(GlassSwitch)).activeColor,
-        _theme(platform: TargetPlatform.macOS).colorScheme.primary,
+        find.byType(FushiSolidSwitch),
+        paints..rrect(
+          color: _theme(platform: TargetPlatform.macOS).colorScheme.primary,
+        ),
       );
       expect(find.byType(CupertinoActivityIndicator), findsNothing);
       await tester.pump(const Duration(milliseconds: 300));

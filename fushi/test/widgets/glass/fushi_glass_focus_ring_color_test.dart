@@ -1,5 +1,6 @@
-import 'dart:io';
+// tests-for-changes: fushi/lib/**
 
+import 'package:analyzer/dart/ast/ast.dart' show ArgumentList, CompilationUnit;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
@@ -15,6 +16,9 @@ import 'package:cupertino_ui/cupertino_ui.dart'
     show CupertinoColors, CupertinoTheme;
 import 'package:liquid_glass_widgets/widgets/shared/glass_focus_ring_painter.dart';
 import 'package:material_ui/material_ui.dart';
+
+import '../../helpers/dart_decl_ast.dart';
+import '../../helpers/source_corpus.dart';
 
 /// Apple 设计系统下键盘焦点环跟随主题强调色，不是写死的系统蓝。
 ///
@@ -135,25 +139,19 @@ void main() {
   test('CupertinoButton 一律传 focusColor（缺省是系统蓝）', () {
     final List<String> missing = <String>[];
     int seen = 0;
-    for (final FileSystemEntity entity in Directory(
-      'lib',
-    ).listSync(recursive: true)) {
-      if (entity is! File || !entity.path.endsWith('.dart')) continue;
-      final String source = entity.readAsStringSync();
-      for (final RegExpMatch m in RegExp(
-        r'^(?!\s*//).*\bCupertinoButton(\.\w+)?\(',
-        multiLine: true,
-      ).allMatches(source)) {
-        seen++;
-        int depth = 0;
-        int end = m.end - 1;
-        for (; end < source.length; end++) {
-          if (source[end] == '(') depth++;
-          if (source[end] == ')' && --depth == 0) break;
+    for (final SourceFile file in dartSourcesUnder('lib')) {
+      if (!file.maskedCode.contains('CupertinoButton')) continue;
+      final CompilationUnit unit = DartSource(file.text).unit;
+      for (final ArgumentList call in nodesOf<ArgumentList>(unit)) {
+        final String head = call.parent!.toSource();
+        if (!head.startsWith('CupertinoButton(') &&
+            !head.startsWith('CupertinoButton.') &&
+            !head.startsWith('const CupertinoButton')) {
+          continue;
         }
-        if (source.substring(m.end, end).contains('focusColor:')) continue;
-        final int line = '\n'.allMatches(source.substring(0, m.end)).length + 1;
-        missing.add('${entity.path.replaceAll(r'\', '/')}:$line');
+        seen++;
+        if (call.toSource().contains('focusColor:')) continue;
+        missing.add('${file.path}:${unit.lineInfo.getLocation(call.offset)}');
       }
     }
     expect(seen, greaterThan(3), reason: '扫描面空了');

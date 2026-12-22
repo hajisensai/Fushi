@@ -9,6 +9,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_expressive_progress.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
+import 'package:fushi/src/utils/components/fushi_solid_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
@@ -180,16 +181,13 @@ void main() {
     await pumpGallery(tester, glass: false);
     // 内容层（列表行 / 设置分组，`usesAppleContentLayer`）在 Fushi 设计下也是 Apple
     // 实色实现（2026-12-15 用户）：库组件只许出现这几种，容器一律实色面，没有
-    // 玻璃渲染层（AdaptiveGlass 等不在名单里）。选择类控件与下拉按钮 2026-12-22 起也
-    // 是库的实色控件（按住时滑块浮起，玻璃档位为 off，不采样背景）。
+    // 玻璃渲染层（AdaptiveGlass 等不在名单里）。开关 / 滑条 / 分段是自有的实色控件
+    // （用户 2026-12-23：Fushi 不用液态玻璃），库的玻璃版不许出现。
     const Set<Type> solidContent = <Type>{
       GlassListTile,
       GlassContainer,
       GlassDivider,
       InheritedLiquidGlass,
-      GlassSwitch,
-      GlassSlider,
-      GlassSegmentedControl,
       GlassSettingsPopUpButton,
     };
     expect(<Type>{
@@ -209,13 +207,10 @@ void main() {
     }
     expect(find.byType(FushiAppleRow), findsWidgets);
     expect(find.byType(FushiAppleGroupSurface), findsWidgets);
-    // MD3 原控件照旧在。
-    expect(find.byType(Switch), findsWidgets);
-    expect(find.byType(Slider), findsOneWidget);
-    expect(
-      find.byWidgetPredicate((Widget w) => w is SegmentedButton<int>),
-      findsOneWidget,
-    );
+    expect(find.byType(FushiSolidSwitch), findsWidgets);
+    expect(find.byType(FushiSolidSlider), findsOneWidget);
+    expect(find.byType(FushiSolidSegments), findsWidgets);
+    expect(find.byType(Slider), findsNothing);
     expect(find.byType(ChoiceChip), findsOneWidget);
     // MD3 进度是 M3 Expressive 波浪环（自绘）。
     expect(find.byType(FushiWavyCircularProgress), findsOneWidget);

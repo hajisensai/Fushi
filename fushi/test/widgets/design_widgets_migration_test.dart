@@ -320,18 +320,19 @@ void main() {
     final ThemeData modern = Theme.of(fieldContext);
     final EditableText editable = tester.widget(find.byType(EditableText));
     final Color? foreground = editable.style.color;
-    final Color? materialBackground = fieldContext
-        .findAncestorWidgetOfExactType<Material>()
+    // Cupertino 字段的填充是半透明的，压在对话框实色面上算实际底色。
+    final Color? fill = tester
+        .widget<cupertino.CupertinoTextField>(
+          find.byType(cupertino.CupertinoTextField),
+        )
+        .decoration
         ?.color;
-    final InputDecorator decorator = tester.widget(find.byType(InputDecorator));
-    final Color? fill = decorator.decoration.filled == true
-        ? decorator.decoration.fillColor
-        : null;
-    final Color? background = fill != null && materialBackground != null
-        ? Color.alphaBlend(fill, materialBackground)
-        : materialBackground;
+    final Color background = Color.alphaBlend(
+      fill ?? const Color(0x00000000),
+      modern.colorScheme.surfaceContainerHigh,
+    );
     double? contrast;
-    if (foreground != null && background != null) {
+    if (foreground != null) {
       final Color blended = Color.alphaBlend(foreground, background);
       final double a = blended.computeLuminance();
       final double b = background.computeLuminance();
@@ -340,7 +341,7 @@ void main() {
     debugPrint(
       'migrated video picker: modern=${modern.brightness}, '
       'modernSurface=${modern.colorScheme.surface.toARGB32()}, '
-      'editableText=${foreground?.toARGB32()}, paintedMaterial=${background?.toARGB32()}, '
+      'editableText=${foreground?.toARGB32()}, paintedMaterial=${background.toARGB32()}, '
       'contrast=$contrast',
     );
     // Production panel follows the app's light / dark mode (BUG-3413) through

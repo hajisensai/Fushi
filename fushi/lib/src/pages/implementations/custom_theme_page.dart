@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' show lerpDouble;
 
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/utils/components/fushi_dialog_color_picker.dart';
 import 'package:fushi/src/focus/fushi_focus_scroll.dart';
 import 'package:fushi/src/ai/ai_saved_prompt_picker.dart';
 import 'package:fushi/src/ai/ai_saved_prompts.dart';
@@ -2726,11 +2727,10 @@ class _ThemeColorPickerState extends State<_ThemeColorPicker> {
               ),
             ),
             const Spacer(),
-            ColorPickerInput(
-              current,
-              (Color c) => _set(HSVColor.fromColor(c)),
+            FushiHexColorField(
+              color: current,
+              onColorChanged: (Color c) => _set(HSVColor.fromColor(c)),
               enableAlpha: widget.enableAlpha,
-              embeddedText: true,
             ),
           ],
         ),

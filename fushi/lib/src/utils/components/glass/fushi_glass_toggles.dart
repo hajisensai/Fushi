@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:cupertino_ui/cupertino_ui.dart';
@@ -10,6 +11,7 @@ import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/fushi_horizontal_edge_fade.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_segment_widths.dart';
+import 'package:fushi/src/utils/components/fushi_solid_controls.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive.dart';
 import 'package:fushi/src/utils/components/glass/fushi_expressive_controls.dart';
@@ -38,6 +40,9 @@ import 'package:liquid_glass_widgets/widgets/shared/glass_focus_region.dart'
 //   行尾对勾（[CupertinoRadio] 的 checkmark 样式）；
 // - SegmentedButton → 单选 [FushiAppleSegmentedControl]（[GlassSegmentedControl]），
 //   多选 / 允许空选 / 富文本段是一排 [GlassToggle.button]。
+//
+// 以上是 Apple 设计系统。Fushi 设计不用液态玻璃（用户 2026-12-23）：开关 / 滑条 /
+// 分段本体换成 `fushi_solid_controls.dart` 的实色件，外层行为仍是这一份。
 //
 // 这里只补库没有的行为（点轨道跳值、次级进度、刻度、命中区、悬停提示），不画
 // 控件外观。画质档位由 [FushiGlassScope] 映射的库主题带下来。
@@ -471,8 +476,9 @@ const Size kFushiAppleCompactSwitchSize = Size(42, 22);
 
 /// 开关尺寸：判据与 [FushiAppleMetrics] 的 iOS / 桌面分档同一个（桌面宽窗紧凑，
 /// 触屏与桌面窄窗 iOS 尺寸）。[FushiSwitch] 据此补齐 Material 行高。
-Size _appleSwitchSize(BuildContext context) =>
-    fushiControlsUseMacMetrics(context)
+Size _appleSwitchSize(BuildContext context) => !isGlassDesign(context)
+    ? kFushiSolidSwitchSize
+    : fushiControlsUseMacMetrics(context)
     ? kFushiAppleCompactSwitchSize * fushiAppleMacScale(context)
     : kFushiAppleSwitchSize;
 
@@ -526,25 +532,34 @@ class FushiAppleSwitch extends StatelessWidget {
   Widget build(BuildContext context) {
     final ValueChanged<bool>? changed = onChanged;
     final Size size = _appleSwitchSize(context);
-    final Widget control = GlassSwitch(
-      value: value,
-      // 纯展示也给一个空回调：库在 onChanged 为 null 时按禁用态画 50% 透明，
-      // 而这里的纯展示要原样显示（外层已经挡掉手势 / 焦点 / 语义）。
-      onChanged: changed ?? _displayOnly,
-      // Apple 开态是库默认的 systemGreen；Fushi 设计用主题色。
-      activeColor:
-          activeTrackColor ??
-          (isGlassDesign(context) ? null : appleColorsOf(context).accent),
-      inactiveColor: inactiveTrackColor,
-      thumbColor:
-          (value ? activeThumbColor : inactiveThumbColor) ?? Colors.white,
-      width: size.width,
-      height: size.height,
-      focusNode: focusNode,
-      autofocus: autofocus,
-      // 不给库的英文默认标签「Switch」；行标题由外层行语义合并提供。
-      semanticLabel: '',
-    );
+    final Widget control = !isGlassDesign(context)
+        ? FushiSolidSwitch(
+            value: value,
+            onChanged: changed ?? _displayOnly,
+            focusNode: focusNode,
+            autofocus: autofocus,
+            activeTrackColor: activeTrackColor,
+            inactiveTrackColor: inactiveTrackColor,
+            activeThumbColor: activeThumbColor,
+            inactiveThumbColor: inactiveThumbColor,
+          )
+        : GlassSwitch(
+            value: value,
+            // 纯展示也给一个空回调：库在 onChanged 为 null 时按禁用态画 50% 透明，
+            // 而这里的纯展示要原样显示（外层已经挡掉手势 / 焦点 / 语义）。
+            onChanged: changed ?? _displayOnly,
+            // 开态是库默认的 systemGreen。
+            activeColor: activeTrackColor,
+            inactiveColor: inactiveTrackColor,
+            thumbColor:
+                (value ? activeThumbColor : inactiveThumbColor) ?? Colors.white,
+            width: size.width,
+            height: size.height,
+            focusNode: focusNode,
+            autofocus: autofocus,
+            // 不给库的英文默认标签「Switch」；行标题由外层行语义合并提供。
+            semanticLabel: '',
+          );
     if (changed != null) return control;
     return Semantics(
       container: true,
@@ -996,29 +1011,54 @@ class _FushiAppleSliderState extends State<FushiAppleSlider> {
         (divisions != null && widget.showDivisions) ||
         widget.ticks.isNotEmpty;
 
-    Widget slider = GlassSlider(
-      // 库的焦点节点只在 initState 取一次，换节点时重建。
-      key: ObjectKey(widget.focusNode),
-      value: degenerate ? 0 : _latest,
-      min: degenerate ? 0 : widget.min,
-      max: degenerate ? 1 : widget.max,
-      divisions: degenerate ? null : divisions,
-      onChanged: enabled ? (double v) => _emit(_discretize(v)) : null,
-      onChangeStart: _handleStart,
-      onChangeEnd: (double _) => widget.onChangeEnd?.call(_latest),
-      label: widget.semanticLabel,
-      semanticFormatterCallback: degenerate
-          ? (double _) => format?.call(widget.min) ?? '0%'
-          : format,
-      activeColor: widget.activeColor ?? apple.accent,
-      // 有次级段时底轨改由下层画：调用方给的底轨色可能不透明，会盖住它。
-      inactiveColor: band == null ? inactive : const Color(0x00000000),
-      thumbColor: widget.thumbColor ?? Colors.white,
-      thumbRadius: m.thumbRadius,
-      trackHeight: m.track,
-      focusNode: widget.focusNode,
-      autofocus: widget.autofocus,
-    );
+    final ValueChanged<double>? changed = enabled
+        ? (double v) => _emit(_discretize(v))
+        : null;
+    final String Function(double)? formatter = degenerate
+        ? (double _) => format?.call(widget.min) ?? '0%'
+        : format;
+    // 有次级段时底轨改由下层画：调用方给的底轨色可能不透明，会盖住它。
+    final Color rail = band == null ? inactive : const Color(0x00000000);
+    Widget slider = !isGlassDesign(context)
+        ? FushiSolidSlider(
+            key: ObjectKey(widget.focusNode),
+            value: degenerate ? 0 : _latest,
+            min: degenerate ? 0 : widget.min,
+            max: degenerate ? 1 : widget.max,
+            divisions: degenerate ? null : divisions,
+            onChanged: changed,
+            onChangeStart: _handleStart,
+            onChangeEnd: (double _) => widget.onChangeEnd?.call(_latest),
+            label: widget.semanticLabel,
+            semanticFormatterCallback: formatter,
+            activeColor: widget.activeColor ?? apple.accent,
+            inactiveColor: rail,
+            thumbColor: widget.thumbColor ?? Colors.white,
+            thumbRadius: m.thumbRadius,
+            trackHeight: m.track,
+            focusNode: widget.focusNode,
+            autofocus: widget.autofocus,
+          )
+        : GlassSlider(
+            // 库的焦点节点只在 initState 取一次，换节点时重建。
+            key: ObjectKey(widget.focusNode),
+            value: degenerate ? 0 : _latest,
+            min: degenerate ? 0 : widget.min,
+            max: degenerate ? 1 : widget.max,
+            divisions: degenerate ? null : divisions,
+            onChanged: changed,
+            onChangeStart: _handleStart,
+            onChangeEnd: (double _) => widget.onChangeEnd?.call(_latest),
+            label: widget.semanticLabel,
+            semanticFormatterCallback: formatter,
+            activeColor: widget.activeColor ?? apple.accent,
+            inactiveColor: rail,
+            thumbColor: widget.thumbColor ?? Colors.white,
+            thumbRadius: m.thumbRadius,
+            trackHeight: m.track,
+            focusNode: widget.focusNode,
+            autofocus: widget.autofocus,
+          );
     // 库滑块自身高（圆钮直径 + 16）与控件布局高不同，也可能被紧约束父级撑高：
     // 一律按库的高度居中摆。
     final double sliderHeight = m.thumbRadius * 2 + 16;
@@ -2712,8 +2752,9 @@ class _FushiSegmentedButtonState<T> extends State<FushiSegmentedButton<T>> {
         .copyWith(fontSize: compact ? 13 * macScale : 15, letterSpacing: -0.1);
     // iOS 27 `UISegmentedControl`：选中段 semibold、未选段 regular，都是 label
     // 色（不着强调色）。
+    // Fushi 设计的滑块是主题色（prism_ui 的分段），上面的字反白。
     final TextStyle selectedStyle = base.copyWith(
-      color: apple.label,
+      color: isGlassDesign(context) ? apple.label : theme.colorScheme.onPrimary,
       fontWeight: FontWeight.w600,
     );
     final TextStyle unselectedStyle = base.copyWith(
@@ -2752,6 +2793,7 @@ class _FushiSegmentedButtonState<T> extends State<FushiSegmentedButton<T>> {
         FushiAppleSegmentData(
           icon: icon,
           label: text,
+          labelKey: s.label?.key,
           tooltip: s.tooltip,
           enabled: s.enabled,
           contentWidth: w,
@@ -2916,6 +2958,7 @@ class _FushiSegmentedButtonState<T> extends State<FushiSegmentedButton<T>> {
 class FushiAppleSegmentData {
   const FushiAppleSegmentData({
     this.label,
+    this.labelKey,
     this.icon,
     this.tooltip,
     this.enabled = true,
@@ -2923,6 +2966,9 @@ class FushiAppleSegmentData {
   });
 
   final String? label;
+
+  /// 标签 [Text] 自带的 key；库的分段只收字符串，Apple 形态用不上。
+  final Key? labelKey;
   final Widget? icon;
   final String? tooltip;
   final bool enabled;
@@ -2981,8 +3027,11 @@ class FushiAppleSegmentedControl extends StatefulWidget {
 
 class _FushiAppleSegmentedControlState
     extends State<FushiAppleSegmentedControl> {
-  /// 轨道内边距（库默认的 padding）。
-  static const double _inset = 2;
+  /// 轨道内边距（Apple = 库默认的 padding）。
+  double get _inset => _solid ? FushiSolidSegments.inset : 2;
+
+  /// Fushi 设计：实色分段条，不用库的玻璃滑块。
+  bool get _solid => !isGlassDesign(context);
 
   /// 段内文字两侧的最小内边距；滚动时用宽一档的（与「内容 + 28」估宽一致）。
   static const double _cellPadding = 6;
@@ -3130,28 +3179,82 @@ class _FushiAppleSegmentedControlState
         excluding: ownFocus,
         child: ExcludeSemantics(
           excluding: ownFocus,
-          child: GlassSegmentedControl(
-            key: ValueKey<(bool, int)>((false, _revision)),
-            segments: widget.segments.map(_segment).toList(),
-            selectedIndex: widget.selectedIndex,
-            onSegmentSelected: _select,
-            direction: widget.direction,
-            height: vertical ? crossExtent! : widget.height,
-            segmentExtent: vertical ? widget.height : null,
-            borderRadius: vertical ? 12 : widget.height / 2,
-            selectedTextStyle: widget.selectedStyle,
-            unselectedTextStyle: widget.unselectedStyle,
-            enabled: _enabled,
-          ),
+          child: _solid
+              ? _solidSegments(extents, crossExtent: crossExtent)
+              : GlassSegmentedControl(
+                  key: ValueKey<(bool, int)>((false, _revision)),
+                  segments: widget.segments.map(_segment).toList(),
+                  selectedIndex: widget.selectedIndex,
+                  onSegmentSelected: _select,
+                  direction: widget.direction,
+                  height: vertical ? crossExtent! : widget.height,
+                  segmentExtent: vertical ? widget.height : null,
+                  borderRadius: vertical ? 12 : widget.height / 2,
+                  selectedTextStyle: widget.selectedStyle,
+                  unselectedTextStyle: widget.unselectedStyle,
+                  enabled: _enabled,
+                ),
         ),
       ),
     );
   }
 
+  Widget _solidSegments(
+    List<double> extents, {
+    double? crossExtent,
+    bool scrolling = false,
+  }) => FushiSolidSegments(
+    key: ValueKey<(bool, int)>((scrolling, _revision)),
+    segments: <FushiSolidSegment>[
+      for (int i = 0; i < extents.length; i++)
+        _solidSegment(widget.segments[i], extents[i]),
+    ],
+    selectedIndex: widget.selectedIndex,
+    onSelected: _select,
+    direction: widget.direction,
+    crossExtent: crossExtent ?? widget.height,
+    selectedStyle: widget.selectedStyle,
+    unselectedStyle: widget.unselectedStyle,
+    enabled: _enabled,
+    // 滚动形态横拖归滚动。
+    draggable: !scrolling,
+  );
+
+  FushiSolidSegment _solidSegment(FushiAppleSegmentData data, double extent) {
+    final String? label = (data.label ?? '').isEmpty ? null : data.label;
+    final Widget? icon = data.icon;
+    return FushiSolidSegment(
+      extent: extent,
+      label: label,
+      labelKey: data.labelKey,
+      icon: icon == null
+          ? null
+          : IconTheme.merge(
+              data: IconThemeData(size: widget.iconSize + 3),
+              child: icon,
+            ),
+      semanticLabel: label ?? data.tooltip,
+      enabled: data.enabled,
+    );
+  }
+
+  Widget _solidScroller(List<double> extents) => _SegmentRevealer(
+    controller: _scroll,
+    selectedIndex: widget.selectedIndex,
+    extents: extents,
+    child: SingleChildScrollView(
+      controller: _scroll,
+      scrollDirection: Axis.horizontal,
+      child: _solidSegments(extents, scrolling: true),
+    ),
+  );
+
   Widget _buildScrollable({
     required List<double> content,
     required double padding,
   }) {
+    // Fushi 的实色段各自是焦点停靠点，聚焦时自动滚进可视区。
+    if (_solid) return _scrollingControl(content, padding);
     return Focus(
       canRequestFocus: false,
       skipTraversal: true,
@@ -3160,14 +3263,23 @@ class _FushiAppleSegmentedControlState
         enabled: _enabled,
         shape: LiquidRoundedSuperellipse(borderRadius: widget.height / 2),
         onKeyboardActivate: () => _activate(widget.selectedIndex),
-        child: _layered(
-          extents: <double>[for (final double c in content) c + padding * 2],
-          scrolling: true,
-          // 滚动件住在控件里：鼠标按住横拖也要能滚到放不下的段，还有内容的
-          // 那一侧淡出。
-          control: FushiHorizontalEdgeFade(
-            child: HorizontalDragScrollable(
-              child: GlassSegmentedControl.scrollable(
+        child: _scrollingControl(content, padding),
+      ),
+    );
+  }
+
+  Widget _scrollingControl(List<double> content, double padding) => _layered(
+    extents: <double>[for (final double c in content) c + padding * 2],
+    scrolling: true,
+    // 滚动件住在控件里：鼠标按住横拖也要能滚到放不下的段，还有内容的
+    // 那一侧淡出。
+    control: FushiHorizontalEdgeFade(
+      child: HorizontalDragScrollable(
+        child: _solid
+            ? _solidScroller(<double>[
+                for (final double c in content) c + padding * 2,
+              ])
+            : GlassSegmentedControl.scrollable(
                 key: ValueKey<(bool, int)>((true, _revision)),
                 segments: widget.segments.map(_segment).toList(),
                 selectedIndex: widget.selectedIndex,
@@ -3180,12 +3292,9 @@ class _FushiAppleSegmentedControlState
                 unselectedTextStyle: widget.unselectedStyle,
                 enabled: _enabled,
               ),
-            ),
-          ),
-        ),
       ),
-    );
-  }
+    ),
+  );
 
   /// 等宽形态里焦点停靠点与读屏节点是否由 [_hoverLayer] 给。
   bool get _ownsSegmentFocus => _enabled && widget.notifyReselect;
@@ -3234,8 +3343,8 @@ class _FushiAppleSegmentedControlState
         child: _HitPassThrough(
           child: Padding(
             padding: vertical
-                ? const EdgeInsets.symmetric(vertical: _inset)
-                : const EdgeInsets.symmetric(horizontal: _inset),
+                ? EdgeInsets.symmetric(vertical: _inset)
+                : EdgeInsets.symmetric(horizontal: _inset),
             child: !scrolling
                 ? cells
                 : OverflowBox(
@@ -3314,6 +3423,68 @@ class _FushiAppleSegmentedControlState
     if (!tooltip) return cell;
     return FushiTooltip(message: data.tooltip, child: cell);
   }
+}
+
+/// 选中段变化（及首次出现）时把它滚进可视区。
+class _SegmentRevealer extends StatefulWidget {
+  const _SegmentRevealer({
+    required this.controller,
+    required this.selectedIndex,
+    required this.extents,
+    required this.child,
+  });
+
+  final ScrollController controller;
+  final int selectedIndex;
+  final List<double> extents;
+  final Widget child;
+
+  @override
+  State<_SegmentRevealer> createState() => _SegmentRevealerState();
+}
+
+class _SegmentRevealerState extends State<_SegmentRevealer> {
+  @override
+  void initState() {
+    super.initState();
+    _reveal(animate: false);
+  }
+
+  @override
+  void didUpdateWidget(_SegmentRevealer oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selectedIndex != widget.selectedIndex) _reveal(animate: true);
+  }
+
+  void _reveal({required bool animate}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !widget.controller.hasClients) return;
+      final ScrollPosition position = widget.controller.position;
+      double start = FushiSolidSegments.inset;
+      for (int i = 0; i < widget.selectedIndex; i++) {
+        start += widget.extents[i];
+      }
+      final double center = start + widget.extents[widget.selectedIndex] / 2;
+      final double target = (center - position.viewportDimension / 2).clamp(
+        position.minScrollExtent,
+        position.maxScrollExtent,
+      );
+      if (animate && fushiMotionEnabled(context)) {
+        unawaited(
+          position.animateTo(
+            target,
+            duration: fushiMotionDuration(context, FushiMotion.medium),
+            curve: FushiMotion.standard,
+          ),
+        );
+      } else {
+        position.jumpTo(target);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 /// 子树照常收到指针 / 悬停事件，但不挡住 [Stack] 里它下面的控件。

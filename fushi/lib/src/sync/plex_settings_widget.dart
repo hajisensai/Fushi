@@ -41,7 +41,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart'
-    show AdaptiveSettingsSection, SettingsGroupField;
+    show SettingsFieldGroup;
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 import 'package:fushi_engine/media/video/media_server/plex/plex_api.dart';
@@ -869,22 +869,18 @@ class _PlexConfigWidgetState extends State<PlexConfigWidget> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        AdaptiveSettingsSection(
-          children: <Widget>[
-            SettingsGroupField(
-              field: FushiTextField(
-                controller: _urlController,
-                labelText: t.jellyfin_server_url,
-                hintText: 'http://192.168.1.10:32400',
-                keyboardType: TextInputType.url,
-              ),
+        SettingsFieldGroup(
+          fields: <Widget>[
+            FushiTextField(
+              controller: _urlController,
+              labelText: t.jellyfin_server_url,
+              hintText: 'http://192.168.1.10:32400',
+              keyboardType: TextInputType.url,
             ),
-            SettingsGroupField(
-              field: FushiTextField(
-                controller: _tokenController,
-                labelText: t.plex_token_label,
-                obscureText: true,
-              ),
+            FushiTextField(
+              controller: _tokenController,
+              labelText: t.plex_token_label,
+              obscureText: true,
             ),
           ],
         ),

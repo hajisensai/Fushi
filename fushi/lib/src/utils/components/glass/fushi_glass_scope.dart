@@ -28,8 +28,7 @@ import 'package:liquid_glass_widgets/theme/glass_theme_helpers.dart';
 /// app 自己的动效（`fushiMotionDuration`）同一开关。
 ///
 /// 结构恒定：无论设计系统，[child] 永远挂在同一个 [GlassTheme] 与
-/// [GlassAccessibilityScope] 下（MD3 时给库默认数据，反正 MD3 子树里没有玻璃
-/// 组件）。按设计系统增删这一层会让整棵 Navigator（满是 GlobalKey）在 main 的
+/// [GlassAccessibilityScope] 下（Fushi 设计与墨水屏时是实色档，见 build）。按设计系统增删这一层会让整棵 Navigator（满是 GlobalKey）在 main 的
 /// LayoutBuilder 重建中被重挂，触发 framework `_elements.contains(element)` 断言。
 class FushiGlassScope extends StatelessWidget {
   const FushiGlassScope({super.key, required this.child});
@@ -43,10 +42,15 @@ class FushiGlassScope extends StatelessWidget {
       reduceTransparency: MediaQuery.maybeHighContrastOf(context) ?? false,
       child: child,
     );
-    if (!isGlassDesign(context)) {
-      return GlassTheme(data: GlassThemeData.fallback(), child: scoped);
-    }
     final GlassThemeVariant variant = fushiGlassVariant(context);
+    // Fushi 设计不用液态玻璃：借用的库组件（菜单 / 弹层 / 对话框的外壳）一律落到
+    // 实色档，不按库默认挂着色器透镜。
+    if (!isGlassDesign(context)) {
+      return GlassTheme(
+        data: GlassThemeData(light: variant, dark: variant),
+        child: scoped,
+      );
+    }
     return GlassTheme(
       data: GlassThemeData(
         light: variant,

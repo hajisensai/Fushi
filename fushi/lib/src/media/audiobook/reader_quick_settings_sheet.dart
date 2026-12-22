@@ -1,10 +1,10 @@
 import 'dart:async';
 
+import 'package:fushi/src/utils/components/fushi_dialog_color_picker.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:cupertino_ui/cupertino_ui.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_colorpicker/flutter_colorpicker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
 import 'package:fushi/src/media/audiobook/audiobook_controller.dart';
@@ -2866,7 +2866,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                       0.0,
                       MediaQuery.of(layoutContext).size.width - 64,
                     );
-                    return ColorPicker(
+                    return FushiColorPicker(
                       pickerColor: current,
                       onColorChanged: (Color c) {
                         // 强制不透明（也保证非哨兵 0）。
@@ -2876,13 +2876,8 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                         setState(() {});
                         widget.onStyleChanged?.call();
                       },
-                      portraitOnly: true,
-                      colorPickerWidth: pickerWidth,
-                      pickerAreaHeightPercent: 0.5,
-                      enableAlpha: false,
-                      displayThumbColor: true,
-                      hexInputBar: true,
-                      labelTypes: const <ColorLabelType>[],
+                      paletteWidth: pickerWidth,
+                      paletteHeight: pickerWidth * 0.5,
                     );
                   },
             )
@@ -2932,7 +2927,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                       0.0,
                       MediaQuery.of(layoutContext).size.width - 64,
                     );
-                    return ColorPicker(
+                    return FushiColorPicker(
                       pickerColor: current,
                       onColorChanged: (Color c) {
                         // 强制不透明（文字色透明无意义；也保证非哨兵 0）。
@@ -2943,13 +2938,8 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                         setState(() {});
                         widget.onStyleChanged?.call();
                       },
-                      portraitOnly: true,
-                      colorPickerWidth: pickerWidth,
-                      pickerAreaHeightPercent: 0.5,
-                      enableAlpha: false,
-                      displayThumbColor: true,
-                      hexInputBar: true,
-                      labelTypes: const <ColorLabelType>[],
+                      paletteWidth: pickerWidth,
+                      paletteHeight: pickerWidth * 0.5,
                     );
                   },
             )
@@ -3111,7 +3101,7 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                       0.0,
                       MediaQuery.of(layoutContext).size.width - 64,
                     );
-                    return ColorPicker(
+                    return FushiColorPicker(
                       pickerColor: current,
                       onColorChanged: (Color c) {
                         _src.setAudioHighlightTextColor(
@@ -3120,13 +3110,8 @@ class _ReaderQuickSettingsSheetState extends State<ReaderQuickSettingsSheet>
                         setState(() {});
                         widget.onStyleChanged?.call();
                       },
-                      portraitOnly: true,
-                      colorPickerWidth: pickerWidth,
-                      pickerAreaHeightPercent: 0.5,
-                      enableAlpha: false,
-                      displayThumbColor: true,
-                      hexInputBar: true,
-                      labelTypes: const <ColorLabelType>[],
+                      paletteWidth: pickerWidth,
+                      paletteHeight: pickerWidth * 0.5,
                     );
                   },
             )

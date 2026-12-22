@@ -2863,6 +2863,8 @@ void main() {
         matching: find.byType(FushiSlider),
       );
       expect(volume, findsOneWidget);
+      await tester.ensureVisible(volume);
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.drag(volume, const Offset(-2000, 0));
       await _settle(tester);
       expect(app.volume, 0.0);
@@ -2874,6 +2876,8 @@ void main() {
         );
         await _settle(tester);
       }
+      await tester.ensureVisible(left.last);
+      await tester.pump(const Duration(milliseconds: 100));
       await tester.tap(left.last);
       await _settle(tester);
       expect(app.replay, SrsReviewReplayButton.start);

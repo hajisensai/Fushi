@@ -51,7 +51,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart'
-    show AdaptiveSettingsSection, SettingsGroupField;
+    show SettingsFieldGroup;
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
@@ -960,30 +960,24 @@ class _JellyfinConfigWidgetState extends State<JellyfinConfigWidget> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
-        AdaptiveSettingsSection(
-          children: <Widget>[
-            SettingsGroupField(
-              field: FushiTextField(
-                controller: _urlController,
-                labelText: t.jellyfin_server_url,
-                hintText: 'http://192.168.1.10:8096',
-                // 局域网 IP：scheme 冒号 + 三个点 + 端口冒号，中文输入法下全中
-                // （BUG-1807）。归一化在 JellyfinApi.normalizeServerUrl 里兜底。
-                keyboardType: TextInputType.url,
-              ),
+        SettingsFieldGroup(
+          fields: <Widget>[
+            FushiTextField(
+              controller: _urlController,
+              labelText: t.jellyfin_server_url,
+              hintText: 'http://192.168.1.10:8096',
+              // 局域网 IP：scheme 冒号 + 三个点 + 端口冒号，中文输入法下全中
+              // （BUG-1807）。归一化在 JellyfinApi.normalizeServerUrl 里兜底。
+              keyboardType: TextInputType.url,
             ),
-            SettingsGroupField(
-              field: FushiTextField(
-                controller: _userController,
-                labelText: t.sync_username,
-              ),
+            FushiTextField(
+              controller: _userController,
+              labelText: t.sync_username,
             ),
-            SettingsGroupField(
-              field: FushiTextField(
-                controller: _passwordController,
-                labelText: t.sync_password,
-                obscureText: true,
-              ),
+            FushiTextField(
+              controller: _passwordController,
+              labelText: t.sync_password,
+              obscureText: true,
             ),
           ],
         ),

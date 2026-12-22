@@ -1,3 +1,4 @@
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/rendering.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
@@ -46,15 +47,23 @@ class _FushiHorizontalEdgeFadeState extends State<FushiHorizontalEdgeFade> {
     final bool start = metrics.extentBefore > 0.5;
     final bool end = metrics.extentAfter > 0.5;
     if (start != _fadeStart || end != _fadeEnd) {
-      // 指标通知可能在布局阶段发出（首帧 / 内容变宽）：本帧末再改。
-      WidgetsBinding.instance.addPostFrameCallback((_) {
+      void apply() {
         if (!mounted) return;
         if (start == _fadeStart && end == _fadeEnd) return;
         setState(() {
           _fadeStart = start;
           _fadeEnd = end;
         });
-      });
+      }
+
+      // 布局阶段发出的通知等到本帧末再改；首帧 / 内容变宽的指标通知在帧后的微任务
+      // 里才到，那时排帧末回调不会带来新的一帧，要直接改。
+      final SchedulerBinding scheduler = SchedulerBinding.instance;
+      if (scheduler.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+        scheduler.addPostFrameCallback((_) => apply());
+      } else {
+        apply();
+      }
     }
     return false;
   }

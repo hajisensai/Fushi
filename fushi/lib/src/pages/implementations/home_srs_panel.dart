@@ -167,8 +167,6 @@ class HomeSrsPanel extends ConsumerWidget {
           title: t.nav_srs,
           icon: FushiIcons.repeat,
           dense: dense,
-          // 主题色只提示「还有要做的事」；今天做完了就和别的卡一样是中性底。
-          tinted: data != null && (data.hasWorkToday || data.rwkvPending),
           onTap: onOpenDecks,
           child: _HomeSrsBody(
             data: data,

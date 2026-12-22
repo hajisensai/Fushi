@@ -1,10 +1,12 @@
 // The Tracking page and its link dialog (night plan decisions 2 and 3),
 // with the real tracking service, an in-memory database and stand-in sites.
+import 'package:cupertino_ui/cupertino_ui.dart' show CupertinoTextField;
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/utils/components/fushi_horizontal_edge_fade.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/tracking/book_tracking_dialog.dart';
 import 'package:fushi/src/media/tracking/media_tracking_labels.dart';
@@ -571,19 +573,14 @@ void main() {
       );
       // The pre-fill is the cleaned title: the trailing episode number goes.
       expect(main.queries, <String>['Frieren']);
-      // T1 F19: the dialog is drawn on the filled field's colour, so the
-      // fields are outlined (visible) in Material.
-      final InputDecorator query = tester.widget<InputDecorator>(
+      // T1 F19: the field stands out from the dialog it sits on.
+      final CupertinoTextField query = tester.widget<CupertinoTextField>(
         find.descendant(
           of: find.byKey(const ValueKey<String>('tracking-link-query')),
-          matching: find.byType(InputDecorator),
+          matching: find.byType(CupertinoTextField),
         ),
       );
-      expect(
-        query.decoration.enabledBorder?.borderSide.style,
-        BorderStyle.solid,
-      );
-      expect(query.decoration.enabledBorder!.borderSide.width, greaterThan(0));
+      expect(query.decoration?.color?.a, greaterThan(0));
       expect(other.queries, isEmpty);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -825,7 +822,7 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey<String>('tracking-attention-menu-0')),
       );
-      await settle(tester, rounds: 3);
+      await settle(tester);
       await tester.tap(find.text(t.media_tracking_ignore_action).last);
       await settle(tester);
       expect(find.text('Frieren 01'), findsNothing);
@@ -845,7 +842,7 @@ void main() {
       await tester.tap(find.text('${t.media_tracking_page_tab_linked} (1)'));
       await settle(tester, rounds: 3);
       await tester.tap(find.byType(TrackingRowMenu).first);
-      await settle(tester, rounds: 3);
+      await settle(tester);
       await tester.tap(find.text(t.media_tracking_ignore_action).last);
       await settle(tester);
       expect(
@@ -853,7 +850,7 @@ void main() {
         findsOneWidget,
       );
       await tester.tap(find.byType(TrackingRowMenu).first);
-      await settle(tester, rounds: 3);
+      await settle(tester);
       expect(find.text(t.media_tracking_ignore_undo_action), findsWidgets);
       await tester.tapAt(const Offset(4, 4));
       await settle(tester, rounds: 3);
@@ -914,7 +911,7 @@ void main() {
     await tester.tap(
       find.byKey(const ValueKey<String>('tracking-attention-menu-0')),
     );
-    await settle(tester, rounds: 3);
+    await settle(tester);
     await tester.tap(
       find.byKey(const ValueKey<String>('tracking-row-action-ignore-series')),
     );
@@ -954,13 +951,13 @@ void main() {
     await tester.tap(find.text('Episode 7'));
     await settle(tester, rounds: 20);
     expect(find.byType(TrackingLinkDialog), findsOneWidget);
-    final TextField offset = tester.widget<TextField>(
+    final EditableText offset = tester.widget<EditableText>(
       find.descendant(
         of: find.byKey(const ValueKey<String>('tracking-link-offset')),
-        matching: find.byType(TextField),
+        matching: find.byType(EditableText),
       ),
     );
-    expect(offset.controller!.text, '7');
+    expect(offset.controller.text, '7');
     await tester.tap(
       find.byKey(const ValueKey<String>('tracking-link-result-101')),
     );
@@ -1023,14 +1020,14 @@ void main() {
       find.byKey(const ValueKey<String>('tracking-link-local-video-btg46')),
     );
     await settle(tester, rounds: 20);
-    TextField field(String key) => tester.widget<TextField>(
+    EditableText field(String key) => tester.widget<EditableText>(
       find.descendant(
         of: find.byKey(ValueKey<String>(key)),
-        matching: find.byType(TextField),
+        matching: find.byType(EditableText),
       ),
     );
-    expect(field('tracking-link-offset').controller!.text, '46');
-    expect(field('tracking-link-query').controller!.text, "Beyond Time's Gaze");
+    expect(field('tracking-link-offset').controller.text, '46');
+    expect(field('tracking-link-query').controller.text, "Beyond Time's Gaze");
     await tester.tap(
       find.byKey(const ValueKey<String>('tracking-link-result-101')),
     );
@@ -1308,10 +1305,7 @@ void main() {
       expect(
         find.ancestor(
           of: activityTab,
-          matching: find.byWidgetPredicate(
-            (Widget w) =>
-                w.runtimeType.toString().startsWith('FadingEdgeScrollView'),
-          ),
+          matching: find.byType(FushiHorizontalEdgeFade),
         ),
         findsOneWidget,
         reason: 'the overflowing tab strip shows a scroll hint',
@@ -1522,15 +1516,25 @@ void main() {
         reason: 'focus order follows the page top to bottom',
       );
 
-      // A tab: Enter switches to it.
-      await press(
-        find.text(t.media_tracking_page_tab_activity),
-        'Activity tab',
+      // A tab: Enter switches to it. Apple's strip is one stop (as a
+      // UISegmentedControl is): the arrow keys move the choice.
+      Future<void> openTab(String label, LogicalKeyboardKey arrow) async {
+        if (!apple) return press(find.text(label), label);
+        expect(await driver.focusWidget(find.text(label)), isTrue);
+        for (int i = 0; i < 2; i++) {
+          await tester.sendKeyEvent(arrow);
+          await settle(tester);
+        }
+      }
+
+      await openTab(
+        t.media_tracking_page_tab_activity,
+        LogicalKeyboardKey.arrowRight,
       );
       expect(find.byType(TrackingLinkedRow), findsNothing);
-      await press(
-        find.text('${t.media_tracking_page_tab_linked} (2)'),
-        'Linked tab',
+      await openTab(
+        '${t.media_tracking_page_tab_linked} (2)',
+        LogicalKeyboardKey.arrowLeft,
       );
       expect(find.byType(TrackingLinkedRow), findsNWidgets(2));
 
