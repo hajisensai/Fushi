@@ -1268,13 +1268,14 @@ enum AppStorageArea implements StorageArea {
   ),
 
   /// 系统加密存储在 Windows 上的落盘文件 `<平台 support>/flutter_secure_storage.dat`
-  /// （`flutter_secure_storage_windows` 自己取平台目录，旧版一个键一个 `.secure`）：压缩包
-  /// 密码、音乐插件的加密钥匙、隐私锁。丢了找不回。
+  /// （`flutter_secure_storage_windows` 自己取平台目录，旧版一个键一个 `.secure`）：记住的
+  /// 压缩包密码、隐私锁输错口令的冷却记录。丢了找不回。合并误搬的那份之后，原文件改名留在
+  /// 旁边（`platform_fixed_restore.dart`）。
   secureStorage(
     id: 'secure_storage',
     root: StorageRootId.platformSupport,
     relativePath: 'flutter_secure_storage.dat',
-    looseNamePatterns: <String>['*.secure'],
+    looseNamePatterns: <String>['*.secure', 'flutter_secure_storage.dat.*'],
     category: StorageCategoryId.database,
     lifecycle: StorageLifecycle.userData,
   ),

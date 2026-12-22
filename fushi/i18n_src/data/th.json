@@ -32,6 +32,7 @@
   "data_storage_migrate_failed_restart": "รีสตาร์ท",
   "data_storage_migrate_failed_suggestions": "กรุณาลองอีกครั้งด้วยโฟลเดอร์เปล่าอื่น อย่าเลือกโฟลเดอร์ติดตั้งของแอป และตรวจสอบว่าไม่มีไฟล์ในตำแหน่งนั้นกำลังถูกใช้งาน",
   "data_storage_migrate_failed_title": "การย้ายข้อมูลล้มเหลว",
+  "data_storage_migrate_fixed_left": "These items were put in the data folder by an older version and are no longer used from there. They were not deleted; if something is missing, look here:\n${items}",
   "data_storage_migrate_kept_old": "ข้อมูลของคุณอยู่ในตำแหน่งใหม่แล้ว ระหว่างการย้ายมีการเขียนไฟล์ต่อไปนี้ลงในตำแหน่งเดิม ไฟล์เหล่านี้ไม่ได้อยู่ในตำแหน่งใหม่และไม่ได้ถูกลบ โปรดตรวจสอบ:\n${items}",
   "data_storage_migrate_leftovers": "ข้อมูลในตำแหน่งเดิมยังครบถ้วน สำเนาส่วนเกินต่อไปนี้ลบไม่สำเร็จ คุณลบเองได้:\n${items}",
   "data_storage_migrate_more_items": "… ทั้งหมด ${total} รายการ",
@@ -46,5 +47,7 @@
   "data_storage_migrate_target_has_library": "ปลายทาง ${path} มีไฟล์ที่คลังปัจจุบันของคุณไม่มีอยู่แล้ว (เช่น ${file}) อาจเป็นคลังจริงของคุณ จึงไม่ได้ล้างและไม่มีการย้ายอะไร",
   "data_storage_migrating": "กำลังย้ายข้อมูล...",
   "data_storage_reject_install_dir": "โฟลเดอร์นั้นเป็นตำแหน่งติดตั้งของแอปและไม่สามารถเก็บข้อมูลของคุณได้ กรุณาเลือกโฟลเดอร์เปล่าอื่น",
-  "data_storage_restart_failed": "ย้ายข้อมูลแล้ว แต่การรีสตาร์ทอัตโนมัติล้มเหลว กรุณาเปิด Fushi ใหม่ด้วยตนเอง"
+  "data_storage_restart_failed": "ย้ายข้อมูลแล้ว แต่การรีสตาร์ทอัตโนมัติล้มเหลว กรุณาเปิด Fushi ใหม่ด้วยตนเอง",
+  "data_storage_secrets_unmerged_body": "An older version moved the file that holds your saved archive passwords. It could not be opened with this Windows account, so it was left unchanged here:\n${items}\nPasswords stored in it will be asked for again when needed.",
+  "data_storage_secrets_unmerged_title": "Saved passwords could not be restored"
 }

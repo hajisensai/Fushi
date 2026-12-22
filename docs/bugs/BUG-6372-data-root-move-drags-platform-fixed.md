@@ -1,6 +1,11 @@
 ## BUG-6372 · 数据根搬走后浏览器扩展、扩展签名私钥、快捷方式图标等平台固定内容失效
 - **报告**：2026-12-23（代码审查发现，非用户反馈）
 - **真实性**：✅ 真 bug。`StorageRootId.platformSupport` 声明了 `migratesWithDataRoot: false`，但默认位置下它与旧 support 根是同一个目录；`fushi/lib/src/storage/data_root_migrator.dart` 的 `supportExclude` 只排除偏好文件与开库锁，其余连同浏览器扩展副本、`.crx` 与签名私钥、图标、日志、加密存储、录音等全部搬进新数据根，读写方却一直按平台目录找。`data_root_platform_fixed_test.dart` 在修复前实跑为红。
-- **[x] ① 已修复** — 平台固定项只由登记表派生一份（`app_storage_areas.dart` 的 `platformFixedAreaOf`），搬移 / 目标校验 / 清理都问它；漏登记的 `shortcut_icon_*.ico`、制卡录音目录、`flutter_secure_storage.dat`、`libCachedImageData.*` 补登记。已被误搬的由 `platform_fixed_restore.dart` 在启动时移回（不覆盖、可中断、可重复），签名私钥两把都在时都留。
-- **[x] ② 已加自动化测试** — `fushi/test/storage/data_root_platform_fixed_test.dart`（来回两趟、逐区域真搬）、`platform_fixed_restore_test.dart`（恢复、私钥各情形、每一步被杀 / 出错后再启动）、`platform_fixed_area_guard_test.dart`（新的平台目录读写方与依赖插件必须登记）、`data_root_migrator_rollback_fault_test.dart`（故障矩阵里平台固定项一律不许动）。
-- **备注**：装在浏览器里的扩展由哪把钥匙签，程序没有记录（扩展不报 ID），判断依据写在 `platform_fixed_restore.dart` 的 `_restoreCrxKey` 注释里。跨盘时安装包、入门卡包与临时文件不复制回来，留在数据根里并记日志。同一批里还修了同盘改名搬移后链接失效：指向书库内部的绝对链接、指向没搬走内容的相对链接在提交前改写并可回滚，改不了的在完成页列出。
+- **[x] ① 已修复** — 分两部分：
+  - 不再误搬：平台固定项只由登记表派生一份（`app_storage_areas.dart` 的 `platformFixedAreaOf`），搬移 / 目标校验 / 清理都问它；漏登记的 `shortcut_icon_*.ico`、制卡录音目录、`flutter_secure_storage.dat`、`libCachedImageData.*` 补登记。
+  - 已被误搬的，启动时（以及从自定义位置迁出之后）由 `platform_fixed_restore.dart` 移回平台目录。平台目录已有另一份时不覆盖：日志、图标等独立文件合并，仍撞名的旧文件留在数据根；扩展副本、缓存以平台目录那份为准。签名私钥两把都留；加密存储按键合并、旧文件改名留存，解不开的原样留着并在启动后告诉用户位置。平台目录与数据根其实是同一份（链接 / junction）时什么都不删；跨盘复制先落盘并逐字节核对再删源；删掉的重复副本都进日志。
+- **[x] ② 已加自动化测试** — `fushi/test/storage/data_root_platform_fixed_test.dart`（来回两趟、逐区域真搬）、`platform_fixed_restore_test.dart`（恢复、私钥各情形、每一步被杀 / 出错后再启动）、`platform_fixed_restore_safety_test.dart`（真 junction 与文件链接、无效私钥、复制损坏、真 DPAPI 下的密码合并与逐步被杀、迁回后再迁原目录）、`fushi/test/pages/secure_storage_unmerged_notice_test.dart`（解不开时的提示）、`platform_fixed_area_guard_test.dart`（新的平台目录读写方与依赖插件必须登记）、`data_root_migrator_rollback_fault_test.dart`（故障矩阵里平台固定项一律不许动）。
+- **备注**：见下
+  - **不会自动恢复的**：跨盘时安装包、入门卡包与临时文件不复制回来；撞名的旧文件、解不开的加密存储留在数据根里。数据根迁移完成页会列出这些残留，不删。
+  - 装在浏览器里的扩展由哪把钥匙签，程序没有记录（扩展不报 ID），判断依据写在 `_restoreCrxKey` 注释里；加密存储的格式、合并规则与隐私锁的考虑写在 `_restoreSecrets` 注释里。
+  - 同一批里还修了同盘改名搬移后链接失效：指向书库内部的绝对链接、指向没搬走内容的相对链接在提交前改写并可回滚，改不了的在完成页列出。

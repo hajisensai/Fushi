@@ -32,6 +32,7 @@
   "data_storage_migrate_failed_restart": "Reiniciar",
   "data_storage_migrate_failed_suggestions": "Inténtelo de nuevo con una carpeta diferente y vacía. No elija la carpeta de instalación de la app, y asegúrese de que ningún archivo en esa ubicación esté en uso.",
   "data_storage_migrate_failed_title": "La migración de datos falló",
+  "data_storage_migrate_fixed_left": "These items were put in the data folder by an older version and are no longer used from there. They were not deleted; if something is missing, look here:\n${items}",
   "data_storage_migrate_kept_old": "Tus datos ya están en la nueva ubicación. Durante el traslado se escribieron estos archivos en la ubicación anterior. No están en la nueva ubicación y no se han eliminado; revísalos:\n${items}",
   "data_storage_migrate_leftovers": "Tus datos están completos en la ubicación anterior. Estas copias sobrantes no se pudieron eliminar; puedes eliminarlas tú:\n${items}",
   "data_storage_migrate_more_items": "… ${total} en total",
@@ -46,5 +47,7 @@
   "data_storage_migrate_target_has_library": "El destino ${path} ya contiene archivos que tu biblioteca actual no tiene (p. ej. ${file}). Puede que sea tu biblioteca real, así que no se vació y no se movió nada.",
   "data_storage_migrating": "Moviendo datos…",
   "data_storage_reject_install_dir": "Esa carpeta es la ubicación de instalación de la app y no puede almacenar sus datos. Elija una carpeta diferente y vacía.",
-  "data_storage_restart_failed": "Datos movidos, pero el reinicio automático falló. Vuelva a abrir Fushi manualmente."
+  "data_storage_restart_failed": "Datos movidos, pero el reinicio automático falló. Vuelva a abrir Fushi manualmente.",
+  "data_storage_secrets_unmerged_body": "An older version moved the file that holds your saved archive passwords. It could not be opened with this Windows account, so it was left unchanged here:\n${items}\nPasswords stored in it will be asked for again when needed.",
+  "data_storage_secrets_unmerged_title": "Saved passwords could not be restored"
 }

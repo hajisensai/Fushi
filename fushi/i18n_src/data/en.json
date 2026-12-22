@@ -32,6 +32,7 @@
   "data_storage_migrate_failed_restart": "Restart",
   "data_storage_migrate_failed_suggestions": "Please try again with a different, empty folder. Do not choose the app's install folder, and make sure no files in that location are in use.",
   "data_storage_migrate_failed_title": "Data migration failed",
+  "data_storage_migrate_fixed_left": "These items were put in the data folder by an older version and are no longer used from there. They were not deleted; if something is missing, look here:\n${items}",
   "data_storage_migrate_kept_old": "Your data is now in the new location. While it was being moved, these files were written to the old location. They are not in the new location and were not deleted, so please check them:\n${items}",
   "data_storage_migrate_leftovers": "Your data in the old location is complete. These extra copies could not be deleted; you can delete them yourself:\n${items}",
   "data_storage_migrate_more_items": "… ${total} in total",
@@ -46,5 +47,7 @@
   "data_storage_migrate_target_has_library": "The destination ${path} already holds files your current library doesn't have (e.g. ${file}). It may be your real library, so it was not cleared and nothing was moved.",
   "data_storage_migrating": "Moving data…",
   "data_storage_reject_install_dir": "That folder is the app's install location and can't store your data. Please choose a different, empty folder.",
-  "data_storage_restart_failed": "Data moved, but automatic restart failed. Please reopen Fushi manually."
+  "data_storage_restart_failed": "Data moved, but automatic restart failed. Please reopen Fushi manually.",
+  "data_storage_secrets_unmerged_body": "An older version moved the file that holds your saved archive passwords. It could not be opened with this Windows account, so it was left unchanged here:\n${items}\nPasswords stored in it will be asked for again when needed.",
+  "data_storage_secrets_unmerged_title": "Saved passwords could not be restored"
 }

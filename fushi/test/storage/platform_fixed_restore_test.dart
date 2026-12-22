@@ -13,6 +13,7 @@ import 'package:path/path.dart' as p;
 const String _oldKey = 'old-key-old-key-old-key-old-key-';
 const String _newKey = 'new-key-new-key-new-key-new-key-';
 
+/// 加密存储要真密文，见 `platform_fixed_restore_safety_test.dart`。
 const Map<String, String> _misplaced = <String, String>{
   'fushi-browser-extension/manifest.json': 'manifest',
   'fushi-browser-extension/js/background.js': 'background',
@@ -26,7 +27,6 @@ const Map<String, String> _misplaced = <String, String>{
   'anki_mined_expression_cache/deck.json': 'mined',
   'logs/error_log.txt': 'old log',
   'voice_hook_runtime/v1/hook.dll': 'dll',
-  'flutter_secure_storage.dat': 'secrets',
 };
 
 /// 临时文件与可重新下载的：同盘照样移回，跨盘不让启动等它复制。
@@ -135,7 +135,6 @@ void main() {
     });
     final PlatformFixedRestoreReport report = await restore(copy: true);
     expect(report.failures, isEmpty);
-    expect(report.unrestoredUserData, isEmpty);
     expect(snapshot(platform), _misplaced);
     expect(snapshot(support), <String, String>{..._data, ..._redownloadable});
     expect(report.skipped, hasLength(_redownloadable.length));
@@ -156,7 +155,6 @@ void main() {
       'logs/error_log.txt': 'new log',
       'window_icons/preset_default.png': 'same',
       'fushi-browser-extension/manifest.json': 'new manifest',
-      'flutter_secure_storage.dat': 'new secrets',
     };
     writeAll(platform, theirs);
     Directory(
@@ -172,14 +170,17 @@ void main() {
     expect(after.keys, isNot(contains('fushi-browser-extension/removed.js')));
     expect(snapshot(support), <String, String>{
       'logs/error_log.txt': 'old log',
-      'flutter_secure_storage.dat': 'secrets',
       'fushi-browser-extension/manifest.json': 'manifest',
       'fushi-browser-extension/js/background.js': 'background',
       'fushi-browser-extension/removed.js': 'only in the old copy',
     });
-    expect(report.unrestoredUserData, <String>[
-      at(support, 'flutter_secure_storage.dat').path,
-    ]);
+    expect(
+      report.conflicts,
+      unorderedEquals(<String>[
+        at(support, 'logs/error_log.txt').path,
+        p.join(support.path, 'fushi-browser-extension'),
+      ]),
+    );
     // 重复跑结果不变。
     await restore();
     expect(snapshot(platform), after);
@@ -193,7 +194,7 @@ void main() {
       final PlatformFixedRestoreReport report = await restore();
       expect(snapshot(platform), <String, String>{name: _oldKey});
       expect(snapshot(support), isEmpty);
-      expect(report.notes, hasLength(1));
+      expect(report.restored, <String>[at(support, name).path]);
     });
 
     for (final bool copy in <bool>[false, true]) {
@@ -336,7 +337,7 @@ void main() {
     final Directory docs = Directory(p.join(tmp.path, 'root', 'documents'));
     writeAll(docs, <String, String>{'fushi_books/a.html': 'book'});
     final Directory defaultDocs = Directory(p.join(tmp.path, 'Docs', 'data'));
-    final List<String> kept = <String>[];
+    final List<String> left = <String>[];
     await const DataRootMigrator().migrate(
       DataRootMigrationRequest(
         oldDocumentsRoot: docs,
@@ -348,7 +349,7 @@ void main() {
           platformSupportRoot: platform.path,
         ),
         documentsTopLevelIncludeNames: null,
-        onKeptInOldLocation: (List<String> paths) async => kept.addAll(paths),
+        onPlatformFixedLeft: (List<String> paths) async => left.addAll(paths),
         commitLocation: (DataRootMigrationTarget _) async {},
       ),
     );
@@ -357,7 +358,7 @@ void main() {
       ..._data,
       'window_icons/custom.png': 'newer',
     });
-    expect(kept, <String>[at(support, 'window_icons/custom.png').path]);
+    expect(left, <String>[p.join(support.path, 'window_icons')]);
     expect(at(support, 'window_icons/custom.png').readAsStringSync(), 'icon');
   });
 }

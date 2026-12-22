@@ -180,6 +180,7 @@ class DataRootMigrationRequest {
     this.onDiagnostic,
     this.onKeptInOldLocation,
     this.onBrokenLinks,
+    this.onPlatformFixedLeft,
     this.platformSupportRoot,
   });
 
@@ -197,10 +198,13 @@ class DataRootMigrationRequest {
   /// 只在同盘改名搬移时出现：跨盘复制建不出链接会在搬之前就拒绝。
   final Future<void> Function(List<String> links)? onBrokenLinks;
 
-  /// 平台 support 目录（`AppPaths.platformSupportRootDirectory()`）。[oldSupportRoot] 不是
-  /// 它（从自定义位置迁出）时，旧根里还有平台固定项就是旧版误搬、启动时又没能移回的
-  /// （BUG-6372）：提交之后再移一次，移不回的用户数据经 [onKeptInOldLocation] 告诉用户。
-  /// null（单测）= 不管。
+  /// 迁移**成功**、但旧位置或新位置的 support 里还留着平台固定项时回报它们：旧版误搬过来、
+  /// 现在不再从那里读的（平台目录已有另一份、或跨盘没有复制回去）。没有删，要让用户知道。
+  final Future<void> Function(List<String> paths)? onPlatformFixedLeft;
+
+  /// 平台 support 目录（`AppPaths.platformSupportRootDirectory()`）。迁移涉及的 support 根
+  /// 不是它时，那里还有平台固定项就是旧版误搬、启动时又没能移回的（BUG-6372）：提交之后再
+  /// 移一次，仍留下的经 [onPlatformFixedLeft] 告诉用户。null（单测）= 不管。
   final Directory? platformSupportRoot;
 
   /// 旧「内容/书库」根（含 EPUB / 有声书 / 视频封面/字幕/shader / 词典资源 / 缩略图）。
@@ -369,10 +373,10 @@ class DataRootMigrator {
 
   final DataRootMigratorTestHooks testHooks;
 
-  /// support 根顶层的 [name] 不参与搬移：平台固定项（[platformFixedAreaOf]，含持久化
+  /// support 根顶层的 [name] 不参与搬移、也不算「那里已有数据」：平台固定项（[platformFixedAreaOf]，含持久化
   /// `data_root` 的偏好文件），以及开库 / 换库锁文件——那是旧位置上的协调文件、不是数据，
   /// 搬移期间换库方持着它（Windows 上持着的文件改不了名），提交后放锁、随旧根一起删。
-  static bool _staysInSupportRoot(String name) =>
+  static bool staysInSupportRoot(String name) =>
       name == kDatabaseOpenLockFileName || platformFixedAreaOf(name) != null;
 
   /// 执行迁移。成功返回新 dataRoot 派生的 (documents, support) 根。
@@ -409,7 +413,7 @@ class DataRootMigrator {
     // ② 整目录搬动（同盘 rename / 跨盘 copy+verify+delete）。先 documents 再 support；
     //    任一失败 → 回滚已搬的部分，清理新根半成品。
     //
-    // support 里不搬的见 [_staysInSupportRoot]：默认根迁移时旧 support 根就是平台固定
+    // support 里不搬的见 [staysInSupportRoot]：默认根迁移时旧 support 根就是平台固定
     // 落点，偏好文件（`data_root` 本身就存在里面，TODO-935/959）等按平台目录读写的东西
     // 搬走就找不着了。
     final List<_MovePlan> moves = <_MovePlan>[
@@ -425,7 +429,7 @@ class DataRootMigrator {
           req.oldSupportRoot,
           newSupport,
           includeTopLevelNames: null,
-          staysBehind: _staysInSupportRoot,
+          staysBehind: staysInSupportRoot,
           mergeIntoDestination: mergeSupport,
         ),
     ];
@@ -498,37 +502,52 @@ class DataRootMigrator {
       await _deleteQuietly(File(databaseOpenLockPath(req.oldSupportRoot.path)));
     }
     final List<String> kept = <String>[];
-    // 从自定义位置迁出后不会再有人去旧根里找误搬的平台固定项，趁现在再移一次。
+    // 从自定义位置迁出后不会再有人去旧根里找误搬的平台固定项，趁现在再移一次；迁进以前用过
+    // 的位置时，那里也可能还留着一些（校验不拿它们当数据）。
     final Directory? platform = req.platformSupportRoot;
+    final List<String> fixedLeft = <String>[];
+    final List<String> fixedReports = <String>[];
     if (platform != null && !supportUnchanged) {
-      final PlatformFixedRestoreReport restored =
-          await restorePlatformFixedEntries(
-            from: req.oldSupportRoot,
-            to: platform,
+      for (final Directory support in <Directory>[
+        req.oldSupportRoot,
+        newSupport,
+      ]) {
+        try {
+          final PlatformFixedRestoreReport restored =
+              await restorePlatformFixedEntries(from: support, to: platform);
+          if (!restored.isEmpty) fixedReports.add('$restored');
+          fixedLeft.addAll(
+            await platformFixedLeftovers(support: support, platform: platform),
           );
-      kept.addAll(restored.unrestoredUserData);
-      if (!restored.isEmpty) debugPrint('DataRootMigrator: $restored');
+        } on FileSystemException catch (e) {
+          fixedReports.add('$e');
+        }
+      }
     }
     for (final _MovePlan m in moves) {
       await _discardLinkAsides(m);
       kept.addAll(await _clearOldLocation(m));
     }
     if (kept.isNotEmpty) await req.onKeptInOldLocation?.call(kept);
+    if (fixedLeft.isNotEmpty) await req.onPlatformFixedLeft?.call(fixedLeft);
     if (session.brokenLinks.isNotEmpty) {
       await req.onBrokenLinks?.call(session.brokenLinks);
     }
 
     await req.onDiagnostic?.call(
-      describeMigrationForDiagnostics(
-        moves: <(String, String, bool)>[
-          for (final _MovePlan m in moves)
-            (m.src.path, m.dst.path, m.deferredCopy),
-        ],
-        supportUnchanged: supportUnchanged,
-        copiedFiles: session.progress.copiedFiles,
-        copiedBytes: session.progress.copiedBytes,
-        elapsed: elapsed.elapsed,
-      ),
+      <String>[
+        describeMigrationForDiagnostics(
+          moves: <(String, String, bool)>[
+            for (final _MovePlan m in moves)
+              (m.src.path, m.dst.path, m.deferredCopy),
+          ],
+          supportUnchanged: supportUnchanged,
+          copiedFiles: session.progress.copiedFiles,
+          copiedBytes: session.progress.copiedBytes,
+          elapsed: elapsed.elapsed,
+        ),
+        ...fixedReports,
+      ].join('\n'),
     );
     return (newDocs, newSupport);
   }
@@ -601,7 +620,7 @@ class DataRootMigrator {
     //
     // BUG-1188 两处收窄：
     //  - support 根未变时**不检查**（它当然非空——里面正是本次要保留在原地的 DB）。
-    //  - 检查目标 support 根时**忽略不参与搬移的顶层项**（[_staysInSupportRoot]）：归一化回
+    //  - 检查目标 support 根时**忽略不参与搬移的顶层项**（[staysInSupportRoot]）：归一化回
     //    默认位置时目标就是平台固定落点，偏好文件、日志、扩展副本一直住在那儿、app 每次启动
     //    都往里写，它们的存在不代表「那里已有一份别的数据」（BUG-6373）。其余任何残留（比如
     //    一个陈旧的 fushi.db）仍照拒。
@@ -612,7 +631,7 @@ class DataRootMigrator {
         newSupport.existsSync() &&
         await _hasAnyFileAsync(
           newSupport,
-          ignoreTopLevel: _staysInSupportRoot,
+          ignoreTopLevel: staysInSupportRoot,
         )) {
       throw const DataRootMigrationException('目标数据根已存在数据，拒绝覆盖');
     }

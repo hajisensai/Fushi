@@ -32,6 +32,7 @@
   "data_storage_migrate_failed_restart": "إعادة التشغيل",
   "data_storage_migrate_failed_suggestions": "يرجى المحاولة مجدداً باختيار مجلد فارغ مختلف. لا تختر مجلد تثبيت التطبيق، وتأكد من عدم استخدام أي ملفات في ذلك الموقع.",
   "data_storage_migrate_failed_title": "فشل نقل البيانات",
+  "data_storage_migrate_fixed_left": "These items were put in the data folder by an older version and are no longer used from there. They were not deleted; if something is missing, look here:\n${items}",
   "data_storage_migrate_kept_old": "بياناتك الآن في الموقع الجديد. أثناء النقل كُتبت هذه الملفات في الموقع القديم. وهي غير موجودة في الموقع الجديد ولم تُحذف، فيرجى التحقق منها:\n${items}",
   "data_storage_migrate_leftovers": "بياناتك في الموقع القديم كاملة. تعذّر حذف هذه النسخ الزائدة، ويمكنك حذفها بنفسك:\n${items}",
   "data_storage_migrate_more_items": "… الإجمالي ${total}",
@@ -46,5 +47,7 @@
   "data_storage_migrate_target_has_library": "تحتوي الوجهة ${path} بالفعل على ملفات غير موجودة في مكتبتك الحالية (مثل ${file}). قد تكون مكتبتك الحقيقية، لذا لم تُمسح ولم يُنقل أي شيء.",
   "data_storage_migrating": "جارٍ نقل البيانات…",
   "data_storage_reject_install_dir": "هذا المجلد هو موقع تثبيت التطبيق ولا يمكنه تخزين بياناتك. يرجى اختيار مجلد فارغ مختلف.",
-  "data_storage_restart_failed": "تم نقل البيانات، لكن إعادة التشغيل التلقائية فشلت. يرجى إعادة فتح Fushi يدوياً."
+  "data_storage_restart_failed": "تم نقل البيانات، لكن إعادة التشغيل التلقائية فشلت. يرجى إعادة فتح Fushi يدوياً.",
+  "data_storage_secrets_unmerged_body": "An older version moved the file that holds your saved archive passwords. It could not be opened with this Windows account, so it was left unchanged here:\n${items}\nPasswords stored in it will be asked for again when needed.",
+  "data_storage_secrets_unmerged_title": "Saved passwords could not be restored"
 }

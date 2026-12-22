@@ -21,7 +21,7 @@ enum DataRootTargetRejection {
 
 /// 纯函数：在不触碰文件系统搬移的前提下判断 [target] 是否可作为迁移目标。
 /// [existsAndHasFiles] 注入目录是否存在且含文件的判定（生产传真实 FS 探测，测试传
-/// 桩），保持本函数无 IO 依赖、可纯测。
+/// 桩）。support 根另问 [supportHasData]：那里的平台固定项不算数据。
 ///
 /// BUG-1115：[sharedDocumentsRoot] 为真表示 [oldDocumentsRoot] 是**共享**的平台
 /// `Documents`（老安装的扁平布局）。此时迁移是白名单选择性搬移，把新根设在它下面的一个
@@ -32,6 +32,7 @@ DataRootTargetRejection? validateDataRootTarget({
   required String oldDocumentsRoot,
   required String oldSupportRoot,
   required bool Function(String absolutePath) existsAndHasFiles,
+  bool Function(String absolutePath) supportHasData = dataRootSupportHasData,
   String? executablePath,
   bool sharedDocumentsRoot = false,
 }) {
@@ -60,14 +61,32 @@ DataRootTargetRejection? validateDataRootTarget({
   if (existsAndHasFiles(target.documentsRoot.path)) {
     return DataRootTargetRejection.targetNotEmpty;
   }
-  // BUG-1188：默认位置的 support 根就是平台固定落点——里面必然躺着
-  // `shared_preferences.json`（它刻意不参与搬移），甚至就是当前 support 根本身。这里这个
-  // 粗粒度预检不认识 prefs 文件族，一检必误报，故交给引擎的 prefs-aware 校验
-  // （`DataRootMigrator._validateTarget`，会忽略顶层 prefs、但仍拒绝任何别的残留）。
-  if (!target.isDefaultLocation && existsAndHasFiles(target.supportRoot.path)) {
+  // BUG-1188：默认位置的 support 根可能就是当前 support 根本身（里面当然有数据），交给引擎
+  // 的 `DataRootMigrator._validateTarget` 判。
+  if (!target.isDefaultLocation && supportHasData(target.supportRoot.path)) {
     return DataRootTargetRejection.targetNotEmpty;
   }
   return null;
+}
+
+/// [path] 作为目标 support 根时，里面有没有真正的数据。与引擎校验同一判据：只剩平台固定项
+/// （以前用过的位置里，旧版误搬后没移走的日志、安装包……）不算，那样的目录可以再迁回去
+/// （BUG-6373）。
+bool dataRootSupportHasData(String path) {
+  final Directory dir = Directory(path);
+  if (!dir.existsSync()) return false;
+  // followLinks: false：用户挑的目录可能含 ACL 全拒的 junction（TODO-1226）。
+  return dir
+      .listSync(followLinks: false)
+      .where(
+        (FileSystemEntity e) =>
+            !DataRootMigrator.staysInSupportRoot(p.basename(e.path)),
+      )
+      .any(
+        (FileSystemEntity e) =>
+            e is File ||
+            (e is Directory && listTreeSync(e.path).any((e) => e is File)),
+      );
 }
 
 /// TODO-1182：迁移失败视图「重启」按钮触发的重启。桌面 `supportsRestart==true` → 拉新进程
@@ -246,6 +265,7 @@ Future<DataRootMigrationRunOutcome> runDataRootMigration({
   appModel.beginDataRootMigration();
   final List<String> kept = <String>[];
   final List<String> brokenLinks = <String>[];
+  final List<String> fixedLeft = <String>[];
   try {
     final Directory platformSupport =
         await AppPaths.platformSupportRootDirectory();
@@ -300,6 +320,13 @@ Future<DataRootMigrationRunOutcome> runDataRootMigration({
               paths.join('\n'),
             );
           },
+          onPlatformFixedLeft: (List<String> paths) async {
+            fixedLeft.addAll(paths);
+            ErrorLogService.instance.logDataLocation(
+              'DataRootMigration.platformFixedLeft',
+              paths.join('\n'),
+            );
+          },
           onBrokenLinks: (List<String> links) async {
             brokenLinks.addAll(links);
             ErrorLogService.instance.logDataLocation(
@@ -344,13 +371,14 @@ Future<DataRootMigrationRunOutcome> runDataRootMigration({
     return DataRootMigrationRunOutcome.failed;
   }
 
-  if (kept.isNotEmpty || brokenLinks.isNotEmpty) {
+  if (kept.isNotEmpty || brokenLinks.isNotEmpty || fixedLeft.isNotEmpty) {
     // 自动重启会把提示冲掉：停在完成态，用户看完自己点重启。
     appModel.completeDataRootMigrationWithNotice(
       <String>[
         if (kept.isNotEmpty) dataRootMigrationKeptMessage(kept),
         if (brokenLinks.isNotEmpty)
           dataRootMigrationBrokenLinksMessage(brokenLinks),
+        if (fixedLeft.isNotEmpty) dataRootMigrationFixedLeftMessage(fixedLeft),
       ].join('\n\n'),
     );
     return DataRootMigrationRunOutcome.awaitingRestart;
@@ -412,6 +440,10 @@ String dataRootMigrationKeptMessage(List<String> paths) =>
 /// 迁移成功、但有链接没能改指到新位置时的提示。
 String dataRootMigrationBrokenLinksMessage(List<String> links) =>
     t.data_storage_migrate_broken_links(items: _migrationPathList(links));
+
+/// 迁移成功、但旧版误搬过来的内容还有留在原处的：没有删，说清楚在哪。
+String dataRootMigrationFixedLeftMessage(List<String> paths) =>
+    t.data_storage_migrate_fixed_left(items: _migrationPathList(paths));
 
 /// 失败遮罩原因下面那段建议。
 ///
