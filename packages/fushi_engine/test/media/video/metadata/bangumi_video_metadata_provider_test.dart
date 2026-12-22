@@ -250,4 +250,113 @@ void main() {
       expect(await p.fetchEpisodes(_lookup, seasonNumber: 2), isEmpty);
     },
   );
+
+  BangumiVideoMetadataProvider numbered(List<(num?, num)> rows) => _provider(
+    (http.Request _) => _ok(<String, Object?>{
+      'total': rows.length,
+      'data': <Object?>[
+        for (final (int index, (num? ep, num sort)) in rows.indexed)
+          <String, Object?>{
+            'subject_id': 253,
+            'type': 0,
+            'id': 100 + index,
+            'ep': ?ep,
+            'sort': sort,
+            'name': 'Bangumi $sort',
+          },
+      ],
+    }),
+  );
+
+  test('a sequel keeps in-subject numbers when sort continues across seasons, '
+      'and merges with the TMDB season one to one', () async {
+    final BangumiVideoMetadataProvider p = numbered(<(num?, num)>[
+      for (int i = 1; i <= 12; i++) (i, i + 25),
+    ]);
+    final List<VideoMetadataEpisode> episodes = await p.fetchEpisodes(
+      _lookup,
+      seasonNumber: 1,
+    );
+    expect(episodes.map((VideoMetadataEpisode e) => e.episodeNumber), <int>[
+      for (int i = 1; i <= 12; i++) i,
+    ]);
+    expect(episodes.map((VideoMetadataEpisode e) => e.absoluteNumber), <int>[
+      for (int i = 26; i <= 37; i++) i,
+    ]);
+
+    final VideoMetadataWork merged = supplementVideoMetadataWithTmdb(
+      remapStandaloneVideoMetadataSeason(
+        VideoMetadataWork(
+          provider: VideoMetadataProviderKind.bangumi,
+          kind: VideoMetadataMediaKind.tv,
+          title: 'Sequel',
+          seasons: <VideoMetadataSeason>[
+            VideoMetadataSeason(
+              seasonNumber: 1,
+              title: 'Sequel',
+              episodes: episodes,
+            ),
+          ],
+        ),
+        2,
+      ),
+      VideoMetadataWork(
+        provider: VideoMetadataProviderKind.tmdb,
+        kind: VideoMetadataMediaKind.tv,
+        title: 'Show',
+        seasons: <VideoMetadataSeason>[
+          VideoMetadataSeason(
+            seasonNumber: 2,
+            title: 'Season 2',
+            episodes: <VideoMetadataEpisode>[
+              for (int i = 1; i <= 12; i++)
+                VideoMetadataEpisode(
+                  seasonNumber: 2,
+                  episodeNumber: i,
+                  title: 'TMDB $i',
+                  plot: 'plot $i',
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+    final VideoMetadataSeason season = merged.seasons.singleWhere(
+      (VideoMetadataSeason s) => s.seasonNumber == 2,
+    );
+    expect(season.episodes, hasLength(12));
+    expect(season.episodes.first.title, 'Bangumi 26');
+    expect(season.episodes.first.plot, 'plot 1');
+  });
+
+  test('a subject whose sort starts at zero keeps its first episode', () async {
+    final List<VideoMetadataEpisode> episodes = await numbered(<(num?, num)>[
+      for (int i = 1; i <= 13; i++) (i, i - 1),
+    ]).fetchEpisodes(_lookup, seasonNumber: 1);
+    expect(episodes.map((VideoMetadataEpisode e) => e.episodeNumber), <int>[
+      for (int i = 1; i <= 13; i++) i,
+    ]);
+    expect(episodes.first.title, 'Bangumi 0');
+    expect(episodes.first.absoluteNumber, 0);
+  });
+
+  test(
+    'sort is only used when ep is absent or zero; fractional rows stay out',
+    () async {
+      final List<VideoMetadataEpisode> episodes = await numbered(<(num?, num)>[
+        (null, 1),
+        (0, 2),
+        (2.5, 2.5),
+        (3, 2.5),
+        (3, 3),
+        (0, 0),
+      ]).fetchEpisodes(_lookup, seasonNumber: 1);
+      expect(episodes.map((VideoMetadataEpisode e) => e.episodeNumber), <int>[
+        1,
+        2,
+        3,
+      ]);
+      expect(episodes.last.title, 'Bangumi 3');
+    },
+  );
 }

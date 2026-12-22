@@ -228,7 +228,10 @@ class SrsReviewLayoutSheet extends ConsumerWidget {
 /// 语音念（srs_card_tts_audio.dart 的 `srsTtsPlanOf`），这里照实显示；另起一行说明是共用的一项。
 String _ttsVoiceSummary(PrefStore prefs) {
   final TtsServices services = TtsServices.of(prefs);
-  final MiningTtsFallbackVoice configured = miningTtsFallbackVoiceOf(prefs);
+  final MiningTtsFallbackVoice configured = miningTtsFallbackVoiceOf(
+    prefs,
+    contentLanguage: null,
+  );
   final MiningTtsFallbackVoice effective =
       configured.kind == MiningTtsFallbackKind.none
       ? const MiningTtsFallbackVoice.system()
@@ -247,7 +250,7 @@ Future<void> _pickTtsVoice(BuildContext context, PrefStore prefs) async {
   final MiningTtsFallbackVoice? picked = await showMiningTtsFallbackVoicePicker(
     context,
     TtsServices.of(prefs),
-    current: miningTtsFallbackVoiceOf(prefs),
+    current: miningTtsFallbackVoiceOf(prefs, contentLanguage: null),
   );
   if (picked != null) await setMiningTtsFallbackVoice(prefs, picked);
 }
