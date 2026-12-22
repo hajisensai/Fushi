@@ -29,7 +29,6 @@ import json
 import os
 import re
 import subprocess
-import sys
 from typing import Any, Callable, Dict, List, Tuple
 
 Api = Callable[[str], Any]
@@ -146,4 +145,4 @@ def main() -> None:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    main()
