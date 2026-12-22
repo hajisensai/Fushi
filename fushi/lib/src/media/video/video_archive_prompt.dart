@@ -16,6 +16,7 @@ import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_lists.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
+import 'package:fushi/src/utils/state_resource_scope.dart';
 
 /// 视频归档 / 取消归档的确认框（拍板台 design-video-archive-sync-ask1，选 a）：归档标记默认
 /// 只在本机，框里一个「同步到其他设备」勾选，每次都从未勾开始、不记住上次的选择。
@@ -102,8 +103,9 @@ class VideoArchiveRecallPrompt extends StatefulWidget {
 }
 
 class _VideoArchiveRecallPromptState extends State<VideoArchiveRecallPrompt>
-    with MediaVisibilityDependent<VideoArchiveRecallPrompt> {
-  StreamSubscription<void>? _changes;
+    with
+        StateResourceScope<VideoArchiveRecallPrompt>,
+        MediaVisibilityDependent<VideoArchiveRecallPrompt> {
   bool _shown = false;
   bool _asking = false;
 
@@ -113,17 +115,20 @@ class _VideoArchiveRecallPromptState extends State<VideoArchiveRecallPrompt>
     _listen();
   }
 
+  /// 换库时同一个槽位重挂，旧订阅自动取消。
   void _listen() {
-    _changes = widget.database
-        .watchPrefChanged(kVideoArchiveMarksPrefName)
-        .listen((_) => unawaited(_askPending()));
+    ownSubscription(
+      widget.database
+          .watchPrefChanged(kVideoArchiveMarksPrefName)
+          .listen((_) => unawaited(_askPending())),
+      slot: #archiveMarks,
+    );
   }
 
   @override
   void didUpdateWidget(VideoArchiveRecallPrompt oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (identical(oldWidget.database, widget.database)) return;
-    unawaited(_changes?.cancel());
     _listen();
   }
 
@@ -136,12 +141,6 @@ class _VideoArchiveRecallPromptState extends State<VideoArchiveRecallPrompt>
     if (shown == _shown) return;
     _shown = shown;
     if (shown) unawaited(_askPending());
-  }
-
-  @override
-  void dispose() {
-    unawaited(_changes?.cancel());
-    super.dispose();
   }
 
   /// 解锁 / 重新上锁 / 上锁标记改了：藏着的那些可能露出来了，再问一次。

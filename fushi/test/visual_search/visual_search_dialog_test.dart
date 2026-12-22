@@ -22,7 +22,7 @@ import '../helpers/source_corpus.dart';
 class _FakeClient implements VisualSearchClient {
   final List<(VisualSearchService, Uint8List)> uploads =
       <(VisualSearchService, Uint8List)>[];
-  Object? failure;
+  Exception? failure;
   Completer<Uri>? gate;
   bool closed = false;
 
@@ -31,7 +31,7 @@ class _FakeClient implements VisualSearchClient {
   @override
   Future<Uri> upload(VisualSearchService service, Uint8List jpeg) async {
     uploads.add((service, jpeg));
-    final Object? error = failure;
+    final Exception? error = failure;
     if (error != null) throw error;
     return gate == null ? result : gate!.future;
   }
