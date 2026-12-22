@@ -25,6 +25,6 @@
   守卫锁死容差。纯测试 40/40、相关聚焦回归 251/251 通过；真实 macOS 全章扫描
   I1-I7、I9、I10 和固定 420/420 个标记连续覆盖全部通过。
 - **备注**：聚焦设计见
-  `docs/superpowers/specs/2026-07-13-fractional-page-boundary-design.md`，实现计划见
-  `docs/superpowers/plans/2026-07-13-fractional-page-boundary.md`。本条不纳入任何旧分支的
+  `docs/archive/superpowers/specs/2026-07-13-fractional-page-boundary-design.md`，实现计划见
+  `docs/archive/superpowers/plans/2026-07-13-fractional-page-boundary.md`。本条不纳入任何旧分支的
   其它 57 个文件。

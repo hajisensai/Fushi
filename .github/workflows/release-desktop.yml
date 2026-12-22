@@ -185,7 +185,7 @@ jobs:
     # flatpak-baseapp / linux / ios / testflight / publish；publish 带 always()，不能靠
     # needs 传染，必须自己挡）。本 workflow 不承担 app 单测门（那在 release.yml 的 tests），push 上整条都是发包，全停无副作用；
     # dispatch 的 beta / formal 与 release 事件不看这个变量。恢复 = 删变量或改成别的值。
-    # 守卫 fushi/test/build/release_debug_pause_guard_test.dart；说明见 docs/agent/build.md「暂停调试版自动发布」。
+    # 守卫 fushi/test/build/release_debug_pause_guard_test.dart；说明见 docs/agent/release.md「暂停调试版自动发布」。
     if: ${{ !(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug')) && github.event.inputs.testflight_only != 'true' && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
     permissions:
       contents: write
@@ -440,7 +440,7 @@ jobs:
     # 审批门（2026-10-17）：正式 / 测试版 dispatch 走环境 `release-publish`（必需审批人
     # hajisensai），三个平台构建完后停在这里等「发版」批准；push / `release` 事件走无
     # 保护规则的 `release-auto`。build_only 什么都不发，整个 job 跳过、不弹审批。理由与
-    # 流程见 release.yml publish-android job 头注释与 docs/agent/build.md「正式版预构建与审批发布」。
+    # 流程见 release.yml publish-android job 头注释与 docs/agent/release.md「正式版预构建与审批发布」。
     if: ${{ always() && !(vars.FUSHI_PAUSE_DEBUG_RELEASE == 'true' && (github.event_name == 'push' || github.event.inputs.channel == 'debug')) && (needs.windows.result == 'success' || needs.macos.result == 'success' || needs.ios.result == 'success' || needs.linux.result == 'success') && github.event.inputs.testflight_only != 'true' && github.event.inputs.build_only != 'true' && (github.event_name != 'release' || startsWith(github.event.release.tag_name, 'v0') || startsWith(github.event.release.tag_name, 'v1') || startsWith(github.event.release.tag_name, 'v2') || startsWith(github.event.release.tag_name, 'v3') || startsWith(github.event.release.tag_name, 'v4') || startsWith(github.event.release.tag_name, 'v5') || startsWith(github.event.release.tag_name, 'v6') || startsWith(github.event.release.tag_name, 'v7') || startsWith(github.event.release.tag_name, 'v8') || startsWith(github.event.release.tag_name, 'v9')) }}
     environment: ${{ (github.event_name == 'workflow_dispatch' && (github.event.inputs.channel == 'formal' || github.event.inputs.channel == 'beta')) && 'release-publish' || 'release-auto' }}
     runs-on: ubuntu-latest

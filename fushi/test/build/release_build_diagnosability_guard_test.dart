@@ -118,7 +118,7 @@ void main() {
       contains('flutter build windows --debug'),
       reason:
           '验证构建原本是 --debug（不走 AOT）。若已改成 --release，'
-          '请更新本守卫与 docs/agent/build.md 的相应描述——'
+          '请更新本守卫与 docs/agent/ci.md 的相应描述——'
           '「CI 全绿覆盖了发布路径吗」这个问题的答案随之改变。',
     );
   });

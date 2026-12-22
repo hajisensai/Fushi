@@ -99,10 +99,10 @@ tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, Agent, SendMessage, Moni
 - 本机重活一律经 heavy.dart：在 `fushi/` 下写成 `dart tool/heavy.dart -- <原命令>`（`flutter test` / `analyze` / `build` / `gradlew` / `run_windows_itest.ps1`），由本机常驻调度器决定何时跑、在本机还是 dist 机器跑（test 与 analyze 可外包，只验能编过的构建加 `--check-only`）。（[heavy-lease.md](docs/agent/heavy-lease.md)）
 - 开 PR 不跑全量，合并时跑一次：开发分支 push / 开 PR 前本机不跑全量 `flutter analyze`，`dart format` + 定向测试做完就推（要早看静态错用 `dart tool/heavy.dart -- dart analyze <改动文件>`），PR 上的 analyze 由 CI 快门跑。全量 analyze 只由合并任务的本机门 `local_gate.dart` 在集成 PR 头提交上跑一次（批量合并只在集成结果上跑一次）。开发会话不为 PR CI 留守（见下一条）。（[细则](docs/agent/rules-detail.md#全量-analyze-只在合并时跑)）
 - 等待不烧缓存（实测与依据见 [fast-workflow.md](docs/agent/fast-workflow.md#等待与缓存)）：① 开发会话 push + 开 PR 后就结束，不挂 `wait-ci` / `gh run watch` / `gh pr checks --watch`，不开 Auto-fix 与 PR 监视；PR CI 的红由合并任务在合并前读一次、按根因修。② 主会话里预计 <2 分钟且期间没别的事可推进的命令前台跑；要后台跑的几条合成一条命令、一个日志，只被唤醒一次。③ 子代理的缓存只保 5 分钟：前台 `timeout` 不超过 270000，等待切成不超过 4 分钟一片；子代理的 `heavy.dart` 自动带 `--wait-max-min=10`，调度器预测等不完就立刻退出 75（`gives up now`），命令交回委托方汇总跑（写在 `.claude/agents/*.md`，`tool/claude_hooks/subagent_wait_slice.mjs` 兜底）。
-- PR CI 默认只跑快门（analyze + 守卫 + 直接受影响的测试），全量在合并后的 `develop` 上跑；改了原生 / Android / pubspec / `fushi/tool/` 等才在 PR 上自动跑全量。不为全量空等：快门绿就算 PR CI 过；要在分支上跑全量用 `gh workflow run main.yml --ref <分支>` 或 `full-ci` 标签。（[build.md](docs/agent/build.md#pr-主门分层快门每推必跑全量按需--合并后跑2026-11-18)）
+- PR CI 默认只跑快门（analyze + 守卫 + 直接受影响的测试），全量在合并后的 `develop` 上跑；改了原生 / Android / pubspec / `fushi/tool/` 等才在 PR 上自动跑全量。不为全量空等：快门绿就算 PR CI 过；要在分支上跑全量用 `gh workflow run main.yml --ref <分支>` 或 `full-ci` 标签。（[ci.md](docs/agent/ci.md#pr-主门分层快门每推必跑全量按需--合并后跑2026-11-18)）
 - Dart 改动：`dart format` 改动文件；测试只定向跑新增 / 改动的文件并合成一次 `flutter test a_test.dart b_test.dart --no-pub`，本地不跑全量（全量走 `dart tool/dist_test.dart`，节点取 `FUSHI_DIST_CONFIG`）。判绿只认退出码 + 实际执行数，零执行的红不算红，也不许拿伪红跳过真红。（[细则](docs/agent/rules-detail.md#dartflutter-改动的测试纪律)）
 - 绿结果不重跑：`heavy.dart` 把 test / analyze 的绿结果按「工作树内容 + 命令」记住，任何 worktree 同内容同命令再跑直接回 `CACHED PASS`、不排队，那就是绿，不加 `--no-cache`。审查代理不重跑实现方已贴出绿结果的测试；全量 / 成片目录不在子代理里等，交委托方汇总一次跑。（[heavy-lease.md](docs/agent/heavy-lease.md#绿结果缓存)）
-- Rust 改动（`native/fushi_*`）：「编译—测试」循环用 `cargo test --profile quick --lib <过滤>`（不做 fat LTO、增量编译，fushi_fsrs 改一行重编约 8 秒；`--release` 是 7～15 分钟），一大批测试用 `bash tool/rust_test.sh <crate> [过滤]`（分进程跑，全量快一倍多），不拿 `cargo test --release` 当循环，`id_audit` 与默认构建本地只跑一种。`--release` 只用于出产物（`build_*` / `tool/native_libs.ps1`）和量性能，全量 release 测试交给 PR CI 的 `native-*-gate`。一个 worktree 一个 target 目录，不另设共用的 `CARGO_TARGET_DIR`。（[build.md](docs/agent/build.md#rust-本地开发循环quick-profile)）
+- Rust 改动（`native/fushi_*`）：「编译—测试」循环用 `cargo test --profile quick --lib <过滤>`（不做 fat LTO、增量编译，fushi_fsrs 改一行重编约 8 秒；`--release` 是 7～15 分钟），一大批测试用 `bash tool/rust_test.sh <crate> [过滤]`（分进程跑，全量快一倍多），不拿 `cargo test --release` 当循环，`id_audit` 与默认构建本地只跑一种。`--release` 只用于出产物（`build_*` / `tool/native_libs.ps1`）和量性能，全量 release 测试交给 PR CI 的 `native-*-gate`。一个 worktree 一个 target 目录，不另设共用的 `CARGO_TARGET_DIR`。（[native-libs.md](docs/agent/native-libs.md#rust-本地开发循环quick-profile)）
 - PR 合入 `develop` 后加跑目录枚举型守卫整批（清单在 [fast-workflow.md](docs/agent/fast-workflow.md)「合并后必跑」）。
 - Android 资源 / manifest / Gradle / 权限 / 前台服务 / 打包改动：加 `gradlew :app:assembleRelease`（`fushi/android/` 下 `dart ../tool/heavy.dart --check-only -- .\gradlew.bat :app:assembleRelease`）。
 - 阅读器 / 导入 / 播放 / 布局问题，声明修好前用真实设备或模拟器复测原始失败路径并留证据（[integration-testing.md](docs/agent/integration-testing.md)）；小说阅读器排版 / 注音 / 行高 / 高亮 / 恢复位置类修复必须在 `paginated`、`continuous`、`vn` 三种 view mode 各验一遍，验不了的写明原因。
@@ -118,7 +118,7 @@ tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, Agent, SendMessage, Moni
 - `gate` 一个改动只跑一次，不重复跑：`develop` 只要求一个 `gate`，本机 `local_gate` 与托管 CI 任选其一写上即可。① 同仓库 PR 推送后托管 CI 本来就在跑，本机空闲才跑 `local_gate` 抢先，本机调度器已有排队作业时不再起，交给托管 CI；只改文档 / 规则文件的 PR 一律交托管 CI。② 叠在一起的 PR 串（B 基于 A）不逐个跑：把最上层的 base 改回 `develop`，只在它的 head 上跑一次，合它就把整串带进去，其余关掉并注明。③ 批量 / 多组集成合成一个集成 PR 跑一次，不按组各跑一轮。④ 同一时刻本机最多跑一两轮 `local_gate`，其余排后；起之前先 `dart tool/heavy.dart --status` 看队列。
 - 推送后不硬等 CI，待办的 CI 结果丢进反馈：开发和合并任务都一样，推送后不挂监视脚本、不为等结果停在会话里。还要后续动作的 CI 结果（待补 `gate`、待合并、红了待修、合并后的收尾链）在主 checkout 的 `services/leaderboard` 下用 `node scripts/feedback.mjs new --as wBtFO05mSuEKt1Iq --category bug --title <标题> --file <正文>` 建一条反馈，写清 PR、头 SHA、run id、下一步要做什么（要跑的脚本全文贴进正文，不引用会话临时目录），由反馈处理接手，然后本会话结束。
 - `develop` 只收 PR，CI 红就不能合（GitHub ruleset）：直推 / 强推 `develop` 一律被拒（`GH013: Repository rule violations`），人和 agent 都没有绕过权。必过检查只有 commit status `gate`，含义是「这次改动不带进新红」，托管快门（main.yml `gate-status`，要全绿）与本机门（`fushi/tool/local_gate.dart`，红的只在 merge-base 上同节点复跑，两边都红的既有红不挡、但必须有开着的 BUG 文件点名，否则照样红；结果按输入内容复用，只改文档不重跑整门）谁先绿算谁：合并任务推 `integ/<名字>` 分支 → `gh pr create --base develop` → `fushi/` 下 `dart tool/local_gate.dart --pr=<N>` → `gate` 绿了 `gh pr merge <N> --merge`（不 squash / rebase，被集成的 PR 才会自动标 MERGED）。被拒了改走这条路，不找绕过。（[细则](docs/agent/rules-detail.md#合并走集成-prdevelop-有必过检查)）
-- 版本号、发布通道（push 只进 debug / prerelease，正式版只能手动触发）、跨 workflow release 序列：见 [build.md](docs/agent/build.md)。
+- 版本号、发布通道（push 只进 debug / prerelease，正式版只能手动触发）、跨 workflow release 序列：见 [release.md](docs/agent/release.md)。
 - TestFlight 不用人管：`develop` 每次 push 的 `release-desktop.yml` 都自动传 debug 包，合并后不查序列、不补发；`main` 的 push 不传。（[细则](docs/agent/rules-detail.md#testflight-每次-push-自动传)）
 
 ## docs/agent 索引
@@ -128,7 +128,10 @@ tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, Agent, SendMessage, Moni
 | 子系统文件位置、当前技术事实（Flutter 3.50.3、schema、五平台、依赖） | [repo-map.md](docs/agent/repo-map.md) |
 | 命名术语表 | [naming.md](docs/agent/naming.md) |
 | 难度分级、子代理分工、并行时间线、并发伪红判别、合并后必跑守卫 | [fast-workflow.md](docs/agent/fast-workflow.md) |
-| 构建 / Melos / bootstrap / 发布通道与版本号 / galgame helper 随包 | [build.md](docs/agent/build.md) |
+| 构建 / Melos / bootstrap / vendored 二进制 / 依赖补丁 / galgame helper 随包 | [build.md](docs/agent/build.md) |
+| CI：缓存配额、分层快门、检查纪律、平台 job 路径门 | [ci.md](docs/agent/ci.md) |
+| 发布通道、版本号、默认分支、崩溃符号、BUG / 反馈回填 | [release.md](docs/agent/release.md) |
+| 原生库登记表、各 Rust 内核、Rust 本地循环 | [native-libs.md](docs/agent/native-libs.md) |
 | Apple 签名与证书 | [apple-signing.md](docs/agent/apple-signing.md) |
 | 模拟器集成测试 / 焦点驱动 / AnkiDroid / 测试素材 | [integration-testing.md](docs/agent/integration-testing.md) |
 | 持续审查与报告格式 | [review-process.md](docs/agent/review-process.md) |
@@ -152,5 +155,6 @@ tools: Bash, PowerShell, Read, Edit, Write, Grep, Glob, Agent, SendMessage, Moni
 | material_ui 升级 | [material-ui-upgrade.md](docs/agent/material-ui-upgrade.md) |
 | 拍板原文（起因、日期、例外、实测数据） | [rules-detail.md](docs/agent/rules-detail.md) |
 | 往拍板台写待决策项、按拍板结果执行 | [decision-board.md](docs/agent/decision-board.md) |
+| 全部文档的总索引与归档规则 | [docs/README.md](docs/README.md) |
 | `fushi/` 主应用模块说明 | [fushi-app-module.md](docs/agent/fushi-app-module.md) |
 <!-- END 仓库根 CLAUDE.md -->

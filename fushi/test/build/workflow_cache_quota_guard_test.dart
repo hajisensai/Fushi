@@ -205,6 +205,50 @@ void main() {
     expect(result.stderr, matches(RegExp(r'Ran [1-9]\d* tests')));
   });
 
+  test('develop 上有同一份缓存时，PR 只读不存', () {
+    // PR 存的缓存只有同一条 PR 读得到，却和 develop 的条目抢同一个 10 GB。
+    // rust-cache 默认就存，所以 PR 与 develop push 都会跑的 workflow 必须写明 save-if。
+    final List<String> offenders = <String>[];
+    int checked = 0;
+    for (final FileSystemEntity f in workflowsDir.listSync()) {
+      final String file = f.uri.pathSegments.last;
+      if (!file.endsWith('.yml')) continue;
+      final Object? on = workflowYaml(file)['on'];
+      if (on is! YamlMap ||
+          !on.containsKey('pull_request') ||
+          !on.containsKey('push')) {
+        continue;
+      }
+      for (final YamlMap step in allWorkflowSteps(file)) {
+        if (!(step['uses'] as String? ?? '').startsWith(
+          'Swatinem/rust-cache@',
+        )) {
+          continue;
+        }
+        checked++;
+        final String save = '${(step['with'] as YamlMap?)?['save-if'] ?? ''}';
+        if (!save.contains("github.event_name != 'pull_request'") &&
+            !save.contains("github.event_name == 'push'")) {
+          offenders.add('$file: ${step['name']}');
+        }
+      }
+    }
+    expect(checked, greaterThanOrEqualTo(2));
+    expect(offenders, isEmpty);
+  });
+
+  test('macOS 不缓存 Flutter SDK（一条 2 GB，命中只省约半分钟）', () {
+    final YamlMap install = actionDirectSteps(
+      './.github/actions/setup-fushi-flutter',
+      null,
+    ).last;
+    expect(install['uses'], startsWith('subosito/flutter-action@'));
+    expect(
+      (install['with'] as YamlMap)['cache'],
+      r"${{ inputs.cache == 'true' && runner.os != 'macOS' }}",
+    );
+  });
+
   test('workflows 目录存在', () {
     expect(
       workflowsDir.existsSync(),

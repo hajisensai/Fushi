@@ -186,8 +186,8 @@ void main() {
     );
   });
 
-  test('docs/agent/build.md 写明开关与恢复方法', () {
-    final String doc = _repoFile('docs/agent/build.md').readAsStringSync();
+  test('docs/agent/release.md 写明开关与恢复方法', () {
+    final String doc = _repoFile('docs/agent/release.md').readAsStringSync();
     expect(doc, contains('### 暂停调试版自动发布'));
     expect(doc, contains('FUSHI_PAUSE_DEBUG_RELEASE'));
     expect(doc, contains('gh variable delete FUSHI_PAUSE_DEBUG_RELEASE'));
