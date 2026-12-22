@@ -170,6 +170,10 @@ jobs:
         env:
           FUSHI_CI_EFFECT: none
         uses: ./.github/actions/gen-i18n
+        with:
+          # Only the texts main_ios.dart can reach: restricted features' texts stay out of the
+          # App Store binary (docs/agent/ios-store-split.md). A missed key fails the build.
+          entry: lib/main_ios.dart
 
       # Unsigned DEVICE build: needs no Development Team and links the device
       # arch of all plugins (incl. gamepads_ios / record_ios). The --simulator
@@ -800,6 +804,10 @@ jobs:
           rm -rf build/ios/ipa
           xcodebuild -exportArchive -archivePath "$archive" -exportPath build/ios/ipa -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
           python3 "$GITHUB_WORKSPACE/ci/ios_sdk.py" build/ios/ipa/*.ipa
+          # App Store 2.5.19: the exact package that goes to TestFlight must not contain any
+          # store-restricted feature (docs/agent/ios-store-split.md). A finding fails this step,
+          # so the upload below never runs.
+          python3 "$GITHUB_WORKSPACE/tool/ios_store_scan.py" build/ios/ipa/*.ipa
 
       # TestFlight 用户跑的是这份归档里的 Runner（与上面未签名包不是同一个二进制、UUID 不同），
       # 它的 dSYM 单独存（BUG-4102 / BUG-4075）。
