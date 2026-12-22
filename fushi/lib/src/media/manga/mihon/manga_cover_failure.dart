@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/mihon/mihon_cloudflare_action.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
@@ -51,7 +52,7 @@ class MangaCoverFailure extends StatelessWidget {
             key: kMangaCoverRetryKey,
             tooltip: t.retry,
             onPressed: onRetry,
-            icon: const FushiIcon(Icons.refresh),
+            icon: const FushiIcon(FushiIcons.refresh),
           );
     final ColorScheme cs = Theme.of(context).colorScheme;
     return ColoredBox(
@@ -60,7 +61,7 @@ class MangaCoverFailure extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: <Widget>[
-            FushiIcon(Icons.broken_image_outlined, color: cs.onSurfaceVariant),
+            FushiIcon(FushiIcons.brokenImage, color: cs.onSurfaceVariant),
             action,
           ],
         ),

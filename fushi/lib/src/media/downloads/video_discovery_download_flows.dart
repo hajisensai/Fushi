@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/src/models/download_center_host.dart';
 import 'package:fushi/src/restricted/downloads_ui_feature.dart';
 import 'package:fushi/src/media/downloads/torrent_acquisition_backend.dart';
@@ -85,7 +86,7 @@ class AppVideoDiscoveryDownloadFlows implements VideoDiscoveryDownloadFlows {
             title: t.video_discovery_cancel_downloads_title,
             message: t.video_discovery_cancel_downloads_body(n: jobIds.length),
             confirmLabel: t.cancel,
-            leadingIcon: Icons.close,
+            leadingIcon: FushiIcons.close,
           ),
         );
     if (confirmed == null) return;

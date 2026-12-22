@@ -27,7 +27,7 @@ final class _TrackingPluginFeature implements TrackingPluginFeature {
   bool get runtimeSupported => SharedTrackingPluginEngine.supported;
 
   @override
-  TrackingPluginsHost createHost({
+  TrackingPluginsHost createPluginsHost({
     required String rootDir,
     required void Function() onAccountChanged,
   }) => _TrackingPluginsHost(

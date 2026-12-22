@@ -78,7 +78,7 @@ import 'src/full.dart';
 
       I18nSource(app.path).assemble(keep: ios);
       final String assembled = File(
-        '${app.path}/$kI18nAssembledDir/strings_zh-CN.i18n.json',
+        '${app.path}/$kI18nAssembledDir/${i18nAssembledFileName('zh-CN')}',
       ).readAsStringSync();
       expect(assembled, contains('page_wrapped'));
       expect(assembled, isNot(contains('full_only')));

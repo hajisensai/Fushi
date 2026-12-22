@@ -1851,7 +1851,7 @@ class AppModel
 
   TrackingPluginsHost? _createTrackingPlugins() {
     if (!isTrackingPluginsAvailable) return null;
-    return trackingPluginFeature.required.createHost(
+    return trackingPluginFeature.required.createPluginsHost(
       rootDir: AppStorageArea.trackingPlugins.pathUnder(databaseDirectory.path),
       onAccountChanged: () => _mediaTrackingService?.notifyStatusChanged(),
     );

@@ -23,6 +23,7 @@ import 'package:fushi/src/media/novel/online_book/lnreader_installed.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/media/download_tasks/download_start_result.dart';
 import 'package:fushi/src/media/novel/online/lnreader_book_download.dart';
+import 'package:fushi/src/ops/ctl_ai_download_routes.dart';
 import 'package:fushi/src/ops/ctl_online_downloads.dart';
 import 'package:fushi/src/sync/interconnect_download_manager.dart';
 import 'package:fushi/src/media/novel/online/lnreader_models.dart';
@@ -141,8 +142,15 @@ void main() {
     });
 
     test('源管理 / 筛选浏览 / 任务取消 / AI 下载会话都已注册', () {
+      // AI 下载会话不归在线源（小说 / 漫画 / 视频都用），与本组路由并列注册在 op_routes。
       final Set<String> registered = <String>{
-        for (final CtlRoute route in routes) '${route.method} ${route.pattern}',
+        for (final CtlRoute route in <CtlRoute>[
+          ...routes,
+          ...buildAiDownloadCtlRoutes(
+            OpContext(ref: _NoRef(), focusMainWindow: () async {}),
+          ),
+        ])
+          '${route.method} ${route.pattern}',
       };
       expect(
         registered,

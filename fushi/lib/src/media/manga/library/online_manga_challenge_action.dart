@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_controls.dart';
@@ -64,11 +65,11 @@ class _OnlineMangaChallengeActionState
         ? FushiIconButtonControl(
             tooltip: label,
             onPressed: _busy ? null : _verify,
-            icon: const FushiIcon(Icons.verified_user_outlined),
+            icon: const FushiIcon(FushiIcons.verifiedUser),
           )
         : FushiTextButton.icon(
             onPressed: _busy ? null : _verify,
-            icon: const FushiIcon(Icons.verified_user_outlined),
+            icon: const FushiIcon(FushiIcons.verifiedUser),
             label: Text(label),
           );
     if (_failure == null) return action;

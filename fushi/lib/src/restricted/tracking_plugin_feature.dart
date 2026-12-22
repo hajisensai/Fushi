@@ -14,7 +14,7 @@ abstract interface class TrackingPluginFeature {
 
   /// 建插件体系；[rootDir] 是 `<数据库目录>/tracking_plugins`。[onAccountChanged]：某个站点
   /// 登录 / 退出了。
-  TrackingPluginsHost createHost({
+  TrackingPluginsHost createPluginsHost({
     required String rootDir,
     required void Function() onAccountChanged,
   });

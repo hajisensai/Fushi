@@ -13,7 +13,7 @@ import '../helpers/workflow_yaml.dart';
 void main() {
   test('tool/ios_store_scan_test.py 通过', () {
     final ProcessResult r = runPython('..', <String>[
-      '../tool/ios_store_scan_test.py',
+      'tool/ios_store_scan_test.py',
     ]);
     expect(r.exitCode, 0, reason: '${r.stdout}\n${r.stderr}');
     expect('${r.stderr}', contains('OK'));

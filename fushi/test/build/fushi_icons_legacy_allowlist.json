@@ -50,7 +50,6 @@
  "lib/src/media/download_tasks/manga_download_tasks_section.dart": 7,
  "lib/src/media/manga/cookie/cloudflare_challenge_page.dart": 1,
  "lib/src/media/manga/interconnect/interconnect_manga_browse_page.dart": 5,
- "lib/src/media/manga/manga_cover_failure.dart": 2,
  "lib/src/media/manga/manga_global_search_page.dart": 3,
  "lib/src/media/manga/manga_panel_model_settings.dart": 1,
  "lib/src/media/manga/mihon/mihon_cloudflare_action.dart": 2,
