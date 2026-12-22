@@ -183,6 +183,14 @@ String normalizeGalgameScrapeQuery(String input) {
     ).firstMatch(segments[0]);
     if (m != null) return 'v${m.group(1)!}';
   }
+  if (host == 'api.nextmoe.dev' &&
+      segments.length == 4 &&
+      segments[0] == 'v2' &&
+      segments[1] == 'catalog' &&
+      segments[2] == 'works' &&
+      RegExp(r'^[1-9][0-9]*$').hasMatch(segments.last)) {
+    return 'nm${segments.last}';
+  }
   if (host == 'dlsite.com' || host.endsWith('.dlsite.com')) {
     final DlsiteWorkId? id = DlsiteWorkId.findIn(uri.path);
     if (id != null) return id.value;

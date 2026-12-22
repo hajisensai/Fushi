@@ -5,16 +5,11 @@
 /// - 多结果 → 交给调用方弹候选列表（本类只负责把多源候选拼成一条列表）；
 /// - mixed 下部分源失败 → 该源降级为空，**全部源失败**才抛。
 ///
-/// > 这是 UI 与 adapter 之间的**薄编排层**。契约 §2 规划的 `GalgameMetadataService`
-/// > 落地后，把 [instance] 换成转发到 service 的实现即可，页面代码零改动——页面只依赖
-/// > 本类的三个方法，不直接 new adapter。
 library;
 
-import 'package:fushi/src/mining/metadata/adapters/bangumi_adapter.dart';
-import 'package:fushi/src/mining/metadata/adapters/dlsite_adapter.dart';
-import 'package:fushi/src/mining/metadata/adapters/vndb_adapter.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_adapter.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_draft.dart';
+import 'package:fushi/src/mining/metadata/galgame_metadata_service.dart';
 import 'package:fushi_engine/mining/metadata/galgame_metadata_source.dart';
 
 /// 一次搜索的结果：候选列表 + 各源失败原因（部分失败时用于给用户可读提示）。
@@ -35,13 +30,7 @@ class GalgameScrapeSearchResult {
 
 class GalgameScrapeController {
   GalgameScrapeController({List<GalgameMetadataAdapter>? adapters})
-    : _adapters =
-          adapters ??
-          <GalgameMetadataAdapter>[
-            BangumiMetadataAdapter(),
-            VndbMetadataAdapter(),
-            DlsiteMetadataAdapter(),
-          ];
+    : _adapters = adapters ?? GalgameMetadataService.defaultAdapters();
 
   /// 进程级单例（页面用）。测试注入假 adapter 时直接替换。
   static GalgameScrapeController instance = GalgameScrapeController();

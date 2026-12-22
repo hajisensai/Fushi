@@ -325,7 +325,7 @@ const List<CtlCommandGroup> gameCommandGroups = <CtlCommandGroup>[
       CtlCommandSpec(
         name: 'source-remove',
         summary: '移除某个资料源快照（换数据源）',
-        usage: '<gameId> <bgm|vndb|dlsite>',
+        usage: '<gameId> <bgm|vndb|dlsite|nextmoe>',
         build: _buildSourceRemove,
         render: _renderSources,
       ),
@@ -1421,18 +1421,28 @@ String _renderSessionDelete(Object? data) {
 }
 
 /// app 侧 `GalgameMetadataSource` 的持久化键（CLI 不依赖引擎包，只能镜像一份）。
-const Set<String> _metadataSources = <String>{'bgm', 'vndb', 'dlsite'};
+const List<String> gameMetadataSourceKeys = <String>[
+  'bgm',
+  'vndb',
+  'dlsite',
+  'nextmoe',
+];
 
 void _configureScrape(ArgParser parser) {
   parser
     ..addOption('query', abbr: 'q', help: '搜索词或资料源 ID（缺省用游戏显示名）')
-    ..addOption('source', help: '只查一个资料源：bgm | vndb | dlsite');
+    ..addOption(
+      'source',
+      help: '只查一个资料源：${gameMetadataSourceKeys.join(' | ')}',
+    );
 }
 
 CtlRequestSpec _buildScrape(CtlCommandContext context) {
   final String? source = context.option('source')?.toLowerCase();
-  if (source != null && !_metadataSources.contains(source)) {
-    throw CtlUsageError('--source 只能是 bgm | vndb | dlsite：$source');
+  if (source != null && !gameMetadataSourceKeys.contains(source)) {
+    throw CtlUsageError(
+      '--source 只能是 ${gameMetadataSourceKeys.join(' | ')}：$source',
+    );
   }
   return CtlRequestSpec.get(
     _gamePath(context, '/scrape'),
@@ -1469,10 +1479,11 @@ String _renderScrape(Object? data) {
 
 CtlRequestSpec _buildScrapeApply(CtlCommandContext context) {
   final String candidate = context.positional(1, 'candidateId');
-  if (!RegExp(r'^(bgm|vndb|dlsite):.+$').hasMatch(candidate)) {
-    throw CtlUsageError(
-      '候选 id 应为 bgm:<id> / vndb:<id> / dlsite:<编号>：$candidate',
-    );
+  final int colon = candidate.indexOf(':');
+  if (colon <= 0 ||
+      colon == candidate.length - 1 ||
+      !gameMetadataSourceKeys.contains(candidate.substring(0, colon))) {
+    throw CtlUsageError('候选 id 应为 <来源>:<外部 ID>：$candidate');
   }
   return CtlRequestSpec.post(
     _gamePath(context, '/scrape'),
@@ -1484,9 +1495,11 @@ CtlRequestSpec _buildSources(CtlCommandContext context) =>
     CtlRequestSpec.get(_gamePath(context, '/sources'));
 
 CtlRequestSpec _buildSourceRemove(CtlCommandContext context) {
-  final String source = context.positional(1, 'bgm|vndb|dlsite').toLowerCase();
-  if (!_metadataSources.contains(source)) {
-    throw CtlUsageError('资料源只能是 bgm | vndb | dlsite：$source');
+  final String source = context
+      .positional(1, 'bgm|vndb|dlsite|nextmoe')
+      .toLowerCase();
+  if (!gameMetadataSourceKeys.contains(source)) {
+    throw CtlUsageError('资料源只能是 ${gameMetadataSourceKeys.join(' | ')}：$source');
   }
   return CtlRequestSpec.delete(_gamePath(context, '/sources/$source'));
 }
