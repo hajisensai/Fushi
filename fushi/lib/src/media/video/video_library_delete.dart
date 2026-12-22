@@ -40,7 +40,7 @@ import 'package:fushi_engine/media/video/video_archive.dart'
     show VideoArchiveResult, archiveVideoBooks;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
 import 'package:fushi_engine/media/video/video_local_files.dart'
-    show LocalVideoFileDeleteHooks;
+    show LocalVideoFileDeleteHooks, isDownloadedPeerVideoCopy;
 import 'package:fushi_engine/media/video/video_work_companions.dart'
     show videoWorkCompanionBookUids;
 import 'package:fushi/src/startup/media_handle_registry.dart';
@@ -201,6 +201,38 @@ Future<VideoLibraryDeleteResult> deleteVideoBooksWithDecision({
     }
   }
   return (deleted: deleted, failed: failed, localFiles: report);
+}
+
+/// 「删除本机副本」：删掉 [bookUid] 这一集**从配对设备下载到本机的副本**（行 + 下载下来的
+/// 文件与字幕），对端的原片不碰；合集成员行留着（`removeFromCollections: false`），这一集
+/// 退回远端集。
+///
+/// 删之前按库里当前这一行重新核对它确实是下载副本（[isDownloadedPeerVideoCopy]），不是就
+/// 抛 [StateError]、一个字节都不动：调用方手里的行可能已经过时，而删错的是用户的原片
+/// （BUG-6294）。这一集已不在库里时删 0 行。
+Future<VideoLibraryDeleteResult> deleteDownloadedPeerVideoCopy({
+  required VideoBookRepository repo,
+  required FushiDatabase database,
+  required VideoDownloadPipelineService? pipeline,
+  required String bookUid,
+  bool compactDatabase = true,
+}) async {
+  final VideoBookRow? current = await repo.getByBookUid(bookUid);
+  if (current != null && !isDownloadedPeerVideoCopy(current)) {
+    throw StateError('$bookUid is not a downloaded copy; its file was kept');
+  }
+  return deleteVideoBooksWithDecision(
+    repo: repo,
+    database: database,
+    pipeline: pipeline,
+    bookUids: <String>[bookUid],
+    decision: const DeleteDecision(
+      scope: DeleteScope.keepLocalOnly,
+      deleteLocalFiles: true,
+    ),
+    compactDatabase: compactDatabase,
+    removeFromCollections: false,
+  );
 }
 
 /// 删本机原件的前后挂钩（「删除条目 + 同时删除本地文件」与「删除文件，保留记录」共用

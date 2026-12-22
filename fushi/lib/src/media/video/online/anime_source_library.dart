@@ -31,6 +31,8 @@ import 'package:fushi_engine/media/video/video_library_naming.dart'
     show videoFractionalEpisodeToken;
 import 'package:fushi_engine/media/video/video_cover_extractor.dart'
     show videoCoverFileName;
+import 'package:fushi_engine/media/video/video_local_files.dart'
+    show kAnimeSourceDownloadsDirName;
 import 'package:fushi_engine/media/video/video_storage.dart';
 import 'package:fushi_engine/sync/fushi_library_host_service.dart';
 import 'package:fushi_engine/sync/remote_collection_adoption_service.dart';
@@ -521,7 +523,10 @@ Future<void> startAnimeEpisodeDownloads({
   final Directory dir =
       destinationDirectory ??
       Directory(
-        p.join((await AppPaths.remoteVideosDirectory()).path, 'anime_sources'),
+        p.join(
+          (await AppPaths.remoteVideosDirectory()).path,
+          kAnimeSourceDownloadsDirName,
+        ),
       );
   await dir.create(recursive: true);
   final Map<String, RemoteVideoInfo> byId = <String, RemoteVideoInfo>{
