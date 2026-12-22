@@ -1402,6 +1402,17 @@ class SettingsSectionJumpBar extends StatefulWidget {
     this.padding,
   });
 
+  /// Apple 分组标签的字样；并排的页标题也用它（同字号同行高，基线对齐）。
+  static TextStyle appleLabelStyleOf(BuildContext context, FontWeight weight) {
+    final bool desktop = FushiAppleMetrics.of(context).desktop;
+    return TextStyle(
+      fontSize: desktop ? 13 * fushiAppleMacScale(context) : 15,
+      height: 1.25,
+      color: appleColorsOf(context).label,
+      fontWeight: weight,
+    );
+  }
+
   /// (分组 id, 分组标题)。
   final List<(String, String)> sections;
   final String? activeId;
@@ -1582,11 +1593,9 @@ class _JumpChip extends StatelessWidget {
                   child: Text(
                     label,
                     maxLines: 1,
-                    style: TextStyle(
-                      fontSize: desktop ? 13 * macScale : 15,
-                      height: 1.25,
-                      color: colors.label,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    style: SettingsSectionJumpBar.appleLabelStyleOf(
+                      context,
+                      selected ? FontWeight.w600 : FontWeight.w400,
                     ),
                   ),
                 ),
@@ -2208,12 +2217,10 @@ class _SettingsKitScaffoldState extends State<SettingsKitScaffold> {
                       )
                     : null,
                 centerTitle: false,
-                titleTextStyle: TextStyle(
-                  // 与紧挨着的分组跳转条同字号同行高，基线才对得齐。
-                  fontSize: 13 * fushiAppleMacScale(context),
-                  fontWeight: FontWeight.w700,
-                  height: 1.25,
-                  color: appleColorsOf(context).label,
+                // 与紧挨着的分组跳转条同字号同行高，基线才对得齐。
+                titleTextStyle: SettingsSectionJumpBar.appleLabelStyleOf(
+                  context,
+                  FontWeight.w700,
                 ),
                 title: Row(
                   mainAxisSize: MainAxisSize.min,

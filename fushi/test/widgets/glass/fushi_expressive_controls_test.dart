@@ -48,16 +48,20 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         theme: theme(glass: glass, eink: eink),
-        home: MediaQuery(
-          data: MediaQueryData(disableAnimations: reduceMotion),
-          child: FushiGlassScope(
-            child: Scaffold(
-              floatingActionButton: fab,
-              body: Center(
-                child: StatefulBuilder(
-                  builder: (BuildContext context, StateSetter setState) =>
-                      builder(setState),
-                ),
+        // 只改减少动画，保留真实屏幕尺寸：菜单按它算可用高度。
+        builder: (BuildContext context, Widget? child) => MediaQuery(
+          data: MediaQuery.of(
+            context,
+          ).copyWith(disableAnimations: reduceMotion),
+          child: child!,
+        ),
+        home: FushiGlassScope(
+          child: Scaffold(
+            floatingActionButton: fab,
+            body: Center(
+              child: StatefulBuilder(
+                builder: (BuildContext context, StateSetter setState) =>
+                    builder(setState),
               ),
             ),
           ),

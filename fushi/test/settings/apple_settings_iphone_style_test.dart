@@ -100,7 +100,8 @@ void main() {
       expect(find.byType(FushiCard), apple ? findsNothing : findsOneWidget);
       if (apple) {
         final AnimatedContainer frame = tester.widget(
-          find.byType(AnimatedContainer).first,
+          // 第一个是外层行的按压底色，示意图的描边框在它里面。
+          find.byType(AnimatedContainer).last,
         );
         final BoxDecoration box = frame.decoration! as BoxDecoration;
         expect(

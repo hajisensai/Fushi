@@ -11924,8 +11924,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   }
 
   /// Apple：播放 / 暂停换成 SF 的 play.fill / pause.fill 实心字形（AVKit 不做
-  /// Material 那种 play↔pause 形变动画）。仍是 media_kit 的按钮壳（同尺寸、同颜色
-  /// 来源 `buttonBarButtonColor`、同焦点链路），只换叶子；状态随 [controller] 重建。
+  /// Material 那种 play↔pause 形变动画），按钮是库的玻璃按钮
+  /// （[VideoAppleBarButton]）；状态随 [controller] 重建。
   /// 移动端与 MD3 分支一样在按下时续命控制条（TODO-1059）。
   Widget _applePlayPauseButton(
     VideoPlayerController controller, {

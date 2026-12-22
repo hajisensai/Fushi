@@ -1959,10 +1959,6 @@ class AnotherPopupPart {
       },
       'lib/src/settings/shell_style_preview.dart': <String>{
         'BorderRadius.circular(',
-        'surfaceContainerLow',
-        'surfaceContainerLowest',
-        'surfaceContainerHigh',
-        'surfaceContainerHighest',
       },
       'lib/src/pages/implementations/music/music_cd_detail.dart': <String>{
         'fontSize:',

@@ -9,6 +9,7 @@ import 'package:fushi/src/shortcuts/gamepad_service.dart'
 import 'package:fushi/src/shortcuts/input_binding.dart' show GamepadButton;
 import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
+import 'package:fushi/src/utils/components/fushi_apple_toast_hud.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart';
 import 'package:fushi/src/utils/components/glass/fushi_apple_bar_cluster.dart';
@@ -1150,7 +1151,7 @@ void main() {
       expect(find.byType(GlassContainer), findsNothing);
     });
 
-    testWidgets('glass is the library toast with its action', (
+    testWidgets('glass with an action is the Apple notice, action in accent', (
       WidgetTester tester,
     ) async {
       int undone = 0;
@@ -1160,9 +1161,13 @@ void main() {
       expect(
         find.ancestor(
           of: find.text('saved'),
-          matching: find.byType(GlassToast),
+          matching: find.byType(FushiAppleNotice),
         ),
         findsOneWidget,
+      );
+      expect(
+        tester.widget<Text>(find.text('undo')).style!.color,
+        appleColorsOf(tester.element(find.text('undo'))).accent,
       );
       await tester.tap(find.text('undo'));
       await settle(tester);
