@@ -1,10 +1,17 @@
-// BUG-6229：Fushi 自己生成的书（字幕书 / 有声书正文、TXT / 粘贴文本、在线小说、网页小说）
-// 标什么语言只有 [resolveGeneratedBookLanguage] 一个判据；生成器不许再写死语言。
+// tests-for-changes: fushi/lib/**
+// tests-for-changes: packages/*/*
+// tests-for-changes: packages/*/lib/**
+//
+// BUG-6229：Fushi 自己生成的书（字幕书 / 有声书正文、TXT / 粘贴文本、在线小说、网页小说、
+// ッツ 导出重建的书）标什么语言只有 [resolveGeneratedBookLanguage] 一个判据；生成器不许再写死语言。
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/import/generated_book_language.dart';
 import 'package:fushi_engine/models/content_language.dart';
+
+import '../../helpers/source_corpus.dart';
+import '../../helpers/source_mask.dart';
 
 const String _ja = '吾輩は猫である。名前はまだ無い。どこで生れたかとんと見当がつかぬ。';
 const String _zh = '我们今天去图书馆看书，然后一起吃晚饭。这本书很有意思。';
@@ -143,40 +150,109 @@ void main() {
     expect(resolveContentLanguage(explicit: 'und', globalDefault: 'zh'), 'zh');
   });
 
-  // 按类守住：生成 EPUB / OPF / XHTML 的代码里不许再出现写死的语言字面量，语言只能来自
-  // 上面的判据。
-  test('no generator hard-codes a document language', () {
-    final RegExp literal = RegExp(
-      r'''xml:lang=\\?["'][A-Za-z]|<dc:language>[A-Za-z]''',
-    );
-    final List<String> offenders = <String>[];
-    for (final String root in <String>['lib', '../packages']) {
-      for (final FileSystemEntity entity in Directory(
-        root,
-      ).listSync(recursive: true)) {
-        if (entity is! File || !entity.path.endsWith('.dart')) continue;
-        final String path = entity.path.replaceAll(r'\', '/');
-        if (!path.contains('/lib/')) continue;
-        final String source = entity.readAsStringSync();
-        // 只看生成 (X)HTML 文档 / OPF 的代码（TTS 的 SSML 等不是书）。
-        if (!source.contains('http://www.w3.org/1999/xhtml') &&
-            !source.contains('dc:language')) {
-          continue;
-        }
-        final List<String> lines = source.split('\n');
-        for (int i = 0; i < lines.length; i++) {
-          final String line = lines[i].trimLeft();
-          if (line.startsWith('//')) continue;
-          if (literal.hasMatch(line)) offenders.add('$path:${i + 1}');
+  // 按类守住：生成 / 组装书的代码里不许再出现写死的语言，语言只能来自上面的判据。
+  group('no generator hard-codes a document language', () {
+    test('the scan sees every way of writing one', () {
+      for (final String source in <String>[
+        """'<html xml:lang="ja" lang="ja">'""",
+        """'<package version="3.0" xml:lang="ja">'""",
+        "'<dc:language>ja</dc:language>'",
+        "Uint8List build({String languageTag = 'ja'}) {}",
+        "Uint8List build({\n  String? language =\n      'zh-Hans',\n}) {}",
+        "EpubPackage(title: title, languageTag: 'ja')",
+        'EpubBuilder.assemble(language: "en")',
+        "languageTag: language ?? 'ja',",
+      ]) {
+        expect(_hardCodedLanguage(source), isNotEmpty, reason: source);
+      }
+      for (final String source in <String>[
+        r"""'<html xml:lang="$tag" lang="$tag">'""",
+        r"'<dc:language>${epubOpfLanguage(tag)}</dc:language>'",
+        "// 以前写死 <dc:language>ja</dc:language>、languageTag: 'ja'",
+        'EpubPackage(title: title, languageTag: language)',
+        "status?.name ?? 'all'",
+      ]) {
+        expect(_hardCodedLanguage(source), isEmpty, reason: source);
+      }
+    });
+
+    test('generators and their callers', () {
+      final List<String> scanned = <String>[];
+      final List<String> offenders = <String>[];
+      final List<String> roots = <String>[
+        'lib',
+        for (final FileSystemEntity package in Directory(
+          '../packages',
+        ).listSync())
+          if (package is Directory &&
+              Directory('${package.path}/lib').existsSync())
+            '${package.path}/lib',
+      ];
+      for (final SourceFile file in <SourceFile>[
+        for (final String root in roots) ...dartSourcesUnder(root),
+      ]) {
+        // 只看生成书的代码与它们的调用方（TTS 的 SSML、刮削的图片语言等不是书）。
+        if (!mentionsAny(file.masked, _kBookGeneratorMarks)) continue;
+        scanned.add(file.path);
+        for (final int offset in _hardCodedLanguage(file.text)) {
+          final int line =
+              '\n'.allMatches(file.text.substring(0, offset)).length + 1;
+          offenders.add('${file.path}:$line');
         }
       }
-    }
-    expect(
-      offenders,
-      isEmpty,
-      reason:
-          'generated documents take their language from '
-          'resolveGeneratedBookLanguage / EpubBuilder.languageAttributes',
-    );
+      expect(
+        scanned,
+        containsAll(<String>[
+          'lib/src/media/novel/online/lnreader_epub_assembler.dart',
+          'lib/src/sync/external_reader_import/external_reader_import_service.dart',
+          '../packages/fushi_audio/lib/src/matching/epub_builder.dart',
+          '../packages/fushi_engine/lib/epub/ttu_book_rebuild.dart',
+          '../packages/fushi_engine/lib/media/audiobook/text_to_epub.dart',
+        ]),
+      );
+      expect(
+        offenders,
+        isEmpty,
+        reason:
+            'generated documents take their language from '
+            'resolveGeneratedBookLanguage / EpubBuilder.languageAttributes',
+      );
+    });
   });
+}
+
+/// 出现其一 = 这个文件生成书，或调用了生成书的入口。
+const List<String> _kBookGeneratorMarks = <String>[
+  'http://www.w3.org/1999/xhtml',
+  'dc:language',
+  'EpubBuilder',
+  'EpubPackage',
+  'CuesToEpub',
+  'TextToEpub',
+  'LnReaderEpubAssembler',
+  'LnReaderOnlineEpubRequest',
+  'rebuildTtuBookAsEpub',
+  'importStandaloneSubtitleBook',
+  'importAudiobookshelfSubtitleBook',
+  'GeneratedSubtitleBody',
+];
+
+/// 写死的书语言：文档 / OPF 里的字面量，以及语言形参的默认值、实参、`??` 兜底
+/// （默认值不出现在生成的文档旁边，只查文档字面量拦不住它）。
+final List<RegExp> _kHardCodedLanguage = <RegExp>[
+  RegExp(r"""xml:lang=\\?["'][A-Za-z]"""),
+  RegExp(r'<dc:language>[A-Za-z]'),
+  RegExp(
+    r"""\blanguage(?:Tag)?\s*(?:[:=]|\?\?)\s*(?:const\s+)?["'][A-Za-z]""",
+    caseSensitive: false,
+  ),
+];
+
+/// [source] 里（注释不算）写死语言的位置。
+List<int> _hardCodedLanguage(String source) {
+  final String code = maskComments(source);
+  return <int>[
+    for (final RegExp pattern in _kHardCodedLanguage)
+      for (final RegExpMatch m in pattern.allMatches(code)) m.start,
+  ];
 }
