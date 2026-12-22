@@ -5,8 +5,8 @@ typedef _SubtitleTextOverrideKeys = ({String videoKey, String sourceKey});
 
 /// 手改单条字幕（反馈 gleDreKAvo / dpAsMkUjKT 改文本，N1s4veFrjT 改终点）。
 ///
-/// 数据流：字幕列表行菜单「编辑字幕」/「把终点设到播放头」、字幕工作台逐句表格的
-/// 「把这一句的终点设到播放头」→ [_saveCueOverride] 写 Drift 表
+/// 数据流：字幕列表行菜单「编辑字幕」/「把终点设到播放头」、字幕工作台选中句的
+/// 「编辑字幕」/「终点设到这里」/「还原」→ [_saveCueOverride] 写 Drift 表
 /// `video_subtitle_text_overrides`（键 = 视频 + 字幕源 + 起点 + 原文）→
 /// [_reloadSubtitleCueOverrides] 读回这一层覆盖交给
 /// [VideoPlayerController.setCueOverrides]，控制器把命中的 cue 换成改后副本——
@@ -154,6 +154,20 @@ extension _VideoSubtitleTextEdit on _VideoFushiPageState {
       endMs: cue.sourceEndMs,
       keys: _subtitleTextOverrideKeys,
       notice: _CueOverrideNotice.endRestored,
+    );
+  }
+
+  /// 字幕工作台「还原」：[cue] 的文本与终点手改一并删掉。
+  Future<void> _restoreCue(AudioCue cue) async {
+    if (cue.uneditedCue == null) return;
+    await _saveCueOverride(
+      cue,
+      text: cue.sourceText,
+      endMs: cue.sourceEndMs,
+      keys: _subtitleTextOverrideKeys,
+      notice: cue.isTextEdited
+          ? _CueOverrideNotice.textRestored
+          : _CueOverrideNotice.endRestored,
     );
   }
 

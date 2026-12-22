@@ -1,25 +1,26 @@
-/// 「字幕工作台」**全屏页面**（反馈 E1pq561P2q，维护者批示：把「自动生成字幕」那块改成
-/// 工作台样式，带各种可参考信息与开关；2026-11-17 维护者：工作台应该是全屏的、更专业）。
+/// 「字幕工作台」**全屏页面**：把正在看的这份内容的字幕弄到能用，然后回去接着看。
 ///
-/// 宽屏两栏、窄屏上下排。一栏是**参考**：当前画面（换句时自动重截）、当前字幕的语言、
-/// **整条**主字幕的逐句表格（序号、起点时间码、时长、正文、同一时刻的其它语言字幕）——
-/// 表格跟随播放头滚动（用户自己滚就停，点「跟随播放」恢复），点某句跳过去。另一栏先是
-/// **交给 AI 的参考**（spec
-/// `2026-11-11-video-subtitle-ai-reference`）：上面这两样不只给人看——「生成字幕」开着
-/// AI 校对时，画面（开关，首次说明会发送什么）与其它语言字幕会真的交给 AI。下半是**工具**：生成字幕（原入口，管线 / 本机
-/// 转录分流不变）、拆出双语字幕中的日语、按每句语音逐句对轴（模型重定时）、按内嵌
-/// 字幕对齐。
+/// 用户带着三类问题进来，操作就按这三类分（[VideoSubtitleStudioTask]），不按实现手段分：
+/// - **换字幕**：没有字幕 / 这份不行 → 在线搜索、导入文件、从语音生成（含交给 AI 的参考）；
+/// - **对时间**：字幕和声音对不上 → 整体平移、「这一句就在现在说」、逐句对轴、按内嵌轨对齐；
+/// - **改文字**：字不对、混着别的语言 → 逐句改、拆出日语。
 ///
-/// 音乐歌词也进这一页（[VideoSubtitleStudioToolset.music]，拍板台 niQk_Ns4OV）：参考区是
-/// 歌词逐行表格，工具是生成字幕与纯文本歌词自动对时，对时结果可在表格里逐行把起点设成
-/// 播放头（[VideoSubtitleStudioActions.setCueStart]）。
+/// 没有字幕时打开就在「换字幕」，有字幕时在「对时间」。改完好不好只有听得到才知道，所以
+/// 画面是**能播的**（[VideoSubtitleStudioPlayback]），带播放 / 重播本句 / 上下句 / 进度条；
+/// 选中的那一句（[_VideoSubtitleStudioPageState._selected]）整句显示在画面下面，逐句的动作
+/// （改字、起点 / 终点设到播放头、还原）都作用在它身上。没选句时跟着播放头走。
 ///
-/// 视频的逐句表格可逐行把**终点**设成播放头（[VideoSubtitleStudioActions.setCueEnd]，
-/// 反馈 N1s4veFrjT：话还没说完字幕就结束了）。
+/// 所有修改当场在播放器里生效并记住，不需要「保存」；页头的「另存为」只在想把结果带到
+/// 别处用时才需要（[VideoSubtitleStudioActions.exportCopy]，手改与整体偏移都写进文件）。
 ///
-/// 面板只渲染与分派：每个工具都是视频页注入的回调（编排、落盘、换轨、OSD 都在视频
-/// 页既有路径里），点了先关面板再跑，跑的过程照旧由视频页提示。ASR / 重定时算法在
-/// 上游 `fushi-subtitles`，双语拆分是 `fushi_engine` 的纯函数。
+/// 三种版面（[videoSubtitleStudioLayoutFor]）：宽屏左画面 + 逐句表格、右任务栏；矮而宽
+/// （手机横屏）左画面、右任务栏；窄屏上下排。后两种没有常驻表格的地方，表格放进「改文字」。
+///
+/// 音乐歌词也进这一页（[VideoSubtitleStudioToolset.music]，拍板台 niQk_Ns4OV）。
+///
+/// 页面只渲染与分派：每个动作都是宿主页注入的回调（编排、落盘、换轨、OSD 都在宿主既有
+/// 路径里），就地跑，进度与结果经 [VideoSubtitleStudioReference.notice] 转过来显示。
+/// ASR / 重定时算法在上游 `fushi-subtitles`，双语拆分是 `fushi_engine` 的纯函数。
 library;
 
 import 'dart:async';
@@ -34,12 +35,12 @@ import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/video/subtitle/subtitle_edit_export.dart';
 import 'package:fushi/src/media/video/subtitle/subtitle_span_overlap.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
-import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/components/fushi_material_components.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';
+import 'package:fushi/src/utils/components/fushi_search.dart';
 import 'package:fushi/src/utils/components/fushi_staggered_entrance.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_buttons.dart';
@@ -63,6 +64,7 @@ class VideoSubtitleStudioReference {
     required this.primaryLanguage,
     this.captureFrame,
     this.jumpToCue,
+    this.delayMs,
     this.exportSourcePath,
     this.notice,
     this.noticeListenable,
@@ -92,7 +94,11 @@ class VideoSubtitleStudioReference {
   /// [notice] 变化的推送源。
   final Listenable? noticeListenable;
 
-  /// 截取当前画面（裸画面 JPEG）；null = 这种播放来源截不了，不显示画面开关。
+  /// 整条主字幕此刻的偏移（毫秒，正 = 字幕推迟），显示在状态行里；null = 不显示。
+  final int Function()? delayMs;
+
+  /// 截取当前画面（裸画面 JPEG）：没有能嵌进来的活画面（[VideoSubtitleStudioPlayback.
+  /// picture]）时的替代，换句时重截；null = 截不了。
   final Future<Uint8List?> Function()? captureFrame;
 
   /// 点对照表某句跳过去；null = 只读。
@@ -100,6 +106,33 @@ class VideoSubtitleStudioReference {
 
   /// 当前外挂字幕（缺省取媒体文件），仅用来预填另存为对话框。
   final String? Function()? exportSourcePath;
+}
+
+/// 工作台里的播放控制（宿主页的播放器，不另起一个）。null 的宿主没有这一条。
+class VideoSubtitleStudioPlayback {
+  const VideoSubtitleStudioPlayback({
+    required this.isPlaying,
+    required this.togglePlay,
+    required this.positionMs,
+    required this.durationMs,
+    required this.seek,
+    required this.replayCue,
+    this.picture,
+  });
+
+  /// 活画面（同一个播放器的第二处显示）；null = 嵌不进来（网页播放器）或没有画面（音乐）。
+  final WidgetBuilder? picture;
+
+  final bool Function() isPlaying;
+  final Future<void> Function() togglePlay;
+
+  /// 播放器时间轴上的位置与总长（未扣调轴；进度条用）。
+  final int Function() positionMs;
+  final int Function() durationMs;
+  final Future<void> Function(int positionMs) seek;
+
+  /// 从句首重播这一句。
+  final Future<void> Function(AudioCue cue) replayCue;
 }
 
 /// 工具跑出来的一条提示（进度 / 结果 / 失败原因）。
@@ -144,6 +177,38 @@ class VideoSubtitleStudioAiReference {
   final VideoSubtitleStudioFramesProblem? Function() framesProblem;
 }
 
+/// 用户带着哪一类问题进来（见 library 注释）。
+enum VideoSubtitleStudioTask {
+  /// 换字幕：没有字幕，或这一份不行。
+  source,
+
+  /// 对时间：字幕和声音对不上。
+  timing,
+
+  /// 改文字：字不对、混着别的语言。
+  text,
+}
+
+/// 工作台的版面。
+enum VideoSubtitleStudioLayout {
+  /// 左画面 + 逐句表格，右任务栏。
+  wide,
+
+  /// 左画面，右任务栏（矮窗口 / 手机横屏）：表格在「改文字」里。
+  short,
+
+  /// 上画面、下任务栏：表格在「改文字」里。
+  stacked,
+}
+
+/// **纯函数**：按可用尺寸定版面。
+VideoSubtitleStudioLayout videoSubtitleStudioLayoutFor(Size size) {
+  final bool tall = size.height >= 520;
+  if (tall && size.width >= 840) return VideoSubtitleStudioLayout.wide;
+  if (!tall && size.width >= 600) return VideoSubtitleStudioLayout.short;
+  return VideoSubtitleStudioLayout.stacked;
+}
+
 /// 工作台给哪一类媒体用：决定工具区列哪些工具。
 enum VideoSubtitleStudioToolset {
   /// 视频：生成、拆分双语、逐句对轴、按内嵌字幕对齐。
@@ -158,8 +223,12 @@ enum VideoSubtitleStudioToolset {
 class VideoSubtitleStudioActions {
   const VideoSubtitleStudioActions({
     this.toolset = VideoSubtitleStudioToolset.video,
+    this.searchOnline,
+    this.importFile,
     this.generate,
     this.generatePanel,
+    this.timingPanel,
+    this.alignToCue,
     this.splitBilingual,
     this.retime,
     this.alignEmbedded,
@@ -169,9 +238,34 @@ class VideoSubtitleStudioActions {
     this.canSetCueStart,
     this.setCueEnd,
     this.canSetCueEnd,
+    this.editCue,
+    this.restoreCue,
+    this.exportCopy,
   });
 
   final VideoSubtitleStudioToolset toolset;
+
+  /// 在线搜索字幕（下载后当场应用）；null = 这个来源没有在线搜索，不列。
+  final Future<void> Function()? searchOnline;
+
+  /// 导入一个字幕文件并应用；null = 不列。
+  final Future<void> Function()? importFile;
+
+  /// 整体平移的调轴控件（播放页设置里的同一块：步进 / 滑条 / 自动对轴 / 波形）。null =
+  /// 没有整体平移（音乐的整首偏移在歌词页）。
+  final WidgetBuilder? timingPanel;
+
+  /// 「这一句就在现在说」：整条平移，让这一句的起点落在播放头。null = 不列。
+  final Future<void> Function(AudioCue cue)? alignToCue;
+
+  /// 改这一句的文字（播放立即生效并记住）；null = 这条轨不能就地改字。
+  final Future<void> Function(AudioCue cue)? editCue;
+
+  /// 把这一句的手改（文字、终点）全部还原；只在这一句改过时出按钮。
+  final Future<void> Function(AudioCue cue)? restoreCue;
+
+  /// 把现在的样子（手改 + 整体偏移）另存成 SRT。null = 页头不出这个按钮。
+  final Future<void> Function(BuildContext context)? exportCopy;
 
   /// 「生成字幕」的选项面板，直接嵌在工具栏里（对象、语言、识别模型、分段方式、
   /// AI 校对、任务进度、开始 / 取消 / 继续都在原地）：本机管线与互联 host 管线各有
@@ -203,7 +297,7 @@ class VideoSubtitleStudioActions {
   bool get plainTextSyncable =>
       syncPlainText != null && (canSyncPlainText?.call() ?? true);
 
-  /// 逐句表格的逐行微调：把这一句的起点设成 `startMs`（[VideoSubtitleStudioReference.
+  /// 选中句的微调：把这一句的起点设成 `startMs`（[VideoSubtitleStudioReference.
   /// primaryPositionMs] 的当前值，即播放头）。null = 这条轨不能逐行改（每行不出按钮）。
   final Future<void> Function(AudioCue cue, int startMs)? setCueStart;
 
@@ -215,7 +309,7 @@ class VideoSubtitleStudioActions {
   bool get cueStartEditable =>
       setCueStart != null && (canSetCueStart?.call() ?? true);
 
-  /// 逐句表格的逐行微调：把这一句的终点设成播放头。参数只有句子——播放头由实现方按
+  /// 选中句的微调：把这一句的终点设成播放头。参数只有句子——播放头由实现方按
   /// 自己的时间轴现取（视频要扣调轴，与当前句判定同一口径），不晚于起点等拒绝情形的
   /// 提示也在实现方。null = 这条轨不能逐行改终点（每行不出按钮）。
   final Future<void> Function(AudioCue cue)? setCueEnd;
@@ -373,6 +467,8 @@ Future<void> openVideoSubtitleStudioPage({
   required VideoSubtitleStudioReference reference,
   required VideoSubtitleStudioActions actions,
   VideoSubtitleStudioAiReference? aiReference,
+  VideoSubtitleStudioPlayback? playback,
+  VideoSubtitleStudioTask? initialTask,
 }) {
   return Navigator.of(context, rootNavigator: true).push<void>(
     MaterialPageRoute<void>(
@@ -381,6 +477,8 @@ Future<void> openVideoSubtitleStudioPage({
         reference: reference,
         actions: actions,
         aiReference: aiReference,
+        playback: playback,
+        initialTask: initialTask,
       ),
     ),
   );
@@ -392,10 +490,18 @@ class VideoSubtitleStudioPage extends StatefulWidget {
     required this.reference,
     required this.actions,
     this.aiReference,
+    this.playback,
+    this.initialTask,
   });
 
   final VideoSubtitleStudioReference reference;
   final VideoSubtitleStudioActions actions;
+
+  /// 播放控制与活画面；null = 只有逐句表格。
+  final VideoSubtitleStudioPlayback? playback;
+
+  /// 打开时停在哪一类；null = 有字幕对时间、没字幕换字幕。
+  final VideoSubtitleStudioTask? initialTask;
 
   /// 「交给 AI 的参考」区；null = 这个视频走不了带 AI 校对的生成管线，不显示这一区。
   final VideoSubtitleStudioAiReference? aiReference;
@@ -407,19 +513,33 @@ class VideoSubtitleStudioPage extends StatefulWidget {
 
 class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
     with StateResourceScope<VideoSubtitleStudioPage> {
-  /// 放得下「逐句表格 | 工具」两栏的最小宽度；更窄时上下排。
-  static const double _twoPaneMinWidth = 840;
-  static const double _toolsPaneWidth = 380;
+  static const double _taskPaneWidth = 400;
 
-  /// 画面跟着播放走：换句时重截一张，两次之间至少隔这么久（截图要编码一帧 JPEG）。
+  /// 截图代替活画面时：换句重截一张，两次之间至少隔这么久（截图要编码一帧 JPEG）。
   static const Duration _autoCaptureInterval = Duration(milliseconds: 1500);
 
   VideoSubtitleStudioReference get _ref => widget.reference;
+  VideoSubtitleStudioActions get _actions => widget.actions;
 
-  bool _showFrame = true;
+  late VideoSubtitleStudioTask _task =
+      widget.initialTask ??
+      (_tableRows().isEmpty
+          ? VideoSubtitleStudioTask.source
+          : VideoSubtitleStudioTask.timing);
+
+  /// 「换字幕」建过没有：建过就一直留着（切走只是藏起来），生成面板里选到一半的选项、
+  /// 正在拉的音频不因为看一眼别的任务就丢。
+  late bool _sourceBuilt = _task == VideoSubtitleStudioTask.source;
+
   bool _showSecondary = true;
+  bool _searching = false;
+  String _query = '';
 
-  /// 表格跟随播放头滚动。用户自己拖 / 滚表格时关掉，点「跟随播放」重新打开。
+  /// 用户选中的那一句（[_tableRows] 的下标）；null = 跟着播放头走。
+  int? _selected;
+
+  /// 表格跟随播放头滚动。用户自己拖 / 滚表格或选了一句时关掉，点「跟随播放」重新打开
+  /// （同时取消选中）。
   bool _follow = true;
 
   Uint8List? _frame;
@@ -429,7 +549,7 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
 
   final ScrollController _tableScroll = ScrollController();
 
-  /// 正在就地跑的工具（[_toolRows] 的 key）；跑着时其它工具不能点。
+  /// 正在就地跑的工具的 key；跑着时其它工具不能点。
   String? _busyTool;
 
   /// 播放页转过来的最后一条提示。OSD 自己两三秒就消失，工作台留着最后一条。
@@ -438,28 +558,34 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
   /// 上一次跟随到的行（[videoSubtitleStudioAnchorIndex]）；换行才滚、才重截画面。
   int? _anchor;
 
-  // 逐句表格按「cue 列表 + 两轨相对偏移」缓存：播放位置每次推送都要读它，重叠查找是
-  // O(主 × 副)，不能每一帧重算。
+  /// 拖进度条时的临时位置（松手才 seek）。
+  double? _scrubMs;
+
+  // 逐句表格按「cue 列表 + 两轨相对偏移」缓存：播放位置每次推送都要读它，不能每一帧
+  // 重算重叠配对。
   List<VideoSubtitleStudioRow> _rows = const <VideoSubtitleStudioRow>[];
   List<AudioCue>? _rowsPrimary;
   List<AudioCue>? _rowsSecondary;
   int _rowsShift = 0;
+
+  /// 只有嵌不进活画面时才截图。
+  bool get _usesFrames =>
+      widget.playback?.picture == null && _ref.captureFrame != null;
 
   @override
   void initState() {
     super.initState();
     listenTo(_ref.listenable, _onPosition, slot: #position);
     _listenNotice();
-    if (_ref.captureFrame != null) unawaited(_capture());
+    if (_usesFrames) unawaited(_capture());
     // 首帧排完版才有滚动范围：直接跳到当前句（不做动画，打开就在位置上）。
-    schedulePostFrame((_) {
-      if (!mounted) return;
-      _anchor = videoSubtitleStudioAnchorIndex(
-        _tableRows(),
-        _ref.primaryPositionMs(),
-      );
-      _scrollToAnchor(animate: false);
-    });
+    schedulePostFrame((_) => _jumpToAnchorNow());
+  }
+
+  void _jumpToAnchorNow() {
+    if (!mounted) return;
+    _anchor = _anchorNow();
+    if (_follow) _scrollToAnchor(animate: false);
   }
 
   @override
@@ -493,12 +619,17 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
     super.dispose();
   }
 
-  /// 播放器每次返回的 cue 列表可能是新包的一层 List：按长度 + 首尾元素身份判同一条轨。
-  static bool _sameCues(List<AudioCue> a, List<AudioCue> b) =>
-      identical(a, b) ||
-      (a.length == b.length &&
-          (a.isEmpty ||
-              (identical(a.first, b.first) && identical(a.last, b.last))));
+  // ── 逐句表格的数据 ────────────────────────────────────────────────────────
+
+  /// 逐个按身份比：宿主每次可能包一层新 List，手改一句则只换中间那一条 cue。
+  static bool _sameCues(List<AudioCue> a, List<AudioCue> b) {
+    if (identical(a, b)) return true;
+    if (a.length != b.length) return false;
+    for (int i = 0; i < a.length; i++) {
+      if (!identical(a[i], b[i])) return false;
+    }
+    return true;
+  }
 
   List<VideoSubtitleStudioRow> _tableRows() {
     final List<AudioCue> primary = _ref.primaryCues();
@@ -518,29 +649,54 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
     _rowsPrimary = primary;
     _rowsSecondary = secondary;
     _rowsShift = shift;
-    return _rows = videoSubtitleStudioTable(
+    final int before = _rows.length;
+    _rows = videoSubtitleStudioTable(
       primary: primary,
       secondary: secondary,
       secondaryShiftMs: shift,
     );
+    // 换了一份字幕：旧下标指的不再是用户选的那一句。
+    if (_rows.length != before) _selected = null;
+    return _rows;
   }
 
-  bool get _secondaryColumnShown =>
-      _showSecondary && _ref.secondaryCues().isNotEmpty;
+  int? _anchorNow() =>
+      videoSubtitleStudioAnchorIndex(_tableRows(), _ref.primaryPositionMs());
+
+  /// 逐句动作作用的那一句：选中的，没选时是播放头所在（或刚说完）的一句。
+  int? _focusIndex() {
+    final int length = _tableRows().length;
+    final int? selected = _selected;
+    if (selected != null && selected < length) return selected;
+    return _anchorNow();
+  }
+
+  /// 表格此刻列出的行（搜索筛过）在 [_tableRows] 里的下标。
+  List<int> _visibleRows(List<VideoSubtitleStudioRow> rows) => <int>[
+    for (final (int i, VideoSubtitleStudioRow row) in rows.indexed)
+      if (_query.isEmpty ||
+          row.cue.text.toLowerCase().contains(_query) ||
+          (row.secondaryText?.toLowerCase().contains(_query) ?? false))
+        i,
+  ];
+
+  bool get _hasSecondary => _ref.secondaryCues().any(_studioReadable);
+
+  bool get _secondaryColumnShown => _showSecondary && _hasSecondary;
 
   /// 表格行高固定（主字幕一行 + 可选的对照一行，超长省略）：定高才能按行号直接算出
-  /// 滚动位置，全集几百上千句也只建可见的那几行。
+  /// 滚动位置，全集几百上千句也只建可见的那几行。整句在画面下面看。
   double get _rowExtent => _secondaryColumnShown ? 64 : 48;
 
   void _onPosition() {
-    final int? anchor = videoSubtitleStudioAnchorIndex(
-      _tableRows(),
-      _ref.primaryPositionMs(),
-    );
+    final List<VideoSubtitleStudioRow> before = _rows;
+    final int? anchor = _anchorNow();
+    // 播放器里的字幕被换掉 / 改掉了（生成完成、手改生效）：整页跟着变。
+    if (!identical(before, _rows)) setState(() {});
     if (anchor == _anchor) return;
     _anchor = anchor;
     if (_follow) _scrollToAnchor(animate: true);
-    if (_showFrame && _ref.captureFrame != null) {
+    if (_usesFrames) {
       final DateTime now = DateTime.now();
       final DateTime? last = _lastAutoCapture;
       if (last == null || now.difference(last) >= _autoCaptureInterval) {
@@ -550,10 +706,10 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
     }
   }
 
-  /// 把当前句滚到表格中间。
+  /// 把当前句滚到表格中间。筛选着的时候不滚：列出来的是用户在找的句子。
   void _scrollToAnchor({required bool animate}) {
     final int? anchor = _anchor;
-    if (anchor == null || !_tableScroll.hasClients) return;
+    if (anchor == null || _query.isNotEmpty || !_tableScroll.hasClients) return;
     final ScrollPosition position = _tableScroll.position;
     final double extent = _rowExtent;
     final double target =
@@ -579,14 +735,48 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
   }
 
   void _toggleFollow() {
-    setState(() => _follow = !_follow);
+    setState(() {
+      _follow = !_follow;
+      if (_follow) _selected = null;
+    });
     if (_follow) {
-      _anchor = videoSubtitleStudioAnchorIndex(
-        _tableRows(),
-        _ref.primaryPositionMs(),
-      );
+      _anchor = _anchorNow();
       _scrollToAnchor(animate: true);
     }
+  }
+
+  /// 选中一句并跳过去。选中后播放往前走也不换句：要改的始终是选的那一句。
+  void _select(int index) {
+    final List<VideoSubtitleStudioRow> rows = _tableRows();
+    if (index < 0 || index >= rows.length) return;
+    setState(() {
+      _selected = index;
+      _follow = false;
+    });
+    _ref.jumpToCue?.call(rows[index].cue);
+  }
+
+  /// 上 / 下一句：跟随着就只是跳播，选着一句就把选中挪过去。
+  void _step(int delta) {
+    final List<VideoSubtitleStudioRow> rows = _tableRows();
+    final int? from = _focusIndex();
+    if (from == null) return;
+    final int to = (from + delta).clamp(0, rows.length - 1);
+    if (_selected == null) {
+      _ref.jumpToCue?.call(rows[to].cue);
+    } else {
+      _select(to);
+    }
+  }
+
+  void _setTask(VideoSubtitleStudioTask task) {
+    if (task == _task) return;
+    setState(() {
+      _task = task;
+      if (task == VideoSubtitleStudioTask.source) _sourceBuilt = true;
+    });
+    // 表格刚随「改文字」出现时停在当前句上。
+    schedulePostFrame((_) => _jumpToAnchorNow());
   }
 
   Future<void> _capture() async {
@@ -639,75 +829,30 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
   bool get _bilingual =>
       _ref.primaryLanguage() == SubtitleContentLanguage.bilingualJaZh;
 
-  /// 逐行微调：这一句的起点设成播放头（[VideoSubtitleStudioActions.setCueStart]）。
-  /// 跑的期间工具区照样显示忙；跑完按新轨重排表格。
-  Future<void> _setCueStart(AudioCue cue) async {
-    final Future<void> Function(AudioCue cue, int startMs)? set =
-        widget.actions.setCueStart;
-    if (set == null) return;
-    await _run('set-start', () => set(cue, _ref.primaryPositionMs()));
-  }
-
-  /// 逐行微调：这一句的终点设成播放头（[VideoSubtitleStudioActions.setCueEnd]）。
-  Future<void> _setCueEnd(AudioCue cue) async {
-    final Future<void> Function(AudioCue cue)? set = widget.actions.setCueEnd;
-    if (set == null) return;
-    await _run('set-end', () => set(cue));
-  }
+  // ── 版面 ────────────────────────────────────────────────────────────────
 
   @override
   Widget build(BuildContext context) {
     final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final VideoSubtitleStudioAiReference? ai = widget.aiReference;
-    final WidgetBuilder? generatePanel = widget.actions.generatePanel;
-    final int aiAt = generatePanel == null ? 0 : 2;
-    final int toolsAt = aiAt + (ai == null ? 0 : 3);
-    final VideoSubtitleStudioNotice? notice = _notice;
-    final Widget tools = SingleChildScrollView(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: <Widget>[
-          if (generatePanel != null) ...<Widget>[
-            _sectionTitle(0, t.video_subtitle_ai_generate_title),
-            FushiStaggeredEntrance(
-              index: 1,
-              child: KeyedSubtree(
-                key: const ValueKey<String>(
-                  'video-subtitle-studio-generate-panel',
-                ),
-                child: generatePanel(context),
-              ),
-            ),
-          ],
-          if (ai != null) ...<Widget>[
-            _sectionTitle(aiAt, t.video_subtitle_studio_ai_label),
-            // 生成面板嵌进来时「参考画面」开关在面板的 AI 校对那一项里，不摆两个。
-            ..._aiRows(
-              context,
-              ai,
-              aiAt + 1,
-              showFrames: generatePanel == null,
-            ),
-          ],
-          _sectionTitle(toolsAt, t.video_subtitle_studio_tools_label),
-          ..._toolRows(context, toolsAt + 1),
-          if (_busyTool != null)
-            const Padding(
-              padding: EdgeInsets.fromLTRB(4, 12, 4, 0),
-              child: FushiLinearProgressIndicator(
-                key: ValueKey<String>('video-subtitle-studio-busy'),
-              ),
-            ),
-          if (notice != null) _noticeRow(context, notice),
-        ],
-      ),
-    );
+    final Future<void> Function(BuildContext context)? exportCopy =
+        _actions.exportCopy;
     return FushiPageScaffold(
       title: t.video_subtitle_studio_title,
-      // 不叠放：正文是定高版面（表格自己滚、工具栏自己滚），不是单一滚动视图，叠到
+      // 不叠放：正文是定高版面（表格自己滚、任务栏自己滚），不是单一滚动视图，叠到
       // 页头底下顶部控件会被胶囊盖住。
       extendBodyBehindHeader: false,
+      actions: <Widget>[
+        if (exportCopy != null)
+          KeyedSubtree(
+            key: const ValueKey<String>('video-subtitle-studio-export'),
+            child: FushiIconButton(
+              icon: FushiIcons.save,
+              tooltip: t.video_subtitle_studio_save_copy,
+              enabled: _busyTool == null && _tableRows().isNotEmpty,
+              onTap: () => unawaited(_run('export', () => exportCopy(context))),
+            ),
+          ),
+      ],
       body: Padding(
         padding: withBottomSafeInset(
           context,
@@ -715,47 +860,637 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
         ),
         child: FushiEntranceScope(
           child: LayoutBuilder(
-            builder: (BuildContext context, BoxConstraints constraints) {
-              final bool twoPane = constraints.maxWidth >= _twoPaneMinWidth;
-              final Widget reference = _referencePane(
-                context,
-                frameMaxHeight: twoPane ? 260 : 110,
-              );
-              if (twoPane) {
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: <Widget>[
-                    Expanded(child: reference),
-                    SizedBox(width: tokens.spacing.card),
-                    SizedBox(width: _toolsPaneWidth, child: tools),
-                  ],
-                );
-              }
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  Expanded(child: reference),
-                  ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxHeight: constraints.maxHeight * 0.36,
-                    ),
-                    child: tools,
-                  ),
-                ],
-              );
-            },
+            builder: (BuildContext context, BoxConstraints constraints) =>
+                _layout(context, constraints.biggest),
           ),
         ),
       ),
     );
   }
 
-  Widget _sectionTitle(int index, String label) => FushiStaggeredEntrance(
-    index: index,
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(4, 12, 4, 8),
-      child: Text(label, style: context.fushiType.titleSmallEmphasized),
+  Widget _layout(BuildContext context, Size size) {
+    final double gap = FushiDesignTokens.of(context).spacing.card;
+    final VideoSubtitleStudioLayout layout = videoSubtitleStudioLayoutFor(size);
+    switch (layout) {
+      case VideoSubtitleStudioLayout.wide:
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  ..._stage(
+                    context,
+                    pictureHeight: size.height * 0.4,
+                    lineActions: true,
+                  ),
+                  Expanded(child: _table(context)),
+                ],
+              ),
+            ),
+            SizedBox(width: gap),
+            SizedBox(
+              width: _taskPaneWidth,
+              child: _taskPane(context, tableHere: false),
+            ),
+          ],
+        );
+      case VideoSubtitleStudioLayout.short:
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            Expanded(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: _stage(
+                    context,
+                    pictureHeight: size.height * 0.5,
+                    lineActions: true,
+                  ),
+                ),
+              ),
+            ),
+            SizedBox(width: gap),
+            Expanded(child: _taskPane(context, tableHere: true)),
+          ],
+        );
+      case VideoSubtitleStudioLayout.stacked:
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: <Widget>[
+            ..._stage(
+              context,
+              // 软键盘弹起后剩得太矮：先让出画面，保住正在改的句子与表格。
+              pictureHeight: size.height < 440 ? 0 : size.height * 0.26,
+              lineActions: _task == VideoSubtitleStudioTask.text,
+            ),
+            Expanded(child: _taskPane(context, tableHere: true)),
+          ],
+        );
+    }
+  }
+
+  Widget _hint(String text, {Key? key}) =>
+      Text(text, key: key, style: FushiDesignTokens.of(context).type.metadata);
+
+  // ── 画面 + 播放 + 当前句 ──────────────────────────────────────────────────
+
+  /// [pictureHeight] = 0 时不画画面；[lineActions] = 当前句下面摆不摆逐句动作。
+  List<Widget> _stage(
+    BuildContext context, {
+    required double pictureHeight,
+    required bool lineActions,
+  }) => <Widget>[
+    if (pictureHeight > 0 &&
+        (widget.playback?.picture != null || _ref.captureFrame != null))
+      FushiStaggeredEntrance(index: 0, child: _picture(context, pictureHeight)),
+    ListenableBuilder(
+      listenable: _ref.listenable,
+      builder: (BuildContext context, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: <Widget>[
+          if (widget.playback case final VideoSubtitleStudioPlayback playback)
+            _transport(context, playback),
+          _currentLine(context, actions: lineActions),
+        ],
+      ),
     ),
+  ];
+
+  Widget _picture(BuildContext context, double height) {
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    final VideoSubtitleStudioPlayback? playback = widget.playback;
+    final WidgetBuilder? live = playback?.picture;
+    final Uint8List? frame = _frame;
+    final Widget content = live != null
+        ? KeyedSubtree(
+            key: const ValueKey<String>('video-subtitle-studio-picture'),
+            child: live(context),
+          )
+        : frame != null
+        ? Image.memory(
+            frame,
+            key: const ValueKey<String>('video-subtitle-studio-frame-image'),
+            fit: BoxFit.contain,
+            gaplessPlayback: true,
+          )
+        : Center(
+            child: _frameFailed
+                ? _hint(t.video_subtitle_studio_frame_unavailable)
+                : const SizedBox(
+                    width: 120,
+                    child: FushiLinearProgressIndicator(),
+                  ),
+          );
+    return Center(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: height),
+        child: AspectRatio(
+          aspectRatio: 16 / 9,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(tokens.radii.control),
+            child: ColoredBox(color: tokens.surfaces.overlay, child: content),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _transport(
+    BuildContext context,
+    VideoSubtitleStudioPlayback playback,
+  ) {
+    final int? focus = _focusIndex();
+    final bool hasLines = focus != null;
+    final int duration = playback.durationMs();
+    final double max = duration <= 0 ? 1 : duration.toDouble();
+    final double value = (_scrubMs ?? playback.positionMs().toDouble()).clamp(
+      0,
+      max,
+    );
+    Widget button(
+      String key,
+      IconData icon,
+      String tooltip,
+      VoidCallback onTap, {
+      bool enabled = true,
+    }) => KeyedSubtree(
+      key: ValueKey<String>('video-subtitle-studio-$key'),
+      child: FushiIconButton(
+        icon: icon,
+        tooltip: tooltip,
+        enabled: enabled,
+        onTap: onTap,
+      ),
+    );
+    return Row(
+      children: <Widget>[
+        button(
+          'prev',
+          FushiIcons.skipPrevious,
+          t.video_double_tap_prev_cue,
+          () => _step(-1),
+          enabled: hasLines,
+        ),
+        button(
+          'play',
+          playback.isPlaying() ? FushiIcons.pause : FushiIcons.play,
+          t.video_control_play_pause,
+          () => unawaited(playback.togglePlay()),
+        ),
+        button(
+          'next',
+          FushiIcons.skipNext,
+          t.video_double_tap_next_cue,
+          () => _step(1),
+          enabled: hasLines,
+        ),
+        button('replay', FushiIcons.replay, t.video_subtitle_replay, () {
+          final int? at = _focusIndex();
+          if (at != null) {
+            unawaited(playback.replayCue(_tableRows()[at].cue));
+          }
+        }, enabled: hasLines),
+        Expanded(
+          child: KeyedSubtree(
+            key: const ValueKey<String>('video-subtitle-studio-seek'),
+            child: adaptiveSlider(
+              context: context,
+              value: value,
+              max: max,
+              label: videoSubtitleStudioTimecode(value.round()),
+              onChanged: duration <= 0
+                  ? null
+                  : (double v) => setState(() => _scrubMs = v),
+              onChangeEnd: (double v) {
+                setState(() => _scrubMs = null);
+                unawaited(playback.seek(v.round()));
+              },
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// 逐句动作作用的那一句，整句显示。
+  Widget _currentLine(BuildContext context, {required bool actions}) {
+    final int? focus = _focusIndex();
+    if (focus == null) return const SizedBox.shrink();
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    final VideoSubtitleStudioRow row = _tableRows()[focus];
+    final AudioCue cue = row.cue;
+    final String? secondary = row.secondaryText;
+    final List<Widget> buttons = actions ? _lineActions(cue) : const <Widget>[];
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+      child: Column(
+        key: const ValueKey<String>('video-subtitle-studio-line'),
+        crossAxisAlignment: CrossAxisAlignment.start,
+        spacing: 4,
+        children: <Widget>[
+          Text(
+            '${focus + 1} · ${videoSubtitleStudioTimecode(cue.startMs)} – '
+            '${videoSubtitleStudioTimecode(cue.endMs)}',
+            style: context.fushiType.labelSmall.copyWith(
+              color: colors.onSurfaceVariant,
+              fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+            ),
+          ),
+          Text(
+            cue.text.trim(),
+            key: const ValueKey<String>('video-subtitle-studio-line-text'),
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: context.fushiType.titleMediumEmphasized,
+          ),
+          if (secondary != null && _secondaryColumnShown)
+            Text(
+              secondary,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: context.fushiType.bodyMedium.copyWith(
+                color: colors.onSurfaceVariant,
+              ),
+            ),
+          if (buttons.isNotEmpty)
+            Wrap(spacing: 8, runSpacing: 4, children: buttons),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _lineActions(AudioCue cue) {
+    final Future<void> Function(AudioCue cue)? edit = _actions.editCue;
+    final Future<void> Function(AudioCue cue, int startMs)? start =
+        _actions.setCueStart;
+    final Future<void> Function(AudioCue cue)? end = _actions.setCueEnd;
+    final Future<void> Function(AudioCue cue)? restore = _actions.restoreCue;
+    return <Widget>[
+      if (edit != null)
+        _lineButton(
+          'edit',
+          FushiIcons.edit,
+          t.video_subtitle_list_edit,
+          () => edit(cue),
+        ),
+      if (start != null && _actions.cueStartEditable)
+        _lineButton(
+          'set-start',
+          FushiIcons.flag,
+          t.video_subtitle_studio_line_start_here,
+          () => start(cue, _ref.primaryPositionMs()),
+        ),
+      if (end != null && _actions.cueEndEditable)
+        _lineButton(
+          'set-end',
+          FushiIcons.lastPage,
+          t.video_subtitle_studio_line_end_here,
+          () => end(cue),
+        ),
+      if (restore != null && cue.uneditedCue != null)
+        _lineButton(
+          'restore',
+          FushiIcons.undo,
+          t.video_subtitle_studio_line_restore,
+          () => restore(cue),
+        ),
+    ];
+  }
+
+  Widget _lineButton(
+    String key,
+    IconData icon,
+    String label,
+    Future<void> Function() action,
+  ) => FushiPressScale(
+    child: FushiOutlinedButton.icon(
+      key: ValueKey<String>('video-subtitle-studio-$key'),
+      icon: FushiIcon(icon, size: 18),
+      label: Text(label),
+      onPressed: _busyTool == null ? () => unawaited(_run(key, action)) : null,
+    ),
+  );
+
+  // ── 逐句表格 ──────────────────────────────────────────────────────────────
+
+  Widget _table(BuildContext context) {
+    if (_tableRows().isEmpty) {
+      return Align(
+        alignment: AlignmentDirectional.topStart,
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: _hint(
+            t.video_subtitle_studio_no_primary,
+            key: const ValueKey<String>('video-subtitle-studio-no-primary'),
+          ),
+        ),
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        _tableBar(context),
+        Expanded(
+          child: ListenableBuilder(
+            listenable: _ref.listenable,
+            builder: (BuildContext context, _) => _tableList(context),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _tableBar(BuildContext context) => Row(
+    children: <Widget>[
+      Expanded(
+        child: _searching
+            ? FushiSearchBar(
+                key: const ValueKey<String>('video-subtitle-studio-search-bar'),
+                hintText: t.video_subtitle_list_search_hint,
+                autofocus: true,
+                onQueryChanged: (String value) =>
+                    setState(() => _query = value.trim().toLowerCase()),
+              )
+            : const SizedBox.shrink(),
+      ),
+      KeyedSubtree(
+        key: const ValueKey<String>('video-subtitle-studio-search'),
+        child: FushiIconButton(
+          icon: FushiIcons.search,
+          tooltip: t.video_subtitle_list_search,
+          selected: _searching,
+          onTap: () => setState(() {
+            _searching = !_searching;
+            _query = '';
+          }),
+        ),
+      ),
+      if (_hasSecondary)
+        KeyedSubtree(
+          key: const ValueKey<String>('video-subtitle-studio-secondary'),
+          child: FushiIconButton(
+            icon: FushiIcons.language,
+            tooltip: t.video_subtitle_studio_show_secondary,
+            selected: _showSecondary,
+            onTap: () => setState(() => _showSecondary = !_showSecondary),
+          ),
+        ),
+      KeyedSubtree(
+        key: const ValueKey<String>('video-subtitle-studio-follow'),
+        child: FushiIconButton(
+          icon: FushiIcons.myLocation,
+          tooltip: t.video_subtitle_studio_follow_playhead,
+          selected: _follow,
+          onTap: _toggleFollow,
+        ),
+      ),
+    ],
+  );
+
+  Widget _tableList(BuildContext context) {
+    final List<VideoSubtitleStudioRow> rows = _tableRows();
+    final List<int> visible = _visibleRows(rows);
+    if (visible.isEmpty) {
+      return Align(
+        alignment: AlignmentDirectional.topStart,
+        child: Padding(
+          padding: const EdgeInsets.all(4),
+          child: _hint(t.video_subtitle_list_search_empty),
+        ),
+      );
+    }
+    final int positionMs = _ref.primaryPositionMs();
+    final bool showSecondary = _secondaryColumnShown;
+    return LayoutBuilder(
+      builder: (BuildContext context, BoxConstraints constraints) =>
+          NotificationListener<ScrollStartNotification>(
+            // 手指 / 鼠标拖表格 = 用户要自己看别处，停止跟随。程序滚动
+            // （animateTo）没有 dragDetails，不会误关。
+            onNotification: (ScrollStartNotification notification) {
+              if (notification.dragDetails != null) _stopFollowing();
+              return false;
+            },
+            child: Listener(
+              // 滚轮 / 触控板滚动不带 dragDetails，单独收。
+              onPointerSignal: (_) => _stopFollowing(),
+              child: ListView.builder(
+                key: const ValueKey<String>('video-subtitle-studio-table'),
+                controller: _tableScroll,
+                itemExtent: _rowExtent,
+                itemCount: visible.length,
+                itemBuilder: (BuildContext context, int at) => _tableRow(
+                  context,
+                  visible[at],
+                  rows[visible[at]],
+                  current: videoSubtitleStudioRowIsCurrent(
+                    rows[visible[at]],
+                    positionMs,
+                  ),
+                  showSecondary: showSecondary,
+                  // 窄屏放不下「时长」一列：先保正文。
+                  compact: constraints.maxWidth < 480,
+                ),
+              ),
+            ),
+          ),
+    );
+  }
+
+  Widget _tableRow(
+    BuildContext context,
+    int index,
+    VideoSubtitleStudioRow row, {
+    required bool current,
+    required bool showSecondary,
+    required bool compact,
+  }) {
+    final ColorScheme colors = Theme.of(context).colorScheme;
+    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
+    final AudioCue cue = row.cue;
+    final bool selected = _selected == index;
+    final TextStyle mono = context.fushiType.labelSmall.copyWith(
+      color: colors.onSurfaceVariant,
+      fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
+    );
+    final BorderRadius radius = BorderRadius.circular(tokens.radii.control);
+    return Material(
+      key: ValueKey<String>('video-subtitle-studio-row-$index'),
+      // 底色 = 正在说的一句；描边 = 选中、逐句动作作用的一句。
+      color: current ? colors.secondaryContainer : Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: radius,
+        side: selected
+            ? BorderSide(color: colors.primary, width: 2)
+            : BorderSide.none,
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _select(index),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Row(
+            children: <Widget>[
+              SizedBox(width: 40, child: Text('${index + 1}', style: mono)),
+              SizedBox(
+                width: 76,
+                child: Text(
+                  videoSubtitleStudioTimecode(cue.startMs),
+                  style: mono,
+                ),
+              ),
+              if (!compact)
+                SizedBox(
+                  width: 52,
+                  child: Text(
+                    '${((cue.endMs - cue.startMs) / 1000).toStringAsFixed(1)}s',
+                    style: mono,
+                  ),
+                ),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Text(
+                      cue.text.trim().replaceAll('\n', ' '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: current
+                          ? context.fushiType.titleSmallEmphasized
+                          : context.fushiType.bodyMedium,
+                    ),
+                    if (showSecondary)
+                      Text(
+                        (row.secondaryText ?? '—').replaceAll('\n', ' '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: context.fushiType.bodySmall.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              if (cue.uneditedCue != null)
+                Semantics(
+                  label: t.video_subtitle_studio_line_edited,
+                  child: FushiIcon(
+                    FushiIcons.edit,
+                    key: ValueKey<String>(
+                      'video-subtitle-studio-edited-$index',
+                    ),
+                    size: 16,
+                    color: colors.primary,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  // ── 任务栏 ────────────────────────────────────────────────────────────────
+
+  /// [tableHere]：版面里没有常驻表格，「改文字」自己带一张。
+  Widget _taskPane(BuildContext context, {required bool tableHere}) {
+    final VideoSubtitleStudioNotice? notice = _notice;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
+          child: ListenableBuilder(
+            listenable: _ref.listenable,
+            builder: (BuildContext context, _) => _hint(
+              _statusText(),
+              key: const ValueKey<String>('video-subtitle-studio-language'),
+            ),
+          ),
+        ),
+        KeyedSubtree(
+          key: const ValueKey<String>('video-subtitle-studio-tasks'),
+          child: adaptiveSegmentedButton<VideoSubtitleStudioTask>(
+            context: context,
+            segments: <ButtonSegment<VideoSubtitleStudioTask>>[
+              for (final VideoSubtitleStudioTask task
+                  in VideoSubtitleStudioTask.values)
+                ButtonSegment<VideoSubtitleStudioTask>(
+                  value: task,
+                  label: Text(_taskLabel(task)),
+                ),
+            ],
+            selected: <VideoSubtitleStudioTask>{_task},
+            onSelectionChanged: (Set<VideoSubtitleStudioTask> s) =>
+                _setTask(s.first),
+          ),
+        ),
+        if (_busyTool != null)
+          const Padding(
+            padding: EdgeInsets.fromLTRB(4, 12, 4, 0),
+            child: FushiLinearProgressIndicator(
+              key: ValueKey<String>('video-subtitle-studio-busy'),
+            ),
+          ),
+        if (notice != null) _noticeRow(context, notice),
+        const SizedBox(height: 8),
+        Expanded(
+          child: Stack(
+            fit: StackFit.expand,
+            children: <Widget>[
+              if (_sourceBuilt)
+                Visibility(
+                  visible: _task == VideoSubtitleStudioTask.source,
+                  maintainState: true,
+                  child: _scroll(_sourceTask(context)),
+                ),
+              if (_task == VideoSubtitleStudioTask.timing)
+                _scroll(_timingTask(context)),
+              if (_task == VideoSubtitleStudioTask.text)
+                _textTask(context, tableHere: tableHere),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  String _taskLabel(VideoSubtitleStudioTask task) => switch (task) {
+    VideoSubtitleStudioTask.source => t.video_subtitle_studio_task_source,
+    VideoSubtitleStudioTask.timing => t.video_subtitle_studio_task_timing,
+    VideoSubtitleStudioTask.text => t.video_subtitle_studio_task_text,
+  };
+
+  /// 一行说清现在是哪份字幕：语言、句数、整体偏移。
+  String _statusText() {
+    final int count = _tableRows().length;
+    if (count == 0) return t.video_subtitle_studio_no_primary;
+    final int delay = _ref.delayMs?.call() ?? 0;
+    return <String>[
+      videoSubtitleStudioLanguageLabel(_ref.primaryLanguage()),
+      t.video_subtitle_studio_line_count(n: count),
+      if (delay != 0)
+        t.video_subtitle_studio_offset(ms: delay > 0 ? '+$delay' : '$delay'),
+    ].join(' · ');
+  }
+
+  Widget _scroll(List<Widget> children) => SingleChildScrollView(
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        for (final (int i, Widget child) in children.indexed)
+          FushiStaggeredEntrance(index: i, child: child),
+      ],
+    ),
+  );
+
+  Widget _sectionTitle(String label) => Padding(
+    padding: const EdgeInsets.fromLTRB(4, 12, 4, 8),
+    child: Text(label, style: context.fushiType.titleSmallEmphasized),
   );
 
   Widget _noticeRow(BuildContext context, VideoSubtitleStudioNotice notice) {
@@ -783,319 +1518,78 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
     );
   }
 
-  Widget _hint(String text, {Key? key}) =>
-      Text(text, key: key, style: FushiDesignTokens.of(context).type.metadata);
-
-  Widget _toggle(
-    String label,
-    bool value,
-    ValueChanged<bool> onChanged, {
-    required Key key,
-  }) => Row(
-    children: <Widget>[
-      Expanded(child: Text(label, style: context.fushiType.bodyMedium)),
-      KeyedSubtree(
-        key: key,
-        child: adaptiveSwitch(
-          context: context,
-          value: value,
-          onChanged: onChanged,
-        ),
-      ),
-    ],
-  );
-
-  // ── 参考：画面 + 逐句表格 ──────────────────────────────────────────────────
-
-  Widget _referencePane(
-    BuildContext context, {
-    required double frameMaxHeight,
-  }) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        Row(
-          children: <Widget>[
-            Expanded(
-              child: _hint(
-                t.video_subtitle_studio_track_language(
-                  language: videoSubtitleStudioLanguageLabel(
-                    _ref.primaryLanguage(),
-                  ),
-                ),
-                key: const ValueKey<String>('video-subtitle-studio-language'),
+  /// 一组动作行；[_StudioTool.action] 为 null 时置灰，说明写在 hint 里。
+  List<Widget> _toolRows(List<_StudioTool> tools) => <Widget>[
+    for (final (int i, _StudioTool tool) in tools.indexed)
+      FushiGroupedListItem(
+        index: i,
+        count: tools.length,
+        child: FushiPressScale(
+          child: FushiListTileControl(
+            key: ValueKey<String>('video-subtitle-studio-${tool.key}'),
+            leading: FushiIcon(tool.icon),
+            title: Text(tool.title),
+            subtitle: tool.hint == null ? null : Text(tool.hint!),
+            enabled: tool.action != null && _busyTool == null,
+            onTap: switch (tool.action) {
+              null => null,
+              final Future<void> Function() action => () => unawaited(
+                _run(tool.key, action),
               ),
-            ),
-            KeyedSubtree(
-              key: const ValueKey<String>('video-subtitle-studio-follow'),
-              child: FushiIconButton(
-                icon: FushiIcons.myLocation,
-                tooltip: t.video_subtitle_studio_follow_playhead,
-                selected: _follow,
-                onTap: _toggleFollow,
-              ),
-            ),
-          ],
-        ),
-        if (_ref.captureFrame != null) ...<Widget>[
-          _toggle(
-            t.video_subtitle_studio_show_frame,
-            _showFrame,
-            (bool v) => setState(() => _showFrame = v),
-            key: const ValueKey<String>('video-subtitle-studio-frame'),
-          ),
-          FushiAnimatedSize(
-            duration: context.fushiMotion.spatialDefault.duration,
-            curve: context.fushiMotion.spatialDefault.curve,
-            alignment: Alignment.topCenter,
-            child: _showFrame
-                ? _framePreview(context, frameMaxHeight)
-                : const SizedBox(width: double.infinity),
-          ),
-        ],
-        _toggle(
-          t.video_subtitle_studio_show_secondary,
-          _showSecondary,
-          (bool v) => setState(() => _showSecondary = v),
-          key: const ValueKey<String>('video-subtitle-studio-secondary'),
-        ),
-        const SizedBox(height: 8),
-        Expanded(
-          child: ListenableBuilder(
-            listenable: _ref.listenable,
-            builder: (BuildContext context, _) => _table(context),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _framePreview(BuildContext context, double maxHeight) {
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final Uint8List? frame = _frame;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: 6,
-      children: <Widget>[
-        ConstrainedBox(
-          constraints: BoxConstraints(maxHeight: maxHeight),
-          child: AspectRatio(
-            aspectRatio: 16 / 9,
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(tokens.radii.control),
-              child: ColoredBox(
-                color: tokens.surfaces.overlay,
-                child: frame != null
-                    ? Image.memory(
-                        frame,
-                        key: const ValueKey<String>(
-                          'video-subtitle-studio-frame-image',
-                        ),
-                        fit: BoxFit.contain,
-                        gaplessPlayback: true,
-                      )
-                    : Center(
-                        child: _capturing
-                            ? const SizedBox(
-                                width: 120,
-                                child: FushiLinearProgressIndicator(),
-                              )
-                            : const FushiIcon(FushiIcons.image, size: 32),
-                      ),
-              ),
-            ),
-          ),
-        ),
-        Row(
-          children: <Widget>[
-            Expanded(
-              child: _frameFailed
-                  ? _hint(t.video_subtitle_studio_frame_unavailable)
-                  : const SizedBox.shrink(),
-            ),
-            FushiPressScale(
-              child: FushiOutlinedButton.icon(
-                key: const ValueKey<String>('video-subtitle-studio-capture'),
-                icon: const FushiIcon(FushiIcons.refresh, size: 18),
-                label: Text(t.video_subtitle_studio_frame_refresh),
-                onPressed: _capturing ? null : () => unawaited(_capture()),
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _table(BuildContext context) {
-    final List<VideoSubtitleStudioRow> rows = _tableRows();
-    if (rows.isEmpty) {
-      return Align(
-        alignment: AlignmentDirectional.topStart,
-        child: _hint(
-          t.video_subtitle_studio_no_primary,
-          key: const ValueKey<String>('video-subtitle-studio-no-primary'),
-        ),
-      );
-    }
-    final int positionMs = _ref.primaryPositionMs();
-    final bool showSecondary = _secondaryColumnShown;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: <Widget>[
-        if (_showSecondary && !showSecondary)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: _hint(
-              t.video_subtitle_studio_no_secondary,
-              key: const ValueKey<String>('video-subtitle-studio-no-secondary'),
-            ),
-          ),
-        Expanded(
-          child: LayoutBuilder(
-            builder: (BuildContext context, BoxConstraints constraints) {
-              // 窄屏放不下「时长」一列：先保正文。
-              final bool compact = constraints.maxWidth < 480;
-              return NotificationListener<ScrollStartNotification>(
-                // 手指 / 鼠标拖表格 = 用户要自己看别处，停止跟随。程序滚动
-                // （animateTo）没有 dragDetails，不会误关。
-                onNotification: (ScrollStartNotification notification) {
-                  if (notification.dragDetails != null) _stopFollowing();
-                  return false;
-                },
-                child: Listener(
-                  // 滚轮 / 触控板滚动不带 dragDetails，单独收。
-                  onPointerSignal: (_) => _stopFollowing(),
-                  child: ListView.builder(
-                    key: const ValueKey<String>('video-subtitle-studio-table'),
-                    controller: _tableScroll,
-                    itemExtent: _rowExtent,
-                    itemCount: rows.length,
-                    itemBuilder: (BuildContext context, int index) => _tableRow(
-                      context,
-                      index,
-                      rows[index],
-                      current: videoSubtitleStudioRowIsCurrent(
-                        rows[index],
-                        positionMs,
-                      ),
-                      showSecondary: showSecondary,
-                      compact: compact,
-                    ),
-                  ),
-                ),
-              );
             },
           ),
         ),
+      ),
+  ];
+
+  // ── 换字幕 ────────────────────────────────────────────────────────────────
+
+  List<Widget> _sourceTask(BuildContext context) {
+    final VideoSubtitleStudioAiReference? ai = widget.aiReference;
+    final WidgetBuilder? generatePanel = _actions.generatePanel;
+    return <Widget>[
+      ..._toolRows(<_StudioTool>[
+        if (_actions.searchOnline != null)
+          (
+            key: 'search-online',
+            icon: FushiIcons.cloudDownload,
+            title: t.video_subtitle_search_open,
+            hint: t.video_subtitle_studio_search_hint,
+            action: _actions.searchOnline,
+          ),
+        if (_actions.importFile != null)
+          (
+            key: 'import',
+            icon: FushiIcons.importFile,
+            title: t.video_subtitle_import_file,
+            hint: null,
+            action: _actions.importFile,
+          ),
+        if (generatePanel == null)
+          (
+            key: 'generate',
+            icon: FushiIcons.subtitles,
+            title: t.video_subtitle_ai_generate_title,
+            hint: _actions.generate == null
+                ? t.video_subtitle_studio_needs_audio
+                : t.video_subtitle_generate_entry_hint,
+            action: _actions.generate,
+          ),
+      ]),
+      if (generatePanel != null) ...<Widget>[
+        _sectionTitle(t.video_subtitle_ai_generate_title),
+        KeyedSubtree(
+          key: const ValueKey<String>('video-subtitle-studio-generate-panel'),
+          child: generatePanel(context),
+        ),
       ],
-    );
+      if (ai != null) ...<Widget>[
+        _sectionTitle(t.video_subtitle_studio_ai_label),
+        // 生成面板嵌进来时「参考画面」开关在面板的 AI 校对那一项里，不摆两个。
+        ..._aiRows(context, ai, showFrames: generatePanel == null),
+      ],
+    ];
   }
-
-  Widget _tableRow(
-    BuildContext context,
-    int index,
-    VideoSubtitleStudioRow row, {
-    required bool current,
-    required bool showSecondary,
-    required bool compact,
-  }) {
-    final void Function(AudioCue cue)? jump = _ref.jumpToCue;
-    final ColorScheme colors = Theme.of(context).colorScheme;
-    final FushiDesignTokens tokens = FushiDesignTokens.of(context);
-    final AudioCue cue = row.cue;
-    final TextStyle mono = context.fushiType.labelSmall.copyWith(
-      color: colors.onSurfaceVariant,
-      fontFeatures: const <FontFeature>[FontFeature.tabularFigures()],
-    );
-    final Widget content = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12),
-      child: Row(
-        children: <Widget>[
-          SizedBox(width: 40, child: Text('${index + 1}', style: mono)),
-          SizedBox(
-            width: 76,
-            child: Text(videoSubtitleStudioTimecode(cue.startMs), style: mono),
-          ),
-          if (!compact)
-            SizedBox(
-              width: 52,
-              child: Text(
-                '${((cue.endMs - cue.startMs) / 1000).toStringAsFixed(1)}s',
-                style: mono,
-              ),
-            ),
-          Expanded(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: <Widget>[
-                Text(
-                  cue.text.trim().replaceAll('\n', ' '),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: current
-                      ? context.fushiType.titleSmallEmphasized
-                      : context.fushiType.bodyMedium,
-                ),
-                if (showSecondary)
-                  Text(
-                    (row.secondaryText ?? '—').replaceAll('\n', ' '),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: context.fushiType.bodySmall.copyWith(
-                      color: colors.onSurfaceVariant,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-          if (widget.actions.cueStartEditable)
-            KeyedSubtree(
-              key: ValueKey<String>(
-                'video-subtitle-studio-set-start-${cue.startMs}',
-              ),
-              child: FushiIconButton(
-                icon: FushiIcons.flag,
-                tooltip: t.video_subtitle_studio_set_start_tooltip,
-                enabled: _busyTool == null,
-                onTap: () => unawaited(_setCueStart(cue)),
-              ),
-            ),
-          if (widget.actions.cueEndEditable)
-            KeyedSubtree(
-              key: ValueKey<String>(
-                'video-subtitle-studio-set-end-${cue.startMs}',
-              ),
-              child: FushiIconButton(
-                icon: FushiIcons.lastPage,
-                tooltip: t.video_subtitle_studio_set_end_tooltip,
-                enabled: _busyTool == null,
-                onTap: () => unawaited(_setCueEnd(cue)),
-              ),
-            ),
-        ],
-      ),
-    );
-    final Widget tile = Material(
-      key: ValueKey<String>('video-subtitle-studio-row-${cue.startMs}'),
-      color: current ? colors.secondaryContainer : Colors.transparent,
-      borderRadius: BorderRadius.circular(tokens.radii.control),
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: jump == null ? null : () => jump(cue),
-        child: content,
-      ),
-    );
-    return jump == null
-        ? tile
-        : FushiTooltip(
-            message: t.video_subtitle_studio_jump_tooltip,
-            child: tile,
-          );
-  }
-
-  // ── 交给 AI 的参考 ────────────────────────────────────────────────────────
 
   Future<void> _setAiFrames(VideoSubtitleStudioAiReference ai, bool on) async {
     await ai.setFramesEnabled(context, on);
@@ -1107,7 +1601,7 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
     final List<AudioCue> secondary = _ref.secondaryCues();
     final String text = <String>[
       for (final AudioCue c in secondary)
-        if (!c.isRenderOnly && c.text.trim().isNotEmpty) c.text,
+        if (_studioReadable(c)) c.text,
     ].join('\n');
     if (text.isEmpty) return null;
     return videoSubtitleStudioLanguageLabel(
@@ -1117,8 +1611,7 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
 
   List<Widget> _aiRows(
     BuildContext context,
-    VideoSubtitleStudioAiReference ai,
-    int firstIndex, {
+    VideoSubtitleStudioAiReference ai, {
     required bool showFrames,
   }) {
     final VideoSubtitleStudioFramesProblem? problem = ai.framesProblem();
@@ -1137,55 +1630,49 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
     final String? secondaryLanguage = _secondaryLanguageLabel();
     return <Widget>[
       if (showFrames)
-        FushiStaggeredEntrance(
-          index: firstIndex,
-          child: FushiGroupedListItem(
-            index: 0,
-            count: 2,
-            child: FushiListTileControl(
-              key: const ValueKey<String>('video-subtitle-studio-ai-frames'),
-              leading: const FushiIcon(FushiIcons.image),
-              title: Text(t.video_subtitle_ai_frames_label),
-              subtitle: Text(
-                framesHint,
-                key: const ValueKey<String>(
-                  'video-subtitle-studio-ai-frames-hint',
-                ),
+        FushiGroupedListItem(
+          index: 0,
+          count: 2,
+          child: FushiListTileControl(
+            key: const ValueKey<String>('video-subtitle-studio-ai-frames'),
+            leading: const FushiIcon(FushiIcons.image),
+            title: Text(t.video_subtitle_ai_frames_label),
+            subtitle: Text(
+              framesHint,
+              key: const ValueKey<String>(
+                'video-subtitle-studio-ai-frames-hint',
               ),
-              enabled: !framesLocked,
-              trailing: KeyedSubtree(
-                key: const ValueKey<String>(
-                  'video-subtitle-studio-ai-frames-switch',
-                ),
-                child: adaptiveSwitch(
-                  context: context,
-                  value: framesOn && !framesLocked,
-                  onChanged: framesLocked
-                      ? null
-                      : (bool v) => unawaited(_setAiFrames(ai, v)),
-                ),
+            ),
+            enabled: !framesLocked,
+            trailing: KeyedSubtree(
+              key: const ValueKey<String>(
+                'video-subtitle-studio-ai-frames-switch',
+              ),
+              child: adaptiveSwitch(
+                context: context,
+                value: framesOn && !framesLocked,
+                onChanged: framesLocked
+                    ? null
+                    : (bool v) => unawaited(_setAiFrames(ai, v)),
               ),
             ),
           ),
         ),
-      FushiStaggeredEntrance(
-        index: firstIndex + 1,
-        child: FushiGroupedListItem(
-          index: showFrames ? 1 : 0,
-          count: showFrames ? 2 : 1,
-          child: FushiListTileControl(
-            key: const ValueKey<String>('video-subtitle-studio-ai-subtitles'),
-            leading: const FushiIcon(FushiIcons.language),
-            title: Text(t.video_subtitle_studio_show_secondary),
-            subtitle: Text(
-              secondaryLanguage == null
-                  ? t.video_subtitle_studio_ai_subtitles_auto
-                  : t.video_subtitle_studio_ai_subtitles_secondary(
-                      language: secondaryLanguage,
-                    ),
-              key: const ValueKey<String>(
-                'video-subtitle-studio-ai-subtitles-hint',
-              ),
+      FushiGroupedListItem(
+        index: showFrames ? 1 : 0,
+        count: showFrames ? 2 : 1,
+        child: FushiListTileControl(
+          key: const ValueKey<String>('video-subtitle-studio-ai-subtitles'),
+          leading: const FushiIcon(FushiIcons.language),
+          title: Text(t.video_subtitle_studio_show_secondary),
+          subtitle: Text(
+            secondaryLanguage == null
+                ? t.video_subtitle_studio_ai_subtitles_auto
+                : t.video_subtitle_studio_ai_subtitles_secondary(
+                    language: secondaryLanguage,
+                  ),
+            key: const ValueKey<String>(
+              'video-subtitle-studio-ai-subtitles-hint',
             ),
           ),
         ),
@@ -1200,125 +1687,134 @@ class _VideoSubtitleStudioPageState extends State<VideoSubtitleStudioPage>
     ];
   }
 
-  // ── 工具 ────────────────────────────────────────────────────────────────
+  // ── 对时间 ────────────────────────────────────────────────────────────────
 
-  List<Widget> _toolRows(BuildContext context, int firstIndex) {
-    final VideoSubtitleStudioActions a = widget.actions;
-    final List<
-      ({
-        String key,
-        IconData icon,
-        String title,
-        String hint,
-        Future<void> Function()? action,
-      })
-    >
-    tools =
-        <
-          ({
-            String key,
-            IconData icon,
-            String title,
-            String hint,
-            Future<void> Function()? action,
-          })
-        >[
-          if (a.generatePanel == null)
-            (
-              key: 'generate',
-              icon: FushiIcons.subtitles,
-              title: t.video_subtitle_ai_generate_title,
-              hint: a.generate == null
-                  ? t.video_subtitle_studio_needs_audio
-                  : t.video_subtitle_generate_entry_hint,
-              action: a.generate,
-            ),
-          if (a.toolset == VideoSubtitleStudioToolset.music)
-            (
-              key: 'sync-plain',
-              icon: FushiIcons.timer,
-              title: t.music_lyrics_auto_sync_action,
-              hint: a.plainTextSyncable
-                  ? t.music_lyrics_auto_sync_hint
-                  : t.music_lyrics_auto_sync_not_plain,
-              action: a.plainTextSyncable ? a.syncPlainText : null,
-            ),
-          if (a.toolset == VideoSubtitleStudioToolset.video) ...<
-            ({
-              String key,
-              IconData icon,
-              String title,
-              String hint,
-              Future<void> Function()? action,
-            })
-          >[
-            (
-              key: 'split',
-              icon: FushiIcons.language,
-              title: t.video_subtitle_studio_split_action,
-              hint: _bilingual && a.splitBilingual != null
-                  ? t.video_subtitle_studio_split_hint
-                  : t.video_subtitle_studio_split_not_bilingual,
-              action: _bilingual ? a.splitBilingual : null,
-            ),
-            (
-              key: 'retime',
-              icon: FushiIcons.modelTraining,
-              title: t.video_subtitle_retime_action,
-              hint: a.retime == null
-                  ? t.video_subtitle_studio_needs_audio
-                  : t.video_subtitle_studio_retime_hint,
-              action: a.retime,
-            ),
-            (
-              key: 'align',
-              icon: FushiIcons.sync,
-              title: t.video_subtitle_reference_sync_action,
-              hint: a.alignEmbedded == null
-                  ? t.video_subtitle_studio_needs_local_file
-                  : t.video_subtitle_studio_align_hint,
-              action: a.alignEmbedded,
-            ),
-          ],
-          if (_ref.primaryCues().any(_studioReadable))
-            (
-              key: 'edit-export',
-              icon: FushiIcons.edit,
-              title: t.video_subtitle_studio_edit_export,
-              hint: t.video_subtitle_studio_export_hint,
-              action: () async {
-                await openSubtitleExportEditor(
-                  context: context,
-                  timeline: _ref.primaryCues(),
-                  sourcePath: _ref.exportSourcePath?.call(),
-                );
-              },
-            ),
-        ];
+  List<Widget> _timingTask(BuildContext context) {
+    final bool hasLines = _tableRows().isNotEmpty;
+    final WidgetBuilder? timingPanel = _actions.timingPanel;
+    final Future<void> Function(AudioCue cue)? align = _actions.alignToCue;
+    final bool video = _actions.toolset == VideoSubtitleStudioToolset.video;
+    if (video && !hasLines) {
+      return <Widget>[_hint(t.video_subtitle_studio_nothing_to_fix)];
+    }
     return <Widget>[
-      for (int i = 0; i < tools.length; i++)
-        FushiStaggeredEntrance(
-          index: firstIndex + i,
-          child: FushiGroupedListItem(
-            index: i,
-            count: tools.length,
-            child: FushiPressScale(
-              child: FushiListTileControl(
-                key: ValueKey<String>('video-subtitle-studio-${tools[i].key}'),
-                leading: FushiIcon(tools[i].icon),
-                title: Text(tools[i].title),
-                subtitle: Text(tools[i].hint),
-                enabled: tools[i].action != null && _busyTool == null,
-                onTap: switch (tools[i].action) {
-                  null => null,
-                  final Future<void> Function() action => () => unawaited(
-                    _run(tools[i].key, action),
+      if (align != null)
+        ListenableBuilder(
+          listenable: _ref.listenable,
+          builder: (BuildContext context, _) {
+            final int? focus = _focusIndex();
+            final AudioCue? cue = focus == null
+                ? null
+                : _tableRows()[focus].cue;
+            return Column(
+              children: _toolRows(<_StudioTool>[
+                (
+                  key: 'align-here',
+                  icon: FushiIcons.flag,
+                  title: t.video_subtitle_studio_align_here,
+                  hint: t.video_subtitle_studio_align_here_hint(
+                    text: cue?.text.trim().replaceAll('\n', ' ') ?? '',
                   ),
-                },
-              ),
-            ),
-          ),
+                  action: cue == null ? null : () => align(cue),
+                ),
+              ]),
+            );
+          },
         ),
+      if (timingPanel != null)
+        KeyedSubtree(
+          key: const ValueKey<String>('video-subtitle-studio-timing-panel'),
+          child: timingPanel(context),
+        ),
+      if (video) _sectionTitle(t.video_subtitle_studio_drift_label),
+      ..._toolRows(<_StudioTool>[
+        if (video) ...<_StudioTool>[
+          (
+            key: 'retime',
+            icon: FushiIcons.modelTraining,
+            title: t.video_subtitle_retime_action,
+            hint: _actions.retime == null
+                ? t.video_subtitle_studio_needs_audio
+                : t.video_subtitle_studio_retime_hint,
+            action: _actions.retime,
+          ),
+          (
+            key: 'align',
+            icon: FushiIcons.sync,
+            title: t.video_subtitle_reference_sync_action,
+            hint: _actions.alignEmbedded == null
+                ? t.video_subtitle_studio_needs_local_file
+                : t.video_subtitle_studio_align_hint,
+            action: _actions.alignEmbedded,
+          ),
+        ] else
+          (
+            key: 'sync-plain',
+            icon: FushiIcons.timer,
+            title: t.music_lyrics_auto_sync_action,
+            hint: _actions.plainTextSyncable
+                ? t.music_lyrics_auto_sync_hint
+                : t.music_lyrics_auto_sync_not_plain,
+            action: _actions.plainTextSyncable ? _actions.syncPlainText : null,
+          ),
+      ]),
     ];
   }
+
+  // ── 改文字 ────────────────────────────────────────────────────────────────
+
+  Widget _textTask(BuildContext context, {required bool tableHere}) {
+    final bool hasLines = _tableRows().isNotEmpty;
+    final List<Widget> tools = <Widget>[
+      if (!hasLines) _hint(t.video_subtitle_studio_nothing_to_fix),
+      if (hasLines && _actions.editCue != null && !tableHere)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+          child: _hint(t.video_subtitle_studio_text_hint),
+        ),
+      ..._toolRows(<_StudioTool>[
+        // 只在当前字幕真是中日双语时才列：别的字幕没有东西可拆。
+        if (_bilingual && _actions.splitBilingual != null)
+          (
+            key: 'split',
+            icon: FushiIcons.language,
+            title: t.video_subtitle_studio_split_action,
+            hint: t.video_subtitle_studio_split_hint,
+            action: _actions.splitBilingual,
+          ),
+        // 不能就地改字的宿主（音乐歌词）：改的是导出的那一份。
+        if (hasLines && _actions.editCue == null)
+          (
+            key: 'edit-export',
+            icon: FushiIcons.edit,
+            title: t.video_subtitle_studio_edit_export,
+            hint: t.video_subtitle_studio_export_hint,
+            action: () async {
+              await openSubtitleExportEditor(
+                context: context,
+                timeline: _ref.primaryCues(),
+                sourcePath: _ref.exportSourcePath?.call(),
+              );
+            },
+          ),
+      ]),
+    ];
+    if (!tableHere || !hasLines) return _scroll(tools);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: <Widget>[
+        ...tools,
+        Expanded(child: _table(context)),
+      ],
+    );
+  }
 }
+
+/// 任务栏里的一行动作。
+typedef _StudioTool = ({
+  String key,
+  IconData icon,
+  String title,
+  String? hint,
+  Future<void> Function()? action,
+});

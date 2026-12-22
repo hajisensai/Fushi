@@ -205,13 +205,17 @@ import 'package:fushi/src/media/video/subtitle/subtitle_generate_link.dart'
     show VideoSubtitleGenerateLaunch;
 import 'package:fushi/src/media/video/subtitle/video_stream_subtitle_audio_panel.dart'
     show VideoStreamSubtitleAudioPanel;
+import 'package:fushi/src/media/video/subtitle/subtitle_edit_export.dart'
+    show saveSubtitleSrt, subtitleTimelineToSrt;
 import 'package:fushi/src/media/video/subtitle/video_subtitle_studio_page.dart'
     show
         VideoSubtitleStudioActions,
         VideoSubtitleStudioAiReference,
         VideoSubtitleStudioFramesProblem,
         VideoSubtitleStudioNotice,
+        VideoSubtitleStudioPlayback,
         VideoSubtitleStudioReference,
+        VideoSubtitleStudioTask,
         openVideoSubtitleStudioPage,
         videoSubtitleStudioEvidenceTrack;
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_evidence.dart'
