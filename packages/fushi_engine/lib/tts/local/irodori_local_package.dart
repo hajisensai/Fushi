@@ -217,7 +217,7 @@ class IrodoriManifest {
   /// `.venv\Scripts\python.exe` 里写死的、`pyvenv.cfg` 的 `home` 都指向那个链接。开了
   /// RedirectionGuard 的进程树（例如被 Inno 安装器拉起的 app）拒走非管理员建的
   /// junction，venv 启动器就报 `uv trampoline failed to spawn Python child process`
-  /// 起不来（BUG-6286）。要补丁版本时 uv 直接用
+  /// 起不来（BUG-6366）。要补丁版本时 uv 直接用
   /// 补丁目录，环境不经任何链接（已装的旧环境走不走得通由
   /// [IrodoriInstallLayout.environmentIssue] 判）。
   final String pythonRelease;
@@ -684,7 +684,7 @@ enum IrodoriEnvironmentIssue {
   outdated,
 
   /// Windows：`.venv` 经目录链接（uv 建的次版本 junction）找基础解释器，而本进程走不通
-  /// 这条链接（开了 RedirectionGuard，或链接悬空），服务起不来（BUG-6286），要按补丁
+  /// 这条链接（开了 RedirectionGuard，或链接悬空），服务起不来（BUG-6366），要按补丁
   /// 版本重建。走得通的同一份环境照常可用，不报这一项。
   linkedInterpreter,
 }

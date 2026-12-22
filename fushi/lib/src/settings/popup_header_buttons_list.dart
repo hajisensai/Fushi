@@ -58,7 +58,7 @@ class PopupHeaderButtonsList extends StatefulWidget {
   final VoidCallback onChanged;
 
   /// 按当前「卡落进哪」读制卡方案编辑器的落点（Anki / 本机复习）。null = 落点读不出来、调用方已经提示过
-  /// 原因（复习库在换代途中，BUG-6276），不开编辑器。
+  /// 原因（复习库在换代途中，BUG-6357），不开编辑器。
   final Future<PopupMiningSchemeTarget?> Function() loadSchemeTarget;
 
   @override

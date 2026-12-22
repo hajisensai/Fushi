@@ -623,7 +623,7 @@ void main() {
         'pip',
       ]);
       expect(commands[0], containsAll(<String>['--no-bin', '--no-registry']));
-      // 解释器按补丁版本要（BUG-6286：只写次版本时 `.venv` 经 uv 的次版本 junction
+      // 解释器按补丁版本要（BUG-6366：只写次版本时 `.venv` 经 uv 的次版本 junction
       // 找解释器）。
       expect(commands[0], contains(f.manifest.pythonRelease));
       expect(commands[0], isNot(contains(f.manifest.pythonVersion)));
@@ -681,7 +681,7 @@ void main() {
       expect(commands[1], contains('cpu'));
     });
 
-    test('已装环境经次版本链接找解释器（BUG-6286）：再装一次只重建环境，不重下', () async {
+    test('已装环境经次版本链接找解释器（BUG-6366）：再装一次只重建环境，不重下', () async {
       final _Fixture f = _Fixture();
       final List<List<String>> commands = <List<String>>[];
       final IrodoriInstaller installer = installerFor(f, commands);
@@ -760,7 +760,7 @@ void main() {
       expect(paths.where((String u) => u.endsWith('weights.pth')), isEmpty);
       expect(paths.any((String u) => u.contains('/abc5')), isTrue);
       expect(paths.any((String u) => u.contains('Aratako/M5/')), isTrue);
-      // 本代钉死的 Python 补丁版本（不经 uv 的次版本 junction，BUG-6286）、本代的目录。
+      // 本代钉死的 Python 补丁版本（不经 uv 的次版本 junction，BUG-6366）、本代的目录。
       expect(
         commands.first,
         containsAll(<String>['python', 'install', '3.12.14']),
@@ -1134,7 +1134,7 @@ void main() {
       expect(engine.batchModelReady, isFalse);
     });
 
-    group('按需拉起起不来：抛任务级失败，不让每一句都按网络错误写成静音（BUG-6286）', () {
+    group('按需拉起起不来：抛任务级失败，不让每一句都按网络错误写成静音（BUG-6366）', () {
       late IrodoriLocalEngine e;
       late int spawns;
       late bool serving;
@@ -1354,7 +1354,7 @@ void main() {
     });
   });
 
-  group('Python 环境判据（BUG-6286）', () {
+  group('Python 环境判据（BUG-6366）', () {
     late Directory dir;
     late _Fixture f;
     setUp(() {

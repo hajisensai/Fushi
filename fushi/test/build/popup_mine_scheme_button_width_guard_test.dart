@@ -5,7 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/source_guard.dart';
 
-/// BUG-6275：查词弹窗里额外的制卡按钮（「+名字」，`.mine-scheme-button`）在 M3E 设计
+/// BUG-6356：查词弹窗里额外的制卡按钮（「+名字」，`.mine-scheme-button`）在 M3E 设计
 /// 系统下名字被两头裁掉（「Audio video」只剩「udio vid」）。
 ///
 /// 根因：每套设计系统的头部规则 `<层> .header-buttons > .inline-action-button` 都把头部
@@ -17,7 +17,7 @@ import '../helpers/source_guard.dart';
 /// 省略号收尾（名字再长也不会把整排按钮挤出弹窗、也不会无提示地被裁）。新加一套设计层
 /// 忘了放开，这里就红。
 ///
-/// BUG-6278：整排头部按钮单行不折，弹窗比按钮组窄时最右的按钮被弹窗右缘裁掉；按钮组
+/// BUG-6359：整排头部按钮单行不折，弹窗比按钮组窄时最右的按钮被弹窗右缘裁掉；按钮组
 /// 必须能折行，任何设计层都不得改回 nowrap。
 ///
 /// flutter test cwd 是 fushi 包根。
@@ -92,7 +92,7 @@ void main() {
 
   test('方案按钮不另换盒型、不靠固定行高居中（墨水屏描边会压矮内容区裁字）', () {
     // 所有以方案按钮为目标的规则（含各设计层）。按钮仍是 .inline-action-button 的
-    // inline-flex 居中盒；固定 px 行高 + 定高 + 描边 = 字的上下沿被裁（BUG-6278 审计）。
+    // inline-flex 居中盒；固定 px 行高 + 定高 + 描边 = 字的上下沿被裁（BUG-6359 审计）。
     final RegExp rule = RegExp(
       r'(?:^|\})\s*([^{}]*\.mine-scheme-button(?![-\w])[^{}]*)\{([^}]*)\}',
     );
@@ -106,7 +106,7 @@ void main() {
     expect(offenders, isEmpty);
   });
 
-  test('头部按钮组能折行，任何设计层都不改回单行（BUG-6278）', () {
+  test('头部按钮组能折行，任何设计层都不改回单行（BUG-6359）', () {
     final String base = ruleBody('.header-buttons');
     expect(declaration(base, 'flex-wrap'), 'wrap');
     expect(declaration(base, 'max-width'), '100%', reason: '组宽封顶为词头行宽才会折');

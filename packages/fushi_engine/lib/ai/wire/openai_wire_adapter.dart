@@ -130,7 +130,7 @@ class OpenAiWireAdapter implements AiWireAdapter {
     // 实际生效的档位由 [AiWireReasoning.effectiveReasoningEffort] 统一判：「默认」
     // 不发（大量兼容端点不认识这个字段），所配模型明确不收也不发（BUG-5468：
     // OpenAI 官方的非推理模型对它回 400）；「关闭」只在认得开关的端点上发开关
-    // （BUG-6285）。
+    // （BUG-6365）。
     ...switch (effectiveReasoningEffort(provider)) {
       AiReasoningEffort.off => const <String, Object?>{
         'thinking': <String, String>{'type': 'disabled'},

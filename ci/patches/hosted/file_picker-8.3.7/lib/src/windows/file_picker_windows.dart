@@ -214,7 +214,7 @@ class FilePickerWindows extends FilePicker {
     }
   }
 
-  /// Fushi patch (BUG-6283): the folder the directory dialog opens in.
+  /// Fushi patch (BUG-6363): the folder the directory dialog opens in.
   ///
   /// `initialDirectory` is only where browsing starts, on every platform and in
   /// `pickFiles()` / `saveFile()` here too (`lpstrInitialDir` silently falls

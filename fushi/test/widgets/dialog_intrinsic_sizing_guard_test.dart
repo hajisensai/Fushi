@@ -1,7 +1,7 @@
 // tests-for-changes: fushi/lib/src/utils/components/**
 // tests-for-changes: fushi/lib/src/utils/adaptive/**
 //
-// BUG-6274 按类守卫：会进对话框正文的公共控件必须能回答固有尺寸。
+// BUG-6355 按类守卫：会进对话框正文的公共控件必须能回答固有尺寸。
 //
 // Flutter 的 AlertDialog（因而 FushiAlertDialog 的 MD3 分支）与 FushiAlertDialog
 // 的 Apple sheet 都把正文包进 IntrinsicWidth；正文里任何一层裸 LayoutBuilder 在

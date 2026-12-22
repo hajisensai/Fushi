@@ -225,7 +225,7 @@ bool isAiChatStopTruncated(String? stopReason) =>
 /// 缩小这次要的输出（把输入拆小），或请用户调低推理强度。
 const String kAiOutputLimitCode = 'output_limit';
 
-/// 逐页 / 逐批的长任务里连续几次 [kAiOutputLimitCode] 就整次停下（BUG-6285）。
+/// 逐页 / 逐批的长任务里连续几次 [kAiOutputLimitCode] 就整次停下（BUG-6365）。
 const int kAiOutputLimitStreakLimit = 2;
 
 /// 逐页 / 逐批跑很多次请求的长任务（漫画演出标注、字幕 / 转录校对）数连续的
@@ -233,7 +233,7 @@ const int kAiOutputLimitStreakLimit = 2;
 ///
 /// 单独一次可能只是这一页 / 这一批特别密，记这一处失败、接着跑；连续
 /// [kAiOutputLimitStreakLimit] 次就是推理强度这类设置问题——后面每次都一样，每次都
-/// 按输出上限计费（BUG-6285：DeepSeek 默认 high 思考，一卷 120 页每页想光 8192
+/// 按输出上限计费（BUG-6365：DeepSeek 默认 high 思考，一卷 120 页每页想光 8192
 /// token），该整次停下、让用户改设置。中间拿到任何一次正文就清零。
 class AiOutputLimitStreak {
   int _count = 0;
@@ -269,7 +269,7 @@ bool isAiChatStopRefusal(String? stopReason) =>
 
 /// 一轮应答能不能交给调用方：拒答（不论有没有正文）→ [kAiRefusalCode]；带工具
 /// 调用却被截断 → [kAiOutputLimitCode]（参数可能只写了半截，照着执行会拿空参数 /
-/// 残缺参数去跑写操作，BUG-6288）；正文为空且没有工具调用 →
+/// 残缺参数去跑写操作，BUG-6368）；正文为空且没有工具调用 →
 /// [aiChatEmptyReplyFailure]；否则 null。直连三家协议与互联主机
 /// 转发的 complete / chat 四条路径共用这一个判据。
 AiChatFailure? aiChatReplyFailure({

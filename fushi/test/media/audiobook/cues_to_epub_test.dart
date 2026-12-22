@@ -177,7 +177,7 @@ void main() {
       expect(xhtml, contains('名前はまだない。'));
     });
 
-    // BUG-6229：言語は呼び出し側が渡した値そのもの（日本語の決め打ちはしない）。
+    // BUG-6354：言語は呼び出し側が渡した値そのもの（日本語の決め打ちはしない）。
     for (final String language in <String>['ja', 'zh-Hans', 'en']) {
       test('言語 $language が OPF dc:language・章・nav の xml:lang / lang に入る'
           '（text/html 下発では xml:lang が効かない）', () async {

@@ -884,7 +884,7 @@ class SyncAssetPackageService {
             uid: uid,
             bookKey: priorSrt.bookKey,
           );
-    // 包里不带正文语言（只有 cue）：与本机导入同一个判据按 cue 文字定（BUG-6229）。
+    // 包里不带正文语言（只有 cue）：与本机导入同一个判据按 cue 文字定（BUG-6354）。
     final String? bodyLanguage = priorBody != null
         ? null
         : resolveGeneratedBookLanguage(

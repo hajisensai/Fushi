@@ -75,7 +75,7 @@ void main() {
     expect(impl, contains('CoUninitialize()'));
   });
 
-  // BUG-6283：起始目录不存在时 SHCreateItemFromParsingName 报 0x80070002，对话框整个
+  // BUG-6363：起始目录不存在时 SHCreateItemFromParsingName 报 0x80070002，对话框整个
   // 不弹。起始目录必须先经 dialogStartFolder 退到存在的上级，不能把调用方原样传进去。
   test('the start folder goes through dialogStartFolder, never raw', () {
     final String src = _read(overlayPath);

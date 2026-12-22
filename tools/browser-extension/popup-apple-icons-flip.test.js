@@ -118,7 +118,7 @@ test('普通动作按钮与远端词典角标随翻转重建', () => {
   assert.deepEqual({ ...remote.replacedWith }, { rebuiltApple: true });
 });
 
-// BUG-6279：制卡方案按钮（「+名字」）带着 data-mine-glyph，翻转时被 __fushiRefreshIcons 认出来
+// BUG-6360：制卡方案按钮（「+名字」）带着 data-mine-glyph，翻转时被 __fushiRefreshIcons 认出来
 // 重画。曾经它走「+」的画法，名字丢了只剩「+」（Apple 下成了 SF plus 图标）。
 test('设计系统翻转：方案按钮保留「+名字」与 ✓ 状态，不变成图标', () => {
   const h = load();

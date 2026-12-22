@@ -1342,7 +1342,7 @@ class _FushiAppleSliderState extends State<FushiAppleSlider> {
       child: FushiIntrinsicSize(
         // 固有尺寸与下面 LayoutBuilder 的取值同源（有界宽撑满、无界宽
         // [_kAppleSliderUnboundedWidth]），对话框的 IntrinsicWidth 不再往下问到
-        // LayoutBuilder（BUG-6274）。
+        // LayoutBuilder（BUG-6355）。
         width: _kAppleSliderUnboundedWidth,
         minWidth: m.thumbWidth,
         height: m.height,
@@ -1772,7 +1772,7 @@ class _GlassRangeSliderState extends State<_GlassRangeSlider> {
       child: FushiIntrinsicSize(
         // 固有尺寸与下面 LayoutBuilder 的取值同源（有界宽撑满、无界宽
         // [_kAppleSliderUnboundedWidth]），对话框的 IntrinsicWidth 不再往下问到
-        // LayoutBuilder（BUG-6274）。
+        // LayoutBuilder（BUG-6355）。
         width: _kAppleSliderUnboundedWidth,
         minWidth: _thumbSize * 2,
         height: m.height,

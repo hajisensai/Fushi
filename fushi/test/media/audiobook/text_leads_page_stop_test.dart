@@ -133,7 +133,7 @@ void main() {
     final AudioCue previousLast = _cue(0, 900);
     final AudioCue nextFirst = _cue(3000, 3500);
 
-    test('BUG-6281：位置在本屏开头而当前句还是上一屏末句 → 没离开', () {
+    test('BUG-6362：位置在本屏开头而当前句还是上一屏末句 → 没离开', () {
       expect(
         textLeadsAudioLeftPage(
           cue: previousLast,

@@ -691,7 +691,7 @@ class _AiProviderSettingsSectionState
             // 可选项只列这家真能生效的（[aiReasoningChoices]）：所配模型不收档位
             // （Anthropic / Gemini 协议、OpenAI 官方的非推理模型）时没有 low / medium
             // / high——显示「低」却不生效，或者生效了让请求 400（BUG-5468）；端点不认得
-            // 关闭开关时没有「关闭」——「默认」不等于关闭（BUG-6285）。只剩「默认」时
+            // 关闭开关时没有「关闭」——「默认」不等于关闭（BUG-6365）。只剩「默认」时
             // 不显示这一行。存着的档位不清，换回能用的配置时原样回来。
             if (aiReasoningChoices(
                   protocol: draft.protocol,

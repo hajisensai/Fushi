@@ -1115,7 +1115,7 @@ async function fushiMineYoutubeItem(q) {
 
 /**
  * 队列存储（chrome.storage.local）本身读写失败。只由下面三个队列存取函数包出来，批量循环只对这一类
- * 报「浏览器存储写不进去」；其余异常（分类器 / 逻辑 bug）照旧抛出，不被误报成存储故障（BUG-6284）。
+ * 报「浏览器存储写不进去」；其余异常（分类器 / 逻辑 bug）照旧抛出，不被误报成存储故障（BUG-6364）。
  */
 class FushiQueueStorageError extends Error {
   /** @param {unknown} cause */

@@ -519,7 +519,7 @@ void main() {
     );
     await exited.dispose();
 
-    // 一直没就绪（加载失败 / 起不来）：记成本机服务不可用（BUG-6286），不是服务端错误。
+    // 一直没就绪（加载失败 / 起不来）：记成本机服务不可用（BUG-6366），不是服务端错误。
     worker.respond = (IrodoriBatchJob job) => const IrodoriBatchResult(
       lines: <String, IrodoriBatchLineResult>{},
       failure: IrodoriBatchFailure.loadFailed,

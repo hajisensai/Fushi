@@ -1,4 +1,4 @@
-## BUG-6274 · 桌面端对话框里的 FushiDropdown 让整个对话框布局失败（debug 打不开制卡按钮编辑器）
+## BUG-6355 · 桌面端对话框里的 FushiDropdown 让整个对话框布局失败（debug 打不开制卡按钮编辑器）
 - **报告**：2026-12-18（开发中在 Windows debug 构建复测制卡按钮编辑器时发现：点「添加制卡按钮」只出遮罩、对话框不出来，之后鼠标事件全部卡死）
 - **真实性**：✅ 真 bug。根因 `fushi/lib/src/utils/components/fushi_dropdown.dart:221`（`_buildMenuAnchor`）：Android 以外的平台走 MenuAnchor 路径，用 `LayoutBuilder` 量父级给的宽来钉菜单宽。`LayoutBuilder` 不支持固有尺寸，而 `AlertDialog` 把内容套在 `IntrinsicWidth` 里量宽，debug 下 `LayoutBuilder does not support returning intrinsic dimensions` 断言，对话框整块没布局（`child!.hasSize`、`Cannot hit test a render box with no size`），随后 `MouseTracker` 卡在 `!_debugDuringDeviceUpdate` 断言里、整个窗口不再响应点击。release 下断言不跑，`LayoutBuilder` 的固有尺寸按 0 算，对话框能出来，只是量宽时把下拉当成 0 宽。widget 测试默认 `TargetPlatform.android`（走原生 DropdownMenu，没有 `LayoutBuilder`），所以编辑器测试一直绿。
 - **[x] ① 已修复** — `_buildMenuAnchor` 去掉 `LayoutBuilder`：触发器包一层带 GlobalKey 的 `KeyedSubtree`，打开菜单时（`_toggleMaterialMenu`，点击与焦点激活同一入口）量触发器此刻的渲染宽、钉成菜单宽；给了固定宽的照旧用固定宽。菜单与触发器同宽的 MD3 行为不变。
