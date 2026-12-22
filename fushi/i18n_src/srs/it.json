@@ -1251,6 +1251,8 @@
   "srs_retained_copy_title": "Elimina la copia conservata della vecchia versione",
   "srs_retained_copy_unreadable_status": "La libreria di ripasso di prima dell'aggiornamento non è più un file leggibile, quindi non può più essere usata per tornare alla vecchia versione. I tuoi dati di ripasso attuali non sono interessati.",
   "srs_retained_copy_unreadable_title": "La copia conservata della vecchia versione è danneggiata",
+  "srs_review_app_badge": "Show remaining cards on the app icon",
+  "srs_review_app_badge_hint": "Shows new, learning and due cards in the current review library. Allow badges in iOS notification settings.",
   "srs_review_back_to_decks": "Torna ai mazzi",
   "srs_review_done": "Tutto fatto per oggi",
   "srs_review_done_detail": "Hai ripassato $n carte in questa sessione",

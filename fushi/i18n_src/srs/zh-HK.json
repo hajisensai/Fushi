@@ -1251,6 +1251,8 @@
   "srs_retained_copy_title": "刪除舊版本保留副本",
   "srs_retained_copy_unreadable_status": "升級前的複習庫已不是可讀取的檔案，不能再用它退回舊版本。目前的複習資料不受影響。",
   "srs_retained_copy_unreadable_title": "舊版本保留副本已損壞",
+  "srs_review_app_badge": "Show remaining cards on the app icon",
+  "srs_review_app_badge_hint": "Shows new, learning and due cards in the current review library. Allow badges in iOS notification settings.",
   "srs_review_back_to_decks": "返回牌組",
   "srs_review_done": "今天的複習完成了",
   "srs_review_done_detail": "今次複習了 $n 張",

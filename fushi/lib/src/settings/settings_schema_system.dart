@@ -19,9 +19,13 @@ import 'package:fushi/src/feedback/feedback_reply_alerts.dart';
 import 'package:fushi/src/feedback/feedback_reply_pref.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
+import 'package:fushi/src/models/preferences_repository.dart'
+    show PreferencesRepository;
 import 'package:fushi/src/models/module_registry.dart';
 import 'package:fushi/src/models/store_compliance.dart';
-import 'package:fushi/src/prefs/app_pref_keys.dart' show updateFeedEnabledPref;
+import 'package:fushi/src/prefs/app_pref_keys.dart'
+    show kReviewAppBadgePref, updateFeedEnabledPref;
+import 'package:fushi/src/platform/home_widgets/home_widget_channel.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
 import 'package:fushi/src/pages/implementations/feedback/feedback_common.dart'
     show openFeedbackCenter, openFeedbackWithLogs;
@@ -380,6 +384,28 @@ SettingsDestination buildSystemDestination() {
                 await feed.disableSystemNotifications();
               }
               settingsContext.refresh();
+            },
+          ),
+          SettingsSwitchItem(
+            id: 'system.review_app_badge',
+            visible: (SettingsContext c) =>
+                hostPlatform.isIOS &&
+                c.appModel.moduleVisibility.isEnabled(ModuleId.srs),
+            title: t.srs_review_app_badge,
+            subtitle: t.srs_review_app_badge_hint,
+            icon: FushiIcons.notifications,
+            defaultValue: false,
+            value: (SettingsContext c) => c.ref
+                .read(preferencesRepositoryProvider)
+                .get(kReviewAppBadgePref),
+            onChanged: (SettingsContext c, bool value) async {
+              final PreferencesRepository prefs = c.ref.read(
+                preferencesRepositoryProvider,
+              );
+              final bool allowed =
+                  value && await HomeWidgetChannel().requestReviewBadge();
+              await prefs.set(kReviewAppBadgePref, allowed);
+              c.refresh();
             },
           ),
           // 开发者回复了我提交的反馈：移动端后台检查 / 桌面运行中定时检查 → 系统通知。
