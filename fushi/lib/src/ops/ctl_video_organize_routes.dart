@@ -17,6 +17,7 @@ import 'package:fushi_engine/media/video/video_filename_parser.dart'
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/ops/ctl_video_support.dart';
+import 'package:fushi/src/ops/ctl_write_outcome.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi_engine/media/video/video_library_naming.dart'
     show videoEpisodeToken;
@@ -1253,41 +1254,46 @@ class _VideoOrganizeCtl {
       );
     }
     final VideoFilenameOrganizePlan? undo = result.undoPlan;
-    return <String, Object?>{
-      'renamed': result.renamedCount,
-      'failed': result.failures.length,
-      'items': <Map<String, Object?>>[
-        for (final VideoFilenameItemOutcome o in result.outcomes)
-          <String, Object?>{
-            'uid': o.item.bookUid,
-            'title': o.item.title,
-            'ok': o.ok,
-            if (o.error != null) 'error': _scrub(o.error!, roots),
-            if (o.rollbackError != null)
-              'rollbackError': _scrub(o.rollbackError!, roots),
-            'moves': <Map<String, Object?>>[
-              for (final VideoFilenamePlannedMove m in o.item.moves)
-                <String, Object?>{
-                  'from': _relative(m.move.from, roots),
-                  'to': _relative(m.move.to, roots),
-                  if (!m.move.isVideo) 'sidecar': true,
-                },
-            ],
-          },
-      ],
-      'skipped': <Map<String, Object?>>[
-        for (final VideoFilenameItemPlan item in plan.items)
-          if (item.status != VideoFilenamePlanStatus.ready)
+    return ctlWriteOutcome(
+      <String, Object?>{
+        'renamed': result.renamedCount,
+        'failed': result.failures.length,
+        'items': <Map<String, Object?>>[
+          for (final VideoFilenameItemOutcome o in result.outcomes)
             <String, Object?>{
-              'uid': item.bookUid,
-              'title': item.title,
-              'status': item.status.name,
+              'uid': o.item.bookUid,
+              'title': o.item.title,
+              'ok': o.ok,
+              if (o.error != null) 'error': _scrub(o.error!, roots),
+              if (o.rollbackError != null)
+                'rollbackError': _scrub(o.rollbackError!, roots),
+              'moves': <Map<String, Object?>>[
+                for (final VideoFilenamePlannedMove m in o.item.moves)
+                  <String, Object?>{
+                    'from': _relative(m.move.from, roots),
+                    'to': _relative(m.move.to, roots),
+                    if (!m.move.isVideo) 'sidecar': true,
+                  },
+              ],
             },
-      ],
-      if (result.collectionErrors.isNotEmpty)
-        'collectionErrors': result.collectionErrors,
-      if (undo != null) 'undoToken': _stashUndo(videoOrganizePlanToJson(undo)),
-    };
+        ],
+        'skipped': <Map<String, Object?>>[
+          for (final VideoFilenameItemPlan item in plan.items)
+            if (item.status != VideoFilenamePlanStatus.ready)
+              <String, Object?>{
+                'uid': item.bookUid,
+                'title': item.title,
+                'status': item.status.name,
+              },
+        ],
+        if (result.collectionErrors.isNotEmpty)
+          'collectionErrors': result.collectionErrors,
+        if (undo != null)
+          'undoToken': _stashUndo(videoOrganizePlanToJson(undo)),
+      },
+      failed: result.renamedCount == 0 && result.failures.isNotEmpty,
+      partial: result.failures.isNotEmpty || result.collectionErrors.isNotEmpty,
+    );
   }
 
   /// 错误原文里的库根绝对前缀换成 `<library>`（文件系统报错会带完整路径）。
