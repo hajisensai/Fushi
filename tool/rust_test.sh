@@ -12,7 +12,8 @@
 # Options:
 #   --features <list>   passed to cargo
 #   --profile <name>    cargo profile (default: quick, see /.cargo/config.toml)
-#   --jobs <n>          number of processes (default: 3/4 of the logical cores)
+#   --jobs <n>          number of processes (default: 3/4 of the logical cores;
+#                       all of them on a CI runner, which has nothing else to do)
 #
 # Why processes and not `cargo test`'s threads: fushi_fsrs's tests do not scale
 # inside one process. Measured 2026-11-11 (i5-12600KF, 384 tests, same load,
@@ -38,7 +39,7 @@
 set -euo pipefail
 
 usage() {
-  sed -n '2,16p' "$0" | sed 's/^# \{0,1\}//' >&2
+  sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//' >&2
   exit 64
 }
 
@@ -73,7 +74,11 @@ export CARGO_MANIFEST_DIR
 
 if [ -z "$jobs" ]; then
   cores="$(nproc 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || echo 4)"
-  jobs=$((cores * 3 / 4))
+  if [ "${GITHUB_ACTIONS:-}" = true ]; then
+    jobs="$cores"
+  else
+    jobs=$((cores * 3 / 4))
+  fi
   [ "$jobs" -ge 1 ] || jobs=1
 fi
 

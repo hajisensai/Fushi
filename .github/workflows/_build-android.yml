@@ -125,7 +125,7 @@ jobs:
             exit 0
           fi
           # Host-only and Jammy compiler actions do not feed the APK. Keep unknown actions in scope.
-          pattern='^(fushi/android/|native/(?![^/]+/tests/.*[.](rs|cpp)$)|third_party/|ci/|packages/[^/]+/android/|packages/[^/]+/pubspec\.yaml$|fushi/pubspec\.yaml$|pubspec\.yaml$|pubspec\.lock$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|\.github/workflows/(main|_build-android)\.yml$|rust-toolchain\.toml$|fushi/\.fvmrc$|\.github/actions/(?!host-test-libs/|jammy-gcc14/))'
+          pattern='^(fushi/android/|native/(?![^/]+/tests/.*[.](rs|cpp)$|.*[.]md$)|third_party/|ci/(?!ios_sdk(_test)?[.]py$|(comprehensive-test|emulator-test|integration-test|anki-integration-test)[.](sh|ps1)$|lib/provision-ankidroid[.]sh$)|packages/[^/]+/android/|packages/[^/]+/pubspec\.yaml$|fushi/pubspec\.yaml$|pubspec\.yaml$|pubspec\.lock$|tool/native_crates\.py$|tool/vendored_binaries\.(json|py)$|\.github/workflows/(main|_build-android)\.yml$|rust-toolchain\.toml$|fushi/\.fvmrc$|\.github/actions/(?!host-test-libs/|jammy-gcc14/))'
           if grep -qP "$pattern" <<< "$changed" || [ "$?" -ne 1 ]; then
             echo "needed=true" >> "$GITHUB_OUTPUT"
           else
