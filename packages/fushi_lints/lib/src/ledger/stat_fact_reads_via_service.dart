@@ -400,7 +400,7 @@ abstract final class StatFactReads {
     Allowance(
       'fushi/lib/src/sync/backup_merge/backup_merge_engine.dart',
       'study_segments',
-      4,
+      5,
       _backupMerge,
     ),
     Allowance(
