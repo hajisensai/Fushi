@@ -18,6 +18,17 @@ mixin _FushiDbVideoContentFingerprints on _$FushiDatabase {
     videoContentFingerprints,
   )..where((t) => t.bookUid.equals(bookUid))).getSingleOrNull();
 
+  /// [bookUids] 的指纹行，按 `book_uid` 索引；没有的不在表里。
+  Future<Map<String, VideoContentFingerprintRow>> videoContentFingerprintsOf(
+    Iterable<String> bookUids,
+  ) async => <String, VideoContentFingerprintRow>{
+    if (bookUids.isNotEmpty)
+      for (final VideoContentFingerprintRow row in await (select(
+        videoContentFingerprints,
+      )..where((t) => t.bookUid.isInKeys(bookUids))).get())
+        row.bookUid: row,
+  };
+
   /// 写一行指纹（同 `book_uid` 覆盖：首次记录 / 文件换了重算 / 搬家后刷新修改时刻）。
   Future<void> upsertVideoContentFingerprint(
     VideoContentFingerprintsCompanion row,

@@ -87,14 +87,27 @@ class VideoSourceMetadataIndexer {
       ),
     );
     final Map<int, _IndexedWorkRoot> indexed = <int, _IndexedWorkRoot>{};
+    // 已建档的作品行一次取齐；这一轮真写过作品（[store.apply] 可能连带改别的行）之后
+    // 改逐个现查。
+    ({
+      Map<int, VideoMetadataWorkRow> byCollection,
+      Map<String, VideoMetadataWorkRow> byBook,
+    })?
+    known = await _knownWorks(works);
     for (final VideoSourceScrapeWork work in works) {
-      final VideoMetadataWorkRow? existing = work.collection == null
-          ? await database.getVideoMetadataWorkByBook(
-              work.members.single.bookUid,
-            )
-          : await database.getVideoMetadataWorkByCollection(
-              work.collection!.id,
-            );
+      final int? collectionId = work.collection?.id;
+      final VideoMetadataWorkRow? existing = switch (known) {
+        null =>
+          collectionId == null
+              ? await database.getVideoMetadataWorkByBook(
+                  work.members.single.bookUid,
+                )
+              : await database.getVideoMetadataWorkByCollection(collectionId),
+        final prefetched =>
+          collectionId == null
+              ? prefetched.byBook[work.members.single.bookUid]
+              : prefetched.byCollection[collectionId],
+      };
       final List<String> videoPaths = <String>[
         for (final VideoBookRow member in work.members)
           rootRegistry.localPathOrEmpty(member.videoPath),
@@ -148,6 +161,7 @@ class VideoSourceMetadataIndexer {
           seasonEpisodesAuthoritative: metadata.seasons.isNotEmpty,
         )).workId;
         changed = true;
+        known = null;
       }
       indexed[workId] = _IndexedWorkRoot(
         workId: workId,
@@ -268,6 +282,37 @@ class VideoSourceMetadataIndexer {
     return changed || unbound > 0;
   }
 
+  /// [works] 在库里已有的作品行：合集作品按合集 id，单条作品按 `book_uid`。
+  Future<
+    ({
+      Map<int, VideoMetadataWorkRow> byCollection,
+      Map<String, VideoMetadataWorkRow> byBook,
+    })
+  >
+  _knownWorks(List<VideoSourceScrapeWork> works) async {
+    final List<VideoMetadataWorkRow> rows = await database
+        .getVideoMetadataWorksFor(
+          collectionIds: <int>[
+            for (final VideoSourceScrapeWork w in works)
+              if (w.collection case final MediaCollectionRow c) c.id,
+          ],
+          bookUids: <String>[
+            for (final VideoSourceScrapeWork w in works)
+              if (w.collection == null) w.members.single.bookUid,
+          ],
+        );
+    return (
+      byCollection: <int, VideoMetadataWorkRow>{
+        for (final VideoMetadataWorkRow row in rows)
+          if (row.collectionId case final int id) id: row,
+      },
+      byBook: <String, VideoMetadataWorkRow>{
+        for (final VideoMetadataWorkRow row in rows)
+          if (row.bookUid case final String uid) uid: row,
+      },
+    );
+  }
+
   /// 认领本来源目录下没有来源的蓝光盘标题（BUG-3231 / 3233）。
   ///
   /// 原盘菜单首版从菜单进入特典时当场手写建行：没有来源、名字是「盘目录名 ·
@@ -281,9 +326,10 @@ class VideoSourceMetadataIndexer {
     // 按盘归组：一张盘读一次、一个事务认领完（[ensureBlurayDiscTitlesInLibrary]）。
     final Map<String, List<String>> orphansByDisc = <String, List<String>>{};
     final Map<String, String> discRootOf = <String, String>{};
-    for (final VideoBookRow row in await database.allVideoBooks()) {
-      if (row.sourceId != null ||
-          !isBlurayPlaylistPath(rootRegistry.localPathOrEmpty(row.videoPath))) {
+    for (final VideoBookRow row in await (database.select(
+      database.videoBookEntries,
+    )..where((t) => t.sourceId.isNull())).get()) {
+      if (!isBlurayPlaylistPath(rootRegistry.localPathOrEmpty(row.videoPath))) {
         continue;
       }
       if (!p.isWithin(

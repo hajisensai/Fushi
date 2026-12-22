@@ -643,6 +643,17 @@ mixin _FushiDbVideoDomain
     };
   }
 
+  Future<List<VideoMetadataWorkRow>> getVideoMetadataWorksFor({
+    required Iterable<int> collectionIds,
+    required Iterable<String> bookUids,
+  }) =>
+      (select(videoMetadataWorks)..where(
+            ($VideoMetadataWorksTable t) =>
+                t.collectionId.isInKeys(collectionIds) |
+                t.bookUid.isInKeys(bookUids),
+          ))
+          .get();
+
   Future<VideoMetadataWorkRow?> getVideoMetadataWorkByCollection(
     int collectionId,
   ) =>

@@ -240,7 +240,7 @@ bool isVideoContentFingerprintCandidate(VideoBookRow row) {
 /// - 最后清掉已经没有对应视频行的指纹。
 ///
 /// 按需查（BUG-5785）：缺指纹的行是一条反联接查询（[FushiDatabase.
-/// videoBooksWithoutContentFingerprint]），复查的行按 [recheckUids] 主键逐个取，不整表
+/// videoBooksWithoutContentFingerprint]），复查的行按 [recheckUids] 主键分批取，不整表
 /// 读视频行与指纹表。[fingerprintOf] 供测试替换。
 Future<int> backfillVideoContentFingerprints(
   FushiDatabase db, {
@@ -259,12 +259,7 @@ Future<int> backfillVideoContentFingerprints(
     for (final ({VideoBookRow row, VideoContentFingerprintRow? have}) t in todo)
       t.row.bookUid,
   };
-  for (final String uid in recheckUids) {
-    if (missing.contains(uid)) continue;
-    final VideoBookRow? row = await db.getVideoBookByBookUid(uid);
-    if (row == null) continue;
-    todo.add((row: row, have: await db.videoContentFingerprintOf(uid)));
-  }
+  todo.addAll(await _rowsWithFingerprint(db, recheckUids.difference(missing)));
   final int written = await _refreshVideoContentFingerprints(
     db,
     todo,
@@ -287,19 +282,23 @@ Future<int> recheckVideoContentFingerprints(
   Set<String> uids, {
   Future<VideoContentFingerprint?> Function(String path) fingerprintOf =
       computeVideoContentFingerprint,
-}) async {
-  final List<({VideoBookRow row, VideoContentFingerprintRow? have})> todo =
-      <({VideoBookRow row, VideoContentFingerprintRow? have})>[];
-  for (final String uid in uids) {
-    final VideoBookRow? row = await db.getVideoBookByBookUid(uid);
-    if (row == null) continue;
-    todo.add((row: row, have: await db.videoContentFingerprintOf(uid)));
-  }
-  return _refreshVideoContentFingerprints(
-    db,
-    todo,
-    fingerprintOf: fingerprintOf,
-  );
+}) async => _refreshVideoContentFingerprints(
+  db,
+  await _rowsWithFingerprint(db, uids),
+  fingerprintOf: fingerprintOf,
+);
+
+/// [uids] 这些视频行连同已记的指纹（没记过为 null），按 [uids] 的次序；库里没有的跳过。
+/// 重扫要复查来源里的每个文件，逐行各查两次就是文件数的两倍往返。
+Future<List<({VideoBookRow row, VideoContentFingerprintRow? have})>>
+_rowsWithFingerprint(FushiDatabase db, Set<String> uids) async {
+  final Map<String, VideoBookRow> rows = await db.videoBooksByUids(uids);
+  final Map<String, VideoContentFingerprintRow> have = await db
+      .videoContentFingerprintsOf(rows.keys);
+  return <({VideoBookRow row, VideoContentFingerprintRow? have})>[
+    for (final String uid in uids)
+      if (rows[uid] case final VideoBookRow row) (row: row, have: have[uid]),
+  ];
 }
 
 /// [backfillVideoContentFingerprints] / [recheckVideoContentFingerprints] 共用的逐行
