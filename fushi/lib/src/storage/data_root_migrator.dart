@@ -495,20 +495,18 @@ class DataRootMigrator {
         ? null
         : req.platformSupportRoot;
     final DataRootProvenance? provenance = req.provenance;
-    final ConfirmedDataRoot? oldConfirmed = platform == null
-        ? null
-        : await provenance?.confirm(
-            support: req.oldSupportRoot,
+    Future<({ConfirmedDataRoot? root, bool undecided})> confirm(
+      Directory support, {
+      required bool isCurrent,
+    }) async => platform == null || provenance == null
+        ? (root: null, undecided: false)
+        : await provenance.confirm(
+            support: support,
             platform: platform,
-            isCurrent: true,
+            isCurrent: isCurrent,
           );
-    final ConfirmedDataRoot? newConfirmed = platform == null
-        ? null
-        : await provenance?.confirm(
-            support: newSupport,
-            platform: platform,
-            isCurrent: false,
-          );
+    final oldConfirmed = await confirm(req.oldSupportRoot, isCurrent: true);
+    final newConfirmed = await confirm(newSupport, isCurrent: false);
     try {
       if (platform != null && !p.equals(newSupport.path, platform.path)) {
         await provenance?.adopt(newSupport.path);
@@ -539,27 +537,26 @@ class DataRootMigrator {
     final List<String> fixedLeft = <String>[];
     final List<String> fixedReports = <String>[];
     if (platform != null) {
-      for (final (Directory support, ConfirmedDataRoot? confirmed)
-          in <(Directory, ConfirmedDataRoot?)>[
-            (req.oldSupportRoot, oldConfirmed),
-            (newSupport, newConfirmed),
-          ]) {
+      for (final (Directory support, (:root, :undecided)) in [
+        (req.oldSupportRoot, oldConfirmed),
+        (newSupport, newConfirmed),
+      ]) {
         try {
-          bool failed = false;
-          if (confirmed != null) {
+          bool unfinished = undecided;
+          if (root != null) {
             final PlatformFixedRestoreReport restored =
-                await restorePlatformFixedEntries(confirmed);
+                await restorePlatformFixedEntries(root);
             if (!restored.isEmpty) fixedReports.add('$restored');
-            failed = restored.failures.isNotEmpty;
+            unfinished = restored.failures.isNotEmpty;
           }
           final List<String> left = await platformFixedLeftovers(
             support: support,
             platform: platform,
           );
           fixedLeft.addAll(left);
-          // 迁走了、也处理完了：旧根不再是本机的数据根。有没移成的就先留着登记，以后迁回来
-          // 还能再试。
-          if (!failed &&
+          // 迁走了、也处理完了：旧根不再是本机的数据根。有没移成的就先留着登记，之后每次
+          // 启动再试（`restorePlatformFixedEntriesAtStartup`）。
+          if (!unfinished &&
               support == req.oldSupportRoot &&
               !p.equals(support.path, platform.path)) {
             await provenance?.release(

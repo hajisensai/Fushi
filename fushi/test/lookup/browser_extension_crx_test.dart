@@ -102,6 +102,7 @@ void main() {
     final File out = await writeBrowserExtensionCrx(
       extensionDirectory: dir,
       keyFile: key,
+      mayCreateKey: true,
     );
     expect(out.path, browserExtensionCrxPath(dir.path));
     final first = _verifyCrx(out.readAsBytesSync());
@@ -116,7 +117,11 @@ void main() {
     );
 
     File('${dir.path}/manifest.json').writeAsStringSync('{"name":"y"}');
-    await writeBrowserExtensionCrx(extensionDirectory: dir, keyFile: key);
+    await writeBrowserExtensionCrx(
+      extensionDirectory: dir,
+      keyFile: key,
+      mayCreateKey: false,
+    );
     final second = _verifyCrx(out.readAsBytesSync());
     expect(second.crxId, first.crxId, reason: '升级要装到原来那份扩展上');
     expect(second.zip, isNot(first.zip));
@@ -129,9 +134,26 @@ void main() {
     final File out = await writeBrowserExtensionCrx(
       extensionDirectory: dir,
       keyFile: key,
+      mayCreateKey: true,
     );
     _verifyCrx(out.readAsBytesSync());
     expect(key.lengthSync(), 32);
+  });
+
+  test('不许新生成时：没有可用钥匙就抛，不写任何东西', () async {
+    final Directory dir = Directory('${root.path}/ext')..createSync();
+    File('${dir.path}/manifest.json').writeAsStringSync('{}');
+    final File key = File('${root.path}/crx.key');
+    await expectLater(
+      writeBrowserExtensionCrx(
+        extensionDirectory: dir,
+        keyFile: key,
+        mayCreateKey: false,
+      ),
+      throwsA(isA<BrowserExtensionSigningKeyPending>()),
+    );
+    expect(key.existsSync(), isFalse);
+    expect(File(browserExtensionCrxPath(dir.path)).existsSync(), isFalse);
   });
 
   test('DER 编码：高位为 1 补零，前导零去掉', () {

@@ -42,6 +42,7 @@
   "browser_extension_reinstall_button": "재준비 / 파일 새로고침",
   "browser_extension_server_off": "검색 서버 꺼짐",
   "browser_extension_server_on": "검색 서버 켜짐",
+  "browser_extension_signing_key_pending": "The extension's signing key could not be moved back yet. Restart Fushi and try again.",
   "browser_extension_status_connected": "확장 프로그램 연결됨",
   "browser_extension_status_lost": "확장 프로그램 연결 끊김",
   "browser_extension_status_never": "확장 프로그램이 아직 감지되지 않음",

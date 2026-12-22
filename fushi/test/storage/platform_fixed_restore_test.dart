@@ -57,6 +57,7 @@ void main() {
   late Directory platform;
 
   setUp(() {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
     tmp = Directory.systemTemp.createTempSync('fushi_restore_');
     support = Directory(p.join(tmp.path, 'root', 'support'))
       ..createSync(recursive: true);

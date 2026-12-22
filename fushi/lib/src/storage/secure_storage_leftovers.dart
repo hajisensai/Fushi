@@ -39,6 +39,17 @@ forgetArchivePasswordsInLeftovers() async {
   };
   int cleared = 0;
   final List<String> kept = <String>[];
+  // 恢复途中被杀留下的暂存目录：里面只会是半成品，原件还在别处，整个删掉。
+  final String staging = AppStorageArea.platformFixedRestore.pathUnder(
+    platform.path,
+  );
+  try {
+    if (await Directory(staging).exists()) {
+      await Directory(staging).delete(recursive: true);
+    }
+  } on FileSystemException {
+    kept.add(AppStorageArea.secureStorage.pathUnder(staging));
+  }
   for (final (String root, List<FileSystemEntity>? entries)
       in <(String, List<FileSystemEntity>?)>[
         (platform.path, await _list(platform.path)),

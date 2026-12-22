@@ -75,11 +75,23 @@ class DataRootProvenance {
     for (final _Entry e in _entries()) e.path,
   ];
 
-  /// 可信判断的唯一入口：[support] 确认是本机用过的才返回凭证，拿不准（含读盘出错）返回
-  /// null。[isCurrent] = 它是当前数据根，此时还要求与 `data_root` 偏好里写的是同一个目录
+  /// 登记为用过、但已经不是当前数据根的：迁走时有没移成的，还留着登记。
+  List<String> get unfinishedSupportRoots {
+    final String? current = _configuredSupport();
+    return <String>[
+      for (final _Entry e in _entries())
+        if (e.id != null && (current == null || !p.equals(e.path, current)))
+          e.path,
+    ];
+  }
+
+  bool get hasConfiguredRoot => _configuredSupport() != null;
+
+  /// 可信判断的唯一入口：[support] 确认是本机用过的才给凭证，否则 `root` 为 null；其中读盘
+  /// 出错、这次判断不了的，`undecided` 为 true，下次可能就确认得了。[isCurrent] = 它是当前数据根，此时还要求与 `data_root` 偏好里写的是同一个目录
   /// （macOS 的书签会跟着改名的文件夹走，解析出的可能已不是当初登记的那个），因此必须在
   /// 改写该偏好**之前**调用。
-  Future<ConfirmedDataRoot?> confirm({
+  Future<({ConfirmedDataRoot? root, bool undecided})> confirm({
     required Directory support,
     required Directory platform,
     required bool isCurrent,
@@ -88,51 +100,61 @@ class DataRootProvenance {
       if (isCurrent) {
         final String? configured = _configuredSupport();
         if (configured == null ||
-            !await isSameStorageEntity(configured, support.path)) {
-          return null;
+            !await _isSameRoot(configured, support.path)) {
+          return (root: null, undecided: false);
         }
       }
       final String? id = await _readMarker(support.path);
-      if (id == null) return null;
+      if (id == null) return (root: null, undecided: false);
       for (final _Entry e in _entries()) {
         if (e.id == id && await isSameStorageEntity(e.path, support.path)) {
-          return ConfirmedDataRoot._(
-            support,
-            platform,
-            archivePasswordsForgotten:
-                _prefs.getBool(archivePasswordsForgottenPrefKey) ?? false,
+          return (
+            root: ConfirmedDataRoot._(
+              support,
+              platform,
+              archivePasswordsForgotten:
+                  _prefs.getBool(archivePasswordsForgottenPrefKey) ?? false,
+            ),
+            undecided: false,
           );
         }
       }
     } on FileSystemException {
-      // 拿不准。
+      return (root: null, undecided: true);
     }
-    return null;
+    return (root: null, undecided: false);
   }
 
   /// 升级步骤，一辈子只做一次：把此刻正在用的数据根 [support] 登记为用过。做过之后再出现的
-  /// 没登记的数据根一律不认。标记写不进去（只读盘等）就登记成未核实，以后也不补。
+  /// 没登记的数据根一律不认。它与 `data_root` 偏好写的不是同一个目录时登记成未核实。
   ///
-  /// 数据根所在的盘这次没接上时（[support] 退回了 [platform]）留到下次再做；其间新选的目录都
-  /// 先经 [adopt] 登记，不会被它顺手认成用过。
-  Future<void> registerLegacyRootOnce({
+  /// 返回做完没有。数据根所在的盘这次没接上（[support] 退回了 [platform]）、标记写不成或读不
+  /// 回来时什么都不登记，留到下次再做；其间新选的目录都先经 [adopt] 登记，不会被它顺手认成
+  /// 用过。
+  Future<bool> registerLegacyRootOnce({
     required Directory support,
     required Directory platform,
   }) async {
-    if (_prefs.getBool(legacyRegisteredPrefKey) ?? false) return;
+    if (_prefs.getBool(legacyRegisteredPrefKey) ?? false) return true;
     final String? configured = _configuredSupport();
     if (configured != null) {
-      if (p.equals(support.path, platform.path)) return;
+      if (p.equals(support.path, platform.path)) return false;
       if (!_isRegistered(configured) && !_isRegistered(support.path)) {
-        await _write(<_Entry>[
-          ..._entries(),
-          _Entry(support.path, await _mark(configured, support.path)),
-        ]);
+        final String? id;
+        try {
+          id = await _isSameRoot(configured, support.path)
+              ? await _mark(support.path)
+              : null;
+        } on FileSystemException {
+          return false;
+        }
+        await _write(<_Entry>[..._entries(), _Entry(support.path, id)]);
       }
     }
     if (!await _prefs.setBool(legacyRegisteredPrefKey, true)) {
       throw const FileSystemException('cannot record the data root upgrade');
     }
+    return true;
   }
 
   /// 就要把 [supportRoot] 写成新的数据根：没登记过就登记成未核实。必须先于写 `data_root`。
@@ -166,25 +188,30 @@ class DataRootProvenance {
         : p.join(root, AppPaths.dataRootSupportChild);
   }
 
-  /// 在 [support] 里写下标记并读回，返回 ID；写不成，或它与偏好里的 [configured] 不是同一个
-  /// 目录，为 null。
-  static Future<String?> _mark(String configured, String support) async {
-    try {
-      if (!await Directory(support).exists() ||
-          !await isSameStorageEntity(configured, support)) {
-        return null;
-      }
-      final Random random = Random.secure();
-      final String id = <String>[
-        for (int i = 0; i < 16; i++)
-          random.nextInt(256).toRadixString(16).padLeft(2, '0'),
-      ].join();
-      await writeTextFileAtomically(_marker(support), id);
-      return await _readMarker(support) == id ? id : null;
-    } on FileSystemException {
-      return null;
+  /// 在 [support] 里写下标记并读回，返回 ID；做不成就抛 [FileSystemException]。
+  static Future<String> _mark(String support) async {
+    // 写标记会顺手建目录：目录不在就是盘出了岔子，别建出一个空的来。
+    if (!await Directory(support).exists()) {
+      throw FileSystemException('data root is not there', support);
     }
+    final Random random = Random.secure();
+    final String id = <String>[
+      for (int i = 0; i < 16; i++)
+        random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ].join();
+    await writeTextFileAtomically(_marker(support), id);
+    if (await _readMarker(support) != id) {
+      throw FileSystemException('marker does not read back', support);
+    }
+    return id;
   }
+
+  /// 偏好里写的 [configured] 与解析出的 [support] 是不是同一个目录。写法一致就不必读盘；写法
+  /// 不同而 [configured] 已经不在（文件夹改了名），就不是。
+  static Future<bool> _isSameRoot(String configured, String support) async =>
+      p.equals(configured, support) ||
+      (await Directory(configured).exists() &&
+          await isSameStorageEntity(configured, support));
 
   static File _marker(String support) =>
       File(AppStorageArea.dataRootMarker.pathUnder(support));

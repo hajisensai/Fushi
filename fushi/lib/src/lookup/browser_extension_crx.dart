@@ -36,13 +36,28 @@ const int _kCrxIdBytes = 16;
 String browserExtensionCrxPath(String extensionDirectory) =>
     '$extensionDirectory.crx';
 
+/// 这台设备原来那把签名钥匙还没找回来（`extensionSigningKeyPending`），不能换一把新的去签。
+class BrowserExtensionSigningKeyPending implements Exception {
+  const BrowserExtensionSigningKeyPending();
+
+  @override
+  String toString() =>
+      'BrowserExtensionSigningKeyPending: the existing extension signing key '
+      'has not been moved back yet; restart Fushi and try again';
+}
+
 /// 把 [extensionDirectory] 的当前内容打包成 [browserExtensionCrxPath]，签名钥匙取自
-/// [keyFile]（没有就生成并存下）。返回写出的文件。
+/// [keyFile]（没有就生成并存下）。返回写出的文件。[mayCreateKey] 为 false 时不许新生成，没有
+/// 可用的就抛 [BrowserExtensionSigningKeyPending]。
 Future<File> writeBrowserExtensionCrx({
   required Directory extensionDirectory,
   required File keyFile,
+  required bool mayCreateKey,
 }) async {
-  final LeaderboardIdentity identity = await _loadOrCreateKey(keyFile);
+  final LeaderboardIdentity identity = await _loadOrCreateKey(
+    keyFile,
+    mayCreate: mayCreateKey,
+  );
   final String directory = extensionDirectory.path;
   final Uint8List zip = await runIsolateWithRoots<Uint8List>(
     () => _zipDirectory(directory),
@@ -54,7 +69,10 @@ Future<File> writeBrowserExtensionCrx({
 
 /// 32 字节大端私钥标量。文件被截断 / 写坏时重新生成一把：旧钥匙已经读不出来，唯一后果是
 /// 扩展 ID 变了、要在浏览器里删掉旧的重装。
-Future<LeaderboardIdentity> _loadOrCreateKey(File keyFile) async {
+Future<LeaderboardIdentity> _loadOrCreateKey(
+  File keyFile, {
+  required bool mayCreate,
+}) async {
   if (keyFile.existsSync()) {
     try {
       return LeaderboardIdentity.fromPrivateKey(await keyFile.readAsBytes());
@@ -62,6 +80,7 @@ Future<LeaderboardIdentity> _loadOrCreateKey(File keyFile) async {
       // 见上：落到下面重新生成。
     }
   }
+  if (!mayCreate) throw const BrowserExtensionSigningKeyPending();
   final LeaderboardIdentity created = LeaderboardIdentity.generate();
   await keyFile.parent.create(recursive: true);
   await keyFile.writeAsBytes(created.privateKey, flush: true);

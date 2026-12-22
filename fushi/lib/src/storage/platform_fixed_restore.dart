@@ -6,6 +6,7 @@ import 'package:fushi_core/fushi_core.dart' show filesHaveSameContent;
 import 'package:fushi_engine/leaderboard/leaderboard_identity.dart';
 import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:path/path.dart' as p;
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:fushi/src/media/privacy/media_lock_auth.dart'
     show MediaLockThrottle;
@@ -45,39 +46,110 @@ Future<PlatformFixedRestoreReport> restorePlatformFixedEntries(
 /// 启动时的入口：数据根在自定义位置才有事可做。必须早于任何读平台固定项的代码
 /// （窗口图标、日志、扩展刷新），晚于偏好存储就绪（要读 `data_root`）。绝不抛错。
 Future<void> restorePlatformFixedEntriesAtStartup() async {
+  // 中途出了任何岔子，都当作旧钥匙还没处理。
+  bool keyPending = true;
   try {
     // 数据根所在的盘不可达时，解析会在限时内退回平台目录，两者相同就没什么可恢复的。
     final Directory from = await AppPaths.supportRootDirectory();
     final Directory to = await AppPaths.platformSupportRootDirectory();
     final DataRootProvenance provenance = await DataRootProvenance.load();
-    await provenance.registerLegacyRootOnce(support: from, platform: to);
-    if (p.equals(from.path, to.path)) return;
-    final ConfirmedDataRoot? root = await provenance.confirm(
+    final bool registered = await provenance.registerLegacyRootOnce(
       support: from,
       platform: to,
-      isCurrent: true,
     );
+    final bool earlierKeyPending = await _retryUnfinishedRoots(provenance, to);
+    if (p.equals(from.path, to.path)) {
+      keyPending = earlierKeyPending || provenance.hasConfiguredRoot;
+      return;
+    }
+    final (:ConfirmedDataRoot? root, :bool undecided) = await provenance
+        .confirm(support: from, platform: to, isCurrent: true);
     if (root == null) {
       final List<String> left = await platformFixedLeftovers(
         support: from,
         platform: to,
       );
+      keyPending =
+          earlierKeyPending ||
+          ((undecided || !registered) &&
+              _anyIn(left, AppStorageArea.browserExtensionCrxKey));
       if (left.isNotEmpty) {
-        _startupReport =
-            'data root not confirmed as used here, not imported: '
-            '${left.join(', ')}';
+        _addStartupReport(
+          'data root not confirmed as used here, not imported: '
+          '${left.join(', ')}',
+        );
       }
       return;
     }
     final PlatformFixedRestoreReport report = await restorePlatformFixedEntries(
       root,
     );
-    if (!report.isEmpty) _startupReport = '$report';
-    _startupUnmergedSecrets = report.unmergedSecrets;
+    keyPending = earlierKeyPending || report.signingKeyPending;
+    if (!report.isEmpty) _addStartupReport('$report');
+    _startupUnmergedSecrets = <String>[
+      ..._startupUnmergedSecrets,
+      ...report.unmergedSecrets,
+    ];
   } catch (e) {
-    _startupReport = 'skipped: $e';
+    _addStartupReport('skipped: $e');
+  } finally {
+    _signingKeyPending = keyPending;
   }
 }
+
+/// 迁走时没移成的旧数据根再试一次，这次成了就撤销登记。返回签名私钥是不是还没处理成；盘没
+/// 接上的不算——那块盘可能再也不会接上，不能一直不许签名。
+Future<bool> _retryUnfinishedRoots(
+  DataRootProvenance provenance,
+  Directory to,
+) async {
+  bool keyPending = false;
+  for (final String path in provenance.unfinishedSupportRoots) {
+    final Directory support = Directory(path);
+    if (!await support.exists().timeout(
+      const Duration(seconds: 2),
+      onTimeout: () => false,
+    )) {
+      continue;
+    }
+    final (:ConfirmedDataRoot? root, :bool undecided) = await provenance
+        .confirm(support: support, platform: to, isCurrent: false);
+    if (undecided) keyPending = true;
+    if (root == null) continue;
+    final PlatformFixedRestoreReport report = await restorePlatformFixedEntries(
+      root,
+    );
+    if (report.signingKeyPending) keyPending = true;
+    if (!report.isEmpty) _addStartupReport('$report');
+    _startupUnmergedSecrets = <String>[
+      ..._startupUnmergedSecrets,
+      ...report.unmergedSecrets,
+    ];
+    if (report.failures.isEmpty) {
+      await provenance.release(
+        path,
+        keepListed: _anyIn(
+          await platformFixedLeftovers(support: support, platform: to),
+          AppStorageArea.secureStorage,
+        ),
+      );
+    }
+  }
+  return keyPending;
+}
+
+bool _anyIn(List<String> paths, AppStorageArea area) =>
+    paths.any((String path) => platformFixedAreaOf(p.basename(path)) == area);
+
+void _addStartupReport(String text) =>
+    _startupReport = _startupReport == null ? text : '$_startupReport\n$text';
+
+bool _signingKeyPending = false;
+
+/// 数据根里还有（或可能有）旧的扩展签名私钥，这次启动没能处理成，下次再试。这期间不许新生成
+/// 一把（`writeBrowserExtensionCrx`）：新的一旦占了现用位置，旧钥就只能靠边放，扩展 ID 永久
+/// 改变。
+bool get extensionSigningKeyPending => _signingKeyPending;
 
 String? _startupReport;
 List<String> _startupUnmergedSecrets = const <String>[];
@@ -115,6 +187,9 @@ class PlatformFixedRestoreReport {
 
   /// 已经确认平台目录有完整一份之后删掉的，`删掉的 (留着的那份)`。
   final List<String> removed = <String>[];
+
+  /// 签名私钥这次没处理成，下次启动再试；见 [extensionSigningKeyPending]。
+  bool signingKeyPending = false;
 
   /// 签名私钥、加密存储怎么处理的，以及哪些其实是同一份。不含任何密码、键名。
   final List<String> notes = <String>[];
@@ -169,6 +244,10 @@ enum PlatformFixedRestoreStep {
   deleteSource,
 }
 
+/// 误搬走的扩展副本已经安排过重建（平台偏好，bool）。
+@visibleForTesting
+const String browserExtensionRebuiltPrefKey = 'browser_extension_rebuilt';
+
 /// 能重新生成 / 重新下载的：不从数据根导入。扩展代码、运行时 DLL、安装包是可执行的，而数据根
 /// 是用户能随便改、能拷来拷去的目录；重新生成的一定是这一版自己的。
 bool _isRegenerable(AppStorageArea area) => switch (area.lifecycle) {
@@ -217,8 +296,10 @@ class _PlatformFixedRestore {
       await _clearStaging();
     } on FileSystemException catch (e) {
       report.failures.add('${from.path}: $e');
+      report.signingKeyPending = true;
       return report;
     }
+    final List<String> extensionCopies = <String>[];
     // 私钥先归位：.crx 与扩展副本都从属于它。
     bool isKey((FileSystemEntity, AppStorageArea) e) =>
         e.$2 == AppStorageArea.browserExtensionCrxKey;
@@ -232,7 +313,7 @@ class _PlatformFixedRestore {
         if (_isRegenerable(area)) {
           report.skipped.add(entity.path);
           if (area == AppStorageArea.browserExtension && entity is Directory) {
-            await _scheduleExtensionRebuild(target);
+            extensionCopies.add(target);
           }
           continue;
         }
@@ -260,14 +341,37 @@ class _PlatformFixedRestore {
         if (area == AppStorageArea.secureStorage) {
           report.unmergedSecrets.add(entity.path);
         }
+        if (area == AppStorageArea.browserExtensionCrxKey) {
+          report.signingKeyPending = true;
+        }
       }
     }
+    await _rebuildExtensionsOnce(extensionCopies);
     try {
       await _clearStaging();
     } on FileSystemException catch (e) {
       debugPrint('PlatformFixedRestore: staging not removed: $e');
     }
     return report;
+  }
+
+  /// 给 [targets]（平台目录里扩展副本该在的位置）安排重建。私钥还没处理成时不安排：副本和
+  /// `.crx` 占位一出现，刷新就要签名。整件事一辈子只做一次：数据根里的旧副本不删，用户之后
+  /// 自己删掉平台目录里的扩展，就不能每次启动又给他建回来。
+  Future<void> _rebuildExtensionsOnce(List<String> targets) async {
+    if (targets.isEmpty || report.signingKeyPending) return;
+    final SharedPreferences prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool(browserExtensionRebuiltPrefKey) ?? false) return;
+    try {
+      for (final String target in targets) {
+        await _scheduleExtensionRebuild(target);
+      }
+      if (!await prefs.setBool(browserExtensionRebuiltPrefKey, true)) {
+        report.failures.add('cannot record the browser extension rebuild');
+      }
+    } on FileSystemException catch (e) {
+      report.failures.add('browser extension rebuild: $e');
+    }
   }
 
   /// 旧版把扩展副本搬走了、平台目录里没有：浏览器还按平台目录的绝对路径记着它。不搬回那份
@@ -362,8 +466,8 @@ class _PlatformFixedRestore {
   ///   （[ConfirmedDataRoot.archivePasswordsForgotten]）——那时数据根所在的盘可能没接上；
   /// - 隐私锁输错口令的冷却记录（[MediaLockThrottle.storageKey]）：**不从旧文件带回来**。
   ///   隐私锁本身不在这里——有没有上锁、口令摘要都在数据库里，这个文件怎么合并都不会让锁
-  ///   失效。带回旧的冷却记录反而可能把人锁在外面：在用的那份没有它，就是没输错过、或者
-  ///   输对后清零了，旧记录已经作废；而记录一旦读不懂，锁会按「一直在冷却」处理，Windows
+  ///   失效。带回旧的冷却记录反而可能把人锁在外面：在用的那份没有它（或整个文件都
+  ///   还没有），就是误搬之后没输错过、或者输对后清零了，旧记录已经作废；而记录一旦读不懂，锁会按「一直在冷却」处理，Windows
   ///   上又没有系统验证可走，口令正确也进不去。不带回来至多少等一轮（最长一小时）冷却，口令
   ///   照样要输对。在用的那份里有冷却就原样保留，合并不能拿来跳过正在进行的冷却；
   /// - 音乐 / 追踪插件的数据密钥在 Windows 上不存这里（`music_plugin_vault_key.dart`）。
@@ -399,13 +503,14 @@ class _PlatformFixedRestore {
     bool forgotten(String key) =>
         root.archivePasswordsForgotten &&
         key.startsWith(archivePasswordKeyPrefix);
-    if (liveBytes == null && !old.keys.any(forgotten)) {
+    bool dropped(String key) =>
+        key == MediaLockThrottle.storageKey || forgotten(key);
+    if (liveBytes == null && !old.keys.any(dropped)) {
       return _place(stray, target);
     }
     final Map<String, String> merged = <String, String>{
       for (final MapEntry<String, String> e in old.entries)
-        if (e.key != MediaLockThrottle.storageKey && !forgotten(e.key))
-          e.key: e.value,
+        if (!dropped(e.key)) e.key: e.value,
       ...current,
     };
     if (merged.length > current.length) {
@@ -429,9 +534,9 @@ class _PlatformFixedRestore {
       }
     }
     if (await _typeOf(target) == FileSystemEntityType.notFound) {
-      // 里面全是用户已经要求忘记的：没有要留的，直接删。
+      // 里面只有不带回来的（作废的冷却记录、用户已经要求忘记的密码）：直接删。
       await stray.delete();
-      report.removed.add('${stray.path} (forgotten passwords only)');
+      report.removed.add('${stray.path} (nothing in it to carry over)');
       return;
     }
     await _deleteSource(stray, keeper: target);

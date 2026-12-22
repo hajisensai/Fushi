@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/lookup/browser_extension_crx.dart';
 import 'package:fushi/src/lookup/browser_extension_installer.dart';
 import 'package:fushi/src/media/import/archive_password_prompt.dart';
 import 'package:fushi/src/storage/app_paths.dart';
@@ -236,9 +237,12 @@ void main() {
 
     test('解析出的位置与偏好里写的不是同一个目录：不认', () async {
       await setDataRoot(p.join(tmp.path, 'elsewhere'));
-      final ConfirmedDataRoot? root = await (await DataRootProvenance.load())
-          .confirm(support: pickedSupport, platform: platform, isCurrent: true);
-      expect(root, isNull);
+      final result = await (await DataRootProvenance.load()).confirm(
+        support: pickedSupport,
+        platform: platform,
+        isCurrent: true,
+      );
+      expect(result, (root: null, undecided: false));
     });
 
     test('标记不随数据根搬走；迁走、处理完后撤销登记，再选它只列出', () async {
@@ -327,6 +331,164 @@ void main() {
       at(platform, 'browser_extension_crx.key').readAsStringSync(),
       _foreign['browser_extension_crx.key'],
     );
+  });
+
+  group('签名私钥这次没处理成', () {
+    const String keyName = 'browser_extension_crx.key';
+    const BrowserExtensionServerConfig config = BrowserExtensionServerConfig(
+      host: '127.0.0.1',
+      port: 19633,
+      token: 't',
+    );
+    Directory copy() =>
+        Directory(p.join(platform.path, 'fushi-browser-extension'));
+    File crx() => at(platform, 'fushi-browser-extension.crx');
+    void expectOldKeyInUse() =>
+        expect(at(platform, keyName).readAsStringSync(), _foreign[keyName]);
+
+    /// 占住数据根里的旧钥匙，改名会报 32（正被使用）。
+    Future<void> whileKeyIsHeld(Future<void> Function() body) async {
+      final RandomAccessFile held = await at(pickedSupport, keyName).open();
+      try {
+        await body();
+      } finally {
+        await held.close();
+      }
+    }
+
+    test('不安排扩展重建，刷新也不生成新钥匙；下次启动旧钥归位', () async {
+      writeAll(pickedSupport, _foreign);
+      await whileKeyIsHeld(() async {
+        await upgradeOn(pickedSupport);
+        expect(extensionSigningKeyPending, isTrue);
+        expect(copy().existsSync(), isFalse);
+        expect(crx().existsSync(), isFalse);
+        await refreshBundledBrowserExtensionIfStale(serverConfig: config);
+        expect(at(platform, keyName).existsSync(), isFalse);
+      });
+      await restorePlatformFixedEntriesAtStartup();
+      expect(extensionSigningKeyPending, isFalse);
+      await refreshBundledBrowserExtensionIfStale(serverConfig: config);
+      expectOldKeyInUse();
+      expect(crx().lengthSync(), greaterThan(1000));
+    });
+
+    test('平台目录那把是坏的、已经挪开，旧钥却没归位：同样不生成', () async {
+      writeAll(pickedSupport, _foreign);
+      writeAll(platform, <String, String>{keyName: 'half'});
+      await whileKeyIsHeld(() async {
+        await upgradeOn(pickedSupport);
+        expect(copy().existsSync(), isFalse);
+      });
+      await restorePlatformFixedEntriesAtStartup();
+      expectOldKeyInUse();
+    });
+
+    test('平台目录已有扩展与 .crx：副本照常更新，.crx 等旧钥归位后补打', () async {
+      writeAll(pickedSupport, _foreign);
+      writeAll(platform, <String, String>{
+        'fushi-browser-extension/manifest.json': 'stale',
+        'fushi-browser-extension.crx': 'signed before',
+      });
+      await whileKeyIsHeld(() async {
+        await upgradeOn(pickedSupport);
+        await refreshBundledBrowserExtensionIfStale(serverConfig: config);
+        expect(at(platform, keyName).existsSync(), isFalse);
+        expect(crx().readAsStringSync(), 'signed before');
+        await expectLater(
+          prepareBundledBrowserExtension(serverConfig: config),
+          throwsA(isA<BrowserExtensionSigningKeyPending>()),
+        );
+      });
+      // 文件时间的精度可能只有 2 秒（FAT）。
+      crx().setLastModifiedSync(
+        DateTime.now().subtract(const Duration(minutes: 1)),
+      );
+      await restorePlatformFixedEntriesAtStartup();
+      await refreshBundledBrowserExtensionIfStale(serverConfig: config);
+      expectOldKeyInUse();
+      expect(crx().lengthSync(), greaterThan(1000));
+    });
+
+    test('迁走那次没移成：旧根留着登记，之后启动再试，成了才撤销', () async {
+      writeAll(pickedSupport, <String, String>{'fushi.db': 'db'});
+      picked.documentsRoot.createSync();
+      await upgradeOn(pickedSupport);
+      writeAll(pickedSupport, <String, String>{keyName: _foreign[keyName]!});
+      await whileKeyIsHeld(() async {
+        await migrate((picked.documentsRoot, pickedSupport), home());
+        await restorePlatformFixedEntriesAtStartup();
+        expect(extensionSigningKeyPending, isTrue);
+      });
+      await restorePlatformFixedEntriesAtStartup();
+      expect(extensionSigningKeyPending, isFalse);
+      expectOldKeyInUse();
+      expect((await DataRootProvenance.load()).knownSupportRoots, isEmpty);
+    });
+  }, skip: Platform.isWindows ? false : '靠 Windows 的打开独占造失败');
+
+  test('标记这次写不成：不登记、不算做完，下次再来；其间新选的目录仍不认', () async {
+    writeAll(pickedSupport, _foreign);
+    // 标记的位置被一个目录占着：写不进去。
+    final Directory blocker = Directory(p.join(pickedSupport.path, marker))
+      ..createSync();
+    await upgradeOn(pickedSupport);
+    expect(prefs.getBool(DataRootProvenance.legacyRegisteredPrefKey), isNull);
+    expect((await DataRootProvenance.load()).knownSupportRoots, isEmpty);
+    expect(snapshot(platform), isEmpty);
+    expect(extensionSigningKeyPending, isTrue);
+
+    final Directory other = Directory(p.join(tmp.path, 'other', 'support'));
+    writeAll(other, _foreign);
+    final DataRootProvenance provenance = await DataRootProvenance.load();
+    final Map<String, Object> before = <String, Object>{
+      for (final String k in prefs.getKeys()) k: prefs.get(k)!,
+    };
+    await provenance.adopt(other.path);
+    await setDataRoot(p.dirname(other.path));
+    await expectNothingImported();
+    expect(prefs.getBool(DataRootProvenance.legacyRegisteredPrefKey), isTrue);
+
+    // 没换目录、标记写得进去了：补上。
+    SharedPreferences.setMockInitialValues(before);
+    prefs = await SharedPreferences.getInstance();
+    blocker.deleteSync();
+    await restorePlatformFixedEntriesAtStartup();
+    expect(at(platform, 'browser_extension_crx.key').existsSync(), isTrue);
+  });
+
+  test('用户自己删掉平台目录里的扩展：不会每次启动又建回来', () async {
+    writeAll(pickedSupport, _foreign);
+    await upgradeOn(pickedSupport);
+    final Directory copy = Directory(
+      p.join(platform.path, 'fushi-browser-extension'),
+    );
+    expect(copy.existsSync(), isTrue);
+    copy.deleteSync(recursive: true);
+    at(platform, 'fushi-browser-extension.crx').deleteSync();
+    await restorePlatformFixedEntriesAtStartup();
+    expect(copy.existsSync(), isFalse);
+    expect(at(platform, 'fushi-browser-extension.crx').existsSync(), isFalse);
+  });
+
+  test('忘记全部密码：恢复途中被杀留下的暂存文件也清掉，清不掉就说出来', () async {
+    final Directory staging = Directory(
+      p.join(platform.path, 'platform_fixed_restore'),
+    );
+    writeAll(staging, <String, String>{_secrets: 'half written'});
+    final RandomAccessFile held = await at(staging, _secrets).open();
+    ({int cleared, List<String> kept}) result;
+    try {
+      result = await forgetAllArchivePasswords(vault: _EmptyVault());
+      if (Platform.isWindows) {
+        expect(result.kept, <String>[at(staging, _secrets).path]);
+      }
+    } finally {
+      await held.close();
+    }
+    result = await forgetAllArchivePasswords(vault: _EmptyVault());
+    expect(result.kept, isEmpty);
+    expect(staging.existsSync(), isFalse);
   });
 
   test('忘记全部密码：没合并回来的旧文件一并清掉，解不开的说出位置', () async {

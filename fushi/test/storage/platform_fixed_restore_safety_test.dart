@@ -28,6 +28,8 @@ void main() {
   late Directory platform;
 
   setUp(() {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    SharedPreferences.setMockInitialValues(<String, Object>{});
     tmp = Directory.systemTemp.createTempSync('fushi_restore_safe_');
     support = Directory(p.join(tmp.path, 'root', 'support'))
       ..createSync(recursive: true);
@@ -493,6 +495,25 @@ void main() {
         'b': '2',
         'c': '3',
       });
+    });
+
+    test('现用文件还没有：冷却记录同样不带回来，其余照搬', () async {
+      const String throttle = MediaLockThrottle.storageKey;
+      platform.createSync();
+      seal(support, <String, String>{throttle: 'stale', 'a': '1'});
+      await restorePlatformFixedEntries(
+        ConfirmedDataRoot.forTesting(support: support, platform: platform),
+      );
+      expect(open(at(platform, _secrets)), <String, String>{'a': '1'});
+      expect(support.listSync(), isEmpty);
+
+      at(platform, _secrets).deleteSync();
+      seal(support, <String, String>{throttle: 'stale'});
+      await restorePlatformFixedEntries(
+        ConfirmedDataRoot.forTesting(support: support, platform: platform),
+      );
+      expect(at(platform, _secrets).existsSync(), isFalse);
+      expect(support.listSync(), isEmpty);
     });
 
     test('旧的解不开：两边都原样保留；平台目录没有也不放进去（插件会删掉它）', () async {
