@@ -569,13 +569,10 @@ class AppMangaRenderBackend implements MangaRenderBackend {
       }
       // worker 起不来 / 中途退出：整批没出的片段都是这一句的失败（不悄悄漏掉）。
       _batchFailures[key] = switch (failure) {
-        IrodoriBatchFailure.notInstalled => const MangaLineFailure(
-          'tts_notConfigured',
-          'notInstalled',
-        ),
-        final IrodoriBatchFailure f => MangaLineFailure(
-          'tts_serverError',
-          f.name,
+        // 与声音包逐句合成同一份映射（没装 / 中途退出 / 一直没就绪 = 本机服务不可用，
+        // BUG-6286）。
+        final IrodoriBatchFailure f => _ttsLineFailure(
+          irodoriBatchFailureAsTts(f),
         ),
         // 异常原文只进 worker 日志尾（可能带文本片段），账本只记错误码。
         null => MangaLineFailure(
@@ -585,6 +582,10 @@ class AppMangaRenderBackend implements MangaRenderBackend {
       };
     }
   }
+
+  /// 合成失败记成这一句的失败（账本码 `tts_<码>`）。
+  static MangaLineFailure _ttsLineFailure(TtsFailure failure) =>
+      MangaLineFailure('tts_${failure.code.name}', failure.detail);
 
   /// 释放引擎实例（任务结束时调用）。
   Future<void> dispose() async {
