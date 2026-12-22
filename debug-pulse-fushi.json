@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "generatedAt": "2026-12-22T10:17:37Z",
+ "generatedAt": "2026-12-22T10:32:18Z",
  "repo": "hajisensai/Fushi",
  "develop": {
-  "sha": "2be73b8c4f1fd69426ceaef7fbcafdcdbdeb925f",
-  "seq": 38544
+  "sha": "8122105a8d91cd69ce514320862d9af441142808",
+  "seq": 38619
  },
  "builds": [
   {
@@ -154,7 +154,33 @@
    }
   }
  ],
- "pending": null,
+ "pending": {
+  "headSha": "8122105a8d91cd69ce514320862d9af441142808",
+  "headSeq": 38619,
+  "prs": [
+   5478
+  ],
+  "direct": [],
+  "truncated": false,
+  "platforms": {
+   "android": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51033744055"
+   },
+   "windows": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51033744066"
+   },
+   "macos": {
+    "state": "building",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51033744066"
+   },
+   "ios": {
+    "state": "queued",
+    "url": "https://github.com/hajisensai/Fushi/actions/runs/51033744066"
+   }
+  }
+ },
  "prs": {
   "5463": {
    "number": 5463,
@@ -181,6 +207,15 @@
    "mergedAt": "2026-12-21T12:52:55Z",
    "additions": 464,
    "deletions": 104,
+   "labels": []
+  },
+  "5478": {
+   "number": 5478,
+   "title": "集成反馈与拍板：可选 Bangumi、按需阅读、媒体与复习、查词和稳定性修复",
+   "author": "hajisensai",
+   "mergedAt": "2026-12-22T10:26:02Z",
+   "additions": 8228,
+   "deletions": 784,
    "labels": []
   },
   "5480": {
