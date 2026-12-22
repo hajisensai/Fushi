@@ -857,6 +857,9 @@ class LibraryCtlShelf {
   ) => <String, Object?>{
     'id': b.id,
     'label': b.label,
+    // v188：阅读器里给书签起的标题 / 写的备注（没有不输出；label 仍是自动标题 / 批注）。
+    if (b.customTitle != null) 'title': b.customTitle,
+    if (b.note != null) 'note': b.note,
     if (format == BookFormat.epub) ...<String, Object?>{
       'chapter': b.sectionIndex + 1,
       'progress': (b.normCharOffset * 100 / kLibraryCtlBookmarkFractionScale)
@@ -975,7 +978,9 @@ class LibraryCtlShelf {
     final BookmarkRow? row = await (_db.select(
       _db.bookmarks,
     )..where(($BookmarksTable t) => t.id.equals(id))).getSingleOrNull();
+    // 加完之后用户编辑过标题 / 备注：撤销「加书签」不能连用户写的内容一起删。
     if (row == null ||
+        row.textEditedAt != 0 ||
         row.label != expected['label'] ||
         row.createdAt != expected['createdAt'] ||
         row.sectionIndex + 1 != (expected['chapter'] ?? expected['page'])) {

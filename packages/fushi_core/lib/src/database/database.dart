@@ -54,6 +54,7 @@ import 'migrations/v183/segment.dart' show V183UpgradeBusyException;
 import 'migrations/v184_release_payload.dart';
 import 'migrations/v185/runner.dart';
 import 'migrations/v187/runner.dart';
+import 'migrations/v188/runner.dart';
 import 'stat_calendar.dart';
 import 'media_source_util.dart'
     show
@@ -4334,6 +4335,15 @@ base class FushiDatabase extends _$FushiDatabase
           host: hostContext,
           columnExists: _columnExists,
           tableExists: _tableExists,
+        );
+      }
+      if (due(188)) {
+        // v188：尚未发版的持久化变化的唯一台阶——书签的用户标题 / 备注 / 编辑戳三列
+        // （反馈 8li6TW_S6h，段 1）。见 migrations/v188/runner.dart；各段可重跑。
+        await runV188Upgrade(
+          db: this,
+          migrator: m,
+          columnExists: _columnExists,
         );
       }
       // 阶梯收尾（F8）：已声明索引按当前形状建齐、旧定义按声明重建。索引的唯一来源

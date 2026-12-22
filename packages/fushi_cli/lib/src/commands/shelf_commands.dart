@@ -505,8 +505,13 @@ String _renderBookmarks(Object? data) {
   if (rows.isEmpty) return '（没有书签）';
   return <String>[
     for (final Object? row in rows)
-      if (row is Map)
-        '#${row['id']} ${_bookmarkPosition(row)}  ${row['label']}',
+      if (row is Map) ...<String>[
+        '#${row['id']} ${_bookmarkPosition(row)}  '
+            '${row['title'] ?? row['label']}',
+        if (row['note'] is String)
+          for (final String line in (row['note'] as String).split('\n'))
+            '    $line',
+      ],
   ].join('\n');
 }
 

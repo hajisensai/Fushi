@@ -235,6 +235,18 @@ class Bookmarks extends Table {
   /// v127：在线漫画书签所在章的稳定键（`MangaChapterStates.chapterKey`，Mihon 下是
   /// 章 url）。章下标会随源更新漂移，按键找章；本地卷 / EPUB / PDF 为 null。
   TextColumn get chapterKey => text().nullable()();
+
+  /// v188：用户给书签起的标题。NULL = 没起过，各处按 [label] / 章名显示自动标题。
+  /// 不覆写 [label]：它是加书签时的自动标题，也是正文批注的载体（`✎ 批注\n「原文」`，
+  /// 见 app 端 `isReaderAnnotation`），用户标题混进去两者就分不清了。
+  TextColumn get customTitle => text().nullable()();
+
+  /// v188：用户给书签写的备注（可多行）。NULL = 没有。
+  TextColumn get note => text().nullable()();
+
+  /// v188：[customTitle] / [note] 这一组的 LWW 戳（epoch 毫秒）。0 = 从没编辑过；带戳的
+  /// NULL = 编辑过又清空。备份合并按它取较新的一组；书签身份（位置 + [createdAt]）不含它。
+  IntColumn get textEditedAt => integer().withDefault(const Constant(0))();
 }
 
 // ── reading_statistics ──────────────────────────────────────────────
