@@ -36,7 +36,6 @@ import 'package:fushi/src/ops/ctl_library_manage_routes.dart';
 import 'package:fushi/src/ops/ctl_library_scrape_routes.dart';
 import 'package:fushi/src/ops/ctl_manga_ocr_routes.dart';
 import 'package:fushi/src/ops/ctl_reader_routes.dart';
-import 'package:fushi/src/ops/ctl_write_outcome.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 

@@ -35,7 +35,6 @@ import 'package:fushi/src/ops/ctl_video_support.dart';
 import 'package:fushi/src/ops/ctl_video_subtitle_fetch_routes.dart';
 import 'package:fushi/src/ops/ctl_video_subtitle_fill_routes.dart';
 import 'package:fushi/src/ops/ctl_video_subtitle_routes.dart';
-import 'package:fushi/src/ops/ctl_write_outcome.dart';
 import 'package:fushi/src/ops/op_context.dart';
 
 /// video 域控制通道路由（刮削；CLI 侧命令见 `packages/fushi_cli/lib/src/commands/video_commands.dart`）。
