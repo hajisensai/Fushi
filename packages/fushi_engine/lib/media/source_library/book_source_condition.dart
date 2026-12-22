@@ -66,17 +66,7 @@ Future<Map<String, BookSourceCondition>> loadBookSourceConditions(
       (String path) =>
           FileSystemEntity.typeSync(path) != FileSystemEntityType.notFound;
   final List<BookSourceRow> rows = await loadBookSourceRows(db);
-  final $EpubBooksTable books = db.epubBooks;
-  final Set<String> indexedManga =
-      (await (db.selectOnly(books)
-                ..addColumns(<Expression<Object>>[books.bookKey])
-                ..where(
-                  books.sourceMetadata.equals(kRemoteMangaIndexMetadata) &
-                      books.format.equals(BookFormat.manga.dbValue),
-                ))
-              .map((TypedResult row) => row.read(books.bookKey)!)
-              .get())
-          .toSet();
+  final Set<String> placeholders = await db.mangaIndexPlaceholderUids();
   final Map<int, MediaSourceRow> sources = <int, MediaSourceRow>{
     for (final MediaSourceRow s in await db.select(db.mediaSources).get())
       s.id: s,
@@ -124,13 +114,24 @@ Future<Map<String, BookSourceCondition>> loadBookSourceConditions(
         : BookUnavailableReason.originalMissing;
   }
 
+  // 打开时会自己向来源现取的漫画卷不是「不可用」：没下载过的占位行，以及「仅索引」来源
+  // 下载过、内容又丢了的卷（重扫不会重建它，首开才下载）。原件不在来源里了照常报。
+  bool fetchedOnOpen(BookSourceRow row) {
+    final MediaSourceRow? source = sources[row.sourceId];
+    return source != null &&
+        row.format == BookFormat.manga.dbValue &&
+        mangaContentFetchedOnOpen(
+          sourceMetadata: placeholders.contains(row.uid)
+              ? kRemoteMangaIndexMetadata
+              : null,
+          transport: source.transport,
+          sourceConfigJson: source.configJson,
+        );
+  }
+
   final Map<String, BookSourceCondition> result =
       <String, BookSourceCondition>{};
   for (final BookSourceRow row in rows) {
-    if (indexedManga.contains(row.bookKey) &&
-        reasonFor(row) == BookUnavailableReason.needsRescan) {
-      continue;
-    }
     final bool intact = await bookManagedContentIntact(
       format: row.format,
       extractDir: row.extractDir,
@@ -144,9 +145,14 @@ Future<Map<String, BookSourceCondition>> loadBookSourceConditions(
         changedSourceId = e.sourceId;
       }
     }
-    if (intact && changedSourceId == null) continue;
+    BookUnavailableReason? unavailable = intact ? null : reasonFor(row);
+    if (unavailable == BookUnavailableReason.needsRescan &&
+        fetchedOnOpen(row)) {
+      unavailable = null;
+    }
+    if (unavailable == null && changedSourceId == null) continue;
     result[row.bookKey] = BookSourceCondition(
-      unavailable: intact ? null : reasonFor(row),
+      unavailable: unavailable,
       changedSourceId: changedSourceId,
     );
   }

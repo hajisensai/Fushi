@@ -210,6 +210,46 @@ void main() {
     await verify();
   });
 
+  test('网络漫画索引占位行：来源在本机有对应行才搬，没有就不落打不开的空壳', () async {
+    final Directory dir = await Directory.systemTemp.createTemp('srcmap_idx_');
+    addTearDown(() => cleanupTempDir(dir));
+    final FushiDatabase src = FushiDatabase(dir.path);
+    final int shared = await src.insertMediaSource(
+      source('manga', '/shared', transport: 'sftp'),
+    );
+    final int gone = await src.insertMediaSource(
+      source('manga', '/gone', transport: 'sftp'),
+    );
+    for (final (String key, int id) in <(String, int)>[
+      ('idx-shared', shared),
+      ('idx-gone', gone),
+    ]) {
+      await insertBook(src, key, sourceId: id);
+      await (src.update(
+        src.epubBooks,
+      )..where((t) => t.bookKey.equals(key))).write(
+        const EpubBooksCompanion(
+          format: Value('manga'),
+          sourceMetadata: Value(kRemoteMangaIndexMetadata),
+        ),
+      );
+    }
+    await insertBook(src, 'plain-gone', sourceId: gone);
+    await src.close();
+
+    final FushiDatabase target = FushiDatabase.forTesting(
+      NativeDatabase.memory(),
+    );
+    addTearDown(target.close);
+    final int mine = await target.insertMediaSource(
+      source('manga', '/shared', transport: 'sftp'),
+    );
+    await attachAndMerge(target, p.join(dir.path, 'fushi.db'));
+    expect(await bookSource(target, 'idx-shared'), mine);
+    expect(await target.getEpubBook('idx-gone'), isNull);
+    expect(await bookSource(target, 'plain-gone'), isNull);
+  });
+
   test('本机已有作品私密时钟行（用户表过态）时不改写', () async {
     final String srcDbPath = await buildSrcDb();
     final FushiDatabase target = FushiDatabase.forTesting(
