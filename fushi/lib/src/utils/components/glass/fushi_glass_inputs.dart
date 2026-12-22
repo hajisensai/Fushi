@@ -249,6 +249,43 @@ class FushiOutlinedFieldBorder extends OutlineInputBorder {
   );
 }
 
+/// 「外面的容器画底框」的输入框标记（`FushiTextFieldVariant.embedded`）：字段自己
+/// 不画底色、描边、指示线与聚焦环，只留内边距和尾部辅助钮——底框、聚焦态由外层容器
+/// 统一给（笔记编辑页的 `SrsFieldWell`）。两套设计系统与墨水屏同一含义。
+class FushiEmbeddedFieldBorder extends InputBorder {
+  const FushiEmbeddedFieldBorder() : super(borderSide: BorderSide.none);
+
+  @override
+  FushiEmbeddedFieldBorder copyWith({BorderSide? borderSide}) => this;
+
+  @override
+  bool get isOutline => false;
+
+  @override
+  EdgeInsetsGeometry get dimensions => EdgeInsets.zero;
+
+  @override
+  FushiEmbeddedFieldBorder scale(double t) => this;
+
+  @override
+  Path getInnerPath(Rect rect, {TextDirection? textDirection}) =>
+      Path()..addRect(rect);
+
+  @override
+  Path getOuterPath(Rect rect, {TextDirection? textDirection}) =>
+      Path()..addRect(rect);
+
+  @override
+  void paint(
+    Canvas canvas,
+    Rect rect, {
+    double? gapStart,
+    double gapExtent = 0,
+    double gapPercentage = 0,
+    TextDirection? textDirection,
+  }) {}
+}
+
 /// M3E 文本框状态层：悬停在填充色上叠 8% onSurface（M3 hover state layer）。
 const double kFushiFieldHoverStateOpacity = 0.08;
 
@@ -264,6 +301,18 @@ InputDecoration? fushiMd3FieldDecoration(
   BuildContext context,
   InputDecoration? decoration,
 ) {
+  final InputBorder? embedded = decoration?.border;
+  if (decoration != null && embedded is FushiEmbeddedFieldBorder) {
+    return decoration.copyWith(
+      filled: false,
+      hoverColor: Colors.transparent,
+      enabledBorder: embedded,
+      disabledBorder: embedded,
+      focusedBorder: embedded,
+      errorBorder: embedded,
+      focusedErrorBorder: embedded,
+    );
+  }
   if (decoration == null || isEinkTheme(context)) return decoration;
   final InputBorder? border = decoration.border;
   if (border == InputBorder.none) return decoration;
@@ -1636,15 +1685,17 @@ class _GlassTextFieldViewState extends State<_GlassTextFieldView>
       ),
       child: child,
     );
-    Widget shell = buildShell(
-      capsule
-          ? Align(
-              alignment: AlignmentDirectional.centerStart,
-              heightFactor: 1,
-              child: row,
-            )
-          : row,
-    );
+    Widget shell = decoration.border is FushiEmbeddedFieldBorder
+        ? Padding(padding: padding, child: row)
+        : buildShell(
+            capsule
+                ? Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    heightFactor: 1,
+                    child: row,
+                  )
+                : row,
+          );
     if (decoration.constraints != null) {
       shell = ConstrainedBox(
         constraints: decoration.constraints!,

@@ -25,6 +25,7 @@ import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../helpers/memory_prefs.dart';
 import '../helpers/test_platform_services.dart';
 import 'srs_test_support.dart';
 
@@ -72,12 +73,17 @@ void main() {
   driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   setUp(() => LocaleSettings.setLocale(AppLocale.zhCn));
 
-  for (final (String name, Size size, bool apple, bool focus)
-      in <(String, Size, bool, bool)>[
-        ('phone-md3', const Size(412, 1800), false, true),
-        ('phone-apple', const Size(412, 1800), true, false),
-        ('phone-landscape-md3', const Size(915, 412), false, false),
-        ('desktop-md3', const Size(1280, 1100), false, true),
+  for (final (String name, Size size, bool apple, bool focus, bool dark)
+      in <(String, Size, bool, bool, bool)>[
+        ('phone-md3', const Size(412, 1800), false, true, false),
+        ('phone-md3-dark', const Size(412, 1800), false, true, true),
+        ('phone-apple', const Size(412, 1800), true, true, false),
+        ('phone-apple-dark', const Size(412, 1800), true, true, true),
+        ('phone-landscape-md3', const Size(915, 412), false, false, false),
+        ('desktop-md3', const Size(1280, 1500), false, true, false),
+        ('desktop-md3-dark', const Size(1280, 1500), false, true, true),
+        ('desktop-apple', const Size(1280, 1500), true, true, false),
+        ('desktop-apple-dark', const Size(1280, 1500), true, true, true),
       ]) {
     testWidgets('shot $name', (WidgetTester tester) async {
       await tester.runAsync(_loadFonts);
@@ -100,6 +106,8 @@ void main() {
         ),
       ))!;
 
+      final AppModel app = AppModel(testPlatformServices());
+      await ensureMemoryDictionaries(app, tester: tester);
       const double dpr = 2;
       tester.view.physicalSize = size * dpr;
       tester.view.devicePixelRatio = dpr;
@@ -108,9 +116,7 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: <Override>[
-            appProvider.overrideWith(
-              (Ref ref) => AppModel(testPlatformServices()),
-            ),
+            appProvider.overrideWith((Ref ref) => app),
             srsStoreProvider.overrideWith((Ref ref) async => store),
             srsMediaStoreProvider.overrideWith(
               (Ref ref) async => null as SrsMediaStore?,
@@ -135,8 +141,11 @@ void main() {
               theme: buildFushiThemeData(
                 scheme: ColorScheme.fromSeed(
                   seedColor: const Color(0xFF386A58),
+                  brightness: dark ? Brightness.dark : Brightness.light,
                 ),
-                textTheme: Typography.material2021().black,
+                textTheme: dark
+                    ? Typography.material2021().white
+                    : Typography.material2021().black,
                 glass: FushiGlassMaterial.off,
                 glassDesign: apple,
               ),
@@ -164,7 +173,9 @@ void main() {
         );
         await tester.ensureVisible(input);
         await tester.pump(const Duration(milliseconds: 300));
-        await tester.tap(input);
+        tester.widget<EditableText>(input).focusNode.requestFocus();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
         await tester.pump(const Duration(milliseconds: 300));
         final EditableText editable = tester.widget<EditableText>(input);
         editable.controller.selection = const TextSelection(
@@ -175,6 +186,7 @@ void main() {
         await tester.tap(
           find.byKey(const ValueKey<String>('srs-format-color-Sentence')),
         );
+        await tester.pump();
         await tester.pump(const Duration(milliseconds: 600));
       }
       // 图片解码要真异步。

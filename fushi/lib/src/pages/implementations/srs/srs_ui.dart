@@ -384,10 +384,17 @@ enum SrsPane { primary, secondary }
 /// [SrsAdaptiveSections] 的一块分区：窄窗按 [SrsAdaptiveSections.sections] 的
 /// 顺序单列排；宽窗按 [pane] 分进左（primary）/ 右（secondary）两栏。
 class SrsSection {
-  const SrsSection(this.child, {this.pane = SrsPane.primary});
+  const SrsSection(
+    this.child, {
+    this.pane = SrsPane.primary,
+    this.ownEntrance = false,
+  });
 
   final Widget child;
   final SrsPane pane;
+
+  /// 这块自己给里面的几张卡排错峰进场：外层不再包一遍（两层淡入上移会叠加）。
+  final bool ownEntrance;
 }
 
 /// SRS 表单类页面是否分成两栏：走全仓唯一的 MD3 window size class 断点
@@ -446,34 +453,36 @@ class SrsAdaptiveSections extends StatelessWidget {
       context,
       EdgeInsets.fromLTRB(left, top, right, tokens.spacing.section),
     );
-    Widget column(List<Widget> items, EdgeInsets insets, {Key? key}) =>
+    Widget column(List<SrsSection> items, EdgeInsets insets, {Key? key}) =>
         ListView.separated(
           key: key,
           padding: insets,
           itemCount: items.length,
           separatorBuilder: (BuildContext context, int index) =>
               SizedBox(height: tokens.spacing.gap * 1.5),
-          itemBuilder: fushiStaggeredItemBuilder(
-            (BuildContext context, int index) => items[index],
-          ),
+          itemBuilder: (BuildContext context, int index) =>
+              items[index].ownEntrance
+              ? items[index].child
+              : FushiStaggeredEntrance(index: index, child: items[index].child),
         );
     return LayoutBuilder(
       builder: (BuildContext context, BoxConstraints constraints) {
-        final List<Widget> primary = <Widget>[
+        final List<SrsSection> primary = <SrsSection>[
           for (final SrsSection s in sections)
-            if (s.pane == SrsPane.primary) s.child,
+            if (s.pane == SrsPane.primary) s,
         ];
-        final List<Widget> secondary = <Widget>[
+        final List<SrsSection> secondary = <SrsSection>[
           for (final SrsSection s in sections)
-            if (s.pane == SrsPane.secondary) s.child,
+            if (s.pane == SrsPane.secondary) s,
         ];
         if (!srsUsesTwoPane(constraints) ||
             primary.isEmpty ||
             secondary.isEmpty) {
           return FushiEntranceScope(
-            child: column(<Widget>[
-              for (final SrsSection s in sections) s.child,
-            ], padding(tokens.spacing.page, tokens.spacing.page)),
+            child: column(
+              sections,
+              padding(tokens.spacing.page, tokens.spacing.page),
+            ),
           );
         }
         final double half = tokens.spacing.gap * 0.75;
