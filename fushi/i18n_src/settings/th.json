@@ -190,6 +190,8 @@
   "settings_nsfw_blur_card_images_hint": "การ์ดที่สร้างจากหนังสือหรือมังงะ NSFW จะได้รูปปกหรือรูปหน้าที่เบลอแล้ว รูปที่เบลอคือสิ่งที่บันทึกในการ์ด จึงยกเลิก NSFW ภายหลังก็ไม่ทำให้การ์ดที่สร้างแล้วกลับมาเหมือนเดิม",
   "settings_nsfw_blur_covers": "เบลอปก NSFW",
   "settings_nsfw_blur_covers_hint": "ปกของผลงานที่ทำเครื่องหมาย NSFW (เมนูกดค้าง › NSFW; เกม: เนื้อหาสำหรับผู้ใหญ่) และทุกอย่างในคอลเลกชัน NSFW จะถูกเบลอในคลังและในการ์ด “ดูต่อ”",
+  "settings_number_input_edit": "Type a value",
+  "settings_number_input_range": "Enter a number from $min to $max",
   "settings_page_reset_all_default": "ทุกอย่างในหน้านี้เป็นค่าเริ่มต้นแล้ว",
   "settings_page_reset_confirm": "รีเซ็ต",
   "settings_page_reset_menu": "รีเซ็ตหน้าเป็นค่าเริ่มต้น",

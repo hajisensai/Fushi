@@ -177,10 +177,18 @@ extension _VideoJumpBack on _VideoFushiPageState {
 
   /// 步进反馈和跳转记录共用同一个显示出口。缓冲期间优先显示最新
   /// 跳转目标，不能用尚未追上目标的播放器位置覆盖它。
-  String? _videoJumpPositionLabel(VideoPlayerController? controller) {
+  ///
+  /// [withMilliseconds]：步进带小数秒时把位置写到毫秒，和实际跳转量对得上。
+  String? _videoJumpPositionLabel(
+    VideoPlayerController? controller, {
+    bool withMilliseconds = false,
+  }) {
     final int? position =
         controller?.resumePositionMs?.sinkMs ?? controller?.positionMs;
-    return position == null ? null : formatJumpHistoryTime(position);
+    if (position == null) return null;
+    return withMilliseconds
+        ? formatJumpHistoryTimeMs(position)
+        : formatJumpHistoryTime(position);
   }
 
   /// 打开「跳转记录」面板。[from] 取 controls 子树里的 context（全屏时面板要压在

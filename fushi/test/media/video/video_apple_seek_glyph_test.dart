@@ -50,6 +50,35 @@ void main() {
     expect(find.text('120'), findsOneWidget);
   });
 
+  testWidgets('a fractional step is written in full and stays in the box', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      const Directionality(
+        textDirection: TextDirection.ltr,
+        child: Center(
+          child: VideoAppleSeekGlyph(
+            forward: false,
+            seconds: 0.125,
+            size: 24,
+            color: Color(0xFFFFFFFF),
+            semanticLabel: '−0.125s',
+          ),
+        ),
+      ),
+    );
+    expect(tester.takeException(), isNull);
+    expect(
+      tester.getSize(find.byType(VideoAppleSeekGlyph)),
+      const Size(24, 24),
+    );
+    final Rect box = tester.getRect(find.byType(VideoAppleSeekGlyph));
+    final Rect text = tester.getRect(find.text('0.125'));
+    expect(text.left, greaterThanOrEqualTo(box.left - 0.01));
+    expect(text.right, lessThanOrEqualTo(box.right + 0.01));
+    expect(text.bottom, lessThanOrEqualTo(box.bottom + 0.01));
+  });
+
   testWidgets('seconds with an SF glyph draw no extra number', (
     WidgetTester tester,
   ) async {

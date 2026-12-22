@@ -190,6 +190,8 @@
   "settings_nsfw_blur_card_images_hint": "Las tarjetas creadas desde un libro o manga NSFW reciben una portada o imagen de página difuminada. Lo que se guarda en la tarjeta es la imagen difuminada, así que desactivar NSFW después no restaura las tarjetas ya creadas.",
   "settings_nsfw_blur_covers": "Difuminar portadas NSFW",
   "settings_nsfw_blur_covers_hint": "Las portadas de los títulos marcados como NSFW (menú de pulsación larga › NSFW; en juegos: Título para adultos) y de todo lo que esté en una colección NSFW se difuminan en la biblioteca y en las tarjetas de «Continuar».",
+  "settings_number_input_edit": "Type a value",
+  "settings_number_input_range": "Enter a number from $min to $max",
   "settings_page_reset_all_default": "Todo en esta página está en su valor predeterminado",
   "settings_page_reset_confirm": "Restablecer",
   "settings_page_reset_menu": "Restablecer la página a los valores predeterminados",

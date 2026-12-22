@@ -2126,8 +2126,8 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   /// 用户系统亮度永久留在拖动后的值（iOS 系统级亮度尤其要还原）。null=尚未取到。
   double? _enterBrightness;
 
-  int get _asbSeekMs => _asbConfig.seekSeconds * 1000;
-  int get _asbLongSeekMs => _asbConfig.longSeekSeconds * 1000;
+  int get _asbSeekMs => _asbConfig.seekMs;
+  int get _asbLongSeekMs => _asbConfig.longSeekMs;
   double get _speedStep => _asbConfig.speedStep;
 
   ColorScheme _videoChromeColorScheme(BuildContext context) =>
@@ -11892,7 +11892,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
         final bool long =
             item == VideoControlItem.longSeekBackward ||
             item == VideoControlItem.longSeekForward;
-        final int seconds = long
+        final num seconds = long
             ? _asbConfig.longSeekSeconds
             : _asbConfig.seekSeconds;
         final int stepMs = long ? _asbLongSeekMs : _asbSeekMs;
@@ -12964,7 +12964,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     required String label,
     required String tooltip,
     required bool forward,
-    required int seconds,
+    required num seconds,
     required Color color,
     required VoidCallback onPressed,
   }) {
@@ -12989,7 +12989,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     required String label,
     required String tooltip,
     required bool forward,
-    required int seconds,
+    required num seconds,
     required Color color,
     required VoidCallback onTap,
   }) => _chromeSkin.seekStepButton(
@@ -13008,7 +13008,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     required String label,
     required String tooltip,
     required bool forward,
-    required int seconds,
+    required num seconds,
     required Color color,
     required VoidCallback onTap,
   }) {
@@ -13790,7 +13790,11 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
   ) async {
     await controller.seekRelative(deltaMs);
     if (!mounted || !identical(_controller, controller)) return;
-    final String? label = _videoJumpPositionLabel(controller);
+    final String? label = _videoJumpPositionLabel(
+      controller,
+      // 步进带小数秒时位置也显示到毫秒，否则跳了 0.125 秒 HUD 却纹丝不动。
+      withMilliseconds: deltaMs % 1000 != 0,
+    );
     if (label != null) _showOsd(label);
   }
 

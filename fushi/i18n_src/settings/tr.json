@@ -190,6 +190,8 @@
   "settings_nsfw_blur_card_images_hint": "NSFW bir kitap veya mangadan oluşturulan kartlar bulanık bir kapak ya da sayfa görseli alır. Karta kaydedilen bulanık görseldir; bu yüzden NSFW’yi sonradan kapatmak oluşturulmuş kartları geri getirmez.",
   "settings_nsfw_blur_covers": "NSFW kapakları bulanıklaştır",
   "settings_nsfw_blur_covers_hint": "NSFW olarak işaretlenen başlıkların (uzun basma menüsü › NSFW; oyunlarda: Yetişkin başlık) ve NSFW koleksiyonundaki her şeyin kapakları kütüphanede ve “Devam et” kartlarında bulanıklaştırılır.",
+  "settings_number_input_edit": "Type a value",
+  "settings_number_input_range": "Enter a number from $min to $max",
   "settings_page_reset_all_default": "Bu sayfadaki her şey varsayılan değerinde",
   "settings_page_reset_confirm": "Sıfırla",
   "settings_page_reset_menu": "Sayfayı varsayılanlara sıfırla",

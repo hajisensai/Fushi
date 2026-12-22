@@ -190,6 +190,8 @@
   "settings_nsfw_blur_card_images_hint": "Le carte create da un libro o manga NSFW ricevono una copertina o immagine di pagina sfocata. Nella carta viene salvata l’immagine sfocata, quindi disattivare NSFW in seguito non ripristina le carte già create.",
   "settings_nsfw_blur_covers": "Sfoca le copertine NSFW",
   "settings_nsfw_blur_covers_hint": "Le copertine dei titoli segnati come NSFW (menu a pressione prolungata › NSFW; giochi: Titolo per adulti) e di tutto ciò che è in una raccolta NSFW vengono sfocate nella libreria e nelle schede «Continua».",
+  "settings_number_input_edit": "Type a value",
+  "settings_number_input_range": "Enter a number from $min to $max",
   "settings_page_reset_all_default": "Tutto in questa pagina è già predefinito",
   "settings_page_reset_confirm": "Ripristina",
   "settings_page_reset_menu": "Ripristina la pagina ai predefiniti",

@@ -379,7 +379,7 @@ void main() {
 
     test('A/D and Shift+F use one configured asbplayer seek value', () {
       expect(page.contains('int get _asbSeekMs =>'), isTrue);
-      expect(page.contains('_asbConfig.seekSeconds * 1000'), isTrue);
+      expect(page.contains('int get _asbSeekMs => _asbConfig.seekMs;'), isTrue);
       expect(page.contains('_asbFastSeekMs'), isFalse);
       expect(page.contains('fastSeekSeconds'), isFalse);
       // A/D time-seek default keys now come from the registry
