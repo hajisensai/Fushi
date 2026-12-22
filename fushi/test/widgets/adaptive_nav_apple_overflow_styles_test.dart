@@ -98,10 +98,6 @@ void main() {
     (Widget w) => w is FushiFocusTarget && w.id == FushiFocusId(id),
   );
 
-  Finder registration(String id) => find.byWidgetPredicate(
-    (Widget w) => w is FushiFocusRegistration && w.id == FushiFocusId(id),
-  );
-
   /// M3E 多边形高亮（MD3 专属语汇；Apple 下一个都不该有）。
   Finder polygons() => find.byWidgetPredicate(
     (Widget w) =>

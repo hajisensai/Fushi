@@ -11,7 +11,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/utils/components/fushi_logo_title.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/utils/misc/dashboard_server_continue.dart';
-import 'package:fushi/src/sync/remote_cover_fetcher.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart'
     show FushiMotion;
 import 'package:fushi/i18n/strings.g.dart';
@@ -5366,17 +5365,3 @@ class _NetMountFile implements File {
 /// H8，按 `parseBookSeriesKey` 认卷号），书名尾巴是数字（「新书1」「新书2」）会被认成
 /// 同一系列的不同卷而合并；只测排序 / 条数的用例用字母后缀，每本各成一张。
 String _seriesFreeSuffix(int i) => String.fromCharCode(0x40 + i);
-
-/// 服务器封面取图器桩：任何地址都回一张 1×1 PNG，并记下取过哪些地址。
-class _BytesCoverFetcher implements RemoteCoverFetcher {
-  final List<String> fetched = <String>[];
-
-  @override
-  String get coverCacheNamespace => 'test-server';
-
-  @override
-  Future<Uint8List> fetchRemoteCover(String coverUrl) async {
-    fetched.add(coverUrl);
-    return Uint8List.fromList(_kOnePixelPng);
-  }
-}

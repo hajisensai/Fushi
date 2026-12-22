@@ -45,7 +45,7 @@ import 'package:fushi/src/pages/implementations/collection_detail_shared.dart';
 import 'package:fushi/src/pages/implementations/media_item_dialog_page.dart'
     show DialogListAction, MediaItemDialogFrame, showMediaItemActions;
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart'
-    show ShelfCoverFrame, ShelfGridCellInset, shelfBookCellAspectRatio;
+    show ShelfCoverFrame, shelfBookCellAspectRatio;
 import 'package:fushi/src/utils/components/shelf_cover_material.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_grid.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';

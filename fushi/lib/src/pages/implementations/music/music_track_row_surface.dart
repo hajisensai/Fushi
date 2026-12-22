@@ -21,7 +21,6 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/src/focus/fushi_focus_controller.dart' show FushiFocusId;
-import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/pages/implementations/music/music_detail_chrome.dart'
     show MusicCoverPalette;
 import 'package:fushi/src/utils/adaptive/shell_style.dart'

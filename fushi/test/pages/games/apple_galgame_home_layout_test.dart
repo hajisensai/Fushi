@@ -72,8 +72,8 @@ void main() {
         child: MaterialApp(
           navigatorKey: navKey,
           theme: ThemeData(
-            extensions: <ThemeExtension<dynamic>>[
-              const FushiGlassTheme(FushiGlassMaterial.off, glassDesign: true),
+            extensions: const <ThemeExtension<dynamic>>[
+              FushiGlassTheme(FushiGlassMaterial.off, glassDesign: true),
             ],
           ),
           home: Scaffold(

@@ -75,7 +75,6 @@ import 'package:fushi/src/models/video_collection_open_request.dart';
 import 'package:fushi/src/media/video/remote_video_source_resolver.dart';
 import 'package:fushi/src/media/video/remote_video_sources.dart';
 import 'package:fushi/src/pages/implementations/manual_download_task_dialog.dart';
-import 'package:fushi/src/media/video/cover_ui/cover_orientation_builder.dart';
 import 'package:fushi/src/media/video/cover_ui/portrait_cover_image.dart';
 import 'package:fushi/src/media/video/cover_ui/landscape_cover_image.dart';
 import 'package:fushi/src/media/video/cover_ui/video_frame_cover_picker.dart';
