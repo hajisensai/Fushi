@@ -525,8 +525,6 @@ jobs:
       - name: Install Linux build deps
         if: ${{ success() }}
         id: build_deps
-        env:
-          FUSHI_CI_EFFECT: cache
         uses: ./.github/actions/jammy-gcc14
       - uses: ./.github/actions/setup-fushi-flutter
         if: ${{ success() }}
