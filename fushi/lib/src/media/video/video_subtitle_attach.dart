@@ -6,6 +6,7 @@ import 'package:crypto/crypto.dart' show sha256;
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:fushi_engine/media/video/m3u8_playlist.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
 import 'package:fushi_engine/media/video/video_subtitle_source.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -115,6 +116,7 @@ Future<SubtitleAttachResult> attachSubtitleToVideoBook({
       replaceCurrentPath: refetchCurrentTrack
           ? localSubtitleFileOf(book.subtitleSource)
           : null,
+      inUse: <String>{?await _secondarySubtitleFileOf(repo, book.bookUid)},
       bind: (String dest, SubtitleCueLoadResult loaded) =>
           repo.saveSubtitleSelection(
             bookUid: book.bookUid,
@@ -145,15 +147,30 @@ Future<SubtitleAttachResult> attachSubtitleToVideoBook({
   }
 }
 
+/// [bookUid] 的副字幕选着的本机字幕档；没选 / 选的不是文件时 null。
+Future<String?> _secondarySubtitleFileOf(
+  VideoBookRepository repo,
+  String bookUid,
+) async {
+  final VideoPlaybackSettingsRow? row = await VideoPlaybackSettingsStore(
+    repo.database,
+  ).row(bookUid);
+  return localSubtitleFileOf(row?.secondarySubtitle);
+}
+
 typedef ImportedVideoSubtitle = ({String? path, SubtitleCueLoadResult result});
 
 /// BUG-6069：主页、播放页、互联和网页档共用的字幕发布口。
 ///
-/// 受管副本的身份是「视频 + 原名」，不是「原名」：发布到
-/// `video_subtitles/<视频键>/<原名>`（[videoSubtitleDirectoryFor]），不同视频的同名字幕
-/// 天然不撞名，同一视频再导入同名字幕原位替换（解析通过后才替换，绑定失败回滚到旧内容），
-/// 受管目录不会因为反复导入而增长。
+/// 受管副本的身份是「这一集 + 原名」，不是「原名」：发布到
+/// `video_subtitles/<集键>/<原名>`（[videoSubtitleDirectoryFor]），不同视频、同一条目的
+/// 不同集的同名字幕天然不撞名，同一集再导入同名字幕原位替换（解析通过后才替换，绑定失败
+/// 回滚到旧内容），受管目录不会因为反复导入而增长。
 ///
+/// - [storageKey] 是集键的来源（[videoSubtitleStorageKey]），缺省 = [bookUid]：一个
+///   bookUid 名下有几集时必须带上集身份，否则各集共用一份副本（BUG-6314）。
+/// - [inUse] 是这一集另一层字幕（导入主字幕时的副字幕、反之亦然）正指着的文件：替换绕开
+///   它们，落到下一个空档（[videoSubtitleImportTarget]，BUG-6314）。
 /// - 先在同卷私有目录解析快照，再发布这份快照：解析失败不动任何受管文件。
 /// - [source] 本来就在受管目录里（生成 / 重定时 / OCR / 变体字幕先落进受管目录、
 ///   互联与网页档复用已有副本）：只解析并绑定，不再发布第二份。
@@ -162,6 +179,8 @@ typedef ImportedVideoSubtitle = ({String? path, SubtitleCueLoadResult result});
 Future<ImportedVideoSubtitle> importVideoSubtitleCopy(
   String source,
   String bookUid, {
+  String? storageKey,
+  Set<String> inUse = const <String>{},
   String? destDirOverride,
   String? replaceCurrentPath,
   Future<String> Function(File file)? contentReader,
@@ -187,7 +206,13 @@ Future<ImportedVideoSubtitle> importVideoSubtitleCopy(
           p.isWithin(p.normalize(root.path), p.normalize(replaceCurrentPath)) &&
           p.basename(replaceCurrentPath) == name
       ? File(replaceCurrentPath)
-      : File(p.join(videoSubtitleDirectoryFor(root.path, bookUid), name));
+      : File(
+          videoSubtitleImportTarget(
+            videoSubtitleDirectoryFor(root.path, storageKey ?? bookUid),
+            name,
+            inUse: inUse,
+          ),
+        );
   await target.parent.create(recursive: true);
   final Directory stage = await root.createTemp('.subtitle-');
   final File snapshot = File(p.join(stage.path, name));
@@ -224,11 +249,37 @@ Future<ImportedVideoSubtitle> importVideoSubtitleCopy(
   }
 }
 
-/// [bookUid] 那本视频书的受管字幕目录 `<root>/<视频键>`。视频键是 bookUid 的摘要：
-/// bookUid 里可能有路径分隔符 / 保留字符，也不该把书名原样摊在文件系统上。
-String videoSubtitleDirectoryFor(String root, String bookUid) => p.join(
+/// 导入 [name] 时在 [directory] 里落到哪个文件：`<原名>`，被 [inUse] 占着就依次用
+/// `2/<原名>`、`3/<原名>`……
+///
+/// 只绕开正在被引用的那几份、不按内容另存：同名副本最多比 [inUse] 多一份，旧内容总被
+/// 原位替换。按内容摘要另存会越积越多——本机书登记过的字幕副本在账本里是粘性引用，删书
+/// 才释放（`ManagedLedgerSpec.releaseOnChange`），远端视频的副本不进账本、没有回收器。
+String videoSubtitleImportTarget(
+  String directory,
+  String name, {
+  Set<String> inUse = const <String>{},
+}) {
+  String target = p.join(directory, name);
+  for (
+    int slot = 2;
+    inUse.any((String path) => p.equals(path, target));
+    slot++
+  ) {
+    target = p.join(directory, '$slot', name);
+  }
+  return target;
+}
+
+/// 受管字幕的集键来源：单视频与第 0 集就是 [bookUid]，其余各集带上集序号。
+String videoSubtitleStorageKey(String bookUid, {int episodeIndex = 0}) =>
+    episodeIndex > 0 ? '$bookUid#$episodeIndex' : bookUid;
+
+/// [storageKey]（[videoSubtitleStorageKey]）那一集的受管字幕目录 `<root>/<摘要>`。取摘要是
+/// 因为 bookUid 里可能有路径分隔符 / 保留字符，也不该把书名原样摊在文件系统上。
+String videoSubtitleDirectoryFor(String root, String storageKey) => p.join(
   root,
-  sha256.convert(utf8.encode(bookUid)).toString().substring(0, 16),
+  sha256.convert(utf8.encode(storageKey)).toString().substring(0, 16),
 );
 
 Future<String> _defaultSubtitleDir() async {

@@ -4,6 +4,7 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi_engine/media/video/video_book_repository.dart';
+import 'package:fushi_engine/media/video/video_playback_settings_store.dart';
 import 'package:fushi/src/media/video/video_subtitle_attach.dart';
 import 'package:fushi/src/media/video/video_subtitle_attach_messages.dart';
 import 'package:fushi_engine/media/video/video_subtitle_source.dart';
@@ -173,6 +174,100 @@ void main() {
       files.single.path,
     );
     expect((await repo.loadCues(uid)).single.text, 'three');
+  });
+
+  Future<List<String>> filesUnder(String dir) async => <String>[
+    await for (final FileSystemEntity e in Directory(dir).list(recursive: true))
+      if (e is File) e.path,
+  ];
+
+  test('BUG-6314：另一层字幕正用着的同名副本不被顶掉，反复导入也只有两份', () async {
+    const String uid = 'remote-1';
+    final String destDir = p.join(tmp.path, 'video_subtitles');
+    final File source = await writeSrt('ep01.srt', _srtOf('日本語'));
+    Future<String> import(String text, Set<String> inUse) async {
+      await source.writeAsString(_srtOf(text));
+      return (await importVideoSubtitleCopy(
+        source.path,
+        uid,
+        inUse: inUse,
+        destDirOverride: destDir,
+      )).path!;
+    }
+
+    final String primary = await import('日本語', const <String>{});
+    final String secondary = await import('english', <String>{primary});
+    expect(secondary, isNot(primary));
+    expect(p.basename(secondary), 'ep01.srt');
+    expect(await File(primary).readAsString(), contains('日本語'));
+
+    // 各自再导入新版本：原位替换自己那份，不碰对方、不多出第三份。
+    expect(await import('english 2', <String>{primary}), secondary);
+    expect(await import('日本語 2', <String>{secondary}), primary);
+    expect(await File(primary).readAsString(), contains('日本語 2'));
+    expect(await File(secondary).readAsString(), contains('english 2'));
+    expect(await filesUnder(destDir), hasLength(2));
+  });
+
+  test('BUG-6314：同一条目不同集导入同名字幕各存各的', () async {
+    const String uid = 'remote-playlist';
+    final String destDir = p.join(tmp.path, 'video_subtitles');
+    final File source = await writeSrt('sub.srt', _srtOf('x'));
+    final List<String> paths = <String>[];
+    for (int episode = 0; episode < 3; episode++) {
+      await source.writeAsString(_srtOf('episode $episode'));
+      paths.add(
+        (await importVideoSubtitleCopy(
+          source.path,
+          uid,
+          storageKey: videoSubtitleStorageKey(uid, episodeIndex: episode),
+          destDirOverride: destDir,
+        )).path!,
+      );
+    }
+    for (int episode = 0; episode < 3; episode++) {
+      expect(
+        await File(paths[episode]).readAsString(),
+        contains('episode $episode'),
+      );
+    }
+  });
+
+  test('BUG-6314：主页给视频换同名主字幕，不顶掉选作副字幕的那份', () async {
+    final FushiDatabase db = FushiDatabase.forTesting(NativeDatabase.memory());
+    addTearDown(db.close);
+    final VideoBookRepository repo = VideoBookRepository(db);
+    const String uid = 'video/dual';
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: const Value(uid),
+        title: const Value('Dual'),
+        videoPath: Value(rootRegistry.toStored(p.join(tmp.path, 'dual.mkv'))),
+      ),
+    );
+    final String destDir = p.join(tmp.path, 'video_subtitles');
+    final File source = await writeSrt('ep.srt', _srtOf('日本語'));
+    Future<String> attach(String text) async {
+      await source.writeAsString(_srtOf(text));
+      await attachSubtitleToVideoBook(
+        repo: repo,
+        book: (await repo.getByBookUid(uid))!,
+        subtitlePath: source.path,
+        destDirOverride: destDir,
+      );
+      return localSubtitleFileOf(
+        (await repo.getByBookUid(uid))!.subtitleSource,
+      )!;
+    }
+
+    final String first = await attach('日本語');
+    await VideoPlaybackSettingsStore(
+      db,
+    ).stampSecondarySubtitle(uid, storedSubtitleSourceOf(first));
+    final String second = await attach('english');
+    expect(second, isNot(first));
+    expect(await File(first).readAsString(), contains('日本語'));
+    expect((await repo.loadCues(uid)).single.text, 'english');
   });
 
   test('源文件已在受管目录（生成 / 重定时 / OCR 的产物）：只解析绑定，不再发布副本', () async {
