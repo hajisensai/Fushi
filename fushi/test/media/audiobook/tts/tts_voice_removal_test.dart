@@ -312,7 +312,10 @@ void main() {
       );
       await tester.pump(const Duration(seconds: 1));
       await tester.enterText(
-        find.widgetWithText(EditableText, 'Voice a'),
+        find.descendant(
+          of: find.byKey(const ValueKey<String>('tts-voice-name')),
+          matching: find.byType(EditableText),
+        ),
         'Renamed',
       );
 
