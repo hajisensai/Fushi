@@ -9,10 +9,12 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/media/video/video_archive_prompt.dart';
 import 'package:fushi/src/sync/sync_backend.dart';
 import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/privacy/media_lock.dart';
 import 'package:material_ui/material_ui.dart';
 
 const String _uid = 'video/a';
@@ -229,6 +231,51 @@ void main() {
       expect(find.text(t.video_archive_recall_title), findsOneWidget);
       await tester.tap(find.text(t.video_archive_recall_keep));
       await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+
+    testWidgets('上锁未解锁：不问、不露片名，留着待问；解锁后再问', (WidgetTester tester) async {
+      await configureChannel();
+      await addArchived(share: true);
+      await db.setMediaLocked(TagHostKind.video, _uid, true);
+      await reimport();
+      final MediaVisibility locked = MediaVisibility.fromSnapshot(
+        await MediaLockSnapshot.load(db),
+      );
+      final ValueNotifier<MediaVisibility> visibility =
+          ValueNotifier<MediaVisibility>(MediaVisibility.pending);
+      addTearDown(visibility.dispose);
+      await tester.pumpWidget(
+        ValueListenableBuilder<MediaVisibility>(
+          valueListenable: visibility,
+          builder: (_, MediaVisibility value, Widget? child) =>
+              mediaVisibilityScopeForTest(visibility: value, child: child!),
+          child: TranslationProvider(
+            child: MaterialApp(
+              home: VideoArchiveRecallPrompt(
+                database: db,
+                child: const Text('library'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(t.video_archive_recall_title), findsNothing);
+      visibility.value = locked;
+      await tester.pumpAndSettle();
+      expect(find.text(t.video_archive_recall_title), findsNothing);
+      expect(await db.videoArchiveRecallPending(), hasLength(1));
+
+      visibility.value = MediaVisibility.all;
+      await tester.pumpAndSettle();
+      expect(
+        find.text(t.video_archive_recall_message(title: 'a')),
+        findsOneWidget,
+      );
+      await tester.tap(find.text(t.video_archive_recall_keep));
+      await tester.pumpAndSettle();
+      expect(await db.videoArchiveRecallPending(), isEmpty);
       await tester.pumpWidget(const SizedBox.shrink());
     });
 

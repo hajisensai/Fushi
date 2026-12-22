@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/media/privacy/media_visibility.dart';
 import 'package:fushi/src/sync/deletion_disclosure.dart'
     show DeleteConfirmCheckboxRow;
 import 'package:fushi/src/sync/deletion_propagation_availability.dart';
@@ -100,7 +101,8 @@ class VideoArchiveRecallPrompt extends StatefulWidget {
       _VideoArchiveRecallPromptState();
 }
 
-class _VideoArchiveRecallPromptState extends State<VideoArchiveRecallPrompt> {
+class _VideoArchiveRecallPromptState extends State<VideoArchiveRecallPrompt>
+    with MediaVisibilityDependent<VideoArchiveRecallPrompt> {
   StreamSubscription<void>? _changes;
   bool _shown = false;
   bool _asking = false;
@@ -142,6 +144,10 @@ class _VideoArchiveRecallPromptState extends State<VideoArchiveRecallPrompt> {
     super.dispose();
   }
 
+  /// 解锁 / 重新上锁 / 上锁标记改了：藏着的那些可能露出来了，再问一次。
+  @override
+  void onMediaVisibilityChanged() => unawaited(_askPending());
+
   Future<void> _askPending() async {
     if (_asking || !_shown) return;
     _asking = true;
@@ -156,15 +162,25 @@ class _VideoArchiveRecallPromptState extends State<VideoArchiveRecallPrompt> {
   }
 
   /// 问一次当前待问的全部条目；没有要问的 / 现在不能问返回 false。
+  ///
+  /// 此刻被藏起来的作品（上锁未解锁，[MediaVisibility.hidesVideo]）不问：框里会写出片名，
+  /// 也不该由没解锁的人替它决定。它们留在账本里，解锁后 [onMediaVisibilityChanged] 再问。
   Future<bool> _askOnce() async {
     final FushiDatabase database = widget.database;
-    final List<({String bookUid, String title})> pending = await database
+    final List<({String bookUid, String title})> recalled = await database
         .videoArchiveRecallPending();
-    if (pending.isEmpty ||
+    if (recalled.isEmpty ||
         !await hasDeletionPropagationChannel(SyncRepository(database))) {
       return false;
     }
     if (!mounted || !_shown) return false;
+    // 等完上面两次读库才看口径：期间重新上锁的以此刻为准。
+    final List<({String bookUid, String title})> pending =
+        <({String bookUid, String title})>[
+          for (final ({String bookUid, String title}) e in recalled)
+            if (!mediaVisibility.hidesVideo(e.bookUid)) e,
+        ];
+    if (pending.isEmpty) return false;
     final bool recall = await showFushiConfirmDialog(
       context: context,
       title: t.video_archive_recall_title,
