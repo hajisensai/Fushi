@@ -800,10 +800,14 @@ text-align: start !important;
 hanging-punctuation: allow-end !important;
 line-break: normal !important;''';
 
-    // 段落默认不跨页（放不下就整段去下一页）。有声书「按行推进」（拍板 WAOxWX1qp3）要
-    // 正文按行填页——挪一行就得真有一行从下一页补进来——所以这种跟读方式下段落可以跨页，
-    // 孤行寡行也不控制（默认各 2 行：只挪一行时那一行会被扣在下一页）。
-    final String pageBreakCss = paginatedLineFlow
+    // 段落可以跨页（拍板 kk19EbWI7h）：此前 `p { break-inside: avoid !important }` 让放不下的
+    // 段落整段去下一页，字号大时页底空出很多行，书 / 用户的 CSS 也盖不掉。规则见
+    // [paginatedFlowCss]。有声书「按行推进」（拍板 WAOxWX1qp3）挪一行就得真有一行从下一页
+    // 补进来，所以那种跟读方式下连孤行寡行也不控制（留 2 行的话只挪一行时那一行会被扣在
+    // 下一页）。只有翻页模式有「页」：连续滚动与 VN 不发。
+    final String pageBreakCss = settings.isVnMode || settings.isContinuousMode
+        ? ''
+        : paginatedLineFlow
         ? '''
 p {
   break-inside: auto !important;
@@ -813,11 +817,9 @@ body, body * {
   orphans: 1 !important;
   widows: 1 !important;
 }'''
-        : '''
-p {
-  break-inside: avoid !important;
-  -webkit-column-break-inside: avoid !important;
-}''';
+        : paginatedFlowCss(
+            prioritizeBookStyles: settings.prioritizeReaderStyles,
+          );
 
     // TODO-861①（移植 Hoshi `ebf5423`）：段落间距。>0 时给 `<p>` 注入主轴方向的
     // margin —— 横排走 top/bottom、竖排走 left/right（与 iOS 的 verticalWriting
@@ -1578,6 +1580,44 @@ html::before {
   border-left-width: $marginLeftCss !important;
 }''';
   }
+
+  /// 翻页模式的断页规则（拍板 kk19EbWI7h）：段落按行填满一页、余下的接到下一页，段首 /
+  /// 段尾各至少留 [paginatedMinLines] 行（不足就整块挪走，只差一行时页底最多空两行）；
+  /// h1–h6 不拆开，也不单独留在页底（后一条 WebKit 的多列不认 `break-after: avoid`，照旧）。插图是独占一页的块（[paginatedIllustrationPageCss]），
+  /// 行内小图与注音行是不可再分的行框，本来就不会被切开。
+  ///
+  /// 选择器都包在零权重的 `:where()` 里：用户在「书籍 CSS」里写的规则与书自带的样式同处
+  /// 一份样式表、排在本样式之前，零权重才能让 `p { break-inside: avoid }`、
+  /// `p { widows: 4 }` 这类普通声明直接盖过默认值。关掉「优先书籍样式」
+  /// （[prioritizeBookStyles] = false）时补 `!important`，与其它让位给书的声明同一口径。
+  /// 已知的引擎口径：Blink 先保段首（orphans）再保段尾（widows），短到两头凑不齐的段落
+  /// （正好三行、页底只剩两行）按 2 + 1 拆，不整段挪走；四行及以上两头都满足。CSS 选不出
+  /// 「正好三行的段落」，用脚本量行数再打标要让每次排版多跑一遍整章布局，不做。
+  /// 不认识 `:where()` 的旧 WebView 丢掉整条规则，落到浏览器默认值——同样是段落可跨页、
+  /// 各留 2 行，只是标题不受保护。
+  static String paginatedFlowCss({required bool prioritizeBookStyles}) {
+    final String priority = prioritizeBookStyles ? '' : ' !important';
+    final String paragraph = prioritizeBookStyles
+        ? ''
+        : '''
+:where(p) {
+  break-inside: auto$priority;
+}
+''';
+    return '''
+/* 段落可跨页，见 ReaderContentStyles.paginatedFlowCss。 */
+$paragraph:where(body) {
+  orphans: $paginatedMinLines$priority;
+  widows: $paginatedMinLines$priority;
+}
+:where(h1, h2, h3, h4, h5, h6) {
+  break-inside: avoid$priority;
+  break-after: avoid$priority;
+}''';
+  }
+
+  /// 段落跨页时每一页至少留下的行数。
+  static const int paginatedMinLines = 2;
 
   /// 翻页模式的「插图页」：块级插图（`.block-img-wrapper`，由引擎 `R.initImages` 按同一条
   /// 判据归类——与 VN 的「独立插图独占一屏」是同一批节点）独占一页，并在页内两轴居中。

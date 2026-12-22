@@ -1384,7 +1384,12 @@ window.fushiReader = Object.assign({
     // 轴，与分页 caret 探边同量纲；不裸抄连续版 window 量纲的 firstVisibleCharOffsetByScan）。
     // 三出口的行为由 paged_first_visible_scan_axis_behavior_test 用 Node 真跑钉住。
     var caret = this._charOffsetAtPoint(x, y, true);
-    return caret ? caret.offset : this.firstVisibleCharOffsetByScanPaged();
+    // 第四个出口：caret 命中了字，但那个字不在本页。段落跨页后页首常是段落中间的一行（拍板
+    // kk19EbWI7h），探点落在这一行的上半 leading 里，WebKit 把它判给上一行——上一页的末行；
+    // 照用就是把页首报早一行，恢复 / 重锚退回上一页，统计起点也不在本页。
+    return caret && this.charOffsetOnCurrentPage(caret.offset)
+      ? caret.offset
+      : this.firstVisibleCharOffsetByScanPaged();
   },
   scrollToCharOffset: function(charOffset, hintScroll) {
     // TODO-1229 (BUG-594 第 6 次复诉)：charOffset<=0 == 章首区（fvco 归 0：可能是「用户在前导
