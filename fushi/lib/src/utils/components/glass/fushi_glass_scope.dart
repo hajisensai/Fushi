@@ -6,6 +6,7 @@ import 'package:fushi/src/utils/components/fushi_motion_tokens.dart'
     show fushiMotionEnabled;
 import 'package:fushi/src/utils/components/glass/fushi_apple_palette.dart';
 import 'package:liquid_glass_widgets/liquid_glass_widgets.dart';
+import 'package:liquid_glass_widgets/theme/glass_theme_helpers.dart';
 
 /// 「玻璃」设计系统的根作用域：把 Fushi 的 [ColorScheme] 与玻璃画质档位映射成
 /// `liquid_glass_widgets` 的 [GlassTheme]（[GlassStyle.ios27]），让子树里所有
@@ -93,6 +94,35 @@ bool fushiGlassNeedsOwnLayer(BuildContext context) =>
             .dependOnInheritedWidgetOfExactType<InheritedLiquidGlass>()
             ?.avoidsRefraction ??
         false);
+
+/// 子树正被画进离屏图层（遮罩 / 渐隐）时设 [active]：离屏图层里没有背后的画面，
+/// 取背景的玻璃（分段 / 开关的选中透镜等）会折射出一块黑（BUG-6352）。打开后库的
+/// 玻璃件走它自己的嵌套形态——半透明填充 + 高光，不取背景。关着时原样透传祖先层。
+class FushiGlassNoBackdropScope extends StatelessWidget {
+  const FushiGlassNoBackdropScope({
+    required this.active,
+    required this.child,
+    super.key,
+  });
+
+  final bool active;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final InheritedLiquidGlass? outer = context
+        .dependOnInheritedWidgetOfExactType<InheritedLiquidGlass>();
+    return InheritedLiquidGlass(
+      settings: outer?.settings ?? GlassThemeHelpers.resolveSettings(context),
+      quality: outer?.quality ?? GlassThemeHelpers.resolveQuality(context),
+      isBlurProvidedByAncestor: outer?.isBlurProvidedByAncestor ?? false,
+      avoidsRefraction: active || (outer?.avoidsRefraction ?? false),
+      hasExplicitSettings: outer?.hasExplicitSettings ?? false,
+      hasExplicitQuality: outer?.hasExplicitQuality ?? false,
+      child: child,
+    );
+  }
+}
 
 /// 玻璃填充色。着色器档（standard / premium）与精简档都取库 iOS 27 的中性色调
 /// （浅 #F8F8F8 @53%、深 白 @12%，`GlassThemeSettings.ios27Light` /
