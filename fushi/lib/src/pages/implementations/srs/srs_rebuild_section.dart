@@ -53,6 +53,8 @@ class SrsRebuildSection extends ConsumerWidget {
             in state?.retained ?? const <SrsRetainedLibrary>[])
           if (r.revertable) r,
       ];
+      // 写动作只对界面上这份库做。
+      final SrsRebuildTarget? at = state?.target;
       final bool unfinished = !job.running && state?.stagingUid != null;
       return FushiAnimatedSize(
         duration: fushiMotionDuration(context, FushiMotion.short),
@@ -69,10 +71,14 @@ class SrsRebuildSection extends ConsumerWidget {
                   _Progress(
                     job: job,
                     locationTitle: _titleOf,
-                    onCancel: () =>
-                        srsRunLogged('SrsRebuild.cancel', controller.cancel),
+                    onCancel: at == null
+                        ? null
+                        : () => srsRunLogged(
+                            'SrsRebuild.cancel',
+                            () => controller.cancel(at),
+                          ),
                   )
-                else
+                else if (at != null)
                   AdaptiveSettingsNavigationRow(
                     key: const ValueKey<String>('srs_rebuild_start'),
                     title: unfinished
@@ -85,17 +91,17 @@ class SrsRebuildSection extends ConsumerWidget {
                     showIcon: true,
                     onTap: () => srsRunLogged(
                       'SrsRebuild.start',
-                      () => _start(context, ask: !unfinished),
+                      () => _start(context, at, ask: !unfinished),
                     ),
                   ),
-                if (unfinished)
+                if (unfinished && at != null)
                   AdaptiveSettingsNavigationRow(
                     key: const ValueKey<String>('srs_rebuild_drop'),
                     title: t.srs_rebuild_drop,
                     icon: FushiIcons.delete,
                     showIcon: true,
                     onTap: () => srsRunLogged('SrsRebuild.drop', () async {
-                      await controller.cancel();
+                      await controller.cancel(at);
                       ref.invalidate(srsRebuildStateProvider);
                     }),
                   ),
@@ -114,7 +120,7 @@ class SrsRebuildSection extends ConsumerWidget {
                       () => controller.resumeFollow(context),
                     ),
                   ),
-                if (!job.running)
+                if (!job.running && at != null)
                   for (final SrsRetainedLibrary r in back)
                     AdaptiveSettingsRow(
                       key: ValueKey<String>('srs_rebuild_back_${r.collection}'),
@@ -125,8 +131,12 @@ class SrsRebuildSection extends ConsumerWidget {
                       showIcon: true,
                       onTap: () => srsRunLogged(
                         'SrsRebuild.revert',
-                        () =>
-                            confirmAndRevertSrsLibrary(context, controller, r),
+                        () => confirmAndRevertSrsLibrary(
+                          context,
+                          controller,
+                          at,
+                          r,
+                        ),
                       ),
                     ),
               ],
@@ -175,7 +185,11 @@ class SrsRebuildSection extends ConsumerWidget {
     _ => const <Widget>[],
   };
 
-  Future<void> _start(BuildContext context, {required bool ask}) async {
+  Future<void> _start(
+    BuildContext context,
+    SrsRebuildTarget at, {
+    required bool ask,
+  }) async {
     if (ask &&
         !await showFushiConfirmDialog(
           context: context,
@@ -186,7 +200,7 @@ class SrsRebuildSection extends ConsumerWidget {
         )) {
       return;
     }
-    await controller.start();
+    await controller.start(at);
   }
 }
 
@@ -200,7 +214,7 @@ class _Progress extends StatelessWidget {
 
   final SrsRebuildJob job;
   final String Function(SrsRebuildLocation location) locationTitle;
-  final VoidCallback onCancel;
+  final VoidCallback? onCancel;
 
   @override
   Widget build(BuildContext context) {
@@ -229,8 +243,8 @@ class _Progress extends StatelessWidget {
             key: const ValueKey<String>('srs_rebuild_cancel'),
             icon: FushiIcons.close,
             tooltip: t.srs_rebuild_cancel,
-            enabled: !job.cancelling,
-            onTap: onCancel,
+            enabled: !job.cancelling && onCancel != null,
+            onTap: onCancel ?? () {},
           ),
         ),
         FushiLinearProgressIndicator(

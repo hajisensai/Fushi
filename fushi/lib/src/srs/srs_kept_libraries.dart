@@ -80,8 +80,11 @@ String srsKeptLibrariesText(List<SrsRetainedLibrary> kept) =>
 Future<void> confirmAndDeleteSrsKeptLibraries(
   BuildContext context,
   SrsRebuildController controller,
-  List<SrsRetainedLibrary> kept,
+  SrsRebuildState state,
 ) async {
+  // 确认的是此刻看到的这几份：等同步锁期间换了配置或库，就一份都不删。
+  final SrsRebuildTarget at = state.target;
+  final List<SrsRetainedLibrary> kept = state.retained;
   final bool ok = await showFushiConfirmDialog(
     context: context,
     title: t.srs_rebuild_discard_title,
@@ -93,15 +96,18 @@ Future<void> confirmAndDeleteSrsKeptLibraries(
   );
   if (!ok) return;
   await _report(() async {
-    final int n = await controller.discard();
+    final int n = await controller.discard(at, <String>[
+      for (final SrsRetainedLibrary r in kept) r.collection,
+    ]);
     return t.srs_rebuild_discard_done(count: n);
   });
 }
 
-/// 换回保留的旧库 [r]：说明后果，确认后换。
+/// [at] 这份库换回保留的旧库 [r]：说明后果，确认后换。
 Future<void> confirmAndRevertSrsLibrary(
   BuildContext context,
   SrsRebuildController controller,
+  SrsRebuildTarget at,
   SrsRetainedLibrary r,
 ) async {
   final bool ok = await showFushiConfirmDialog(
@@ -114,7 +120,7 @@ Future<void> confirmAndRevertSrsLibrary(
   );
   if (!ok) return;
   await _report(() async {
-    await controller.revert(r.collection);
+    await controller.revert(at, r.collection);
     return t.srs_rebuild_revert_done;
   });
 }
@@ -126,6 +132,11 @@ Future<void> _report(Future<String> Function() body) async {
   } on SrsRebuildInProgress {
     FushiToast.show(
       msg: t.srs_rebuild_running,
+      severity: ToastSeverity.warning,
+    );
+  } on SrsRebuildChanged {
+    FushiToast.show(
+      msg: t.srs_rebuild_target_changed,
       severity: ToastSeverity.warning,
     );
   } on Exception catch (e) {

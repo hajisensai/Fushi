@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_rebuild_section.dart';
+import 'package:fushi/src/srs/srs_action_error_text.dart';
 import 'package:fushi/src/srs/srs_kept_libraries.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/srs/srs_rebuild_app.dart';
@@ -25,6 +26,7 @@ import 'package:fushi_engine/srs/srs_rebuild_service.dart';
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/sync/sync_backend_type.dart';
+import 'package:fushi_srs/fushi_srs.dart' show SrsReplacedLibraryException;
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
@@ -85,6 +87,9 @@ class _Device {
       srsLapisFieldId(store.profileUid, 'Expression'): text,
     },
   );
+
+  Future<SrsRebuildEnd> rebuildNow() =>
+      rebuild.service.start(srsRebuildTargetOf(store));
 
   Future<String> collection() async =>
       (await srsRebuildState(store)).own.collection;
@@ -216,7 +221,7 @@ void main() {
     final String old = await a.collection();
     a.changed = 0;
 
-    final SrsRebuildEnd end = await a.rebuild.service.start();
+    final SrsRebuildEnd end = await a.rebuildNow();
     expect(
       end,
       isA<SrsRebuildEnded>().having(
@@ -234,10 +239,64 @@ void main() {
     final SrsRebuildState s = await srsRebuildState(a.store);
     expect(s.retained.single.collection, old);
 
-    await a.rebuild.revert(old);
+    await a.rebuild.revert(srsRebuildTargetOf(a.store), old);
     expect(await a.collection(), old);
-    expect(await a.rebuild.discard(), 1);
+    final SrsRebuildState after = await srsRebuildState(a.store);
+    expect(
+      await a.rebuild.discard(after.target, <String>[
+        after.retained.single.collection,
+      ]),
+      1,
+    );
     expect((await srsRebuildState(a.store)).retained, isEmpty);
+  });
+
+  test('确认之后、拿到同步锁之前换了配置：重建 / 换回 / 删除 / 丢掉都不落到另一份库上', () async {
+    final _Device a = await _device('a', cloud);
+    final _Device b = await _device('b', cloud);
+    addTearDown(a.db.close);
+    addTearDown(b.db.close);
+    await b.addNote('猫');
+    await b.sync.syncFolderLocations();
+    await b.rebuildNow();
+    final SrsRebuildState kept = await srsRebuildState(b.store);
+    // 确认的是 a 的那份库，执行时开着的是 b。
+    final SrsRebuildTarget seen = srsRebuildTargetOf(a.store);
+    final SrsRebuildController c = b.rebuild;
+    expect(
+      await c.service.start(seen),
+      isA<SrsRebuildFailed>().having(
+        (SrsRebuildFailed e) => e.error,
+        'error',
+        isA<SrsRebuildChanged>(),
+      ),
+    );
+    final String old = kept.retained.single.collection;
+    for (final Future<void> Function() act in <Future<void> Function()>[
+      () => c.revert(seen, old),
+      () => c.discard(seen, <String>[old]),
+      () => c.cancel(seen),
+    ]) {
+      await expectLater(act(), throwsA(isA<SrsRebuildChanged>()));
+    }
+    final SrsRebuildState now = await srsRebuildState(b.store);
+    expect(now.own, kept.own);
+    expect(now.retained.single.collection, old);
+    // 名单里有一份不是保留着的：一份都不删。
+    await expectLater(
+      c.discard(kept.target, <String>[old, kept.own.collection]),
+      throwsA(isA<Exception>()),
+    );
+    expect((await srsRebuildState(b.store)).retained.single.collection, old);
+  });
+
+  test('重建之前的备份导不进去时告诉用户怎么办', () {
+    expect(
+      srsFushiSrsImportFailureText(
+        const SrsReplacedLibraryException(-1, 'was replaced'),
+      ),
+      t.srs_timeline_import_replaced,
+    );
   });
 
   test('配置过却连不上的同步通道算进去、拦下重建；没配置过的与用户关掉的不算', () async {
@@ -324,7 +383,7 @@ void main() {
         await d.sync.syncFolderLocations();
       }
       await b.addNote('只在 b');
-      await a.rebuild.service.start();
+      await a.rebuildNow();
     });
     addTearDown(
       () => tester.runAsync(() async {
@@ -410,7 +469,7 @@ void main() {
     );
     await sealed.syncFolderLocations();
     // [a] 的调度器没有这把密钥。
-    final SrsRebuildEnd end = await a.rebuild.service.start();
+    final SrsRebuildEnd end = await a.rebuildNow();
     final SrsRebuildWaiting w =
         (end as SrsRebuildEnded).outcome as SrsRebuildWaiting;
     expect(w.blocked.single.reason, SrsRebuildBlock.needsKey);

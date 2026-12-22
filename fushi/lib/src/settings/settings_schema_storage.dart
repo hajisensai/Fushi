@@ -8,13 +8,12 @@ import 'package:fushi/src/settings/settings_context.dart';
 import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/storage_usage_actions.dart';
-import 'package:fushi/src/srs/srs_app_runtime.dart'
-    show srsAppRuntimeProvider;
+import 'package:fushi/src/srs/srs_app_runtime.dart' show srsAppRuntimeProvider;
 import 'package:fushi/src/srs/srs_kept_libraries.dart';
 import 'package:fushi/src/srs/srs_rebuild_app.dart';
 import 'package:fushi/src/srs/srs_retained_copy.dart';
 import 'package:fushi_engine/srs/srs_library_rebuild.dart'
-    show SrsRetainedLibrary;
+    show SrsRebuildState, SrsRetainedLibrary;
 import 'package:fushi_srs/fushi_srs.dart' show SrsRetainedCopyState;
 import 'package:fushi/src/storage/storage_usage_service.dart';
 import 'package:fushi/src/sync/sync_settings_schema.dart'
@@ -109,11 +108,13 @@ SettingsDestination buildStorageDestination() {
               final SrsRebuildController? rebuild = c.ref
                   .read(srsAppRuntimeProvider)
                   ?.rebuild;
-              final List<SrsRetainedLibrary> kept =
-                  c.ref.read(srsRebuildStateProvider).valueOrNull?.retained ??
-                  const <SrsRetainedLibrary>[];
-              if (rebuild == null || kept.isEmpty) return;
-              await confirmAndDeleteSrsKeptLibraries(c.context, rebuild, kept);
+              final SrsRebuildState? state = c.ref
+                  .read(srsRebuildStateProvider)
+                  .valueOrNull;
+              if (rebuild == null || state == null || state.retained.isEmpty) {
+                return;
+              }
+              await confirmAndDeleteSrsKeptLibraries(c.context, rebuild, state);
             },
           ),
           // BUG-5079：保留副本在、但已不是可读的文件（内核 `gen4_retained_state` 报 `unreadable`）。退回旧版本的路没了，

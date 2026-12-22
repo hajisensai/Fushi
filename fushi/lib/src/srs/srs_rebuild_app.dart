@@ -221,21 +221,27 @@ class SrsRebuildController extends ChangeNotifier {
   /// 发现了没问过的重建库、用户又在复习页闲着：问一次。
   void maybeAsk() {
     final SrsRebuildManifest? m = service.found;
-    if (m == null || _asking || _disposed || service.job.running) return;
+    final SrsRebuildTarget? at = service.foundFor;
+    if (m == null || at == null || _asking || _disposed || service.job.running)
+      return;
     if (!_canAsk() || _asked.contains(m.collection)) return;
     final BuildContext? context = _dialogContext();
     if (context == null || !context.mounted) return;
     unawaited(() async {
       try {
-        await askFollow(context, m);
+        await askFollow(context, at, m);
       } on Exception catch (e, stack) {
         ErrorLogService.instance.log('SrsRebuild.ask', e, stack);
       }
     }());
   }
 
-  /// 问要不要跟到 [m]；答应了就跟，途中要用户看的再问一次。
-  Future<void> askFollow(BuildContext context, SrsRebuildManifest m) async {
+  /// 问 [at] 这份库要不要跟到 [m]；答应了就跟，途中要用户看的再问一次。
+  Future<void> askFollow(
+    BuildContext context,
+    SrsRebuildTarget at,
+    SrsRebuildManifest m,
+  ) async {
     if (_asking) return;
     _asking = true;
     try {
@@ -255,17 +261,17 @@ class SrsRebuildController extends ChangeNotifier {
         kSrsRebuildAskedPref,
         <String>{..._asked, m.collection}.join(','),
       );
-      if (ok) await _follow(m.collection);
+      if (ok) await _follow(at, m.collection);
     } finally {
       _asking = false;
     }
   }
 
-  /// 用户点了「重建」（或接着做）。
-  Future<void> start() async {
+  /// 用户给 [at] 这份库点了「重建」（或接着做）。
+  Future<void> start(SrsRebuildTarget at) async {
     final SrsRebuildEnd end = await _attempt(() async {
       serviceFor(await _requireStore());
-      return service.start();
+      return service.start(at);
     });
     if (end case SrsRebuildEnded(
       outcome: SrsRebuildFollow(:final SrsRebuildManifest manifest),
@@ -273,7 +279,7 @@ class SrsRebuildController extends ChangeNotifier {
       // 别的设备先重建好了：不另建一份，问用户跟不跟。
       final BuildContext? context = _dialogContext();
       if (context != null && context.mounted) {
-        await askFollow(context, manifest);
+        await askFollow(context, at, manifest);
       }
       return;
     }
@@ -282,24 +288,30 @@ class SrsRebuildController extends ChangeNotifier {
 
   /// 把等用户看的（[SrsRebuildService.review]）再给他看一次；没有就从头跟。
   Future<void> resumeFollow(BuildContext context) async {
+    final SrsRebuildTarget? at = service.foundFor;
+    if (at == null) return;
     final SrsRebuildReview? r = service.review;
     if (r == null) {
       final SrsRebuildManifest? m = service.found;
-      if (m != null) await askFollow(context, m);
+      if (m != null) await askFollow(context, at, m);
       return;
     }
     if (_asking) return;
     _asking = true;
     try {
-      await _confirmReview(context, r);
+      await _confirmReview(context, at, r);
     } finally {
       _asking = false;
     }
   }
 
-  Future<void> _follow(String collection, {String? reviewed}) async {
+  Future<void> _follow(
+    SrsRebuildTarget at,
+    String collection, {
+    String? reviewed,
+  }) async {
     final SrsRebuildEnd end = await _attempt(
-      () => service.follow(collection, reviewed: reviewed),
+      () => service.follow(at, collection, reviewed: reviewed),
     );
     if (end case SrsRebuildEnded(outcome: final SrsRebuildReview r)) {
       final BuildContext? context = _dialogContext();
@@ -310,14 +322,18 @@ class SrsRebuildController extends ChangeNotifier {
         );
         return;
       }
-      await _confirmReview(context, r);
+      await _confirmReview(context, at, r);
       return;
     }
     _report(end);
   }
 
   /// 本机独有的与没确认的设备给用户看；确认只对这一次看到的算数（[SrsRebuildReview.code]）。
-  Future<void> _confirmReview(BuildContext context, SrsRebuildReview r) async {
+  Future<void> _confirmReview(
+    BuildContext context,
+    SrsRebuildTarget at,
+    SrsRebuildReview r,
+  ) async {
     final bool ok = await showFushiConfirmDialog(
       context: context,
       title: t.srs_rebuild_review_title,
@@ -325,9 +341,9 @@ class SrsRebuildController extends ChangeNotifier {
       confirmLabel: t.srs_rebuild_review_action,
       cancelLabel: t.srs_sync_profile_conflict_later,
       icon: FushiIcons.warning,
-      destructive: r.losesContent,
+      destructive: r.changesContent,
     );
-    if (ok) await _follow(r.collection, reviewed: r.code);
+    if (ok) await _follow(at, r.collection, reviewed: r.code);
   }
 
   Future<SrsRebuildEnd> _attempt(Future<SrsRebuildEnd> Function() run) async {
@@ -367,16 +383,17 @@ class SrsRebuildController extends ChangeNotifier {
     FushiToast.show(msg: said.$1, severity: said.$2);
   }
 
-  Future<void> cancel() => service.cancel();
+  Future<void> cancel(SrsRebuildTarget at) => service.cancel(at);
 
-  /// 换回保留的旧库 / 删掉保留的旧库；[SrsRebuildInProgress] 与失败由调用方提示。
-  Future<void> revert(String collection) async {
-    await service.revert(collection);
+  /// [at]（确认时给用户看的那份库）换回保留的旧库 / 删掉保留的旧库 [collections]；[SrsRebuildInProgress]、[SrsRebuildChanged]
+  /// 与失败由调用方提示。
+  Future<void> revert(SrsRebuildTarget at, String collection) async {
+    await service.revert(at, collection);
     _onLibrariesChanged?.call();
   }
 
-  Future<int> discard() async {
-    final int n = await service.discard();
+  Future<int> discard(SrsRebuildTarget at, List<String> collections) async {
+    final int n = await service.discard(at, collections);
     _onLibrariesChanged?.call();
     return n;
   }
@@ -396,6 +413,8 @@ String srsRebuildReviewText(SrsRebuildReview r) => <String>[
       lookups: r.missing['lookups'] ?? 0,
       changed: r.missing['changed'] ?? 0,
     ),
+  if (r.returning > 0) t.srs_rebuild_review_returning(count: r.returning),
+  if (r.rewritten > 0) t.srs_rebuild_review_rewritten(count: r.rewritten),
   if (r.untrusted.isNotEmpty)
     t.srs_rebuild_review_untrusted(
       names: <String>[
