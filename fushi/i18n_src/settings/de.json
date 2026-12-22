@@ -192,6 +192,8 @@
   "settings_nsfw_blur_card_images_hint": "Karten aus einem NSFW-Buch oder -Manga erhalten ein weichgezeichnetes Cover- oder Seitenbild. Gespeichert wird das weichgezeichnete Bild, daher stellt ein späteres Ausschalten von NSFW bereits erstellte Karten nicht wieder her.",
   "settings_nsfw_blur_covers": "NSFW-Cover weichzeichnen",
   "settings_nsfw_blur_covers_hint": "Cover von als NSFW markierten Titeln (Langdruck-Menü › NSFW; bei Spielen: Erwachsenentitel) und von allem in einer NSFW-Sammlung werden in der Bibliothek und auf „Weiter“-Karten weichgezeichnet.",
+  "settings_number_input_edit": "Type a value",
+  "settings_number_input_range": "Enter a number from $min to $max",
   "settings_page_reset_all_default": "Alles auf dieser Seite ist auf Standard",
   "settings_page_reset_confirm": "Zurücksetzen",
   "settings_page_reset_menu": "Seite auf Standard zurücksetzen",

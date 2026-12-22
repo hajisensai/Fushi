@@ -31,6 +31,7 @@ class VideoLoadingOverlay extends StatelessWidget {
     required this.onBack,
     this.progress,
     this.readSpeed,
+    this.actions = const <Widget>[],
     super.key,
   });
 
@@ -48,6 +49,9 @@ class VideoLoadingOverlay extends StatelessWidget {
 
   /// 网络流读取速度（bytes/s）；null / 值为 null 时不显示速度行。
   final ValueListenable<double?>? readSpeed;
+
+  /// 不等这一条、直接去别处的动作（直播频道的上一台 / 下一台）；空 = 不画。
+  final List<Widget> actions;
 
   @override
   Widget build(BuildContext context) {
@@ -106,6 +110,16 @@ class VideoLoadingOverlay extends StatelessWidget {
                         child: VideoReadSpeedLabel(
                           readSpeed: readSpeed!,
                           color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    if (actions.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 24),
+                        child: Wrap(
+                          spacing: 12,
+                          runSpacing: 8,
+                          alignment: WrapAlignment.center,
+                          children: actions,
                         ),
                       ),
                   ],

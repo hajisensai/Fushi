@@ -192,6 +192,8 @@
   "settings_nsfw_blur_card_images_hint": "從 NSFW 書或漫畫製的卡，卡上的封面或頁圖用模糊後的圖片。卡裡存的就是模糊圖，以後取消 NSFW 也不會恢復已製的卡。",
   "settings_nsfw_blur_covers": "模糊 NSFW 封面",
   "settings_nsfw_blur_covers_hint": "標為 NSFW 的作品（長按選單 › NSFW；遊戲為編輯頁的「成人向」）以及 NSFW 合集裡的全部作品，封面在庫頁和「繼續」卡上模糊顯示。",
+  "settings_number_input_edit": "Type a value",
+  "settings_number_input_range": "Enter a number from $min to $max",
   "settings_page_reset_all_default": "本頁全為預設值",
   "settings_page_reset_confirm": "還原",
   "settings_page_reset_menu": "還原本頁預設",

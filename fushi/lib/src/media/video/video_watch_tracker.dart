@@ -27,18 +27,16 @@ bool shouldMarkCompleted(int? positionMs, int? durationMs, bool already) {
   return positionMs / durationMs >= 0.9;
 }
 
-/// 远端流的断点按哪类后端记（门槛见 `ProgressPolicy`）。只有**直播频道**
-/// （[isLiveChannel]：IPTV 频道列表导入的频道行，由条目来源判定）才看时长：总时长
-/// 未知或为 0 的直播，position 只是「开播至今」，写进断点后下次起播会带
+/// 远端流的断点按哪类后端记（门槛见 `ProgressPolicy`）。**直播频道**
+/// （[isLiveChannel]，由条目来源与地址判定，见 `isLiveIptvChannel`）按
+/// [VideoProgressSource.liveChannel] 一律不记断点：写进去下次起播会带
 /// `start=<旧位置>` 落到直播窗口之外（黑屏 / 卡住），「继续观看」也会把频道当成看了
-/// 一半的片子——按 [VideoProgressSource.liveChannel] 一律不记。
+/// 一半的片子。
 ///
-/// 其它远端（互联转码、Jellyfin 渐进式、普通直链……）即使 mpv 暂时报不出时长也
-/// 照常记——那是点播，断点是真的；按时长一刀切会让它们整段丢进度与上报。
-VideoProgressSource streamProgressSource({
-  required bool isLiveChannel,
-  required int? durationMs,
-}) => isLiveChannel && (durationMs == null || durationMs <= 0)
+/// 不看播放器报的时长：滑动窗口直播会报出非零时长，互联转码 / Jellyfin 渐进式这类点播
+/// 又会暂时报不出时长——时长分不开直播与点播。
+VideoProgressSource streamProgressSource({required bool isLiveChannel}) =>
+    isLiveChannel
     ? VideoProgressSource.liveChannel
     : VideoProgressSource.remotePlayback;
 

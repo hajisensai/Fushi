@@ -2481,9 +2481,9 @@ class _WebVideoFushiPageState extends ConsumerState<WebVideoFushiPage>
   VideoAsbplayerConfig get _asbConfig =>
       VideoAsbplayerConfig.decode(_appModel.prefsRepo.videoAsbplayerConfig);
 
-  int get _shortSeekMs => _asbConfig.seekSeconds * 1000;
+  int get _shortSeekMs => _asbConfig.seekMs;
 
-  int get _longSeekMs => _asbConfig.longSeekSeconds * 1000;
+  int get _longSeekMs => _asbConfig.longSeekMs;
 
   VideoPlayerShortcutActions _shortcutActions() {
     void noop() {}

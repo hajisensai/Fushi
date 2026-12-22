@@ -351,8 +351,8 @@ class VideoCompanionFrame {
 
   /// The page's short / long seek step in seconds (what `seekStep` jumps by);
   /// null = not reported.
-  final int? seekSeconds;
-  final int? longSeekSeconds;
+  final num? seekSeconds;
+  final num? longSeekSeconds;
 }
 
 /// What one A-B loop command does ([VideoCompanionAbSteps] on the wire).

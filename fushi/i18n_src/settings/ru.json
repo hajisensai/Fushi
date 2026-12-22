@@ -192,6 +192,8 @@
   "settings_nsfw_blur_card_images_hint": "Карточки, созданные из книги или манги NSFW, получают размытую обложку или страницу. В карточке сохраняется именно размытое изображение, поэтому последующее отключение NSFW не восстановит уже созданные карточки.",
   "settings_nsfw_blur_covers": "Размывать обложки NSFW",
   "settings_nsfw_blur_covers_hint": "Обложки произведений, отмеченных как NSFW (меню долгого нажатия › NSFW; для игр — «Для взрослых»), и всего, что входит в коллекцию NSFW, размываются в библиотеке и на карточках «Продолжить».",
+  "settings_number_input_edit": "Type a value",
+  "settings_number_input_range": "Enter a number from $min to $max",
   "settings_page_reset_all_default": "Всё на этой странице имеет значения по умолчанию",
   "settings_page_reset_confirm": "Сбросить",
   "settings_page_reset_menu": "Сбросить страницу по умолчанию",

@@ -192,6 +192,8 @@
   "settings_nsfw_blur_card_images_hint": "NSFW 책이나 만화로 만든 카드의 표지·페이지 이미지를 흐린 이미지로 넣습니다. 카드에는 흐린 이미지가 저장되므로 나중에 NSFW를 해제해도 이미 만든 카드는 복원되지 않습니다.",
   "settings_nsfw_blur_covers": "NSFW 표지 흐리게",
   "settings_nsfw_blur_covers_hint": "NSFW로 표시한 작품(길게 누르기 메뉴 › NSFW, 게임은 편집 화면의 \"성인용 타이틀\")과 NSFW 컬렉션 안의 모든 작품의 표지를 라이브러리와 \"이어서\" 카드에서 흐리게 표시합니다.",
+  "settings_number_input_edit": "Type a value",
+  "settings_number_input_range": "Enter a number from $min to $max",
   "settings_page_reset_all_default": "이 페이지의 모든 항목이 기본값입니다",
   "settings_page_reset_confirm": "초기화",
   "settings_page_reset_menu": "페이지를 기본값으로 초기화",

@@ -175,7 +175,7 @@ extension _VideoPortrait on _VideoFushiPageState {
         VideoPortraitTabSpec(
           tab: VideoPortraitTab.episodes,
           icon: FushiIcons.playlist,
-          label: t.video_episode_list,
+          label: _episodeListTitle,
           builder: (BuildContext context, EdgeInsets insets) => Padding(
             padding: insets,
             child: Align(
@@ -187,8 +187,8 @@ extension _VideoPortrait on _VideoFushiPageState {
                 onTapEpisode: _handleEpisodeListTap,
                 onClose: () => _portraitTab.value = VideoPortraitTab.subtitles,
                 colorScheme: Theme.of(context).colorScheme,
-                title: t.video_episode_list,
-                emptyHint: t.video_episode_list_empty,
+                title: _episodeListTitle,
+                emptyHint: _episodeListEmptyHint,
                 seasonLabelOf: _episodeSeasonLabel,
                 fontSize: _episodePanelFontSize,
               ),

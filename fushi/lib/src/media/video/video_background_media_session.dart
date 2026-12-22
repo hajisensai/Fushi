@@ -313,11 +313,11 @@ abstract interface class VideoMediaSessionTarget implements Listenable {
 class VideoControllerMediaSessionTarget implements VideoMediaSessionTarget {
   VideoControllerMediaSessionTarget(
     this._controller, {
-    required int Function() skipSeekSeconds,
+    required num Function() skipSeekSeconds,
   }) : _skipSeekSeconds = skipSeekSeconds;
 
   final VideoPlayerController _controller;
-  final int Function() _skipSeekSeconds;
+  final num Function() _skipSeekSeconds;
 
   @override
   void addListener(VoidCallback listener) => _controller.addListener(listener);

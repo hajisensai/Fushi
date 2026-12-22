@@ -181,26 +181,14 @@ void main() {
     expect(launch.info.id, strmRow.bookUid);
   });
 
-  test('streamProgressSource：只有无时长的直播频道按直播记（一律不记），其它远端照常', () {
+  test('streamProgressSource：直播频道不记断点，其它远端照常', () {
     expect(
-      streamProgressSource(isLiveChannel: true, durationMs: null),
+      streamProgressSource(isLiveChannel: true),
       VideoProgressSource.liveChannel,
     );
+    // 互联转码 / Jellyfin 渐进式这类点播断点照写（mpv 暂时报不出时长也一样）。
     expect(
-      streamProgressSource(isLiveChannel: true, durationMs: 0),
-      VideoProgressSource.liveChannel,
-    );
-    expect(
-      streamProgressSource(isLiveChannel: true, durationMs: 1),
-      VideoProgressSource.remotePlayback,
-    );
-    // 互联转码 / Jellyfin 渐进式这类点播 mpv 暂时报不出时长：断点照写。
-    expect(
-      streamProgressSource(isLiveChannel: false, durationMs: null),
-      VideoProgressSource.remotePlayback,
-    );
-    expect(
-      streamProgressSource(isLiveChannel: false, durationMs: 0),
+      streamProgressSource(isLiveChannel: false),
       VideoProgressSource.remotePlayback,
     );
     expect(

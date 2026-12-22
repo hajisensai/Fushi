@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi/src/models/app_model.dart'
     show preferencesRepositoryProvider;
 import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/pages/implementations/iptv_library_page.dart';
 import 'package:fushi/src/pages/implementations/youtube_subscriptions_page.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,6 +23,7 @@ import 'package:fushi/src/utils/components/section_swipe_navigator.dart';
 import 'package:fushi/src/utils/components/settings_shared.dart';
 import 'package:fushi_core/fushi_core.dart';
 import '../helpers/masthead_tabs.dart';
+import '../helpers/pump_real_until.dart';
 
 class _NoopScrapeRunner implements VideoSourceScrapeRunner {
   @override
@@ -179,7 +181,7 @@ void main() {
   // / 媒体服务器，在线 = 发现 / 来源 / 扩展，组内由顶栏下方的二级胶囊切换；导入
   // 是工具栏右端的切换型圆钮。设置页签已移除（2026-10-09 用户拍板）。测试宿主
   // 不是 iOS，合规门与视频源宿主门都开。
-  testWidgets('顶栏一级固定为媒体库、在线两组，媒体库组内是首页 / 系列 / 全部视频 / 媒体服务器', (
+  testWidgets('顶栏一级固定为媒体库、在线两组，媒体库组内是首页 / 系列 / IPTV / 全部视频 / 媒体服务器', (
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(harness());
@@ -202,6 +204,7 @@ void main() {
     expect(sub.values, <VideoLibrarySection>[
       VideoLibrarySection.home,
       VideoLibrarySection.series,
+      VideoLibrarySection.iptv,
       VideoLibrarySection.allVideos,
       VideoLibrarySection.mediaServers,
     ]);
@@ -248,6 +251,40 @@ void main() {
     await select(tester, VideoLibrarySection.home);
     expect(find.byType(YoutubeSubscriptionsPage), findsNothing);
     await select(tester, VideoLibrarySection.subscriptions);
+    expect(tester.state(page), same(first));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('IPTV 在首次访问时创建，离开后保活；切回本地分区仍是原来那个', (WidgetTester tester) async {
+    final PreferencesRepository prefs = PreferencesRepository(database);
+    addTearDown(prefs.dispose);
+    await tester.runAsync(() => prefs.loadFromDb());
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: <Override>[
+          preferencesRepositoryProvider.overrideWithValue(prefs),
+        ],
+        child: harness(),
+      ),
+    );
+    await tester.pump();
+    final Finder page = find.byType(IptvLibraryPage, skipOffstage: false);
+    expect(page, findsNothing);
+    // 读完库之前是转圈（pumpAndSettle 不会停）：按帧推。
+    read(tester, topStrip()).onChanged(VideoLibrarySection.iptv);
+    await tester.pump();
+    await pumpRealUntil(
+      tester,
+      () => find.text(t.video_iptv_channel_empty).evaluate().isNotEmpty,
+      what: 'IPTV 空态',
+    );
+    await tester.pumpAndSettle();
+    expect(read(tester, subStrip()).selected, VideoLibrarySection.iptv);
+    final State first = tester.state(page);
+    await select(tester, VideoLibrarySection.allVideos);
+    expect(lastLocalSection, VideoLibrarySection.allVideos);
+    expect(find.byType(IptvLibraryPage), findsNothing);
+    await select(tester, VideoLibrarySection.iptv);
     expect(tester.state(page), same(first));
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -349,6 +386,7 @@ void main() {
     expect(nav.sections, <VideoLibrarySection>[
       VideoLibrarySection.home,
       VideoLibrarySection.series,
+      VideoLibrarySection.iptv,
       VideoLibrarySection.allVideos,
       VideoLibrarySection.mediaServers,
       VideoLibrarySection.discover,

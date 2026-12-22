@@ -17,7 +17,7 @@ const List<int> kVideoAppleNumberedSeekSeconds = <int>[
 /// 叠字）。纯函数，[VideoAppleSeekGlyph] 与测试同源调用。
 IconData? videoAppleNumberedSeekIcon({
   required bool forward,
-  required int seconds,
+  required num seconds,
 }) {
   switch (seconds) {
     case 10:
@@ -48,17 +48,18 @@ IconData? videoAppleNumberedSeekIcon({
       return forward
           ? CupertinoIcons.goforward_90
           : CupertinoIcons.gobackward_90;
+    default:
+      return null;
   }
-  return null;
 }
 
 /// Apple 设计系统（AVKit 风格）视频控制条的 ±N 秒跳转字形：圆箭头里写着跳转秒数。
 ///
 /// 只服务 Apple / Cupertino 分支（M3E 分支是「快退图标 + `−Ns` 文字标注」，在视频页
 /// `_seekLabelButtonContent` 里画），所以不分两套设计系统。SF 有现成数字字形的秒数
-/// （[kVideoAppleNumberedSeekSeconds]）直接用它；其余秒数（长步进可配 5–300 秒）画
+/// （[kVideoAppleNumberedSeekSeconds]）直接用它；其余秒数画
 /// 无数字的 `gobackward` / `goforward` 圆箭头，再在圆心叠一个等宽数字，长相与 SF 字形
-/// 一致、秒数随配置变化。
+/// 一致、秒数随配置变化。带小数、圆心里写不下的秒数（如 0.125）改写在圆箭头下方。
 class VideoAppleSeekGlyph extends StatelessWidget {
   const VideoAppleSeekGlyph({
     super.key,
@@ -70,10 +71,51 @@ class VideoAppleSeekGlyph extends StatelessWidget {
   });
 
   final bool forward;
-  final int seconds;
+  final num seconds;
   final double size;
   final Color color;
   final String? semanticLabel;
+
+  /// 圆箭头缩到上半格，完整秒数写在下方：不缩成看不清的小字，也不四舍五入。
+  Widget _captioned(String digits) => Semantics(
+    label: semanticLabel,
+    excludeSemantics: true,
+    child: SizedBox.square(
+      dimension: size,
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: <Widget>[
+          FushiIcon(
+            forward ? CupertinoIcons.goforward : CupertinoIcons.gobackward,
+            size: size * 0.6,
+            color: color,
+          ),
+          SizedBox(
+            width: size,
+            height: size * 0.36,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                digits,
+                textScaler: TextScaler.noScaling,
+                maxLines: 1,
+                softWrap: false,
+                style: TextStyle(
+                  height: 1.0,
+                  fontSize: size * 0.34,
+                  fontWeight: FontWeight.w600,
+                  color: color,
+                  fontFeatures: const <FontFeature>[
+                    FontFeature.tabularFigures(),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -90,6 +132,7 @@ class VideoAppleSeekGlyph extends StatelessWidget {
       );
     }
     final String digits = '$seconds';
+    if (digits.length >= 4) return _captioned(digits);
     // 圆箭头内圈直径约为字形尺寸的一半；三位数时再缩一档，免得压到箭头描边。
     final double fontSize = size * (digits.length >= 3 ? 0.26 : 0.32);
     return Semantics(

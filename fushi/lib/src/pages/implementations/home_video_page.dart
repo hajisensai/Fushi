@@ -47,6 +47,8 @@ import 'package:fushi/src/second_screen/companion/companion_protocol.dart'
     show CompanionLibraryKind;
 import 'package:fushi/src/second_screen/companion/modules/library_companion_hook.dart';
 import 'package:fushi/src/second_screen/companion/modules/library_companion_schema.dart';
+import 'package:fushi_engine/media/video/iptv/iptv_channel_lineup.dart'
+    show isLiveIptvBook;
 import 'package:fushi_engine/media/library_enrichment/library_enrichment.dart'
     show EnrichmentJobKind, EnrichmentUnitType, retryFailedLibraryEnrichment;
 import 'package:fushi_engine/media/collections/collection_cover.dart'
@@ -8035,9 +8037,10 @@ class _HomeVideoPageState extends BaseModuleTabPageState<HomeVideoPage>
   /// 痕迹（有位置 / 已打勾 / 有行级播放时刻）。只是「可能有继续观看」的宽判据——
   /// 合集看完一集落到下一集时，目标集自己没进度，但上一集打了勾，同样命中。
   static bool _mayHaveContinueProgress(VideoBookRow book) =>
-      book.lastPositionMs > 0 ||
-      book.completedAt != null ||
-      book.lastPlayedAt != null;
+      !isLiveIptvBook(book) &&
+      (book.lastPositionMs > 0 ||
+          book.completedAt != null ||
+          book.lastPlayedAt != null);
 
   /// 首屏继续观看卡·远端占位：大图即远端封面；点卡流播。副标题与原远端行卡
   /// 同口径（播放列表「第 N 集 · 共 M 集」，单视频「已看至 时间」）。

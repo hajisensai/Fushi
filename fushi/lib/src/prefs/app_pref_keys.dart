@@ -251,6 +251,15 @@ const PrefKey<String> kYoutubeSubscriptionsPref = PrefKey<String>(
   kind: PrefKind.state,
 );
 
+/// 上次打不开的 IPTV 频道（JSON：bookUid → 毫秒时刻）。这台设备 / 这条网络上的观察
+/// 结果，不进入备份、同步或 Profile；读写只经 `IptvUnavailableChannels`。
+const PrefKey<String> kIptvUnavailableChannelsPref = PrefKey<String>(
+  'iptv_unavailable_channels_json',
+  defaultValue: '',
+  policy: PrefPolicy.local,
+  kind: PrefKind.state,
+);
+
 /// 只记录用户手动选择的库页签，设备本地状态，不随配置同步。
 enum LibraryLanding {
   music(
@@ -288,6 +297,7 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
   kDesktopCloseToTrayPref,
   kLearningAudioDuckOthersPref,
   kYoutubeSubscriptionsPref,
+  kIptvUnavailableChannelsPref,
   kFloatingBallSizePref,
   kFloatingBallIdleOpacityPref,
   kPdfLockHorizontalScrollPref,

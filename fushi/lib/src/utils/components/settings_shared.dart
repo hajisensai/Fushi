@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -23,6 +24,9 @@ import 'package:fushi/src/shortcuts/input_binding.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
+import 'package:fushi/src/utils/components/fushi_m3e_overlays.dart'
+    show showFushiTextInputDialog;
+import 'package:fushi/src/utils/misc/decimal_input.dart';
 import 'package:fushi/src/utils/components/fushi_pill_segmented_button.dart';
 import 'package:fushi/src/utils/components/settings_section_anchor.dart';
 import 'package:fushi/src/settings/settings_kit_core.dart'
@@ -3644,6 +3648,7 @@ class AdaptiveSettingsStepperRow extends StatelessWidget {
     this.subtitle,
     this.icon,
     this.showIcon = false,
+    this.inputDecimals,
   });
 
   final String title;
@@ -3652,6 +3657,12 @@ class AdaptiveSettingsStepperRow extends StatelessWidget {
 
   /// 见 [AdaptiveSettingsSwitchRow.showIcon]。
   final bool showIcon;
+
+  /// 非 null 时读数可点（键盘 / 手柄在本行按确认键同效），弹出输入框直接填数值，
+  /// 保留这么多位小数，范围仍是 [min]..[max]；小数分隔符逗号 / 点都认
+  /// （[parseDecimalInput]）。这时 [min] 可以远小于一档，所以「−」只在减得下完整一档
+  /// 时可用，不会一步跳到 [min]。null = 只有 −/+（既有行为不变）。
+  final int? inputDecimals;
   final double value;
   final double step;
   final double min;
@@ -3676,9 +3687,95 @@ class AdaptiveSettingsStepperRow extends StatelessWidget {
         max: max,
         format: format,
         onChanged: onChanged,
+        onEditValue: inputDecimals == null
+            ? null
+            : () => unawaited(_editValue(context, inputDecimals!)),
       ),
     );
   }
+
+  Future<void> _editValue(BuildContext context, int decimals) async {
+    String text(double v) => formatDecimalInput(v, decimals: decimals);
+    double? parse(String raw) {
+      final double? parsed = parseDecimalInput(raw);
+      if (parsed == null) return null;
+      final double rounded = double.parse(parsed.toStringAsFixed(decimals));
+      return rounded < min || rounded > max ? null : rounded;
+    }
+
+    final String range = t.settings_number_input_range(
+      min: text(min),
+      max: text(max),
+    );
+    final String? entered = await showFushiTextInputDialog(
+      context: context,
+      title: title,
+      message: range,
+      initialValue: text(value),
+      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+      validator: (String raw) => parse(raw) == null ? range : null,
+    );
+    if (entered == null || !context.mounted) return;
+    final double? next = parse(entered);
+    if (next != null && next != value) onChanged(next);
+  }
+}
+
+/// 步进行里可点开输入的读数：带填充底的小胶囊，看得出能点。M3E 用
+/// surfaceContainerHighest 圆角块，Apple 用 tertiaryFill 胶囊。
+class _StepperValueButton extends StatelessWidget {
+  const _StepperValueButton({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final bool glass = isGlassDesign(context);
+    return FushiTooltip(
+      message: t.settings_number_input_edit,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: FushiPressScale(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: glass
+                    ? appleColorsOf(context).tertiaryFill
+                    : Theme.of(context).colorScheme.surfaceContainerHighest,
+                borderRadius: BorderRadius.circular(glass ? 999 : 8),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: _StepperValueText(label),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StepperValueText extends StatelessWidget {
+  const _StepperValueText(this.label);
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => FittedBox(
+    fit: BoxFit.scaleDown,
+    alignment: Alignment.center,
+    child: Text(
+      label,
+      textAlign: TextAlign.center,
+      softWrap: false,
+      maxLines: 1,
+      style: Theme.of(context).textTheme.bodyLarge,
+    ),
+  );
 }
 
 class _AdjustUpIntent extends Intent {
@@ -3711,9 +3808,13 @@ class _GamepadAdjustableValue extends StatefulWidget {
     required this.onIncrement,
     required this.onDecrement,
     required this.child,
+    this.onActivate,
     this.focusId,
     this.autofocus = false,
   });
+
+  /// 确认键（Enter / 手柄 A）：打开数值输入。null = 不接，按键照旧上传给祖先。
+  final VoidCallback? onActivate;
 
   final String focusIdPrefix;
   final FushiFocusId? focusId;
@@ -3736,8 +3837,16 @@ class _GamepadAdjustableValueState extends State<_GamepadAdjustableValue> {
 
   @override
   Widget build(BuildContext context) {
+    final VoidCallback? onActivate = widget.onActivate;
     return Actions(
       actions: <Type, Action<Intent>>{
+        if (onActivate != null)
+          ActivateIntent: CallbackAction<ActivateIntent>(
+            onInvoke: (_) {
+              onActivate();
+              return null;
+            },
+          ),
         _AdjustUpIntent: CallbackAction<_AdjustUpIntent>(
           onInvoke: (_) {
             widget.onIncrement();
@@ -3806,6 +3915,7 @@ class _KeyboardStepper extends StatelessWidget {
     required this.max,
     required this.format,
     required this.onChanged,
+    this.onEditValue,
   });
 
   final double value;
@@ -3815,14 +3925,39 @@ class _KeyboardStepper extends StatelessWidget {
   final String Function(double) format;
   final ValueChanged<double> onChanged;
 
+  /// 点读数 / 按确认键打开数值输入；null = 读数只读。
+  final VoidCallback? onEditValue;
+
+  bool get _canIncrement => value < max;
+
+  /// 可输入时「−」只在减得下完整一档时可用（见
+  /// [AdaptiveSettingsStepperRow.inputDecimals]）。
+  bool get _canDecrement =>
+      onEditValue == null ? value > min : value - step >= min;
+
   void _increment() => onChanged((value + step).clamp(min, max));
 
-  void _decrement() => onChanged((value - step).clamp(min, max));
+  void _decrement() {
+    if (onEditValue != null && !_canDecrement) return;
+    onChanged((value - step).clamp(min, max));
+  }
+
+  Widget _valueSlot() {
+    final VoidCallback? edit = onEditValue;
+    return SizedBox(
+      width: kSettingsStepperValueWidth,
+      child: edit == null
+          ? _StepperValueText(format(value))
+          : _StepperValueButton(label: format(value), onTap: edit),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
     final double clampedUp = (value + step).clamp(min, max);
-    final double clampedDown = (value - step).clamp(min, max);
+    final double clampedDown = _canDecrement
+        ? (value - step).clamp(min, max)
+        : value;
     if (isGlassDesign(context)) {
       // 「玻璃」设计系统：读数 + [GlassStepper]（胶囊玻璃 −/+）。总宽与 MD3
       // 版同为 [kSettingsStepperTrailingWidth]，行的堆叠判据不变；单焦点停靠点、
@@ -3831,45 +3966,36 @@ class _KeyboardStepper extends StatelessWidget {
         focusIdPrefix: 'settings-stepper',
         onIncrement: _increment,
         onDecrement: _decrement,
+        onActivate: onEditValue,
         child: Semantics(
           container: true,
           slider: true,
           value: format(value),
+          onTap: onEditValue,
+          onTapHint: onEditValue == null ? null : t.settings_number_input_edit,
           increasedValue: format(clampedUp),
           decreasedValue: format(clampedDown),
-          onIncrease: value < max ? _increment : null,
-          onDecrease: value > min ? _decrement : null,
+          onIncrease: _canIncrement ? _increment : null,
+          onDecrease: _canDecrement ? _decrement : null,
           excludeSemantics: true,
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: <Widget>[
-              SizedBox(
-                width: kSettingsStepperValueWidth,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.center,
-                  child: Text(
-                    format(value),
-                    textAlign: TextAlign.center,
-                    softWrap: false,
-                    maxLines: 1,
-                    style: Theme.of(context).textTheme.bodyLarge,
-                  ),
-                ),
-              ),
+              _valueSlot(),
               const SizedBox(width: 4),
               if (FushiAppleMetrics.of(context).desktop)
                 // macOS 27 宽窗：紧凑的 −|＋ 灰填充分段小钮（高 22）。
                 _AppleCompactStepper(
-                  canDecrement: value > min,
-                  canIncrement: value < max,
+                  canDecrement: _canDecrement,
+                  canIncrement: _canIncrement,
                   onDecrement: _decrement,
                   onIncrement: _increment,
                 )
               else
                 GlassStepper(
                   value: value,
-                  min: min,
+                  // 减不下一整档时把下限抬到当前值，让库自己把「−」置灰。
+                  min: _canDecrement ? min : value,
                   max: max,
                   step: step,
                   width:
@@ -3895,14 +4021,17 @@ class _KeyboardStepper extends StatelessWidget {
       focusIdPrefix: 'settings-stepper',
       onIncrement: _increment,
       onDecrement: _decrement,
+      onActivate: onEditValue,
       child: Semantics(
         container: true,
         slider: true,
         value: format(value),
+        onTap: onEditValue,
+        onTapHint: onEditValue == null ? null : t.settings_number_input_edit,
         increasedValue: format(clampedUp),
         decreasedValue: format(clampedDown),
-        onIncrease: value < max ? _increment : null,
-        onDecrease: value > min ? _decrement : null,
+        onIncrease: _canIncrement ? _increment : null,
+        onDecrease: _canDecrement ? _decrement : null,
         excludeSemantics: true,
         child: Wrap(
           alignment: WrapAlignment.center,
@@ -3912,23 +4041,13 @@ class _KeyboardStepper extends StatelessWidget {
           children: [
             _SettingsStepButton(
               icon: Icons.remove,
-              onPressed: _decrement,
+              // 只读步进行沿用「到底了也能点」的旧样子；可输入时减不下一档就置灰。
+              onPressed: onEditValue == null || _canDecrement
+                  ? _decrement
+                  : null,
               tooltip: t.decrease,
             ),
-            SizedBox(
-              width: kSettingsStepperValueWidth,
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                alignment: Alignment.center,
-                child: Text(
-                  format(value),
-                  textAlign: TextAlign.center,
-                  softWrap: false,
-                  maxLines: 1,
-                  style: Theme.of(context).textTheme.bodyLarge,
-                ),
-              ),
-            ),
+            _valueSlot(),
             _SettingsStepButton(
               icon: Icons.add,
               onPressed: _increment,
@@ -4833,7 +4952,7 @@ class _SettingsStepButton extends StatelessWidget {
   });
 
   final IconData icon;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
   final String tooltip;
 
   @override

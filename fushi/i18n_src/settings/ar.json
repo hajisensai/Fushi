@@ -192,6 +192,8 @@
   "settings_nsfw_blur_card_images_hint": "البطاقات المصنوعة من كتاب أو مانغا مصنف NSFW تحصل على غلاف أو صورة صفحة مموهة. الصورة المموهة هي ما يُحفظ في البطاقة، لذا فإن إلغاء NSFW لاحقًا لا يستعيد البطاقات المصنوعة مسبقًا.",
   "settings_nsfw_blur_covers": "تمويه أغلفة NSFW",
   "settings_nsfw_blur_covers_hint": "تُموَّه أغلفة الأعمال المصنفة NSFW (قائمة الضغط المطول › NSFW؛ وفي الألعاب: محتوى للبالغين) وكل ما في مجموعة NSFW، في المكتبة وفي بطاقات «متابعة».",
+  "settings_number_input_edit": "Type a value",
+  "settings_number_input_range": "Enter a number from $min to $max",
   "settings_page_reset_all_default": "كل ما في هذه الصفحة على وضعه الافتراضي",
   "settings_page_reset_confirm": "إعادة تعيين",
   "settings_page_reset_menu": "إعادة الصفحة إلى الافتراضي",

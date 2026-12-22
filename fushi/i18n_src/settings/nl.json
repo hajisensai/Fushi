@@ -192,6 +192,8 @@
   "settings_nsfw_blur_card_images_hint": "Kaarten die uit een NSFW-boek of -manga worden gemaakt, krijgen een vervaagde cover- of pagina-afbeelding. De vervaagde afbeelding wordt in de kaart opgeslagen, dus NSFW later uitzetten herstelt bestaande kaarten niet.",
   "settings_nsfw_blur_covers": "NSFW-covers vervagen",
   "settings_nsfw_blur_covers_hint": "Covers van titels die als NSFW zijn gemarkeerd (lang-drukmenu › NSFW; games: Volwassen titel) en van alles in een NSFW-collectie worden in de bibliotheek en op „Verder”-kaarten vervaagd.",
+  "settings_number_input_edit": "Type a value",
+  "settings_number_input_range": "Enter a number from $min to $max",
   "settings_page_reset_all_default": "Alles op deze pagina staat op de standaardwaarde",
   "settings_page_reset_confirm": "Herstellen",
   "settings_page_reset_menu": "Pagina terugzetten naar standaard",
