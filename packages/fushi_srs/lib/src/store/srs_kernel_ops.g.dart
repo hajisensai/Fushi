@@ -108,6 +108,7 @@ enum SrsKernelOp {
   collectionRebuildSwitch('collection_rebuild_switch'),
   collectionRebuildAbort('collection_rebuild_abort'),
   collectionRebuildRevert('collection_rebuild_revert'),
+  collectionRebuildDiscard('collection_rebuild_discard'),
   locationRoot('location_root'),
   plan('plan'),
   ingest('ingest', projecting: true, pulls: true),

@@ -535,6 +535,7 @@ pub fn collection_merge(t: &Truth<'_>, req: &Value) -> Result<Emitting, String> 
     // 丢之前切好本机在 `from` 里写过的段（私钥随集合一起丢），导入之后存进 `into` 的转发缓存（BUG-5908，
     // `cmd/sync_absorb.rs`）。手动合并与跟随合并都走这里：跟随的设备补发它自己在 `from` 里写的。
     let absorbed = super::sync_absorb::collect(t, src.col, Some(dst.col), now)?;
+    super::collection_rebuild::rehome(t, from, into)?;
     discard_collection(t, src.col)?;
     let foreign = Foreign {
         collection: src.collection,

@@ -2707,15 +2707,24 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
 
   /// 彻底清除一批同类实体（设计 §10.5；界面已二次确认）：内核的一条命令、一笔——每个实体仍是「删除 + 清除」
   /// 两条操作，按 [entityIds] 的顺序。空的一批不发命令。一笔的大小由调用方定（[srsPurgeNotesNow] 分块）。
-  Future<void> sync2PurgeMany(
+  ///
+  /// 安全重建之后保留着的旧库（srs_library_rebuild.dart）是另一份副本：[kept] = 同一个事务里也从那里清掉；不清时返回还有
+  /// 几份旧库留着，调用方要告诉用户。
+  Future<int> sync2PurgeMany(
     SrsEntityKind kind,
-    List<String> entityIds,
-  ) async {
-    if (entityIds.isEmpty) return;
-    await _sync2Write(SrsKernelOp.purge, <String, Object?>{
-      'kind': kind.wire,
-      'entities': entityIds,
-    });
+    List<String> entityIds, {
+    bool kept = false,
+  }) async {
+    if (entityIds.isEmpty) return 0;
+    final Map<String, Object?> r = await _sync2Write(
+      SrsKernelOp.purge,
+      <String, Object?>{
+        'kind': kind.wire,
+        'entities': entityIds,
+        if (kept) 'kept': true,
+      },
+    );
+    return (r['kept'] as int?) ?? 0;
   }
 
   /// 打一个还原点（设计 §10.2：批量删除 / 导入 / 改笔记类型 / 重训参数之前自动打）。[reason] 是稳定短码：
@@ -2924,28 +2933,35 @@ class SrsDbStore implements SrsSync2Host, SrsCollection {
 
   /// 彻底清除这次写事务已看到的查词（含候选中命中词头的整条事件）。
   /// 清全库与按条件清除分开，防止用户取消输入或漏传筛选条件时扩大清除范围。
-  Future<int> purgeLookupWord(String headword) {
+  /// [kept]：连同安全重建之后保留着的旧库里的一起清（[sync2PurgeMany]）。
+  Future<int> purgeLookupWord(String headword, {bool kept = false}) {
     if (headword.trim().isEmpty) {
       throw ArgumentError.value(headword, 'headword');
     }
     return _purgeLookups(<String, Object?>{
       'scope': 'word',
       'headword': headword,
+      if (kept) 'kept': true,
     });
   }
 
   /// 按查词开始时刻清除，左闭右开。
-  Future<int> purgeLookupWindow({required int fromMs, required int toMs}) {
+  Future<int> purgeLookupWindow({
+    required int fromMs,
+    required int toMs,
+    bool kept = false,
+  }) {
     if (fromMs >= toMs) throw ArgumentError.value(toMs, 'toMs');
     return _purgeLookups(<String, Object?>{
       'scope': 'window',
       'from': fromMs,
       'to': toMs,
+      if (kept) 'kept': true,
     });
   }
 
-  Future<int> purgeAllLookups() =>
-      _purgeLookups(const <String, Object?>{'scope': 'all'});
+  Future<int> purgeAllLookups({bool kept = false}) =>
+      _purgeLookups(<String, Object?>{'scope': 'all', if (kept) 'kept': true});
 
   Future<int> _purgeLookups(Map<String, Object?> query) async {
     final Map<String, Object?> reply = await _sync2Write(

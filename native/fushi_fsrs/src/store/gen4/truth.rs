@@ -868,12 +868,13 @@ impl<'c> Truth<'c> {
     }
 
     /// 位置目录名是 [dir] 的本机 profile（按 uid 排）。一个集合只绑一个 profile，但目录名不唯一（并入后两个本机
-    /// 集合可能指向同一个目录），所以回列表。`collections` 一台设备只有几行，全表扫（不加索引、不升 SCHEMA）。
+    /// 集合可能指向同一个目录），所以回列表。复习库重建的暂存 / 保留集合（`cmd/collection_rebuild.rs`）不是 profile，不列。`collections` 一台设备只有几行，全表扫（不加索引、不升 SCHEMA）。
     pub fn profiles_of_dir(&self, dir: &str) -> Result<Vec<String>, String> {
         let mut st = self
             .conn
             .prepare_cached(
-                "SELECT profile_uid FROM collections WHERE dir = ?1 ORDER BY profile_uid",
+                "SELECT profile_uid FROM collections WHERE dir = ?1 \
+                 AND substr(profile_uid, 1, 8) != 'rebuild-' ORDER BY profile_uid",
             )
             .map_err(sql)?;
         let rows = st

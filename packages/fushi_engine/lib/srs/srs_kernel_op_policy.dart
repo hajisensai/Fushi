@@ -170,6 +170,7 @@ extension SrsKernelOpPolicyOf on SrsKernelOp {
     SrsKernelOp.collectionRebuildSwitch => const SrsKernelOpPolicy(),
     SrsKernelOp.collectionRebuildAbort => const SrsKernelOpPolicy(),
     SrsKernelOp.collectionRebuildRevert => const SrsKernelOpPolicy(),
+    SrsKernelOp.collectionRebuildDiscard => const SrsKernelOpPolicy(),
     SrsKernelOp.locationRoot => const SrsKernelOpPolicy(),
     SrsKernelOp.plan => const SrsKernelOpPolicy(),
     SrsKernelOp.ingest => const SrsKernelOpPolicy(),

@@ -3,7 +3,9 @@
 /// 内容怎么算、怎么建、怎么切换全在内核（native/fushi_fsrs/src/store/gen4/cmd/collection_rebuild.rs）；这里只管位置：
 ///
 /// 1. **先看能不能做**：每个启用的位置都要打得开，互联主机要声明认得重建库（[SrsRebuildLocation.hostSupportsRebuild]），
-///    加密过的位置要有密钥。有一个不行就停在 [SrsRebuildWaiting]，还什么都没写。
+///    加密过的位置要有密钥。有一个不行就停在 [SrsRebuildWaiting]，还什么都没写。加不加密以**此刻位置上的**为准
+///    （[SrsLibraryRebuild._sealGate]：按平时那套握手读本机这份库在那里的目录，不能只信本机的记忆），读不出、对不上、说不清
+///    的一律拦下；上传之前再看一次。
 /// 2. **传**：暂存集合绑在自己的系统 uid 上，用平时同一套一轮同步（[srsSync2Round]）传到新命名空间里的新目录。
 /// 3. **读回来**：在临时目录里开一份空库，只读那个位置、把整份库重新收一遍，内容摘要要与本机暂存集合相同；做媒体的位置
 ///    再逐个文件下载下来核对哈希。只相信真的从位置上读回来的字节，不相信「上传成功」。
@@ -27,6 +29,7 @@ import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_runner.dart';
+import 'package:fushi_engine/srs/sync2/srs_location_siblings.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:fushi_engine/sync/local_directory_asset_store.dart';
@@ -128,9 +131,17 @@ sealed class SrsRebuildOutcome {
 
 /// 切换完了。
 final class SrsRebuildSwitched extends SrsRebuildOutcome {
-  const SrsRebuildSwitched(this.manifest, {required this.retained});
+  const SrsRebuildSwitched(
+    this.manifest, {
+    required this.retained,
+    this.missingMedia = const <String>[],
+  });
 
   final SrsRebuildManifest manifest;
+
+  /// 有卡片引用、可是本机与那个位置的旧目录里都找不到原文，因而没有放进新目录的媒体（文件名，升序）。重建之前就缺；不挡切换，
+  /// 但要告诉用户。
+  final List<String> missingMedia;
 
   /// 保留下来的旧集合（[srsRevertRebuild] 用）。
   final String retained;
@@ -237,6 +248,33 @@ class SrsCollectionHost implements SrsSync2Host {
   Future<void> sync2IngestEnd() => sync2Command(SrsKernelOp.ingestEnd);
 }
 
+/// 一份保留着的旧集合。
+class SrsRetainedLibrary {
+  const SrsRetainedLibrary({
+    required this.collection,
+    required this.dir,
+    required this.notes,
+    required this.bytes,
+    required this.revertable,
+    this.at,
+  });
+
+  final String collection;
+  final String dir;
+
+  /// 没删的笔记数。
+  final int notes;
+
+  /// 在库文件里大约占多少（几份集合混在一个文件里，按操作数分摊的估算）。
+  final int bytes;
+
+  /// 能不能换回去；它原来的 profile 已经并进这个 profile 的不行。
+  final bool revertable;
+
+  /// 被取代的时刻（毫秒）；没记着为 null。
+  final int? at;
+}
+
 /// 本机现在的集合与它取代过的那些（发现与清单都从这里派生）。
 class SrsRebuildState {
   const SrsRebuildState({
@@ -252,8 +290,8 @@ class SrsRebuildState {
   /// 本机记着被取代的集合 → 取代它的集合（`collection`）与被取代的那个自己的目录名（`dir`）。
   final Map<String, SrsCollectionRef> replaced;
 
-  /// 保留着的旧集合（可以换回去的）。
-  final List<SrsCollectionRef> retained;
+  /// 保留着的旧集合。
+  final List<SrsRetainedLibrary> retained;
 
   /// 做到一半的暂存集合；[receiving] = 在收别的设备重建的那份。
   final String? stagingUid;
@@ -299,9 +337,16 @@ Future<SrsRebuildState> srsRebuildState(SrsDbStore store) async {
             dir: r['dir']! as String,
           ),
       },
-      retained: <SrsCollectionRef>[
+      retained: <SrsRetainedLibrary>[
         for (final Map<String, Object?> r in rows('retained'))
-          (collection: r['collection']! as String, dir: r['dir']! as String),
+          SrsRetainedLibrary(
+            collection: r['collection']! as String,
+            dir: r['dir']! as String,
+            notes: r['notes']! as int,
+            bytes: r['bytes']! as int,
+            revertable: r['revertable']! as bool,
+            at: r['at'] as int?,
+          ),
       ],
       stagingUid: staging?['uid'] as String?,
       receiving: staging?['mode'] == 'receive',
@@ -371,6 +416,37 @@ SrsCollectionHost _hostOf(SrsDbStore store, String uid) => SrsCollectionHost(
   exclusive: store.runExclusive,
 );
 
+/// 用户确认后删掉保留着的旧集合（[collection] 为 null = 全部）；返回删了几份。位置上旧集合的目录不动。
+Future<int> srsDiscardRetained(SrsDbStore store, [String? collection]) async {
+  final Map<String, Object?> r = (await store.sync2Command(
+    SrsKernelOp.collectionRebuildDiscard,
+    <String, Object?>{'collection': ?collection},
+  )).map;
+  return parseContract(
+    'collection_rebuild_discard',
+    r['discarded'],
+    (Object? v) => (v! as List<Object?>).length,
+  );
+}
+
+/// 一步进度。[done] / [total]：这一步里做了几个 / 共几个（核对时是段，媒体时是文件）；数不出来时都是 0。
+class SrsRebuildProgress {
+  const SrsRebuildProgress(
+    this.step, {
+    this.location,
+    this.done = 0,
+    this.total = 0,
+  });
+
+  final SrsRebuildStep step;
+  final SrsRebuildLocation? location;
+  final int done;
+  final int total;
+}
+
+/// 重建的几步，按发生的顺序。
+enum SrsRebuildStep { check, build, upload, verify, media, switching }
+
 /// 见文件头。一个对象跑一次；[locations] = 此刻全部启用着的位置（关掉的不算）。
 class SrsLibraryRebuild {
   SrsLibraryRebuild({
@@ -379,7 +455,7 @@ class SrsLibraryRebuild {
     this.mediaRoot,
     this.profileName = '',
     this.shouldStop,
-    this.onStep,
+    this.onProgress,
     Directory? tempDir,
   }) : _temp = tempDir;
 
@@ -391,8 +467,8 @@ class SrsLibraryRebuild {
   final String profileName;
   final bool Function()? shouldStop;
 
-  /// 进度：`build` / `upload` / `verify` / `media` / `switch` 与位置身份。
-  final void Function(String step, String? location)? onStep;
+  /// 进度。
+  final void Function(SrsRebuildProgress progress)? onProgress;
   final Directory? _temp;
 
   /// 原库边用边变时最多补几轮。
@@ -405,11 +481,24 @@ class SrsLibraryRebuild {
   final Map<SrsRebuildLocation, Set<String>> _mediaOk =
       <SrsRebuildLocation, Set<String>>{};
 
+  /// 找不到原文、没有放进新目录的媒体名（[SrsRebuildSwitched.missingMedia]），每个位置最近一次核对的结果。
+  final Map<SrsRebuildLocation, Set<String>> _mediaMissing =
+      <SrsRebuildLocation, Set<String>>{};
+
+  void _report(
+    SrsRebuildStep step, [
+    SrsRebuildLocation? location,
+    int done = 0,
+    int total = 0,
+  ]) => onProgress?.call(
+    SrsRebuildProgress(step, location: location, done: done, total: total),
+  );
+
   /// 建一份、核对、切换。做到一半的接着做。
   Future<SrsRebuildOutcome> rebuild() async {
-    final List<SrsRebuildBlocked> blocked = await _preflight();
-    if (blocked.isNotEmpty) return SrsRebuildWaiting(blocked);
     final SrsRebuildState state = await srsRebuildState(store);
+    final List<SrsRebuildBlocked> blocked = await _preflight(state);
+    if (blocked.isNotEmpty) return SrsRebuildWaiting(blocked);
     final (SrsRebuildManifest?, List<SrsRebuildBlocked>) other =
         await _othersRebuild(state);
     if (other.$2.isNotEmpty) return SrsRebuildWaiting(other.$2);
@@ -430,10 +519,11 @@ class SrsLibraryRebuild {
     SrsRebuildManifest manifest, {
     bool allowMissing = false,
   }) async {
-    final List<SrsRebuildBlocked> blocked = await _preflight();
+    final SrsRebuildState state = await srsRebuildState(store);
+    final List<SrsRebuildBlocked> blocked = await _preflight(state);
     if (blocked.isNotEmpty) return SrsRebuildWaiting(blocked);
     return _run(
-      await srsRebuildState(store),
+      state,
       receiving: manifest,
       allowMissing: allowMissing,
       stage: () async =>
@@ -450,25 +540,116 @@ class SrsLibraryRebuild {
     );
   }
 
-  Future<List<SrsRebuildBlocked>> _preflight() async {
+  Future<List<SrsRebuildBlocked>> _preflight(SrsRebuildState state) async {
     final List<SrsRebuildBlocked> out = <SrsRebuildBlocked>[];
     for (final SrsRebuildLocation l in locations) {
       if (!l.wantsOps && !l.wantsMedia) continue;
+      _report(SrsRebuildStep.check, l);
       try {
         _open[l] = await l.open();
         final Future<bool> Function()? host = l.hostSupportsRebuild;
         if (host != null && !await host()) {
           out.add(SrsRebuildBlocked(l, SrsRebuildBlock.hostTooOld));
-        } else if (l.key == null &&
-            (await srsLocationSealed(store, l.id)).sealed) {
-          // 新目录里没有 kdf，照明文传会把加密位置上的内容明着放一份。
-          out.add(SrsRebuildBlocked(l, SrsRebuildBlock.needsKey));
+          continue;
         }
+        await _sealGate(l, state.own, probe: true);
+      } on _NotVerified catch (e) {
+        out.add(SrsRebuildBlocked(l, e.reason, e.message));
       } on Exception catch (e) {
         out.add(SrsRebuildBlocked(l, SrsRebuildBlock.offline, '$e'));
       }
     }
     return out;
+  }
+
+  /// 往 [l] 的新目录写之前必须过的一关：新目录里还没有 `kdf`，照明文写就等于把加密位置上的内容明着再放一份，所以先弄清楚
+  /// 这个位置**此刻**加不加密。过不了抛 [_NotVerified]，什么都没写。
+  ///
+  /// - 本机这份库（[own]）在位置上有目录：按平时一轮同步的握手读它（[srsSync4LocationRoot]，只读视图），钥匙不对 / 缺、
+  ///   `kdf` 不见了、本机记得加密过、meta 读不出、要更新的版本……都不过。看到的加密事实由握手记进本机（[srsNoteLocationSealed]）。
+  ///   只有旧根、还没有新根的也不过：先照常同步一次。没有密钥时再看各设备最新的一个段是不是密封的（`kdf` 可能被旧版本整份重写
+  ///   丢了，[probe]）。
+  /// - 没有目录（刚加的位置）：没有密钥就看本机记忆，再看这里别的集合有没有加密的——有就说明用户在这个位置上用着加密，
+  ///   不能替他放一份明文。
+  Future<void> _sealGate(
+    SrsRebuildLocation l,
+    SrsCollectionRef own, {
+    bool probe = false,
+  }) async {
+    final SrsLocationBackend backend = _open[l]!;
+    final String ns = await backend.store.ensureNamespace(
+      srsNamespaceOfDir(own.dir),
+    );
+    bool present = false;
+    for (final AssetEntry e in await backend.store.listChildren(ns)) {
+      if (!e.isFolder || e.name != own.dir) continue;
+      present = present || (await backend.store.listChildren(e.id)).isNotEmpty;
+    }
+    if (present) {
+      final SrsLocationStore v4 = backend.location(own.dir, folder: kSrs4Root);
+      if (await v4.get('meta.json') == null) {
+        throw const _NotVerified(
+          'the current library at this location cannot be read; '
+          'sync it once first',
+        );
+      }
+      final SrsSync2Report report = SrsSync2Report();
+      final SrsLocationRoot? root = await _root(
+        backend,
+        own.dir,
+        _hostOf(store, store.profileUid),
+        l,
+        l.key,
+        report,
+        wrap: _ReadOnlyLocation.new,
+      );
+      if (root == null) _check(report, 'handshake');
+      if (root == null) throw const _NotVerified('handshake refused');
+      if (root.keyHex == null && probe) await _probeSegments(l, v4);
+      return;
+    }
+    if (l.key != null) return;
+    if ((await srsLocationSealed(store, l.id)).sealed) {
+      throw const _NotVerified('sealed', SrsRebuildBlock.needsKey);
+    }
+    final ({bool sealed, SrsKdf? kdf, String? unreadable}) others =
+        await srsSiblingSeal(backend.store);
+    if (others.sealed) {
+      throw const _NotVerified(
+        'another library at this location is encrypted',
+        SrsRebuildBlock.needsKey,
+      );
+    }
+    if (others.unreadable != null) {
+      throw _NotVerified('${others.unreadable} is unreadable');
+    }
+  }
+
+  /// 各设备在 [v4] 上最新的一个段是不是对这个位置密封的；是就记下并拦住。列得到却读不到同样拦。
+  Future<void> _probeSegments(SrsRebuildLocation l, SrsLocationStore v4) async {
+    for (final SrsLocationEntry d in await v4.list('devices')) {
+      if (!d.isFolder) continue;
+      final List<String> segments = <String>[
+        for (final SrsLocationEntry f in await v4.list('devices/${d.name}'))
+          if (!f.isFolder && f.name.endsWith('.bin')) f.name,
+      ]..sort();
+      if (segments.isEmpty) continue;
+      final String path = 'devices/${d.name}/${segments.last}';
+      final Uint8List? bytes = await v4.get(path);
+      if (bytes == null) throw _NotVerified('$path cannot be read');
+      final SrsLocationSeal seal = await srsNoteLocationSealed(
+        store,
+        l.id,
+        nowMs: store.now().$1,
+        segmentPrefixes: <Uint8List>[bytes],
+      );
+      if (seal.sealed) {
+        throw const _NotVerified(
+          'sealed segments at this location',
+          SrsRebuildBlock.needsKey,
+        );
+      }
+    }
   }
 
   /// 任何一个位置上有别的设备已经重建好的。
@@ -501,7 +682,7 @@ class SrsLibraryRebuild {
     final Map<SrsRebuildLocation, String> verified =
         <SrsRebuildLocation, String>{};
     for (int pass = 0; pass < kMaxPasses; pass++) {
-      onStep?.call('build', null);
+      _report(SrsRebuildStep.build);
       final String uid = await stage();
       final SrsCollectionHost staged = _hostOf(store, uid);
       final String want = await _digest(staged);
@@ -539,13 +720,11 @@ class SrsLibraryRebuild {
           verified[l] = await _publishAndVerify(
             l,
             staged,
-            before.own.dir,
+            before.own,
             trustPresentMedia: receiving != null,
           );
         } on _NotVerified catch (e) {
-          blocked.add(
-            SrsRebuildBlocked(l, SrsRebuildBlock.notVerified, e.message),
-          );
+          blocked.add(SrsRebuildBlocked(l, e.reason, e.message));
         } on Exception catch (e) {
           blocked.add(SrsRebuildBlocked(l, SrsRebuildBlock.offline, '$e'));
         }
@@ -569,7 +748,7 @@ class SrsLibraryRebuild {
       if (other.$2.isNotEmpty) return SrsRebuildWaiting(other.$2);
       if (other.$1 != null) return SrsRebuildFollow(other.$1!);
     }
-    onStep?.call('switch', null);
+    _report(SrsRebuildStep.switching);
     final Map<String, Object?> r = (await store.sync2Command(
       SrsKernelOp.collectionRebuildSwitch,
       <String, Object?>{
@@ -599,7 +778,13 @@ class SrsLibraryRebuild {
       }
     }
     if (receiving != null) manifest = receiving;
-    return SrsRebuildSwitched(manifest, retained: r['retained']! as String);
+    return SrsRebuildSwitched(
+      manifest,
+      retained: r['retained']! as String,
+      missingMedia: <String>{
+        for (final Set<String> names in _mediaMissing.values) ...names,
+      }.toList()..sort(),
+    );
   }
 
   Future<Map<String, Object?>> _counts(SrsSync2Host host) async =>
@@ -615,7 +800,7 @@ class SrsLibraryRebuild {
   Future<String> _publishAndVerify(
     SrsRebuildLocation l,
     SrsCollectionHost staged,
-    String oldDir, {
+    SrsCollectionRef own, {
     required bool trustPresentMedia,
   }) async {
     final SrsLocationBackend backend = _open[l]!;
@@ -624,16 +809,21 @@ class SrsLibraryRebuild {
               'now': staged.nowMs(),
             })).map['dir']!
             as String;
+    // 上一个位置可能传了很久：这期间别的设备可能给这里开了加密。
+    await _sealGate(l, own);
     final SrsLocationKey? given = l.key;
-    // 新目录还没有 meta：开加密的参数照这个位置原来的写（已经有的只核对，不改）。
-    final SrsLocationKey? key = given == null
-        ? null
+    // 新目录还没有 meta：开加密的参数照这个位置原来的写；已经有的只核对、不改。
+    final bool fresh =
+        given != null &&
+        await backend.location(dir, folder: kSrs4Root).get('meta.json') == null;
+    final SrsLocationKey? key = !fresh
+        ? given
         : SrsLocationKey(
             keyHex: given.keyHex,
             kdf: given.kdf,
             pendingEnable: true,
           );
-    onStep?.call('upload', l.id);
+    _report(SrsRebuildStep.upload, l);
     final SrsSync2Report report;
     String? media;
     if (l.wantsOps) {
@@ -661,7 +851,7 @@ class SrsLibraryRebuild {
     )).map;
     final String digest = now['digest']! as String;
     if (l.wantsOps) {
-      onStep?.call('verify', l.id);
+      _report(SrsRebuildStep.verify, l);
       final String read = await _readBack(
         backend,
         dir,
@@ -677,7 +867,7 @@ class SrsLibraryRebuild {
       }
     }
     if (l.wantsMedia) {
-      onStep?.call('media', l.id);
+      _report(SrsRebuildStep.media, l);
       final String? keyHex = report.encrypted ? key!.keyHex : null;
       await _publishMedia(
         l,
@@ -687,7 +877,7 @@ class SrsLibraryRebuild {
         ],
         to: backend.location(dir, folder: media ?? kSrs4Root),
         cipher: keyHex == null ? null : SrsMediaCipher(staged, keyHex),
-        oldDir: oldDir,
+        oldDir: own.dir,
         trustPresent: trustPresentMedia,
       );
     }
@@ -696,7 +886,15 @@ class SrsLibraryRebuild {
 
   void _check(SrsSync2Report r, String what) {
     if (r.needsUpgrade) throw const _NotVerified(kSrsSyncNeedsUpgrade);
-    if (r.error != null) throw _NotVerified('$what: ${r.error}');
+    if (r.error != null) {
+      throw _NotVerified('$what: ${r.error}', switch (r.error) {
+        kSrsSync2NeedsKey ||
+        kSrsSync2WrongKey ||
+        kSrsSync2EncryptionMissing ||
+        kSrsSync2BadKdf => SrsRebuildBlock.needsKey,
+        _ => SrsRebuildBlock.notVerified,
+      });
+    }
     if (r.missing > 0 || r.pending > 0 || r.errors.isNotEmpty) {
       throw _NotVerified(
         '$what: incomplete (${r.missing} missing, ${r.pending} waiting'
@@ -780,6 +978,8 @@ class SrsLibraryRebuild {
             nowMs: () => store.now().$1,
             loc: root.loc,
             shouldStop: shouldStop,
+            onFetchProgress: (int done, int total) =>
+                _report(SrsRebuildStep.verify, l, done, total),
           );
         }
         _check(report, 'read back');
@@ -809,7 +1009,8 @@ class SrsLibraryRebuild {
   }
 
   /// 把 [items] 逐个放到新目录 [to] 并下载回来核对哈希。[trustPresent]：已经在那里的只看在不在（收别人重建的库：放它的
-  /// 那台设备切换之前已经逐个核对过）。原文哪里都没有的（重建之前就缺）跳过，不挡切换：原库同样缺它。
+  /// 那台设备切换之前已经逐个核对过）。原文哪里都没有的（重建之前就缺）跳过，不挡切换：原库同样缺它；
+  /// 记进 [_mediaMissing]，切换之后报给用户。
   Future<void> _publishMedia(
     SrsRebuildLocation l,
     List<(String, String)> items, {
@@ -823,6 +1024,7 @@ class SrsLibraryRebuild {
       for (final (String name, String sha) in items)
         if (!ok.contains(sha)) sha: name,
     };
+    final Set<String> missing = _mediaMissing[l] = <String>{};
     if (todo.isEmpty) return;
     final String folder = cipher?.folder ?? kSrsMediaFolder;
     final Set<String> present = <String>{};
@@ -833,7 +1035,9 @@ class SrsLibraryRebuild {
       }
     }
     await _scratch('fushi_srs_rebuild_media_', (Directory tmp) async {
+      int done = 0;
       for (final MapEntry<String, String> e in todo.entries) {
+        _report(SrsRebuildStep.media, l, done++, todo.length);
         if (shouldStop?.call() ?? false) throw const _NotVerified('stopped');
         final String sha = e.key;
         final String path = srsMediaContentPath(folder, sha);
@@ -852,7 +1056,10 @@ class SrsLibraryRebuild {
           oldDir,
           tmp,
         );
-        if (sealed == null) continue;
+        if (sealed == null) {
+          missing.add(e.value);
+          continue;
+        }
         await srsLocationPutFile(to, path, sealed);
         if (!await _mediaReads(to, path, sha, cipher, tmp)) {
           throw _NotVerified('media ${e.value} reads back differently');
@@ -922,11 +1129,12 @@ class SrsLibraryRebuild {
   );
 }
 
-/// 位置上读回来的与本机的对不上 / 位置拒绝了：不是「离线」。
+/// 位置上读回来的与本机的对不上 / 位置拒绝了 / 说不清加不加密：不是「离线」。
 class _NotVerified implements Exception {
-  const _NotVerified(this.message);
+  const _NotVerified(this.message, [this.reason = SrsRebuildBlock.notVerified]);
 
   final String message;
+  final SrsRebuildBlock reason;
 
   @override
   String toString() => message;

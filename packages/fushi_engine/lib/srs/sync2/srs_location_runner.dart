@@ -12,6 +12,7 @@ import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_sync.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
+import 'package:fushi_engine/srs/sync2/srs_location_siblings.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
@@ -81,6 +82,13 @@ Future<SrsSync2Report> srsRunLocationRound(
 }) async {
   final String dir = await srsLocationDir(store);
   if (publishDeviceInfo != null) await publishDeviceInfo(store);
+  final SrsSync2Report? refused = await srsRebuiltPlainGate(
+    backend.store,
+    dir,
+    backend.location(dir, folder: kSrs4Root),
+    key: locationKey,
+  );
+  if (refused != null) return refused;
   bool rooted = false;
   final SrsSync2Report r = await srsSync2Round(
     host: store,

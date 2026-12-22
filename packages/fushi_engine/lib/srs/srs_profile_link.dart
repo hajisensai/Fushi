@@ -58,6 +58,7 @@ import 'package:fushi_engine/srs/srs_profile_merge.dart';
 import 'package:fushi_engine/srs/srs_rebuild_manifest.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart'
     show
+        kSrsLocationJsonMaxBytes,
         kSrsSync2Folder,
         kSrsNamespaces,
         srsIsRebuiltDir,
@@ -89,9 +90,6 @@ const String kSrsProfileInfoName = 'profile.json';
 /// `{"v": 1, "collection": <并入方集合标识>, "dir": <并入方目录名>}`）。放在集合目录这一级、不在 `v4/` 里：同步一轮只读
 /// `v4/` / `v3/` / `v2/`，旧版本列目录时也只认文件夹，都不会把它当成别的东西。见文件头「吸收方向的发现」。
 const String kSrsJoinHintPrefix = 'joined-into-';
-
-/// 位置上读来的说明 / meta / 提示文件最多读多大（外来数据，不可信）：都是几十字节的 JSON。
-const int kSrsLocationJsonMaxBytes = 64 * 1024;
 
 /// 集合目录 [dirs] 各自的旧根 `v3/devices/` 里墓碑 head 的「设备」，与 [dirs] 逐项对应。新代每轮立旧根围栏时一并写它，
 /// 让协议 3 的旧版本读到「要升级」就停下；它不是任何设备，[srsListRemoteProfiles] 不把它算成写入者——否则每个新代集合都像

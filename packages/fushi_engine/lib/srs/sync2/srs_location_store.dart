@@ -147,6 +147,27 @@ Future<List<R>> srsRunPooled<T, R>(
   return <R>[for (final R? r in out) r as R];
 }
 
+/// 位置上读来的说明 / meta / 提示 / 清单文件最多读多大（外来数据，不可信）：都是几十到几百字节的 JSON。
+const int kSrsLocationJsonMaxBytes = 64 * 1024;
+
+/// 位置上一个 JSON 小文件 [a] 的原样字节；太大 / 列出来之后不见了为 null。读失败原样抛。
+///
+/// 上限按**真的收到的字节**判：后端可以不报大小（[AssetEntry.sizeBytes] 为 null = 不知道，不是 0），也可以报错；报了的只用来
+/// 提前拒。`getBytesAsset` 自己按块计数、有硬上限，不会把整块内存喂给坏的远端。
+Future<Uint8List?> srsReadSmallAsset(SyncAssetStore store, AssetEntry a) async {
+  final int? size = a.sizeBytes;
+  if (size != null && size > kSrsLocationJsonMaxBytes) return null;
+  final Uint8List? bytes;
+  try {
+    bytes = await store.getBytesAsset(a.id);
+  } on SyncAssetTooLarge {
+    return null;
+  }
+  return bytes == null || bytes.length > kSrsLocationJsonMaxBytes
+      ? null
+      : bytes;
+}
+
 /// 集合根在现有同步后端上的位置：`fushi-srs/<目录名>/v3/`（协议 2）；目录名见 [srsLocationDirOf]。
 const String kSrsSync2Namespace = 'fushi-srs';
 

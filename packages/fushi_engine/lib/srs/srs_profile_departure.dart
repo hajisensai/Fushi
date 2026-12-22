@@ -27,9 +27,9 @@ import 'dart:io';
 
 import 'package:fushi_core/fushi_core.dart' show scratchSessionDirectory;
 import 'package:fushi_engine/srs/srs_profile_link.dart'
-    show kSrsLocationJsonMaxBytes, kSrsProfileInfoName;
+    show kSrsProfileInfoName;
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart'
-    show srsNamespaceOfDir;
+    show kSrsLocationJsonMaxBytes, srsNamespaceOfDir;
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart' show kSrs4Root;
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 

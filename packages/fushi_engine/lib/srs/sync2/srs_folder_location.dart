@@ -17,8 +17,10 @@ import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp;
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_sync.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
+import 'package:fushi_engine/srs/sync2/srs_location_siblings.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
+import 'package:fushi_engine/sync/local_directory_asset_store.dart';
 import 'package:path/path.dart' as p;
 
 /// 一个文件夹位置的配置（设备本地：路径只在这台设备上有意义）。
@@ -155,6 +157,13 @@ Future<SrsFolderSyncReport> srsSyncFolderLocation({
   // 媒体所在的根（新根 meta 的 `media`）。
   SrsLocationStore mediaAt(String? media) =>
       media == kSrsSync2Folder ? root : root4;
+  final SrsSync2Report? refused = await srsRebuiltPlainGate(
+    LocalDirectoryAssetStore(Directory(location.path)),
+    dir,
+    root4,
+    key: key,
+  );
+  if (refused != null) return SrsFolderSyncReport(ops: refused);
   SrsSync2Report? ops;
   // 发段之前那一步传上去的媒体数（并进下面完整对账的结果）。
   int uploadedEarly = 0;

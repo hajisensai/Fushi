@@ -237,31 +237,203 @@ fn a_change_after_verification_refuses_the_switch_and_is_caught_up() {
     assert_eq!(text(&mut d, N1).as_deref(), Some("一改"));
 }
 
-/// 重建期间原库彻底清除了一条笔记：暂存集合的历史里还有它，丢掉重建，新集合里一个字节都没有。
-#[test]
-fn a_purge_during_the_rebuild_restarts_it() {
-    let mut d = device("rbpu");
-    d.write(T1 + 3, N3, "secret-rebuild");
-    let v = begin_ok(d.h, T1 + 4);
-    run(
-        d.h,
-        "purge",
-        T1 + 5,
-        json!({"kind": "note", "entities": [N3]}),
-    );
-    let again = begin_ok(d.h, T1 + 6);
-    assert_eq!(again["restarted"], json!(true));
-    assert_ne!(again["collection"], v["collection"]);
-    let left: i64 = d.direct(|t, _| {
+fn bytes_left(d: &mut Dev, needle: &str) -> i64 {
+    let needle = needle.to_owned();
+    d.direct(move |t, _| {
         t.conn()
             .query_row(
-                "SELECT COUNT(*) FROM ops WHERE instr(body, CAST('secret-rebuild' AS BLOB)) > 0",
-                [],
+                "SELECT COUNT(*) FROM ops WHERE instr(body, CAST(?1 AS BLOB)) > 0",
+                [needle],
                 |r| r.get(0),
             )
             .map_err(|e| e.to_string())
-    });
-    assert_eq!(left, 0);
+    })
+}
+
+fn purge(h: H, now: i64, kept: bool) -> Value {
+    let mut req = json!({"kind": "note", "entities": [N3]});
+    if kept {
+        req["kept"] = json!(true);
+    }
+    run(h, "purge", now, req)
+}
+
+/// 重建期间原库彻底清除了一条笔记：同一个事务里暂存集合也清掉，接着做完、切换之后哪里都没有它。
+#[test]
+fn a_purge_during_the_rebuild_reaches_the_staged_library() {
+    let mut d = device("rbpu");
+    d.write(T1 + 3, N3, "secret-rebuild");
+    let v = begin_ok(d.h, T1 + 4);
+    assert!(bytes_left(&mut d, "secret-rebuild") > 1);
+    assert_eq!(purge(d.h, T1 + 5, false)["kept"], json!(0));
+    assert_eq!(bytes_left(&mut d, "secret-rebuild"), 0);
+    let again = begin_ok(d.h, T1 + 6);
+    assert_eq!(again["collection"], v["collection"]);
+    switch_ok(d.h, T1 + 7, &again["digest"]);
+    assert_eq!(text(&mut d, N3), None);
+}
+
+/// 切换之后彻底清除：不带 `kept` 时报出保留着的旧库里还有原文，带上就同一个事务里一起清掉。
+#[test]
+fn a_purge_reports_the_kept_libraries_and_can_reach_them() {
+    let mut d = device("rbpk");
+    d.write(T1 + 3, N3, "secret-kept");
+    let v = begin_ok(d.h, T1 + 4);
+    switch_ok(d.h, T1 + 5, &v["digest"]);
+    assert_eq!(purge(d.h, T1 + 6, false)["kept"], json!(1));
+    assert!(bytes_left(&mut d, "secret-kept") > 0, "旧库还留着原文");
+    assert_eq!(purge(d.h, T1 + 7, true)["kept"], json!(0));
+    assert_eq!(bytes_left(&mut d, "secret-kept"), 0);
+}
+
+/// 用户删掉保留的旧库：现在的库不动，被取代的记号还在（旧库照样并不回来）；再删报错。
+#[test]
+fn a_kept_library_is_deleted_only_when_asked() {
+    let d = device("rbdk");
+    let v = begin_ok(d.h, T1 + 4);
+    switch_ok(d.h, T1 + 5, &v["digest"]);
+    let s = run(d.h, "collection_rebuild_state", T1, json!({}));
+    let kept = &s["retained"][0];
+    assert_eq!(kept["revertable"], json!(true), "{s}");
+    assert!(kept["notes"].is_i64(), "{s}");
+    assert!(kept["bytes"].as_i64().unwrap() > 0, "{s}");
+    let one = json!({"collection": v["source"]});
+    let r = run(d.h, "collection_rebuild_discard", T1 + 6, one.clone());
+    assert_eq!(r, json!({"discarded": [v["source"]]}));
+    let s = run(d.h, "collection_rebuild_state", T1, json!({}));
+    assert_eq!(s["retained"], json!([]), "{s}");
+    assert_eq!(s["superseded"][0]["collection"], v["source"], "{s}");
+    assert_eq!(digest(d.h, P), v["digest"].as_str().unwrap());
+    let e = err(d.h, "collection_rebuild_discard", T1 + 7, one);
+    assert!(e.contains("not kept"), "{e}");
+    let r = run(d.h, "collection_rebuild_discard", T1 + 7, json!({}));
+    assert_eq!(r, json!({"discarded": []}));
+}
+
+fn sealed(h: H, profile: &str, location: &str) -> bool {
+    run(
+        h,
+        "location_sealed",
+        T1,
+        json!({"profile": profile, "location": location}),
+    )["sealed"]
+        == json!(true)
+}
+
+fn seal(h: H, profile: &str, location: &str) {
+    run(
+        h,
+        "location_seal",
+        T1,
+        json!({"profile": profile, "location": location, "seen": true}),
+    );
+}
+
+/// 本机见过加密的位置，在暂存集合、换过去之后、换回来之后都还算见过；暂存期间任何一边新见到的也不丢。
+#[test]
+fn sealed_locations_stay_sealed_across_every_rebuild_step() {
+    let d = device("rbse");
+    seal(d.h, P, "before");
+    begin_ok(d.h, T1 + 4);
+    assert!(sealed(d.h, &uid(), "before"));
+    // 续做：原库这段时间见到的带过去。
+    seal(d.h, P, "meanwhile");
+    let v = begin_ok(d.h, T1 + 5);
+    assert!(sealed(d.h, &uid(), "meanwhile"));
+    // 切换那一刻两边再并一次。
+    seal(d.h, P, "late");
+    seal(d.h, &uid(), "staged");
+    switch_ok(d.h, T1 + 6, &v["digest"]);
+    for l in ["before", "meanwhile", "late", "staged"] {
+        assert!(sealed(d.h, P, l), "{l}");
+    }
+    seal(d.h, P, "after");
+    run(
+        d.h,
+        "collection_rebuild_revert",
+        T1 + 7,
+        json!({"collection": v["source"]}),
+    );
+    for l in ["before", "staged", "after"] {
+        assert!(sealed(d.h, P, l), "{l}");
+    }
+    // 丢掉暂存集合：它见过的记回原库。
+    begin_ok(d.h, T1 + 8);
+    seal(d.h, &uid(), "aborted");
+    run(d.h, "collection_rebuild_abort", T1 + 9, json!({}));
+    assert!(sealed(d.h, P, "aborted"));
+}
+
+/// 收别的设备重建的库：空的暂存集合一样带着本机见过的加密位置。
+#[test]
+fn a_received_library_starts_with_the_known_sealed_locations() {
+    let d = device("rbsr");
+    seal(d.h, P, "loc");
+    let own = info(d.h);
+    let id = "0193a1b2-0000-7000-8000-0000000000aa";
+    run(
+        d.h,
+        "collection_rebuild_receive",
+        T1 + 4,
+        json!({"collection": id, "dir": format!("{REBUILT_DIR_PREFIX}{id}"),
+            "supersedes": [{"collection": own["collection"], "dir": own["dir"]}]}),
+    );
+    assert!(sealed(d.h, &uid(), "loc"));
+}
+
+/// 集合 [profile] 的一条日志操作：`extra` 里塞上 [source] 之后写进去，返回它排序用的 HLC 的物理时刻。
+fn forged_log(d: &mut Dev, now: i64, source: Value) -> i64 {
+    d.direct(move |t, col| {
+        let k: i64 = t
+            .conn()
+            .query_row("SELECT MIN(k) FROM log_ix WHERE col = ?1", [col], |r| {
+                r.get(0)
+            })
+            .map_err(|e| e.to_string())?;
+        let mut ix = Index::new(t, col);
+        let Some(Body4::Log(mut l)) = t.entry_by_key(k)?.as_ref().and_then(body_of) else {
+            return Err("no log".into());
+        };
+        l.id = Key::of("0193a1b2-0000-7000-8000-0000000000f7");
+        l.extra = json!({"srsRebuiltFrom": source}).to_string();
+        let (id, _) = Native::open(t, col)?.write(&mut ix, Body4::Log(l), now)?;
+        ix.settle()?;
+        let k = t.key_of(col, &id)?.ok_or("no key")?;
+        Ok(ix.log_at(k)?.source()?.1)
+    })
+}
+
+/// 来历是同步 / 导入来的不可信数据：普通集合里一概不认；重建出来的集合里也不许晚于载着它的操作。
+#[test]
+fn a_forged_log_source_cannot_reorder_reviews() {
+    let future = json!({"hlc": format!("{}:0:evil", T1 * 2), "st": T1 * 2});
+    let past = json!({"hlc": format!("{}:0:evil", T1 - 500)});
+    let mut plain = device("rbf1");
+    assert_eq!(forged_log(&mut plain, T1 + 50, past.clone()), T1 + 50);
+    let mut d = device("rbf2");
+    let v = begin_ok(d.h, T1 + 4);
+    switch_ok(d.h, T1 + 5, &v["digest"]);
+    assert_eq!(forged_log(&mut d, T1 + 50, future), T1 + 50);
+    let mut d = device("rbf3");
+    let v = begin_ok(d.h, T1 + 4);
+    switch_ok(d.h, T1 + 5, &v["digest"]);
+    assert_eq!(forged_log(&mut d, T1 + 50, past), T1 - 500);
+}
+
+/// 设备时钟曾经快过、有复习记录的时刻在未来：照样建得成，顺序不变。
+#[test]
+fn reviews_recorded_by_a_fast_clock_survive_the_rebuild() {
+    let d = device("rbfc");
+    let c = card(N2, "t1");
+    apply(
+        d.h,
+        T1 + 9_000_000,
+        vec![
+            json!({"e": review("0193a1b2-0000-7000-8000-0000000000e7", &c, T1 + 9_000_000, 3, "learn"), "note": N2}),
+        ],
+    );
+    let v = begin_ok(d.h, T1 + 10);
+    switch_ok(d.h, T1 + 11, &v["digest"]);
 }
 
 /// 每条写命令在提交之前死掉（进程被杀 / panic）：库重开之后与没发过一样，原库还绑着、内容不变；重来一次照样做得完。

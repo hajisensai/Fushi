@@ -528,7 +528,11 @@ fn run(
             cmd::writes_intent::deck_delete(t, col, req)
         })?,
         "resolve" => local_write(c, profile, req, |t, col| cmd::writes::resolve(t, col, req))?,
-        "purge" => local_write(c, profile, req, |t, col| cmd::writes::purge(t, col, req))?,
+        "purge" => local_write(c, profile, req, |t, col| {
+            let mut v = cmd::writes::purge(t, col, req)?;
+            cmd::collection_rebuild::purge_kept(t, profile, req, &mut v)?;
+            Ok(v)
+        })?,
         "checkpoint" => local_write(c, profile, req, |t, col| {
             cmd::writes::checkpoint(t, col, req)
         })?,
@@ -595,6 +599,9 @@ fn run(
             c.write_local(|t| cmd::collection_rebuild::content(t, col_of(t, profile)?, req))?
         }
         "collection_rebuild_abort" => c.write(|t| cmd::collection_rebuild::abort(t, profile))?,
+        "collection_rebuild_discard" => {
+            c.write(|t| cmd::collection_rebuild::discard(t, profile, req))?
+        }
         "collection_rebuild_switch" | "collection_rebuild_revert" => {
             let mut v = write_binding(c, |t| {
                 if op == "collection_rebuild_switch" {

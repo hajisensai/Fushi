@@ -398,6 +398,7 @@ pub fn profile_merge_commit(t: &Truth<'_>, req: &Value) -> Result<Emitting, Stri
         // 丢之前切好本机在 `from` 里写过的段，导入之后存进 `to` 的转发缓存（BUG-5908，`cmd/sync_absorb.rs`）。
         let to_col = t.binding_of(to)?.map(|b| b.col);
         let absorbed = super::sync_absorb::collect(t, src.col, to_col, now)?;
+        super::collection_rebuild::rehome(t, from, to)?;
         discard_collection(t, src.col)?;
         // `to` 没绑定 / 没有本机身份就按打开 profile 的口径建（模块文件头「方向固定、`to` 绝不改绑」），已有的不动。
         identity_ensure(t, to, now)?;

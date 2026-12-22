@@ -1,6 +1,7 @@
 // 复习库安全重建的编排（srs_library_rebuild.dart，拍板 pr5320-ask / pr5320-ask2），真内核、真文件夹：每个启用的位置都按自己的
 // 用途从位置上读回来核对过才切换；断在哪一步原库都还在、再跑一次接着来；旧主机 / 离线位置不切；两台设备同时重建最后落在
 // 同一个库里；旧位置目录一个字节都不动。
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart' show driftRuntimeOptions;
@@ -9,6 +10,7 @@ import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_library_rebuild.dart';
 import 'package:fushi_engine/srs/srs_media_sync.dart';
 import 'package:fushi_engine/srs/srs_profile_link.dart';
+import 'package:fushi_engine/srs/srs_purge.dart';
 import 'package:fushi_engine/srs/srs_rebuild_manifest.dart';
 import 'package:fushi_engine/srs/srs_storage.dart';
 import 'package:fushi_engine/srs/sync2/srs_folder_location.dart';
@@ -64,6 +66,19 @@ class _CorruptingStore extends LocalDirectoryAssetStore {
       bytes[bytes.length ~/ 2] ^= 0xff;
       f.writeAsBytesSync(bytes);
     }
+  }
+}
+
+/// 不报大小的后端（契约允许 [AssetEntry.sizeBytes] 为 null）。
+class _NoSizeStore extends LocalDirectoryAssetStore {
+  _NoSizeStore(super.root);
+
+  @override
+  Future<AssetEntry?> findAsset(String namespaceId, String name) async {
+    final AssetEntry? e = await super.findAsset(namespaceId, name);
+    return e == null
+        ? null
+        : AssetEntry(id: e.id, name: e.name, isFolder: e.isFolder);
   }
 }
 
@@ -423,6 +438,223 @@ void main() {
     expect(await collection(a), await collection(b));
     expect(await notes(a), 1);
     expect(await notes(b), 1);
+  });
+
+  /// [loc] 上全部重建目录里有没有哪个文件里明着出现 [text]。
+  bool leaked(SrsFolderLocation loc, String text) {
+    final Directory d = Directory(p.join(loc.path, kSrsRebuiltNamespace));
+    final List<int> needle = utf8.encode(text);
+    bool has(List<int> b) {
+      for (int i = 0; i + needle.length <= b.length; i++) {
+        int j = 0;
+        while (j < needle.length && b[i + j] == needle[j]) {
+          j++;
+        }
+        if (j == needle.length) return true;
+      }
+      return false;
+    }
+
+    return d.existsSync() &&
+        d
+            .listSync(recursive: true)
+            .whereType<File>()
+            .any((File f) => has(f.readAsBytesSync()));
+  }
+
+  /// 没有密钥地重建 [loc]：必须以「缺密钥」拦下，新命名空间里一个字节都没有。
+  Future<void> expectNeedsKey(SrsDbStore s, SrsFolderLocation loc) async {
+    final SrsRebuildOutcome r = await job(s, <SrsRebuildLocation>[
+      SrsRebuildLocation.folder(loc),
+    ]).rebuild();
+    expect(
+      (r as SrsRebuildWaiting).blocked.single.reason,
+      SrsRebuildBlock.needsKey,
+      reason: '${r.blocked}',
+    );
+    expect(
+      filesUnder(Directory(p.join(loc.path, kSrsRebuiltNamespace))),
+      isEmpty,
+    );
+    expect(leaked(loc, '猫'), isFalse);
+  }
+
+  Future<SrsLocationKey> passphrase(SrsDbStore s) =>
+      srsDeriveLocationKey(s, 'pass', pendingEnable: true);
+
+  test('本机没记过、位置上却已经加密（别的设备刚开的）：拦下，不写明文', () async {
+    final SrsDbStore a = await device('a');
+    final SrsDbStore b = await device('b');
+    await addNote(a, '猫');
+    final SrsFolderLocation loc = folder('cloud', media: false);
+    await syncOnce(b, loc);
+    await syncOnce(a, loc);
+    await syncOnce(b, loc);
+    await syncOnce(a, loc, key: await passphrase(a));
+    expect((await srsLocationSealed(b, loc.locationId)).sealed, isFalse);
+    await expectNeedsKey(b, loc);
+    // 看到了就记住：之后 kdf 从位置上消失也不当明文。
+    expect((await srsLocationSealed(b, loc.locationId)).sealed, isTrue);
+  });
+
+  test('加密位置的 kdf 被别的版本整份重写丢了：靠段头认出来，照样拦下', () async {
+    final SrsDbStore a = await device('a');
+    final SrsDbStore b = await device('b');
+    await addNote(a, '猫');
+    final SrsFolderLocation loc = folder('cloud', media: false);
+    await syncOnce(b, loc);
+    await syncOnce(a, loc, key: await passphrase(a));
+    final Directory v4 = srsFolderNewRoot(
+      loc,
+      (await srsRebuildState(a)).own.dir,
+    );
+    final File meta = File(p.join(v4.path, 'meta.json'));
+    final Map<String, Object?> m =
+        (jsonDecode(meta.readAsStringSync()) as Map<String, Object?>)
+          ..remove('kdf');
+    meta.writeAsStringSync(jsonEncode(m));
+    await expectNeedsKey(b, loc);
+  });
+
+  test('刚加的位置上本机这份库还没去过、别的库在那里是加密的：拦下', () async {
+    final SrsDbStore a = await device('a');
+    await addNote(a, '猫');
+    final SrsFolderLocation loc = folder('cloud', media: false);
+    final Directory other = Directory(
+      p.join(loc.path, kSrsSync2Namespace, 'someone-else', 'v4'),
+    )..createSync(recursive: true);
+    File(p.join(other.path, 'meta.json')).writeAsStringSync(
+      jsonEncode(<String, Object?>{'kdf': <String, Object?>{}}),
+    );
+    await expectNeedsKey(a, loc);
+  });
+
+  test('位置上的 meta 读不出：说不清加不加密，拦下', () async {
+    final SrsDbStore a = await device('a');
+    await addNote(a, '猫');
+    final SrsFolderLocation loc = folder('cloud', media: false);
+    await syncOnce(a, loc);
+    final Directory v4 = srsFolderNewRoot(
+      loc,
+      (await srsRebuildState(a)).own.dir,
+    );
+    File(p.join(v4.path, 'meta.json')).writeAsStringSync('{');
+    final SrsRebuildOutcome r = await job(a, <SrsRebuildLocation>[
+      SrsRebuildLocation.folder(loc),
+    ]).rebuild();
+    expect(
+      (r as SrsRebuildWaiting).blocked.single.reason,
+      SrsRebuildBlock.notVerified,
+    );
+    expect(leaked(loc, '猫'), isFalse);
+  });
+
+  test('重建完成之后密钥没了：平时同步也不往新目录写明文', () async {
+    final SrsDbStore a = await device('a');
+    await addNote(a, '猫');
+    final SrsFolderLocation loc = folder('cloud', media: false);
+    final SrsLocationKey key = await passphrase(a);
+    await syncOnce(a, loc, key: key);
+    final SrsRebuildOutcome r = await job(a, <SrsRebuildLocation>[
+      SrsRebuildLocation.folder(loc, key: key.enabled()),
+    ]).rebuild();
+    expect(r, isA<SrsRebuildSwitched>(), reason: '$r');
+    // 换到一个从没同步过重建库的位置目录：meta 也没有，只剩本机的记忆。
+    Directory(
+      p.join(loc.path, kSrsRebuiltNamespace),
+    ).deleteSync(recursive: true);
+    await addNote(a, '泄漏');
+    final SrsFolderSyncReport s = await srsSyncFolderLocation(
+      location: loc,
+      store: a,
+    );
+    expect(s.crypto?.error, isNotNull);
+    expect(leaked(loc, '泄漏'), isFalse);
+  });
+
+  test('重建之后新加一个位置、旧库在那里是加密的而本机没见过：不建明文根', () async {
+    final SrsDbStore a = await device('a');
+    final SrsDbStore b = await device('b');
+    await addNote(a, '猫');
+    final SrsFolderLocation shared = folder('shared', media: false);
+    final SrsFolderLocation other = folder('other', media: false);
+    await syncOnce(b, shared);
+    await syncOnce(a, shared);
+    await syncOnce(b, shared);
+    await syncOnce(a, other, key: await passphrase(a));
+    final SrsRebuildOutcome r = await job(b, <SrsRebuildLocation>[
+      SrsRebuildLocation.folder(shared),
+    ]).rebuild();
+    expect(r, isA<SrsRebuildSwitched>(), reason: '$r');
+    final SrsFolderSyncReport s = await srsSyncFolderLocation(
+      location: other,
+      store: b,
+    );
+    expect(s.crypto?.error, kSrsSync2NeedsKey);
+    expect(s.crypto?.kdf, isNotNull);
+    expect(leaked(other, '猫'), isFalse);
+  });
+
+  test('卡片引用、哪里都没有原文的媒体：照样切换，报出缺哪几个', () async {
+    final SrsDbStore a = await device('a');
+    final Directory media = dirOf('media-a');
+    final File gone = File(p.join(media.path, 'gone.png'))
+      ..writeAsBytesSync(<int>[1, 2, 3]);
+    await addNote(a, '猫', picture: 'gone.png');
+    final SrsFolderLocation loc = folder('cloud');
+    await syncOnce(a, loc, mediaRoot: media);
+    gone.deleteSync();
+    final Directory v4 = srsFolderNewRoot(
+      loc,
+      (await srsRebuildState(a)).own.dir,
+    );
+    Directory(p.join(v4.path, kSrsMediaFolder)).deleteSync(recursive: true);
+    final SrsRebuildOutcome r = await job(a, <SrsRebuildLocation>[
+      SrsRebuildLocation.folder(loc),
+    ], mediaRoot: media).rebuild();
+    expect((r as SrsRebuildSwitched).missingMedia, <String>['gone.png']);
+  });
+
+  test('过大的清单不读：后端不报大小时按真的收到的字节判', () async {
+    final Directory d = dirOf('cloud');
+    final _NoSizeStore store = _NoSizeStore(d);
+    const String c = '0193a1b2-0000-7000-8000-0000000000aa';
+    const String dir = '$kSrsRebuiltDirPrefix$c';
+    File(p.join(d.path, kSrsRebuiltNamespace, dir, kSrsRebuildManifestName))
+      ..createSync(recursive: true)
+      ..writeAsStringSync(
+        jsonEncode(<String, Object?>{
+          ...const SrsRebuildManifest(
+            collection: c,
+            dir: dir,
+            supersedes: <SrsCollectionRef>[(collection: 'x', dir: 'x')],
+          ).toJson(),
+          'padding': 'x' * (kSrsLocationJsonMaxBytes + 1),
+        }),
+      );
+    expect(await srsListRebuilds(store), isEmpty);
+  });
+
+  test('删掉保留的旧库；删之前的彻底清除能一并清掉旧库里的', () async {
+    final SrsDbStore a = await device('a');
+    final String secret = await addNote(a, '猫');
+    await addNote(a, '犬');
+    final SrsFolderLocation loc = folder('cloud', media: false);
+    await syncOnce(a, loc);
+    final SrsRebuildOutcome r = await job(a, <SrsRebuildLocation>[
+      SrsRebuildLocation.folder(loc),
+    ]).rebuild();
+    expect((r as SrsRebuildSwitched).missingMedia, isEmpty);
+    expect((await srsPurgeNotesNow(a, <String>[secret])).keptLibraries, 1);
+    expect(
+      (await srsPurgeNotesNow(a, <String>[secret], kept: true)).keptLibraries,
+      0,
+    );
+    final SrsRebuildState s = await srsRebuildState(a);
+    expect(s.retained.single.notes, 1);
+    expect(s.retained.single.revertable, isTrue);
+    expect(await srsDiscardRetained(a, r.retained), 1);
+    expect((await srsRebuildState(a)).retained, isEmpty);
   });
 
   test('加密的位置：新目录同样加密，没有密钥不做', () async {

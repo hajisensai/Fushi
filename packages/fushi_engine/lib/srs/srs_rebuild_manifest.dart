@@ -10,14 +10,15 @@
 /// 清单没有签名、内容不可信：它只能让设备**问一次用户**（[srsPickRebuild]），收下来的内容由内核核对，旧库总是保留着。
 library;
 
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:fushi_engine/srs/sync2/srs_location_store.dart';
+import 'package:fushi_engine/sync/remote_json.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 
 /// 清单文件名（`<命名空间>/<目录>/rebuild.json`，不在 `v4/` 里：同步一轮只读写 `v4/` 之类的集合根）。
 const String kSrsRebuildManifestName = 'rebuild.json';
-
-/// 清单最多读多大（外来数据）。
-const int kSrsRebuildManifestMaxBytes = 64 * 1024;
 
 /// 一个集合：标识与位置目录名。
 typedef SrsCollectionRef = ({String collection, String dir});
@@ -104,19 +105,19 @@ List<Map<String, Object?>> srsCollectionRefsJson(List<SrsCollectionRef> refs) =>
         <String, Object?>{'collection': r.collection, 'dir': r.dir},
     ];
 
-/// 读重建目录 [folder]（名字是 [dir]）里的清单；没有、坏的、半截的为 null。读失败原样抛。
+/// 读重建目录 [folder]（名字是 [dir]）里的清单；没有、坏的、半截的、过大的为 null。读失败原样抛。
 Future<SrsRebuildManifest?> srsReadRebuildManifest(
   SyncAssetStore store,
   String folder,
   String dir,
 ) async {
   final AssetEntry? a = await store.findAsset(folder, kSrsRebuildManifestName);
-  if (a == null || (a.sizeBytes ?? 0) > kSrsRebuildManifestMaxBytes) {
-    return null;
-  }
+  final Uint8List? bytes = a == null ? null : await srsReadSmallAsset(store, a);
+  if (bytes == null) return null;
   try {
-    return await store.readJsonAsset<SrsRebuildManifest>(
-      a.id,
+    return parseRemoteJson(
+      kSrsRebuildManifestName,
+      jsonDecode(utf8.decode(bytes)),
       (Object? json) => SrsRebuildManifest.parse(json, dir),
     );
   } on FormatException {

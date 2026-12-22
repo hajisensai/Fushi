@@ -40,6 +40,9 @@ class SrsPurgeReport {
   int notes = 0;
   int mediaFiles = 0;
 
+  /// 安全重建之后保留着、这次没有一起清的旧库份数：它们里面仍有原文。
+  int keptLibraries = 0;
+
   @override
   String toString() => 'SrsPurgeReport(notes=$notes, media=$mediaFiles)';
 }
@@ -80,12 +83,13 @@ const int kSrsPurgeChunk = 200;
 
 /// 用户确认后彻底清除 [noteIds]（例如删牌组时选了「永久删除」）：每条一个 v2 `Purge`（先删除、再清除内容，
 /// 全网一致），每 [kSrsPurgeChunk] 条一条内核命令、一笔（中途出错：已经做完的块留着，这一块整块不落）；它们
-/// 引用过的、此刻没有存活引用的媒体随后回收。
+/// 引用过的、此刻没有存活引用的媒体随后回收。[kept]：安全重建之后保留着的旧库里也一起清。
 Future<SrsPurgeReport> srsPurgeNotesNow(
   SrsDbStore store,
   List<String> noteIds, {
   Directory? mediaRoot,
   Duration mediaGrace = kSrsMediaGcGrace,
+  bool kept = false,
 }) async {
   final SrsPurgeReport report = SrsPurgeReport();
   // 清除会抹掉字段：先把它们此刻引用的媒体记进待回收集合（没有媒体目录的副本从不回收，不记）。
@@ -97,7 +101,11 @@ Future<SrsPurgeReport> srsPurgeNotesNow(
       i,
       min(i + kSrsPurgeChunk, noteIds.length),
     );
-    await store.sync2PurgeMany(SrsEntityKind.note, chunk);
+    report.keptLibraries = await store.sync2PurgeMany(
+      SrsEntityKind.note,
+      chunk,
+      kept: kept,
+    );
     report.notes += chunk.length;
   }
   if (queued) {

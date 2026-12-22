@@ -67,7 +67,6 @@ use crate::gen4::name::{read_edit_key, write_edit_key};
 use crate::gen4::op::{Body4, KIND_EDIT, KIND_LEGACY_UNKNOWN};
 use crate::store::bulk::{self, KIND_I64, KIND_OPT_I64, KIND_OPT_STR, KIND_STR};
 use crate::store::gen4::alias::key_ids_by;
-use crate::store::gen4::cache::LogSource;
 use crate::store::gen4::class::builtin_rule_canon;
 use crate::store::gen4::derive::{Index, R_CONFLICT, R_LIVE, R_WINNER, Ref, body_of};
 use crate::store::gen4::schema::{k_range, sql};
@@ -1621,13 +1620,7 @@ impl<'t, 'c> Reads<'t, 'c> {
                 if reps.get(&c).is_some_and(|(o, _)| *o <= op) {
                     continue;
                 }
-                let st = match self.t.entry_by_key(k)?.as_ref().and_then(body_of) {
-                    Some(Body4::Log(mut l)) => {
-                        LogSource::take(&mut l);
-                        l.server_time
-                    }
-                    _ => None,
-                };
+                let st = self.ix.log_at(k)?.server_time;
                 reps.insert(c, (op, st));
             }
         }

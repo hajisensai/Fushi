@@ -767,7 +767,11 @@ fn ref_of(text: &str) -> Ref {
 
 /// 复习库重建（`cmd/collection_rebuild.rs`）搬过来的日志在 `extra` 里带的来历：这条日志原来排序与重放用、又不在规范形日志
 /// 里的四样。新集合里每条日志都是本机一个作者新写的，不带它们的话：同一事件的副本不再有相同的 HLC、会被算两次；按服务器
-/// 时刻钳位的顺序会变；带盐存量卡的 fuzz 种子（原值卡 ID）换掉、到期日会变。只有重建出来的集合里有，那种集合旧版本读不到。
+/// 时刻钳位的顺序会变；带盐存量卡的 fuzz 种子（原值卡 ID）换掉、到期日会变。
+///
+/// **不可信**：它随同步 / 导入来，却能指定这条日志排在哪。所以只在重建出来的集合里认（[Index::rebuilt]；别的集合里它只是
+/// `extra` 里一个没用的键），且时刻不得晚于载着它的那条操作（[LogSource::take] 的上界，与 [derived_log_hlc] 对外来日志同一条
+/// 规则）——否则一条伪造的「未来」日志会排在此后本机所有复习之后，把排程钉死。越界的整份不认，回落到操作自己的 HLC。
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct LogSource {
     /// 作者给的 HLC（`物理:计数:写入者`）。
@@ -795,8 +799,9 @@ impl LogSource {
         Some(canonical(&Value::Object(m)))
     }
 
-    /// 取出 [l] 带的来历（没有 = 全空），把 HLC / 服务器时刻放回字段、键从 `extra` 里拿掉：之后与承袭的日志同一条路。
-    pub(super) fn take(l: &mut Log4) -> LogSource {
+    /// 取出 [l] 带的来历（没有 / 越界 = 全空），把 HLC / 服务器时刻放回字段、键从 `extra` 里拿掉：之后与承袭的日志同一条
+    /// 路。[op_wall]：载着它的操作 HLC 的物理时刻。只对重建出来的集合调（[Index::rebuilt]）。
+    pub(super) fn take(l: &mut Log4, op_wall: i64) -> LogSource {
         if !l.extra.contains(LOG_SOURCE_KEY) {
             return LogSource::default();
         }
@@ -814,6 +819,13 @@ impl LogSource {
             id: text("id"),
         };
         l.extra = canonical(&Value::Object(extra));
+        let bounded = match &out.hlc {
+            Some(h) => crate::history::parse_hlc(h).is_ok_and(|(p, ..)| p <= op_wall),
+            None => v["hlc"].is_null(),
+        };
+        if !bounded {
+            return LogSource::default();
+        }
         if let Some(h) = &out.hlc {
             l.hlc = Some(StampHlc::of(h));
         }
@@ -1482,6 +1494,16 @@ impl<'t, 'c> Index<'t, 'c> {
         Ok(best.map(|(_, k, at, card)| (k, at, card)))
     }
 
+    /// 这个集合是不是重建出来的（`cmd/collection_rebuild.rs`）。只有那里的日志带得了 [LogSource]。
+    pub(super) fn rebuilt(&self) -> Result<bool, String> {
+        if let Some(v) = self.rebuilt.get() {
+            return Ok(*v);
+        }
+        let b = self.t.binding(self.col)?;
+        let v = b.is_some_and(|b| super::cmd::collection_rebuild::is_rebuilt_dir(&b.dir));
+        Ok(*self.rebuilt.get_or_init(|| v))
+    }
+
     /// 一条日志操作的投影行（协议 3 `log_row` 同一份拼法）。
     pub(super) fn log_at(&self, k: i64) -> Result<LogIn, String> {
         let e = self
@@ -1499,7 +1521,11 @@ impl<'t, 'c> Index<'t, 'c> {
         let Some(Body4::Log(mut l)) = body_of(&e) else {
             return Err(format!("gen4 cache: log row {k} is not a log"));
         };
-        let source = LogSource::take(&mut l);
+        let source = if self.rebuilt()? {
+            LogSource::take(&mut l, wall)
+        } else {
+            LogSource::default()
+        };
         let (server_time, intent) = (l.server_time, l.intent.clone());
         let note = l.note.as_ref().map(Ref::of);
         let seed_card = source.card.unwrap_or_else(|| Ref::of(&l.card).text());

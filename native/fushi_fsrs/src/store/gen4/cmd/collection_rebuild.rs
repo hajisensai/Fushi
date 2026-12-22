@@ -10,6 +10,7 @@
 //! | `collection_rebuild_switch {profile, now, verified, allowMissing?}` | 一个写事务 | 核对之后把 profile 换绑到暂存集合，旧集合原样保留 |
 //! | `collection_rebuild_abort {profile}` | 一个写事务 | 丢掉暂存集合 |
 //! | `collection_rebuild_revert {profile, collection, now}` | 一个写事务 | 换回保留着的旧集合 |
+//! | `collection_rebuild_discard {profile, collection?}` | 一个写事务 | 用户确认后删掉保留着的旧集合（不给 `collection` = 全部） |
 //!
 //! # 原库始终完整
 //!
@@ -18,7 +19,19 @@
 //! `profile_uid`（一个事务）：旧集合改绑到 `rebuild-retained:<profile>:<旧集合标识>`，一行数据都不删。所以任何一步中断，库要么
 //! 还是原样，要么已经整个换好，没有中间态。系统 uid 不出现在 `profile_uids` / `read_lib` 里（列 profile 的语句都带
 //! `substr(profile_uid, 1, 8) != 'rebuild-'`），无主数据扫描
-//! 看不见、也就删不掉它们；删 profile 时随它一起删（[purge_owned]）。
+//! 看不见、也就删不掉它们；删 profile 时随它一起删（[purge_owned]），profile 的库并进另一个 profile 时改挂到那边（[rehome]）。
+//!
+//! # 加密记忆跟着走
+//!
+//! 「这个位置是加密的」（`loc_state`，BUG-4299：见过就不再往那里写明文）是位置的事实，却按集合记。暂存 / 重建出来的集合与
+//! 原集合同步的是同一批位置，所以这份记忆必须两边都有：建、续做、切换、换回、丢掉时都把一边见过的并进另一边
+//! （[carry_seals]），只升不降。漏带就等于在加密的位置上把整份库再用明文写一遍。
+//!
+//! # 彻底清除与保留的旧集合
+//!
+//! 「彻底清除」总是同时落在暂存集合上（[purge_kept]）：它马上要成为这份库，内容不能从那里回来。保留着的旧集合是另一份副本，
+//! 由用户决定：`purge` 带 `kept: true` 在同一个事务里一起清，不带就在回包 `kept` 里报还有几份留着原文；整份不要了用
+//! `collection_rebuild_discard`。
 //!
 //! # 「内容」是什么
 //!
@@ -58,6 +71,7 @@ use crate::store::gen4::local;
 use crate::store::gen4::native::Native;
 use crate::store::gen4::refresh::{TALLY_KEY, Tally};
 use crate::store::gen4::schema::sql;
+use crate::store::gen4::scrub;
 use crate::store::gen4::truth::{BindStage, Binding, Truth};
 use crate::store::sync2::canonical;
 use crate::sync2::id::{Id, Key};
@@ -67,6 +81,9 @@ use crate::sync2::op::EntKind;
 pub const SYSTEM_UID_PREFIX: &str = "rebuild-";
 const STAGING_PREFIX: &str = "rebuild-staging:";
 const RETAINED_PREFIX: &str = "rebuild-retained:";
+/// 同样是保留着的旧集合，但它原来的 profile 已经并进这个 profile（[rehome]）：留着、能删、换不回去（换回去等于用另一份库顶掉
+/// 共享库）。
+const MERGED_PREFIX: &str = "rebuild-merged:";
 
 /// 重建出来的集合的位置目录名前缀（后面跟集合标识）。与 Dart `kSrsRebuiltDirPrefix` 相同。
 pub const REBUILT_DIR_PREFIX: &str = "r1-";
@@ -76,7 +93,7 @@ pub const REBUILD_PREFIX: &str = "collection_rebuild/";
 /// 被取代的集合：`collection_superseded/<集合标识>`。
 const SUPERSEDED_PREFIX: &str = "collection_superseded/";
 
-/// 保留着的旧集合（?1 = [RETAINED_PREFIX] + profile + `:`）。`collections` 一台设备几行，全表扫。
+/// 保留着的旧集合（?1 = [RETAINED_PREFIX] / [MERGED_PREFIX] + profile + `:`）。`collections` 一台设备几行，全表扫。
 const RETAINED_SQL: &str = "SELECT col, profile_uid, collection, dir FROM collections \
      WHERE substr(profile_uid, 1, length(?1)) = ?1 ORDER BY col";
 /// 被取代的集合（主键区间：`/` 的下一个字符是 `0`）。
@@ -88,12 +105,28 @@ pub fn staging_uid(owner: &str) -> String {
     format!("{STAGING_PREFIX}{owner}")
 }
 
-fn retained_prefix(owner: &str) -> String {
-    format!("{RETAINED_PREFIX}{owner}:")
-}
-
 fn retained_uid(owner: &str, collection: &Id) -> String {
     format!("{RETAINED_PREFIX}{owner}:{}", collection.text())
+}
+
+/// 加密记忆：?1 见过的并进 ?2（只升不降；?2 已经记着 kdf 的留着自己那份，kdf 与校验值成对取）。
+const CARRY_SEALS_SQL: &str = "INSERT INTO loc_state (col, loc_key, sealed, kdf, check_) \
+     SELECT ?2, loc_key, 1, kdf, check_ FROM loc_state WHERE col = ?1 AND sealed = 1 \
+     ON CONFLICT (col, loc_key) DO UPDATE SET sealed = 1, \
+     check_ = CASE WHEN kdf IS NULL THEN excluded.check_ ELSE check_ END, \
+     kdf = COALESCE(kdf, excluded.kdf)";
+
+/// 把集合 [from] 见过的「位置是加密的」并进集合 [to]（文件头「加密记忆跟着走」）。
+fn carry_seals(t: &Truth<'_>, from: i64, to: i64) -> Result<(), String> {
+    if from == to {
+        return Ok(());
+    }
+    t.conn()
+        .prepare_cached(CARRY_SEALS_SQL)
+        .map_err(sql)?
+        .execute([from, to])
+        .map_err(sql)?;
+    Ok(())
 }
 
 /// 目录名是不是重建出来的集合的。
@@ -556,8 +589,15 @@ fn write_missing(t: &Truth<'_>, col: i64, now: i64, fresh: bool) -> Result<(), S
             let at: i64 = r.get(2).map_err(sql)?;
             let body = Body4::decode(kind, BODY_FMT, &bytes)
                 .map_err(|e| format!("collection_rebuild: {e:?}"))?;
-            // 新建的集合沿用原来的时刻（「修改于」、与以后并发写入的先后都不变）；补写用现在。
-            nat.write(&mut ix, body, if fresh { at.clamp(0, now) } else { now })?;
+            // 新建的集合沿用原来的时刻（「修改于」、与以后并发写入的先后都不变）；补写用现在。日志带的来历不得晚于载着它的
+            // 操作（`cache.rs` [LogSource]）：原来的 HLC 就在未来（写它的设备时钟快）的，操作也用那个时刻。
+            let wall = match (&body, fresh) {
+                (Body4::Log(_), true) => at.max(0),
+                (Body4::Log(_), false) => at.max(now),
+                (_, true) => at.clamp(0, now),
+                (_, false) => now,
+            };
+            nat.write(&mut ix, body, wall)?;
         }
     }
     let mode = if fresh {
@@ -659,7 +699,7 @@ fn mark_of(t: &Truth<'_>, owner: &str) -> Result<Option<Value>, String> {
         .and_then(|v| serde_json::from_str(&v).ok()))
 }
 
-/// 新绑一个暂存集合：派生层配置照搬 [src]，本机身份新建。不写 `Salts{暂存 uid}`（系统 uid 不是盐）。
+/// 新绑一个暂存集合：派生层配置与加密记忆照搬 [src]，本机身份新建。不写 `Salts{暂存 uid}`（系统 uid 不是盐）。
 fn stage(
     t: &Truth<'_>,
     owner: &str,
@@ -681,14 +721,18 @@ fn stage(
     }
     let me = PendingSelf::generate(owner, now);
     t.create_self(col, &me.device, &me.seed, None, now)?;
+    carry_seals(t, src.col, col)?;
     Ok(col)
 }
 
-/// 丢掉 [owner] 的暂存集合与它的来历、本机状态行。
+/// 丢掉 [owner] 的暂存集合与它的来历、本机状态行；它这段时间见过的加密位置先记回 [owner] 现在的集合。
 fn drop_staging(t: &Truth<'_>, owner: &str) -> Result<bool, String> {
     let uid = staging_uid(owner);
     let had = match t.binding_of(&uid)? {
         Some(b) => {
+            if let Some(own) = t.binding_of(owner)? {
+                carry_seals(t, b.col, own.col)?;
+            }
             discard_collection(t, b.col)?;
             true
         }
@@ -723,6 +767,8 @@ pub fn begin(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value, String>
     let (col, fresh) = match &kept {
         Some(b) => {
             write_missing(t, b.col, now, false)?;
+            // 续做期间原库可能新见到加密的位置。
+            carry_seals(t, src.col, b.col)?;
             (b.col, false)
         }
         None => {
@@ -857,13 +903,17 @@ pub fn receive(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value, Strin
         return Err(format!("{OP}: {id} was itself replaced on this device"));
     }
     let uid = staging_uid(profile);
-    let resumed = t
-        .binding_of(&uid)?
-        .is_some_and(|b| b.collection == id && b.dir == dir);
-    if !resumed {
-        drop_staging(t, profile)?;
-        stage(t, profile, &own, &id, &dir, now)?;
-    }
+    let resumed = match t.binding_of(&uid)? {
+        Some(b) if b.collection == id && b.dir == dir => {
+            carry_seals(t, own.col, b.col)?;
+            true
+        }
+        _ => {
+            drop_staging(t, profile)?;
+            stage(t, profile, &own, &id, &dir, now)?;
+            false
+        }
+    };
     meta_put(
         t,
         &format!("{REBUILD_PREFIX}{profile}"),
@@ -886,16 +936,28 @@ pub fn state(t: &Truth<'_>, profile: &str) -> Result<Value, String> {
             _ => Value::Null,
         };
         let all = marks(t)?;
-        let retained: Vec<Value> = retained(t, profile)?
-            .into_iter()
-            .map(|(_, uid, id, dir)| {
-                let at = all
-                    .iter()
-                    .find(|(c, _)| *c == id.text())
-                    .map_or(Value::Null, |(_, v)| v["at"].clone());
-                json!({"uid": uid, "collection": id.text(), "dir": dir, "at": at})
-            })
-            .collect();
+        let kept = retained(t, profile)?;
+        let file = if kept.is_empty() { 0 } else { file_bytes(t)? };
+        let ops = if kept.is_empty() { 0 } else { all_ops(t)? };
+        let mut retained: Vec<Value> = Vec::new();
+        for (col, uid, id, dir) in kept {
+            let at = all
+                .iter()
+                .find(|(c, _)| *c == id.text())
+                .map_or(Value::Null, |(_, v)| v["at"].clone());
+            let notes: i64 = t
+                .conn()
+                .prepare_cached("SELECT COUNT(*) FROM notes WHERE col = ?1 AND deleted_at IS NULL")
+                .map_err(sql)?
+                .query_row([col], |r| r.get(0))
+                .map_err(sql)?;
+            // 占用只能估：同一个文件里几份集合的页混着放，按操作数分摊。
+            let bytes = (file as f64 * ops_of(t, col)? as f64 / ops.max(1) as f64) as i64;
+            retained.push(json!({
+                "uid": uid, "collection": id.text(), "dir": dir, "at": at,
+                "revertable": !uid.starts_with(MERGED_PREFIX), "notes": notes, "bytes": bytes,
+            }));
+        }
         let superseded: Vec<Value> = all
             .into_iter()
             .map(|(c, v)| json!({"collection": c, "dir": v["dir"], "by": v["by"]}))
@@ -904,19 +966,52 @@ pub fn state(t: &Truth<'_>, profile: &str) -> Result<Value, String> {
     })
 }
 
+/// 库文件的字节数。
+fn file_bytes(t: &Truth<'_>) -> Result<i64, String> {
+    t.conn()
+        .query_row(
+            "SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(sql)
+}
+
+/// 集合 [col] 各设备日志末尾之和。
+fn ops_of(t: &Truth<'_>, col: i64) -> Result<u64, String> {
+    Ok(t.applied(col)?.0.values().sum())
+}
+
+/// 全部集合的 [ops_of] 之和。
+fn all_ops(t: &Truth<'_>) -> Result<u64, String> {
+    let mut stmt = t
+        .conn()
+        .prepare_cached("SELECT col FROM collections")
+        .map_err(sql)?;
+    let cols: Vec<i64> = stmt
+        .query_map([], |r| r.get(0))
+        .map_err(sql)?
+        .collect::<Result<_, _>>()
+        .map_err(sql)?;
+    cols.into_iter().map(|c| ops_of(t, c)).sum()
+}
+
 /// [profile] 保留着的旧集合：(集合号, uid, 标识, 目录名)。
 fn retained(t: &Truth<'_>, profile: &str) -> Result<Vec<(i64, String, Id, String)>, String> {
     let mut stmt = t.conn().prepare_cached(RETAINED_SQL).map_err(sql)?;
-    let rows = stmt
-        .query_map([retained_prefix(profile)], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get::<_, [u8; 16]>(2)?, r.get(3)?))
-        })
-        .map_err(sql)?;
-    rows.map(|r| {
-        r.map(|(col, uid, id, dir)| (col, uid, Id(id), dir))
-            .map_err(sql)
-    })
-    .collect()
+    let mut out = Vec::new();
+    for prefix in [RETAINED_PREFIX, MERGED_PREFIX] {
+        let rows = stmt
+            .query_map([[prefix, profile, ":"].concat()], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get::<_, [u8; 16]>(2)?, r.get(3)?))
+            })
+            .map_err(sql)?;
+        for r in rows {
+            let (col, uid, id, dir) = r.map_err(sql)?;
+            out.push((col, uid, Id(id), dir));
+        }
+    }
+    Ok(out)
 }
 
 /// [profile] 保留着的旧集合号（媒体回收：旧集合还引用着的文件不删，换回去时才完整）。
@@ -924,15 +1019,82 @@ pub(super) fn retained_cols(t: &Truth<'_>, profile: &str) -> Result<Vec<i64>, St
     Ok(retained(t, profile)?.into_iter().map(|r| r.0).collect())
 }
 
+fn drop_retained(t: &Truth<'_>, col: i64, uid: &str) -> Result<(), String> {
+    discard_collection(t, col)?;
+    meta_delete(t, &format!("{}{uid}", local::KEY_PREFIX))?;
+    // 旧集合里可能有彻底清除过的内容的原文：连同 WAL 里的旧帧一起抹掉（`scrub.rs`）。
+    scrub::mark_due(t.conn())
+}
+
 /// 删 profile 时：它的暂存集合与保留的旧集合一并删掉。返回删掉的集合数。
 pub(super) fn purge_owned(t: &Truth<'_>, profile: &str) -> Result<i64, String> {
     let mut n = i64::from(drop_staging(t, profile)?);
     for (col, uid, ..) in retained(t, profile)? {
-        discard_collection(t, col)?;
-        meta_delete(t, &format!("{}{uid}", local::KEY_PREFIX))?;
+        drop_retained(t, col, &uid)?;
         n += 1;
     }
     Ok(n)
+}
+
+/// 用户确认后删掉保留着的旧集合：`{collection?}`，不给 = 全部。「已被取代」的记号留着：别的设备上的旧库照样不许并回来。
+/// 位置上旧集合的目录不动（别的设备可能还在用）。回包 `{"discarded": [集合标识]}`；指名的那份不在 = 报错。
+pub fn discard(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Value, String> {
+    const OP: &str = "collection_rebuild_discard";
+    let own = bound(t, profile, OP)?;
+    let want = match req.get("collection").filter(|v| !v.is_null()) {
+        None => None,
+        Some(v) => Some(
+            v.as_str()
+                .and_then(Id::parse)
+                .ok_or_else(|| format!("{OP}: bad collection"))?,
+        ),
+    };
+    let mut gone: Vec<String> = Vec::new();
+    for (col, uid, id, _) in retained(t, profile)? {
+        if want.as_ref().is_some_and(|w| *w != id) {
+            continue;
+        }
+        carry_seals(t, col, own.col)?;
+        drop_retained(t, col, &uid)?;
+        gone.push(id.text());
+    }
+    match want {
+        Some(w) if gone.is_empty() => Err(format!("{OP}: {w} is not kept for this profile")),
+        _ => Ok(json!({"discarded": gone})),
+    }
+}
+
+/// [from] 的库并进 [into] 时（`cmd/collection_merge.rs`、`cmd/profile_data.rs`，同一个事务，丢掉 [from] 的集合之前）：做到
+/// 一半的重建丢掉，保留着的旧集合改挂到 [into] 名下（[MERGED_PREFIX]）——留在 [from] 名下就再也没有哪个入口看得见、删得掉。
+pub(super) fn rehome(t: &Truth<'_>, from: &str, into: &str) -> Result<(), String> {
+    drop_staging(t, from)?;
+    for (col, uid, id, _) in retained(t, from)? {
+        t.reassign(col, &format!("{MERGED_PREFIX}{into}:{}", id.text()))?;
+        meta_delete(t, &format!("{}{uid}", local::KEY_PREFIX))?;
+    }
+    Ok(())
+}
+
+/// `purge` 在 [profile] 现在的集合上做完之后（同一个事务）：同样的清除落到暂存集合上；`kept: true` 时也落到保留着的旧集合上，
+/// 否则 [reply] 的 `kept` = 还有几份旧集合没清（文件头「彻底清除与保留的旧集合」）。
+pub fn purge_kept(
+    t: &Truth<'_>,
+    profile: &str,
+    req: &Value,
+    reply: &mut Value,
+) -> Result<(), String> {
+    if let Some(b) = t.binding_of(&staging_uid(profile))? {
+        super::writes::purge(t, b.col, req)?;
+    }
+    let cols = retained_cols(t, profile)?;
+    let also = req.get("kept") == Some(&Value::Bool(true));
+    if also {
+        for col in &cols {
+            super::writes::purge(t, *col, req)?;
+        }
+    }
+    reply["kept"] = json!(if also { 0 } else { cols.len() });
+    Ok(())
 }
 
 // ---------------------------------------------------------------------- 切换 / 换回 / 放弃
@@ -1008,6 +1170,8 @@ pub fn switch(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
         mark["supersedes"].as_array().cloned().unwrap_or_default()
     };
     clear(t)?;
+    carry_seals(t, old.col, new.col)?;
+    carry_seals(t, new.col, old.col)?;
     t.reassign(old.col, &retained_uid(profile, &old.collection))?;
     t.reassign(new.col, profile)?;
     t.settle_binding(new.col, BindStage::Settled, "rebuild", now)?;
@@ -1048,6 +1212,8 @@ pub fn revert(t: &Truth<'_>, profile: &str, req: &Value) -> Result<Emitting, Str
         .binding_of(&retained_uid(profile, &want))?
         .ok_or_else(|| format!("{OP}: {want} is not kept for this profile"))?;
     drop_staging(t, profile)?;
+    carry_seals(t, cur.col, back.col)?;
+    carry_seals(t, back.col, cur.col)?;
     t.reassign(cur.col, &retained_uid(profile, &cur.collection))?;
     t.reassign(back.col, profile)?;
     meta_delete(t, &format!("{SUPERSEDED_PREFIX}{}", want.text()))?;
