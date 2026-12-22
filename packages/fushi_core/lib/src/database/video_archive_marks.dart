@@ -8,6 +8,10 @@
 ///   的视频也照存：host / 文件箱要把它转给第三台设备。
 /// - [VideoArchiveMark.localAt]：本机最近一次归档 / 取消归档 / 文件认回的时刻。只用来跟同步
 ///   标记比新旧（本机后做的决定不被更早的同步标记盖掉），**绝不出境**。
+/// - [VideoArchiveMark.recallPending]：归档并同步过标记的这台设备重新导入了文件，本机标记已清、
+///   其他设备上还标着「已归档」，等着问用户要不要一起取消（拍板台
+///   design-video-archive-reimport，选 a）。只在本机，**绝不出境**；之后任何一次新决定（本机
+///   归档 / 取消、收下别的设备更新的标记）都作废它。
 ///
 /// 同步标记落不落到 `archived_at` 由引擎按「本机还有没有原件」决定；这里只存账、比戳。
 ///
@@ -39,6 +43,7 @@ final class VideoArchiveMark {
     this.localAt = 0,
     this.sharedArchivedAt,
     this.sharedAt = 0,
+    this.recallPending = false,
   });
 
   /// 本机最近一次决定的时刻（毫秒；0 = 没有）。
@@ -49,6 +54,9 @@ final class VideoArchiveMark {
 
   /// 同步标记的戳（毫秒；0 = 从没选过同步）。
   final int sharedAt;
+
+  /// 重新导入后还没问过「同时取消其他设备上的归档标记？」（见库文档）。
+  final bool recallPending;
 
   /// 有没有要同步的标记。
   bool get isShared => sharedAt > 0;
@@ -61,15 +69,17 @@ final class VideoArchiveMark {
       other is VideoArchiveMark &&
       other.localAt == localAt &&
       other.sharedArchivedAt == sharedArchivedAt &&
-      other.sharedAt == sharedAt;
+      other.sharedAt == sharedAt &&
+      other.recallPending == recallPending;
 
   @override
-  int get hashCode => Object.hash(localAt, sharedArchivedAt, sharedAt);
+  int get hashCode =>
+      Object.hash(localAt, sharedArchivedAt, sharedAt, recallPending);
 
   @override
   String toString() =>
       'VideoArchiveMark(localAt=$localAt, sharedArchivedAt=$sharedArchivedAt, '
-      'sharedAt=$sharedAt)';
+      'sharedAt=$sharedAt, recallPending=$recallPending)';
 }
 
 /// 账本的编码（键排序，内容相同 ⇒ 字节相同）。
@@ -81,6 +91,7 @@ String encodeVideoArchiveMarks(Map<String, VideoArchiveMark> marks) =>
           if (marks[uid]!.isShared) 'shared': marks[uid]!.sharedAt,
           if (marks[uid]!.isSharedArchived)
             'archived': marks[uid]!.sharedArchivedAt,
+          if (marks[uid]!.recallPending) 'recall': true,
         },
     });
 
@@ -103,6 +114,7 @@ Map<String, VideoArchiveMark> decodeVideoArchiveMarks(String? raw) {
       localAt: stamp(entry['local']),
       sharedAt: stamp(entry['shared']),
       sharedArchivedAt: archived > 0 ? archived : null,
+      recallPending: entry['recall'] == true,
     );
     if (mark.localAt > 0 || mark.isShared) out[uid] = mark;
   });
