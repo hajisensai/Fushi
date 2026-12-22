@@ -824,11 +824,12 @@ const Map<String, Map<String, _Use>> registry = <String, Map<String, _Use>>{
       r'''RegExp('<img\\b[^>]*\\ssrc="$escaped"[^>]*/?>')''',
     ], _textRegex),
   },
-  'lib/src/media/novel/online_book/online_novel_chapter_loader.dart': <String, _Use>{
-    'onlineNovelChapterIndexForFile': _Use(<String>[
-      r'relative(p.normalize(filePath))',
-    ], _relativeKey),
-  },
+  'lib/src/media/novel/online_book/online_novel_chapter_loader.dart':
+      <String, _Use>{
+        'onlineNovelChapterIndexForFile': _Use(<String>[
+          r'relative(p.normalize(filePath))',
+        ], _relativeKey),
+      },
   'lib/src/media/novel/web/web_novel_library.dart': <String, _Use>{
     'WebNovelChapterLoader._commitChapter': _Use(<String>[
       r'relative(file.path)',

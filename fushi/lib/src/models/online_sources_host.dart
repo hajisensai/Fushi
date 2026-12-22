@@ -14,8 +14,6 @@ import 'dart:io';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.dart';
 import 'package:fushi_engine/updates/update_feed_kind.dart';
-import 'package:fushi_engine/utils/net/app_http.dart';
-import 'package:path/path.dart' as path;
 
 import 'package:fushi/src/media/favorites/favorite_video_origin.dart';
 import 'package:fushi/src/media/manga/cookie/manga_cookie_jar.dart';

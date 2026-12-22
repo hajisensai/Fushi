@@ -5,7 +5,6 @@ import 'dart:typed_data';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/book_title_conflict.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
-import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 
 import 'package:fushi/src/media/novel/online_book/lnreader_book_descriptor.dart';
 import 'package:fushi/src/media/novel/online_book/lnreader_epub_assembler.dart';

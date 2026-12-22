@@ -67,7 +67,7 @@ void main() {
     // 是导入时由旧内置仓库迁移来的那条普通记录（migrateLegacyBuiltinLnReaderStore）。
     (:db, :store) = newLnReaderTestStore();
     await seedLnReaderState(
-      store,
+      db,
       stores: const <LnReaderStore>[
         LnReaderStore(indexUrl: builtin, name: 'LNReader'),
       ],

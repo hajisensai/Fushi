@@ -242,7 +242,7 @@ void main() {
         ..createSync();
       // 预置已装插件（加载器按描述符里的插件 id 在已装列表里找）。
       await seedLnReaderState(
-        LnReaderStateStore(db),
+        db,
         plugins: <LnReaderInstalledPlugin>[
           testInstalledLnReaderPlugin(
             plugin.id,

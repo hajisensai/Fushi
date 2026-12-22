@@ -78,7 +78,7 @@ void main() {
     final Directory pluginRoot = Directory(p.join(root.path, 'lnreader'));
     await pluginRoot.create(recursive: true);
     await seedLnReaderState(
-      LnReaderStateStore(db),
+      db,
       plugins: <LnReaderInstalledPlugin>[
         testInstalledLnReaderPlugin(
           'syosetu',

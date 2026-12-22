@@ -38,7 +38,7 @@ void main() {
     runtime = FakeLnReaderRuntime();
     (:db, :store) = newLnReaderTestStore();
     await seedLnReaderState(
-      store,
+      db,
       plugins: <LnReaderInstalledPlugin>[
         testInstalledLnReaderPlugin(
           'syosetu',
