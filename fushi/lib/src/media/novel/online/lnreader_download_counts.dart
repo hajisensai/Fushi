@@ -4,7 +4,6 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
-import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online_book/lnreader_installed.dart';
 import 'package:fushi_core/fushi_core.dart' show computeWithRoots;
 

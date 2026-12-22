@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/manga/extension_management_tile.dart';
 import 'package:fushi/src/media/novel/online/lnreader_manager.dart';
-import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:fushi/src/media/novel/online/lnreader_web_login.dart';
 import 'package:fushi/src/media/novel/online_book/lnreader_installed.dart';
 import 'package:fushi/src/media/online/host/online_installed_sources_section.dart';

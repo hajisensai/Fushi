@@ -16,7 +16,6 @@ import 'package:fushi_engine/media/video/subtitle/subtitle_language_preference.d
 import 'package:fushi_engine/updates/update_feed_kind.dart';
 
 import 'package:fushi/src/media/favorites/favorite_video_origin.dart';
-import 'package:fushi/src/media/manga/cookie/manga_cookie_jar.dart';
 import 'package:fushi/src/media/manga/interconnect/interconnect_manga_source.dart';
 import 'package:fushi/src/media/manga/kavita/kavita_library_adapter.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';

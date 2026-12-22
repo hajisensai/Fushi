@@ -12,7 +12,6 @@
 library;
 
 import 'package:material_ui/material_ui.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart'
     show EpubBookRow, MangaOnlineSourceRow;
 import 'package:fushi_engine/media/discovery/discovery_models.dart';

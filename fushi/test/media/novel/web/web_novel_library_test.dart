@@ -14,8 +14,6 @@ import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/novel/online_book/lnreader_missing_images.dart';
-import 'package:fushi/src/media/novel/online/lnreader_online_book.dart'
-    show kLnReaderPendingChapterAttribute, lnReaderOnlineChapterFile;
 import 'package:fushi/src/media/novel/online_book/lnreader_online_epub.dart';
 import 'package:fushi/src/media/novel/online_book/online_novel_chapter_loader.dart';
 import 'package:fushi/src/media/novel/online_book/online_novel_missing_images.dart';

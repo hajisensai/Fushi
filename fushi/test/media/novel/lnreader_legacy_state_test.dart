@@ -6,7 +6,6 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/novel/online_book/lnreader_installed.dart';
 import 'package:fushi/src/media/novel/online_book/lnreader_legacy_state.dart';
-import 'package:fushi/src/media/novel/online/lnreader_models.dart';
 import 'package:path/path.dart' as p;
 
 import 'lnreader_test_store.dart';

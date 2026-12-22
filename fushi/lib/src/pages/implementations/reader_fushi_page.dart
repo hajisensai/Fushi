@@ -2920,7 +2920,7 @@ class _ReaderFushiPageState extends BaseSourcePageState<ReaderFushiPage>
     // 描述符会随备份恢复到不带在线小说源的平台（iOS / 无 headless WebView）：那里不取章、
     // 不补图，书退化成普通书（没取过的章停在占位页）。
     final OnlineNovelFeature? onlineNovel = OnlineSourceKind.novel.isAvailable
-        ? onlineNovelFeature.required
+        ? onlineNovelFeature.orNull
         : null;
     _session.adoptOnline(
       chapterLoader:

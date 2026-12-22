@@ -1049,7 +1049,7 @@ void main() {
         ),
         contains(
           'finalOnlineNovelFeature?onlineNovel=OnlineSourceKind.novel.isAvailable'
-          '?onlineNovelFeature.required:null;',
+          '?onlineNovelFeature.orNull:null;',
         ),
         reason: '阅读器只在在线小说门后取实现。',
       );
