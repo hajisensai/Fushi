@@ -220,6 +220,40 @@ void main() {
       expect(cache.existsSync(), isFalse);
     });
 
+    test('后面的批失败：前面问完的批留在缓存，续跑只问剩下的', () async {
+      final List<SubtitleDraftCue> two = <SubtitleDraftCue>[
+        for (int i = 0; i < 10; i++)
+          i == 4 || i == 8 ? cues[4].copyWith(text: '結衣が来た$i') : cues[i],
+      ];
+      final File cache = File(p.join(tmp.path, 'consistency.json'));
+      Future<SubtitleConsistencyResult> run(AiTextCompleter ai) =>
+          SubtitleConsistencyPass(
+            completer: ai,
+            batchSize: 1,
+          ).run(cues: two, title: 't', glossary: glossary, cacheFile: cache);
+      await expectLater(
+        run(
+          FakeAiCompleter((String prompt, int call) {
+            if (call == 0) return replyForIds(prompt, (int id) => '唯が来た$id');
+            throw const SubtitleAiRequestFailure('output_limit');
+          }),
+        ),
+        throwsA(isA<SubtitleAiRequestFailure>()),
+      );
+
+      final FakeAiCompleter again = FakeAiCompleter(
+        (String prompt, int call) => replyForIds(prompt, (int id) => '唯が来た$id'),
+      );
+      final SubtitleConsistencyResult r = await run(again);
+      expect(again.calls, 1);
+      expect(targetIdsOf(again.prompts.single), <int>[8]);
+      expect(r.changedCount, 2);
+
+      final ExplodingAiCompleter done = ExplodingAiCompleter();
+      expect((await run(done)).changedCount, 2);
+      expect(done.calls, 0);
+    });
+
     test('没有被标出的行：不请求，写一份空缓存标记完成', () async {
       final ExplodingAiCompleter ai = ExplodingAiCompleter();
       final File cache = File(p.join(tmp.path, 'consistency.json'));

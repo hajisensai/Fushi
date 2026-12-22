@@ -23,6 +23,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/asr/asr_job_tree.dart';
 import 'package:fushi_asr_core/asr_core.dart' show AsrCueTokenTiming;
 import 'package:fushi_core/fushi_core.dart' show fushiDebugPrint;
@@ -215,11 +216,13 @@ class VideoSubtitleAiConfig {
     this.webKnowledge,
     this.proofreadConcurrency = 4,
     this.regenerateGlossary = false,
+    this.settings,
     this.frames,
   });
 
   final AiTextCompleter completer;
   final SubtitleGlossaryStore glossaryStore;
+  final SettingMap? settings;
   final WebKnowledgeClient? webKnowledge;
 
   /// 画面参考的取帧来源：非 null = S3 每批附上对应时刻的画面
@@ -600,6 +603,12 @@ class VideoSubtitlePipeline {
         List<VideoSubtitleEpisodeResult?>.filled(videoPaths.length, null);
     final List<_Episode> episodes = <_Episode>[];
 
+    // 一次任务只读一次，避免同一季并行批次用到不同版本的表。
+    final SettingMap settings = ai == null
+        ? SettingMap.empty
+        : ai!.settings ?? await SettingMap.load();
+    final String settingKey = settings.fingerprint;
+
     // 1. 识别全部集（整季模式先剔除已有字幕的集）。
     for (int i = 0; i < videoPaths.length; i++) {
       throwIfSubtitleCancelled(cancel);
@@ -700,13 +709,15 @@ class VideoSubtitlePipeline {
         state.evidenceFingerprint = fingerprint;
         await state.save(dir);
       }
-      // 画面参考开关变了：看过画面与没看过画面的校对结果不能混用，从 S3 起作废。
+      // 画面参考开关或占位表有变化，旧批缓存和已回填的成品从 S3 起作废。
       // 只在开着 AI 时比——关 AI 跑一遍不应清掉花钱换来的批缓存。
       final VideoSubtitleAiConfig? aiForFrames = ai;
       if (aiForFrames != null &&
-          (state.frames ?? false) != (aiForFrames.frames != null)) {
+          ((state.frames ?? false) != (aiForFrames.frames != null) ||
+              state.settingKey != settingKey)) {
         await resetVideoSubtitleJobFrom(dir, VideoSubtitleStage.proofread);
         state.frames = aiForFrames.frames != null;
+        state.settingKey = settingKey;
         await state.save(dir);
       }
       final SubtitleEvidenceIndex index = SubtitleEvidenceIndex(
@@ -745,6 +756,8 @@ class VideoSubtitlePipeline {
 
     final VideoSubtitleAiConfig? aiConfig = ai;
     SubtitleGlossary? glossary;
+    final Map<String, SubtitleGlossary> glossaries =
+        <String, SubtitleGlossary>{};
     bool glossaryRegenerated = false;
     SubtitleGlossaryBuildResult? glossaryBuild;
 
@@ -767,6 +780,14 @@ class VideoSubtitlePipeline {
       }
     }
 
+    // 占位标记逐句守恒，所以最终要回填的词就是各集底本里命中的词：缺回填词在花钱
+    // 请求之前就报出来，不等到全部校对完才失败。
+    for (final _Episode e in pending) {
+      for (final SubtitleDraftCue c in e.drafts) {
+        settings.substitute(c.text);
+      }
+    }
+
     // 2. S0 专名表（每作品一次；ASR 文本只作身份确认，先长后短取样）。
     if (aiConfig != null && pending.isNotEmpty) {
       throwIfSubtitleCancelled(cancel);
@@ -775,55 +796,92 @@ class VideoSubtitlePipeline {
         ...episodes.where((_Episode e) => !e.isShort),
         ...episodes.where((_Episode e) => e.isShort),
       ];
-      final String glossaryKey = language.glossaryKey(work.workKey);
-      final SubtitleGlossary? existing = await aiConfig.glossaryStore.load(
-        glossaryKey,
-      );
-      final SubtitleGlossaryBuildResult built =
-          await SubtitleGlossaryBuilder(
-            completer: completer!,
-            webKnowledge: aiConfig.webKnowledge,
-            language: language,
-            clock: _clock,
-          ).build(
-            context: work,
-            episodeTexts: <List<String>>[
-              for (final _Episode e in ordered)
-                <String>[for (final SubtitleDraftCue c in e.drafts) c.text],
-            ],
-            existing: existing,
-            force: aiConfig.regenerateGlossary,
-            cancel: cancel,
+      // 同一张表的集一起走一次 S0；没有单独选表的集都在作品那一组（通常只有一组）。
+      final List<String> keys = <String>{
+        for (final _Episode e in pending) work.glossaryKeyFor(e.video),
+      }.toList();
+      for (int k = 0; k < keys.length; k++) {
+        final String key = keys[k];
+        final String storeKey = language.glossaryKey(key);
+        final SubtitleGlossaryBuildResult built;
+        try {
+          built =
+              await SubtitleGlossaryBuilder(
+                settings: settings,
+                completer: completer!,
+                webKnowledge: aiConfig.webKnowledge,
+                language: language,
+                clock: _clock,
+              ).build(
+                context: work,
+                episodeTexts: <List<String>>[
+                  for (final _Episode e in ordered)
+                    if (work.glossaryKeyFor(e.video) == key)
+                      <String>[
+                        for (final SubtitleDraftCue c in e.drafts) c.text,
+                      ],
+                ],
+                existing: await aiConfig.glossaryStore.load(storeKey),
+                force: aiConfig.regenerateGlossary,
+                reuseExisting: !work.ownsGlossary(key),
+                cancel: cancel,
+              );
+        } on SubtitleGlossaryValidationFailure catch (e, stack) {
+          Error.throwWithStackTrace(e.withGlossaryKey(key), stack);
+        }
+        usage.addTally(built.usage);
+        glossaries[key] = built.glossary;
+        glossaryRegenerated = glossaryRegenerated || built.regenerated;
+        // 结果里报作品那张；整季全都单独选了表时报第一张。身份警告任一张有就报。
+        if (glossary == null || key == work.effectiveGlossaryKey) {
+          glossary = built.glossary;
+        }
+        if (glossaryBuild == null || built.identityUnverified) {
+          glossaryBuild = built;
+        }
+        if (built.regenerated) {
+          await aiConfig.glossaryStore.save(storeKey, built.glossary);
+        }
+        // 报 1 = 全部表写完，之后用户可以放心改表（`AppVideoSubtitleJob`）。
+        if (k + 1 < keys.length) {
+          report(
+            VideoSubtitleStage.glossary,
+            (k + 1) / keys.length,
+            'glossary ${k + 1}/${keys.length}',
           );
-      usage.addTally(built.usage);
-      glossary = built.glossary;
-      glossaryRegenerated = built.regenerated;
-      glossaryBuild = built;
-      if (built.regenerated) {
-        await aiConfig.glossaryStore.save(glossaryKey, built.glossary);
+        }
       }
       report(VideoSubtitleStage.glossary, 1, 'glossary ready');
     }
 
-    final String workTitle = language.workTitle(work);
+    final String workTitle = settings.mask(language.workTitle(work));
 
     // 3. 每集 S3 → S4（AI 关闭时识别稿原样往下走）。
     for (int k = 0; k < pending.length; k++) {
       throwIfSubtitleCancelled(cancel);
       final _Episode e = pending[k];
-      if (aiConfig == null || glossary == null) {
+      final SubtitleGlossary? episodeGlossary =
+          glossaries[work.glossaryKeyFor(e.video)];
+      if (aiConfig == null || episodeGlossary == null) {
         e.workingCues = e.drafts;
         continue;
       }
       final SubtitleProofreadResult proofread =
           await SubtitleProofreader(
+            settings: settings,
             completer: completer!,
             concurrency: aiConfig.proofreadConcurrency,
             language: language,
           ).proofread(
-            cues: e.drafts,
+            // S3 到歌词补齐共用占位稿；原稿、时间轴和只读备选不变。
+            cues: settings.isEmpty
+                ? e.drafts
+                : [
+                    for (final SubtitleDraftCue c in e.drafts)
+                      c.copyWith(text: settings.mask(c.text)),
+                  ],
             title: workTitle,
-            glossary: glossary,
+            glossary: episodeGlossary,
             cacheDir: Directory(
               p.join(e.dir.path, VideoSubtitleJobFiles.proofreadDir),
             ),
@@ -855,12 +913,13 @@ class VideoSubtitlePipeline {
       );
       final SubtitleConsistencyResult consistent =
           await SubtitleConsistencyPass(
+            settings: settings,
             completer: completer,
             language: language,
           ).run(
             cues: proofread.cues,
             title: workTitle,
-            glossary: glossary,
+            glossary: episodeGlossary,
             cacheFile: File(
               p.join(e.dir.path, VideoSubtitleJobFiles.consistency),
             ),
@@ -890,7 +949,7 @@ class VideoSubtitlePipeline {
                 e.jobId: <String>[
                   for (final SubtitleDraftCue c
                       in e.finalCues ?? e.workingCues ?? e.drafts)
-                    c.text,
+                    settings.mask(c.text),
                 ],
             },
             title: workTitle,
@@ -923,6 +982,7 @@ class VideoSubtitlePipeline {
         );
         final SubtitleLyricsPassResult lyrics =
             await SubtitleLyricsPass(
+              settings: settings,
               completer: completer!,
               finder: finder,
               language: language,
@@ -952,7 +1012,14 @@ class VideoSubtitlePipeline {
           videoPath: e.video,
           index: e.index,
         );
-        final List<SubtitleDraftCue> working = e.workingCues ?? e.drafts;
+        final List<SubtitleDraftCue> pendingText = e.workingCues ?? e.drafts;
+        // 先回填再按显示宽度分割，避免占位符跨行或参与宽度计算。
+        final List<SubtitleDraftCue> working = settings.isEmpty
+            ? pendingText
+            : [
+                for (final SubtitleDraftCue c in pendingText)
+                  c.copyWith(text: settings.restore(c.text)),
+              ];
         e.finalCues = displaySplitter?.call(working) ?? working;
         await writeSubtitleJobFileAtomic(
           e.finalFile,
@@ -1381,7 +1448,8 @@ class _JobState {
         ..durationMs = (decoded['durationMs'] as num?)?.round()
         ..evidenceFingerprint = decoded['evidence'] as String?
         ..audioStream = (decoded['audioStream'] as num?)?.round()
-        ..frames = decoded['frames'] as bool?;
+        ..frames = decoded['frames'] as bool?
+        ..settingKey = decoded['settingKey'] as String? ?? '';
       final Object? exports = decoded['exports'];
       if (exports is Map) {
         exports.forEach((Object? k, Object? v) {
@@ -1406,6 +1474,7 @@ class _JobState {
 
   /// 上一次 S3 有没有带画面参考（null = 改版前的任务 / 没开过 AI，按没带认）。
   bool? frames;
+  String settingKey = '';
   final Map<String, String> exports = <String, String>{};
 
   /// [path] 现在的内容是不是本管线上次写进去的那份。
@@ -1426,6 +1495,7 @@ class _JobState {
       if (audioStream != null) 'audioStream': audioStream,
       if (evidenceFingerprint != null) 'evidence': evidenceFingerprint,
       if (frames != null) 'frames': frames,
+      if (settingKey.isNotEmpty) 'settingKey': settingKey,
       'exports': exports,
     }),
   );

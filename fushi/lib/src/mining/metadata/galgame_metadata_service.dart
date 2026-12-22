@@ -6,7 +6,9 @@ library;
 
 import 'package:fushi/src/mining/metadata/adapters/bangumi_adapter.dart';
 import 'package:fushi/src/mining/metadata/adapters/dlsite_adapter.dart';
+import 'package:fushi/src/mining/metadata/adapters/igdb_adapter.dart';
 import 'package:fushi/src/mining/metadata/adapters/nextmoe_adapter.dart';
+import 'package:fushi/src/mining/metadata/adapters/steamgriddb_adapter.dart';
 import 'package:fushi/src/mining/metadata/adapters/vndb_adapter.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_adapter.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_draft.dart';
@@ -67,6 +69,8 @@ class GalgameMetadataService {
         GalgameMetadataSource.vndb => VndbMetadataAdapter(),
         GalgameMetadataSource.dlsite => DlsiteMetadataAdapter(),
         GalgameMetadataSource.nextmoe => NextMoeMetadataAdapter(),
+        GalgameMetadataSource.igdb => IgdbMetadataAdapter(),
+        GalgameMetadataSource.steamgriddb => SteamGridDbMetadataAdapter(),
       },
   ];
 
@@ -91,7 +95,7 @@ class GalgameMetadataService {
   }
 
   /// 该源某 ID 的网页外链。
-  String externalUrl(GalgameMetadataSource source, String externalId) =>
+  String? externalUrl(GalgameMetadataSource source, String externalId) =>
       adapterFor(source).externalUrl(externalId);
 
   /// 搜索候选。

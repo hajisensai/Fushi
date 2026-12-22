@@ -59,9 +59,8 @@ object MExtensionServerLoader {
     ) : AutoCloseable {
         override fun close() {
             try {
-                sources
-                    .filterIsInstance<eu.kanade.tachiyomi.source.Source>()
-                    .forEach(MihonMetadataCache::remove)
+                // Manga and anime sources alike keep snapshots there (BUG-6270).
+                sources.forEach(MihonMetadataCache::remove)
                 classLoader.close()
             } finally {
                 if (jarFile.exists() && !jarFile.delete()) {

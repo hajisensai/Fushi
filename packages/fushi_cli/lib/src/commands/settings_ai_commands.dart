@@ -105,8 +105,9 @@ void _configureFields(ArgParser parser) {
     )
     ..addOption(
       'reasoning',
-      allowed: const <String>['none', 'low', 'medium', 'high'],
-      help: '推理档位（只有非 none 才会往请求里加推理字段）',
+      // 与 fushi_engine 的 AiReasoningEffort 同序同名（CLI 不依赖引擎）。
+      allowed: const <String>['none', 'off', 'low', 'medium', 'high'],
+      help: '推理档位（none = 厂商默认、不发推理字段；off = 端点支持时显式关掉思考）',
     )
     ..addOption('rpm', help: '每分钟最多请求数（0 = 不限）')
     ..addFlag(
@@ -212,9 +213,6 @@ CtlRequestSpec _buildSet(CtlCommandContext context) {
 
 CtlRequestSpec _buildRm(CtlCommandContext context) {
   final String ref = context.positional(0, 'id|名字');
-  if (!context.flag('yes')) {
-    throw const CtlUsageError('删除 AI 提供商是破坏性操作，确认请加 --yes');
-  }
   return CtlRequestSpec.delete(
     _providerPath(ref),
     query: const <String, String>{'confirm': 'true'},

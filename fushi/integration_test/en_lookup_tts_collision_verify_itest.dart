@@ -113,29 +113,6 @@ Future<void> _importDictionary(AppModel appModel, Directory dir) async {
   expect(ok, isTrue, reason: '测试词典必须导入成功');
 }
 
-/// EpubBuilder 的 OPF 写死 `dc:language ja`；查词语言跟书走，英语书必须声明 en。
-Uint8List _withOpfLanguage(Uint8List epub, String lang) {
-  final Archive src = ZipDecoder().decodeBytes(epub);
-  final Archive out = Archive();
-  for (final ArchiveFile f in src.files) {
-    List<int> bytes = f.content as List<int>;
-    if (f.name.endsWith('.opf')) {
-      bytes = utf8.encode(
-        utf8
-            .decode(bytes)
-            .replaceAll(
-              '<dc:language>ja</dc:language>',
-              '<dc:language>$lang</dc:language>',
-            ),
-      );
-    }
-    final ArchiveFile copy = ArchiveFile(f.name, bytes.length, bytes);
-    if (f.name == 'mimetype') copy.compress = false;
-    out.addFile(copy);
-  }
-  return Uint8List.fromList(ZipEncoder().encode(out)!);
-}
-
 Future<void> _waitFor(
   WidgetTester tester,
   bool Function() ready,
@@ -526,18 +503,16 @@ void main() {
             await showBooksTab(tester);
             final String bookKey = await EpubImporter.import(
               db: appModel.database,
-              bytes: _withOpfLanguage(
-                EpubBuilder.assemble(
-                  title: 'TTS collision',
-                  uidPrefix: 'tts-collision-',
-                  chapterXhtmls: <String>[
-                    '<?xml version="1.0" encoding="utf-8"?>'
-                        '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">'
-                        '<head><title>TTS collision</title></head>'
-                        '<body><p>$_sentence</p></body></html>',
-                  ],
-                ),
-                'en',
+              bytes: EpubBuilder.assemble(
+                title: 'TTS collision',
+                uidPrefix: 'tts-collision-',
+                language: 'en',
+                chapterXhtmls: <String>[
+                  '<?xml version="1.0" encoding="utf-8"?>'
+                      '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="en" lang="en">'
+                      '<head><title>TTS collision</title></head>'
+                      '<body><p>$_sentence</p></body></html>',
+                ],
               ),
               fileName: 'tts_collision.epub',
             );

@@ -38,7 +38,7 @@ void main() {
   /// 发布的序号是 22671（develop 4b14ceff00：计数 20671 + 旧地板 2000，GitHub
   /// Release 资产名里的最大 `-debug.<seq>`），重写剪掉 54 个空提交后计数倒退。
   /// 地板必须让**任何分支**的新序号都越过它，否则老装机永远收不到更新。
-  /// 再次重写历史后要重新核这个数（见 docs/agent/build.md）。
+  /// 再次重写历史后要重新核这个数（见 docs/agent/release.md）。
   const int historicalMaxSequence = 22671;
 
   test('前置：序号脚本与 workflows 目录都在', () {

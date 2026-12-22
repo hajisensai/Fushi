@@ -1,5 +1,6 @@
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi/src/media/manga/ocr/manga_ocr_engine.dart';
+import 'package:fushi_engine/ocr/manga_ocr_page_snapshot.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service.dart';
 
 /// 阅读器持有的非模态整卷 OCR 任务。订阅 [events] 才真正启动底层识别；
@@ -14,6 +15,7 @@ class MangaOcrBackgroundJob {
     this.follower,
     this.title,
     this.resume,
+    this.readerAutomatic = false,
   });
 
   final String bookKey;
@@ -38,6 +40,30 @@ class MangaOcrBackgroundJob {
   /// 原任务不能再跑，继续时必须重建。null = 这个任务不支持暂停，管理页只给取消。
   /// 生产路径一律经 `mangaOcrBackgroundJob`（manga_ocr_job_stream.dart）构造。
   final MangaOcrBackgroundJob Function()? resume;
+
+  /// 阅读器「打开即识别」自动排的（没有用户点击）。作品停用文字识别时只停这一类
+  /// （[MangaOcrJobRegistry.cancelReaderAutomatic]），用户点出来的、下载 / 导入钩子
+  /// 排的照跑。
+  final bool readerAutomatic;
+
+  /// 同一个目录再补一轮（识别期间页图变过）：[resume] 重建的只补缺页任务，保留
+  /// [readerAutomatic]——不是用户点出来的，作品停用文字识别时仍要能停掉它。
+  /// 不支持重建时为 null。
+  MangaOcrBackgroundJob? followUp() {
+    final MangaOcrBackgroundJob? next = resume?.call();
+    if (next == null || next.readerAutomatic == readerAutomatic) return next;
+    return MangaOcrBackgroundJob(
+      bookKey: next.bookKey,
+      managedDirectory: next.managedDirectory,
+      engine: next.engine,
+      events: next.events,
+      focus: next.focus,
+      follower: next.follower,
+      title: next.title,
+      resume: next.resume,
+      readerAutomatic: readerAutomatic,
+    );
+  }
 }
 
 /// 跟随步骤改好的一页：[pageIndex] 是该页在整卷结果里的序号。
@@ -84,12 +110,14 @@ class MangaOcrBackgroundEvent {
     this.acceleration,
     this.uploading = false,
   }) : resultPath = null,
+       sources = null,
        external = false,
        finished = false;
 
   const MangaOcrBackgroundEvent.finished({
     required this.pagesTotal,
     required String this.resultPath,
+    required MangaPageSnapshot this.sources,
     required this.external,
     this.acceleration,
   }) : pagesDone = pagesTotal,
@@ -103,6 +131,10 @@ class MangaOcrBackgroundEvent {
   final int? pageIndex;
   final MokuroImage? page;
   final String? resultPath;
+
+  /// 识别的是哪些页图：起跑、读第一张页图之前拍的快照（finished 事件必带）。落盘前
+  /// 凭它剔掉识别期间图换过的页（`mergeMangaOcrResult`）。
+  final MangaPageSnapshot? sources;
   final bool external;
   final bool finished;
 

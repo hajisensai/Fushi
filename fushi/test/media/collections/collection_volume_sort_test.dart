@@ -91,6 +91,84 @@ void main() {
     );
   });
 
+  // 反馈 vnlIdau7AL：多卷系列第 1 卷书名常不写「1」，只有自己的副标题。单看它自己
+  // 副标题分不出来，整串成了系列键，以前落到整套最后。
+  group('没写卷号的第 1 卷（反馈 vnlIdau7AL）', () {
+    const List<String> sao = <String>[
+      'ソードアート・オンライン アインクラッド',
+      'ソードアート・オンライン2 アインクラッド',
+      'ソードアート・オンライン3 フェアリィ・ダンス',
+      'ソードアート・オンライン10 アリシゼーション・ランニング',
+    ];
+
+    List<String> detail(List<String> titles, {String query = ''}) => <String>[
+      for (final CollectionMemberEntry e in arrangeCollectionMembers(
+        <CollectionMemberEntry>[
+          for (int i = 0; i < titles.length; i++) entry(titles[i], i),
+        ],
+        sort: CollectionMemberSort.volume,
+        query: query,
+      ))
+        e.displayTitle,
+    ];
+    List<String> combine(List<String> titles) =>
+        sortNewCollectionMembersNaturally<String>(
+          titles,
+          titleOf: (String t) => t,
+        );
+    void expectOrder(List<String> expected) {
+      expect(detail(expected.reversed.toList()), expected);
+      expect(combine(expected.reversed.toList()), expected);
+    }
+
+    test('排在第 2 卷前面；详情页与组合成合集同序，筛选不改变先后', () {
+      expectOrder(sao);
+      expect(detail(sao.reversed.toList(), query: 'アインクラッド'), sao.take(2));
+    });
+
+    test('只有第 1、2 卷两本时也认得出', () => expectOrder(sao.take(2).toList()));
+
+    test('裸书名的第 1 卷、带 CRC 的第 1 卷同样在最前', () {
+      expectOrder(<String>['志乃と恋', '志乃と恋 2', '志乃と恋 10']);
+      expectOrder(<String>['志乃と恋 [3574f94a]', '志乃と恋 2 [0a0b0c0d]']);
+    });
+
+    test('外传 / 短篇集 / 后续卷位标记不当第 1 卷，留在正篇之后', () {
+      for (final String side in <String>[
+        '志乃と恋 外伝',
+        '志乃と恋 短編集',
+        '志乃と恋 SS',
+        '志乃と恋 後編',
+        '志乃と恋 第三巻',
+        '志乃と恋 II',
+      ]) {
+        expectOrder(<String>['志乃と恋 2', '志乃と恋 4', side]);
+      }
+    });
+
+    test('已有第 1 卷，或没写卷号的不止一本：保留标题顺序', () {
+      expectOrder(<String>['志乃と恋 1', '志乃と恋 2', '志乃と恋 春']);
+      expectOrder(<String>['志乃と恋 2', '志乃と恋 3', '志乃と恋 夏', '志乃と恋 春']);
+      expectOrder(<String>['志乃と恋', '志乃と恋 2', '志乃と恋 春']);
+    });
+
+    test('上 / 下卷按上下排，不被副标题判定打乱', () {
+      expectOrder(<String>['化物語 上', '化物語 下']);
+      expectOrder(<String>['物語 第1巻', '物語 第2巻 上', '物語 第2巻 下', '物語 第3巻']);
+    });
+
+    test('视频库页组合成合集不套用书名文法', () {
+      expect(
+        sortNewCollectionMembersNaturally<String>(
+          const <String>['Show The Movie', 'Show 2'],
+          titleOf: (String t) => t,
+          books: false,
+        ),
+        <String>['Show 2', 'Show The Movie'],
+      );
+    });
+  });
+
   test('多个系列混在一个合集里：按系列成组、组内按卷号，无系列的书名 natural', () {
     final List<String> titles = <String>[
       '『安達としまむら２』特典SS',

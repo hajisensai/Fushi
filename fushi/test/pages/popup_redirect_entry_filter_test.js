@@ -6,7 +6,12 @@
 // Run: node fushi/test/pages/popup_redirect_entry_filter_test.js
 
 const assert = require('assert');
-const { loadPopup: loadHost } = require('./_popup_dom_host.js');
+const { loadPopup: loadHost, waitForRenderSettled } = require('./_popup_dom_host.js');
+const {
+  assertBuildersDelegate,
+  exportedOutputs,
+  loadGlossaryExporter,
+} = require('./_popup_glossary_export_host.js');
 
 function loadPopup() {
   return loadHost({
@@ -25,7 +30,7 @@ function glossary(dictionary, content, termTags = '', definitionTags = '') {
   return { dictionary, content, termTags, definitionTags };
 }
 
-(function run() {
+(async function run() {
   const sb = loadPopup();
   const ldoceRedirect = glossary(
     'LDOCE5',
@@ -128,5 +133,51 @@ function glossary(dictionary, content, termTags = '', definitionTags = '') {
   assert.deepStrictEqual(phrasalOut.dictNames, ['OALDPE10', 'Oxford Dictionary of English'],
     'OALDPE10 keeps its card through the definition-bearing record');
 
+  // Every other path that walks entry.glossaries applies the same predicate:
+  // the mining fields, the favourite snapshot and the incremental update.
+  const mixed = {
+    expression: 'repaired', reading: '',
+    glossaries: [ldoceRedirect, oxfordDefinition, oaldRedirect],
+    frequencies: [], pitches: [],
+  };
+  const exporter = loadGlossaryExporter(mixed);
+  assertBuildersDelegate(exporter);
+  assert.deepStrictEqual(Object.keys(exporter.fields().singleGlossaries),
+    ['Oxford Dictionary of English'],
+    'mining must not export a field for a redirect-only dictionary');
+  for (const { name, html } of exportedOutputs(exporter, 'Oxford Dictionary of English')) {
+    assert.deepStrictEqual(
+      [...html.matchAll(/<li data-dictionary="([^"]*)">/g)].map((m) => m[1]),
+      ['Oxford Dictionary of English'],
+      `${name} must drop redirect-only records; got ${html}`);
+  }
+  assert.strictEqual(exporter.favorite(),
+    '【Oxford Dictionary of English】restore something damaged to good condition',
+    'the favourite snapshot must drop redirect-only records');
+
+  // Incremental update: a late batch adds a redirect and a real definition to
+  // an entry that is already on screen; only the definition gets a card.
+  const live = {
+    expression: 'repaired', reading: '',
+    glossaries: [oxfordDefinition], frequencies: [], pitches: [],
+  };
+  const page = loadHost({ window: { lookupEntries: [live] } });
+  const container = page.document.createElement('div');
+  container.id = 'entries-container';
+  page.document.body.appendChild(container);
+  const dictionariesOnScreen = () =>
+    container.querySelectorAll('.glossary-group > [data-dictionary]')
+      .map((node) => node.getAttribute('data-dictionary'));
+  page.window.renderPopup();
+  await waitForRenderSettled(page);
+  assert.deepStrictEqual(dictionariesOnScreen(), ['Oxford Dictionary of English']);
+  live.glossaries.push(ldoceRedirect, oaldRedirect, glossary('Collins', 'to mend'));
+  page.window.updatePopupIncremental();
+  assert.deepStrictEqual(dictionariesOnScreen(), ['Oxford Dictionary of English', 'Collins'],
+    'an incremental update must not add a card for a redirect-only dictionary');
+
   console.log('popup_redirect_entry_filter_test.js: all assertions passed');
-})();
+})().catch((error) => {
+  console.error(error);
+  process.exit(1);
+});

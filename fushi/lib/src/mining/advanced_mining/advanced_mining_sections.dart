@@ -30,6 +30,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_chips.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_inputs.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_toggles.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi_anki/fushi_anki_core.dart' show MiningMosaicRegion;
 import 'package:fushi_engine/mining/immersion_mining_request.dart'
@@ -2052,6 +2053,10 @@ class _AdvancedMiningFrameThumbState extends State<AdvancedMiningFrameThumb>
   Uint8List? _bytes;
   int? _bytesAt;
 
+  /// 最近一次取帧落空（宿主返回 null / 抛错）。还没取到第一帧时既不是失败也不是
+  /// 成功：显示进度条。
+  bool _failed = false;
+
   @override
   void initState() {
     super.initState();
@@ -2084,16 +2089,50 @@ class _AdvancedMiningFrameThumbState extends State<AdvancedMiningFrameThumb>
     Uint8List? bytes;
     try {
       bytes = await widget.frameAt(at);
-    } catch (_) {
+    } on Object catch (error, stack) {
+      // 宿主的取帧抛了：原因进日志，缩略图显示「截不到」（BUG-6269）。
+      ErrorLogService.instance.log('advancedMining.frameThumb', error, stack);
       bytes = null;
     }
     if (!mounted || gen != _gen) return;
-    // 这一帧没取到：保留上一张（只显示时间戳的角标照样更新），不闪回空白。
-    if (bytes == null) return;
+    // 取到了换上新帧；没取到就明说截不到，不再把上一帧顶着新时间戳留在那里装作是
+    // 这一帧（BUG-6269：Linux 上查词帧截不到时，空白的框什么也没说）。挪帧途中的
+    // 请求在防抖里，等待期间仍显示上一帧，不闪白。
     setState(() {
       _bytes = bytes;
       _bytesAt = at;
+      _failed = bytes == null;
     });
+  }
+
+  /// 取帧失败 / 解不开时的占位：图标 + 一行说明，避开左下角的时间角标。
+  Widget _unavailable(BuildContext context) {
+    final Color color = Theme.of(context).colorScheme.onSurfaceVariant;
+    final String label = t.popup_advanced_mining_image_frame_unavailable;
+    return Semantics(
+      key: const ValueKey<String>('advanced-mining-frame-unavailable'),
+      label: label,
+      excludeSemantics: true,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(6, 4, 6, 24),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: <Widget>[
+              FushiIcon(FushiIcons.brokenImage, size: 18, color: color),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: context.fushiType.labelSmall.copyWith(color: color),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -2104,7 +2143,15 @@ class _AdvancedMiningFrameThumbState extends State<AdvancedMiningFrameThumb>
       switchInCurve: FushiMotion.enter,
       switchOutCurve: FushiMotion.exit,
       child: bytes == null
-          ? const SizedBox.expand()
+          ? _failed
+                ? _unavailable(context)
+                : const Center(
+                    key: ValueKey<String>('advanced-mining-frame-loading'),
+                    child: SizedBox(
+                      width: 48,
+                      child: FushiLinearProgressIndicator(),
+                    ),
+                  )
           : widget.mosaic.isNotEmpty
           ? MiningMosaicImage(
               key: ValueKey<int?>(_bytesAt),
@@ -2117,8 +2164,9 @@ class _AdvancedMiningFrameThumbState extends State<AdvancedMiningFrameThumb>
               key: ValueKey<int?>(_bytesAt),
               fit: BoxFit.cover,
               gaplessPlayback: true,
-              errorBuilder: (BuildContext _, Object _, StackTrace? _) =>
-                  const SizedBox.expand(),
+              // 字节解不开（宿主交来的不是图）同样是「截不到」，不留一块空白。
+              errorBuilder: (BuildContext context, Object _, StackTrace? _) =>
+                  _unavailable(context),
             ),
     );
   }

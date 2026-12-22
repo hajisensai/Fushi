@@ -7,7 +7,7 @@
 /// - [SrsImportController]：串行队列（同一时刻只跑一个导入：导入按批事务写库，两个导入并发
 ///   只会互相排队等事务，没有收益）。任务开始前就锁定目标 store / 媒体目录，中途切 profile
 ///   不会写到别的 profile。
-/// - [startSrsBackgroundImport]：UI「导入」与「Anki 一键迁移」共用的入口。
+/// - [startSrsBackgroundImportFromContainer]：UI「导入」与「Anki 一键迁移」共用的入口。
 ///
 /// 数据库并发：导入每批（约千条事件）一个事务，批与批之间让出连接，复习页的评分等写入
 /// 排在批之间完成（Drift 单连接 + WAL，事务互斥）。
@@ -24,6 +24,7 @@ import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/startup/uninterruptible_tasks.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
@@ -132,13 +133,16 @@ class SrsImportController extends ChangeNotifier {
     required void Function() onDataChanged,
     void Function(SrsImportTask task)? onFinished,
     SrsAnkiImportRunner? runner,
+    UninterruptibleTaskRegistry? exitGuard,
   }) : _onDataChanged = onDataChanged,
        _onFinished = onFinished,
-       _runner = runner ?? _defaultRunner;
+       _runner = runner ?? _defaultRunner,
+       _exitGuard = exitGuard ?? UninterruptibleTaskRegistry.instance;
 
   final void Function() _onDataChanged;
   final void Function(SrsImportTask task)? _onFinished;
   final SrsAnkiImportRunner _runner;
+  final UninterruptibleTaskRegistry _exitGuard;
 
   final List<SrsImportTask> _tasks = <SrsImportTask>[];
   int _nextId = 1;
@@ -201,6 +205,15 @@ class SrsImportController extends ChangeNotifier {
     );
     // 失败由控制器提示；没人 await result 时也不能变成未处理的异步错误。
     task.result.ignore();
+    // 从排队到结束都算进行中：排着队退出，这个导入同样就没了。[SrsImportTask.result] 在
+    // 成功 / 失败 / 取消时都会完成。
+    _exitGuard
+        .run(
+          UninterruptibleTaskKind.deckImport,
+          () => task.result,
+          name: displayName,
+        )
+        .ignore();
     _tasks.add(task);
     _notify();
     unawaited(_pump());
@@ -380,21 +393,24 @@ final Provider<SrsImportController> srsImportControllerProvider =
 /// 解析当前 profile 的 store 与媒体目录后排进 [srsImportControllerProvider]，立即返回任务；
 /// 复习模块关着 / store 打不开时返回 null（调用方提示失败）。[deleteFileWhenDone] 给迁移流程
 /// 导出的临时包用：任务结束后删掉。等结果用 `task.result`（失败抛原异常）。
-Future<SrsImportTask?> startSrsBackgroundImport(
-  WidgetRef ref, {
+///
+/// 收根容器而不是 `WidgetRef`：入口页弹完文件选择 / 选项对话框可能已经不在了，销毁后的 `WidgetRef`
+/// 一读就抛（BUG-6315）。
+Future<SrsImportTask?> startSrsBackgroundImportFromContainer(
+  ProviderContainer container, {
   required File file,
   SrsAnkiImportOptions options = const SrsAnkiImportOptions(),
   String? displayName,
   bool deleteFileWhenDone = false,
 }) => _startSrsBackgroundImport(
-  ref.read,
+  container.read,
   file: file,
   options: options,
   displayName: displayName,
   deleteFileWhenDone: deleteFileWhenDone,
 );
 
-/// [startSrsBackgroundImport] 的 provider 版（app 级控制器里用，如入门预置卡组）。
+/// [startSrsBackgroundImportFromContainer] 的 provider 版（app 级控制器里用，如入门预置卡组）。
 Future<SrsImportTask?> startSrsBackgroundImportFromRef(
   Ref ref, {
   required File file,
@@ -416,20 +432,33 @@ Future<SrsImportTask?> _startSrsBackgroundImport(
   required String? displayName,
   required bool deleteFileWhenDone,
 }) async {
-  SrsDbStore? store;
-  SrsMediaStore? media;
-  try {
-    store = await read(srsStoreProvider.future);
-  } catch (e, stack) {
-    ErrorLogService.instance.log('readSrsStore', e, stack);
-  }
-  try {
-    media = await read(srsMediaStoreProvider.future);
-  } catch (e, stack) {
-    ErrorLogService.instance.log('startSrsBackgroundImport.media', e, stack);
-  }
+  // 在首个 await 前同步取完所需 provider 与 Future，避免调用方在等待期间销毁后
+  // 再调 `read` 抛 [StateError]（BUG-6315）。
+  final SrsImportController controller = read(srsImportControllerProvider);
+  final Future<SrsDbStore?> storeFuture = read(srsStoreProvider.future)
+      .then<SrsDbStore?>(
+        (SrsDbStore? value) => value,
+        onError: (Object e, StackTrace stack) {
+          ErrorLogService.instance.log('readSrsStore', e, stack);
+          return null;
+        },
+      );
+  final Future<SrsMediaStore?> mediaFuture = read(srsMediaStoreProvider.future)
+      .then<SrsMediaStore?>(
+        (SrsMediaStore? value) => value,
+        onError: (Object e, StackTrace stack) {
+          ErrorLogService.instance.log(
+            'startSrsBackgroundImport.media',
+            e,
+            stack,
+          );
+          return null;
+        },
+      );
+  final SrsDbStore? store = await storeFuture;
+  final SrsMediaStore? media = await mediaFuture;
   if (store == null || media == null) return null;
-  return read(srsImportControllerProvider).enqueue(
+  return controller.enqueue(
     store: store,
     media: media,
     file: file,

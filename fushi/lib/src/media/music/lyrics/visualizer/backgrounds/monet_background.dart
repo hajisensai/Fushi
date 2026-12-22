@@ -721,7 +721,7 @@ class MonetBackgroundScene extends LyricVisualizerBackgroundScene {
     _dpr = devicePixelRatio;
     _configured = true;
     _source.select(
-      coverPath: context.coverPath,
+      cover: context.cover,
       pack: _config.uploaded ? _config.imagePack : null,
       preferPack: _config.uploaded,
     );

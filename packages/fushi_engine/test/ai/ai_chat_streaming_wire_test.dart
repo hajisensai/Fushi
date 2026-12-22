@@ -666,4 +666,283 @@ void main() {
       throwsA(_failure('bad_response')),
     );
   });
+
+  group('BUG-6318：流没写完就干净地结束', () {
+    AiChatClient retryClient(http.Client upstream) {
+      DateTime now = DateTime.utc(2026, 12, 20);
+      final AiChatClient c = AiChatClient(
+        client: upstream,
+        clock: () => now,
+        rateLimiter: AiRateLimiter(
+          now: () => now,
+          sleep: (Duration d) async {
+            now = now.add(d);
+          },
+        ),
+      );
+      addTearDown(c.close);
+      return c;
+    }
+
+    Matcher cut() => isA<AiChatFailure>()
+        .having((AiChatFailure f) => f.message, 'message', 'network_error')
+        .having((AiChatFailure f) => f.isTransient, 'isTransient', isTrue);
+
+    (String?, Object) choice(Map<String, Object?> delta, {String? finish}) => (
+      null,
+      <String, Object?>{
+        'choices': <Object?>[
+          <String, Object?>{
+            'index': 0,
+            'delta': delta,
+            'finish_reason': finish,
+          },
+        ],
+      },
+    );
+    (String?, Object) openAiCall(String arguments) => choice(<String, Object?>{
+      'tool_calls': <Object?>[
+        <String, Object?>{
+          'index': 0,
+          'id': 'call_1',
+          'type': 'function',
+          'function': <String, Object?>{
+            'name': 'lookup',
+            'arguments': arguments,
+          },
+        },
+      ],
+    });
+    (String?, Object) event(String type, [Map<String, Object?>? data]) =>
+        (type, <String, Object?>{'type': type, ...?data});
+    final (String?, Object) messageStart = event(
+      'message_start',
+      <String, Object?>{
+        'message': <String, Object?>{
+          'role': 'assistant',
+          'content': <Object?>[],
+          'stop_reason': null,
+        },
+      },
+    );
+    final (String?, Object) toolStart = event(
+      'content_block_start',
+      <String, Object?>{
+        'index': 0,
+        'content_block': <String, Object?>{
+          'type': 'tool_use',
+          'id': 'toolu_1',
+          'name': 'lookup',
+          'input': <String, Object?>{},
+        },
+      },
+    );
+    (String?, Object) toolJson(String piece) =>
+        event('content_block_delta', <String, Object?>{
+          'index': 0,
+          'delta': <String, Object?>{
+            'type': 'input_json_delta',
+            'partial_json': piece,
+          },
+        });
+    final (String?, Object) toolUseStop = event(
+      'message_delta',
+      <String, Object?>{
+        'delta': <String, Object?>{'stop_reason': 'tool_use'},
+      },
+    );
+
+    Future<AiChatTurn> chat(
+      AiProviderConfig provider,
+      List<List<(String?, Object)>> replies, {
+      List<http.Request>? sent,
+    }) {
+      final List<http.Request> requests = sent ?? <http.Request>[];
+      return retryClient(
+        _sseUpstream(
+          requests,
+          (_) => _sse(
+            replies[requests.length > replies.length
+                ? replies.length - 1
+                : requests.length - 1],
+          ),
+        ),
+      ).chat(
+        provider: provider,
+        messages: const <AiChatMessage>[AiChatMessage.user('hi')],
+        tools: _tools,
+      );
+    }
+
+    test('从不发结束标记的兼容端点：每次都照常返回，不报错也不重试', () async {
+      final AiProviderConfig silent = _provider(
+        AiWireProtocol.openAiCompatible,
+        baseUrl: 'https://never-marks.example/v1',
+      );
+      final List<http.Request> sent = <http.Request>[];
+      for (int i = 1; i <= 2; i++) {
+        final AiChatTurn turn = await chat(silent, <List<(String?, Object)>>[
+          <(String?, Object)>[
+            choice(<String, Object?>{'content': 'whole answer'}),
+          ],
+        ], sent: sent);
+        expect(turn.text, 'whole answer');
+        expect(turn.stopReason, isNull);
+        expect(sent, hasLength(i));
+      }
+      final AiChatTurn called = await chat(silent, <List<(String?, Object)>>[
+        <(String?, Object)>[openAiCall('{"q":"x"}')],
+      ]);
+      expect(called.toolCalls.single.arguments, <String, Object?>{'q': 'x'});
+    });
+
+    test('发过结束标记的端点缺了标记就是断流：重试，再写完整时成功', () async {
+      final AiProviderConfig marks = _provider(
+        AiWireProtocol.openAiCompatible,
+        baseUrl: 'https://marks.example/v1',
+      );
+      final List<(String?, Object)> whole = <(String?, Object)>[
+        choice(<String, Object?>{'content': 'full'}, finish: 'stop'),
+        (null, '[DONE]'),
+      ];
+      final List<(String?, Object)> half = <(String?, Object)>[
+        choice(<String, Object?>{'content': 'ha'}),
+      ];
+      await chat(marks, <List<(String?, Object)>>[whole]);
+      final List<http.Request> sent = <http.Request>[];
+      final AiChatTurn turn = await chat(marks, <List<(String?, Object)>>[
+        half,
+        whole,
+      ], sent: sent);
+      expect(turn.text, 'full');
+      expect(sent, hasLength(2));
+      await expectLater(
+        chat(marks, <List<(String?, Object)>>[half]),
+        throwsA(cut()),
+      );
+      // 同一端点后面的另一个模型没发过标记：不受牵连。
+      final AiChatTurn other = await chat(
+        marks.copyWith(model: 'm-2'),
+        <List<(String?, Object)>>[half],
+      );
+      expect(other.text, 'ha');
+    });
+
+    test('OpenAI：工具参数停在半截 JSON，第一次就判断流', () async {
+      final List<http.Request> sent = <http.Request>[];
+      await expectLater(
+        chat(
+          _provider(
+            AiWireProtocol.openAiCompatible,
+            baseUrl: 'https://cut-tool.example/v1',
+          ),
+          <List<(String?, Object)>>[
+            <(String?, Object)>[openAiCall('{"q": "trun')],
+          ],
+          sent: sent,
+        ),
+        throwsA(cut()),
+      );
+      expect(sent, hasLength(kAiChatMaxAttempts));
+    });
+
+    test('Anthropic：tool_use 没关上就结束，绝不拿空的 {} 当参数', () async {
+      final AiProviderConfig claude = _provider(
+        AiWireProtocol.anthropicMessages,
+        baseUrl: 'https://cut-claude.example',
+      );
+      for (final List<(String?, Object)> reply in <List<(String?, Object)>>[
+        <(String?, Object)>[messageStart, toolStart],
+        <(String?, Object)>[messageStart, toolStart, toolJson('{"q":"in')],
+        <(String?, Object)>[
+          messageStart,
+          toolStart,
+          toolUseStop,
+          event('message_stop'),
+        ],
+      ]) {
+        await expectLater(
+          chat(claude, <List<(String?, Object)>>[reply]),
+          throwsA(cut()),
+        );
+      }
+    });
+
+    test('Anthropic：漏发 content_block_stop 但参数是整的，照常解出参数', () async {
+      final AiChatTurn turn = await chat(
+        _provider(
+          AiWireProtocol.anthropicMessages,
+          baseUrl: 'https://no-block-stop.example',
+        ),
+        <List<(String?, Object)>>[
+          <(String?, Object)>[
+            messageStart,
+            toolStart,
+            toolJson('{"q":"x"}'),
+            toolUseStop,
+          ],
+        ],
+      );
+      expect(turn.toolCalls.single.arguments, <String, Object?>{'q': 'x'});
+    });
+
+    test('Gemini：发过 finishReason 之后缺了它就是断流；提示词被拦算正常收尾', () async {
+      final AiProviderConfig gemini = _provider(
+        AiWireProtocol.geminiGenerateContent,
+        baseUrl: 'https://cut-gemini.example/v1beta',
+      );
+      (String?, Object) text(String value, {String? finish}) => (
+        null,
+        <String, Object?>{
+          'candidates': <Object?>[
+            <String, Object?>{
+              'content': <String, Object?>{
+                'parts': <Object?>[
+                  <String, Object?>{'text': value},
+                ],
+              },
+              'finishReason': ?finish,
+            },
+          ],
+        },
+      );
+      await chat(gemini, <List<(String?, Object)>>[
+        <(String?, Object)>[text('ok', finish: 'STOP')],
+      ]);
+      await expectLater(
+        chat(gemini, <List<(String?, Object)>>[
+          <(String?, Object)>[text('cut')],
+        ]),
+        throwsA(cut()),
+      );
+      await expectLater(
+        chat(gemini, <List<(String?, Object)>>[
+          <(String?, Object)>[
+            (
+              null,
+              <String, Object?>{
+                'promptFeedback': <String, Object?>{'blockReason': 'SAFETY'},
+              },
+            ),
+          ],
+        ]),
+        throwsA(_failure('empty_response')),
+      );
+    });
+
+    test('断在一个事件中间（没有收尾空行、数据解不开）按断流重试', () async {
+      await expectLater(
+        retryClient(
+          _sseUpstream(<http.Request>[], (_) => 'data: {"choices":[{"del'),
+        ).complete(
+          provider: _provider(
+            AiWireProtocol.openAiCompatible,
+            baseUrl: 'https://cut-event.example/v1',
+          ),
+          messages: const <AiChatMessage>[AiChatMessage.user('hi')],
+        ),
+        throwsA(cut()),
+      );
+    });
+  });
 }

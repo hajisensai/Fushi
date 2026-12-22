@@ -477,7 +477,7 @@ jobs:
         working-directory: fushi
         run: dart tool/windows_dump_symbolize.dart verify build/windows/x64/runner/Release/data/app.so build/windows-dart-symbols/app.windows-x64.symbols
 
-      # 还原：docs/agent/build.md「Windows 卡死 / 崩溃 dump 的符号」。不进 Release 资产、不挡发版。
+      # 还原：docs/agent/release.md「Windows 卡死 / 崩溃 dump 的符号」。不进 Release 资产、不挡发版。
       - name: Upload Windows Dart symbols
         if: ${{ success() && inputs.mode == 'release' }}
         env:

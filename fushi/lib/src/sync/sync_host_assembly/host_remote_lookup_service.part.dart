@@ -81,7 +81,7 @@ class _HostRemoteLookupService
     } on Exception catch (e, st) {
       return remoteMineError(
         'Anki.mineForwarded',
-        '服务端制卡失败',
+        t.mining_immersion_server_failed,
         detail: '$e',
         error: e,
         stackTrace: st,
@@ -137,7 +137,7 @@ class _HostRemoteLookupService
       return RemoteMineLanding(
         remoteMineError(
           'Anki.mineForwarded',
-          '服务端制卡失败',
+          t.mining_immersion_server_failed,
           detail: '$e',
           error: e,
           stackTrace: st,
@@ -599,6 +599,7 @@ class _HostRemoteLookupService
             name: lookupAudioSourceDisplayName(candidates[i].source),
             variant: candidates[i].variant,
             audio: audios[i]!,
+            choice: candidates[i].choiceRef,
           ),
     ];
     if (choices.isNotEmpty) return choices;

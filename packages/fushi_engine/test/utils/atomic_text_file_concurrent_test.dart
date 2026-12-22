@@ -100,8 +100,8 @@ void main() {
     final MangaOcrFilePageCache newJob = cache();
     await Future.wait(<Future<void>>[
       for (int i = 0; i < 6; i++) ...<Future<void>>[
-        oldJob.write(0, result(40)),
-        newJob.write(0, result(50)),
+        oldJob.fill(0, () async => result(40)),
+        newJob.fill(0, () async => result(50)),
       ],
     ]);
 
@@ -213,7 +213,7 @@ void main() {
 
     final MangaOcrFilePageCache volumeJob = cache();
     final MangaOcrFilePageCache pageSession = cache();
-    await pageSession.write(0, result(1));
+    await pageSession.fill(0, () async => result(1));
     bool writing = true;
     int hits = 0;
     Future<void> reader() async {
@@ -228,7 +228,7 @@ void main() {
     final Future<void> reading = reader();
     try {
       for (int i = 2; i <= 200; i++) {
-        await pageSession.write(0, result(i));
+        await pageSession.fill(0, () async => result(i));
       }
     } finally {
       writing = false;

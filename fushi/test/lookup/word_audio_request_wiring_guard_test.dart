@@ -141,7 +141,11 @@ void main() {
       );
       expect(mine, contains('const audioRequest = wordAudioRequestOf('));
       expect(mine, contains('await fetchAudioUrl(audioRequest)'));
-      expect(popup, contains('wordAudio: wordAudioRequestOf(entry)'));
+      expect(popup, contains('const wordAudio = wordAudioRequestOf(entry);'));
+      expect(
+        popup,
+        contains('wordAudio: wordAudioRequestWithChoice(wordAudio, '),
+      );
     });
 
     test('三份 popup.js 字节一致（扩展镜像跟着同一构造点走）', () {

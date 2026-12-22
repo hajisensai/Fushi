@@ -12,6 +12,8 @@ import 'package:fushi/src/utils/components/fushi_continue_hero.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi_dictionary/fushi_dictionary.dart';
 import 'package:drift/drift.dart' show ResultSetImplementation;
+import 'package:fushi_engine/media/video/iptv/iptv_channel_lineup.dart'
+    show isLiveIptvBook;
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/sync/remote_collection_adoption_service.dart';
 import 'package:fushi_engine/sync/collection_book_identity_index.dart';
@@ -293,9 +295,8 @@ final class RecentBookGroupVolume extends RecentBookGroupTarget {
 ///
 /// - 两卷以上且同属主合集 [collectionId] → [RecentBookGroupCollection]：合并卡
 ///   代表的是「这套书」，点开看整套（含以前加的卷），由用户挑从哪卷读；
-/// - 否则 → [RecentBookGroupVolume]：单卷打开它；仅按系列键归的组打开这批里卷号
-///   最小的一卷（书名解析不出卷号的沉底，卷号相同取较新加入的），从新加的第一卷
-///   读起。
+/// - 否则 → [RecentBookGroupVolume]：单卷打开它；仅按系列键归的组打开这批里按卷号
+///   排最前的一卷（[recentBookGroupFirstVolume]），从新加的第一卷读起。
 RecentBookGroupTarget recentBookGroupTarget({
   required List<({MediaItem item, String title})> group,
   required int? collectionId,
@@ -307,16 +308,18 @@ RecentBookGroupTarget recentBookGroupTarget({
   return RecentBookGroupVolume(recentBookGroupFirstVolume(group).item);
 }
 
-/// [group]（新→旧）里卷号最小的一卷：书名解析不出卷号的沉底，卷号相同取较新
+/// [group]（新→旧）里按卷号排最前的一卷（与合集「按卷号」同一判据
+/// [BookVolumeOrder]：没写卷号的第 1 卷在第 2 卷前，番外在正篇后），卷号相同取较新
 /// 加入的。合并卡的封面 / 标题与「仅按系列键」组的打开目标都取它。
 ({MediaItem item, String title}) recentBookGroupFirstVolume(
   List<({MediaItem item, String title})> group,
 ) {
-  num volumeOf(String title) =>
-      parseBookSeriesKey(title)?.volume ?? double.infinity;
+  final BookVolumeOrder order = BookVolumeOrder(<String>[
+    for (final ({MediaItem item, String title}) v in group) v.title,
+  ]);
   return group.reduce(
     (({MediaItem item, String title}) a, ({MediaItem item, String title}) b) =>
-        volumeOf(b.title) < volumeOf(a.title) ? b : a,
+        order.comparePosition(b.title, a.title) < 0 ? b : a,
   );
 }
 
@@ -1461,7 +1464,9 @@ class _HomeDashboardPageState extends BaseModuleTabPageState<HomeDashboardPage>
     final Map<String, VideoFileSpecRow> specs =
         await videoFileSpecsByLocalPath(db, <String>[
           for (final VideoBookRow v in videos)
-            if (v.lastPositionMs > 0 && v.completedAt == null)
+            if (v.lastPositionMs > 0 &&
+                v.completedAt == null &&
+                !isLiveIptvBook(v))
               rootRegistry.localPathOrEmpty(v.videoPath),
         ]);
     final Map<String, int> durationByPath = <String, int>{

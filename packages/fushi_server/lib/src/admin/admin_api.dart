@@ -1702,7 +1702,8 @@ class AdminApi {
           (AiReasoningEffort e) => e.storageKey == effort,
         )) {
       throw FormatException(
-        'ai.reasoningEffort "$effort" is not one of none / low / medium / high',
+        'ai.reasoningEffort "$effort" is not one of '
+        '${AiReasoningEffort.values.map((AiReasoningEffort e) => e.storageKey).join(' / ')}',
       );
     }
     final ServerAiConfig base = current ?? ServerAiConfig(preset: preset);

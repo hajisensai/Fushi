@@ -4,6 +4,7 @@
 library;
 
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_name_referent_pass.dart';
 import 'package:fushi_engine/tts/cast/cast_name_referents.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
@@ -47,6 +48,7 @@ Future<CastNameReferentSummary> resolveMangaNameReferents({
   required Iterable<TtsCastCharacter> roster,
   required CastNameReferentAsk ask,
   bool Function()? isCancelled,
+  SettingMap settings = SettingMap.empty,
 }) async {
   final Map<int, Set<String>> targets = pendingMangaNameReferents(
     script: script,
@@ -55,6 +57,7 @@ Future<CastNameReferentSummary> resolveMangaNameReferents({
   if (targets.isEmpty) return (asked: 0, resolved: 0, failure: null);
   final List<MangaScriptLine> asked = List<MangaScriptLine>.of(script.lines);
   return resolveCastNameReferents(
+    settings: settings,
     lines: <CastNameReferentLine>[
       for (final MangaScriptLine line in asked)
         (

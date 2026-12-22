@@ -6,6 +6,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:fushi/src/media/video/video_asbplayer_config.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/lookup/lookup_overlay_navigator.dart';
@@ -792,8 +793,9 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
       long: long,
     );
     if (command != null) return _command('seekStep', extra: command);
-    final int deltaMs =
-        videoRemoteSeekStepSeconds(_state, capabilities, long: long) * 1000;
+    final int deltaMs = VideoAsbplayerConfig.seekStepMs(
+      videoRemoteSeekStepSeconds(_state, capabilities, long: long),
+    );
     return seekTo(
       Duration(
         milliseconds: positionMs.round() + (forward ? deltaMs : -deltaMs),
@@ -1431,20 +1433,28 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
     }
   }
 
+  /// 被查那一行字幕的原文；没有开着的查词上下文或那一行已不在列表里时为空串。
+  String get _lookupCueText {
+    final String? cueId = _lookupCueId;
+    if (cueId == null) return '';
+    for (final Map<String, dynamic> row in _cues) {
+      if (row['id']?.toString() == cueId) return row['text']?.toString() ?? '';
+    }
+    return '';
+  }
+
+  /// 从收藏句里点出来的查词，那一行可能不在当前字幕列表里：退回高亮所在的那行原文。
+  @override
+  String? get popupBaseSentence =>
+      _lookupCueText.isNotEmpty ? _lookupCueText : _lookupHighlight?.text;
+
   /// 电脑答不上来时的预览：上一份电脑预览，或只有被查那一行。
   Map<String, Object?> _contextFallback() {
     final Map<String, Object?>? last = _contextPreview;
     if (last != null) return last;
-    String current = '';
-    for (final Map<String, dynamic> row in _cues) {
-      if (row['id']?.toString() == _lookupCueId) {
-        current = row['text']?.toString() ?? '';
-        break;
-      }
-    }
     return <String, Object?>{
       'prev': const <String>[],
-      'current': current,
+      'current': _lookupCueText,
       'next': const <String>[],
       'total': 0,
     };
@@ -1796,13 +1806,18 @@ class VideoRemotePageState extends ConsumerState<VideoRemotePage>
         controller: _popup,
         // 嵌套查词共用同一个电脑端上下文：只压子层，不再 lookupBegin。
         onPush:
-            (String text, Rect rect, List<FushiRubySpan> rubySpans, String _) =>
-                pushNestedPopup(
-                  query: text,
-                  selectionRect: rect,
-                  controller: _popup,
-                  rubySpans: rubySpans,
-                ),
+            (
+              String text,
+              Rect rect,
+              List<FushiRubySpan> rubySpans,
+              String contextSentence,
+            ) => pushNestedPopup(
+              query: text,
+              selectionRect: rect,
+              controller: _popup,
+              rubySpans: rubySpans,
+              contextSentence: contextSentence,
+            ),
         onPop: _popAt,
         autoReadOnNavigate: true,
       );

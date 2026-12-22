@@ -8,6 +8,8 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
+import 'package:fushi_engine/media/music/music_cover_source.dart'
+    show MusicCoverSource;
 import 'package:fushi_music/fushi_music.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -61,7 +63,7 @@ class MusicLyricVisualizerView extends StatefulWidget {
     required this.fontScale,
     required this.onExit,
     required this.onPickStyle,
-    this.coverPath,
+    this.cover,
     this.title,
     this.artist,
     this.album,
@@ -73,6 +75,7 @@ class MusicLyricVisualizerView extends StatefulWidget {
     this.theme,
     this.audio,
     this.aiTheme,
+    this.lyricsResolved = true,
     this.onOpenSettings,
     this.interactive = true,
   });
@@ -91,7 +94,9 @@ class MusicLyricVisualizerView extends StatefulWidget {
 
   /// 悬停条上的「样式」按钮。
   final VoidCallback onPickStyle;
-  final String? coverPath;
+
+  /// 本首封面的来源（[MusicPlayItem.coverSource]）。
+  final MusicCoverSource? cover;
   final String? title;
   final String? artist;
   final String? album;
@@ -118,6 +123,9 @@ class MusicLyricVisualizerView extends StatefulWidget {
 
   /// 每首的 AI 主题（[theme] 为 null 时用它的）；null = 不提供 AI 主题入口。
   final LyricVisualizerAiThemeController? aiTheme;
+
+  /// 当前曲目的歌词解析是否已落定（透传给 [LyricVisualizerAiThemeTrack.lyricsResolved]）。
+  final bool lyricsResolved;
 
   /// 悬停条上的「动画设置」（全屏动画快捷面板，设置 › 音乐 › 歌词「全屏动画」页签的
   /// 投影）；null = 不显示。
@@ -240,6 +248,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
         title: widget.title,
         artist: widget.artist,
         timeline: widget.timeline,
+        lyricsResolved: widget.lyricsResolved,
       ),
     ),
   );
@@ -257,6 +266,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
     }
     if (!identical(oldWidget.aiTheme, widget.aiTheme) ||
         oldWidget.trackUid != widget.trackUid ||
+        oldWidget.lyricsResolved != widget.lyricsResolved ||
         !identical(oldWidget.timeline, widget.timeline)) {
       _attachAiTheme();
     }
@@ -334,7 +344,7 @@ class _MusicLyricVisualizerViewState extends State<MusicLyricVisualizerView>
         seed: lyricVisualizerSeedOf(widget.trackUid),
         motion: fushiMotionEnabled(context),
         fontScale: widget.fontScale,
-        coverPath: widget.coverPath,
+        cover: widget.cover,
         title: widget.title,
         artist: widget.artist,
         album: widget.album,

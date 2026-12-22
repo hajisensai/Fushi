@@ -176,6 +176,7 @@ import 'package:fushi/src/profile/combo/work_combo_panel.dart'
 import 'package:fushi/src/pages/implementations/profile_management_page.dart'
     show askWorkComboSaveAsName;
 import 'package:fushi/src/reader/audio_highlight_style.dart';
+import 'package:fushi/src/reader/bookmark_edit_dialog.dart';
 import 'package:fushi/src/reader/reader_bookmark_logic.dart';
 import 'package:fushi/src/reader/font_file_health.dart';
 import 'package:fushi/src/reader/font_vertical_baseline_flag.dart';

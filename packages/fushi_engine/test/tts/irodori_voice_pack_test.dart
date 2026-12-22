@@ -9,6 +9,7 @@ import 'package:fushi_engine/tts/local/irodori_local_engine.dart';
 import 'package:fushi_engine/tts/local/irodori_voice_pack.dart';
 import 'package:fushi_engine/tts/local/irodori_voice_pack_provider.dart';
 import 'package:fushi_engine/tts/tts_audio_cache.dart';
+import 'package:fushi_engine/tts/tts_types.dart';
 import 'package:fushi_engine/tts/tts_voice_preset.dart';
 import 'package:path/path.dart' as p;
 import 'package:fushi_engine/tts/tts_direction.dart';
@@ -414,5 +415,27 @@ void main() {
       expect(d.isAvailable, isFalse);
       expect(d.validate(irodoriVoicePackPreset(pack, pack.groups[0])), isEmpty);
     });
+  });
+
+  test('worker 层面的失败映射：一直没就绪 = 本机服务不可用（任务级），中途退出可重试', () {
+    for (final IrodoriBatchFailure f in IrodoriBatchFailure.values) {
+      final TtsFailure t = irodoriBatchFailureAsTts(f);
+      switch (f) {
+        case IrodoriBatchFailure.notInstalled:
+          expect(t.code, TtsFailureCode.notConfigured);
+        case IrodoriBatchFailure.exited:
+          expect(t.code, TtsFailureCode.serverError);
+          expect(t.isTransient, isTrue);
+        case IrodoriBatchFailure.spawnFailed ||
+            IrodoriBatchFailure.loadFailed ||
+            IrodoriBatchFailure.protocolMismatch ||
+            IrodoriBatchFailure.timeout:
+          // BUG-6286：以前是逐句的 serverError，每一句都写成静音占位。
+          expect(t.code, TtsFailureCode.localServiceUnavailable);
+          expect(t.code.scope, TtsFailureScope.task);
+          expect(t.detail, f.name);
+          expect(t.isTransient, isFalse);
+      }
+    }
   });
 }

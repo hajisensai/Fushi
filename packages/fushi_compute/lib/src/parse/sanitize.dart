@@ -19,6 +19,8 @@ typedef _ChapterC =
       Size,
       Pointer<Uint8>,
       Size,
+      Pointer<Uint8>,
+      Size,
       Pointer<Pointer<Uint8>>,
       Pointer<Size>,
       Pointer<Pointer<Uint8>>,
@@ -28,6 +30,8 @@ typedef _ChapterDart =
     int Function(
       Pointer<Uint8>,
       int,
+      int,
+      Pointer<Uint8>,
       int,
       Pointer<Uint8>,
       int,
@@ -81,6 +85,11 @@ final class ReaderSanitizeNative implements Finalizable {
 
   /// 阅读器 head 注入（`<head…>` 后 / `</head>` 前）。
   static const int stepReaderHead = 8;
+
+  /// 给章节文档一个生效的内容语言：`xml:lang` 补成 `lang`（章节当 text/html 下发，HTML
+  /// 解析器不认 `xml:lang`），根元素没有语言时标上 `lang` 参数给的内容语言。语言未知时
+  /// 字体链兜不住的字形由系统区域的 CJK 回退字体画（中文系统上日文书出中文字形）。
+  static const int stepContentLanguage = 16;
 
   /// 输入是 Dart `String` 编出来的 UTF-8（已解码文本）而不是磁盘字节：开头的 U+FEFF 是
   /// 正文的一部分、不当 BOM 去掉（磁盘字节按 `utf8.decode` 的规则去掉开头一个 BOM）。
@@ -157,12 +166,14 @@ final class ReaderSanitizeNative implements Finalizable {
     Uint8List? images,
     Uint8List? headStart,
     Uint8List? headEnd,
+    Uint8List? lang,
   }) => _run(
     input,
     flags: steps | _chapterDocument | _wantTextMap,
     images: images,
     headStart: headStart,
     headEnd: headEnd,
+    lang: lang,
   );
 
   /// **片段 / 单步**入口：按 [steps]（`step*` 位或，可另或上 [inputIsText]）依次处理 [input]，
@@ -174,36 +185,42 @@ final class ReaderSanitizeNative implements Finalizable {
     Uint8List? images,
     Uint8List? headStart,
     Uint8List? headEnd,
+    Uint8List? lang,
   }) => _run(
     input,
     flags: steps,
     images: images,
     headStart: headStart,
     headEnd: headEnd,
+    lang: lang,
   ).html;
 
-  /// 四段输入一次拷进同一块暂存区再过界。[flags] 原样传给原生侧。
+  /// 五段输入一次拷进同一块暂存区再过界。[flags] 原样传给原生侧。
   ({Uint8List html, ChapterTextMap? textMap}) _run(
     Uint8List input, {
     required int flags,
     Uint8List? images,
     Uint8List? headStart,
     Uint8List? headEnd,
+    Uint8List? lang,
   }) {
     final bool withTextMap = flags & _wantTextMap != 0;
     final int imagesLen = images?.length ?? 0;
     final int headStartLen = headStart?.length ?? 0;
     final int headEndLen = headEnd?.length ?? 0;
+    final int langLen = lang?.length ?? 0;
     final int imagesAt = input.length;
     final int headStartAt = imagesAt + imagesLen;
     final int headEndAt = headStartAt + headStartLen;
-    final int total = headEndAt + headEndLen;
+    final int langAt = headEndAt + headEndLen;
+    final int total = langAt + langLen;
     final Pointer<Uint8> base = _reserve(total);
     final Uint8List view = base.asTypedListOutOfLine(total);
     view.setRange(0, imagesAt, input);
     if (images != null) view.setRange(imagesAt, headStartAt, images);
     if (headStart != null) view.setRange(headStartAt, headEndAt, headStart);
-    if (headEnd != null) view.setRange(headEndAt, total, headEnd);
+    if (headEnd != null) view.setRange(headEndAt, langAt, headEnd);
+    if (lang != null) view.setRange(langAt, total, lang);
     final NativeCallException? failed = FushiCompute.require().calls.failure(
       _chapter,
       (f) => f(
@@ -216,6 +233,8 @@ final class ReaderSanitizeNative implements Finalizable {
         headStartLen,
         base + headEndAt,
         headEndLen,
+        base + langAt,
+        langLen,
         _outPtr,
         _outLen,
         _mapPtr,

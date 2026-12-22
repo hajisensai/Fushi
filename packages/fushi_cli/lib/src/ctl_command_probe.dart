@@ -77,6 +77,83 @@ CtlRequestSpec? probeCtlRequest(
   return null;
 }
 
+/// 删除确认守卫多试的位置参数（多动词命令的删除动词、要特定形状的 id）。
+const List<List<String>> _kDeleteProbePositionals = <List<String>>[
+  <String>['1'],
+  <String>['probe', '1'],
+  <String>['probe', 'bgm'],
+  <String>['asr', 'probe'],
+  <String>['video', 'probe'],
+  <String>['clear'],
+  <String>['clear', 'book:probe'],
+  <String>['book:probe'],
+  <String>['rm', 'probe'],
+  <String>['probe', 'rm', 'probe'],
+  <String>['DELETE', '/api/admin/probe'],
+];
+
+/// 会改变删除性质的开关：逐个单独打开试。
+const List<String> _kDeleteProbeFlags = <String>[
+  'failed',
+  'revoke',
+  'purge',
+  'discard-unsynced',
+];
+
+/// 合成 argv 逐个试 [spec]，回拼得出的全部请求；[confirmed] = 带不带 `--yes`。
+/// [refusals] 收拼不出时的用法错误（守卫看它是不是要 `--yes`）。
+List<CtlRequestSpec> probeAllCtlRequests(
+  CtlCommandSpec spec,
+  ArgParser parser, {
+  required bool confirmed,
+  CtlSurface surface = CtlSurface.desktop,
+  List<CtlUsageError>? refusals,
+}) {
+  final List<String> options = <String>[
+    for (final MapEntry<String, String> e in <String, String>{
+      ..._kProbeOptions,
+      'kind': 'probe',
+      'range': 'probe',
+      // 没设的变量：让读密钥的命令回用法错误，不去等标准输入。
+      'from-env': 'FUSHI_PROBE_UNSET',
+    }.entries)
+      if (parser.options[e.key] case final Option option
+          when !option.isFlag) ...<String>[
+        '--${e.key}',
+        option.allowed?.first ?? e.value,
+      ],
+    if (confirmed && parser.options.containsKey('yes')) '--yes',
+  ];
+  final List<CtlRequestSpec> requests = <CtlRequestSpec>[];
+  for (final List<String> flags in <List<String>>[
+    const <String>[],
+    for (final String flag in _kDeleteProbeFlags)
+      if (parser.options[flag]?.isFlag ?? false) <String>['--$flag'],
+  ]) {
+    for (final List<String> positionals in <List<String>>[
+      ..._kProbePositionals,
+      ..._kDeleteProbePositionals,
+    ]) {
+      try {
+        requests.add(
+          spec.request(
+            CtlCommandContext(
+              parser.parse(<String>[...options, ...flags]),
+              rest: positionals,
+              surface: surface,
+              err: StringBuffer(),
+              readSecret: (String _) => 'probe',
+            ),
+          ),
+        );
+      } on CtlUsageError catch (error) {
+        refusals?.add(error);
+      }
+    }
+  }
+  return requests;
+}
+
 /// 桌面端的 [probeCtlRequest]：参数表就是命令自己的 `configure`（与 `fushi_cli` 按
 /// 子命令挂选项同一份）。
 CtlRequestSpec? probeDesktopCtlRequest(CtlCommandSpec spec) {

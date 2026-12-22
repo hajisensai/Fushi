@@ -375,6 +375,103 @@ void main() {
     expect(answer.$3, <String, Object?>{'approve': false, 'entryId': 's-2'});
   });
 
+  group('ask 跟进：只算这句话之后的条目', () {
+    Future<(int, String)> follow(List<Map<String, Object?>> states) async {
+      final StringBuffer out = StringBuffer();
+      final int code = await ask.follow!(
+        CtlFollowContext(
+          command: _context(ask, <String>['继续', '--session', 'ai1']),
+          call: _ScriptedApp(states).call,
+          io: CommandIo(out: out, err: StringBuffer()),
+          readLine: () async => null,
+          delay: () async {},
+        ),
+        const <String, Object?>{'sessionId': 'ai1', 'askId': 'a2'},
+      );
+      return (code, out.toString());
+    }
+
+    List<Object?> asks(String state) => <Object?>[
+      <String, Object?>{'id': 'a2', 'state': state},
+    ];
+    final List<Object?> before = <Object?>[
+      _entry('s-1', 'user', 'none', extra: <String, Object?>{'text': '写'}),
+      _entry(
+        's-2',
+        'assistant',
+        'none',
+        extra: <String, Object?>{'text': '前半'},
+      ),
+      _entry(
+        's-3',
+        'notice',
+        'none',
+        extra: <String, Object?>{'errorCode': 'reply_truncated'},
+      ),
+    ];
+    final Map<String, Object?> again = _entry(
+      's-4',
+      'user',
+      'none',
+      extra: <String, Object?>{'text': '继续'},
+    );
+
+    test('上一轮被截断、这一轮写完：退出码 0，不重复打印上一轮', () async {
+      final (int code, String out) = await follow(<Map<String, Object?>>[
+        <String, Object?>{
+          'running': false,
+          'entries': before,
+          'asks': asks('queued'),
+        },
+        <String, Object?>{
+          'running': false,
+          'asks': asks('delivered'),
+          'entries': <Object?>[
+            ...before,
+            again,
+            _entry(
+              's-5',
+              'assistant',
+              'none',
+              extra: <String, Object?>{'text': '后半'},
+            ),
+          ],
+        },
+      ]);
+      expect(code, kExitOk);
+      expect(out, contains('后半'));
+      expect(out, isNot(contains('前半')));
+      expect(out, isNot(contains('没写完')));
+    });
+
+    test('这一轮被截断：说明怎么接着写，退出码非 0；长任务结束不算失败', () async {
+      Future<(int, String)> notice(String code) =>
+          follow(<Map<String, Object?>>[
+            <String, Object?>{
+              'running': false,
+              'asks': asks('delivered'),
+              'entries': <Object?>[
+                ...before,
+                again,
+                _entry(
+                  's-5',
+                  'notice',
+                  'none',
+                  extra: <String, Object?>{'errorCode': code},
+                ),
+              ],
+            },
+          ]);
+      final (int cut, String cutOut) = await notice('reply_truncated');
+      expect(cut, kExitFailure);
+      expect(cutOut, contains('没写完'));
+      expect(cutOut, isNot(contains('reply_truncated')));
+      final (int done, String doneOut) = await notice('task_finished');
+      expect(done, kExitOk);
+      expect(doneOut, contains('任务结束'));
+    });
+  });
+
   test('ask 跟进：候选按序号选；回车 = 都不是', () async {
     for (final (String input, Map<String, Object?> body)
         in <(String, Map<String, Object?>)>[

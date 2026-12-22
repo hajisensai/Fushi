@@ -1,12 +1,30 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:drift/drift.dart' show Value;
+import 'package:drift/native.dart';
+import 'package:flutter_test/flutter_test.dart' show TestWidgetsFlutterBinding;
+import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_passes.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_render_unvoiced.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_cast.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_series_run.dart';
+import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_unvoiced_backfill.dart';
 import 'package:fushi/src/media/audiobook/tts/tts_book_plan.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
+import 'package:fushi/src/models/preferences_repository.dart';
+import 'package:fushi/src/storage/app_paths.dart';
+import 'package:fushi_audio/fushi_audio.dart' show AudiobookStorage;
+import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/epub/epub_book.dart';
 import 'package:fushi_engine/tts/cast/cast_line_voicing.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/cast/cast_voice_assignment.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
+import 'package:fushi_engine/tts/tts_voice_preset.dart';
+import 'package:path/path.dart' as p;
 import 'package:test/test.dart';
 
 /// 小说有声书挂系列：声音写入层、改名、角色表学回；未配音补回的计划。
@@ -371,4 +389,259 @@ void main() {
     expect(TtsSeriesRunMode.annotate.renders, isFalse);
     expect(TtsSeriesRunMode.render.annotates, isFalse);
   });
+
+  group('并发写入选角表与未配音账本（BUG-6321）', () {
+    test('backfillTtsUnvoiced 合成挂起期间并发写入账本失败 F 与选角表覆盖：双方增量都保留', () async {
+      TestWidgetsFlutterBinding.ensureInitialized();
+      final Directory tmp = await Directory.systemTemp.createTemp(
+        'tts_backfill_race_',
+      );
+      final FushiDatabase db = FushiDatabase.forTesting(
+        NativeDatabase.memory(),
+      );
+      final PreferencesRepository prefs = PreferencesRepository(db);
+      await prefs.loadFromDb();
+      AppPaths.debugDataRootReader = () async => tmp.path;
+      final Future<Directory> Function()? prevDocs =
+          AudiobookStorage.documentsRootResolver;
+      AudiobookStorage.documentsRootResolver = () async =>
+          Directory(p.join(tmp.path, 'docs'))..createSync(recursive: true);
+      addTearDown(() async {
+        AppPaths.debugDataRootReader = null;
+        AudiobookStorage.documentsRootResolver = prevDocs;
+        await db.close();
+        if (await tmp.exists()) await tmp.delete(recursive: true);
+      });
+
+      final Directory extractDir = Directory(p.join(tmp.path, 'epub'))
+        ..createSync(recursive: true);
+      _writeMinimalEpub(extractDir, <String>['最初の文です。二番目の文です。三番目の文です。']);
+      const String bookKey = 'novel-race-1';
+      await db.insertEpubBook(
+        EpubBooksCompanion.insert(
+          bookKey: bookKey,
+          title: 'Race Novel',
+          epubPath: 'book.epub',
+          extractDir: rootRegistry.toStored(extractDir.path),
+          chapterCount: 1,
+          chaptersJson: '[]',
+          importedAt: 1000,
+          format: const Value<String>('epub'),
+        ),
+      );
+
+      final _BackfillHost host = _BackfillHost(
+        database: db,
+        databaseDirectory: Directory(p.join(tmp.path, 'db'))..createSync(),
+        prefsRepo: prefs,
+      );
+      final TtsServices tts = TtsServices.of(prefs);
+      await tts.store.savePresets(const <TtsVoicePreset>[
+        TtsVoicePreset(id: 'v-default', providerId: 'edge', name: 'Default'),
+        TtsVoicePreset(id: 'v-retry', providerId: 'edge', name: 'Retry'),
+        TtsVoicePreset(id: 'v-other', providerId: 'edge', name: 'Other'),
+      ]);
+      await tts.store.setActivePresetId('v-default', selected: true);
+
+      final ({EpubBookRow row, EpubBook book}) loaded =
+          (await loadEpubForStudio(db, bookKey))!;
+      final TtsBookPlan plan = await buildStudioPlan(loaded.book, tts);
+      expect(plan.sentences.length, greaterThanOrEqualTo(3));
+      final TtsPlanSentence line0 = plan.sentences[0];
+      final TtsPlanSentence line1 = plan.sentences[1];
+      final TtsPlanSentence line2 = plan.sentences[2];
+      final String id0 = ttsSentenceLineId(line0);
+      final String id1 = ttsSentenceLineId(line1);
+
+      final CastVoicingStore voicingStore = ttsVoicingStoreFor(host);
+      final TtsCastStore castStore = ttsCastStoreFor(host);
+      await voicingStore.save(
+        bookKey,
+        CastVoicingLedger()..recordFailure(
+          lineId: id0,
+          text: line0.text,
+          voice: 'v-default',
+          code: 'network',
+        ),
+      );
+
+      final Completer<void> inSynthesis = Completer<void>();
+      final Completer<void> releaseSynthesis = Completer<void>();
+      final Future<TtsBackfillResult> running = backfillTtsUnvoiced(
+        appModel: host,
+        bookKey: bookKey,
+        requests: <TtsBackfillRequest>[
+          TtsBackfillRequest.voice(id0, 'v-retry'),
+        ],
+        synthesize: (TtsBackfillAttempt attempt) async {
+          if (!inSynthesis.isCompleted) inSynthesis.complete();
+          await releaseSynthesis.future;
+        },
+      );
+
+      await inSynthesis.future;
+
+      // 并发 1：渲染入库把另一句的失败 F 写入未配音账本。
+      await voicingStore.update(
+        bookKey,
+        (CastVoicingLedger fresh) => reconcileTtsVoicingLedger(
+          ledger: fresh,
+          renderedLineIds: <String>{id1},
+          liveLineIds: <String>{
+            for (final TtsPlanSentence s in plan.sentences)
+              ttsSentenceLineId(s),
+          },
+          failures: <TtsUnvoicedLine>[
+            TtsUnvoicedLine(
+              planIndex: 1,
+              lineId: id1,
+              text: line1.text,
+              voice: 'v-default',
+              code: 'rejected',
+              detail: 'concurrent-F',
+            ),
+          ],
+        ),
+      );
+      // 并发 2：制作台 / 别处给第三句写入单句覆盖。
+      await castStore.update(bookKey, (TtsCast fresh) {
+        fresh.setLineOverrides(
+          line2.section,
+          line2.matchStart,
+          voice: 'v-other',
+          say: 'さんばんめ',
+        );
+      });
+
+      releaseSynthesis.complete();
+      final TtsBackfillResult result = await running;
+      expect(result.succeeded, 1);
+      expect(result.failed, 0);
+
+      // 账本：id0 被补回销账，并发写入的失败 F (id1) 完整保留。
+      final CastVoicingLedger ledgerAfter = await voicingStore.load(bookKey);
+      expect(ledgerAfter.isPlaceholder(id0), isFalse);
+      expect(ledgerAfter.isPlaceholder(id1), isTrue);
+      expect(ledgerAfter.entries[id1]!.lastAttempt!.detail, 'concurrent-F');
+
+      // 选角表：id0 的补回声音与 line2 的并发覆盖同时存在。
+      final TtsCast castAfter = await castStore.load(bookKey);
+      expect(castAfter.presetFor(line0.section, line0.matchStart), 'v-retry');
+      expect(castAfter.presetFor(line2.section, line2.matchStart), 'v-other');
+      expect(castAfter.sayFor(line2.section, line2.matchStart), 'さんばんめ');
+    });
+
+    test(
+      'runTtsCastPasses 经 commit(store.update) 提交每章，不覆盖标注期间并发写进选角表的单句覆盖与种子',
+      () async {
+        final Directory tmp = await Directory.systemTemp.createTemp(
+          'tts_annot_race_',
+        );
+        addTearDown(() async {
+          if (await tmp.exists()) await tmp.delete(recursive: true);
+        });
+        final TtsCastStore store = TtsCastStore(tmp);
+        const String bookKey = 'novel-annot-race';
+        final List<TtsPlanSentence> sentences = <TtsPlanSentence>[
+          _s(0, 0, 'スバルは振り返った。'),
+          _s(0, 20, '「行くぞ」'),
+        ];
+        final TtsCast initial = await store.load(bookKey);
+        bool injectedDuringLines = false;
+        final TtsCast finalCast = await runTtsCastPasses(
+          cast: initial,
+          bySection: <int, List<TtsPlanSentence>>{0: sentences},
+          todo: const <int>[0],
+          substitutions: const <CastTextSubstitution>[],
+          ask: (String system, String user) async {
+            if (system.startsWith('You build the cast list')) {
+              return (text: '[{"op":"add","name":"スバル"}]', truncated: false);
+            }
+            // 模拟第二遍请求模型期间，后台补回 / 制作台往磁盘选角表写了单句覆盖与种子。
+            if (!injectedDuringLines) {
+              injectedDuringLines = true;
+              await store.update(bookKey, (TtsCast fresh) {
+                fresh.setLineOverrides(0, 20, voice: 'v-backfill', say: 'いくぞ');
+                fresh.setLineSeed(0, 20, 42);
+                fresh.voices['スバル'] = 'v-subaru';
+              });
+            }
+            return (text: '[{"i":2,"s":"スバル"}]', truncated: false);
+          },
+          commit: (void Function(TtsCast target) apply) =>
+              store.update(bookKey, apply),
+          onProgress: (int done, int total) {},
+          isCancelled: () => false,
+        );
+
+        final TtsCast persisted = await store.load(bookKey);
+        for (final TtsCast c in <TtsCast>[finalCast, persisted]) {
+          expect(c.speakerOf(0, 20), 'スバル');
+          expect(c.presetFor(0, 20), 'v-backfill');
+          expect(c.sayFor(0, 20), 'いくぞ');
+          expect(c.seedFor(0, 20), 42);
+          expect(c.voices['スバル'], 'v-subaru');
+        }
+      },
+    );
+  });
+}
+
+void _writeMinimalEpub(Directory dir, List<String> chapters) {
+  Directory(p.join(dir.path, 'META-INF')).createSync(recursive: true);
+  Directory(p.join(dir.path, 'OEBPS')).createSync(recursive: true);
+  File(p.join(dir.path, 'META-INF', 'container.xml')).writeAsStringSync(
+    '<?xml version="1.0" encoding="UTF-8"?>'
+    '<container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">'
+    '<rootfiles>'
+    '<rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>'
+    '</rootfiles>'
+    '</container>',
+  );
+  final StringBuffer manifest = StringBuffer();
+  final StringBuffer spine = StringBuffer();
+  for (int i = 0; i < chapters.length; i++) {
+    final String href = 'c$i.xhtml';
+    manifest.writeln(
+      '<item id="c$i" href="$href" media-type="application/xhtml+xml"/>',
+    );
+    spine.writeln('<itemref idref="c$i"/>');
+    File(p.join(dir.path, 'OEBPS', href)).writeAsStringSync(
+      '<?xml version="1.0" encoding="UTF-8"?>'
+      '<html xmlns="http://www.w3.org/1999/xhtml"><body>'
+      '<p>${chapters[i]}</p>'
+      '</body></html>',
+    );
+  }
+  File(p.join(dir.path, 'OEBPS', 'content.opf')).writeAsStringSync(
+    '<?xml version="1.0" encoding="UTF-8"?>'
+    '<package xmlns="http://www.idpf.org/2007/opf" version="3.0">'
+    '<metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+    '<dc:title>Race Novel</dc:title>'
+    '<dc:language>ja</dc:language>'
+    '</metadata>'
+    '<manifest>$manifest</manifest>'
+    '<spine>$spine</spine>'
+    '</package>',
+  );
+}
+
+class _BackfillHost implements AudioProductionHost {
+  _BackfillHost({
+    required this.database,
+    required this.databaseDirectory,
+    required this.prefsRepo,
+  });
+
+  @override
+  final FushiDatabase database;
+
+  @override
+  final Directory databaseDirectory;
+
+  @override
+  final PreferencesRepository prefsRepo;
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }

@@ -9,6 +9,7 @@ import 'package:fushi/src/utils/adaptive/fushi_theme_factory.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_scope.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi_engine/sync/locked_music_backup.dart';
 import 'package:path/path.dart' as p;
 
 void main() {
@@ -29,6 +30,31 @@ void main() {
     expect(await isSeparateBackupDestination(db, root.path), isFalse);
     expect(await isSeparateBackupDestination(db, nested.path), isFalse);
     expect(await isSeparateBackupDestination(db, other.path), isTrue);
+  });
+  test('备份失败各报各的原因：格式更新、截断、损坏、密码不对；文件只写名字', () {
+    String message(LockedMusicBackupFailure failure, {String? path}) =>
+        mediaBackupFailureMessage(
+          LockedMusicBackupException(failure, path: path),
+        );
+    final Set<String> messages = <String>{
+      message(LockedMusicBackupFailure.newerFormat),
+      message(LockedMusicBackupFailure.unrecognized),
+      message(LockedMusicBackupFailure.truncated),
+      message(LockedMusicBackupFailure.corrupt),
+      message(LockedMusicBackupFailure.wrongPassphrase),
+      t.media_backup_failed,
+    };
+    expect(messages, hasLength(6));
+    final String long = message(
+      LockedMusicBackupFailure.pathTooLong,
+      path: p.join('private-folder', 'song.flac'),
+    );
+    expect(long, contains('song.flac'));
+    expect(long, isNot(contains('private-folder')));
+    expect(
+      mediaBackupFailureMessage(const FileSystemException('private details')),
+      t.media_backup_failed,
+    );
   });
   for (final bool apple in <bool>[false, true]) {
     testWidgets('备份密码长度、确认和错误脱敏 apple=$apple', (WidgetTester tester) async {

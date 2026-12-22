@@ -32,6 +32,10 @@ enum LyricVisualizerIntensity {
     return defaultIntensity;
   }
 
+  /// 来自外部 JSON / LLM 输出的值：非字符串或未知值回落 [defaultIntensity]。
+  static LyricVisualizerIntensity fromWire(Object? raw) =>
+      raw is String ? fromPref(raw) : defaultIntensity;
+
   /// 常用的三档倍数：calm / normal / chaotic 各取一个值（样式调幅度用）。
   double pick(double calmValue, double normalValue, double chaoticValue) =>
       switch (this) {

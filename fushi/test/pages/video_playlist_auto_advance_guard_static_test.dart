@@ -158,14 +158,20 @@ void main() {
       final Set<String> intents = <String>{};
       for (final CompilationUnit unit in page.units) {
         for (final Expression call in callsNamed(unit, '_switchEpisode')) {
-          final String? intent = namedArgumentOf(call, 'intent')?.toSource();
-          expect(
-            intent,
-            startsWith('EpisodeStartIntent.'),
-            reason:
-                'episode switching must not fall back to an implicit resume',
-          );
-          intents.add(intent!);
+          final Expression? intent = namedArgumentOf(call, 'intent');
+          // 按方向二选一的调用点：两支都得是写明的意图。
+          final List<Expression?> choices = intent is ConditionalExpression
+              ? <Expression?>[intent.thenExpression, intent.elseExpression]
+              : <Expression?>[intent];
+          for (final Expression? choice in choices) {
+            expect(
+              choice?.toSource(),
+              startsWith('EpisodeStartIntent.'),
+              reason:
+                  'episode switching must not fall back to an implicit resume',
+            );
+            intents.add(choice!.toSource());
+          }
         }
       }
       expect(

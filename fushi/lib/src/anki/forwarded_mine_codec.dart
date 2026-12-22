@@ -119,6 +119,7 @@ class ForwardedMinePayloadBuilder {
       coverExt: fileExtensionOf(context.coverPath),
       sentenceAudioBytes: sentenceAudioBytes,
       sentenceAudioExt: fileExtensionOf(context.sentenceAudioPath),
+      originalSentenceAudioMissed: context.originalSentenceAudioMissed,
       synchronizedVideo: context.synchronizedVideo,
       wordAudioBytes: wordAudioBytes,
       wordAudioExt: wordAudioExt,

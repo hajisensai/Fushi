@@ -13,7 +13,13 @@ const CompanionDailySummary _fullSummary = CompanionDailySummary(
   watchingMs: 24 * 60000,
   listeningMs: 18 * 60000,
   gamesMs: 5000,
-  srsDue: CompanionSrsDue(newCount: 12, learnCount: 4, reviewCount: 47),
+  srsDue: CompanionSrsDue(
+    newCount: 12,
+    learnCount: 4,
+    reviewCount: 47,
+    reviewEstimated: true,
+    reviewEligible: 1130,
+  ),
   continueItem: CompanionContinueItem(
     kind: CompanionContinueKind.book,
     title: 'こころ',

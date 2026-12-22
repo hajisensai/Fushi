@@ -173,11 +173,9 @@ Future<bool> srsWriteLeaveNotice(
   }
   if (own == null || !others) return false;
   final String name = '$kSrsLeaveNoticePrefix${departure.device}.json';
-  final AssetEntry? old = await store.findAsset(dir.id, name);
-  if (old != null) await store.deleteAsset(old.id);
+  await store.deleteAssetsNamed(dir.id, name);
   await store.putJsonAsset(dir.id, name, departure.toJson());
-  final AssetEntry? info = await store.findAsset(own.id, kSrsProfileInfoName);
-  if (info != null) await store.deleteAsset(info.id);
+  await store.deleteAssetsNamed(own.id, kSrsProfileInfoName);
   return true;
 }
 

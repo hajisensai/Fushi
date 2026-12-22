@@ -144,10 +144,6 @@ void _configureYes(ArgParser parser) {
   parser.addFlag('yes', abbr: 'y', negatable: false, help: '确认破坏性操作');
 }
 
-void _requireYes(CtlCommandContext context, String action) {
-  if (!context.flag('yes')) throw CtlUsageError('$action是破坏性操作，确认请加 --yes');
-}
-
 // ── models ──────────────────────────────────────────────────────────────────
 
 /// `<kind> [<id>]` → 路径；asr 必须给 id，ocr 缺省 default，gpt-sovits / irodori
@@ -256,7 +252,6 @@ CtlRequestSpec _buildModelCancel(CtlCommandContext context) =>
 
 CtlRequestSpec _buildModelRm(CtlCommandContext context) {
   final String path = _modelPath(context);
-  _requireYes(context, '删除模型');
   return CtlRequestSpec.delete(
     path,
     query: const <String, String>{'confirm': 'true'},
@@ -493,7 +488,6 @@ CtlRequestSpec _buildVoiceUse(CtlCommandContext context) => CtlRequestSpec.post(
 
 CtlRequestSpec _buildVoiceRm(CtlCommandContext context) {
   final String ref = context.positional(0, 'id|名字');
-  _requireYes(context, '删除声音');
   return CtlRequestSpec.delete(
     _voicePath(ref),
     query: const <String, String>{'confirm': 'true'},

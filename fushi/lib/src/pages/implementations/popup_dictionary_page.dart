@@ -670,6 +670,9 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
         sentence: _sourceSentence,
       );
 
+  @override
+  String? get popupBaseSentence => _sourceSentence;
+
   Future<MinePopupResult> _mineBaseEntry(Map<String, String> fields) =>
       _reportMined(_editSentenceThen(_withSourceSentence(fields), onMineEntry));
 
@@ -1359,6 +1362,7 @@ class _PopupDictionaryPageState extends ConsumerState<PopupDictionaryPage>
       isSessionOnScreen: () => _popup.isEntryOnScreen(entry),
       onDuplicateCheck: checkDuplicate,
       onOverwriteTargetNoteId: findOverwriteTargetNote,
+      onCopySentence: copySentenceHandlerForLayer(index, _popup),
       // 反馈 z26A3IZcKZ：☆ 收藏此前没接线，webview 的 favoriteEntry 桥见回调为 null 直接回
       // false（点了没反应、不落库）。收藏写主库 FavoriteWords（:popup 已以可写方式开着 Drift
       // 主库，与本窗的查词 / 制卡统计同一个库），与 app 内弹窗同一个 [onFavoriteEntry]；

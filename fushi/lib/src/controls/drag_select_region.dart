@@ -76,9 +76,7 @@ class _DragSelectRegionState extends State<DragSelectRegion>
     if (oldWidget.enabled && !widget.enabled && _pointer != null) {
       _recognizer.abandon();
       // 正在重建：回调里页面会 setState，挪到这一帧之后。
-      schedulePostFrame((_) {
-        if (mounted) _finish();
-      });
+      schedulePostFrame((_) => _finish());
     }
   }
 

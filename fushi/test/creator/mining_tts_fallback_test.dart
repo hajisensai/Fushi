@@ -269,6 +269,62 @@ void main() {
       expect(miningTtsFallbackVoiceOf(prefs, contentLanguage: 'en-US'), base);
       expect(lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'ja'), isNull);
     });
+    test('例句与词语的声音分开记；例句没选时不自动生成，朗读退到词语声音', () async {
+      final _MemoryPrefs prefs = _MemoryPrefs();
+      const MiningTtsFallbackVoice word = MiningTtsFallbackVoice.preset('w');
+      const MiningTtsFallbackVoice sentence = MiningTtsFallbackVoice.preset(
+        's',
+      );
+      const MiningTtsFallbackVoice japanese = MiningTtsFallbackVoice.preset(
+        'ja',
+      );
+      MiningTtsFallbackVoice spoken(TtsVoiceUse use, [String? language]) =>
+          explicitTtsVoiceOf(prefs, use: use, contentLanguage: language);
+
+      expect(
+        spoken(TtsVoiceUse.sentence),
+        const MiningTtsFallbackVoice.system(),
+      );
+      await setMiningTtsFallbackVoice(prefs, word);
+      expect(
+        miningSentenceTtsVoiceOf(prefs, contentLanguage: null),
+        const MiningTtsFallbackVoice.none(),
+        reason: '选过词语声音不等于同意把整句发给那个服务',
+      );
+      expect(spoken(TtsVoiceUse.sentence), word);
+
+      await setMiningTtsFallbackVoice(
+        prefs,
+        sentence,
+        use: TtsVoiceUse.sentence,
+      );
+      await setTtsLanguageVoice(
+        prefs,
+        'ja',
+        japanese,
+        use: TtsVoiceUse.sentence,
+      );
+      expect(miningTtsFallbackVoiceOf(prefs, contentLanguage: 'ja'), word);
+      expect(spoken(TtsVoiceUse.word, 'ja'), word);
+      expect(miningSentenceTtsVoiceOf(prefs, contentLanguage: null), sentence);
+      expect(
+        miningSentenceTtsVoiceOf(prefs, contentLanguage: 'ja-JP'),
+        japanese,
+      );
+      expect(spoken(TtsVoiceUse.sentence, 'ja'), japanese);
+
+      await setTtsLanguageVoice(
+        prefs,
+        'ja',
+        const MiningTtsFallbackVoice.none(),
+        use: TtsVoiceUse.sentence,
+      );
+      expect(
+        miningSentenceTtsVoiceOf(prefs, contentLanguage: 'ja'),
+        const MiningTtsFallbackVoice.none(),
+        reason: '该语言明确不生成，不退回例句通用声音',
+      );
+    });
     test('坏映射不启用新的声音，未知语言不允许写映射', () async {
       final _MemoryPrefs prefs = _MemoryPrefs();
       for (final String raw in <String>[
@@ -293,17 +349,17 @@ void main() {
     test('未写过 / 不认识的值 = 系统语音（升级前行为）', () {
       final _MemoryPrefs prefs = _MemoryPrefs();
       expect(
-        miningTtsFallbackVoiceOf(prefs),
+        miningTtsFallbackVoiceOf(prefs, contentLanguage: null),
         const MiningTtsFallbackVoice.system(),
       );
       prefs.values[kMiningTtsFallbackVoicePref] = 'garbage';
       expect(
-        miningTtsFallbackVoiceOf(prefs),
+        miningTtsFallbackVoiceOf(prefs, contentLanguage: null),
         const MiningTtsFallbackVoice.system(),
       );
       prefs.values[kMiningTtsFallbackVoicePref] = 'preset:';
       expect(
-        miningTtsFallbackVoiceOf(prefs),
+        miningTtsFallbackVoiceOf(prefs, contentLanguage: null),
         const MiningTtsFallbackVoice.system(),
       );
     });
@@ -346,7 +402,7 @@ void main() {
           reason: '$tag',
         );
       }
-      expect(ttsFallbackVoiceOverrideOf(prefs), isNull);
+      expect(ttsFallbackVoiceOverrideOf(prefs, contentLanguage: null), isNull);
     });
 
     test('手动设置一律优先于按语言的出厂值', () {
@@ -354,7 +410,7 @@ void main() {
       prefs.values[kMiningTtsFallbackVoicePref] = 'none';
       expect(lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'en'), isNull);
       expect(
-        miningTtsFallbackVoiceOf(prefs),
+        miningTtsFallbackVoiceOf(prefs, contentLanguage: null),
         const MiningTtsFallbackVoice.none(),
       );
       prefs.values[kMiningTtsFallbackVoicePref] = 'preset:edge-en';
@@ -373,7 +429,7 @@ void main() {
       final _MemoryPrefs prefs = _MemoryPrefs();
       expect(
         lookupTtsFallbackVoiceOf(prefs, lookupLanguage: 'en'),
-        miningTtsFallbackVoiceOf(prefs),
+        miningTtsFallbackVoiceOf(prefs, contentLanguage: null),
       );
     });
 
@@ -385,7 +441,7 @@ void main() {
         const MiningTtsFallbackVoice.system(),
       ]) {
         await setMiningTtsFallbackVoice(prefs, v);
-        expect(miningTtsFallbackVoiceOf(prefs), v);
+        expect(miningTtsFallbackVoiceOf(prefs, contentLanguage: null), v);
       }
     });
   });

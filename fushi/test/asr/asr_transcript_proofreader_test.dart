@@ -11,7 +11,9 @@ import 'package:fushi_asr_core/asr_core.dart'
         parseAsrCueTokenTimings,
         serializeAsrCueTokens,
         serializeAsrCuesToSrt;
-import 'package:fushi_engine/ai/ai_chat_client.dart' show AiChatImage;
+import 'package:fushi_engine/text/setting_map.dart';
+import 'package:fushi_engine/ai/ai_chat_client.dart'
+    show AiChatImage, kAiOutputLimitCode;
 import 'package:fushi_engine/asr/asr_transcript_proofreader.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/ai_text_completer.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_frame_reference.dart';
@@ -83,6 +85,47 @@ const List<String> _texts = <String>[
 ];
 
 void main() {
+  test('听写逐批保护上下文，回填后重算时间，拒绝跨句移位', () async {
+    final List<AsrCue> input = [_cue(0, '甲'), _cue(1, '乙')];
+    final SettingMap settings = SettingMap.parse(
+      'id\tsource\treplacement\nWORD\t甲\t新词',
+    );
+    final AsrTranscriptProofreadOutcome result = await AsrTranscriptProofreader(
+      settings: settings,
+      batchSize: 1,
+      completer: FakeAiCompleter((String prompt, int call) {
+        expect(prompt, isNot(contains('甲')));
+        expect(prompt, contains('[[SETTING_WORD]]'));
+        return _addPeriods(prompt, call);
+      }),
+    ).proofread(input);
+    expect(result.cues.first.text, '新词。');
+    _expectWellFormed(result.cues.first);
+    final AsrTranscriptProofreadOutcome shifted =
+        await AsrTranscriptProofreader(
+          settings: settings,
+          completer: FakeAiCompleter(
+            (String prompt, int call) => '{"0":"乙","1":"[[SETTING_WORD]]"}',
+          ),
+        ).proofread(input);
+    expect(shifted.skippedBatches, 1);
+    // 整批放弃 AI 改写，但本地换词照做，不留新旧混杂的稿。
+    expect(shifted.cues.map((AsrCue c) => c.text), <String>['新词', '乙']);
+    _expectWellFormed(shifted.cues.first);
+  });
+
+  test('命中的条目没填回填词：请求之前就报错', () async {
+    final FakeAiCompleter ai = FakeAiCompleter(_addPeriods);
+    await expectLater(
+      AsrTranscriptProofreader(
+        settings: SettingMap.parse('id\tsource\treplacement\nWORD\t甲\t'),
+        completer: ai,
+      ).proofread([_cue(0, '甲')]),
+      throwsFormatException,
+    );
+    expect(ai.calls, 0);
+  });
+
   group('asrCueWithProofreadText', () {
     test('LCS 对齐：匹配字继承旧时间，插入的标点取前一字的时间', () {
       const AsrCue cue = AsrCue(
@@ -543,6 +586,77 @@ void main() {
       );
       expect(File(srtPath).readAsStringSync(), originalSrt);
       expect(File(tokensPath).readAsStringSync(), originalTokens);
+    });
+
+    group('没跑完的校对留下已付费的批（BUG-6285）', () {
+      File partial() => File(p.join(dir.path, kAsrProofreadPartialFileName));
+
+      AsrTranscriptProofreader reader(AiTextCompleter ai) =>
+          AsrTranscriptProofreader(completer: ai, batchSize: 2, concurrency: 1);
+
+      /// 前两批答完，第三批起把输出额度想光。
+      Future<void> failOnThird() => expectLater(
+        proofreadAsrTranscriptFile(
+          srtPath: srtPath,
+          proofreader: reader(
+            FakeAiCompleter((String prompt, int call) {
+              if (call < 2) return _addPeriods(prompt, call);
+              throw const SubtitleAiRequestFailure(kAiOutputLimitCode);
+            }),
+          ),
+        ),
+        throwsA(
+          isA<SubtitleAiRequestFailure>().having(
+            (SubtitleAiRequestFailure f) => f.reason,
+            'reason',
+            kAiOutputLimitCode,
+          ),
+        ),
+      );
+
+      test('重跑只问没答完的批，写回完整结果后删掉暂存', () async {
+        await failOnThird();
+        expect(File(srtPath).readAsStringSync(), originalSrt);
+        expect(partial().existsSync(), isTrue);
+
+        final FakeAiCompleter again = FakeAiCompleter(_addPeriods);
+        final AsrTranscriptProofreadFileOutcome out =
+            await proofreadAsrTranscriptFile(
+              srtPath: srtPath,
+              proofreader: reader(again),
+            );
+        expect(again.calls, 1);
+        expect(_targetsOf(again.prompts.single).values, <String>[_texts[4]]);
+        expect(out.appliedBatches, 3);
+        expect(
+          parseAsrTranscriptSrt(
+            File(srtPath).readAsStringSync(),
+          ).map((AsrCue c) => c.text),
+          <String>[for (final String t in _texts) '$t。'],
+        );
+        expect(partial().existsSync(), isFalse);
+      });
+
+      test('写到一半的那条只丢自己；批划分变了就全部重问', () async {
+        await failOnThird();
+        final String saved = partial().readAsStringSync();
+        partial().writeAsStringSync(saved.substring(0, saved.length - 8));
+        final FakeAiCompleter again = FakeAiCompleter(_addPeriods);
+        await proofreadAsrTranscriptFile(
+          srtPath: srtPath,
+          proofreader: reader(again),
+        );
+        expect(again.calls, 2);
+
+        await failOnThird();
+        final FakeAiCompleter whole = FakeAiCompleter(_addPeriods);
+        await proofreadAsrTranscriptFile(
+          srtPath: srtPath,
+          proofreader: AsrTranscriptProofreader(completer: whole),
+        );
+        expect(whole.calls, 1);
+        expect(_targetsOf(whole.prompts.single).values, _texts);
+      });
     });
 
     test('restore 把原稿拷回并保留备份', () async {

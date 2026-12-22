@@ -1,5 +1,5 @@
 import 'package:fushi_engine/media/collections/book_series_key.dart'
-    show BookVolumeSortKey, bookVolumeSortKey, compareBookVolumeSortKeys;
+    show BookVolumeOrder;
 import 'package:fushi_engine/media/collections/shelf_sort.dart'
     show naturalCompare;
 import 'package:fushi/src/mining/metadata/galgame_metadata_merge.dart'
@@ -19,20 +19,22 @@ typedef CollectionSortMeta = ({String title, int importedAt, String key});
 /// 右键菜单要现查四表，视频详情页的成员行已经在内存里）。**规则**收口在这里，
 /// 「怎么拿到标题」不强行收口——那是 IO，不是规则。
 ///
-/// - [byTitle]：按卷号（[compareBookVolumeSortKeys]：系列 → 卷号 → 话号 → 正篇先于
+/// - [byTitle]：按卷号（[BookVolumeOrder]：系列 → 卷号 → 话号 → 正篇先于
 ///   同卷特典册 → natural 书名，卷1 < 卷2 < 卷10），平局比导入时刻，再平局比身份键——
 ///   与合集详情页「按卷号」视图同一判据，「存为手动顺序」落盘的就是看到的序；
 /// - 否则按导入时刻旧→新，平局比名称，再平局比身份键。
+///
+/// [volumeOrder] 是用整个合集的书名建的卷序（没写卷号的第 1 卷要对照兄弟卷才认得
+/// 出）；不传时两个书名各按自己解析。
 int compareCollectionMembers(
   CollectionSortMeta a,
   CollectionSortMeta b, {
   required bool byTitle,
+  BookVolumeOrder? volumeOrder,
 }) {
   if (byTitle) {
-    final int byName = compareBookVolumeSortKeys(
-      bookVolumeSortKey(a.title),
-      bookVolumeSortKey(b.title),
-    );
+    final int byName = (volumeOrder ?? BookVolumeOrder(const <String>[]))
+        .compare(a.title, b.title);
     if (byName != 0) return byName;
     final int byTime = a.importedAt.compareTo(b.importedAt);
     return byTime != 0 ? byTime : a.key.compareTo(b.key);
@@ -49,8 +51,8 @@ int compareCollectionMembers(
 /// 此前三个库页都直接按选择集（`Set<String>`，迭代序 = 点选/框选顺序）逐条
 /// `addToCollection`，sortIndex 就此定型：用户框选一整季建出来的合集，「选集」
 /// 列表是乱序的（E09、E10、E07、E12…），必须再手动跑一次「一键整理」才正常
-/// （BUG-1436）。规则复用「一键整理·按卷号」的 [compareBookVolumeSortKeys]，两条
-/// 路径同序。
+/// （BUG-1436）。规则复用「一键整理·按卷号」的 [BookVolumeOrder]，两条路径同序；
+/// [books] 为 false（视频库页）时不认「没写卷号的第 1 卷」，那是书名的文法。
 ///
 /// 只排**本次批次**——并入既有合集时不动已有成员的相对序（那可能是用户手动拖拽
 /// 排好的，重排即破坏）。标题相同则保持输入序：`List.sort` 非稳定排序，装饰上
@@ -58,22 +60,26 @@ int compareCollectionMembers(
 List<T> sortNewCollectionMembersNaturally<T>(
   List<T> items, {
   required String Function(T) titleOf,
+  bool books = true,
 }) {
-  final List<({T item, BookVolumeSortKey key, int index})> decorated =
-      <({T item, BookVolumeSortKey key, int index})>[
+  final List<({T item, String title, int index})> decorated =
+      <({T item, String title, int index})>[
         for (int i = 0; i < items.length; i++)
-          (item: items[i], key: bookVolumeSortKey(titleOf(items[i])), index: i),
+          (item: items[i], title: titleOf(items[i]), index: i),
       ];
+  final BookVolumeOrder order = BookVolumeOrder(<String>[
+    if (books)
+      for (final ({T item, String title, int index}) d in decorated) d.title,
+  ]);
   decorated.sort((
-    ({T item, BookVolumeSortKey key, int index}) a,
-    ({T item, BookVolumeSortKey key, int index}) b,
+    ({T item, String title, int index}) a,
+    ({T item, String title, int index}) b,
   ) {
-    final int byName = compareBookVolumeSortKeys(a.key, b.key);
+    final int byName = order.compare(a.title, b.title);
     return byName != 0 ? byName : a.index.compareTo(b.index);
   });
   return <T>[
-    for (final ({T item, BookVolumeSortKey key, int index}) d in decorated)
-      d.item,
+    for (final ({T item, String title, int index}) d in decorated) d.item,
   ];
 }
 
@@ -105,19 +111,29 @@ Future<List<MediaCollectionItemRow>> sortedCollectionRows({
     );
   }
 
+  final BookVolumeOrder volumeOrder = BookVolumeOrder(<String>[
+    for (final MediaCollectionItemRow r in rows)
+      if (isBookCollectionMember(r.mediaType)) metaOf(r).title,
+  ]);
   return List<MediaCollectionItemRow>.of(rows)..sort(
     (MediaCollectionItemRow a, MediaCollectionItemRow b) =>
         compareCollectionMembers(
           sortMetaOf(a),
           sortMetaOf(b),
           byTitle: byTitle,
+          volumeOrder: volumeOrder,
         ),
   );
 }
 
+/// 合集成员 [mediaType] 是不是书（EPUB / PDF / 漫画 / 字幕书），即参与「没写卷号的
+/// 第 1 卷」判定的那些；视频、游戏的标题不按书名文法认。
+bool isBookCollectionMember(String mediaType) =>
+    mediaType == MediaKind.epub.dbValue || mediaType == MediaKind.srt.dbValue;
+
 /// 合集详情页「成员排序方式」的每合集偏好键前缀（值 = `CollectionMemberSort.name`）。
 ///
-/// 没有这条偏好时详情页默认按**卷号**（[compareBookVolumeSortKeys]）排——成员表的 sortIndex 是
+/// 没有这条偏好时详情页默认按**卷号**（[BookVolumeOrder]）排——成员表的 sortIndex 是
 /// 加入顺序（逐本加入 / 目录自动合集按扫描序），不是用户排出来的序；只有用户
 /// 明确选过「手动」、拖拽过或「存为手动顺序 / 一键整理」落过盘，才写 `manual`，
 /// 此后默认走手动序。键里是本机合集自增 id，属于设备本地状态，不进 Profile 快照

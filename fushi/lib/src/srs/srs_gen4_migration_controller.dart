@@ -21,6 +21,7 @@ import 'package:fushi_engine/srs/srs_db_store.dart' show srsCacheConfig;
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:path/path.dart' as p;
 
+import 'package:fushi/src/startup/uninterruptible_tasks.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
@@ -162,6 +163,13 @@ class SrsGen4MigrationController extends ChangeNotifier {
   /// [onCommitted]。
   Future<void> start() async {
     if (!canStart) return;
+    await UninterruptibleTaskRegistry.instance.run(
+      UninterruptibleTaskKind.srsUpgrade,
+      _runMigration,
+    );
+  }
+
+  Future<void> _runMigration() async {
     final int startedAt = _nowMs();
     final String runId = 'gen4-$startedAt';
     final Completer<void> finished = _finished = Completer<void>();

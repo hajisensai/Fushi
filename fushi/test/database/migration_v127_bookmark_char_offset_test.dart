@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:drift/drift.dart' show QueryRow;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
 import 'package:fushi_audio/fushi_audio.dart';
@@ -42,18 +43,21 @@ void main() {
       raw.execute('PRAGMA user_version = 126');
       raw.dispose();
 
+      // 停在 v182 的库还没有 v188 的列，按类型化行读不了：用原始 SQL 核对这一步的产物。
       final FushiDatabase migrated = openThroughV182(path);
-      final List<Bookmark> legacy = await BookmarkRepository(
-        migrated,
-      ).getBookmarks('book_1');
-      expect(legacy, hasLength(1));
+      final QueryRow legacy = await migrated
+          .customSelect(
+            'SELECT char_offset, chapter_key, norm_char_offset FROM bookmarks '
+            "WHERE book_uid = 'book_1'",
+          )
+          .getSingle();
       expect(
-        legacy.single.charOffset,
+        legacy.read<int>('char_offset'),
         -1,
         reason: '存量书签没有精确偏移：跳转回退 norm_char_offset 分数',
       );
-      expect(legacy.single.chapterKey, isNull);
-      expect(legacy.single.normCharOffset, 4200);
+      expect(legacy.readNullable<String>('chapter_key'), isNull);
+      expect(legacy.read<int>('norm_char_offset'), 4200);
       await migrated.close();
 
       final sqlite.Database probe = sqlite.sqlite3.open(path);

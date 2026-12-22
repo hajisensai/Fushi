@@ -469,7 +469,7 @@ void main() {
     );
   });
 
-  testWidgets('BUG-6288：断连时空态提示互联不可达，不误报未找到词条', (WidgetTester tester) async {
+  testWidgets('BUG-6341：断连时空态提示互联不可达，不误报未找到词条', (WidgetTester tester) async {
     final NestedFlashAppModel appModel = NestedFlashAppModel(offline: true);
     await ensureMemoryPrefs(appModel, tester: tester);
     final GlobalKey<NestedFlashHostPageState> hostKey =

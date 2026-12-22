@@ -9,7 +9,7 @@
   - CI：`release-desktop.yml` 出包加 `--extra-gen-snapshot-options=--save-debugging-info=…/windows-dart-symbols/app.windows-x64.symbols`（不用 `--split-debug-info`，app 内栈格式不变），出包后 `dart tool/windows_dump_symbolize.dart verify` 核对 build-id，上传 artifact `windows-dart-symbols-<序号>`（不挡发版）。
   - runner：`fushi/windows/runner/dart_aot_image.{h,cpp}` 扫地址空间找到装载中的 app.so（ELF 魔数 + 整块分配覆盖 PT_LOAD 跨度，排除 loader 留下的一页头部副本），每份 minidump 写一条 user stream `dart_aot base=… span=… build_id=…`；hang dump 时 `hang_watchdog.log` 也记一行。
   - 看门狗：两圈循环间隔（不含睡眠）≥ 2 s 记 `watchdog thread did not run for … ms (wall clock … ms)`（`hang_watchdog.cpp` `CheckWatchdogStarvation`）。
-  - 工具：`fushi/tool/windows_dump_symbolize.dart stack` 读 dump 的 stream、跑 cdb、经 `flutter symbolize` 把 Dart 帧标成 `[dart] 函数 (文件:行)`；步骤写进 `docs/agent/build.md`「Windows 卡死 / 崩溃 dump 的符号」。
+  - 工具：`fushi/tool/windows_dump_symbolize.dart stack` 读 dump 的 stream、跑 cdb、经 `flutter symbolize` 把 Dart 帧标成 `[dart] 函数 (文件:行)`；步骤写进 `docs/agent/release.md`「Windows 卡死 / 崩溃 dump 的符号」。
 - **[x] ② 已加自动化测试** — `fushi/windows/runner/tests/dart_aot_image_test.cpp`（构建时执行：ELF 解析、build-id、头部副本排除、行格式、饿死阈值）；`fushi/test/build/windows_dump_symbolize_test.dart`（minidump stream、build-id 核对、cdb 帧识别 / trace 生成 / 回填）；`fushi/test/build/windows_dart_symbols_guard_test.dart`（CI 步骤、stream 类型两侧一致、SDK strip 契约）。
 - **备注**：
   - 本机实测：同提交重编 + `--save-debugging-info` 产出 51 MB 符号文件，本机 app.so 与它 build-id 一致（verify 通过），大小与安装包逐字节相同（123257816）——参数不改包里的 app.so 结构。

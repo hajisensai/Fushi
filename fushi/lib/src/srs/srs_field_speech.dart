@@ -1,7 +1,7 @@
 /// 笔记编辑器里「用 TTS 生成」音频的取字口径：一个音频字段该念哪个文字字段、念什么字。
 ///
-/// 只服务用户在编辑器里**主动点按钮**生成音频；制卡时句子音频仍不做 TTS 兜底
-/// （BUG-172：自动塞 TTS 会掩盖真实旁白抽段失败）。
+/// 只服务用户在编辑器里**主动点按钮**生成音频；制卡时自动生成例句音频
+/// 见 creator/mining_sentence_tts.dart（原声抽取失败的卡不生成，BUG-172）。
 library;
 
 import 'package:fushi_anki/fushi_anki_core.dart'

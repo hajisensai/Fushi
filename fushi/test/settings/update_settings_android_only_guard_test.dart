@@ -190,7 +190,7 @@ void main() {
   );
 
   test('build docs describe platform-scoped debug run numbers', () {
-    final String docs = File('../docs/agent/build.md').readAsStringSync();
+    final String docs = File('../docs/agent/release.md').readAsStringSync();
     expect(docs, contains(r'v<version>-debug.<seq>+<short-sha>'));
     expect(docs, contains('git rev-list --count HEAD'));
     expect(docs, contains('github.run_number` / `GITHUB_RUN_NUMBER'));

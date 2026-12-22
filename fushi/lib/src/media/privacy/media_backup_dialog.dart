@@ -46,6 +46,30 @@ final class _MediaBackupRefused implements Exception {
   String toString() => 'MediaBackupRefused($reason)';
 }
 
+/// 备份 / 恢复失败给用户看的一句话。认得出的原因各说各的；其余（读写失败等）不带系统
+/// 报错原文，只给通用提示。出问题的文件只写文件名，不写完整目录。
+@visibleForTesting
+String mediaBackupFailureMessage(Exception error) {
+  if (error is! LockedMusicBackupException) return t.media_backup_failed;
+  final String name = p.basename(error.path ?? '');
+  return switch (error.failure) {
+    LockedMusicBackupFailure.weakPassphrase => t.media_backup_password_hint,
+    LockedMusicBackupFailure.noLockedFolders ||
+    LockedMusicBackupFailure.noFiles => t.media_backup_failed,
+    LockedMusicBackupFailure.pathTooLong => t.media_backup_error_path_too_long(
+      name: name,
+    ),
+    LockedMusicBackupFailure.sourceChanged =>
+      t.media_backup_error_source_changed(name: name),
+    LockedMusicBackupFailure.unrecognized => t.media_backup_error_unrecognized,
+    LockedMusicBackupFailure.newerFormat => t.media_backup_error_newer_format,
+    LockedMusicBackupFailure.truncated => t.media_backup_error_truncated,
+    LockedMusicBackupFailure.wrongPassphrase =>
+      t.media_backup_error_wrong_password,
+    LockedMusicBackupFailure.corrupt => t.media_backup_error_corrupt,
+  };
+}
+
 /// 加密音乐备份的入口。[addLockedMusicFolder] 把恢复出来的目录登记成上锁的本地音乐来源，
 /// 回新来源的 id（没登记成回 null）；由设置页注入，本文件不依赖来源库与设置装配。
 Future<void> runMediaBackup({
@@ -122,12 +146,15 @@ Future<void> runMediaBackup({
             if (initiallyUnlocked && !MediaLockSession.instance.isUnlocked) {
               throw const _MediaBackupRefused('locked');
             }
-            await LockedMusicBackup.create(
-              db: db,
-              archivePath: archive,
-              passphrase: password,
-            );
-            return t.media_backup_created;
+            final LockedMusicBackupReport report =
+                await LockedMusicBackup.create(
+                  db: db,
+                  archivePath: archive,
+                  passphrase: password,
+                );
+            return report.skipped == 0
+                ? t.media_backup_created
+                : t.media_backup_created_skipped(n: report.skipped);
           }
           final String root = await LockedMusicBackup.restore(
             archivePath: archive,
@@ -210,11 +237,11 @@ class _MediaBackupDialogState extends State<MediaBackupDialog> {
     try {
       final String result = await widget.run(password);
       if (mounted) Navigator.of(context).pop(result);
-    } on Exception {
+    } on Exception catch (error) {
       if (mounted) {
         setState(() {
           _busy = false;
-          _error = t.media_backup_failed;
+          _error = mediaBackupFailureMessage(error);
         });
       }
     }

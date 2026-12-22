@@ -50,6 +50,7 @@
   "popup_advanced_mining_image_first_frame": "Primeiro quadro ${time}",
   "popup_advanced_mining_image_frame_back": "Quadro anterior",
   "popup_advanced_mining_image_frame_forward": "Próximo quadro",
+  "popup_advanced_mining_image_frame_unavailable": "Não foi possível capturar este quadro",
   "popup_advanced_mining_image_last_frame": "Último quadro ${time}",
   "popup_advanced_mining_image_mode_animated": "Animada",
   "popup_advanced_mining_image_mode_clip": "Clipe de vídeo",

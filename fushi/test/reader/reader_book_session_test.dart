@@ -1,9 +1,12 @@
+import 'dart:io';
+
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/kavita/kavita_open_books.dart';
 import 'package:fushi/src/pages/implementations/reader_fushi/controllers/reader_book_session.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_extract_root.dart';
+import 'package:fushi_engine/epub/opened_epub_book.dart';
 
 /// G6：小说阅读器开书会话（[ReaderBookSession]）的行为。依赖真实解析书的部分
 /// （压平目录 / 锚点偏移 / 拼合表）只验「书没开好」时的边界；字数换表账见
@@ -33,6 +36,43 @@ void main() {
     expect(session.uid, 'uid-b');
     expect(session.extractDir, b.directory);
     expect(session.book, isNull, reason: '解析完成前没有书');
+  });
+
+  test('章的盘上路径与解压根直接解析一致、只解析一次，换书作废', () {
+    EpubExtractRoot bookAt(String name) {
+      final Directory dir = Directory.systemTemp.createTempSync(name);
+      addTearDown(() => dir.deleteSync(recursive: true));
+      for (final String chapter in <String>['Ch1.xhtml', 'Ch2.xhtml']) {
+        File(
+          '${dir.path}/$chapter',
+        ).writeAsStringSync('<html><body><p>$chapter</p></body></html>');
+      }
+      return EpubExtractRoot(dir.path);
+    }
+
+    OpenedEpubBook openAt(EpubExtractRoot root) =>
+        OpenedEpubBook.openSync(root: root, stored: null, untitledTitle: 't');
+
+    final EpubExtractRoot a = bookAt('fushi_session_a');
+    session.beginBook(root: a, uid: 'a', format: null);
+    expect(session.chapterFilePath(0), isNull, reason: '书没开好');
+    session.adoptOpened(openAt(a));
+    expect(session.book!.chapters, hasLength(2));
+    for (int i = 0; i < 2; i++) {
+      final EpubResolvedPath? path = session.chapterFilePath(i);
+      expect(path, a.resolve(session.book!.chapters[i].href));
+      expect(identical(session.chapterFilePath(i)?.path, path?.path), isTrue);
+    }
+    expect(session.chapterFilePath(-1), isNull);
+    expect(session.chapterFilePath(2), isNull);
+
+    final EpubExtractRoot b = bookAt('fushi_session_b');
+    session.beginBook(root: b, uid: 'b', format: null);
+    session.adoptOpened(openAt(b));
+    expect(
+      session.chapterFilePath(0),
+      b.resolve(session.book!.chapters[0].href),
+    );
   });
 
   test('beginBook 作废上一本的字数口径与换表账', () {

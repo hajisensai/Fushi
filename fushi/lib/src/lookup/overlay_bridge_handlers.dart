@@ -783,6 +783,59 @@ Future<void> _handleMineBridge(
   }
 }
 
+/// app 外浮窗写卡的唯一出口：[note] 为 null 新建，否则覆写那张。制卡上下文只在这里构造
+/// 一次，新建与覆写带的出处 / 标题 / 音频信息因此总是同一份——覆写漏带游戏出处时，游戏
+/// 句子会被当成没有原声的文字去配朗读音（`sentenceTtsAppliesTo`）。覆写时旧卡的出处身份
+/// 由后端保留（`contextForExistingSourceNote`）。[gameOrigin] 只有测试才传。
+@visibleForTesting
+Future<MineOutcome> writeOverlayNote(
+  BaseAnkiRepository repo,
+  Map<String, String> fields, {
+  required String sentence,
+  AnkiNoteHandle? note,
+  String? coverPath,
+  Future<CrossAppAudioSnapshot?>? sentenceAudio,
+  required SentenceAudioFormat audioFormat,
+  ({String gameId, String? title})? Function() gameOrigin =
+      overlayMinedSentenceGameOrigin,
+}) async {
+  await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
+  // galgame 会话在跑：卡片带游戏出处（复习时「回到出处」打开该游戏），书域不带。
+  final ({String gameId, String? title})? game = gameOrigin();
+  final ({String path, Directory dir})? audio =
+      await prepareOverlaySentenceAudio(
+        sentenceAudio,
+        repo: repo,
+        fields: fields,
+        audioFormat: audioFormat,
+        into: note == null ? null : ExistingNoteTarget.note(note),
+      );
+  try {
+    final String rawPayloadJson = jsonEncode(fields);
+    final AnkiMiningContext context = AnkiMiningContext(
+      sentence: sentence,
+      coverPath: coverPath,
+      sentenceAudioPath: audio?.path,
+      originalSentenceAudioMissed:
+          audio == null && await _capturingSentenceAudio(sentenceAudio),
+      source: AnkiMiningSource.book,
+      documentTitle: game?.title,
+      sourceLink: game == null
+          ? null
+          : CardSourceLink.tryGame(gameId: game.gameId),
+    );
+    return note == null
+        ? await repo.mineEntry(rawPayloadJson: rawPayloadJson, context: context)
+        : await repo.updateMinedNote(
+            note: note,
+            rawPayloadJson: rawPayloadJson,
+            context: context,
+          );
+  } finally {
+    if (audio != null) unawaited(deleteCrossAppAudioDir(audio.dir));
+  }
+}
+
 /// TODO-1188 follow-up — mines [fields] to Anki through the same
 /// [BaseAnkiRepository.mineEntry] path the in-app dictionary popup uses,
 /// records mined-count + mined-sentence stats on success (source
@@ -805,37 +858,15 @@ Future<Map<String, Object?>> _mineEntry(
   required SentenceAudioFormat audioFormat,
   bool toastOutcome = false,
 }) async {
-  await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
   final String sentence = resolveMineSentence(fields, sentenceContext);
-  final BaseAnkiRepository repo = model.miningAnkiRepository;
-  // galgame 会话在跑：卡片带游戏出处（复习时「回到出处」打开该游戏），书域不带。
-  final ({String gameId, String? title})? game =
-      overlayMinedSentenceGameOrigin();
-  final ({String path, Directory dir})? audio =
-      await prepareOverlaySentenceAudio(
-        sentenceAudio,
-        repo: repo,
-        fields: fields,
-        audioFormat: audioFormat,
-      );
-  final MineOutcome outcome;
-  try {
-    outcome = await repo.mineEntry(
-      rawPayloadJson: jsonEncode(fields),
-      context: AnkiMiningContext(
-        sentence: sentence,
-        coverPath: coverPath,
-        sentenceAudioPath: audio?.path,
-        source: AnkiMiningSource.book,
-        documentTitle: game?.title,
-        sourceLink: game == null
-            ? null
-            : CardSourceLink.tryGame(gameId: game.gameId),
-      ),
-    );
-  } finally {
-    if (audio != null) unawaited(deleteCrossAppAudioDir(audio.dir));
-  }
+  final MineOutcome outcome = await writeOverlayNote(
+    model.miningAnkiRepository,
+    fields,
+    sentence: sentence,
+    coverPath: coverPath,
+    sentenceAudio: sentenceAudio,
+    audioFormat: audioFormat,
+  );
   // 与 in-app 入口（texthooker 页）同判据：describeMineOutcome 决定成败与记不记，
   // 回包由 MinePopupResult 构造——成功回 ankiConnect + noteId，进了待发队列回
   // queued（popup.js 画 ✓ 不回查），重复回 duplicate（BUG-1908）。
@@ -1376,31 +1407,15 @@ Future<Map<String, Object?>> _updateEntry(
   Future<CrossAppAudioSnapshot?>? sentenceAudio,
   required SentenceAudioFormat audioFormat,
 }) async {
-  await writeDictionaryMediaCache(fields['dictionaryMedia'] ?? '');
-  final BaseAnkiRepository repo = model.miningAnkiRepository;
-  final ({String path, Directory dir})? audio =
-      await prepareOverlaySentenceAudio(
-        sentenceAudio,
-        repo: repo,
-        fields: fields,
-        audioFormat: audioFormat,
-        into: ExistingNoteTarget.note(note),
-      );
-  final MineOutcome outcome;
-  try {
-    outcome = await repo.updateMinedNote(
-      note: note,
-      rawPayloadJson: jsonEncode(fields),
-      context: AnkiMiningContext(
-        sentence: resolveMineSentence(fields, sentenceContext),
-        coverPath: coverPath,
-        sentenceAudioPath: audio?.path,
-        source: AnkiMiningSource.book,
-      ),
-    );
-  } finally {
-    if (audio != null) unawaited(deleteCrossAppAudioDir(audio.dir));
-  }
+  final MineOutcome outcome = await writeOverlayNote(
+    model.miningAnkiRepository,
+    fields,
+    sentence: resolveMineSentence(fields, sentenceContext),
+    note: note,
+    coverPath: coverPath,
+    sentenceAudio: sentenceAudio,
+    audioFormat: audioFormat,
+  );
   final bool success = outcome.result == MineResult.success;
   // BUG-1908：覆写失败同样带原因回浮窗（口径与 _mineEntry 一致，overwrite: true
   // 让 describeMineOutcome 给出「已覆写/覆写失败」而不是「已导出」）。
@@ -1432,6 +1447,19 @@ Future<void> _resolveBridgeValue(
     ErrorLogService.instance.log('overlay.deferredBridgeValue', error, stack);
   }
   if (id != null) unawaited(resolveBridge(id, value));
+}
+
+/// 查词那一刻正在捕获应用声音：这句可能有原声，截不出来时不拿朗读声音顶替。
+Future<bool> _capturingSentenceAudio(
+  Future<CrossAppAudioSnapshot?>? snapshot,
+) async {
+  if (snapshot == null) return false;
+  try {
+    return await snapshot != null;
+  } on Exception {
+    // 快照失败的原因由 [prepareOverlaySentenceAudio] 记过日志。
+    return true;
+  }
 }
 
 /// 跨应用语音缓存：把应用外查词那一刻钉住的 [snapshot] 截出查词前最后一句语音、编码成

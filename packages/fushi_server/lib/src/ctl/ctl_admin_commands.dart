@@ -61,7 +61,7 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         name: 'revoke',
         summary: '撤销配对',
         summaryEn: 'Revoke pairing',
-        usage: '<peerId>',
+        usage: '<peerId> --yes',
         op: AdminEndpoints.pairingPeerRevoke,
         call: _pairRevoke,
       ),
@@ -102,9 +102,10 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
       ),
       const CtlCommandSpec(
         name: 'rm',
-        summary: '移除库根',
-        summaryEn: 'Remove a library root',
-        usage: '<id> [--purge]',
+        summary: '移除库根（文件与条目保留）；--purge 先删掉文件已消失的条目，不能恢复',
+        summaryEn:
+            'Remove a library root (files and items stay); --purge first deletes items whose files are gone, which cannot be undone',
+        usage: '<id> [--purge --yes]',
         op: ServerOps.libraryRemove,
         call: _libraryRemove,
         write: _renderLibraries,
@@ -124,7 +125,7 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         summary: '删除设备推送的条目，配对设备下次同步时也会删除',
         summaryEn:
             'Delete a device upload, also removed on paired devices at next sync',
-        usage: 'book|video <id>',
+        usage: 'book|video <id> --yes',
         op: AdminEndpoints.libraryContentBookDelete,
         call: _libraryDelete,
       ),
@@ -473,7 +474,7 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         name: 'logout',
         summary: '退出登录',
         summaryEn: 'Sign out',
-        usage: '[--discard-unsynced]',
+        usage: '[--discard-unsynced --yes]',
         op: AdminEndpoints.ankiLogout,
         call: _ankiLogout,
       ),
@@ -639,7 +640,7 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         name: 'rm',
         summary: '删除档案',
         summaryEn: 'Remove a profile',
-        usage: '<id>',
+        usage: '<id> --yes',
         op: AdminEndpoints.profileDelete,
         call: _profileRemove,
         write: _renderProfiles,
@@ -699,7 +700,7 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
         name: 'rm',
         summary: '删除备份',
         summaryEn: 'Remove a backup',
-        usage: '<name>',
+        usage: '<name> --yes',
         op: AdminEndpoints.backupDelete,
         call: _backupRemove,
       ),
@@ -749,11 +750,11 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
       ),
       CtlCommandSpec(
         name: 'rm',
-        summary: '删一份；只给设备键并加 --yes 删这台设备的全部（不可撤销）',
+        summary: '删一份；只给设备键删这台设备的全部（都不可撤销）',
         summaryEn:
-            "Remove one copy; a device key alone with --yes removes all of that device's copies (cannot be undone)",
-        usage: '<设备键> <id> | <设备键> --yes',
-        usageEn: '<device key> <id> | <device key> --yes',
+            "Remove one copy; a device key alone removes all of that device's copies (cannot be undone)",
+        usage: '<设备键> [<id>] --yes',
+        usageEn: '<device key> [<id>] --yes',
         op: AdminEndpoints.deviceBackupDelete,
         call: _deviceBackupRemove,
         write: _renderDeviceBackupDeleted,
@@ -790,9 +791,9 @@ final List<CtlCommandGroup> _adminCommands = <CtlCommandGroup>[
     commands: <CtlCommandSpec>[
       CtlCommandSpec(
         name: '',
-        summary: '直调 admin 接口',
-        summaryEn: 'Call an admin endpoint directly',
-        usage: "<GET|POST|PUT|DELETE> </api/admin/...> ['<json>']",
+        summary: '直调 admin 接口（DELETE 要加 --yes）',
+        summaryEn: 'Call an admin endpoint directly (DELETE needs --yes)',
+        usage: "<GET|POST|PUT|DELETE> </api/admin/...> ['<json>'] [--yes]",
         build: _raw,
       ),
     ],
@@ -816,20 +817,6 @@ Map<String, String> _idPath(CtlCommandContext ctx, [int index = 0]) =>
 
 CtlOpCall _byId(CtlCommandContext ctx) => CtlOpCall(pathArgs: _idPath(ctx));
 
-/// 不可撤销的删除：声明带表态参数（[kServerOpConfirmGate]），命令行要 `--yes` 才发出。
-CtlOpCall _confirmedById(CtlCommandContext ctx, String zh, String en) {
-  final Map<String, String> path = _idPath(ctx);
-  if (!ctx.flag('yes')) {
-    throw CtlUsageError(
-      tr('$zh不可撤销，确认请加 --yes', '$en cannot be undone; add --yes to confirm'),
-    );
-  }
-  return CtlOpCall(
-    pathArgs: path,
-    args: const <String, Object?>{kServerOpConfirmGate: true},
-  );
-}
-
 /// 用户给的 JSON 对象原样作为参数；值为 null 的键显式发 null（「清掉这一项」）。
 CtlOpCall _jsonArgs(Map<String, Object?> json) => CtlOpCall(
   args: json,
@@ -852,10 +839,13 @@ CtlOpCall _libraryAdd(CtlCommandContext ctx) => CtlOpCall(
     'id': ctx.args['id'],
   },
 );
-CtlOpCall _libraryRemove(CtlCommandContext ctx) => CtlOpCall(
-  pathArgs: _idPath(ctx),
-  args: <String, Object?>{if (ctx.flag('purge')) 'purge': true},
-);
+CtlOpCall _libraryRemove(CtlCommandContext ctx) => ctx.flag('purge')
+    ? CtlOpCall(
+        op: AdminEndpoints.libraryRemovePurge,
+        pathArgs: _idPath(ctx),
+        args: const <String, Object?>{'purge': true},
+      )
+    : _byId(ctx);
 CtlOpCall _libraryContents(CtlCommandContext ctx) {
   if (ctx.rest.isNotEmpty && ctx.rest.first != 'ls') {
     throw CtlUsageError(tr('请指定 ls 或 rm', 'Expected ls or rm'));
@@ -877,8 +867,7 @@ CtlOpCall _scan(CtlCommandContext ctx) =>
     CtlOpCall(args: <String, Object?>{'prune': ctx.explicitFlag('prune')});
 
 CtlOpCall _task(CtlCommandContext ctx) => _byId(ctx);
-CtlOpCall _jobRemove(CtlCommandContext ctx) =>
-    _confirmedById(ctx, '删除任务', 'Removing a job');
+CtlOpCall _jobRemove(CtlCommandContext ctx) => _byId(ctx);
 
 Future<ExitCode> _downloadAdd(
   CtlCommandContext ctx,
@@ -892,8 +881,7 @@ Future<ExitCode> _downloadAdd(
 );
 CtlOpCall _downloadCancel(CtlCommandContext ctx) => _byId(ctx);
 CtlOpCall _downloadRetry(CtlCommandContext ctx) => _byId(ctx);
-CtlOpCall _downloadRemove(CtlCommandContext ctx) =>
-    _confirmedById(ctx, '移除下载', 'Removing a download');
+CtlOpCall _downloadRemove(CtlCommandContext ctx) => _byId(ctx);
 CtlOpCall _downloadSubtitles(CtlCommandContext ctx) => _byId(ctx);
 
 Map<String, Object?> _body(CtlCommandContext ctx) =>
@@ -912,8 +900,7 @@ CtlOpCall _setSubscription(CtlCommandContext ctx, bool enabled) => CtlOpCall(
   pathArgs: _idPath(ctx),
   args: <String, Object?>{'enabled': enabled},
 );
-CtlOpCall _subscriptionRemove(CtlCommandContext ctx) =>
-    _confirmedById(ctx, '删除订阅', 'Deleting a subscription');
+CtlOpCall _subscriptionRemove(CtlCommandContext ctx) => _byId(ctx);
 
 CtlOpCall _modelPull(CtlCommandContext ctx) =>
     CtlOpCall(args: <String, Object?>{'model': ctx.positional(0, 'model')});
@@ -967,9 +954,14 @@ CtlOpCall _subtitleChange(String id, Map<String, Object?> change) => CtlOpCall(
 CtlOpCall _ankiLanding(CtlCommandContext ctx) =>
     CtlOpCall(args: <String, Object?>{'enabled': _onOff(ctx)});
 CtlOpCall _ankiConfig(CtlCommandContext ctx) => _jsonArgs(_body(ctx));
-CtlOpCall _ankiLogout(CtlCommandContext ctx) => CtlOpCall(
-  args: <String, Object?>{'discardUnsynced': ctx.flag('discard-unsynced')},
-);
+CtlOpCall _ankiLogout(CtlCommandContext ctx) {
+  final bool discard = ctx.flag('discard-unsynced');
+  return CtlOpCall(
+    op: discard ? AdminEndpoints.ankiLogoutDiscard : null,
+    args: <String, Object?>{'discardUnsynced': discard},
+  );
+}
+
 CtlOpCall _ankiLogin(CtlCommandContext ctx) {
   final String? user = ctx.option('user');
   if (user == null) throw CtlUsageError(tr('缺少 --user', 'Missing --user'));
@@ -1038,22 +1030,12 @@ CtlOpCall _srsMigration(CtlCommandContext ctx) {
 
 CtlOpCall _profileShare(CtlCommandContext ctx) => _byId(ctx);
 CtlOpCall _profileRemove(CtlCommandContext ctx) => _byId(ctx);
-CtlOpCall _progressRemove(CtlCommandContext ctx) {
-  if (!ctx.flag('yes')) {
-    throw CtlUsageError(
-      tr(
-        '删除这条进度记录，确认请加 --yes',
-        'Add --yes to confirm deleting this progress record',
-      ),
-    );
-  }
-  return CtlOpCall(
-    pathArgs: <String, String>{
-      'kind': ctx.positional(0, 'kind'),
-      'key': ctx.positional(1, 'key'),
-    },
-  );
-}
+CtlOpCall _progressRemove(CtlCommandContext ctx) => CtlOpCall(
+  pathArgs: <String, String>{
+    'kind': ctx.positional(0, 'kind'),
+    'key': ctx.positional(1, 'key'),
+  },
+);
 
 CtlOpCall _backupCreate(CtlCommandContext ctx) =>
     CtlOpCall(args: <String, Object?>{'documents': ctx.flag('documents')});
@@ -1067,7 +1049,7 @@ CtlOpCall _backupSchedule(CtlCommandContext ctx) =>
 CtlOpCall _backupScheduleSet(CtlCommandContext ctx) =>
     CtlOpCall(op: AdminEndpoints.backupScheduleSet, args: _body(ctx));
 
-/// `<设备键> <id>` 删一份；只给 `<设备键>` 删整台设备复制来的全部，要 `--yes`。端点按
+/// `<设备键> <id>` 删一份；只给 `<设备键>` 删整台设备复制来的全部。端点按
 /// [CtlPathStyle.spanRaw] 收整段原文、逐段解码，所以这里逐段编码后用 `/` 拼起来。
 CtlOpCall _deviceBackupRemove(CtlCommandContext ctx) {
   final String device = ctx.positional(0, ctx.text('设备键', 'device key'));
@@ -1080,14 +1062,6 @@ CtlOpCall _deviceBackupRemove(CtlCommandContext ctx) {
     );
   }
   final String? id = ctx.optionalPositional(1);
-  if (id == null && !ctx.flag('yes')) {
-    throw CtlUsageError(
-      ctx.text(
-        '删除这台设备复制来的全部备份不可撤销，确认请加 --yes',
-        'Deleting every backup this device copied cannot be undone; add --yes to confirm',
-      ),
-    );
-  }
   return CtlOpCall(
     pathArgs: <String, String>{
       'path': id == null

@@ -51,6 +51,8 @@ import 'package:fushi_engine/media/video/metadata/video_scrape_operation_gate.da
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_task.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_work_planner.dart';
+import 'package:fushi_engine/media/video/metadata/absolute_episode_alignment.dart'
+    show resolveAbsoluteEpisodeOverrides;
 import 'package:fushi_engine/media/video/metadata/zero_based_episode_alignment.dart';
 import 'package:fushi_engine/media/video/download/download_confirmed_identity.dart';
 import 'package:fushi_engine/media/video/metadata/video_library_scrape_sweep.dart'
@@ -2130,6 +2132,18 @@ class VideoSourceScrapeCoordinator
         metadata,
         expansion?.primarySeasonNumber ?? seasonNumber,
       );
+      // 多季扩展自己折算总集号；没有扩展的单条目资料源（Bangumi）按它给出的
+      // 「条目内集号 ↔ 总集号」对应折算。
+      if (expansion == null && metadata.seasons.length == 1) {
+        episodeOverrides = <String, (int, int)>{
+          ...episodeOverrides,
+          ...resolveAbsoluteEpisodeOverrides(
+            members: localWork.members,
+            season: metadata.seasons.single,
+            existingOverrides: episodeOverrides,
+          ),
+        };
+      }
       if (expansion != null && expansion.extraSeasons.isNotEmpty) {
         metadata = metadata.copyWith(
           seasons:

@@ -14,6 +14,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/utils/components/fushi_m3e_feedback.dart';
@@ -370,7 +371,15 @@ class _GalTextProcessEditorPageState extends State<GalTextProcessEditorPage> {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: <Widget>[
-                      SizedBox(height: _kNarrowPreviewHeight, child: preview),
+                      // 键盘弹起、动作条跟着上移后可用高度会低于预览段：
+                      // 按比例让出控件区，不溢出（预览自己可滚动）。
+                      SizedBox(
+                        height: math.min(
+                          _kNarrowPreviewHeight,
+                          constraints.maxHeight * 0.55,
+                        ),
+                        child: preview,
+                      ),
                       SizedBox(height: tokens.spacing.card),
                       Expanded(child: controls),
                     ],

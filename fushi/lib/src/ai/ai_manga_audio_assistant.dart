@@ -26,6 +26,8 @@ import 'package:fushi_engine/ai/web_search.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/tts/cast/series_cast.dart';
+import 'package:fushi_engine/text/setting_map.dart';
+import 'package:fushi_engine/tts/cast/cast_setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate.dart';
 import 'package:fushi_engine/tts/manga_audio/manga_audio_annotate_ledger.dart';
@@ -349,6 +351,7 @@ class MangaAudioAnnotateSession {
   MangaAnnotateRunner _runner(
     AiProviderConfig provider,
     AiChatClient client, {
+    required SettingMap settings,
     required Future<void> cancelled,
     void Function(MangaAnnotatePhase phase, int done, int total)? onProgress,
   }) {
@@ -362,6 +365,7 @@ class MangaAudioAnnotateSession {
       script: script,
       ledger: ledger,
       seriesRoster: series?.roster ?? const <String, TtsCastCharacter>{},
+      settings: settings,
       substitutions: substitutions,
       ask: (List<AiChatMessage> messages) => client.complete(
         provider: provider,
@@ -371,7 +375,7 @@ class MangaAudioAnnotateSession {
       imageFor: (int page) => loadMangaAnnotatePageImage(
         volume,
         page,
-        substitutions: substitutions,
+        substitutions: settings.maskingTable(substitutions),
       ),
       providerId: provider.id,
       model: provider.model,
@@ -432,10 +436,12 @@ class MangaAudioAnnotateSession {
   }) async {
     // 取消即关客户端：在途的那页请求立刻放弃，不等模型写完（时限按输出上限算，
     // 8192 token 约十五分钟）。
+    final SettingMap settings = await SettingMap.load();
     final AiChatClient client = AiChatClient(cancelled: cancelled);
     final MangaAnnotateRunner runner = _runner(
       provider,
       client,
+      settings: settings,
       cancelled: cancelled,
       onProgress: onProgress,
     );
@@ -609,6 +615,8 @@ Future<MangaNameReadingResult> findMangaNameReadings(
     (MangaAnnotateVolume v) => v.bookKey == bookKey,
   );
   final AiProviderConfig? provider = resolveMangaAudioProvider(appModel);
+  final SettingMap settings = await SettingMap.load();
+  final List<CastTextSubstitution> table = settings.maskingTable(substitutions);
   final WebSearchConfig? searchConfig = appModel.prefsRepo.aiWebSearch;
   final AiChatClient? client = provider == null ? null : AiChatClient();
   final WebSearchClient? searcher = provider == null || searchConfig == null
@@ -618,6 +626,7 @@ Future<MangaNameReadingResult> findMangaNameReadings(
     return await MangaNameReadingFinder(
       workTitle: workTitle,
       names: toRead,
+      settings: settings,
       volumes: <MangaNameReadingVolume>[
         for (final MangaAnnotateVolume v in loaded)
           (
@@ -641,7 +650,7 @@ Future<MangaNameReadingResult> findMangaNameReadings(
           : (int page) => loadMangaAnnotatePageImage(
               loaded[current],
               page,
-              substitutions: substitutions,
+              substitutions: table,
             ),
       search: searcher == null
           ? null

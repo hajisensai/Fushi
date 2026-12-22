@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/video/iptv/iptv_channel_lineup.dart'
+    show isLiveIptvBook;
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/video/m3u8_playlist.dart'
     show playlistEpisodeCount;
@@ -157,7 +159,8 @@ Future<List<CompanionContinueCandidate>> _videoCandidates(
   ];
   final List<VideoBookRow> watching = <VideoBookRow>[
     for (final VideoBookRow v in videos)
-      if (v.lastPositionMs > 0 && v.completedAt == null) v,
+      if (v.lastPositionMs > 0 && v.completedAt == null && !isLiveIptvBook(v))
+        v,
   ];
   if (watching.isEmpty) return const <CompanionContinueCandidate>[];
   final Map<String, int> watchAt = <String, int>{};

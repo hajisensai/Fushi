@@ -5,7 +5,6 @@ import eu.kanade.tachiyomi.animesource.AnimeSource
 import eu.kanade.tachiyomi.animesource.host.AnimeVideoLoader
 import eu.kanade.tachiyomi.animesource.model.AnimeFilter
 import eu.kanade.tachiyomi.animesource.model.AnimeFilterList
-import eu.kanade.tachiyomi.animesource.model.SEpisode
 import eu.kanade.tachiyomi.animesource.model.Video
 import eu.kanade.tachiyomi.network.interceptor.CloudflareChallengeRequiredException
 import eu.kanade.tachiyomi.source.model.Filter
@@ -17,6 +16,7 @@ import mextensionserver.impl.ExtensionHttpServers
 import mextensionserver.impl.InvocationLane
 import mextensionserver.impl.MExtensionServerLoader
 import mextensionserver.impl.MihonInvoker
+import mextensionserver.impl.toSEpisode
 import mextensionserver.model.DataBody
 import mextensionserver.model.FiltersResponse
 
@@ -191,8 +191,8 @@ internal fun filterResponseForBridge(result: Any?): Any? =
 
 /**
  * `getVideoList` across both extension generations; see [AnimeVideoLoader].
- * `EpisodeData` is upstream's wire model; the `SEpisode` is rebuilt here because
- * upstream keeps its converter private.
+ * The `SEpisode` comes from the shared wire converter, which lays back the episode's
+ * non-wire fields (memo, summary, ...) the source returned with the episode list.
  */
 internal fun loadEpisodeVideos(
     source: Any,
@@ -202,14 +202,7 @@ internal fun loadEpisodeVideos(
     if (source !is AnimeSource) {
         throw IllegalArgumentException("Source must be an AnimeSource for getVideoList")
     }
-    val episode =
-        SEpisode.create().also { episode ->
-            episode.url = episodeData.url ?: ""
-            episode.name = episodeData.name ?: ""
-            episode.date_upload = episodeData.date_upload ?: 0L
-            episode.episode_number = episodeData.episode_number ?: 0f
-            episode.scanlator = episodeData.scanlator
-        }
+    val episode = episodeData.toSEpisode(source)
     return runBlocking { AnimeVideoLoader.loadVideos(source, episode, ExtensionHttpServers::baseUrlFor) }
 }
 

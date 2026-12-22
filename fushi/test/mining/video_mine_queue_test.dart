@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -557,6 +558,32 @@ void main() {
     expect(await queue.failed('remote/emby/1'), isEmpty);
     expect(await queue.pending('remote/emby/1'), isEmpty);
     expect(queue.bundleDir(id).existsSync(), isFalse);
+  });
+
+  test('复习后台制卡（queued 带 landed）：写完前暂存还在，写失败留行记原因（BUG-6316）', () async {
+    final int id = await stageOne('走る');
+    final Completer<MineOutcome> landed = Completer<MineOutcome>();
+    final _Repo repo = _Repo(<MineOutcome>[
+      MineOutcome.queued(deckName: 'd', landed: landed.future),
+    ]);
+    final Future<VideoMineCommitSummary> commit = queue.commitAll(
+      bookUid: 'remote/emby/1',
+      retryFailed: true,
+      repo: repo,
+    );
+    while (repo.contexts.isEmpty) {
+      await Future<void>.delayed(Duration.zero);
+    }
+    await pumpEventQueue();
+    expect(await queue.pending('remote/emby/1'), hasLength(1));
+    expect(queue.bundleDir(id).existsSync(), isTrue);
+
+    landed.complete(MineOutcome.failure('boom'));
+    final VideoMineCommitSummary summary = await commit;
+    expect(summary.succeeded, 0);
+    expect(summary.failed, 1);
+    expect((await queue.failed('remote/emby/1')).single.error, 'boom');
+    expect(queue.bundleDir(id).existsSync(), isTrue);
   });
 
   group('没送到（后端不可达）与失败分开（拍板 design-nmv-fyi-behavior 第 1 条）', () {

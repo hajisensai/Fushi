@@ -459,4 +459,19 @@ void main() {
     // 正向：确实用了消缩放的自实现件。
     expect(source, contains('FushiReorderableColumn('));
   });
+
+  testWidgets('BUG-6298：手机键盘弹起时保存键在键盘以上且不溢出', (WidgetTester tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    await _pumpEditor(tester, recorder: _SaveRecorder());
+    expect(tester.takeException(), isNull);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 336);
+    await tester.pumpAndSettle();
+    expect(
+      tester.getRect(find.byKey(const ValueKey<String>('gtp-save'))).bottom,
+      lessThanOrEqualTo(844 - 336),
+    );
+    expect(tester.takeException(), isNull);
+  });
 }

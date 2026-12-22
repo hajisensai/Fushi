@@ -38,8 +38,10 @@ import 'heavy_exit_codes.dart';
 /// Directory under the heavy state directory holding one file per result.
 const String kHeavyResultDir = 'results';
 
-/// How long a green result answers for its content.
-const Duration kHeavyResultTtl = Duration(days: 7);
+/// How long a green result answers for its content. The key holds the tree, the
+/// command and the SDK, so the limit only bounds what the key cannot see (the
+/// machine itself); an entry is a few KB.
+const Duration kHeavyResultTtl = Duration(days: 30);
 
 /// How many trailing output lines are kept to repeat on a hit.
 const int kHeavyResultTailLines = 15;

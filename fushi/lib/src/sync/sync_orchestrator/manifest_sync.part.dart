@@ -1,9 +1,9 @@
 part of '../sync_orchestrator.dart';
 
-/// 清单类种类（合集 / 标签 / 作品图谱 / 在线源条目 / 书的读完标记，`kinds/manifest_kind.dart`）的同步内核
+/// 清单类种类（合集 / 标签 / 作品图谱 / 在线源条目 / 书的读完标记 / 通知状态 / 视频的归档标记，`kinds/manifest_kind.dart`）的同步内核
 /// （架构重构 B2，manifest-kind-kernel）。
 ///
-/// 四个种类、两条通道共用一套「拉 → 锁内并入 → 判要不要推 → 推 → 收尾」：
+/// 全部种类、两条通道共用一套「拉 → 锁内并入 → 判要不要推 → 推 → 收尾」：
 ///
 /// - **互联**：GET host 的清单端点（client 侧带 ETag 条件请求；在线源条目的 host 端点暂不发
 ///   ETag，那条路径每轮整份下载）。老 host 没有端点（404）经 [_notePeerGapLive] 记一条「对端
@@ -87,6 +87,29 @@ extension _SyncOrchestratorManifests on SyncOrchestrator {
         _db,
         marks,
         (int n) => report.bookFinishMarksApplied += n,
+      ),
+      live: live,
+    ),
+    // 更新中心与红点自己监听 `update_feed_entries` 刷新，不另发刷新信号。
+    final NoticeStatesManifestKind notices => _runManifest(
+      report,
+      notices,
+      _LwwManifestRound<NoticeStateManifest>(
+        _db,
+        notices,
+        (int n) => report.noticeStatesApplied += n,
+      ),
+      live: live,
+    ),
+    // 视频的归档标记（拍板台 design-video-archive-sync-ask1）：并入账本后按本机有没有原件
+    // 落到条目上（[LwwManifestKind.settle]）。
+    final VideoArchiveMarksManifestKind marks => _runManifest(
+      report,
+      marks,
+      _LwwManifestRound<VideoArchiveMarkManifest>(
+        _db,
+        marks,
+        (int n) => report.videoArchiveMarksApplied += n,
       ),
       live: live,
     ),
@@ -197,7 +220,7 @@ extension _SyncOrchestratorManifests on SyncOrchestrator {
     await round.finish(heldBack: read.skippedPeer);
   }
 
-  /// 锁内并入（只包本地读-改-写），然后在锁外跑要联网的收尾。
+  /// 锁内并入（只包本地读-改-写），然后在锁外跑要联网 / 看本机文件的收尾。
   Future<M> _mergeManifest<M extends CanonicalJsonManifest>(
     _ManifestRound<M> round,
     _ManifestRemote<M> remote,
@@ -371,7 +394,7 @@ abstract base class _ManifestRound<M extends CanonicalJsonManifest> {
   /// 锁内：把 [remote] 并入本机，返回本机此刻要发布的清单。
   Future<M> mergeLocked(_ManifestRemote<M> remote);
 
-  /// 锁外、推之前：要联网的收尾。
+  /// 锁外、推之前：要联网或要看本机文件（可能在卡住的网络盘上）的收尾。
   Future<void> afterMerge() async {}
 
   /// 写进文件箱的 JSON。
@@ -381,7 +404,7 @@ abstract base class _ManifestRound<M extends CanonicalJsonManifest> {
   Future<void> finish({required bool heldBack}) async {}
 }
 
-/// LWW 种类（标签 / 作品图谱）：逐份并入，与顺序无关、重放幂等，没有基线。
+/// LWW 种类（[LwwManifestKind]）：逐份并入，与顺序无关、重放幂等，没有基线。
 final class _LwwManifestRound<M extends CanonicalJsonManifest>
     extends _ManifestRound<M> {
   _LwwManifestRound(this._db, this._kind, this._count);
@@ -397,6 +420,9 @@ final class _LwwManifestRound<M extends CanonicalJsonManifest>
     }
     return _kind.loadLocal(_db);
   }
+
+  @override
+  Future<void> afterMerge() async => _count(await _kind.settle(_db));
 }
 
 /// 合集：成员并集 + 移出 / 删除墓碑按因果基线裁决 + 手动序整合集 LWW。

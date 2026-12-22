@@ -4,6 +4,7 @@ import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi/src/media/audiobook/tts/tts_services.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/ops/op_catalog_assembly.dart';
@@ -14,6 +15,7 @@ import 'package:fushi/src/profile/profile_view_model.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/tts/tts_voice_preset.dart';
 
 import '../helpers/test_platform_services.dart';
 
@@ -396,6 +398,92 @@ void main() {
         'renamed-by-user',
       );
     });
+
+    test(
+      '撤销 settings.voice.activate 与 settings.voice.add(use=true) 不把回落声音标成手选（BUG-6323）',
+      () async {
+        final TtsServices services = TtsServices.of(appModel.prefsRepo);
+        final Map<Object?, Object?> engines =
+            await get('/api/admin/voices/engines') as Map;
+        final String engine =
+            '${((engines['engines'] as List).first as Map)['id']}';
+
+        // 清空并播种开箱回落 builtin_edge（hasSelectedVoice == false）。
+        await appModel.prefsRepo.setPref(TtsPresetStore.presetsKey, '');
+        await services.store.setActivePresetId(null, selected: false);
+        await services.seedBuiltinVoiceIfUnset();
+        expect(services.store.activePresetId, 'builtin_edge');
+        expect(services.store.hasSelectedVoice, isFalse);
+        expect(services.voiceLanguage(declared: null, fallback: 'en'), 'en');
+
+        // 1) add(use: true) → undo：回到回落 builtin_edge，hasSelectedVoice 仍为 false。
+        final OpUndoRecord addedUsed = await run(
+          'settings.voice.add',
+          <String, Object?>{'engine': engine, 'name': 'temp-used', 'use': true},
+        );
+        expect(services.store.hasSelectedVoice, isTrue);
+        expect(await undo('settings.voice.add', addedUsed), OpUndoStatus.done);
+        expect(services.store.activePresetId, 'builtin_edge');
+        expect(services.store.hasSelectedVoice, isFalse);
+        expect(services.voiceLanguage(declared: null, fallback: 'en'), 'en');
+
+        // 先准备第二份预设（不设为默认，builtin_edge 仍是回落状态）。
+        final Map<Object?, Object?> extra =
+            await call('settings.voice.add', <String, Object?>{
+                  'engine': engine,
+                  'name': 'second-voice',
+                })
+                as Map;
+        final String extraId = '${(extra['voice'] as Map)['id']}';
+        expect(services.store.activePresetId, 'builtin_edge');
+        expect(services.store.hasSelectedVoice, isFalse);
+
+        // 2) activate 另一份预设 → undo：回到回落状态，hasSelectedVoice == false。
+        final OpUndoRecord activatedOther = await run(
+          'settings.voice.activate',
+          <String, Object?>{'id': extraId},
+        );
+        expect(services.store.activePresetId, extraId);
+        expect(services.store.hasSelectedVoice, isTrue);
+        expect(
+          await undo('settings.voice.activate', activatedOther),
+          OpUndoStatus.done,
+        );
+        expect(services.store.activePresetId, 'builtin_edge');
+        expect(services.store.hasSelectedVoice, isFalse);
+        expect(services.voiceLanguage(declared: null, fallback: 'en'), 'en');
+
+        // 3) activate builtin_edge 本身（把回落变成手选）→ undo：恢复回落状态。
+        final OpUndoRecord activatedSelf = await run(
+          'settings.voice.activate',
+          <String, Object?>{'id': 'builtin_edge'},
+        );
+        expect(services.store.activePresetId, 'builtin_edge');
+        expect(services.store.hasSelectedVoice, isTrue);
+        expect(
+          await undo('settings.voice.activate', activatedSelf),
+          OpUndoStatus.done,
+        );
+        expect(services.store.activePresetId, 'builtin_edge');
+        expect(services.store.hasSelectedVoice, isFalse);
+        expect(services.voiceLanguage(declared: null, fallback: 'en'), 'en');
+
+        // 4) activate 后又被手动改过 → undo 判 superseded，不覆盖新选择。
+        final OpUndoRecord supersededAct = await run(
+          'settings.voice.activate',
+          <String, Object?>{'id': extraId},
+        );
+        await call('settings.voice.activate', <String, Object?>{
+          'id': 'builtin_edge',
+        });
+        expect(
+          await undo('settings.voice.activate', supersededAct),
+          OpUndoStatus.superseded,
+        );
+        expect(services.store.activePresetId, 'builtin_edge');
+        expect(services.store.hasSelectedVoice, isTrue);
+      },
+    );
   });
 
   group('快捷键', () {

@@ -15,6 +15,7 @@ import 'package:fushi/src/anki/anki_deck_reposition_runner.dart';
 import 'package:fushi/src/anki/anki_view_model.dart';
 import 'package:fushi/src/anki/delegating_anki_repository.dart';
 import 'package:fushi/src/anki/mining_loudness.dart';
+import 'package:fushi/src/anki/mining_sentence_tts_repository.dart';
 import 'package:fushi/src/anki/mining_sentence_field_notice.dart';
 import 'package:fushi/src/platform/platform_providers.dart';
 import 'package:fushi/src/sync/fushi_remote_mining_client.dart';
@@ -1798,8 +1799,9 @@ void main() {
       final BaseAnkiRepository repo = c.read(ankiRepositoryProvider);
       expect(
         repo,
-        isA<MiningLoudnessRepository>().having(
-          (MiningLoudnessRepository layer) => layer.inner,
+        isA<MiningSentenceTtsRepository>().having(
+          (MiningSentenceTtsRepository layer) =>
+              (layer.inner as MiningLoudnessRepository).inner,
           'destination',
           isA<SrsMiningAnkiRepository>(),
         ),
@@ -1834,8 +1836,9 @@ void main() {
       // 复习出卡直接按词频名次排，不需要制卡后改写新卡位置：SRS 层外面不再有自动重排。
       expect(
         repo,
-        isA<MiningLoudnessRepository>().having(
-          (MiningLoudnessRepository layer) => layer.inner,
+        isA<MiningSentenceTtsRepository>().having(
+          (MiningSentenceTtsRepository layer) =>
+              (layer.inner as MiningLoudnessRepository).inner,
           'destination',
           isA<SrsMiningAnkiRepository>(),
         ),

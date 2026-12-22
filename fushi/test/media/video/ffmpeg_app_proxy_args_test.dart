@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/sync/remote_mine_result.dart'
     show youtubeMineAbortMessage;
 import 'package:fushi_engine/utils/misc/desktop_audio_clipper.dart';
@@ -17,6 +18,7 @@ import 'package:fushi_engine/utils/net/app_proxy.dart';
 /// `-http_proxy`；直连 / 本机目标 → 不传；中继优先），SOCKS 环境变量代理不冒充支持；
 /// 网络类中止原因翻成用户看得懂、指向代理设置的一句话。
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   const String googlevideo =
       'https://rr3---sn-a5mekn6s.googlevideo.com/videoplayback?itag=140';
 
@@ -187,20 +189,50 @@ void main() {
       expect(isRemoteFetchNetworkFailure('required audio missing'), isFalse);
     });
 
-    test('YouTube 中止消息：网络失败指向代理设置并保留原因；其余原样', () {
+    test('YouTube 中止消息：网络失败指向代理设置并保留原因，中英文按 locale 渲染且英文零 CJK', () {
       const String netAbort =
           'required audio missing (HandshakeException: Connection terminated '
           'during handshake)';
-      final String msg = youtubeMineAbortMessage(netAbort);
-      expect(msg, startsWith('YouTube 制卡失败：'));
-      expect(msg, contains('YouTube 的视频服务器'));
-      expect(msg, contains('网络代理'));
-      expect(msg, contains(netAbort), reason: '技术原因仍随消息带回，便于排查');
-
       const String localAbort =
           'required audio missing (ffmpeg launch failed: errorCode=2)';
+      final RegExp cjk = RegExp(r'[\u4e00-\u9fff]');
+
+      LocaleSettings.setLocale(AppLocale.zhCn);
+      final String zhNet = youtubeMineAbortMessage(netAbort);
+      expect(
+        zhNet,
+        t.mining_immersion_youtube_network_failed(reason: netAbort),
+      );
+      expect(zhNet, startsWith('YouTube 制卡失败：'));
+      expect(zhNet, contains('YouTube 的视频服务器'));
+      expect(zhNet, contains('网络代理'));
+      expect(zhNet, contains(netAbort), reason: '技术原因仍随消息带回，便于排查');
       expect(youtubeMineAbortMessage(localAbort), 'YouTube 制卡失败：$localAbort');
       expect(youtubeMineAbortMessage(null), 'YouTube 制卡失败：媒体抽取失败');
+
+      LocaleSettings.setLocale(AppLocale.en);
+      final String enNet = youtubeMineAbortMessage(netAbort);
+      expect(
+        enNet,
+        t.mining_immersion_youtube_network_failed(reason: netAbort),
+      );
+      expect(enNet, contains(netAbort));
+      expect(cjk.hasMatch(enNet), isFalse, reason: '英文 locale 不得混入 CJK');
+      final String enLocal = youtubeMineAbortMessage(localAbort);
+      expect(
+        enLocal,
+        t.mining_immersion_source_failed(source: 'YouTube', reason: localAbort),
+      );
+      expect(cjk.hasMatch(enLocal), isFalse);
+      final String enNull = youtubeMineAbortMessage(null);
+      expect(
+        enNull,
+        t.mining_immersion_source_failed(
+          source: 'YouTube',
+          reason: t.mining_immersion_media_extract_failed,
+        ),
+      );
+      expect(cjk.hasMatch(enNull), isFalse);
     });
   });
 }

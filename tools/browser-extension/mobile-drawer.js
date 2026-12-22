@@ -303,6 +303,16 @@
     return true;
   };
 
+  // 工具栏菜单的「字幕侧边栏」（vendor/action-popup.js）：浏览器没有 sidePanel 时改拉本页抽屉。
+  // 拉不开（页面没有视频 / 横屏没全屏 / 用户关了抽屉）回 ok:false，菜单据此说明原因。
+  try {
+    chrome.runtime.onMessage.addListener(function (msg, _sender, sendResponse) {
+      if (!msg || msg.type !== 'fushiOpenSubtitleDrawer') return false;
+      sendResponse({ ok: window.fushiMobileDrawerOpen() });
+      return false;
+    });
+  } catch (_) {}
+
   // ── 拉条手势：轻点开关；拖拽自由停位（松手处即宽度，实时调宽）──
   // 开态拖拽有 MIN_OPEN 实时地板：压不成细条（用户要求「不能拉到无限短」），收起走轻点。
   var drag = null;

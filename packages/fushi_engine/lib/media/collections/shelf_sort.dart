@@ -59,11 +59,15 @@ class ShelfSortKey {
 ///
 /// [ShelfSortMode.manual] 按 [manualRanks]（tieKey → 手动序下标）升序；没有名次
 /// 的排在有名次的前面，彼此按 imported→title。
+///
+/// [compareTitles] 是标题的比法：默认 [naturalCompare]；书架传按卷号的
+/// `BookVolumeOrder.compare`，同系列的散卷按卷号排、没写卷号的第 1 卷在前。
 int compareShelfSortKeys(
   ShelfSortKey a,
   ShelfSortKey b,
   ShelfSortMode mode, {
   Map<String, int> manualRanks = const <String, int>{},
+  int Function(String a, String b) compareTitles = naturalCompare,
 }) {
   int c;
   switch (mode) {
@@ -76,18 +80,18 @@ int compareShelfSortKeys(
         c = ra == null ? -1 : 1;
       } else {
         c = b.importedAt.compareTo(a.importedAt);
-        if (c == 0) c = naturalCompare(a.title, b.title);
+        if (c == 0) c = compareTitles(a.title, b.title);
       }
     case ShelfSortMode.recent:
       c = b.recentScore.compareTo(a.recentScore);
       if (c == 0) c = b.importedAt.compareTo(a.importedAt);
-      if (c == 0) c = naturalCompare(a.title, b.title);
+      if (c == 0) c = compareTitles(a.title, b.title);
     case ShelfSortMode.title:
-      c = naturalCompare(a.title, b.title);
+      c = compareTitles(a.title, b.title);
       if (c == 0) c = b.importedAt.compareTo(a.importedAt);
     case ShelfSortMode.imported:
       c = b.importedAt.compareTo(a.importedAt);
-      if (c == 0) c = naturalCompare(a.title, b.title);
+      if (c == 0) c = compareTitles(a.title, b.title);
   }
   if (c != 0) return c;
   return a.tieKey.compareTo(b.tieKey);

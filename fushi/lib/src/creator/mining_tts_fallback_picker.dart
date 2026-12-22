@@ -28,9 +28,22 @@ const String kMiningTtsFallbackManageValue = '#manage';
 bool _isOnline(TtsProviderDescriptor? descriptor) =>
     descriptor?.category == TtsProviderCategory.online;
 
+String _offLabel(TtsVoiceUse use) => switch (use) {
+  TtsVoiceUse.word => t.models_tts_fallback_off,
+  TtsVoiceUse.sentence => t.models_tts_sentence_off,
+};
+
+String _onlineNotice(TtsVoiceUse use) => switch (use) {
+  TtsVoiceUse.word => t.models_tts_fallback_online_notice,
+  TtsVoiceUse.sentence => t.models_tts_sentence_online_notice,
+};
+
 /// 选择器的全部选项（值 = [MiningTtsFallbackVoice.wire]，末项是
 /// [kMiningTtsFallbackManageValue]）。纯函数，便于测试。
+///
+/// [use]：例句的「不使用」与在线服务提示另有说法（发出去的是整句）。
 List<FushiChoiceOption<String>> miningTtsFallbackChoiceOptions({
+  TtsVoiceUse use = TtsVoiceUse.word,
   required List<TtsVoicePreset> presets,
   required TtsProviderDescriptor? Function(String providerId) descriptorOf,
   required String? systemEngineName,
@@ -43,7 +56,7 @@ List<FushiChoiceOption<String>> miningTtsFallbackChoiceOptions({
   ),
   FushiChoiceOption<String>(
     value: const MiningTtsFallbackVoice.none().wire,
-    label: t.models_tts_fallback_off,
+    label: _offLabel(use),
     icon: FushiIcons.volumeOff,
   ),
   for (final TtsVoiceSwitchEntry e in ttsVoiceSwitchEntries(
@@ -61,7 +74,7 @@ List<FushiChoiceOption<String>> miningTtsFallbackChoiceOptions({
         null =>
           _isOnline(descriptorOf(e.preset.providerId))
               ? '${ttsProviderLabel(e.preset.providerId)} · '
-                    '${t.models_tts_fallback_online_notice}'
+                    '${_onlineNotice(use)}'
               : ttsProviderLabel(e.preset.providerId),
       },
       icon: FushiIcons.voice,
@@ -77,6 +90,7 @@ List<FushiChoiceOption<String>> miningTtsFallbackChoiceOptions({
 
 /// 设置行副标题：当前选择；选的是在线声音时另起一行提示词条会发给该服务。
 String miningTtsFallbackSummary({
+  TtsVoiceUse use = TtsVoiceUse.word,
   required MiningTtsFallbackVoice choice,
   required List<TtsVoicePreset> presets,
   required TtsProviderDescriptor? Function(String providerId) descriptorOf,
@@ -87,7 +101,7 @@ String miningTtsFallbackSummary({
       return '${t.audiobook_tts_provider_system} · '
           '${systemEngineName ?? t.models_tts_unavailable}';
     case MiningTtsFallbackKind.none:
-      return t.models_tts_fallback_off;
+      return _offLabel(use);
     case MiningTtsFallbackKind.preset:
       final TtsVoicePreset? preset = presets
           .where((TtsVoicePreset p) => p.id == choice.presetId)
@@ -97,17 +111,19 @@ String miningTtsFallbackSummary({
           '${ttsVoiceDisplayName(preset)} · '
           '${ttsProviderLabel(preset.providerId)}';
       return _isOnline(descriptorOf(preset.providerId))
-          ? '$head\n${t.models_tts_fallback_online_notice}'
+          ? '$head\n${_onlineNotice(use)}'
           : head;
   }
 }
 
-/// 设置页「兜底声音」一行的副标题：显示**实际生效**的值。
+/// 设置页通用「兜底声音」一行的副标题：显示通用设置的**生效值**，与点开后读写的是
+/// 同一个值。按语言指定的声音只在「按语言指定兜底声音」里显示，不混进这一行。
 ///
 /// 一项偏好管两条链：制卡没设过 = 系统语音；查词没设过按 [lookupLanguage] 取出厂值
 /// （[defaultLookupTtsFallbackVoiceFor]：英语 = 系统语音，其余不兜底）。两者相同时
-/// 只显示一个值；没设过且当前查词语言下查词不兜底时，另起一行说明查词的生效值，
-/// 免得副标题写着「系统语音」而查词 ♪ 却是「暂无发音」。
+/// 只显示一个值；没设过（通用与 [lookupLanguage] 的专用声音都没有）且当前查词语言下
+/// 查词不兜底时，另起一行说明查词的生效值，免得副标题写着「系统语音」而查词 ♪ 却是
+/// 「暂无发音」。
 String ttsFallbackVoiceSettingSummary({
   required PrefStore prefs,
   required String? lookupLanguage,
@@ -116,15 +132,17 @@ String ttsFallbackVoiceSettingSummary({
   required String? systemEngineName,
 }) {
   final String summary = miningTtsFallbackSummary(
-    choice: miningTtsFallbackVoiceOf(prefs, contentLanguage: lookupLanguage),
+    choice: miningTtsFallbackVoiceOf(prefs, contentLanguage: null),
     presets: presets,
     descriptorOf: descriptorOf,
     systemEngineName: systemEngineName,
   );
-  final bool lookupDiffers =
-      effectiveLookupTtsFallbackVoice(prefs, lookupLanguage: lookupLanguage) !=
-      miningTtsFallbackVoiceOf(prefs, contentLanguage: lookupLanguage);
-  return lookupDiffers
+  final bool lookupOffByDefault =
+      ttsFallbackVoiceOverrideOf(prefs, contentLanguage: lookupLanguage) ==
+          null &&
+      defaultLookupTtsFallbackVoiceFor(lookupLanguage).kind ==
+          MiningTtsFallbackKind.none;
+  return lookupOffByDefault
       ? '$summary\n${t.models_tts_fallback_lookup_default_off}'
       : summary;
 }
@@ -134,6 +152,7 @@ Future<MiningTtsFallbackVoice?> showMiningTtsFallbackVoicePicker(
   BuildContext context,
   TtsServices services, {
   required MiningTtsFallbackVoice current,
+  TtsVoiceUse use = TtsVoiceUse.word,
   String? languageLabel,
   bool inheritsGeneral = false,
   Future<void> Function()? onInherit,
@@ -151,7 +170,12 @@ Future<MiningTtsFallbackVoice?> showMiningTtsFallbackVoicePicker(
       final String? id = MiningTtsFallbackVoice.parse(wire).presetId;
       return id == null ? null : button(id);
     },
-    title: languageLabel ?? t.models_tts_fallback_voice,
+    title:
+        languageLabel ??
+        switch (use) {
+          TtsVoiceUse.word => t.models_tts_fallback_voice,
+          TtsVoiceUse.sentence => t.models_tts_sentence_voice,
+        },
     icon: FushiIcons.voice,
     selected: inheritsGeneral ? '#inherit' : current.wire,
     options: <FushiChoiceOption<String>>[
@@ -161,6 +185,7 @@ Future<MiningTtsFallbackVoice?> showMiningTtsFallbackVoicePicker(
           label: t.models_tts_fallback_inherit,
         ),
       ...miningTtsFallbackChoiceOptions(
+        use: use,
         presets: presets,
         descriptorOf: (String id) => services.registry[id],
         systemEngineName: systemTtsEngineName(),

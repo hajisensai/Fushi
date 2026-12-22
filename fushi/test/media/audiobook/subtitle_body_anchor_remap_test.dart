@@ -63,6 +63,7 @@ Future<GeneratedBodyLayout> _layout(
     cues: cues,
     audioFiles: audioFiles,
     outputPath: path,
+    language: 'ja',
   );
   final EpubZipReader zip = EpubZipReader(File(path).readAsBytesSync());
   final List<String> chapters = <String>[];

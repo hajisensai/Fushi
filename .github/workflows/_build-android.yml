@@ -518,7 +518,7 @@ jobs:
       # <ver>/transforms 这类可从 modules-2 重算的派生产物。三个 workflow
       # （main / release / build-multiplatform）的 path + key 必须逐字相同，且此步
       # 之前不得 sed 改 build.gradle / settings.gradle —— 否则同一份内容会被存成
-      # 两条各 2.7 GB 的缓存。理由见 docs/agent/build.md 的「CI 缓存配额」，守卫见
+      # 两条各 2.7 GB 的缓存。理由见 docs/agent/ci.md 的「CI 缓存配额」，守卫见
       # fushi/test/build/workflow_cache_quota_guard_test.dart。
       # 只读（2026-09-30）：只有 release.yml 的 push 写 Gradle 缓存，见 workflow_cache_quota_guard_test。
       - name: Cache Gradle caches
@@ -537,7 +537,7 @@ jobs:
       # <ver>/transforms 这类可从 modules-2 重算的派生产物。三个 workflow
       # （main / release / build-multiplatform）的 path + key 必须逐字相同，且此步
       # 之前不得 sed 改 build.gradle / settings.gradle —— 否则同一份内容会被存成
-      # 两条各 2.7 GB 的缓存。理由见 docs/agent/build.md 的「CI 缓存配额」，守卫见
+      # 两条各 2.7 GB 的缓存。理由见 docs/agent/ci.md 的「CI 缓存配额」，守卫见
       # fushi/test/build/workflow_cache_quota_guard_test.dart。
       - name: Cache Gradle caches
         id: gradle_cache
@@ -765,7 +765,7 @@ jobs:
       # .so，省掉 libtorrent vcpkg 交叉编（~7 min）+ fushi_p2p cargo-ndk（~6 min）。
       # 2026-09-30 实测 run 36659762478：build job 28.0 min，这两步合计 13.0 min。
       # 仓库 10 GB 缓存配额约 1 小时换一轮，所以不用 actions/cache 存成品（理由见该 action
-      # 头注释与 docs/agent/build.md「CI 缓存配额」）。
+      # 头注释与 docs/agent/ci.md「CI 缓存配额」）。
       #
       # 名字 = 全部构建输入：源码树哈希（native/fushi_torrent/** 含 CMakeLists / vcpkg.json
       # 钉版 / overlay ports+triplets / 构建脚本；native/fushi_p2p/** 含 Cargo.lock / 构建脚本）

@@ -105,7 +105,8 @@ test('siteForHost：站点路由（含 amazon 各区域 + primevideo）', () => 
   assert.strictEqual(A.siteForHost('www.hulu.jp'), 'hulu-jp');
   assert.strictEqual(A.siteForHost('www.amazon.co.jp'), 'prime');
   assert.strictEqual(A.siteForHost('www.primevideo.com'), 'prime');
-  assert.strictEqual(A.siteForHost('www.bilibili.com'), null); // 大陆站 API 不同，未适配
+  assert.strictEqual(A.siteForHost('www.bilibili.com'), 'bilibili-com'); // 与国际站接口不同，单独一档
+  assert.strictEqual(A.siteForHost('notbilibili.com'), null);
   assert.strictEqual(A.siteForHost('www.hulu.com'), null);     // 美国站未适配
   assert.strictEqual(A.siteForHost('example.com'), null);
 });

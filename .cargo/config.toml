@@ -14,7 +14,7 @@
 #   - 不 strip：测试 panic 的回溯带函数名。
 #
 # 出包与 CI 不用它：build_* 脚本、CI 的 `cargo test --release --locked` 照旧走 release。推送前要不要再跑一遍
-# `--release` 见 docs/agent/build.md「Rust 本地开发循环」。
+# `--release` 见 docs/agent/native-libs.md「Rust 本地开发循环」。
 [profile.quick]
 inherits = "release"
 lto = "off"

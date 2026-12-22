@@ -95,6 +95,20 @@ void main() {
       expect(t.fontStyle, AiVisualizerFontStyle.sans);
     });
 
+    test('BUG-6312：animationIntensity 非字符串（数字 / 布尔 / 列表）不抛 TypeError 并取默认', () {
+      for (final Object bad in <Object>[3, true, const <Object?>[]]) {
+        final AiMusicVisualizerTheme t = sanitizeAiMusicVisualizerTheme(
+          _dual(intensity: bad),
+          source: _lyrics,
+        )!;
+        expect(
+          t.intensity,
+          LyricVisualizerIntensity.defaultIntensity,
+          reason: 'non-string animationIntensity ($bad) must default cleanly',
+        );
+      }
+    });
+
     test('背景亮度与模式不符换成兜底背景；对比度不够的正文 / 次要 / 强调被换掉', () {
       final AiMusicVisualizerTheme t = sanitizeAiMusicVisualizerTheme(
         _dual(

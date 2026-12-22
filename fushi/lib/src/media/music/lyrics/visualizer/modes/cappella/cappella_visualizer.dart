@@ -180,7 +180,7 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
     _cover.addListener(_coverChanged);
     _loadPacks();
     _scene = CappellaScene(_buildConfig());
-    _cover.load(widget.context.coverPath);
+    _cover.load(widget.context.cover);
     _ready = true;
   }
 
@@ -190,7 +190,7 @@ class _CappellaVisualizerState extends State<CappellaVisualizer> {
     _loadPacks();
     _scene.update(_buildConfig());
     _revision++;
-    _cover.load(widget.context.coverPath);
+    _cover.load(widget.context.cover);
   }
 
   @override

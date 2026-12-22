@@ -8,6 +8,8 @@ library;
 import 'dart:math' as math;
 
 import 'package:flutter/animation.dart' show Curves;
+import 'package:fushi_engine/media/music/music_cover_source.dart'
+    show MusicCoverSource, musicCoverSourceOrNull;
 
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_runtime.dart';
 import 'package:fushi/src/media/music/lyrics/visualizer/lyric_visualizer_theme.dart';
@@ -543,13 +545,16 @@ List<(double, double)> monetSweepMaskStops(
 // ---------------------------------------------------------------------------
 
 /// folia `portraitUrl`：自定义时用素材图（没有就回落封面）；封面时用封面（没有就回落素材图）。
-String? monetPortraitPath({
+///
+/// [cover] 是整份封面来源（含内嵌封面）：只看目录封面路径会把只有内嵌封面的歌当成没有封面，选了
+/// 「封面」却画出自定义图（反馈 ZlmDvCTNKQ）。[custom] 是素材文件路径。
+MusicCoverSource? monetPortraitSource({
   required String source,
-  required String? cover,
+  required MusicCoverSource? cover,
   required String? custom,
 }) {
-  final String? c = (cover?.isEmpty ?? true) ? null : cover;
-  return source == 'custom' ? (custom ?? c) : (c ?? custom);
+  final MusicCoverSource? pack = musicCoverSourceOrNull(coverPath: custom);
+  return source == 'custom' ? (pack ?? cover) : (cover ?? pack);
 }
 
 const List<double> _shakeY = <double>[0, -18, 0, 18, 0];

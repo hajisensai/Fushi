@@ -21,6 +21,7 @@ import 'package:fushi/src/anki/anki_view_model.dart'
     show ankiRepositoryChainLabel, ankiRepositoryProvider;
 import 'package:fushi/src/anki/mining_chain.dart';
 import 'package:fushi/src/anki/mining_loudness.dart';
+import 'package:fushi/src/anki/mining_sentence_tts_repository.dart';
 import 'package:fushi/src/anki/mining_destination_choice_anki_repository.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mine_store.dart';
 import 'package:fushi/src/anki/pending_mining/pending_mining_anki_repository.dart';
@@ -642,8 +643,11 @@ void main() {
 
     /// 已选目标只经过一次音频预处理，再进入目标层。
     Type destinationLayer(BaseAnkiRepository repo) {
-      expect(repo, isA<MiningLoudnessRepository>());
-      return (repo as MiningLoudnessRepository).inner.runtimeType;
+      expect(repo, isA<MiningSentenceTtsRepository>());
+      final BaseAnkiRepository leveled =
+          (repo as MiningSentenceTtsRepository).inner;
+      expect(leveled, isA<MiningLoudnessRepository>());
+      return (leveled as MiningLoudnessRepository).inner.runtimeType;
     }
 
     late ProviderContainer c;

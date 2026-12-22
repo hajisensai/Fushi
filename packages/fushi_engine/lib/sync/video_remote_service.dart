@@ -182,7 +182,8 @@ const Set<String> videoRemoteOperations = <String>{
 ///   [videoRemoteCapabilitySeekStep]): a relative seek by the computer's own
 ///   configured step (its keyboard short / long seek), so the computer stays
 ///   the single source of the step length. The snapshot carries the lengths
-///   as `seekSeconds` / `longSeekSeconds` (int seconds) for the phone's labels.
+///   as `seekSeconds` / `longSeekSeconds` (seconds; int when
+///   whole, up to 3 decimals otherwise) for the phone's labels.
 ///   A phone talking to a host without the capability falls back to an
 ///   absolute `seek` by its own fixed step.
 ///

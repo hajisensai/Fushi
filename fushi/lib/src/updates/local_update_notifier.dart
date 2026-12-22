@@ -20,6 +20,7 @@ import 'package:fushi_engine/foundation/engine_paths.dart'
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/updates/update_notifier.dart';
+import 'package:fushi/src/utils/misc/error_log_service.dart';
 
 /// Android 通知渠道。渠道 id 一旦发布就**不能改**——改了等于建一个新渠道，用户
 /// 在系统设置里对旧渠道做的静音/重要性调整全部失效。
@@ -152,13 +153,20 @@ class LocalUpdateNotifier implements UpdateNotifier {
     if (!isSupportedPlatform) return false;
     try {
       _ready = await _initialise();
+      if (!_ready) {
+        ErrorLogService.instance.logDiagnostic(
+          'LocalUpdateNotifier.initialise',
+          'plugin reported failure; system notifications disabled for this '
+              'session',
+        );
+      }
     } on Object catch (error) {
       // 初始化失败（缺渠道权限、Windows 未注册 AUMID、Linux 无 D-Bus 通知服务）
       // 只降级成「不发通知」。更新事件照常投递、红点照常出——把提醒功能整个连坐
       // 掉才是真正的 bug。
-      debugPrint(
-        'LocalUpdateNotifier: initialise failed, falling back to '
-        'in-app only. $error',
+      ErrorLogService.instance.logDiagnostic(
+        'LocalUpdateNotifier.initialise',
+        error,
       );
       _ready = false;
     }
@@ -187,7 +195,11 @@ class LocalUpdateNotifier implements UpdateNotifier {
   }
 
   Future<bool> _initialise() async {
-    final bool? initialised = await _plugin.initialize(
+    // Darwin 的 initialize 顺带走一遍权限申请，返回的是**授权结果**而不是「初始化成
+    // 没成」：下面三个权限参数全 false 时它不弹框、直接回 false（iOS / macOS 插件的
+    // requestPermissionsImpl）。所以 Apple 上不抛异常即就绪，授权只看
+    // [hasPermission] / [requestPermission]（BUG-6297）。
+    final bool? result = await _plugin.initialize(
       settings: InitializationSettings(
         android: const AndroidInitializationSettings(
           kAndroidNotificationSmallIcon,
@@ -212,7 +224,13 @@ class LocalUpdateNotifier implements UpdateNotifier {
       ),
       onDidReceiveNotificationResponse: _dispatch,
     );
-    return initialised != false;
+    return switch (defaultTargetPlatform) {
+      TargetPlatform.iOS || TargetPlatform.macOS => true,
+      TargetPlatform.android ||
+      TargetPlatform.linux ||
+      TargetPlatform.windows ||
+      TargetPlatform.fuchsia => result != false,
+    };
   }
 
   void _dispatch(NotificationResponse response) {
@@ -260,7 +278,10 @@ class LocalUpdateNotifier implements UpdateNotifier {
           return true;
       }
     } on Object catch (error) {
-      debugPrint('LocalUpdateNotifier: permission query failed. $error');
+      ErrorLogService.instance.logDiagnostic(
+        'LocalUpdateNotifier.hasPermission',
+        error,
+      );
       return false;
     }
   }
@@ -305,7 +326,10 @@ class LocalUpdateNotifier implements UpdateNotifier {
           return true;
       }
     } on Object catch (error) {
-      debugPrint('LocalUpdateNotifier: permission request failed. $error');
+      ErrorLogService.instance.logDiagnostic(
+        'LocalUpdateNotifier.requestPermission',
+        error,
+      );
       return false;
     }
   }

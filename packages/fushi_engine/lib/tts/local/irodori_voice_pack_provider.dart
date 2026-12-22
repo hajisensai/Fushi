@@ -1,6 +1,6 @@
 /// 把声音包接进现有的「预设 → 引擎」管线：每个声音包的每组参考音频是一份虚拟预设
 /// （id 就是声音 id `pack:<packId>/<group>`，见 `irodori_voice_pack.dart`），引擎实例
-/// 把单句交给批处理 worker（一句一个任务）。小说制作台、单句重生成、试听都按普通预设
+/// 按需提交批量任务。小说制作和补录通过 [IrodoriRenderWindow] 合批，单句重生成、试听
 /// 走缓存与调度，不另写一条路径；整卷批量合成直接用 [IrodoriBatchWorker.run]。
 ///
 /// 这个描述符**不进** `TtsProviderRegistry`（那里的引擎会出现在「添加声音」列表里，
@@ -9,6 +9,11 @@ library;
 
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:fushi_engine/tts/tts_audio_cache.dart';
+import 'package:fushi_engine/tts/tts_reject_split.dart';
+import 'package:fushi_engine/tts/tts_silence.dart';
 
 import 'package:fushi_engine/tts/local/irodori_batch_worker.dart';
 import 'package:fushi_engine/tts/local/irodori_local_engine.dart';
@@ -287,35 +292,168 @@ class _IrodoriVoicePackProvider extends TtsProvider
       IrodoriBatchJob(id: 'single-${_seq++}', items: <IrodoriBatchItem>[item]),
       cancel: cancel,
     );
-    if (r.cancelled || cancel.isCancelled) {
-      throw const TtsFailure(TtsFailureCode.cancelled);
-    }
-    final IrodoriBatchFailure? failure = r.failure;
-    if (failure != null) {
-      throw switch (failure) {
-        IrodoriBatchFailure.notInstalled => const TtsFailure(
-          TtsFailureCode.notConfigured,
-          'notInstalled',
-        ),
-        // 进程中途退出：下一次会重新拉起，值得重试。
-        IrodoriBatchFailure.exited => const TtsFailure(
-          TtsFailureCode.serverError,
-          'exited',
-        ),
-        // 起不来 / 加载失败 / 协议不对：重试也一样，不让重试循环反复拉起 13 GB 模型。
-        _ => TtsFailure.withRetry(
-          TtsFailureCode.serverError,
-          detail: failure.name,
-          transient: false,
-        ),
-      };
-    }
-    final IrodoriBatchLineResult? line = r.lines['single'];
-    if (line == null || !line.ok || line.outputPath == null) {
-      // 异常原文只进 worker 日志尾（可能带文本片段），这里只给错误码。
-      throw const TtsFailure(TtsFailureCode.rejected);
-    }
-    await File(line.outputPath!).rename(outputPath);
-    return const TtsResult(format: TtsAudioFormat.wav);
+    return _publish(r, 'single', outputPath, cancel);
   }
 }
+
+Future<TtsResult> _publish(
+  IrodoriBatchResult r,
+  String id,
+  String outputPath,
+  TtsCancelToken cancel,
+) async {
+  if (r.cancelled || cancel.isCancelled) {
+    throw const TtsFailure(TtsFailureCode.cancelled);
+  }
+  final IrodoriBatchFailure? failure = r.failure;
+  if (failure != null && r.lines[id]?.ok != true) {
+    throw irodoriBatchFailureAsTts(failure);
+  }
+  final IrodoriBatchLineResult? line = r.lines[id];
+  if (line == null || !line.ok || line.outputPath == null) {
+    // 异常原文只进 worker 日志尾（可能带文本片段），这里只给错误码。
+    throw const TtsFailure(TtsFailureCode.rejected);
+  }
+  await File(line.outputPath!).rename(outputPath);
+  return const TtsResult(format: TtsAudioFormat.wav);
+}
+
+/// 已按声音、文本和演出计算过缓存键的制作请求。
+typedef IrodoriRenderLine = ({
+  String key,
+  TtsProvider provider,
+  String text,
+  TtsDirection direction,
+});
+
+/// 每个顺序消费的制作队列持有一个窗口。只在缓存未命中时启动下一批，
+/// 不占用额外的并发闸门。临时结果仍逐句经过原来的拒收拆句、缓存校验和记账。
+class IrodoriRenderWindow {
+  IrodoriRenderWindow(this.cache);
+
+  final TtsAudioCache cache;
+  static const int capacity = 64;
+  Directory? _scratch;
+  final Map<String, IrodoriBatchResult> _pending = {};
+
+  /// 进程中途退出、没拿到成品的句子：改为逐句单独合成。让进程崩掉的往往只是其中
+  /// 一句，照原样再合批会带着它反复崩，把同窗口的好句子也拖成失败。
+  final Set<String> _isolated = {};
+
+  Future<void> close() async {
+    _pending.clear();
+    _isolated.clear();
+    final Directory? scratch = _scratch;
+    _scratch = null;
+    if (scratch != null) await cache.releaseBatchScratch(scratch);
+  }
+
+  Future<TtsResult> synthesize(
+    IrodoriRenderLine line, {
+    required String outputPath,
+    required TtsCancelToken cancel,
+    required Iterable<IrodoriRenderLine> Function() following,
+  }) async {
+    final TtsProvider provider = line.provider;
+    Future<TtsResult> firstAttempt() async {
+      cancel.throwIfCancelled();
+      if (!_pending.containsKey(line.key) && !_isolated.contains(line.key)) {
+        await close();
+        await _prepare(line, following(), cancel);
+      }
+      if (_isolated.contains(line.key)) {
+        return synthesizeWithDirection(
+          provider,
+          line.text,
+          outputPath: outputPath,
+          cancel: cancel,
+          direction: line.direction,
+        );
+      }
+      final IrodoriBatchResult? result = _pending.remove(line.key);
+      if (result == null) throw const TtsFailure(TtsFailureCode.notConfigured);
+      return _publish(result, line.key, outputPath, cancel);
+    }
+
+    return ttsSynthesizeSplittingOnReject(
+      provider,
+      line.text,
+      outputPath: outputPath,
+      cancel: cancel,
+      direction: line.direction,
+      firstAttempt: provider is _IrodoriVoicePackProvider ? firstAttempt : null,
+    );
+  }
+
+  Future<void> _prepare(
+    IrodoriRenderLine first,
+    Iterable<IrodoriRenderLine> following,
+    TtsCancelToken cancel,
+  ) async {
+    final TtsProvider provider = first.provider;
+    if (provider is! _IrodoriVoicePackProvider) return;
+    final Directory scratch = _scratch = await cache.createBatchScratch();
+    final List<IrodoriBatchItem> items = [];
+    final Set<String> seen = {};
+    Future<void> add(IrodoriRenderLine line) async {
+      cancel.throwIfCancelled();
+      final TtsProvider current = line.provider;
+      if (current is! _IrodoriVoicePackProvider ||
+          !identical(current._worker, provider._worker) ||
+          !seen.add(line.key) ||
+          ttsTextIsSilent(line.text)) {
+        return;
+      }
+      if (line.key != first.key && await cache.lookup(line.key) != null) return;
+      final IrodoriBatchItem? base = irodoriBatchItemFromPreset(
+        current._preset,
+        id: line.key,
+        text: line.text,
+        outputPath: p.join(scratch.path, '${items.length}.wav'),
+      );
+      if (base != null) items.add(irodoriDirectedItem(base, line.direction));
+    }
+
+    await add(first);
+    if (items.isEmpty) return;
+    for (final IrodoriRenderLine line in following.take(capacity - 1)) {
+      await add(line);
+    }
+    final IrodoriBatchResult result = await provider._worker.run(
+      IrodoriBatchJob(id: p.basename(scratch.path), items: items),
+      cancel: cancel,
+    );
+    final bool exited = result.failure == IrodoriBatchFailure.exited;
+    for (final IrodoriBatchItem item in items) {
+      if (exited && result.lines[item.id]?.ok != true) {
+        _isolated.add(item.id);
+      } else {
+        _pending[item.id] = result;
+      }
+    }
+  }
+}
+
+/// worker 层面的失败 → 合成失败。声音包逐句合成与漫画整批预合成共用这一份映射（纯
+/// 函数，测试直接调）。
+TtsFailure irodoriBatchFailureAsTts(IrodoriBatchFailure failure) =>
+    switch (failure) {
+      IrodoriBatchFailure.notInstalled => const TtsFailure(
+        TtsFailureCode.notConfigured,
+        'notInstalled',
+      ),
+      // 进程中途退出：下一次会重新拉起，值得重试。
+      IrodoriBatchFailure.exited => const TtsFailure(
+        TtsFailureCode.serverError,
+        'exited',
+      ),
+      // 一直没就绪（起不来 / 加载失败 / 协议不对 / 等不到）：每一句都一样，任务停下
+      // （不让重试循环反复拉起 13 GB 模型，也不把每一句写成静音占位，BUG-6286）。
+      IrodoriBatchFailure.spawnFailed ||
+      IrodoriBatchFailure.loadFailed ||
+      IrodoriBatchFailure.protocolMismatch ||
+      IrodoriBatchFailure.timeout => TtsFailure(
+        TtsFailureCode.localServiceUnavailable,
+        failure.name,
+      ),
+    };

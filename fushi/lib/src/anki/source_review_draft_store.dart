@@ -416,6 +416,8 @@ class SourceReviewDraftStore {
         'documentTitle': context.documentTitle,
         'coverPath': context.coverPath,
         'sentenceAudioPath': context.sentenceAudioPath,
+        if (context.originalSentenceAudioMissed)
+          'originalSentenceAudioMissed': true,
         // 同步视频卡（画面与例句声音是同一个 MP4）：丢了这个位，回看落卡会按普通卡
         // 把同一视频当 Picture 与 SentenceAudio 各传一份、自动播放两次。
         'synchronizedVideo': context.synchronizedVideo,
@@ -447,6 +449,7 @@ class SourceReviewDraftStore {
       documentTitle: json['documentTitle'] as String?,
       coverPath: json['coverPath'] as String?,
       sentenceAudioPath: json['sentenceAudioPath'] as String?,
+      originalSentenceAudioMissed: json['originalSentenceAudioMissed'] == true,
       synchronizedVideo: json['synchronizedVideo'] == true,
       sentenceOffset: json['sentenceOffset'] as int?,
       source: json['source'] == null

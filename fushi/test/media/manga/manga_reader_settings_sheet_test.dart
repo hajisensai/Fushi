@@ -445,6 +445,40 @@ void main() {
     expect(overrides, isEmpty);
   });
 
+  // 反馈 YFy_VDxXbL：「本作品停用」文字识别只在当前作品作用域给出、只写本书覆盖。
+  testWidgets('OCR can be turned off for this title only', (
+    WidgetTester tester,
+  ) async {
+    final List<Map<String, Object?>> overrides = <Map<String, Object?>>[];
+    await tester.pumpWidget(
+      host(
+        MangaReaderSettingsSheet(
+          globalDefaults: const MangaReaderPreferences(),
+          overrides: const <String, Object?>{},
+          onChanged: (Map<String, Object?> next) async => overrides.add(next),
+          onGlobalChanged: (Map<String, Object?> patch) async =>
+              fail('must not touch the global default'),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(tabLabel(3));
+    await tester.pumpAndSettle();
+    final Finder off = find.text('Off for this title');
+    await tester.scrollUntilVisible(off, 200, scrollable: tabScrollable(3));
+    await tester.pumpAndSettle();
+    await tester.tap(off);
+    await tester.pumpAndSettle();
+    expect(overrides, <Map<String, Object?>>[
+      <String, Object?>{'ocrTrigger': 'off'},
+    ]);
+
+    await tester.tap(find.text('Global'));
+    await tester.pumpAndSettle();
+    expect(find.text('OCR trigger'), findsOneWidget);
+    expect(off, findsNothing);
+  });
+
   // 反馈 lIoB_rGP7l：「保持屏幕常亮」在全局作用域下必须可改（它的全局值就是
   // 阅读器全局偏好 keep_screen_awake），不再显示「只能按作品设置」。
   testWidgets('keep-screen-on is editable in global scope', (

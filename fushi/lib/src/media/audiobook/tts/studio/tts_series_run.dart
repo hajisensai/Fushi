@@ -25,7 +25,11 @@ import 'package:fushi/src/media/audiobook/tts/studio/audio_production_host.dart'
 import 'package:fushi/src/media/manga/audio/manga_audio_annotate_tasks.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_render_service.dart';
 import 'package:fushi/src/media/manga/audio/manga_audio_volume_busy.dart'
-    show MangaVolumeBusyException, kMangaPackageImportingCode;
+    show
+        MangaVolumeBusy,
+        MangaVolumeBusyException,
+        kMangaPackageExportingCode,
+        kMangaPackageImportingCode;
 
 import 'package:fushi/src/media/audiobook/tts/studio/tts_cast_annotator.dart';
 import 'package:fushi/src/media/audiobook/tts/studio/tts_studio_service.dart';
@@ -259,9 +263,11 @@ class TtsSeriesRun extends ChangeNotifier {
         MangaAnnotateRequest.annotate(bookKey: bookKey, provider: provider),
         announce: false,
       );
-    } on MangaVolumeBusyException {
-      // 这一卷正被导出包的导入占着：记失败、跳过这一卷。
-      return kMangaPackageImportingCode;
+    } on MangaVolumeBusyException catch (e) {
+      // 这一卷正被导出包的导入或导出占着：记失败、跳过这一卷。
+      return e.busy == MangaVolumeBusy.exporting
+          ? kMangaPackageExportingCode
+          : kMangaPackageImportingCode;
     }
     _mangaTask = task;
     void onTask() {

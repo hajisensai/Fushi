@@ -276,6 +276,27 @@ String? remoteAudioTokenIdFromRef(String audioRef) {
   return (id == null || id.isEmpty) ? null : id;
 }
 
+/// 本机签发的取字节 URL。[choice]（用户选过的那条发音）也写进查询参数：制卡字段里
+/// 只有这条 URL，令牌过期后要靠它找回同一条发音，而不是退成默认源（反馈 JIzK04ifXB）。
+/// 跟着 URL 走，也就只会被签发它的宿主解读（下标是那台宿主的配置下标）。
+Uri remoteAudioFileUrl(
+  Uri requestedUri,
+  String id, {
+  WordAudioChoiceRef? choice,
+}) => requestedUri.replace(
+  path: '/api/lookup/audio/file',
+  queryParameters: <String, String>{'id': id, ...?choice?.toJson()},
+);
+
+/// 制卡字段 [fields] 里单词音频的请求：词条上下文来自字段，选过的发音来自本机签发的
+/// [audioRef]（见 [remoteAudioFileUrl]）。
+WordAudioRequest mineWordAudioRequest(
+  Map<Object?, Object?> fields,
+  String audioRef,
+) => WordAudioRequest.fromJson(fields).withChoice(
+  WordAudioChoiceRef.fromJson(Uri.tryParse(audioRef)?.queryParameters),
+);
+
 /// 把一次单词音频查询结果编成自包含的 `data:` URI（制卡侧 `AnkiAudioRef.dataUri`）。
 String remoteAudioLookupToDataUri(RemoteAudioLookup lookup) =>
     'data:${lookup.contentType};base64,${base64Encode(lookup.bytes)}';
@@ -295,7 +316,7 @@ Future<Map<String, dynamic>> resolveRemoteMineWordAudio(
   if (tokenId == null) return body;
   final String? durable = await wordAudio(
     tokenId,
-    WordAudioRequest.fromJson(rawFields),
+    mineWordAudioRequest(rawFields, audio),
   );
   if (durable == null || durable.isEmpty) return body;
   return <String, dynamic>{

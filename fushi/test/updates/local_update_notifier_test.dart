@@ -2,7 +2,8 @@ import 'dart:io' show Directory, File, Platform;
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, debugDefaultTargetPlatformOverride;
-import 'package:flutter/services.dart' show MethodCall, MethodChannel;
+import 'package:flutter/services.dart'
+    show MethodCall, MethodChannel, PlatformException;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 // BUG-2499 守卫要驱动插件内部的 image XML 序列化（未导出）；补丁没打上时这里
 // 直接暴露，胜过线上静默丢图。
@@ -118,6 +119,109 @@ void main() {
       );
       expect(await notifier.hasPermission(), isTrue);
     });
+  });
+
+  // 插件在 Darwin 上让 initialize 返回「授权结果」：三个权限参数全 false 时不弹框、
+  // 直接回 false。把它当成初始化失败，权限申请就永远发不出去。
+  group('BUG-6297：Apple 上 initialize 回 false 不是初始化失败', () {
+    const MethodChannel channel = MethodChannel(
+      'dexterous.com/flutter/local_notifications',
+    );
+    late List<MethodCall> calls;
+    late bool authorised;
+    late bool initialiseThrows;
+
+    void install(TargetPlatform platform) {
+      calls = <MethodCall>[];
+      authorised = false;
+      initialiseThrows = false;
+      debugDefaultTargetPlatformOverride = platform;
+      if (platform == TargetPlatform.iOS) {
+        IOSFlutterLocalNotificationsPlugin.registerWith();
+      } else {
+        MacOSFlutterLocalNotificationsPlugin.registerWith();
+      }
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (MethodCall call) async {
+            calls.add(call);
+            final Map<Object?, Object?> args = call.arguments is Map
+                ? call.arguments as Map<Object?, Object?>
+                : const <Object?, Object?>{};
+            switch (call.method) {
+              case 'initialize':
+                if (initialiseThrows) throw PlatformException(code: 'boom');
+                // 与原生 requestPermissionsImpl 同口径：一项都没要 → false。
+                return args['requestAlertPermission'] == true ||
+                    args['requestSoundPermission'] == true ||
+                    args['requestBadgePermission'] == true;
+              case 'requestPermissions':
+                return authorised = true;
+              case 'checkPermissions':
+                return <String, Object?>{
+                  'isEnabled': authorised,
+                  'isAlertEnabled': authorised,
+                  'isBadgeEnabled': authorised,
+                  'isSoundEnabled': false,
+                  'isProvisionalEnabled': false,
+                  'isCriticalEnabled': false,
+                };
+              default:
+                return null;
+            }
+          });
+    }
+
+    tearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    Iterable<String> methods() => calls.map((MethodCall c) => c.method);
+
+    for (final TargetPlatform platform in <TargetPlatform>[
+      TargetPlatform.iOS,
+      TargetPlatform.macOS,
+    ]) {
+      test('${platform.name}：就绪不等于授权，用户打开开关才真的申请', () async {
+        install(platform);
+        final LocalUpdateNotifier notifier = LocalUpdateNotifier(
+          appName: 'Fushi',
+          windowsIconPath: 'unused',
+        );
+        expect(await notifier.ensureReady(), isTrue);
+        expect(await notifier.hasPermission(), isFalse);
+        expect(
+          methods(),
+          isNot(contains('requestPermissions')),
+          reason: '初始化与查询都不弹系统框（BUG-2498）',
+        );
+
+        expect(await notifier.requestPermission(), isTrue);
+        final MethodCall request = calls.singleWhere(
+          (MethodCall c) => c.method == 'requestPermissions',
+        );
+        expect((request.arguments as Map<Object?, Object?>)['alert'], isTrue);
+        expect(await notifier.hasPermission(), isTrue);
+
+        await notifier.notify(
+          const UpdateNotification(id: 1, title: 'x', body: 'y'),
+        );
+        expect(methods(), contains('show'));
+      });
+
+      test('${platform.name}：initialize 抛异常才是初始化失败', () async {
+        install(platform);
+        initialiseThrows = true;
+        final LocalUpdateNotifier notifier = LocalUpdateNotifier(
+          appName: 'Fushi',
+          windowsIconPath: 'unused',
+        );
+        expect(await notifier.ensureReady(), isFalse);
+        expect(await notifier.requestPermission(), isFalse);
+        expect(methods(), isNot(contains('requestPermissions')));
+      });
+    }
   });
 
   group('decodeNotificationResponse', () {

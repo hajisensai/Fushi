@@ -546,7 +546,7 @@ GEMM 路径，2026-11-26 起也走逐行，见「跨平台逐位一致」），�
 ```sh
 bash native/fushi_rwkv/fetch_model.sh          # 或 powershell -File native/fushi_rwkv/fetch_model.ps1
 cargo test --release --manifest-path native/fushi_rwkv/Cargo.toml
-# 开发循环（不做 fat LTO、增量编译；docs/agent/build.md「Rust 本地开发循环」），按需加 --lib / --test <名> 与过滤：
+# 开发循环（不做 fat LTO、增量编译；docs/agent/native-libs.md「Rust 本地开发循环」），按需加 --lib / --test <名> 与过滤：
 cargo test --profile quick --manifest-path native/fushi_rwkv/Cargo.toml
 ```
 

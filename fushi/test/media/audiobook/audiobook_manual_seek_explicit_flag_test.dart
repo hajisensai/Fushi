@@ -86,6 +86,18 @@ void main() {
           <AudioCue>[_cue(0), _cue(1000), _cue(2000)],
         );
         int serial = controller.playbackJumpSerial;
+        // 序号的契约是「两次观测之间变没变」（`isContinuousLyricsPlayback`），不是
+        // 精确计数：手动 seek 在意图处（onManualSeek）与下发处（onSeekIssued）各登记
+        // 一次。这里的播放器从没载入过平台，BUG-4966 之前这些手动 seek 被时长守卫丢掉、
+        // 只剩意图那一次，旧断言的「恰好 +1」靠的正是那个 bug。
+        void expectJumped(String reason) {
+          expect(
+            controller.playbackJumpSerial,
+            greaterThan(serial),
+            reason: reason,
+          );
+          serial = controller.playbackJumpSerial;
+        }
 
         controller.debugUpdateCueForPosition(1000);
         controller.debugUpdateCueForPosition(1500);
@@ -95,16 +107,19 @@ void main() {
           controller.chapterCuesSnapshot[2],
           revealReader: true,
         );
-        expect(controller.playbackJumpSerial, ++serial, reason: '显式跳句');
+        expectJumped('显式跳句');
 
         await controller.seekMs(2500);
-        expect(controller.playbackJumpSerial, ++serial, reason: '拖进度条');
+        expectJumped('拖进度条');
 
         await controller.seekRelative(-1);
-        expect(controller.playbackJumpSerial, ++serial, reason: '±10 秒步进');
+        expectJumped('±10 秒步进');
 
         await controller.seekGlobalMs(500);
-        expect(controller.playbackJumpSerial, ++serial, reason: '整书进度条');
+        expectJumped('整书进度条');
+
+        controller.debugUpdateCueForPosition(600);
+        expect(controller.playbackJumpSerial, serial, reason: '跳转后顺着播仍不是跳转');
 
         controller.dispose();
       },

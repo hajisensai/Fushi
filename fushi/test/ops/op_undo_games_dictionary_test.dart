@@ -1,10 +1,12 @@
 import 'dart:io';
 
 import 'package:drift/native.dart';
-import 'package:fushi_core/fushi_core.dart' show FushiDatabase;
+import 'package:fushi_core/fushi_core.dart'
+    show FushiDatabase, ItemImageRow, MediaImageKind, MediaKind, rootRegistry;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:fushi_engine/media/item_scrape/item_scrape_store.dart';
 import 'package:fushi/src/mining/gal_hook_session_controller.dart';
 import 'package:fushi/src/mining/gal_ocr_line_source.dart';
 import 'package:fushi/src/mining/galgame_audio_encode.dart';
@@ -38,18 +40,46 @@ import '../helpers/memory_prefs.dart';
 // ── 假 app：游戏仓储 + 词典仓库 ─────────────────────────────────────────────
 
 class _TestAppModel extends AppModel {
-  _TestAppModel() : super(testPlatformServices()) {
+  _TestAppModel({Directory? workDir})
+    : _workDir = workDir,
+      super(testPlatformServices()) {
     wirePreferencesForTesting(fixedTestPrefs());
   }
+
+  final Directory? _workDir;
 
   @override
   final FushiDatabase database = FushiDatabase.forTesting(
     NativeDatabase.memory(),
   );
-  late final GalgameRepository repo = GalgameRepository(database);
+  late final GalgameRepository repo = GalgameRepository(
+    database,
+    itemImagesDirectory: _workDir == null
+        ? null
+        : Directory('${_workDir.path}/item_images'),
+    itemImageDownload: _workDir == null
+        ? null
+        : (String url) async {
+            final int seed =
+                int.tryParse(RegExp(r'\d+').stringMatch(url) ?? '') ?? 17;
+            final File f =
+                File(
+                  '${_workDir.path}/dl_${DateTime.now().microsecondsSinceEpoch}.jpg',
+                )..writeAsBytesSync(<int>[
+                  0xFF,
+                  0xD8,
+                  0xFF,
+                  0xE0,
+                  ...List<int>.filled(16, seed & 0xFF),
+                  0xFF,
+                  0xD9,
+                ]);
+            return f;
+          },
+  );
 
   @override
-  Directory get thumbnailsDirectory => Directory.systemTemp;
+  Directory get thumbnailsDirectory => _workDir ?? Directory.systemTemp;
 
   /// 词典仓库的「已提交」状态；读出去的一律是拷贝（与真仓库同纪律）。
   final List<Dictionary> stored = <Dictionary>[];
@@ -311,6 +341,7 @@ class _GameHost implements GameCtlHost {
   GalLookupSurfaceMode? attachedMode = GalLookupSurfaceMode.auto;
 
   bool editAfterScrape = false;
+  String? scrapeBackdropUrl;
 
   @override
   Future<bool> applyScrape(
@@ -331,6 +362,14 @@ class _GameHost implements GameCtlHost {
           journal: journal,
         );
     await save('first', journal: journal);
+    if (scrapeBackdropUrl case final String url) {
+      await repo.applyScrapedBackdrop(
+        gameId,
+        url,
+        replaceExisting: replaceExistingCover,
+        journal: journal,
+      );
+    }
     if (editAfterScrape) await save('manual');
     return true;
   }
@@ -501,7 +540,13 @@ void main() {
 
   setUp(() async {
     gameOpsPlatformSupported = () => true;
-    app = _TestAppModel();
+    final Directory workDir = Directory.systemTemp.createTempSync(
+      'fushi_game_undo_',
+    );
+    addTearDown(() {
+      if (workDir.existsSync()) workDir.deleteSync(recursive: true);
+    });
+    app = _TestAppModel(workDir: workDir);
     addTearDown(app.database.close);
     await app.repo.addAll(<GalgameEntry>[
       GalgameEntry(
@@ -647,6 +692,71 @@ void main() {
       expect(
         (await app.repo.sourcesOf('g1')).single.dataJson,
         contains('manual'),
+      );
+    });
+
+    test('BUG-6325：game.scrape.apply 撤销恢复被替换的游戏横版背景并清除新增横版背景', () async {
+      final ItemScrapeStore itemStore = ItemScrapeStore(
+        app.database,
+        imagesDirectory: app.repo.itemImagesDirectory,
+      );
+      final ItemScrapeKey gameKey = ItemScrapeKey(MediaKind.game, 'g1');
+      final File oldBanner = File('${app.thumbnailsDirectory.path}/old_bg.jpg')
+        ..writeAsBytesSync(<int>[
+          0xFF,
+          0xD8,
+          0xFF,
+          0xE0,
+          ...List<int>.filled(16, 12),
+          0xFF,
+          0xD9,
+        ]);
+      await itemStore.writeScrapedImageFromFile(
+        gameKey,
+        MediaImageKind.backdrop,
+        oldBanner,
+        sourceUrl: 'https://img/orig_12.jpg',
+      );
+
+      // 替换已有横幅 → 撤销恢复原横幅。
+      host.scrapeBackdropUrl = 'https://img/scraped_55.jpg';
+      final OpUndoRecord replaced = await run(
+        'game.scrape.apply',
+        <String, Object?>{'id': 'g1', 'candidate': 'vndb:v1'},
+      );
+      expect(
+        (await itemStore.firstImage(
+          gameKey,
+          MediaImageKind.backdrop,
+        ))?.sourceUrl,
+        'https://img/scraped_55.jpg',
+      );
+      expect(await undo('game.scrape.apply', replaced), OpUndoStatus.done);
+      final ItemImageRow? restored = await itemStore.firstImage(
+        gameKey,
+        MediaImageKind.backdrop,
+      );
+      expect(restored?.sourceUrl, 'https://img/orig_12.jpg');
+      expect(
+        File(rootRegistry.resolve(restored!.path)).readAsBytesSync(),
+        oldBanner.readAsBytesSync(),
+      );
+
+      // 原无横幅 → 新增横幅 → 撤销清除横幅。
+      await itemStore.clearUserImage(gameKey, MediaImageKind.backdrop);
+      host.scrapeBackdropUrl = 'https://img/scraped_66.jpg';
+      final OpUndoRecord added = await run(
+        'game.scrape.apply',
+        <String, Object?>{'id': 'g1', 'candidate': 'vndb:v2'},
+      );
+      expect(
+        await itemStore.firstImage(gameKey, MediaImageKind.backdrop),
+        isNotNull,
+      );
+      expect(await undo('game.scrape.apply', added), OpUndoStatus.done);
+      expect(
+        await itemStore.firstImage(gameKey, MediaImageKind.backdrop),
+        isNull,
       );
     });
 

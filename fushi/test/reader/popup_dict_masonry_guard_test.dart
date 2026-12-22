@@ -114,16 +114,16 @@ void main() {
     );
   });
 
-  test('masonry 用绝对定位 + translate 摆放，容器撑到最高列高度', () {
+  test('masonry 用绝对定位 + left / top 摆放，容器撑到最高列高度', () {
     expect(
       RegExp(r"position\s*=\s*'absolute'").hasMatch(js),
       isTrue,
       reason: '卡片绝对定位脱离行对齐流',
     );
     expect(
-      RegExp(r'transform\s*=\s*`translate\(').hasMatch(js),
+      js.contains(r"setStyleIfChanged(item, 'top', `${heights[c]}px`)"),
       isTrue,
-      reason: '用 transform: translate(x, y) 摆到目标列/行位置',
+      reason: '用布局坐标 left / top 摆到目标列/行位置（粘顶标题不看 transform）',
     );
     expect(
       RegExp(r'Math\.max\(\.\.\.heights\)').hasMatch(js),

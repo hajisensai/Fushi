@@ -263,4 +263,24 @@ void main() {
       expect(find.byType(TextField), findsWidgets);
     },
   );
+
+  testWidgets('BUG-6298：键盘弹起时保存键在键盘上沿以上', (WidgetTester tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    createCss(tmpDir, 'a.css', 'aaa');
+    seedEpubManifest(tmpDir, ['a.css']);
+    await pumpEditor(tester, tmpDir.path);
+
+    tester.view.viewInsets = const FakeViewPadding(bottom: 336);
+    await tester.pumpAndSettle();
+    final Rect save = tester.getRect(find.text(t.book_css_editor_save));
+    expect(save.bottom, lessThan(844 - 336));
+    expect(
+      tester.getRect(find.byType(TextField).first).height,
+      greaterThan(100),
+      reason: '输入区仍留得下',
+    );
+    expect(tester.takeException(), isNull);
+  });
 }

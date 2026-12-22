@@ -271,7 +271,7 @@ void main() {
         expect(
           RegExp(
             r"callHandler\(\s*'openAdvancedMining',\s*"
-            r"\{ entryIndex: idx, matched: matched, expression: expression, reading: reading \|\| '', wordAudio: wordAudioRequestOf\(entry\) \}\)",
+            r"\{ entryIndex: idx, matched: matched, expression: expression, reading: reading \|\| '', wordAudio: wordAudioRequestWithChoice\(wordAudio, selectedWordAudio\.get\(audioCacheKey\(wordAudio\)\)\) \}\)",
           ).hasMatch(js),
           isTrue,
           reason:

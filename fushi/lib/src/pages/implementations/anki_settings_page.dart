@@ -63,6 +63,8 @@ import 'package:fushi/src/pages/implementations/srs/srs_card_appearance_page.dar
     show openSrsCardAppearancePage;
 import 'package:fushi/src/pages/implementations/srs/srs_note_type_editor_page.dart';
 import 'package:fushi_engine/srs/srs_mining_target.dart';
+import 'package:fushi/src/srs/srs_mining_target_blocked.dart'
+    show srsMiningTargetBlockedNotice;
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi_failures/fushi_failures.dart'
     show NativeLibraryUnavailableError;
@@ -675,7 +677,22 @@ class _AnkiSettingsBodyState extends ConsumerState<AnkiSettingsBody>
       srsMiningChoicesProvider,
     );
     final SrsMiningChoices? choices = async.valueOrNull;
-    if (choices == null) return const <Widget>[];
+    if (choices == null) {
+      // BUG-6276：复习库在换代途中时牌组 / 笔记类型读不出来，说清楚原因并给「打开复习」，
+      // 而不是让这几行静默消失。
+      final Widget? blocked = srsMiningTargetBlockedNotice(async);
+      final FushiSpacingTokens spacing = FushiDesignTokens.of(context).spacing;
+      return <Widget>[
+        if (blocked != null)
+          Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: spacing.rowHorizontal,
+              vertical: spacing.rowVertical,
+            ),
+            child: blocked,
+          ),
+      ];
+    }
     final SrsResolvedMiningDestination resolved = choices.resolved;
     final SrsNoteTypeView? noteType = resolved.noteType;
     final String selectedTypeId = noteType?.id ?? choices.lapisNoteTypeId;

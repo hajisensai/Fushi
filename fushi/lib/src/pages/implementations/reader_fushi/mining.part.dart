@@ -295,6 +295,8 @@ extension _ReaderMining on _ReaderFushiPageState {
       documentTitle: displayDocumentTitle,
       coverPath: coverPath,
       sentenceAudioPath: sentenceAudioPath,
+      originalSentenceAudioMissed:
+          sentenceAudioPath == null && (audioFiles?.isNotEmpty ?? false),
       sentenceOffset: snapshotSentenceOffset,
       sentenceFurigana: ruby.furigana,
       sentenceReading: ruby.reading,

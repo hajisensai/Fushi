@@ -14,6 +14,8 @@
   "lookup_after_mining_manga": "만화에서 카드 생성 후",
   "lookup_after_mining_music": "음악에서 카드 생성 후",
   "lookup_after_mining_video": "동영상에서 카드 생성 후",
+  "lookup_audio_duck_others": "학습 음성 재생 중 다른 오디오 줄이기",
+  "lookup_audio_duck_others_hint": "단어 발음이나 복습 카드 오디오가 재생되는 동안 다른 앱의 소리를 줄였다가 되돌립니다. Fushi에서 오디오북, 동영상, 음악을 재생 중일 때는 적용되지 않습니다.",
   "lookup_audio_volume": "단어 찾기 음량",
   "lookup_block_capture": "화면 캡처 차단",
   "lookup_block_capture_hint": "검색 및 클립보드 팝업 창을 스크린샷, 화면 녹화, 라이브 스트리밍에서 제외합니다 (Windows / macOS). 스크린샷, 녹화, 스트리밍에서 검색 팝업을 캡처하려면 이 옵션을 끄세요.",
@@ -36,6 +38,7 @@
   "lookup_hover_leave_resume_hint": "마우스오버 검색 후 포인터를 자막과 검색 창에서 벗어나게 하면 창이 닫히고 재생이 재개됩니다",
   "lookup_idle_hint": "위에 입력하거나, 클립보드에서 붙여넣거나, 최근 단어를 고르세요.",
   "lookup_idle_title": "단어 검색",
+  "lookup_overlay_unavailable": "검색 창이 시작되지 않았습니다. Fushi를 다시 시작한 뒤 시도하세요.",
   "lookup_page_auto_show_keyboard": "검색 페이지를 열 때 검색창에 포커스",
   "lookup_page_auto_show_keyboard_hint": "Opening Lookup or clearing a search puts the cursor in the search box (on phones this pops up the keyboard). When off, tap the search box to type",
   "lookup_page_hide_keyboard": "키보드 숨기기",
@@ -47,5 +50,9 @@
   "lookup_popup_ui_scale_hint": "앱 UI 크기와 별도로 팝업 내용과 버튼의 배율을 조정합니다. 팝업 창 크기는 바뀌지 않습니다",
   "lookup_recent_searches": "최근 검색",
   "lookup_resume_restart_sentence": "검색 후 문장 처음부터 다시 재생",
-  "lookup_resume_restart_sentence_hint": "When the dictionary closes, replay the looked-up sentence from its start instead of continuing mid-sentence"
+  "lookup_resume_restart_sentence_hint": "When the dictionary closes, replay the looked-up sentence from its start instead of continuing mid-sentence",
+  "lookup_selection_empty_hint": "다른 앱에서 텍스트를 선택한 뒤 다시 시도하세요. 이미 선택했다면 그 앱이 Fushi의 읽기를 허용하지 않는 것이니, 텍스트를 복사한 뒤 클립보드로 검색하세요.",
+  "lookup_selection_empty_title": "선택한 텍스트가 없습니다",
+  "lookup_selection_failed_clipboard_busy": "다른 앱이 클립보드를 사용 중입니다. 잠시 후 다시 시도하세요.",
+  "lookup_selection_failed_title": "선택한 텍스트를 읽지 못했습니다"
 }

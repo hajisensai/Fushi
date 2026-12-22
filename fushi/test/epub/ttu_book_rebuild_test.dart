@@ -10,6 +10,7 @@ import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/epub/epub_importer.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/epub/ttu_book_rebuild.dart';
+import 'package:fushi_engine/media/import/generated_book_language.dart';
 import 'package:path/path.dart' as p;
 import 'package:xml/xml.dart' as xml;
 
@@ -33,6 +34,7 @@ Map<String, String> _textFiles(Uint8List epub) {
 TtuRebuiltBook _rebuild() => rebuildTtuBookAsEpub(
   readTtuBookDataZip(ttuBookDataZip(_title)),
   identifier: 'fushi-ttu-test',
+  language: BookLanguageEvidence.none,
   modified: DateTime.utc(2026, 12, 18),
 );
 
@@ -205,6 +207,78 @@ void main() {
       expect(
         files['OEBPS/nav.xhtml']!,
         contains('<a href="text/p-003.xhtml">第二章</a>'),
+      );
+    });
+  });
+
+  // ッツ 不导出书的语言：按正文判，以前一律标日语。
+  group('rebuilt book language', () {
+    const String chinese = '我们今天去图书馆看书，然后一起吃晚饭。这本书很有意思，大家都喜欢。';
+    const String english =
+        'Once upon a time there was a fox who wanted the grapes.';
+
+    Map<String, String> filesFor(
+      String text, [
+      BookLanguageEvidence language = BookLanguageEvidence.none,
+    ]) => _textFiles(
+      rebuildTtuBookAsEpub(
+        TtuBookData(
+          title: 'Book',
+          styleSheet: '',
+          elementHtml:
+              '<div id="ttu-c1"><div class="ttu-book-html-wrapper">'
+              '<div class="ttu-book-body-wrapper"><p>$text</p></div></div></div>',
+          sections: <TtuBookSection>[
+            TtuBookSection(reference: 'ttu-c1', charactersWeight: text.length),
+          ],
+          blobs: const <String, Uint8List>{},
+        ),
+        identifier: 'fushi-ttu-test',
+        language: language,
+      ).epub,
+    );
+
+    void expectLanguage(Map<String, String> files, String? tag) {
+      expect(
+        files['OEBPS/content.opf']!,
+        contains('<dc:language>${tag ?? 'und'}</dc:language>'),
+      );
+      for (final String name in <String>[
+        'OEBPS/text/c1.xhtml',
+        'OEBPS/nav.xhtml',
+      ]) {
+        final String root = RegExp(
+          r'<html[^>]*>',
+        ).firstMatch(files[name]!)!.group(0)!;
+        expect(
+          root,
+          tag == null
+              ? isNot(contains('lang='))
+              : contains(' xml:lang="$tag" lang="$tag"'),
+          reason: name,
+        );
+      }
+      if (tag == null) {
+        expect(files['OEBPS/content.opf']!, isNot(contains('xml:lang')));
+      }
+    }
+
+    test('Japanese text → ja', () {
+      expectLanguage(filesFor('$kTtuChapter1。$kTtuChapter1b。'), 'ja');
+    });
+
+    test('Chinese text → zh, not ja', () {
+      expectLanguage(filesFor(chinese), 'zh');
+    });
+
+    test('undecidable text → und and no lang', () {
+      expectLanguage(filesFor(english), null);
+    });
+
+    test('a language the caller knows wins over the text', () {
+      expectLanguage(
+        filesFor(english, const BookLanguageEvidence(picked: 'fr')),
+        'fr',
       );
     });
   });

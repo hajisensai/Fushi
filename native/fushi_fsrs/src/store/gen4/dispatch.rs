@@ -66,6 +66,7 @@ use super::schema::sql;
 use super::truth::Truth;
 use crate::projection::{Alg, Day};
 use crate::store::projections::RwkvRange;
+use crate::store::series::{SeriesFor, need_series, series_for};
 use crate::sync2::op::EntKind;
 
 pub use super::op_catalog::{OpSession, Wiring, wiring};
@@ -383,6 +384,10 @@ fn run(
         "stats_report" | "stats_recall" | "stats_rows" => stats(c, profile, op, req)?,
         "stats_release" => {
             *c.stats.lock().unwrap_or_else(|e| e.into_inner()) = None;
+            c.stats_media
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clear();
             json!({})
         }
         "lineages" => {
@@ -484,11 +489,16 @@ fn run(
         "browse_query" | "browse_rows" | "browse_ids" | "browse_targets" | "browse_close"
         | "browse_stats" | "browse_counts" | "browse_sources" | "anki_find" | "anki_dupes"
         | "anki_tags" => {
+            let series = match series_for(&c.series, req)? {
+                SeriesFor::Use(s) => s,
+                SeriesFor::Missing => return Ok(need_series()),
+            };
             let r = c.reader()?;
             let t = c.truth(&r);
             // 集合号单独换算（模块文件头「读」）：浏览命令自己开快照，会话靠它分清是不是在写事务里读。
             let col = col_of(&t, profile)?;
             let mut b = c.browse.lock().unwrap_or_else(|e| e.into_inner());
+            b.set_series(series);
             b.run(&t, col, op, req, files)?
         }
         // ------------------------------------------------------------ 本机写命令
@@ -958,6 +968,10 @@ fn stats(c: &G4Core, profile: &str, op: &str, req: &Value) -> Result<Value, Stri
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_owned();
+    let series = match series_for(&c.series, req)? {
+        SeriesFor::Use(s) => s.filter(|s| op != "stats_recall" && !s.is_empty()),
+        SeriesFor::Missing => return Ok(need_series()),
+    };
     // 写入代数在开快照之前取：读的途中有写入提交，下次一定重读。
     let writes = c.writes.load(std::sync::atomic::Ordering::SeqCst);
     c.read(|t| {
@@ -986,10 +1000,17 @@ fn stats(c: &G4Core, profile: &str, op: &str, req: &Value) -> Result<Value, Stri
                     s
                 }
             };
+            let titles = match &series {
+                Some(s) => {
+                    let mut memo = c.stats_media.lock().unwrap_or_else(|e| e.into_inner());
+                    cmd::stats::series_titles(t, col, s, &mut memo)?
+                }
+                None => std::collections::HashMap::new(),
+            };
             match op {
-                "stats_report" => crate::store::stats::report_of(&snap, &canon),
+                "stats_report" => crate::store::stats::report_with(&snap, &canon, titles),
                 "stats_recall" => crate::store::stats::recall_of(&snap, &canon),
-                _ => crate::store::stats::rows_of(&snap, &canon),
+                _ => crate::store::stats::rows_with(&snap, &canon, titles),
             }
         })
     })

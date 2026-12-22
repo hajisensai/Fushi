@@ -9,7 +9,7 @@ import 'package:args/args.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:fushi_cli/src/cli_output.dart'
-    show CommandIo, ExitCode, formatJson, tr;
+    show CommandIo, ExitCode, formatJson, irreversibleDeleteRefusal, tr;
 import 'package:fushi_cli/src/ctl_transport.dart';
 import 'package:fushi_cli/src/ops/fushi_op.dart' show OpParam;
 import 'package:fushi_cli/src/ops/op_routes.dart' show kCtlOpsCallPath;
@@ -22,6 +22,21 @@ class CtlUsageError implements Exception {
 
   @override
   String toString() => message;
+}
+
+/// 一条命令发出的删除能不能恢复。引用 [OpSpec] 的命令一律由声明的风险级判
+/// （[OpSpec.irreversibleDelete]），不写这个；只给还在自己拼请求的命令
+/// （`CtlCommandSpec(build:)`）用。
+enum CtlDeletion {
+  /// 缺省：HTTP `DELETE` 当不可恢复的删除，要 `--yes`。
+  derived,
+
+  /// `POST` 写法的不可恢复删除（清空、丢弃），要 `--yes`。
+  irreversible,
+
+  /// 发的是 `DELETE`，但能撤销 / 能原样加回来，或不删用户数据（关会话）：不要 `--yes`。
+  /// 声明错了由 `fushi/test/ops/ctl_delete_confirmation_guard_test.dart` 对着路由的风险级判红。
+  recoverable,
 }
 
 /// 一条要发给 app 的请求。
@@ -210,6 +225,9 @@ class CtlCommandContext {
 
   bool flag(String name) => args[name] as bool? ?? false;
 
+  /// 用户给了 `--yes`。这条命令没登记 `--yes` 时恒为 false。
+  bool get confirmed => args.options.contains('yes') && flag('yes');
+
   /// 显式给出的三态 flag：没给返回 null（交给 app 用自己的默认）。
   bool? explicitFlag(String name) =>
       args.wasParsed(name) ? args[name] as bool : null;
@@ -311,9 +329,14 @@ class CtlCommandSpec {
     this.localizedRender,
     this.write,
     this.follow,
+    this.deletion = CtlDeletion.derived,
   }) : _build = build,
        _render = render,
        assert((op == null) == (call == null)),
+       assert(
+         op == null || deletion == CtlDeletion.derived,
+         'CtlCommandSpec：引用 OpSpec 的命令由声明的风险级判是不是不可恢复的删除',
+       ),
        assert(runWhen == null || run != null),
        assert(
          (build != null ? 1 : 0) +
@@ -357,18 +380,42 @@ class CtlCommandSpec {
   /// 这条命令调的操作（与 app 路由、操作目录同一个声明对象）。
   final OpSpec? op;
 
+  /// 见 [CtlDeletion]。
+  final CtlDeletion deletion;
+
   /// argv → [op] 的路径参数与参数值（只做形状转换；语义校验在服务端）。
   final CtlOpCall Function(CtlCommandContext context)? call;
 
   /// 按命令行拼出请求（[request] 的别名，测试沿用）。
   CtlRequestSpec Function(CtlCommandContext context) get build => request;
 
-  /// 按命令行拼出请求。
+  /// 按命令行拼出请求。不可恢复的删除在这里统一要求 `--yes`（[CtlUsageError]，不发请求），
+  /// 命令自己不判；参数错先于它报。
   CtlRequestSpec request(CtlCommandContext context) {
-    if (fixed case final CtlRequestSpec request) return request;
     final OpSpec? spec = op;
-    if (spec == null) return _build!(context);
+    if (spec == null) {
+      final CtlRequestSpec built = fixed ?? _build!(context);
+      if (switch (deletion) {
+        CtlDeletion.derived => built.method == 'DELETE',
+        CtlDeletion.irreversible => true,
+        CtlDeletion.recoverable => false,
+      }) {
+        _requireDeleteConfirmation(context);
+      }
+      return built;
+    }
     final CtlOpCall opCall = call!(context);
+    final OpSpec target = opCall.op ?? spec;
+    Map<String, Object?> args = opCall.args;
+    if (target.irreversibleDelete) {
+      _requireDeleteConfirmation(context);
+      // `--yes` 就是用户对这次删除的表态：声明里的表态参数由它给。
+      args = <String, Object?>{
+        ...args,
+        for (final OpParam p in target.params)
+          if (p.userGate) p.name: true,
+      };
+    }
     // 留撤销记录要经本端的操作目录入口；没有入口的端（服务端 ctl）直接打路由、不留记录，
     // 见 [CtlSurface.opsCallPath]。
     final String? opsCallPath = context.surface.opsCallPath;
@@ -376,21 +423,27 @@ class CtlCommandSpec {
       return CtlRequestSpec.post(
         opsCallPath,
         body: <String, Object?>{
-          'id': (opCall.op ?? spec).id,
+          'id': target.id,
           'args': <String, Object?>{
             ...opCall.pathArgs,
-            ...opCall.args,
+            ...args,
             for (final String key in opCall.nulls) key: null,
           },
         },
       );
     }
     return CtlRequestSpec.op(
-      opCall.op ?? spec,
+      target,
       pathArgs: opCall.pathArgs,
-      args: opCall.args,
+      args: args,
       nulls: opCall.nulls,
     );
+  }
+
+  static void _requireDeleteConfirmation(CtlCommandContext context) {
+    if (!context.confirmed) {
+      throw CtlUsageError(irreversibleDeleteRefusal(context.text));
+    }
   }
 
   /// 人类可读输出；缺省输出缩进 JSON。`--json` 时一律输出原始 JSON。

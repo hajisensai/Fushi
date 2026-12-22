@@ -4,6 +4,8 @@ import 'dart:io';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/media/item_scrape/item_scrape_store.dart'
+    show ItemScrapeStore;
 import 'package:fushi_engine/mining/metadata/galgame_scrape_snapshot.dart';
 import 'package:path/path.dart' as p;
 
@@ -803,7 +805,9 @@ List<OpDescription> describeGameOps(OpDescribeKit kit) {
         ),
         OpParam.string(
           'source',
-          description: 'Only this metadata source; default all.',
+          description:
+              'Only this metadata source; default every enabled one. igdb and '
+              'steamgriddb need the user\'s own credentials in settings.',
           enumValues: gameMetadataSourceKeys,
         ),
       ],
@@ -992,6 +996,10 @@ OpUndo _scrapeApplyUndo(OpDescribeKit kit) => opCustomUndo(
         snapshot,
         after: GalgameScrapeAfter.fromJson(payload['after']),
         ownedFields: fields,
+        itemScrapeStore: ItemScrapeStore(
+          kit.context.appModel.database,
+          imagesDirectory: kit.context.appModel.galgameRepo.itemImagesDirectory,
+        ),
       ),
     );
     switch (result.status) {

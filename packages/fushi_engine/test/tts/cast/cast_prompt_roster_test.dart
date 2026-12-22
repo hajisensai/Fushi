@@ -1,6 +1,8 @@
 import 'dart:convert';
 
 import 'package:fushi_engine/tts/cast/cast_prompt_roster.dart';
+import 'package:fushi_engine/text/setting_map.dart';
+import 'package:fushi_engine/tts/cast/cast_setting_map.dart';
 import 'package:fushi_engine/tts/cast/cast_text_substitution.dart';
 import 'package:fushi_engine/tts/render/tts_cast.dart';
 import 'package:test/test.dart';
@@ -41,6 +43,26 @@ void main() {
       expect(view.restoreCharacter(projected)!.aliases, isEmpty);
     },
   );
+
+  test('占位与系列替换拼成的名字、共用简称：还原标记后仍认回原角色', () {
+    final SettingMap settings = SettingMap.parse(
+      'id\tsource\treplacement\nPORT\t北港\t南港\nWING\t翼\t代号',
+    );
+    String restored(String reply) => settings.restore(reply, original: true);
+    final CastPromptRoster view = CastPromptRoster(
+      roster: const <TtsCastCharacter>[
+        TtsCastCharacter(name: '北港隊長', aliases: <String>['翼']),
+        TtsCastCharacter(name: '鈴木', aliases: <String>['翼']),
+      ],
+      settings: settings,
+      substitutions: settings.maskingTable(const <CastTextSubstitution>[
+        CastTextSubstitution(source: '隊長', replacement: 'キャプテン'),
+      ]),
+    );
+    expect(view.speakerFor('北港隊長'), '[[SETTING_PORT]]キャプテン');
+    expect(view.restoreSpeaker(restored('[[SETTING_PORT]]キャプテン')), '北港隊長');
+    expect(view.restoreName(restored('[[SETTING_WING]]')), isNull);
+  });
 
   test('colliding names get distinct stable request IDs and never merge', () {
     const List<TtsCastCharacter> roster = <TtsCastCharacter>[

@@ -96,9 +96,14 @@ class TtsChannel {
   List<String> get _desktopDbPaths =>
       _desktopDbConfigs.map((LocalAudioDbConfig c) => c.path).toList();
 
-  Future<bool> playUrl(String url, {double volume = 1.0}) async {
+  /// [word]：单词发音（iOS 可选压低其他 app 的声音，见 `DesktopAudioPlayback.playUrl`）。
+  Future<bool> playUrl(
+    String url, {
+    double volume = 1.0,
+    bool word = false,
+  }) async {
     if (!FushiTtsMethods.playUrl.isSupported) {
-      return DesktopAudioPlayback.playUrl(url, volume: volume);
+      return DesktopAudioPlayback.playUrl(url, volume: volume, learning: word);
     }
     try {
       final result = await _channel.invoke<Object?>(FushiTtsMethods.playUrl, {
@@ -356,9 +361,18 @@ class TtsChannel {
     }
   }
 
-  Future<bool> playFile(String filePath, {double volume = 1.0}) async {
+  /// [word] 同 [playUrl]；收藏句的原声片段不是单词发音，不传。
+  Future<bool> playFile(
+    String filePath, {
+    double volume = 1.0,
+    bool word = false,
+  }) async {
     if (!FushiTtsMethods.playFile.isSupported) {
-      return DesktopAudioPlayback.playFile(filePath, volume: volume);
+      return DesktopAudioPlayback.playFile(
+        filePath,
+        volume: volume,
+        learning: word,
+      );
     }
     try {
       final result = await _channel.invoke<Object?>(FushiTtsMethods.playFile, {
@@ -400,12 +414,12 @@ class TtsChannel {
       case ResolvedAudioPlayback.none:
         return false;
       case ResolvedAudioPlayback.url:
-        return playUrl(ref, volume: volume);
+        return playUrl(ref, volume: volume, word: true);
       case ResolvedAudioPlayback.file:
         final String path = ref.startsWith('file://')
             ? Uri.parse(ref).toFilePath()
             : ref;
-        return playFile(path, volume: volume);
+        return playFile(path, volume: volume, word: true);
     }
   }
 

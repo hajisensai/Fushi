@@ -206,7 +206,7 @@ class MangaOcrVolume {
           ? null
           : () => mangaOcrFocusIndex(pages, focus.take()),
       readCached: cache.read,
-      writeCached: cache.write,
+      fillCached: cache.fill,
       compute: (int pageIndex) => recognize(pages[pageIndex]),
     );
     return writeResult(images);

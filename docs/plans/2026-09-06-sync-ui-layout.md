@@ -1,7 +1,7 @@
 # C · 同步/互联 UI 排版重组计划
 
 用户诉求：四类界面（设置页 / 同步对比对话框 / 手动同步面板与进度 / 互联配对与远程库）全部重做优化；痛点 **「一屏铺太长、分组乱」**，重点是设置的排版。
-原则：在现有 schema 化设置体系上改（不从零写、不换渲染器）；MD3 list-detail 不动（`docs/specs/2026-06-02-desktop-settings-md3-design.md` 已定案）；宽屏 detail 不设最大宽度（BUG-1643 用户决策）。
+原则：在现有 schema 化设置体系上改（不从零写、不换渲染器）；MD3 list-detail 不动（`docs/archive/specs/2026-06-02-desktop-settings-md3-design.md` 已定案）；宽屏 detail 不设最大宽度（BUG-1643 用户决策）。
 
 ## 现状（子代理盘点，file:line 见盘点原文）
 

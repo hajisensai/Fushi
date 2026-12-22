@@ -9,6 +9,7 @@ import 'package:fushi_engine/ai/ai_provider_config.dart';
 import 'package:fushi_engine/ai/ai_rate_limiter.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ai_ocr_refiner.dart';
+import 'package:fushi_engine/text/setting_map.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:image/image.dart' as img;
@@ -52,7 +53,11 @@ void main() {
     List<int> imagesPerRequest,
     List<int> factoryCalls,
   })
-  fake({int status = 200, String Function(int call, int count)? reply}) {
+  fake({
+    List<String>? requests,
+    int status = 200,
+    String Function(int call, int count)? reply,
+  }) {
     final List<int> imagesPerRequest = <int>[];
     final List<int> factoryCalls = <int>[0];
     int calls = 0;
@@ -73,6 +78,7 @@ void main() {
           final Map<String, Object?> body =
               jsonDecode(request.body) as Map<String, Object?>;
           final List<Object?> messages = body['messages']! as List<Object?>;
+          requests?.add(jsonEncode(messages));
           final Object? content =
               (messages.last! as Map<String, Object?>)['content'];
           final int count = content is List
@@ -113,6 +119,105 @@ void main() {
       factoryCalls: factoryCalls,
     );
   }
+
+  test('命中占位的页不上传裁图；上下文也掩码，分块回填原文后才写独立缓存', () async {
+    final Directory dir = await Directory.systemTemp.createTemp(
+      'masked_crops_',
+    );
+    addTearDown(() => dir.delete(recursive: true));
+    final MangaAiOcrCache cache = MangaAiOcrCache.forVolume(dir.path, provider);
+    final MangaAiOcrCropRequest first = item(1, cue('青山さん'));
+    final List<MangaAiOcrCropRequest> items = <MangaAiOcrCropRequest>[
+      first,
+      item(2, cue('いく')),
+    ];
+    await cache.storeAll(<String, String>{
+      sha1.convert(first.crop).toString(): '旧結果',
+    });
+    final List<String> requests = <String>[];
+    final f = fake(
+      requests: requests,
+      reply: (int call, int count) =>
+          '{"blocks":[{"id":1,"text":"[[SETTING_PERSON]]さん！"},{"id":2,"text":"行く"}]}',
+    );
+    final MangaAiOcrRefiner refiner = MangaAiOcrRefiner(
+      provider: provider,
+      mode: MangaAiOcrMode.all,
+      settings: SettingMap.parse('id\tsource\treplacement\nPERSON\t青山\t山田\n'),
+      context: const MangaAiOcrContext(title: '青山の本'),
+      clientFactory: f.factory,
+      blocksPerRequest: 1,
+    );
+    addTearDown(refiner.dispose);
+    final List<String?> result = await refiner.refineCrops(
+      items,
+      cache: cache,
+      nearby: <String>['青山へ'],
+    );
+    expect(result.first, '青山さん！');
+    expect(result.last, isNull, reason: '隔壁块无标记，不得抄来');
+    expect(f.imagesPerRequest, <int>[0, 0]);
+    for (final String request in requests) {
+      expect(request, isNot(contains('青山')));
+      expect(request, isNot(contains('山田')));
+      expect(request, contains('[[SETTING_PERSON]]の本'));
+      expect(request, contains('[[SETTING_PERSON]]へ'));
+    }
+    expect(
+      await refiner.refineCrops(<MangaAiOcrCropRequest>[first], cache: cache),
+      <String?>['青山さん！'],
+    );
+    expect(requests, hasLength(2));
+    expect(await cache.file.readAsString(), isNot(contains('[[SETTING_')));
+  });
+
+  test('占位遗漏、增加、损坏或跨块串号都保留本地文字，正确块仍可用', () async {
+    final f = fake(
+      reply: (int call, int count) =>
+          '{"blocks":[{"id":1,"text":"さん"},{"id":2,"text":"[[SETTING_A]][[SETTING_A]]"},'
+          '{"id":3,"text":"[[SETTING_A]"},{"id":4,"text":"[[SETTING_B]]"},{"id":5,"text":"[[SETTING_A]]！"}]}',
+    );
+    final MangaAiOcrRefiner refiner = MangaAiOcrRefiner(
+      provider: provider,
+      mode: MangaAiOcrMode.all,
+      settings: SettingMap.parse(
+        'id\tsource\treplacement\nA\t青山\t山田\nB\t緑川\t山川\n',
+      ),
+      clientFactory: f.factory,
+    );
+    addTearDown(refiner.dispose);
+    expect(
+      await refiner.refineCrops(<MangaAiOcrCropRequest>[
+        for (int i = 0; i < 5; i++) item(i, cue('青山')),
+      ]),
+      <String?>[null, null, null, null, '青山！'],
+    );
+  });
+
+  test('未送出的相邻块命中也不上传裁图，未命中页保留视觉重读', () async {
+    final f = fake(
+      reply: (int call, int count) => '{"blocks":[{"id":1,"text":"明日"}]}',
+    );
+    final MangaAiOcrRefiner refiner = MangaAiOcrRefiner(
+      provider: provider,
+      mode: MangaAiOcrMode.lowConfidence,
+      settings: SettingMap.parse('id\tsource\treplacement\nA\t青山\t山田\n'),
+      clientFactory: f.factory,
+    );
+    addTearDown(refiner.dispose);
+    final MangaAiOcrCropRequest low = item(1, cue('明曰', confidence: 0.1));
+    expect(
+      await refiner.refineCrops(<MangaAiOcrCropRequest>[
+        low,
+        item(2, cue('青山', confidence: 0.99)),
+      ]),
+      <String?>['明日', null],
+    );
+    expect(await refiner.refineCrops(<MangaAiOcrCropRequest>[low]), <String?>[
+      '明日',
+    ]);
+    expect(f.imagesPerRequest, <int>[0, 1]);
+  });
 
   test('按档位筛：低置信度才送，高分 / 不出分 / 已读过 / 空文字都交回 null', () async {
     final f = fake();

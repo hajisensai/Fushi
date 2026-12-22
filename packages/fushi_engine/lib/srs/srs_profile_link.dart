@@ -620,8 +620,7 @@ Future<void> srsWriteJoinHint(
   final String ns = await store.ensureNamespace(kSrsSync2Namespace);
   final String target = await store.ensureFolder(ns, targetDir);
   final String name = '$kSrsJoinHintPrefix$collection.json';
-  final AssetEntry? old = await store.findAsset(target, name);
-  if (old != null) await store.deleteAsset(old.id);
+  await store.deleteAssetsNamed(target, name);
   final Directory tmp = await (tempDir ?? scratchSessionDirectory()).createTemp(
     'fushi_srs_join_hint_',
   );
@@ -718,8 +717,7 @@ Future<void> srsPublishProfileInfo(
   final String devices = await store.ensureFolder(v4, 'devices');
   final String writer = await store.ensureFolder(devices, writerId);
   // 允许同名多文件的后端（Google Drive）先删旧的再写，避免读到旧的那份。
-  final AssetEntry? old = await store.findAsset(writer, kSrsProfileInfoName);
-  if (old != null) await store.deleteAsset(old.id);
+  await store.deleteAssetsNamed(writer, kSrsProfileInfoName);
   final Directory tmp = await (tempDir ?? scratchSessionDirectory()).createTemp(
     'fushi_srs_profile_',
   );
@@ -809,11 +807,7 @@ Future<void> _removeOwnV4Device(
       if (d.name == v4Device) {
         await store.deleteAsset(d.id, isFolder: true);
       } else if (d.name == infoOf) {
-        final AssetEntry? info = await store.findAsset(
-          d.id,
-          kSrsProfileInfoName,
-        );
-        if (info != null) await store.deleteAsset(info.id);
+        await store.deleteAssetsNamed(d.id, kSrsProfileInfoName);
       }
     }
   }

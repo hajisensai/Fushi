@@ -208,6 +208,9 @@ enum FushiChannelMethod {
     #if os(macOS)
     static let setBorderlessFullscreen = "setBorderlessFullscreen"
     #endif
+    #if os(macOS)
+    static let isSystemSessionEnding = "isSystemSessionEnding"
+    #endif
   }
   #endif
 }
@@ -325,6 +328,9 @@ protocol FushiWindowMethodHandler: AnyObject {
   #if os(macOS)
   func windowSetBorderlessFullscreen(_ call: FlutterMethodCall, result: @escaping FlutterResult)
   #endif
+  #if os(macOS)
+  func windowIsSystemSessionEnding(_ call: FlutterMethodCall, result: @escaping FlutterResult)
+  #endif
 }
 
 extension FushiChannelMethod.Window {
@@ -339,6 +345,10 @@ extension FushiChannelMethod.Window {
       #if os(macOS)
       case FushiChannelMethod.Window.setBorderlessFullscreen:
         handler.windowSetBorderlessFullscreen(call, result: result)
+      #endif
+      #if os(macOS)
+      case FushiChannelMethod.Window.isSystemSessionEnding:
+        handler.windowIsSystemSessionEnding(call, result: result)
       #endif
       default:
         result(FlutterMethodNotImplemented)

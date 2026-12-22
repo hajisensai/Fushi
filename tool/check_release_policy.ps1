@@ -407,10 +407,10 @@ foreach ($m in $serverCheckouts) {
   }
 }
 
-$buildDoc = Read-RepoFile 'docs/agent/build.md'
-Require-Text 'docs/agent/build.md' $buildDoc 'cross-workflow release sequence' 'durable docs must describe the shared sequence rule'
-Require-Text 'docs/agent/build.md' $buildDoc 'git rev-list --count HEAD' 'durable docs must name the sequence source'
-Require-Text 'docs/agent/build.md' $buildDoc 'single GitHub Release' 'durable docs must state Android and desktop assets merge'
+$buildDoc = Read-RepoFile 'docs/agent/release.md'
+Require-Text 'docs/agent/release.md' $buildDoc 'cross-workflow release sequence' 'durable docs must describe the shared sequence rule'
+Require-Text 'docs/agent/release.md' $buildDoc 'git rev-list --count HEAD' 'durable docs must name the sequence source'
+Require-Text 'docs/agent/release.md' $buildDoc 'single GitHub Release' 'durable docs must state Android and desktop assets merge'
 
 if ($failures.Count -gt 0) {
   Write-Error ("Release policy guard failed:`n- " + ($failures -join "`n- "))

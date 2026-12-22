@@ -72,6 +72,14 @@ typedef MusicSourceRescanner =
 /// 撤掉一组自动登记的音乐来源（真 app = [retireMusicSources]）。
 typedef MusicSourceRetirer = Future<void> Function(Set<int> sourceIds);
 
+/// [MusicAudioIntake.importMusicFolder] 的结果：归一化后的目录、是否已由现有来源收着
+/// （只重扫、没新登记）、扫描错误摘要。
+typedef MusicFolderImport = ({
+  String rootPath,
+  bool alreadyCovered,
+  String? error,
+});
+
 class MusicAudioIntake implements MusicAudioIntakePort {
   MusicAudioIntake(
     this._db, {
@@ -496,6 +504,71 @@ class MusicAudioIntake implements MusicAudioIntakePort {
         () => _importFiles(paths.toList(), accepts: isMusicLibraryMediaPath),
       );
 
+  /// 覆盖目录 [dir] 的本地音乐来源：根 = [dir]，或递归来源包含它；有好几个时取根最深的
+  /// （扫描范围最小）。
+  static SourceLibraryRow? _coveringSource(
+    List<SourceLibraryRow> sources,
+    String dir,
+  ) {
+    SourceLibraryRow? best;
+    for (final SourceLibraryRow s in sources) {
+      if (!p.equals(s.rootPath, dir) &&
+          !(s.recursive && p.isWithin(s.rootPath, dir))) {
+        continue;
+      }
+      if (best == null || p.isWithin(best.rootPath, s.rootPath)) best = s;
+    }
+    return best;
+  }
+
+  /// 用户在音乐页指名的一个目录收进曲库，返回时目录里现有的文件都已扫过：没登记过的
+  /// 登记成常驻来源并扫描；同根来源已在的重扫那个来源（上次扫描之后放进去的文件要进库）。
+  ///
+  /// [reuseCovering]：目录已在某个递归来源之内时重扫那个来源，不为子目录另建嵌套来源
+  /// （两个来源重叠时同一首曲目会在两次扫描间来回换 `sourceId`）。只要「目录里的曲目在
+  /// 库」的入口（按目录生成歌单）用；用户明确要添加来源时为 false。
+  ///
+  /// [locked]：见 [addLocalFolderAsSource]；锁挂在来源行上，所以上锁时恒按目录登记。
+  Future<MusicFolderImport> importMusicFolder(
+    String path, {
+    bool locked = false,
+    bool reuseCovering = false,
+  }) => _serial(() async {
+    if (reuseCovering && !locked) {
+      final String root = normalizeSourceRootPath(path, transport: 'local');
+      final SourceLibraryRow? cover = _coveringSource(
+        await _localMusicSources(),
+        root,
+      );
+      if (cover != null && !p.equals(cover.rootPath, root)) {
+        return (
+          rootPath: root,
+          alreadyCovered: true,
+          error: await _rescan(cover),
+        );
+      }
+    }
+    final AddLocalFolderResult added = await addLocalFolderAsSource(
+      db: _db,
+      // 音乐来源不扫书，没有有声书要转录。
+      transcribeAudiobook: null,
+      kind: SourceLibraryKind.music,
+      path: path,
+      locked: locked,
+    );
+    final bool duplicate = added.outcome == AddLocalFolderOutcome.duplicate;
+    final SourceLibraryRow? row = await _db.getMediaSourceById(added.sourceId!);
+    return (
+      rootPath: added.rootPath,
+      alreadyCovered: duplicate,
+      error: row == null
+          ? null
+          : duplicate
+          ? await _rescan(row)
+          : row.lastScanError,
+    );
+  });
+
   Future<MusicAudioIntakeResult> _importFiles(
     List<String> paths, {
     required bool Function(String path) accepts,
@@ -509,15 +582,7 @@ class MusicAudioIntake implements MusicAudioIntakePort {
         skipped.add(path);
         continue;
       }
-      final String dir = p.dirname(path);
-      SourceLibraryRow? cover;
-      for (final SourceLibraryRow s in sources) {
-        if (p.equals(s.rootPath, dir) ||
-            (s.recursive && p.isWithin(s.rootPath, dir))) {
-          cover = s;
-          break;
-        }
-      }
+      final SourceLibraryRow? cover = _coveringSource(sources, p.dirname(path));
       if (cover != null) {
         toRescan[cover.id] = cover;
       } else {

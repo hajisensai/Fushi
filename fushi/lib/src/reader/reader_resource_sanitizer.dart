@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:fushi_compute/fushi_compute.dart';
+import 'package:fushi_engine/models/content_language.dart' show htmlLanguageTag;
 
 /// 阅读器下发章节 HTML / 书内 CSS 前的清洗链。
 ///
@@ -45,14 +46,20 @@ abstract final class ReaderResourceSanitizer {
   /// 章节 HTML 整条链：[raw] 是磁盘上的原始字节（非 UTF-8 字节按 U+FFFD 容忍，
   /// HBK-AUDIT-118），返回下发给 WebView 的最终 UTF-8 字节，以及同一次调用里从这份输出
   /// 建的 [ChapterTextMap]（章节坐标映射表，与 WebView 拿到的 DOM 同源）。顺序固定为 XHTML
-  /// 自闭合 → 去掉插图 `loading` 属性 → 合并前导插图 [mergedImagesHtml] → head 注入，
-  /// 输出最前面是标准模式 doctype。
+  /// 自闭合 → 去掉插图 `loading` 属性 → 内容语言 → 合并前导插图 [mergedImagesHtml] → head
+  /// 注入，输出最前面是标准模式 doctype。
+  ///
+  /// 内容语言：章节当 text/html 下发，HTML 解析器不认 `xml:lang`；所以书里只写了
+  /// `xml:lang` 的元素补上同值的 `lang`，根元素没声明语言时标上 [contentLanguage]（本书的
+  /// 内容语言，经 [htmlLanguageTag] 归一；null = 不标）。没有生效的语言时，字体链兜不住的字形
+  /// 由系统区域的 CJK 回退字体画——中文系统上日文书出中文字形，反之亦然。
   /// 文档里 `</head>` 早于 `<head…>` 结束时抛 [RangeError]（与旧实现相同）。
   static SanitizedChapterHtml buildChapterHtml(
     Uint8List raw, {
     required String mergedImagesHtml,
     required String headStart,
     required String headEnd,
+    required String? contentLanguage,
   }) {
     final ({Uint8List html, ChapterTextMap? textMap}) out = _native
         .chapterDocument(
@@ -60,11 +67,13 @@ abstract final class ReaderResourceSanitizer {
           steps:
               ReaderSanitizeNative.stepXhtml |
               ReaderSanitizeNative.stepStripImageLoading |
+              ReaderSanitizeNative.stepContentLanguage |
               ReaderSanitizeNative.stepBodyImages |
               ReaderSanitizeNative.stepReaderHead,
           images: _utf8(mergedImagesHtml),
           headStart: _utf8(headStart),
           headEnd: _utf8(headEnd),
+          lang: _utf8(htmlLanguageTag(contentLanguage) ?? ''),
         );
     return SanitizedChapterHtml(out.html, out.textMap);
   }

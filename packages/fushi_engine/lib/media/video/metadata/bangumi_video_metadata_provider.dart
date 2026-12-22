@@ -92,6 +92,25 @@ class BangumiVideoMetadataProvider implements VideoMetadataProvider {
   static int? _positive(Object? value) =>
       value is int && value > 0 ? value : null;
 
+  static int? _wholeNumber(double? value) =>
+      value != null && value.isFinite && value == value.floorToDouble()
+      ? value.toInt()
+      : null;
+
+  /// 条目内集号（1..n）。Bangumi 的 `ep` 才是它；`sort` 是可以跨季连续、也可以从 0
+  /// 起编的展示编号（续作常见 ep=1 / sort=26），只作 `absoluteNumber`。`ep` 缺失或为
+  /// 0 时 API 没给条目内编号，才退回 `sort`。
+  static int? _subjectEpisodeNumber({
+    required double? ep,
+    required int? absolute,
+  }) {
+    if (ep != null && ep != 0) {
+      final int? number = _wholeNumber(ep);
+      return number != null && number > 0 ? number : null;
+    }
+    return absolute != null && absolute > 0 ? absolute : null;
+  }
+
   VideoMetadataWork? _work(Map<String, Object?> row) {
     final int? id = _positive(row['id']);
     final String? title = _title(row);
@@ -254,18 +273,20 @@ class BangumiVideoMetadataProvider implements VideoMetadataProvider {
           continue;
         }
         final int? epId = _positive(row['id']);
-        final double? order = metadataDouble(row['sort']);
+        final double? sort = metadataDouble(row['sort']);
         final String? title = _title(row);
+        final int? absolute = _wholeNumber(sort);
+        final int? number = _subjectEpisodeNumber(
+          ep: metadataDouble(row['ep']),
+          absolute: absolute,
+        );
         // 非整数 SP 不得截断成相邻正片；同号不同身份也不猜。
         if (epId == null ||
-            order == null ||
-            !order.isFinite ||
-            order < 1 ||
-            order != order.floor() ||
+            (sort != null && absolute == null) ||
+            number == null ||
             title == null) {
           continue;
         }
-        final int number = order.toInt();
         if (conflicts.contains(number)) continue;
         if (episodes[number] != null &&
             episodes[number]?.ids.single.value != '$epId') {
@@ -277,7 +298,7 @@ class BangumiVideoMetadataProvider implements VideoMetadataProvider {
         episodes[number] = VideoMetadataEpisode(
           seasonNumber: 1,
           episodeNumber: number,
-          absoluteNumber: number,
+          absoluteNumber: absolute,
           title: title,
           plot: metadataString(row['desc']),
           airDate: aired,

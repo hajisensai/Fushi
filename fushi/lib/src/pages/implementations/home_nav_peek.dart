@@ -914,18 +914,21 @@ NavPeekFeed navPeekGamesFeed(
 
 /// 复习速览的副行：「新卡 3 · 学习中 1 · 到期 20」，只列非零的计数；三个都为
 /// 零（今天已复习完）时为 null。口径与牌组列表 / 首页复习条同一份计数。
-/// 到期那一项与牌组行同一份格式（[SrsReviewCell]），准备中再跟「(准备中)」。
+/// 到期那一项与牌组行同一份格式（[SrsReviewCell]），准备中再跟「(准备中)」，
+/// RWKV 牌组的跟「（估计）」。
 String? srsNavPeekCountsLabel({
   required int newCount,
   required int learnCount,
   required int reviewCount,
   bool reviewPending = false,
   int? reviewMinutesLeft,
+  bool reviewEstimated = false,
 }) {
   final String? review = SrsReviewCell(
     due: reviewCount,
     pending: reviewPending,
     minutesLeft: reviewMinutesLeft,
+    estimated: reviewEstimated,
   ).label(omitZero: true);
   final List<String> parts = <String>[
     if (newCount > 0) '${t.srs_count_new} $newCount',
@@ -959,8 +962,9 @@ Future<AdaptiveNavPeekData> _loadSrsDecks({
             reviewCount: deck.reviewCount,
             reviewPending: deck.rwkvPending,
             reviewMinutesLeft: deck.reviewMinutesLeft,
+            reviewEstimated: SrsReviewCell.ofDeck(deck).estimated,
           ) ??
-          t.home_srs_panel_done,
+          SrsReviewCell.ofDeck(deck).emptyTitle(t.home_srs_panel_done),
       // 有待复习的卡就直接进这个牌组的复习页（同首页复习条）；今天已复习完
       // 的牌组进复习里没卡可看，改为打开牌组列表。
       onOpen: hasWork
@@ -1690,13 +1694,17 @@ Future<AdaptiveNavPeekData> _loadMusic({
   if (current != null) {
     // 「继续」照播放条画：标题 / 副行 / 封面都取播放项本身。服务器、插件、
     // Apple Music 的曲目 uid 是合成的、不在曲库表里，不能先去表里查。
-    ImageProvider? cover = musicCoverImageProvider(current.coverPath);
+    ImageProvider? cover = musicCoverImageProvider(
+      current.coverPath,
+      embeddedFromPath: current.embeddedCoverPath,
+    );
     bool blurCover = nsfw.music(
       albumUid: current.albumUid,
       coverPath: current.coverPath,
+      embeddedFromPath: current.embeddedCoverPath,
     );
     if (cover == null) {
-      // 曲库曲目只有内嵌封面时播放项不带封面路径：按曲库那一行补上。
+      // 播放项自己没有封面来源：按曲库那一行补上。
       final MusicTrackRow? track = await db.getMusicTrack(current.trackUid);
       if (track != null) {
         final _NavPeekMusicCover picked = await _musicCover(

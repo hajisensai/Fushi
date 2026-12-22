@@ -361,12 +361,13 @@
         if (r.status === 404) return { statuses: terms.map(() => null) };
         return Array.isArray(list) && list.length === terms.length ? { statuses: list } : null;
       }
+      // The whole popup.js request goes through: it also carries the chosen pronunciation.
       case 'resolveWordAudio': {
-        const r = await postJson('api/lookup/audio', { expression: a.expression || '', reading: a.reading || '' });
+        const r = await postJson('api/lookup/audio', a);
         return r.ok && r.data && r.data.url ? localAudioUrl(r.data.url) : null;
       }
       case 'listWordAudioSources': {
-        const r = await postJson('api/lookup/audio/list', { expression: a.expression || '', reading: a.reading || '' });
+        const r = await postJson('api/lookup/audio/list', a);
         const list = r.ok && r.data && Array.isArray(r.data.audioSources) ? r.data.audioSources : [];
         return list.map((s) => ({ ...s, url: s && s.url ? localAudioUrl(s.url) : s.url }));
       }

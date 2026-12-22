@@ -6,13 +6,18 @@
 /// 不动。
 library;
 
+// HTML `lang` 判据下沉到 `fushi_core`（生成 EPUB 的装配器也要用），这里原样转出，调用方不动。
+export 'package:fushi_core/fushi_core.dart' show htmlLanguageTag;
+
 /// 内容语言解析。三档优先级：
 /// 1. [explicit] 该媒体显式设置的内容语言；
 /// 2. [metadata] 媒体自带元数据声明的语言（EPUB `dc:language` / 视频刮削）；
 /// 3. [globalDefault] 全局设置里的默认内容语言。
 ///
 /// 三档全空返回 null = 语言未知，由调用方决定是保持原样还是用硬编码兜底链。
-/// 空串与纯空白一律视为「没设」——偏好默认值是空串，DB 列可能存进空串。
+/// 空串、纯空白与 BCP-47 的「未确定」`und` 一律视为「没设」——偏好默认值是空串，DB 列
+/// 可能存进空串；`und` 是生成的书在语言未知时写进 `dc:language` 的值，存量 EPUB 里也
+/// 会出现，它挡在前面会让全局默认这一档永远轮不到。
 String? resolveContentLanguage({
   String? explicit,
   String? metadata,
@@ -24,7 +29,7 @@ String? resolveContentLanguage({
     globalDefault,
   ]) {
     final String trimmed = candidate?.trim() ?? '';
-    if (trimmed.isNotEmpty) return trimmed;
+    if (trimmed.isNotEmpty && trimmed.toLowerCase() != 'und') return trimmed;
   }
   return null;
 }

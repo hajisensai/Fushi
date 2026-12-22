@@ -63,6 +63,7 @@ const List<CtlCommandGroup> bookMetadataCommandGroups = <CtlCommandGroup>[
         summary: '清除合集各书已获取的封面（不动自定义封面）',
         usage: '<collectionId>',
         build: _buildArtClear,
+        deletion: CtlDeletion.recoverable,
         render: _renderArtRemoved,
       ),
       CtlCommandSpec(
@@ -70,6 +71,7 @@ const List<CtlCommandGroup> bookMetadataCommandGroups = <CtlCommandGroup>[
         summary: '清除一本书已获取的封面',
         usage: '<book:key>',
         build: _buildArtRemove,
+        deletion: CtlDeletion.recoverable,
         render: _renderArtRemoved,
       ),
     ],

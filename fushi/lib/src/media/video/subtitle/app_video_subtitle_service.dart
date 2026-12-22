@@ -74,6 +74,7 @@ import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_draft.d
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary_builder.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary_drift_store.dart';
+import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_glossary_binding.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_language.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_pipeline_cancel.dart';
 import 'package:fushi_engine/media/video/subtitle/asr_proofread/subtitle_work_context_loader.dart';
@@ -873,13 +874,19 @@ class AppVideoSubtitleService {
         ),
       );
     }
+    final SubtitleWorkContextLoader loader = SubtitleWorkContextLoader(
+      database,
+    );
     final SubtitleWorkContext work =
-        await SubtitleWorkContextLoader(database).forBook(bookUid) ??
-        _fallbackWork(
-          title: row.title,
-          videoPath: episodes.isEmpty
-              ? rootRegistry.localPathOrEmpty(row.videoPath)
-              : episodes.first.videoPath,
+        await loader.forBook(bookUid) ??
+        await loader.bindBook(
+          _fallbackWork(
+            title: row.title,
+            videoPath: episodes.isEmpty
+                ? rootRegistry.localPathOrEmpty(row.videoPath)
+                : episodes.first.videoPath,
+          ),
+          bookUid,
         );
     return AppVideoSubtitleTarget(
       title: row.title,
@@ -1205,7 +1212,29 @@ class AppVideoSubtitleService {
   Future<SubtitleGlossary?> loadGlossary(
     SubtitleWorkContext work, {
     VideoSubtitleLanguage language = VideoSubtitleLanguage.japanese,
-  }) => glossaryStore.load(language.glossaryKey(work.workKey));
+  }) => glossaryStore.load(language.glossaryKey(work.effectiveGlossaryKey));
+
+  /// 给 [target] 改选专名表（反馈 6nGZMKyxke）：合集目标记合集的选择，单集目标记单集
+  /// 自己的；[glossaryKey] null = 清掉（合集跟作品走、单集继承合集）。返回带上新选择的
+  /// 目标，下一次任务用它；正在跑的任务拿着开跑时的目标，不受影响。
+  Future<AppVideoSubtitleTarget> selectGlossary(
+    AppVideoSubtitleTarget target,
+    String? glossaryKey,
+  ) async {
+    final SubtitleWorkContextLoader loader = SubtitleWorkContextLoader(
+      database,
+    );
+    final int? collectionId = target.collectionId;
+    if (collectionId != null) {
+      await setSubtitleCollectionGlossary(database, collectionId, glossaryKey);
+      return target.withWork(
+        await loader.bindCollection(target.work, collectionId),
+      );
+    }
+    final String bookUid = target.bookUid!;
+    await setSubtitleBookGlossary(database, bookUid, glossaryKey);
+    return target.withWork(await loader.bindBook(target.work, bookUid));
+  }
 
   /// 正在跑、而且还会写 [work] 的 [language] 专名表的任务（开了校对、S0 还没完成）；
   /// 没有为 null。
@@ -1223,7 +1252,9 @@ class AppVideoSubtitleService {
         !active.options.proofread ||
         active._glossarySettled ||
         active.options.language != language ||
-        active.target.work.workKey != work.workKey) {
+        active.target.work.glossaryKeys
+            .intersection(work.glossaryKeys)
+            .isEmpty) {
       return null;
     }
     return active;
@@ -1264,7 +1295,9 @@ class AppVideoSubtitleService {
   bool isGlossaryRegenerating(
     SubtitleWorkContext work, {
     VideoSubtitleLanguage language = VideoSubtitleLanguage.japanese,
-  }) => _regeneratingGlossaries.contains(language.glossaryKey(work.workKey));
+  }) => work.glossaryKeys.any(
+    (String key) => _regeneratingGlossaries.contains(language.glossaryKey(key)),
+  );
 
   /// 保存用户编辑后的表。与 [previous] 不同（新增 / 改过）的条目标 `userEdited`，
   /// 重新生成时原样保留；`userEditedAt` 记本次时刻。
@@ -1311,7 +1344,10 @@ class AppVideoSubtitleService {
       generatedAt: previous?.generatedAt,
       userEditedAt: _nowMs(),
     );
-    await glossaryStore.save(language.glossaryKey(work.workKey), saved);
+    await glossaryStore.save(
+      language.glossaryKey(work.effectiveGlossaryKey),
+      saved,
+    );
     return saved;
   }
 
@@ -1379,7 +1415,9 @@ class AppVideoSubtitleService {
       );
     }
     _refuseWhileGlossaryWriter(target.work, language);
-    final String glossaryKey = language.glossaryKey(target.work.workKey);
+    final String glossaryKey = language.glossaryKey(
+      target.work.effectiveGlossaryKey,
+    );
     // 查完立即登记（中间没有 await）：之后的读整表 / 生成 / 写回都在锁内。
     _regeneratingGlossaries.add(glossaryKey);
     ({AiTextCompleter completer, void Function() close})? ai;
@@ -1476,7 +1514,7 @@ class AppVideoSubtitleService {
       ]);
     }
     final SubtitleGlossary? glossary = await glossaryStore.load(
-      language.glossaryKey(target.work.workKey),
+      language.glossaryKey(target.work.effectiveGlossaryKey),
     );
     return AppVideoSubtitleCostEstimate(
       basis: lists.isEmpty

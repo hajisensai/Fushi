@@ -66,11 +66,11 @@ Future<Map<String, dynamic>> _json(HttpClientResponse resp) async {
 void main() {
   group('BUG-1079 /api/extension/status body report', () {
     late FushiApiServer server;
-    late List<(String, String?)> reports;
+    late List<(String, String?, bool?)> reports;
     late int seenCount;
 
     Future<void> startServer() async {
-      reports = <(String, String?)>[];
+      reports = <(String, String?, bool?)>[];
       seenCount = 0;
       server = FushiApiServer(
         port: 0, // ephemeral
@@ -78,8 +78,8 @@ void main() {
         tokenizer: _noopTokenize,
         extensionBuildProvider: () => 'ffff0000ffff0000',
         onExtensionSeen: () => seenCount++,
-        onExtensionReport: (String build, String? version) =>
-            reports.add((build, version)),
+        onExtensionReport: (String build, String? version, bool? packed) =>
+            reports.add((build, version, packed)),
       );
       await server.start();
     }
@@ -102,7 +102,9 @@ void main() {
       expect(j['app'], 'fushi');
       expect(j['ready'], true);
       expect(j['extensionBuild'], 'ffff0000ffff0000');
-      expect(reports, <(String, String?)>[('abcd1234abcd1234', '0.3.0')]);
+      expect(reports, <(String, String?, bool?)>[
+        ('abcd1234abcd1234', '0.3.0', null),
+      ]);
       expect(seenCount, 1, reason: 'last-seen 探活回调不受影响');
     });
 
@@ -136,7 +138,24 @@ void main() {
         '/api/extension/status',
         jsonEncode(<String, dynamic>{'build': 'abcd1234abcd1234'}),
       );
-      expect(reports, <(String, String?)>[('abcd1234abcd1234', null)]);
+      expect(reports, <(String, String?, bool?)>[
+        ('abcd1234abcd1234', null, null),
+      ]);
+    });
+
+    test('自报安装方式：布尔值原样收下，其它类型当不知道', () async {
+      for (final Object packed in <Object>[true, false, 'yes']) {
+        await _postRaw(
+          server.port,
+          '/api/extension/status',
+          jsonEncode(<String, dynamic>{'build': 'abcd', 'packed': packed}),
+        );
+      }
+      expect(reports.map(((String, String?, bool?) r) => r.$3), <bool?>[
+        true,
+        false,
+        null,
+      ]);
     });
 
     test('旧扩展 \'{}\' body → 不回调、响应与现状一致（向后兼容）', () async {

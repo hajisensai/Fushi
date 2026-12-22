@@ -30,7 +30,11 @@ class YoutubeSubscriptions extends ChangeNotifier {
   final Future<YoutubeSubscriptionFeed> Function(String) _load;
   final DateTime Function() _now;
   static const Duration _interval = Duration(hours: 1);
-  final Map<String, Object> _identity = <String, Object>{};
+
+  /// 每个频道的订阅代际：加进来、被退订、重新拉到都换一个新号，退订后也不清掉。
+  /// 清掉的话「从没订阅过」与「订阅过又退订」都读成没有，迟到的添加分不出来。
+  final Map<String, int> _generation = <String, int>{};
+  int _nextGeneration = 0;
   final Set<String> _failed = <String>{};
   Map<String, YoutubeSubscriptionFeed> _feeds =
       <String, YoutubeSubscriptionFeed>{};
@@ -78,6 +82,8 @@ class YoutubeSubscriptions extends ChangeNotifier {
       });
   }
 
+  void _advance(String url) => _generation[url] = ++_nextGeneration;
+
   void _read() {
     if (!_available) return;
     final Map<String, YoutubeSubscriptionFeed> next =
@@ -111,12 +117,11 @@ class YoutubeSubscriptions extends ChangeNotifier {
       _watched = <String>{};
       _lastRefresh = null;
     }
+    for (final String url in <String>{..._feeds.keys, ...next.keys}) {
+      if (_feeds.containsKey(url) != next.containsKey(url)) _advance(url);
+    }
     _feeds = next;
     _failed.retainAll(next.keys);
-    _identity.removeWhere((String url, Object _) => !next.containsKey(url));
-    for (final String url in next.keys) {
-      _identity.putIfAbsent(url, Object.new);
-    }
     if (next.isEmpty) {
       _timer?.cancel();
       _timer = null;
@@ -178,17 +183,17 @@ class YoutubeSubscriptions extends ChangeNotifier {
     if (!_available || cacheInvalid) {
       throw StateError('Subscriptions unavailable');
     }
-    // 输入可能是 @handle，下载后才能确定频道。只接受请求开始时仍属同一代
-    // 的订阅，避免重复添加的迟到响应在用户退订后将频道重新插入。
-    final Map<String, Object> started = Map<String, Object>.of(_identity);
+    // 输入可能是 @handle，下载后才能确定频道。只接受请求开始时仍属同一代的订阅
+    // （[_generation]），避免迟到响应在用户退订后将频道重新插入（BUG-6310）。
+    final Map<String, int> started = Map<String, int>.of(_generation);
     final YoutubeSubscriptionFeed feed = await _load(input.trim());
     if (!_available || cacheInvalid) {
       throw StateError('Subscription owner unavailable');
     }
-    if (!identical(started[feed.url], _identity[feed.url])) {
+    if (started[feed.url] != _generation[feed.url]) {
       throw StateError('Subscription changed during lookup');
     }
-    _identity[feed.url] = Object();
+    _advance(feed.url);
     _failed.remove(feed.url);
     await _save(
       <String, YoutubeSubscriptionFeed>{..._feeds, feed.url: feed},
@@ -237,13 +242,15 @@ class YoutubeSubscriptions extends ChangeNotifier {
   }
 
   Future<void> _fetch() async {
-    final Map<String, Object> snapshot = Map<String, Object>.of(_identity);
+    final Map<String, int> snapshot = <String, int>{
+      for (final String url in _feeds.keys) url: _generation[url]!,
+    };
     final Map<String, YoutubeSubscriptionFeed> updates =
         <String, YoutubeSubscriptionFeed>{};
     final Set<String> failed = <String>{};
     for (final String url in snapshot.keys) {
       if (!_available) return;
-      if (!identical(snapshot[url], _identity[url])) continue;
+      if (snapshot[url] != _generation[url]) continue;
       try {
         final YoutubeSubscriptionFeed feed = await _load(url);
         if (feed.url != url) {
@@ -258,7 +265,7 @@ class YoutubeSubscriptions extends ChangeNotifier {
     final Map<String, YoutubeSubscriptionFeed> next =
         Map<String, YoutubeSubscriptionFeed>.of(_feeds);
     for (final String url in snapshot.keys) {
-      if (!identical(snapshot[url], _identity[url])) continue;
+      if (snapshot[url] != _generation[url]) continue;
       if (failed.contains(url)) {
         _failed.add(url);
       } else if (updates[url] case final YoutubeSubscriptionFeed feed) {

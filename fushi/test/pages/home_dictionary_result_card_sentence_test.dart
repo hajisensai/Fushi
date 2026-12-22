@@ -77,6 +77,8 @@ class _AppModel extends AppModel {
     bool allowRemoteLookup = true,
   }) async => DictionarySearchResult(
     searchTerm: query.rawTerm,
+    // 引擎按最长匹配回报命中长度：查询串都以这个词开头。
+    bestLength: 'と言いつつ'.length,
     entries: <DictionaryEntry>[DictionaryEntry(word: 'と言いつつ')],
     headwordCount: 1,
   );
@@ -293,6 +295,22 @@ void main() {
       db.getAllFavoriteWords,
     );
     expect(rows!.single.sentence, _firstSentence);
+  });
+
+  testWidgets('结果区「复制当前句」：给源文本条那一句；只查一个词时不画按钮（BUG-6307）', (
+    WidgetTester tester,
+  ) async {
+    final _AppModel appModel = _AppModel();
+    await tester.pumpWidget(_wrap(appModel, _ExistingCardRepo()));
+    await tester.pump();
+    await _search(tester, _source);
+    final PopupSentenceBridge? withSource = _resultWebView(
+      tester,
+    ).host.sentences;
+    expect(await withSource?.onCopySentence?.call(), _firstSentence);
+
+    await _search(tester, 'と言いつつ');
+    expect(_resultWebView(tester).host.sentences?.onCopySentence, isNull);
   });
 
   testWidgets('结果区接了排队覆写与高级制卡入口（与浮层各层同一套）', (WidgetTester tester) async {

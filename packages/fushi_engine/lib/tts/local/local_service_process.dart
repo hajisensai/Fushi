@@ -195,6 +195,9 @@ class LocalServiceProcess extends EngineChangeNotifier {
   final List<String> _log = <String>[];
 
   LocalServicePhase get phase => _phase;
+
+  /// 端口上此刻有没有这个服务在答话（不管是谁起的；只探活，不起进程）。
+  Future<bool> isServing(int port) => _probe(port);
   LocalServiceFailure? get failure => _failure;
   bool get isRunning => _phase == LocalServicePhase.running;
 

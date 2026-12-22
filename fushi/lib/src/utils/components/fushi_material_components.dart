@@ -10,6 +10,7 @@ import 'package:fushi/src/utils/misc/smooth_wheel_scroll.dart'
     show OverlayChromeWheelForwarder;
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/fushi_skin.dart';
+import 'package:fushi/src/utils/components/fushi_soft_keyboard.dart';
 // SelectedContent 住在 rendering 层（selection.dart），material 不转出它。
 import 'package:flutter/rendering.dart'
     show
@@ -5957,7 +5958,9 @@ class _FushiPageScaffoldState extends State<FushiPageScaffold> {
         backgroundColor: fushiPageBackgroundColor(context),
         floatingActionButton: widget.floatingActionButton,
         floatingActionButtonLocation: widget.floatingActionButtonLocation,
-        bottomNavigationBar: widget.bottomNavigationBar,
+        bottomNavigationBar: FushiKeyboardFollowingBar.wrap(
+          widget.bottomNavigationBar,
+        ),
         body: extendBody
             ? _buildBodyBehindHeader(context, header)
             : SafeArea(
@@ -6079,7 +6082,9 @@ class _FushiPageScaffoldState extends State<FushiPageScaffold> {
         backgroundColor: fushiPageBackgroundColor(context),
         floatingActionButton: widget.floatingActionButton,
         floatingActionButtonLocation: widget.floatingActionButtonLocation,
-        bottomNavigationBar: widget.bottomNavigationBar,
+        bottomNavigationBar: FushiKeyboardFollowingBar.wrap(
+          widget.bottomNavigationBar,
+        ),
         body: SafeArea(
           // 底部安全区交给正文（同 [build] 里竖排形态的说明，BUG-2440）。
           bottom: false,
@@ -6346,7 +6351,7 @@ class FushiToolScaffold extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: backgroundColor ?? fushiPageBackgroundColor(context),
-      bottomNavigationBar: bottomNavigationBar,
+      bottomNavigationBar: FushiKeyboardFollowingBar.wrap(bottomNavigationBar),
       body: SafeArea(
         // 与 [FushiPageScaffold] 同一口径（BUG-2440）：底部 inset 不扣 viewport。
         // 本脚手架的底部动作条走 [Scaffold.bottomNavigationBar]（在这层 SafeArea 之外、
@@ -7595,12 +7600,16 @@ class FushiEditorPanel extends StatelessWidget {
             Positioned(
               top: tokens.spacing.gap,
               right: tokens.spacing.gap,
-              child:
-                  _fushiTextFieldInputSuffix(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: <Widget>[
+                  const FushiHideKeyboardButton(),
+                  ?_fushiTextFieldInputSuffix(
                     context: context,
                     controller: controller,
-                  ) ??
-                  const SizedBox.shrink(),
+                  ),
+                ],
+              ),
             ),
           ],
         ),

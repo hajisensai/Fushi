@@ -13,6 +13,7 @@ import 'package:fushi/src/media/links/theme_song/theme_song_plan.dart'
     show ThemeSongRole;
 import 'package:fushi/src/media/links/work_graph_store.dart';
 import 'package:fushi/src/media/links/work_network_layout.dart';
+import 'package:fushi/src/media/links/work_network_viewport.dart';
 import 'package:fushi/src/media/links/work_plans.dart';
 import 'package:fushi/src/media/video/cover_ui/portrait_cover_image.dart';
 import 'package:fushi/src/utils/components/fushi_design_tokens.dart';
@@ -31,25 +32,24 @@ import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/shelf_card_widgets.dart';
 import 'package:fushi/src/utils/components/fushi_icon_button.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
-import 'package:fushi/src/utils/misc/platform_utils.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/links/work_graph.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/utils/components/fushi_scrollbar.dart';
 
 /// 关系网页（AI 库管家 spec `docs/specs/2026-11-18-ai-library-curator-design.md`
 /// §4.4）：一部作品的成员、卫星（主题曲 / 原声 / 配音）与它们之间的全部连接。
 ///
-/// - 布局：[layoutWorkNetwork] 的确定性分栏（建议态 | 成员按媒体分组 | 卫星），连线
-///   由 [CustomPainter] 画三次贝塞尔，按关系类型取主题色板着色并带文字标签，有方向
-///   的关系（改编、主题曲…）带箭头；建议态节点与边画虚线。节点多时两向滚动，同一份
-///   输入布局恒定。
+/// - 布局：[layoutWorkNetwork] 把节点按媒体（小说 / 漫画 / 动画…）分进各自的面板，
+///   连线只走节点之间的缝。连线由 [CustomPainter] 画，按关系类型取主题色板着色并带
+///   文字标签，有方向的关系（改编、主题曲…）带箭头；建议态节点与边画虚线。
+/// - 画布 [WorkNetworkViewport]：缩放 / 拖动 / 焦点跟随 / 回到全貌，首屏自动适配；下方
+///   图例列出出现的媒体分组与关系。
 /// - 节点 = 封面 + 标题 + 种类小标，同一系列合集的各卷折成一个节点。可聚焦，Enter /
 ///   点击经 [onOpen] 打开条目（详情页注入，与「同一作品」区块同一出口）。
 /// - 建议态的边带「确认」/「不相关」两键，动作与区块建议卡同一套
 ///   （[confirmMediaLinks] / [rejectMediaLinks]）。
-/// - 系列栏：刮削源的续作 / 前传 / 外传 / 剧场版（`collection_relations`）与手动的
+/// - 系列：刮削源的续作 / 前传 / 外传 / 剧场版（`collection_relations`）与手动的
 ///   续作 / 外传连接；已入库的可点开，未入库的画成灰节点（标题 + 本机封面），超出上限
 ///   的折成「另有 N 部」（见 [planWorkNetwork]）。
 /// - 顶栏常驻「添加相关条目」（[showMediaLinkEditorDialog]，任意本机条目、含续作 /
@@ -86,13 +86,11 @@ class WorkNetworkPage extends StatefulWidget {
 class _NetworkData {
   const _NetworkData({
     required this.plan,
-    required this.layout,
     required this.entries,
     required this.edgeRows,
   });
 
   final WorkNetworkPlan plan;
-  final WorkNetworkLayout layout;
 
   /// 节点 id → 展示信息。
   final Map<String, MediaLinkEntry> entries;
@@ -105,9 +103,18 @@ class _WorkNetworkPageState extends State<WorkNetworkPage>
     with StateResourceScope<WorkNetworkPage> {
   late final WorkGraphStore _store = WorkGraphStore.of(widget.database);
   Future<_NetworkData?>? _data;
-  final ScrollController _vertical = ScrollController();
-  final ScrollController _horizontal = ScrollController();
   bool _inferring = false;
+
+  /// 整页 key sink：焦点在页头按钮、节点还是工具栏上，画布快捷键都有效。
+  final FocusNode _keys = FocusNode(
+    debugLabel: 'work-network-keys',
+    skipTraversal: true,
+  );
+  final GlobalKey<WorkNetworkViewportState> _viewport =
+      GlobalKey<WorkNetworkViewportState>();
+
+  /// 最近一次布局：同一份数据、同一档宽高比不重算。
+  ({WorkNetworkPlan plan, double aspect, WorkNetworkLayout layout})? _laidOut;
 
   @override
   void initState() {
@@ -124,8 +131,7 @@ class _WorkNetworkPageState extends State<WorkNetworkPage>
 
   @override
   void dispose() {
-    _vertical.dispose();
-    _horizontal.dispose();
+    _keys.dispose();
     super.dispose();
   }
 
@@ -162,12 +168,7 @@ class _WorkNetworkPageState extends State<WorkNetworkPage>
         for (final MediaLinkId id in e.ids) ?await db.mediaLinkById(id),
       ]);
     }
-    return _NetworkData(
-      plan: plan,
-      layout: layoutWorkNetwork(plan),
-      entries: entries,
-      edgeRows: edgeRows,
-    );
+    return _NetworkData(plan: plan, entries: entries, edgeRows: edgeRows);
   }
 
   Future<void> _infer() async {
@@ -197,6 +198,17 @@ class _WorkNetworkPageState extends State<WorkNetworkPage>
 
   @override
   Widget build(BuildContext context) {
+    return Focus(
+      focusNode: _keys,
+      autofocus: true,
+      onKeyEvent: (FocusNode node, KeyEvent event) =>
+          _viewport.currentState?.handleKey(node, event) ??
+          KeyEventResult.ignored,
+      child: _buildPage(context),
+    );
+  }
+
+  Widget _buildPage(BuildContext context) {
     return FushiPageScaffold(
       masthead: true,
       title: t.media_link_network_title,
@@ -237,7 +249,34 @@ class _WorkNetworkPageState extends State<WorkNetworkPage>
                   child: _buildEmpty(context),
                 );
               }
-              return _buildNetwork(context, data, topInset);
+              return Padding(
+                padding: EdgeInsets.only(
+                  top: topInset,
+                  bottom: MediaQuery.paddingOf(context).bottom,
+                ),
+                child: FushiEntranceScope(
+                  replayKey: widget.endpoint,
+                  child: WorkNetworkViewport(
+                    key: _viewport,
+                    legend: _NetworkLegend(plan: data.plan),
+                    contentBuilder:
+                        (
+                          BuildContext context,
+                          Size viewport,
+                          WorkNetworkView view,
+                        ) {
+                          final WorkNetworkLayout layout = _layoutFor(
+                            data.plan,
+                            workNetworkAspectBucket(viewport),
+                          );
+                          return (
+                            size: layout.size,
+                            child: _buildNetwork(context, data, layout, view),
+                          );
+                        },
+                  ),
+                ),
+              );
             },
           );
         },
@@ -273,18 +312,37 @@ class _WorkNetworkPageState extends State<WorkNetworkPage>
     );
   }
 
+  WorkNetworkLayout _layoutFor(WorkNetworkPlan plan, double aspect) {
+    final ({WorkNetworkPlan plan, double aspect, WorkNetworkLayout layout})?
+    last = _laidOut;
+    if (last != null && identical(last.plan, plan) && last.aspect == aspect) {
+      return last.layout;
+    }
+    final WorkNetworkLayout layout = layoutWorkNetwork(plan, aspect: aspect);
+    _laidOut = (plan: plan, aspect: aspect, layout: layout);
+    return layout;
+  }
+
   Widget _buildNetwork(
     BuildContext context,
     _NetworkData data,
-    double topInset,
+    WorkNetworkLayout layout,
+    WorkNetworkView view,
   ) {
     final ColorScheme scheme = Theme.of(context).colorScheme;
-    final WorkNetworkLayout layout = data.layout;
     final Map<String, WorkNetworkNodeSpec> nodeById =
         <String, WorkNetworkNodeSpec>{
           for (final WorkNetworkNodeSpec n in data.plan.nodes) n.id: n,
         };
     final List<Widget> children = <Widget>[
+      for (final WorkNetworkPanel panel in layout.panels)
+        Positioned.fromRect(
+          rect: panel.rect,
+          child: _GroupPanel(
+            key: ValueKey<String>('work-network-group-${panel.group.name}'),
+            panel: panel,
+          ),
+        ),
       Positioned.fill(
         child: TweenAnimationBuilder<double>(
           tween: Tween<double>(begin: 0, end: 1),
@@ -308,114 +366,241 @@ class _WorkNetworkPageState extends State<WorkNetworkPage>
               ),
         ),
       ),
-      for (final WorkNetworkLane lane in layout.lanes)
-        Positioned.fromRect(
-          rect: lane.header,
-          child: Align(
-            alignment: Alignment.bottomLeft,
-            child: Text(
-              _laneLabel(lane.kind),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(
-                context,
-              ).textTheme.labelLarge?.copyWith(color: scheme.onSurfaceVariant),
-            ),
-          ),
-        ),
       for (int i = 0; i < layout.nodeOrder.length; i++)
         Positioned.fromRect(
           rect: layout.nodes[layout.nodeOrder[i]]!,
           child: FushiStaggeredEntrance(
             index: i,
-            child: _nodeFor(
-              nodeById[layout.nodeOrder[i]]!,
-              data.entries[layout.nodeOrder[i]],
+            child: view.follow(
+              rect: layout.nodes[layout.nodeOrder[i]]!,
+              child: _nodeFor(
+                nodeById[layout.nodeOrder[i]]!,
+                data.entries[layout.nodeOrder[i]],
+                () => view.show(layout.nodes[layout.nodeOrder[i]]!),
+              ),
             ),
           ),
         ),
       for (int i = 0; i < data.plan.edges.length; i++)
         Positioned.fromRect(
           rect: layout.edges[i].label,
-          child: _EdgeLabel(
-            edge: data.plan.edges[i],
-            rows: data.edgeRows[i],
-            onConfirm: () =>
-                confirmMediaLinks(widget.database, data.plan.edges[i].ids),
-            onReject: () => removeMediaLinksWithUndo(
-              context,
-              widget.database,
-              data.plan.edges[i].ids,
+          child: view.follow(
+            rect: layout.edges[i].label,
+            child: _EdgeLabel(
+              edge: data.plan.edges[i],
+              rows: data.edgeRows[i],
+              onConfirm: () =>
+                  confirmMediaLinks(widget.database, data.plan.edges[i].ids),
+              onReject: () => removeMediaLinksWithUndo(
+                context,
+                widget.database,
+                data.plan.edges[i].ids,
+              ),
             ),
           ),
         ),
     ];
-    return LayoutBuilder(
-      builder: (BuildContext context, BoxConstraints constraints) {
-        // 画布比视口小就居中；比视口大两向滚动。
-        final double width = math.max(layout.size.width, constraints.maxWidth);
-        return FushiEntranceScope(
-          replayKey: widget.endpoint,
-          child: FushiScrollbar(
-            controller: _vertical,
-            thumbVisibility: null,
-            child: SingleChildScrollView(
-              key: const ValueKey<String>('work-network-vertical'),
-              controller: _vertical,
-              physics: desktopAwareScrollPhysics(),
-              padding: EdgeInsets.only(top: topInset),
-              child: FushiScrollbar(
-                controller: _horizontal,
-                thumbVisibility: null,
-                notificationPredicate: (ScrollNotification n) =>
-                    n.metrics.axis == Axis.horizontal,
-                child: HorizontalDragScrollable(
-                  child: SingleChildScrollView(
-                    key: const ValueKey<String>('work-network-horizontal'),
-                    controller: _horizontal,
-                    scrollDirection: Axis.horizontal,
-                    physics: desktopAwareScrollPhysics(),
-                    child: SizedBox(
-                      width: width,
-                      height: layout.size.height,
-                      child: Align(
-                        alignment: Alignment.topCenter,
-                        child: SizedBox.fromSize(
-                          key: const ValueKey<String>('work-network-canvas'),
-                          size: layout.size,
-                          child: FocusTraversalGroup(
-                            child: Stack(children: children),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      },
+    return RepaintBoundary(
+      child: FocusTraversalGroup(child: Stack(children: children)),
     );
   }
 
-  Widget _nodeFor(WorkNetworkNodeSpec spec, MediaLinkEntry? entry) {
-    if (spec.moreCount > 0) return _SeriesMoreNode(spec: spec);
+  Widget _nodeFor(
+    WorkNetworkNodeSpec spec,
+    MediaLinkEntry? entry,
+    VoidCallback onShow,
+  ) {
+    if (spec.moreCount > 0) return _SeriesMoreNode(spec: spec, onShow: onShow);
     final WorkNetworkWebItem? web = spec.web;
     if (web != null || entry == null) {
-      return _WebNode(spec: spec, web: web);
+      return _WebNode(spec: spec, web: web, onShow: onShow);
     }
-    return _NetworkNode(spec: spec, entry: entry, onOpen: widget.onOpen);
+    return _NetworkNode(
+      spec: spec,
+      entry: entry,
+      onOpen: widget.onOpen,
+      onShow: onShow,
+    );
+  }
+}
+
+/// 媒体分组的图标（面板标题与图例同一份）。
+IconData workMediaGroupIcon(WorkMediaGroup group) => switch (group) {
+  WorkMediaGroup.novel => FushiIcons.books,
+  WorkMediaGroup.manga => FushiIcons.manga,
+  WorkMediaGroup.anime => FushiIcons.video,
+  WorkMediaGroup.game => FushiIcons.game,
+  WorkMediaGroup.audiobook => FushiIcons.audiobook,
+  WorkMediaGroup.music => FushiIcons.music,
+};
+
+/// 媒体分组的底色（面板淡染与图例色块同一份，只取主题色板）。
+Color workMediaGroupColor(ColorScheme scheme, WorkMediaGroup group) =>
+    switch (group) {
+      WorkMediaGroup.novel => scheme.primaryContainer,
+      WorkMediaGroup.manga => scheme.tertiaryContainer,
+      WorkMediaGroup.anime => scheme.secondaryContainer,
+      WorkMediaGroup.game => scheme.errorContainer,
+      WorkMediaGroup.audiobook => scheme.inversePrimary,
+      WorkMediaGroup.music => scheme.outlineVariant,
+    };
+
+/// 一个媒体分组的面板：淡染底 + 标题（图标、分组名、节点数）。
+class _GroupPanel extends StatelessWidget {
+  const _GroupPanel({required this.panel, super.key});
+
+  final WorkNetworkPanel panel;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
+    final Color color = workMediaGroupColor(scheme, panel.group);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.35),
+        borderRadius: FushiBorderRadius.group,
+        border: Border.all(color: color),
+      ),
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: SizedBox(
+          height: panel.header.height,
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: panel.header.left - panel.rect.left,
+            ),
+            child: Row(
+              children: <Widget>[
+                FushiIcon(
+                  workMediaGroupIcon(panel.group),
+                  size: 18,
+                  color: scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '${workMediaGroupLabel(panel.group)} · ${panel.count}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 图例：图里出现的媒体分组（色块 + 图标）与关系（线色、虚实）。
+class _NetworkLegend extends StatelessWidget {
+  const _NetworkLegend({required this.plan});
+
+  final WorkNetworkPlan plan;
+
+  @override
+  Widget build(BuildContext context) {
+    final ThemeData theme = Theme.of(context);
+    final ColorScheme scheme = theme.colorScheme;
+    final TextStyle? style = theme.textTheme.labelMedium?.copyWith(
+      color: scheme.onSurfaceVariant,
+    );
+    final Set<WorkMediaGroup> groups = <WorkMediaGroup>{
+      for (final WorkNetworkNodeSpec n in plan.nodes) n.group,
+    };
+    final Map<String, Color> relations = <String, Color>{};
+    bool suggested = false;
+    for (final WorkNetworkEdgeSpec e in plan.edges) {
+      final WorkSeriesKind? kind = e.seriesKind;
+      relations[kind != null
+          ? workSeriesKindLabel(kind)
+          : mediaLinkRelationLabel(e.relation!)] = workNetworkEdgeColor(
+        scheme,
+        e,
+      );
+      suggested = suggested || e.suggested;
+    }
+    Widget item(Widget mark, String label) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        mark,
+        const SizedBox(width: 6),
+        Flexible(child: Text(label, style: style)),
+      ],
+    );
+    Widget line(Color color, {bool dashed = false}) => CustomPaint(
+      size: const Size(22, 12),
+      painter: _LegendLinePainter(color: color, dashed: dashed),
+    );
+    return Semantics(
+      key: const ValueKey<String>('work-network-legend'),
+      container: true,
+      label: t.media_link_network_legend,
+      child: Wrap(
+        spacing: 14,
+        runSpacing: 6,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: <Widget>[
+          for (final WorkMediaGroup g in WorkMediaGroup.values)
+            if (groups.contains(g))
+              item(
+                Container(
+                  padding: const EdgeInsets.all(3),
+                  decoration: BoxDecoration(
+                    color: workMediaGroupColor(scheme, g),
+                    borderRadius: FushiBorderRadius.chip,
+                  ),
+                  child: FushiIcon(
+                    workMediaGroupIcon(g),
+                    size: 14,
+                    color: scheme.onSurface,
+                  ),
+                ),
+                workMediaGroupLabel(g),
+              ),
+          for (final MapEntry<String, Color> r in relations.entries)
+            item(line(r.value), r.key),
+          if (suggested)
+            item(
+              line(scheme.outline, dashed: true),
+              t.media_link_suggestions_title,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 图例里的一小段线（与画布连线同一粗细 / 虚线）。
+class _LegendLinePainter extends CustomPainter {
+  _LegendLinePainter({required this.color, required this.dashed});
+
+  final Color color;
+  final bool dashed;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final Path line = Path()
+      ..moveTo(0, size.height / 2)
+      ..lineTo(size.width, size.height / 2);
+    canvas.drawPath(
+      dashed ? WorkNetworkEdgePainter._dashed(line) : line,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = dashed ? 1.5 : 2
+        ..strokeCap = StrokeCap.round,
+    );
   }
 
-  String _laneLabel(WorkNetworkLaneKind kind) => switch (kind) {
-    WorkNetworkSuggestedLane() => t.media_link_suggestions_title,
-    WorkNetworkSeriesLane() => t.media_link_group_series,
-    WorkNetworkGroupLane(:final WorkMediaGroup group) => workMediaGroupLabel(
-      group,
-    ),
-    WorkNetworkSatelliteLane() => t.media_link_group_satellites,
-  };
+  @override
+  bool shouldRepaint(_LegendLinePainter oldDelegate) =>
+      oldDelegate.color != color || oldDelegate.dashed != dashed;
 }
 
 /// 关系类型 → 连线颜色。只取主题色板，深浅两套主题下都与 surface 有对比。
@@ -424,7 +609,8 @@ Color workNetworkRelationColor(
   MediaLinkRelation relation,
 ) => switch (relation) {
   MediaLinkRelation.adaptation => scheme.primary,
-  MediaLinkRelation.sameWork => scheme.secondary,
+  // Apple 主题的 secondary 与 primary 同色，和「改编」分不开，取中性色。
+  MediaLinkRelation.sameWork => scheme.onSurfaceVariant,
   MediaLinkRelation.themeSong => scheme.tertiary,
   MediaLinkRelation.soundtrack => scheme.onTertiaryContainer,
   MediaLinkRelation.cast => scheme.outline,
@@ -445,7 +631,7 @@ Color workNetworkSeriesColor(ColorScheme scheme, WorkSeriesKind kind) =>
       WorkSeriesKind.sideStory => scheme.onSecondaryContainer,
       WorkSeriesKind.movie => scheme.error,
       WorkSeriesKind.spinOff => scheme.onErrorContainer,
-      WorkSeriesKind.other => scheme.outlineVariant,
+      WorkSeriesKind.other => scheme.outline,
     };
 
 /// 一条（折叠后的）边的颜色：系列边按种类，其余按关系。
@@ -484,7 +670,7 @@ typedef WorkNetworkPaintedEdge = ({
   bool directed,
 });
 
-/// 连线画家：三次贝塞尔，建议态虚线，有方向的关系在终点画箭头。
+/// 连线画家：圆角折线，建议态虚线，有方向的关系在终点画箭头。
 class WorkNetworkEdgePainter extends CustomPainter {
   WorkNetworkEdgePainter({required this.edges, required this.opacity});
 
@@ -503,19 +689,34 @@ class WorkNetworkEdgePainter extends CustomPainter {
         ..style = PaintingStyle.stroke
         ..strokeWidth = e.dashed ? 1.5 : 2
         ..strokeCap = StrokeCap.round;
-      final Path path = Path()
-        ..moveTo(g.start.dx, g.start.dy)
-        ..cubicTo(
-          g.control1.dx,
-          g.control1.dy,
-          g.control2.dx,
-          g.control2.dy,
-          g.end.dx,
-          g.end.dy,
-        );
+      final Path path = _rounded(g.points);
       canvas.drawPath(e.dashed ? _dashed(path) : path, stroke);
       if (e.directed) _arrow(canvas, g, color);
     }
+  }
+
+  /// 折线，拐角倒圆（短边上圆角跟着收小）。
+  static Path _rounded(List<Offset> points) {
+    const double radius = 12;
+    final Path path = Path()..moveTo(points.first.dx, points.first.dy);
+    for (int i = 1; i + 1 < points.length; i++) {
+      final Offset before = points[i - 1] - points[i];
+      final Offset after = points[i + 1] - points[i];
+      final double r = math.min(
+        radius,
+        math.min(before.distance, after.distance) / 2,
+      );
+      if (r < 0.5) {
+        path.lineTo(points[i].dx, points[i].dy);
+        continue;
+      }
+      final Offset a = points[i] + before / before.distance * r;
+      final Offset b = points[i] + after / after.distance * r;
+      path
+        ..lineTo(a.dx, a.dy)
+        ..quadraticBezierTo(points[i].dx, points[i].dy, b.dx, b.dy);
+    }
+    return path..lineTo(points.last.dx, points.last.dy);
   }
 
   static Path _dashed(Path source) {
@@ -536,14 +737,13 @@ class WorkNetworkEdgePainter extends CustomPainter {
   }
 
   static void _arrow(Canvas canvas, WorkNetworkEdgeGeometry g, Color color) {
-    Offset dir = g.end - g.control2;
-    if (dir.distance < 0.001) dir = g.end - g.start;
+    final Offset dir = g.points.last - g.points[g.points.length - 2];
     if (dir.distance < 0.001) return;
     final Offset u = dir / dir.distance;
     final Offset n = Offset(-u.dy, u.dx);
     const double length = 10;
     const double half = 5;
-    final Offset tip = g.end;
+    final Offset tip = g.points.last;
     final Offset base = tip - u * length;
     canvas.drawPath(
       Path()
@@ -566,11 +766,15 @@ class _NetworkNode extends StatelessWidget {
     required this.spec,
     required this.entry,
     required this.onOpen,
+    required this.onShow,
   });
 
   final WorkNetworkNodeSpec spec;
   final MediaLinkEntry entry;
   final void Function(MediaLinkEntry entry) onOpen;
+
+  /// 本机没有这个条目、打不开时：放大看这张卡（键盘 / 手柄因此也走得到它）。
+  final VoidCallback onShow;
 
   @override
   Widget build(BuildContext context) {
@@ -592,7 +796,7 @@ class _NetworkNode extends StatelessWidget {
       key: ValueKey<String>('work-network-node-${spec.id}'),
       padding: const EdgeInsets.all(8),
       tone: spec.isSelf ? FushiCardTone.primary : FushiCardTone.neutral,
-      onTap: missing ? null : () => onOpen(entry),
+      onTap: missing ? onShow : () => onOpen(entry),
       child: Opacity(
         opacity: missing ? 0.55 : 1,
         child: Column(
@@ -774,12 +978,13 @@ class _EdgeLabel extends StatelessWidget {
 }
 
 /// 未入库的相关作品节点（纯刮削的 `collection_relations` 行）：标题 + 本机封面
-/// （有才显示）+ 来源，半透明、不可点（本机没有可打开的条目）。
+/// （有才显示）+ 来源，半透明；本机没有可打开的条目，激活它只放大看这张卡。
 class _WebNode extends StatelessWidget {
-  const _WebNode({required this.spec, required this.web});
+  const _WebNode({required this.spec, required this.web, required this.onShow});
 
   final WorkNetworkNodeSpec spec;
   final WorkNetworkWebItem? web;
+  final VoidCallback onShow;
 
   static String _sourceLabel(String source) => switch (source) {
     'anidb' => 'AniDB',
@@ -822,6 +1027,7 @@ class _WebNode extends StatelessWidget {
         child: FushiCard(
           key: ValueKey<String>('work-network-node-${spec.id}'),
           padding: const EdgeInsets.all(8),
+          onTap: onShow,
           child: Opacity(
             opacity: 0.55,
             child: Column(
@@ -865,11 +1071,12 @@ class _WebNode extends StatelessWidget {
   }
 }
 
-/// 系列栏超出上限折成的「另有 N 部」。
+/// 系列超出上限折成的「另有 N 部」。
 class _SeriesMoreNode extends StatelessWidget {
-  const _SeriesMoreNode({required this.spec});
+  const _SeriesMoreNode({required this.spec, required this.onShow});
 
   final WorkNetworkNodeSpec spec;
+  final VoidCallback onShow;
 
   @override
   Widget build(BuildContext context) {
@@ -881,6 +1088,7 @@ class _SeriesMoreNode extends StatelessWidget {
       child: FushiCard(
         key: ValueKey<String>('work-network-node-${spec.id}'),
         padding: const EdgeInsets.all(8),
+        onTap: onShow,
         child: Center(
           child: Text(
             label,

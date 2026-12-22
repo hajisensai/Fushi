@@ -17,6 +17,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
 import 'package:fushi_core/fushi_core.dart';
 import '../helpers/memory_prefs.dart';
 import '../helpers/shortcut_scope.dart';
+import '../helpers/test_storage_roots.dart';
 import '../helpers/pump_real_until.dart';
 
 /// 每条用例一份「初始化完成后」的宿主资源（`setUp` 里开）：页面只在初始化完成后
@@ -468,13 +469,18 @@ void main() {
   testWidgets('集卡菜单：远端集给继续 / 取消下载；下载副本给「删除本机副本」，本机原件不给', (
     WidgetTester tester,
   ) async {
-    // e1：从对端下载来的副本（本机有行，id 也在对端清单里）；e2：用户自己的本机
-    // 文件（对端没有）；e3：只在对端、上次下到一半被暂停。
+    // e1：从对端下载来的副本（文件在受管下载区，id 也在对端清单里）；e2：用户自己的
+    // 本机文件（对端没有）；e3：只在对端、上次下到一半被暂停；e4：两台设备各自导入的
+    // 同名文件（id 只由文件名派生，所以也在对端清单里），本机这份是用户的原片。
+    registerTestStorageRoots(documents: '/docs', support: '/support');
+    addTearDown(restoreEmptyTestStorageRoots);
     await db.upsertVideoBook(
       VideoBooksCompanion(
         bookUid: const Value('video/e1'),
         title: const Value('Show 01'),
-        videoPath: Value(rootRegistry.toStored('/remote_videos/Show 01.mkv')),
+        videoPath: Value(
+          rootRegistry.toStored('/docs/remote_videos/Show 01.mkv'),
+        ),
       ),
     );
     await db.upsertVideoBook(
@@ -484,7 +490,19 @@ void main() {
         videoPath: Value(rootRegistry.toStored('/v/Show 02.mkv')),
       ),
     );
-    for (final String uid in <String>['video/e1', 'video/e2', 'video/e3']) {
+    await db.upsertVideoBook(
+      VideoBooksCompanion(
+        bookUid: const Value('video/e4'),
+        title: const Value('Show 04'),
+        videoPath: Value(rootRegistry.toStored('/v/Show 04.mkv')),
+      ),
+    );
+    for (final String uid in <String>[
+      'video/e1',
+      'video/e2',
+      'video/e3',
+      'video/e4',
+    ]) {
       await db.addToCollection(collectionId, MediaKind.video, uid);
     }
     final InterconnectDownloadManager manager = InterconnectDownloadManager();
@@ -517,6 +535,7 @@ void main() {
           remoteVideos: <RemoteVideoInfo>[
             remoteEpisode('video/e1', 'Show 01', 0),
             remoteEpisode('video/e3', 'Show 03', 2),
+            remoteEpisode('video/e4', 'Show 04', 3),
           ],
           downloads: manager,
           deleteLocalCopy: (VideoBookRow row) async {
@@ -551,6 +570,14 @@ void main() {
       find.text(t.collection_episode_local_copy_delete),
       findsNothing,
       reason: '对端没有这一集：是本机原件，不是下载副本',
+    );
+    await closeMenu();
+
+    await openMenu('video/e4');
+    expect(
+      find.text(t.collection_episode_local_copy_delete),
+      findsNothing,
+      reason: 'BUG-6294：对端也有同名视频，但本机这份是用户自己导入的原片',
     );
     await closeMenu();
 

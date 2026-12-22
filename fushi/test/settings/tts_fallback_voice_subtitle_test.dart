@@ -99,6 +99,55 @@ void main() {
     expect(TtsServices.existing, isNull, reason: '求值副标题不应顺手建出 TTS 服务');
   });
 
+  testWidgets('当前查词语言有专用声音时，通用一行仍显示通用值', (WidgetTester tester) async {
+    final (SettingsContext ctx, _) = await pumpContext(tester);
+    await tester.runAsync(() async {
+      await ctx.prefs.setDefaultContentLanguage('ja');
+      await setTtsLanguageVoice(
+        ctx.prefs,
+        'ja',
+        const MiningTtsFallbackVoice.preset('only-for-ja'),
+      );
+      await setMiningTtsFallbackVoice(
+        ctx.prefs,
+        const MiningTtsFallbackVoice.none(),
+      );
+    });
+    // 专用声音是预设也不该让通用一行回落静态说明（TtsServices 没建）。
+    expect(TtsServices.existing, isNull);
+    expect(subtitleOf(ctx), t.models_tts_fallback_off);
+  });
+
+  testWidgets('例句声音单独一项：默认不生成，CLI 改它不动词语声音', (WidgetTester tester) async {
+    final (SettingsContext ctx, _) = await pumpContext(tester);
+    SettingsActionItem row(String id) => buildSentenceTtsSection().items
+        .whereType<SettingsActionItem>()
+        .singleWhere((SettingsActionItem i) => i.id == id);
+    final SettingsActionItem voice = row('models.tts_sentence_voice');
+    expect(voice.subtitleBuilder!(ctx), t.models_tts_sentence_off);
+    await tester.runAsync(() async {
+      expect(await voice.cli!.run!(ctx, <String, String>{'value': 'system'}), {
+        'value': 'system',
+      });
+      expect(
+        await row('models.tts_sentence_languages').cli!.run!(
+          ctx,
+          <String, String>{'language': 'ja', 'value': 'none'},
+        ),
+        <String, Object?>{'language': 'ja', 'value': 'none', 'mining': 'none'},
+      );
+    });
+    expect(
+      voice.subtitleBuilder!(ctx),
+      contains(t.audiobook_tts_provider_system),
+    );
+    expect(
+      ttsFallbackVoiceOverrideOf(ctx.prefs, contentLanguage: null),
+      isNull,
+    );
+    expect(ttsLanguageVoices(ctx.prefs), isEmpty);
+  });
+
   testWidgets('CLI 按语言读取、覆盖及清除，只返回声音标识，拒绝未知预设', (WidgetTester tester) async {
     final (SettingsContext ctx, _) = await pumpContext(tester);
     final SettingsCliAction action = buildMiningTtsFallbackSection().items
@@ -148,7 +197,10 @@ void main() {
       expect(ttsLanguageVoices(ctx.prefs), <String, MiningTtsFallbackVoice>{
         'en': const MiningTtsFallbackVoice.none(),
       });
-      expect(ttsFallbackVoiceOverrideOf(ctx.prefs), isNull);
+      expect(
+        ttsFallbackVoiceOverrideOf(ctx.prefs, contentLanguage: null),
+        isNull,
+      );
     });
   });
 }

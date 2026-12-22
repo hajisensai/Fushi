@@ -33,7 +33,8 @@ import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi_engine/media/manga/manga_page_identity.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/utils/misc/atomic_text_file.dart'
-    show readAtomicallyWrittenTextFile, readAtomicallyWrittenTextFileIfExists;
+    show readAtomicallyWrittenTextFile;
+import 'package:fushi_engine/ocr/manga_ocr_page_snapshot.dart';
 import 'package:fushi_engine/ocr/manga_ocr_service_impl.dart'
     show ocrIntraOpNumThreads, resolveOcrPlatform;
 
@@ -662,6 +663,24 @@ class MangaOcrJobRegistry {
     if (running != null) await _stop(running);
   }
 
+  /// 作品停用了阅读时的文字识别：停掉这本书由阅读器自动排的任务（各章都算，运行中
+  /// 与排队中），返回有没有停到。已识别的页在逐页缓存里保留；用户点出来的、下载 /
+  /// 导入钩子排的、用户暂停着的都不动。
+  bool cancelReaderAutomatic(String bookKey) {
+    final List<_QueuedJob>? queue = _queued[bookKey];
+    final int before = queue?.length ?? 0;
+    queue?.removeWhere((_QueuedJob queued) => queued.job.readerAutomatic);
+    final bool dropped = (queue?.length ?? 0) != before;
+    if (queue != null && queue.isEmpty) _queued.remove(bookKey);
+    final MangaOcrRunningJob? running = _jobs[bookKey];
+    final bool stop = running != null && running.job.readerAutomatic;
+    if (stop) _jobs.remove(bookKey);
+    if (!dropped && !stop) return false;
+    _notifyChanged();
+    if (stop) unawaited(_stop(running));
+    return true;
+  }
+
   /// 退出 app / 切换 Profile 等整体拆栈：把所有任务真停掉。
   ///
   /// 排队者也一并放弃（与 [cancel] 同理，BUG-2513）：只停运行中的，它一结束
@@ -852,7 +871,8 @@ class MangaOcrJobRegistry {
       return event;
     }
     final String? resultPath = event.resultPath;
-    if (resultPath == null) {
+    final MangaPageSnapshot? sources = event.sources;
+    if (resultPath == null || sources == null) {
       throw StateError('OCR finished without a result path');
     }
     final Stopwatch? ingestWatch = running._diag == null
@@ -873,14 +893,20 @@ class MangaOcrJobRegistry {
     // 交叠会互相覆盖。
     final String target = running.mangaJsonPath;
     // 落盘的是并进 PDF 文字层之后的那份：阅读页拿 result 刷新显示，必须和磁盘一致。
-    final MokuroPayload written = await runExclusiveOnMangaJson<MokuroPayload>(
-      target,
-      () async => writeMangaJsonAtomically(
-        target,
-        await _alignToVolume(target, payload),
-      ),
-    );
+    final (:MokuroPayload written, :MangaOcrVolumeMerge merge) =
+        await persistMangaOcrResult(target, payload, sources: sources);
     running._result = written;
+    if (merge.dropped > 0 || merge.matched < written.images.length) {
+      ErrorLogService.instance.log(
+        'MangaOcrJobRegistry.persistResult',
+        'OCR page table differs from the volume: '
+            'volume=${written.images.length} result=${payload.images.length} '
+            'matched=${merge.matched} stale=${merge.stale} '
+            'dropped=${merge.dropped} path=$target',
+        StackTrace.current,
+      );
+    }
+    if (merge.volumeChanged) _scheduleFollowUp(running);
     follower?.onPersisted(target, written);
     if (ingestWatch != null) {
       running._diag?.persisted(
@@ -891,36 +917,13 @@ class MangaOcrJobRegistry {
     return event;
   }
 
-  /// 整卷结果按页身份并进书的页表（[alignMangaOcrResult]）：页表与页序以书的
-  /// manga.json 为准。执行器按 `enumerateMangaPages` 自己枚举目录，目录里多一张
-  /// 不在页表里的图时它的结果多一页、后面每页错开一位；整份替换会把这张图塞进
-  /// 页表，阅读器的页数随之改变（反馈 -5BJ11GqOk）。书根 manga.json 还不存在时
-  /// （没有页表可对）结果原样落盘。
-  Future<MokuroPayload> _alignToVolume(
-    String mangaJsonPath,
-    MokuroPayload result,
-  ) async {
-    // 不存在由锁里那次打开判，不在锁外先 exists（BUG-5651）。
-    final String? source = await readAtomicallyWrittenTextFileIfExists(
-      File(mangaJsonPath),
-    );
-    if (source == null) return result;
-    final MokuroPayload volume = await parseMangaJsonOffUi(source);
-    if (volume.images.isEmpty) return result;
-    final MangaOcrAlignment aligned = alignMangaOcrResult(
-      volume: volume,
-      result: result,
-    );
-    if (aligned.dropped > 0 || aligned.matched < volume.images.length) {
-      ErrorLogService.instance.log(
-        'MangaOcrJobRegistry.alignToVolume',
-        'OCR page table differs from the volume: '
-            'volume=${volume.images.length} result=${result.images.length} '
-            'matched=${aligned.matched} dropped=${aligned.dropped} '
-            'path=$mangaJsonPath',
-        StackTrace.current,
-      );
-    }
-    return aligned.payload;
+  /// 识别期间页图目录变过（来源里的卷就地更新了）：换过的页作废、新加的页没识别到，
+  /// 排一轮只补缺页的。没变的页在逐页缓存里直接命中；目录不再变就不会再排。
+  void _scheduleFollowUp(MangaOcrRunningJob running) {
+    // 用户已经取消 / 暂停了：不替他接着跑。
+    if (!identical(_jobs[running.bookKey], running)) return;
+    final MangaOcrBackgroundJob? next = running.job.followUp();
+    if (next == null) return;
+    unawaited(enqueue(job: next, mangaJsonPath: running.mangaJsonPath));
   }
 }

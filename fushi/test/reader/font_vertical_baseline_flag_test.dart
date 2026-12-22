@@ -1,5 +1,7 @@
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:test/test.dart';
 import 'package:fushi/src/reader/font_vertical_baseline_flag.dart';
 
@@ -136,7 +138,10 @@ void main() {
   group('VerticalBaselineFontCache（BUG-3420：同一字体只处理一次、重活不在 UI isolate）', () {
     late int patches;
     late VerticalBaselineFontCache cache;
+    // 这组讲的是 CoreText 平台上的缓存行为；其它平台的直通见下一组。
+    tearDown(() => debugDefaultTargetPlatformOverride = null);
     setUp(() {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
       patches = 0;
       cache = VerticalBaselineFontCache(
         patcher: (Uint8List data) async {
@@ -254,5 +259,72 @@ void main() {
       );
       expect(_flagsAt(r.data, 44), 0x0209);
     });
+  });
+  group('只在 CoreText 平台处理（DirectWrite / FreeType 不看这一位）', () {
+    tearDown(() => debugDefaultTargetPlatformOverride = null);
+
+    test('判据：只有 iOS / macOS', () {
+      expect(
+        TargetPlatform.values.where(fontEngineHonoursVerticalBaselineFlag),
+        unorderedEquals(<TargetPlatform>[
+          TargetPlatform.iOS,
+          TargetPlatform.macOS,
+        ]),
+      );
+    });
+
+    for (final TargetPlatform platform in <TargetPlatform>[
+      TargetPlatform.android,
+      TargetPlatform.windows,
+      TargetPlatform.linux,
+      TargetPlatform.fuchsia,
+    ]) {
+      test('${platform.name}：带这一位的 sfnt 与 WOFF2 都原样下发，不解析、不缓存', () async {
+        debugDefaultTargetPlatformOverride = platform;
+        int patches = 0;
+        final VerticalBaselineFontCache cache = VerticalBaselineFontCache(
+          patcher: (Uint8List data) async {
+            patches++;
+            return clearVerticalBaselineFlag(data);
+          },
+        );
+        final Uint8List flagged = _sfnt(0x0229);
+        final VerticalBaselineFontResult r = await cache.resolve(
+          key: 'a.ttf|1|1',
+          data: flagged,
+        );
+        expect(identical(r.data, flagged), isTrue);
+        expect(r.mime, isNull);
+        final Uint8List woff2 = Uint8List.fromList(<int>[
+          0x77, 0x4F, 0x46, 0x32, // 'wOF2'
+          ...List<int>.filled(60, 0),
+        ]);
+        final VerticalBaselineFontResult w = await cache.resolve(
+          key: 'b.woff2|1|1',
+          data: woff2,
+        );
+        expect(identical(w.data, woff2), isTrue);
+        expect(w.mime, isNull);
+        expect(patches, 0);
+        expect(cache.length, 0);
+      });
+    }
+
+    for (final TargetPlatform platform in <TargetPlatform>[
+      TargetPlatform.iOS,
+      TargetPlatform.macOS,
+    ]) {
+      test('${platform.name}：照常清掉第 5 位', () async {
+        debugDefaultTargetPlatformOverride = platform;
+        final VerticalBaselineFontCache cache = VerticalBaselineFontCache(
+          patcher: (Uint8List data) async => clearVerticalBaselineFlag(data),
+        );
+        final VerticalBaselineFontResult r = await cache.resolve(
+          key: 'a.ttf|1|1',
+          data: _sfnt(0x0229),
+        );
+        expect(_flagsAt(r.data, 44), 0x0209);
+      });
+    }
   });
 }

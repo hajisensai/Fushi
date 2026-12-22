@@ -66,7 +66,9 @@ extension _FushiSyncServerGameStream on FushiSyncServer {
             audio.startsWith('http://') ||
             audio.startsWith('data:audio/'));
     if (audio.isEmpty || usable) return request.change(body: raw);
-    final WordAudioRequest wordAudio = WordAudioRequest.fromJson(fields);
+    final WordAudioRequest wordAudio = tokenId == null
+        ? WordAudioRequest.fromJson(fields)
+        : mineWordAudioRequest(fields, audio);
     String? resolved;
     try {
       if (tokenId != null) {

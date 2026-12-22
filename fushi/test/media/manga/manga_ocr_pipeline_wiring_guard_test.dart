@@ -99,7 +99,7 @@ void main() {
       'Future<MokuroImage?> read(',
       imageCache,
     );
-    final int readEnd = source.indexOf('Future<void> write(', readStart);
+    final int readEnd = source.indexOf('Future<void> _write(', readStart);
     expect(readStart, greaterThanOrEqualTo(0));
     expect(readEnd, greaterThan(readStart));
     final String readBody = source.substring(readStart, readEnd);
