@@ -95,9 +95,13 @@ void main() {
       for (final AndroidEngine e in AndroidEngine.values)
         if (!noUiEngines.containsKey(e)) e.dartLibrary,
     ];
-    expect(entries, contains('lib/app_main.dart'));
+    expect(entries, contains('lib/main.dart'));
     for (final String entry in entries) {
-      final String src = File(entry).readAsStringSync();
+      // 根库 main.dart 只装配受限能力，钩子在两个根库共用的 app_main.dart。
+      final String source = entry == 'lib/main.dart'
+          ? 'lib/app_main.dart'
+          : entry;
+      final String src = File(source).readAsStringSync();
       expect(
         src.contains('installTopLevelErrorHooks(') &&
             src.contains('topLevelZoneErrorHandler('),

@@ -17,7 +17,7 @@ void main() {
     File('lib/app_main.dart').readAsStringSync(),
   );
   final int mainStart = mainSrc.indexOf(
-    'void main([List<String> args = const <String>[]])',
+    'void runFushiApp([List<String> args = const <String>[]])',
   );
   final int mainEnd = mainSrc.indexOf('class FushiReaderApp ', mainStart);
   final String mainBody = mainSrc.substring(mainStart, mainEnd);

@@ -49,7 +49,7 @@ void main() {
   final String mainDart = File('lib/app_main.dart').readAsStringSync();
 
   for (final String signature in <String>[
-    'void main([List<String> args',
+    'void runFushiApp([List<String> args',
     'Future<dynamic> _handleExternalVideoChannel(MethodCall call)',
   ]) {
     test('main.dart `$signature` routes fushi:// links only via '
