@@ -21,6 +21,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
+import 'package:fushi_engine/storage/long_path_tree.dart';
 
 /// 旧备份在升级后保留多久。
 const Duration kSrsLegacyBackupGrace = Duration(days: 30);
@@ -53,10 +54,7 @@ Future<int> srsCleanupLegacyBackups({
     if (upgradedAt.isAfter(cutoff)) continue;
     final String marker = p.join(d.path, kSrsLegacyBackupMarker);
     bool fresh = false;
-    await for (final FileSystemEntity e in d.list(
-      recursive: true,
-      followLinks: false,
-    )) {
+    await for (final FileSystemEntity e in listTree(d.path)) {
       if (e is! File || p.equals(e.path, marker)) continue;
       if ((await e.stat()).modified.isAfter(cutoff)) {
         fresh = true;

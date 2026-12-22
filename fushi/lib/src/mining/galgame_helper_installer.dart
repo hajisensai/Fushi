@@ -10,6 +10,7 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
+import 'package:fushi_engine/storage/long_path_tree.dart';
 
 /// 统一日志出口（与同目录 `magpie_installer.dart` 的 `[magpie]` 同范式）。安装路径对用户
 /// 只有一句笼统 toast；报「装不上」时若这里零留痕，根本无从判断卡在校验、清单还是换入 ——
@@ -180,10 +181,7 @@ final RegExp kGalgameHelperStalePattern = RegExp(r'\.stale\d*$');
 /// best-effort：仍被占用的留给下轮。
 void galgameHelperSweepStaleFiles(Directory dir) {
   if (!dir.existsSync()) return;
-  for (final FileSystemEntity entity in dir.listSync(
-    recursive: true,
-    followLinks: false,
-  )) {
+  for (final FileSystemEntity entity in listTreeSync(dir.path)) {
     if (entity is File &&
         kGalgameHelperStalePattern.hasMatch(p.basename(entity.path))) {
       try {
@@ -242,10 +240,9 @@ Future<void> galgameHelperSwapInstall({
   await target.create(recursive: true);
   final String stagingRoot = p.normalize(staging.absolute.path);
   final String targetRoot = p.normalize(target.absolute.path);
-  final List<File> newFiles = staging
-      .listSync(recursive: true, followLinks: false)
-      .whereType<File>()
-      .toList();
+  final List<File> newFiles = listTreeSync(
+    staging.path,
+  ).whereType<File>().toList();
   newFiles.sort((File a, File b) => a.path.compareTo(b.path));
   final List<_GalgameHelperSwapOp> done = <_GalgameHelperSwapOp>[];
   try {
@@ -374,8 +371,7 @@ class GalgameHelperInstaller {
     if (!dir.existsSync()) {
       return galgameHelperRequiredFiles(arch);
     }
-    final Iterable<String> present = dir
-        .listSync(recursive: true, followLinks: false)
+    final Iterable<String> present = listTreeSync(dir.path)
         .whereType<File>()
         .map(
           (File file) =>

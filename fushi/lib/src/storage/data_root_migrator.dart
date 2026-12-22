@@ -10,6 +10,7 @@ import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart';
 import 'package:fushi/src/sync/backup_path_rebase.dart' show rebasePath;
+import 'package:fushi_engine/storage/long_path_tree.dart';
 
 /// TODO-935 E1：把应用「数据存储位置」整目录迁到新 dataRoot 的引擎（仅桌面）。
 ///
@@ -706,10 +707,7 @@ class DataRootMigrator {
     // 进度模式：数清的总数并入全局分母，逐文件复制时累加分子。null（回滚路径）时不报告
     // 进度——回滚是异常清理，没有 UI 等它。
     progress?.addToTotal(fileCount);
-    await for (final FileSystemEntity entity in src.list(
-      recursive: true,
-      followLinks: false,
-    )) {
+    await for (final FileSystemEntity entity in listTree(src.path)) {
       final String rel = p.relative(entity.path, from: src.path);
       final String target = p.join(dst.path, rel);
       if (entity is Directory) {
@@ -765,10 +763,7 @@ class DataRootMigrator {
     final Map<String, String> byFoldedPath = <String, String>{};
     // followLinks: false —— 绝不追 symlink/junction：用户 Documents 里的 shell junction
     // （My Music 等）ACL 全拒，追进去 list 直接 errno 5 硬炸（TODO-1226）。
-    await for (final FileSystemEntity e in src.list(
-      recursive: true,
-      followLinks: false,
-    )) {
+    await for (final FileSystemEntity e in listTree(src.path)) {
       final String rel = p.relative(e.path, from: src.path);
       if (e is Link) continue;
       if (e is File) files++;
@@ -1097,7 +1092,10 @@ class DataRootMigrator {
     )) {
       if (ignoreTopLevelNames.contains(p.basename(e.path))) continue;
       if (e is File) return true;
-      if (e is Directory && await _hasAnyFileAsync(e)) return true;
+      if (e is! Directory) continue;
+      await for (final FileSystemEntity nested in listTree(e.path)) {
+        if (nested is File) return true;
+      }
     }
     return false;
   }

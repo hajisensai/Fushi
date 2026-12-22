@@ -23,6 +23,7 @@ import 'package:fushi_engine/media/manga/mokuro_payload.dart';
 import 'package:fushi_engine/ocr/manga_ocr_folder_job.dart';
 import 'package:fushi_engine/media/media_extensions.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
+import 'package:fushi_engine/storage/long_path_tree.dart';
 
 /// 页图来源目录归谁——决定页图是**拷**进书目录还是**移**进去。
 enum MangaPageSource {
@@ -124,9 +125,10 @@ bool mangaImportCanImport(List<String> paths) {
 
 bool _dirHasMangaImage(Directory dir) {
   try {
-    return dir
-        .listSync(recursive: true)
-        .any((FileSystemEntity e) => e is File && _isMangaImageFile(e.path));
+    return listTreeSync(
+      dir.path,
+      followLinks: true,
+    ).any((FileSystemEntity e) => e is File && _isMangaImageFile(e.path));
   } catch (_) {
     return false;
   }

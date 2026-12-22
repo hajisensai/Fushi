@@ -628,6 +628,24 @@ int largest(Directory d) {
 }
 ''');
     },
+    'sharedTreeListing_reported': (TreeBytesWalkTest t) async {
+      const String src = '''
+import 'dart:io';
+
+import 'package:fushi_core/storage/long_path_tree.dart';
+
+import 'io_mock.dart';
+
+int bytes(String d) {
+  int total = 0;
+  for (final FileSystemEntity e in listTreeSync(d)) {
+    if (e is File) total += e.lengthSync();
+  }
+  return total;
+}
+''';
+      await t.assertWalkReported(src, 'listTreeSync');
+    },
     'otherTypes_clean': (TreeBytesWalkTest t) async {
       await t.assertWalkClean('''
 class Box {
@@ -998,6 +1016,12 @@ class TreeBytesWalkTest extends FushiRuleTest {
   @override
   void setUp() {
     rule = TreeBytesViaStorageWalk();
+    newPackage('fushi_core').addFile('lib/storage/long_path_tree.dart', '''
+import 'dart:io';
+
+List<FileSystemEntity> listTreeSync(String root) => <FileSystemEntity>[];
+Stream<FileSystemEntity> listTree(String root) => const Stream.empty();
+''');
     super.setUp();
     writePackageFile('lib/src/io_mock.dart', _ioMock);
   }

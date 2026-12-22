@@ -6,6 +6,7 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:fushi_cli/cli_output.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/media/tracking/bangumi_api_client.dart';
 import 'package:fushi_engine/media/tracking/media_tracking_service.dart';
@@ -145,7 +146,7 @@ void main() {
       trackingSyncExitCode(
         const MediaTrackingSyncResult(succeeded: 1, failed: 1, pending: 1),
       ),
-      1,
+      kExitPartial,
     );
     expect(
       trackingSyncExitCode(

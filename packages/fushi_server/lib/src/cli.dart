@@ -623,7 +623,10 @@ Future<ExitCode> _scan(
       videoScrape.close();
     }
   }
-  return summary.errors.isEmpty ? kExitOk : kExitFailure;
+  return batchExitCode(
+    done: summary.handledItems,
+    failed: summary.errors.length,
+  );
 }
 
 Future<ExitCode> _status(ServerRuntime rt, CommandIo io) async {

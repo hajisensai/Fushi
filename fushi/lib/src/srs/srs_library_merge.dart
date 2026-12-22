@@ -42,6 +42,7 @@ import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi_engine/srs/srs_rwkv_attach.dart'
     show srsDeleteRwkvSnapshots;
 import 'package:fushi_engine/srs/srs_storage.dart';
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_srs/fushi_srs.dart' show SrsKernelOp;
 import 'package:path/path.dart' as p;
 
@@ -327,10 +328,7 @@ class SrsLibraryMerger {
   /// 把 [from] 下的文件按相对路径拷进 [into]；[into] 里已有的不覆盖（文件名按内容寻址）。
   static Future<void> _copyMissing(Directory from, Directory into) async {
     if (!from.existsSync()) return;
-    await for (final FileSystemEntity e in from.list(
-      recursive: true,
-      followLinks: false,
-    )) {
+    await for (final FileSystemEntity e in listTree(from.path)) {
       if (e is! File) continue;
       final File target = File(
         p.join(into.path, p.relative(e.path, from: from.path)),

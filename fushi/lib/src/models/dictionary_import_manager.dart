@@ -13,6 +13,7 @@ import 'package:fushi/src/models/dictionary_install.dart';
 import 'package:fushi_engine/utils/archive/archive_unpacker.dart';
 import 'package:fushi/src/models/dictionary_repository.dart';
 import 'package:fushi_core/fushi_core.dart' show runIsolateWithRoots;
+import 'package:fushi_engine/storage/long_path_tree.dart';
 
 class DictionaryImportManager {
   DictionaryImportManager({
@@ -452,8 +453,7 @@ class DictionaryImportManager {
       // MDD 不进内存），zip / 7z / rar 与加密包（口令对话框）都在这里。
       await _archiveUnpacker.extract(archive.path, intoDir: work.path);
 
-      final List<File> dictionaries = work
-          .listSync(recursive: true)
+      final List<File> dictionaries = listTreeSync(work.path, followLinks: true)
           .whereType<File>()
           .where((File f) {
             final String ext = path.extension(f.path).toLowerCase();
@@ -467,14 +467,14 @@ class DictionaryImportManager {
       // Yomitan 散文件词典，打成临时 zip 后走同一条 [importFromFile]。只有一份
       // index.json 且没有别的词典时不会走到这里（[isDictionaryBundle]）；只有
       // 一份但旁边还有内层 zip / MDX 时它也是整合包里的一本，同样要导。
-      final List<Directory> yomitanRoots = work
-          .listSync(recursive: true)
-          .whereType<File>()
-          .where(
-            (File f) => path.basename(f.path).toLowerCase() == 'index.json',
-          )
-          .map((File f) => f.parent)
-          .toList();
+      final List<Directory> yomitanRoots =
+          listTreeSync(work.path, followLinks: true)
+              .whereType<File>()
+              .where(
+                (File f) => path.basename(f.path).toLowerCase() == 'index.json',
+              )
+              .map((File f) => f.parent)
+              .toList();
       // 只有一份 index.json、别无其它词典的情形只会从加密 / 7z / rar 包来（未加密 zip
       // 不算整合包、直接交 native），同样打包成一本。
       if (yomitanRoots.isNotEmpty) {
@@ -482,7 +482,10 @@ class DictionaryImportManager {
         // 打包时必须避开别的词典（内层 zip / MDX / MDD / DSL、嵌套的其它 Yomitan 根、
         // 先打好的临时包与正在写的这份 zip 自己），否则整包重复进这一本的 media。
         final Set<String> mddFiles = <String>{
-          for (final File f in work.listSync(recursive: true).whereType<File>())
+          for (final File f in listTreeSync(
+            work.path,
+            followLinks: true,
+          ).whereType<File>())
             if (path.extension(f.path).toLowerCase() == '.mdd') f.path,
         };
         for (int i = 0; i < yomitanRoots.length; i++) {
@@ -821,7 +824,7 @@ class DictionaryImportManager {
   static bool directoryContainsImportableDictionary(Directory dir) {
     final List<FileSystemEntity> entities;
     try {
-      entities = dir.listSync(recursive: true);
+      entities = listTreeSync(dir.path, followLinks: true);
     } on FileSystemException {
       return false;
     }
@@ -860,8 +863,9 @@ class DictionaryImportManager {
     final ZipFileEncoder encoder = ZipFileEncoder();
     encoder.create(zipPath, level: ZipFileEncoder.STORE);
     try {
-      for (final FileSystemEntity entity in directory.listSync(
-        recursive: true,
+      for (final FileSystemEntity entity in listTreeSync(
+        directory.path,
+        followLinks: true,
       )) {
         if (entity is File && !skipped(entity.path)) {
           final String relativePath = path.relative(

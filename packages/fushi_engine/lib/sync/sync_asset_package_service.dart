@@ -22,6 +22,7 @@ import 'package:fushi_engine/utils/archive/native_zip.dart';
 import 'package:fushi_engine/utils/misc/safe_file_name.dart';
 import 'package:fushi_audio/fushi_audio_core.dart';
 import 'package:fushi_core/fushi_core.dart';
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:path/path.dart' as p;
 
@@ -136,8 +137,9 @@ class SyncAssetPackageService {
     // 主 isolate：收集文件清单（zip 内路径 → 磁盘路径），不读内容。
     final Map<String, String> archivePathToSource = <String, String>{};
     if (await sourceDir.exists()) {
-      await for (final FileSystemEntity entity in sourceDir.list(
-        recursive: true,
+      await for (final FileSystemEntity entity in listTree(
+        sourceDir.path,
+        followLinks: true,
       )) {
         if (entity is! File) continue;
         final String relativePath = p

@@ -52,6 +52,7 @@ import 'package:fushi/src/anki/anki_view_model.dart'
 import 'package:fushi/src/anki/lapis_template_service.dart';
 import 'package:fushi/src/leaderboard/leaderboard_paired_login.dart';
 import 'package:fushi/src/leaderboard/leaderboard_service.dart';
+import 'package:fushi/src/startup/user_exit_gate.dart';
 import 'package:fushi/src/sync/sync_auto_trigger.dart';
 import 'package:fushi_engine/media/video/library/video_library_projection.dart';
 import 'package:fushi_engine/media/external_provider.dart';
@@ -4654,7 +4655,7 @@ class HomeSyncExitScope extends StatelessWidget {
               onExit: () => Navigator.pop(ctx, true),
             ),
           );
-          if (confirmed == true) {
+          if (confirmed == true && await UserExitGate.confirmExit()) {
             SystemNavigator.pop();
           }
         },

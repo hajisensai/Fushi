@@ -47,6 +47,7 @@ import 'package:fushi_engine/storage/path_containment.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
 import 'package:fushi/src/storage/download_layout.dart';
 import 'package:fushi/src/storage/v182_local_audio_copies.dart';
+import 'package:fushi_engine/storage/long_path_tree.dart';
 
 part 'backup_service/blob_paths.part.dart';
 part 'backup_service/music_privacy.part.dart';
@@ -1744,7 +1745,10 @@ class BackupService {
     final Directory root = _srsMediaRoot;
     if (!await root.exists()) return const <String>[];
     final List<String> out = <String>[];
-    await for (final FileSystemEntity e in root.list(recursive: true)) {
+    await for (final FileSystemEntity e in listTree(
+      root.path,
+      followLinks: true,
+    )) {
       if (e is File && !_isSrsMediaTempFile(e.path)) out.add(e.path);
     }
     return out;
@@ -2816,7 +2820,10 @@ class BackupService {
     Map<String, String> into,
   ) async {
     if (!await root.exists()) return;
-    await for (final FileSystemEntity entity in root.list(recursive: true)) {
+    await for (final FileSystemEntity entity in listTree(
+      root.path,
+      followLinks: true,
+    )) {
       if (entity is! File) continue;
       final String relativePath = p.relative(entity.path, from: root.path);
       final String archivePath = p.posix.join(
@@ -2904,7 +2911,10 @@ class BackupService {
         _downloadMangaPrefix,
         b.bookKey,
       );
-      await for (final FileSystemEntity entity in dir.list(recursive: true)) {
+      await for (final FileSystemEntity entity in listTree(
+        dir.path,
+        followLinks: true,
+      )) {
         if (entity is! File) continue;
         final String relative = p
             .relative(entity.path, from: local)
@@ -2929,7 +2939,10 @@ class BackupService {
     final Directory dir = Directory(subtreePath);
     if (!await dir.exists()) return;
     if (!_isUnderRoot(subtreePath, rootNorm)) return;
-    await for (final FileSystemEntity entity in dir.list(recursive: true)) {
+    await for (final FileSystemEntity entity in listTree(
+      dir.path,
+      followLinks: true,
+    )) {
       if (entity is! File) continue;
       _addFileRelativeToRoot(entity.path, booksRootDirectory, rootNorm, into);
     }
@@ -3411,8 +3424,9 @@ class BackupService {
 
   static Future<bool> _directoryHasFiles(Directory directory) async {
     if (!await directory.exists()) return false;
-    await for (final FileSystemEntity entity in directory.list(
-      recursive: true,
+    await for (final FileSystemEntity entity in listTree(
+      directory.path,
+      followLinks: true,
     )) {
       if (entity is File) return true;
     }

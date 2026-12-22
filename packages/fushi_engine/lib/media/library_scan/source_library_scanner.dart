@@ -126,6 +126,7 @@ import 'package:fushi_engine/media/source_library/source_entry_store.dart';
 import 'package:fushi_engine/media/video/video_library_intake.dart';
 import 'package:fushi_engine/media/video/video_library_prune.dart'
     show pruneMissingVideoRows, syncVideoSourceMembers;
+import 'package:fushi_engine/storage/long_path_tree.dart';
 
 export 'package:fushi_engine/media/library_scan/library_scan_host.dart'
     show SourceScanBlock;
@@ -1169,7 +1170,10 @@ List<File> _localVolumeFiles(String dir, Set<String> extensions) {
   final Directory root = Directory(dir);
   if (!root.existsSync()) return const <File>[];
   return <File>[
-    for (final FileSystemEntity entity in root.listSync(recursive: true))
+    for (final FileSystemEntity entity in listTreeSync(
+      root.path,
+      followLinks: true,
+    ))
       if (entity is File &&
           extensions.contains(p.extension(entity.path).toLowerCase()))
         entity,

@@ -11,7 +11,7 @@
   "updates_extension_auto_updated": "Automatisch aktualisiert",
   "updates_history_clear": "Verlauf löschen",
   "updates_history_clear_confirm_action": "Löschen",
-  "updates_history_clear_confirm_body": "Alle Einträge unter „$scope“ entfernen? Noch ausstehende Updates, etwa eine neuere App-Version, die du nicht installiert hast, erscheinen bei der nächsten Prüfung erneut.",
+  "updates_history_clear_confirm_body": "Alle Einträge unter „$scope“ entfernen? Entfernte Einträge erscheinen nicht erneut; du wirst erst wieder benachrichtigt, wenn etwas Neueres erscheint, etwa eine neuere Version.",
   "updates_history_clear_confirm_title": "Update-Verlauf löschen?",
   "updates_history_cleared": "$count Einträge gelöscht",
   "updates_kind_anime_extension": "Video-Erweiterungen",

@@ -9,6 +9,7 @@ import 'package:fushi_engine/epub/epub_parser.dart';
 import 'package:fushi_engine/epub/epub_storage.dart';
 import 'package:fushi_engine/foundation/storage_area.dart';
 import 'package:fushi_engine/media/manga/mokuro_payload.dart';
+import 'package:fushi_engine/storage/long_path_tree.dart';
 import 'package:fushi_engine/sync/epub_repackage.dart';
 import 'package:fushi_engine/sync/manga_sync_package.dart';
 import 'package:fushi_engine/sync/online_novel_book.dart';
@@ -248,10 +249,9 @@ class BookContentRecovery {
   }
 
   static void _addMissingFiles(Directory staging, Directory target) {
-    final List<File> files = staging
-        .listSync(recursive: true, followLinks: false)
-        .whereType<File>()
-        .toList();
+    final List<File> files = listTreeSync(
+      staging.path,
+    ).whereType<File>().toList();
     // Publish the entry point after the body. A stopped sync can safely pick
     // up the same operation on its next run.
     for (final File file in files.where(

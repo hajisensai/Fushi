@@ -22,7 +22,6 @@ import 'package:fushi/src/media/source_library/add_local_folder_source.dart';
 import 'package:fushi/src/media/source_library/source_library_removal.dart';
 import 'package:fushi/src/media/source_library/source_library_scanner.dart';
 import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/ops/ctl_write_outcome.dart';
 import 'package:fushi/src/ops/op_context.dart';
 import 'package:fushi/src/pages/implementations/music/music_track_scrape_sections.dart'
     show MusicStoredRecording, decodeMusicStoredRecordings;
@@ -654,12 +653,17 @@ List<CtlRoute> buildMusicCtlRoutesFor({
             if (summary.error != null) 'error': summary.error,
           });
         }
-        return <String, Object?>{
-          if (results.any((Map<String, Object?> r) => r['ok'] == false))
-            'ok': false,
-          'results': results,
-          'tracks': (await snapshot()).tracks.length,
-        };
+        final int failed = results
+            .where((Map<String, Object?> r) => r['ok'] == false)
+            .length;
+        return ctlBatchOutcome(
+          <String, Object?>{
+            'results': results,
+            'tracks': (await snapshot()).tracks.length,
+          },
+          done: results.length - failed,
+          failed: failed,
+        );
       },
       availability: music,
       availabilityFor: gates.writes,

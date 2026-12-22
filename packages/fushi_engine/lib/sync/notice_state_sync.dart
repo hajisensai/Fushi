@@ -154,11 +154,12 @@ Future<NoticeStateManifest> loadLocalNoticeStateManifest(
   return NoticeStateManifest(
     states: NoticeStateManifest._normalized(<NoticeStateEntry>[
       for (final MapEntry<String, NoticeStamps> e in ledger.live.entries)
-        NoticeStateEntry(
-          key: e.key,
-          seenAtMs: stampOf(e.value.seen),
-          clearedAtMs: stampOf(e.value.cleared),
-        ),
+        if (isNoticeSyncKey(e.key))
+          NoticeStateEntry(
+            key: e.key,
+            seenAtMs: stampOf(e.value.seen),
+            clearedAtMs: stampOf(e.value.cleared),
+          ),
     ], nowMs: now),
   );
 }
@@ -196,7 +197,7 @@ Future<int> applyNoticeStateManifest(
         continue;
       }
       if (row.seenAt != null) continue;
-      // 本机清掉之后又投递回来的那条，不被清掉之前的「看过」标成已读。
+      // 旧版本里清掉之后又投递回来的那条，不被清掉之前的「看过」标成已读。
       final int? seenAt = keys
           .where((String k) => (seen[k] ?? 0) > ledger[k].cleared)
           .map((String k) => seen[k])
