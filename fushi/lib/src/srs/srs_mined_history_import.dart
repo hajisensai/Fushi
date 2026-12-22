@@ -8,6 +8,7 @@
 ///   同一份历史经同步到了别的设备、在那边再导入一次，也会落到同一条笔记上。
 library;
 
+import 'package:fushi/src/startup/uninterruptible_tasks.dart';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
@@ -105,6 +106,15 @@ Future<SrsMinedHistoryImportResult> importMinedSentencesIntoSrs({
   required FushiDatabase db,
   required SrsDbStore store,
   List<MinedSentenceRow>? rows,
+}) => UninterruptibleTaskRegistry.instance.run(
+  UninterruptibleTaskKind.deckImport,
+  () => _importMinedSentencesIntoSrs(db: db, store: store, rows: rows),
+);
+
+Future<SrsMinedHistoryImportResult> _importMinedSentencesIntoSrs({
+  required FushiDatabase db,
+  required SrsDbStore store,
+  required List<MinedSentenceRow>? rows,
 }) async {
   final List<MinedSentenceRow> all =
       rows ??

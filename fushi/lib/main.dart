@@ -196,6 +196,7 @@ import 'package:fushi/src/startup/startup_stall_deadline.dart';
 import 'package:fushi/src/startup/startup_timeline.dart';
 import 'package:fushi/src/startup/headless_launch_gate.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
+import 'package:fushi/src/startup/user_exit_gate.dart';
 import 'package:fushi/src/startup/android_view_lifecycle.dart';
 import 'package:fushi/src/startup/test_root_shared_preferences.dart';
 import 'package:fushi/src/startup/durable_shared_preferences.dart';
@@ -1890,7 +1891,16 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   /// 正常情况下这个方法不返回：链尾的 `exitApp()` 就把进程终止了。真返回时
   /// （exitApp 未能杀掉进程，或 flush 已由另一条路径跑过）答 [AppExitResponse.exit]
   /// 放行系统的终止流程——退出请求绝不能被我们卡住变成「⌘Q 关不掉」。
+  ///
+  /// 有不可中断的任务时先经 [_userExitGate]，用户选「继续」就答 cancel；系统关机 / 注销
+  /// 不问，否则会把整台机器的关机拦下来。
   Future<AppExitResponse> _handleExitRequested() async {
+    if (!_shutdownStarted &&
+        _userExitGate.needsConfirmation &&
+        !await WindowCaptionChannel.isSystemSessionEnding() &&
+        !await _userExitGate.confirm()) {
+      return AppExitResponse.cancel;
+    }
     await _flushAndExitForWindowClose();
     return AppExitResponse.exit;
   }
@@ -1900,8 +1910,33 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
   /// 不再同步拆引擎（TODO-086）。详见 [_flushAndExitForWindowClose]。
   @override
   void onWindowClose() async {
+    // Windows 上安装器 / taskkill 的裸 WM_CLOSE 也落到这里：它们等着进程让位，不能弹框。
+    final bool userGesture =
+        !Platform.isWindows || DesktopTray.instance.takeUserCloseGesture();
+    await _exitForWindowClose(userInitiated: userGesture);
+  }
+
+  Future<void> _exitForWindowClose({required bool userInitiated}) async {
+    if (_shutdownStarted) return;
+    if (userInitiated && !await _userExitGate.confirm()) return;
     await _flushAndExitForWindowClose();
   }
+
+  /// 用户发起的退出都先过这一关（关窗口、⌘Q / 菜单、托盘退出）。
+  late final UserExitGate _userExitGate = UserExitGate(
+    promptContext: () => _promptContext,
+    revealWindow: DesktopLookupService.instance.bringMainWindowToFront,
+  );
+
+  /// 备份导入 / 数据迁移接管整个界面期间，[AppModel.navigatorKey] 不在树上；接管界面自己
+  /// 的 Navigator 挂这个 key，关窗确认才有地方弹。不能复用前者：GlobalKey 会把旧页面栈
+  /// 原样搬过来。
+  final GlobalKey<NavigatorState> _takeoverNavigatorKey =
+      GlobalKey<NavigatorState>();
+
+  BuildContext? get _promptContext =>
+      appModel.navigatorKey.currentContext ??
+      _takeoverNavigatorKey.currentContext;
 
   @override
   void onWindowMoved() {
@@ -2203,7 +2238,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
 
   Future<void> _chooseTrayAction() async {
     if (!mounted || _shutdownStarted || _trayPromptOpen) return;
-    final BuildContext? nav = appModel.navigatorKey.currentContext;
+    final BuildContext? nav = _promptContext;
     if (nav == null) return;
     _trayPromptOpen = true;
     try {
@@ -2250,7 +2285,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         _syncDesktopTray();
       }
       if (!hide) {
-        await _flushAndExitForWindowClose();
+        await _exitForWindowClose(userInitiated: true);
       } else if (!await DesktopTray.instance.hideToTray()) {
         // 托盘可能在选择期间消失。保留主窗口，避免用户选了最小化却意外退出。
         debugPrint('[Fushi] tray unavailable, keeping the window open');
@@ -2278,7 +2313,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
       case DesktopTrayEntry.show:
         return;
       case DesktopTrayEntry.exit:
-        await _flushAndExitForWindowClose();
+        await _exitForWindowClose(userInitiated: true);
         return;
       case DesktopTrayEntry.screenOcr:
         await GlobalLookupController.instance.triggerScreenOcr();
@@ -3642,6 +3677,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         child: MaterialApp(
           debugShowCheckedModeBanner: false,
           theme: fallbackTheme,
+          navigatorKey: _takeoverNavigatorKey,
           home: DataRootMigrationView(
             progress: appModel.dataRootMigrationProgress,
             background: _savedSplashColor,
@@ -3669,6 +3705,7 @@ class _FushiReaderAppState extends ConsumerState<FushiReaderApp>
         child: MaterialApp(
           debugShowCheckedModeBanner: false,
           theme: fallbackTheme,
+          navigatorKey: _takeoverNavigatorKey,
           home: BackupImportOverlayView(
             phase: appModel.backupImportPhase!,
             message: appModel.backupImportMessage,

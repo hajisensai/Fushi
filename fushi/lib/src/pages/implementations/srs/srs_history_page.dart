@@ -22,6 +22,7 @@ import 'package:fushi_engine/sync/host_identity.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/srs/sync2/srs_sync2_round.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:fushi/src/startup/uninterruptible_tasks.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/utils/components/fushi_date_time_picker.dart';
@@ -968,30 +969,35 @@ class _SrsHistoryPageState extends ConsumerState<SrsHistoryPage>
     await _run('import', () async {
       final SrsDbStore? store = await readSrsStore(ref);
       if (store == null) return;
-      final SrsFushiSrsImport r = await srsImportFushiSrs(
-        store,
-        File(path),
-        mediaRoot: await _mediaRoot(store),
-        // 文件来自另一个复习库，或同一个库的文件带来新的旧 profile 标识 / 设备：确认之前不合并（内核什么都没写）。
-        confirmForeign: (SrsFushiSrsForeign f) async =>
-            mounted &&
-            await showFushiConfirmDialog(
-              context: context,
-              title: t.srs_timeline_import,
-              message: switch (f.reason) {
-                SrsFushiSrsConfirmReason.join =>
-                  t.srs_timeline_import_foreign_confirm,
-                SrsFushiSrsConfirmReason.identity =>
-                  t.srs_timeline_import_identity_confirm(
-                    salts: f.newSalts.length,
-                    devices: f.newPeers.length,
+      final Directory? mediaRoot = await _mediaRoot(store);
+      final SrsFushiSrsImport r = await UninterruptibleTaskRegistry.instance
+          .run(
+            UninterruptibleTaskKind.deckImport,
+            () => srsImportFushiSrs(
+              store,
+              File(path),
+              mediaRoot: mediaRoot,
+              // 文件来自另一个复习库，或同一个库的文件带来新的旧 profile 标识 / 设备：确认之前不合并（内核什么都没写）。
+              confirmForeign: (SrsFushiSrsForeign f) async =>
+                  mounted &&
+                  await showFushiConfirmDialog(
+                    context: context,
+                    title: t.srs_timeline_import,
+                    message: switch (f.reason) {
+                      SrsFushiSrsConfirmReason.join =>
+                        t.srs_timeline_import_foreign_confirm,
+                      SrsFushiSrsConfirmReason.identity =>
+                        t.srs_timeline_import_identity_confirm(
+                          salts: f.newSalts.length,
+                          devices: f.newPeers.length,
+                        ),
+                    },
+                    confirmLabel: t.srs_timeline_import,
+                    cancelLabel: t.cancel,
+                    icon: FushiIcons.importFile,
                   ),
-              },
-              confirmLabel: t.srs_timeline_import,
-              cancelLabel: t.cancel,
-              icon: FushiIcons.importFile,
             ),
-      );
+          );
       if (r.declined) return;
       FushiToast.show(
         msg: t.srs_timeline_import_done(n: r.applied),

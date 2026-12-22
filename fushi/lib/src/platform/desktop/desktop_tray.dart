@@ -189,6 +189,15 @@ class DesktopTray {
   bool _closeToTray = false;
   bool _askBeforeClose = false;
   VoidCallback? _onCloseRequested;
+  bool _userCloseGesture = false;
+
+  /// 紧接着到来的 close 事件是不是用户的关闭手势（读一次即清）。Windows 上裸 WM_CLOSE
+  /// （安装器 / taskkill）没有这个标记，不得拦。
+  bool takeUserCloseGesture() {
+    final bool value = _userCloseGesture;
+    _userCloseGesture = false;
+    return value;
+  }
 
   Future<bool> hideToTray() async {
     if (!platformSupported) return false;
@@ -240,6 +249,8 @@ class DesktopTray {
         if (entry != null) _onEntry?.call(entry);
       case 'onCloseRequested':
         _onCloseRequested?.call();
+      case 'onUserCloseGesture':
+        _userCloseGesture = true;
       case 'onActivate':
         _onActivate?.call();
       case 'onHiddenToTray':

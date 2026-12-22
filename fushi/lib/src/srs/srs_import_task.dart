@@ -24,6 +24,7 @@ import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_media_store.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
 import 'package:fushi/i18n/strings.g.dart';
+import 'package:fushi/src/startup/uninterruptible_tasks.dart';
 import 'package:fushi/src/utils/misc/error_log_service.dart';
 import 'package:fushi/src/utils/misc/fushi_toast.dart';
 
@@ -132,13 +133,16 @@ class SrsImportController extends ChangeNotifier {
     required void Function() onDataChanged,
     void Function(SrsImportTask task)? onFinished,
     SrsAnkiImportRunner? runner,
+    UninterruptibleTaskRegistry? exitGuard,
   }) : _onDataChanged = onDataChanged,
        _onFinished = onFinished,
-       _runner = runner ?? _defaultRunner;
+       _runner = runner ?? _defaultRunner,
+       _exitGuard = exitGuard ?? UninterruptibleTaskRegistry.instance;
 
   final void Function() _onDataChanged;
   final void Function(SrsImportTask task)? _onFinished;
   final SrsAnkiImportRunner _runner;
+  final UninterruptibleTaskRegistry _exitGuard;
 
   final List<SrsImportTask> _tasks = <SrsImportTask>[];
   int _nextId = 1;
@@ -201,6 +205,15 @@ class SrsImportController extends ChangeNotifier {
     );
     // 失败由控制器提示；没人 await result 时也不能变成未处理的异步错误。
     task.result.ignore();
+    // 从排队到结束都算进行中：排着队退出，这个导入同样就没了。[SrsImportTask.result] 在
+    // 成功 / 失败 / 取消时都会完成。
+    _exitGuard
+        .run(
+          UninterruptibleTaskKind.deckImport,
+          () => task.result,
+          name: displayName,
+        )
+        .ignore();
     _tasks.add(task);
     _notify();
     unawaited(_pump());
