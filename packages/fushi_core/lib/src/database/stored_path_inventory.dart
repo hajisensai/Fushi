@@ -584,10 +584,6 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
     'health_reason',
     'audiobook_id',
   ], _kPlain),
-  NotStoredPathText('bookmarks', <String>[
-    'custom_title',
-    'note',
-  ], '用户给书签起的名字与备注'),
   NotStoredPathText('book_custom_css', <String>[
     'relative_path',
   ], '相对 extract_dir 的相对路径。'),
@@ -604,6 +600,8 @@ const List<NotStoredPathText> kNotStoredPathTextColumns = <NotStoredPathText>[
   NotStoredPathText('book_tags', <String>['name'], _kPlain),
   NotStoredPathText('book_tombstones', <String>['book_key'], _kPlain),
   NotStoredPathText('bookmarks', <String>[
+    'custom_title',
+    'note',
     'book_uid',
     'label',
     'book_title',
