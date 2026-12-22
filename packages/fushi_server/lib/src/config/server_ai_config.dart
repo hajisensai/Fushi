@@ -13,7 +13,7 @@
 ///   base_url: ""              # 空 = 预设地址
 ///   model: ""                 # 空 = 预设的起点模型
 ///   api_key: "sk-..."
-///   reasoning_effort: "none"  # none / low / medium / high
+///   reasoning_effort: "none"  # none（厂商默认）/ off / low / medium / high
 ///   allow_insecure_http: false
 ///   images: false             # 模型能看图：字幕校对（subgen / host 任务）才会附上视频画面
 ///   web_knowledge: true       # 联网资料（内置维基站）辅助识别作品 / 列系列

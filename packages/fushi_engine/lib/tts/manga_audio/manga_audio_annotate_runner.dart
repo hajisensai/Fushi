@@ -6,9 +6,10 @@
 /// [MangaAnnotateRunner.checkpoint] 让应用层落盘（中途取消 / 失败已标的页不丢）。
 ///
 /// 失败分两种：
-/// - **这一处失败**（网络重试几轮仍失败、回复不是约定 JSON、整页被校验丢光、页图读不出）
-///   → 记进 [MangaAnnotationLedger]，接着标下一页，整卷不失败。
-/// - **整次运行没法继续**（鉴权被拒、提供商没配全等非临时性失败——后面每页都会一样）
+/// - **这一处失败**（网络重试几轮仍失败、回复不是约定 JSON、整页被校验丢光、页图读不出、
+///   单独一次思考把输出额度用光）→ 记进 [MangaAnnotationLedger]，接着标下一页，整卷不失败。
+/// - **整次运行没法继续**（鉴权被拒、提供商没配全等非临时性失败、连续
+///   [kAiOutputLimitStreakLimit] 次思考把输出额度用光——后面每页都会一样）
 ///   → 当前页记账后抛 [MangaAnnotateAbort]；没轮到的页保持「未标注」，下次运行接着标。
 /// 取消（[MangaAnnotateRunner.cancelled] 完成）抛 [MangaAnnotateAbort] `cancelled`，不记账。
 /// 同一个信号也交给应用层发请求的客户端（`AiChatClient(cancelled: …)`）：在途的那次
@@ -118,6 +119,9 @@ class MangaAnnotateRunner {
 
   /// 取消信号已完成（构造时给的 `cancelled`）。
   bool _cancelled = false;
+
+  /// 连续的「思考把输出额度用光」：到上限整次中止（[_ask]）。
+  final AiOutputLimitStreak _outputLimitStreak = AiOutputLimitStreak();
   final void Function(MangaAnnotatePhase phase, int done, int total)?
   onProgress;
   final DateTime Function() _clock;
@@ -198,6 +202,7 @@ class MangaAnnotateRunner {
         ),
         AiChatMessage.user(user, images: images),
       ]);
+      _outputLimitStreak.recordReply();
       return (
         reply: _restore(reply, user, page),
         code: null,
@@ -221,11 +226,12 @@ class MangaAnnotateRunner {
             ? MangaAnnotateFailureCode.network
             : MangaAnnotateFailureCode.aiFailed,
         detail: e.message,
-        // 空回复 / 思考把输出额度用光（BUG-5469）只记这一页失败，不中止整卷。
-        fatal:
-            !e.isTransient &&
-            e.message != 'empty_response' &&
-            e.message != kAiOutputLimitCode,
+        // 空回复只记这一页失败，不中止整卷。思考把输出额度用光（BUG-5469）单独
+        // 一次也一样；连续 [kAiOutputLimitStreakLimit] 次是推理设置问题，后面每页都会
+        // 一样、每页都按输出上限计费，整卷中止（BUG-6285）。
+        fatal: e.message == kAiOutputLimitCode
+            ? _outputLimitStreak.recordOutputLimit()
+            : !e.isTransient && e.message != 'empty_response',
       );
     }
   }

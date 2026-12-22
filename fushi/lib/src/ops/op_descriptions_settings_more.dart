@@ -18,7 +18,7 @@ import 'package:fushi/src/shortcuts/shortcut_action.dart';
 import 'package:fushi/src/models/module_id.dart' show ModuleId, orderModules;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_engine/ai/ai_provider_config.dart'
-    show AiWireProtocol, AiProviderConfig;
+    show AiWireProtocol, AiProviderConfig, AiReasoningEffort;
 
 import 'package:fushi/src/ops/ctl_settings_routes.dart'
     show profileWriteUndo, settingItemCreationUndo;
@@ -883,10 +883,14 @@ final List<OpParam> _providerEditable = <OpParam>[
       for (final AiWireProtocol p in AiWireProtocol.values) p.cliName,
     ],
   ),
-  const OpParam.string(
+  OpParam.string(
     'reasoning',
-    description: 'Reasoning effort.',
-    enumValues: <String>['none', 'low', 'medium', 'high'],
+    description:
+        'Reasoning effort (none = provider default, off = turn thinking off '
+        'where the endpoint supports it).',
+    enumValues: <String>[
+      for (final AiReasoningEffort e in AiReasoningEffort.values) e.storageKey,
+    ],
   ),
   const OpParam.boolean('enabled', description: 'Provider enabled.'),
   const OpParam.integer(

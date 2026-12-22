@@ -14705,9 +14705,10 @@
           {
             "name": "reasoning",
             "type": "string",
-            "description": "Reasoning effort.",
+            "description": "Reasoning effort (none = provider default, off = turn thinking off where the endpoint supports it).",
             "enum": [
               "none",
+              "off",
               "low",
               "medium",
               "high"
@@ -14760,9 +14761,10 @@
           },
           "reasoning": {
             "type": "string",
-            "description": "Reasoning effort.",
+            "description": "Reasoning effort (none = provider default, off = turn thinking off where the endpoint supports it).",
             "enum": [
               "none",
+              "off",
               "low",
               "medium",
               "high"
@@ -14919,9 +14921,10 @@
           {
             "name": "reasoning",
             "type": "string",
-            "description": "Reasoning effort.",
+            "description": "Reasoning effort (none = provider default, off = turn thinking off where the endpoint supports it).",
             "enum": [
               "none",
+              "off",
               "low",
               "medium",
               "high"
@@ -14965,9 +14968,10 @@
           },
           "reasoning": {
             "type": "string",
-            "description": "Reasoning effort.",
+            "description": "Reasoning effort (none = provider default, off = turn thinking off where the endpoint supports it).",
             "enum": [
               "none",
+              "off",
               "low",
               "medium",
               "high"
