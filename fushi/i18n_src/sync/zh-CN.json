@@ -251,6 +251,7 @@
   "sync_peer_gap_dim_progress_only_manga_chapters": "对端没有的在线源漫画的章节进度",
   "sync_peer_gap_dim_service_config": "主机共享的服务设置",
   "sync_peer_gap_dim_tags": "标签",
+  "sync_peer_gap_dim_video_archive_marks": "视频的归档标记",
   "sync_peer_gap_dim_video_deletion": "「从所有设备删除」的视频",
   "sync_peer_gap_dim_video_metadata": "视频刮削元数据",
   "sync_peer_gap_dim_video_subtitles": "视频字幕",

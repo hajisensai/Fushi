@@ -55,6 +55,7 @@ final class LibraryHostModules {
     required this.mediaLinks,
     required this.bookFinishMarks,
     required this.noticeStates,
+    required this.videoArchiveMarks,
     required this.manifestBodies,
     required this.streamVideos,
     required this.onlineItems,
@@ -161,6 +162,9 @@ final class LibraryHostModules {
   /// 通知的已读 / 清除状态清单（反馈 Zb7o3jYFLb）。
   final HostSlot<NoticeStateSyncHost> noticeStates;
 
+  /// 视频的归档标记清单（拍板台 design-video-archive-sync-ask1）。
+  final HostSlot<VideoArchiveMarkSyncHost> videoArchiveMarks;
+
   /// 清单体的引擎侧整包编码。
   final HostSlot<HostManifestBodyHost> manifestBodies;
 
@@ -206,6 +210,7 @@ final class LibraryHostModules {
     HostSlotEntry('library.mediaLinks', mediaLinks),
     HostSlotEntry('library.bookFinishMarks', bookFinishMarks),
     HostSlotEntry('library.noticeStates', noticeStates),
+    HostSlotEntry('library.videoArchiveMarks', videoArchiveMarks),
     HostSlotEntry('library.manifestBodies', manifestBodies),
     HostSlotEntry('library.streamVideos', streamVideos),
     HostSlotEntry('library.onlineItems', onlineItems),

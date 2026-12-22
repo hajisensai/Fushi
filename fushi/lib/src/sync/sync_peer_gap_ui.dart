@@ -26,6 +26,8 @@ String syncPeerGapDimensionLabel(
   SyncPeerGapDimension.mediaLinks => t.sync_peer_gap_dim_media_links,
   SyncPeerGapDimension.bookFinishMarks => t.sync_peer_gap_dim_book_finish_marks,
   SyncPeerGapDimension.noticeStates => t.sync_peer_gap_dim_notice_states,
+  SyncPeerGapDimension.videoArchiveMarks =>
+    t.sync_peer_gap_dim_video_archive_marks,
   SyncPeerGapDimension.onlineLibrary => t.sync_peer_gap_dim_online_library,
   SyncPeerGapDimension.videoMetadata => t.sync_peer_gap_dim_video_metadata,
   SyncPeerGapDimension.aggregate => t.sync_peer_gap_dim_aggregate,

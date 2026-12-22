@@ -29,6 +29,22 @@ abstract final class LibraryArchiveOps {
         'collection is included; the collection itself is kept.',
   );
 
+  static const OpParam syncArchive = OpParam.boolean(
+    'sync',
+    description:
+        'Also sync the archived mark to the other devices (default: this '
+        'device only). Only the mark is synced: devices that still have the '
+        'file keep showing and playing it, and no files are deleted there. '
+        'Entries that were already archived get their mark synced too.',
+  );
+
+  static const OpParam syncUnarchive = OpParam.boolean(
+    'sync',
+    description:
+        'Also clear the archived mark on the other devices (default: this '
+        'device only).',
+  );
+
   /// 删原件、留记录：用户磁盘上的文件删了就回不来。
   static const OpSpec archive = OpSpec(
     id: 'library.video.archive',
@@ -44,7 +60,7 @@ abstract final class LibraryArchiveOps {
         'entry is not archived. Remote streams and disc titles cannot be '
         'archived. The files cannot be restored.',
     risk: OpRisk.irreversible,
-    params: <OpParam>[keys, collections],
+    params: <OpParam>[keys, collections, syncArchive],
   );
 
   /// 只清标记，不碰文件。
@@ -58,6 +74,6 @@ abstract final class LibraryArchiveOps {
         'rescanning the file clears the mark by itself.) Undo marks them '
         'archived again.',
     risk: OpRisk.write,
-    params: <OpParam>[keys, collections],
+    params: <OpParam>[keys, collections, syncUnarchive],
   );
 }

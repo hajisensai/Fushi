@@ -251,6 +251,7 @@
   "sync_peer_gap_dim_progress_only_manga_chapters": "Chapter progress of online-source manga the host does not have",
   "sync_peer_gap_dim_service_config": "호스트의 공유 서비스 설정",
   "sync_peer_gap_dim_tags": "태그",
+  "sync_peer_gap_dim_video_archive_marks": "동영상의 보관됨 표시",
   "sync_peer_gap_dim_video_deletion": "\"모든 기기에서\" 삭제한 비디오",
   "sync_peer_gap_dim_video_metadata": "스크랩한 비디오 메타데이터",
   "sync_peer_gap_dim_video_subtitles": "비디오 자막",

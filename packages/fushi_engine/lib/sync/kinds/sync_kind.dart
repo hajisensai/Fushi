@@ -92,6 +92,7 @@ enum SyncKindId {
   mediaLinks,
   bookFinishMarks,
   noticeStates,
+  videoArchiveMarks,
   videoMetadata,
   deletionTombstones,
   pendingMines,
@@ -217,6 +218,10 @@ enum SyncStageId {
   ),
   noticeStatesLive(SyncStageFlow()),
   noticeStatesCloud(
+    SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot}),
+  ),
+  videoArchiveMarksLive(SyncStageFlow()),
+  videoArchiveMarksCloud(
     SyncStageFlow(requires: <SyncProduct>{SyncProduct.syncRoot}),
   ),
   videoMetadataLive(SyncStageFlow()),
@@ -600,6 +605,22 @@ const List<SyncKind> kSyncKinds = <SyncKind>[
       ),
     ),
     fileStore: SyncBound(SyncStageId.noticeStatesCloud),
+  ),
+  // 视频的归档标记（拍板台 design-video-archive-sync-ask1）：用户选了同步的归档 / 取消归档，
+  // 逐条带戳的 LWW 清单。排在视频文件与在线源条目之后：同一轮刚到的条目 / 文件先就位，再判
+  // 本机有没有原件。
+  SyncKind(
+    SyncKindId.videoArchiveMarks,
+    dependsOn: <SyncKindId>{SyncKindId.videoFiles, SyncKindId.onlineLibrary},
+    manifest: kVideoArchiveMarksManifestKind,
+    liveHost: SyncBound(
+      SyncStageId.videoArchiveMarksLive,
+      endpoint: SyncLiveEndpoint(
+        '/api/library/video-archive-marks',
+        capability: HostCapability.videoArchiveMarks,
+      ),
+    ),
+    fileStore: SyncBound(SyncStageId.videoArchiveMarksCloud),
   ),
   // 刮削元数据紧跟合集之后（合集级作品按自然键解析刚同步出来的合集行）。
   SyncKind(

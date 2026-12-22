@@ -194,6 +194,11 @@ final class _HostFeatures {
         'noticeStates',
         () => _m?.noticeStates.valueOrNull,
       );
+  late final InterconnectFeature<VideoArchiveMarkSyncHost> videoArchiveMarks =
+      InterconnectFeature<VideoArchiveMarkSyncHost>(
+        'videoArchiveMarks',
+        () => _m?.videoArchiveMarks.valueOrNull,
+      );
 
   late final InterconnectFeature<OnlineLibrarySyncHost> onlineItems =
       InterconnectFeature<OnlineLibrarySyncHost>(
@@ -1142,6 +1147,30 @@ extension _FushiSyncServerHostRoutes on FushiSyncServer {
                   kNoticeStatesManifestKind,
                   read: host.getNoticeStateManifest,
                   merge: host.mergeNoticeStateManifest,
+                ),
+          ),
+        ],
+      ),
+      // 视频的归档标记清单（拍板台 design-video-archive-sync-ask1）。
+      _HostModule(
+        'libraryVideoArchiveMarks',
+        capabilities: <InterconnectCapability>[
+          _liveFeature(
+            _syncCapability(SyncKindId.videoArchiveMarks),
+            f.videoArchiveMarks,
+          ),
+        ],
+        routes: <InterconnectRoute<Object?>>[
+          _of(
+            _syncPath(SyncKindId.videoArchiveMarks),
+            f.videoArchiveMarks,
+            (InterconnectRequest r, VideoArchiveMarkSyncHost host) =>
+                _handleLibraryManifest(
+                  r.raw,
+                  r.upperMethod,
+                  kVideoArchiveMarksManifestKind,
+                  read: host.getVideoArchiveMarkManifest,
+                  merge: host.mergeVideoArchiveMarkManifest,
                 ),
           ),
         ],

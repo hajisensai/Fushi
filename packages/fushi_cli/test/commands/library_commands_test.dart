@@ -326,6 +326,23 @@ void main() {
       expect(_spec('archive').op, same(LibraryArchiveOps.archive));
     });
 
+    test('--sync：归档 / 取消归档标记同步到其他设备；缺省不带（只在本机）', () {
+      expect(
+        _build('archive', <String>['video:a', '--yes', '--sync']).body,
+        <String, Object?>{
+          'keys': <String>['video:a'],
+          'sync': true,
+        },
+      );
+      expect(
+        _build('unarchive', <String>['video:a', '--sync']).body,
+        <String, Object?>{
+          'keys': <String>['video:a'],
+          'sync': true,
+        },
+      );
+    });
+
     test('unarchive：不要 --yes；至少一个目标', () {
       expect(
         () => _build('unarchive', <String>[]),

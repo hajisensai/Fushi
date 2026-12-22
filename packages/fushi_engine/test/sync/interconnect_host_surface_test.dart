@@ -62,7 +62,7 @@ const String _kMinimalCapabilitiesJson =
     'oClipAudioDiscTitleDvd":false,"videoClipAudioDiscTitleDvdAngle":fa'
     'lse,"videoSubtitleBackfill":false,"videoGraphicSubtitleTrack":fals'
     'e,"videoMetadataOrdering":false,"serviceConfig":false,"sourceShare'
-    '":false,"pluginRelay":false,"profileTransfer":false,"bookFinishMarks":false,"progressOnly":false,"progressOnlyMangaChapters":false,"noticeStates":false},"tls":{"enabl'
+    '":false,"pluginRelay":false,"profileTransfer":false,"bookFinishMarks":false,"videoArchiveMarks":false,"progressOnly":false,"progressOnlyMangaChapters":false,"noticeStates":false},"tls":{"enabl'
     'ed":false},"pairing":{"v2":true}}';
 
 /// 每个能力位都取最满一态的 host（[_maximalServer]）。
@@ -81,7 +81,7 @@ const String _kMaximalCapabilitiesJson =
     'deoClipAudioDiscTitleDvd":true,"videoClipAudioDiscTitleDvdAngle":t'
     'rue,"videoSubtitleBackfill":true,"videoGraphicSubtitleTrack":true,'
     '"videoMetadataOrdering":true,"serviceConfig":true,"sourceShare":tr'
-    'ue,"pluginRelay":true,"profileTransfer":true,"bookFinishMarks":true,"progressOnly":true,"progressOnlyMangaChapters":true,"noticeStates":true},"tls":{"enabled":tru'
+    'ue,"pluginRelay":true,"profileTransfer":true,"bookFinishMarks":true,"videoArchiveMarks":true,"progressOnly":true,"progressOnlyMangaChapters":true,"noticeStates":true},"tls":{"enabled":tru'
     'e,"fingerprint":"aa:bb"},"pairing":{"v2":true},"videoRemoteControl'
     'V1":true,"leaderboardDeviceLinkV1":true,"srsRemoteStoreV2":true,"s'
     'rsRemoteStoreV1":true,"srsRemoteStoreWire":5,"screenOcrV1":true,"a'
@@ -1296,6 +1296,21 @@ const Map<String, String> _kMinimalSurface = <String, String>{
   'MKCOL /api/library/notice-states':
       '401 denied:unauthorized / 404 denied:not_available',
   'OPTIONS /api/library/notice-states':
+      '405 denied:method_not_allowed / 405 denied:method_not_allowed',
+  'GET /api/library/video-archive-marks':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'HEAD /api/library/video-archive-marks': '401 / 404',
+  'POST /api/library/video-archive-marks':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'PUT /api/library/video-archive-marks':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'DELETE /api/library/video-archive-marks':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'PROPFIND /api/library/video-archive-marks':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'MKCOL /api/library/video-archive-marks':
+      '401 denied:unauthorized / 404 denied:not_available',
+  'OPTIONS /api/library/video-archive-marks':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/online-items':
       '401 denied:unauthorized / 404 denied:not_available',
@@ -2581,6 +2596,17 @@ const Map<String, String> _kFeaturedSurface = <String, String>{
   'MKCOL /api/library/notice-states': '401 denied:unauthorized / 405',
   'OPTIONS /api/library/notice-states':
       '405 denied:method_not_allowed / 405 denied:method_not_allowed',
+  'GET /api/library/video-archive-marks':
+      '401 denied:unauthorized / 500 Internal Server Error',
+  'HEAD /api/library/video-archive-marks': '401 / 405',
+  'POST /api/library/video-archive-marks':
+      '401 denied:unauthorized / 400 Invalid JSON',
+  'PUT /api/library/video-archive-marks': '401 denied:unauthorized / 405',
+  'DELETE /api/library/video-archive-marks': '401 denied:unauthorized / 405',
+  'PROPFIND /api/library/video-archive-marks': '401 denied:unauthorized / 405',
+  'MKCOL /api/library/video-archive-marks': '401 denied:unauthorized / 405',
+  'OPTIONS /api/library/video-archive-marks':
+      '405 denied:method_not_allowed / 405 denied:method_not_allowed',
   'GET /api/library/online-items':
       '401 denied:unauthorized / 500 Internal Server Error',
   'HEAD /api/library/online-items': '401 / 405',
@@ -2848,6 +2874,7 @@ const List<String> _kProbePaths = <String>[
   '/api/library/media-links',
   '/api/library/book-finish-marks',
   '/api/library/notice-states',
+  '/api/library/video-archive-marks',
   '/api/library/online-items',
   '/api/library/other',
   '/api/interconnect/service-config',
@@ -2886,6 +2913,7 @@ class _Library
         MediaLinkSyncHost,
         BookFinishMarkSyncHost,
         NoticeStateSyncHost,
+        VideoArchiveMarkSyncHost,
         OnlineLibrarySyncHost,
         StreamVideoSyncHost,
         DeletionTombstoneHost,

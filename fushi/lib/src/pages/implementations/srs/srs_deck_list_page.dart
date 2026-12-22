@@ -453,11 +453,7 @@ class _SrsDeckListPageState extends ConsumerState<SrsDeckListPage>
         ? await askSrsPurgeRetainedCopy(context, retained)
         : SrsPurgeRetainedChoice.keep;
     if (retainedChoice == null || !mounted) return;
-    // 从根容器取：删除途中本页可能被销毁（复习 tab 不常驻），之后不能再碰 ref（BUG-6315）。
-    final ProviderContainer container = ProviderScope.containerOf(
-      context,
-      listen: false,
-    );
+    // 从根容器取（上面的 [container]）：删除途中本页可能被销毁（复习 tab 不常驻），之后不能再碰 ref（BUG-6315）。
     final SrsDeckDeleteController deleter = container.read(
       srsDeckDeleteControllerProvider,
     );

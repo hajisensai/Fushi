@@ -3872,44 +3872,221 @@ mixin _FushiDbVideoDomain
   /// [atMs]。已归档的行原样保留首次归档的时刻；返回这次新标上的行数。
   ///
   /// 只写标记：删原件是调用方的事（`VideoBookRepository.archiveVideoBooks`），本方法不碰文件。
+  ///
+  /// [share] = 用户选了「把标记同步到其他设备」：这些行（含之前就已归档的）的归档标记记进
+  /// 同步账本（[VideoArchiveMark]）。不管同不同步，本机这次决定的时刻都记账，更早的同步标记
+  /// 之后盖不掉它。
   Future<int> markVideoBooksArchived(
     Iterable<String> bookUids,
-    int atMs,
-  ) async {
+    int atMs, {
+    bool share = false,
+    int? nowMs,
+  }) => transaction(() async {
     final List<String> uids = bookUids.toSet().toList(growable: false);
-    int changed = 0;
-    for (int i = 0; i < uids.length; i += 500) {
-      final List<String> part = uids.sublist(
-        i,
-        i + 500 > uids.length ? uids.length : i + 500,
+    final Map<String, int> already = await videoBooksArchivedAt(uids);
+    await _writeVideoBooksArchivedAt(<String>[
+      for (final String uid in uids)
+        if (!already.containsKey(uid)) uid,
+    ], atMs);
+    final Map<String, int> archived = await videoBooksArchivedAt(uids);
+    await _recordVideoArchiveDecision(
+      changed: archived.keys.where((String uid) => !already.containsKey(uid)),
+      shared: share ? <String, int?>{...archived} : const <String, int?>{},
+      nowMs: nowMs,
+    );
+    return archived.length - already.length;
+  });
+
+  /// 取消 [bookUids] 的「已归档」标记（手动取消归档，或入库单一入口认回了这一行的文件）；
+  /// 没归档的行不动。返回这次清掉标记的行数。
+  ///
+  /// [share] = 用户选了「把取消归档同步到其他设备」：这次清掉的行，以及同步账本里还记着
+  /// 「已归档」的 [bookUids]，都记成同步的「取消归档」。本机决定的时刻同
+  /// [markVideoBooksArchived]，总是记账。
+  Future<int> clearVideoBooksArchived(
+    Iterable<String> bookUids, {
+    bool share = false,
+    int? nowMs,
+  }) async {
+    final List<String> uids = bookUids.toSet().toList(growable: false);
+    // 入库每条都会问一次：没归档、也不同步就没有要写的，不开事务。
+    if (!share && (await videoBooksArchivedAt(uids)).isEmpty) return 0;
+    return transaction(() async {
+      final Set<String> archived = (await videoBooksArchivedAt(
+        uids,
+      )).keys.toSet();
+      await _writeVideoBooksArchivedAt(archived, null);
+      final Map<String, VideoArchiveMark> marks = share
+          ? await videoArchiveMarks()
+          : const <String, VideoArchiveMark>{};
+      await _recordVideoArchiveDecision(
+        changed: archived,
+        shared: <String, int?>{
+          if (share)
+            for (final String uid in uids)
+              if (archived.contains(uid) ||
+                  (marks[uid]?.isSharedArchived ?? false))
+                uid: null,
+        },
+        nowMs: nowMs,
       );
+      return archived.length;
+    });
+  }
+
+  /// 只发布同步标记（uid → 归档时刻，null = 取消归档），不动 `archived_at`：撤销「取消归档并
+  /// 同步」时把「已归档」重新同步出去用。戳取现在，盖过撤销的那一次。
+  Future<void> shareVideoArchiveMarks(Map<String, int?> marks, {int? nowMs}) =>
+      transaction(
+        () => _recordVideoArchiveDecision(
+          changed: const <String>[],
+          shared: marks,
+          nowMs: nowMs,
+        ),
+      );
+
+  /// 归档标记的同步账本（`video_archive_marks.dart`）：视频 uid → 账。
+  Future<Map<String, VideoArchiveMark>> videoArchiveMarks() async =>
+      decodeVideoArchiveMarks(
+        await (this as FushiDatabase).getPref(kVideoArchiveMarksPrefName),
+      );
+
+  /// 要同步的归档标记变了就发一次（自动同步观察者用）；只在本机的归档不发。
+  Stream<void> watchSharedVideoArchiveMarks() {
+    final Future<String> baseline = _sharedVideoArchiveMarksText()..ignore();
+    String? last;
+    return (this as FushiDatabase)
+        .watchPrefChanged(kVideoArchiveMarksPrefName)
+        .asyncMap((_) async {
+          final String before = last ?? await baseline;
+          return (last = await _sharedVideoArchiveMarksText()) != before;
+        })
+        .where((bool changed) => changed);
+  }
+
+  /// 账本里只属于同步标记的那部分（去掉本机的 [VideoArchiveMark.localAt]），比变没变用。
+  Future<String> _sharedVideoArchiveMarksText() async =>
+      encodeVideoArchiveMarks(<String, VideoArchiveMark>{
+        for (final MapEntry<String, VideoArchiveMark> e
+            in (await videoArchiveMarks()).entries)
+          if (e.value.isShared)
+            e.key: VideoArchiveMark(
+              sharedArchivedAt: e.value.sharedArchivedAt,
+              sharedAt: e.value.sharedAt,
+            ),
+      });
+
+  /// 把对端的归档标记（uid → 归档时刻，null = 取消归档；戳）并进同步账本：逐条按
+  /// [syncStampToLand] 严格较新才收，返回收下的条数。只动账本，不动 `archived_at`
+  /// （落不落到本机行由引擎看过原件之后经 [landVideoBooksArchivedAt] 写）。
+  Future<int> mergeSharedVideoArchiveMarks(
+    Map<String, ({int? archivedAtMs, int stampAt})> incoming, {
+    int? nowMs,
+  }) {
+    if (incoming.isEmpty) return Future<int>.value(0);
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    return transaction(() async {
+      final Map<String, VideoArchiveMark> marks = await videoArchiveMarks();
+      int changed = 0;
+      incoming.forEach((String uid, ({int? archivedAtMs, int stampAt}) e) {
+        final VideoArchiveMark held = marks[uid] ?? const VideoArchiveMark();
+        final int? landed = syncStampToLand(
+          e.stampAt,
+          held.sharedAt,
+          nowMs: now,
+        );
+        if (landed == null) return;
+        marks[uid] = VideoArchiveMark(
+          localAt: held.localAt,
+          sharedArchivedAt: e.archivedAtMs,
+          sharedAt: landed,
+        );
+        changed++;
+      });
+      if (changed > 0) await _writeVideoArchiveMarks(marks);
+      return changed;
+    });
+  }
+
+  /// 把同步来的标记落到本机行（uid → 归档时刻，null = 清掉），返回改到的行数。[basis] 是
+  /// 调用方判定时读到的那份账：账在判定之后变过的（本机刚又归档 / 取消、另一轮同步并入了更新
+  /// 的标记）跳过，下一轮再判。不算本机的决定，不动账本。
+  Future<int> landVideoBooksArchivedAt(
+    Map<String, int?> target, {
+    required Map<String, VideoArchiveMark> basis,
+  }) {
+    if (target.isEmpty) return Future<int>.value(0);
+    return transaction(() async {
+      final Map<String, VideoArchiveMark> marks = await videoArchiveMarks();
+      int changed = 0;
+      for (final MapEntry<String, int?> e in target.entries) {
+        if (marks[e.key] != basis[e.key]) continue;
+        changed += await _writeVideoBooksArchivedAt(<String>[e.key], e.value);
+      }
+      return changed;
+    });
+  }
+
+  /// `archived_at` 的唯一写语句：[atMs] 非 null 只写还没归档的行，null 只清已归档的行。
+  Future<int> _writeVideoBooksArchivedAt(
+    Iterable<String> bookUids,
+    int? atMs,
+  ) async {
+    int changed = 0;
+    for (final List<String> part in _chunkForSqlVariables<String>(
+      bookUids.toList(growable: false),
+      _kVideoDeleteChunkSize,
+    )) {
       changed +=
-          await (update(
-                videoBooks,
-              )..where((t) => t.bookUid.isInKeys(part) & t.archivedAt.isNull()))
+          await (update(videoBooks)..where(
+                (t) =>
+                    t.bookUid.isInKeys(part) &
+                    (atMs == null
+                        ? t.archivedAt.isNotNull()
+                        : t.archivedAt.isNull()),
+              ))
               .write(VideoBooksCompanion(archivedAt: Value<int?>(atMs)));
     }
     return changed;
   }
 
-  /// 取消 [bookUids] 的「已归档」标记（手动取消归档，或入库单一入口认回了这一行的文件）；
-  /// 没归档的行不动。返回这次清掉标记的行数。
-  Future<int> clearVideoBooksArchived(Iterable<String> bookUids) async {
-    final List<String> uids = bookUids.toSet().toList(growable: false);
-    int changed = 0;
-    for (int i = 0; i < uids.length; i += 500) {
-      final List<String> part = uids.sublist(
-        i,
-        i + 500 > uids.length ? uids.length : i + 500,
+  /// 本机的一次归档 / 取消归档决定记账：[changed] 是这次真的变了的行，[shared] 是选了同步的
+  /// 标记。戳严格大于这一条已知的任何戳（[localSyncStampAfter]）。
+  Future<void> _recordVideoArchiveDecision({
+    required Iterable<String> changed,
+    required Map<String, int?> shared,
+    required int? nowMs,
+  }) async {
+    final Set<String> uids = <String>{...changed, ...shared.keys};
+    if (uids.isEmpty) return;
+    final int now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    final Map<String, VideoArchiveMark> marks = await videoArchiveMarks();
+    for (final String uid in uids) {
+      final VideoArchiveMark held = marks[uid] ?? const VideoArchiveMark();
+      final int stamp = localSyncStampAfter(
+        newerSyncStamp(held.localAt, held.sharedAt, nowMs: now) ?? 0,
+        nowMs: now,
       );
-      changed +=
-          await (update(videoBooks)..where(
-                (t) => t.bookUid.isInKeys(part) & t.archivedAt.isNotNull(),
-              ))
-              .write(const VideoBooksCompanion(archivedAt: Value<int?>(null)));
+      marks[uid] = shared.containsKey(uid)
+          ? VideoArchiveMark(
+              localAt: stamp,
+              sharedArchivedAt: shared[uid],
+              sharedAt: stamp,
+            )
+          : VideoArchiveMark(
+              localAt: stamp,
+              sharedArchivedAt: held.sharedArchivedAt,
+              sharedAt: held.sharedAt,
+            );
     }
-    return changed;
+    await _writeVideoArchiveMarks(marks);
   }
+
+  Future<void> _writeVideoArchiveMarks(Map<String, VideoArchiveMark> marks) =>
+      (this as FushiDatabase).setPref(
+        kVideoArchiveMarksPrefName,
+        encodeVideoArchiveMarks(marks),
+      );
 
   /// [bookUids] 里已归档的那些 → 归档时刻（撤销「取消归档」原样恢复时刻用）。
   Future<Map<String, int>> videoBooksArchivedAt(

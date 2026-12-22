@@ -220,6 +220,15 @@ Future<void> _seed(
       final UpdateFeedService feed = await _feed(a);
       await feed.publish(_newChapter);
       await feed.markAllSeen();
+    case VideoArchiveMarksManifestKind():
+      await a.upsertVideoBook(
+        VideoBooksCompanion.insert(
+          bookUid: 'video/gone',
+          title: 'gone',
+          videoPath: StoredPath.external('https://x/gone.mkv'),
+        ),
+      );
+      await a.markVideoBooksArchived(<String>['video/gone'], 5, share: true);
   }
 }
 
@@ -248,7 +257,8 @@ Future<int>? _baselineOf(
   MediaLinksManifestKind() ||
   OnlineLibraryManifestKind() ||
   BookFinishMarksManifestKind() ||
-  NoticeStatesManifestKind() => null,
+  NoticeStatesManifestKind() ||
+  VideoArchiveMarksManifestKind() => null,
 };
 
 void main() {
@@ -325,6 +335,7 @@ void main() {
         SyncKindId.mediaLinks,
         SyncKindId.bookFinishMarks,
         SyncKindId.noticeStates,
+        SyncKindId.videoArchiveMarks,
       ]),
     );
   });

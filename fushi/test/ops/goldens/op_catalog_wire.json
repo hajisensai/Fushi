@@ -10107,6 +10107,11 @@
             "name": "collections",
             "type": "stringList",
             "description": "Video collection ids (see `collection ls`): every video in the collection is included; the collection itself is kept."
+          },
+          {
+            "name": "sync",
+            "type": "boolean",
+            "description": "Also sync the archived mark to the other devices (default: this device only). Only the mark is synced: devices that still have the file keep showing and playing it, and no files are deleted there. Entries that were already archived get their mark synced too."
           }
         ]
       },
@@ -10126,6 +10131,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "sync": {
+            "type": "boolean",
+            "description": "Also sync the archived mark to the other devices (default: this device only). Only the mark is synced: devices that still have the file keep showing and playing it, and no files are deleted there. Entries that were already archived get their mark synced too."
           }
         },
         "required": []
@@ -10150,6 +10159,11 @@
             "name": "collections",
             "type": "stringList",
             "description": "Video collection ids (see `collection ls`): every video in the collection is included; the collection itself is kept."
+          },
+          {
+            "name": "sync",
+            "type": "boolean",
+            "description": "Also clear the archived mark on the other devices (default: this device only)."
           }
         ]
       },
@@ -10169,6 +10183,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "sync": {
+            "type": "boolean",
+            "description": "Also clear the archived mark on the other devices (default: this device only)."
           }
         },
         "required": []

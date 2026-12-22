@@ -55,7 +55,7 @@ const List<CtlCommandGroup> libraryCommandGroups = <CtlCommandGroup>[
         name: 'unarchive',
         summary: '取消视频的已归档标记（不碰文件）',
         usage: '<video:key...>',
-        configure: _configureArchiveTargets,
+        configure: _configureUnarchive,
         op: LibraryArchiveOps.unarchive,
         call: _callArchiveTargets,
         render: _renderUnarchived,
@@ -575,8 +575,18 @@ void _configureArchiveTargets(ArgParser parser) => parser.addMultiOption(
   help: '视频合集 id（collection ls）：合集里的全部视频一起；合集本身保留',
 );
 
+void _configureUnarchive(ArgParser parser) {
+  _configureArchiveTargets(parser);
+  parser.addFlag('sync', negatable: false, help: '同时取消其他设备上同步来的归档标记（缺省只清本机）');
+}
+
 void _configureArchive(ArgParser parser) {
   _configureArchiveTargets(parser);
+  parser.addFlag(
+    'sync',
+    negatable: false,
+    help: '把归档标记同步到其他设备（缺省只在本机；只同步标记，不删其他设备的文件）',
+  );
   parser.addFlag('yes', abbr: 'y', negatable: false, help: '确认删除文件（必需）');
 }
 
@@ -591,6 +601,7 @@ CtlOpCall _callArchiveTargets(CtlCommandContext context) {
       if (keys.isNotEmpty) LibraryArchiveOps.keys.name: keys,
       if (collections.isNotEmpty)
         LibraryArchiveOps.collections.name: collections,
+      if (context.flag('sync')) LibraryArchiveOps.syncArchive.name: true,
     },
   );
 }

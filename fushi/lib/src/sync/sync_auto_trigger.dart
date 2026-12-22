@@ -1655,6 +1655,7 @@ Future<HostDictionaryTransferResult?> runHostDictionaryTransfer({
 Timer? _collectionsSyncDebounce;
 StreamSubscription<void>? _collectionsWatchSub;
 StreamSubscription<Map<String, int>>? _bookFinishMarksWatchSub;
+StreamSubscription<void>? _videoArchiveMarksWatchSub;
 Duration _collectionsSyncDebounceDuration = const Duration(seconds: 8);
 
 /// 装载「合集变更 → 防抖轻量同步」观察者（AppModel 初始化时调用一次；幂等，
@@ -1718,6 +1719,11 @@ void installCollectionsSyncWatcher({
       .distinct(mapEquals)
       .skip(1)
       .listen((_) => _scheduleCollectionsSync(db));
+  // 用户选了「同步到其他设备」的视频归档 / 取消归档（同步账本里的标记变了才发，只在本机的
+  // 归档不触发）。落地对端标记也会发一次，多排的那一轮清单已互相覆盖，只读不写。
+  _videoArchiveMarksWatchSub = db.watchSharedVideoArchiveMarks().listen(
+    (_) => _scheduleCollectionsSync(db),
+  );
 }
 
 /// 撤销 [installCollectionsSyncWatcher] 的订阅与未决防抖定时器（测试 teardown /
@@ -1727,6 +1733,8 @@ void uninstallCollectionsSyncWatcher() {
   _collectionsWatchSub = null;
   _bookFinishMarksWatchSub?.cancel();
   _bookFinishMarksWatchSub = null;
+  _videoArchiveMarksWatchSub?.cancel();
+  _videoArchiveMarksWatchSub = null;
   _collectionsSyncDebounce?.cancel();
   _collectionsSyncDebounce = null;
 }

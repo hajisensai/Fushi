@@ -246,6 +246,7 @@ void main() {
         SyncKindId.mediaLinks,
         SyncKindId.bookFinishMarks,
         SyncKindId.noticeStates,
+        SyncKindId.videoArchiveMarks,
       });
     });
   });
@@ -281,6 +282,7 @@ void main() {
           SyncStageId.mediaLinksLive,
           SyncStageId.bookFinishMarksLive,
           SyncStageId.noticeStatesLive,
+          SyncStageId.videoArchiveMarksLive,
           SyncStageId.videoMetadataLive,
           SyncStageId.deletionTombstonesLive,
           SyncStageId.pendingMines,
@@ -311,6 +313,7 @@ void main() {
         SyncStageId.mediaLinksCloud,
         SyncStageId.bookFinishMarksCloud,
         SyncStageId.noticeStatesCloud,
+        SyncStageId.videoArchiveMarksCloud,
         SyncStageId.deletionTombstonesCloud,
         SyncStageId.pendingMines,
       ]);

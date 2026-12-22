@@ -789,6 +789,9 @@ final List<PrefKeyDef> kAppPrefKeyDefs = <PrefKeyDef>[
     policy: PrefPolicy.credentialOnly,
     kind: PrefKind.setting,
   ),
+  // 视频归档标记的同步账本（fushi_core `video_archive_marks.dart`，拍板台
+  // design-video-archive-sync-ask1）：设备本地，跨设备只走归档标记清单。
+  kVideoArchiveMarksPrefKey,
   // ── 动态键族 ───────────────────────────────────────────────────────────
   // BUG-1018 (A4) / BUG-1317 / BUG-1488：按条目的书名改名是**内容**不是阅读偏好，持久形态
   // `src:<sourceId>:override_title://<mediaIdentifier>`（旧形态

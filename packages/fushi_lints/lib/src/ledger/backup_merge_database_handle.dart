@@ -154,6 +154,7 @@ abstract final class BackupMergeDatabaseHandle {
       'NoticeStatesManifestKind',
       'OnlineLibraryManifestKind',
       'TagsManifestKind',
+      'VideoArchiveMarksManifestKind',
     },
     'package:fushi_engine/sync/kinds/sync_kind.dart': <String>{
       'SyncKind',
