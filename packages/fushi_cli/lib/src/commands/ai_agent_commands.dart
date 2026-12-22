@@ -84,7 +84,20 @@ Future<ExitCode> _followAsk(CtlFollowContext c, Object? first) async {
     }
     final List<Object?> entries =
         state['entries'] as List<Object?>? ?? const [];
-    for (final Object? raw in entries) {
+    // 这句话的下场：app 记的那一项（[AgentAskState]），不从 running 去猜。
+    final AgentAskReport? asks = askId == null
+        ? null
+        : AgentAskReport.fromWire(state[kAgentAsksKey]);
+    final AgentAskState? ask = asks?.stateOf(askId!);
+    // 只看这句话之后的条目：接着旧会话说时，之前几轮的正文与停止通知不是这次的结果，
+    // 不重复打印、也不算进退出码。还没进对话（排队）时，最后一句用户的话是上一轮的。
+    final int from = ask == AgentAskState.queued
+        ? entries.length
+        : entries.lastIndexWhere(
+                (Object? e) => e is Map && e['kind'] == 'user',
+              ) +
+              1;
+    for (final Object? raw in entries.skip(from)) {
       if (raw is! Map) continue;
       final String id = '${raw['id']}';
       final String status = '${raw['status']}';
@@ -94,7 +107,7 @@ Future<ExitCode> _followAsk(CtlFollowContext c, Object? first) async {
       printed.add(id);
       final String? line = _entryLine(raw, c.io.json);
       if (line != null) c.io.out.writeln(line);
-      if (raw['kind'] == 'notice' || status == 'failed') failed = true;
+      if (_isStopNotice(raw) || status == 'failed') failed = true;
     }
     final Object? pending = state['pending'];
     if (pending is Map) {
@@ -150,11 +163,6 @@ Future<ExitCode> _followAsk(CtlFollowContext c, Object? first) async {
       }
       continue;
     }
-    // 这句话的下场：app 记的那一项（[AgentAskState]），不从 running 去猜。
-    final AgentAskReport? asks = askId == null
-        ? null
-        : AgentAskReport.fromWire(state[kAgentAsksKey]);
-    final AgentAskState? ask = asks?.stateOf(askId!);
     final String? notDelivered = asks == null
         ? null
         : !asks.knows(askId!)
@@ -203,6 +211,12 @@ Map<Object?, Object?>? _entryById(List<Object?> entries, Object? id) {
   return null;
 }
 
+/// 长任务结束的通知（引擎侧 `AgentStopCode.taskFinished`），不是停止。
+const String _taskFinishedCode = 'task_finished';
+
+bool _isStopNotice(Map<Object?, Object?> e) =>
+    e['kind'] == 'notice' && e['errorCode'] != _taskFinishedCode;
+
 String _confirmText(Map<Object?, Object?>? card) {
   if (card == null) return '需要确认：';
   final String tool = '${card['toolName'] ?? ''}';
@@ -245,6 +259,11 @@ String? _entryLine(Map<Object?, Object?> e, bool json) {
       return status == 'approved' ? '  已确认' : '  已拒绝';
     case 'choice':
       return e['selected'] == null ? '  （都不是）' : '  已选：${e['selected']}';
+    case 'notice' when !_isStopNotice(e):
+      return '  [任务结束] ${e['text'] ?? ''}'.trimRight();
+    case 'notice' when e['errorCode'] == 'reply_truncated':
+      return '  [没写完] 这条回复到了单次输出上限。接着写：'
+          '用 --session 再说一句「继续」';
     case 'notice':
       return '  [停止] ${e['errorCode'] ?? ''} ${e['text'] ?? ''}'.trimRight();
   }
