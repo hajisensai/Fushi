@@ -11,13 +11,11 @@ library;
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_library_rebuild.dart';
 import 'package:fushi_engine/srs/srs_rebuild_manifest.dart';
 import 'package:fushi_engine/srs/srs_rebuild_service.dart';
-import 'package:fushi_engine/srs/srs_unavailable.dart';
 import 'package:fushi_engine/srs/sync2/srs_location_crypto.dart';
 import 'package:fushi_engine/sync/sync_asset_store.dart';
 import 'package:material_ui/material_ui.dart';
@@ -222,8 +220,13 @@ class SrsRebuildController extends ChangeNotifier {
   void maybeAsk() {
     final SrsRebuildManifest? m = service.found;
     final SrsRebuildTarget? at = service.foundFor;
-    if (m == null || at == null || _asking || _disposed || service.job.running)
+    if (m == null ||
+        at == null ||
+        _asking ||
+        _disposed ||
+        service.job.running) {
       return;
+    }
     if (!_canAsk() || _asked.contains(m.collection)) return;
     final BuildContext? context = _dialogContext();
     if (context == null || !context.mounted) return;
