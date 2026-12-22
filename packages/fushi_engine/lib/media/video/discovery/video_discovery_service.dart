@@ -124,7 +124,8 @@ class VideoDiscoveryService {
   /// [VideoDiscoveryService.production]）。守卫
   /// `video_discovery_aggregated_sources_guard_test` 钉住。
   static bool isDiscoverySearchKind(VideoMetadataProviderKind kind) =>
-      kind != VideoMetadataProviderKind.anidb;
+      kind == VideoMetadataProviderKind.mal ||
+      kind == VideoMetadataProviderKind.tmdb;
 
   final List<VideoDiscoveryProvider> _providers;
   final Map<VideoMetadataProviderKind, VideoMetadataProvider>
