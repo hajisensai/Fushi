@@ -6,7 +6,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <cassert>
 #include <cmath>
 #include <cstdio>
 #include <initializer_list>
@@ -533,7 +532,10 @@ namespace flutter_inappwebview_plugin
   {
     capture_item_ =
       graphics_context_->CreateGraphicsCaptureItemFromVisual(visual);
-    assert(capture_item_);
+    if (!capture_item_) {
+      WgcLog::Write("create-item-fail", this);
+      return;
+    }
 
     capture_item_closed_handler_ =
       Microsoft::WRL::Callback<CaptureItemClosedHandler>(
@@ -543,8 +545,13 @@ namespace flutter_inappwebview_plugin
           std::cerr << "Capture item was closed." << std::endl;
           return S_OK;
         });
-    capture_item_->add_Closed(capture_item_closed_handler_.Get(),
-      &on_closed_token_);
+    // The diagnostic subscription is optional. Only revoke a registered token.
+    if (!capture_item_closed_handler_ ||
+      FAILED(capture_item_->add_Closed(capture_item_closed_handler_.Get(),
+        &on_closed_token_))) {
+      capture_item_closed_handler_ = nullptr;
+      WgcLog::Write("item-closed-subscribe-fail", this);
+    }
     WgcLog::Write("create-bridge", this);
   }
 
@@ -554,7 +561,7 @@ namespace flutter_inappwebview_plugin
     InvalidatePumpCallback();
     const std::lock_guard<std::mutex> lock(mutex_);
     StopInternal();
-    if (capture_item_) {
+    if (capture_item_ && capture_item_closed_handler_) {
       capture_item_->remove_Closed(on_closed_token_);
     }
     capture_item_closed_handler_ = nullptr;
@@ -628,8 +635,16 @@ namespace flutter_inappwebview_plugin
   bool TextureBridge::CreateAndStartFramePoolLocked()
   {
     ABI::Windows::Graphics::SizeInt32 item_size = { 0, 0 };
-    capture_item_->get_Size(&item_size);
+    const HRESULT size_hr = capture_item_ ? capture_item_->get_Size(&item_size) : E_POINTER;
+    if (FAILED(size_hr)) {
+      WgcLog::Write("capture-size-fail", this, HResultDetail("hr", size_hr));
+      return false;
+    }
     const ABI::Windows::Graphics::SizeInt32 size = FramePoolSizeFor(item_size);
+    if (size.Width <= 0 || size.Height <= 0) {
+      WgcLog::Write("invalid-pool-size", this, SizeDetail("size", size));
+      return false;
+    }
     auto lifetime = std::make_shared<WgcFramePoolLifetime>();
     lifetime->generation = ++frame_pool_generation_;
     lifetime->size = size;
@@ -643,7 +658,14 @@ namespace flutter_inappwebview_plugin
       static_cast<ABI::Windows::Graphics::DirectX::DirectXPixelFormat>(
         kPixelFormat),
       kNumBuffers, size);
-    assert(lifetime->frame_pool);
+    // WGC can reject the allocation in release builds. Never register or
+    // publish an incomplete pool, including when replacing a retired pool.
+    if (!lifetime->frame_pool) {
+      WgcLog::Write("create-pool-fail", nullptr, JoinDetails({
+        GenerationDetail(lifetime->generation), SizeDetail("size", size),
+      }));
+      return false;
+    }
 
     WgcLog::Write("create-pool", lifetime->PoolForLog(),
       GenerationDetail(lifetime->generation));
@@ -653,11 +675,13 @@ namespace flutter_inappwebview_plugin
 
     frame_pool_lifetime_ = lifetime;
 
-    if (FAILED(lifetime->frame_pool->CreateCaptureSession(capture_item_.get(),
-      lifetime->capture_session.put()))) {
+    const HRESULT session_hr = lifetime->frame_pool->CreateCaptureSession(
+      capture_item_.get(), lifetime->capture_session.put());
+    if (FAILED(session_hr) || !lifetime->capture_session) {
       std::cerr << "Creating capture session failed." << std::endl;
       WgcLog::Write("createSession-fail", lifetime->PoolForLog(),
-        GenerationDetail(lifetime->generation));
+        JoinDetails({GenerationDetail(lifetime->generation),
+          HResultDetail("hr", session_hr)}));
       RetireFramePoolLocked("createSession-fail");
       return false;
     }
@@ -670,7 +694,7 @@ namespace flutter_inappwebview_plugin
     {
       winrt::com_ptr<IFushiGraphicsCaptureSession5> session5;
       if (SUCCEEDED(lifetime->capture_session->QueryInterface(
-            __uuidof(IFushiGraphicsCaptureSession5), session5.put_void()))) {
+            __uuidof(IFushiGraphicsCaptureSession5), session5.put_void())) && session5) {
         ABI::Windows::Foundation::TimeSpan interval{};
         interval.Duration = 10000;  // 100 ns 为单位：1 ms。
         const HRESULT hr = session5->put_MinUpdateInterval(interval);
