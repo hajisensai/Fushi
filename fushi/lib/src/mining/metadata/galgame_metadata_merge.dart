@@ -146,9 +146,9 @@ class GalgameCustomData {
 ///
 /// | 字段 | 优先级 |
 /// |---|---|
-/// | name / nameCn / summary / releaseDate / score | bgm → vndb → dlsite |
-/// | nsfw | 任一源为 true 即 true（DLsite 是商店分级），否则 bgm → vndb → dlsite |
-/// | developer | **vndb → bgm → dlsite** |
+/// | name / nameCn / summary / releaseDate / score | bgm → vndb → dlsite → nextmoe |
+/// | nsfw | 任一源为 true 即 true（DLsite 是商店分级），否则 bgm → vndb → dlsite → nextmoe |
+/// | developer | **vndb → bgm → dlsite → nextmoe** |
 /// | coverUrl | `custom.coverSource` 手选优先，否则 bgm → vndb |
 /// | backdropUrl | 第一个有的源（VNDB 截图是带 UI 的实机画面，不当横版海报，目前没有源给） |
 /// | rank | 仅 bgm |
@@ -163,7 +163,6 @@ GalgameMetadataDraft mergeDrafts(
 }) {
   final GalgameMetadataDraft? bgm = bySource[GalgameMetadataSource.bgm];
   final GalgameMetadataDraft? vndb = bySource[GalgameMetadataSource.vndb];
-  final GalgameMetadataDraft? dlsite = bySource[GalgameMetadataSource.dlsite];
 
   // 未来新增源时，未在上表点名的字段沿枚举声明顺序回退，无需改这里。
   final List<GalgameMetadataDraft> inOrder = <GalgameMetadataDraft>[
@@ -213,8 +212,7 @@ GalgameMetadataDraft mergeDrafts(
     developer:
         overlay.developer ??
         vndb?.developer ??
-        bgm?.developer ??
-        dlsite?.developer,
+        pick<String>((GalgameMetadataDraft d) => d.developer),
     releaseDate: pick<String>((GalgameMetadataDraft d) => d.releaseDate),
     score: pick<double>((GalgameMetadataDraft d) => d.score),
     rank: bgm?.rank,

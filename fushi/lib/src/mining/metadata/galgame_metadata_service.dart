@@ -6,6 +6,7 @@ library;
 
 import 'package:fushi/src/mining/metadata/adapters/bangumi_adapter.dart';
 import 'package:fushi/src/mining/metadata/adapters/dlsite_adapter.dart';
+import 'package:fushi/src/mining/metadata/adapters/nextmoe_adapter.dart';
 import 'package:fushi/src/mining/metadata/adapters/vndb_adapter.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_adapter.dart';
 import 'package:fushi/src/mining/metadata/galgame_metadata_draft.dart';
@@ -48,12 +49,26 @@ class GalgameMetadataService {
   }) : _adapters =
            adapters ??
            <GalgameMetadataSource, GalgameMetadataAdapter>{
-             GalgameMetadataSource.bgm: BangumiMetadataAdapter(
-               accessToken: bangumiAccessToken,
-             ),
-             GalgameMetadataSource.vndb: VndbMetadataAdapter(),
-             GalgameMetadataSource.dlsite: DlsiteMetadataAdapter(),
+             for (final GalgameMetadataAdapter adapter in defaultAdapters(
+               bangumiAccessToken: bangumiAccessToken,
+             ))
+               adapter.source: adapter,
            };
+
+  /// 手动搜索、CLI 与合并抓取共用同一组源，按枚举声明顺序排列。
+  static List<GalgameMetadataAdapter> defaultAdapters({
+    String? bangumiAccessToken,
+  }) => <GalgameMetadataAdapter>[
+    for (final GalgameMetadataSource source in GalgameMetadataSource.values)
+      switch (source) {
+        GalgameMetadataSource.bgm => BangumiMetadataAdapter(
+          accessToken: bangumiAccessToken,
+        ),
+        GalgameMetadataSource.vndb => VndbMetadataAdapter(),
+        GalgameMetadataSource.dlsite => DlsiteMetadataAdapter(),
+        GalgameMetadataSource.nextmoe => NextMoeMetadataAdapter(),
+      },
+  ];
 
   final Map<GalgameMetadataSource, GalgameMetadataAdapter> _adapters;
 
