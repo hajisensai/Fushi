@@ -12,8 +12,8 @@
 ///   （FSRS 保持率曲线 + 逐次评分）。宽屏另有健康条（问题卡 / 难卡 / 疑似重复，一键修复可撤销）。
 /// - 排序：排序字段 / 指定字段 / 到期 / 新建 / 修改 / 间隔 / 难度 / 保持率 / 复习次数 / 遗忘次数 / 牌组 /
 ///   笔记类型，升降序可切；卡片模式（一行一张卡）与笔记模式（一行一条笔记）可切。
-/// - 批量：长按 / 「选择」进入多选，桌面 Ctrl / Shift 点选；暂停、搁置、旗标、改牌组、加删标签、
-///   重置为新卡、设置到期日、删除笔记（确认），以及外部提供的「更改笔记类型」。每个批量操作一个
+/// - 批量：长按 / 「选择」进入多选，桌面 Ctrl / Shift 点选、拖动连选（[DragSelectRegion]）；暂停、搁置、旗标、改牌组、加删标签、
+///   重置为新卡、设置到期日、重新定位新卡（带预览）、删除笔记（确认），以及外部提供的「更改笔记类型」。每个批量操作一个
 ///   事件批次落库（可同步），并进本页的撤销栈（Ctrl+Z / 撤销按钮）。
 ///
 /// 键盘（本页焦点作用域；文本框持焦时一概不拦）：↑ / ↓ 移动当前行（Shift 扩选），
@@ -32,9 +32,11 @@ import 'package:fushi_engine/srs/srs_browse_ops.dart';
 import 'package:fushi_engine/srs/srs_builtin.dart';
 import 'package:fushi_engine/srs/srs_db_store.dart';
 import 'package:fushi_engine/srs/srs_note_batch_edit.dart';
+import 'package:fushi_engine/srs/srs_reposition.dart';
 import 'package:fushi_srs/fushi_srs.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'package:fushi/src/controls/drag_select_region.dart';
 import 'package:fushi/src/focus/focus_activation.dart';
 import 'package:fushi/src/focus/page_focus_ownership.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_browse_card_tile.dart';
@@ -48,6 +50,7 @@ import 'package:fushi/src/pages/implementations/srs/srs_browse_views.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_card_lookup.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_load_error.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_note_editor_page.dart';
+import 'package:fushi/src/pages/implementations/srs/srs_reposition_dialog.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_review_page.dart';
 import 'package:fushi/src/pages/implementations/srs/srs_ui.dart';
 import 'package:fushi/src/srs/srs_providers.dart';
@@ -202,6 +205,9 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
   bool _selectMode = false;
   String? _anchorId;
   int _anchorAt = -1;
+
+  /// 进行中的拖动连选；null = 没有（或结果被换掉，这一次作废）。
+  _SweepSelection? _sweep;
   bool _showAnswer = false;
   int _revision = 0;
 
@@ -1182,6 +1188,81 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
     });
   }
 
+  /// 拖动连选起手（[DragSelectRegion]）：起手那行没选中就一路加选，已选中就一路取消。
+  void _onSweepStart(int index) {
+    final SrsBrowseResult? r = _result;
+    if (r == null || index >= r.length) return;
+    final SrsBrowseRow? row = r.rowAt(index);
+    _sweep = _SweepSelection(
+      result: r,
+      start: index,
+      add: row == null || !_selected.contains(r.idOf(row)),
+      base: _selected.toSet(),
+    );
+    setState(() => _selectMode = true);
+    _onSweepUpdate(index);
+  }
+
+  void _onSweepUpdate(int index) {
+    final _SweepSelection? s = _sweep;
+    if (s == null || index >= s.result.length) return;
+    s.target = index;
+    if (!s.applying) unawaited(_applySweep(s));
+  }
+
+  /// 把选中集追到指针所在的行：起手时的选中 ± 起手行到这一行。取行 id 是异步的，期间指针又动了就接着追；
+  /// 松手后追完最后一段才报数。
+  Future<void> _applySweep(_SweepSelection s) async {
+    bool live() =>
+        mounted && identical(s, _sweep) && identical(s.result, _result);
+    s.applying = true;
+    try {
+      while (live() && s.applied != s.target) {
+        final int target = s.target;
+        final List<String> ids = await s.idsTo(target);
+        if (!live()) break;
+        setState(() {
+          _selected
+            ..clear()
+            ..addAll(s.base);
+          s.add ? _selected.addAll(ids) : _selected.removeAll(ids);
+          _anchorAt = s.start;
+          _anchorId = s.startId;
+          _currentAt = target;
+          _currentId = target >= s.start ? ids.last : ids.first;
+        });
+        s.applied = target;
+      }
+    } on SrsBrowseResultGone {
+      if (live()) _requery();
+    } finally {
+      s.applying = false;
+    }
+    if (s.ended) _finishSweep(s);
+  }
+
+  void _onSweepEnd() {
+    final _SweepSelection? s = _sweep;
+    if (s == null) return;
+    s.ended = true;
+    if (!s.applying) _finishSweep(s);
+  }
+
+  void _finishSweep(_SweepSelection s) {
+    if (!mounted || !identical(s, _sweep)) return;
+    _sweep = null;
+    FushiToast.show(msg: t.srs_browse_selected_count(n: _selected.length));
+  }
+
+  /// 列表 / 表格外的拖动连选层（多选态才接手势；恒在，进退多选时列表不重建）。
+  Widget _sweepRegion(Widget child) => DragSelectRegion(
+    enabled: _selecting && !_busy,
+    onStart: _onSweepStart,
+    onUpdate: _onSweepUpdate,
+    onEnd: _onSweepEnd,
+    child: child,
+  );
+
   void _onRowTap(String id, int index, {required bool wide}) {
     final HardwareKeyboard kb = HardwareKeyboard.instance;
     if (kb.isShiftPressed) {
@@ -1346,6 +1427,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
     SrsBrowseBatchAction.findReplace,
     SrsBrowseBatchAction.reset,
     SrsBrowseBatchAction.setDue,
+    SrsBrowseBatchAction.reposition,
     if (widget.onChangeNoteType != null) SrsBrowseBatchAction.changeNoteType,
     if (widget.onMigrateToFushiCard != null)
       SrsBrowseBatchAction.migrateToFushiCard,
@@ -1558,6 +1640,10 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
         if (range == null) return;
         run = () =>
             srsBatchSetDue(store, cardIds, from: range.$1, to: range.$2);
+      case SrsBrowseBatchAction.reposition:
+        final SrsRepositionPlan? plan = await _planReposition(store, cardIds);
+        if (plan == null) return;
+        run = () => srsBatchReposition(store, plan);
       case SrsBrowseBatchAction.delete:
         final bool ok = await _focusOwnership.guardOverlay(
           () => showFushiConfirmDialog(
@@ -1634,6 +1720,38 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  /// 重新定位新卡：读齐数据（期间置 [_busy]）→ 选项 + 预览对话框。没有新卡 / 取消 / 出错返回 null。
+  Future<SrsRepositionPlan?> _planReposition(
+    SrsCollection store,
+    List<String> cardIds,
+  ) async {
+    setState(() => _busy = true);
+    final SrsRepositionSource source;
+    try {
+      source = await loadSrsReposition(store, cardIds);
+    } on Exception catch (e, stack) {
+      ErrorLogService.instance.log('SrsBrowse.reposition.load', e, stack);
+      FushiToast.show(
+        msg: srsActionFailedText(e),
+        severity: ToastSeverity.error,
+      );
+      return null;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+    if (!mounted) return null;
+    if (source.cards.isEmpty) {
+      FushiToast.show(
+        msg: t.srs_browse_reposition_no_new,
+        severity: ToastSeverity.warning,
+      );
+      return null;
+    }
+    return _focusOwnership.guardOverlay(
+      () => showSrsRepositionDialog(context, store: store, source: source),
+    );
   }
 
   /// 批量改笔记字段的计划 → 确认。空计划：有笔记因类型没有所需字段被跳过就报跳过条数，否则
@@ -2188,31 +2306,36 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
     }
     final _SrsBrowseLayout layout = _layoutFor(wide);
     final Widget body = switch (layout) {
-      _SrsBrowseLayout.table => SrsBrowseTable(
-        length: result.length,
-        rowAt: result.rowAt,
-        loadRow: (int i) => _loadRow(result, i),
-        idOf: result.idOf,
-        columns: _columns,
-        group: _group,
-        sort: _effectiveSort,
-        selected: _selected,
-        currentId: _currentId,
-        controller: _scroll,
-        onSort: (SrsBrowseSortColumn c) {
-          setState(() {
-            _group = SrsBrowseTableGroup.none;
-            _sort = _sort.column == c
-                ? _sort.copyWith(ascending: !_sort.ascending)
-                : SrsBrowseSort(column: c);
-          });
-          _requery();
-        },
-        onRowTap: (String id, int i) => _onRowTap(id, i, wide: true),
-        onRowSecondaryTap: _onRowSecondaryTap,
-        loadCell: _loadCell,
-        onSaveCell: _saveCell,
-        header: controls,
+      _SrsBrowseLayout.table => _sweepRegion(
+        SrsBrowseTable(
+          length: result.length,
+          rowAt: result.rowAt,
+          loadRow: (int i) => _loadRow(result, i),
+          idOf: result.idOf,
+          columns: _columns,
+          group: _group,
+          sort: _effectiveSort,
+          selected: _selected,
+          currentId: _currentId,
+          controller: _scroll,
+          onSort: (SrsBrowseSortColumn c) {
+            setState(() {
+              _group = SrsBrowseTableGroup.none;
+              _sort = _sort.column == c
+                  ? _sort.copyWith(ascending: !_sort.ascending)
+                  : SrsBrowseSort(
+                      column: c,
+                      ascending: c.initialAscending(current: false),
+                    );
+            });
+            _requery();
+          },
+          onRowTap: (String id, int i) => _onRowTap(id, i, wide: true),
+          onRowSecondaryTap: _onRowSecondaryTap,
+          loadCell: _loadCell,
+          onSaveCell: _saveCell,
+          header: controls,
+        ),
       ),
       _SrsBrowseLayout.sources => SrsBrowseSourcesView(
         result: result,
@@ -2225,11 +2348,8 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
         onOpen: (String id, int i) => _onRowTap(id, i, wide: wide),
         header: controls,
       ),
-      _SrsBrowseLayout.list => _buildList(
-        context,
-        result,
-        controls,
-        wide: wide,
+      _SrsBrowseLayout.list => _sweepRegion(
+        _buildList(context, result, controls, wide: wide),
       ),
     };
     // 视图切换淡入（不用 AnimatedSwitcher 交叉淡出：新旧两份会同时挂着搜索框，同一个 FocusNode 不能挂两处）。
@@ -2277,7 +2397,10 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
               if (columns == 1) {
                 return Padding(
                   padding: EdgeInsets.only(bottom: tokens.spacing.gap),
-                  child: _buildRow(context, line, wide: wide),
+                  child: DragSelectRow(
+                    index: line,
+                    child: _buildRow(context, line, wide: wide),
+                  ),
                 );
               }
               return Padding(
@@ -2289,7 +2412,14 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
                     for (int k = 0; k < columns; k++)
                       Expanded(
                         child: line * columns + k < result.length
-                            ? _buildRow(context, line * columns + k, wide: wide)
+                            ? DragSelectRow(
+                                index: line * columns + k,
+                                child: _buildRow(
+                                  context,
+                                  line * columns + k,
+                                  wide: wide,
+                                ),
+                              )
                             : const SizedBox.shrink(),
                       ),
                   ],
@@ -2324,7 +2454,7 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
       current: current,
       selecting: _selecting,
       onTap: () => _onRowTap(id, index, wide: wide),
-      onLongPress: () => _onRowLongPress(id, index),
+      onLongPress: _selecting ? null : () => _onRowLongPress(id, index),
       onSecondaryTap: () => _onRowSecondaryTap(id, index),
       onToggle: () => _toggle(id, index),
     );
@@ -2354,5 +2484,54 @@ class _SrsBrowsePageState extends ConsumerState<SrsBrowsePage>
       ],
       child: tile,
     );
+  }
+}
+
+/// 一次拖动连选：从 [start] 行到指针所在的行。
+class _SweepSelection {
+  _SweepSelection({
+    required this.result,
+    required this.start,
+    required this.add,
+    required this.base,
+  }) : target = start,
+       _from = start,
+       _to = start;
+
+  final SrsBrowseResult result;
+  final int start;
+
+  /// 加选还是取消（由起手那行决定）。
+  final bool add;
+
+  /// 起手时的选中：拖回来时离开范围的行恢复成它。
+  final Set<String> base;
+
+  /// 指针所在的行 / 已经反映进选中集的行。
+  int target;
+  int? applied;
+  bool applying = false;
+  bool ended = false;
+
+  /// 取过的行 id：第 [_from] 行到第 [_to] 行（不含）。只补两头缺的，长列表里一路拖下去不会反复取整段。
+  int _from;
+  int _to;
+  List<String> _ids = const <String>[];
+
+  String get startId => _ids[start - _from];
+
+  /// 第 [start] 行到第 [index] 行（含两端）的行 id，按列表顺序。
+  Future<List<String>> idsTo(int index) async {
+    final int from = math.min(start, index);
+    final int to = math.max(start, index) + 1;
+    if (from < _from) {
+      _ids = <String>[...await result.ids(from, _from), ..._ids];
+      _from = from;
+    }
+    if (to > _to) {
+      _ids = <String>[..._ids, ...await result.ids(_to, to)];
+      _to = to;
+    }
+    return _ids.sublist(from - _from, to - _from);
   }
 }
