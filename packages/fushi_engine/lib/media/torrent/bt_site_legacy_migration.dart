@@ -27,7 +27,6 @@ import 'package:fushi_engine/foundation/device_local_pref_keys.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi_engine/foundation/pref_store.dart';
-import 'package:fushi_engine/media/discovery/bt_site_preference_keys.dart';
 import 'package:fushi_engine/media/torrent/bt_site_config.dart';
 
 /// 旧资源索引器停用清单（冻结键，只读）。

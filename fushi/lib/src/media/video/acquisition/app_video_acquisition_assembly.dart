@@ -7,6 +7,8 @@
 /// 短码——这里只装配。
 library;
 
+import 'package:fushi/src/models/download_center_host.dart'
+    show FullDownloadCenter;
 import 'package:fushi/src/models/download_center.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/module_registry.dart' show isAiModuleEnabled;

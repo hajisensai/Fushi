@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:fushi/src/models/download_center_host.dart'
+    show FullDownloadCenter;
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/downloads/download_execution_target.dart';
 import 'package:fushi/src/media/video/acquisition/app_video_acquisition_assembly.dart';
