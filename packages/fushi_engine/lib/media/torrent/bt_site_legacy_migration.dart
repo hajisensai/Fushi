@@ -23,6 +23,7 @@
 /// `nyaa` 之类走它的「同格式第一个站点」回退规则。
 library;
 
+import 'package:fushi_engine/foundation/device_local_pref_keys.dart';
 import 'package:fushi_core/fushi_core.dart';
 
 import 'package:fushi_engine/foundation/pref_store.dart';

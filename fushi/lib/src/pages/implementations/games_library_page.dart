@@ -21,7 +21,7 @@ import 'package:fushi_engine/media/identity/curator_pending_identity.dart'
 import 'package:fushi_engine/media/identity/pending_identity.dart';
 import 'package:fushi/src/media/nsfw/media_nsfw_cover.dart';
 import 'package:fushi/src/media/privacy/media_visibility.dart';
-import 'package:fushi/src/media/downloads/download_source_method.dart';
+import 'package:fushi/src/media/download_tasks/download_source_method.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/components/fushi_reorderable_grid.dart';
 import 'package:fushi/src/utils/components/library_reorder.dart';

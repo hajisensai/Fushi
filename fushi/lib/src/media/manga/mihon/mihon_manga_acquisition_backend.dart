@@ -4,7 +4,7 @@ import 'package:fushi_core/fushi_core.dart'
 
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/media/acquisition/media_acquisition_backends.dart';
-import 'package:fushi/src/media/downloads/download_start_result.dart';
+import 'package:fushi/src/media/download_tasks/download_start_result.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';
 import 'package:fushi/src/media/manga/library/online_manga_library_service.dart';
 import 'package:fushi/src/media/manga/library/online_manga_runtime_adapter.dart';

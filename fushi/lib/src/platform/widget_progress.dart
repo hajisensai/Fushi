@@ -1,6 +1,4 @@
 import 'package:fushi_core/fushi_core.dart' show VideoDownloadJobLifecycle;
-import 'package:fushi_engine/media/torrent/torrent_backend.dart'
-    show TorrentPhase;
 
 import 'package:fushi/src/platform/widget_links.dart';
 
@@ -192,15 +190,30 @@ bool _isRunning(WidgetDownloadTaskInput t) =>
     t.state == WidgetDownloadState.active ||
     t.state == WidgetDownloadState.queued;
 
+/// What the download engine says about a running job right now (progress, speed and
+/// phase, already mapped to the widget vocabulary). [listed] is null when the
+/// engine is only seeding / done.
+class WidgetDownloadLiveState {
+  const WidgetDownloadLiveState({
+    required this.listed,
+    this.progress = 0,
+    this.downRateBps = 0,
+  });
+
+  final WidgetDownloadState? listed;
+  final double progress;
+  final int downRateBps;
+}
+
 /// Maps a durable video/torrent job to the widget state. null = not a download
 /// the widget should list (finished, or only seeding).
 ///
 /// `cancelled` is the frozen DB value for "paused by the user" (see
-/// `VideoDownloadPipelineService.cancelJob`). [backendPhase] is the torrent
-/// phase when a live snapshot exists.
+/// `VideoDownloadPipelineService.cancelJob`). [live] is what the
+/// download engine reports right now, when it reports anything.
 WidgetDownloadState? widgetDownloadStateForJob({
   required String lifecycle,
-  TorrentPhase? backendPhase,
+  WidgetDownloadLiveState? live,
 }) {
   switch (lifecycle) {
     case VideoDownloadJobLifecycle.completed:
@@ -211,14 +224,8 @@ WidgetDownloadState? widgetDownloadStateForJob({
     case VideoDownloadJobLifecycle.needsAttention:
       return WidgetDownloadState.failed;
   }
-  if (backendPhase == null) return WidgetDownloadState.active;
-  return switch (backendPhase) {
-    TorrentPhase.paused => WidgetDownloadState.paused,
-    TorrentPhase.queued => WidgetDownloadState.queued,
-    TorrentPhase.error => WidgetDownloadState.failed,
-    TorrentPhase.seeding || TorrentPhase.finished => null,
-    _ => WidgetDownloadState.active,
-  };
+  if (live == null) return WidgetDownloadState.active;
+  return live.listed;
 }
 
 /// "512 B/s", "84 KB/s", "1.2 MB/s" (binary units; units are not localized).

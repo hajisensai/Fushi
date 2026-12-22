@@ -561,10 +561,11 @@ const Map<String, int> _ctlBodyPageCalls = <String, int>{
   'ops/ctl_settings_body_anki.dart': 7,
   'ops/ctl_settings_body_anki_sync.dart': 1,
   'ops/ctl_settings_body_bt_sites.dart': 1,
+  'ops/ctl_settings_body_download_resources.dart': 2,
   'ops/ctl_settings_body_downloads.dart': 4,
   'ops/ctl_settings_body_items.dart': 1,
   'ops/ctl_settings_body_music_effects.dart': 1,
-  'ops/ctl_settings_body_video_providers.dart': 5,
+  'ops/ctl_settings_body_video_providers.dart': 3,
 };
 
 /// 以 `SettingsDestination(` 实参身份出现的 `body:`（含 schema 树外独立推入的
@@ -676,7 +677,7 @@ const Set<String> _handBuiltSettingsSections = <String>{
   'pages/implementations/status_monitor_page.dart',
   'pages/implementations/storage_usage_view.dart',
   'pages/implementations/torrent_settings_section.dart',
-  'pages/implementations/video_external_provider_settings_section.dart',
+  'pages/implementations/video_download_resource_settings_section.dart',
   'pages/implementations/video_shader_dialog.dart',
   'srs/srs_custom_study_dialog.dart',
   'srs/srs_export_options_dialog.dart',

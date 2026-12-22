@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:fushi/src/restricted/downloads_feature.dart';
 import 'package:flutter/foundation.dart';
 import 'package:fushi_core/fushi_core.dart'
     show DatabaseSwapLease, kDatabaseOpenLockFileName;
@@ -8,7 +9,6 @@ import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_paths.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
-import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart';
 import 'package:fushi/src/sync/backup_path_rebase.dart' show rebasePath;
 
 /// TODO-935 E1：把应用「数据存储位置」整目录迁到新 dataRoot 的引擎（仅桌面）。
@@ -389,7 +389,7 @@ class DataRootMigrator {
 
     // ③ 新根里内置引擎 fast-resume 文件的绝对 save_path 改写到新根（BUG-3541；改写失败时
     //    已写的文件逐个写回原字节）。库不改写：库里的路径是逻辑路径，重启后按新根解析。
-    final FastResumeRebase resumeRebase;
+    final DataRootPathRebase resumeRebase;
     try {
       resumeRebase = await rebaseEmbeddedTorrentFastResume(
         documentsRoot: newDocs.path,
@@ -1132,17 +1132,28 @@ class DataRootMigrator {
   ///
   /// 先在内存里算好全部新字节，再逐个「写临时文件 → 原子替换」；中途写失败就把
   /// 已替换的文件写回原字节再抛出——要么全改、要么全不改。不是合法 resume 的文件
-  /// （libtorrent 本来也加载不了）原样跳过。返回值可在后续步骤失败时 [FastResumeRebase.revert]。
+  /// （libtorrent 本来也加载不了）原样跳过。返回值可在后续步骤失败时 [DataRootPathRebase.revert]。
+  /// 本构建不带内置引擎（iOS）时没有这种文件，什么都不做。
   ///
   /// 调用方必须保证引擎已经停下（`DownloadCenterHost.releaseEmbeddedTorrentForDataRootMove`
   /// 先强制落一次 resume 再关 session）：否则引擎之后的落盘会把旧路径写回来。
-  static Future<FastResumeRebase> rebaseEmbeddedTorrentFastResume({
+  static Future<DataRootPathRebase> rebaseEmbeddedTorrentFastResume({
     required String documentsRoot,
     required DocumentsPathRebaser docs,
-  }) => rebaseFastResumeDirectory(
-    embeddedTorrentFastResumeDirectory(documentsRoot),
-    docs.rebase,
-  );
+  }) async =>
+      await downloadsFeature.orNull?.rebaseTorrentFastResume(
+        embeddedTorrentFastResumeDirectory(documentsRoot),
+        docs.rebase,
+      ) ??
+      const _NothingRebased();
+}
+
+/// 没有要改写的文件。
+final class _NothingRebased implements DataRootPathRebase {
+  const _NothingRebased();
+
+  @override
+  Future<void> revert() async {}
 }
 
 class _MovePlan {

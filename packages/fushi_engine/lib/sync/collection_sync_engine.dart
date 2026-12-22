@@ -1,7 +1,7 @@
 import 'package:fushi_engine/sync/collection_book_identity_index.dart';
 import 'package:fushi_engine/media/collections/book_series_grouper.dart'
     show BookSeriesOrder;
-import 'package:fushi_engine/media/video/download/downloaded_collection_order.dart';
+import 'package:fushi_engine/media/video/library/downloaded_collection_order.dart';
 import 'package:fushi_engine/media/collections/library_organize/organize_convergence.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:drift/drift.dart' show ResultSetImplementation, Value;

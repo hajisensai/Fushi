@@ -1,8 +1,7 @@
 import 'dart:convert';
 
+import 'package:fushi_engine/sync/download_task_status.dart';
 import 'package:fushi_cli/fushi_cli.dart';
-import 'package:fushi_engine/sync/downloads/download_ops.dart'
-    show downloadJobTaskStatus;
 
 import 'package:fushi/src/ops/op_describe_kit.dart';
 

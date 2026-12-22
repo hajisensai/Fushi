@@ -21,7 +21,7 @@ import 'package:fushi/src/media/novel/online/lnreader_ctl.dart';
 import 'package:fushi/src/media/novel/online_book/lnreader_book_descriptor.dart';
 import 'package:fushi/src/media/novel/online_book/lnreader_installed.dart';
 import 'package:fushi/src/media/online/host/online_source_kind.dart';
-import 'package:fushi/src/media/downloads/download_start_result.dart';
+import 'package:fushi/src/media/download_tasks/download_start_result.dart';
 import 'package:fushi/src/media/novel/online/lnreader_book_download.dart';
 import 'package:fushi/src/ops/ctl_online_downloads.dart';
 import 'package:fushi/src/sync/interconnect_download_manager.dart';
@@ -32,7 +32,6 @@ import 'package:fushi/src/models/home_tab.dart';
 import 'package:fushi/src/ops/ctl_online_routes.dart';
 import 'package:fushi/src/ops/ctl_online_support.dart';
 import 'package:fushi/src/ops/op_context.dart';
-import 'package:fushi/src/media/novel/online/lnreader_ctl.dart';
 import '../helpers/real_until.dart';
 
 /// 路由表构建期不碰 ref；任何访问都说明构建期越界读了 app 状态。

@@ -23,8 +23,8 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:fushi/i18n/strings.g.dart';
-import 'package:fushi/src/media/downloads/download_source_method.dart';
-import 'package:fushi/src/media/downloads/download_task_card.dart';
+import 'package:fushi/src/media/download_tasks/download_source_method.dart';
+import 'package:fushi/src/media/download_tasks/download_task_card.dart';
 import 'package:fushi/src/utils/components/fushi_animated_size.dart';
 import 'package:fushi/src/utils/components/fushi_motion_tokens.dart';
 import 'package:fushi/src/utils/components/fushi_press_scale.dart';

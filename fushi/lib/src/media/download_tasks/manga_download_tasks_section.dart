@@ -7,10 +7,10 @@ import 'package:fushi/src/utils/state_resource_scope.dart';
 import 'package:fushi/src/utils/components/glass/fushi_icon.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi/src/media/downloads/download_source_method.dart';
-import 'package:fushi/src/media/downloads/download_task_card.dart';
-import 'package:fushi/src/media/downloads/download_task_entry.dart';
-import 'package:fushi/src/media/downloads/download_task_share.dart';
+import 'package:fushi/src/media/download_tasks/download_source_method.dart';
+import 'package:fushi/src/media/download_tasks/download_task_card.dart';
+import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
+import 'package:fushi/src/media/download_tasks/download_task_share.dart';
 import 'package:fushi/src/media/manga/download/manga_download_progress_label.dart';
 import 'package:fushi/src/media/manga/download/manga_download_service.dart';
 import 'package:fushi/src/media/manga/library/manga_chapter_list.dart'

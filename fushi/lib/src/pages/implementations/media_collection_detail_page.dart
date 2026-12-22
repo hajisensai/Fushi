@@ -1,5 +1,6 @@
 import 'dart:async' show Completer, Timer, unawaited;
 import 'dart:io';
+import 'package:fushi/src/restricted/downloads_ui_feature.dart';
 import 'package:flutter/foundation.dart' show setEquals;
 import 'package:fushi/src/media/import/real_path_directory_picker.dart'
     show PickedFilePath;
@@ -86,7 +87,6 @@ import 'package:fushi_engine/media/video/video_filename_parser.dart';
 import 'package:fushi/src/media/library_finish_marks.dart';
 import 'package:fushi/src/media/library_progress_reset.dart';
 import 'package:fushi/src/pages/implementations/library_progress_reset_dialog.dart';
-import 'package:fushi/src/pages/implementations/anime_download_dialog.dart';
 import 'package:fushi/src/pages/implementations/collection_detail_shared.dart';
 import 'package:fushi/src/pages/implementations/media_item_dialog_page.dart'
     show
@@ -1922,7 +1922,9 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
   void _downloadRelation(CollectionRelationRow relation) {
     showAppDialog<void>(
       context: context,
-      builder: (_) => AnimeDownloadDialog(initialSearchQuery: relation.title),
+      builder: (_) => downloadsUiFeature.required.animeDownloadDialog(
+        initialSearchQuery: relation.title,
+      ),
     );
   }
 
@@ -1968,7 +1970,7 @@ class _MediaCollectionDetailPageState extends State<MediaCollectionDetailPage>
     final int? anilistId = collection.anilistId;
     showAppDialog<void>(
       context: context,
-      builder: (_) => AnimeDownloadDialog(
+      builder: (_) => downloadsUiFeature.required.animeDownloadDialog(
         initialMedia: anilistId == null
             ? null
             : AniListMedia(id: anilistId, romaji: collection.name),

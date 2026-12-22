@@ -30,7 +30,7 @@ bool isSourceIncomingPath(String sourceRoot, String path) {
 
 /// [savePath] 是否是某个来源下 [category] 的下载暂存目录（或其子目录）：
 /// 路径中存在 `.fushi-incoming/<category...>` 这一段。暂存目录散落在各个来源根
-/// 下，不在 [TorrentSaveRoots] 里，靠目录名本身认领（目录即真相）。
+/// 下，不在 [DownloadSaveRoots] 里，靠目录名本身认领（目录即真相）。
 bool isSourceIncomingCategoryPath(String savePath, String category) {
   if (category.trim().isEmpty) return false;
   final List<String> parts = p.split(p.normalize(savePath));
@@ -64,9 +64,9 @@ bool isSourceIncomingCategoryPath(String savePath, String category) {
 /// - [legacy] 是历史根（改目录前用过的、以及默认根）：**只**参与列表过滤，永不写入；
 /// - [all] = active 在前的去重列表；一切路径比较走 `package:path`
 ///   （Windows 的大小写不敏感与 `/` `\` 混用由它负责，别自己写 `startsWith`）。
-class TorrentSaveRoots {
+class DownloadSaveRoots {
   /// 规范化构造：normalize 全部路径，丢空串，legacy 去重且剔除与 [active] 相同的项。
-  factory TorrentSaveRoots({
+  factory DownloadSaveRoots({
     required String active,
     Iterable<String> legacy = const <String>[],
   }) {
@@ -82,13 +82,13 @@ class TorrentSaveRoots {
       uniqueLegacy.add(normalized);
       if (uniqueLegacy.length >= kMaxSaveRootHistory) break;
     }
-    return TorrentSaveRoots._(
+    return DownloadSaveRoots._(
       normalizedActive,
       List<String>.unmodifiable(uniqueLegacy),
     );
   }
 
-  const TorrentSaveRoots._(this.active, this.legacy);
+  const DownloadSaveRoots._(this.active, this.legacy);
 
   /// 新任务落点（唯一的写入根）。
   final String active;
@@ -122,12 +122,12 @@ class TorrentSaveRoots {
   }
 
   /// 换活动根：旧的活动根自动降级成历史根（永不丢），新根等于旧根时是空操作。
-  TorrentSaveRoots withActive(String newActive) =>
-      TorrentSaveRoots(active: newActive, legacy: <String>[active, ...legacy]);
+  DownloadSaveRoots withActive(String newActive) =>
+      DownloadSaveRoots(active: newActive, legacy: <String>[active, ...legacy]);
 
   @override
   bool operator ==(Object other) {
-    if (other is! TorrentSaveRoots) return false;
+    if (other is! DownloadSaveRoots) return false;
     if (other.active != active || other.legacy.length != legacy.length) {
       return false;
     }
@@ -142,7 +142,7 @@ class TorrentSaveRoots {
 
   @override
   String toString() =>
-      'TorrentSaveRoots(active: $active, legacy: ${legacy.join(', ')})';
+      'DownloadSaveRoots(active: $active, legacy: ${legacy.join(', ')})';
 }
 
 /// 从「默认根 + 用户配置根 + 历史根」解析出本次会话该用的根集合。
@@ -150,13 +150,13 @@ class TorrentSaveRoots {
 /// [configuredRoot] 空串 = 用户没设过 → 活动根就是 [defaultRoot]，行为与 TODO-1961
 /// 之前逐字节一致。[defaultRoot] **总是**进历史根：默认根下的旧任务在任何配置下
 /// 都必须仍然可见。
-TorrentSaveRoots resolveTorrentSaveRoots({
+DownloadSaveRoots resolveDownloadSaveRoots({
   required String defaultRoot,
   required String configuredRoot,
   Iterable<String> history = const <String>[],
 }) {
   final String configured = configuredRoot.trim();
-  return TorrentSaveRoots(
+  return DownloadSaveRoots(
     active: configured.isEmpty ? defaultRoot : configured,
     legacy: <String>[defaultRoot, ...history],
   );

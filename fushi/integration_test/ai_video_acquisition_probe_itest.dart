@@ -10,6 +10,7 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi/src/models/download_center_host.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -79,19 +80,19 @@ void main() {
     await appModel.prefsRepo.setAiVideoDownloadQuality('1080p');
     await appModel.prefsRepo.setAiVideoDownloadSubtitleLanguage('');
 
-    if (appModel.downloadCenter.videoResourceRegistry == null) {
-      await appModel.downloadCenter.startDownloadCenter();
+    if (appModel.downloadCenter.full.videoResourceRegistry == null) {
+      await appModel.downloadCenter.full.startDownloadCenter();
     }
     for (
       int i = 0;
-      i < 20 && appModel.downloadCenter.videoResourceRegistry == null;
+      i < 20 && appModel.downloadCenter.full.videoResourceRegistry == null;
       i++
     ) {
       await tester.pump(const Duration(milliseconds: 500));
     }
     debugPrint(
-      '[ai-acquire-probe] registry=${appModel.downloadCenter.videoResourceRegistry != null} '
-      'pipeline=${appModel.downloadCenter.videoDownloadPipelineService != null}',
+      '[ai-acquire-probe] registry=${appModel.downloadCenter.full.videoResourceRegistry != null} '
+      'pipeline=${appModel.downloadCenter.full.videoDownloadPipelineService != null}',
     );
 
     HomePage.debugSelectTab?.call(HomeTab.video);

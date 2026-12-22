@@ -1,3 +1,4 @@
+import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:drift/drift.dart' hide isNull;
 import 'package:drift/native.dart';
 import 'package:material_ui/material_ui.dart';
@@ -16,6 +17,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/theme_fixture.dart';
 import '../helpers/memory_prefs.dart';
+import '../support/fake_qb_connection_config_pref.dart';
 
 /// 反馈 sOLqsIv6R9：「下载执行设备」是「交给互联电脑办」唯一的控件，AI 设置页的
 /// 链接落在这一行上。没配对任何 host 时这一行也得在（说明 + 去配对），否则链接
@@ -46,11 +48,12 @@ class _TestAppModel extends AppModel {
 }
 
 /// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
-class _TestAppModelPrefs extends PreferencesRepository {
+class _TestAppModelPrefs extends PreferencesRepository
+    with FakeQbConnectionConfigPref {
   _TestAppModelPrefs(super.base) : super.sharing();
 
   @override
-  QbConnectionConfig? get qbConnectionConfig => null;
+  QbConnectionConfig? get fakeQbConnectionConfig => null;
 }
 
 Future<Widget> _harness(WidgetTester tester) async {

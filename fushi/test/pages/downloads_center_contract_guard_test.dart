@@ -5,8 +5,10 @@ import 'package:flutter_test/flutter_test.dart';
 import '../helpers/source_guard.dart';
 
 const String _downloadsPath = 'lib/src/pages/implementations/browse_page.dart';
+const String _navigationPath =
+    'lib/src/pages/implementations/browse_navigation.dart';
 const String _downloadActionsPath =
-    'lib/src/pages/implementations/download_actions.dart';
+    'lib/src/media/downloads/torrent_download_actions.dart';
 
 String _read(String path) {
   final File file = File(path);
@@ -22,9 +24,12 @@ void main() {
     final String source = _read(_downloadsPath);
     final String code = maskCommentsAndScriptLines(source);
     final String structural = maskCommentsAndStrings(source);
+    final String navigation = maskCommentsAndScriptLines(
+      _read(_navigationPath),
+    );
 
     expect(
-      code,
+      navigation,
       contains('enum BrowseTab { discover, sources, extensions, downloads }'),
       reason: '浏览页顶层只能有且必须有四个目的地，顺序即页头顺序',
     );
@@ -56,7 +61,7 @@ void main() {
     );
 
     expect(
-      code,
+      navigation,
       contains('enum BrowseDownloadsSection { tasks, subscriptions }'),
       reason: '「下载」页签必须保留任务 / 订阅两段',
     );

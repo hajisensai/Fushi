@@ -19,7 +19,7 @@ import 'package:fushi/src/focus/fushi_focus_scroll.dart';
 import 'package:fushi/src/media/video/discovery/video_work_acquisition_controller.dart';
 import 'package:fushi/src/pages/implementations/discovery/video_work_acquisition_section.dart';
 import 'package:fushi/src/pages/implementations/discovery/discovery_widgets.dart';
-import 'package:fushi/src/media/downloads/download_task_entry.dart';
+import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
 import 'package:fushi/src/media/video/airing_calendar_loader.dart';
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';

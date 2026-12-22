@@ -3,6 +3,7 @@ import 'dart:convert' show jsonEncode, utf8;
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:fushi/src/restricted/downloads_ui_feature.dart';
 import 'package:fushi/src/media/playback/starts_playback.dart';
 import 'package:fushi/src/utils/components/fushi_typography.dart';
 import 'package:fushi/src/utils/state_resource_scope.dart';
@@ -573,8 +574,6 @@ import 'package:fushi/src/presence/presence_source_playback.dart';
 import 'package:fushi/src/presence/presence_work_links.dart';
 import 'package:fushi/src/models/audio_controller.dart';
 import 'package:fushi/src/models/store_compliance.dart';
-import 'package:fushi/src/pages/implementations/manual_download_task_dialog.dart'
-    show showManualDownloadTaskDialog;
 import 'package:fushi/src/models/content_font_chain.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/profile/book_profile_context.dart'
@@ -14764,7 +14763,7 @@ class _VideoFushiPageState extends ConsumerState<VideoFushiPage>
     AnimeSourceTorrentVideoException torrent,
   ) async {
     if (!StoreRestrictedCapability.downloads.isAvailable) return;
-    await showManualDownloadTaskDialog(
+    await downloadsUiFeature.required.showManualTaskDialog(
       context: context,
       appModel: appModel,
       initialMagnet: torrent.magnetUri,

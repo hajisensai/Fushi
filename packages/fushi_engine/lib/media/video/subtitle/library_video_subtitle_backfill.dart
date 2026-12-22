@@ -17,7 +17,7 @@ import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart
 import 'package:fushi_engine/foundation/engine_paths.dart' show enginePaths;
 import 'package:fushi_engine/media/video/disc/disc_format.dart'
     show isDiscMemberPath;
-import 'package:fushi_engine/media/video/download/download_confirmed_identity.dart'
+import 'package:fushi_engine/media/video/metadata/download_confirmed_identity.dart'
     show DownloadConfirmedIdentityResolver, mergeDownloadConfirmedIdentity;
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart'
     show VideoMetadataMediaKind;

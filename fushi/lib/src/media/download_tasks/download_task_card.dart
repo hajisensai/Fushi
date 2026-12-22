@@ -1,6 +1,6 @@
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/media/downloads/apple/apple_download_task_row.dart';
-import 'package:fushi/src/media/downloads/download_source_method.dart';
+import 'package:fushi/src/media/download_tasks/apple/apple_download_task_row.dart';
+import 'package:fushi/src/media/download_tasks/download_source_method.dart';
 import 'package:fushi/src/utils/adaptive/adaptive_platform.dart'
     show isEinkTheme;
 import 'package:fushi/src/media/video/cover_ui/portrait_cover_image.dart';
@@ -18,7 +18,7 @@ import 'package:fushi/src/utils/components/glass/fushi_glass_feedback.dart';
 import 'package:fushi/src/utils/net/app_http_image.dart';
 
 import 'package:fushi/src/utils/components/fushi_skin.dart';
-import 'package:fushi/src/media/downloads/download_page_skin.dart';
+import 'package:fushi/src/media/download_tasks/download_page_skin.dart';
 
 /// 任务卡的状态色调（M3E：下载中 primary、暂停中性、完成 tertiary、出错 error
 /// tonal；Apple 落到强调色 / 系统绿 / 系统红 / 次级灰）。

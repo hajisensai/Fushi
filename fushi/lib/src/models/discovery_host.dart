@@ -10,7 +10,7 @@ import 'dart:async';
 import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:fushi/src/models/download_center_host.dart';
+import 'package:fushi/src/models/download_center.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:http/http.dart' as http;
 import 'package:fushi_dictionary/fushi_dictionary.dart';
@@ -24,7 +24,7 @@ import 'package:fushi_engine/media/discovery/discovery_models.dart';
 import 'package:fushi/src/media/discovery/direct_link_download.dart';
 import 'package:fushi/src/media/discovery/download_gateway_challenge_gate.dart';
 import 'package:fushi_engine/media/discovery/import/discovery_import_executor.dart';
-import 'package:fushi/src/media/downloads/download_keep_alive_bindings.dart';
+import 'package:fushi/src/media/download_tasks/download_keep_alive_bindings.dart';
 import 'package:fushi/src/media/discovery/import/discovery_import_production.dart';
 import 'package:fushi/src/media/discovery/media_discovery_service.dart';
 import 'package:fushi/src/media/discovery/media_discovery_source.dart';
@@ -76,7 +76,7 @@ abstract interface class DiscoveryContext {
   AudiobookMaterialService get audiobookMaterialService;
 
   /// 下载中心（BT 站变更要重建它的流水线运行时；发现下载落点与它同根）。
-  DownloadCenterHost get downloadCenter;
+  DownloadCenter get downloadCenter;
 }
 
 /// 发现域服务本体；见文件头。通知接到宿主的全局广播（与拆分前的重建时机一致）。

@@ -1,3 +1,4 @@
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_policy.dart';
 import 'package:collection/collection.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart' show MediaSourceRow;
@@ -207,7 +208,8 @@ class _VideoDiscoveryCtl {
   PreferencesRepository get _prefs =>
       context.ref.read(preferencesRepositoryProvider);
 
-  DownloadCenterHost get _downloads => context.ref.read(downloadCenterProvider);
+  DownloadCenterHost get _downloads =>
+      context.ref.read(downloadCenterProvider).full;
 
   /// 与视频发现页同一装配（[videoDiscoveryScrapeConfig] + 合规门）；每次请求自建、
   /// 用完即关（互联 host 的助手会话同一做法）。

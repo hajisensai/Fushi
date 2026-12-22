@@ -1,6 +1,7 @@
 import 'dart:async' show unawaited;
 import 'dart:io' show Directory;
 
+import 'package:fushi/src/restricted/downloads_ui_feature.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_audio/fushi_audio.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -22,7 +23,6 @@ import 'package:fushi/src/media/manga/manga_import_dialog.dart';
 import 'package:fushi/src/media/video/video_import_dialog.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/module_id.dart';
-import 'package:fushi/src/pages/implementations/manual_download_task_dialog.dart';
 import 'package:fushi/src/utils/components/glass/fushi_glass_overlays.dart';
 import 'package:fushi/src/utils/misc/show_app_dialog.dart';
 
@@ -224,7 +224,7 @@ Future<void> routeReaderShelfDrop({
         return;
       }
       unawaited(
-        showManualDownloadTaskDialog(
+        downloadsUiFeature.required.showManualTaskDialog(
           context: context,
           appModel: appModel,
           torrentPaths: files.torrents,

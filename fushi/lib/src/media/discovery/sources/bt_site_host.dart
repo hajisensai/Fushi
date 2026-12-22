@@ -22,7 +22,7 @@ extension BtSiteHost on DiscoveryHost {
   /// 可用 BT 站」暂停的订阅（新站点下一次检查立刻接上，不等节流间隔）。
   Future<void> setBtSites(Iterable<BtSiteConfig> sites) async {
     await context.prefsRepo.setBtSites(sites);
-    final DownloadCenterHost downloads = context.downloadCenter;
+    final DownloadCenterHost downloads = context.downloadCenter.full;
     await downloads.reloadVideoDownloadPipelineRuntime();
     await reloadDiscoverySources();
     final VideoDownloadSubscriptionService? subscriptions =

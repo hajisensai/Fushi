@@ -5,6 +5,8 @@
 // 旧计划照样导入、标 needsAttention。
 import 'dart:io';
 
+import 'package:fushi/src/models/download_center_host.dart';
+import 'package:fushi/src/media/downloads/download_preferences.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fushi/src/media/torrent/video_download_legacy_importer.dart';
@@ -37,7 +39,7 @@ void main() {
     final AppModel app = AppModel(testPlatformServices())
       ..wireLocalAudioForTesting(prefsRepo: prefs, databaseDirectory: tmp)
       ..wireDatabaseForTesting(db);
-    return app.downloadCenter.legacyDownloadBackend(db);
+    return app.downloadCenter.full.legacyDownloadBackend(db);
   }
 
   test('选了 qBittorrent 但没填地址：解析成后端不可用，不抛', () async {

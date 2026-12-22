@@ -4,6 +4,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/media/torrent/discovery_selected_torrent_payload.dart';
 import 'package:http/http.dart' as http;
 
 import 'package:fushi_engine/media/discovery/discovery_models.dart';

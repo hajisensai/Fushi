@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi/src/restricted/downloads_ops_feature.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart'
@@ -23,8 +24,6 @@ import 'package:fushi/src/ops/ctl_tts_studio_routes.dart';
 import 'package:fushi/src/ops/ctl_music_routes.dart';
 import 'package:fushi/src/ops/ctl_music_import_routes.dart';
 import 'package:fushi/src/ops/ctl_data_routes.dart';
-import 'package:fushi/src/ops/ctl_download_job_routes.dart';
-import 'package:fushi/src/ops/ctl_download_subscription_routes.dart';
 import 'package:fushi/src/ops/ctl_feedback_routes.dart';
 import 'package:fushi/src/ops/ctl_leaderboard_routes.dart';
 import 'package:fushi/src/ops/ctl_remote_debug_routes.dart';
@@ -122,8 +121,7 @@ List<CtlRoute> buildDomainOpRoutes(OpContext context) {
     ..._routesOf(buildProfileComboOps(context)),
     ...buildPageBackdropCtlRoutes(context),
     ...buildDataCtlRoutes(context),
-    ..._routesOf(buildDownloadJobOps(context)),
-    ..._routesOf(buildDownloadSubscriptionOps(context)),
+    ..._routesOf(downloadsOpsFeature.orNull?.ops(context) ?? const <FushiOp>[]),
     ..._routesOf(buildRestorePointOps(context)),
     ...?onlineOpsFeature.orNull?.routes(context),
     ...buildPlaybackCtlRoutes(context),

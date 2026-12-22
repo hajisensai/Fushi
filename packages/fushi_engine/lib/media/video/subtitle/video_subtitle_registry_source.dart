@@ -8,7 +8,7 @@
 /// 由借方用到阶段结束，期间偏好再变也不影响这一轮（在飞的字幕阶段不会被拔掉 client）。
 library;
 
-import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
 
 /// 字幕阶段向它借当前的来源集合。
 abstract interface class VideoSubtitleRegistrySource {

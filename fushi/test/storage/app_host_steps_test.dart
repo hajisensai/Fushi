@@ -19,18 +19,24 @@ import 'package:fushi_engine/foundation/host_steps.dart';
 void main() {
   /// 生产清单的完整参数：下载数据根按 [AppStorageArea.animeDownloads] 从测试数据根派生
   /// （空目录 = 没有旧 JSON 计划），没有可用下载后端、没有落地来源。
-  List<HostStep> stepsUnder(String root) => appHostSteps(
-    databaseDirectory: root,
-    platformSupportDirectory: root,
-    // 退役的 SharedPreferences 键：测试进程没有插件，换成空操作。
-    removeRetiredIconPathPref: () async {},
-    animeDownloadsDirectory: Directory(
-      AppStorageArea.animeDownloads.pathUnder(root),
-    ),
-    resolveLegacyDownloadBackend: () async =>
-        const LegacyUnavailableDownloadBackend(),
-    resolveLegacySubscriptionTargetSourceId: (FushiDatabase _) async => null,
-  );
+  List<HostStep> stepsUnder(String root, {bool withDownloads = true}) =>
+      appHostSteps(
+        databaseDirectory: root,
+        platformSupportDirectory: root,
+        // 退役的 SharedPreferences 键：测试进程没有插件，换成空操作。
+        removeRetiredIconPathPref: () async {},
+        legacyDownloadImport: withDownloads
+            ? VideoDownloadLegacyImportStep(
+                baseDirectory: Directory(
+                  AppStorageArea.animeDownloads.pathUnder(root),
+                ),
+                resolveBackend: () async =>
+                    const LegacyUnavailableDownloadBackend(),
+                resolveSubscriptionTargetSourceId: (FushiDatabase _) async =>
+                    null,
+              )
+            : null,
+      );
 
   late Directory dataRoot;
   late FushiDatabase db;
@@ -104,5 +110,27 @@ void main() {
       <String>[repo],
     );
     expect(File('${lnreader.path}/state.json').existsSync(), isFalse);
+  });
+
+  test('生产上下文、不带下载中心：执行器能构造并跑完，n1 跳过不记账、旧计划文件不动', () async {
+    final File plan = File(
+      '${AppStorageArea.animeDownloads.pathUnder(dataRoot.path)}/plans/a.json',
+    );
+    await plan.create(recursive: true);
+    await plan.writeAsString('{}');
+
+    final HostStepReport report = await HostStepRunner(
+      db: db,
+      side: HostStepSide.app,
+      steps: stepsUnder(dataRoot.path, withDownloads: false),
+    ).run();
+
+    expect(report.failed, isEmpty);
+    expect(report.absent, <V183HostStepId>[V183HostStepId.n1LegacyPlansFinal]);
+    expect(
+      await MigrationSegmentLedger.isRecorded(db, 'n1/legacy_plans_final'),
+      isFalse,
+    );
+    expect(plan.existsSync(), isTrue);
   });
 }

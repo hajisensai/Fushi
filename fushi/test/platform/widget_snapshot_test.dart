@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:fushi/src/media/downloads/widget_download_live_state.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -2668,28 +2669,36 @@ void main() {
       expect(
         widgetDownloadStateForJob(
           lifecycle: 'active',
-          backendPhase: TorrentPhase.paused,
+          live: WidgetDownloadLiveState(
+            listed: widgetDownloadStateOfPhase(TorrentPhase.paused),
+          ),
         ),
         WidgetDownloadState.paused,
       );
       expect(
         widgetDownloadStateForJob(
           lifecycle: 'active',
-          backendPhase: TorrentPhase.queued,
+          live: WidgetDownloadLiveState(
+            listed: widgetDownloadStateOfPhase(TorrentPhase.queued),
+          ),
         ),
         WidgetDownloadState.queued,
       );
       expect(
         widgetDownloadStateForJob(
           lifecycle: 'active',
-          backendPhase: TorrentPhase.error,
+          live: WidgetDownloadLiveState(
+            listed: widgetDownloadStateOfPhase(TorrentPhase.error),
+          ),
         ),
         WidgetDownloadState.failed,
       );
       expect(
         widgetDownloadStateForJob(
           lifecycle: 'active',
-          backendPhase: TorrentPhase.seeding,
+          live: WidgetDownloadLiveState(
+            listed: widgetDownloadStateOfPhase(TorrentPhase.seeding),
+          ),
         ),
         isNull,
       );

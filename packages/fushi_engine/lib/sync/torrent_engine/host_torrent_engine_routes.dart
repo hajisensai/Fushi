@@ -40,6 +40,7 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/sync/optional_host_modules.dart';
 import 'package:fushi_engine/media/torrent/magnet_utils.dart';
 import 'package:fushi_engine/media/torrent/remote_torrent_wire.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
@@ -89,11 +90,6 @@ Future<shelf.Response> _notCallersTorrent(
 class _HostNotReady implements Exception {
   const _HostNotReady();
 }
-
-/// 此刻全部已配对设备的「凭据指纹 → peerId」：v1 租约文件换算 owner 用
-/// （[PeerTorrentLeaseStore.resolveLegacyOwners]）。
-typedef PairedPeerIdsByCredentialFingerprint =
-    Future<Map<String, String>> Function();
 
 /// 取租约表；v1 文件的 owner 在这里（第一条远程请求）换算成 peerId，之后路由只按
 /// peerId 判归属。

@@ -1,3 +1,4 @@
+import 'package:fushi/src/restricted/downloads_ui_feature.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi_engine/ai/mcp_client/mcp_client_toolbox.dart'
     show McpServerStatus;
@@ -42,8 +43,6 @@ import 'package:fushi/src/media/library_curate/library_agent_review_state.dart'
 import 'package:fushi/src/media/collections/library_organize_runner.dart'
     show runLibraryCurateInteractive;
 import 'package:fushi/src/pages/implementations/library_organize_history_page.dart';
-import 'package:fushi/src/pages/implementations/torrent_settings_section.dart'
-    show kDownloadExecutionHostSettingsItemId;
 import 'package:fushi/src/settings/ai_field_prompt_variants_cli.dart';
 import 'package:fushi/src/settings/settings_actions.dart' show pushSettingsPage;
 import 'package:fushi/src/settings/settings_context.dart';
@@ -51,8 +50,6 @@ import 'package:fushi/src/settings/settings_destination.dart';
 import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_detail_page.dart'
     show SettingsDetailPage;
-import 'package:fushi/src/settings/settings_schema_downloads.dart'
-    show buildDownloadsDestination;
 import 'package:fushi/src/settings/settings_search.dart'
     show SettingsSearchReveal;
 import 'package:fushi/src/settings/settings_kit.dart' show settingsResetSpecFor;
@@ -515,7 +512,9 @@ Future<void> openDownloadExecutionHostSetting(SettingsContext c) async {
   SettingsSearchReveal.pendingItemId = kDownloadExecutionHostSettingsItemId;
   await pushSettingsPage(
     c,
-    (_) => SettingsDetailPage(destination: buildDownloadsDestination()),
+    (_) => SettingsDetailPage(
+      destination: downloadsUiFeature.required.settingsDestination(),
+    ),
   );
 }
 

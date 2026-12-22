@@ -9,8 +9,8 @@ import 'package:fushi_core/fushi_core.dart'
         filesHaveSameContent,
         rewriteAllStoredPaths,
         runIsolateWithRoots;
-import 'package:fushi_engine/media/torrent/torrent_fast_resume.dart'
-    show FastResumeRebase;
+import 'package:fushi_engine/foundation/storage_area.dart'
+    show DataRootPathRebase;
 import 'package:path/path.dart' as p;
 
 import 'package:fushi/src/storage/app_paths.dart';
@@ -157,7 +157,7 @@ class AndroidStrayLibraryMerge {
         scopeTopLevelNames: mergedTopLevelNames,
       );
       // ② 内置引擎 fast-resume：两个根里的都改（落选根的随后被复制过去，复制的是改写后的）。
-      final List<FastResumeRebase> resumeRebases = <FastResumeRebase>[];
+      final List<DataRootPathRebase> resumeRebases = <DataRootPathRebase>[];
       final List<File> staged = <File>[];
       try {
         for (final Directory root in <Directory>[libraryRoot, strayRoot]) {
@@ -185,7 +185,7 @@ class AndroidStrayLibraryMerge {
             // 删不掉的暂存件不是书库证据（`*.fushi-part`），下次合并会被覆盖。
           }
         }
-        for (final FastResumeRebase rebase in resumeRebases.reversed) {
+        for (final DataRootPathRebase rebase in resumeRebases.reversed) {
           await rebase.revert();
         }
         rethrow;

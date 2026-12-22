@@ -12,6 +12,10 @@ library;
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/sync/optional_host_modules.dart';
+import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine_routes.dart';
+import 'package:fushi_engine/sync/subscriptions/host_subscription_module.dart';
+import 'package:fushi_engine/sync/downloads/host_download_routes.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 
 import 'package:fushi_core/fushi_core.dart';
@@ -181,9 +185,23 @@ FushiHostAssembly partialHostAssembly({
   mangaOcrJobs: testSlot<MangaOcrHostJobManager>(mangaOcrJobs),
   screenOcr: testSlot<ScreenOcrHost>(screenOcr),
   hostJobs: testSlot<HostJobManager>(hostJobs),
-  subscriptions: testSlot<HostSubscriptionHost>(subscriptions),
-  downloads: testSlot<HostDownloadHost>(downloads),
-  torrentEngine: testSlot<HostTorrentEngine>(torrentEngine),
+  subscriptions: testSlot<InterconnectHostModule>(
+    subscriptions == null
+        ? null
+        : HostSubscriptionsInterconnectModule(subscriptions),
+  ),
+  downloads: testSlot<InterconnectHostModule>(
+    downloads == null ? null : HostDownloadsInterconnectModule(downloads),
+  ),
+  torrentEngine: testSlot<PeerTorrentEngineModuleFactory>(
+    torrentEngine == null
+        ? null
+        : (PairedPeerIdsByCredentialFingerprint pairedPeerIds) =>
+              HostTorrentEngineInterconnectModule(
+                torrentEngine,
+                pairedPeerIdsByCredentialFingerprint: pairedPeerIds,
+              ),
+  ),
   assistant: testSlot<HostAssistantProvider>(assistant),
   musicLibrary: testSlot<EngineMusicLibraryHost>(musicLibrary),
   gameStreamService: testSlot<FushiRemoteGameStreamService>(gameStreamService),

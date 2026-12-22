@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_policy.dart';
+import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
@@ -12,7 +14,7 @@ import 'package:fushi_engine/media/discovery/discovery_models.dart'
     show DiscoveryMediaKind;
 import 'package:fushi_engine/media/external_provider.dart';
 import 'package:fushi_engine/media/torrent/download_relocate_service.dart';
-import 'package:fushi_engine/media/torrent/download_save_root.dart';
+import 'package:fushi_engine/storage/download_save_root.dart';
 import 'package:fushi_engine/media/torrent/torrent_backend.dart';
 import 'package:fushi_engine/media/torrent/torrent_metainfo.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
@@ -21,20 +23,20 @@ import 'package:fushi_engine/media/video/acquisition/host_video_acquisition_asse
 import 'package:fushi_engine/media/video/acquisition/video_acquisition_models.dart'
     show VideoAcquisitionDownloadSubmission;
 import 'package:fushi_engine/media/video/discovery/video_discovery_provider.dart';
-import 'package:fushi_engine/media/video/download/download_confirmed_identity.dart'
+import 'package:fushi_engine/media/video/metadata/download_confirmed_identity.dart'
     show
         downloadJobWorks,
         videoDownloadJobConfirmedLookup,
         videoDownloadJobConfirmedLookups;
 import 'package:fushi_engine/media/video/download/release_payload.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
-import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
+import 'package:fushi_engine/media/video/library/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/download/video_download_organization.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_download_subtitle_language.dart';
-import 'package:fushi_engine/media/video/download/video_media_reference_codec.dart';
+import 'package:fushi_engine/media/video/discovery/video_media_reference_codec.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
-import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_models.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_provider.dart';
 import 'package:fushi_engine/media/video/metadata/video_metadata_resolver.dart';
@@ -3911,7 +3913,7 @@ void main() {
       );
       addTearDown(() => downloadRoot.delete(recursive: true));
       backend = _DirectoryCategoryTorrentBackend(
-        saveRoots: TorrentSaveRoots(active: downloadRoot.path),
+        saveRoots: DownloadSaveRoots(active: downloadRoot.path),
       );
       environment = await _PipelineEnvironment.create(backend: backend);
       addTearDown(environment.close);
@@ -8408,12 +8410,12 @@ class _MaterializingTorrentBackend extends _FakeTorrentBackend {
 }
 
 /// 按内置引擎的真实分类规则列种子的 fake：分类 = 「下载根/分类」目录
-/// （[TorrentSaveRoots.ownsCategoryPath]，与 `EmbeddedTorrentBackend.listTorrents`
+/// （[DownloadSaveRoots.ownsCategoryPath]，与 `EmbeddedTorrentBackend.listTorrents`
 /// 同一判据），不带分类时列全部。
 class _DirectoryCategoryTorrentBackend extends _FakeTorrentBackend {
   _DirectoryCategoryTorrentBackend({required this.saveRoots});
 
-  final TorrentSaveRoots saveRoots;
+  final DownloadSaveRoots saveRoots;
   final List<TorrentSnapshot> _seeded = <TorrentSnapshot>[];
 
   void seed(TorrentSnapshot snapshot) => _seeded.add(snapshot);

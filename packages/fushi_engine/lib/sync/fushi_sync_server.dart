@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 import 'dart:typed_data';
 
+import 'package:fushi_engine/sync/optional_host_modules.dart';
 import 'package:fushi_engine/sync/device_backup_scope.dart';
 import 'package:fushi_engine/storage/storage_tree_walk.dart'
     show measureTreeBytes;
@@ -91,18 +92,12 @@ import 'package:fushi_engine/sync/fushi_manga_ocr_host.dart';
 import 'package:fushi_engine/sync/fushi_screen_ocr_host.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant.dart';
 import 'package:fushi_engine/sync/assistant/host_assistant_routes.dart';
-import 'package:fushi_engine/sync/downloads/host_download_host.dart';
-import 'package:fushi_engine/sync/downloads/host_download_routes.dart';
-import 'package:fushi_engine/sync/subscriptions/host_subscription_host.dart';
-import 'package:fushi_engine/sync/subscriptions/host_subscription_module.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job_manager.dart';
 import 'package:fushi_engine/sync/host_jobs/host_job_routes.dart';
 import 'package:fushi_engine/sync/interconnect_dav_tree_listing.dart';
 import 'package:fushi_engine/sync/interconnect_device_name.dart';
 import 'package:fushi_engine/sync/interconnect_host_addresses.dart';
 import 'package:fushi_engine/sync/host_update/host_update_protocol.dart';
-import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
-import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine_routes.dart';
 import 'package:fushi_engine/sync/fushi_remote_api_handlers.dart';
 import 'package:fushi_engine/sync/extension_popup_appearance.dart';
 import 'package:fushi_engine/sync/pairing/fushi_pair_link.dart';
@@ -787,29 +782,28 @@ class FushiSyncServer {
         await sourceShareHost?.isOwnerDevicePeer(token) ?? false,
   );
 
-  late final List<InterconnectHostModule> _injectedModules =
-      <InterconnectHostModule>[
-        MangaOcrInterconnectModule(host.mangaOcrJobs.valueOrNull),
-        HostJobsInterconnectModule(host.hostJobs.valueOrNull),
-        HostDownloadsInterconnectModule(host.downloads.valueOrNull),
-        HostTorrentEngineInterconnectModule(
-          host.torrentEngine.valueOrNull,
-          pairedPeerIdsByCredentialFingerprint: () =>
-              _pairedPeerIdsByCredentialFingerprint(),
-        ),
-        HostSubscriptionsInterconnectModule(host.subscriptions.valueOrNull),
-        HostAssistantInterconnectModule(host.assistant.valueOrNull),
-        _musicModule,
-        RemoteDebugInterconnectModule(host.remoteDebug.valueOrNull),
-        ...host.modules,
-        // 章级漫画进度（拍板 design-ic-manga-chapter-progress）是库服务的一个可选模块（同
-        // [BookProgressBatchHost]），读模块表的那个槽位，不另设装配点。
-        MangaChapterProgressInterconnectModule(
-          host.library.valueOrNull?.mangaChapterProgress.valueOrNull,
-          progressOnly:
-              host.library.valueOrNull?.progressOnlyMangaChapters.valueOrNull,
-        ),
-      ];
+  late final List<InterconnectHostModule>
+  _injectedModules = <InterconnectHostModule>[
+    MangaOcrInterconnectModule(host.mangaOcrJobs.valueOrNull),
+    HostJobsInterconnectModule(host.hostJobs.valueOrNull),
+    host.downloads.valueOrNull ?? AbsentInterconnectModule.downloads(),
+    host.torrentEngine.valueOrNull?.call(
+          () => _pairedPeerIdsByCredentialFingerprint(),
+        ) ??
+        AbsentInterconnectModule.torrentEngine(),
+    host.subscriptions.valueOrNull ?? AbsentInterconnectModule.subscriptions(),
+    HostAssistantInterconnectModule(host.assistant.valueOrNull),
+    _musicModule,
+    RemoteDebugInterconnectModule(host.remoteDebug.valueOrNull),
+    ...host.modules,
+    // 章级漫画进度（拍板 design-ic-manga-chapter-progress）是库服务的一个可选模块（同
+    // [BookProgressBatchHost]），读模块表的那个槽位，不另设装配点。
+    MangaChapterProgressInterconnectModule(
+      host.library.valueOrNull?.mangaChapterProgress.valueOrNull,
+      progressOnly:
+          host.library.valueOrNull?.progressOnlyMangaChapters.valueOrNull,
+    ),
+  ];
 
   /// 互联端点表：服务器自带的各类功能与构造参数带进来的模块（漫画 OCR 任务、通用任务、代下载、BT 引擎、
   /// 订阅、助手、经 `modules` 注册的新功能如音乐库）。鉴权豁免、分发、能力位、流解析器都是对它的循环；

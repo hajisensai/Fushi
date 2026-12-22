@@ -120,7 +120,7 @@ void main() {
   test('两个挂载入口的失败都可见，且文案同源', () {
     final String videoPage = page.readAsStringSync();
     final String homePage = File(
-      'lib/src/pages/implementations/home_page.dart',
+      'lib/src/media/downloads/video_discovery_download_flows.dart',
     ).readAsStringSync();
 
     // 主页视频卡拖放：结果一律经共享映射变成 SnackBar。
@@ -134,7 +134,7 @@ void main() {
     // 字幕搜索页安装到「已存在视频」：不能只在 attached 时做事、失败静默。
     final int at = homePage.indexOf('attachSubtitleToVideoBook(');
     expect(at, greaterThan(-1));
-    final String tail = homePage.substring(at, at + 900);
+    final String tail = homePage.substring(at);
     expect(
       tail.contains('subtitleAttachMessage('),
       isTrue,

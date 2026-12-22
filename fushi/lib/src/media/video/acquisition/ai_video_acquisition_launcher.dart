@@ -81,9 +81,9 @@ class AiVideoAcquisitionLauncher {
       }
     }
     final VideoResourceRegistry? registry =
-        appModel.downloadCenter.videoResourceRegistry;
+        appModel.downloadCenter.full.videoResourceRegistry;
     final VideoDownloadPipelineService? pipeline =
-        appModel.downloadCenter.videoDownloadPipelineService;
+        appModel.downloadCenter.full.videoDownloadPipelineService;
     if (registry == null || pipeline == null) {
       unawaited(_launch.promptDownloadBackendSetup(context));
       return;

@@ -81,7 +81,7 @@ final RegExp _handWrittenTeardown = RegExp(
   r'\.(dispose|disposeInstance|close|stop|stopAll|cancel|detach|removeListener'
   r'|quiesce\w*)\('
   r'|\buninstall\w*\('
-  r'|stopDrainTimeout',
+  r'|kVideoDownloadStopDrainTimeout',
 );
 
 /// `app_model.dart` 里现存的 `??=`（赋值目标 → 出现次数）。都不握某一代连接：要么与库无关，
@@ -461,7 +461,7 @@ void main() {
       '_embeddedTorrentHost?.stop();',
       'await _browserVideoStudyBridge?.stopAll();',
       'await database.quiesceBackgroundWork();',
-      'drainTimeout: VideoDownloadPipelineService.stopDrainTimeout,',
+      'drainTimeout: kVideoDownloadStopDrainTimeout,',
     ]) {
       expect(_handWrittenTeardown.hasMatch(line), isTrue, reason: line);
     }

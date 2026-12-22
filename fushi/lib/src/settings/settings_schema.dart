@@ -1,3 +1,4 @@
+import 'package:fushi/src/restricted/downloads_ui_feature.dart';
 import 'package:fushi/src/utils/fushi_icons.dart';
 import 'package:fushi/i18n/strings.g.dart';
 import 'package:fushi/src/settings/settings_context.dart';
@@ -6,7 +7,6 @@ import 'package:fushi/src/settings/settings_destination_id.dart';
 import 'package:fushi/src/settings/settings_schema_models.dart';
 import 'package:fushi/src/settings/settings_schema_appearance.dart';
 import 'package:fushi/src/settings/settings_schema_card_creation.dart';
-import 'package:fushi/src/settings/settings_schema_downloads.dart';
 import 'package:fushi/src/settings/settings_schema_floating_ball.dart';
 import 'package:fushi/src/settings/settings_schema_ai.dart';
 import 'package:fushi/src/settings/settings_schema_game.dart';
@@ -114,7 +114,7 @@ List<SettingsDestination> _buildDestinations() {
     buildCardCreationDestination(),
     buildAiDestination(),
     buildModelsDestination(),
-    buildDownloadsDestination(),
+    ?downloadsUiFeature.orNull?.settingsDestination(),
     buildServicesDestination(),
     buildMediaTrackingDestination(),
     buildLocalServicesDestination(),

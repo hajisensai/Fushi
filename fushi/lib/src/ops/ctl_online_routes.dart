@@ -20,7 +20,7 @@ import 'package:fushi_engine/sync/fushi_library_host_service.dart'
 
 import 'package:fushi/src/media/discovery/media_discovery_service.dart';
 import 'package:fushi/src/media/discovery/media_discovery_source.dart';
-import 'package:fushi/src/media/downloads/download_start_result.dart';
+import 'package:fushi/src/media/download_tasks/download_start_result.dart';
 import 'package:fushi/src/media/manga/download/manga_download_service.dart'
     show isMangaDownloadJobInFlight, isMangaDownloadJobUnfinished;
 import 'package:fushi/src/media/manga/library/online_manga_library_entry.dart';

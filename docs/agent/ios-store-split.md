@@ -25,3 +25,12 @@
 4. 接口按「公共代码要做什么」命名、粗粒度；不把受限类型漏进签名，也不照抄实现的全部方法。
 5. DB 表、偏好键、磁盘目录、wire key 一律不动。
 6. 独立入口（`popup_main.dart` 等）用到受限能力时自己调 `installRestrictedFeatures()`。
+
+## 下载域
+
+- `models/download_center.dart` 的 `DownloadCenter` 是公共基类（保活、按需字幕供应商、读任务记录）；`DownloadCenterHost`
+  是它的完整实现，由 `downloadsFeature.createDownloadCenter` 建。受限代码与测试用 `downloadCenter.full` 取完整类型，公共代码不许。
+- 三个槽：`downloads_feature.dart`（数据层与宿主）、`downloads_ui_feature.dart`（页面 / 对话框 / 设置分类）、
+  `downloads_ops_feature.dart`（操作路由与设置正文）。
+- iOS 上宿主步骤 `n1/legacy_plans_final` 是 `AbsentHostStep`：跳过、不记账本，旧计划文件原样留着。它**不能**写成
+  `PendingHostStep`——登记位已是 implemented，执行器会在构造期抛错，app 每次启动都初始化失败。

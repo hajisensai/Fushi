@@ -38,8 +38,7 @@ import 'package:fushi/src/sync/sync_backend.dart' show SyncAuthError;
 import 'package:fushi/src/sync/sync_repository.dart' show FushiClientUrl;
 import 'package:fushi/src/sync/video_remote_targets.dart'
     show InterconnectHostTarget;
-import 'package:fushi_engine/media/torrent/torznab_client.dart'
-    show isPrivateNetworkProviderHost;
+import 'package:fushi_engine/utils/net/provider_endpoint.dart';
 import 'package:fushi/src/models/app_model.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/pages/implementations/ai_provider_settings_section.dart';

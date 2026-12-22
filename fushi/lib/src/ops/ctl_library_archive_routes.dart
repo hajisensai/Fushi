@@ -11,10 +11,9 @@ library;
 
 import 'dart:io';
 
+import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
 import 'package:fushi_cli/fushi_cli.dart';
 import 'package:fushi_core/fushi_core.dart';
-import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart'
-    show VideoDownloadPipelineService;
 import 'package:fushi_engine/media/video/video_archive.dart'
     show VideoArchiveResult;
 import 'package:fushi_engine/media/video/video_book_repository.dart';
@@ -38,7 +37,7 @@ List<FushiOp> buildLibraryArchiveOps(OpContext context) =>
 /// 操作本体：依赖按回调注入（测试给真库、不起 app）。
 List<FushiOp> buildLibraryArchiveOpsFor({
   required FushiDatabase Function() database,
-  required VideoDownloadPipelineService? Function() pipeline,
+  required VideoDownloadJobController? Function() pipeline,
   required OpGates gates,
   bool Function(String path) fileExists = _fileExistsSync,
 }) => <FushiOp>[

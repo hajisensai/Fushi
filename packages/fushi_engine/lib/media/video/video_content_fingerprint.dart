@@ -28,7 +28,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart' show sha256;
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/foundation/engine_log.dart';
-import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart'
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart'
     show computeOpenSubtitlesMovieHash;
 import 'package:fushi_engine/media/media_playback_activity.dart';
 import 'package:fushi_engine/media/video/intake/video_storage_presence.dart'

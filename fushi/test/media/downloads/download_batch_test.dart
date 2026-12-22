@@ -1,7 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:fushi/src/media/downloads/download_batch.dart';
-import 'package:fushi/src/media/downloads/download_task_entry.dart';
+import 'package:fushi/src/media/download_tasks/download_batch.dart';
+import 'package:fushi/src/media/download_tasks/download_task_entry.dart';
 
 DownloadTaskEntry _task(String id, DownloadTaskActions actions) {
   return DownloadTaskEntry(

@@ -1,11 +1,16 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:fushi_engine/sync/torrent_engine/host_torrent_engine.dart';
+import 'package:fushi_engine/foundation/installation_id.dart';
+import 'package:fushi/src/media/downloads/video_download_keep_alive.dart';
+import 'package:fushi/src/media/downloads/download_preferences.dart';
+import 'package:fushi_engine/media/video/library/video_download_job_records.dart';
+import 'package:fushi_engine/media/torrent/video_filename_torrent_port.dart';
+import 'package:fushi/src/models/download_center.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:fushi/src/media/video/bluray_disc_collection_artwork.dart';
 import 'package:fushi/src/storage/app_storage_areas.dart';
-import 'package:fushi/src/models/app_updates_host.dart';
-import 'package:fushi/src/models/discovery_host.dart';
 import 'package:fushi/src/updates/update_feed_service.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:path/path.dart' as path;
@@ -15,14 +20,11 @@ import 'package:fushi_engine/utils/net/app_http.dart';
 import 'package:fushi_engine/utils/net/app_proxy.dart';
 import 'package:fushi_engine/ai/ai_video_search_assistant.dart';
 import 'package:fushi/src/storage/app_paths.dart';
-import 'package:fushi/src/storage/download_layout.dart';
-import 'package:fushi/src/storage/download_root_migrator.dart';
 import 'package:fushi/src/startup/database_session.dart';
 import 'package:fushi/src/startup/exit_flush_registry.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
-import 'package:fushi/src/media/manga/library/online_manga_reshelf.dart';
 import 'package:fushi_engine/media/torrent/anime_download_config.dart';
-import 'package:fushi_engine/media/torrent/download_save_root.dart';
+import 'package:fushi_engine/storage/download_save_root.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_client.dart';
 import 'package:fushi_engine/media/torrent/embedded_torrent_host_slot.dart';
@@ -44,20 +46,19 @@ import 'package:fushi/src/media/torrent/video_download_legacy_importer.dart';
 import 'package:fushi/src/media/video/download/video_download_target_source.dart';
 import 'package:fushi_engine/media/torrent/video_resource_provider.dart';
 import 'package:fushi_engine/media/discovery/discovery_models.dart';
-import 'package:fushi/src/media/downloads/download_keep_alive_bindings.dart';
 import 'package:fushi/src/media/downloads/video_download_pipeline_runtime.dart';
 import 'package:fushi_engine/media/video/download/video_download_backend_identity.dart';
 import 'package:fushi_engine/media/video/download/download_runtime.dart';
-import 'package:fushi_engine/media/video/download/video_download_path_mapping.dart';
+import 'package:fushi_engine/media/video/library/video_download_path_mapping.dart';
 import 'package:fushi_engine/media/video/download/video_download_pipeline_service.dart';
 import 'package:fushi_engine/media/video/download/video_download_subtitle_language.dart';
-import 'package:fushi_engine/media/video/download/video_subtitle_registry_source.dart'
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry_source.dart'
     show FixedVideoSubtitleRegistrySource;
 import 'package:fushi_engine/media/video/disc/disc_library_import.dart'
     show DiscCollectionReadyHook;
 import 'package:fushi_engine/media/video/download/video_download_subscription_service.dart';
 import 'package:fushi_engine/media/video/download/video_resource_registry.dart';
-import 'package:fushi_engine/media/video/download/video_subtitle_registry.dart';
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_registry.dart';
 import 'package:fushi_engine/media/video/subtitle/scraped_work_subtitle_backfill.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_backfill.dart';
 import 'package:fushi_engine/media/video/subtitle/download_subtitle_retry.dart';
@@ -66,13 +67,11 @@ import 'package:fushi/src/media/video/scraper/tmdb_default_key.dart';
 import 'package:fushi/src/media/video/subtitle/configured_subtitle_providers.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_config.dart';
 import 'package:fushi_engine/media/video/metadata/video_source_scrape_coordinator.dart';
-import 'package:fushi_engine/media/video/subtitle/embedded_reference_subtitle_sync.dart';
 import 'package:fushi_engine/media/video/subtitle/video_subtitle_provider.dart';
 import 'package:fushi_engine/media/video/organize/video_filename_organize_service.dart'
-    show VideoFilenameOrganizeService;
+    show VideoFilenameTorrentPort;
 import 'package:fushi/src/asr_host/asr_host.dart' show isAsrSupported;
 import 'package:fushi/src/models/bt_site_preferences.dart';
-import 'package:fushi_engine/media/audiobook/audiobook_transcribe_import_queue.dart';
 import 'package:fushi_engine/media/discovery/import/discovery_import_plan.dart';
 import 'package:fushi/src/sync/app_download_host.dart';
 import 'package:fushi/src/sync/app_peer_torrent_engine.dart';
@@ -81,60 +80,6 @@ import 'package:fushi/src/sync/sync_repository.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/store_compliance.dart';
 import 'package:fushi/src/platform/host_platform.dart';
-
-/// [DownloadCenterHost] 对宿主（AppModel）的最小接口：每次用到时现读当前这一代的连接、
-/// 偏好仓库与库会话（不在构造时绑定某一代）。
-abstract interface class DownloadCenterContext {
-  /// 当前这一代的连接。
-  FushiDatabase get database;
-
-  /// 当前这一代的偏好仓库。
-  PreferencesRepository get prefsRepo;
-
-  /// 当前开着的库会话；没有开着的（换库窗口 / 未初始化）为 null。
-  DatabaseSession? get currentDatabaseSession;
-
-  /// 当前开着的库会话；没有就抛（下载中心只在库开着时启动）。
-  DatabaseSession requireDatabaseSession();
-
-  /// 功能模块开关（「浏览」= 下载中心的模块门）。
-  ModuleVisibility get moduleVisibility;
-
-  /// 数据库目录（下载根换根日志落在它旁边）。
-  Directory get databaseDirectory;
-
-  /// app 数据目录（手动添加的 .torrent 元数据落在它下面）。
-  Directory get appDirectory;
-
-  /// 当前界面语言（下载导入后刮削的资料语言默认跟随它）。
-  Locale get appLocale;
-
-  /// 下载发现链路共用的 HTTP client 工厂（全应用同一个代理出口）。
-  Future<http.Client> createDownloadHttpClient();
-
-  /// 自动下载路径共用的字幕对齐钩子。
-  AutomaticSubtitleAligner get alignDownloadedSubtitle;
-
-  /// 更新提醒域（下载管线把「下好了」投进更新中心）。
-  AppUpdatesHost get appUpdates;
-
-  /// 发现域（它的导入执行器接手手动添加的非视频内容、「只下载」的有声书按域入库）。
-  DiscoveryHost get discoveryHost;
-
-  /// 有声书「转录后入库」队列（下载管线起来时从断点续跑）。
-  AudiobookTranscribeImportQueue get audiobookTranscribeImportQueue;
-
-  /// 下载发布里随附的 CD / OST 交给 [db] 这一代的音乐库（下载入库不走来源扫描）。
-  ///
-  /// 这两条交接由宿主给：音乐入库 / 来源扫描在 `media/` 层，它们的 import 闭包连到
-  /// AppModel（`import_cycle_guard_test` 要求 `models/` 下的文件闭包不碰 AppModel）。
-  DownloadReleaseAudioHandOff releaseAudioHandOffFor(FushiDatabase db);
-
-  /// 补搬走的外挂件里，早先被误收成「歌」的整片外挂音轨：重扫 [db] 这一代里所在的音乐来源。
-  DownloadReleaseCompanionsRelocated releaseCompanionsRelocatedFor(
-    FushiDatabase db,
-  );
-}
 
 /// 下载中心这一域（架构重构 F7 第二轮）：下载根（生效根 / 历史根 / 换根与搬内容）、视频
 /// 下载流水线运行时（流水线 / 订阅 / 保活 / 刮削协调 / 补字幕 / 来源注册表 / 后端 / 缺字幕
@@ -145,10 +90,10 @@ abstract interface class DownloadCenterContext {
 /// [ensureDownloadCenterRunning] 重新拉起；依赖经 [DownloadCenterContext]（AppModel 实现）现取。
 /// 状态变化经本类自己的通知发出（[downloadCenterProvider] 的依赖方据此重建；AppModel 把它接到
 /// 自己的全局广播上，与拆分前的重建时机一致）。
-class DownloadCenterHost extends ChangeNotifier {
-  DownloadCenterHost(this._context);
+class DownloadCenterHost extends DownloadCenter {
+  DownloadCenterHost(super.context);
 
-  final DownloadCenterContext _context;
+  DownloadCenterContext get _context => context;
 
   /// 当前这一代的偏好仓库（每次现读）。
   PreferencesRepository get _prefs => _context.prefsRepo;
@@ -208,6 +153,7 @@ class DownloadCenterHost extends ChangeNotifier {
   );
   VideoDownloadPipelineService? get _videoDownloadPipelineService =>
       _videoDownloadPipelineRuntime?.pipeline;
+  @override
   VideoDownloadPipelineService? get videoDownloadPipelineService =>
       _videoDownloadPipelineService;
   VideoDownloadSubscriptionService? get _videoDownloadSubscriptionService =>
@@ -219,48 +165,8 @@ class DownloadCenterHost extends ChangeNotifier {
   VideoResourceRegistry? get videoResourceRegistry => _videoResourceRegistry;
   VideoSubtitleRegistry? get _videoSubtitleRegistry =>
       _videoDownloadPipelineRuntime?.providers.subtitles;
+  @override
   VideoSubtitleRegistry? get videoSubtitleRegistry => _videoSubtitleRegistry;
-
-  // 交互式查字幕（字幕工作台 / 浏览器扩展桥）按需建的字幕来源 registry（下载管线
-  // 没起时才有值）。
-  VideoSubtitleRegistry? _onDemandSubtitleRegistry;
-
-  /// 交互式查字幕用的字幕来源 registry：视频的字幕工作台（单集 / 合集）与浏览器
-  /// 扩展的查字幕桥共用这一个入口。
-  ///
-  /// 优先复用下载管线那一套（同一批 provider 实例、同一份 AJATT 目录缓存）。但
-  /// 管线只在**浏览（下载）模块开着**、且 [startDownloadCenter] 跑完前面的
-  /// 旧任务迁移 / torrent 会话恢复之后才启动，而「给一个视频找字幕」跟下不下载种子
-  /// 毫无关系。BUG-3000：字幕工作台曾直接读 [videoSubtitleRegistry]，管线没起来
-  /// （模块关着 / 启动途中 / 启动抛错）时拿到 null，合集页就报「请先填写 Jimaku
-  /// API key」、单集页静默显示「找不到字幕」——哪怕输入框里的 key 好好的。所以管线
-  /// 不在时按同一份工厂现建一套，缓存复用；配置变更由
-  /// [reloadVideoDownloadPipelineRuntime] 统一作废。
-  ///
-  /// 返回 null = 一个来源都没配（全部关闭 / 缺 key）。
-  Future<VideoSubtitleRegistry?> subtitleSearchRegistry() async {
-    final VideoSubtitleRegistry? pipeline = _videoSubtitleRegistry;
-    if (pipeline != null) {
-      // 管线起来了就不再留第二套（多一套 = 多一份 http client + 多一份 9 MB 目录）。
-      _disposeOnDemandSubtitleRegistry();
-      return pipeline.providers.isEmpty ? null : pipeline;
-    }
-    final VideoSubtitleRegistry? cached = _onDemandSubtitleRegistry;
-    if (cached != null) return cached;
-    final List<VideoSubtitleProvider> providers =
-        await createConfiguredVideoSubtitleProviders(
-          prefs: _prefs,
-          httpClientFactory: _context.createDownloadHttpClient,
-          supportRootProvider: AppPaths.supportRootDirectory,
-        );
-    if (providers.isEmpty) return null;
-    return _onDemandSubtitleRegistry = VideoSubtitleRegistry(providers);
-  }
-
-  void _disposeOnDemandSubtitleRegistry() {
-    _onDemandSubtitleRegistry?.close();
-    _onDemandSubtitleRegistry = null;
-  }
 
   /// 刮削后自动补字幕（BUG-1698）。与 [_videoSubtitleRegistry] 同生命周期：
   /// 用户改了字幕来源/语言后 `reloadVideoDownloadPipelineRuntime` 会一起重建。
@@ -269,12 +175,9 @@ class DownloadCenterHost extends ChangeNotifier {
 
   /// 控制通道（`fushi_cli video sub-fetch / sub-search / sub-get`）用的同一个服务；
   /// 下载管线运行时没起来时为 null。
+  @override
   VideoSubtitleBackfillService? get videoSubtitleBackfillService =>
       _videoSubtitleBackfillService;
-
-  /// 每系列字幕语言记忆（[_seriesSubtitleLanguage] 的公开入口）。
-  String? seriesSubtitleLanguage(String seriesKey) =>
-      _seriesSubtitleLanguage(seriesKey);
 
   /// 下载后缺字幕的定期重试（[retryUnavailableDownloadSubtitles]）在跑一轮。定时器本身
   /// 属于运行时（[VideoDownloadPipelineRuntime]），与下载管线同起停；每行自带退避间隔，
@@ -299,7 +202,7 @@ class DownloadCenterHost extends ChangeNotifier {
           await runDownloadSubtitleRetryRound(
             database: database,
             service: service,
-            seriesLanguage: _seriesSubtitleLanguage,
+            seriesLanguage: seriesSubtitleLanguage,
             now: DateTime.now(),
           );
       if (report.attempted > 0) {
@@ -391,14 +294,6 @@ class DownloadCenterHost extends ChangeNotifier {
     );
   }
 
-  /// 内置下载根集合（懒建 host 时需要）。[startDownloadCenter] 里算好存下，
-  /// 避免懒建路径再去 await 一次目录解析。TODO-1961：活动根 = 用户配置目录（未配置
-  /// 或不可用时 = 默认根），历史根让改过目录的旧任务在下载页仍然可见。
-  TorrentSaveRoots? _embeddedTorrentSaveRoots;
-
-  /// 默认下载根 `<documents>/anime_downloads/content`（设置页展示与「恢复默认」用）。
-  String? _downloadDefaultSaveRoot;
-
   /// TODO-1961-a：resume data 目录 `<documents>/anime_downloads/resume`。
   /// 与 `plans/` / `subs/` 同级 —— 它是 app 状态（哪些种子该活着），跟数据根走，
   /// **不**跟用户配置的下载根走。
@@ -415,6 +310,7 @@ class DownloadCenterHost extends ChangeNotifier {
   /// 新进程按改写过的 resume 恢复。
   ///
   /// 返回时 session 已关、文件句柄已放（在途的懒建也等它落地后一并关掉）。
+  @override
   Future<void> releaseEmbeddedTorrentForDataRootMove() async {
     _embeddedTorrentReleasedForDataRootMove = true;
     _stopTorrentNetworkMonitor();
@@ -447,11 +343,6 @@ class DownloadCenterHost extends ChangeNotifier {
   /// 剪枝会删掉远程任务、重启后也不续传。
   PeerTorrentLeaseStore? _peerTorrentLeases;
 
-  /// 启动时用户配置的下载目录不可用（不存在且建不出/写不进）时记下原因与路径，
-  /// 设置页据此显示警告。**不静默**：回退默认根这件事必须让用户看见。
-  DownloadSaveRootIssue? _downloadSaveRootIssue;
-  String? _downloadSaveRootRejectedPath;
-
   /// 内置宿主**能**建出来时同步给出 DLL 能力（不建 session、不起 isolate）；
   /// 不支持的平台 / 无保存路径 / 已为数据根迁移释放 / DLL 不可用 → null，调用方
   /// 回退外接 qb。同步的后端工厂靠它决定交不交内置代理。
@@ -481,7 +372,7 @@ class DownloadCenterHost extends ChangeNotifier {
     return _embeddedTorrentHostSlot.ensure(
       () {
         if (_embeddedTorrentHostCapabilities() == null) return null;
-        final TorrentSaveRoots roots = _embeddedTorrentSaveRoots!;
+        final DownloadSaveRoots roots = activeSaveRoots!;
         final String resumeDir = _embeddedTorrentResumeDir!;
         return _openEmbeddedTorrentHost(
           EmbeddedTorrentHostOpenArgs(
@@ -663,228 +554,6 @@ class DownloadCenterHost extends ChangeNotifier {
     }
   }
 
-  /// 默认下载根（未解析完成前为空串）。
-  String get downloadDefaultSaveRoot => _downloadDefaultSaveRoot ?? '';
-
-  /// 解析并记下默认下载根 `<documents>/anime_downloads/content`。幂等。
-  ///
-  /// 与下载中心（[startDownloadCenter]）解耦：那条服务只在「浏览」模块启用时
-  /// 才起（iOS 上恒不可用），而 iOS 照样能从用户自配服务器「下载到本机」，
-  /// 落点不能依赖它有没有跑过（[discoveryDownloadDirFor]）。
-  Future<String> _resolveDownloadDefaultSaveRoot() async {
-    final String? known = _downloadDefaultSaveRoot;
-    if (known != null) return known;
-    return _downloadDefaultSaveRoot = await DownloadRoot.defaultRoot();
-  }
-
-  /// 本会话已经探测过可用性的配置下载根（[_effectiveDownloadSaveRoot] 只探一次）。
-  String? _downloadSaveRootProbed;
-
-  /// 当前生效的下载根：用户配置的目录（可用时）→ 默认根。
-  ///
-  /// 配置目录不可用（拔掉的 SD 卡 / 外置盘）时回退默认根并记下原因，设置页显示
-  /// 警告——与下载中心启动时的判据同一个（[checkDownloadSaveRoot]），但不依赖下载
-  /// 中心起没起：在线漫画、音乐插件、发现页下载在 iOS / 「浏览」关闭时也要落盘。
-  Future<String> _effectiveDownloadSaveRoot() async {
-    final String? active = _embeddedTorrentSaveRoots?.active;
-    if (active != null && active.isNotEmpty) return active;
-    final String configured = _prefs.downloadSaveRoot.trim();
-    if (configured.isEmpty) return _resolveDownloadDefaultSaveRoot();
-    if (_downloadSaveRootProbed != configured) {
-      final DownloadSaveRootIssue? issue = await checkDownloadSaveRoot(
-        configured,
-      );
-      _downloadSaveRootProbed = configured;
-      if (issue != null) {
-        _downloadSaveRootIssue = issue;
-        _downloadSaveRootRejectedPath = configured;
-        notifyListeners();
-      }
-    }
-    if (_downloadSaveRootRejectedPath == configured) {
-      return _resolveDownloadDefaultSaveRoot();
-    }
-    return configured;
-  }
-
-  /// 当前下载布局：生效根 + 历史根（默认根与改目录前用过的根）。
-  ///
-  /// 所有下载域的落点都从这里派生（[DownloadRoot.install] 装的就是它）。
-  Future<DownloadLayout> currentDownloadLayout() async {
-    final String root = await _effectiveDownloadSaveRoot();
-    final String defaultRoot = await _resolveDownloadDefaultSaveRoot();
-    final List<String> history = decodeSaveRootHistory(
-      _prefs.downloadSaveRootHistory,
-    );
-    return DownloadLayout(
-      root: root,
-      legacyRoots: <String>[defaultRoot, ...history],
-    );
-  }
-
-  /// 当前生效的下载根（新任务落点）。未解析完成时回退到已保存的配置值/空串。
-  String get downloadSaveRoot =>
-      _embeddedTorrentSaveRoots?.active ??
-      (_prefs.downloadSaveRoot.trim().isNotEmpty
-          ? _prefs.downloadSaveRoot.trim()
-          : downloadDefaultSaveRoot);
-
-  /// 启动时配置目录不可用而回退默认根的原因（null = 没发生过回退）。
-  DownloadSaveRootIssue? get downloadSaveRootIssue => _downloadSaveRootIssue;
-
-  /// 被拒绝的配置目录（配合 [downloadSaveRootIssue] 提示用户具体是哪个目录）。
-  String? get downloadSaveRootRejectedPath => _downloadSaveRootRejectedPath;
-
-  /// TODO-1961：改下载目录。校验通过才落盘，**只影响之后新增的任务**——旧根进历史
-  /// 根列表（下载页仍认得旧任务），已在跑的种子不动（不 move_storage）。
-  /// 返回 null = 成功；非 null = 目录不可用的原因，调用方必须反馈给用户。
-  Future<DownloadSaveRootIssue?> setDownloadSaveRoot(String newRoot) async {
-    final String trimmed = newRoot.trim();
-    if (trimmed.isEmpty) return DownloadSaveRootIssue.notAbsolute;
-    final DownloadSaveRootIssue? issue = await checkDownloadSaveRoot(trimmed);
-    if (issue != null) return issue;
-    await _applyDownloadSaveRoot(trimmed, contentMoved: false);
-    return null;
-  }
-
-  /// 恢复默认下载根（清空配置 key）。旧根同样降级为历史根，不丢任务。
-  Future<void> resetDownloadSaveRoot() =>
-      _applyDownloadSaveRoot('', contentMoved: false);
-
-  /// 旧下载根里有没有可以搬的已下载内容（在线漫画 / 音乐插件曲目）。设置页据此
-  /// 决定改目录时要不要问「把已下载的内容一起搬过去吗」。
-  Future<bool> downloadRootHasMovableContent() async => _downloadRootMigrator()
-      .hasMovableContent(await _effectiveDownloadSaveRoot());
-
-  DownloadRootMigrator _downloadRootMigrator() => DownloadRootMigrator(
-    database: _context.database,
-    journal: File(
-      AppStorageArea.downloadRootMoveJournal.pathUnder(
-        _context.databaseDirectory.path,
-      ),
-    ),
-  );
-
-  /// 设置页的改下载根入口：[newRoot] 空串 = 恢复默认根。
-  ///
-  /// [moveContent]=true 时先把旧根里可搬的域（[kMigratableDownloadDomains]）落到新根，
-  /// 落好后由迁移器在删旧目录**之前**提交新下载根（[_commitDownloadSaveRoot]，库里的行不动，
-  /// 提交后按新根解析）；落文件或提交失败旧根原样生效、返回原因（不静默）。不搬时这些域
-  /// 留在旧根，库里归下载根的行与新下载根在一个事务里提交（行按旧位置重新判根）。
-  /// torrent 与发现页下载从不搬（见 [kMigratableDownloadDomains]）。[busyReason] 由
-  /// 调用方给出（还有在写这些目录的下载任务时非空），非空则拒绝搬移。
-  Future<({DownloadSaveRootIssue? issue, DownloadRootMoveReport? move})>
-  changeDownloadSaveRoot(
-    String newRoot, {
-    required bool moveContent,
-    String? busyReason,
-  }) async {
-    final String trimmed = newRoot.trim();
-    if (trimmed.isNotEmpty) {
-      final DownloadSaveRootIssue? issue = await checkDownloadSaveRoot(trimmed);
-      if (issue != null) return (issue: issue, move: null);
-    }
-    if (!moveContent) {
-      await _applyDownloadSaveRoot(trimmed, contentMoved: false);
-      OnlineMangaReshelf.notifyChanged();
-      return (issue: null, move: null);
-    }
-    final String previousActive = _activeDownloadSaveRootForHistory;
-    final String oldRoot = await _effectiveDownloadSaveRoot();
-    final String newActive = trimmed.isEmpty
-        ? await _resolveDownloadDefaultSaveRoot()
-        : trimmed;
-    final DownloadRootMoveReport report = await _downloadRootMigrator().move(
-      oldRoot: oldRoot,
-      newRoot: newActive,
-      busyReason: busyReason,
-      commitRoot: () => _commitDownloadSaveRoot(
-        trimmed,
-        previousActive: previousActive,
-        detachRows: false,
-      ),
-    );
-    if (!report.succeeded) return (issue: null, move: report);
-    _activateDownloadSaveRoot(trimmed, previousActive: previousActive);
-    OnlineMangaReshelf.notifyChanged();
-    return (issue: null, move: report);
-  }
-
-  /// 换根前的活动根（进历史根列表）。
-  String get _activeDownloadSaveRootForHistory =>
-      _embeddedTorrentSaveRoots?.active ?? _prefs.downloadSaveRoot.trim();
-
-  /// 落盘 + 就地换活动根。[newRoot] 空串 = 恢复默认根。
-  ///
-  /// [contentMoved]=false：旧下载根里可搬域的产物留在原处，库里归下载根的行与新根在同一个
-  /// 事务里提交（[DownloadRootMigrator.detach] 按旧位置重新判根）——否则它们会跟着下载根
-  /// 解析到新根下不存在的位置。
-  Future<void> _applyDownloadSaveRoot(
-    String newRoot, {
-    required bool contentMoved,
-  }) async {
-    final String previousActive = _activeDownloadSaveRootForHistory;
-    await _commitDownloadSaveRoot(
-      newRoot,
-      previousActive: previousActive,
-      detachRows: !contentMoved,
-    );
-    _activateDownloadSaveRoot(newRoot, previousActive: previousActive);
-  }
-
-  /// 提交新下载根（一个库事务）：[detachRows] 时先把归旧下载根的行改判根，再写根与历史根
-  /// 偏好。下载根就是库里的偏好，行与根一起提交或一起回滚。
-  Future<void> _commitDownloadSaveRoot(
-    String newRoot, {
-    required String previousActive,
-    required bool detachRows,
-  }) => _context.database.transaction(() async {
-    if (detachRows) {
-      await _downloadRootMigrator().detach(newRootPref: newRoot);
-    }
-    final List<String> history = decodeSaveRootHistory(
-      _prefs.downloadSaveRootHistory,
-    );
-    await _prefs.setDownloadSaveRootWithHistory(
-      root: newRoot,
-      history: previousActive.isEmpty
-          ? _prefs.downloadSaveRootHistory
-          : encodeSaveRootHistory(<String>[previousActive, ...history]),
-    );
-  });
-
-  /// 新下载根已提交后，就地换活动根（内存状态与下载会话，不碰库）。
-  void _activateDownloadSaveRoot(
-    String newRoot, {
-    required String previousActive,
-  }) {
-    final String active = newRoot.trim().isEmpty
-        ? downloadDefaultSaveRoot
-        : newRoot.trim();
-    final TorrentSaveRoots? existing = _embeddedTorrentSaveRoots;
-    if (existing != null) {
-      _embeddedTorrentSaveRoots = existing.withActive(active);
-    } else if (active.isNotEmpty) {
-      _embeddedTorrentSaveRoots = TorrentSaveRoots(
-        active: active,
-        legacy: <String>[
-          if (previousActive.isNotEmpty) previousActive,
-          ...decodeSaveRootHistory(_prefs.downloadSaveRootHistory),
-        ],
-      );
-    }
-    // 会话已在跑：就地换根，绝不重建 session（重建 = 掐断当前下载与做种）。
-    final EmbeddedTorrentHostClient? host = _embeddedTorrentHost;
-    if (active.isNotEmpty && host != null) {
-      host.post('setActiveSaveRoot', host.setActiveSaveRoot(active));
-    }
-    // 用户显式改过目录，之前的启动回退警告作废。
-    _downloadSaveRootProbed = null;
-    _downloadSaveRootIssue = null;
-    _downloadSaveRootRejectedPath = null;
-    notifyListeners();
-  }
-
   /// 在飞的 [startDownloadCenter]（并发去重用；落地后清空）。
   Future<void>? _downloadCenterStarting;
 
@@ -892,12 +561,13 @@ class DownloadCenterHost extends ChangeNotifier {
   /// 与「功能模块」开关打开「浏览」时都走这里，模块门也只在这里判。
   ///
   /// 反馈 cliIUL82nf：以前只有 init 在「浏览」开着时起一次服务，会话中途从
-  /// [setModuleEnabled] 打开模块不补跑，[_embeddedTorrentSaveRoots] 一直是 null，
+  /// [setModuleEnabled] 打开模块不补跑，[activeSaveRoots] 一直是 null，
   /// 内置引擎被判未就绪，下载后端引导还把它说成「缺少运行库」。
   ///
   /// 并发调用共享同一个在飞 future（init 与模块开关可能撞在一起），完成后清空，
   /// 下次调用由 [startDownloadCenter] 自身的幂等判断兜住。失败只记日志、
   /// 不抛：调用方都是 fire-and-forget，或（下载后端引导）随后按就绪判据重读状态。
+  @override
   Future<void> ensureDownloadCenterRunning() {
     // 在飞的启动只对它所属的那一代算数：上一代一开始关闭，它的启动就停在当时那个 await 上
     // （[DatabaseSession.whileOpen]），不能让新一代的调用搭它的车。
@@ -969,7 +639,7 @@ class DownloadCenterHost extends ChangeNotifier {
     // 绝不静默把下载丢进一个写不进去的目录。默认根本身不预检——它是既有行为，
     // 首次 add 时 prepareCategory 会建，失败路径与改动前逐字节一致。
     final String defaultSaveRoot = await session.whileOpen(
-      _resolveDownloadDefaultSaveRoot(),
+      resolveDownloadDefaultSaveRoot(),
     );
     String configuredRoot = prefs.downloadSaveRoot.trim();
     if (configuredRoot.isNotEmpty) {
@@ -977,12 +647,11 @@ class DownloadCenterHost extends ChangeNotifier {
         checkDownloadSaveRoot(configuredRoot),
       );
       if (issue != null) {
-        _downloadSaveRootIssue = issue;
-        _downloadSaveRootRejectedPath = configuredRoot;
+        rejectConfiguredDownloadSaveRoot(issue, configuredRoot);
         configuredRoot = '';
       }
     }
-    _embeddedTorrentSaveRoots = resolveTorrentSaveRoots(
+    activeSaveRoots = resolveDownloadSaveRoots(
       defaultRoot: defaultSaveRoot,
       configuredRoot: configuredRoot,
       history: decodeSaveRootHistory(prefs.downloadSaveRootHistory),
@@ -1184,21 +853,9 @@ class DownloadCenterHost extends ChangeNotifier {
     pathMappings: downloadPathMappingsForProfile,
   );
 
-  /// 视频下载默认落地的受管来源：用户选的默认来源（还可用时），否则第一个可用的；
-  /// 一个都没有 → null。对端代下载、番剧选种、`dl` 命令共用这一条规则。
-  Future<MediaSourceRow?> defaultVideoDownloadSource() async =>
-      pickDefaultVideoDownloadSource(
-        await getManagedVideoDownloadSources(),
-        preferred: _prefs.videoDownloadTargetSourceId,
-      );
-
   /// [defaultVideoDownloadSource] 的 id（对端代下载 / 订阅面要的形态）。
   Future<int?> _defaultVideoDownloadSourceId() async =>
       (await defaultVideoDownloadSource())?.id;
-
-  /// 只暴露当前设备可访问的本地受管视频来源，供发现页新任务/订阅选择。
-  Future<List<MediaSourceRow>> getManagedVideoDownloadSources() =>
-      managedVideoDownloadSourcesIn(_context.database);
 
   /// 起 [launch] 那一代的下载流水线运行时（已有一套就什么都不做）。只经
   /// `launch.lane` 调用：同一代里的启动与重建一次只跑一个。
@@ -1392,9 +1049,8 @@ class DownloadCenterHost extends ChangeNotifier {
         database: db,
         prefs: prefs,
         resourceRegistry: resources,
-        pipelineWorkerId: 'video-${generateVideoDownloadInstallationId()}',
-        subscriptionWorkerId:
-            'video-sub-${generateVideoDownloadInstallationId()}',
+        pipelineWorkerId: 'video-${generateInstallationUuid()}',
+        subscriptionWorkerId: 'video-sub-${generateInstallationUuid()}',
         pollInterval: const Duration(seconds: 5),
         backendResolver: (VideoDownloadJobRow job) =>
             _resolveVideoDownloadBackend(job.backendKind, prefs, backend),
@@ -1500,16 +1156,6 @@ class DownloadCenterHost extends ChangeNotifier {
     }
   }
 
-  /// 每系列字幕语言记忆（`jimaku_pref_langs`）按键查；空串 / 没记过 → null。
-  ///
-  /// 键的两个来源必须同源：刮削后补字幕用合集行的名字，下载管线用
-  /// [VideoDownloadSubtitleLanguageQuery.seriesKey]（= 导入阶段将要落库的合集名）。
-  String? _seriesSubtitleLanguage(String seriesKey) {
-    final String code =
-        _prefs.jimakuPreferredLanguages[seriesKey]?.trim() ?? '';
-    return code.isEmpty ? null : code;
-  }
-
   /// 下载管线字幕阶段的按作品语言解析器（见 [VideoDownloadPipelineService]）。
   ///
   /// 记忆键有两套写入方：字幕工作台按**合集名**写（= [VideoDownloadSubtitleLanguageQuery.seriesKey]），
@@ -1518,8 +1164,8 @@ class DownloadCenterHost extends ChangeNotifier {
   String? _resolveVideoDownloadSubtitleLanguage(
     VideoDownloadSubtitleLanguageQuery query,
   ) =>
-      _seriesSubtitleLanguage(query.seriesKey) ??
-      _seriesSubtitleLanguage(query.title.trim().toLowerCase());
+      seriesSubtitleLanguage(query.seriesKey) ??
+      seriesSubtitleLanguage(query.title.trim().toLowerCase());
 
   /// 刮完一个作品 → 给它仍缺字幕的成员各补一条（BUG-1698）。
   ///
@@ -1541,7 +1187,7 @@ class DownloadCenterHost extends ChangeNotifier {
       database: _context.database,
       service: service,
       notice: notice,
-      seriesLanguage: _seriesSubtitleLanguage,
+      seriesLanguage: seriesSubtitleLanguage,
     );
   }
 
@@ -1555,12 +1201,13 @@ class DownloadCenterHost extends ChangeNotifier {
   /// 重建排在这一代的队列里（[SessionLane]）：并发的两次设置变更先后各重建一次，后一次
   /// 一定用上最新配置，不会各建一套。这一代在重建途中开始关闭时，重建停在当时那个 await
   /// 上，不会在正在关的连接上再建一套。
+  @override
   Future<void> reloadVideoDownloadPipelineRuntime() async {
     // 查字幕（工作台 / 扩展桥）那套按需建的 registry 必须先作废，且**在 wanted
     // 门闩之前**：关掉下载模块的用户永远不满足门闩，但他改 Jimaku key /
     // OpenSubtitles 配置时同样得立刻用上新凭据（这里是所有字幕来源设置项的共同
     // 汇合点）。
-    _disposeOnDemandSubtitleRegistry();
+    disposeOnDemandSubtitleRegistry();
     final _VideoDownloadPipelineLaunch? launch =
         _videoDownloadPipelineLaunchSlot.valueOrNull;
     if (launch == null) return;
@@ -1644,23 +1291,6 @@ class DownloadCenterHost extends ChangeNotifier {
     );
   }
 
-  /// 视频库「整理文件名」（反馈 ZDYNkAP3Ln）：按刮削资料改文件名，做种的文件在
-  /// 引擎侧改名。种子可能在配置容得下的任何一台后端上（`auto` 落点翻转），所以核对
-  /// 与改名走已有内容视图（[TorrentBackendFactory.routed]）：全部持有者合并核对、每台
-  /// 按它自己配置档的路径映射换坐标、改名分派到种子所在那台；没有一台可能有种子时
-  /// 不问（内置引擎一个种子都没有时不为改名去建会话，BUG-1053）。商店合规无下载中心
-  /// 时不接后端。
-  VideoFilenameOrganizeService get videoFilenameOrganizeService =>
-      VideoFilenameOrganizeService(
-        database: _context.database,
-        backendFactory: StoreRestrictedCapability.downloads.isAvailable
-            ? () => _torrentBackends.routed(
-                effectiveTorrentConfig(_prefs.qbConnectionConfig),
-              )
-            : null,
-        pathMappings: _downloadPathMappingsForBackend,
-      );
-
   /// 某台后端（具体后端名，配置定成它）配置档的显式下载路径映射：种子的坐标只能用
   /// 它所在那台的映射解释，不按当前落点取。
   Future<List<VideoDownloadPathMapping>> _downloadPathMappingsForBackend(
@@ -1687,6 +1317,26 @@ class DownloadCenterHost extends ChangeNotifier {
         resumeDir == null ||
         embeddedTorrentResumeDirMayHoldTorrents(resumeDir);
   }
+
+  @override
+  void onActiveDownloadSaveRootChanged(String active) {
+    // 会话已在跑：就地换根，绝不重建 session（重建 = 掐断当前下载与做种）。
+    final EmbeddedTorrentHostClient? host = _embeddedTorrentHost;
+    if (host != null) {
+      host.post('setActiveSaveRoot', host.setActiveSaveRoot(active));
+    }
+  }
+
+  @override
+  VideoFilenameTorrentPort Function()? get videoFilenameTorrentPort =>
+      StoreRestrictedCapability.downloads.isAvailable
+      ? () => RoutedVideoFilenameTorrentPort(
+          _torrentBackends.routed(
+            effectiveTorrentConfig(_prefs.qbConnectionConfig),
+          ),
+          pathMappings: _downloadPathMappingsForBackend,
+        )
+      : null;
 
   /// 后端配置档 [profileId]（任务行 `backendProfileId`）的显式下载路径映射。
   /// 任务的后端坐标只能用它**自己那台后端**的映射解释，不能用当前设置的。
@@ -1806,7 +1456,7 @@ class DownloadCenterHost extends ChangeNotifier {
   /// 远程任务允许落盘的根：本机下载根（当前 + 历史）与本地受管视频来源根——对端
   /// 把这些目录挂过去、配一条路径映射，下载就直接进本机的库。
   Future<List<String>> _peerTorrentRoots() async {
-    final TorrentSaveRoots? saveRoots = _embeddedTorrentSaveRoots;
+    final DownloadSaveRoots? saveRoots = activeSaveRoots;
     return <String>[
       if (saveRoots != null) ...<String>[saveRoots.active, ...saveRoots.legacy],
       for (final MediaSourceRow source
@@ -1913,7 +1563,7 @@ class DownloadCenterHost extends ChangeNotifier {
   /// 这一位为假时懒建入口必然交不出内置后端。
   bool get isEmbeddedTorrentHostPrepared =>
       !_embeddedTorrentReleasedForDataRootMove &&
-      _embeddedTorrentSaveRoots != null &&
+      activeSaveRoots != null &&
       _embeddedTorrentResumeDir != null;
 
   /// 内置引擎此刻能不能接任务：运行库可用 **且** 下载服务已备好路径（或 session
@@ -1943,6 +1593,7 @@ class DownloadCenterHost extends ChangeNotifier {
 
   /// 把「P2P 该不该走代理、走哪个、哪一档」下发给内置引擎（宿主不存在则
   /// no-op；宿主建好时 [_onEmbeddedTorrentHostOpened] 会再调一次）。
+  @override
   void applyEmbeddedTorrentProxy() {
     final EmbeddedTorrentHostClient? host = _embeddedTorrentHost;
     if (host == null) return;
@@ -1978,16 +1629,11 @@ class DownloadCenterHost extends ChangeNotifier {
 
   /// 库会话换代（不是第一代）时调用：内置引擎 resume 的保留登记里，任务行 / 旧计划两类是
   /// 上一代数据报的，作废它们；新一代重新报过之前登记不完整，宿主拒绝按旧集合剪枝 / 恢复。
+  @override
   void startDataGeneration() {
     _torrentRetention.startDataGeneration();
     unawaited(_publishTorrentRetention(_torrentRetention.current));
   }
-
-  /// 上次改下载根「搬已下载内容」中途崩溃：按库里的下载根是否已提交续完或撤回
-  /// （[DownloadRootMigrator.recoverInterruptedMove]）。启动时在任何读写下载目录的服务
-  /// 起来之前调用。
-  Future<DownloadRootMoveRecovery?> recoverInterruptedDownloadRootMove() =>
-      _downloadRootMigrator().recoverInterruptedMove();
 
   /// 随 AppModel 释放：停网络监视、撤退出 flush、把宿主的关闭投递出去、收掉查字幕按需建的
   /// registry。
@@ -2001,8 +1647,6 @@ class DownloadCenterHost extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    // 查字幕按需建的那套 registry 不属于下载管线（管线关着时它才存在），得单独收。
-    _disposeOnDemandSubtitleRegistry();
     _stopTorrentNetworkMonitor();
     _unregisterEmbeddedTorrentExitFlush();
     // dispose 是同步的：关宿主（存 resume + 关 session + 退工作 isolate）只能
@@ -2015,6 +1659,11 @@ class DownloadCenterHost extends ChangeNotifier {
     torrentNetworkIssue.dispose();
     super.dispose();
   }
+}
+
+/// 受限实现与测试取完整下载中心：装了下载能力的构建里 [DownloadCenter] 恒是它。
+extension FullDownloadCenter on DownloadCenter {
+  DownloadCenterHost get full => this as DownloadCenterHost;
 }
 
 /// 本机当前落点后端与按它建的身份（[DownloadCenterHost._videoDownloadPlacement]）。

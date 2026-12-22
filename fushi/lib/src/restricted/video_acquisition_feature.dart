@@ -1,6 +1,6 @@
 import 'dart:ui' show Locale;
 
-import 'package:fushi/src/models/download_center_host.dart';
+import 'package:fushi/src/models/download_center.dart';
 import 'package:fushi/src/models/module_id.dart';
 import 'package:fushi/src/models/preferences_repository.dart';
 import 'package:fushi/src/restricted/restricted_slot.dart';
@@ -20,7 +20,7 @@ abstract interface class VideoAcquisitionHostContext {
   ModuleVisibility get moduleVisibility;
 
   /// 下载中心（资源 registry、下载管线、受管来源、订阅检查）。
-  DownloadCenterHost get downloadCenter;
+  DownloadCenter get downloadCenter;
 
   /// 本机界面语言（对端没给 locale 时 AI 解析提示词按它写）。
   Locale get appLocale;

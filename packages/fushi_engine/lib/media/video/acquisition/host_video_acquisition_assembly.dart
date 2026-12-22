@@ -7,6 +7,7 @@
 /// 前置检查（AI 没指派 / 后端没起 / 没有受管来源）各自在调用方做。
 library;
 
+import 'package:fushi_engine/media/video/subtitle/video_subtitle_policy.dart';
 import 'package:fushi_core/fushi_core.dart';
 import 'package:fushi_engine/ai/ai_settings.dart';
 import 'package:fushi_engine/ai/ai_video_acquisition_assistant.dart';

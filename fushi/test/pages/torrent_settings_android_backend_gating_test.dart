@@ -16,6 +16,7 @@ import 'package:fushi/src/models/preferences_repository.dart';
 import '../helpers/test_platform_services.dart';
 import '../helpers/theme_fixture.dart';
 import '../helpers/memory_prefs.dart';
+import '../support/fake_qb_connection_config_pref.dart';
 
 /// BUG-1207：无内置引擎的平台（Android 支持后只剩 iOS——它从不构建也从不
 /// 打包 `libfushi_torrent_ffi.so`）不得把「内置引擎」画出来让用户选中：
@@ -54,13 +55,14 @@ class _TestAppModel extends AppModel {
 }
 
 /// [_TestAppModel] 覆写的偏好 getter，其余读写落到当下接着的那份偏好上。
-class _TestAppModelPrefs extends PreferencesRepository {
+class _TestAppModelPrefs extends PreferencesRepository
+    with FakeQbConnectionConfigPref {
   _TestAppModelPrefs(super.base, this._app) : super.sharing();
 
   final _TestAppModel _app;
 
   @override
-  QbConnectionConfig? get qbConnectionConfig => _app._config;
+  QbConnectionConfig? get fakeQbConnectionConfig => _app._config;
 }
 
 /// 存量配置：用户在某个版本里**显式**选过内置引擎（不是 auto），
