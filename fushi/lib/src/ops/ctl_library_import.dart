@@ -352,6 +352,7 @@ class LibraryCtlImporter {
         final Uint8List bytes = await TextToEpub.convert(
           file: File(path),
           title: title,
+          language: BookLanguageEvidence.none,
         );
         bookKey = await EpubImporter.import(
           db: _db,

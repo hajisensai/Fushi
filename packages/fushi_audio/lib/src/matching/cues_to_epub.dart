@@ -63,12 +63,15 @@ class CuesToEpub {
   /// [title] and optional [author] are embedded in the OPF metadata.
   /// [audioFiles] (index-aligned with [AudioCue.audioFileIndex]; empty = no
   /// audio or not probed) decides the chapter boundaries, see
-  /// [planCueChapters]. Returns the created [File].
+  /// [planCueChapters]. [language] is the book's content language (see
+  /// [EpubBuilder.assemble]; null = unknown, never a guessed default). Returns
+  /// the created [File].
   static Future<File> convert({
     required String title,
     required List<AudioCue> cues,
     required List<AudioFileChapterSource> audioFiles,
     required String outputPath,
+    required String? language,
     String? author,
   }) async {
     final List<CueChapter> chapters = planCueChapters(
@@ -88,6 +91,7 @@ class CuesToEpub {
           chapterLabel:
               chapters[i].title ?? (chapters.length > 1 ? tocTitles[i] : title),
           cues: chapters[i].cues,
+          language: language,
         ),
     ];
 
@@ -97,6 +101,7 @@ class CuesToEpub {
         title: title,
         author: author,
         uidPrefix: 'fushi-',
+        language: language,
         chapterXhtmls: chapterXhtmls,
         chapterTitles: tocTitles,
       ),
@@ -141,6 +146,7 @@ class CuesToEpub {
   static String _chapterXhtml({
     required String chapterLabel,
     required List<AudioCue> cues,
+    required String? language,
   }) {
     final List<List<AudioCue>> paragraphs = _groupParagraphs(cues);
     final StringBuffer body = StringBuffer();
@@ -160,7 +166,8 @@ class CuesToEpub {
 
     return '<?xml version="1.0" encoding="utf-8"?>\n'
         '<!DOCTYPE html>\n'
-        '<html xmlns="http://www.w3.org/1999/xhtml" xml:lang="ja" lang="ja">\n'
+        '<html xmlns="http://www.w3.org/1999/xhtml"'
+        '${EpubBuilder.languageAttributes(language)}>\n'
         '<head>\n'
         '  <meta charset="utf-8"/>\n'
         '  <title>${_esc(chapterLabel)}</title>\n'

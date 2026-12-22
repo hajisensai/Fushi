@@ -171,6 +171,7 @@ class AudiobookshelfItem {
     this.relPath,
     this.numAudioFiles,
     this.ebookFormat,
+    this.language,
   });
 
   final String id;
@@ -196,6 +197,11 @@ class AudiobookshelfItem {
 
   /// 电子书格式（`epub` / `pdf` …）；没有电子书为 null。
   final String? ebookFormat;
+
+  /// 条目元数据里的语言（`media.metadata.language`，服务器上是自由文本：`English`、
+  /// `ja`、`中文` 都可能）；没填为 null。生成字幕书正文时当来源元数据用
+  /// （`resolveGeneratedBookLanguage`）。
+  final String? language;
 
   /// 是否确定**没有**音频（只有电子书 / 补充文件的条目）。字段缺失时不下结论。
   bool get hasNoAudio => numAudioFiles == 0;
@@ -229,6 +235,7 @@ class AudiobookshelfItem {
       relPath: _nonEmpty(raw['relPath']),
       numAudioFiles: _audioFileCount(media),
       ebookFormat: _ebookFormat(media),
+      language: _nonEmpty(metadata['language']),
     );
   }
 

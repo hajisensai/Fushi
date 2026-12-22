@@ -52,6 +52,7 @@ Future<String?> importDiscoveryText(FushiDatabase db, String filePath) async {
   final Uint8List bytes = await TextToEpub.convert(
     file: File(filePath),
     title: title,
+    language: BookLanguageEvidence.none,
   );
   try {
     return await EpubImporter.import(
@@ -192,6 +193,7 @@ Future<String?> importDiscoverySubtitleAudiobook({
           db: db,
           repo: srtBookRepo,
           title: title ?? discoveryImportStem(plan.subtitlePath),
+          language: BookLanguageEvidence.none,
           subtitlePath: plan.subtitlePath,
           audioPaths: plan.audioPaths,
           policy: const DuplicatePolicy.skip(),
