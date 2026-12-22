@@ -284,9 +284,10 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
           late TransferableTypedData bytes;
           await _runSyncStateExclusive(() async {
             bytes = await owner.run(applyIncomingLwwManifestCommand(lww));
-            // 要看本机文件的收尾在本 isolate 做：存储根表是 host 进程装配的（后台没有）。
-            await lww.settle(_db);
           });
+          // 要看本机文件的收尾在本 isolate 做（存储根表是 host 进程装配的，后台没有），且在锁外：
+          // 原件可能在卡住的网络盘上。
+          await lww.settle(_db);
           merged = bytes;
       }
       return HostManifestMerged(merged.materialize().asUint8List());
@@ -369,9 +370,9 @@ final class LocalLibrarySyncStateHost extends _LibraryHostModule
     late M merged;
     await _runSyncStateExclusive(() async {
       await kind.apply(_db, incoming);
-      await kind.settle(_db);
       merged = await kind.loadHostView(_db);
     });
+    await kind.settle(_db); // 锁外：要看本机文件（[LwwManifestKind.settle]）。
     return merged;
   }
 
