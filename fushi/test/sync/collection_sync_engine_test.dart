@@ -1,6 +1,9 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:test/test.dart';
+import 'package:fushi_engine/ai/ai_library_organize_assistant.dart';
+import 'package:fushi_engine/media/collections/library_organize/library_organize_apply.dart';
+import 'package:fushi_engine/media/collections/library_organize/library_organize_plan.dart';
 import 'package:fushi_engine/sync/collection_manifest.dart';
 import 'package:fushi_engine/sync/collection_sync_engine.dart';
 import 'package:fushi_core/fushi_core.dart';
@@ -151,6 +154,100 @@ void main() {
     await b.sync(cloud);
     expect((await row(b)).contentLanguage, isNull);
     expect((await b.db.getVideoBookByBookUid('v1'))!.language, 'en');
+  });
+
+  test('作品默认内容语言：整理并进来的随撤销一起撤掉，对端的旧值不写回来', () async {
+    await seedConverged();
+    Future<MediaCollectionRow> named(_Device d, String name) async =>
+        (await d.db.getMediaCollectionByNaturalKey(name, 'playlist'))!;
+    final int other = await a.db.createMediaCollection(
+      'T',
+      collectionType: 'playlist',
+    );
+    await a.db.addToCollection(other, MediaKind.video, 'v9');
+    await a.db.updateMediaCollectionContentLanguage(other, 'en');
+    final int target = (await named(a, 'S')).id;
+
+    Future<int> mergeOnce() async {
+      final int runId = await a.db
+          .into(a.db.libraryOrganizeRuns)
+          .insert(
+            LibraryOrganizeRunsCompanion.insert(
+              domain: 'video',
+              trigger: 'manual',
+              startedAt: 1,
+              status: 'done',
+            ),
+          );
+      await applyOrganizeActions(
+        a.db,
+        runId: runId,
+        actions: <OrganizeAction>[
+          OrganizeAction(
+            kind: OrganizeActionKind.merge,
+            source: 'ai',
+            confidence: AiOrganizeConfidence.high,
+            targetCollectionId: target,
+            sourceCollectionIds: <int>[(await named(a, 'T')).id],
+          ),
+        ],
+      );
+      expect((await named(a, 'S')).contentLanguage, 'en', reason: '前提：并进来了');
+      return runId;
+    }
+
+    final int runId = await mergeOnce();
+    await tick();
+    await a.sync(cloud);
+    await b.sync(cloud);
+    expect((await named(b, 'S')).contentLanguage, 'en', reason: '前提：已同步出去');
+
+    await tick();
+    expect(await undoLibraryOrganizeRun(a.db, runId), 1);
+    expect((await named(a, 'S')).contentLanguage, isNull);
+    expect((await named(a, 'T')).contentLanguage, 'en');
+    await tick();
+    for (int round = 0; round < 2; round++) {
+      await b.sync(cloud);
+      await a.sync(cloud);
+    }
+    await b.sync(cloud);
+    expect((await named(a, 'S')).contentLanguage, isNull);
+    expect((await named(b, 'S')).contentLanguage, isNull);
+  });
+
+  test('作品默认内容语言：并进来之后用户自己改过，撤销合并不动它', () async {
+    final int target = await a.db.createMediaCollection('S');
+    await a.db.addToCollection(target, MediaKind.video, 'v1');
+    final int other = await a.db.createMediaCollection('T');
+    await a.db.addToCollection(other, MediaKind.video, 'v9');
+    await a.db.updateMediaCollectionContentLanguage(other, 'en');
+    final int runId = await a.db
+        .into(a.db.libraryOrganizeRuns)
+        .insert(
+          LibraryOrganizeRunsCompanion.insert(
+            domain: 'video',
+            trigger: 'manual',
+            startedAt: 1,
+            status: 'done',
+          ),
+        );
+    await applyOrganizeActions(
+      a.db,
+      runId: runId,
+      actions: <OrganizeAction>[
+        OrganizeAction(
+          kind: OrganizeActionKind.merge,
+          source: 'ai',
+          confidence: AiOrganizeConfidence.high,
+          targetCollectionId: target,
+          sourceCollectionIds: <int>[other],
+        ),
+      ],
+    );
+    await a.db.updateMediaCollectionContentLanguage(target, 'ko');
+    expect(await undoLibraryOrganizeRun(a.db, runId), 1);
+    expect((await a.db.getMediaCollectionById(target))!.contentLanguage, 'ko');
   });
 
   test('作品默认内容语言：没说的旧对端不清掉本机的，同戳与顺序无关', () {
