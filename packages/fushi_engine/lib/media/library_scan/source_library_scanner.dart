@@ -594,6 +594,38 @@ class _MangaSourceIdentity {
     _unsavedRels.add(rel);
   }
 
+  /// 卷 [path] 开包后判定不是漫画：记进负向表（指纹不变就不再下载 / 开包重判）。
+  ///
+  /// [repair] 非 null = 这一卷已有书架行。还没下载过的占位行（[_indexRemoteManga] 不开包
+  /// 就登记的二义扩展名）从来没有过正文、也不会有，与负向结论同一事务删掉，否则它一直
+  /// 留在书架上，每次点开都把整包重新下载一遍。读过的卷（内容丢了、原件又被换成别的
+  /// 东西）不删，抛出交给逐卷失败记账提示。
+  Future<void> rejectVolume(
+    String path,
+    ({MangaRebuildTarget target, int pageCount})? repair,
+  ) async {
+    if (repair == null) {
+      reject(path);
+      return;
+    }
+    final String bookKey = repair.target.bookKey;
+    final EpubBookRow? row = await db.getEpubBook(bookKey);
+    if (row != null && row.sourceMetadata != kRemoteMangaIndexMetadata) {
+      throw StateError(
+        'content of ${sourceEntryBasename(path)} is missing and the source is '
+        'no longer a manga volume; not rebuilt',
+      );
+    }
+    // 来源不给指纹时记不下负向结论，认领也要撤（行没了）。
+    index.remove(relOf(path));
+    reject(path);
+    await db.transaction(() async {
+      await checkpoint();
+      await db.deleteEpubBook(bookKey);
+    });
+    _log('SourceLibraryScanner dropped non-manga placeholder $bookKey ($path)');
+  }
+
   /// 内存里的索引里**丢了就找不回来**的未落盘改动涉及的源：新导入的卷（[record]）
   /// 与「不是漫画」的结论（[reject]）。
   ///
@@ -614,7 +646,15 @@ class _MangaSourceIdentity {
   /// 标题没被占 → [DuplicatePolicy.skip]（与导入器的判定是同一件事，万一并发撞上
   /// 仍按重复跳过）；被本来源另一个在场的文件占着 → [DuplicatePolicy.suffix]；是本
   /// 来源自己的旧行 → 认领后返回 null；被手动导入 / 别的来源的书占着 → null。
-  Future<DuplicatePolicy?> policyFor(String path, String title) async {
+  ///
+  /// [indexOnly]：这一轮只建占位行，手上没有内容可拿去恢复。撞上内容已丢的行时不走
+  /// 「照常导入、落位时就地恢复」，而是认领它（本来源的，或没有来源的）——首开时按
+  /// [repairFor] 重建进原行；归别的来源的照旧跳过，由它自己的来源重建。
+  Future<DuplicatePolicy?> policyFor(
+    String path,
+    String title, {
+    bool indexOnly = false,
+  }) async {
     final String rel = relOf(path);
     final SourceDuplicateVerdict verdict = await isDuplicateSourceBook(
       db: db,
@@ -629,7 +669,7 @@ class _MangaSourceIdentity {
     );
     switch (verdict.kind) {
       case SourceDuplicateKind.none:
-        return const DuplicatePolicy.skip();
+        return DuplicatePolicy.skip(restoreMissing: !indexOnly);
       case SourceDuplicateKind.otherSourceFile:
         // 撞名的是本来源另一个在场文件的那一卷：明知是另一本书，就算它的内容丢了
         // 也不能拿这一卷去恢复它（它由自己的文件经 [repairFor] 重建）。
@@ -640,7 +680,7 @@ class _MangaSourceIdentity {
           proposedTitle: title,
           format: BookFormat.manga.dbValue,
         );
-        if (restorable != null) {
+        if (restorable != null && !indexOnly) {
           // UXtYShn4Yj：撞上的同名漫画受管内容已丢（不论是不是本来源导入的），照常
           // 导入，落位时导入器把这卷换进它的书目录（`placeUnderResolvedTitle` 的
           // 就地恢复）。[finish] 按落地结果的 uid 判是不是恢复成了这一行。
@@ -648,7 +688,10 @@ class _MangaSourceIdentity {
           return const DuplicatePolicy.skip();
         }
         return _adoptOrSkip(
-          sameSource: verdict.kind == SourceDuplicateKind.sameSource,
+          sameSource:
+              verdict.kind == SourceDuplicateKind.sameSource ||
+              // 走到这里仍可恢复的只有索引轮（见 [indexOnly]）。
+              (restorable != null && restorable.sourceId == null),
           path: path,
           rel: rel,
           title: title,
@@ -2073,11 +2116,18 @@ class SourceLibraryScanner {
         if (p.url.extension(path).toLowerCase() == '.pdf') {
           throw const MangaImportException('PDF requires local import');
         }
-        // 仅用目录名/文件名，不读清单。不同目录的同名卷各有自己的来源身份。
+        // 仅用目录名/文件名，不读清单。与普通导入同一个重复判据：已在库的书不再建占位，
+        // 只有本来源另一个在场文件占着书名时才换名另建。
+        final DuplicatePolicy? policy = await id.policyFor(
+          path,
+          title,
+          indexOnly: true,
+        );
+        if (policy == null) return false;
         final String key = await EpubImporter.placeUnderResolvedTitle<String>(
           db: _db,
           proposedTitle: title,
-          policy: const DuplicatePolicy.suffix(restoreMissing: false),
+          policy: policy,
           format: BookFormat.manga.dbValue,
           restore: (EpubBookRow _) =>
               throw StateError('Indexing never replaces existing content'),
@@ -2129,17 +2179,27 @@ class SourceLibraryScanner {
     }
   }
 
-  /// 仅在首次打开索引卷时连接来源。缓存命中不访问网络；归档由现有导入器整卷
-  /// 解压，失败时保留同一书架身份供再次打开，绝不顺带导入别的卷。
+  /// 打开一卷内容不在本机的网络漫画时，向它的来源现取这一卷（[mangaContentFetchedOnOpen]：
+  /// 还没下载过的占位行，或「仅索引」来源里下载过、内容又丢了的卷）；别的行是空操作。
+  /// 缓存命中不访问网络；归档由现有导入器整卷解压，失败时保留同一书架身份供再次打开，
+  /// 绝不顺带导入别的卷。
+  ///
+  /// 正常返回 = 正文已落位，或这一行不归这里取。取回来却不是漫画时占位行已被删掉
+  /// （[_MangaSourceIdentity.rejectVolume]），以 [MangaImportException] 说明原因。
   Future<void> cacheMangaVolume(EpubBookRow row, {SourceFileSystem? fs}) async {
     final int? sid = row.sourceId;
-    if (sid == null ||
-        row.sourceMetadata != kRemoteMangaIndexMetadata ||
-        row.format != BookFormat.manga.dbValue) {
-      return;
-    }
+    if (sid == null || row.format != BookFormat.manga.dbValue) return;
     final String dir = rootRegistry.localPathOrEmpty(row.extractDir);
     if (dir.isEmpty || await File(p.join(dir, row.epubPath)).exists()) return;
+    final SourceLibraryRow? owner = await _db.getMediaSourceById(sid);
+    if (owner == null ||
+        !mangaContentFetchedOnOpen(
+          sourceMetadata: row.sourceMetadata,
+          transport: owner.transport,
+          sourceConfigJson: owner.configJson,
+        )) {
+      return;
+    }
     await _host.activity.run(
       sid,
       () => _db.runBackgroundWork<void>('source.cacheManga', (
@@ -2188,27 +2248,38 @@ class SourceLibraryScanner {
           );
           bool matches(String path) =>
               id.index.uidOf(id.relOf(path)) == row.uid;
-          for (final ScanMangaItem item in plan.mangas) {
-            if (matches(item.mokuroPath)) {
-              await _importRemoteMokuroVolume(item: item, id: id, fs: files);
-              return;
+          Future<bool> fetch() async {
+            for (final ScanMangaItem item in plan.mangas) {
+              if (matches(item.mokuroPath)) {
+                await _importRemoteMokuroVolume(item: item, id: id, fs: files);
+                return true;
+              }
             }
-          }
-          for (final ScanMangaArchiveItem item in plan.mangaArchives) {
-            if (matches(item.archivePath)) {
-              await _importRemoteMangaCarrier(item: item, id: id, fs: files);
-              return;
+            for (final ScanMangaArchiveItem item in plan.mangaArchives) {
+              if (matches(item.archivePath)) {
+                await _importRemoteMangaCarrier(item: item, id: id, fs: files);
+                return true;
+              }
             }
-          }
-          for (final ScanMangaFolderItem item in plan.mangaFolders) {
-            if (matches(item.folderPath)) {
-              await _importRemoteMangaFolder(item: item, id: id, fs: files);
-              return;
+            for (final ScanMangaFolderItem item in plan.mangaFolders) {
+              if (matches(item.folderPath)) {
+                await _importRemoteMangaFolder(item: item, id: id, fs: files);
+                return true;
+              }
             }
+            return false;
           }
-          throw const MangaImportException(
-            'Volume no longer present at this source',
-          );
+
+          if (!await fetch()) {
+            throw const MangaImportException(
+              'Volume no longer present at this source',
+            );
+          }
+          if (await _db.getEpubBookByUid(row.uid) == null) {
+            throw MangaImportException(
+              '${row.title} is not a manga volume; removed from the shelf',
+            );
+          }
         } finally {
           await opened.close();
         }
@@ -3978,7 +4049,7 @@ class SourceLibraryScanner {
         await _importMangaLocal(plan, identity, tally);
       } else if (indexesRemoteManga(source)) {
         await _indexRemoteManga(plan, identity, tally);
-        // 尚未下载的占位卷不能替代已在库的合订本。
+        // 尚未下载的占位卷不能替代已在库的合订本（[_retireFlattenedSeries] 也这样判）。
         return tally;
       } else {
         await _importMangaRemote(plan, identity, fs, tally);
@@ -3999,12 +4070,23 @@ class SourceLibraryScanner {
     _MangaSourceIdentity id,
     _MangaVolumeTally tally,
   ) async {
+    // 占位卷有认领但没有正文（来源从「仅索引」切回整卷导入、这一轮又没下成）：合订本先
+    // 留着。
+    final Set<String> placeholders = await _db.mangaIndexPlaceholderUids();
+    final Set<String> incomplete = <String>{
+      for (final ScanMangaFolderItem item in plan.mangaFolders)
+        if (item.series case final MangaSeriesVolume series
+            when placeholders.contains(
+              id.index.uidOf(id.relOf(item.folderPath)),
+            ))
+          series.seriesDir,
+    };
     final Map<String, MangaSeriesVolume> seriesByDir =
         <String, MangaSeriesVolume>{};
     final Map<String, List<String>> volumeRels = <String, List<String>>{};
     for (final ScanMangaFolderItem item in plan.mangaFolders) {
       final MangaSeriesVolume? series = item.series;
-      if (series == null) continue;
+      if (series == null || incomplete.contains(series.seriesDir)) continue;
       seriesByDir[series.seriesDir] = series;
       (volumeRels[series.seriesDir] ??= <String>[]).add(
         id.relOf(item.folderPath),
@@ -4099,7 +4181,7 @@ class SourceLibraryScanner {
           rebuildInto: repair?.target,
         );
         if (bookKey == null) {
-          id.reject(path);
+          await id.rejectVolume(path, repair);
           return false;
         }
         return await id.finish(path, bookKey, repair);
@@ -4139,11 +4221,12 @@ class SourceLibraryScanner {
   /// （宿主的 [PdfImportPort.importManga]）。
   ///
   /// 返回 null 表示「扩展名对得上但内容不是漫画」（词典 `.zip`、文字 `.epub`）：
-  /// 漫画来源里混进这种文件不算导入失败，跳过即可，与其它非漫画文件同样处理。
+  /// 漫画来源里混进这种文件不算导入失败，跳过即可，与其它非漫画文件同样处理；已有书架行
+  /// 的由调用方经 [_MangaSourceIdentity.rejectVolume] 结算。
   ///
   /// [rebuildInto]（BUG-5569）：把这一卷就地重建进已入库的那一行。逐页栅格化的 PDF
   /// 卷还不支持（它先落成一本 PDF 书再转成漫画，两步都按新行写），抛出交给逐卷失败
-  /// 记账提示；内容已不是漫画时同样抛出，不把它当「跳过」。
+  /// 记账提示。
   Future<String?> _importMangaCarrierFile({
     required String localPath,
     required String title,
@@ -4201,12 +4284,6 @@ class SourceLibraryScanner {
       case ImportCarrier.mangaAudioPackage:
       case ImportCarrier.epub:
       case ImportCarrier.text:
-        if (rebuildInto != null) {
-          throw StateError(
-            'content of ${p.basename(localPath)} is missing and the source is '
-            'no longer a manga volume ($carrier); not rebuilt',
-          );
-        }
         _log(
           'SourceLibraryScanner skip non-manga file in manga source '
           '($carrier): $localPath',
@@ -4482,7 +4559,7 @@ class SourceLibraryScanner {
       );
       if (bookKey == null) {
         // 指纹取远端列目录给的元数据：下次列出来没变就不再下载这个包。
-        id.reject(path);
+        await id.rejectVolume(path, repair);
         return false;
       }
       return await id.finish(path, bookKey, repair);
